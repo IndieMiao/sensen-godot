@@ -149,6 +149,7 @@ func _run() -> void:
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
 	await _reveal_tap()
+	await _experiment_drag()
 	_reveal_tiers()
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
@@ -157,38 +158,89 @@ func _run() -> void:
 ## A drag that starts on a recipe row scrolls the Cookbook and does not pick the row (V-860: rows ate the drag, only the
 ## gaps between them scrolled, the dishes below the fold were out of reach).
 func _cookbook_drag(drawer: Control) -> void:
-	var emulate := Input.emulate_touch_from_mouse
-	Input.emulate_touch_from_mouse = true
 	var scroll: ScrollContainer = drawer.find_child("Scroll", true, false)
 	var rows: Control = drawer.find_child("Recipes", true, false)
 	_check(rows.size.y > scroll.size.y, "the Cookbook runs past the drawer (%.0f > %.0f)" % [rows.size.y, scroll.size.y])
 	var picked: String = drawer.recipe
+	await _drag(rows.get_child(2), Vector2(0, -minf(160.0, scroll.size.y * 0.6)))
+	_check(scroll.scroll_vertical > 30, "a drag from a recipe row scrolls the Cookbook (%d px)" % scroll.scroll_vertical)
+	_check(drawer.recipe == picked, "the drag does not pick the row it started on (%s)" % drawer.recipe)
+	await _to_top(scroll)
 	var row: Control = rows.get_child(2)
-	var start := row.get_global_rect().get_center()
-	var delta := Vector2(0, -minf(160.0, scroll.size.y * 0.6))
-	_mouse(start, true)
+	await _drag(row, Vector2.ZERO)
+	_check(drawer.recipe == row.id and row.id != picked, "a tap on a row still picks it (%s)" % drawer.recipe)
+	drawer.select(picked)
+
+## The same on Experiment, with a bag of every ingredient: a drag from a slot scrolls and puts nothing in the pot.
+func _experiment_drag() -> void:
+	var rules := ParcelFarm.rules()
+	var bag := {}
+	for rec: Dictionary in rules.kitchen.recipes.values():
+		for key: String in rec.items:
+			for id in rules.kitchen.groups.get(key.substr(1), []) if key.begins_with("@") else [key]: bag[id] = 3
+	var drawer: Control = (load("res://scenes/dynamic_farm/cook_drawer.gd") as GDScript).new(300.0, rules, {"bag": bag})
+	drawer.animate = false
+	root.add_child(drawer)
+	drawer.set_tab(1)
+	for i in 4: await process_frame
+	var scroll: ScrollContainer = drawer.find_child("Scroll", true, false)
+	var grid: Control = drawer.find_child("Ingredients", true, false)
+	_check(grid.size.y > scroll.size.y, "Experiment runs past the drawer (%.0f > %.0f)" % [grid.size.y, scroll.size.y])
+	await _drag(grid.get_child(6), Vector2(0, -minf(160.0, scroll.size.y * 0.6)))
+	_check(scroll.scroll_vertical > 30, "a drag from an ingredient scrolls Experiment (%d px)" % scroll.scroll_vertical)
+	_check(drawer.mix.is_empty(), "the drag puts nothing in the pot (%s)" % [drawer.mix])
+	await _to_top(scroll)
+	await _drag(grid.get_child(6), Vector2.ZERO)
+	_check(drawer.mix.size() == 1, "a tap on an ingredient still puts it in the pot (%s)" % [drawer.mix])
+	drawer.queue_free()
+
+## A finger down on `from`, moved by `delta` over eight frames, lifted, as a phone sends it: each step the emulated
+## mouse event, then the touch (Input's order with emulate_mouse_from_touch); touch emulation on, so a touch screen.
+func _drag(from: Control, delta: Vector2) -> void:
+	var emulate := Input.emulate_touch_from_mouse
+	Input.emulate_touch_from_mouse = true
+	var start := from.get_global_rect().get_center()
+	_touch(start, true)
 	for step in 8:
+		var at := start + delta * float(step + 1) / 8
 		var motion := InputEventMouseMotion.new()
-		motion.position = start + delta * float(step + 1) / 8
-		motion.global_position = motion.position
+		motion.position = at
+		motion.global_position = at
 		motion.relative = delta / 8
 		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
 		root.push_input(motion, true)
+		var drag := InputEventScreenDrag.new()
+		drag.position = at
+		drag.relative = delta / 8
+		root.push_input(drag, true)
 		await process_frame
-	_mouse(start + delta, false)
+	_touch(start + delta, false)
 	for i in 3: await process_frame
-	_check(scroll.scroll_vertical > 30, "a drag from a recipe row scrolls the Cookbook (%d px)" % scroll.scroll_vertical)
-	_check(drawer.recipe == picked, "the drag does not pick the row it started on (%s)" % drawer.recipe)
-	scroll.scroll_vertical = 0
 	Input.emulate_touch_from_mouse = emulate
 
-func _mouse(at: Vector2, down: bool) -> void:
+## Lets the fling after a drag run out, then back to the top, laid out.
+func _to_top(scroll: ScrollContainer) -> void:
+	var last := -1
+	var still := 0
+	for i in 240:
+		await process_frame
+		still = still + 1 if scroll.scroll_vertical == last else 0
+		if still == 3: break
+		last = scroll.scroll_vertical
+	scroll.scroll_vertical = 0
+	for i in 2: await process_frame
+
+func _touch(at: Vector2, down: bool) -> void:
 	var press := InputEventMouseButton.new()
 	press.position = at
 	press.global_position = at
 	press.button_index = MOUSE_BUTTON_LEFT
 	press.pressed = down
 	root.push_input(press, true)
+	var touch := InputEventScreenTouch.new()
+	touch.position = at
+	touch.pressed = down
+	root.push_input(touch, true)
 
 ## The tap that collected the pot does not also dismiss the reveal it opened (W-849: a touch and its emulated mouse
 ## press arrive in one frame); a later tap does.
