@@ -36,6 +36,8 @@ const ITEMS := {
 ## A recipe's any-of-a-group ingredient, as the A′ card and the Cookbook say it.
 const GROUPS := {"common_fish": "Any common fish", "fine_fish": "Any fine fish", "vegetable": "Any vegetable"}
 const QUALITY := ["Normal", "Good", "Perfect"]
+## Ingredients with UI v3 item art the parcel's table does not map yet (Cabbage was P0's sprout, as unknown items are).
+const ITEM_ART := {"crop_cabbage": "cabbage", "crop_corn": "corn", "crop_wheat": "wheat"}
 
 const STOVE := "Stove"
 const DOOR := "Farm"
@@ -72,10 +74,68 @@ static func dish_icon(recipe: String) -> Texture2D:
 	return P0Logic.icon(str(DISH_ICONS.get(recipe, "dish_mystery")))
 
 ## An item's icon: dishes their recipe's, else the parcel's (ParcelItems, which falls back to P0's).
+## The order game's tray needs every item to look its own (SEN-C-222 ② A1, V-839): crops the parcel has no art for yet
+## take the UI v3 item art, salt P0's rock salt, oil and sugar are drawn here.
 static func item_icon(id: String) -> Texture2D:
 	if id.begins_with("dish_"): return dish_icon(id.trim_prefix("dish_").get_slice("@", 0))
 	if id == "salt": return P0Logic.icon("rock_salt")
+	if id == "oil": return oil_icon()
+	if id == "sugar": return sugar_icon()
+	if ITEM_ART.has(id):
+		var art := UiArt.item(str(ITEM_ART[id]))
+		if art != null: return art
 	return ParcelItems.icon_of(id)
+
+static var _oil: ImageTexture
+static var _sugar: ImageTexture
+
+## Oil: a golden drop (Water is P0's blue one) with a highlight and a thin dark-gold outline, until item art comes.
+static func oil_icon() -> Texture2D:
+	if _oil == null: _oil = _draw_icon(func(p: Vector2) -> Color:
+		if not _in_drop(p, 0.0): return Color(0, 0, 0, 0)
+		if not _in_drop(p, -0.04): return Color("9A6F17")
+		var c := Color("E8B53C").lerp(Color("C98F1E"), clampf((p.x - 0.4) * 1.6, 0.0, 1.0))
+		var hl := (p - Vector2(0.4, 0.62)).length()
+		return c.lerp(Color("FFF3C8"), 0.85 * (1.0 - hl / 0.08)) if hl < 0.08 else c)
+	return _oil
+
+## Sugar: a white cube, its right and lower faces shaded, a thin grey outline, until item art comes.
+static func sugar_icon() -> Texture2D:
+	if _sugar == null: _sugar = _draw_icon(func(p: Vector2) -> Color:
+		if not _in_box(p, 0.0): return Color(0, 0, 0, 0)
+		if not _in_box(p, -0.04): return Color("7F8A96")
+		if p.x > 0.64 and p.y > 0.32 + (p.x - 0.64): return Color("D5DCE4")
+		if p.y > 0.64: return Color("E9EDF2")
+		return Color("FDFDFE"))
+	return _sugar
+
+## A drop: a round bottom and a point on top, `grow` outward (negative shrinks), in the unit square (y down).
+static func _in_drop(p: Vector2, grow: float) -> bool:
+	var c := Vector2(0.5, 0.62)
+	var r := 0.27 + grow
+	if p.distance_to(c) <= r: return true
+	var apex := 0.13 - grow * 1.6
+	return p.y >= apex and p.y <= c.y and absf(p.x - 0.5) <= (p.y - apex) * 0.62
+
+## A rounded square 0.6 across, `grow` outward.
+static func _in_box(p: Vector2, grow: float) -> bool:
+	var h := 0.3 + grow
+	var q := Vector2(absf(p.x - 0.5), absf(p.y - 0.52)) - Vector2(h - 0.09, h - 0.09)
+	return Vector2(maxf(q.x, 0.0), maxf(q.y, 0.0)).length() + minf(maxf(q.x, q.y), 0.0) <= 0.09
+
+## 96 across, each pixel the mean of 3 × 3 samples of `shade` (the colour at a point of the unit square).
+static func _draw_icon(shade: Callable) -> ImageTexture:
+	var n := 96
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	for y in n:
+		for x in n:
+			var sum := Color(0, 0, 0, 0)
+			for j in 3:
+				for i in 3:
+					var c: Color = shade.call(Vector2(x + (i + 0.5) / 3.0, y + (j + 0.5) / 3.0) / n)
+					sum += Color(c.r * c.a, c.g * c.a, c.b * c.a, c.a)
+			img.set_pixel(x, y, Color(sum.r / sum.a, sum.g / sum.a, sum.b / sum.a, sum.a / 9.0) if sum.a > 0.0 else Color(0, 0, 0, 0))
+	return ImageTexture.create_from_image(img)
 
 static func stage_name(stage: String) -> String:
 	return str(STAGES.get(stage, stage.capitalize()))

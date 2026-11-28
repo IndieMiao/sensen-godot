@@ -90,7 +90,11 @@
     "decoy": "#8E6BBF",
     "too_hot": "#C0392B",
     "too_cold": "#5B9BD5",
-    "ui_primary": "#1F6F62"
+    "ui_primary": "#1F6F62",
+    "reveal_normal": "#F4EFE6",
+    "reveal_good": "#8ED79B",
+    "reveal_perfect": "#F2C14E",
+    "reveal_outline": "#17150F"
   },
   "sfx": {
     "countdown_tick": "sfx_cook_tick",

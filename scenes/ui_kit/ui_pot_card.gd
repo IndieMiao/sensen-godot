@@ -17,6 +17,7 @@ const _DOT := 8.0
 const _DOT_RING := 1.5
 const RARITY_COLORS := UiItemCell.RARITY_COLORS
 
+var _col: VBoxContainer
 var _slots: HBoxContainer
 var _line: HBoxContainer
 var _title: Label
@@ -39,6 +40,7 @@ func _init() -> void:
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_theme_constant_override(&"separation", LINE_GAP)
 	add_child(col)
+	_col = col
 	_slots = HBoxContainer.new()
 	_slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_slots.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -76,6 +78,12 @@ func _init() -> void:
 	_tag.visible = false
 	_tag_layer.add_child(_tag)
 	_tag_layer.resized.connect(_place_tag)
+
+## A row under the result line, inside the card, centred (the dynamic farm's minigame chip, LOCK-20 增补 ①). P0's card
+## adds none.
+func add_footer(row: Control) -> void:
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_col.add_child(row)
 
 func set_tag(v: String) -> void:
 	tag = v

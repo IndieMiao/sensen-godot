@@ -8,6 +8,8 @@ signal dismissed
 const Glyphs = preload("res://scenes/dynamic_farm/cook_glyphs.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 
+const OUTLINE := 6
+
 var quality := 0
 var dish := ""
 var from := Vector2(180, 230)
@@ -35,8 +37,10 @@ func _ready() -> void:
 	var center := size * Vector2(0.5, 0.42) if size.x > 0.0 else get_viewport_rect().size * Vector2(0.5, 0.42)
 	plate.position = from - plate.size * 0.5
 	plate.scale = Vector2.ONE * 0.5
-	_word = UiKit.label(KitchenCopy.QUALITY[quality], UiTokens.STYLE_TITLE_XB20,
-		Glyphs.color("perfect") if quality == 2 else (Glyphs.color("good") if quality == 1 else UiTokens.COLOR_TEXT_SECONDARY))
+	# Light tints of the tiers' colours on a dark outline: at least 3:1 on the dimmed scene (V-839: grey Normal was 1.23:1).
+	_word = UiKit.label(KitchenCopy.QUALITY[quality], UiTokens.STYLE_TITLE_XB20, tier_color(quality))
+	_word.add_theme_color_override(&"font_outline_color", Glyphs.color("reveal_outline", UiTokens.COLOR_SCRIM))
+	_word.add_theme_constant_override(&"outline_size", OUTLINE)
 	_word.name = "Tier"
 	_word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_word.modulate.a = 0.0
@@ -62,6 +66,10 @@ func _ready() -> void:
 		tw.tween_callback(func():
 			if OS.has_feature("mobile"): Input.vibrate_handheld(int(fx.get("perfect_haptic_ms", 20))))
 		tw.parallel().tween_property(self, "_rays", 1.0, 0.4)
+
+## The tier word's colour (cook_minigame_fx.json colors.reveal_*).
+static func tier_color(q: int) -> Color:
+	return Glyphs.color(["reveal_normal", "reveal_good", "reveal_perfect"][clampi(q, 0, 2)], UiTokens.COLOR_TEXT_ON_DARK)
 
 func _process(_dt: float) -> void: queue_redraw()
 

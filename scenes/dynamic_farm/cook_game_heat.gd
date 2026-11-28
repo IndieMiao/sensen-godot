@@ -5,6 +5,8 @@ extends "res://scenes/dynamic_farm/cook_game.gd"
 ## The pot steps every tick_ms with cook_games heat_step, the same step the server replays, so the arrow is the server's
 ## temperature. 1.5 s before a stage ends its band shows dashed; a flare sparks 0.5 s before it hits; in the band the pot
 ## glows gold, over it red ▲, under it blue ▼. The first 0.8 s of a stage are not judged.
+const STRIP_H := 34.0
+
 var temp := 200
 var heat := 0
 var _tick := 0               # ticks stepped
@@ -52,7 +54,7 @@ func _build_strip() -> void:
 		var l := UiKit.label(KitchenCopy.stage_name(str(plan.stages[i].name)), UiTokens.STYLE_TYPE_LABEL, UiTokens.COLOR_TEXT_SECONDARY)
 		l.name = "Stage%d" % (i + 1)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.custom_minimum_size = Vector2(84, 34)
+		l.custom_minimum_size = Vector2(84, STRIP_H)
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		_strip.add_child(l)
 
@@ -168,12 +170,21 @@ func _autostep(tick: int) -> void:
 		set_heat(want)
 		_auto_next = ms + int(250.0 * pow(4.4, _auto_skill) * _auto_rng.randf_range(0.6, 1.4))
 
+## The thermometer: 300 tall beside the pot, but never over the HUD and the stage strip under it (SEN-C-222 ③ B1, V-839)
+## nor down into the heat keys.
+func thermometer_rect() -> Rect2:
+	var view := size if size.x > 0.0 else get_viewport_rect().size
+	var top := maxf(pot_point.y - 150.0, top_y + 8.0 + STRIP_H + 12.0)
+	var px: Array = Glyphs.fx().get("heat", {}).get("heat_button_px", [74, 68])
+	var bottom := minf(top + 300.0, view.y - float(px[1]) - 96.0 - 24.0)
+	return Rect2(view.x - 44.0, top, 18.0, maxf(bottom - top, 120.0))
+
 func _draw() -> void:
 	var view := size
 	var k := stage_at(maxi(_tick, 1))
 	var st: Dictionary = plan.stages[k]
 	# the thermometer on the right, 0–1000 bottom to top
-	var bar := Rect2(view.x - 44.0, pot_point.y - 150.0, 18.0, 300.0)
+	var bar := thermometer_rect()
 	var y_of := func(v: float) -> float: return bar.end.y - bar.size.y * clampf(v / 1000.0, 0.0, 1.0)
 	draw_style_box(UiStyleBox.make(Color(UiTokens.COLOR_SURFACE, 0.95), 9.0), bar.grow(3.0))
 	var band := Rect2(bar.position.x, y_of.call(float(st.hi)), bar.size.x, y_of.call(float(st.lo)) - y_of.call(float(st.hi)))

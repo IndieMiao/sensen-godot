@@ -195,13 +195,13 @@ func _compose() -> void:
 	_layer.add_child(drawer)
 	card = UiPotCard.new()
 	card.name = "PotCard"
-	_layer.add_child(card)
 	chip = _game_chip()
-	_layer.add_child(chip)
+	card.add_footer(chip)
+	_layer.add_child(card)
 	_refresh_card()
 
 ## The A′ card for what the drawer has chosen: the ingredients (×N; Experiment's with ✕), the dish and its time, and the
-## minigame's chip under it (增补).
+## minigame's chip in it under the dish (增补).
 func _refresh_card() -> void:
 	if card == null or drawer == null: return
 	var slots: Array = []
@@ -266,16 +266,13 @@ func _set_chip(kind: String) -> void:
 	(chip.find_child("Icon", true, false) as TextureRect).texture = Glyphs.game_icon(kind)
 	(chip.find_child("Name", true, false) as Label).text = str(KitchenCopy.GAMES.get(kind, kind))
 
-## The card centred under the pot, its bottom 8 over the drawer (LOCK-20 ⑤); the chip on its lower edge.
+## The card centred under the pot, its bottom 8 over the drawer (LOCK-20 ⑤); the chip is its last row.
 func _place_card() -> void:
 	if card == null: return
 	var view: Vector2 = room.get_viewport().get_visible_rect().size
 	card.reset_size()
 	var bottom := (view.y - drawer.height - drawer.safe_bottom - 8.0) if is_instance_valid(drawer) else pot_screen().y + 150.0
 	card.position = Vector2((view.x - card.size.x) * 0.5, bottom - card.size.y - 10.0)
-	if chip:
-		chip.reset_size()
-		chip.position = Vector2((view.x - chip.size.x) * 0.5, card.position.y + card.size.y - chip.size.y * 0.5)
 
 func _on_cook(recipe: String, pick: Dictionary) -> void:
 	if phase != Phase.COMPOSE or room.busy: return
@@ -529,9 +526,9 @@ func _wait() -> void:
 	card = UiPotCard.new()
 	card.name = "PotCard"
 	card.show_result(KitchenCopy.dish_name(str(p.recipe)), int(room.rules.kitchen.recipes.get(str(p.recipe), {}).get("tier", 0)))
-	_layer.add_child(card)
 	chip = _game_chip()
-	_layer.add_child(chip)
+	card.add_footer(chip)
+	_layer.add_child(card)
 	_set_chip(str(p.game.kind))
 	_pot_tap = Control.new()
 	_pot_tap.name = "PotTap"
@@ -572,9 +569,6 @@ func _process(_dt: float) -> void:
 		if card:
 			card.reset_size()
 			card.position = Vector2(mouth.x - card.size.x * 0.5, mouth.y + 170.0)
-			if chip:
-				chip.reset_size()
-				chip.position = Vector2(mouth.x - chip.size.x * 0.5, card.position.y + card.size.y - chip.size.y * 0.5)
 	if phase == Phase.COMPOSE: _place_card()
 	if _stove_chip: _place_switch()
 

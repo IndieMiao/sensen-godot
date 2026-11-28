@@ -148,6 +148,8 @@ func _run() -> void:
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
 	await _reveal_tap()
+	_reveal_tiers()
+	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -168,6 +170,46 @@ func _reveal_tap() -> void:
 	_check(sent[0] == 1, "a later tap sends the plate on")
 	r.queue_free()
 
+## `inner`'s rect lies within `outer`'s, both laid out.
+func _inside(inner: Control, outer: Control) -> bool:
+	return inner.size.x > 0.0 and outer.get_global_rect().grow(0.5).encloses(inner.get_global_rect())
+
+## WCAG contrast of two opaque colours.
+func _contrast(a: Color, b: Color) -> float:
+	var lum := func(c: Color) -> float:
+		var ch := [c.r, c.g, c.b].map(func(v: float) -> float: return v / 12.92 if v <= 0.03928 else pow((v + 0.055) / 1.055, 2.4))
+		return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+	var la: float = lum.call(a)
+	var lb: float = lum.call(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+## The reveal's tier word reads on the dimmed scene: all three at least 3:1 on the scrimmed kitchen V-839 measured
+## (#684830), on a dark outline.
+func _reveal_tiers() -> void:
+	var script: GDScript = load("res://scenes/dynamic_farm/cook_reveal.gd")
+	for q in 3:
+		var c: Color = script.tier_color(q)
+		_check(_contrast(c, Color("684830")) >= 3.0, "the %s tier word is at least 3:1 on the dimmed scene (%.2f)" % [q, _contrast(c, Color("684830"))])
+	var r: Control = script.new("carrot_cake", 0, Vector2(180, 230))
+	root.add_child(r)
+	var word := r.get_node("Tier") as Label
+	_check(word.get_theme_constant(&"outline_size") > 0 and _contrast(word.get_theme_color(&"font_color"), word.get_theme_color(&"font_outline_color")) >= 7.0,
+		"Normal on its dark outline")
+	r.free()
+
+## The order game's tray: every step and decoy has its own icon, none P0's stand-in sprout (V-839: Sugar, Oil and
+## Cabbage were all the sprout).
+func _tray_icons() -> void:
+	var copy: GDScript = load("res://modules/dynamic_farm/kitchen_copy.gd")
+	var sprout: Texture2D = load("res://assets/p0/icons/field.svg")
+	var ids := ["water", "oil", "sugar", "salt", "crop_cabbage", "crop_potato", "crop_carrot", "crop_corn", "crop_wheat",
+		"crop_pumpkin", "egg", "milk", "wild_herb"]
+	var seen := {}
+	for id: String in ids:
+		var t: Texture2D = copy.item_icon(id)
+		_check(t != null and t != sprout and not seen.has(t), "%s has its own icon in the tray" % id)
+		seen[t] = id
+
 ## One dish from compose to the bag: cook, the round plays itself, Done, wait, the clock moves past ready, collect,
 ## reveal, stash.
 func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String) -> void:
@@ -177,8 +219,14 @@ func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String)
 	k.drawer.select(recipe)
 	_check(k.drawer.cook_reason() == "", "%s: Cook can go (%s)" % [recipe, k.drawer.cook_reason()])
 	_check(k.card.result_title() != "" and k.chip.visible, "%s: the A′ card names the dish and its game's chip" % recipe)
+	_check(await _wait_for(func(): return _inside(k.chip, k.card), 2.0), "%s: the chip sits inside the A′ card (V-839)" % recipe)
 	k.drawer.cook_button.activated.emit()
 	_check(await _wait_for(func(): return is_instance_valid(k.game)), "%s: the round starts" % recipe)
+	if kind == "heat":
+		var bar: Rect2 = k.game.thermometer_rect()
+		var keys_top: float = (k.game.find_child("Heat_Off", true, false) as Control).position.y
+		_check(bar.position.y > k.game.top_y + 34.0 and bar.end.y < keys_top and bar.size.y >= 120.0,
+			"heat: the thermometer (%s) stays under the HUD and the stages (%.0f) and over the keys (%.0f) (V-839)" % [bar, k.game.top_y, keys_top])
 	var pot: Dictionary = Kitchen.pot_on(room.farm, 1)
 	_check(pot.get("game", {}).get("kind") == kind and pot.recipe == recipe, "%s: the server's pot plays %s" % [recipe, kind])
 	_check(room.farm.bag.hash() != bag_before.hash(), "%s: the ingredients were taken" % recipe)
@@ -186,6 +234,8 @@ func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String)
 	await _wait_for(func(): return not room.busy)
 	pot = Kitchen.pot_on(room.farm, 1)
 	_check(pot.get("inputs") is Array and not (pot.inputs as Array).is_empty(), "%s: the round's inputs are in the save" % recipe)
+	_check(await _wait_for(func(): return is_instance_valid(k.chip) and k.chip.visible and _inside(k.chip, k.card), 2.0),
+		"%s: waiting, the chip sits inside the card" % recipe)
 	var want := CookGames.judge(pot.game, pot.inputs)
 	clock[0] += int(pot.ready_at) + 10 - int(store.now_ms.call())
 	room.clock_offset = int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)
