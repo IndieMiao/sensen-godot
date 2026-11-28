@@ -3,7 +3,7 @@ extends SceneTree
 ## also run by server/test/parcels/farm.test.ts: buying from each crop's level, sowing, watering, ripening, selling, the
 ## cows' 5 corn and the barn owners' 10 corn), malformed crop levels and barn grants refused as the server refuses them,
 ## each crop's own six stages from C-230's models (owner SEN-Q-346), the seed the key sows, the items' names and icons,
-## and Jasmine's shelf (one row a seed, two shown, `Farm Lv2 needed` below a crop's level).
+## and Jasmine's shelf (one row a seed, two and a half shown, `Farm Lv2 needed` below a crop's level).
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_crops.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const CropArt = preload("res://modules/dynamic_farm/parcel_crop_art.gd")
@@ -182,7 +182,7 @@ func _guide() -> void:
 	_check(Guide.text_for("harvest", farm, T0) == Guide.text("harvest") and Guide.text("harvest") == "Your carrot is ripe. Press Harvest!", "guide: a ripe carrot as before")
 	_check(Guide.text_for("till", farm, T0) == Guide.text("till"), "guide: other lines unchanged")
 
-## Jasmine's shelf: a row per seed in the rules' order, two shown (the rest scroll), the level before the coins.
+## Jasmine's shelf: a row per seed in the rules' order, two and a half shown (C-232's shelf; the rest scroll), the level before the coins.
 func _shelf() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.empty_state()
@@ -191,10 +191,10 @@ func _shelf() -> void:
 		rules.economy.buy_prices)
 	root.add_child(counter)
 	await process_frame
-	var ids: Array = []
-	for row: UiShopRow in counter.shelf.get_children(): ids.append(str(row.name).trim_prefix("Buy_"))
+	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows two and a half rows past two (its scroll).
+	var ids: Array = counter.shelf_ids()
 	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"], "shelf: a row per seed: %s" % [ids])
-	_check(counter.shelf_box.custom_minimum_size.y == 2 * Counter.SHELF_ROW_H and counter.shelf_box is TouchScrollContainer, "shelf: two rows shown, the rest scroll")
+	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: two and a half rows shown, the rest scroll")
 	var label := func(id: String) -> String: return str(counter.buy_spec(id).buttons[0].label)
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
 	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: level 1 buys wheat and potato seeds")

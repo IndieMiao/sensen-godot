@@ -5,10 +5,11 @@
  * 浇水（C-151）：哪类建筑是井、水桶和一桶浇几格，以及进农场时各发一次的补发（井的蓝图和水桶）；
  * 农场等级（C-152）：在 Scott 处升到下一级花的金币和材料、升到这一级后各类建筑最多几栋、升级时送的物品；
  * 驿站委托板（C-191）：单子格、补位和换单时间、每天上限、地板价和完成奖、出哪些单（见 requests.ts）；
- * 种子兜底（C-197）：没钱、没种子、没作物时 Jasmine 每天送的种子（见 seed_aid.ts）。
+ * 种子兜底（C-197）：没钱、没种子、没作物时 Jasmine 每天送的种子（见 seed_aid.ts）；
  * 0.4.7 新作物（C-231，数值照 SEN-C-223 报告，所有者 SEN-Q-342 采纳）：小麦、土豆、卷心菜、玉米、南瓜，种子在 Jasmine 处买，
  * 卷心菜和玉米 2 级、南瓜 4 级起才卖（crops.<作物>.min_level）；牛棚改喂 5 根玉米，已有牛棚的老存档进农场时送一次 10 根玉米
- * （building_grants）。
+ * （building_grants）；
+ * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -17,6 +18,7 @@ import path from 'node:path';
 import { parseEnergyRules, type EnergyRules } from './energy.js';
 import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
+import { parseFishingRules, type FishingRules } from './fishing.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -142,6 +144,8 @@ export interface ParcelRules {
   requests?: RequestRules;
   /** C-197 种子兜底；没有这一项等于不送。 */
   seed_aid?: SeedAidRules;
+  /** C-232 码头钓鱼（见 fishing.ts）；没有这一项等于不能钓鱼。 */
+  fishing?: FishingRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -208,6 +212,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseEconomy(r.economy, fail);
   parseRequestRules(r, fail);
   parseSeedAidRules(r, fail);
+  parseFishingRules(r, fail);
   return r;
 }
 

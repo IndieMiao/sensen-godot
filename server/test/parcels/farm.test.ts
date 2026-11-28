@@ -187,8 +187,11 @@ describe('parcel economy (C-58)', () => {
 
   it('ships the C-30#29 numbers: carrot 12, timber 2, wild herb 1, stone 2; 24 h respawn; coop blueprint after the first sale', () => {
     // C-154: the egg (Q-237); C-181: milk, author default awaiting the owner.
-    // C-231: the five new crops at P0's prices, wheat newly set (SEN-C-223 §2, SEN-Q-342).
-    expect(rules.economy.sell_prices).toEqual({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22, wood: 2, wild_herb: 1, stone: 2, egg: 20, milk: 45, wool: 30 });
+    // C-231: the five new crops at P0's prices, wheat newly set (SEN-C-223 §2, SEN-Q-342); C-232: the seven Aquatic Park fish
+    // at their P0 prices (SEN-C-223 §6.1, SEN-Q-342).
+    expect(rules.economy.sell_prices).toEqual({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22,
+      wood: 2, wild_herb: 1, stone: 2, egg: 20, milk: 45, wool: 30,
+      fish_crucian: 3, fish_carp: 4, fish_mullet: 4, fish_perch: 7, fish_bass: 7, fish_mackerel: 8, fish_seabass: 14 });
     expect(rules.economy.gather.respawn_seconds).toBe(24 * 3600);
     expect(Object.fromEntries(Object.entries(rules.economy.gather.sources).map(([k, v]) => [k, [v.item, v.amount]])))
       .toEqual({ tree: ['wood', 1], flower: ['wild_herb', 1], rock: ['stone', 1] });
@@ -363,14 +366,15 @@ describe('parcel buy (C-149)', () => {
     return s;
   };
 
-  it('ships carrot seeds at 9 coins, the P0 seed price; C-231 adds the five new seeds (SEN-C-223 §2, SEN-Q-342)', () => {
-    expect(rules.economy.buy_prices).toEqual({ seed_carrot: 9, seed_wheat: 4, seed_potato: 9, seed_cabbage: 10, seed_corn: 11, seed_pumpkin: 17 });
+  it('ships carrot seeds at 9 coins, the P0 seed price; C-231 adds the five new seeds (SEN-C-223 §2, SEN-Q-342) and C-232 the rods and baits of SEN-C-223 §6.2', () => {
+    expect(rules.economy.buy_prices).toEqual({ seed_carrot: 9, seed_wheat: 4, seed_potato: 9, seed_cabbage: 10, seed_corn: 11, seed_pumpkin: 17,
+      rod_reed: 80, rod_carbon: 600, bait_worm: 2, bait_lure: 6 });
     const p0 = JSON.parse(readFileSync(path.resolve(DEFAULT_CONTENT_DIR, '..', '..', 'p0', 'p0_content.json'), 'utf8'));
     const carrot = p0.crops.find((c: { id: string }) => c.id === 'crop_carrot');
     expect(carrot.seed).toBe('seed_carrot');
     expect(rules.economy.buy_prices[carrot.seed]).toBe(carrot.seed_price);
-    // Selling prices are unchanged by C-149; the egg is C-154 (Q-237), milk C-181, the new crops C-231.
-    expect(rules.economy.sell_prices).toEqual({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22, egg: 20, milk: 45, wool: 30, wood: 2, wild_herb: 1, stone: 2 });
+    // Selling prices are unchanged by C-149; the egg is C-154 (Q-237), milk C-181, the new crops C-231, the fish C-232.
+    expect(rules.economy.sell_prices).toMatchObject({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22, egg: 20, milk: 45, wool: 30, wood: 2, wild_herb: 1, stone: 2 });
   });
 
   it('refuses out-of-bounds buy prices at load time; an economy without buy_prices sells nothing', () => {
