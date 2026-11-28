@@ -13,8 +13,12 @@
  *   第 3 份起不回（照 P0 mealValue）；当天吃回的合计不超过 meals.daily_cap（有保温柜 cabinet_cap），一次最多吃到体力上限 + over_max。
  *   超出上限那部分照 P0 仍计入当天的量。
  * - 菜的售价照数值表 4.2 每道菜按品质写死（recipes.<菜>.sell），在 Jasmine 那里照常 sell。
- * - 厨房升级（调料架、保温柜、厨房扩建）的购买在 SEN-C-225；这里只按存档 kitchen.upgrades 里有没有生效：
+ * - 厨房升级（调料架、保温柜、厨房扩建）按存档 kitchen.upgrades 里有没有生效：
  *   调料架放宽三种小游戏的判定区、解锁 unlock=spice_rack 的菜；保温柜把吃菜上限提到 cabinet_cap；扩建多一口灶、解锁 unlock=extension 的菜。
+ * - 购买（SEN-C-225，数值照数值表 4.3，规则 upgrades）：buy_kitchen_upgrade 在 Scott 处一次装好，不进背包、不用摆放。要有小屋，
+ *   每样只能买一次；先核等级（min_level），再按规则先后核材料，最后核金币，不够整批拒绝。三样互不依赖。
+ * - 保温柜存菜（SEN-C-225，C-220 设计说明 §4，照 P0 的收菜顺序）：有保温柜后出锅的菜先进柜（kitchen.cabinet，最多 cabinet 份），
+ *   柜满进背包。eat 带 from: 'cabinet' 吃柜里的；cabinet_take 把柜里的一份拿进背包（卖菜、交委托都从背包）。
  * “人在灶前”由客户端限定，服务端核实有小屋。存档 farm.kitchen 是在 v1 上追加的可选字段：旧存档没有时按空厨房读（kitchenOf），版本号不变。
  */
 import { dayKey, maxEnergy } from './energy.js';
@@ -37,9 +41,15 @@ export interface RecipeRule {
   tier: number; items: Record<string, number>; style: string; game?: GameKind;
   steps?: string[]; stages?: string[]; bars?: string[]; unlock?: KitchenUpgrade; sell: [number, number, number];
 }
+/** 一项厨房升级的价格（SEN-C-225）：金币、材料（物品 → 个数）、要农场几级。 */
+export interface UpgradeRule { coins: number; items: Record<string, number>; min_level: number }
 export interface KitchenRules {
   stoves: { base: number; extension: number };
   meals: { daily_cap: number; cabinet_cap: number; over_max: number };
+  /** SEN-C-225：在 Scott 处买的厨房升级；没写的那项买不了。 */
+  upgrades?: Partial<Record<KitchenUpgrade, UpgradeRule>>;
+  /** SEN-C-225：保温柜存几份菜；没有这一项（或 0）就不存，菜照常进背包。 */
+  cabinet?: number;
   /** 菜档 → 出锅秒数、三档品质回的体力。 */
   tiers: Record<string, { cook_seconds: number; energy: [number, number, number] }>;
   /** 按组的原料：组名 → 能用的物品（“任意普通鱼”等）。 */
@@ -64,18 +74,22 @@ export interface KitchenState {
   /** 上一锅的序号，新锅的种子用它和开锅时间算。 */
   cook_seq: number;
   meals: MealsState;
+  /** SEN-C-225：保温柜里的菜，物品编号（dish_<菜>[@品质]）→ 份数。 */
+  cabinet: Record<string, number>;
 }
 
 export type KitchenCommand =
   | { type: 'cook'; stove: number; recipe: string; pick?: Record<string, string> }
   | { type: 'cook_inputs'; stove: number; inputs: unknown[] }
   | { type: 'collect_dish'; stove: number }
-  | { type: 'eat'; item: string };
-export const KITCHEN_COMMANDS = ['cook', 'cook_inputs', 'collect_dish', 'eat'] as const;
+  | { type: 'eat'; item: string; from?: 'cabinet' }
+  | { type: 'buy_kitchen_upgrade'; upgrade: string }
+  | { type: 'cabinet_take'; item: string };
+export const KITCHEN_COMMANDS = ['cook', 'cook_inputs', 'collect_dish', 'eat', 'buy_kitchen_upgrade', 'cabinet_take'] as const;
 
 type Refusal = { code: string; detail?: Record<string, unknown> };
 
-export const emptyKitchen = (): KitchenState => ({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} } });
+export const emptyKitchen = (): KitchenState => ({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} }, cabinet: {} });
 
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
@@ -100,6 +114,14 @@ export function parseKitchenRules(r: ParcelRules, fail: (what: string) => never)
   if (!isMap(k.stoves) || !count(k.stoves.base, 1, MAX_STOVES) || !count(k.stoves.extension, k.stoves.base, MAX_STOVES)) fail('kitchen.stoves 不对');
   const m = k.meals;
   if (!isMap(m) || !count(m.daily_cap, 0, 10_000) || !count(m.cabinet_cap, m.daily_cap, 10_000) || !count(m.over_max, 0, 10_000)) fail('kitchen.meals 不对');
+  if (k.upgrades !== undefined) {
+    if (!isMap(k.upgrades)) fail('kitchen.upgrades 不对');
+    for (const [u, rule] of Object.entries(k.upgrades))
+      if (!(KITCHEN_UPGRADES as readonly string[]).includes(u) || !isMap(rule) || !count(rule.coins, 0, 1_000_000_000) || !count(rule.min_level, 1, 1000)
+        || !isMap(rule.items) || Object.keys(rule.items).length > 8 || !Object.entries(rule.items).every(([item, n]) => isId(item) && count(n, 1, 100_000)))
+        fail(`kitchen.upgrades.${u} 不对`);
+  }
+  if (k.cabinet !== undefined && !count(k.cabinet, 0, 1000)) fail('kitchen.cabinet 不对');
   if (!isMap(k.tiers) || !Object.keys(k.tiers).length) fail('kitchen.tiers 不对');
   for (const [tier, t] of Object.entries(k.tiers))
     if (!/^[1-9]$/.test(tier) || !isMap(t) || !count(t.cook_seconds, 0, 3600) || !Array.isArray(t.energy) || t.energy.length !== 3
@@ -192,6 +214,7 @@ export function kitchenOf(raw: unknown): KitchenState {
     if (count(m.energy, 0, 1_000_000)) k.meals.energy = m.energy;
     if (isMap(m.eaten)) for (const [r, n] of Object.entries(m.eaten)) if (isId(r) && count(n, 1, 1_000_000)) k.meals.eaten[r] = n;
   }
+  if (isMap(raw.cabinet)) for (const [item, n] of Object.entries(raw.cabinet)) if (parseDish(item) && count(n, 1, 1_000_000)) k.cabinet[item] = n;
   return k;
 }
 
@@ -202,6 +225,29 @@ export const stoveCount = (k: KitchenRules, s: ParcelFarmState): number => hasUp
 export const mealCap = (k: KitchenRules, s: ParcelFarmState): number => hasUpgrade(s, 'warming_cabinet') ? k.meals.cabinet_cap : k.meals.daily_cap;
 /** 这道菜解锁了没有：没写 unlock 的起步就会，写了的要有那项厨房升级。 */
 export const unlocked = (s: ParcelFarmState, rec: RecipeRule): boolean => rec.unlock === undefined || hasUpgrade(s, rec.unlock);
+/** 保温柜能存几份：有保温柜时规则的 cabinet，否则 0。 */
+export const cabinetCap = (k: KitchenRules, s: ParcelFarmState): number => hasUpgrade(s, 'warming_cabinet') ? k.cabinet ?? 0 : 0;
+/** 保温柜里现有几份菜。 */
+export const cabinetCount = (s: ParcelFarmState): number => Object.values(s.kitchen.cabinet).reduce((a, b) => a + b, 0);
+
+/**
+ * 能不能买这项厨房升级（SEN-C-225），能买返回 null。先后：规则里没有 UNKNOWN_UPGRADE、已有 ALREADY_BUILT、没小屋 NO_HOUSE、
+ * 不到等级 CONDITION_NOT_MET {level, min_level}、材料按规则先后 NOT_ENOUGH {item, have, need}、金币 NOT_ENOUGH_COINS {coins, need}。
+ * 客户端 parcel_kitchen.gd upgrade_refusal 同序。
+ */
+export function upgradeRefusal(k: KitchenRules, s: ParcelFarmState, upgrade: string, hasHouse: boolean): Refusal | null {
+  const rule = (KITCHEN_UPGRADES as readonly string[]).includes(upgrade) ? k.upgrades?.[upgrade as KitchenUpgrade] : undefined;
+  if (!rule) return { code: 'UNKNOWN_UPGRADE', detail: { upgrade } };
+  if (hasUpgrade(s, upgrade as KitchenUpgrade)) return { code: 'ALREADY_BUILT', detail: { upgrade } };
+  if (!hasHouse) return { code: 'NO_HOUSE' };
+  if (s.level < rule.min_level) return { code: 'CONDITION_NOT_MET', detail: { level: s.level, min_level: rule.min_level } };
+  for (const [item, need] of Object.entries(rule.items)) {
+    const have = s.bag[item] ?? 0;
+    if (have < need) return { code: 'NOT_ENOUGH', detail: { item, have, need } };
+  }
+  if (s.coins < rule.coins) return { code: 'NOT_ENOUGH_COINS', detail: { coins: s.coins, need: rule.coins } };
+  return null;
+}
 
 /** 当天的吃菜记录；换了玩家日就清零（就地改 s.kitchen.meals）。 */
 export function mealsToday(rules: ParcelRules, s: ParcelFarmState, now: number): MealsState {
@@ -286,7 +332,12 @@ export function parseKitchenCommand(c: Record<string, unknown>): KitchenCommand 
     case 'collect_dish':
       return stove() ? { type: 'collect_dish', stove: c.stove as number } : null;
     case 'eat':
-      return typeof c.item === 'string' && c.item.length <= 80 ? { type: 'eat', item: c.item } : null;
+      if (typeof c.item !== 'string' || c.item.length > 80 || (c.from !== undefined && c.from !== 'bag' && c.from !== 'cabinet')) return null;
+      return c.from === 'cabinet' ? { type: 'eat', item: c.item, from: 'cabinet' } : { type: 'eat', item: c.item };
+    case 'buy_kitchen_upgrade':
+      return typeof c.upgrade === 'string' && c.upgrade.length <= 64 ? { type: 'buy_kitchen_upgrade', upgrade: c.upgrade } : null;
+    case 'cabinet_take':
+      return typeof c.item === 'string' && c.item.length <= 80 ? { type: 'cabinet_take', item: c.item } : null;
     default:
       return undefined;
   }
@@ -341,26 +392,51 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
       if (!p) return { code: 'NO_POT', detail: { stove: c.stove } };
       if (now < p.ready_at) return { code: 'NOT_READY', detail: { ready_at: p.ready_at } };
       const dish = dishId(p.recipe, cookResult(p).tier);
-      s.bag[dish] = (s.bag[dish] ?? 0) + 1;
+      // SEN-C-225：有保温柜、柜里还有空，先进柜；否则进背包。
+      const into = cabinetCount(s) < cabinetCap(k, s) ? s.kitchen.cabinet : s.bag;
+      into[dish] = (into[dish] ?? 0) + 1;
       s.kitchen.pots = s.kitchen.pots.filter(x => x !== p);
       return null;
     }
     case 'eat': {
       const dish = parseDish(c.item);
       if (!dish || !Object.hasOwn(k.recipes, dish.recipe)) return { code: 'NOT_EDIBLE', detail: { item: c.item } };
-      if (!((s.bag[c.item] ?? 0) > 0)) return { code: 'NOT_ENOUGH', detail: { item: c.item, have: 0, need: 1 } };
+      // SEN-C-225：from: 'cabinet' 吃保温柜里的那份。
+      const from = c.from === 'cabinet' ? s.kitchen.cabinet : s.bag;
+      if (!((from[c.item] ?? 0) > 0)) return { code: 'NOT_ENOUGH', detail: { item: c.item, have: 0, need: 1, ...(c.from ? { from: c.from } : {}) } };
       const e = s.energy!, top = maxEnergy(rules, s);
       if (e.value >= top) return { code: 'ENERGY_FULL' };
       const value = mealValue(rules, s, c.item, now);
       const meals = mealsToday(rules, s, now);
       const counted = Math.max(0, Math.min(value, mealCap(k, s) - meals.energy));
       const gain = Math.max(0, Math.min(counted, top + k.meals.over_max - e.value));
-      s.bag[c.item] -= 1;
-      if (s.bag[c.item] <= 0) delete s.bag[c.item];
+      from[c.item] -= 1;
+      if (from[c.item] <= 0) delete from[c.item];
       meals.eaten[dish.recipe] = (meals.eaten[dish.recipe] ?? 0) + 1;
       meals.energy += counted;
       e.value += gain;
       if (e.value >= top) e.at = now;
+      return null;
+    }
+    case 'buy_kitchen_upgrade': {
+      // 在 Scott 处（客户端限定）：服务端核实条件，扣材料和金币，记下得到的时间。
+      const refusal = upgradeRefusal(k, s, c.upgrade, hasHouse);
+      if (refusal) return refusal;
+      const rule = k.upgrades![c.upgrade as KitchenUpgrade]!;
+      for (const [item, n] of Object.entries(rule.items)) {
+        s.bag[item] -= n;
+        if (s.bag[item] <= 0) delete s.bag[item];
+      }
+      s.coins -= rule.coins;
+      s.kitchen.upgrades[c.upgrade] = now;
+      return null;
+    }
+    case 'cabinet_take': {
+      // 柜里的一份进背包（在保温柜前，客户端限定）。
+      if (!((s.kitchen.cabinet[c.item] ?? 0) > 0)) return { code: 'NOT_ENOUGH', detail: { item: c.item, have: 0, need: 1, from: 'cabinet' } };
+      s.kitchen.cabinet[c.item] -= 1;
+      if (s.kitchen.cabinet[c.item] <= 0) delete s.kitchen.cabinet[c.item];
+      s.bag[c.item] = (s.bag[c.item] ?? 0) + 1;
       return null;
     }
   }

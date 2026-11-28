@@ -63,6 +63,8 @@ extends RefCounted
 ## C-224 (0.4.7) the cottage kitchen, ParcelKitchen's (server kitchen.ts): `cook` / `cook_inputs` / `collect_dish` on the
 ## cottage's stoves with the minigames judged by replay, `eat` a dish for Energy (the day's cap, 50 over Max), dishes sold at
 ## their recipe's price. All free; the save's `kitchen` (absent before it: an empty kitchen).
+## SEN-C-225 (0.4.7): `buy_kitchen_upgrade` at Scott's (the spice rack, warming cabinet and kitchen wing, built at once) and
+## the warming cabinet keeping dishes (`eat` from: "cabinet", `cabinet_take`), ParcelKitchen's too.
 ## C-232 (0.4.7): fishing at the Aquatic Park pier is ParcelFishing's (parcel_fishing.gd, server fishing.ts): `visit_pier`,
 ## `cast_line`, `reel_line`, `cancel_line`, the save's optional `fishing` (absent before it: never fished) and the tackle
 ## limits on `buy` (one rod of each kind, a day's baits, Lv4 for the Carbon Rod and the Spinner).
@@ -73,8 +75,8 @@ const MAX_CELLS := 8192
 const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
-	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "visit_pier", "cast_line",
-	"reel_line", "cancel_line"]
+	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
+	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -1347,8 +1349,9 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				var outcome := _request_command(rule_set, next, command, now)
 				failure = outcome.code
 				detail = outcome.detail
-			"cook", "cook_inputs", "collect_dish", "eat":
+			"cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade", "cabinet_take":
 				# C-224: in the cottage (the room keeps the drawer there); the server checks the cottage, stove, pot, time and bag.
+				# SEN-C-225: the kitchen upgrades at Scott's (level, Timber and Stone, coins); a dish out of the warming cabinet.
 				var outcome := Kitchen.apply_command(rule_set, next, command, now, has_home(next), max_energy(rule_set, next), day_key(rule_set, now))
 				failure = outcome.code
 				detail = outcome.detail

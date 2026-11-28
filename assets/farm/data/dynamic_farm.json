@@ -136,6 +136,12 @@
   "kitchen": {
     "stoves": {"base": 1, "extension": 2},
     "meals": {"daily_cap": 100, "cabinet_cap": 150, "over_max": 50},
+    "upgrades": {
+      "spice_rack": {"coins": 800, "items": {"wood": 10, "stone": 10}, "min_level": 3},
+      "warming_cabinet": {"coins": 1500, "items": {"wood": 20, "stone": 15}, "min_level": 4},
+      "extension": {"coins": 3000, "items": {"wood": 40, "stone": 30}, "min_level": 5}
+    },
+    "cabinet": 6,
     "tiers": {
       "1": {"cook_seconds": 5, "energy": [20, 25, 30]},
       "2": {"cook_seconds": 15, "energy": [40, 45, 50]},

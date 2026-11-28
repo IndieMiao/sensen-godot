@@ -12,7 +12,7 @@ import { MemoryStore } from '../../src/http/memory_store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { judgeGame, type CookPlan } from '../../src/parcels/cook_games.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { dishId, gameOf, kitchenOf, mealValue, parseDish, sellPrice } from '../../src/parcels/kitchen.js';
+import { cabinetCap, dishId, gameOf, kitchenOf, mealValue, parseDish, sellPrice, upgradeRefusal } from '../../src/parcels/kitchen.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { botInputs } from '../../tools/cook_bot.js';
@@ -164,7 +164,7 @@ describe('kitchen commands (C-224)', () => {
     expect(kitchenOf(null)).toEqual(kitchenOf({ pots: 'x', meals: { day: 'today' }, upgrades: { oven: 1 }, cook_seq: -1 }));
     const old = { ...emptyFarm() } as Partial<ParcelFarmState>;
     delete old.kitchen;
-    expect(withEconomy(old as ParcelFarmState).kitchen).toEqual({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} } });
+    expect(withEconomy(old as ParcelFarmState).kitchen).toEqual({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} }, cabinet: {} });
   });
 
   it('the command shapes: stove 1–8, an id recipe, picks of groups; anything else is refused before it runs', () => {
@@ -173,6 +173,88 @@ describe('kitchen commands (C-224)', () => {
     for (const bad of [{ type: 'cook', stove: 0, recipe: 'x' }, { type: 'cook', stove: 9, recipe: 'x' }, { type: 'cook', stove: 1, recipe: 'X!' },
       { type: 'cook', stove: 1, recipe: 'x', pick: { common_fish: 'fish_carp' } }, { type: 'cook_inputs', stove: 1, inputs: 'x' },
       { type: 'cook_inputs', stove: 1, inputs: Array(201).fill(1) }, { type: 'collect_dish' }, { type: 'eat' }])
+      expect(parseFarmCommands([bad])).toBeNull();
+  });
+});
+
+/**
+ * SEN-C-225：三张厨房升级蓝图在 Scott 处买（数值表 4.3，所有者 SEN-Q-342）：条件或金币不够不能买、不能重复买、
+ * 买到的效果存进存档，读回（重进）仍在；有保温柜后菜先进柜，柜里的能吃、能拿进背包。
+ */
+describe('kitchen upgrades bought at Scott’s (SEN-C-225)', () => {
+  const at = (level: number, coins: number, bag: Record<string, number>) => ({ ...home(bag), level, coins });
+  const buy = (upgrade: string): FarmCommand => ({ type: 'buy_kitchen_upgrade', upgrade });
+
+  it('the shipped prices are table 4.3’s: 800 / 1,500 / 3,000 coins, Timber and Stone, at Lv3 / 4 / 5; the cabinet keeps 6', () => {
+    expect(k.upgrades).toEqual({
+      spice_rack: { coins: 800, items: { wood: 10, stone: 10 }, min_level: 3 },
+      warming_cabinet: { coins: 1500, items: { wood: 20, stone: 15 }, min_level: 4 },
+      extension: { coins: 3000, items: { wood: 40, stone: 30 }, min_level: 5 },
+    });
+    expect(k.cabinet).toBe(6);
+  });
+
+  it('malformed upgrade rules are refused at start-up', () => {
+    const bad = (edit: (r: any) => void) => { const r = raw(); edit(r); return () => parseParcelRules(r); };
+    expect(bad(r => { r.kitchen.upgrades.pantry = { coins: 1, items: {}, min_level: 1 }; })).toThrow(/pantry/);
+    expect(bad(r => { r.kitchen.upgrades.spice_rack.coins = -1; })).toThrow(/spice_rack/);
+    expect(bad(r => { r.kitchen.upgrades.spice_rack.items = { 'Wood!': 1 }; })).toThrow(/spice_rack/);
+    expect(bad(r => { r.kitchen.upgrades.extension.min_level = 0; })).toThrow(/extension/);
+    expect(bad(r => { r.kitchen.cabinet = 1.5; })).toThrow(/cabinet/);
+  });
+
+  it('short of the level, a material or the coins: refused in that order and nothing taken; bought once only', () => {
+    const rich = { wood: 99, stone: 99 };
+    for (const [s, upgrade, code] of [
+      [at(2, 9000, rich), 'spice_rack', 'CONDITION_NOT_MET'], [at(3, 9000, rich), 'warming_cabinet', 'CONDITION_NOT_MET'],
+      [at(4, 9000, rich), 'extension', 'CONDITION_NOT_MET'], [at(5, 9000, { wood: 39, stone: 99 }), 'extension', 'NOT_ENOUGH'],
+      [at(5, 9000, { wood: 99, stone: 29 }), 'extension', 'NOT_ENOUGH'], [at(5, 2999, rich), 'extension', 'NOT_ENOUGH_COINS'],
+      [at(1, 0, {}), 'oven', 'UNKNOWN_UPGRADE'],
+    ] as const) {
+      const out = applyFarmCommands(rules, s, [buy(upgrade)], T0);
+      expect(out, `${upgrade} at Lv${s.level}`).toMatchObject({ ok: false, code });
+    }
+    const bought = run(at(3, 800, { wood: 10, stone: 10 }), [buy('spice_rack')], T0);
+    expect(bought.coins).toBe(0);
+    expect(bought.bag.wood ?? 0).toBe(0);
+    expect(bought.kitchen.upgrades).toEqual({ spice_rack: T0 });
+    const again = { ...bought, coins: 9000, bag: { ...bought.bag, ...rich } };
+    expect(applyFarmCommands(rules, again, [buy('spice_rack')], T0 + 1)).toMatchObject({ ok: false, code: 'ALREADY_BUILT' });
+    const noHouse = { ...at(3, 900, rich), buildings: [], house: null };
+    expect(upgradeRefusal(k, noHouse, 'spice_rack', false)).toEqual({ code: 'NO_HOUSE' });
+  });
+
+  it('the effects are saved with the farm: after a JSON round trip (re-entering) the second stove, the rack dishes, the 150 cap and the cabinet are still there', () => {
+    const s = run(at(5, 5300, { wood: 70, stone: 55, crop_potato: 2, wild_herb: 1, crop_carrot: 2 }),
+      [buy('spice_rack'), buy('warming_cabinet'), buy('extension')], T0);
+    const reread = withEconomy(JSON.parse(JSON.stringify(s)));
+    expect(reread.kitchen.upgrades).toEqual({ spice_rack: T0, warming_cabinet: T0, extension: T0 });
+    expect(cabinetCap(k, reread)).toBe(6);
+    const cooking = run(reread, [cook('herb_roast_potatoes', 1), cook('carrot_cake', 2)], T0 + 1000);
+    expect(cooking.kitchen.pots.map(p => [p.stove, p.recipe])).toEqual([[1, 'herb_roast_potatoes'], [2, 'carrot_cake']]);
+    expect(cooking.kitchen.pots[0].game).toMatchObject({ kind: 'chop', perfect_ms: k.games.chop.perfect_ms + k.games.chop.rack.perfect_ms });
+    // The collected dish goes into the cabinet, and the cabinet survives a round trip too.
+    const pot = cooking.kitchen.pots[1];
+    const done = run(cooking, [{ type: 'collect_dish', stove: 2 }], pot.ready_at);
+    const dish = dishId('carrot_cake', judgeGame(pot.game, []).tier);
+    expect(done.kitchen.cabinet).toEqual({ [dish]: 1 });
+    expect(done.bag[dish]).toBeUndefined();
+    expect(withEconomy(JSON.parse(JSON.stringify(done))).kitchen.cabinet).toEqual({ [dish]: 1 });
+    const taken = run(done, [{ type: 'cabinet_take', item: dish }], pot.ready_at);
+    expect([taken.kitchen.cabinet, taken.bag[dish]]).toEqual([{}, 1]);
+  });
+
+  it('a malformed cabinet reads as empty, dish ids only', () => {
+    expect(kitchenOf({ cabinet: { dish_carrot_cake: 2, crop_carrot: 1, 'dish_herbal_tea@good': 0, dish_ghost: 1.5 } }).cabinet).toEqual({ dish_carrot_cake: 2 });
+    expect(kitchenOf({ cabinet: [1] }).cabinet).toEqual({});
+  });
+
+  it('the command shapes: an upgrade name, eat from the cabinet, Take one; anything else is refused before it runs', () => {
+    expect(parseFarmCommands([{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack', coins: 0 }, { type: 'eat', item: 'dish_x', from: 'cabinet' },
+      { type: 'eat', item: 'dish_x', from: 'bag' }, { type: 'cabinet_take', item: 'dish_x' }])).toEqual([{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack' },
+      { type: 'eat', item: 'dish_x', from: 'cabinet' }, { type: 'eat', item: 'dish_x' }, { type: 'cabinet_take', item: 'dish_x' }]);
+    for (const bad of [{ type: 'buy_kitchen_upgrade' }, { type: 'buy_kitchen_upgrade', upgrade: 'x'.repeat(65) }, { type: 'eat', item: 'dish_x', from: 'pot' },
+      { type: 'cabinet_take' }, { type: 'cabinet_take', item: 3 }])
       expect(parseFarmCommands([bad])).toBeNull();
   });
 });
@@ -218,12 +300,14 @@ describe('kitchen over HTTP (C-224)', () => {
   const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
   let clock = T0;
   let app: FastifyInstance;
+  let parcelStore: MemoryParcelStore;
   beforeEach(async () => {
     clock = T0;
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: CV });
+    parcelStore = new MemoryParcelStore(id => store.displayNameOf(id));
     app = await buildApp({ store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock, realtimeEnabled: false,
-      parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false } });
+      parcels: { store: parcelStore, rules, reselect: false } });
   });
   afterEach(async () => { await app.close(); });
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -263,5 +347,31 @@ describe('kitchen over HTTP (C-224)', () => {
     const dish = dishId('herbal_tea', judgeGame(pot.game, inputs).tier);
     expect(done.json().parcel.farm.bag[dish]).toBe(1);
     expect(done.json().parcel.farm.kitchen.pots).toEqual([]);
+  });
+  it('SEN-C-225: buy the spice rack at Scott’s, re-read the farm (re-entering): it is still there, and a second buy is refused', async () => {
+    const res = await app.inject({ method: 'POST', url: '/v1/auth/email/register', payload: { email: 'bo@example.com', password: 'correct horse', display_name: 'Bo' } });
+    const { token, player_id } = res.json();
+    expect((await app.inject({ method: 'POST', url: '/v1/parcels/claim', headers: bearer(token), payload: { dataset_version: 'sf-dynamic-farm-20261118-r4', ...A } })).statusCode).toBe(201);
+    await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(token) });
+    const send = (base_version: number, commands: object[]) =>
+      app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(token), payload: { base_version, commands } });
+    expect((await send(1, [{ type: 'place_house', x: 9, y: 9 }])).statusCode).toBe(200);
+    // A farm at Lv3 with 799 coins and the materials (reaching Lv3 by play is parcels.test.ts's; here the save is set up directly).
+    const seeded = await parcelStore.updateFarm(player_id, 2, f => ({ ok: true, state: { ...f, level: 3, coins: 799, bag: { ...f.bag, wood: 10, stone: 10 } } }), clock);
+    expect(seeded.kind).toBe('applied');
+    const short = await send(3, [{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack' }]);
+    expect(short.statusCode).toBe(422);
+    expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH_COINS', detail: { coins: 799, need: 800 }, parcel: { farm_version: 3, farm: { kitchen: { upgrades: {} } } } });
+    await parcelStore.updateFarm(player_id, 3, f => ({ ok: true, state: { ...f, coins: 800 } }), clock);
+    const bought = await send(4, [{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack' }]);
+    expect(bought.statusCode).toBe(200);
+    expect(bought.json().parcel.farm).toMatchObject({ coins: 0, kitchen: { upgrades: { spice_rack: clock } } });
+    expect(bought.json().parcel.farm.bag.wood).toBeUndefined();
+    clock += 60_000;
+    const reread = (await app.inject({ method: 'GET', url: '/v1/parcels/mine', headers: bearer(token) })).json().parcel;
+    expect(reread.farm.kitchen.upgrades).toEqual({ spice_rack: T0 });
+    await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(token) });
+    const again = await send(reread.farm_version, [{ type: 'buy_kitchen_upgrade', upgrade: 'spice_rack' }]);
+    expect(again.json()).toMatchObject({ code: 'ALREADY_BUILT', parcel: { farm: { kitchen: { upgrades: { spice_rack: T0 } } } } });
   });
 });
