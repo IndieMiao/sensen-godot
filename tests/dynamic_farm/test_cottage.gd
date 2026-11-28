@@ -128,8 +128,14 @@ func _run() -> void:
 	k.close()
 	_check(not k.is_open() and room.actor.visible and await _wait_for(func(): return not room.is_focused(), 3.0),
 		"the kitchen closes, the camera eases back, the player is back")
-	# The bag: a dish and its Eat key, eating gives Energy.
+	# The bag: the farm's grid, inside the panel (W-849: five columns ran off the right edge).
 	room.open_bag()
+	var farm_scene: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")  # at run time: P0's scripts need the autoloads
+	var grid: GridContainer = room._bag.body.get_node("BagSlots")
+	_check(grid.columns == farm_scene.BAG_COLUMNS and grid.get_child_count() >= farm_scene.BAG_MIN_SLOTS, "the bag has the farm's %d columns" % grid.columns)
+	var room_for := UiTokens.SIZE_PANEL_W - 2.0 * UiTokens.SIZE_PANEL_PAD
+	_check(grid.get_combined_minimum_size().x <= room_for, "the bag's grid fits the panel (%.0f ≤ %.0f)" % [grid.get_combined_minimum_size().x, room_for])
+	# A dish and its Eat key, eating gives Energy.
 	var dish := ""
 	for id: String in room.farm.bag: if id.begins_with("dish_"): dish = id
 	room.pick_bag_item(dish)
@@ -141,8 +147,26 @@ func _run() -> void:
 	room.close_bag()
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
+	await _reveal_tap()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## The tap that collected the pot does not also dismiss the reveal it opened (W-849: a touch and its emulated mouse
+## press arrive in one frame); a later tap does.
+func _reveal_tap() -> void:
+	var r: Control = (load("res://scenes/dynamic_farm/cook_reveal.gd") as GDScript).new("carrot_cake", 1, Vector2(180, 230))
+	var sent := [0]
+	r.dismissed.connect(func(): sent[0] += 1)
+	root.add_child(r)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	r._gui_input(press)
+	_check(sent[0] == 0, "the collecting tap's twin lands on the new reveal without dismissing it")
+	await process_frame
+	r._gui_input(press)
+	_check(sent[0] == 1, "a later tap sends the plate on")
+	r.queue_free()
 
 ## One dish from compose to the bag: cook, the round plays itself, Done, wait, the clock moves past ready, collect,
 ## reveal, stash.

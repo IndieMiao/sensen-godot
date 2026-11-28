@@ -16,6 +16,7 @@ var _stars := 0.0       # stars stamped so far (0 … 2, eased)
 var _rays := 0.0
 var _word: Label
 var _gone := false
+var _shown_frame := -1  # the frame it appeared in: the collecting tap's own twin (touch + emulated mouse) lands here
 
 func _init(dish_: String, quality_: int, from_: Vector2) -> void:
 	dish = dish_
@@ -26,6 +27,7 @@ func _init(dish_: String, quality_: int, from_: Vector2) -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 
 func _ready() -> void:
+	_shown_frame = Engine.get_process_frames()
 	var fx: Dictionary = Glyphs.fx().get("shell", {}).get("reveal", {})
 	plate = _Plate.new(KitchenCopy.dish_icon(dish))
 	plate.name = "Plate"
@@ -66,6 +68,8 @@ func _process(_dt: float) -> void: queue_redraw()
 func _gui_input(e: InputEvent) -> void:
 	if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
 		accept_event()
+		# The tap that collected the pot (W-849): its emulated mouse press arrives after the reveal is up.
+		if Engine.get_process_frames() == _shown_frame: return
 		dismiss()
 
 ## Sends the plate on once (a tap, or Back).

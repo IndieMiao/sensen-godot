@@ -21,6 +21,9 @@ const Outpost = preload("res://scenes/dynamic_farm/parcel_outpost.gd")
 const KIT := "res://assets/dynamic_farm/cottage_kitchen/"
 const STOVE := "use_stove"
 const CITY := "San Francisco"
+## The bag's grid as the farm's (ParcelFarming.BAG_COLUMNS / BAG_MIN_SLOTS): five columns overflowed the panel (W-849).
+const BAG_COLUMNS := 3
+const BAG_MIN_SLOTS := 9
 
 signal farm_updated(farm: Dictionary, version: int)
 
@@ -404,7 +407,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	return false
 
 # ---------------------------------------------------------------- the bag (eating, as P0's rooms: the Bag alone)
-## The bag over the room: the parcel's items in a five-column grid (as the farm's), a dish's line naming its quality and
+## The bag over the room: the parcel's items in the farm's three-column grid, a dish's line naming its quality and
 ## its Eat key (`Eat · +N Energy`; greyed `Energy full`).
 func open_bag(focus := "") -> void:
 	if _bag != null or farm.is_empty() or kitchen.is_open(): return
@@ -413,7 +416,7 @@ func open_bag(focus := "") -> void:
 	_bag.close_requested.connect(close_bag)
 	var grid := GridContainer.new()
 	grid.name = "BagSlots"
-	grid.columns = 5
+	grid.columns = BAG_COLUMNS
 	grid.add_theme_constant_override(&"h_separation", int(UiTokens.SIZE_PANEL_SLOT_GAP))
 	grid.add_theme_constant_override(&"v_separation", int(UiTokens.SIZE_PANEL_ROW_GAP))
 	_bag.body.add_child(grid)
@@ -450,7 +453,7 @@ func _draw_bag() -> void:
 	var ids: Array = []
 	for id: String in farm.get("bag", {}):
 		if int(farm.bag[id]) > 0 and KitchenCopy.item_name(id) != "": ids.append(id)
-	var count := maxi(15, ceili(ids.size() / 5.0) * 5)
+	var count := maxi(BAG_MIN_SLOTS, ceili(float(ids.size()) / BAG_COLUMNS) * BAG_COLUMNS)
 	for c in grid.get_children(): c.queue_free()
 	_bag_slots = {}
 	for i in count:
