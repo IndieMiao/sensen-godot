@@ -37,6 +37,19 @@ const LINE_PX := 1.5
 const LINE_INK := Color("#2F3A33B3")
 ## The stand-in pier (no SEN-C-233 model): a deck 2.4 m wide and 16 m long out from the entrance, water round it.
 const STAND_IN_WATER_Y := -1.45
+## Reading the save (C-256): a slow device's first frames after the trip stall past ApiClient's 10 s, and Godot's
+## HTTPRequest counts its timeout in real time while it only moves the connection on a frame, so a read sent just before
+## the stall times out without reaching the server. The read waits for CALM_FRAMES frames each within CALM_FRAME_MS (at
+## most SETTLE_FRAMES), and a failed read is tried again READ_TRIES times in all, read_retry_s apart, before the toast;
+## a tap on the water reads again.
+const READ_TRIES := 3
+const READ_RETRY_S := 1.5
+const CALM_FRAMES := 2
+const CALM_FRAME_MS := 250
+const SETTLE_FRAMES := 60
+
+## A read of the save (ensure_farm) has finished: whether the farm is in hand.
+signal farm_ready(ok: bool)
 
 var store: RefCounted
 var parcel_id := ""
@@ -46,6 +59,8 @@ var farm_version := -1
 ## Server time minus this device's clock at the last answer.
 var server_offset := 0
 var busy := false
+## Seconds between the read's tries (tests shorten it).
+var read_retry_s := READ_RETRY_S
 var pier: Node3D
 var walk_polygon := PackedVector2Array()
 var stand_polygon := PackedVector2Array()
@@ -79,6 +94,7 @@ var _joy := Vector2.ZERO
 ## The device's locale while the pier is open (the panel's P0 strings go through L10n, so the pier is English like the
 ## rest of the dynamic farm, C-82#48; the profile page does the same).
 var _locale := ""
+var _reading := false
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -96,7 +112,7 @@ func _ready() -> void:
 	panel.name = "PierFishing"
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
-	_read_farm()
+	ensure_farm()
 
 func _exit_tree() -> void:
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
@@ -336,7 +352,12 @@ func selected_bait() -> Variant:
 func _begin_fishing() -> void:
 	var p := plan
 	plan = {}
-	if p.is_empty() or is_instance_valid(view) or farm.is_empty(): return
+	if p.is_empty() or is_instance_valid(view): return
+	if farm.is_empty() or Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
+		# The save did not come in on the way in (C-256), or the Starter Rod's gift did not: read again, then cast if the
+		# player still stands at this edge point and nothing else began meanwhile.
+		if not await ensure_farm() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
+		if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) > ARRIVE_M + CELL_M: return
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
@@ -385,20 +406,48 @@ func _adopt(result: Dictionary) -> void:
 			farm_version = int(result.get("farm_version", farm_version))
 	if is_inside_tree(): _refresh_bait()
 
-## The save as it stands (no welcome gift); the first visit sends `visit_pier` for the Starter Rod.
-func _read_farm() -> void:
-	if store == null: return
-	var result: Dictionary = await store.read()
-	if not is_inside_tree(): return
-	_adopt(result)
+## The save as it stands (no welcome gift; a GET, so reading again changes nothing), tried again after a failure (C-256);
+## the first visit then sends `visit_pier` for the Starter Rod, which the save gives once (a second is PIER_GIFTED).
+## One read at a time: a call while one runs waits for it. True when the farm is in hand.
+func ensure_farm() -> bool:
+	if _reading: return await farm_ready
+	_reading = true
+	var ok := await _load_farm()
+	_reading = false
+	farm_ready.emit(ok)
+	return ok
+
+func _load_farm() -> bool:
+	if store == null: return false
+	for attempt in READ_TRIES:
+		if not farm.is_empty() or not is_inside_tree(): break
+		if attempt > 0: await get_tree().create_timer(read_retry_s).timeout
+		await _settle()
+		if not is_inside_tree(): return false
+		var result: Dictionary = await store.read()
+		if not is_inside_tree(): return false
+		_adopt(result)
 	if farm.is_empty():
-		toast.show_toast("Could not reach your farm.", ToastLayer.Severity.REFUSED)
-		return
+		if is_inside_tree(): toast.show_toast("Could not reach your farm.", ToastLayer.Severity.REFUSED)
+		return false
 	if Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
 		var gift: Dictionary = await send([{"type": "visit_pier"}])
-		if gift.get("ok", false):
+		if gift.get("ok", false) and is_inside_tree():
 			var rod := str(ParcelFarm.rules().fishing.starter_rod)
 			toast.show_toast("Received %s ×1" % ParcelItems.name_of(rod), ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(rod))
+	return true
+
+## Waits until CALM_FRAMES frames in a row each came within CALM_FRAME_MS of the last (at most SETTLE_FRAMES frames), so
+## a request is not sent into a stalled frame whose real-time gap would use up its timeout before it leaves.
+func _settle() -> void:
+	var last := Time.get_ticks_msec()
+	var calm := 0
+	for i in SETTLE_FRAMES:
+		if calm >= CALM_FRAMES or not is_inside_tree(): return
+		await get_tree().process_frame
+		var now := Time.get_ticks_msec()
+		calm = calm + 1 if now - last <= CALM_FRAME_MS else 0
+		last = now
 
 # ---------------------------------------------------------------- bait chip
 ## The baits the bag holds, in the rules' order.

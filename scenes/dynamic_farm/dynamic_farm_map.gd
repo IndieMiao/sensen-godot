@@ -455,6 +455,9 @@ static func _gap(height: float) -> Control:
 ## hero over the top edge, the question, an optional second line and full-width keys. A scrim tap is `cancel`.
 func _dialog(node_name: String, title: String, line: String, hero: Texture2D, keys: Array, cancel: Callable) -> Control:
 	var overlay := Control.new(); overlay.name = node_name; overlay.hide()
+	# Over the place pins' names (UiMapDestination.NAME_Z, drawn over every disc) and their cards (z 2), so the Aquatic
+	# Park name no longer prints over Sign out (C-256); the travel iris (z 3, added later) still covers it.
+	overlay.z_index = UiMapDestination.NAME_Z + 2
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); _hud.add_child(overlay)
 	var scrim := ColorRect.new(); scrim.name = "Scrim"; scrim.color = UiTokens.COLOR_SCRIM_MODAL
 	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); scrim.mouse_filter = Control.MOUSE_FILTER_STOP
