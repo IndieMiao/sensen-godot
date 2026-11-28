@@ -1225,10 +1225,11 @@ describe.skipIf(!DSN)('PgStore: dynamic farm parcels across processes and restar
       expect((await mine(app, ada)).farm).toEqual({ ...legacy, buildings, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0,
         pail_water: 0, grants: {}, level: 1, energy: full, board: drawn.board, requests_done: 0, seed_aid_day: null });
       // Re-entering an old save gives no first-entry gift; it gets the watering grant (C-151) once, which writes the new fields.
+      // C-231: the barn owners' corn is noted on the same entry, none given (no barn).
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: WATERING, parcel: { farm_version: 5 } });
       const bag = { hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, ...WATERING };
       const entered = { ...legacy, buildings, bag, coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0,
-        grants: { watering: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null };
+        grants: { watering: clock, barn_corn: clock }, level: 1, board: emptyBoard(), requests_done: 0, seed_aid_day: null };
       expect((await pool!.query('SELECT farm_state FROM parcel_claims WHERE parcel_id = $1', [A.parcel_id])).rows[0].farm_state).toEqual(entered);
       expect((await enter(app, ada)).json()).toMatchObject({ granted: false, gift: {}, parcel: { farm_version: 5 } });
       const sold = await command(app, ada, 5, [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
