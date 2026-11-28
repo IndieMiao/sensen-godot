@@ -5,7 +5,8 @@ extends SceneTree
 ## C-181: Scott sells the barn blueprint for 600 coins from farm level 2 (C-192, SEN-Q-282; Buy Barn Blueprint · 600 coins →
 ## claim_blueprint); below level 2 the key reads `Farm Lv2 needed`.
 ## C-182: Scott sells the sheep pen blueprint for 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282): short of
-## requests the key reads `Need N more requests`, then `Farm Lv3 needed`, then the coins.
+## requests the key reads `Need N more requests` (with ` · Farm Lv3` while the level is short too, C-264), then
+## `Farm Lv3 needed`, then the coins. C-264: a locked key on Scott's card is the grey bar, not the lime one.
 ## C-197: Jasmine's seed aid (owner SEN-Q-281): the client rules against the server's on the shared cases
 ## (fixtures/seed_aid_cases.json, also run by server/test/parcels/seed_aid.test.ts) and her greeting giving the seeds.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -122,6 +123,17 @@ func _store_with(bag: Dictionary) -> RefCounted:
 	store.now_ms = func() -> int: return T0
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag, "welcomed_at": T0}), 3)
 	return store
+
+## C-264: the key's bar is drawn in CommandButton Kind=unavailable's grey and ink (LOCK-10), with no white outline.
+func _greyed(key: UiCommandButton) -> bool:
+	var box := key.get_theme_stylebox(&"normal")
+	var fill: Color = box.bg_color if (box is UiStyleBox or box is StyleBoxFlat) else Color.TRANSPARENT
+	return key.has_theme_stylebox_override(&"normal") and fill == UiTokens.COLOR_DISABLED \
+		and key.get_theme_color(&"font_color") == UiTokens.COLOR_SECONDARY and key.get_theme_constant(&"outline_size") == 0
+
+func _grey_bar(key: UiCommandButton, what: String) -> void:
+	_check(key.bar and key.theme_type_variation == UiTokens.BUTTON_CTA_BAR and _greyed(key),
+		"C-264: %s is the grey bar, not the lime of a key that acts" % what)
 
 func _open(who: String, store: RefCounted) -> Control:
 	var town: Control = Town.open(root, who, store, PARCEL, DIR.path_join("met.json"))
@@ -430,6 +442,7 @@ func _barn_blueprint() -> void:
 	_check(town.keys.has("buy_barn") and town.keys.buy_barn.label == "Buy Barn Blueprint · 600 coins", "Scott sells the barn blueprint for 600 coins")
 	_check(town.keys.buy_barn.reason == "Farm Lv2 needed" and town.keys.buy_barn.kind == UiCommandButton.Kind.SECONDARY,
 		"farm level 1 with 999 coins: the key reads `Farm Lv2 needed`, secondary")
+	_grey_bar(town.keys.buy_barn, "the barn key below level 2")
 	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
 	town.keys.buy_barn.unavailable_pressed.emit(town.keys.buy_barn.reason)
 	_check(town.toast.current_text() != "Farm Lv2 needed" and town.keys.buy_barn.has_meta(&"_ui_shake"),
@@ -489,11 +502,17 @@ func _sheep_pen_blueprint() -> void:
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.keys.has("buy_sheep_pen") and town.keys.buy_sheep_pen.label == "Buy Sheep Pen Blueprint · 1200 coins",
 		"Scott sells the sheep pen blueprint for 1,200 coins (%s)" % town.keys.buy_sheep_pen.label)
-	_check(town.keys.buy_sheep_pen.reason == "Need 15 more requests" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.SECONDARY \
+	_check(town.keys.buy_sheep_pen.reason == "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.SECONDARY \
 		and town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY,
-		"no request delivered, level 1, 5,000 coins: the key reads `Need 15 more requests` first, secondary; Upgrade Farm primary")
+		"no request delivered, level 1, 5,000 coins: the key reads `Need 15 more requests · Farm Lv3` (C-264: both), secondary; Upgrade Farm primary")
+	_grey_bar(town.keys.buy_sheep_pen, "the locked sheep pen key")
+	_check(not _greyed(town.keys.upgrade), "C-264: Upgrade Farm, which acts, keeps the bar's lime")
+	var pen_key: UiCommandButton = town.keys.buy_sheep_pen
+	_check(pen_key.get_theme_font("font").get_string_size(pen_key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pen_key.get_theme_font_size("font_size")).x
+		<= pen_key.size.x - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_RIGHT),
+		"C-264: `%s` fits its bar (%.0f wide)" % [pen_key.text, pen_key.size.x])
 	town.keys.buy_sheep_pen.unavailable_pressed.emit(town.keys.buy_sheep_pen.reason)
-	_check(town.toast.current_text() != "Need 15 more requests" and town.keys.buy_sheep_pen.has_meta(&"_ui_shake"),
+	_check(town.toast.current_text() != "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.has_meta(&"_ui_shake"),
 		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
 	var locked: Dictionary = await town.claim_blueprint("sheep_pen")
 	_check(not locked.ok and locked.code == "CONDITION_NOT_MET" and locked.get("detail", {}) == {"requests_done": 0, "min_requests": 15} \
@@ -514,7 +533,8 @@ func _sheep_pen_blueprint() -> void:
 		return why
 	_check(await reason.call(14, 3, 5000) == "Need 1 more request", "14 requests at level 3: `Need 1 more request`")
 	_check(await reason.call(15, 2, 5000) == "Farm Lv3 needed", "15 requests at level 2: `Farm Lv3 needed`")
-	_check(await reason.call(3, 2, 5000) == "Need 12 more requests", "short of both: the requests first")
+	_check(await reason.call(3, 2, 5000) == "Need 12 more requests · Farm Lv3", "short of both: the requests first, then the level (C-264)")
+	_check(await reason.call(14, 2, 5000) == "Need 1 more request · Farm Lv3", "one request and the level short: both")
 	_check(await reason.call(15, 3, 1100) == "Need 100 more coins", "15 requests at level 3, 1,100 coins: `Need 100 more coins`")
 	var leveled: Dictionary = store.read().farm
 	_check(leveled.requests_done == 15 and leveled.level == 3, "the save read back with 15 requests at level 3")

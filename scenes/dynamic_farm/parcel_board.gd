@@ -35,7 +35,9 @@ const _GAP := 8.0
 ## Player-visible copy after P0's board (appendix B.9; BOARD-1 / 3 / DROPPED) for PM to finalise (C-45). Titles by
 ## template: P0's Fresh Greens and Timber Run (req_sys_crop_basic, req_sys_material_wood); the stone and egg requests
 ## are new.
-const COPY := {"title": "Request Board", "loading": "…", "unreachable": "Could not reach your farm.", "retry": "Retry",
+## C-264: `loading` stands in the page (and the Coins row waits) until the save is read; it was a bare `…` for the 4–9 s a
+## phone's first read took (V-861). PM finalises it per C-45.
+const COPY := {"title": "Request Board", "loading": "Loading requests…", "unreachable": "Could not reach your farm.", "retry": "Retry",
 	"open": "Open", "tracked": "Tracked", "ready": "Ready to deliver", "track": "Track", "deliver": "Deliver",
 	"short": "Need %d more %s", "cap": "Requests today %d/%d", "coins": "%d coins", "coins_later": "%d coins · Bonus resets in %s",
 	"today": "Requests today", "next": "Next request", "bonus": "Bonus today", "empty": "No requests",
@@ -173,6 +175,7 @@ static func noun_of(item: String) -> String:
 ## the dropped page stays until Close).
 func refresh(farm_: Dictionary) -> void:
 	farm = farm_
+	coins.visible = not farm.is_empty()
 	var drawn := coins._value.text
 	coins.value = str(int(farm.get("coins", 0)))
 	if _coins_rolling or UiMotion.rolling(coins._value): coins._value.text = drawn
@@ -180,9 +183,11 @@ func refresh(farm_: Dictionary) -> void:
 	if page in ["request", "drop"] and ParcelFarm.request_slot(farm, int(focus.get("id", 0))).is_empty(): page = "list"
 	_draw_page(true)
 
-## The page's line while the farm is being read or could not be (`…`, or the failure with Retry).
+## The page's line while the farm is being read or could not be (`COPY.loading`, or the failure with Retry). Before any
+## save the Coins row is hidden rather than showing 0.
 func show_status(line: String, retry := Callable()) -> void:
 	_clear()
+	coins.visible = not farm.is_empty()
 	page_box.add_child(UiKit.label(line, UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY))
 	if retry.is_valid():
 		var again := UiCommandButton.new(COPY.retry, UiCommandButton.Kind.SECONDARY)

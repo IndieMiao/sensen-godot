@@ -3,6 +3,7 @@ extends SceneTree
 ## contours (SEN-C-233's when it is in the build, else the stand-in pier), the first visit's Starter Rod, a tap on the
 ## water at two different points of the edge walks there and casts toward the tap (the owner on SEN-C-233#50: the
 ## whole edge fishes), the reel plays (auto_play) and the save takes the server-side result, the bait chip, Back to the map.
+## C-241: the cast waits for its bite without a tier or seed and the reel plays on what the read at the bite shows.
 ## C-250: the farm top bar's clay Energy chip (LOCK-06) beside the place shows the save's Energy; a cast takes 5 off it at
 ## once; amber short of a cast, red at 0.
 ## The device runs in Simplified Chinese throughout: the panel's key and hint stay English (W-801's V-773 on C-232).
@@ -192,10 +193,17 @@ func _run() -> void:
 			_check(pier.panel.phase in ["waiting", "hook", "playing"] and chip.energy == full - cost and chip.regen_text().begins_with("+1 in "),
 				"the cast takes %d off the chip at once (%d → %d, %s)" % [cost, full, chip.energy, chip.regen_text()])
 		var t0 := Time.get_ticks_msec()
+		var frames := {"hidden_waits": 0, "shown_reels": 0}
 		await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, func() -> void:
 			seen[pier.panel._primary.text] = true
-			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true)
+			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
+			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
+					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
+				frames.hidden_waits += 1
+			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1)
 		print("tap %d: reel over in %.1f s wall" % [i + 1, (Time.get_ticks_msec() - t0) / 1000.0])
+		# C-241: before the bite the save holds the cast without its tier and seed; the bite read shows them and the reel plays.
+		_check(frames.hidden_waits > 0 and frames.shown_reels > 0, "tap %d: no tier or seed before the bite, the reel on them after (%d, %d frames)" % [i + 1, frames.hidden_waits, frames.shown_reels])
 		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
 		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) in ["landed", "escaped"],

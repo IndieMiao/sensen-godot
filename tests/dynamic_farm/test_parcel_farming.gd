@@ -360,6 +360,14 @@ func _guide() -> void:
 	var ripe_too: Dictionary = harvested.state.duplicate(true)
 	ripe_too.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0, "watered_at": T0 - 60000}
 	_check(Guide.step(ripe_too, T0 + 60000) == "harvest", "guide: a ripe carrot and one in the bag -> Harvest first")
+	# C-264 (V-861): the map cannot harvest or water; with a carrot in the bag it names the sale the parcel asks for next.
+	_check(Guide.map_step(ripe_too, T0 + 60000) == "sell", "guide: the map's step for a ripe carrot and one in the bag -> sell")
+	_check(Guide.map_step(harvested.state, T0 + 60000) == "sell", "guide: the map's step is the parcel's when the map has a line for it")
+	_check(Guide.map_step(state, T0 + 60000) == "harvest", "guide: a ripe carrot and nothing to sell -> the map's step stays Harvest (no line)")
+	var dry_and_sold: Dictionary = harvested.state.duplicate(true)
+	dry_and_sold.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
+	_check(Guide.step(dry_and_sold, T0 + 60000) in ["water", "water_pail"] and Guide.map_step(dry_and_sold, T0 + 60000) == "sell",
+		"guide: a dry carrot and one in the bag -> the parcel asks for water, the map for the sale")
 	var dry_full: Dictionary = mixed.duplicate(true)
 	dry_full.crops.erase("10,10")
 	_check(dry_full.pail_water == 2 and Guide.step(dry_full, T0) == "water_pail", "guide: water left in the pail -> just Water")
