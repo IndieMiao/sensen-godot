@@ -18,7 +18,10 @@ extends RefCounted
 ##   then the coins. The warming cabinet keeps dishes (C-220 design note §4, P0's way): a collected dish goes into the
 ##   cabinet while it has room (`cabinet` portions), else the bag; `eat` {item, from: "cabinet"} eats one from it and
 ##   `cabinet_take` {item} moves one into the bag (selling and requests take from the bag).
-## The save's `kitchen` {pots, upgrades, cook_seq, meals, cabinet} is an optional field on v1: absent, an empty kitchen.
+## - C-237: the request board's dish requests want a farm that cooks: collecting a dish counts it (`cooked`) and notes when
+##   (`cooked_at`).
+## The save's `kitchen` {pots, upgrades, cook_seq, meals, cabinet, cooked, cooked_at} is an optional field on v1: absent, an
+## empty kitchen.
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const UPGRADES := ["spice_rack", "warming_cabinet", "extension"]
 const COMMANDS := ["cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade", "cabinet_take"]
@@ -28,7 +31,7 @@ const QUALITY_SUFFIX := ["", "@good", "@perfect"]
 const MAX_INT := 9007199254740991
 
 static func empty_kitchen() -> Dictionary:
-	return {"pots": [], "upgrades": {}, "cook_seq": 0, "meals": {"day": null, "energy": 0, "eaten": {}}, "cabinet": {}}
+	return {"pots": [], "upgrades": {}, "cook_seq": 0, "meals": {"day": null, "energy": 0, "eaten": {}}, "cabinet": {}, "cooked": 0, "cooked_at": null}
 
 # ------------------------------------------------------------------ rules (server kitchen.ts parseKitchenRules)
 
@@ -182,6 +185,8 @@ static func kitchen_of(raw: Variant) -> Dictionary:
 		for u in raw.upgrades:
 			if u in UPGRADES and _number(raw.upgrades[u]): k.upgrades[u] = int(raw.upgrades[u])
 	if _count(raw.get("cook_seq"), 0, 2147483647): k.cook_seq = int(raw.cook_seq)
+	if _count(raw.get("cooked"), 0, 2147483647): k.cooked = int(raw.cooked)
+	if _number(raw.get("cooked_at")): k.cooked_at = int(raw.cooked_at)
 	var m = raw.get("meals")
 	if m is Dictionary and m.get("day") is String and RegEx.create_from_string("^\\d{4}-\\d{2}-\\d{2}$").search(m.day) != null:
 		k.meals.day = m.day
@@ -395,6 +400,8 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			var into: Dictionary = next.kitchen.cabinet if cabinet_count(next) < cabinet_cap(k, next) else next.bag
 			into[dish] = int(into.get(dish, 0)) + 1
 			next.kitchen.pots = (next.kitchen.pots as Array).filter(func(x): return int(x.stove) != int(c.stove))
+			next.kitchen.cooked = int(next.kitchen.cooked) + 1
+			next.kitchen.cooked_at = now
 		"eat":
 			var item := str(c.item)
 			var dish := parse_dish(item)

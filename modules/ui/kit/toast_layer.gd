@@ -238,6 +238,11 @@ func dismiss() -> void:
 		_leaving = false
 		_reset_motion())
 
+## Whether the toast showing covers canvas point `p` (a host whose input shield lies over the layer passes a tap on
+## the toast through to dismiss(), as a tap on the card itself would).
+func covers(p: Vector2) -> bool:
+	return not _current.is_empty() and _panel != null and _panel.visible and not _leaving and _panel.get_global_rect().has_point(p)
+
 func current_text() -> String: return "" if _current.is_empty() else str(_current.text)
 func current_severity() -> int: return -1 if _current.is_empty() else int(_current.severity)
 func current_action() -> String: return "" if _current.is_empty() else str(_current.action)

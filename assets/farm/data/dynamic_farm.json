@@ -503,7 +503,23 @@
       "stone_order": { "item": "stone" },
       "egg_basket": { "item": "egg", "building": "coop" },
       "fresh_milk": { "item": "milk", "building": "barn" },
-      "wool_bundle": { "item": "wool", "building": "sheep_pen" }
+      "wool_bundle": { "item": "wool", "building": "sheep_pen" },
+      "fresh_catch": {
+        "group": "common_fish",
+        "habit": { "of": "fishing", "min": 5, "recent_seconds": 259200 },
+        "tiers": [
+          { "level": 1, "qty": [2, 3], "bonus": 10 },
+          { "level": 4, "qty": [3, 5], "bonus": 10 }
+        ]
+      },
+      "home_cooking": {
+        "dish_tier": 1,
+        "habit": { "of": "cooking", "min": 5, "recent_seconds": 259200 },
+        "tiers": [
+          { "level": 1, "qty": [1, 2], "bonus": 20 },
+          { "level": 4, "qty": [2, 3], "bonus": 20 }
+        ]
+      }
     }
   },
   "fishing": {

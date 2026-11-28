@@ -65,7 +65,15 @@ describe('kitchen rules (C-224)', () => {
     expect(bad(r => { r.kitchen.games.chop.tiers['1'].notes = [7, 8]; })).toThrow(/chop/);
     expect(bad(r => { r.kitchen.meals.cabinet_cap = 50; })).toThrow(/meals/);
     expect(bad(r => { r.kitchen.games.order.good_pct = 99; })).toThrow(/order/);
-    expect(() => parseParcelRules((() => { const r = raw(); delete r.kitchen; return r; })())).not.toThrow();
+    // C-237：委托板的菜单、鱼单按 kitchen 里的组和菜档出，没有 kitchen 时它们不成立；连它们一起去掉才是没有厨房的规则。
+    expect(() => parseParcelRules((() => { const r = raw(); delete r.kitchen; return r; })())).toThrow(/fresh_catch/);
+    expect(() => parseParcelRules((() => {
+      const r = raw();
+      delete r.kitchen;
+      delete r.requests.templates.fresh_catch;
+      delete r.requests.templates.home_cooking;
+      return r;
+    })())).not.toThrow();
   });
 });
 
@@ -164,7 +172,8 @@ describe('kitchen commands (C-224)', () => {
     expect(kitchenOf(null)).toEqual(kitchenOf({ pots: 'x', meals: { day: 'today' }, upgrades: { oven: 1 }, cook_seq: -1 }));
     const old = { ...emptyFarm() } as Partial<ParcelFarmState>;
     delete old.kitchen;
-    expect(withEconomy(old as ParcelFarmState).kitchen).toEqual({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} }, cabinet: {} });
+    expect(withEconomy(old as ParcelFarmState).kitchen).toEqual({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} },
+      cabinet: {}, cooked: 0, cooked_at: null });
   });
 
   it('the command shapes: stove 1–8, an id recipe, picks of groups; anything else is refused before it runs', () => {

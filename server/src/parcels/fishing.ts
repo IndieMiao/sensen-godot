@@ -21,7 +21,8 @@
  * 存档字段 fishing（v1 上追加的可选字段，没有时按没钓过读，版本号不变）：
  *   cast      正在水里的一竿；null 是没有
  *   casts     投过几竿（种子用）
- *   caught    钓到过的鱼 → 条数（委托板鱼单 C-237 会用）
+ *   caught    钓到过的鱼 → 条数（委托板鱼单 C-237 要用）
+ *   landed_at 上一次钓到鱼的时间；null 是没钓到过，或是 C-237 以前钓到的（委托板鱼单看近期钓过没有）
  *   gifted_at 第一次到码头送新手竿的时间；null 是还没送
  *   bought    今天（玩家日）买了几个限量的鱼饵
  *   last      上一竿的结果，客户端拿来说话
@@ -74,6 +75,8 @@ export interface FishingState {
   cast: CastState | null;
   casts: number;
   caught: Record<string, number>;
+  /** C-237：上一次钓到鱼的时间（委托板鱼单要近期钓过）。 */
+  landed_at: number | null;
   gifted_at: number | null;
   bought: { day: string | null; counts: Record<string, number> };
   last: { result: CastResult; at: number; fish: string | null; refund: number } | null;
@@ -131,7 +134,7 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
 }
 
 export function emptyFishing(): FishingState {
-  return { cast: null, casts: 0, caught: {}, gifted_at: null, bought: { day: null, counts: {} }, last: null };
+  return { cast: null, casts: 0, caught: {}, landed_at: null, gifted_at: null, bought: { day: null, counts: {} }, last: null };
 }
 
 const isCast = (v: unknown): v is CastState => {
@@ -147,6 +150,7 @@ export function fishingOf(raw: unknown): FishingState {
   if (isCast(raw.cast)) out.cast = { ...raw.cast };
   if (count(raw.casts, 0, 2 ** 31 - 1)) out.casts = raw.casts;
   if (isMap(raw.caught)) for (const [id, n] of Object.entries(raw.caught)) if (isId(id) && count(n, 1, 2 ** 31 - 1)) out.caught[id] = n;
+  if (Number.isFinite(raw.landed_at)) out.landed_at = raw.landed_at as number;
   if (Number.isFinite(raw.gifted_at)) out.gifted_at = raw.gifted_at as number;
   const b = raw.bought;
   if (isMap(b) && typeof b.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.day) && isMap(b.counts)) {
@@ -295,6 +299,7 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
   if (result === 'landed' && fish) {
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
+    fs.landed_at = now;
   } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {
     s.bag[c.bait] -= 1;
