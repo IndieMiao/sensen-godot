@@ -70,10 +70,15 @@
  * 地上已经下了的产物进背包，动物跟着拆掉（再摆放时照规则带上，和 C-209 一样）；小屋不能收回（D3，CANNOT_STORE），
  * 喂过还没下的不能收回（D2，PRODUCING，带最晚那份的 ready_at），不退饲料、不丢产出。两条命令都不花体力，只能由地块主人发
  * （路由按 token 查本人地块）。不加存档字段，版本号不变。
+ *
+ * 小屋室内厨房（C-224，0.4.7，见 kitchen.ts）：cook / cook_inputs / collect_dish 在小屋的灶上做菜，玩烹饪小游戏，服务端凭种子和输入重放判品质；
+ * eat 吃背包里的菜回体力（每天有上限，可以吃到体力上限 + 50）；菜在 Jasmine 那里按菜谱的三档售价卖。都不花体力。
+ * 存档 kitchen（锅、厨房升级、开锅序号、当天吃菜的记录）是在 v1 上追加的可选字段：旧存档没有时按空厨房读，版本号不变。
  */
 import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
+import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 
@@ -163,6 +168,8 @@ export interface ParcelFarmState {
   requests_done: number;
   /** C-197：最近一次领种子兜底的玩家日（YYYY-MM-DD）；没领过为 null。 */
   seed_aid_day: string | null;
+  /** C-224：小屋厨房的锅、厨房升级、开锅序号和当天吃菜的记录（kitchen.ts）。 */
+  kitchen: KitchenState;
   /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
   fishing?: FishingState;
 }
@@ -198,6 +205,8 @@ export type FarmCommand =
   | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
   /** C-229：把编号为 building 的建筑收回成蓝图。 */
   | { type: 'store_building'; building: number }
+  /** C-224：小屋厨房的开锅、上报小游戏输入、出锅、吃菜（kitchen.ts）。 */
+  | KitchenCommand
   /** C-232：码头钓鱼（fishing.ts）。 */
   | FishingCommand;
 
@@ -216,13 +225,14 @@ export type FarmOutcome =
 export function emptyFarm(): ParcelFarmState {
   return { v: FARM_STATE_VERSION, buildings: [], house: null, cleared: [], tilled: [], crops: {}, bag: {}, welcomed_at: null,
     coins: 0, sales: 0, gathered: {}, blueprints_claimed: {}, drops: [], drop_seq: 0, pail_water: 0, grants: {}, level: 1,
-    board: emptyBoard(), requests_done: 0, seed_aid_day: null };
+    board: emptyBoard(), requests_done: 0, seed_aid_day: null, kitchen: emptyKitchen() };
 }
 
 /**
  * 旧存档兼容：C-31 时期写下的地块农场没有经济字段，按开局值补上（金币 0、没卖过、没采过、没领过）；
  * C-150 之前的存档没有 buildings，按 house 补上（见 withBuildings）；C-151 之前的没有水桶次数和补发记录，按 0 次、没发过补上；
- * C-152 之前的没有等级，按 1 级补上；C-191 之前的没有委托板，按空板、0 单补上；C-197 之前的没有种子兜底记录，按没领过补上。
+ * C-152 之前的没有等级，按 1 级补上；C-191 之前的没有委托板，按空板、0 单补上；C-197 之前的没有种子兜底记录，按没领过补上；
+ * C-224 之前的没有厨房，按空厨房补上（不成形的锅丢掉）。
  * 只补缺的，不动已有字段；返回新对象，不改入参。
  */
 export function withEconomy(state: ParcelFarmState): ParcelFarmState {
@@ -243,6 +253,7 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.board = boardOf(s.board);
   s.requests_done = count(s.requests_done);
   s.seed_aid_day = typeof s.seed_aid_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.seed_aid_day) ? s.seed_aid_day : null;
+  s.kitchen = kitchenOf(s.kitchen);
   // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
   return s;
@@ -460,10 +471,10 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         out.push({ type: c.type, request: c.request as number });
         break;
       default: {
-        // C-232：钓鱼命令（形状检查在 fishing.ts）。
-        const f = parseFishingCommand(c);
-        if (!f) return null;
-        out.push(f);
+        // C-224：厨房命令；C-232：钓鱼命令（形状检查在 kitchen.ts / fishing.ts）。
+        const k = parseKitchenCommand(c) ?? parseFishingCommand(c);
+        if (!k) return null;
+        out.push(k);
       }
     }
   }
@@ -675,8 +686,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'sell': {
-        // 单价只看服务端配置；请求里没有价格字段。
-        const price = Object.hasOwn(eco.sell_prices, c.item) ? eco.sell_prices[c.item] : undefined;
+        // 单价只看服务端配置；请求里没有价格字段。C-224：菜按菜谱的三档售价。
+        const price = sellPrice(rules, c.item);
         if (price === undefined) return fail('NOT_SELLABLE', { item: c.item });
         const have = s.bag[c.item] ?? 0;
         if (have < c.count) return fail('NOT_ENOUGH', { item: c.item, have, need: c.count });
@@ -809,6 +820,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // 在驿站委托板前（C-191）：服务端不知道人站在哪，“在驿站”由客户端限定。
         const refusal = requestCommand(rules, s, c, now, fail as Parameters<typeof requestCommand>[4], MAX_COINS);
         if (refusal) return refusal;
+        break;
+      }
+      case 'cook': case 'cook_inputs': case 'collect_dish': case 'eat': {
+        // C-224：在小屋里（客户端限定）；服务端核实有小屋、灶、锅、时间和原料。都不花体力。
+        const refusal = kitchenCommand(rules, s, c, now, s.buildings.some(b => b.type === HOME_BUILDING));
+        if (refusal) return fail(refusal.code, refusal.detail);
         break;
       }
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {

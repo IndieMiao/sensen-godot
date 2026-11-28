@@ -54,6 +54,10 @@ const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_sto
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+## C-224: the cottage's door on the farm and the interior it opens.
+const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
+const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
 const PROFILE_LAYER := 25
 ## Development only: keep the own-parcel farm on the device instead of the C-31 server.
@@ -158,6 +162,9 @@ var _clip := ""
 var _summary := {}
 var _hint: Label
 var _farming: Node3D
+var _door: Control          # C-224: the cottage's door button
+var _in_cottage := false    # the cottage is pushed over the farm; reread the save on the way back
+var _cottage_opening := false
 var _facing := Vector3.BACK
 # The buildings (C-33 the first house, C-150 any type) on the owner's parcel, through ParcelFarming's save, by
 # building id: {node, proxy, wire}; none in the art preview.
@@ -298,6 +305,11 @@ func _ready() -> void:
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
 		_farming.place_side_button(_build)
+		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
+		_door = CottageDoor.new(self)
+		_door.enter_requested.connect(open_cottage)
+		_canvas.add_child(_door)
+		_canvas.move_child(_door, 0)
 		# C-148: the parcel's Energy in the top bar, P0's chip just before the coins.
 		# C-186 (C-185 §3.1 A, attachment-1820): the clay Energy capsule hangs on the avatar's right.
 		_header.add_child(_farming.energy_chip)
@@ -1079,6 +1091,10 @@ func _process(delta: float) -> void:
 	if _farming != null:
 		_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), steering,
 			_actor.position, _facing)
+	if _door != null:
+		_door.refresh(_actor.position, _farming.loaded() and not _farming.held and _placement == null and _arrange == null
+			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open()
+			and _farming.energy_modal == "")
 	if steering: _showing_house = false
 	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
 	if not _overview and not _showing_house and _arrange == null:
@@ -1095,6 +1111,31 @@ func loading_timed_out(delta: float) -> bool:
 
 ## The Energy card's Rest tile (`Show home`, C-148): the camera turns to the cottage and stays there until the
 ## player moves; it never walks the player there or rests for them (LOCK-09: tiles only guide).
+## C-224: the save the farming node holds (the cottage door reads its cottage).
+func farm_state() -> Dictionary:
+	return _farming.farm if _farming != null else {}
+
+## A built building's node by id (C-224: the cottage door), or null.
+func building_node(id: int) -> Node3D:
+	var node = _buildings.get(id, {}).get("node")
+	return node if node is Node3D else null
+
+## C-224 (SEN-C-220 ③): the cottage's door: the player walks up to it and goes in — the interior is pushed over the farm
+## with the parcel's save; coming back, the farm reads the save again (resume).
+func open_cottage() -> void:
+	if _cottage_opening or _in_cottage or _farming == null or not _farming.loaded() or _farming.busy: return
+	var cell = Space.door_cell(_farming.farm)
+	if cell == null: return
+	_cottage_opening = true
+	var reached := await approach([cell])
+	_cottage_opening = false
+	if reached != "ok" or _suspended: return
+	var router := get_node_or_null("/root/AppRouter")
+	if router == null: return
+	var room: Node = router.push_instance(COTTAGE, {"store": _farming.store, "parcel_id": _data.block_id, "farm": _farming.farm,
+		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0)})
+	_in_cottage = room != null
+
 func show_house() -> void:
 	var home := ParcelFarm.home_building(_farming.farm) if _farming != null else {}
 	var node = _buildings.get(int(home.get("id", -1)), {}).get("node")
@@ -1637,6 +1678,7 @@ func _on_tapped(at: Vector2) -> void:
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
+	if _door != null and _door.tap(at, from, dir): return
 	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
 
 func _request_back() -> void:
@@ -1778,6 +1820,10 @@ func resume() -> void:
 	if _camera != null: _camera.make_current()
 	_movement = Vector2.ZERO
 	_controls.reset()
+	# C-224: back from the cottage, whose commands moved the save on.
+	if _in_cottage:
+		_in_cottage = false
+		if _farming != null: _farming.reload()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
