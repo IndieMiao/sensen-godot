@@ -187,3 +187,13 @@ static func text_for(key: String, farm: Dictionary, now_ms: int) -> String:
 ## The map's line for a step, or "" for the steps taught on the parcel itself.
 static func map_text(key: String) -> String:
 	return str(MAP_TIPS.get(key, ""))
+
+## The step the community map names (C-264): `step`, unless it is one done on the parcel itself (a ripe carrot's Harvest,
+## a dry one's well or Water, which have no map line) while the step after them is done off it, then that one. A carrot
+## harvested and still in the bag thus sends the player to Washington Square from the map as from the parcel, even after
+## another carrot in the ground has ripened on the way there (V-861). The parcel's own card keeps C-175's Harvest first.
+static func map_step(farm: Dictionary, now_ms: int) -> String:
+	var key := step(farm, now_ms)
+	if not map_text(key).is_empty(): return key
+	var after := step_past_water(farm, now_ms)
+	return after if not map_text(after).is_empty() else key
