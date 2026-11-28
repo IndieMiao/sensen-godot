@@ -53,6 +53,27 @@ var _hook_ms := 0
 ## When Hook was tapped (this device's clock), -1 before; the reel starts once the cast shows its tier and seed.
 var _hook_at := -1
 var _revealing := false
+## C-268: an empty strip along the top of the hint line over the thumb key (kept in place whether the hint shows or not):
+## the pier's toasts sit above it while the panel is open, so a toast (the Starter Rod's on a cast that read the save
+## again) never lies under the Wait / Hook key.
+var _toast_dock: Control
+
+func _ready() -> void:
+	super._ready()
+	_toast_dock = Control.new()
+	_toast_dock.name = "ToastDock"
+	_toast_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_toast_dock)
+
+func _fit() -> void:
+	super._fit()
+	if _toast_dock == null: return
+	_toast_dock.position = Vector2(0, _guide.position.y)
+	_toast_dock.size = Vector2(_root.size.x, 1)
+
+## What the pier's toasts sit above while the panel is open (ToastLayer.anchor_above).
+func toast_dock() -> Control:
+	return _toast_dock
 
 ## The last settled cast for the landing arc ({outcome, fish_id, tier}).
 func last_result() -> Dictionary:
