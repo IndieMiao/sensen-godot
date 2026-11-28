@@ -79,6 +79,8 @@ The outer trees, flowers and rocks of one's own parcel (the C-20 outer groves) c
 
 When the cell in front has no step to do and no cell was tapped, the main key turns to the outer object nearest the player (within `GATHER_REACH_M`, 1.2 m of its bounds on the ground, about a cell and a half) that the player faces most; a tap whose ray meets an object's bounds picks that object. The key reads `Gather` and the item name, `Gather · Move closer` for a tapped object out of reach, or `Regrowing · Ready in …` until it grows back. A press sends `{type:"gather", object}` without walking (the object is already in reach): with C-73's body the player faces it and plays the main farm's `harvest` labour clip, and the gain (`+1 Timber`) shows as the clip ends. Picked trees and rocks are redrawn faded (same model and pose, `gathered_prop.gdshader` washes out the vertex colours) and picked flowers, which never block, are hidden; the outer layer is redrawn when the picked set changes (`Scenery.build(..., bind=false)`), so the walk, the layout and collision stay exactly as loaded.
 
+C-236 (SEN-C-234 design D-558, owner SEN-Q-345; numbers SEN-Q-342) replaces the single press, the `harvest` clip, MS-08's rock and the faded grey. The key reads `Chop` (tree), `Break` (rock) or `Pick` (wild herb) with the object's whole price (`Chop · 3 Energy`) and the axe, pick or hand badge. A press is one hit: C-235's `gather/labour_chop` / `labour_break` / `labour_pluck` clip with the tool in `GatherGrip`, and `GatherStage` stands the object's own gathering scene (`assets/dynamic_farm/gathering/*.tscn`) in for its batch instance: sways, scar stages (`>=` the approved thresholds), chips, leaves, shards, sparks, synthesised sounds (`assets/audio/gather`, from `tools/audio/gather_sfx.py`) and haptics. A tree takes 3 hits, a rock 2, a herb 1 (`economy.gather.sources.<kind>.hits`); holding the key keeps hitting. Hits before the last send nothing and are kept on the device for 30 s; the stick before a hit's contact takes it back. The last hit sends the one `gather` (its kind's whole `energy`, all its drops) while the tree falls away from the player, the rock breaks into four or the herb is pulled up whole. The log or stone pops out and the floats rise only once both the picture and the reply allow (`common.reward_gate`); the drop is pulled into the player, then flies into the quick bar. A refused last hit rewinds the object and gives nothing. Spent trees and rocks leave C-235's stump and scree (one `Spent_<model>` batch each); a picked herb leaves nothing (C-234#50). The yard's obstacles (Q4) are chopped, broken or pulled the same way (hits in `gather_presentation.json` `core_obstacles`); their last hit sends the unchanged `clear_obstacle`, and they fade out whole. All presentation numbers are in `assets/farm/data/gather_presentation.json`.
+
 Object ids follow C-58's contract (`docs/plans/C-58.md`): `<block id>:<outer_groves.version>:<model>:<x>,<y>:<ordinal>`, the origin's grid cell and the same model's ordinal in that cell in the drawn layout order. The ids lock the recipe's `outer_groves.version` (`outer-groves-v2`); a recipe whose version differs from `economy.gather.recipe_version` offers nothing to gather. `tools/dev/dynamic_farm/gather_qa_apk.sh` builds an emulator QA package (x86_64 or arm64-v8a, default the host architecture, `GATHER_QA_ABI` overrides; also runs on macOS) that opens one r4 parcel straight into one's own farm on the device save (`own_parcel_qa.tscn`); it is never a delivered package.
 
 ## First house (C-33, Q-40)
@@ -192,12 +194,57 @@ nearest feeder's Feed and walks there on the press. Copy: `docs/plans/C-175.md`.
 
 0.4.6 (C-190, the run-through of 0.4.6's content) goes on past Lv1: no request delivered yet -> `request` (the Request
 Board in Washington Square); then the barn: short of its 600 coins -> `barn_coins`, else `barn_blueprint` (Scott), the
-blueprint in the bag -> `gather_barn` until its Timber and Stone are there, then `barn` (Build Barn); then the sheep pen:
+blueprint in the bag -> `gather_barn` until its Timber and Stone are there, then `barn` (Blueprints); then the sheep pen:
 its blueprint in the bag -> `gather_pen` / `sheep_pen`; else `feed_cows` first whenever the cows give nothing and the bag
 holds their 2 carrots, then short of 15 requests -> `pen_requests`, below Lv3 -> the upgrade's steps, short of 1,200
 coins -> `pen_coins`, else `pen_blueprint`; a pen with no wool from it yet -> `gather_herbs` / `feed_sheep`; nothing once there is wool.
 Sold wool leaves no trace, so the parcel drops that step once the device saw every row done. The phone adds REQUESTS &
 ANIMALS (`Deliver a request`, `Build the Barn`, `Build the Sheep Pen`, `Feed the sheep`). Copy: `docs/plans/C-190.md`.
+
+## Blueprint book (C-228, 0.4.7)
+
+The owner's SEN-C-214 (building was linear, one `Build <name>` key at the bottom left, the rules' first type whose
+blueprint is in the bag) and design SEN-C-227 D-555, accepted with R1, R2 and D1–D5 (SEN-Q-344). The key in the same
+place and size (180 × 48 clay side key) is now `Blueprints` (`blueprint_book.gd` opens from it): the book's rolled
+blueprint (`assets/ui/v3/hero/hero_blueprints.png`, also the book's hero) and a cream disc with the blueprints in the
+bag, none drawn at 0; a change pops the disc (1 → 1.15 → 1 in 200). It shows on one's own loaded parcel while a
+blueprint is in the bag or a building stands (R2), and hides under the book and a placement. The book is the bag's UI v3
+modal panel (`Blueprints` tag, the hero, ✕, scrim, Back): one 248 × 128 card per type of the rules' `buildings` in that
+order whose blueprint the bag holds (`book_entries()`), the list scrolling past 80 % of the screen. A card shows the
+building drawn once at the farm's 43° / 14.5° angle (`blueprint_thumbs.gd`, a SubViewport per type) on blueprint paper with
+`×N`, its name, its `materials` as NEED-TILE S and one key: `Place`, `Need N more <item>` (`build_gap`) or `Farm Lv3
+needed` (the level whose limit allows one more; a type at a limit no level raises is left out). A grey key shakes and
+flashes the short tile, nothing more. `No blueprints` alone when the bag has none. Place fades the book (120) into that
+type's placement (`begin_placement(type)`), with the type's name in a dark glass chip under the avatar; Rotate turns
+the model over 160 ms ease-out (the spot is judged at once). Build lands back on the farm; Cancel and Android Back in a
+preview go back to the book where it was scrolled; Back in the book closes it. The camera and the player stay as they
+are while placing (R1). Blueprints are no longer on the quick bar (D4; still in the bag). The guide's build, well, coop,
+barn and sheep pen lines point at Blueprints (draft copy, PM finalises it, C-45). The server already took any blueprint in any order;
+`server/test/parcels/farm.test.ts` and `parcels.test.ts` pin it and that a missing blueprint, a taken spot and short
+materials refuse the whole batch with the save unchanged. The Arrange key, moving and storing: SEN-C-229, below.
+Tests: `tests/dynamic_farm/test_blueprint_book.gd`; emulator package `GATHER_QA_ENTRY=book`. Notes: `docs/plans/C-228.md`.
+
+## Moving and storing buildings (C-229, 0.4.7)
+
+Design SEN-C-227 D-555 README §5 (figure 3), accepted with D1–D3 (SEN-Q-344). The server's `move_building {building,
+x, y, rotation}` checks the new spot as `place_building` does, the building's own old cells not counting, and keeps its
+animals, drops (saved by spot, so they go with it) and timers; `store_building {building}` gives back the blueprint and
+the rules' `materials` (D1) and puts its laid drops in the bag; never the cottage (D3, `CANNOT_STORE`), never while a drop
+is on its way (D2, `PRODUCING {ready_at}`). Both are free and owner only; `parcel_farm.gd` has the same rules
+(`store_refusal`, `store_returns`), with the shared cases in `tests/dynamic_farm/fixtures/arrange_cases.json`
+(`tools/dev/dynamic_farm/arrange_cases.ts`). While a building stands the book has a full-width `Arrange` key at the
+bottom; it starts the arrange mode (`building_arrange.gd`): the farming UI away (M-16, the phone too), a marker over each
+building (LOCK-07 icon button sizes, a four-way arrow, gold while selected), one `Done`; a drag pans. A tap on a marker or
+a building's cells slides its card up: its picture, name, `3 Hens` / `1 Egg on the ground`, `Store` and `Move` (the
+cottage: `Move`), Store greyed `Ready in …` while a drop is on its way. Store asks `Store <name>?` with what goes back
+into the bag; stored, the building shrinks away with dust and a toast says `<name> stored`. Move hides the building and
+its yard behind the placement preview (`Cancel · Rotate · Move`, its old outline in white dashes, its own cells free);
+moved, it lands with the Build pop. Back folds the card, then ends the mode, as Done does.
+Tests: `tests/dynamic_farm/test_building_arrange.gd`; captures `tools/dev/dynamic_farm/arrange_shots.gd`; emulator package
+`GATHER_QA_ENTRY=arrange`. Notes: `docs/plans/C-229.md`.
+C-247 (V-779): the card's facts follow the clock (a drop laid with the card up shows within the second); the farm's clock
+goes on under a placement or Move preview (Energy `+1 in m:ss`, animals); a building put down over the player steps them
+out to the nearest clear point the camera sees them at, not behind its roof (`seen`). Notes: `docs/plans/C-247.md`.
 
 ## Washington Square room (C-115)
 
@@ -224,3 +271,20 @@ through the door (farm-dev's rule); the door or the top bar's back returns to th
 Lock scope (C-115#9): LOCK-07 / 16 as on the main farm; Scott is no resident (no dialogue bar, LOCK-18) and the room
 holds both roles (LOCK-19 is the main farm's). Tests: `tests/dynamic_farm/test_parcel_outpost.gd`, the map's pin and card
 in `test_claim_controller.gd`, `geo_screen` in `test_map_camera.gd`.
+
+## Aquatic Park pier (C-232)
+
+The map's second place pin (`town_entry.gd` `pier()`: P0's coast pond glyph, short name `Aquatic Park`, card
+`Aquatic Park Pier`, Distance, Go; copy as PM finalised it on C-232#28) at the Municipal Pier's foot (37.8066, -122.4242); one place card at a
+time, Go travels there as to Washington Square (C-188) and opens `parcel_pier.tscn`. The pier reads SEN-C-233's model
+(`scenes/aquatic_park/aquatic_park_pier.tscn`): its root's `Entrance` and the metadata contours `walk_polygon`,
+`stand_polygon`, `fish_edge` and `water_polygon` (local x/z metres, C-233#72), the water height from its `Bay`; without
+the model a straight stand-in pier with the same contours. The farm's camera (LOCK-24 ①), the room's touchpad (stick,
+tap, double tap, pinch). A tap on the water walks to the nearest point of `fish_edge` and casts toward the tap (the
+owner on SEN-C-233#50: the whole edge fishes); P0's FishingPresentation and fishing panel take over
+(`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
+server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
+in the bag) picks the next cast's bait. Jasmine sells the fish; after the first visit her shelf has the rods and baits
+(`parcel_counter.gd`). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
+(shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
+`test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.

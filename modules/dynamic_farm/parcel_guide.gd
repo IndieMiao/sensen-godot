@@ -21,6 +21,8 @@ extends RefCounted
 ## waits on its requests, Lv3 and coins (C-182), build the pen and feed its sheep (Wild Herb from the yard's flowers).
 ## Wool once sold leaves no trace in the save, so feeding the sheep comes back as a step after it; the parcel passes
 ## `finished` once this device saw every row done (ParcelTasks), which drops it. Copy as PM finalised it on C-190#29 (C-45).
+## C-228 (0.4.7): the Build key became the Blueprints key (the blueprint book, any blueprint in any order), so the
+## build, well, coop, barn and sheep pen lines point at Blueprints (SEN-C-227 README §6 draft; PM finalises it per C-45).
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const BLUEPRINT := "blueprint_cottage"
@@ -33,16 +35,16 @@ const BARN := "barn"
 const SHEEP_PEN := "sheep_pen"
 const WELL_BLUEPRINT := "blueprint_well"
 const TIPS := {
-	"build": "Tap Build Cottage to place your first home.",
+	"build": "Tap Blueprints to place your first home.",
 	"till": "Pick a spot in your yard and press Till.",
 	"sow": "Press Sow to plant Carrot Seeds in your soil.",
-	"well": "Tap Build Well to place your well.",
+	"well": "Tap Blueprints to place your well.",
 	"water": "Fill your pail at the well, then press Water on your seeds.",
 	"water_pail": "Press Water on your seeds.",
 	"harvest": "Your carrot is ripe. Press Harvest!",
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
 	"blueprint": "Head back to the map and tap Washington Square for a coop blueprint.",
-	"coop": "Tap Build Coop to place your coop.",
+	"coop": "Tap Blueprints to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
 	"buy_seeds": "Head back to the map and tap Washington Square to buy Carrot Seeds.",
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
@@ -55,13 +57,13 @@ const TIPS := {
 	"barn_coins": "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square.",
 	"barn_blueprint": "Head back to the map and tap Washington Square. Scott sells the Barn Blueprint.",
 	"gather_barn": "Gather Timber from trees and Stone from rocks for your barn.",
-	"barn": "Tap Build Barn to place your barn.",
+	"barn": "Tap Blueprints to place your barn.",
 	"feed_cows": "Walk up to the trough in your barn and press Feed.",
 	"pen_requests": "Deliver more requests at the Request Board to unlock the Sheep Pen.",
 	"pen_coins": "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
 	"pen_blueprint": "Head back to the map and tap Washington Square. Scott sells the Sheep Pen Blueprint.",
 	"gather_pen": "Gather Timber from trees and Stone from rocks for your sheep pen.",
-	"sheep_pen": "Tap Build Sheep Pen to place your sheep pen.",
+	"sheep_pen": "Tap Blueprints to place your sheep pen.",
 	"gather_herbs": "Gather Wild Herb from the flowers around your yard to feed your sheep.",
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }
@@ -138,7 +140,7 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 		"upgrade": return _upgrade_step(farm, rules)
 		"request": return "request"
 		"barn":
-			# Coins first, then Scott's blueprint, then its Timber and Stone and the Build Barn key.
+			# Coins first, then Scott's blueprint, then its Timber and Stone and the Blueprints key.
 			match _blueprint_state(farm, rules, BARN):
 				"bag": return "gather_barn" if _short_of_materials(farm, rules, BARN) else "barn"
 				"level": return _upgrade_step(farm, rules)
@@ -146,7 +148,7 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 				"buy": return "barn_blueprint"
 			return ""
 		"sheep_pen":
-			# The pen's blueprint in the bag: its Timber and Stone and Build Sheep Pen. Before that, cows left unfed while the
+			# The pen's blueprint in the bag: its Timber and Stone and the Blueprints key. Before that, cows left unfed while the
 			# pen waits on requests, Lv3 and coins come first (their milk sells and fills requests); a cow with milk still to
 			# give or on the ground leaves this to the pen.
 			var pen := _blueprint_state(farm, rules, SHEEP_PEN)

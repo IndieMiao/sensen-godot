@@ -54,12 +54,23 @@
  * 种子兜底（C-197，见 seed_aid.ts）：没钱、没种子、没作物时，在 Jasmine 那里 claim_seed_aid，每个玩家日送一次种子；
  * seed_aid_day 记最近一次送的玩家日，也是 v1 上追加的字段：旧存档没有时按没送过读。换数据集不动它。
  *
+ * 钓鱼（C-232，0.4.7，见 fishing.ts）：Aquatic Park 码头投竿、收线小游戏由服务端重放判定、鱼进背包；第一次到码头送新手竿，
+ * 鱼竿和鱼饵在 Jasmine 柜台买（buy，限量见 fishing.goods）。存在 fishing，也是 v1 上追加的可选字段：旧存档按没钓过读。换数据集不动它。
+ *
  * 旧牛棚（C-209）：C-202 之前盖的 8×6 牛棚（存档里没有 cutouts）读档时拆掉，蓝图、材料和它的奶退进背包，玩家按新占地重新摆
  * （见 retireDraftBuildings）。不加字段，版本号不变。
+ *
+ * 移动和收回（C-229，0.4.7，设计稿 SEN-C-227 D-555 README §5，所有者 SEN-Q-344 D1–D3）：move_building 把一栋建筑挪到新位置、
+ * 新朝向，占地校验和 place_building 相同，只是不算它自己原来的格；它的动物、地上的掉落物（按建筑里的落点记，随建筑走）、
+ * 正在产的计时都不变，不花蓝图、材料和体力。store_building 把一栋建筑收回成蓝图：蓝图一张和规则 materials 全数退进背包（D1），
+ * 地上已经下了的产物进背包，动物跟着拆掉（再摆放时照规则带上，和 C-209 一样）；小屋不能收回（D3，CANNOT_STORE），
+ * 喂过还没下的不能收回（D2，PRODUCING，带最晚那份的 ready_at），不退饲料、不丢产出。两条命令都不花体力，只能由地块主人发
+ * （路由按 token 查本人地块）。不加存档字段，版本号不变。
  */
 import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
+import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, type Cutout, type ParcelRules } from './rules.js';
 
 export const FARM_STATE_VERSION = 1;
@@ -148,6 +159,8 @@ export interface ParcelFarmState {
   requests_done: number;
   /** C-197：最近一次领种子兜底的玩家日（YYYY-MM-DD）；没领过为 null。 */
   seed_aid_day: string | null;
+  /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
+  fishing?: FishingState;
 }
 
 export type FarmCommand =
@@ -176,7 +189,13 @@ export type FarmCommand =
   /** C-191：在驿站委托板上接单、交单、放弃，request 是单号。 */
   | { type: 'accept_request' | 'deliver_request' | 'drop_request'; request: number }
   /** C-197：在 Jasmine 那里领今天的种子兜底。 */
-  | { type: 'claim_seed_aid' };
+  | { type: 'claim_seed_aid' }
+  /** C-229：把编号为 building 的建筑挪到 x,y（新占地 x、y 最小的格）、转 rotation 个 90°。 */
+  | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
+  /** C-229：把编号为 building 的建筑收回成蓝图。 */
+  | { type: 'store_building'; building: number }
+  /** C-232：码头钓鱼（fishing.ts）。 */
+  | FishingCommand;
 
 /** 命令执行时服务端核实过的上下文：本人地块编号（来自 token 查到的那一行，不来自请求体）。 */
 export interface FarmContext { parcel_id: string }
@@ -216,6 +235,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.board = boardOf(s.board);
   s.requests_done = count(s.requests_done);
   s.seed_aid_day = typeof s.seed_aid_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.seed_aid_day) ? s.seed_aid_day : null;
+  // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
+  if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
   return s;
 }
 
@@ -397,12 +418,25 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
       case 'upgrade_farm': case 'claim_seed_aid':
         out.push({ type: c.type });
         break;
+      case 'move_building':
+        if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID || !coord(c.x) || !coord(c.y)
+          || ![0, 1, 2, 3].includes(c.rotation as number)) return null;
+        out.push({ type: 'move_building', building: c.building as number, x: c.x, y: c.y, rotation: c.rotation as number });
+        break;
+      case 'store_building':
+        if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
+        out.push({ type: 'store_building', building: c.building as number });
+        break;
       case 'accept_request': case 'deliver_request': case 'drop_request':
         if (!Number.isInteger(c.request) || (c.request as number) < 1 || (c.request as number) > MAX_ID) return null;
         out.push({ type: c.type, request: c.request as number });
         break;
-      default:
-        return null;
+      default: {
+        // C-232：钓鱼命令（形状检查在 fishing.ts）。
+        const f = parseFishingCommand(c);
+        if (!f) return null;
+        out.push(f);
+      }
     }
   }
   return out;
@@ -442,16 +476,33 @@ function footprint(h: Placed): string[] {
   });
 }
 
-/** 所有建筑占的格。 */
-const buildingCells = (s: ParcelFarmState): Set<string> => new Set(s.buildings.flatMap(footprint));
+/** 所有建筑占的格；except 是不算在内的那栋（C-229 移动时它自己）。 */
+const buildingCells = (s: ParcelFarmState, except?: number): Set<string> =>
+  new Set(s.buildings.filter(b => b.id !== except).flatMap(footprint));
 
 /** 格子在哪栋建筑下面。 */
 const underBuilding = (s: ParcelFarmState, cell: string): boolean => buildingCells(s).has(cell);
 
-/** 格子 cells 里已被其它建筑占的，"x,y" 按字符串排序。 */
-function overlapped(s: ParcelFarmState, cells: string[]): string[] {
-  const under = buildingCells(s);
+/** 格子 cells 里已被其它建筑占的，"x,y" 按字符串排序；except 是不算在内的那栋。 */
+function overlapped(s: ParcelFarmState, cells: string[], except?: number): string[] {
+  const under = buildingCells(s, except);
   return cells.filter(cell => under.has(cell)).sort();
+}
+
+/**
+ * 一栋建筑能不能放在它记的位置、朝向上（place_building 和 C-229 move_building 共用）：外框不出格子上限（OUT_OF_BOUNDS），
+ * 不压别的建筑（BUILDING_OVERLAP，移动时不算它自己 except），不压开垦格和作物（CELL_OCCUPIED）。能放返回 null。
+ */
+function spotRefusal(s: ParcelFarmState, building: Placed, except?: number): { code: string; detail?: Record<string, unknown> } | null {
+  const [x1, y1] = farCorner(building);
+  if (x1 >= MAX_COORD || y1 >= MAX_COORD) return { code: 'OUT_OF_BOUNDS' };
+  const f = footprint(building);
+  const overlap = overlapped(s, f, except);
+  if (overlap.length) return { code: 'BUILDING_OVERLAP', detail: { cells: overlap } };
+  const mine = new Set(f);
+  const covered = [...s.tilled, ...Object.keys(s.crops)].filter(cell => mine.has(cell));
+  if (covered.length) return { code: 'CELL_OCCUPIED', detail: { cells: [...new Set(covered)].sort() } };
+  return null;
 }
 
 /**
@@ -498,17 +549,41 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           rotation: c.rotation ?? 0, built_at: now };
         if (rule.livestock) building.animals = [...rule.livestock.animals];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
-        const [x1, y1] = farCorner(building);
-        if (x1 >= MAX_COORD || y1 >= MAX_COORD) return fail('OUT_OF_BOUNDS');
-        const f = footprint(building);
-        const overlap = overlapped(s, f);
-        if (overlap.length) return fail('BUILDING_OVERLAP', { cells: overlap });
-        const mine = new Set(f);
-        const covered = [...s.tilled, ...Object.keys(s.crops)].filter(cell => mine.has(cell));
-        if (covered.length) return fail('CELL_OCCUPIED', { cells: [...new Set(covered)].sort() });
+        const spot = spotRefusal(s, building);
+        if (spot) return fail(spot.code, spot.detail);
         take(s.bag, rule.blueprint, 1);
         for (const [item, need] of Object.entries(rule.materials ?? {})) take(s.bag, item, need);
         s.buildings.push(building);
+        s.house = homeOf(s.buildings);
+        break;
+      }
+      case 'move_building': {
+        // C-229：挪到新位置、新朝向；不算它自己原来的格。动物、掉落物（按落点随建筑走）、计时、建成时间不变。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        const moved = { ...b, x: c.x, y: c.y, rotation: c.rotation };
+        const spot = spotRefusal(s, moved, b.id);
+        if (spot) return fail(spot.code, spot.detail);
+        b.x = c.x;
+        b.y = c.y;
+        b.rotation = c.rotation;
+        s.house = homeOf(s.buildings);
+        break;
+      }
+      case 'store_building': {
+        // C-229（SEN-Q-344 D1–D3）：小屋不收；喂过还没下的不收；否则蓝图和规则材料全退，已下的产物进背包，动物随建筑拆掉。
+        const b = s.buildings.find(x => x.id === c.building);
+        if (!b) return fail('NO_BUILDING', { building: c.building });
+        if (b.type === HOME_BUILDING) return fail('CANNOT_STORE', { building: c.building });
+        const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type] : undefined;
+        if (!rule) return fail('UNKNOWN_BUILDING', { building: b.type });
+        const mine = s.drops.filter(d => d.building === b.id);
+        const waiting = mine.filter(d => d.ready_at > now);
+        if (waiting.length) return fail('PRODUCING', { ready_at: Math.max(...waiting.map(d => d.ready_at)) });
+        for (const [item, n] of Object.entries({ [rule.blueprint]: 1, ...rule.materials })) s.bag[item] = (s.bag[item] ?? 0) + n;
+        for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
+        s.drops = s.drops.filter(d => d.building !== b.id);
+        s.buildings = s.buildings.filter(x => x.id !== b.id);
         s.house = homeOf(s.buildings);
         break;
       }
@@ -589,6 +664,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const price = Object.hasOwn(eco.buy_prices, c.item) ? eco.buy_prices[c.item] : undefined;
         if (price === undefined) return fail('NOT_FOR_SALE', { item: c.item });
         const total = price * c.count;
+        // C-232：鱼竿每种一根、鱼饵每天限量、碳素竿和亮片要 4 级（fishing.goods）；先核条件，再核金币。
+        const limited = goodsRefusal(rules, s, c.item, c.count, now, fail);
+        if (limited) return limited;
         if (s.coins < total) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: total });
         s.coins -= total;
         s.bag[c.item] = (s.bag[c.item] ?? 0) + c.count;
@@ -699,6 +777,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       case 'accept_request': case 'deliver_request': case 'drop_request': {
         // 在驿站委托板前（C-191）：服务端不知道人站在哪，“在驿站”由客户端限定。
         const refusal = requestCommand(rules, s, c, now, fail as Parameters<typeof requestCommand>[4], MAX_COINS);
+        if (refusal) return refusal;
+        break;
+      }
+      case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
+        // 在码头沿边（C-232）：服务端没有码头几何，“人在码头”由客户端限定；结果由服务端定（fishing.ts）。
+        const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail);
         if (refusal) return refusal;
         break;
       }

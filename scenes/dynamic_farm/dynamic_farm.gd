@@ -24,9 +24,30 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Art = preload("res://modules/farm/farm_art.gd")
 const Placement = preload("res://scenes/dynamic_farm/building_placement.gd")
+const Book = preload("res://scenes/dynamic_farm/blueprint_book.gd")
+const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
+const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
+## C-229 (SEN-C-227 README §8): a stored building shrinks away over STORE_FADE_MS with dust round its footprint.
+const STORE_FADE_MS := 220.0
+const STORED := "%s stored"
+const BLUEPRINT_ICON := preload("res://assets/ui/v3/hero/hero_blueprints.png")
+## A card's grey key when the type is at its limit (as Scott's key words it).
+const BOOK_LEVEL := "Farm Lv%d needed"
+## Place: the book fades out this fast into the preview.
+const BOOK_FADE_MS := 120.0
+## The Blueprints key's number pops 1 → COUNT_BUMP → 1 in COUNT_BUMP_MS when it changes.
+const COUNT_BUMP := 1.15
+const COUNT_BUMP_MS := 200.0
 ## The main farm's pop and dust (a Homestead look swapped in), reused for a building just built (C-114).
 const Fence = preload("res://scenes/p0/p0_fence.gd")
 const HOUSE_DUST_SCALE := 4.0
+## Stepping out of a building put down over the player (C-247): rings this far apart, the nearest clear point within
+## STEP_OUT_RINGS as before, a point the camera sees them at (body heights STEP_OUT_SEEN_Y, m) first within
+## STEP_OUT_SEEN_RINGS.
+const STEP_OUT_RING_M := 0.1
+const STEP_OUT_RINGS := 40
+const STEP_OUT_SEEN_RINGS := 80
+const STEP_OUT_SEEN_Y: Array[float] = [0.3, 1.2]
 const Farming = preload("res://scenes/dynamic_farm/parcel_farming.gd")
 const FarmPath = preload("res://modules/dynamic_farm/farm_path.gd")
 const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -55,6 +76,12 @@ const PAIL_ACTIONS = preload("res://assets/dynamic_farm/watering/bucket_actions.
 const PAIL_LIBRARY := &"pail"
 ## Labour verbs played with the pail -> their action in PAIL_ACTIONS.
 const PAIL_MOTIONS := {"fill": "draw", "water": "pour"}
+## C-236: C-235's gathering grip (the axe, the pick and a pulled-up herb in the right hand; a child of the rig beside
+## its Skeleton3D, like the pail) and its three actions, the rig's `gather` library: labour_chop / labour_break /
+## labour_pluck (0.56 / 0.64 / 0.90 s). One plays per hit; the tool shows only while it does.
+const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn")
+const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
+const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -124,10 +151,25 @@ var _facing := Vector3.BACK
 # The buildings (C-33 the first house, C-150 any type) on the owner's parcel, through ParcelFarming's save, by
 # building id: {node, proxy, wire}; none in the art preview.
 var _buildings := {}
+## The Blueprints key (C-228; the Build key before it, in the same place and size): opens the blueprint book.
 var _build: UiCommandButton
-## The type the Build key places (build_choice()), "" when it is hidden.
-var _build_type := ""
+## Its cream disc with the blueprints in the bag, and the number in it.
+var _build_count: PanelContainer
+var _build_count_label: Label
+## The blueprint book while open (blueprint_book.gd), else null; where its list was scrolled when it closed for a
+## placement (opened again there on Cancel).
+var _book: Control
+var _book_scroll := 0
+var _thumbs: Node
+## The dark glass chip under the avatar naming the blueprint being placed (SEN-C-227 README §4 item 2).
+var _placing_chip: PanelContainer
+var _placing_name: Label
 var _placement: Placement
+## C-229: the arrange mode while on (building_arrange.gd), else null; the building being moved in the preview, else 0.
+var _arrange: Control
+var _moving := 0
+## Building id -> ms: the next time the save takes that building's model away it shrinks away (stored).
+var _fade_out := {}
 var _sending := false
 var _paths: RefCounted
 ## Waypoints of the current approach; the stick cancels it.
@@ -139,6 +181,11 @@ var _labour_left := 0.0
 var _showing_house := false
 ## The pail in the hand (PAIL_GESTURE), made the first time Fill or Water plays; hidden between them.
 var _pail: Node3D
+## C-236: the gathering grip on the rig (null until the first hit) and the camera's shake: metres, seconds left of it.
+var _grip: Node3D
+var _shake_m := 0.0
+var _shake_left := 0.0
+var _shake_s := 0.0
 
 func setup(args: Dictionary) -> void:
 	_args = args.duplicate(true)
@@ -234,7 +281,8 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
-		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe}, store, _canvas,
+		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
+			"drawn": core_art.drawn}, store, _canvas,
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
@@ -289,30 +337,148 @@ func _on_farm_changed(farm: Dictionary) -> void:
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
 	_refresh_build()
+	if _arrange != null and _placement == null: _arrange.refresh()
 
 ## The saved buildings (ParcelFarm.buildings_of), or [] without the owner's farm.
 func buildings_state() -> Array:
 	return ParcelFarm.buildings_of(_farming.farm) if _farming != null else []
 
-## The first type of the rules' `buildings` whose blueprint is in the bag, still under its limit at the farm's level
-## (C-152: wells 2 from Lv3, 3 from Lv5) and with art here; "" when there is none.
-func build_choice() -> String:
-	if _farming == null: return ""
+## The blueprint book's cards (C-228, SEN-C-227 README §3): every type of the rules' `buildings`, in that order, whose
+## blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
+## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
+## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else the first short material
+## (build_gap). A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it.
+func book_entries() -> Array:
+	if _farming == null or _farming.farm.is_empty(): return []
 	var bag: Dictionary = _farming.farm.get("bag", {})
 	var rules := ParcelFarm.rules()
 	var types: Dictionary = rules.get("buildings", {})
 	var built := buildings_state()
 	var level := ParcelFarm.farm_level(_farming.farm)
+	var out := []
 	for type: String in types:
-		if int(bag.get(types[type].blueprint, 0)) <= 0 or Building.kind(type).is_empty(): continue
-		if built.filter(func(b): return b.type == type).size() < ParcelFarm.building_max(rules, type, level): return type
-	return ""
+		var count := int(bag.get(types[type].blueprint, 0))
+		if count <= 0 or Building.kind(type).is_empty(): continue
+		var standing := built.filter(func(b): return b.type == type).size()
+		var reason := ""
+		if standing >= ParcelFarm.building_max(rules, type, level):
+			var from := _level_allowing(rules, type, standing + 1)
+			if from <= 0: continue
+			reason = BOOK_LEVEL % from
+		var materials := []
+		var needs: Dictionary = types[type].get("materials", {})
+		for item: String in needs:
+			materials.append({"item": item, "name": _farming.item_name(item), "icon": _farming.item_icon(item),
+				"have": int(bag.get(item, 0)), "need": int(needs[item])})
+		if reason == "": reason = build_gap(type)
+		out.append({"type": type, "name": Building.kind(type).name, "count": count, "materials": materials, "reason": reason})
+	return out
 
+## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
+static func _level_allowing(rules: Dictionary, type: String, want: int) -> int:
+	var level := 1
+	while true:
+		if ParcelFarm.building_max(rules, type, level) >= want: return level
+		if ParcelFarm.next_level(rules, level).is_empty(): return 0
+		level += 1
+	return 0
+
+## Blueprints in the bag for the rules' building types: the number on the Blueprints key.
+func blueprint_count() -> int:
+	if _farming == null: return 0
+	var bag: Dictionary = _farming.farm.get("bag", {})
+	var n := 0
+	for rule: Dictionary in ParcelFarm.rules().get("buildings", {}).values(): n += int(bag.get(rule.blueprint, 0))
+	return n
+
+## The Blueprints key (C-228, SEN-C-227 README §2; owner SEN-Q-344 R2): on one's own loaded parcel while a blueprint
+## is in the bag or a building stands, unless the book or a placement holds the screen. Its disc shows the
+## blueprints in the bag (none drawn at 0); a change pops it (1 → 1.15 → 1 in 200).
 func _refresh_build() -> void:
-	_build_type = build_choice() if _placement == null else ""
-	_build.visible = _build_type != ""
-	if _build.visible: _build.label = "Build %s" % Building.kind(_build_type).name
-	_build.reason = build_gap(_build_type) if _build.visible else ""
+	var shown: bool = _farming != null and not _farming.farm.is_empty() and _placement == null and _book == null and _arrange == null \
+		and (blueprint_count() > 0 or not buildings_state().is_empty())
+	_build.visible = shown
+	var count := blueprint_count()
+	_build_count_label.text = str(count)
+	_build_count.visible = count > 0
+	if not shown: return
+	# The number last seen on the key: a Build made while the key was hidden pops it as it comes back.
+	var was := int(_build_count.get_meta(&"count", -1))
+	_build_count.set_meta(&"count", count)
+	if was >= 0 and was != count and count > 0: _bump_count()
+
+func _bump_count() -> void:
+	if UiMotion.reduced or not _build_count.is_inside_tree(): return
+	_build_count.pivot_offset = _build_count.size * 0.5
+	var tw := UiMotion.tween(_build_count, UiTokens.MOTION_EASING_STANDARD)
+	tw.tween_property(_build_count, "scale", Vector2.ONE * COUNT_BUMP, UiMotion.secs(COUNT_BUMP_MS * 0.5))
+	tw.tween_property(_build_count, "scale", Vector2.ONE, UiMotion.secs(COUNT_BUMP_MS * 0.5))
+
+## Opens the blueprint book (M-04 over the scrim); the farming UI is held under it (no key, no quick bar, no guide).
+func open_book() -> Control:
+	if _book != null or _farming == null or _farming.farm.is_empty() or _placement != null or _arrange != null or _back_sent: return null
+	if not _route.is_empty(): _end_route("cancelled")
+	_movement = Vector2.ZERO
+	_controls.reset()
+	_controls.process_mode = Node.PROCESS_MODE_DISABLED
+	_farming.held = true
+	_book = Book.new(book_entries(), _thumb, not buildings_state().is_empty())
+	_book.close_requested.connect(close_book)
+	_book.place_requested.connect(place_from_book)
+	_book.arrange_requested.connect(begin_arrange)
+	_canvas.add_child(_book)
+	_book.open()
+	_book.stagger(_book.cards)
+	if _book.scroll != null and _book_scroll > 0:
+		var book := _book
+		var at := _book_scroll
+		# The list has its height once laid out; the scroll position waits for that frame.
+		(func(): if is_instance_valid(book) and book.scroll != null: book.scroll.scroll_vertical = at).call_deferred()
+	_refresh_build()
+	return _book
+
+## Closes the book (M-05, or the 120 fade into a placement); false when it was not open.
+func close_book(into_placement := false) -> bool:
+	if _book == null: return false
+	_book_scroll = _book.scroll.scroll_vertical if _book.scroll != null else 0
+	var book := _book
+	_book = null
+	if into_placement and not UiMotion.reduced and book.is_inside_tree():
+		book.closing = true
+		book.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		book.scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		book.frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tw := UiMotion.tween(book, UiTokens.MOTION_EASING_STANDARD)
+		tw.tween_property(book, "modulate:a", 0.0, UiMotion.secs(BOOK_FADE_MS))
+		tw.tween_callback(book.queue_free)
+	else:
+		book.close()
+	if not into_placement:
+		_book_scroll = 0
+		_farming.held = false
+		_controls.process_mode = Node.PROCESS_MODE_INHERIT
+		_controls.reset()
+	_refresh_build()
+	return true
+
+func book_open() -> bool: return _book != null
+
+## A card's Place: the book fades and that type's placement starts.
+func place_from_book(type: String) -> void:
+	if _book == null: return
+	close_book(true)
+	if not begin_placement(type):
+		_farming.held = false
+		_controls.process_mode = Node.PROCESS_MODE_INHERIT
+		_refresh_build()
+
+## The book's picture of a type (BlueprintThumbs), made on first use.
+func _thumb(type: String) -> Texture2D:
+	if _thumbs == null:
+		_thumbs = Thumbs.new()
+		_thumbs.name = "BlueprintThumbs"
+		add_child(_thumbs)
+	return _thumbs.texture(type, Building.base_of(ParcelFarm.rules().buildings[type]), _walk.cell_m)
 
 ## C-181: the first material the type's `materials` (the barn's 20 Timber, 10 Stone) still lacks, as P0's `Need N more
 ## Timber`; "" when the bag has them all (the key places, and the server takes them with the blueprint).
@@ -328,9 +494,17 @@ func build_gap(type: String) -> String:
 func _show_placement_grid(shown: bool) -> void:
 	for part: MeshInstance3D in _placement_grid: part.visible = shown
 
-func begin_placement() -> void:
-	if not _build.visible: return
-	var type := _build_type
+## The preview of `type`'s blueprint (C-228: any card of the book; "" takes the book's first placeable one): false when
+## nothing can be placed.
+func begin_placement(type := "") -> bool:
+	if _farming == null or _placement != null: return false
+	if type == "":
+		for entry: Dictionary in book_entries():
+			if entry.reason == "":
+				type = entry.type
+				break
+	var entry_ok := book_entries().any(func(e): return e.type == type and e.reason == "")
+	if not entry_ok: return false
 	var base := Building.base_of(ParcelFarm.rules().buildings[type])
 	# A press still walking to its cell is given up; one already working finishes under the preview.
 	if not _route.is_empty(): _end_route("cancelled")
@@ -352,30 +526,59 @@ func begin_placement() -> void:
 		start.at if start != null else _walk.cell_at(_actor.position) - Building.middle(base), cleared,
 		start.rotation if start != null else 0)
 	_placement.confirmed.connect(_on_place_confirmed)
-	_placement.cancelled.connect(end_placement)
+	_placement.cancelled.connect(cancel_placement)
+	_placing_name.text = Building.kind(type).name
+	_placing_chip.visible = true
 	_refresh_build()
 	_play("idle")
 	_focus = Building.center(_walk, _placement.at, base, _placement.rotation_steps)
 	_overview = false
 	_place_camera()
+	return true
+
+## Cancel or Android Back in the preview (C-228, SEN-C-227 README §4 item 5): the preview ends and the book opens again
+## where it was scrolled.
+func cancel_placement() -> void:
+	if _placement == null or _sending: return
+	var moving := _moving != 0
+	end_placement()
+	if not moving: open_book()
 
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
-func _walk_blocked(obstacles: Dictionary) -> Dictionary:
-	return Building.solid(_plan.core_obstacles.layout, obstacles).merged(_walk.reserved).merged(ParcelFarm.building_cells(_farming.farm))
+## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
+func _walk_blocked(obstacles: Dictionary, farm := {}) -> Dictionary:
+	return Building.solid(_plan.core_obstacles.layout, obstacles).merged(_walk.reserved) \
+		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm))
 
 ## Building.reason's `taken` and `walk_blocked` with every core obstacle cleared (C-175: what clearing would allow).
-func _cleared() -> Dictionary:
-	return {"taken": Building.blocked({}, _farming.farm), "walk_blocked": _walk_blocked({})}
+func _cleared(farm := {}) -> Dictionary:
+	var f: Dictionary = farm if not farm.is_empty() else _farming.farm
+	return {"taken": Building.blocked({}, f), "walk_blocked": _walk_blocked({}, f)}
+
+## The save without building `id` (C-229: a moved building's own cells are free for it).
+func _farm_without(id: int) -> Dictionary:
+	var farm: Dictionary = _farming.farm.duplicate()
+	farm.buildings = buildings_state().filter(func(b: Dictionary): return int(b.id) != id)
+	farm.erase("house")
+	return farm
 
 func end_placement() -> void:
 	if _placement == null: return
 	_placement.queue_free()
 	_placement = null
+	_show_moved(true)
+	_moving = 0
+	_placing_chip.visible = false
 	_show_placement_grid(false)
 	_sending = false
-	_farming.held = false
-	_controls.process_mode = Node.PROCESS_MODE_INHERIT
-	_controls.reset()
+	if _arrange != null:
+		# C-229: a move's preview ends back in the arrange mode, which still holds the screen.
+		_arrange.visible = true
+		_arrange.refresh()
+	else:
+		_farming.held = false
+		_controls.process_mode = Node.PROCESS_MODE_INHERIT
+		_controls.reset()
 	_refresh_build()
 
 ## Build: the place_building command through ParcelFarming's save (Q-44); the reply builds it (state_changed).
@@ -397,6 +600,205 @@ func _on_place_confirmed(at: Vector2i, rotation_steps: int) -> void:
 	else:
 		var obstacles: Dictionary = _farming.obstacle_cells()
 		_placement.retake(Building.blocked(obstacles, _farming.farm), _walk_blocked(obstacles), _cleared())
+
+# ------------------------------------------------------------------ Arrange: moving and storing (C-229)
+
+## The book's Arrange (SEN-C-227 README §5): the book fades, the farming UI stays away (key, toggle, quick bar, phone,
+## Blueprints key: M-16), every building gets its marker and the bottom has one `Done`. The camera and the player stay
+## as they are (R1); a drag pans.
+func begin_arrange() -> Control:
+	if _arrange != null or _farming == null or _farming.farm.is_empty() or _placement != null or buildings_state().is_empty(): return null
+	if _book != null: close_book(true)
+	if not _route.is_empty(): _end_route("cancelled")
+	_movement = Vector2.ZERO
+	_controls.reset()
+	_controls.process_mode = Node.PROCESS_MODE_DISABLED
+	_farming.held = true
+	_play("idle")
+	_arrange = Arrange.new(self)
+	_arrange.done.connect(end_arrange)
+	_arrange.move_requested.connect(begin_move)
+	_arrange.store_requested.connect(_on_store_requested)
+	_canvas.add_child(_arrange)
+	_refresh_build()
+	return _arrange
+
+## Done (or Back with nothing up): the markers and the tray go, the farming UI comes back; the Blueprints key shows
+## the new count (it pops when it changed). False when the mode was not on.
+func end_arrange() -> bool:
+	if _arrange == null: return false
+	if _placement != null:
+		_show_moved(true)
+		_moving = 0
+		_placement.queue_free()
+		_placement = null
+		_placing_chip.visible = false
+		_show_placement_grid(false)
+		_sending = false
+	_arrange.queue_free()
+	_arrange = null
+	_farming.held = false
+	_controls.process_mode = Node.PROCESS_MODE_INHERIT
+	_controls.reset()
+	_focus = _actor.position if _actor != null else _focus
+	_place_camera()
+	_refresh_build()
+	return true
+
+func arranging() -> bool: return _arrange != null
+
+## The arrange mode's host calls (building_arrange.gd).
+func drops() -> Array: return _farming.farm.get("drops", []) if _farming != null else []
+func now_ms() -> int: return _farming.server_now()
+func thumb(type: String) -> Texture2D: return _thumb(type)
+func item_name(id: String) -> String: return _farming.item_name(id)
+func item_icon(id: String) -> Texture2D: return _farming.item_icon(id)
+
+## Where building `id`'s marker goes on the screen: over its model's top (or MARKER_LIFT over its middle without
+## one), null when that is behind the camera. C-254: the marker keeps off the top bar (LOCK-06): its hit area never
+## goes over the bar's bottom, so a building pushed up under the bar keeps its marker just below it, still tappable;
+## once the whole building is up behind the bar (or off the screen's top) it has none.
+func marker_point(id: int) -> Variant:
+	var built: Dictionary = _buildings.get(id, {})
+	var b: Dictionary = built.get("state", {})
+	if b.is_empty() or _camera == null: return null
+	var middle := Building.center(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation))
+	var top := middle.y
+	# The building's lowest point on the screen (its model's box corners, or its middle without one).
+	var low := -INF
+	if not _camera.is_position_behind(middle): low = _camera.unproject_position(middle).y
+	var node = built.get("node")
+	if node is Node3D:
+		for mesh: VisualInstance3D in (node as Node3D).find_children("*", "VisualInstance3D", true, false):
+			var box := mesh.global_transform * mesh.get_aabb()
+			top = maxf(top, box.end.y)
+			for i in 8:
+				var corner := box.get_endpoint(i)
+				if not _camera.is_position_behind(corner): low = maxf(low, _camera.unproject_position(corner).y)
+	var at := Vector3(middle.x, top + Arrange.MARKER_LIFT, middle.z)
+	if _camera.is_position_behind(at): return null
+	var bar := top_bar_bottom()
+	if low < bar: return null
+	var point := _camera.unproject_position(at)
+	point.y = maxf(point.y, bar + Arrange.MARKER_HIT * 0.5)
+	return point
+
+## The building whose cells are under `screen`, 0 for none.
+func building_at_screen(screen: Vector2) -> int:
+	if _camera == null: return 0
+	var hit = Plane(Vector3.UP, 0.0).intersects_ray(_camera.project_ray_origin(screen), _camera.project_ray_normal(screen))
+	if not hit is Vector3: return 0
+	var cell: Vector2i = _walk.cell_at(hit)
+	for b: Dictionary in buildings_state():
+		if ParcelFarm.building_footprint(b).has(cell): return int(b.id)
+	return 0
+
+## A drag in the arrange mode: the ground under `from` follows the finger to `to`.
+func pan(from: Vector2, to: Vector2) -> void:
+	if _camera == null: return
+	var plane := Plane(Vector3.UP, 0.0)
+	var a = plane.intersects_ray(_camera.project_ray_origin(from), _camera.project_ray_normal(from))
+	var b = plane.intersects_ray(_camera.project_ray_origin(to), _camera.project_ray_normal(to))
+	if not a is Vector3 or not b is Vector3: return
+	_focus += (a as Vector3) - (b as Vector3)
+	_overview = false
+	_place_camera()
+
+## Move on a building's card (README §5): the card folds and the building's own placement preview starts where it
+## stands, turned as it is, its own cells free for it, its old outline dashed; `Cancel · Rotate · Move`.
+func begin_move(id: int) -> bool:
+	if _arrange == null or _placement != null: return false
+	var b: Dictionary = {}
+	for x: Dictionary in buildings_state():
+		if int(x.id) == id: b = x
+	if b.is_empty() or Building.kind(str(b.type)).is_empty(): return false
+	var type := str(b.type)
+	var base := Building.base_of(b)
+	var farm := _farm_without(id)
+	var obstacles: Dictionary = _farming.obstacle_cells()
+	_arrange.close_card()
+	_arrange.visible = false
+	_moving = id
+	_show_moved(false)
+	_placement = Placement.new()
+	_placement.confirm_word = Arrange.MOVE
+	_placement.origin = ParcelFarm.building_footprint(b)
+	_show_placement_grid(true)
+	add_child(_placement)
+	_placement.setup(type, base, _data, _walk, _camera, _canvas, Building.blocked(obstacles, farm), _farming.protected_path(),
+		_walk_blocked(obstacles, farm), Building.at_of(b), _cleared(farm), int(b.rotation))
+	_placement.confirmed.connect(_on_move_confirmed)
+	_placement.cancelled.connect(cancel_placement)
+	_placing_name.text = Building.kind(type).name
+	_placing_chip.visible = true
+	_refresh_build()
+	_focus = Building.center(_walk, _placement.at, base, _placement.rotation_steps)
+	_overview = false
+	_place_camera()
+	return true
+
+## The building being moved (and its yard's animals and drops) hidden while its see-through preview stands in for it
+## (README §5: the building becomes the preview; its old place keeps the dashed outline), or shown again.
+func _show_moved(shown: bool) -> void:
+	if _moving == 0: return
+	var node = _buildings.get(_moving, {}).get("node")
+	if node is Node3D and is_instance_valid(node): (node as Node3D).visible = shown
+	if _farming != null and _farming.livestock != null: _farming.livestock.show_yard(_moving, shown)
+
+## Move in the preview: move_building through ParcelFarming's save. The moved building lands with the Build pop where
+## the preview was; back in the arrange mode. A refused spot keeps the preview (judged again on the reply's farm, without the
+## building); anything else ends it.
+func _on_move_confirmed(at: Vector2i, rotation_steps: int) -> void:
+	if _sending or _farming.busy or _moving == 0: return
+	var id := _moving
+	var b: Dictionary = {}
+	for x: Dictionary in buildings_state():
+		if int(x.id) == id: b = x
+	if not b.is_empty() and Building.at_of(b) == at and int(b.rotation) == rotation_steps:
+		end_placement()   # where it stood, as it stood: nothing to send
+		return
+	_sending = true
+	var reply: Dictionary = await _farming.send({"type": "move_building", "building": id, "x": at.x, "y": at.y, "rotation": rotation_steps})
+	_sending = false
+	if not is_inside_tree() or _placement == null: return
+	if reply.get("ok", false):
+		for x: Dictionary in buildings_state():
+			if int(x.id) == id: _pop(x)
+		end_placement()
+	elif str(reply.get("code", "")) in ["CELL_OCCUPIED", "BUILDING_OVERLAP"]:
+		var obstacles: Dictionary = _farming.obstacle_cells()
+		var farm := _farm_without(id)
+		_placement.retake(Building.blocked(obstacles, farm), _walk_blocked(obstacles, farm), _cleared(farm))
+	else:
+		end_placement()
+
+## Store on the question: store_building through ParcelFarming's save; the building shrinks away with dust, a toast
+## says `<name> stored` and the gains fly into the Bag; the mode stays.
+func _on_store_requested(id: int) -> void:
+	if _arrange == null or _sending or _farming.busy: return
+	var b: Dictionary = {}
+	for x: Dictionary in buildings_state():
+		if int(x.id) == id: b = x
+	if b.is_empty(): return
+	var name_ := str(Building.kind(str(b.type)).get("name", b.type))
+	var from := screen_point(Building.center(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation)), 1.0)
+	var before: Dictionary = _farming.farm.get("bag", {}).duplicate()
+	_sending = true
+	_fade_out[id] = STORE_FADE_MS
+	var reply: Dictionary = await _farming.send({"type": "store_building", "building": id})
+	_sending = false
+	if not reply.get("ok", false): _fade_out.erase(id)
+	if not is_inside_tree(): return
+	if reply.get("ok", false):
+		_farming._toast.show_toast(STORED % name_, ToastLayer.Severity.SUCCESS)
+		var gains := {}
+		for item: String in _farming.farm.get("bag", {}):
+			var more := int(_farming.farm.bag[item]) - int(before.get(item, 0))
+			if more > 0: gains[item] = more
+		_farming.announce_gains(gains, from)
+	if _arrange != null:
+		_arrange.close_card()
+		_arrange.refresh()
 
 ## Build succeeded (C-114): the building the reply just built grows in with the main farm's overshoot and puffs
 ## dust round its footprint. One that comes with the save (reopening, a refused Build) only stands there.
@@ -424,11 +826,35 @@ func _sync_buildings(farm: Dictionary) -> void:
 		if wanted.has(id) and _spot(wanted[id]) == _spot(_buildings[id].state): continue
 		var built: Dictionary = _buildings[id]
 		for proxy in built.proxies: _walk.remove_prop(proxy)
-		for node in [built.node] + built.wires:
+		for node in built.wires:
 			if is_instance_valid(node): node.queue_free()
+		if _fade_out.has(id) and is_instance_valid(built.node):
+			_leave(built, float(_fade_out[id]), not wanted.has(id))
+		elif is_instance_valid(built.node): built.node.queue_free()
+		_fade_out.erase(id)
 		_buildings.erase(id)
 	for id: int in wanted:
 		if not _buildings.has(id): _build_building(wanted[id])
+
+## C-229 a building leaving (README §5): moved, its old model fades over `ms`; stored (`gone`), it shrinks to nothing
+## over `ms` with dust round its footprint. Then it is freed.
+func _leave(built: Dictionary, ms: float, gone: bool) -> void:
+	var node: Node3D = built.node
+	node.name = "%sLeaving" % node.name
+	if gone:
+		var b: Dictionary = built.state
+		for point in Building.rim(_walk, Building.at_of(b), Building.base_of(b), int(b.rotation)): Fence.dust(self, point)
+	if UiMotion.reduced or not is_inside_tree():
+		node.queue_free()
+		return
+	var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	if gone:
+		tw.tween_property(node, "scale", Vector3.ONE * 0.01, UiMotion.secs(ms))
+	else:
+		for mesh: GeometryInstance3D in node.find_children("*", "GeometryInstance3D", true, false):
+			mesh.transparency = 0.0
+			tw.parallel().tween_property(mesh, "transparency", 1.0, UiMotion.secs(ms))
+	tw.tween_callback(node.queue_free)
 
 static func _spot(b: Dictionary) -> String:
 	return "%s %d %d %d %d %d" % [b.type, int(b.x), int(b.y), int(b.width), int(b.depth), int(b.rotation)]
@@ -470,13 +896,39 @@ func _build_building(building: Dictionary) -> void:
 		_focus = _actor.position
 		_place_camera()
 
-## The nearest clear point to `from`, searched in rings of 0.1 m.
+## The nearest clear point to `from`, searched in rings of STEP_OUT_RING_M. C-247: first the nearest one the camera
+## sees the player at (no building's model between, `seen`), so a building put down over the player does not leave them
+## behind its roof (V-779); only when none is within STEP_OUT_SEEN_RINGS, the nearest clear one as before.
 func _step_out(from: Vector3) -> Vector3:
-	for ring in range(1, 40):
+	var boxes := _building_boxes()
+	var nearest = null
+	for ring in range(1, STEP_OUT_SEEN_RINGS):
 		for k in 32:
-			var p := from + Vector3.FORWARD.rotated(Vector3.UP, TAU * k / 32.0) * ring * 0.1
-			if _walk.clear_position(p): return p
-	return _walk.point(_data.spawn)
+			var p := from + Vector3.FORWARD.rotated(Vector3.UP, TAU * k / 32.0) * ring * STEP_OUT_RING_M
+			if not _walk.clear_position(p): continue
+			if seen(p, boxes): return p
+			if nearest == null and ring < STEP_OUT_RINGS: nearest = p
+	return nearest if nearest != null else _walk.point(_data.spawn)
+
+## C-247: whether the camera sees a player standing at `at`: from each of STEP_OUT_SEEN_Y over it, the line to the
+## camera (orthographic: along its back axis) passes through none of `boxes` (_building_boxes, by default now).
+func seen(at: Vector3, boxes = null) -> bool:
+	if _camera == null: return true
+	var back := _camera.global_basis.z.normalized()
+	for box: AABB in (boxes if boxes is Array else _building_boxes()):
+		for y: float in STEP_OUT_SEEN_Y:
+			if box.intersects_ray(at + Vector3(0, y, 0), back) != null: return false
+	return true
+
+## The world bounds of every shown standing building's model parts.
+func _building_boxes() -> Array:
+	var out := []
+	for built: Dictionary in _buildings.values():
+		var node = built.get("node")
+		if not node is Node3D or not is_instance_valid(node) or not (node as Node3D).is_visible_in_tree(): continue
+		for mesh: VisualInstance3D in (node as Node3D).find_children("*", "VisualInstance3D", true, false):
+			if mesh.is_visible_in_tree(): out.append(mesh.global_transform * mesh.get_aabb())
+	return out
 
 # For the parcel's opaque silhouettes use two coverage samples instead of four;
 # never raise a player's lower setting. This is viewport-local, not a project
@@ -547,8 +999,8 @@ func _setup_world() -> void:
 	_normal_size = CameraRules.close_view_size(get_viewport().get_visible_rect().size) * CameraRules.P0_VIEW_K
 
 func _on_avatar_ready(_config) -> void:
-	var merged := _rig.find_children("merged_mesh","MeshInstance3D",true,false)
-	if merged.is_empty() or (merged[0] as MeshInstance3D).mesh == null or (merged[0] as MeshInstance3D).mesh.get_surface_count() == 0:
+	# The merged body, or its parts shown separately while an unusable read back is retried (C-248).
+	if not MergedAssembler.shows_body(_rig.skeleton):
 		_fail("The player appearance is incomplete.")
 		return
 	_avatar_loaded = true
@@ -571,8 +1023,14 @@ func _process(delta: float) -> void:
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
 		return
-	if not _focused or _placement != null: return
+	if not _focused: return
 	var dt := clampf(delta,0,0.1)
+	if _placement != null:
+		# C-247: a placement or Move preview holds the player and the camera, but the farm's clock goes on as in the
+		# arrange mode: the Energy chip's `+1 in m:ss` counts, animals walk and lay (V-779). Held: no key, no pickup.
+		if _farming != null:
+			_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), false, _actor.position, _facing)
+		return
 	var input := _movement
 	input = input.limit_length(1.0)
 	# Until the save is applied the parcel is covered; the player waits at the arrival point.
@@ -585,6 +1043,7 @@ func _process(delta: float) -> void:
 		if _labour_left <= 0.0:
 			_play("idle")
 			_put_pail_away()
+			_put_tools_away()
 	else:
 		if steering and not _route.is_empty(): _end_route("cancelled")
 		if not _route.is_empty():
@@ -610,7 +1069,8 @@ func _process(delta: float) -> void:
 		_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), steering,
 			_actor.position, _facing)
 	if steering: _showing_house = false
-	if not _overview and not _showing_house:
+	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
+	if not _overview and not _showing_house and _arrange == null:
 		var size := get_viewport().get_visible_rect().size
 		var safe := Rect2(size*Vector2(0.23,0.26),size*Vector2(0.54,0.48))
 		_focus += CameraRules.follow_shift(_camera,_actor.position,safe)
@@ -665,6 +1125,7 @@ func labour(verb: String, cells: Array, seconds: float) -> void:
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
+	_put_tools_away()
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -687,6 +1148,89 @@ func _take_pail() -> bool:
 
 func _put_pail_away() -> void:
 	if _pail != null: _pail.visible = false
+
+## C-236: one gathering hit of `kind` (tree, rock, flower, bush, weed) facing `cells`: its clip from the start (each
+## press re-arms it), the axe or the pick in hand (none for a pull), the player held still for the clip. Returns the
+## clip's length; without the clip (no rig) the main farm's labour clip of its fallback for the cycle's length.
+func gesture(kind: String, cells: Array) -> float:
+	_face_cells(cells)
+	var clip := GatherFx.clip(kind)
+	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
+	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
+		var seconds := GatherFx.cycle_s(kind)
+		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
+		return seconds
+	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
+	_put_pail_away()
+	var grip := _take_grip()
+	var tool := str(GatherFx.GRIP.get(GatherFx.tool_of(kind), ""))
+	for name in ["Axe", "Pickaxe"]:
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = name == tool
+	_clip = ""   # the same clip again starts again
+	player.stop()
+	_play(clip)
+	var length := player.get_animation(clip).length
+	_labour_left = length
+	return length
+
+## The hit was cut short (the stick moved before contact, or after it to skip the follow-through): the player is free.
+func cut_labour() -> void:
+	if _labour_left <= 0.0: return
+	_labour_left = 0.0
+	_play("idle")
+	_put_tools_away()
+
+## C-236: the pulled-up herb or weed `model` in the right hand (C-235: it stays there until the reply), recoloured with
+## its batch's `mesh`; `shown` false puts it away. `refused`: it fades out first (the grip's `refuse`, 0.2 s).
+func hold_plant(model: String, shown: bool, mesh: Mesh = null, refused := false) -> void:
+	var grip := _take_grip()
+	if grip == null: return
+	var player := grip.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	var held := str(GatherFx.HELD.get(model, ""))
+	for name: String in GatherFx.HELD.values():
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node == null: continue
+		if shown:
+			node.visible = name == held
+			if name == held and mesh != null:
+				for part: MeshInstance3D in node.find_children("pg_*", "MeshInstance3D", true, false): part.mesh = mesh
+		elif not refused: node.visible = false
+	if shown and player != null and player.has_animation("reset"): player.play("reset")
+	if not shown and refused and player != null and player.has_animation("refuse"):
+		player.play("refuse")
+		get_tree().create_timer(player.get_animation("refuse").length).timeout.connect(func():
+			for name: String in GatherFx.HELD.values():
+				var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+				if node != null: node.visible = false
+			if player.has_animation("reset"): player.play("reset"))
+
+func _take_grip() -> Node3D:
+	if _rig == null or _rig.get_node_or_null("Skeleton3D") == null: return null
+	if _grip == null:
+		_grip = GATHER_GRIP.instantiate() as Node3D
+		_grip.name = "GatherGrip"
+		_rig.add_child(_grip)
+	return _grip
+
+func _put_tools_away() -> void:
+	if _grip == null: return
+	for name in ["Axe", "Pickaxe"]:
+		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = false
+
+## C-236: the gatherer's clip holds still for `ms` on contact (the approved hit-stop).
+func hitstop(ms: int) -> void:
+	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
+	if player == null: return
+	player.speed_scale = 0.0
+	get_tree().create_timer(ms / 1000.0).timeout.connect(func(): if is_instance_valid(player): player.speed_scale = 1.0)
+
+## C-236: the camera shakes `metres` for `ms` (a tree landing; never under reduced motion, the caller's rule).
+func shake_camera(metres: float, ms: float) -> void:
+	_shake_m = metres
+	_shake_s = ms / 1000.0
+	_shake_left = _shake_s
 
 ## Standing on a cell beside `cells`, not on one of them, near enough to reach.
 func _within_reach(cells: Array) -> bool:
@@ -750,7 +1294,11 @@ func _end_route(result: String) -> void:
 func _place_camera() -> void:
 	if _camera == null: return
 	_camera.size = _normal_size * _zoom
-	CameraRules.place(_camera,_focus)
+	var shake := Vector3.ZERO
+	if _shake_left > 0.0 and _shake_s > 0.0:
+		var k := _shake_left / _shake_s
+		shake = Vector3(sin(_shake_left * 90.0), 0.0, cos(_shake_left * 70.0)) * _shake_m * k
+	CameraRules.place(_camera,_focus + shake)
 	CameraRules.fit_ground_depth(_camera, Cliff.LOWEST_Y, 5.0)
 
 func set_review_overview(enabled: bool) -> void:
@@ -894,16 +1442,75 @@ func _build_ui() -> void:
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.add_child(_hint)
-	_build = UiCommandButton.new("Build Cottage", UiCommandButton.Kind.PRIMARY)
-	_build.name = "Build"
+	# C-228 (SEN-C-227 README §2): the Blueprints key where the Build key was, 180 × 48 clay side key (C-185 §3.1 E):
+	# the book's rolled blueprint at 32, `Blueprints`, and a cream disc at its right end with the blueprints in the bag.
+	_build = UiCommandButton.new("Blueprints", UiCommandButton.Kind.PRIMARY)
+	_build.name = "Blueprints"
 	_build.theme = UiKit.theme()
 	# 180 × 48; ParcelFarming places it beside the action key (place_side_button), clear of the key and quick bar.
 	_build.custom_minimum_size = Vector2(180, 48)
 	_build.clay = true   # C-186: the clay side key beside the clay action key (C-185 §3.1 E)
+	_build.icon = BLUEPRINT_ICON
+	_build.expand_icon = true
+	_build.add_theme_constant_override(&"icon_max_width", 32)
+	_build.add_theme_constant_override(&"h_separation", 6)
+	_build.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	# The rolled blueprint keeps its own colours (the clay key's ink would tint it).
+	for c in [&"icon_normal_color", &"icon_hover_color", &"icon_pressed_color", &"icon_hover_pressed_color", &"icon_focus_color",
+			&"icon_disabled_color"]:
+		_build.add_theme_color_override(c, Color.WHITE)
 	_build.visible = false
-	_build.activated.connect(begin_placement)
-	_build.unavailable_pressed.connect(func(reason: String): if _farming != null: _farming.show_notice(reason))
+	_build.activated.connect(open_book)
 	_canvas.add_child(_build)
+	_build_count = PanelContainer.new()
+	_build_count.name = "Count"
+	_build_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var disc := StyleBoxFlat.new()
+	disc.bg_color = UiTokens.COLOR_SURFACE_RAISED
+	disc.set_corner_radius_all(13)
+	disc.anti_aliasing = true
+	_build_count.add_theme_stylebox_override(&"panel", UiClay.padded(disc, 7.0, 0.0))
+	_build_count.custom_minimum_size = Vector2(26, 26)
+	_build_count_label = UiKit.label("0", UiTokens.STYLE_C13_B, UiTokens.COLOR_ACTION_CLAY_HARVEST_SIDE_INK)
+	_build_count_label.add_theme_font_override(&"font", UiKit.font(&"extrabold"))
+	_build_count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_build_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_build_count.add_child(_build_count_label)
+	_build_count.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
+	_build_count.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_build_count.offset_right = -12
+	_build_count.offset_left = -12 - 26
+	_build_count.offset_top = -15
+	_build_count.offset_bottom = 11
+	_build_count.visible = false
+	_build.add_child(_build_count)
+	# The blueprint being placed (SEN-C-227 README §4 item 2): left under the avatar, the place chip's dark glass.
+	_placing_chip = PanelContainer.new()
+	_placing_chip.name = "PlacingChip"
+	_placing_chip.theme = UiKit.theme()
+	_placing_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_placing_chip.add_theme_stylebox_override(&"panel",
+		UiClay.padded(UiClay.glass_dark(UiTokens.SIZE_HUD_PLACE_H * 0.5), UiTokens.SPACE_S4, 0.0))
+	_placing_chip.custom_minimum_size.y = UiTokens.SIZE_HUD_PLACE_H
+	_placing_chip.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_placing_chip.offset_left = UiTokens.SIZE_SCREEN_EDGE
+	_placing_chip.offset_top = _header.offset_bottom + UiTokens.SPACE_S2
+	_placing_chip.offset_bottom = _placing_chip.offset_top + UiTokens.SIZE_HUD_PLACE_H
+	_placing_chip.visible = false
+	_canvas.add_child(_placing_chip)
+	var placing_row := HBoxContainer.new()
+	placing_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	placing_row.add_theme_constant_override(&"separation", UiTokens.SPACE_S2)
+	_placing_chip.add_child(placing_row)
+	var roll := UiKit.icon(BLUEPRINT_ICON, 24)
+	roll.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	placing_row.add_child(roll)
+	_placing_name = UiKit.label("", UiTokens.STYLE_TYPE_LABEL_ON_DARK)
+	_placing_name.name = "PlacingName"
+	_placing_name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_placing_name.add_theme_font_override(&"font", UiKit.font(&"extrabold"))
+	_placing_name.add_theme_font_size_override(&"font_size", UiTokens.SIZE_HUD_PLACE_FONT)
+	placing_row.add_child(_placing_name)
 
 ## The place capsule as wide as its longer line (name or status), at most the screen less its 12 sides; past that
 ## the lines cut with … (a Label that may cut asks for no width of its own, so the width is measured here).
@@ -952,6 +1559,8 @@ func _request_back() -> void:
 	if _back_sent: return
 	_back_sent = true
 	end_placement()
+	end_arrange()
+	close_book()
 	_movement = Vector2.ZERO
 	_controls.reset()
 	back_requested.emit()
@@ -967,6 +1576,15 @@ func close_modal() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
+	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it.
+	# C-229: Back in a move's preview goes back to the arrange mode; there it folds the card, then ends the mode.
+	if _placement != null:
+		cancel_placement()
+		return true
+	if close_book(): return true
+	if _arrange != null:
+		if not _arrange.back(): end_arrange()
+		return true
 	return _farming != null and (_farming.close_energy() or _farming.close_bag() or _farming.close_phone())
 
 ## The profile over the parcel (C-108; C-85 ①: the HUD avatar opens it): the parcel's HUD hides and its touches stop
@@ -975,6 +1593,8 @@ func open_profile() -> Control:
 	# A profile still fading out (MS-21) is still on its pages and its locale: a new one waits for it to go.
 	if is_instance_valid(_profile) or is_instance_valid(_profile_leaving) or _suspended or _back_sent: return null
 	end_placement()
+	end_arrange()
+	close_book()
 	if not _route.is_empty(): _end_route("cancelled")
 	_movement = Vector2.ZERO
 	_controls.reset()
@@ -990,6 +1610,8 @@ func open_profile() -> Control:
 	# MS-21 (C-185 §4, C-211): the profile fades in over the parcel (160); the parcel's HUD goes once it is covered.
 	_profile = load(PROFILE).open(_profile_layer, Vector3.ZERO, profile_home(), true)
 	_profile.closed.connect(_profile_closed)
+	# C-243: Settings › Delete account on the parcel: back to the map, which shows the sign-in panel.
+	_profile.account_deleted.connect(_request_back)
 	_profile.tree_exited.connect(_profile_layer.queue_free)   # its layer goes when its pages have faded out
 	_controls.process_mode = Node.PROCESS_MODE_DISABLED
 	var profile := _profile
@@ -1043,9 +1665,11 @@ func suspend() -> void:
 	_release_parcel_aa()
 	_suspended = true
 	end_placement()
+	close_book()
 	if not _route.is_empty(): _end_route("cancelled")
 	_labour_left = 0.0
 	_put_pail_away()
+	_put_tools_away()
 	_movement = Vector2.ZERO
 	_controls.reset()
 	_canvas.visible = false
