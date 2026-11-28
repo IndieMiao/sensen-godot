@@ -693,6 +693,13 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 		var head := _player_screen()
 		_gather_floats(gains, spent, head, true)
 		gather_stage.picked_up()
+		# C-246 (V-858 ②, D-558 figure 4): the herb stays in the hand, held up to the chest, while its icon pops over the
+		# head; it is put away only once the icon has fully popped and the gatherer has risen (not in the pop's frame,
+		# when the icon is still too small to see).
+		var keep := maxf(_herb_pop_s(), _body.labour_left() if _body.has_method("labour_left") else 0.0)
+		if keep > 0.0:
+			await get_tree().create_timer(keep).timeout
+			if not is_inside_tree(): return result
 		_body.hold_plant(t.model, false)
 	else:
 		var drop: Node3D = gather_stage.reward(str(t.get("item", ""))) if not gains.is_empty() else null
@@ -729,6 +736,10 @@ func _gather_floats(gains: Dictionary, spent: int, from: Vector2, fly: bool) -> 
 	_float_batch = {}
 	announce_energy(-spent, from)
 	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0)
+
+## How long a herb's icon takes to pop to its full size over the head (MS-05's pop, 200 ms; none under reduced motion).
+func _herb_pop_s() -> float:
+	return 0.0 if UiMotion.reduced else UiRewardFly.pop_s()
 
 ## How long the object's last clip still plays (s).
 func _clip_left() -> float:

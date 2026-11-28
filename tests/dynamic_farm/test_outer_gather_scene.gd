@@ -435,8 +435,17 @@ func _pulls() -> void:
 		_check(trace.in_hand >= 0 and absf(trace.in_hand_s - GatherFx.contact_s("flower")) < 0.06,
 			"in the hand at the pluck's contact, 0.6 s into the pull (%s)" % [trace])
 		_check(trace.icon > trace.in_hand and trace.icon_s >= 0.68, "the icon pops after, no sooner than 0.7 s (%s)" % [trace])
-		_check(not trace.empty_hand, "the hand is never empty between the pull and the icon (%s)" % [trace])
-		orders.append([trace.lifted == trace.in_hand, trace.icon > trace.in_hand, trace.near_at_grip])
+		# V-858 ②: judged on what is drawn, not on the icon's node existing. The flight is added invisible at scale 0 and
+		# pops over 200 ms, so the herb must still be in the hand once the icon is up at full size, and put away only
+		# after that and after the rise (the pluck's 0.9 s): never a frame with the hand empty and no icon to see.
+		_check(trace.icon_full > trace.in_hand, "the herb's icon pops to full size over the head (%s)" % [trace])
+		_check(not trace.empty_hand, "the hand is never empty between the pull and the icon at full size (%s)" % [trace])
+		_check(trace.put_away > trace.icon_full and trace.in_hand_frames >= 10,
+			"the herb is put away only after its icon has popped, held for frames on end (%s)" % [trace])
+		_check(trace.put_away_s >= GatherFx.cycle_s("flower") - 0.05,
+			"held up through the rise, put away no sooner than the pluck's end (%s)" % [trace])
+		orders.append([trace.lifted == trace.in_hand, trace.icon > trace.in_hand, trace.near_at_grip,
+			trace.put_away > trace.icon_full])
 		_check(int(farming.farm.bag.get("wild_herb", 0)) == n + 1, "%d Wild Herb in the bag" % (n + 1))
 		await _settled(farming)
 	_check(orders.size() == 2 and orders[0] == orders[1], "both herbs come up the same way (%s)" % [orders])
@@ -469,8 +478,49 @@ func _pulls() -> void:
 	_check(not _herb_in_hand(farming, third), "nothing in the hand")
 	_check(farming.farm_version == version and farming.energy_value() == energy and int(farming.farm.bag.get("wild_herb", 0)) == 2,
 		"nothing sent, nothing charged")
+	await _pull_by_obstacle(farming, herbs.slice(0, 3))
 	scene.queue_free()
 	await process_frame
+
+## V-858 ①: a herb right against something the walk collides with (a rock, a tree), the player on the far side of it
+## about a metre off, so the straight line to the herb runs into the obstacle. The gatherer still ends up where the
+## hand meets the stem (from a side with room, around the obstacle), facing it, and pulls it in the approved order;
+## not stopped at the obstacle's edge with the hand on it and the herb still at their feet.
+func _pull_by_obstacle(farming: Node, used: Array) -> void:
+	var walk = scene._walk
+	var found := {}
+	for i in farming.gatherables.size():
+		if not found.is_empty(): break
+		if farming.gatherables[i].kind != "flower" or i in used: continue
+		var origin: Vector3 = farming.gatherables[i].origin
+		origin.y = 0.0
+		for step in 24:
+			var out := Vector3.FORWARD.rotated(Vector3.UP, TAU * step / 24.0)
+			# The obstacle right beside the herb on this side: the body does not fit 0.25 m from the stem.
+			if walk.clear_position(origin + out * 0.25): pass
+			else:
+				for far: float in [0.9, 1.1, 0.75, 1.3]:
+					var start: Vector3 = origin + out * far
+					if not walk.clear_position(start) or scene._paths.segment_clear(start, origin - out * 0.25): continue
+					scene._walk.position = start
+					scene._actor.position = start
+					scene._facing = -out
+					farming.picked_object = i
+					if (await _key(farming))[0] != "Pick": continue
+					if scene.pull_stand(origin).is_empty(): continue
+					found = {"index": i, "start": start, "far": far}
+					break
+			if not found.is_empty(): break
+	_check(not found.is_empty(), "a wild herb against an obstacle, the player beyond it (%s)" % [found])
+	if found.is_empty(): return
+	var index: int = found.index
+	var trace := await _pull_trace(farming, index)
+	_check(trace.near_at_grip, "beside the obstacle: the gatherer stands at the herb's stem when the pull begins (%s, %s)"
+		% [found, trace])
+	_check(trace.lifted >= 0 and trace.lifted == trace.in_hand and trace.icon_full > trace.in_hand and not trace.empty_hand
+		and trace.put_away > trace.icon_full, "beside the obstacle: the same approved order (%s)" % [trace])
+	_check(int(farming.farm.bag.get("wild_herb", 0)) == 3, "the third Wild Herb in the bag")
+	await _settled(farming)
 
 ## Whether herb `index`'s pulled-up plant is in the gatherer's hand (GatherGrip, C-235).
 func _herb_in_hand(farming: Node, index: int) -> bool:
@@ -480,12 +530,15 @@ func _herb_in_hand(farming: Node, index: int) -> bool:
 	return node != null and node.visible
 
 ## One pull of herb `index` with the key tapped, watched frame by frame from the first frame of the pull clip:
-## {near_at_grip, lifted, in_hand, icon (frame numbers, -1 never), in_hand_s, icon_s (s since the pull began),
-## empty_hand (a frame between the lift and the icon with the herb neither on the ground nor in the hand)}.
+## {near_at_grip, lifted, in_hand, icon (its float line), icon_full (its flight visible and fully popped), put_away
+## (frame numbers, -1 never), in_hand_s, icon_s, put_away_s (s since the pull began), in_hand_frames, empty_hand (a frame
+## between the lift and the icon at full size with the herb neither on the ground nor in the hand)}.
 func _pull_trace(farming: Node, index: int) -> Dictionary:
-	var out := {"near_at_grip": false, "lifted": -1, "in_hand": -1, "icon": -1, "in_hand_s": -1.0, "icon_s": -1.0, "empty_hand": false}
+	var out := {"near_at_grip": false, "lifted": -1, "in_hand": -1, "icon": -1, "icon_full": -1, "put_away": -1, "in_hand_s": -1.0,
+		"icon_s": -1.0, "put_away_s": -1.0, "in_hand_frames": 0, "empty_hand": false}
 	var played: int = farming.gather_stage.played.size()
 	var old_floats: Array = farming._ui.get_children().filter(func(n): return n is UiGainFloat)
+	var old_flights: Array = farming._ui.get_children().filter(func(n): return n is UiRewardFly)
 	farming._key.pressed_down.emit()
 	farming._key.released.emit()
 	var frame := 0
@@ -512,5 +565,14 @@ func _pull_trace(farming: Node, index: int) -> Dictionary:
 		if out.icon < 0 and icon:
 			out.icon = frame
 			out.icon_s = at
-		if out.lifted >= 0 and out.icon < 0 and not on_ground and not in_hand: out.empty_hand = true
+		# The icon as drawn: its flight shown and past the 0 → 1.15 → 1 pop (scale back to about 1).
+		var full := false
+		for n in farming._ui.get_children():
+			if n is UiRewardFly and not n in old_flights and n.is_visible_in_tree() and n._t >= UiRewardFly.pop_s() * 0.9: full = true
+		if out.icon_full < 0 and full: out.icon_full = frame
+		if in_hand: out.in_hand_frames += 1
+		if out.in_hand >= 0 and out.put_away < 0 and not in_hand:
+			out.put_away = frame
+			out.put_away_s = at
+		if out.lifted >= 0 and out.icon_full < 0 and not on_ground and not in_hand: out.empty_hand = true
 	return out

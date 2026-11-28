@@ -73,6 +73,12 @@ const REACH_CELLS := 1.5
 const PULL_GRIP := Vector2(0.2, 0.14)
 ## Samples along the straight step-in checked for open ground (the walk's own collision, never through a prop).
 const PULL_STEP_SAMPLES := 16
+## Spots tried around a herb's stem (every 15°) for where to stand to pull it (V-858 ①), and how many of the nearest
+## open ones may take a grid route when none is reachable in a straight line.
+const PULL_STANDS := 24
+const PULL_ROUTE_TRIES := 4
+## A way round longer than this (m) is not taken for a pull: the herb is pulled from as close as the straight line gets.
+const PULL_ROUTE_MAX_M := 3.0
 ## The pail (C-153's art; C-151 wires it in): the pail in the right hand (BucketGesture, a child of the rig beside its
 ## Skeleton3D) and its actions, added to the rig's AnimationPlayer as the `pail` library. Fill draws at the well,
 ## Water pours on one cell; the pail shows only while one of them plays.
@@ -1182,31 +1188,75 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	_labour_left = length
 	return length
 
-## C-246 (V-786, SEN-C-234 README §5): before a pull the gatherer steps straight up to the herb or weed at `at`, so
-## the hand closes on its stem instead of crouching up to a metre off; along open ground only (the walk's collision),
-## at walking speed. Returns the direction to face it with ("cancelled" as a zero vector when the stick took over).
+## C-246 (V-786, SEN-C-234 README §5): before a pull the gatherer steps up to the herb or weed at `at`, so the hand
+## closes on its stem instead of crouching up to a metre off; at walking speed, on open ground only (the walk's
+## collision). Returns the direction to face it with ("cancelled" as a zero vector when the stick took over).
+## V-858 ①: the spot is one where the hand meets the stem (`pull_stand`), from whichever side has room: a herb against a
+## rock is pulled from beside or behind it, not from the rock's edge with the hand on the stone.
 func step_to_plant(at: Vector3) -> Vector3:
-	var to: Vector3 = at - _walk.position
-	to.y = 0.0
-	var toward: Vector3 = to.normalized() if to.length() > 0.01 else _facing
-	# The stem is ahead and to the right of the gatherer (PULL_GRIP), so they face that much to the left of it; the spot
-	# to stand on is then on the straight line to it, PULL_GRIP's length short of it (again from there: no step).
-	var forward: Vector3 = toward.rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x))
-	var goal: Vector3 = at - toward * PULL_GRIP.length()
-	goal.y = _walk.position.y
-	# The furthest point of the straight line that is still open ground (a yard weed may stand in the walk).
 	var from: Vector3 = _walk.position
-	var stand: Vector3 = from
-	for i in range(1, PULL_STEP_SAMPLES + 1):
-		var p: Vector3 = from.lerp(goal, float(i) / PULL_STEP_SAMPLES)
-		if not _walk.clear_position(p): break
-		stand = p
-	if stand.distance_to(from) > 0.02:
+	var stand := pull_stand(at)
+	if stand.is_empty():
+		# Nowhere around the stem has room for the body: as before, as far up the straight line as is open, facing it.
+		var to: Vector3 = at - from
+		to.y = 0.0
+		var toward: Vector3 = to.normalized() if to.length() > 0.01 else _facing
+		var goal: Vector3 = at - toward * PULL_GRIP.length()
+		goal.y = from.y
+		var last: Vector3 = from
+		for i in range(1, PULL_STEP_SAMPLES + 1):
+			var p: Vector3 = from.lerp(goal, float(i) / PULL_STEP_SAMPLES)
+			if not _walk.clear_position(p): break
+			last = p
+		stand = {"at": last, "forward": toward.rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x)), "route": [last]}
+	var route: Array = stand.route
+	if (stand.at as Vector3).distance_to(from) > 0.02 and not route.is_empty():
 		if not _route.is_empty(): _end_route("cancelled")
-		_route = [stand]
+		_route.assign(route)
 		_route_stuck_s = 0.0
 		if await approach_finished == "cancelled": return Vector3.ZERO
-	return forward
+	return stand.forward
+
+## Where to stand to pull the herb at `at` (V-858 ①): {at, forward, route} for the open spot nearest the player with the
+## stem at the hand (PULL_GRIP ahead and to the right of `forward`), {} when none has room. A spot on a straight line
+## from the player comes first; behind an obstacle, the walk's own grid route leads there (the last leg straight).
+func pull_stand(at: Vector3) -> Dictionary:
+	var from: Vector3 = _walk.position
+	var spots := []
+	for i in PULL_STANDS:
+		var forward := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / PULL_STANDS)
+		# The one facing straight from the player's side first: no turn on the spot when there is room right there.
+		var to: Vector3 = at - from
+		to.y = 0.0
+		if i == 0 and to.length() > 0.01: forward = to.normalized().rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x))
+		var spot: Vector3 = at - forward * PULL_GRIP.x - forward.cross(Vector3.UP) * PULL_GRIP.y
+		spot.y = from.y
+		if _walk.clear_position(spot): spots.append({"at": spot, "forward": forward, "far": spot.distance_to(from)})
+	if spots.is_empty(): return {}
+	spots.sort_custom(func(a, b): return a.far < b.far)
+	for spot: Dictionary in spots:
+		if spot.far <= 0.02 or _paths.segment_clear(from, spot.at):
+			spot.route = [spot.at]
+			return spot
+	_paths.forget()
+	for n in mini(spots.size(), PULL_ROUTE_TRIES):
+		var spot: Dictionary = spots[n]
+		var route: Array[Vector3] = _paths.route(from, {_walk.cell_at(spot.at): 0.0})
+		if route.is_empty() or not _paths.segment_clear(route.back(), spot.at): continue
+		route.append(spot.at)
+		var length := 0.0
+		var last := from
+		for p: Vector3 in route:
+			length += last.distance_to(p)
+			last = p
+		if length > PULL_ROUTE_MAX_M: continue
+		spot.route = route
+		return spot
+	return {}
+
+## How much of the current gathering or labour clip is still to play (s); 0 once the player is free.
+func labour_left() -> float:
+	return maxf(_labour_left, 0.0)
 
 ## The hit was cut short (the stick moved before contact, or after it to skip the follow-through): the player is free.
 func cut_labour() -> void:
