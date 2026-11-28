@@ -62,8 +62,9 @@ func _rules() -> void:
 	_check(barn.width == 11 and barn.depth == 6 and barn.cutouts == CUT and barn.max == 1 and barn.blueprint == "blueprint_barn"
 		and barn.materials == {"wood": 20, "stone": 10}, "barn: 11×6 less the rear-left 2×2, one per parcel, its blueprint and 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
-	_check(l.animals == ["cow", "cow"] and l.feed == "crop_carrot" and l.feed_amount == 2 and l.product == "milk" and l.amount == 1 \
-		and l.produce_seconds == 900 and l.max_ground == 2 and l.spots.size() >= 2, "barn: two cows, 2 carrots give a milk in 15 min, 2 on the ground (SEN-Q-282)")
+	_check(l.animals == ["cow", "cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
+		and l.produce_seconds == 900 and l.max_ground == 2 and l.spots.size() >= 2,
+		"barn: two cows, 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 2 on the ground (SEN-Q-282)")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600}
 		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 1,
@@ -169,11 +170,15 @@ func _draft_barn() -> void:
 		"draft barn: its blueprint, 20 Timber, 10 Stone and both milks (laid or on its way) in the bag")
 	_check(seen.drops.map(func(d): return d.id) == [6] and seen.drop_seq == 6, "draft barn: the coop's egg stays, drop ids go on")
 	_check(JSON.stringify(read, "", true) == frozen, "draft barn: reading does not change the save")
-	var placed := ParcelFarm.apply(rules, read, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
+	# C-231: the new barn's cows eat corn (5 a feeding); the carrots stay.
+	var with_corn := read.duplicate(true)
+	with_corn.bag.crop_corn = 5
+	var placed := ParcelFarm.apply(rules, with_corn, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
 		{"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
 		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
-		and placed.state.bag.get("milk") == 2 and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
+		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
+		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
 		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back, and its cows eat")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
@@ -187,10 +192,13 @@ func _draft_barn() -> void:
 	store.now_ms = func() -> int: return T0
 	store._save(read, 5)
 	var entered := store.enter()
-	_check(entered.ok and not entered.granted and entered.gift.is_empty() and entered.farm_version == 6 and entered.farm.bag == seen.bag
-		and entered.farm.buildings.size() == 2, "draft barn: the local store's entry writes it taken down")
+	# C-231: the barn was bought (its blueprint claimed), so this 0.4.6 save's first 0.4.7 entry also brings the 10 corn.
+	var with_gift: Dictionary = seen.bag.duplicate()
+	with_gift.crop_corn = 10
+	_check(entered.ok and not entered.granted and entered.gift == {"crop_corn": 10} and entered.farm_version == 6 and entered.farm.bag == with_gift
+		and entered.farm.buildings.size() == 2, "draft barn: the local store's entry writes it taken down (and C-231's corn given)")
 	var twice := store.enter()
-	_check(twice.farm_version == 6 and twice.farm.bag == seen.bag and store.read().farm.bag == seen.bag, "draft barn: given back once only")
+	_check(twice.farm_version == 6 and twice.farm.bag == with_gift and store.read().farm.bag == with_gift, "draft barn: given back once only")
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 
@@ -450,16 +458,17 @@ func _keys() -> void:
 	var rules := ParcelFarm.rules()
 	var barn: Dictionary = rules.buildings.barn.livestock
 	var coop: Dictionary = rules.buildings.coop.livestock
-	_check(farming.feed_gap(barn, 0) == "Need 2 more Carrot" and farming.feed_gap(barn, 1) == "Need 1 more Carrot",
-		"feed key: two carrots a cow (%s / %s)" % [farming.feed_gap(barn, 0), farming.feed_gap(barn, 1)])
+	_check(farming.feed_gap(barn, 0) == "Need 5 more Corn" and farming.feed_gap(barn, 4) == "Need 1 more Corn",
+		"feed key: five corn a cow, C-231 (%s / %s)" % [farming.feed_gap(barn, 0), farming.feed_gap(barn, 4)])
 	_check(farming.feed_gap(coop, 0) == "Need 1 Carrot", "feed key: the coop's reason unchanged")
 	# C-192: the key's second line shows whole; too wide, the shorter form (P0's `Need 2 more`), the toast keeps it all.
 	var key_copy: Callable = farming.get_script().key_copy
-	_check(farming.feed_gap(barn, 0, true) == "Need 2 more" and farming.feed_gap(coop, 0, true) == "Need 1",
+	_check(farming.feed_gap(barn, 0, true) == "Need 5 more" and farming.feed_gap(coop, 0, true) == "Need 1",
 		"feed key: the short forms (%s / %s)" % [farming.feed_gap(barn, 0, true), farming.feed_gap(coop, 0, true)])
-	_check(key_copy.call(farming.feed_gap(barn, 0), farming.feed_gap(barn, 0, true)) == "Need 2 more"
+	var barn_key: String = key_copy.call(farming.feed_gap(barn, 0), farming.feed_gap(barn, 0, true))
+	_check(UiSceneAction.cost_fits(barn_key) and barn_key in ["Need 5 more Corn", "Need 5 more"]
 		and key_copy.call(farming.feed_gap(coop, 0), farming.feed_gap(coop, 0, true)) == "Need 1 Carrot",
-		"feed key: `Need 2 more Carrot` does not fit the key, `Need 1 Carrot` does")
+		"feed key: the barn's reason shows whole on the key (`%s`), `Need 1 Carrot` too" % barn_key)
 	for type: String in ["coop", "barn"]:
 		var copy: Dictionary = Livestock.building_art(type).copy
 		for k: String in ["fed", "full"]:
@@ -467,17 +476,17 @@ func _keys() -> void:
 			_check(UiSceneAction.cost_fits(shown), "feed key: %s's `%s` shows whole as `%s`" % [type, copy[k], shown])
 	_check(key_copy.call("Pick up milk first", "Pick up milk") == "Pick up milk first", "feed key: `Pick up milk first` fits as it is")
 	var state := ParcelFarm.empty_state()
-	state.bag = {"crop_carrot": 1}
+	state.bag = {"crop_corn": 4, "crop_carrot": 20}
 	var b := {"id": 1, "type": "barn", "animals": ["cow", "cow"]}
 	state.buildings = [b]
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: one carrot is not enough")
-	state.bag.crop_carrot = 2
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: two carrots feed")
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: four corn is not enough, carrots do not count (C-231)")
+	state.bag.crop_corn = 5
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: five corn feed")
 	# C-186#8: two milks on the ground and no carrots: the ground comes first (pick up), as on the server.
 	state.drops = [{"id": 1, "item": "milk", "amount": 1, "building": 1, "animal": 0, "spot": 0, "ready_at": T0 - 1},
 		{"id": 2, "item": "milk", "amount": 1, "building": 1, "animal": 1, "spot": 1, "ready_at": T0 - 1}]
-	state.bag.crop_carrot = 0
-	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "GROUND_FULL", "feed key: a full ground before the missing carrots")
+	state.bag.crop_corn = 0
+	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "GROUND_FULL", "feed key: a full ground before the missing corn")
 	state.drops = []
 	farming.farm = {"bag": {"wood": 12, "stone": 10}}
 	var dyn: Node = load("res://scenes/dynamic_farm/dynamic_farm.gd").new()

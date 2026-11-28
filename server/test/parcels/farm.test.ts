@@ -1819,3 +1819,30 @@ describe('0.4.7 crops and corn for the cows (C-231)', () => {
     expect(s.bag).toMatchObject({ seed_pumpkin: 1, seed_wheat: 1 });
   });
 });
+
+/**
+ * C-231：客户端和服务端同一套 0.4.7 作物规则。tests/dynamic_farm/fixtures/crop_cases.json（tools/dev/dynamic_farm/crop_cases.ts 生成）
+ * 的每个用例在这里按服务端跑，在 tests/dynamic_farm/test_crops.gd 里按客户端 parcel_farm.gd 跑，两边结果都要等于文件里记的结果。
+ */
+describe('C-231 the client runs the same crop cases (shared fixture)', () => {
+  const shared = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures', 'crop_cases.json'), 'utf8'));
+  it('has the cases', () => {
+    expect(shared.cases.length).toBeGreaterThanOrEqual(20);
+    expect(shared.grants.length).toBeGreaterThanOrEqual(5);
+  });
+  for (const c of shared.cases) {
+    it(c.name, () => {
+      const frozen = structuredClone(c.farm);
+      const r = applyFarmCommands(rules, c.farm, c.commands, c.now);
+      expect(r.ok ? { ok: true, crops: r.state.crops, bag: r.state.bag, coins: r.state.coins, energy: r.state.energy, pail_water: r.state.pail_water,
+        drops: r.state.drops } : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
+      expect(c.farm).toEqual(frozen);
+    });
+  }
+  for (const g of shared.grants) {
+    it(`grant: ${g.name}`, () => {
+      const r = grant(rules, g.farm, g.now);
+      expect(r ? { gift: r.gift, bag: r.state.bag, grants: r.state.grants } : null).toEqual(g.expect);
+    });
+  }
+});

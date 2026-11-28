@@ -1126,7 +1126,8 @@ func _barn_key_and_cold_milk() -> void:
 	seeded.buildings = [cottage.merged({"id": 1, "type": "cottage"})]
 	seeded.house = cottage
 	seeded.welcomed_at = now - 8 * 86400000
-	seeded.bag = {"hoe_starter": 1, "blueprint_barn": 1, "crop_carrot": 2, "wood": 20, "stone": 10}
+	# C-231: the cows eat 5 corn.
+	seeded.bag = {"hoe_starter": 1, "blueprint_barn": 1, "crop_corn": 5, "wood": 20, "stone": 10}
 	var barn_dir := dir + "_barn"
 	var store := LocalStore.new(raw.block_id, barn_dir)
 	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
@@ -1170,19 +1171,19 @@ func _barn_key_and_cold_milk() -> void:
 	var deadline := Time.get_ticks_msec() + 30000
 	while farming.busy and Time.get_ticks_msec() < deadline: await process_frame
 	await process_frame
-	_check(int(farming.farm.bag.get("crop_carrot", 0)) == 0 and farming.farm.drops.size() == 1, "Feed takes the two carrots for one milk")
-	_check([farming._key.verb, farming._key.cost, farming._key.state] == ["Feed", "Need 2 more", UiSceneAction.State.UNAVAILABLE]
-		and not UiSceneAction.cost_fits("Need 2 more Carrot") and UiSceneAction.cost_fits(farming._key.cost),
-		"no carrots: the key reads `Need 2 more` whole, not a clipped `Need 2 more Carrot` (%s)" % farming._key.cost)
+	_check(int(farming.farm.bag.get("crop_corn", 0)) == 0 and farming.farm.drops.size() == 1, "Feed takes the five corn for one milk (C-231)")
+	_check([farming._key.verb, farming._key.cost, farming._key.state] == ["Feed", "Need 5 more", UiSceneAction.State.UNAVAILABLE]
+		and not UiSceneAction.cost_fits("Need 5 more Corn") and UiSceneAction.cost_fits(farming._key.cost),
+		"no corn: the key reads `Need 5 more` whole, not a clipped `Need 5 more Corn` (%s)" % farming._key.cost)
 	var version: int = farming.farm_version
 	farming._key.pressed_down.emit()
 	await process_frame
-	_check(farming._toast.current_text() == "Need 2 more Carrot" and farming.farm_version == version and not farming.busy,
-		"its tap toasts the whole `Need 2 more Carrot` and sends nothing (%s)" % farming._toast.current_text())
-	# The ground full (C-192, SEN-Q-282: two, one per cow) with carrots in the bag. On spots away from the feeder, so standing
+	_check(farming._toast.current_text() == "Need 5 more Corn" and farming.farm_version == version and not farming.busy,
+		"its tap toasts the whole `Need 5 more Corn` and sends nothing (%s)" % farming._toast.current_text())
+	# The ground full (C-192, SEN-Q-282: two, one per cow) with corn in the bag. On spots away from the feeder, so standing
 	# there picks nothing up. Neither given yet, there is nothing to pick up: `Cows are fed`.
 	var full: Dictionary = farming.farm.duplicate(true)
-	full.bag.crop_carrot = 2
+	full.bag.crop_corn = 5
 	var due: int = int(Time.get_unix_time_from_system() * 1000.0) + shift[0] + 900000
 	full.drops = []
 	for i in 2: full.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": int(barn.id), "animal": i, "spot": [3, 4][i],

@@ -55,8 +55,9 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
-	_check(eco.sell_prices == {"crop_carrot": 12, "wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30},
-		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30")
+	_check(eco.sell_prices == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
+		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30},
+		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342)")
 	# C-181: every blueprint reads a price in coins (0 when the rules give none) and, since C-192, the farm level it is sold
 	# from (1 when the rules give none); the barn's is bought for 600 from level 2 (SEN-Q-282). C-182: and how many requests
 	# the farm has delivered first (0 when the rules give none); the sheep pen's 1,200 after 15 at level 3 (SEN-Q-282).
@@ -66,7 +67,8 @@ func _rules() -> void:
 		"the barn blueprint for 600 coins from farm level 2")
 	_check(eco.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
 		"coins": 1200}, "the sheep pen blueprint for 1,200 coins after 15 requests at farm level 3")
-	_check(eco.buy_prices == {"seed_carrot": 9}, "C-149: Jasmine sells carrot seeds at 9, the P0 seed price")
+	_check(eco.buy_prices == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "seed_cabbage": 10, "seed_corn": 11, "seed_pumpkin": 17},
+		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342)")
 	var p0_carrot := {}
 	var p0 = JSON.parse_string(FileAccess.get_file_as_string("res://assets/p0/p0_content.json"))
 	for crop: Dictionary in p0.get("crops", []):
@@ -185,7 +187,9 @@ func _buy() -> void:
 	await process_frame
 	var counter = town.counter
 	var row: UiShopRow = counter.row_of("seed_carrot")
-	_check(row != null and counter.shelf.get_child_count() == 1, "one shelf row: carrot seeds")
+	# C-231: one row per seed the rules sell, carrot first; the shelf shows two and scrolls the rest (LOCK-15: at most four).
+	_check(row != null and counter.shelf.get_child_count() == 6 and counter.shelf.get_child(0) == row, "six shelf rows, carrot seeds first")
+	_check(counter.shelf_box.custom_minimum_size.y == 2 * 58.0, "the shelf shows two rows at once")
 	var spec: Dictionary = row.spec()
 	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")

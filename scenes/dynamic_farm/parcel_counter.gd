@@ -13,11 +13,19 @@ extends UiDrawer
 ## `Need N more coins` shakes the key and flashes the Coins number `action/danger` (no toast: the key already says it).
 ## C-211 (MS-15's rest): a stack sold out folds its card away (height to 0 in 200, exit) while its grid icon fades (120);
 ## a purchase rolls the shelf row's `Bag ×N` up to the new count. Reduced: the card closes and the count changes at once.
+## C-231 (0.4.7): one row per seed the rules sell (carrot, wheat, potato, cabbage, corn, pumpkin); the shelf shows at most
+## SHELF_ROWS of them and scrolls the rest (LOCK-15: no more than four rows; P0's counter shelf scrolls the same way).
+## Below a crop's level (`crops.<crop>.min_level`) its Buy is grey `Farm Lv2 needed` (Scott's key's copy, C-192); a tap
+## shakes it without flashing the coins.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
 
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+## C-231: shelf rows shown at once (the rest scroll); one row is UiShopRow's 58.
+const SHELF_ROWS := 2
+const SHELF_ROW_H := 58.0
 ## 560 for the bag half as before (C-59), plus one shelf row (58) and its gap.
 const HEIGHT := 626.0
 const _MAX_STEP := 99
@@ -30,6 +38,8 @@ var prices := {}
 ## Item id → coins each on Jasmine's shelf (C-149 `economy.buy_prices`).
 var buy_prices := {}
 var shelf: VBoxContainer
+## C-231: the shelf's scroll, SHELF_ROWS rows tall at most.
+var shelf_box: TouchScrollContainer
 var keeper_bar: UiKeeperBar
 var sheet: UiInfoSheet
 var grid: UiInventoryGrid
@@ -59,9 +69,15 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	coins = UiFactRow.new("Coins", "0")
 	coins.icon = UiArt.COIN
 	body.add_child(coins)
+	shelf_box = TouchScrollContainer.new()
+	shelf_box.name = "Shelf"
+	shelf_box.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	shelf_box.custom_minimum_size.y = SHELF_ROW_H * mini(SHELF_ROWS, maxi(1, buy_prices.size()))
+	body.add_child(shelf_box)
 	shelf = VBoxContainer.new()
 	shelf.add_theme_constant_override(&"separation", 0)
-	body.add_child(shelf)
+	shelf.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shelf_box.add_child(shelf)
 	for id in buy_prices:
 		var row := UiShopRow.new()
 		row.name = "Buy_%s" % id
@@ -267,6 +283,9 @@ func buy_spec(id: String, qty := 1) -> Dictionary:
 	var short := each * qty - int(farm.get("coins", 0))
 	var button := {id = &"buy", label = "Buy", kind = &"secondary", payload = {}} if short <= 0 \
 		else {id = &"buy", label = "Need %d more coins" % short, kind = &"unavailable", payload = {}}
+	# C-231: below the crop's level the level comes first, as the server checks it first.
+	var level := level_needed(id)
+	if level > 0: button = {id = &"buy", label = "Farm Lv%d needed" % level, kind = &"unavailable", payload = {}}
 	return {id = id, title = ParcelItems.name_of(id), icon = ParcelItems.icon_of(id), info = false,
 		facts = ["Bag ×%d" % int(farm.get("bag", {}).get(id, 0))],
 		price = {each = each, total = each * qty, text = "%d coins" % (each * qty), line = ""},
@@ -280,12 +299,19 @@ func _show_row(id: String) -> void:
 	var row := _rows[id] as UiShopRow
 	row.show_spec(buy_spec(id, qty), false, top)
 	if row.buy != null and row.buy.is_unavailable():
-		row.buy.unavailable_pressed.connect(func(_r: String): refuse(row.buy))
+		var coins_short := level_needed(id) == 0
+		row.buy.unavailable_pressed.connect(func(_r: String): refuse(row.buy, coins_short))
+
+## The farm level `id`'s seed waits for (C-231, its crop's `min_level`), or 0 when the farm is there.
+func level_needed(id: String) -> int:
+	var level := ParcelFarm.seed_level(ParcelFarm.rules(), id)
+	return level if ParcelFarm.farm_level(farm) < level else 0
 
 ## MS-02: the grey key shakes and the Coins number flashes `action/danger` (120); the key's own text says why.
-func refuse(key: Control) -> void:
+## C-231: a key waiting for a farm level only shakes (the coins are not what is short).
+func refuse(key: Control, coins_short := true) -> void:
 	UiMotion.shake(key)
-	UiMotion.flash(coins_label(), UiTokens.COLOR_ACTION_DANGER)
+	if coins_short: UiMotion.flash(coins_label(), UiTokens.COLOR_ACTION_DANGER)
 
 func _gap(h: float) -> void:
 	var c := Control.new()
