@@ -46,6 +46,9 @@ const FEED_REACH_M := 1.1
 const FEED_TAP_M := 8.0
 const Tasks = preload("res://modules/dynamic_farm/parcel_tasks.gd")
 const Phone = preload("res://scenes/dynamic_farm/parcel_phone.gd")
+const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
+const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
+const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
 ## and phone buttons (`badge/notify`) until it is seen.
 const PHONE_SEEN_PATH := "user://dynamic_farm_local/phone.json"
@@ -174,6 +177,7 @@ var _bag_slots := {}
 ## The selected item in the bag ("" none) and the line naming it under the slots.
 var bag_selected := ""
 var _picked_name: Label
+var _eat: UiCommandButton   # C-224: a selected dish's Eat key
 ## Items announced by the last gain (floats and flights): id -> count.
 var last_gains := {}
 var _side_button: Control
@@ -710,7 +714,7 @@ func send(command: Dictionary, hold_s := 0.0) -> Dictionary:
 				if gained > 0: gains[id] = gained
 			announce_gains(gains, _gain_screen(command))
 		var cost := ParcelFarm.energy_cost(rules, command)
-		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type == "rest" else 0, _gain_screen(command))
+		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["rest", "eat"] else 0, _gain_screen(command))
 	elif result.get("code") == "NO_ENERGY":
 		# The server's clock disagreed with the key's: the same card as a short key (LOCK-09).
 		var detail: Dictionary = result.get("detail", {})
@@ -719,6 +723,8 @@ func send(command: Dictionary, hold_s := 0.0) -> Dictionary:
 		_toast.show_toast("Your farm was updated. Try again.", ToastLayer.Severity.INFO)
 	elif result.get("code") == "NOT_RESPAWNED":
 		_toast.show_toast("Not ready yet", ToastLayer.Severity.REFUSED)
+	elif result.get("code") == "ENERGY_FULL" and command.type == "eat":
+		_toast.show_toast("Energy full", ToastLayer.Severity.REFUSED)
 	elif result.get("code") in POUR_REFUSALS:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
 	else:
@@ -744,12 +750,18 @@ func energy_value() -> int:
 ## its Energy, the day's one Rest, the Newcomer time; no dishes, fish or tea here (those tiles stay greyed, as P0's).
 func energy_view() -> Dictionary:
 	var e := energy_now()
+	# C-224: the dishes in the bag (the Eat tile) and the day's meals against their cap (the Meals tile).
+	var dishes: Array = []
+	for id: String in farm.get("bag", {}): if Kitchen.parse_dish(id).size() > 0: dishes.append({"id": id, "qty": int(farm.bag[id])})
 	var view := {"energy": {"value": e.get("value", 0), "max": e.get("max", 200), "next_in": e.get("next_in"),
-		"regen_ms": e.get("regen_ms", 240000)}, "bag": {"slots": []}, "coins": int(farm.get("coins", 0)),
+		"regen_ms": e.get("regen_ms", 240000)}, "bag": {"slots": dishes}, "coins": int(farm.get("coins", 0)),
 		"rest": {"used": 1 if e.get("rested", false) else 0, "limit": 1, "resets_in": e.get("resets_in", 0),
 			"amount": int(rules.get("energy", {}).get("rest_amount", 60))}}
 	if int(e.get("blessing_left", 0)) > 0:
 		view.blessing = {"left": e.blessing_left, "regen_mult": float(rules.energy.blessing.regen_mult)}
+	if not rules.get("kitchen", {}).is_empty():
+		var day := ParcelFarm.day_key(rules, server_now())
+		view.meals = {"used": Kitchen.eaten_today(farm, day), "cap": Kitchen.meal_cap(rules.kitchen, farm)}
 	return view
 
 ## The top bar's chip follows the settled value every frame: `+1 in 2:41` ticks locally between replies (§3.7.1).
@@ -778,7 +790,8 @@ func open_energy_card(need: int, verb: String) -> void:
 	card.free_pressed.connect(close_energy)
 	card.tile_pressed.connect(func(go: String):
 		close_energy()
-		if go == "home" and _body != null and _body.has_method("show_house"): _body.show_house())
+		if go == "home" and _body != null and _body.has_method("show_house"): _body.show_house()
+		elif go == "bag": open_bag())
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -786,13 +799,13 @@ func open_energy_card(need: int, verb: String) -> void:
 	_open_energy_layer(center, UiTokens.COLOR_SCRIM_MODAL)
 	energy_modal = "card"
 
-## Tapping the Energy chip: P0's Energy panel under it (LOCK-09): the pool, the day's Rest, the Newcomer Blessing.
-## Meals come with cooking (0.4.7), so their tile is left out here.
+## Tapping the Energy chip: P0's Energy panel under it (LOCK-09): the pool, the day's meals (C-224: with cooking, eaten
+## against the day's cap), the day's Rest, the Newcomer Blessing.
 func open_energy_panel() -> void:
 	if farm.is_empty(): return
 	close_energy()
 	var facts := P0Logic.energy_panel(energy_view())
-	facts.uses = facts.uses.filter(func(u: Dictionary): return u.name != "Meals")
+	if not energy_view().has("meals"): facts.uses = facts.uses.filter(func(u: Dictionary): return u.name != "Meals")
 	for u: Dictionary in facts.uses: u.icon = P0Logic.icon(str(u.icon))
 	if not facts.blessing.is_empty():
 		facts.blessing.detail = "Energy returns %s× faster" % str(snappedf(float(rules.energy.blessing.regen_mult), 0.1))
@@ -1113,12 +1126,16 @@ func _show_selected() -> void:
 	for id: String in _bag_slots:
 		(_bag_slots[id] as UiBagSlot).state = UiBagSlot.State.SELECTED if id == bag_selected else UiBagSlot.State.FILLED
 	if _picked_name != null:
-		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [_names.get(bag_selected, bag_selected),
+		# C-224: a dish names its quality (`Carrot Cake · Perfect`).
+		var name: String = _names.get(bag_selected, bag_selected)
+		var line := Meals.dish_line(bag_selected, name)
+		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [line if line != "" else name,
 			int(farm.get("bag", {}).get(bag_selected, 0))]
+	_show_eat()
 
 ## An item's icon: the parcel's adapter (ParcelItems, C-59: blueprints show the recipe card), else the main farm's.
 func item_icon(id: String) -> Texture2D:
-	return ParcelItems.icon_of(id)
+	return KitchenCopy.item_icon(id) if id.begins_with("dish_") else ParcelItems.icon_of(id)
 
 ## An item's name as the bag shows it (C-181: the Build key's `Need N more Timber`).
 func item_name(id: String) -> String:
@@ -1214,6 +1231,12 @@ func open_bag(focus := "") -> void:
 	_picked_name.name = "PickedName"
 	_picked_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_bag.body.add_child(_picked_name)
+	# C-224: a dish eats from the bag (P0's dish card and bag: `Eat · +N Energy`, greyed `Energy full`).
+	_eat = UiCommandButton.new("Eat", UiCommandButton.Kind.PRIMARY, true)
+	_eat.name = "Eat"
+	_eat.visible = false
+	_eat.activated.connect(eat_selected)
+	_bag.body.add_child(_eat)
 	_ui.add_child(_bag)
 	_ui.move_child(_toast, -1)
 	bag_selected = ""
@@ -1233,6 +1256,7 @@ func close_bag() -> bool:
 	_slots = null
 	_bag_slots = {}
 	_picked_name = null
+	_eat = null
 	bag_selected = ""
 	_place_bar()
 	if not farm.is_empty() and not held:
@@ -1244,6 +1268,30 @@ func close_bag() -> bool:
 	return true
 
 func bag_open() -> bool: return _bag != null
+
+## C-224: the selected dish's Eat key (Meals.eat_state): hidden for anything else.
+func _show_eat() -> void:
+	if _eat == null: return
+	var eat := Meals.eat_state(rules, farm, bag_selected, server_now()) if bag_selected != "" else {}
+	_eat.visible = not eat.is_empty()
+	if eat.is_empty(): return
+	_eat.label = str(eat.text)
+	_eat.reason = str(eat.reason)
+
+## Eats the selected dish (C-224); its Energy floats up as Rest's does.
+func eat_selected() -> void:
+	var eat := Meals.eat_state(rules, farm, bag_selected, server_now()) if bag_selected != "" else {}
+	if eat.is_empty() or str(eat.reason) != "" or busy: return
+	await send(eat.command)
+	_show_selected()
+
+## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it.
+func reload() -> void:
+	if store == null or busy: return
+	busy = true
+	var result: Dictionary = await store.read()
+	busy = false
+	if is_inside_tree() and result.get("ok", false): _adopt(result)
 
 func _item_names() -> Dictionary:
 	var content := P0Logic.content()
@@ -1260,6 +1308,9 @@ func _item_names() -> Dictionary:
 	for id: String in BAG_ORDER + rules.get("welcome_gift", {}).keys() + gathered_items:
 		if names.has(id) and not str(names[id]).is_empty(): wanted[id] = names[id]
 	for id: String in ParcelItems.NAMES: wanted[id] = ParcelItems.NAMES[id]
+	# C-224: the kitchen's dishes, each quality its own bag item (P0's ids: dish_x, dish_x@good, dish_x@perfect).
+	for recipe: String in rules.get("kitchen", {}).get("recipes", {}):
+		for q in 3: wanted[Kitchen.dish_id(recipe, q)] = KitchenCopy.dish_name(recipe)
 	return wanted
 
 ## MS-09 (C-185 §3.2, C-W4): the target cell is a white dashed outline (0.92, its inside white 0.10), the danger red

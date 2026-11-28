@@ -1,0 +1,114 @@
+{
+  "_doc": "SEN-C-222 烹饪小游戏动效参数默认值（D-587，所有者 SEN-Q-360 批），C-224 落成客户端配置。只影响客户端画面和声音，不进判定；判定参数在 dynamic_farm.json 的 kitchen.games（小游戏登记表）。时间单位 ms，距离单位为 360x720 逻辑像素。音效资源名是占位，音效卡按名字出资源；没有资源时不出声。",
+  "shell": {
+    "drawer_hide_ms": 250,
+    "game_ui_in_ms": 300,
+    "intro_banner": true,
+    "countdown_beats": 3,
+    "countdown_beat_ms": 500,
+    "first_time_demo_loops": 2,
+    "done_stamp_ms": 350,
+    "done_hold_ms": 900,
+    "waiting_ticks_by_game": {
+      "order": "cues",
+      "heat": "stages",
+      "chop": "none"
+    },
+    "reveal": {
+      "lid_off_ms": 250,
+      "plate_rise_ms": 350,
+      "plate_rise_ease": "back_out",
+      "star_stamp_ms": 180,
+      "star_gap_ms": 120,
+      "perfect_rays": true,
+      "perfect_haptic_ms": 20
+    },
+    "stash_fly_ms": 400,
+    "stash_strip_hold_ms": 800,
+    "hide_stove_switch_during_game": true,
+    "leave_confirm": true
+  },
+  "order": {
+    "lane_speed_px_s": 100,
+    "lane_hit_x": 100,
+    "fly_ms": 350,
+    "fly_arc_px": 120,
+    "splash_ms": 250,
+    "pop_ms": 300,
+    "pop_scale": 1.2,
+    "decoy_shake_px": 4,
+    "decoy_shake_ms": 200,
+    "late_hint_blinks": 2,
+    "tray_button_px": 56,
+    "tray_press_scale": 0.92,
+    "cue_tick_beats_before": 1,
+    "haptic_perfect_ms": 15
+  },
+  "heat": {
+    "flame_scale": [
+      0.0,
+      0.6,
+      0.85,
+      1.1
+    ],
+    "flame_ease_ms": 200,
+    "show_target_marker": true,
+    "next_band_preview_ms": 1500,
+    "flare_warn_ms": 500,
+    "flare_burst_ms": 350,
+    "broth_pour_ms": 400,
+    "stage_banner_ms": 400,
+    "steam_loop_ms": 800,
+    "in_band_sparkle_ms": 1000,
+    "out_of_band_icons": true,
+    "heat_button_px": [
+      74,
+      68
+    ],
+    "haptic_flare_ms": 30,
+    "haptic_shift_ms": 10
+  },
+  "chop": {
+    "board_slide_ms": 350,
+    "note_speed_px_s": 200,
+    "knife_down_ms": 80,
+    "knife_up_ms": 120,
+    "slice_per_chop_px": 16,
+    "slip_shake_px": 3,
+    "slip_shake_ms": 150,
+    "item_swap_ms": 300,
+    "into_pot_ms": 300,
+    "into_pot_gap_ms": 100,
+    "metronome": true,
+    "haptic_perfect_ms": 15,
+    "haptic_slip_ms": 25
+  },
+  "colors": {
+    "perfect": "#D9A21B",
+    "good": "#4C9A5B",
+    "miss": "#A39788",
+    "decoy": "#8E6BBF",
+    "too_hot": "#C0392B",
+    "too_cold": "#5B9BD5",
+    "ui_primary": "#1F6F62"
+  },
+  "sfx": {
+    "countdown_tick": "sfx_cook_tick",
+    "drop_in_pot": "sfx_cook_plop",
+    "perfect": "sfx_cook_ding_high",
+    "good": "sfx_cook_ding_mid",
+    "decoy": "sfx_cook_puff_low",
+    "flame_loop": "sfx_cook_flame_loop",
+    "sizzle_loop": "sfx_cook_sizzle_loop",
+    "flare_warn": "sfx_cook_crackle",
+    "flare": "sfx_cook_whoosh",
+    "broth": "sfx_cook_pour",
+    "knob": "sfx_cook_knob",
+    "metronome": "sfx_cook_metronome",
+    "chop": "sfx_cook_chop",
+    "slip": "sfx_cook_thud",
+    "reveal_normal": "sfx_cook_plate",
+    "reveal_good": "sfx_cook_chime",
+    "reveal_perfect": "sfx_cook_fanfare"
+  }
+}

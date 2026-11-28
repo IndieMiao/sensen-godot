@@ -1,0 +1,173 @@
+extends SceneTree
+## C-224: the cottage's interior and kitchen (parcel_cottage.tscn), headless on the local stand-in for the parcel save.
+## The room runs without the P0 runtime on SEN-C-226's art and rig; the stove (one button, `Stove · 1/1 free`) and the
+## door (`Farm`) take taps; a tap on the stove walks there and opens the kitchen: the camera pushes in, the drawer has
+## Cookbook and Experiment and one `Cook` key; each of the three minigames plays one dish through the save (QA autoplay at
+## a sharp hand): cooking takes the ingredients, the round's inputs reach the save, the pot waits, collecting puts the
+## server-judged dish in the bag and the reveal shows its quality; Back mid-round asks `Stop cooking?`; the bag eats a dish
+## for Energy; the door pops the room.
+##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
+const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
+const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const SCENE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
+const T0 := 1795392000000
+const DIR := "user://test_parcel_cottage"
+const PARCEL := "p-3512001"
+var checks := 0
+var failures := 0
+var clock := [T0]
+
+class Router extends Node:
+	var stack: Array = []
+	var pops := 0
+	func top_instance() -> Node: return stack.back() if not stack.is_empty() else null
+	func pop_instance() -> void:
+		pops += 1
+		var top: Node = stack.pop_back()
+		if top.get_parent(): top.get_parent().remove_child(top)
+		top.queue_free()
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("FAIL " + label)
+
+func _wait_for(cond: Callable, secs := 20.0) -> bool:
+	var deadline := Time.get_ticks_msec() + int(secs * 1000.0)
+	while not cond.call() and Time.get_ticks_msec() < deadline: await process_frame
+	return cond.call()
+
+## Every Label / Button text as drawn (after automatic translation) under `node`.
+func _shown(node: Node) -> Array:
+	var out := []
+	for n in [node] + node.find_children("*", "", true, false):
+		if not (n is Control) or not (n as Control).is_visible_in_tree(): continue
+		if (n is Label or n is Button) and str(n.text) != "": out.append(String(n.atr(n.text)))
+	return out
+
+func _cjk(texts: Array) -> Array:
+	var re := RegEx.create_from_string("[\\x{3000}-\\x{9fff}\\x{ff00}-\\x{ffef}]")
+	return texts.filter(func(t): return re.search(str(t)) != null)
+
+func _run() -> void:
+	# A Chinese locale with the kitchen's words: the cottage stays English (LOCK-23, as the farm: auto-translation off).
+	var zh := Translation.new()
+	zh.locale = "zh_CN"
+	for pair in [["Cook", "烹饪"], ["Cookbook", "菜谱"], ["Experiment", "实验"], ["Cottage", "小屋"], ["Stove", "灶台"], ["Farm", "农场"],
+			["Eat", "吃"], ["Bag", "背包"], ["Done!", "完成"], ["Stop cooking?", "停止烹饪？"]]:
+		zh.add_message(pair[0], pair[1])
+	TranslationServer.add_translation(zh)
+	TranslationServer.set_locale("zh_CN")
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	var router := Router.new()
+	RouterFixture.install(root, router)
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return clock[0]
+	var farm := ParcelFarm.empty_state()
+	farm.welcomed_at = T0
+	farm.bag = {"blueprint_cottage": 1}
+	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
+	farm.bag = {"crop_carrot": 4, "wild_herb": 3, "crop_cabbage": 1, "crop_potato": 1}
+	farm.energy = {"value": 120, "at": T0, "rested_on": null}
+	store._save(farm, 5)
+	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
+	room.setup({"store": store, "parcel_id": PARCEL, "farm": farm, "farm_version": 5, "clock_offset": T0 - int(Time.get_unix_time_from_system() * 1000.0)})
+	router.stack.append(room)
+	root.add_child(room)
+	for i in 6: await process_frame
+	_check(not room.use_runtime and room.rt == null, "the room runs without the P0 runtime")
+	_check(room.art.scene_file_path.ends_with("cottage_kitchen/cottage_kitchen.tscn") and room.get_node_or_null("CottageView") != null,
+		"SEN-C-226's kitchen and its own rig")
+	_check(room.anchor("spawn") != null and room.anchor("exit") != null and room.anchor("stand_stove") != null and room.anchor("cam_stove_1") != null
+		and room.anchor("pot_1") != null and room.anchor("pot_2") == null, "anchors from the art: one burner before the extension")
+	var taps := Array(room._tappable())
+	taps.sort()
+	_check(taps == ["exit", "use_stove"], "only the stove (one button) and the door take taps (%s)" % [taps])
+	var stove_mark: Dictionary = room._marker("use_stove", {})
+	_check(stove_mark.name == "Stove" and stove_mark.fact == "1/1 free", "the stove's strip: Stove · 1/1 free (SEN-Q-343)")
+	_check(room._marker("exit", {}).name == "Farm", "the door leads to the Farm")
+	var hud: Node = room.get_node("RoomHud")
+	_check(hud.find_child("Energy", true, false) is UiEnergyChip and hud.find_child("QuickBar", true, false) != null, "Energy chip and the Bag")
+	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
+		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
+	# A tap on the stove: the player walks to it and the kitchen opens, pushed in.
+	var at: Vector2 = room.cam.unproject_position(room.anchor("use_stove").global_position)
+	_check(room.tap_scene(at), "a tap on the stove's button is taken")
+	_check(await _wait_for(func(): return room.kitchen.is_open()), "walking up to the stove opens the kitchen")
+	var k: Node = room.kitchen
+	_check(room.is_focused() and not room.actor.visible, "the camera pushes in, the player steps out of the shot")
+	_check(is_instance_valid(k.drawer) and k.drawer.find_child("Tabs", true, false).tabs().size() == 2 and k.drawer.cook_button.label == "Cook",
+		"the drawer: two tabs, one Cook key (LOCK-20)")
+	_check(k.get("_stove_chip") == null, "one burner: no ‹ › and no Stove chip")
+	var chinese := _cjk(_shown(room.get_node("RoomHud")))
+	_check(chinese.is_empty() and _shown(room.get_node("RoomHud")).has("Cook"), "the kitchen stays English under a Chinese locale %s" % [chinese])
+	# Each minigame, one dish, played sharp by the QA autoplay.
+	k.autoplay = 0.0
+	for c in [["carrot_cake", "chop"], ["herbal_tea", "heat"], ["cabbage_potato_stew", "order"]]:
+		await _cook(room, k, store, str(c[0]), str(c[1]))
+	# Back mid-round asks Stop cooking?; Stop reports what was played and the pot cooks on.
+	k.autoplay = -1.0
+	k.drawer.select("carrot_cake")
+	k.drawer.cook_button.activated.emit()
+	_check(await _wait_for(func(): return k.phase == k.Phase.PLAY), "a fourth round starts")
+	_check(room.is_back_navigation_locked() and is_instance_valid(k._stop), "Back in a round asks Stop cooking?")
+	(k._stop.find_child("Stop", true, false) as UiCommandButton).activated.emit()
+	_check(await _wait_for(func(): return k.phase == k.Phase.WAIT, 5.0), "Stop: the round ends and the pot waits")
+	await _wait_for(func(): return not room.busy)
+	_check(Kitchen.pot_on(room.farm, 1).get("inputs") is Array, "the inputs so far were reported")
+	k.close()
+	_check(not k.is_open() and room.actor.visible and await _wait_for(func(): return not room.is_focused(), 3.0),
+		"the kitchen closes, the camera eases back, the player is back")
+	# The bag: a dish and its Eat key, eating gives Energy.
+	room.open_bag()
+	var dish := ""
+	for id: String in room.farm.bag: if id.begins_with("dish_"): dish = id
+	room.pick_bag_item(dish)
+	var eat: UiCommandButton = room._eat
+	_check(eat.visible and eat.label.begins_with("Eat · +") and eat.reason == "", "a dish in the bag: Eat · +N Energy (%s)" % eat.label)
+	var before: int = room.energy_now()
+	room._on_eat()
+	_check(await _wait_for(func(): return room.energy_now() > before), "eating gives Energy (%d → %d)" % [before, room.energy_now()])
+	room.close_bag()
+	room.leave()
+	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
+	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+## One dish from compose to the bag: cook, the round plays itself, Done, wait, the clock moves past ready, collect,
+## reveal, stash.
+func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String) -> void:
+	_check(await _wait_for(func(): return k.phase == k.Phase.COMPOSE and is_instance_valid(k.drawer), 10.0), "%s: the drawer is up" % recipe)
+	var bag_before: Dictionary = room.farm.bag.duplicate()
+	k.drawer.set_tab(0)
+	k.drawer.select(recipe)
+	_check(k.drawer.cook_reason() == "", "%s: Cook can go (%s)" % [recipe, k.drawer.cook_reason()])
+	_check(k.card.result_title() != "" and k.chip.visible, "%s: the A′ card names the dish and its game's chip" % recipe)
+	k.drawer.cook_button.activated.emit()
+	_check(await _wait_for(func(): return is_instance_valid(k.game)), "%s: the round starts" % recipe)
+	var pot: Dictionary = Kitchen.pot_on(room.farm, 1)
+	_check(pot.get("game", {}).get("kind") == kind and pot.recipe == recipe, "%s: the server's pot plays %s" % [recipe, kind])
+	_check(room.farm.bag.hash() != bag_before.hash(), "%s: the ingredients were taken" % recipe)
+	_check(await _wait_for(func(): return k.phase == k.Phase.WAIT, 30.0), "%s: the round ends, Done!, the pot waits" % recipe)
+	await _wait_for(func(): return not room.busy)
+	pot = Kitchen.pot_on(room.farm, 1)
+	_check(pot.get("inputs") is Array and not (pot.inputs as Array).is_empty(), "%s: the round's inputs are in the save" % recipe)
+	var want := CookGames.judge(pot.game, pot.inputs)
+	clock[0] = int(pot.ready_at) + 10
+	room.clock_offset = clock[0] - int(Time.get_unix_time_from_system() * 1000.0)
+	k.collect()
+	_check(await _wait_for(func(): return k.phase == k.Phase.REVEAL), "%s: collecting reveals the dish" % recipe)
+	var dish := Kitchen.dish_id(recipe, int(want.tier))
+	_check(int(room.farm.bag.get(dish, 0)) >= 1 and int(k.reveal.quality) == int(want.tier),
+		"%s: the dish is the server's replay (%s), the reveal shows it" % [recipe, dish])
+	_check(int(want.tier) >= 1, "%s: a sharp hand cooks at least Good (%d)" % [recipe, int(want.tier)])
+	k.reveal.dismissed.emit()
+	await _wait_for(func(): return k.phase == k.Phase.COMPOSE, 5.0)

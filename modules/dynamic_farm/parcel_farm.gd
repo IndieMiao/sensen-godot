@@ -55,6 +55,9 @@ extends RefCounted
 ## while a drop is on its way (D2, PRODUCING {ready_at} of the last). Both are free; no save field is added.
 ## C-209: a building placed before its type had cutouts (C-192's 8×6 barn) is taken down when the save is read, its
 ## blueprint, materials and drops given back (`retire_draft_buildings`); no save field is added.
+## C-224 (0.4.7) the cottage kitchen, ParcelKitchen's (server kitchen.ts): `cook` / `cook_inputs` / `collect_dish` on the
+## cottage's stoves with the minigames judged by replay, `eat` a dish for Energy (the day's cap, 50 over Max), dishes sold at
+## their recipe's price. All free; the save's `kitchen` (absent before it: an empty kitchen).
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
@@ -62,7 +65,7 @@ const MAX_CELLS := 8192
 const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
-	"claim_seed_aid", "move_building", "store_building"]
+	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -91,6 +94,7 @@ const MAX_COINS := 1000000000
 const MAX_SELL_COUNT := 999
 const MAX_BUY_COUNT := 999
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
+const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 
 static var _rules := {}
 
@@ -170,6 +174,11 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if raw.has("seed_aid"):
 		parsed.seed_aid = _parse_seed_aid(raw.seed_aid, parsed)
 		if parsed.seed_aid.is_empty(): return {}
+	# C-224: no `kitchen`, no kitchen ({}); out of the server's bounds (kitchen.ts parseKitchenRules), the rules are refused.
+	parsed["kitchen"] = {}
+	if raw.has("kitchen"):
+		parsed.kitchen = Kitchen.parse_rules(raw.kitchen)
+		if parsed.kitchen.is_empty(): return {}
 	return parsed
 
 ## C-197 `seed_aid` with the server's bounds: a crop's seed that Jasmine sells (its price is what "no coins" means),
@@ -348,7 +357,7 @@ static func _parse_energy(raw: Variant) -> Dictionary:
 static func empty_state() -> Dictionary:
 	return {"v": STATE_VERSION, "buildings": [], "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": null,
 		"coins": 0, "sales": 0, "gathered": {}, "blueprints_claimed": {}, "drops": [], "drop_seq": 0, "pail_water": 0, "grants": {},
-		"level": 1, "board": empty_board(), "requests_done": 0, "seed_aid_day": null}
+		"level": 1, "board": empty_board(), "requests_done": 0, "seed_aid_day": null, "kitchen": Kitchen.empty_kitchen()}
 
 ## A board with no slots yet (C-191; server requests.ts emptyBoard).
 static func empty_board() -> Dictionary:
@@ -436,6 +445,8 @@ static func normalize(raw: Variant) -> Dictionary:
 	state.requests_done = int(raw.requests_done) if whole_in(raw.get("requests_done"), 0, 1 << 30) else 0
 	# C-197: the player day of the last seed aid; absent or unreadable (as the server reads it) is never.
 	state.seed_aid_day = raw.seed_aid_day if _is_day(raw.get("seed_aid_day")) else null
+	# C-224: the kitchen; a save from before it (or malformed parts, as the server reads them) is an empty kitchen.
+	state.kitchen = Kitchen.kitchen_of(raw.get("kitchen"))
 	# C-148 Energy: kept when well formed; without it (or malformed, as the server reads it) the farm is at full Energy.
 	var energy = raw.get("energy")
 	if energy is Dictionary and whole_in(energy.get("value"), 0, 1 << 30) and _number(energy.get("at")) \
@@ -957,7 +968,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 	var next := state.duplicate(true)
 	var blank := empty_state()
 	for field in ["coins", "sales", "gathered", "blueprints_claimed", "drops", "drop_seq", "pail_water", "grants", "board", "requests_done",
-			"seed_aid_day"]:
+			"seed_aid_day", "kitchen"]:
 		if not next.has(field): next[field] = blank[field]
 	next.level = farm_level(next)
 	next.buildings = buildings_of(next).duplicate(true)
@@ -993,6 +1004,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			if not whole_in(command.get("building"), 1, MAX_ID): return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type in REQUEST_COMMANDS:
 			if not whole_in(command.get("request"), 1, MAX_ID): return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type in Kitchen.COMMANDS:
+			if Kitchen.shape_refusal(command) != "": return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "place_house" or command.type == "place_building":
 			if not whole_in(command.get("x"), 0, MAX_COORD - 1) or not whole_in(command.get("y"), 0, MAX_COORD - 1) \
 					or (command.has("rotation") and not whole_in(command.rotation, 0, 3)) \
@@ -1104,20 +1117,21 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				# The price is the rules' only (the server ignores any price in a request).
 				var item: String = command.item
 				var count := int(command.count)
-				var prices: Dictionary = rule_set.get("economy", {}).get("sell_prices", {})
+				# C-224: a dish at its recipe's price of its quality.
+				var price := Kitchen.sell_price(rule_set, item)
 				var have := int(next.bag.get(item, 0))
-				if not prices.has(item):
+				if price < 0:
 					failure = "NOT_SELLABLE"
 					detail = {"item": item}
 				elif have < count:
 					failure = "NOT_ENOUGH"
 					detail = {"item": item, "have": have, "need": count}
-				elif int(next.coins) + int(prices[item]) * count > MAX_COINS:
+				elif int(next.coins) + price * count > MAX_COINS:
 					failure = "COINS_CAP"
 					detail = {"coins": next.coins, "max": MAX_COINS}
 				else:
 					_take(next.bag, item, count)
-					next.coins = int(next.coins) + int(prices[item]) * count
+					next.coins = int(next.coins) + price * count
 					next.sales = int(next.sales) + 1
 			"buy":
 				# The price is the rules' only (the server ignores any price in a request).
@@ -1250,6 +1264,11 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			"accept_request", "deliver_request", "drop_request":
 				# At the Travel Post's board (the room keeps the drawer there); the server cannot tell where the player is.
 				var outcome := _request_command(rule_set, next, command, now)
+				failure = outcome.code
+				detail = outcome.detail
+			"cook", "cook_inputs", "collect_dish", "eat":
+				# C-224: in the cottage (the room keeps the drawer there); the server checks the cottage, stove, pot, time and bag.
+				var outcome := Kitchen.apply_command(rule_set, next, command, now, has_home(next), max_energy(rule_set, next), day_key(rule_set, now))
 				failure = outcome.code
 				detail = outcome.detail
 			"claim_seed_aid":
