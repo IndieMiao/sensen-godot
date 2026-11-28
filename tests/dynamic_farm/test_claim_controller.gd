@@ -430,6 +430,16 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	page.home_farm = {}; page._farm_parcel = ""
 	page._render()
 
+## The z a CanvasItem draws at (its z_index added up through relative parents).
+func _draw_z(item: CanvasItem) -> int:
+	var z := 0
+	var node: Node = item
+	while node is CanvasItem:
+		z += (node as CanvasItem).z_index
+		if not (node as CanvasItem).z_as_relative: break
+		node = node.get_parent()
+	return z
+
 ## Parcel ids the fake neighbour does not own.
 func _free_ids(server: RefCounted, count: int) -> Array:
 	var ids: Array = []
@@ -549,6 +559,10 @@ func _account_row() -> void:
 	net.restore_error = ""
 	page._account_button.pressed.emit(); await process_frame
 	check(page._sign_out_confirm.visible and net.account.signed_in(), "a tap on the chip asks 'Sign out on this phone?' first; nothing is cleared yet")
+	# C-256: the dialogs draw over the place pins' names (the Aquatic Park name printed over Sign out, V-819).
+	var name_z := _draw_z(page._pier.pin._label_box)
+	check(_draw_z(page._sign_out_confirm) > name_z and _draw_z(page._confirm) > name_z,
+		"the Sign out and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._sign_out_confirm), _draw_z(page._confirm), name_z])
 	var answer := func(text: String) -> Button: return page._sign_out_confirm.find_children("*", "Button", true, false).filter(func(b): return b.text == text)[0]
 	check(answer.call("Sign out").theme_type_variation == UiTokens.BUTTON_CMD_DESTRUCTIVE, "'Sign out' is the danger key")
 	answer.call("Cancel").pressed.emit(); await process_frame

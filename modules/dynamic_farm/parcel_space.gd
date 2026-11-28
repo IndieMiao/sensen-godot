@@ -73,8 +73,10 @@ static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, 
 ## a block of cells). Returns {} for a cell off the parcel.
 ## C-151: a well's cell fills the pail there (only beside the well: the server cannot tell where the player stands);
 ## a sown, unwatered crop is watered from the pail.
+## C-231: on tilled soil the key sows `seed` (the seed the player picked, the quick bar's Seeds end) while the bag holds
+## it, else the first of the rules' crops whose seed the bag holds.
 static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstacles: Dictionary,
-		state: Dictionary, cell: Vector2i, now: int) -> Dictionary:
+		state: Dictionary, cell: Vector2i, now: int, seed := "") -> Dictionary:
 	if not data.by_cell.has(cell): return {}
 	if door_row(state).has(cell): return rest_action(rules, state, now)
 	var well = well_cells(rules, state).get(cell)
@@ -92,6 +94,9 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 			return {"verb": "harvest", "refusal": NOT_RIPE, "command": {}, "ripe_in_ms": left}
 		return {"verb": "harvest", "refusal": "", "command": {"type": "harvest", "cell": key}}
 	if key in state.tilled:
+		var picked := sow_crop(rules, state, seed)
+		if not picked.is_empty():
+			return {"verb": "sow", "refusal": "", "command": {"type": "sow", "cell": key, "crop": picked}}
 		for crop_id: String in rules.crops:
 			if int(state.bag.get(rules.crops[crop_id].seed, 0)) > 0:
 				return {"verb": "sow", "refusal": "", "command": {"type": "sow", "cell": key, "crop": crop_id}}
@@ -100,6 +105,13 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 	if refusal.is_empty() and int(state.bag.get(rules.till_tool, 0)) <= 0: refusal = NO_TOOL
 	return {"verb": "till", "refusal": refusal,
 		"command": {"type": "till", "cell": key} if refusal.is_empty() else {}}
+
+## C-231: the crop whose seed is `seed`, when the bag holds that seed; else "".
+static func sow_crop(rules: Dictionary, state: Dictionary, seed: String) -> String:
+	if seed.is_empty() or int(state.get("bag", {}).get(seed, 0)) <= 0: return ""
+	for crop_id: String in rules.get("crops", {}):
+		if str(rules.crops[crop_id].get("seed", "")) == seed: return crop_id
+	return ""
 
 ## The cottage's cells along its door (C-148: Rest is at the door). The cottage is the first of the save's buildings
 ## of type ParcelFarm.HOME_BUILDING (C-150). The model's +Z, the door, turns a quarter per rotation step

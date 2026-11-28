@@ -16,6 +16,8 @@ var Portraits: GDScript
 const T0 := 1795392000000
 const DIR := "user://test_parcel_town"
 const PARCEL := "p-3512001"
+## C-231: the seeds Jasmine sells, in the rules' order (carrot first).
+const SEEDS := ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"]
 var checks := 0
 var failures := 0
 
@@ -56,9 +58,10 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
-	_check(eco.sell_prices == {"crop_carrot": 12, "wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
+	_check(eco.sell_prices == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
+		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14},
-		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-232 the seven fish at P0's")
+		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's")
 	# C-181: every blueprint reads a price in coins (0 when the rules give none) and, since C-192, the farm level it is sold
 	# from (1 when the rules give none); the barn's is bought for 600 from level 2 (SEN-Q-282). C-182: and how many requests
 	# the farm has delivered first (0 when the rules give none); the sheep pen's 1,200 after 15 at level 3 (SEN-Q-282).
@@ -68,8 +71,9 @@ func _rules() -> void:
 		"the barn blueprint for 600 coins from farm level 2")
 	_check(eco.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
 		"coins": 1200}, "the sheep pen blueprint for 1,200 coins after 15 requests at farm level 3")
-	_check(eco.buy_prices == {"seed_carrot": 9, "rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
-		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-232 the rods and baits (SEN-C-223 §6.2)")
+	_check(eco.buy_prices == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "seed_cabbage": 10, "seed_corn": 11, "seed_pumpkin": 17,
+		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
+		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342); C-232 the rods and baits (SEN-C-223 §6.2)")
 	var p0_carrot := {}
 	var p0 = JSON.parse_string(FileAccess.get_file_as_string("res://assets/p0/p0_content.json"))
 	for crop: Dictionary in p0.get("crops", []):
@@ -188,8 +192,11 @@ func _buy() -> void:
 	await process_frame
 	var counter = town.counter
 	var row: UiShopRow = counter.row_of("seed_carrot")
-	_check(row != null and counter.shelf_ids() == ["seed_carrot"], "one shelf row: carrot seeds (no tackle before the pier)")
-	_check(counter.height == counter.HEIGHT, "the drawer as tall as before")
+	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than two rows show two and
+	# a half and scroll the rest (C-232's shelf; LOCK-15: at most four), the drawer growing by what the shelf shows.
+	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "six shelf rows, carrot seeds first")
+	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
+		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
 	var spec: Dictionary = row.spec()
 	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
@@ -235,7 +242,7 @@ func _tackle() -> void:
 	town.keys.trade.activated.emit()
 	await process_frame
 	var counter = town.counter
-	_check(counter.shelf_ids() == ["seed_carrot", "rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
+	_check(counter.shelf_ids() == SEEDS + ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
 	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
 		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
 	var reed: UiShopRow = counter.row_of("rod_reed")
@@ -249,7 +256,7 @@ func _tackle() -> void:
 	_check(worm.spec().title == "Worm Bait" and worm.stepper != null and worm.stepper.max_value == 30 and worm._gate.text == "Faster bites",
 		"Worm Bait: the stepper stops at the day's 30")
 	await town.buy("rod_reed", 1)
-	_check(town.farm.bag.get("rod_reed") == 1 and counter.shelf_ids() == ["seed_carrot", "rod_carbon", "bait_worm", "bait_lure"], "bought: the Reed Rod row goes")
+	_check(town.farm.bag.get("rod_reed") == 1 and counter.shelf_ids() == SEEDS + ["rod_carbon", "bait_worm", "bait_lure"], "bought: the Reed Rod row goes")
 	await town.buy("bait_worm", 20)
 	_check(counter.row_of("bait_worm").stepper.max_value == 10, "20 bought: 10 left today")
 	await town.buy("bait_worm", 10)

@@ -67,6 +67,10 @@ const TIPS := {
 	"gather_herbs": "Gather Wild Herb from the flowers around your yard to feed your sheep.",
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }
+## C-231: the Harvest line names the ripe crop when it is one of the 0.4.7 crops (`Your pumpkin is ripe. Press Harvest!`;
+## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest.
+const HARVEST_NAMED := "Your %s is ripe. Press Harvest!"
+const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin"}
 ## The map's line for the steps done off the parcel (and gathering, done back on it).
 const MAP_TIPS := {
 	"sell": "Tap Washington Square to sell your carrot.",
@@ -275,6 +279,20 @@ static func _upgrade_step(farm: Dictionary, rules: Dictionary) -> String:
 
 static func text(key: String) -> String:
 	return str(TIPS.get(key, ""))
+
+## The line for `key` on `farm` at `now_ms` (C-231): Harvest names the first ripe crop (cells in key order) when it is
+## a 0.4.7 crop; every other line is text(key).
+static func text_for(key: String, farm: Dictionary, now_ms: int) -> String:
+	if key != "harvest": return text(key)
+	var crops: Dictionary = farm.get("crops", {})
+	var keys := crops.keys()
+	keys.sort()
+	for cell: String in keys:
+		var crop: Dictionary = crops[cell]
+		if not ParcelFarm.is_dry(crop) and int(crop.get("ripe_at", 0)) <= now_ms:
+			var word := str(CROP_WORDS.get(str(crop.get("crop", "")), ""))
+			return HARVEST_NAMED % word if not word.is_empty() else text(key)
+	return text(key)
 
 ## The map's line for a step, or "" for the steps taught on the parcel itself.
 static func map_text(key: String) -> String:

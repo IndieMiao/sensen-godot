@@ -75,8 +75,9 @@ const SWAY_COOLDOWN_S := 0.6
 ## Shake amplitude by carrot stage 0..6 (tilled .. maturity). The design's four growth steps 0.45 / 0.65 / 0.85 / 1.0
 ## spread over C-139's six plant stages: seedlings move less, the mature plant the full 13.5°.
 const SWAY_STAGE_AMP := [0.0, 0.45, 0.56, 0.67, 0.78, 0.89, 1.0]
-## The tools first (C-151: the pail beside the hoe), then seeds and crops.
-const BAG_ORDER := ["hoe_starter", "pail", "seed_carrot", "crop_carrot"]
+## The tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in their level order).
+const BAG_ORDER := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
+	"crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
 ## Parcel items the main farm's content table does not name (C-74#33, copy per C-45). The icon is a placeholder from
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
@@ -180,6 +181,8 @@ var _slots: GridContainer
 var _bag_slots := {}
 ## The selected item in the bag ("" none) and the line naming it under the slots.
 var bag_selected := ""
+## C-231: the seed the player picked in the bag; the key sows it (and the Seeds end shows it) while the bag holds it.
+var sow_seed := ""
 var _picked_name: Label
 ## Items announced by the last gain (floats and flights): id -> count.
 var last_gains := {}
@@ -470,10 +473,16 @@ func _refresh_key() -> void:
 		return
 	# C-236 (V-774): while an object is being gathered the key keeps showing it, until its fall, breaking or pull has
 	# played out (a yard tree's cell offers Till only once the tree is gone; a felled outer tree reads Regrowing after).
+	# C-246 (C-236#71): its verb, its tool on the badge and its state stay together for that whole time (the reply's
+	# redrawn bag does not swap the badge to the hoe meanwhile); they all change in one frame once the object is gone.
 	if swinging and not current.is_empty() and not farm.is_empty():
 		_marker.visible = true
+		_key.verb = verb_label(current)
+		var held_badge := _key_badge()
+		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
+		_key.state = UiSceneAction.State.DEFAULT
 		return
-	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now())
+	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed)
 	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
 	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
 	if not farm.is_empty() and livestock != null:
@@ -530,10 +539,7 @@ func _refresh_key() -> void:
 	else:
 		_key.verb = verb_label(current)
 		_key.cost = REFUSALS.get(current.refusal, _price())
-	# The key's badge is the tool or item the press uses: the hoe for farming, the feed (a carrot) at a feeder; C-236: the
-	# axe at a tree or bush, the pick at a rock, the hand at a herb or weed (LOCK-02's tool badge).
-	var badge: Texture2D = item_icon(str(current.feed_item)) if current.get("verb") == "feed" \
-		else GatherFx.tool_icon(str(current.kind)) if current.has("kind") else _tool_badge()
+	var badge := _key_badge()
 	if _keys.tool_icon != badge: _keys.tool_icon = badge
 	_key.state = UiSceneAction.State.UNAVAILABLE if refused else UiSceneAction.State.INSUFFICIENT if key_short \
 		else UiSceneAction.State.DEFAULT
@@ -595,16 +601,25 @@ func strike_down(t: Dictionary, command: Dictionary) -> Dictionary:
 	swinging = true
 	var result := {"ok": false, "code": "CANCELLED"}
 	var hits := maxi(1, int(t.hits))
+	# C-246 (V-786): a herb or weed is pulled from right beside it, facing it (not from up to a metre off).
+	var toward = null
+	if t.kind in PULLED and _body.has_method("step_to_plant"):
+		toward = await _body.step_to_plant((t.rest as Transform3D).origin)
+		if not is_inside_tree() or (toward as Vector3).is_zero_approx():
+			swinging = false
+			return result
 	while is_inside_tree():
 		_queued = false
 		var done: int = damage.done(t.key, Time.get_ticks_msec())
 		var last := done + 1 >= hits
-		if last and t.kind in PULLED: gather_stage.begin_pull()
 		# SEN-Q-342 §5 / C-236#14: two hits land at least 0.9 s apart; a quicker press or the held key waits a beat first.
 		var gap_ms := int(GatherFx.common().get("min_hit_interval_ms", 900))
 		var wait := (_last_contact_ms + gap_ms - Time.get_ticks_msec()) / 1000.0 - GatherFx.contact_s(t.kind)
 		if wait > 0.0 and not await _hold(wait): break
-		var length: float = _body.gesture(t.kind, t.cells)
+		# C-246 (V-770 ①): the herb is gripped with the gesture itself, after the wait: the stick during the wait leaves it
+		# standing as it was, and it leaves the ground at the clip's contact, as it comes into the hand (SEN-C-234 §5).
+		if last and t.kind in PULLED: gather_stage.begin_pull()
+		var length: float = _body.gesture(t.kind, t.cells, toward)
 		var contact := minf(GatherFx.contact_s(t.kind), length)
 		if not await _hold(contact):
 			# Wound up and let go: this hit never landed (a pulled herb drops back where it was).
@@ -681,6 +696,13 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 		var head := _player_screen()
 		_gather_floats(gains, spent, head, true)
 		gather_stage.picked_up()
+		# C-246 (V-858 ②, D-558 figure 4): the herb stays in the hand, held up to the chest, while its icon pops over the
+		# head; it is put away only once the icon has fully popped and the gatherer has risen (not in the pop's frame,
+		# when the icon is still too small to see).
+		var keep := maxf(_herb_pop_s(), _body.labour_left() if _body.has_method("labour_left") else 0.0)
+		if keep > 0.0:
+			await get_tree().create_timer(keep).timeout
+			if not is_inside_tree(): return result
 		_body.hold_plant(t.model, false)
 	else:
 		var drop: Node3D = gather_stage.reward(str(t.get("item", ""))) if not gains.is_empty() else null
@@ -705,7 +727,10 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 		gather_stage.release(true)
 	else:
 		await get_tree().create_timer(_clip_left()).timeout
-		if is_inside_tree(): gather_stage.vanish()
+		# C-246: the key goes on reading the obstacle until it has faded out, then turns to what the cell offers next.
+		if not is_inside_tree(): return result
+		gather_stage.vanish()
+		await get_tree().create_timer(UiMotion.secs(GatherStage.VANISH_MS)).timeout
 	return result
 
 ## The gathering's two lines (V-774, design figure 2): `+2 Timber` on top, `−3 Energy` under it, a line apart from the
@@ -714,6 +739,10 @@ func _gather_floats(gains: Dictionary, spent: int, from: Vector2, fly: bool) -> 
 	_float_batch = {}
 	announce_energy(-spent, from)
 	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0)
+
+## How long a herb's icon takes to pop to its full size over the head (MS-05's pop, 200 ms; none under reduced motion).
+func _herb_pop_s() -> float:
+	return 0.0 if UiMotion.reduced else UiRewardFly.pop_s()
 
 ## How long the object's last clip still plays (s).
 func _clip_left() -> float:
@@ -1236,7 +1265,7 @@ func _update_sway(delta: float) -> void:
 		for dx in range(-1, 2):
 			var cell := here + Vector2i(dx, dy)
 			var crop = farm.crops.get(ParcelFarm.key(cell))
-			if not crop is Dictionary or crop.get("crop") != CropArt.CARROT: continue
+			if not CropArt.drawn(crop): continue
 			var at: Vector3 = _walk.point(cell)
 			var away := Vector2(at.x - _player.x, at.z - _player.z)
 			if away.length() >= SWAY_TRIGGER_M: continue
@@ -1281,15 +1310,25 @@ func _draw_bag() -> void:
 	var seed := seed_shown(ids)
 	# C-228 (SEN-C-227 D4, owner SEN-Q-344): blueprints stay in the bag and the blueprint book, not on the quick bar.
 	var blueprints := blueprint_items()
+	# C-231: with several seeds, the others stay in the bag too (LOCK-04 / SEN-Q-307: seeds no longer take a middle slot).
+	var seeds := seed_items()
 	for id: String in ids:
 		if slots.size() >= _bar.slot_count: break
-		if id == seed or blueprints.has(id): continue
+		if id == seed or blueprints.has(id) or seeds.has(id): continue
 		slots.append({"id": id, "icon": item_icon(id), "title": _names.get(id, id), "quantity": int(shown_bag()[id])})
 	_bar.slots = slots
 	_bar.seeds_item = {} if seed.is_empty() else {"id": seed, "icon": item_icon(seed)}
 	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
-	_keys.tool_icon = _tool_badge()
+	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
+	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null: _draw_bag_slots(ids)
+
+## The rules' crop seeds (item id -> true): only the one the key sows shows, on the Seeds end (C-231).
+func seed_items() -> Dictionary:
+	var out := {}
+	for rule in rules.get("crops", {}).values():
+		if rule is Dictionary and rule.get("seed") is String: out[rule.seed] = true
+	return out
 
 ## The rules' building blueprints (item id -> true): kept off the quick bar (C-228).
 func blueprint_items() -> Dictionary:
@@ -1298,8 +1337,10 @@ func blueprint_items() -> Dictionary:
 		if rule is Dictionary and rule.get("blueprint") is String: out[rule.blueprint] = true
 	return out
 
-## The seed the Seeds end shows: the rules' sowing seed while the bag holds it, else the bag's first seed, else "".
+## The seed the Seeds end shows (the one the key sows): the seed picked in the bag while the bag holds it (C-231),
+## else the first of the rules' crops' seeds the bag holds, else the bag's first seed, else "".
 func seed_shown(ids: Array) -> String:
+	if sow_seed in ids: return sow_seed
 	for crop: Dictionary in rules.get("crops", {}).values():
 		if str(crop.get("seed", "")) in ids: return str(crop.seed)
 	for id: String in ids:
@@ -1309,6 +1350,13 @@ func seed_shown(ids: Array) -> String:
 ## The key's tool badge: the hoe while the bag holds it.
 func _tool_badge() -> Texture2D:
 	return item_icon(str(rules.get("till_tool", ""))) if int(farm.get("bag", {}).get(str(rules.get("till_tool", "")), 0)) > 0 else null
+
+## The key's badge is the tool or item the press uses: the hoe for farming, the feed (a carrot) at a feeder; C-236: the
+## axe at a tree or bush, the pick at a rock, the hand at a herb or weed (LOCK-02's tool badge).
+func _key_badge() -> Texture2D:
+	if current.get("verb") == "feed": return item_icon(str(current.feed_item))
+	if current.has("kind"): return GatherFx.tool_icon(str(current.kind))
+	return _tool_badge()
 
 ## The bag panel's slots follow the save: one per item in the bag's order, then empty ones to fill the rows.
 func _draw_bag_slots(ids: Array) -> void:
@@ -1343,6 +1391,11 @@ func _on_bag_slot(id: String) -> void:
 
 func select_bag_item(id: String) -> void:
 	bag_selected = id if _bag_slots.has(id) else ""
+	# C-231: a crop's seed picked in the bag becomes the one the key sows and the Seeds end shows.
+	if not Space.sow_crop(rules, farm, bag_selected).is_empty() and sow_seed != bag_selected:
+		sow_seed = bag_selected
+		_draw_bag()
+		_refresh_key()
 	_show_selected()
 
 func _show_selected() -> void:
@@ -1709,7 +1762,7 @@ func _refresh_tip() -> void:
 	if changed:
 		tip_step = step
 		if step != _tip_closed: _tip_closed = ""
-		if not step.is_empty(): _tip.show_tip(Guide.text(step))
+		if not step.is_empty(): _tip.show_tip(Guide.text_for(step, farm, server_now()))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
