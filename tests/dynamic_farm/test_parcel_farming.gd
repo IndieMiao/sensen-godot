@@ -680,6 +680,19 @@ func _crop_redraws() -> void:
 	art.sync(dry, crops, T0 + 12000)
 	_check(art.rewritten == 3 and not art._soil_at.has(Vector2i(7, 7)) and not art._plant_at.has(Vector2i(7, 7)) and not art._collar_at.has(Vector2i(7, 7)),
 		"redraws: a cell no longer tilled leaves its three chunks and is not tracked")
+	# C-231's crops go through the same chunk diff: a ripe carrot becomes a ripe wheat and another a young pumpkin, then
+	# the wheat a carrot again (the carrot's layers draw first, so the wheat chunk emptied after must not drop the cell).
+	crops["3,3"] = {"crop": "crop_wheat", "planted_at": T0 - 60000, "watered_at": T0 - 60000, "ripe_at": T0}
+	crops["4,4"] = {"crop": "crop_pumpkin", "planted_at": T0, "watered_at": T0, "ripe_at": T0 + 60000}
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 4 and art._plant_at[Vector2i(3, 3)][3] == art.stage_layer("crop_wheat", 6)
+		and art._plant_at[Vector2i(4, 4)][3] == art.stage_layer("crop_pumpkin", 2) and art.next_change_ms == T0 + 24000,
+		"redraws: two crops replaced rewrite only the two carrot chunks and their new crops' chunks: %d" % art.rewritten)
+	crops["3,3"] = crops["2,3"]
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 2 and art._plant_at[Vector2i(3, 3)][3] == art._stages[CropArt.MATURE],
+		"redraws: the wheat back to a carrot keeps the carrot's slot: %d" % art.rewritten)
+	_check(_drawn_as_full(art, dry, crops, T0 + 12000), "redraws: with several crops every cell sits where one full draw puts it")
 	art.free()
 	# next_stage_at against stage_of, every 250 ms from before watering to after ripe, for a 60 s and an odd 7 s growth.
 	var exact := true
@@ -694,6 +707,26 @@ func _crop_redraws() -> void:
 	_check(exact, "redraws: next_stage_at is the first moment the stage changes")
 	_check(CropArt.next_stage_at({"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}, T0) == ParcelFarm.NEVER,
 		"redraws: an unwatered carrot changes only when watered")
+
+## Whether every cell `art` drew sits where one full draw of the same save puts it (same chunk, slot, turn and layer).
+func _drawn_as_full(art: CropArt, soil: Dictionary, crops: Dictionary, now_ms: int) -> bool:
+	var full := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	full.sync(soil, crops, now_ms)
+	var mine: Array = [art._contact, art._soil[CropArt.DRY], art._soil[CropArt.WET]]
+	var theirs: Array = [full._contact, full._soil[CropArt.DRY], full._soil[CropArt.WET]]
+	for crop: String in CropArt.CROPS:
+		mine.append_array(art._crop_stages[crop].slice(1))
+		theirs.append_array(full._crop_stages[crop].slice(1))
+	var same := true
+	for pair: Array in [[art._soil_at, full._soil_at], [art._collar_at, full._collar_at], [art._plant_at, full._plant_at]]:
+		same = same and pair[0].size() == pair[1].size()
+		for cell: Vector2i in pair[1]:
+			var a: Array = pair[0].get(cell, [])
+			var b: Array = pair[1][cell]
+			same = same and a.size() == 4 and a[0].name == b[0].name and a[1] == b[1] and a[2] == b[2] and mine.find(a[3]) == theirs.find(b[3]) \
+				and (a[0] as MultiMeshInstance3D).multimesh.instance_count == (b[0] as MultiMeshInstance3D).multimesh.instance_count
+	full.free()
+	return same
 
 ## V-652: Compatibility (GLES3) keeps MultiMesh custom data as truncated half floats (PackedByteArray.encode_half
 ## truncates the same way). However long the scene has run, the stored trigger time survives that and the shader's
