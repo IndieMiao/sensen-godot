@@ -15,6 +15,8 @@ const DROPS := {"wood": preload("res://assets/dynamic_farm/gathering/Timber.tscn
 	"stone": preload("res://assets/dynamic_farm/gathering/Stone.tscn")}
 ## The approved petal colours (particles.petals), used when the herb's own colour is not known.
 const PETAL_PINK := Color("#E59AC8")
+## How long a cleared yard obstacle takes to fade out (`vanish`).
+const VANISH_MS := 300.0
 ## How many sound players may overlap (a chop's thud over the next chop).
 const VOICES := 4
 
@@ -141,6 +143,11 @@ func strike(done: int, hits: int) -> void:
 ## A pull's first part (the herb or weed is gripped and stretched as the gatherer leans back): starts with the swing.
 func begin_pull() -> void:
 	if _target == null or not _kind in ["flower", "weed"]: return
+	# C-246: the herb leaves the ground at the gesture's contact (`finish`), in the frame it comes into the hand, not by
+	# the clip's own key (it may fall a frame apart from the contact); a pull let go before it stays on the ground.
+	var clip := _anim.get_animation("pull") if _anim != null and _anim.has_animation("pull") else null
+	var shown := clip.find_track(NodePath("Plant:visible"), Animation.TYPE_VALUE) if clip != null else -1
+	if shown >= 0: clip.track_set_enabled(shown, false)
 	_play("pull")
 	_final_clip = "pull"
 	_sound(str(Fx.kind(_kind).get("sfx", {}).get("hit", "rustle")))
@@ -179,7 +186,10 @@ func finish(reduced: bool) -> float:
 			_burst("Dust", _rest.origin + Vector3(0, 0.05, 0), int(float(k.get("fall", {}).get("dust", 4)) * scale))
 			return float(k.get("fall", {}).get("shrink_ms", 300)) / 1000.0
 		_:
-			# The herb or weed comes out whole at the pop (pull's 0.6 s, the swing's contact): petals or clippings.
+			# The herb or weed comes out whole at the pop (pull's 0.6 s, the swing's contact): petals or clippings. C-246: it
+			# leaves the ground in the very frame it shows in the hand (`begin_pull` leaves that to this).
+			var plant := _target.get_node_or_null("Plant") as Node3D
+			if plant != null: plant.visible = false
 			if _kind == "flower":
 				_tint_petals(_petals)
 				_burst("Petals", _rest.origin + Vector3(0, 0.3, 0), int(float(k.get("hit", {}).get("petals", 7)) * scale))
@@ -282,7 +292,7 @@ func refuse() -> void:
 		_play("reset")
 		_set_param(&"fracture_stage", 0))
 
-## Fades the whole target out (a cleared yard obstacle leaves nothing: no stump, no scree), then lets it go.
+## Fades the whole target out over VANISH_MS (a cleared yard obstacle leaves nothing: no stump, no scree), then lets it go.
 func vanish() -> void:
 	if _target == null:
 		release(true)
@@ -299,7 +309,7 @@ func vanish() -> void:
 				var m := mesh.material_override as ShaderMaterial
 				if m != null: m.set_shader_parameter(&"coverage", c)
 				elif c <= 0.0: mesh.visible = false
-		, 1.0, 0.0, UiMotion.secs(300.0))
+		, 1.0, 0.0, UiMotion.secs(VANISH_MS))
 	tw.tween_callback(func(): if is_instance_valid(target): target.queue_free())
 
 ## The stump and scree meshes a spent tree or rock leaves (the outer regrow state), by model: {mesh, material} or {}.

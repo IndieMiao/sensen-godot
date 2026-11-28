@@ -470,8 +470,14 @@ func _refresh_key() -> void:
 		return
 	# C-236 (V-774): while an object is being gathered the key keeps showing it, until its fall, breaking or pull has
 	# played out (a yard tree's cell offers Till only once the tree is gone; a felled outer tree reads Regrowing after).
+	# C-246 (C-236#71): its verb, its tool on the badge and its state stay together for that whole time (the reply's
+	# redrawn bag does not swap the badge to the hoe meanwhile); they all change in one frame once the object is gone.
 	if swinging and not current.is_empty() and not farm.is_empty():
 		_marker.visible = true
+		_key.verb = verb_label(current)
+		var held_badge := _key_badge()
+		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
+		_key.state = UiSceneAction.State.DEFAULT
 		return
 	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now())
 	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
@@ -530,10 +536,7 @@ func _refresh_key() -> void:
 	else:
 		_key.verb = verb_label(current)
 		_key.cost = REFUSALS.get(current.refusal, _price())
-	# The key's badge is the tool or item the press uses: the hoe for farming, the feed (a carrot) at a feeder; C-236: the
-	# axe at a tree or bush, the pick at a rock, the hand at a herb or weed (LOCK-02's tool badge).
-	var badge: Texture2D = item_icon(str(current.feed_item)) if current.get("verb") == "feed" \
-		else GatherFx.tool_icon(str(current.kind)) if current.has("kind") else _tool_badge()
+	var badge := _key_badge()
 	if _keys.tool_icon != badge: _keys.tool_icon = badge
 	_key.state = UiSceneAction.State.UNAVAILABLE if refused else UiSceneAction.State.INSUFFICIENT if key_short \
 		else UiSceneAction.State.DEFAULT
@@ -595,16 +598,25 @@ func strike_down(t: Dictionary, command: Dictionary) -> Dictionary:
 	swinging = true
 	var result := {"ok": false, "code": "CANCELLED"}
 	var hits := maxi(1, int(t.hits))
+	# C-246 (V-786): a herb or weed is pulled from right beside it, facing it (not from up to a metre off).
+	var toward = null
+	if t.kind in PULLED and _body.has_method("step_to_plant"):
+		toward = await _body.step_to_plant((t.rest as Transform3D).origin)
+		if not is_inside_tree() or (toward as Vector3).is_zero_approx():
+			swinging = false
+			return result
 	while is_inside_tree():
 		_queued = false
 		var done: int = damage.done(t.key, Time.get_ticks_msec())
 		var last := done + 1 >= hits
-		if last and t.kind in PULLED: gather_stage.begin_pull()
 		# SEN-Q-342 §5 / C-236#14: two hits land at least 0.9 s apart; a quicker press or the held key waits a beat first.
 		var gap_ms := int(GatherFx.common().get("min_hit_interval_ms", 900))
 		var wait := (_last_contact_ms + gap_ms - Time.get_ticks_msec()) / 1000.0 - GatherFx.contact_s(t.kind)
 		if wait > 0.0 and not await _hold(wait): break
-		var length: float = _body.gesture(t.kind, t.cells)
+		# C-246 (V-770 ①): the herb is gripped with the gesture itself, after the wait: the stick during the wait leaves it
+		# standing as it was, and it leaves the ground at the clip's contact, as it comes into the hand (SEN-C-234 §5).
+		if last and t.kind in PULLED: gather_stage.begin_pull()
+		var length: float = _body.gesture(t.kind, t.cells, toward)
 		var contact := minf(GatherFx.contact_s(t.kind), length)
 		if not await _hold(contact):
 			# Wound up and let go: this hit never landed (a pulled herb drops back where it was).
@@ -705,7 +717,10 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 		gather_stage.release(true)
 	else:
 		await get_tree().create_timer(_clip_left()).timeout
-		if is_inside_tree(): gather_stage.vanish()
+		# C-246: the key goes on reading the obstacle until it has faded out, then turns to what the cell offers next.
+		if not is_inside_tree(): return result
+		gather_stage.vanish()
+		await get_tree().create_timer(UiMotion.secs(GatherStage.VANISH_MS)).timeout
 	return result
 
 ## The gathering's two lines (V-774, design figure 2): `+2 Timber` on top, `−3 Energy` under it, a line apart from the
@@ -1288,7 +1303,8 @@ func _draw_bag() -> void:
 	_bar.slots = slots
 	_bar.seeds_item = {} if seed.is_empty() else {"id": seed, "icon": item_icon(seed)}
 	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
-	_keys.tool_icon = _tool_badge()
+	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
+	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null: _draw_bag_slots(ids)
 
 ## The rules' building blueprints (item id -> true): kept off the quick bar (C-228).
@@ -1309,6 +1325,13 @@ func seed_shown(ids: Array) -> String:
 ## The key's tool badge: the hoe while the bag holds it.
 func _tool_badge() -> Texture2D:
 	return item_icon(str(rules.get("till_tool", ""))) if int(farm.get("bag", {}).get(str(rules.get("till_tool", "")), 0)) > 0 else null
+
+## The key's badge is the tool or item the press uses: the hoe for farming, the feed (a carrot) at a feeder; C-236: the
+## axe at a tree or bush, the pick at a rock, the hand at a herb or weed (LOCK-02's tool badge).
+func _key_badge() -> Texture2D:
+	if current.get("verb") == "feed": return item_icon(str(current.feed_item))
+	if current.has("kind"): return GatherFx.tool_icon(str(current.kind))
+	return _tool_badge()
 
 ## The bag panel's slots follow the save: one per item in the bag's order, then empty ones to fill the rows.
 func _draw_bag_slots(ids: Array) -> void:
