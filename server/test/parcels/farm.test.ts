@@ -1864,7 +1864,7 @@ describe('moving and storing a building (C-229)', () => {
     const s = welcomed();
     s.level = 3;
     s.bag = { ...s.bag, blueprint_well: 1, blueprint_coop: 1, blueprint_barn: 1, blueprint_sheep_pen: 1, wood: 35, stone: 25,
-      crop_carrot: 10, wild_herb: 9 };
+      crop_carrot: 10, crop_corn: 10, wild_herb: 9 };
     return run(s, [at('cottage', 40, 40), at('coop', 20, 40), at('barn', 20, 20), at('sheep_pen', 40, 20), at('well', 50, 50)]);
   };
   const ID = { cottage: 1, coop: 2, barn: 3, sheep_pen: 4, well: 5 };
@@ -1980,6 +1980,7 @@ describe('moving and storing a building (C-229)', () => {
     expect(stored.drops).toEqual([]);
     expect(stored.drop_seq).toBe(twice.drop_seq);
     expect(stored.bag.crop_carrot).toBe(twice.bag.crop_carrot);
+    expect(stored.bag.crop_corn).toBe(twice.bag.crop_corn);
     const placed = run(stored, [at('coop', 20, 40), { type: 'feed', building: 6 }], T0 + 15 * MIN);
     expect(placed.drops.map(d => d.id)).toEqual([twice.drop_seq + 1]);
   });
