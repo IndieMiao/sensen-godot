@@ -196,7 +196,7 @@ nearest feeder's Feed and walks there on the press. Copy: `docs/plans/C-175.md`.
 Board in Washington Square); then the barn: short of its 600 coins -> `barn_coins`, else `barn_blueprint` (Scott), the
 blueprint in the bag -> `gather_barn` until its Timber and Stone are there, then `barn` (Blueprints); then the sheep pen:
 its blueprint in the bag -> `gather_pen` / `sheep_pen`; else `feed_cows` first whenever the cows give nothing and the bag
-holds their 2 carrots, then short of 15 requests -> `pen_requests`, below Lv3 -> the upgrade's steps, short of 1,200
+holds their feed (the barn's `livestock.feed`, 5 corn since C-231), then short of 15 requests -> `pen_requests`, below Lv3 -> the upgrade's steps, short of 1,200
 coins -> `pen_coins`, else `pen_blueprint`; a pen with no wool from it yet -> `gather_herbs` / `feed_sheep`; nothing once there is wool.
 Sold wool leaves no trace, so the parcel drops that step once the device saw every row done. The phone adds REQUESTS &
 ANIMALS (`Deliver a request`, `Build the Barn`, `Build the Sheep Pen`, `Feed the sheep`). Copy: `docs/plans/C-190.md`.

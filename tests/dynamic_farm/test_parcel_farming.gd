@@ -459,9 +459,11 @@ func _guide() -> void:
 ## C-190 (0.4.6 run-through): past the Lv2 upgrade the guide asks for a first request at the Request Board, the barn
 ## (Scott's 600-coin blueprint, its Timber and Stone, Build Barn), its cows fed while the sheep pen waits on 15 requests,
 ## Lv3 and 1,200 coins, the pen built and its sheep fed with Wild Herb; then nothing, and once this device saw that,
-## selling the wool does not bring feeding back.
+## selling the wool does not bring feeding back. The cows' feed and amount come from the rules (C-231: 5 corn).
 func _guide_046(lv2: Dictionary, now: int) -> void:
 	var rules := ParcelFarm.rules()
+	var cow_feed := str(rules.buildings.barn.livestock.feed)
+	var cow_amount := int(rules.buildings.barn.livestock.feed_amount)
 	var state: Dictionary = lv2.duplicate(true)
 	state.requests_done = 1
 	state.coins = 599
@@ -480,23 +482,23 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	state.bag.wood = 20
 	state.bag.stone = 10
 	_check(Guide.step(state, now) == "barn", "guide 0.4.6: blueprint and materials -> Build Barn")
-	state.bag.crop_carrot = 2
+	state.bag[cow_feed] = cow_amount
 	var built := ParcelFarm.apply(rules, state, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0}], now)
 	_check(built.ok, "guide 0.4.6: the barn goes down (%s)" % built.get("code", ""))
 	if not built.ok: return
 	state = built.state
 	var barn_id := int(state.buildings.back().id)
-	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "feed_cows", "guide 0.4.6: a barn and 2 carrots -> feed the cows")
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "feed_cows", "guide 0.4.6: a barn and a feed -> feed the cows")
 	var fed := ParcelFarm.apply(rules, state, [{"type": "feed", "building": barn_id}], now)
 	_check(fed.ok, "guide 0.4.6: the cows eat (%s)" % fed.get("code", ""))
 	if not fed.ok: return
 	state = fed.state
-	state.bag.crop_carrot = 2
+	state.bag[cow_feed] = cow_amount
 	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: a cow giving milk, 1 request of 15 -> more requests")
 	_check(Guide.TIPS.feed_cows.contains("Feed") and Guide.TIPS.pen_requests.contains("Request Board"), "guide 0.4.6: the lines name the key and the board")
 	state.drops = []
-	state.bag.crop_carrot = 1
-	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: one carrot is not a feed (2) -> the pen's next need")
+	state.bag[cow_feed] = cow_amount - 1
+	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: short of a feed -> the pen's next need")
 	state.requests_done = 15
 	_check(Guide.step(state, now) == "gather_upgrade", "guide 0.4.6: 15 requests at Lv2 -> Lv3's Timber and Stone")
 	state.level = 3
@@ -513,7 +515,7 @@ func _guide_046(lv2: Dictionary, now: int) -> void:
 	state.bag.stone = 15
 	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "sheep_pen", "guide 0.4.6: blueprint and materials -> Build Sheep Pen")
 	state.drops = []
-	state.bag.crop_carrot = 4
+	state.bag[cow_feed] = cow_amount * 2
 	_check(Guide.step(state, now) == "sheep_pen", "guide 0.4.6: the pen ready to build comes before idle cows (C-190 run-through)")
 	state.bag.wood = 0
 	_check(Guide.step(state, now) == "gather_pen", "guide 0.4.6: ... and so do its Timber and Stone")
