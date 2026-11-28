@@ -47,7 +47,9 @@ for (const backend of ['memory', 'postgres']) describe.skipIf(backend === 'postg
       expect(visible.members.map((m: any) => m.id).sort()).toEqual(members.map(m => m.id).sort());
       expect(JSON.stringify(visible)).not.toMatch(/seed|nonce|wallet|bag|fish_id|hook_until/);
       expect(visible.members.length).toBeLessThanOrEqual(8);
-      now = Math.max(...casts.map(c => c.state.fishing.active.bite_at));
+      // Bite delays are seeded per farm and the spread exceeds the hook window, so the later bite can fall
+      // after member 1's window closes (~1/288 seeds). Hook at the later bite, capped to member 1's window.
+      now = Math.min(Math.max(...casts.map(c => c.state.fishing.active.bite_at)), casts[1].state.fishing.active.hook_until);
       expect((await command(1, 'hook_fishing', { sequence: 1 })).status).toBe(200);
       clients[1].send({ t: 'input', epoch: members[1].epoch, seq: 1, x: members[1].x, z: members[1].z, yaw: 0, action: 'fishing_reel', fishing: { sequence: 1, held: true, fish: 99 } });
       const reel = await observer.next('fishing', m => m.members.some((p: any) => p.id === members[1].id && p.phase === 'playing' && p.held));

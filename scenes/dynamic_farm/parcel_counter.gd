@@ -13,6 +13,10 @@ extends UiDrawer
 ## `Need N more coins` shakes the key and flashes the Coins number `action/danger` (no toast: the key already says it).
 ## C-211 (MS-15's rest): a stack sold out folds its card away (height to 0 in 200, exit) while its grid icon fades (120);
 ## a purchase rolls the shelf row's `Bag ×N` up to the new count. Reduced: the card closes and the count changes at once.
+## C-231 (0.4.7): one row per seed the rules sell (carrot, wheat, potato, cabbage, corn, pumpkin); the shelf shows at most
+## SHELF_ROWS of them and scrolls the rest (LOCK-15: no more than four rows; P0's counter shelf scrolls the same way).
+## Below a crop's level (`crops.<crop>.min_level`) its Buy is grey `Farm Lv2 needed` (Scott's key's copy, C-192); a tap
+## shakes it without flashing the coins.
 ## C-232 (0.4.7): once the player has been to the Aquatic Park pier (the save's `fishing.gifted_at`), the shelf also has the
 ## tackle (`economy.buy_prices` rods and baits, limits in `fishing.goods`): a rod is a one-off row (no stepper) until owned,
 ## then its row goes; baits step up to what the coins and the day's limit cover. Below the item's farm level the key is the
@@ -313,9 +317,13 @@ func buy_spec(id: String, qty := 1) -> Dictionary:
 	var short := each * qty - int(farm.get("coins", 0))
 	var button := {id = &"buy", label = "Buy", kind = &"secondary", payload = {}} if short <= 0 \
 		else {id = &"buy", label = "Need %d more coins" % short, kind = &"unavailable", payload = {}}
+	# C-231: below the crop's level the level comes first, as the server checks it first; C-232's tackle limits next.
+	var level := level_needed(id)
 	var rules := ParcelFarm.rules()
 	var g: Dictionary = rules.get("fishing", {}).get("goods", {}).get(id, {})
-	if g.has("min_level") and ParcelFarm.farm_level(farm) < int(g.min_level):
+	if level > 0:
+		button = {id = &"buy", label = "Farm Lv%d needed" % level, kind = &"unavailable", payload = {}}
+	elif g.has("min_level") and ParcelFarm.farm_level(farm) < int(g.min_level):
 		button = {id = &"buy", label = "Farm Lv%d needed" % int(g.min_level), kind = &"unavailable", payload = {}}
 	elif g.has("daily") and Fishing.can_buy(rules, farm, id, int(now_ms.call())) == 0:
 		button = {id = &"buy", label = "Sold out today", kind = &"unavailable", payload = {}}
@@ -349,12 +357,19 @@ func _show_row(id: String) -> void:
 	var g: Dictionary = ParcelFarm.rules().get("fishing", {}).get("goods", {}).get(id, {})
 	row.show_spec(buy_spec(id, qty), int(g.get("max_owned", 0)) == 1, top)
 	if row.buy != null and row.buy.is_unavailable():
-		row.buy.unavailable_pressed.connect(func(_r: String): refuse(row.buy))
+		var coins_short := level_needed(id) == 0
+		row.buy.unavailable_pressed.connect(func(_r: String): refuse(row.buy, coins_short))
+
+## The farm level `id`'s seed waits for (C-231, its crop's `min_level`), or 0 when the farm is there.
+func level_needed(id: String) -> int:
+	var level := ParcelFarm.seed_level(ParcelFarm.rules(), id)
+	return level if ParcelFarm.farm_level(farm) < level else 0
 
 ## MS-02: the grey key shakes and the Coins number flashes `action/danger` (120); the key's own text says why.
-func refuse(key: Control) -> void:
+## C-231: a key waiting for a farm level only shakes (the coins are not what is short).
+func refuse(key: Control, coins_short := true) -> void:
 	UiMotion.shake(key)
-	UiMotion.flash(coins_label(), UiTokens.COLOR_ACTION_DANGER)
+	if coins_short: UiMotion.flash(coins_label(), UiTokens.COLOR_ACTION_DANGER)
 
 func _gap(h: float) -> void:
 	var c := Control.new()
