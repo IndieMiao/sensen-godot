@@ -9,6 +9,7 @@ extends SceneTree
 ## The device runs in Simplified Chinese throughout: the panel's key and hint stay English (W-801's V-773 on C-232).
 ## C-256: a read of the save that fails on the way in is tried again; when every try fails, a tap on the water reads
 ## again and casts, and a first-visit gift whose answer was lost is not given twice; no fish or Energy comes twice.
+## C-268: the Starter Rod's toast that comes up with the panel (a tap that read the save again) sits above its thumb key.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -230,6 +231,28 @@ func _until_read(pier: Node3D) -> void:
 	await process_frame
 	while (pier._reading or pier.busy) and Time.get_ticks_msec() < deadline: await process_frame
 
+## C-268: the Starter Rod's toast from a tap that read the save again comes up with the panel: it sits above the panel's
+## hint line and thumb key (Wait), wholly on screen, and a tap on it (through the panel's input shield) closes it while
+## the panel stays open.
+func _gift_toast_clear_of_key(pier: Node3D) -> void:
+	for i in 3: await process_frame
+	var toast: ToastLayer = pier.toast
+	var card: Rect2 = toast._panel.get_global_rect()
+	var key: Rect2 = pier.panel._primary.get_global_rect()
+	var hint: Rect2 = pier.panel._guide.get_global_rect()
+	_check(toast.current_text() == "Received Starter Rod ×1" and toast._panel.visible, "the Starter Rod's toast shows with the panel (%s)" % toast.current_text())
+	_check(not card.intersects(key) and card.end.y <= hint.position.y and card.end.y <= key.position.y,
+		"… above the hint line and the thumb key, not under it (toast %s, key %s, hint %s)" % [card, key, hint])
+	_check(Rect2(Vector2.ZERO, toast.size).encloses(card), "… and wholly on screen (%s)" % card)
+	var shield := pier.panel.get_node("FishingInputShield") as Control
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.global_position = card.get_center()
+	tap.position = card.get_center()
+	tap.pressed = false
+	shield.gui_input.emit(tap)
+	_check(toast.current_text() == "" and pier.panel.visible, "a tap on the toast closes it; the panel stays open")
+
 ## C-256: the save read on the way in fails (a stalled first frame times the request out before it leaves).
 func _read_recovery() -> void:
 	var f: Dictionary = ParcelFarm.rules().fishing
@@ -259,6 +282,7 @@ func _read_recovery() -> void:
 	_check(pier.panel.visible and is_instance_valid(pier.view) and down.reads == tries + 1,
 		"the tap read the save again and opened the panel at the edge, still in the pier (reads %d)" % down.reads)
 	_check(int(pier.farm.bag.get("rod_starter", 0)) == 1 and down.sent == ["visit_pier"], "the Starter Rod came with that read, once (%s)" % [down.sent])
+	await _gift_toast_clear_of_key(pier)
 	deadline = Time.get_ticks_msec() + 45000
 	while pier.panel.phase != "result" and Time.get_ticks_msec() < deadline: await process_frame
 	var fs := Fishing.fishing_of(pier.farm.fishing)
@@ -273,6 +297,8 @@ func _read_recovery() -> void:
 		for id in f.fish: fish += int(pier.farm.bag.get(id, 0))
 		_check(fish == (1 if str(last.result) == "landed" else 0), "a landed fish is in the bag once (%d fish)" % fish)
 	await pier.panel.close()
+	_check(is_equal_approx(pier.toast.anchor_top(), pier.toast.size.y - UiTokens.SIZE_QUICK_BAR_BOTTOM - UiTokens.SIZE_QUICK_BAR_H),
+		"once the panel closes the pier's toasts sit where they did before it opened (%.1f)" % pier.toast.anchor_top())
 	await _drop(pier)
 	# The gift was applied but its answer lost: the next tap's read sees the save at its old version, the gift goes again,
 	# the save refuses a second (PIER_GIFTED) and the bag holds one rod.

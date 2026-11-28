@@ -115,6 +115,10 @@ func _ready() -> void:
 	panel.name = "PierFishing"
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
+	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
+	# on a toast under the panel's input shield still closes it.
+	panel.opened.connect(func(_site): _dock_toast.call_deferred())
+	(panel.get_node("FishingInputShield") as Control).gui_input.connect(_on_shield_input)
 	ensure_farm()
 
 func _exit_tree() -> void:
@@ -382,8 +386,18 @@ func _begin_fishing() -> void:
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
 	view = null
+	toast.anchor_above(null)
 	if actor: actor.lock(false)
 	_refresh_bait()
+
+## The toasts sit above the panel's thumb key while it is open (a panel closed meanwhile leaves them where they are).
+func _dock_toast() -> void:
+	if panel.visible: toast.anchor_above(panel.toast_dock())
+
+## A tap on the fishing panel's input shield where a toast shows closes the toast (as a tap on the toast does).
+func _on_shield_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed and toast.covers(e.global_position):
+		toast.dismiss()
 
 ## The parcel save's commands from the pier (the panel's cast, reel and line-in; the first visit's gift).
 func send(commands: Array) -> Dictionary:
