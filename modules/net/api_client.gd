@@ -82,19 +82,23 @@ static func debug_log(line: String) -> void:
 	f.close()
 
 ## 真实传输：需要一个在场景树里的 Node 来挂 HTTPRequest。
-static func make_http_transport(host: Node) -> Callable:
+##
+## 超时按正常帧计（C-263）：引擎 HTTPRequest 只在每帧推进连接，自带的超时计时器却把一帧卡住的整段时间都算上。
+## 转场时一帧卡 12 s 就超过 10 s，计时先到、请求根本没发出去，服务端零请求（C-256#9）。这里改用 P0HttpRequest
+## （SGODOT-370 同一问题）：关掉引擎计时器，每帧最多计 0.25 s，卡顿只算一个慢帧，卡完请求照常发出、照常收回包；
+## 服务端真不回时，正常帧累计满 TIMEOUT_S（/auth/ 为 AUTH_TIMEOUT_S）仍以 RESULT_TIMEOUT 失败，错误串不变。
+## 这里不重试：写请求（送东西、结算）只发一次，各场景已有的重试不受影响。wait_s / auth_wait_s 只给测试缩短等待。
+static func make_http_transport(host: Node, wait_s := TIMEOUT_S, auth_wait_s := AUTH_TIMEOUT_S) -> Callable:
 	return func(method: String, url: String, headers: PackedStringArray, body: String) -> Response:
-		var req := HTTPRequest.new()
-		req.timeout = TIMEOUT_S
 		# Sign-in runs right after a system sheet closes and often over a slow VPN; give it longer (vivo 2026-09-29).
-		if "/auth/" in url: req.timeout = AUTH_TIMEOUT_S
+		var req := P0HttpRequest.new(auth_wait_s if "/auth/" in url else wait_s)
 		host.add_child(req)
 		var verb := HTTPClient.METHOD_GET
 		match method:
 			"POST": verb = HTTPClient.METHOD_POST
 			"DELETE": verb = HTTPClient.METHOD_DELETE
 			"PUT": verb = HTTPClient.METHOD_PUT
-		var err := req.request(url, headers, verb, body)
+		var err := req.send(url, headers, verb, body)
 		if err != OK:
 			req.queue_free()
 			debug_log("%s %s request() err=%d" % [method, url, err])
