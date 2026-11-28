@@ -36,6 +36,7 @@ func _run() -> void:
 	_saves()
 	_store()
 	_model()
+	await _loading()
 	await _drawer()
 	await _turned(true)
 	await _turned(false)
@@ -199,6 +200,45 @@ func _model() -> void:
 	var w: Dictionary = Board.model(rules, waiting, T0 + H)
 	_check(w.facts == [["Requests today", "0/6"], ["Next request", "8h"]] and w.cards.size() == 1 and w.due == T0 + 9 * H,
 		"model: a dropped slot says `Next request 8h` (%s)" % [w.facts])
+
+## A local store whose read waits until `release` is emitted (a phone's first read took 4–9 s, V-861).
+class SlowStore extends RefCounted:
+	signal release
+	var inner: RefCounted
+	func _init(inner_: RefCounted) -> void: inner = inner_
+	func read() -> Dictionary:
+		await release
+		return inner.read()
+	func send(base_version: int, commands: Array) -> Dictionary: return inner.send(base_version, commands)
+
+## C-264: while the save is still being read the drawer says `Loading requests…` (no bare `…`, no Coins 0); once it is
+## read the list replaces it.
+func _loading() -> void:
+	UiMotion.reduced = true
+	_clean()
+	var local := LocalStore.new(PARCEL, DIR)
+	local.now_ms = func() -> int: return T0 + H
+	local._save(_board_farm({"crop_carrot": 3}), 4)
+	var store := SlowStore.new(local)
+	var host := Control.new()
+	host.size = Vector2(360, 800)
+	root.add_child(host)
+	var town: Control = Town.open(host, Town.BOARD, store, PARCEL, DIR.path_join("met.json"))
+	for i in 3: await process_frame
+	var board = town.board
+	var lines: Array = board.page_box.get_children().filter(func(n: Node): return n is Label).map(func(l: Label): return l.text)
+	_check(town.busy and board != null and lines == ["Loading requests…"] and board.cards.is_empty(),
+		"C-264: the board opens at once saying `Loading requests…` while the save is read (%s)" % [lines])
+	_check(not board.coins.visible, "C-264: no Coins row (0) before the save is read")
+	store.release.emit()
+	await _settle(town)
+	_check(not town.busy and board.cards.size() == 2 and board.coins.visible and board.coins.value == "0"
+		and board.page_box.get_children().filter(func(n: Node): return n is Label and n.text == "Loading requests…").is_empty(),
+		"C-264: the read lands: the list replaces the loading line, the Coins row shows")
+	town.close()
+	host.queue_free()
+	await process_frame
+	_clean()
 
 ## The board opened from the room: the drawer, Track, Deliver (coins float, the slot refilled), the sheet.
 ## C-186 (C-185 §3.6): a Coins row under the title, raised rows with status tags, Deliver primary / Track secondary; a
