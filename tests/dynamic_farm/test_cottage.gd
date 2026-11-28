@@ -109,6 +109,7 @@ func _run() -> void:
 	_check(is_instance_valid(k.drawer) and k.drawer.find_child("Tabs", true, false).tabs().size() == 2 and k.drawer.cook_button.label == "Cook",
 		"the drawer: two tabs, one Cook key (LOCK-20)")
 	_check(k.get("_stove_chip") == null, "one burner: no ‹ › and no Stove chip")
+	await _cookbook_drag(k.drawer)
 	var chinese := _cjk(_shown(room.get_node("RoomHud")))
 	_check(chinese.is_empty() and _shown(room.get_node("RoomHud")).has("Cook"), "the kitchen stays English under a Chinese locale %s" % [chinese])
 	# Each minigame, one dish, played sharp by the QA autoplay.
@@ -152,6 +153,42 @@ func _run() -> void:
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## A drag that starts on a recipe row scrolls the Cookbook and does not pick the row (V-860: rows ate the drag, only the
+## gaps between them scrolled, the dishes below the fold were out of reach).
+func _cookbook_drag(drawer: Control) -> void:
+	var emulate := Input.emulate_touch_from_mouse
+	Input.emulate_touch_from_mouse = true
+	var scroll: ScrollContainer = drawer.find_child("Scroll", true, false)
+	var rows: Control = drawer.find_child("Recipes", true, false)
+	_check(rows.size.y > scroll.size.y, "the Cookbook runs past the drawer (%.0f > %.0f)" % [rows.size.y, scroll.size.y])
+	var picked: String = drawer.recipe
+	var row: Control = rows.get_child(2)
+	var start := row.get_global_rect().get_center()
+	var delta := Vector2(0, -minf(160.0, scroll.size.y * 0.6))
+	_mouse(start, true)
+	for step in 8:
+		var motion := InputEventMouseMotion.new()
+		motion.position = start + delta * float(step + 1) / 8
+		motion.global_position = motion.position
+		motion.relative = delta / 8
+		motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+		root.push_input(motion, true)
+		await process_frame
+	_mouse(start + delta, false)
+	for i in 3: await process_frame
+	_check(scroll.scroll_vertical > 30, "a drag from a recipe row scrolls the Cookbook (%d px)" % scroll.scroll_vertical)
+	_check(drawer.recipe == picked, "the drag does not pick the row it started on (%s)" % drawer.recipe)
+	scroll.scroll_vertical = 0
+	Input.emulate_touch_from_mouse = emulate
+
+func _mouse(at: Vector2, down: bool) -> void:
+	var press := InputEventMouseButton.new()
+	press.position = at
+	press.global_position = at
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = down
+	root.push_input(press, true)
 
 ## The tap that collected the pot does not also dismiss the reveal it opened (W-849: a touch and its emulated mouse
 ## press arrive in one frame); a later tap does.

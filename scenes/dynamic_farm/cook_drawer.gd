@@ -25,7 +25,7 @@ var mix := {}
 var cook_button: UiCommandButton
 var _tabs: UiSegmentTab
 var _list: VBoxContainer
-var _scroll: ScrollContainer
+var _scroll: TouchScrollContainer
 var _grid: GridContainer
 var _rows := {}
 
@@ -41,7 +41,7 @@ func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
 	_tabs.name = "Tabs"
 	_tabs.changed.connect(func(i: int): set_tab(i))
 	body.add_child(_tabs)
-	_scroll = ScrollContainer.new()
+	_scroll = TouchScrollContainer.new()
 	_scroll.name = "Scroll"
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
