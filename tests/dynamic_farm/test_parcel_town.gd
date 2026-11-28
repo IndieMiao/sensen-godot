@@ -252,6 +252,8 @@ func _tackle() -> void:
 	var carbon: UiShopRow = counter.row_of("rod_carbon")
 	_check(carbon.buy.is_unavailable() and carbon.buy.reason == "Farm Lv4 needed", "Carbon Rod: Farm Lv4 needed")
 	_check(counter.row_of("bait_lure").buy.reason == "Farm Lv4 needed" and counter.row_of("bait_lure")._gate.text == "More Rare fish", "Spinner Lure: Lv4, more Rare fish")
+	var tap := _tap_grey(counter, carbon)
+	_check(tap.shook and not tap.flashed, "C-261: a tap on Carbon Rod's `Farm Lv4 needed` shakes the key, the coins do not flash (%s)" % tap)
 	var worm: UiShopRow = counter.row_of("bait_worm")
 	_check(worm.spec().title == "Worm Bait" and worm.stepper != null and worm.stepper.max_value == 30 and worm._gate.text == "Faster bites",
 		"Worm Bait: the stepper stops at the day's 30")
@@ -261,12 +263,35 @@ func _tackle() -> void:
 	_check(counter.row_of("bait_worm").stepper.max_value == 10, "20 bought: 10 left today")
 	await town.buy("bait_worm", 10)
 	_check(counter.row_of("bait_worm").buy.is_unavailable() and counter.row_of("bait_worm").buy.reason == "Sold out today", "30 bought: Sold out today")
+	tap = _tap_grey(counter, counter.row_of("bait_worm"))
+	_check(tap.shook and not tap.flashed, "C-261: a tap on `Sold out today` shakes the key, the coins do not flash (%s)" % tap)
 	var refused: Dictionary = await town.buy("bait_worm", 1)
 	_check(not refused.ok and refused.code == "DAILY_LIMIT", "the store refuses the 31st")
 	await town.sell("fish_seabass", 1)
 	_check(int(town.farm.coins) == 300 - 80 - 60 + 14 and not town.farm.bag.has("fish_seabass"), "a Sea Bass sells for 14")
+	# C-261: short of coins the grey key still flashes them; a farm level's key does not, even with the coins short too.
+	var poor: Dictionary = town.farm.duplicate(true)
+	poor.coins = 5
+	counter.refresh(poor)
+	var carrot: UiShopRow = counter.row_of("seed_carrot")
+	tap = _tap_grey(counter, carrot)
+	_check(carrot.buy.reason == "Need 4 more coins" and tap.shook and tap.flashed, "C-261: `Need 4 more coins` shakes the key and flashes the coins (%s)" % tap)
+	tap = _tap_grey(counter, counter.row_of("bait_lure"))
+	_check(counter.row_of("bait_lure").buy.reason == "Farm Lv4 needed" and tap.shook and not tap.flashed,
+		"C-261: with 5 coins `Farm Lv4 needed` still only shakes (%s)" % tap)
+	tap = _tap_grey(counter, counter.row_of("seed_pumpkin"))
+	_check(counter.row_of("seed_pumpkin").buy.reason == "Farm Lv4 needed" and tap.shook and not tap.flashed,
+		"C-261: … as a crop's level key does (%s)" % tap)
 	town.close()
 	await process_frame
+
+## C-261: a tap on a grey shelf key: whether the key shook and whether the Coins number flashed (a new flash on it).
+func _tap_grey(counter: Node, row: UiShopRow) -> Dictionary:
+	var number: Label = counter.coins_label()
+	var before = number.get_meta(&"_ui_flash", null)
+	row.buy.unavailable_pressed.emit(row.buy.reason)
+	var after = number.get_meta(&"_ui_flash", null)
+	return {shook = row.buy.has_meta(&"_ui_shake"), flashed = after != null and after != before}
 
 func _carpenter() -> void:
 	_clean()
