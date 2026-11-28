@@ -9,8 +9,8 @@ const QUALITY_WORDS := ["Normal", "Good", "Perfect"]
 
 ## The Eat key for `item` now: {text, reason, gain, command}. Not a dish: {}. `reason` "" means it can be pressed;
 ## otherwise the key is greyed with it. P0's words (p0_kitchen_logic eat_state): `Eat · +N Energy`, `Energy full`,
-## `Eat · no Energy today`.
-static func eat_state(rules: Dictionary, state: Dictionary, item: String, now: int) -> Dictionary:
+## `Eat · no Energy today`. `cabinet`: the dish is the warming cabinet's (SEN-C-225), the command eats from there.
+static func eat_state(rules: Dictionary, state: Dictionary, item: String, now: int, cabinet := false) -> Dictionary:
 	var k: Dictionary = rules.get("kitchen", {})
 	var dish := Kitchen.parse_dish(item)
 	if k.is_empty() or dish.is_empty() or not k.recipes.has(dish.recipe): return {}
@@ -19,6 +19,7 @@ static func eat_state(rules: Dictionary, state: Dictionary, item: String, now: i
 	var top := ParcelFarm.max_energy(rules, probe)
 	var day := ParcelFarm.day_key(rules, now)
 	var command := {"type": "eat", "item": item}
+	if cabinet: command.from = "cabinet"
 	if int(e.value) >= top: return {"text": "Eat", "reason": "Energy full", "gain": 0, "command": command}
 	var value := Kitchen.meal_value(k, probe, item, day)
 	var left := Kitchen.meal_cap(k, probe) - Kitchen.eaten_today(probe, day)
