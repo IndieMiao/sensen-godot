@@ -58,6 +58,9 @@ var _round_inputs: Array = []
 var _round_stove := 0
 var _collecting := false
 var _cooking := false
+## C-262: the dish last put on to cook (from either tab); the next compose selects it in Cookbook, so the same dish again
+## needs no new pick after collecting (it was back on the first row).
+var last_recipe := ""
 
 ## The QA switch for the emulator recordings (gather_qa_apk.sh GATHER_QA_ENTRY=kitchen): rounds play themselves at this
 ## skill, in debug builds only; a delivered package never has it.
@@ -189,6 +192,7 @@ func _compose() -> void:
 	drawer = Drawer.new(clampf(view.y * 0.47, 280.0, 420.0), room.rules, room.farm)
 	drawer.safe_bottom = room._safe_bottom()
 	drawer.stove_free = pot().is_empty()
+	if last_recipe != "": drawer.show_recipe(last_recipe)
 	drawer.selection_changed.connect(_refresh_card)
 	drawer.cook_requested.connect(_on_cook)
 	drawer.close_requested.connect(close)
@@ -290,6 +294,7 @@ func _on_cook(recipe: String, pick: Dictionary) -> void:
 		room.toast(_refusal(str(result.get("code", ""))))
 		drawer.set_farm(room.farm)
 		return
+	last_recipe = recipe
 	_play()
 
 static func _refusal(code: String) -> String:

@@ -78,9 +78,9 @@ const SWAY_COOLDOWN_S := 0.6
 ## Shake amplitude by carrot stage 0..6 (tilled .. maturity). The design's four growth steps 0.45 / 0.65 / 0.85 / 1.0
 ## spread over C-139's six plant stages: seedlings move less, the mature plant the full 13.5°.
 const SWAY_STAGE_AMP := [0.0, 0.45, 0.56, 0.67, 0.78, 0.89, 1.0]
-## The tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in their level order).
-const BAG_ORDER := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
-	"crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
+## The tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in their level order);
+## C-262: kept in ParcelItems, the cottage's bag starts with them too.
+const BAG_ORDER := ParcelItems.BAG_LEAD
 ## Parcel items the main farm's content table does not name (C-74#33, copy per C-45). The icon is a placeholder from
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
@@ -1312,13 +1312,10 @@ func _draw_crops() -> void:
 	_crop_art.sync(soil, farm.crops, now)
 	_crops_drawn = [(farm.tilled as Array).duplicate(true), (farm.crops as Dictionary).duplicate(true), wet_soil_preview, now]
 
-## The bag's items in bar order: the farming items first, then anything else with a name.
+## The bag's items in bar order: the farming items first, then anything else with a name, in the order it came into the
+## bag (C-262: ParcelItems.bag_order, as the cottage's bag; a reply's sorted keys no longer move them).
 func bag_ids() -> Array:
-	var bag := shown_bag()
-	var ids: Array = BAG_ORDER.filter(func(id): return int(bag.get(id, 0)) > 0)
-	for id: String in bag:
-		if id not in ids and _names.has(id) and int(bag[id]) > 0: ids.append(id)
-	return ids
+	return ParcelItems.bag_order(shown_bag()).filter(func(id: String) -> bool: return BAG_ORDER.has(id) or _names.has(id))
 
 ## The bag as the bar and the drawer show it: the save's, except while a gathering's reply waits for its drop to show
 ## (C-236 `common.reward_gate`: the counts roll only as the gain appears), when it is the bag from before.

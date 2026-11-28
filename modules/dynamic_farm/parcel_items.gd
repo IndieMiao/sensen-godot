@@ -19,8 +19,31 @@ const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_ca
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
 	"wild_herb": "chamomile", "hoe_starter": "row_tool", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
 	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn"}
+## The bags' fixed lead: the tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in
+## their level order). The farm's bag and the cottage's both start with these (C-262).
+const BAG_LEAD := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
+	"crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
 
 static var _names := {}
+## C-262: the bag's other items in the order they came into it on this device (see bag_order).
+static var _came: Array = []
+
+## The bag's items in the bag panels' order, the farm's and the cottage's alike (C-262): BAG_LEAD's first, then the rest
+## in the order they came into the bag. A reply's bag comes back with its keys sorted (the server's JSONB, the local
+## stand-in's JSON), so that order is remembered here, not read from the dictionary: eating a dish no longer moves the
+## others. An item used up and gained again goes to the end. Only items with a count above 0.
+static func bag_order(bag: Dictionary) -> Array:
+	var came: Array = _came.filter(func(id): return int(bag.get(id, 0)) > 0)
+	for id in bag:
+		if id is String and int(bag[id]) > 0 and not came.has(id): came.append(id)
+	_came = came
+	var out: Array = BAG_LEAD.filter(func(id): return int(bag.get(id, 0)) > 0)
+	for id in came: if not BAG_LEAD.has(id): out.append(id)
+	return out
+
+## Tests: forget the remembered order (a new save starts from its dictionary's order).
+static func forget_bag_order() -> void:
+	_came = []
 
 ## The item's display name, or "" for an id nothing names.
 static func name_of(id: String) -> String:

@@ -554,6 +554,7 @@ func _reopen() -> void:
 		_check(farming.farm.crops[crop_key].ripe_at - farming.server_now() <= 40000, "the original ripening time is kept")
 	_check(key.size() == 3 and key[0] == "Growing", "still growing after reopening")
 	await _full_bag(farming)
+	await _kitchen_bag(farming)
 	scene.queue_free()
 	await process_frame
 	_check(TranslationServer.get_locale() == "zh_CN", "leaving the parcel leaves the locale unchanged")
@@ -627,6 +628,31 @@ func _full_bag(farming: Node) -> void:
 	await process_frame
 	_check(farming._bag_slots.size() == 9 and farming._slots.get_child_count() == 9, "the Bag lists all 9: %d" % farming._bag_slots.size())
 	farming.close_bag()
+
+## C-262 (V-836, V-823): the kitchen QA save's eight kinds — the hoe, the pail, carrots, wild herbs, cabbage, potato and
+## two dishes — all show in the farm's bag (before C-231 named them, cabbage and potato were left out); eating one dish
+## keeps the others where they were although the reply's keys come back sorted.
+func _kitchen_bag(farming: Node) -> void:
+	var save: Dictionary = farming.farm.duplicate(true)
+	save.bag = {"hoe_starter": 1, "pail": 1, "crop_carrot": 6, "wild_herb": 6, "crop_cabbage": 2, "crop_potato": 2,
+		"dish_herbal_tea@good": 1, "dish_carrot_cake": 1}
+	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
+	await process_frame
+	farming.open_bag()
+	await process_frame
+	var ids: Array = farming.bag_ids()
+	_check(ids == ["hoe_starter", "pail", "crop_carrot", "crop_potato", "crop_cabbage", "wild_herb", "dish_herbal_tea@good", "dish_carrot_cake"],
+		"all 8 kinds in the bag, the farm's lead first, then as they came: %s" % [ids])
+	_check(farming._bag_slots.size() == 8 and farming._bag_slots.has("crop_cabbage") and farming._bag_slots.has("crop_potato"),
+		"the Bag shows cabbage and potato too (%s)" % [farming._bag_slots.keys()])
+	var sorted: Dictionary = save.duplicate(true)
+	sorted.bag = {"crop_cabbage": 2, "crop_carrot": 6, "crop_potato": 2, "dish_carrot_cake": 1, "hoe_starter": 1, "pail": 1, "wild_herb": 6}
+	farming._adopt({"ok": true, "farm": sorted, "farm_version": farming.farm_version})
+	await process_frame
+	var kept := ids.filter(func(id: String) -> bool: return id != "dish_herbal_tea@good")
+	_check(farming.bag_ids() == kept, "eating the tea moves nothing else: %s" % [farming.bag_ids()])
+	farming.close_bag()
+	await process_frame
 
 ## C-148: a save short of Energy: the chip, the amber key that opens P0's Energy card instead of sending, its tiles,
 ## Rest at the cottage's door (+60 once a player day) and the chip's panel.
