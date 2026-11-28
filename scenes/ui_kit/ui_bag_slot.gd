@@ -77,6 +77,10 @@ func _set_ring(a: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED: _layout_qty()
+	# A scroll container took over the drag: the lift is no tap.
+	if what == NOTIFICATION_SCROLL_BEGIN and _down:
+		_down = false
+		UiMotion.press(self, false)
 
 ## The count's right edge 4 past the disc, its baseline on the disc's bottom.
 func _layout_qty() -> void:
