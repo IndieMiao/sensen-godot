@@ -54,6 +54,10 @@
  * 种子兜底（C-197，见 seed_aid.ts）：没钱、没种子、没作物时，在 Jasmine 那里 claim_seed_aid，每个玩家日送一次种子；
  * seed_aid_day 记最近一次送的玩家日，也是 v1 上追加的字段：旧存档没有时按没送过读。换数据集不动它。
  *
+ * 新作物（C-231，0.4.7，数值照 SEN-C-223 报告，所有者 SEN-Q-342）：小麦、土豆、卷心菜、玉米、南瓜照胡萝卜种、浇、收、卖。买种子时
+ * 农场不到作物的 min_level（卷心菜、玉米 2 级，南瓜 4 级）报 CONDITION_NOT_MET {level, min_level}，金币和背包都不动。牛棚改喂 5 根玉米，
+ * 不再收胡萝卜（规则 livestock.feed 换了，代码不分作物）；喂过还没下的奶照原来的 ready_at 下。已有牛棚的老存档在 0.4.7 第一次进农场时
+ * 送 10 根玉米（rules.building_grants，见 grant），新玩家第一次进入就记下、以后盖了牛棚也不送。不加存档字段，版本号不变。
  * 钓鱼（C-232，0.4.7，见 fishing.ts）：Aquatic Park 码头投竿、收线小游戏由服务端重放判定、鱼进背包；第一次到码头送新手竿，
  * 鱼竿和鱼饵在 Jasmine 柜台买（buy，限量见 fishing.goods）。存在 fishing，也是 v1 上追加的可选字段：旧存档按没钓过读。换数据集不动它。
  *
@@ -76,7 +80,7 @@ import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } fro
 import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
-import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, type Cutout, type ParcelRules } from './rules.js';
+import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -207,7 +211,11 @@ export type FarmCommand =
   | FishingCommand;
 
 /** 命令执行时服务端核实过的上下文：本人地块编号（来自 token 查到的那一行，不来自请求体）。 */
-export interface FarmContext { parcel_id: string }
+export interface FarmContext {
+  parcel_id: string;
+  /** C-241：投竿种子的服务端随机来源（0 到 2^32-1，routes.ts 传密码学随机数）；不传时按地块、时间、第几竿算（fishing.ts castSeed）。 */
+  cast_seed?: () => number;
+}
 
 export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
@@ -286,20 +294,40 @@ export function welcome(rules: ParcelRules, state: ParcelFarmState, now: number)
 
 /**
  * 一次性补发（C-151）：rules.grants 里存档还没记下的，各发一次并记下发放时间；新玩家在首次进入时和赠品一起拿到，
- * 老玩家下次进入时拿到。都发过返回 null。gift 是这次发的物品合计。返回新对象，不改入参。
+ * 老玩家下次进入时拿到。gift 是这次发的物品合计。返回新对象，不改入参。
+ * C-231：rules.building_grants 里还没记下的也在这里记下；农场这时有那类建筑（地上盖着，或它的蓝图买过）才发，没有的只记不发，
+ * 以后盖了也不再发（已有牛棚的老存档送 10 根玉米）。什么都没记下返回 null；只记不发时 gift 为 {}，存档照样要写回。
  */
 export function grant(rules: ParcelRules, state: ParcelFarmState, now: number): { state: ParcelFarmState; gift: Record<string, number> } | null {
   const s = withEconomy(state);
   const gift: Record<string, number> = {};
-  for (const [id, items] of Object.entries(rules.grants)) {
-    if (Object.hasOwn(s.grants, id)) continue;
+  const give = (items: Record<string, number>) => {
     for (const [item, n] of Object.entries(items)) {
       s.bag[item] = (s.bag[item] ?? 0) + n;
       gift[item] = (gift[item] ?? 0) + n;
     }
+  };
+  let noted = false;
+  for (const [id, items] of Object.entries(rules.grants)) {
+    if (Object.hasOwn(s.grants, id)) continue;
+    give(items);
     s.grants[id] = now;
+    noted = true;
   }
-  return Object.keys(gift).length ? { state: s, gift } : null;
+  for (const [id, rule] of Object.entries(rules.building_grants ?? {})) {
+    if (Object.hasOwn(s.grants, id)) continue;
+    if (ownsBuilding(rules, s, rule.building)) give(rule.items);
+    s.grants[id] = now;
+    noted = true;
+  }
+  return noted ? { state: s, gift } : null;
+}
+
+/** 农场有没有这类建筑（C-231）：地上盖着一栋，或者发它蓝图的那一项已经买过（C-209 拆掉退回、还没重新摆的也算）。 */
+export function ownsBuilding(rules: ParcelRules, s: ParcelFarmState, type: string): boolean {
+  if (s.buildings.some(b => b.type === type)) return true;
+  const blueprint = Object.hasOwn(rules.buildings, type) ? rules.buildings[type].blueprint : undefined;
+  return Object.entries(rules.economy.blueprints).some(([id, b]) => b.item === blueprint && Object.hasOwn(s.blueprints_claimed, id));
 }
 
 /**
@@ -674,6 +702,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // 单价只看服务端配置；请求里的价格在 parseFarmCommands 已丢掉。
         const price = Object.hasOwn(eco.buy_prices, c.item) ? eco.buy_prices[c.item] : undefined;
         if (price === undefined) return fail('NOT_FOR_SALE', { item: c.item });
+        // C-231（SEN-Q-342）：卷心菜、玉米 2 级、南瓜 4 级起 Jasmine 才卖种子。
+        const minLevel = seedLevel(rules, c.item);
+        if (s.level < minLevel) return fail('CONDITION_NOT_MET', { level: s.level, min_level: minLevel });
         const total = price * c.count;
         // C-232：鱼竿每种一根、鱼饵每天限量、碳素竿和亮片要 4 级（fishing.goods）；先核条件，再核金币。
         const limited = goodsRefusal(rules, s, c.item, c.count, now, fail);
@@ -799,7 +830,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       }
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
         // 在码头沿边（C-232）：服务端没有码头几何，“人在码头”由客户端限定；结果由服务端定（fishing.ts）。
-        const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail);
+        const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
         if (refusal) return refusal;
         break;
       }

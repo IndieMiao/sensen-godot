@@ -17,8 +17,26 @@ extends Node3D
 ## C-208: every layer (collars, a soil state, a plant stage) is cut into CHUNK × CHUNK cell chunks, one MultiMesh each.
 ## A single MultiMesh for the parcel is culled as a whole, so a field full of carrots drew every plant on or off
 ## screen; now the chunks off screen are not drawn. On screen the same meshes draw at the same transforms.
+## C-231 (0.4.7): wheat, potato, cabbage, corn and pumpkin draw their own six plant stages from C-230's `<crop>_stages.glb`
+## (owner SEN-Q-346), on the same soil, with the same stage timing, sway and chunks as the carrot; each crop has its own
+## layers (`_crop_stages`), drawn only where it is sown. Their stage names follow each crop (CROPS); stage 0 is still the
+## soil alone. A crop the client has no art for shows the soil only.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
+## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
+const CROPS := {
+	"crop_carrot": [GARDEN, [&"Sowing", &"Emergence", &"LeafGrowth", &"Shoulders", &"Thickening", &"Maturity"]],
+	"crop_wheat": [preload("res://assets/dynamic_farm/kitchen_garden/wheat_stages.glb"),
+		[&"Sowing", &"Emergence", &"Tillering", &"Elongation", &"Heading", &"Maturity"]],
+	"crop_potato": [preload("res://assets/dynamic_farm/kitchen_garden/potato_stages.glb"),
+		[&"Planting", &"Emergence", &"Branching", &"Flowering", &"Bulking", &"Maturity"]],
+	"crop_cabbage": [preload("res://assets/dynamic_farm/kitchen_garden/cabbage_stages.glb"),
+		[&"Sowing", &"Emergence", &"Rosette", &"HeadFormation", &"HeadFirming", &"Maturity"]],
+	"crop_corn": [preload("res://assets/dynamic_farm/kitchen_garden/corn_stages.glb"),
+		[&"Sowing", &"Emergence", &"StalkGrowth", &"Tasseling", &"GrainFill", &"Maturity"]],
+	"crop_pumpkin": [preload("res://assets/dynamic_farm/kitchen_garden/pumpkin_stages.glb"),
+		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
+}
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const STAGES := ["tilled", "sowing", "emergence", "leaf_growth", "root_shoulders", "root_thickening", "maturity"]
 const MATURE := 6
@@ -104,14 +122,19 @@ var _contact: Layer
 var _point: Callable
 var _cell_m := 1.0
 var _soil := {}     ## DRY / WET -> Layer
+## The carrot's plant layers by stage (null at 0); C-231: every crop's in `_crop_stages` (crop -> its array).
 var _stages: Array[Layer] = []
+var _crop_stages := {}
 var _counts := {}
+var _crop_counts := {}
 ## Crop sway (C-141): the clock the shader and the trigger times share, on or off, live shakes (cell -> {push, at}).
 var clock := 0.0
 var sway := true
 var _shakes := {}
-## Each plant stage's sway material (index = stage; none for stage 0), the layer's material_override.
+## Each plant stage's sway material (index = stage; none for stage 0), the layer's material_override: the carrot's;
+## C-231: every crop's in `_crop_materials` (crop -> its array).
 var _materials: Array[ShaderMaterial] = []
+var _crop_materials := {}
 ## C-186 MS-07 (C-185 §3.2): cells popping after a reply — cell -> {kind: &"soil" | &"plant", t: seconds}.
 var _pops := {}
 ## Where the last sync drew each cell: cell -> [chunk batch, index, turned, layer] for the soil block, the plant and
@@ -147,15 +170,24 @@ func _init(point: Callable, cell_m: float) -> void:
 	wet.metallic_specular = 0.48
 	_soil[WET].material_override = wet
 	_wet_material = wet
-	_stages.append(null)
-	_materials.append(null)
-	for plant: StringName in PLANTS:
-		var mesh := (library.get_node(NodePath(plant)) as MeshInstance3D).mesh
-		var layer := _layer(mesh, true)
-		_materials.append(_sway_material(mesh, plant == PLANTS[-1]))
-		layer.material_override = _materials[-1]
-		_stages.append(layer)
 	library.free()
+	for crop: String in CROPS:
+		var plants := CROPS[crop][1] as Array
+		var source := (CROPS[crop][0] as PackedScene).instantiate()
+		var layers: Array[Layer] = [null]
+		var materials: Array[ShaderMaterial] = [null]
+		for plant: StringName in plants:
+			var mesh := (source.get_node(NodePath(plant)) as MeshInstance3D).mesh
+			var layer := _layer(mesh, true)
+			layer.name = "%s_%s" % [crop, plant]
+			materials.append(_sway_material(mesh, plant == plants[-1]))
+			layer.material_override = materials[-1]
+			layers.append(layer)
+		source.free()
+		_crop_stages[crop] = layers
+		_crop_materials[crop] = materials
+	_stages = _crop_stages[CARROT]
+	_materials = _crop_materials[CARROT]
 	_counts = {"soil": {DRY: 0, WET: 0}, "stages": []}
 
 ## Stage 1..6 of a sown carrot at `now_ms` (stage 0 is tilled soil with nothing sown); 1 until it is watered (C-151).
@@ -167,18 +199,27 @@ static func stage_of(crop: Dictionary, now_ms: int) -> int:
 	var growing := MATURE - 1
 	return 1 + clampi((now_ms - planted) * growing / span, 0, growing - 1)
 
+## Whether the client draws `crop` (C-231: the carrot and the five 0.4.7 crops).
+static func drawn(crop: Variant) -> bool:
+	return crop is Dictionary and CROPS.has(str(crop.get("crop", "")))
+
 ## `soil`: tilled cell key -> DRY or WET; `crops`: the save's crops (cell key -> {crop, planted_at, ripe_at}).
 func sync(soil: Dictionary, crops: Dictionary, now_ms: int) -> void:
 	var blocks := {DRY: [], WET: []}
 	var stages: Array = []
 	for stage in STAGES.size(): stages.append([])
+	var by_crop := {}   # crop -> cells per stage
+	for crop_id: String in CROPS:
+		by_crop[crop_id] = []
+		for stage in STAGES.size(): by_crop[crop_id].append([])
 	for key: String in soil:
 		var cell = ParcelFarm.parse_key(key)
 		if cell == null: continue
 		blocks[WET if soil[key] == WET else DRY].append(cell)
 		var crop = crops.get(key)
-		var stage := stage_of(crop, now_ms) if crop is Dictionary and crop.get("crop") == CARROT else 0
+		var stage := stage_of(crop, now_ms) if drawn(crop) else 0
 		stages[stage].append(cell)
+		if stage > 0: by_crop[str(crop.crop)][stage].append(cell)
 	_soil_at = {}
 	for state: String in blocks:
 		_soil_at.merge(_fill(_soil[state], blocks[state], false))
@@ -190,16 +231,30 @@ func sync(soil: Dictionary, crops: Dictionary, now_ms: int) -> void:
 		if not cell in blocks[WET]: _end_wet(cell)
 	for cell: Vector2i in _wets: _apply_wet(cell)
 	_plant_at = {}
-	for stage in stages.size():
-		if _stages[stage] == null: continue
-		_plant_at.merge(_fill(_stages[stage], stages[stage], true))
+	_crop_counts = {}
+	for crop_id: String in CROPS:
+		var layers: Array = _crop_stages[crop_id]
+		for stage in layers.size():
+			if layers[stage] == null: continue
+			_plant_at.merge(_fill(layers[stage], by_crop[crop_id][stage], true))
+		var sown: Array = by_crop[crop_id].map(func(cells): return cells.size())
+		if sown.any(func(n): return n > 0): _crop_counts[crop_id] = sown
 	for cell: Vector2i in _plant_at: _write_shake(cell)
 	for cell: Vector2i in _pops: _apply_pop(cell)
 	_counts = {"soil": {DRY: blocks[DRY].size(), WET: blocks[WET].size()}, "stages": stages.map(func(cells): return cells.size())}
 
-## What the last sync drew: {"soil": {dry, wet}, "stages": [cells per stage 0..6]}.
+## What the last sync drew: {"soil": {dry, wet}, "stages": [cells per stage 0..6]} (every crop together).
 func counts() -> Dictionary:
 	return _counts.duplicate(true)
+
+## C-231: the last sync's plants by crop: {crop: [cells per stage 0..6]} for the crops drawn (stage 0 always 0).
+func crop_counts() -> Dictionary:
+	return _crop_counts.duplicate(true)
+
+## C-231: `crop`'s plant layer at `stage` (1..6), or null.
+func stage_layer(crop: String, stage: int) -> Layer:
+	var layers: Array = _crop_stages.get(crop, [])
+	return layers[stage] if stage >= 0 and stage < layers.size() else null
 
 ## Draws `cells` on `layer`, each in its chunk; returns where: cell -> [chunk batch, index, turned, layer].
 func _fill(layer: Layer, cells: Array, turn: bool) -> Dictionary:
@@ -388,10 +443,11 @@ func shake(cell: Vector2i, push: Vector2) -> void:
 func set_clock(seconds: float) -> void:
 	clock = seconds
 	var wrapped := fposmod(clock, SHAKE_WRAP_S)
-	for mat in _materials:
-		if mat != null:
-			mat.set_shader_parameter(&"crop_clock", clock)
-			mat.set_shader_parameter(&"shake_clock", wrapped)
+	for materials: Array in _crop_materials.values():
+		for mat in materials:
+			if mat != null:
+				mat.set_shader_parameter(&"crop_clock", clock)
+				mat.set_shader_parameter(&"shake_clock", wrapped)
 	for cell in _shakes.keys():
 		if clock - float(_shakes[cell].at) < SHAKE_S: continue
 		_shakes.erase(cell)
@@ -406,19 +462,22 @@ static func shake_stamp(seconds: float) -> float:
 func set_sway(on: bool) -> void:
 	sway = on
 	if not on: _shakes.clear()
-	for stage in _stages.size():
-		if _stages[stage] == null: continue
-		_materials[stage].set_shader_parameter(&"sway_enabled", on)
-		for part: MultiMeshInstance3D in _stages[stage].chunks.values():
-			for i in part.multimesh.instance_count: part.multimesh.set_instance_custom_data(i, Color(0, 0, 0, 0))
+	for crop: String in _crop_stages:
+		var layers: Array = _crop_stages[crop]
+		for stage in layers.size():
+			if layers[stage] == null: continue
+			(_crop_materials[crop][stage] as ShaderMaterial).set_shader_parameter(&"sway_enabled", on)
+			for part: MultiMeshInstance3D in (layers[stage] as Layer).chunks.values():
+				for i in part.multimesh.instance_count: part.multimesh.set_instance_custom_data(i, Color(0, 0, 0, 0))
 
 ## The live shake of `cell` ({push, at}), else an empty dictionary.
 func shake_of(cell: Vector2i) -> Dictionary:
 	return _shakes.get(cell, {})
 
-## Whether the stage layer's plants sway as ripe ones (only the last stage).
-func ripe_layer(stage: int) -> bool:
-	return _materials[stage] != null and bool(_materials[stage].get_shader_parameter(&"ripe"))
+## Whether the stage layer's plants sway as ripe ones (only the last stage); the carrot's unless `crop` names another.
+func ripe_layer(stage: int, crop := CARROT) -> bool:
+	var materials: Array = _crop_materials.get(crop, [])
+	return stage < materials.size() and materials[stage] != null and bool(materials[stage].get_shader_parameter(&"ripe"))
 
 ## Every instance is written each sync: resizing a MultiMesh does not promise zeroed custom data.
 func _write_shake(cell: Vector2i) -> void:

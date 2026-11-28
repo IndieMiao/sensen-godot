@@ -3,9 +3,12 @@ extends SceneTree
 ## contours (SEN-C-233's when it is in the build, else the stand-in pier), the first visit's Starter Rod, a tap on the
 ## water at two different points of the edge walks there and casts toward the tap (the owner on SEN-C-233#50: the
 ## whole edge fishes), the reel plays (auto_play) and the save takes the server-side result, the bait chip, Back to the map.
+## C-241: the cast waits for its bite without a tier or seed and the reel plays on what the read at the bite shows.
 ## C-250: the farm top bar's clay Energy chip (LOCK-06) beside the place shows the save's Energy; a cast takes 5 off it at
 ## once; amber short of a cast, red at 0.
 ## The device runs in Simplified Chinese throughout: the panel's key and hint stay English (W-801's V-773 on C-232).
+## C-256: a read of the save that fails on the way in is tried again; when every try fails, a tap on the water reads
+## again and casts, and a first-visit gift whose answer was lost is not given twice; no fish or Energy comes twice.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -21,6 +24,31 @@ const GUIDES := ["Tap to cast · tap again when a fish bites", "Hold to reel · 
 var checks := 0
 var failures := 0
 var _start := 0
+
+## The parcel save behind a line that drops: the next `fail_reads` reads fail as a timed-out request does (ApiClient's
+## NETWORK), and the next `lose_sends` commands are applied but their answer is lost.
+class FlakyStore extends RefCounted:
+	var inner: RefCounted
+	var fail_reads := 0
+	var lose_sends := 0
+	var reads := 0
+	var sent: Array = []
+	func _init(store: RefCounted) -> void: inner = store
+	func read() -> Dictionary:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		reads += 1
+		if fail_reads > 0:
+			fail_reads -= 1
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return inner.read()
+	func send(base_version: int, commands: Array) -> Dictionary:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		for c: Dictionary in commands: sent.append(str(c.type))
+		var result: Dictionary = inner.send(base_version, commands)
+		if lose_sends > 0:
+			lose_sends -= 1
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return result
 
 class Router extends Node:
 	var stack: Array = []
@@ -122,10 +150,18 @@ func _run() -> void:
 			_check(pier.panel.phase in ["waiting", "hook", "playing"] and chip.energy == full - cost and chip.regen_text().begins_with("+1 in "),
 				"the cast takes %d off the chip at once (%d → %d, %s)" % [cost, full, chip.energy, chip.regen_text()])
 		deadline = Time.get_ticks_msec() + 45000
+		var hidden_waits := 0
+		var shown_reels := 0
 		while pier.panel.phase != "result" and Time.get_ticks_msec() < deadline:
 			seen[pier.panel._primary.text] = true
 			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
+			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
+					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
+				hidden_waits += 1
+			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): shown_reels += 1
 			await process_frame
+		# C-241: before the bite the save holds the cast without its tier and seed; the bite read shows them and the reel plays.
+		_check(hidden_waits > 0 and shown_reels > 0, "tap %d: no tier or seed before the bite, the reel on them after (%d, %d frames)" % [i + 1, hidden_waits, shown_reels])
 		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
 		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) in ["landed", "escaped"],
@@ -159,7 +195,102 @@ func _run() -> void:
 	_check(router.pops == 1, "Back pops the pier")
 	_check(TranslationServer.get_locale() == "zh_CN", "leaving the pier gives the device its locale back (%s)" % TranslationServer.get_locale())
 	TranslationServer.set_locale(device_locale)
+	await _read_recovery()
 	_finish(router, real_router)
+
+## A fresh save (no gift yet) behind a FlakyStore in its own directory.
+func _flaky(tag: String) -> FlakyStore:
+	var dir := DIR + "_" + tag
+	DirAccess.make_dir_recursive_absolute(dir)
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	var store := LocalStore.new(PARCEL, dir)
+	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start
+	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {},
+		"welcomed_at": T0 - 86400000, "coins": 40}), 3)
+	return FlakyStore.new(store)
+
+func _open_pier(store: FlakyStore) -> Node3D:
+	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
+	pier.setup({"store": store, "parcel_id": PARCEL})
+	pier.read_retry_s = 0.05
+	root.add_child(pier)
+	pier.panel.auto_play = true
+	return pier
+
+## Lets the pier's last command come back, then frees it.
+func _drop(pier: Node3D) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	while (pier.busy or pier._reading) and Time.get_ticks_msec() < deadline: await process_frame
+	for i in 3: await process_frame
+	root.remove_child(pier)
+	pier.free()
+
+func _until_read(pier: Node3D) -> void:
+	var deadline := Time.get_ticks_msec() + 10000
+	await process_frame
+	while (pier._reading or pier.busy) and Time.get_ticks_msec() < deadline: await process_frame
+
+## C-256: the save read on the way in fails (a stalled first frame times the request out before it leaves).
+func _read_recovery() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	# One failed read: the pier tries again by itself, and the first visit's gift comes once.
+	var once := _flaky("once")
+	once.fail_reads = 1
+	var pier := _open_pier(once)
+	await _until_read(pier)
+	_check(once.reads == 2 and not pier.farm.is_empty() and int(pier.farm.bag.get("rod_starter", 0)) == 1 and once.sent == ["visit_pier"],
+		"one failed read is tried again without leaving: the farm is in and the Starter Rod given once (reads %d, sent %s)" % [once.reads, once.sent])
+	_check(pier.toast.current_text() == "Received Starter Rod ×1", "… and no 'Could not reach your farm.' (%s)" % pier.toast.current_text())
+	var tries: int = pier.READ_TRIES
+	await _drop(pier)
+	# Every try on the way in fails: the toast says so; a tap on the water reads again, gives the rod and casts.
+	var down := _flaky("down")
+	down.fail_reads = tries
+	pier = _open_pier(down)
+	await _until_read(pier)
+	_check(down.reads == tries and pier.farm.is_empty() and down.sent.is_empty(), "all %d tries failed: no farm, nothing sent" % tries)
+	_check(pier.toast.current_text() == "Could not reach your farm.", "… and the pier says it could not reach the farm (%s)" % pier.toast.current_text())
+	var start_farm := ParcelFarm.normalize((down.inner.read() as Dictionary).farm)
+	var energy_before: int = int(start_farm.energy.value) if start_farm.get("energy") is Dictionary else ParcelFarm.max_energy(ParcelFarm.rules(), start_farm)
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water is still taken")
+	var deadline := Time.get_ticks_msec() + 30000
+	while not pier.panel.visible and Time.get_ticks_msec() < deadline: await process_frame
+	_check(pier.panel.visible and is_instance_valid(pier.view) and down.reads == tries + 1,
+		"the tap read the save again and opened the panel at the edge, still in the pier (reads %d)" % down.reads)
+	_check(int(pier.farm.bag.get("rod_starter", 0)) == 1 and down.sent == ["visit_pier"], "the Starter Rod came with that read, once (%s)" % [down.sent])
+	deadline = Time.get_ticks_msec() + 45000
+	while pier.panel.phase != "result" and Time.get_ticks_msec() < deadline: await process_frame
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	var last = fs.last
+	_check(pier.panel.phase == "result" and last is Dictionary and int(fs.casts) == 1 and down.sent.count("cast_line") == 1,
+		"the cast played out and the save took one cast (%s, sent %s)" % [str(last), down.sent])
+	if last is Dictionary:
+		var spent := energy_before - int(pier.farm.energy.value)
+		var want := int(f.cast_energy) - int(last.refund)
+		_check(spent == want or spent == want - 1, "the cast cost its Energy once (%d spent, %d for one cast)" % [spent, want])
+		var fish := 0
+		for id in f.fish: fish += int(pier.farm.bag.get(id, 0))
+		_check(fish == (1 if str(last.result) == "landed" else 0), "a landed fish is in the bag once (%d fish)" % fish)
+	await pier.panel.close()
+	await _drop(pier)
+	# The gift was applied but its answer lost: the next tap's read sees the save at its old version, the gift goes again,
+	# the save refuses a second (PIER_GIFTED) and the bag holds one rod.
+	var lost := _flaky("lost")
+	lost.lose_sends = 1
+	pier = _open_pier(lost)
+	await _until_read(pier)
+	_check(not pier.farm.is_empty() and Fishing.fishing_of(pier.farm.get("fishing")).gifted_at == null and lost.sent == ["visit_pier"],
+		"the gift went once and its answer was lost")
+	spots = _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water")
+	deadline = Time.get_ticks_msec() + 30000
+	while not pier.panel.visible and Time.get_ticks_msec() < deadline: await process_frame
+	var saved: Dictionary = ParcelFarm.normalize((lost.inner.read() as Dictionary).farm)
+	_check(pier.panel.visible and int(pier.farm.bag.get("rod_starter", 0)) == 1 and int(saved.bag.get("rod_starter", 0)) == 1
+		and Fishing.fishing_of(pier.farm.get("fishing")).gifted_at != null, "the panel opens and the save holds one Starter Rod, not two (sent %s)" % [lost.sent])
+	await pier.panel.close()
+	await _drop(pier)
 
 ## Two water points ~3 m out from fish_edge at a fifth and four fifths of its length, each on the side the water is.
 func _two_spots(pier: Node3D) -> Array:

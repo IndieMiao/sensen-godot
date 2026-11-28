@@ -10,6 +10,7 @@ const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.g
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
 const LOCAL_SAVE := "sensen/dynamic_farm/local_farm_save"
 const Farm := preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 class Native extends MapBridge:
 	var states := {} # block_id -> {selected, claimed, own}, as native ParcelLayerState keeps them
@@ -336,6 +337,33 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 		page.home_farm = Farm.normalize(save)
 		page._render()
 		check(page._message.text == row[1], "nothing selected, %s: '%s' (got '%s')" % [row[0], row[1], page._message.text])
+	# C-264 (V-861): the carrot harvested and still in the bag while another one in the ground has ripened since (or waits
+	# dry for the well): the parcel would ask for Harvest / the well first, the map still sends the player to sell.
+	var sell_line := "Tap Washington Square to sell your carrot."
+	for ground: Array in [[{"crop": "crop_carrot", "planted_at": 1, "ripe_at": 2, "watered_at": 1}, {}, "a carrot ripe in the ground"],
+			[{"crop": "crop_carrot", "planted_at": 1, "ripe_at": Farm.NEVER, "watered_at": null}, {"blueprint_well": 1}, "a dry carrot and a well blueprint"]]:
+		var save: Dictionary = carrot.duplicate(true)
+		save.tilled = ["10,10"]
+		save.crops = {"10,10": ground[0]}
+		save.bag.merge(ground[1])
+		page.home_farm = Farm.normalize(save)
+		var on_parcel := Guide.step(page.home_farm, page.farm_now())
+		page._render()
+		check(on_parcel in ["harvest", "well"] and page._message.text == sell_line,
+			"C-264: a carrot in the bag, %s (parcel: %s): the map says '%s' (got '%s')" % [ground[2], on_parcel, sell_line, page._message.text])
+	# C-264: the map reads the farm on the server's clock (the read's server_time), as the parcel does: an egg due an hour
+	# from this device's now is laid already when the server is two hours ahead.
+	var device_now := int(Time.get_unix_time_from_system() * 1000.0)
+	var egg_save: Dictionary = carrot.duplicate(true)
+	egg_save.merge(claimed.merged({"buildings": [coop], "drop_seq": 1, "bag": {"egg": 1},
+		"drops": [{"id": 1, "item": "egg", "amount": 1, "building": 2, "animal": 0, "spot": 0, "ready_at": device_now + 3600000}]}, true), true)
+	page.home_farm = Farm.normalize(egg_save)
+	page._render()
+	check(page._message.text == "Tap Washington Square to sell your egg.", "C-264: the next egg not laid yet: sell the one in the bag")
+	page._farm_clock_offset_ms = 2 * 3600000
+	page._render()
+	check(page._message.text == page.PICK_HOME, "C-264: on a server two hours ahead it is laid: pick it up on the parcel (got '%s')" % page._message.text)
+	page._farm_clock_offset_ms = 0
 	page.home_farm = Farm.normalize(carrot)
 	selector.selection = home_pick
 	page._render()
@@ -417,6 +445,16 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	entry.close_card()
 	page.home_farm = {}; page._farm_parcel = ""
 	page._render()
+
+## The z a CanvasItem draws at (its z_index added up through relative parents).
+func _draw_z(item: CanvasItem) -> int:
+	var z := 0
+	var node: Node = item
+	while node is CanvasItem:
+		z += (node as CanvasItem).z_index
+		if not (node as CanvasItem).z_as_relative: break
+		node = node.get_parent()
+	return z
 
 ## Parcel ids the fake neighbour does not own.
 func _free_ids(server: RefCounted, count: int) -> Array:
@@ -537,6 +575,10 @@ func _account_row() -> void:
 	net.restore_error = ""
 	page._account_button.pressed.emit(); await process_frame
 	check(page._sign_out_confirm.visible and net.account.signed_in(), "a tap on the chip asks 'Sign out on this phone?' first; nothing is cleared yet")
+	# C-256: the dialogs draw over the place pins' names (the Aquatic Park name printed over Sign out, V-819).
+	var name_z := _draw_z(page._pier.pin._label_box)
+	check(_draw_z(page._sign_out_confirm) > name_z and _draw_z(page._confirm) > name_z,
+		"the Sign out and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._sign_out_confirm), _draw_z(page._confirm), name_z])
 	var answer := func(text: String) -> Button: return page._sign_out_confirm.find_children("*", "Button", true, false).filter(func(b): return b.text == text)[0]
 	check(answer.call("Sign out").theme_type_variation == UiTokens.BUTTON_CMD_DESTRUCTIVE, "'Sign out' is the danger key")
 	answer.call("Cancel").pressed.emit(); await process_frame

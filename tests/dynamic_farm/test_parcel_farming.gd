@@ -269,7 +269,7 @@ func _store() -> void:
 	var first := store.enter()
 	_check(first.ok and first.granted and first.farm.bag.seed_carrot == 3 and first.farm_version == 1, "first entry grants and saves")
 	_check(first.gift == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1}
-		and first.farm.grants == {"watering": T0}, "first entry: the gift and (C-151) the well blueprint and the pail, in one save")
+		and first.farm.grants == {"watering": T0, "barn_corn": T0}, "first entry: the gift and (C-151) the well blueprint and the pail, in one save (C-231: the barn corn noted, none given)")
 	var version: int = first.farm_version
 	for command in [{"type": "till", "cell": "36,18"}, {"type": "sow", "cell": "36,18", "crop": "crop_carrot"},
 			{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, {"type": "draw_water", "building": 1},
@@ -360,6 +360,14 @@ func _guide() -> void:
 	var ripe_too: Dictionary = harvested.state.duplicate(true)
 	ripe_too.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0, "watered_at": T0 - 60000}
 	_check(Guide.step(ripe_too, T0 + 60000) == "harvest", "guide: a ripe carrot and one in the bag -> Harvest first")
+	# C-264 (V-861): the map cannot harvest or water; with a carrot in the bag it names the sale the parcel asks for next.
+	_check(Guide.map_step(ripe_too, T0 + 60000) == "sell", "guide: the map's step for a ripe carrot and one in the bag -> sell")
+	_check(Guide.map_step(harvested.state, T0 + 60000) == "sell", "guide: the map's step is the parcel's when the map has a line for it")
+	_check(Guide.map_step(state, T0 + 60000) == "harvest", "guide: a ripe carrot and nothing to sell -> the map's step stays Harvest (no line)")
+	var dry_and_sold: Dictionary = harvested.state.duplicate(true)
+	dry_and_sold.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
+	_check(Guide.step(dry_and_sold, T0 + 60000) in ["water", "water_pail"] and Guide.map_step(dry_and_sold, T0 + 60000) == "sell",
+		"guide: a dry carrot and one in the bag -> the parcel asks for water, the map for the sale")
 	var dry_full: Dictionary = mixed.duplicate(true)
 	dry_full.crops.erase("10,10")
 	_check(dry_full.pail_water == 2 and Guide.step(dry_full, T0) == "water_pail", "guide: water left in the pail -> just Water")
@@ -818,7 +826,7 @@ func _watering() -> void:
 	# The grant: once, on a new farm with the first-entry gift, or on an old farm's next entry.
 	var welcomed: Dictionary = ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0)
 	var first = ParcelFarm.grant(rules, welcomed, T0)
-	_check(first != null and first.gift == {"blueprint_well": 1, "pail": 1} and first.state.grants == {"watering": T0}
+	_check(first != null and first.gift == {"blueprint_well": 1, "pail": 1} and first.state.grants == {"watering": T0, "barn_corn": T0}
 		and welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1}, "grant: given once, the input untouched")
 	_check(ParcelFarm.grant(rules, first.state, T0 + 5) == null, "grant: never twice")
 	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"hoe_starter": 1}, "welcomed_at": T0})
@@ -831,7 +839,7 @@ func _watering() -> void:
 	_check(ParcelFarm.apply(rules, s, [{"type": "water", "cell": "01,2"}], T0).code == "SCHEMA", "water: a canonical cell")
 	var trip := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(_wet(rules, ParcelFarm.apply(rules, s,
 		[{"type": "till", "cell": "1,1"}, {"type": "sow", "cell": "1,1", "crop": "crop_carrot"}], T0).state, ["1,1"], T0))))
-	_check(trip.pail_water == 2 and trip.crops["1,1"].watered_at == T0 and trip.grants == {"watering": T0}, "watering: a JSON round trip keeps the pail and the watering")
+	_check(trip.pail_water == 2 and trip.crops["1,1"].watered_at == T0 and trip.grants == {"watering": T0, "barn_corn": T0}, "watering: a JSON round trip keeps the pail and the watering")
 	_check(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": ["1,1"], "bag": {},
 		"crops": {"1,1": {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0 + 1, "watered_at": "x"}}}).is_empty(), "watering: a malformed watered_at is refused")
 

@@ -6,6 +6,9 @@
  * 农场等级（C-152）：在 Scott 处升到下一级花的金币和材料、升到这一级后各类建筑最多几栋、升级时送的物品；
  * 驿站委托板（C-191）：单子格、补位和换单时间、每天上限、地板价和完成奖、出哪些单（见 requests.ts）；
  * 种子兜底（C-197）：没钱、没种子、没作物时 Jasmine 每天送的种子（见 seed_aid.ts）；
+ * 0.4.7 新作物（C-231，数值照 SEN-C-223 报告，所有者 SEN-Q-342 采纳）：小麦、土豆、卷心菜、玉米、南瓜，种子在 Jasmine 处买，
+ * 卷心菜和玉米 2 级、南瓜 4 级起才卖（crops.<作物>.min_level）；牛棚改喂 5 根玉米，已有牛棚的老存档进农场时送一次 10 根玉米
+ * （building_grants）；
  * 小屋室内厨房（C-224）：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）。
  * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
@@ -19,8 +22,18 @@ import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
 
-/** energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。 */
-export interface CropRule { seed: string; grow_seconds: number; yield: number; energy: number }
+/**
+ * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
+ * min_level（C-231，可选，默认 1）：农场到这一级 Jasmine 才卖它的种子（卷心菜、玉米 2 级，南瓜 4 级，SEN-Q-342）；
+ * 只管买种子，背包里已有的种子照常能播。
+ */
+export interface CropRule { seed: string; grow_seconds: number; yield: number; energy: number; min_level?: number }
+/**
+ * 按建筑发的一次性补发（C-231）：进农场时这一项还没记下的，先记下（不论发没发），农场这时“有这类建筑”才发 items。
+ * “有”是地上盖着一栋，或者它的蓝图已经买过（blueprints_claimed 里有发这张蓝图的那一项）：C-209 读档时拆掉的旧牛棚、
+ * 买了蓝图还没摆的也算。新玩家第一次进入就记下，以后盖了也不发。和 grants 共用存档 grants 记录，编号不能重。
+ */
+export interface BuildingGrantRule { building: string; items: Record<string, number> }
 /**
  * 外围一类物件（树、花丛、石堆）：采一次得 amount 个 item；models 是美术配方里该类的模型名；
  * max_objects 是一块地上该类最多摆多少个（等于配方 outer_groves.targets.<类>.cap），刷新期内最多采这么多个不同物件。
@@ -126,6 +139,8 @@ export interface ParcelRules {
    * 老玩家下次进入时拿到），发过的记在存档 grants 里，不再发。
    */
   grants: Record<string, Record<string, number>>;
+  /** C-231 按建筑的一次性补发（已有牛棚的老存档送 10 根玉米）；没有这一项等于不发。 */
+  building_grants?: Record<string, BuildingGrantRule>;
   /** C-152 农场等级：2 级起每一级一项，按级排列、连续；1 级是起点不收钱。没有这一项等于只有 1 级。 */
   farm_levels: FarmLevelRule[];
   economy: EconomyRules;
@@ -186,7 +201,8 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   if (!Object.hasOwn(r.buildings, HOME_BUILDING)) fail(`buildings 缺少 ${HOME_BUILDING}`);
   if (!r.crops || !Object.keys(r.crops).length) fail('crops 不能为空');
   for (const [id, c] of Object.entries(r.crops))
-    if (!isId(id) || !isId(c?.seed) || !count(c.grow_seconds, 1, 30 * 24 * 3600) || !count(c.yield, 1, 99) || !count(c.energy, 0, 1000))
+    if (!isId(id) || !isId(c?.seed) || !count(c.grow_seconds, 1, 30 * 24 * 3600) || !count(c.yield, 1, 99) || !count(c.energy, 0, 1000)
+      || (c.min_level !== undefined && !count(c.min_level, 1, MAX_FARM_LEVEL)))
       fail(`crops.${id} 不对`);
   parseEnergyRules(r.energy, fail);
   const w = r.watering;
@@ -197,6 +213,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
     if (!isId(id) || !items || typeof items !== 'object' || Array.isArray(items) || !Object.keys(items).length) fail(`grants.${id} 不对`);
     for (const [item, n] of Object.entries(items)) if (!isId(item) || !count(n, 1, 999)) fail(`grants.${id}.${item} 不对`);
   }
+  parseBuildingGrants(r, fail);
   parseFarmLevels(r, fail);
   parseEconomy(r.economy, fail);
   parseRequestRules(r, fail);
@@ -204,6 +221,26 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseKitchenRules(r, fail);
   parseFishingRules(r, fail);
   return r;
+}
+
+/** 按建筑补发的边界（C-231）：编号不和 grants 重，建筑是已有类型，物品每样 1–999、至少一样。没有这一项等于不发。 */
+function parseBuildingGrants(r: ParcelRules, fail: (what: string) => never): void {
+  const g = r.building_grants;
+  if (g === undefined) return;
+  if (!g || typeof g !== 'object' || Array.isArray(g)) fail('building_grants 不对');
+  for (const [id, rule] of Object.entries(g!)) {
+    if (!isId(id) || Object.hasOwn(r.grants, id) || !rule || typeof rule !== 'object' || !isId(rule.building)
+      || !Object.hasOwn(r.buildings, rule.building) || !rule.items || typeof rule.items !== 'object' || Array.isArray(rule.items)
+      || !Object.keys(rule.items).length) fail(`building_grants.${id} 不对`);
+    for (const [item, n] of Object.entries(rule.items)) if (!isId(item) || !count(n, 1, 999)) fail(`building_grants.${id}.${item} 不对`);
+  }
+}
+
+/** Jasmine 卖的 item 是哪种作物的种子、要几级（C-231）：不是种子或没写等级为 1。 */
+export function seedLevel(rules: ParcelRules, item: string): number {
+  let level = 1;
+  for (const c of Object.values(rules.crops)) if (c.seed === item) level = Math.max(level, c.min_level ?? 1);
+  return level;
 }
 
 /** 养殖规则的边界：1–16 只动物，喂一次 1–99 个饲料（不写为 1），产出 1–99 个、1 秒–7 天，地上 1–64 个，落点不少于地上上限、都在未转向的占地里。 */

@@ -5,7 +5,8 @@ extends SceneTree
 ## C-181: Scott sells the barn blueprint for 600 coins from farm level 2 (C-192, SEN-Q-282; Buy Barn Blueprint · 600 coins →
 ## claim_blueprint); below level 2 the key reads `Farm Lv2 needed`.
 ## C-182: Scott sells the sheep pen blueprint for 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282): short of
-## requests the key reads `Need N more requests`, then `Farm Lv3 needed`, then the coins.
+## requests the key reads `Need N more requests` (with ` · Farm Lv3` while the level is short too, C-264), then
+## `Farm Lv3 needed`, then the coins. C-264: a locked key on Scott's card is the grey bar, not the lime one.
 ## C-197: Jasmine's seed aid (owner SEN-Q-281): the client rules against the server's on the shared cases
 ## (fixtures/seed_aid_cases.json, also run by server/test/parcels/seed_aid.test.ts) and her greeting giving the seeds.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -16,6 +17,8 @@ var Portraits: GDScript
 const T0 := 1795392000000
 const DIR := "user://test_parcel_town"
 const PARCEL := "p-3512001"
+## C-231: the seeds Jasmine sells, in the rules' order (carrot first).
+const SEEDS := ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"]
 var checks := 0
 var failures := 0
 
@@ -56,9 +59,10 @@ func _clean() -> void:
 
 func _rules() -> void:
 	var eco: Dictionary = ParcelFarm.rules().economy
-	_check(eco.sell_prices == {"crop_carrot": 12, "wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
+	_check(eco.sell_prices == {"crop_carrot": 12, "crop_wheat": 3, "crop_potato": 6, "crop_cabbage": 13, "crop_corn": 5, "crop_pumpkin": 22,
+		"wood": 2, "wild_herb": 1, "stone": 2, "egg": 20, "milk": 45, "wool": 30,
 		"fish_crucian": 3, "fish_carp": 4, "fish_mullet": 4, "fish_perch": 7, "fish_bass": 7, "fish_mackerel": 8, "fish_seabass": 14},
-		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-232 the seven fish at P0's")
+		"C-30#36 prices: carrot 12, wood 2, herb 1, stone 2; C-154 egg 20; C-181 milk 45; C-182 wool 30; C-231 the new crops (SEN-Q-342); C-232 the seven fish at P0's")
 	# C-181: every blueprint reads a price in coins (0 when the rules give none) and, since C-192, the farm level it is sold
 	# from (1 when the rules give none); the barn's is bought for 600 from level 2 (SEN-Q-282). C-182: and how many requests
 	# the farm has delivered first (0 when the rules give none); the sheep pen's 1,200 after 15 at level 3 (SEN-Q-282).
@@ -68,8 +72,9 @@ func _rules() -> void:
 		"the barn blueprint for 600 coins from farm level 2")
 	_check(eco.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
 		"coins": 1200}, "the sheep pen blueprint for 1,200 coins after 15 requests at farm level 3")
-	_check(eco.buy_prices == {"seed_carrot": 9, "rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
-		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-232 the rods and baits (SEN-C-223 §6.2)")
+	_check(eco.buy_prices == {"seed_carrot": 9, "seed_wheat": 4, "seed_potato": 9, "seed_cabbage": 10, "seed_corn": 11, "seed_pumpkin": 17,
+		"rod_reed": 80, "rod_carbon": 600, "bait_worm": 2, "bait_lure": 6},
+		"C-149: Jasmine sells carrot seeds at 9, the P0 seed price; C-231 the five new seeds (SEN-Q-342); C-232 the rods and baits (SEN-C-223 §6.2)")
 	var p0_carrot := {}
 	var p0 = JSON.parse_string(FileAccess.get_file_as_string("res://assets/p0/p0_content.json"))
 	for crop: Dictionary in p0.get("crops", []):
@@ -118,6 +123,17 @@ func _store_with(bag: Dictionary) -> RefCounted:
 	store.now_ms = func() -> int: return T0
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag, "welcomed_at": T0}), 3)
 	return store
+
+## C-264: the key's bar is drawn in CommandButton Kind=unavailable's grey and ink (LOCK-10), with no white outline.
+func _greyed(key: UiCommandButton) -> bool:
+	var box := key.get_theme_stylebox(&"normal")
+	var fill: Color = box.bg_color if (box is UiStyleBox or box is StyleBoxFlat) else Color.TRANSPARENT
+	return key.has_theme_stylebox_override(&"normal") and fill == UiTokens.COLOR_DISABLED \
+		and key.get_theme_color(&"font_color") == UiTokens.COLOR_SECONDARY and key.get_theme_constant(&"outline_size") == 0
+
+func _grey_bar(key: UiCommandButton, what: String) -> void:
+	_check(key.bar and key.theme_type_variation == UiTokens.BUTTON_CTA_BAR and _greyed(key),
+		"C-264: %s is the grey bar, not the lime of a key that acts" % what)
 
 func _open(who: String, store: RefCounted) -> Control:
 	var town: Control = Town.open(root, who, store, PARCEL, DIR.path_join("met.json"))
@@ -188,8 +204,11 @@ func _buy() -> void:
 	await process_frame
 	var counter = town.counter
 	var row: UiShopRow = counter.row_of("seed_carrot")
-	_check(row != null and counter.shelf_ids() == ["seed_carrot"], "one shelf row: carrot seeds (no tackle before the pier)")
-	_check(counter.height == counter.HEIGHT, "the drawer as tall as before")
+	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than two rows show two and
+	# a half and scroll the rest (C-232's shelf; LOCK-15: at most four), the drawer growing by what the shelf shows.
+	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "six shelf rows, carrot seeds first")
+	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
+		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
 	var spec: Dictionary = row.spec()
 	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
@@ -235,7 +254,7 @@ func _tackle() -> void:
 	town.keys.trade.activated.emit()
 	await process_frame
 	var counter = town.counter
-	_check(counter.shelf_ids() == ["seed_carrot", "rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
+	_check(counter.shelf_ids() == SEEDS + ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
 	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
 		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
 	var reed: UiShopRow = counter.row_of("rod_reed")
@@ -249,7 +268,7 @@ func _tackle() -> void:
 	_check(worm.spec().title == "Worm Bait" and worm.stepper != null and worm.stepper.max_value == 30 and worm._gate.text == "Faster bites",
 		"Worm Bait: the stepper stops at the day's 30")
 	await town.buy("rod_reed", 1)
-	_check(town.farm.bag.get("rod_reed") == 1 and counter.shelf_ids() == ["seed_carrot", "rod_carbon", "bait_worm", "bait_lure"], "bought: the Reed Rod row goes")
+	_check(town.farm.bag.get("rod_reed") == 1 and counter.shelf_ids() == SEEDS + ["rod_carbon", "bait_worm", "bait_lure"], "bought: the Reed Rod row goes")
 	await town.buy("bait_worm", 20)
 	_check(counter.row_of("bait_worm").stepper.max_value == 10, "20 bought: 10 left today")
 	await town.buy("bait_worm", 10)
@@ -398,6 +417,7 @@ func _barn_blueprint() -> void:
 	_check(town.keys.has("buy_barn") and town.keys.buy_barn.label == "Buy Barn Blueprint · 600 coins", "Scott sells the barn blueprint for 600 coins")
 	_check(town.keys.buy_barn.reason == "Farm Lv2 needed" and town.keys.buy_barn.kind == UiCommandButton.Kind.SECONDARY,
 		"farm level 1 with 999 coins: the key reads `Farm Lv2 needed`, secondary")
+	_grey_bar(town.keys.buy_barn, "the barn key below level 2")
 	_check(town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY, "below the level Upgrade Farm is the primary key")
 	town.keys.buy_barn.unavailable_pressed.emit(town.keys.buy_barn.reason)
 	_check(town.toast.current_text() != "Farm Lv2 needed" and town.keys.buy_barn.has_meta(&"_ui_shake"),
@@ -457,11 +477,17 @@ func _sheep_pen_blueprint() -> void:
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.keys.has("buy_sheep_pen") and town.keys.buy_sheep_pen.label == "Buy Sheep Pen Blueprint · 1200 coins",
 		"Scott sells the sheep pen blueprint for 1,200 coins (%s)" % town.keys.buy_sheep_pen.label)
-	_check(town.keys.buy_sheep_pen.reason == "Need 15 more requests" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.SECONDARY \
+	_check(town.keys.buy_sheep_pen.reason == "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.kind == UiCommandButton.Kind.SECONDARY \
 		and town.keys.upgrade.kind == UiCommandButton.Kind.PRIMARY,
-		"no request delivered, level 1, 5,000 coins: the key reads `Need 15 more requests` first, secondary; Upgrade Farm primary")
+		"no request delivered, level 1, 5,000 coins: the key reads `Need 15 more requests · Farm Lv3` (C-264: both), secondary; Upgrade Farm primary")
+	_grey_bar(town.keys.buy_sheep_pen, "the locked sheep pen key")
+	_check(not _greyed(town.keys.upgrade), "C-264: Upgrade Farm, which acts, keeps the bar's lime")
+	var pen_key: UiCommandButton = town.keys.buy_sheep_pen
+	_check(pen_key.get_theme_font("font").get_string_size(pen_key.text, HORIZONTAL_ALIGNMENT_LEFT, -1, pen_key.get_theme_font_size("font_size")).x
+		<= pen_key.size.x - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_LEFT) - pen_key.get_theme_stylebox(&"normal").get_margin(SIDE_RIGHT),
+		"C-264: `%s` fits its bar (%.0f wide)" % [pen_key.text, pen_key.size.x])
 	town.keys.buy_sheep_pen.unavailable_pressed.emit(town.keys.buy_sheep_pen.reason)
-	_check(town.toast.current_text() != "Need 15 more requests" and town.keys.buy_sheep_pen.has_meta(&"_ui_shake"),
+	_check(town.toast.current_text() != "Need 15 more requests · Farm Lv3" and town.keys.buy_sheep_pen.has_meta(&"_ui_shake"),
 		"a tap on it shakes the key; the key already says why, so no repeat toast (C-185 MS-02)")
 	var locked: Dictionary = await town.claim_blueprint("sheep_pen")
 	_check(not locked.ok and locked.code == "CONDITION_NOT_MET" and locked.get("detail", {}) == {"requests_done": 0, "min_requests": 15} \
@@ -482,7 +508,8 @@ func _sheep_pen_blueprint() -> void:
 		return why
 	_check(await reason.call(14, 3, 5000) == "Need 1 more request", "14 requests at level 3: `Need 1 more request`")
 	_check(await reason.call(15, 2, 5000) == "Farm Lv3 needed", "15 requests at level 2: `Farm Lv3 needed`")
-	_check(await reason.call(3, 2, 5000) == "Need 12 more requests", "short of both: the requests first")
+	_check(await reason.call(3, 2, 5000) == "Need 12 more requests · Farm Lv3", "short of both: the requests first, then the level (C-264)")
+	_check(await reason.call(14, 2, 5000) == "Need 1 more request · Farm Lv3", "one request and the level short: both")
 	_check(await reason.call(15, 3, 1100) == "Need 100 more coins", "15 requests at level 3, 1,100 coins: `Need 100 more coins`")
 	var leveled: Dictionary = store.read().farm
 	_check(leveled.requests_done == 15 and leveled.level == 3, "the save read back with 15 requests at level 3")

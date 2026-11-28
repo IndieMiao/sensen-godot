@@ -55,6 +55,11 @@ extends RefCounted
 ## while a drop is on its way (D2, PRODUCING {ready_at} of the last). Both are free; no save field is added.
 ## C-209: a building placed before its type had cutouts (C-192's 8×6 barn) is taken down when the save is read, its
 ## blueprint, materials and drops given back (`retire_draft_buildings`); no save field is added.
+## C-231 (0.4.7, SEN-C-223's numbers, owner SEN-Q-342): wheat, potato, cabbage, corn and pumpkin grow as the carrot; a
+## crop's optional `min_level` (default 1) is the farm level from which Jasmine sells its seed (cabbage and corn 2,
+## pumpkin 4): below it `buy` is refused CONDITION_NOT_MET {level, min_level}. The cows eat 5 corn (the barn's
+## `livestock.feed`). The rules' optional `building_grants` ({id: {building, items}}) are noted on entering like `grants`,
+## but give their items only to a farm that owns that building then (one standing, or its blueprint bought).
 ## C-224 (0.4.7) the cottage kitchen, ParcelKitchen's (server kitchen.ts): `cook` / `cook_inputs` / `collect_dish` on the
 ## cottage's stoves with the minigames judged by replay, `eat` a dish for Energy (the day's cap, 50 over Max), dishes sold at
 ## their recipe's price. All free; the save's `kitchen` (absent before it: an empty kitchen).
@@ -133,7 +138,7 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	for id in raw.crops:
 		var crop = raw.crops[id]
 		if not crop is Dictionary or not crop.get("seed") is String or not whole_in(crop.get("grow_seconds"), 1, 30 * 24 * 3600) or not whole_in(crop.get("yield"), 1, 99) \
-				or not whole_in(crop.get("energy"), 0, 1000):
+				or not whole_in(crop.get("energy"), 0, 1000) or (crop.has("min_level") and not whole_in(crop.get("min_level"), 1, MAX_FARM_LEVEL)):
 			return {}
 	var energy := _parse_energy(raw.get("energy"))
 	if energy.is_empty(): return {}
@@ -147,16 +152,30 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		if not id is String or not items is Dictionary or items.is_empty(): return {}
 		for item in items:
 			if not item is String or not whole_in(items[item], 1, 999): return {}
+	# C-231 (server rules.ts parseBuildingGrants): ids apart from `grants`, a known building, 1–999 of each item.
+	var building_grants = raw.get("building_grants", {})
+	if not building_grants is Dictionary: return {}
+	for id in building_grants:
+		var g = building_grants[id]
+		if not id is String or raw.grants.has(id) or not g is Dictionary or not g.get("building") is String \
+				or not raw.buildings.has(g.building) or not g.get("items") is Dictionary or g.items.is_empty():
+			return {}
+		for item in g.items:
+			if not item is String or not whole_in(g.items[item], 1, 999): return {}
 	var parsed: Dictionary = raw.duplicate(true)
 	for id in parsed.welcome_gift: parsed.welcome_gift[id] = int(parsed.welcome_gift[id])
 	for id in parsed.crops:
 		parsed.crops[id].grow_seconds = int(parsed.crops[id].grow_seconds)
 		parsed.crops[id]["yield"] = int(parsed.crops[id]["yield"])
 		parsed.crops[id].energy = int(parsed.crops[id].energy)
+		if parsed.crops[id].has("min_level"): parsed.crops[id].min_level = int(parsed.crops[id].min_level)
 	parsed.energy = energy
 	parsed.watering.pail_uses = int(parsed.watering.pail_uses)
 	for id in parsed.grants:
 		for item in parsed.grants[id]: parsed.grants[id][item] = int(parsed.grants[id][item])
+	parsed["building_grants"] = building_grants.duplicate(true)
+	for id in parsed.building_grants:
+		for item in parsed.building_grants[id].items: parsed.building_grants[id].items[item] = int(parsed.building_grants[id].items[item])
 	for id in parsed.buildings:
 		for field in ["width", "depth", "max"]: parsed.buildings[id][field] = int(parsed.buildings[id][field])
 		var materials := {}
@@ -798,6 +817,8 @@ static func view(rule_set: Dictionary, state: Dictionary, now: int) -> Dictionar
 	if not out.has("requests_done"): out.requests_done = 0
 	retire_draft_buildings(rule_set, out)
 	settle_board(rule_set, out, now)
+	# C-241: the line in the water without its tier and seed until the bite, as the server's farmView.
+	if out.has("fishing"): out.fishing = Fishing.cast_view(out.fishing, now)
 	return out
 
 ## The slot holding request `id` on the state's board, or {}.
@@ -889,14 +910,45 @@ static func grant(rule_set: Dictionary, state: Dictionary, now: int) -> Variant:
 	var next := state.duplicate(true)
 	if not next.get("grants") is Dictionary: next.grants = {}
 	var gift := {}
+	var noted := false
 	for id: String in rule_set.grants:
 		if next.grants.has(id): continue
-		for item: String in rule_set.grants[id]:
-			var n := int(rule_set.grants[id][item])
-			next.bag[item] = int(next.bag.get(item, 0)) + n
-			gift[item] = int(gift.get(item, 0)) + n
+		_give(next, gift, rule_set.grants[id])
 		next.grants[id] = now
-	return {"state": next, "gift": gift} if not gift.is_empty() else null
+		noted = true
+	# C-231: noted for every farm, given only to one that owns the building now (the barn owners' 10 corn).
+	for id: String in rule_set.get("building_grants", {}):
+		if next.grants.has(id): continue
+		var g: Dictionary = rule_set.building_grants[id]
+		if owns_building(rule_set, next, str(g.building)): _give(next, gift, g.items)
+		next.grants[id] = now
+		noted = true
+	return {"state": next, "gift": gift} if noted else null
+
+static func _give(state: Dictionary, gift: Dictionary, items: Dictionary) -> void:
+	for item: String in items:
+		var n := int(items[item])
+		state.bag[item] = int(state.bag.get(item, 0)) + n
+		gift[item] = int(gift.get(item, 0)) + n
+
+## Whether the farm owns a building of `type` (C-231, server farm.ts ownsBuilding): one standing, or the blueprint that
+## builds it bought (`blueprints_claimed`; one taken down by C-209 and not placed again counts).
+static func owns_building(rule_set: Dictionary, state: Dictionary, type: String) -> bool:
+	for b: Dictionary in buildings_of(state):
+		if str(b.get("type", "")) == type: return true
+	var blueprint = rule_set.get("buildings", {}).get(type, {}).get("blueprint")
+	var claimed: Dictionary = state.get("blueprints_claimed", {}) if state.get("blueprints_claimed") is Dictionary else {}
+	var offers: Dictionary = rule_set.get("economy", {}).get("blueprints", {})
+	for id: String in offers:
+		if offers[id].get("item") == blueprint and claimed.has(id): return true
+	return false
+
+## The farm level from which Jasmine sells `item` (C-231): the `min_level` of the crop it is the seed of, else 1.
+static func seed_level(rule_set: Dictionary, item: String) -> int:
+	var level := 1
+	for crop: Dictionary in rule_set.get("crops", {}).values():
+		if crop.get("seed") == item: level = maxi(level, int(crop.get("min_level", 1)))
+	return level
 
 ## C-209 (server farm.ts retireDraftBuildings): a building placed before its type had `cutouts` (C-192's 8×6 barn) would
 ## show the new model over its neighbours, so it is taken down when the save is read and the player places it anew: its
@@ -1163,6 +1215,10 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				if not prices.has(item):
 					failure = "NOT_FOR_SALE"
 					detail = {"item": item}
+				elif farm_level(next) < seed_level(rule_set, item):
+					# C-231 (SEN-Q-342): cabbage and corn from level 2, pumpkin from 4.
+					failure = "CONDITION_NOT_MET"
+					detail = {"level": farm_level(next), "min_level": seed_level(rule_set, item)}
 				elif not str(limit.code).is_empty():
 					failure = limit.code
 					detail = limit.detail
