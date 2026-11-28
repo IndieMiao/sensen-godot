@@ -50,8 +50,8 @@
       },
       "livestock": {
         "animals": ["cow", "cow"],
-        "feed": "crop_carrot",
-        "feed_amount": 2,
+        "feed": "crop_corn",
+        "feed_amount": 5,
         "product": "milk",
         "amount": 1,
         "produce_seconds": 900,
@@ -94,7 +94,12 @@
       "grow_seconds": 60,
       "yield": 1,
       "energy": 3
-    }
+    },
+    "crop_wheat": { "seed": "seed_wheat", "grow_seconds": 40, "yield": 2, "energy": 2 },
+    "crop_potato": { "seed": "seed_potato", "grow_seconds": 50, "yield": 2, "energy": 3 },
+    "crop_cabbage": { "seed": "seed_cabbage", "grow_seconds": 60, "yield": 1, "energy": 3, "min_level": 2 },
+    "crop_corn": { "seed": "seed_corn", "grow_seconds": 80, "yield": 3, "energy": 4, "min_level": 2 },
+    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4, "min_level": 4 }
   },
   "energy": {
     "max_base": 200,
@@ -127,6 +132,9 @@
       "blueprint_well": 1,
       "pail": 1
     }
+  },
+  "building_grants": {
+    "barn_corn": { "building": "barn", "items": { "crop_corn": 10 } }
   },
   "farm_levels": [
     {
@@ -177,6 +185,11 @@
   "economy": {
     "sell_prices": {
       "crop_carrot": 12,
+      "crop_wheat": 3,
+      "crop_potato": 6,
+      "crop_cabbage": 13,
+      "crop_corn": 5,
+      "crop_pumpkin": 22,
       "wood": 2,
       "wild_herb": 1,
       "stone": 2,
@@ -193,6 +206,11 @@
     },
     "buy_prices": {
       "seed_carrot": 9,
+      "seed_wheat": 4,
+      "seed_potato": 9,
+      "seed_cabbage": 10,
+      "seed_corn": 11,
+      "seed_pumpkin": 17,
       "rod_reed": 80,
       "rod_carbon": 600,
       "bait_worm": 2,

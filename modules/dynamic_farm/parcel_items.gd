@@ -5,15 +5,20 @@ extends RefCounted
 ## C-151: the well's blueprint is named as the cottage's; the pail (水桶, SEN-C-151) shows P0's Water icon.
 ## C-181: the barn's blueprint as the others; milk is drawn here like the egg until item art comes.
 ## C-182: the sheep pen's blueprint likewise; wool is drawn here too (a fleece) until item art comes.
+## C-231: the five 0.4.7 crops and their seeds (P0 has no wheat; plain names until PM's C-45 final). Their produce shows
+## C-230's v3 item art; a seed shows P0's seed art where P0 has one (potato, pumpkin), else its crop's art.
 ## C-232: the pier's fish, rods and baits are P0's, names and icons (assets/p0/icons/fish_*.svg, rod_*.svg, bait_*.svg).
 const NAMES := {"blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
 	"blueprint_barn": "Barn Blueprint", "blueprint_sheep_pen": "Sheep Pen Blueprint", "pail": "Pail", "egg": "Egg", "milk": "Milk",
-	"wool": "Wool"}
+	"wool": "Wool", "crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
+	"crop_cabbage": "Cabbage", "seed_cabbage": "Cabbage Seeds", "crop_corn": "Corn", "seed_corn": "Corn Seeds",
+	"crop_pumpkin": "Pumpkin", "seed_pumpkin": "Pumpkin Seeds"}
 const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_card", "blueprint_well": "recipe_card",
 	"blueprint_barn": "recipe_card", "blueprint_sheep_pen": "recipe_card", "pail": "water"}
 ## Parcel item → UiArt item art. The hoe is the v3 row tool; the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
-	"wild_herb": "chamomile", "hoe_starter": "row_tool"}
+	"wild_herb": "chamomile", "hoe_starter": "row_tool", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
+	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn"}
 
 static var _names := {}
 

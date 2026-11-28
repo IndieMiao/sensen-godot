@@ -75,8 +75,9 @@ const SWAY_COOLDOWN_S := 0.6
 ## Shake amplitude by carrot stage 0..6 (tilled .. maturity). The design's four growth steps 0.45 / 0.65 / 0.85 / 1.0
 ## spread over C-139's six plant stages: seedlings move less, the mature plant the full 13.5°.
 const SWAY_STAGE_AMP := [0.0, 0.45, 0.56, 0.67, 0.78, 0.89, 1.0]
-## The tools first (C-151: the pail beside the hoe), then seeds and crops.
-const BAG_ORDER := ["hoe_starter", "pail", "seed_carrot", "crop_carrot"]
+## The tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in their level order).
+const BAG_ORDER := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
+	"crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
 ## Parcel items the main farm's content table does not name (C-74#33, copy per C-45). The icon is a placeholder from
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
@@ -180,6 +181,8 @@ var _slots: GridContainer
 var _bag_slots := {}
 ## The selected item in the bag ("" none) and the line naming it under the slots.
 var bag_selected := ""
+## C-231: the seed the player picked in the bag; the key sows it (and the Seeds end shows it) while the bag holds it.
+var sow_seed := ""
 var _picked_name: Label
 ## Items announced by the last gain (floats and flights): id -> count.
 var last_gains := {}
@@ -479,7 +482,7 @@ func _refresh_key() -> void:
 		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
 		_key.state = UiSceneAction.State.DEFAULT
 		return
-	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now())
+	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed)
 	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
 	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
 	if not farm.is_empty() and livestock != null:
@@ -1262,7 +1265,7 @@ func _update_sway(delta: float) -> void:
 		for dx in range(-1, 2):
 			var cell := here + Vector2i(dx, dy)
 			var crop = farm.crops.get(ParcelFarm.key(cell))
-			if not crop is Dictionary or crop.get("crop") != CropArt.CARROT: continue
+			if not CropArt.drawn(crop): continue
 			var at: Vector3 = _walk.point(cell)
 			var away := Vector2(at.x - _player.x, at.z - _player.z)
 			if away.length() >= SWAY_TRIGGER_M: continue
@@ -1307,9 +1310,11 @@ func _draw_bag() -> void:
 	var seed := seed_shown(ids)
 	# C-228 (SEN-C-227 D4, owner SEN-Q-344): blueprints stay in the bag and the blueprint book, not on the quick bar.
 	var blueprints := blueprint_items()
+	# C-231: with several seeds, the others stay in the bag too (LOCK-04 / SEN-Q-307: seeds no longer take a middle slot).
+	var seeds := seed_items()
 	for id: String in ids:
 		if slots.size() >= _bar.slot_count: break
-		if id == seed or blueprints.has(id): continue
+		if id == seed or blueprints.has(id) or seeds.has(id): continue
 		slots.append({"id": id, "icon": item_icon(id), "title": _names.get(id, id), "quantity": int(shown_bag()[id])})
 	_bar.slots = slots
 	_bar.seeds_item = {} if seed.is_empty() else {"id": seed, "icon": item_icon(seed)}
@@ -1318,6 +1323,13 @@ func _draw_bag() -> void:
 	if not swinging: _keys.tool_icon = _key_badge()
 	if _bag != null: _draw_bag_slots(ids)
 
+## The rules' crop seeds (item id -> true): only the one the key sows shows, on the Seeds end (C-231).
+func seed_items() -> Dictionary:
+	var out := {}
+	for rule in rules.get("crops", {}).values():
+		if rule is Dictionary and rule.get("seed") is String: out[rule.seed] = true
+	return out
+
 ## The rules' building blueprints (item id -> true): kept off the quick bar (C-228).
 func blueprint_items() -> Dictionary:
 	var out := {}
@@ -1325,8 +1337,10 @@ func blueprint_items() -> Dictionary:
 		if rule is Dictionary and rule.get("blueprint") is String: out[rule.blueprint] = true
 	return out
 
-## The seed the Seeds end shows: the rules' sowing seed while the bag holds it, else the bag's first seed, else "".
+## The seed the Seeds end shows (the one the key sows): the seed picked in the bag while the bag holds it (C-231),
+## else the first of the rules' crops' seeds the bag holds, else the bag's first seed, else "".
 func seed_shown(ids: Array) -> String:
+	if sow_seed in ids: return sow_seed
 	for crop: Dictionary in rules.get("crops", {}).values():
 		if str(crop.get("seed", "")) in ids: return str(crop.seed)
 	for id: String in ids:
@@ -1377,6 +1391,11 @@ func _on_bag_slot(id: String) -> void:
 
 func select_bag_item(id: String) -> void:
 	bag_selected = id if _bag_slots.has(id) else ""
+	# C-231: a crop's seed picked in the bag becomes the one the key sows and the Seeds end shows.
+	if not Space.sow_crop(rules, farm, bag_selected).is_empty() and sow_seed != bag_selected:
+		sow_seed = bag_selected
+		_draw_bag()
+		_refresh_key()
 	_show_selected()
 
 func _show_selected() -> void:
@@ -1742,7 +1761,7 @@ func _refresh_tip() -> void:
 	if changed:
 		tip_step = step
 		if step != _tip_closed: _tip_closed = ""
-		if not step.is_empty(): _tip.show_tip(Guide.text(step))
+		if not step.is_empty(): _tip.show_tip(Guide.text_for(step, farm, server_now()))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
