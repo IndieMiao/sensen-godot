@@ -33,8 +33,9 @@
 # GATHER_QA_ENTRY=sway (C-141): tools/dev/dynamic_farm/crop_sway_qa.tscn, package com.sensen.dynamicfarm.swayqa: the core
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
 # run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), split
-# (C-265: the measure field's GPU time split between the crop layers, release), record
-# (frames for the review video, debug export so run-as can pull them) or shots (C-208: stills to compare two builds, debug).
+# (C-265: the measure field's GPU time split between the crop layers, release), options (C-267: the GPU-load options
+# measured one after another, release), record (frames for the review video, debug export so run-as can pull them),
+# shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
 # the system kills it) and templates default to ~/Library/Application Support/Godot.
 # Staging is a disposable copy under $TMPDIR (committed sources at HEAD); nothing in the
@@ -67,10 +68,10 @@ sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=Dy
 *) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
-case $sway_mode in measure | baseline | split | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, record or shots' ;; esac
+case $sway_mode in measure | baseline | split | options | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, record, shots or option_shots' ;; esac
 # Only the sway's frame-rate runs use the release template; everything else stays a debug export.
 export_mode=--export-debug
-[[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots ]] || export_mode=--export-release
+[[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots || $sway_mode == option_shots ]] || export_mode=--export-release
 case $abi in
 x86_64) x86_64=true arm64=false ;;
 arm64-v8a) x86_64=false arm64=true ;;

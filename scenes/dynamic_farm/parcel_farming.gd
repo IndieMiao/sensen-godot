@@ -1283,12 +1283,16 @@ func _update_sway(delta: float) -> void:
 ## C-265: the save as the crops were last drawn ([tilled, crops, wet preview, server time]); redrawing waits until it
 ## changes or a carrot reaches its next stage (ParcelCropArt.next_change_ms), so a still field costs a comparison.
 var _crops_drawn: Array = []
+## C-267: the save dictionary last found to match `_crops_drawn`. A save is replaced whole (_adopt; ParcelFarm works on
+## copies), never edited in place, so while `farm` is still that dictionary the deep comparison (781 crops: about
+## 1.2 ms on the steamdeck, four times a second) is not repeated.
+var _farm_matched: Dictionary = {}
 
 func _draw_crops() -> void:
 	if farm.is_empty(): return
 	var now := server_now()
-	if not _crops_drawn.is_empty() and farm.tilled == _crops_drawn[0] and farm.crops == _crops_drawn[1] \
-			and wet_soil_preview == _crops_drawn[2] and now >= int(_crops_drawn[3]) and now < _crop_art.next_change_ms:
+	if not _crops_drawn.is_empty() and wet_soil_preview == _crops_drawn[2] and now >= int(_crops_drawn[3]) \
+			and now < _crop_art.next_change_ms and _matches_drawn():
 		return
 	var soil := {}
 	# C-151: a watered crop's cell is wet; tilled soil with nothing sown, or a crop not watered yet, is dry.
@@ -1298,6 +1302,14 @@ func _draw_crops() -> void:
 		soil[key] = CropArt.WET if wet or wet_soil_preview else CropArt.DRY
 	_crop_art.sync(soil, farm.crops, now)
 	_crops_drawn = [(farm.tilled as Array).duplicate(true), (farm.crops as Dictionary).duplicate(true), wet_soil_preview, now]
+	_farm_matched = farm
+
+## The save's tilled cells and crops are what was last drawn (C-267: the same save dictionary is not compared again).
+func _matches_drawn() -> bool:
+	if is_same(farm, _farm_matched): return true
+	if farm.tilled != _crops_drawn[0] or farm.crops != _crops_drawn[1]: return false
+	_farm_matched = farm
+	return true
 
 ## The bag's items in bar order: the farming items first, then anything else with a name.
 func bag_ids() -> Array:

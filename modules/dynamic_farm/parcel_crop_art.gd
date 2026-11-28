@@ -26,6 +26,10 @@ extends Node3D
 ## second (V-885). A chunk keeps what it last drew (`Layer.drawn`); the same cells in the same order are left alone.
 ## Cell keys are parsed once, and `next_change_ms` tells the caller when the next plant (any crop) changes stage, so an unchanged
 ## save need not be synced again before then.
+## C-267: carrot_stages.glb is imported with Godot's automatic LODs (simplified index buffers on the same vertices), but
+## every chunk keeps LOD_BIAS, so the full meshes C-139 confirmed are what draws. Whether the field may draw the LODs
+## Godot picks at its 1 px threshold (bias 1; about a fifth of the triangles, a GPU saving on geometry-bound phones)
+## waits for the owner; crop_sway_qa.gd's `options` mode compares them.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
@@ -78,6 +82,8 @@ const CHUNK := 4
 ## A chunk's box grows by this much (cells): a shaken or swaying plant leans up to about 0.17 of a cell past its own
 ## box, a popping one overshoots it by about a tenth, so a plant next to the view's edge is never culled early.
 const CULL_MARGIN_CELLS := 0.25
+## C-267: the chunks' GeometryInstance3D.lod_bias; this large it keeps every mesh at its full detail (LOD 0) at any zoom.
+const LOD_BIAS := 1000.0
 
 ## One drawn layer cut into chunks (C-208): one MultiMeshInstance3D per chunk of cells, created as cells reach it.
 ## `material_override` reaches every chunk, `visible` hides the layer.
@@ -90,6 +96,11 @@ class Layer extends Node3D:
 		set(value):
 			material_override = value
 			for batch: MultiMeshInstance3D in chunks.values(): batch.material_override = value
+	## C-267: every chunk's lod_bias (LOD_BIAS: full detail).
+	var lod_bias := LOD_BIAS:
+		set(value):
+			lod_bias = value
+			for batch: MultiMeshInstance3D in chunks.values(): batch.lod_bias = value
 	## Chunk -> its MultiMeshInstance3D, in the order they were made.
 	var chunks := {}
 	## Chunk -> what it draws now (C-265): its cells in instance order, with each collar's soil state after them.
@@ -110,6 +121,7 @@ class Layer extends Node3D:
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		batch.extra_cull_margin = margin
 		batch.material_override = material_override
+		batch.lod_bias = lod_bias
 		batch.multimesh = MultiMesh.new()
 		batch.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		batch.multimesh.use_custom_data = custom
