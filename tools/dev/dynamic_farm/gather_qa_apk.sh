@@ -27,6 +27,9 @@
 # straight away, its save starting cleared with the cottage, coop, well and barn blueprints (the barn short of Stone).
 # GATHER_QA_ENTRY=arrange (C-229): tools/dev/dynamic_farm/arrange_loop_qa.tscn, package com.sensen.dynamicfarm.arrangeqa: the
 # book's entry with the cottage, coop, sheep pen and well blueprints, the pen's materials, carrots and Wild Herbs (level 3).
+# GATHER_QA_ENTRY=kitchen (C-224): tools/dev/dynamic_farm/kitchen_loop_qa.tscn, package com.sensen.dynamicfarm.kitchenqa: the
+# parcel with the cottage standing and what Carrot Cake, Herbal Tea and Cabbage Stew take; GATHER_QA_COOK_AUTOPLAY=0.0
+# (0 sharp … 1 sloppy) has the cooking rounds play themselves for a recording (sensen/dev/cook_autoplay, debug only).
 # GATHER_QA_ENTRY=sway (C-141): tools/dev/dynamic_farm/crop_sway_qa.tscn, package com.sensen.dynamicfarm.swayqa: the core
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
 # run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), record
@@ -56,8 +59,9 @@ aid) entry=aid_loop_qa qa_id=aidqa qa_ver=aid-qa qa_name='Aid QA' qa_dir=Dynamic
 pen) entry=pen_loop_qa qa_id=penqa qa_ver=pen-qa qa_name='Pen QA' qa_dir=DynamicFarmPenQa ;;
 book) entry=book_loop_qa qa_id=bookqa qa_ver=book-qa qa_name='Book QA' qa_dir=DynamicFarmBookQa ;;
 arrange) entry=arrange_loop_qa qa_id=arrangeqa qa_ver=arrange-qa qa_name='Arrange QA' qa_dir=DynamicFarmArrangeQa ;;
+kitchen) entry=kitchen_loop_qa qa_id=kitchenqa qa_ver=kitchen-qa qa_name='Kitchen QA' qa_dir=DynamicFarmKitchenQa ;;
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange or sway' ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange, kitchen or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, record or shots' ;; esac
@@ -91,13 +95,15 @@ if [[ -n $cache ]]; then
     cp -a "$cache/.godot" "$p/.godot"
     rm -f "$p/.godot/export_credentials.cfg"
 fi
-python3 -I - "$p/project.godot" "$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" <<'PY'
+python3 -I - "$p/project.godot" "$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" <<'PY'
 import re, sys
 from pathlib import Path
 path, parcel, wet, entry, qa_dir, sway_mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4], sys.argv[5], sys.argv[6]
 reduced = sys.argv[7] == '1'
 scale = sys.argv[8]
+autoplay = sys.argv[9]
 if scale and not re.fullmatch(r'(0\.[0-9]+|1(\.0+)?)', scale): sys.exit('gather QA APK: GATHER_QA_TIME_SCALE must be in (0, 1]')
+if autoplay and not re.fullmatch(r'(0(\.[0-9]+)?|1(\.0+)?)', autoplay): sys.exit('gather QA APK: GATHER_QA_COOK_AUTOPLAY must be in [0, 1]')
 text = path.read_text()
 def one(pattern, repl):
     global text
@@ -108,7 +114,8 @@ one(r'^\[application\]$', f'[application]\nconfig/use_custom_user_dir=true\nconf
 one(r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true\ndynamic_farm/local_farm_save=true\n'
     f'dynamic_farm/qa_parcel="res://tests/dynamic_farm/fixtures/r4/{parcel}.json"'
     + ('\ndynamic_farm/preview_wet_soil=true' if wet else '') + ('\ndev/reduced_motion=true' if reduced else '') + (f'\ndev/time_scale={scale}' if scale else '')
-    + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else ''))
+    + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else '')
+    + (f'\ndev/cook_autoplay={autoplay}' if autoplay else ''))
 for key in ('network/base_url', 'network/mobile_base_url'):
     one(rf'^{key}="[^"]+"$', f'{key}="http://127.0.0.1:9"')
 path.write_text(text)

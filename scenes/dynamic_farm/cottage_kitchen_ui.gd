@@ -57,8 +57,13 @@ var _pot_tap: Control
 var _round_inputs: Array = []
 var _collecting := false
 
+## The QA switch for the emulator recordings (gather_qa_apk.sh GATHER_QA_ENTRY=kitchen): rounds play themselves at this
+## skill, in debug builds only; a delivered package never has it.
+const AUTOPLAY_SETTING := "sensen/dev/cook_autoplay"
+
 func _init(room_) -> void:
 	room = room_
+	if OS.is_debug_build() and ProjectSettings.has_setting(AUTOPLAY_SETTING): autoplay = float(ProjectSettings.get_setting(AUTOPLAY_SETTING))
 
 func is_open() -> bool: return phase != Phase.IDLE
 
