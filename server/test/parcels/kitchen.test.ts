@@ -108,7 +108,7 @@ describe('kitchen commands (C-224)', () => {
     expect(run(home({ wild_herb: 6 }), [cook('herbal_tea')], T0).kitchen.pots[0]).toEqual(a);
     const started = run(home({ wild_herb: 3 }), [cook('herbal_tea')], T0);
     const inputs = botInputs(started.kitchen.pots[0].game, 0, 7);
-    const withInputs = run(started, [{ type: 'cook_inputs', stove: 1, inputs }], T0 + 9000);
+    const withInputs = run(started, [{ type: 'cook_inputs', stove: 1, inputs }], started.kitchen.pots[0].ready_at);
     const harder = structuredClone(rules);
     harder.kitchen!.games.heat.perfect_pct = 100;
     harder.kitchen!.games.heat.good_pct = 100;
@@ -252,6 +252,8 @@ describe('kitchen over HTTP (C-224)', () => {
     expect(reread.farm.kitchen).toEqual(started.json().parcel.farm.kitchen);
     const pot = reread.farm.kitchen.pots[0];
     const inputs = botInputs(pot.game, 0, 3);
+    // Reported once the round is over (the server takes no input later than the pot has been on the stove).
+    clock = pot.started_at + pot.game.duration_ms;
     expect((await send(version, [{ type: 'cook_inputs', stove: 1, inputs }])).statusCode).toBe(200);
     version += 1;
     clock = pot.ready_at - 1;

@@ -1287,7 +1287,8 @@ func eat_selected() -> void:
 
 ## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it.
 func reload() -> void:
-	if store == null or busy: return
+	if store == null: return
+	while busy and is_inside_tree(): await get_tree().process_frame
 	busy = true
 	var result: Dictionary = await store.read()
 	busy = false

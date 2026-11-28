@@ -89,7 +89,9 @@ for (const [recipe, bag] of [['carrot_cake', { crop_carrot: 2 }], ['herbal_tea',
 {
   const c = cooking('carrot_cake', { crop_carrot: 2 });
   add('inputs are taken once: a second report is refused', c.s,
-    [{ type: 'cook_inputs', stove: 1, inputs: c.inputs[0] } as FarmCommand, { type: 'cook_inputs', stove: 1, inputs: [] } as FarmCommand], T0 + 5000);
+    [{ type: 'cook_inputs', stove: 1, inputs: c.inputs[0] } as FarmCommand, { type: 'cook_inputs', stove: 1, inputs: [] } as FarmCommand], c.pot.ready_at);
+  add('inputs later than the pot has been cooking are dropped (a whole round sent at once right after cooking)', c.s,
+    [{ type: 'cook_inputs', stove: 1, inputs: c.inputs[0] } as FarmCommand], T0 + 2500);
   add('inputs of the wrong shape are dropped, the rest kept', c.s,
     [{ type: 'cook_inputs', stove: 1, inputs: [1000, 'x', [1, 2], -5, 2000.5, 3000] } as FarmCommand], T0 + 5000);
   add('no pot on the stove: inputs and collecting are refused', home(), [{ type: 'collect_dish', stove: 1 } as FarmCommand], T0);

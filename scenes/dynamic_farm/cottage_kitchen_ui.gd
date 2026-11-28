@@ -55,7 +55,9 @@ var _wait_pot: Control
 var _timer: Control
 var _pot_tap: Control
 var _round_inputs: Array = []
+var _round_stove := 0
 var _collecting := false
+var _cooking := false
 
 ## The QA switch for the emulator recordings (gather_qa_apk.sh GATHER_QA_ENTRY=kitchen): rounds play themselves at this
 ## skill, in debug builds only; a delivered package never has it.
@@ -127,7 +129,7 @@ func back() -> bool:
 			else: _ask_stop()
 			return true
 		Phase.REVEAL:
-			if is_instance_valid(reveal): reveal.dismissed.emit()
+			if is_instance_valid(reveal): reveal.dismiss()
 			return true
 		Phase.DONE: return true
 	close()
@@ -171,7 +173,7 @@ func _show_switch(on: bool) -> void:
 
 ## ‹ / › : the camera pans to the next burner (0.25 s ease, SEN-C-220 §2) and the card and drawer follow it.
 func switch(step: int) -> void:
-	if phase not in [Phase.COMPOSE, Phase.WAIT]: return
+	if phase not in [Phase.COMPOSE, Phase.WAIT] or _cooking or _collecting: return
 	var to := clampi(stove + step, 1, room.stove_count())
 	if to == stove: return
 	stove = to
@@ -280,8 +282,12 @@ func _on_cook(recipe: String, pick: Dictionary) -> void:
 	var command := {"type": "cook", "stove": stove, "recipe": recipe}
 	if not pick.is_empty(): command.pick = pick
 	drawer.cook_button.phase = CommandLifecycle.State.SUBMITTING
+	_cooking = true
+	_show_switch(false)
 	var result: Dictionary = await room.send(command)
+	_cooking = false
 	if phase != Phase.COMPOSE: return
+	_show_switch(true)
 	if not result.get("ok", false):
 		drawer.cook_button.phase = CommandLifecycle.State.IDLE
 		room.toast(_refusal(str(result.get("code", ""))))
@@ -440,7 +446,8 @@ func _on_round_over(inputs: Array) -> void:
 	if is_instance_valid(_banner): _banner.queue_free()
 	phase = Phase.DONE
 	_round_inputs = inputs
-	room.send({"type": "cook_inputs", "stove": stove, "inputs": inputs})
+	_round_stove = stove
+	_report(stove, inputs)
 	var shell: Dictionary = Glyphs.fx().get("shell", {})
 	_done = _done_stamp(game.results(), game.score_line())
 	_layer.add_child(_done)
@@ -450,6 +457,15 @@ func _on_round_over(inputs: Array) -> void:
 	await room.get_tree().create_timer((float(shell.get("done_stamp_ms", 350)) + float(shell.get("done_hold_ms", 900))) / 1000.0).timeout
 	if phase != Phase.DONE: return
 	_wait()
+
+## Reports a round's inputs; a lost reply (no network, or the save moved on: the refusal brings the save) is tried again,
+## twice more, so a played round is not judged on nothing.
+func _report(at: int, inputs: Array) -> void:
+	for attempt in 3:
+		var result: Dictionary = await room.send({"type": "cook_inputs", "stove": at, "inputs": inputs})
+		if result.get("ok", false) or str(result.get("code", "")) not in ["NETWORK", "VERSION_CONFLICT"]: return
+		if not is_instance_valid(room) or not room.is_inside_tree(): return
+		await room.get_tree().create_timer(0.5 * (attempt + 1)).timeout
 
 func _done_stamp(results: Array, score: String) -> Control:
 	var p := PanelContainer.new()
@@ -531,7 +547,7 @@ func _wait() -> void:
 ## Chop Rhythm none; each in the round's colour (judged here on what was reported, for show only).
 func _ticks(p: Dictionary) -> Array:
 	var plan: Dictionary = p.game
-	var inputs: Array = p.inputs if p.get("inputs") is Array else _round_inputs
+	var inputs: Array = p.inputs if p.get("inputs") is Array else (_round_inputs if _round_stove == stove else [])
 	var r := CookGames.judge(plan, inputs)
 	var out: Array = []
 	match str(plan.kind):
@@ -568,9 +584,14 @@ func collect() -> void:
 	var p := pot()
 	if p.is_empty() or room.server_now() < int(p.ready_at): return
 	_collecting = true
+	var at := stove
 	var before: Dictionary = room.farm.get("bag", {}).duplicate()
-	var result: Dictionary = await room.send({"type": "collect_dish", "stove": stove})
+	var result: Dictionary = await room.send({"type": "collect_dish", "stove": at})
 	_collecting = false
+	# Closed or moved on while the reply was on its way: the dish is in the bag all the same, nothing to reveal here.
+	if phase != Phase.WAIT or stove != at or _layer == null:
+		if result.get("ok", false): room.toast("Bag · %s" % KitchenCopy.dish_name(str(p.recipe)))
+		return
 	if not result.get("ok", false):
 		room.toast("Not ready yet" if str(result.get("code", "")) == "NOT_READY" else _refusal(str(result.get("code", ""))))
 		return
@@ -589,7 +610,7 @@ func collect() -> void:
 ## cabinet with SEN-C-225); then the drawer comes back for the next pot.
 func _stash(dish: String) -> void:
 	var shell: Dictionary = Glyphs.fx().get("shell", {})
-	if is_instance_valid(reveal):
+	if is_instance_valid(reveal) and reveal.plate != null:
 		var plate: Control = reveal.plate
 		var view: Vector2 = room.get_viewport().get_visible_rect().size
 		var tw := plate.create_tween().set_parallel(true)

@@ -331,7 +331,11 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			var p := pot_on(next, int(c.stove))
 			if p.is_empty(): return {"code": "NO_POT", "detail": {"stove": int(c.stove)}}
 			if p.inputs != null: return {"code": "INPUTS_SENT", "detail": {"stove": int(c.stove)}}
-			var kept: Array = (c.inputs as Array).filter(func(v): return CookGames.input_shape(str(p.game.kind), v)).slice(0, int(p.game.max_inputs))
+			# Never later than the pot has been on the stove (server kitchen.ts): a whole round of cue-exact inputs sent
+			# right after cooking is not taken.
+			var played := now - int(p.started_at)
+			var kept: Array = (c.inputs as Array).filter(func(v): return CookGames.input_shape(str(p.game.kind), v) \
+				and int(v[0] if v is Array else v) <= played).slice(0, int(p.game.max_inputs))
 			p.inputs = CookGames.ints(kept)
 		"collect_dish":
 			var p := pot_on(next, int(c.stove))

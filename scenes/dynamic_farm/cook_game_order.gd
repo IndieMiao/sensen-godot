@@ -71,7 +71,7 @@ func _build_tray() -> void:
 
 ## The player taps `item` on the tray now (tests and the QA autoplay call it too).
 func press(item: String) -> void:
-	if not running or done or _added.has(item) or not (plan.tray as Array).has(item): return
+	if not can_input() or _added.has(item) or not (plan.tray as Array).has(item): return
 	var t := elapsed()
 	if t > int(plan.duration_ms): return
 	inputs.append([t, item])

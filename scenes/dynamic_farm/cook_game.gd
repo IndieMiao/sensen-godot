@@ -23,6 +23,8 @@ var inputs: Array = []
 var clock := Callable(Time, &"get_ticks_msec")
 var running := false
 var done := false
+## When the round ended (ms from begin()): its full time, or earlier when the player stopped.
+var stopped_at := 0
 var _t0 := 0
 
 func _init(plan_: Dictionary) -> void:
@@ -34,6 +36,11 @@ func _init(plan_: Dictionary) -> void:
 func begin() -> void:
 	_t0 = int(clock.call())
 	running = true
+
+## Whether another input counts: the round is on and the judge's max_inputs is not reached (past it the server drops
+## them, so the live game takes none either).
+func can_input() -> bool:
+	return running and not done and inputs.size() < int(plan.get("max_inputs", 0))
 
 ## Milliseconds since begin().
 func elapsed() -> int:
@@ -49,6 +56,7 @@ func _process(_dt: float) -> void:
 ## Ends the round now (time up, or the player stopped): `finished` with what was played.
 func stop() -> void:
 	if done: return
+	stopped_at = mini(elapsed(), int(plan.duration_ms))
 	done = true
 	running = false
 	_ended()

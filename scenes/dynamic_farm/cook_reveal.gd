@@ -64,11 +64,15 @@ func _ready() -> void:
 func _process(_dt: float) -> void: queue_redraw()
 
 func _gui_input(e: InputEvent) -> void:
-	if _gone: return
 	if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
-		_gone = true
 		accept_event()
-		dismissed.emit()
+		dismiss()
+
+## Sends the plate on once (a tap, or Back).
+func dismiss() -> void:
+	if _gone: return
+	_gone = true
+	dismissed.emit()
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0, 0, 0, 0.45))

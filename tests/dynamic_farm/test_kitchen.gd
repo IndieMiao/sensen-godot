@@ -29,6 +29,7 @@ func _run() -> void:
 	_cases()
 	_games()
 	_saves()
+	await _games_live()
 	_store()
 	print("KITCHEN_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
@@ -96,6 +97,58 @@ func _games() -> void:
 	_check(same_plans == shared.games.size(), "game cases: every plan the server's (%d/%d)" % [same_plans, shared.games.size()])
 	_check(same_results == runs, "game cases: every judgement the server's (%d/%d)" % [same_results, runs])
 
+## The live rounds judge as the server: each kind played to a pattern, its Done! dots against the server's judge; Heat
+## Control stopped early turns the pot Off and counts the rest as the judge will; past max_inputs nothing more is taken.
+func _games_live() -> void:
+	var games: Dictionary = ParcelFarm.rules().kitchen.games
+	var now := [0]
+	var clock := func() -> int: return now[0]
+	# Heat, stopped a third of the way in on High.
+	var heat_plan := CookGames.plan_game(games, "heat", {"tier": 1, "stages": ["sear", "grill"]}, 77)
+	var heat: Control = load("res://scenes/dynamic_farm/cook_game_heat.gd").new(heat_plan)
+	heat.clock = clock
+	root.add_child(heat)
+	heat.begin()
+	heat.set_heat(3)
+	now[0] = int(heat_plan.duration_ms) / 3
+	heat._process(0.0)
+	heat.stop()
+	var judged := CookGames.judge(heat_plan, heat.inputs)
+	_check(heat.inputs.back() == [now[0], 0], "heat stopped early: the pot goes Off where it stopped (%s)" % [heat.inputs])
+	_check(heat.stage_scores() == judged.detail.stages, "heat stopped early: Done! per stage %s, the server %s" % [heat.stage_scores(), judged.detail.stages])
+	heat.queue_free()
+	# Chop: a tap on every note, then more than max_inputs taps are not all taken.
+	var chop_plan := CookGames.plan_game(games, "chop", {"tier": 1, "bars": ["crop_carrot", "crop_carrot"]}, 78)
+	var chop: Control = load("res://scenes/dynamic_farm/cook_game_chop.gd").new(chop_plan)
+	chop.clock = clock
+	now[0] = 0
+	root.add_child(chop)
+	chop.begin()
+	for n in chop_plan.notes:
+		now[0] = int(n)
+		chop.chop()
+	_check(CookGames.judge_chop(chop_plan, chop.inputs).tier == 2 and chop.results().all(func(g): return g == "perfect"),
+		"chop on every note: Perfect, every bar's dot gold")
+	for i in 200: chop.chop()
+	_check(chop.inputs.size() == int(chop_plan.max_inputs), "chop: no more than max_inputs taps are taken (%d)" % chop.inputs.size())
+	chop.queue_free()
+	# Order: each step at its cue.
+	var order_plan := CookGames.plan_game(games, "order", {"tier": 1, "steps": ["water", "crop_potato", "crop_cabbage"]}, 79)
+	var order: Control = load("res://scenes/dynamic_farm/cook_game_order.gd").new(order_plan)
+	order.clock = clock
+	now[0] = 0
+	root.add_child(order)
+	order.begin()
+	for i in (order_plan.steps as Array).size():
+		now[0] = int(order_plan.cues[i])
+		order.press(str(order_plan.steps[i]))
+	order.press(str(order_plan.decoy))
+	var r := CookGames.judge_order(order_plan, order.inputs)
+	_check(order.results() == ["perfect", "perfect", "perfect"] and r.detail.grades == order.results() and int(r.detail.decoys) == 1,
+		"order: on every cue the steps are Perfect as the judge grades them, the decoy counted (%s)" % [r])
+	order.queue_free()
+	await process_frame
+
 ## A pot mid-cook, its inputs and the day's meals read back as written; the reread save collects the same dish.
 func _saves() -> void:
 	var rules := ParcelFarm.rules()
@@ -104,7 +157,7 @@ func _saves() -> void:
 	_check(r.ok and r.state.kitchen.pots.size() == 1 and int(r.state.energy.value) == 125, "saves: a cake on the stove, the tea eaten (+25)")
 	var pot: Dictionary = r.state.kitchen.pots[0]
 	var notes: Array = pot.game.notes
-	var r2 := ParcelFarm.apply(rules, r.state, [{"type": "cook_inputs", "stove": 1, "inputs": notes.duplicate()}], T0 + 4000)
+	var r2 := ParcelFarm.apply(rules, r.state, [{"type": "cook_inputs", "stove": 1, "inputs": notes.duplicate()}], int(pot.ready_at))
 	var reread := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(r2.state)))
 	_check(JSON.stringify(reread, "", true) == JSON.stringify(r2.state, "", true), "saves: the pot, its inputs and the day's meals read back as written")
 	var a := ParcelFarm.apply(rules, r2.state, [{"type": "collect_dish", "stove": 1}], int(pot.ready_at))

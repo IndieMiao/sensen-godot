@@ -50,7 +50,7 @@ func _bar_of(t: int) -> int:
 
 ## The player chops now (a tap on the board; tests and the QA autoplay call it too).
 func chop() -> void:
-	if not running or done: return
+	if not can_input(): return
 	var t := elapsed()
 	if t > int(plan.duration_ms): return
 	inputs.append(t)

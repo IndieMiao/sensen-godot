@@ -70,7 +70,7 @@ func _refresh_keys() -> void:
 
 ## The player turns the heat to `h` now (tests and the QA autoplay call it too): it holds from the next tick.
 func set_heat(h: int) -> void:
-	if not running or done or h == heat or h < 0 or h > 3: return
+	if not can_input() or h == heat or h < 0 or h > 3: return
 	var t := elapsed()
 	if t > int(plan.duration_ms): return
 	inputs.append([t, h])
@@ -110,6 +110,21 @@ func _step(t: int) -> void:
 		l.add_theme_color_override(&"font_color", Glyphs.color("ui_primary") if i == now else UiTokens.COLOR_TEXT_SECONDARY)
 	var target := float(Glyphs.fx().get("heat", {}).get("flame_scale", [0, 0.6, 0.85, 1.1])[_effective])
 	_flames = lerpf(_flames, target, 0.2)
+
+## Stopped early (Stop cooking?, leaving): the pot goes Off from here (`[t, 0]`, the rest of the round counts as missed,
+## SEN-C-222 §1), and the rest of the round is stepped as the judge will step it, so Done! says what the server will.
+func _ended() -> void:
+	var t := stopped_at
+	if t >= int(plan.duration_ms): return
+	if heat != 0 and inputs.size() < int(plan.max_inputs):
+		inputs.append([t, 0])
+		_pending.append([CookGames.tdiv(t, int(plan.tick_ms)) + 1, 0])
+		heat = 0
+		_refresh_keys()
+	var auto := _auto_skill
+	_auto_skill = -1.0
+	_step(int(plan.duration_ms))
+	_auto_skill = auto
 
 ## Per stage, the share of judged ticks in its band (%), as the judge's detail.stages.
 func stage_scores() -> Array:

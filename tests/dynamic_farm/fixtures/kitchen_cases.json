@@ -5481,13 +5481,287 @@
      "inputs": []
     }
    ],
-   "now": 1795406405000,
+   "now": 1795406415708,
    "expect": {
     "ok": false,
     "index": 1,
     "code": "INPUTS_SENT",
     "detail": {
      "stove": 1
+    }
+   }
+  },
+  {
+   "name": "inputs later than the pot has been cooking are dropped (a whole round sent at once right after cooking)",
+   "farm": {
+    "v": 1,
+    "buildings": [
+     {
+      "id": 1,
+      "type": "cottage",
+      "model": "cottage",
+      "x": 10,
+      "y": 10,
+      "width": 3,
+      "depth": 3,
+      "rotation": 0,
+      "built_at": 1795402800000
+     }
+    ],
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795402800000
+    },
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1
+    },
+    "welcomed_at": 1795402800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "drops": [],
+    "drop_seq": 0,
+    "pail_water": 0,
+    "grants": {},
+    "level": 1,
+    "board": {
+     "slots": [
+      {
+       "req": {
+        "id": 1,
+        "template": "stone_order",
+        "item": "stone",
+        "qty": 5,
+        "bonus": 10,
+        "drawn_at": 1795402800000,
+        "status": "open"
+       },
+       "refill_at": 1795402800000
+      },
+      {
+       "req": {
+        "id": 2,
+        "template": "timber_run",
+        "item": "wood",
+        "qty": 4,
+        "bonus": 10,
+        "drawn_at": 1795402800000,
+        "status": "open"
+       },
+       "refill_at": 1795402800000
+      }
+     ],
+     "seq": 2,
+     "day": null,
+     "done_today": 0,
+     "bonus_today": 0
+    },
+    "requests_done": 0,
+    "seed_aid_day": null,
+    "kitchen": {
+     "pots": [
+      {
+       "stove": 1,
+       "recipe": "carrot_cake",
+       "items": {
+        "crop_carrot": 2
+       },
+       "started_at": 1795406400000,
+       "ready_at": 1795406415708,
+       "game": {
+        "kind": "chop",
+        "seed": 344180542,
+        "duration_ms": 10708,
+        "notes": [
+         1112,
+         1668,
+         2224,
+         2780,
+         3058,
+         3336,
+         3892,
+         4448,
+         5004,
+         5282,
+         5560,
+         5838,
+         6116,
+         6672,
+         7228,
+         7784,
+         8062,
+         8340,
+         8896,
+         9452
+        ],
+        "bars": [
+         {
+          "item": "crop_carrot",
+          "from_ms": 1112
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 3336
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 5560
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 7784
+         }
+        ],
+        "beat_ms": 556,
+        "lead_ms": 1112,
+        "perfect_ms": 70,
+        "good_ms": 150,
+        "perfect_pct": 97,
+        "good_pct": 66,
+        "max_inputs": 120
+       },
+       "inputs": null
+      }
+     ],
+     "upgrades": {},
+     "cook_seq": 1,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     }
+    },
+    "energy": {
+     "value": 200,
+     "at": 1795406400000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "cook_inputs",
+     "stove": 1,
+     "inputs": [
+      1128,
+      1680,
+      2208,
+      2809,
+      3054,
+      3362,
+      3876,
+      4414,
+      5012,
+      5294,
+      5572,
+      5841,
+      6133,
+      6672,
+      7236,
+      7772,
+      8046,
+      8323,
+      8875,
+      9458
+     ]
+    }
+   ],
+   "now": 1795406402500,
+   "expect": {
+    "ok": true,
+    "bag": {
+     "hoe_starter": 1
+    },
+    "energy": {
+     "value": 200,
+     "at": 1795406402500,
+     "rested_on": null
+    },
+    "coins": 0,
+    "kitchen": {
+     "pots": [
+      {
+       "stove": 1,
+       "recipe": "carrot_cake",
+       "items": {
+        "crop_carrot": 2
+       },
+       "started_at": 1795406400000,
+       "ready_at": 1795406415708,
+       "game": {
+        "kind": "chop",
+        "seed": 344180542,
+        "duration_ms": 10708,
+        "notes": [
+         1112,
+         1668,
+         2224,
+         2780,
+         3058,
+         3336,
+         3892,
+         4448,
+         5004,
+         5282,
+         5560,
+         5838,
+         6116,
+         6672,
+         7228,
+         7784,
+         8062,
+         8340,
+         8896,
+         9452
+        ],
+        "bars": [
+         {
+          "item": "crop_carrot",
+          "from_ms": 1112
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 3336
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 5560
+         },
+         {
+          "item": "crop_carrot",
+          "from_ms": 7784
+         }
+        ],
+        "beat_ms": 556,
+        "lead_ms": 1112,
+        "perfect_ms": 70,
+        "good_ms": 150,
+        "perfect_pct": 97,
+        "good_pct": 66,
+        "max_inputs": 120
+       },
+       "inputs": [
+        1128,
+        1680,
+        2208
+       ]
+      }
+     ],
+     "upgrades": {},
+     "cook_seq": 1,
+     "meals": {
+      "day": null,
+      "energy": 0,
+      "eaten": {}
+     }
     }
    }
   },

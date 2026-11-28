@@ -70,7 +70,9 @@ func _run() -> void:
 	var router := Router.new()
 	RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
-	store.now_ms = func() -> int: return clock[0]
+	# The save's clock runs with real time (a round's inputs are taken up to how long the pot has cooked), plus jumps.
+	var started := Time.get_ticks_msec()
+	store.now_ms = func() -> int: return clock[0] + Time.get_ticks_msec() - started
 	var farm := ParcelFarm.empty_state()
 	farm.welcomed_at = T0
 	farm.bag = {"blueprint_cottage": 1}
@@ -161,13 +163,13 @@ func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String)
 	pot = Kitchen.pot_on(room.farm, 1)
 	_check(pot.get("inputs") is Array and not (pot.inputs as Array).is_empty(), "%s: the round's inputs are in the save" % recipe)
 	var want := CookGames.judge(pot.game, pot.inputs)
-	clock[0] = int(pot.ready_at) + 10
-	room.clock_offset = clock[0] - int(Time.get_unix_time_from_system() * 1000.0)
+	clock[0] += int(pot.ready_at) + 10 - int(store.now_ms.call())
+	room.clock_offset = int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)
 	k.collect()
 	_check(await _wait_for(func(): return k.phase == k.Phase.REVEAL), "%s: collecting reveals the dish" % recipe)
 	var dish := Kitchen.dish_id(recipe, int(want.tier))
 	_check(int(room.farm.bag.get(dish, 0)) >= 1 and int(k.reveal.quality) == int(want.tier),
 		"%s: the dish is the server's replay (%s), the reveal shows it" % [recipe, dish])
 	_check(int(want.tier) >= 1, "%s: a sharp hand cooks at least Good (%d)" % [recipe, int(want.tier)])
-	k.reveal.dismissed.emit()
+	k.reveal.dismiss()
 	await _wait_for(func(): return k.phase == k.Phase.COMPOSE, 5.0)

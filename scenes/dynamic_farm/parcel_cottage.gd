@@ -423,6 +423,7 @@ func open_bag(focus := "") -> void:
 	_bag.body.add_child(_bag_line)
 	_eat = UiCommandButton.new("Eat", UiCommandButton.Kind.PRIMARY, true)
 	_eat.name = "Eat"
+	_eat.sends = true
 	_eat.visible = false
 	_eat.activated.connect(_on_eat)
 	_bag.body.add_child(_eat)
@@ -480,7 +481,7 @@ func pick_bag_item(id: String) -> void:
 
 func _on_eat() -> void:
 	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now())
-	if eat.is_empty() or str(eat.reason) != "": return
+	if eat.is_empty() or str(eat.reason) != "" or busy: return
 	var before := energy_now()
 	var result := await send(eat.command)
 	if result.get("ok", false):
@@ -498,7 +499,9 @@ func leave() -> void:
 		_pending_pop = true
 		_pop.call_deferred()
 
+## After the commands on their way (a round's inputs sent as the kitchen closed): the farm reads the save once they landed.
 func _pop() -> void:
+	while busy and is_inside_tree(): await get_tree().process_frame
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.top_instance() == self: router.pop_instance()
 

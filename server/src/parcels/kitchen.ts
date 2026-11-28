@@ -6,6 +6,7 @@
  * - cook：在第 stove 口空灶开一锅 recipe，扣原料（“任意普通鱼”这类按组的原料，pick 指定用哪一种，不指定就挑售价最低、
  *   其次背包里最多的），服务端生成种子和这一局的局面（cook_games.ts），存在锅上。
  * - cook_inputs：上报这一锅小游戏的输入，只收一次；中途离开时已上报的照算，没做的算失误；不报就按没有输入判。
+ *   输入的时刻（开局后第几毫秒）不能晚于服务端此刻离开锅的时间，晚于的丢掉：开锅后马上报一整局“正好压点”的输入拿不到完美。
  * - collect_dish：到时间后出锅，按锅上的局面和输入重放判定品质（0 普通、1 好、2 完美），菜进背包：
  *   物品编号照 P0，dish_<菜>、dish_<菜>@good、dish_<菜>@perfect。
  * - eat：吃背包里的一份菜。体力满时不能吃；回的体力按菜档和品质（tiers.energy），同一道菜当天第 2 份回一半（向上取整）、
@@ -275,9 +276,13 @@ export function parseKitchenCommand(c: Record<string, unknown>): KitchenCommand 
       }
       return out;
     }
-    case 'cook_inputs':
+    case 'cook_inputs': {
       if (!stove() || !Array.isArray(c.inputs) || c.inputs.length > MAX_INPUTS) return null;
-      return { type: 'cook_inputs', stove: c.stove as number, inputs: structuredClone(c.inputs) };
+      // 只留一层的数和字符串（[毫秒, 料或火力] 或 毫秒），嵌套再深的不复制，形状在执行时按玩法再核。
+      const flat = (v: unknown) => typeof v === 'number' || typeof v === 'string';
+      const inputs = c.inputs.map(v => Array.isArray(v) ? (v.length === 2 && flat(v[0]) && flat(v[1]) ? [v[0], v[1]] : null) : flat(v) ? v : null);
+      return { type: 'cook_inputs', stove: c.stove as number, inputs };
+    }
     case 'collect_dish':
       return stove() ? { type: 'collect_dish', stove: c.stove as number } : null;
     case 'eat':
@@ -327,7 +332,8 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
       const p = pot(c.stove);
       if (!p) return { code: 'NO_POT', detail: { stove: c.stove } };
       if (p.inputs !== null) return { code: 'INPUTS_SENT', detail: { stove: c.stove } };
-      p.inputs = c.inputs.filter(v => inputShape(p.game.kind, v)).slice(0, p.game.max_inputs);
+      const played = now - p.started_at;
+      p.inputs = c.inputs.filter(v => inputShape(p.game.kind, v) && (Array.isArray(v) ? v[0] : v) as number <= played).slice(0, p.game.max_inputs);
       return null;
     }
     case 'collect_dish': {
