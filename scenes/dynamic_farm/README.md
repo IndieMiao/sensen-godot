@@ -192,6 +192,15 @@ holds Lv2's Timber and Stone, `upgrade` (at Scott's) after; nothing once the far
 the phone's task rows follow (`ParcelTasks`: GET STARTED, TOWN, YOUR FARM). A tap on the coop's floor offers the
 nearest feeder's Feed and walks there on the press. Copy: `docs/plans/C-175.md`.
 
+0.4.6 (C-190, the run-through of 0.4.6's content) goes on past Lv1: no request delivered yet -> `request` (the Request
+Board in Washington Square); then the barn: short of its 600 coins -> `barn_coins`, else `barn_blueprint` (Scott), the
+blueprint in the bag -> `gather_barn` until its Timber and Stone are there, then `barn` (Blueprints); then the sheep pen:
+its blueprint in the bag -> `gather_pen` / `sheep_pen`; else `feed_cows` first whenever the cows give nothing and the bag
+holds their feed (the barn's `livestock.feed`, 5 corn since C-231), then short of 15 requests -> `pen_requests`, below Lv3 -> the upgrade's steps, short of 1,200
+coins -> `pen_coins`, else `pen_blueprint`; a pen with no wool from it yet -> `gather_herbs` / `feed_sheep`; nothing once there is wool.
+Sold wool leaves no trace, so the parcel drops that step once the device saw every row done. The phone adds REQUESTS &
+ANIMALS (`Deliver a request`, `Build the Barn`, `Build the Sheep Pen`, `Feed the sheep`). Copy: `docs/plans/C-190.md`.
+
 ## Blueprint book (C-228, 0.4.7)
 
 The owner's SEN-C-214 (building was linear, one `Build <name>` key at the bottom left, the rules' first type whose
@@ -209,8 +218,8 @@ flashes the short tile, nothing more. `No blueprints` alone when the bag has non
 type's placement (`begin_placement(type)`), with the type's name in a dark glass chip under the avatar; Rotate turns
 the model over 160 ms ease-out (the spot is judged at once). Build lands back on the farm; Cancel and Android Back in a
 preview go back to the book where it was scrolled; Back in the book closes it. The camera and the player stay as they
-are while placing (R1). Blueprints are no longer on the quick bar (D4; still in the bag). The guide's build, well and
-coop lines point at Blueprints (draft copy, PM finalises it, C-45). The server already took any blueprint in any order;
+are while placing (R1). Blueprints are no longer on the quick bar (D4; still in the bag). The guide's build, well, coop,
+barn and sheep pen lines point at Blueprints (draft copy, PM finalises it, C-45). The server already took any blueprint in any order;
 `server/test/parcels/farm.test.ts` and `parcels.test.ts` pin it and that a missing blueprint, a taken spot and short
 materials refuse the whole batch with the save unchanged. The Arrange key, moving and storing: SEN-C-229, below.
 Tests: `tests/dynamic_farm/test_blueprint_book.gd`; emulator package `GATHER_QA_ENTRY=book`. Notes: `docs/plans/C-228.md`.
