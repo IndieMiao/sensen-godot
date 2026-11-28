@@ -68,6 +68,11 @@ const ROUTE_STUCK_RATIO := 0.2
 const ROUTE_STUCK_S := 0.5
 ## Standing this close to a cell (centre to centre, in cells) is close enough to work it.
 const REACH_CELLS := 1.5
+## C-246: where the right wrist grips a herb's stem in `labour_pluck` (measured on the rig at the grip, 0.26–0.57 s):
+## this far ahead of the gatherer and this far to their right (m). A pull first steps the gatherer up to stand so.
+const PULL_GRIP := Vector2(0.2, 0.14)
+## Samples along the straight step-in checked for open ground (the walk's own collision, never through a prop).
+const PULL_STEP_SAMPLES := 16
 ## The pail (C-153's art; C-151 wires it in): the pail in the right hand (BucketGesture, a child of the rig beside its
 ## Skeleton3D) and its actions, added to the rig's AnimationPlayer as the `pail` library. Fill draws at the well,
 ## Water pours on one cell; the pail shows only while one of them plays.
@@ -1152,8 +1157,11 @@ func _put_pail_away() -> void:
 ## C-236: one gathering hit of `kind` (tree, rock, flower, bush, weed) facing `cells`: its clip from the start (each
 ## press re-arms it), the axe or the pick in hand (none for a pull), the player held still for the clip. Returns the
 ## clip's length; without the clip (no rig) the main farm's labour clip of its fallback for the cycle's length.
-func gesture(kind: String, cells: Array) -> float:
-	_face_cells(cells)
+func gesture(kind: String, cells: Array, toward = null) -> float:
+	if toward is Vector3 and not (toward as Vector3).is_zero_approx():
+		_facing = (toward as Vector3).normalized()
+		_actor.look_at(_actor.position + _facing, Vector3.UP)
+	else: _face_cells(cells)
 	var clip := GatherFx.clip(kind)
 	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
@@ -1173,6 +1181,32 @@ func gesture(kind: String, cells: Array) -> float:
 	var length := player.get_animation(clip).length
 	_labour_left = length
 	return length
+
+## C-246 (V-786, SEN-C-234 README §5): before a pull the gatherer steps straight up to the herb or weed at `at`, so
+## the hand closes on its stem instead of crouching up to a metre off; along open ground only (the walk's collision),
+## at walking speed. Returns the direction to face it with ("cancelled" as a zero vector when the stick took over).
+func step_to_plant(at: Vector3) -> Vector3:
+	var to: Vector3 = at - _walk.position
+	to.y = 0.0
+	var toward: Vector3 = to.normalized() if to.length() > 0.01 else _facing
+	# The stem is ahead and to the right of the gatherer (PULL_GRIP), so they face that much to the left of it; the spot
+	# to stand on is then on the straight line to it, PULL_GRIP's length short of it (again from there: no step).
+	var forward: Vector3 = toward.rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x))
+	var goal: Vector3 = at - toward * PULL_GRIP.length()
+	goal.y = _walk.position.y
+	# The furthest point of the straight line that is still open ground (a yard weed may stand in the walk).
+	var from: Vector3 = _walk.position
+	var stand: Vector3 = from
+	for i in range(1, PULL_STEP_SAMPLES + 1):
+		var p: Vector3 = from.lerp(goal, float(i) / PULL_STEP_SAMPLES)
+		if not _walk.clear_position(p): break
+		stand = p
+	if stand.distance_to(from) > 0.02:
+		if not _route.is_empty(): _end_route("cancelled")
+		_route = [stand]
+		_route_stuck_s = 0.0
+		if await approach_finished == "cancelled": return Vector3.ZERO
+	return forward
 
 ## The hit was cut short (the stick moved before contact, or after it to skip the follow-through): the player is free.
 func cut_labour() -> void:

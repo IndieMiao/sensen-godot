@@ -144,7 +144,7 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	farming.pick(cell)
 	await process_frame
 	await process_frame
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false}
 	var start: Vector3 = scene._walk.position
 	var version: int = farming.farm_version
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
@@ -158,12 +158,84 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		if scene._labour_left > 0.0 and farming.farm_version != version: seen.early = true
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		if farming.swinging: seen.verbs[farming._key.verb] = true
+		seen.trace.append(_key_look(farming))
 		await process_frame
 	_check(not farming.busy and not farming.swinging, "a press finishes")
 	farming._key.released.emit()
 	await process_frame
+	# C-246: the key goes on being watched while the stage still plays the object out (a yard tree fading away).
+	var idle := Time.get_ticks_msec() + 3000
+	while farming.gather_stage != null and (farming.gather_stage.active() or _fading(farming)) and Time.get_ticks_msec() < idle:
+		seen.trace.append(_key_look(farming))
+		if farming._key.verb == "Till" and _fading(farming): seen.till_while_fading = true
+		await process_frame
+	for _i in 3:
+		seen.trace.append(_key_look(farming))
+		await process_frame
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
+
+## C-246: what the key shows this frame: [verb, state, badge path] (the badge's file, "" for none).
+func _key_look(farming: Node) -> Array:
+	var badge: Texture2D = farming._keys.tool_icon
+	return [farming._key.verb, farming._key.state, badge.resource_path.get_file() if badge != null else ""]
+
+## A target the stage let go of is still fading out (GatherStage.vanish keeps it a child until its tween ends).
+func _fading(farming: Node) -> bool:
+	for child in farming.gather_stage.get_children():
+		if child is Node3D and child.name.begins_with("GatherTarget"): return true
+	return false
+
+## Consecutive equal entries of `trace` folded: [[entry, frames], ...].
+func _runs(trace: Array) -> Array:
+	var out := []
+	for look in trace:
+		if not out.is_empty() and out.back()[0] == look: out.back()[1] += 1
+		else: out.append([look, 1])
+	return out
+
+## C-246 (V-770 ①): a yard weed's pull waiting out the 0.9 s after another hit: the stick meanwhile ends the press
+## with the weed standing as it was (not gripped and stretched up), nothing in the hand, nothing sent.
+func _weed_waits(farming: Node) -> void:
+	var weed := {}
+	for item: Dictionary in farming._core_plan.layout:
+		if str(load("res://modules/dynamic_farm/gather_fx.gd").core(str(item.get("role", ""))).get("kind", "")) == "weed" \
+				and not farming._removed.has(item.cell):
+			weed = item
+			break
+	_check(not weed.is_empty(), "the yard has a weed")
+	if weed.is_empty(): return
+	var cells: Array = weed.get("cells", [weed.cell])
+	_check(await scene.approach(cells) == "ok", "the player stands beside the weed")
+	farming.pick(weed.cell)
+	await process_frame
+	await process_frame
+	_check(farming._key.verb == "Pull", "the weed's key reads Pull (%s)" % farming._key.verb)
+	var version: int = farming.farm_version
+	var played: int = farming.gather_stage.played.size()
+	# A hit lands just as the press comes (a little ahead, so the wait outlasts the step up to the weed).
+	farming._last_contact_ms = Time.get_ticks_msec() + 600
+	farming._key.pressed_down.emit()
+	farming._key.released.emit()
+	var deadline := Time.get_ticks_msec() + 3000
+	while not (farming.swinging and scene._route.is_empty() and farming.gather_stage.active()) and Time.get_ticks_msec() < deadline:
+		await process_frame
+	await process_frame
+	var waiting: bool = farming.swinging and not "pull weed" in farming.gather_stage.played.slice(played)
+	scene._movement = Vector2(1, 0)
+	deadline = Time.get_ticks_msec() + 3000
+	while farming.swinging and Time.get_ticks_msec() < deadline: await process_frame
+	scene._movement = Vector2.ZERO
+	await process_frame
+	var target: Node3D = farming.gather_stage._target
+	var plant := target.get_node_or_null("Plant") as Node3D if target != null else null
+	var anim := target.get_node_or_null("AnimationPlayer") as AnimationPlayer if target != null else null
+	_check(waiting and not farming.swinging and not "pull weed" in farming.gather_stage.played.slice(played),
+		"the stick during the wait ends the pull before the weed is gripped (%s)" % [farming.gather_stage.played.slice(played)])
+	_check(plant != null and plant.visible and plant.scale.is_equal_approx(Vector3.ONE) and (anim == null or anim.current_animation != "pull"),
+		"the weed stands as it was (%s)" % [plant.scale if plant else null])
+	_check(farming.farm_version == version and farming.obstacle_cells().has(weed.cell), "nothing sent, the weed still there")
+	farming.gather_stage.release()
 
 ## C-141: steers the stick toward `goal` (or away from it with `away`) until the player is within `near` of it (beyond
 ## it when away) or `frames` pass; the stick is released after.
@@ -312,6 +384,16 @@ func _first_visit() -> void:
 	# The last chop sends at its contact, before its follow-through ends (SEN-C-234 §3), so the farm changes mid-clip.
 	_check(seen.clips.has("gather/labour_chop"), "the chop clip plays, the tree goes with the last chop (%s)" % [seen])
 	_check(seen.verbs.keys() == ["Chop"], "V-774: the key reads Chop until the tree is gone, never Till under the falling tree (%s)" % [seen.verbs])
+	# C-246 (C-236#71): the tool badge, the verb and the key's state change together. Past the walk (busy: Pending), the
+	# key reads Chop with the axe for the hits, the fall and the fade, then Till with the hoe, in one frame, once the
+	# tree is gone: never the hoe beside Chop, never Chop again after Till.
+	var axe := "axe.svg"
+	var hoe: String = farming._tool_badge().resource_path.get_file()
+	var walked: Array = _runs(seen.trace.filter(func(look): return look[1] != UiSceneAction.State.PENDING)).map(func(run): return run[0])
+	_check(walked == [["Chop", UiSceneAction.State.DEFAULT, axe], ["Till", UiSceneAction.State.DEFAULT, hoe]]
+		and seen.trace.all(func(look): return look[2] == (axe if look[0] == "Chop" else hoe)),
+		"the key's badge, verb and state switch together, Chop and the axe until the tree is gone (%s)" % [_runs(seen.trace)])
+	_check(not seen.till_while_fading, "Till only once the tree has faded out")
 	_check(farming.gather_stage.played.count("hit tree 1/3 stage 0") == 1 and farming.gather_stage.played.has("hit tree 2/3 stage 1")
 		and farming.gather_stage.played.has("finish tree"), "three chops, the third fells it (%s)" % [farming.gather_stage.played])
 	_check(farming.farm.cleared == [ParcelFarm.key(obstacle)] and _obstacle_instances(farming) == before - 1, "the held press clears it, named by its anchor")
@@ -321,6 +403,7 @@ func _first_visit() -> void:
 	_check(freed and walk.clear_position(walk.point(obstacle)), "and frees the whole block and the walk")
 	_check(farming.farm.bag.get("hoe_starter") == 1 and farming.energy_value() == 198, "clearing uses no item, 2 Energy (C-148)")
 	_check("−2 Energy" in seen.floats, "the Energy it cost floats up: %s" % [seen.floats])
+	await _weed_waits(farming)
 	# Till, sow, wait, harvest.
 	var cell := _free_cell(data, farming)
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")

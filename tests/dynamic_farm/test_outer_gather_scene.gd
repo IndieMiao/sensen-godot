@@ -51,10 +51,17 @@ func _run() -> void:
 	if not picked.is_empty():
 		await _reopen(picked)
 		await _grown_back(picked)
-	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
-	DirAccess.remove_absolute(dir)
+	_clean(dir)
+	# C-246: the pulls, on a save of their own.
+	dir = "user://test_outer_gather_scene_pull_%d" % Time.get_ticks_usec()
+	await _pulls()
+	_clean(dir)
 	print("OUTER_GATHER_SCENE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _clean(path: String) -> void:
+	for name in DirAccess.get_files_at(path): DirAccess.remove_absolute(path.path_join(name))
+	DirAccess.remove_absolute(path)
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)
@@ -225,7 +232,11 @@ func _first_visit() -> Dictionary:
 		if kind != "rock":
 			var seen := await _press(farming)
 			floats = seen.floats
-			_check(seen.clips.has(GatherFx.clip(kind)) and seen.moved < 0.01, "the last hit on the %s plays its clip (%s)" % [kind, seen])
+			if kind == "flower":
+				# C-246 (V-786): a herb is pulled from right beside it: the gatherer steps up to it first.
+				_check(seen.clips.has(GatherFx.clip(kind)) and _gripping(farming, index), "the herb is pulled from beside it (%s)" % [seen])
+			else:
+				_check(seen.clips.has(GatherFx.clip(kind)) and seen.moved < 0.01, "the last hit on the %s plays its clip (%s)" % [kind, seen])
 		var played: Array = farming.gather_stage.played
 		_check("finish %s" % GatherFx.OUTER[kind] in played, "the %s's last hit plays its end (%s)" % [kind, played.slice(-6)])
 		_check(int(farming.farm.bag.get(ITEMS[kind][0], 0)) == had + numbers[3], "%d %s in the bag" % [numbers[3], ITEMS[kind][0]])
@@ -367,3 +378,139 @@ func _grown_back(picked: Dictionary) -> void:
 ## The texts of the gain floats on screen (C-74).
 func _floats(farming: Node) -> Array:
 	return farming._ui.get_children().filter(func(n): return n is UiGainFloat).map(func(n): return n.text)
+
+## The player stands where the pluck's hand closes on herb `index`'s stem (the scene's PULL_GRIP, a few cm either way)
+## and faces it.
+func _gripping(farming: Node, index: int) -> bool:
+	var origin: Vector3 = farming.gatherables[index].origin
+	var to: Vector3 = origin - scene._walk.position
+	to.y = 0.0
+	var grip: Vector2 = scene.PULL_GRIP
+	return absf(to.length() - grip.length()) < 0.06 and scene._facing.dot(to.normalized()) > 0.75
+
+## Stands the player exactly where the pluck's hand meets herb `index` (no step in needed), facing it.
+func _stand_at_grip(farming: Node, index: int) -> bool:
+	var origin: Vector3 = farming.gatherables[index].origin
+	for step in 24:
+		var forward := Vector3(cos(TAU * step / 24.0), 0, sin(TAU * step / 24.0))
+		var grip: Vector2 = scene.PULL_GRIP
+		var p: Vector3 = origin - forward * grip.x - forward.cross(Vector3.UP) * grip.y
+		p.y = 0.0
+		if not scene._walk.clear_position(p): continue
+		scene._walk.position = p
+		scene._actor.position = p
+		scene._facing = forward
+		return true
+	return false
+
+## C-246: three herbs. The first pulled from right beside it, the second walked up to from about a metre off: both in
+## the approved order (SEN-C-234 §5, D-558 figure 4): the gatherer beside the herb before it is gripped; it leaves the
+## ground in the frame it comes into the hand, at the pluck's contact (0.6 s); it stays in the hand until its icon pops,
+## no sooner than 0.7 s into the pull (`max(700 ms, reply)`), and the hand is never empty in between. The third:
+## the stick during the 0.9 s between two pulls (V-770 ①) leaves it standing as it was, nothing gripped or sent.
+func _pulls() -> void:
+	var farming := await _open()
+	var herbs := []
+	for i in farming.gatherables.size():
+		if farming.gatherables[i].kind == "flower" and _stand_by(farming, i): herbs.append(i)
+	_check(herbs.size() >= 3, "three wild herbs to pull (%d)" % herbs.size())
+	if herbs.size() < 3:
+		scene.queue_free()
+		await process_frame
+		return
+	var orders := []
+	for n in 2:
+		var index: int = herbs[n]
+		var beside := n == 0
+		if beside: _check(_stand_at_grip(farming, index), "the first herb: the player right at its stem")
+		else: _stand_by(farming, index)
+		var start: Vector3 = scene._walk.position
+		farming.picked_object = index
+		_check((await _key(farming))[0] == "Pick", "the herb's key reads Pick")
+		var trace := await _pull_trace(farming, index)
+		var walked: float = start.distance_to(scene._walk.position)
+		_check(walked < 0.03 if beside else walked > 0.15, "%s: walked %.2f m first" % ["beside it" if beside else "a metre off", walked])
+		_check(trace.near_at_grip, "the gatherer stands at the herb's stem when the pull begins (%s)" % [trace])
+		_check(trace.lifted >= 0 and trace.lifted == trace.in_hand, "it leaves the ground in the frame it is in the hand (%s)" % [trace])
+		_check(trace.in_hand >= 0 and absf(trace.in_hand_s - GatherFx.contact_s("flower")) < 0.06,
+			"in the hand at the pluck's contact, 0.6 s into the pull (%s)" % [trace])
+		_check(trace.icon > trace.in_hand and trace.icon_s >= 0.68, "the icon pops after, no sooner than 0.7 s (%s)" % [trace])
+		_check(not trace.empty_hand, "the hand is never empty between the pull and the icon (%s)" % [trace])
+		orders.append([trace.lifted == trace.in_hand, trace.icon > trace.in_hand, trace.near_at_grip])
+		_check(int(farming.farm.bag.get("wild_herb", 0)) == n + 1, "%d Wild Herb in the bag" % (n + 1))
+		await _settled(farming)
+	_check(orders.size() == 2 and orders[0] == orders[1], "both herbs come up the same way (%s)" % [orders])
+	# V-770 ①: the stick during the wait between two pulls.
+	var third: int = herbs[2]
+	_check(_stand_at_grip(farming, third), "the third herb: the player at its stem")
+	farming.picked_object = third
+	await _key(farming)
+	var version: int = farming.farm_version
+	var energy: int = farming.energy_value()
+	var played: int = farming.gather_stage.played.size()
+	farming._last_contact_ms = Time.get_ticks_msec()   # a pull just landed: this one waits 0.3 s before its gesture
+	farming._key.pressed_down.emit()
+	farming._key.released.emit()
+	for i in 3: await process_frame
+	var waiting: bool = farming.swinging and not "pull flower" in farming.gather_stage.played.slice(played)
+	scene._movement = Vector2(1, 0)
+	var deadline := Time.get_ticks_msec() + 3000
+	while farming.swinging and Time.get_ticks_msec() < deadline: await process_frame
+	scene._movement = Vector2.ZERO
+	await process_frame
+	var stage: Node3D = farming.gather_stage
+	var target: Node3D = stage._target
+	var plant := target.get_node_or_null("Plant") as Node3D if target != null else null
+	var anim := target.get_node_or_null("AnimationPlayer") as AnimationPlayer if target != null else null
+	_check(waiting and not farming.swinging, "the stick during the wait ends the press")
+	_check(not "pull flower" in stage.played.slice(played), "nothing was gripped (%s)" % [stage.played.slice(played)])
+	_check(plant != null and plant.visible and plant.scale.is_equal_approx(Vector3.ONE) and is_zero_approx(plant.rotation_degrees.x)
+		and (anim == null or anim.current_animation != "pull"), "the herb stands as it was, not stretched up (%s)" % [plant.scale if plant else null])
+	_check(not _herb_in_hand(farming, third), "nothing in the hand")
+	_check(farming.farm_version == version and farming.energy_value() == energy and int(farming.farm.bag.get("wild_herb", 0)) == 2,
+		"nothing sent, nothing charged")
+	scene.queue_free()
+	await process_frame
+
+## Whether herb `index`'s pulled-up plant is in the gatherer's hand (GatherGrip, C-235).
+func _herb_in_hand(farming: Node, index: int) -> bool:
+	var grip: Node3D = scene._grip
+	var held := str(GatherFx.HELD.get(str(farming.gatherables[index].asset), ""))
+	var node := grip.get_node_or_null("Hand/Grip/" + held) as Node3D if grip != null and not held.is_empty() else null
+	return node != null and node.visible
+
+## One pull of herb `index` with the key tapped, watched frame by frame from the first frame of the pull clip:
+## {near_at_grip, lifted, in_hand, icon (frame numbers, -1 never), in_hand_s, icon_s (s since the pull began),
+## empty_hand (a frame between the lift and the icon with the herb neither on the ground nor in the hand)}.
+func _pull_trace(farming: Node, index: int) -> Dictionary:
+	var out := {"near_at_grip": false, "lifted": -1, "in_hand": -1, "icon": -1, "in_hand_s": -1.0, "icon_s": -1.0, "empty_hand": false}
+	var played: int = farming.gather_stage.played.size()
+	var old_floats: Array = farming._ui.get_children().filter(func(n): return n is UiGainFloat)
+	farming._key.pressed_down.emit()
+	farming._key.released.emit()
+	var frame := 0
+	var began := -1
+	var deadline := Time.get_ticks_msec() + 10000
+	while (farming.swinging or farming.busy) and Time.get_ticks_msec() < deadline:
+		await process_frame
+		frame += 1
+		if began < 0:
+			if not "pull flower" in farming.gather_stage.played.slice(played): continue
+			began = Time.get_ticks_msec()
+			out.near_at_grip = _gripping(farming, index)
+		var target: Node3D = farming.gather_stage._target
+		var plant := target.get_node_or_null("Plant") as Node3D if target != null else null
+		var on_ground := plant != null and plant.is_visible_in_tree()
+		var in_hand := _herb_in_hand(farming, index)
+		var icon: bool = farming._ui.get_children().any(func(n): return n is UiGainFloat and not n in old_floats and n.text == "+1 Wild Herb")
+		var at := (Time.get_ticks_msec() - began) / 1000.0
+		if out.lifted < 0 and not on_ground:
+			out.lifted = frame
+		if out.in_hand < 0 and in_hand:
+			out.in_hand = frame
+			out.in_hand_s = at
+		if out.icon < 0 and icon:
+			out.icon = frame
+			out.icon_s = at
+		if out.lifted >= 0 and out.icon < 0 and not on_ground and not in_hand: out.empty_hand = true
+	return out

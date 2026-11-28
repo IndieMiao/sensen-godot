@@ -607,8 +607,11 @@ for (const [name, enabled, makeStores] of makers) {
       expect(sales.filter(r => r.statusCode === 409)).toHaveLength(5);
       expect((await mine(app, ada)).farm).toMatchObject({ coins: 24, sales: 2 });
       const tree = `${A.parcel_id}:outer-groves-v2:wild_pz_tree_20:41,7:0`;
+      const energyBefore = (await mine(app, ada)).farm.energy.value;
       const gathers = await Promise.all(Array.from({ length: 6 }, () => command(app, ada, v + 2, [{ type: 'gather', object: tree }])));
       expect(gathers.filter(r => r.statusCode === 200)).toHaveLength(1);
+      // C-246 (V-770): the tree's whole price (3 Energy, C-236) is taken once, not once per copy.
+      expect((await mine(app, ada)).farm.energy.value).toBe(energyBefore - 3);
       const blueprints = await Promise.all(Array.from({ length: 6 }, () => command(app, ada, v + 3, [{ type: 'claim_blueprint', blueprint: 'coop' }])));
       expect(blueprints.filter(r => r.statusCode === 200)).toHaveLength(1);
       const after = await mine(app, ada);
