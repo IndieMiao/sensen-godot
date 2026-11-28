@@ -299,6 +299,7 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 	_names = _item_names()
 	_crop_art = CropArt.new(walk.point, data.cell_m)
 	_crop_art.name = "ParcelCrops"
+	_crops_drawn = []
 	add_child(_crop_art)
 	sway = bool(ProjectSettings.get_setting(SWAY_SETTING, true))
 	_crop_art.set_sway(sway)
@@ -1250,15 +1251,24 @@ func _update_sway(delta: float) -> void:
 			sway_triggers += 1
 	_sway_inside = inside
 
+## C-265: the save as the crops were last drawn ([tilled, crops, wet preview, server time]); redrawing waits until it
+## changes or a carrot reaches its next stage (ParcelCropArt.next_change_ms), so a still field costs a comparison.
+var _crops_drawn: Array = []
+
 func _draw_crops() -> void:
 	if farm.is_empty(): return
+	var now := server_now()
+	if not _crops_drawn.is_empty() and farm.tilled == _crops_drawn[0] and farm.crops == _crops_drawn[1] \
+			and wet_soil_preview == _crops_drawn[2] and now >= int(_crops_drawn[3]) and now < _crop_art.next_change_ms:
+		return
 	var soil := {}
 	# C-151: a watered crop's cell is wet; tilled soil with nothing sown, or a crop not watered yet, is dry.
 	for key: String in farm.tilled:
 		var crop = farm.crops.get(key)
 		var wet: bool = crop is Dictionary and not ParcelFarm.is_dry(crop)
 		soil[key] = CropArt.WET if wet or wet_soil_preview else CropArt.DRY
-	_crop_art.sync(soil, farm.crops, server_now())
+	_crop_art.sync(soil, farm.crops, now)
+	_crops_drawn = [(farm.tilled as Array).duplicate(true), (farm.crops as Dictionary).duplicate(true), wet_soil_preview, now]
 
 ## The bag's items in bar order: the farming items first, then anything else with a name.
 func bag_ids() -> Array:

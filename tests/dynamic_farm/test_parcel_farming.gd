@@ -4,6 +4,7 @@ extends SceneTree
 ## C-138: the carrot's seven stages and the dry / wet soil blocks (ParcelCropArt).
 ## C-141: crop sway on the stage layers: the sway material, ripe sway on the mature stage only, shakes kept across redraws.
 ## C-208: the soil and plant layers drawn in chunks the camera can cull, every instance where one batch drew it.
+## C-265: a redraw rewrites only the chunks whose cells changed; when the next carrot changes stage.
 ## C-148: Energy, P0's numbers, the same cases as the server (fixtures/energy_cases.json), the key's price and Rest.
 ## C-151: watering, the same cases as the server (fixtures/watering_cases.json), the keys at the well and on dry crops.
 ## C-152: farm levels, the same cases as the server (fixtures/level_cases.json), Scott's upgrade sheet and the Build key.
@@ -39,6 +40,7 @@ func _run() -> void:
 	_crop_art()
 	_crop_sway()
 	_crop_chunks()
+	_crop_redraws()
 	_energy()
 	_energy_cases()
 	_energy_space()
@@ -617,6 +619,81 @@ func _crop_chunks() -> void:
 	_check(emptied, "chunks: a smaller field leaves the other chunks empty and hidden")
 	_check(not art._plant_at.has(cell), "chunks: a plant no longer drawn is not tracked")
 	art.free()
+
+## C-265: the scene redraws every 0.25 s; a field drawn as before rewrites no chunk, a carrot reaching its next stage
+## rewrites the two chunks it leaves and joins, watering one cell its dry, wet and collar chunks; every cell stays where
+## a full redraw would put it, a shake stays on its plant, and pops and wet fades go on over the redraw.
+## next_stage_at is the first moment stage_of changes, NEVER for a ripe or unwatered carrot.
+func _crop_redraws() -> void:
+	var art := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	root.add_child(art)
+	var soil := {}
+	var crops := {}
+	for y in range(0, 8):
+		for x in range(0, 8):
+			var key := ParcelFarm.key(Vector2i(x, y))
+			soil[key] = CropArt.WET
+			crops[key] = {"crop": "crop_carrot", "planted_at": T0 - 60000, "watered_at": T0 - 60000, "ripe_at": T0}
+	# One young carrot at (1, 1), 11 s after watering: emergence starts at 12 s.
+	var young := {"crop": "crop_carrot", "planted_at": T0, "watered_at": T0, "ripe_at": T0 + 60000}
+	crops["1,1"] = young
+	art.sync(soil, crops, T0 + 11000)
+	_check(art.rewritten == 4 * 3 + 1 and art.counts().stages == [0, 1, 0, 0, 0, 0, 63],
+		"redraws: the first draw writes every chunk (4 wet, 4 collar, 4 + 1 plant): %d" % art.rewritten)
+	_check(art.next_change_ms == T0 + 12000, "redraws: the next change is the young carrot's emergence at 12 s")
+	var before := [art._soil_at.duplicate(), art._collar_at.duplicate(), art._plant_at.duplicate()]
+	art.sync(soil, crops, T0 + 11500)
+	_check(art.rewritten == 0 and [art._soil_at, art._collar_at, art._plant_at] == before, "redraws: the same field rewrites nothing")
+	art.set_clock(3.0)
+	art.shake(Vector2i(6, 6), Vector2(1, 0))
+	art.shake(Vector2i(1, 1), Vector2(0, 1))
+	art.sync(soil, crops, T0 + 12000)
+	_check(art.rewritten == 2 and art._plant_at[Vector2i(1, 1)][3] == art._stages[2] and art._plant_at[Vector2i(6, 6)] == before[2][Vector2i(6, 6)],
+		"redraws: emergence rewrites the sowing and emergence chunks only, the others keep their slots")
+	_check(art.shake_of(Vector2i(6, 6)).at == 3.0 and art.shake_of(Vector2i(1, 1)).push == Vector2(0, 1), "redraws: shakes stay on their plants")
+	var dry := soil.duplicate()
+	dry["5,6"] = CropArt.DRY
+	crops["5,6"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 5 and art._soil_at[Vector2i(5, 6)][3] == art._soil[CropArt.DRY] and art._collar_at.has(Vector2i(5, 6)),
+		"redraws: a dry carrot rewrites its wet, dry, collar and both plant chunks: %d" % art.rewritten)
+	var full := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	full.sync(dry, crops, T0 + 12000)
+	var same := true
+	var mine: Array = [art._contact, art._soil[CropArt.DRY], art._soil[CropArt.WET]] + art._stages.slice(1)
+	var theirs: Array = [full._contact, full._soil[CropArt.DRY], full._soil[CropArt.WET]] + full._stages.slice(1)
+	for pair: Array in [[art._soil_at, full._soil_at], [art._collar_at, full._collar_at], [art._plant_at, full._plant_at]]:
+		same = same and pair[0].size() == pair[1].size()
+		for cell: Vector2i in pair[1]:
+			var a: Array = pair[0].get(cell, [])
+			var b: Array = pair[1][cell]
+			same = same and a.size() == 4 and a[0].name == b[0].name and a[1] == b[1] and a[2] == b[2] and mine.find(a[3]) == theirs.find(b[3]) \
+				and (a[0] as MultiMeshInstance3D).multimesh.instance_count == (b[0] as MultiMeshInstance3D).multimesh.instance_count
+	_check(same, "redraws: after them every cell sits where one full draw puts it")
+	full.free()
+	art.pop(Vector2i(2, 2), &"soil")
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 0 and art._pops.has(Vector2i(2, 2)), "redraws: a pop goes on through a redraw that changes nothing")
+	soil.erase("7,7")
+	crops.erase("7,7")
+	dry.erase("7,7")
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 3 and not art._soil_at.has(Vector2i(7, 7)) and not art._plant_at.has(Vector2i(7, 7)) and not art._collar_at.has(Vector2i(7, 7)),
+		"redraws: a cell no longer tilled leaves its three chunks and is not tracked")
+	art.free()
+	# next_stage_at against stage_of, every 250 ms from before watering to after ripe, for a 60 s and an odd 7 s growth.
+	var exact := true
+	for crop: Dictionary in [young, {"crop": "crop_carrot", "planted_at": T0, "watered_at": T0 + 3, "ripe_at": T0 + 7003}]:
+		for now in range(T0 - 2000, T0 + 64000, 250):
+			var next := CropArt.next_stage_at(crop, now)
+			var stage := CropArt.stage_of(crop, now)
+			if stage == CropArt.MATURE:
+				exact = exact and next == ParcelFarm.NEVER
+				continue
+			exact = exact and next > now and CropArt.stage_of(crop, next) != stage and CropArt.stage_of(crop, next - 1) == stage
+	_check(exact, "redraws: next_stage_at is the first moment the stage changes")
+	_check(CropArt.next_stage_at({"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}, T0) == ParcelFarm.NEVER,
+		"redraws: an unwatered carrot changes only when watered")
 
 ## V-652: Compatibility (GLES3) keeps MultiMesh custom data as truncated half floats (PackedByteArray.encode_half
 ## truncates the same way). However long the scene has run, the stored trigger time survives that and the shader's

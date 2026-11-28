@@ -32,7 +32,8 @@
 # and the coop and sheep pen blueprints with the pen's materials: where the placement preview starts on a crowded yard.
 # GATHER_QA_ENTRY=sway (C-141): tools/dev/dynamic_farm/crop_sway_qa.tscn, package com.sensen.dynamicfarm.swayqa: the core
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
-# run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), record
+# run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), split
+# (C-265: the measure field's GPU time split between the crop layers, release), record
 # (frames for the review video, debug export so run-as can pull them) or shots (C-208: stills to compare two builds, debug).
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
 # the system kills it) and templates default to ~/Library/Application Support/Godot.
@@ -66,7 +67,7 @@ sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=Dy
 *) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
-case $sway_mode in measure | baseline | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, record or shots' ;; esac
+case $sway_mode in measure | baseline | split | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, record or shots' ;; esac
 # Only the sway's frame-rate runs use the release template; everything else stays a debug export.
 export_mode=--export-debug
 [[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots ]] || export_mode=--export-release

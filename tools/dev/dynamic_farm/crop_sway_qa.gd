@@ -10,6 +10,13 @@ extends Node
 ##                        calls and primitives per phase go to the log (`CROP_SWAY_FPS`) and
 ##                        `user://crop_sway_result.json`.
 ##   {"mode": "baseline"} the same walk and phases on the parcel without carrots (what the field itself costs).
+##   {"mode": "split"}    C-265: the measure field and walk, sway on, `phase_s` each: everything, then without the plant
+##                        layers, the soil blocks, the collars, all crop art, and everything at half the 3D resolution
+##                        (scaling_3d_scale 0.5; a diagnosis of fill against geometry, never a shipped setting). Splits
+##                        the GPU time, triangles and draws between the layers on the device itself.
+## Every measured phase also logs the longest script step of each second (Godot's TIME_PROCESS is that peak, renewed
+## every second), averaged (`script_peak_ms_avg`) and at most (`script_peak_ms_max`), and the frames of 34 ms or more
+## (two vsync intervals missed at 60 Hz).
 ##   {"mode": "record"}   stand still with sway on, walk with it on, then off, then on at a closer zoom; a small
 ##                        tag names the state. Some columns are left unripe so only ripe carrots sway. Runs on game
 ##                        time (the scene steps at most 0.1 s a frame) and saves every frame to `user://frames/`,
@@ -18,7 +25,7 @@ extends Node
 ##                        with the sway off (the plant layers on the imported material, as C-139 drew them), then
 ##                        one at zoom 1 with it on, to user://shots/<name>.png; then the app quits. Two builds give
 ##                        the same stills, so a change in what the carrots draw shows as a frame difference.
-## `vsync` (true) false asks for an uncapped frame rate. Staged only by gather_qa_apk.sh with
+## `vsync` (true) false asks for an uncapped frame rate; `quit` (false) true ends a measured run when it is done. Staged only by gather_qa_apk.sh with
 ## GATHER_QA_ENTRY=sway; never the main scene of a delivered package.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const PARCEL_SETTING := "sensen/dynamic_farm/qa_parcel"
@@ -39,6 +46,12 @@ const STUCK_S := 3.0
 ## and the camera settle first).
 const SHOTS := [["off-zoom1", false, 1.0], ["off-zoom0.6", false, 0.6], ["off-zoom1.4", false, 1.4], ["on-zoom1", true, 1.0]]
 const SHOT_SETTLE_FRAMES := 6
+## Split (C-265): [phase, crop layers hidden, 3D resolution scale]. Layers: "plants" (the six stage layers), "soil"
+## (dry and wet blocks), "collars" (the contact pads under them).
+const SPLIT := [["all", [], 1.0], ["no_plants", ["plants"], 1.0], ["no_soil", ["soil"], 1.0], ["no_collars", ["collars"], 1.0],
+	["no_crop_art", ["plants", "soil", "collars"], 1.0], ["half_res", [], 0.5]]
+## A frame this long or longer missed at least two vsync intervals at 60 Hz (V-885's count).
+const SLOW_FRAME_MS := 34.0
 
 var config := {"mode": "measure", "vsync": true, "warmup_s": 15.0, "phase_s": 30.0}
 var scene: Node
@@ -217,19 +230,34 @@ func _set_sway(on: bool) -> void:
 
 func _start_measure() -> void:
 	var t := float(config.warmup_s)
-	phases.append({"name": "warmup", "sway": false, "until": t})
-	for i in 4:
-		t += float(config.phase_s)
-		phases.append({"name": ("off" if i % 2 == 0 else "on") + str(i / 2 + 1), "sway": i % 2 == 1, "until": t})
+	var split := str(config.mode) == "split"
+	phases.append({"name": "warmup", "sway": split, "until": t})
+	if split:
+		for step: Array in SPLIT:
+			t += float(config.phase_s)
+			phases.append({"name": step[0], "sway": true, "hide": step[1], "scale": step[2], "until": t})
+	else:
+		for i in 4:
+			t += float(config.phase_s)
+			phases.append({"name": ("off" if i % 2 == 0 else "on") + str(i / 2 + 1), "sway": i % 2 == 1, "until": t})
 	walking = true
 	_begin_phase(0)
 
 func _begin_phase(index: int) -> void:
 	phase = index
 	_set_sway(phases[index].sway)
+	_show_layers(phases[index].get("hide", []))
+	get_viewport().scaling_3d_scale = float(phases[index].get("scale", 1.0))
 	samples = {"frame": PackedFloat32Array(), "gpu": PackedFloat32Array(), "cpu": PackedFloat32Array(),
-		"fps": PackedFloat32Array(), "draws": PackedFloat32Array(), "primitives": PackedFloat32Array(), "since": clock,
-		"next_fps": clock + 1.0}
+		"fps": PackedFloat32Array(), "draws": PackedFloat32Array(), "primitives": PackedFloat32Array(),
+		"process": PackedFloat32Array(), "since": clock, "next_fps": clock + 1.0}
+
+## Split: hides the named crop layers ("plants", "soil", "collars") and shows the rest.
+func _show_layers(hidden: Array) -> void:
+	var art = farming.get("_crop_art")
+	var groups := {"plants": art._stages.filter(func(layer): return layer != null), "soil": art._soil.values(), "collars": [art._contact]}
+	for group: String in groups:
+		for layer: Node3D in groups[group]: layer.visible = not group in hidden
 
 func _measure_step(frame_ms: float) -> void:
 	if phase < 0 or phase >= phases.size(): return
@@ -242,6 +270,7 @@ func _measure_step(frame_ms: float) -> void:
 		samples.draws.append(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		samples.primitives.append(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		if clock >= float(samples.next_fps):
+			samples.process.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 			samples.fps.append(Performance.get_monitor(Performance.TIME_FPS))
 			samples.next_fps = float(samples.next_fps) + 1.0
 	if clock < float(phases[phase].until): return
@@ -251,6 +280,8 @@ func _measure_step(frame_ms: float) -> void:
 		return
 	phase = phases.size()
 	walking = false
+	_show_layers([])
+	get_viewport().scaling_3d_scale = 1.0
 	var summary := {"mode": config.mode, "vsync": config.vsync, "carrots": carrots,
 		"crop_instances": farming.get("_crop_art").counts(), "phases": results,
 		"renderer": RenderingServer.get_current_rendering_method(), "driver": RenderingServer.get_current_rendering_driver_name(),
@@ -259,14 +290,19 @@ func _measure_step(frame_ms: float) -> void:
 	file.store_string(JSON.stringify(summary, " "))
 	file.close()
 	print("CROP_SWAY_DONE ", JSON.stringify(summary))
+	if bool(config.get("quit", false)): get_tree().quit()
 
 func _finish_phase() -> void:
 	var frames: PackedFloat32Array = samples.frame
 	var elapsed := 0.0
-	for ms in frames: elapsed += ms
+	var slow := 0
+	for ms in frames:
+		elapsed += ms
+		if ms >= SLOW_FRAME_MS: slow += 1
 	var result := {"phase": phases[phase].name, "sway": phases[phase].sway, "frames": frames.size(),
 		"fps_avg": frames.size() * 1000.0 / maxf(elapsed, 0.001), "frame_ms_avg": elapsed / maxf(frames.size(), 1),
-		"frame_ms_p99": _percentile(frames, 0.99), "fps_1pct_low": 1000.0 / maxf(_slowest_mean(frames, 0.01), 0.001),
+		"frame_ms_p99": _percentile(frames, 0.99), "frame_ms_max": _percentile(frames, 1.0), "frames_over_34ms": slow,
+		"script_peak_ms_avg": _mean(samples.process), "script_peak_ms_max": _percentile(samples.process, 1.0), "fps_1pct_low": 1000.0 / maxf(_slowest_mean(frames, 0.01), 0.001),
 		"time_fps_avg": _mean(samples.fps), "gpu_ms_avg": _mean(samples.gpu), "gpu_ms_p99": _percentile(samples.gpu, 0.99),
 		"cpu_render_ms_avg": _mean(samples.cpu), "draw_calls_avg": _mean(samples.draws),
 		"primitives_avg": _mean(samples.primitives), "shakes": int(farming.sway_triggers)}
