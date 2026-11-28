@@ -21,6 +21,11 @@ extends Node3D
 ## (owner SEN-Q-346), on the same soil, with the same stage timing, sway and chunks as the carrot; each crop has its own
 ## layers (`_crop_stages`), drawn only where it is sown. Their stage names follow each crop (CROPS); stage 0 is still the
 ## soil alone. A crop the client has no art for shows the soil only.
+## C-265: a sync rewrites only the chunks whose cells changed. The scene syncs every 0.25 s; rewriting all 781 cells of a
+## full field (soil, collar and plant, a fresh buffer each) stalled the real tablet for up to 200 ms four times a
+## second (V-885). A chunk keeps what it last drew (`Layer.drawn`); the same cells in the same order are left alone.
+## Cell keys are parsed once, and `next_change_ms` tells the caller when the next plant (any crop) changes stage, so an unchanged
+## save need not be synced again before then.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
@@ -87,6 +92,8 @@ class Layer extends Node3D:
 			for batch: MultiMeshInstance3D in chunks.values(): batch.material_override = value
 	## Chunk -> its MultiMeshInstance3D, in the order they were made.
 	var chunks := {}
+	## Chunk -> what it draws now (C-265): its cells in instance order, with each collar's soil state after them.
+	var drawn := {}
 
 	func _init(layer_mesh: Mesh, custom_data: bool, cull_margin: float) -> void:
 		mesh = layer_mesh
@@ -142,6 +149,13 @@ var _pops := {}
 var _soil_at := {}
 var _plant_at := {}
 var _collar_at := {}
+## Syncs so far, and chunk batches the last one rewrote (C-265; an unchanged field rewrites none).
+var syncs := 0
+var rewritten := 0
+## When the next plant (any crop) drawn by the last sync changes stage (unix ms), ParcelFarm.NEVER if none will by time alone.
+var next_change_ms: int = ParcelFarm.NEVER
+## Cell key -> its cell (or null), parsed once: ParcelFarm.parse_key builds a regex per call.
+var _cells := {}
 ## C-211 MS-07: cells just watered, their soil turning from dry to wet — cell -> {t: seconds, node: the cell's own
 ## soil block, material: its dry → wet material}. The wet batch leaves such a cell out until it is done.
 var _wets := {}
@@ -199,47 +213,72 @@ static func stage_of(crop: Dictionary, now_ms: int) -> int:
 	var growing := MATURE - 1
 	return 1 + clampi((now_ms - planted) * growing / span, 0, growing - 1)
 
+## When a sown crop leaves the stage it is in at `now_ms` (unix ms, the first moment stage_of differs), NEVER once mature
+## or while it waits for water (watering changes the save, not the time).
+static func next_stage_at(crop: Dictionary, now_ms: int) -> int:
+	if ParcelFarm.is_dry(crop): return ParcelFarm.NEVER
+	var planted := int(crop.get("watered_at", crop.get("planted_at", 0)))
+	var span := int(crop.get("ripe_at", 0)) - planted
+	if span <= 0 or now_ms >= planted + span: return ParcelFarm.NEVER
+	var growing := MATURE - 1
+	var next := clampi((now_ms - planted) * growing / span, 0, growing - 1) + 1
+	# The first t with (t - planted) * growing / span >= next (integer division), or ripe for the last step.
+	return planted + span if next >= growing else planted + (next * span + growing - 1) / growing
+
 ## Whether the client draws `crop` (C-231: the carrot and the five 0.4.7 crops).
 static func drawn(crop: Variant) -> bool:
 	return crop is Dictionary and CROPS.has(str(crop.get("crop", "")))
 
 ## `soil`: tilled cell key -> DRY or WET; `crops`: the save's crops (cell key -> {crop, planted_at, ripe_at}).
+## Only chunks whose cells changed are rewritten (C-265); a cell's pop, wet fade and shake are put back on its new slot.
 func sync(soil: Dictionary, crops: Dictionary, now_ms: int) -> void:
 	var blocks := {DRY: [], WET: []}
 	var stages: Array = []
 	for stage in STAGES.size(): stages.append([])
+	var wet_cells := {}
+	next_change_ms = ParcelFarm.NEVER
 	var by_crop := {}   # crop -> cells per stage
 	for crop_id: String in CROPS:
 		by_crop[crop_id] = []
 		for stage in STAGES.size(): by_crop[crop_id].append([])
 	for key: String in soil:
-		var cell = ParcelFarm.parse_key(key)
+		if not _cells.has(key): _cells[key] = ParcelFarm.parse_key(key)
+		var cell = _cells[key]
 		if cell == null: continue
-		blocks[WET if soil[key] == WET else DRY].append(cell)
+		var wet: bool = soil[key] == WET
+		blocks[WET if wet else DRY].append(cell)
+		if wet: wet_cells[cell] = true
 		var crop = crops.get(key)
-		var stage := stage_of(crop, now_ms) if drawn(crop) else 0
+		var stage := 0
+		if drawn(crop):
+			stage = stage_of(crop, now_ms)
+			if stage != MATURE: next_change_ms = mini(next_change_ms, next_stage_at(crop, now_ms))
 		stages[stage].append(cell)
 		if stage > 0: by_crop[str(crop.crop)][stage].append(cell)
-	_soil_at = {}
+	syncs += 1
+	rewritten = 0
 	for state: String in blocks:
-		_soil_at.merge(_fill(_soil[state], blocks[state], false))
-	_collar_at = _fill(_contact, blocks[DRY] + blocks[WET], false)
-	for cell: Vector2i in _collar_at: _collar_color(cell, COLLAR_WET if _soil_at[cell][3] == _soil[WET] else COLLAR_DRY)
+		_fill(_soil[state], blocks[state], false, _soil_at, {})
+	var collars := {}
+	_fill(_contact, blocks[DRY] + blocks[WET], false, _collar_at, collars, wet_cells)
+	for cell: Vector2i in collars: _collar_color(cell, COLLAR_WET if wet_cells.has(cell) else COLLAR_DRY)
+	var plants := {}
 	for key in _shakes.keys():
-		if clock - float(_shakes[key].at) >= SHAKE_S: _shakes.erase(key)
+		if clock - float(_shakes[key].at) >= SHAKE_S:
+			_shakes.erase(key)
+			plants[key] = true
 	for cell: Vector2i in _wets.keys():
-		if not cell in blocks[WET]: _end_wet(cell)
+		if not wet_cells.has(cell): _end_wet(cell)
 	for cell: Vector2i in _wets: _apply_wet(cell)
-	_plant_at = {}
 	_crop_counts = {}
 	for crop_id: String in CROPS:
 		var layers: Array = _crop_stages[crop_id]
 		for stage in layers.size():
 			if layers[stage] == null: continue
-			_plant_at.merge(_fill(layers[stage], by_crop[crop_id][stage], true))
+			_fill(layers[stage], by_crop[crop_id][stage], true, _plant_at, plants)
 		var sown: Array = by_crop[crop_id].map(func(cells): return cells.size())
 		if sown.any(func(n): return n > 0): _crop_counts[crop_id] = sown
-	for cell: Vector2i in _plant_at: _write_shake(cell)
+	for cell: Vector2i in plants: _write_shake(cell)
 	for cell: Vector2i in _pops: _apply_pop(cell)
 	_counts = {"soil": {DRY: blocks[DRY].size(), WET: blocks[WET].size()}, "stages": stages.map(func(cells): return cells.size())}
 
@@ -256,24 +295,40 @@ func stage_layer(crop: String, stage: int) -> Layer:
 	var layers: Array = _crop_stages.get(crop, [])
 	return layers[stage] if stage >= 0 and stage < layers.size() else null
 
-## Draws `cells` on `layer`, each in its chunk; returns where: cell -> [chunk batch, index, turned, layer].
-func _fill(layer: Layer, cells: Array, turn: bool) -> Dictionary:
+## Draws `cells` on `layer`, each in its chunk, and records in `where` where: cell -> [chunk batch, index, turned, layer].
+## A chunk drawing the same cells as before (and, for the collars, the same soil states) is left as it is (C-265); the
+## cells of every chunk rewritten are added to `changed`.
+func _fill(layer: Layer, cells: Array, turn: bool, where: Dictionary, changed: Dictionary, wet = null) -> void:
 	var by_chunk := {}
 	for cell: Vector2i in cells: (by_chunk.get_or_add(chunk_of(cell), []) as Array).append(cell)
-	var where := {}
 	for chunk: Vector2i in layer.chunks:
-		if not by_chunk.has(chunk):
-			layer.chunks[chunk].multimesh.instance_count = 0
-			layer.chunks[chunk].visible = false
+		if by_chunk.has(chunk) or (layer.drawn.get(chunk, []) as Array).is_empty(): continue
+		_forget(layer, chunk, where)
+		layer.chunks[chunk].multimesh.instance_count = 0
+		layer.chunks[chunk].visible = false
+		rewritten += 1
 	for chunk: Vector2i in by_chunk:
-		var part := layer.part(chunk)
 		var inside: Array = by_chunk[chunk]
-		part.multimesh.instance_count = inside.size()
+		var content := inside.duplicate()
+		if wet is Dictionary: content.append_array(inside.map(func(cell): return wet.has(cell)))
+		if layer.drawn.get(chunk) == content: continue
+		_forget(layer, chunk, where)
+		var part := layer.part(chunk)
+		if part.multimesh.instance_count != inside.size(): part.multimesh.instance_count = inside.size()
 		part.visible = true
 		for i in inside.size():
 			part.multimesh.set_instance_transform(i, _transform(inside[i], turn, Vector3.ONE))
 			where[inside[i]] = [part, i, turn, layer]
-	return where
+			changed[inside[i]] = true
+		layer.drawn[chunk] = content
+		rewritten += 1
+
+## The chunk's cells are no longer drawn where it drew them (a cell another layer has taken since keeps that).
+func _forget(layer: Layer, chunk: Vector2i, where: Dictionary) -> void:
+	var part = layer.chunks.get(chunk)
+	for cell in layer.drawn.get(chunk, []):
+		if cell is Vector2i and where.has(cell) and where[cell][0] == part: where.erase(cell)
+	layer.drawn[chunk] = []
 
 ## The chunk a cell is drawn in (C-208).
 static func chunk_of(cell: Vector2i) -> Vector2i:

@@ -19,6 +19,7 @@ extends SceneTree
 ## lie there; milk laid while the app was closed is picked up on the first walk up to it after a cold start.
 ## C-141: crop sway is on; walking into the ripe carrot with the stick shakes it once, away from the player; standing in
 ## it shakes nothing more; the shake ends 1.2 s on.
+## C-265: a still field is not redrawn; a change to the save or a carrot's next stage redraws it.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -481,6 +482,10 @@ func _first_visit() -> void:
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(_tip(farming) == "Your carrot is ripe. Press Harvest!", "a ripe carrot brings the harvest card: " + _tip(farming))
 	_check(farming._crop_art.counts().stages == [0, 0, 0, 0, 0, 0, 1], "C-138: the ripe carrot is drawn mature")
+	var syncs: int = farming._crop_art.syncs
+	await create_timer(farming.get_script().REDRAW_S * 3).timeout
+	_check(farming._crop_art.syncs == syncs and farming._crop_art.next_change_ms == ParcelFarm.NEVER,
+		"C-265: a still field with only a ripe carrot is not redrawn every 0.25 s")
 	# C-141: walk off, then into the ripe carrot.
 	var plant: Vector3 = walk.point(cell)
 	_check(farming.sway and farming._crop_art.ripe_layer(farming.get_script().CropArt.MATURE), "C-141: crop sway is on by default, the mature stage sways")
