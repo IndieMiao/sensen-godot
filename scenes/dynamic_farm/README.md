@@ -79,6 +79,8 @@ The outer trees, flowers and rocks of one's own parcel (the C-20 outer groves) c
 
 When the cell in front has no step to do and no cell was tapped, the main key turns to the outer object nearest the player (within `GATHER_REACH_M`, 1.2 m of its bounds on the ground, about a cell and a half) that the player faces most; a tap whose ray meets an object's bounds picks that object. The key reads `Gather` and the item name, `Gather · Move closer` for a tapped object out of reach, or `Regrowing · Ready in …` until it grows back. A press sends `{type:"gather", object}` without walking (the object is already in reach): with C-73's body the player faces it and plays the main farm's `harvest` labour clip, and the gain (`+1 Timber`) shows as the clip ends. Picked trees and rocks are redrawn faded (same model and pose, `gathered_prop.gdshader` washes out the vertex colours) and picked flowers, which never block, are hidden; the outer layer is redrawn when the picked set changes (`Scenery.build(..., bind=false)`), so the walk, the layout and collision stay exactly as loaded.
 
+C-236 (SEN-C-234 design D-558, owner SEN-Q-345; numbers SEN-Q-342) replaces the single press, the `harvest` clip, MS-08's rock and the faded grey. The key reads `Chop` (tree), `Break` (rock) or `Pick` (wild herb) with the object's whole price (`Chop · 3 Energy`) and the axe, pick or hand badge. A press is one hit: C-235's `gather/labour_chop` / `labour_break` / `labour_pluck` clip with the tool in `GatherGrip`, and `GatherStage` stands the object's own gathering scene (`assets/dynamic_farm/gathering/*.tscn`) in for its batch instance: sways, scar stages (`>=` the approved thresholds), chips, leaves, shards, sparks, synthesised sounds (`assets/audio/gather`, from `tools/audio/gather_sfx.py`) and haptics. A tree takes 3 hits, a rock 2, a herb 1 (`economy.gather.sources.<kind>.hits`); holding the key keeps hitting. Hits before the last send nothing and are kept on the device for 30 s; the stick before a hit's contact takes it back. The last hit sends the one `gather` (its kind's whole `energy`, all its drops) while the tree falls away from the player, the rock breaks into four or the herb is pulled up whole. The log or stone pops out and the floats rise only once both the picture and the reply allow (`common.reward_gate`); the drop is pulled into the player, then flies into the quick bar. A refused last hit rewinds the object and gives nothing. Spent trees and rocks leave C-235's stump and scree (one `Spent_<model>` batch each); a picked herb leaves nothing (C-234#50). The yard's obstacles (Q4) are chopped, broken or pulled the same way (hits in `gather_presentation.json` `core_obstacles`); their last hit sends the unchanged `clear_obstacle`, and they fade out whole. All presentation numbers are in `assets/farm/data/gather_presentation.json`.
+
 Object ids follow C-58's contract (`docs/plans/C-58.md`): `<block id>:<outer_groves.version>:<model>:<x>,<y>:<ordinal>`, the origin's grid cell and the same model's ordinal in that cell in the drawn layout order. The ids lock the recipe's `outer_groves.version` (`outer-groves-v2`); a recipe whose version differs from `economy.gather.recipe_version` offers nothing to gather. `tools/dev/dynamic_farm/gather_qa_apk.sh` builds an emulator QA package (x86_64 or arm64-v8a, default the host architecture, `GATHER_QA_ABI` overrides; also runs on macOS) that opens one r4 parcel straight into one's own farm on the device save (`own_parcel_qa.tscn`); it is never a delivered package.
 
 ## First house (C-33, Q-40)
@@ -260,3 +262,20 @@ through the door (farm-dev's rule); the door or the top bar's back returns to th
 Lock scope (C-115#9): LOCK-07 / 16 as on the main farm; Scott is no resident (no dialogue bar, LOCK-18) and the room
 holds both roles (LOCK-19 is the main farm's). Tests: `tests/dynamic_farm/test_parcel_outpost.gd`, the map's pin and card
 in `test_claim_controller.gd`, `geo_screen` in `test_map_camera.gd`.
+
+## Aquatic Park pier (C-232)
+
+The map's second place pin (`town_entry.gd` `pier()`: P0's coast pond glyph, short name `Aquatic Park`, card
+`Aquatic Park Pier`, Distance, Go; copy as PM finalised it on C-232#28) at the Municipal Pier's foot (37.8066, -122.4242); one place card at a
+time, Go travels there as to Washington Square (C-188) and opens `parcel_pier.tscn`. The pier reads SEN-C-233's model
+(`scenes/aquatic_park/aquatic_park_pier.tscn`): its root's `Entrance` and the metadata contours `walk_polygon`,
+`stand_polygon`, `fish_edge` and `water_polygon` (local x/z metres, C-233#72), the water height from its `Bay`; without
+the model a straight stand-in pier with the same contours. The farm's camera (LOCK-24 ①), the room's touchpad (stick,
+tap, double tap, pinch). A tap on the water walks to the nearest point of `fish_edge` and casts toward the tap (the
+owner on SEN-C-233#50: the whole edge fishes); P0's FishingPresentation and fishing panel take over
+(`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
+server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
+in the bag) picks the next cast's bait. Jasmine sells the fish; after the first visit her shelf has the rods and baits
+(`parcel_counter.gd`). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
+(shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
+`test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.
