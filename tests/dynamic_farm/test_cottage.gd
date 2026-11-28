@@ -6,6 +6,8 @@ extends SceneTree
 ## a sharp hand): cooking takes the ingredients, the round's inputs reach the save, the pot waits, collecting puts the
 ## server-judged dish in the bag and the reveal shows its quality; Back mid-round asks `Stop cooking?`; the bag eats a dish
 ## for Energy; the door pops the room.
+## C-262: after collecting, Cookbook is back on the dish last cooked (also a row below the fold, scrolled into view); the
+## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -116,6 +118,14 @@ func _run() -> void:
 	k.autoplay = 0.0
 	for c in [["carrot_cake", "chop"], ["herbal_tea", "heat"], ["cabbage_potato_stew", "order"]]:
 		await _cook(room, k, store, str(c[0]), str(c[1]))
+	# C-262: the stew used the only cabbage and potato; Cookbook stays on it and the key says what is missing.
+	_check(k.drawer.recipe == "cabbage_potato_stew" and k.drawer.cook_reason().begins_with("Need "),
+		"the dish last cooked stays picked when the bag cannot cook it again: %s (%s)" % [k.drawer.recipe, k.drawer.cook_reason()])
+	# … and the same dish again needs no new pick: closing and opening the kitchen keeps it too.
+	k.close()
+	k.open()
+	_check(await _wait_for(func(): return k.phase == k.Phase.COMPOSE and is_instance_valid(k.drawer), 5.0)
+		and k.drawer.tab == 0 and k.drawer.recipe == "cabbage_potato_stew", "the kitchen opens again on the dish last cooked")
 	# Back mid-round asks Stop cooking?; Stop reports what was played and the pot cooks on.
 	k.autoplay = -1.0
 	k.drawer.select("carrot_cake")
@@ -130,6 +140,14 @@ func _run() -> void:
 	_check(not k.is_open() and room.actor.visible and await _wait_for(func(): return not room.is_focused(), 3.0),
 		"the kitchen closes, the camera eases back, the player is back")
 	# The bag: the farm's grid, inside the panel (W-849: five columns ran off the right edge).
+	# C-262: the bag as a collect's reply has it, the new dish after the save's sorted keys: here the keys reversed, so
+	# the order first shown is not the sorted one the next reply brings.
+	var shuffled: Dictionary = room.farm.duplicate(true)
+	shuffled.bag = {}
+	var keys: Array = room.farm.bag.keys()
+	keys.reverse()
+	for id: String in keys: shuffled.bag[id] = room.farm.bag[id]
+	room.adopt({"farm": shuffled, "farm_version": room.farm_version})
 	room.open_bag()
 	var farm_scene: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")  # at run time: P0's scripts need the autoloads
 	var grid: GridContainer = room._bag.body.get_node("BagSlots")
@@ -139,17 +157,34 @@ func _run() -> void:
 	# A dish and its Eat key, eating gives Energy.
 	var dish := ""
 	for id: String in room.farm.bag: if id.begins_with("dish_"): dish = id
+	# C-262: eat the dish the bag shows in the middle of the others (the save's keys come back sorted after each reply).
+	var order := _slot_ids(grid)
+	var dishes := order.filter(func(id: String) -> bool: return id.begins_with("dish_"))
+	_check(dishes.size() >= 3, "the bag shows the three dishes (%s)" % [order])
+	if dishes.size() >= 3: dish = dishes[1]
+	_check(int(room.farm.bag.get(dish, 0)) == 1, "one %s to eat" % dish)
 	room.pick_bag_item(dish)
 	var eat: UiCommandButton = room._eat
 	_check(eat.visible and eat.label.begins_with("Eat · +") and eat.reason == "", "a dish in the bag: Eat · +N Energy (%s)" % eat.label)
 	var before: int = room.energy_now()
 	room._on_eat()
 	_check(await _wait_for(func(): return room.energy_now() > before), "eating gives Energy (%d → %d)" % [before, room.energy_now()])
+	await _wait_for(func(): return not room.busy)
+	await process_frame
+	var kept := order.filter(func(id: String) -> bool: return id != dish)
+	_check(_slot_ids(grid) == kept, "eating keeps the bag's order: %s → %s" % [order, _slot_ids(grid)])
+	var saved := Array(room.farm.bag.keys()).filter(func(id: String) -> bool: return kept.has(id))
+	_check(saved != kept, "… although the reply's keys came back in another order (%s)" % [saved])
+	room.close_bag()
+	room.open_bag()
+	_check(_slot_ids(room._bag.body.get_node("BagSlots")) == kept, "the bag opens again in that order")
 	room.close_bag()
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
 	await _reveal_tap()
 	await _experiment_drag()
+	await _recipe_below_fold()
+	_bag_order()
 	_reveal_tiers()
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
@@ -200,6 +235,15 @@ func _experiment_drag() -> void:
 		"360 wide: the drawer keeps the screen's width on both tabs, the grid takes 3 columns (%.0f / %.0f, %d)" % [cookbook_w, drawer.size.x, grid.columns])
 	_check(fits.call() and _inside(drawer.find_child("Tabs", true, false), drawer)
 		and _inside(drawer.cook_button, drawer), "the grid, the tabs and the key lie within the drawer")
+	# C-262 (V-883): the columns are centred in the drawer, the room left over is the same on both sides.
+	var margins := func(on: Control, d: Control) -> Vector2:
+		var g := on.get_global_rect()
+		return Vector2(g.position.x - d.global_position.x, d.global_position.x + d.size.x - g.end.x)
+	var m: Vector2 = margins.call(grid, drawer)
+	var bar := scroll.get_v_scroll_bar()
+	var bar_w := bar.size.x if bar.visible else 0.0
+	_check(absf(m.x - (m.y - bar_w)) <= 1.0 and m.x > drawer.pad + 8.0,
+		"360 wide: the 3 columns are centred (left %.0f, right %.0f, scroll bar %.0f)" % [m.x, m.y, bar_w])
 	var slot: UiBagSlot = grid.get_child(0)
 	_check(slot.size == Vector2.ONE * UiTokens.SIZE_PANEL_SLOT and grid.get_theme_constant(&"h_separation") == UiTokens.SIZE_PANEL_SLOT_GAP,
 		"the bags' slot and gap (%s)" % slot.size)
@@ -214,7 +258,73 @@ func _experiment_drag() -> void:
 	for i in 3: await process_frame
 	_check(drawer.size.x == 640.0 and grid.columns == 7 and fits.call(),
 		"640 wide: more columns, still within (%d)" % grid.columns)
+	m = margins.call(grid, drawer)
+	bar_w = bar.size.x if bar.visible else 0.0
+	_check(absf(m.x - (m.y - bar_w)) <= 1.0, "640 wide: centred too (left %.0f, right %.0f)" % [m.x, m.y])
 	screen.queue_free()
+	# A few ingredients: at a 1080-wide phone's 360 the margins are equal, the slots the bags' size.
+	screen = Control.new()
+	screen.size = Vector2(360, 640)
+	root.add_child(screen)
+	drawer = (load("res://scenes/dynamic_farm/cook_drawer.gd") as GDScript).new(300.0, rules,
+		{"bag": {"crop_carrot": 2, "crop_potato": 1, "wild_herb": 3, "crop_cabbage": 1, "egg": 2, "crop_wheat": 1}})
+	drawer.animate = false
+	screen.add_child(drawer)
+	drawer.set_tab(1)
+	for i in 3: await process_frame
+	grid = drawer.find_child("Ingredients", true, false)
+	bar = (drawer.find_child("Scroll", true, false) as ScrollContainer).get_v_scroll_bar()
+	m = margins.call(grid, drawer)
+	slot = grid.get_child(0)
+	_check(grid.columns == 3 and grid.get_child_count() == 6 and absf(m.x - m.y) <= 1.0 and drawer.size.x == 360.0
+		and slot.size == Vector2.ONE * UiTokens.SIZE_PANEL_SLOT,
+		"6 ingredients at 360: %d columns, %d slots, scroll bar %s, left %.0f = right %.0f, slot %s, drawer %.0f"
+		% [grid.columns, grid.get_child_count(), bar.visible, m.x, m.y, slot.size, drawer.size.x])
+	screen.queue_free()
+
+## C-262: a dish below the fold, last cooked: the new drawer opens on it, its row scrolled into view.
+func _recipe_below_fold() -> void:
+	var rules := ParcelFarm.rules()
+	var ids: Array = rules.kitchen.recipes.keys()
+	var screen := Control.new()
+	screen.size = Vector2(360, 640)
+	root.add_child(screen)
+	var drawer: Control = (load("res://scenes/dynamic_farm/cook_drawer.gd") as GDScript).new(300.0, rules, {"bag": {}})
+	drawer.animate = false
+	var last: String = ids.back()
+	drawer.show_recipe(last)
+	screen.add_child(drawer)
+	for i in 4: await process_frame
+	var scroll: ScrollContainer = drawer.find_child("Scroll", true, false)
+	var row: Control = drawer.find_child("Row_" + last, true, false)
+	var view := scroll.get_global_rect()
+	_check(drawer.recipe == last and row.selected and scroll.scroll_vertical > 0
+		and row.get_global_rect().position.y >= view.position.y - 0.5 and row.get_global_rect().end.y <= view.end.y + 0.5,
+		"the last row (%s) is picked and scrolled into view (%d px)" % [last, scroll.scroll_vertical])
+	drawer.show_recipe("no_such_dish")
+	_check(drawer.recipe == last, "an unknown dish keeps the pick")
+	screen.queue_free()
+
+## C-262: the bags' order: the farm's tools, seeds and crops first, then the rest as they came in; a bag whose keys come
+## back sorted keeps it, one used up and gained again goes to the end.
+func _bag_order() -> void:
+	var ParcelItems: GDScript = load("res://modules/dynamic_farm/parcel_items.gd")  # at run time: P0's scripts need the autoloads
+	ParcelItems.forget_bag_order()
+	var first: Array = ParcelItems.bag_order({"dish_herbal_tea": 1, "wool": 2, "crop_carrot": 3, "egg": 1, "hoe_starter": 1})
+	_check(first == ["hoe_starter", "crop_carrot", "dish_herbal_tea", "wool", "egg"], "lead first, then as they came: %s" % [first])
+	var sorted: Array = ParcelItems.bag_order({"crop_carrot": 3, "egg": 1, "hoe_starter": 1, "wool": 1})
+	_check(sorted == ["hoe_starter", "crop_carrot", "wool", "egg"], "sorted keys, the tea eaten: the rest stay (%s)" % [sorted])
+	var back: Array = ParcelItems.bag_order({"crop_carrot": 3, "dish_herbal_tea": 1, "egg": 1, "hoe_starter": 1, "wool": 1, "milk": 0})
+	_check(back == ["hoe_starter", "crop_carrot", "wool", "egg", "dish_herbal_tea"], "the tea again goes to the end, none of 0 (%s)" % [back])
+	ParcelItems.forget_bag_order()
+
+## The item ids the bag grid's filled slots show, in order.
+func _slot_ids(grid: GridContainer) -> Array:
+	var out: Array = []
+	for slot: UiBagSlot in grid.get_children():
+		if slot.is_queued_for_deletion(): continue
+		if not slot.item.is_empty(): out.append(str(slot.item.id))
+	return out
 
 ## A finger down on `from`, moved by `delta` over eight frames, lifted, as a phone sends it: each step the emulated
 ## mouse event, then the touch (Input's order with emulate_mouse_from_touch); touch emulation on, so a touch screen.
@@ -358,3 +468,6 @@ func _cook(room: Node, k: Node, store: RefCounted, recipe: String, kind: String)
 	_check(int(want.tier) >= 1, "%s: a sharp hand cooks at least Good (%d)" % [recipe, int(want.tier)])
 	k.reveal.dismiss()
 	await _wait_for(func(): return k.phase == k.Phase.COMPOSE, 5.0)
+	# C-262 (V-850): the drawer comes back on the dish just cooked, not on the first row.
+	_check(is_instance_valid(k.drawer) and k.drawer.tab == 0 and k.drawer.recipe == recipe and k.drawer._rows[recipe].selected,
+		"%s: after collecting, Cookbook is still on it" % recipe)

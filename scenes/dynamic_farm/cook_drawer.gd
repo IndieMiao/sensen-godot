@@ -30,6 +30,9 @@ var _tabs: UiSegmentTab
 var _list: VBoxContainer
 var _scroll: TouchScrollContainer
 var _grid: GridContainer
+## Experiment's content in the scroll: the grid centred in the drawer's width (C-262, V-883: three columns at 1080 wide
+## left ~240 px on the right only), as the bag panels' grids are.
+var _grid_box: CenterContainer
 var _rows := {}
 
 func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
@@ -54,10 +57,13 @@ func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_list.add_theme_constant_override(&"separation", 6)
 	_scroll.add_child(_list)
+	_grid_box = CenterContainer.new()
+	_grid_box.name = "IngredientsBox"
+	_grid_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_grid = GridContainer.new()
 	_grid.name = "Ingredients"
 	_grid.columns = MIN_COLUMNS
-	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid_box.add_child(_grid)
 	_grid.add_theme_constant_override(&"h_separation", int(UiTokens.SIZE_PANEL_SLOT_GAP))
 	_grid.add_theme_constant_override(&"v_separation", int(UiTokens.SIZE_PANEL_ROW_GAP))
 	cook_button = UiCommandButton.new(KitchenCopy.COOK)
@@ -69,6 +75,9 @@ func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
 	refresh()
 
 func _notification(what: int) -> void:
+	# The tab not shown is out of the tree: it goes with the drawer.
+	if what == NOTIFICATION_PREDELETE:
+		for c in [_list, _grid_box]: if is_instance_valid(c) and c.get_parent() == null: c.free()
 	if what == NOTIFICATION_RESIZED and _grid != null:
 		var step := UiTokens.SIZE_PANEL_SLOT + UiTokens.SIZE_PANEL_SLOT_GAP
 		_grid.columns = maxi(MIN_COLUMNS, floori((size.x - 2.0 * pad + UiTokens.SIZE_PANEL_SLOT_GAP) / step))
@@ -84,7 +93,7 @@ func _unlocked_count() -> int:
 func set_tab(i: int) -> void:
 	tab = clampi(i, 0, 1)
 	_tabs.selected = tab
-	var content: Control = _list if tab == 0 else _grid
+	var content: Control = _list if tab == 0 else _grid_box
 	if content.get_parent() != _scroll:
 		var old := _scroll.get_child(0)
 		_scroll.remove_child(old)
@@ -129,6 +138,20 @@ func select(id: String) -> void:
 	for r in _rows: (_rows[r] as _RecipeRow).selected = r == id
 	_refresh_key()
 	selection_changed.emit()
+
+## Cookbook opens on `id` (C-262: the dish last cooked, also when the bag no longer holds enough — the key says what is
+## missing), its row scrolled into view; an id the rules do not have keeps the default.
+func show_recipe(id: String) -> void:
+	if not _recipes().has(id): return
+	select(id)
+	if _rows.has(id): _scroll_to(_rows[id])
+
+## Scrolls Cookbook to `row` once the drawer is in the tree and laid out.
+func _scroll_to(row: Control) -> void:
+	if not is_inside_tree(): await tree_entered
+	for i in 2: await get_tree().process_frame
+	if is_instance_valid(row) and row.is_inside_tree() and row.get_parent() == _list and _list.get_parent() == _scroll:
+		_scroll.ensure_control_visible(row)
 
 ## The bag holds what the recipe takes (and it is unlocked).
 func can_cook(id: String, pick := {}) -> bool:

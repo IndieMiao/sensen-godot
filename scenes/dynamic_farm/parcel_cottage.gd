@@ -13,6 +13,7 @@ extends P0Room
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
@@ -450,9 +451,9 @@ func bag_open() -> bool: return _bag != null
 
 func _draw_bag() -> void:
 	var grid := _bag.body.get_node("BagSlots") as GridContainer
-	var ids: Array = []
-	for id: String in farm.get("bag", {}):
-		if int(farm.bag[id]) > 0 and KitchenCopy.item_name(id) != "": ids.append(id)
+	# C-262: the farm's bag order (its tools, seeds and crops first, then the rest as they came in), so eating a dish moves
+	# nothing: the reply's bag has its keys sorted.
+	var ids: Array = ParcelItems.bag_order(farm.get("bag", {})).filter(func(id: String) -> bool: return KitchenCopy.item_name(id) != "")
 	var count := maxi(BAG_MIN_SLOTS, ceili(float(ids.size()) / BAG_COLUMNS) * BAG_COLUMNS)
 	for c in grid.get_children(): c.queue_free()
 	_bag_slots = {}
