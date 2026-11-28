@@ -61,10 +61,15 @@ func _rules() -> void:
 		"egg": band.call([2, 3], [3, 5], 20), "milk": band.call([1, 2], [2, 3], 20), "wool": band.call([1, 2], [2, 3], 20)},
 		"rules: SEN-Q-281's counts and bonuses by item (%s)" % [q.item_tiers])
 	_check(q.tiers == band.call([3, 5], [5, 8], 10), "rules: the shared tiers (for an item with none of its own)")
-	_check(q.templates.keys() == ["fresh_greens", "timber_run", "stone_order", "egg_basket", "fresh_milk", "wool_bundle"]
+	_check(q.templates.keys() == ["fresh_greens", "timber_run", "stone_order", "egg_basket", "fresh_milk", "wool_bundle", "fresh_catch", "home_cooking"]
 		and q.templates.egg_basket == {"item": "egg", "building": "coop"} and q.templates.fresh_milk == {"item": "milk", "building": "barn"}
 		and q.templates.wool_bundle == {"item": "wool", "building": "sheep_pen"},
-		"rules: carrots, timber, stone, eggs with a coop, milk with a barn (C-192) and wool with a sheep pen (C-182), in the file's order")
+		"rules: carrots, timber, stone, eggs with a coop, milk with a barn (C-192), wool with a sheep pen (C-182), fish and dishes (C-237), in the file's order")
+	# C-237 (SEN-C-223 §7, SEN-Q-342): any common fish 2–3 / 3–5 for +10, any tier-1 dish 1–2 / 2–3 for +20; 5 landed (cooked) and one in 3 days.
+	_check(q.templates.fresh_catch == {"group": "common_fish", "habit": {"of": "fishing", "min": 5, "recent_seconds": 72 * 3600},
+		"tiers": band.call([2, 3], [3, 5], 10)} and q.templates.home_cooking == {"dish_tier": 1,
+		"habit": {"of": "cooking", "min": 5, "recent_seconds": 72 * 3600}, "tiers": band.call([1, 2], [2, 3], 20)},
+		"rules: the fish and dish requests (%s, %s)" % [q.templates.fresh_catch, q.templates.home_cooking])
 	var rules := ParcelFarm.rules()
 	_check(["crop_carrot", "wood", "stone", "egg", "milk", "wool"].map(func(i): return ParcelFarm.floor_price(rules, i)) == [12, 2, 2, 20, 45, 30],
 		"prices 12 / 2 / 2 / 20 / 45 / 30, Jasmine's own")
@@ -88,6 +93,15 @@ func _rules() -> void:
 	_check(bad.call(func(r): r.item_tiers = []), "rules: item tiers not a map refused")
 	_check(bad.call(func(r): r.item_tiers.egg = [{"level": 1, "qty": [3, 2], "bonus": 20}]), "rules: an item's count range upside down refused")
 	_check(not bad.call(func(r): r.erase("item_tiers")), "rules: no item tiers is fine (the shared ones)")
+	_check(bad.call(func(r): r.templates["x"] = {"group": "rare_fish"}), "rules: a group the kitchen does not have refused")
+	_check(bad.call(func(r): r.templates["x"] = {"dish_tier": 7}), "rules: a dish tier with no dishes refused")
+	_check(bad.call(func(r): r.templates["x"] = {"item": "egg", "group": "common_fish"}), "rules: an item and a group both refused")
+	_check(bad.call(func(r): r.templates["x"] = {"group": "common_fish", "habit": {"of": "hunting", "min": 5, "recent_seconds": 3600}}),
+		"rules: an unknown habit refused")
+	_check(not bad.call(func(r): r.templates["x"] = {"group": "vegetable"}), "rules: any vegetable is a group too")
+	var no_kitchen: Dictionary = raw.duplicate(true)
+	no_kitchen.erase("kitchen")
+	_check(ParcelFarm.parse_rules(no_kitchen).is_empty(), "rules: fish and dish requests need the kitchen's groups and tiers")
 	# A milk template (C-192's line) takes milk's tiers with no other change.
 	var milk: Dictionary = raw.duplicate(true)
 	milk.economy.sell_prices["milk"] = 45
@@ -179,7 +193,7 @@ func _model() -> void:
 	var milk_farm := _board_farm({"milk": 1})
 	milk_farm.buildings.append({"id": 3, "type": "barn", "model": "cow_barn", "x": 20, "y": 10, "width": 8, "depth": 6, "rotation": 0,
 		"built_at": T0, "animals": ["cow", "cow"]})
-	_check(ParcelFarm.eligible_templates(rules, milk_farm).has("fresh_milk") and not ParcelFarm.eligible_templates(rules, _board_farm({})).has("fresh_milk"),
+	_check(ParcelFarm.eligible_templates(rules, milk_farm, T0).has("fresh_milk") and not ParcelFarm.eligible_templates(rules, _board_farm({}), T0).has("fresh_milk"),
 		"rules: milk is drawn only with a barn")
 	milk_farm.board.slots[1].req = {"id": 2, "template": "fresh_milk", "item": "milk", "qty": 3, "bonus": 10, "drawn_at": T0, "status": "accepted"}
 	var milk: Dictionary = Board.model(rules, milk_farm, T0 + H).cards[1]
@@ -200,6 +214,32 @@ func _model() -> void:
 	var w: Dictionary = Board.model(rules, waiting, T0 + H)
 	_check(w.facts == [["Requests today", "0/6"], ["Next request", "8h"]] and w.cards.size() == 1 and w.due == T0 + 9 * H,
 		"model: a dropped slot says `Next request 8h` (%s)" % [w.facts])
+	# C-237: a fish request counts any common fish; its pay is what delivering now hands in, each at its own price, and the
+	# cheapest for the one short (3 + 4 + 3 + 10).
+	var fish := _board_farm({"fish_crucian": 1, "fish_mullet": 1, "fish_perch": 2})
+	fish.board.slots[0].req = {"id": 1, "template": "fresh_catch", "item": "@common_fish", "qty": 3, "bonus": 10, "drawn_at": T0, "status": "accepted"}
+	var f: Dictionary = Board.model(rules, fish, T0 + H).cards[0]
+	_check(f.title == "Fresh Catch" and f.facts == ["3 Common Fish"] and f.reason == "Need 1 more Common Fish" and f.needs[0].have == 2
+		and f.needs[0].name == "Common Fish" and f.needs[0].icon != null and f.reward == "20 coins" and Board.noun_of("@common_fish") == "common fish",
+		"model: a tracked fish request with 2 common fish (the perch does not count) (%s)" % [f])
+	# A dish request: any tier-1 dish, the Normal tea before the Perfect cake (3 + 30 + 20); the custard roll is tier 2.
+	var dish := _board_farm({"dish_herbal_tea": 1, "dish_carrot_cake@perfect": 1, "dish_custard_roll": 2})
+	dish.board.slots[1].req = {"id": 2, "template": "home_cooking", "item": "@dish_tier_1", "qty": 2, "bonus": 20, "drawn_at": T0, "status": "open"}
+	var d: Dictionary = Board.model(rules, dish, T0 + H).cards[1]
+	_check(d.title == "Home Cooking" and d.facts == ["2 Simple Dishes"] and d.status == "Ready to deliver" and d.reward == "53 coins"
+		and d.cmd == {"type": "deliver_request", "request": 2} and d.needs[0].have == 2, "model: a dish request, ready (%s)" % [d])
+	var paid := ParcelFarm.apply(rules, dish, [{"type": "deliver_request", "request": 2}], T0 + H)
+	_check(paid.ok and int(paid.state.coins) == 53 and paid.state.bag.get("dish_herbal_tea", 0) == 0 and paid.state.bag.get("dish_carrot_cake@perfect", 0) == 0
+		and paid.state.bag.dish_custard_roll == 2, "deliver: the two tier-1 dishes go for 53, the tier-2 rolls stay (%s)" % [paid.get("state", {}).get("bag")])
+	# Drawn only for a farm that fishes (cooks): 5 landed and one within 3 days of the draw.
+	var keen := _welcomed()
+	keen.fishing = {"cast": null, "casts": 9, "caught": {"fish_carp": 5}, "landed_at": T0, "gifted_at": T0, "bought": {"day": null, "counts": {}}, "last": null}
+	keen.kitchen.cooked = 5
+	keen.kitchen.cooked_at = T0
+	_check(ParcelFarm.eligible_templates(rules, keen, T0 + 71 * H).has("fresh_catch") and ParcelFarm.eligible_templates(rules, keen, T0 + 71 * H).has("home_cooking")
+		and not ParcelFarm.eligible_templates(rules, keen, T0 + 72 * H).has("fresh_catch") and not ParcelFarm.eligible_templates(rules, keen, T0 + 72 * H).has("home_cooking")
+		and not ParcelFarm.eligible_templates(rules, _welcomed(), T0).has("fresh_catch") and not ParcelFarm.eligible_templates(rules, _welcomed(), T0).has("home_cooking"),
+		"rules: fish and dish requests only within 3 days of the last catch / dish, never for a farm that never fished or cooked")
 
 ## A local store whose read waits until `release` is emitted (a phone's first read took 4–9 s, V-861).
 class SlowStore extends RefCounted:

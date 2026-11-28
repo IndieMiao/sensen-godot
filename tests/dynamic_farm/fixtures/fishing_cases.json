@@ -53,6 +53,7 @@
      "cast": null,
      "casts": 0,
      "caught": {},
+     "landed_at": null,
      "gifted_at": 1795406400000,
      "bought": {
       "day": null,
@@ -313,6 +314,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -383,6 +385,7 @@
      },
      "casts": 1,
      "caught": {},
+     "landed_at": null,
      "gifted_at": null,
      "bought": {
       "day": null,
@@ -468,6 +471,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -612,6 +616,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -697,6 +702,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -916,6 +922,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1073,6 +1080,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1162,6 +1170,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1254,6 +1263,7 @@
      "caught": {
       "fish_carp": 3
      },
+     "landed_at": 1795406408467,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1416,6 +1426,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1576,6 +1587,7 @@
      "caught": {
       "fish_carp": 3
      },
+     "landed_at": 1795406407817,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1803,6 +1815,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -1894,6 +1907,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2046,6 +2060,7 @@
      "caught": {
       "fish_carp": 3
      },
+     "landed_at": 1795406410967,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2138,6 +2153,7 @@
      "caught": {
       "fish_carp": 3
      },
+     "landed_at": 1795406406234,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2227,6 +2243,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2311,6 +2328,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2512,6 +2530,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,
@@ -2657,6 +2676,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": "2026-11-22",
@@ -2803,6 +2823,7 @@
      "cast": null,
      "casts": 0,
      "caught": {},
+     "landed_at": null,
      "gifted_at": 1795406400000,
      "bought": {
       "day": "2026-11-22",
@@ -3082,6 +3103,7 @@
      "caught": {
       "fish_carp": 2
      },
+     "landed_at": null,
      "gifted_at": 1795320000000,
      "bought": {
       "day": null,

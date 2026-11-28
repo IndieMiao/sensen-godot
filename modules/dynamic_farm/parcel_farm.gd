@@ -66,6 +66,12 @@ extends RefCounted
 ## C-232 (0.4.7): fishing at the Aquatic Park pier is ParcelFishing's (parcel_fishing.gd, server fishing.ts): `visit_pier`,
 ## `cast_line`, `reel_line`, `cancel_line`, the save's optional `fishing` (absent before it: never fished) and the tackle
 ## limits on `buy` (one rod of each kind, a day's baits, Lv4 for the Carbon Rod and the Spinner).
+## C-237 (0.4.7, SEN-C-223 §7, owner SEN-Q-342) mirrors server requests.ts: a template names an `item`, or a `group` (the
+## kitchen's: any common fish) or a `dish_tier` (any dish of that tier, any quality); its request's item is then `@group` or
+## `@dish_tier_<tier>`. Delivering takes the count from the bag's matching items, lowest quality first, then cheapest, then
+## in the group's order (P0's pick), each paid at its own price (a dish at its quality's). A template's `habit` (fishing or
+## cooking) draws it only for a farm that landed (cooked) `min` in all and one within `recent_seconds` of the draw time
+## (the save's `fishing.landed_at`, `kitchen.cooked` / `cooked_at`).
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const STATE_VERSION := 1
 const MAX_COORD := 1024
@@ -79,6 +85,9 @@ const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "s
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
 const MAX_SLOTS := 8
+## C-237 (server requests.ts HABITS, DISH_TIER_PREFIX): what a template's `habit` may ask; a dish-tier request's item prefix.
+const HABITS := ["fishing", "cooking"]
+const DISH_TIER_PREFIX := "@dish_tier_"
 ## Commands priced by `energy.costs` (sowing is priced on the crop; feeding is P0's feed-an-animal 1, C-154).
 const PRICED := ["clear_obstacle", "till", "gather", "draw_water", "feed"]
 ## Most animals in one livestock building, most drops on its ground, largest building / drop id in a command (server).
@@ -188,11 +197,6 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var levels = _parse_levels(raw.get("farm_levels", []), parsed.buildings)
 	if levels == null: return {}
 	parsed["farm_levels"] = levels
-	# C-191: no `requests`, no board ({}); out of the server's bounds, the rules are refused.
-	parsed["requests"] = {}
-	if raw.has("requests"):
-		parsed.requests = _parse_requests(raw.requests, parsed)
-		if parsed.requests.is_empty(): return {}
 	# C-197: no `seed_aid`, no aid ({}); out of the server's bounds (seed_aid.ts parseSeedAidRules), the rules are refused.
 	parsed["seed_aid"] = {}
 	if raw.has("seed_aid"):
@@ -209,6 +213,12 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		var fishing = Fishing.parse_rules(raw.fishing, parsed)
 		if fishing == null: return {}
 		parsed.fishing = fishing
+	# C-191: no `requests`, no board ({}); out of the server's bounds, the rules are refused. After the kitchen: C-237's
+	# templates name its groups and dish tiers.
+	parsed["requests"] = {}
+	if raw.has("requests"):
+		parsed.requests = _parse_requests(raw.requests, parsed)
+		if parsed.requests.is_empty(): return {}
 	return parsed
 
 ## C-197 `seed_aid` with the server's bounds: a crop's seed that Jasmine sells (its price is what "no coins" means),
@@ -244,8 +254,24 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 	out.templates = {}
 	for id in raw.templates:
 		var t = raw.templates[id]
-		if not id is String or not t is Dictionary or not t.get("item") is String or not parsed.economy.sell_prices.has(t.item): return {}
-		out.templates[id] = {"item": t.item}
+		if not id is String or not t is Dictionary: return {}
+		var named := ["item", "group", "dish_tier"].filter(func(f): return t.has(f))
+		if named.size() != 1: return {}
+		out.templates[id] = {}
+		if t.has("item"):
+			if not _is_id(t.item) or not parsed.economy.sell_prices.has(t.item): return {}
+			out.templates[id].item = t.item
+		# C-237: any of a kitchen group (all sold at Jasmine's), or any dish of a tier the kitchen has.
+		if t.has("group"):
+			var members = parsed.kitchen.get("groups", {}).get(t.group) if _is_id(t.group) else null
+			if not members is Array or ("@" + str(t.group)).begins_with(DISH_TIER_PREFIX) \
+					or not (members as Array).all(func(x): return parsed.economy.sell_prices.has(x)):
+				return {}
+			out.templates[id].group = t.group
+		if t.has("dish_tier"):
+			if not whole_in(t.dish_tier, 1, 9) or not parsed.kitchen.get("recipes", {}).values().any(func(r): return int(r.tier) == int(t.dish_tier)):
+				return {}
+			out.templates[id].dish_tier = int(t.dish_tier)
 		if t.has("building"):
 			if not t.building is String or not parsed.buildings.has(t.building): return {}
 			out.templates[id].building = t.building
@@ -254,6 +280,12 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 			var own := _parse_tiers(t.tiers)
 			if own.is_empty(): return {}
 			out.templates[id].tiers = own
+		if t.has("habit"):
+			var h = t.habit
+			if not h is Dictionary or not h.get("of") in HABITS or not whole_in(h.get("min"), 0, 100000) \
+					or not whole_in(h.get("recent_seconds"), 3600, 30 * 86400):
+				return {}
+			out.templates[id].habit = {"of": h.of, "min": int(h.min), "recent_seconds": int(h.recent_seconds)}
 	return out
 
 ## Tiers with the server's bounds (requests.ts parseTiers): from Lv1, levels rising, counts 1–999 low to high, bonus
@@ -511,7 +543,7 @@ static func _board(raw: Variant) -> Dictionary:
 
 ## One request with whole numbers, or {} when malformed (server requests.ts isRequest).
 static func _request(r: Variant) -> Dictionary:
-	if not r is Dictionary or not whole_in(r.get("id"), 1, MAX_ID) or not _is_id(r.get("template")) or not _is_id(r.get("item")) \
+	if not r is Dictionary or not whole_in(r.get("id"), 1, MAX_ID) or not _is_id(r.get("template")) or not _is_request_item(r.get("item")) \
 			or not whole_in(r.get("qty"), 1, 999) or not whole_in(r.get("bonus"), 0, 10000) or not _number(r.get("drawn_at")) \
 			or not r.get("status") in ["open", "accepted"]:
 		return {}
@@ -746,16 +778,88 @@ static func tier_for(rule_set: Dictionary, level: int, template := "") -> Dictio
 		if level >= int(t.level): tier = t
 	return tier
 
-## One item's floor price on the board: Jasmine's price × `floor_percent`%, rounded down (C-197: 100%, her price).
+## One item's floor price on the board: Jasmine's price (C-237: a dish its quality's) × `floor_percent`%, rounded down
+## (C-197: 100%, her price).
 static func floor_price(rule_set: Dictionary, item: String) -> int:
-	return int(rule_set.economy.sell_prices.get(item, 0)) * int(rule_set.requests.floor_percent) / 100
+	return maxi(0, Kitchen.sell_price(rule_set, item)) * int(rule_set.requests.floor_percent) / 100
 
-## The templates that can be drawn now, in the rules' order: those naming no building, or one the farm has.
-static func eligible_templates(rule_set: Dictionary, state: Dictionary) -> Array:
+## A request's item (server requests.ts ITEM_RE): an item id, or `@group` / `@dish_tier_<tier>` (C-237).
+static func _is_request_item(value: Variant) -> bool:
+	return value is String and RegEx.create_from_string("^@?[a-z0-9_-]{1,64}$").search(value) != null
+
+## The item a template's requests ask for (server templateItem): its item, else `@group`, else `@dish_tier_<tier>`.
+static func template_item(t: Dictionary) -> String:
+	if t.has("item"): return str(t.item)
+	if t.has("group"): return "@" + str(t.group)
+	return DISH_TIER_PREFIX + str(int(t.get("dish_tier", 0)))
+
+## What may be handed in for a request's item, in the hand-in order (server membersOf): an item itself; `@group` the
+## kitchen group's (in its order); `@dish_tier_<tier>` each recipe of that tier (in the rules' order) Normal, Good, Perfect.
+static func members_of(rule_set: Dictionary, item: String) -> Array:
+	if item.begins_with(DISH_TIER_PREFIX):
+		var tier := int(item.substr(DISH_TIER_PREFIX.length()))
+		var out := []
+		var recipes: Dictionary = rule_set.get("kitchen", {}).get("recipes", {})
+		for id: String in recipes:
+			if int(recipes[id].tier) == tier:
+				for q in 3: out.append(Kitchen.dish_id(id, q))
+		return out
+	if item.begins_with("@"): return (rule_set.get("kitchen", {}).get("groups", {}).get(item.substr(1), []) as Array).duplicate()
+	return [item]
+
+## How many the bag holds for a request's item (server haveFor).
+static func have_for(rule_set: Dictionary, bag: Dictionary, item: String) -> int:
+	var n := 0
+	for x: String in members_of(rule_set, item): n += int(bag.get(x, 0))
+	return n
+
+## The [item, count] pairs handing in `qty` takes (server pickFor): lowest quality first (not a dish: Normal), then
+## cheapest, then in members_of's order; [] when the bag is short.
+static func pick_for(rule_set: Dictionary, bag: Dictionary, item: String, qty: int) -> Array:
+	var members := members_of(rule_set, item).filter(func(x): return int(bag.get(x, 0)) > 0)
+	var order := {}
+	for i in members.size(): order[members[i]] = i
+	var quality := func(x: String) -> int: return int(Kitchen.parse_dish(x).get("quality", 0))
+	members.sort_custom(func(a, b) -> bool:
+		if quality.call(a) != quality.call(b): return quality.call(a) < quality.call(b)
+		if floor_price(rule_set, a) != floor_price(rule_set, b): return floor_price(rule_set, a) < floor_price(rule_set, b)
+		return int(order[a]) < int(order[b]))
+	var out := []
+	var left := qty
+	for x: String in members:
+		if left == 0: break
+		var n := mini(left, int(bag[x]))
+		out.append([x, n])
+		left -= n
+	return out if left == 0 else []
+
+## C-237 (server habitMet): at `at` the farm has landed (cooked) at least `min` in all (the save's `fishing.caught`
+## summed, `kitchen.cooked`) and the last (`fishing.landed_at`, `kitchen.cooked_at`) less than `recent_seconds` before
+## `at` (or after it: a slot's draw time may be earlier).
+static func habit_met(state: Dictionary, h: Dictionary, at: int) -> bool:
+	var total := 0
+	var last = null
+	if str(h.of) == "fishing":
+		var fs = state.get("fishing")
+		if fs is Dictionary:
+			for id in fs.get("caught", {}): total += int(fs.caught[id])
+			last = fs.get("landed_at")
+	else:
+		var k: Dictionary = Kitchen.kitchen(state)
+		total = int(k.get("cooked", 0))
+		last = k.get("cooked_at")
+	return total >= int(h.min) and last != null and at - int(last) < int(h.recent_seconds) * 1000
+
+## The templates that can be drawn at `at`, in the rules' order: those naming no building or one the farm has, and no
+## habit or one the farm keeps (C-237).
+static func eligible_templates(rule_set: Dictionary, state: Dictionary, at: int) -> Array:
 	var out := []
 	for id: String in rule_set.requests.templates:
-		var b = rule_set.requests.templates[id].get("building")
-		if b == null or buildings_of(state).any(func(x): return x is Dictionary and x.get("type") == b): out.append(id)
+		var t: Dictionary = rule_set.requests.templates[id]
+		var b = t.get("building")
+		if b != null and not buildings_of(state).any(func(x): return x is Dictionary and x.get("type") == b): continue
+		if t.has("habit") and not habit_met(state, t.habit, at): continue
+		out.append(id)
 	return out
 
 ## Done and bonus paid in the current player day: {done, bonus}.
@@ -769,7 +873,7 @@ static func board_today(rule_set: Dictionary, state: Dictionary, now: int) -> Di
 static func _draw(rule_set: Dictionary, state: Dictionary, slot: int, at: int) -> Variant:
 	var q: Dictionary = rule_set.requests
 	var b: Dictionary = state.board
-	var open := eligible_templates(rule_set, state)
+	var open := eligible_templates(rule_set, state, at)
 	if open.is_empty(): return null
 	var taken := {}
 	for sl: Dictionary in b.slots:
@@ -781,7 +885,7 @@ static func _draw(rule_set: Dictionary, state: Dictionary, slot: int, at: int) -
 	var tier := tier_for(rule_set, farm_level(state), template)
 	var qty := int(tier.qty[0]) + hash32(seed + ":q") % (int(tier.qty[1]) - int(tier.qty[0]) + 1)
 	b.seq = int(b.seq) + 1
-	return {"id": int(b.seq), "template": template, "item": q.templates[template].item, "qty": qty, "bonus": int(tier.bonus),
+	return {"id": int(b.seq), "template": template, "item": template_item(q.templates[template]), "qty": qty, "bonus": int(tier.bonus),
 		"drawn_at": at, "status": "open"}
 
 ## Brings `state.board` up to `now` in place (server requests.ts settleBoard): slots added from the first entry, a due
@@ -845,12 +949,14 @@ static func _request_command(rule_set: Dictionary, next: Dictionary, command: Di
 			var done := board_today(rule_set, next, now)
 			if int(done.done) >= int(q.daily_max):
 				return {"code": "DAILY_LIMIT", "detail": {"max": int(q.daily_max), "resets_at": next_rollover(rule_set, now)}}
-			var have := int(next.bag.get(r.item, 0))
-			if have < int(r.qty): return {"code": "NOT_ENOUGH", "detail": {"item": r.item, "have": have, "need": int(r.qty)}}
+			var take := pick_for(rule_set, next.bag, str(r.item), int(r.qty))
+			if take.is_empty():
+				return {"code": "NOT_ENOUGH", "detail": {"item": r.item, "have": have_for(rule_set, next.bag, str(r.item)), "need": int(r.qty)}}
 			var bonus := maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
-			var coins := floor_price(rule_set, r.item) * int(r.qty) + bonus
+			var coins := bonus
+			for pair: Array in take: coins += floor_price(rule_set, pair[0]) * int(pair[1])
 			if int(next.coins) + coins > MAX_COINS: return {"code": "COINS_CAP", "detail": {"coins": int(next.coins), "max": MAX_COINS}}
-			_take(next.bag, r.item, int(r.qty))
+			for pair: Array in take: _take(next.bag, pair[0], int(pair[1]))
 			next.coins = int(next.coins) + coins
 			next.board.day = day_key(rule_set, now)
 			next.board.done_today = int(done.done) + 1

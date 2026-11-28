@@ -12,6 +12,11 @@
  *   能放弃，交单被拒（DAILY_LIMIT）。
  * - 单子只按玩家已有的出：模板写了 building 的（鸡蛋要鸡场），这块地上有这类建筑才抽得到；两格尽量不重样。
  * - 累计完成的单数存在 requests_done（羊圈解锁要用，SEN-C-176）。
+ * - 菜和鱼的单（C-237，数值表 SEN-C-223 第 7 节，所有者 SEN-Q-342）：模板不写 item，写 group（kitchen.groups 里的一组，
+ *   “任意普通鱼”）或 dish_tier（这一档的任意一道菜，任意品质）；单子的 item 记成 @组名 或 @dish_tier_<档>。交单从背包里
+ *   这一组的物品凑够件数：先交品质低的，再先交便宜的，再按组里的先后（照 P0 requests.ts pick）；报酬是交上去的每件按自己的
+ *   售价（菜按品质的售价）加起来，再加完成奖。模板写了 habit 的，近 recent_seconds 内钓到过鱼（fishing）或做出过菜（cooking），
+ *   并且累计钓到 / 做出 min 条（道）才出：没去过码头、没有厨房的农场自然抽不到。
  *
  * 抽单不用随机数：每次抽单由（首次进入时间、格子、抽单时刻、单号）的 32 位哈希决定，抽单时刻是这一格的补位时刻
  * 或换单时刻，不是读档的时刻，所以读档（在副本上补位）看到的单子和下一条命令补位抽到的是同一张、同一个编号。
@@ -22,14 +27,22 @@
  * 旧存档没有时按空板、0 单读，首次进入过的农场下次读档时两格从 welcomed_at 起补上。
  */
 import { dayKey, nextRollover } from './energy.js';
-import type { BuildingState, ParcelFarmState } from './farm.js';
+import type { ParcelFarmState } from './farm.js';
+import { dishId, parseDish, sellPrice } from './kitchen.js';
 import type { ParcelRules } from './rules.js';
 
 /**
- * 一种单子：要的物品（必须是 Jasmine 收的，sell_prices 里有）；building：这块地上有这类建筑才出（鸡蛋要鸡场）；
- * tiers：这种单子自己的件数和完成奖分档（可选，没有就看 requests.item_tiers 里这种物品的，再没有用 requests.tiers）。
+ * 一种单子：要的物品（必须是 Jasmine 收的，sell_prices 里有），或 group（C-237：kitchen.groups 里的一组，组里都是 Jasmine 收的），
+ * 或 dish_tier（C-237：这一档的任意一道菜），三者写一个；building：这块地上有这类建筑才出（鸡蛋要鸡场）；
+ * habit：近期钓过鱼、做过菜才出（C-237）；tiers：这种单子自己的件数和完成奖分档（可选，没有就看 requests.item_tiers 里
+ * 这种物品的，再没有用 requests.tiers）。
  */
-export interface RequestTemplate { item: string; building?: string; tiers?: RequestTier[] }
+export interface RequestTemplate { item?: string; group?: string; dish_tier?: number; building?: string; habit?: RequestHabit; tiers?: RequestTier[] }
+/** C-237：抽单时刻往前 recent_seconds 内钓到过鱼 / 出锅过菜，并且累计钓到 / 出锅 min 条（道）。 */
+export interface RequestHabit { of: 'fishing' | 'cooking'; min: number; recent_seconds: number }
+export const HABITS = ['fishing', 'cooking'] as const;
+/** dish_tier 模板的单子记的 item：@dish_tier_<档>。 */
+export const DISH_TIER_PREFIX = '@dish_tier_';
 /** 农场 level 级起的一档：每单 qty[0]–qty[1] 件，完成奖 bonus。 */
 export interface RequestTier { level: number; qty: [number, number]; bonus: number }
 export interface RequestRules {
@@ -64,6 +77,8 @@ export const MAX_SLOTS = 8;
 const MAX_ID = 2 ** 31 - 1;
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
+/** 单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。 */
+const ITEM_RE = /^@?[a-z0-9_-]{1,64}$/;
 const count = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 const isMap = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 
@@ -72,7 +87,8 @@ export const emptyBoard = (): BoardState => ({ slots: [], seq: 0, day: null, don
 /**
  * requests 的边界：1–8 格，补位 0 秒–30 天，换单 1 小时–30 天，每天 1–100 单、完成奖 0–100000，地板价 1–100%；
  * 档从 1 级起、等级递增，件数 1–999 且下限不大于上限（公共、按物品、按模板的都一样）；模板至少一个，物品是 Jasmine 收的，
- * building 是已有的建筑类型。
+ * building 是已有的建筑类型。C-237：item、group、dish_tier 只写一个，group 是 kitchen.groups 里的、组里都是 Jasmine 收的，
+ * dish_tier 是 1–9 且有这一档的菜；habit 的 of 是 fishing 或 cooking，min 0–100000，recent_seconds 1 小时–30 天。
  * 没有 requests 等于没有委托板。
  */
 export function parseRequestRules(r: ParcelRules, fail: (what: string) => never): void {
@@ -91,11 +107,61 @@ export function parseRequestRules(r: ParcelRules, fail: (what: string) => never)
   }
   if (!isMap(q.templates) || !Object.keys(q.templates).length) fail('requests.templates 不能为空');
   for (const [id, t] of Object.entries(q.templates)) {
-    if (!isId(id) || !isMap(t) || !isId(t.item) || !Object.hasOwn(r.economy.sell_prices, t.item)) fail(`requests.templates.${id} 不对`);
+    if (!isId(id) || !isMap(t) || [t.item, t.group, t.dish_tier].filter(x => x !== undefined).length !== 1) fail(`requests.templates.${id} 不对`);
+    if (t.item !== undefined && !(isId(t.item) && Object.hasOwn(r.economy.sell_prices, t.item))) fail(`requests.templates.${id} 不对`);
+    if (t.group !== undefined && !(isId(t.group) && !`@${t.group}`.startsWith(DISH_TIER_PREFIX) && isMap(r.kitchen?.groups)
+      && Array.isArray(r.kitchen.groups[t.group]) && r.kitchen.groups[t.group].every(x => isId(x) && Object.hasOwn(r.economy.sell_prices, x))))
+      fail(`requests.templates.${id}.group 不对`);
+    if (t.dish_tier !== undefined && !(count(t.dish_tier, 1, 9) && isMap(r.kitchen?.recipes)
+      && Object.values(r.kitchen.recipes).some(rec => isMap(rec) && rec.tier === t.dish_tier))) fail(`requests.templates.${id}.dish_tier 不对`);
     if (t.building !== undefined && !(isId(t.building) && Object.hasOwn(r.buildings, t.building))) fail(`requests.templates.${id}.building 不对`);
-    if (t.tiers !== undefined) parseTiers(t.tiers, fail, `requests.templates.${id}.tiers`);
+    if (t.habit !== undefined && !isHabit(t.habit)) fail(`requests.templates.${id}.habit 不对`);
+    if (t.tiers !== undefined) parseTiers(t.tiers as RequestTier[], fail, `requests.templates.${id}.tiers`);
   }
 }
+
+/** 这种单子的单子上记的 item：物品编号，或 @组名、@dish_tier_<档>（C-237）。 */
+export const templateItem = (t: RequestTemplate): string =>
+  t.item ?? (t.group !== undefined ? `@${t.group}` : `${DISH_TIER_PREFIX}${t.dish_tier}`);
+
+/**
+ * 能交这张单的物品，按交的先后：物品编号就是它自己；@组名 是 kitchen.groups 里那一组（按组里的先后）；@dish_tier_<档> 是这一档的
+ * 每道菜（按菜谱的先后）的普通、好、完美。
+ */
+export function membersOf(rules: ParcelRules, item: string): string[] {
+  if (item.startsWith(DISH_TIER_PREFIX)) {
+    const tier = Number(item.slice(DISH_TIER_PREFIX.length));
+    return Object.entries(rules.kitchen?.recipes ?? {}).filter(([, rec]) => rec.tier === tier).flatMap(([id]) => [0, 1, 2].map(q => dishId(id, q)));
+  }
+  if (item.startsWith('@')) return rules.kitchen?.groups[item.slice(1)]?.slice() ?? [];
+  return [item];
+}
+
+/** 背包里能交这张单的件数。 */
+export const haveFor = (rules: ParcelRules, bag: Record<string, number>, item: string): number =>
+  membersOf(rules, item).reduce((n, x) => n + (bag[x] ?? 0), 0);
+
+/**
+ * 交 qty 件要扣的物品 [物品, 件数]：先品质低的（不是菜算普通），再售价低的，再按 membersOf 的先后（照 P0 requests.ts pick）；
+ * 不够返回 null。
+ */
+export function pickFor(rules: ParcelRules, bag: Record<string, number>, item: string, qty: number): [string, number][] | null {
+  const members = membersOf(rules, item).filter(x => (bag[x] ?? 0) > 0);
+  const quality = (x: string) => parseDish(x)?.quality ?? 0;
+  members.sort((a, b) => quality(a) - quality(b) || floorPrice(rules, a) - floorPrice(rules, b));
+  const out: [string, number][] = [];
+  let left = qty;
+  for (const x of members) {
+    if (left === 0) break;
+    const n = Math.min(left, bag[x]);
+    out.push([x, n]);
+    left -= n;
+  }
+  return left === 0 ? out : null;
+}
+
+const isHabit = (h: unknown): h is RequestHabit => isMap(h) && (HABITS as readonly unknown[]).includes(h.of) && count(h.min, 0, 100_000)
+  && count(h.recent_seconds, 3600, 30 * 86400);
 
 /** 分档：从 1 级起、等级递增，件数 1–999 且下限不大于上限，完成奖 0–10000。 */
 function parseTiers(tiers: RequestTier[], fail: (what: string) => never, at: string): void {
@@ -122,7 +188,7 @@ const isSlot = (v: unknown): v is BoardSlot => {
 };
 const isRequest = (v: unknown): v is BoardRequest => {
   const r = v as BoardRequest;
-  return isMap(r) && count(r.id, 1, MAX_ID) && isId(r.template) && isId(r.item) && count(r.qty, 1, 999) && count(r.bonus, 0, 10_000)
+  return isMap(r) && count(r.id, 1, MAX_ID) && isId(r.template) && typeof r.item === 'string' && ITEM_RE.test(r.item) && count(r.qty, 1, 999) && count(r.bonus, 0, 10_000)
     && Number.isFinite(r.drawn_at) && (r.status === 'open' || r.status === 'accepted');
 };
 
@@ -144,23 +210,34 @@ export function hash32(key: string): number {
  */
 export function tierFor(q: RequestRules, level: number, template?: string): RequestTier {
   const t = template !== undefined && Object.hasOwn(q.templates, template) ? q.templates[template] : undefined;
-  const tiers = t?.tiers ?? (t && q.item_tiers && Object.hasOwn(q.item_tiers, t.item) ? q.item_tiers[t.item] : undefined) ?? q.tiers;
+  const tiers = t?.tiers ?? (t?.item !== undefined && q.item_tiers && Object.hasOwn(q.item_tiers, t.item) ? q.item_tiers[t.item] : undefined) ?? q.tiers;
   let tier = tiers[0];
   for (const t of tiers) if (level >= t.level) tier = t;
   return tier;
 }
 
-/** 一件 item 的地板价：Jasmine 的售价 × floor_percent%，向下取整。 */
+/** 一件 item 的地板价：Jasmine 的售价（C-237：菜按品质的售价）× floor_percent%，向下取整。 */
 export function floorPrice(rules: ParcelRules, item: string): number {
-  return Math.floor(((rules.economy.sell_prices[item] ?? 0) * rules.requests!.floor_percent) / 100);
+  return Math.floor(((sellPrice(rules, item) ?? 0) * rules.requests!.floor_percent) / 100);
 }
 
-/** 现在能抽的模板，按配置先后：没写 building 的，或这块地上有这类建筑的。 */
-export function eligibleTemplates(rules: ParcelRules, buildings: BuildingState[]): string[] {
+/**
+ * C-237：at 时刻够不够 habit：累计钓到的鱼（fishing.caught 合计）/ 出锅的菜（kitchen.cooked）不少于 min，并且上一次钓到
+ * （fishing.landed_at）/ 出锅（kitchen.cooked_at）离 at 不到 recent_seconds（晚于 at 也算：补位抽单的时刻可能早于它）。
+ */
+export function habitMet(s: ParcelFarmState, h: RequestHabit, at: number): boolean {
+  const [total, last] = h.of === 'fishing'
+    ? [Object.values(s.fishing?.caught ?? {}).reduce((a, b) => a + b, 0), s.fishing?.landed_at ?? null]
+    : [s.kitchen.cooked, s.kitchen.cooked_at];
+  return total >= h.min && last !== null && at - last < h.recent_seconds * 1000;
+}
+
+/** at 时刻能抽的模板，按配置先后：没写 building 的或这块地上有这类建筑的，并且没写 habit 的或够 habit 的（C-237）。 */
+export function eligibleTemplates(rules: ParcelRules, s: ParcelFarmState, at: number): string[] {
   const q = rules.requests!;
   return Object.keys(q.templates).filter(id => {
-    const b = q.templates[id].building;
-    return b === undefined || buildings.some(x => x.type === b);
+    const { building: b, habit: h } = q.templates[id];
+    return (b === undefined || s.buildings.some(x => x.type === b)) && (h === undefined || habitMet(s, h, at));
   });
 }
 
@@ -170,7 +247,7 @@ export function eligibleTemplates(rules: ParcelRules, buildings: BuildingState[]
  */
 function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number): BoardRequest | null {
   const q = rules.requests!, b = s.board;
-  const open = eligibleTemplates(rules, s.buildings);
+  const open = eligibleTemplates(rules, s, at);
   if (!open.length) return null;
   const taken = new Set(b.slots.map(sl => sl.req?.template));
   const fresh = open.filter(id => !taken.has(id));
@@ -180,7 +257,7 @@ function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number):
   const tier = tierFor(q, s.level, template);
   const qty = tier.qty[0] + (hash32(`${seed}:q`) % (tier.qty[1] - tier.qty[0] + 1));
   b.seq += 1;
-  return { id: b.seq, template, item: q.templates[template].item, qty, bonus: tier.bonus, drawn_at: at, status: 'open' };
+  return { id: b.seq, template, item: templateItem(q.templates[template]), qty, bonus: tier.bonus, drawn_at: at, status: 'open' };
 }
 
 /**
@@ -243,13 +320,15 @@ export function requestCommand(rules: ParcelRules, s: ParcelFarmState, c: Reques
   }
   const done = today(rules, s.board, now);
   if (done.done >= q.daily_max) return fail('DAILY_LIMIT', { max: q.daily_max, resets_at: nextRollover(rules, now) });
-  const have = s.bag[r.item] ?? 0;
-  if (have < r.qty) return fail('NOT_ENOUGH', { item: r.item, have, need: r.qty });
+  const take = pickFor(rules, s.bag, r.item, r.qty);
+  if (!take) return fail('NOT_ENOUGH', { item: r.item, have: haveFor(rules, s.bag, r.item), need: r.qty });
   const bonus = Math.max(0, Math.min(r.bonus, q.daily_bonus_max - done.bonus));
-  const coins = floorPrice(rules, r.item) * r.qty + bonus;
+  const coins = take.reduce((n, [x, k]) => n + floorPrice(rules, x) * k, 0) + bonus;
   if (s.coins + coins > maxCoins) return fail('COINS_CAP', { coins: s.coins, max: maxCoins });
-  s.bag[r.item] = have - r.qty;
-  if (s.bag[r.item] <= 0) delete s.bag[r.item];
+  for (const [x, k] of take) {
+    s.bag[x] -= k;
+    if (s.bag[x] <= 0) delete s.bag[x];
+  }
   s.coins += coins;
   s.board.day = dayKey(rules, now);
   s.board.done_today = done.done + 1;

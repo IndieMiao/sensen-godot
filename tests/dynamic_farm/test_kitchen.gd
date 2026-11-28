@@ -62,6 +62,10 @@ func _rules() -> void:
 		_check(ParcelFarm.parse_rules(r).is_empty(), "rules: refused for %s" % label)
 	var none: Dictionary = raw.duplicate(true)
 	none.erase("kitchen")
+	# C-237: the board's fish and dish requests name the kitchen's groups and tiers; without them too the rules still read.
+	_check(ParcelFarm.parse_rules(none).is_empty(), "rules: without a kitchen the fish and dish requests are refused")
+	none.requests.templates.erase("fresh_catch")
+	none.requests.templates.erase("home_cooking")
 	_check(not ParcelFarm.parse_rules(none).is_empty() and ParcelFarm.parse_rules(none).kitchen.is_empty(), "rules: without a kitchen they still read")
 
 func _cases() -> void:

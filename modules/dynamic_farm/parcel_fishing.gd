@@ -102,7 +102,7 @@ static func _real(v: Variant, low: float, high: float) -> bool:
 	return (v is float or v is int) and is_finite(float(v)) and float(v) >= low and float(v) <= high
 
 static func empty() -> Dictionary:
-	return {"cast": null, "casts": 0, "caught": {}, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null}
+	return {"cast": null, "casts": 0, "caught": {}, "landed_at": null, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null}
 
 ## The save's `fishing` as the server reads it (fishingOf): none (a save from before C-232) is never fished; malformed
 ## parts are left out. A copy.
@@ -125,6 +125,8 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	if raw.get("caught") is Dictionary:
 		for id in raw.caught:
 			if ParcelFarm._is_id(id) and w.call(raw.caught[id], 1, ParcelFarm.MAX_ID): out.caught[id] = int(raw.caught[id])
+	# C-237: when a fish was last landed (the board's fish requests want a farm that fishes); absent before it.
+	if ParcelFarm._number(raw.get("landed_at")): out.landed_at = int(raw.landed_at)
 	if ParcelFarm._number(raw.get("gifted_at")): out.gifted_at = int(raw.gifted_at)
 	var b = raw.get("bought")
 	if b is Dictionary and ParcelFarm._is_day(b.get("day")) and b.get("counts") is Dictionary:
@@ -268,6 +270,7 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 	if result == "landed" and fish is String:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
+		fs.landed_at = now
 	else:
 		back = _refund(rule_set, next, now, int(f.cast_energy) if result == "cancelled" else int(f.refund_fail))
 	if result != "cancelled" and c.bait is String and int(next.bag.get(c.bait, 0)) > 0: ParcelFarm._take(next.bag, c.bait)

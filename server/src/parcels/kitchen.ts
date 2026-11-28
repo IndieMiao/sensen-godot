@@ -15,6 +15,7 @@
  * - 菜的售价照数值表 4.2 每道菜按品质写死（recipes.<菜>.sell），在 Jasmine 那里照常 sell。
  * - 厨房升级（调料架、保温柜、厨房扩建）的购买在 SEN-C-225；这里只按存档 kitchen.upgrades 里有没有生效：
  *   调料架放宽三种小游戏的判定区、解锁 unlock=spice_rack 的菜；保温柜把吃菜上限提到 cabinet_cap；扩建多一口灶、解锁 unlock=extension 的菜。
+ * - 委托板的菜单（C-237）要近期做过菜：出锅时 kitchen.cooked（累计出锅几道）+1，kitchen.cooked_at 记出锅时间。
  * “人在灶前”由客户端限定，服务端核实有小屋。存档 farm.kitchen 是在 v1 上追加的可选字段：旧存档没有时按空厨房读（kitchenOf），版本号不变。
  */
 import { dayKey, maxEnergy } from './energy.js';
@@ -64,6 +65,9 @@ export interface KitchenState {
   /** 上一锅的序号，新锅的种子用它和开锅时间算。 */
   cook_seq: number;
   meals: MealsState;
+  /** C-237：累计出锅几道菜、上一次出锅的时间（null 是没出过锅；委托板菜单要用）。 */
+  cooked: number;
+  cooked_at: number | null;
 }
 
 export type KitchenCommand =
@@ -75,7 +79,7 @@ export const KITCHEN_COMMANDS = ['cook', 'cook_inputs', 'collect_dish', 'eat'] a
 
 type Refusal = { code: string; detail?: Record<string, unknown> };
 
-export const emptyKitchen = (): KitchenState => ({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} } });
+export const emptyKitchen = (): KitchenState => ({ pots: [], upgrades: {}, cook_seq: 0, meals: { day: null, energy: 0, eaten: {} }, cooked: 0, cooked_at: null });
 
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
@@ -186,6 +190,8 @@ export function kitchenOf(raw: unknown): KitchenState {
   if (isMap(raw.upgrades))
     for (const [u, at] of Object.entries(raw.upgrades)) if ((KITCHEN_UPGRADES as readonly string[]).includes(u) && Number.isFinite(at)) k.upgrades[u] = at as number;
   if (count(raw.cook_seq, 0, 2 ** 31 - 1)) k.cook_seq = raw.cook_seq;
+  if (count(raw.cooked, 0, 2 ** 31 - 1)) k.cooked = raw.cooked;
+  if (Number.isFinite(raw.cooked_at)) k.cooked_at = raw.cooked_at as number;
   const m = raw.meals as Partial<MealsState> | undefined;
   if (isMap(m) && typeof m.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.day)) {
     k.meals.day = m.day;
@@ -343,6 +349,8 @@ export function kitchenCommand(rules: ParcelRules, s: ParcelFarmState, c: Kitche
       const dish = dishId(p.recipe, cookResult(p).tier);
       s.bag[dish] = (s.bag[dish] ?? 0) + 1;
       s.kitchen.pots = s.kitchen.pots.filter(x => x !== p);
+      s.kitchen.cooked += 1;
+      s.kitchen.cooked_at = now;
       return null;
     }
     case 'eat': {

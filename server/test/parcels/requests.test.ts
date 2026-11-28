@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { dayKey, nextRollover } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { floorPrice, hash32, settleBoard, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
+import { emptyFishing } from '../../src/parcels/fishing.js';
+import { floorPrice, habitMet, hash32, membersOf, settleBoard, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -75,7 +76,10 @@ describe('dynamic_farm.json requests (C-191)', () => {
       item_tiers: Object.fromEntries(Object.entries(Q281).map(([item, b]) => [item, tiers(b)])),
       templates: { fresh_greens: { item: 'crop_carrot' }, timber_run: { item: 'wood' }, stone_order: { item: 'stone' },
         egg_basket: { item: 'egg', building: 'coop' }, fresh_milk: { item: 'milk', building: 'barn' },
-        wool_bundle: { item: 'wool', building: 'sheep_pen' } },
+        wool_bundle: { item: 'wool', building: 'sheep_pen' },
+        // C-237（SEN-C-223 第 7 节，SEN-Q-342）：鱼单 2–3 / 3–5 条、完成奖 10，菜单 1–2 / 2–3 份、完成奖 20；钓到 / 做出过 5 条（道）且近 3 天有过。
+        fresh_catch: { group: 'common_fish', habit: { of: 'fishing', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[2, 3], [3, 5], 10]) },
+        home_cooking: { dish_tier: 1, habit: { of: 'cooking', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[1, 2], [2, 3], 20]) } },
     });
     // 不再打折：一件的价就是 Jasmine 的售价（胡萝卜 12、木材 2、石头 2、鸡蛋 20、牛奶 45，C-192；羊毛 30，C-182）。
     expect(['crop_carrot', 'wood', 'stone', 'egg', 'milk', 'wool'].map(i => floorPrice(rules, i))).toEqual([12, 2, 2, 20, 45, 30]);
@@ -212,6 +216,132 @@ describe('drawing requests (C-191)', () => {
     // 交单：45 × 件数 + 20。
     const out = run(stocked(s, 0), [deliver(r.id)], T0 + 1000, milk);
     expect(out.coins).toBe(45 * r.qty + 20);
+  });
+});
+
+/** C-237：钓到过 total 条鱼，上一次在 at。 */
+const fished = (s: ParcelFarmState, total: number, at: number): ParcelFarmState =>
+  ({ ...structuredClone(s), fishing: { ...emptyFishing(), caught: total ? { fish_crucian: total } : {}, landed_at: at } });
+/** C-237：出锅过 total 道菜，上一次在 at。 */
+const cooked = (s: ParcelFarmState, total: number, at: number): ParcelFarmState => {
+  const out = structuredClone(s);
+  out.kitchen = { ...out.kitchen, cooked: total, cooked_at: at };
+  return out;
+};
+
+describe('dish and fish requests (C-237)', () => {
+  /** 每 8 小时放弃两格再补，看 n 轮里出了哪些 item；keep 每轮把钓鱼 / 做菜的时间挪到这一刻（一直在钓、在做）。 */
+  const items = (s: ParcelFarmState, n: number, keep?: (x: ParcelFarmState, t: number) => ParcelFarmState) => {
+    const seen = new Set<string>();
+    let t = T0, x = view(s, t);
+    for (let i = 0; i < n; i++) {
+      for (const r of reqs(x)) if (r) seen.add(r.item);
+      x = run(x, x.board.slots.filter(sl => sl.req).map(sl => ({ type: 'drop_request', request: sl.req!.id }) as FarmCommand), t);
+      t += 8 * H;
+      if (keep) x = keep(x, t);
+      x = view(x, t);
+    }
+    return [...seen].sort();
+  };
+
+  it('no fish or dish requests for a farm that never fished or cooked; 5 caught (made) and one in the last 3 days, they come up', () => {
+    expect(items(welcomed(), 30)).toEqual(['crop_carrot', 'stone', 'wood']);
+    expect(items(fished(welcomed(), 5, T0), 30, (x, t) => fished(x, 5, t))).toEqual(['@common_fish', 'crop_carrot', 'stone', 'wood']);
+    expect(items(cooked(welcomed(), 5, T0), 30, (x, t) => cooked(x, 5, t))).toEqual(['@dish_tier_1', 'crop_carrot', 'stone', 'wood']);
+    // 4 条、4 道不够；够数但上一次在 3 天前（抽单那一刻往前算）也不出。
+    expect(items(fished(welcomed(), 4, T0), 30, (x, t) => fished(x, 4, t))).toEqual(['crop_carrot', 'stone', 'wood']);
+    expect(items(cooked(welcomed(), 4, T0), 30, (x, t) => cooked(x, 4, t))).toEqual(['crop_carrot', 'stone', 'wood']);
+    expect(items(fished(welcomed(), 50, T0 - 72 * H), 30)).toEqual(['crop_carrot', 'stone', 'wood']);
+    expect(items(cooked(welcomed(), 50, T0 - 72 * H), 30)).toEqual(['crop_carrot', 'stone', 'wood']);
+  });
+
+  it('the habit is counted at the draw time: 71 h after the last catch it still draws, at 72 h it does not', () => {
+    const q = rules.requests!.templates.fresh_catch.habit!;
+    const s = fished(welcomed(), 5, T0);
+    expect(habitMet(s, q, T0 + 71 * H)).toBe(true);
+    expect(habitMet(s, q, T0 + 72 * H)).toBe(false);
+    expect(habitMet(s, q, T0 - H)).toBe(true);   // 补位时刻早于上一次钓到：也算近期
+    expect(habitMet({ ...s, fishing: undefined }, q, T0)).toBe(false);   // 没去过码头
+    expect(habitMet(cooked(welcomed(), 5, T0), rules.requests!.templates.home_cooking.habit!, T0 + H)).toBe(true);
+    expect(habitMet(welcomed(), rules.requests!.templates.home_cooking.habit!, T0)).toBe(false);   // 没做过菜
+  });
+
+  it('count and bonus by farm level: fish 2–3 (+10), from Lv4 3–5; dishes 1–2 (+20), from Lv4 2–3', () => {
+    for (const level of [1, 3, 4, 6]) {
+      const qty: Record<string, Set<number>> = {};
+      let t = T0, x = view({ ...cooked(fished(welcomed(), 5, T0), 5, T0), level }, t);
+      for (let n = 0; n < 80; n++) {
+        for (const r of reqs(x)) {
+          if (!r!.item.startsWith('@')) continue;
+          (qty[r!.item] ??= new Set()).add(r!.qty);
+          expect(r!.bonus).toBe(r!.item === '@common_fish' ? 10 : 20);
+        }
+        x = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t);
+        t += 8 * H;
+        x = view(cooked(fished(x, 5, t), 5, t), t);
+      }
+      const want = (lo: number, hi: number) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
+      expect([...qty['@common_fish']].sort((a, b) => a - b), `fish Lv${level}`).toEqual(level >= 4 ? want(3, 5) : want(2, 3));
+      expect([...qty['@dish_tier_1']].sort((a, b) => a - b), `dish Lv${level}`).toEqual(level >= 4 ? want(2, 3) : want(1, 2));
+    }
+  });
+
+  it('a fish request takes any common fish, cheapest first, and pays each at its own price: 3 + 4 + 4 + 10', () => {
+    const s = view(welcomed(), T0);
+    s.board.slots[0].req = { id: 1, template: 'fresh_catch', item: '@common_fish', qty: 3, bonus: 10, drawn_at: T0, status: 'open' };
+    s.bag = { ...s.bag, fish_crucian: 1, fish_carp: 1, fish_mullet: 2, fish_perch: 3 };
+    const out = run(s, [deliver(1)], T0 + 1000);
+    expect(out.coins).toBe(3 + 4 + 4 + 10);
+    expect(out.bag).toMatchObject({ fish_mullet: 1, fish_perch: 3 });
+    expect(out.bag.fish_crucian ?? 0).toBe(0);
+    expect(out.bag.fish_carp ?? 0).toBe(0);
+    expect(out.requests_done).toBe(1);
+    expect(membersOf(rules, '@common_fish')).toEqual(['fish_crucian', 'fish_carp', 'fish_mullet']);
+  });
+
+  it('a dish request takes any tier-1 dish, lowest quality first, and pays each at its quality\'s price; tier-2 dishes do not count', () => {
+    const s = view(welcomed(), T0);
+    s.board.slots[0].req = { id: 1, template: 'home_cooking', item: '@dish_tier_1', qty: 2, bonus: 20, drawn_at: T0, status: 'accepted' };
+    s.bag = { ...s.bag, 'dish_carrot_cake@perfect': 1, dish_herbal_tea: 1, dish_custard_roll: 3, 'dish_herb_roast_potatoes@good': 1 };
+    const out = run(s, [deliver(1)], T0 + 1000);
+    // 普通的草药茶（3）、好的香草烤土豆（14）先交，完美的胡萝卜蛋糕和二档的蛋奶卷留下。
+    expect(out.coins).toBe(3 + 14 + 20);
+    expect(out.bag).toMatchObject({ 'dish_carrot_cake@perfect': 1, dish_custard_roll: 3 });
+    expect(out.bag.dish_herbal_tea ?? 0).toBe(0);
+    expect(floorPrice(rules, 'dish_carrot_cake@perfect')).toBe(30);
+    const short = view(welcomed(), T0);
+    short.board.slots[0].req = { id: 1, template: 'home_cooking', item: '@dish_tier_1', qty: 2, bonus: 20, drawn_at: T0, status: 'open' };
+    short.bag = { ...short.bag, dish_custard_roll: 3, dish_corn_cake: 1 };
+    expect(applyFarmCommands(rules, short, [deliver(1)], T0 + 1000))
+      .toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: '@dish_tier_1', have: 1, need: 2 } });
+  });
+
+  it('refuses malformed dish and fish templates at load time', () => {
+    const q = rules.requests!;
+    const bad = (t: Record<string, unknown>) => () => parseParcelRules({ ...rules, requests: { ...q, templates: { ...q.templates, x: t } } });
+    expect(bad({ group: 'rare_fish' })).toThrow(/x\.group/);   // 不是 kitchen 里的组
+    expect(bad({ dish_tier: 7 })).toThrow(/x\.dish_tier/);    // 没有这一档的菜
+    expect(bad({ item: 'egg', group: 'common_fish' })).toThrow(/x/);   // 只能写一个
+    expect(bad({})).toThrow(/x/);
+    expect(bad({ group: 'common_fish', habit: { of: 'hunting', min: 5, recent_seconds: 3600 } })).toThrow(/x\.habit/);
+    expect(bad({ group: 'common_fish', habit: { of: 'fishing', min: 5, recent_seconds: 60 } })).toThrow(/x\.habit/);
+    const raw = structuredClone(rules);
+    raw.kitchen!.groups.common_fish = ['fish_crucian', 'seed_carrot'];   // 组里有 Jasmine 不收的
+    expect(() => parseParcelRules(raw)).toThrow(/fresh_catch\.group/);
+    expect(() => parseParcelRules({ ...rules, requests: { ...q, templates: { ...q.templates, x: { group: 'vegetable' } } } })).not.toThrow();
+  });
+
+  it('a save keeps when the farm last landed a fish and cooked a dish; older saves have neither', () => {
+    const s = cooked(fished(welcomed(), 5, T0), 6, T0 + H);
+    const read = withEconomy(JSON.parse(JSON.stringify(s)));
+    expect(read.fishing!.landed_at).toBe(T0);
+    expect(read.kitchen).toMatchObject({ cooked: 6, cooked_at: T0 + H });
+    const old = JSON.parse(JSON.stringify(s));
+    delete old.fishing.landed_at;
+    delete old.kitchen.cooked;
+    delete old.kitchen.cooked_at;
+    const was = withEconomy(old);
+    expect([was.fishing!.landed_at, was.kitchen.cooked, was.kitchen.cooked_at]).toEqual([null, 0, null]);
   });
 });
 

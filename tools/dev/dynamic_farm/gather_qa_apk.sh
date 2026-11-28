@@ -19,6 +19,9 @@
 # stand-in, its save starting with Lv2's price and Lv3's one Timber short, for Scott's farm upgrade.
 # GATHER_QA_ENTRY=board (C-191): tools/dev/dynamic_farm/board_loop_qa.tscn, package com.sensen.dynamicfarm.boardqa: the same
 # stand-in, its save starting with 3 carrots, 2 eggs and a carrot and an egg request on the Request Board.
+# GATHER_QA_ENTRY=catch (C-237): tools/dev/dynamic_farm/catch_loop_qa.tscn, package com.sensen.dynamicfarm.catchqa: the same
+# stand-in, its save a farm that fishes and cooks (5 each, the last just now) with fish and dishes in the bag and a fish and
+# a dish request on the Request Board.
 # GATHER_QA_ENTRY=aid (C-197): tools/dev/dynamic_farm/aid_loop_qa.tscn, package com.sensen.dynamicfarm.aidqa: the same
 # stand-in, its save starting broke (the hoe and 3 eggs) for Jasmine's seed aid, with a carrot and an egg request.
 # GATHER_QA_ENTRY=pen (C-182): tools/dev/dynamic_farm/pen_loop_qa.tscn, package com.sensen.dynamicfarm.penqa: the same
@@ -62,13 +65,14 @@ trade) entry=trade_loop_qa qa_id=tradeqa qa_ver=trade-qa qa_name='Trade QA' qa_d
 level) entry=level_loop_qa qa_id=levelqa qa_ver=level-qa qa_name='Level QA' qa_dir=DynamicFarmLevelQa ;;
 board) entry=board_loop_qa qa_id=boardqa qa_ver=board-qa qa_name='Board QA' qa_dir=DynamicFarmBoardQa ;;
 aid) entry=aid_loop_qa qa_id=aidqa qa_ver=aid-qa qa_name='Aid QA' qa_dir=DynamicFarmAidQa ;;
+catch) entry=catch_loop_qa qa_id=catchqa qa_ver=catch-qa qa_name='Catch QA' qa_dir=DynamicFarmCatchQa ;;
 pen) entry=pen_loop_qa qa_id=penqa qa_ver=pen-qa qa_name='Pen QA' qa_dir=DynamicFarmPenQa ;;
 book) entry=book_loop_qa qa_id=bookqa qa_ver=book-qa qa_name='Book QA' qa_dir=DynamicFarmBookQa ;;
 arrange) entry=arrange_loop_qa qa_id=arrangeqa qa_ver=arrange-qa qa_name='Arrange QA' qa_dir=DynamicFarmArrangeQa ;;
 kitchen) entry=kitchen_loop_qa qa_id=kitchenqa qa_ver=kitchen-qa qa_name='Kitchen QA' qa_dir=DynamicFarmKitchenQa ;;
 yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=DynamicFarmYardQa ;;
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange, kitchen, yard or sway' ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | split | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, record or shots' ;; esac
