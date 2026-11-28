@@ -7,6 +7,10 @@ extends RefCounted
 ## The reel is P0's (FishingModel.step, P0FishingPanel.reel_tier): the server picks the cast's tier, seed and bite time;
 ## the client plays the reel on that seed and sends only how long after the bite it hooked and one bit per `reel.step_ms`
 ## (1 held, 0 let go). The server replays the bits on the seed and decides; a cast settles once.
+## C-252 (owner SEN-Q-375 newbie_two, as P0): an account's first `sure_bites` (2) bites land whatever trace comes back
+## after the bite (P0 q(219); the reel here only keeps the window open and the progress off zero, FishingModel.SURE_FLOOR),
+## and in the newbie period (ParcelFarm.blessed, 7 days from the first parcel visit) a fish that gets away gives the
+## whole cast back. `fishing.bites` counts the bites settled (landed or got away; a line in before the bite is not one).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
@@ -22,7 +26,8 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 		if not raw.has(field) or not ParcelFarm._number(raw[field]): return null
 	if not w.call(raw.cast_energy, 0, 1000) or not w.call(raw.get("refund_fail"), 0, int(raw.cast_energy)) \
 			or not w.call(raw.bite_min_ms, 0, 60000) or not w.call(raw.bite_spread_ms, 1, 60000) or not w.call(raw.hook_window_ms, 100, 60000) \
-			or not w.call(raw.settle_grace_ms, 0, 600000) or not ParcelFarm._is_id(raw.get("starter_rod")):
+			or not w.call(raw.settle_grace_ms, 0, 600000) or not ParcelFarm._is_id(raw.get("starter_rod")) \
+			or (raw.has("sure_bites") and not w.call(raw.sure_bites, 0, 100)):
 		return null
 	var weights = raw.get("weights")
 	if not weights is Array or weights.is_empty() or weights.size() > 9: return null
@@ -35,7 +40,7 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 	if not fish is Dictionary or fish.is_empty(): return null
 	var out := {"cast_energy": int(raw.cast_energy), "refund_fail": int(raw.refund_fail), "bite_min_ms": int(raw.bite_min_ms),
 		"bite_spread_ms": int(raw.bite_spread_ms), "hook_window_ms": int(raw.hook_window_ms), "settle_grace_ms": int(raw.settle_grace_ms),
-		"starter_rod": raw.starter_rod, "weights": [], "fish": {}, "rods": [], "baits": {}, "goods": {}, "reel": {}}
+		"starter_rod": raw.starter_rod, "sure_bites": int(raw.get("sure_bites", 0)), "weights": [], "fish": {}, "rods": [], "baits": {}, "goods": {}, "reel": {}}
 	for x in weights: out.weights.append(int(x))
 	for id in fish:
 		if not ParcelFarm._is_id(id) or not w.call(fish[id], 1, weights.size()): return null
@@ -99,10 +104,11 @@ static func _real(v: Variant, low: float, high: float) -> bool:
 	return (v is float or v is int) and is_finite(float(v)) and float(v) >= low and float(v) <= high
 
 static func empty() -> Dictionary:
-	return {"cast": null, "casts": 0, "caught": {}, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null}
+	return {"cast": null, "casts": 0, "caught": {}, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null, "bites": 0}
 
 ## The save's `fishing` as the server reads it (fishingOf): none (a save from before C-232) is never fished; malformed
-## parts are left out. A copy.
+## parts are left out. A copy. Without `bites` (a save from before C-252) its casts count, less a line still in the
+## water: never more sure bites than it should have.
 static func fishing_of(raw: Variant) -> Dictionary:
 	var out := empty()
 	if not raw is Dictionary: return out
@@ -127,7 +133,12 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	if l is Dictionary and str(l.get("result", "")) in ["landed", "escaped", "cancelled"] and ParcelFarm._number(l.get("at")) \
 			and (l.get("fish") == null or ParcelFarm._is_id(l.get("fish"))) and w.call(l.get("refund"), 0, 10000):
 		out.last = {"result": l.result, "at": int(l.at), "fish": l.get("fish"), "refund": int(l.refund)}
+	out.bites = int(raw.bites) if w.call(raw.get("bites"), 0, ParcelFarm.MAX_ID) else maxi(0, int(out.casts) - (1 if out.cast != null else 0))
 	return out
+
+## The line in the water is one of the account's first `sure_bites` bites (server sureBite): it lands once it has bitten.
+static func sure_bite(f: Dictionary, fs: Dictionary) -> bool:
+	return int(fs.get("bites", 0)) < int(f.get("sure_bites", 0))
 
 ## The best rod in the bag (the rules' `rods` run worst to best), {} with none.
 static func best_rod(f: Dictionary, bag: Dictionary) -> Dictionary:
@@ -151,7 +162,8 @@ static func initial(f: Dictionary, seed_value: int) -> Dictionary:
 	return {"step": 0, "bar": 0.5, "velocity": 0.0, "fish": 0.5, "target": 0.5, "rng": seed_value & 0xFFFFFFFF,
 		"progress": float(f.reel.initial_progress), "outcome": "playing"}
 
-## One reel step (server stepReel, the same operations in the same order).
+## One reel step (server stepReel, the same operations in the same order). A sure bite's tier (`sure`, this device only:
+## the server lands it without a replay) keeps the progress at FishingModel.SURE_FLOOR at least and has no step limit.
 static func step(f: Dictionary, s: Dictionary, held: bool, tier: Dictionary) -> void:
 	if s.outcome != "playing": return
 	var q: Dictionary = f.reel
@@ -165,10 +177,11 @@ static func step(f: Dictionary, s: Dictionary, held: bool, tier: Dictionary) -> 
 	s.bar = clampf(float(s.bar) + float(s.velocity) * dt, half, 1.0 - half)
 	if float(s.bar) == half or float(s.bar) == 1.0 - half: s.velocity = 0.0
 	var inside := absf(float(s.fish) - float(s.bar)) <= half
-	s.progress = clampf(float(s.progress) + (float(tier.gain) if inside else -float(tier.loss)) * dt, 0.0, 1.0)
+	var sure := bool(tier.get("sure", false))
+	s.progress = clampf(float(s.progress) + (float(tier.gain) if inside else -float(tier.loss)) * dt, FishingModel.SURE_FLOOR if sure else 0.0, 1.0)
 	s.step = int(s.step) + 1
 	if float(s.progress) >= 1.0: s.outcome = "caught"
-	elif float(s.progress) <= 0.0 or int(s.step) >= int(q.max_steps): s.outcome = "escaped"
+	elif not sure and (float(s.progress) <= 0.0 or int(s.step) >= int(q.max_steps)): s.outcome = "escaped"
 
 ## The trace replayed from the start; {} when it ends still playing or goes on past the result (server replayReel null).
 static func replay(f: Dictionary, seed_value: int, tier: Dictionary, inputs: String) -> Dictionary:
@@ -219,7 +232,8 @@ static func schema(command: Dictionary) -> bool:
 				and inputs.length() <= MAX_INPUTS and RegEx.create_from_string("^[01]+$").search(inputs) != null
 	return false
 
-## Refunds Energy (3 when a fish gets away, 5 before the bite) up to the pool; a full pool holds its timer at now.
+## Refunds Energy (3 when a fish gets away — 5 in the newbie period — and 5 before the bite) up to the pool; a full pool
+## holds its timer at now.
 static func _refund(rule_set: Dictionary, next: Dictionary, now: int, n: int) -> int:
 	var e := ParcelFarm.settle_energy(rule_set, next, now)
 	var top := ParcelFarm.max_energy(rule_set, next)
@@ -237,7 +251,8 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
 	else:
-		back = _refund(rule_set, next, now, int(f.cast_energy) if result == "cancelled" else int(f.refund_fail))
+		back = _refund(rule_set, next, now, int(f.cast_energy) if result == "cancelled" or ParcelFarm.blessed(rule_set, next, now) else int(f.refund_fail))
+	if result != "cancelled": fs.bites = int(fs.bites) + 1
 	if result != "cancelled" and c.bait is String and int(next.bag.get(c.bait, 0)) > 0: ParcelFarm._take(next.bag, c.bait)
 	fs.last = {"result": result, "at": now, "fish": fish if result == "landed" else null, "refund": back}
 
@@ -276,7 +291,12 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 			if active == null: return {"code": "NO_CAST", "detail": {}}
 			if now < int(active.bite_at): return {"code": "TOO_EARLY", "detail": {"bite_at": int(active.bite_at)}}
 			var inputs: String = cmd.inputs
-			if now > deadline(f, active) or int(cmd.hook_ms) > int(active.hook_ms):
+			if sure_bite(f, fs):
+				# P0 q(219): the window stays open and the trace is not replayed; only a trace faster than the clock is refused.
+				if int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
+					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
+				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity)))
+			elif now > deadline(f, active) or int(cmd.hook_ms) > int(active.hook_ms):
 				_settle(rule_set, next, fs, now, "escaped", null)
 			elif int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 				return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}

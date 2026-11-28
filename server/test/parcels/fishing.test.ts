@@ -23,8 +23,14 @@ function run(state: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelF
   if (!out.ok) throw new Error(`${out.code} @${out.index}`);
   return out.state;
 }
-/** 首次进入、到过码头（拿了新手竿）的农场。 */
-const atPier = (): ParcelFarmState => run(welcomed(), [{ type: 'visit_pier' }]);
+/** 首次进入、到过码头（拿了新手竿）的新农场：还在新手期，前两口必上钩（C-252）。 */
+const freshAtPier = (): ParcelFarmState => run(welcomed(), [{ type: 'visit_pier' }]);
+const DAY = 86_400_000;
+/** 到过码头、过了新手期（30 天前进的地块）、已经咬过两次钩的农场：C-232 的原规则。 */
+const atPier = (): ParcelFarmState => {
+  const s = freshAtPier();
+  return { ...s, welcomed_at: T0 - 30 * DAY, fishing: { ...s.fishing!, bites: 2 } };
+};
 
 /** 玩家照 P0 自动收线（P0FishingPanel.auto_play）：鱼在条上面就按住。 */
 function goodInputs(seed: number, tier: ReelTier): string {
@@ -112,7 +118,7 @@ describe('fishing commands (C-232)', () => {
   it('the first visit to the pier gives one Starter Rod, once', () => {
     const s = atPier();
     expect(s.bag.rod_starter).toBe(1);
-    expect(s.fishing).toMatchObject({ gifted_at: T0, cast: null, casts: 0 });
+    expect(freshAtPier().fishing).toMatchObject({ gifted_at: T0, cast: null, casts: 0, bites: 0 });
     expect(apply(s, [{ type: 'visit_pier' }], T0 + 1000)).toMatchObject({ ok: false, code: 'PIER_GIFTED' });
   });
 
@@ -268,6 +274,146 @@ describe('fishing commands (C-232)', () => {
     const old = welcomed();
     expect(withEconomy(old).fishing).toBeUndefined();
     expect(run(old, [{ type: 'till', cell: '1,1' }]).fishing).toBeUndefined();
+  });
+});
+
+/**
+ * C-252（所有者 SEN-Q-375 newbie_two，照 P0）：账号前两次咬钩必上钩（P0 q(219)），新手期（首次进地块后 7 天）里脱钩退这一竿的全部体力。
+ * 都由服务端判定：客户端交什么记录、什么时候提竿，前两口都是服务端按种子挑的那条鱼；第三口起照 C-232 重放判定。
+ */
+describe('newbie fishing rules (C-252)', () => {
+  const tierOf = (c: { rarity: number; rod: string }) => reelTier(f, c.rarity, rodOf(c.rod));
+  /** 投一竿、咬钩后交一条一直不按的记录（原规则下必脱钩）。 */
+  const idleReel = (state: ParcelFarmState, now = T0) => {
+    const { s, c } = cast(state, now);
+    const inputs = idleInputs(c.seed, tierOf(c));
+    expect(replayReel(f, c.seed, tierOf(c), inputs)!.outcome).toBe('escaped');
+    return { s, c, inputs, at: doneAt(c, 100, inputs) };
+  };
+
+  it('ships the P0 count: two sure bites; malformed counts are refused at load time', () => {
+    expect(f.sure_bites).toBe(2);
+    expect(rules.energy.blessing.days).toBe(7);
+    const bad = (sure_bites: unknown) => () => parseParcelRules(structuredClone({ ...rules, fishing: { ...f, sure_bites } }));
+    expect(bad(-1)).toThrow();
+    expect(bad(1.5)).toThrow();
+    expect(bad('2')).toThrow();
+    const { sure_bites: _, ...without } = f;
+    const none = parseParcelRules(structuredClone({ ...rules, fishing: without }));
+    // Without the count there are no sure bites: a lost reel on a new account gets away.
+    const { s, c, inputs, at } = idleReel(freshAtPier());
+    const out = applyFarmCommands(none, s, [{ type: 'reel_line', hook_ms: 100, inputs }], at, { parcel_id: PARCEL });
+    expect(out.ok && out.state.fishing!.last).toMatchObject({ result: 'escaped' });
+    expect(out.ok && out.state.bag[pickFish(f, c.seed, c.rarity)]).toBeUndefined();
+  });
+
+  it('a new account’s first two bites land whatever the trace or the hook time; the third is judged by the replay', () => {
+    // 1st: a trace that loses the fish still lands the cast's fish.
+    const one = idleReel(freshAtPier());
+    const first = run(one.s, [{ type: 'reel_line', hook_ms: 100, inputs: one.inputs }], one.at);
+    const fish1 = pickFish(f, one.c.seed, one.c.rarity);
+    expect(first.bag[fish1]).toBe(1);
+    expect(first.fishing).toMatchObject({ cast: null, bites: 1, caught: { [fish1]: 1 }, last: { result: 'landed', fish: fish1, refund: 0 } });
+    // 2nd: hooked long after the window and past the C-232 deadline: the float stays down until the player hooks.
+    const t2 = one.at + 10_000;
+    const { s: s2, c: c2 } = cast(first, t2);
+    const late = c2.hook_ms + 60_000;
+    expect(c2.bite_at + late).toBeGreaterThan(castDeadline(f, c2));
+    const second = run(s2, [{ type: 'reel_line', hook_ms: late, inputs: '0' }], c2.bite_at + late + f.reel.step_ms);
+    const fish2 = pickFish(f, c2.seed, c2.rarity);
+    expect(second.fishing).toMatchObject({ cast: null, bites: 2, last: { result: 'landed', fish: fish2 } });
+    expect(second.fishing!.caught[fish2]).toBeGreaterThanOrEqual(1);
+    // 3rd: the C-232 rules again — a lost reel gets away, a hook after the window gets away, a played reel lands.
+    const t3 = c2.bite_at + late + 10_000;
+    const three = idleReel(second, t3);
+    const third = run(three.s, [{ type: 'reel_line', hook_ms: 100, inputs: three.inputs }], three.at);
+    expect(third.fishing).toMatchObject({ bites: 3, last: { result: 'escaped', fish: null } });
+    expect(apply(three.s, [{ type: 'reel_line', hook_ms: 100, inputs: '0' }], three.at)).toMatchObject({ ok: false, code: 'REEL_INPUT' });
+    const lateThird = run(three.s, [{ type: 'reel_line', hook_ms: three.c.hook_ms + 1, inputs: goodInputs(three.c.seed, tierOf(three.c)) }],
+      doneAt(three.c, three.c.hook_ms + 1, goodInputs(three.c.seed, tierOf(three.c))));
+    expect(lateThird.fishing!.last).toMatchObject({ result: 'escaped' });
+    const good = goodInputs(three.c.seed, tierOf(three.c));
+    expect(run(three.s, [{ type: 'reel_line', hook_ms: 0, inputs: good }], doneAt(three.c, 0, good)).fishing!.last).toMatchObject({ result: 'landed' });
+  });
+
+  it('a sure bite lands once: the same reel again, or twice in a batch, is refused; it still waits for the bite and the clock', () => {
+    const { s, c, inputs, at } = idleReel(freshAtPier());
+    const out = run(s, [{ type: 'reel_line', hook_ms: 100, inputs }], at);
+    const fish = pickFish(f, c.seed, c.rarity);
+    expect(apply(out, [{ type: 'reel_line', hook_ms: 100, inputs }], at + 10)).toMatchObject({ ok: false, code: 'NO_CAST' });
+    expect(apply(s, [{ type: 'reel_line', hook_ms: 100, inputs }, { type: 'reel_line', hook_ms: 100, inputs }], at))
+      .toMatchObject({ ok: false, index: 1, code: 'NO_CAST' });
+    expect(Object.entries(out.bag).filter(([k]) => k.startsWith('fish_'))).toEqual([[fish, 1]]);
+    expect(apply(s, [{ type: 'reel_line', hook_ms: 0, inputs: '1' }], c.bite_at - 1)).toMatchObject({ ok: false, code: 'TOO_EARLY' });
+    expect(apply(s, [{ type: 'reel_line', hook_ms: 0, inputs }], c.bite_at)).toMatchObject({ ok: false, code: 'REEL_INPUT', detail: { reason: 'too_fast' } });
+    expect(apply(s, [{ type: 'reel_line', hook_ms: 100, inputs }], at - REPLAY_SLACK_MS)).toMatchObject({ ok: true });
+    // The client cannot name the fish or the outcome: those fields are not read.
+    expect(parseFarmCommands([{ type: 'reel_line', hook_ms: 100, inputs: '0', outcome: 'landed', fish: 'fish_seabass' }]))
+      .toEqual([{ type: 'reel_line', hook_ms: 100, inputs: '0' }]);
+  });
+
+  it('as in P0, line in after a sure bite or a stale line still gets away and uses one of the two; line in before the bite does not', () => {
+    const { s, c } = cast(freshAtPier());
+    const before = run(s, [{ type: 'cancel_line' }], c.bite_at - 1);
+    expect(before.fishing).toMatchObject({ bites: 0, last: { result: 'cancelled', refund: 5 } });
+    const after = run(s, [{ type: 'cancel_line' }], c.bite_at);
+    expect(after.fishing).toMatchObject({ bites: 1, last: { result: 'escaped', refund: 5 } });
+    expect(after.energy!.value).toBe(200);
+    const stale = run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1);
+    expect(stale.fishing).toMatchObject({ bites: 1, casts: 2, last: { result: 'escaped', refund: 5 } });
+    expect(apply(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c))).toMatchObject({ ok: false, code: 'ALREADY_CASTING' });
+    // The second sure bite still lands after one got away.
+    const { s: s2, c: c2 } = cast(after, c.bite_at + 1000);
+    expect(run(s2, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], c2.bite_at + 50).fishing).toMatchObject({ bites: 2, last: { result: 'landed' } });
+  });
+
+  it('in the newbie period (7 days from the first visit) a fish that gets away gives all 5 back; from then on 3', () => {
+    const past = (welcomedAgo: number): ParcelFarmState => {
+      const s = atPier();
+      return { ...s, welcomed_at: T0 - welcomedAgo };
+    };
+    const lost = (state: ParcelFarmState) => {
+      const { s, inputs, at } = idleReel(state);
+      return run(s, [{ type: 'reel_line', hook_ms: 100, inputs }], at);
+    };
+    const inside = lost(past(7 * DAY - 60_000));
+    expect(inside.fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
+    expect(inside.energy!.value).toBe(200);
+    // The last millisecond of the period, settled at the reel's own time.
+    const edge = idleReel(past(0));
+    const lastMs = run({ ...edge.s, welcomed_at: edge.at - 7 * DAY + 1 }, [{ type: 'reel_line', hook_ms: 100, inputs: edge.inputs }], edge.at);
+    expect(lastMs.fishing!.last).toMatchObject({ refund: 5 });
+    const ended = run({ ...edge.s, welcomed_at: edge.at - 7 * DAY }, [{ type: 'reel_line', hook_ms: 100, inputs: edge.inputs }], edge.at);
+    expect(ended.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
+    expect(lost(past(30 * DAY)).fishing!.last).toMatchObject({ refund: 3 });
+    // Every kind of failure: a late hook, line in after the bite, a stale line.
+    const { s, c } = cast(past(DAY));
+    const g = goodInputs(c.seed, tierOf(c));
+    expect(run(s, [{ type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: g }], doneAt(c, c.hook_ms + 1, g)).fishing!.last).toMatchObject({ refund: 5 });
+    expect(run(s, [{ type: 'cancel_line' }], c.bite_at).fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
+    expect(run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1).fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
+    // Still up to the Energy cap only.
+    const full = { ...s, energy: { value: 198, at: c.bite_at, rested_on: null } };
+    expect(run(full, [{ type: 'cancel_line' }], c.bite_at).fishing!.last).toMatchObject({ refund: 2 });
+    // The bait is still used.
+    const baited = past(DAY);
+    baited.bag.bait_worm = 1;
+    const w = cast(baited, T0, 'bait_worm');
+    expect(run(w.s, [{ type: 'cancel_line' }], w.c.bite_at).bag.bait_worm).toBeUndefined();
+  });
+
+  it('a save from before C-252 counts its casts as bites: never more sure bites than it should have', () => {
+    const { bites: _, ...rest } = atPier().fishing!;
+    const read = (fishing: Record<string, unknown>) => run({ ...atPier(), fishing: fishing as never }, [{ type: 'till', cell: '1,1' }]).fishing!.bites;
+    expect(read({ ...rest, casts: 3 })).toBe(3);
+    expect(read({ ...rest, casts: 0 })).toBe(0);
+    // One cast so far, still in the water: that line is the first bite and lands.
+    const fresh = freshAtPier();
+    const { s, c } = cast({ ...fresh, welcomed_at: T0 - 30 * DAY });
+    const { bites: __, ...noBites } = s.fishing!;
+    expect(noBites.casts).toBe(1);
+    const out = run({ ...s, fishing: noBites as never }, [{ type: 'reel_line', hook_ms: 0, inputs: '0' }], c.bite_at + 50);
+    expect(out.fishing).toMatchObject({ bites: 1, last: { result: 'landed' } });
   });
 });
 

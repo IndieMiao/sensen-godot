@@ -4,6 +4,8 @@ extends SceneTree
 ## water at two different points of the edge walks there and casts toward the tap (the owner on SEN-C-233#50: the
 ## whole edge fishes), the reel plays (auto_play) and the save takes the server-side result, the bait chip, Back to the map.
 ## The device runs in Simplified Chinese throughout: the panel's key and hint stay English (W-801's V-773 on C-232).
+## C-252 (SEN-Q-375): the save is a new account's, so both casts are sure bites — the first is left unhooked past its
+## window and still waits for the Hook, and both land.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -100,6 +102,16 @@ func _run() -> void:
 		var want: Dictionary = a if i == 0 else b
 		_check(Vector2(stood.x, stood.z).distance_to(Vector2(want.origin.x, want.origin.z)) <= pier.ARRIVE_M + pier.CELL_M,
 			"tap %d: the player stands at its edge point" % (i + 1))
+		if i == 0:
+			# A sure bite (C-252, P0 q(219)): no hook yet, the window passes and the float stays down for the Hook.
+			pier.panel.auto_play = false
+			_check(pier.panel._sure, "tap 1: the first bite of a new account is a sure one")
+			deadline = Time.get_ticks_msec() + 20000
+			while not (pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + 1500) and Time.get_ticks_msec() < deadline:
+				seen[pier.panel._primary.text] = true
+				await process_frame
+			_check(pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local, "tap 1: past the hook window it still waits for the Hook")
+			pier.panel.auto_play = true
 		deadline = Time.get_ticks_msec() + 45000
 		while pier.panel.phase != "result" and Time.get_ticks_msec() < deadline:
 			seen[pier.panel._primary.text] = true
@@ -107,8 +119,8 @@ func _run() -> void:
 			await process_frame
 		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
-		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) in ["landed", "escaped"],
-			"tap %d: the reel played out and the save took its result (%s)" % [i + 1, str(last)])
+		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) == "landed",
+			"tap %d: the reel played out and the save took its result, a sure bite lands (%s)" % [i + 1, str(last)])
 		if last is Dictionary and str(last.result) == "landed":
 			_check(int(pier.farm.bag.get(str(last.fish), 0)) >= 1 and pier.panel.last_result().outcome == "caught", "a landed fish is in the bag")
 		_check(Fishing.fishing_of(pier.farm.fishing).cast == null, "no line left in the water")
@@ -118,7 +130,8 @@ func _run() -> void:
 	var foreign := seen.keys().filter(func(t: String) -> bool: return not t in KEYS and not t in GUIDES)
 	_check(seen.size() >= 3 and foreign.is_empty(), "on a zh_CN device the key and the hint stay English (%s; not English: %s)" % [seen.keys(), foreign])
 	var f: Dictionary = ParcelFarm.rules().fishing
-	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2, "two casts went to the save")
+	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2 and int(Fishing.fishing_of(pier.farm.fishing).bites) == 2,
+		"two casts went to the save, both bites")
 	_check(int(pier.farm.energy.value) <= energy_before - 2 * int(f.refund_fail) + 1, "each cast cost Energy")
 	# The bait chip: none → Worm Bait → none.
 	_check(pier.baits_in_bag() == ["bait_worm"] and pier._bait_key.visible and pier.selected_bait() == null, "the chip shows with a Worm in the bag, no bait picked")

@@ -19,8 +19,16 @@
  *   gifted_at 第一次到码头送新手竿的时间；null 是还没送
  *   bought    今天（玩家日）买了几个限量的鱼饵
  *   last      上一竿的结果，客户端拿来说话
+ *   bites     咬钩过几次（C-252）：咬钩后结算的每一竿都算一次（上鱼、脱钩都算），咬钩前收线不算；没有时按 casts 算（见 fishingOf）
+ *
+ * 新手规则（C-252，所有者 SEN-Q-375 newbie_two，照 P0）：
+ *   前两口必上钩（P0 q(219)，server/src/p0/fishing.ts SURE_BITES / sureBite）：bites < sure_bites 的一竿，咬钩后交来的 reel_line
+ *     只要形状对、不快过服务端时钟就按上鱼结算，不看提竿窗口、不重放按键（客户端只是表现：窗口不过期、进度不掉到零）；
+ *     咬钩前 TOO_EARLY，咬钩后自己收竿（cancel_line）、线放过最晚时刻再投，照 P0 算脱钩。
+ *   新手期失败全退（P0 §6.1.3 第 3 行的动态农场版）：结算时在新手期（energy.ts blessed，首次进地块后 blessing.days 天）里脱钩，
+ *     退这一竿的全部 cast_energy，过了退 refund_fail。动态农场没有钓鱼等级，不用 P0 的 Lv1–3 / 每日 10 次。
  */
-import { dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
+import { blessed, dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import { hash32 } from './requests.js';
 import type { ParcelFarmState } from './farm.js';
 import type { ParcelRules } from './rules.js';
@@ -47,6 +55,8 @@ export interface FishingRules {
   /** 收线小游戏最长 max_steps × step_ms，再宽限这么久还没交结果，这一竿按脱钩算。 */
   settle_grace_ms: number;
   starter_rod: string;
+  /** 账号前几次咬钩必上钩（P0 q(219) 的 SURE_BITES = 2）；没有这一项为 0。 */
+  sure_bites?: number;
   /** 档次权重 [普通, 优良, 稀有]。 */
   weights: number[];
   /** 鱼 → 档次（1 起）。售价在 economy.sell_prices。 */
@@ -71,6 +81,7 @@ export interface FishingState {
   gifted_at: number | null;
   bought: { day: string | null; counts: Record<string, number> };
   last: { result: CastResult; at: number; fish: string | null; refund: number } | null;
+  bites: number;
 }
 
 /** 按键记录的时长最多比服务端算的“咬钩到现在”长这么多（时钟取整、请求排队的余量）。 */
@@ -87,7 +98,7 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
   if (f === undefined) return;
   if (!isMap(f) || !count(f.cast_energy, 0, 1000) || !count(f.refund_fail, 0, f.cast_energy) || !count(f.bite_min_ms, 0, 60_000)
     || !count(f.bite_spread_ms, 1, 60_000) || !count(f.hook_window_ms, 100, 60_000) || !count(f.settle_grace_ms, 0, 600_000)
-    || !isId(f.starter_rod)) fail('fishing 不对');
+    || !isId(f.starter_rod) || (f.sure_bites !== undefined && !count(f.sure_bites, 0, 100))) fail('fishing 不对');
   if (!Array.isArray(f.weights) || f.weights.length < 1 || f.weights.length > 9 || !f.weights.every(w => count(w, 0, 10_000))
     || !f.weights.some(w => w > 0)) fail('fishing.weights 不对');
   if (!isMap(f.fish) || !Object.keys(f.fish).length) fail('fishing.fish 不能为空');
@@ -125,7 +136,7 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
 }
 
 export function emptyFishing(): FishingState {
-  return { cast: null, casts: 0, caught: {}, gifted_at: null, bought: { day: null, counts: {} }, last: null };
+  return { cast: null, casts: 0, caught: {}, gifted_at: null, bought: { day: null, counts: {} }, last: null, bites: 0 };
 }
 
 const isCast = (v: unknown): v is CastState => {
@@ -134,7 +145,10 @@ const isCast = (v: unknown): v is CastState => {
     && count(c.seed, 0, 0xFFFFFFFF) && (c.bait === null || isId(c.bait)) && isId(c.rod);
 };
 
-/** 存档里的 fishing：没有（C-232 以前的存档）按没钓过读，不成形的部分丢掉。返回新对象。 */
+/**
+ * 存档里的 fishing：没有（C-232 以前的存档）按没钓过读，不成形的部分丢掉。返回新对象。
+ * bites 没有（C-252 以前的存档）时按 casts 减去水里还没结算的一竿算：咬钩前收线的也算进去了，只会少给必上钩、不会多给。
+ */
 export function fishingOf(raw: unknown): FishingState {
   const out = emptyFishing();
   if (!isMap(raw)) return out;
@@ -150,7 +164,13 @@ export function fishingOf(raw: unknown): FishingState {
   const l = raw.last as FishingState['last'];
   if (isMap(l) && ['landed', 'escaped', 'cancelled'].includes(l.result as string) && Number.isFinite(l.at)
     && (l.fish === null || isId(l.fish)) && count(l.refund, 0, 10_000)) out.last = { result: l.result, at: l.at, fish: l.fish, refund: l.refund };
+  out.bites = count(raw.bites, 0, 2 ** 31 - 1) ? raw.bites : Math.max(0, out.casts - (out.cast ? 1 : 0));
   return out;
+}
+
+/** 水里这一竿是账号前 sure_bites 次咬钩之一（P0 sureBite）：bites 只在结算时变，水里同时只有一竿。 */
+export function sureBite(f: FishingRules, fs: FishingState): boolean {
+  return fs.bites < (f.sure_bites ?? 0);
 }
 
 /** 背包里最好的一根鱼竿（rods 里排在后面的好）；一根都没有为 null。 */
@@ -271,7 +291,10 @@ function refund(rules: ParcelRules, s: ParcelFarmState, now: number, n: number):
   return back;
 }
 
-/** 收掉水里这一竿：上钩给 fish，脱钩退 refund_fail，咬钩前收线全退；咬钩后结算的用掉鱼饵。 */
+/**
+ * 收掉水里这一竿：上钩给 fish，脱钩退 refund_fail（新手期里全退 cast_energy），咬钩前收线全退；咬钩后结算的用掉鱼饵、
+ * 记一次咬钩（bites）。
+ */
 function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: number, result: CastResult, fish: string | null): void {
   const f = rules.fishing!, c = fs.cast!;
   fs.cast = null;
@@ -279,7 +302,8 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
   if (result === 'landed' && fish) {
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
-  } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : f.refund_fail);
+  } else back = refund(rules, s, now, result === 'cancelled' || blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
+  if (result !== 'cancelled') fs.bites += 1;
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {
     s.bag[c.bait] -= 1;
     if (s.bag[c.bait] <= 0) delete s.bag[c.bait];
@@ -325,6 +349,12 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
     case 'reel_line': {
       if (!active) return fail('NO_CAST');
       if (now < active.bite_at) return fail('TOO_EARLY', { bite_at: active.bite_at });
+      // 前两口必上钩（P0 q(219)）：提竿窗口不过期，按键不重放，收上来就是这一档里按种子挑的鱼；只挡快过服务端时钟的记录。
+      if (sureBite(f, fs)) {
+        if (active.bite_at + c.hook_ms + c.inputs.length * f.reel.step_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
+        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity));
+        break;
+      }
       // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。
       if (now > castDeadline(f, active) || c.hook_ms > active.hook_ms) {
         settle(rules, s, fs, now, 'escaped', null);

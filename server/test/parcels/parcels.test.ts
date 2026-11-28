@@ -779,6 +779,12 @@ for (const [name, enabled, makeStores] of makers) {
     });
 
     it('C-232 fishing over HTTP: too little Energy cannot cast; the server replays the reel trace; one cast lands one fish however often it is sent', async () => {
+      // The C-232 rules alone: no sure bites, no newbie period (C-252 has its own case below).
+      const plain = structuredClone(rules);
+      delete plain.fishing!.sure_bites;
+      plain.energy.blessing.days = 0;
+      const app = await appFor(stores, { rules: plain });
+      try {
       const ada = await account(app, 'Ada');
       await claim(app, ada, A);
       await enter(app, ada);
@@ -819,7 +825,7 @@ for (const [name, enabled, makeStores] of makers) {
       const sold = await command(app, ada, after.farm_version, [{ type: 'sell', item: fish, count: 1 }]);
       expect(sold.json().parcel.farm.coins).toBe(rules.economy.sell_prices[fish]);
       // Energy: with 4 left a cast is refused and the save stays as it was.
-      const tired = structuredClone(rules);
+      const tired = structuredClone(plain);
       tired.fishing!.cast_energy = 196;
       tired.fishing!.refund_fail = 0;
       const tiredApp = await appFor(stores, { rules: tired });
@@ -841,6 +847,60 @@ for (const [name, enabled, makeStores] of makers) {
         expect(refused.json()).toMatchObject({ code: 'NO_ENERGY', detail: { need: 196, have: 4 }, parcel: { farm_version: low.farm_version } });
         expect((await mine(tiredApp, bob)).farm.fishing.cast).toBeNull();
       } finally { await tiredApp.close(); }
+      } finally { await app.close(); }
+    });
+
+    it('C-252 over HTTP: a new account’s first two bites land whatever the trace, once; the third is replayed; a lost fish gives all 5 back in the newbie period', async () => {
+      const ada = await account(app, 'Ada');
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const f = rules.fishing!;
+      expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
+      let v = 2;
+      const castAt = async () => {
+        const res = await command(app, ada, v, [{ type: 'cast_line' }]);
+        expect(res.statusCode).toBe(200);
+        v += 1;
+        return res.json().parcel.farm.fishing.cast;
+      };
+      /** A trace the replay loses: let go, hold on, or hold the bar away from the fish, whichever gets away. */
+      const idle = (c: { seed: number; rarity: number }) => {
+        const tier = reelTier(f, c.rarity, f.rods[0]);
+        for (const hold of [() => false, () => true, (s: ReturnType<typeof initialReel>) => s.fish < s.bar]) {
+          const sim = initialReel(f, c.seed);
+          let inputs = '';
+          while (sim.outcome === 'playing') { const held = hold(sim); inputs += held ? '1' : '0'; stepReel(f, sim, held, tier); }
+          if (sim.outcome === 'escaped') return inputs;
+        }
+        throw new Error('no losing trace');
+      };
+      for (const n of [1, 2]) {
+        const c = await castAt();
+        const inputs = idle(c);
+        // Too soon for the clock: still refused.
+        clock = c.bite_at + 100;
+        expect((await command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs }])).json()).toMatchObject({ code: 'REEL_INPUT', detail: { reason: 'too_fast' } });
+        // A losing trace, the outcome named by the client, eight copies at once: one fish, the server's.
+        clock = c.bite_at + 100 + inputs.length * f.reel.step_ms;
+        const results = await Promise.all(Array.from({ length: 8 }, () =>
+          command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs, outcome: 'escaped', fish: 'fish_seabass' }])));
+        expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
+        v += 1;
+        const fish = pickFish(f, c.seed, c.rarity);
+        const after = await mine(app, ada);
+        expect(after.farm.fishing).toMatchObject({ cast: null, bites: n, last: { result: 'landed', fish } });
+        expect((await command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs }])).json()).toMatchObject({ code: 'NO_CAST' });
+        clock += 1000;
+      }
+      // The third: replayed as in C-232 — the losing trace gets away, and in the newbie period all 5 come back.
+      const c = await castAt();
+      const before = (await mine(app, ada)).farm.energy.value;
+      const inputs = idle(c);
+      clock = c.bite_at + 100 + inputs.length * f.reel.step_ms;
+      const third = await command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs }]);
+      expect(third.statusCode).toBe(200);
+      expect(third.json().parcel.farm.fishing).toMatchObject({ bites: 3, last: { result: 'escaped', fish: null, refund: 5 } });
+      expect(third.json().parcel.farm.energy.value).toBeGreaterThanOrEqual(before + 5);
     });
 
     it('“abandon and pick again” is refused under the production configuration and leaves the parcel', async () => {
