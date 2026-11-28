@@ -171,28 +171,50 @@ func _cookbook_drag(drawer: Control) -> void:
 	_check(drawer.recipe == row.id and row.id != picked, "a tap on a row still picks it (%s)" % drawer.recipe)
 	drawer.select(picked)
 
-## The same on Experiment, with a bag of every ingredient: a drag from a slot scrolls and puts nothing in the pot.
+## The same on Experiment, with a bag of every ingredient, on a phone's 360-wide screen: the grid takes the bags' slots
+## in as many columns as fit, the drawer keeps the screen's width on both tabs (V-871: five columns pushed it past the
+## screen); a drag from a slot scrolls and puts nothing in the pot, a tap puts one in.
 func _experiment_drag() -> void:
 	var rules := ParcelFarm.rules()
 	var bag := {}
 	for rec: Dictionary in rules.kitchen.recipes.values():
 		for key: String in rec.items:
 			for id in rules.kitchen.groups.get(key.substr(1), []) if key.begins_with("@") else [key]: bag[id] = 3
+	var screen := Control.new()
+	screen.size = Vector2(360, 640)
+	root.add_child(screen)
 	var drawer: Control = (load("res://scenes/dynamic_farm/cook_drawer.gd") as GDScript).new(300.0, rules, {"bag": bag})
 	drawer.animate = false
-	root.add_child(drawer)
+	screen.add_child(drawer)
+	for i in 3: await process_frame
+	var cookbook_w: float = drawer.size.x
 	drawer.set_tab(1)
-	for i in 4: await process_frame
+	for i in 3: await process_frame
 	var scroll: ScrollContainer = drawer.find_child("Scroll", true, false)
-	var grid: Control = drawer.find_child("Ingredients", true, false)
+	var grid: GridContainer = drawer.find_child("Ingredients", true, false)
+	# The grid's columns lie within the drawer's inner width (rows run on below, that is the scroll's).
+	var fits := func() -> bool:
+		var g := grid.get_global_rect()
+		return g.position.x >= drawer.global_position.x + drawer.pad - 0.5 and g.end.x <= drawer.global_position.x + drawer.size.x - drawer.pad + 0.5
+	_check(drawer.size.x == 360.0 and cookbook_w == 360.0 and grid.columns == 3,
+		"360 wide: the drawer keeps the screen's width on both tabs, the grid takes 3 columns (%.0f / %.0f, %d)" % [cookbook_w, drawer.size.x, grid.columns])
+	_check(fits.call() and _inside(drawer.find_child("Tabs", true, false), drawer)
+		and _inside(drawer.cook_button, drawer), "the grid, the tabs and the key lie within the drawer")
+	var slot: UiBagSlot = grid.get_child(0)
+	_check(slot.size == Vector2.ONE * UiTokens.SIZE_PANEL_SLOT and grid.get_theme_constant(&"h_separation") == UiTokens.SIZE_PANEL_SLOT_GAP,
+		"the bags' slot and gap (%s)" % slot.size)
 	_check(grid.size.y > scroll.size.y, "Experiment runs past the drawer (%.0f > %.0f)" % [grid.size.y, scroll.size.y])
-	await _drag(grid.get_child(6), Vector2(0, -minf(160.0, scroll.size.y * 0.6)))
+	await _drag(grid.get_child(4), Vector2(0, -minf(160.0, scroll.size.y * 0.6)))
 	_check(scroll.scroll_vertical > 30, "a drag from an ingredient scrolls Experiment (%d px)" % scroll.scroll_vertical)
 	_check(drawer.mix.is_empty(), "the drag puts nothing in the pot (%s)" % [drawer.mix])
 	await _to_top(scroll)
-	await _drag(grid.get_child(6), Vector2.ZERO)
+	await _drag(grid.get_child(4), Vector2.ZERO)
 	_check(drawer.mix.size() == 1, "a tap on an ingredient still puts it in the pot (%s)" % [drawer.mix])
-	drawer.queue_free()
+	screen.size = Vector2(640, 640)
+	for i in 3: await process_frame
+	_check(drawer.size.x == 640.0 and grid.columns == 7 and fits.call(),
+		"640 wide: more columns, still within (%d)" % grid.columns)
+	screen.queue_free()
 
 ## A finger down on `from`, moved by `delta` over eight frames, lifted, as a phone sends it: each step the emulated
 ## mouse event, then the touch (Input's order with emulate_mouse_from_touch); touch emulation on, so a touch screen.

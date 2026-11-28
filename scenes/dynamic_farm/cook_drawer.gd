@@ -14,6 +14,9 @@ const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const Glyphs = preload("res://scenes/dynamic_farm/cook_glyphs.gd")
 const MAX_MIX := 4
+## Experiment's grid: the bags' slots and gaps, as many columns as the drawer's width holds, at least the bags' three
+## (V-871: a fixed five pushed the drawer past a 360-wide screen).
+const MIN_COLUMNS := 3
 
 var rules := {}
 var farm := {}
@@ -53,10 +56,10 @@ func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
 	_scroll.add_child(_list)
 	_grid = GridContainer.new()
 	_grid.name = "Ingredients"
-	_grid.columns = 5
+	_grid.columns = MIN_COLUMNS
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_grid.add_theme_constant_override(&"h_separation", 12)
-	_grid.add_theme_constant_override(&"v_separation", 10)
+	_grid.add_theme_constant_override(&"h_separation", int(UiTokens.SIZE_PANEL_SLOT_GAP))
+	_grid.add_theme_constant_override(&"v_separation", int(UiTokens.SIZE_PANEL_ROW_GAP))
 	cook_button = UiCommandButton.new(KitchenCopy.COOK)
 	cook_button.name = "Cook"
 	cook_button.sends = true
@@ -64,6 +67,11 @@ func _init(height_: float, rules_: Dictionary, farm_: Dictionary) -> void:
 	cook_button.activated.connect(_on_cook)
 	body.add_child(cook_button)
 	refresh()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED and _grid != null:
+		var step := UiTokens.SIZE_PANEL_SLOT + UiTokens.SIZE_PANEL_SLOT_GAP
+		_grid.columns = maxi(MIN_COLUMNS, floori((size.x - 2.0 * pad + UiTokens.SIZE_PANEL_SLOT_GAP) / step))
 
 func _recipes() -> Dictionary: return rules.get("kitchen", {}).get("recipes", {})
 
