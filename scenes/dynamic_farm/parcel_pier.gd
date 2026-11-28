@@ -14,6 +14,12 @@ extends Node3D
 ## the bait in the bag for the next cast. The top bar's back (or Android Back) returns to the map; beside the place, the
 ## farm's clay Energy capsule (LOCK-06, C-250) shows the save's Energy as one fishes.
 ## Without the model (a build before SEN-C-233 lands) a plain straight pier stands in, with the same four contours.
+## C-261: a tap on the water while the save is still being read (C-256's tries, up to ~33 s when every one fails) walks the
+## player to its edge point as before, and there the player waits for the read under the kit's pending spinner (UiSpinner,
+## D-10, shown after MOTION_PENDING_DELAY_MS as F-08 has it) over their head; no words. The read that is under way is the
+## one waited for (no second read); once it is in the line goes out once, else the pier's toast says it could not reach the
+## farm. Another tap on the water from the same edge point re-aims the waiting cast; walking away (a tap on the deck, the
+## joystick, a tap on water elsewhere) drops it and the spinner.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -98,6 +104,13 @@ var _joy := Vector2.ZERO
 ## rest of the dynamic farm, C-82#48; the profile page does the same).
 var _locale := ""
 var _reading := false
+## C-261: the cast waiting for the read ({origin, target}, {} none), since when (ms), and which wait it is (a later wait or
+## walking away moves it on, so the earlier one casts nothing).
+var waiting := {}
+var _waiting_since := 0
+var _wait_id := 0
+## C-261: the pending spinner over the waiting player.
+var wait_spinner: UiSpinner
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -297,6 +310,7 @@ func _process(dt: float) -> void:
 	if _joy.is_zero_approx() and not actor.mover.is_moving(): _focus = _focus.lerp(actor.position, minf(dt * 2.8, 1.0))
 	_place_camera()
 	if is_instance_valid(view) and panel.visible: panel.player_rect = actor.screen_box(cam)   # the gauge keeps off the player
+	_refresh_wait()
 
 func _place_camera() -> void:
 	cam.size = _normal_size * _zoom
@@ -309,7 +323,9 @@ func _set_zoom(z: float) -> void:
 # ---------------------------------------------------------------- input
 func p0_joystick(v: Vector2) -> void:
 	_joy = v
-	if not v.is_zero_approx(): plan = {}
+	if not v.is_zero_approx():
+		plan = {}
+		_drop_wait()
 
 func p0_zoom(f: float, _at := Vector2.INF) -> void:
 	_pinch.pinch(f)
@@ -334,11 +350,17 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
+		_drop_wait()
 		return walk_to(deck)
 	var water := ground_at(screen, water_y)
 	if water.is_finite():
 		var p := cast_plan(water)
 		if not p.is_empty():
+			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
+			if not waiting.is_empty() and _stands_at(p.origin):
+				waiting = p
+				return true
+			_drop_wait()
 			plan = p
 			if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
 				_begin_fishing()
@@ -358,10 +380,19 @@ func _begin_fishing() -> void:
 	plan = {}
 	if p.is_empty() or is_instance_valid(view): return
 	if farm.is_empty() or Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
-		# The save did not come in on the way in (C-256), or the Starter Rod's gift did not: read again, then cast if the
-		# player still stands at this edge point and nothing else began meanwhile.
-		if not await ensure_farm() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
-		if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) > ARRIVE_M + CELL_M: return
+		# The save did not come in on the way in (C-256), or the Starter Rod's gift did not: read again (or wait for the
+		# read under way), the spinner over the player meanwhile (C-261), then cast if this wait still stands, the player
+		# at its edge point and nothing else begun.
+		_wait_id += 1
+		var id := _wait_id
+		waiting = p
+		_waiting_since = Time.get_ticks_msec()
+		var ok := await ensure_farm()
+		if id != _wait_id: return
+		p = waiting
+		_drop_wait()
+		if not ok or p.is_empty() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
+		if not _stands_at(p.origin): return
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
@@ -378,6 +409,26 @@ func _begin_fishing() -> void:
 	view.configure(panel, actor, actor.rig, cam, [])
 	_bait_key.visible = false
 	panel.open_parcel(self, p.target, place_name)
+
+## Whether the player stands at edge point `origin` (within the walk's arrival).
+func _stands_at(origin: Vector3) -> bool:
+	return Vector2(actor.position.x, actor.position.z).distance_to(Vector2(origin.x, origin.z)) <= ARRIVE_M + CELL_M
+
+## C-261: no cast waits for the read any more (it came in, or the player walked away); the spinner goes.
+func _drop_wait() -> void:
+	waiting = {}
+	_wait_id += 1
+	_refresh_wait()
+
+## The pending spinner: over the player's head while a cast waits for the read, after MOTION_PENDING_DELAY_MS (F-08).
+func _refresh_wait() -> void:
+	if wait_spinner == null: return
+	var on := not waiting.is_empty() and Time.get_ticks_msec() - _waiting_since >= UiTokens.MOTION_PENDING_DELAY_MS
+	wait_spinner.visible = on
+	if not on: return
+	var box := actor.screen_box(cam)
+	wait_spinner.size = Vector2(UiSpinner.SIDE, UiSpinner.SIDE)
+	wait_spinner.position = Vector2(roundf(box.get_center().x - UiSpinner.SIDE * 0.5), roundf(box.position.y - UiTokens.SPACE_S4 - UiSpinner.SIDE))
 
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
@@ -567,6 +618,10 @@ func _build_hud() -> void:
 	_bait_count.name = "BaitCount"
 	_bait_count.position = Vector2(30, 26)
 	_bait_key.add_child(_bait_count)
+	wait_spinner = UiSpinner.new()
+	wait_spinner.name = "ReadWait"
+	wait_spinner.visible = false
+	root.add_child(wait_spinner)
 	toast = ToastLayer.new()
 	toast.name = "Toasts"
 	root.add_child(toast)
