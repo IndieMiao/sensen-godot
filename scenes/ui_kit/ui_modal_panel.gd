@@ -7,6 +7,10 @@ extends Control
 ##   tag     the panel's name in a UiTagPill right of the hero, centred on the band
 ##   close   ✕ 14 in #555550, 44 hit area, 12 from the right, centred on the band
 ##   body    the caller's content, 28 / 20 / 24 in (top / sides / bottom)
+## C-280: on a short screen the panel stays inside it — its top (the hero's over the band) under the safe area's top,
+## its foot over the safe area's bottom, SCREEN_GAP from each while there is room — moving off the 4 % only when it
+## must; taller than that, the part the caller gave scrolling() (the bag's slots) scrolls inside the panel and the band,
+## ✕ and the rest stay put.
 ## A scrim tap or ✕ emits `close_requested`; the caller calls close(), which plays M-05 and frees the node (input is
 ## released at once). open() plays M-04 (scrim 200 linear, panel ×0.88 → 1 in 260, back out, from its centre).
 
@@ -24,6 +28,12 @@ const STAGGER_HERO_MS := 80.0
 const STAGGER_TAG_MS := 140.0
 const STAGGER_ITEMS_FROM_MS := 120.0
 const STAGGER_LAST_MS := 200.0
+## C-280: the shortest a scrolling() part gets when the panel would not fit (a slot row and a half).
+const SCROLL_MIN_H := 108.0
+## C-280: the room kept between a panel moved to stay on the screen and the screen's (safe) edges, while it has some.
+const SCREEN_GAP := float(UiTokens.SPACE_S4)
+## C-280: how far the scrolling part's clip reaches past its sides (to the panel's edges), so the last column's counts show.
+const SCROLL_BLEED := float(UiTokens.SIZE_PANEL_PAD)
 
 var title := "": set = set_title
 var hero: Texture2D: set = set_hero
@@ -39,6 +49,10 @@ var _header: PanelContainer
 var _hero: TextureRect
 var _tag: UiTagPill
 var _close: Button
+var _scroll: ScrollContainer   # C-280: the part that gives way when the panel is taller than the screen
+var _scroll_box: Control       # C-280: the scroll's place in the body (its height is the scroll's)
+var _reveal: Control           # C-280: what the scrolling part keeps in view as its height changes, until a drag
+var _revealed_h := -1.0        # … at the scroll's height it was last brought into view
 
 func _init(title_ := "", hero_: Texture2D = null) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -99,6 +113,7 @@ func _init(title_ := "", hero_: Texture2D = null) -> void:
 	frame.add_child(_close)
 	title = title_
 	hero = hero_
+	resized.connect(_fit)
 	_fit()
 
 func set_title(v: String) -> void:
@@ -116,6 +131,47 @@ func close_button() -> Button: return _close
 func tag() -> UiTagPill: return _tag
 func hero_rect() -> TextureRect: return _hero
 func header() -> Control: return _header
+func scroll_part() -> ScrollContainer: return _scroll
+
+## C-280: puts `part` in the body inside a vertical scroll that is as tall as `part` while the panel fits the screen and
+## gives way (down to SCROLL_MIN_H) when it does not. The scroll does not clip; a box SCROLL_BLEED wider on each side does
+## (rows are cut at the scroll's top and bottom, a count past the last column's disc still shows). One per panel.
+func scrolling(part: Control) -> ScrollContainer:
+	_scroll_box = Control.new()
+	_scroll_box.name = String(part.name) + "Box" if part.name != &"" else "ScrollBox"
+	_scroll_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var clip := Control.new()
+	clip.name = "Clip"
+	clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.clip_contents = true
+	clip.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	clip.offset_left = -SCROLL_BLEED
+	clip.offset_right = SCROLL_BLEED
+	_scroll_box.add_child(clip)
+	_scroll = TouchScrollContainer.new()
+	_scroll.name = String(part.name) + "Scroll" if part.name != &"" else "Scroll"
+	_scroll.clip_contents = false
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER   # no bar: the grid keeps its 248
+	_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_scroll.offset_left = SCROLL_BLEED
+	_scroll.offset_right = -SCROLL_BLEED
+	_scroll.add_child(part)
+	clip.add_child(_scroll)
+	body.add_child(_scroll_box)
+	part.minimum_size_changed.connect(_fit)
+	# After the sort, not in it: a scroll set while the container sorts would not move the rows (its re-sort is dropped).
+	_scroll.sort_children.connect(func(): _show_reveal.call_deferred())
+	_scroll.scroll_started.connect(func(): _reveal = null)   # the player's own drag wins
+	_fit()
+	return _scroll
+
+## C-280: scrolls the scrolling() part so `c` (inside it) is in view, now and whenever the part's height changes after
+## (the Eat key showing under the slots), until the player drags it.
+func reveal(c: Control) -> void:
+	_reveal = c
+	_revealed_h = -1.0
+	_show_reveal()
 
 ## M-04. Call once it is in the tree.
 func open() -> void:
@@ -159,9 +215,62 @@ func _set_input(n: Node, on: bool) -> void:
 
 func _fit() -> void:
 	if _box == null: return
+	var content := 0.0
+	if _scroll != null and _scroll.get_child_count() > 0:
+		content = (_scroll.get_child(0) as Control).get_combined_minimum_size().y
+		_scroll_box.custom_minimum_size.y = content
 	var want := _box.get_combined_minimum_size()
+	var view := size.y
+	var top := over_top()
+	var room := view - top - over_bottom()
+	# A panel just over the room takes the two gaps first; only past them does the scrolling part give way.
+	var tight := want.y > room and want.y <= room + 2.0 * SCREEN_GAP
+	if _scroll != null and view > 0.0 and want.y > room + 2.0 * SCREEN_GAP:
+		_scroll_box.custom_minimum_size.y = maxf(minf(content, SCROLL_MIN_H), content - (want.y - room))
+		want = _box.get_combined_minimum_size()
 	frame.custom_minimum_size = Vector2(UiTokens.SIZE_PANEL_W, want.y)
+	# C-L4's centre 4 % above the middle, moved down (or up) just enough to keep the panel on the screen.
+	var shift := 0.0
+	if view > 0.0:
+		var from := view * (0.5 - _CENTRE_ABOVE) - want.y * 0.5
+		var to := clampf(from, top, maxf(top, view - over_bottom() - want.y))
+		if tight: to = top - SCREEN_GAP + (room + 2.0 * SCREEN_GAP - want.y) * 0.5
+		shift = to - from
+	frame.offset_top = shift
+	frame.offset_bottom = shift
 	_place_parts()
+
+## C-280: the least the panel's top sits under the screen's: the safe area's top, SCREEN_GAP and the hero's 32 over the band.
+func over_top() -> float:
+	return _safe_inset(true) + SCREEN_GAP + (_HERO_OVER if _hero != null and _hero.visible else 0.0)
+
+## C-280: the least the panel's foot sits over the screen's: the safe area's bottom and SCREEN_GAP.
+func over_bottom() -> float:
+	return _safe_inset(false) + SCREEN_GAP
+
+## The system inset (status bar, gesture bar) in UI units; 0 on desktop (as ParcelFarming._safe_top / _safe_bottom).
+func _safe_inset(top: bool) -> float:
+	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0
+	var m := UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(),
+		get_viewport().get_visible_rect().size, 0.0)
+	return m.y if top else m.w
+
+func _show_reveal() -> void:
+	if _scroll == null or _reveal == null: return
+	if not is_instance_valid(_reveal) or not _scroll.is_ancestor_of(_reveal):
+		_reveal = null
+		return
+	var y := 0.0
+	var n: Node = _reveal
+	while n != null and n.get_parent() != _scroll:
+		y += (n as Control).position.y
+		n = n.get_parent()
+	# Once per height (a sort follows every scroll step too): the wheel or a fling may move it on afterwards.
+	var h := _scroll.size.y
+	if h <= 0.0 or is_equal_approx(h, _revealed_h): return
+	if y < _scroll.scroll_vertical: _scroll.scroll_vertical = int(y)
+	elif y + _reveal.size.y > _scroll.scroll_vertical + h: _scroll.scroll_vertical = int(ceilf(y + _reveal.size.y - h))
+	if y >= _scroll.scroll_vertical - 0.5 and y + _reveal.size.y <= _scroll.scroll_vertical + h + 0.5: _revealed_h = h
 
 func _place_parts() -> void:
 	if frame == null or _close == null: return

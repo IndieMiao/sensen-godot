@@ -1429,6 +1429,7 @@ func select_bag_item(id: String) -> void:
 		_draw_bag()
 		_refresh_key()
 	_show_selected()
+	if bag_selected != "" and _bag != null: _bag.reveal(_bag_slots[bag_selected])   # C-280: in view as the Eat key shows
 
 func _show_selected() -> void:
 	for id: String in _bag_slots:
@@ -1549,7 +1550,7 @@ func open_bag(focus := "") -> void:
 	_slots.columns = BAG_COLUMNS
 	_slots.add_theme_constant_override(&"h_separation", int(UiTokens.SIZE_PANEL_SLOT_GAP))
 	_slots.add_theme_constant_override(&"v_separation", int(UiTokens.SIZE_PANEL_ROW_GAP))
-	_bag.body.add_child(_slots)
+	_bag.scrolling(_slots)   # C-280: on a short screen the slots scroll; Bag, ✕ and the Eat key stay on it
 	_picked_name = UiKit.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
 	_picked_name.name = "PickedName"
 	_picked_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
