@@ -9,6 +9,9 @@ extends P0FishingPanel
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
+## C-252 (SEN-Q-375, P0 q(219)): one of the account's first two bites (ParcelFishing.sure_bite, `_sure`) keeps its hook
+## window open and its reel off zero with no time limit, and a stalled frame is skipped — the server lands it anyway.
+## It looks like any other bite: no words or marks (the Hook key's pop is P0's, SGODOT-480).
 ## FishingPresentation (pose, rod, line, float, landing arc) reads phase, held, model, landing and last_result().
 ## It extends P0FishingPanel for its look only: the gauge kept off the player's box (player_rect, set by the pier each
 ## frame) and the Hook key's pop; nothing of the P0 runtime (rt stays null).
@@ -113,6 +116,7 @@ func _parcel_cast() -> void:
 	model = {}
 	_last = {}
 	_reported = false
+	_sure = false
 	_hook_at = -1
 	phase = "casting"
 	_show_notice(LINES.casting)
@@ -140,6 +144,7 @@ func _parcel_cast() -> void:
 	# The bite on this device's clock: the server's bite time less its time now (carried from its last answer).
 	_bite_local = _now() + int(_line.bite_at) - int(host.server_now())
 	_hook_local = _bite_local + int(_line.hook_ms)
+	_sure = Fishing.sure_bite(ParcelFarm.rules().fishing, _fishing())
 	phase = "waiting"
 	_gauge.model = {}
 	_show_notice(LINES.watch)
@@ -173,7 +178,8 @@ func _reveal() -> void:
 			_line = cast
 			if _hook_at >= 0: _start_reel()
 			break
-		if _now() > _hook_local + REVEAL_GRACE_MS:
+		# A sure bite (C-252) has no hook window: its grace runs from the Hook tap; untapped it just stops reading.
+		if _now() > (maxi(_hook_local, _hook_at) if _sure else _hook_local) + REVEAL_GRACE_MS:
 			if _hook_at >= 0: _line_in()
 			break
 		await get_tree().create_timer(REVEAL_RETRY_S).timeout
@@ -183,6 +189,7 @@ func _reveal() -> void:
 func _start_reel() -> void:
 	var f: Dictionary = ParcelFarm.rules().fishing
 	var tier := Fishing.reel_tier(f, int(_line.rarity), Fishing.rod_of(f, str(_line.rod)))
+	tier["sure"] = _sure
 	set_meta("tier", tier)
 	_hook_ms = clampi((_hook_at if _hook_at >= 0 else _now()) - _bite_local, 0, int(_line.hook_ms))
 	model = Fishing.initial(f, int(_line.seed))
@@ -200,7 +207,7 @@ func _process(dt: float) -> void:
 	if phase in ["waiting", "hook"]:
 		if _hook_at >= 0:
 			pass   # hooked in time; the reel starts when the bite read shows the cast (_reveal)
-		elif now > _hook_local:
+		elif now > _hook_local and not _sure:   # a sure bite's float stays down until the player hooks
 			_show_notice(LINES.missed, LINES.escaped_head, "failed")
 			_line_in()
 		elif now >= _bite_local and phase != "hook":
@@ -212,8 +219,8 @@ func _process(dt: float) -> void:
 		elif phase == "hook" and auto_play and now > _bite_local + 300:
 			_hook()
 	elif phase == "playing":
-		if dt > 0.5:   # a stalled frame (the app hidden, a hitch): the fish gets away
-			_line_in()
+		if dt > 0.5:   # a stalled frame (the app hidden, a hitch): the fish gets away; a sure bite just skips it
+			if not _sure: _line_in()
 			return
 		_accumulator += dt
 		var tier: Dictionary = get_meta("tier")
@@ -222,7 +229,7 @@ func _process(dt: float) -> void:
 		while _accumulator >= step_s and model.outcome == "playing":
 			_accumulator -= step_s
 			if auto_play: held = float(model.fish) > float(model.bar)
-			inputs += "1" if held else "0"
+			if inputs.length() < Fishing.MAX_INPUTS: inputs += "1" if held else "0"   # a sure reel has no step limit
 			Fishing.step(f, model, held, tier)
 		_gauge.model = model
 		_gauge.queue_redraw()

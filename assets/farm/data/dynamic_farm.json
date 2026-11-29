@@ -530,6 +530,7 @@
     "hook_window_ms": 2200,
     "settle_grace_ms": 15000,
     "starter_rod": "rod_starter",
+    "sure_bites": 2,
     "weights": [60, 30, 10],
     "fish": {
       "fish_crucian": 1,

@@ -4,6 +4,8 @@ extends SceneTree
 ## visit, casting (5 Energy; the server's tier, seed and bite), the reel replayed step for step (the same bar, fish and
 ## progress after every 40th step), landed / got away / refused traces, the line in before the bite, the tackle limits
 ## at Jasmine's and fish sales; the shipped numbers (SEN-C-223 §6, SEN-Q-342); the save's `fishing` read back.
+## C-252 (SEN-Q-375): the first two bites land whatever the trace and the newbie period gives a lost fish's 5 back (in the
+## shared cases); here the count, a sure reel's floor and missing step limit, and `bites` read from an older save.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_fishing.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
@@ -29,6 +31,7 @@ func _run() -> void:
 		_cases(shared)
 		_reels(shared)
 	_saves()
+	_newbie()
 	_hidden_line()
 	print("PARCEL_FISHING checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
@@ -115,6 +118,47 @@ func _saves() -> void:
 	_check(Fishing.can_buy(rules, view, "bait_worm", 5000) == 2 and Fishing.can_buy(rules, view, "bait_lure", 5000) == 10
 		and Fishing.can_buy(rules, view, "rod_reed", 5000) == 1 and Fishing.can_buy(rules, view, "seed_carrot", 5000) == -1,
 		"what is left to buy today")
+
+## C-252: two sure bites (P0 SURE_BITES); a sure reel (this device only) never drops below FishingModel.SURE_FLOOR and
+## never runs out of steps; a save without `bites` counts its casts, less the line in the water.
+func _newbie() -> void:
+	var rules := ParcelFarm.rules()
+	var f: Dictionary = rules.fishing
+	_check(int(f.sure_bites) == 2, "two sure bites, as P0")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	for v in [-1, 1.5, "2"]:
+		var bad: Dictionary = raw.duplicate(true)
+		bad.fishing.sure_bites = v
+		_check(ParcelFarm.parse_rules(bad).is_empty(), "sure_bites %s is refused, as the server refuses it" % JSON.stringify(v))
+	var without: Dictionary = raw.duplicate(true)
+	without.fishing.erase("sure_bites")
+	_check(int(ParcelFarm.parse_rules(without).fishing.sure_bites) == 0, "without the count there are no sure bites")
+	_check(Fishing.sure_bite(f, {"bites": 0}) and Fishing.sure_bite(f, {"bites": 1}) and not Fishing.sure_bite(f, {"bites": 2}),
+		"bites 0 and 1 are sure, the third is not")
+	var tier := Fishing.reel_tier(f, 3, Fishing.rod_of(f, "rod_starter"))
+	var plain := Fishing.initial(f, 12345)
+	while plain.outcome == "playing": Fishing.step(f, plain, false, tier)
+	_check(plain.outcome == "escaped" and int(plain.step) < int(f.reel.max_steps), "an idle reel gets away")
+	var sure_tier := tier.duplicate()
+	sure_tier["sure"] = true
+	var sure := Fishing.initial(f, 12345)
+	var low := 1.0
+	for i in int(f.reel.max_steps) + 200:
+		Fishing.step(f, sure, false, sure_tier)
+		low = minf(low, float(sure.progress))
+	_check(sure.outcome == "playing" and is_equal_approx(low, FishingModel.SURE_FLOOR) and int(sure.step) == int(f.reel.max_steps) + 200,
+		"a sure reel let go stays at %.2f and goes on past the step limit (%s, %.3f)" % [FishingModel.SURE_FLOOR, sure.outcome, low])
+	while sure.outcome == "playing": Fishing.step(f, sure, float(sure.fish) > float(sure.bar), sure_tier)
+	_check(sure.outcome == "caught", "… and is still caught by playing it")
+	var old := {"cast": null, "casts": 3, "caught": {}, "gifted_at": 0, "bought": {"day": null, "counts": {}}, "last": null}
+	_check(int(Fishing.fishing_of(old).bites) == 3, "a save without bites counts its casts")
+	old.casts = 1
+	old.cast = {"at": 0, "bite_at": 2000, "hook_ms": 2200, "rarity": 1, "seed": 7, "bait": null, "rod": "rod_starter"}
+	_check(int(Fishing.fishing_of(old).bites) == 0, "… less the line still in the water")
+	old["bites"] = 1
+	_check(int(Fishing.fishing_of(old).bites) == 1, "a written count reads back")
+	old["bites"] = -1
+	_check(int(Fishing.fishing_of(old).bites) == 0, "a malformed count falls back to the casts")
 
 ## C-241: before the bite the save the client is given holds the cast without its tier and seed (server castView); the
 ## client reads such a cast as a line in the water, not yet shown; from the bite on it is the cast as saved. The local
