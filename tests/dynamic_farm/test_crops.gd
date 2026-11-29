@@ -181,6 +181,11 @@ func _guide() -> void:
 	farm.crops = {"1,1": ripe.call("crop_carrot")}
 	_check(Guide.text_for("harvest", farm, T0) == Guide.text("harvest") and Guide.text("harvest") == "Your carrot is ripe. Press Harvest!", "guide: a ripe carrot as before")
 	_check(Guide.text_for("till", farm, T0) == Guide.text("till"), "guide: other lines unchanged")
+	# C-281: the Sow line names the seed the key sows; Carrot Seeds (or no name) reads as before.
+	_check(Guide.text_for("sow", farm, T0, "Corn Seeds") == "Press Sow to plant Corn Seeds in your soil.", "guide: Sow names the picked seed")
+	_check(Guide.text_for("sow", farm, T0, "Carrot Seeds") == Guide.text("sow") and Guide.text_for("sow", farm, T0) == Guide.text("sow")
+		and Guide.text("sow") == "Press Sow to plant Carrot Seeds in your soil.", "guide: carrot seeds as before")
+	_check(Guide.text_for("till", farm, T0, "Corn Seeds") == Guide.text("till"), "guide: a seed name leaves other lines")
 
 ## Jasmine's shelf: a row per seed in the rules' order, two and a half shown (C-232's shelf; the rest scroll), the level before the coins.
 func _shelf() -> void:

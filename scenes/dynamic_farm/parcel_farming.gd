@@ -1833,13 +1833,19 @@ func _refresh_tip() -> void:
 	if changed:
 		tip_step = step
 		if step != _tip_closed: _tip_closed = ""
-		if not step.is_empty(): _tip.show_tip(Guide.text_for(step, farm, server_now()))
+		if not step.is_empty(): _tip.show_tip(_tip_line(step))
+	# C-281: a seed picked in the bag changes the Sow line while the step stays.
+	elif step == "sow" and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
 	# MS-19: a new step slides in from 8 above (160); the bar fades back in (120) when an overlay closes.
 	if _tip.visible and (changed or not was_visible): _tip_in(changed and was_visible)
+
+## The guide's sentence for `step`; C-281: Sow names the seed the key sows (the Seeds end's), as the bag names it.
+func _tip_line(step: String) -> String:
+	return Guide.text_for(step, farm, server_now(), str(_names.get(seed_shown(bag_ids()), "")))
 
 ## MS-19: the guide bar comes in — a new step from y −8 (160, after the old one's 120 fade), or a 120 fade back.
 func _tip_in(new_step: bool) -> void:
