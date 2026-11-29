@@ -15,7 +15,8 @@ extends Node
 ##                        (scaling_3d_scale 0.5; a diagnosis of fill against geometry, never a shipped setting). Splits
 ##                        the GPU time, triangles and draws between the layers on the device itself.
 ##   {"mode": "options"}  C-267: the measure field and walk, sway on, `phase_s` each: the GPU-load options in OPTIONS, the
-##                        game as it is first. Each changes how the field looks (owner's call), so only the QA applies them.
+##                        game as it is first. Each changes how the field looks and none saved GPU on the vivo S10 (V-929),
+##                        so the game takes none of them (C-267#40); only the QA applies them.
 ##   {"mode": "option_shots"} C-267: the measure field, the player standing at the start, sway off: a still per option
 ##                        at zoom 0.6, 1 and 1.4 (user://shots/opt-<option>-zoom<z>.png), then the app quits.
 ## Every measured phase also logs Godot's TIME_PROCESS, the longest main-loop step of each second, averaged
@@ -36,7 +37,11 @@ extends Node
 ##                        with the sway off (the plant layers on the imported material, as C-139 drew them), then
 ##                        one at zoom 1 with it on, to user://shots/<name>.png; then the app quits. Two builds give
 ##                        the same stills, so a change in what the carrots draw shows as a frame difference.
-## `hitch_ms` (0, off) logs every measured frame at least that long (`CROP_SWAY_HITCH`, with its split) as it happens.
+## `hitch_ms` (0, off; a build can bake it in, HITCH_SETTING) logs every measured frame at least that long
+## (`CROP_SWAY_HITCH`, with its split) as it happens.
+## C-269: a JSON line longer than LOG_PART_CHARS goes out as `<TAG> PART i/n <slice>` lines, the slices in order
+## (vivo's logcat cuts a line at about 1000 characters); joined they are the JSON the one line would have carried.
+## The script also runs on builds before C-267 (no ParcelCropArt.LOD_BIAS): there the game's chunks are at Godot's bias 1.
 ## `vsync` (true) false asks for an uncapped frame rate; `quit` (false) true ends a measured run when it is done. Staged only by gather_qa_apk.sh with
 ## GATHER_QA_ENTRY=sway; never the main scene of a delivered package.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -44,6 +49,10 @@ const PARCEL_SETTING := "sensen/dynamic_farm/qa_parcel"
 const CONFIG_PATH := "user://crop_sway_qa.json"
 ## The staged build's default mode (gather_qa_apk.sh, GATHER_QA_SWAY_MODE).
 const MODE_SETTING := "sensen/dynamic_farm/crop_sway_qa_mode"
+## C-269: the staged build's default `hitch_ms` (gather_qa_apk.sh, GATHER_QA_SWAY_HITCH_MS).
+const HITCH_SETTING := "sensen/dynamic_farm/crop_sway_qa_hitch_ms"
+## C-269: the longest JSON slice one log line carries.
+const LOG_PART_CHARS := 700
 const RESULT_PATH := "user://crop_sway_result.json"
 const SAVE_DIR := "user://dynamic_farm_local"
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
@@ -83,7 +92,7 @@ const PIPELINES := {"canvas": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIO
 	"draw": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW,
 	"specialization": RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION}
 
-var config := {"mode": "measure", "vsync": true, "warmup_s": 15.0, "phase_s": 30.0}
+var config := {"mode": "measure", "vsync": true, "warmup_s": 15.0, "phase_s": 30.0, "hitch_ms": 0.0}
 var scene: Node
 var farming: Node
 var loop: Array[Vector3] = []
@@ -127,6 +136,7 @@ func _ready() -> void:
 	# The prints go to the error stream: some devices (vivo) let only error-level lines into logcat.
 	var raw_config = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH)) if FileAccess.file_exists(CONFIG_PATH) else null
 	config.mode = str(ProjectSettings.get_setting(MODE_SETTING, config.mode))
+	config.hitch_ms = float(ProjectSettings.get_setting(HITCH_SETTING, config.hitch_ms))
 	if raw_config is Dictionary: config.merge(raw_config, true)
 	if not bool(config.vsync):
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -149,10 +159,10 @@ func _ready() -> void:
 	scene.preview_error.connect(func(message): push_error(message))
 	add_child(scene)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
-	printerr("CROP_SWAY_QA start ", JSON.stringify({"mode": config.mode, "vsync": config.vsync, "carrots": carrots,
+	_log("CROP_SWAY_QA start", {"mode": config.mode, "vsync": config.vsync, "carrots": carrots,
 		"renderer": RenderingServer.get_current_rendering_method(), "driver": RenderingServer.get_current_rendering_driver_name(),
 		"adapter": RenderingServer.get_video_adapter_name(), "api": RenderingServer.get_video_adapter_api_version(),
-		"window": DisplayServer.window_get_size(), "loop": loop.size()}))
+		"window": DisplayServer.window_get_size(), "loop": loop.size()})
 
 ## The save: every core cell outside the protected path holds a carrot, ripe unless `mixed` leaves the western
 ## fifth of the core young (stages 2 to 5 by row); every core obstacle is cleared. `empty` plants nothing.
@@ -358,7 +368,7 @@ func _measure_step(frame_ms: float, process_ms: float, physics_ms: float) -> voi
 	var file := FileAccess.open(RESULT_PATH, FileAccess.WRITE)
 	file.store_string(JSON.stringify(summary, " "))
 	file.close()
-	printerr("CROP_SWAY_DONE ", JSON.stringify(summary))
+	_log("CROP_SWAY_DONE", summary)
 	if bool(config.get("quit", false)): get_tree().quit()
 
 func _finish_phase() -> void:
@@ -379,7 +389,7 @@ func _finish_phase() -> void:
 		"physics_ms_avg": _mean(samples.physics), "physics_ms_max": _percentile(samples.physics, 1.0), "slowest": samples.slowest,
 		"pipelines": samples.pipelines}
 	results.append(result)
-	printerr("CROP_SWAY_FPS ", JSON.stringify(result))
+	_log("CROP_SWAY_FPS", result)
 
 ## C-267: keeps the phase's SLOWEST_KEPT longest frames, longest first, with their split and where the player was.
 func _keep_slow(frame_ms: float, process_ms: float, physics_ms: float, compiled: Dictionary) -> void:
@@ -482,7 +492,22 @@ func _apply_option(option: Dictionary) -> void:
 		ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))))
 	var art = farming.get("_crop_art")
 	var layers: Array = art._stages.filter(func(layer): return layer != null) + art._soil.values() + [art._contact]
-	for layer in layers: layer.lod_bias = float(option.get("lod_bias", art.LOD_BIAS))
+	# C-269: a build before C-267 has no LOD_BIAS (nor Layer.lod_bias): there the game is Godot's default bias, 1.
+	var full = (art.get_script() as Script).get_script_constant_map().get("LOD_BIAS")
+	var bias := float(option.get("lod_bias", 1.0 if full == null else full))
+	for layer in layers:
+		if "lod_bias" in layer: layer.lod_bias = bias
+		else:
+			for batch: MultiMeshInstance3D in layer.chunks.values(): batch.lod_bias = bias
+
+## C-269: prints `tag` and `value` as JSON on one line, or in LOG_PART_CHARS slices (`<tag> PART i/n`) when longer.
+static func _log(tag: String, value: Variant) -> void:
+	var text := JSON.stringify(value)
+	if text.length() <= LOG_PART_CHARS:
+		printerr(tag, " ", text)
+		return
+	var parts := ceili(text.length() / float(LOG_PART_CHARS))
+	for i in parts: printerr("%s PART %d/%d %s" % [tag, i + 1, parts, text.substr(i * LOG_PART_CHARS, LOG_PART_CHARS)])
 
 ## Option shots (C-267): per option and zoom, the change applied, the camera held on the standing player and the frame
 ## drawn SHOT_SETTLE_FRAMES later saved; after the last one the app quits.
