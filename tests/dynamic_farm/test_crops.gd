@@ -187,7 +187,7 @@ func _guide() -> void:
 		and Guide.text("sow") == "Press Sow to plant Carrot Seeds in your soil.", "guide: carrot seeds as before")
 	_check(Guide.text_for("till", farm, T0, "Corn Seeds") == Guide.text("till"), "guide: a seed name leaves other lines")
 
-## Jasmine's shelf: a row per seed in the rules' order, two and a half shown (C-232's shelf; the rest scroll), the level before the coins.
+## Jasmine's shelf: a row per seed in the rules' order, three and a half shown (C-238; the rest scroll), the level before the coins.
 func _shelf() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.empty_state()
@@ -196,7 +196,7 @@ func _shelf() -> void:
 		rules.economy.buy_prices)
 	root.add_child(counter)
 	await process_frame
-	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows two and a half rows past two (its scroll).
+	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows three and a half rows past three (its scroll, C-238).
 	var ids: Array = counter.shelf_ids()
 	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"], "shelf: a row per seed: %s" % [ids])
 	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: three and a half rows shown, the rest scroll (C-238)")
