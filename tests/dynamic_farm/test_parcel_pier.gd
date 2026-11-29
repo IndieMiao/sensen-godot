@@ -57,6 +57,10 @@ class FlakyStore extends RefCounted:
 	var started := 0
 	var hold := false
 	var sent: Array = []
+	## C-275: every answer's server_time this far ahead of the clock the save is judged on (the device's reckoning of the
+	## server's clock ahead of it), and a reel turned down as early this much further.
+	var skew_ms := 0
+	var reject_skew_ms := 0
 	func _init(store: RefCounted) -> void: inner = store
 	func read() -> Dictionary:
 		started += 1
@@ -66,7 +70,7 @@ class FlakyStore extends RefCounted:
 		if fail_reads > 0:
 			fail_reads -= 1
 			return {"ok": false, "code": "NETWORK", "index": 0}
-		return inner.read()
+		return _skewed(inner.read())
 	func send(base_version: int, commands: Array) -> Dictionary:
 		await (Engine.get_main_loop() as SceneTree).process_frame
 		for c: Dictionary in commands: sent.append(str(c.type))
@@ -74,6 +78,11 @@ class FlakyStore extends RefCounted:
 		if lose_sends > 0:
 			lose_sends -= 1
 			return {"ok": false, "code": "NETWORK", "index": 0}
+		return _skewed(result)
+	func _skewed(result: Dictionary) -> Dictionary:
+		if result.has("server_time"):
+			result.server_time = int(result.server_time) + skew_ms
+			if str(result.get("code", "")) == "REEL_INPUT": result.server_time = int(result.server_time) + reject_skew_ms
 		return result
 
 class Router extends Node:
@@ -252,7 +261,69 @@ func _run() -> void:
 	await _read_wait()
 	await _sure_bite_late_reveal()
 	await _missed_and_stopped()
+	await _missed_clock_ahead(true)
+	await _missed_clock_ahead(false)
+	await _missed_past_deadline()
 	_finish(router, real_router)
+
+## A pier on a save past its two sure bites, with a rod, the device reckoning the server's clock `skew_ms` ahead of it;
+## `welcomed_ago_ms` before T0 the parcel was first entered (newbie period or not). Returns the pier once the third cast
+## waits for its bite, auto_play off (the bite goes untapped), or null.
+func _skewed_pier(store: FlakyStore, welcomed_ago_ms: int, tag: String) -> Node3D:
+	var inner: RefCounted = store.inner
+	var farm: Dictionary = inner._load().farm
+	farm.bag["rod_starter"] = 1
+	farm["welcomed_at"] = T0 - welcomed_ago_ms
+	farm["fishing"] = {"cast": null, "casts": 2, "caught": {}, "landed_at": null, "gifted_at": T0 - welcomed_ago_ms,
+		"bought": {"day": null, "counts": {}}, "last": null, "bites": 2}
+	inner._save(farm, 4)
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "%s: a tap on the water" % tag)
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	_check(pier.panel.phase == "waiting" and not pier.panel._sure, "%s: the third cast waits for a plain bite (%s)" % [tag, pier.panel.phase])
+	return pier
+
+## C-275 (V-953 on C-260): the device's clock 1 s ahead of the server's, so its bite and hook window end a second early. The
+## missed bite's late hook is turned down (REEL_INPUT) until the server's window is over too: the panel keeps sending it
+## (with one retry 0.4 s on, as before, it was turned down twice and the line stayed in: given up at the next cast, none
+## back), the server takes it as a failed reel: 5 back in the newbie period, 3 after it. No copy changes.
+func _missed_clock_ahead(newbie: bool) -> void:
+	var tag := "clock 1 s ahead, %s" % ("newbie period" if newbie else "past the newbie period")
+	var store := _flaky("ahead_%s" % ("newbie" if newbie else "after"))
+	store.skew_ms = 1000
+	var rules := ParcelFarm.rules()
+	var f: Dictionary = rules.fishing
+	var days := int(rules.energy.blessing.days)
+	var pier := await _skewed_pier(store, 86400000 if newbie else (days + 1) * 86400000, tag)
+	var want := int(f.cast_energy) if newbie else int(f.refund_fail)
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	var reels := store.sent.count("reel_line")
+	_check(pier.panel.phase == "result" and fs.cast == null and fs.last is Dictionary and str(fs.last.result) == "escaped"
+		and int(fs.last.refund) == want and int(fs.bites) == 3 and reels >= 2 and not "cancel_line" in store.sent,
+		"%s: the late hook sent again until taken (%d sends), a failed reel, %d back (%s, sent %s)" % [tag, reels, want, str(fs.last), store.sent])
+	_check(pier.panel._notice_heading.text == str(pier.panel.LINES.escaped_head), "%s: the missed bite's notice as before (%s)" % [tag, pier.panel._notice_heading.text])
+	await _drop(pier)
+
+## C-275: the late hook is not sent past this cast's deadline. The device's clock 1 s ahead, and the answer that turns the
+## first hook down puts the server's clock a minute on (past the deadline as the device reckons it): no more sends, the
+## line stays in (the server never took it), and nothing more goes out while the panel shows its result.
+func _missed_past_deadline() -> void:
+	var tag := "missed past the deadline"
+	var store := _flaky("deadline")
+	store.skew_ms = 1000
+	store.reject_skew_ms = 60000
+	var pier := await _skewed_pier(store, 86400000, tag)
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(pier.panel.phase == "result" and store.sent.count("reel_line") == 1 and fs.cast is Dictionary,
+		"%s: one late hook, turned down, not sent again (sent %s, cast %s)" % [tag, store.sent, str(fs.cast)])
+	await _until(func() -> bool: return false, 2.0)
+	_check(store.sent.count("reel_line") == 1 and not pier.panel.busy, "%s: still nothing more sent (%s)" % [tag, store.sent])
+	await _drop(pier)
 
 ## C-260 (SEN-Q-395): past the two sure bites, in the newbie period. A bite left untapped is a missed bite, a failed reel:
 ## the panel sends a hook after the window (reel_line, not cancel_line) and all 5 come back. Stop after the next bite is

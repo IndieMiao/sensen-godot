@@ -7,7 +7,7 @@ extends P0FishingPanel
 ## and decides; the result is the save's `fishing.last`. A stall or Stop after the bite sends `cancel_line` (C-260,
 ## SEN-Q-395: the player gave up — got away, nothing back); before the bite it gives all 5 back. A missed bite is a
 ## failed reel, not giving up: it sends `reel_line` hooked just after the window (got away, 3 back — 5 in the newbie
-## period), once the server's clock is past the window too.
+## period), once the server's clock is past the window too; turned down as early, again until this cast's deadline (C-275).
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
@@ -48,6 +48,11 @@ const LINES := {
 ## tapped Hook waits for it before the line comes in.
 const REVEAL_RETRY_S := 0.25
 const REVEAL_GRACE_MS := 4000
+## C-275: a missed bite's late hook turned down as early (REEL_INPUT: the device's bite came before the server's) is sent
+## again until the server takes it, at least this long after the last try and doubling up to MISSED_RETRY_MAX_S, and
+## never past this cast's deadline on the server's clock as the device reckons it.
+const MISSED_RETRY_S := 0.4
+const MISSED_RETRY_MAX_S := 3.2
 
 ## The pier: send(commands) -> the store's result, farm (the save it holds), server_now() and selected_bait().
 var host: Node
@@ -261,8 +266,10 @@ func _send_reel() -> void:
 	if not is_inside_tree(): return
 	_settled(result)
 
-## The hook window ran out untapped: hooked too late, a failed reel (C-260), not a line in. The pause keeps the claim
-## behind the server's clock (its window starts at its own bite, at or before this device's); once more if it is early.
+## The hook window ran out untapped: hooked too late, a failed reel (C-260), not a line in. The server takes the claim
+## only once its own clock is past the window too; a device whose bite came early (its clock ahead of the server's) is
+## turned down (REEL_INPUT) and sends it again (C-275): it waits until the server's window is over as the answer's clock
+## puts it, at least MISSED_RETRY_S (doubling, MISSED_RETRY_MAX_S at most), and stops once this cast's deadline is past.
 func _missed() -> void:
 	if _reported: return
 	_reported = true
@@ -270,10 +277,19 @@ func _missed() -> void:
 	busy = true
 	phase = "settling"
 	_refresh_button()
-	var late := [{"type": "reel_line", "hook_ms": int(_line.hook_ms) + 1, "inputs": "0"}]
+	var f: Dictionary = ParcelFarm.rules().fishing
+	var line := _line
+	var late := [{"type": "reel_line", "hook_ms": int(line.hook_ms) + 1, "inputs": "0"}]
+	# The server's clock at which it takes the claim (server reel_line: bite_at + hook_ms <= now + REPLAY_SLACK_MS).
+	var taken_at := int(line.bite_at) + int(line.hook_ms) + 1 - Fishing.REPLAY_SLACK_MS
+	var pause := MISSED_RETRY_S
 	var result: Dictionary = await host.send(late)
-	if not result.get("ok", false) and str(result.get("code", "")) == "REEL_INPUT" and is_inside_tree():
-		await get_tree().create_timer(0.4).timeout
+	while not result.get("ok", false) and str(result.get("code", "")) == "REEL_INPUT" and is_inside_tree():
+		var now_s: int = host.server_now()
+		if now_s > Fishing.deadline(f, line): break
+		await get_tree().create_timer(maxf(pause, float(taken_at - now_s) / 1000.0)).timeout
+		if not is_inside_tree(): break
+		pause = minf(pause * 2.0, MISSED_RETRY_MAX_S)
 		result = await host.send(late)
 	busy = false
 	if not is_inside_tree(): return
