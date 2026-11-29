@@ -65,6 +65,10 @@ lights_and_shadows/directional_shadow/size=2048
 lights_and_shadows/directional_shadow/size.mobile=2048
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2
+; SEN-C-274: lightmaps sampled bilinear. Only the cottage kitchen bakes them; under the hearth's real-time glow a
+; bicubic-sampled lightmap cost the test tablet (Adreno 650) about 15 ms of GPU at the stove's close-up (34 -> 19 ms,
+; 28.6 -> 44 FPS), as much as dropping the glow. Bilinear differs only along the bake's seams.
+lightmapping/lightmap_gi/use_bicubic_filter=false
 textures/vram_compression/import_etc2_astc=true
 
 [sensen]
