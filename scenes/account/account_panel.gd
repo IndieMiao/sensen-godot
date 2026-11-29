@@ -26,7 +26,7 @@ const BUSY_DOTS := "• • •"
 const LINKS := ["to_sign_up", "to_sign_in", "to_forgot", "resend_reset", "resend_verify", "later"]
 ## Errors that are about no one field: a toast at the bottom in the v3 look (C-85 ④ B), not the line under the fields.
 const TOAST_CODES := ["TRANSPORT", "RATE_LIMITED", "CODE_COOLDOWN", "GOOGLE_NO_ACCOUNT", "GOOGLE_UNAVAILABLE",
-	"APPLE_UNAVAILABLE", "GOOGLE_FAILED", "APPLE_FAILED", "UNKNOWN"]
+	"GOOGLE_OFF", "APPLE_UNAVAILABLE", "GOOGLE_FAILED", "APPLE_FAILED", "UNKNOWN"]
 
 var mode := "sign_in"
 ## UI v3 look (C-106); set by open() before the panel is built.

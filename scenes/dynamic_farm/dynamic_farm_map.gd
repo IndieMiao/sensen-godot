@@ -204,6 +204,7 @@ func _ready() -> void:
 	var token := FileAccess.get_file_as_string("res://mapbox_token.txt").strip_edges() if FileAccess.file_exists("res://mapbox_token.txt") else ""
 	if not Engine.has_singleton("GodotMap") or token.is_empty():
 		_set_hint("This preview needs the Android parcel map."); return
+	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
 	# C-146: no account, no map. Nothing of the map (native view, parcels, claims) is created before the player is signed in.

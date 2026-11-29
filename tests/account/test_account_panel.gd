@@ -201,7 +201,7 @@ func _status_messages() -> Array:
 	for code in ["INVALID_EMAIL", "WEAK_PASSWORD", "EMAIL_TAKEN", "INVALID_CREDENTIALS", "CODE_INVALID", "CODE_EXPIRED",
 			"CODE_LOCKED", "CODE_COOLDOWN", "RATE_LIMITED", "LOGIN_REQUIRED", "INVALID_NAME", "INVALID_GENDER",
 			"INVALID_BIRTH_DATE", "UNDER_AGE", "SAME_PASSWORD", "PASSWORD_MISMATCH", "TRANSPORT", "EMAIL_IN_USE",
-			"GOOGLE_NO_ACCOUNT", "GOOGLE_UNAVAILABLE", "APPLE_UNAVAILABLE", "APPLE_FAILED", "GOOGLE_FAILED", "UNKNOWN"]:
+			"GOOGLE_NO_ACCOUNT", "GOOGLE_UNAVAILABLE", "GOOGLE_OFF", "APPLE_UNAVAILABLE", "APPLE_FAILED", "GOOGLE_FAILED", "UNKNOWN"]:
 		out.append(AccountSession.describe(code))
 	return out
 
@@ -407,6 +407,31 @@ func test_google_sign_in_sends_the_raw_nonce_and_adopts_the_account() -> void:
 	assert_str(str(t.requests[0].body.nonce).sha256_text()).is_equal(hashes[0])
 	assert_str(Net.account.user_id).is_equal("u-google")
 	assert_bool(p.is_queued_for_deletion()).is_true()
+	GoogleSignIn.force_available = false
+	_restore_net()
+
+## C-272: production has Google sign-in off (503 GOOGLE_UNAVAILABLE). The tap ends in a plain toast that names the
+## server, not the phone; the panel is usable again and nobody is signed in.
+func test_google_sign_in_on_a_server_with_google_off_says_so() -> void:
+	GoogleSignIn.force_available = true
+	var t := _apple_net([{"status": 503, "json": {"code": "GOOGLE_UNAVAILABLE"}}])
+	var p := _v3_panel()
+	p.google_transport = func(_hash: String) -> String: return '{"ok":true,"id_token":"g.id.token"}'
+	await p._submit_google()
+	assert_int(t.requests.size()).is_equal(1)
+	var toast := p.find_child("Toast", true, false) as Control
+	assert_bool(toast.visible).is_true()
+	assert_str(p._toast_line.text).is_equal("Google sign-in isn't available yet. Sign in with email instead.")
+	assert_bool(p.busy).is_false()
+	assert_bool(p.action_button("google").disabled).is_false()
+	assert_bool(Net.account.signed_in()).is_false()
+	assert_bool(p.is_queued_for_deletion()).is_false()
+	# Without Google Play services the phone's own line stays.
+	p.google_transport = func(_hash: String) -> String: return '{"ok":false,"code":"GOOGLE_UNAVAILABLE"}'
+	await p._submit_google()
+	assert_int(t.requests.size()).is_equal(1)
+	assert_str(p._toast_line.text).is_equal("Sign in with Google isn't available on this phone.")
+	p.queue_free()
 	GoogleSignIn.force_available = false
 	_restore_net()
 

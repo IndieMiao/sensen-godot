@@ -8,6 +8,16 @@ var ProfilePage: GDScript
 var SettingsPage: GDScript
 var MapUsage: GDScript
 var Kind := {}
+
+## The map plugin's telemetry methods (GodotMapPlugin.kt), for MapUsage.restore (C-272).
+class FakeMapPlugin extends RefCounted:
+	var on := true
+	var calls: Array = []
+	func isTelemetryEnabled() -> bool: return on
+	func setTelemetryEnabled(value: bool) -> void:
+		calls.append(value)
+		on = value
+
 var checks := 0
 var failures := 0
 
@@ -146,6 +156,18 @@ func _run() -> void:
 	verify(MapUsage.saved() == not telemetry, "Share anonymous map usage takes effect at once")
 	map_data.toggled.emit("telemetry", telemetry)
 	verify(MapUsage.saved() == telemetry, "and back")
+	# C-272: a saved "off" switches the SDK off again before the next map opens; a saved "on" leaves it alone.
+	var sdk := FakeMapPlugin.new()
+	MapUsage.set_enabled(false)
+	MapUsage.restore(sdk)
+	verify(not sdk.on and sdk.calls == [false], "off stays off after a restart: the SDK is switched off again")
+	MapUsage.restore(sdk)
+	verify(sdk.calls == [false], "and is not asked again once off")
+	MapUsage.set_enabled(true)
+	sdk.on = true
+	MapUsage.restore(sdk)
+	verify(sdk.on and sdk.calls == [false], "a saved on leaves the SDK as it is")
+	MapUsage.set_enabled(telemetry)
 	host.back(); await process_frame
 	licenses.open_pressed.emit("osm")
 	await process_frame
