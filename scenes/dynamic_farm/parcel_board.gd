@@ -23,6 +23,9 @@ extends UiDrawer
 ## from where they were to their new places (`motion/duration/rowShift`, 260, standard) instead of jumping, a new fact
 ## line fades in; a dropped request's row, back on the list, folds away (200) before the others close up. Reduced: the
 ## list is simply redrawn.
+## C-237: a fish request takes any common fish and a dish request any tier-1 dish (`@common_fish`, `@dish_tier_1`): its
+## need tile counts every match in the bag, its pay is what delivering now would hand in, each at its own price (short of
+## the count, the cheapest for the rest).
 
 signal command_requested(command: Dictionary)
 ## A slot's refill time came while the drawer is open: the town reads the save again (the server draws the request).
@@ -30,12 +33,15 @@ signal refill_due
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const HEIGHT := 560.0
 const _GAP := 8.0
 ## Player-visible copy after P0's board (appendix B.9; BOARD-1 / 3 / DROPPED) for PM to finalise (C-45). Titles by
 ## template: P0's Fresh Greens and Timber Run (req_sys_crop_basic, req_sys_material_wood); the stone and egg requests
 ## are new.
-const COPY := {"title": "Request Board", "loading": "…", "unreachable": "Could not reach your farm.", "retry": "Retry",
+## C-264: `loading` stands in the page (and the Coins row waits) until the save is read; it was a bare `…` for the 4–9 s a
+## phone's first read took (V-861). PM finalises it per C-45.
+const COPY := {"title": "Request Board", "loading": "Loading requests…", "unreachable": "Could not reach your farm.", "retry": "Retry",
 	"open": "Open", "tracked": "Tracked", "ready": "Ready to deliver", "track": "Track", "deliver": "Deliver",
 	"short": "Need %d more %s", "cap": "Requests today %d/%d", "coins": "%d coins", "coins_later": "%d coins · Bonus resets in %s",
 	"today": "Requests today", "next": "Next request", "bonus": "Bonus today", "empty": "No requests",
@@ -44,7 +50,10 @@ const COPY := {"title": "Request Board", "loading": "…", "unreachable": "Could
 	"after_drop": "Next request after drop", "stay": "Your %s stay in your bag.", "keep": "Keep tracking", "dropped": "Dropped",
 	"remain": "Your %s remain in your bag.", "close": "Close", "float": "+%d coins", "done": "Done"}
 const TITLES := {"fresh_greens": "Fresh Greens", "timber_run": "Timber Run", "stone_order": "Stone Order", "egg_basket": "Egg Basket", "fresh_milk": "Fresh Milk",
-	"wool_bundle": "Wool Bundle"}
+	"wool_bundle": "Wool Bundle", "fresh_catch": "Fresh Catch", "home_cooking": "Home Cooking"}
+## C-237: what a fish or dish request asks for (any of its group), named on its row, tile and sheet; PM finalises per C-45.
+const GROUP_NAMES := {"@common_fish": "Common Fish", "@dish_tier_1": "Simple Dish"}
+const GROUP_PLURALS := {"Common Fish": "Common Fish"}
 const SLOT_NAMES := ["First", "Second", "Third", "Fourth"]
 
 var farm := {}
@@ -132,19 +141,19 @@ static func card(rules: Dictionary, farm_: Dictionary, r: Dictionary, now: int) 
 	var q: Dictionary = rules.requests
 	var item := str(r.item)
 	var qty := int(r.qty)
-	var have := int(farm_.get("bag", {}).get(item, 0))
+	var have := ParcelFarm.have_for(rules, farm_.get("bag", {}), item)
 	var ready := have >= qty
 	var tracked := str(r.status) == "accepted"
-	var name := ParcelItems.name_of(item)
+	var name := name_of(item)
 	var d := {"id": int(r.id), "title": title_of(r), "info": true, "item": item, "noun": noun_of(item),
 		"status": COPY.ready if ready else (COPY.tracked if tracked else COPY.open),
-		"facts": ["%d %s" % [qty, P0Logic.plural(name) if qty > 1 else name]], "reward": reward_line(rules, farm_, r, now),
-		"needs": [{"id": item, "name": name, "have": have, "need": qty, "icon": ParcelItems.icon_of(item)}],
+		"facts": ["%d %s" % [qty, plural(name) if qty > 1 else name]], "reward": reward_line(rules, farm_, r, now),
+		"needs": [{"id": item, "name": name, "have": have, "need": qty, "icon": icon_of(rules, farm_, item)}],
 		"command": COPY.deliver if ready or tracked else COPY.track, "reason": "", "cmd": {}, "done": false}
 	var today := ParcelFarm.board_today(rules, farm_, now)
 	if ready and int(today.done) >= int(q.daily_max): d.reason = COPY.cap % [int(today.done), int(q.daily_max)]
 	elif ready: d.cmd = {"type": "deliver_request", "request": int(r.id)}
-	elif tracked: d.reason = COPY.short % [qty - have, P0Logic.plural(name) if qty - have > 1 else name]
+	elif tracked: d.reason = COPY.short % [qty - have, plural(name) if qty - have > 1 else name]
 	else: d.cmd = {"type": "accept_request", "request": int(r.id)}
 	return d
 
@@ -152,18 +161,56 @@ static func card(rules: Dictionary, farm_: Dictionary, r: Dictionary, now: int) 
 ## and when the bonus is back (P0Board.reward_line).
 static func reward_line(rules: Dictionary, farm_: Dictionary, r: Dictionary, now: int) -> String:
 	var q: Dictionary = rules.requests
-	var base := ParcelFarm.floor_price(rules, str(r.item)) * int(r.qty)
+	var base := base_pay(rules, farm_, r)
 	var bonus := int(r.bonus)
 	var left := maxi(0, int(q.daily_bonus_max) - int(ParcelFarm.board_today(rules, farm_, now).bonus))
 	if left >= bonus: return COPY.coins % (base + bonus)
 	return COPY.coins_later % [base + left, P0Logic.span(float(ParcelFarm.next_rollover(rules, now) - now))]
 
-static func title_of(r: Dictionary) -> String:
-	return str(TITLES.get(str(r.template), ParcelItems.name_of(str(r.item))))
+## What delivering pays before the bonus: the floor price × count; for a fish or dish request (C-237) what the bag would
+## hand in now, each at its own price, and the cheapest match for any it is short of.
+static func base_pay(rules: Dictionary, farm_: Dictionary, r: Dictionary) -> int:
+	var item := str(r.item)
+	var qty := int(r.qty)
+	if not item.begins_with("@"): return ParcelFarm.floor_price(rules, item) * qty
+	var bag: Dictionary = farm_.get("bag", {})
+	var have := mini(qty, ParcelFarm.have_for(rules, bag, item))
+	var pay := 0
+	for pair: Array in ParcelFarm.pick_for(rules, bag, item, have): pay += ParcelFarm.floor_price(rules, pair[0]) * int(pair[1])
+	var cheapest := -1
+	for x: String in ParcelFarm.members_of(rules, item):
+		var p := ParcelFarm.floor_price(rules, x)
+		cheapest = p if cheapest < 0 else mini(cheapest, p)
+	return pay + maxi(0, cheapest) * (qty - have)
 
-## What the sheets call the items (P0Board._noun): crops; a material or the eggs by their own name.
+static func title_of(r: Dictionary) -> String:
+	return str(TITLES.get(str(r.template), name_of(str(r.item))))
+
+## A request item's name: an item's own, a fish or dish request's group name (C-237).
+static func name_of(item: String) -> String:
+	if item.begins_with("@"): return str(GROUP_NAMES.get(item, item.substr(1).capitalize()))
+	return ParcelItems.name_of(item)
+
+static func plural(name: String) -> String:
+	return str(GROUP_PLURALS.get(name, P0Logic.plural(name)))
+
+## A request item's icon: an item's own; a fish or dish request's the first match in the bag, else its group's first.
+static func icon_of(rules: Dictionary, farm_: Dictionary, item: String) -> Texture2D:
+	if not item.begins_with("@"): return ParcelItems.icon_of(item)
+	var members := ParcelFarm.members_of(rules, item)
+	var shown := ""
+	for x: String in members:
+		if int(farm_.get("bag", {}).get(x, 0)) > 0:
+			shown = x
+			break
+	if shown == "" and not members.is_empty(): shown = str(members[0])
+	return KitchenCopy.item_icon(shown) if shown != "" else null
+
+## What the sheets call the items (P0Board._noun): crops; a material or the eggs by their own name; C-237's fish and
+## dishes as their group, plural.
 static func noun_of(item: String) -> String:
 	if item.begins_with("crop_"): return "crops"
+	if item.begins_with("@"): return plural(name_of(item)).to_lower()
 	var name := ParcelItems.name_of(item)
 	return (P0Logic.plural(name) if item == "egg" else name).to_lower()
 
@@ -173,6 +220,7 @@ static func noun_of(item: String) -> String:
 ## the dropped page stays until Close).
 func refresh(farm_: Dictionary) -> void:
 	farm = farm_
+	coins.visible = not farm.is_empty()
 	var drawn := coins._value.text
 	coins.value = str(int(farm.get("coins", 0)))
 	if _coins_rolling or UiMotion.rolling(coins._value): coins._value.text = drawn
@@ -180,9 +228,11 @@ func refresh(farm_: Dictionary) -> void:
 	if page in ["request", "drop"] and ParcelFarm.request_slot(farm, int(focus.get("id", 0))).is_empty(): page = "list"
 	_draw_page(true)
 
-## The page's line while the farm is being read or could not be (`…`, or the failure with Retry).
+## The page's line while the farm is being read or could not be (`COPY.loading`, or the failure with Retry). Before any
+## save the Coins row is hidden rather than showing 0.
 func show_status(line: String, retry := Callable()) -> void:
 	_clear()
+	coins.visible = not farm.is_empty()
 	page_box.add_child(UiKit.label(line, UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY))
 	if retry.is_valid():
 		var again := UiCommandButton.new(COPY.retry, UiCommandButton.Kind.SECONDARY)

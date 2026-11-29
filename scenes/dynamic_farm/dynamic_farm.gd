@@ -54,6 +54,10 @@ const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_sto
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+## C-224: the cottage's door on the farm and the interior it opens.
+const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
+const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
 const PROFILE_LAYER := 25
 ## Development only: keep the own-parcel farm on the device instead of the C-31 server.
@@ -68,6 +72,17 @@ const ROUTE_STUCK_RATIO := 0.2
 const ROUTE_STUCK_S := 0.5
 ## Standing this close to a cell (centre to centre, in cells) is close enough to work it.
 const REACH_CELLS := 1.5
+## C-246: where the right wrist grips a herb's stem in `labour_pluck` (measured on the rig at the grip, 0.26–0.57 s):
+## this far ahead of the gatherer and this far to their right (m). A pull first steps the gatherer up to stand so.
+const PULL_GRIP := Vector2(0.2, 0.14)
+## Samples along the straight step-in checked for open ground (the walk's own collision, never through a prop).
+const PULL_STEP_SAMPLES := 16
+## Spots tried around a herb's stem (every 15°) for where to stand to pull it (V-858 ①), and how many of the nearest
+## open ones may take a grid route when none is reachable in a straight line.
+const PULL_STANDS := 24
+const PULL_ROUTE_TRIES := 4
+## A way round longer than this (m) is not taken for a pull: the herb is pulled from as close as the straight line gets.
+const PULL_ROUTE_MAX_M := 3.0
 ## The pail (C-153's art; C-151 wires it in): the pail in the right hand (BucketGesture, a child of the rig beside its
 ## Skeleton3D) and its actions, added to the rig's AnimationPlayer as the `pail` library. Fill draws at the well,
 ## Water pours on one cell; the pail shows only while one of them plays.
@@ -76,6 +91,12 @@ const PAIL_ACTIONS = preload("res://assets/dynamic_farm/watering/bucket_actions.
 const PAIL_LIBRARY := &"pail"
 ## Labour verbs played with the pail -> their action in PAIL_ACTIONS.
 const PAIL_MOTIONS := {"fill": "draw", "water": "pour"}
+## C-236: C-235's gathering grip (the axe, the pick and a pulled-up herb in the right hand; a child of the rig beside
+## its Skeleton3D, like the pail) and its three actions, the rig's `gather` library: labour_chop / labour_break /
+## labour_pluck (0.56 / 0.64 / 0.90 s). One plays per hit; the tool shows only while it does.
+const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn")
+const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
+const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -141,6 +162,9 @@ var _clip := ""
 var _summary := {}
 var _hint: Label
 var _farming: Node3D
+var _door: Control          # C-224: the cottage's door button
+var _in_cottage := false    # the cottage is pushed over the farm; reread the save on the way back
+var _cottage_opening := false
 var _facing := Vector3.BACK
 # The buildings (C-33 the first house, C-150 any type) on the owner's parcel, through ParcelFarming's save, by
 # building id: {node, proxy, wire}; none in the art preview.
@@ -175,6 +199,11 @@ var _labour_left := 0.0
 var _showing_house := false
 ## The pail in the hand (PAIL_GESTURE), made the first time Fill or Water plays; hidden between them.
 var _pail: Node3D
+## C-236: the gathering grip on the rig (null until the first hit) and the camera's shake: metres, seconds left of it.
+var _grip: Node3D
+var _shake_m := 0.0
+var _shake_left := 0.0
+var _shake_s := 0.0
 
 func setup(args: Dictionary) -> void:
 	_args = args.duplicate(true)
@@ -270,11 +299,17 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
-		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe}, store, _canvas,
+		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
+			"drawn": core_art.drawn}, store, _canvas,
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
 		_farming.place_side_button(_build)
+		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
+		_door = CottageDoor.new(self)
+		_door.enter_requested.connect(open_cottage)
+		_canvas.add_child(_door)
+		_canvas.move_child(_door, 0)
 		# C-148: the parcel's Energy in the top bar, P0's chip just before the coins.
 		# C-186 (C-185 §3.1 A, attachment-1820): the clay Energy capsule hangs on the avatar's right.
 		_header.add_child(_farming.energy_chip)
@@ -1031,6 +1066,7 @@ func _process(delta: float) -> void:
 		if _labour_left <= 0.0:
 			_play("idle")
 			_put_pail_away()
+			_put_tools_away()
 	else:
 		if steering and not _route.is_empty(): _end_route("cancelled")
 		if not _route.is_empty():
@@ -1055,7 +1091,12 @@ func _process(delta: float) -> void:
 	if _farming != null:
 		_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), steering,
 			_actor.position, _facing)
+	if _door != null:
+		_door.refresh(_actor.position, _farming.loaded() and not _farming.held and _placement == null and _arrange == null
+			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open()
+			and _farming.energy_modal == "")
 	if steering: _showing_house = false
+	if _shake_left > 0.0: _shake_left = maxf(0.0, _shake_left - dt)
 	if not _overview and not _showing_house and _arrange == null:
 		var size := get_viewport().get_visible_rect().size
 		var safe := Rect2(size*Vector2(0.23,0.26),size*Vector2(0.54,0.48))
@@ -1070,6 +1111,31 @@ func loading_timed_out(delta: float) -> bool:
 
 ## The Energy card's Rest tile (`Show home`, C-148): the camera turns to the cottage and stays there until the
 ## player moves; it never walks the player there or rests for them (LOCK-09: tiles only guide).
+## C-224: the save the farming node holds (the cottage door reads its cottage).
+func farm_state() -> Dictionary:
+	return _farming.farm if _farming != null else {}
+
+## A built building's node by id (C-224: the cottage door), or null.
+func building_node(id: int) -> Node3D:
+	var node = _buildings.get(id, {}).get("node")
+	return node if node is Node3D else null
+
+## C-224 (SEN-C-220 ③): the cottage's door: the player walks up to it and goes in — the interior is pushed over the farm
+## with the parcel's save; coming back, the farm reads the save again (resume).
+func open_cottage() -> void:
+	if _cottage_opening or _in_cottage or _farming == null or not _farming.loaded() or _farming.busy: return
+	var cell = Space.door_cell(_farming.farm)
+	if cell == null: return
+	_cottage_opening = true
+	var reached := await approach([cell])
+	_cottage_opening = false
+	if reached != "ok" or _suspended: return
+	var router := get_node_or_null("/root/AppRouter")
+	if router == null: return
+	var room: Node = router.push_instance(COTTAGE, {"store": _farming.store, "parcel_id": _data.block_id, "farm": _farming.farm,
+		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0)})
+	_in_cottage = room != null
+
 func show_house() -> void:
 	var home := ParcelFarm.home_building(_farming.farm) if _farming != null else {}
 	var node = _buildings.get(int(home.get("id", -1)), {}).get("node")
@@ -1111,6 +1177,7 @@ func labour(verb: String, cells: Array, seconds: float) -> void:
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
+	_put_tools_away()
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1133,6 +1200,162 @@ func _take_pail() -> bool:
 
 func _put_pail_away() -> void:
 	if _pail != null: _pail.visible = false
+
+## C-236: one gathering hit of `kind` (tree, rock, flower, bush, weed) facing `cells`: its clip from the start (each
+## press re-arms it), the axe or the pick in hand (none for a pull), the player held still for the clip. Returns the
+## clip's length; without the clip (no rig) the main farm's labour clip of its fallback for the cycle's length.
+func gesture(kind: String, cells: Array, toward = null) -> float:
+	if toward is Vector3 and not (toward as Vector3).is_zero_approx():
+		_facing = (toward as Vector3).normalized()
+		_actor.look_at(_actor.position + _facing, Vector3.UP)
+	else: _face_cells(cells)
+	var clip := GatherFx.clip(kind)
+	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
+	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
+		var seconds := GatherFx.cycle_s(kind)
+		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
+		return seconds
+	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
+	_put_pail_away()
+	var grip := _take_grip()
+	var tool := str(GatherFx.GRIP.get(GatherFx.tool_of(kind), ""))
+	for name in ["Axe", "Pickaxe"]:
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = name == tool
+	_clip = ""   # the same clip again starts again
+	player.stop()
+	_play(clip)
+	var length := player.get_animation(clip).length
+	_labour_left = length
+	return length
+
+## C-246 (V-786, SEN-C-234 README §5): before a pull the gatherer steps up to the herb or weed at `at`, so the hand
+## closes on its stem instead of crouching up to a metre off; at walking speed, on open ground only (the walk's
+## collision). Returns the direction to face it with ("cancelled" as a zero vector when the stick took over).
+## V-858 ①: the spot is one where the hand meets the stem (`pull_stand`), from whichever side has room: a herb against a
+## rock is pulled from beside or behind it, not from the rock's edge with the hand on the stone.
+func step_to_plant(at: Vector3) -> Vector3:
+	var from: Vector3 = _walk.position
+	var stand := pull_stand(at)
+	if stand.is_empty():
+		# Nowhere around the stem has room for the body: as before, as far up the straight line as is open, facing it.
+		var to: Vector3 = at - from
+		to.y = 0.0
+		var toward: Vector3 = to.normalized() if to.length() > 0.01 else _facing
+		var goal: Vector3 = at - toward * PULL_GRIP.length()
+		goal.y = from.y
+		var last: Vector3 = from
+		for i in range(1, PULL_STEP_SAMPLES + 1):
+			var p: Vector3 = from.lerp(goal, float(i) / PULL_STEP_SAMPLES)
+			if not _walk.clear_position(p): break
+			last = p
+		stand = {"at": last, "forward": toward.rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x)), "route": [last]}
+	var route: Array = stand.route
+	if (stand.at as Vector3).distance_to(from) > 0.02 and not route.is_empty():
+		if not _route.is_empty(): _end_route("cancelled")
+		_route.assign(route)
+		_route_stuck_s = 0.0
+		if await approach_finished == "cancelled": return Vector3.ZERO
+	return stand.forward
+
+## Where to stand to pull the herb at `at` (V-858 ①): {at, forward, route} for the open spot nearest the player with the
+## stem at the hand (PULL_GRIP ahead and to the right of `forward`), {} when none has room. A spot on a straight line
+## from the player comes first; behind an obstacle, the walk's own grid route leads there (the last leg straight).
+func pull_stand(at: Vector3) -> Dictionary:
+	var from: Vector3 = _walk.position
+	var spots := []
+	for i in PULL_STANDS:
+		var forward := Vector3.FORWARD.rotated(Vector3.UP, TAU * i / PULL_STANDS)
+		# The one facing straight from the player's side first: no turn on the spot when there is room right there.
+		var to: Vector3 = at - from
+		to.y = 0.0
+		if i == 0 and to.length() > 0.01: forward = to.normalized().rotated(Vector3.UP, atan2(PULL_GRIP.y, PULL_GRIP.x))
+		var spot: Vector3 = at - forward * PULL_GRIP.x - forward.cross(Vector3.UP) * PULL_GRIP.y
+		spot.y = from.y
+		if _walk.clear_position(spot): spots.append({"at": spot, "forward": forward, "far": spot.distance_to(from)})
+	if spots.is_empty(): return {}
+	spots.sort_custom(func(a, b): return a.far < b.far)
+	for spot: Dictionary in spots:
+		if spot.far <= 0.02 or _paths.segment_clear(from, spot.at):
+			spot.route = [spot.at]
+			return spot
+	_paths.forget()
+	for n in mini(spots.size(), PULL_ROUTE_TRIES):
+		var spot: Dictionary = spots[n]
+		var route: Array[Vector3] = _paths.route(from, {_walk.cell_at(spot.at): 0.0})
+		if route.is_empty() or not _paths.segment_clear(route.back(), spot.at): continue
+		route.append(spot.at)
+		var length := 0.0
+		var last := from
+		for p: Vector3 in route:
+			length += last.distance_to(p)
+			last = p
+		if length > PULL_ROUTE_MAX_M: continue
+		spot.route = route
+		return spot
+	return {}
+
+## How much of the current gathering or labour clip is still to play (s); 0 once the player is free.
+func labour_left() -> float:
+	return maxf(_labour_left, 0.0)
+
+## The hit was cut short (the stick moved before contact, or after it to skip the follow-through): the player is free.
+func cut_labour() -> void:
+	if _labour_left <= 0.0: return
+	_labour_left = 0.0
+	_play("idle")
+	_put_tools_away()
+
+## C-236: the pulled-up herb or weed `model` in the right hand (C-235: it stays there until the reply), recoloured with
+## its batch's `mesh`; `shown` false puts it away. `refused`: it fades out first (the grip's `refuse`, 0.2 s).
+func hold_plant(model: String, shown: bool, mesh: Mesh = null, refused := false) -> void:
+	var grip := _take_grip()
+	if grip == null: return
+	var player := grip.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	var held := str(GatherFx.HELD.get(model, ""))
+	for name: String in GatherFx.HELD.values():
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node == null: continue
+		if shown:
+			node.visible = name == held
+			if name == held and mesh != null:
+				for part: MeshInstance3D in node.find_children("pg_*", "MeshInstance3D", true, false): part.mesh = mesh
+		elif not refused: node.visible = false
+	if shown and player != null and player.has_animation("reset"): player.play("reset")
+	if not shown and refused and player != null and player.has_animation("refuse"):
+		player.play("refuse")
+		get_tree().create_timer(player.get_animation("refuse").length).timeout.connect(func():
+			for name: String in GatherFx.HELD.values():
+				var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+				if node != null: node.visible = false
+			if player.has_animation("reset"): player.play("reset"))
+
+func _take_grip() -> Node3D:
+	if _rig == null or _rig.get_node_or_null("Skeleton3D") == null: return null
+	if _grip == null:
+		_grip = GATHER_GRIP.instantiate() as Node3D
+		_grip.name = "GatherGrip"
+		_rig.add_child(_grip)
+	return _grip
+
+func _put_tools_away() -> void:
+	if _grip == null: return
+	for name in ["Axe", "Pickaxe"]:
+		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = false
+
+## C-236: the gatherer's clip holds still for `ms` on contact (the approved hit-stop).
+func hitstop(ms: int) -> void:
+	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
+	if player == null: return
+	player.speed_scale = 0.0
+	get_tree().create_timer(ms / 1000.0).timeout.connect(func(): if is_instance_valid(player): player.speed_scale = 1.0)
+
+## C-236: the camera shakes `metres` for `ms` (a tree landing; never under reduced motion, the caller's rule).
+func shake_camera(metres: float, ms: float) -> void:
+	_shake_m = metres
+	_shake_s = ms / 1000.0
+	_shake_left = _shake_s
 
 ## Standing on a cell beside `cells`, not on one of them, near enough to reach.
 func _within_reach(cells: Array) -> bool:
@@ -1196,7 +1419,11 @@ func _end_route(result: String) -> void:
 func _place_camera() -> void:
 	if _camera == null: return
 	_camera.size = _normal_size * _zoom
-	CameraRules.place(_camera,_focus)
+	var shake := Vector3.ZERO
+	if _shake_left > 0.0 and _shake_s > 0.0:
+		var k := _shake_left / _shake_s
+		shake = Vector3(sin(_shake_left * 90.0), 0.0, cos(_shake_left * 70.0)) * _shake_m * k
+	CameraRules.place(_camera,_focus + shake)
 	CameraRules.fit_ground_depth(_camera, Cliff.LOWEST_Y, 5.0)
 
 func set_review_overview(enabled: bool) -> void:
@@ -1451,6 +1678,7 @@ func _on_tapped(at: Vector2) -> void:
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
+	if _door != null and _door.tap(at, from, dir): return
 	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
 
 func _request_back() -> void:
@@ -1567,6 +1795,7 @@ func suspend() -> void:
 	if not _route.is_empty(): _end_route("cancelled")
 	_labour_left = 0.0
 	_put_pail_away()
+	_put_tools_away()
 	_movement = Vector2.ZERO
 	_controls.reset()
 	_canvas.visible = false
@@ -1591,6 +1820,10 @@ func resume() -> void:
 	if _camera != null: _camera.make_current()
 	_movement = Vector2.ZERO
 	_controls.reset()
+	# C-224: back from the cottage, whose commands moved the save on.
+	if _in_cottage:
+		_in_cottage = false
+		if _farming != null: _farming.reload()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:

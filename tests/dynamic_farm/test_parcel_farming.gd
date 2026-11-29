@@ -4,6 +4,7 @@ extends SceneTree
 ## C-138: the carrot's seven stages and the dry / wet soil blocks (ParcelCropArt).
 ## C-141: crop sway on the stage layers: the sway material, ripe sway on the mature stage only, shakes kept across redraws.
 ## C-208: the soil and plant layers drawn in chunks the camera can cull, every instance where one batch drew it.
+## C-265: a redraw rewrites only the chunks whose cells changed; when the next carrot changes stage.
 ## C-148: Energy, P0's numbers, the same cases as the server (fixtures/energy_cases.json), the key's price and Rest.
 ## C-151: watering, the same cases as the server (fixtures/watering_cases.json), the keys at the well and on dry crops.
 ## C-152: farm levels, the same cases as the server (fixtures/level_cases.json), Scott's upgrade sheet and the Build key.
@@ -39,6 +40,7 @@ func _run() -> void:
 	_crop_art()
 	_crop_sway()
 	_crop_chunks()
+	_crop_redraws()
 	_energy()
 	_energy_cases()
 	_energy_space()
@@ -269,7 +271,7 @@ func _store() -> void:
 	var first := store.enter()
 	_check(first.ok and first.granted and first.farm.bag.seed_carrot == 3 and first.farm_version == 1, "first entry grants and saves")
 	_check(first.gift == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1}
-		and first.farm.grants == {"watering": T0}, "first entry: the gift and (C-151) the well blueprint and the pail, in one save")
+		and first.farm.grants == {"watering": T0, "barn_corn": T0}, "first entry: the gift and (C-151) the well blueprint and the pail, in one save (C-231: the barn corn noted, none given)")
 	var version: int = first.farm_version
 	for command in [{"type": "till", "cell": "36,18"}, {"type": "sow", "cell": "36,18", "crop": "crop_carrot"},
 			{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, {"type": "draw_water", "building": 1},
@@ -360,6 +362,14 @@ func _guide() -> void:
 	var ripe_too: Dictionary = harvested.state.duplicate(true)
 	ripe_too.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0, "watered_at": T0 - 60000}
 	_check(Guide.step(ripe_too, T0 + 60000) == "harvest", "guide: a ripe carrot and one in the bag -> Harvest first")
+	# C-264 (V-861): the map cannot harvest or water; with a carrot in the bag it names the sale the parcel asks for next.
+	_check(Guide.map_step(ripe_too, T0 + 60000) == "sell", "guide: the map's step for a ripe carrot and one in the bag -> sell")
+	_check(Guide.map_step(harvested.state, T0 + 60000) == "sell", "guide: the map's step is the parcel's when the map has a line for it")
+	_check(Guide.map_step(state, T0 + 60000) == "harvest", "guide: a ripe carrot and nothing to sell -> the map's step stays Harvest (no line)")
+	var dry_and_sold: Dictionary = harvested.state.duplicate(true)
+	dry_and_sold.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
+	_check(Guide.step(dry_and_sold, T0 + 60000) in ["water", "water_pail"] and Guide.map_step(dry_and_sold, T0 + 60000) == "sell",
+		"guide: a dry carrot and one in the bag -> the parcel asks for water, the map for the sale")
 	var dry_full: Dictionary = mixed.duplicate(true)
 	dry_full.crops.erase("10,10")
 	_check(dry_full.pail_water == 2 and Guide.step(dry_full, T0) == "water_pail", "guide: water left in the pail -> just Water")
@@ -413,19 +423,27 @@ func _guide() -> void:
 	materials.bag.crop_carrot = 1
 	_check(Guide.step(materials, now) == "sell_for_coins" and Guide.stage(materials, now) == "upgrade",
 		"guide: Timber and Stone but 5 coins short, a carrot in the bag -> sell it at Washington Square")
-	_check(Guide.TIPS.sell_for_coins == "Need more coins to upgrade. Sell carrots and eggs at Washington Square.", "guide: the card's sell-for-coins line (C-175#79): " + Guide.TIPS.sell_for_coins)
+	_check(Guide.TIPS.sell_for_coins == "Need more coins to upgrade. Sell farm goods at Washington Square.", "guide: the card's sell-for-coins line (C-190#65): " + Guide.TIPS.sell_for_coins)
+	_check(Guide.MAP_TIPS.sell_for_coins == "Tap Washington Square to sell farm goods.", "guide: the map's sell-for-coins line (C-190#65): " + Guide.MAP_TIPS.sell_for_coins)
 	materials.bag.erase("crop_carrot")
 	materials.bag.erase("egg")
+	# C-190#65: milk or wool alone is something to sell too, not a reason to grow carrots.
+	for product: String in ["milk", "wool"]:
+		var goods: Dictionary = materials.duplicate(true)
+		goods.bag[product] = 1
+		_check(Guide.step(goods, now) == "sell_for_coins", "guide: coins short and only " + product + " in the bag -> sell it")
 	_check(Guide.step(materials, now) == "earn_coins", "guide: coins short and nothing to sell -> grow carrots")
 	_check(Guide.TIPS.earn_coins == "Need more coins to upgrade. Grow carrots to sell.", "guide: the card's earn-coins line (C-175#79): " + Guide.TIPS.earn_coins)
 	materials.coins = int(price.coins)
 	_check(Guide.step(materials, now) == "upgrade", "guide: Timber and Stone for Lv2 -> Scott's upgrade")
 	var upgraded := ParcelFarm.apply(rules, materials, [{"type": "upgrade_farm"}], now)
-	_check(upgraded.ok and Guide.step(upgraded.state, now) == "" and Guide.stage(upgraded.state, now) == "", "guide: upgraded -> nothing left")
+	_check(upgraded.ok and Guide.step(upgraded.state, now) == "request" and Guide.stage(upgraded.state, now) == "request",
+		"guide: upgraded -> on to 0.4.6's first request (C-190)")
 	var again: Dictionary = upgraded.state.duplicate(true)
 	again.drops = [{"id": 9, "item": "egg", "amount": 1, "building": 3, "animal": 0, "spot": 0, "ready_at": now}]
 	again.drop_seq = 9
-	_check(Guide.stage(again, now) == "", "guide: eggs on an upgraded farm do not bring the egg step back")
+	_check(Guide.stage(again, now) == "request", "guide: eggs on an upgraded farm do not bring the egg step back")
+	_guide_046(upgraded.state, now)
 	var early: Dictionary = materials.duplicate(true)
 	early.buildings = early.buildings.filter(func(b): return b.type != "coop")
 	early.bag.blueprint_coop = 1
@@ -437,12 +455,114 @@ func _guide() -> void:
 	unclaimed.bag.erase("crop_carrot")
 	_check(Guide.step(unclaimed, now) == "blueprint", "guide: sold, the blueprint not taken -> Scott")
 	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "sell", "blueprint", "coop", "feed",
-			"buy_seeds", "egg", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins"]:
+			"buy_seeds", "egg", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins", "request", "barn_coins",
+			"barn_blueprint", "gather_barn", "barn", "feed_cows", "pen_requests", "pen_coins", "pen_blueprint", "gather_pen",
+			"sheep_pen", "gather_herbs", "feed_sheep"]:
 		_check(not Guide.text(key).is_empty(), "guide: copy for " + key)
-	for key: String in ["sell", "blueprint", "buy_seeds", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins"]:
+	for key: String in ["sell", "blueprint", "buy_seeds", "sell_egg", "gather_upgrade", "upgrade", "sell_for_coins", "earn_coins",
+			"request", "barn_coins", "barn_blueprint", "gather_barn", "pen_requests", "pen_coins", "pen_blueprint", "gather_pen"]:
 		_check(not Guide.map_text(key).is_empty(), "guide: the map's line for " + key)
-	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "coop", "feed", "egg", ""]:
+	for key: String in ["build", "till", "sow", "well", "water", "water_pail", "harvest", "coop", "feed", "egg", "barn", "feed_cows",
+			"sheep_pen", "gather_herbs", "feed_sheep", ""]:
 		_check(Guide.map_text(key).is_empty(), "guide: no map line for '%s' (taught on the parcel)" % key)
+
+## C-190 (0.4.6 run-through): past the Lv2 upgrade the guide asks for a first request at the Request Board, the barn
+## (Scott's 600-coin blueprint, its Timber and Stone, Build Barn), its cows fed while the sheep pen waits on 15 requests,
+## Lv3 and 1,200 coins, the pen built and its sheep fed with Wild Herb; then nothing, and once this device saw that,
+## selling the wool does not bring feeding back. The cows' feed and amount come from the rules (C-231: 5 corn).
+func _guide_046(lv2: Dictionary, now: int) -> void:
+	var rules := ParcelFarm.rules()
+	var cow_feed := str(rules.buildings.barn.livestock.feed)
+	var cow_amount := int(rules.buildings.barn.livestock.feed_amount)
+	var state: Dictionary = lv2.duplicate(true)
+	state.requests_done = 1
+	state.coins = 599
+	_check(Guide.stage(state, now) == "barn" and Guide.step(state, now) == "barn_coins", "guide 0.4.6: a request delivered, 599 coins -> save up for the barn")
+	state.coins = 600
+	_check(Guide.step(state, now) == "barn_blueprint", "guide 0.4.6: 600 coins at Lv2 -> Scott's Barn Blueprint")
+	var lv1: Dictionary = state.duplicate(true)
+	lv1.level = 1
+	lv1.requests_done = 0
+	_check(Guide.stage(lv1, now) == "upgrade", "guide 0.4.6: Lv1 still upgrades first")
+	var bought := ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "barn"}], now)
+	_check(bought.ok and bought.state.coins == 0, "guide 0.4.6: Scott sells the barn's blueprint (%s)" % bought.get("code", ""))
+	if not bought.ok: return
+	state = bought.state
+	_check(Guide.stage(state, now) == "barn" and Guide.step(state, now) == "gather_barn", "guide 0.4.6: blueprint, no Timber and Stone -> gather them")
+	state.bag.wood = 20
+	state.bag.stone = 10
+	_check(Guide.step(state, now) == "barn", "guide 0.4.6: blueprint and materials -> Build Barn")
+	state.bag[cow_feed] = cow_amount
+	var built := ParcelFarm.apply(rules, state, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0}], now)
+	_check(built.ok, "guide 0.4.6: the barn goes down (%s)" % built.get("code", ""))
+	if not built.ok: return
+	state = built.state
+	var barn_id := int(state.buildings.back().id)
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "feed_cows", "guide 0.4.6: a barn and a feed -> feed the cows")
+	var fed := ParcelFarm.apply(rules, state, [{"type": "feed", "building": barn_id}], now)
+	_check(fed.ok, "guide 0.4.6: the cows eat (%s)" % fed.get("code", ""))
+	if not fed.ok: return
+	state = fed.state
+	state.bag[cow_feed] = cow_amount
+	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: a cow giving milk, 1 request of 15 -> more requests")
+	_check(Guide.TIPS.feed_cows.contains("Feed") and Guide.TIPS.pen_requests.contains("Request Board"), "guide 0.4.6: the lines name the key and the board")
+	state.drops = []
+	state.bag[cow_feed] = cow_amount - 1
+	_check(Guide.step(state, now) == "pen_requests", "guide 0.4.6: short of a feed -> the pen's next need")
+	state.requests_done = 15
+	_check(Guide.step(state, now) == "gather_upgrade", "guide 0.4.6: 15 requests at Lv2 -> Lv3's Timber and Stone")
+	state.level = 3
+	state.coins = 1199
+	_check(Guide.step(state, now) == "pen_coins", "guide 0.4.6: Lv3, 1,199 coins -> save up for the pen")
+	state.coins = 1200
+	_check(Guide.step(state, now) == "pen_blueprint", "guide 0.4.6: 1,200 coins -> Scott's Sheep Pen Blueprint")
+	var pen_bought := ParcelFarm.apply(rules, state, [{"type": "claim_blueprint", "blueprint": "sheep_pen"}], now)
+	_check(pen_bought.ok, "guide 0.4.6: Scott sells the pen's blueprint (%s)" % pen_bought.get("code", ""))
+	if not pen_bought.ok: return
+	state = pen_bought.state
+	_check(Guide.step(state, now) == "gather_pen", "guide 0.4.6: the pen's blueprint, short of materials -> gather them")
+	state.bag.wood = 15
+	state.bag.stone = 15
+	_check(Guide.stage(state, now) == "sheep_pen" and Guide.step(state, now) == "sheep_pen", "guide 0.4.6: blueprint and materials -> Build Sheep Pen")
+	state.drops = []
+	state.bag[cow_feed] = cow_amount * 2
+	_check(Guide.step(state, now) == "sheep_pen", "guide 0.4.6: the pen ready to build comes before idle cows (C-190 run-through)")
+	state.bag.wood = 0
+	_check(Guide.step(state, now) == "gather_pen", "guide 0.4.6: ... and so do its Timber and Stone")
+	state.bag.wood = 15
+	var penned := ParcelFarm.apply(rules, state, [{"type": "place_building", "building": "sheep_pen", "x": 20, "y": 30, "rotation": 0}], now)
+	_check(penned.ok, "guide 0.4.6: the pen goes down (%s)" % penned.get("code", ""))
+	if not penned.ok: return
+	state = penned.state
+	var pen_id := int(state.buildings.back().id)
+	_check(Guide.stage(state, now) == "feed_sheep" and Guide.step(state, now) == "gather_herbs", "guide 0.4.6: a pen, no herbs -> gather Wild Herb")
+	state.bag.wild_herb = 3
+	_check(Guide.step(state, now) == "feed_sheep", "guide 0.4.6: 3 Wild Herb -> feed the sheep")
+	var sheep_fed := ParcelFarm.apply(rules, state, [{"type": "feed", "building": pen_id}], now)
+	_check(sheep_fed.ok, "guide 0.4.6: the sheep eat (%s)" % sheep_fed.get("code", ""))
+	if not sheep_fed.ok: return
+	state = sheep_fed.state
+	_check(Guide.stage(state, now) == "" and Guide.step(state, now) == "", "guide 0.4.6: the sheep fed -> nothing left")
+	state.drops = []
+	state.bag.wool = 1
+	_check(Guide.stage(state, now) == "", "guide 0.4.6: wool in the bag -> nothing left")
+	state.bag.erase("wool")
+	state.bag.wild_herb = 3
+	_check(Guide.stage(state, now) == "feed_sheep" and Guide.step(state, now) == "feed_sheep", "guide 0.4.6: the wool sold -> the save asks for feeding again")
+	_check(Guide.step(state, now, true) == "", "guide 0.4.6: ... which a device that saw every row done does not show")
+	state.crops = {"10,10": {"crop": "crop_carrot", "planted_at": now - 120000, "ripe_at": now - 60000}}
+	_check(Guide.step(state, now, true) == "harvest", "guide 0.4.6: a ripe carrot still asks for Harvest past the rows")
+	# The three lines PM changed from the draft on C-190#29 (C-45).
+	_check(Guide.TIPS.request == "Tap Washington Square on the map and deliver a request at the Request Board."
+		and Guide.TIPS.barn_coins == "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square."
+		and Guide.TIPS.pen_coins == "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
+		"guide 0.4.6: the card's lines as finalised (C-190#29)")
+	# Rules without the 0.4.6 content skip it.
+	var bare := rules.duplicate(true)
+	bare.requests = {}
+	bare.economy.blueprints.erase("barn")
+	bare.economy.blueprints.erase("sheep_pen")
+	_check(Guide._stage_past_upgrade(lv2, bare) == "", "guide 0.4.6: no board, barn or pen in the rules -> nothing past the upgrade")
 
 ## C-138: a sown carrot goes through stages 1..6 (stage 0 is tilled soil with nothing sown). Sowing to root thickening
 ## take a fifth of the growing time each; maturity starts exactly when the carrot ripens (Harvest opens).
@@ -617,6 +737,121 @@ func _crop_chunks() -> void:
 	_check(emptied, "chunks: a smaller field leaves the other chunks empty and hidden")
 	_check(not art._plant_at.has(cell), "chunks: a plant no longer drawn is not tracked")
 	art.free()
+
+## C-265: the scene redraws every 0.25 s; a field drawn as before rewrites no chunk, a carrot reaching its next stage
+## rewrites the two chunks it leaves and joins, watering one cell its dry, wet and collar chunks; every cell stays where
+## a full redraw would put it, a shake stays on its plant, and pops and wet fades go on over the redraw.
+## next_stage_at is the first moment stage_of changes, NEVER for a ripe or unwatered carrot.
+func _crop_redraws() -> void:
+	var art := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	root.add_child(art)
+	var soil := {}
+	var crops := {}
+	for y in range(0, 8):
+		for x in range(0, 8):
+			var key := ParcelFarm.key(Vector2i(x, y))
+			soil[key] = CropArt.WET
+			crops[key] = {"crop": "crop_carrot", "planted_at": T0 - 60000, "watered_at": T0 - 60000, "ripe_at": T0}
+	# One young carrot at (1, 1), 11 s after watering: emergence starts at 12 s.
+	var young := {"crop": "crop_carrot", "planted_at": T0, "watered_at": T0, "ripe_at": T0 + 60000}
+	crops["1,1"] = young
+	art.sync(soil, crops, T0 + 11000)
+	_check(art.rewritten == 4 * 3 + 1 and art.counts().stages == [0, 1, 0, 0, 0, 0, 63],
+		"redraws: the first draw writes every chunk (4 wet, 4 collar, 4 + 1 plant): %d" % art.rewritten)
+	_check(art.next_change_ms == T0 + 12000, "redraws: the next change is the young carrot's emergence at 12 s")
+	# C-267: carrot_stages.glb carries Godot's LODs, but every chunk keeps the full meshes (owner's call to change).
+	var chunks: Array = []
+	for layer in [art._contact, art._soil[CropArt.WET], art._stages[1], art._stages[CropArt.MATURE]]: chunks.append_array(layer.chunks.values())
+	var maturity := art._stages[CropArt.MATURE].mesh as ArrayMesh
+	_check(not chunks.is_empty() and chunks.all(func(batch: MultiMeshInstance3D): return batch.lod_bias == CropArt.LOD_BIAS)
+		and not (RenderingServer.mesh_get_surface(maturity.get_rid(), 0).get("lods", []) as Array).is_empty(),
+		"C-267: the carrot meshes have LODs and every chunk draws them at full detail (lod_bias %s)" % CropArt.LOD_BIAS)
+	var before := [art._soil_at.duplicate(), art._collar_at.duplicate(), art._plant_at.duplicate()]
+	art.sync(soil, crops, T0 + 11500)
+	_check(art.rewritten == 0 and [art._soil_at, art._collar_at, art._plant_at] == before, "redraws: the same field rewrites nothing")
+	art.set_clock(3.0)
+	art.shake(Vector2i(6, 6), Vector2(1, 0))
+	art.shake(Vector2i(1, 1), Vector2(0, 1))
+	art.sync(soil, crops, T0 + 12000)
+	_check(art.rewritten == 2 and art._plant_at[Vector2i(1, 1)][3] == art._stages[2] and art._plant_at[Vector2i(6, 6)] == before[2][Vector2i(6, 6)],
+		"redraws: emergence rewrites the sowing and emergence chunks only, the others keep their slots")
+	_check(art.shake_of(Vector2i(6, 6)).at == 3.0 and art.shake_of(Vector2i(1, 1)).push == Vector2(0, 1), "redraws: shakes stay on their plants")
+	var dry := soil.duplicate()
+	dry["5,6"] = CropArt.DRY
+	crops["5,6"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 5 and art._soil_at[Vector2i(5, 6)][3] == art._soil[CropArt.DRY] and art._collar_at.has(Vector2i(5, 6)),
+		"redraws: a dry carrot rewrites its wet, dry, collar and both plant chunks: %d" % art.rewritten)
+	var full := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	full.sync(dry, crops, T0 + 12000)
+	var same := true
+	var mine: Array = [art._contact, art._soil[CropArt.DRY], art._soil[CropArt.WET]] + art._stages.slice(1)
+	var theirs: Array = [full._contact, full._soil[CropArt.DRY], full._soil[CropArt.WET]] + full._stages.slice(1)
+	for pair: Array in [[art._soil_at, full._soil_at], [art._collar_at, full._collar_at], [art._plant_at, full._plant_at]]:
+		same = same and pair[0].size() == pair[1].size()
+		for cell: Vector2i in pair[1]:
+			var a: Array = pair[0].get(cell, [])
+			var b: Array = pair[1][cell]
+			same = same and a.size() == 4 and a[0].name == b[0].name and a[1] == b[1] and a[2] == b[2] and mine.find(a[3]) == theirs.find(b[3]) \
+				and (a[0] as MultiMeshInstance3D).multimesh.instance_count == (b[0] as MultiMeshInstance3D).multimesh.instance_count
+	_check(same, "redraws: after them every cell sits where one full draw puts it")
+	full.free()
+	art.pop(Vector2i(2, 2), &"soil")
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 0 and art._pops.has(Vector2i(2, 2)), "redraws: a pop goes on through a redraw that changes nothing")
+	soil.erase("7,7")
+	crops.erase("7,7")
+	dry.erase("7,7")
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 3 and not art._soil_at.has(Vector2i(7, 7)) and not art._plant_at.has(Vector2i(7, 7)) and not art._collar_at.has(Vector2i(7, 7)),
+		"redraws: a cell no longer tilled leaves its three chunks and is not tracked")
+	# C-231's crops go through the same chunk diff: a ripe carrot becomes a ripe wheat and another a young pumpkin, then
+	# the wheat a carrot again (the carrot's layers draw first, so the wheat chunk emptied after must not drop the cell).
+	crops["3,3"] = {"crop": "crop_wheat", "planted_at": T0 - 60000, "watered_at": T0 - 60000, "ripe_at": T0}
+	crops["4,4"] = {"crop": "crop_pumpkin", "planted_at": T0, "watered_at": T0, "ripe_at": T0 + 60000}
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 4 and art._plant_at[Vector2i(3, 3)][3] == art.stage_layer("crop_wheat", 6)
+		and art._plant_at[Vector2i(4, 4)][3] == art.stage_layer("crop_pumpkin", 2) and art.next_change_ms == T0 + 24000,
+		"redraws: two crops replaced rewrite only the two carrot chunks and their new crops' chunks: %d" % art.rewritten)
+	crops["3,3"] = crops["2,3"]
+	art.sync(dry, crops, T0 + 12000)
+	_check(art.rewritten == 2 and art._plant_at[Vector2i(3, 3)][3] == art._stages[CropArt.MATURE],
+		"redraws: the wheat back to a carrot keeps the carrot's slot: %d" % art.rewritten)
+	_check(_drawn_as_full(art, dry, crops, T0 + 12000), "redraws: with several crops every cell sits where one full draw puts it")
+	art.free()
+	# next_stage_at against stage_of, every 250 ms from before watering to after ripe, for a 60 s and an odd 7 s growth.
+	var exact := true
+	for crop: Dictionary in [young, {"crop": "crop_carrot", "planted_at": T0, "watered_at": T0 + 3, "ripe_at": T0 + 7003}]:
+		for now in range(T0 - 2000, T0 + 64000, 250):
+			var next := CropArt.next_stage_at(crop, now)
+			var stage := CropArt.stage_of(crop, now)
+			if stage == CropArt.MATURE:
+				exact = exact and next == ParcelFarm.NEVER
+				continue
+			exact = exact and next > now and CropArt.stage_of(crop, next) != stage and CropArt.stage_of(crop, next - 1) == stage
+	_check(exact, "redraws: next_stage_at is the first moment the stage changes")
+	_check(CropArt.next_stage_at({"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}, T0) == ParcelFarm.NEVER,
+		"redraws: an unwatered carrot changes only when watered")
+
+## Whether every cell `art` drew sits where one full draw of the same save puts it (same chunk, slot, turn and layer).
+func _drawn_as_full(art: CropArt, soil: Dictionary, crops: Dictionary, now_ms: int) -> bool:
+	var full := CropArt.new(func(cell: Vector2i) -> Vector3: return Vector3(cell.x * 0.8, 0, -cell.y * 0.8), 0.8)
+	full.sync(soil, crops, now_ms)
+	var mine: Array = [art._contact, art._soil[CropArt.DRY], art._soil[CropArt.WET]]
+	var theirs: Array = [full._contact, full._soil[CropArt.DRY], full._soil[CropArt.WET]]
+	for crop: String in CropArt.CROPS:
+		mine.append_array(art._crop_stages[crop].slice(1))
+		theirs.append_array(full._crop_stages[crop].slice(1))
+	var same := true
+	for pair: Array in [[art._soil_at, full._soil_at], [art._collar_at, full._collar_at], [art._plant_at, full._plant_at]]:
+		same = same and pair[0].size() == pair[1].size()
+		for cell: Vector2i in pair[1]:
+			var a: Array = pair[0].get(cell, [])
+			var b: Array = pair[1][cell]
+			same = same and a.size() == 4 and a[0].name == b[0].name and a[1] == b[1] and a[2] == b[2] and mine.find(a[3]) == theirs.find(b[3]) \
+				and (a[0] as MultiMeshInstance3D).multimesh.instance_count == (b[0] as MultiMeshInstance3D).multimesh.instance_count
+	full.free()
+	return same
 
 ## V-652: Compatibility (GLES3) keeps MultiMesh custom data as truncated half floats (PackedByteArray.encode_half
 ## truncates the same way). However long the scene has run, the stored trigger time survives that and the shader's
@@ -818,7 +1053,7 @@ func _watering() -> void:
 	# The grant: once, on a new farm with the first-entry gift, or on an old farm's next entry.
 	var welcomed: Dictionary = ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0)
 	var first = ParcelFarm.grant(rules, welcomed, T0)
-	_check(first != null and first.gift == {"blueprint_well": 1, "pail": 1} and first.state.grants == {"watering": T0}
+	_check(first != null and first.gift == {"blueprint_well": 1, "pail": 1} and first.state.grants == {"watering": T0, "barn_corn": T0}
 		and welcomed.bag == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1}, "grant: given once, the input untouched")
 	_check(ParcelFarm.grant(rules, first.state, T0 + 5) == null, "grant: never twice")
 	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"hoe_starter": 1}, "welcomed_at": T0})
@@ -831,7 +1066,7 @@ func _watering() -> void:
 	_check(ParcelFarm.apply(rules, s, [{"type": "water", "cell": "01,2"}], T0).code == "SCHEMA", "water: a canonical cell")
 	var trip := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(_wet(rules, ParcelFarm.apply(rules, s,
 		[{"type": "till", "cell": "1,1"}, {"type": "sow", "cell": "1,1", "crop": "crop_carrot"}], T0).state, ["1,1"], T0))))
-	_check(trip.pail_water == 2 and trip.crops["1,1"].watered_at == T0 and trip.grants == {"watering": T0}, "watering: a JSON round trip keeps the pail and the watering")
+	_check(trip.pail_water == 2 and trip.crops["1,1"].watered_at == T0 and trip.grants == {"watering": T0, "barn_corn": T0}, "watering: a JSON round trip keeps the pail and the watering")
 	_check(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": ["1,1"], "bag": {},
 		"crops": {"1,1": {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0 + 1, "watered_at": "x"}}}).is_empty(), "watering: a malformed watered_at is refused")
 

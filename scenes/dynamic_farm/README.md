@@ -79,6 +79,8 @@ The outer trees, flowers and rocks of one's own parcel (the C-20 outer groves) c
 
 When the cell in front has no step to do and no cell was tapped, the main key turns to the outer object nearest the player (within `GATHER_REACH_M`, 1.2 m of its bounds on the ground, about a cell and a half) that the player faces most; a tap whose ray meets an object's bounds picks that object. The key reads `Gather` and the item name, `Gather · Move closer` for a tapped object out of reach, or `Regrowing · Ready in …` until it grows back. A press sends `{type:"gather", object}` without walking (the object is already in reach): with C-73's body the player faces it and plays the main farm's `harvest` labour clip, and the gain (`+1 Timber`) shows as the clip ends. Picked trees and rocks are redrawn faded (same model and pose, `gathered_prop.gdshader` washes out the vertex colours) and picked flowers, which never block, are hidden; the outer layer is redrawn when the picked set changes (`Scenery.build(..., bind=false)`), so the walk, the layout and collision stay exactly as loaded.
 
+C-236 (SEN-C-234 design D-558, owner SEN-Q-345; numbers SEN-Q-342) replaces the single press, the `harvest` clip, MS-08's rock and the faded grey. The key reads `Chop` (tree), `Break` (rock) or `Pick` (wild herb) with the object's whole price (`Chop · 3 Energy`) and the axe, pick or hand badge. A press is one hit: C-235's `gather/labour_chop` / `labour_break` / `labour_pluck` clip with the tool in `GatherGrip`, and `GatherStage` stands the object's own gathering scene (`assets/dynamic_farm/gathering/*.tscn`) in for its batch instance: sways, scar stages (`>=` the approved thresholds), chips, leaves, shards, sparks, synthesised sounds (`assets/audio/gather`, from `tools/audio/gather_sfx.py`) and haptics. A tree takes 3 hits, a rock 2, a herb 1 (`economy.gather.sources.<kind>.hits`); holding the key keeps hitting. Hits before the last send nothing and are kept on the device for 30 s; the stick before a hit's contact takes it back. The last hit sends the one `gather` (its kind's whole `energy`, all its drops) while the tree falls away from the player, the rock breaks into four or the herb is pulled up whole. The log or stone pops out and the floats rise only once both the picture and the reply allow (`common.reward_gate`); the drop is pulled into the player, then flies into the quick bar. A refused last hit rewinds the object and gives nothing. Spent trees and rocks leave C-235's stump and scree (one `Spent_<model>` batch each); a picked herb leaves nothing (C-234#50). The yard's obstacles (Q4) are chopped, broken or pulled the same way (hits in `gather_presentation.json` `core_obstacles`); their last hit sends the unchanged `clear_obstacle`, and they fade out whole. All presentation numbers are in `assets/farm/data/gather_presentation.json`.
+
 Object ids follow C-58's contract (`docs/plans/C-58.md`): `<block id>:<outer_groves.version>:<model>:<x>,<y>:<ordinal>`, the origin's grid cell and the same model's ordinal in that cell in the drawn layout order. The ids lock the recipe's `outer_groves.version` (`outer-groves-v2`); a recipe whose version differs from `economy.gather.recipe_version` offers nothing to gather. `tools/dev/dynamic_farm/gather_qa_apk.sh` builds an emulator QA package (x86_64 or arm64-v8a, default the host architecture, `GATHER_QA_ABI` overrides; also runs on macOS) that opens one r4 parcel straight into one's own farm on the device save (`own_parcel_qa.tscn`); it is never a delivered package.
 
 ## First house (C-33, Q-40)
@@ -190,6 +192,15 @@ holds Lv2's Timber and Stone, `upgrade` (at Scott's) after; nothing once the far
 the phone's task rows follow (`ParcelTasks`: GET STARTED, TOWN, YOUR FARM). A tap on the coop's floor offers the
 nearest feeder's Feed and walks there on the press. Copy: `docs/plans/C-175.md`.
 
+0.4.6 (C-190, the run-through of 0.4.6's content) goes on past Lv1: no request delivered yet -> `request` (the Request
+Board in Washington Square); then the barn: short of its 600 coins -> `barn_coins`, else `barn_blueprint` (Scott), the
+blueprint in the bag -> `gather_barn` until its Timber and Stone are there, then `barn` (Blueprints); then the sheep pen:
+its blueprint in the bag -> `gather_pen` / `sheep_pen`; else `feed_cows` first whenever the cows give nothing and the bag
+holds their feed (the barn's `livestock.feed`, 5 corn since C-231), then short of 15 requests -> `pen_requests`, below Lv3 -> the upgrade's steps, short of 1,200
+coins -> `pen_coins`, else `pen_blueprint`; a pen with no wool from it yet -> `gather_herbs` / `feed_sheep`; nothing once there is wool.
+Sold wool leaves no trace, so the parcel drops that step once the device saw every row done. The phone adds REQUESTS &
+ANIMALS (`Deliver a request`, `Build the Barn`, `Build the Sheep Pen`, `Feed the sheep`). Copy: `docs/plans/C-190.md`.
+
 ## Blueprint book (C-228, 0.4.7)
 
 The owner's SEN-C-214 (building was linear, one `Build <name>` key at the bottom left, the rules' first type whose
@@ -207,8 +218,8 @@ flashes the short tile, nothing more. `No blueprints` alone when the bag has non
 type's placement (`begin_placement(type)`), with the type's name in a dark glass chip under the avatar; Rotate turns
 the model over 160 ms ease-out (the spot is judged at once). Build lands back on the farm; Cancel and Android Back in a
 preview go back to the book where it was scrolled; Back in the book closes it. The camera and the player stay as they
-are while placing (R1). Blueprints are no longer on the quick bar (D4; still in the bag). The guide's build, well and
-coop lines point at Blueprints (draft copy, PM finalises it, C-45). The server already took any blueprint in any order;
+are while placing (R1). Blueprints are no longer on the quick bar (D4; still in the bag). The guide's build, well, coop,
+barn and sheep pen lines point at Blueprints (draft copy, PM finalises it, C-45). The server already took any blueprint in any order;
 `server/test/parcels/farm.test.ts` and `parcels.test.ts` pin it and that a missing blueprint, a taken spot and short
 materials refuse the whole batch with the save unchanged. The Arrange key, moving and storing: SEN-C-229, below.
 Tests: `tests/dynamic_farm/test_blueprint_book.gd`; emulator package `GATHER_QA_ENTRY=book`. Notes: `docs/plans/C-228.md`.
@@ -277,3 +288,17 @@ in the bag) picks the next cast's bait. Jasmine sells the fish; after the first 
 (`parcel_counter.gd`). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
 (shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
 `test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.
+
+## Kitchen upgrades (SEN-C-225, 0.4.7)
+
+Scott sells the cottage kitchen's three upgrades (the owner's table SEN-C-223 §4.3, SEN-Q-342; `kitchen.upgrades` in
+the rules): the Spice Rack (800 coins, 10 Timber, 10 Stone, Lv3), the Warming Cabinet (1,500, 20, 15, Lv4) and the
+Kitchen Wing (3,000, 40, 30, Lv5). His greeting's last key, `Kitchen` (secondary), opens `kitchen_upgrades.gd`: one card
+each with its NEED-TILEs and `Buy` or the first gap (`Cottage needed`, `Farm Lv3 needed`, `Need 4 more Timber`,
+`Need 120 more coins`, as the server refuses); `buy_kitchen_upgrade` builds it at once (nothing to place) and a bought
+card reads `Built`. In the cottage (`parcel_cottage.gd`) the wing's range replaces the hearth (two burners), the rack
+stands with its four jars and the cabinet with a plate per dish it keeps; the cabinet is a facility (`Warming Cabinet` ·
+`2/6`) whose sheet (`cabinet_sheet.gd`, P0's COOK-P0-6) eats from it (`eat` from `cabinet`) or takes one into the bag
+(`cabinet_take`). With the cabinet a collected dish goes into it while it has room (6), else the bag. Notes:
+`docs/plans/C-225.md`; tests: `test_kitchen.gd` (shared `fixtures/kitchen_cases.json`), `test_parcel_town.gd`,
+`test_cottage.gd`; emulator package `GATHER_QA_ENTRY=upgrades`.

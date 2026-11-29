@@ -3,12 +3,25 @@ extends SceneTree
 ## contours (SEN-C-233's when it is in the build, else the stand-in pier), the first visit's Starter Rod, a tap on the
 ## water at two different points of the edge walks there and casts toward the tap (the owner on SEN-C-233#50: the
 ## whole edge fishes), the reel plays (auto_play) and the save takes the server-side result, the bait chip, Back to the map.
+## C-241: the cast waits for its bite without a tier or seed and the reel plays on what the read at the bite shows.
+## C-250: the farm top bar's clay Energy chip (LOCK-06) beside the place shows the save's Energy; a cast takes 5 off it at
+## once; amber short of a cast, red at 0.
 ## The device runs in Simplified Chinese throughout: the panel's key and hint stay English (W-801's V-773 on C-232).
+## C-256: a read of the save that fails on the way in is tried again; when every try fails, a tap on the water reads
+## again and casts, and a first-visit gift whose answer was lost is not given twice; no fish or Energy comes twice.
+## C-261: a tap on the water while that read is still under way waits at the edge under the pending spinner, joins the read
+## (no second one) and casts once it is in, or gives the toast; walking away drops the wait.
+## C-268: the Starter Rod's toast that comes up with the panel (a tap that read the save again) sits above its thumb key.
+## Every wait below is in game time (the frames' process delta), not the wall clock: see _until.
 ## C-252 (SEN-Q-375): the save is a new account's, so both casts are sure bites — the first is left unhooked past its
 ## window and still waits for the Hook, and both land.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
+## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
+##   PARCEL_PIER_FRAME_MS=250 godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
+## The pier scene's script, for its read constants; loaded at run time (it uses autoloads a preload here would compile before).
+var Pier: GDScript
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
@@ -21,6 +34,47 @@ const GUIDES := ["Tap to cast · tap again when a fish bites", "Hold to reel · 
 var checks := 0
 var failures := 0
 var _start := 0
+## C-261: game time the waits may take. Walking to an edge point, a command's reply (the read's: _read_s); a whole reel: the bite (at most bite_min_ms + bite_spread_ms after the cast) + the hook (auto_play hooks 0.3 s in) +
+## at most reel.max_steps × reel.step_ms (30 s) + the reply.
+const WALK_S := 30.0
+const REPLY_S := 10.0
+const REEL_S := 45.0
+
+## A frame that takes `ms` longer, as on a loaded machine: it sleeps (no CPU spent). Godot caps the frame's process delta
+## at max_physics_steps_per_frame physics steps (8 at 60 Hz: about 0.13 s), so the game then runs slower than the wall clock.
+class SlowFrames extends Node:
+	var ms := 0
+	func _process(_dt: float) -> void: OS.delay_msec(ms)
+
+## The parcel save behind a line that drops: the next `fail_reads` reads fail as a timed-out request does (ApiClient's
+## NETWORK), and the next `lose_sends` commands are applied but their answer is lost.
+class FlakyStore extends RefCounted:
+	var inner: RefCounted
+	var fail_reads := 0
+	var lose_sends := 0
+	var reads := 0
+	## C-261: reads begun, and reads held on the line while true.
+	var started := 0
+	var hold := false
+	var sent: Array = []
+	func _init(store: RefCounted) -> void: inner = store
+	func read() -> Dictionary:
+		started += 1
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		while hold: await (Engine.get_main_loop() as SceneTree).process_frame
+		reads += 1
+		if fail_reads > 0:
+			fail_reads -= 1
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return inner.read()
+	func send(base_version: int, commands: Array) -> Dictionary:
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		for c: Dictionary in commands: sent.append(str(c.type))
+		var result: Dictionary = inner.send(base_version, commands)
+		if lose_sends > 0:
+			lose_sends -= 1
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return result
 
 class Router extends Node:
 	var stack: Array = []
@@ -41,6 +95,22 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL " + label)
 
+## Waits until `done` holds or `budget_s` of game time has gone by, calling `each` every frame (C-261). Game time is what the
+## pier's walk, reel and retry timers advance by; on a loaded machine it falls behind the wall clock (SlowFrames), and the
+## wall-clock deadlines this test had (the second reel's 45 s, C-231's V-849) ran out before the game had played out.
+func _until(done: Callable, budget_s: float, each := Callable()) -> void:
+	var played := 0.0
+	while not done.call() and played < budget_s:
+		if each.is_valid(): each.call()
+		await process_frame
+		played += root.get_process_delta_time()
+
+## The save's read in game time at most: READ_TRIES tries, each after up to SETTLE_FRAMES frames (each at most the capped
+## delta, max_physics_steps_per_frame + 1 physics steps) and READ_RETRY_S apart, and the gift's reply.
+func _read_s() -> float:
+	var frame := float(Engine.max_physics_steps_per_frame + 1) / Engine.physics_ticks_per_second
+	return Pier.READ_TRIES * (Pier.SETTLE_FRAMES * frame + Pier.READ_RETRY_S) + REPLY_S
+
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
@@ -48,6 +118,13 @@ func _clean() -> void:
 func _run() -> void:
 	_clean()
 	_start = Time.get_ticks_msec()
+	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	var slow := int(OS.get_environment("PARCEL_PIER_FRAME_MS"))
+	if slow > 0:
+		var frames := SlowFrames.new()
+		frames.ms = slow
+		root.add_child(frames)
+		print("slow frames: +%d ms each" % slow)
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
@@ -62,8 +139,7 @@ func _run() -> void:
 	router.stack.append(pier)
 	root.add_child(pier)
 	pier.panel.auto_play = true
-	var deadline := Time.get_ticks_msec() + 10000
-	while (pier.farm.is_empty() or pier.busy) and Time.get_ticks_msec() < deadline: await process_frame
+	await _until(func() -> bool: return not (pier.farm.is_empty() or pier.busy), _read_s())
 	await process_frame
 	var model := ResourceLoader.exists(pier.PIER_SCENE)
 	print("pier model: ", pier.PIER_SCENE if model else "stand-in")
@@ -74,6 +150,18 @@ func _run() -> void:
 	# First visit: the Starter Rod, once.
 	_check(int(pier.farm.bag.get("rod_starter", 0)) == 1 and Fishing.fishing_of(pier.farm.fishing).gifted_at != null, "the first visit gives a Starter Rod")
 	_check(pier.toast.current_text() == "Received Starter Rod ×1", "… and says so")
+	# C-250: the Energy chip (LOCK-06) in the top bar, right of the place capsule, as the farm's top bar has it.
+	var chip: UiEnergyChip = pier.energy_chip
+	var full: int = ParcelFarm.max_energy(ParcelFarm.rules(), pier.farm)
+	_check(chip != null and chip.visible and chip.clay and chip.get_parent() == pier._top and chip.get_index() == pier._top.get_node("Place").get_index() + 1,
+		"the farm's clay Energy chip sits in the top bar right after the place")
+	_check(chip.energy == full and chip.energy_max == full and chip.value_label.text == "%d/%d" % [full, full] and chip.regen_text() == "Full"
+		and chip.state() == UiHud.Energy.FULL, "it shows the save's Energy: %s, %s" % [chip.value_label.text, chip.regen_text()])
+	var place: Rect2 = pier._top.get_node("Place").get_global_rect()
+	var face: Rect2 = chip.visual_rect()
+	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
+	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
+		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
 	# Two taps on the water on two sides of the pier: two different edge points, both cast toward the tap.
 	var spots := _two_spots(pier)
 	_check(spots.size() == 2, "two water points with an edge point each")
@@ -95,28 +183,37 @@ func _run() -> void:
 		var spot: Vector3 = spots[i]
 		var screen: Vector2 = pier.cam.unproject_position(spot)
 		_check(pier.tap_scene(screen), "tap %d on the water is taken" % (i + 1))
-		deadline = Time.get_ticks_msec() + 30000
-		while not pier.panel.visible and Time.get_ticks_msec() < deadline: await process_frame
+		await _until(func() -> bool: return pier.panel.visible, WALK_S)
 		_check(pier.panel.visible and is_instance_valid(pier.view), "tap %d: walked to the edge and the panel opened" % (i + 1))
 		var stood: Vector3 = pier.actor.position
 		var want: Dictionary = a if i == 0 else b
 		_check(Vector2(stood.x, stood.z).distance_to(Vector2(want.origin.x, want.origin.z)) <= pier.ARRIVE_M + pier.CELL_M,
 			"tap %d: the player stands at its edge point" % (i + 1))
+		var frames := {"hidden_waits": 0, "shown_reels": 0}
+		var watch := func() -> void:
+			seen[pier.panel._primary.text] = true
+			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
+			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
+					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
+				frames.hidden_waits += 1
+			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1
+		var t0 := Time.get_ticks_msec()
 		if i == 0:
+			await _until(func() -> bool: return not pier.panel.phase in ["ready", "casting"], REPLY_S)
+			await process_frame
+			var cost := int(ParcelFarm.rules().fishing.cast_energy)
+			_check(pier.panel.phase in ["waiting", "hook", "playing"] and chip.energy == full - cost and chip.regen_text().begins_with("+1 in "),
+				"the cast takes %d off the chip at once (%d → %d, %s)" % [cost, full, chip.energy, chip.regen_text()])
 			# A sure bite (C-252, P0 q(219)): no hook yet, the window passes and the float stays down for the Hook.
 			pier.panel.auto_play = false
 			_check(pier.panel._sure, "tap 1: the first bite of a new account is a sure one")
-			deadline = Time.get_ticks_msec() + 20000
-			while not (pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + 1500) and Time.get_ticks_msec() < deadline:
-				seen[pier.panel._primary.text] = true
-				await process_frame
+			await _until(func() -> bool: return pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + 1500, REEL_S, watch)
 			_check(pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local, "tap 1: past the hook window it still waits for the Hook")
 			pier.panel.auto_play = true
-		deadline = Time.get_ticks_msec() + 45000
-		while pier.panel.phase != "result" and Time.get_ticks_msec() < deadline:
-			seen[pier.panel._primary.text] = true
-			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
-			await process_frame
+		await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, watch)
+		print("tap %d: reel over in %.1f s wall" % [i + 1, (Time.get_ticks_msec() - t0) / 1000.0])
+		# C-241: before the bite the save holds the cast without its tier and seed; the bite read shows them and the reel plays.
+		_check(frames.hidden_waits > 0 and frames.shown_reels > 0, "tap %d: no tier or seed before the bite, the reel on them after (%d, %d frames)" % [i + 1, frames.hidden_waits, frames.shown_reels])
 		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
 		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) == "landed",
@@ -133,6 +230,12 @@ func _run() -> void:
 	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2 and int(Fishing.fishing_of(pier.farm.fishing).bites) == 2,
 		"two casts went to the save, both bites")
 	_check(int(pier.farm.energy.value) <= energy_before - 2 * int(f.refund_fail) + 1, "each cast cost Energy")
+	_check(chip.energy == pier.energy_now().value, "the chip follows the save after the reels (%d)" % chip.energy)
+	# The farm's colour rule: amber only when short of the next action (a cast), red at 0.
+	for case in [[int(f.cast_energy) - 1, UiHud.Energy.LOW], [0, UiHud.Energy.EMPTY], [int(f.cast_energy), UiHud.Energy.NORMAL]]:
+		pier.farm.energy = {"value": case[0], "at": pier.server_now(), "rested_on": null}
+		await process_frame
+		_check(chip.energy == case[0] and chip.state() == case[1], "%d Energy: the chip is %s" % [case[0], UiHud.Energy.keys()[case[1]]])
 	# The bait chip: none → Worm Bait → none.
 	_check(pier.baits_in_bag() == ["bait_worm"] and pier._bait_key.visible and pier.selected_bait() == null, "the chip shows with a Worm in the bag, no bait picked")
 	pier.cycle_bait()
@@ -145,7 +248,241 @@ func _run() -> void:
 	_check(router.pops == 1, "Back pops the pier")
 	_check(TranslationServer.get_locale() == "zh_CN", "leaving the pier gives the device its locale back (%s)" % TranslationServer.get_locale())
 	TranslationServer.set_locale(device_locale)
+	await _read_recovery()
+	await _read_wait()
+	await _sure_bite_late_reveal()
 	_finish(router, real_router)
+
+## C-252 with C-241: a sure bite has no hook window, so the bite read's grace runs from the Hook tap. The reads at the bite
+## all fail past the plain window's grace, the Hook comes later still, then a read comes in: the reel plays and the fish
+## lands (with the plain window's grace the line would have come in, a fish lost on a sure bite).
+func _sure_bite_late_reveal() -> void:
+	var store := _flaky("sure")
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "sure bite: a tap on the water")
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	_check(pier.panel.phase == "waiting" and pier.panel._sure and not Fishing.shown(pier.panel._line),
+		"sure bite: the new account's first cast waits, a sure bite, its tier and seed not yet shown")
+	store.fail_reads = 1000000
+	var grace: int = pier.panel.REVEAL_GRACE_MS
+	await _until(func() -> bool: return pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + grace + 600, REEL_S)
+	_check(pier.panel.phase == "hook" and not Fishing.shown(pier.panel._line) and not pier.panel._revealing and store.reads > 1,
+		"sure bite: every bite read failed past the window and its grace; the float stays down, reading stopped (%d reads)" % store.reads)
+	pier.panel._action()
+	var tapped: int = pier.panel._now()
+	await _until(func() -> bool: return pier.panel._now() > tapped + 1000, REPLY_S)
+	_check(pier.panel.phase == "hook" and pier.panel._hook_at >= 0 and pier.panel._revealing and not "cancel_line" in store.sent,
+		"sure bite: Hook tapped later still and the reads still failing: the line stays out, read again (sent %s)" % [store.sent])
+	store.fail_reads = 0
+	pier.panel.auto_play = true
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(pier.panel.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "landed" and int(fs.bites) == 1
+		and not "cancel_line" in store.sent, "sure bite: the read came in, the reel played and the fish landed (%s, sent %s)" % [str(fs.last), store.sent])
+	await pier.panel.close()
+	await _drop(pier)
+
+## A fresh save (no gift yet) behind a FlakyStore in its own directory.
+func _flaky(tag: String) -> FlakyStore:
+	var dir := DIR + "_" + tag
+	DirAccess.make_dir_recursive_absolute(dir)
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	var store := LocalStore.new(PARCEL, dir)
+	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start
+	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {},
+		"welcomed_at": T0 - 86400000, "coins": 40}), 3)
+	return FlakyStore.new(store)
+
+func _open_pier(store: FlakyStore) -> Node3D:
+	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
+	pier.setup({"store": store, "parcel_id": PARCEL})
+	pier.read_retry_s = 0.05
+	root.add_child(pier)
+	pier.panel.auto_play = true
+	return pier
+
+## Lets the pier's last command come back, then frees it.
+func _drop(pier: Node3D) -> void:
+	await _until(func() -> bool: return not (pier.busy or pier._reading), _read_s())
+	for i in 3: await process_frame
+	root.remove_child(pier)
+	pier.free()
+
+func _until_read(pier: Node3D) -> void:
+	await process_frame
+	await _until(func() -> bool: return not (pier._reading or pier.busy), _read_s())
+
+## C-268: the Starter Rod's toast from a tap that read the save again comes up with the panel: it sits above the panel's
+## hint line and thumb key (Wait), wholly on screen, and a tap on it (through the panel's input shield) closes it while
+## the panel stays open.
+func _gift_toast_clear_of_key(pier: Node3D) -> void:
+	for i in 3: await process_frame
+	var toast: ToastLayer = pier.toast
+	var card: Rect2 = toast._panel.get_global_rect()
+	var key: Rect2 = pier.panel._primary.get_global_rect()
+	var hint: Rect2 = pier.panel._guide.get_global_rect()
+	_check(toast.current_text() == "Received Starter Rod ×1" and toast._panel.visible, "the Starter Rod's toast shows with the panel (%s)" % toast.current_text())
+	_check(not card.intersects(key) and card.end.y <= hint.position.y and card.end.y <= key.position.y,
+		"… above the hint line and the thumb key, not under it (toast %s, key %s, hint %s)" % [card, key, hint])
+	_check(Rect2(Vector2.ZERO, toast.size).encloses(card), "… and wholly on screen (%s)" % card)
+	var shield := pier.panel.get_node("FishingInputShield") as Control
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.global_position = card.get_center()
+	tap.position = card.get_center()
+	tap.pressed = false
+	shield.gui_input.emit(tap)
+	_check(toast.current_text() == "" and pier.panel.visible, "a tap on the toast closes it; the panel stays open")
+
+## C-256: the save read on the way in fails (a stalled first frame times the request out before it leaves).
+func _read_recovery() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	# One failed read: the pier tries again by itself, and the first visit's gift comes once.
+	var once := _flaky("once")
+	once.fail_reads = 1
+	var pier := _open_pier(once)
+	await _until_read(pier)
+	_check(once.reads == 2 and not pier.farm.is_empty() and int(pier.farm.bag.get("rod_starter", 0)) == 1 and once.sent == ["visit_pier"],
+		"one failed read is tried again without leaving: the farm is in and the Starter Rod given once (reads %d, sent %s)" % [once.reads, once.sent])
+	_check(pier.toast.current_text() == "Received Starter Rod ×1", "… and no 'Could not reach your farm.' (%s)" % pier.toast.current_text())
+	var tries: int = pier.READ_TRIES
+	await _drop(pier)
+	# Every try on the way in fails: the toast says so; a tap on the water reads again, gives the rod and casts.
+	var down := _flaky("down")
+	down.fail_reads = tries
+	pier = _open_pier(down)
+	await _until_read(pier)
+	_check(down.reads == tries and pier.farm.is_empty() and down.sent.is_empty(), "all %d tries failed: no farm, nothing sent" % tries)
+	_check(pier.toast.current_text() == "Could not reach your farm.", "… and the pier says it could not reach the farm (%s)" % pier.toast.current_text())
+	var start_farm := ParcelFarm.normalize((down.inner.read() as Dictionary).farm)
+	var energy_before: int = int(start_farm.energy.value) if start_farm.get("energy") is Dictionary else ParcelFarm.max_energy(ParcelFarm.rules(), start_farm)
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water is still taken")
+	await _until(func() -> bool: return pier.panel.visible, WALK_S + _read_s())
+	_check(pier.panel.visible and is_instance_valid(pier.view) and down.reads == tries + 1,
+		"the tap read the save again and opened the panel at the edge, still in the pier (reads %d)" % down.reads)
+	_check(int(pier.farm.bag.get("rod_starter", 0)) == 1 and down.sent == ["visit_pier"], "the Starter Rod came with that read, once (%s)" % [down.sent])
+	await _gift_toast_clear_of_key(pier)
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	var last = fs.last
+	_check(pier.panel.phase == "result" and last is Dictionary and int(fs.casts) == 1 and down.sent.count("cast_line") == 1,
+		"the cast played out and the save took one cast (%s, sent %s)" % [str(last), down.sent])
+	if last is Dictionary:
+		var spent := energy_before - int(pier.farm.energy.value)
+		var want := int(f.cast_energy) - int(last.refund)
+		_check(spent == want or spent == want - 1, "the cast cost its Energy once (%d spent, %d for one cast)" % [spent, want])
+		var fish := 0
+		for id in f.fish: fish += int(pier.farm.bag.get(id, 0))
+		_check(fish == (1 if str(last.result) == "landed" else 0), "a landed fish is in the bag once (%d fish)" % fish)
+	await pier.panel.close()
+	_check(is_equal_approx(pier.toast.anchor_top(), pier.toast.size.y - UiTokens.SIZE_QUICK_BAR_BOTTOM - UiTokens.SIZE_QUICK_BAR_H),
+		"once the panel closes the pier's toasts sit where they did before it opened (%.1f)" % pier.toast.anchor_top())
+	await _drop(pier)
+	# The gift was applied but its answer lost: the next tap's read sees the save at its old version, the gift goes again,
+	# the save refuses a second (PIER_GIFTED) and the bag holds one rod.
+	var lost := _flaky("lost")
+	lost.lose_sends = 1
+	pier = _open_pier(lost)
+	await _until_read(pier)
+	_check(not pier.farm.is_empty() and Fishing.fishing_of(pier.farm.get("fishing")).gifted_at == null and lost.sent == ["visit_pier"],
+		"the gift went once and its answer was lost")
+	spots = _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water")
+	await _until(func() -> bool: return pier.panel.visible, WALK_S + _read_s())
+	var saved: Dictionary = ParcelFarm.normalize((lost.inner.read() as Dictionary).farm)
+	_check(pier.panel.visible and int(pier.farm.bag.get("rod_starter", 0)) == 1 and int(saved.bag.get("rod_starter", 0)) == 1
+		and Fishing.fishing_of(pier.farm.get("fishing")).gifted_at != null, "the panel opens and the save holds one Starter Rod, not two (sent %s)" % [lost.sent])
+	await pier.panel.close()
+	await _drop(pier)
+
+## Walks to the edge point of `spot` with a tap and waits there, the read held on the line, past the spinner's delay.
+func _tap_and_wait(pier: Node3D, spot: Vector3) -> bool:
+	if not pier.tap_scene(pier.cam.unproject_position(spot)): return false
+	await _until(func() -> bool: return not pier.waiting.is_empty(), WALK_S)
+	var since := Time.get_ticks_msec()
+	await _until(func() -> bool: return Time.get_ticks_msec() - since > UiTokens.MOTION_PENDING_DELAY_MS + 50, 60.0)
+	await process_frame
+	return not pier.waiting.is_empty()
+
+## Whether the pending spinner shows over the player's head.
+func _spinner_over_player(pier: Node3D) -> bool:
+	var s: UiSpinner = pier.wait_spinner
+	var head: Rect2 = pier.actor.screen_box(pier.cam)
+	var r := s.get_global_rect()
+	return s.is_visible_in_tree() and absf(r.get_center().x - head.get_center().x) <= 1.0 and r.end.y <= head.position.y and r.end.y >= head.position.y - 24.0
+
+## C-261: a tap on the water while the save's read is still under way (C-256's tries; on a vivo S10 ~33 s when all fail).
+func _read_wait() -> void:
+	var tries: int = Pier.READ_TRIES
+	# The read on the way in is slow and comes in: the player waits at the edge under the spinner, the read under way is the
+	# one waited for, and once it is in the line goes out once (the gift first).
+	var slow := _flaky("slow")
+	slow.hold = true
+	var pier := _open_pier(slow)
+	var spots := _two_spots(pier)
+	_check(spots.size() == 2 and await _tap_and_wait(pier, spots[0]), "while the read is under way, a tap on the water walks to its edge point and waits there")
+	# The read may still be waiting for calm frames (Pier._settle) before it goes: at most the one read begun.
+	_check(_spinner_over_player(pier) and not pier.panel.visible and slow.started <= 1 and slow.sent.is_empty(),
+		"… under the pending spinner over the player's head, no panel, at most the one read (%d) begun, nothing sent" % slow.started)
+	_check(pier.wait_spinner.find_children("*", "Label", true, false).is_empty(), "the spinner has no words")
+	var before: Vector3 = pier.waiting.target
+	var out: Vector2 = (Vector2(spots[0].x, spots[0].z) - _edge_point(pier, spots[0])).normalized()
+	var nearer: Vector3 = spots[0] - Vector3(out.x, 0, out.y)   # a metre nearer the same edge point
+	_check(pier.tap_scene(pier.cam.unproject_position(nearer)) and pier.waiting.get("target", before) != before
+		and pier.plan.is_empty() and slow.started <= 1, "another tap from the same edge point aims the waiting cast again: no second read or walk")
+	var aim: Vector3 = pier.waiting.get("target", Vector3.INF)
+	slow.hold = false
+	await _until(func() -> bool: return pier.panel.visible, _read_s())
+	_check(pier.panel.visible and is_instance_valid(pier.view) and not pier.wait_spinner.visible and pier.waiting.is_empty(),
+		"the read came in: the spinner goes and the panel opens")
+	await _until(func() -> bool: return not pier.busy and pier.panel.phase != "casting", REPLY_S)
+	_check(slow.started == 1 and slow.sent == ["visit_pier", "cast_line"] and int(Fishing.fishing_of(pier.farm.fishing).casts) == 1
+		and pier.panel.landing.is_equal_approx(aim), "one read, the gift, one cast, toward the last tap (sent %s)" % [slow.sent])
+	await pier.panel.close()
+	await _drop(pier)
+	# Every try on the way in fails slowly while the player waits: the spinner turns till the last, then the pier's toast;
+	# no read more than the tries, nothing sent, no panel.
+	var dead := _flaky("dead")
+	dead.hold = true
+	dead.fail_reads = tries
+	pier = _open_pier(dead)
+	spots = _two_spots(pier)
+	_check(await _tap_and_wait(pier, spots[1]) and _spinner_over_player(pier), "the read on the way in failing slowly: the player waits under the spinner")
+	dead.hold = false
+	await _until_read(pier)
+	await process_frame
+	_check(dead.started == tries and dead.sent.is_empty() and not pier.panel.visible and not pier.wait_spinner.visible and pier.waiting.is_empty(),
+		"all %d tries failed: the spinner goes, no further read (%d), nothing sent, no panel" % [tries, dead.started])
+	_check(pier.toast.current_text() == "Could not reach your farm.", "… and the pier's toast says so (%s)" % pier.toast.current_text())
+	await _drop(pier)
+	# Walking away while waiting (a tap on the deck): the spinner goes and the read coming in casts nothing.
+	var away := _flaky("away")
+	away.hold = true
+	pier = _open_pier(away)
+	spots = _two_spots(pier)
+	_check(await _tap_and_wait(pier, spots[0]), "waiting at the edge for the read")
+	_check(pier.tap_scene(pier.cam.unproject_position(pier.walkable_point(pier.entrance))) and pier.waiting.is_empty() and not pier.wait_spinner.visible,
+		"a tap on the deck walks away: the wait and the spinner go")
+	away.hold = false
+	await _until_read(pier)
+	for i in 3: await process_frame
+	_check(away.started == 1 and away.sent == ["visit_pier"] and not pier.panel.visible and not is_instance_valid(pier.view),
+		"the read comes in: the gift, no cast (sent %s)" % [away.sent])
+	await _drop(pier)
+
+## The point of fish_edge nearest the water point `w` (where cast_plan stands for it).
+func _edge_point(pier: Node3D, w: Vector3) -> Vector2:
+	var t := Vector2(w.x, w.z)
+	var edge: PackedVector2Array = pier.fish_edge
+	var best := edge[0]
+	for i in edge.size() - 1:
+		var q := Geometry2D.get_closest_point_to_segment(t, edge[i], edge[i + 1])
+		if q.distance_squared_to(t) < best.distance_squared_to(t): best = q
+	return best
 
 ## Two water points ~3 m out from fish_edge at a fifth and four fifths of its length, each on the side the water is.
 func _two_spots(pier: Node3D) -> Array:

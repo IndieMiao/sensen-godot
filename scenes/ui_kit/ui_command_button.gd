@@ -53,6 +53,8 @@ var need_energy := false: set = set_need_energy
 ## UI v3 action bar (C-N6, C-105): the NPC card's full-width 48 key, lime with white ExtraBold; an unavailable or
 ## offline one keeps the bar and reads its reason. UiNpcCard sets it on the buttons put in its `content`.
 var bar := false: set = set_bar
+## C-264 (V-861: Scott's `Farm Lv2 needed` read as a live key): an unavailable or offline bar keeps the bar's shape but
+## takes CommandButton Kind=unavailable's neutral grey and ink (LOCK-10), not the lime of a key that acts.
 
 ## Sends a server command when activated: greys to `Offline` while offline, and the command it sends is tracked
 ## (P0Ui.track_pressed: SUBMITTING / PENDING, F-08).
@@ -146,7 +148,7 @@ func _clay_box(fill: Color, edge: Color) -> StyleBoxFlat:
 func _fit() -> void:
 	_fitting = true
 	for st in _STYLES: remove_theme_stylebox_override(st)
-	for c in _INKS: remove_theme_color_override(c)
+	for c in _INKS + [&"font_disabled_color"]: remove_theme_color_override(c)
 	if clay:
 		var grey := is_unavailable() or is_offline()
 		var pal := UiActionClay.palette(UiActionClay.Group.OFF if grey else UiActionClay.Group.HARVEST)
@@ -159,6 +161,18 @@ func _fit() -> void:
 		_fitting = false
 		return
 	var amber := need_energy and is_unavailable() and not is_offline()
+	var grey_bar := bar and (is_unavailable() or is_offline()) and not amber
+	if grey_bar:
+		for st in _STYLES:
+			var sb := get_theme_stylebox(st)
+			if sb == null: continue
+			var t := sb.duplicate() as StyleBox
+			if t is UiStyleBox: (t as UiStyleBox).bg_color = UiTokens.COLOR_DISABLED
+			elif t is StyleBoxFlat: (t as StyleBoxFlat).bg_color = UiTokens.COLOR_DISABLED
+			add_theme_stylebox_override(st, t)
+		for c in _INKS + [&"font_disabled_color"]: add_theme_color_override(c, UiTokens.COLOR_SECONDARY)
+		add_theme_constant_override(&"outline_size", 0)
+	elif bar: remove_theme_constant_override(&"outline_size")
 	if fit_text or visual_inset_x > 0.0 or amber:
 		for st in _STYLES:
 			var sb := get_theme_stylebox(st)
@@ -219,6 +233,7 @@ func _apply() -> void:
 		theme_type_variation = UiTokens.BUTTON_CTA_BAR
 		custom_minimum_size = Vector2(min_width, UiTokens.SIZE_NPC_CTA_H)
 		modulate.a = UiTokens.OPACITY_PENDING if phase == CommandLifecycle.State.PENDING else 1.0
+		_fit()
 		return
 	_outline_when_enabled()
 	if compact:

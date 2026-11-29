@@ -170,6 +170,8 @@ var profile_wait_seconds := float(ProjectSettings.get_setting(PROFILE_WAIT_SETTI
 var home_farm := {}
 var _farm_parcel := ""
 var _farm_fresh := false
+## Server time minus this device's clock at the home's last read (C-264).
+var _farm_clock_offset_ms := 0
 var _farm_reading := false
 var _area_timer: Timer
 var _area_generation := -1
@@ -455,6 +457,9 @@ static func _gap(height: float) -> Control:
 ## hero over the top edge, the question, an optional second line and full-width keys. A scrim tap is `cancel`.
 func _dialog(node_name: String, title: String, line: String, hero: Texture2D, keys: Array, cancel: Callable) -> Control:
 	var overlay := Control.new(); overlay.name = node_name; overlay.hide()
+	# Over the place pins' names (UiMapDestination.NAME_Z, drawn over every disc) and their cards (z 2), so the Aquatic
+	# Park name no longer prints over Sign out (C-256); the travel iris (z 3, added later) still covers it.
+	overlay.z_index = UiMapDestination.NAME_Z + 2
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); _hud.add_child(overlay)
 	var scrim := ColorRect.new(); scrim.name = "Scrim"; scrim.color = UiTokens.COLOR_SCRIM_MODAL
 	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); scrim.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -805,11 +810,18 @@ func _no_selection() -> String:
 	if not _claims.has_home(): return PICK_FIRST
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
-## The guide's step done off the parcel (C-61: Market, Carpenter, back to gather) for the home's save, or "".
+## The guide's step done off the parcel (C-61: Market, Carpenter, back to gather) for the home's save, or "". C-264: while
+## the parcel would ask for Harvest or Water first, the step after them when that one is done off the parcel
+## (ParcelGuide.map_step).
 func guide_line() -> String:
 	if not _own_farm_entry() or _claims == null or not _claims.has_home(): return ""
 	if str(_claims.mine.get("parcel_id", "")) != _farm_parcel: return ""
-	return Guide.map_text(Guide.step(home_farm, int(Time.get_unix_time_from_system() * 1000.0)))
+	return Guide.map_text(Guide.map_step(home_farm, farm_now()))
+
+## C-264: the server's clock as the home's last read gave it (as the parcel's `server_now`), so the map and the parcel
+## judge a carrot ripe at the same moment whatever this device's clock says.
+func farm_now() -> int:
+	return int(Time.get_unix_time_from_system() * 1000.0) + _farm_clock_offset_ms
 
 ## Reads the home's parcel save for the guide's line (no welcome gift), once per return to the map. Only with the
 ## native map running (tests set `home_farm` themselves).
@@ -825,6 +837,7 @@ func _read_farm() -> void:
 	var read := ParcelFarm.normalize(result.get("farm"))
 	if read.is_empty(): return
 	home_farm = read; _farm_parcel = parcel
+	if result.get("server_time") is int: _farm_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
 	_render()
 
 ## Overlapping parcels (up to six) as a one-pick list in the card (C-85 ⑤ "多个地块重叠"); a row picks that parcel.

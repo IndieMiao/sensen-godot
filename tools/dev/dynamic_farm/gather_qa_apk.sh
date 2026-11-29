@@ -19,6 +19,9 @@
 # stand-in, its save starting with Lv2's price and Lv3's one Timber short, for Scott's farm upgrade.
 # GATHER_QA_ENTRY=board (C-191): tools/dev/dynamic_farm/board_loop_qa.tscn, package com.sensen.dynamicfarm.boardqa: the same
 # stand-in, its save starting with 3 carrots, 2 eggs and a carrot and an egg request on the Request Board.
+# GATHER_QA_ENTRY=catch (C-237): tools/dev/dynamic_farm/catch_loop_qa.tscn, package com.sensen.dynamicfarm.catchqa: the same
+# stand-in, its save a farm that fishes and cooks (5 each, the last just now) with fish and dishes in the bag and a fish and
+# a dish request on the Request Board.
 # GATHER_QA_ENTRY=aid (C-197): tools/dev/dynamic_farm/aid_loop_qa.tscn, package com.sensen.dynamicfarm.aidqa: the same
 # stand-in, its save starting broke (the hoe and 3 eggs) for Jasmine's seed aid, with a carrot and an egg request.
 # GATHER_QA_ENTRY=pen (C-182): tools/dev/dynamic_farm/pen_loop_qa.tscn, package com.sensen.dynamicfarm.penqa: the same
@@ -27,13 +30,22 @@
 # straight away, its save starting cleared with the cottage, coop, well and barn blueprints (the barn short of Stone).
 # GATHER_QA_ENTRY=arrange (C-229): tools/dev/dynamic_farm/arrange_loop_qa.tscn, package com.sensen.dynamicfarm.arrangeqa: the
 # book's entry with the cottage, coop, sheep pen and well blueprints, the pen's materials, carrots and Wild Herbs (level 3).
+# GATHER_QA_ENTRY=kitchen (C-224): tools/dev/dynamic_farm/kitchen_loop_qa.tscn, package com.sensen.dynamicfarm.kitchenqa: the
+# parcel with the cottage standing and what Carrot Cake, Herbal Tea and Cabbage Stew take; GATHER_QA_COOK_AUTOPLAY=0.0
+# (0 sharp … 1 sloppy) has the cooking rounds play themselves for a recording (sensen/dev/cook_autoplay, debug only).
+# GATHER_QA_ENTRY=upgrades (SEN-C-225): tools/dev/dynamic_farm/kitchen_upgrade_loop_qa.tscn, package
+# com.sensen.dynamicfarm.kitchenupqa: the trading loop's stand-in map (Washington Square, Enter my farm) with the kitchen
+# entry's parcel at Lv3 with the coins, Timber and Stone for the three kitchen upgrades and Lv4–5 (100 coins short until ten
+# eggs are sold), and a rack and a wing dish's food.
 # GATHER_QA_ENTRY=yard (C-253): tools/dev/dynamic_farm/yard_loop_qa.tscn, package com.sensen.dynamicfarm.yardqa: PARCEL from
 # tests/dynamic_farm/fixtures/yard/ (default p-0178001, 711 PACIFIC AVE), its yard uncleared with the cottage, level 3,
 # and the coop and sheep pen blueprints with the pen's materials: where the placement preview starts on a crowded yard.
 # GATHER_QA_ENTRY=sway (C-141): tools/dev/dynamic_farm/crop_sway_qa.tscn, package com.sensen.dynamicfarm.swayqa: the core
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
-# run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), record
-# (frames for the review video, debug export so run-as can pull them) or shots (C-208: stills to compare two builds, debug).
+# run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), split
+# (C-265: the measure field's GPU time split between the crop layers, release), options (C-267: the GPU-load options
+# measured one after another, release), record (frames for the review video, debug export so run-as can pull them),
+# shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
 # the system kills it) and templates default to ~/Library/Application Support/Godot.
 # Staging is a disposable copy under $TMPDIR (committed sources at HEAD); nothing in the
@@ -58,18 +70,21 @@ trade) entry=trade_loop_qa qa_id=tradeqa qa_ver=trade-qa qa_name='Trade QA' qa_d
 level) entry=level_loop_qa qa_id=levelqa qa_ver=level-qa qa_name='Level QA' qa_dir=DynamicFarmLevelQa ;;
 board) entry=board_loop_qa qa_id=boardqa qa_ver=board-qa qa_name='Board QA' qa_dir=DynamicFarmBoardQa ;;
 aid) entry=aid_loop_qa qa_id=aidqa qa_ver=aid-qa qa_name='Aid QA' qa_dir=DynamicFarmAidQa ;;
+catch) entry=catch_loop_qa qa_id=catchqa qa_ver=catch-qa qa_name='Catch QA' qa_dir=DynamicFarmCatchQa ;;
 pen) entry=pen_loop_qa qa_id=penqa qa_ver=pen-qa qa_name='Pen QA' qa_dir=DynamicFarmPenQa ;;
 book) entry=book_loop_qa qa_id=bookqa qa_ver=book-qa qa_name='Book QA' qa_dir=DynamicFarmBookQa ;;
 arrange) entry=arrange_loop_qa qa_id=arrangeqa qa_ver=arrange-qa qa_name='Arrange QA' qa_dir=DynamicFarmArrangeQa ;;
+kitchen) entry=kitchen_loop_qa qa_id=kitchenqa qa_ver=kitchen-qa qa_name='Kitchen QA' qa_dir=DynamicFarmKitchenQa ;;
+upgrades) entry=kitchen_upgrade_loop_qa qa_id=kitchenupqa qa_ver=kitchen-up-qa qa_name='Kitchen Upgrade QA' qa_dir=DynamicFarmKitchenUpQa ;;
 yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=DynamicFarmYardQa ;;
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, aid, pen, book, arrange, yard or sway' ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
-case $sway_mode in measure | baseline | record | shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, record or shots' ;; esac
+case $sway_mode in measure | baseline | split | options | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, record, shots or option_shots' ;; esac
 # Only the sway's frame-rate runs use the release template; everything else stays a debug export.
 export_mode=--export-debug
-[[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots ]] || export_mode=--export-release
+[[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots || $sway_mode == option_shots ]] || export_mode=--export-release
 case $abi in
 x86_64) x86_64=true arm64=false ;;
 arm64-v8a) x86_64=false arm64=true ;;
@@ -97,13 +112,15 @@ if [[ -n $cache ]]; then
     cp -a "$cache/.godot" "$p/.godot"
     rm -f "$p/.godot/export_credentials.cfg"
 fi
-python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" <<'PY'
+python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" <<'PY'
 import re, sys
 from pathlib import Path
 path, parcel, wet, entry, qa_dir, sway_mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4], sys.argv[5], sys.argv[6]
 reduced = sys.argv[7] == '1'
 scale = sys.argv[8]
+autoplay = sys.argv[9]
 if scale and not re.fullmatch(r'(0\.[0-9]+|1(\.0+)?)', scale): sys.exit('gather QA APK: GATHER_QA_TIME_SCALE must be in (0, 1]')
+if autoplay and not re.fullmatch(r'(0(\.[0-9]+)?|1(\.0+)?)', autoplay): sys.exit('gather QA APK: GATHER_QA_COOK_AUTOPLAY must be in [0, 1]')
 text = path.read_text()
 def one(pattern, repl):
     global text
@@ -114,7 +131,8 @@ one(r'^\[application\]$', f'[application]\nconfig/use_custom_user_dir=true\nconf
 one(r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true\ndynamic_farm/local_farm_save=true\n'
     f'dynamic_farm/qa_parcel="res://{parcel}.json"'
     + ('\ndynamic_farm/preview_wet_soil=true' if wet else '') + ('\ndev/reduced_motion=true' if reduced else '') + (f'\ndev/time_scale={scale}' if scale else '')
-    + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else ''))
+    + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else '')
+    + (f'\ndev/cook_autoplay={autoplay}' if autoplay else ''))
 for key in ('network/base_url', 'network/mobile_base_url'):
     one(rf'^{key}="[^"]+"$', f'{key}="http://127.0.0.1:9"')
 path.write_text(text)

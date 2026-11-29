@@ -11,8 +11,15 @@ extends Node3D
 ## Fishing goes through the home's parcel save (store: read / send, as the room's keepers): ParcelFishingPanel and
 ## FishingPresentation (the P0 pond's pose, rod, line, float, landing arc), the walking camera unchanged (LOCK-24 ①:
 ## the farm's scale, pitch and yaw). The first visit sends `visit_pier` (the Starter Rod, once); the bait chip picks
-## the bait in the bag for the next cast. The top bar's back (or Android Back) returns to the map.
+## the bait in the bag for the next cast. The top bar's back (or Android Back) returns to the map; beside the place, the
+## farm's clay Energy capsule (LOCK-06, C-250) shows the save's Energy as one fishes.
 ## Without the model (a build before SEN-C-233 lands) a plain straight pier stands in, with the same four contours.
+## C-261: a tap on the water while the save is still being read (C-256's tries, up to ~33 s when every one fails) walks the
+## player to its edge point as before, and there the player waits for the read under the kit's pending spinner (UiSpinner,
+## D-10, shown after MOTION_PENDING_DELAY_MS as F-08 has it) over their head; no words. The read that is under way is the
+## one waited for (no second read); once it is in the line goes out once, else the pier's toast says it could not reach the
+## farm. Another tap on the water from the same edge point re-aims the waiting cast; walking away (a tap on the deck, the
+## joystick, a tap on water elsewhere) drops it and the spinner.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -37,6 +44,19 @@ const LINE_PX := 1.5
 const LINE_INK := Color("#2F3A33B3")
 ## The stand-in pier (no SEN-C-233 model): a deck 2.4 m wide and 16 m long out from the entrance, water round it.
 const STAND_IN_WATER_Y := -1.45
+## Reading the save (C-256): a slow device's first frames after the trip stall past ApiClient's 10 s, and Godot's
+## HTTPRequest counts its timeout in real time while it only moves the connection on a frame, so a read sent just before
+## the stall times out without reaching the server. The read waits for CALM_FRAMES frames each within CALM_FRAME_MS (at
+## most SETTLE_FRAMES), and a failed read is tried again READ_TRIES times in all, read_retry_s apart, before the toast;
+## a tap on the water reads again.
+const READ_TRIES := 3
+const READ_RETRY_S := 1.5
+const CALM_FRAMES := 2
+const CALM_FRAME_MS := 250
+const SETTLE_FRAMES := 60
+
+## A read of the save (ensure_farm) has finished: whether the farm is in hand.
+signal farm_ready(ok: bool)
 
 var store: RefCounted
 var parcel_id := ""
@@ -46,6 +66,8 @@ var farm_version := -1
 ## Server time minus this device's clock at the last answer.
 var server_offset := 0
 var busy := false
+## Seconds between the read's tries (tests shorten it).
+var read_retry_s := READ_RETRY_S
 var pier: Node3D
 var walk_polygon := PackedVector2Array()
 var stand_polygon := PackedVector2Array()
@@ -60,6 +82,8 @@ var cam: Camera3D
 var panel: PierPanel
 var view: FishingPresentation
 var toast: ToastLayer
+## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
+var energy_chip: UiEnergyChip
 ## The bait for the next cast ("" none), picked on the bait chip from what the bag holds.
 var bait := ""
 ## A tap on the water waiting for the player to reach its edge point: {origin, target}.
@@ -79,6 +103,14 @@ var _joy := Vector2.ZERO
 ## The device's locale while the pier is open (the panel's P0 strings go through L10n, so the pier is English like the
 ## rest of the dynamic farm, C-82#48; the profile page does the same).
 var _locale := ""
+var _reading := false
+## C-261: the cast waiting for the read ({origin, target}, {} none), since when (ms), and which wait it is (a later wait or
+## walking away moves it on, so the earlier one casts nothing).
+var waiting := {}
+var _waiting_since := 0
+var _wait_id := 0
+## C-261: the pending spinner over the waiting player.
+var wait_spinner: UiSpinner
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -96,7 +128,11 @@ func _ready() -> void:
 	panel.name = "PierFishing"
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
-	_read_farm()
+	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
+	# on a toast under the panel's input shield still closes it.
+	panel.opened.connect(func(_site): _dock_toast.call_deferred())
+	(panel.get_node("FishingInputShield") as Control).gui_input.connect(_on_shield_input)
+	ensure_farm()
 
 func _exit_tree() -> void:
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
@@ -262,6 +298,7 @@ func walk_to(p: Vector3) -> bool:
 
 func _process(dt: float) -> void:
 	if _suspended or actor == null: return
+	_refresh_energy()
 	if not is_instance_valid(view):
 		actor.set_input(_joy)
 	actor.step(dt)
@@ -277,6 +314,7 @@ func _process(dt: float) -> void:
 	if _joy.is_zero_approx() and not actor.mover.is_moving(): _focus = _focus.lerp(actor.position, minf(dt * 2.8, 1.0))
 	_place_camera()
 	if is_instance_valid(view) and panel.visible: panel.player_rect = actor.screen_box(cam)   # the gauge keeps off the player
+	_refresh_wait()
 
 func _place_camera() -> void:
 	cam.size = _normal_size * _zoom
@@ -289,7 +327,9 @@ func _set_zoom(z: float) -> void:
 # ---------------------------------------------------------------- input
 func p0_joystick(v: Vector2) -> void:
 	_joy = v
-	if not v.is_zero_approx(): plan = {}
+	if not v.is_zero_approx():
+		plan = {}
+		_drop_wait()
 
 func p0_zoom(f: float, _at := Vector2.INF) -> void:
 	_pinch.pinch(f)
@@ -314,11 +354,17 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
+		_drop_wait()
 		return walk_to(deck)
 	var water := ground_at(screen, water_y)
 	if water.is_finite():
 		var p := cast_plan(water)
 		if not p.is_empty():
+			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
+			if not waiting.is_empty() and _stands_at(p.origin):
+				waiting = p
+				return true
+			_drop_wait()
 			plan = p
 			if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
 				_begin_fishing()
@@ -336,7 +382,21 @@ func selected_bait() -> Variant:
 func _begin_fishing() -> void:
 	var p := plan
 	plan = {}
-	if p.is_empty() or is_instance_valid(view) or farm.is_empty(): return
+	if p.is_empty() or is_instance_valid(view): return
+	if farm.is_empty() or Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
+		# The save did not come in on the way in (C-256), or the Starter Rod's gift did not: read again (or wait for the
+		# read under way), the spinner over the player meanwhile (C-261), then cast if this wait still stands, the player
+		# at its edge point and nothing else begun.
+		_wait_id += 1
+		var id := _wait_id
+		waiting = p
+		_waiting_since = Time.get_ticks_msec()
+		var ok := await ensure_farm()
+		if id != _wait_id: return
+		p = waiting
+		_drop_wait()
+		if not ok or p.is_empty() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
+		if not _stands_at(p.origin): return
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
@@ -354,11 +414,41 @@ func _begin_fishing() -> void:
 	_bait_key.visible = false
 	panel.open_parcel(self, p.target, place_name)
 
+## Whether the player stands at edge point `origin` (within the walk's arrival).
+func _stands_at(origin: Vector3) -> bool:
+	return Vector2(actor.position.x, actor.position.z).distance_to(Vector2(origin.x, origin.z)) <= ARRIVE_M + CELL_M
+
+## C-261: no cast waits for the read any more (it came in, or the player walked away); the spinner goes.
+func _drop_wait() -> void:
+	waiting = {}
+	_wait_id += 1
+	_refresh_wait()
+
+## The pending spinner: over the player's head while a cast waits for the read, after MOTION_PENDING_DELAY_MS (F-08).
+func _refresh_wait() -> void:
+	if wait_spinner == null: return
+	var on := not waiting.is_empty() and Time.get_ticks_msec() - _waiting_since >= UiTokens.MOTION_PENDING_DELAY_MS
+	wait_spinner.visible = on
+	if not on: return
+	var box := actor.screen_box(cam)
+	wait_spinner.size = Vector2(UiSpinner.SIDE, UiSpinner.SIDE)
+	wait_spinner.position = Vector2(roundf(box.get_center().x - UiSpinner.SIDE * 0.5), roundf(box.position.y - UiTokens.SPACE_S4 - UiSpinner.SIDE))
+
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
 	view = null
+	toast.anchor_above(null)
 	if actor: actor.lock(false)
 	_refresh_bait()
+
+## The toasts sit above the panel's thumb key while it is open (a panel closed meanwhile leaves them where they are).
+func _dock_toast() -> void:
+	if panel.visible: toast.anchor_above(panel.toast_dock())
+
+## A tap on the fishing panel's input shield where a toast shows closes the toast (as a tap on the toast does).
+func _on_shield_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed and toast.covers(e.global_position):
+		toast.dismiss()
 
 ## The parcel save's commands from the pier (the panel's cast, reel and line-in; the first visit's gift).
 func send(commands: Array) -> Dictionary:
@@ -376,6 +466,15 @@ func send(commands: Array) -> Dictionary:
 
 func server_now() -> int: return Time.get_ticks_msec() + server_offset
 
+## The save read again at the bite (C-241): the server gives the cast's tier and seed only from the bite on. An answer
+## older than the save already held (a line-in that went through meanwhile) is not taken.
+func read_line() -> Dictionary:
+	if store == null: return {"ok": false, "code": "NETWORK"}
+	var result: Dictionary = await store.read()
+	if not is_inside_tree(): return result
+	if int(result.get("farm_version", -1)) >= farm_version: _adopt(result)
+	return result
+
 func _adopt(result: Dictionary) -> void:
 	if result.has("server_time"): server_offset = int(result.server_time) - Time.get_ticks_msec()
 	if result.get("farm") is Dictionary:
@@ -383,22 +482,52 @@ func _adopt(result: Dictionary) -> void:
 		if not next.is_empty():
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
-	if is_inside_tree(): _refresh_bait()
+	if is_inside_tree():
+		_refresh_bait()
+		_refresh_energy()
 
-## The save as it stands (no welcome gift); the first visit sends `visit_pier` for the Starter Rod.
-func _read_farm() -> void:
-	if store == null: return
-	var result: Dictionary = await store.read()
-	if not is_inside_tree(): return
-	_adopt(result)
+## The save as it stands (no welcome gift; a GET, so reading again changes nothing), tried again after a failure (C-256);
+## the first visit then sends `visit_pier` for the Starter Rod, which the save gives once (a second is PIER_GIFTED).
+## One read at a time: a call while one runs waits for it. True when the farm is in hand.
+func ensure_farm() -> bool:
+	if _reading: return await farm_ready
+	_reading = true
+	var ok := await _load_farm()
+	_reading = false
+	farm_ready.emit(ok)
+	return ok
+
+func _load_farm() -> bool:
+	if store == null: return false
+	for attempt in READ_TRIES:
+		if not farm.is_empty() or not is_inside_tree(): break
+		if attempt > 0: await get_tree().create_timer(read_retry_s).timeout
+		await _settle()
+		if not is_inside_tree(): return false
+		var result: Dictionary = await store.read()
+		if not is_inside_tree(): return false
+		_adopt(result)
 	if farm.is_empty():
-		toast.show_toast("Could not reach your farm.", ToastLayer.Severity.REFUSED)
-		return
+		if is_inside_tree(): toast.show_toast("Could not reach your farm.", ToastLayer.Severity.REFUSED)
+		return false
 	if Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
 		var gift: Dictionary = await send([{"type": "visit_pier"}])
-		if gift.get("ok", false):
+		if gift.get("ok", false) and is_inside_tree():
 			var rod := str(ParcelFarm.rules().fishing.starter_rod)
 			toast.show_toast("Received %s ×1" % ParcelItems.name_of(rod), ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(rod))
+	return true
+
+## Waits until CALM_FRAMES frames in a row each came within CALM_FRAME_MS of the last (at most SETTLE_FRAMES frames), so
+## a request is not sent into a stalled frame whose real-time gap would use up its timeout before it leaves.
+func _settle() -> void:
+	var last := Time.get_ticks_msec()
+	var calm := 0
+	for i in SETTLE_FRAMES:
+		if calm >= CALM_FRAMES or not is_inside_tree(): return
+		await get_tree().process_frame
+		var now := Time.get_ticks_msec()
+		calm = calm + 1 if now - last <= CALM_FRAME_MS else 0
+		last = now
 
 # ---------------------------------------------------------------- bait chip
 ## The baits the bag holds, in the rules' order.
@@ -426,6 +555,25 @@ func _refresh_bait() -> void:
 	_bait_key.icon = ParcelItems.icon_of(bait) if bait != "" else P0Logic.icon("hook")
 	_bait_key.tooltip_text = ParcelItems.name_of(bait) if bait != "" else "No bait"
 	_bait_count.text = "×%d" % int(farm.get("bag", {}).get(bait, 0)) if bait != "" else ""
+
+# ---------------------------------------------------------------- Energy
+## The save's Energy now, as the farm's top bar settles it (ParcelFarming.energy_now): {value, max, next_in}; {} unread.
+func energy_now() -> Dictionary:
+	var rules := ParcelFarm.rules()
+	if farm.is_empty() or rules.is_empty(): return {}
+	var probe := farm.duplicate()
+	var now := server_now()
+	var e := ParcelFarm.settle_energy(rules, probe, now)
+	return {"value": int(e.value), "max": ParcelFarm.max_energy(rules, probe), "next_in": ParcelFarm.next_tick_in(rules, probe, now)}
+
+## The chip follows the settled value every frame (`+1 in 2:41` ticks between replies); amber short of one cast.
+func _refresh_energy() -> void:
+	if energy_chip == null: return
+	var e := energy_now()
+	energy_chip.visible = not e.is_empty()
+	if e.is_empty(): return
+	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
+	energy_chip.show_energy(int(e.value), int(e.max), regen, int(ParcelFarm.rules().fishing.cast_energy))
 
 # ---------------------------------------------------------------- leaving
 func leave() -> void:
@@ -484,6 +632,10 @@ func _build_hud() -> void:
 	_bait_count.name = "BaitCount"
 	_bait_count.position = Vector2(30, 26)
 	_bait_key.add_child(_bait_count)
+	wait_spinner = UiSpinner.new()
+	wait_spinner.name = "ReadWait"
+	wait_spinner.visible = false
+	root.add_child(wait_spinner)
 	toast = ToastLayer.new()
 	toast.name = "Toasts"
 	root.add_child(toast)
@@ -515,6 +667,13 @@ func _top_bar() -> HBoxContainer:
 	chip.detail_label().name = "City"
 	chip.detail_label().text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	bar.add_child(chip)
+	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule.
+	energy_chip = UiEnergyChip.new(true)
+	energy_chip.name = "Energy"
+	energy_chip.theme = UiKit.theme()
+	energy_chip.visible = false
+	energy_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.add_child(energy_chip)
 	return bar
 
 func _safe_top() -> float:

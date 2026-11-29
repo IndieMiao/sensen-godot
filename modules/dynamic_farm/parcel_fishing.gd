@@ -11,6 +11,9 @@ extends RefCounted
 ## after the bite (P0 q(219); the reel here only keeps the window open and the progress off zero, FishingModel.SURE_FLOOR),
 ## and in the newbie period (ParcelFarm.blessed, 7 days from the first parcel visit) a fish that gets away gives the
 ## whole cast back. `fishing.bites` counts the bites settled (landed or got away; a line in before the bite is not one).
+## C-241: a line in before the bite gives all its Energy back, so until the bite the save the server sends carries the
+## cast without its tier and seed (server castView, here cast_view): the panel reads the save again at the bite to get
+## them. The server's seed is its own random number; cast_seed stays for this local stand-in and the shared cases.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
@@ -104,7 +107,7 @@ static func _real(v: Variant, low: float, high: float) -> bool:
 	return (v is float or v is int) and is_finite(float(v)) and float(v) >= low and float(v) <= high
 
 static func empty() -> Dictionary:
-	return {"cast": null, "casts": 0, "caught": {}, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null, "bites": 0}
+	return {"cast": null, "casts": 0, "caught": {}, "landed_at": null, "gifted_at": null, "bought": {"day": null, "counts": {}}, "last": null, "bites": 0}
 
 ## The save's `fishing` as the server reads it (fishingOf): none (a save from before C-232) is never fished; malformed
 ## parts are left out. A copy. Without `bites` (a save from before C-252) its casts count, less a line still in the
@@ -115,14 +118,21 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	var w := ParcelFarm.whole_in
 	var c = raw.get("cast")
 	if c is Dictionary and ParcelFarm._number(c.get("at")) and ParcelFarm._number(c.get("bite_at")) and w.call(c.get("hook_ms"), 0, 600000) \
-			and w.call(c.get("rarity"), 1, 9) and w.call(c.get("seed"), 0, 0xFFFFFFFF) \
 			and (c.get("bait") == null or ParcelFarm._is_id(c.get("bait"))) and ParcelFarm._is_id(c.get("rod")):
-		out.cast = {"at": int(c.at), "bite_at": int(c.bite_at), "hook_ms": int(c.hook_ms), "rarity": int(c.rarity), "seed": int(c.seed),
-			"bait": c.get("bait"), "rod": c.rod}
+		var line := {"at": int(c.at), "bite_at": int(c.bite_at), "hook_ms": int(c.hook_ms), "bait": c.get("bait"), "rod": c.rod}
+		# Before the bite the server leaves out the tier and the seed (C-241): a line all the same, not yet shown.
+		if w.call(c.get("rarity"), 1, 9) and w.call(c.get("seed"), 0, 0xFFFFFFFF):
+			line.rarity = int(c.rarity)
+			line.seed = int(c.seed)
+			out.cast = line
+		elif c.get("rarity") == null and c.get("seed") == null:
+			out.cast = line
 	if w.call(raw.get("casts"), 0, ParcelFarm.MAX_ID): out.casts = int(raw.casts)
 	if raw.get("caught") is Dictionary:
 		for id in raw.caught:
 			if ParcelFarm._is_id(id) and w.call(raw.caught[id], 1, ParcelFarm.MAX_ID): out.caught[id] = int(raw.caught[id])
+	# C-237: when a fish was last landed (the board's fish requests want a farm that fishes); absent before it.
+	if ParcelFarm._number(raw.get("landed_at")): out.landed_at = int(raw.landed_at)
 	if ParcelFarm._number(raw.get("gifted_at")): out.gifted_at = int(raw.gifted_at)
 	var b = raw.get("bought")
 	if b is Dictionary and ParcelFarm._is_day(b.get("day")) and b.get("counts") is Dictionary:
@@ -139,6 +149,30 @@ static func fishing_of(raw: Variant) -> Dictionary:
 ## The line in the water is one of the account's first `sure_bites` bites (server sureBite): it lands once it has bitten.
 static func sure_bite(f: Dictionary, fs: Dictionary) -> bool:
 	return int(fs.get("bites", 0)) < int(f.get("sure_bites", 0))
+
+## Whether a cast from the save shows its tier and seed (from the bite on; the local stand-in's own saves always do).
+static func shown(cast: Variant) -> bool:
+	return cast is Dictionary and cast.has("seed") and cast.has("rarity")
+
+## The `fishing` the client is given (server castView, C-241): before the server time reaches the bite, the cast without
+## its tier and seed; from the bite on, as saved. A copy; anything not a save's fishing comes back as it is.
+static func cast_view(raw: Variant, now: int) -> Variant:
+	if not raw is Dictionary or not raw.get("cast") is Dictionary or not ParcelFarm._number(raw.cast.get("bite_at")) \
+			or now >= int(raw.cast.bite_at):
+		return raw
+	var out: Dictionary = raw.duplicate(true)
+	out.cast.erase("rarity")
+	out.cast.erase("seed")
+	return out
+
+## A save as the client is given it: its `fishing` through cast_view (a shallow copy when that changes it).
+static func client_state(state: Dictionary, now: int) -> Dictionary:
+	if not state.has("fishing"): return state
+	var seen = cast_view(state.fishing, now)
+	if is_same(seen, state.fishing): return state
+	var out := state.duplicate()
+	out.fishing = seen
+	return out
 
 ## The best rod in the bag (the rules' `rods` run worst to best), {} with none.
 static func best_rod(f: Dictionary, bag: Dictionary) -> Dictionary:
@@ -250,6 +284,7 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 	if result == "landed" and fish is String:
 		next.bag[fish] = int(next.bag.get(fish, 0)) + 1
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
+		fs.landed_at = now
 	else:
 		back = _refund(rule_set, next, now, int(f.cast_energy) if result == "cancelled" or ParcelFarm.blessed(rule_set, next, now) else int(f.refund_fail))
 	if result != "cancelled": fs.bites = int(fs.bites) + 1

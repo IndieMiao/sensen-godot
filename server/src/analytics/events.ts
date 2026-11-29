@@ -3,6 +3,7 @@
  * 地块位置只报到社区一级（community_id），不报地块编号和中心点。
  */
 import type { FarmCommand } from '../parcels/farm.js';
+import { sellPrice } from '../parcels/kitchen.js';
 import type { ParcelRules } from '../parcels/rules.js';
 
 export const EVENTS = {
@@ -44,7 +45,7 @@ export function farmCommandEvents(rules: ParcelRules, commands: FarmCommand[], r
   if (result.kind !== 'applied') return out;
   for (const c of commands) {
     if (c.type === 'sell')
-      out.push({ event: EVENTS.marketSell, props: { ...base, item: c.item, count: c.count, coins: (rules.economy.sell_prices[c.item] ?? 0) * c.count } });
+      out.push({ event: EVENTS.marketSell, props: { ...base, item: c.item, count: c.count, coins: (sellPrice(rules, c.item) ?? 0) * c.count } });
     else if (c.type === 'claim_blueprint')
       out.push({ event: EVENTS.blueprintClaimed, props: { ...base, blueprint: c.blueprint, item: rules.economy.blueprints[c.blueprint]?.item ?? null } });
   }

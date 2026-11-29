@@ -50,8 +50,8 @@
       },
       "livestock": {
         "animals": ["cow", "cow"],
-        "feed": "crop_carrot",
-        "feed_amount": 2,
+        "feed": "crop_corn",
+        "feed_amount": 5,
         "product": "milk",
         "amount": 1,
         "produce_seconds": 900,
@@ -94,7 +94,12 @@
       "grow_seconds": 60,
       "yield": 1,
       "energy": 3
-    }
+    },
+    "crop_wheat": { "seed": "seed_wheat", "grow_seconds": 40, "yield": 2, "energy": 2 },
+    "crop_potato": { "seed": "seed_potato", "grow_seconds": 50, "yield": 2, "energy": 3 },
+    "crop_cabbage": { "seed": "seed_cabbage", "grow_seconds": 60, "yield": 1, "energy": 3, "min_level": 2 },
+    "crop_corn": { "seed": "seed_corn", "grow_seconds": 80, "yield": 3, "energy": 4, "min_level": 2 },
+    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4, "min_level": 4 }
   },
   "energy": {
     "max_base": 200,
@@ -127,6 +132,198 @@
       "blueprint_well": 1,
       "pail": 1
     }
+  },
+  "kitchen": {
+    "stoves": {"base": 1, "extension": 2},
+    "meals": {"daily_cap": 100, "cabinet_cap": 150, "over_max": 50},
+    "upgrades": {
+      "spice_rack": {"coins": 800, "items": {"wood": 10, "stone": 10}, "min_level": 3},
+      "warming_cabinet": {"coins": 1500, "items": {"wood": 20, "stone": 15}, "min_level": 4},
+      "extension": {"coins": 3000, "items": {"wood": 40, "stone": 30}, "min_level": 5}
+    },
+    "cabinet": 6,
+    "tiers": {
+      "1": {"cook_seconds": 5, "energy": [20, 25, 30]},
+      "2": {"cook_seconds": 15, "energy": [40, 45, 50]},
+      "3": {"cook_seconds": 30, "energy": [70, 80, 90]}
+    },
+    "groups": {
+      "common_fish": ["fish_crucian", "fish_carp", "fish_mullet"],
+      "fine_fish": ["fish_perch", "fish_bass", "fish_mackerel"],
+      "vegetable": ["crop_carrot", "crop_potato", "crop_cabbage"]
+    },
+    "styles": {"grilled": "heat", "tea": "heat", "stew": "order", "soup": "order", "dessert": "order", "salad": "chop"},
+    "games": {
+      "order": {
+        "max_inputs": 12,
+        "lead_ms": 1800,
+        "tail_ms": 1800,
+        "cue_jitter_ms": 500,
+        "perfect_ms": 120,
+        "good_ms": 450,
+        "perfect_pct": 91,
+        "good_pct": 61,
+        "decoys": ["water", "oil", "sugar", "salt"],
+        "tiers": {"1": {"gap_ms": 3200}, "2": {"gap_ms": 2800}, "3": {"gap_ms": 2400, "perfect_ms": 100, "good_ms": 375}},
+        "rack": {"perfect_ms": 50, "good_ms": 100}
+      },
+      "heat": {
+        "max_inputs": 60,
+        "tick_ms": 50,
+        "start_temp": 200,
+        "approach_pct": 8,
+        "targets": [150, 430, 640, 900],
+        "stage_jitter": 5,
+        "stage_step_ms": 100,
+        "band_jitter": 3,
+        "band_step": 20,
+        "grace_ticks": 16,
+        "flare_temp": 140,
+        "splash_temp": -180,
+        "perfect_pct": 94,
+        "good_pct": 65,
+        "stages": {
+          "preheat": {"ms": 3500, "mid": 620},
+          "fry": {"ms": 4500, "mid": 780},
+          "sear": {"ms": 4000, "mid": 780},
+          "grill": {"ms": 4500, "mid": 620},
+          "herb": {"ms": 3500, "mid": 410},
+          "crisp": {"ms": 3500, "mid": 820},
+          "boil": {"ms": 4000, "mid": 800},
+          "steep": {"ms": 5000, "mid": 410},
+          "warm": {"ms": 4000, "mid": 410},
+          "spread": {"ms": 4000, "mid": 540},
+          "roll": {"ms": 3500, "mid": 620}
+        },
+        "tiers": {"1": {"band_width": 180, "flares": 1}, "2": {"band_width": 160, "flares": 2}, "3": {"band_width": 140, "flares": 2}},
+        "rack": {"band_width": 40}
+      },
+      "chop": {
+        "max_inputs": 120,
+        "count_in_beats": 2,
+        "tail_ms": 700,
+        "bar_slots": 8,
+        "perfect_ms": 70,
+        "good_ms": 150,
+        "perfect_pct": 97,
+        "good_pct": 66,
+        "patterns": [
+          [1, 0, 1, 0, 1, 0, 1, 0],
+          [1, 0, 0, 1, 1, 0, 1, 0],
+          [1, 0, 1, 0, 1, 1, 1, 0],
+          [1, 1, 1, 0, 1, 0, 1, 0],
+          [1, 0, 1, 1, 1, 0, 1, 0],
+          [1, 0, 1, 0, 1, 0, 1, 1],
+          [1, 1, 1, 0, 1, 1, 1, 0],
+          [1, 0, 1, 1, 1, 0, 1, 1]
+        ],
+        "tiers": {"1": {"eighth_ms": 278, "notes": [4, 5]}, "2": {"eighth_ms": 250, "notes": [4, 6]}, "3": {"eighth_ms": 250, "notes": [5, 6]}},
+        "rack": {"perfect_ms": 20, "good_ms": 30}
+      }
+    },
+    "recipes": {
+      "carrot_cake": {
+        "tier": 1,
+        "items": {"crop_carrot": 2},
+        "style": "dessert",
+        "game": "chop",
+        "bars": ["crop_carrot", "crop_carrot", "crop_carrot", "crop_carrot"],
+        "sell": [24, 26, 30]
+      },
+      "egg_pancake": {"tier": 1, "items": {"egg": 1, "crop_wheat": 1}, "style": "grilled", "game": "heat", "stages": ["preheat", "fry"], "sell": [23, 25, 28]},
+      "grilled_fish": {"tier": 1, "items": {"@common_fish": 1}, "style": "grilled", "game": "heat", "stages": ["sear", "grill"], "sell": [3, 3, 3]},
+      "herbal_tea": {"tier": 1, "items": {"wild_herb": 3}, "style": "tea", "game": "heat", "stages": ["boil", "steep"], "sell": [3, 3, 3]},
+      "cabbage_potato_stew": {
+        "tier": 1,
+        "items": {"crop_cabbage": 1, "crop_potato": 1},
+        "style": "stew",
+        "game": "order",
+        "steps": ["water", "crop_potato", "crop_cabbage"],
+        "sell": [19, 20, 23]
+      },
+      "corn_cake": {
+        "tier": 1,
+        "items": {"crop_corn": 2, "crop_wheat": 1},
+        "style": "grilled",
+        "game": "order",
+        "steps": ["crop_corn", "crop_wheat", "water"],
+        "sell": [13, 14, 16]
+      },
+      "creamy_carrot_soup": {
+        "tier": 2,
+        "items": {"crop_carrot": 2, "milk": 1},
+        "style": "soup",
+        "game": "order",
+        "steps": ["oil", "crop_carrot", "water", "milk"],
+        "sell": [69, 75, 86]
+      },
+      "custard_roll": {"tier": 2, "items": {"egg": 2, "milk": 1}, "style": "dessert", "game": "heat", "stages": ["warm", "spread", "roll"], "sell": [85, 93, 106]},
+      "fresh_fish_soup": {
+        "tier": 2,
+        "items": {"@common_fish": 1, "@vegetable": 1},
+        "style": "soup",
+        "game": "order",
+        "steps": ["oil", "@common_fish", "water", "@vegetable"],
+        "sell": [9, 9, 11]
+      },
+      "herb_roast_potatoes": {
+        "tier": 1,
+        "items": {"crop_potato": 2, "wild_herb": 1},
+        "style": "grilled",
+        "game": "chop",
+        "bars": ["crop_potato", "crop_potato", "crop_potato", "wild_herb"],
+        "unlock": "spice_rack",
+        "sell": [13, 14, 16]
+      },
+      "herb_grilled_fish": {
+        "tier": 2,
+        "items": {"@fine_fish": 1, "wild_herb": 1},
+        "style": "grilled",
+        "game": "heat",
+        "stages": ["sear", "grill", "herb"],
+        "unlock": "spice_rack",
+        "sell": [8, 8, 10]
+      },
+      "pan_fried_fish": {
+        "tier": 2,
+        "items": {"@fine_fish": 1, "crop_wheat": 1},
+        "style": "grilled",
+        "game": "heat",
+        "stages": ["sear", "fry", "crisp"],
+        "unlock": "spice_rack",
+        "sell": [10, 11, 12]
+      },
+      "harvest_bake": {
+        "tier": 3,
+        "items": {"crop_pumpkin": 1, "crop_corn": 1, "crop_potato": 1},
+        "style": "grilled",
+        "game": "chop",
+        "bars": ["crop_pumpkin", "crop_pumpkin", "crop_corn", "crop_corn", "crop_potato", "crop_potato"],
+        "unlock": "extension",
+        "sell": [33, 36, 41]
+      },
+      "pumpkin_pie": {
+        "tier": 3,
+        "items": {"crop_pumpkin": 1, "egg": 1, "crop_wheat": 1},
+        "style": "dessert",
+        "game": "order",
+        "steps": ["crop_wheat", "water", "crop_pumpkin", "sugar", "egg"],
+        "unlock": "extension",
+        "sell": [45, 49, 56]
+      },
+      "creamy_sea_bass_pot": {
+        "tier": 3,
+        "items": {"fish_seabass": 1, "milk": 1, "crop_cabbage": 1},
+        "style": "stew",
+        "game": "order",
+        "steps": ["oil", "fish_seabass", "crop_cabbage", "water", "milk"],
+        "unlock": "extension",
+        "sell": [72, 79, 90]
+      }
+    }
+  },
+  "building_grants": {
+    "barn_corn": { "building": "barn", "items": { "crop_corn": 10 } }
   },
   "farm_levels": [
     {
@@ -177,6 +374,11 @@
   "economy": {
     "sell_prices": {
       "crop_carrot": 12,
+      "crop_wheat": 3,
+      "crop_potato": 6,
+      "crop_cabbage": 13,
+      "crop_corn": 5,
+      "crop_pumpkin": 22,
       "wood": 2,
       "wild_herb": 1,
       "stone": 2,
@@ -193,6 +395,11 @@
     },
     "buy_prices": {
       "seed_carrot": 9,
+      "seed_wheat": 4,
+      "seed_potato": 9,
+      "seed_cabbage": 10,
+      "seed_corn": 11,
+      "seed_pumpkin": 17,
       "rod_reed": 80,
       "rod_carbon": 600,
       "bait_worm": 2,
@@ -204,19 +411,25 @@
       "sources": {
         "tree": {
           "item": "wood",
-          "amount": 1,
+          "amount": 2,
+          "energy": 3,
+          "hits": 3,
           "max_objects": 40,
           "models": ["wild_pz_tree_20", "wild_pz_tree_20_g", "wild_pz_pine_01", "wild_pz_pine_03"]
         },
         "flower": {
           "item": "wild_herb",
           "amount": 1,
+          "energy": 2,
+          "hits": 1,
           "max_objects": 80,
           "models": ["wild_pz_flower_20", "wild_pz_flower_23"]
         },
         "rock": {
           "item": "stone",
           "amount": 1,
+          "energy": 2,
+          "hits": 2,
           "max_objects": 30,
           "models": ["wild_pz_rock_08", "wild_pz_rock_13", "wild_pz_softrock_10"]
         }
@@ -290,7 +503,23 @@
       "stone_order": { "item": "stone" },
       "egg_basket": { "item": "egg", "building": "coop" },
       "fresh_milk": { "item": "milk", "building": "barn" },
-      "wool_bundle": { "item": "wool", "building": "sheep_pen" }
+      "wool_bundle": { "item": "wool", "building": "sheep_pen" },
+      "fresh_catch": {
+        "group": "common_fish",
+        "habit": { "of": "fishing", "min": 5, "recent_seconds": 259200 },
+        "tiers": [
+          { "level": 1, "qty": [2, 3], "bonus": 10 },
+          { "level": 4, "qty": [3, 5], "bonus": 10 }
+        ]
+      },
+      "home_cooking": {
+        "dish_tier": 1,
+        "habit": { "of": "cooking", "min": 5, "recent_seconds": 259200 },
+        "tiers": [
+          { "level": 1, "qty": [1, 2], "bonus": 20 },
+          { "level": 4, "qty": [2, 3], "bonus": 20 }
+        ]
+      }
     }
   },
   "fishing": {

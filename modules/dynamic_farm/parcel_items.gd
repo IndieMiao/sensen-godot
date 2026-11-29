@@ -5,17 +5,45 @@ extends RefCounted
 ## C-151: the well's blueprint is named as the cottage's; the pail (水桶, SEN-C-151) shows P0's Water icon.
 ## C-181: the barn's blueprint as the others; milk is drawn here like the egg until item art comes.
 ## C-182: the sheep pen's blueprint likewise; wool is drawn here too (a fleece) until item art comes.
+## C-231: the five 0.4.7 crops and their seeds (P0 has no wheat; plain names until PM's C-45 final). Their produce shows
+## C-230's v3 item art; a seed shows P0's seed art where P0 has one (potato, pumpkin), else its crop's art.
 ## C-232: the pier's fish, rods and baits are P0's, names and icons (assets/p0/icons/fish_*.svg, rod_*.svg, bait_*.svg).
 const NAMES := {"blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
 	"blueprint_barn": "Barn Blueprint", "blueprint_sheep_pen": "Sheep Pen Blueprint", "pail": "Pail", "egg": "Egg", "milk": "Milk",
-	"wool": "Wool"}
+	"wool": "Wool", "crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
+	"crop_cabbage": "Cabbage", "seed_cabbage": "Cabbage Seeds", "crop_corn": "Corn", "seed_corn": "Corn Seeds",
+	"crop_pumpkin": "Pumpkin", "seed_pumpkin": "Pumpkin Seeds"}
 const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_card", "blueprint_well": "recipe_card",
 	"blueprint_barn": "recipe_card", "blueprint_sheep_pen": "recipe_card", "pail": "water"}
 ## Parcel item → UiArt item art. The hoe is the v3 row tool; the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
-	"wild_herb": "chamomile", "hoe_starter": "row_tool"}
+	"wild_herb": "chamomile", "hoe_starter": "row_tool", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
+	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn"}
+## The bags' fixed lead: the tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in
+## their level order). The farm's bag and the cottage's both start with these (C-262).
+const BAG_LEAD := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
+	"crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
 
 static var _names := {}
+## C-262: the bag's other items in the order they came into it on this device (see bag_order).
+static var _came: Array = []
+
+## The bag's items in the bag panels' order, the farm's and the cottage's alike (C-262): BAG_LEAD's first, then the rest
+## in the order they came into the bag. A reply's bag comes back with its keys sorted (the server's JSONB, the local
+## stand-in's JSON), so that order is remembered here, not read from the dictionary: eating a dish no longer moves the
+## others. An item used up and gained again goes to the end. Only items with a count above 0.
+static func bag_order(bag: Dictionary) -> Array:
+	var came: Array = _came.filter(func(id): return int(bag.get(id, 0)) > 0)
+	for id in bag:
+		if id is String and int(bag[id]) > 0 and not came.has(id): came.append(id)
+	_came = came
+	var out: Array = BAG_LEAD.filter(func(id): return int(bag.get(id, 0)) > 0)
+	for id in came: if not BAG_LEAD.has(id): out.append(id)
+	return out
+
+## Tests: forget the remembered order (a new save starts from its dictionary's order).
+static func forget_bag_order() -> void:
+	_came = []
 
 ## The item's display name, or "" for an id nothing names.
 static func name_of(id: String) -> String:
