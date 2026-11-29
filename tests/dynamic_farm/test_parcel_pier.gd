@@ -264,26 +264,31 @@ func _run() -> void:
 	await _missed_clock_ahead(true)
 	await _missed_clock_ahead(false)
 	await _missed_past_deadline()
+	await _reel_clock_ahead(false)
+	await _reel_clock_ahead(true)
+	await _reel_past_deadline()
 	_finish(router, real_router)
 
-## A pier on a save past its two sure bites, with a rod, the device reckoning the server's clock `skew_ms` ahead of it;
-## `welcomed_ago_ms` before T0 the parcel was first entered (newbie period or not). Returns the pier once the third cast
-## waits for its bite, auto_play off (the bite goes untapped), or null.
-func _skewed_pier(store: FlakyStore, welcomed_ago_ms: int, tag: String) -> Node3D:
+## A pier on a save past its two sure bites (or, `bites` 0, a new account's first), with a rod, the device reckoning the
+## server's clock `skew_ms` ahead of it; `welcomed_ago_ms` before T0 the parcel was first entered (newbie period or not).
+## Returns the pier once the cast waits for its bite, auto_play as given (off: the bite goes untapped).
+func _skewed_pier(store: FlakyStore, welcomed_ago_ms: int, tag: String, bites := 2, auto := false) -> Node3D:
 	var inner: RefCounted = store.inner
 	var farm: Dictionary = inner._load().farm
 	farm.bag["rod_starter"] = 1
 	farm["welcomed_at"] = T0 - welcomed_ago_ms
-	farm["fishing"] = {"cast": null, "casts": 2, "caught": {}, "landed_at": null, "gifted_at": T0 - welcomed_ago_ms,
-		"bought": {"day": null, "counts": {}}, "last": null, "bites": 2}
+	farm["fishing"] = {"cast": null, "casts": bites, "caught": {}, "landed_at": null, "gifted_at": T0 - welcomed_ago_ms,
+		"bought": {"day": null, "counts": {}}, "last": null, "bites": bites}
 	inner._save(farm, 4)
 	var pier := _open_pier(store)
 	await _until_read(pier)
-	pier.panel.auto_play = false
+	pier.panel.auto_play = auto
 	var spots := _two_spots(pier)
 	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "%s: a tap on the water" % tag)
 	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
-	_check(pier.panel.phase == "waiting" and not pier.panel._sure, "%s: the third cast waits for a plain bite (%s)" % [tag, pier.panel.phase])
+	var sure := bites < int(ParcelFarm.rules().fishing.get("sure_bites", 0))
+	_check(pier.panel.phase in ["waiting", "hook"] and pier.panel._sure == sure,
+		"%s: the cast waits for a %s bite (%s)" % [tag, "sure" if sure else "plain", pier.panel.phase])
 	return pier
 
 ## C-275 (V-953 on C-260): the device's clock 1 s ahead of the server's, so its bite and hook window end a second early. The
@@ -321,6 +326,55 @@ func _missed_past_deadline() -> void:
 	var fs := Fishing.fishing_of(pier.farm.fishing)
 	_check(pier.panel.phase == "result" and store.sent.count("reel_line") == 1 and fs.cast is Dictionary,
 		"%s: one late hook, turned down, not sent again (sent %s, cast %s)" % [tag, store.sent, str(fs.cast)])
+	await _until(func() -> bool: return false, 2.0)
+	_check(store.sent.count("reel_line") == 1 and not pier.panel.busy, "%s: still nothing more sent (%s)" % [tag, store.sent])
+	await _drop(pier)
+
+## C-278 (V-957 on C-275): the device's clock 1 s ahead of the server's, so its bite comes a second early. The player hooks
+## 1.5 s into the device's window (the bite read already shows the cast, so the reel starts at the tap): the trace claims
+## 1.5 s from the bite to the hook, and ends 0.75 s before the server's clock allows it (REEL_INPUT too_fast, 250 ms
+## slack). The panel keeps sending the trace until the server takes it (with one retry 0.4 s on, as before, it was turned
+## down twice and the line stayed in: given up at the next cast, none back) and the server settles it by its own replay:
+## landed or got away as the reel played. A sure bite (a new account's first, C-252) too. No copy changes: the notice is
+## the one the reel's outcome gives.
+func _reel_clock_ahead(sure: bool) -> void:
+	var tag := "reel, clock 1 s ahead%s" % (", sure bite" if sure else "")
+	var store := _flaky("reel_ahead_%s" % ("sure" if sure else "plain"))
+	store.skew_ms = 1000
+	var pier := await _skewed_pier(store, 86400000, tag, 0 if sure else 2)
+	var panel: Node = pier.panel
+	await _until(func() -> bool: return panel.phase == "hook" and Fishing.shown(panel._line) and panel._now() > panel._bite_local + 1500, REEL_S)
+	_check(panel.phase == "hook" and Fishing.shown(panel._line) and panel._now() < panel._hook_local,
+		"%s: the bite read shows the cast and the window is still open 1.5 s in (%s)" % [tag, panel.phase])
+	panel.auto_play = true
+	panel._action()
+	_check(panel.phase == "playing", "%s: the Hook starts the reel at the tap (%s)" % [tag, panel.phase])
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	var reels := store.sent.count("reel_line")
+	var outcome := str(pier.panel.last_result().get("outcome", ""))
+	var landed: bool = fs.last is Dictionary and str(fs.last.result) == "landed"
+	_check(pier.panel.phase == "result" and fs.cast == null and fs.last is Dictionary and str(fs.last.result) in ["landed", "escaped"]
+		and outcome == ("caught" if landed else "escaped") and int(fs.bites) == (1 if sure else 3) and reels >= 2
+		and not "cancel_line" in store.sent and (landed or not sure),
+		"%s: the trace sent again until taken (%d sends), settled by the server's replay (%s, panel %s, sent %s)" % [tag, reels, str(fs.last), outcome, store.sent])
+	var head := str(pier.panel.LINES.caught_head) if landed else str(pier.panel.LINES.escaped_head)
+	_check(pier.panel._notice_heading.text == head, "%s: the reel's notice as before (%s)" % [tag, pier.panel._notice_heading.text])
+	await _drop(pier)
+
+## C-278: the reel's trace is not sent past this cast's deadline. The device's clock 1 s ahead, and the answer that turns the
+## first trace down puts the server's clock a minute on (past the deadline as the device reckons it): no more sends, the
+## line stays in (the server never took it), and nothing more goes out while the panel shows its result.
+func _reel_past_deadline() -> void:
+	var tag := "reel past the deadline"
+	var store := _flaky("reel_deadline")
+	store.skew_ms = 1000
+	store.reject_skew_ms = 60000
+	var pier := await _skewed_pier(store, 86400000, tag, 2, true)
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(pier.panel.phase == "result" and store.sent.count("reel_line") == 1 and fs.cast is Dictionary,
+		"%s: one trace, turned down, not sent again (sent %s, cast %s)" % [tag, store.sent, str(fs.cast)])
 	await _until(func() -> bool: return false, 2.0)
 	_check(store.sent.count("reel_line") == 1 and not pier.panel.busy, "%s: still nothing more sent (%s)" % [tag, store.sent])
 	await _drop(pier)
