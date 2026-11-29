@@ -27,7 +27,7 @@ extends RefCounted
 ## to Max Energy, and a level's `buildings` lets more of a type stand from it on (wells: 2 at Lv3, 3 at Lv5) with its
 ## `gift` (a well blueprint) put in the bag. The save's `level` (absent before it: 1) is kept across dataset moves.
 ## The barn (C-181, 0.4.6) is one more livestock type: besides its blueprint it takes `materials` (Timber and Stone), and
-## its `livestock.feed_amount` (default 1; the cows 2 carrots) is taken per feeding, still for one product. Its blueprint
+## its `livestock.feed_amount` (default 1; the cows 5 corn (C-231)) is taken per feeding, still for one product. Its blueprint
 ## is bought at Scott's: an `economy.blueprints` entry with `coins` (default 0) costs that much at `claim_blueprint`,
 ## refused whole (NOT_ENOUGH_COINS) when short, once only as every one-off blueprint. No save field is added.
 ## The sheep pen (C-182, 0.4.6, SEN-Q-282) is another: four sheep, three Wild Herbs a feeding, one Wool 30 minutes later.

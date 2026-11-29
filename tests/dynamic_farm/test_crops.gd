@@ -199,7 +199,7 @@ func _shelf() -> void:
 	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows two and a half rows past two (its scroll).
 	var ids: Array = counter.shelf_ids()
 	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"], "shelf: a row per seed: %s" % [ids])
-	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: two and a half rows shown, the rest scroll")
+	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: three and a half rows shown, the rest scroll (C-238)")
 	var label := func(id: String) -> String: return str(counter.buy_spec(id).buttons[0].label)
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
 	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: level 1 buys wheat and potato seeds")

@@ -23,6 +23,10 @@ extends UiDrawer
 ## grey `Farm Lv4 needed`, a used-up day `Sold out today` (C-261: a tap on either only shakes it, as a crop's level key; the
 ## coins flash only on `Need N more coins`); the effect line `Longer bite window` for a rod (C-232#28),
 ## P0's `Faster bites` / `More Rare fish` for a bait. More than SHELF_ROWS rows scroll in a shelf 2½ rows high; the drawer grows by what the shelf shows.
+## C-238 (0.4.7 run-through, C-231's V-778 / V-805): 2½ rows hid four of the six seeds and did not read as a list that
+## scrolls, so the shelf now stands three rows open and shows 3½ past that (LOCK-15: no more than four rows; the half row
+## says it scrolls). The drawer still stops at the 2½-row height (MAX_GROW_ROWS): the bag grid (it scrolls) gives the
+## extra row, so the drawer's top stays where C-232 left it.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
@@ -34,8 +38,10 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const HEIGHT := 626.0
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
-const SHELF_ROWS := 2
-const ROWS_SHOWN := 2.5
+const SHELF_ROWS := 3
+const ROWS_SHOWN := 3.5
+## C-238: the drawer grows by at most this many rows over HEIGHT (its top as at C-232's 2½ rows); the bag grid gives the rest.
+const MAX_GROW_ROWS := 1.5
 const _MAX_STEP := 99
 const _GAP := 8.0
 const _SMALL := 4.0
@@ -300,12 +306,13 @@ func on_shelf(id: String) -> bool:
 func shelf_ids() -> Array:
 	return _rows.keys().filter(func(id): return (_rows[id] as Control).visible)
 
-## The shelf as tall as its rows, ROWS_SHOWN at most (scrolling past them); the drawer grows by what it shows over one row.
+## The shelf as tall as its rows, ROWS_SHOWN at most (scrolling past them); the drawer grows by what it shows over one
+## row, MAX_GROW_ROWS at most (C-238).
 func _fit_shelf() -> void:
 	var n := shelf_ids().size()
 	var shown := minf(float(n), ROWS_SHOWN) if n > SHELF_ROWS else float(n)
 	shelf_scroll.custom_minimum_size.y = shown * ROW_H
-	set_height(HEIGHT + maxf(0.0, shown - 1.0) * ROW_H)
+	set_height(HEIGHT + clampf(shown - 1.0, 0.0, MAX_GROW_ROWS) * ROW_H)
 
 ## A shelf row, as P0's counter_buy (F-07) in the copy PM finalised on C-149#10 (C-45 / Q-61): the name, `Bag ×N` under
 ## it, the price for the chosen count (`9 coins`, `18 coins`), then stepper + Buy, or the grey `Need N more coins`.

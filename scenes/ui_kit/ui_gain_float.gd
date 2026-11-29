@@ -7,6 +7,8 @@ extends HBoxContainer
 ## Never takes input. The main farm's floats (UiFloatText, cream pills) are unchanged.
 ## C-186 (C-185 MS-06): the 2 px outline reads OUTLINE_ALPHA (0.75, the token's 0.55 was faint over bright sand, C-185
 ## §7); the farm merges the same item into a line still up (`+3 Carrot`) and a fifth kind into the newest line.
+## C-238 (W-943, the stored sheep pen's `+1 Sheep Pen Blueprint` cut off at the right edge): play() keeps the line
+## SPACE_PAGE inside its parent's width (the viewport's when the parent is not a Control), sliding it in from an edge.
 
 enum Tone { ITEM, COINS, ENERGY_COST, ENERGY_GAIN, XP, AFFINITY }
 
@@ -56,4 +58,16 @@ func play(at: Vector2, index := 0) -> Tween:
 		queue_free()
 		return null
 	size = get_combined_minimum_size()
-	return UiMotion.float_text(self, at, index)
+	return UiMotion.float_text(self, Vector2(on_screen_x(at.x), at.y), index)
+
+## `x` (the line's centre) moved in just enough that the whole line stays SPACE_PAGE inside the parent's width; a line
+## wider than that room stays centred on the room. The ±6 group jitter stays inside the margin.
+func on_screen_x(x: float) -> float:
+	var parent := get_parent()
+	var room: float = (parent as Control).size.x if parent is Control and (parent as Control).size.x > 0.0 \
+		else (get_viewport_rect().size.x if is_inside_tree() else 0.0)
+	if room <= 0.0: return x
+	var half := size.x * 0.5
+	var edge := float(UiTokens.SPACE_PAGE)
+	if half * 2.0 + edge * 2.0 >= room: return room * 0.5
+	return clampf(x, edge + half, room - edge - half)

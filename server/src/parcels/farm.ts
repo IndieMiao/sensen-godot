@@ -776,7 +776,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
         if (!rule || !b.animals?.length) return fail('NOT_LIVESTOCK', { building: c.building });
-        // C-181：喂一次 feed_amount 个（牛 2 根胡萝卜，鸡 1 根）。
+        // C-181：喂一次 feed_amount 个（牛 5 根玉米〔C-231〕，鸡 1 根）。
         // C-186（C-186#8）：先查地上满没满，再查饲料——地上满了，手里有没有胡萝卜都喂不了，先提示捡。客户端 feed_refusal 同序。
         const portion = rule.feed_amount ?? 1;
         const mine = s.drops.filter(d => d.building === b.id);
