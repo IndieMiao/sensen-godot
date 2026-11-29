@@ -44,6 +44,14 @@ static func set_enabled(on: bool) -> void:
 		udp.put_packet(telem_packet().to_utf8_buffer())
 		udp.close()
 
+## Android, before a map view starts: a saved "off" wins over the SDK (C-272). If the SDK reads "on" again it is
+## switched off, so a player's "off" holds after the app restarts whether or not the SDK kept it. A saved "on" (or
+## nothing saved) leaves the SDK as it is. `plugin`: the map plugin, or a stand-in in tests; none off Android.
+static func restore(plugin: Object = null) -> void:
+	if plugin == null: plugin = _android()
+	if plugin == null or saved(): return
+	if bool(plugin.isTelemetryEnabled()): plugin.setTelemetryEnabled(false)
+
 ## Mapbox's feedback page at the map's last centre and zoom, else at `fallback` (lat, lng, zoom: the home city's).
 static func feedback_url(fallback: Vector3) -> String:
 	var v := last_view if last_view != Vector3.ZERO else fallback
