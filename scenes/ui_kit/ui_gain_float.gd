@@ -9,6 +9,8 @@ extends HBoxContainer
 ## §7); the farm merges the same item into a line still up (`+3 Carrot`) and a fifth kind into the newest line.
 ## C-238 (W-943, the stored sheep pen's `+1 Sheep Pen Blueprint` cut off at the right edge): play() keeps the line
 ## SPACE_PAGE inside its parent's width (the viewport's when the parent is not a Control), sliding it in from an edge.
+## C-276 (C-238's V-955): a merge after play() (`+5 Carrot`, a fifth kind joining the line) widens it to the right; set_text
+## then slides it back in by its new width (keep_on_screen). A line that still fits keeps its place.
 
 enum Tone { ITEM, COINS, ENERGY_COST, ENERGY_GAIN, XP, AFFINITY }
 
@@ -24,6 +26,7 @@ const OUTLINE_ALPHA := 0.75
 var text := "": set = set_text
 var _label: Label
 var _icon: TextureRect
+var _played := false
 
 func _init(text_ := "", tone := Tone.ITEM, icon_: Texture2D = null) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -41,7 +44,9 @@ func _init(text_ := "", tone := Tone.ITEM, icon_: Texture2D = null) -> void:
 
 func set_text(v: String) -> void:
 	text = v
-	if _label != null: _label.text = v
+	if _label == null: return
+	_label.text = v
+	if _played: keep_on_screen()
 
 func label() -> Label: return _label
 
@@ -58,16 +63,35 @@ func play(at: Vector2, index := 0) -> Tween:
 		queue_free()
 		return null
 	size = get_combined_minimum_size()
+	_played = true
 	return UiMotion.float_text(self, Vector2(on_screen_x(at.x), at.y), index)
+
+## C-276: after the text changes on a line already up, size it to the new text and move it in just enough that it stays
+## SPACE_PAGE inside the parent's width (a line wider than that room is centred on it). A line that still fits keeps its
+## x; the rise (position:y) and fade carry on.
+func keep_on_screen() -> void:
+	size = get_combined_minimum_size()
+	pivot_offset.x = size.x * 0.5
+	var room := _room()
+	if room <= 0.0: return
+	var edge := float(UiTokens.SPACE_PAGE)
+	if size.x + edge * 2.0 >= room:
+		position.x = (room - size.x) * 0.5
+	else:
+		position.x = clampf(position.x, edge, room - edge - size.x)
 
 ## `x` (the line's centre) moved in just enough that the whole line stays SPACE_PAGE inside the parent's width; a line
 ## wider than that room stays centred on the room. The ±6 group jitter stays inside the margin.
 func on_screen_x(x: float) -> float:
-	var parent := get_parent()
-	var room: float = (parent as Control).size.x if parent is Control and (parent as Control).size.x > 0.0 \
-		else (get_viewport_rect().size.x if is_inside_tree() else 0.0)
+	var room := _room()
 	if room <= 0.0: return x
 	var half := size.x * 0.5
 	var edge := float(UiTokens.SPACE_PAGE)
 	if half * 2.0 + edge * 2.0 >= room: return room * 0.5
 	return clampf(x, edge + half, room - edge - half)
+
+## The width the line stays inside: its parent's, else the viewport's (0 when it is not in the tree).
+func _room() -> float:
+	var parent := get_parent()
+	if parent is Control and (parent as Control).size.x > 0.0: return (parent as Control).size.x
+	return get_viewport_rect().size.x if is_inside_tree() else 0.0

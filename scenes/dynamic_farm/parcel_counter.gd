@@ -22,7 +22,7 @@ extends UiDrawer
 ## then its row goes; baits step up to what the coins and the day's limit cover. Below the item's farm level the key is the
 ## grey `Farm Lv4 needed`, a used-up day `Sold out today` (C-261: a tap on either only shakes it, as a crop's level key; the
 ## coins flash only on `Need N more coins`); the effect line `Longer bite window` for a rod (C-232#28),
-## P0's `Faster bites` / `More Rare fish` for a bait. More than SHELF_ROWS rows scroll in a shelf 2½ rows high; the drawer grows by what the shelf shows.
+## P0's `Faster bites` / `More Rare fish` for a bait. More than SHELF_ROWS rows scroll in a shelf 3½ rows high (C-238); the drawer grows by what the shelf shows.
 ## C-238 (0.4.7 run-through, C-231's V-778 / V-805): 2½ rows hid four of the six seeds and did not read as a list that
 ## scrolls, so the shelf now stands three rows open and shows 3½ past that (LOCK-15: no more than four rows; the half row
 ## says it scrolls). The drawer still stops at the 2½-row height (MAX_GROW_ROWS): the bag grid (it scrolls) gives the
