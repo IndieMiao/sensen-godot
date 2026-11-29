@@ -6,6 +6,8 @@ extends SceneTree
 ## a sharp hand): cooking takes the ingredients, the round's inputs reach the save, the pot waits, collecting puts the
 ## server-judged dish in the bag and the reveal shows its quality; Back mid-round asks `Stop cooking?`; the bag eats a dish
 ## for Energy; the door pops the room.
+## SEN-C-271: on a 1080×2400 phone (360×800) the opening shot takes in the warming cabinet's button and the door's with the
+## player; opening the cabinet's sheet pushes the camera in on the cabinet, above the sheet; closing it lets go.
 ## C-262: after collecting, Cookbook is back on the dish last cooked (also a row below the fold, scrolled into view); the
 ## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
@@ -182,6 +184,7 @@ func _run() -> void:
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
 	await _upgraded(router, store)
+	await _cabinet_camera(router, store)
 	await _reveal_tap()
 	await _experiment_drag()
 	await _recipe_below_fold()
@@ -255,6 +258,55 @@ func _upgraded(router: Node, store: RefCounted) -> void:
 		"a dish collected into the cabinet: Cabinet · Corn Cake ×2")
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 2, 5.0), "the door pops the upgraded room")
+
+## SEN-C-271 (V-932): the cottage's camera on a 1080×2400 portrait screen (360×800 at the project's 360 width).
+func _cabinet_camera(router: Node, store: RefCounted) -> void:
+	var was := root.size
+	root.size = Vector2i(1080, 2400)
+	for i in 2: await process_frame
+	var read: Dictionary = store.read()
+	var farm: Dictionary = read.farm
+	farm.kitchen.cabinet = {"dish_carrot_cake@good": 1}
+	store._save(farm, int(read.farm_version))
+	read = store.read()
+	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
+	room.setup({"store": store, "parcel_id": PARCEL, "farm": read.farm, "farm_version": int(read.farm_version),
+		"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)})
+	router.stack.append(room)
+	root.add_child(room)
+	for i in 6: await process_frame
+	var view: Vector2 = room._view()
+	_check(view == Vector2(360, 800), "a 1080×2400 screen is 360×800 (%s)" % view)
+	var on_screen := func(n: String) -> bool:
+		var p: Vector2 = room.cam.unproject_position(room.anchor(n).global_position)
+		return p.x >= 14.0 and p.x <= view.x - 14.0 and p.y >= 14.0 and p.y <= view.y - 14.0
+	var shown := func(n: String) -> Vector2: return room.cam.unproject_position(room.anchor(n).global_position)
+	_check(on_screen.call("use_warming_cabinet") and (room._icons["use_warming_cabinet"] as Control).visible,
+		"the opening shot shows the warming cabinet's button (%s)" % shown.call("use_warming_cabinet"))
+	_check(on_screen.call("badge_exit"), "… and the door's button (%s)" % shown.call("badge_exit"))
+	var feet: Vector2 = room.cam.unproject_position(room.actor.position)
+	_check(feet.x > 0.0 and feet.x < view.x and feet.y > 0.0 and feet.y < view.y, "… with the player (%s)" % feet)
+	var strip: UiWorldNameBar = room._bars.get("exit")
+	_check(strip != null and strip.visible and strip.side == UiWorldNameBar.Dir.LEFT
+		and strip.full_rect().position.x >= 0.0 and strip.full_rect().end.x <= view.x,
+		"the door's strip near the right edge opens to the left, whole on screen (%s)" % [strip.full_rect() if strip else null])
+	_check(room.strip_side(strip, Vector2(60, 400), Rect2(Vector2.ZERO, view)) == UiWorldNameBar.Dir.RIGHT,
+		"… and to the right where it fits, as before")
+	_check(room.tap_scene(shown.call("use_warming_cabinet")), "a tap on the cabinet's button")
+	_check(await _wait_for(func(): return room.cabinet_open()), "the sheet opens at the cabinet")
+	_check(await _wait_for(func(): return room._shot_k >= 0.999, 3.0) and str(room._shot.get("anchor", "")) == "use_warming_cabinet",
+		"the camera pushes in on the cabinet")
+	var band: Rect2 = room.cabinet_shot().band
+	var at: Vector2 = shown.call("use_warming_cabinet")
+	_check(absf(at.x - view.x * 0.5) < 2.0 and absf(at.y - band.get_center().y * view.y) < 2.0
+		and band.end.y * view.y <= view.y - float(room.CabinetSheet.HEIGHT),
+		"the cabinet centred above the sheet (%s, band %.0f–%.0f)" % [at, band.position.y * view.y, band.end.y * view.y])
+	_check(room.is_back_navigation_locked() and not room.cabinet_open(), "Back closes the sheet")
+	_check(await _wait_for(func(): return not room.is_focused(), 3.0), "… and the camera lets go of the cabinet")
+	room.leave()
+	_check(await _wait_for(func(): return router.pops == 3, 5.0), "the door pops the room")
+	root.size = was
+	for i in 2: await process_frame
 
 ## A drag that starts on a recipe row scrolls the Cookbook and does not pick the row (V-860: rows ate the drag, only the
 ## gaps between them scrolled, the dishes below the fold were out of reach).

@@ -37,6 +37,9 @@
 # com.sensen.dynamicfarm.kitchenupqa: the trading loop's stand-in map (Washington Square, Enter my farm) with the kitchen
 # entry's parcel at Lv3 with the coins, Timber and Stone for the three kitchen upgrades and Lv4–5 (100 coins short until ten
 # eggs are sold), and a rack and a wing dish's food.
+# GATHER_QA_ENTRY=kitchenbuilt (SEN-C-271): tools/dev/dynamic_farm/kitchen_built_loop_qa.tscn, package
+# com.sensen.dynamicfarm.kitchenbuiltqa: the upgrades entry with the three kitchen upgrades built and two dishes in the
+# warming cabinet, for the cottage's opening shot and the cabinet's push-in.
 # GATHER_QA_ENTRY=yard (C-253): tools/dev/dynamic_farm/yard_loop_qa.tscn, package com.sensen.dynamicfarm.yardqa: PARCEL from
 # tests/dynamic_farm/fixtures/yard/ (default p-0178001, 711 PACIFIC AVE), its yard uncleared with the cottage, level 3,
 # and the coop and sheep pen blueprints with the pen's materials: where the placement preview starts on a crowded yard.
@@ -76,9 +79,10 @@ book) entry=book_loop_qa qa_id=bookqa qa_ver=book-qa qa_name='Book QA' qa_dir=Dy
 arrange) entry=arrange_loop_qa qa_id=arrangeqa qa_ver=arrange-qa qa_name='Arrange QA' qa_dir=DynamicFarmArrangeQa ;;
 kitchen) entry=kitchen_loop_qa qa_id=kitchenqa qa_ver=kitchen-qa qa_name='Kitchen QA' qa_dir=DynamicFarmKitchenQa ;;
 upgrades) entry=kitchen_upgrade_loop_qa qa_id=kitchenupqa qa_ver=kitchen-up-qa qa_name='Kitchen Upgrade QA' qa_dir=DynamicFarmKitchenUpQa ;;
+kitchenbuilt) entry=kitchen_built_loop_qa qa_id=kitchenbuiltqa qa_ver=kitchen-built-qa qa_name='Kitchen Built QA' qa_dir=DynamicFarmKitchenBuiltQa ;;
 yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=DynamicFarmYardQa ;;
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, yard or sway' ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | split | options | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, record, shots or option_shots' ;; esac
