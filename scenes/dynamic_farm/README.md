@@ -288,3 +288,17 @@ in the bag) picks the next cast's bait. Jasmine sells the fish; after the first 
 (`parcel_counter.gd`). Rules and numbers: `docs/plans/C-232.md`; tests: `tests/dynamic_farm/test_parcel_fishing.gd`
 (shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
 `test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.
+
+## Kitchen upgrades (SEN-C-225, 0.4.7)
+
+Scott sells the cottage kitchen's three upgrades (the owner's table SEN-C-223 §4.3, SEN-Q-342; `kitchen.upgrades` in
+the rules): the Spice Rack (800 coins, 10 Timber, 10 Stone, Lv3), the Warming Cabinet (1,500, 20, 15, Lv4) and the
+Kitchen Wing (3,000, 40, 30, Lv5). His greeting's last key, `Kitchen` (secondary), opens `kitchen_upgrades.gd`: one card
+each with its NEED-TILEs and `Buy` or the first gap (`Cottage needed`, `Farm Lv3 needed`, `Need 4 more Timber`,
+`Need 120 more coins`, as the server refuses); `buy_kitchen_upgrade` builds it at once (nothing to place) and a bought
+card reads `Built`. In the cottage (`parcel_cottage.gd`) the wing's range replaces the hearth (two burners), the rack
+stands with its four jars and the cabinet with a plate per dish it keeps; the cabinet is a facility (`Warming Cabinet` ·
+`2/6`) whose sheet (`cabinet_sheet.gd`, P0's COOK-P0-6) eats from it (`eat` from `cabinet`) or takes one into the bag
+(`cabinet_take`). With the cabinet a collected dish goes into it while it has room (6), else the bag. Notes:
+`docs/plans/C-225.md`; tests: `test_kitchen.gd` (shared `fixtures/kitchen_cases.json`), `test_parcel_town.gd`,
+`test_cottage.gd`; emulator package `GATHER_QA_ENTRY=upgrades`.

@@ -181,6 +181,7 @@ func _run() -> void:
 	room.close_bag()
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
+	await _upgraded(router, store)
 	await _reveal_tap()
 	await _experiment_drag()
 	await _recipe_below_fold()
@@ -189,6 +190,71 @@ func _run() -> void:
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## SEN-C-225: a cottage with all three kitchen upgrades. The range stands for the hearth (two burners, `Stove · 2/2 free`),
+## the spice rack with its four jars, the warming cabinet as a facility (`Warming Cabinet` · `2/6`) showing two plates;
+## a tap walks there and opens its sheet (`Warming Cabinet 2/6`): Eat from it gives Energy, Take one moves a dish into
+## the bag (`Bag · … ×1`), an empty cabinet says `No dishes yet`; Back closes it. A collected dish goes into the cabinet
+## while it has room and the line says `Cabinet · … ×n`.
+func _upgraded(router: Node, store: RefCounted) -> void:
+	var farm: Dictionary = store.read().farm
+	farm.level = 5
+	farm.kitchen.upgrades = {"spice_rack": T0, "warming_cabinet": T0, "extension": T0}
+	farm.kitchen.cabinet = {"dish_carrot_cake@good": 1, "dish_herbal_tea": 1}
+	farm.kitchen.meals = {"day": null, "energy": 0, "eaten": {}}
+	farm.energy = {"value": 120, "at": int(store.now_ms.call()), "rested_on": null}
+	store._save(farm, int(store.read().farm_version))
+	var read: Dictionary = store.read()
+	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
+	room.setup({"store": store, "parcel_id": PARCEL, "farm": read.farm, "farm_version": int(read.farm_version),
+		"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)})
+	router.stack.append(room)
+	root.add_child(room)
+	for i in 6: await process_frame
+	var stove: Node = room.art.get_node("Stove")
+	var free := 2 - (Kitchen.kitchen(room.farm).pots as Array).size()
+	_check(stove.get_node_or_null("range") != null and room.anchor("pot_2") != null and room._marker("use_stove", {}).fact == "%d/2 free" % free,
+		"the kitchen wing: the range for the hearth, two burners, Stove · %d/2 free (the pot left on stove 1 above)" % free)
+	var jars: Node = room.art.get_node_or_null("SpiceRack/Stock")
+	_check(jars != null and range(1, 5).all(func(i): return (jars.get_node("jar_%d" % i) as Node3D).visible), "the spice rack stands with its four jars")
+	var taps := Array(room._tappable())
+	taps.sort()
+	_check(taps == ["exit", "use_stove", "use_warming_cabinet"], "the warming cabinet takes taps too, the rack does not (%s)" % [taps])
+	var mark: Dictionary = room._marker("use_warming_cabinet", {})
+	_check(mark.name == "Warming Cabinet" and mark.fact == "2/6", "the cabinet's strip: Warming Cabinet · 2/6")
+	var plates := func() -> Array: return range(1, 7).map(func(i): return (room.art.get_node("WarmingCabinet/Stock/dish_%d" % i) as Node3D).visible)
+	_check(plates.call() == [true, true, false, false, false, false], "two dishes, two plates (%s)" % [plates.call()])
+	var at: Vector2 = room.cam.unproject_position(room.anchor("use_warming_cabinet").global_position)
+	_check(room.tap_scene(at), "a tap on the cabinet's button is taken")
+	_check(await _wait_for(func(): return room.cabinet_open()), "walking up to the cabinet opens its sheet")
+	var sheet: Control = room._cabinet
+	for i in 3: await process_frame
+	_check(sheet.find_child("Header", true, false) != null and _shown(sheet).has("Warming Cabinet 2/6"), "the sheet: Warming Cabinet 2/6 (%s)" % [_shown(sheet)])
+	_check(sheet.selected == "dish_carrot_cake@good" and sheet.eat_key.label == "Eat · +25 Energy" and sheet.take_key.label == "Take one",
+		"the first dish selected: Eat · +25 Energy and Take one (%s)" % sheet.eat_key.label)
+	var before: int = room.energy_now()
+	sheet.eat_key.activated.emit()
+	_check(await _wait_for(func(): return room.energy_now() == before + 25), "eating from the cabinet gives 25 Energy (%d → %d)" % [before, room.energy_now()])
+	_check(Kitchen.cabinet_count(room.farm) == 1 and plates.call() == [true, false, false, false, false, false], "one dish and one plate left")
+	await _wait_for(func(): return not room.busy)
+	for i in 2: await process_frame
+	sheet = room._cabinet
+	_check(sheet.selected == "dish_herbal_tea", "the herbal tea is selected now")
+	sheet.take_key.activated.emit()
+	_check(await _wait_for(func(): return int(room.farm.bag.get("dish_herbal_tea", 0)) == 1), "Take one moves it into the bag")
+	_check(room._toast.current_text() == "Bag · Herbal Tea ×1", "the line says where it went (%s)" % room._toast.current_text())
+	for i in 2: await process_frame
+	_check(sheet.find_child("Empty", true, false) != null and _shown(sheet).has("No dishes yet") and plates.call().count(true) == 0,
+		"an empty cabinet: No dishes yet, no plates")
+	_check(room.is_back_navigation_locked() and not room.cabinet_open(), "Back closes the cabinet's sheet")
+	# Collecting with room in the cabinet: the dish goes there, the line names it.
+	var KitchenUi: GDScript = load("res://scenes/dynamic_farm/cottage_kitchen_ui.gd")
+	var after := {"bag": {"dish_herbal_tea": 1}, "kitchen": {"cabinet": {"dish_corn_cake@perfect": 2}}}
+	var got: Dictionary = KitchenUi.collected(after, {"dish_herbal_tea": 1}, {"dish_corn_cake@perfect": 1})
+	_check(got == {"id": "dish_corn_cake@perfect", "where": "cabinet"} and KitchenUi.stash_line(after, got.id, got.where) == "Cabinet · Corn Cake ×2",
+		"a dish collected into the cabinet: Cabinet · Corn Cake ×2")
+	room.leave()
+	_check(await _wait_for(func(): return router.pops == 2, 5.0), "the door pops the upgraded room")
 
 ## A drag that starts on a recipe row scrolls the Cookbook and does not pick the row (V-860: rows ate the drag, only the
 ## gaps between them scrolled, the dishes below the fold were out of reach).

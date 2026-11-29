@@ -10,6 +10,9 @@ extends P0Room
 ## when a dish is done; tapping it walks to the stove and opens the kitchen (cottage_kitchen_ui.gd, LOCK-20).
 ## The kitchen upgrades of SEN-C-225 show when the save has them: the expanded range replaces the whole Stove node
 ## (C-226#10: never hidden under it, its collision would stay), the spice rack and warming cabinet stand at the room's origin.
+## The rack's four jars all show (the parcel keeps no seasonings); the cabinet's plates Stock/dish_1…6 show as many dishes
+## as it keeps. The cabinet is a facility (LOCK-07 v2): its button and strip `Warming Cabinet` · `2/6` (`Full`), and a tap
+## walks there and opens its sheet (cabinet_sheet.gd: Eat, Take one). The rack has nothing to tap.
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -18,9 +21,14 @@ const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const KitchenUi = preload("res://scenes/dynamic_farm/cottage_kitchen_ui.gd")
+const CabinetSheet = preload("res://scenes/dynamic_farm/cabinet_sheet.gd")
 const Outpost = preload("res://scenes/dynamic_farm/parcel_outpost.gd")
 const KIT := "res://assets/dynamic_farm/cottage_kitchen/"
 const STOVE := "use_stove"
+## SEN-C-225: the warming cabinet's use point (its scene's marker), and the plates it shows.
+const CABINET := "use_warming_cabinet"
+const PLATES := 6
+const JARS := 4
 const CITY := "San Francisco"
 ## The bag's grid as the farm's (ParcelFarming.BAG_COLUMNS / BAG_MIN_SLOTS): five columns overflowed the panel (W-849).
 const BAG_COLUMNS := 3
@@ -56,6 +64,7 @@ var _bag_slots := {}
 var _bag_line: Label
 var _eat: UiCommandButton
 var _pending_pop := false
+var _cabinet: CabinetSheet
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -70,6 +79,7 @@ func setup(args: Dictionary) -> void:
 	farm_version = int(args.get("farm_version", 0))
 	clock_offset = int(args.get("clock_offset", 0))
 	hit_nodes = {STOVE: "Stove"}
+	if Kitchen.has_upgrade(farm, "warming_cabinet"): hit_nodes[CABINET] = "WarmingCabinet"
 
 func server_now() -> int:
 	return int(Time.get_unix_time_from_system() * 1000.0) + clock_offset
@@ -108,8 +118,15 @@ func _dress_art() -> void:
 		var wing := (load(KIT + "range.tscn") as PackedScene).instantiate()
 		wing.name = "Stove"
 		art.add_child(wing)
-	if Kitchen.has_upgrade(farm, "spice_rack"): art.add_child((load(KIT + "spice_rack.tscn") as PackedScene).instantiate())
-	if Kitchen.has_upgrade(farm, "warming_cabinet"): art.add_child((load(KIT + "warming_cabinet.tscn") as PackedScene).instantiate())
+	if Kitchen.has_upgrade(farm, "spice_rack"):
+		var rack := (load(KIT + "spice_rack.tscn") as PackedScene).instantiate()
+		rack.name = "SpiceRack"
+		art.add_child(rack)
+	if Kitchen.has_upgrade(farm, "warming_cabinet"):
+		var cabinet := (load(KIT + "warming_cabinet.tscn") as PackedScene).instantiate()
+		cabinet.name = "WarmingCabinet"
+		art.add_child(cabinet)
+	sync_stock()
 
 ## The anchors the art carries (its Anchors node; the stove's pot and camera points under Stove): the door, the stove's
 ## button and stand, a pot and camera point for each burner. The stove is one facility (`use_stove`, SEN-Q-343).
@@ -129,6 +146,8 @@ func _build_anchors() -> void:
 		var yaw := rad_to_deg((a as Node3D).rotation.y)
 		put.call(str(a.name), a as Node3D, 180.0 if str(a.name) == "spawn" else yaw)
 	put.call(STOVE, art.get_node("Anchors/badge_stove"), 0.0)
+	var cabinet := art.get_node_or_null("WarmingCabinet/" + CABINET) as Node3D
+	if cabinet: put.call(CABINET, cabinet, 90.0)
 	var stove := art.get_node("Stove")
 	for i in range(1, Kitchen.MAX_STOVES + 1):
 		var spot := stove.get_node_or_null("use_stove_%d" % i) as Node3D
@@ -137,7 +156,10 @@ func _build_anchors() -> void:
 		if shot: put.call("cam_stove_%d" % i, shot, 0.0)
 
 func _tappable() -> PackedStringArray:
-	return PackedStringArray([STOVE, "exit"])
+	return PackedStringArray([STOVE, CABINET, "exit"] if has_cabinet() else [STOVE, "exit"])
+
+## Whether the warming cabinet stands in this room (it was built before the room opened: SEN-C-225 buys at Scott's).
+func has_cabinet() -> bool: return art != null and art.get_node_or_null("WarmingCabinet") != null
 
 func _room_ready() -> void:
 	_build_hud()
@@ -152,6 +174,7 @@ func _process(dt: float) -> void:
 
 func _on_facility(n: String) -> void:
 	if n == STOVE: kitchen.open()
+	elif n == CABINET: open_cabinet()
 
 # ---------------------------------------------------------------- the save
 ## Sends one command for this parcel; the reply's farm is adopted (or the refusal's: the save as it is). Returns the
@@ -172,7 +195,9 @@ func adopt(result: Dictionary) -> void:
 			farm_version = int(result.get("farm_version", farm_version))
 	if result.has("server_time"): clock_offset = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
 	sync_pots()
+	sync_stock()
 	if _bag != null: _draw_bag()
+	if _cabinet != null: _cabinet.refresh(farm)
 	farm_updated.emit(farm, farm_version)
 
 ## Pots on the burners that cook (the C-226 cooking pot on use_stove_N); the hearth's kettle steps aside while its burner
@@ -197,6 +222,22 @@ func sync_pots() -> void:
 	var kettle := stove.get_node_or_null("kettle") as Node3D
 	if kettle: kettle.visible = not cooking.has(1)
 
+## SEN-C-225: the cabinet's plates (Stock/dish_1…6) as many as the dishes it keeps; the rack's jars (Stock/jar_1…4, hidden
+## in the art) all show, as the parcel keeps no seasoning stock.
+func sync_stock() -> void:
+	if art == null: return
+	var jars := art.get_node_or_null("SpiceRack/Stock")
+	if jars != null:
+		for i in range(1, JARS + 1):
+			var jar := jars.get_node_or_null("jar_%d" % i) as Node3D
+			if jar: jar.visible = true
+	var stock := art.get_node_or_null("WarmingCabinet/Stock")
+	if stock == null: return
+	var shown := mini(Kitchen.cabinet_count(farm), PLATES)
+	for i in range(1, PLATES + 1):
+		var plate := stock.get_node_or_null("dish_%d" % i) as Node3D
+		if plate: plate.visible = i <= shown
+
 ## The pot node on burner `stove`, or null.
 func pot_node(stove: int) -> Node3D: return _pots.get(stove)
 
@@ -209,6 +250,11 @@ func stove_count() -> int:
 ## done (LOCK-11), the door's `Farm`.
 func _marker(n: String, _view: Dictionary) -> Dictionary:
 	if n == "exit": return {kind = "facility", icon = load("res://assets/p0/icons/door.svg"), name = exit_to}
+	if n == CABINET:
+		var cap := Kitchen.cabinet_cap(rules.get("kitchen", {}), farm)
+		var have := Kitchen.cabinet_count(farm)
+		return {kind = "facility", icon = load("res://assets/p0/icons/cabinet.svg"), name = KitchenCopy.CABINET,
+			fact = KitchenCopy.CABINET_FULL if have >= cap else "%d/%d" % [have, cap]}
 	if n != STOVE: return {}
 	var total := stove_count()
 	var free: int = total - (Kitchen.kitchen(farm).pots as Array).size()
@@ -388,6 +434,7 @@ func _markers_frame() -> void:
 			(_bars[n] as Control).visible = false
 
 func _prompt_point(n: String) -> Vector2:
+	if n == CABINET: return cam.unproject_position(anchor(CABINET).global_position)
 	var badge := anchor("badge_stove") if n == STOVE else anchor("badge_exit")
 	return cam.unproject_position(badge.global_position if badge else anchor(n).global_position)
 
@@ -398,7 +445,7 @@ func prompt_at(screen: Vector2) -> String:
 
 ## A tap on the scene (the touchpad): a prompt or the stove's art walks there; a double tap recenters.
 func tap_scene(screen: Vector2, double := false) -> bool:
-	if _leaving or kitchen.is_open() or _bag != null: return false
+	if _leaving or kitchen.is_open() or _bag != null or _cabinet != null: return false
 	var n := prompt_at(screen)
 	if n == "": n = pick(screen)
 	if n != "":
@@ -411,7 +458,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 ## The bag over the room: the parcel's items in the farm's three-column grid, a dish's line naming its quality and
 ## its Eat key (`Eat · +N Energy`; greyed `Energy full`).
 func open_bag(focus := "") -> void:
-	if _bag != null or farm.is_empty() or kitchen.is_open(): return
+	if _bag != null or _cabinet != null or farm.is_empty() or kitchen.is_open(): return
 	_bag = UiModalPanel.new("Bag", UiArt.bag_end())
 	_bag.name = "BagPanel"
 	_bag.close_requested.connect(close_bag)
@@ -494,6 +541,43 @@ func _on_eat() -> void:
 	else:
 		toast("Energy full" if str(result.get("code", "")) == "ENERGY_FULL" else "That didn't work.")
 
+# ---------------------------------------------------------------- the warming cabinet (SEN-C-225)
+## The cabinet's sheet over the room (P0's COOK-P0-6): its dishes, Eat and Take one; the bottom controls step aside.
+func open_cabinet() -> void:
+	if _cabinet != null or _bag != null or farm.is_empty() or kitchen.is_open() or not has_cabinet(): return
+	_cabinet = CabinetSheet.new(rules, farm, server_now)
+	_cabinet.safe_bottom = _safe_bottom()
+	_cabinet.close_requested.connect(close_cabinet)
+	_cabinet.command.connect(_on_cabinet_command)
+	_ui.add_child(_cabinet)
+	_ui.move_child(_toast, -1)
+	_bar.visible = false
+	set_room_controls(false)
+
+func close_cabinet() -> bool:
+	if _cabinet == null: return false
+	_cabinet.queue_free()
+	_cabinet = null
+	set_room_controls(not kitchen.is_open())
+	return true
+
+func cabinet_open() -> bool: return _cabinet != null
+
+## Eat from the cabinet (`+N Energy`) or take one into the bag (`Bag · Carrot Cake ×2`); a refusal says why.
+func _on_cabinet_command(command: Dictionary) -> void:
+	if busy: return
+	var before := energy_now()
+	var result := await send(command)
+	if not result.get("ok", false):
+		toast("Energy full" if str(result.get("code", "")) == "ENERGY_FULL" else "That didn't work.")
+		return
+	if str(command.type) == "cabinet_take":
+		var item := str(command.item)
+		toast(KitchenCopy.IN_BAG % [KitchenCopy.item_name(item), int(farm.get("bag", {}).get(item, 0))])
+	else:
+		var gain := energy_now() - before
+		toast("+%d Energy" % gain if gain > 0 else "Eaten")
+
 # ---------------------------------------------------------------- leaving
 func leave() -> void:
 	if _leaving: return
@@ -514,6 +598,7 @@ func _pop() -> void:
 func is_back_navigation_locked() -> bool:
 	if kitchen != null and kitchen.back(): return true
 	if close_bag(): return true
+	if close_cabinet(): return true
 	return super.is_back_navigation_locked()
 
 func suspend() -> void:

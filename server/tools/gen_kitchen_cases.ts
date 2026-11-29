@@ -1,6 +1,6 @@
 /**
  * C-224：生成厨房和烹饪小游戏的共用用例，两端各跑一遍，都要等于文件里记的结果：
- * - tests/dynamic_farm/fixtures/kitchen_cases.json：开锅、上报输入、出锅、吃菜、卖菜的命令用例
+ * - tests/dynamic_farm/fixtures/kitchen_cases.json：开锅、上报输入、出锅、吃菜、卖菜的命令用例，SEN-C-225 买厨房升级、保温柜存菜
  *   （server/test/parcels/kitchen.test.ts、tests/dynamic_farm/test_kitchen.gd）；
  * - tests/dynamic_farm/fixtures/cook_game_cases.json：15 道菜 × 有无调料架 × 种子的局面，各配三档自动玩家的输入和判定结果
  *   （server/test/parcels/cook_games.test.ts、tests/dynamic_farm/test_kitchen.gd），用来核对客户端和服务端生成的局面、判定逐条一致。
@@ -130,6 +130,55 @@ const sell = (item: string, count: number): FarmCommand => ({ type: 'sell', item
 add('dishes sell at Jasmine’s for the recipe price of their quality', home({ dish_custard_roll: 1, 'dish_custard_roll@good': 1, 'dish_custard_roll@perfect': 2 }),
   [sell('dish_custard_roll', 1), sell('dish_custard_roll@good', 1), sell('dish_custard_roll@perfect', 2)], T0);
 
+// ------------------------------------------------------------------ SEN-C-225 厨房升级（在 Scott 处买）
+const buy = (upgrade: string): FarmCommand => ({ type: 'buy_kitchen_upgrade', upgrade }) as FarmCommand;
+/** 农场 level 级、手里 coins 金币，bag 里另加的东西（木材、石头）。 */
+function ready(level: number, coins: number, bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}): ParcelFarmState {
+  const s = home(bag, kitchen);
+  s.level = level;
+  s.coins = coins;
+  return s;
+}
+add('the spice rack at Lv3: 800 coins, 10 Timber and 10 Stone taken, built at once', ready(3, 900, { wood: 12, stone: 10 }), [buy('spice_rack')], T0);
+add('the spice rack below Lv3 is refused naming the level', ready(2, 900, { wood: 12, stone: 10 }), [buy('spice_rack')], T0);
+add('short of Timber: refused, nothing taken', ready(3, 900, { wood: 6, stone: 10 }), [buy('spice_rack')], T0);
+add('short of Stone after Timber: refused naming Stone', ready(3, 900, { wood: 10, stone: 9 }), [buy('spice_rack')], T0);
+add('short of coins: refused after the materials', ready(3, 799, { wood: 10, stone: 10 }), [buy('spice_rack')], T0);
+add('a kitchen upgrade can be bought once', ready(3, 900, { wood: 10, stone: 10 }, { upgrades: UP('spice_rack') }), [buy('spice_rack')], T0);
+add('bought twice in one batch: the second is refused and the batch with it', ready(3, 2000, { wood: 30, stone: 30 }), [buy('spice_rack'), buy('spice_rack')], T0);
+add('no cottage, no kitchen to upgrade', (() => { const s = ready(3, 900, { wood: 10, stone: 10 }); s.buildings = []; s.house = null; return s; })(),
+  [buy('spice_rack')], T0);
+add('an unknown upgrade is refused', ready(5, 9000, { wood: 99, stone: 99 }), [buy('pantry')], T0);
+add('the warming cabinet needs Lv4', ready(3, 5000, { wood: 99, stone: 99 }), [buy('warming_cabinet')], T0);
+add('the kitchen wing needs Lv5', ready(4, 5000, { wood: 99, stone: 99 }), [buy('extension')], T0);
+add('at Lv5 all three in any order: 5,300 coins, 70 Timber, 55 Stone', ready(5, 5300, { wood: 70, stone: 55 }),
+  [buy('extension'), buy('spice_rack'), buy('warming_cabinet')], T0);
+add('the kitchen wing just bought: the second stove cooks in the same batch', ready(5, 3000, { wood: 40, stone: 30, crop_carrot: 4 }),
+  [buy('extension'), cook('carrot_cake', 1), cook('carrot_cake', 2)], T0);
+
+// ------------------------------------------------------------------ SEN-C-225 保温柜存菜
+{
+  const c = cooking('carrot_cake', { crop_carrot: 2 }, { upgrades: UP('warming_cabinet') });
+  add('with the warming cabinet a collected dish goes into the cabinet', c.s,
+    [{ type: 'cook_inputs', stove: 1, inputs: c.inputs[0] } as FarmCommand, { type: 'collect_dish', stove: 1 } as FarmCommand], c.pot.ready_at);
+  const full = saved(c.s);
+  full.kitchen.cabinet = { dish_herbal_tea: 4, 'dish_grilled_fish@good': 2 };
+  add('a full cabinet (6): the dish goes into the bag', full, [{ type: 'collect_dish', stove: 1 } as FarmCommand], c.pot.ready_at);
+}
+{
+  const c = cooking('carrot_cake', { crop_carrot: 2 });
+  add('without the warming cabinet the dish goes into the bag as before', c.s, [{ type: 'collect_dish', stove: 1 } as FarmCommand], c.pot.ready_at);
+}
+const stocked = (energy: number) => home({}, { upgrades: UP('warming_cabinet'), cabinet: { 'dish_custard_roll@good': 2, dish_herbal_tea: 1 } }, energy);
+add('eat from the cabinet: one taken from the cabinet, the Energy as from the bag', stocked(100),
+  [{ type: 'eat', item: 'dish_custard_roll@good', from: 'cabinet' } as FarmCommand], T0);
+add('eating from the cabinet counts against the same day and the same dish', stocked(0),
+  [{ type: 'eat', item: 'dish_custard_roll@good', from: 'cabinet' } as FarmCommand, { type: 'eat', item: 'dish_custard_roll@good', from: 'cabinet' } as FarmCommand], T0);
+add('a dish only in the bag is not in the cabinet', home({ dish_carrot_cake: 1 }, { upgrades: UP('warming_cabinet') }, 100),
+  [{ type: 'eat', item: 'dish_carrot_cake', from: 'cabinet' } as FarmCommand], T0);
+add('Take one: a cabinet dish into the bag', stocked(100), [{ type: 'cabinet_take', item: 'dish_herbal_tea' } as FarmCommand], T0);
+add('Take one of a dish the cabinet does not hold is refused', stocked(100), [{ type: 'cabinet_take', item: 'dish_carrot_cake' } as FarmCommand], T0);
+
 // ------------------------------------------------------------------ 结果
 for (const c of cases) {
   const r = applyFarmCommands(rules, saved(c.farm), c.commands, c.now);
@@ -137,7 +186,7 @@ for (const c of cases) {
     : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} };
 }
 writeFileSync(path.join(FIXTURES, 'kitchen_cases.json'), `${JSON.stringify({
-  _note: 'C-224 kitchen: cooking on the cottage stoves, reporting a minigame’s inputs, collecting (the server replays the inputs on the pot’s saved plan), eating (the day’s cap, the same dish halving, 50 over Max), selling dishes. Each case runs through server/src/parcels/farm.ts (server/test/parcels/kitchen.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_kitchen.gd); both must give `expect`. Generated by server/tools/gen_kitchen_cases.ts with the owner’s numbers (SEN-Q-342).',
+  _note: 'C-224 kitchen: cooking on the cottage stoves, reporting a minigame’s inputs, collecting (the server replays the inputs on the pot’s saved plan), eating (the day’s cap, the same dish halving, 50 over Max), selling dishes; SEN-C-225 buying the kitchen upgrades at Scott’s and the warming cabinet keeping dishes. Each case runs through server/src/parcels/farm.ts (server/test/parcels/kitchen.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_kitchen.gd); both must give `expect`. Generated by server/tools/gen_kitchen_cases.ts with the owner’s numbers (SEN-Q-342).',
   cases,
 }, null, 1)}\n`);
 
