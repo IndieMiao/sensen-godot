@@ -21,8 +21,8 @@ extends Node
 ##                        at zoom 0.6, 1 and 1.4 (user://shots/opt-<option>-zoom<z>.png), then the app quits.
 ##   {"mode": "scene_split"} C-269: the measure field and walk, sway on, `phase_s` each: the game as it is, then without
 ##                        one part of the rest of the scene at a time (SCENE_SPLIT: the sun's shadow, the ground, the
-##                        scenery, the meadow, the sky, the HUD). What split leaves out, for the GPU without counters;
-##                        a diagnosis only, never a shipped setting.
+##                        scenery, the meadow, the sky, the HUD), and half resolution and coarse LODs alone and paired.
+##                        What split leaves out, for the GPU without counters; a diagnosis only, never a shipped setting.
 ## Every measured phase also logs Godot's TIME_PROCESS, the longest main-loop step of each second, averaged
 ## (`script_peak_ms_avg`) and at most (`script_peak_ms_max`): that step includes submitting the frame and waiting for
 ## the swapchain, so it follows the longest frame whatever made it long. The frames of 34 ms or more (two vsync
@@ -88,9 +88,13 @@ const OPTIONS := [["game", {}], ["msaa_2x", {"msaa": Viewport.MSAA_2X}], ["msaa_
 	["hard_shadows", {"shadows": RenderingServer.SHADOW_QUALITY_HARD}], ["auto_lod", {"lod_bias": 1.0}],
 	["coarse_lod", {"lod_bias": 0.25}]]
 const OPTION_SHOT_ZOOMS := [0.6, 1.0, 1.4]
-## C-269 scene split: [phase, part left out] (`_cut`); "" is the game as it is.
-const SCENE_SPLIT := [["game", ""], ["no_shadow", "shadow"], ["no_ground", "ground"], ["no_scenery", "scenery"],
-	["no_meadow", "meadow"], ["no_sky", "sky"], ["no_hud", "hud"]]
+## C-269 scene split: [phase, part left out (`_cut`; "" none), 3D resolution scale, OPTIONS-style changes]. The last
+## phases pair fewer vertices (coarse LODs) with fewer pixels (half resolution): when the GPU waits on both, only the
+## pair saves much.
+const SCENE_SPLIT := [["game", "", 1.0, {}], ["no_shadow", "shadow", 1.0, {}], ["no_ground", "ground", 1.0, {}],
+	["no_scenery", "scenery", 1.0, {}], ["no_meadow", "meadow", 1.0, {}], ["no_sky", "sky", 1.0, {}], ["no_hud", "hud", 1.0, {}],
+	["half_res", "", 0.5, {}], ["coarse_lod", "", 1.0, {"lod_bias": 0.25}], ["coarse_lod_half_res", "", 0.5, {"lod_bias": 0.25}],
+	["no_shadow_half_res", "shadow", 0.5, {}]]
 ## Option shots wait this long first (s), past the welcome gifts' flight across the screen.
 const OPTION_SHOTS_AFTER_S := 4.0
 ## A frame this long or longer missed at least two vsync intervals at 60 Hz (V-885's count).
@@ -312,7 +316,7 @@ func _start_measure() -> void:
 	if str(config.mode) == "scene_split":
 		for step: Array in SCENE_SPLIT:
 			t += float(config.phase_s)
-			phases.append({"name": step[0], "sway": true, "cut": step[1], "until": t})
+			phases.append({"name": step[0], "sway": true, "cut": step[1], "scale": step[2], "option": step[3], "until": t})
 	elif split:
 		for step: Array in SPLIT:
 			t += float(config.phase_s)
