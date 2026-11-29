@@ -435,6 +435,7 @@ func _markers_frame() -> void:
 			bar.text = str(m.name)
 			bar.fact = str(m.get("fact", ""))
 			bar.status = int(m.get("status", -1))
+			bar.side = strip_side(bar, at, area)
 			bar.anchor_at(at)
 			if not bar.visible:
 				bar.set_openness(0.0)
@@ -448,6 +449,17 @@ func _markers_frame() -> void:
 		if not marks.has(n):
 			(_icons[n] as Control).visible = false
 			(_bars[n] as Control).visible = false
+
+## Which way an open strip runs: to the right as before, flipped at the screen's edge as P0's strips (P0Ui._name_bar_side
+## ①, 不知火舞 on #59: the whole strip on screen with SPACE_ROW to spare; if neither side fits, the roomier one). SEN-C-271:
+## the opening shot that takes in the cabinet puts the door's button near the right edge, where `Farm` ran off it.
+static func strip_side(bar: UiWorldNameBar, at: Vector2, area: Rect2) -> int:
+	var spare := func(d: int) -> float:
+		var r := bar.rect_for(at, d)
+		return minf(r.position.x - area.position.x, area.end.x - r.end.x) - UiTokens.SPACE_ROW
+	var right: float = spare.call(UiWorldNameBar.Dir.RIGHT)
+	if right >= 0.0: return UiWorldNameBar.Dir.RIGHT
+	return UiWorldNameBar.Dir.LEFT if spare.call(UiWorldNameBar.Dir.LEFT) > right else UiWorldNameBar.Dir.RIGHT
 
 func _prompt_point(n: String) -> Vector2:
 	if n == CABINET: return cam.unproject_position(anchor(CABINET).global_position)

@@ -286,6 +286,12 @@ func _cabinet_camera(router: Node, store: RefCounted) -> void:
 	_check(on_screen.call("badge_exit"), "… and the door's button (%s)" % shown.call("badge_exit"))
 	var feet: Vector2 = room.cam.unproject_position(room.actor.position)
 	_check(feet.x > 0.0 and feet.x < view.x and feet.y > 0.0 and feet.y < view.y, "… with the player (%s)" % feet)
+	var strip: UiWorldNameBar = room._bars.get("exit")
+	_check(strip != null and strip.visible and strip.side == UiWorldNameBar.Dir.LEFT
+		and strip.full_rect().position.x >= 0.0 and strip.full_rect().end.x <= view.x,
+		"the door's strip near the right edge opens to the left, whole on screen (%s)" % [strip.full_rect() if strip else null])
+	_check(room.strip_side(strip, Vector2(60, 400), Rect2(Vector2.ZERO, view)) == UiWorldNameBar.Dir.RIGHT,
+		"… and to the right where it fits, as before")
 	_check(room.tap_scene(shown.call("use_warming_cabinet")), "a tap on the cabinet's button")
 	_check(await _wait_for(func(): return room.cabinet_open()), "the sheet opens at the cabinet")
 	_check(await _wait_for(func(): return room._shot_k >= 0.999, 3.0) and str(room._shot.get("anchor", "")) == "use_warming_cabinet",
