@@ -19,6 +19,10 @@ extends Node
 ##                        so the game takes none of them (C-267#40); only the QA applies them.
 ##   {"mode": "option_shots"} C-267: the measure field, the player standing at the start, sway off: a still per option
 ##                        at zoom 0.6, 1 and 1.4 (user://shots/opt-<option>-zoom<z>.png), then the app quits.
+##   {"mode": "scene_split"} C-269: the measure field and walk, sway on, `phase_s` each: the game as it is, then without
+##                        one part of the rest of the scene at a time (SCENE_SPLIT: the sun's shadow, the ground, the
+##                        scenery, the meadow, the sky, the HUD). What split leaves out, for the GPU without counters;
+##                        a diagnosis only, never a shipped setting.
 ## Every measured phase also logs Godot's TIME_PROCESS, the longest main-loop step of each second, averaged
 ## (`script_peak_ms_avg`) and at most (`script_peak_ms_max`): that step includes submitting the frame and waiting for
 ## the swapchain, so it follows the longest frame whatever made it long. The frames of 34 ms or more (two vsync
@@ -42,6 +46,8 @@ extends Node
 ## C-269: a JSON line longer than LOG_PART_CHARS goes out as `<TAG> PART i/n <slice>` lines, the slices in order
 ## (vivo's logcat cuts a line at about 1000 characters); joined they are the JSON the one line would have carried.
 ## The script also runs on builds before C-267 (no ParcelCropArt.LOD_BIAS): there the game's chunks are at Godot's bias 1.
+## C-269: the game's 3D MSAA is the one the parcel set on the viewport (dynamic_farm.gd's 2× lease), not the project's 4×;
+## every phase and the summary carry Godot's video, texture and buffer memory (`*_mem_mb`).
 ## `vsync` (true) false asks for an uncapped frame rate; `quit` (false) true ends a measured run when it is done. Staged only by gather_qa_apk.sh with
 ## GATHER_QA_ENTRY=sway; never the main scene of a delivered package.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -71,7 +77,8 @@ const SHOT_SETTLE_FRAMES := 6
 ## (dry and wet blocks), "collars" (the contact pads under them).
 const SPLIT := [["all", [], 1.0], ["no_plants", ["plants"], 1.0], ["no_soil", ["soil"], 1.0], ["no_collars", ["collars"], 1.0],
 	["no_crop_art", ["plants", "soil", "collars"], 1.0], ["half_res", [], 0.5]]
-## C-267 GPU-load options: [name, what changes]. `msaa`: the 3D MSAA (the project's is 4×); `shadows`: the sun's soft
+## C-267 GPU-load options: [name, what changes]. `msaa`: the 3D MSAA (the project's is 4×, the parcel's 2×, so since
+## C-269 `msaa_2x` is the game as it is; C-267's runs had "game" at 4×); `shadows`: the sun's soft
 ## shadow filter (the project's is SOFT_LOW); `lod_bias`: the crop layers' chunks draw carrot_stages.glb's imported
 ## LODs as Godot picks them with this bias (1: its default, the project's 1 px threshold; smaller: coarser) instead of
 ## ParcelCropArt.LOD_BIAS (always full detail).
@@ -79,6 +86,9 @@ const OPTIONS := [["game", {}], ["msaa_2x", {"msaa": Viewport.MSAA_2X}], ["msaa_
 	["hard_shadows", {"shadows": RenderingServer.SHADOW_QUALITY_HARD}], ["auto_lod", {"lod_bias": 1.0}],
 	["coarse_lod", {"lod_bias": 0.25}]]
 const OPTION_SHOT_ZOOMS := [0.6, 1.0, 1.4]
+## C-269 scene split: [phase, part left out] (`_cut`); "" is the game as it is.
+const SCENE_SPLIT := [["game", ""], ["no_shadow", "shadow"], ["no_ground", "ground"], ["no_scenery", "scenery"],
+	["no_meadow", "meadow"], ["no_sky", "sky"], ["no_hud", "hud"]]
 ## Option shots wait this long first (s), past the welcome gifts' flight across the screen.
 const OPTION_SHOTS_AFTER_S := 4.0
 ## A frame this long or longer missed at least two vsync intervals at 60 Hz (V-885's count).
@@ -127,6 +137,9 @@ var physics_us := 0
 var physics_begin_us := 0
 ## The pipeline counters as last read.
 var pipelines_seen := {}
+## C-269: the viewport's 3D MSAA when the parcel was ready (the game's), and what the scene split changes, as it found it.
+var game_msaa := -1
+var cut_saved := {}
 
 func _ready() -> void:
 	# C-267: first in every _process / _physics_process pass; the marker child is last.
@@ -233,6 +246,7 @@ func _process(delta: float) -> void:
 	if not started:
 		if farming == null or not farming.loaded() or not bool(scene.get("_ready_sent")): return
 		started = true
+		game_msaa = get_viewport().msaa_3d
 		started_us = Time.get_ticks_usec()
 		last_us = started_us
 		if str(config.mode) == "record": _start_record()
@@ -291,8 +305,12 @@ func _set_sway(on: bool) -> void:
 func _start_measure() -> void:
 	var t := float(config.warmup_s)
 	var split := str(config.mode) == "split"
-	phases.append({"name": "warmup", "sway": split or str(config.mode) == "options", "until": t})
-	if split:
+	phases.append({"name": "warmup", "sway": split or str(config.mode) in ["options", "scene_split"], "until": t})
+	if str(config.mode) == "scene_split":
+		for step: Array in SCENE_SPLIT:
+			t += float(config.phase_s)
+			phases.append({"name": step[0], "sway": true, "cut": step[1], "until": t})
+	elif split:
 		for step: Array in SPLIT:
 			t += float(config.phase_s)
 			phases.append({"name": step[0], "sway": true, "hide": step[1], "scale": step[2], "until": t})
@@ -313,6 +331,7 @@ func _begin_phase(index: int) -> void:
 	_show_layers(phases[index].get("hide", []))
 	get_viewport().scaling_3d_scale = float(phases[index].get("scale", 1.0))
 	_apply_option(phases[index].get("option", {}))
+	_cut(phases[index].get("cut", ""))
 	samples = {"frame": PackedFloat32Array(), "gpu": PackedFloat32Array(), "cpu": PackedFloat32Array(),
 		"fps": PackedFloat32Array(), "draws": PackedFloat32Array(), "primitives": PackedFloat32Array(),
 		"process": PackedFloat32Array(), "since": clock, "next_fps": clock + 1.0,
@@ -361,8 +380,9 @@ func _measure_step(frame_ms: float, process_ms: float, physics_ms: float) -> voi
 	_show_layers([])
 	get_viewport().scaling_3d_scale = 1.0
 	_apply_option({})
+	_cut("")
 	var summary := {"mode": config.mode, "vsync": config.vsync, "carrots": carrots,
-		"crop_instances": farming.get("_crop_art").counts(), "phases": results,
+		"crop_instances": farming.get("_crop_art").counts(), "phases": results, "memory": _memory(),
 		"renderer": RenderingServer.get_current_rendering_method(), "driver": RenderingServer.get_current_rendering_driver_name(),
 		"adapter": RenderingServer.get_video_adapter_name(), "window": DisplayServer.window_get_size()}
 	var file := FileAccess.open(RESULT_PATH, FileAccess.WRITE)
@@ -388,6 +408,7 @@ func _finish_phase() -> void:
 		"process_ms_avg": _mean(samples.node_process), "process_ms_max": _percentile(samples.node_process, 1.0),
 		"physics_ms_avg": _mean(samples.physics), "physics_ms_max": _percentile(samples.physics, 1.0), "slowest": samples.slowest,
 		"pipelines": samples.pipelines}
+	result.merge(_memory())
 	results.append(result)
 	_log("CROP_SWAY_FPS", result)
 
@@ -487,7 +508,7 @@ func _record_step() -> void:
 ## Options (C-267): applies `option` (an OPTIONS entry's changes; {} is the game as it is) to the viewport, the sun's
 ## shadow filter and the crop layers' chunks.
 func _apply_option(option: Dictionary) -> void:
-	get_viewport().msaa_3d = int(option.get("msaa", ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")))
+	get_viewport().msaa_3d = int(option.get("msaa", game_msaa if game_msaa >= 0 else get_viewport().msaa_3d))
 	RenderingServer.directional_soft_shadow_filter_set_quality(int(option.get("shadows",
 		ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))))
 	var art = farming.get("_crop_art")
@@ -499,6 +520,30 @@ func _apply_option(option: Dictionary) -> void:
 		if "lod_bias" in layer: layer.lod_bias = bias
 		else:
 			for batch: MultiMeshInstance3D in layer.chunks.values(): batch.lod_bias = bias
+
+## Scene split (C-269): leaves out `part` of the scene ("" nothing): the sun's shadow, the ground, the scenery (props
+## and the core's obstacles), the meadow, the sky (a plain background instead) or the HUD. What an earlier call left
+## out comes back as it was first found.
+func _cut(part: String) -> void:
+	var sun: DirectionalLight3D = scene.find_children("*", "DirectionalLight3D", false, false)[0]
+	var env: Environment = (scene.get("_environment") as WorldEnvironment).environment
+	var nodes := {"ground": [scene.get("_ground")], "scenery": [scene.get("_props"), scene.get_node_or_null("CoreObstacles")],
+		"meadow": [scene.get_node_or_null("MeadowDrifts")], "hud": [scene.get("_canvas")]}
+	if cut_saved.is_empty():
+		cut_saved = {"shadow": sun.shadow_enabled, "sky": env.background_mode}
+		for key: String in nodes: cut_saved[key] = nodes[key].map(func(node): return node != null and node.visible)
+	sun.shadow_enabled = bool(cut_saved.shadow) and part != "shadow"
+	env.background_mode = Environment.BG_COLOR if part == "sky" else int(cut_saved.sky)
+	for key: String in nodes:
+		for i in nodes[key].size():
+			if nodes[key][i] != null: nodes[key][i].visible = bool(cut_saved[key][i]) and key != part
+
+## C-269: Godot's own count of the GPU memory it holds (MB).
+static func _memory() -> Dictionary:
+	var mb := func(info: int): return snappedf(RenderingServer.get_rendering_info(info) / 1048576.0, 0.1)
+	return {"video_mem_mb": mb.call(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED),
+		"texture_mem_mb": mb.call(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED),
+		"buffer_mem_mb": mb.call(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED)}
 
 ## C-269: prints `tag` and `value` as JSON on one line, or in LOG_PART_CHARS slices (`<tag> PART i/n`) when longer.
 static func _log(tag: String, value: Variant) -> void:

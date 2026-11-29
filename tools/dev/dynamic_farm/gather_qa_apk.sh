@@ -44,7 +44,8 @@
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
 # run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), split
 # (C-265: the measure field's GPU time split between the crop layers, release), options (C-267: the GPU-load options
-# measured one after another, release), record (frames for the review video, debug export so run-as can pull them),
+# measured one after another, release), scene_split (C-269: the GPU time without one part of the rest of the scene at
+# a time, release), record (frames for the review video, debug export so run-as can pull them),
 # shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
 # GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
@@ -82,7 +83,7 @@ sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=Dy
 *) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
-case $sway_mode in measure | baseline | split | options | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, record, shots or option_shots' ;; esac
+case $sway_mode in measure | baseline | split | options | scene_split | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, scene_split, record, shots or option_shots' ;; esac
 # Only the sway's frame-rate runs use the release template; everything else stays a debug export.
 export_mode=--export-debug
 [[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots || $sway_mode == option_shots ]] || export_mode=--export-release
