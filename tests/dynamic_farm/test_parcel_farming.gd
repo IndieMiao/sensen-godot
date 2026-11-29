@@ -759,6 +759,13 @@ func _crop_redraws() -> void:
 	_check(art.rewritten == 4 * 3 + 1 and art.counts().stages == [0, 1, 0, 0, 0, 0, 63],
 		"redraws: the first draw writes every chunk (4 wet, 4 collar, 4 + 1 plant): %d" % art.rewritten)
 	_check(art.next_change_ms == T0 + 12000, "redraws: the next change is the young carrot's emergence at 12 s")
+	# C-267: carrot_stages.glb carries Godot's LODs, but every chunk keeps the full meshes (owner's call to change).
+	var chunks: Array = []
+	for layer in [art._contact, art._soil[CropArt.WET], art._stages[1], art._stages[CropArt.MATURE]]: chunks.append_array(layer.chunks.values())
+	var maturity := art._stages[CropArt.MATURE].mesh as ArrayMesh
+	_check(not chunks.is_empty() and chunks.all(func(batch: MultiMeshInstance3D): return batch.lod_bias == CropArt.LOD_BIAS)
+		and not (RenderingServer.mesh_get_surface(maturity.get_rid(), 0).get("lods", []) as Array).is_empty(),
+		"C-267: the carrot meshes have LODs and every chunk draws them at full detail (lod_bias %s)" % CropArt.LOD_BIAS)
 	var before := [art._soil_at.duplicate(), art._collar_at.duplicate(), art._plant_at.duplicate()]
 	art.sync(soil, crops, T0 + 11500)
 	_check(art.rewritten == 0 and [art._soil_at, art._collar_at, art._plant_at] == before, "redraws: the same field rewrites nothing")

@@ -99,12 +99,11 @@ static func step(farm: Dictionary, now_ms: int, finished := false) -> String:
 	var crops: Dictionary = farm.get("crops", {})
 	# A ripe carrot comes first (Harvest), also with another carrot already in the bag; a dry one asks for the well
 	# or for water.
-	var ripe := false
+	# C-267: the first ripe one decides (the scene asks four times a second; a full field has 781 crops).
 	var dry := false
 	for key: String in crops:
-		ripe = ripe or int(crops[key].get("ripe_at", 0)) <= now_ms
+		if int(crops[key].get("ripe_at", 0)) <= now_ms: return "harvest"
 		dry = dry or ParcelFarm.is_dry(crops[key])
-	if ripe: return "harvest"
 	if dry:
 		if not ParcelFarm.wells(ParcelFarm.rules(), farm).is_empty():
 			return "water_pail" if int(farm.get("pail_water", 0)) > 0 else "water"

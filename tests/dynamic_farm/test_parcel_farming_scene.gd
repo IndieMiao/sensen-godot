@@ -486,6 +486,25 @@ func _first_visit() -> void:
 	await create_timer(farming.get_script().REDRAW_S * 3).timeout
 	_check(farming._crop_art.syncs == syncs and farming._crop_art.next_change_ms == ParcelFarm.NEVER,
 		"C-265: a still field with only a ripe carrot is not redrawn every 0.25 s")
+	# C-267: the same save dictionary is not compared again; an equal copy is compared once and not redrawn; a changed
+	# one is redrawn.
+	_check(is_same(farming._farm_matched, farming.farm) and farming._matches_drawn(), "C-267: the drawn save is remembered by identity")
+	var kept: Dictionary = farming.farm
+	farming.farm = kept.duplicate(true)
+	farming._draw_crops()
+	_check(farming._crop_art.syncs == syncs and is_same(farming._farm_matched, farming.farm),
+		"C-267: an equal copy of the save is compared once, then remembered, and not redrawn")
+	var changed: Dictionary = kept.duplicate(true)
+	changed.crops.erase(changed.crops.keys()[0])
+	farming.farm = changed
+	farming._draw_crops()
+	_check(farming._crop_art.syncs == syncs + 1 and farming._crop_art.counts().stages == [1, 0, 0, 0, 0, 0, 0],
+		"C-267: a changed save is still redrawn: %s" % [farming._crop_art.counts()])
+	farming.farm = kept
+	farming._draw_crops()
+	_check(farming._crop_art.syncs == syncs + 2 and farming._crop_art.counts().stages == [0, 0, 0, 0, 0, 0, 1],
+		"C-267: and the original save draws its ripe carrot again")
+	syncs = farming._crop_art.syncs
 	# C-141: walk off, then into the ripe carrot.
 	var plant: Vector3 = walk.point(cell)
 	_check(farming.sway and farming._crop_art.ripe_layer(farming.get_script().CropArt.MATURE), "C-141: crop sway is on by default, the mature stage sways")
