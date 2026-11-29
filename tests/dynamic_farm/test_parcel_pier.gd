@@ -34,6 +34,8 @@ const GUIDES := ["Tap to cast · tap again when a fish bites", "Hold to reel · 
 var checks := 0
 var failures := 0
 var _start := 0
+## C-279: the save's clock this far ahead of the run's (a stretch of time gone by without the game playing it out).
+var _shift_ms := 0
 ## C-261: game time the waits may take. Walking to an edge point, a command's reply (the read's: _read_s); a whole reel: the bite (at most bite_min_ms + bite_spread_ms after the cast) + the hook (auto_play hooks 0.3 s in) +
 ## at most reel.max_steps × reel.step_ms (30 s) + the reply.
 const WALK_S := 30.0
@@ -267,7 +269,74 @@ func _run() -> void:
 	await _reel_clock_ahead(false)
 	await _reel_clock_ahead(true)
 	await _reel_past_deadline()
+	for kind in ["read", "past_deadline_sure", "past_deadline_plain", "already"]: await _lost_cast(kind)
 	_finish(router, real_router)
+
+## C-279 (SEN-C-238's V-963): the cast went through on the server (the line in, 5 Energy spent) but its answer was lost
+## (NETWORK). `kind`:
+##   read                 the panel's read at once shows the line: it fishes on it (a new account's sure bite: it lands);
+##   past_deadline_sure   that read fails too ("Couldn't reach the server. Tap Cast to retry.") and the next Cast comes past
+##                        the line's deadline: it reads first and fishes on the sure bite, which lands (before, the cast
+##                        went over it: given up, nothing back, the sure bite spent — bites 0 → 1 — and 5 more Energy);
+##   past_deadline_plain  the same past the two sure bites: the line's bite went unhooked, a missed bite (a failed reel,
+##                        all 5 back in the newbie period), not given up;
+##   already              the next Cast goes out on the old save all the same (as when a read came before the lost cast
+##                        went through): the server says ALREADY_CASTING with the line, and the panel fishes on it.
+## Each way the save took one cast, nothing was given up, and the chip ends on the save's Energy. No copy changes.
+func _lost_cast(kind: String) -> void:
+	var tag := "lost cast, %s" % kind
+	var store := _flaky("lost_" + kind)
+	var rules := ParcelFarm.rules()
+	var f: Dictionary = rules.fishing
+	var bites := 2 if kind == "past_deadline_plain" else 0
+	var inner: RefCounted = store.inner
+	var farm: Dictionary = inner._load().farm
+	farm.bag["rod_starter"] = 1
+	farm["fishing"] = {"cast": null, "casts": bites, "caught": {}, "landed_at": null, "gifted_at": T0 - 86400000,
+		"bought": {"day": null, "counts": {}}, "last": null, "bites": bites}
+	inner._save(farm, 4)
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	var panel: Node = pier.panel
+	var chip: UiEnergyChip = pier.energy_chip
+	var full := chip.energy
+	store.lose_sends = 1
+	if kind != "read": store.fail_reads = 1
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "%s: a tap on the water" % tag)
+	await _until(func() -> bool: return panel.visible and not panel.busy and panel.phase != "casting", WALK_S + REPLY_S)
+	var held = Fishing.fishing_of(inner._load().farm.fishing).cast
+	_check(held is Dictionary and store.sent == ["cast_line"], "%s: the server took the cast (sent %s)" % [tag, store.sent])
+	if kind == "read":
+		_check(panel.phase in ["waiting", "hook"] and held is Dictionary and int(panel._line.get("at", -1)) == int(held.at)
+			and panel._sure and chip.energy == full - int(f.cast_energy),
+			"%s: the read at once shows the line and the panel fishes on it, the chip %d → %d (%s)" % [tag, full, chip.energy, panel.phase])
+	else:
+		_check(panel.phase == "ready" and panel._status.text == str(panel.LINES.unreachable) and chip.energy == full,
+			"%s: the read failed too: 'Couldn't reach the server', the chip still on the old save (%s, %d)" % [tag, panel._status.text, chip.energy])
+		if kind == "already":
+			panel._unsure = false
+		elif held is Dictionary:
+			_shift_ms = Fishing.deadline(f, held) - int(inner.now_ms.call()) + 1000
+		panel._action()
+		await _until(func() -> bool: return panel.phase in ["waiting", "hook", "playing", "result"], REPLY_S)
+		_check(panel.phase in ["waiting", "hook", "playing", "result"] and not "cancel_line" in store.sent,
+			"%s: the next Cast fishes on the server's line (%s, sent %s)" % [tag, panel.phase, store.sent])
+	await _until(func() -> bool: return panel.phase == "result" and not panel.busy, REEL_S)
+	var saved: Dictionary = inner._load().farm
+	var fs := Fishing.fishing_of(saved.fishing)
+	var want := "escaped" if kind == "past_deadline_plain" else "landed"
+	var refund := int(f.cast_energy) if kind == "past_deadline_plain" else 0
+	_check(panel.phase == "result" and fs.cast == null and int(fs.casts) == bites + 1 and int(fs.bites) == bites + 1 and fs.last is Dictionary
+		and str(fs.last.result) == want and int(fs.last.refund) == refund and not "cancel_line" in store.sent,
+		"%s: one cast on the save, %s, %d back (casts %d, bites %d, %s, sent %s)" % [tag, want, refund, int(fs.casts), int(fs.bites), str(fs.last), store.sent])
+	var head := str(panel.LINES.escaped_head) if kind == "past_deadline_plain" else str(panel.LINES.caught_head)
+	_check(panel._notice_heading.text == head, "%s: the notice as before (%s)" % [tag, panel._notice_heading.text])
+	var server_e := int(ParcelFarm.settle_energy(rules, saved.duplicate(true), int(inner.now_ms.call())).value)
+	_check(chip.energy == server_e and int(pier.energy_now().value) == server_e,
+		"%s: the chip ends on the save's Energy (%d, save %d)" % [tag, chip.energy, server_e])
+	await _drop(pier)
+	_shift_ms = 0
 
 ## A pier on a save past its two sure bites (or, `bites` 0, a new account's first), with a rod, the device reckoning the
 ## server's clock `skew_ms` ahead of it; `welcomed_ago_ms` before T0 the parcel was first entered (newbie period or not).
@@ -456,7 +525,7 @@ func _flaky(tag: String) -> FlakyStore:
 	DirAccess.make_dir_recursive_absolute(dir)
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	var store := LocalStore.new(PARCEL, dir)
-	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start
+	store.now_ms = func() -> int: return T0 + Time.get_ticks_msec() - _start + _shift_ms
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {},
 		"welcomed_at": T0 - 86400000, "coins": 40}), 3)
 	return FlakyStore.new(store)

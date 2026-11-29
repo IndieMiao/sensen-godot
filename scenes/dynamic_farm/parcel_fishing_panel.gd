@@ -9,6 +9,10 @@ extends P0FishingPanel
 ## failed reel, not giving up: it sends `reel_line` hooked just after the window (got away, 3 back — 5 in the newbie
 ## period), once the server's clock is past the window too; turned down as early, again until this cast's deadline (C-275).
 ## A reel's trace turned down as early is sent again the same way (C-278).
+## C-279: a cast whose answer was lost (NETWORK) may be in the water all the same, its Energy spent: the panel reads the save
+## at once, and before the next cast while that read has not come in (`_unsure`), and fishes on the line the server holds
+## (as on ALREADY_CASTING) instead of casting over it — a cast over it would take it in as given up (C-260: nothing back, a
+## sure bite of C-252 spent on it).
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
@@ -64,6 +68,8 @@ var _hook_ms := 0
 ## When Hook was tapped (this device's clock), -1 before; the reel starts once the cast shows its tier and seed.
 var _hook_at := -1
 var _revealing := false
+## C-279: the last cast's answer was lost and no read since has shown whether the server holds the line.
+var _unsure := false
 ## C-268: an empty strip along the top of the hint line over the thumb key (kept in place whether the hint shows or not):
 ## the pier's toasts sit above it while the panel is open, so a toast (the Starter Rod's on a cast that read the save
 ## again) never lies under the Wait / Hook key.
@@ -130,19 +136,51 @@ func _parcel_cast() -> void:
 	_show_notice(LINES.casting)
 	cast_started.emit()
 	_refresh_button()
+	# C-279: the last cast's answer was lost: the save first, and the line it shows is fished on. Unread, nothing is sent
+	# (on the old save the cast would be refused, or take that line in as given up).
+	if _unsure:
+		var read: Dictionary = await host.read_line()
+		if not is_inside_tree() or not visible:
+			busy = false
+			return
+		if read.get("ok", false): _unsure = false
+		if _unsure or _fishing().cast is Dictionary:
+			busy = false
+			if _unsure: _refused(read)
+			else: _take_line()
+			return
 	var bait = host.selected_bait()
 	var commands := []
 	# A line still in the water (the app closed while fishing): line it in, in the same batch, before casting again.
 	if _fishing().cast != null: commands.append({"type": "cancel_line"})
 	commands.append({"type": "cast_line", "bait": bait})
 	var result: Dictionary = await host.send(commands)
+	if not is_inside_tree() or not visible:
+		busy = false
+		return
+	var code := str(result.get("code", ""))
+	if not result.get("ok", false) and code == "NETWORK":
+		# The answer is lost, perhaps not the cast: the save at once shows whether the line is in the water.
+		_unsure = true
+		var read: Dictionary = await host.read_line()
+		if read.get("ok", false): _unsure = false
 	busy = false
 	if not is_inside_tree() or not visible: return
 	if not result.get("ok", false):
-		phase = "ready"
-		_show_notice(_refusal(result), "", "failed")
-		_refresh_button()
+		# The server holds a line (the lost cast, or one cast meanwhile): fish on it.
+		if code in ["NETWORK", "ALREADY_CASTING"] and not _unsure and _fishing().cast is Dictionary: _take_line()
+		else: _refused(result)
 		return
+	_take_line()
+
+func _refused(result: Dictionary) -> void:
+	phase = "ready"
+	_show_notice(_refusal(result), "", "failed")
+	_refresh_button()
+
+## Fishes on the line the save holds (the cast just made, or the one the server kept from a cast whose answer was lost,
+## C-279), timed from the server's clock: waiting for its bite, at the bite, or (a plain bite's window already over) missed.
+func _take_line() -> void:
 	_line = _fishing().cast if _fishing().cast is Dictionary else {}
 	if _line.is_empty():
 		phase = "ready"
