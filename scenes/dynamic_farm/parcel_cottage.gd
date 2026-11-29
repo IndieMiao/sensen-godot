@@ -495,7 +495,7 @@ func open_bag(focus := "") -> void:
 	grid.columns = BAG_COLUMNS
 	grid.add_theme_constant_override(&"h_separation", int(UiTokens.SIZE_PANEL_SLOT_GAP))
 	grid.add_theme_constant_override(&"v_separation", int(UiTokens.SIZE_PANEL_ROW_GAP))
-	_bag.body.add_child(grid)
+	_bag.scrolling(grid)   # C-280: on a short screen the slots scroll; Bag, ✕ and the Eat key stay on it
 	_bag_line = UiKit.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
 	_bag_line.name = "PickedName"
 	_bag_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -525,7 +525,7 @@ func close_bag() -> bool:
 func bag_open() -> bool: return _bag != null
 
 func _draw_bag() -> void:
-	var grid := _bag.body.get_node("BagSlots") as GridContainer
+	var grid := _bag.scroll_part().get_node("BagSlots") as GridContainer
 	# C-262: the farm's bag order (its tools, seeds and crops first, then the rest as they came in), so eating a dish moves
 	# nothing: the reply's bag has its keys sorted.
 	var ids: Array = ParcelItems.bag_order(farm.get("bag", {})).filter(func(id: String) -> bool: return KitchenCopy.item_name(id) != "")
@@ -548,6 +548,7 @@ func _draw_bag() -> void:
 func pick_bag_item(id: String) -> void:
 	_bag_picked = id if _bag_slots.has(id) else ""
 	for x: String in _bag_slots: (_bag_slots[x] as UiBagSlot).state = UiBagSlot.State.SELECTED if x == _bag_picked else UiBagSlot.State.FILLED
+	if _bag_picked != "" and _bag != null: _bag.reveal(_bag_slots[_bag_picked])   # C-280: in view as the Eat key shows
 	if _bag_line == null: return
 	var name := KitchenCopy.item_name(_bag_picked)
 	var line := Meals.dish_line(_bag_picked, name)

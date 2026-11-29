@@ -90,7 +90,7 @@ func _run() -> void:
 	await _settle()
 	room.open_bag()
 	await _settle()
-	var before := _slot_ids(room._bag.body.get_node("BagSlots"))
+	var before := _slot_ids(room._bag.scroll_part().get_node("BagSlots"))
 	var dishes := before.filter(func(id: String) -> bool: return id.begins_with("dish_"))
 	report.bag_before = before
 	await _shot("bag_before_eat_1080")
@@ -99,7 +99,7 @@ func _run() -> void:
 	await _until(func(): return not room.busy)
 	room.pick_bag_item("")
 	await _settle()
-	report.bag_after = _slot_ids(room._bag.body.get_node("BagSlots"))
+	report.bag_after = _slot_ids(room._bag.scroll_part().get_node("BagSlots"))
 	report.reply_bag_keys = room.farm.bag.keys()
 	await _shot("bag_after_eat_1080")
 	FileAccess.open(out.path_join("C-262_report.json"), FileAccess.WRITE).store_string(JSON.stringify(report, "\t"))

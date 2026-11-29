@@ -10,6 +10,8 @@ extends SceneTree
 ## player; opening the cabinet's sheet pushes the camera in on the cabinet, above the sheet; closing it lets go.
 ## C-262: after collecting, Cookbook is back on the dish last cooked (also a row below the fold, scrolled into view); the
 ## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
+## C-280: on a 1600×2560 tablet (400×640) a bag of five rows with a dish picked keeps Bag, ✕ and the Eat key on the
+## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -152,7 +154,7 @@ func _run() -> void:
 	room.adopt({"farm": shuffled, "farm_version": room.farm_version})
 	room.open_bag()
 	var farm_scene: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")  # at run time: P0's scripts need the autoloads
-	var grid: GridContainer = room._bag.body.get_node("BagSlots")
+	var grid: GridContainer = room._bag.scroll_part().get_node("BagSlots")
 	_check(grid.columns == farm_scene.BAG_COLUMNS and grid.get_child_count() >= farm_scene.BAG_MIN_SLOTS, "the bag has the farm's %d columns" % grid.columns)
 	var room_for := UiTokens.SIZE_PANEL_W - 2.0 * UiTokens.SIZE_PANEL_PAD
 	_check(grid.get_combined_minimum_size().x <= room_for, "the bag's grid fits the panel (%.0f ≤ %.0f)" % [grid.get_combined_minimum_size().x, room_for])
@@ -179,12 +181,13 @@ func _run() -> void:
 	_check(saved != kept, "… although the reply's keys came back in another order (%s)" % [saved])
 	room.close_bag()
 	room.open_bag()
-	_check(_slot_ids(room._bag.body.get_node("BagSlots")) == kept, "the bag opens again in that order")
+	_check(_slot_ids(room._bag.scroll_part().get_node("BagSlots")) == kept, "the bag opens again in that order")
 	room.close_bag()
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 1, 5.0), "the door pops the room")
 	await _upgraded(router, store)
 	await _cabinet_camera(router, store)
+	await _bag_fits(router, store)
 	await _reveal_tap()
 	await _experiment_drag()
 	await _recipe_below_fold()
@@ -305,6 +308,77 @@ func _cabinet_camera(router: Node, store: RefCounted) -> void:
 	_check(await _wait_for(func(): return not room.is_focused(), 3.0), "… and the camera lets go of the cabinet")
 	room.leave()
 	_check(await _wait_for(func(): return router.pops == 3, 5.0), "the door pops the room")
+	root.size = was
+	for i in 2: await process_frame
+
+## C-280 (SEN-C-238 V-963 ②): with five rows of items, picking a dish (its name and Eat key under the slots) made the
+## centred panel taller than a 1600×2560 tablet (400×640) and pushed Bag and ✕ off its top. Now the panel stays on the
+## screen: Bag, ✕ and the Eat key in view, the slots scrolling inside the panel with the dish shown, ✕ closes it. On a
+## 1080×2400 phone (360×800) it fits: C-L4's centre (4 % above the middle), the slots not scrolling, as before.
+func _bag_fits(router: Node, store: RefCounted) -> void:
+	var was := root.size
+	var read: Dictionary = store.read()
+	var farm: Dictionary = read.farm
+	var kept_bag: Dictionary = farm.bag.duplicate()
+	# The tablet's bag in V-963's shot: fourteen items, five rows.
+	farm.bag = {}
+	for id: String in ["hoe_starter", "pail", "seed_carrot", "crop_carrot", "crop_corn", "wood", "stone", "egg", "wild_herb",
+			"milk", "wool", "crop_wheat", "dish_herbal_tea"]:
+		farm.bag[id] = 3
+	var dish := "dish_carrot_cake@good"
+	farm.bag[dish] = 1
+	store._save(farm, int(read.farm_version))
+	for screen: Vector2i in [Vector2i(1600, 2560), Vector2i(1080, 2400)]:
+		root.size = screen
+		for i in 2: await process_frame
+		read = store.read()
+		var room: Node3D = (load(SCENE) as PackedScene).instantiate()
+		room.setup({"store": store, "parcel_id": PARCEL, "farm": read.farm, "farm_version": int(read.farm_version),
+			"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)})
+		router.stack.append(room)
+		root.add_child(room)
+		for i in 6: await process_frame
+		var view: Vector2 = room._view()
+		var tablet := screen.x == 1600
+		_check(view == (Vector2(400, 640) if tablet else Vector2(360, 800)), "%s is %s" % [screen, view])
+		var on := Rect2(Vector2.ZERO, view).grow(0.5)
+		room.open_bag()
+		var bag: UiModalPanel = room._bag
+		_check(await _wait_for(func(): return bag.frame.scale.is_equal_approx(Vector2.ONE) and bag.frame.modulate.a >= 1.0, 3.0),
+			"the bag opens (%s)" % screen)
+		var grid: GridContainer = bag.scroll_part().get_node("BagSlots")
+		var slots: Array = _slot_ids(grid)
+		_check(grid.get_child_count() == 15 and slots.has(dish), "five rows of items with the dish (%d slots)" % grid.get_child_count())
+		var whole := func(c: Control) -> bool: return c.is_visible_in_tree() and on.encloses(c.get_global_rect())
+		var head_ok := func() -> bool: return whole.call(bag.tag()) and whole.call(bag.close_button()) and whole.call(bag.hero_rect())
+		_check(head_ok.call() and whole.call(bag.frame), "nothing picked: Bag, ✕ and the panel on the %s screen (panel %s)" % [view, bag.frame.get_global_rect()])
+		if not tablet:
+			var centre: float = bag.frame.get_global_rect().get_center().y
+			_check(absf(centre - view.y * 0.46) < 1.0 and is_equal_approx(bag.scroll_part().size.y, grid.size.y),
+				"the phone: the panel at C-L4's centre (%.0f, 4 %% above the middle), all its rows shown" % centre)
+		room.pick_bag_item(dish)
+		for i in 4: await process_frame
+		var eat: UiCommandButton = room._eat
+		var slot: Control = room._bag_slots[dish]
+		_check(eat.visible and str(room._bag_line.text).begins_with("Carrot Cake"), "the dish picked: its line and Eat key (%s)" % eat.label)
+		_check(head_ok.call(), "… Bag and ✕ stay whole on the screen (tag %s, ✕ %s)" % [bag.tag().get_global_rect(), bag.close_button().get_global_rect()])
+		_check(whole.call(eat) and whole.call(bag.frame), "… and the Eat key and the panel's foot (Eat %s, panel %s)" % [eat.get_global_rect(), bag.frame.get_global_rect()])
+		_check(bag.scroll_part().get_global_rect().grow(0.5).encloses(slot.get_global_rect()), "… with the dish's slot in view (%s)" % slot.get_global_rect())
+		if tablet:
+			_check(bag.scroll_part().size.y < grid.size.y - 1.0, "the tablet: the slots scroll inside the panel (%.0f of %.0f)" % [bag.scroll_part().size.y, grid.size.y])
+		else:
+			_check(is_equal_approx(bag.scroll_part().size.y, grid.size.y), "the phone: all the rows still shown (%.0f)" % bag.scroll_part().size.y)
+		room.pick_bag_item("")
+		for i in 4: await process_frame
+		_check(not eat.visible and head_ok.call(), "picked again: no Eat key, Bag and ✕ still there")
+		bag.close_button().pressed.emit()
+		_check(not room.bag_open(), "✕ closes the bag (%s)" % screen)
+		var pops: int = router.pops
+		room.leave()
+		_check(await _wait_for(func(): return router.pops == pops + 1, 5.0), "the door pops the room")
+	read = store.read()
+	read.farm.bag = kept_bag
+	store._save(read.farm, int(read.farm_version))
 	root.size = was
 	for i in 2: await process_frame
 
