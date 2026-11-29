@@ -216,7 +216,7 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 ## 核对时发现的问题（不在本卡改）
 
-- **动态农场 App 里没有删号入口**。SEN-C-204 表单写的“应用内 My account › Delete account”在动态农场到不了：地图右上角的账号键登录后只给“Sign out”（`dynamic_farm_map.gd` 的 `_account_action`），账号面板只在未登录时以 sign_in 打开，设置里也去掉了 Delete account（`tests/dynamic_farm/test_parcel_profile.gd`）。所以政策只写网页删号。Google Play 要求应用内和应用外都能删号，上架前要补应用内入口，并改 `docs/legal/dynamic-farm-play-data-safety.md` 第 3 节。
+- **App 里的删号入口已有（SEN-C-243，SEN-C-272 核对后更新本条）**。登录后在 Profile（地图左下角的头像键，或农场顶栏的头像）› 右上角齿轮 Settings › Delete account 删号，确认页点 Delete permanently；有密码的账号要再输一次密码（`scenes/dynamic_farm/parcel_profile.gd`，`tests/dynamic_farm/test_parcel_profile.gd`）。`docs/legal/dynamic-farm-play-data-safety.md` 第 3 节已按应用内加网页两种方式填写。政策正文“Delete your account”仍只写网页删号地址，没有写应用内路径；要不要补，按政策定稿流程另定。
 - 备份没有固定的保留期限：带标签的备份和异地副本不轮换，所以政策写“直到这些备份被删除”，不写天数。要写天数，先定备份保留规则。
 - 法律主体只写了“Gensen”，仓库里没有公司全称；发信服务商（SMTP）由所有者提供（SEN-H-70），仓库里看不到是哪家，政策写“替我们发送邮件的邮件服务”。
 - 正式包最终合并的安卓权限没有核（要看实际 APK 的清单）；政策只写“游戏不使用手机位置”，不写权限清单。

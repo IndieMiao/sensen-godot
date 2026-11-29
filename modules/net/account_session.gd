@@ -156,6 +156,8 @@ static func describe(code: String) -> String:
 		"APPLE_CANCELED", "GOOGLE_CANCELED": return ""
 		"GOOGLE_NO_ACCOUNT": return "Add a Google account to this phone first."
 		"GOOGLE_UNAVAILABLE": return "Sign in with Google isn't available on this phone."
+		# The server has Google sign-in off (C-272; production by the owner's Q-243): not the phone's fault.
+		"GOOGLE_OFF": return "Google sign-in isn't available yet. Sign in with email instead."
 		"APPLE_UNAVAILABLE", "APPLE_NOT_HANDLED", "APPLE_TIMEOUT": return "Sign in with Apple isn't available right now."
 	if code.begins_with("APPLE_"): return "Sign in with Apple failed. Please try again."
 	if code.begins_with("GOOGLE_"): return "Sign in with Google failed. Please try again."
@@ -183,8 +185,13 @@ static func apple_sign_in(client: ApiClient, identity_token: String, nonce: Stri
 	return await _post_once_more(client, "/auth/apple", {"identity_token": identity_token, "nonce": nonce,
 		"given_name": given_name, "family_name": family_name, "authorization_code": authorization_code})
 
+## The server answers 503 GOOGLE_UNAVAILABLE while its Google sign-in is off (GOOGLE_CLIENT_IDS empty) or it cannot
+## check the token; that becomes GOOGLE_OFF, so the player is not told the phone lacks Google (C-272). The native
+## side's GOOGLE_UNAVAILABLE (no Google Play services) keeps its own line.
 static func google_sign_in(client: ApiClient, id_token: String, nonce: String) -> Dictionary:
-	return await _post_once_more(client, "/auth/google", {"id_token": id_token, "nonce": nonce})
+	var result := await _post_once_more(client, "/auth/google", {"id_token": id_token, "nonce": nonce})
+	if str(result.code) == "GOOGLE_UNAVAILABLE": result.code = "GOOGLE_OFF"
+	return result
 
 ## 第三方登录的 token 有效期内可重发：网络失败（没到服务器）时再试一次，服务端错误不重试。
 static func _post_once_more(client: ApiClient, path: String, body: Dictionary) -> Dictionary:

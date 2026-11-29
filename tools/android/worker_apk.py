@@ -63,8 +63,12 @@ def inspect_zip(apk, unsigned, variant='android'):
         require(len(names) == len(set(names)), 'duplicate ZIP entries')
         required = {'AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/mapbox_token.txt',
                     'lib/arm64-v8a/libgodot_android.so', 'lib/arm64-v8a/libmapbox-maps.so',
-                    'lib/arm64-v8a/libmapbox-common.so', 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'}
-        if variant != 'android':
+                    'lib/arm64-v8a/libmapbox-common.so'}
+        if variant == 'android':
+            required.add(farm.VOICE_LIBRARY)
+        else:
+            # No party voice in a dynamic farm package (C-272).
+            require(farm.VOICE_LIBRARY not in names, 'voice SDK in a dynamic farm package')
             required.update('assets/' + path for path in farm.RAW_FILES)
             for scene in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'):
                 path = f'assets/scenes/dynamic_farm/{scene}.tscn'
@@ -86,6 +90,11 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     found = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
     require(found and found.groups() == (identity['package'], identity['version_code'], identity['version_name']),
             'manifest and export preset identity differ')
+    # The manifest's permissions, for the record (the Play data safety form, C-272).
+    permissions = sorted(set(re.findall(r"^uses-permission: name='([^']+)'", badging, re.M)))
+    if variant != 'android':
+        forbidden = sorted(set(permissions) & set(farm.FARM_FORBIDDEN_PERMISSIONS))
+        require(not forbidden, 'permission not used by the dynamic farm: ' + ', '.join(forbidden))
     if signer is not None:
         require(re.fullmatch(r'[0-9a-fA-F]{64}', signer), 'expected approved signer SHA-256')
         certs = checked_output([build_tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk])
@@ -95,7 +104,8 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     with apk.open('rb') as f:
         for block in iter(lambda: f.read(1024 * 1024), b''):
             h.update(block)
-    result = dict(identity, bytes=apk.stat().st_size, sha256=h.hexdigest(), signer_sha256=signer, config=config)
+    result = dict(identity, bytes=apk.stat().st_size, sha256=h.hexdigest(), signer_sha256=signer, config=config,
+                  permissions=permissions)
     if commit is not None and variant in farm.FILE_PREFIXES:
         # The name to deliver this APK under (C-142: no "sensen" in what players download).
         result['filename'] = farm.apk_filename(variant, identity['version_name'], identity['version_code'], commit,

@@ -24,7 +24,9 @@ FILES = ('AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/
 TARGET = farm.APPROVED_TARGETS[0]
 SCENES = tuple('assets/scenes/dynamic_farm/' + name + '.tscn.remap'
                for name in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'))
-FARM_FILES = FILES + SCENES + tuple('assets/' + path for path in farm.RAW_FILES)
+# No party voice in a dynamic farm package (C-272): its SDK's native library is absent.
+FARM_FILES = tuple(name for name in FILES if name != farm.VOICE_LIBRARY) + SCENES + tuple(
+    'assets/' + path for path in farm.RAW_FILES)
 
 
 def encode_settings(settings):
@@ -110,6 +112,56 @@ class WorkerAPK(unittest.TestCase):
                     inspect_zip(self.apk, True, 'dynamic-farm')
             else:
                 inspect_zip(self.apk, True, 'dynamic-farm')
+
+    def test_dynamic_packages_carry_google_sign_in_but_no_voice_webview_or_notifications(self):
+        # C-272: the main farm keeps its four plugins; every dynamic farm variant only Google sign-in.
+        self.assertEqual(farm.android_plugins('android'), ('voice', 'webview', 'google_signin', 'notify'))
+        for variant in farm.PACKAGES:
+            with self.subTest(variant=variant):
+                self.assertEqual(farm.android_plugins(variant), ('google_signin',))
+                cli = subprocess.run(['python3', '-B', ROOT / 'tools/android/dynamic_farm_export.py', 'plugins', variant],
+                                     capture_output=True, text=True, check=True)
+                self.assertEqual(cli.stdout.split(), ['google_signin'])
+        for plugin in farm.PLUGINS:
+            self.assertTrue((ROOT / f'tools/android/prepare_{plugin}_plugin.py').is_file())
+        with self.assertRaises(ValueError):
+            farm.android_plugins('dynamic-farm-play')
+        bad = subprocess.run(['python3', '-B', ROOT / 'tools/android/dynamic_farm_export.py', 'plugins', 'other'],
+                             capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+        script = (ROOT / 'tools/android/build_worker_apk.sh').read_text()
+        self.assertIn('dynamic_farm_export.py plugins "$variant"', script)
+        self.assertNotRegex(script, r'for plugin in voice')
+
+    def test_dynamic_readback_rejects_the_voice_sdk(self):
+        self.fixture(FARM_FILES + (farm.VOICE_LIBRARY,), exported_settings('dynamic-farm-release'))
+        with self.assertRaisesRegex(ValueError, 'voice SDK'):
+            inspect_zip(self.apk, True, 'dynamic-farm-release')
+        self.fixture(tuple(name for name in FILES if name != farm.VOICE_LIBRARY))
+        with self.assertRaisesRegex(ValueError, 'missing Android'):
+            inspect_zip(self.apk, True)   # the main farm package still carries party voice
+
+    def test_dynamic_readback_records_and_refuses_unused_permissions(self):
+        preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
+        badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**identity)
+        used = ["uses-permission: name='android.permission.INTERNET'",
+                "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'"]
+        self.fixture(FARM_FILES, exported_settings('dynamic-farm-release'))
+        with patch('worker_apk.checked_output', side_effect=['', badging + '\n'.join(used)]):
+            result = inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        self.assertEqual(result['permissions'], ['android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET'])
+        for permission in farm.FARM_FORBIDDEN_PERMISSIONS:
+            with self.subTest(permission=permission), \
+                 patch('worker_apk.checked_output',
+                       side_effect=['', badging + '\n'.join(used + [f"uses-permission: name='{permission}'"])]), \
+                 self.assertRaisesRegex(ValueError, 'not used by the dynamic farm'):
+                inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        # The main farm package keeps voice and notifications: recorded, not refused.
+        self.fixture()
+        badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**self.identity)
+        record = "uses-permission: name='android.permission.RECORD_AUDIO'"
+        with patch('worker_apk.checked_output', side_effect=['', badging + record]):
+            self.assertEqual(inspect(self.apk, self.identity, self.tmp)['permissions'], ['android.permission.RECORD_AUDIO'])
 
     def test_internal_target_is_the_approved_test_service_only(self):
         self.assertEqual(farm.internal_target(TARGET), 'https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1')

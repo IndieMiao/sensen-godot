@@ -105,7 +105,10 @@ clean=(env -i "PATH=$java/bin:$PATH" "HOME=$home" "CFFIXED_USER_HOME=$home" "TMP
     "ANDROID_USER_HOME=$home/.android" "GRADLE_USER_HOME=$home/.gradle" 'GRADLE_OPTS=-Dorg.gradle.daemon=false'
     "JAVA_TOOL_OPTIONS=-Duser.home=\"$home\"" "ANDROID_ADB_SERVER_PORT=$adb_port" "ADB_SERVER_SOCKET=tcp:localhost:$adb_port")
 "${clean[@]}" bash "$p/tools/android/setup_android_build.sh"
-for plugin in voice webview google_signin notify; do
+# The dynamic farm packages carry Google sign-in only: no voice, WebView or notification plugin, so none of their
+# microphone, Bluetooth or notification permissions (C-272). The readback below refuses them in those packages.
+plugins=$(cd "$p/tools/android" && python3 -B dynamic_farm_export.py plugins "$variant") || fail 'unknown plugin set'
+for plugin in $plugins; do
     "${clean[@]}" python3 "$p/tools/android/prepare_${plugin}_plugin.py"
 done
 # Reuse a host-provided, sha256-verified Gradle wrapper distribution (C-64); otherwise download as before.

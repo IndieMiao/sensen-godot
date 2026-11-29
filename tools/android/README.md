@@ -373,6 +373,13 @@ choose a production signing identity, install an app or authorize publication.
    else. `unsigned.json` records the
    result under `config`.
 
+   **No voice, WebView or notification plugin in a dynamic farm package (C-272).** Party voice, the
+   voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime); the dynamic farm
+   packages are built with the Google sign-in plugin only (`dynamic_farm_export.py plugins <variant>`).
+   Their readback refuses `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT` and
+   `POST_NOTIFICATIONS` in the manifest and the voice SDK's `liblkjingle_peerconnection_so.so`;
+   `unsigned.json` lists the manifest's permissions under `permissions` (for the Play data safety form).
+
    The script stages committed game sources in a disposable project, generates
    one non-runnable, `package/signed=false` APK preset, prepares the Gradle template + native
    plugins, then imports and exports **release** serially in a fresh portable
@@ -398,8 +405,8 @@ choose a production signing identity, install an app or authorize publication.
    entries are screened for keystores and `export_credentials.cfg` before any
    member is opened for extraction or CRC checks. It refuses signing metadata
    **before** alignment as well as afterwards. Success produces `unsigned.apk`,
-   `unsigned.json` (manifest identity, size, SHA-256; for a dynamic farm package also the delivered
-   `filename`) and `source-commit.txt`.
+   `unsigned.json` (manifest identity, size, SHA-256, permissions; for a dynamic farm package also the
+   delivered `filename`) and `source-commit.txt`.
 3. For **C-496 only**, use the configured Card MCP `upload_attachment` large
    artifact flow (`artifact_size`, `sha256`, `kind=artifact`, no inline `file`).
    Stream only the verified APK to the one-use **internal** destination on the

@@ -64,8 +64,25 @@ URL_KEYS = ('network/base_url', 'network/mobile_base_url')
 PREVIEW_USER_DIR = 'DynamicFarmCardigan'
 USER_DIR_KEYS = ('application/config/use_custom_user_dir', 'application/config/custom_user_dir_name')
 VARIANTS = ('android', *PACKAGES)
+# Android plugins build_worker_apk.sh installs (tools/android/prepare_<name>_plugin.py). Party voice, the voice-match
+# WebView and crop-ready notifications hang on the main farm's P0Runtime; the dynamic farm uses none of them, and their
+# permissions are not in its Play data safety form or privacy policy (C-272). Its packages keep Google sign-in only.
+PLUGINS = ('voice', 'webview', 'google_signin', 'notify')
+FARM_PLUGINS = ('google_signin',)
+# What those three plugins add to the manifest; refused in every dynamic farm package's readback (C-272).
+FARM_FORBIDDEN_PERMISSIONS = tuple('android.permission.' + name for name in (
+    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT', 'POST_NOTIFICATIONS'))
+# The party voice SDK's (LiveKit) native library: in the main farm package, never in a dynamic farm one.
+VOICE_LIBRARY = 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
 OVERRIDDEN = re.compile(r'^(?:sensen/)?network/(?:online_qa|base_url|mobile_base_url|fixed_server)\.')
+
+
+def android_plugins(variant):
+    """The Android plugins a package of this variant is built with, in build order."""
+    if variant not in VARIANTS:
+        raise ValueError('unknown package variant')
+    return PLUGINS if variant == 'android' else FARM_PLUGINS
 
 
 def replace_one(text, pattern, replacement):
@@ -229,9 +246,13 @@ def exported_config(settings, variant):
 
 if __name__ == '__main__':
     # Early check for build_worker_apk.sh, before any staging or tool start.
+    # `plugins VARIANT`: the Android plugins to prepare for that variant, one per line.
     try:
-        if len(sys.argv) != 3 or sys.argv[1] != 'check-target':
-            raise ValueError('usage: dynamic_farm_export.py check-target URL')
-        internal_target(sys.argv[2])
+        if len(sys.argv) == 3 and sys.argv[1] == 'plugins':
+            print('\n'.join(android_plugins(sys.argv[2])))
+        elif len(sys.argv) == 3 and sys.argv[1] == 'check-target':
+            internal_target(sys.argv[2])
+        else:
+            raise ValueError('usage: dynamic_farm_export.py check-target URL | plugins VARIANT')
     except ValueError as exc:
         raise SystemExit(str(exc))
