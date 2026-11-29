@@ -4,8 +4,10 @@ extends P0FishingPanel
 ## P0: `cast_line` gets the server's line (bite time; tier and seed from the bite on, C-241) back; the bite and hook window are timed on this
 ## device from the server's bite time; the reel runs locally on the cast's seed (ParcelFishing.step, the server's own
 ## steps) and sends `reel_line` with how long after the bite it hooked and one bit per step. The server replays the bits
-## and decides; the result is the save's `fishing.last`. A missed bite, a stall or Stop after the bite sends
-## `cancel_line` (got away, 3 back); before the bite it gives all 5 back.
+## and decides; the result is the save's `fishing.last`. A stall or Stop after the bite sends `cancel_line` (C-260,
+## SEN-Q-395: the player gave up — got away, nothing back); before the bite it gives all 5 back. A missed bite is a
+## failed reel, not giving up: it sends `reel_line` hooked just after the window (got away, 3 back — 5 in the newbie
+## period), once the server's clock is past the window too.
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
@@ -209,7 +211,7 @@ func _process(dt: float) -> void:
 			pass   # hooked in time; the reel starts when the bite read shows the cast (_reveal)
 		elif now > _hook_local and not _sure:   # a sure bite's float stays down until the player hooks
 			_show_notice(LINES.missed, LINES.escaped_head, "failed")
-			_line_in()
+			_missed()
 		elif now >= _bite_local and phase != "hook":
 			phase = "hook"
 			_show_notice(LINES.bite)
@@ -259,7 +261,25 @@ func _send_reel() -> void:
 	if not is_inside_tree(): return
 	_settled(result)
 
-## A missed bite, a stall or Stop with a line in the water: in it comes (got away after the bite, all back before it).
+## The hook window ran out untapped: hooked too late, a failed reel (C-260), not a line in. The pause keeps the claim
+## behind the server's clock (its window starts at its own bite, at or before this device's); once more if it is early.
+func _missed() -> void:
+	if _reported: return
+	_reported = true
+	held = false
+	busy = true
+	phase = "settling"
+	_refresh_button()
+	var late := [{"type": "reel_line", "hook_ms": int(_line.hook_ms) + 1, "inputs": "0"}]
+	var result: Dictionary = await host.send(late)
+	if not result.get("ok", false) and str(result.get("code", "")) == "REEL_INPUT" and is_inside_tree():
+		await get_tree().create_timer(0.4).timeout
+		result = await host.send(late)
+	busy = false
+	if not is_inside_tree(): return
+	_settled(result)
+
+## A stall or Stop with a line in the water: in it comes (the player gave up after the bite, all back before it).
 func _line_in() -> void:
 	if _reported: return
 	_reported = true

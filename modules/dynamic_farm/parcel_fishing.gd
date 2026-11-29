@@ -14,6 +14,10 @@ extends RefCounted
 ## C-241: a line in before the bite gives all its Energy back, so until the bite the save the server sends carries the
 ## cast without its tier and seed (server castView, here cast_view): the panel reads the save again at the bite to get
 ## them. The server's seed is its own random number; cast_seed stays for this local stand-in and the shared cases.
+## C-260 (owner SEN-Q-395 cancel_zero_always): a line in after the bite (`cancel_line`), or one left past its deadline and
+## brought in by the next cast, is the player giving up: it gets away with no Energy back, newbie period or not. Only a
+## reel that fails (the replay lets it go, hooked after the window, sent past the deadline) gives 5 back in the newbie
+## period and 3 after; a hook claimed after the window must also be after it on the clock (REEL_INPUT).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
@@ -266,7 +270,7 @@ static func schema(command: Dictionary) -> bool:
 				and inputs.length() <= MAX_INPUTS and RegEx.create_from_string("^[01]+$").search(inputs) != null
 	return false
 
-## Refunds Energy (3 when a fish gets away — 5 in the newbie period — and 5 before the bite) up to the pool; a full pool
+## Refunds Energy (3 when a fish gets away — 5 in the newbie period — 5 before the bite, none for giving up after it) up to the pool; a full pool
 ## holds its timer at now.
 static func _refund(rule_set: Dictionary, next: Dictionary, now: int, n: int) -> int:
 	var e := ParcelFarm.settle_energy(rule_set, next, now)
@@ -276,7 +280,8 @@ static func _refund(rule_set: Dictionary, next: Dictionary, now: int, n: int) ->
 	if int(e.value) >= top: e.at = now
 	return back
 
-static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now: int, result: String, fish: Variant) -> void:
+## `gave_up`: the line came in after the bite or was left past its deadline (C-260) — it got away, nothing back.
+static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now: int, result: String, fish: Variant, gave_up := false) -> void:
 	var f: Dictionary = rule_set.fishing
 	var c: Dictionary = fs.cast
 	fs.cast = null
@@ -286,7 +291,11 @@ static func _settle(rule_set: Dictionary, next: Dictionary, fs: Dictionary, now:
 		fs.caught[fish] = int(fs.caught.get(fish, 0)) + 1
 		fs.landed_at = now
 	else:
-		back = _refund(rule_set, next, now, int(f.cast_energy) if result == "cancelled" or ParcelFarm.blessed(rule_set, next, now) else int(f.refund_fail))
+		var n := int(f.refund_fail)
+		if result == "cancelled": n = int(f.cast_energy)
+		elif gave_up: n = 0
+		elif ParcelFarm.blessed(rule_set, next, now): n = int(f.cast_energy)
+		back = _refund(rule_set, next, now, n)
 	if result != "cancelled": fs.bites = int(fs.bites) + 1
 	if result != "cancelled" and c.bait is String and int(next.bag.get(c.bait, 0)) > 0: ParcelFarm._take(next.bag, c.bait)
 	fs.last = {"result": result, "at": now, "fish": fish if result == "landed" else null, "refund": back}
@@ -308,7 +317,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 			var rod := best_rod(f, next.bag)
 			if rod.is_empty(): return {"code": "NO_ROD", "detail": {"item": f.starter_rod}}
 			if bait != null and (not f.baits.has(bait) or int(next.bag.get(bait, 0)) <= 0): return {"code": "NO_BAIT", "detail": {"item": bait}}
-			if active != null: _settle(rule_set, next, fs, now, "escaped", null)
+			if active != null: _settle(rule_set, next, fs, now, "escaped", null, true)
 			if bait != null and int(next.bag.get(bait, 0)) <= 0: return {"code": "NO_BAIT", "detail": {"item": bait}}
 			var e: Dictionary = next.energy
 			if int(e.value) < int(f.cast_energy):
@@ -331,7 +340,11 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 				if int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
 				_settle(rule_set, next, fs, now, "landed", pick_fish(f, int(active.seed), int(active.rarity)))
-			elif now > deadline(f, active) or int(cmd.hook_ms) > int(active.hook_ms):
+			elif now > deadline(f, active):
+				_settle(rule_set, next, fs, now, "escaped", null)
+			elif int(cmd.hook_ms) > int(active.hook_ms):
+				if int(active.bite_at) + int(cmd.hook_ms) > now + REPLAY_SLACK_MS:
+					return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
 				_settle(rule_set, next, fs, now, "escaped", null)
 			elif int(active.bite_at) + int(cmd.hook_ms) + inputs.length() * int(f.reel.step_ms) > now + REPLAY_SLACK_MS:
 				return {"code": "REEL_INPUT", "detail": {"reason": "too_fast"}}
@@ -343,7 +356,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 					pick_fish(f, int(active.seed), int(active.rarity)) if caught else null)
 		"cancel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
-			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null)
+			_settle(rule_set, next, fs, now, "cancelled" if now < int(active.bite_at) else "escaped", null, now >= int(active.bite_at))
 	next.fishing = fs
 	return {"code": "", "detail": {}}
 

@@ -193,10 +193,23 @@ describe('fishing commands (C-232)', () => {
     const late = run(s, [{ type: 'reel_line', hook_ms: c.hook_ms + 1, inputs }], doneAt(c, c.hook_ms + 1, inputs));
     expect(late.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
     const stale = run(s, [{ type: 'reel_line', hook_ms: 0, inputs }], castDeadline(f, c) + 1);
-    expect(stale.fishing!.last).toMatchObject({ result: 'escaped' });
+    expect(stale.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
   });
 
-  it('line in before the bite gives all 5 back and keeps the bait; after the bite it counts as got away and uses the bait', () => {
+  it('C-260: a hook claimed after the window must be after it on the server clock too', () => {
+    const { s, c } = cast(atPier());
+    // A missed bite as the client sends it: hooked just after the window, one step.
+    const missed = { type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: '0' } as const;
+    // The moment the fish bit the window cannot have passed: refused, the line stays in.
+    expect(apply(s, [missed], c.bite_at)).toMatchObject({ ok: false, code: 'REEL_INPUT', detail: { reason: 'too_fast' } });
+    expect(apply(s, [{ ...missed, hook_ms: 600_000 }], c.bite_at + c.hook_ms + 1))
+      .toMatchObject({ ok: false, code: 'REEL_INPUT', detail: { reason: 'too_fast' } });
+    expect(apply(s, [missed], c.bite_at + c.hook_ms + 1 - REPLAY_SLACK_MS - 1)).toMatchObject({ ok: false, code: 'REEL_INPUT' });
+    const ok = run(s, [missed], c.bite_at + c.hook_ms + 1 - REPLAY_SLACK_MS);
+    expect(ok.fishing).toMatchObject({ cast: null, bites: 3, last: { result: 'escaped', refund: 3 } });
+  });
+
+  it('line in before the bite gives all 5 back and keeps the bait; after the bite it is giving up: none back, the bait used (C-260)', () => {
     const baited = atPier();
     baited.bag.bait_worm = 2;
     const { s, c } = cast(baited, T0, 'bait_worm');
@@ -205,16 +218,20 @@ describe('fishing commands (C-232)', () => {
     expect(before.energy!.value).toBe(200);
     expect(before.bag.bait_worm).toBe(2);
     const after = run(s, [{ type: 'cancel_line' }], c.bite_at);
-    expect(after.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
+    expect(after.fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
+    expect(after.energy!.value).toBe(195);
     expect(after.bag.bait_worm).toBe(1);
+    // Halfway through the reel, past the window: still giving up.
+    expect(run(s, [{ type: 'cancel_line' }], c.bite_at + c.hook_ms + 5000).fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
     expect(apply(after, [{ type: 'cancel_line' }], c.bite_at + 1)).toMatchObject({ ok: false, code: 'NO_CAST' });
   });
 
-  it('a line left past its deadline gets away when the next cast goes in', () => {
+  it('a line left past its deadline is given up when the next cast goes in: none back (C-260)', () => {
     const { s, c } = cast(atPier());
     expect(apply(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c))).toMatchObject({ ok: false, code: 'ALREADY_CASTING' });
     const next = run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1);
-    expect(next.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
+    expect(next.fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
+    expect(next.energy!.value).toBe(190);
     expect(next.fishing!.casts).toBe(2);
     expect(next.fishing!.cast!.at).toBe(castDeadline(f, c) + 1);
   });
@@ -352,15 +369,15 @@ describe('newbie fishing rules (C-252)', () => {
       .toEqual([{ type: 'reel_line', hook_ms: 100, inputs: '0' }]);
   });
 
-  it('as in P0, line in after a sure bite or a stale line still gets away and uses one of the two; line in before the bite does not', () => {
+  it('as in P0, line in after a sure bite or a stale line still gets away and uses one of the two (none back, C-260); line in before the bite does not', () => {
     const { s, c } = cast(freshAtPier());
     const before = run(s, [{ type: 'cancel_line' }], c.bite_at - 1);
     expect(before.fishing).toMatchObject({ bites: 0, last: { result: 'cancelled', refund: 5 } });
     const after = run(s, [{ type: 'cancel_line' }], c.bite_at);
-    expect(after.fishing).toMatchObject({ bites: 1, last: { result: 'escaped', refund: 5 } });
-    expect(after.energy!.value).toBe(200);
+    expect(after.fishing).toMatchObject({ bites: 1, last: { result: 'escaped', refund: 0 } });
+    expect(after.energy!.value).toBe(195);
     const stale = run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1);
-    expect(stale.fishing).toMatchObject({ bites: 1, casts: 2, last: { result: 'escaped', refund: 5 } });
+    expect(stale.fishing).toMatchObject({ bites: 1, casts: 2, last: { result: 'escaped', refund: 0 } });
     expect(apply(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c))).toMatchObject({ ok: false, code: 'ALREADY_CASTING' });
     // The second sure bite still lands after one got away.
     const { s: s2, c: c2 } = cast(after, c.bite_at + 1000);
@@ -386,20 +403,41 @@ describe('newbie fishing rules (C-252)', () => {
     const ended = run({ ...edge.s, welcomed_at: edge.at - 7 * DAY }, [{ type: 'reel_line', hook_ms: 100, inputs: edge.inputs }], edge.at);
     expect(ended.fishing!.last).toMatchObject({ result: 'escaped', refund: 3 });
     expect(lost(past(30 * DAY)).fishing!.last).toMatchObject({ refund: 3 });
-    // Every kind of failure: a late hook, line in after the bite, a stale line.
+    // Every kind of reel that fails: a late hook (the client's missed bite), a result past the deadline.
     const { s, c } = cast(past(DAY));
     const g = goodInputs(c.seed, tierOf(c));
     expect(run(s, [{ type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: g }], doneAt(c, c.hook_ms + 1, g)).fishing!.last).toMatchObject({ refund: 5 });
-    expect(run(s, [{ type: 'cancel_line' }], c.bite_at).fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
-    expect(run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1).fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
+    expect(run(s, [{ type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: '0' }], c.bite_at + c.hook_ms + 1).fishing!.last)
+      .toMatchObject({ result: 'escaped', refund: 5 });
+    expect(run(s, [{ type: 'reel_line', hook_ms: 0, inputs: g }], castDeadline(f, c) + 1).fishing!.last).toMatchObject({ result: 'escaped', refund: 5 });
+    // C-260 (SEN-Q-395): giving up after the bite is not a failed reel — line in, a stale line: none back in the period too.
+    expect(run(s, [{ type: 'cancel_line' }], c.bite_at).fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
+    expect(run(s, [{ type: 'cancel_line' }], c.bite_at).energy!.value).toBe(195);
+    expect(run(s, [{ type: 'cast_line', bait: null }], castDeadline(f, c) + 1).fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
+    // Line in before the bite still gives all 5 back.
+    expect(run(s, [{ type: 'cancel_line' }], c.bite_at - 1).fishing!.last).toMatchObject({ result: 'cancelled', refund: 5 });
     // Still up to the Energy cap only.
     const full = { ...s, energy: { value: 198, at: c.bite_at, rested_on: null } };
-    expect(run(full, [{ type: 'cancel_line' }], c.bite_at).fishing!.last).toMatchObject({ refund: 2 });
-    // The bait is still used.
+    const capped = { type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: '0' } as const;
+    expect(run(full, [capped], c.bite_at + c.hook_ms + 1).fishing!.last).toMatchObject({ refund: 2 });
+    // The bait is still used, given up or got away.
     const baited = past(DAY);
     baited.bag.bait_worm = 1;
     const w = cast(baited, T0, 'bait_worm');
     expect(run(w.s, [{ type: 'cancel_line' }], w.c.bite_at).bag.bait_worm).toBeUndefined();
+    expect(run(w.s, [{ ...capped, hook_ms: w.c.hook_ms + 1 }], w.c.bite_at + w.c.hook_ms + 1).bag.bait_worm).toBeUndefined();
+  });
+
+  it('C-260: a client that sees the tier at the bite cannot line in a cast it does not like for free, newbie or not', () => {
+    for (const ago of [DAY, 30 * DAY]) {
+      const { s, c } = cast({ ...atPier(), welcomed_at: T0 - ago });
+      expect(c.bite_at).toBeGreaterThan(T0);
+      const given = run(s, [{ type: 'cancel_line' }], c.bite_at);
+      expect(given.energy!.value).toBe(195);
+      expect(given.fishing!.last).toMatchObject({ result: 'escaped', refund: 0 });
+      // Nor by claiming a missed bite before the window is over.
+      expect(apply(s, [{ type: 'reel_line', hook_ms: c.hook_ms + 1, inputs: '0' }], c.bite_at + 1)).toMatchObject({ ok: false, code: 'REEL_INPUT' });
+    }
   });
 
   it('a save from before C-252 counts its casts as bites: never more sure bites than it should have', () => {

@@ -97,10 +97,11 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['a Spinner shifts the tiers', base({ bag: { rod_starter: 1, bait_lure: 2 } }), [cast('bait_lure')], T0 + 17],
   ['not a bait', base(), [cast('rod_starter')], T0],
   ['one line at a time', w.farm, [cast()], w.c.bite_at],
-  ['a line past its deadline gets away as the next goes in', w.farm, [cast()], castDeadline(f, w.c) + 1],
+  ['C-260: a line left past its deadline is given up as the next goes in: none back', w.farm, [cast()], castDeadline(f, w.c) + 1],
   ['before the bite there is nothing to reel', w.farm, [reel(0, '1')], w.c.bite_at - 1],
   ['line in before the bite: all 5 back', w.farm, [{ type: 'cancel_line' }], w.c.bite_at - 1],
-  ['line in after the bite: got away, 3 back', w.farm, [{ type: 'cancel_line' }], w.c.bite_at],
+  ['C-260: line in after the bite is giving up: none back', w.farm, [{ type: 'cancel_line' }], w.c.bite_at],
+  ['C-260: line in halfway through the reel: none back', w.farm, [{ type: 'cancel_line' }], w.c.bite_at + w.c.hook_ms + 4000],
   ['a played reel lands the fish', w.farm, [reel(400, wGood)], done(400, wGood)],
   ['the same reel twice in a batch: refused whole', w.farm, [reel(400, wGood), reel(400, wGood)], done(400, wGood)],
   ['a lost reel gets away: 3 back', w.farm, [reel(250, wIdle)], done(250, wIdle)],
@@ -109,6 +110,10 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['cut short: refused', w.farm, [reel(0, wGood.slice(0, -1))], done(0, wGood)],
   ['padded past the result: refused', w.farm, [reel(0, wGood + '0')], done(0, wGood) + 50],
   ['hooked after the window: got away', w.farm, [reel(w.c.hook_ms + 1, wGood)], done(w.c.hook_ms + 1, wGood)],
+  ['C-260: a missed bite as the panel sends it: got away, 3 back', w.farm, [reel(w.c.hook_ms + 1, '0')], w.c.bite_at + w.c.hook_ms + 1],
+  ['C-260: a missed bite claimed at the bite: refused', w.farm, [reel(w.c.hook_ms + 1, '0')], w.c.bite_at],
+  ['C-260: a missed bite just inside the slack counts', w.farm, [reel(w.c.hook_ms + 1, '0')], w.c.bite_at + w.c.hook_ms + 1 - 250],
+  ['C-260: a missed bite just outside the slack: refused', w.farm, [reel(w.c.hook_ms + 1, '0')], w.c.bite_at + w.c.hook_ms + 1 - 251],
   ['past the deadline: got away', w.farm, [reel(0, wGood)], castDeadline(f, w.c) + 1],
   ['nothing in the water', base(), [reel(0, wGood)], done(0, wGood)],
   ['the Carbon Rod reel lands', carbon.farm, [reel(2900, cGood)], carbon.c.bite_at + 2900 + cGood.length * f.reel.step_ms],
@@ -132,12 +137,17 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['C-252: a sure bite lands once', n0.farm, [reel(100, n0Idle), reel(100, n0Idle)], n0.c.bite_at + 100 + n0Idle.length * f.reel.step_ms],
   ['C-252: a sure bite still waits for the bite', n0.farm, [reel(0, '0')], n0.c.bite_at - 1],
   ['C-252: a sure bite cannot be faster than the clock', n0.farm, [reel(0, n0Idle)], n0.c.bite_at + 1000],
-  ['C-252: line in after a sure bite gets away, all 5 back in the newbie period', n0.farm, [{ type: 'cancel_line' }], n0.c.bite_at],
+  ['C-260: line in after a sure bite is giving up, none back in the newbie period', n0.farm, [{ type: 'cancel_line' }], n0.c.bite_at],
   ['C-252: line in before a sure bite does not use it', n0.farm, [{ type: 'cancel_line' }], n0.c.bite_at - 1],
-  ['C-252: a stale sure line gets away as the next goes in', n0.farm, [cast()], castDeadline(f, n0.c) + 1],
+  ['C-260: a stale sure line is given up as the next goes in, none back', n0.farm, [cast()], castDeadline(f, n0.c) + 1],
   ['C-252: the third bite is judged by the replay, all 5 back in the newbie period', n2.farm, [reel(100, n2Idle)], n2Done],
   ['C-252: the last millisecond of the newbie period gives all 5 back', inEdge.farm, [reel(100, n2Idle)], n2Done],
   ['C-252: after the newbie period 3 back', outEdge.farm, [reel(100, n2Idle)], n2Done],
+  ['C-260: a missed bite in the newbie period: all 5 back', n2.farm, [reel(n2.c.hook_ms + 1, '0')], n2.c.bite_at + n2.c.hook_ms + 1],
+  ['C-260: a reel sent past the deadline in the newbie period: all 5 back', n2.farm, [reel(0, n2Idle)], castDeadline(f, n2.c) + 1],
+  ['C-260: line in after the bite in the newbie period: none back', n2.farm, [{ type: 'cancel_line' }], n2.c.bite_at],
+  ['C-260: a line left past its deadline in the newbie period: none back', n2.farm, [cast()], castDeadline(f, n2.c) + 1],
+  ['C-260: line in before the bite in the newbie period: all 5 back', n2.farm, [{ type: 'cancel_line' }], n2.c.bite_at - 1],
   ['C-252: a save from before C-252 counts its casts as bites', oldSave.farm, [reel(0, '0')], oldSave.c.bite_at + 50],
   ['fish sell at Jasmine’s', base({ bag: { rod_starter: 1, fish_seabass: 1, fish_mackerel: 2, fish_crucian: 3 } }),
     [{ type: 'sell', item: 'fish_seabass', count: 1 }, { type: 'sell', item: 'fish_mackerel', count: 2 }, { type: 'sell', item: 'fish_crucian', count: 3 }], T0],
@@ -177,7 +187,8 @@ const rolls = Array.from({ length: 64 }, (_, i) => {
 const note = 'C-232 fishing at the Aquatic Park pier (SEN-C-223 §6, SEN-Q-342): the Starter Rod on the first visit, casting (5 Energy, the server '
   + 'picks the tier, seed and bite), the reel replayed by the server (landed, got away 3 back, refused traces), the line in before the bite (5 back), '
   + 'the tackle limits at Jasmine\'s and fish sales; C-252 (SEN-Q-375): a new account\'s first two bites land whatever the trace, '
-  + 'and in the newbie period a fish that gets away gives all 5 back. Each case runs through server/src/parcels/farm.ts (server/test/parcels/fishing.test.ts) and '
+  + 'and in the newbie period a fish that gets away gives all 5 back; C-260 (SEN-Q-395): a line in after the bite, or one left past its deadline, '
+  + 'is giving up — none back, newbie period or not — while a missed bite is a late hook (got away). Each case runs through server/src/parcels/farm.ts (server/test/parcels/fishing.test.ts) and '
   + 'modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_parcel_fishing.gd); both must give `expect`. `reels` are reel replays with the '
   + 'state every 40th step, `rolls` the tier rolls. Generated by the server rules: tools/dev/dynamic_farm/fishing_cases.ts.';
 writeFileSync(OUT, JSON.stringify({ _note: note, parcel_id: PARCEL, cases: out, reels, rolls }, null, 1) + '\n');

@@ -251,7 +251,47 @@ func _run() -> void:
 	await _read_recovery()
 	await _read_wait()
 	await _sure_bite_late_reveal()
+	await _missed_and_stopped()
 	_finish(router, real_router)
+
+## C-260 (SEN-Q-395): past the two sure bites, in the newbie period. A bite left untapped is a missed bite, a failed reel:
+## the panel sends a hook after the window (reel_line, not cancel_line) and all 5 come back. Stop after the next bite is
+## giving up: cancel_line, nothing back.
+func _missed_and_stopped() -> void:
+	var store := _flaky("missed")
+	var inner: RefCounted = store.inner
+	var farm: Dictionary = inner._load().farm
+	farm.bag["rod_starter"] = 1
+	farm["fishing"] = {"cast": null, "casts": 2, "caught": {}, "landed_at": null, "gifted_at": T0 - 86400000,
+		"bought": {"day": null, "counts": {}}, "last": null, "bites": 2}
+	inner._save(farm, 4)
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	var f: Dictionary = ParcelFarm.rules().fishing
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "missed bite: a tap on the water")
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	_check(pier.panel.phase == "waiting" and not pier.panel._sure, "missed bite: the third bite is not a sure one")
+	var before := int(pier.farm.energy.value)
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(pier.panel.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "escaped"
+		and int(fs.last.refund) == int(f.cast_energy) and int(fs.bites) == 3 and "reel_line" in store.sent and not "cancel_line" in store.sent,
+		"missed bite: a late hook, got away, all %d back in the newbie period (%s, sent %s)" % [int(f.cast_energy), str(fs.last), store.sent])
+	_check(int(pier.farm.energy.value) >= before + int(f.cast_energy) - 1, "missed bite: the Energy came back (%d → %d)" % [before, int(pier.farm.energy.value)])
+	store.sent.clear()
+	pier.panel._action()
+	await _until(func() -> bool: return pier.panel.phase in ["hook", "playing"] or pier.panel.phase == "error", REEL_S)
+	_check(pier.panel.phase == "hook", "stop: the next cast bit (%s)" % pier.panel.phase)
+	var bitten := int(pier.farm.energy.value)
+	await pier.panel.close()
+	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
+	fs = Fishing.fishing_of(pier.farm.fishing)
+	_check(fs.last is Dictionary and str(fs.last.result) == "escaped" and int(fs.last.refund) == 0 and fs.cast == null
+		and store.sent == ["cast_line", "cancel_line"] and int(pier.farm.energy.value) <= bitten + 1,
+		"stop after the bite: given up, nothing back even in the newbie period (%s, sent %s)" % [str(fs.last), store.sent])
+	await _drop(pier)
 
 ## C-252 with C-241: a sure bite has no hook window, so the bite read's grace runs from the Hook tap. The reads at the bite
 ## all fail past the plain window's grace, the Hook comes later still, then a read comes in: the reel plays and the fish
