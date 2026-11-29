@@ -48,6 +48,8 @@
 # a time, release), record (frames for the review video, debug export so run-as can pull them),
 # shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
 # GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
+# GATHER_QA_SWAY_VSYNC=0 (C-269) bakes in `vsync` false: the sway QA renders uncapped, so a phase's GPU time is not
+# stretched by the device lowering the GPU clock to the capped frame rate.
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
 # the system kills it) and templates default to ~/Library/Application Support/Godot.
 # Staging is a disposable copy under $TMPDIR (committed sources at HEAD); nothing in the
@@ -114,7 +116,7 @@ if [[ -n $cache ]]; then
     cp -a "$cache/.godot" "$p/.godot"
     rm -f "$p/.godot/export_credentials.cfg"
 fi
-python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" "${GATHER_QA_SWAY_HITCH_MS:-}" <<'PY'
+python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" "${GATHER_QA_SWAY_HITCH_MS:-}" "${GATHER_QA_SWAY_VSYNC:-}" <<'PY'
 import re, sys
 from pathlib import Path
 path, parcel, wet, entry, qa_dir, sway_mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4], sys.argv[5], sys.argv[6]
@@ -122,8 +124,10 @@ reduced = sys.argv[7] == '1'
 scale = sys.argv[8]
 autoplay = sys.argv[9]
 hitch = sys.argv[10]
+vsync = sys.argv[11]
 if scale and not re.fullmatch(r'(0\.[0-9]+|1(\.0+)?)', scale): sys.exit('gather QA APK: GATHER_QA_TIME_SCALE must be in (0, 1]')
 if autoplay and not re.fullmatch(r'(0(\.[0-9]+)?|1(\.0+)?)', autoplay): sys.exit('gather QA APK: GATHER_QA_COOK_AUTOPLAY must be in [0, 1]')
+if vsync not in ('', '0', '1'): sys.exit('gather QA APK: GATHER_QA_SWAY_VSYNC must be 0 or 1')
 if hitch and not re.fullmatch(r'[1-9][0-9]{0,3}', hitch): sys.exit('gather QA APK: GATHER_QA_SWAY_HITCH_MS must be whole milliseconds, 1 to 9999')
 text = path.read_text()
 def one(pattern, repl):
@@ -137,6 +141,7 @@ one(r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true\ndynamic_farm/local_farm_
     + ('\ndynamic_farm/preview_wet_soil=true' if wet else '') + ('\ndev/reduced_motion=true' if reduced else '') + (f'\ndev/time_scale={scale}' if scale else '')
     + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else '')
     + (f'\ndynamic_farm/crop_sway_qa_hitch_ms={hitch}.0' if entry == 'crop_sway_qa' and hitch else '')
+    + (f'\ndynamic_farm/crop_sway_qa_vsync={"true" if vsync == "1" else "false"}' if entry == 'crop_sway_qa' and vsync else '')
     + (f'\ndev/cook_autoplay={autoplay}' if autoplay else ''))
 for key in ('network/base_url', 'network/mobile_base_url'):
     one(rf'^{key}="[^"]+"$', f'{key}="http://127.0.0.1:9"')

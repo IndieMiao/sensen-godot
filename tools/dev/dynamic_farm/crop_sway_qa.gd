@@ -48,7 +48,7 @@ extends Node
 ## The script also runs on builds before C-267 (no ParcelCropArt.LOD_BIAS): there the game's chunks are at Godot's bias 1.
 ## C-269: the game's 3D MSAA is the one the parcel set on the viewport (dynamic_farm.gd's 2× lease), not the project's 4×;
 ## every phase and the summary carry Godot's video, texture and buffer memory (`*_mem_mb`).
-## `vsync` (true) false asks for an uncapped frame rate; `quit` (false) true ends a measured run when it is done. Staged only by gather_qa_apk.sh with
+## `vsync` (true; a build can bake it in, VSYNC_SETTING) false asks for an uncapped frame rate; `quit` (false) true ends a measured run when it is done. Staged only by gather_qa_apk.sh with
 ## GATHER_QA_ENTRY=sway; never the main scene of a delivered package.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const PARCEL_SETTING := "sensen/dynamic_farm/qa_parcel"
@@ -57,6 +57,8 @@ const CONFIG_PATH := "user://crop_sway_qa.json"
 const MODE_SETTING := "sensen/dynamic_farm/crop_sway_qa_mode"
 ## C-269: the staged build's default `hitch_ms` (gather_qa_apk.sh, GATHER_QA_SWAY_HITCH_MS).
 const HITCH_SETTING := "sensen/dynamic_farm/crop_sway_qa_hitch_ms"
+## C-269: the staged build's default `vsync` (gather_qa_apk.sh, GATHER_QA_SWAY_VSYNC).
+const VSYNC_SETTING := "sensen/dynamic_farm/crop_sway_qa_vsync"
 ## C-269: the longest JSON slice one log line carries.
 const LOG_PART_CHARS := 700
 const RESULT_PATH := "user://crop_sway_result.json"
@@ -150,6 +152,7 @@ func _ready() -> void:
 	var raw_config = JSON.parse_string(FileAccess.get_file_as_string(CONFIG_PATH)) if FileAccess.file_exists(CONFIG_PATH) else null
 	config.mode = str(ProjectSettings.get_setting(MODE_SETTING, config.mode))
 	config.hitch_ms = float(ProjectSettings.get_setting(HITCH_SETTING, config.hitch_ms))
+	config.vsync = bool(ProjectSettings.get_setting(VSYNC_SETTING, config.vsync))
 	if raw_config is Dictionary: config.merge(raw_config, true)
 	if not bool(config.vsync):
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
