@@ -13,6 +13,8 @@ extends SceneTree
 ## (no second one) and casts once it is in, or gives the toast; walking away drops the wait.
 ## C-268: the Starter Rod's toast that comes up with the panel (a tap that read the save again) sits above its thumb key.
 ## Every wait below is in game time (the frames' process delta), not the wall clock: see _until.
+## C-252 (SEN-Q-375): the save is a new account's, so both casts are sure bites — the first is left unhooked past its
+## window and still waits for the Hook, and both land.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
 ##   PARCEL_PIER_FRAME_MS=250 godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
@@ -187,28 +189,35 @@ func _run() -> void:
 		var want: Dictionary = a if i == 0 else b
 		_check(Vector2(stood.x, stood.z).distance_to(Vector2(want.origin.x, want.origin.z)) <= pier.ARRIVE_M + pier.CELL_M,
 			"tap %d: the player stands at its edge point" % (i + 1))
+		var frames := {"hidden_waits": 0, "shown_reels": 0}
+		var watch := func() -> void:
+			seen[pier.panel._primary.text] = true
+			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
+			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
+					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
+				frames.hidden_waits += 1
+			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1
+		var t0 := Time.get_ticks_msec()
 		if i == 0:
 			await _until(func() -> bool: return not pier.panel.phase in ["ready", "casting"], REPLY_S)
 			await process_frame
 			var cost := int(ParcelFarm.rules().fishing.cast_energy)
 			_check(pier.panel.phase in ["waiting", "hook", "playing"] and chip.energy == full - cost and chip.regen_text().begins_with("+1 in "),
 				"the cast takes %d off the chip at once (%d → %d, %s)" % [cost, full, chip.energy, chip.regen_text()])
-		var t0 := Time.get_ticks_msec()
-		var frames := {"hidden_waits": 0, "shown_reels": 0}
-		await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, func() -> void:
-			seen[pier.panel._primary.text] = true
-			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
-			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
-					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
-				frames.hidden_waits += 1
-			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1)
+			# A sure bite (C-252, P0 q(219)): no hook yet, the window passes and the float stays down for the Hook.
+			pier.panel.auto_play = false
+			_check(pier.panel._sure, "tap 1: the first bite of a new account is a sure one")
+			await _until(func() -> bool: return pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + 1500, REEL_S, watch)
+			_check(pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local, "tap 1: past the hook window it still waits for the Hook")
+			pier.panel.auto_play = true
+		await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, watch)
 		print("tap %d: reel over in %.1f s wall" % [i + 1, (Time.get_ticks_msec() - t0) / 1000.0])
 		# C-241: before the bite the save holds the cast without its tier and seed; the bite read shows them and the reel plays.
 		_check(frames.hidden_waits > 0 and frames.shown_reels > 0, "tap %d: no tier or seed before the bite, the reel on them after (%d, %d frames)" % [i + 1, frames.hidden_waits, frames.shown_reels])
 		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
-		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) in ["landed", "escaped"],
-			"tap %d: the reel played out and the save took its result (%s)" % [i + 1, str(last)])
+		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) == "landed",
+			"tap %d: the reel played out and the save took its result, a sure bite lands (%s)" % [i + 1, str(last)])
 		if last is Dictionary and str(last.result) == "landed":
 			_check(int(pier.farm.bag.get(str(last.fish), 0)) >= 1 and pier.panel.last_result().outcome == "caught", "a landed fish is in the bag")
 		_check(Fishing.fishing_of(pier.farm.fishing).cast == null, "no line left in the water")
@@ -218,7 +227,8 @@ func _run() -> void:
 	var foreign := seen.keys().filter(func(t: String) -> bool: return not t in KEYS and not t in GUIDES)
 	_check(seen.size() >= 3 and foreign.is_empty(), "on a zh_CN device the key and the hint stay English (%s; not English: %s)" % [seen.keys(), foreign])
 	var f: Dictionary = ParcelFarm.rules().fishing
-	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2, "two casts went to the save")
+	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2 and int(Fishing.fishing_of(pier.farm.fishing).bites) == 2,
+		"two casts went to the save, both bites")
 	_check(int(pier.farm.energy.value) <= energy_before - 2 * int(f.refund_fail) + 1, "each cast cost Energy")
 	_check(chip.energy == pier.energy_now().value, "the chip follows the save after the reels (%d)" % chip.energy)
 	# The farm's colour rule: amber only when short of the next action (a cast), red at 0.
@@ -240,7 +250,40 @@ func _run() -> void:
 	TranslationServer.set_locale(device_locale)
 	await _read_recovery()
 	await _read_wait()
+	await _sure_bite_late_reveal()
 	_finish(router, real_router)
+
+## C-252 with C-241: a sure bite has no hook window, so the bite read's grace runs from the Hook tap. The reads at the bite
+## all fail past the plain window's grace, the Hook comes later still, then a read comes in: the reel plays and the fish
+## lands (with the plain window's grace the line would have come in, a fish lost on a sure bite).
+func _sure_bite_late_reveal() -> void:
+	var store := _flaky("sure")
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "sure bite: a tap on the water")
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	_check(pier.panel.phase == "waiting" and pier.panel._sure and not Fishing.shown(pier.panel._line),
+		"sure bite: the new account's first cast waits, a sure bite, its tier and seed not yet shown")
+	store.fail_reads = 1000000
+	var grace: int = pier.panel.REVEAL_GRACE_MS
+	await _until(func() -> bool: return pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + grace + 600, REEL_S)
+	_check(pier.panel.phase == "hook" and not Fishing.shown(pier.panel._line) and not pier.panel._revealing and store.reads > 1,
+		"sure bite: every bite read failed past the window and its grace; the float stays down, reading stopped (%d reads)" % store.reads)
+	pier.panel._action()
+	var tapped: int = pier.panel._now()
+	await _until(func() -> bool: return pier.panel._now() > tapped + 1000, REPLY_S)
+	_check(pier.panel.phase == "hook" and pier.panel._hook_at >= 0 and pier.panel._revealing and not "cancel_line" in store.sent,
+		"sure bite: Hook tapped later still and the reads still failing: the line stays out, read again (sent %s)" % [store.sent])
+	store.fail_reads = 0
+	pier.panel.auto_play = true
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S)
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(pier.panel.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "landed" and int(fs.bites) == 1
+		and not "cancel_line" in store.sent, "sure bite: the read came in, the reel played and the fish landed (%s, sent %s)" % [str(fs.last), store.sent])
+	await pier.panel.close()
+	await _drop(pier)
 
 ## A fresh save (no gift yet) behind a FlakyStore in its own directory.
 func _flaky(tag: String) -> FlakyStore:

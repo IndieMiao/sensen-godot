@@ -13,6 +13,8 @@ extends P0Room
 ## The rack's four jars all show (the parcel keeps no seasonings); the cabinet's plates Stock/dish_1…6 show as many dishes
 ## as it keeps. The cabinet is a facility (LOCK-07 v2): its button and strip `Warming Cabinet` · `2/6` (`Full`), and a tap
 ## walks there and opens its sheet (cabinet_sheet.gd: Eat, Take one). The rack has nothing to tap.
+## SEN-C-271: with a cabinet the opening shot takes it in with the player (and the door's button when it fits), and its
+## sheet pushes the camera in on it above the sheet; the button itself, its copy and the view's angles are unchanged.
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -160,6 +162,20 @@ func _tappable() -> PackedStringArray:
 
 ## Whether the warming cabinet stands in this room (it was built before the room opened: SEN-C-225 buys at Scott's).
 func has_cabinet() -> bool: return art != null and art.get_node_or_null("WarmingCabinet") != null
+
+## SEN-C-271 ①: the opening shot takes in the warming cabinet with the player at the door (V-932: at the left wall's front
+## it stood off a 1080×2400 screen until the player reached the stove): its button's point and the cabinet's foot, as an
+## outpost's keeper (P0Room.opening_focus). Without one the opening stays on the player.
+func opening_subjects() -> Array:
+	if not has_cabinet(): return []
+	var at := anchor(CABINET).global_position
+	return [[at, Vector3(at.x, room.position.y + floor_y, at.z)]]
+
+## …and the door's button the player came in by, when it fits with them (else the cabinet comes first).
+func opening_extras() -> Array:
+	if not has_cabinet(): return []
+	var door := anchor("badge_exit")
+	return [door.global_position] if door else []
 
 func _room_ready() -> void:
 	_build_hud()
@@ -419,6 +435,7 @@ func _markers_frame() -> void:
 			bar.text = str(m.name)
 			bar.fact = str(m.get("fact", ""))
 			bar.status = int(m.get("status", -1))
+			bar.side = strip_side(bar, at, area)
 			bar.anchor_at(at)
 			if not bar.visible:
 				bar.set_openness(0.0)
@@ -432,6 +449,17 @@ func _markers_frame() -> void:
 		if not marks.has(n):
 			(_icons[n] as Control).visible = false
 			(_bars[n] as Control).visible = false
+
+## Which way an open strip runs: to the right as before, flipped at the screen's edge as P0's strips (P0Ui._name_bar_side
+## ①, 不知火舞 on #59: the whole strip on screen with SPACE_ROW to spare; if neither side fits, the roomier one). SEN-C-271:
+## the opening shot that takes in the cabinet puts the door's button near the right edge, where `Farm` ran off it.
+static func strip_side(bar: UiWorldNameBar, at: Vector2, area: Rect2) -> int:
+	var spare := func(d: int) -> float:
+		var r := bar.rect_for(at, d)
+		return minf(r.position.x - area.position.x, area.end.x - r.end.x) - UiTokens.SPACE_ROW
+	var right: float = spare.call(UiWorldNameBar.Dir.RIGHT)
+	if right >= 0.0: return UiWorldNameBar.Dir.RIGHT
+	return UiWorldNameBar.Dir.LEFT if spare.call(UiWorldNameBar.Dir.LEFT) > right else UiWorldNameBar.Dir.RIGHT
 
 func _prompt_point(n: String) -> Vector2:
 	if n == CABINET: return cam.unproject_position(anchor(CABINET).global_position)
@@ -553,11 +581,21 @@ func open_cabinet() -> void:
 	_ui.move_child(_toast, -1)
 	_bar.visible = false
 	set_room_controls(false)
+	focus(CABINET, cabinet_shot())
+
+## SEN-C-271 ②: the shot while the cabinet's sheet is open — pushed in on the cabinet (as the stove's, focus()), centred
+## in the band from the HUD's bottom to the sheet's × (44, CLOSE_GAP over its top); closing it eases back to following.
+const CABINET_SHOT := 0.6   # of the room's view: the cabinet with the player in front of it
+func cabinet_shot() -> Dictionary:
+	var view := _view()
+	var sheet_top := 1.0 - (CabinetSheet.HEIGHT + CabinetSheet.CLOSE_GAP + 44.0 + _safe_bottom()) / maxf(view.y, 1.0)
+	return {band = band_below_hud(sheet_top), size = view_size() * CABINET_SHOT, release_on_move = false}
 
 func close_cabinet() -> bool:
 	if _cabinet == null: return false
 	_cabinet.queue_free()
 	_cabinet = null
+	release_focus()
 	set_room_controls(not kitchen.is_open())
 	return true
 

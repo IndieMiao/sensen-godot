@@ -27,9 +27,9 @@ extends Node3D
 ## Cell keys are parsed once, and `next_change_ms` tells the caller when the next plant (any crop) changes stage, so an unchanged
 ## save need not be synced again before then.
 ## C-267: carrot_stages.glb is imported with Godot's automatic LODs (simplified index buffers on the same vertices), but
-## every chunk keeps LOD_BIAS, so the full meshes C-139 confirmed are what draws. Whether the field may draw the LODs
-## Godot picks at its 1 px threshold (bias 1; about a fifth of the triangles, a GPU saving on geometry-bound phones)
-## waits for the owner; crop_sway_qa.gd's `options` mode compares them.
+## every chunk (and a wet fade's own block) keeps LOD_BIAS, so the full meshes C-139 confirmed are what draws. On the
+## vivo S10 (V-929) neither those LODs nor MSAA 2× / off or hard shadows saved GPU time (all within 0.1 ms of 23 ms a
+## frame), so the field keeps drawing as it does (C-267#40); crop_sway_qa.gd's `options` mode still compares them.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
@@ -404,6 +404,7 @@ func wet_in(cell: Vector2i) -> void:
 	block.name = "WetFade"
 	block.mesh = _earth
 	block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	block.lod_bias = LOD_BIAS
 	var material := _wet_material.duplicate() as StandardMaterial3D
 	block.material_override = material
 	add_child(block)
