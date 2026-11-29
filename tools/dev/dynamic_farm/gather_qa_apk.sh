@@ -47,8 +47,12 @@
 # planted full of carrots, the player walked round it with crop sway switched off and on. GATHER_QA_SWAY_MODE picks the
 # run baked into the build: measure (default; frame rates, release export), baseline (no carrots, release), split
 # (C-265: the measure field's GPU time split between the crop layers, release), options (C-267: the GPU-load options
-# measured one after another, release), record (frames for the review video, debug export so run-as can pull them),
+# measured one after another, release), scene_split (C-269: the GPU time without one part of the rest of the scene at
+# a time, release), record (frames for the review video, debug export so run-as can pull them),
 # shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
+# GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
+# GATHER_QA_SWAY_VSYNC=0 (C-269) bakes in `vsync` false: the sway QA renders uncapped, so a phase's GPU time is not
+# stretched by the device lowering the GPU clock to the capped frame rate.
 # On macOS the copied editor is re-signed ad hoc (the copy's signature is otherwise invalid and
 # the system kills it) and templates default to ~/Library/Application Support/Godot.
 # Staging is a disposable copy under $TMPDIR (committed sources at HEAD); nothing in the
@@ -85,7 +89,7 @@ sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=Dy
 *) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard or sway' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
-case $sway_mode in measure | baseline | split | options | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, record, shots or option_shots' ;; esac
+case $sway_mode in measure | baseline | split | options | scene_split | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, scene_split, record, shots or option_shots' ;; esac
 # Only the sway's frame-rate runs use the release template; everything else stays a debug export.
 export_mode=--export-debug
 [[ $entry != crop_sway_qa || $sway_mode == record || $sway_mode == shots || $sway_mode == option_shots ]] || export_mode=--export-release
@@ -116,15 +120,19 @@ if [[ -n $cache ]]; then
     cp -a "$cache/.godot" "$p/.godot"
     rm -f "$p/.godot/export_credentials.cfg"
 fi
-python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" <<'PY'
+python3 -I - "$p/project.godot" "$fixtures/$parcel" "${GATHER_QA_WET_SOIL:-}" "$entry" "$qa_dir" "$sway_mode" "${GATHER_QA_REDUCED_MOTION:-}" "${GATHER_QA_TIME_SCALE:-}" "${GATHER_QA_COOK_AUTOPLAY:-}" "${GATHER_QA_SWAY_HITCH_MS:-}" "${GATHER_QA_SWAY_VSYNC:-}" <<'PY'
 import re, sys
 from pathlib import Path
 path, parcel, wet, entry, qa_dir, sway_mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4], sys.argv[5], sys.argv[6]
 reduced = sys.argv[7] == '1'
 scale = sys.argv[8]
 autoplay = sys.argv[9]
+hitch = sys.argv[10]
+vsync = sys.argv[11]
 if scale and not re.fullmatch(r'(0\.[0-9]+|1(\.0+)?)', scale): sys.exit('gather QA APK: GATHER_QA_TIME_SCALE must be in (0, 1]')
 if autoplay and not re.fullmatch(r'(0(\.[0-9]+)?|1(\.0+)?)', autoplay): sys.exit('gather QA APK: GATHER_QA_COOK_AUTOPLAY must be in [0, 1]')
+if vsync not in ('', '0', '1'): sys.exit('gather QA APK: GATHER_QA_SWAY_VSYNC must be 0 or 1')
+if hitch and not re.fullmatch(r'[1-9][0-9]{0,3}', hitch): sys.exit('gather QA APK: GATHER_QA_SWAY_HITCH_MS must be whole milliseconds, 1 to 9999')
 text = path.read_text()
 def one(pattern, repl):
     global text
@@ -136,6 +144,8 @@ one(r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true\ndynamic_farm/local_farm_
     f'dynamic_farm/qa_parcel="res://{parcel}.json"'
     + ('\ndynamic_farm/preview_wet_soil=true' if wet else '') + ('\ndev/reduced_motion=true' if reduced else '') + (f'\ndev/time_scale={scale}' if scale else '')
     + (f'\ndynamic_farm/crop_sway_qa_mode="{sway_mode}"' if entry == 'crop_sway_qa' else '')
+    + (f'\ndynamic_farm/crop_sway_qa_hitch_ms={hitch}.0' if entry == 'crop_sway_qa' and hitch else '')
+    + (f'\ndynamic_farm/crop_sway_qa_vsync={"true" if vsync == "1" else "false"}' if entry == 'crop_sway_qa' and vsync else '')
     + (f'\ndev/cook_autoplay={autoplay}' if autoplay else ''))
 for key in ('network/base_url', 'network/mobile_base_url'):
     one(rf'^{key}="[^"]+"$', f'{key}="http://127.0.0.1:9"')

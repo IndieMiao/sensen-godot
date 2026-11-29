@@ -759,7 +759,7 @@ func _crop_redraws() -> void:
 	_check(art.rewritten == 4 * 3 + 1 and art.counts().stages == [0, 1, 0, 0, 0, 0, 63],
 		"redraws: the first draw writes every chunk (4 wet, 4 collar, 4 + 1 plant): %d" % art.rewritten)
 	_check(art.next_change_ms == T0 + 12000, "redraws: the next change is the young carrot's emergence at 12 s")
-	# C-267: carrot_stages.glb carries Godot's LODs, but every chunk keeps the full meshes (owner's call to change).
+	# C-267: carrot_stages.glb carries Godot's LODs, but every chunk keeps the full meshes (the LODs saved no GPU, C-267#40).
 	var chunks: Array = []
 	for layer in [art._contact, art._soil[CropArt.WET], art._stages[1], art._stages[CropArt.MATURE]]: chunks.append_array(layer.chunks.values())
 	var maturity := art._stages[CropArt.MATURE].mesh as ArrayMesh
@@ -910,6 +910,7 @@ func _crop_art_motion() -> void:
 		else:
 			_check(block != null and drops != null and drops.amount == UiTokens.MOTION_LIMIT_WATER_DROPS and art.wetting() == [cell],
 				"full: the watered cell fades on its own block, three drops splash")
+			_check(block != null and block.lod_bias == CropArt.LOD_BIAS, "full: C-267: the fade's block draws the full soil mesh like the chunks")
 			var m := block.material_override as StandardMaterial3D
 			_check(m.albedo_color.is_equal_approx(art._dry_material.albedo_color), "full: it starts dry")
 			await create_timer(0.15).timeout
