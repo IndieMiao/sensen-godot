@@ -67,7 +67,7 @@ export const MAX_CUTOUTS = 8;
  * 掉在地上，人走近拾取（pick_up）。每只动物同时只等一个产物；这栋建筑地上的产物（含还没产出的）到 max_ground 就不能再喂。
  * spots 是落点，按建筑未转向的自身坐标（[x, z]，单位为格，原点在占地后左角，x 向右，z 向入口），服务端只用它的个数，
  * 位置给客户端画；落点数不少于 max_ground。牛奶、羊毛等以后的产物同样按这份配置，换物品不改代码。
- * feed_amount（C-181 牛棚，可选，默认 1）：喂一次扣几个 feed（牛：2 根胡萝卜），体力仍是 energy.costs.feed，一次仍只产一份。
+ * feed_amount（C-181 牛棚，可选，默认 1）：喂一次扣几个 feed（牛：5 根玉米，C-231），体力仍是 energy.costs.feed，一次仍只产一份。
  */
 export interface LivestockRule {
   animals: string[];

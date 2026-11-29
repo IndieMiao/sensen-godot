@@ -205,11 +205,11 @@ func _buy() -> void:
 	await process_frame
 	var counter = town.counter
 	var row: UiShopRow = counter.row_of("seed_carrot")
-	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than two rows show two and
-	# a half and scroll the rest (C-232's shelf; LOCK-15: at most four), the drawer growing by what the shelf shows.
+	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than three rows show three and
+	# a half (C-238) and scroll the rest (C-232's shelf; LOCK-15: at most four), the drawer growing by what the shelf shows.
 	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "six shelf rows, carrot seeds first")
 	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
-		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
+		and counter.height == counter.HEIGHT + counter.MAX_GROW_ROWS * counter.ROW_H, "three and a half rows show, the rest scroll (C-238)")
 	var spec: Dictionary = row.spec()
 	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
@@ -257,7 +257,7 @@ func _tackle() -> void:
 	var counter = town.counter
 	_check(counter.shelf_ids() == SEEDS + ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
 	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
-		and counter.height == counter.HEIGHT + (counter.ROWS_SHOWN - 1.0) * counter.ROW_H, "two and a half rows show, the rest scroll")
+		and counter.height == counter.HEIGHT + counter.MAX_GROW_ROWS * counter.ROW_H, "three and a half rows show, the rest scroll (C-238)")
 	var reed: UiShopRow = counter.row_of("rod_reed")
 	_check(reed.spec().title == "Reed Rod" and reed.spec().price.text == "80 coins" and reed.stepper == null and not reed.buy.is_unavailable()
 		and reed._gate.text == "Longer bite window", "Reed Rod: one-off, 80 coins, a longer bite window (C-232#28)")
