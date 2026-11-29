@@ -17,6 +17,11 @@ extends Control
 ##   so. It sends `claim_blueprint`, which takes the coins on the server. C-182: the sheep pen's (1,200) also waits for 15
 ##   delivered requests (`min_requests`), read `Need N more requests` before the level (C-264: with the level it still
 ##   needs after them, `Need 14 more requests · Farm Lv3`).
+## - SEN-C-225 (0.4.7): Scott sells the three kitchen upgrades (`kitchen.upgrades`: the spice rack, warming cabinet and
+##   kitchen wing; owner's table §4.3, SEN-Q-342). One more secondary key on his greeting, `Kitchen`, last, opens the
+##   kitchen upgrades sheet (kitchen_upgrades.gd), whose Buy sends `buy_kitchen_upgrade`; the main/secondary rules for his
+##   other keys stay (LOCK-16 scope, SEN-C-225#9; the owner's word on the key is SEN-Q-419). A bought one says
+##   `Spice Rack added`.
 ## - Since C-191 the room's Request Board opens here too (who = BOARD): no keeper and no greeting, the board drawer
 ##   (parcel_board.gd) straight away; its keys send `accept_request` / `deliver_request` / `drop_request`, and closing
 ##   it leaves.
@@ -40,6 +45,8 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Counter = preload("res://scenes/dynamic_farm/parcel_counter.gd")
 const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
 const Board = preload("res://scenes/dynamic_farm/parcel_board.gd")
+const KitchenUpgrades = preload("res://scenes/dynamic_farm/kitchen_upgrades.gd")
+const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const MARKET := "market"
 const CARPENTER := "carpenter"
@@ -84,6 +91,7 @@ var stack: ModalStack
 var card: UiNpcCard
 var counter: Counter
 var upgrade_sheet: Upgrade
+var kitchen_sheet: KitchenUpgrades
 var board: Board
 ## Server time minus this device's clock at the last answer (the board's countdowns and day run on the server's clock).
 var server_offset := 0
@@ -169,6 +177,7 @@ func _adopt(result: Dictionary) -> bool:
 	if result.has("server_time"): server_offset = int(result.server_time) - _device_ms()
 	if counter != null and is_instance_valid(counter): counter.refresh(farm)
 	if upgrade_sheet != null and is_instance_valid(upgrade_sheet): upgrade_sheet.refresh(farm)
+	if kitchen_sheet != null and is_instance_valid(kitchen_sheet): kitchen_sheet.refresh(farm)
 	if board != null and is_instance_valid(board): board.refresh(farm)
 	return true
 
@@ -361,13 +370,20 @@ func _greet_carpenter() -> void:
 		card.content.add_child(buy_key)
 		keys["buy_" + id] = buy_key
 	# C-152: the farm's upgrade, at Scott's whatever his blueprint line says (none in rules without farm levels).
-	if ParcelFarm.rules().get("farm_levels", []).is_empty(): return
-	var primary := keys.values().any(func(k: UiCommandButton): return k.kind == UiCommandButton.Kind.PRIMARY)
-	var up := UiCommandButton.new(LINES.upgrade_key, UiCommandButton.Kind.SECONDARY if primary else UiCommandButton.Kind.PRIMARY)
-	up.name = "UpgradeFarm"
-	up.activated.connect(open_upgrade)
-	card.content.add_child(up)
-	keys.upgrade = up
+	if not ParcelFarm.rules().get("farm_levels", []).is_empty():
+		var primary := keys.values().any(func(k: UiCommandButton): return k.kind == UiCommandButton.Kind.PRIMARY)
+		var up := UiCommandButton.new(LINES.upgrade_key, UiCommandButton.Kind.SECONDARY if primary else UiCommandButton.Kind.PRIMARY)
+		up.name = "UpgradeFarm"
+		up.activated.connect(open_upgrade)
+		card.content.add_child(up)
+		keys.upgrade = up
+	# SEN-C-225: the kitchen upgrades, one secondary key last (none in rules without them).
+	if ParcelFarm.rules().get("kitchen", {}).get("upgrades", {}).is_empty(): return
+	var kitchen_key := UiCommandButton.new(KitchenCopy.KITCHEN_KEY, UiCommandButton.Kind.SECONDARY)
+	kitchen_key.name = "Kitchen"
+	kitchen_key.activated.connect(open_kitchen)
+	card.content.add_child(kitchen_key)
+	keys.kitchen = kitchen_key
 
 func open_counter() -> void:
 	if farm.is_empty(): return
@@ -401,6 +417,28 @@ func open_upgrade() -> void:
 	stack.open_drawer(upgrade_sheet, {"animate_out": true})
 	_switching = false
 	_place_toast()
+
+## SEN-C-225: Scott's kitchen upgrades sheet over the greeting, as his farm upgrade sheet opens.
+func open_kitchen() -> void:
+	if farm.is_empty(): return
+	kitchen_sheet = KitchenUpgrades.new(farm)
+	kitchen_sheet.close_requested.connect(func(): stack.close_drawer())
+	kitchen_sheet.buy_requested.connect(buy_upgrade)
+	_hand_over(kitchen_sheet)
+	_switching = true
+	stack.open_drawer(kitchen_sheet, {"animate_out": true})
+	_switching = false
+	_place_toast()
+
+## SEN-C-225: `buy_kitchen_upgrade` at the rules' price (the server's own; none is sent). The sheet follows the answer
+## (the card reads `Built`); a toast says it was added. A refusal: the town's toast, the sheet as the save is.
+func buy_upgrade(upgrade: String) -> Dictionary:
+	if busy: return {}
+	var result := await _send({"type": "buy_kitchen_upgrade", "upgrade": upgrade})
+	if result.get("ok", false):
+		toast.show_toast(KitchenCopy.ADDED % str(KitchenCopy.UPGRADES.get(upgrade, upgrade)), ToastLayer.Severity.SUCCESS, "", 0.0,
+			load(str(KitchenUpgrades.ICONS.get(upgrade, KitchenUpgrades.ICONS.extension))))
+	return result
 
 ## MS-14: a drawer replacing the greeting rises in `motion/delay/handoff` (80) after the card starts leaving (M-05).
 func _hand_over(drawer: UiDrawer) -> void:
@@ -646,6 +684,7 @@ func _on_layer_closed(layer: int, _content: Control) -> void:
 	if layer == ModalStack.Layer.DRAWER:
 		counter = null
 		upgrade_sheet = null
+		kitchen_sheet = null
 		board = null
 		if who == BOARD: close()
 		elif is_inside_tree(): _greet_again.call_deferred()

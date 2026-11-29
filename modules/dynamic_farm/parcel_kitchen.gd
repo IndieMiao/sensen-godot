@@ -11,22 +11,27 @@ extends RefCounted
 ##   Energy, the same dish halved the second time that day (rounded up) and nothing from the third (P0's mealValue); at most
 ##   `meals.daily_cap` a player day (`cabinet_cap` with the warming cabinet), and at most `over_max` above Max Energy.
 ## - Dishes sell at Jasmine's for their recipe's price of that quality.
-## - Kitchen upgrades (spice rack, warming cabinet, extension) are bought in SEN-C-225; here they count when the save's
-##   `kitchen.upgrades` has them: wider minigame windows and the spice-rack dishes; the day's cap of 150; a second stove and
-##   the extension dishes.
+## - Kitchen upgrades (spice rack, warming cabinet, extension) count when the save's `kitchen.upgrades` has them: wider
+##   minigame windows and the spice-rack dishes; the day's cap of 150; a second stove and the extension dishes.
+## - SEN-C-225 (the owner's table §4.3, the rules' `upgrades`): `buy_kitchen_upgrade` {upgrade} at Scott's builds one at
+##   once (nothing in the bag, nothing to place): a cottage, once each; the level, then the materials in the rules' order,
+##   then the coins. The warming cabinet keeps dishes (C-220 design note §4, P0's way): a collected dish goes into the
+##   cabinet while it has room (`cabinet` portions), else the bag; `eat` {item, from: "cabinet"} eats one from it and
+##   `cabinet_take` {item} moves one into the bag (selling and requests take from the bag).
 ## - C-237: the request board's dish requests want a farm that cooks: collecting a dish counts it (`cooked`) and notes when
 ##   (`cooked_at`).
-## The save's `kitchen` {pots, upgrades, cook_seq, meals, cooked, cooked_at} is an optional field on v1: absent, an empty kitchen.
+## The save's `kitchen` {pots, upgrades, cook_seq, meals, cabinet, cooked, cooked_at} is an optional field on v1: absent, an
+## empty kitchen.
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const UPGRADES := ["spice_rack", "warming_cabinet", "extension"]
-const COMMANDS := ["cook", "cook_inputs", "collect_dish", "eat"]
+const COMMANDS := ["cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade", "cabinet_take"]
 const MAX_STOVES := 8
 const MAX_INPUTS := 200
 const QUALITY_SUFFIX := ["", "@good", "@perfect"]
 const MAX_INT := 9007199254740991
 
 static func empty_kitchen() -> Dictionary:
-	return {"pots": [], "upgrades": {}, "cook_seq": 0, "meals": {"day": null, "energy": 0, "eaten": {}}, "cooked": 0, "cooked_at": null}
+	return {"pots": [], "upgrades": {}, "cook_seq": 0, "meals": {"day": null, "energy": 0, "eaten": {}}, "cabinet": {}, "cooked": 0, "cooked_at": null}
 
 # ------------------------------------------------------------------ rules (server kitchen.ts parseKitchenRules)
 
@@ -39,6 +44,16 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var m = k.get("meals")
 	if not m is Dictionary or not _count(m.get("daily_cap"), 0, 10000) or not _count(m.get("cabinet_cap"), int(m.get("daily_cap", 0)) if _count(m.get("daily_cap"), 0, 10000) else 0, 10000) \
 			or not _count(m.get("over_max"), 0, 10000): return {}
+	if k.has("upgrades"):
+		if not k.upgrades is Dictionary: return {}
+		for u in k.upgrades:
+			var rule = k.upgrades[u]
+			if u not in UPGRADES or not rule is Dictionary or not _count(rule.get("coins"), 0, 1000000000) or not _count(rule.get("min_level"), 1, 1000) \
+					or not rule.get("items") is Dictionary or rule.items.size() > 8:
+				return {}
+			for item in rule.items:
+				if not _is_id(item) or not _count(rule.items[item], 1, 100000): return {}
+	if k.has("cabinet") and not _count(k.cabinet, 0, 1000): return {}
 	if not k.get("tiers") is Dictionary or k.tiers.is_empty(): return {}
 	for tier in k.tiers:
 		var t = k.tiers[tier]
@@ -179,6 +194,9 @@ static func kitchen_of(raw: Variant) -> Dictionary:
 		if m.get("eaten") is Dictionary:
 			for r in m.eaten:
 				if _is_id(r) and _count(m.eaten[r], 1, 1000000): k.meals.eaten[r] = int(m.eaten[r])
+	if raw.get("cabinet") is Dictionary:
+		for item in raw.cabinet:
+			if item is String and not parse_dish(item).is_empty() and _count(raw.cabinet[item], 1, 1000000): k.cabinet[item] = int(raw.cabinet[item])
 	return k
 
 # ------------------------------------------------------------------ facts (server kitchen.ts)
@@ -207,6 +225,33 @@ static func meal_cap(k: Dictionary, state: Dictionary) -> int:
 
 static func unlocked(state: Dictionary, rec: Dictionary) -> bool:
 	return not rec.has("unlock") or has_upgrade(state, str(rec.unlock))
+
+## How many dishes the warming cabinet keeps: the rules' `cabinet` once it is built, else 0.
+static func cabinet_cap(k: Dictionary, state: Dictionary) -> int:
+	return int(k.get("cabinet", 0)) if has_upgrade(state, "warming_cabinet") else 0
+
+## The dishes in the warming cabinet now.
+static func cabinet_count(state: Dictionary) -> int:
+	var n := 0
+	for item in kitchen(state).get("cabinet", {}): n += int(kitchen(state).cabinet[item])
+	return n
+
+## Why `upgrade` cannot be bought now (server kitchen.ts upgradeRefusal, the same order), {} when it can: UNKNOWN_UPGRADE,
+## ALREADY_BUILT, NO_HOUSE, CONDITION_NOT_MET {level, min_level}, NOT_ENOUGH {item, have, need} in the rules' order,
+## NOT_ENOUGH_COINS {coins, need}.
+static func upgrade_refusal(k: Dictionary, state: Dictionary, upgrade: String, has_home: bool) -> Dictionary:
+	var rule: Dictionary = k.get("upgrades", {}).get(upgrade, {}) if upgrade in UPGRADES else {}
+	if rule.is_empty(): return {"code": "UNKNOWN_UPGRADE", "detail": {"upgrade": upgrade}}
+	if has_upgrade(state, upgrade): return {"code": "ALREADY_BUILT", "detail": {"upgrade": upgrade}}
+	if not has_home: return {"code": "NO_HOUSE", "detail": {}}
+	var level := int(state.get("level", 1))
+	if level < int(rule.min_level): return {"code": "CONDITION_NOT_MET", "detail": {"level": level, "min_level": int(rule.min_level)}}
+	var bag: Dictionary = state.get("bag", {})
+	for item: String in rule.items:
+		if int(bag.get(item, 0)) < int(rule.items[item]):
+			return {"code": "NOT_ENOUGH", "detail": {"item": item, "have": int(bag.get(item, 0)), "need": int(rule.items[item])}}
+	if int(state.get("coins", 0)) < int(rule.coins): return {"code": "NOT_ENOUGH_COINS", "detail": {"coins": int(state.get("coins", 0)), "need": int(rule.coins)}}
+	return {}
 
 ## The pot on stove `stove`, or {}.
 static func pot_on(state: Dictionary, stove: int) -> Dictionary:
@@ -295,6 +340,11 @@ static func shape_refusal(c: Dictionary) -> String:
 			if not _count(c.get("stove"), 1, MAX_STOVES): return "SCHEMA"
 		"eat":
 			if not c.get("item") is String or str(c.item).length() > 80: return "SCHEMA"
+			if c.has("from") and c.from not in ["bag", "cabinet"]: return "SCHEMA"
+		"buy_kitchen_upgrade":
+			if not c.get("upgrade") is String or str(c.upgrade).length() > 64: return "SCHEMA"
+		"cabinet_take":
+			if not c.get("item") is String or str(c.item).length() > 80: return "SCHEMA"
 	return ""
 
 ## One kitchen command on `next` (apply's copy, Energy settled to now), changed only on success: {code, detail}, code ""
@@ -346,7 +396,9 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			if p.is_empty(): return {"code": "NO_POT", "detail": {"stove": int(c.stove)}}
 			if now < int(p.ready_at): return {"code": "NOT_READY", "detail": {"ready_at": int(p.ready_at)}}
 			var dish := dish_id(str(p.recipe), int(result_of(p).tier))
-			next.bag[dish] = int(next.bag.get(dish, 0)) + 1
+			# SEN-C-225: into the warming cabinet while it has room, else the bag.
+			var into: Dictionary = next.kitchen.cabinet if cabinet_count(next) < cabinet_cap(k, next) else next.bag
+			into[dish] = int(into.get(dish, 0)) + 1
 			next.kitchen.pots = (next.kitchen.pots as Array).filter(func(x): return int(x.stove) != int(c.stove))
 			next.kitchen.cooked = int(next.kitchen.cooked) + 1
 			next.kitchen.cooked_at = now
@@ -354,19 +406,43 @@ static func apply_command(rules: Dictionary, next: Dictionary, c: Dictionary, no
 			var item := str(c.item)
 			var dish := parse_dish(item)
 			if dish.is_empty() or not k.recipes.has(dish.recipe): return {"code": "NOT_EDIBLE", "detail": {"item": item}}
-			if int(next.bag.get(item, 0)) <= 0: return {"code": "NOT_ENOUGH", "detail": {"item": item, "have": 0, "need": 1}}
+			# SEN-C-225: from: "cabinet" eats the warming cabinet's.
+			var cabinet := str(c.get("from", "")) == "cabinet"
+			var source: Dictionary = next.kitchen.cabinet if cabinet else next.bag
+			if int(source.get(item, 0)) <= 0:
+				var short := {"item": item, "have": 0, "need": 1}
+				if cabinet: short.from = "cabinet"
+				return {"code": "NOT_ENOUGH", "detail": short}
 			var e: Dictionary = next.energy
 			if int(e.value) >= top: return {"code": "ENERGY_FULL", "detail": {}}
 			var value := meal_value(k, next, item, day)
 			var meals := meals_today(next, day)
 			var counted := maxi(0, mini(value, meal_cap(k, next) - int(meals.energy)))
 			var gain := maxi(0, mini(counted, top + int(k.meals.over_max) - int(e.value)))
-			next.bag[item] = int(next.bag[item]) - 1
-			if int(next.bag[item]) <= 0: next.bag.erase(item)
+			source[item] = int(source[item]) - 1
+			if int(source[item]) <= 0: source.erase(item)
 			meals.eaten[dish.recipe] = int(meals.eaten.get(dish.recipe, 0)) + 1
 			meals.energy = int(meals.energy) + counted
 			e.value = int(e.value) + gain
 			if int(e.value) >= top: e.at = now
+		"buy_kitchen_upgrade":
+			# At Scott's (the town keeps the sheet there): the server checks the conditions, takes the materials and coins.
+			var upgrade := str(c.upgrade)
+			var refusal := upgrade_refusal(k, next, upgrade, has_home)
+			if not refusal.is_empty(): return refusal
+			var rule: Dictionary = k.upgrades[upgrade]
+			for item: String in rule.items:
+				next.bag[item] = int(next.bag[item]) - int(rule.items[item])
+				if int(next.bag[item]) <= 0: next.bag.erase(item)
+			next.coins = int(next.get("coins", 0)) - int(rule.coins)
+			next.kitchen.upgrades[upgrade] = now
+		"cabinet_take":
+			var item := str(c.item)
+			if int(next.kitchen.cabinet.get(item, 0)) <= 0:
+				return {"code": "NOT_ENOUGH", "detail": {"item": item, "have": 0, "need": 1, "from": "cabinet"}}
+			next.kitchen.cabinet[item] = int(next.kitchen.cabinet[item]) - 1
+			if int(next.kitchen.cabinet[item]) <= 0: next.kitchen.cabinet.erase(item)
+			next.bag[item] = int(next.bag.get(item, 0)) + 1
 	return {"code": "", "detail": {}}
 
 ## A pot's result: its saved plan judged on its reported inputs (none: no inputs).

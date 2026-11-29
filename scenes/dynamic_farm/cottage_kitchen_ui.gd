@@ -57,6 +57,7 @@ var _pot_tap: Control
 var _round_inputs: Array = []
 var _round_stove := 0
 var _collecting := false
+var _stashed_in := "bag"   # SEN-C-225: where the revealed dish went (the bag or the warming cabinet)
 var _cooking := false
 ## C-262: the dish last put on to cook (from either tab); the next compose selects it in Cookbook, so the same dish again
 ## needs no new pick after collecting (it was back on the first row).
@@ -577,7 +578,25 @@ func _process(_dt: float) -> void:
 	if phase == Phase.COMPOSE: _place_card()
 	if _stove_chip: _place_switch()
 
-## Collects the done pot: the server judges it and puts the dish in the bag; the reveal shows the quality it gave.
+## The dish a collect put away and where (SEN-C-225: the warming cabinet while it has room, else the bag), from the bag and
+## the cabinet before it: {id, where}.
+static func collected(farm: Dictionary, bag_before: Dictionary, cabinet_before: Dictionary) -> Dictionary:
+	var cabinet: Dictionary = Kitchen.kitchen(farm).get("cabinet", {})
+	for id: String in cabinet:
+		if int(cabinet[id]) > int(cabinet_before.get(id, 0)): return {"id": id, "where": "cabinet"}
+	var bag: Dictionary = farm.get("bag", {})
+	for id: String in bag:
+		if id.begins_with("dish_") and int(bag[id]) > int(bag_before.get(id, 0)): return {"id": id, "where": "bag"}
+	return {"id": "", "where": "bag"}
+
+## Where a collected dish went and how many are there now: `Bag · Herbal Tea ×1`, `Cabinet · Herbal Tea ×1`.
+static func stash_line(farm: Dictionary, dish: String, where: String) -> String:
+	if where == "cabinet":
+		return KitchenCopy.IN_CABINET % [KitchenCopy.item_name(dish), int(Kitchen.kitchen(farm).get("cabinet", {}).get(dish, 0))]
+	return KitchenCopy.IN_BAG % [KitchenCopy.item_name(dish), int(farm.get("bag", {}).get(dish, 0))]
+
+## Collects the done pot: the server judges it and puts the dish away (the bag, or the warming cabinet first with
+## SEN-C-225); the reveal shows the quality it gave.
 func collect() -> void:
 	if phase != Phase.WAIT or _collecting: return
 	var p := pot()
@@ -585,18 +604,19 @@ func collect() -> void:
 	_collecting = true
 	var at := stove
 	var before: Dictionary = room.farm.get("bag", {}).duplicate()
+	var kept: Dictionary = Kitchen.kitchen(room.farm).get("cabinet", {}).duplicate()
 	var result: Dictionary = await room.send({"type": "collect_dish", "stove": at})
 	_collecting = false
-	# Closed or moved on while the reply was on its way: the dish is in the bag all the same, nothing to reveal here.
+	var got := collected(room.farm, before, kept) if result.get("ok", false) else {}
+	# Closed or moved on while the reply was on its way: the dish is put away all the same, nothing to reveal here.
 	if phase != Phase.WAIT or stove != at or _layer == null:
-		if result.get("ok", false): room.toast("Bag · %s" % KitchenCopy.dish_name(str(p.recipe)))
+		if result.get("ok", false): room.toast(stash_line(room.farm, str(got.id), str(got.where)))
 		return
 	if not result.get("ok", false):
 		room.toast("Not ready yet" if str(result.get("code", "")) == "NOT_READY" else _refusal(str(result.get("code", ""))))
 		return
-	var dish := ""
-	for id: String in room.farm.get("bag", {}):
-		if id.begins_with("dish_") and int(room.farm.bag[id]) > int(before.get(id, 0)): dish = id
+	var dish := str(got.id)
+	_stashed_in = str(got.where)
 	var parsed := Kitchen.parse_dish(dish)
 	_clear_stage()
 	phase = Phase.REVEAL
@@ -619,7 +639,7 @@ func _stash(dish: String) -> void:
 		var r := reveal
 		reveal = null
 		if is_instance_valid(r): r.queue_free()
-	room.toast("Bag · %s ×%d" % [KitchenCopy.item_name(dish), int(room.farm.get("bag", {}).get(dish, 0))])
+	room.toast(stash_line(room.farm, dish, _stashed_in))
 	if phase == Phase.REVEAL:
 		phase = Phase.COMPOSE
 		_enter_burner()

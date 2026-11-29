@@ -57,6 +57,29 @@ const STOVE_BUSY := "Stove busy"
 const ADD_INGREDIENT := "Add an ingredient"
 const LOCKED_RACK := "Spice Rack"
 const LOCKED_WING := "Kitchen Wing"
+## SEN-C-225 (the kitchen upgrades at Scott's, the warming cabinet), as PM finalised them on SEN-C-225#11 (C-45).
+const KITCHEN_KEY := "Kitchen"
+const UPGRADES_TITLE := "Kitchen Upgrades"
+const UPGRADES := {"spice_rack": "Spice Rack", "warming_cabinet": "Warming Cabinet", "extension": "Kitchen Wing"}
+## The effect line of each upgrade; the cabinet's count is the rules' `cabinet`.
+const UPGRADE_EFFECTS := {"spice_rack": "+3 recipes · better dishes", "warming_cabinet": "Stores %d dishes", "extension": "2nd stove · +3 recipes"}
+const BUY := "Buy"
+const BUILT := "Built"
+const COTTAGE_NEEDED := "Cottage needed"
+const ADDED := "%s added"
+const CABINET := "Warming Cabinet"
+const CABINET_FULL := "Full"
+const CABINET_TITLE := "Warming Cabinet %d/%d"
+const CABINET_EMPTY := "No dishes yet"
+const TAKE_ONE := "Take one"
+## Where a dish went: the bag, or the warming cabinet (C-224's line, the cabinet's after it).
+const IN_BAG := "Bag · %s ×%d"
+const IN_CABINET := "Cabinet · %s ×%d"
+
+## An upgrade's effect line (`Stores 6 dishes`: the rules' cabinet).
+static func upgrade_effect(upgrade: String, cabinet: int) -> String:
+	var line := str(UPGRADE_EFFECTS.get(upgrade, ""))
+	return line % cabinet if line.contains("%d") else line
 
 static func dish_name(recipe: String) -> String:
 	return str(DISHES.get(recipe, recipe.capitalize()))

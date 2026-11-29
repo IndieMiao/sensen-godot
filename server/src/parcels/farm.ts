@@ -74,6 +74,8 @@
  * 小屋室内厨房（C-224，0.4.7，见 kitchen.ts）：cook / cook_inputs / collect_dish 在小屋的灶上做菜，玩烹饪小游戏，服务端凭种子和输入重放判品质；
  * eat 吃背包里的菜回体力（每天有上限，可以吃到体力上限 + 50）；菜在 Jasmine 那里按菜谱的三档售价卖。都不花体力。
  * 存档 kitchen（锅、厨房升级、开锅序号、当天吃菜的记录）是在 v1 上追加的可选字段：旧存档没有时按空厨房读，版本号不变。
+ * 厨房升级（SEN-C-225，0.4.7，见 kitchen.ts）：buy_kitchen_upgrade 在 Scott 处买调料架、保温柜、厨房扩建（等级、木材石头、金币），
+ * 买到就装好；有保温柜后出锅的菜先进柜（kitchen.cabinet），eat from: 'cabinet' 吃柜里的、cabinet_take 拿进背包。都不花体力。
  */
 import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -822,8 +824,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (refusal) return refusal;
         break;
       }
-      case 'cook': case 'cook_inputs': case 'collect_dish': case 'eat': {
+      case 'cook': case 'cook_inputs': case 'collect_dish': case 'eat': case 'buy_kitchen_upgrade': case 'cabinet_take': {
         // C-224：在小屋里（客户端限定）；服务端核实有小屋、灶、锅、时间和原料。都不花体力。
+        // SEN-C-225：在 Scott 处买厨房升级（等级、材料、金币）；保温柜里拿菜。
         const refusal = kitchenCommand(rules, s, c, now, s.buildings.some(b => b.type === HOME_BUILDING));
         if (refusal) return fail(refusal.code, refusal.detail);
         break;

@@ -45,6 +45,7 @@ func _run() -> void:
 	await _level_card_first_frame()
 	await _barn_blueprint()
 	await _sheep_pen_blueprint()
+	await _kitchen_upgrades()
 	await _failures()
 	await _entries()
 	_seed_aid_rules()
@@ -569,6 +570,89 @@ class FlakyStore extends RefCounted:
 		if fail: return {"ok": false, "code": "NETWORK", "index": 0}
 		return inner.read()
 	func send(base_version: int, commands: Array) -> Dictionary: return inner.send(base_version, commands)
+
+## SEN-C-225: Scott's `Kitchen` key (secondary, last) opens the kitchen upgrades sheet: the spice rack, warming cabinet and
+## kitchen wing in the rules' order, each with its NEED-TILEs and Buy or the first gap (cottage, level, materials, coins,
+## as the server refuses); Buy builds it (table 4.3: coins, Timber and Stone taken), says `Spice Rack added`, and the card
+## reads Built, also after reopening; a second buy is refused.
+func _kitchen_upgrades() -> void:
+	_clean()
+	var Sheet: GDScript = load("res://scenes/dynamic_farm/kitchen_upgrades.gd")
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return T0
+	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"blueprint_cottage": 1},
+		"welcomed_at": T0, "coins": 799, "sales": 1, "blueprints_claimed": {"coop": T0}})
+	var bare := farm.duplicate(true)
+	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
+	farm.level = 2
+	farm.bag = {"wood": 10, "stone": 9}
+	store._save(farm, 3)
+	var town := await _open(Town.CARPENTER, store)
+	var names: Array = []
+	for c in town.card.content.get_children():
+		if c is UiCommandButton and not c.is_queued_for_deletion(): names.append(str(c.name))
+	_check(town.keys.has("kitchen") and town.keys.kitchen.label == "Kitchen" and town.keys.kitchen.kind == UiCommandButton.Kind.SECONDARY \
+		and names.back() == "Kitchen", "Scott's greeting ends with one secondary key, Kitchen (%s)" % [names])
+	var primaries: Array = town.keys.keys().filter(func(n): return town.keys[n].kind == UiCommandButton.Kind.PRIMARY)
+	_check(primaries == ["buy_barn"], "the primary key stays the one his other keys choose, the barn's here (%s)" % [primaries])
+	town.keys.kitchen.activated.emit()
+	for i in 4: await process_frame
+	var sheet: Node = town.kitchen_sheet
+	_check(is_instance_valid(sheet) and sheet.title.text == "Kitchen Upgrades" and town.stack.drawer() == sheet, "Kitchen opens the Kitchen Upgrades sheet")
+	_check(sheet.cards.keys() == ["spice_rack", "warming_cabinet", "extension"], "the three upgrades in the rules' order (%s)" % [sheet.cards.keys()])
+	var inner: Rect2 = sheet.get_global_rect().grow_individual(-sheet.pad, 0, -sheet.pad, 0)
+	var inside: Array = sheet.cards.values().map(func(c: Control): return c.get_global_rect().position.x >= inner.position.x - 0.5 \
+		and c.get_global_rect().end.x <= inner.end.x + 0.5)
+	var key_in: bool = sheet.keys.spice_rack.get_global_rect().end.x <= sheet.cards.spice_rack.get_global_rect().end.x + 0.5
+	_check(inside == [true, true, true] and key_in and sheet.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
+		"the cards and their keys stay inside the sheet, the sheet on the screen (%s, %s)" % [inside, sheet.get_global_rect()])
+	var rack: Control = sheet.cards.spice_rack
+	_check((rack.find_child("Name", true, false) as Label).text == "Spice Rack" and (rack.find_child("Effect", true, false) as Label).text == "+3 recipes · better dishes",
+		"the rack's card: its name and effect line (C-225#11)")
+	_check((sheet.cards.warming_cabinet.find_child("Effect", true, false) as Label).text == "Stores 6 dishes"
+		and (sheet.cards.extension.find_child("Effect", true, false) as Label).text == "2nd stove · +3 recipes", "the cabinet's and the wing's effect lines")
+	var tiles: Array = rack.find_child("Needs", true, false).get_children().map(func(t): return str(t.name))
+	_check(tiles == ["Need_wood", "Need_stone", "Need_coins"], "the rack needs Timber, Stone and Coins as NEED-TILEs (%s)" % [tiles])
+	_check(sheet.keys.spice_rack.reason == "Farm Lv3 needed" and sheet.keys.warming_cabinet.reason == "Farm Lv4 needed"
+		and sheet.keys.extension.reason == "Farm Lv5 needed", "at Lv2 each key reads the level it needs")
+	sheet.keys.spice_rack.unavailable_pressed.emit(sheet.keys.spice_rack.reason)
+	_check(sheet.keys.spice_rack.has_meta(&"_ui_shake") and town.toast.current_text() != "Farm Lv3 needed", "a grey key shakes, no repeat toast (MS-02)")
+	# The gaps in the server's order: materials (Stone after Timber), then coins.
+	var probe := farm.duplicate(true)
+	probe.level = 3
+	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Need 1 more Stone", "Lv3, one Stone short: `Need 1 more Stone`")
+	probe.bag.stone = 10
+	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Need 1 more coins", "the materials there, a coin short: `Need 1 more coins`")
+	_check(Sheet.model(ParcelFarm.rules(), bare)[0].reason == "Cottage needed", "no cottage: `Cottage needed`")
+	probe.coins = 800
+	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "", "everything there: Buy")
+	town.close()
+	await process_frame
+	probe.coins = 900
+	store._save(probe, store.read().farm_version)
+	town = await _open(Town.CARPENTER, store)
+	town.open_kitchen()
+	for i in 4: await process_frame
+	sheet = town.kitchen_sheet
+	_check(sheet.keys.spice_rack.reason == "" and sheet.keys.spice_rack.label == "Buy", "Lv3 with 800 coins, 10 Timber and 10 Stone: Buy")
+	sheet.keys.spice_rack.activated.emit()
+	for i in 3: await process_frame
+	_check(town.farm.coins == 100 and not town.farm.bag.has("wood") and not town.farm.bag.has("stone")
+		and town.farm.kitchen.upgrades.has("spice_rack"), "800 coins, 10 Timber and 10 Stone taken; the spice rack is in the kitchen")
+	_check(town.toast.current_text() == "Spice Rack added", "the purchase is announced: Spice Rack added")
+	sheet = town.kitchen_sheet
+	_check(not sheet.keys.has("spice_rack") and sheet.cards.spice_rack.find_child("Built", true, false) != null, "the card reads Built, no key")
+	var again: Dictionary = await town.buy_upgrade("spice_rack")
+	_check(not again.ok and again.code == "ALREADY_BUILT" and store.read().farm.coins == 100, "buying it again is refused, nothing taken")
+	town.close()
+	await process_frame
+	town = await _open(Town.CARPENTER, store)
+	town.open_kitchen()
+	for i in 4: await process_frame
+	_check(town.kitchen_sheet.cards.spice_rack.find_child("Built", true, false) != null and store.read().farm.kitchen.upgrades.has("spice_rack"),
+		"kept after reopening")
+	town.close()
+	await process_frame
 
 func _failures() -> void:
 	_clean()
