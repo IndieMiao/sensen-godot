@@ -34,6 +34,12 @@
  *     咬钩前 TOO_EARLY，咬钩后自己收竿（cancel_line）、线放过最晚时刻再投，照 P0 算脱钩。
  *   新手期失败全退（P0 §6.1.3 第 3 行的动态农场版）：结算时在新手期（energy.ts blessed，首次进地块后 blessing.days 天）里脱钩，
  *     退这一竿的全部 cast_energy，过了退 refund_fail。动态农场没有钓鱼等级，不用 P0 的 Lv1–3 / 每日 10 次。
+ *
+ * 咬钩后自己收竿不退（C-260，所有者 SEN-Q-395 cancel_zero_always）：C-241 以后客户端咬钩时才看得到档次，新手期又全退，
+ *   改过的客户端会“咬钩后看档次、不是稀有就收竿”。所以咬钩后的 cancel_line（点停止、收线中途切走或卡顿）和放过最晚时刻
+ *   没交结果、下次投竿时收掉的线，都算自己收竿：新手期内外一律退 0（鱼饵照用、咬钩照记）。真正失败只有 reel_line：
+ *   重放判定脱钩、提竿晚过窗口（客户端错过咬钩时交 hook_ms 大过窗口的一条）、过了最晚时刻才交，新手期退 cast_energy、
+ *   过了退 refund_fail。声称提竿晚过窗口时，服务端时钟也要真的过了窗口（REEL_INPUT），不然一咬钩就能报晚拿全退。
  */
 import { blessed, dayKey, maxEnergy, nextTickIn, settleEnergy } from './energy.js';
 import { hash32 } from './requests.js';
@@ -56,7 +62,7 @@ export interface BaitRule { shift: number[]; wait: number }
 export interface GoodsRule { max_owned?: number; daily?: number; min_level?: number }
 export interface FishingRules {
   cast_energy: number;
-  /** 咬钩后脱钩、没钩上、收线收空退的体力；咬钩前收线全退 cast_energy。 */
+  /** 咬钩后收线失败（脱钩、提竿晚过窗口）退的体力；咬钩前收线全退 cast_energy，咬钩后自己收竿退 0（C-260）。 */
   refund_fail: number;
   bite_min_ms: number; bite_spread_ms: number; hook_window_ms: number;
   /** 收线小游戏最长 max_steps × step_ms，再宽限这么久还没交结果，这一竿按脱钩算。 */
@@ -269,7 +275,7 @@ export type FishingCommand =
   | { type: 'cast_line'; bait: string | null }
   /** 收线：hook_ms 是提竿时离咬钩多少毫秒，inputs 是从提竿起每 step_ms 一位的按键记录。 */
   | { type: 'reel_line'; hook_ms: number; inputs: string }
-  /** 不钓了：咬钩前收线全退体力、鱼饵不用；咬钩后收线（没提竿、半途放弃）按脱钩算。 */
+  /** 不钓了：咬钩前收线全退体力、鱼饵不用；咬钩后收线（半途放弃）按脱钩算、体力不退（C-260）。 */
   | { type: 'cancel_line' };
 export const FISHING_COMMANDS = ['visit_pier', 'cast_line', 'reel_line', 'cancel_line'] as const;
 
@@ -302,7 +308,7 @@ export function castView(raw: FishingState | undefined, at: number): FishingStat
   return { ...raw, cast: hidden as CastState };
 }
 
-/** 退体力（脱钩 3、咬钩前收线 5）：先结算到 now，加到上限为止；到上限时计时停在 now。 */
+/** 退体力（脱钩 3、新手期脱钩和咬钩前收线 5、咬钩后自己收竿 0）：先结算到 now，加到上限为止；到上限时计时停在 now。 */
 function refund(rules: ParcelRules, s: ParcelFarmState, now: number, n: number): number {
   const e = settleEnergy(rules, s, now), max = maxEnergy(rules, s);
   const back = Math.max(0, Math.min(n, max - e.value));
@@ -312,10 +318,11 @@ function refund(rules: ParcelRules, s: ParcelFarmState, now: number, n: number):
 }
 
 /**
- * 收掉水里这一竿：上钩给 fish，脱钩退 refund_fail（新手期里全退 cast_energy），咬钩前收线全退；咬钩后结算的用掉鱼饵、
- * 记一次咬钩（bites）。
+ * 收掉水里这一竿：上钩给 fish，脱钩退 refund_fail（新手期里全退 cast_energy），咬钩前收线全退；gaveUp 是咬钩后自己收竿
+ * （C-260），按脱钩记、体力不退。咬钩后结算的用掉鱼饵、记一次咬钩（bites）。
  */
-function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: number, result: CastResult, fish: string | null): void {
+function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: number, result: CastResult, fish: string | null,
+  gaveUp = false): void {
   const f = rules.fishing!, c = fs.cast!;
   fs.cast = null;
   let back = 0;
@@ -323,7 +330,7 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
     s.bag[fish] = (s.bag[fish] ?? 0) + 1;
     fs.caught[fish] = (fs.caught[fish] ?? 0) + 1;
     fs.landed_at = now;
-  } else back = refund(rules, s, now, result === 'cancelled' || blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
+  } else back = refund(rules, s, now, result === 'cancelled' ? f.cast_energy : gaveUp ? 0 : blessed(rules, s, now) ? f.cast_energy : f.refund_fail);
   if (result !== 'cancelled') fs.bites += 1;
   if (result !== 'cancelled' && c.bait && (s.bag[c.bait] ?? 0) > 0) {
     s.bag[c.bait] -= 1;
@@ -354,8 +361,8 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       const rod = bestRod(f, s.bag);
       if (!rod) return fail('NO_ROD', { item: f.starter_rod });
       if (c.bait !== null && (!Object.hasOwn(f.baits, c.bait) || !((s.bag[c.bait] ?? 0) > 0))) return fail('NO_BAIT', { item: c.bait });
-      // 上一竿放过了最晚交结果的时刻：先按脱钩收掉（退 refund_fail、用掉它的饵），再看体力够不够这一竿。
-      if (active) settle(rules, s, fs, now, 'escaped', null);
+      // 上一竿放过了最晚交结果的时刻还没交：算自己收竿（C-260，退 0、用掉它的饵），再看体力够不够这一竿。
+      if (active) settle(rules, s, fs, now, 'escaped', null, true);
       if (c.bait !== null && !((s.bag[c.bait] ?? 0) > 0)) return fail('NO_BAIT', { item: c.bait });
       const e = s.energy!;
       if (e.value < f.cast_energy) return fail('NO_ENERGY', { need: f.cast_energy, have: e.value, next_in: nextTickIn(rules, s, now) });
@@ -378,8 +385,13 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
         settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity));
         break;
       }
-      // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。
-      if (now > castDeadline(f, active) || c.hook_ms > active.hook_ms) {
+      // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。报提竿晚过窗口时，服务端时钟也要过了那一刻（C-260）。
+      if (now > castDeadline(f, active)) {
+        settle(rules, s, fs, now, 'escaped', null);
+        break;
+      }
+      if (c.hook_ms > active.hook_ms) {
+        if (active.bite_at + c.hook_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
         settle(rules, s, fs, now, 'escaped', null);
         break;
       }
@@ -394,7 +406,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
     }
     case 'cancel_line': {
       if (!active) return fail('NO_CAST');
-      settle(rules, s, fs, now, now < active.bite_at ? 'cancelled' : 'escaped', null);
+      settle(rules, s, fs, now, now < active.bite_at ? 'cancelled' : 'escaped', null, now >= active.bite_at);
       break;
     }
   }
