@@ -71,6 +71,9 @@ const TIPS := {
 ## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest.
 const HARVEST_NAMED := "Your %s is ripe. Press Harvest!"
 const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin"}
+## C-281: the Sow line names the seed the key sows, as the bag names it (`Press Sow to plant Corn Seeds in your soil.`;
+## PM finalised it per C-45); Carrot Seeds reads as TIPS.sow.
+const SOW_NAMED := "Press Sow to plant %s in your soil."
 ## The map's line for the steps done off the parcel (and gathering, done back on it).
 const MAP_TIPS := {
 	"sell": "Tap Washington Square to sell your carrot.",
@@ -280,8 +283,9 @@ static func text(key: String) -> String:
 	return str(TIPS.get(key, ""))
 
 ## The line for `key` on `farm` at `now_ms` (C-231): Harvest names the first ripe crop (cells in key order) when it is
-## a 0.4.7 crop; every other line is text(key).
-static func text_for(key: String, farm: Dictionary, now_ms: int) -> String:
+## a 0.4.7 crop; C-281: Sow names `seed_name`, the seed the key sows, when given; every other line is text(key).
+static func text_for(key: String, farm: Dictionary, now_ms: int, seed_name := "") -> String:
+	if key == "sow" and not seed_name.is_empty(): return SOW_NAMED % seed_name
 	if key != "harvest": return text(key)
 	var crops: Dictionary = farm.get("crops", {})
 	var keys := crops.keys()

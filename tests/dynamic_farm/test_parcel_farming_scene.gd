@@ -412,6 +412,7 @@ func _first_visit() -> void:
 	_check(_beside([cell]) and seen.clips.has("labour_till") and not seen.early, "till: beside the cell, facing it, the till clip")
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
+	await _sow_line_follows_seed(farming)
 	_check(await _key(farming, cell) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "tilled soil offers Sow for 3 Energy")
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
@@ -769,6 +770,23 @@ func _place_from_book(type: String) -> bool:
 	book.keys[type].pressed.emit()   # as a tap: a grey key only shakes
 	await process_frame
 	return scene._placement != null and scene._placement.type == type
+
+## C-281: the Sow card names the seed the key sows: Corn Seeds once picked in the bag, Carrot Seeds again once the
+## carrot's are picked back (the bag lends corn seeds for this, then drops them; the key then sows a carrot as before).
+func _sow_line_follows_seed(farming: Node) -> void:
+	farming.farm.bag["seed_corn"] = 2
+	for seed: String in ["seed_corn", "seed_carrot"]:
+		farming.open_bag()
+		await process_frame
+		farming.select_bag_item(seed)
+		farming.close_bag()
+		await process_frame
+		var line := "Press Sow to plant %s in your soil." % ("Corn Seeds" if seed == "seed_corn" else "Carrot Seeds")
+		_check(farming.sow_seed == seed and farming.tip_step == "sow" and _tip(farming) == line,
+			"C-281: %s picked, the Sow card reads %s (%s)" % [seed, line, _tip(farming)])
+	farming.farm.bag.erase("seed_corn")
+	farming._draw_bag()
+	await create_timer(0.4).timeout
 
 func _tip(farming: Node) -> String:
 	return farming._tip.tip if farming._tip.visible else ""
