@@ -190,6 +190,15 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS birth_date text;
 ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS refresh_token text;
 ALTER TABLE user_identities ADD COLUMN IF NOT EXISTS client_id text;
 
+-- 账号头像图（SEN-C-322）：换装间保存装扮时客户端拍的 PNG 头肩照。每个账号一行（新的覆盖旧的），删号随 users 级联删除。
+-- 只加表，旧版本服务端忽略它。大小在接口层按 DEFAULT_AVATAR_LIMITS 限制，这里再兜一道 1 MiB。
+CREATE TABLE IF NOT EXISTS user_avatars (
+  user_id     uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  png         bytea NOT NULL CHECK (octet_length(png) <= 1048576),
+  sha256      text NOT NULL,
+  updated_at  bigint NOT NULL
+);
+
 -- 动态农场地块认领与地块内农场状态（C-31）。主键保证同一社区同一层的一块地只有一个主人，
 -- 并发认领只有一条 INSERT 成功；部分唯一索引保证每个玩家只有一块免费地。layer 本版恒为 0，
 -- 分层时不改结构。kind 为以后购买、扩张预留（本版只有 'free'）。删号随 players 级联删除。

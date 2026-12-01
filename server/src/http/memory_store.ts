@@ -14,7 +14,7 @@ import { effectiveNow as qaNow } from '../domain/qa.js';
 import { DOMAIN_VERSION, STATE_SCHEMA_VERSION } from '../domain/version.js';
 import { currentOwnerFarmView, type FarmRow } from './dto.js';
 import { MAX_ACTIVE_TOKENS, TOKEN_IDLE_MS, newToken, tokenHash } from './auth.js';
-import type { ApplyOutcome, CommandRecord, ConsumeCodeOutcome, DeletionRecord, PlayerRow, Store, TokenRow, UserRow } from './store.js';
+import type { ApplyOutcome, CommandRecord, ConsumeCodeOutcome, DeletionRecord, PlayerRow, Store, TokenRow, UserAvatar, UserRow } from './store.js';
 import { canonicalJson, commandRecordResult, payloadHash } from './hash.js';
 
 export interface MemoryStoreDeps {
@@ -134,6 +134,7 @@ export class MemoryStore implements Store {
   /** userId:网络哈希 → 最近一次成功登录（C-132）。 */
   private loginNetworks = new Map<string, number>();
   private deletions = new Map<string, DeletionRecord>();
+  private avatars = new Map<string, UserAvatar>();
   private identities = new Map<string, { provider: string; provider_uid: string; user_id: string; refresh_token?: string | null; client_id?: string | null }>();
 
   async userByIdentity(provider: string, providerUid: string) {
@@ -242,11 +243,20 @@ export class MemoryStore implements Store {
     for (const key of [...this.emailCodes.keys()]) if (key.endsWith(':' + user.email)) this.emailCodes.delete(key);
     for (const [key, row] of [...this.identities]) if (row.user_id === userId) this.identities.delete(key);
     for (const key of [...this.loginNetworks.keys()]) if (key.startsWith(userId + ':')) this.loginNetworks.delete(key);
+    this.avatars.delete(userId);
     this.users.delete(userId);
     this.deletions.set(userId, structuredClone(tombstone));
     return true;
   }
   async deletion(userId: string) { const d = this.deletions.get(userId); return d ? structuredClone(d) : null; }
+  async putUserAvatar(userId: string, avatar: UserAvatar) {
+    if (!this.users.has(userId)) throw new Error('NO_ACCOUNT');
+    this.avatars.set(userId, { png: Buffer.from(avatar.png), sha256: avatar.sha256, updated_at: avatar.updated_at });
+  }
+  async userAvatar(userId: string) {
+    const a = this.avatars.get(userId);
+    return a ? { png: Buffer.from(a.png), sha256: a.sha256, updated_at: a.updated_at } : null;
+  }
 
   async revokeToken(hash: string) { this.dropTokens(t => t.token_hash === hash); }
   async revokeAllTokens(playerId: string) { this.dropTokens(t => t.player_id === playerId); }
