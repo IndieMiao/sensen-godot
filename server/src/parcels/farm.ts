@@ -32,6 +32,9 @@
  * 桶里的次数存在 pail_water，补发记录存在 grants，都是在 v1 上追加的字段：旧存档没有时按 0 次、没补发过算。
  * C-151 以前种下的作物没有 watered_at，按已浇过算，照原来的 ripe_at 成熟。
  *
+ * 铲平（C-292，所有者 SEN-C-277#9）：有锄头时把一格耕地（含种着作物的）铲回空地（flatten），之后可以再开垦。不花体力，
+ * 也不退开垦花的体力；作物一起没了、不退种子，且命令要带 crop: true（客户端弹过确认），否则 HAS_CROP。不改存档字段。
+ *
  * 农场等级（C-152，照 P0 家园等级）：在 Scott 处升级（upgrade_farm），花 farm_levels 里下一级的金币和材料，不花体力；
  * 材料或金币不够整批拒绝，存档不变。每级体力上限 +energy.per_level；某一级写了 buildings 的，从这一级起那类建筑能多盖
  * （井：3 级 2 口、5 级 3 口），送的 gift（井的蓝图）升级时进背包。不限制开垦格数（所有者 SEN-C-137#10）。
@@ -82,7 +85,7 @@ import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } fro
 import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
-import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -174,14 +177,22 @@ export interface ParcelFarmState {
   kitchen: KitchenState;
   /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
   fishing?: FishingState;
+  /** C-290：清院子杂物给过几次掉落，按类（economy.clear_drops 的键）；没清出过掉落的存档没有这一项。 */
+  cleared_drops?: Record<string, number>;
 }
 
 export type FarmCommand =
   /** 旧客户端（0.4.4 及更早）放首栋小屋，等于 place_building cottage，只是第二栋时仍报 HOUSE_PLACED。 */
   | { type: 'place_house'; x: number; y: number; rotation?: number }
   | { type: 'place_building'; building: string; x: number; y: number; rotation: number }
-  | { type: 'clear_obstacle'; cell: string }
+  /** C-290：role 是这格杂物的类（weed / bush / tree / stone），决定体力和掉落；旧客户端不报，按 costs.clear_obstacle、不掉东西。 */
+  | { type: 'clear_obstacle'; cell: string; role?: string }
   | { type: 'till'; cell: string }
+  /**
+   * C-292：拿锄头把一格耕地铲回空地（之后可以再开垦）。不花体力，也不退开垦花的体力。格子上有作物时作物一起没了、不退种子；
+   * 这时 crop 必须为 true（客户端弹过确认），否则拒绝（HAS_CROP），免得客户端看到的状态过期时把作物误铲掉。
+   */
+  | { type: 'flatten'; cell: string; crop?: boolean }
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
   | { type: 'sell'; item: string; count: number }
@@ -258,6 +269,11 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.kitchen = kitchenOf(s.kitchen);
   // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
+  // C-290：有就按类、非负整数读，不成形的条目丢掉；没有就不补。
+  if (s.cleared_drops !== undefined) {
+    const given = map(s.cleared_drops);
+    s.cleared_drops = Object.fromEntries(Object.entries(given).filter(([, n]) => Number.isInteger(n) && n >= 0));
+  }
   return s;
 }
 
@@ -420,9 +436,17 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
           || (c.rotation !== undefined && ![0, 1, 2, 3].includes(c.rotation as number))) return null;
         out.push({ type: 'place_building', building: c.building, x: c.x, y: c.y, rotation: (c.rotation as number | undefined) ?? 0 });
         break;
-      case 'clear_obstacle': case 'till': case 'harvest': case 'water':
+      case 'clear_obstacle':
+        if (!parseCell(c.cell) || (c.role !== undefined && (typeof c.role !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(c.role)))) return null;
+        out.push(c.role === undefined ? { type: 'clear_obstacle', cell: c.cell as string } : { type: 'clear_obstacle', cell: c.cell as string, role: c.role });
+        break;
+      case 'till': case 'harvest': case 'water':
         if (!parseCell(c.cell)) return null;
         out.push({ type: c.type, cell: c.cell as string });
+        break;
+      case 'flatten':
+        if (!parseCell(c.cell) || (c.crop !== undefined && typeof c.crop !== 'boolean')) return null;
+        out.push(c.crop === undefined ? { type: 'flatten', cell: c.cell as string } : { type: 'flatten', cell: c.cell as string, crop: c.crop });
         break;
       case 'sow':
         if (!parseCell(c.cell) || typeof c.crop !== 'string' || c.crop.length > 64) return null;
@@ -628,12 +652,24 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.house = homeOf(s.buildings);
         break;
       }
-      case 'clear_obstacle':
+      case 'clear_obstacle': {
+        // C-290：报了类就得是配过的类；掉落按这一类给，一块地一辈子最多 max_objects 次，过了照样清、不再给。
+        const drop = clearDropOf(rules, c.role);
+        if (c.role !== undefined && !drop) return fail('UNKNOWN_OBSTACLE', { role: c.role });
         if (s.cleared.includes(c.cell)) return fail('ALREADY_CLEARED');
         if (s.cleared.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         if ((refused = pay())) return refused;
         s.cleared.push(c.cell);
+        if (drop && c.role !== undefined) {
+          const given = s.cleared_drops ?? {};
+          if ((given[c.role] ?? 0) < drop.max_objects) {
+            given[c.role] = (given[c.role] ?? 0) + 1;
+            s.cleared_drops = given;
+            s.bag[drop.item] = (s.bag[drop.item] ?? 0) + drop.amount;
+          }
+        }
         break;
+      }
       case 'till':
         if (!(s.bag[rules.till_tool] > 0)) return fail('NO_TOOL', { item: rules.till_tool });
         if (underBuilding(s, c.cell)) return fail('CELL_OCCUPIED', { cells: [c.cell] });
@@ -642,6 +678,16 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if ((refused = pay())) return refused;
         s.tilled.push(c.cell);
         break;
+      case 'flatten': {
+        // C-292：不花体力（不在 PRICED_COMMANDS 里），开垦花的体力也不退；作物不退种子。
+        if (!(s.bag[rules.till_tool] > 0)) return fail('NO_TOOL', { item: rules.till_tool });
+        const crop = s.crops[c.cell];
+        if (!s.tilled.includes(c.cell) && !crop) return fail('NOT_TILLED');
+        if (crop && c.crop !== true) return fail('HAS_CROP', { crop: crop.crop });
+        s.tilled = s.tilled.filter(cell => cell !== c.cell);
+        delete s.crops[c.cell];
+        break;
+      }
       case 'sow': {
         const rule = rules.crops[c.crop];
         if (!rule) return fail('UNKNOWN_CROP');

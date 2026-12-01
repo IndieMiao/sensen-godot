@@ -1,12 +1,12 @@
-# 动态农场 Google Play 数据安全表单：Mixpanel 相关答案
+# Gensen（动态农场 App）Google Play 数据安全表单：Mixpanel 相关答案
 
-SEN-C-204。适用动态农场 App（`com.gensen.mapfarm`），在正式服打开 Mixpanel 上报（SEN-C-203、SEN-C-205）之前填好。草稿：所有者本人确认后合入；填表和提交由所有者在 Play Console 操作，不在本卡。
+SEN-C-204。适用 Play 上新建的 Gensen 应用（`com.gensen.mapfarm`，SEN-C-1#381），在正式服打开 Mixpanel 上报（SEN-C-203、SEN-C-205）之前填好。草稿：所有者本人确认后合入；填表和提交由所有者在 Play Console 操作，不在本卡。
 
 ## 现有答案
 
-- 本仓库里没有动态农场的数据安全表单答案。
-- 已有的答案是 Gensen App（`app.gensen.maps`）的，在仓库外（`docs/governance/release-process.md` 第 7 步指向 `pm/legal/store-2026-11/store-forms-1113.md`），本卡未核（SEN-C-204#12）。
-- 动态农场的表单如果已经填过（例如账号、邮箱），按下面逐项补；没填过就以下面为准，其它数据类型另行补齐。
+- 本仓库里没有本应用的数据安全表单答案。
+- 已有的答案是 P0 的 Gensen App（`app.gensen.maps`，Play 上旧的 Gensen 草稿，所有者 12-01 已删除、停用，SEN-C-1#383）的，在仓库外（`pm/legal/store-2026-11/store-forms-1113.md`，原 `docs/governance/release-process.md` 第 2B 节第 7 步，SEN-C-283 改写该节时已删去），本卡未核（SEN-C-204#12）。
+- 本应用的表单如果已经填过（例如账号、邮箱），按下面逐项补；没填过就以下面为准，其它数据类型另行补齐。
 
 ## 逐项答案
 
@@ -51,5 +51,5 @@ Mixpanel 是替我们做分析的服务商，按 Play 的定义，转给代为�
 
 ### 4. 和隐私政策对齐
 
-- 隐私政策网址填动态农场自己的政策（SEN-C-242 写，分析一节见 `docs/legal/dynamic-farm-privacy-analytics.md`）。不能填 Gensen App 的 https://gensen.app/privacy-android，那份写的是不用注册、没有第三方统计服务。
+- 隐私政策网址填本应用自己的政策 https://gensen.app/privacy-dynamic-farm（SEN-C-242 写，分析一节见 `docs/legal/dynamic-farm-privacy-analytics.md`）。不能填 P0 的 Gensen App 的 https://gensen.app/privacy-android，那份写的是不用注册、没有第三方统计服务。
 - 政策里的“产品分析”一节和本表单的应用活动、用户 ID、删除三项对应。

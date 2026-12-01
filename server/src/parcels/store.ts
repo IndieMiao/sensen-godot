@@ -4,6 +4,7 @@
  * PostgreSQL 实现靠主键与部分唯一索引，内存实现在单线程里按同样顺序判断。
  */
 import type { FarmOutcome, ParcelFarmState } from './farm.js';
+import type { MiniSource } from './map_mini.js';
 
 /** 本版不分层，所有认领都在第 0 层；列先留着，分层时不改存档结构。 */
 export const DEFAULT_LAYER = 0;
@@ -24,7 +25,11 @@ export interface OwnedParcel extends ParcelClaim {
   farm: ParcelFarmState;
   updated_at: number;
 }
-export interface ParcelOwner { parcel_id: string; player_id: string; nickname: string | null }
+export interface ParcelOwner {
+  parcel_id: string; player_id: string; nickname: string | null;
+  /** 只有按区域查询（bbox）才带：算地图微缩模型精简字段要的原料（C-312，map_mini.ts）；按编号查询不带。 */
+  mini?: MiniSource;
+}
 
 export type ClaimOutcome =
   /** already_mine：同一玩家重复认领同一块（如网络重试），原样返回。 */
@@ -74,6 +79,11 @@ export interface ParcelStore {
   reclaimIdle(cutoff: number, now: number, limit: number): Promise<ReclaimedParcel[]>;
 }
 
+/** 存档里算微缩模型要的几项（C-312）：已开垦格数、buildings、旧存档的 house。与 PgParcelStore 的 SQL 取同样几项。 */
+export const miniSourceOf = (dataset_version: string, farm: ParcelFarmState): MiniSource => ({
+  dataset_version, tilled: Array.isArray(farm.tilled) ? farm.tilled.length : 0, buildings: farm.buildings, house: farm.house,
+});
+
 const keyOf = (c: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>) => `${c.community_id}\n${c.layer}\n${c.parcel_id}`;
 
 export const sameParcel = (a: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>, b: Pick<ParcelClaim, 'community_id' | 'layer' | 'parcel_id'>) =>
@@ -114,7 +124,9 @@ export class MemoryParcelStore implements ParcelStore {
     }
     rows.sort((a, b) => a.parcel_id < b.parcel_id ? -1 : a.parcel_id > b.parcel_id ? 1 : 0);
     if ('limit' in query) rows = rows.slice(0, query.limit);
-    return Promise.all(rows.map(async r => ({ parcel_id: r.parcel_id, player_id: r.player_id, nickname: await this.nickname(r.player_id) })));
+    const area = 'bbox' in query;
+    return Promise.all(rows.map(async r => ({ parcel_id: r.parcel_id, player_id: r.player_id, nickname: await this.nickname(r.player_id),
+      ...(area ? { mini: miniSourceOf(r.dataset_version, structuredClone(r.farm)) } : {}) })));
   }
 
   async updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome> {

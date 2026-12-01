@@ -79,7 +79,7 @@ const STATE_VERSION := 1
 const MAX_COORD := 1024
 const MAX_CELLS := 8192
 const MAX_BATCH := 50
-const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "sow", "harvest", "sell", "buy", "claim_blueprint",
+const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line"]
@@ -374,10 +374,19 @@ static func _parse_levels(raw: Variant, buildings: Dictionary) -> Variant:
 
 ## C-58 `economy`: sell prices and one-off blueprints (C-181: a blueprint's `coins`, 0–100000, default 0, is its price at
 ## Scott's); C-149 buy prices (Jasmine's shelf).
-## {sell_prices:{}, buy_prices:{}, blueprints:{}} when absent.
+## C-290: `clear_drops`, a yard obstacle role -> {item, amount, energy, max_objects} (server rules.ts ClearDrop bounds:
+## 1–99 items, 0–1000 Energy, 1–8192 drops a farm ever gets for the role); an entry out of them is left out.
+## {sell_prices:{}, buy_prices:{}, blueprints:{}, clear_drops:{}} when absent.
 static func _parse_economy(raw: Variant) -> Dictionary:
-	var out := {"sell_prices": {}, "buy_prices": {}, "blueprints": {}}
+	var out := {"sell_prices": {}, "buy_prices": {}, "blueprints": {}, "clear_drops": {}}
 	if not raw is Dictionary: return out
+	if raw.get("clear_drops") is Dictionary:
+		for role in raw.clear_drops:
+			var drop = raw.clear_drops[role]
+			if _is_id(role) and drop is Dictionary and _is_id(drop.get("item")) and whole_in(drop.get("amount"), 1, 99) \
+					and whole_in(drop.get("energy"), 0, 1000) and whole_in(drop.get("max_objects"), 1, MAX_CELLS):
+				out.clear_drops[role] = {"item": drop.item, "amount": int(drop.amount), "energy": int(drop.energy),
+					"max_objects": int(drop.max_objects)}
 	for field in ["sell_prices", "buy_prices"]:
 		if raw.get(field) is Dictionary:
 			for id in raw[field]:
@@ -518,6 +527,11 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.energy = {"value": int(energy.value), "at": int(energy.at), "rested_on": energy.get("rested_on")}
 	# C-232: the pier's fishing, kept only when the save has it (as the server reads it, fishingOf).
 	if raw.has("fishing") and raw.fishing != null: state.fishing = Fishing.fishing_of(raw.fishing)
+	# C-290: the drops yard clearing has given, per role, kept only when the save has them; malformed entries are dropped.
+	if raw.get("cleared_drops") is Dictionary:
+		state.cleared_drops = {}
+		for role in raw.cleared_drops:
+			if role is String and whole_in(raw.cleared_drops[role], 0, 1 << 30): state.cleared_drops[role] = int(raw.cleared_drops[role])
 	return state
 
 ## The save's request board read as the server reads it (requests.ts boardOf): malformed slots and requests left out,
@@ -711,17 +725,27 @@ static func next_tick_in(rule_set: Dictionary, state: Dictionary, now: int) -> V
 	if int(e.value) >= max_energy(rule_set, state): return null
 	return maxi(0, int(e.at) + regen_ms(rule_set, state, now) - now)
 
-## Energy a command costs: a sown crop's own price, an outer object's kind's (C-236), `energy.costs` for clearing, tilling
-## and other gathering, else 0.
+## Energy a command costs: a sown crop's own price, an outer object's kind's (C-236), a yard obstacle's role's (C-290),
+## `energy.costs` for clearing without a role, tilling and other gathering, else 0.
 static func energy_cost(rule_set: Dictionary, command: Dictionary) -> int:
 	if command.get("type") == "sow":
 		var crop = rule_set.crops.get(command.get("crop", ""))
 		return int(crop.energy) if crop is Dictionary else 0
+	if command.get("type") == "clear_obstacle":
+		var drop := clear_drop(rule_set, command.get("role"))
+		if not drop.is_empty(): return int(drop.energy)
 	# C-236: an outer object costs its kind's own price (a tree 3, a rock or a flower 2), once, as the server's energyCost.
 	if command.get("type") == "gather":
 		var own := Gather.energy_of(Gather.rules(), command.get("object"))
 		if own >= 0: return own
 	return int(rule_set.energy.costs.get(command.get("type", ""), 0))
+
+## C-290: what clearing a yard obstacle of `role` gives ({item, amount, energy, max_objects}), {} when the role is not
+## given or has no drop (the server's clearDropOf).
+static func clear_drop(rule_set: Dictionary, role: Variant) -> Dictionary:
+	if not role is String: return {}
+	var drop = rule_set.get("economy", {}).get("clear_drops", {}).get(role)
+	return drop if drop is Dictionary else {}
 
 ## Spends `amount` (already checked); a full pool starts its timer now.
 static func _spend(rule_set: Dictionary, state: Dictionary, now: int, amount: int) -> void:
@@ -1186,10 +1210,15 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 			if Kitchen.shape_refusal(command) != "": return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type in Fishing.COMMANDS:
 			if not Fishing.schema(command): return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "clear_obstacle" and command.has("role") and not _is_id(command.role):
+			return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "place_house" or command.type == "place_building":
 			if not whole_in(command.get("x"), 0, MAX_COORD - 1) or not whole_in(command.get("y"), 0, MAX_COORD - 1) \
 					or (command.has("rotation") and not whole_in(command.rotation, 0, 3)) \
 					or (command.type == "place_building" and (not command.get("building") is String or str(command.building).length() > 64)):
+				return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "flatten":
+			if parse_key(command.get("cell")) == null or (command.has("crop") and not command.crop is bool):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif parse_key(command.get("cell")) == null:
 			return {"ok": false, "index": index, "code": "SCHEMA"}
@@ -1213,12 +1242,24 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				failure = outcome.code
 				detail = outcome.detail
 			"clear_obstacle":
-				if cell in next.cleared: failure = "ALREADY_CLEARED"
+				# C-290: a role the rules have no drop for is refused; the drop is the role's, at most `max_objects` times
+				# a farm, then the obstacle still clears but gives nothing (the server's farm.ts).
+				var drop := clear_drop(rule_set, command.get("role"))
+				if command.has("role") and drop.is_empty():
+					failure = "UNKNOWN_OBSTACLE"
+					detail = {"role": command.role}
+				elif cell in next.cleared: failure = "ALREADY_CLEARED"
 				elif next.cleared.size() >= MAX_CELLS: failure = "TOO_MANY_CELLS"
 				elif short: failure = "NO_ENERGY"
 				else:
 					_spend(rule_set, next, now, cost)
 					next.cleared.append(cell)
+					if not drop.is_empty():
+						var given: Dictionary = next.get("cleared_drops", {})
+						if int(given.get(command.role, 0)) < int(drop.max_objects):
+							given[command.role] = int(given.get(command.role, 0)) + 1
+							next.cleared_drops = given
+							next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
 			"till":
 				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
 					failure = "NO_TOOL"
@@ -1232,6 +1273,20 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.tilled.append(cell)
+			"flatten":
+				# C-292: back to plain ground, free (no Energy back for the tilling either); a crop on it goes too, no seed
+				# back, and only with `crop: true` (the player confirmed it), else HAS_CROP (server farm.ts).
+				var crop = next.crops.get(cell)
+				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
+					failure = "NO_TOOL"
+					detail = {"item": rule_set.till_tool}
+				elif cell not in next.tilled and crop == null: failure = "NOT_TILLED"
+				elif crop != null and command.get("crop") != true:
+					failure = "HAS_CROP"
+					detail = {"crop": crop.get("crop")}
+				else:
+					next.tilled.erase(cell)
+					next.crops.erase(cell)
 			"sow":
 				var crop = command.get("crop")
 				var crop_rule = rule_set.crops.get(crop) if crop is String else null

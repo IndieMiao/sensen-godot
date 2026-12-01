@@ -242,6 +242,34 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${DATASET}&ids=${A.parcel_id}` })).statusCode).toBe(401);
     });
 
+    it('C-312: the map-area answer adds a slim mini per claimed parcel (tier, main buildings); old fields and the id answer are unchanged', async () => {
+      const ada = await account(app, 'Ada'), bob = await account(app, 'Bob');
+      await r4Farm(app, ada);   // cottage at 9,9, a well, 3 tilled cells, crops, a coop blueprint in the bag
+      expect((await command(app, ada, 4, [{ type: 'place_building', building: 'coop', x: 30, y: 2, rotation: 1 }])).statusCode).toBe(200);
+      await claim(app, bob, B);
+      const area = (await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json();
+      // Old clients read parcel_id / owner / nickname / truncated exactly as before; mini is the only new key.
+      expect(area).toEqual({ dataset_version: DATASET, community_id: 'sf', layer: 0, truncated: false, server_time: clock, parcels: [
+        { parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada', mini: { tier: 1, buildings: [['cottage', 10.5, 10.5, 0], ['coop', 32.5, 5.5, 1]] } },
+        { parcel_id: B.parcel_id, owner: 'mine', nickname: 'Bob', mini: { tier: 1, buildings: [] } },
+      ] });
+      // No well, crops, tilled cells, bag or coins of someone else's farm; the field stays small.
+      expect(JSON.stringify(area.parcels[0])).not.toMatch(/well|crop|tilled|bag|coins|seed/);
+      expect(Buffer.byteLength(JSON.stringify(area.parcels[0].mini))).toBeLessThanOrEqual(200);
+      // Ada tills more: 9 cells is tier 2, 36 is tier 3 (map_mini.tier_min_tilled).
+      const cells = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ type: 'till', cell: `${(from + i) % 20},${12 + Math.floor((from + i) / 20)}` }));
+      expect((await command(app, ada, 5, cells(0, 6))).statusCode).toBe(200);
+      expect((await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json().parcels[0].mini.tier).toBe(2);
+      clock += 3_600_000 * 24;
+      expect((await command(app, ada, 6, cells(6, 27))).statusCode).toBe(200);
+      expect((await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json().parcels[0].mini.tier).toBe(3);
+      // The id answer is as before.
+      expect((await owners(app, bob, `ids=${A.parcel_id}`)).json().parcels).toEqual([{ parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada' }]);
+      // Asked about a newer dataset of the same community: the save is still on r4's grid, so the mini names r4.
+      const r6 = (await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${R6}&bbox=-122.43,37.77,-122.41,37.78`, headers: bearer(bob) })).json();
+      expect(r6.parcels[1].mini).toEqual({ tier: 1, buildings: [], dataset_version: DATASET });
+    });
+
     it('first entry gives 1 hoe, 3 carrot seeds and 1 house blueprint once; re-entry and retries give nothing', async () => {
       const ada = await account(app, 'Ada');
       expect((await enter(app, ada)).json().code).toBe('NO_PARCEL');
