@@ -4,6 +4,8 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 “产品分析”一节是 SEN-C-204 已定稿、所有者确认（Q-356）的原文，逐字并入，不改（`docs/legal/dynamic-farm-privacy-analytics.md`）。
 
+头像上传服务器（SEN-C-321、SEN-C-322）的改动由 SEN-C-323 写入：“Your profile picture／你的头像”一段，以及其他玩家能看到、保留多久、删除账号三处。头像上传开关默认关，按本文件重新发布页面之后才能打开。
+
 ## 页面托管方案
 
 - 地址：`https://gensen.app/privacy-dynamic-farm`。和 P0 的 Gensen App 两份政策（`/privacy`、`/privacy-android`）放在同一个站点，同一个开发者名下；Play Console 的“隐私权政策网址”也填这个地址。
@@ -39,11 +41,15 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - Your sign-ins on each phone and the codes we email you.
 - When you sign in, we use your IP address to stop repeated attempts. We keep only a coded form of the networks you've signed in from, not your IP address.
 
-Your character's look is saved only on your phone. The game doesn't use your phone's location.
+**Your profile picture**
+
+- When you save your outfit, the game makes a picture of your character's head and shoulders. We store the latest one with your account, so it shows on any phone you sign in on.
+
+Your outfit itself is saved only on your phone. The game doesn't use your phone's location.
 
 ## What other players see
 
-Other players see your nickname on the plot you claimed.
+Other players see your nickname on the plot you claimed. When you play with other players, they also see your profile picture.
 
 ## How we use it
 
@@ -80,13 +86,13 @@ When you delete your account, we ask Mixpanel to delete this data. Mixpanel comp
 
 ## How long we keep it
 
-We keep your account and farm until you delete your account. Email codes stop working after 10 minutes.
+We keep your account and farm until you delete your account. We keep only your latest profile picture, and delete it when you delete your account. Email codes stop working after 10 minutes.
 
 Our encrypted backups can keep deleted data until those backups are deleted. After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.
 
 ## Delete your account
 
-Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile and farm.
+Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture and farm.
 
 ## Children
 
@@ -127,11 +133,15 @@ When we change this policy, we update it here and change the date above.
 - 你在各台手机上的登录，以及我们发给你的邮件验证码。
 - 你登录时，我们用 IP 地址限制反复尝试。我们只保存你登录过的网络的编码形式，不保存 IP 地址。
 
-你的角色外观只存在你的手机上。游戏不使用你手机的位置。
+**你的头像**
+
+- 你保存装扮时，游戏会给你的角色拍一张头肩像。我们把最新的一张存在你的账号下，你在哪台手机上登录都能显示。
+
+装扮本身只存在你的手机上。游戏不使用你手机的位置。
 
 ## 其他玩家能看到什么
 
-其他玩家能在你认领的地块上看到你的昵称。
+其他玩家能在你认领的地块上看到你的昵称。你和其他玩家一起玩时，他们也能看到你的头像。
 
 ## 我们怎么用
 
@@ -168,13 +178,13 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 ## 保留多久
 
-你的账号和农场保留到你删除账号为止。邮件验证码 10 分钟后失效。
+你的账号和农场保留到你删除账号为止。头像只保留最新的一张，删除账号时一起删掉。邮件验证码 10 分钟后失效。
 
 加密备份里可能留有已删除的数据，直到这些备份被删除。你删除账号后，我们保留一条删除记录：账号内部编号、邮箱地址的编码形式和删除时间。
 
 ## 删除账号
 
-在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料和农场都会删掉。
+在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像和农场都会删掉。
 
 ## 儿童
 
@@ -200,7 +210,9 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | 各台手机上的登录 | `tokens`（只存 `token_hash`，`created_at`、`last_used_at`），每个账号对应一行 `players`（`players.user_id`，`install_key_hmac`） |
 | 邮件验证码，10 分钟失效 | `email_codes`（邮箱、用途、`code_hash`、`expires_at`、`attempts`）；`CODE_TTL_MS = 10 分钟`（`server/src/accounts/email.ts`）；删号时一并删除（`pg_store.ts` 的 `deleteUser`） |
 | 用 IP 限制反复尝试；只存网络的编码形式 | 限流按 `req.ip` 在进程内存里计数（`server/src/accounts/routes.ts`、`server/src/http/app.ts`，网络键见 `http/network.ts` 的 `networkKey`）；`login_networks.network_hash` 是网络键的 HMAC，不存 IP（`routes.ts` 的 `trustNetwork`）。请求日志默认关闭（`HTTP_LOG` 不设，`server/src/http/app.ts`） |
-| 角色外观只在手机上 | `modules/avatar/persistence/outfit_store.gd` 写 `user://`；动态农场不进联机空间，不上传外观（`scenes/dynamic_farm` 不用 `OnlineSpace`） |
+| 头像：保存装扮时拍头肩像，服务器只存最新一张，随账号保存、删号时删除 | SEN-C-322 实现：换装间点 Done（`Avatar.outfit_saved`）时离屏拍照，开关打开时上传到当前账号下；服务端限大小和格式，每个账号只留一张，读取接口先只开放读自己的，删号时一并删除。SEN-C-322 合入后在这里补上文件、表名和开关名；开关打开前要核对这一行 |
+| 其他玩家一起玩时看到头像 | 现在没有别人读取头像的接口（SEN-C-322 只开放读自己的）；多人功能（SEN-C-299，方案 `docs/plans/C-305.md`）开放读取时，这一行补上出处 |
+| 装扮本身只在手机上 | `modules/avatar/persistence/outfit_store.gd` 写 `user://`；头像图是装扮拍出来的图片，不含装扮零件列表。动态农场现在不进联机空间（`scenes/dynamic_farm` 不用 `OnlineSpace`）；多人功能上线后装扮零件编号会实时转给同房间的人但不保存，届时按 `docs/plans/C-305.md` 第 4.1 节改本行和正文 |
 | 游戏不使用手机位置 | 动态农场地图不调用 `start_location`（`scenes/dynamic_farm/dynamic_farm_map.gd`）；地图插件清单去掉了定位权限（`tools/android/overlay/AndroidManifest.xml`）。“定位”键只回到自己的地块 |
 | 其他玩家看到地块上的昵称 | `GET /v1/parcels` 返回每块已认领地块的 `nickname`（`users.display_name`），不返回对方账号编号（`server/src/parcels/routes.ts`） |
 | 发验证码 | `server/src/accounts/mailer.ts`，正式服经 `.env` 的 `SMTP_URL`、`MAIL_FROM` 发信 |
@@ -211,7 +223,7 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | 保留到删除账号 | 账号和农场没有按时间自动删除；闲置回收只针对游客（`PARCEL_IDLE_RECLAIM_DAYS`），正式服没有游客（`GUEST_ACCOUNTS=closed`） |
 | 加密备份 | `ops.sh backup`：每天一次，`age` 加密；定时备份本机留最近 14 份（`DF_BACKUP_KEEP`），部署前等带标签的备份不轮换、要手工删，异地副本归主机备份方案（`server/deploy/dynamicfarm/README.md`“备份与恢复”） |
 | 删除记录 | `account_deletions`：`user_id`、`provider_uid`（邮箱账号是邮箱的 HMAC `email:<emailKey>`）、`requested_at`、`source`、`apple_revocation`；不带外键、不存邮箱原文 |
-| 删除账号 | 网页 `GET/POST /v1/account/delete`（邮箱验证码确认）；删除 `users` 行，级联删除 `user_identities`、`login_networks`、`players`→`tokens`、`parcel_claims`、`parcel_reclaims`、联机行，再删 `email_codes`，最后请求 Mixpanel 删除（`routes.ts` 的 `deleteUserEverywhere`、`pg_store.ts` 的 `deleteUser`） |
+| 删除账号 | 网页 `GET/POST /v1/account/delete`（邮箱验证码确认）；删除 `users` 行，级联删除 `user_identities`、`login_networks`、`players`→`tokens`、`parcel_claims`、`parcel_reclaims`、联机行，再删 `email_codes`，最后请求 Mixpanel 删除（`routes.ts` 的 `deleteUserEverywhere`、`pg_store.ts` 的 `deleteUser`）。头像随删号删除由 SEN-C-322 实现，合入后补出处 |
 | 13 岁以下 | 生日不足 13 岁拒绝保存（`profile.ts`）；生日选填，不做年龄验证 |
 | 联系邮箱 | `P0Legal.SUPPORT_EMAIL`（所有者 11-12 指定的地址） |
 
@@ -222,3 +234,5 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 - 法律主体只写了“Gensen”，仓库里没有公司全称；发信服务商（SMTP）由所有者提供（SEN-H-70），仓库里看不到是哪家，政策写“替我们发送邮件的邮件服务”。
 - 正式包最终合并的安卓权限没有核（要看实际 APK 的清单）；政策只写“游戏不使用手机位置”，不写权限清单。
 - `/v1/users/me/export`（导出账号和 Journey 农场）在 App 里没有入口，也不导出地块；政策不写导出，数据请求走联系邮箱。
+- 头像（SEN-C-323）：上传开关（SEN-C-322）默认关。顺序是：本文件定稿、所有者确认，按本文件重新发布页面，Play 数据安全表单同步改好（`docs/legal/dynamic-farm-play-data-safety.md` 第 5 节），然后才打开开关。页面没重新发布前不能打开。
+- 头像和多人（SEN-C-305 第 4.1 节）：多人上线时，房间里实时转发的是装扮零件编号，不保存；服务器保存的只有头像图。到时“Your outfit itself is saved only on your phone”这句仍然成立，多人那段写“我们不保存你在房间里的外观和位置”时，要注明头像图另见“你的头像”，两处不要写成“外观都不保存”。
