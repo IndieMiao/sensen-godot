@@ -34,6 +34,11 @@ extends Node3D
 ## or fittings on the way (the tap-only TapShore body, SHORE_LAYER) is on the bay all the same and goes to the same
 ## nearest spot by the same rule; the line still lands inside water_polygon (toward the tap when it lies in front, else
 ## straight out). Where one stands and how near fishes are C-297's, unchanged; a tap on land does nothing, as before.
+## C-347 (the owner on SEN-Q-534; SEN-C-298 §2.2 steps 8–10, LOCK-24 back to P0's way): a settled cast stows the panel by
+## itself (ParcelFishingPanel.stowed) and its line floats over the player's head (the farm's UiGainFloat: the catch's
+## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
+## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
+## key as it folded away).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -76,6 +81,10 @@ const READ_RETRY_S := 1.5
 const CALM_FRAMES := 2
 const CALM_FRAME_MS := 250
 const SETTLE_FRAMES := 60
+## C-347: a tap on the water this soon after fishing ends (SEN-C-298 §2.2 step 10: 0.6 s) does not cast.
+const RECAST_GUARD_MS := 600
+## C-347: the result's float starts this far above the player's head, as the farm's floats above what gave them.
+const FLOAT_ABOVE := 40.0
 
 ## A read of the save (ensure_farm) has finished: whether the farm is in hand.
 signal farm_ready(ok: bool)
@@ -140,6 +149,10 @@ var _spots: Array[Vector2] = []
 var _spots_ready := false
 ## C-341: the model's land and fittings for a tap's ray (_on_bay).
 var shore: StaticBody3D
+## C-347: when fishing last ended (Time.get_ticks_msec(); -RECAST_GUARD_MS never), and the last result's float.
+var _ended_ms := -RECAST_GUARD_MS
+var result_float: UiGainFloat
+var _hud_root: Control
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -157,6 +170,7 @@ func _ready() -> void:
 	panel.name = "PierFishing"
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
+	panel.stowed.connect(_float_result)
 	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
 	# on a toast under the panel's input shield still closes it.
 	panel.opened.connect(func(_site): _dock_toast.call_deferred())
@@ -518,6 +532,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		_drop_wait()
 		return walk_to(deck)
 	var water := ground_at(screen, water_y)
+	if water.is_finite() and Time.get_ticks_msec() - _ended_ms < RECAST_GUARD_MS: return false   # C-347: just stowed
 	if water.is_finite():
 		var inside := Geometry2D.is_point_in_polygon(Vector2(water.x, water.z), water_polygon)
 		var p := cast_plan(water, Vector3.INF, not inside and _on_bay(screen, water))
@@ -604,9 +619,22 @@ func _refresh_wait() -> void:
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
 	view = null
+	_ended_ms = Time.get_ticks_msec()
 	toast.anchor_above(null)
 	if actor: actor.lock(false)
 	_refresh_bait()
+
+## C-347: the settled cast's line over the player's head once the panel has stowed (the catch with its fish, or the
+## failure line); a reel the server did not take also says why in a toast.
+func _float_result(line: Dictionary) -> void:
+	if str(line.get("text", "")) == "": return
+	var box := actor.screen_box(cam)
+	result_float = UiGainFloat.new(str(line.text), UiGainFloat.Tone.ITEM, line.get("icon") as Texture2D)
+	result_float.name = "FishingResult"
+	result_float.theme = UiKit.theme()
+	_hud_root.add_child(result_float)
+	result_float.play(Vector2(box.get_center().x, box.position.y - FLOAT_ABOVE))
+	if str(line.get("refusal", "")) != "": toast.show_toast(str(line.refusal), ToastLayer.Severity.REFUSED)
 
 ## The toasts sit above the panel's thumb key while it is open (a panel closed meanwhile leaves them where they are).
 func _dock_toast() -> void:
@@ -781,6 +809,7 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(root)
+	_hud_root = root
 	_pad = TouchPad.new()
 	_pad.name = "TouchPad"
 	_pad.set("pier", self)
