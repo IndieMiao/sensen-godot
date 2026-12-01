@@ -62,7 +62,7 @@ The owner's SEN-C-277#2 item 1 and #9: tilled soil, sown or not, can be turned b
 the bag (the quick bar's hoe opens the bag on it) is in hand, as a seed picked there is the one the key sows (C-231);
 then every tilled cell reads `Flatten` (free, so no price on the key; Till's earth colour and shovel). Picking the hoe
 again, or a seed, puts it down. An empty cell flattens on the press (the till clip, a puff of dust); a sown one asks
-first: `Flatten this plot?`, `The <Crop> here will be lost. No seeds back.`, `Cancel` / `Flatten` on the Energy card's
+first: `Flatten this plot?`, `The <Crop> here will be lost.`, `Cancel` / `Flatten` on the Energy card's
 layer (a scrim tap or Back cancels). The server's `flatten` command needs the hoe and a tilled cell, costs no Energy and
 gives none back for the tilling; a crop on the cell goes with no seed back, and only with `crop: true` (`HAS_CROP`
 otherwise, so a stale screen never flattens a crop the player did not see). The ground can be tilled again. Shared

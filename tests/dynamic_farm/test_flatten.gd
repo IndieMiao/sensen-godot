@@ -242,7 +242,7 @@ func _scene() -> void:
 	_check(card != null and farming.energy_modal == "flatten", "a sown cell asks first")
 	if card != null:
 		_check((card.find_child("Question", true, false) as Label).text == "Flatten this plot?", "the question")
-		_check((card.find_child("Loss", true, false) as Label).text == "The Carrot here will be lost. No seeds back.",
+		_check((card.find_child("Loss", true, false) as Label).text == "The Carrot here will be lost.",
 			"what is lost: %s" % (card.find_child("Loss", true, false) as Label).text)
 		_check((card.find_child("Cancel", true, false) as UiCommandButton).text == "Cancel"
 			and (card.find_child("FlattenConfirm", true, false) as UiCommandButton).text == "Flatten", "Cancel / Flatten")

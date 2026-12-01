@@ -90,7 +90,7 @@ const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harv
 	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten"}
 ## C-292 (SEN-C-277#9): Flatten on a sown cell asks first, the crop being lost with no seed back (copy per C-45).
 const FLATTEN_ASK := "Flatten this plot?"
-const FLATTEN_LOSS := "The %s here will be lost. No seeds back."
+const FLATTEN_LOSS := "The %s here will be lost."
 const FLATTEN_CANCEL := "Cancel"
 ## The Flatten question's card width (C-229's Store question card, building_arrange.gd CARD_W).
 const FLATTEN_CARD_W := 320.0
