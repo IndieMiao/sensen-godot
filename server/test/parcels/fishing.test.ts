@@ -4,8 +4,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { castDeadline, castSeed, castView, initialReel, pickFish, reelTier, replayReel, rollRarity, stepReel, REPLAY_SLACK_MS,
-  type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
+import { castDeadline, castSeed, castView, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, reelTier, replayReel,
+  rollRarity, stepReel, REPLAY_SLACK_MS, type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
 import { hash32 as hash } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 
@@ -14,9 +14,13 @@ const f = rules.fishing as FishingRules;
 const T0 = Date.UTC(2026, 10, 28, 4);
 const PARCEL = 'p-3512001';
 const welcomed = (): ParcelFarmState => welcome(rules, emptyFarm(), T0)!;
+/** C-297：码头上一处能钓的位置（离水 0.86 m，见 dynamic_farm.json fishing.pier）。下面没写位置的投竿都站在这里。 */
+const SPOT: [number, number] = [14.23, 2.75];
+const atSpot = (commands: FarmCommand[]): FarmCommand[] =>
+  commands.map(c => (c.type === 'cast_line' && c.spot === undefined ? { ...c, spot: SPOT } : c));
 
 function apply(state: ParcelFarmState, commands: FarmCommand[], now = T0) {
-  return applyFarmCommands(rules, state, commands, now, { parcel_id: PARCEL });
+  return applyFarmCommands(rules, state, atSpot(commands), now, { parcel_id: PARCEL });
 }
 function run(state: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelFarmState {
   const out = apply(state, commands, now);
@@ -104,11 +108,15 @@ describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
 describe('fishing commands (C-232)', () => {
   it('parses the four commands; malformed reels are refused before they reach the farm', () => {
     expect(parseFarmCommands([{ type: 'visit_pier' }, { type: 'cast_line' }, { type: 'cast_line', bait: 'bait_worm' },
-      { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }])).toEqual([{ type: 'visit_pier' },
-      { type: 'cast_line', bait: null }, { type: 'cast_line', bait: 'bait_worm' }, { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }]);
+      { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }, { type: 'cast_line', spot: [14.23, 2.75] }]))
+      .toEqual([{ type: 'visit_pier' }, { type: 'cast_line', bait: null, spot: null }, { type: 'cast_line', bait: 'bait_worm', spot: null },
+        { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }, { type: 'cast_line', bait: null, spot: [14.23, 2.75] }]);
     for (const bad of [{ type: 'reel_line', hook_ms: 300, inputs: '' }, { type: 'reel_line', hook_ms: 300, inputs: '012' },
       { type: 'reel_line', hook_ms: -1, inputs: '1' }, { type: 'reel_line', hook_ms: 1.5, inputs: '1' }, { type: 'reel_line', inputs: '1' },
-      { type: 'cast_line', bait: 3 }, { type: 'reel_line', hook_ms: 0, inputs: '1'.repeat(10_001) }])
+      { type: 'cast_line', bait: 3 }, { type: 'reel_line', hook_ms: 0, inputs: '1'.repeat(10_001) },
+      // C-297: a spot is two numbers in metres.
+      { type: 'cast_line', spot: [1] }, { type: 'cast_line', spot: [1, 2, 3] }, { type: 'cast_line', spot: ['1', 2] },
+      { type: 'cast_line', spot: [1, 1e6] }, { type: 'cast_line', spot: { x: 1, z: 2 } }])
       expect(parseFarmCommands([bad])).toBeNull();
     // The outcome is never the client's: a `landed` field is simply not read.
     expect(parseFarmCommands([{ type: 'reel_line', hook_ms: 0, inputs: '1', outcome: 'landed', fish: 'fish_seabass' }]))
@@ -462,7 +470,7 @@ describe('newbie fishing rules (C-252)', () => {
 describe('C-241 nothing before the bite tells the client what the cast holds', () => {
   /** 按服务端随机来源投一竿（routes.ts 传的是 node:crypto randomInt，这里换成给定的种子）。 */
   function castWith(state: ParcelFarmState, seed: number, now = T0, bait: string | null = null) {
-    const out = applyFarmCommands(rules, state, [{ type: 'cast_line', bait }], now, { parcel_id: PARCEL, cast_seed: () => seed });
+    const out = applyFarmCommands(rules, state, [{ type: 'cast_line', bait, spot: SPOT }], now, { parcel_id: PARCEL, cast_seed: () => seed });
     if (!out.ok) throw new Error(out.code);
     return { s: out.state, c: out.state.fishing!.cast! };
   }
@@ -481,7 +489,7 @@ describe('C-241 nothing before the bite tells the client what the cast holds', (
     const { s, c } = castWith(atPier(), 123_456_789);
     for (const at of [T0, c.bite_at - 1]) {
       const v = castView(s.fishing, at)!;
-      expect(v.cast).toEqual({ at: T0, bite_at: c.bite_at, hook_ms: c.hook_ms, bait: null, rod: 'rod_starter' });
+      expect(v.cast).toEqual({ at: T0, bite_at: c.bite_at, hook_ms: c.hook_ms, bait: null, rod: 'rod_starter', spot: SPOT });
       expect(JSON.stringify(v)).not.toMatch(/rarity|seed/);
       // Nothing else of the save changes, and the saved cast keeps both.
       expect({ ...v, cast: null }).toEqual({ ...s.fishing, cast: null });
@@ -605,4 +613,82 @@ describe('C-232 the client runs the same fishing cases (shared fixture)', () => 
     for (const x of shared.rolls) for (const bait of ['bait_worm', 'bait_lure'])
       expect([rollRarity(f, x.seed, null), rollRarity(f, x.seed, bait)]).toEqual([x.none, x[bait]]);
   });
+});
+
+/**
+ * C-297 就近钓鱼（所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘离水够近都能钓；投竿带站的位置，服务端按 fishing.pier 核实。
+ * 两人不约定间隔（SEN-Q-465），服务端不管别人站哪。站哪里不改鱼和体力。
+ */
+describe('C-297 fishing from the nearest edge', () => {
+  const pier = f.pier!;
+  it('ships the pier: within 1 m of the water fishes, a spot required (no gap between players, SEN-Q-465)', () => {
+    expect(pier).toMatchObject({ reach_m: 1, tap_weight: 0.5, require_spot: true });
+    expect(pier).not.toHaveProperty('spacing_m');
+    expect(pier.walk_polygon.length).toBeGreaterThanOrEqual(3);
+    expect(pier.water_polygon.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('every point of the deck along the whole edge fishes; the deck’s middle, the land and the rail do not', () => {
+    // Sample the deck every 0.25 m: the spots that fish lie all round its edge (both arms, the belvedere, the foot).
+    let fishes = 0, deck = 0;
+    const xs = pier.walk_polygon.map(p => p[0]), zs = pier.walk_polygon.map(p => p[1]);
+    const fishing: [number, number][] = [];
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x += 0.25) for (let z = Math.min(...zs); z <= Math.max(...zs); z += 0.25) {
+      if (!insidePolygon(x, z, pier.walk_polygon)) continue;
+      deck += 1;
+      if (!fishableSpot(pier, x, z)) continue;
+      fishes += 1;
+      fishing.push([x, z]);
+      expect(edgeDistance(x, z, pier.water_polygon)).toBeLessThanOrEqual(1);
+    }
+    expect(fishes).toBeGreaterThan(300);
+    expect(fishes).toBeLessThan(deck);
+    // Every corner of the deck's outline that lies by the water (both arms, the belvedere, the foot) has a spot within 0.5 m.
+    const shore = pier.walk_polygon.filter(p => edgeDistance(p[0], p[1], pier.water_polygon) <= 0.5);
+    expect(shore.length).toBeGreaterThan(50);
+    for (const p of shore) expect(fishing.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 0.5)).toBe(true);
+    for (const far of [[14, 0], [0, 10], [9, 3.5]] as [number, number][]) expect(fishableSpot(pier, ...far)).toBe(false);
+    expect(fishableSpot(pier, 14, 3.5)).toBe(false);   // over the rail, between the deck and the water
+  });
+
+  it('a cast stands where it says; too far, or no spot, is refused and nothing changes', () => {
+    const s = atPier();
+    const at = (spot: [number, number] | null) => applyFarmCommands(rules, structuredClone(s), [spot ? { type: 'cast_line', bait: null, spot }
+      : { type: 'cast_line', bait: null }], T0, { parcel_id: PARCEL });
+    const ok = at([5, 2.4]);
+    expect(ok.ok && ok.state.fishing!.cast!.spot).toEqual([5, 2.4]);
+    expect(at([14, 0])).toMatchObject({ ok: false, code: 'SPOT_FAR', detail: { reach_m: 1 } });
+    expect(at(null)).toMatchObject({ ok: false, code: 'NO_SPOT' });
+    // Without require_spot an older client still casts, where it stands unknown (no spot in the save).
+    const lax = structuredClone(rules);
+    lax.fishing!.pier!.require_spot = false;
+    const old = applyFarmCommands(lax, structuredClone(s), [{ type: 'cast_line', bait: null }], T0, { parcel_id: PARCEL });
+    expect(old.ok && old.state.fishing!.cast).not.toHaveProperty('spot');
+    // Rules without a pier do not look at the spot at all.
+    const none = structuredClone(rules);
+    delete none.fishing!.pier;
+    const free = applyFarmCommands(none, structuredClone(s), [{ type: 'cast_line', bait: null, spot: [14, 0] }], T0, { parcel_id: PARCEL });
+    expect(free.ok && free.state.fishing!.cast).not.toHaveProperty('spot');
+  });
+
+  it('the spot changes neither the fish nor the Energy', () => {
+    const one = applyFarmCommands(rules, atPier(), [{ type: 'cast_line', bait: null, spot: [5, 2.4] }], T0, { parcel_id: PARCEL, cast_seed: () => 77 });
+    const two = applyFarmCommands(rules, atPier(), [{ type: 'cast_line', bait: null, spot: [13.4, 2.6] }], T0, { parcel_id: PARCEL, cast_seed: () => 77 });
+    if (!one.ok || !two.ok) throw new Error('cast');
+    const { spot: _a, ...c1 } = one.state.fishing!.cast!;
+    const { spot: _b, ...c2 } = two.state.fishing!.cast!;
+    expect(c1).toEqual(c2);
+    expect(one.state.energy).toEqual(two.state.energy);
+  });
+
+  it('refuses malformed pier rules at load time', () => {
+    const bad = (patch: Record<string, unknown>) => () => parseParcelRules(structuredClone({ ...rules, fishing: { ...f, pier: { ...pier, ...patch } } }));
+    expect(bad({ reach_m: 0 })).toThrow();
+    expect(bad({ tap_weight: -1 })).toThrow();
+    expect(bad({ require_spot: 1 })).toThrow();
+    expect(bad({ walk_polygon: [[0, 0], [1, 1]] })).toThrow();
+    expect(bad({ water_polygon: [[0, 0], [1, 1], [2, 'x']] })).toThrow();
+    expect(bad({})).not.toThrow();
+  });
+
 });

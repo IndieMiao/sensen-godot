@@ -13,6 +13,7 @@ extends P0FishingPanel
 ## at once, and before the next cast while that read has not come in (`_unsure`), and fishes on the line the server holds
 ## (as on ALREADY_CASTING) instead of casting over it — a cast over it would take it in as given up (C-260: nothing back, a
 ## sure bite of C-252 spent on it).
+## C-297: `cast_line` carries the spot the pier walked the player to (host.cast_spot); the server checks it fishes.
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
@@ -153,7 +154,11 @@ func _parcel_cast() -> void:
 	var commands := []
 	# A line still in the water (the app closed while fishing): line it in, in the same batch, before casting again.
 	if _fishing().cast != null: commands.append({"type": "cancel_line"})
-	commands.append({"type": "cast_line", "bait": bait})
+	var cast := {"type": "cast_line", "bait": bait}
+	# C-297: the spot the pier walked the player to; the server checks it fishes.
+	var spot = host.cast_spot() if host.has_method("cast_spot") else null
+	if spot != null: cast["spot"] = spot
+	commands.append(cast)
 	var result: Dictionary = await host.send(commands)
 	if not is_inside_tree() or not visible:
 		busy = false
