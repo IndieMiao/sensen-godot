@@ -79,9 +79,16 @@ var _bag_before = null
 ## the pier's toasts sit above it while the panel is open, so a toast (the Starter Rod's on a cast that read the save
 ## again) never lies under the Wait / Hook key.
 var _toast_dock: Control
+## C-324: the phase the thumb key's press now down began in ("" with none). The key acts on the lift, so a finger still
+## on it when the result comes up (pressed while "Saving", the reel's trace on its way) lifted on Again: a press that
+## began in another phase than the one it lifts in is no tap; only a fresh press on Again casts again.
+var _pressed_in := ""
 
 func _ready() -> void:
 	super._ready()
+	# The key's own press and lift; `pressed` (its tap) comes between them.
+	_primary.button_down.connect(func(): _pressed_in = phase)
+	_primary.button_up.connect(func(): _pressed_in = "")
 	_toast_dock = Control.new()
 	_toast_dock.name = "ToastDock"
 	_toast_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -118,10 +125,13 @@ func open_parcel(pier: Node, target: Vector3, title: String) -> void:
 	_parcel_cast()
 
 func _action() -> void:
+	var began := _pressed_in
+	_pressed_in = ""
 	if _suppress_next_click:
 		_suppress_next_click = false
 		return
 	if busy or phase == "playing": return
+	if began != "" and began != phase: return   # C-324: held on from before this phase, not a tap on it
 	if phase == "hook": _hook()
 	elif phase in ["ready", "result", "error"]: _parcel_cast()
 
