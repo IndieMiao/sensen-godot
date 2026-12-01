@@ -171,7 +171,7 @@ var _task := -1
 var _task_out := []
 ## _next_stage waits for _process (the next drawn frame).
 var _stage_waiting := false
-## The layout's scenery still waiting for its frame (freed if the scene goes first).
+## What the layout made still waiting for its frame (_next_stage), freed if the scene goes first.
 var _unplaced := {}
 ## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
 ## leaving never waits for one on the main thread.
