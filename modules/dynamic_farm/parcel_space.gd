@@ -1,7 +1,8 @@
 extends RefCounted
-## Where the owner may farm inside their own parcel (Q-39, C-34#14). The server holds no
-## parcel geometry (C-31), so these spatial rules are the client's: tilling only on free
+## Where the owner may farm inside their own parcel (Q-39, C-34#14): tilling only on free
 ## core cells, never under a building (C-150; the refusal still reads "House here"), on the protected path or outside the core.
+## C-37: the server now holds the parcel geometry too and refuses the same cells (server/src/parcels/geometry.ts derives
+## this protected path cell for cell; tests/dynamic_farm/test_server_geometry.gd holds both to one table).
 ##
 ## Schema 4 marks every core cell "no solid decor", so the protected path inside the core
 ## is derived here: the shortest walk from the entry to the spawn, widened by

@@ -21,6 +21,7 @@ import { loadParcelRules } from './parcels/rules.js';
 import { parcelGuestWritesFromEnv, parcelReselectFromEnv } from './parcels/routes.js';
 import { parcelIdleDaysFromEnv, scheduleIdleReclaim } from './parcels/reclaim.js';
 import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zone.js';
+import { loadParcelDatasets, ParcelGeometrySource } from './parcels/geometry.js';
 import { signupClosedFromEnv } from './accounts/routes.js';
 import { anonymousSignupLimitsFromEnv, guestAccountsClosedFromEnv } from './http/signup_limits.js';
 import { accountLimitsFromEnv } from './accounts/limits.js';
@@ -63,6 +64,12 @@ const BLUEPRINT_DIR = path.join(ROOT, 'assets', 'blueprints');
 // C-130: the starter zone file must parse, or the server does not start (a broken file must not silently open the
 // whole city or refuse every claim).
 const starterZones = loadStarterZones(CONTENT_DIR, starterZoneSwitch);
+// C-37: the server checks claims, buildings, tilling and outer gathering against the parcel geometry of the hosted
+// datasets (dynamic_farm_datasets.json pins each dataset's address and client-manifest SHA-256). The file must parse and
+// cover every dataset of dynamic_farm.json, or the server does not start.
+const parcelRules = loadParcelRules(CONTENT_DIR);
+const parcelGeometry = new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(line) });
+parcelGeometry.warm();
 
 const content = loadContent(CONTENT_DIR);
 const cv = contentVersion(CONTENT_DIR);
@@ -157,8 +164,8 @@ const app = await buildApp({
   // DYNAMIC_FARM_RESELECT=1 is set there; production never sets it.
   // Install-and-play (C-100): PARCEL_GUEST_WRITES=1 lets guests claim, enter and save their own parcel only. Off unless set.
   // Starter zone (C-130): while on, players without a parcel may only claim inside it; PARCEL_STARTER_ZONE=0/1 overrides the file.
-  parcels: { store: parcelStore, rules: loadParcelRules(CONTENT_DIR), reselect: parcelReselectFromEnv(process.env), guestWrites: parcelGuestWrites,
-    starterZones },
+  parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), guestWrites: parcelGuestWrites,
+    starterZones, geometry: parcelGeometry },
   analytics,
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
