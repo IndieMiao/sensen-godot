@@ -399,12 +399,12 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	page._on_map_tap((at - Vector2(0, 16)) / page._camera.size)
 	await process_frame
 	check(selector.taps == taps + 1 and entry.is_open() and not page._bottom.visible, "a tap on the pin opens its place card instead")
-	check(not page._locate.visible and not page._profile_button.visible and not page._home.visible,
-		"the round locate, My home and profile keys step aside for the card")
+	check(not page._locate.visible and not page._home.visible,
+		"the locate and My home keys step aside for the card")
 	var labels: Array = entry.card.find_children("*", "Label", true, false).map(func(l): return l.text)
 	check(labels.has("Washington Square Travel Post") and labels.has("Market · Carpenter") and labels.has("Distance")
 		and entry.card.find_child("Primary", true, false) != null, "the card: name, Market · Carpenter, Distance from home, Go (%s)" % [labels])
-	check(page.is_back_navigation_locked() and not entry.is_open() and page._bottom.visible and page._profile_button.visible
+	check(page.is_back_navigation_locked() and not entry.is_open() and page._bottom.visible
 		and page._locate.visible and page._home.visible,
 		"Back closes the card first; the keys come back")
 	# C-232: the Aquatic Park pier's pin, carded the same way: its name (no subtitle, C-232#28), Distance, Go.
@@ -586,30 +586,47 @@ func _account_row() -> void:
 	check(page._account_button.visible and page._account_button.text == "Ash", "the account entry stays while a parcel is selected")
 	net.restore_error = "HTTP_503"; page._render()
 	check(page._account_toast.visible and page._account_note.text == page.ACCOUNT_KEPT and page._account_button.text == "Ash" and not page._account_button.disabled,
-		"an account kept through a server error says so and can still sign out")
+		"an account kept through a server error says so and can still open the profile")
 	net.restore_error = ""
-	page._account_button.pressed.emit(); await process_frame
-	check(page._sign_out_confirm.visible and net.account.signed_in(), "a tap on the chip asks 'Sign out on this phone?' first; nothing is cleared yet")
+	# C-293: the chip is the map's way to the profile; no Sign out question on the map any more.
+	page.profile_wait_seconds = 0.2
+	page._account_button.pressed.emit()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	check(page._profile != null and net.account.signed_in() and page._account_button.disabled and page.find_child("SignOutConfirm", true, false) == null,
+		"a tap on the chip opens the profile; nothing is cleared")
+	page._profile.back(); await process_frame
+	check(page._profile == null and page._hud.visible and not page._account_button.disabled, "closing it gives the map and the chip back")
 	# C-256: the dialogs draw over the place pins' names (the Aquatic Park name printed over Sign out, V-819).
 	var name_z := _draw_z(page._pier.pin._label_box)
-	check(_draw_z(page._sign_out_confirm) > name_z and _draw_z(page._confirm) > name_z,
-		"the Sign out and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._sign_out_confirm), _draw_z(page._confirm), name_z])
-	var answer := func(text: String) -> Button: return page._sign_out_confirm.find_children("*", "Button", true, false).filter(func(b): return b.text == text)[0]
-	check(answer.call("Sign out").theme_type_variation == UiTokens.BUTTON_CMD_DESTRUCTIVE, "'Sign out' is the danger key")
-	answer.call("Cancel").pressed.emit(); await process_frame
-	check(not page._sign_out_confirm.visible and page._account_button.visible and net.account.signed_in(), "'Cancel' keeps the account")
-	page._account_button.pressed.emit(); await process_frame
+	check(_draw_z(page._quit_confirm) > name_z and _draw_z(page._confirm) > name_z,
+		"the Quit and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._quit_confirm), _draw_z(page._confirm), name_z])
+	# Settings › Sign out on the profile (parcel_profile.gd, C-293).
+	page._open_profile()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	var host: Control = page._profile
+	host.open_settings(); host.confirm_sign_out()
 	calls.clear()
-	await page._sign_out()
+	await host._sign_out()
+	await process_frame
 	check(not net.account.signed_in() and not FileAccess.file_exists(path) and net.client.token.is_empty(), "'Sign out' clears this phone's account and its file")
 	check(calls.size() >= 1 and calls[0] == ["DELETE", "/auth/token", true] and not calls.any(func(c): return c[1] == "/auth/anonymous"), "sign-out revokes this phone's token and does not sign in as a guest")
-	check(page._account_button.text == "Sign in" and not page._avatar.visible and not page._sign_out_confirm.visible, "after signing out the chip offers 'Sign in' again")
+	check(page._profile == null and page._account_button.text == "Sign in" and not page._avatar.visible, "the profile closes; the chip offers 'Sign in' again")
 	# C-146: even with C-100's old install-and-play switch left set, nothing signs in as a guest any more.
 	net.account.adopt({"token": "row-token", "user_id": "u1", "player_id": "p1", "display_name": "Ash"}, path)
 	net.client.token = "row-token"
 	ProjectSettings.set_setting("sensen/dynamic_farm/guest_play", true)
+	page._open_profile()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	host = page._profile
+	host.open_settings(); host.confirm_sign_out()
 	calls.clear()
-	await page._sign_out()
+	await host._sign_out()
 	ProjectSettings.set_setting("sensen/dynamic_farm/guest_play", null)
 	check(not net.account.signed_in() and calls.size() >= 1 and calls[0][1] == "/auth/token" and not calls.any(func(c): return c[1] == "/auth/anonymous"), "C-146: sign-out never signs in as a guest, whatever the old guest_play setting says")
 	page.queue_free(); selector.queue_free()
@@ -820,7 +837,8 @@ func _account_gate() -> void:
 	page._claims.mine = {"parcel_id": "p-1", "center": [-122.4, 37.7]}; page._claims.mine_known = true
 	var bridge := GateBridge.new(); page._bridge = bridge
 	var out := {"done": false}
-	var leave := func(): await page._sign_out(); out.done = true
+	# Settings › Sign out on the profile (C-293): the phone signs out, then the profile's signed_out reaches the map.
+	var leave := func(): await net.sign_out(false); await page._signed_out(); out.done = true
 	leave.call()
 	for i in 5: await process_frame
 	panels = page.find_children("*", "AccountPanel", true, false)
