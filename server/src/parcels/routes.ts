@@ -12,6 +12,7 @@ import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
 import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, welcome, withEconomy } from './farm.js';
 import { castView } from './fishing.js';
+import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, type ParcelRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
@@ -165,6 +166,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   /**
    * 地块归属：ids=p-1,p-2（逐个回答 mine / other / none）或 bbox=西,南,东,北（只列出已被认领的）。
    * 别人的地块带对方昵称；游客或未设昵称时为 null。
+   * C-312：bbox 的每一行另带 mini（开垦档位和主要建筑的类型、位置、朝向，见 map_mini.ts），供地图微缩模型用；
+   * 只加字段，旧客户端按原字段读不受影响。ids 查询不变。
    */
   app.get('/v1/parcels', { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await auth(req);
@@ -188,7 +191,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const bbox = parseBbox(q.bbox);
     if (!bbox) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const rows = await deps.store.owners(community, DEFAULT_LAYER, { bbox, limit: BBOX_LIMIT + 1 });
-    return reply.send({ ...base, parcels: rows.slice(0, BBOX_LIMIT).map(o => ({ parcel_id: o.parcel_id, owner: ownerOf(o.player_id), nickname: o.nickname })),
+    return reply.send({ ...base, parcels: rows.slice(0, BBOX_LIMIT).map(o => ({ parcel_id: o.parcel_id, owner: ownerOf(o.player_id), nickname: o.nickname,
+      ...(o.mini ? { mini: mapMini(deps.rules, o.mini, q.dataset_version as string) } : {}) })),
       truncated: rows.length > BBOX_LIMIT, server_time: now() });
   });
 

@@ -26,9 +26,18 @@ extends Control
 ## (`sensen/dynamic_farm/account_restore`: the internal and release packages) opens the map only with an account: without
 ## one the sign-in panel stands over an empty screen with no way past it (no ✕) until the player signs in or signs up;
 ## signing out puts it back and takes the map and its parcels away.
+## C-286 (playtest G01, G04, G08, SEN-C-285): a player without a home lands, the first time the map frames, on one
+## claimable starter-zone house (config.json first_home, tools/map/first_home_examples.py) close enough to tell the houses
+## apart, with a glowing ring on it (first_home_marker.gd) and a welcome card saying why the game starts in San Francisco;
+## a claim the server accepts is celebrated with a card whose primary key enters the farm. The parcel card's cell counts
+## say what each kind of cell allows (core: farm and build; extension: walk only).
 ## C-243 (Google Play: deletion in the app): Settings › Delete account on the profile, over the map or the parcel
 ## (parcel_profile.gd), deletes the account; the sign-in panel then comes back as after Sign out, saying so
 ## (ACCOUNT_DELETED). Deleted over the parcel, the parcel goes back to the map, which shows the panel instead of reloading.
+## C-293 (owner's 0.4.6 notes ④⑤⑥, SEN-C-277#2): the account chip at the top right is the one way to the profile (the
+## round profile key at the bottom left is gone) and Sign out is the last thing in the profile's Settings; the map is
+## the first page, so it has no Back key and Android Back asks QUIT_ASK before leaving; the locate key is the same dark
+## glass key as My home (LOCK-24: its look only; where it is and what it does are unchanged).
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
@@ -62,16 +71,30 @@ const AREA_REFRESH_SECONDS := 0.8
 const PICK_PREVIEW := "Choose a parcel to explore in 3D."
 const PICK_FIRST := "Tap a building to choose your first home."
 const PICK_HOME := "Tap your green parcel, then Enter my farm."
+## C-286: player-visible copy, finalised by PM (C-45). The hint while a house is lit; the welcome card; the celebration
+## card after a claim; the parcel card's cell counts (core cells farm and build, extension cells only walk).
+const PICK_LIT := "Tap the glowing house to make it your first home."
+const WELCOME_TITLE := "Welcome to San Francisco"
+const WELCOME_LINE := "San Francisco is the first city open for farming."
+const WELCOME_GO := "Find my home"
+const CLAIMED_TITLE := "Welcome home!"
+const CLAIMED_LINE := "This house is yours. Your farm is ready."
+const CLAIMED_LATER := "Later"
+const CELLS_LINE := "%d farm & build tiles · %d walk-only tiles"
+## The first framing for a player without a home: on the lit house at this zoom, where single houses read clearly;
+## config.json first_home.zoom overrides (clamped to the camera's 13–21). Parcels can be picked from minzoom (16).
+const FIRST_HOME_ZOOM := 18.0
+const FirstHomeMarker := preload("res://scenes/dynamic_farm/first_home_marker.gd")
 ## Camera zoom when the map moves to the player's home (C-110); the parcel and its address labels show from 18.
 const HOME_ZOOM := 18.0
 const MY_HOME := "My home"
 ## The Washington Square pin stays above this fraction of the screen's height while its card is open (C-115).
 const PIN_CLEAR_OF_CARD := 0.55
-## The locate key: farm-dev's MapLocateButton (scenes/p0/p0_map.gd _style_locate, LOCK-24) as it is, in its place
-## over the bottom card. It flies back to the player's home, or to the dataset's area without one.
-const LOCATE_ICON := "res://assets/p0/icons/locate.svg"
+## The locate key: farm-dev's MapLocateButton (LOCK-24) in its place over the bottom card, drawn since C-293 as My home
+## is (the owner's ⑥ on SEN-C-277#2): the dark glass disc with the white v3 locate glyph. It flies back to the player's
+## home, or to the dataset's area without one.
 const LOCATE_GAP := 12.0
-## The profile key (C-128): the same round key at the left, with the account glyph; it opens the profile.
+## The account glyph on the signed-out chip's `Sign in`.
 const PROFILE_ICON := "res://assets/ui/icons/lucide/user-round.svg"
 ## How long a profile tap waits for the saved outfit's parts at most (C-135), in seconds; then the profile opens all the
 ## same and its figure may show late or stay blank. 5 s: a cold start's load took ~3 s on the phone (C-133), and a
@@ -79,7 +102,9 @@ const PROFILE_ICON := "res://assets/ui/icons/lucide/user-round.svg"
 const PROFILE_WAIT_SECONDS := 5.0
 const PROFILE_WAIT_SETTING := "sensen/dynamic_farm/profile_outfit_wait_seconds"
 const SIGNED_IN_NO_NAME := "Signed in"
-const SIGN_OUT_ASK := "Sign out on this phone?"
+## C-293: Android Back on the map, the first page, asks before leaving the game (new copy, for PM to settle under C-45).
+const QUIT_ASK := "Quit game?"
+const QUIT_KEY := "Quit"
 ## The saved account was kept because the server could not confirm it (5xx, rate limit or no network).
 const ACCOUNT_KEPT := "Can't reach the server. You're still signed in."
 ## The sign-in panel's line after Settings › Delete account (C-243).
@@ -141,7 +166,8 @@ var _reselect: Button
 var _account_button: Button # The account chip: the name, "Sign in", or • • • while checking
 var _avatar: Control
 var _account_styled := false
-var _sign_out_confirm: Control
+## The QUIT_ASK dialog (C-293).
+var _quit_confirm: Control
 var _account_toast: PanelContainer
 var _account_note: Label
 var _home: Button
@@ -158,10 +184,9 @@ var _farm_waiting := {}
 var _drop_farm := false
 var _inside := ""
 var _preloading := ""
-var _profile_button: Button
 ## The profile and the pages opened from it, over the map (parcel_profile.gd), else null.
 var _profile: Control
-## A tap on the profile key waiting for the saved outfit's parts to load (C-133); the key is held meanwhile.
+## A tap on the account chip waiting for the saved outfit's parts to load (C-133); the chip is held meanwhile.
 var _profile_waiting := false
 ## The most a profile tap waits for the outfit (PROFILE_WAIT_SECONDS).
 var profile_wait_seconds := float(ProjectSettings.get_setting(PROFILE_WAIT_SETTING, PROFILE_WAIT_SECONDS))
@@ -186,10 +211,14 @@ var _suspended := false
 var _presentation_epoch := 0
 var _surface_opaque_requested := false
 var _restoring := false # Reloading the saved account before the first ownership read.
-var _signing_out := false
 var _framed_home := "" # Parcel the camera was moved to automatically; "" until the home is framed.
 var _gated := false # The sign-in panel stands over the map: no account yet (C-146).
 var _player_moved := false # The player moved the camera since the last account change.
+## C-286: the lit house's ring, the welcome card (shown once per map visit without a home) and the celebration card.
+var _marker: Control
+var _welcome: Control
+var _welcomed := false
+var _celebration: Control
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -215,6 +244,8 @@ func _ready() -> void:
 	var api := Api.new(); add_child(api); _selector.api = api; add_child(_selector)
 	_selector.changed.connect(_render)
 	_claims = Claims.new(); _claims.bridge = _bridge; _claims.api = _claim_api()
+	_claims.examples = first_home_examples(parser.data)
+	_claims.claimed.connect(_celebrate)
 	_claims.reselect = bool(ProjectSettings.get_setting("sensen/dynamic_farm/reselect", false))
 	_claims.changed.connect(_render); add_child(_claims)
 	_selector.candidates_found.connect(_show_candidates)
@@ -298,10 +329,10 @@ func _claim_api() -> RefCounted:
 	var net := get_node_or_null("/root/Net")
 	return ClaimApi.new(net.client if net != null else null, dataset)
 
-## The v3 map UI (C-106, after the owner-approved C-85 page ⑤, D-201 / Q-124): a top row of glass keys (Back, the city
-## chip, the account chip), one hint capsule under it, the parcel card at the bottom and keys on the sides (farm-dev's
-## round locate and profile keys, a glass My home). The states, actions and lines are the ones the map had; only where
-## they are drawn changed (map_ui.gd).
+## The v3 map UI (C-106, after the owner-approved C-85 page ⑤, D-201 / Q-124): a top row of glass keys (the city chip,
+## the account chip; no Back since C-293), one hint capsule under it, the parcel card at the bottom and two glass keys on
+## its right (locate, My home above it). The states, actions and lines are the ones the map had; only where they are
+## drawn changed (map_ui.gd).
 func _build_ui() -> void:
 	_hud = Control.new(); _hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE; _hud.theme = MapUi.theme(); add_child(_hud)
@@ -313,8 +344,6 @@ func _build_ui() -> void:
 	_top.add_theme_constant_override("separation", int(UiTokens.SPACE_S4)); _hud.add_child(_top)
 	var row := HBoxContainer.new(); row.name = "TopRow"; row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", int(UiTokens.SPACE_S3)); _top.add_child(row)
-	var back := UiGlassButton.new(null, UiGlassButton.Glyph.BACK); back.name = "Back"; back.tooltip_text = "Back"
-	back.pressed.connect(_leave); row.add_child(back)
 	_city = MapUi.glass_pill(CITY, load(CITY_ICON)); _city.name = "City"; _city.pressed.connect(_reset_area.bind(true))
 	row.add_child(_city)
 	var spacer := Control.new(); spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -381,15 +410,12 @@ func _build_ui() -> void:
 		UiTokens.STYLE_TYPE_MICRO, UiTokens.COLOR_TEXT_SECONDARY))
 	data.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	data.vertical_alignment = VERTICAL_ALIGNMENT_CENTER; data.custom_minimum_size.y = CREDIT_H; credits.add_child(data)
-	# Side keys over the card: farm-dev's round locate key (C-112, LOCK-24) at the right with My home (C-110) above it;
-	# the same round profile key (C-128) at the left, level with locate. Market and Carpenter are in the Washington
-	# Square room now (C-115).
-	_locate = _round_key(LOCATE_ICON); _locate.name = "MapLocate"; _locate.tooltip_text = "Locate"
+	# Side keys over the card: the locate key (C-112, LOCK-24) at the right with My home (C-110) above it, both dark glass
+	# (C-293). Market and Carpenter are in the Washington Square room now (C-115).
+	_locate = UiGlassButton.new(UiArt.sys("locate")); _locate.name = "MapLocate"; _locate.tooltip_text = "Locate"
 	_locate.disabled = true; _locate.pressed.connect(_locate_player); _hud.add_child(_locate)
 	_home = UiGlassButton.new(UiArt.sys("home")); _home.name = "MyHome"; _home.tooltip_text = MY_HOME
 	_home.hide(); _home.pressed.connect(_go_home); _hud.add_child(_home)
-	_profile_button = _round_key(PROFILE_ICON, UiTokens.COLOR_TEXT); _profile_button.name = "MapProfile"; _profile_button.tooltip_text = "Profile"
-	_profile_button.pressed.connect(_open_profile); _hud.add_child(_profile_button)
 	_entry = TownEntry.new(); _entry.visible = false; _hud.add_child(_entry); _hud.move_child(_entry, 0)
 	_entry.go_requested.connect(_open_town)
 	_entry.card_changed.connect(func(open: bool): _on_entry_card(open, _entry))
@@ -405,8 +431,15 @@ func _build_ui() -> void:
 	_travel.settled.connect(_render)
 	_confirm = _dialog("ClaimConfirm", CLAIM_ASK, CLAIM_NOTE, UiArt.hero("parcel"),
 		[["Claim", UiTokens.BUTTON_CMD_PRIMARY, _claim_selection], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_claim]], _cancel_claim)
-	_sign_out_confirm = _dialog("SignOutConfirm", SIGN_OUT_ASK, "", null,
-		[["Sign out", UiTokens.BUTTON_CMD_DESTRUCTIVE, _sign_out], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_sign_out]], _cancel_sign_out)
+	_quit_confirm = _dialog("QuitConfirm", QUIT_ASK, "", null,
+		[[QUIT_KEY, UiTokens.BUTTON_CMD_PRIMARY, _quit], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_quit]], _cancel_quit)
+	_welcome = _dialog("Welcome", WELCOME_TITLE, WELCOME_LINE, UiArt.hero("parcel"),
+		[[WELCOME_GO, UiTokens.BUTTON_CMD_PRIMARY, _close_welcome]], _close_welcome)
+	_celebration = _dialog("HomeClaimed", CLAIMED_TITLE, CLAIMED_LINE, UiArt.hero("home"),
+		[["Enter my farm", UiTokens.BUTTON_CMD_PRIMARY, _enter_from_celebration], [CLAIMED_LATER, UiTokens.BUTTON_CMD_SECONDARY, _close_celebration]],
+		_close_celebration)
+	# Under the place pins and the panels: added last and moved to the bottom of the HUD.
+	_marker = FirstHomeMarker.new(); _hud.add_child(_marker); _hud.move_child(_marker, 0)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
@@ -429,7 +462,7 @@ func _build_card() -> void:
 	_card_tag.position = Vector2(MapUi.TAG_LEFT, (MapUi.BAND_H - UiTokens.SIZE_TAG_H) * 0.5); _card.add_child(_card_tag)
 	var column := VBoxContainer.new(); column.add_theme_constant_override("separation", int(UiTokens.SPACE_S2)); box.add_child(column)
 	_card_name = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_HEADLINE)); _card_name.name = "Name"; column.add_child(_card_name)
-	_card_cells = MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED); _card_cells.name = "Cells"; column.add_child(_card_cells)
+	_card_cells = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED)); _card_cells.name = "Cells"; column.add_child(_card_cells)
 	_owner_row = HBoxContainer.new(); _owner_row.name = "Owner"; _owner_row.add_theme_constant_override("separation", int(UiTokens.SPACE_S3))
 	column.add_child(_owner_row)
 	_owner_dot = MapUi.dot(); _owner_dot.name = "Dot"; _owner_row.add_child(_owner_dot)
@@ -454,12 +487,12 @@ static func _gap(height: float) -> Control:
 	var gap := Control.new(); gap.custom_minimum_size.y = height; gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return gap
 
-## A centred confirm dialog over a modal scrim (the claim confirm of ⑤ B, the sign-out confirm of C-110): an optional
+## A centred confirm dialog over a modal scrim (the claim confirm of ⑤ B, the quit confirm of C-293): an optional
 ## hero over the top edge, the question, an optional second line and full-width keys. A scrim tap is `cancel`.
 func _dialog(node_name: String, title: String, line: String, hero: Texture2D, keys: Array, cancel: Callable) -> Control:
 	var overlay := Control.new(); overlay.name = node_name; overlay.hide()
 	# Over the place pins' names (UiMapDestination.NAME_Z, drawn over every disc) and their cards (z 2), so the Aquatic
-	# Park name no longer prints over Sign out (C-256); the travel iris (z 3, added later) still covers it.
+	# Park name no longer prints over a dialog's keys (C-256); the travel iris (z 3, added later) still covers it.
 	overlay.z_index = UiMapDestination.NAME_Z + 2
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); _hud.add_child(overlay)
 	var scrim := ColorRect.new(); scrim.name = "Scrim"; scrim.color = UiTokens.COLOR_SCRIM_MODAL
@@ -500,8 +533,12 @@ func _ask_claim() -> void:
 func _cancel_claim() -> void:
 	_confirm.hide(); _render()
 
-func _cancel_sign_out() -> void:
-	_sign_out_confirm.hide(); _render()
+func _cancel_quit() -> void:
+	_quit_confirm.hide(); _render()
+
+## QUIT_ASK's Quit: the map leaves as Back used to (the task goes to the background, else the game quits).
+func _quit() -> void:
+	_quit_confirm.hide(); _leave()
 
 ## Top system inset (status bar, notch) and bottom (gesture bar) in UI units; zero on desktop (as dynamic_farm.gd).
 func _safe_margins() -> Vector4:
@@ -509,36 +546,16 @@ func _safe_margins() -> Vector4:
 	return UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(),
 		get_viewport().get_visible_rect().size, 0.0)
 
-## Side keys sit LOCATE_GAP over whatever the bottom column shows (the card, a toast, the credits): locate at the right
-## with My home above it, the profile key at the left level with locate. The round keys (locate, profile) fill their
-## 44 px; the glass My home key draws a smaller disc in its 44 px, so its disc's outer edge lines up with locate's.
+## Side keys over whatever the bottom column shows (the card, a toast, the credits): locate at the right with My home
+## above it. Both glass keys draw a Ø36 disc in a 44 px box; the discs keep where the keys were before C-293: locate's
+## outer edge on the margin and its foot LOCATE_GAP over the column, My home's disc 8 over locate's.
 func _place_locate() -> void:
 	if _locate == null or _bottom == null: return
-	var nudge := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5 # the glass disc's edge on the margin
-	var right := _hud.size.x - UiTokens.SIZE_SCREEN_EDGE
-	var y := _bottom.position.y - LOCATE_GAP - _locate.size.y
+	var nudge := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5 # the glass disc's edge in its box
+	var right := _hud.size.x - UiTokens.SIZE_SCREEN_EDGE + nudge
+	var y := _bottom.position.y - LOCATE_GAP - _locate.size.y + nudge
 	_locate.position = Vector2(right - _locate.size.x, y)
-	_profile_button.position = Vector2(UiTokens.SIZE_SCREEN_EDGE, y)
-	if _home.visible: _home.position = Vector2(right + nudge - _home.size.x, y - _home.size.y - UiTokens.SPACE_S2)
-
-## farm-dev's round locate key, styled as P0 styles it (Close round, floating shadow, the glyph as drawn): LOCK-24's
-## MapLocateButton as it is, kept on the v3 map (C-106); the profile key is the same key (C-128). `tint` colours a white
-## glyph (lucide's) the text colour the locate glyph is drawn in.
-func _round_key(glyph: String, tint := Color.WHITE) -> Button:
-	var b := Button.new(); b.focus_mode = Control.FOCUS_NONE
-	b.theme = UiKit.theme(); b.theme_type_variation = UiTokens.BUTTON_CLOSE_ROUND
-	for state in [&"normal", &"hover", &"focus", &"disabled", &"pressed", &"hover_pressed"]:
-		var sb := b.get_theme_stylebox(state).duplicate() as StyleBoxFlat
-		if sb != null:
-			sb.shadow_color = UiTokens.COLOR_SHADOW_FLOAT
-			sb.shadow_size = UiTokens.SIZE_SHADOW_FLOAT_RADIUS
-			sb.shadow_offset = Vector2(0, UiTokens.SIZE_SHADOW_FLOAT_OFFSET_Y)
-			b.add_theme_stylebox_override(state, sb)
-		b.add_theme_color_override(StringName("icon_%s_color" % state), tint)
-	b.icon = load(glyph); b.expand_icon = true; b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	b.add_theme_constant_override(&"icon_max_width", 22)
-	b.custom_minimum_size = Vector2(UiTokens.SIZE_CLOSE, UiTokens.SIZE_CLOSE); b.size = b.custom_minimum_size
-	return b
+	if _home.visible: _home.position = Vector2(right - _home.size.x, y - _home.size.y)
 
 func _render() -> void:
 	_render_account()
@@ -557,6 +574,7 @@ func _render() -> void:
 	# A trip keeps the map draggable (D-437 §5) while its farm loads: a tap skips the walk instead of picking.
 	_camera.input_enabled = (not _selector.busy or _traveling()) and not _opening and not _claims.busy and _profile == null and not _gated
 	_render_card(id, state)
+	_render_first_home(id)
 	var claimable: bool = state == "none" and _claims.mine_known and not _claims.has_home() and _claims.in_zone(id)
 	if not claimable or not idle: _confirm.hide()
 	_claim.visible = claimable and not _confirm.visible; _claim.disabled = not idle
@@ -592,7 +610,7 @@ func _render_card(id: String, state: String) -> void:
 		_details.text = ""; _owner_row.hide(); return
 	var p: Dictionary = _selector.selection
 	_card_name.text = str(p.name)
-	_card_cells.text = "%d core · %d walk-only extension cells" % [p.core_cell_count, p.extension_cell_count]
+	_card_cells.text = CELLS_LINE % [p.core_cell_count, p.extension_cell_count]
 	var line := ""
 	var color := UiTokens.COLOR_ACTION_DISABLED_INK
 	if mine: line = "Your home"; color = UiTokens.COLOR_ACTION_PRIMARY
@@ -667,9 +685,14 @@ func _frame_on_entry() -> void:
 	if _selector.manifest.is_empty() or _claims == null: return
 	if not _framed:
 		if _restoring or _claims._reading_mine or _claims._reading_zone or _selector.busy: return
+		# C-286: without a home, wait for the house to light up and land on it.
+		if _claims.mine_known and not _claims.has_home(): _claims.pick_example()
+		if _claims.reading_example(): return
 		_framed = true
+		if _claims.mine_known and not _claims.has_home() and not _claims.signed_out and not _welcomed:
+			_welcomed = true; _show_dialog(_welcome)
 		if _player_moved: return
-		if not _frame_home(): _reset_area()
+		if not _frame_home() and not _frame_example(): _reset_area()
 	elif _framed_home.is_empty() and not _player_moved and _claims.has_home():
 		_frame_home()
 
@@ -682,6 +705,63 @@ func _frame_home(fly := false) -> bool:
 	if fly: _camera.fly_to(float(center[0]), float(center[1]), HOME_ZOOM)
 	else: _camera.frame_center(float(center[0]), float(center[1]), HOME_ZOOM)
 	return true
+
+## C-286: lands on the lit house (a player without a home, first framing only); false without one.
+func _frame_example() -> bool:
+	if _camera == null or _claims == null or _claims.has_home() or _claims.example.is_empty(): return false
+	var center: Array = _claims.example.center
+	_camera.frame_center(float(center[0]), float(center[1]), first_home_zoom())
+	return true
+
+## config.json first_home.zoom, else FIRST_HOME_ZOOM; within the camera's range.
+func first_home_zoom() -> float:
+	var config = _selector.get("config") if _selector != null else null
+	var first = config.get("first_home") if config is Dictionary else null
+	var zoom = first.get("zoom") if first is Dictionary else null
+	return clampf(float(zoom), CameraInput.MIN_ZOOM, CameraInput.MAX_ZOOM) if (zoom is float or zoom is int) and is_finite(float(zoom)) else FIRST_HOME_ZOOM
+
+## config.json first_home.examples: [[parcel_id, lng, lat], ...], malformed rows dropped (claim_controller.gd).
+static func first_home_examples(config: Variant) -> Array:
+	var first = config.get("first_home") if config is Dictionary else null
+	var rows = first.get("examples") if first is Dictionary else null
+	return rows.filter(func(row): return Claims.valid_example(row)) if rows is Array else []
+
+## The lit house's ring: a player without a home, nothing selected or listed, no place card, while the map shows. A taken
+## house is replaced by the next free one (claim_controller.gd pick_example).
+func _render_first_home(id: String) -> void:
+	if _marker == null: return
+	var lit: bool = _claims != null and _claims.mine_known and not _claims.has_home() and not _claims.example.is_empty() \
+		and id.is_empty() and not _choices.visible and not _place_card_open() and not _gated and not _traveling()
+	if _claims != null and _framed and _claims.mine_known and not _claims.has_home(): _claims.pick_example()
+	if lit: _marker.show_at(_claims.example.center, _camera)
+	else: _marker.hide()
+
+func _close_welcome() -> void:
+	_welcome.hide(); _render()
+
+## C-286 (G04): the server accepted the claim. The card's primary key enters the farm in one tap; Later or a tap
+## outside keeps the map, where the home's card still has Enter my farm.
+func _celebrate() -> void:
+	if _celebration == null or not is_inside_tree(): return
+	_welcome.hide()
+	_show_dialog(_celebration)
+	var hero: Control = _celebration.get_node("Center/Panel/Hero")
+	var half := Vector2(MapUi.HERO, MapUi.HERO) * 0.5
+	hero.pivot_offset = half
+	hero.scale = Vector2(0.4, 0.4)
+	var pop := hero.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_property(hero, "scale", Vector2.ONE, 0.42)
+	FirstHomeMarker.burst(_celebration.get_node("Center/Panel"), hero.position + half)
+	_render()
+
+func _close_celebration() -> void:
+	_celebration.hide(); _render()
+
+func _enter_from_celebration() -> void:
+	_celebration.hide()
+	if _claims != null and _claims.has_home() and _claims.status(str(_selector.selection.get("block_id", ""))) == "mine": _enter_farm()
+	else: _go_home()
+	_render()
 
 func _go_home() -> void:
 	if _selector == null or _selector.manifest.is_empty() or _opening or _traveling(): return
@@ -701,23 +781,23 @@ func _locate_player() -> void:
 	if _selector == null or _selector.manifest.is_empty() or _opening or _traveling(): return
 	if not _frame_home(true): _reset_area(true)
 
-## The account chip at the top right (C-110, C-85 ⑤ D): signed in, the avatar and the name (a tap asks to sign out);
-## signed out, "Sign in" in the action colour; while the saved account is checked or signed out, the avatar and • • •.
+## The account chip at the top right (C-110, C-85 ⑤ D): signed in, the avatar and the name, a tap opens the profile
+## (C-293: the map's one way to it; it is held as the profile key was while the profile opens or the map loads); signed
+## out, "Sign in" in the action colour; while the saved account is checked, the avatar and • • •.
 ## Development builds on the in-memory claim stand-in have no account and hide it.
 func _render_account() -> void:
 	if _account_button == null: return
-	_profile_button.disabled = _opening or _profile != null or _profile_waiting or (_selector != null and _selector.busy) or _traveling()
 	var net := get_node_or_null("/root/Net")
 	var shown := net != null and not _fake_claims()
 	_account_button.visible = shown
 	if not shown:
-		_sign_out_confirm.hide(); _account_toast.hide(); return
+		_account_toast.hide(); return
 	var signed_in: bool = net.account.signed_in()
-	var waiting := _restoring or _signing_out
+	var waiting := _restoring
 	var text := BUSY_DOTS if waiting else _account_name(net.account) if signed_in else "Sign in"
 	_style_account(signed_in or waiting, text)
-	_account_button.disabled = waiting or _opening or (_claims != null and _claims.busy) or _traveling()
-	if not signed_in or waiting: _sign_out_confirm.hide()
+	var profile_held: bool = _profile != null or _profile_waiting or (_selector != null and _selector.busy)
+	_account_button.disabled = waiting or _opening or (_claims != null and _claims.busy) or _traveling() or (signed_in and profile_held)
 	_account_toast.visible = signed_in and not _restoring and not str(net.restore_error).is_empty()
 
 func _style_account(with_avatar: bool, text: String) -> void:
@@ -746,24 +826,14 @@ static func _account_name(account: AccountSession) -> String:
 
 func _account_action() -> void:
 	var net := get_node_or_null("/root/Net")
-	if net == null or _restoring or _signing_out: return
-	if net.account.signed_in(): _show_dialog(_sign_out_confirm); _render()
+	if net == null or _restoring: return
+	if net.account.signed_in(): _open_profile()
 	else: _open_sign_in()
 
-## Revokes this phone's token and clears the saved account; nothing signs in as a guest (C-146). Where the map needs an
-## account, it goes away with the account: the parcels are cleared and the native map hidden, and the sign-in panel comes
-## back until someone signs in, then the map loads again for that account.
-func _sign_out() -> void:
-	_sign_out_confirm.hide()
-	var net := get_node_or_null("/root/Net")
-	if net == null or _signing_out or _restoring: return
-	_signing_out = true; _render()
-	await net.sign_out(false)
-	_signing_out = false
-	if not is_inside_tree(): return
-	await _signed_out()
-
-## After Sign out or Delete account: the map goes with the account, the sign-in panel (with `notice`) comes back.
+## After Settings › Sign out or Delete account on the profile (parcel_profile.gd, which revoked the phone's token and
+## cleared the saved account; nothing signs in as a guest, C-146): where the map needs an account, it goes away with the
+## account: the parcels are cleared and the native map hidden, and the sign-in panel (with `notice`) comes back until
+## someone signs in, then the map loads again for that account.
 func _signed_out(notice := "") -> void:
 	_account_changed()
 	if account_gone(): await _gate_map(notice)
@@ -808,7 +878,7 @@ func _account_changed() -> void:
 ## parcel is known; otherwise the preview's line.
 func _no_selection() -> String:
 	if not _own_farm_entry() or not _claims.mine_known: return PICK_PREVIEW
-	if not _claims.has_home(): return PICK_FIRST
+	if not _claims.has_home(): return PICK_LIT if not _claims.example.is_empty() else PICK_FIRST
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
 ## The guide's step done off the parcel (C-61: Market, Carpenter, back to gather) for the home's save, or "". C-264: while
@@ -867,7 +937,7 @@ func _retry_map() -> void:
 	if _selector != null and not _selector.busy and not _opening: _selector.retry()
 	# The saved account could not be confirmed, or the home could not be read: ask the server again.
 	var net := get_node_or_null("/root/Net")
-	if _claims == null or _restoring or _signing_out: return
+	if _claims == null or _restoring: return
 	if net != null and not _fake_claims() and net.account.signed_in() and not str(net.restore_error).is_empty(): _start_claims()
 	elif not _claims.mine_known and not _claims.signed_out and not _claims._reading_mine: _claims.start()
 
@@ -937,7 +1007,7 @@ func _on_entry_card(open: bool, entry: Control = null) -> void:
 			if other != null and other != entry and other.is_open(): other.close_card()
 	_hud.move_child(entry, -1 if open else 0)
 	open = _place_card_open()
-	_bottom.visible = not open; _locate.visible = not open; _profile_button.visible = not open
+	_bottom.visible = not open; _locate.visible = not open
 	_home.visible = not open and _claims != null and _claims.has_home()
 	if not open or not entry.is_open(): return
 	_camera.stop()
@@ -1057,8 +1127,8 @@ func _warm_outfit() -> void:
 	var avatar := get_node_or_null("/root/Avatar")
 	if avatar != null: avatar.warm_saved_outfit()
 
-## The profile over the map (C-128): the map's panels hide and its camera holds still until it closes.
-## A tap while the saved outfit is still loading (just after a cold start) holds the key until it has loaded, frame
+## The profile over the map (C-128; from the account chip since C-293): the map's panels hide and its camera holds still
+## until it closes. A tap while the saved outfit is still loading (just after a cold start) holds the chip until it has loaded, frame
 ## by frame, so the profile opens with its figure, never with an empty frame for it (C-133). It waits
 ## profile_wait_seconds at most: a load that never ends opens the profile all the same (C-135).
 func _open_profile() -> void:
@@ -1080,8 +1150,10 @@ func _open_profile() -> void:
 	_profile = load(PROFILE).open(self, view, _profile_home())
 	_profile.closed.connect(_profile_closed)
 	_profile.account_deleted.connect(_signed_out.bind(ACCOUNT_DELETED))
+	_profile.signed_out.connect(_signed_out) # Settings › Sign out (C-293)
 	_hud.hide()
 	if _camera != null: _camera.input_enabled = false
+	_render_account() # the chip is held while the profile is open
 
 ## The profile's `My farm` (C-108, ①): the player's home once there is one; its card flies the map home (My home).
 func _profile_home() -> Dictionary:
@@ -1254,7 +1326,19 @@ func is_back_navigation_locked() -> bool:
 		_entry.close_card(); return true
 	if _pier != null and _pier.is_open():
 		_pier.close_card(); return true
+	# C-293: an open dialog goes first, as its Cancel (or Later) would; then, on the first page, QUIT_ASK before leaving.
+	for dialog in [[_quit_confirm, _cancel_quit], [_confirm, _cancel_claim], [_celebration, _close_celebration], [_welcome, _close_welcome]]:
+		if dialog[0] != null and dialog[0].visible:
+			dialog[1].call(); return true
+	if _leaves_app() and _quit_confirm != null and not _leaving and not _opening:
+		_show_dialog(_quit_confirm); _render(); return true
 	_leave(); return true
+
+## Back here leaves the game, not a page pushed over another (the map is the package's first page; development runs may
+## push it over another scene, which Back goes back to as before).
+func _leaves_app() -> bool:
+	var router := get_node_or_null("/root/AppRouter")
+	return router == null or router.top_instance() != self
 
 func _notification(what: int) -> void:
 	if not is_node_ready() or _selector == null: return

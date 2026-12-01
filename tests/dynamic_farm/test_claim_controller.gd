@@ -12,6 +12,7 @@ const LOCAL_SAVE := "sensen/dynamic_farm/local_farm_save"
 const Farm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const FirstHomeMarkerScript := preload("res://scenes/dynamic_farm/first_home_marker.gd")
 class Native extends MapBridge:
 	var states := {} # block_id -> {selected, claimed, own}, as native ParcelLayerState keeps them
 	var batches: Array = []
@@ -52,6 +53,7 @@ class Selector extends Node:
 	func open_farm(release := "") -> void: opened += 1; releases_opened.append(release)
 	func home_release(claimed: String) -> String: return claimed if releases.has(claimed) else str(manifest.get("dataset_version", ""))
 	func select_home(id: String, release: String) -> void: homes.append([id, release])
+	var config := {}
 	var taps := 0
 	func tap(_point: Vector2, _zoom: float) -> void: taps += 1
 	func pause() -> void: pass
@@ -83,6 +85,7 @@ func _run() -> void:
 	await _no_guest_sign_in()
 	await _account_gate()
 	await _starter_zone()
+	await _first_home_light()
 	print("DYNAMIC CLAIM ", checks - failures, "/", checks)
 	quit(1 if failures else 0)
 
@@ -396,12 +399,12 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 	page._on_map_tap((at - Vector2(0, 16)) / page._camera.size)
 	await process_frame
 	check(selector.taps == taps + 1 and entry.is_open() and not page._bottom.visible, "a tap on the pin opens its place card instead")
-	check(not page._locate.visible and not page._profile_button.visible and not page._home.visible,
-		"the round locate, My home and profile keys step aside for the card")
+	check(not page._locate.visible and not page._home.visible,
+		"the locate and My home keys step aside for the card")
 	var labels: Array = entry.card.find_children("*", "Label", true, false).map(func(l): return l.text)
 	check(labels.has("Washington Square Travel Post") and labels.has("Market · Carpenter") and labels.has("Distance")
 		and entry.card.find_child("Primary", true, false) != null, "the card: name, Market · Carpenter, Distance from home, Go (%s)" % [labels])
-	check(page.is_back_navigation_locked() and not entry.is_open() and page._bottom.visible and page._profile_button.visible
+	check(page.is_back_navigation_locked() and not entry.is_open() and page._bottom.visible
 		and page._locate.visible and page._home.visible,
 		"Back closes the card first; the keys come back")
 	# C-232: the Aquatic Park pier's pin, carded the same way: its name (no subtitle, C-232#28), Distance, Go.
@@ -583,30 +586,47 @@ func _account_row() -> void:
 	check(page._account_button.visible and page._account_button.text == "Ash", "the account entry stays while a parcel is selected")
 	net.restore_error = "HTTP_503"; page._render()
 	check(page._account_toast.visible and page._account_note.text == page.ACCOUNT_KEPT and page._account_button.text == "Ash" and not page._account_button.disabled,
-		"an account kept through a server error says so and can still sign out")
+		"an account kept through a server error says so and can still open the profile")
 	net.restore_error = ""
-	page._account_button.pressed.emit(); await process_frame
-	check(page._sign_out_confirm.visible and net.account.signed_in(), "a tap on the chip asks 'Sign out on this phone?' first; nothing is cleared yet")
+	# C-293: the chip is the map's way to the profile; no Sign out question on the map any more.
+	page.profile_wait_seconds = 0.2
+	page._account_button.pressed.emit()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	check(page._profile != null and net.account.signed_in() and page._account_button.disabled and page.find_child("SignOutConfirm", true, false) == null,
+		"a tap on the chip opens the profile; nothing is cleared")
+	page._profile.back(); await process_frame
+	check(page._profile == null and page._hud.visible and not page._account_button.disabled, "closing it gives the map and the chip back")
 	# C-256: the dialogs draw over the place pins' names (the Aquatic Park name printed over Sign out, V-819).
 	var name_z := _draw_z(page._pier.pin._label_box)
-	check(_draw_z(page._sign_out_confirm) > name_z and _draw_z(page._confirm) > name_z,
-		"the Sign out and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._sign_out_confirm), _draw_z(page._confirm), name_z])
-	var answer := func(text: String) -> Button: return page._sign_out_confirm.find_children("*", "Button", true, false).filter(func(b): return b.text == text)[0]
-	check(answer.call("Sign out").theme_type_variation == UiTokens.BUTTON_CMD_DESTRUCTIVE, "'Sign out' is the danger key")
-	answer.call("Cancel").pressed.emit(); await process_frame
-	check(not page._sign_out_confirm.visible and page._account_button.visible and net.account.signed_in(), "'Cancel' keeps the account")
-	page._account_button.pressed.emit(); await process_frame
+	check(_draw_z(page._quit_confirm) > name_z and _draw_z(page._confirm) > name_z,
+		"the Quit and Claim dialogs draw over the place pins' names (z %d / %d over %d)" % [_draw_z(page._quit_confirm), _draw_z(page._confirm), name_z])
+	# Settings › Sign out on the profile (parcel_profile.gd, C-293).
+	page._open_profile()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	var host: Control = page._profile
+	host.open_settings(); host.confirm_sign_out()
 	calls.clear()
-	await page._sign_out()
+	await host._sign_out()
+	await process_frame
 	check(not net.account.signed_in() and not FileAccess.file_exists(path) and net.client.token.is_empty(), "'Sign out' clears this phone's account and its file")
 	check(calls.size() >= 1 and calls[0] == ["DELETE", "/auth/token", true] and not calls.any(func(c): return c[1] == "/auth/anonymous"), "sign-out revokes this phone's token and does not sign in as a guest")
-	check(page._account_button.text == "Sign in" and not page._avatar.visible and not page._sign_out_confirm.visible, "after signing out the chip offers 'Sign in' again")
+	check(page._profile == null and page._account_button.text == "Sign in" and not page._avatar.visible, "the profile closes; the chip offers 'Sign in' again")
 	# C-146: even with C-100's old install-and-play switch left set, nothing signs in as a guest any more.
 	net.account.adopt({"token": "row-token", "user_id": "u1", "player_id": "p1", "display_name": "Ash"}, path)
 	net.client.token = "row-token"
 	ProjectSettings.set_setting("sensen/dynamic_farm/guest_play", true)
+	page._open_profile()
+	for i in 300:
+		if page._profile != null: break
+		await process_frame
+	host = page._profile
+	host.open_settings(); host.confirm_sign_out()
 	calls.clear()
-	await page._sign_out()
+	await host._sign_out()
 	ProjectSettings.set_setting("sensen/dynamic_farm/guest_play", null)
 	check(not net.account.signed_in() and calls.size() >= 1 and calls[0][1] == "/auth/token" and not calls.any(func(c): return c[1] == "/auth/anonymous"), "C-146: sign-out never signs in as a guest, whatever the old guest_play setting says")
 	page.queue_free(); selector.queue_free()
@@ -817,7 +837,8 @@ func _account_gate() -> void:
 	page._claims.mine = {"parcel_id": "p-1", "center": [-122.4, 37.7]}; page._claims.mine_known = true
 	var bridge := GateBridge.new(); page._bridge = bridge
 	var out := {"done": false}
-	var leave := func(): await page._sign_out(); out.done = true
+	# Settings › Sign out on the profile (C-293): the phone signs out, then the profile's signed_out reaches the map.
+	var leave := func(): await net.sign_out(false); await page._signed_out(); out.done = true
 	leave.call()
 	for i in 5: await process_frame
 	panels = page.find_children("*", "AccountPanel", true, false)
@@ -935,3 +956,103 @@ func _starter_zone() -> void:
 	check(kept.has_home() and kept.mine.parcel_id == ids[2], "a home outside the zone is kept")
 	kept.queue_free()
 	await process_frame
+
+## C-286 (playtest G01, G04, G08): without a home the map lands on a lit, free starter-zone house close enough to tell
+## the houses apart and welcomes the player; a claim the server accepts is celebrated with a card whose primary key enters
+## the farm; the parcel card's counts say what each kind of cell allows.
+func _first_home_light() -> void:
+	# The shipped list: every house in the shipped starter zone, claimable there (not too small), at a selectable zoom.
+	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://modules/dynamic_farm/map/config.json"))
+	var shipped: Array = load("res://scenes/dynamic_farm/dynamic_farm_map.gd").first_home_examples(config)
+	var zone_file: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/farm/data/dynamic_farm_starter_zone.json"))
+	var sf: Dictionary = zone_file.zones[0]
+	check(shipped.size() >= 3 and shipped.size() == config.first_home.examples.size(), "config.json lists several well-formed houses to light (%d)" % shipped.size())
+	check(sf.dataset_version == config.dataset_version and shipped.all(func(row): return sf.parcels.has(row[0]) and not row[0] in sf.too_small),
+		"each is a claimable parcel of the shipped starter zone, on the map's dataset")
+	check(float(config.first_home.zoom) >= 16.0 and float(config.first_home.zoom) <= 21.0, "the landing zoom is one where parcels can be picked")
+	check(not Claims.valid_example(["3139001", 0, 0]) and not Claims.valid_example(["p-1", 0, 99]) and not Claims.valid_example(["p-1", 0]),
+		"a malformed row is dropped")
+	# Controller: the first candidate in the zone that nobody owns.
+	var server := FakeServer.new()
+	var ids := _free_ids(server, 3)
+	var taken := _taken_id(server)
+	var outside: String = ids[2]
+	server.zone = _zone([ids[0], ids[1], taken])
+	var rows := [[taken, -122.4071, 37.7992], [outside, -122.4072, 37.7993], [ids[0], -122.4073, 37.7994], [ids[1], -122.4074, 37.7995]]
+	var c := controller(server, "fake-b", Native.new())
+	c.examples = rows
+	await c.start(); await process_frame
+	c.pick_example(); await process_frame; await process_frame
+	check(c.example.get("parcel_id") == ids[0] and c.example.center == [-122.4073, 37.7994], "the lit house skips one already claimed and one outside the zone")
+	c.owners[ids[0]] = {"owner": "other", "nickname": ""}
+	c.pick_example(); await process_frame; await process_frame
+	check(c.example.get("parcel_id") == ids[1], "a lit house someone claims meanwhile gives way to the next free one")
+	c.owners[ids[1]] = {"owner": "other", "nickname": ""}
+	c.pick_example(); await process_frame
+	check(c.example.is_empty(), "none left: nothing is lit")
+	var asked := [0]
+	c.changed.connect(func(): asked[0] += 1)
+	c.pick_example(); await process_frame
+	check(asked[0] == 0 and not c.reading_example(), "and the map does not keep asking")
+	c.queue_free()
+	# Map: lands on the lit house at first_home.zoom, welcomes once, lights it, and the hint names it.
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	selector.manifest = {"native_map": {"minzoom": 16, "center": [-122.4519, 37.7294], "initial_zoom": 16.5}}
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._area_generation = selector.generation
+	ProjectSettings.set_setting(OWN_FARM, true)
+	var fresh := FakeServer.new(); fresh.zone = _zone([ids[0], ids[1], taken])
+	page._claims = controller(fresh, "fake-a", Native.new()); page._claims.changed.connect(page._render)
+	page._claims.claimed.connect(page._celebrate)
+	page._claims.examples = rows
+	page._camera.frame_center(-122.50, 37.80, 15.0)
+	await page._claims.start(); await process_frame; await process_frame; await process_frame
+	var lit: Array = page._claims.example.get("center", [])
+	check(page._framed and page._claims.example.get("parcel_id") == ids[0], "the map waits for the lit house before its first framing")
+	check(lit.size() == 2 and absf(page._camera.center[0] - lit[0]) < 1e-9 and absf(page._camera.center[1] - lit[1]) < 1e-9
+		and is_equal_approx(page._camera.zoom, page.FIRST_HOME_ZOOM), "it lands on the lit house at the first-home zoom (18 without config)")
+	check(page._welcome.visible and _says(page._welcome, page.WELCOME_TITLE) and _says(page._welcome, page.WELCOME_LINE), "and welcomes the player to San Francisco, saying why there")
+	check(page._marker.visible and page._marker.screen_point().distance_to(page._camera.size * 0.5) < 0.5, "the ring sits on the lit house, in the middle of the screen")
+	check(page._marker.mouse_filter == Control.MOUSE_FILTER_IGNORE, "the ring takes no input: a tap there picks the house as any building tap")
+	check(page._message.text == page.PICK_LIT, "the hint says 'Tap the glowing house to make it your first home.'")
+	page._welcome.get_node("Center/Panel").find_children("*", "Button", true, false)[0].pressed.emit()
+	check(not page._welcome.visible, "'Find my home' closes the welcome")
+	page._framed = false; page._render()
+	check(not page._welcome.visible, "the welcome shows once per visit")
+	selector.config = {"first_home": {"zoom": 17.25}}
+	check(is_equal_approx(page.first_home_zoom(), 17.25), "config.json first_home.zoom sets the landing zoom")
+	selector.config = {"first_home": {"zoom": 40}}
+	check(is_equal_approx(page.first_home_zoom(), 21.0), "within the camera's range")
+	# G08: the card's counts, same numbers, players' words.
+	selector.selection = Fixture.metadata(ids[0]); selector.selection.block_id = ids[0]
+	selector.selection.core_cell_count = 3929; selector.selection.extension_cell_count = 1907
+	page._render(); await process_frame
+	check(page._card_cells.text == "3929 farm & build tiles · 1907 walk-only tiles", "the counts read '3929 farm & build tiles · 1907 walk-only tiles'")
+	check(not page._marker.visible, "with a house selected the ring steps aside")
+	# G04: the claim is celebrated; its primary key enters the farm in one tap.
+	page._claim.pressed.emit(); page._claim_selection(); await process_frame
+	check(page._claims.has_home() and page._celebration.visible and _says(page._celebration, page.CLAIMED_TITLE) and _says(page._celebration, page.CLAIMED_LINE),
+		"a claim the server accepts shows 'Welcome home!'")
+	check(page._celebration.get_node("Center/Panel").find_children("*", "Panel", true, false).size() >= FirstHomeMarkerScript.BURST_DOTS, "with a sparkle round the house")
+	check(not page._marker.visible and page._claims.example.is_empty(), "the ring is gone with the home")
+	var keys: Array = page._celebration.get_node("Center/Panel").find_children("*", "Button", true, false)
+	check(keys.size() == 2 and keys[0].text == "Enter my farm" and keys[1].text == page.CLAIMED_LATER, "its keys: Enter my farm, Later")
+	var opened := selector.opened
+	keys[0].pressed.emit(); await process_frame
+	check(not page._celebration.visible and selector.opened == opened + 1 and page._entering == ids[0], "Enter my farm on the card opens the new home")
+	page._celebrate(); await process_frame
+	keys[1].pressed.emit()
+	check(not page._celebration.visible and page._enter.visible, "Later keeps the map, with Enter my farm on the home's card")
+	var failed := FakeServer.new()
+	page._claims = controller(failed, "fake-b", Native.new()); page._claims.claimed.connect(page._celebrate)
+	await page._claims.start()
+	await page._claims.claim({"block_id": taken, "center": [-122.45, 37.73]})
+	check(not page._celebration.visible, "a refused claim is not celebrated")
+	ProjectSettings.set_setting(OWN_FARM, false)
+	page.queue_free(); selector.queue_free()
+	await process_frame
+
+func _says(node: Node, text: String) -> bool:
+	return node.find_children("*", "Label", true, false).any(func(l): return l.text == text)

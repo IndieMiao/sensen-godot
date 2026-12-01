@@ -10,6 +10,8 @@ trap 'rm -rf "$root"' EXIT
 dir=$root/tests/dynamic_farm
 mkdir -p "$root/tools/ci" "$dir/fixtures/r4" "$root/bin" "$root/no-openssl"
 cp "$src/tools/ci/dynamic_farm_tests.sh" "$root/tools/ci/"
+cp -R "$src/tools/ci/dynamic_farm_summaries" "$root/tools/ci/"
+summaries=$root/tools/ci/dynamic_farm_summaries
 cp "$src/tests/dynamic_farm/retry_https_fixture.py" "$dir/"
 echo '{}' >"$dir/fixtures/r4/p-1.json"
 (cd "$dir/fixtures/r4" && sha256sum p-1.json >SHA256SUMS)
@@ -87,6 +89,44 @@ row test_failures FAIL '1 failures'
 row test_ratio_failures FAIL '1 failures'
 run 0 DYNAMIC_FARM_TIMEOUT=10 -- test_ok test_ratio_ok
 row test_ok PASS ''
+
+# C-339: a new prefix is one new file in dynamic_farm_summaries/, the script is unchanged.
+echo "== summary prefix files"
+t test_new_checks 'echo "C339_NEW_TESTS checks=2 failures=0"'
+t test_new_ratio 'echo "C339 NEW RATIO 2/2"'
+run 1 DYNAMIC_FARM_TIMEOUT=10 -- test_new_checks test_new_ratio
+row test_new_checks FAIL 'no known summary line'
+row test_new_ratio FAIL 'no known summary line'
+echo C339_NEW_TESTS >"$summaries/checks/c339_new_tests"
+printf 'C339 NEW RATIO' >"$summaries/ratio/c339_new_ratio" # no final newline still counts
+run 0 DYNAMIC_FARM_TIMEOUT=10 -- test_new_checks test_new_ratio
+row test_new_checks PASS ''
+row test_new_ratio PASS ''
+# A prefix in the other form's directory does not match that form.
+mv "$summaries/ratio/c339_new_ratio" "$summaries/checks/"
+run 1 DYNAMIC_FARM_TIMEOUT=10 -- test_new_ratio
+row test_new_ratio FAIL 'no known summary line'
+rm "$summaries/checks/c339_new_ratio"
+# Malformed prefix files stop the run before any test, with exit 1.
+for bad in 'TWO\nLINES' 'lower_case' 'A|B' 'TRAILING ' 'DOUBLE  SPACE' ''; do
+  printf "$bad" >"$summaries/checks/c339_bad"
+  rm -f "$root/report.md"
+  run 1 DYNAMIC_FARM_TIMEOUT=10 -- test_ok
+  if [[ -e $root/report.md ]] || ! grep -Fq 'must hold one summary prefix line' "$root/out.log"; then
+    cat "$root/out.log" >&2
+    echo "FAIL: malformed prefix file '$bad' did not stop the run" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+  echo "ok: malformed prefix file '$bad' stops the run"
+done
+rm "$summaries/checks/c339_bad"
+mv "$summaries" "$root/summaries.off"
+run 1 DYNAMIC_FARM_TIMEOUT=10 -- test_ok
+grep -Fq 'no summary prefixes' "$root/out.log"
+mv "$root/summaries.off" "$summaries"
+pass=$((pass + 1))
+echo "ok: no prefix files stops the run"
 
 echo "== loopback TLS fixture"
 run 1 CI=1 PATH="$root/no-openssl:$PATH" -- test_ok test_read_retries_https

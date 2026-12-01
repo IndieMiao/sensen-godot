@@ -4,7 +4,10 @@
  * 性别选项按北美市场常见做法：Woman / Man / Non-binary / 自行描述 / 不愿透露，全部选填。
  * 生日选填；填了就必须满 13 岁（COPPA：不收集 13 岁以下儿童的个人信息），不足 13 岁整条拒绝、
  * 不落库。昵称是展示名，不唯一、不作登录凭据；目前只在本人账号页显示，公开展示另行决定。
+ * 新取或改过的昵称还要过词表（C-332，name_filter.ts），命中回 NAME_NOT_ALLOWED；没改的旧昵称不再查。
  */
+import type { NameBlocklist } from './name_filter.js';
+
 export const GENDERS = ['woman', 'man', 'nonbinary', 'self_describe', 'prefer_not_to_say'] as const;
 export type Gender = (typeof GENDERS)[number];
 export const NAME_MIN = 2;
@@ -40,11 +43,19 @@ export function ageOn(birth: string, now: number): number | null {
   return age;
 }
 
+export interface NameCheck {
+  /** 昵称词表；不传不查。 */
+  blocklist?: NameBlocklist;
+  /** 账号现在的昵称：原样再提交时不查词表，已有玩家只改性别或生日不受影响。 */
+  current?: string | null;
+}
+
 /** 校验一次完整的资料提交。缺省字段视为清空（选填项），昵称必须给。 */
-export function parseProfile(body: unknown, now: number): ProfileResult {
+export function parseProfile(body: unknown, now: number, names: NameCheck = {}): ProfileResult {
   const b = (body ?? {}) as Record<string, unknown>;
   const display_name = normalizeName(b.display_name);
   if (!display_name) return { ok: false, code: 'INVALID_NAME' };
+  if (display_name !== names.current && names.blocklist?.blocks(display_name)) return { ok: false, code: 'NAME_NOT_ALLOWED' };
   let gender: Gender | null = null;
   if (b.gender !== undefined && b.gender !== null && b.gender !== '') {
     if (!(GENDERS as readonly string[]).includes(String(b.gender))) return { ok: false, code: 'INVALID_GENDER' };

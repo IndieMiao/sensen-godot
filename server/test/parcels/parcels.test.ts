@@ -38,6 +38,8 @@ const T0 = Date.UTC(2026, 10, 23, 4);
 const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
 const B = { parcel_id: 'p-3512002', center: [-122.4180, 37.7752] };
 const FAR = { parcel_id: 'p-0001001', center: [-122.5100, 37.7000] };
+/** C-297：码头上一处能钓的位置（dynamic_farm.json fishing.pier）。 */
+const SPOT: [number, number] = [14.23, 2.75];
 
 let pool: pg.Pool | undefined;
 beforeAll(async () => { if (DSN) { pool = new pg.Pool({ connectionString: DSN, max: 20 }); await migrate(pool); } });
@@ -240,6 +242,34 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await owners(app, ada, 'ids=bad')).statusCode).toBe(400);
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=x&ids=${A.parcel_id}`, headers: bearer(ada) })).statusCode).toBe(422);
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${DATASET}&ids=${A.parcel_id}` })).statusCode).toBe(401);
+    });
+
+    it('C-312: the map-area answer adds a slim mini per claimed parcel (tier, main buildings); old fields and the id answer are unchanged', async () => {
+      const ada = await account(app, 'Ada'), bob = await account(app, 'Bob');
+      await r4Farm(app, ada);   // cottage at 9,9, a well, 3 tilled cells, crops, a coop blueprint in the bag
+      expect((await command(app, ada, 4, [{ type: 'place_building', building: 'coop', x: 30, y: 2, rotation: 1 }])).statusCode).toBe(200);
+      await claim(app, bob, B);
+      const area = (await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json();
+      // Old clients read parcel_id / owner / nickname / truncated exactly as before; mini is the only new key.
+      expect(area).toEqual({ dataset_version: DATASET, community_id: 'sf', layer: 0, truncated: false, server_time: clock, parcels: [
+        { parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada', mini: { tier: 1, buildings: [['cottage', 10.5, 10.5, 0], ['coop', 32.5, 5.5, 1]] } },
+        { parcel_id: B.parcel_id, owner: 'mine', nickname: 'Bob', mini: { tier: 1, buildings: [] } },
+      ] });
+      // No well, crops, tilled cells, bag or coins of someone else's farm; the field stays small.
+      expect(JSON.stringify(area.parcels[0])).not.toMatch(/well|crop|tilled|bag|coins|seed/);
+      expect(Buffer.byteLength(JSON.stringify(area.parcels[0].mini))).toBeLessThanOrEqual(200);
+      // Ada tills more: 9 cells is tier 2, 36 is tier 3 (map_mini.tier_min_tilled).
+      const cells = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({ type: 'till', cell: `${(from + i) % 20},${12 + Math.floor((from + i) / 20)}` }));
+      expect((await command(app, ada, 5, cells(0, 6))).statusCode).toBe(200);
+      expect((await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json().parcels[0].mini.tier).toBe(2);
+      clock += 3_600_000 * 24;
+      expect((await command(app, ada, 6, cells(6, 27))).statusCode).toBe(200);
+      expect((await owners(app, bob, 'bbox=-122.43,37.77,-122.41,37.78')).json().parcels[0].mini.tier).toBe(3);
+      // The id answer is as before.
+      expect((await owners(app, bob, `ids=${A.parcel_id}`)).json().parcels).toEqual([{ parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada' }]);
+      // Asked about a newer dataset of the same community: the save is still on r4's grid, so the mini names r4.
+      const r6 = (await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${R6}&bbox=-122.43,37.77,-122.41,37.78`, headers: bearer(bob) })).json();
+      expect(r6.parcels[1].mini).toEqual({ tier: 1, buildings: [], dataset_version: DATASET });
     });
 
     it('first entry gives 1 hoe, 3 carrot seeds and 1 house blueprint once; re-entry and retries give nothing', async () => {
@@ -840,12 +870,12 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, 2, [{ type: 'visit_pier' }])).json()).toMatchObject({ code: 'PIER_GIFTED', parcel: { farm_version: 2 } });
       const f = rules.fishing!;
       // Cast: −5 Energy; the tier, seed and bite time are the server's.
-      let res = await command(app, ada, 2, [{ type: 'cast_line' }]);
+      let res = await command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]);
       expect(res.statusCode).toBe(200);
       const hidden = res.json().parcel.farm.fishing.cast;
       expect(res.json().parcel.farm.energy.value).toBe(195);
       // C-241: until the bite the client gets no tier and no seed, neither in the answer nor on a read, nor on a refusal.
-      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null });
+      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null, spot: SPOT });
       clock = hidden.bite_at - 1;
       expect((await mine(app, ada)).farm.fishing.cast).toEqual(hidden);
       const early = await command(app, ada, 3, [{ type: 'reel_line', hook_ms: 0, inputs: '1' }]);
@@ -891,22 +921,42 @@ for (const [name, enabled, makeStores] of makers) {
         const bob = await account(tiredApp, 'Bob');
         await claim(tiredApp, bob, B);
         await enter(tiredApp, bob);
-        expect((await command(tiredApp, bob, 1, [{ type: 'visit_pier' }, { type: 'cast_line' }, { type: 'cancel_line' }])).statusCode).toBe(200);
+        expect((await command(tiredApp, bob, 1, [{ type: 'visit_pier' }, { type: 'cast_line', spot: SPOT }, { type: 'cancel_line' }])).statusCode).toBe(200);
         const v = (await mine(tiredApp, bob)).farm_version;
         // Cancelled before the bite: all 196 back. Cast again and let it get away: 4 left.
-        await command(tiredApp, bob, v, [{ type: 'cast_line' }]);
+        await command(tiredApp, bob, v, [{ type: 'cast_line', spot: SPOT }]);
         const line = (await mine(tiredApp, bob)).farm.fishing.cast;
         expect(line.rarity).toBeUndefined();
         clock = line.bite_at;
         await command(tiredApp, bob, v + 1, [{ type: 'cancel_line' }]);
         const low = await mine(tiredApp, bob);
         expect(low.farm.energy.value).toBe(4);
-        const refused = await command(tiredApp, bob, low.farm_version, [{ type: 'cast_line' }]);
+        const refused = await command(tiredApp, bob, low.farm_version, [{ type: 'cast_line', spot: SPOT }]);
         expect(refused.statusCode).toBe(422);
         expect(refused.json()).toMatchObject({ code: 'NO_ENERGY', detail: { need: 196, have: 4 }, parcel: { farm_version: low.farm_version } });
         expect((await mine(tiredApp, bob)).farm.fishing.cast).toBeNull();
       } finally { await tiredApp.close(); }
       } finally { await app.close(); }
+    });
+
+    it('C-297 over HTTP: a cast names a spot near the water; two players may cast from the same spot (SEN-Q-465)', async () => {
+      const ada = await account(app, 'Ada');
+      const bob = await account(app, 'Bob');
+      await claim(app, ada, A);
+      await claim(app, bob, B);
+      await enter(app, ada);
+      await enter(app, bob);
+      expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
+      expect((await command(app, bob, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
+      // A spot too far from the water, or none, is refused and nothing changes.
+      expect((await command(app, ada, 2, [{ type: 'cast_line', spot: [14, 0] }])).json()).toMatchObject({ code: 'SPOT_FAR', detail: { reach_m: 1 }, parcel: { farm_version: 2 } });
+      expect((await command(app, ada, 2, [{ type: 'cast_line' }])).json()).toMatchObject({ code: 'NO_SPOT', parcel: { farm_version: 2 } });
+      // Both on the same spot at once: both cast, each save keeps the spot.
+      const both = await Promise.all([command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]), command(app, bob, 2, [{ type: 'cast_line', spot: SPOT }])]);
+      for (const r of both) {
+        expect(r.statusCode).toBe(200);
+        expect(r.json().parcel.farm.fishing.cast.spot).toEqual(SPOT);
+      }
     });
 
     it('C-252 over HTTP: a new account’s first two bites land whatever the trace, once; the third is replayed; a lost fish gives all 5 back in the newbie period', async () => {
@@ -917,7 +967,7 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
       let v = 2;
       const castAt = async () => {
-        const res = await command(app, ada, v, [{ type: 'cast_line' }]);
+        const res = await command(app, ada, v, [{ type: 'cast_line', spot: SPOT }]);
         expect(res.statusCode).toBe(200);
         v += 1;
         // C-241: the answer hides the tier and the seed; a read at the bite shows them.

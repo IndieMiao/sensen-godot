@@ -11,6 +11,7 @@
  * （building_grants）；
  * 小屋室内厨房（C-224）：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）。
  * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
+ * 地图微缩模型（C-312）：地块范围查询里列哪些建筑、开垦档位分界（见 map_mini.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -21,6 +22,7 @@ import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
+import { parseMapMini, type MapMiniRules } from './map_mini.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -161,6 +163,8 @@ export interface ParcelRules {
   kitchen?: KitchenRules;
   /** C-232 码头钓鱼（见 fishing.ts）；没有这一项等于不能钓鱼。 */
   fishing?: FishingRules;
+  /** C-312 地图微缩模型的精简字段：地图显示类型名单、开垦档位分界（见 map_mini.ts）；没写时读规则补默认值。 */
+  map_mini?: MapMiniRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -229,6 +233,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseSeedAidRules(r, fail);
   parseKitchenRules(r, fail);
   parseFishingRules(r, fail);
+  parseMapMini(r, fail);
   return r;
 }
 
