@@ -107,6 +107,7 @@ func _run() -> void:
 	await _timeline()
 	await _map()
 	await _loading_backdrop()
+	await _farm_view_preload()
 	print("MAP_TRAVEL checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -344,7 +345,7 @@ func _map() -> void:
 	_step(t, 600)
 	await process_frame
 	_check(router.opened.size() == 2 and router.opened[1][0] == page.HOST and router.opened[1][1].get("own_parcel") == true, "the iris closed on home: the own farm opens")
-	_check(router.opened[1][1].get(LoadingLayer.BACKDROP) == Color(page.OCCLUSION_COLOR), "C-289: its loading layer on the iris colour too")
+	_check(not router.opened[1][1].has(LoadingLayer.BACKDROP), "C-289: the farm loads on the map picture, not the iris colour")
 	await process_frame
 	await process_frame
 	router.back()
@@ -451,3 +452,27 @@ func _loading_backdrop() -> void:
 			"the loading layer on %s: picture %s" % [case[1].to_html(false), case[2]])
 		layer.queue_free()
 	await process_frame
+
+## C-289: the parcel's own scene starts loading on the loader's threads as the farm is asked for (Enter, Preview), held
+## from the farm's opening until back on the map; none where the router loads on the main thread (sync_loads).
+func _farm_view_preload() -> void:
+	var router := Router.new(); var real_router := RouterFixture.install(root, router)
+	var page := MapPage.new(); root.add_child(page)
+	page._preload_farm_view()
+	_check(not page._view_loading, "C-289: no early load of the farm's scene under sync_loads")
+	router.sync_loads = false
+	page._preload_farm_view()
+	_check(page._view_loading, "C-289: Enter starts loading the farm's scene at once")
+	for frame in 600:
+		if ResourceLoader.load_threaded_get_status(page.FARM_VIEW) != ResourceLoader.THREAD_LOAD_IN_PROGRESS: break
+		await process_frame
+	page._settle_farm_view(true)
+	_check(not page._view_loading and page._farm_view != null, "C-289: the farm opening takes it and holds it")
+	_check(ResourceLoader.load_threaded_request(page.FARM_VIEW, "PackedScene") == OK
+		and ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_LOADED,
+		"C-289: the host's own request finds it loaded")
+	ResourceLoader.load_threaded_get(page.FARM_VIEW)
+	page.resume()
+	_check(page._farm_view == null, "C-289: back on the map it is let go")
+	page.queue_free(); await process_frame
+	RouterFixture.restore(root, router, real_router)

@@ -2,10 +2,12 @@ extends SceneTree
 ## C-289: how long the main thread stalls while a parcel opens. Opens dynamic_farm_host.tscn on the given farm as the
 ## map does (AppRouter.open_instance) and prints, once the parcel is ready, the time it took, the longest gap between two
 ## frames (the loading indicator stands still that long) and frames with no loading layer up.
-##   godot --headless --path . --script res://tools/dev/dynamic_farm/load_stall_probe.gd -- <farm.json> [delay_ms] [own]
+##   godot --headless --path . --script res://tools/dev/dynamic_farm/load_stall_probe.gd -- <farm.json> [delay_ms] [own|preview] [lead_ms]
 ## delay_ms (optional): the parcel's layout takes this much longer (dynamic_farm.LAYOUT_DELAY_SETTING), a slow device.
 ## own: one's own parcel on the device save (LOCAL_SAVE_SETTING, user://: run it with a private HOME); ready once the
 ## save is applied.
+## lead_ms: the map's early load of the farm's scene (dynamic_farm_map._preload_farm_view) starts this long before the
+## host opens, as during the farm's read and the walk home; the time is counted from the host's opening.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -44,6 +46,10 @@ func _run() -> void:
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	var delay_ms := int(args[1]) if args.size() > 1 else 0
 	var own := args.size() > 2 and args[2] == "own"
+	var lead_ms := int(args[3]) if args.size() > 3 else 0
+	if lead_ms > 0:
+		ResourceLoader.load_threaded_request("res://scenes/dynamic_farm/dynamic_farm.tscn", "PackedScene")
+		await create_timer(lead_ms / 1000.0).timeout
 	ProjectSettings.set_setting(LAYOUT_DELAY_SETTING, delay_ms)
 	ProjectSettings.set_setting(LOCAL_SAVE_SETTING, own)
 	_started_us = Time.get_ticks_usec()
@@ -65,5 +71,5 @@ func _run() -> void:
 	for g in _gaps: longest = maxf(longest, g)
 	print("LOAD_STALL ", JSON.stringify({"ready_ms": roundf(_ready_ms), "frames": _gaps.size(), "longest_gap_ms": roundf(longest),
 		"gaps_over_100ms": _gaps.filter(func(g): return g > 100.0).map(func(g): return roundf(g)),
-		"frames_uncovered": _uncovered, "covered_after_ready": _covered(), "delay_ms": delay_ms}))
+		"frames_uncovered": _uncovered, "covered_after_ready": _covered(), "delay_ms": delay_ms, "lead_ms": lead_ms}))
 	quit(0 if _ready_ms >= 0 else 1)

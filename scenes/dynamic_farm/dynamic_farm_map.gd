@@ -39,6 +39,8 @@ const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const AndroidBridge := preload("res://scenes/map_poc/map_bridge_android.gd")
 const CONFIG := "res://modules/dynamic_farm/map/config.json"
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
+## The parcel scene HOST opens (dynamic_farm_host.VIEW_SCENE).
+const FARM_VIEW := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LoadingLayer := preload("res://modules/ui/loading_overlay.gd")
 const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
 ## The 3D space the Washington Square pin opens (C-115).
@@ -158,6 +160,9 @@ var _farm_waiting := {}
 var _drop_farm := false
 var _inside := ""
 var _preloading := ""
+## C-289: the parcel's own scene (FARM_VIEW) on the loader's threads since Enter, and once taken, held until back here.
+var _view_loading := false
+var _farm_view: PackedScene
 var _profile_button: Button
 ## The profile and the pages opened from it, over the map (parcel_profile.gd), else null.
 var _profile: Control
@@ -874,12 +879,14 @@ func _retry_map() -> void:
 func _preview() -> void:
 	if _selector != null and not _opening:
 		_entering = ""; _selector.open_farm()
+		_preload_farm_view()
 
 func _enter_farm() -> void:
 	if _selector != null and not _opening and not _traveling():
 		_entering = str(_selector.selection.get("block_id", ""))
 		var mine: bool = _claims != null and _claims.status(_entering) == "mine"
 		_selector.open_farm(_home_release() if mine else "")
+		_preload_farm_view()
 		# C-188: the avatar walks home meanwhile (or stays there) and the iris closes on it once the farm is read.
 		if mine and _selector.busy and _travel != null and _own_farm_entry() and _travel.depart(MapTravel.HOME, _card):
 			_travel.hold = true; _preload_scene(HOST); _render()
@@ -1047,6 +1054,28 @@ func _take_preload(path: String) -> PackedScene:
 
 func _drop_preload() -> void:
 	if not _preloading.is_empty(): _take_preload(_preloading)
+	_settle_farm_view(false)
+
+## C-289: the parcel's own scene, most of entering a farm (about 1.8 s of loading on a desktop, many times that on a
+## phone), starts loading as the farm is asked for, alongside its read and the walk home, instead of once the host has
+## opened. The host then finds it loaded, or joins the load still under way. Not under sync_loads (as _preload_scene).
+func _preload_farm_view() -> void:
+	var router := get_node_or_null("/root/AppRouter")
+	if router == null or router.get("sync_loads") == true or _view_loading or _farm_view != null: return
+	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
+
+## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.
+## A load still under way is left to AppRouter to take (C-125).
+func _settle_farm_view(keep: bool) -> void:
+	if not keep: _farm_view = null
+	if not _view_loading: return
+	_view_loading = false
+	if ResourceLoader.load_threaded_get_status(FARM_VIEW) == ResourceLoader.THREAD_LOAD_LOADED:
+		var packed := ResourceLoader.load_threaded_get(FARM_VIEW) as PackedScene
+		if keep: _farm_view = packed
+		return
+	var router := get_node_or_null("/root/AppRouter")
+	if router != null and router.has_method("adopt_threaded_load"): router.adopt_threaded_load(FARM_VIEW)
 
 func _exit_tree() -> void:
 	_drop_preload()
@@ -1130,6 +1159,7 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	# Only the player's own parcel, opened from "Enter my farm", in a package with `own_farm` is farmable.
 	var own: bool = _own_farm_entry() and _entering == str(farm.block_id) and _claims != null and _claims.status(_entering) == "mine"
 	_entering = ""
+	_settle_farm_view(true)
 	await _open_scene(HOST, {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
 		"own_parcel" if own else "preview_only": true, "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}})
 
@@ -1151,11 +1181,12 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	var english_args := args.duplicate()
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place
-	# C-289: a scene pushed at once still loading (the parcel's host) shows its own loading layer on that colour too.
-	if not place.is_empty(): english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
 	var packed := _take_preload(path) if not place.is_empty() else null
 	if packed != null and router.has_method("push_packed") and router.push_packed(packed, english_args) != null: pass
-	else: await router.open_instance(path, english_args)
+	else:
+		# C-289 (the owner's C-289#6): the farm loads on the map picture, as its own loading layer (the host's) goes on.
+		if not place.is_empty() and path != HOST: english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
+		await router.open_instance(path, english_args)
 	_opening = false
 	if not _suspended:
 		# Loading cancelled/failed before a host became top, or Back already returned here.
@@ -1187,6 +1218,7 @@ func resume() -> void:
 	if _gated: return # Back to the sign-in panel; the map loads once someone signs in (C-146).
 	_hud.visible = _profile == null # Back from the dressing room: the profile is still over the map.
 	_farm_fresh = false # Back from the parcel: its save has moved on.
+	_farm_view = null
 	# C-188 (R-01..R-03): back from a trip's scene the iris opens from its place, where the avatar now stands.
 	if _travel != null and not _inside.is_empty():
 		_travel.come_back(_inside, _inside); _inside = ""; _show_card()
