@@ -218,9 +218,9 @@ func _hidden_line() -> void:
 func _pier() -> void:
 	var f: Dictionary = ParcelFarm.rules().fishing
 	var pier: Dictionary = f.get("pier", {})
-	_check(not pier.is_empty() and is_equal_approx(float(pier.reach_m), 1.0) and is_equal_approx(float(pier.spacing_m), 1.0)
-		and int(pier.hold_ms) == 30000 and is_equal_approx(float(pier.tap_weight), 0.5) and pier.require_spot == true,
-		"the pier: 1 m from the water fishes, 1 m between players, held 30 s, tap weight 0.5, a spot required")
+	_check(not pier.is_empty() and is_equal_approx(float(pier.reach_m), 1.0) and is_equal_approx(float(pier.tap_weight), 0.5)
+		and pier.require_spot == true and not pier.has("spacing_m"),
+		"the pier: 1 m from the water fishes, tap weight 0.5, a spot required, no gap between players (SEN-Q-465)")
 	if ResourceLoader.exists(PIER_SCENE):
 		var model: Node3D = (load(PIER_SCENE) as PackedScene).instantiate()
 		for key in ["walk_polygon", "water_polygon"]:

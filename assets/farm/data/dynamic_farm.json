@@ -572,8 +572,6 @@
     },
     "pier": {
       "reach_m": 1.0,
-      "spacing_m": 1.0,
-      "hold_ms": 30000,
       "tap_weight": 0.5,
       "require_spot": true,
       "walk_polygon": [

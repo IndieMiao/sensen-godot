@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { castDeadline, castSeed, castView, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, PierSpots, reelTier, replayReel,
+import { castDeadline, castSeed, castView, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, reelTier, replayReel,
   rollRarity, stepReel, REPLAY_SLACK_MS, type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
 import { hash32 as hash } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
@@ -616,13 +616,14 @@ describe('C-232 the client runs the same fishing cases (shared fixture)', () => 
 });
 
 /**
- * C-297 就近钓鱼（所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘离水够近都能钓；投竿带站的位置，服务端按 fishing.pier 核实，
- * 别人正占着、挨得太近的位置不给（SPOT_TAKEN，带上别人占着的位置，客户端去旁边的空位）。站哪里不改鱼和体力。
+ * C-297 就近钓鱼（所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘离水够近都能钓；投竿带站的位置，服务端按 fishing.pier 核实。
+ * 两人不约定间隔（SEN-Q-465），服务端不管别人站哪。站哪里不改鱼和体力。
  */
-describe('C-297 fishing from the nearest edge, one player to a spot', () => {
+describe('C-297 fishing from the nearest edge', () => {
   const pier = f.pier!;
-  it('ships the pier: within 1 m of the water fishes, 1 m between two players, a spot held 30 s after the line', () => {
-    expect([pier.reach_m, pier.spacing_m, pier.hold_ms, pier.tap_weight, pier.require_spot]).toEqual([1, 1, 30_000, 0.5, true]);
+  it('ships the pier: within 1 m of the water fishes, a spot required (no gap between players, SEN-Q-465)', () => {
+    expect(pier).toMatchObject({ reach_m: 1, tap_weight: 0.5, require_spot: true });
+    expect(pier).not.toHaveProperty('spacing_m');
     expect(pier.walk_polygon.length).toBeGreaterThanOrEqual(3);
     expect(pier.water_polygon.length).toBeGreaterThanOrEqual(3);
   });
@@ -683,47 +684,11 @@ describe('C-297 fishing from the nearest edge, one player to a spot', () => {
   it('refuses malformed pier rules at load time', () => {
     const bad = (patch: Record<string, unknown>) => () => parseParcelRules(structuredClone({ ...rules, fishing: { ...f, pier: { ...pier, ...patch } } }));
     expect(bad({ reach_m: 0 })).toThrow();
-    expect(bad({ spacing_m: -1 })).toThrow();
+    expect(bad({ tap_weight: -1 })).toThrow();
     expect(bad({ require_spot: 1 })).toThrow();
     expect(bad({ walk_polygon: [[0, 0], [1, 1]] })).toThrow();
     expect(bad({ water_polygon: [[0, 0], [1, 1], [2, 'x']] })).toThrow();
     expect(bad({})).not.toThrow();
   });
 
-  it('PierSpots: someone else’s spot within 1 m is taken, and all their spots come back; one’s own is not; it frees after its time', () => {
-    const spots = new PierSpots();
-    const casting = (state: ParcelFarmState, spot: [number, number], now: number) => {
-      const out = applyFarmCommands(rules, state, [{ type: 'cast_line', bait: null, spot }], now, { parcel_id: PARCEL });
-      if (!out.ok) throw new Error(out.code);
-      return out.state;
-    };
-    const a = casting(atPier(), [5, 2.4], T0);
-    expect(spots.note(rules, 'p-a', [{ type: 'cast_line' }], a.fishing, T0)).toBeTypeOf('function');
-    expect(spots.takenNear('p-b', [5.5, 2.4], T0, 1)).toEqual([[5, 2.4]]);
-    expect(spots.takenNear('p-b', [6.1, 2.4], T0, 1)).toEqual([]);
-    expect(spots.takenNear('p-a', [5, 2.4], T0, 1)).toEqual([]);   // one's own spot
-    // Held until the line's deadline plus hold_ms; reeling in holds it hold_ms more from then.
-    const deadline = castDeadline(f, a.fishing!.cast!);
-    expect(spots.spotOf('p-a', deadline + pier.hold_ms)).toEqual([5, 2.4]);
-    expect(spots.takenNear('p-b', [5, 2.4], deadline + pier.hold_ms + 1, 1)).toEqual([]);
-    const b = casting(atPier(), [13.4, 2.6], T0);
-    spots.note(rules, 'p-b', [{ type: 'cast_line' }], b.fishing, T0);
-    const done = run(b, [{ type: 'cancel_line' }], T0 + 100);
-    spots.note(rules, 'p-b', [{ type: 'cancel_line' }], done.fishing, T0 + 100);
-    expect(spots.spotOf('p-b', T0 + 100 + pier.hold_ms)).toEqual([13.4, 2.6]);
-    expect(spots.spotOf('p-b', T0 + 101 + pier.hold_ms)).toBeNull();
-    // A batch with no fishing in it holds nothing; the undo puts back what was there.
-    expect(spots.note(rules, 'p-c', [{ type: 'sell' }], a.fishing, T0)).toBeNull();
-    const undo = spots.note(rules, 'p-c', [{ type: 'cast_line' }], a.fishing, T0)!;
-    expect(spots.spotOf('p-c', T0)).toEqual([5, 2.4]);
-    undo();
-    expect(spots.spotOf('p-c', T0)).toBeNull();
-  });
-
-  it('through applyFarmCommands: a taken spot is SPOT_TAKEN with the others’ spots, nothing changes', () => {
-    const s = atPier();
-    const out = applyFarmCommands(rules, structuredClone(s), [{ type: 'cast_line', bait: null, spot: [5, 2.4] }], T0,
-      { parcel_id: PARCEL, pier_taken: () => [[5.3, 2.4], [13.4, 2.6]] });
-    expect(out).toMatchObject({ ok: false, code: 'SPOT_TAKEN', detail: { taken: [[5.3, 2.4], [13.4, 2.6]], spacing_m: 1 } });
-  });
 });

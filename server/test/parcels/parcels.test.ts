@@ -911,7 +911,7 @@ for (const [name, enabled, makeStores] of makers) {
       } finally { await app.close(); }
     });
 
-    it('C-297 over HTTP: two players never cast from the same spot; the second is told where the first stands and casts beside', async () => {
+    it('C-297 over HTTP: a cast names a spot near the water; two players may cast from the same spot (SEN-Q-465)', async () => {
       const ada = await account(app, 'Ada');
       const bob = await account(app, 'Bob');
       await claim(app, ada, A);
@@ -920,29 +920,15 @@ for (const [name, enabled, makeStores] of makers) {
       await enter(app, bob);
       expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
       expect((await command(app, bob, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
-      // A spot too far from the water, or none, is refused whatever anyone else does.
-      expect((await command(app, ada, 2, [{ type: 'cast_line', spot: [14, 0] }])).json()).toMatchObject({ code: 'SPOT_FAR', parcel: { farm_version: 2 } });
-      expect((await command(app, ada, 2, [{ type: 'cast_line' }])).json()).toMatchObject({ code: 'NO_SPOT' });
-      // Both at once for the same spot: one casts, the other is SPOT_TAKEN with the first one's spot, its Energy untouched.
-      const [one, two] = await Promise.all([command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]), command(app, bob, 2, [{ type: 'cast_line', spot: [14.5, 2.7] }])]);
-      const codes = [one, two].map(r => r.statusCode).sort();
-      expect(codes).toEqual([200, 422]);
-      const [won, lost, loser, winnerSpot] = one.statusCode === 200 ? [one, two, bob, SPOT] : [two, one, ada, [14.5, 2.7]];
-      expect(won.json().parcel.farm.fishing.cast.spot).toEqual(winnerSpot);
-      expect(lost.json()).toMatchObject({ code: 'SPOT_TAKEN', detail: { taken: [winnerSpot], spacing_m: 1 }, parcel: { farm_version: 2 } });
-      expect(lost.json().parcel.farm.energy.value).toBe(won.json().parcel.farm.energy.value + rules.fishing!.cast_energy);
-      // Another spot on the edge (more than spacing_m away) casts.
-      const aside = await command(app, loser, 2, [{ type: 'cast_line', spot: [5, 2.4] }]);
-      expect(aside.statusCode).toBe(200);
-      expect(aside.json().parcel.farm.fishing.cast.spot).toEqual([5, 2.4]);
-      // The first one lines in; the spot stays theirs for hold_ms (an Again from where they stand), then it is free.
-      const winner = loser === ada ? bob : ada;
-      expect((await command(app, winner, 3, [{ type: 'cancel_line' }])).statusCode).toBe(200);
-      clock = T0 + rules.fishing!.pier!.hold_ms;
-      expect((await command(app, loser, 3, [{ type: 'cancel_line' }, { type: 'cast_line', spot: winnerSpot as [number, number] }])).json())
-        .toMatchObject({ code: 'SPOT_TAKEN' });
-      clock = T0 + rules.fishing!.pier!.hold_ms + 1;
-      expect((await command(app, loser, 3, [{ type: 'cancel_line' }, { type: 'cast_line', spot: winnerSpot as [number, number] }])).statusCode).toBe(200);
+      // A spot too far from the water, or none, is refused and nothing changes.
+      expect((await command(app, ada, 2, [{ type: 'cast_line', spot: [14, 0] }])).json()).toMatchObject({ code: 'SPOT_FAR', detail: { reach_m: 1 }, parcel: { farm_version: 2 } });
+      expect((await command(app, ada, 2, [{ type: 'cast_line' }])).json()).toMatchObject({ code: 'NO_SPOT', parcel: { farm_version: 2 } });
+      // Both on the same spot at once: both cast, each save keeps the spot.
+      const both = await Promise.all([command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]), command(app, bob, 2, [{ type: 'cast_line', spot: SPOT }])]);
+      for (const r of both) {
+        expect(r.statusCode).toBe(200);
+        expect(r.json().parcel.farm.fishing.cast.spot).toEqual(SPOT);
+      }
     });
 
     it('C-252 over HTTP: a new account’s first two bites land whatever the trace, once; the third is replayed; a lost fish gives all 5 back in the newbie period', async () => {

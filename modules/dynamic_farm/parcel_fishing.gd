@@ -21,9 +21,8 @@ extends RefCounted
 ## C-297 (the owner on SEN-C-291, 3): any edge of the pier or the island fishes when it is near enough to the water, no
 ## fixed spot. The rules' `fishing.pier` holds the deck and the water (walk_polygon, water_polygon: the pier model's
 ## local x/z metres, as SEN-C-233's model has them) and how near is near enough (reach_m); `cast_line` names the spot it
-## stands on ([x, z]) and is refused SPOT_FAR off it (fishable_spot), NO_SPOT without one when require_spot. Who holds a
-## spot (spacing_m apart, hold_ms after the line) is the server's alone (its PierSpots: SPOT_TAKEN); the spot changes no
-## fish, Energy or result.
+## stands on ([x, z]) and is refused SPOT_FAR off it (fishable_spot), NO_SPOT without one when require_spot. Players may
+## stand close together or on one spot (owner SEN-Q-465: no set gap); the spot changes no fish, Energy or result.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
@@ -116,12 +115,10 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 	# C-297: the pier's fishing spots; without it a cast's spot is not looked at.
 	if raw.has("pier"):
 		var p = raw.pier
-		if not p is Dictionary or not _real(p.get("reach_m"), 0.01, 100.0) or not _real(p.get("spacing_m"), 0.0, 100.0) \
-				or not w.call(p.get("hold_ms"), 0, 3600000) or not _real(p.get("tap_weight"), 0.0, 100.0) or not p.get("require_spot") is bool \
+		if not p is Dictionary or not _real(p.get("reach_m"), 0.01, 100.0) or not _real(p.get("tap_weight"), 0.0, 100.0) or not p.get("require_spot") is bool \
 				or not _polygon(p.get("walk_polygon")) or not _polygon(p.get("water_polygon")):
 			return null
-		out.pier = {"reach_m": float(p.reach_m), "spacing_m": float(p.spacing_m), "hold_ms": int(p.hold_ms), "tap_weight": float(p.tap_weight),
-			"require_spot": p.require_spot, "walk_polygon": _points(p.walk_polygon), "water_polygon": _points(p.water_polygon)}
+		out.pier = {"reach_m": float(p.reach_m), "tap_weight": float(p.tap_weight), "require_spot": p.require_spot, "walk_polygon": _points(p.walk_polygon), "water_polygon": _points(p.water_polygon)}
 	return out
 
 ## [x, z] in metres (server isSpot).
@@ -385,7 +382,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 		"cast_line":
 			var bait = cmd.get("bait")
 			if active != null and now <= deadline(f, active): return {"code": "ALREADY_CASTING", "detail": {"bite_at": int(active.bite_at)}}
-			# C-297: the spot must fish (within reach_m of the water); who else holds it is the server's (SPOT_TAKEN).
+			# C-297: the spot must fish (within reach_m of the water).
 			var spot = cmd.get("spot")
 			if f.has("pier"):
 				if spot == null:

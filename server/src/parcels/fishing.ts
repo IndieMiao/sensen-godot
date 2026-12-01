@@ -16,13 +16,11 @@
  *   - 回给客户端的存档（routes.ts farmView → castView）在服务端时间到咬钩之前不带这一竿的 rarity 和 seed；到了咬钩时刻
  *     客户端再读一次存档（GET /parcels/mine）拿到它们，照旧在本机玩收线、交按键记录。存进库的存档照旧完整，重放判定不变。
  *
- * 就近钓鱼（C-297，所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘只要离水够近都能钓，不再有固定点位，多人时不站同一处。
+ * 就近钓鱼（C-297，所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘只要离水够近都能钓，不再有固定点位。
  *   - 码头几何在 dynamic_farm.json 的 fishing.pier（走道 walk_polygon、水面 water_polygon，码头模型本地 x/z 米，和
  *     SEN-C-233 模型的 metadata 一致，tests/dynamic_farm/test_parcel_pier.gd 核对）。cast_line 带站的位置 spot [x, z]：
  *     在走道里、不在水里、离水面边界不超过 reach_m 才能钓（fishableSpot），不然 SPOT_FAR；require_spot 时不带位置 NO_SPOT。
- *   - 别人正占着、离 spot 不到 spacing_m 的位置：SPOT_TAKEN，detail.taken 是别人此刻占着的全部位置，客户端去旁边的空位。
- *     占位只在这一个服务进程的内存里（PierSpots，routes.ts）：投竿起占到这一竿最晚交结果的时刻再加 hold_ms，收竿后占到
- *     收竿时刻加 hold_ms；服务重启后已在水里的线占的位置忘掉，等这些线结束就没有影响。整批没写进库时占位退回。
+ *   - 两人之间不约定间隔（所有者 SEN-Q-465：“不需要刻意约定两人要间隔一米”），站得很近、重叠都行，服务端不记谁占着哪里。
  *   - 客户端 parcel_pier.gd 用同一条规则挑离自己走得最近的可钓位置（tap_weight 只用来在两边一样近时偏向点的那一边）。
  *   - 站的位置不改鱼、体力和结果，现有防刷（C-241、C-252、C-260）不变；存档的 cast 里记下 spot。
  *
@@ -91,11 +89,11 @@ export interface FishingRules {
 }
 
 /**
- * C-297：码头哪里能钓（fishableSpot）、两人至少隔多远、占位多久（PierSpots），坐标是码头模型本地 x/z 米。
+ * C-297：码头哪里能钓（fishableSpot），坐标是码头模型本地 x/z 米。
  * tap_weight 只给客户端挑位置用（走的路 + tap_weight × 离点的那一处水多远，取最小），服务端不看。
  */
 export interface PierRules {
-  reach_m: number; spacing_m: number; hold_ms: number; tap_weight: number; require_spot: boolean;
+  reach_m: number; tap_weight: number; require_spot: boolean;
   walk_polygon: [number, number][]; water_polygon: [number, number][];
 }
 
@@ -174,8 +172,8 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
       || !real(tier.gain, 0, 100) || !real(tier.loss, 0, 100)) fail(`fishing.reel.tiers.${t} 不对`);
   }
   const p = f.pier;
-  if (p !== undefined && (!isMap(p) || !real(p.reach_m, 0.01, 100) || !real(p.spacing_m, 0, 100) || !count(p.hold_ms, 0, 3_600_000)
-    || !real(p.tap_weight, 0, 100) || typeof p.require_spot !== 'boolean' || !isPolygon(p.walk_polygon) || !isPolygon(p.water_polygon)))
+  if (p !== undefined && (!isMap(p) || !real(p.reach_m, 0.01, 100) || !real(p.tap_weight, 0, 100) || typeof p.require_spot !== 'boolean'
+    || !isPolygon(p.walk_polygon) || !isPolygon(p.water_polygon)))
     fail('fishing.pier 不对');
 }
 
@@ -401,11 +399,9 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
 /**
  * 一条钓鱼命令（farm.ts applyFarmCommands 里调用，体力已结算到 now）。成功返回 null 并改 s.fishing，拒绝返回原因、不改存档。
  * randomSeed 是服务端的随机种子来源（C-241，0 到 2^32-1）；不传时按 castSeed 算（客户端本地替身、共用用例）。
- * takenNear 是别人此刻占着的码头位置（C-297，routes.ts 的 PierSpots）：spot 离其中一个不到 spacing_m 时返回别人占着的全部位置，
- * 不然返回空；不传时不看别人（客户端本地替身、共用用例）。
  */
 export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: FishingCommand, now: number, parcel: string, fail: Fail<R>,
-  randomSeed?: () => number, takenNear?: (spot: [number, number]) => [number, number][]): R | null {
+  randomSeed?: () => number): R | null {
   const f = rules.fishing;
   if (!f) return fail('NO_FISHING');
   const fs = fishingOf(s.fishing);
@@ -419,15 +415,11 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
     }
     case 'cast_line': {
       if (active && now <= castDeadline(f, active)) return fail('ALREADY_CASTING', { bite_at: active.bite_at });
-      // C-297：站的位置要能钓（离水不超过 reach_m），也不能和别人正占着的位置挨得太近。
+      // C-297：站的位置要能钓（离水不超过 reach_m）。
       if (f.pier) {
         if (!c.spot) {
           if (f.pier.require_spot) return fail('NO_SPOT');
         } else if (!fishableSpot(f.pier, c.spot[0], c.spot[1])) return fail('SPOT_FAR', { reach_m: f.pier.reach_m });
-        else {
-          const taken = takenNear?.(c.spot) ?? [];
-          if (taken.length) return fail('SPOT_TAKEN', { taken, spacing_m: f.pier.spacing_m });
-        }
       }
       const rod = bestRod(f, s.bag);
       if (!rod) return fail('NO_ROD', { item: f.starter_rod });
@@ -506,48 +498,3 @@ export function goodsRefusal<R>(rules: ParcelRules, s: ParcelFarmState, item: st
   return null;
 }
 
-/** 两个位置离得多远（米）。 */
-const apart = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const FISHING_TYPES = new Set<string>(['cast_line', 'reel_line', 'cancel_line']);
-
-/**
- * C-297：码头上谁占着哪个位置（按地块编号），只在这一个服务进程的内存里。投竿时占到这一竿最晚交结果的时刻再加 hold_ms，
- * 收竿（上鱼、脱钩、收线）后占到收竿时刻加 hold_ms：钓完一竿在原地 Again 的人不会被别人抢走位置。到期的自己清掉。
- */
-export class PierSpots {
-  private held = new Map<string, { spot: [number, number]; until: number }>();
-
-  /** 别人（不是 owner）此刻占着的位置里有离 spot 不到 spacing 的：返回别人此刻占着的全部位置；没有返回空。 */
-  takenNear(owner: string, spot: [number, number], now: number, spacing: number): [number, number][] {
-    const others: [number, number][] = [];
-    let clash = false;
-    for (const [who, h] of this.held) {
-      if (h.until < now) { this.held.delete(who); continue; }
-      if (who === owner) continue;
-      others.push([h.spot[0], h.spot[1]]);
-      if (apart(h.spot, spot) < spacing) clash = true;
-    }
-    return clash ? others : [];
-  }
-
-  /**
-   * 一批命令算完、还没写进库时记下 owner 的占位（routes.ts 在 apply 里同步调用，别的请求看得到）：批里有投竿、收线、收竿才记。
-   * 返回撤销这次记录的函数（整批没写进库时调用）；没记返回 null。
-   */
-  note(rules: ParcelRules, owner: string, commands: { type: string }[], fishing: unknown, now: number): (() => void) | null {
-    const f = rules.fishing;
-    if (!f?.pier || !commands.some(c => FISHING_TYPES.has(c.type))) return null;
-    const before = this.held.get(owner);
-    const fs = fishingOf(fishing);
-    if (fs.cast?.spot) this.held.set(owner, { spot: fs.cast.spot, until: Math.max(castDeadline(f, fs.cast), now) + f.pier.hold_ms });
-    else if (before) this.held.set(owner, { spot: before.spot, until: now + f.pier.hold_ms });
-    else return null;
-    return () => { if (before) this.held.set(owner, before); else this.held.delete(owner); };
-  }
-
-  /** 测试读回用：owner 此刻占着的位置。 */
-  spotOf(owner: string, now: number): [number, number] | null {
-    const h = this.held.get(owner);
-    return h && h.until >= now ? h.spot : null;
-  }
-}

@@ -11,7 +11,7 @@ import { EVENTS, farmCommandEvents } from '../analytics/events.js';
 import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
 import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, welcome, withEconomy } from './farm.js';
-import { castView, PierSpots } from './fishing.js';
+import { castView } from './fishing.js';
 import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, type ParcelRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
@@ -31,8 +31,6 @@ export interface ParcelRouteDeps {
   analytics?: Analytics;
   /** 投竿种子（C-241）：0 到 2^32-1；不传用密码学随机数，客户端推不出来。测试可以换成固定的。 */
   castSeed?: () => number;
-  /** C-297：码头上谁占着哪个位置；不传时这一组路由自己建一个（只在本进程内存里）。测试可以传进来读回。 */
-  pierSpots?: PierSpots;
 }
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
@@ -93,7 +91,6 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   const now = deps.now;
   const analytics = deps.analytics ?? NO_ANALYTICS;
   const castSeed = deps.castSeed ?? randomCastSeed;
-  const pierSpots = deps.pierSpots ?? new PierSpots();
   const parcelView = (p: OwnedParcel) => ({
     community_id: p.community_id, layer: p.layer, parcel_id: p.parcel_id, dataset_version: p.dataset_version,
     center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p.farm, now()),
@@ -251,24 +248,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const commands = parseFarmCommands(b?.commands);
     if (!Number.isInteger(b?.base_version) || !commands) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
-    // C-297：码头占位在算这一批时同步记下（别的请求马上看得到），整批没写进库时退回。
-    const spot: { undo: (() => void) | null } = { undo: null };
-    const spacing = deps.rules.fishing?.pier?.spacing_m ?? 0;
-    let out: Awaited<ReturnType<ParcelStore['updateFarm']>>;
-    try {
-      out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel) => {
-        spot.undo?.();
-        spot.undo = null;
-        const r = applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed,
-          pier_taken: near => pierSpots.takenNear(parcel.parcel_id, near, at, spacing) });
-        if (r.ok) spot.undo = pierSpots.note(deps.rules, parcel.parcel_id, commands, r.state.fishing, at);
-        return r;
-      }, at);
-    } catch (error) {
-      spot.undo?.();
-      throw error;
-    }
-    if (out.kind !== 'applied') spot.undo?.();
+    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel) => applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed }), at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
     switch (out.kind) {

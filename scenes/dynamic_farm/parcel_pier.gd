@@ -21,13 +21,13 @@ extends Node3D
 ## farm. Another tap on the water from the same edge point re-aims the waiting cast; walking away (a tap on the deck, the
 ## joystick, a tap on water elsewhere) drops it and the spinner.
 ## C-297 (the owner on SEN-C-291, 3: run to the nearest fishing spot, any edge of the island near enough to the water, no
-## fixed spot; players must not stand on one another): a tap on the water is "fish". The player goes to the spot that
+## fixed spot): a tap on the water is "fish". The player goes to the spot that
 ## fishes nearest to them — any walkable cell within the rules' `fishing.pier.reach_m` of the water (ParcelFishing
 ## fishable_spot, the server's own rule), scored by the walk to it plus `tap_weight` × its distance to the tap (the walk
 ## decides; the tap only picks the side when both are as near) — and casts toward the tap when the tap is in front of
-## them, else straight out over the water. `cast_line` names that spot; the server checks it (SPOT_FAR) and that no one
-## else holds a spot within `spacing_m` (SPOT_TAKEN, with their spots): those spots are left out for `hold_ms` and the
-## player walks on to the next nearest free spot and casts there. fish_edge is no longer what one stands on.
+## them, else straight out over the water. `cast_line` names that spot and the server checks it fishes (SPOT_FAR).
+## Players may stand close together or on one spot (owner SEN-Q-465: no set gap). fish_edge is no longer what one
+## stands on.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -47,7 +47,7 @@ const ARRIVE_M := 0.15
 ## C-297: without the rules' pier (a build before it), the model's own contours with these numbers.
 ## A diagonal step's length in cells.
 const DIAGONAL := 1.4142135623730951
-const PIER_DEFAULTS := {"reach_m": 1.0, "spacing_m": 1.0, "hold_ms": 30000, "tap_weight": 0.5, "require_spot": false}
+const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
 const ZOOM_RANGE := Vector2(0.8, 1.4)
 ## The P0 pond's float and line at the walking scale.
 const FLOAT_SCALE := 1.6
@@ -123,12 +123,11 @@ var _waiting_since := 0
 var _wait_id := 0
 ## C-261: the pending spinner over the waiting player.
 var wait_spinner: UiSpinner
-## C-297: the spot the line is cast from ([x, z], cast_line's `spot`; [] none), the spots that fish (cell centres to the
-## cm, worked out once) and the spots the server said others hold ({at: Vector2, until: ticks ms}).
+## C-297: the spot the line is cast from ([x, z], cast_line's `spot`; [] none) and the spots that fish (cell centres to the
+## cm, worked out once).
 var fishing_spot := []
 var _spots: Array[Vector2] = []
 var _spots_ready := false
-var _taken := []
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -362,17 +361,8 @@ static func _heap_pop(heap: Array) -> Array:
 	heap[i] = last
 	return top
 
-## Whether no one else holds a spot within spacing_m of `at` (as the server last said; held spots run out after hold_ms).
-func spot_free(at: Vector2) -> bool:
-	var now := Time.get_ticks_msec()
-	var spacing := float(pier_rules().spacing_m)
-	_taken = _taken.filter(func(t: Dictionary) -> bool: return int(t.until) > now)
-	for t: Dictionary in _taken:
-		if (t.at as Vector2).distance_to(at) < spacing: return false
-	return true
-
 ## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water), walking from `from` (the
-## player): the free spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
+## player): the spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
 ## tap when it lies in front (MIN_CAST_M–MAX_CAST_M out, kept on the water), else straight out to the nearest water.
 ## {origin, target, spot: [x, z]}; {} when no spot casts.
 func cast_plan(tap: Vector3, from := Vector3.INF) -> Dictionary:
@@ -384,7 +374,7 @@ func cast_plan(tap: Vector3, from := Vector3.INF) -> Dictionary:
 	var ranked := []
 	for at: Vector2 in fish_spots():
 		var c := bp.world_to_cell(Vector3(at.x, 0, at.y))
-		if not field.has(c) or not spot_free(at): continue
+		if not field.has(c): continue
 		ranked.append([float(field[c]) + weight * at.distance_to(t), at])
 	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and (a[1].x < b[1].x or (a[1].x == b[1].x and a[1].y < b[1].y))))
 	for r: Array in ranked:
@@ -546,23 +536,6 @@ func _begin_fishing() -> void:
 ## C-297: the spot the line goes out from (cast_line's `spot`), null when none is known.
 func cast_spot() -> Variant:
 	return fishing_spot.duplicate() if fishing_spot.size() == 2 else null
-
-## C-297: the server says someone else holds a spot within spacing_m of this one (SPOT_TAKEN, `taken` their spots): those and
-## this one are left out for hold_ms, the panel closes, and the player walks on to the next nearest free spot and casts
-## there toward the same water. Nothing was spent (the cast was refused whole).
-func spot_taken(taken: Array) -> void:
-	var until := Time.get_ticks_msec() + int(pier_rules().hold_ms)
-	for q in taken:
-		if Fishing.is_spot(q): _taken.append({"at": Vector2(float(q[0]), float(q[1])), "until": until})
-	if fishing_spot.size() == 2: _taken.append({"at": Vector2(float(fishing_spot[0]), float(fishing_spot[1])), "until": until})
-	var aim: Vector3 = panel.landing
-	if panel.visible: await panel.close()
-	if _leaving or not is_inside_tree() or is_instance_valid(view): return
-	var p := cast_plan(aim)
-	if p.is_empty(): return
-	plan = p
-	if _stands_at(p.origin): _begin_fishing()
-	elif not walk_to(p.origin): plan = {}
 
 ## Whether the player stands at edge point `origin` (within the walk's arrival).
 func _stands_at(origin: Vector3) -> bool:

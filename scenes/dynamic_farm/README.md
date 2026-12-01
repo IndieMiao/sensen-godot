@@ -282,7 +282,7 @@ time, Go travels there as to Washington Square (C-188) and opens `parcel_pier.ts
 the model a straight stand-in pier with the same contours. The farm's camera (LOCK-24 ①), the room's touchpad (stick,
 tap, double tap, pinch). A tap on the water walks to the spot that fishes nearest to the player and casts toward the
 tap when it lies in front, else straight out (C-297, the owner on SEN-C-291: any edge near enough to the water, no fixed
-spot, no two players on one spot; `fishing.pier` in `dynamic_farm.json`, the server checks the cast's `spot`, details in
+spot; players may stand together, SEN-Q-465; `fishing.pier` in `dynamic_farm.json`, the server checks the cast's `spot`, details in
 `docs/plans/C-297.md`, pictures `tools/dev/dynamic_farm/nearest_spot_shots.gd`); P0's FishingPresentation and fishing panel take over
 (`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
 server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
