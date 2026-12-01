@@ -18,9 +18,13 @@ static func sys(name: String) -> Texture2D: return _load("sys", "icon_sys_" + na
 static func color(name: String) -> Texture2D: return _load("color", "icon_" + name)
 
 ## The farm quick bar's Bag end (C-211, C-185 §3.1 D / §7: the reference's orange bag is the existing grey one
-## coloured): SYS_BAG through `bar/bagShade` → `bar/bagLight`.
-static func bag_end() -> Texture2D:
-	return tinted(SYS_BAG, UiTokens.COLOR_BAR_BAG_SHADE, UiTokens.COLOR_BAR_BAG_LIGHT)
+## coloured): SYS_BAG through `bar/bagShade` → `bar/bagLight`, baked by tools/ui/bake_bag_end.gd (C-338). Tinted when
+## the bar was built, it read SYS_BAG back from the GPU, which on a phone waits for every frame still being drawn: the
+## farm's cold entry stalled 0.4–1.1 s there.
+static func bag_end() -> Texture2D: return BAG_END
+
+const BAG_END_PATH := "res://assets/ui/v3/baked/bag_end.png"
+const BAG_END := preload(BAG_END_PATH)
 
 static var _tints := {}
 
