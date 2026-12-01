@@ -38,6 +38,8 @@ const T0 = Date.UTC(2026, 10, 23, 4);
 const A = { parcel_id: 'p-3512001', center: [-122.4194, 37.7749] };
 const B = { parcel_id: 'p-3512002', center: [-122.4180, 37.7752] };
 const FAR = { parcel_id: 'p-0001001', center: [-122.5100, 37.7000] };
+/** C-297：码头上一处能钓的位置（dynamic_farm.json fishing.pier）。 */
+const SPOT: [number, number] = [14.23, 2.75];
 
 let pool: pg.Pool | undefined;
 beforeAll(async () => { if (DSN) { pool = new pg.Pool({ connectionString: DSN, max: 20 }); await migrate(pool); } });
@@ -840,12 +842,12 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, 2, [{ type: 'visit_pier' }])).json()).toMatchObject({ code: 'PIER_GIFTED', parcel: { farm_version: 2 } });
       const f = rules.fishing!;
       // Cast: −5 Energy; the tier, seed and bite time are the server's.
-      let res = await command(app, ada, 2, [{ type: 'cast_line' }]);
+      let res = await command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]);
       expect(res.statusCode).toBe(200);
       const hidden = res.json().parcel.farm.fishing.cast;
       expect(res.json().parcel.farm.energy.value).toBe(195);
       // C-241: until the bite the client gets no tier and no seed, neither in the answer nor on a read, nor on a refusal.
-      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null });
+      expect(hidden).toEqual({ at: T0, bite_at: hidden.bite_at, hook_ms: 2200, rod: 'rod_starter', bait: null, spot: SPOT });
       clock = hidden.bite_at - 1;
       expect((await mine(app, ada)).farm.fishing.cast).toEqual(hidden);
       const early = await command(app, ada, 3, [{ type: 'reel_line', hook_ms: 0, inputs: '1' }]);
@@ -891,22 +893,56 @@ for (const [name, enabled, makeStores] of makers) {
         const bob = await account(tiredApp, 'Bob');
         await claim(tiredApp, bob, B);
         await enter(tiredApp, bob);
-        expect((await command(tiredApp, bob, 1, [{ type: 'visit_pier' }, { type: 'cast_line' }, { type: 'cancel_line' }])).statusCode).toBe(200);
+        expect((await command(tiredApp, bob, 1, [{ type: 'visit_pier' }, { type: 'cast_line', spot: SPOT }, { type: 'cancel_line' }])).statusCode).toBe(200);
         const v = (await mine(tiredApp, bob)).farm_version;
         // Cancelled before the bite: all 196 back. Cast again and let it get away: 4 left.
-        await command(tiredApp, bob, v, [{ type: 'cast_line' }]);
+        await command(tiredApp, bob, v, [{ type: 'cast_line', spot: SPOT }]);
         const line = (await mine(tiredApp, bob)).farm.fishing.cast;
         expect(line.rarity).toBeUndefined();
         clock = line.bite_at;
         await command(tiredApp, bob, v + 1, [{ type: 'cancel_line' }]);
         const low = await mine(tiredApp, bob);
         expect(low.farm.energy.value).toBe(4);
-        const refused = await command(tiredApp, bob, low.farm_version, [{ type: 'cast_line' }]);
+        const refused = await command(tiredApp, bob, low.farm_version, [{ type: 'cast_line', spot: SPOT }]);
         expect(refused.statusCode).toBe(422);
         expect(refused.json()).toMatchObject({ code: 'NO_ENERGY', detail: { need: 196, have: 4 }, parcel: { farm_version: low.farm_version } });
         expect((await mine(tiredApp, bob)).farm.fishing.cast).toBeNull();
       } finally { await tiredApp.close(); }
       } finally { await app.close(); }
+    });
+
+    it('C-297 over HTTP: two players never cast from the same spot; the second is told where the first stands and casts beside', async () => {
+      const ada = await account(app, 'Ada');
+      const bob = await account(app, 'Bob');
+      await claim(app, ada, A);
+      await claim(app, bob, B);
+      await enter(app, ada);
+      await enter(app, bob);
+      expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
+      expect((await command(app, bob, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
+      // A spot too far from the water, or none, is refused whatever anyone else does.
+      expect((await command(app, ada, 2, [{ type: 'cast_line', spot: [14, 0] }])).json()).toMatchObject({ code: 'SPOT_FAR', parcel: { farm_version: 2 } });
+      expect((await command(app, ada, 2, [{ type: 'cast_line' }])).json()).toMatchObject({ code: 'NO_SPOT' });
+      // Both at once for the same spot: one casts, the other is SPOT_TAKEN with the first one's spot, its Energy untouched.
+      const [one, two] = await Promise.all([command(app, ada, 2, [{ type: 'cast_line', spot: SPOT }]), command(app, bob, 2, [{ type: 'cast_line', spot: [14.5, 2.7] }])]);
+      const codes = [one, two].map(r => r.statusCode).sort();
+      expect(codes).toEqual([200, 422]);
+      const [won, lost, loser, winnerSpot] = one.statusCode === 200 ? [one, two, bob, SPOT] : [two, one, ada, [14.5, 2.7]];
+      expect(won.json().parcel.farm.fishing.cast.spot).toEqual(winnerSpot);
+      expect(lost.json()).toMatchObject({ code: 'SPOT_TAKEN', detail: { taken: [winnerSpot], spacing_m: 1 }, parcel: { farm_version: 2 } });
+      expect(lost.json().parcel.farm.energy.value).toBe(won.json().parcel.farm.energy.value + rules.fishing!.cast_energy);
+      // Another spot on the edge (more than spacing_m away) casts.
+      const aside = await command(app, loser, 2, [{ type: 'cast_line', spot: [5, 2.4] }]);
+      expect(aside.statusCode).toBe(200);
+      expect(aside.json().parcel.farm.fishing.cast.spot).toEqual([5, 2.4]);
+      // The first one lines in; the spot stays theirs for hold_ms (an Again from where they stand), then it is free.
+      const winner = loser === ada ? bob : ada;
+      expect((await command(app, winner, 3, [{ type: 'cancel_line' }])).statusCode).toBe(200);
+      clock = T0 + rules.fishing!.pier!.hold_ms;
+      expect((await command(app, loser, 3, [{ type: 'cancel_line' }, { type: 'cast_line', spot: winnerSpot as [number, number] }])).json())
+        .toMatchObject({ code: 'SPOT_TAKEN' });
+      clock = T0 + rules.fishing!.pier!.hold_ms + 1;
+      expect((await command(app, loser, 3, [{ type: 'cancel_line' }, { type: 'cast_line', spot: winnerSpot as [number, number] }])).statusCode).toBe(200);
     });
 
     it('C-252 over HTTP: a new account’s first two bites land whatever the trace, once; the third is replayed; a lost fish gives all 5 back in the newbie period', async () => {
@@ -917,7 +953,7 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, 1, [{ type: 'visit_pier' }])).statusCode).toBe(200);
       let v = 2;
       const castAt = async () => {
-        const res = await command(app, ada, v, [{ type: 'cast_line' }]);
+        const res = await command(app, ada, v, [{ type: 'cast_line', spot: SPOT }]);
         expect(res.statusCode).toBe(200);
         v += 1;
         // C-241: the answer hides the tier and the seed; a read at the bite shows them.

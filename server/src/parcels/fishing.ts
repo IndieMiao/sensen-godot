@@ -16,7 +16,15 @@
  *   - 回给客户端的存档（routes.ts farmView → castView）在服务端时间到咬钩之前不带这一竿的 rarity 和 seed；到了咬钩时刻
  *     客户端再读一次存档（GET /parcels/mine）拿到它们，照旧在本机玩收线、交按键记录。存进库的存档照旧完整，重放判定不变。
  *
- * “人在码头沿边”和别的动作一样由客户端限定（服务端没有码头几何）。多人同屏这一版不做；存档里只有本人的一竿，不占码头的位置。
+ * 就近钓鱼（C-297，所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘只要离水够近都能钓，不再有固定点位，多人时不站同一处。
+ *   - 码头几何在 dynamic_farm.json 的 fishing.pier（走道 walk_polygon、水面 water_polygon，码头模型本地 x/z 米，和
+ *     SEN-C-233 模型的 metadata 一致，tests/dynamic_farm/test_parcel_pier.gd 核对）。cast_line 带站的位置 spot [x, z]：
+ *     在走道里、不在水里、离水面边界不超过 reach_m 才能钓（fishableSpot），不然 SPOT_FAR；require_spot 时不带位置 NO_SPOT。
+ *   - 别人正占着、离 spot 不到 spacing_m 的位置：SPOT_TAKEN，detail.taken 是别人此刻占着的全部位置，客户端去旁边的空位。
+ *     占位只在这一个服务进程的内存里（PierSpots，routes.ts）：投竿起占到这一竿最晚交结果的时刻再加 hold_ms，收竿后占到
+ *     收竿时刻加 hold_ms；服务重启后已在水里的线占的位置忘掉，等这些线结束就没有影响。整批没写进库时占位退回。
+ *   - 客户端 parcel_pier.gd 用同一条规则挑离自己走得最近的可钓位置（tap_weight 只用来在两边一样近时偏向点的那一边）。
+ *   - 站的位置不改鱼、体力和结果，现有防刷（C-241、C-252、C-260）不变；存档的 cast 里记下 spot。
  *
  * 存档字段 fishing（v1 上追加的可选字段，没有时按没钓过读，版本号不变）：
  *   cast      正在水里的一竿；null 是没有
@@ -78,6 +86,17 @@ export interface FishingRules {
   baits: Record<string, BaitRule>;
   goods: Record<string, GoodsRule>;
   reel: ReelRules;
+  /** C-297 码头就近钓鱼；没有这一项时不看站的位置。 */
+  pier?: PierRules;
+}
+
+/**
+ * C-297：码头哪里能钓（fishableSpot）、两人至少隔多远、占位多久（PierSpots），坐标是码头模型本地 x/z 米。
+ * tap_weight 只给客户端挑位置用（走的路 + tap_weight × 离点的那一处水多远，取最小），服务端不看。
+ */
+export interface PierRules {
+  reach_m: number; spacing_m: number; hold_ms: number; tap_weight: number; require_spot: boolean;
+  walk_polygon: [number, number][]; water_polygon: [number, number][];
 }
 
 export interface CastState {
@@ -85,6 +104,8 @@ export interface CastState {
   /** 咬钩后多久内提竿有效（hook_window_ms + 鱼竿加成）。 */
   hook_ms: number;
   rarity: number; seed: number; bait: string | null; rod: string;
+  /** C-297：投竿时站的位置 [x, z]（码头本地米）；C-297 以前的存档、不带位置的旧客户端没有。 */
+  spot?: [number, number];
 }
 export type CastResult = 'landed' | 'escaped' | 'cancelled';
 export interface FishingState {
@@ -106,6 +127,10 @@ const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v)
 const isMap = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown, min: number, max: number): v is number => Number.isInteger(v) && (v as number) >= min && (v as number) <= max;
 const real = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+/** 码头坐标的边界（米）。 */
+export const MAX_PIER_M = 10_000;
+const isSpot = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every(n => real(n, -MAX_PIER_M, MAX_PIER_M));
+const isPolygon = (v: unknown): v is [number, number][] => Array.isArray(v) && v.length >= 3 && v.length <= 4096 && v.every(isSpot);
 
 /** fishing 规则的边界；没有这一项等于不能钓鱼。 */
 export function parseFishingRules(r: ParcelRules, fail: (what: string) => never): void {
@@ -148,6 +173,39 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
     if (!isMap(tier) || !real(tier.bar_size, 0.01, 1) || !real(tier.fish_speed, 0, 100) || !count(tier.turn_steps, 1, 10_000)
       || !real(tier.gain, 0, 100) || !real(tier.loss, 0, 100)) fail(`fishing.reel.tiers.${t} 不对`);
   }
+  const p = f.pier;
+  if (p !== undefined && (!isMap(p) || !real(p.reach_m, 0.01, 100) || !real(p.spacing_m, 0, 100) || !count(p.hold_ms, 0, 3_600_000)
+    || !real(p.tap_weight, 0, 100) || typeof p.require_spot !== 'boolean' || !isPolygon(p.walk_polygon) || !isPolygon(p.water_polygon)))
+    fail('fishing.pier 不对');
+}
+
+/** 点 (x, z) 在多边形里（射线法，边上的点按哪一侧算由这条公式定；客户端 parcel_fishing.gd inside 一字不差）。 */
+export function insidePolygon(x: number, z: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i], [xj, zj] = poly[j];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** 点 (x, z) 到多边形边界的最短距离（米）。 */
+export function edgeDistance(x: number, z: number, poly: [number, number][]): number {
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, az] = poly[j], [bx, bz] = poly[i];
+    const dx = bx - ax, dz = bz - az, len = dx * dx + dz * dz;
+    const t = len > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / len, 0, 1) : 0;
+    const ex = ax + t * dx - x, ez = az + t * dz - z;
+    const d = Math.sqrt(ex * ex + ez * ez);
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** C-297：站在 (x, z) 能不能钓：在走道里、不在水里、离水面边界不超过 reach_m。码头和岛的任何边缘都一样算。 */
+export function fishableSpot(p: PierRules, x: number, z: number): boolean {
+  return insidePolygon(x, z, p.walk_polygon) && !insidePolygon(x, z, p.water_polygon) && edgeDistance(x, z, p.water_polygon) <= p.reach_m;
 }
 
 export function emptyFishing(): FishingState {
@@ -157,7 +215,7 @@ export function emptyFishing(): FishingState {
 const isCast = (v: unknown): v is CastState => {
   const c = v as CastState;
   return isMap(c) && Number.isFinite(c.at) && Number.isFinite(c.bite_at) && count(c.hook_ms, 0, 600_000) && count(c.rarity, 1, 9)
-    && count(c.seed, 0, 0xFFFFFFFF) && (c.bait === null || isId(c.bait)) && isId(c.rod);
+    && count(c.seed, 0, 0xFFFFFFFF) && (c.bait === null || isId(c.bait)) && isId(c.rod) && (c.spot === undefined || isSpot(c.spot));
 };
 
 /**
@@ -167,7 +225,7 @@ const isCast = (v: unknown): v is CastState => {
 export function fishingOf(raw: unknown): FishingState {
   const out = emptyFishing();
   if (!isMap(raw)) return out;
-  if (isCast(raw.cast)) out.cast = { ...raw.cast };
+  if (isCast(raw.cast)) out.cast = { ...raw.cast, ...(raw.cast.spot ? { spot: [raw.cast.spot[0], raw.cast.spot[1]] as [number, number] } : {}) };
   if (count(raw.casts, 0, 2 ** 31 - 1)) out.casts = raw.casts;
   if (isMap(raw.caught)) for (const [id, n] of Object.entries(raw.caught)) if (isId(id) && count(n, 1, 2 ** 31 - 1)) out.caught[id] = n;
   if (Number.isFinite(raw.landed_at)) out.landed_at = raw.landed_at as number;
@@ -271,8 +329,8 @@ export const castDeadline = (f: FishingRules, c: CastState): number =>
 export type FishingCommand =
   /** 第一次到码头：送一根新手竿（只送一次）。 */
   | { type: 'visit_pier' }
-  /** 投竿；bait 是要挂的鱼饵（背包里要有），不挂为 null。用背包里最好的一根鱼竿。 */
-  | { type: 'cast_line'; bait: string | null }
+  /** 投竿；bait 是要挂的鱼饵（背包里要有），不挂为 null。用背包里最好的一根鱼竿。spot 是站的位置（C-297），旧客户端不带为 null。 */
+  | { type: 'cast_line'; bait: string | null; spot?: [number, number] | null }
   /** 收线：hook_ms 是提竿时离咬钩多少毫秒，inputs 是从提竿起每 step_ms 一位的按键记录。 */
   | { type: 'reel_line'; hook_ms: number; inputs: string }
   /** 不钓了：咬钩前收线全退体力、鱼饵不用；咬钩后收线（半途放弃）按脱钩算、体力不退（C-260）。 */
@@ -286,7 +344,8 @@ export function parseFishingCommand(c: Record<string, unknown>, maxSteps = 10_00
       return { type: c.type };
     case 'cast_line':
       if (c.bait !== undefined && c.bait !== null && (typeof c.bait !== 'string' || c.bait.length > 64)) return null;
-      return { type: 'cast_line', bait: typeof c.bait === 'string' ? c.bait : null };
+      if (c.spot !== undefined && c.spot !== null && !isSpot(c.spot)) return null;
+      return { type: 'cast_line', bait: typeof c.bait === 'string' ? c.bait : null, spot: isSpot(c.spot) ? [c.spot[0], c.spot[1]] : null };
     case 'reel_line':
       if (!count(c.hook_ms, 0, 600_000) || typeof c.inputs !== 'string' || c.inputs.length < 1 || c.inputs.length > maxSteps
         || !/^[01]+$/.test(c.inputs)) return null;
@@ -342,9 +401,11 @@ function settle(rules: ParcelRules, s: ParcelFarmState, fs: FishingState, now: n
 /**
  * 一条钓鱼命令（farm.ts applyFarmCommands 里调用，体力已结算到 now）。成功返回 null 并改 s.fishing，拒绝返回原因、不改存档。
  * randomSeed 是服务端的随机种子来源（C-241，0 到 2^32-1）；不传时按 castSeed 算（客户端本地替身、共用用例）。
+ * takenNear 是别人此刻占着的码头位置（C-297，routes.ts 的 PierSpots）：spot 离其中一个不到 spacing_m 时返回别人占着的全部位置，
+ * 不然返回空；不传时不看别人（客户端本地替身、共用用例）。
  */
 export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: FishingCommand, now: number, parcel: string, fail: Fail<R>,
-  randomSeed?: () => number): R | null {
+  randomSeed?: () => number, takenNear?: (spot: [number, number]) => [number, number][]): R | null {
   const f = rules.fishing;
   if (!f) return fail('NO_FISHING');
   const fs = fishingOf(s.fishing);
@@ -358,6 +419,16 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
     }
     case 'cast_line': {
       if (active && now <= castDeadline(f, active)) return fail('ALREADY_CASTING', { bite_at: active.bite_at });
+      // C-297：站的位置要能钓（离水不超过 reach_m），也不能和别人正占着的位置挨得太近。
+      if (f.pier) {
+        if (!c.spot) {
+          if (f.pier.require_spot) return fail('NO_SPOT');
+        } else if (!fishableSpot(f.pier, c.spot[0], c.spot[1])) return fail('SPOT_FAR', { reach_m: f.pier.reach_m });
+        else {
+          const taken = takenNear?.(c.spot) ?? [];
+          if (taken.length) return fail('SPOT_TAKEN', { taken, spacing_m: f.pier.spacing_m });
+        }
+      }
       const rod = bestRod(f, s.bag);
       if (!rod) return fail('NO_ROD', { item: f.starter_rod });
       if (c.bait !== null && (!Object.hasOwn(f.baits, c.bait) || !((s.bag[c.bait] ?? 0) > 0))) return fail('NO_BAIT', { item: c.bait });
@@ -373,7 +444,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       const wait = c.bait ? f.baits[c.bait].wait : 1;
       const bite = Math.round((f.bite_min_ms + (hash32(`${seed}:b`) % f.bite_spread_ms)) * wait);
       fs.cast = { at: now, bite_at: now + bite, hook_ms: f.hook_window_ms + rod.hook_bonus_ms, rarity: rollRarity(f, seed, c.bait), seed,
-        bait: c.bait, rod: rod.id };
+        bait: c.bait, rod: rod.id, ...(f.pier && c.spot ? { spot: c.spot } : {}) };
       break;
     }
     case 'reel_line': {
@@ -433,4 +504,50 @@ export function goodsRefusal<R>(rules: ParcelRules, s: ParcelFarmState, item: st
     s.fishing = fs;
   }
   return null;
+}
+
+/** 两个位置离得多远（米）。 */
+const apart = (a: [number, number], b: [number, number]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const FISHING_TYPES = new Set<string>(['cast_line', 'reel_line', 'cancel_line']);
+
+/**
+ * C-297：码头上谁占着哪个位置（按地块编号），只在这一个服务进程的内存里。投竿时占到这一竿最晚交结果的时刻再加 hold_ms，
+ * 收竿（上鱼、脱钩、收线）后占到收竿时刻加 hold_ms：钓完一竿在原地 Again 的人不会被别人抢走位置。到期的自己清掉。
+ */
+export class PierSpots {
+  private held = new Map<string, { spot: [number, number]; until: number }>();
+
+  /** 别人（不是 owner）此刻占着的位置里有离 spot 不到 spacing 的：返回别人此刻占着的全部位置；没有返回空。 */
+  takenNear(owner: string, spot: [number, number], now: number, spacing: number): [number, number][] {
+    const others: [number, number][] = [];
+    let clash = false;
+    for (const [who, h] of this.held) {
+      if (h.until < now) { this.held.delete(who); continue; }
+      if (who === owner) continue;
+      others.push([h.spot[0], h.spot[1]]);
+      if (apart(h.spot, spot) < spacing) clash = true;
+    }
+    return clash ? others : [];
+  }
+
+  /**
+   * 一批命令算完、还没写进库时记下 owner 的占位（routes.ts 在 apply 里同步调用，别的请求看得到）：批里有投竿、收线、收竿才记。
+   * 返回撤销这次记录的函数（整批没写进库时调用）；没记返回 null。
+   */
+  note(rules: ParcelRules, owner: string, commands: { type: string }[], fishing: unknown, now: number): (() => void) | null {
+    const f = rules.fishing;
+    if (!f?.pier || !commands.some(c => FISHING_TYPES.has(c.type))) return null;
+    const before = this.held.get(owner);
+    const fs = fishingOf(fishing);
+    if (fs.cast?.spot) this.held.set(owner, { spot: fs.cast.spot, until: Math.max(castDeadline(f, fs.cast), now) + f.pier.hold_ms });
+    else if (before) this.held.set(owner, { spot: before.spot, until: now + f.pier.hold_ms });
+    else return null;
+    return () => { if (before) this.held.set(owner, before); else this.held.delete(owner); };
+  }
+
+  /** 测试读回用：owner 此刻占着的位置。 */
+  spotOf(owner: string, now: number): [number, number] | null {
+    const h = this.held.get(owner);
+    return h && h.until >= now ? h.spot : null;
+  }
 }
