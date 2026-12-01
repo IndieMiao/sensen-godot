@@ -15,13 +15,15 @@ const LATTICE := 4
 const REAR := Vector3(0.25, 0, 0.968)
 const GOLDEN_ANGLE := 2.39996323
 const MAX_ROLE_ATTEMPTS := 512
+## Slack on the profile's reach when skipping samples that can't touch it (metres).
+const REACH_MARGIN_M := 0.01
 
 static func plan(walk: RefCounted, assets: Dictionary, recipe: Dictionary, pool: Array[Vector2i],
 		budget: int, lost_budget: int, fit: float, rngs: Dictionary) -> Dictionary:
 	var spec: Dictionary = recipe.outer_groves
 	var state := {"walk":walk, "assets":assets, "recipe":recipe, "layout":[], "roles":{},
 		"signature":PackedStringArray(), "trunks":[], "groups":[],
-		"fitted":Walk.new(walk.data), "fit":fit, "open":{}, "lost":{}, "lost_budget":lost_budget}
+		"fitted":Walk.new(walk.data), "fit":fit, "open":{}, "base":{}, "lost":{}, "lost_budget":lost_budget}
 	for role: String in ROLES:
 		var target: Dictionary = spec.targets[role]
 		state.roles[role] = {"target":mini(int(target.cap), pool.size() / int(target.cells_per)),
@@ -248,18 +250,24 @@ static func _keeps_walkable(state: Dictionary, proxy: Proxy, footprint: Array[Ve
 	var fresh := {}
 	var closed: Array[Vector2i] = []
 	var shut: Array[Vector2i] = []
+	# A sample outside the profile's box grown by the body can't touch it (C-337: most of a
+	# tree's footprint is canopy, far from its trunk); the margin only absorbs rounding.
+	var box := proxy.bounds().grow(Walk.BODY_RADIUS + REACH_MARGIN_M)
+	var reach := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+	var half: float = walk.cell_m * 0.5
 	for cell in footprint:
 		var open := false
-		var base := false
+		var middle: Vector3 = walk.point(cell)
+		var near := reach.intersects(Rect2(middle.x - half, middle.z - half, half * 2.0, half * 2.0))
 		for k in LATTICE * LATTICE:
 			var key := cell * LATTICE + Vector2i(k % LATTICE, k / LATTICE)
 			var was := _open(state, key)
-			var now := was and not proxy.touches(_sample(walk, key), Walk.BODY_RADIUS)
+			var now := was and not (near and proxy.touches(_sample(walk, key), Walk.BODY_RADIUS))
 			fresh[key] = now
 			if was and not now: shut.append(key)
 			open = open or now
-			base = base or walk.clear_position(_sample(walk, key))
-		if base and not open and not state.lost.has(cell): closed.append(cell)
+		# The bare walker is only asked about a cell left with no open sample (C-337).
+		if not open and not state.lost.has(cell) and _base(state, cell): closed.append(cell)
 	if state.lost.size() + closed.size() > int(state.lost_budget): return false
 	if _seals(state, shut, fresh): return false
 	state.fitted.add_prop(proxy)
@@ -304,6 +312,18 @@ static func _open(state: Dictionary, key: Vector2i) -> bool:
 	if not state.open.has(key):
 		state.open[key] = state.fitted.clear_position(_sample(state.walk, key))
 	return state.open[key]
+
+## Whether the planning walker itself has an open sample in `cell`. Its reservations are not
+## walls and planning binds no profiles on it, so the answer is cached per cell.
+static func _base(state: Dictionary, cell: Vector2i) -> bool:
+	if not state.base.has(cell):
+		var any := false
+		for k in LATTICE * LATTICE:
+			if state.walk.clear_position(_sample(state.walk, cell * LATTICE + Vector2i(k % LATTICE, k / LATTICE))):
+				any = true
+				break
+		state.base[cell] = any
+	return state.base[cell]
 
 static func _sample(walk: RefCounted, key: Vector2i) -> Vector3:
 	var cell := Vector2i(floori(key.x / float(LATTICE)), floori(key.y / float(LATTICE)))
