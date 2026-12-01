@@ -1,6 +1,8 @@
 extends SceneTree
 ## C-128: the map's Profile entry opens the profile, Settings and dressing room over the real map scene; C-108: the
-## profile and the dressing room in the v3 design (C-85 pages ① and ②). Over the real map scene
+## profile and the dressing room in the v3 design (C-85 pages ① and ②). C-293: the entry is the account chip at the top
+## right (no profile key, no Back key), the locate key is My home's glass key, the profile shows the dressing room's
+## background. Over the real map scene
 ## (no native map: the map stops after building its panels), with the real AppRouter and Avatar. Headless; the outfit is
 ## saved under a test user directory and the telemetry choice is put back as it was.
 ## Loaded at run time: these use autoloads (Avatar, Localization), which a preload here would compile before.
@@ -56,6 +58,11 @@ func _run() -> void:
 	var telemetry_file := FileAccess.file_exists(str(MapUsage.PREFS))
 	var locale := TranslationServer.get_locale()
 	TranslationServer.set_locale("zh_CN")
+	# Signed in with no name (C-293: the account chip opens the profile only for an account); offline, nothing is sent.
+	var net: Node = root.get_node("Net")
+	var token_was: String = net.account.token
+	var user_was: String = net.account.user_id
+	net.account.token = "c293"; net.account.user_id = "u-c293"
 	var map: Control = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
 	root.add_child(map)
 	current_scene = map
@@ -66,11 +73,22 @@ func _run() -> void:
 	verify(not outfit.is_empty() and outfit.all(func(id): return avatar.loader.loading(id) or avatar.cache.get_part(id) != null),
 		"the map starts loading the saved outfit as it opens")
 	await process_frame
-	var entry: Button = map.find_child("MapProfile", true, false)
+	var entry: Button = map.find_child("Account", true, false)
 	var locate: Button = map.find_child("MapLocate", true, false)
-	verify(entry != null and entry.is_visible_in_tree() and not entry.disabled, "the map has a profile key")
-	verify(entry.theme_type_variation == locate.theme_type_variation and entry.size == locate.size, "the same round key as locate")
-	verify(is_equal_approx(entry.position.y, locate.position.y) and entry.position.x < locate.position.x, "at the left, level with locate")
+	var home: Button = map.find_child("MyHome", true, false)
+	verify(entry != null and entry.is_visible_in_tree() and not entry.disabled and map._avatar.visible and entry.text == "Signed in",
+		"the account chip shows the avatar (%s, %s, %s, %s)" % [entry.text if entry else "-", entry.is_visible_in_tree() if entry else false,
+		entry.disabled if entry else true, map._avatar.visible])
+	verify(entry.get_global_rect().end.x > map.size.x - 40.0 and entry.get_global_rect().position.y < 80.0, "at the top right")
+	verify(map.find_child("MapProfile", true, false) == null and map.find_child("Back", true, false) == null,
+		"no profile key at the bottom left and no Back key (C-293)")
+	verify(locate is UiGlassButton and home is UiGlassButton and locate.theme_type_variation == home.theme_type_variation
+		and locate.size == home.size and locate.get_theme_color(&"icon_normal_color") == home.get_theme_color(&"icon_normal_color"),
+		"the locate key is My home's dark glass key, white glyph (LOCK-24 look, C-293)")
+	var disc_edge := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
+	verify(is_equal_approx(locate.get_global_rect().end.x - disc_edge, map.size.x - UiTokens.SIZE_SCREEN_EDGE)
+		and is_equal_approx(map._bottom.position.y - (locate.get_global_rect().end.y - disc_edge), map.LOCATE_GAP),
+		"its disc where the key was: on the margin, 12 over the bottom column")
 	# A tap while the outfit still loads (a cold start's first seconds): the key holds, the profile opens with its figure.
 	avatar.cache.clear()
 	verify(not avatar.warm_saved_outfit().is_empty() and avatar.warming(), "cold again: the outfit is loading")
@@ -102,6 +120,11 @@ func _run() -> void:
 	verify(is_equal_approx(bar.offset_top, 8.0) and bar.get_child(0).get_global_rect().size == Vector2(44, 44), "the bar 8 down, 44 hit areas")
 	var hero: Control = profile.find_child("Hero", true, false)
 	verify(hero != null and is_equal_approx(hero.size.y, 330.0), "the hero is 330 high")
+	var backdrop: TextureRect = hero.find_child("Room", false, false)
+	verify(backdrop != null and hero.find_child("Sky", false, false) == null and hero.clip_contents, "the hero shows a room, no sky")
+	verify(is_equal_approx(backdrop.size.x, hero.size.x) and backdrop.position.y <= 0.0 and backdrop.get_rect().end.y >= hero.size.y
+		and is_equal_approx(backdrop.position.y + backdrop.size.y * ProfilePage.ROOM_FLOOR, ProfilePage.FLOOR_Y),
+		"as wide as the page, covering the hero, the floor just over the feet %s" % backdrop.get_rect())
 	await create_timer(0.4).timeout
 	var paper: Control = profile.find_child("Paper", true, false)
 	verify(is_equal_approx(paper.position.y, 300.0) and is_equal_approx(paper.modulate.a, 1.0), "the paper rose to 300 and faded in")
@@ -115,8 +138,12 @@ func _run() -> void:
 	var settings: Control = host.top()
 	verify(settings.get_script() == SettingsPage and settings.kind == Kind.SETTINGS and not profile.visible, "the gear opens Settings")
 	verify(row(settings, "Licenses") != null, "Settings lists Licenses")
-	for gone in ["TestOptions", "Language", "Notifications", "SignedInWith", "SignOut", "DeleteAccount", "HomeCity", "Version"]:
+	for gone in ["TestOptions", "Language", "Notifications", "SignedInWith", "HomeCity", "Version"]:
 		verify(row(settings, gone) == null, "no %s row in the dynamic farm's Settings" % gone)
+	var sign_out: Node = row(settings, "SignOut")
+	verify(row(settings, "DeleteAccount") != null and sign_out != null
+		and sign_out.get_global_rect().position.y > row(settings, "DeleteAccount").get_global_rect().end.y,
+		"signed in: Delete account, then Sign out at the foot (C-293)")
 	# C-242: the dynamic farm's own Privacy Policy, first in Legal once its page is up; C-255: it is up, so the row shows.
 	var Host: GDScript = host.get_script()
 	verify(Host.PRIVACY_URL == "https://gensen.app/privacy-dynamic-farm" and Host.PRIVACY_URL != load("res://modules/p0/p0_legal.gd").PRIVACY_ANDROID,
@@ -182,6 +209,7 @@ func _run() -> void:
 	# The dressing room over the map: Done saves the outfit, the profile comes back with Look saved.
 	var room: Node = host.edit_look()
 	verify(room != null and router.top_instance() == room, "Edit look opens the existing dressing room")
+	verify(room.room_background.texture == backdrop.texture, "on the same background as the profile (C-293)")
 	verify(not host.visible and map._suspended, "the profile hides and the map is suspended under it")
 	await idle(room.rig)
 	var before: String = room.rig.current_config().slots[&"cloth"]
@@ -271,6 +299,7 @@ func _run() -> void:
 	DirAccess.remove_absolute("user://test_parcel_profile")
 	avatar.store.base_dir = saved_store
 	avatar.user_id = saved_user
+	net.account.token = token_was; net.account.user_id = user_was
 	TranslationServer.set_locale(locale)
 	print("PARCEL PROFILE ", checks - failures, "/", checks)
 	quit(1 if failures else 0)

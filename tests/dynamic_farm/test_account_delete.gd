@@ -3,6 +3,8 @@ extends SceneTree
 ## scene (no native map: the map stops after building its panels), with Net on a scripted transport. Keep my account,
 ## ✕ and Android Back delete nothing; a wrong password keeps the account; deleted, no guest sign-in, the profile closes
 ## and the sign-in panel comes back with its line. Back from the parcel without the account: the same panel. Headless.
+## C-293: Settings › Sign out, the last thing on the page under Delete account: asked first; Cancel, the scrim and Back
+## keep the account; Sign out revokes the token, no guest sign-in, the profile closes and the plain sign-in panel comes.
 const ACCOUNT_RESTORE := "sensen/dynamic_farm/account_restore"
 var checks := 0
 var failures := 0
@@ -55,6 +57,7 @@ func _run() -> void:
 		{"status": 401, "json": {"code": "INVALID_CREDENTIALS"}},
 		{"status": 200, "json": {"ok": true, "deleted": true}},
 		{"status": 200, "json": {"ok": true, "deleted": true}},
+		{"status": 200, "json": {"ok": true}},
 	])
 	net.use_transport(t.callable(), "https://example.test/v1", "user://test_account_delete.json")
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
@@ -77,8 +80,13 @@ func _run() -> void:
 	verify(policy != null and licenses != null and policy.get_parent() == licenses.get_parent()
 		and policy.get_index() < licenses.get_index() and not policy.get_parent().is_ancestor_of(row),
 		"Legal keeps Privacy Policy, then Licenses, above Delete account (C-255)")
-	verify(settings.find_child("SignOut", true, false) == null and settings.find_child("SignedInWith", true, false) == null,
-		"no Sign out or Signed in with here: they stay on the map's account chip")
+	var out: Node = settings.find_child("SignOut", true, false)
+	verify(out is UiCommandButton and out.is_visible_in_tree() and out.label == "Sign out" and out.kind == UiCommandButton.Kind.SECONDARY,
+		"signed in: Settings has the outlined Sign out (C-293)")
+	verify(out.get_parent() == settings.body.get_child(settings.body.get_child_count() - 1)
+		and out.get_index() == out.get_parent().get_child_count() - 1, "the last thing in Settings")
+	verify(out.get_global_rect().position.y - row.get_global_rect().end.y >= 12.0 - 0.5, "12 under Delete account")
+	verify(settings.find_child("SignedInWith", true, false) == null, "no Signed in with row")
 	verify(row.find_child("Title", true, false).text == "Delete account" and row.find_child("Line", true, false) == null,
 		"the row reads Delete account, no line under it (C-243#9)")
 
@@ -154,6 +162,48 @@ func _run() -> void:
 	map.resume(); await frames()
 	gate = gate_panel(map)
 	verify(map._gated and gate != null and not gate._subtitle.visible, "account gone otherwise: the plain sign-in panel")
+	sign_in_locally(net)
+	gate.dismiss(); await frames()
+
+	# C-293: Settings › Sign out. Cancel, the scrim and Back keep the account; nothing is sent.
+	var sent := t.requests.size()
+	host = await open_settings(map)
+	settings = host.top()
+	out = settings.find_child("SignOut", true, false)
+	out.activated.emit(); await process_frame
+	var ask: Control = host._sign_out_card
+	verify(ask != null and ask.is_visible_in_tree() and host.top() == settings, "Sign out asks first, over Settings")
+	verify(ask.card.find_child("Title", true, false).text == "Sign out on this phone?" and not ask.card.find_child("Body", true, false).visible
+		and ask.move.label == "Sign out" and ask.cancel.label == "Cancel", "Sign out on this phone? · Sign out · Cancel")
+	ask.cancel.activated.emit(); await frames()
+	verify(not is_instance_valid(ask) and host.top() == settings and map._profile == host, "Cancel: back on Settings")
+	ask = host.confirm_sign_out()
+	ask.cancelled.emit(); await frames()
+	verify(not is_instance_valid(ask) and host.top() == settings, "the scrim: the same")
+	ask = host.confirm_sign_out()
+	verify(map.is_back_navigation_locked(), "Android Back is the profile's")
+	await frames()
+	verify(not is_instance_valid(ask) and host.top() == settings and map._profile == host, "Back closes the question only")
+	verify(t.requests.size() == sent and net.account.signed_in(), "nothing sent, still signed in")
+	# Sign out: the token is revoked, no guest sign-in, the pages close, the plain sign-in panel comes.
+	var closed := [false]
+	host.signed_out.connect(func(): closed[0] = true)
+	ask = host.confirm_sign_out()
+	ask.move.activated.emit()
+	verify(ask.move.phase == CommandLifecycle.State.PENDING, "Sign out on its way: its key in flight")
+	ask.cancelled.emit(); verify(is_instance_valid(ask), "and Cancel waits for it")
+	for i in 60:
+		if closed[0]: break
+		await process_frame
+	await frames()
+	verify(t.requests.size() == sent + 1 and t.requests[sent].method == "DELETE" and str(t.requests[sent].url).ends_with("/auth/token"),
+		"the phone's token is revoked")
+	verify(not net.account.signed_in() and not net.deleted_here and not FileAccess.file_exists("user://test_account_delete.json"),
+		"signed out on this phone")
+	verify(closed[0] and map._profile == null and not is_instance_valid(host), "the profile closes")
+	gate = gate_panel(map)
+	verify(map._gated and gate != null and gate.mode == "sign_in" and not gate._subtitle.visible, "the plain sign-in panel stands over the map")
+	verify(t.requests.size() == sent + 1, "no guest sign-in afterwards (C-146)")
 	sign_in_locally(net)
 	gate.dismiss(); await frames()
 

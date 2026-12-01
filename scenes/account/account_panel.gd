@@ -16,10 +16,16 @@ signal closed(signed_in: bool)
 const MODES := ["sign_in", "sign_up", "forgot", "verify", "profile", "password", "account", "delete"]
 const MONTHS := ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 const MIN_AGE := 13
+## Birthday lists (SEN-C-320): at most this many rows tall, the rest scrolls (option_rows.gd).
+const BIRTHDAY_ROWS := 6
+## With no year picked, the year list opens on the year someone this old was born (this year − 25), not at its top;
+## nothing is picked by opening it.
+const BIRTHDAY_REST_AGE := 25
 ## Lines kept free for the status message; the longest current message wraps to two at the narrowest width.
 const STATUS_LINES := 2
 ## UI v3 look (C-106, C-85 ④): the dynamic farm map opens the panel with it; see account_v3_look.gd.
 const Look := preload("res://scenes/account/account_v3_look.gd")
+const OptionRows := preload("res://scenes/account/option_rows.gd")
 const HERO := "res://assets/ui/v3/hero/hero_signin.png"
 const BUSY_DOTS := "• • •"
 ## Step links drawn as text links in the v3 look; the other secondary actions are white keys.
@@ -126,6 +132,9 @@ func _ready() -> void:
 	for y in range(this_year - MIN_AGE, this_year - 121, -1): years.append(str(y))
 	_year = _option("Year", years, _birthday)
 	for o in [_month, _day, _year]: o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	OptionRows.limit(_month, BIRTHDAY_ROWS)
+	OptionRows.limit(_day, BIRTHDAY_ROWS)
+	OptionRows.limit(_year, BIRTHDAY_ROWS, func(): return _year_item(this_year - BIRTHDAY_REST_AGE))
 	_show_passwords = CheckBox.new()
 	_show_passwords.name = "ShowPasswords"
 	_show_passwords.text = _t("Show passwords")
@@ -832,6 +841,12 @@ func _after_sign_in() -> void:
 func _selected_gender() -> String:
 	var i := _gender.selected
 	return "" if i <= 0 else str(AccountSession.GENDERS[i - 1][0])
+
+## The year list's item for `y` (0, the placeholder, if the list has no such year).
+func _year_item(y: int) -> int:
+	for i in range(1, _year.item_count):
+		if _year.get_item_text(i) == str(y): return i
+	return 0
 
 ## 生日三项要么全选要么全空；返回 "YYYY-MM-DD"、"" 或 null（不完整）。
 func _selected_birthday() -> Variant:
