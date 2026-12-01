@@ -1876,6 +1876,7 @@ func open_profile() -> Control:
 	_profile.closed.connect(_profile_closed)
 	# C-243: Settings › Delete account on the parcel: back to the map, which shows the sign-in panel.
 	_profile.account_deleted.connect(_request_back)
+	_profile.signed_out.connect(_request_back)   # C-293: Settings › Sign out, likewise
 	_profile.tree_exited.connect(_profile_layer.queue_free)   # its layer goes when its pages have faded out
 	_controls.process_mode = Node.PROCESS_MODE_DISABLED
 	var profile := _profile

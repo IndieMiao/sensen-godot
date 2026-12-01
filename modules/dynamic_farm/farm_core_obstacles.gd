@@ -32,6 +32,8 @@ static func plan(data: Dictionary, walk: RefCounted, inventory: Dictionary, reci
 	var layout := []
 	var signature := PackedStringArray()
 	var blocking := {}
+	# Whether open ground is all joined (_keeps_open); accepted props keep it so.
+	var graph := {}
 	# Cells under or beside a tree: no other prop may take them.
 	var taken := {}
 	for role: String in ORDER:
@@ -59,7 +61,7 @@ static func plan(data: Dictionary, walk: RefCounted, inventory: Dictionary, reci
 					cells = _block(at, size, data, walk, taken)
 					transform = _fit_block(record, cells, walk, spec.scale, rng)
 				if not cells.is_empty() and not taken.has(at) and (size == 1 or _inside_ring(record, transform, cells, data, walk)) \
-						and (not bool(record.collision_proxy.solid) or _keeps_open(cells, data, walk, blocking)):
+						and (not bool(record.collision_proxy.solid) or _keeps_open(cells, data, walk, blocking, graph)):
 					candidates[pick] = candidates[index]
 					candidates[index] = at
 					break
@@ -124,9 +126,49 @@ static func _inside_ring(record: Dictionary, transform: Transform3D, cells: Arra
 
 ## A blocking prop fills its cells and reaches a little into the neighbours, so it
 ## needs open ground all around and must leave every remaining cell connected.
-static func _keeps_open(cells: Array[Vector2i], data: Dictionary, walk: RefCounted, blocking: Dictionary) -> bool:
+## C-337: the whole open ground is flooded once (`graph`); after that every accepted prop
+## has kept it joined, so the remaining cells stay joined iff the open cells beside
+## `cells` still reach one another (their ring is open, so this flood stops at once).
+## Same answer as flooding the whole parcel for every candidate, which took most of the plan.
+static func _keeps_open(cells: Array[Vector2i], data: Dictionary, walk: RefCounted, blocking: Dictionary,
+		graph: Dictionary) -> bool:
 	for cell: Vector2i in _ring(cells):
 		if not walk.clear_cell(cell) or blocking.has(cell): return false
+	var spawn_open: bool = walk.clear_cell(data.spawn) and not blocking.has(data.spawn) and not cells.has(data.spawn)
+	if not spawn_open:
+		return _floods_all(cells, data, walk, blocking)
+	if not graph.has("joined"):
+		graph.joined = _floods_all([] as Array[Vector2i], data, walk, blocking)
+	# Ground already split stays split: the cells' own part keeps their open ring.
+	if not graph.joined: return false
+	var inside := {}
+	for cell: Vector2i in cells: inside[cell] = true
+	var targets := {}
+	for cell: Vector2i in cells:
+		for offset: Vector2i in walk.NEIGHBORS:
+			var next: Vector2i = cell + offset
+			if not inside.has(next) and walk.clear_cell(next) and not blocking.has(next): targets[next] = true
+	if targets.size() <= 1: return true
+	var start: Vector2i = targets.keys()[0]
+	var queue: Array[Vector2i] = [start]
+	var seen := {start: true}
+	var found := 1
+	var index := 0
+	while index < queue.size():
+		var at := queue[index]
+		index += 1
+		for offset: Vector2i in walk.NEIGHBORS:
+			var next: Vector2i = at + offset
+			if not seen.has(next) and not inside.has(next) and walk.clear_cell(next) and not blocking.has(next):
+				seen[next] = true
+				queue.append(next)
+				if targets.has(next):
+					found += 1
+					if found == targets.size(): return true
+	return false
+
+## The original whole-parcel check: with `cells` blocked too, every open cell is reached from spawn.
+static func _floods_all(cells: Array[Vector2i], data: Dictionary, walk: RefCounted, blocking: Dictionary) -> bool:
 	for cell: Vector2i in cells: blocking[cell] = true
 	var open := 0
 	for cell: Vector2i in data.by_cell:
