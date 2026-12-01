@@ -19,6 +19,9 @@ var loader: PartLoader
 var user_id := "local"
 ## The parts warm_saved_outfit last asked for.
 var _warming: Array[String] = []
+## warm_rig's read of BASE_RIG_SCENE while under way, and the rig scene once read (kept for every later rig).
+var _rig_warming := false
+var _rig_scene: PackedScene
 
 func _ready() -> void:
 	catalog = PartCatalog.load_from_file(MANIFEST_PATH)
@@ -38,7 +41,9 @@ func _ready() -> void:
 	add_child(loader)
 
 func create_rig() -> AvatarRig:
-	var rig := (load(BASE_RIG_SCENE) as PackedScene).instantiate() as AvatarRig
+	_take_rig_scene()
+	var packed := _rig_scene if _rig_scene != null else load(BASE_RIG_SCENE) as PackedScene
+	var rig := packed.instantiate() as AvatarRig
 	rig.setup(loader)
 	rig.add_child(RigActivity.new())
 	BlobShadow.attach(rig)
@@ -103,6 +108,27 @@ func _log_warmed(asked: Array[String]) -> void:
 ## Whether a part warm_saved_outfit asked for is still loading (once each is cached or has failed, false).
 func warming() -> bool:
 	return loader != null and _warming.any(func(id: String): return loader.loading(id))
+
+## C-289: starts reading the base rig (its skeleton and animations) on the loader's threads for a scene that creates
+## one shortly; create_rig takes it. On a cold start it is about 0.15 s of a tablet's main thread. Not under
+## Compatibility (AppRouter.sync_loads), nor once it is read.
+func warm_rig() -> void:
+	var router := get_node_or_null("/root/AppRouter")
+	if _rig_warming or _rig_scene != null or (router != null and router.sync_loads): return
+	_rig_warming = ResourceLoader.load_threaded_request(BASE_RIG_SCENE, "PackedScene") == OK
+
+## Whether the rig warm_rig asked for is still being read (create_rig would wait for it).
+func rig_warming() -> bool:
+	if _rig_warming and ResourceLoader.load_threaded_get_status(BASE_RIG_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		return true
+	_take_rig_scene()
+	return false
+
+## Takes warm_rig's read once it is done (waits for it if not), so the scene stays loaded.
+func _take_rig_scene() -> void:
+	if not _rig_warming: return
+	_rig_warming = false
+	_rig_scene = ResourceLoader.load_threaded_get(BASE_RIG_SCENE) as PackedScene
 
 ## Local player rigs follow committed outfits; editor drafts and remote rigs do not.
 func follow_saved_outfit(rig: AvatarRig) -> void:

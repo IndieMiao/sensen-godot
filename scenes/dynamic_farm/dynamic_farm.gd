@@ -173,6 +173,10 @@ var _task_out := []
 var _stage_waiting := false
 ## What the layout made still waiting for its frame (_next_stage), freed if the scene goes first.
 var _unplaced := {}
+## Parts put in the scene hidden, shown a few a frame from the next stage on (_place), and what they are drawn with
+## that has been shown once already (_show_placed).
+var _hidden: Array[Node3D] = []
+var _shown_looks := {}
 ## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
 ## leaving never waits for one on the main thread.
 static var _orphan_tasks: Array = []
@@ -247,6 +251,9 @@ func _ready() -> void:
 		_fail("This farm has no safe arrival point.")
 		return
 	_mark("layout")
+	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
+	var avatar := get_tree().root.get_node_or_null("Avatar")
+	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
 	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
 	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
 		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -269,7 +276,8 @@ func _ready() -> void:
 	_setup_world()
 	_focus = _walk.position
 	_place_camera()
-	# The sky's and the sun's first draw, the ground's, then the scenery's, each in a frame of its own (_next_stage).
+	# The sky's and the sun's first draw, the ground's, then the scenery's, each in frames of their own (_next_stage,
+	# _place).
 	_unplaced = {"ground": laid.ground, "meadow": laid.meadow, "art": art, "core_art": core_art}
 	await _next_stage()
 	if _failed:
@@ -277,12 +285,13 @@ func _ready() -> void:
 		return
 	_mark("ground")
 	_ground = laid.ground
-	add_child(_ground)
-	_ground_paint = GroundPaint.new(_data)
+	_place(_ground)
+	_ground_paint = laid.paint
 	for chunk: Dictionary in _ground.get_meta("shade_chunks"):
 		for part: MeshInstance3D in chunk.meshes:
 			part.material_override.set_shader_parameter("field_mask", _ground_paint.texture)
 	_placement_grid = _ground.find_children("CoreGrid_*", "MeshInstance3D", false, false)
+	_mark("ground_in")
 	_unplaced = {"meadow": laid.meadow, "art": art, "core_art": core_art}
 	await _next_stage()
 	_unplaced = {}
@@ -290,11 +299,11 @@ func _ready() -> void:
 		_free_laid(laid)
 		return
 	_mark("scenery")
-	add_child(laid.meadow)
+	_place(laid.meadow)
 	_props = art.root
-	add_child(_props)
+	_place(_props)
 	core_art.root.name = "CoreObstacles"
-	add_child(core_art.root)
+	_place(core_art.root)
 	if _args.get("own_parcel") == true:
 		_farming = Farming.new()
 		_farming.name = "ParcelFarming"
@@ -314,12 +323,15 @@ func _ready() -> void:
 	_actor.name = "PreviewPlayer"
 	_actor.position = _walk.position
 	add_child(_actor)
+	_mark("scenery_in")
 	await _next_stage()
 	if _failed: return
-	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
+	while avatar.has_method("rig_warming") and avatar.rig_warming():
+		await _next_stage()
+		if _failed: return
 	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
@@ -335,6 +347,7 @@ func _ready() -> void:
 	_focus = _actor.position
 	_place_camera()
 	_facing = Vector3(_camera.global_basis.z.x, 0, _camera.global_basis.z.z).normalized()
+	_mark("rig_in")
 	if _farming != null:
 		var store = _args.get("farm_store")
 		if not store is RefCounted or not store.has_method("enter") or not store.has_method("send"):
@@ -349,6 +362,7 @@ func _ready() -> void:
 		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
 			"drawn": core_art.drawn}, store, _canvas,
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn}, not _staged())
+		_mark("farming_in")
 		if _staged():
 			# Its save asked for now, read while the last frames are drawn (it opens when the scene is up).
 			_farming.prefetch_enter()
@@ -402,9 +416,9 @@ func _ready() -> void:
 		"layout_sha256":_edge_plan.get("layout_sha256",""),"covered_cells":_edge_plan.get("covered_cells",0),
 		"perimeter_cells":_edge_plan.get("perimeter_cells",0),"clusters":_edge_plan.get("clusters",[]).size()}
 
-## The parcel's scenery plan, its ground, meadow and scenery art: most of the build (about 1.3 s of a desktop's main
-## thread, many seconds of an emulator's; on a phone's first entry the art's models are also read and recoloured here,
-## C-289 W-1001), made out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
+## The parcel's scenery plan, its ground and its path paint, meadow and scenery art: most of the build (about 1.3 s of a
+## desktop's main thread, many seconds of an emulator's; on a phone's first entry the art's models are also read and
+## recoloured here, C-289 W-1001), made out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
 static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, delay_ms: int) -> Dictionary:
 	if delay_ms > 0: OS.delay_msec(delay_ms)
 	var plan := Scenery.plan(data, walk)
@@ -414,6 +428,8 @@ static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, dela
 	var marks := [["planned", Time.get_ticks_usec(), null]]
 	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
 		"meadow": Fieldkit.meadow(data, walk), "marks": marks}
+	# The ground's path paint (a 256² image walked cell by cell: about 0.2 s of a tablet's main thread, C-289).
+	laid.paint = GroundPaint.new(data)
 	marks.append(["ground_built", Time.get_ticks_usec(), null])
 	laid.art = Scenery.build(plan, walk, plan.recipe)
 	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
@@ -453,6 +469,58 @@ func _next_stage() -> void:
 	if not _staged(): return
 	_stage_waiting = true
 	await _stage_drawn
+	while not _hidden.is_empty():
+		_show_placed()
+		_stage_waiting = true
+		await _stage_drawn
+
+## C-289 (W-1001 V-1113): puts `node` in the scene; for the host (_staged) its parts are hidden and shown by the next
+## stage a few a frame (_show_placed). The first draw of a material is the costly one: while the pipeline cache has
+## not got it yet (an install's first entry), 0.15–0.35 s of a tablet's main thread for each, so a frame brings in at
+## most one new one. Else shown at once. Parts hidden of themselves stay hidden.
+func _place(node: Node3D) -> void:
+	add_child(node)
+	if not _staged(): return
+	for part in node.get_children():
+		if part is Node3D and part.visible:
+			part.visible = false
+			_hidden.append(part)
+
+## Shows the hidden parts drawn only with what has been shown already, and the first one bringing something new.
+func _show_placed() -> void:
+	var waiting: Array[Node3D] = []
+	var brought := false
+	for part in _hidden:
+		if not is_instance_valid(part): continue
+		var looks := _looks(part)
+		var fresh := looks.any(func(look: String) -> bool: return not _shown_looks.has(look))
+		if fresh and brought:
+			waiting.append(part)
+			continue
+		if fresh:
+			brought = true
+			for look in looks: _shown_looks[look] = true
+		part.visible = true
+	_hidden = waiting
+
+## What `part` is drawn with, as far as its pipelines go: each mesh's kind (instanced or not, casting shadows or not)
+## and shader (a ShaderMaterial's) or material.
+static func _looks(part: Node3D) -> Array[String]:
+	var looks: Array[String] = []
+	var drawn: Array = part.find_children("*", "GeometryInstance3D", true, false)
+	if part is GeometryInstance3D: drawn.append(part)
+	for geometry: GeometryInstance3D in drawn:
+		var mesh: Mesh = geometry.multimesh.mesh if geometry is MultiMeshInstance3D and geometry.multimesh != null \
+			else geometry.mesh if geometry is MeshInstance3D else null
+		var materials: Array = [geometry.material_override]
+		if materials[0] == null and mesh != null:
+			materials = range(mesh.get_surface_count()).map(func(i: int): return geometry.get_active_material(i) \
+				if geometry is MeshInstance3D else mesh.surface_get_material(i))
+		for material in materials:
+			var source: Object = material.shader if material is ShaderMaterial and material.shader != null else material
+			var id := source.get_instance_id() if source != null else 0
+			looks.append("%s %d %d" % [geometry.get_class(), id, geometry.cast_shadow])
+	return looks
 
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:

@@ -2,7 +2,8 @@ extends SceneTree
 ## C-289: the parcel the host opens (dynamic_farm.STAGED_BUILD) lays itself out on a worker thread, frames going on
 ## meanwhile (the host's loading layer moves), into the same parcel as the one-frame build tests and tools still get.
 ## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player; one's own farm's
-## set-up, then its controls, its save asked for before it is up.
+## set-up, then its controls, its save asked for before it is up. The ground's and the scenery's pieces come in hidden
+## and are shown a few a frame, each frame at most one bringing a material not drawn before.
 ## Freed while it works, its thread is waited for and nothing comes up; freed before its scenery is placed, that goes too.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 var _packed: PackedScene
@@ -58,20 +59,33 @@ func _run() -> void:
 	var staged := _scene(raw, true)
 	root.add_child(staged)
 	_check(staged._ground == null and staged._task >= 0, "for the host, add_child returns with the layout on a worker thread")
-	# The frame each part comes in at.
+	# The frame each part comes in at, and whether the ground's pieces were all hidden then.
 	var at := {}
 	var waited := 0
+	var ground_hidden := false
 	while staged.loading() and waited < 3000:
 		for part in ["_ground", "_props", "_rig"]:
-			if not at.has(part) and staged.get(part) != null: at[part] = waited
+			if not at.has(part) and staged.get(part) != null:
+				at[part] = waited
+				if part == "_ground": ground_hidden = staged._ground.get_children().all(func(piece): return not piece.visible)
 		await process_frame
 		waited += 1
 	_check(waited > 1 and staged._ready_sent and not staged._failed, "frames go on while it is laid out, then it comes up (%d)" % waited)
 	_check(at.get("_ground", -1) >= 0 and at.get("_props", -1) > at._ground and at.get("_rig", -1) > at._props,
 		"after the layout the ground, the scenery and the player each come in a later frame (%s)" % str(at))
 	var stages: Array = staged.load_marks.map(func(mark: Array): return mark[0])
-	_check(stages.slice(0, 9) == ["ready", "layout", "planned", "ground_built", "art_built", "laid", "ground", "scenery", "rig"],
-		"its stages in order, the worker's among them (%s)" % str(stages))
+	_check(stages.slice(0, 12) == ["ready", "layout", "planned", "ground_built", "art_built", "laid", "ground", "ground_in",
+		"scenery", "scenery_in", "rig", "rig_in"], "its stages in order, the worker's among them (%s)" % str(stages))
+	_check(ground_hidden, "the ground's pieces come in hidden")
+	var shown := func(scene: Node3D) -> Array:
+		var flags := []
+		for parent in [scene._ground, scene._props]: flags.append(parent.get_children().map(func(piece): return piece.visible))
+		return flags
+	_check(staged._hidden.is_empty() and shown.call(staged) == shown.call(whole),
+		"once up, the ground's and the scenery's pieces are shown as built directly (those hidden of themselves stay hidden)")
+	var avatar := root.get_node("Avatar")
+	_check(avatar._rig_scene != null and not avatar._rig_warming,
+		"the player's rig was read on the loader's threads and kept")
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
@@ -79,6 +93,7 @@ func _run() -> void:
 		"its ground is in the scene, in as many pieces")
 	whole.queue_free(); staged.queue_free()
 	await process_frame
+	_test_show_placed(raw)
 	# Back while it is laid out (held there 1 s): the scene goes at once, without waiting for its worker on the main
 	# thread; the layout is taken and its ground freed once it finishes. Nothing comes up.
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
@@ -144,3 +159,32 @@ func _run() -> void:
 	DirAccess.remove_absolute(dir)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
+## new ones; a piece hidden of itself is left hidden.
+func _test_show_placed(raw: Dictionary) -> void:
+	var scene := _scene(raw, true)
+	var materials := [StandardMaterial3D.new(), StandardMaterial3D.new(), StandardMaterial3D.new()]
+	var group := Node3D.new()
+	var pieces := []
+	for i in [0, 0, 1, 0, 2, 1]:
+		var piece := MeshInstance3D.new()
+		piece.mesh = BoxMesh.new()
+		piece.material_override = materials[i]
+		group.add_child(piece)
+		pieces.append(piece)
+	var off := MeshInstance3D.new()
+	off.visible = false
+	group.add_child(off)
+	scene._place(group)
+	_check(group.visible and pieces.all(func(piece): return not piece.visible),
+		"placed for the host, its pieces are hidden")
+	var steps := []
+	for step in 4:
+		scene._show_placed()
+		steps.append(pieces.map(func(piece): return piece.visible))
+	_check(steps == [[true, true, false, true, false, false], [true, true, true, true, false, true],
+		[true, true, true, true, true, true], [true, true, true, true, true, true]],
+		"shown a material at a time, with every piece already drawn with it (%s)" % str(steps))
+	_check(not off.visible and scene._hidden.is_empty(), "a piece hidden of itself stays hidden")
+	scene.free()
