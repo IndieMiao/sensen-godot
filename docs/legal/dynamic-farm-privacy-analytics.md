@@ -1,4 +1,4 @@
-# 动态农场隐私政策：产品分析一节（Mixpanel）
+# Gensen 隐私政策（动态农场 App）：产品分析一节（Mixpanel）
 
 SEN-C-204。玩家可见文本已由 PM 按 SEN-C-45 定稿（SEN-C-204#12），交所有者本人确认后才能合入；合入不等于发布，网页发布另走所有者批准。
 
@@ -7,9 +7,9 @@ SEN-C-204。玩家可见文本已由 PM 按 SEN-C-45 定稿（SEN-C-204#12），
 - 线上只有两份，托管在 gensen.app，源文件不在本仓库：
   - 安卓：https://gensen.app/privacy-android（`modules/p0/p0_legal.gd` 的 `PRIVACY_ANDROID`，生效日期 2026-11-13）
   - iOS：https://gensen.app/privacy（`PRIVACY_IOS`）
-- 这两份写的是 Gensen App（P0 演示服）：不用注册、手机生成随机玩家 ID，并写明“no third-party analytics”。Gensen App 连的不是动态农场正式服，不会给 Mixpanel 上报，所以这两份不用改。
-- 动态农场 App（`com.gensen.mapfarm`，连 `https://farm.sensenjoy.cn/dynamicfarm/v1`）还没有自己的隐私政策：要邮箱或 Google 账号，设置里只有 Licenses，没有 Privacy Policy 入口（`scenes/dynamic_farm/parcel_profile.gd`）。
-- Mixpanel 只会在动态农场正式服打开（`server/deploy/dynamicfarm/README.md`“产品分析（Mixpanel）”），所以下面这一节放进动态农场的隐私政策。本卡只写这一节，不写整份政策。
+- 这两份写的是 P0 的 Gensen App（P0 演示服）：不用注册、手机生成随机玩家 ID，并写明“no third-party analytics”。它连的不是动态农场正式服，不会给 Mixpanel 上报，所以这两份不用改。
+- 动态农场 App（Play 上的应用名 Gensen，`com.gensen.mapfarm`，连 `https://farm.sensenjoy.cn/dynamicfarm/v1`）还没有自己的隐私政策：要邮箱或 Google 账号，设置里只有 Licenses，没有 Privacy Policy 入口（`scenes/dynamic_farm/parcel_profile.gd`）。
+- Mixpanel 只会在动态农场正式服打开（`server/deploy/dynamicfarm/README.md`“产品分析（Mixpanel）”），所以下面这一节放进本应用的隐私政策。本卡只写这一节，不写整份政策。
 
 ## 依据
 
@@ -68,10 +68,10 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 ## 放进整份政策时要一起写的地方
 
-动态农场的整份政策和设置里的入口在 SEN-C-242 写（`docs/legal/dynamic-farm-privacy.md`），和这一节对齐：
+本应用的整份政策和设置里的入口在 SEN-C-242 写（`docs/legal/dynamic-farm-privacy.md`），和这一节对齐：
 
 - “我们使用的服务”表加一行：Mixpanel（美国公司）｜产品分析｜上面列的游戏记录和账号内部编号，不含邮箱、IP 和位置坐标。
 - “存放在哪里”写上：分析数据由 Mixpanel 存在美国。
 - “保留多久”写上：分析数据保留到删除账号；删号后请求 Mixpanel 删除，30 天内删完。
 - “删除数据”写上：删除账号也会请求删除 Mixpanel 里的分析数据。
-- 简要说明里不能写“没有第三方统计服务”（Gensen App 政策里有这句，不能照搬）。
+- 简要说明里不能写“没有第三方统计服务”（P0 的 Gensen App 政策里有这句，不能照搬）。
