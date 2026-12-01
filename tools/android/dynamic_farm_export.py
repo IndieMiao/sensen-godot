@@ -24,8 +24,10 @@ import sys
 PACKAGE = 'com.gensen.mapfarm'
 INTERNAL_PACKAGE = 'com.gensen.mapfarm.internal'
 PACKAGES = {'dynamic-farm': PACKAGE, 'dynamic-farm-internal': INTERNAL_PACKAGE, 'dynamic-farm-release': PACKAGE}
+# The release package shows the owner's Google Play app name (C-283, the owner's C-1#381: "需要使用Gensen这个名字");
+# the preview and internal packages keep theirs.
 NAMES = {'dynamic-farm': 'Dynamic Farm Preview', 'dynamic-farm-internal': 'Dynamic Farm Internal',
-         'dynamic-farm-release': 'Dynamic Farm'}
+         'dynamic-farm-release': 'Gensen'}
 # Delivered file names: <prefix>-<version name>-<version code>-<commit 8>-<unsigned|signed>.apk (C-142).
 FILE_PREFIXES = {'dynamic-farm': 'mapfarm-preview', 'dynamic-farm-internal': 'mapfarm-internal',
                  'dynamic-farm-release': 'mapfarm'}
