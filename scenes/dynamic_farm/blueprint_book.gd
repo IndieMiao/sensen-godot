@@ -85,7 +85,24 @@ func _add_arrange(shown: bool) -> void:
 	arrange_key.activated.connect(func(): if not closing: arrange_requested.emit())
 	add_child(arrange_key)
 
+## C-302 (D5, V-1179): back from a placement's Cancel the list returns to where it was scrolled. The list has its full
+## height only after its cards (and their wrapping NEED-TILE rows) are laid out, so the wanted position is applied again
+## each time the scroll's range changes, until it is reached or the player drags the list.
+var _want_scroll := -1
+
+func scroll_to(at: int) -> void:
+	_want_scroll = at if scroll != null and at > 0 else -1
+	_apply_scroll()
+
+func _apply_scroll() -> void:
+	if _want_scroll < 0 or scroll == null: return
+	scroll.scroll_vertical = _want_scroll
+	if scroll.scroll_vertical >= _want_scroll: _want_scroll = -1
+
 func _ready() -> void:
+	if scroll != null:
+		scroll.get_v_scroll_bar().changed.connect(_apply_scroll)
+		scroll.scroll_started.connect(func(): _want_scroll = -1)   # the player's own drag wins
 	get_viewport().size_changed.connect(_fit_scroll)
 	_fit_scroll()
 	# A materials row (an HFlowContainer) knows how many lines it wraps to only after its first layout; the list's

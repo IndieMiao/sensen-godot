@@ -173,7 +173,13 @@ func _any_order() -> void:
 	_check(farming.bag_open() and farming.bag_tab == "items", "the Seeds end opens Items")
 	farming.close_bag()
 	await process_frame
-	# The well first: its preview, the chip naming it; Cancel goes back to the Blueprints page.
+	# The well first: its preview, the chip naming it; Cancel goes back to the Blueprints page where it was scrolled (D5).
+	scene.open_book()
+	for _i in 3: await process_frame
+	var bar: ScrollBar = scene._book.scroll.get_v_scroll_bar()
+	var bottom := int(bar.max_value - bar.page)
+	scene._book.scroll.scroll_vertical = bottom
+	_check(bottom > 0 and scene._book.scroll.scroll_vertical == bottom, "the page's list scrolls to its end (%d)" % bottom)
 	_check(await _place("well"), "the well's Place opens the well's preview, not the first card's")
 	_check(not farming.bag_open() and scene._placing_chip.visible and scene._placing_name.text == "Well", "the bag fades out; the chip under the avatar names the well")
 	_check(not farming._keys.visible and not farming._bar.visible, "the preview holds the screen")
@@ -181,6 +187,14 @@ func _any_order() -> void:
 	await process_frame
 	_check(scene._placement == null and scene.book_open() and farming.bag_tab == "blueprints" and not scene._placing_chip.visible,
 		"Cancel goes back to the bag's Blueprints page")
+	for _i in 5: await process_frame
+	_check(scene._book.scroll.scroll_vertical == bottom, "V-1179: back where the list was scrolled (%d, want %d)" % [scene._book.scroll.scroll_vertical, bottom])
+	# Android Back in the preview returns there too.
+	_check(await _place("well") and scene.close_modal() and scene.book_open(), "Back in the well's preview goes back to the page")
+	for _i in 5: await process_frame
+	_check(scene._book.scroll.scroll_vertical == bottom, "V-1179: Back too returns where it was scrolled (%d)" % scene._book.scroll.scroll_vertical)
+	scene.close_book()
+	await process_frame
 	# Android Back in a preview goes back to the page too; there it closes the bag.
 	await _place("cottage")
 	_check(scene.close_modal() and scene._placement == null and scene.book_open(), "Back in the cottage's preview goes back to the Blueprints page")

@@ -446,10 +446,7 @@ func blueprint_page() -> Control:
 	var page := Book.new(book_entries(), _thumb, not buildings_state().is_empty())
 	page.place_requested.connect(place_from_book)
 	page.arrange_requested.connect(begin_arrange)
-	if page.scroll != null and _book_scroll > 0:
-		var at := _book_scroll
-		# The list has its height once laid out; the scroll position waits for that frame.
-		(func(): if is_instance_valid(page) and page.scroll != null: page.scroll.scroll_vertical = at).call_deferred()
+	page.scroll_to(_book_scroll)   # D5: back from Cancel where it was (applied as the list gets its height)
 	_book_scroll = 0
 	return page
 
