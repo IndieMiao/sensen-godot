@@ -127,4 +127,79 @@ class ParcelPayloadTest {
         assertEquals("""["interpolate",["linear"],["zoom"],15,0,16.0,0.3]""", ParcelPayload.mapboxBuildingOpacity(16.0))
         assertEquals("""["interpolate",["linear"],["zoom"],15,0,15.5,0.3]""", ParcelPayload.mapboxBuildingOpacity(12.0))
     }
+
+    // C-311: the 3D buildings.
+    @Test fun candidateIsAnOptionalBoolean() {
+        val row = """{"block_id":"p-0132028","selected":false,"claimed":false,"own":false}"""
+        assertFalse(ParcelPayload.states("[$row]").getValue("p-0132028").candidate)
+        assertTrue(ParcelPayload.states("[${row.replace("}", ",\"candidate\":true}")}]").getValue("p-0132028").candidate)
+        assertFails { ParcelPayload.states("[${row.replace("}", ",\"candidate\":1}")}]") }
+        assertFalse(ParcelVisualState(candidate = true).empty, "an offered house is kept like any coloured one")
+    }
+    @Test fun extrudedBuildingsKeepTheirFlatColourAndOfferedHousesGetTheirOwn() {
+        val states = mapOf(
+            "p-1" to ParcelVisualState(own = true), "p-2" to ParcelVisualState(claimed = true),
+            "p-3" to ParcelVisualState(candidate = true), "p-4" to ParcelVisualState(candidate = true),
+            "p-5" to ParcelVisualState(selected = true, claimed = true),
+        )
+        val color = JsonParser.parseString(ParcelPayload.extrusionColor(states, "p-4")).asJsonArray
+        fun colorOf(id: String): String {
+            for (i in 2 until color.size() - 1 step 2) if (color[i].asJsonArray.any { it.asString == id }) return color[i + 1].asString
+            return color[color.size() - 1].asString
+        }
+        val base = ParcelPayload.BUILDING_3D_COLOR
+        assertEquals(ParcelPayload.over(ParcelPayload.OWN_COLOR, ParcelPayload.OWN_OPACITY, base), colorOf("p-1"))
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_OPACITY, base), colorOf("p-2"))
+        assertEquals(ParcelPayload.CANDIDATE_COLOR, colorOf("p-3"), "an offered free house has its own colour")
+        assertEquals(ParcelPayload.over(ParcelPayload.CLAIMABLE_COLOR, 0.65, base), colorOf("p-4"), "picked, it turns the claimable yellow")
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_SELECTED_OPACITY, base), colorOf("p-5"))
+        assertEquals(base, colorOf("p-9"), "everything else stands in the building paint")
+        val labels = (2 until color.size() - 1 step 2).flatMap { i -> color[i].asJsonArray.map { it.asString } }
+        assertEquals(labels.distinct(), labels, "each parcel in one branch only (Mapbox refuses repeated match labels)")
+        val colours = setOf(colorOf("p-1"), colorOf("p-2"), colorOf("p-3"), colorOf("p-4"), colorOf("p-5"), base)
+        assertEquals(6, colours.size, "own, someone else's, offered, claimable, selected and plain all differ")
+    }
+    @Test fun theSelectedParcelStandsTaller() {
+        val states = mapOf("p-1" to ParcelVisualState(selected = true, own = true), "p-2" to ParcelVisualState(own = true), "p-3" to ParcelVisualState(candidate = true))
+        assertEquals(setOf("p-1"), ParcelPayload.raised(states, ""))
+        assertEquals(setOf("p-1", "p-3"), ParcelPayload.raised(states, "p-3"))
+        assertEquals(setOf("p-1"), ParcelPayload.raised(states, "not-an-id"))
+        val height = JsonParser.parseString(ParcelPayload.extrusionHeight(states, "p-3")).asJsonArray
+        assertEquals("+", height[0].asString)
+        assertEquals("""["number",["feature-state","height"],9.0]""", height[1].toString(), "the matched Mapbox height, else 9 m")
+        val raise = height[2].asJsonArray
+        assertEquals(listOf("p-1", "p-3"), raise[2].asJsonArray.map { it.asString }); assertEquals(ParcelPayload.SELECTED_RAISE_M, raise[3].asDouble)
+        assertEquals(0.0, raise[4].asDouble)
+        val none = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "")).asJsonArray[2].asJsonArray
+        assertEquals("""["match",["get","block_id"],"",0.0,0.0]""", none.toString(), "still a valid expression with nothing selected")
+    }
+    @Test fun theBuildingsStandOnlyWhileTheMapIsTilted() {
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(0.0), "default flat map: no 3D layer")
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(0.5))
+        assertEquals(0.1, ParcelPayload.extrusionOpacity(1.0))
+        assertEquals(0.5, ParcelPayload.extrusionOpacity(5.5))
+        assertEquals(1.0, ParcelPayload.extrusionOpacity(10.0)); assertEquals(1.0, ParcelPayload.extrusionOpacity(70.0))
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(Double.NaN))
+        val steps = (0..700).map { ParcelPayload.extrusionOpacity(it / 10.0) }.distinct()
+        assertTrue(steps.size <= 11, "a pinch restyles the layer at most 11 times: $steps")
+    }
+    @Test fun lightsHaveNoShadowsAndLeaveFlatGroundAsItWas() {
+        val lights = JsonParser.parseString(ParcelPayload.LIGHTS).asJsonArray
+        val ambient = lights.first { it.asJsonObject.get("type").asString == "ambient" }.asJsonObject.getAsJsonObject("properties")
+        val sun = lights.first { it.asJsonObject.get("type").asString == "directional" }.asJsonObject.getAsJsonObject("properties")
+        assertFalse(sun.get("cast-shadows").asBoolean, "SEN-C-200 F: shadows turned the map black; off")
+        val polar = Math.toRadians(sun.getAsJsonArray("direction")[1].asDouble)
+        val up = (Math.cos(polar) + Math.sqrt(0.5)) / (1 + Math.sqrt(0.5))
+        val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * up
+        assertTrue(Math.abs(ground - 1.0) < 0.02, "flat ground lit about 1: $ground")
+    }
+    @Test fun blendsAColourOverTheBuildingPaint() {
+        assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")
+        assertEquals("#3E9B55", ParcelPayload.over(ParcelPayload.OWN_COLOR, 1.0, ParcelPayload.BUILDING_3D_COLOR))
+        assertEquals("#DED7D3", ParcelPayload.over(ParcelPayload.OWN_COLOR, 0.0, ParcelPayload.BUILDING_3D_COLOR))
+        assertEquals("#808080", ParcelPayload.over("#FFFFFF", 0.5, "#000000"))
+        // hsl(20, 15%, 85%) by the CSS formula.
+        val c = (1 - Math.abs(2 * 0.85 - 1)) * 0.15; val x = c * (1 - Math.abs((20.0 / 60) % 2 - 1)); val m = 0.85 - c / 2
+        assertEquals("#%02X%02X%02X".format(Math.round((c + m) * 255), Math.round((x + m) * 255), Math.round(m * 255)), ParcelPayload.BUILDING_3D_COLOR)
+    }
 }

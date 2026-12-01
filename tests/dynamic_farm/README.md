@@ -65,7 +65,7 @@ from r8's `index.geojson` by `server/tools/starter_zone_build.ts`: 4190 parcels,
 The map credits the OpenStreetMap buildings r8 adds (ODbL) beside the DataSF parcels.
 The service is ready; the complete 3D candidate still requires its own reviewed
 scene integration and actual package verification. The packager must take exact source config, not
-silently replace URL/hash. Include five native runtime Kotlin files (no *Test),
+silently replace URL/hash. Include six native runtime Kotlin files (no *Test),
 map/farm code from the same precise integration tree and the build-managed token.
 Android first; unsupported platforms show a clear message, without a fake map.
 

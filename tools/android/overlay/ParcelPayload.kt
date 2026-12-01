@@ -79,7 +79,9 @@ internal object ParcelPayload {
                 require(value.isJsonPrimitive && value.asJsonPrimitive.isBoolean)
                 return value.asBoolean
             }
-            result[id] = ParcelVisualState(bit("selected"), bit("claimed"), bit("own"))
+            // C-311: "candidate" is optional (false when absent), so a batch without it keeps its meaning.
+            val candidate = item.get("candidate")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false
+            result[id] = ParcelVisualState(bit("selected"), bit("claimed"), bit("own"), candidate)
         }
         return result
     }
@@ -141,6 +143,83 @@ internal object ParcelPayload {
         ids(states) { it.own && !it.selected } to OWN_OPACITY, ids(states) { it.own && it.selected } to OWN_SELECTED_OPACITY,
         ids(states) { it.claimed && !it.own && !it.selected } to TAKEN_OPACITY, ids(states) { it.claimed && !it.own && it.selected } to TAKEN_SELECTED_OPACITY,
     ), 0.0)
+
+    // C-311 (SEN-C-303#3, SEN-C-200 做法 A): the DataSF buildings standing up in 3D once the player tilts the map.
+    // Each colour is what the flat map shows for that building (its fill over the building paint), so a building keeps
+    // its colour when it stands up; a still-free house the starter offer lights (C-286) gets a colour of its own.
+    /** A selected building stands this much taller than its height (SEN-C-303#3 选中地块变 3D: 拉高变色). */
+    const val SELECTED_RAISE_M = 8.0
+    /** A building without a matched Mapbox height (see ParcelBuildingHeights): about three storeys. */
+    const val DEFAULT_HEIGHT_M = 9.0
+    /** C-286's offered houses in 3D: the deep gold of the ring on the lit house (UiTokens.COLOR_GOLD_DEEP family). */
+    const val CANDIDATE_COLOR = "#E9B43C"
+    /** The map stays flat (no 3D layer, no lights) below this pitch, and the buildings fade in up to [EXTRUSION_FULL_PITCH]. */
+    const val EXTRUSION_MIN_PITCH = 1.0
+    const val EXTRUSION_FULL_PITCH = 10.0
+    /** Feature-state key on the DataSF building source (promoteId block_id) holding the parcel's matched height. */
+    const val HEIGHT_STATE = "height"
+    /** `#rrggbb` of [color] at [opacity] over [under] (both `#rrggbb`). */
+    fun over(color: String, opacity: Double, under: String): String {
+        fun rgb(hex: String) = listOf(1, 3, 5).map { hex.substring(it, it + 2).toInt(16) }
+        val top = rgb(color); val bottom = rgb(under)
+        return "#" + top.indices.joinToString("") { "%02X".format(Math.round(top[it] * opacity + bottom[it] * (1 - opacity)).toInt()) }
+    }
+    /** Streets v12's building paint, hsl(20, 15%, 85%) as `#rrggbb`: the neutral 3D building and what the fills lie over. */
+    const val BUILDING_3D_COLOR = "#DED7D3"
+    /** One look per building, by priority: the claimable selection, own (deeper when selected), someone else's (deeper
+     *  when selected), an offered free house. Match labels must be unique, so each parcel lands in one group only. */
+    private fun extrusionGroups(states: Map<String, ParcelVisualState>, claimable: String): List<Pair<Set<String>, String>> {
+        val picked = if (validId(claimable)) claimable else ""
+        val groups = linkedMapOf(
+            "claimable" to mutableSetOf<String>(), "own_selected" to mutableSetOf(), "own" to mutableSetOf(),
+            "taken_selected" to mutableSetOf(), "taken" to mutableSetOf(), "candidate" to mutableSetOf(),
+        )
+        if (picked.isNotEmpty()) groups.getValue("claimable").add(picked)
+        for ((id, s) in states) {
+            if (id == picked) continue
+            val group = when {
+                s.own -> if (s.selected) "own_selected" else "own"
+                s.claimed -> if (s.selected) "taken_selected" else "taken"
+                s.candidate -> "candidate"
+                else -> null
+            }
+            if (group != null) groups.getValue(group).add(id)
+        }
+        val base = BUILDING_3D_COLOR
+        val colors = mapOf(
+            "claimable" to over(CLAIMABLE_COLOR, 0.65, base), "own_selected" to over(OWN_COLOR, OWN_SELECTED_OPACITY, base),
+            "own" to over(OWN_COLOR, OWN_OPACITY, base), "taken_selected" to over(TAKEN_COLOR, TAKEN_SELECTED_OPACITY, base),
+            "taken" to over(TAKEN_COLOR, TAKEN_OPACITY, base), "candidate" to CANDIDATE_COLOR,
+        )
+        return groups.map { (name, ids) -> ids to colors.getValue(name) }
+    }
+    /** fill-extrusion-color of the 3D building layer; [claimable] is the claimable selection's parcel ("" for none). */
+    fun extrusionColor(states: Map<String, ParcelVisualState>, claimable: String): String =
+        byParcel(extrusionGroups(states, claimable).map { it.first to it.second as Any }, BUILDING_3D_COLOR)
+    /** The parcels standing taller: the selected one (claimable, own or someone else's). */
+    fun raised(states: Map<String, ParcelVisualState>, claimable: String): Set<String> =
+        (states.filterValues { it.selected && (it.own || it.claimed) }.keys + listOfNotNull(claimable.takeIf { validId(it) })).toSet()
+    /** fill-extrusion-height: the parcel's matched Mapbox height (feature state) or [DEFAULT_HEIGHT_M], raised while selected. */
+    fun extrusionHeight(states: Map<String, ParcelVisualState>, claimable: String): String {
+        val height = """["number",["feature-state","$HEIGHT_STATE"],$DEFAULT_HEIGHT_M]"""
+        return """["+",$height,${byParcel(listOf(raised(states, claimable) to SELECTED_RAISE_M), 0.0)}]"""
+    }
+    /** fill-extrusion-opacity for a camera pitch: 0 (layer hidden) while flat, fading in to 1 by [EXTRUSION_FULL_PITCH],
+     *  in steps of 0.1 so a pinch does not restyle the layer every frame. */
+    fun extrusionOpacity(pitch: Double): Double {
+        if (!pitch.isFinite() || pitch < EXTRUSION_MIN_PITCH) return 0.0
+        val t = (pitch - EXTRUSION_MIN_PITCH) / (EXTRUSION_FULL_PITCH - EXTRUSION_MIN_PITCH)
+        return (Math.round(t.coerceIn(0.0, 1.0) * 10) / 10.0).coerceAtLeast(0.1)
+    }
+    /**
+     * The 3D lights while the buildings stand (no shadows: SEN-C-200 F, the map went black with them). Flat ground and
+     * roofs get ambient + directional ≈ 1 (Mapbox's lit factor for an up-facing surface with the sun 40° off vertical is
+     * (cos 40° + 0.7071) / 1.7071 ≈ 0.863; 0.5 + 0.58 × 0.863 ≈ 1.0), so the 2D map keeps its colours while walls turn
+     * from about 0.96 (towards the sun) to 0.52 (away).
+     */
+    const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":0.5}},""" +
+        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":0.58,"direction":[210,40],"cast-shadows":false}}]"""
+
     /** C-130 (C-129#6): drawn under the DataSF buildings at the parcel zooms, so the visible building is the DataSF
      *  footprint that every colour fills; buildings outside the dataset stay visible, lighter. */
     const val MAPBOX_BUILDING_UNDER_DATASF = 0.3
