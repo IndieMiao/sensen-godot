@@ -1280,6 +1280,30 @@ func _feeder_yields_to_tapped_cell() -> void:
 	for name in DirAccess.get_files_at(feed_dir): DirAccess.remove_absolute(feed_dir.path_join(name))
 	DirAccess.remove_absolute(feed_dir)
 
+## C-336: the two spots of barn `building`'s yard (spot indexes, 3 and 4 first) whose drop lies beyond the pickup's
+## step-away distance (reach × 1.6, ParcelLivestock) from `start`, where an opened scene puts the player, and out of
+## reach of wherever the player stands to feed (within 0.9 m of a feeder, the barn's feeder key below). Fewer than two
+## when none fit. On the synthetic fixture parcel (no `-- <farm.json>`) the barn covers the spawn and spot 4 lies 1.14 m
+## from it, inside the 1.2 m reach: that milk was picked up as the scene opened, before the player was moved to the
+## feeder, so the cold start found one milk. The r4 parcels CI runs keep spots 3 and 4.
+func _milk_spots(farming: Node, building: int, start: Vector3) -> Array:
+	var lv = farming.livestock
+	var yard: Dictionary = lv._yards.get(building, {})
+	if yard.is_empty(): return []
+	var reach: float = float(lv._pickup.reach_m)
+	var root: Node3D = yard.root
+	var order: Array = [3, 4]
+	for i in yard.rule.spots.size():
+		if not i in order: order.append(i)
+	var out := []
+	for i: int in order:
+		if i >= yard.rule.spots.size() or out.size() == 2: continue
+		var at: Vector3 = root.global_transform * lv.Livestock.model_point(yard.rule.spots[i], yard.base, lv._cell_m)
+		var ok := Vector2(at.x - start.x, at.z - start.z).length() > reach * 1.6
+		for p: Vector3 in yard.feeder_points: ok = ok and Vector2(at.x - p.x, at.z - p.z).length() > reach + 0.9
+		if ok: out.append(i)
+	return out
+
 ## C-192: the barn's feeder key with its reasons shown whole, and milk laid while the app was closed picked up on the
 ## first walk up to it once the scene is opened again (the cold start of V-594, C-192#61).
 func _barn_key_and_cold_milk() -> void:
@@ -1306,6 +1330,8 @@ func _barn_key_and_cold_milk() -> void:
 	scene.queue_free()
 	await process_frame
 	farming = await _open(store)
+	# Where an opened scene puts the player (the parcel's spawn); every open below starts there.
+	var start: Vector3 = scene._walk.position
 	var obstacles: Dictionary = farming.obstacle_cells()
 	var at = Building.nearest(scene._data, data.spawn, Vector2i(8, 6), Building.blocked(obstacles, farming.farm), farming.protected_path(),
 		scene._walk_blocked(obstacles), 0, "barn")
@@ -1314,6 +1340,9 @@ func _barn_key_and_cold_milk() -> void:
 	_check(placed.get("ok", false), "the barn stands (%s)" % [placed.get("code", "no room")])
 	if not placed.get("ok", false): return
 	var barn: Dictionary = ParcelFarm.buildings_of(farming.farm).filter(func(b): return b.type == "barn")[0]
+	var spots := _milk_spots(farming, int(barn.id), start)
+	_check(spots.size() == 2, "two of the barn's spots lie out of reach of the start and the feeder (%s)" % [spots])
+	if spots.size() < 2: return
 	var to_feeder := func(opened: Node) -> bool:
 		var wait := Time.get_ticks_msec() + 30000
 		while (opened.busy or not opened.loaded()) and Time.get_ticks_msec() < wait: await process_frame
@@ -1345,13 +1374,14 @@ func _barn_key_and_cold_milk() -> void:
 	await process_frame
 	_check(farming._toast.current_text() == "Need 5 more Corn" and farming.farm_version == version and not farming.busy,
 		"its tap toasts the whole `Need 5 more Corn` and sends nothing (%s)" % farming._toast.current_text())
-	# The ground full (C-192, SEN-Q-282: two, one per cow) with corn in the bag. On spots away from the feeder, so standing
-	# there picks nothing up. Neither given yet, there is nothing to pick up: `Cows are fed`.
+	# The ground full (C-192, SEN-Q-282: two, one per cow) with corn in the bag. On spots away from the feeder and from
+	# where the player starts (_milk_spots), so neither opening the scene nor standing at the feeder picks anything up.
+	# Neither given yet, there is nothing to pick up: `Cows are fed`.
 	var full: Dictionary = farming.farm.duplicate(true)
 	full.bag.crop_corn = 5
 	var due: int = int(Time.get_unix_time_from_system() * 1000.0) + shift[0] + 900000
 	full.drops = []
-	for i in 2: full.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": int(barn.id), "animal": i, "spot": [3, 4][i],
+	for i in 2: full.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": int(barn.id), "animal": i, "spot": spots[i],
 		"ready_at": due})
 	full.drop_seq = 2
 	store._save(full, farming.farm_version + 1)
@@ -1367,7 +1397,8 @@ func _barn_key_and_cold_milk() -> void:
 	farming = await _open(store)
 	_check(await to_feeder.call(farming) and [farming._key.verb, farming._key.cost] == ["Feed", "Pick up milk first"]
 		and UiSceneAction.cost_fits(farming._key.cost), "two milks on the ground: `Pick up milk first`, whole (%s)" % farming._key.cost)
-	_check(farming.farm.drops.size() == 2, "standing at the feeder picks neither up")
+	_check(farming.farm.drops.size() == 2 and farming._picking.is_empty(), "standing at the feeder picks neither up (%s on the way)"
+		% [farming._picking])
 	farming._key.pressed_down.emit()
 	await process_frame
 	_check(farming._toast.current_text() == "Pick up milk first", "its tap toasts it")
