@@ -24,6 +24,8 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 ## The pier scene's script, for its read constants; loaded at run time (it uses autoloads a preload here would compile before).
 var Pier: GDScript
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+## C-296: the compass rose's centre in the pier model's own coordinates (muni_pier.glb's "Dock fittings", SEN-C-233).
+const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
@@ -125,6 +127,91 @@ func _read_s() -> float:
 	var frame := float(Engine.max_physics_steps_per_frame + 1) / Engine.physics_ticks_per_second
 	return Pier.READ_TRIES * (Pier.SETTLE_FRAMES * frame + Pier.READ_RETRY_S) + REPLY_S
 
+## C-296 (the owner's SEN-C-291 no. 5): the pier's pinch goes the farm's way. The farm (dynamic_farm.gd) multiplies its
+## camera's size by the spread before over the spread now, so fingers apart bring it closer; GestureArbiter's pinch factor
+## is that same ratio. Its reach: 0.8 to 1.4 times the walking view.
+func _pinch_checks(pier: Node3D) -> void:
+	await process_frame
+	var normal: float = pier.cam.size
+	pier.p0_zoom(0.8)   # fingers apart: the spread grows by a quarter
+	pier._place_camera()
+	var apart: float = pier.cam.size
+	pier.p0_zoom(1.0 / 0.8)
+	pier._place_camera()
+	var back: float = pier.cam.size
+	pier.p0_zoom(1.25)   # fingers together
+	pier._place_camera()
+	var together: float = pier.cam.size
+	pier.p0_zoom_end()
+	_check(apart < normal * 0.9 and is_equal_approx(back, normal) and together > normal * 1.1,
+		"fingers apart zoom in, together zoom out, as on the farm (%.2f → %.2f / %.2f)" % [normal, apart, together])
+	for f in [0.5, 2.0]:
+		for k in 8: pier.p0_zoom(f)
+		pier.p0_zoom_end()
+		await _until(func() -> bool: return not pier._pinch.step(0.0) and not pier._pinch.is_held(), 3.0)
+		await process_frame
+		var want: float = normal * (0.8 if f < 1.0 else 1.4)
+		_check(absf(pier.cam.size - want) < normal * 0.01, "a long pinch %s stops at %.1f× the walking view (%.2f)" % ["apart" if f < 1.0 else "together", want / normal, pier.cam.size])
+	pier._pinch = pier.ElasticZoom.new(pier.ZOOM_RANGE.x, pier.ZOOM_RANGE.y)
+	pier._set_zoom(1.0)
+	pier._place_camera()
+
+## C-296 (the owner's SEN-C-291 no. 4): the compass rose on the pier's deck flickered at its centre: its cardinal and
+## diagonal points were flat triangles at one height overlapping near the centre in different colours, and coplanar
+## overlapping faces z-fight. No two of its faces facing up at one height may overlap.
+func _compass_checks(pier: Node3D) -> void:
+	var fittings := _named(pier, "Dock fittings") as MeshInstance3D
+	_check(fittings != null and fittings.mesh != null, "the pier model has its dock fittings (the compass)")
+	if fittings == null or fittings.mesh == null: return
+	var promenade := fittings.get_parent() as Node3D
+	var centre: Vector3 = promenade.global_transform * COMPASS_AT
+	var layers := {}
+	for surface in fittings.mesh.get_surface_count():
+		var arrays := fittings.mesh.surface_get_arrays(surface)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var colours = arrays[Mesh.ARRAY_COLOR]
+		var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for k in range(0, index.size(), 3):
+			var w: Array[Vector3] = []
+			for j in 3: w.append(fittings.global_transform * verts[index[k + j]])
+			if absf(w[0].y - w[1].y) > 1e-5 or absf(w[0].y - w[2].y) > 1e-5: continue
+			if w.any(func(v: Vector3) -> bool: return Vector2(v.x - centre.x, v.z - centre.z).length() > 0.6): continue
+			# Facing down (culled from above): Godot's front faces wind clockwise seen from the front (the importer turns
+			# glTF's counter-clockwise ones round), so a face up has its edges' cross product pointing down.
+			if (w[1] - w[0]).cross(w[2] - w[0]).y >= 0.0: continue
+			var key := snappedf(w[0].y, 0.0001)
+			if not layers.has(key): layers[key] = []
+			var colour: Color = colours[index[k]] if colours is PackedColorArray else Color.WHITE
+			layers[key].append({"poly": PackedVector2Array([Vector2(w[0].x, w[0].z), Vector2(w[1].x, w[1].z), Vector2(w[2].x, w[2].z)]), "colour": colour})
+	var faces := 0
+	var fights := 0
+	var area := 0.0
+	for key in layers:
+		var faces_at: Array = layers[key]
+		faces += faces_at.size()
+		for i in faces_at.size():
+			for j in range(i + 1, faces_at.size()):
+				if faces_at[i].colour.is_equal_approx(faces_at[j].colour): continue
+				for poly in Geometry2D.intersect_polygons(faces_at[i].poly, faces_at[j].poly):
+					var a := _area(poly)
+					if a > 1e-6:
+						fights += 1
+						area += a
+	_check(faces >= 16 + 2 * 30, "the compass's faces found (%d facing up in %d layers)" % [faces, layers.size()])
+	_check(fights == 0, "no two compass faces of different colours overlap at one height (%d pairs, %.1f cm²)" % [fights, area * 1e4])
+
+static func _area(poly: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in poly.size(): s += poly[i].cross(poly[(i + 1) % poly.size()])
+	return absf(s) * 0.5
+
+func _named(n: Node, wanted: String) -> Node:
+	if n.name == wanted: return n
+	for c in n.get_children():
+		var f := _named(c, wanted)
+		if f != null: return f
+	return null
+
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
@@ -176,6 +263,20 @@ func _run() -> void:
 	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
 	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
 		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
+	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).
+	var P = pier.panel
+	_check(P.gains({"bait_worm": 2, "fish_crucian": 1}, {"bait_worm": 1, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1]],
+		"the bag's gain is the fish, the spent bait left out")
+	_check(P.gains({"fish_crucian": 1}, {"bait_worm": 2, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1], ["bait_worm", 2]],
+		"anything else the bag gained comes after the fish")
+	_check(P.gains(null, {"fish_crucian": 3}, "fish_crucian") == [["fish_crucian", 1]], "unread before the reel: the fish ×1")
+	_check(P.gains({}, {"fish_crucian": 1, "rod_starter": 1}, "fish_crucian") == [["fish_crucian", 1], ["rod_starter", 1]], "an empty bag before: all it holds now")
+	_check(P.caught_text([["fish_crucian", 1]]) == "Got Pond Crucian ×1" and P.caught_text([["fish_crucian", 1], ["bait_worm", 2]]) == "Got Pond Crucian ×1, Worm Bait ×2",
+		"the line reads %s / %s" % [P.caught_text([["fish_crucian", 1]]), P.caught_text([["fish_crucian", 1], ["bait_worm", 2]])])
+	# C-296: a pinch zooms as on the farm (fingers apart closer, together farther) over the farm's reach.
+	await _pinch_checks(pier)
+	# C-296: the deck compass's centre does not flicker: no two of its flat faces lie in the same plane over each other.
+	if model: _compass_checks(pier)
 	# Two taps on the water on two sides of the pier: two different edge points, both cast toward the tap.
 	var spots := _two_spots(pier)
 	_check(spots.size() == 2, "two water points with an edge point each")
@@ -212,6 +313,7 @@ func _run() -> void:
 				frames.hidden_waits += 1
 			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1
 		var t0 := Time.get_ticks_msec()
+		var bag_before: Dictionary = pier.farm.bag.duplicate()
 		if i == 0:
 			await _until(func() -> bool: return not pier.panel.phase in ["ready", "casting"], REPLY_S)
 			await process_frame
@@ -234,6 +336,11 @@ func _run() -> void:
 			"tap %d: the reel played out and the save took its result, a sure bite lands (%s)" % [i + 1, str(last)])
 		if last is Dictionary and str(last.result) == "landed":
 			_check(int(pier.farm.bag.get(str(last.fish), 0)) >= 1 and pier.panel.last_result().outcome == "caught", "a landed fish is in the bag")
+			# C-296: the result says what the catch put in the bag, as the bag shows it.
+			var got := int(pier.farm.bag.get(str(last.fish), 0)) - int(bag_before.get(str(last.fish), 0))
+			var line := "Got %s ×%d" % [load("res://modules/dynamic_farm/parcel_items.gd").name_of(str(last.fish)), got]
+			_check(got == 1 and pier.panel._notice_heading.text == "Fish caught!" and pier.panel._status.text == line and pier.panel._message_card.visible,
+				"tap %d: the result says %s (%s)" % [i + 1, line, pier.panel._status.text])
 		_check(Fishing.fishing_of(pier.farm.fishing).cast == null, "no line left in the water")
 		await pier.panel.close()
 		await process_frame
