@@ -1,7 +1,8 @@
 extends Control
 ## Profile, Settings and the dressing room in the dynamic farm. C-128 (0.4.4) wired the main farm's pages back in;
 ## C-108 (0.4.5) gives the profile and the dressing room the owner-approved v3 design (C-85 pages ① and ②, Q-124).
-## Opened over the map from its profile key, or over the parcel from the top bar's HUD avatar (C-H1; ①'s new entry):
+## Opened over the map from its account chip (C-293; its profile key until then), or over the parcel from the top bar's
+## HUD avatar (C-H1; ①'s new entry):
 ## the full-screen profile (ParcelProfilePage) — its gear opens Settings (P0SettingsPage, as before), `Edit look ›` the
 ## dressing room, whose Done saves the outfit (Avatar.save_outfit) that the parcel's player and the profile follow.
 ## Only what applies here shows:
@@ -12,8 +13,11 @@ extends Control
 ##   Signed in, the Danger row `Delete account ›` (no line under it) at the foot (C-243; Google Play asks for deletion in
 ##   the app): it opens the account panel's delete step (the v3 look, in English; the password for an account that has
 ##   one), whose `Keep my account` / ✕ go back to Settings and delete nothing. Deleted, the pages close and
-##   `account_deleted` comes: the host shows the sign-in panel, as after Sign out. Sign in and Sign out stay on the map's
-##   account chip.
+##   `account_deleted` comes: the host shows the sign-in panel, as after Sign out. Since C-293 (the owner's ④ on
+##   SEN-C-277#2) the outlined `Sign out` is the last thing on the page, 12 under Delete account: it asks first, over
+##   Settings (P0's ACC-SIGNOUT card, with the map's former question SIGN_OUT_ASK and no second line; Cancel, the scrim
+##   and Back keep the account), then revokes this phone's token; signed out, the pages close and `signed_out` comes:
+##   the host shows the sign-in panel. Sign in stays on the map's account chip.
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -23,10 +27,15 @@ extends Control
 signal closed
 ## The account was deleted from Settings › Delete account (C-243); the pages have closed (`closed` came first).
 signal account_deleted
+## Settings › Sign out signed this phone out (C-293); the pages have closed (`closed` came first).
+signal signed_out
 
 const DRESS := "res://scenes/dressing_room/dressing_room.tscn"
 ## Loaded at run time: the panel uses the Net autoload.
 const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
+const SignOutCard := preload("res://scenes/p0/account/p0_acc_sign_out.gd")
+## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
+const SIGN_OUT_ASK := "Sign out on this phone?"
 ## C-242: the dynamic farm's own Privacy Policy (docs/legal/dynamic-farm-privacy.md), not the Gensen app's (P0Legal). Legal's
 ## `Privacy Policy ›` opens it in the system browser. The row shows only once the page is up: PRIVACY_LIVE was false until
 ## it was; up 11-28 09:12Z (C-203#91, the owner's release in H-142), so true (C-255).
@@ -48,6 +57,9 @@ var _locale := ""
 var _closing := false
 ## The account panel's delete step over Settings, while it is open.
 var _delete_panel: CanvasLayer
+## The Sign out question over Settings while it is open (C-293), and whether its Sign out is being sent.
+var _sign_out_card: Control
+var _signing_out := false
 
 static func open(parent: Node, map_view_ := Vector3.ZERO, home_ := {}, fade_ := false) -> Control:
 	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
@@ -87,6 +99,9 @@ func _push(page: Control) -> void:
 func back() -> void:
 	if is_instance_valid(_delete_panel):
 		_delete_panel.dismiss()
+		return
+	if is_instance_valid(_sign_out_card):
+		_cancel_sign_out()
 		return
 	if pages.is_empty(): return
 	_drop(pages.pop_back())
@@ -154,12 +169,13 @@ func profile_view() -> Dictionary:
 func open_settings() -> P0SettingsPage:
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", P0SettingsPage.BLOCKED_NONE,
 		false, "", privacy, "", "", "", false)
-	if signed_in(): page.add_delete_account(null, "") # `Delete account ›` alone, no line under it (C-243#9)
+	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
 		if what == "licenses": open_licenses()
 		elif what == "privacy" and privacy != "": ExternalLink.open(privacy)
-		elif what == "delete_account": open_delete_account())
+		elif what == "delete_account": open_delete_account()
+		elif what == "sign_out": confirm_sign_out())
 	_push(page)
 	return page
 
@@ -180,6 +196,37 @@ func open_delete_account() -> CanvasLayer:
 		close()
 		account_deleted.emit(), CONNECT_ONE_SHOT)
 	return panel
+
+## Settings › Sign out (C-293): the question over Settings; its Sign out signs this phone out.
+func confirm_sign_out() -> Control:
+	if is_instance_valid(_sign_out_card) or not signed_in(): return null
+	var card: Control = SignOutCard.card("")
+	(card.card.find_child("Title", true, false) as Label).text = SIGN_OUT_ASK
+	(card.card.find_child("Body", true, false) as Label).hide()
+	card.cancelled.connect(_cancel_sign_out)
+	card.move_pressed.connect(_sign_out)
+	_sign_out_card = card
+	add_child(card)
+	return card
+
+## Cancel, the scrim or Back: the question goes and Settings stays; not once Sign out is on its way.
+func _cancel_sign_out() -> void:
+	if _signing_out or not is_instance_valid(_sign_out_card): return
+	_sign_out_card.queue_free()
+	_sign_out_card = null
+
+## Revokes this phone's token and clears the saved account (no guest sign-in: C-146), its key in flight meanwhile;
+## then the pages close and `signed_out` comes.
+func _sign_out() -> void:
+	var net := get_node_or_null("/root/Net")
+	if _signing_out or net == null or not is_instance_valid(_sign_out_card): return
+	_signing_out = true
+	_sign_out_card.move.phase = CommandLifecycle.State.PENDING
+	await net.sign_out(false)
+	_signing_out = false
+	if not is_inside_tree() or is_closing(): return
+	close()
+	signed_out.emit()
 
 func open_licenses() -> P0SettingsPage:
 	var page := P0SettingsPage.licenses(P0Legal.groups(), _safe_top(), _safe_bottom())
