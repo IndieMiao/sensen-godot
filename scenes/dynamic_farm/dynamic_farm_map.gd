@@ -26,6 +26,11 @@ extends Control
 ## (`sensen/dynamic_farm/account_restore`: the internal and release packages) opens the map only with an account: without
 ## one the sign-in panel stands over an empty screen with no way past it (no ✕) until the player signs in or signs up;
 ## signing out puts it back and takes the map and its parcels away.
+## C-286 (playtest G01, G04, G08, SEN-C-285): a player without a home lands, the first time the map frames, on one
+## claimable starter-zone house (config.json first_home, tools/map/first_home_examples.py) close enough to tell the houses
+## apart, with a glowing ring on it (first_home_marker.gd) and a welcome card saying why the game starts in San Francisco;
+## a claim the server accepts is celebrated with a card whose primary key enters the farm. The parcel card's cell counts
+## say what each kind of cell allows (core: farm and build; extension: walk only).
 ## C-243 (Google Play: deletion in the app): Settings › Delete account on the profile, over the map or the parcel
 ## (parcel_profile.gd), deletes the account; the sign-in panel then comes back as after Sign out, saying so
 ## (ACCOUNT_DELETED). Deleted over the parcel, the parcel goes back to the map, which shows the panel instead of reloading.
@@ -64,6 +69,20 @@ const AREA_REFRESH_SECONDS := 0.8
 const PICK_PREVIEW := "Choose a parcel to explore in 3D."
 const PICK_FIRST := "Tap a building to choose your first home."
 const PICK_HOME := "Tap your green parcel, then Enter my farm."
+## C-286: player-visible copy, finalised by PM (C-45). The hint while a house is lit; the welcome card; the celebration
+## card after a claim; the parcel card's cell counts (core cells farm and build, extension cells only walk).
+const PICK_LIT := "Tap the glowing house to make it your first home."
+const WELCOME_TITLE := "Welcome to San Francisco"
+const WELCOME_LINE := "San Francisco is the first city open for farming."
+const WELCOME_GO := "Find my home"
+const CLAIMED_TITLE := "Welcome home!"
+const CLAIMED_LINE := "This house is yours. Your farm is ready."
+const CLAIMED_LATER := "Later"
+const CELLS_LINE := "%d farm & build tiles · %d walk-only tiles"
+## The first framing for a player without a home: on the lit house at this zoom, where single houses read clearly;
+## config.json first_home.zoom overrides (clamped to the camera's 13–21). Parcels can be picked from minzoom (16).
+const FIRST_HOME_ZOOM := 18.0
+const FirstHomeMarker := preload("res://scenes/dynamic_farm/first_home_marker.gd")
 ## Camera zoom when the map moves to the player's home (C-110); the parcel and its address labels show from 18.
 const HOME_ZOOM := 18.0
 const MY_HOME := "My home"
@@ -195,6 +214,11 @@ var _signing_out := false
 var _framed_home := "" # Parcel the camera was moved to automatically; "" until the home is framed.
 var _gated := false # The sign-in panel stands over the map: no account yet (C-146).
 var _player_moved := false # The player moved the camera since the last account change.
+## C-286: the lit house's ring, the welcome card (shown once per map visit without a home) and the celebration card.
+var _marker: Control
+var _welcome: Control
+var _welcomed := false
+var _celebration: Control
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -220,6 +244,8 @@ func _ready() -> void:
 	var api := Api.new(); add_child(api); _selector.api = api; add_child(_selector)
 	_selector.changed.connect(_render)
 	_claims = Claims.new(); _claims.bridge = _bridge; _claims.api = _claim_api()
+	_claims.examples = first_home_examples(parser.data)
+	_claims.claimed.connect(_celebrate)
 	_claims.reselect = bool(ProjectSettings.get_setting("sensen/dynamic_farm/reselect", false))
 	_claims.changed.connect(_render); add_child(_claims)
 	_selector.candidates_found.connect(_show_candidates)
@@ -412,6 +438,13 @@ func _build_ui() -> void:
 		[["Claim", UiTokens.BUTTON_CMD_PRIMARY, _claim_selection], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_claim]], _cancel_claim)
 	_sign_out_confirm = _dialog("SignOutConfirm", SIGN_OUT_ASK, "", null,
 		[["Sign out", UiTokens.BUTTON_CMD_DESTRUCTIVE, _sign_out], ["Cancel", UiTokens.BUTTON_CMD_SECONDARY, _cancel_sign_out]], _cancel_sign_out)
+	_welcome = _dialog("Welcome", WELCOME_TITLE, WELCOME_LINE, UiArt.hero("parcel"),
+		[[WELCOME_GO, UiTokens.BUTTON_CMD_PRIMARY, _close_welcome]], _close_welcome)
+	_celebration = _dialog("HomeClaimed", CLAIMED_TITLE, CLAIMED_LINE, UiArt.hero("home"),
+		[["Enter my farm", UiTokens.BUTTON_CMD_PRIMARY, _enter_from_celebration], [CLAIMED_LATER, UiTokens.BUTTON_CMD_SECONDARY, _close_celebration]],
+		_close_celebration)
+	# Under the place pins and the panels: added last and moved to the bottom of the HUD.
+	_marker = FirstHomeMarker.new(); _hud.add_child(_marker); _hud.move_child(_marker, 0)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
@@ -434,7 +467,7 @@ func _build_card() -> void:
 	_card_tag.position = Vector2(MapUi.TAG_LEFT, (MapUi.BAND_H - UiTokens.SIZE_TAG_H) * 0.5); _card.add_child(_card_tag)
 	var column := VBoxContainer.new(); column.add_theme_constant_override("separation", int(UiTokens.SPACE_S2)); box.add_child(column)
 	_card_name = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_HEADLINE)); _card_name.name = "Name"; column.add_child(_card_name)
-	_card_cells = MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED); _card_cells.name = "Cells"; column.add_child(_card_cells)
+	_card_cells = MapUi.wrap(MapUi.label("", UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED)); _card_cells.name = "Cells"; column.add_child(_card_cells)
 	_owner_row = HBoxContainer.new(); _owner_row.name = "Owner"; _owner_row.add_theme_constant_override("separation", int(UiTokens.SPACE_S3))
 	column.add_child(_owner_row)
 	_owner_dot = MapUi.dot(); _owner_dot.name = "Dot"; _owner_row.add_child(_owner_dot)
@@ -562,6 +595,7 @@ func _render() -> void:
 	# A trip keeps the map draggable (D-437 §5) while its farm loads: a tap skips the walk instead of picking.
 	_camera.input_enabled = (not _selector.busy or _traveling()) and not _opening and not _claims.busy and _profile == null and not _gated
 	_render_card(id, state)
+	_render_first_home(id)
 	var claimable: bool = state == "none" and _claims.mine_known and not _claims.has_home() and _claims.in_zone(id)
 	if not claimable or not idle: _confirm.hide()
 	_claim.visible = claimable and not _confirm.visible; _claim.disabled = not idle
@@ -597,7 +631,7 @@ func _render_card(id: String, state: String) -> void:
 		_details.text = ""; _owner_row.hide(); return
 	var p: Dictionary = _selector.selection
 	_card_name.text = str(p.name)
-	_card_cells.text = "%d core · %d walk-only extension cells" % [p.core_cell_count, p.extension_cell_count]
+	_card_cells.text = CELLS_LINE % [p.core_cell_count, p.extension_cell_count]
 	var line := ""
 	var color := UiTokens.COLOR_ACTION_DISABLED_INK
 	if mine: line = "Your home"; color = UiTokens.COLOR_ACTION_PRIMARY
@@ -672,9 +706,14 @@ func _frame_on_entry() -> void:
 	if _selector.manifest.is_empty() or _claims == null: return
 	if not _framed:
 		if _restoring or _claims._reading_mine or _claims._reading_zone or _selector.busy: return
+		# C-286: without a home, wait for the house to light up and land on it.
+		if _claims.mine_known and not _claims.has_home(): _claims.pick_example()
+		if _claims.reading_example(): return
 		_framed = true
+		if _claims.mine_known and not _claims.has_home() and not _claims.signed_out and not _welcomed:
+			_welcomed = true; _show_dialog(_welcome)
 		if _player_moved: return
-		if not _frame_home(): _reset_area()
+		if not _frame_home() and not _frame_example(): _reset_area()
 	elif _framed_home.is_empty() and not _player_moved and _claims.has_home():
 		_frame_home()
 
@@ -687,6 +726,63 @@ func _frame_home(fly := false) -> bool:
 	if fly: _camera.fly_to(float(center[0]), float(center[1]), HOME_ZOOM)
 	else: _camera.frame_center(float(center[0]), float(center[1]), HOME_ZOOM)
 	return true
+
+## C-286: lands on the lit house (a player without a home, first framing only); false without one.
+func _frame_example() -> bool:
+	if _camera == null or _claims == null or _claims.has_home() or _claims.example.is_empty(): return false
+	var center: Array = _claims.example.center
+	_camera.frame_center(float(center[0]), float(center[1]), first_home_zoom())
+	return true
+
+## config.json first_home.zoom, else FIRST_HOME_ZOOM; within the camera's range.
+func first_home_zoom() -> float:
+	var config = _selector.get("config") if _selector != null else null
+	var first = config.get("first_home") if config is Dictionary else null
+	var zoom = first.get("zoom") if first is Dictionary else null
+	return clampf(float(zoom), CameraInput.MIN_ZOOM, CameraInput.MAX_ZOOM) if (zoom is float or zoom is int) and is_finite(float(zoom)) else FIRST_HOME_ZOOM
+
+## config.json first_home.examples: [[parcel_id, lng, lat], ...], malformed rows dropped (claim_controller.gd).
+static func first_home_examples(config: Variant) -> Array:
+	var first = config.get("first_home") if config is Dictionary else null
+	var rows = first.get("examples") if first is Dictionary else null
+	return rows.filter(func(row): return Claims.valid_example(row)) if rows is Array else []
+
+## The lit house's ring: a player without a home, nothing selected or listed, no place card, while the map shows. A taken
+## house is replaced by the next free one (claim_controller.gd pick_example).
+func _render_first_home(id: String) -> void:
+	if _marker == null: return
+	var lit: bool = _claims != null and _claims.mine_known and not _claims.has_home() and not _claims.example.is_empty() \
+		and id.is_empty() and not _choices.visible and not _place_card_open() and not _gated and not _traveling()
+	if _claims != null and _framed and _claims.mine_known and not _claims.has_home(): _claims.pick_example()
+	if lit: _marker.show_at(_claims.example.center, _camera)
+	else: _marker.hide()
+
+func _close_welcome() -> void:
+	_welcome.hide(); _render()
+
+## C-286 (G04): the server accepted the claim. The card's primary key enters the farm in one tap; Later or a tap
+## outside keeps the map, where the home's card still has Enter my farm.
+func _celebrate() -> void:
+	if _celebration == null or not is_inside_tree(): return
+	_welcome.hide()
+	_show_dialog(_celebration)
+	var hero: Control = _celebration.get_node("Center/Panel/Hero")
+	var half := Vector2(MapUi.HERO, MapUi.HERO) * 0.5
+	hero.pivot_offset = half
+	hero.scale = Vector2(0.4, 0.4)
+	var pop := hero.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pop.tween_property(hero, "scale", Vector2.ONE, 0.42)
+	FirstHomeMarker.burst(_celebration.get_node("Center/Panel"), hero.position + half)
+	_render()
+
+func _close_celebration() -> void:
+	_celebration.hide(); _render()
+
+func _enter_from_celebration() -> void:
+	_celebration.hide()
+	if _claims != null and _claims.has_home() and _claims.status(str(_selector.selection.get("block_id", ""))) == "mine": _enter_farm()
+	else: _go_home()
+	_render()
 
 func _go_home() -> void:
 	if _selector == null or _selector.manifest.is_empty() or _opening or _traveling(): return
@@ -813,7 +909,7 @@ func _account_changed() -> void:
 ## parcel is known; otherwise the preview's line.
 func _no_selection() -> String:
 	if not _own_farm_entry() or not _claims.mine_known: return PICK_PREVIEW
-	if not _claims.has_home(): return PICK_FIRST
+	if not _claims.has_home(): return PICK_LIT if not _claims.example.is_empty() else PICK_FIRST
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
 ## The guide's step done off the parcel (C-61: Market, Carpenter, back to gather) for the home's save, or "". C-264: while

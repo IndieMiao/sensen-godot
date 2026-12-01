@@ -6,6 +6,10 @@ extends Node
 ## C-130: while the server has a starter zone on, a player without a home can only claim inside it. The zone (from the
 ## server) is drawn by its own native layer and only hides the claim button outside it; the server still decides.
 signal changed
+## C-286 (playtest G04): a claim the server accepted; the map celebrates it.
+signal claimed
+const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
+const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const NO_NAME := "Claimed"
 const OUTSIDE_ZONE := "Not in the starter area."
 ## The zone marker (its own native layer): UI v3 primary green dashed edge, the cream panel tone washing the map
@@ -37,6 +41,12 @@ var zone := {}
 var zone_known := false
 var _reading_zone := false
 var _zone_pushed := -1 # Generation the native zone layer was last sent for.
+## C-286 (playtest G01): the house the map lights up for a player without a home, {parcel_id, center: [lng, lat]} or {}:
+## the first of `examples` (config.json first_home.examples, [[id, lng, lat], ...]) in the server's zone that nobody owns.
+var example := {}
+var examples: Array = []
+var _reading_example := false
+var _example_read := false # An example was picked (or none was free) for this account; picked again once it is taken.
 
 func status(id: String) -> String:
 	if id.is_empty() or not owners.has(id): return "unknown"
@@ -115,6 +125,38 @@ func refresh_area(bbox: Array) -> void:
 	_merge(r.owners)
 	_sync(); changed.emit()
 
+## Picks `example` once the home and the zone are known and the player has none: their owners are read in one request.
+## A read that fails lights the first candidate anyway (the server still decides the claim); a candidate claimed later
+## (refresh, area reads) makes the map pick again among the rest.
+func pick_example() -> void:
+	if _reading_example or not mine_known or has_home() or not zone_known or busy: return
+	if _example_read and (example.is_empty() or not taken(str(example.parcel_id))): return
+	var rows: Array = []
+	for row in examples:
+		if valid_example(row) and in_zone(str(row[0])) and not taken(str(row[0])): rows.append(row)
+	if rows.is_empty():
+		example = {}; _example_read = true; changed.emit(); return
+	_reading_example = true
+	var epoch := _epoch
+	var r: Dictionary = await api.owners(rows.map(func(row): return str(row[0])))
+	if epoch != _epoch: return
+	_reading_example = false; _example_read = true
+	if r.ok: _merge(r.owners)
+	example = {}
+	for row in rows:
+		if not taken(str(row[0])):
+			example = {"parcel_id": str(row[0]), "center": [float(row[1]), float(row[2])]}; break
+	_sync(); changed.emit()
+
+func reading_example() -> bool: return _reading_example
+
+## Someone (the player or another) owns it, as far as the map knows.
+func taken(id: String) -> bool: return status(id) in ["mine", "other"]
+
+## [parcel_id, lng, lat] with a parcel id of the contract and a point on the map.
+static func valid_example(row: Variant) -> bool:
+	return row is Array and row.size() == 3 and Contract.valid_id(row[0]) and Geo.valid_point([row[1], row[2]])
+
 func claim(selection: Dictionary) -> void:
 	if busy or selection.is_empty(): return
 	var id := str(selection.block_id)
@@ -126,6 +168,7 @@ func claim(selection: Dictionary) -> void:
 	if r.ok:
 		mine = r.parcel; mine_known = true
 		owners[id] = {"owner": "mine", "nickname": ""}
+		example = {}
 	else:
 		match r.code:
 			"ALREADY_CLAIMED":
@@ -142,6 +185,7 @@ func claim(selection: Dictionary) -> void:
 			"LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE": signed_out = true
 			_: message = "Could not claim. Try again."
 	_sync(); changed.emit()
+	if r.ok: claimed.emit()
 
 ## Whether the give-up entry is offered: an internal package, an account, a home.
 func can_give_up() -> bool:
@@ -157,6 +201,7 @@ func abandon() -> void:
 	if r.ok or r.code == "NO_PARCEL":
 		owners[str(mine.parcel_id)] = {"owner": "none", "nickname": ""}
 		mine = {}
+		_example_read = false # Choosing again lights a house again.
 	else: message = "Could not give up this home. Try again."
 	_sync(); changed.emit()
 
@@ -164,6 +209,7 @@ func abandon() -> void:
 func forget() -> void:
 	_epoch += 1; busy = false; _reading_mine = false
 	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""
+	example = {}; _reading_example = false; _example_read = false
 	_reading_zone = false # The zone is the same for every account; a read cut off here starts again below.
 	_sync(); changed.emit()
 	start()
@@ -172,7 +218,7 @@ func forget() -> void:
 ## Leaving the map retires in-flight answers; native layers are cleared with the selector's generation.
 func pause() -> void:
 	_epoch += 1; busy = false; _reading_mine = false; _generation = -1; _pushed = {}; _selected = ""
-	_reading_zone = false; _zone_pushed = -1
+	_reading_zone = false; _zone_pushed = -1; _reading_example = false
 
 func _merge(rows: Dictionary) -> void:
 	for id in rows:
