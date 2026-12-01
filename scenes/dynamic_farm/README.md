@@ -293,8 +293,10 @@ time, Go travels there as to Washington Square (C-188) and opens `parcel_pier.ts
 (`scenes/aquatic_park/aquatic_park_pier.tscn`): its root's `Entrance` and the metadata contours `walk_polygon`,
 `stand_polygon`, `fish_edge` and `water_polygon` (local x/z metres, C-233#72), the water height from its `Bay`; without
 the model a straight stand-in pier with the same contours. The farm's camera (LOCK-24 ①), the room's touchpad (stick,
-tap, double tap, pinch). A tap on the water walks to the nearest point of `fish_edge` and casts toward the tap (the
-owner on SEN-C-233#50: the whole edge fishes); P0's FishingPresentation and fishing panel take over
+tap, double tap, pinch). A tap on the water walks to the spot that fishes nearest to the player and casts toward the
+tap when it lies in front, else straight out (C-297, the owner on SEN-C-291: any edge near enough to the water, no fixed
+spot; players may stand together, SEN-Q-465; `fishing.pier` in `dynamic_farm.json`, the server checks the cast's `spot`, details in
+`docs/plans/C-297.md`, pictures `tools/dev/dynamic_farm/nearest_spot_shots.gd`); P0's FishingPresentation and fishing panel take over
 (`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
 server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
 in the bag) picks the next cast's bait. Jasmine sells the fish; after the first visit her shelf has the rods and baits

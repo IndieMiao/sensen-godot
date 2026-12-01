@@ -15,6 +15,7 @@ import { CODE_MAX_ATTEMPTS, CODE_RESEND_MS, CODE_TTL_MS, codeHash, emailKey, isC
   normalizeEmail, type CodePurpose } from './email.js';
 import type { Mailer } from './mailer.js';
 import { ageOn, parseProfile } from './profile.js';
+import { defaultNameBlocklist, type NameBlocklist } from './name_filter.js';
 import { DELETE_PAGE_HTML } from './delete_page.js';
 import { verifyAppleIdToken, type AppleVerifyOptions } from './apple_token.js';
 import type { AppleRevoker } from './apple_revoke.js';
@@ -54,6 +55,8 @@ export interface AccountRouteDeps {
   limits?: Partial<AccountLimits>;
   /** 产品分析上报（C-203）：注册和登录（含重设密码，C-205）；删号时请 Mixpanel 删除该用户数据（C-205）。不传不上报。 */
   analytics?: Analytics;
+  /** 昵称词表（C-332）；不传用仓库自带的 server/data/name_blocklist.txt。 */
+  nameBlocklist?: NameBlocklist;
 }
 
 /** 不存在的账号也照样查一次可信网络，免得多一次查询的耗时泄露注册与否。 */
@@ -91,6 +94,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   auth: (req: FastifyRequest) => Promise<PlayerRow | null>) {
   const log = deps.log ?? (line => console.log(line));
   const analytics = deps.analytics ?? NO_ANALYTICS;
+  const blocklist = deps.nameBlocklist ?? defaultNameBlocklist();
   /** 新账号报 account_created（时间取账号建立时间、去重键固定，补发脚本再报也只算一次）；老账号登录报 login。 */
   const trackSignIn = (user: UserRow, method: 'email' | 'google' | 'apple' | 'password_reset', created: boolean) => created
     ? analytics.track(EVENTS.accountCreated, user.id, { method }, { time: user.created_at, insertId: accountCreatedInsertId(user.id) })
@@ -188,7 +192,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     // A nickname given at sign-up is saved right away; an invalid one is simply asked for again later.
     const nickname = (req.body as { display_name?: unknown }).display_name;
     if (nickname !== undefined) {
-      const parsed = parseProfile({ display_name: nickname }, deps.now());
+      const parsed = parseProfile({ display_name: nickname }, deps.now(), { blocklist });
       if (parsed.ok) { await deps.store.updateUserProfile(created.user.id, parsed.profile); created.user.display_name = parsed.profile.display_name; }
     }
     const session = await deps.store.authUser(created.user.id, deps.now());
@@ -244,7 +248,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
       if (!user) return null;
     }
     if (!user.display_name && givenName) {
-      const parsed = parseProfile({ display_name: givenName.trim() }, deps.now());
+      const parsed = parseProfile({ display_name: givenName.trim() }, deps.now(), { blocklist });
       if (parsed.ok) {
         await deps.store.updateUserProfile(user.id, { ...parsed.profile, gender: user.gender ?? null,
           gender_custom: user.gender_custom ?? null, birth_date: user.birth_date ?? null });
@@ -390,7 +394,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   app.put('/v1/users/me/profile', { config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req, reply) => {
     const me = await account(req, reply);
     if (!me) return;
-    const parsed = parseProfile(req.body, deps.now());
+    const parsed = parseProfile(req.body, deps.now(), { blocklist, current: me.user.display_name });
     if (!parsed.ok) return reply.code(400).send({ code: parsed.code, server_time: deps.now() });
     await deps.store.updateUserProfile(me.user.id, parsed.profile);
     return reply.send({ ...userView({ ...me.user, ...parsed.profile }, me.player, deps.now()), server_time: deps.now() });
