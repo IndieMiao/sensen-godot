@@ -56,6 +56,7 @@ Other players see your nickname on the plot you claimed. When you play with othe
 - To run your account and your farm
 - To email you verification and password reset codes
 - To protect accounts from misuse
+- To show your profile picture on your phones and to players you play with
 - For product analytics, described below
 
 We don't sell your data or use it for ads.
@@ -148,6 +149,7 @@ When we change this policy, we update it here and change the date above.
 - 运行你的账号和农场
 - 给你发验证码和重设密码的验证码
 - 防止账号被滥用
+- 在你的手机上和一起玩的玩家那里显示你的头像
 - 产品分析，见下文
 
 我们不出售你的数据，也不用于广告。
