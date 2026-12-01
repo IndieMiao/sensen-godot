@@ -75,9 +75,9 @@ static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, 
 ## a sown, unwatered crop is watered from the pail.
 ## C-231: on tilled soil the key sows `seed` (the seed the player picked, the quick bar's Seeds end) while the bag holds
 ## it, else the first of the rules' crops whose seed the bag holds.
-## C-292: with the hoe in hand (`hoe`, picked in the bag) tilled soil, sown or not, offers Flatten instead (flatten_action).
+## C-292 / C-302: Flatten is not the main key's: tilled soil offers it as the second action (second_action).
 static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstacles: Dictionary,
-		state: Dictionary, cell: Vector2i, now: int, seed := "", hoe := false) -> Dictionary:
+		state: Dictionary, cell: Vector2i, now: int, seed := "") -> Dictionary:
 	if not data.by_cell.has(cell): return {}
 	if door_row(state).has(cell): return rest_action(rules, state, now)
 	var well = well_cells(rules, state).get(cell)
@@ -88,7 +88,6 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 		if anchor not in state.cleared:
 			return {"verb": "clear", "refusal": "", "command": {"type": "clear_obstacle", "cell": anchor}}
 	var crop = state.crops.get(key)
-	if hoe and (crop is Dictionary or key in state.tilled): return flatten_action(rules, state, key)
 	if crop is Dictionary and ParcelFarm.is_dry(crop): return water_action(rules, state, key)
 	if crop is Dictionary:
 		var left := int(crop.ripe_at) - now
@@ -169,7 +168,18 @@ static func water_action(rules: Dictionary, state: Dictionary, key: String) -> D
 		else PAIL_EMPTY if int(state.get("pail_water", 0)) <= 0 else ""
 	return {"verb": "water", "refusal": refusal, "command": {"type": "water", "cell": key} if refusal.is_empty() else {}}
 
-## C-292: the key on tilled soil with the hoe in hand: Flatten, free, turns the cell back into plain ground. `crop` names
+## C-302 (SEN-C-294 R4, owner SEN-Q-462): the second action on `cell` beside the main key (action), {} when it has none.
+## Tilled soil, sown or not, offers Flatten (C-292) while the bag holds the hoe; not where the main key has other work
+## (the door row, a well, a yard obstacle), nor off the parcel.
+static func second_action(rules: Dictionary, data: Dictionary, obstacles: Dictionary, state: Dictionary, cell: Vector2i) -> Dictionary:
+	if not data.by_cell.has(cell) or door_row(state).has(cell) or well_cells(rules, state).has(cell): return {}
+	if obstacles.has(cell) and ParcelFarm.key(obstacles[cell]) not in state.cleared: return {}
+	var key := ParcelFarm.key(cell)
+	if not (state.crops.get(key) is Dictionary or key in state.tilled): return {}
+	if int(state.bag.get(rules.till_tool, 0)) <= 0: return {}
+	return flatten_action(rules, state, key)
+
+## C-292: Flatten on tilled soil (the second action since C-302): free, turns the cell back into plain ground. `crop` names
 ## the crop on it ("" for none): it goes too, no seed back, so the press asks first and only then sends `crop: true`.
 static func flatten_action(rules: Dictionary, state: Dictionary, key: String) -> Dictionary:
 	var crop = state.crops.get(key)

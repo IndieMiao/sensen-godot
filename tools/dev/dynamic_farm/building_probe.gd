@@ -34,7 +34,7 @@ func _run() -> void:
 		quit(1))
 	await _open(save_dir)
 	var id: String = raw.block_id
-	report.entered = {"build":scene.book_entries().map(func(e): return e.type), "build_label":scene._build.label, "build_visible":scene._build.visible}
+	report.entered = {"build":scene.book_entries().map(func(e): return e.type), "build_ready": scene.placeable_count()}
 	await _shot(id + "-1-entered")
 	scene.begin_placement()
 	var p = scene._placement
@@ -63,7 +63,7 @@ func _run() -> void:
 		report.pop.append({"scale":_node().scale.x, "dust":_dust()})
 		await _shot(id + "-4-pop-%d" % i, false)
 	await create_timer(1.0).timeout
-	report.built = {"buildings":scene.buildings_state(), "house":scene._farming.farm.house, "build_visible":scene._build.visible}
+	report.built = {"buildings":scene.buildings_state(), "house":scene._farming.farm.house, "build_ready": scene.placeable_count()}
 	scene._focus = scene._actor.position
 	await _shot(id + "-4-built")
 	report.wall = _walk_to_wall()
@@ -74,7 +74,7 @@ func _run() -> void:
 	await process_frame
 	await _open(save_dir)
 	var front: Vector3 = _node().transform.basis.z
-	report.reopened = {"buildings":scene.buildings_state(), "build_visible":scene._build.visible,
+	report.reopened = {"buildings":scene.buildings_state(), "build_ready": scene.placeable_count(),
 		"node":is_instance_valid(_node()), "scale":_node().scale.x, "front":[snappedf(front.x, 0.001), snappedf(front.z, 0.001)], "dust":_dust()}
 	scene._focus = _center()
 	scene._place_camera()

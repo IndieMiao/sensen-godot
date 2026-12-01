@@ -4,7 +4,8 @@ extends Control
 ##   panel   288 wide, `surface/paper`, radius xl 20, e2 shadow; centred, its middle 4 % above the screen's
 ##   header  a `surface/header` band 40 high (top corners only)
 ##   hero    an 80 × 80 object 12 in from the left, over the band's top edge (C-86 art; an existing icon meanwhile)
-##   tag     the panel's name in a UiTagPill right of the hero, centred on the band
+##   tag     the panel's name in a UiTagPill right of the hero, centred on the band; C-302: or page tabs in its place
+##           (set_tabs, UiPanelTabs: the bag's `Items · Blueprints`)
 ##   close   ✕ 14 in #555550, 44 hit area, 12 from the right, centred on the band
 ##   body    the caller's content, 28 / 20 / 24 in (top / sides / bottom)
 ## C-280: on a short screen the panel stays inside it — its top (the hero's over the band) under the safe area's top,
@@ -48,6 +49,7 @@ var _box: PanelContainer
 var _header: PanelContainer
 var _hero: TextureRect
 var _tag: UiTagPill
+var _tabs: Control             # C-302: page tabs in the tag's place, or null
 var _close: Button
 var _scroll: ScrollContainer   # C-280: the part that gives way when the panel is taller than the screen
 var _scroll_box: Control       # C-280: the scroll's place in the body (its height is the scroll's)
@@ -129,6 +131,18 @@ func set_hero(v: Texture2D) -> void:
 
 func close_button() -> Button: return _close
 func tag() -> UiTagPill: return _tag
+func tabs() -> Control: return _tabs
+
+## C-302: page tabs (UiPanelTabs) in the tag's place, right of the hero, centred on the band; the tag hides.
+func set_tabs(t: Control) -> void:
+	if _tabs != null and _tabs != t: _tabs.queue_free()
+	_tabs = t
+	_tag.visible = t == null
+	if t != null:
+		frame.add_child(t)
+		frame.move_child(_close, -1)
+		t.minimum_size_changed.connect(_place_parts)
+	_place_parts()
 func hero_rect() -> TextureRect: return _hero
 func header() -> Control: return _header
 func scroll_part() -> ScrollContainer: return _scroll
@@ -181,7 +195,7 @@ func open() -> void:
 ## they are simply there. Container children keep their layout; only their opacity moves.
 func stagger(items: Array = []) -> void:
 	if not is_inside_tree() or UiMotion.reduced: return
-	var parts: Array = [[_hero, STAGGER_HERO_MS], [_tag, STAGGER_TAG_MS]]
+	var parts: Array = [[_hero, STAGGER_HERO_MS], [_tabs if _tabs != null else _tag, STAGGER_TAG_MS]]
 	for i in items.size():
 		parts.append([items[i], minf(STAGGER_ITEMS_FROM_MS + UiTokens.MOTION_STAGGER_MS_GRID * i, STAGGER_LAST_MS)])
 	for part in parts:
@@ -283,6 +297,10 @@ func _place_parts() -> void:
 	var tag_size := _tag.get_combined_minimum_size()
 	_tag.size = tag_size
 	_tag.position = Vector2(left, (band - tag_size.y) * 0.5)
+	if _tabs != null:
+		var tabs_size := _tabs.get_combined_minimum_size()
+		_tabs.size = tabs_size
+		_tabs.position = Vector2(left, (band - tabs_size.y) * 0.5)
 	var hit := UiTokens.SIZE_TOUCH_MIN
 	_close.size = Vector2(hit, hit)
 	_close.position = Vector2(UiTokens.SIZE_PANEL_W - UiTokens.SPACE_S5 - _CLOSE_GLYPH * 0.5 - hit * 0.5, band * 0.5 - hit * 0.5)

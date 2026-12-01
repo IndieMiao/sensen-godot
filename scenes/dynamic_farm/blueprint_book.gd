@@ -1,18 +1,18 @@
-extends UiModalPanel
+extends VBoxContainer
 ## The blueprint book (C-228, 0.4.7; design SEN-C-227 D-555, README §3, figure 1; owner SEN-Q-344): the blueprints in
-## the bag on one page, in the rules' `buildings` order whatever can be built, so any one is placed first. The UI v3
-## modal panel (the bag's, C-L4): a `Blueprints` tag, the book's hero, one column of 248 × 128 cards scrolling past
-## MAX_SCREEN of the screen's height. A card: the building on blueprint paper with `×N` (the blueprints in the bag),
+## the bag on one page, in the rules' `buildings` order whatever can be built, so any one is placed first. C-302 (SEN-C-294
+## R2 / figure 3, owner SEN-Q-462): no longer its own modal panel but the bag's Blueprints page (ParcelFarming's bag,
+## LOCK-12 C-L4: `Items · Blueprints` tabs on its band), its content unchanged: one column of 248 × 128 cards scrolling
+## past MAX_SCREEN of the screen's height. A card: the building on blueprint paper with `×N` (the blueprints in the bag),
 ## its name, its materials as NEED-TILE S (LOCK-10) and one key: `Place` (primary, the host starts the placement) or
 ## the reason it cannot (`Need 6 more Stone`, `Farm Lv3 needed`) in the neutral look, which only shakes when tapped
-## (C-185 M-02's exception) and flashes the short tile. `No blueprints` alone when the bag has none. ✕, the scrim and
-## Android Back close it (the host). C-229: while a building stands, a full-width secondary `Arrange` key (44 high)
-## under the cards (under `No blueprints` too) asks the host for the arrange mode (moving and storing buildings).
+## (C-185 M-02's exception) and flashes the short tile. `No blueprints` alone when the bag has none. The bag's ✕, scrim
+## and Android Back close it. C-229: while a building stands, a full-width secondary `Arrange` key (44 high) under the
+## cards (under `No blueprints` too) asks the host for the arrange mode (moving and storing buildings).
 
 signal place_requested(type: String)
 signal arrange_requested
 
-const HERO := preload("res://assets/ui/v3/hero/hero_blueprints.png")
 const CARD := Vector2(248, 128)
 const CARD_GAP := 10
 const CARD_RADIUS := 16.0
@@ -30,6 +30,8 @@ const EMPTY := "No blueprints"
 const ARRANGE := "Arrange"
 const ARRANGE_H := 44.0
 
+## The bag is closing (into a placement or the arrange mode): the keys no longer answer.
+var closing := false
 ## The entries shown (the host's book_entries()): [{type, name, count, materials: [{item, name, icon, have, need}],
 ## reason}], reason "" when it can be placed.
 var entries: Array = []
@@ -45,9 +47,9 @@ var _thumbs: Callable
 ## `thumbs`: type -> Texture2D (the building drawn once, BlueprintThumbs), or an empty Callable for none.
 ## `arrange`: a building stands, so the Arrange key shows (C-229).
 func _init(entries_: Array = [], thumbs := Callable(), arrange := false) -> void:
-	super("Blueprints", HERO)
 	name = "BlueprintBook"
 	theme = UiKit.theme()
+	add_theme_constant_override(&"separation", int(UiTokens.SPACE_S5))
 	entries = entries_
 	_thumbs = thumbs
 	if entries.is_empty():
@@ -56,13 +58,13 @@ func _init(entries_: Array = [], thumbs := Callable(), arrange := false) -> void
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty.custom_minimum_size = Vector2(CARD.x, CARD.y * 0.75)
 		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		body.add_child(empty)
+		add_child(empty)
 		_add_arrange(arrange)
 		return
 	scroll = TouchScrollContainer.new()
 	scroll.name = "Cards"
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	body.add_child(scroll)
+	add_child(scroll)
 	_list = VBoxContainer.new()
 	_list.add_theme_constant_override(&"separation", CARD_GAP)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -81,7 +83,7 @@ func _add_arrange(shown: bool) -> void:
 	arrange_key.name = "Arrange"
 	arrange_key.custom_minimum_size = Vector2(CARD.x, ARRANGE_H)
 	arrange_key.activated.connect(func(): if not closing: arrange_requested.emit())
-	body.add_child(arrange_key)
+	add_child(arrange_key)
 
 func _ready() -> void:
 	get_viewport().size_changed.connect(_fit_scroll)
@@ -97,7 +99,7 @@ func _fit_scroll() -> void:
 	var want := maxf(entries.size() * CARD.y + maxi(entries.size() - 1, 0) * CARD_GAP, _list.get_combined_minimum_size().y)
 	var screen := get_viewport().get_visible_rect().size.y if is_inside_tree() else 800.0
 	var chrome := UiTokens.SIZE_PANEL_HEADER_H + UiTokens.SIZE_PANEL_PAD_TOP + UiTokens.SPACE_S8
-	if arrange_key != null: chrome += ARRANGE_H + UiTokens.SPACE_S8
+	if arrange_key != null: chrome += ARRANGE_H + UiTokens.SPACE_S5
 	scroll.custom_minimum_size = Vector2(CARD.x, minf(want, maxf(CARD.y, screen * MAX_SCREEN - chrome)))
 
 ## The card of `type`, or null.

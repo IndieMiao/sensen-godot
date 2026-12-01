@@ -119,6 +119,23 @@ var _bar_icons: Array = []
 ## A drop of the bar's own drag changed the slots (the owner's next `slots` follows it): that change does not refill.
 var _own_change := false
 
+## C-302 (SEN-C-294 R3 / D2, owner SEN-Q-462), farm style: the item the action key uses now (`in_use`, the same thing
+## as its badge) is framed in gold, on its slot or on the Seeds end; "" or an item the bar does not hold frames nothing.
+## `blueprints` is how many blueprints can be placed now: a blue disc at the Bag end's top right with that number (none
+## at 0), over the capacity dot's place (the disc wins); a new number pops it 1 → DISC_BUMP → 1 in DISC_BUMP_MS.
+## Configurable defaults (SEN-C-294 README §6, drawn at 1.5×): the frame `bar/inUse` (#E9A92F) 4 px, the disc
+## `bar/blueprintDisc` (#4F7FB3) 26 across.
+const IN_USE_COLOR := UiTokens.COLOR_BAR_IN_USE
+const IN_USE_WIDTH := 4.0 / 1.5
+const DISC_COLOR := UiTokens.COLOR_BAR_BLUEPRINT_DISC
+const DISC_D := 26.0 / 1.5
+const DISC_BUMP := 1.15
+const DISC_BUMP_MS := 200.0
+var in_use := "": set = set_in_use
+var blueprints := 0: set = set_blueprints
+var _disc: _Disc
+var _frames := {}
+
 ## UI v3 (C-Q1, C-105): the bar's dark glass, `radius/lg`, drawn this far outside the slots (it takes no room, so
 ## every placement keeps its layout); hidden while collapsed or bag-only.
 const GLASS_PAD := 6.0
@@ -175,7 +192,28 @@ func set_capacity_warning(v: bool) -> void: capacity_warning = v; _refresh()
 func set_bag_only(v: bool) -> void: bag_only = v; _refresh()
 func set_bag_icon(v: Texture2D) -> void: bag_icon = v; _refresh()
 func set_seeds_item(v: Dictionary) -> void: seeds_item = v; _refresh()
+func set_in_use(v: String) -> void: in_use = v; _refresh()
 func seeds_end() -> Button: return _seeds
+
+## C-302: the number of blueprints that can be placed now on the Bag end's disc; a change while shown pops it.
+func set_blueprints(v: int) -> void:
+	var was := blueprints
+	blueprints = maxi(0, v)
+	_refresh()
+	if _disc != null and blueprints > 0 and was != blueprints and _disc.is_visible_in_tree() and not UiMotion.reduced:
+		_disc.pivot_offset = _disc.size * 0.5
+		var tw := UiMotion.tween(_disc, UiTokens.MOTION_EASING_STANDARD)
+		tw.tween_property(_disc, "scale", Vector2.ONE * DISC_BUMP, UiMotion.secs(DISC_BUMP_MS * 0.5))
+		tw.tween_property(_disc, "scale", Vector2.ONE, UiMotion.secs(DISC_BUMP_MS * 0.5))
+
+## C-302: the Bag end's blueprint disc (null outside the farm style).
+func blueprint_disc() -> Control: return _disc
+
+## C-302: what the gold frame is on now: a slot, the Seeds end, or null.
+func in_use_target() -> Control:
+	for target: Control in _frames:
+		if (_frames[target] as Control).visible: return target
+	return null
 
 ## Where a gain of `id` lands (MS-04): the slot holding it, the Seeds end for the seed it shows, else the Bag end.
 func landing_for(id: String) -> Control:
@@ -310,6 +348,7 @@ func _build_end() -> Button:
 		_end_dot.size = Vector2(UiTokens.SIZE_CAPACITY_DOT, UiTokens.SIZE_CAPACITY_DOT)
 		_end_dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_WARNING, UiTokens.SIZE_CAPACITY_DOT * 0.5))
 		t.add_child(_end_dot)
+		_build_disc(t, lift_)
 		t.pressed.connect(func(): if bag_open: close_requested.emit() else: bag_requested.emit())
 		return t
 	var b := Button.new()
@@ -343,6 +382,48 @@ func _build_end() -> Button:
 	b.add_child(_end_dot)
 	b.pressed.connect(func(): if bag_open: close_requested.emit() else: bag_requested.emit())
 	return b
+
+## C-302: the blue disc on the Bag end's top-right corner (its centre on the surface's corner, DISC_D across), white number.
+func _build_disc(t: Button, lift: float) -> void:
+	_disc = _Disc.new()
+	_disc.name = "Blueprints"
+	_disc.position = Vector2(UiTokens.SIZE_QUICK_END_FARM_W - DISC_D * 0.5 - 3.0, lift - DISC_D * 0.5 + 3.0)
+	_disc.size = Vector2(DISC_D, DISC_D)
+	_disc.visible = false
+	t.add_child(_disc)
+
+## C-302: the gold in-use frame over `target`'s surface (a slot's surface, or the Seeds end below its lift), made once.
+func _frame_of(target: Control) -> Panel:
+	if _frames.has(target): return _frames[target]
+	var f := Panel.new()
+	f.name = "InUse"
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := StyleBoxFlat.new()
+	box.draw_center = false
+	box.border_color = IN_USE_COLOR
+	box.set_border_width_all(int(ceilf(IN_USE_WIDTH)))
+	box.set_corner_radius_all(UiTokens.SIZE_HUD_CLAY_RADIUS + 1)
+	box.set_expand_margin_all(1.0)
+	box.anti_aliasing = true
+	f.add_theme_stylebox_override(&"panel", box)
+	f.visible = false
+	var surface: Control = (target as UiItemCell)._surface if target is UiItemCell else target
+	f.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not target is UiItemCell: f.offset_top = UiTokens.SIZE_QUICK_SLOT_H - UiTokens.SIZE_QUICK_SLOT_SURFACE_H
+	surface.add_child(f)
+	_frames[target] = f
+	return f
+
+func _refresh_in_use() -> void:
+	var lit: Control = null
+	if not in_use.is_empty() and not collapsed and not bag_only:
+		if _seeds != null and str(seeds_item.get("id", "")) == in_use: lit = _seeds
+		else:
+			for i in slot_count:
+				if i != _dragging and str(slot(i).get("id", "")) == in_use: lit = _cells[i]
+	if lit != null: _frame_of(lit).visible = true
+	for target: Control in _frames:
+		if target != lit: (_frames[target] as Control).visible = false
 
 func _build_handle() -> Button:
 	var b := Button.new()
@@ -411,7 +492,12 @@ func _refresh() -> void:
 		_refresh_seeds()
 	_glass.visible = not collapsed and not bag_only
 	_end_label.text = "Close" if bag_open else "Bag"
-	_end_dot.visible = capacity_warning and not bag_open
+	var disc := _disc != null and blueprints > 0 and not bag_open
+	if _disc != null:
+		_disc.visible = disc
+		_disc.text = str(blueprints)
+	_end_dot.visible = capacity_warning and not bag_open and not disc
+	if farm_style: _refresh_in_use()
 
 # ------------------------------------------------------------------ MS-10 refill (C-185 §3.1 D / §4, C-211)
 
@@ -716,3 +802,26 @@ func _end_drag() -> void:
 		_ghost = null
 	_hide_zones()
 	_refresh()
+
+## C-302: the Bag end's blue disc: DISC_COLOR with a 1 white rim, its number in white C10 extra bold, centred.
+class _Disc extends Control:
+	var text := "":
+		set(v):
+			text = v
+			queue_redraw()
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		draw_circle(c, r, Color.WHITE, true, -1.0, true)
+		draw_circle(c, r - 1.0, UiQuickBar.DISC_COLOR, true, -1.0, true)
+		var th := UiKit.theme()
+		var font := th.get_font(&"font", UiTokens.STYLE_C10_XB)
+		var fs := th.get_font_size(&"font_size", UiTokens.STYLE_C10_XB)
+		if font == null or text.is_empty(): return
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var base := c.y + (font.get_ascent(fs) - font.get_descent(fs)) * 0.5
+		draw_string(font, Vector2(c.x - w * 0.5, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
