@@ -99,7 +99,11 @@
     "crop_potato": { "seed": "seed_potato", "grow_seconds": 50, "yield": 2, "energy": 3 },
     "crop_cabbage": { "seed": "seed_cabbage", "grow_seconds": 60, "yield": 1, "energy": 3, "min_level": 2 },
     "crop_corn": { "seed": "seed_corn", "grow_seconds": 80, "yield": 3, "energy": 4, "min_level": 2 },
-    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4, "min_level": 4 }
+    "crop_pumpkin": { "seed": "seed_pumpkin", "grow_seconds": 100, "yield": 1, "energy": 4, "min_level": 4 },
+    "crop_pineapple": { "seed": "seed_pineapple", "grow_seconds": 120, "yield": 1, "energy": 4, "min_level": 5 },
+    "crop_sweet_potato": { "seed": "seed_sweet_potato", "grow_seconds": 80, "yield": 2, "energy": 4, "min_level": 5 },
+    "crop_strawberry": { "seed": "seed_strawberry", "grow_seconds": 100, "yield": 3, "energy": 6, "min_level": 6 },
+    "crop_melon": { "seed": "seed_melon", "grow_seconds": 120, "yield": 1, "energy": 6, "min_level": 7 }
   },
   "energy": {
     "max_base": 200,
@@ -369,6 +373,22 @@
       "gift": {
         "blueprint_well": 1
       }
+    },
+    {
+      "level": 6,
+      "coins": 1500,
+      "items": {
+        "wood": 26,
+        "stone": 20
+      }
+    },
+    {
+      "level": 7,
+      "coins": 2000,
+      "items": {
+        "wood": 32,
+        "stone": 24
+      }
     }
   ],
   "economy": {
@@ -379,6 +399,10 @@
       "crop_cabbage": 13,
       "crop_corn": 5,
       "crop_pumpkin": 22,
+      "crop_pineapple": 25,
+      "crop_sweet_potato": 10,
+      "crop_strawberry": 8,
+      "crop_melon": 27,
       "wood": 2,
       "wild_herb": 1,
       "stone": 2,
@@ -400,6 +424,10 @@
       "seed_cabbage": 10,
       "seed_corn": 11,
       "seed_pumpkin": 17,
+      "seed_pineapple": 20,
+      "seed_sweet_potato": 15,
+      "seed_strawberry": 17,
+      "seed_melon": 20,
       "rod_reed": 80,
       "rod_carbon": 600,
       "bait_worm": 2,

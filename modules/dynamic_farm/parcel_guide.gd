@@ -68,9 +68,11 @@ const TIPS := {
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }
 ## C-231: the Harvest line names the ripe crop when it is one of the 0.4.7 crops (`Your pumpkin is ripe. Press Harvest!`;
-## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest.
+## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest. C-309: the 0.4.8 crops likewise (`Your melon is ripe.
+## Press Harvest!`; draft for PM's C-45 final).
 const HARVEST_NAMED := "Your %s is ripe. Press Harvest!"
-const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin"}
+const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin",
+	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet potato", "crop_strawberry": "strawberry", "crop_melon": "melon"}
 ## C-281: the Sow line names the seed the key sows, as the bag names it (`Press Sow to plant Corn Seeds in your soil.`;
 ## PM finalised it per C-45); Carrot Seeds reads as TIPS.sow.
 const SOW_NAMED := "Press Sow to plant %s in your soil."

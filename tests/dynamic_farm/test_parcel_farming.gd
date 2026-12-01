@@ -1159,15 +1159,19 @@ func _levels() -> void:
 	_check(_ints(rules.farm_levels) == [{"level": 2, "coins": 100, "items": {"wood": 6, "stone": 4}},
 		{"level": 3, "coins": 300, "items": {"wood": 10, "stone": 8}, "buildings": {"well": 2}, "gift": {"blueprint_well": 1}},
 		{"level": 4, "coins": 600, "items": {"wood": 14, "stone": 12}},
-		{"level": 5, "coins": 1000, "items": {"wood": 20, "stone": 16}, "buildings": {"well": 3}, "gift": {"blueprint_well": 1}}],
-		"levels: Lv2–5 as shipped")
+		{"level": 5, "coins": 1000, "items": {"wood": 20, "stone": 16}, "buildings": {"well": 3}, "gift": {"blueprint_well": 1}},
+		# C-309 (SEN-C-306 §4.3, owner SEN-Q-468).
+		{"level": 6, "coins": 1500, "items": {"wood": 26, "stone": 20}},
+		{"level": 7, "coins": 2000, "items": {"wood": 32, "stone": 24}}],
+		"levels: Lv2–7 as shipped")
 	var at := func(level: int) -> Dictionary:
 		var s := ParcelFarm.empty_state()
 		s.level = level
 		return s
-	_check([1, 2, 3, 4, 5].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 210, 220, 230, 240], "levels: Max Energy +10 a level")
-	_check([1, 2, 3, 4, 5].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
-	_check(ParcelFarm.next_level(rules, 5).is_empty() and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv5 is the top")
+	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 210, 220, 230, 240, 250, 260], "levels: Max Energy +10 a level")
+	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3, 3, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
+	_check(ParcelFarm.next_level(rules, 7).is_empty() and int(ParcelFarm.next_level(rules, 5).coins) == 1500
+		and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv7 is the top")
 	_check(ParcelFarm.empty_state().level == 1, "levels: a new farm is Lv1")
 	var old := {"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": T0}
 	_check(ParcelFarm.normalize(old).level == 1 and ParcelFarm.normalize(old.merged({"level": 0})).level == 1, "levels: no level (or a bad one) reads as Lv1")
@@ -1210,8 +1214,8 @@ func _levels() -> void:
 	_check(ParcelFarm.apply(rules, paid, [{"type": "upgrade_farm"}, {"type": "upgrade_farm"}], T0).index == 1 and paid.get("level", 1) == 1,
 		"levels: a refused batch changes nothing")
 	var top: Dictionary = paid.duplicate(true)
-	top.level = 5
-	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 5}, "levels: none past Lv5")
+	top.level = 7
+	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
 	# The local stand-in saves the level and reads it back.
 	var dir := "user://parcel_levels_test"
 	var store := LocalStore.new("block-levels", dir)
@@ -1258,9 +1262,14 @@ func _upgrade_sheet() -> void:
 	farm.level = 2
 	_check(rows.call(Upgrade.model(rules, farm).changes) == [{"icon": "energy", "text": "Max Energy 220", "note": "now 210"},
 		{"icon": "water", "text": "Wells 2", "note": "now 1"}], "sheet: Lv3 adds a well")
+	# C-309: Lv5 → Lv6 adds Max Energy only (no well, no gift).
 	farm.level = 5
+	var six: Dictionary = Upgrade.model(rules, farm)
+	_check(six.title == "Farm Lv5 → Lv6" and rows.call(six.changes) == [{"icon": "energy", "text": "Max Energy 250", "note": "now 240"}],
+		"sheet: Lv6 adds Max Energy only: %s %s" % [six.title, rows.call(six.changes)])
+	farm.level = 7
 	var top: Dictionary = Upgrade.model(rules, farm)
-	_check(top.title == "Farm Lv5" and top.top and top.tiles.is_empty(), "sheet: Lv5 is the top")
+	_check(top.title == "Farm Lv7" and top.top and top.tiles.is_empty(), "sheet: Lv7 is the top")
 	var sheet = Upgrade.new(farm)
 	root.add_child(sheet)
 	_check(not sheet.button.visible and sheet.subtitle.visible and sheet.subtitle.text == "Highest level for now", "sheet: no key at the top")
