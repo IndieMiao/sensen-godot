@@ -71,6 +71,14 @@ const PHONE_BUTTON_GAP := UiTokens.SPACE_S4
 const DROP_DOWN_GAP := 10.0
 ## Development only: draw every tilled cell as wet soil (C-138 captures). The game draws a watered crop's cell wet (C-151).
 const WET_SOIL_SETTING := "sensen/dynamic_farm/preview_wet_soil"
+## C-288 (G06): the target cell's dashed frame stands MARKER_LIFT (m) over bare ground and MARKER_CLEARANCE (m) over
+## the top of a tilled soil block (ParcelCropArt.soil_top, 0.144 m with the current block; before it sat at 0.045 m,
+## inside the soil). Its look: MARKER_SHADER, at least MARKER_MIN_LINE_PX wide on screen with a MARKER_RIM_PX dark rim.
+const MARKER_LIFT := 0.045
+const MARKER_CLEARANCE := 0.02
+const MARKER_MIN_LINE_PX := 2.0
+const MARKER_RIM_PX := 1.5
+const MARKER_SHADER := preload("res://modules/dynamic_farm/target_cell.gdshader")
 ## C-141 crop sway (C-140's owner-confirmed design, attachment-1069 §3, SEN-Q-321): a walking player shakes the
 ## carrots they brush past; ripe carrots sway (ParcelCropArt). On unless this setting turns it off.
 const SWAY_SETTING := "sensen/dynamic_farm/crop_sway"
@@ -182,7 +190,7 @@ var _picking := []
 ## Draw tilled soil wet (WET_SOIL_SETTING; probes may set it too).
 var wet_soil_preview := false
 var _marker: MeshInstance3D
-var _marker_material: StandardMaterial3D
+var _marker_material: ShaderMaterial
 var _marker_shown := false
 var _keys: UiActionKey
 var _key: UiSceneAction
@@ -559,7 +567,7 @@ func _refresh_key() -> void:
 	if current.has("object"): spot = _walk.point(_walk.cell_at(gatherables[current.object].origin))
 	if current.has("feeder"): spot = current.feeder
 	var refused := not str(current.refusal).is_empty()
-	_place_marker(spot + Vector3(0, 0.045, 0), refused)
+	_place_marker(spot + Vector3(0, marker_lift(_walk.cell_at(spot)) if not current.has("feeder") else MARKER_LIFT, 0), refused)
 	# C-148: the price of what the key does (P0's key: `Sow` over `3 Energy`; free actions carry no price, LOCK-02).
 	if not refused: key_cost = ParcelFarm.energy_cost(rules, current.command)
 	key_short = key_cost > 0 and energy_value() < key_cost
@@ -1754,47 +1762,42 @@ func _item_names() -> Dictionary:
 func _place_marker(at: Vector3, refused: bool) -> void:
 	var tint := UiTokens.COLOR_ACTION_DANGER if refused else Color.WHITE
 	var moved := not _marker.position.is_equal_approx(at)
+	var alpha := float(_marker_material.get_shader_parameter("alpha"))
 	if moved and _marker.visible and _marker_shown and not UiMotion.reduced and is_inside_tree():
 		var old := _marker.duplicate() as MeshInstance3D
 		old.name = "TargetCellOld"
-		var old_material := _marker_material.duplicate() as StandardMaterial3D
+		var old_material := _marker_material.duplicate() as ShaderMaterial
 		old.material_override = old_material
 		add_child(old)
 		var out := create_tween()
-		out.tween_property(old_material, "albedo_color:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
+		out.tween_property(old_material, "shader_parameter/alpha", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
 		out.tween_callback(old.queue_free)
-		_marker_material.albedo_color = Color(tint, 0.0)
+		_marker_material.set_shader_parameter("tint", tint)
+		_marker_material.set_shader_parameter("alpha", 0.0)
 		var fade := create_tween()
-		fade.tween_property(_marker_material, "albedo_color:a", 1.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
-	elif not (_marker_material.albedo_color.a < 1.0 and not moved):
-		_marker_material.albedo_color = tint
+		fade.tween_property(_marker_material, "shader_parameter/alpha", 1.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
 	else:
-		_marker_material.albedo_color = Color(tint, _marker_material.albedo_color.a)
+		_marker_material.set_shader_parameter("tint", tint)
+		if not (alpha < 1.0 and not moved): _marker_material.set_shader_parameter("alpha", 1.0)
 	_marker.position = at
 	_marker_shown = true
 
-## The dashed frame's texture: dashes 8 on 5 off round the edge (2.5 of a 64 px cell is ~4), the inside white 10%.
-static func _dash_texture() -> ImageTexture:
-	var n := 64
-	var w := 4
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1, 0.10))
-	var period := 13
-	for i in n:
-		var on := (i % period) < 8
-		if not on: continue
-		for k in w:
-			for p: Vector2i in [Vector2i(i, k), Vector2i(i, n - 1 - k), Vector2i(k, i), Vector2i(n - 1 - k, i)]:
-				img.set_pixelv(p, Color(1, 1, 1, 0.92))
-	return ImageTexture.create_from_image(img)
+## C-288 (G06): how high the target frame stands over `cell`'s ground: over the soil block's top on a tilled cell,
+## else MARKER_LIFT.
+func marker_lift(cell: Vector2i) -> float:
+	if _crop_art != null and _crop_art.has_soil(cell): return maxf(MARKER_LIFT, _crop_art.soil_top() + MARKER_CLEARANCE)
+	return MARKER_LIFT
 
 func _build_marker() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2.ONE * _data.cell_m * 0.94
-	_marker_material = StandardMaterial3D.new()
-	_marker_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_marker_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_marker_material.albedo_texture = _dash_texture()
+	_marker_material = ShaderMaterial.new()
+	_marker_material.shader = MARKER_SHADER
+	_marker_material.set_shader_parameter("min_line_px", MARKER_MIN_LINE_PX)
+	_marker_material.set_shader_parameter("rim_px", MARKER_RIM_PX)
+	_marker_material.set_shader_parameter("alpha", 1.0)
+	# Drawn after the other see-through things on the ground (C-288: it reads over them).
+	_marker_material.render_priority = 1
 	_marker = MeshInstance3D.new()
 	_marker.name = "TargetCell"
 	_marker.mesh = plane
