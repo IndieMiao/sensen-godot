@@ -1,7 +1,8 @@
 extends SceneTree
 ## C-289: the parcel the host opens (dynamic_farm.STAGED_BUILD) lays itself out on a worker thread, frames going on
 ## meanwhile (the host's loading layer moves), into the same parcel as the one-frame build tests and tools still get.
-## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player.
+## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player; one's own farm's
+## set-up, then its controls.
 ## Freed while it works, its thread is waited for and nothing comes up; freed before its scenery is placed, that goes too.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 var _packed: PackedScene
@@ -56,7 +57,7 @@ func _run() -> void:
 	_check(at.get("_ground", -1) >= 0 and at.get("_props", -1) > at._ground and at.get("_rig", -1) > at._props,
 		"after the layout the ground, the scenery and the player each come in a later frame (%s)" % str(at))
 	var stages: Array = staged.load_marks.map(func(mark: Array): return mark[0])
-	_check(stages.slice(0, 8) == ["ready", "layout", "planned", "ground", "art", "laid", "scenery", "rig"],
+	_check(stages.slice(0, 9) == ["ready", "layout", "planned", "ground_built", "art_built", "laid", "ground", "scenery", "rig"],
 		"its stages in order, the worker's among them (%s)" % str(stages))
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
@@ -86,19 +87,42 @@ func _run() -> void:
 	_check(_farm._orphan_tasks.is_empty() and not process_frame.is_connected(_farm._reaper),
 		"the finished layout is taken and its ground freed; nothing is left watching frames")
 	_check(not up[0], "a scene left while laid out never comes up")
-	# Back in the frame the ground is drawn first: the scenery not yet placed is freed with the scene.
-	var early := _scene(raw, true)
-	root.add_child(early)
-	var frames_left := 0
-	while early._unplaced.is_empty() and frames_left < 3000:
-		await process_frame
-		frames_left += 1
-	var unplaced: Array = [early._unplaced.meadow, early._unplaced.art.root, early._unplaced.core_art.root]
-	_check(early._ground != null and early._props == null and unplaced.all(func(node): return not node.is_inside_tree()),
-		"the ground is in, its scenery waits for the next frame")
-	root.remove_child(early)
-	early.free()
-	_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the scenery was placed, the scenery goes too")
+	# Back in the frames the sky, then the ground are drawn first: what is not yet placed is freed with the scene.
+	for waiting_for in ["ground", "scenery"]:
+		var early := _scene(raw, true)
+		root.add_child(early)
+		var frames_left := 0
+		while (early._unplaced.is_empty() or early._unplaced.has("ground") != (waiting_for == "ground")) and frames_left < 3000:
+			await process_frame
+			frames_left += 1
+		var unplaced: Array = [early._unplaced.meadow, early._unplaced.art.root, early._unplaced.core_art.root]
+		if waiting_for == "ground": unplaced.append(early._unplaced.ground)
+		_check((early._ground == null) == (waiting_for == "ground") and early._props == null
+			and unplaced.all(func(node): return not node.is_inside_tree()), "the %s waits for its frame" % waiting_for)
+		root.remove_child(early)
+		early.free()
+		_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the %s was placed, the rest goes too" % waiting_for)
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
+	# One's own farm: set up, then its controls a frame later; it comes up with them and its save read.
+	var dir := OS.get_user_data_dir().path_join("c289_staged_build")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var own: Node3D = _packed.instantiate()
+	own.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true,
+		"farm_store": load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir), _farm.STAGED_BUILD: true})
+	root.add_child(own)
+	var without_ui := 0
+	var own_frames := 0
+	while own.loading() and own_frames < 3000:
+		if own._farming != null and own._farming.store != null and own._farming._ui == null: without_ui += 1
+		await process_frame
+		own_frames += 1
+	_check(own._ready_sent and not own._failed and own._farming.loaded(), "one's own farm comes up with its save read")
+	_check(without_ui == 1, "its controls come a frame after its set-up (%d)" % without_ui)
+	_check(own._farming._ui != null and own._farming._ui.is_inside_tree() and own._farming.energy_chip.get_parent() == own._header,
+		"its controls are in, the Energy chip in the top bar")
+	own.queue_free()
+	await process_frame
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	DirAccess.remove_absolute(dir)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

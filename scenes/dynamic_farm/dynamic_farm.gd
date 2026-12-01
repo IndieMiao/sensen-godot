@@ -269,6 +269,13 @@ func _ready() -> void:
 	_setup_world()
 	_focus = _walk.position
 	_place_camera()
+	# The sky's and the sun's first draw, the ground's, then the scenery's, each in a frame of its own (_next_stage).
+	_unplaced = {"ground": laid.ground, "meadow": laid.meadow, "art": art, "core_art": core_art}
+	await _next_stage()
+	if _failed:
+		_free_laid(laid)
+		return
+	_mark("ground")
 	_ground = laid.ground
 	add_child(_ground)
 	_ground_paint = GroundPaint.new(_data)
@@ -276,7 +283,6 @@ func _ready() -> void:
 		for part: MeshInstance3D in chunk.meshes:
 			part.material_override.set_shader_parameter("field_mask", _ground_paint.texture)
 	_placement_grid = _ground.find_children("CoreGrid_*", "MeshInstance3D", false, false)
-	# The sky's and the ground's first draw, then the scenery's, each in a frame of its own (_next_stage).
 	_unplaced = {"meadow": laid.meadow, "art": art, "core_art": core_art}
 	await _next_stage()
 	_unplaced = {}
@@ -406,12 +412,12 @@ static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, dela
 	var marks := [["planned", Time.get_ticks_usec(), null]]
 	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
 		"meadow": Fieldkit.meadow(data, walk), "marks": marks}
-	marks.append(["ground", Time.get_ticks_usec(), null])
+	marks.append(["ground_built", Time.get_ticks_usec(), null])
 	laid.art = Scenery.build(plan, walk, plan.recipe)
 	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
 	# and trees still block through the shared model-fitted profiles (Q-16).
 	laid.core_art = Scenery.build(plan.core_obstacles, walk, plan.recipe) if laid.art.ok else {"ok": false}
-	marks.append(["art", Time.get_ticks_usec(), null])
+	marks.append(["art_built", Time.get_ticks_usec(), null])
 	return laid
 
 ## Frees what a layout made that never went into the scene.
