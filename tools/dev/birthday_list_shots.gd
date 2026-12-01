@@ -32,6 +32,7 @@ func _ready() -> void:
 		await _list(year, "%s/%s_4_year_1990.png" % [out, look[0]])
 		await _list(month, "%s/%s_5_month_july.png" % [out, look[0]])
 		await _list(day, "%s/%s_6_day_18.png" % [out, look[0]])
+		await _dragged(year, "%s/%s_7_year_dragging.png" % [out, look[0]])
 		p.queue_free()
 		await _frames(2)
 	get_tree().quit()
@@ -44,6 +45,39 @@ func _list(o: OptionButton, path: String) -> void:
 		o.get_item_text(OptionRows.middle_item(o)), list.size])
 	list.hide()
 	await _frames(2)
+
+## The year list mid-drag (V-1032): a finger pressed low in the list and moved up half its height, not lifted yet.
+func _dragged(o: OptionButton, path: String) -> void:
+	o.show_popup()
+	await _frames(4)
+	var list := o.get_popup()
+	var from := Vector2(list.position) + Vector2(list.size.x * 0.5, list.size.y * 0.75)
+	var before := o.get_item_text(OptionRows.middle_item(o))
+	_mouse(from, true)
+	for k in 8:
+		await _frames(1)
+		_mouse(from - Vector2(0, list.size.y * 0.5 * (k + 1) / 8.0), true, true)
+	await _shot(path)
+	print("birthday_list_shots: dragging %s -> %s, selected %d" % [before, o.get_item_text(OptionRows.middle_item(o)), o.selected])
+	await get_tree().create_timer(0.2).timeout
+	_mouse(from - Vector2(0, list.size.y * 0.5), false)
+	await _frames(2)
+	print("birthday_list_shots: lifted, open %s, selected %d" % [list.visible, o.selected])
+	list.hide()
+	await _frames(2)
+
+func _mouse(at: Vector2, down: bool, move := false) -> void:
+	var e: InputEventMouse
+	if move:
+		e = InputEventMouseMotion.new()
+	else:
+		e = InputEventMouseButton.new()
+		(e as InputEventMouseButton).button_index = MOUSE_BUTTON_LEFT
+		(e as InputEventMouseButton).pressed = down
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	e.position = at
+	e.global_position = at
+	get_viewport().push_input(e, true)
 
 func _frames(n: int) -> void:
 	for i in n: await get_tree().process_frame

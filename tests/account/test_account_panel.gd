@@ -779,3 +779,100 @@ func test_birthday_from_the_lists_is_saved_and_under_age_is_refused_as_before() 
 	assert_int(t.requests.size()).is_equal(2)
 	p.queue_free()
 	_restore_net()
+
+## V-1032 (W-1106 on an Android emulator): a finger dragged on the list only highlighted rows and picked one on lifting.
+## A drag now scrolls the list and picks nothing; a fast one carries on; a tap still picks. Touch reaches the list as
+## Godot's emulated mouse events, sent here in the screen's (root viewport's) own coordinates.
+func _press(at: Vector2, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	e.position = at
+	e.global_position = at
+	get_tree().root.push_input(e, true)
+
+func _move(at: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT
+	e.position = at
+	e.global_position = at
+	get_tree().root.push_input(e, true)
+
+## Drags from `from` by `dy` in `steps` moves, a frame apart and held still a moment before lifting (no fling), or
+## all at once and lifted at once if `fast` (a fling).
+func _drag(from: Vector2, dy: float, steps := 8, fast := false) -> void:
+	_press(from, true)
+	await get_tree().process_frame
+	for k in steps:
+		_move(from + Vector2(0, dy * (k + 1) / steps))
+		if not fast: await get_tree().process_frame
+	if not fast: await get_tree().create_timer(0.15).timeout
+	_press(from + Vector2(0, dy), false)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func _list_scroll(o: OptionButton) -> ScrollContainer:
+	return o.get_popup().find_children("*", "ScrollContainer", true, false)[0]
+
+func test_birthday_lists_scroll_under_a_dragged_finger_and_pick_nothing() -> void:
+	_sign_in_locally()
+	for look_v3 in [true, false]:
+		var p := AccountPanel.open(self, "profile", "", look_v3, true)
+		await get_tree().process_frame
+		var year := p.find_child("Year", true, false) as OptionButton
+		var list := await _open_list(year)
+		var scroll := _list_scroll(year)
+		var rect := Rect2(Vector2(list.position), Vector2(list.size))
+		var from := scroll.scroll_vertical
+		var dy := rect.size.y * 0.5
+		# Up the screen: later years go by, earlier ones come up from below.
+		await _drag(rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.75), -dy)
+		assert_bool(list.visible).override_failure_message("still open after a drag (v3 %s)" % look_v3).is_true()
+		assert_int(year.selected).is_equal(0)
+		assert_int(scroll.scroll_vertical).is_between(from + int(dy) - 2, from + int(dy) + 2)
+		assert_bool(OptionRows.dragging(year)).is_false()
+		for i in list.item_count: assert_bool(list.is_item_disabled(i)).is_false()
+		# And back down.
+		await _drag(rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.25), dy)
+		assert_int(scroll.scroll_vertical).is_between(from - 2, from + 2)
+		assert_int(year.selected).is_equal(0)
+		# A touch that barely moves is still a tap: it picks the row under it and closes the list.
+		var at := rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.5)
+		await _drag(at, 4.0, 2)
+		assert_bool(list.visible).is_false()
+		assert_int(year.selected).is_equal(OptionRows.middle_item(year))
+		assert_int(year.selected).is_greater(0)
+		p.queue_free()
+		await get_tree().process_frame
+
+func test_a_fast_drag_carries_the_list_on_and_a_touch_stops_it() -> void:
+	_sign_in_locally()
+	var p := AccountPanel.open(self, "profile", "", true, true)
+	await get_tree().process_frame
+	var year := p.find_child("Year", true, false) as OptionButton
+	var list := await _open_list(year)
+	var scroll := _list_scroll(year)
+	var rect := Rect2(Vector2(list.position), Vector2(list.size))
+	var from := scroll.scroll_vertical
+	var dy := rect.size.y * 0.5
+	await _drag(rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.75), -dy, 4, true)
+	await get_tree().create_timer(OptionRows.FLING_SECS + 0.2).timeout
+	assert_int(scroll.scroll_vertical).is_greater(from + int(dy) + 20)
+	assert_bool(list.visible).is_true()
+	assert_int(year.selected).is_equal(0)
+	# Fling again, then a tap while it moves: it stops where it is and picks nothing.
+	await _drag(rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.75), -dy, 4, true)
+	await get_tree().process_frame
+	var at := rect.position + rect.size * 0.5
+	_press(at, true)
+	await get_tree().process_frame
+	var stopped := scroll.scroll_vertical
+	_press(at, false)
+	await get_tree().create_timer(OptionRows.FLING_SECS + 0.2).timeout
+	assert_int(scroll.scroll_vertical).is_equal(stopped)
+	assert_bool(list.visible).is_true()
+	assert_int(year.selected).is_equal(0)
+	for i in list.item_count: assert_bool(list.is_item_disabled(i)).is_false()
+	await _close_list(year)
+	p.queue_free()
