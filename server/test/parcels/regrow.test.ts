@@ -296,6 +296,15 @@ describe('C-307 empty tilled soil goes back after 72 hours', () => {
     expect(again.state.idle).toEqual({ '1,1': tick(P0 + 10) });
   });
 
+  it('flattening tilled soil (C-292) drops its empty-since time', () => {
+    const f = settle(farm(undefined, { tilled: ['1,1'] }), T0);
+    expect(f.idle).toEqual({ '1,1': T0 });
+    const out = run(f, [{ type: 'flatten', cell: '1,1' }], T0 + HOUR);
+    if (!out.ok) throw new Error(out.code);
+    expect(out.state.tilled).toEqual([]);
+    expect(out.state.idle).toEqual({});
+  });
+
   it('a harvest starts the count again from that moment', () => {
     let f = settle(farm(undefined, { tilled: ['1,1'], crops: { '1,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: T0 + 1000, watered_at: T0 } } }), T0);
     const out = run(f, [{ type: 'harvest', cell: '1,1' }], T0 + 2 * DAY);

@@ -29,6 +29,8 @@ extends Node3D
 ## (`Need 2 more Carrot` when short), a cow gives milk on the ground 15 minutes later.
 ## The in-game phone (C-107, design C-85 ⑧): the top bar's task button drops the guide's steps under the bar (C-T1–T3)
 ## and the phone button at the right opens the phone (Tasks / Inbox / Collection, ParcelPhone); both read the save.
+## Flatten (C-292, owner SEN-C-277#9): with the hoe picked in the bag (in hand) tilled soil, sown or not, reads `Flatten`
+## (free); a sown cell asks first (`ask_flatten`), the crop being lost with no seed back.
 signal state_changed(farm: Dictionary)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -88,7 +90,13 @@ const BAG_ORDER := ParcelItems.BAG_LEAD
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
 const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harvest", "rest": "Rest", "gather": "Gather",
-	"feed": "Feed", "fill": "Fill", "water": "Water"}
+	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten"}
+## C-292 (SEN-C-277#9): Flatten on a sown cell asks first, the crop being lost with no seed back (copy per C-45).
+const FLATTEN_ASK := "Flatten this plot?"
+const FLATTEN_LOSS := "The %s here will be lost."
+const FLATTEN_CANCEL := "Cancel"
+## The Flatten question's card width (C-229's Store question card, building_arrange.gd CARD_W).
+const FLATTEN_CARD_W := 320.0
 ## C-236: kinds whose one hit is a pull (the herb, the yard's weed): the plant comes up into the hand.
 const PULLED := ["flower", "weed"]
 ## C-148: Rested today / Energy full are P0's Rest copy (P0Logic.energy_card, rest_state).
@@ -198,6 +206,9 @@ var _bag_slots := {}
 var bag_selected := ""
 ## C-231: the seed the player picked in the bag; the key sows it (and the Seeds end shows it) while the bag holds it.
 var sow_seed := ""
+## C-292: the hoe picked in the bag is in hand: the key offers Flatten on tilled soil (Space.action `hoe`) until the hoe is
+## picked again (unpicked) or a seed is picked. Kept while the bag is closed, as sow_seed is.
+var hoe_in_hand := false
 var _picked_name: Label
 var _eat: UiCommandButton   # C-224: a selected dish's Eat key
 ## Items announced by the last gain (floats and flights): id -> count.
@@ -527,7 +538,7 @@ func _refresh_key() -> void:
 		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
 		_key.state = UiSceneAction.State.DEFAULT
 		return
-	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed)
+	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed, hoe_held())
 	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
 	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
 	if not farm.is_empty() and livestock != null:
@@ -623,6 +634,7 @@ func _on_key() -> void:
 		return
 	if current.verb == "gather": await gather(current)
 	elif current.verb == "feed": await feed(current)
+	elif current.verb == "flatten" and not str(current.get("crop", "")).is_empty(): ask_flatten(target, current)
 	else: await work(target, current)
 
 ## One gather press (C-60): the object is already in reach, so the player only faces it (no walk). C-236: each press is
@@ -969,8 +981,10 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 			job = null
 			return outcome
 	# C-151: Fill and Water play C-153's pail actions, as long as they last (the scene's labour_seconds).
-	var seconds: float = _body.labour_seconds(action.verb, LABOUR_S) if _body.has_method("labour_seconds") else LABOUR_S
-	_body.labour(action.verb, cells, seconds)
+	# C-292: Flatten plays the hoe's till clip.
+	var clip := "till" if action.verb == "flatten" else str(action.verb)
+	var seconds: float = _body.labour_seconds(clip, LABOUR_S) if _body.has_method("labour_seconds") else LABOUR_S
+	_body.labour(clip, cells, seconds)
 	var result := await send(action.command, seconds)
 	job = null
 	# MS-07 (C-185 §3.2): the reply's new soil springs up with a puff of dust, a sown seedling grows from its root, a
@@ -980,6 +994,7 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 			_crop_art.pop(cell, &"soil")
 			_crop_art.dust(cell)
 		elif action.verb == "sow": _crop_art.pop(cell, &"plant")
+		elif action.verb == "flatten": _crop_art.dust(cell)   # C-292: the soil block goes with a puff of dust
 		elif action.verb == "water": _crop_art.wet_in(cell)
 	return result
 
@@ -1155,6 +1170,54 @@ func _open_energy_layer(content: Control, scrim: Color) -> void:
 	if _bar.visible: UiMotion.bar_shown(_bar, false, _bar.position.y)
 	_refresh_tip()
 
+## C-292: Flatten on a sown cell asks first (the crop is lost, no seed back): `Flatten this plot?`, what is lost, then
+## Cancel / Flatten, on the Energy card's layer (a scrim tap or Back is Cancel). Flatten sends the press with `crop: true`.
+func ask_flatten(cell: Vector2i, action: Dictionary) -> void:
+	close_energy()
+	var card := PanelContainer.new()
+	card.name = "FlattenCard"
+	card.theme = UiKit.theme()
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.custom_minimum_size.x = FLATTEN_CARD_W
+	card.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, UiTokens.RADIUS_CARD)
+		.with_margins(UiTokens.SPACE_PAGE, UiTokens.SPACE_PAGE, UiTokens.SPACE_PAGE, UiTokens.SPACE_PAGE))
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override(&"separation", UiTokens.SPACE_S8)
+	card.add_child(col)
+	var title := UiKit.label(FLATTEN_ASK, UiTokens.STYLE_ROW_TITLE_XB15)
+	title.name = "Question"
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(title)
+	var loss := UiKit.label(FLATTEN_LOSS % item_name(str(action.crop)), UiTokens.STYLE_BODY_B14, UiTokens.COLOR_TEXT_SECONDARY)
+	loss.name = "Loss"
+	loss.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	loss.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	col.add_child(loss)
+	var keys := HBoxContainer.new()
+	keys.add_theme_constant_override(&"separation", 8)
+	col.add_child(keys)
+	var cancel := UiCommandButton.new(FLATTEN_CANCEL, UiCommandButton.Kind.SECONDARY)
+	cancel.name = "Cancel"
+	cancel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cancel.activated.connect(close_energy)
+	keys.add_child(cancel)
+	var ok := UiCommandButton.new(VERBS.flatten, UiCommandButton.Kind.DESTRUCTIVE)
+	ok.name = "FlattenConfirm"
+	ok.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var confirmed := action.duplicate(true)
+	confirmed.command.crop = true
+	ok.activated.connect(func():
+		close_energy()
+		if busy or held or farm.is_empty(): return
+		await work(cell, confirmed))
+	keys.add_child(ok)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(card)
+	_open_energy_layer(center, UiTokens.COLOR_SCRIM_MODAL)
+	energy_modal = "flatten"
+
 ## Closes the Energy card or panel (M-05; touches go through at once); false when neither was open.
 func close_energy() -> bool:
 	if _energy_layer == null: return false
@@ -1193,7 +1256,7 @@ func announce_energy(delta: int, from: Vector2) -> void:
 ## The key's verb for a command (the Energy card's `Sow needs 3 Energy`).
 static func _verb_of(command: Dictionary) -> String:
 	return {"clear_obstacle": "clear", "clear_wild": "clear", "till": "till", "sow": "sow", "gather": "gather", "rest": "rest", "feed": "feed",
-		"draw_water": "fill", "water": "water"}.get(command.get("type", ""), "")
+		"draw_water": "fill", "water": "water", "flatten": "flatten"}.get(command.get("type", ""), "")
 
 func _adopt(result: Dictionary) -> void:
 	var next := ParcelFarm.normalize(result.get("farm"))
@@ -1487,6 +1550,20 @@ func seed_shown(ids: Array) -> String:
 		if id.begins_with("seed_"): return id
 	return ""
 
+## C-292: the hoe's item id (the rules' till tool).
+func _hoe_id() -> String:
+	return str(rules.get("till_tool", ""))
+
+## C-292: the hoe in hand, while the bag still holds it.
+func hoe_held() -> bool:
+	return hoe_in_hand and not farm.is_empty() and int(farm.get("bag", {}).get(_hoe_id(), 0)) > 0
+
+## C-292: puts the hoe in hand or down; the key follows at once.
+func set_hoe_in_hand(on: bool) -> void:
+	if on == hoe_in_hand: return
+	hoe_in_hand = on
+	if _key != null: _refresh_key()
+
 ## The key's tool badge: the hoe while the bag holds it.
 func _tool_badge() -> Texture2D:
 	return item_icon(str(rules.get("till_tool", ""))) if int(farm.get("bag", {}).get(str(rules.get("till_tool", "")), 0)) > 0 else null
@@ -1526,11 +1603,16 @@ func _draw_bag_slots(ids: Array) -> void:
 	_show_selected()
 
 ## A tap selects an item (its ring, its name under the slots); the same one again clears it.
+## C-292: the hoe tapped again (unpicked) is put down.
 func _on_bag_slot(id: String) -> void:
+	if id == bag_selected and id == _hoe_id(): set_hoe_in_hand(false)
 	select_bag_item("" if id == bag_selected else id)
 
 func select_bag_item(id: String) -> void:
 	bag_selected = id if _bag_slots.has(id) else ""
+	# C-292: the hoe picked in the bag goes into the hand; a seed picked puts it down (the key sows again).
+	if not bag_selected.is_empty() and bag_selected == _hoe_id(): set_hoe_in_hand(true)
+	elif not Space.sow_crop(rules, farm, bag_selected).is_empty(): set_hoe_in_hand(false)
 	# C-231: a crop's seed picked in the bag becomes the one the key sows and the Seeds end shows.
 	if not Space.sow_crop(rules, farm, bag_selected).is_empty() and sow_seed != bag_selected:
 		sow_seed = bag_selected

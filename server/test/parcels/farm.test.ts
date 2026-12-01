@@ -2091,3 +2091,90 @@ describe('C-229 the client runs the same move and store cases (shared fixture)',
     });
   }
 });
+
+/**
+ * C-292（所有者 SEN-C-277#9）：拿锄头把开垦过的格子铲回空地，种着作物的也能铲。铲平不花体力、不退开垦的体力；作物没了、不退种子，
+ * 有作物时要带 crop: true（客户端弹过确认）。铲平后的空地可以再开垦。
+ */
+describe('C-292 flatten: tilled soil back to plain ground', () => {
+  const tryIt = (state: ParcelFarmState, commands: FarmCommand[], now = T0) => applyFarmCommands(rules, state, commands, now);
+
+  it('parses the cell and an optional crop flag, nothing else', () => {
+    expect(parseFarmCommands([{ type: 'flatten', cell: '1,2' }])).toEqual([{ type: 'flatten', cell: '1,2' }]);
+    expect(parseFarmCommands([{ type: 'flatten', cell: '1,2', crop: true }])).toEqual([{ type: 'flatten', cell: '1,2', crop: true }]);
+    expect(parseFarmCommands([{ type: 'flatten', cell: '1,2', crop: false, extra: 1 }])).toEqual([{ type: 'flatten', cell: '1,2', crop: false }]);
+    for (const bad of [{ type: 'flatten' }, { type: 'flatten', cell: '01,2' }, { type: 'flatten', cell: '1,2', crop: 'yes' }, { type: 'flatten', cell: '1,2', crop: 1 }])
+      expect(parseFarmCommands([bad])).toBeNull();
+  });
+
+  it('an empty tilled cell goes back to ground for no Energy, the tilling\'s 2 not given back; it can be tilled again', () => {
+    const tilled = run(welcomed(), [{ type: 'till', cell: '4,4' }, { type: 'till', cell: '5,4' }]);
+    expect(tilled.energy!.value).toBe(maxEnergy(rules, tilled) - 4);
+    const flat = run(tilled, [{ type: 'flatten', cell: '4,4' }]);
+    expect(flat.tilled).toEqual(['5,4']);
+    expect(flat.energy).toEqual(tilled.energy);
+    expect(flat.bag).toEqual(tilled.bag);
+    const again = run(flat, [{ type: 'till', cell: '4,4' }, { type: 'sow', cell: '4,4', crop: 'crop_carrot' }]);
+    expect(again.tilled).toEqual(['5,4', '4,4']);
+    expect(again.crops['4,4']).toMatchObject({ crop: 'crop_carrot' });
+  });
+
+  it('a sown cell needs the crop flag; with it the crop goes, no seed back; dry, growing and ripe crops alike', () => {
+    let s = run(welcomed(), ['1,1', '2,1', '3,1'].flatMap(cell => [{ type: 'till', cell }, { type: 'sow', cell, crop: 'crop_carrot' }] as FarmCommand[]));
+    const W = T0 + 10_000;
+    s = watered(s, ['2,1', '3,1'], W);
+    const ripe = W + 60_000;
+    for (const [cell, now] of [['1,1', T0 + 20_000], ['2,1', W + 1000], ['3,1', ripe]] as const) {
+      const crop = s.crops[cell];
+      expect(tryIt(s, [{ type: 'flatten', cell }], now)).toEqual({ ok: false, index: 0, code: 'HAS_CROP', detail: { crop: 'crop_carrot' } });
+      expect(tryIt(s, [{ type: 'flatten', cell, crop: false }], now)).toMatchObject({ ok: false, code: 'HAS_CROP' });
+      const before = s;
+      s = run(s, [{ type: 'flatten', cell, crop: true }], now);
+      expect(s.crops[cell]).toBeUndefined();
+      expect(s.tilled).not.toContain(cell);
+      expect(s.bag).toEqual(before.bag);
+      expect(s.bag.seed_carrot).toBeUndefined();
+      expect(s.bag.crop_carrot).toBeUndefined();
+      expect(crop).toBeDefined();
+    }
+    expect(s.tilled).toEqual([]);
+    expect(s.crops).toEqual({});
+  });
+
+  it('needs the hoe and tilled soil; a refused batch changes nothing', () => {
+    const s = run(welcomed(), [{ type: 'till', cell: '6,6' }]);
+    expect(tryIt(s, [{ type: 'flatten', cell: '7,7' }])).toEqual({ ok: false, index: 0, code: 'NOT_TILLED' });
+    expect(tryIt(s, [{ type: 'flatten', cell: '6,6' }, { type: 'flatten', cell: '6,6' }])).toEqual({ ok: false, index: 1, code: 'NOT_TILLED' });
+    const noHoe = { ...s, bag: { seed_carrot: 3 } };
+    expect(tryIt(noHoe, [{ type: 'flatten', cell: '6,6' }])).toEqual({ ok: false, index: 0, code: 'NO_TOOL', detail: { item: 'hoe_starter' } });
+    expect(s.tilled).toEqual(['6,6']);
+  });
+
+  it('is free even at 0 Energy, and frees the cell for a building', () => {
+    const s = run(welcomed(), [{ type: 'till', cell: '10,10' }]);
+    const tired = { ...s, energy: { value: 0, at: T0, rested_on: null } };
+    expect(applyFarmCommands(rules, tired, [{ type: 'place_house', x: 9, y: 9 }], T0)).toMatchObject({ ok: false, code: 'CELL_OCCUPIED' });
+    const flat = run(tired, [{ type: 'flatten', cell: '10,10' }, { type: 'place_house', x: 9, y: 9 }]);
+    expect(flat.energy!.value).toBe(0);
+    expect(flat.tilled).toEqual([]);
+    expect(flat.buildings.map(b => b.type)).toEqual(['cottage']);
+  });
+});
+
+/**
+ * C-292：客户端和服务端同一套铲平规则。tests/dynamic_farm/fixtures/flatten_cases.json（tools/dev/dynamic_farm/flatten_cases.ts 生成）
+ * 的每个用例在这里按服务端跑，在 tests/dynamic_farm/test_flatten.gd 里按客户端 parcel_farm.gd 跑，两边结果都要等于文件里记的结果。
+ */
+describe('C-292 the client runs the same flatten cases (shared fixture)', () => {
+  const shared = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures', 'flatten_cases.json'), 'utf8'));
+  it('has the cases', () => expect(shared.cases.length).toBeGreaterThanOrEqual(8));
+  for (const c of shared.cases) {
+    it(c.name, () => {
+      const frozen = structuredClone(c.farm);
+      const r = applyFarmCommands(rules, c.farm, c.commands, c.now);
+      expect(r.ok ? { ok: true, tilled: r.state.tilled, crops: r.state.crops, bag: r.state.bag, energy: r.state.energy }
+        : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
+      expect(c.farm).toEqual(frozen);
+    });
+  }
+});

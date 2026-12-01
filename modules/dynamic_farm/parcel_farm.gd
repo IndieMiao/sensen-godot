@@ -79,7 +79,7 @@ const STATE_VERSION := 1
 const MAX_COORD := 1024
 const MAX_CELLS := 8192
 const MAX_BATCH := 50
-const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "sow", "harvest", "sell", "buy", "claim_blueprint",
+const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
 	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild"]
@@ -1240,6 +1240,9 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					or (command.has("rotation") and not whole_in(command.rotation, 0, 3)) \
 					or (command.type == "place_building" and (not command.get("building") is String or str(command.building).length() > 64)):
 				return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "flatten":
+			if parse_key(command.get("cell")) == null or (command.has("crop") and not command.crop is bool):
+				return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif parse_key(command.get("cell")) == null:
 			return {"ok": false, "index": index, "code": "SCHEMA"}
 		var cell: String = command.get("cell", "")
@@ -1311,6 +1314,21 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					next.tilled.append(cell)
 					# C-307: empty from the moment it is tilled.
 					if not rule_set.get("regrow", {}).is_empty(): _mark_idle(next, cell, now)
+			"flatten":
+				# C-292: back to plain ground, free (no Energy back for the tilling either); a crop on it goes too, no seed
+				# back, and only with `crop: true` (the player confirmed it), else HAS_CROP (server farm.ts).
+				var crop = next.crops.get(cell)
+				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
+					failure = "NO_TOOL"
+					detail = {"item": rule_set.till_tool}
+				elif cell not in next.tilled and crop == null: failure = "NOT_TILLED"
+				elif crop != null and command.get("crop") != true:
+					failure = "HAS_CROP"
+					detail = {"crop": crop.get("crop")}
+				else:
+					next.tilled.erase(cell)
+					next.crops.erase(cell)
+					if next.has("idle"): next.idle.erase(cell)   # C-307: plain ground is not empty tilled soil
 			"sow":
 				var crop = command.get("crop")
 				var crop_rule = rule_set.crops.get(crop) if crop is String else null
