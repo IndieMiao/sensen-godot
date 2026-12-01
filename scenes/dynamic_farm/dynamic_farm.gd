@@ -8,6 +8,8 @@ signal back_requested
 signal approach_finished(result: String)
 ## The layout's worker task has finished (_off_main).
 signal _task_done
+## A frame has been drawn since _next_stage asked for one.
+signal _stage_drawn
 
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
@@ -167,6 +169,8 @@ var _loading_s := 0.0
 ## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first).
 var _task := -1
 var _task_out := []
+## _next_stage waits for _process (the next drawn frame).
+var _stage_waiting := false
 ## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
 ## leaving never waits for one on the main thread.
 static var _orphan_tasks: Array = []
@@ -252,6 +256,7 @@ func _ready() -> void:
 	if not _plan.ok:
 		_fail(_plan.error)
 		return
+	for mark: Array in laid.marks: load_marks.append(mark)
 	_mark("laid")
 	_ground = laid.ground
 	add_child(_ground)
@@ -294,6 +299,11 @@ func _ready() -> void:
 	_actor.name = "PreviewPlayer"
 	_actor.position = _walk.position
 	add_child(_actor)
+	_focus = _actor.position
+	_place_camera()
+	# The farm's first draw (its pipelines compiled, its meshes and textures sent) in a frame of its own.
+	await _next_stage()
+	if _failed: return
 	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
@@ -320,6 +330,9 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
+		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
+		await _next_stage()
+		if _failed: return
 		_mark("farming_setup")
 		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
 			"drawn": core_art.drawn}, store, _canvas,
@@ -377,12 +390,16 @@ static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, dela
 	var plan := Scenery.plan(data, walk)
 	if not plan.ok: return {"plan": plan}
 	Shade.enforce_budget(plan, data, walk)
+	# The load's stages as _mark keeps them (no pipeline count off the main thread).
+	var marks := [["planned", Time.get_ticks_usec(), null]]
 	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
-		"meadow": Fieldkit.meadow(data, walk)}
+		"meadow": Fieldkit.meadow(data, walk), "marks": marks}
+	marks.append(["ground", Time.get_ticks_usec(), null])
 	laid.art = Scenery.build(plan, walk, plan.recipe)
 	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
 	# and trees still block through the shared model-fitted profiles (Q-16).
 	laid.core_art = Scenery.build(plan.core_obstacles, walk, plan.recipe) if laid.art.ok else {"ok": false}
+	marks.append(["art", Time.get_ticks_usec(), null])
 	return laid
 
 ## Frees what a layout made that never went into the scene.
@@ -397,7 +414,7 @@ static func _free_laid(laid) -> void:
 ## directly). Not under the Compatibility renderer, where AppRouter loads on the main thread too (sync_loads).
 ## {} when the work failed.
 func _off_main(work: Callable) -> Dictionary:
-	if _args.get(STAGED_BUILD) != true or RenderingServer.get_current_rendering_method() == "gl_compatibility":
+	if not _staged():
 		return work.call()
 	var out := []
 	_task_out = out
@@ -405,6 +422,17 @@ func _off_main(work: Callable) -> Dictionary:
 	await _task_done
 	_task_out = []
 	return out[0] if not out.is_empty() and out[0] is Dictionary else {}
+
+func _staged() -> bool:
+	return _args.get(STAGED_BUILD) == true and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+## C-289 (W-1001: a phone's first entry stalled seconds after the layout): for the host (_staged), waits for the next
+## drawn frame, so the farm's first draw and its set-up each take a frame of their own and the loading layer moves in
+## between; else goes straight on (one frame, as before). A scene gone meanwhile is never resumed.
+func _next_stage() -> void:
+	if not _staged(): return
+	_stage_waiting = true
+	await _stage_drawn
 
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
@@ -1113,6 +1141,10 @@ func _process(delta: float) -> void:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
 		_task_done.emit()
+		return
+	if _stage_waiting:
+		_stage_waiting = false
+		_stage_drawn.emit()
 		return
 	if _failed or _suspended or _walk == null: return
 	if _clouds != null:
