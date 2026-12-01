@@ -8,6 +8,7 @@ extends SceneTree
 ## C-148: Energy, P0's numbers, the same cases as the server (fixtures/energy_cases.json), the key's price and Rest.
 ## C-151: watering, the same cases as the server (fixtures/watering_cases.json), the keys at the well and on dry crops.
 ## C-152: farm levels, the same cases as the server (fixtures/level_cases.json), Scott's upgrade sheet and the Build key.
+## C-290: clearing a yard obstacle gives its role's drop, the same cases as the server (fixtures/clear_drop_cases.json).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -43,6 +44,8 @@ func _run() -> void:
 	_crop_redraws()
 	_energy()
 	_energy_cases()
+	_clear_drops()
+	_clear_drop_cases()
 	_energy_space()
 	_watering()
 	_watering_cases()
@@ -968,6 +971,44 @@ func _energy_cases() -> void:
 		# JSON numbers read as floats: compare through JSON text.
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "energy case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
+
+## C-290: the rules' drops for each yard obstacle role, the key's price per role, and a save that keeps the counts.
+func _clear_drops() -> void:
+	var rules := ParcelFarm.rules()
+	var drops: Dictionary = rules.economy.clear_drops
+	_check(drops == {"weed": {"item": "wild_herb", "amount": 1, "energy": 2, "max_objects": 512},
+		"bush": {"item": "wood", "amount": 1, "energy": 2, "max_objects": 174},
+		"tree": {"item": "wood", "amount": 2, "energy": 3, "max_objects": 72},
+		"stone": {"item": "stone", "amount": 1, "energy": 2, "max_objects": 266}}, "clear drops: weed herb, bush and tree Timber, stone Stone")
+	for role: String in ["weed", "stone", "bush", "tree"]:
+		_check(not ParcelFarm.clear_drop(rules, role).is_empty(), "clear drops: the core layout's role '%s' has one" % role)
+	_check(ParcelFarm.energy_cost(rules, {"type": "clear_obstacle", "cell": "1,1", "role": "tree"}) == 3
+		and ParcelFarm.energy_cost(rules, {"type": "clear_obstacle", "cell": "1,1", "role": "weed"}) == 2
+		and ParcelFarm.energy_cost(rules, {"type": "clear_obstacle", "cell": "1,1"}) == 2, "clear drops: the key's price is the role's")
+	_check(ParcelFarm.clear_drop(rules, null).is_empty() and ParcelFarm.clear_drop(rules, "boulder").is_empty(), "clear drops: none without a role")
+	var state := ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0) as Dictionary
+	_check(ParcelFarm.apply(rules, state, [{"type": "clear_obstacle", "cell": "1,1", "role": 3}], T0).code == "SCHEMA",
+		"clear drops: a role that is no id is malformed")
+	var out := ParcelFarm.apply(rules, state, [{"type": "clear_obstacle", "cell": "1,1", "role": "tree"}], T0)
+	var trip := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(out.state)))
+	_check(out.ok and trip.cleared_drops == {"tree": 1} and trip.bag.wood == 2, "clear drops: a JSON round trip keeps the count")
+	_check(not ParcelFarm.normalize(JSON.parse_string(JSON.stringify(state))).has("cleared_drops"), "clear drops: an old save has none")
+	var bad := JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH)) as Dictionary
+	bad.economy.clear_drops.tree.amount = 0
+	_check(not ParcelFarm.parse_rules(bad).economy.clear_drops.has("tree"), "clear drops: an entry out of bounds is left out")
+
+## The shared cases: the client's apply gives the server's outcome (Energy, bag, drop counts) for every one of them.
+func _clear_drop_cases() -> void:
+	var rules := ParcelFarm.rules()
+	var shared = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/clear_drop_cases.json"))
+	_check(shared is Dictionary and shared.cases.size() >= 10, "clear drop cases: the shared fixture reads")
+	for c: Dictionary in shared.cases:
+		var farm := ParcelFarm.normalize(c.farm)
+		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now), shared.parcel_id)
+		var got := {"ok": true, "energy": r.state.energy, "bag": r.state.bag, "cleared_drops": r.state.get("cleared_drops")} if r.ok \
+			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
+		var want := JSON.stringify(_ints(c.expect), "", true)
+		_check(JSON.stringify(_ints(got), "", true) == want, "clear drop case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 
 ## Whole floats to ints, all the way down (JSON reads numbers as floats).
 func _ints(v: Variant) -> Variant:

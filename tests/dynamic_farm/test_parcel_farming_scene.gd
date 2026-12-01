@@ -350,7 +350,7 @@ func _first_visit() -> void:
 	await _bag_drawer(farming)
 	var walk = scene._walk
 	# Clear a tree (a 2×2 block) on a cell other than its anchor: C-236 (SEN-Q-345 Q4) it is chopped, three chops with the
-	# key held, and only the last one sends the one `clear_obstacle` (2 Energy, as before).
+	# key held, and only the last one sends the one `clear_obstacle`; C-290: it names the tree's role, 3 Energy for 2 Timber.
 	var tree := {}
 	for item: Dictionary in farming._core_plan.layout:
 		if item.solid and item.get("cells", []).size() > 1:
@@ -364,7 +364,7 @@ func _first_visit() -> void:
 	var key: Array
 	var all_clear := block.size() == 4
 	for at: Vector2i in block:
-		all_clear = all_clear and farming.obstacle_cells().has(at) and await _key(farming, at) == ["Chop", "2 Energy", UiSceneAction.State.DEFAULT]
+		all_clear = all_clear and farming.obstacle_cells().has(at) and await _key(farming, at) == ["Chop", "3 Energy", UiSceneAction.State.DEFAULT]
 	_check(all_clear, "every cell under the tree offers Chop (its Clear), none Till")
 	_check(farming._keys.tool_icon == preload("res://assets/ui/icons/lucide/axe.svg"), "the axe on the badge")
 	_check(not _beside(block), "the tree starts out of reach")
@@ -402,8 +402,11 @@ func _first_visit() -> void:
 	for at: Vector2i in block:
 		freed = freed and not farming.obstacle_cells().has(at) and not (await _key(farming, at))[0] in ["Clear", "Chop"]
 	_check(freed and walk.clear_position(walk.point(obstacle)), "and frees the whole block and the walk")
-	_check(farming.farm.bag.get("hoe_starter") == 1 and farming.energy_value() == 198, "clearing uses no item, 2 Energy (C-148)")
-	_check("−2 Energy" in seen.floats, "the Energy it cost floats up: %s" % [seen.floats])
+	_check(farming.farm.bag.get("hoe_starter") == 1 and farming.energy_value() == 197, "clearing uses no item, the tree's 3 Energy (C-290)")
+	_check(farming.farm.bag.get("wood") == 2 and farming.farm.get("cleared_drops") == {"tree": 1} and farming.last_gains == {"wood": 2},
+		"C-290: the tree gives 2 Timber into the bag (%s)" % [farming.farm.bag])
+	_check("−3 Energy" in seen.floats and "+2 Timber" in seen.floats, "the Energy it cost and the Timber float up: %s" % [seen.floats])
+	_check(farming.gather_stage.played.has("drop wood"), "C-290: the Timber pops from the felled tree (%s)" % [farming.gather_stage.played])
 	await _weed_waits(farming)
 	# Till, sow, wait, harvest.
 	var cell := _free_cell(data, farming)
@@ -419,7 +422,7 @@ func _first_visit() -> void:
 	var crop: Dictionary = farming.farm.crops.get(ParcelFarm.key(cell), {})
 	_check(ParcelFarm.is_dry(crop) and crop.get("ripe_at") == ParcelFarm.NEVER and farming.farm.bag.seed_carrot == 2, "sown: dry, not counting time (C-151), one seed used")
 	await create_timer(0.5).timeout   # C-186 MS-03: the chip's number rolls
-	_check(farming.energy_value() == 193 and scene._header.get_node("Energy").value_label.text == "193/200", "clear 2 + till 2 + sow 3: the top bar's chip reads 193/200")
+	_check(farming.energy_value() == 192 and scene._header.get_node("Energy").value_label.text == "192/200", "clear a tree 3 (C-290) + till 2 + sow 3: the top bar's chip reads 192/200")
 	# C-186 (C-185 §3.1 D): the seeds sit on the Seeds end (icon and word, no count); the middle slots do not hold them.
 	_check(farming._bar.seeds_item.get("id") == "seed_carrot" and not _bar_counts(farming).has("seed_carrot"), "the Seeds end keeps the seeds")
 	_check(farming._crop_art.counts().stages == [0, 1, 0, 0, 0, 0, 0], "C-138: the sown carrot shows its sowing stage at once")
@@ -442,7 +445,7 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Fill your pail at the well, then press Water on your seeds.", "with the well up the card asks for water: " + _tip(farming))
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "at the well: Fill for 2 Energy")
 	seen = await _press(farming, well_cell)
-	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 191, "fill: beside the well, the pail full, 2 Energy")
+	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 190, "fill: beside the well, the pail full, 2 Energy")
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("pail/pour") and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)])
 		and farming.farm.pail_water == 2, "water: beside the cell, the pail's pour (C-153), one of the pail's 3 used")
@@ -555,8 +558,9 @@ func _reopen() -> void:
 	_check(flaky.covered_at_call and not farming._cover.visible, "covered while entering, uncovered with the save applied")
 	_check(farming.farm.bag.get("seed_carrot") == 1 and farming.farm.bag.get("hoe_starter") == 1, "reopening grants nothing more")
 	_check(farming.last_gains.is_empty() and _floats(farming).is_empty(), "no second gift announced")
-	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} \
-		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save")
+	# C-290: the 2 Timber from the yard tree cleared earlier are in the bag too.
+	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1, "wood": 2} \
+		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save (%s)" % [_bar_counts(farming)])
 	var names: Array = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
 	_check(names == ["Starter Hoe", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
 	scene.suspend()

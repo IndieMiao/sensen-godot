@@ -15,6 +15,8 @@ extends SceneTree
 ## Every wait below is in game time (the frames' process delta), not the wall clock: see _until.
 ## C-252 (SEN-Q-375): the save is a new account's, so both casts are sure bites — the first is left unhooked past its
 ## window and still waits for the Hook, and both land.
+## C-297 (the owner on SEN-C-291, 3): a tap on the water walks to the spot that fishes nearest to the player (not the edge
+## point by the tap), any edge alike; taps either side of the belvedere fish from that side; the cast names its spot.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
@@ -283,25 +285,29 @@ func _run() -> void:
 	if spots.size() < 2:
 		_finish(router, real_router)
 		return
+	_nearest_spot(pier)
 	var a: Dictionary = pier.cast_plan(spots[0])
 	var b: Dictionary = pier.cast_plan(spots[1])
-	_check(a.origin.distance_to(b.origin) > 1.0, "the two casts stand at different points of the edge (%.1f m apart)" % a.origin.distance_to(b.origin))
 	for p: Dictionary in [a, b]:
+		_check(Fishing.fishable_spot(pier.pier_rules(), float(p.spot[0]), float(p.spot[1])) and Vector2(p.origin.x, p.origin.z).is_equal_approx(Vector2(p.spot[0], p.spot[1])),
+			"the spot fishes by the server's rule and is where the player goes (%s)" % [p.spot])
 		_check(pier.bp.is_walkable(pier.bp.world_to_cell(p.origin)) and Geometry2D.is_point_in_polygon(Vector2(p.target.x, p.target.z), pier.water_polygon)
 			and Vector2(p.origin.x, p.origin.z).distance_to(Vector2(p.target.x, p.target.z)) <= pier.MAX_CAST_M + 0.01,
 			"stands on the deck, lands on the water within reach")
 	var deck: Vector3 = pier.walkable_point(pier.entrance)
 	_check(pier.cast_plan(Vector3(deck.x, pier.water_y, deck.z)).is_empty(), "a point under the deck is not a cast")
 	var energy_before := int(pier.farm.energy.value)
+	var plans := []
 	var seen := {}
 	for i in 2:
 		var spot: Vector3 = spots[i]
+		plans.append(pier.cast_plan(spot))   # C-297: from where the player stands now
 		var screen: Vector2 = pier.cam.unproject_position(spot)
 		_check(pier.tap_scene(screen), "tap %d on the water is taken" % (i + 1))
 		await _until(func() -> bool: return pier.panel.visible, WALK_S)
 		_check(pier.panel.visible and is_instance_valid(pier.view), "tap %d: walked to the edge and the panel opened" % (i + 1))
 		var stood: Vector3 = pier.actor.position
-		var want: Dictionary = a if i == 0 else b
+		var want: Dictionary = plans[i]
 		_check(Vector2(stood.x, stood.z).distance_to(Vector2(want.origin.x, want.origin.z)) <= pier.ARRIVE_M + pier.CELL_M,
 			"tap %d: the player stands at its edge point" % (i + 1))
 		var frames := {"hidden_waits": 0, "shown_reels": 0}
@@ -318,6 +324,9 @@ func _run() -> void:
 			await _until(func() -> bool: return not pier.panel.phase in ["ready", "casting"], REPLY_S)
 			await process_frame
 			var cost := int(ParcelFarm.rules().fishing.cast_energy)
+			var cast = Fishing.fishing_of(pier.farm.fishing).cast
+			_check(cast is Dictionary and cast.get("spot") == want.spot and pier.cast_spot() == want.spot,
+				"C-297: the cast names the spot the player stands on (%s)" % [cast.get("spot") if cast is Dictionary else null])
 			_check(pier.panel.phase in ["waiting", "hook", "playing"] and chip.energy == full - cost and chip.regen_text().begins_with("+1 in "),
 				"the cast takes %d off the chip at once (%d → %d, %s)" % [cost, full, chip.energy, chip.regen_text()])
 			# A sure bite (C-252, P0 q(219)): no hook yet, the window passes and the float stays down for the Hook.
@@ -634,6 +643,39 @@ func _read_wait() -> void:
 	_check(away.started == 1 and away.sent == ["visit_pier"] and not pier.panel.visible and not is_instance_valid(pier.view),
 		"the read comes in: the gift, no cast (sent %s)" % [away.sent])
 	await _drop(pier)
+
+## C-297: the rule at the planner. From the entrance a tap on the water beyond the belvedere fishes from the foot of the pier
+## (the nearest spot to walk to), not from the belvedere by the tap; the spot is the best by walk + tap_weight × distance
+## to the tap among all that fish; from the middle of the belvedere a tap either side fishes from that side; from a spot a
+## tap keeps it.
+func _nearest_spot(pier: Node3D) -> void:
+	var rule: Dictionary = pier.pier_rules()
+	var all: Array[Vector2] = pier.fish_spots()
+	_check(all.size() > 300, "%d spots fish, all round the edge" % all.size())
+	var from: Vector3 = pier.actor.position
+	var tap := Vector3(20.0, pier.water_y, 0.0)   # the water east of the belvedere, ~20 m out along the pier
+	_check(Geometry2D.is_point_in_polygon(Vector2(tap.x, tap.z), pier.water_polygon), "the far tap is on the water")
+	var t0 := Time.get_ticks_usec()
+	var p: Dictionary = pier.cast_plan(tap)
+	print("cast_plan: %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
+	var field: Dictionary = pier.walk_field(from)
+	var walk := func(at: Vector2) -> float: return float(field.get(pier.bp.world_to_cell(Vector3(at.x, 0, at.y)), INF))
+	var by_tap := all[0]
+	var best := INF
+	for at: Vector2 in all:
+		if at.distance_to(Vector2(tap.x, tap.z)) < by_tap.distance_to(Vector2(tap.x, tap.z)): by_tap = at
+		best = minf(best, walk.call(at) + float(rule.tap_weight) * at.distance_to(Vector2(tap.x, tap.z)))
+	var chosen := Vector2(float(p.spot[0]), float(p.spot[1]))
+	_check(walk.call(chosen) + 8.0 < walk.call(by_tap), "a far tap: the player fishes %.1f m of walk away, not %.1f m at the spot by the tap"
+		% [walk.call(chosen), walk.call(by_tap)])
+	_check(is_equal_approx(walk.call(chosen) + float(rule.tap_weight) * chosen.distance_to(Vector2(tap.x, tap.z)), best), "… the best of all %d spots" % all.size())
+	var north: Dictionary = pier.cast_plan(Vector3(14.0, pier.water_y, -6.5), Vector3(14.0, 0, 0))
+	var south: Dictionary = pier.cast_plan(Vector3(14.0, pier.water_y, 6.0), Vector3(14.0, 0, 0))
+	_check(not north.is_empty() and not south.is_empty() and float(north.spot[1]) < -1.0 and float(south.spot[1]) > 1.0
+		and north.target.z < north.origin.z and south.target.z > south.origin.z,
+		"from the belvedere's middle a tap north fishes from its north edge, a tap south from its south edge, each cast out to its side")
+	var stay: Dictionary = pier.cast_plan(Vector3(14.0, pier.water_y, -7.0), north.origin)
+	_check(stay.get("spot") == north.spot, "standing on a spot, another tap that way fishes from it")
 
 ## The point of fish_edge nearest the water point `w` (where cast_plan stands for it).
 func _edge_point(pier: Node3D, w: Vector3) -> Vector2:

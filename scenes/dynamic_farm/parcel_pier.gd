@@ -20,6 +20,14 @@ extends Node3D
 ## one waited for (no second read); once it is in the line goes out once, else the pier's toast says it could not reach the
 ## farm. Another tap on the water from the same edge point re-aims the waiting cast; walking away (a tap on the deck, the
 ## joystick, a tap on water elsewhere) drops it and the spinner.
+## C-297 (the owner on SEN-C-291, 3: run to the nearest fishing spot, any edge of the island near enough to the water, no
+## fixed spot): a tap on the water is "fish". The player goes to the spot that
+## fishes nearest to them — any walkable cell within the rules' `fishing.pier.reach_m` of the water (ParcelFishing
+## fishable_spot, the server's own rule), scored by the walk to it plus `tap_weight` × its distance to the tap (the walk
+## decides; the tap only picks the side when both are as near) — and casts toward the tap when the tap is in front of
+## them, else straight out over the water. `cast_line` names that spot and the server checks it fishes (SPOT_FAR).
+## Players may stand close together or on one spot (owner SEN-Q-465: no set gap). fish_edge is no longer what one
+## stands on.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -36,6 +44,10 @@ const MIN_CAST_M := 1.5
 const MAX_CAST_M := 5.0
 ## Within this of the edge point counts as there.
 const ARRIVE_M := 0.15
+## C-297: without the rules' pier (a build before it), the model's own contours with these numbers.
+## A diagonal step's length in cells.
+const DIAGONAL := 1.4142135623730951
+const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
 ## The pinch's zoom range (ElasticZoom.value, > 1 closer): the camera's size from 0.8 to 1.4 times the walking view, the
 ## farm's own reach (dynamic_farm.gd), now with the farm's direction too (C-296).
 const ZOOM_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.8)
@@ -113,6 +125,11 @@ var _waiting_since := 0
 var _wait_id := 0
 ## C-261: the pending spinner over the waiting player.
 var wait_spinner: UiSpinner
+## C-297: the spot the line is cast from ([x, z], cast_line's `spot`; [] none) and the spots that fish (cell centres to the
+## cm, worked out once).
+var fishing_spot := []
+var _spots: Array[Vector2] = []
+var _spots_ready := false
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -273,26 +290,127 @@ func walkable_point(p: Vector3) -> Vector3:
 			if best == Vector3.INF or w.distance_squared_to(p) < best.distance_squared_to(p): best = w
 	return best if best != Vector3.INF else Vector3(p.x, 0, p.z)
 
-## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water): the nearest point of
-## fish_edge, and the tap moved to between MIN_CAST_M and MAX_CAST_M from it, kept on the water (backed toward the edge
-## until it is). {} when no edge point casts there.
-func cast_plan(tap: Vector3) -> Dictionary:
+## C-297: the rules' pier (dynamic_farm.json `fishing.pier`: the deck, the water, how near fishes), or the model's own
+## contours with PIER_DEFAULTS when the rules have none.
+func pier_rules() -> Dictionary:
+	var rule: Dictionary = ParcelFarm.rules().get("fishing", {}).get("pier", {})
+	if not rule.is_empty(): return rule
+	var out := PIER_DEFAULTS.duplicate()
+	for key in ["walk_polygon", "water_polygon"]:
+		var pts := []
+		for q in (walk_polygon if key == "walk_polygon" else water_polygon): pts.append([float(q.x), float(q.y)])
+		out[key] = pts
+	return out
+
+## Every spot one fishes from: a walkable cell's centre, to the cm, on which fishable_spot holds (any edge alike).
+func fish_spots() -> Array[Vector2]:
+	if _spots_ready: return _spots
+	_spots_ready = true
+	var rule := pier_rules()
+	for j in bp.grid.y:
+		for i in bp.grid.x:
+			var cell := bp.grid_origin + Vector2i(i, j)
+			if not bp.is_walkable(cell): continue
+			var w := bp.cell_to_world(cell)
+			var at := Vector2(snappedf(w.x, 0.01), snappedf(w.z, 0.01))
+			if bp.world_to_cell(Vector3(at.x, 0, at.y)) == cell and Fishing.fishable_spot(rule, at.x, at.y): _spots.append(at)
+	return _spots
+
+## How far one walks from `from` to each walkable cell (metres; 8 neighbours, a diagonal only past two open sides): cell → m.
+func walk_field(from: Vector3) -> Dictionary:
+	var start := bp.world_to_cell(walkable_point(from))
+	var dist := {start: 0.0}
+	var heap := [[0.0, start]]
+	var steps := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
+	while not heap.is_empty():
+		var top: Array = _heap_pop(heap)
+		var d: float = top[0]
+		var c: Vector2i = top[1]
+		if d > float(dist.get(c, INF)): continue
+		for step: Vector2i in steps:
+			var n := c + step
+			if not bp.is_walkable(n): continue
+			if step.x != 0 and step.y != 0 and not (bp.is_walkable(c + Vector2i(step.x, 0)) and bp.is_walkable(c + Vector2i(0, step.y))): continue
+			var nd := d + CELL_M * (DIAGONAL if step.x != 0 and step.y != 0 else 1.0)
+			if nd < float(dist.get(n, INF)):
+				dist[n] = nd
+				_heap_push(heap, [nd, n])
+	return dist
+
+static func _heap_push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i := heap.size() - 1
+	while i > 0:
+		var up := (i - 1) / 2
+		if float(heap[up][0]) <= float(item[0]): break
+		heap[i] = heap[up]
+		i = up
+	heap[i] = item
+
+static func _heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Array = heap.pop_back()
+	if heap.is_empty(): return top
+	var i := 0
+	var n := heap.size()
+	while true:
+		var child := 2 * i + 1
+		if child >= n: break
+		if child + 1 < n and float(heap[child + 1][0]) < float(heap[child][0]): child += 1
+		if float(heap[child][0]) >= float(last[0]): break
+		heap[i] = heap[child]
+		i = child
+	heap[i] = last
+	return top
+
+## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water), walking from `from` (the
+## player): the spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
+## tap when it lies in front (MIN_CAST_M–MAX_CAST_M out, kept on the water), else straight out to the nearest water.
+## {origin, target, spot: [x, z]}; {} when no spot casts.
+func cast_plan(tap: Vector3, from := Vector3.INF) -> Dictionary:
 	var t := Vector2(tap.x, tap.z)
-	if fish_edge.size() < 2 or not Geometry2D.is_point_in_polygon(t, water_polygon): return {}
-	var origin := fish_edge[0]
-	for i in fish_edge.size() - 1:
-		var q := Geometry2D.get_closest_point_to_segment(t, fish_edge[i], fish_edge[i + 1])
-		if q.distance_squared_to(t) < origin.distance_squared_to(t): origin = q
-	var dir := (t - origin).normalized() if t.distance_to(origin) > 0.01 else Vector2.ZERO
-	if dir == Vector2.ZERO: return {}
-	var reach := clampf(t.distance_to(origin), MIN_CAST_M, MAX_CAST_M)
-	while reach >= 0.6:
-		var land := origin + dir * reach
-		if Geometry2D.is_point_in_polygon(land, water_polygon) and not Geometry2D.is_point_in_polygon(land, walk_polygon):
-			var stand := walkable_point(Vector3(origin.x, 0, origin.y))
-			return {"origin": stand, "target": Vector3(land.x, water_y, land.y)}
-		reach -= 0.25
+	if not Geometry2D.is_point_in_polygon(t, water_polygon): return {}
+	var rule := pier_rules()
+	var field := walk_field(from if from.is_finite() else actor.position)
+	var weight := float(rule.tap_weight)
+	var ranked := []
+	for at: Vector2 in fish_spots():
+		var c := bp.world_to_cell(Vector3(at.x, 0, at.y))
+		if not field.has(c): continue
+		ranked.append([float(field[c]) + weight * at.distance_to(t), at])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and (a[1].x < b[1].x or (a[1].x == b[1].x and a[1].y < b[1].y))))
+	for r: Array in ranked:
+		var at: Vector2 = r[1]
+		var land := _landing(at, t, rule)
+		if land.is_finite():
+			return {"origin": Vector3(at.x, 0, at.y), "target": Vector3(land.x, water_y, land.y), "spot": [at.x, at.y]}
 	return {}
+
+## Where a line from `at` lands for a tap at `t`: toward the tap when it is in front (within 90° of the way out to the
+## nearest water), else straight out; MIN_CAST_M–MAX_CAST_M out, backed toward the edge until on the water off the deck.
+## INF when neither lands.
+func _landing(at: Vector2, t: Vector2, rule: Dictionary) -> Vector2:
+	var out := _nearest_water(at, rule.water_polygon) - at
+	if out.length() < 0.01: return Vector2.INF
+	out = out.normalized()
+	var toward := (t - at).normalized() if t.distance_to(at) > 0.01 else Vector2.ZERO
+	var dirs := [toward, out] if toward.dot(out) > 0.0 else [out]
+	for dir: Vector2 in dirs:
+		var reach := clampf(t.distance_to(at), MIN_CAST_M, MAX_CAST_M) if dir == toward else MIN_CAST_M + 1.0
+		while reach >= 0.6:
+			var land := at + dir * reach
+			if Geometry2D.is_point_in_polygon(land, water_polygon) and not Geometry2D.is_point_in_polygon(land, walk_polygon): return land
+			reach -= 0.25
+	return Vector2.INF
+
+static func _nearest_water(at: Vector2, poly: Array) -> Vector2:
+	var best := Vector2.INF
+	for i in poly.size():
+		var a := Vector2(float(poly[i - 1][0]), float(poly[i - 1][1]))
+		var b := Vector2(float(poly[i][0]), float(poly[i][1]))
+		var q := Geometry2D.get_closest_point_to_segment(at, a, b)
+		if best == Vector2.INF or q.distance_squared_to(at) < best.distance_squared_to(at): best = q
+	return best
 
 ## Walks the player to `p` on the deck (the nearest walkable point); false when there is no way.
 func walk_to(p: Vector3) -> bool:
@@ -405,6 +523,7 @@ func _begin_fishing() -> void:
 		_drop_wait()
 		if not ok or p.is_empty() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
 		if not _stands_at(p.origin): return
+	fishing_spot = p.get("spot", [])
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
@@ -421,6 +540,10 @@ func _begin_fishing() -> void:
 	view.configure(panel, actor, actor.rig, cam, [])
 	_bait_key.visible = false
 	panel.open_parcel(self, p.target, place_name)
+
+## C-297: the spot the line goes out from (cast_line's `spot`), null when none is known.
+func cast_spot() -> Variant:
+	return fishing_spot.duplicate() if fishing_spot.size() == 2 else null
 
 ## Whether the player stands at edge point `origin` (within the walk's arrival).
 func _stands_at(origin: Vector3) -> bool:

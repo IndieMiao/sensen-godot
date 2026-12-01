@@ -11,6 +11,7 @@
  * （building_grants）；
  * 小屋室内厨房（C-224）：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）。
  * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
+ * 地图微缩模型（C-312）：地块范围查询里列哪些建筑、开垦档位分界（见 map_mini.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -21,6 +22,7 @@ import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
+import { parseMapMini, type MapMiniRules } from './map_mini.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -41,6 +43,13 @@ export interface BuildingGrantRule { building: string; items: Record<string, num
  * 不写时用 energy.costs.gather；hits 是客户端要打几下（树 3、石 2、花 1），只管表现，服务端只校验范围、不记下数。
  */
 export interface GatherSource { item: string; amount: number; max_objects: number; models: string[]; energy?: number; hits?: number }
+/**
+ * C-290（SEN-C-285 G13）：清掉院子里一类杂物（核心区障碍物的 role：weed 杂草、bush 灌木枝条、tree 树、stone 碎石）
+ * 得 amount 个 item，花 energy 体力（只在最后一下结算一次，同外围采集）。服务端没有地块几何（C-37），不知道格上真是哪类：
+ * 种类由客户端在 clear_obstacle 里报；每格仍只能清一次，max_objects 是这一类一块地一辈子最多给几次（按核心区最多
+ * 8192 格、配方 core_obstacles 的覆盖率和占比算的上限），超过了照样清、不再给。
+ */
+export interface ClearDrop { item: string; amount: number; energy: number; max_objects: number }
 /**
  * 一种可摆放的建筑（C-150）：模型名、放下要扣的蓝图、未转向时的占地（宽沿格 x、深沿格 y）和一块地上最多几栋。
  * 转 90°/270° 时宽深互换。客户端按同一个类型编号取模型和碰撞（modules/dynamic_farm/farm_building.gd）。
@@ -116,6 +125,8 @@ export interface EconomyRules {
     sources: Record<string, GatherSource>;
   };
   blueprints: Record<string, BlueprintRule>;
+  /** C-290：清理院子杂物的掉落，键是核心区障碍物的 role；没有这一项（或没有这一类）等于清了不给东西、按 energy.costs.clear_obstacle 收体力。 */
+  clear_drops?: Record<string, ClearDrop>;
 }
 export interface ParcelRules {
   version: 1;
@@ -152,6 +163,8 @@ export interface ParcelRules {
   kitchen?: KitchenRules;
   /** C-232 码头钓鱼（见 fishing.ts）；没有这一项等于不能钓鱼。 */
   fishing?: FishingRules;
+  /** C-312 地图微缩模型的精简字段：地图显示类型名单、开垦档位分界（见 map_mini.ts）；没写时读规则补默认值。 */
+  map_mini?: MapMiniRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -220,6 +233,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseSeedAidRules(r, fail);
   parseKitchenRules(r, fail);
   parseFishingRules(r, fail);
+  parseMapMini(r, fail);
   return r;
 }
 
@@ -326,6 +340,12 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
       models.add(m);
     }
   }
+  if (e!.clear_drops !== undefined) {
+    if (!isMap(e!.clear_drops)) fail('economy.clear_drops 不对');
+    for (const [role, d] of Object.entries(e!.clear_drops!))
+      if (!isId(role) || !isMap(d) || !isId(d.item) || !count(d.amount, 1, 99) || !count(d.energy, 0, 1000) || !count(d.max_objects, 1, 8192))
+        fail(`economy.clear_drops.${role} 不对`);
+  }
   if (!isMap(e!.blueprints)) fail('economy.blueprints 缺失');
   for (const [id, b] of Object.entries(e!.blueprints))
     if (!isId(id) || !isMap(b) || !isId(b.item) || !count(b.amount, 1, 99) || !count(b.min_sales, 0, 1000)
@@ -344,6 +364,12 @@ export function buildingMax(rules: ParcelRules, type: string, level: number): nu
   let most = rules.buildings[type].max;
   for (const l of rules.farm_levels) if (l.level <= level && l.buildings && Object.hasOwn(l.buildings, type)) most = l.buildings[type];
   return most;
+}
+
+/** C-290：清掉 role 这一类院子杂物的掉落；没配（或没报种类）返回 null。 */
+export function clearDropOf(rules: ParcelRules, role: string | undefined): ClearDrop | null {
+  const drops = rules.economy.clear_drops;
+  return role !== undefined && drops && Object.hasOwn(drops, role) ? drops[role] : null;
 }
 
 /** 模型名对应的外围物件类别（tree / flower / rock）；不可采的模型返回 null。 */
