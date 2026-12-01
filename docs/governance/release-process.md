@@ -50,17 +50,14 @@
 - **上架后（Play 正式上线那天起）不再自发 OSS 测试包**，统一走 Play 测试轨道 / 正式轨道（用户 11-12 上架二批 #8）。切换那天要和奕星确认群说明模板、gate 的 update_url 按渠道下发。
 - 改光影 / 场景 / 3D 的 PR 要附同机位改前 / 改后帧率（模拟器相对差，发版前补一组真机）。
 
-### 2B. Google Play 商店包（AAB，`app.gensen.maps`）
+### 2B. Google Play 应用（Gensen，`com.gensen.mapfarm`）
 
-| # | 步骤 | 自动 / 人工 |
-|---|---|---|
-| 1 | 前置闸门（出**提审**包前两条都要满足，之前的商店包只进内部测试）：① 账号系统正式部署完成、q(320) 牌室每日输额上限在正式服生效（S4 用户批部署之后）；② `https://gensen.app/terms` 返回 200 → 哪吒把 `TERMS_LIVE` 改 true 的 PR 合进 farm-dev。另需账号整合分支 PR-A 合主干、网页删号页上线等。 | 人工（奕星核；用户批 S4） |
-| 2 | 找大乔登记窗口。 | 人工 |
-| 3 | 出包：`tools/p0/build_play_aab.sh --server <正式服地址> --name 0.3.11 --revision r2 --code <YYYYMMDDNN，必须 > 2026111401 且递增>`（#1076 已合）。导出 **Android Play** 预设，自检：签名证书指纹（checker 内固定）、权限、无 AD_ID、无 cleartext、无 QA 残留、16 KB 对齐、bundletool 校验；通过后原子拷到 `〔私有路径〕<ver>-play-<rev>.aab`（不覆盖旧 revision）。**脚本从不上传、不装机、不动服务器。** versionCode 台账 `output/p0-play/versions.json`（失败的导出也占号）。 | 自动（脚本）；人工启动（蒙恬） |
-| 4 | 同一提交另出一个冒烟 APK（`P0_PLAY_FORMAT=apk`，地址烤隧道地址，因 release 包写不了 `p0_server.txt`）；给用户的 AAB 烤正式服地址。两个包同提交同号。 | 自动 + 人工（蒙恬） |
-| 5 | 商店包冒烟（共两次；第 1 次 11-14 已过，在 16 KB 模拟器上）；第 2 次＝提审前终检（审核测试码 + 真登录各进一次、牌室加倍分牌、矿和明信片、屏蔽举报删号、两处条款链接实点、尽量用从内部测试装的分发版）。 | 人工（李元芳） |
-| 6 | **上传 AAB：用户本人在 Play Console 网页手传**（新应用第一个包只能手传；Play 服务账号密钥被公司 Google 组织策略拦，提审前每个包都手传）。G1 → G2 回「应用签名证书 SHA-1」→ G3 建 Play 签名用的 Google 登录客户端。 | **需人工（用户）** |
-| 7 | 填表 / 送审：Data safety、IARC（模拟赌博 Yes、追问全 No）、目标受众只选 18+、App access 填审核测试码、国家 / 地区（首批不上欧盟含法国、韩国不上），截图发回团队逐行核对后用户点送审。 | **需人工（用户）**；团队给答案（`pm/legal/store-2026-11/store-forms-1113.md`） |
+> SEN-C-283 改写（所有者 12-01，SEN-C-1#381、SEN-C-1#383），替换 11-20 导出时 `app.gensen.maps` 的步骤表；旧表见本文件的 Git 历史。
+
+- Play 账号下现在只有一个应用：**Gensen**，包名 `com.gensen.mapfarm`，对应动态农场的正式包 `dynamic-farm-release`（显示名 Gensen，`tools/android/dynamic_farm_export.py` 的 `NAMES`；出包见 `tools/android/README.md` 的 Release package）。
+- **`app.gensen.maps` 已停用**：所有者 12-01 在 Play Console 删掉了这个旧的 Gensen 草稿，不再向 Play 出这个包（`export_presets.cfg` 的 Android Play 预设、`tools/p0/build_play_aab.sh`）。以前如果向 Play 上传过这个包名的包，包名会被 Play 永久占用，不能再用。第 3 节 iOS 的 Bundle ID 不受影响。
+- 仓库脚本出的正式包是未签名 APK（`tools/android/build_worker_apk.sh --dynamic-farm-release`，签名见 `tools/android/README.md`）；Play 要的 AAB 和上传步骤还没写进本节。
+- 上传、填表（数据安全答案见 `docs/legal/dynamic-farm-play-data-safety.md`，隐私政策网址 `https://gensen.app/privacy-dynamic-farm`）和送审由所有者本人在 Play Console 操作。
 
 ## 3. iOS（TestFlight / App Store，Bundle `app.gensen.maps`，团队 XN4Z77ZX73）
 

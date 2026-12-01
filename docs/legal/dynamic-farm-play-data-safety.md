@@ -5,7 +5,7 @@ SEN-C-204。适用 Play 上新建的 Gensen 应用（`com.gensen.mapfarm`，SEN-
 ## 现有答案
 
 - 本仓库里没有本应用的数据安全表单答案。
-- 已有的答案是 P0 的 Gensen App（`app.gensen.maps`，Play 上的 Gensen 草稿，不用于本应用，SEN-C-1#381）的，在仓库外（`docs/governance/release-process.md` 第 7 步指向 `pm/legal/store-2026-11/store-forms-1113.md`），本卡未核（SEN-C-204#12）。
+- 已有的答案是 P0 的 Gensen App（`app.gensen.maps`，Play 上旧的 Gensen 草稿，所有者 12-01 已删除、停用，SEN-C-1#383）的，在仓库外（`pm/legal/store-2026-11/store-forms-1113.md`，原 `docs/governance/release-process.md` 第 2B 节第 7 步，SEN-C-283 改写该节时已删去），本卡未核（SEN-C-204#12）。
 - 本应用的表单如果已经填过（例如账号、邮箱），按下面逐项补；没填过就以下面为准，其它数据类型另行补齐。
 
 ## 逐项答案
