@@ -2,13 +2,26 @@ extends SceneTree
 ## C-289: the parcel the host opens (dynamic_farm.STAGED_BUILD) lays itself out on a worker thread, frames going on
 ## meanwhile (the host's loading layer moves), into the same parcel as the one-frame build tests and tools still get.
 ## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player; one's own farm's
-## set-up, then its controls.
+## set-up, then its controls, its save asked for before it is up.
 ## Freed while it works, its thread is waited for and nothing comes up; freed before its scenery is placed, that goes too.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 var _packed: PackedScene
 var _farm: GDScript
 var checks := 0
 var failures := 0
+
+## The save store the own farm is opened with, counting its enters and the frame of the first.
+class CountingStore extends RefCounted:
+	var inner: RefCounted
+	var enters := 0
+	var first_frame := -1
+	func _init(store: RefCounted) -> void: inner = store
+	func enter() -> Dictionary:
+		enters += 1
+		if first_frame < 0: first_frame = Engine.get_process_frames()
+		return await inner.enter()
+	func send(base_version: int, commands: Array) -> Dictionary: return await inner.send(base_version, commands)
+	func read() -> Dictionary: return await inner.read()
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -107,8 +120,11 @@ func _run() -> void:
 	var dir := OS.get_user_data_dir().path_join("c289_staged_build")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var own: Node3D = _packed.instantiate()
+	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))
 	own.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true,
-		"farm_store": load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir), _farm.STAGED_BUILD: true})
+		"farm_store": store, _farm.STAGED_BUILD: true})
+	var up_frame := [-1]
+	own.preview_ready.connect(func(_s): up_frame[0] = Engine.get_process_frames())
 	root.add_child(own)
 	var without_ui := 0
 	var own_frames := 0
@@ -116,6 +132,8 @@ func _run() -> void:
 		if own._farming != null and own._farming.store != null and own._farming._ui == null: without_ui += 1
 		await process_frame
 		own_frames += 1
+	_check(store.enters == 1 and store.first_frame >= 0 and store.first_frame < up_frame[0],
+		"its save is asked for once, before it is up (%d enters, frame %d, up %d)" % [store.enters, store.first_frame, up_frame[0]])
 	_check(own._ready_sent and not own._failed and own._farming.loaded(), "one's own farm comes up with its save read")
 	_check(without_ui == 1, "its controls come a frame after its set-up (%d)" % without_ui)
 	_check(own._farming._ui != null and own._farming._ui.is_inside_tree() and own._farming.energy_chip.get_parent() == own._header,

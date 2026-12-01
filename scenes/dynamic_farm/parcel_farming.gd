@@ -30,6 +30,8 @@ extends Node3D
 ## The in-game phone (C-107, design C-85 ⑧): the top bar's task button drops the guide's steps under the bar (C-T1–T3)
 ## and the phone button at the right opens the phone (Tasks / Inbox / Collection, ParcelPhone); both read the save.
 signal state_changed(farm: Dictionary)
+## prefetch_enter's reply has come (C-289).
+signal _early_replied
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
@@ -132,6 +134,9 @@ var picked_object := -1
 ## The parcel's gatherable outer objects (ParcelGather.objects), fixed for the visit.
 var gatherables: Array = []
 var busy := false
+## prefetch_enter's reply until enter() takes it, and whether it is still awaited.
+var _early: Variant = null
+var _early_waiting := false
 ## The farm could not be opened; the key offers Retry.
 var unavailable := false
 ## Another mode owns the screen (house placement, C-33): no key, no target.
@@ -328,6 +333,16 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 func build_ui(canvas: CanvasLayer) -> void:
 	_build_ui(canvas)
 
+## C-289: asks for the owner's farm while the scene still builds its last frames (the scene calls it after setup);
+## enter() opens the farm with this reply instead of asking again.
+func prefetch_enter() -> void:
+	if rules.is_empty() or store == null or _early_waiting or _early is Dictionary: return
+	_early_waiting = true
+	var result: Dictionary = await store.enter()
+	_early_waiting = false
+	_early = result
+	_early_replied.emit()
+
 ## Opens the owner's farm: the first entry grants the welcome gift once (Q-39).
 func enter() -> void:
 	if rules.is_empty():
@@ -337,7 +352,13 @@ func enter() -> void:
 		return
 	busy = true
 	_cover_label.text = LOADING
-	var result: Dictionary = await store.enter()
+	if _early_waiting: await _early_replied
+	var result: Dictionary
+	if _early is Dictionary:
+		result = _early
+		_early = null
+	else:
+		result = await store.enter()
 	# Entering twice is safe (the gift is granted once); a lost request is retried once before Retry shows.
 	if result.get("code") == "NETWORK" and is_inside_tree(): result = await store.enter()
 	busy = false

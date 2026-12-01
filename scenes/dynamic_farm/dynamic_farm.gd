@@ -350,6 +350,8 @@ func _ready() -> void:
 			"drawn": core_art.drawn}, store, _canvas,
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn}, not _staged())
 		if _staged():
+			# Its save asked for now, read while the last frames are drawn (it opens when the scene is up).
+			_farming.prefetch_enter()
 			# Its controls (their first layout and text) in a frame of their own.
 			await _next_stage()
 			if _failed: return
@@ -1175,8 +1177,9 @@ func _process(delta: float) -> void:
 			_summary.shadows = _shade.metrics.duplicate(true)
 			_summary.ready_ms = Time.get_ticks_msec() - _started_ms
 			preview_ready.emit(_summary.duplicate(true))
-			# Only once the scene is up: building it stalls the main thread for seconds, and an
-			# HTTP request started during that stall times out (V-123).
+			# Only once the scene is up: building it in one frame stalls the main thread for seconds, and an
+			# HTTP request started during that stall times out (V-123). Built for the host, frame by frame, its save
+			# was already asked for after the farm's set-up (prefetch_enter).
 			if _farming != null: _farming.enter()
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
