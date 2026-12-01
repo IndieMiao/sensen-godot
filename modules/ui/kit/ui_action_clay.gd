@@ -8,6 +8,7 @@ enum Group { EARTH, SOW, WATER, HARVEST, REST, OFF }
 ## Verb → group. A verb not listed is EARTH (the farm's default work colour); refusals draw OFF from the key's state.
 const GROUPS := {
 	"Till": Group.EARTH, "Clear": Group.EARTH, "Retry": Group.EARTH,
+	"Flatten": Group.EARTH,   # C-292: the hoe turns tilled soil back into ground, Till's group and icon
 	"Sow": Group.SOW,
 	"Water": Group.WATER, "Fill": Group.WATER,
 	"Harvest": Group.HARVEST, "Gather": Group.HARVEST, "Feed": Group.HARVEST,
@@ -20,6 +21,7 @@ const GROUPS := {
 ## Verb → its single-colour 26 icon (Lucide, the set already in assets/ui/icons/lucide).
 const ICONS := {
 	"Till": preload("res://assets/ui/icons/lucide/shovel.svg"),
+	"Flatten": preload("res://assets/ui/icons/lucide/shovel.svg"),
 	"Clear": preload("res://assets/ui/icons/lucide/brush.svg"),
 	"Retry": preload("res://assets/ui/icons/lucide/rotate-ccw.svg"),
 	"Sow": preload("res://assets/ui/icons/lucide/sprout.svg"),
