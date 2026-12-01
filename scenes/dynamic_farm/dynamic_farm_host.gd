@@ -26,6 +26,12 @@ var _backdrop:=Color.TRANSPARENT
 ## The parcel's scene once loaded (kept for Retry), and whether its threaded load is under way (_view_scene).
 var _packed:PackedScene
 var _view_requested:=false
+## C-289 (W-1001): the loading layer's frames while it shows: when it came up (µs), the last frame, and the gaps between
+## frames over LOAD_GAP_MS as [start µs, ms]; printed with the parcel's stages once it goes (PARCEL_LOAD).
+const LOAD_GAP_MS:=150
+var _load_started_us:=0
+var _last_frame_us:=0
+var _load_gaps:Array=[]
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -216,9 +222,11 @@ func _show_loading(on:bool) -> void:
 	if not on:
 		if _loading!=null:
 			remove_child(_loading);_loading.queue_free();_loading=null
+			_report_load()
 		return
 	_panel.hide();_retry.hide()
 	if _loading!=null:return
+	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[]
 	_loading=LoadingLayer.new()
 	_loading.english=true
 	_loading.backdrop=_backdrop
@@ -228,7 +236,21 @@ func _show_loading(on:bool) -> void:
 func _view_loading() -> bool:
 	return is_instance_valid(_view) and _view.has_method("loading") and bool(_view.call("loading"))
 
+## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag).
+func _report_load() -> void:
+	var now:=Time.get_ticks_usec()
+	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
+	var stages:=[]
+	if is_instance_valid(_view) and _view.get("load_marks") is Array:
+		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
+	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1]])
+	print("PARCEL_LOAD ",JSON.stringify({"state":_state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+
 func _process(_delta:float) -> void:
+	if _loading!=null:
+		var now:=Time.get_ticks_usec()
+		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000)])
+		_last_frame_us=now
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
 	if _state=="ready" and not _view_loading():_show_loading(false)

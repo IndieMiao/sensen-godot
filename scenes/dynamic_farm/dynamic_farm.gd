@@ -223,6 +223,7 @@ func setup(args: Dictionary) -> void:
 
 func _ready() -> void:
 	_started_ms = Time.get_ticks_msec()
+	_mark("ready")
 	_build_ui()
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	if (_args.get("preview_only") != true and _args.get("own_parcel") != true) or not _args.get("farm") is Dictionary:
@@ -239,6 +240,7 @@ func _ready() -> void:
 	if not _walk.clear_position(_walk.position):
 		_fail("This farm has no safe arrival point.")
 		return
+	_mark("layout")
 	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
 	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
 		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -250,6 +252,7 @@ func _ready() -> void:
 	if not _plan.ok:
 		_fail(_plan.error)
 		return
+	_mark("laid")
 	_ground = laid.ground
 	add_child(_ground)
 	_ground_paint = GroundPaint.new(_data)
@@ -274,6 +277,7 @@ func _ready() -> void:
 		_farming = Farming.new()
 		_farming.name = "ParcelFarming"
 		add_child(_farming)
+	_mark("world")
 	_setup_world()
 	_shade = Shade.new()
 	add_child(_shade)
@@ -294,6 +298,7 @@ func _ready() -> void:
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
+	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
 	_rig.rotation.y = PI
@@ -315,6 +320,7 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
+		_mark("farming_setup")
 		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
 			"drawn": core_art.drawn}, store, _canvas,
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
@@ -339,6 +345,7 @@ func _ready() -> void:
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
+	_mark("built")
 	_summary = {"schema":4,"dataset":_data.dataset_version,"block_id":_data.block_id,
 		"core_cells":_data.counts.core,"extension_cells":_data.counts.extension,
 		"protected_cells":_data.protected.size(),"reserved_placement_cells":_walk.reserved.size(),
@@ -1074,6 +1081,18 @@ func _setup_world() -> void:
 	_camera.make_current()
 	_normal_size = CameraRules.close_view_size(get_viewport().get_visible_rect().size) * CameraRules.P0_VIEW_K
 
+## C-289 (W-1001: a phone's first entry still stalled after the layout): where the opening's time goes, for the host's
+## PARCEL_LOAD line: [stage, µs (Time.get_ticks_usec), pipelines compiled so far], from _ready on.
+var load_marks: Array = []
+
+func _mark(stage: String) -> void:
+	var pipelines := 0
+	for monitor in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
+			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
+			Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		pipelines += int(Performance.get_monitor(monitor))
+	load_marks.append([stage, Time.get_ticks_usec(), pipelines])
+
 ## C-289: still loading, for the host's loading layer: not ready yet, or one's own parcel still reading its save.
 func loading() -> bool:
 	if _failed: return false
@@ -1085,6 +1104,7 @@ func _on_avatar_ready(_config) -> void:
 		_fail("The player appearance is incomplete.")
 		return
 	_avatar_loaded = true
+	_mark("avatar")
 	_play("idle")
 
 func _process(delta: float) -> void:
@@ -1101,6 +1121,7 @@ func _process(delta: float) -> void:
 	if not _ready_sent:
 		if _avatar_loaded and _shade.complete:
 			_ready_sent = true
+			_mark("up")
 			_summary.shadows = _shade.metrics.duplicate(true)
 			_summary.ready_ms = Time.get_ticks_msec() - _started_ms
 			preview_ready.emit(_summary.duplicate(true))
