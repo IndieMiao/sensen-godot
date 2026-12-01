@@ -29,6 +29,8 @@ extends Node3D
 ## (`Need 2 more Carrot` when short), a cow gives milk on the ground 15 minutes later.
 ## The in-game phone (C-107, design C-85 ⑧): the top bar's task button drops the guide's steps under the bar (C-T1–T3)
 ## and the phone button at the right opens the phone (Tasks / Inbox / Collection, ParcelPhone); both read the save.
+## C-287 (SEN-C-285 playtest G03, G09, G10): the guide's Harvest and gather cards say to walk up to their target, which
+## an arrow marks (GuidePointer), until the key reads the step's verb, then to press it; the Seeds end counts the seed.
 signal state_changed(farm: Dictionary)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -39,6 +41,7 @@ const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const GatherStage = preload("res://scenes/dynamic_farm/gather_stage.gd")
+const GuidePointer = preload("res://scenes/dynamic_farm/guide_pointer.gd")
 const Palette = preload("res://modules/dynamic_farm/farm_palette.gd")
 const CropArt = preload("res://modules/dynamic_farm/parcel_crop_art.gd")
 const Livestock = preload("res://scenes/dynamic_farm/parcel_livestock.gd")
@@ -244,6 +247,18 @@ var bar_bottom := -1.0
 ## The step on the card, and the step the player closed with a tap (it comes back only at another step).
 var tip_step := ""
 var _tip_closed := ""
+## C-287 (G03, G09): what the guide's step is about and its arrow (GuidePointer) while the player still has to walk up
+## to it: {cell} the ripe crop to harvest (a crops key), {object} the tree or rock to gather (index into `gatherables`);
+## {} none. Kept while the step lasts and it still fits.
+var guide_target := {}
+var pointer: Control
+## How far the arrow floats over a ripe crop's cell, and over the ground under a tree or rock (its height, at most
+## POINT_OBJECT_MAX_M, plus POINT_OVER_M).
+const POINT_CROP_M := 0.9
+const POINT_OBJECT_MAX_M := 2.4
+const POINT_OVER_M := 0.3
+## C-287 (G03): the outer kinds the guide marks to teach gathering (Gather's source kinds; not the flowers).
+const TEACH_GATHER := ["tree", "rock"]
 
 ## C-107: the top bar's task button (the scene puts it in its bar), the phone button, the task drop-down and the open
 ## phone (null when closed; one closing plays out on its own).
@@ -397,6 +412,7 @@ func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, 
 		_refresh_tasks()
 	_refresh_key()
 	_refresh_energy()
+	_place_pointer()
 
 ## A tap picks an outer object under the ray (`from`, `dir`), else that ground cell, until the
 ## player moves again. A tap landing on a core cell keeps that cell even when a tall outer
@@ -1349,7 +1365,9 @@ func _draw_bag() -> void:
 		if id == seed or blueprints.has(id) or seeds.has(id): continue
 		slots.append({"id": id, "icon": item_icon(id), "title": _names.get(id, id), "quantity": int(shown_bag()[id])})
 	_bar.slots = slots
-	_bar.seeds_item = {} if seed.is_empty() else {"id": seed, "icon": item_icon(seed)}
+	# C-287 (G10): the seed's name and count; without one, the seed last picked (else the carrot's) dimmed, at ×0.
+	_bar.seeds_item = {"icon": item_icon(sow_seed if not sow_seed.is_empty() else Guide.SEED)} if seed.is_empty() \
+		else {"id": seed, "icon": item_icon(seed), "title": item_name(seed), "quantity": int(shown_bag()[seed])}
 	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
 	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
 	if not swinging: _keys.tool_icon = _key_badge()
@@ -1714,6 +1732,9 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(_ui)
+	# C-287: the guide's arrow over the world, under every control.
+	pointer = GuidePointer.new()
+	_ui.add_child(pointer)
 	_bar = UiQuickBar.new(true)   # C-186: Seeds end + 4 frosted slots + Bag end (C-185 §3.1 D)
 	_bar.bag_icon = UiArt.bag_end()   # C-211: the coloured bag (C-185 §3.1 D)
 	_bar.name = "QuickBar"
@@ -1831,22 +1852,107 @@ func _refresh_tip() -> void:
 	var step := "" if unavailable else Guide.step(farm, server_now(), Tasks.done_count(farm, server_now(), _reached()) >= Tasks.TASKS.size())
 	var was_visible := _tip.visible
 	var changed := step != tip_step
+	_aim(step)
 	if changed:
 		tip_step = step
 		if step != _tip_closed: _tip_closed = ""
 		if not step.is_empty(): _tip.show_tip(_tip_line(step))
-	# C-281: a seed picked in the bag changes the Sow line while the step stays.
-	elif step == "sow" and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
+	# C-281: a seed picked in the bag changes the Sow line while the step stays; C-287: the Harvest and gather lines
+	# follow the key (walk up to it, then press).
+	elif not step.is_empty() and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
 		and not (drop_down != null and drop_down.showing) and _energy_layer == null
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
 	# MS-19: a new step slides in from 8 above (160); the bar fades back in (120) when an overlay closes.
 	if _tip.visible and (changed or not was_visible): _tip_in(changed and was_visible)
+	_place_pointer()
 
 ## The guide's sentence for `step`; C-281: Sow names the seed the key sows (the Seeds end's), as the bag names it.
+## C-287 (G09): Harvest says to walk up to the ripe crop until the key reads Harvest; (G03) gather names the marked tree
+## or rock, what it gives and its Energy, then the key's verb once it reads it.
 func _tip_line(step: String) -> String:
-	return Guide.text_for(step, farm, server_now(), str(_names.get(seed_shown(bag_ids()), "")))
+	match step:
+		"harvest":
+			if key_does(step): return Guide.text_for(step, farm, server_now(), "", ParcelFarm.key(target))
+			return Guide.harvest_walk_text(farm, server_now(), str(guide_target.get("cell", "")))
+		"gather": return _gather_line()
+		"sow": return Guide.text_for(step, farm, server_now(), str(_names.get(seed_shown(bag_ids()), "")))
+	return Guide.text_for(step, farm, server_now())
+
+## C-287: the key reads the guide's step now: Harvest on a ripe crop (G09), a gathering it can do (G03).
+func key_does(step: String) -> bool:
+	if current.is_empty() or not str(current.get("refusal", "")).is_empty(): return false
+	match step:
+		"harvest", "gather": return current.get("verb") == step
+	return false
+
+## C-287 (G03): the gather line for the object the key gathers now, else for the marked one (Guide.text without one).
+func _gather_line() -> String:
+	var press := key_does("gather")
+	var index := int(current.get("object", -1)) if press else int(guide_target.get("object", -1))
+	if index < 0 or index >= gatherables.size(): return Guide.text("gather")
+	var object: Dictionary = gatherables[index]
+	var kind := str(object.kind)
+	var energy := ParcelFarm.energy_cost(rules, {"type": "gather", "object": object.id})
+	return Guide.gather_text(kind, GatherFx.verb(str(GatherFx.OUTER.get(kind, kind))), item_name(str(object.item)),
+		int(object.amount), energy, press)
+
+## C-287: picks what the guide marks for `step` (guide_target): the ripe crop nearest the player for Harvest, the ready
+## tree or rock nearest the player for gather; one already marked stays while it still fits.
+func _aim(step: String) -> void:
+	var now := server_now()
+	match step:
+		"harvest":
+			var crops: Dictionary = farm.get("crops", {})
+			var cell := str(guide_target.get("cell", ""))
+			if crops.has(cell) and Guide.is_ripe(crops[cell], now): return
+			var best := ""
+			var nearest := INF
+			for key: String in crops:
+				var at = ParcelFarm.parse_key(key)
+				if at == null or not Guide.is_ripe(crops[key], now): continue
+				var d := _player.distance_squared_to(_walk.point(at))
+				if d < nearest:
+					nearest = d
+					best = key
+			guide_target = {} if best.is_empty() else {"cell": best}
+		"gather":
+			var index := int(guide_target.get("object", -1))
+			if index >= 0 and index < gatherables.size() and Gather.ready_at(_gather, farm, gatherables[index].id, now) == 0: return
+			var best := -1
+			var nearest := INF
+			for i in gatherables.size():
+				if not str(gatherables[i].kind) in TEACH_GATHER or Gather.ready_at(_gather, farm, gatherables[i].id, now) > 0: continue
+				var d := gap(i)
+				if d < nearest:
+					nearest = d
+					best = i
+			guide_target = {} if best < 0 else {"object": best}
+		_:
+			guide_target = {}
+
+## C-287: the guide's arrow over its target while the card shows and the key does not read the step yet, kept clear of
+## the top bar and the quick bar.
+func _place_pointer() -> void:
+	if pointer == null: return
+	if not _tip.visible or guide_target.is_empty() or key_does(tip_step):
+		pointer.visible = false
+		return
+	var spot: Vector3
+	if guide_target.has("cell"):
+		var at = ParcelFarm.parse_key(str(guide_target.cell))
+		if at == null:
+			pointer.visible = false
+			return
+		spot = _walk.point(at) + Vector3(0, POINT_CROP_M, 0)
+	else:
+		var box: AABB = gatherables[int(guide_target.object)].box
+		spot = Vector3(box.get_center().x, box.position.y + minf(box.size.y, POINT_OBJECT_MAX_M) + POINT_OVER_M, box.get_center().z)
+	var top := _tip_box.offset_top + _tip.size.y
+	var bottom := _ui.size.y - (UiTokens.SIZE_QUICK_BAR_BOTTOM + _safe_bottom() + UiTokens.SIZE_QUICK_BAR_H)
+	var at_screen: Vector2 = _body.screen_point(spot) if _body != null and _body.has_method("screen_point") else _ui.size * 0.5
+	pointer.point_at(at_screen, Rect2(0.0, top, _ui.size.x, maxf(0.0, bottom - top)))
 
 ## MS-19: the guide bar comes in — a new step from y −8 (160, after the old one's 120 fade), or a 120 fade back.
 func _tip_in(new_step: bool) -> void:

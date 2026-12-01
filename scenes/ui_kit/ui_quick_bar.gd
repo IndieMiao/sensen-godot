@@ -94,11 +94,23 @@ const _FLY_IN_MS := 150         # remove: into the zone's centre
 ## Presses play M-01 on the slots and ends; a count that changes rolls (MS-03); `landing_for` is where a gain lands.
 var farm_style := false
 var slot_count := SLOTS
-## Farm style: {id, icon} of the seed shown on the Seeds end, or {} (the end then shows the bag's seed icon dimmed).
+## Farm style: {id, icon, title, quantity} of the seed shown on the Seeds end, or without `id` when the bag holds none
+## (the end then shows `icon` dimmed, `Seeds` and ×0). C-287 (SEN-C-285 G10): under the icon the seed's name (a last
+## ` Seeds` / ` Seed` dropped when it does not fit, as quick_name) and its count, written as the slots write theirs.
 var seeds_item := {}: set = set_seeds_item
 var _seeds: Button
 var _seeds_icon: TextureRect
 var _seeds_label: Label
+var _seeds_qty: Label
+## The seed and count the Seeds end last showed ({id, qty}): a new count for the same seed rolls.
+var _seeds_shown := {}
+## C-287: the Seeds end's layout inside its 64 surface: the icon's top, the name line's top, the count line's top and
+## height, and the count's inset from the right (the slots' 4 padding).
+const _SEEDS_ICON_TOP := 4.0
+const _SEEDS_NAME_TOP := 31.0
+const _SEEDS_QTY_TOP := 45.0
+const _SEEDS_QTY_H := 12.0
+const _SEEDS_QTY_RIGHT := 6.0
 var _shown_qty := {}
 ## Farm style: the item ids and icons the slots last showed on screen (MS-10 compares the next ones with them). While
 ## the bar is away (a placement, the bag) they stay as last seen, so the bar refills before the player's eyes on return.
@@ -180,14 +192,62 @@ func _press_slot(e: InputEvent, cell: UiItemCell) -> void:
 	else: return
 	UiMotion.press(cell._surface, down)
 
-## Farm style: the Seeds end, a cream clay tile 56 × 68 like the Bag end: the seed's colour icon, sparkles, `Seeds`.
+## Farm style: the Seeds end, a cream clay tile 56 × 68 like the Bag end: the seed's colour icon, sparkles, the seed's
+## name (`Seeds` when none) and, C-287, its count under it at the right.
 func _build_seeds() -> Button:
 	var b := _end_tile("Seeds")
 	b.name = "SeedsEnd"
 	_seeds_icon = b.get_node("Icon") as TextureRect
 	_seeds_label = b.get_node("Label") as Label
+	var lift := UiTokens.SIZE_QUICK_SLOT_H - UiTokens.SIZE_QUICK_SLOT_SURFACE_H
+	_seeds_icon.position.y = lift + _SEEDS_ICON_TOP
+	(b.get_node("Sparkle") as Control).position.y = lift + _SEEDS_ICON_TOP - 1.0
+	_seeds_label.offset_top = lift + _SEEDS_NAME_TOP
+	_seeds_label.offset_bottom = lift + _SEEDS_NAME_TOP + _END_LABEL_H
+	_seeds_label.clip_text = true
+	_seeds_qty = UiKit.label("", UiTokens.STYLE_C10_XB, UiTokens.COLOR_HUD_CLAY_INK)
+	_seeds_qty.name = "Quantity"
+	_seeds_qty.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_seeds_qty.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_seeds_qty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_seeds_qty.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_seeds_qty.anchor_right = 1.0
+	_seeds_qty.offset_right = -_SEEDS_QTY_RIGHT
+	_seeds_qty.offset_top = lift + _SEEDS_QTY_TOP
+	_seeds_qty.offset_bottom = lift + _SEEDS_QTY_TOP + _SEEDS_QTY_H
+	b.add_child(_seeds_qty)
 	b.pressed.connect(func(): seeds_pressed.emit())
 	return b
+
+## C-287: the Seeds end's name and count: the seed's (its count rolling when it changes for the same seed, MS-03), or
+## `Seeds` and a quiet ×0 without one.
+func _refresh_seeds() -> void:
+	var id := str(seeds_item.get("id", ""))
+	_seeds_label.text = seeds_word(str(seeds_item.get("title", "")) if id != "" else "")
+	var qty := int(seeds_item.get("quantity", 0)) if id != "" else 0
+	_seeds_qty.add_theme_color_override(&"font_color", UiTokens.COLOR_HUD_CLAY_INK if id != "" else UiTokens.COLOR_HUD_CLAY_INK_SOFT)
+	var was := int(_seeds_shown.get("qty", -1)) if str(_seeds_shown.get("id", "")) == id and id != "" else -1
+	if was == qty and UiMotion.rolling(_seeds_qty): return
+	if was >= 0 and was != qty and _seeds.is_visible_in_tree() and not UiMotion.reduced:
+		_seeds_qty.text = "×%d" % was
+		UiMotion.roll(_seeds_qty, was, qty, "×%d")
+	else:
+		UiMotion._kill(_seeds_qty, &"_ui_roll")
+		_seeds_qty.text = "×%d" % qty
+	_seeds_shown = {"id": id, "qty": qty}
+
+## C-287: the Seeds end's name for a seed `title`: whole when it fits the tile on one line, else without a last
+## ` Seeds` / ` Seed` (`Carrot Seeds` → `Carrot`, as quick_name drops it); `Seeds` without one.
+func seeds_word(title: String) -> String:
+	if title.is_empty(): return "Seeds"
+	var th := UiKit.theme()
+	var font := th.get_font(&"font", UiTokens.STYLE_C11_B)
+	var fs := th.get_font_size(&"font_size", UiTokens.STYLE_C11_B)
+	if font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= UiTokens.SIZE_QUICK_END_FARM_W - _SEEDS_QTY_RIGHT * 2.0:
+		return title
+	for tail in [" Seeds", " Seed"]:
+		if title.ends_with(tail): return title.trim_suffix(tail)
+	return title
 
 ## A cream clay end tile (farm style): icon 26 at the top, sparkles beside it, its word under it in ink.
 func _end_tile(word: String) -> Button:
@@ -348,6 +408,7 @@ func _refresh() -> void:
 		_seeds.visible = not collapsed and not bag_only
 		_seeds_icon.texture = seeds_item.get("icon", null)
 		_seeds_icon.modulate.a = 1.0 if str(seeds_item.get("id", "")) != "" else UiTokens.OPACITY_ZERO_ICON
+		_refresh_seeds()
 	_glass.visible = not collapsed and not bag_only
 	_end_label.text = "Close" if bag_open else "Bag"
 	_end_dot.visible = capacity_warning and not bag_open
