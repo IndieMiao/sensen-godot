@@ -57,8 +57,8 @@ for form in checks ratio; do
     prefix=
     lines=0
     while IFS= read -r line || [[ -n $line ]]; do prefix=$line; lines=$((lines + 1)); done <"$file"
-    # Capitals, digits, _ and single inner spaces: safe to splice into the regex.
-    if ((lines != 1)) || [[ ! $prefix =~ ^[A-Z0-9_]+( [A-Z0-9_]+)*$ ]]; then
+    # Capitals, digits, _ and single inner spaces (no ERE metacharacters) for the regex.
+    if ((lines != 1)) || [[ ! $prefix =~ ^[[:upper:][:digit:]_]+( [[:upper:][:digit:]_]+)*$ ]]; then
       echo "dynamic_farm: $file must hold one summary prefix line (A-Z, 0-9, _, single spaces)" >&2
       exit 1
     fi
