@@ -526,7 +526,9 @@ describe('rebase onto a newer dataset (C-136, Q-168)', () => {
     const before = structuredClone(s);
     const moved = rebaseFarm(rules, s, T0);
     // The pail and what is left in it are not on cells: they stay, as do the one-off grants already given.
-    expect(moved).toEqual({ ...before, buildings: [], house: null, cleared: [], tilled: [], crops: {}, gathered: {},
+    // C-307: the empty-since times of tilled cells go with the cells.
+    const { idle: _idle, ...kept } = before;
+    expect(moved).toEqual({ ...kept, buildings: [], house: null, cleared: [], tilled: [], crops: {}, gathered: {},
       bag: { hoe_starter: 1, blueprint_coop: 1, wood: 2, pail: 1, seed_carrot: 2, blueprint_cottage: 1, blueprint_well: 1 } });
     expect(s).toEqual(before); // the input is untouched
     // The cottage goes back up on the new cells with the returned blueprint.

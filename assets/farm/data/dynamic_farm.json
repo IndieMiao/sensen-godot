@@ -648,5 +648,26 @@
     "types": ["cottage", "coop", "barn", "sheep_pen"],
     "tier_min_tilled": [9, 36],
     "max_buildings": 5
+  },
+  "regrow": {
+    "every_hours": 8,
+    "catch_up": 9,
+    "claim_grace_hours": 72,
+    "max_share": 0.5,
+    "max_new": 8,
+    "edge_cells": 4,
+    "trees_per_cells": 80,
+    "trees_min": 4,
+    "tilled_revert_hours": 72,
+    "spawn": ["weed", "grass", "sapling", "stone", "twig"],
+    "kinds": {
+      "weed": { "chance": 0.008, "clear": "weed" },
+      "grass": { "chance": 0.002, "clear": "weed", "spread": 0.1, "max_share": 0.1 },
+      "sapling": { "chance": 0.001, "clear": "bush", "tree": true, "grow": "tree_small", "after": 6 },
+      "stone": { "chance": 0.005, "clear": "stone", "edge_only": true, "solid": true },
+      "twig": { "chance": 0.005, "clear": "bush", "edge_only": true, "solid": true },
+      "tree_small": { "clear": "bush", "tree": true, "solid": true, "grow": "tree_big", "after": 9 },
+      "tree_big": { "clear": "tree", "tree": true, "solid": true, "seed": 0.1, "seed_radius": 2, "seed_kind": "sapling" }
+    }
   }
 }
