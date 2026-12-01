@@ -135,7 +135,7 @@ func _read_s() -> float:
 
 ## C-296 (the owner's SEN-C-291 no. 5): the pier's pinch goes the farm's way. The farm (dynamic_farm.gd) multiplies its
 ## camera's size by the spread before over the spread now, so fingers apart bring it closer; GestureArbiter's pinch factor
-## is that same ratio. Its reach: 0.8 to 1.4 times the walking view.
+## is that same ratio. Its reach: 0.71 to 1.47 times the walking view (C-348: the P0 pond's, VIEW_RANGE; was 0.8 to 1.4).
 func _pinch_checks(pier: Node3D) -> void:
 	await process_frame
 	var normal: float = pier.cam.size
@@ -156,8 +156,8 @@ func _pinch_checks(pier: Node3D) -> void:
 		pier.p0_zoom_end()
 		await _until(func() -> bool: return not pier._pinch.step(0.0) and not pier._pinch.is_held(), 3.0)
 		await process_frame
-		var want: float = normal * (0.8 if f < 1.0 else 1.4)
-		_check(absf(pier.cam.size - want) < normal * 0.01, "a long pinch %s stops at %.1f× the walking view (%.2f)" % ["apart" if f < 1.0 else "together", want / normal, pier.cam.size])
+		var want: float = normal * (pier.VIEW_RANGE.x if f < 1.0 else pier.VIEW_RANGE.y)
+		_check(absf(pier.cam.size - want) < normal * 0.01, "a long pinch %s stops at %.2f× the walking view (%.2f)" % ["apart" if f < 1.0 else "together", want / normal, pier.cam.size])
 	pier._pinch = pier.ElasticZoom.new(pier.ZOOM_RANGE.x, pier.ZOOM_RANGE.y)
 	pier._set_zoom(1.0)
 	pier._place_camera()

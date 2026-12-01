@@ -9,10 +9,10 @@ extends Node3D
 ## joystick; two fingers pinch. One player here: other players at the pier are for later (the save holds only this
 ## player's line, no spot is held).
 ## Fishing goes through the home's parcel save (store: read / send, as the room's keepers): ParcelFishingPanel and
-## FishingPresentation (the P0 pond's pose, rod, line, float, landing arc), the walking camera unchanged (LOCK-24 ①:
-## the farm's scale, pitch and yaw). The first visit sends `visit_pier` (the Starter Rod, once); the bait chip picks
-## the bait in the bag for the next cast. The top bar's back (or Android Back) returns to the map; beside the place, the
-## farm's clay Energy capsule (LOCK-06, C-250) shows the save's Energy as one fishes.
+## FishingPresentation (the P0 pond's pose, rod, line, float, landing arc), the walking camera's scale, pitch and yaw
+## (LOCK-24 ①; panned to frame the cast since C-348). The first visit sends `visit_pier` (the Starter Rod, once); the
+## bait chip picks the bait in the bag for the next cast. The top bar's back (or Android Back) returns to the map;
+## beside the place, the farm's clay Energy capsule (LOCK-06, C-250) shows the save's Energy as one fishes.
 ## Without the model (a build before SEN-C-233 lands) a plain straight pier stands in, with the same four contours.
 ## C-261: a tap on the water while the save is still being read (C-256's tries, up to ~33 s when every one fails) walks the
 ## player to its edge point as before, and there the player waits for the read under the kit's pending spinner (UiSpinner,
@@ -34,6 +34,13 @@ extends Node3D
 ## or fittings on the way (the tap-only TapShore body, SHORE_LAYER) is on the bay all the same and goes to the same
 ## nearest spot by the same rule; the line still lands inside water_polygon (toward the tap when it lies in front, else
 ## straight out). Where one stands and how near fishes are C-297's, unchanged; a tap on land does nothing, as before.
+## C-348 (the owner on SEN-Q-534, docs/plans/C-298.md 2.3; LOCK-01 / LOCK-24 reconsidered for the dynamic farm only): the
+## camera while fishing. The walking camera's scale, pitch and yaw stay; it pans to frame the player and the float as the
+## P0 pond does (fishing_focus). Until the reel, the scene takes gestures through the panel's input shield: one finger
+## drags the view (no joystick: the player is locked), two pinch, a double tap frames again; the player or the float
+## stays on the screen (a drag past that gives and springs back). The bite frames again when the float has left the band.
+## The reel and its settling take no gestures (a thumb on the key; a stray finger dragging the view would lose the fish)
+## and keep the float framed as it swings. Once the panel closes the view stays until the player walks (as P0's).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -56,9 +63,24 @@ const DIAGONAL := 1.4142135623730951
 const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
 ## C-341: the physics layer of TapShore (the model's meshes, for a tap's ray only: nothing moves against it).
 const SHORE_LAYER := 1 << 19
-## The pinch's zoom range (ElasticZoom.value, > 1 closer): the camera's size from 0.8 to 1.4 times the walking view, the
-## farm's own reach (dynamic_farm.gd), now with the farm's direction too (C-296).
-const ZOOM_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.8)
+## The pinch's reach: the camera's size from VIEW_RANGE.x to VIEW_RANGE.y times the walking view. C-348 (SEN-Q-534, PM's
+## default): the P0 pond's (p0_pond.gd, ElasticZoom 0.68–1.4: about 0.71–1.47), was the farm's 0.8–1.4. The zoom
+## (ElasticZoom.value, > 1 closer, the farm's direction since C-296) is its inverse.
+const VIEW_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.68)
+const ZOOM_RANGE := Vector2(1.0 / VIEW_RANGE.y, 1.0 / VIEW_RANGE.x)
+## C-348: the fishing camera. Framing as the P0 pond's (fishing_focus): FLOAT_ROOM px between the float and the screen's
+## side the reel gauge takes, FLOAT_EDGE on the other; it eases at FISH_EASE (the cast's pan, about 0.4 s), at BITE_EASE
+## (about 0.3 s) when the bite frames again. A dragged view keeps the player or the float LOOK_KEEP_PX inside the
+## screen: past that a drag moves it LOOK_GIVE as far and it springs back at LOOK_SPRING once the finger lifts.
+const FLOAT_ROOM := 100.0
+const FLOAT_EDGE := 24.0
+const FISH_EASE := 7.0
+const BITE_EASE := 10.0
+const LOOK_KEEP_PX := 24.0
+const LOOK_GIVE := 0.35
+const LOOK_SPRING := 12.0
+## The panel's phases that take no gestures: the reel and its settling.
+const REEL_PHASES := ["playing", "settling"]
 ## The P0 pond's float and line at the walking scale.
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
@@ -119,6 +141,17 @@ var _focus := Vector3.ZERO
 var _normal_size := 7.0
 var _zoom := 1.0
 var _pinch = ElasticZoom.new(ZOOM_RANGE.x, ZOOM_RANGE.y)
+## C-348: while fishing, the player moved the view (a drag or a pinch): the framing waits for a double tap, a bite with the
+## float off the band, or the reel. `_frame_ease` is the framing's rate now; `_fish_phase` the panel's phase last frame;
+## `_dragging` a finger drags the view; `_zoom_at` the last pinch's centre (the zoom keeps the ground under it).
+var _look := false
+var _frame_ease := FISH_EASE
+var _fish_phase := ""
+var _dragging := false
+var _zoom_at := Vector2.INF
+## C-348: the panel closed: the view holds where fishing left it until the player walks, then eases back to following.
+var _parked := false
+var _settling := false
 var _leaving := false
 var _suspended := false
 var _joy := Vector2.ZERO
@@ -463,13 +496,120 @@ func _process(dt: float) -> void:
 		if at.distance_to(want) <= ARRIVE_M + CELL_M: _begin_fishing()
 		else: plan = {}
 	if _pinch.step(dt): _set_zoom(_pinch.value)
-	var size := get_viewport().get_visible_rect().size
-	var safe := Rect2(size * Vector2(0.23, 0.26), size * Vector2(0.54, 0.48))
-	_focus += CameraRules.follow_shift(cam, actor.position, safe)
-	if _joy.is_zero_approx() and not actor.mover.is_moving(): _focus = _focus.lerp(actor.position, minf(dt * 2.8, 1.0))
+	if is_instance_valid(view) and panel.visible: _frame_fishing(dt)
+	else: _follow(dt)
 	_place_camera()
 	if is_instance_valid(view) and panel.visible: panel.player_rect = actor.screen_box(cam)   # the gauge keeps off the player
 	_refresh_wait()
+
+## Walking: the player kept in the safe box, the view easing back onto them when still. After fishing (C-348) the view
+## holds until the player walks, and the safe box then brings them back eased rather than at a jump.
+func _follow(dt: float) -> void:
+	var size := get_viewport().get_visible_rect().size
+	var safe := Rect2(size * Vector2(0.23, 0.26), size * Vector2(0.54, 0.48))
+	var still := _joy.is_zero_approx() and not actor.mover.is_moving()
+	if _parked:
+		if still: return
+		_parked = false
+		_settling = true
+	var shift := CameraRules.follow_shift(cam, actor.position, safe)
+	if _settling:
+		_focus += shift * (1.0 - exp(-dt * FISH_EASE))
+		_settling = shift.length() > 0.01
+	else:
+		_focus += shift
+	if still: _focus = _focus.lerp(actor.position, minf(dt * 2.8, 1.0))
+
+# ---------------------------------------------------------------- fishing camera (C-348)
+## Whether the scene takes gestures while fishing: the panel is open and not reeling.
+func fishing_look() -> bool:
+	return is_instance_valid(view) and panel.visible and panel.phase not in REEL_PHASES
+
+func _frame_fishing(dt: float) -> void:
+	var phase: String = panel.phase
+	if phase != _fish_phase:
+		if phase in REEL_PHASES and _fish_phase not in REEL_PHASES:
+			# The reel: no gestures (one under way ends) and the float framed again.
+			_pad.cancel()
+			_look = false
+			_frame_ease = FISH_EASE
+		elif phase == "hook" and _look and not panel.view_band().has_point(cam.unproject_position(panel.landing)):
+			_look = false
+			_frame_ease = BITE_EASE
+		_fish_phase = phase
+	if not _look:
+		_focus = _focus.lerp(fishing_focus(), 1.0 - exp(-dt * _frame_ease))
+	elif not _dragging and not _pinch.is_held():
+		var back := _look_back()
+		if back != Vector3.ZERO: _focus += back * (1.0 - exp(-dt * LOOK_SPRING))
+
+## The focus that frames the player and the float (P0's fishing_focus, through this camera): their midpoint in the middle
+## of the panel's band, the float FLOAT_ROOM px in from the side the reel gauge takes and FLOAT_EDGE from the other. On
+## the reel it follows the float's swing (the presentation's bobber_position).
+func fishing_focus() -> Vector3:
+	_place_camera()
+	var width := get_viewport().get_visible_rect().size.x
+	var band: Rect2 = panel.view_band()
+	var reel: bool = panel.phase in REEL_PHASES and view.bobber_position != Vector3.ZERO
+	var bob: Vector3 = view.bobber_position if reel else panel.landing
+	var mid := (actor.position + bob) * 0.5
+	var at := cam.unproject_position(mid)
+	var d := band.get_center() - at
+	var float_x := cam.unproject_position(bob).x + d.x
+	var body := actor.screen_box(cam)
+	body.position += d
+	var lo := FLOAT_EDGE
+	var hi := width - FLOAT_EDGE
+	if P0FishingPanel.gauge_side(float_x, body, width) > 0: hi = width - FLOAT_ROOM
+	else: lo = FLOAT_ROOM
+	d.x += clampf(float_x, lo, hi) - float_x
+	return _focus + CameraRules.follow_shift(cam, mid, Rect2(at + d, Vector2.ZERO))
+
+## The screen inside which the player or the float must stay while the view is dragged.
+func _look_keep() -> Rect2:
+	return get_viewport().get_visible_rect().grow(-LOOK_KEEP_PX)
+
+## How far (px) the nearer of the player and the float lies outside _look_keep(); 0 when either is inside.
+func _look_out() -> float:
+	var keep := _look_keep()
+	var out := INF
+	for p in [actor.position + Vector3.UP * 0.9, panel.landing]:
+		var s := cam.unproject_position(p)
+		out = minf(out, (s - s.clamp(keep.position, keep.end)).length())
+	return out
+
+## The focus shift that brings the nearer of the player and the float back inside _look_keep() (zero when one is in).
+func _look_back() -> Vector3:
+	if _look_out() <= 0.0: return Vector3.ZERO
+	var keep := _look_keep()
+	var best := Vector3.ZERO
+	for p in [actor.position + Vector3.UP * 0.9, panel.landing]:
+		var s := CameraRules.follow_shift(cam, p, keep)
+		if best == Vector3.ZERO or s.length() < best.length(): best = s
+	return best
+
+## A finger dragging the view from screen point `from` to `to`: the ground under it follows. Past the point where neither
+## the player nor the float is on the screen, it moves LOOK_GIVE as far (it springs back once the finger lifts).
+func look_drag(from: Vector2, to: Vector2) -> void:
+	if not fishing_look(): return
+	_look = true
+	_dragging = true
+	var shift := ElasticZoom.shift(ElasticZoom.ground_at(cam, from), ElasticZoom.ground_at(cam, to))
+	var was := _focus
+	var out := _look_out()
+	_focus = was + shift
+	_place_camera()
+	if _look_out() > maxf(out, 0.0) + 0.01:
+		_focus = was + shift * LOOK_GIVE
+		_place_camera()
+
+func look_release() -> void:
+	_dragging = false
+
+## The double tap while fishing: frame the player and the float again.
+func look_frame() -> void:
+	_look = false
+	_frame_ease = FISH_EASE
 
 func _place_camera() -> void:
 	# The pinch's zoom is > 1 closer (ElasticZoom.value): fingers apart bring the deck closer, as on the farm and in the
@@ -478,8 +618,15 @@ func _place_camera() -> void:
 	CameraRules.place(cam, _focus)
 	CameraRules.fit_ground_depth(cam, water_y - 0.5, 5.0)
 
+## While fishing (C-348) the zoom keeps the ground under the pinch's centre still (ScenePan's focal pinch, as the P0 pond);
+## walking, the safe box follows the player anyway.
 func _set_zoom(z: float) -> void:
+	var before = ElasticZoom.ground_at(cam, _zoom_at) if _look and fishing_look() else null
 	_zoom = z
+	if before == null: return
+	_place_camera()
+	_focus += ElasticZoom.shift(before, ElasticZoom.ground_at(cam, _zoom_at))
+	_place_camera()
 
 ## The camera's size at a pinch zoom (ElasticZoom.value, > 1 closer): smaller as the zoom grows.
 static func view_size(normal: float, zoom: float) -> float:
@@ -492,13 +639,23 @@ func p0_joystick(v: Vector2) -> void:
 		plan = {}
 		_drop_wait()
 
-func p0_zoom(f: float, _at := Vector2.INF) -> void:
+## A pinch step; while fishing, about `at` (its centre on the screen; the screen's middle when INF).
+func p0_zoom(f: float, at := Vector2.INF) -> void:
+	if is_instance_valid(view) and panel.visible:
+		if not fishing_look(): return   # the reel takes no pinch (C-348)
+		_look = true
+		_zoom_at = at if at.is_finite() else get_viewport().get_visible_rect().get_center()
 	_pinch.pinch(f)
 	_set_zoom(_pinch.value)
 
 func p0_zoom_end() -> void: _pinch.release()
 
+## A double tap: on the player walking; on the player and the float while fishing (C-348).
 func p0_recenter() -> void:
+	if is_instance_valid(view) and panel.visible:
+		look_frame()
+		return
+	_parked = false
 	_focus = actor.position
 
 ## A screen point on a horizontal plane at height y (the deck 0, the water water_y); INF when the ray misses.
@@ -511,7 +668,10 @@ func ground_at(screen: Vector2, y: float) -> Vector3:
 
 ## A tap: on the deck walks there; on the water walks to its edge point and casts toward it. Returns whether it did.
 func tap_scene(screen: Vector2, double := false) -> bool:
-	if _leaving or busy or is_instance_valid(view): return false
+	if is_instance_valid(view):   # fishing: a double tap frames the float again (C-348), a tap does nothing
+		if double and not _leaving: p0_recenter()
+		return false
+	if _leaving or busy: return false
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
@@ -575,6 +735,13 @@ func _begin_fishing() -> void:
 	panel.site_id = "aquatic_park"   # the presentation looks for a FishingWater of this name (the bay has none)
 	view.configure(panel, actor, actor.rig, cam, [])
 	_bait_key.visible = false
+	# C-348: the cast frames the player and the float.
+	_look = false
+	_frame_ease = FISH_EASE
+	_fish_phase = ""
+	_parked = false
+	_settling = false
+	_pad.cancel()
 	panel.open_parcel(self, p.target, place_name)
 
 ## C-297: the spot the line goes out from (cast_line's `spot`), null when none is known.
@@ -604,6 +771,11 @@ func _refresh_wait() -> void:
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
 	view = null
+	# C-348: the view holds where fishing left it until the player walks; a gesture under way ends.
+	_parked = true
+	_look = false
+	_dragging = false
+	_pad.cancel()
 	toast.anchor_above(null)
 	if actor: actor.lock(false)
 	_refresh_bait()
@@ -612,10 +784,12 @@ func _end_fishing() -> void:
 func _dock_toast() -> void:
 	if panel.visible: toast.anchor_above(panel.toast_dock())
 
-## A tap on the fishing panel's input shield where a toast shows closes the toast (as a tap on the toast does).
+## A tap on the fishing panel's input shield where a toast shows closes the toast (as a tap on the toast does). C-348: until
+## the reel the shield hands the scene's gestures to the touch pad (drag the view, pinch, double tap to frame again).
 func _on_shield_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed and toast.covers(e.global_position):
 		toast.dismiss()
+	if fishing_look(): _pad.feed(e)
 
 ## The parcel save's commands from the pier (the panel's cast, reel and line-in; the first visit's gift).
 func send(commands: Array) -> Dictionary:
@@ -849,40 +1023,59 @@ func _safe_top() -> float:
 	return UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(), view_size, 0.0).y
 
 ## The scene band as the room's (parcel_outpost.gd TouchPad): a press-and-drag is the floating joystick, a short tap
-## walks or casts, a double tap recenters, two fingers pinch; GestureArbiter keeps farm-dev's thresholds.
+## walks or casts, a double tap recenters, two fingers pinch; GestureArbiter keeps farm-dev's thresholds. C-348: while
+## fishing (the panel's input shield feeds it, pier.fishing_look) a drag moves the view instead, no stick drawn.
 class TouchPad extends Control:
 	var pier: Node
 	var arb := GestureArbiter.new(GestureArbiter.Mode.SCENE)
+	## The finger's last point in a fishing drag.
+	var _drag_at := Vector2.ZERO
 	func _ready() -> void: mouse_filter = Control.MOUSE_FILTER_STOP
 	func _notification(what: int) -> void:
-		if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]:
-			var pinching := arb.is_pinching()
-			arb.reset()
-			queue_redraw()
-			if pier != null:
-				pier.p0_joystick(Vector2.ZERO)
-				if pinching: pier.p0_zoom_end()
+		if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT]: cancel()
+	## Ends any gesture under way (the app going away; the fishing reel starting or the panel closing, C-348).
+	func cancel() -> void:
+		var pinching := arb.is_pinching()
+		arb.reset()
+		queue_redraw()
+		if pier != null:
+			pier.p0_joystick(Vector2.ZERO)
+			pier.look_release()
+			if pinching: pier.p0_zoom_end()
+	## An event from the fishing panel's input shield (full screen, as this pad).
+	func feed(e: InputEvent) -> void: _gui_input(e)
 	func _gui_input(e: InputEvent) -> void:
 		if pier == null: return
+		var look := is_instance_valid(pier.view)
 		if e is InputEventMouseButton and e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			pier.p0_zoom(0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1)
+			pier.p0_zoom(0.9 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1, get_global_transform() * e.position)
 			pier.p0_zoom_end()
 			return
 		for o in arb.feed(e, Time.get_ticks_msec()):
 			match o.kind:
+				&"joystick_show": _drag_at = o.pos
 				&"joystick_move":
-					pier.p0_joystick(o.vector)
-					queue_redraw()
+					if look:
+						pier.look_drag(get_global_transform() * _drag_at, get_global_transform() * arb.position())
+						_drag_at = arb.position()
+					else:
+						pier.p0_joystick(o.vector)
+						queue_redraw()
 				&"joystick_end":
-					pier.p0_joystick(Vector2.ZERO)
-					queue_redraw()
+					if look: pier.look_release()
+					else:
+						pier.p0_joystick(Vector2.ZERO)
+						queue_redraw()
 				&"tap":
 					if pier.tap_scene(get_global_transform() * o.pos, bool(o.double)): arb.consume_tap()
-				&"pinch": pier.p0_zoom(o.factor)
+				&"pinch":
+					if look: pier.look_release()
+					pier.p0_zoom(o.factor, get_global_transform() * o.center)
 				&"pinch_end": pier.p0_zoom_end()
 	func _draw() -> void:
 		var start := arb.origin()
 		var now := arb.position()
+		if is_instance_valid(pier) and is_instance_valid(pier.view): return
 		if not arb.is_steering() or now.distance_to(start) < GestureArbiter.TAP_SLOP: return
 		var radius := arb.stick_radius
 		draw_circle(start, radius, Color(1, 1, 1, 0.35))
