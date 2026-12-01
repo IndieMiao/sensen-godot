@@ -257,16 +257,14 @@ func _ready() -> void:
 		for part: MeshInstance3D in chunk.meshes:
 			part.material_override.set_shader_parameter("field_mask", _ground_paint.texture)
 	_placement_grid = _ground.find_children("CoreGrid_*", "MeshInstance3D", false, false)
-	add_child(Fieldkit.meadow(_data, _walk))
-	var art := Scenery.build(_plan,_walk,_plan.recipe)
+	add_child(laid.meadow)
+	var art: Dictionary = laid.art
 	if not art.ok:
 		_fail(art.error)
 		return
 	_props = art.root
 	add_child(_props)
-	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
-	# and trees still block through the shared model-fitted profiles (Q-16).
-	var core_art := Scenery.build(_plan.core_obstacles, _walk, _plan.recipe)
+	var core_art: Dictionary = laid.core_art
 	if not core_art.ok:
 		_fail(core_art.error)
 		return
@@ -364,14 +362,28 @@ func _ready() -> void:
 		"layout_sha256":_edge_plan.get("layout_sha256",""),"covered_cells":_edge_plan.get("covered_cells",0),
 		"perimeter_cells":_edge_plan.get("perimeter_cells",0),"clusters":_edge_plan.get("clusters",[]).size()}
 
-## The parcel's scenery plan and its ground: most of the build (about 1.3 s of a desktop's main thread, many seconds of
-## an emulator's), worked out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
+## The parcel's scenery plan, its ground, meadow and scenery art: most of the build (about 1.3 s of a desktop's main
+## thread, many seconds of an emulator's; on a phone's first entry the art's models are also read and recoloured here,
+## C-289 W-1001), made out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
 static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, delay_ms: int) -> Dictionary:
 	if delay_ms > 0: OS.delay_msec(delay_ms)
 	var plan := Scenery.plan(data, walk)
 	if not plan.ok: return {"plan": plan}
 	Shade.enforce_budget(plan, data, walk)
-	return {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain)}
+	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
+		"meadow": Fieldkit.meadow(data, walk)}
+	laid.art = Scenery.build(plan, walk, plan.recipe)
+	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
+	# and trees still block through the shared model-fitted profiles (Q-16).
+	laid.core_art = Scenery.build(plan.core_obstacles, walk, plan.recipe) if laid.art.ok else {"ok": false}
+	return laid
+
+## Frees what a layout made that never went into the scene.
+static func _free_laid(laid) -> void:
+	if not laid is Dictionary: return
+	for value in laid.values():
+		var node = value.get("root") if value is Dictionary else value
+		if node is Node and is_instance_valid(node) and not node.is_inside_tree(): node.free()
 
 ## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
 ## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
@@ -1898,8 +1910,7 @@ static func _reap_orphans() -> void:
 		var entry: Array = _orphan_tasks[i]
 		if not WorkerThreadPool.is_task_completed(entry[0]): continue
 		WorkerThreadPool.wait_for_task_completion(entry[0])
-		for laid in entry[1]:
-			if laid is Dictionary and laid.get("ground") is Node: laid.ground.free()
+		for laid in entry[1]: _free_laid(laid)
 		_orphan_tasks.remove_at(i)
 	var tree := Engine.get_main_loop() as SceneTree
 	if _orphan_tasks.is_empty() and tree != null and tree.process_frame.is_connected(_reaper):
