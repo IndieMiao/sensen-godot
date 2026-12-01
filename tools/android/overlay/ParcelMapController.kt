@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.mapbox.bindgen.Value
 import com.mapbox.common.Cancelable
 import com.mapbox.geojson.Feature
@@ -56,6 +57,7 @@ internal class ParcelMapController(
     private var claimable = ""
     private var extrusionOpacity = 0.0
     private var lightsOn = false
+    private var styleLights: String? = null // The style's own lights, read before ours went on (ParcelPayload.restoreLights).
     private val heights = ParcelBuildingHeights()
     private var heightQuery: Cancelable? = null
     private var heightTurn = 0L // Identifies the running height query, so a cancelled one's late answer is dropped.
@@ -117,7 +119,7 @@ internal class ParcelMapController(
                 query?.cancel(); query = null; waiting.drop(); hiddenPlaces.clear(); fadedBuildings = null // A new style has its own icons and buildings.
                 state.reloading(); mapIdle = false; mapboxLoadFailed = false; buildingSelection.clear(); sources.clear(); loaded.clear()
                 buildingSource.dropped() // The new style has none of our sources.
-                lightsOn = false; extrusionOpacity = 0.0; cancelHeights(); heights.reset(null) // Nor our lights or feature states.
+                lightsOn = false; styleLights = null; extrusionOpacity = 0.0; cancelHeights(); heights.reset(null) // Nor our lights or heights.
                 settle.reset(emptySet())
                 install()
             }
@@ -339,14 +341,42 @@ internal class ParcelMapController(
         if (shown != (extrusionOpacity > 0.0)) {
             style.setStyleLayerProperty(BUILDING_3D, "visibility", Value(if (shown) "visible" else "none"))
             if (shown) heightsDirty = true // Tiles loaded while flat were never read.
+            orderForTilt(style, shown)
         }
         if (shown) style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-opacity", Value(next))
         extrusionOpacity = next
         setLights(style, shown)
     }
+    /**
+     * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
+     * road and place names lie over the buildings (the fills move too, or they would paint over the buildings in
+     * front). Flat, the fills go back under our address labels, on top of Mapbox's labels as before C-311.
+     */
+    private fun orderForTilt(style: Style, tilted: Boolean) {
+        val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D).filter { style.styleLayerExists(it) }
+        val anchor = if (tilted) {
+            ParcelPayload.firstBaseLabel(style.styleLayers.map { it.id to it.type }) {
+                style.getStyleLayerProperty(it, "text-field").kind != StylePropertyValueKind.UNDEFINED
+            }
+        } else ADDRESSES.takeIf { style.styleLayerExists(it) }
+        if (anchor == null) { Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D no label to go under (tilted=$tilted)"); return }
+        for (id in moving) {
+            val moved = style.moveStyleLayer(id, LayerPosition(null, anchor, null))
+            if (moved.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D move $id refused: ${moved.error}")
+        }
+    }
+    /** V-1129: flat again, the style's own lights come back ("[]" left ours on); LIGHTS also light the 2D map as unlit. */
     private fun setLights(style: Style, on: Boolean) {
         if (on == lightsOn) return
-        val result = style.setStyleLights(value(if (on) ParcelPayload.LIGHTS else "[]"))
+        if (on && styleLights == null) styleLights = ParcelPayload.restoreLights(style.getStyleLights().map { info ->
+            val names = ParcelPayload.LIGHT_PROPERTIES[info.type].orEmpty()
+            Triple(info.id, info.type, names.mapNotNull { name ->
+                val property = style.getStyleLightProperty(info.id, name)
+                if (property.kind == StylePropertyValueKind.UNDEFINED) null
+                else runCatching { JsonParser.parseString(property.value.toJson()) }.getOrNull()?.let { name to it }
+            }.toMap())
+        })
+        val result = style.setStyleLights(value(if (on) ParcelPayload.LIGHTS else styleLights ?: "[${ParcelPayload.FLAT_LIGHT}]"))
         if (result.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D lights refused: ${result.error}")
         lightsOn = on
     }

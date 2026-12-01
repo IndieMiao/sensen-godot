@@ -206,6 +206,24 @@ class ParcelPayloadTest {
         val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * Math.cos(polar)
         assertTrue(ground >= 1.0 && ground < 1.0005, "flat ground lit exactly 1: $ground")
     }
+    @Test fun flatAgainTheStylesOwnLightsComeBack() {
+        // V-1129: "[]" left our lights on. Streets v12 has none of its own: the classic flat light, 3D layers only.
+        val none = JsonParser.parseString(ParcelPayload.restoreLights(emptyList())).asJsonArray
+        assertEquals(1, none.size()); assertEquals("flat", none[0].asJsonObject.get("type").asString)
+        val own = JsonParser.parseString(ParcelPayload.restoreLights(listOf(
+            Triple("sun", "flat", mapOf("intensity" to JsonParser.parseString("0.4"), "anchor" to JsonParser.parseString("\"map\""))),
+        ))).asJsonArray
+        assertEquals("""[{"id":"sun","type":"flat","properties":{"intensity":0.4,"anchor":"map"}}]""", own.toString())
+        assertTrue(ParcelPayload.LIGHTS.contains("\"ambient\"") && ParcelPayload.LIGHT_PROPERTIES.keys.containsAll(listOf("flat", "ambient", "directional")))
+    }
+    @Test fun tiltedTheBuildingsGoUnderTheFirstBaseMapTextAboveItsBuildings() {
+        val layers = listOf("land" to "background", "water-label-low" to "symbol", "building" to "fill", "gensen-parcel-building-base" to "fill",
+            "road-number-shield" to "symbol", "road-label" to "symbol", "gensen-parcel-addresses" to "symbol", "poi-label" to "symbol")
+        val text = setOf("water-label-low", "road-label", "gensen-parcel-addresses", "poi-label")
+        assertEquals("road-label", ParcelPayload.firstBaseLabel(layers) { it in text }, "a text label above the buildings, not a shield, not ours")
+        assertNull(ParcelPayload.firstBaseLabel(layers.filter { it.first != "road-label" && it.first != "poi-label" }) { it in text })
+        assertEquals("water-label-low", ParcelPayload.firstBaseLabel(layers.filter { it.first != "building" }) { it in text }, "no building layer: the first text label")
+    }
     @Test fun blendsAColourOverTheBuildingPaint() {
         assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")
         assertEquals("#3E9B55", ParcelPayload.over(ParcelPayload.OWN_COLOR, 1.0, ParcelPayload.BUILDING_3D_COLOR))

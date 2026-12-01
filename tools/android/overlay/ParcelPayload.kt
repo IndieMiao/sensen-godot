@@ -1,6 +1,7 @@
 package com.sensen.map
 
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
@@ -229,6 +230,37 @@ internal object ParcelPayload {
     const val SUN_INTENSITY = 0.6528
     const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":$AMBIENT_INTENSITY}},""" +
         """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
+
+    /**
+     * The 2D lighting to put back when the map goes flat, from the style's own lights (`getStyleLights`, id and type,
+     * with each light's set properties): V-1129 found that "[]" left our lights on. A style without lights (Streets
+     * v12) gets the classic "flat" light, which lights only 3D layers, as before our lights.
+     */
+    fun restoreLights(own: List<Triple<String, String, Map<String, JsonElement>>>): String = JsonArray().apply {
+        if (own.isEmpty()) add(JsonParser.parseString(FLAT_LIGHT))
+        for ((id, type, properties) in own) add(JsonObject().apply {
+            addProperty("id", id); addProperty("type", type)
+            add("properties", JsonObject().apply { properties.forEach { (k, v) -> add(k, v) } })
+        })
+    }.toString()
+    const val FLAT_LIGHT = """{"id":"gensen-flat","type":"flat","properties":{}}"""
+    /** Each light type's properties to read back with getStyleLightProperty (Mapbox style spec, `lights`). */
+    val LIGHT_PROPERTIES = mapOf(
+        "flat" to listOf("anchor", "color", "intensity", "position"),
+        "ambient" to listOf("color", "intensity"),
+        "directional" to listOf("color", "intensity", "direction", "cast-shadows", "shadow-intensity"),
+    )
+    /**
+     * C-311 (C-311#31 第 3 条): while tilted, the coloured fills and the 3D buildings go under the base map's first text
+     * label above its buildings, so road and place names lie over the buildings; flat, the fills go back on top of the
+     * labels (as before C-311). [layers] is the style's layer stack bottom-up as id to type; null if it has no such label.
+     */
+    fun firstBaseLabel(layers: List<Pair<String, String>>, hasText: (String) -> Boolean): String? {
+        val buildings = layers.indexOfFirst { it.first == "building" }
+        return layers.withIndex().firstOrNull { (i, layer) ->
+            i > buildings && layer.second == "symbol" && !layer.first.startsWith("gensen-") && hasText(layer.first)
+        }?.value?.first
+    }
 
     /** C-130 (C-129#6): drawn under the DataSF buildings at the parcel zooms, so the visible building is the DataSF
      *  footprint that every colour fills; buildings outside the dataset stay visible, lighter. */
