@@ -75,8 +75,9 @@ static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, 
 ## a sown, unwatered crop is watered from the pail.
 ## C-231: on tilled soil the key sows `seed` (the seed the player picked, the quick bar's Seeds end) while the bag holds
 ## it, else the first of the rules' crops whose seed the bag holds.
+## C-292: with the hoe in hand (`hoe`, picked in the bag) tilled soil, sown or not, offers Flatten instead (flatten_action).
 static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstacles: Dictionary,
-		state: Dictionary, cell: Vector2i, now: int, seed := "") -> Dictionary:
+		state: Dictionary, cell: Vector2i, now: int, seed := "", hoe := false) -> Dictionary:
 	if not data.by_cell.has(cell): return {}
 	if door_row(state).has(cell): return rest_action(rules, state, now)
 	var well = well_cells(rules, state).get(cell)
@@ -87,6 +88,7 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 		if anchor not in state.cleared:
 			return {"verb": "clear", "refusal": "", "command": {"type": "clear_obstacle", "cell": anchor}}
 	var crop = state.crops.get(key)
+	if hoe and (crop is Dictionary or key in state.tilled): return flatten_action(rules, state, key)
 	if crop is Dictionary and ParcelFarm.is_dry(crop): return water_action(rules, state, key)
 	if crop is Dictionary:
 		var left := int(crop.ripe_at) - now
@@ -166,3 +168,11 @@ static func water_action(rules: Dictionary, state: Dictionary, key: String) -> D
 	var refusal := NO_PAIL if int(state.bag.get(rules.watering.pail, 0)) <= 0 \
 		else PAIL_EMPTY if int(state.get("pail_water", 0)) <= 0 else ""
 	return {"verb": "water", "refusal": refusal, "command": {"type": "water", "cell": key} if refusal.is_empty() else {}}
+
+## C-292: the key on tilled soil with the hoe in hand: Flatten, free, turns the cell back into plain ground. `crop` names
+## the crop on it ("" for none): it goes too, no seed back, so the press asks first and only then sends `crop: true`.
+static func flatten_action(rules: Dictionary, state: Dictionary, key: String) -> Dictionary:
+	var crop = state.crops.get(key)
+	var refusal := NO_TOOL if int(state.bag.get(rules.till_tool, 0)) <= 0 else ""
+	return {"verb": "flatten", "refusal": refusal, "crop": str(crop.get("crop", "")) if crop is Dictionary else "",
+		"command": {"type": "flatten", "cell": key} if refusal.is_empty() else {}}

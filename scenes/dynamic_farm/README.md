@@ -56,6 +56,19 @@ library), for their own lengths; the pail is put away when they end. The guide a
 for water while a dry carrot waits. Shared cases: `tests/dynamic_farm/fixtures/watering_cases.json` (server and client).
 Notes: `docs/plans/C-151.md`.
 
+## Flatten (C-292)
+
+The owner's SEN-C-277#2 item 1 and #9: tilled soil, sown or not, can be turned back into plain ground. The hoe picked in
+the bag (the quick bar's hoe opens the bag on it) is in hand, as a seed picked there is the one the key sows (C-231);
+then every tilled cell reads `Flatten` (free, so no price on the key; Till's earth colour and shovel). Picking the hoe
+again, or a seed, puts it down. An empty cell flattens on the press (the till clip, a puff of dust); a sown one asks
+first: `Flatten this plot?`, `The <Crop> here will be lost. No seeds back.`, `Cancel` / `Flatten` on the Energy card's
+layer (a scrim tap or Back cancels). The server's `flatten` command needs the hoe and a tilled cell, costs no Energy and
+gives none back for the tilling; a crop on the cell goes with no seed back, and only with `crop: true` (`HAS_CROP`
+otherwise, so a stale screen never flattens a crop the player did not see). The ground can be tilled again. Shared
+cases: `tests/dynamic_farm/fixtures/flatten_cases.json` (`tools/dev/dynamic_farm/flatten_cases.ts`); scene test
+`tests/dynamic_farm/test_flatten.gd`.
+
 ## Farm levels (C-152, 0.4.5)
 
 As P0's Homestead levels, Lv1 to Lv5 for now (`farm_levels` in `assets/farm/data/dynamic_farm.json`; Lv2–5 cost 100 /
