@@ -11,14 +11,18 @@ const WIDE := 16384
 ## How far (list units) a touch moves before it is a drag that scrolls the list rather than a tap that picks.
 const DRAG_SLOP := 10.0
 ## A drag let go faster than this (list units a second) carries on, slowing over FLING_SECS, as far as
-## its speed × FLING_CARRY; so a quick swipe crosses many rows, not only the finger's way.
+## its speed × FLING_CARRY but never more than FLING_MAX_LISTS list heights; so a quick swipe crosses several
+## rows, not only the finger's way, and never shoots to the list's end (V-1041).
 const FLING_MIN_SPEED := 200.0
 const FLING_CARRY := 0.3
 const FLING_SECS := 0.6
+const FLING_MAX_LISTS := 1.5
+## The speed is the finger's way over the last FLING_WINDOW seconds, over no less time than one frame (1/60 s):
+## events are timed when they are handled, and several handled in one frame must not read as an endless speed.
+const FLING_WINDOW := 0.1
+const MIN_SPAN := 1.0 / 60.0
 ## The drag's state, kept on the list while a touch is down.
-const _LAST_Y := &"option_rows_last_y"
-const _LAST_T := &"option_rows_last_t"
-const _SPEED := &"option_rows_speed"
+const _SAMPLES := &"option_rows_samples"   # [[usec, y], …] of the last FLING_WINDOW
 const _FLING := &"option_rows_fling"
 const _DOWN_Y := &"option_rows_down_y"
 const _DOWN_SCROLL := &"option_rows_down_scroll"
@@ -87,10 +91,9 @@ static func drag_input(o: OptionButton, e: InputEvent) -> void:
 				_hold_items(o, true)
 			list.set_meta(_DOWN_Y, button.position.y)
 			list.set_meta(_DOWN_SCROLL, scroll.scroll_vertical)
-			list.set_meta(_LAST_Y, button.position.y)
-			list.set_meta(_LAST_T, Time.get_ticks_usec())
-			list.set_meta(_SPEED, 0.0)
+			list.set_meta(_SAMPLES, [[Time.get_ticks_usec(), button.position.y]])
 		else:
+			_sample(list, button.position.y)
 			if list.get_meta(_DRAGGING, false): _fling(list, scroll)
 			# The list has already ignored this release (its items held off); give them back after it.
 			_end_drag.call_deferred(o)
@@ -99,33 +102,43 @@ static func drag_input(o: OptionButton, e: InputEvent) -> void:
 	var motion := e as InputEventMouseMotion
 	if motion == null or not list.has_meta(_DOWN_Y) or not (motion.button_mask & MOUSE_BUTTON_MASK_LEFT): return
 	var dy: float = motion.position.y - float(list.get_meta(_DOWN_Y))
-	var now := Time.get_ticks_usec()
-	var dt := float(now - int(list.get_meta(_LAST_T, now))) / 1000000.0
-	if dt > 0.0:
-		var speed := (motion.position.y - float(list.get_meta(_LAST_Y, motion.position.y))) / dt
-		list.set_meta(_SPEED, lerpf(float(list.get_meta(_SPEED, 0.0)), speed, 0.8))
-	list.set_meta(_LAST_Y, motion.position.y)
-	list.set_meta(_LAST_T, now)
+	_sample(list, motion.position.y)
 	if not list.get_meta(_DRAGGING, false):
 		if absf(dy) < DRAG_SLOP: return
 		list.set_meta(_DRAGGING, true)
 		_hold_items(o, true)
 	scroll.scroll_vertical = roundi(float(list.get_meta(_DOWN_SCROLL)) - dy)
 
+## Notes where the finger is now, keeping only the last FLING_WINDOW (and the one before it) of moves.
+static func _sample(list: PopupMenu, y: float) -> void:
+	var now := Time.get_ticks_usec()
+	var samples: Array = list.get_meta(_SAMPLES, [])
+	samples.append([now, y])
+	while samples.size() > 2 and float(now - int(samples[1][0])) / 1000000.0 > FLING_WINDOW: samples.pop_front()
+	list.set_meta(_SAMPLES, samples)
+
 ## A drag let go fast: the list carries on the same way and slows to a stop (a new touch stops it).
 static func _fling(list: PopupMenu, scroll: ScrollContainer) -> void:
-	var speed := float(list.get_meta(_SPEED, 0.0))
-	# Only the latest move counts: a finger held still before lifting has no speed left.
-	var idle := float(Time.get_ticks_usec() - int(list.get_meta(_LAST_T, 0))) / 1000000.0
-	if absf(speed) < FLING_MIN_SPEED or idle > 0.1: return
+	var speed := release_speed(list.get_meta(_SAMPLES, []), Time.get_ticks_usec())
+	if absf(speed) < FLING_MIN_SPEED: return
+	var most := FLING_MAX_LISTS * scroll.size.y
+	var carry := clampf(speed * FLING_CARRY, -most, most)
 	var tween := list.create_tween()
-	tween.tween_property(scroll, ^"scroll_vertical", roundi(scroll.scroll_vertical - speed * FLING_CARRY), FLING_SECS) \
+	tween.tween_property(scroll, ^"scroll_vertical", roundi(scroll.scroll_vertical - carry), FLING_SECS) \
 		.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	list.set_meta(_FLING, tween)
 
+## The finger's speed (list units a second, + down) as it lifts: its way over the moves of the last FLING_WINDOW,
+## over that span but at least MIN_SPAN. A finger held still before lifting (no move in the window) has none.
+static func release_speed(samples: Array, now_usec: int) -> float:
+	var recent := samples.filter(func(s): return float(now_usec - int(s[0])) / 1000000.0 <= FLING_WINDOW)
+	if recent.size() < 2: return 0.0
+	var span := float(int(recent[-1][0]) - int(recent[0][0])) / 1000000.0
+	return (float(recent[-1][1]) - float(recent[0][1])) / maxf(span, MIN_SPAN)
+
 ## Stops a moving list; true if it was still moving.
 static func _stop_fling(list: PopupMenu) -> bool:
-	var tween = list.get_meta(_FLING, null)
+	var tween = list.get_meta(_FLING) if list.has_meta(_FLING) else null
 	list.remove_meta(_FLING)
 	if tween is Tween and (tween as Tween).is_running():
 		(tween as Tween).kill()

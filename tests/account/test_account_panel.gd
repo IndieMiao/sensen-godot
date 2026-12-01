@@ -876,3 +876,39 @@ func test_a_fast_drag_carries_the_list_on_and_a_touch_stops_it() -> void:
 	for i in list.item_count: assert_bool(list.is_item_disabled(i)).is_false()
 	await _close_list(year)
 	p.queue_free()
+
+## V-1041 (W-1106): the same swipe sometimes carried the year list to its very end. Moves handled in one frame read
+## as an endless speed; the speed is now the way over the last FLING_WINDOW (at least one frame's time), and the
+## carry stops at FLING_MAX_LISTS list heights.
+func test_release_speed_is_the_recent_way_over_at_least_a_frame() -> void:
+	var t0 := 10_000_000
+	# 120 units in moves all handled at once: one frame's time, not none.
+	assert_float(OptionRows.release_speed([[t0, 300.0], [t0, 260.0], [t0, 220.0], [t0, 180.0]], t0)) \
+		.is_equal_approx(-120.0 * 60.0, 1.0)
+	# Only the last FLING_WINDOW counts: 100 units over the 100 ms before lifting, not the slow start.
+	assert_float(OptionRows.release_speed([[t0, 500.0], [t0 + 100_000, 490.0], [t0 + 150_000, 440.0],
+		[t0 + 200_000, 390.0]], t0 + 200_000)).is_equal_approx(-1000.0, 1.0)
+	# Held still before lifting: no recent move, no speed.
+	assert_float(OptionRows.release_speed([[t0, 300.0], [t0 + 10_000, 200.0], [t0 + 300_000, 200.0]], t0 + 300_000)) \
+		.is_equal(0.0)
+
+func test_a_fling_carries_the_list_no_more_than_its_limit() -> void:
+	_sign_in_locally()
+	var p := AccountPanel.open(self, "profile", "", true, true)
+	await get_tree().process_frame
+	var year := p.find_child("Year", true, false) as OptionButton
+	for i in 5:
+		var list := await _open_list(year)
+		var scroll := _list_scroll(year)
+		var rect := Rect2(Vector2(list.position), Vector2(list.size))
+		var from := scroll.scroll_vertical
+		var dy := rect.size.y * 0.5
+		await _drag(rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.75), -dy, 4, true)
+		await get_tree().create_timer(OptionRows.FLING_SECS + 0.2).timeout
+		var went := scroll.scroll_vertical - from
+		assert_int(went).is_greater(int(dy) + 20)
+		assert_float(float(went)).is_less_equal(dy + OptionRows.FLING_MAX_LISTS * scroll.size.y + 2.0)
+		# The list's end stays far: about 2001 at most a dozen rows on, never 1906.
+		assert_float(float(went)).is_less(scroll.get_v_scroll_bar().max_value - scroll.get_v_scroll_bar().page - from)
+		await _close_list(year)
+	p.queue_free()
