@@ -435,6 +435,12 @@
         }
       }
     },
+    "clear_drops": {
+      "weed": { "item": "wild_herb", "amount": 1, "energy": 2, "max_objects": 512 },
+      "bush": { "item": "wood", "amount": 1, "energy": 2, "max_objects": 174 },
+      "tree": { "item": "wood", "amount": 2, "energy": 3, "max_objects": 72 },
+      "stone": { "item": "stone", "amount": 1, "energy": 2, "max_objects": 266 }
+    },
     "blueprints": {
       "coop": {
         "item": "blueprint_coop",
