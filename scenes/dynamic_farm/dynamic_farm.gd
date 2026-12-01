@@ -171,6 +171,8 @@ var _task := -1
 var _task_out := []
 ## _next_stage waits for _process (the next drawn frame).
 var _stage_waiting := false
+## The layout's scenery still waiting for its frame (freed if the scene goes first).
+var _unplaced := {}
 ## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
 ## leaving never waits for one on the main thread.
 static var _orphan_tasks: Array = []
@@ -258,6 +260,15 @@ func _ready() -> void:
 		return
 	for mark: Array in laid.marks: load_marks.append(mark)
 	_mark("laid")
+	var art: Dictionary = laid.art
+	var core_art: Dictionary = laid.core_art
+	if not art.ok or not core_art.ok:
+		_free_laid(laid)
+		_fail(str(art.get("error", "")) if not art.ok else str(core_art.get("error", "This farm preview could not be opened.")))
+		return
+	_setup_world()
+	_focus = _walk.position
+	_place_camera()
 	_ground = laid.ground
 	add_child(_ground)
 	_ground_paint = GroundPaint.new(_data)
@@ -265,25 +276,23 @@ func _ready() -> void:
 		for part: MeshInstance3D in chunk.meshes:
 			part.material_override.set_shader_parameter("field_mask", _ground_paint.texture)
 	_placement_grid = _ground.find_children("CoreGrid_*", "MeshInstance3D", false, false)
-	add_child(laid.meadow)
-	var art: Dictionary = laid.art
-	if not art.ok:
-		_fail(art.error)
+	# The sky's and the ground's first draw, then the scenery's, each in a frame of its own (_next_stage).
+	_unplaced = {"meadow": laid.meadow, "art": art, "core_art": core_art}
+	await _next_stage()
+	_unplaced = {}
+	if _failed:
+		_free_laid(laid)
 		return
+	_mark("scenery")
+	add_child(laid.meadow)
 	_props = art.root
 	add_child(_props)
-	var core_art: Dictionary = laid.core_art
-	if not core_art.ok:
-		_fail(core_art.error)
-		return
 	core_art.root.name = "CoreObstacles"
 	add_child(core_art.root)
 	if _args.get("own_parcel") == true:
 		_farming = Farming.new()
 		_farming.name = "ParcelFarming"
 		add_child(_farming)
-	_mark("world")
-	_setup_world()
 	_shade = Shade.new()
 	add_child(_shade)
 	_shade.setup(_ground,_props,_plan,_data,_walk)
@@ -299,9 +308,6 @@ func _ready() -> void:
 	_actor.name = "PreviewPlayer"
 	_actor.position = _walk.position
 	add_child(_actor)
-	_focus = _actor.position
-	_place_camera()
-	# The farm's first draw (its pipelines compiled, its meshes and textures sent) in a frame of its own.
 	await _next_stage()
 	if _failed: return
 	var avatar := get_tree().root.get_node_or_null("Avatar")
@@ -1949,6 +1955,8 @@ func _notification(what: int) -> void:
 		if _controls != null: _controls.reset()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
+	elif what == NOTIFICATION_PREDELETE and not _unplaced.is_empty():
+		_free_laid(_unplaced)
 	elif what == NOTIFICATION_PREDELETE and _task >= 0:
 		# Gone while the layout is worked out (Back, Retry): its task is left to finish, and the ground it made freed then.
 		_orphan_tasks.append([_task, _task_out])
