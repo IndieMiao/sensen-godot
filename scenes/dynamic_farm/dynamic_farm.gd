@@ -342,7 +342,13 @@ func _ready() -> void:
 		_mark("farming_setup")
 		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
 			"drawn": core_art.drawn}, store, _canvas,
-			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
+			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn}, not _staged())
+		if _staged():
+			# Its controls (their first layout and text) in a frame of their own.
+			await _next_stage()
+			if _failed: return
+			_mark("farming_ui")
+			_farming.build_ui(_canvas)
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
 		_farming.place_side_button(_build)

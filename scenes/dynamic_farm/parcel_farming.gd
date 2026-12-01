@@ -276,8 +276,9 @@ var key_short := false
 ## `core` is the scene's built core obstacle layer: {plan, root, proxies, recipe}. `body` is the
 ## scene (C-73), `outer` the drawn outer layer, {layout, root, recipe, drawn?} (its walk profiles are
 ## already bound; `drawn`: Scenery.build's batch and instance per layout item).
+## `ui`: false leaves the controls to build_ui (C-289: the scene builds them a frame later).
 func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: RefCounted, canvas: CanvasLayer,
-		body: Node = null, outer := {}) -> void:
+		body: Node = null, outer := {}, ui := true) -> void:
 	_data = data
 	_body = body
 	_walk = walk
@@ -321,6 +322,10 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 	add_child(gather_stage)
 	wet_soil_preview = bool(ProjectSettings.get_setting(WET_SOIL_SETTING, false))
 	_build_marker()
+	if ui: _build_ui(canvas)
+
+## The farm's controls over `canvas`, when setup left them out.
+func build_ui(canvas: CanvasLayer) -> void:
 	_build_ui(canvas)
 
 ## Opens the owner's farm: the first entry grants the welcome gift once (Q-39).
