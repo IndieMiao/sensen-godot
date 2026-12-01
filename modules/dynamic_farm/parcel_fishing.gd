@@ -22,11 +22,18 @@ extends RefCounted
 ## tier (60 : 30 : 10 : 4). Some fish need a better rod or a bait (`fish_needs`), a tier picks by `fish_weights` (Sea Bass 2).
 ## A cast first leaves out the fish its rod (the best in the bag) and bait cannot catch; a tier with none left weighs 0;
 ## the fish that bites is picked among the same cast's catchable ones (server catchable / rollRarity / pickFish).
+## C-297 (the owner on SEN-C-291, 3): any edge of the pier or the island fishes when it is near enough to the water, no
+## fixed spot. The rules' `fishing.pier` holds the deck and the water (walk_polygon, water_polygon: the pier model's
+## local x/z metres, as SEN-C-233's model has them) and how near is near enough (reach_m); `cast_line` names the spot it
+## stands on ([x, z]) and is refused SPOT_FAR off it (fishable_spot), NO_SPOT without one when require_spot. Players may
+## stand close together or on one spot (owner SEN-Q-465: no set gap); the spot changes no fish, Energy or result.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const COMMANDS := ["visit_pier", "cast_line", "reel_line", "cancel_line"]
 ## A trace may last this much longer than the server counts since the bite (server REPLAY_SLACK_MS).
 const REPLAY_SLACK_MS := 250
 const MAX_INPUTS := 10000
+## A pier coordinate's bounds in metres (server MAX_PIER_M).
+const MAX_PIER_M := 10000.0
 
 ## The rules' `fishing` with the server's bounds (fishing.ts parseFishingRules), integers made ints; null when out of them.
 ## `parsed` is the rest of the parsed rules (its economy for the fish's prices).
@@ -131,7 +138,65 @@ static func parse_rules(raw: Variant, parsed: Dictionary) -> Variant:
 			return null
 		out.reel.tiers[str(t)] = {"bar_size": float(tier.bar_size), "fish_speed": float(tier.fish_speed), "turn_steps": int(tier.turn_steps),
 			"gain": float(tier.gain), "loss": float(tier.loss)}
+	# C-297: the pier's fishing spots; without it a cast's spot is not looked at.
+	if raw.has("pier"):
+		var p = raw.pier
+		if not p is Dictionary or not _real(p.get("reach_m"), 0.01, 100.0) or not _real(p.get("tap_weight"), 0.0, 100.0) or not p.get("require_spot") is bool \
+				or not _polygon(p.get("walk_polygon")) or not _polygon(p.get("water_polygon")):
+			return null
+		out.pier = {"reach_m": float(p.reach_m), "tap_weight": float(p.tap_weight), "require_spot": p.require_spot, "walk_polygon": _points(p.walk_polygon), "water_polygon": _points(p.water_polygon)}
 	return out
+
+## [x, z] in metres (server isSpot).
+static func is_spot(v: Variant) -> bool:
+	return v is Array and v.size() == 2 and _real(v[0], -MAX_PIER_M, MAX_PIER_M) and _real(v[1], -MAX_PIER_M, MAX_PIER_M)
+
+static func _polygon(v: Variant) -> bool:
+	if not v is Array or v.size() < 3 or v.size() > 4096: return false
+	for q in v:
+		if not is_spot(q): return false
+	return true
+
+static func _points(v: Array) -> Array:
+	var out := []
+	for q in v: out.append([float(q[0]), float(q[1])])
+	return out
+
+## (x, z) inside the polygon (an array of [x, z]): the server's insidePolygon, the same crossing test in the same order.
+static func inside(x: float, z: float, poly: Array) -> bool:
+	var into := false
+	var j := poly.size() - 1
+	for i in poly.size():
+		var xi := float(poly[i][0])
+		var zi := float(poly[i][1])
+		var xj := float(poly[j][0])
+		var zj := float(poly[j][1])
+		if (zi > z) != (zj > z) and x < (xj - xi) * (z - zi) / (zj - zi) + xi: into = not into
+		j = i
+	return into
+
+## How far (x, z) is from the polygon's outline in metres (server edgeDistance).
+static func edge_distance(x: float, z: float, poly: Array) -> float:
+	var best := INF
+	var j := poly.size() - 1
+	for i in poly.size():
+		var ax := float(poly[j][0])
+		var az := float(poly[j][1])
+		var dx := float(poly[i][0]) - ax
+		var dz := float(poly[i][1]) - az
+		var len := dx * dx + dz * dz
+		var t := clampf(((x - ax) * dx + (z - az) * dz) / len, 0.0, 1.0) if len > 0.0 else 0.0
+		var ex := ax + t * dx - x
+		var ez := az + t * dz - z
+		var d := sqrt(ex * ex + ez * ez)
+		if d < best: best = d
+		j = i
+	return best
+
+## C-297: whether one fishes standing at (x, z) (server fishableSpot): on the deck, not in the water, within reach_m of it.
+## Any edge of the pier or the island counts alike.
+static func fishable_spot(pier: Dictionary, x: float, z: float) -> bool:
+	return inside(x, z, pier.walk_polygon) and not inside(x, z, pier.water_polygon) and edge_distance(x, z, pier.water_polygon) <= float(pier.reach_m)
 
 static func _real(v: Variant, low: float, high: float) -> bool:
 	return (v is float or v is int) and is_finite(float(v)) and float(v) >= low and float(v) <= high
@@ -148,8 +213,10 @@ static func fishing_of(raw: Variant) -> Dictionary:
 	var w := ParcelFarm.whole_in
 	var c = raw.get("cast")
 	if c is Dictionary and ParcelFarm._number(c.get("at")) and ParcelFarm._number(c.get("bite_at")) and w.call(c.get("hook_ms"), 0, 600000) \
-			and (c.get("bait") == null or ParcelFarm._is_id(c.get("bait"))) and ParcelFarm._is_id(c.get("rod")):
+			and (c.get("bait") == null or ParcelFarm._is_id(c.get("bait"))) and ParcelFarm._is_id(c.get("rod")) \
+			and (not c.has("spot") or is_spot(c.spot)):
 		var line := {"at": int(c.at), "bite_at": int(c.bite_at), "hook_ms": int(c.hook_ms), "bait": c.get("bait"), "rod": c.rod}
+		if c.has("spot"): line.spot = [float(c.spot[0]), float(c.spot[1])]   # C-297: where the cast stood
 		# Before the bite the server leaves out the tier and the seed (C-241): a line all the same, not yet shown.
 		if w.call(c.get("rarity"), 1, 9) and w.call(c.get("seed"), 0, 0xFFFFFFFF):
 			line.rarity = int(c.rarity)
@@ -323,7 +390,8 @@ static func schema(command: Dictionary) -> bool:
 		"visit_pier", "cancel_line": return true
 		"cast_line":
 			var bait = command.get("bait")
-			return bait == null or (bait is String and bait.length() <= 64)
+			var spot = command.get("spot")
+			return (bait == null or (bait is String and bait.length() <= 64)) and (spot == null or is_spot(spot))
 		"reel_line":
 			var inputs = command.get("inputs")
 			return ParcelFarm.whole_in(command.get("hook_ms"), 0, 600000) and inputs is String and inputs.length() >= 1 \
@@ -374,6 +442,13 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 		"cast_line":
 			var bait = cmd.get("bait")
 			if active != null and now <= deadline(f, active): return {"code": "ALREADY_CASTING", "detail": {"bite_at": int(active.bite_at)}}
+			# C-297: the spot must fish (within reach_m of the water).
+			var spot = cmd.get("spot")
+			if f.has("pier"):
+				if spot == null:
+					if f.pier.require_spot: return {"code": "NO_SPOT", "detail": {}}
+				elif not fishable_spot(f.pier, float(spot[0]), float(spot[1])):
+					return {"code": "SPOT_FAR", "detail": {"reach_m": f.pier.reach_m}}
 			var rod := best_rod(f, next.bag)
 			if rod.is_empty(): return {"code": "NO_ROD", "detail": {"item": f.starter_rod}}
 			if bait != null and (not f.baits.has(bait) or int(next.bag.get(bait, 0)) <= 0): return {"code": "NO_BAIT", "detail": {"item": bait}}
@@ -391,6 +466,7 @@ static func command(rule_set: Dictionary, next: Dictionary, cmd: Dictionary, now
 			var bite := roundi(float(int(f.bite_min_ms) + ParcelFarm.hash32("%d:b" % seed_value) % int(f.bite_spread_ms)) * wait)
 			fs.cast = {"at": now, "bite_at": now + bite, "hook_ms": int(f.hook_window_ms) + int(rod.hook_bonus_ms),
 				"rarity": roll_rarity(f, seed_value, bait, str(rod.id)), "seed": seed_value, "bait": bait, "rod": rod.id}
+			if f.has("pier") and spot != null: fs.cast.spot = [float(spot[0]), float(spot[1])]
 		"reel_line":
 			if active == null: return {"code": "NO_CAST", "detail": {}}
 			if now < int(active.bite_at): return {"code": "TOO_EARLY", "detail": {"bite_at": int(active.bite_at)}}

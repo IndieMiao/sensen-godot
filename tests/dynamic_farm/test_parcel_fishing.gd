@@ -15,6 +15,9 @@ const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.g
 ## Loaded at run time: it uses autoloads (Localization, Avatar), which a preload here would compile before (as test_crops.gd).
 var ParcelItems: GDScript
 const CASES := "res://tests/dynamic_farm/fixtures/fishing_cases.json"
+## C-297: a spot on the pier one fishes from (0.86 m from the water; the shared cases stand here too).
+const SPOT := [14.23, 2.75]
+const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 var checks := 0
 var failures := 0
 
@@ -38,6 +41,7 @@ func _run() -> void:
 	_saves()
 	_newbie()
 	_hidden_line()
+	_pier()
 	print("PARCEL_FISHING checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -141,7 +145,7 @@ func _saves() -> void:
 	var rules := ParcelFarm.rules()
 	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1}, "welcomed_at": 0})
 	_check(not old.has("fishing"), "an older save has no fishing")
-	var r := ParcelFarm.apply(rules, old, [{"type": "cast_line", "bait": null}], 5000, "p-1")
+	var r := ParcelFarm.apply(rules, old, [{"type": "cast_line", "bait": null, "spot": SPOT}], 5000, "p-1")
 	_check(r.ok and r.state.fishing.cast is Dictionary, "it casts")
 	var reread := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(r.state)))
 	_check(JSON.stringify(_ints(reread.fishing), "", true) == JSON.stringify(_ints(r.state.fishing), "", true), "the line in the water reads back")
@@ -202,13 +206,13 @@ func _hidden_line() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1, "bait_worm": 1},
 		"welcomed_at": 0})
-	var r := ParcelFarm.apply(rules, farm, [{"type": "cast_line", "bait": "bait_worm"}], 5000, "p-1")
+	var r := ParcelFarm.apply(rules, farm, [{"type": "cast_line", "bait": "bait_worm", "spot": SPOT}], 5000, "p-1")
 	var saved: Dictionary = r.state.fishing
 	var bite := int(saved.cast.bite_at)
 	_check(Fishing.shown(saved.cast), "the saved cast has its tier and seed")
 	for at in [5000, bite - 1]:
 		var seen: Dictionary = Fishing.cast_view(saved, at)
-		_check(not seen.cast.has("rarity") and not seen.cast.has("seed") and seen.cast.size() == 5 and int(seen.cast.bite_at) == bite,
+		_check(not seen.cast.has("rarity") and not seen.cast.has("seed") and seen.cast.size() == 6 and int(seen.cast.bite_at) == bite,
 			"at %d (bite %d) the client's cast has no tier and no seed (%s)" % [at, bite, JSON.stringify(seen.cast)])
 		_check(Fishing.shown(saved.cast) and int(saved.casts) == int(seen.casts), "… the save itself keeps them")
 		var read := Fishing.fishing_of(seen)
@@ -227,7 +231,7 @@ func _hidden_line() -> void:
 	var clock := [5000]
 	store.now_ms = func() -> int: return clock[0]
 	store._save(farm, 1)
-	var cast: Dictionary = store.send(1, [{"type": "cast_line", "bait": "bait_worm"}])
+	var cast: Dictionary = store.send(1, [{"type": "cast_line", "bait": "bait_worm", "spot": SPOT}])
 	var line = Fishing.fishing_of(cast.get("farm", {}).get("fishing")).cast
 	_check(cast.ok and line is Dictionary and not Fishing.shown(line), "the stand-in's cast answer hides the tier and the seed")
 	clock[0] = int(line.bite_at) - 1
@@ -237,11 +241,44 @@ func _hidden_line() -> void:
 	_check(back.ok and back.farm.fishing.last.result == "cancelled" and int(back.farm.fishing.last.refund) == 5
 		and int(back.farm.energy.value) == energy + 5 and int(back.farm.bag.get("bait_worm", 0)) == 1, "a line in before the bite: 5 back, bait kept")
 	var cast_at: int = clock[0]
-	store.send(3, [{"type": "cast_line", "bait": null}])
+	store.send(3, [{"type": "cast_line", "bait": null, "spot": SPOT}])
 	clock[0] = int(store.read().farm.fishing.cast.bite_at)
 	var shown = Fishing.fishing_of(store.read().farm.fishing).cast
 	_check(Fishing.shown(shown) and int(shown.seed) == Fishing.cast_seed("p-1", cast_at, 1), "a read at the bite shows the tier and the seed")
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+
+## C-297: the rules' pier is the model's (SEN-C-233's walk_polygon and water_polygon, read by parcel_pier.gd), so the
+## server checks a spot on the deck the player walks; within reach_m of the water fishes, any edge alike; a malformed pier is
+## refused as the server refuses it; a cast names a well-formed spot or none.
+func _pier() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	var pier: Dictionary = f.get("pier", {})
+	_check(not pier.is_empty() and is_equal_approx(float(pier.reach_m), 1.0) and is_equal_approx(float(pier.tap_weight), 0.5)
+		and pier.require_spot == true and not pier.has("spacing_m"),
+		"the pier: 1 m from the water fishes, tap weight 0.5, a spot required, no gap between players (SEN-Q-465)")
+	if ResourceLoader.exists(PIER_SCENE):
+		var model: Node3D = (load(PIER_SCENE) as PackedScene).instantiate()
+		for key in ["walk_polygon", "water_polygon"]:
+			var meta: PackedVector2Array = model.get_meta(key)
+			var rule: Array = pier[key]
+			var same := meta.size() == rule.size()
+			for i in mini(meta.size(), rule.size()):
+				same = same and absf(meta[i].x - float(rule[i][0])) < 1e-4 and absf(meta[i].y - float(rule[i][1])) < 1e-4
+			_check(same, "the rules' %s is the pier model's (%d points)" % [key, rule.size()])
+		model.free()
+	_check(Fishing.fishable_spot(pier, 14.23, 2.75) and Fishing.fishable_spot(pier, 5.0, 2.4) and Fishing.fishable_spot(pier, 1.9, 8.0),
+		"the belvedere's edge, the arm's and the steps' fish")
+	_check(not Fishing.fishable_spot(pier, 14.0, 0.0) and not Fishing.fishable_spot(pier, 0.0, 10.0) and not Fishing.fishable_spot(pier, 14.0, 3.5),
+		"the belvedere's middle, the land and over the rail do not")
+	_check(is_equal_approx(Fishing.edge_distance(14.0, 0.0, pier.water_polygon), 3.5824705442783413), "the distance to the water is the server's")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	for patch in [{"reach_m": 0}, {"require_spot": 1}, {"walk_polygon": [[0, 0], [1, 1]]}, {"water_polygon": [[0, 0], [1, 1], [2, "x"]]}]:
+		var bad: Dictionary = raw.duplicate(true)
+		bad.fishing.pier.merge(patch, true)
+		_check(ParcelFarm.parse_rules(bad).is_empty(), "pier %s is refused, as the server refuses it" % JSON.stringify(patch))
+	for spot in [[1], [1, 2, 3], ["1", 2], [1, 1e6]]:
+		_check(not Fishing.schema({"type": "cast_line", "bait": null, "spot": spot}), "spot %s is not well formed" % JSON.stringify(spot))
+	_check(Fishing.schema({"type": "cast_line", "bait": null, "spot": SPOT}) and Fishing.schema({"type": "cast_line", "bait": null}), "a spot, or none, is")
 
 func _ints(v: Variant) -> Variant:
 	if v is float and v == floorf(v) and absf(v) < 9.0e15: return int(v)

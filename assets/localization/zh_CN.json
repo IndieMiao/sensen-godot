@@ -1814,6 +1814,7 @@
   "Edit profile": "编辑资料",
   "Age %d": "%d 岁",
   "Nicknames are 2–24 characters and can't be an email address.": "昵称需 2–24 个字符，且不能是邮箱地址",
+  "This nickname isn't allowed. Try another one.": "这个昵称不能用，请换一个",
   "Tell us how you describe your gender, or pick another option.": "请填写你对自己性别的描述，或选择其他选项",
   "Check your birthday.": "请检查生日",
   "You need to be at least 13 to add a birthday.": "年满 13 岁才能填写生日",
