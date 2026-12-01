@@ -27,11 +27,15 @@ var _backdrop:=Color.TRANSPARENT
 var _packed:PackedScene
 var _view_requested:=false
 ## C-289 (W-1001): the loading layer's frames while it shows: when it came up (µs), the last frame, and the gaps between
-## frames over LOAD_GAP_MS as [start µs, ms]; printed with the parcel's stages once it goes (PARCEL_LOAD).
+## frames over LOAD_GAP_MS as [start µs, ms, ms of it drawing]; printed with the parcel's stages once it goes
+## (PARCEL_LOAD).
 const LOAD_GAP_MS:=150
 var _load_started_us:=0
 var _last_frame_us:=0
 var _load_gaps:Array=[]
+## The last frame's draw (RenderingServer.frame_pre_draw to frame_post_draw): its start (µs) and ms.
+var _draw_started_us:=0
+var _draw_ms:=0
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -222,11 +226,13 @@ func _show_loading(on:bool) -> void:
 	if not on:
 		if _loading!=null:
 			remove_child(_loading);_loading.queue_free();_loading=null
+			RenderingServer.frame_pre_draw.disconnect(_on_pre_draw);RenderingServer.frame_post_draw.disconnect(_on_post_draw)
 			_report_load()
 		return
 	_panel.hide();_retry.hide()
 	if _loading!=null:return
-	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[]
+	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0
+	RenderingServer.frame_pre_draw.connect(_on_pre_draw);RenderingServer.frame_post_draw.connect(_on_post_draw)
 	_loading=LoadingLayer.new()
 	_loading.english=true
 	_loading.backdrop=_backdrop
@@ -236,20 +242,24 @@ func _show_loading(on:bool) -> void:
 func _view_loading() -> bool:
 	return is_instance_valid(_view) and _view.has_method("loading") and bool(_view.call("loading"))
 
-## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag).
+func _on_pre_draw() -> void:_draw_started_us=Time.get_ticks_usec()
+func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_us)/1000)
+
+## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
+## error level, the one some phones keep, W-1001 V-1113).
 func _report_load() -> void:
 	var now:=Time.get_ticks_usec()
 	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
 	var stages:=[]
 	if is_instance_valid(_view) and _view.get("load_marks") is Array:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
-	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1]])
-	print("PARCEL_LOAD ",JSON.stringify({"state":_state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
+	printerr("PARCEL_LOAD ",JSON.stringify({"state":_state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:
 		var now:=Time.get_ticks_usec()
-		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000)])
+		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000),_draw_ms])
 		_last_frame_us=now
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
