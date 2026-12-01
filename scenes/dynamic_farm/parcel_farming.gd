@@ -1732,7 +1732,7 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	canvas.add_child(_ui)
-	# C-287: the guide's arrow over the world, under every control.
+	# C-287: the guide's arrow over the world (raised over the bottom controls below, under the guide's card).
 	pointer = GuidePointer.new()
 	_ui.add_child(pointer)
 	_bar = UiQuickBar.new(true)   # C-186: Seeds end + 4 frosted slots + Bag end (C-185 §3.1 D)
@@ -1804,6 +1804,9 @@ func _build_ui(canvas: CanvasLayer) -> void:
 		_tip_closed = tip_step
 		_refresh_tip())
 	_tip_box.add_child(_tip)
+	# C-287 (V-995): over the key, the bar and the phone button, so none of them hides it; under the card and the toast.
+	_ui.move_child(pointer, -1)
+	_ui.move_child(_tip_box, -1)
 	_ui.move_child(_toast, -1)
 	_ui.resized.connect(_place_bar)
 	_place_bar.call_deferred()
@@ -1850,6 +1853,9 @@ func _refresh_tip() -> void:
 	if _tip == null: return
 	# C-190: past every task row on this device, the sheep's feeding is not taught again once their wool was sold.
 	var step := "" if unavailable else Guide.step(farm, server_now(), Tasks.done_count(farm, server_now(), _reached()) >= Tasks.TASKS.size())
+	# C-287 (V-987): a parcel with no tree or rock to gather (an outer layout from another recipe version) skips that step.
+	if step == "gather" and not gatherables.any(func(o: Dictionary) -> bool: return str(o.kind) in TEACH_GATHER):
+		step = Guide.step_past_water(farm, server_now())
 	var was_visible := _tip.visible
 	var changed := step != tip_step
 	_aim(step)
@@ -1932,8 +1938,9 @@ func _aim(step: String) -> void:
 		_:
 			guide_target = {}
 
-## C-287: the guide's arrow over its target while the card shows and the key does not read the step yet, kept clear of
-## the top bar and the quick bar.
+## C-287: the guide's arrow over its target while the card shows and the key does not read the step yet, kept between
+## the card and the bottom controls' row (the action key and the Blueprints key beside it; V-995: an arrow waiting at the
+## bottom edge stood behind the key).
 func _place_pointer() -> void:
 	if pointer == null: return
 	if not _tip.visible or guide_target.is_empty() or key_does(tip_step):
@@ -1951,6 +1958,10 @@ func _place_pointer() -> void:
 		spot = Vector3(box.get_center().x, box.position.y + minf(box.size.y, POINT_OBJECT_MAX_M) + POINT_OVER_M, box.get_center().z)
 	var top := _tip_box.offset_top + _tip.size.y
 	var bottom := _ui.size.y - (UiTokens.SIZE_QUICK_BAR_BOTTOM + _safe_bottom() + UiTokens.SIZE_QUICK_BAR_H)
+	var origin := _ui.get_global_rect().position
+	for control: Control in [_keys, _side_button]:
+		if is_instance_valid(control) and control.is_visible_in_tree():
+			bottom = minf(bottom, control.get_global_rect().position.y - origin.y)
 	var at_screen: Vector2 = _body.screen_point(spot) if _body != null and _body.has_method("screen_point") else _ui.size * 0.5
 	pointer.point_at(at_screen, Rect2(0.0, top, _ui.size.x, maxf(0.0, bottom - top)))
 

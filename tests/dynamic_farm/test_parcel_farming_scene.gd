@@ -843,6 +843,28 @@ func _gather_taught(farming: Node) -> void:
 	var walk_line := "Walk to the marked %s by your yard and %s it for %s (%d Energy)." % [kind, words[0], words[2], words[4]]
 	_check(farming.tip_step == "gather" and _tip(farming) == walk_line, "C-287: the card names the marked %s: %s" % [kind, _tip(farming)])
 	_check(farming.pointer.visible, "C-287: the arrow points at it")
+	# V-995: the arrow stays above the action key and the Blueprints key (a target below the screen waited behind the
+	# key), drawn over the bottom controls and under the card.
+	var key_top: float = farming._keys.get_global_rect().position.y
+	var blueprints: Control = scene._build
+	if blueprints.is_visible_in_tree(): key_top = minf(key_top, blueprints.get_global_rect().position.y)
+	_check(farming.pointer.position.y <= key_top and farming.pointer.get_index() > farming._keys.get_index()
+		and farming.pointer.get_index() > farming._bar.get_index() and farming.pointer.get_index() > farming.phone_button.get_index()
+		and farming.pointer.get_index() < farming._tip_box.get_index(),
+		"C-287: the arrow is above the key row (%s <= %s) and drawn over the bottom controls" % [farming.pointer.position.y, key_top])
+	var aimed: Vector2 = farming.pointer.target
+	farming.pointer.point_at(Vector2(180, 5000), Rect2(0, 100, 360, 400))
+	_check(farming.pointer.position.y <= 500.0 - farming.pointer.EDGE_IN and not farming.pointer.on_screen
+		and is_equal_approx(farming.pointer.rotation, 0.0), "C-287: a target below the screen keeps its arrow at the bottom edge, pointing down")
+	farming.pointer.point_at(aimed, Rect2(0, 100, 360, 400))
+	# V-987: a parcel with nothing to gather (an outer layout of another recipe version) is not taught to.
+	var kept: Array = farming.gatherables
+	farming.gatherables = []
+	farming._refresh_tip()
+	_check(farming.tip_step == "" and not farming.pointer.visible, "C-287: nothing to gather, no gather step (%s)" % farming.tip_step)
+	farming.gatherables = kept
+	farming._refresh_tip()
+	_check(farming.tip_step == "gather" and int(farming.guide_target.get("object", -1)) >= 0, "C-287: the gather step is back with the trees and rocks")
 	var back: Vector3 = scene._walk.position
 	var facing: Vector3 = scene._facing
 	_check(_stand_by(farming, marked), "C-287: the player can stand by the marked %s" % kind)
