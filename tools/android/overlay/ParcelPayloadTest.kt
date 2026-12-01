@@ -166,12 +166,23 @@ class ParcelPayloadTest {
         assertEquals(setOf("p-1"), ParcelPayload.raised(states, "not-an-id"))
         val height = JsonParser.parseString(ParcelPayload.extrusionHeight(states, "p-3")).asJsonArray
         assertEquals("+", height[0].asString)
-        assertEquals("""["number",["feature-state","height"],9.0]""", height[1].toString(), "the matched Mapbox height, else 9 m")
+        assertEquals("""["match",["get","block_id"],"",9.0,9.0]""", height[1].toString(), "no matched height yet: 9 m")
         val raise = height[2].asJsonArray
         assertEquals(listOf("p-1", "p-3"), raise[2].asJsonArray.map { it.asString }); assertEquals(ParcelPayload.SELECTED_RAISE_M, raise[3].asDouble)
         assertEquals(0.0, raise[4].asDouble)
         val none = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "")).asJsonArray[2].asJsonArray
         assertEquals("""["match",["get","block_id"],"",0.0,0.0]""", none.toString(), "still a valid expression with nothing selected")
+    }
+    @Test fun matchedHeightsGoIntoOneExpressionGroupedByHeight() {
+        // V-1129: one style update for all heights, not a feature state per parcel.
+        val heights = mapOf("p-1" to 12.0, "p-2" to 24.0, "p-3" to 12.0, "bad id" to 30.0, "p-4" to Double.NaN)
+        val height = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "", heights)).asJsonArray[1].asJsonArray
+        assertEquals("""["match",["get","block_id"],["p-1","p-3"],12.0,["p-2"],24.0,9.0]""", height.toString())
+        val labels = (2 until height.size() - 1 step 2).flatMap { i -> height[i].asJsonArray.map { it.asString } }
+        assertEquals(labels.distinct(), labels, "each parcel in one branch only")
+        val many = (0 until 3000).associate { "p-$it" to (1 + it % 120).toDouble() }
+        val big = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "", many)).asJsonArray[1].asJsonArray
+        assertEquals(2 + 120 * 2 + 1, big.size(), "3000 parcels, 120 heights: 120 branches")
     }
     @Test fun theBuildingsStandOnlyWhileTheMapIsTilted() {
         assertEquals(0.0, ParcelPayload.extrusionOpacity(0.0), "default flat map: no 3D layer")
@@ -189,9 +200,11 @@ class ParcelPayloadTest {
         val sun = lights.first { it.asJsonObject.get("type").asString == "directional" }.asJsonObject.getAsJsonObject("properties")
         assertFalse(sun.get("cast-shadows").asBoolean, "SEN-C-200 F: shadows turned the map black; off")
         val polar = Math.toRadians(sun.getAsJsonArray("direction")[1].asDouble)
-        val up = (Math.cos(polar) + Math.sqrt(0.5)) / (1 + Math.sqrt(0.5))
-        val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * up
-        assertTrue(Math.abs(ground - 1.0) < 0.02, "flat ground lit about 1: $ground")
+        // Mapbox lights the flat map (normal straight up) in linear colour: ambient + directional × cos(polar).
+        fun srgb(linear: Double) = Math.round(255 * Math.pow(linear.coerceAtMost(1.0), 1 / 2.2)).toInt()
+        assertEquals(248, srgb(0.5 + 0.58 * Math.cos(Math.toRadians(40.0))), "V-1129's phone reading of white under the first lights")
+        val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * Math.cos(polar)
+        assertTrue(ground >= 1.0 && ground < 1.0005, "flat ground lit exactly 1: $ground")
     }
     @Test fun blendsAColourOverTheBuildingPaint() {
         assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")

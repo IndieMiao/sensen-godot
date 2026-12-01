@@ -156,8 +156,6 @@ internal object ParcelPayload {
     /** The map stays flat (no 3D layer, no lights) below this pitch, and the buildings fade in up to [EXTRUSION_FULL_PITCH]. */
     const val EXTRUSION_MIN_PITCH = 1.0
     const val EXTRUSION_FULL_PITCH = 10.0
-    /** Feature-state key on the DataSF building source (promoteId block_id) holding the parcel's matched height. */
-    const val HEIGHT_STATE = "height"
     /** `#rrggbb` of [color] at [opacity] over [under] (both `#rrggbb`). */
     fun over(color: String, opacity: Double, under: String): String {
         fun rgb(hex: String) = listOf(1, 3, 5).map { hex.substring(it, it + 2).toInt(16) }
@@ -199,9 +197,15 @@ internal object ParcelPayload {
     /** The parcels standing taller: the selected one (claimable, own or someone else's). */
     fun raised(states: Map<String, ParcelVisualState>, claimable: String): Set<String> =
         (states.filterValues { it.selected && (it.own || it.claimed) }.keys + listOfNotNull(claimable.takeIf { validId(it) })).toSet()
-    /** fill-extrusion-height: the parcel's matched Mapbox height (feature state) or [DEFAULT_HEIGHT_M], raised while selected. */
-    fun extrusionHeight(states: Map<String, ParcelVisualState>, claimable: String): String {
-        val height = """["number",["feature-state","$HEIGHT_STATE"],$DEFAULT_HEIGHT_M]"""
+    /**
+     * fill-extrusion-height: the parcel's matched Mapbox height ([heights], whole metres, see ParcelBuildingHeights) or
+     * [DEFAULT_HEIGHT_M], raised while selected. One match branch per height, so the expression stays small and the
+     * whole set changes in one style update (V-1129: per-parcel feature states stalled the tilted map).
+     */
+    fun extrusionHeight(states: Map<String, ParcelVisualState>, claimable: String, heights: Map<String, Double> = emptyMap()): String {
+        val byHeight = heights.entries.filter { validId(it.key) && it.value.isFinite() && it.value > 0.0 }
+            .groupBy({ it.value }, { it.key }).toSortedMap()
+        val height = byParcel(byHeight.map { (metres, ids) -> ids to metres as Any }, DEFAULT_HEIGHT_M)
         return """["+",$height,${byParcel(listOf(raised(states, claimable) to SELECTED_RAISE_M), 0.0)}]"""
     }
     /** fill-extrusion-opacity for a camera pitch: 0 (layer hidden) while flat, fading in to 1 by [EXTRUSION_FULL_PITCH],
@@ -212,13 +216,19 @@ internal object ParcelPayload {
         return (Math.round(t.coerceIn(0.0, 1.0) * 10) / 10.0).coerceAtLeast(0.1)
     }
     /**
-     * The 3D lights while the buildings stand (no shadows: SEN-C-200 F, the map went black with them). Flat ground and
-     * roofs get ambient + directional ≈ 1 (Mapbox's lit factor for an up-facing surface with the sun 40° off vertical is
-     * (cos 40° + 0.7071) / 1.7071 ≈ 0.863; 0.5 + 0.58 × 0.863 ≈ 1.0), so the 2D map keeps its colours while walls turn
-     * from about 0.96 (towards the sun) to 0.52 (away).
+     * The 3D lights while the buildings stand (no shadows: SEN-C-200 F, the map went black with them). Mapbox lights
+     * the flat map (ground, roads, labels) too, in linear colour: ambient + directional × cos(sun's angle from vertical).
+     * V-1129 measured the first values on a phone: 0.5 + 0.58 × cos 40° = 0.944, i.e. white 255 → 248 and the base
+     * (241,237,227) → (235,231,221), and the lights stayed after flattening. [SUN_INTENSITY] makes that sum exactly 1,
+     * so the 2D map keeps its colours tilted and flat alike, while walls turn from about 0.90 (towards the sun) to 0.42
+     * (away), linear.
      */
-    const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":0.5}},""" +
-        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":0.58,"direction":[210,40],"cast-shadows":false}}]"""
+    const val AMBIENT_INTENSITY = 0.5
+    const val SUN_POLAR_DEG = 40.0
+    /** (1 − ambient) / cos 40°, rounded up so the ground is never darker than before. */
+    const val SUN_INTENSITY = 0.6528
+    const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":$AMBIENT_INTENSITY}},""" +
+        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
 
     /** C-130 (C-129#6): drawn under the DataSF buildings at the parcel zooms, so the visible building is the DataSF
      *  footprint that every colour fills; buildings outside the dataset stay visible, lighter. */

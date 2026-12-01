@@ -17,9 +17,9 @@ import com.mapbox.maps.LayerPosition
 import com.mapbox.maps.MapView
 import com.mapbox.maps.RenderedQueryGeometry
 import com.mapbox.maps.RenderedQueryOptions
+import com.mapbox.maps.ScreenBox
 import com.mapbox.maps.ScreenCoordinate
 import com.mapbox.maps.SourceDataLoadedType
-import com.mapbox.maps.SourceQueryOptions
 import com.mapbox.maps.Style
 import com.mapbox.maps.StylePropertyValueKind
 
@@ -57,8 +57,11 @@ internal class ParcelMapController(
     private var extrusionOpacity = 0.0
     private var lightsOn = false
     private val heights = ParcelBuildingHeights()
-    private val heightQueries = mutableListOf<Cancelable>()
-    private var heightsBusy = false
+    private var heightQuery: Cancelable? = null
+    private var heightTurn = 0L // Identifies the running height query, so a cancelled one's late answer is dropped.
+    // V-1129: read the heights again only after new tiles of either building source have loaded (or the buildings
+    // stood up), never just because the map went idle: an idle after a pan over loaded tiles costs nothing.
+    private var heightsDirty = true
     private val map get() = view.mapboxMap
 
     companion object {
@@ -76,7 +79,7 @@ internal class ParcelMapController(
          * Godot pins, avatar and C-286's ring are drawn at, so the ring picks its house even behind a taller building.
          */
         const val BUILDING_3D = "gensen-parcel-building-3d"
-        /** Mapbox Streets' composite source and building layer, read only for heights (ParcelBuildingHeights). */
+        /** Mapbox Streets' composite source, whose `building` layer ([MAPBOX_BUILDINGS]) gives the heights (ParcelBuildingHeights). */
         const val MAPBOX_SOURCE = "composite"
         const val ADDRESSES = "gensen-parcel-addresses"
         const val CLAIM_NAMES = "gensen-parcel-claim-names"
@@ -134,6 +137,8 @@ internal class ParcelMapController(
         subscriptions += map.subscribeSourceDataLoaded { event ->
             if (!closed && event.type == SourceDataLoadedType.TILE) settle.tileLoaded(event.sourceId, event.loaded)
             if (!closed && event.sourceId == "composite" && event.loaded == true) mapboxLoadFailed = false
+            if (!closed && event.type == SourceDataLoadedType.TILE && event.loaded == true &&
+                (event.sourceId == MAPBOX_SOURCE || event.sourceId == sources["buildings"])) heightsDirty = true
             if (!closed && event.loaded == true) when {
                 buildingSource.markLoaded(event.sourceId) -> buildingsLog("LOADED ms=${SystemClock.uptimeMillis() - buildingSourceAddedAt}")
                 buildingSource.stale(event.sourceId) -> buildingsLog("STALE LOADED")
@@ -268,8 +273,7 @@ internal class ParcelMapController(
             ParcelBuildingsSource.Plan.ADD -> Unit
         }
         val id = buildingSource.added(url); buildingSourceAddedAt = SystemClock.uptimeMillis()
-        // C-311: promoteId lets each parcel's buildings share one feature state, the matched height (ParcelBuildingHeights).
-        val source = hashMapOf("type" to Value("geojson"), "data" to Value(url), "promoteId" to Value("block_id"))
+        val source = hashMapOf("type" to Value("geojson"), "data" to Value(url))
         return id.takeUnless { style.addStyleSource(id, Value(source)).isError }
     }
     private fun dropBuildings(style: Style? = if (map.isValid()) map.style else null) {
@@ -309,20 +313,21 @@ internal class ParcelMapController(
     private fun extrusionJson(buildings: String, minZoom: Double): String {
         val states = state.replay()
         return """{"id":"$BUILDING_3D","type":"fill-extrusion","source":"$buildings","minzoom":$minZoom,"layout":{"visibility":"none"},""" +
-            """"paint":{"fill-extrusion-color":${ParcelPayload.extrusionColor(states, claimable)},"fill-extrusion-height":${ParcelPayload.extrusionHeight(states, claimable)},""" +
+            """"paint":{"fill-extrusion-color":${ParcelPayload.extrusionColor(states, claimable)},"fill-extrusion-height":${ParcelPayload.extrusionHeight(states, claimable, heights.all())},""" +
             """"fill-extrusion-base":0,"fill-extrusion-opacity":1}}"""
     }
     private fun applyExtrusion(style: Style? = if (map.isValid()) map.style else null) {
         if (style == null || !style.styleLayerExists(BUILDING_3D)) return
         val states = state.replay()
         if (style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-color", value(ParcelPayload.extrusionColor(states, claimable))).isError ||
-            style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable))).isError) {
+            style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
     }
     /**
      * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
-     * Flat, the layer is hidden and our lights are off, so the default map renders exactly as before.
+     * Flat, the layer is hidden and our lights are off, so the default map renders exactly as before. V-1129: on the
+     * phone the lights stayed after "[]", so they light the flat map exactly as unlit (ParcelPayload.LIGHTS) either way.
      */
     private fun applyTilt() {
         if (closed || !map.isValid()) return
@@ -331,7 +336,10 @@ internal class ParcelMapController(
         val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
         if (next == extrusionOpacity) return
         val shown = next > 0.0
-        if (shown != (extrusionOpacity > 0.0)) style.setStyleLayerProperty(BUILDING_3D, "visibility", Value(if (shown) "visible" else "none"))
+        if (shown != (extrusionOpacity > 0.0)) {
+            style.setStyleLayerProperty(BUILDING_3D, "visibility", Value(if (shown) "visible" else "none"))
+            if (shown) heightsDirty = true // Tiles loaded while flat were never read.
+        }
         if (shown) style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-opacity", Value(next))
         extrusionOpacity = next
         setLights(style, shown)
@@ -343,42 +351,42 @@ internal class ParcelMapController(
         lightsOn = on
     }
     /**
-     * C-311: once the map is idle with the 3D buildings shown, read this view's Mapbox building heights and DataSF
-     * footprints and give each newly matched parcel its height as feature state. One read at a time; parcels already
-     * matched keep theirs, so a still map stops asking.
+     * C-311: once the map is idle with the 3D buildings shown and new building tiles have loaded, read the visible
+     * Mapbox buildings' heights and DataSF footprints in one rendered query of the screen, and put the newly matched
+     * parcels' heights into the 3D layer's height expression in one update. V-1129: the first version read every loaded
+     * tile of both sources after every idle and wrote one feature state per parcel, stalling the tilted map for seconds.
      */
     private fun refreshHeights() {
         val cfg = config ?: return
-        if (closed || !state.active || cfg.buildingSource != "datasf" || extrusionOpacity <= 0.0 || heightsBusy || !map.isValid()) return
+        if (closed || !state.active || cfg.buildingSource != "datasf" || extrusionOpacity <= 0.0 || !heightsDirty || heightQuery != null || !map.isValid()) return
+        val style = map.style ?: return
         val source = sources["buildings"] ?: return
-        if (source !in loaded || map.cameraState.zoom < cfg.minZoom) return
+        if (source !in loaded || map.cameraState.zoom < cfg.minZoom || !style.styleLayerExists(BUILDING_FILL)) return
+        val layers = listOfNotNull(MAPBOX_BUILDINGS.takeIf { style.styleLayerExists(it) }, BUILDING_FILL)
         heights.reset(source)
-        heightsBusy = true
+        heightsDirty = false
         val turn = state.epoch
-        var mapbox: List<ParcelBuildingHeights.Building>? = null
-        var footprints: List<ParcelBuildingHeights.Footprint>? = null
-        fun done() {
-            val found = mapbox ?: return; val ours = footprints ?: return
-            heightsBusy = false
-            if (closed || !state.accepts(turn) || sources["buildings"] != source || heights.source != source || !map.isValid()) return
-            for ((parcel, height) in heights.update(found, ours)) {
-                map.setFeatureState(source, null, parcel, Value(hashMapOf(ParcelPayload.HEIGHT_STATE to Value(height)))) { }
+        val mine = ++heightTurn
+        val screen = RenderedQueryGeometry(ScreenBox(ScreenCoordinate(0.0, 0.0), ScreenCoordinate(view.width.toDouble(), view.height.toDouble())))
+        heightQuery = map.queryRenderedFeatures(screen, RenderedQueryOptions(layers, null)) { response ->
+            if (mine != heightTurn) return@queryRenderedFeatures
+            heightQuery = null
+            if (closed || !state.accepts(turn) || sources["buildings"] != source || heights.source != source || !map.isValid()) return@queryRenderedFeatures
+            if (response.isError) { heightsDirty = true; return@queryRenderedFeatures }
+            val mapbox = mutableListOf<ParcelBuildingHeights.Building>()
+            val footprints = mutableListOf<ParcelBuildingHeights.Footprint>()
+            for (hit in response.value.orEmpty()) {
+                val feature = hit.queriedFeature.feature
+                if (hit.queriedFeature.source == source && BUILDING_FILL in hit.layers) {
+                    val parcel = runCatching { feature.getStringProperty("block_id") }.getOrNull()
+                    if (parcel == null || !ParcelPayload.validId(parcel)) continue
+                    shapes(feature.geometry()).mapTo(footprints) { ParcelBuildingHeights.Footprint(parcel, it) }
+                } else if (hit.queriedFeature.source == MAPBOX_SOURCE && MAPBOX_BUILDINGS in hit.layers) {
+                    val height = runCatching { feature.getNumberProperty("height")?.toDouble() }.getOrNull() ?: continue
+                    shapes(feature.geometry()).mapTo(mapbox) { ParcelBuildingHeights.Building(it, height) }
+                }
             }
-        }
-        heightQueries += map.querySourceFeatures(MAPBOX_SOURCE, SourceQueryOptions(listOf(MAPBOX_BUILDINGS), value("""["has","height"]"""))) { response ->
-            mapbox = response.value.orEmpty().flatMap { hit ->
-                val height = runCatching { hit.queriedFeature.feature.getNumberProperty("height")?.toDouble() }.getOrNull() ?: return@flatMap emptyList()
-                shapes(hit.queriedFeature.feature.geometry()).map { ParcelBuildingHeights.Building(it, height) }
-            }
-            done()
-        }
-        heightQueries += map.querySourceFeatures(source, SourceQueryOptions(null, value("""["has","block_id"]"""))) { response ->
-            footprints = response.value.orEmpty().flatMap { hit ->
-                val parcel = runCatching { hit.queriedFeature.feature.getStringProperty("block_id") }.getOrNull()
-                if (parcel == null || !ParcelPayload.validId(parcel)) return@flatMap emptyList()
-                shapes(hit.queriedFeature.feature.geometry()).map { ParcelBuildingHeights.Footprint(parcel, it) }
-            }
-            done()
+            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion()
         }
     }
     /** Each polygon's outer ring; holes do not change which building a centre falls in for these footprints. */
@@ -392,7 +400,7 @@ internal class ParcelMapController(
             ParcelBuildingHeights.Shape(DoubleArray(ring.size * 2) { i -> if (i % 2 == 0) ring[i / 2].longitude() else ring[i / 2].latitude() })
         }
     }
-    private fun cancelHeights() { heightQueries.forEach { it.cancel() }; heightQueries.clear(); heightsBusy = false }
+    private fun cancelHeights() { heightTurn++; heightQuery?.cancel(); heightQuery = null; heightsDirty = true }
     /**
      * C-130 (C-129#6): 0.4.2 drew every DataSF building with a dark frame, so the visible building was the very footprint
      * the yellow/green/red fills use. C-112 removed that frame and left Mapbox's own buildings (OpenStreetMap, 1–2 m off

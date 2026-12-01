@@ -4,10 +4,14 @@ package com.sensen.map
  * C-311 (SEN-C-200 §二 做法 A, §九): the DataSF footprints carry no height, so each parcel's 3D buildings take the height
  * of the Mapbox Streets building (OpenStreetMap, 1–2 m off DataSF) they stand on. A Mapbox building counts for a parcel
  * when its centre lies inside one of the parcel's footprints, or the footprint's centre lies inside it; the parcel takes
- * the tallest. Unmatched parcels keep [ParcelPayload.DEFAULT_HEIGHT_M] and are tried again on a later idle (their Mapbox
- * tile may not have loaded yet). Mapbox-free so JVM tests drive it; the controller feeds it querySourceFeatures results.
+ * the tallest, in whole metres. Unmatched parcels keep [ParcelPayload.DEFAULT_HEIGHT_M] and are tried again once more
+ * tiles have loaded. Mapbox-free so JVM tests drive it; the controller feeds it one rendered query of the visible map.
+ *
+ * V-1129 (W-1100, MRR-W39): the first version wrote each parcel's height as its own feature state after every idle,
+ * and every write made the render thread rework the building buffers: the tilted map stalled for seconds after each
+ * pan. The heights now go into the 3D layer's height expression ([ParcelPayload.extrusionHeight]) in one update.
  */
-internal class ParcelBuildingHeights(private val limit: Int = 20000) {
+internal class ParcelBuildingHeights(private val limit: Int = 3000) {
     /** One polygon's outer ring as lng, lat pairs (closing point optional), with its bounds. */
     class Shape(val ring: DoubleArray) {
         val minX: Double; val minY: Double; val maxX: Double; val maxY: Double
@@ -40,22 +44,28 @@ internal class ParcelBuildingHeights(private val limit: Int = 20000) {
     class Building(val shape: Shape, val height: Double)
     class Footprint(val parcel: String, val shape: Shape)
 
-    /** The building copy (source id) the heights were set on: a new copy has no feature states, so they start over. */
+    /** The building copy (source id) the heights were matched on: a new copy (C-124) may be other data, so they start over. */
     var source: String? = null; private set
     private val heights = HashMap<String, Double>()
     val size: Int get() = heights.size
     fun height(parcel: String): Double? = heights[parcel]
+    /** Every kept parcel's height, for the 3D layer's height expression. */
+    fun all(): Map<String, Double> = heights
     fun reset(next: String?) { if (next != source) { source = next; heights.clear() } }
 
     /**
      * Matches this view's [buildings] (Mapbox, height > 0) to its [footprints] (DataSF, by parcel) and returns the
-     * parcels whose height is new or taller than before, to set as feature state. At most [limit] parcels are kept.
+     * parcels whose height (whole metres, at least 1) is new or taller than before; empty means the expression stays.
+     * At most [limit] parcels are kept (the expression's size): new parcels in view first forget those out of view.
      */
     fun update(buildings: List<Building>, footprints: List<Footprint>): Map<String, Double> {
         val usable = buildings.filter { it.height.isFinite() && it.height > 0.0 }
         if (usable.isEmpty() || footprints.isEmpty()) return emptyMap()
         val found = HashMap<String, Double>()
-        fun take(parcel: String, height: Double) { if (height > (found[parcel] ?: 0.0)) found[parcel] = height }
+        fun take(parcel: String, height: Double) {
+            val metres = Math.round(height).toDouble().coerceAtLeast(1.0)
+            if (metres > (found[parcel] ?: 0.0)) found[parcel] = metres
+        }
         val byFootprint = Grid(footprints) { it.shape }
         for (b in usable) {
             val (x, y) = b.shape.centre
@@ -66,6 +76,7 @@ internal class ParcelBuildingHeights(private val limit: Int = 20000) {
             val (x, y) = f.shape.centre
             byBuilding.at(x, y) { b -> if (b.shape.contains(x, y)) take(f.parcel, b.height) }
         }
+        if (heights.size + found.keys.count { it !in heights } > limit) heights.keys.retainAll(found.keys)
         val changed = LinkedHashMap<String, Double>()
         for ((parcel, height) in found) {
             val known = heights[parcel]

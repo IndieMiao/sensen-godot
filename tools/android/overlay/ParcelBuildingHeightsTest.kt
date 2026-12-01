@@ -31,7 +31,7 @@ class ParcelBuildingHeightsTest {
             listOf(datasf("p-0132028", -122.4072, 37.7991, -122.4070, 37.7993), datasf("p-0132046", -122.4069, 37.7991, -122.4067, 37.7993),
                 datasf("p-0131009", -122.4080, 37.7991, -122.4078, 37.7993)),
         )
-        assertEquals(mapOf("p-0132028" to 11.5, "p-0132046" to 24.0), changed)
+        assertEquals(mapOf("p-0132028" to 12.0, "p-0132046" to 24.0), changed, "whole metres: few match branches")
         assertNull(h.height("p-0131009"), "no Mapbox building there: the parcel keeps the default height")
     }
 
@@ -54,7 +54,8 @@ class ParcelBuildingHeightsTest {
         val h = ParcelBuildingHeights(); h.reset("a")
         val footprint = listOf(datasf("p-3", 0.0, 0.0, 0.0002, 0.0002))
         assertEquals(mapOf("p-3" to 10.0), h.update(listOf(mapbox(10.0, 0.0, 0.0, 0.0002, 0.0002)), footprint))
-        assertEquals(emptyMap(), h.update(listOf(mapbox(10.0, 0.0, 0.0, 0.0002, 0.0002)), footprint), "a still map stops setting states")
+        assertEquals(emptyMap(), h.update(listOf(mapbox(10.0, 0.0, 0.0, 0.0002, 0.0002)), footprint), "nothing new: the expression stays")
+        assertEquals(emptyMap(), h.update(listOf(mapbox(10.3, 0.0, 0.0, 0.0002, 0.0002)), footprint), "nor for a fraction of a metre")
         assertEquals(emptyMap(), h.update(listOf(mapbox(6.0, 0.0, 0.0, 0.0002, 0.0002)), footprint))
         assertEquals(mapOf("p-3" to 12.0), h.update(listOf(mapbox(12.0, 0.0, 0.0, 0.0002, 0.0002)), footprint))
     }
@@ -63,8 +64,8 @@ class ParcelBuildingHeightsTest {
         val h = ParcelBuildingHeights(); h.reset("a")
         val footprint = listOf(datasf("p-4", 0.0, 0.0, 0.0002, 0.0002))
         assertEquals(emptyMap(), h.update(listOf(mapbox(0.0, 0.0, 0.0, 0.0002, 0.0002), mapbox(Double.NaN, 0.0, 0.0, 0.0002, 0.0002)), footprint))
-        h.update(listOf(mapbox(9.5, 0.0, 0.0, 0.0002, 0.0002)), footprint)
-        h.reset("a"); assertEquals(9.5, h.height("p-4"), "the same copy keeps its feature states")
+        h.update(listOf(mapbox(9.4, 0.0, 0.0, 0.0002, 0.0002)), footprint)
+        h.reset("a"); assertEquals(9.0, h.height("p-4"), "the same copy keeps its heights")
         h.reset("b"); assertNull(h.height("p-4"), "a replaced copy has none")
         assertEquals("b", h.source)
     }
@@ -74,5 +75,16 @@ class ParcelBuildingHeightsTest {
         val changed = h.update(listOf(mapbox(7.0, 0.0, 0.0, 0.0002, 0.0002), mapbox(8.0, 0.0003, 0.0, 0.0005, 0.0002)),
             listOf(datasf("p-5", 0.0, 0.0, 0.0002, 0.0002), datasf("p-6", 0.0003, 0.0, 0.0005, 0.0002)))
         assertEquals(1, changed.size); assertEquals(1, h.size)
+    }
+
+    @Test fun newParcelsInViewForgetThoseOutOfViewFirst() {
+        val h = ParcelBuildingHeights(limit = 2); h.reset("a")
+        h.update(listOf(mapbox(7.0, 0.0, 0.0, 0.0002, 0.0002), mapbox(8.0, 0.0003, 0.0, 0.0005, 0.0002)),
+            listOf(datasf("p-5", 0.0, 0.0, 0.0002, 0.0002), datasf("p-6", 0.0003, 0.0, 0.0005, 0.0002)))
+        // Panned on: p-6 still in view, p-7 new, p-5 gone.
+        val changed = h.update(listOf(mapbox(8.0, 0.0003, 0.0, 0.0005, 0.0002), mapbox(20.0, 0.0006, 0.0, 0.0008, 0.0002)),
+            listOf(datasf("p-6", 0.0003, 0.0, 0.0005, 0.0002), datasf("p-7", 0.0006, 0.0, 0.0008, 0.0002)))
+        assertEquals(mapOf("p-7" to 20.0), changed)
+        assertEquals(mapOf("p-6" to 8.0, "p-7" to 20.0), h.all())
     }
 }
