@@ -14,7 +14,7 @@ const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const FirstHomeMarkerScript := preload("res://scenes/dynamic_farm/first_home_marker.gd")
 class Native extends MapBridge:
-	var states := {} # block_id -> {selected, claimed, own}, as native ParcelLayerState keeps them
+	var states := {} # block_id -> {selected, claimed, own[, candidate]}, as native ParcelLayerState keeps them
 	var batches: Array = []
 	var names: Array = []
 	var highlights: Array = []
@@ -22,7 +22,7 @@ class Native extends MapBridge:
 	func set_parcel_states(gen: int, batch: String) -> void:
 		batches.append([gen, JSON.parse_string(batch)])
 		for row in JSON.parse_string(batch):
-			if row.selected or row.claimed or row.own: states[row.block_id] = row
+			if row.selected or row.claimed or row.own or row.get("candidate", false): states[row.block_id] = row
 			else: states.erase(row.block_id)
 	func set_parcel_claims(_gen: int, claims: String) -> void: names = JSON.parse_string(claims)
 	func set_parcel_building_highlight(gen: int, key: String, parcel := "") -> void: highlights.append([gen, key, parcel])
@@ -86,6 +86,7 @@ func _run() -> void:
 	await _account_gate()
 	await _starter_zone()
 	await _first_home_light()
+	await _offered_houses_3d()
 	print("DYNAMIC CLAIM ", checks - failures, "/", checks)
 	quit(1 if failures else 0)
 
@@ -1050,6 +1051,72 @@ func _first_home_light() -> void:
 	await page._claims.start()
 	await page._claims.claim({"block_id": taken, "center": [-122.45, 37.73]})
 	check(not page._celebration.visible, "a refused claim is not celebrated")
+	ProjectSettings.set_setting(OWN_FARM, false)
+	page.queue_free(); selector.queue_free()
+	await process_frame
+
+## C-311 (SEN-C-303#4, C-286): the 3D buildings colour the still-free offered houses apart while the player has no home;
+## that never gets in the way of C-286's start: the map still lands flat on the lit house, the ring still picks it, a
+## pick still turns it claimable yellow (native highlight, no extra state) and the claim is still celebrated.
+func _offered_houses_3d() -> void:
+	var server := FakeServer.new()
+	var ids := _free_ids(server, 3)
+	var taken := _taken_id(server)
+	var outside: String = ids[2]
+	server.zone = _zone([ids[0], ids[1], taken])
+	var rows := [[taken, -122.4071, 37.7992], [outside, -122.4072, 37.7993], [ids[0], -122.4073, 37.7994], [ids[1], -122.4074, 37.7995]]
+	var native := Native.new()
+	var c := controller(server, "fake-b", native)
+	c.examples = rows
+	c.attach(6, "")
+	check(native.states.is_empty(), "nothing is offered before the server says the player has no home")
+	await c.start(); await process_frame
+	c.refresh([taken]); await process_frame; await process_frame
+	check(c.candidates() == [ids[0], ids[1]], "offered: the listed houses in the zone that nobody owns (not %s, not one outside)" % taken)
+	check(native.states.has(ids[0]) and native.states[ids[0]].get("candidate", false) and not native.states[ids[0]].selected
+		and not native.states[ids[0]].claimed and not native.states[ids[0]].own, "each goes to the native 3D layer as an offered house")
+	check(not native.states.has(outside) and native.states[taken].claimed and not native.states[taken].get("candidate", false),
+		"one outside the zone is not offered; a taken one stays someone else's red")
+	var plain: Array = native.batches.map(func(b): return b[1]).reduce(func(all, rows_): return all + rows_, [])
+	check(plain.all(func(row): return row.has("candidate") == row.get("candidate", false)), "rows say candidate only when true (optional natively)")
+	# Picking the lit house: the claimable yellow highlight as before (C-28); its offered colour stays underneath.
+	var highlights := native.highlights.size()
+	c.attach(6, ids[0]); await process_frame
+	check(native.highlights.size() == highlights and native.states[ids[0]].get("candidate", false) and not native.states[ids[0]].selected,
+		"a picked offered house adds no selected state: the native claimable highlight raises it and turns it yellow")
+	await c.claim({"block_id": ids[0], "center": [-122.4073, 37.7994]})
+	check(c.has_home() and c.candidates().is_empty(), "a claim ends the offer")
+	check(native.states[ids[0]].own and not native.states[ids[0]].get("candidate", false) and not native.states.has(ids[1]),
+		"the new home turns green and the other offered houses go back to plain")
+	c.queue_free()
+	# The map page: C-286's start is unchanged with the 3D layer: lands flat on the lit house, ring on it, hint, welcome.
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	selector.manifest = {"native_map": {"minzoom": 16, "center": [-122.4519, 37.7294], "initial_zoom": 16.5}}
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._area_generation = selector.generation
+	ProjectSettings.set_setting(OWN_FARM, true)
+	var fresh := FakeServer.new(); fresh.zone = _zone([ids[0], ids[1], taken])
+	var page_native := Native.new()
+	page._claims = controller(fresh, "fake-a", page_native); page._claims.changed.connect(page._render)
+	page._claims.claimed.connect(page._celebrate)
+	page._claims.examples = rows
+	page._claims.attach(selector.generation, "")
+	page._camera.frame_center(-122.50, 37.80, 15.0)
+	await page._claims.start(); await process_frame; await process_frame; await process_frame
+	check(page._framed and is_zero_approx(page._camera.pitch) and is_equal_approx(page._camera.zoom, page.FIRST_HOME_ZOOM),
+		"the first framing is still flat (pitch 0) at the first-home zoom: the 3D buildings wait for the player's two fingers")
+	check(page._marker.visible and page._marker.screen_point().distance_to(page._camera.size * 0.5) < 0.5 and page._message.text == page.PICK_LIT,
+		"the ring sits on the lit house and the hint still says 'Tap the glowing house…'")
+	check(page_native.states.has(ids[0]) and page_native.states[ids[0]].get("candidate", false), "the lit house is among the offered ones")
+	# Tilted, the ring stays on the house's ground point: a tap there is answered from the ground point (the 3D layer is
+	# never hit-tested natively), so it still picks the lit house.
+	page._camera.set_pitch(55.0)
+	var lit: Array = page._claims.example.center
+	check(page._marker.visible and page._marker.screen_point().distance_to(page._camera.geo_screen(float(lit[0]), float(lit[1]))) < 0.5
+		and page._marker.mouse_filter == Control.MOUSE_FILTER_IGNORE, "tilted, the ring stays on the house's ground point and lets the tap through")
+	page._camera.set_pitch(0.0)
 	ProjectSettings.set_setting(OWN_FARM, false)
 	page.queue_free(); selector.queue_free()
 	await process_frame

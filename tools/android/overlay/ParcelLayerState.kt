@@ -1,8 +1,9 @@
 package com.sensen.map
 
 /** UI-thread state only. Tests exercise delayed work without an Android/Mapbox runtime. */
-internal data class ParcelVisualState(val selected: Boolean = false, val claimed: Boolean = false, val own: Boolean = false) {
-    val empty: Boolean get() = !selected && !claimed && !own
+/** [candidate] (C-311): one of the houses a player without a home is offered (C-286 config.json first_home), still free. */
+internal data class ParcelVisualState(val selected: Boolean = false, val claimed: Boolean = false, val own: Boolean = false, val candidate: Boolean = false) {
+    val empty: Boolean get() = !selected && !claimed && !own && !candidate
 }
 internal data class ParcelTicket(val generation: Long, val epoch: Long, val serial: Long)
 internal class ParcelLayerState {

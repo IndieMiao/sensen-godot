@@ -6,17 +6,20 @@ import android.os.SystemClock
 import android.util.Log
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.mapbox.bindgen.Value
 import com.mapbox.common.Cancelable
 import com.mapbox.geojson.Feature
 import com.mapbox.geojson.FeatureCollection
 import com.mapbox.geojson.Geometry
+import com.mapbox.geojson.Point
 import com.mapbox.geojson.Polygon
 import com.mapbox.geojson.MultiPolygon
 import com.mapbox.maps.LayerPosition
 import com.mapbox.maps.MapView
 import com.mapbox.maps.RenderedQueryGeometry
 import com.mapbox.maps.RenderedQueryOptions
+import com.mapbox.maps.ScreenBox
 import com.mapbox.maps.ScreenCoordinate
 import com.mapbox.maps.SourceDataLoadedType
 import com.mapbox.maps.Style
@@ -50,6 +53,22 @@ internal class ParcelMapController(
     private var fadedBuildings: Value? = null // Mapbox's building fill-opacity before the DataSF buildings went over it.
     private var zone: StarterZoneMarker? = null // C-130: this generation's starter zone marker, drawn by installZone().
     private val sourceTimeout = ParcelSourceTimeout() // C-130 (V-362): counts only while the parcel layers are drawn.
+    // C-311: the 3D buildings. The claimable selection's parcel (its yellow highlight), the layer's current opacity
+    // (0 = hidden, the map flat), whether our lights are on, and each parcel's matched Mapbox height.
+    private var claimable = ""
+    private var extrusionOpacity = 0.0
+    private var lightsOn = false
+    private var styleLights: String? = null // The style's own lights, read before ours went on (ParcelPayload.restoreLights).
+    private val heights = ParcelBuildingHeights()
+    private var heightQuery: Cancelable? = null
+    private var heightTurn = 0L // Identifies the running height query, so a cancelled one's late answer is dropped.
+    // V-1133/V-1134: where the last read looked. Panning over tiles already loaded brings no tile event, so a camera moved
+    // far enough from there (ParcelPayload.heightsMoved) reads again; otherwise new parcels in view kept 9 m.
+    private var heightsAt: Point? = null
+    private var heightsZoom = 0.0
+    // V-1129: read the heights again only after new tiles of either building source have loaded (or the buildings
+    // stood up), never just because the map went idle: an idle after a pan over loaded tiles costs nothing.
+    private var heightsDirty = true
     private val map get() = view.mapboxMap
 
     companion object {
@@ -59,6 +78,16 @@ internal class ParcelMapController(
          *  C-124: the prefix of its id; every new copy gets the next number. */
         const val BUILDINGS_SOURCE = "gensen-buildings-datasf"
         const val HIGHLIGHT_FILL = "gensen-selected-building-fill"
+        /**
+         * C-311 (SEN-C-303#3, SEN-C-200 做法 A): the DataSF buildings standing up in 3D, coloured own / someone else's /
+         * selected / offered (C-286) like the flat fills under them, the selected parcel raised. Shown only while the map
+         * is tilted ([ParcelPayload.extrusionOpacity]): the default flat map stays exactly as before. Never hit-tested:
+         * taps keep picking the ground point under the finger (the parcel fill and flat building fill), the same point the
+         * Godot pins, avatar and C-286's ring are drawn at, so the ring picks its house even behind a taller building.
+         */
+        const val BUILDING_3D = "gensen-parcel-building-3d"
+        /** Mapbox Streets' composite source, whose `building` layer ([MAPBOX_BUILDINGS]) gives the heights (ParcelBuildingHeights). */
+        const val MAPBOX_SOURCE = "composite"
         const val ADDRESSES = "gensen-parcel-addresses"
         const val CLAIM_NAMES = "gensen-parcel-claim-names"
         /** C-130 (C-129#6): the DataSF buildings as the map's visible buildings, in Mapbox's own building paint, right
@@ -73,7 +102,7 @@ internal class ParcelMapController(
         val ZONE_LAYERS = listOf(ZONE_MASK, ZONE_EDGE)
         // C-112 (C-103#18): no parcel fill or outline and no dark building frames. Only buildings are coloured
         // (own green, someone else's red, claimable yellow when selected), and only by fills, so no colour leaves them.
-        val LAYERS = listOf(FILL, BUILDING_BASE, BUILDING_FILL, HIGHLIGHT_FILL, ADDRESSES, CLAIM_NAMES)
+        val LAYERS = listOf(FILL, BUILDING_BASE, BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, ADDRESSES, CLAIM_NAMES)
         /** Never drawn, still hit-tested: a feature-dependent 0, as the parcel fill's unclaimed case always was
          *  (C-28/C-32 picked parcels through it). A constant 0 may let Mapbox leave the layer out of its hit index. */
         private const val HIT_ONLY = """["case",["boolean",["feature-state","selected"],false],0.0,0.0]"""
@@ -95,6 +124,7 @@ internal class ParcelMapController(
                 query?.cancel(); query = null; waiting.drop(); hiddenPlaces.clear(); fadedBuildings = null // A new style has its own icons and buildings.
                 state.reloading(); mapIdle = false; mapboxLoadFailed = false; buildingSelection.clear(); sources.clear(); loaded.clear()
                 buildingSource.dropped() // The new style has none of our sources.
+                lightsOn = false; styleLights = null; extrusionOpacity = 0.0; cancelHeights(); heights.reset(null) // Nor our lights or heights.
                 settle.reset(emptySet())
                 install()
             }
@@ -102,9 +132,10 @@ internal class ParcelMapController(
         subscriptions += map.subscribeCameraChanged {
             cameraRevision++; mapIdle = false; settle.cameraChanged()
             if (!closed && state.active) watchSourceTimeout() // Also retires a count once the source has loaded.
+            if (!closed && state.active) applyTilt()
         }
         subscriptions += map.subscribeMapIdle {
-            if (!closed) { mapIdle = true; if (state.active) emitReady(); resumeWaiting() }
+            if (!closed) { mapIdle = true; if (state.active) emitReady(); resumeWaiting(); refreshHeights() }
         }
         // C-83: our own sources can be ready for this camera while map-wide idle still waits on unrelated requests.
         subscriptions += map.subscribeRenderFrameFinished {
@@ -113,6 +144,8 @@ internal class ParcelMapController(
         subscriptions += map.subscribeSourceDataLoaded { event ->
             if (!closed && event.type == SourceDataLoadedType.TILE) settle.tileLoaded(event.sourceId, event.loaded)
             if (!closed && event.sourceId == "composite" && event.loaded == true) mapboxLoadFailed = false
+            if (!closed && event.type == SourceDataLoadedType.TILE && event.loaded == true &&
+                (event.sourceId == MAPBOX_SOURCE || event.sourceId == sources["buildings"])) heightsDirty = true
             if (!closed && event.loaded == true) when {
                 buildingSource.markLoaded(event.sourceId) -> buildingsLog("LOADED ms=${SystemClock.uptimeMillis() - buildingSourceAddedAt}")
                 buildingSource.stale(event.sourceId) -> buildingsLog("STALE LOADED")
@@ -202,7 +235,13 @@ internal class ParcelMapController(
         // events cannot settle a tap. A reused copy still waits for its own tile events: Mapbox lays its tiles out
         // again for the re-added fill layer, and a query before that would miss the building.
         settle.reset(ParcelQuerySettle.sourcesFor(parcel, cfg.buildingSource == "datasf", sources["buildings"]))
-        ok = ok && layer("""{"id":"$HIGHLIGHT_FILL","type":"fill",$highlightSource,"paint":{"fill-color":"${ParcelPayload.CLAIMABLE_COLOR}","fill-opacity":0.65}}""") &&
+        ok = ok && layer("""{"id":"$HIGHLIGHT_FILL","type":"fill",$highlightSource,"paint":{"fill-color":"${ParcelPayload.CLAIMABLE_COLOR}","fill-opacity":0.65}}""")
+        // C-311: above the flat fills (they lie under its footprints), under our labels. A refused 3D layer leaves the
+        // flat map as it was: logged, not a parcel error.
+        sources["buildings"]?.let { buildings ->
+            if (ok && !layer(extrusionJson(buildings, cfg.minZoom))) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D layer refused")
+        }
+        ok = ok &&
             layer("""{"id":"$ADDRESSES","type":"symbol","source":"$parcel"$sourceLayer,"minzoom":${cfg.addressMinZoom},"layout":{"text-field":["coalesce",["get","address"],""],"text-size":11,"text-max-width":8,"text-allow-overlap":false},"paint":{"text-color":"#37463B","text-halo-color":"#FFFFFF","text-halo-width":1.2}}""") &&
             layer("""{"id":"$CLAIM_NAMES","type":"symbol","source":"$parcel"$sourceLayer,"minzoom":${cfg.minZoom},"filter":${ParcelPayload.claimFilter(claims)},"layout":{"text-field":${ParcelPayload.claimLabel(claims)},"text-size":13,"text-max-width":8,"text-allow-overlap":false},"paint":{"text-color":"#7A2620","text-halo-color":"#FFFFFF","text-halo-width":1.5}}""")
         if (!ok) {
@@ -211,6 +250,7 @@ internal class ParcelMapController(
         }
         hidePlaceIcons(style)
         installZone(style)
+        extrusionOpacity = 0.0; applyTilt()
         emitReady() // source_ready gates picking on parcel data; hidden building layers must not block z17 selection.
         sourceTimeout.reset(); watchSourceTimeout()
     }
@@ -240,7 +280,8 @@ internal class ParcelMapController(
             ParcelBuildingsSource.Plan.ADD -> Unit
         }
         val id = buildingSource.added(url); buildingSourceAddedAt = SystemClock.uptimeMillis()
-        return id.takeUnless { style.addStyleSource(id, Value(hashMapOf("type" to Value("geojson"), "data" to Value(url)))).isError }
+        val source = hashMapOf("type" to Value("geojson"), "data" to Value(url))
+        return id.takeUnless { style.addStyleSource(id, Value(source)).isError }
     }
     private fun dropBuildings(style: Style? = if (map.isValid()) map.style else null) {
         val id = buildingSource.id
@@ -273,7 +314,137 @@ internal class ParcelMapController(
         val states = state.replay()
         if (style.setStyleLayerProperty(BUILDING_FILL, "fill-color", value(ParcelPayload.buildingColor(states))).isError ||
             style.setStyleLayerProperty(BUILDING_FILL, "fill-opacity", value(ParcelPayload.buildingOpacity(states))).isError) error(state.generation, state.epoch, "states_update_failed")
+        applyExtrusion(style)
     }
+    /** C-311: the 3D layer, hidden until the map tilts; its colours and heights follow every state and the claimable pick. */
+    private fun extrusionJson(buildings: String, minZoom: Double): String {
+        val states = state.replay()
+        return """{"id":"$BUILDING_3D","type":"fill-extrusion","source":"$buildings","minzoom":$minZoom,"layout":{"visibility":"none"},""" +
+            """"paint":{"fill-extrusion-color":${ParcelPayload.extrusionColor(states, claimable)},"fill-extrusion-height":${ParcelPayload.extrusionHeight(states, claimable, heights.all())},""" +
+            """"fill-extrusion-base":0,"fill-extrusion-opacity":1}}"""
+    }
+    private fun applyExtrusion(style: Style? = if (map.isValid()) map.style else null) {
+        if (style == null || !style.styleLayerExists(BUILDING_3D)) return
+        val states = state.replay()
+        if (style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-color", value(ParcelPayload.extrusionColor(states, claimable))).isError ||
+            style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
+            Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
+        }
+    }
+    /**
+     * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
+     * Flat, the layer is hidden and our lights are off, so the default map renders exactly as before. V-1129: on the
+     * phone the lights stayed after "[]", so they light the flat map exactly as unlit (ParcelPayload.LIGHTS) either way.
+     */
+    private fun applyTilt() {
+        if (closed || !map.isValid()) return
+        val style = map.style ?: return
+        if (!style.styleLayerExists(BUILDING_3D)) { setLights(style, false); return }
+        val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
+        if (next == extrusionOpacity) return
+        val shown = next > 0.0
+        if (shown != (extrusionOpacity > 0.0)) {
+            style.setStyleLayerProperty(BUILDING_3D, "visibility", Value(if (shown) "visible" else "none"))
+            if (shown) heightsDirty = true // Tiles loaded while flat were never read.
+            orderForTilt(style, shown)
+        }
+        if (shown) style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-opacity", Value(next))
+        extrusionOpacity = next
+        setLights(style, shown)
+    }
+    /**
+     * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
+     * road and place names lie over the buildings (the fills move too, or they would paint over the buildings in
+     * front). Flat, the fills go back under our address labels, on top of Mapbox's labels as before C-311.
+     */
+    private fun orderForTilt(style: Style, tilted: Boolean) {
+        val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D).filter { style.styleLayerExists(it) }
+        val anchor = if (tilted) {
+            ParcelPayload.firstBaseLabel(style.styleLayers.map { it.id to it.type }) {
+                style.getStyleLayerProperty(it, "text-field").kind != StylePropertyValueKind.UNDEFINED
+            }
+        } else ADDRESSES.takeIf { style.styleLayerExists(it) }
+        if (anchor == null) { Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D no label to go under (tilted=$tilted)"); return }
+        for (id in moving) {
+            val moved = style.moveStyleLayer(id, LayerPosition(null, anchor, null))
+            if (moved.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D move $id refused: ${moved.error}")
+        }
+    }
+    /** V-1129: flat again, the style's own lights come back ("[]" left ours on); LIGHTS also light the 2D map as unlit. */
+    private fun setLights(style: Style, on: Boolean) {
+        if (on == lightsOn) return
+        if (on && styleLights == null) styleLights = ParcelPayload.restoreLights(style.getStyleLights().map { info ->
+            val names = ParcelPayload.LIGHT_PROPERTIES[info.type].orEmpty()
+            Triple(info.id, info.type, names.mapNotNull { name ->
+                val property = style.getStyleLightProperty(info.id, name)
+                if (property.kind == StylePropertyValueKind.UNDEFINED) null
+                else runCatching { JsonParser.parseString(property.value.toJson()) }.getOrNull()?.let { name to it }
+            }.toMap())
+        })
+        val result = style.setStyleLights(value(if (on) ParcelPayload.LIGHTS else styleLights ?: "[${ParcelPayload.FLAT_LIGHT}]"))
+        if (result.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D lights refused: ${result.error}")
+        lightsOn = on
+    }
+    /**
+     * C-311: once the map is idle with the 3D buildings shown and new building tiles have loaded, read the visible
+     * Mapbox buildings' heights and DataSF footprints in one rendered query of the screen, and put the newly matched
+     * parcels' heights into the 3D layer's height expression in one update. V-1129: the first version read every loaded
+     * tile of both sources after every idle and wrote one feature state per parcel, stalling the tilted map for seconds.
+     */
+    private fun refreshHeights() {
+        val cfg = config ?: return
+        if (closed || !state.active || cfg.buildingSource != "datasf" || extrusionOpacity <= 0.0 || heightQuery != null || !map.isValid()) return
+        val last = heightsAt
+        if (!heightsDirty && last != null) {
+            val seen = map.pixelForCoordinate(last)
+            val moved = ParcelPayload.heightsMoved(seen.x - view.width / 2.0, seen.y - view.height / 2.0, view.width.toDouble(),
+                view.height.toDouble(), map.cameraState.zoom - heightsZoom)
+            if (moved) heightsDirty = true
+        }
+        if (!heightsDirty) return
+        val style = map.style ?: return
+        val source = sources["buildings"] ?: return
+        if (source !in loaded || map.cameraState.zoom < cfg.minZoom || !style.styleLayerExists(BUILDING_FILL)) return
+        val layers = listOfNotNull(MAPBOX_BUILDINGS.takeIf { style.styleLayerExists(it) }, BUILDING_FILL)
+        heights.reset(source)
+        heightsDirty = false
+        heightsAt = map.cameraState.center; heightsZoom = map.cameraState.zoom
+        val turn = state.epoch
+        val mine = ++heightTurn
+        val screen = RenderedQueryGeometry(ScreenBox(ScreenCoordinate(0.0, 0.0), ScreenCoordinate(view.width.toDouble(), view.height.toDouble())))
+        heightQuery = map.queryRenderedFeatures(screen, RenderedQueryOptions(layers, null)) { response ->
+            if (mine != heightTurn) return@queryRenderedFeatures
+            heightQuery = null
+            if (closed || !state.accepts(turn) || sources["buildings"] != source || heights.source != source || !map.isValid()) return@queryRenderedFeatures
+            if (response.isError) { heightsDirty = true; return@queryRenderedFeatures }
+            val mapbox = mutableListOf<ParcelBuildingHeights.Building>()
+            val footprints = mutableListOf<ParcelBuildingHeights.Footprint>()
+            for (hit in response.value.orEmpty()) {
+                val feature = hit.queriedFeature.feature
+                if (hit.queriedFeature.source == source && BUILDING_FILL in hit.layers) {
+                    val parcel = runCatching { feature.getStringProperty("block_id") }.getOrNull()
+                    if (parcel == null || !ParcelPayload.validId(parcel)) continue
+                    shapes(feature.geometry()).mapTo(footprints) { ParcelBuildingHeights.Footprint(parcel, it) }
+                } else if (hit.queriedFeature.source == MAPBOX_SOURCE && MAPBOX_BUILDINGS in hit.layers) {
+                    val height = runCatching { feature.getNumberProperty("height")?.toDouble() }.getOrNull() ?: continue
+                    shapes(feature.geometry()).mapTo(mapbox) { ParcelBuildingHeights.Building(it, height) }
+                }
+            }
+            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion()
+        }
+    }
+    /** Each polygon's outer ring; holes do not change which building a centre falls in for these footprints. */
+    private fun shapes(geometry: Geometry?): List<ParcelBuildingHeights.Shape> {
+        val rings = when (geometry) {
+            is Polygon -> listOfNotNull(geometry.coordinates().firstOrNull())
+            is MultiPolygon -> geometry.coordinates().mapNotNull { it.firstOrNull() }
+            else -> emptyList()
+        }
+        return rings.filter { it.size >= 3 }.map { ring ->
+            ParcelBuildingHeights.Shape(DoubleArray(ring.size * 2) { i -> if (i % 2 == 0) ring[i / 2].longitude() else ring[i / 2].latitude() })
+        }
+    }
+    private fun cancelHeights() { heightTurn++; heightQuery?.cancel(); heightQuery = null; heightsDirty = true; heightsAt = null }
     /**
      * C-130 (C-129#6): 0.4.2 drew every DataSF building with a dark frame, so the visible building was the very footprint
      * the yellow/green/red fills use. C-112 removed that frame and left Mapbox's own buildings (OpenStreetMap, 1–2 m off
@@ -386,7 +557,9 @@ internal class ParcelMapController(
         val id = sources["highlight"] ?: return
         val style = map.style ?: return
         val failed = if (config?.buildingSource == "datasf") {
-            style.setStyleLayerProperty(HIGHLIGHT_FILL, "filter", value(ParcelPayload.buildingFilter(if (geometry == null) "" else parcelId))).isError
+            val picked = if (geometry == null || !ParcelPayload.validId(parcelId)) "" else parcelId
+            if (picked != claimable) { claimable = picked; applyExtrusion(style) }
+            style.setStyleLayerProperty(HIGHLIGHT_FILL, "filter", value(ParcelPayload.buildingFilter(picked))).isError
         } else {
             val data = if (geometry == null) ParcelPayload.EMPTY_COLLECTION else FeatureCollection.fromFeature(Feature.fromGeometry(geometry)).toJson()
             style.setStyleSourceProperty(id, "data", value(data)).isError
@@ -478,6 +651,8 @@ internal class ParcelMapController(
             for ((kind, id) in sources) if (kind != "buildings" && style.styleSourceExists(id)) style.removeStyleSource(id)
         }
         removeZone(style)
+        if (style != null) setLights(style, false)
+        claimable = ""; extrusionOpacity = 0.0; cancelHeights()
         restoreMapboxBuildings(style) // Place icons stay hidden (C-145): only close() and releasePlaceIcons() restore them.
         sources.clear(); loaded.clear(); buildingSelection.clear(); settle.reset(emptySet()); sourceTimeout.reset()
     }
