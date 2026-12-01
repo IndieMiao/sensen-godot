@@ -266,12 +266,12 @@ class WorkerAPK(unittest.TestCase):
         self.assertEqual(identity, dict(self.identity, package=farm.PACKAGE))
         self.assertEqual(identity['package'], 'com.gensen.mapfarm')  # The owner's name (C-142#7, Q-171).
         self.assertEqual(worker_preset(preset, 'dynamic-farm-release'), (preset, identity))
-        self.assertIn('package/name="Dynamic Farm"', preset)
+        self.assertIn('package/name="Gensen"', preset)  # The owner's Google Play app name (C-283, C-1#381).
         self.assertIn('package/signed=false', preset)
         self.assertIn('runnable=false', preset)
         # Only the package name and the display name differ from the preview's preset.
         preview, _ = worker_preset(PRESETS, 'dynamic-farm')
-        self.assertEqual(preset.replace('package/name="Dynamic Farm"', 'package/name="Dynamic Farm Preview"'), preview)
+        self.assertEqual(preset.replace('package/name="Gensen"', 'package/name="Dynamic Farm Preview"'), preview)
         for path in farm.RAW_FILES:
             self.assertIn(path, preset)
 
@@ -290,6 +290,10 @@ class WorkerAPK(unittest.TestCase):
     def test_dynamic_packages_show_no_sensen_and_use_the_p0_launcher_icon(self):
         # C-142 (owner's C-101#91): package, display name, project name, icon and file name carry no "sensen".
         self.assertEqual((farm.PACKAGE, farm.INTERNAL_PACKAGE), ('com.gensen.mapfarm', 'com.gensen.mapfarm.internal'))
+        # C-283 (owner's C-1#381): only the release package is named Gensen; the others keep their names.
+        self.assertEqual(farm.NAMES, {'dynamic-farm': 'Dynamic Farm Preview', 'dynamic-farm-internal': 'Dynamic Farm Internal',
+                                      'dynamic-farm-release': 'Gensen'})
+        self.assertEqual(exported_settings('dynamic-farm-release')['application/config/name'], 'Gensen')
         for variant in farm.PACKAGES:
             preset, identity = worker_preset(PRESETS, variant)
             options = preset.split('[preset.0.options]')[1]
