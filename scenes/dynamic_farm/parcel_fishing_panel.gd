@@ -400,7 +400,9 @@ func _settled(result: Dictionary) -> void:
 		_:
 			_last = {"outcome": "escaped"}
 			model["outcome"] = "escaped"
-			if _message_card.visible and _notice_heading.text != LINES.escaped_head: _show_notice(LINES.escaped, LINES.escaped_head, "failed")
+			# C-341: the result's line replaces the reel's "Reeling in…" (escaped_line, shown while the trace goes out under
+			# the same heading); only a missed bite keeps its own line.
+			if _status.text != LINES.missed: _show_notice(LINES.escaped, LINES.escaped_head, "failed")
 			Input.vibrate_handheld(100)
 	_refresh_button()
 
