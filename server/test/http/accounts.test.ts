@@ -19,6 +19,7 @@ import type { FarmLocation } from '../../src/http/farm_location.js';
 import type { Mailer } from '../../src/accounts/mailer.js';
 import { makeKeys, signToken } from '../fixtures/firebase_tokens.js';
 import { sha256Hex } from '../../src/accounts/apple_token.js';
+import { parseNameBlocklist } from '../../src/accounts/name_filter.js';
 
 const APPLE_KEYS = makeKeys('apple-test');
 const GOOGLE_KEYS = makeKeys('google-test');
@@ -270,6 +271,30 @@ for (const [name, enabled, makeStore] of makers) {
       expect((await app.inject({ method: 'PUT', url: '/v1/users/me/profile', headers: bearer(guestToken), payload: { display_name: 'Guest' } })).json().code).toBe('LOGIN_REQUIRED');
     });
 
+    it('refuses a blocklisted nickname when naming or renaming, and keeps an existing one (C-332)', async () => {
+      const body = (await app.inject({ method: 'POST', url: '/v1/auth/email/register',
+        payload: { email: 'bo@example.com', password: 'correct horse', display_name: 'F.u.c.k' } })).json();
+      // A blocked sign-up nickname is not saved; the profile asks for one again.
+      expect(body.display_name).toBeNull();
+      const put = (payload: object) => app.inject({ method: 'PUT', url: '/v1/users/me/profile', headers: bearer(body.token), payload });
+      const refused = await put({ display_name: 'Big Ass' });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().code).toBe('NAME_NOT_ALLOWED');
+      expect((await put({ display_name: 'Cassandra' })).statusCode).toBe(200);
+      expect((await put({ display_name: 'sh1t head' })).json().code).toBe('NAME_NOT_ALLOWED');
+      expect((await app.inject({ method: 'GET', url: '/v1/users/me', headers: bearer(body.token) })).json().display_name).toBe('Cassandra');
+      // A name saved before the blocklist stays and can be resubmitted with other changes.
+      await store.updateUserProfile(body.user_id, { display_name: 'Old Shit', gender: null, gender_custom: null, birth_date: null });
+      const kept = await put({ display_name: 'Old Shit', birth_date: '2000-02-29' });
+      expect(kept.statusCode).toBe(200);
+      expect(kept.json()).toMatchObject({ display_name: 'Old Shit', birth_date: '2000-02-29' });
+      // The list comes from configuration.
+      await app.close();
+      app = await build({ nameBlocklist: parseNameBlocklist('turnip\n') });
+      expect((await put({ display_name: 'Turnip Lord' })).json().code).toBe('NAME_NOT_ALLOWED');
+      expect((await put({ display_name: 'Big Ass' })).statusCode).toBe(200);
+    });
+
     it('reports an incomplete profile until a nickname is set', async () => {
       const body = (await register('max@example.com')).json();
       expect(body.profile_complete).toBe(false);
@@ -432,6 +457,9 @@ for (const [name, enabled, makeStore] of makers) {
       expect(linked.json()).toMatchObject({ created: false, user_id: reset.json().user_id, has_password: true });
       expect((await google(googleToken('g-3', { aud: 'other' }))).json().code).toBe('GOOGLE_TOKEN_BAD_AUDIENCE');
       expect((await google({ id_token: 'x.y.z', nonce: APPLE_NONCE })).json().code).toBe('GOOGLE_TOKEN_MALFORMED');
+      // A blocklisted Google name is not taken as the nickname (C-332).
+      const rude = await google(googleToken('g-4', { email: 'rude@gmail.com', given_name: 'Bitch' }));
+      expect(rude.json()).toMatchObject({ created: true, display_name: null, profile_complete: false });
     });
 
     it('invite-only (C-96): no self sign-up by email or Google, existing accounts still sign in', async () => {
