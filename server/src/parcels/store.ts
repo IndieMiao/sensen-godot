@@ -77,6 +77,11 @@ export interface ParcelStore {
    * 有账号的玩家的地块不收。正被写入（行锁被占）的地块这一轮跳过。
    */
   reclaimIdle(cutoff: number, now: number, limit: number): Promise<ReclaimedParcel[]>;
+  /**
+   * 删号（C-342）：丢掉这个玩家的认领（连同地块内农场）和收回存档，地块回到无人认领、谁都能再认领。
+   * 只有没有外键的存储要实现：PostgreSQL 的 parcel_claims / parcel_reclaims 在删号事务里随 players 级联删除。
+   */
+  forgetPlayer?(playerId: string): Promise<void>;
 }
 
 /** 存档里算微缩模型要的几项（C-312）：已开垦格数、buildings、旧存档的 house。与 PgParcelStore 的 SQL 取同样几项。 */
@@ -152,6 +157,12 @@ export class MemoryParcelStore implements ParcelStore {
     if (!row) return null;
     this.rows.delete(keyOf(row));
     return structuredClone(row);
+  }
+
+  /** 与 PostgreSQL 的级联一致：认领行和 parcel_reclaims 里这个玩家的行都删掉。 */
+  async forgetPlayer(playerId: string) {
+    for (const [key, row] of [...this.rows]) if (row.player_id === playerId) this.rows.delete(key);
+    for (let i = this.reclaimed.length - 1; i >= 0; i--) if (this.reclaimed[i]!.player_id === playerId) this.reclaimed.splice(i, 1);
   }
 
   async reclaimIdle(cutoff: number, now: number, limit: number) {

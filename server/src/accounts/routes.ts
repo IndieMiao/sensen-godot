@@ -39,6 +39,11 @@ export interface AccountRouteDeps {
   closeSessions?: (playerId: string) => Promise<void>;
   /** 删号前清理该玩家的联机状态（离队、离房）。 */
   beforeDelete?: (playerId: string) => Promise<void>;
+  /**
+   * 删号成功后再清掉不在 Store 里、靠外键级联不到的数据（C-342：内存地块存储）。PostgreSQL 的
+   * parcel_claims / parcel_reclaims 已在删号事务里随 players 级联删除，这里对它是空操作。
+   */
+  afterDelete?: (playerId: string) => Promise<void>;
   log?: (line: string) => void;
   /** Sign in with Apple；不配则 /v1/auth/apple 回 503。 */
   apple?: Omit<AppleVerifyOptions, 'now'>;
@@ -385,6 +390,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
       provider_uid: apple ? 'apple:' + apple.provider_uid : user.email ? 'email:' + emailKey(user.email, deps.pepper) : 'none',
       requested_at: deps.now(), source, apple_revocation: revocation,
     });
+    if (deleted) for (const id of players) await deps.afterDelete?.(id);
     // Mixpanel data reported under this users.id is deleted in the background; a failure there is only logged (C-205).
     analytics.deleteUser(user.id);
     return deleted;
@@ -477,7 +483,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
 
   /**
    * 应用内删号（Apple 5.1.1(v)）：删除而非停用。有密码的账号要再输一次密码，防止借来的
-   * 手机一键删号。账号玩家的农场、命令、快照、联机状态随之级联删除。
+   * 手机一键删号。账号玩家的农场、命令、快照、联机状态和动态农场地块认领（C-342）随之级联删除。
    */
   app.delete('/v1/users/me', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
     const me = await account(req, reply);
