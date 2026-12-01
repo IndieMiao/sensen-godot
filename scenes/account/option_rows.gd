@@ -19,6 +19,8 @@ const FLING_SECS := 0.6
 const FLING_MAX_LISTS := 1.5
 ## The speed is the finger's way over the last FLING_WINDOW seconds, over no less time than one frame (1/60 s):
 ## events are timed when they are handled, and several handled in one frame must not read as an endless speed.
+## The move just before the window counts too (SEN-C-325): when frames come slower than the window (about 12 a second
+## on V-1049's emulator) the window alone held only the moves handled with the lift, and read no speed.
 const FLING_WINDOW := 0.1
 const MIN_SPAN := 1.0 / 60.0
 ## The drag's state, kept on the list while a touch is down.
@@ -46,6 +48,8 @@ static func limit(o: OptionButton, rows: int, rest := Callable()) -> void:
 static func height(o: OptionButton, rows: int) -> int:
 	var probe := PopupMenu.new()
 	for i in mini(rows, o.item_count): probe.add_radio_check_item(o.get_item_text(i))
+	# The list's own row spacing (the v3 look sets it: account_v3_look.gd style_list).
+	probe.add_theme_constant_override(&"v_separation", o.get_popup().get_theme_constant(&"v_separation"))
 	o.add_child(probe, false, Node.INTERNAL_MODE_BACK)
 	var h := probe.get_contents_minimum_size().y
 	o.remove_child(probe)
@@ -121,20 +125,44 @@ static func _sample(list: PopupMenu, y: float) -> void:
 static func _fling(list: PopupMenu, scroll: ScrollContainer) -> void:
 	var speed := release_speed(list.get_meta(_SAMPLES, []), Time.get_ticks_usec())
 	if absf(speed) < FLING_MIN_SPEED: return
-	var most := FLING_MAX_LISTS * scroll.size.y
-	var carry := clampf(speed * FLING_CARRY, -most, most)
+	var carry := fling_carry(speed, scroll.size.y)
 	var tween := list.create_tween()
 	tween.tween_property(scroll, ^"scroll_vertical", roundi(scroll.scroll_vertical - carry), FLING_SECS) \
 		.set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
 	list.set_meta(_FLING, tween)
 
-## The finger's speed (list units a second, + down) as it lifts: its way over the moves of the last FLING_WINDOW,
-## over that span but at least MIN_SPAN. A finger held still before lifting (no move in the window) has none.
+## How far (list units, + down) a release at `speed` carries a list `list_h` high: speed × FLING_CARRY, at most
+## FLING_MAX_LISTS list heights either way.
+static func fling_carry(speed: float, list_h: float) -> float:
+	var most := FLING_MAX_LISTS * list_h
+	return clampf(speed * FLING_CARRY, -most, most)
+
+## The finger's speed (list units a second, + down) as it lifts: its way over the last FLING_WINDOW, over that span
+## but at least MIN_SPAN. Where the window starts between two moves (always, when frames come slower than the window),
+## the finger's place then is read on the line between them, so the way includes that part of their step at their
+## real pace: the finger's true speed there, never more. A finger held still before lifting lifts where its last move
+## was, so it has none.
 static func release_speed(samples: Array, now_usec: int) -> float:
-	var recent := samples.filter(func(s): return float(now_usec - int(s[0])) / 1000000.0 <= FLING_WINDOW)
-	if recent.size() < 2: return 0.0
-	var span := float(int(recent[-1][0]) - int(recent[0][0])) / 1000000.0
-	return (float(recent[-1][1]) - float(recent[0][1])) / maxf(span, MIN_SPAN)
+	if samples.size() < 2: return 0.0
+	var start_usec := now_usec - roundi(FLING_WINDOW * 1000000.0)
+	var first := samples.size()
+	for i in samples.size():
+		if int(samples[i][0]) >= start_usec:
+			first = i
+			break
+	if first == samples.size(): return 0.0
+	var start_y := float(samples[first][1])
+	if first > 0:
+		# The window starts between the move before it and its first: the place on the line between them.
+		var t0 := int(samples[first - 1][0])
+		var t1 := int(samples[first][0])
+		var y0 := float(samples[first - 1][1])
+		start_y = lerpf(y0, start_y, float(start_usec - t0) / float(t1 - t0)) if t1 > t0 else start_y
+	else:
+		start_usec = int(samples[0][0])
+		if samples.size() - first < 2: return 0.0
+	var span := float(int(samples[-1][0]) - start_usec) / 1000000.0
+	return (float(samples[-1][1]) - start_y) / maxf(span, MIN_SPAN)
 
 ## Stops a moving list; true if it was still moving.
 static func _stop_fling(list: PopupMenu) -> bool:

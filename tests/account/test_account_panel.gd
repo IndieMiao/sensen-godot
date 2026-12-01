@@ -892,6 +892,73 @@ func test_release_speed_is_the_recent_way_over_at_least_a_frame() -> void:
 	assert_float(OptionRows.release_speed([[t0, 300.0], [t0 + 10_000, 200.0], [t0 + 300_000, 200.0]], t0 + 300_000)) \
 		.is_equal(0.0)
 
+## SEN-C-325 (V-1049, about 12 frames a second): frames slower than FLING_WINDOW left only the moves handled with the
+## lift in the window, and a quick swipe read no speed. The move before the window now counts too: the finger's place
+## at the window's start is read between it and the next, so a slow frame's step counts at its real pace, not more.
+func test_release_speed_reads_slow_frames_at_their_real_time() -> void:
+	var t0 := 10_000_000
+	# 80 units a frame, frames 120 ms apart, the last move and the lift handled in one frame: 80 / 0.12 s.
+	assert_float(OptionRows.release_speed([[t0, 500.0], [t0 + 120_000, 420.0], [t0 + 240_000, 340.0],
+		[t0 + 240_000, 340.0]], t0 + 240_000)).is_equal_approx(-80.0 / 0.12, 1.0)
+	# Only the lift in the window: the way from the move before it, over its 150 ms.
+	assert_float(OptionRows.release_speed([[t0, 500.0], [t0 + 150_000, 380.0]], t0 + 150_000)) \
+		.is_equal_approx(-800.0, 1.0)
+	# Never faster than the finger was: the same 80 units over 120 ms from a still start read no more.
+	assert_float(absf(OptionRows.release_speed([[t0, 500.0], [t0 + 120_000, 420.0], [t0 + 120_000, 420.0]],
+		t0 + 120_000))).is_less_equal(80.0 / 0.12 + 1.0)
+	# Held still past the window before lifting (where the last move was): no speed.
+	assert_float(OptionRows.release_speed([[t0, 500.0], [t0 + 120_000, 420.0], [t0 + 400_000, 420.0]], t0 + 400_000)) \
+		.is_equal(0.0)
+	# However fast, the carry stops at FLING_MAX_LISTS list heights, either way.
+	assert_float(OptionRows.fling_carry(-100_000.0, 280.0)).is_equal_approx(-OptionRows.FLING_MAX_LISTS * 280.0, 0.01)
+	assert_float(OptionRows.fling_carry(100_000.0, 280.0)).is_equal_approx(OptionRows.FLING_MAX_LISTS * 280.0, 0.01)
+	assert_float(OptionRows.fling_carry(-1000.0, 280.0)).is_equal_approx(-1000.0 * OptionRows.FLING_CARRY, 0.01)
+
+## The same at slow frames on the open year list: moves `gap` seconds apart, the lift with the last one; the list
+## carries on past the finger's way, and no further than FLING_MAX_LISTS list heights.
+func test_a_swipe_at_slow_frames_carries_the_list_on_within_its_limit() -> void:
+	_sign_in_locally()
+	var p := AccountPanel.open(self, "profile", "", true, true)
+	await get_tree().process_frame
+	var year := p.find_child("Year", true, false) as OptionButton
+	var list := await _open_list(year)
+	var scroll := _list_scroll(year)
+	var rect := Rect2(Vector2(list.position), Vector2(list.size))
+	var from := scroll.scroll_vertical
+	var dy := -rect.size.y * 0.5
+	var at := rect.position + Vector2(rect.size.x * 0.5, rect.size.y * 0.75)
+	_press(at, true)
+	for k in 4:
+		await get_tree().create_timer(0.12).timeout
+		_move(at + Vector2(0, dy * (k + 1) / 4))
+	_press(at + Vector2(0, dy), false)
+	await get_tree().create_timer(OptionRows.FLING_SECS + 0.2).timeout
+	var went := scroll.scroll_vertical - from
+	assert_int(went).is_greater(int(-dy) + 20)
+	assert_float(float(went)).is_less_equal(-dy + OptionRows.FLING_MAX_LISTS * scroll.size.y + 2.0)
+	assert_bool(list.visible).is_true()
+	assert_int(year.selected).is_equal(0)
+	await _close_list(year)
+	p.queue_free()
+
+## SEN-C-325: the v3 look's dropdown rows are one touch target (Look.LIST_ROW_H, 44) high, as the classic look's;
+## Godot's own were about 23. Still six rows shown.
+func test_dropdown_rows_are_a_touch_target_high_in_both_looks() -> void:
+	_sign_in_locally()
+	for look_v3 in [false, true]:
+		var p := AccountPanel.open(self, "profile", "", look_v3, true)
+		await get_tree().process_frame
+		for name in ["Month", "Day", "Year"]:
+			var o := p.find_child(name, true, false) as OptionButton
+			await _open_list(o)
+			var bar := _list_scroll(o).get_v_scroll_bar()
+			assert_float(bar.max_value / o.item_count).override_failure_message("%s row (v3 %s)" % [name, look_v3]) \
+				.is_equal_approx(AccountPanel.Look.LIST_ROW_H, 1.0)
+			assert_float(OptionRows.rows_shown(o)).is_equal_approx(AccountPanel.BIRTHDAY_ROWS, 0.05)
+			await _close_list(o)
+		p.queue_free()
+		await get_tree().process_frame
+
 func test_a_fling_carries_the_list_no_more_than_its_limit() -> void:
 	_sign_in_locally()
 	var p := AccountPanel.open(self, "profile", "", true, true)
