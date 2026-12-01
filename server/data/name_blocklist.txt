@@ -4,8 +4,10 @@
 # One entry per line. Lines starting with # are comments.
 #   word    blocked anywhere in the name, also inside other words
 #   =word   blocked only as a word of its own (for words hidden in ordinary names: Yamashita, Dickens, Nazir)
-# Case, accents, spaces, punctuation, look-alike letters, number swaps (0 o, 1 i/l, 3 e, 4 a, 5 s, $ s)
-# and repeated letters are all ignored, so list each word once in plain lowercase.
+#   two words   a phrase: blocked when the words follow each other, or written as one word (KillYourself)
+# Names are split into words at spaces and punctuation; a word is never joined to the next one, but a name
+# spelled out letter by letter (f u c k, a.s.s) counts as one word. Case, accents, look-alike letters, number
+# swaps (0 o, 1 i/l, 3 e, 4 a, 5 s, $ s) and repeated letters are ignored, so list each word once in lowercase.
 # Check a new anywhere-entry against the ordinary names in server/test/accounts/name_filter.test.ts.
 
 # Profanity
@@ -114,16 +116,16 @@ trannies
 =nazi
 =nazis
 hitler
-siegheil
+sieg heil
 =kkk
-kukluxklan
-whitepower
+ku klux klan
+white power
 =1488
-gaschamber
-killjews
-killthejews
-killallblacks
-killyourself
+gas chamber
+kill jews
+kill the jews
+kill all blacks
+kill yourself
 =kys
 =terrorist
 =suicide
@@ -139,13 +141,13 @@ killyourself
 傻b
 傻屄
 煞笔
-操你
-草你
+操你妈
+草你妈
 肏
-艹你
+艹你妈
 草泥马
 妈逼
-日你
+日你妈
 鸡巴
 屌
 婊子

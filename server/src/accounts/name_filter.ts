@@ -3,10 +3,12 @@
  *
  * 词表是纯文本文件，默认 server/data/name_blocklist.txt，环境变量 NAME_BLOCKLIST_FILE 可换成别的文件；
  * 服务启动时读一次，改了要重启。每行一个词，# 开头是注释：
- * - 普通行：昵称里任何位置出现就拦（适合不会出现在正常单词里的词）。
+ * - 普通行：昵称里的某个词含有它就拦（适合不会出现在正常单词里的词）。
  * - `=` 开头：只在单独成词时拦，免得 Scunthorpe、Cassandra、Dickens 这类正常名字被误伤。
+ * - 中间有空格的是词组（kill yourself）：昵称里这几个词连着出现，或者连写成一个词（KillYourself）就拦。
  *
- * 比对前两边都做同样的折叠：小写、去掉重音符号、把常见的西里尔或希腊同形字母换成拉丁字母、去掉空格和标点；
+ * 比对前两边都做同样的折叠：小写、去掉重音符号、把常见的西里尔或希腊同形字母换成拉丁字母，再按空格和标点拆成词；
+ * 逐字母拼开的一段（f u c k、a.s.s）连起来算一个词。两个正常词不拼在一起比，免得 Chris Lutz 跨词凑出词表里的词。
  * 数字和 $ ! | 再按常见替写（0→o、1→i 或 l、3→e、4→a、5→s……）各试一遍；同一字母连写多次也算（fuuuck）。
  * 只管新取的名字，不改已有玩家的昵称。
  */
@@ -37,16 +39,19 @@ const fold = (text: string, swap: Record<string, string> | null): string => {
   return [...base].map(c => CONFUSABLES[c] ?? swap?.[c] ?? c).join('');
 };
 
-/** 一个名字折叠后的各种写法：整串去掉分隔符，以及按分隔符拆开的各个词。 */
-function spellings(name: string): { compact: string[]; words: string[] } {
-  const compact = new Set<string>();
-  const words = new Set<string>();
-  for (const swap of [null, LEET_I, LEET_L]) {
-    const folded = fold(name, swap);
-    compact.add(folded.replace(new RegExp(SEPARATOR.source, 'gu'), ''));
-    for (const word of folded.split(SEPARATOR)) if (word) words.add(word);
-  }
-  return { compact: [...compact], words: [...words] };
+/** 一个名字折叠后拆出的词，按原来的顺序；数字替写的每种读法各一组。 */
+function spellings(name: string): string[][] {
+  return [null, LEET_I, LEET_L].map(swap => {
+    const out: string[] = [];
+    let letters = '';
+    for (const word of [...fold(name, swap).split(SEPARATOR), '']) {
+      if ([...word].length === 1) { letters += word; continue; }
+      if (letters) out.push(letters);
+      letters = '';
+      if (word) out.push(word);
+    }
+    return out;
+  });
 }
 
 // Each letter may repeat: "fuck" also matches "fuuuck". Entries are letters and digits only after folding.
@@ -55,23 +60,26 @@ const pattern = (entry: string) => [...entry].map(c => `${c}+`).join('');
 export function parseNameBlocklist(text: string): NameBlocklist {
   const anywhere: string[] = [];
   const whole: string[] = [];
+  const phrases: string[] = [];
+  let size = 0;
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const exact = line.startsWith('=');
-    const entry = fold(exact ? line.slice(1) : line, null).replace(new RegExp(SEPARATOR.source, 'gu'), '');
-    if (!entry) throw new Error(`name blocklist line ${index + 1}: no letters or digits in "${line}"`);
-    (exact ? whole : anywhere).push(pattern(entry));
+    const parts = fold(exact ? line.slice(1) : line, null).split(SEPARATOR).filter(Boolean);
+    if (!parts.length) throw new Error(`name blocklist line ${index + 1}: no letters or digits in "${line}"`);
+    size++;
+    (exact ? whole : anywhere).push(pattern(parts.join('')));
+    if (parts.length > 1) phrases.push(parts.map(pattern).join(' '));
   });
   const inside = anywhere.length ? new RegExp(anywhere.join('|'), 'u') : null;
   const alone = whole.length ? new RegExp(`^(?:${whole.join('|')})$`, 'u') : null;
+  const together = phrases.length ? new RegExp(`(?:^| )(?:${phrases.join('|')})(?: |$)`, 'u') : null;
   return {
-    size: anywhere.length + whole.length,
+    size,
     blocks(name) {
-      const { compact, words } = spellings(name);
-      if (inside && compact.some(s => inside.test(s))) return true;
-      // A whole-word entry also catches the name spelled out with separators ("a.s.s").
-      return alone !== null && [...words, ...compact].some(s => alone.test(s));
+      return spellings(name).some(words => (together?.test(words.join(' ')) ?? false)
+        || words.some(word => (inside?.test(word) ?? false) || (alone?.test(word) ?? false)));
     },
   };
 }

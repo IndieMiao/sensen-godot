@@ -15,7 +15,8 @@ describe('name blocklist', () => {
 
   it('blocks listed words in common disguises', () => {
     for (const name of ['fuck', 'FUCK you', 'f.u.c.k', 'f u c k', 'Fuuuuck', 'fück', 'phuckfuck', 'xXfuckXx', 'Bitch123',
-      'sh1t', 'B1tch', '$lut', 'a55', 'Big Ass', 'a.s.s', 'n1gger', 'Hitler Fan', 'ѕhit', 'Dick', 'MILF', '傻逼', '你妈逼的', 'kill yourself'])
+      'sh1t', 'B1tch', '$lut', 'a55', 'Big Ass', 'a.s.s', 'Big A S S', 'n1gger', 'Hitler Fan', 'ѕhit', 'Dick', 'MILF', '傻逼', '傻 逼',
+      '你妈逼的', '操你妈', 'kill yourself', 'Pls Kill-Yourself', 'KillYourself', 'K1ll y0urself', 'white power 88'])
       expect(list.blocks(name), name).toBe(true);
   });
 
@@ -23,20 +24,27 @@ describe('name blocklist', () => {
     for (const name of ['Lea', 'Lea M', 'Ada', 'Cassandra', 'Scunthorpe', 'Dickens', 'Hancock', 'Peacock', 'Yamashita', 'Kinoshita',
       'Therapist', 'Torpedo', 'Grape', 'Essex', 'Analyst', 'Canal', 'Nazir', 'Janus', 'Uranus', 'Fukuoka', 'Cucumber', 'Sussex',
       'Assassin', 'Class Act', 'Matsushita', 'Shitake', 'Hoe', 'Crackers', 'Isis', 'Lucky 88', 'Penistone', 'Classic Farmer',
-      'Farmer Joe', 'Sunny Day', '小明', '日出', '大草原', '森森', 'Ольга', 'Μαρία'])
+      'Farmer Joe', 'Sunny Day', '小明', '日出', '大草原', '森森', 'Ольга', 'Μαρία',
+      // Two ordinary words must not join into a listed one (review V-1059).
+      'Chris Lutz', 'Hans Lutz', 'Jess Lutz', 'Russ Lutz', 'Gus Lutz', 'Bless Luther', 'Pierre Tardieu', 'Andre Tardif',
+      'Kobi Tchen', 'Skill Yourself', 'White Powers', '今日你好', '小草你好', '体操你好'])
       expect(list.blocks(name), name).toBe(false);
   });
 
   it('reads anywhere and whole-word entries from a configurable file', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'name-blocklist-'));
     const file = path.join(dir, 'list.txt');
-    writeFileSync(file, '# comment\n\nTurnip\n=Beet\n');
+    writeFileSync(file, '# comment\n\nTurnip\n=Beet\nrotten carrot\n');
     const custom = loadNameBlocklist(file);
-    expect(custom.size).toBe(2);
+    expect(custom.size).toBe(3);
     expect(custom.blocks('Big Turnip')).toBe(true);
     expect(custom.blocks('Turniptown')).toBe(true);
     expect(custom.blocks('Beet')).toBe(true);
     expect(custom.blocks('Beetle')).toBe(false);
+    expect(custom.blocks('Rotten Carrot')).toBe(true);
+    expect(custom.blocks('RottenCarrot')).toBe(true);
+    expect(custom.blocks('Rotten Carrots')).toBe(false);
+    expect(custom.blocks('Rotten Egg Carrot')).toBe(false);
     // The shipped list is not used once another file is configured.
     expect(custom.blocks('fuck')).toBe(false);
   });
