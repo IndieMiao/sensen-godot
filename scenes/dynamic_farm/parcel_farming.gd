@@ -33,6 +33,7 @@ extends Node3D
 ## an arrow marks (GuidePointer), until the key reads the step's verb, then to press it; the Seeds end counts the seed.
 ## Flatten (C-292, owner SEN-C-277#9): with the hoe picked in the bag (in hand) tilled soil, sown or not, reads `Flatten`
 ## (free); a sown cell asks first (`ask_flatten`), the crop being lost with no seed back.
+## C-340: on the guide's first Harvest a ripe crop still reads Harvest with the hoe in hand (guide_harvest_at).
 signal state_changed(farm: Dictionary)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -519,7 +520,8 @@ func _refresh_key() -> void:
 		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
 		_key.state = UiSceneAction.State.DEFAULT
 		return
-	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed, hoe_held())
+	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed,
+		hoe_held() and not guide_harvest_at(target))
 	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
 	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
 	if not farm.is_empty() and livestock != null:
@@ -1478,6 +1480,15 @@ func _hoe_id() -> String:
 ## C-292: the hoe in hand, while the bag still holds it.
 func hoe_held() -> bool:
 	return hoe_in_hand and not farm.is_empty() and int(farm.get("bag", {}).get(_hoe_id(), 0)) > 0
+
+## C-340 (SEN-C-287#96): the first-visit guide is on its Harvest milestone (Guide.stage, the first carrot not yet
+## harvested) and `cell` holds a ripe crop: the key harvests it with the hoe in hand too, so the guide's Harvest step is
+## not hidden behind Flatten. Past that milestone the hoe flattens ripe crops as before (C-292).
+func guide_harvest_at(cell: Vector2i) -> bool:
+	if farm.is_empty(): return false
+	var crop = farm.get("crops", {}).get(ParcelFarm.key(cell))
+	var now := server_now()
+	return crop is Dictionary and Guide.is_ripe(crop, now) and Guide.stage(farm, now) == "harvest"
 
 ## C-292: puts the hoe in hand or down; the key follows at once.
 func set_hoe_in_hand(on: bool) -> void:

@@ -532,6 +532,17 @@ func _first_visit() -> void:
 	await create_timer(1.3).timeout
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(farming._crop_art.shake_of(cell).is_empty(), "C-141: the shake is over 1.2 s on")
+	# C-340 (SEN-C-287#96): the hoe picked in the bag does not hide the guide's first Harvest behind Flatten: the ripe
+	# carrot still reads Harvest, the card says to press it and the arrow goes; the press below harvests with it in hand.
+	farming.open_bag("hoe_starter")
+	await process_frame
+	farming.close_bag()
+	for _i in 3: await process_frame
+	_check(farming.hoe_in_hand and await _key(farming, cell) == ["Harvest", "", UiSceneAction.State.DEFAULT],
+		"C-340: the guide's Harvest step with the hoe in hand: the ripe carrot reads Harvest (%s)" % [farming._key.verb])
+	await create_timer(farming.get_script().REDRAW_S * 2).timeout
+	_check(_tip(farming) == "Your carrot is ripe. Press Harvest!" and not farming.pointer.visible,
+		"C-340: the card says to press Harvest, no arrow: " + _tip(farming))
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("labour_harvest") and not seen.early, "harvest: beside the cell, the harvest clip")
 	_check(farming.farm.bag.get("crop_carrot") == 1 and farming.last_gains == {"crop_carrot": 1}, "harvest goes to the bag")
@@ -540,6 +551,14 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Head back to the map and tap Washington Square to sell your carrot.", "after the first harvest the card sends the carrot to the Market (C-61, C-115: at Washington Square): " + _tip(farming))
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().stages == [1, 0, 0, 0, 0, 0, 0], "the soil stays tilled, the carrot is gone")
 	_check(farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "C-151: harvested, the soil is dry again")
+	# C-340: past the guide's Harvest the hoe in hand flattens tilled soil as before (C-292); put down, Sow comes back.
+	_check(farming.hoe_in_hand and (await _key(farming, cell))[0] == "Flatten", "C-340: the hoe still in hand: Flatten on the harvested soil")
+	farming.open_bag("hoe_starter")
+	await process_frame
+	farming._on_bag_slot("hoe_starter")
+	farming.close_bag()
+	for _i in 3: await process_frame
+	_check(not farming.hoe_in_hand and (await _key(farming, cell))[0] == "Sow", "C-340: the hoe put down: Sow again")
 	await _press(farming, cell)
 	await _press(farming, cell)
 	_check(farming.farm.crops.has(ParcelFarm.key(cell)) and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)]),
