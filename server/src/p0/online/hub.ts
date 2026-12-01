@@ -14,12 +14,14 @@ import { defaultAppearance, type Appearance, type AppearanceCatalog } from './ap
 import { upgradeRefusal, type P0Gate } from '../gate.js';
 import { P0_ACTIONS, snapshotFrame } from './frame.js';
 import { OutpostRooms, SPAWN_CANDIDATES_MAX, type Occupant } from './rooms.js';
-import { landmarkOfRoom, POND_ROOM, pondOfRoom } from './outposts.js';
+import { landmarkOfRoom, pondOfRoom } from './outposts.js';
 
 export const PATH = '/v1/p0/online';
 export const PLAYER_RE = /^[A-Za-z0-9_-]{8,64}$/;
 export const LIMITS = {
   connections: 512,
+  /** An identified session's credential is checked again this often (C-326, as the Journey gateway's 60 s). */
+  recheck_ms: 60_000,
   /** Largest client message (bytes); inputs are about 120. */
   payload: 1024,
   /** Token bucket: 40 messages burst, 20 per second refill (inputs are sent at 10 Hz). */
@@ -43,7 +45,17 @@ interface Fishing { sequence: number; phase: typeof FISH_PHASES[number]; at: num
   held: boolean; fish: number; outcome?: 'caught' | 'escaped'; fishId?: string }
 
 interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appearance; tokens: number; tokenAt: number; lastSeen: number; dressedAt: number;
-  fishing?: Fishing; casts: number }
+  fishing?: Fishing; casts: number;
+  /** The name the others' tags show (an identify hook's; none on P0, whose tags read the handle). */
+  name?: string;
+  /** The identify hook's credential and recheck (Identity); checkedAt: when it last passed. */
+  credential?: string; still?: () => Promise<boolean>; checkedAt: number;
+  /** How many of P0_ACTIONS this client draws (its join's `actions`, else deps.baseActions): later ones go out as idle. */
+  known: number }
+
+/** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
+ * name the others' tags show, an opaque credential (closePlayer) and a recheck — false ends the session. */
+export interface Identity { player: string; name?: string | null; credential?: string; still?: () => Promise<boolean> }
 /** keys: the demo access keys (P0_ACCESS_KEYS, SGODOT-232 D1). The upgrade is not a Fastify request, so the
  * guard's onRequest hook never sees it: the hub checks x-p0-key itself. Empty or absent = no key (local playtests). */
 /** pass: v5 (SGODOT-278) — may this player join this outpost? An error code (PASS_REQUIRED / TRIP_EXPIRED) when not. */
@@ -52,7 +64,19 @@ export interface P0OnlineDeps { rooms: OutpostRooms; appearances?: AppearanceCat
   pass?: (player: string, outpost: string) => string | null;
   joined?: (o: Occupant) => void; departed?: (o: Occupant) => void;
   /** hides(a, b): a and b never see each other in a room — a Block either way (P0Voice; q(28), 383 V3, 奕星 11-02). */
-  hides?: (a: string, b: string) => boolean }
+  hides?: (a: string, b: string) => boolean;
+  /** C-326 (the dynamic farm's rooms): who an upgrade is, in place of the x-p0-player header; null refuses it (401). */
+  identify?: (req: IncomingMessage) => Promise<Identity | null>;
+  /** How often an identified session's `still` is asked again (ms, default LIMITS.recheck_ms). */
+  recheckMs?: number;
+  /** The rooms whose lines are shown (default: the P0 ponds' `pond:<id>`). */
+  fishingRoom?: (outpost: string) => boolean;
+  /** Connections at once (default LIMITS.connections). */
+  maxConnections?: number;
+  /** C-305 §2.4: how many of P0_ACTIONS a client that names no `actions` in its join draws; a later action (one appended
+   * after its build, an emote) goes to it as idle, never as another index clamped onto its last (fishing_reel). Absent:
+   * every client gets every index, as P0 always has. */
+  baseActions?: number }
 
 export class P0OnlineHub {
   readonly conns = new Set<Conn>();
@@ -60,6 +84,8 @@ export class P0OnlineHub {
   private wss = new WebSocketServer({ noServer: true, maxPayload: LIMITS.payload, perMessageDeflate: false });
   private timer?: ReturnType<typeof setInterval>;
   private tick = 0;
+  /** Upgrades still waiting on identify: counted against the connection limit. */
+  private pending = 0;
 
   constructor(readonly deps: P0OnlineDeps) {
     this.timer = setInterval(() => this.step(), LIMITS.snapshot_ms);
@@ -75,10 +101,29 @@ export class P0OnlineHub {
     // SYS-UPDATE / SYS-MAINT (gate.ts): the same 426 / 503 and JSON body as the routes, and no upgrade.
     const refused = this.deps.gate?.check(req.headers);
     if (refused) { socket.end(upgradeRefusal(refused)); return; }
+    const full = () => this.conns.size + this.pending >= (this.deps.maxConnections ?? LIMITS.connections);
+    if (this.deps.identify) {
+      if (full()) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
+      void this.identified(req, socket, head, this.deps.identify);
+      return;
+    }
     const player = String(req.headers['x-p0-player'] ?? '');
     if (!PLAYER_RE.test(player)) { socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); return; }
-    if (this.conns.size >= LIMITS.connections) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
-    this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, player));
+    if (full()) { socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
+    this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, { player }));
+  }
+
+  /** C-326: the upgrade once identify answers — 401 without an identity, 503 when it fails, nothing when the socket went. */
+  private async identified(req: IncomingMessage, socket: Duplex, head: Buffer, identify: NonNullable<P0OnlineDeps['identify']>): Promise<void> {
+    this.pending++;
+    let who: Identity | null;
+    try { who = await identify(req); }
+    catch { if (socket.writable) socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return; }
+    finally { this.pending--; }
+    if (!socket.writable || !this.timer) { socket.destroy(); return; }
+    if (!who || !who.player) { socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); return; }
+    const identity = who;
+    this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, identity));
   }
 
   close(): void {
@@ -90,11 +135,13 @@ export class P0OnlineHub {
     this.wss.close();
   }
 
-  private accept(ws: WebSocket, player: string): void {
-    const now = Date.now();
+  private accept(ws: WebSocket, who: Identity): void {
+    const now = Date.now(), player = who.player;
     const old = this.byPlayer.get(player);
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
-    const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0 };
+    const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
+      ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now,
+      known: this.deps.baseActions ?? P0_ACTIONS.length };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -141,6 +188,11 @@ export class P0OnlineHub {
     const at = Array.isArray(b.at) && b.at.length === 2 && b.at.every(v => typeof v === 'number' && Number.isFinite(v))
       ? b.at as [number, number] : undefined;
     if (b.appearance !== undefined) c.appearance = this.parseAppearance(b.appearance);
+    // C-305 §2.4: a client names how many actions it draws (the table its build has); one that names none keeps the base.
+    if (b.actions !== undefined) {
+      if (!Number.isSafeInteger(b.actions) || Number(b.actions) < 1) throw new Error('SCHEMA');
+      c.known = Math.min(Number(b.actions), P0_ACTIONS.length);
+    }
     // A rejoin of the room the player is already in is never refused (a pass running out does not kick, §11.5.1).
     const refused = this.deps.rooms.occupant(c.player)?.outpost === b.outpost ? null : this.deps.pass?.(c.player, b.outpost);
     if (refused) throw new Error(refused);
@@ -224,7 +276,7 @@ export class P0OnlineHub {
    * outside a pond room or for a stale epoch; a cast starts a new sequence, so the others draw a new line. */
   private fish(c: Conn, b: Record<string, unknown>): void {
     const me = this.deps.rooms.occupant(c.player);
-    if (!me || b.epoch !== c.epoch || !pondOfRoom(me.outpost)) return;
+    if (!me || b.epoch !== c.epoch || !this.fishingRoom(me.outpost)) return;
     if (b.phase === 'none') { c.fishing = undefined; return; }
     const phase = FISH_PHASES.find(p => p === b.phase);
     if (!phase) throw new Error('SCHEMA');
@@ -253,6 +305,9 @@ export class P0OnlineHub {
       cast_age: Math.max(0, now - f.castAt) / 1000, held: f.held, fish: f.fish,
       ...(f.outcome ? { outcome: f.outcome } : {}), ...(f.fishId ? { fish_id: f.fishId } : {}) };
   }
+
+  /** Whether a room's lines are shown: the P0 ponds', or the hook's (the dynamic farm's pier, C-326). */
+  private fishingRoom(outpost: string): boolean { return this.deps.fishingRoom ? this.deps.fishingRoom(outpost) : !!pondOfRoom(outpost); }
 
   private parseAppearance(raw: unknown): Appearance {
     if (this.deps.appearances) return this.deps.appearances.parse(raw);
@@ -285,13 +340,15 @@ export class P0OnlineHub {
   }
 
   private view(m: Occupant) {
-    return { id: m.id, player: publicPlayer(m.player), seat: m.seat, appearance: this.byPlayer.get(m.player)?.appearance ?? defaultAppearance() };
+    const c = this.byPlayer.get(m.player);
+    return { id: m.id, player: publicPlayer(m.player), ...(c?.name ? { name: c.name } : {}), seat: m.seat, appearance: c?.appearance ?? defaultAppearance() };
   }
 
   private step(): void {
     this.tick++;
     const now = Date.now();
     for (const c of this.conns) if (now - c.lastSeen > LIMITS.idle_ms) c.ws.terminate();
+    this.recheck(now);
     this.deps.rooms.sweep();
     const groups = new Map<string, Occupant[]>();
     for (const c of this.conns) {
@@ -301,7 +358,7 @@ export class P0OnlineHub {
       if (!groups.has(key)) groups.set(key, this.deps.rooms.members(me.outpost, me.room, me.layout));
       if (c.ws.bufferedAmount > LIMITS.close_bytes) { c.ws.close(1013, 'SLOW_CLIENT'); continue; }
       if (c.ws.bufferedAmount > LIMITS.skip_bytes || c.ws.readyState !== WebSocket.OPEN) continue;
-      c.ws.send(snapshotFrame(this.tick, c.epoch, this.seenBy(c.player, groups.get(key)!)));
+      c.ws.send(snapshotFrame(this.tick, c.epoch, this.seenBy(c.player, groups.get(key)!), c.known));
     }
     if (this.tick % LIMITS.fishing_ticks === 0) this.fishingStep(now, groups);
   }
@@ -309,7 +366,7 @@ export class P0OnlineHub {
   /** The pond rooms' lines to everyone in them, while anyone there has one out (a result goes after LIMITS.result_ms). */
   private fishingStep(now: number, groups: Map<string, Occupant[]>): void {
     for (const members of groups.values()) {
-      if (!members.length || !members[0].outpost.startsWith(POND_ROOM)) continue;
+      if (!members.length || !this.fishingRoom(members[0].outpost)) continue;
       const lines: { player: string; line: ReturnType<P0OnlineHub['fishingView']> }[] = [];
       for (const m of members) {
         const c = this.byPlayer.get(m.player);
@@ -323,6 +380,32 @@ export class P0OnlineHub {
           members: lines.filter(l => l.player !== m.player && this.sees(m.player, l.player)).map(l => l.line) });
       }
     }
+  }
+
+  /** C-326: each identified session's credential asked again every recheckMs (one question at a time); one no longer valid
+   * is closed 4003 UNAUTHENTICATED, one that cannot be asked 1013 AUTH_UNAVAILABLE (the client reconnects), as the Journey
+   * gateway does. */
+  private recheck(now: number): void {
+    const every = this.deps.recheckMs ?? LIMITS.recheck_ms;
+    for (const c of this.conns) {
+      if (!c.still || now - c.checkedAt < every) continue;
+      c.checkedAt = Number.POSITIVE_INFINITY;   // asked: not again until it answers
+      c.still().then(ok => {
+        if (ok) c.checkedAt = Date.now();
+        else this.end(c, 4003, 'UNAUTHENTICATED');
+      }, () => this.end(c, 1013, 'AUTH_UNAVAILABLE'));
+    }
+  }
+
+  /** C-326: ends a player's sessions from outside the hub (sign-out, password change, account deletion): every one, or
+   * only the one on `credential` (a single token signed out). The room is left at once, no reconnect place kept. */
+  closePlayer(player: string, credential?: string): void {
+    for (const c of this.conns) if (c.player === player && (credential === undefined || c.credential === credential)) this.end(c, 4003, 'UNAUTHENTICATED');
+  }
+
+  private end(c: Conn, code: number, reason: string): void {
+    if (this.byPlayer.get(c.player) === c) { this.byPlayer.delete(c.player); this.depart(c, false); }
+    c.ws.close(code, reason);
   }
 
   /** A message to one player's socket, from outside the hub (P0Voice's voice_blocks). */

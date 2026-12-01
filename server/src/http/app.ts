@@ -39,6 +39,8 @@ import { createLogMailer, type Mailer } from '../accounts/mailer.js';
 import type { PlayerRow } from './store.js';
 import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js';
 import type { Analytics } from '../analytics/mixpanel.js';
+import { ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
+import { AppearanceCatalog } from '../realtime/appearance.js';
 
 export interface AppDeps {
   store: Store;
@@ -95,6 +97,12 @@ export interface AppDeps {
   parcels?: Omit<ParcelRouteDeps, 'now' | 'analytics'>;
   /** Product analytics (C-203): sign-ups, sign-ins and parcel actions; absent reports nothing. */
   analytics?: Analytics;
+  /**
+   * Dynamic farm rooms (C-326): the pier and the Travel Post on WebSocket /v1/parcels/online, P0's room service with the
+   * sign-in token as identity. Absent, or with realtimeEnabled false (an HTTP-only replica: rooms live in one process),
+   * leaves them out.
+   */
+  parcelOnline?: ParcelOnlineConfig;
 }
 
 interface Regions {
@@ -131,8 +139,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     return currentOwnerFarmView(farm, now, timezone, deps.content, deps.plot ?? plotFor(deps.content));
   };
 
-  const auth = async (req: FastifyRequest): Promise<PlayerRow | null> => {
-    const raw = req.headers.authorization;
+  const auth = async (req: FastifyRequest): Promise<PlayerRow | null> => authHeader(req.headers.authorization);
+  const authHeader = async (raw: string | undefined): Promise<PlayerRow | null> => {
     if (!raw?.startsWith('Bearer ')) return null;
     const p = await deps.store.playerByToken(tokenHash(raw.slice(7)), deps.now());
     // Without a guest entry (C-146) a guest's earlier token is simply not a sign-in.
@@ -415,12 +423,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics }, { auth, writer });
+  // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
+  let parcelOnline: ParcelOnline | null = null;
+  if (deps.parcelOnline && deps.realtimeEnabled !== false) parcelOnline = registerParcelOnline(app, {
+    config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile),
+    account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
+    nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
+  });
 
   registerAccounts(app, {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, analytics: deps.analytics,
-    closeSessions: async playerId => { online?.closePlayer(playerId); },
+    closeSessions: async playerId => { online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
   }, auth);
 
@@ -459,6 +474,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (!city) return reply.code(404).send({ code: 'NOT_FOUND', server_time: deps.now() });
     const count = (await deps.store.cityFarmCounts()).get(city.id) ?? 0;
     return reply.send({ city: cityView(city, count), server_time: deps.now() });
+  });
+
+  // Upgrades nobody serves (C-326: the Journey gateway answers its own path only, the dynamic farm rooms theirs).
+  const upgradePaths = new Set([...(online ? ['/v1/online'] : []), ...(parcelOnline ? [PARCEL_ONLINE_PATH] : [])]);
+  app.server.on('upgrade', (req, socket) => {
+    if (!upgradePaths.has(req.url?.split('?')[0] ?? '')) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
   });
 
   app.get('/v1/healthz', async (_req, reply) => reply.send({
