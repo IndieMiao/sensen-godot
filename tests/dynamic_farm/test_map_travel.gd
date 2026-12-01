@@ -475,6 +475,10 @@ func _farm_view_preload() -> void:
 	page.resume()
 	_check(page._farm_view == null, "C-289: back on the map it is let go")
 	# The farm opens before the early load is done: kept here until the host has asked for it, then handed to AppRouter.
+	# Once the scene let go has left the cache: still cached, the next request would find it loaded at once.
+	for frame in 600:
+		if not ResourceLoader.has_cached(page.FARM_VIEW): break
+		await process_frame
 	page._preload_farm_view()
 	page._settle_farm_view(true, false)
 	_check(page._view_loading and page._farm_view == null, "C-289: a load still under way is kept while the host opens")
