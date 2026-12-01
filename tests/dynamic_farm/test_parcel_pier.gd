@@ -275,6 +275,9 @@ func _run() -> void:
 	_check(P.gains({}, {"fish_crucian": 1, "rod_starter": 1}, "fish_crucian") == [["fish_crucian", 1], ["rod_starter", 1]], "an empty bag before: all it holds now")
 	_check(P.caught_text([["fish_crucian", 1]]) == "Got Pond Crucian ×1" and P.caught_text([["fish_crucian", 1], ["bait_worm", 2]]) == "Got Pond Crucian ×1, Worm Bait ×2",
 		"the line reads %s / %s" % [P.caught_text([["fish_crucian", 1]]), P.caught_text([["fish_crucian", 1], ["bait_worm", 2]])])
+	# C-310: a Legendary fish reads the same way, its name and no tier ("Got Silver Sturgeon ×1").
+	var legend: String = P.caught_text([["fish_sturgeon", 1]])
+	_check(legend == "Got Silver Sturgeon ×1" and not legend.contains("Legendary"), "the Legendary line reads %s" % legend)
 	# C-296: a pinch zooms as on the farm (fingers apart closer, together farther) over the farm's reach.
 	await _pinch_checks(pier)
 	# C-296: the deck compass's centre does not flicker: no two of its flat faces lie in the same plane over each other.

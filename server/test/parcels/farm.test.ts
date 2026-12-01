@@ -189,10 +189,11 @@ describe('parcel economy (C-58)', () => {
   it('ships the C-30#29 prices (carrot 12, timber 2, wild herb 1, stone 2), C-236\'s gather amounts (SEN-Q-342: a tree 2 Timber); 24 h respawn; coop blueprint after the first sale', () => {
     // C-154: the egg (Q-237); C-181: milk, author default awaiting the owner.
     // C-231: the five new crops at P0's prices, wheat newly set (SEN-C-223 §2, SEN-Q-342); C-232: the seven Aquatic Park fish
-    // at their P0 prices (SEN-C-223 §6.1, SEN-Q-342).
+    // at their P0 prices (SEN-C-223 §6.1, SEN-Q-342); C-310: seven more at P0's (SEN-C-306 §5.1, SEN-Q-468).
     expect(rules.economy.sell_prices).toEqual({ crop_carrot: 12, crop_wheat: 3, crop_potato: 6, crop_cabbage: 13, crop_corn: 5, crop_pumpkin: 22,
       wood: 2, wild_herb: 1, stone: 2, egg: 20, milk: 45, wool: 30,
-      fish_crucian: 3, fish_carp: 4, fish_mullet: 4, fish_perch: 7, fish_bass: 7, fish_mackerel: 8, fish_seabass: 14 });
+      fish_crucian: 3, fish_carp: 4, fish_mullet: 4, fish_perch: 7, fish_bass: 7, fish_mackerel: 8, fish_seabass: 14,
+      fish_trout: 8, fish_arctic_char: 9, fish_koi: 13, fish_catfish: 14, fish_sturgeon: 28, fish_eel: 30, fish_salmon: 32 });
     expect(rules.economy.gather.respawn_seconds).toBe(24 * 3600);
     expect(Object.fromEntries(Object.entries(rules.economy.gather.sources).map(([k, v]) => [k, [v.item, v.amount]])))
       .toEqual({ tree: ['wood', 2], flower: ['wild_herb', 1], rock: ['stone', 1] });

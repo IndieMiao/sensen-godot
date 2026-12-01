@@ -149,7 +149,7 @@
     },
     "groups": {
       "common_fish": ["fish_crucian", "fish_carp", "fish_mullet"],
-      "fine_fish": ["fish_perch", "fish_bass", "fish_mackerel"],
+      "fine_fish": ["fish_perch", "fish_bass", "fish_mackerel", "fish_trout", "fish_arctic_char"],
       "vegetable": ["crop_carrot", "crop_potato", "crop_cabbage"]
     },
     "styles": {"grilled": "heat", "tea": "heat", "stew": "order", "soup": "order", "dessert": "order", "salad": "chop"},
@@ -391,7 +391,14 @@
       "fish_perch": 7,
       "fish_bass": 7,
       "fish_mackerel": 8,
-      "fish_seabass": 14
+      "fish_seabass": 14,
+      "fish_trout": 8,
+      "fish_arctic_char": 9,
+      "fish_koi": 13,
+      "fish_catfish": 14,
+      "fish_sturgeon": 28,
+      "fish_eel": 30,
+      "fish_salmon": 32
     },
     "buy_prices": {
       "seed_carrot": 9,
@@ -537,7 +544,7 @@
     "settle_grace_ms": 15000,
     "starter_rod": "rod_starter",
     "sure_bites": 2,
-    "weights": [60, 30, 10],
+    "weights": [60, 30, 10, 4],
     "fish": {
       "fish_crucian": 1,
       "fish_carp": 1,
@@ -545,7 +552,22 @@
       "fish_perch": 2,
       "fish_bass": 2,
       "fish_mackerel": 2,
-      "fish_seabass": 3
+      "fish_trout": 2,
+      "fish_arctic_char": 2,
+      "fish_seabass": 3,
+      "fish_koi": 3,
+      "fish_catfish": 3,
+      "fish_sturgeon": 4,
+      "fish_eel": 4,
+      "fish_salmon": 4
+    },
+    "fish_weights": { "fish_seabass": 2 },
+    "fish_needs": {
+      "fish_koi": { "rod": "rod_reed" },
+      "fish_catfish": { "bait": "bait_worm" },
+      "fish_sturgeon": { "rod": "rod_carbon" },
+      "fish_eel": { "rod": "rod_carbon", "bait": "bait_worm" },
+      "fish_salmon": { "rod": "rod_carbon", "bait": "bait_lure" }
     },
     "rods": [
       { "id": "rod_starter", "hook_bonus_ms": 0, "band_bonus": 0, "loss_mult": 1 },
@@ -553,8 +575,8 @@
       { "id": "rod_carbon", "hook_bonus_ms": 800, "band_bonus": 0.05, "loss_mult": 0.9 }
     ],
     "baits": {
-      "bait_worm": { "shift": [-10, 10, 0], "wait": 0.5 },
-      "bait_lure": { "shift": [-15, -5, 20], "wait": 1 }
+      "bait_worm": { "shift": [-10, 10, 0, 0], "wait": 0.5 },
+      "bait_lure": { "shift": [-15, -5, 20, 5], "wait": 1 }
     },
     "goods": {
       "rod_reed": { "max_owned": 1 },
@@ -573,7 +595,8 @@
       "tiers": {
         "1": { "bar_size": 0.34, "fish_speed": 0.2, "turn_steps": 40, "gain": 0.16, "loss": 0.08 },
         "2": { "bar_size": 0.29, "fish_speed": 0.32, "turn_steps": 30, "gain": 0.14, "loss": 0.1 },
-        "3": { "bar_size": 0.24, "fish_speed": 0.44, "turn_steps": 22, "gain": 0.13, "loss": 0.12 }
+        "3": { "bar_size": 0.24, "fish_speed": 0.44, "turn_steps": 22, "gain": 0.13, "loss": 0.12 },
+        "4": { "bar_size": 0.22, "fish_speed": 0.47, "turn_steps": 20, "gain": 0.12, "loss": 0.13 }
       }
     },
     "pier": {

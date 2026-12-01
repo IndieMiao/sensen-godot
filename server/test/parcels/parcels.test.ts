@@ -904,7 +904,7 @@ for (const [name, enabled, makeStores] of makers) {
       // Eight copies of the real reel at once: one is applied, one fish in the bag.
       const results = await Promise.all(Array.from({ length: 8 }, () => command(app, ada, 3, [{ type: 'reel_line', hook_ms: 300, inputs }])));
       expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
-      const fish = pickFish(f, c.seed, c.rarity);
+      const fish = pickFish(f, c.seed, c.rarity, c.rod, c.bait);
       const after = await mine(app, ada);
       expect(after.farm.bag[fish]).toBe(1);
       expect(after.farm.fishing).toMatchObject({ cast: null, caught: { [fish]: 1 }, last: { result: 'landed', fish } });
@@ -1000,7 +1000,7 @@ for (const [name, enabled, makeStores] of makers) {
           command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs, outcome: 'escaped', fish: 'fish_seabass' }])));
         expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
         v += 1;
-        const fish = pickFish(f, c.seed, c.rarity);
+        const fish = pickFish(f, c.seed, c.rarity, c.rod, c.bait);
         const after = await mine(app, ada);
         expect(after.farm.fishing).toMatchObject({ cast: null, bites: n, last: { result: 'landed', fish } });
         expect((await command(app, ada, v, [{ type: 'reel_line', hook_ms: 100, inputs }])).json()).toMatchObject({ code: 'NO_CAST' });
