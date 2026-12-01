@@ -323,7 +323,8 @@ choose a production signing identity, install an app or authorize publication.
 
    **Release package (C-98, C-101).** `--dynamic-farm-release` builds the release of the
    dynamic farm from the same staging. It keeps the preview's package `com.gensen.mapfarm`,
-   its user directory and the `Android` preset's version; only the display name becomes `Dynamic Farm`. It takes no target: both Journey URLs are always
+   its user directory and the `Android` preset's version; only the display name becomes `Gensen`
+   (the owner's app name on Google Play, C-283). It takes no target: both Journey URLs are always
    `RELEASE_TARGET` in `dynamic_farm_export.py`, the US West dynamic farm production service
    `https://farm.sensenjoy.cn/dynamicfarm/v1` (C-96 materials, C-97 entry). It sets
    `sensen/dynamic_farm/own_farm` and `sensen/dynamic_farm/account_restore`, never `reselect`, and adds

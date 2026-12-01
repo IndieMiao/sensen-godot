@@ -1,23 +1,24 @@
-# 动态农场隐私政策（整份，中英）
+# Gensen 隐私政策（动态农场 App，整份，中英）
 
-SEN-C-242。适用动态农场 App（`com.gensen.mapfarm`，连 `https://farm.sensenjoy.cn/dynamicfarm/v1`）。玩家可见文本待 PM 按 SEN-C-45 定稿，再交所有者本人确认；合入不等于发布，页面上线另交所有者批准发布。
+SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.mapfarm`，连 `https://farm.sensenjoy.cn/dynamicfarm/v1`）。玩家可见文本待 PM 按 SEN-C-45 定稿，再交所有者本人确认；合入不等于发布，页面上线另交所有者批准发布。
 
 “产品分析”一节是 SEN-C-204 已定稿、所有者确认（Q-356）的原文，逐字并入，不改（`docs/legal/dynamic-farm-privacy-analytics.md`）。
 
 ## 页面托管方案
 
-- 地址：`https://gensen.app/privacy-dynamic-farm`。和 Gensen App 的两份政策（`/privacy`、`/privacy-android`）放在同一个站点，同一个开发者名下；Play Console 的“隐私权政策网址”也填这个地址。
+- 地址：`https://gensen.app/privacy-dynamic-farm`。和 P0 的 Gensen App 两份政策（`/privacy`、`/privacy-android`）放在同一个站点，同一个开发者名下；Play Console 的“隐私权政策网址”也填这个地址。
 - 不放正式服域名（`farm.sensenjoy.cn`）：正式服合并后自动部署，放在服务端路由里等于合并即上线，越过“上线另行批准”。
+- 应用名 2026-12-01 改成 Gensen（所有者，SEN-C-1#381；SEN-C-283 改本文件）。线上页面仍是 11-28 发布的旧名 Dynamic Farm／动态农场，地址不变；按本文件重新发布另走所有者批准。
 - 本文件是网页的源文本。发布时由有 gensen.app 权限的人把下面的英文（和中文，如要放）做成页面；“Last updated”写成实际上线日期。
 - App 入口：设置 › Legal 第一行 `Privacy Policy ›`，在系统浏览器里打开上面的地址（`scenes/dynamic_farm/parcel_profile.gd` 的 `PRIVACY_URL`）。页面上线前 `PRIVACY_LIVE` 为 `false`，这一行不显示，免得玩家点开 404；页面 2026-11-28 上线（SEN-C-203#91），SEN-C-255 改成 `true`（和 Gensen App 的 `P0Legal.PRIVACY_LIVE` 同一做法）。
 
 ## 英文
 
-# Dynamic Farm Privacy Policy
+# Gensen Privacy Policy
 
 Last updated: [date of publication]
 
-This policy covers the Dynamic Farm app and its game service. "We" means Gensen, the maker of Dynamic Farm.
+This policy covers the Gensen app and its game service. "We" means Gensen, its maker.
 
 ## What we collect
 
@@ -89,7 +90,7 @@ Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. 
 
 ## Children
 
-Dynamic Farm isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
+Gensen isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
 
 ## Contact us
 
@@ -101,11 +102,11 @@ When we change this policy, we update it here and change the date above.
 
 ## 中文
 
-# 动态农场隐私政策
+# Gensen 隐私政策
 
 更新日期：[上线日期]
 
-本政策适用于动态农场 App 及其游戏服务。“我们”指动态农场的开发者 Gensen。
+本政策适用于 Gensen App 及其游戏服务。“我们”指它的开发者 Gensen。
 
 ## 我们收集什么
 
@@ -177,7 +178,7 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 ## 儿童
 
-动态农场不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
+Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
 
 ## 联系我们
 
@@ -220,4 +221,4 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 - 备份没有固定的保留期限：带标签的备份和异地副本不轮换，所以政策写“直到这些备份被删除”，不写天数。要写天数，先定备份保留规则。
 - 法律主体只写了“Gensen”，仓库里没有公司全称；发信服务商（SMTP）由所有者提供（SEN-H-70），仓库里看不到是哪家，政策写“替我们发送邮件的邮件服务”。
 - 正式包最终合并的安卓权限没有核（要看实际 APK 的清单）；政策只写“游戏不使用手机位置”，不写权限清单。
-- `/v1/users/me/export`（导出账号和 Journey 农场）在动态农场 App 里没有入口，也不导出地块；政策不写导出，数据请求走联系邮箱。
+- `/v1/users/me/export`（导出账号和 Journey 农场）在 App 里没有入口，也不导出地块；政策不写导出，数据请求走联系邮箱。
