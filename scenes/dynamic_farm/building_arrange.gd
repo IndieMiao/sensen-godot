@@ -15,6 +15,8 @@ extends Control
 ## A drag on the scene pans the camera (LOCK-01's modal edit exception: no stick). The host (dynamic_farm.gd) does the
 ## sending, the move preview and the building's going; this node asks it through the signals. C-254: a marker keeps
 ## off the top bar (LOCK-06): the host puts it just under the bar, or none once its building is up behind it.
+## C-288 (G05): two fingers pinch and pan (host.camera_gesture), as in the placement preview; once a second finger is down the
+## touch never ends in a tap, so a pinch never picks a building.
 
 signal done
 signal move_requested(id: int)
@@ -72,6 +74,9 @@ var _last := Vector2.ZERO
 var _finger := -1
 var _dragged := false
 var _tick := 0.0
+## C-288: the fingers down (index -> position) and whether this touch became a two-finger gesture.
+var _touches := {}
+var _two_finger := false
 
 func _init(host_: Node) -> void:
 	host = host_
@@ -362,16 +367,42 @@ func _ask_store() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not visible: return
 	if event is InputEventScreenTouch:
-		if event.pressed and _finger == -1:
-			_finger = event.index
-			_begin(event.position)
-		elif not event.pressed and event.index == _finger:
-			_finger = -1
-			_end(event.position)
+		if event.pressed:
+			_touches[event.index] = event.position
+			if _touches.size() == 1 and _finger == -1:
+				_finger = event.index
+				_begin(event.position)
+			elif _touches.size() >= 2:
+				_two_finger = true
+				_dragged = true
+		else:
+			_touches.erase(event.index)
+			if event.index == _finger:
+				_finger = -1
+				if not _two_finger: _end(event.position)
+			if _touches.is_empty(): _two_finger = false
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
-		if event.index == _finger: _drag(event.position)
+		if _touches.has(event.index):
+			if _two_finger and _touches.size() >= 2:
+				var points := _touches.values()
+				var from := ((points[0] as Vector2) + (points[1] as Vector2)) * 0.5
+				var spread := (points[0] as Vector2).distance_to(points[1] as Vector2)
+				_touches[event.index] = event.position
+				points = _touches.values()
+				var to := ((points[0] as Vector2) + (points[1] as Vector2)) * 0.5
+				var now := (points[0] as Vector2).distance_to(points[1] as Vector2)
+				host.camera_gesture(from, to, spread / maxf(now, 1.0) if spread > 1.0 else 1.0)
+			else:
+				_touches[event.index] = event.position
+				if event.index == _finger and not _two_finger: _drag(event.position)
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMagnifyGesture:
+		if _touches.size() < 2: host.camera_gesture(event.position, event.position, 1.0 / maxf(event.factor, 0.01))
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if event.pressed: host.camera_gesture(event.position, event.position, 0.92 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.08)
 	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			_finger = 999
@@ -381,6 +412,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_end(event.position)
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _finger == 999:
 		_drag(event.position)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_touches.clear()
+		_finger = -1
+		_two_finger = false
 
 func _begin(at: Vector2) -> void:
 	_press = at

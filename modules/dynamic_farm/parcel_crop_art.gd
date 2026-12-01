@@ -230,6 +230,14 @@ func _init(point: Callable, cell_m: float) -> void:
 	_materials = _crop_materials[CARROT]
 	_counts = {"soil": {DRY: 0, WET: 0}, "stages": []}
 
+## C-288 (G06): the height (m) of a tilled cell's soil block over the ground: the higher of the block and its collar.
+func soil_top() -> float:
+	return maxf(_earth.get_aabb().end.y, _contact.mesh.get_aabb().end.y) * _cell_m
+
+## Whether `cell` has a soil block drawn (tilled, dry or wet).
+func has_soil(cell: Vector2i) -> bool:
+	return _soil_at.has(cell)
+
 ## Stage 1..6 of a sown carrot at `now_ms` (stage 0 is tilled soil with nothing sown); 1 until it is watered (C-151).
 static func stage_of(crop: Dictionary, now_ms: int) -> int:
 	if ParcelFarm.is_dry(crop): return 1

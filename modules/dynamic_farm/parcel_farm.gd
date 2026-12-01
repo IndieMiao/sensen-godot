@@ -84,7 +84,7 @@ const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
 	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
-	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line"]
+	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -118,6 +118,7 @@ const MAX_BUY_COUNT := 999
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
+const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 
 static var _rules := {}
 
@@ -223,6 +224,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if raw.has("requests"):
 		parsed.requests = _parse_requests(raw.requests, parsed)
 		if parsed.requests.is_empty(): return {}
+	# C-307: no `regrow`, no refresh and tilled soil stays ({}); out of the server's bounds (regrow.ts), the rules are refused.
+	var regrow = Regrow.parse_rules(raw.get("regrow"))
+	if regrow == null: return {}
+	parsed["regrow"] = regrow
 	return parsed
 
 ## C-197 `seed_aid` with the server's bounds: a crop's seed that Jasmine sells (its price is what "no coins" means),
@@ -534,6 +539,8 @@ static func normalize(raw: Variant) -> Dictionary:
 		state.cleared_drops = {}
 		for role in raw.cleared_drops:
 			if role is String and whole_in(raw.cleared_drops[role], 0, 1 << 30): state.cleared_drops[role] = int(raw.cleared_drops[role])
+	# C-307: the yard map, what refreshed, the refresh's progress and empty tilled soil's start, as the server reads them.
+	Regrow.fields_of(raw, state)
 	return state
 
 ## The save's request board read as the server reads it (requests.ts boardOf): malformed slots and requests left out,
@@ -736,6 +743,11 @@ static func energy_cost(rule_set: Dictionary, command: Dictionary) -> int:
 	if command.get("type") == "clear_obstacle":
 		var drop := clear_drop(rule_set, command.get("role"))
 		if not drop.is_empty(): return int(drop.energy)
+	# C-307: a refreshed thing by its clearing role (a sapling, small tree or twig as a bush 2, a big tree as a tree 3).
+	if command.get("type") == "clear_wild":
+		var kind = rule_set.get("regrow", {}).get("kinds", {}).get(command.get("kind"))
+		var drop := clear_drop(rule_set, kind.clear) if kind is Dictionary else {}
+		return int(drop.energy) if not drop.is_empty() else int(rule_set.energy.costs.get("clear_obstacle", 0))
 	# C-236: an outer object costs its kind's own price (a tree 3, a rock or a flower 2), once, as the server's energyCost.
 	if command.get("type") == "gather":
 		var own := Gather.energy_of(Gather.rules(), command.get("object"))
@@ -943,12 +955,14 @@ static func settle_board(rule_set: Dictionary, state: Dictionary, now: int) -> v
 
 ## The farm as the server reads it out (routes farmView): a copy with the board settled to `now` and a building from
 ## before its type's cutouts taken down (C-209).
-static func view(rule_set: Dictionary, state: Dictionary, now: int) -> Dictionary:
+## C-307: with `parcel_id`, the refresh and empty tilled soil settled to `now` too (claim time unknown here).
+static func view(rule_set: Dictionary, state: Dictionary, now: int, parcel_id := "") -> Dictionary:
 	var out := state.duplicate(true)
 	if not out.has("board"): out.board = empty_board()
 	if not out.has("requests_done"): out.requests_done = 0
 	retire_draft_buildings(rule_set, out)
 	settle_board(rule_set, out, now)
+	if not parcel_id.is_empty(): settle_regrow(rule_set, out, now, parcel_id)
 	# C-241: the line in the water without its tier and seed until the bite, as the server's farmView.
 	if out.has("fishing"): out.fishing = Fishing.cast_view(out.fishing, now)
 	return out
@@ -1164,9 +1178,15 @@ static func building_cells(state: Dictionary) -> Dictionary:
 		for at in building_footprint(b): cells[at] = true
 	return cells
 
+## C-307: the yard's refresh and empty tilled soil settled to `now` on `state` (in place; the server's settleFarm);
+## true when it changed. `claimed_at` (server ms, -1 unknown) only matters on the save's first settlement.
+static func settle_regrow(rule_set: Dictionary, state: Dictionary, now: int, parcel_id: String, claimed_at := -1) -> bool:
+	return Regrow.settle(rule_set, state, now, parcel_id, building_cells(state), claimed_at)
+
 ## All commands succeed or none do, like the server: {ok, state} or {ok:false, index, code, detail}.
-## `parcel_id` is the owner's parcel (block id), which `gather` ids must name.
-static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now: int, parcel_id := "") -> Dictionary:
+## `parcel_id` is the owner's parcel (block id), which `gather` ids must name; C-307: with it the refresh is settled to
+## `now` first (`claimed_at` as settle_regrow's).
+static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now: int, parcel_id := "", claimed_at := -1) -> Dictionary:
 	if commands.is_empty() or commands.size() > MAX_BATCH:
 		return {"ok": false, "index": 0, "code": "SCHEMA"}
 	var next := state.duplicate(true)
@@ -1179,6 +1199,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 	retire_draft_buildings(rule_set, next)
 	settle_energy(rule_set, next, now)
 	settle_board(rule_set, next, now)   # C-191: before the first command and again after the batch
+	if not parcel_id.is_empty(): settle_regrow(rule_set, next, now, parcel_id, claimed_at)
 	for index in commands.size():
 		var command = commands[index]
 		if not command is Dictionary or command.get("type") not in COMMANDS:
@@ -1213,6 +1234,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 		elif command.type in Fishing.COMMANDS:
 			if not Fishing.schema(command): return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "clear_obstacle" and command.has("role") and not _is_id(command.role):
+			return {"ok": false, "index": index, "code": "SCHEMA"}
+		elif command.type == "clear_wild" and (not _is_id(command.get("kind")) or parse_key(command.get("cell")) == null):
 			return {"ok": false, "index": index, "code": "SCHEMA"}
 		elif command.type == "place_house" or command.type == "place_building":
 			if not whole_in(command.get("x"), 0, MAX_COORD - 1) or not whole_in(command.get("y"), 0, MAX_COORD - 1) \
@@ -1262,11 +1285,27 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 							given[command.role] = int(given.get(command.role, 0)) + 1
 							next.cleared_drops = given
 							next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
+			"clear_wild":
+				# C-307: the save knows what refreshed there; the client's kind must still be it (it may have grown).
+				var w = next.get("wild", {}).get(cell)
+				var kind = rule_set.get("regrow", {}).get("kinds", {}).get(w.k) if w is Dictionary else null
+				var drop := clear_drop(rule_set, kind.clear) if kind is Dictionary else {}
+				if w == null:
+					failure = "NO_WILD"
+					detail = {"cell": cell}
+				elif w.k != command.kind:
+					failure = "WILD_CHANGED"
+					detail = {"kind": w.k}
+				elif short: failure = "NO_ENERGY"
+				else:
+					_spend(rule_set, next, now, cost)
+					next.wild.erase(cell)
+					if not drop.is_empty(): next.bag[drop.item] = int(next.bag.get(drop.item, 0)) + int(drop.amount)
 			"till":
 				if int(next.bag.get(rule_set.till_tool, 0)) <= 0:
 					failure = "NO_TOOL"
 					detail = {"item": rule_set.till_tool}
-				elif building_cells(next).has(parse_key(cell)):
+				elif building_cells(next).has(parse_key(cell)) or next.get("wild", {}).has(cell):
 					failure = "CELL_OCCUPIED"
 					detail = {"cells": [cell]}
 				elif cell in next.tilled: failure = "ALREADY_TILLED"
@@ -1275,6 +1314,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					_spend(rule_set, next, now, cost)
 					next.tilled.append(cell)
+					# C-307: empty from the moment it is tilled.
+					if not rule_set.get("regrow", {}).is_empty(): _mark_idle(next, cell, now)
 			"flatten":
 				# C-292: back to plain ground, free (no Energy back for the tilling either); a crop on it goes too, no seed
 				# back, and only with `crop: true` (the player confirmed it), else HAS_CROP (server farm.ts).
@@ -1289,6 +1330,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					next.tilled.erase(cell)
 					next.crops.erase(cell)
+					if next.has("idle"): next.idle.erase(cell)   # C-307: plain ground is not empty tilled soil
 			"sow":
 				var crop = command.get("crop")
 				var crop_rule = rule_set.crops.get(crop) if crop is String else null
@@ -1306,6 +1348,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_take(next.bag, crop_rule.seed)
 					# C-151: sown on dry soil, it counts no time until it is watered.
 					next.crops[cell] = {"crop": crop, "planted_at": now, "ripe_at": NEVER, "watered_at": null}
+					if next.has("idle"): next.idle.erase(cell)   # C-307: sown is not empty
 			"draw_water":
 				# At the well (the scene keeps the key there); the server can check the well is built.
 				var water: Dictionary = rule_set.watering
@@ -1348,6 +1391,8 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					detail = {"ripe_at": planted.ripe_at}
 				else:
 					next.crops.erase(cell)
+					# C-307: empty again from the harvest.
+					if not rule_set.get("regrow", {}).is_empty(): _mark_idle(next, cell, now)
 					var amount := int(rule_set.crops[planted.crop]["yield"]) if rule_set.crops.has(planted.crop) else 1
 					next.bag[planted.crop] = int(next.bag.get(planted.crop, 0)) + amount
 			"sell":
@@ -1595,7 +1640,8 @@ static func _spot_refusal(next: Dictionary, building: Dictionary, except := 0) -
 		overlap.sort()
 		return {"code": "BUILDING_OVERLAP", "detail": {"cells": overlap}}
 	var covered: Array = []
-	for k: String in next.tilled + next.crops.keys():
+	# C-307: nor on something the yard's refresh brought (cleared first).
+	for k: String in next.tilled + next.crops.keys() + next.get("wild", {}).keys():
 		if cells.has(parse_key(k)) and k not in covered: covered.append(k)
 	if not covered.is_empty():
 		covered.sort()
@@ -1665,6 +1711,11 @@ static func _store(rule_set: Dictionary, next: Dictionary, id: int, now: int) ->
 	next.buildings = next.buildings.filter(func(b: Dictionary): return int(b.id) != id)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
+
+## C-307: tilled cell `cell` counts as empty from `now` (the server's markIdle).
+static func _mark_idle(state: Dictionary, cell: String, now: int) -> void:
+	if not state.has("idle"): state.idle = {}
+	state.idle[cell] = now
 
 static func _take(bag: Dictionary, id: String, count := 1) -> void:
 	bag[id] = int(bag[id]) - count

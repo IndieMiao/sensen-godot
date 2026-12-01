@@ -59,6 +59,9 @@ const Phone = preload("res://scenes/dynamic_farm/parcel_phone.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
+const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
+const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
 ## and phone buttons (`badge/notify`) until it is seen.
 const PHONE_SEEN_PATH := "user://dynamic_farm_local/phone.json"
@@ -71,6 +74,14 @@ const PHONE_BUTTON_GAP := UiTokens.SPACE_S4
 const DROP_DOWN_GAP := 10.0
 ## Development only: draw every tilled cell as wet soil (C-138 captures). The game draws a watered crop's cell wet (C-151).
 const WET_SOIL_SETTING := "sensen/dynamic_farm/preview_wet_soil"
+## C-288 (G06): the target cell's dashed frame stands MARKER_LIFT (m) over bare ground and MARKER_CLEARANCE (m) over
+## the top of a tilled soil block (ParcelCropArt.soil_top, 0.144 m with the current block; before it sat at 0.045 m,
+## inside the soil). Its look: MARKER_SHADER, at least MARKER_MIN_LINE_PX wide on screen with a MARKER_RIM_PX dark rim.
+const MARKER_LIFT := 0.045
+const MARKER_CLEARANCE := 0.02
+const MARKER_MIN_LINE_PX := 2.0
+const MARKER_RIM_PX := 1.5
+const MARKER_SHADER := preload("res://modules/dynamic_farm/target_cell.gdshader")
 ## C-141 crop sway (C-140's owner-confirmed design, attachment-1069 §3, SEN-Q-321): a walking player shakes the
 ## carrots they brush past; ripe carrots sway (ParcelCropArt). On unless this setting turns it off.
 const SWAY_SETTING := "sensen/dynamic_farm/crop_sway"
@@ -173,6 +184,15 @@ var _obstacles := {}
 var _anchors := {}
 var _removed := {}
 var _path := {}
+## C-307: the yard's refreshed things (the save's `wild`) as drawn: their layer, the save's wild it was drawn from,
+## the layout (WildArt.layout), each cell's drawn instance ([batch, instance]) and the walk profiles of the solid ones.
+var _wild_root: Node3D
+var _wild_shown = null
+var _wild_items := {}
+var _wild_drawn := {}
+var _wild_proxies := []
+## C-307: a solid thing came up where the player stood at the last redraw; it is bound once they step off.
+var _wild_deferred := false
 var _clock_offset_ms := 0
 var _crop_art: CropArt
 ## C-154: the animals and drops of the parcel's livestock buildings.
@@ -182,7 +202,7 @@ var _picking := []
 ## Draw tilled soil wet (WET_SOIL_SETTING; probes may set it too).
 var wet_soil_preview := false
 var _marker: MeshInstance3D
-var _marker_material: StandardMaterial3D
+var _marker_material: ShaderMaterial
 var _marker_shown := false
 var _keys: UiActionKey
 var _key: UiSceneAction
@@ -330,6 +350,9 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 		var version := str(recipe.get("outer_groves", {}).get("version", "")) if recipe is Dictionary else ""
 		gatherables = Gather.objects(_outer_layout, walk, data.block_id, _gather, version)
 	_names = _item_names()
+	_wild_root = Node3D.new()
+	_wild_root.name = "Regrowth"
+	add_child(_wild_root)
 	_crop_art = CropArt.new(walk.point, data.cell_m)
 	_crop_art.name = "ParcelCrops"
 	_crops_drawn = []
@@ -358,6 +381,9 @@ func enter() -> void:
 		return
 	busy = true
 	_cover_label.text = LOADING
+	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
+	# parcel geometry of its own).
+	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
 	var result: Dictionary = await store.enter()
 	# Entering twice is safe (the gift is granted once); a lost request is retried once before Retry shows.
 	if result.get("code") == "NETWORK" and is_inside_tree(): result = await store.enter()
@@ -380,10 +406,21 @@ func enter() -> void:
 func protected_path() -> Dictionary:
 	return _path
 
-## Cells still holding a core obstacle; cleared ones are gone from the walk and the art.
+## Cells still holding a core obstacle; cleared ones are gone from the walk and the art. C-307: and the cells holding
+## something the yard's refresh brought (a building may not go on them either).
 func obstacle_cells() -> Dictionary:
 	var cells := {}
 	for cell: Vector2i in _obstacles: cells[cell] = true
+	for key: String in farm.get("wild", {}):
+		var at = ParcelFarm.parse_key(key)
+		if at != null: cells[at] = true
+	return cells
+
+## C-307: the cells holding a refreshed thing that blocks the way (a stone, a twig, a small or big tree).
+func wild_solid_cells() -> Dictionary:
+	var cells := {}
+	for at: Vector2i in _wild_items:
+		if _wild_items[at].solid: cells[at] = true
 	return cells
 
 func server_now() -> int:
@@ -417,6 +454,8 @@ func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, 
 	_redraw_left -= delta
 	if _redraw_left <= 0.0:
 		_redraw_left = REDRAW_S
+		_settle_regrow()
+		if _wild_deferred: _draw_wild()
 		_draw_crops()
 		_draw_gathered()
 		_refresh_tip()
@@ -488,6 +527,10 @@ func _gather_action(index: int) -> Dictionary:
 func core_kind(cell: Vector2i) -> String:
 	return str(GatherFx.core(core_role(cell)).get("kind", ""))
 
+## C-307: the clearing role (economy.clear_drops: weed, bush, tree, stone) of a refreshed thing's kind, "" when unknown.
+func wild_role(kind: String) -> String:
+	return str(rules.get("regrow", {}).get("kinds", {}).get(kind, {}).get("clear", ""))
+
 ## The core layout role of the yard obstacle on `cell` (weed, stone, bush, tree), "" when it is none. C-290: the clear
 ## command names it, so the server prices it and gives its drop (`economy.clear_drops`).
 func core_role(cell: Vector2i) -> String:
@@ -538,6 +581,8 @@ func _refresh_key() -> void:
 		current = _gather_action(object)
 	if current.get("verb") == "clear":
 		var kind := core_kind(target)
+		# C-307: a refreshed thing is chopped, broken or pulled as the yard obstacle of its clearing role.
+		if current.command.get("type") == "clear_wild": kind = str(GatherFx.core(wild_role(str(current.command.kind))).get("kind", ""))
 		if not kind.is_empty(): current.kind = kind
 		# C-290: the role rides on the command (its Energy on the key, its drop from the server) when the rules give one.
 		var role := core_role(target)
@@ -559,7 +604,7 @@ func _refresh_key() -> void:
 	if current.has("object"): spot = _walk.point(_walk.cell_at(gatherables[current.object].origin))
 	if current.has("feeder"): spot = current.feeder
 	var refused := not str(current.refusal).is_empty()
-	_place_marker(spot + Vector3(0, 0.045, 0), refused)
+	_place_marker(spot + Vector3(0, marker_lift(_walk.cell_at(spot)) if not current.has("feeder") else MARKER_LIFT, 0), refused)
 	# C-148: the price of what the key does (P0's key: `Sow` over `3 Energy`; free actions carry no price, LOCK-02).
 	if not refused: key_cost = ParcelFarm.energy_cost(rules, current.command)
 	key_short = key_cost > 0 and energy_value() < key_cost
@@ -950,6 +995,15 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 				"item": drop_item}, action.command)
 			job = null
 			return outcome
+		# C-307: a refreshed thing, the same way: its clearing role's hits and drop.
+		var wild: Dictionary = _wild_items.get(cell, {})
+		if action.command.get("type") == "clear_wild" and not wild.is_empty():
+			var role := wild_role(str(action.command.kind))
+			var outcome := await strike_down({"key": "wild:%s" % ParcelFarm.key(cell), "model": wild.asset, "kind": action.kind,
+				"hits": int(GatherFx.core(role).get("hits", 1)), "rest": wild.transform, "drawn": _wild_drawn.get(cell, []),
+				"cells": cells, "outer": -1, "item": str(ParcelFarm.clear_drop(rules, role).get("item", ""))}, action.command)
+			job = null
+			return outcome
 	# C-151: Fill and Water play C-153's pail actions, as long as they last (the scene's labour_seconds).
 	# C-292: Flatten plays the hoe's till clip.
 	var clip := "till" if action.verb == "flatten" else str(action.verb)
@@ -1006,7 +1060,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 			if gained > 0: gains[id] = gained
 		result["gains"] = gains
 		if not announce: return result
-		if command.type in ["harvest", "gather", "clear_obstacle"]: announce_gains(gains, _gain_screen(command))
+		if command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]: announce_gains(gains, _gain_screen(command))
 		var cost := ParcelFarm.energy_cost(rules, command)
 		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["rest", "eat"] else 0, _gain_screen(command))
 	elif result.get("code") == "NO_ENERGY":
@@ -1225,7 +1279,7 @@ func announce_energy(delta: int, from: Vector2) -> void:
 
 ## The key's verb for a command (the Energy card's `Sow needs 3 Energy`).
 static func _verb_of(command: Dictionary) -> String:
-	return {"clear_obstacle": "clear", "till": "till", "sow": "sow", "gather": "gather", "rest": "rest", "feed": "feed",
+	return {"clear_obstacle": "clear", "clear_wild": "clear", "till": "till", "sow": "sow", "gather": "gather", "rest": "rest", "feed": "feed",
 		"draw_water": "fill", "water": "water", "flatten": "flatten"}.get(command.get("type", ""), "")
 
 func _adopt(result: Dictionary) -> void:
@@ -1236,6 +1290,7 @@ func _adopt(result: Dictionary) -> void:
 	farm = next
 	farm_version = int(result.get("farm_version", farm_version))
 	_drop_cleared()
+	_draw_wild()
 	_draw_crops()
 	_draw_gathered()
 	if livestock != null: livestock.sync(farm, rules, server_now())
@@ -1277,6 +1332,56 @@ func _drop_cleared() -> void:
 	_core_root = art.root
 	for cell: Vector2i in _obstacles.keys():
 		if _removed.has(_obstacles[cell]): _obstacles.erase(cell)
+
+## C-307: a refresh due while the farm is open (8 h periods) is settled here as the server will settle it with the next
+## command or entry (ParcelRegrow, the same code and cases), so what came up shows without a round trip.
+func _settle_regrow() -> void:
+	if farm.is_empty() or not farm.has("regrow") or rules.get("regrow", {}).is_empty(): return
+	var now := server_now()
+	if Regrow.period_of(rules, now) <= int(farm.regrow.at): return
+	var next := farm.duplicate(true)
+	if not ParcelFarm.settle_regrow(rules, next, now, _data.block_id): return
+	farm = next
+	_draw_wild()
+	state_changed.emit(farm.duplicate(true))
+
+## C-307: the refreshed things' layer, redrawn when the save's `wild` changes. The solid ones (stones, twigs, small and
+## big trees) block the walk with their models' profiles; one that comes up where the player stands blocks only from
+## the next redraw, so nobody is shut in. Art and walk change together, after the new art exists.
+func _draw_wild() -> void:
+	if _wild_root == null or farm.is_empty(): return
+	var wild: Dictionary = farm.get("wild", {})
+	if _wild_shown != null and not _wild_deferred and wild == _wild_shown: return
+	var layout := WildArt.layout(wild, _walk, rules.get("regrow", {}))
+	var art := Scenery.build({"layout": layout}, _walk, _recipe, false)
+	if not art.ok: return
+	for proxy in _wild_proxies: _walk.remove_prop(proxy)
+	_wild_proxies = []
+	_wild_deferred = false
+	_wild_items = {}
+	_wild_drawn = {}
+	for child in _wild_root.get_children():
+		_wild_root.remove_child(child)
+		child.queue_free()
+	for child in art.root.get_children():
+		art.root.remove_child(child)
+		_wild_root.add_child(child)
+	art.root.free()
+	for i in layout.size():
+		var item: Dictionary = layout[i]
+		_wild_items[item.cell] = item
+		if i < art.drawn.size(): _wild_drawn[item.cell] = art.drawn[i]
+		if not item.solid: continue
+		var record: Dictionary = WildArt.inventory().get(item.asset, {})
+		if not record.get("collision_proxy") is Dictionary: continue
+		var proxy := Proxy.new(record.collision_proxy, item.transform, WildArt.fit_fraction())
+		if not proxy.solid: continue
+		if _placed and proxy.touches(_player, _walk.BODY_RADIUS):
+			_wild_deferred = true   # bound at a later redraw, once the player has stepped off
+			continue
+		_walk.add_prop(proxy)
+		_wild_proxies.append(proxy)
+	_wild_shown = wild.duplicate(true)
 
 ## Redraws the outer layer when the set of gathered objects changes. C-236: a felled tree leaves its stump, a broken rock
 ## its scree (C-235's pieces, one batch per model, in the tree's tint), a pulled herb nothing at all (C-234#50: no root,
@@ -1754,47 +1859,42 @@ func _item_names() -> Dictionary:
 func _place_marker(at: Vector3, refused: bool) -> void:
 	var tint := UiTokens.COLOR_ACTION_DANGER if refused else Color.WHITE
 	var moved := not _marker.position.is_equal_approx(at)
+	var alpha := float(_marker_material.get_shader_parameter("alpha"))
 	if moved and _marker.visible and _marker_shown and not UiMotion.reduced and is_inside_tree():
 		var old := _marker.duplicate() as MeshInstance3D
 		old.name = "TargetCellOld"
-		var old_material := _marker_material.duplicate() as StandardMaterial3D
+		var old_material := _marker_material.duplicate() as ShaderMaterial
 		old.material_override = old_material
 		add_child(old)
 		var out := create_tween()
-		out.tween_property(old_material, "albedo_color:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
+		out.tween_property(old_material, "shader_parameter/alpha", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
 		out.tween_callback(old.queue_free)
-		_marker_material.albedo_color = Color(tint, 0.0)
+		_marker_material.set_shader_parameter("tint", tint)
+		_marker_material.set_shader_parameter("alpha", 0.0)
 		var fade := create_tween()
-		fade.tween_property(_marker_material, "albedo_color:a", 1.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
-	elif not (_marker_material.albedo_color.a < 1.0 and not moved):
-		_marker_material.albedo_color = tint
+		fade.tween_property(_marker_material, "shader_parameter/alpha", 1.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
 	else:
-		_marker_material.albedo_color = Color(tint, _marker_material.albedo_color.a)
+		_marker_material.set_shader_parameter("tint", tint)
+		if not (alpha < 1.0 and not moved): _marker_material.set_shader_parameter("alpha", 1.0)
 	_marker.position = at
 	_marker_shown = true
 
-## The dashed frame's texture: dashes 8 on 5 off round the edge (2.5 of a 64 px cell is ~4), the inside white 10%.
-static func _dash_texture() -> ImageTexture:
-	var n := 64
-	var w := 4
-	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1, 0.10))
-	var period := 13
-	for i in n:
-		var on := (i % period) < 8
-		if not on: continue
-		for k in w:
-			for p: Vector2i in [Vector2i(i, k), Vector2i(i, n - 1 - k), Vector2i(k, i), Vector2i(n - 1 - k, i)]:
-				img.set_pixelv(p, Color(1, 1, 1, 0.92))
-	return ImageTexture.create_from_image(img)
+## C-288 (G06): how high the target frame stands over `cell`'s ground: over the soil block's top on a tilled cell,
+## else MARKER_LIFT.
+func marker_lift(cell: Vector2i) -> float:
+	if _crop_art != null and _crop_art.has_soil(cell): return maxf(MARKER_LIFT, _crop_art.soil_top() + MARKER_CLEARANCE)
+	return MARKER_LIFT
 
 func _build_marker() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2.ONE * _data.cell_m * 0.94
-	_marker_material = StandardMaterial3D.new()
-	_marker_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_marker_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_marker_material.albedo_texture = _dash_texture()
+	_marker_material = ShaderMaterial.new()
+	_marker_material.shader = MARKER_SHADER
+	_marker_material.set_shader_parameter("min_line_px", MARKER_MIN_LINE_PX)
+	_marker_material.set_shader_parameter("rim_px", MARKER_RIM_PX)
+	_marker_material.set_shader_parameter("alpha", 1.0)
+	# Drawn after the other see-through things on the ground (C-288: it reads over them).
+	_marker_material.render_priority = 1
 	_marker = MeshInstance3D.new()
 	_marker.name = "TargetCell"
 	_marker.mesh = plane

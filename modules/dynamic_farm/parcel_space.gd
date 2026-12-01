@@ -73,6 +73,7 @@ static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, 
 ## a block of cells). Returns {} for a cell off the parcel.
 ## C-151: a well's cell fills the pail there (only beside the well: the server cannot tell where the player stands);
 ## a sown, unwatered crop is watered from the pail.
+## C-307: a cell with something the yard's refresh brought (the save's `wild`) offers Clear (`clear_wild`).
 ## C-231: on tilled soil the key sows `seed` (the seed the player picked, the quick bar's Seeds end) while the bag holds
 ## it, else the first of the rules' crops whose seed the bag holds.
 ## C-292: with the hoe in hand (`hoe`, picked in the bag) tilled soil, sown or not, offers Flatten instead (flatten_action).
@@ -87,6 +88,10 @@ static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstac
 		var anchor := ParcelFarm.key(obstacles[cell])
 		if anchor not in state.cleared:
 			return {"verb": "clear", "refusal": "", "command": {"type": "clear_obstacle", "cell": anchor}}
+	# C-307: something the yard's refresh brought is cleared with its kind (the server prices it by the kind it has).
+	var wild = state.get("wild", {}).get(key)
+	if wild is Dictionary:
+		return {"verb": "clear", "refusal": "", "command": {"type": "clear_wild", "cell": key, "kind": wild.k}}
 	var crop = state.crops.get(key)
 	if hoe and (crop is Dictionary or key in state.tilled): return flatten_action(rules, state, key)
 	if crop is Dictionary and ParcelFarm.is_dry(crop): return water_action(rules, state, key)

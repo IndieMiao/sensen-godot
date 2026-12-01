@@ -1,0 +1,21 @@
+{
+  "_doc": "SEN-C-322: the head-and-shoulders photo taken when the dressing room saves an outfit (modules/avatar/avatar_photo.gd). size_px is the square PNG's side; the camera numbers frame it as the HUD avatar's live portrait did (AvatarFocusButton). upload_enabled stays false until the privacy text of SEN-C-323 is published; while false nothing about the photo is sent to the server. upload_max_bytes matches the server's DEFAULT_AVATAR_LIMITS.maxBytes (server/src/accounts/avatar.ts).",
+  "size_px": 256,
+  "msaa": 2,
+  "upload_enabled": false,
+  "upload_max_bytes": 262144,
+  "camera": {
+    "distance_m": 2.4,
+    "head_margin_m": 0.55,
+    "size_min_m": 0.88,
+    "size_max_m": 1.35,
+    "focus_drop_m": 0.40,
+    "lift_m": 0.02
+  },
+  "light": {
+    "ambient": "edf0ff",
+    "ambient_energy": 0.72,
+    "sun_rotation_deg": [-32, -28, 0],
+    "sun_energy": 0.95
+  }
+}
