@@ -576,5 +576,10 @@
         "3": { "bar_size": 0.24, "fish_speed": 0.44, "turn_steps": 22, "gain": 0.13, "loss": 0.12 }
       }
     }
+  },
+  "map_mini": {
+    "types": ["cottage", "coop", "barn", "sheep_pen"],
+    "tier_min_tilled": [9, 36],
+    "max_buildings": 5
   }
 }
