@@ -413,7 +413,7 @@ func _field_for(message: String) -> Control:
 	elif message == AccountSession.describe("WEAK_PASSWORD") or message == AccountSession.describe("SAME_PASSWORD"): candidates = [_new_password, _password]
 	elif message == AccountSession.describe("PASSWORD_MISMATCH"): candidates = [_confirm_password]
 	elif message in [AccountSession.describe("CODE_INVALID"), AccountSession.describe("CODE_EXPIRED"), AccountSession.describe("CODE_LOCKED"), "Enter the 6-digit code."]: candidates = []
-	elif message == AccountSession.describe("INVALID_NAME"): candidates = [_nickname]
+	elif message in [AccountSession.describe("INVALID_NAME"), AccountSession.describe("NAME_NOT_ALLOWED")]: candidates = [_nickname]
 	elif message == AccountSession.describe("INVALID_GENDER"): candidates = [_gender_custom]
 	for c in candidates:
 		if c.visible: return c

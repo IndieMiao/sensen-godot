@@ -76,8 +76,12 @@ It runs every `test_*.gd` here with `--headless --script` in the imported projec
 under its own timeout (`DYNAMIC_FARM_TIMEOUT`, default 180 s; a hang is killed and fails),
 and passes the four pinned r4 parcels in `fixtures/r4/` after `--`. A file passes only with
 exit 0, no `SCRIPT ERROR`, and exactly one summary line with a non-zero check count and no
-failures. Only the prefixes listed in the script's `SUMMARY_CHECKS` / `SUMMARY_RATIO` count as
-a summary (C-63), so a new test file must add its prefix there. All files share a total
+failures. Only known prefixes count as a summary (C-63). Each is its own one-line file
+under `tools/ci/dynamic_farm_summaries/` (C-339): `checks/` for `PREFIX … checks=N failures=M`,
+`ratio/` for `PREFIX passed/total`. A new test is just a new `test_*.gd` here plus, if its
+prefix is new, one new file named after it (lower case, spaces as `_`) holding the prefix,
+e.g. `checks/parcel_fishing` = `PARCEL_FISHING`; the script itself is not edited, so cards
+adding tests side by side do not conflict. All files share a total
 budget (`DYNAMIC_FARM_TOTAL_TIMEOUT`, default 1080 s, inside the step's 20 minutes): the last
 file's limit is clipped to what is left, later files are reported as NOT RUN failures, and the
 report table still shows which files timed out.

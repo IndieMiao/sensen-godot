@@ -144,6 +144,8 @@ static func describe(code: String) -> String:
 		"RATE_LIMITED": return "Too many attempts. Try again later."
 		"LOGIN_REQUIRED": return "Sign in to create your farm."
 		"INVALID_NAME": return "Nicknames are 2–24 characters and can't be an email address."
+		# The nickname hits the server's blocklist (C-332).
+		"NAME_NOT_ALLOWED": return "This nickname isn't allowed. Try another one."
 		"INVALID_GENDER": return "Tell us how you describe your gender, or pick another option."
 		"INVALID_BIRTH_DATE": return "Check your birthday."
 		"UNDER_AGE": return "You need to be at least 13 to add a birthday."
