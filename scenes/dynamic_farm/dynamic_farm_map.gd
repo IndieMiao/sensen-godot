@@ -71,7 +71,7 @@ const PICK_HOME := "Tap your green parcel, then Enter my farm."
 ## card after a claim; the parcel card's cell counts (core cells farm and build, extension cells only walk).
 const PICK_LIT := "Tap the glowing house to make it your first home."
 const WELCOME_TITLE := "Welcome to San Francisco"
-const WELCOME_LINE := "San Francisco is the first city open for farming, so your story starts here."
+const WELCOME_LINE := "San Francisco is the first city open for farming."
 const WELCOME_GO := "Find my home"
 const CLAIMED_TITLE := "Welcome home!"
 const CLAIMED_LINE := "This house is yours. Your farm is ready."
