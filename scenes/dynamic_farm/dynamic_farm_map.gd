@@ -878,15 +878,16 @@ func _retry_map() -> void:
 
 func _preview() -> void:
 	if _selector != null and not _opening:
-		_entering = ""; _selector.open_farm()
-		_preload_farm_view()
+		_entering = ""; _preload_farm_view(); _selector.open_farm()
+		_settle_unread()
 
 func _enter_farm() -> void:
 	if _selector != null and not _opening and not _traveling():
 		_entering = str(_selector.selection.get("block_id", ""))
 		var mine: bool = _claims != null and _claims.status(_entering) == "mine"
-		_selector.open_farm(_home_release() if mine else "")
 		_preload_farm_view()
+		_selector.open_farm(_home_release() if mine else "")
+		_settle_unread()
 		# C-188: the avatar walks home meanwhile (or stays there) and the iris closes on it once the farm is read.
 		if mine and _selector.busy and _travel != null and _own_farm_entry() and _travel.depart(MapTravel.HOME, _card):
 			_travel.hold = true; _preload_scene(HOST); _render()
@@ -1065,17 +1066,24 @@ func _preload_farm_view() -> void:
 	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
 
 ## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.
-## A load still under way is left to AppRouter to take (C-125).
-func _settle_farm_view(keep: bool) -> void:
+## A load still under way is left to AppRouter to take (C-125); `hand_over` false keeps it here meanwhile (the host has
+## not asked for it yet: AppRouter would drop it once done, and the host load it all again).
+func _settle_farm_view(keep: bool, hand_over := true) -> void:
 	if not keep: _farm_view = null
 	if not _view_loading: return
-	_view_loading = false
 	if ResourceLoader.load_threaded_get_status(FARM_VIEW) == ResourceLoader.THREAD_LOAD_LOADED:
+		_view_loading = false
 		var packed := ResourceLoader.load_threaded_get(FARM_VIEW) as PackedScene
 		if keep: _farm_view = packed
 		return
+	if not hand_over: return
+	_view_loading = false
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.has_method("adopt_threaded_load"): router.adopt_threaded_load(FARM_VIEW)
+
+## Nothing was asked for (the selector was busy, nothing selected): the early load is called off.
+func _settle_unread() -> void:
+	if not _selector.busy and not _opening and not _suspended: _settle_farm_view(false)
 
 func _exit_tree() -> void:
 	_drop_preload()
@@ -1159,9 +1167,10 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	# Only the player's own parcel, opened from "Enter my farm", in a package with `own_farm` is farmable.
 	var own: bool = _own_farm_entry() and _entering == str(farm.block_id) and _claims != null and _claims.status(_entering) == "mine"
 	_entering = ""
-	_settle_farm_view(true)
+	_settle_farm_view(true, false)
 	await _open_scene(HOST, {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
 		"own_parcel" if own else "preview_only": true, "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}})
+	_settle_farm_view(_suspended) # the host is up with its own request now (held), or it never opened (let go)
 
 ## Opens a 3D scene above the map through AppRouter: the parcel (dynamic_farm_host) or the Washington Square room. The map's
 ## occlusion colour is set first; the map goes opaque only once the router really pushes the scene (suspend).

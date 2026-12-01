@@ -474,5 +474,16 @@ func _farm_view_preload() -> void:
 	ResourceLoader.load_threaded_get(page.FARM_VIEW)
 	page.resume()
 	_check(page._farm_view == null, "C-289: back on the map it is let go")
+	# The farm opens before the early load is done: kept here until the host has asked for it, then handed to AppRouter.
+	page._preload_farm_view()
+	page._settle_farm_view(true, false)
+	_check(page._view_loading and page._farm_view == null, "C-289: a load still under way is kept while the host opens")
+	for frame in 600:
+		if ResourceLoader.load_threaded_get_status(page.FARM_VIEW) != ResourceLoader.THREAD_LOAD_IN_PROGRESS: break
+		await process_frame
+	page._settle_farm_view(true)
+	_check(not page._view_loading and page._farm_view != null, "C-289: and taken once the host is up")
+	page._settle_farm_view(false)
+	_check(page._farm_view == null, "C-289: called off, it is let go")
 	page.queue_free(); await process_frame
 	RouterFixture.restore(root, router, real_router)

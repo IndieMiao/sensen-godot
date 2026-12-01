@@ -160,14 +160,15 @@ func is_back_navigation_locked() -> bool:
 func suspend() -> void:
 	process_mode=Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(_hud):_hud.hide()
-	if _loading!=null:_loading.hide()
+	if _loading!=null:_loading.hide();_loading.set_process_input(false) # it takes every touch while it shows
 	if is_instance_valid(_view) and _view.has_method("suspend"):_view.suspend()
 func resume() -> void:
 	process_mode=Node.PROCESS_MODE_INHERIT
 	get_viewport().transparent_bg=false
 	if is_instance_valid(_hud):_hud.show()
-	if _loading!=null:_loading.show()
-	if is_instance_valid(_view) and _state=="ready" and _view.has_method("resume"):_view.resume()
+	if _loading!=null:_loading.show();_loading.set_process_input(true)
+	# C-289: one still being laid out resumes too, or its layout would never be taken.
+	if is_instance_valid(_view) and _state!="error" and _view.has_method("resume"):_view.resume()
 func _drop_view() -> void:
 	if not is_instance_valid(_view):return
 	if _view.is_inside_tree() and _view.has_method("suspend"):_view.suspend()

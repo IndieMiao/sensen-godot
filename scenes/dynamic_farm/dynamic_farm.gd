@@ -167,6 +167,10 @@ var _loading_s := 0.0
 ## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first).
 var _task := -1
 var _task_out := []
+## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
+## leaving never waits for one on the main thread.
+static var _orphan_tasks: Array = []
+static var _reaper := Callable()
 var _clip := ""
 var _summary := {}
 var _hint: Label
@@ -235,7 +239,8 @@ func _ready() -> void:
 	if not _walk.clear_position(_walk.position):
 		_fail("This farm has no safe arrival point.")
 		return
-	var laid: Dictionary = await _off_main(_lay_out.bind(_data, _walk,
+	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
+	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
 		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
 		int(ProjectSettings.get_setting(LAYOUT_DELAY_SETTING, 0))))
 	if laid.is_empty():
@@ -1880,11 +1885,25 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
 	elif what == NOTIFICATION_PREDELETE and _task >= 0:
-		# Gone while the layout is worked out (Back, Retry): its thread is waited for, the ground it made freed.
-		WorkerThreadPool.wait_for_task_completion(_task)
+		# Gone while the layout is worked out (Back, Retry): its task is left to finish, and the ground it made freed then.
+		_orphan_tasks.append([_task, _task_out])
 		_task = -1
-		for laid in _task_out:
+		var tree := Engine.get_main_loop() as SceneTree
+		if not _reaper.is_valid(): _reaper = Callable(get_script(), &"_reap_orphans")
+		if tree != null and not tree.process_frame.is_connected(_reaper): tree.process_frame.connect(_reaper)
+
+## Takes the orphaned layouts that have finished (their tasks waited for, their ground freed); stops once none is left.
+static func _reap_orphans() -> void:
+	for i in range(_orphan_tasks.size() - 1, -1, -1):
+		var entry: Array = _orphan_tasks[i]
+		if not WorkerThreadPool.is_task_completed(entry[0]): continue
+		WorkerThreadPool.wait_for_task_completion(entry[0])
+		for laid in entry[1]:
 			if laid is Dictionary and laid.get("ground") is Node: laid.ground.free()
+		_orphan_tasks.remove_at(i)
+	var tree := Engine.get_main_loop() as SceneTree
+	if _orphan_tasks.is_empty() and tree != null and tree.process_frame.is_connected(_reaper):
+		tree.process_frame.disconnect(_reaper)
 
 func _fail(message: String) -> void:
 	if _failed: return

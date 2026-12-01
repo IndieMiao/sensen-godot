@@ -43,8 +43,8 @@ func _run() -> void:
 	var staged := _scene(raw, true)
 	root.add_child(staged)
 	_check(staged._ground == null and staged._task >= 0, "for the host, add_child returns with the layout on a worker thread")
-	var frames := await _until_up(staged)
-	_check(frames > 1 and staged._ready_sent and not staged._failed, "frames go on while it is laid out, then it comes up (%d)" % frames)
+	var waited := await _until_up(staged)
+	_check(waited > 1 and staged._ready_sent and not staged._failed, "frames go on while it is laid out, then it comes up (%d)" % waited)
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
@@ -52,17 +52,27 @@ func _run() -> void:
 		"its ground is in the scene, in as many pieces")
 	whole.queue_free(); staged.queue_free()
 	await process_frame
-	# Back while it is laid out (held there 400 ms): the scene goes at once, its thread waited for; nothing comes up.
-	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 400)
+	# Back while it is laid out (held there 1 s): the scene goes at once, without waiting for its worker on the main
+	# thread; the layout is taken and its ground freed once it finishes. Nothing comes up.
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
 	var left := _scene(raw, true)
 	var up := [false]
 	left.preview_ready.connect(func(_s): up[0] = true)
 	root.add_child(left)
 	_check(left._task >= 0 and left._ground == null, "a scene left while laid out")
+	var freeing := Time.get_ticks_msec()
 	root.remove_child(left)
 	left.free()
-	for frame in 3: await process_frame
-	_check(not up[0], "freed while laid out: it never comes up, and its thread was waited for (no crash)")
+	freeing = Time.get_ticks_msec() - freeing
+	_check(freeing < 500, "freed while laid out: it goes at once, the main thread not held for the layout (%d ms)" % freeing)
+	_check(_farm._orphan_tasks.size() == 1, "its layout is left to finish")
+	var frames := 0
+	while not _farm._orphan_tasks.is_empty() and frames < 3000:
+		await process_frame
+		frames += 1
+	_check(_farm._orphan_tasks.is_empty() and not process_frame.is_connected(_farm._reaper),
+		"the finished layout is taken and its ground freed; nothing is left watching frames")
+	_check(not up[0], "a scene left while laid out never comes up")
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

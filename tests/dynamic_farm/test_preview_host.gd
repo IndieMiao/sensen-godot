@@ -109,6 +109,10 @@ func _loading_checks(router:Node) -> void:
 	verify(host._state=="ready" and host._loading==layer,"C-289: up but still reading its save: the loading layer stays")
 	await process_frame
 	verify(host._loading==layer and layer.progress.visible and layer.progress.indeterminate,"C-289: and keeps moving")
+	host.suspend()
+	verify(not layer.visible and not layer.is_processing_input() and host._view.paused,"C-289: under a scene pushed over it, the layer neither shows nor takes touches")
+	host.resume()
+	verify(layer.visible and layer.is_processing_input() and not host._view.paused,"C-289: back, it shows again and the loading parcel goes on")
 	host._view.still_loading=false
 	await process_frame;await process_frame
 	verify(host._loading==null and (not is_instance_valid(layer) or not layer.is_inside_tree()),"C-289: its save read, the layer goes")
