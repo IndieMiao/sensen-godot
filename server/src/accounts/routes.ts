@@ -488,7 +488,13 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     const parsed = parseAvatarUpload(req.body, avatarLimits);
     if (!parsed.ok) return reply.code(parsed.code === 'IMAGE_TOO_LARGE' ? 413 : 400).send({ code: parsed.code, server_time: deps.now() });
     const updated_at = deps.now();
-    await deps.store.putUserAvatar(me.user.id, { png: parsed.png, sha256: parsed.sha256, updated_at });
+    try {
+      await deps.store.putUserAvatar(me.user.id, { png: parsed.png, sha256: parsed.sha256, updated_at });
+    } catch (e) {
+      // Deleted while this upload was on its way: the session is gone, as for any other account request.
+      if ((e as Error).message === 'NO_ACCOUNT') return reply.code(401).send({ code: 'LOGIN_REQUIRED', server_time: deps.now() });
+      throw e;
+    }
     return reply.send({ sha256: parsed.sha256, bytes: parsed.png.length, width: parsed.width, height: parsed.height,
       updated_at, server_time: deps.now() });
   });

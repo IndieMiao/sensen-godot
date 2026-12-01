@@ -85,12 +85,13 @@ let pool: pg.Pool | undefined;
 beforeAll(async () => { if (DSN) { pool = new pg.Pool({ connectionString: DSN, max: 5 }); await migrate(pool); } });
 afterAll(async () => { await pool?.end(); });
 
-const makers: [string, boolean, (now: () => number) => Store][] = [
-  ['MemoryStore', true, now => new MemoryStore({ content, timezone: 'Asia/Shanghai', plot: plotFor(content), now, contentVersion: CV })],
-  ['PgStore', Boolean(DSN), now => new PgStore({ pool: pool!, content, contentVersion: CV, timezone: () => 'Asia/Shanghai', plot: plotFor(content), now })],
+/** [name, enabled, isPg, make]: only the PgStore group touches the PostgreSQL tables. */
+const makers: [string, boolean, boolean, (now: () => number) => Store][] = [
+  ['MemoryStore', true, false, now => new MemoryStore({ content, timezone: 'Asia/Shanghai', plot: plotFor(content), now, contentVersion: CV })],
+  ['PgStore', Boolean(DSN), true, now => new PgStore({ pool: pool!, content, contentVersion: CV, timezone: () => 'Asia/Shanghai', plot: plotFor(content), now })],
 ];
 
-for (const [name, enabled, makeStore] of makers) {
+for (const [name, enabled, isPg, makeStore] of makers) {
   describe.skipIf(!enabled)(`${name}: account avatar`, () => {
     let app: FastifyInstance;
     let store: Store;
@@ -99,7 +100,7 @@ for (const [name, enabled, makeStore] of makers) {
     const mailer: Mailer = { async sendCode(email, code, purpose) { mail.push({ email, code, purpose }); } };
 
     beforeEach(async () => {
-      if (pool) await truncateAll(pool);
+      if (isPg) await truncateAll(pool!);
       mail = [];
       clock = Date.UTC(2026, 11, 1, 2);
       store = makeStore(() => clock);
@@ -116,7 +117,7 @@ for (const [name, enabled, makeStore] of makers) {
     const put = (token: string, png: Buffer | string) => app.inject({ method: 'PUT', url: '/v1/users/me/avatar', headers: bearer(token),
       payload: { png_base64: typeof png === 'string' ? png : png.toString('base64') } });
     const get = (token: string) => app.inject({ method: 'GET', url: '/v1/users/me/avatar', headers: bearer(token) });
-    const rows = async () => pool ? Number((await pool.query('SELECT count(*) AS n FROM user_avatars')).rows[0].n) : null;
+    const rows = async () => Number((await pool!.query('SELECT count(*) AS n FROM user_avatars')).rows[0].n);
 
     it('stores the uploaded avatar and returns it on another device of the same account', async () => {
       const ada = await register('ada@example.com');
@@ -149,7 +150,7 @@ for (const [name, enabled, makeStore] of makers) {
       const fetched = (await get(ada.token)).json();
       expect(Buffer.from(fetched.png_base64, 'base64').equals(second)).toBe(true);
       expect(fetched.updated_at).toBe(clock);
-      if (pool) expect(await rows()).toBe(1);
+      if (isPg) expect(await rows()).toBe(1);
     });
 
     it('reads only one\'s own avatar: another account sees its own, guests and strangers are refused', async () => {
@@ -196,20 +197,34 @@ for (const [name, enabled, makeStore] of makers) {
       await put(ada.token, makePng(64, 64));
       const bob = await register('bob@example.com');
       await put(bob.token, makePng(64, 64));
-      if (pool) expect(await rows()).toBe(2);
+      if (isPg) expect(await rows()).toBe(2);
       const gone = await app.inject({ method: 'DELETE', url: '/v1/users/me', headers: bearer(ada.token), payload: { password: 'correct horse' } });
       expect(gone.json()).toMatchObject({ ok: true, deleted: true });
       expect(await store.userAvatar(ada.user_id)).toBeNull();
       expect(await store.userAvatar(bob.user_id)).not.toBeNull();
-      if (pool) expect(await rows()).toBe(1);
+      if (isPg) expect(await rows()).toBe(1);
       // Off-app deletion (email + password) takes it too.
       const web = await app.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'bob@example.com', password: 'correct horse' } });
       expect(web.json()).toMatchObject({ ok: true, deleted: true });
       expect(await store.userAvatar(bob.user_id)).toBeNull();
-      if (pool) expect(await rows()).toBe(0);
+      if (isPg) expect(await rows()).toBe(0);
       // A new account with the same address starts without one.
       const fresh = await register('ada@example.com');
       expect((await get(fresh.token)).statusCode).toBe(404);
+      // Writing for an account that is gone fails as NO_ACCOUNT (PostgreSQL: the foreign key), never storing a row.
+      await expect(store.putUserAvatar(ada.user_id, { png: makePng(64, 64), sha256: 'x', updated_at: clock })).rejects.toThrow('NO_ACCOUNT');
+      expect(await store.userAvatar(ada.user_id)).toBeNull();
+    });
+
+    it('answers 401 when the account is deleted while its upload is on the way', async () => {
+      const ada = await register('ada@example.com');
+      const put0 = store.putUserAvatar.bind(store);
+      store.putUserAvatar = async () => { throw new Error('NO_ACCOUNT'); };
+      try {
+        const raced = await put(ada.token, makePng(64, 64));
+        expect(raced.statusCode).toBe(401);
+        expect(raced.json().code).toBe('LOGIN_REQUIRED');
+      } finally { store.putUserAvatar = put0; }
     });
   });
 }

@@ -312,10 +312,11 @@ func _sync_guest() -> void:
 	var photo := AvatarPhoto.service()
 	if photo != null and net != null and net.account.signed_in(): photo.sync()
 
-## SEN-C-322: a new avatar photo (an outfit saved, or the account's photo taken from the server) in the account chip.
+## SEN-C-322: a new avatar photo (an outfit saved, or the account's photo taken from the server) in the account chip;
+## null (none any more): the stand-in portrait.
 func _show_photo(texture: Texture2D) -> void:
 	var face := _avatar.get_node_or_null("Face") as TextureRect if _avatar != null else null
-	if face != null and texture != null: face.texture = texture
+	if face != null: face.texture = texture if texture != null else load(AVATAR_IMAGE)
 
 func _own_farm_entry() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/own_farm", false))

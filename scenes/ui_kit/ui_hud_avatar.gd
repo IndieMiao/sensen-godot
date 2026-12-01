@@ -50,9 +50,12 @@ func _ready() -> void:
 		if photo.texture != null: _show_photo(photo.texture)
 	UiMotion.press_feedback(self)
 
-## The saved look's photo, cut round, in the inner disc.
+## The saved look's photo, cut round, in the inner disc; null (no photo any more): the account glyph.
 func _show_photo(texture: Texture2D) -> void:
-	if portrait == null or texture == null: return
+	if portrait == null: return
+	if texture == null:
+		_show_glyph()
+		return
 	portrait.texture = AvatarPhoto.round_texture(texture)
 	portrait.modulate = Color.WHITE
 	portrait_ready.emit()

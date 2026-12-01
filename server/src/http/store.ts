@@ -108,7 +108,7 @@ export interface Store extends RealtimePersistence {
   /** 删账号：用户行、账号玩家及其农场 / token / 命令 / 快照 / 联机状态全部级联；写墓碑。 */
   deleteUser(userId: string, tombstone: DeletionRecord): Promise<boolean>;
   deletion(userId: string): Promise<DeletionRecord | null>;
-  /** 账号头像图（C-322）：每个账号只留一张，新的覆盖旧的；删号随账号一起删。 */
+  /** 账号头像图（C-322）：每个账号只留一张，新的覆盖旧的；删号随账号一起删。账号不存在时抛 Error('NO_ACCOUNT')。 */
   putUserAvatar(userId: string, avatar: UserAvatar): Promise<void>;
   userAvatar(userId: string): Promise<UserAvatar | null>;
 

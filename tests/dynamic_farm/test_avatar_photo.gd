@@ -5,7 +5,8 @@ extends SceneTree
 ## - a restart reads the photo from disk before anything draws (no glyph first, no new photo for the same look);
 ## - upload switch off: nothing is sent or asked, signed in or not;
 ## - switch on: a saved look's photo is PUT for the signed-in account; a failed upload is sent again on the next
-##   sync (start / sign-in); another account gets it too; a device with no saved look takes the account's photo (GET);
+##   sync (start / sign-in); another account gets it too; a device with no saved look takes the account's photo (GET),
+##   and drops it again when another account signs in there;
 ## - the PUT body is exactly the PNG on disk, at most upload_max_bytes.
 const USER := "c322_photo_test"
 const OTHER_USER := "c322_new_device"
@@ -194,6 +195,17 @@ func _run() -> void:
 	device.sync()
 	await settle(device)
 	verify(t.requests.size() == 4, "asked once per account")
+	# —— another account on that device: the previous account's picture is not shown for it ——
+	sign_in(net, "acct-3")
+	fetched.clear()
+	t.responses.append({"status": 404, "json": {"code": "NO_AVATAR"}})
+	device.sync()
+	await settle(device)
+	verify(fetched.size() >= 2 and fetched[0] == null, "another account: the previous account's picture is dropped at once")
+	verify(device.source() == "default" and device.texture != null
+		and not _near(device.texture.get_image().get_pixel(10, 10), Color(0.1, 0.2, 0.9, 1.0)),
+		"the look worn here is photographed instead")
+	verify(t.requests.size() == 5 and str(t.requests[4].method) == "GET", "and that account's own picture is asked for")
 	device.queue_free()
 	await frames(1)
 
@@ -204,7 +216,7 @@ func _run() -> void:
 	root.add_child(quiet)
 	await frames(4)
 	await settle(quiet)
-	verify(t.requests.size() == 4 and quiet.source() == "default", "switch off on a new device: nothing asked, the default look's photo")
+	verify(t.requests.size() == 5 and quiet.source() == "default", "switch off on a new device: nothing asked, the default look's photo")
 	quiet.queue_free()
 	await frames(1)
 

@@ -16,7 +16,8 @@ extends Node
 ## switch is off this sends and asks nothing.
 ##
 ## Files, per Avatar.user_id: photo_<id>.png and photo_<id>.json ({outfit_key, source: saved | default | remote,
-## uploaded: {account user_id: sha256 of the PNG}}).
+## uploaded: {account user_id: sha256 of the PNG}, account: whose server picture a `remote` one is}). Signing in to
+## another account drops a `remote` picture of the previous one before anything else.
 
 signal changed(texture: Texture2D)
 ## A sync with the server finished: what it did ("uploaded", "fetched", "none", or an error code).
@@ -205,13 +206,14 @@ func _render(config: AvatarConfig) -> Image:
 	captures += 1
 	return image
 
-func _store(image: Image, key: String, from: String, uploaded := {}) -> void:
+func _store(image: Image, key: String, from: String, uploaded := {}, account := "") -> void:
 	var bytes := image.save_png_to_buffer()
 	if bytes.is_empty(): return
 	if DirAccess.make_dir_recursive_absolute(dir) not in [OK, ERR_ALREADY_EXISTS]: return
 	if not _write(_png_path(), bytes): return
 	png = bytes
 	_meta = {"outfit_key": key, "source": from, "uploaded": uploaded}
+	if not account.is_empty(): _meta["account"] = account
 	_write(_meta_path(), JSON.stringify(_meta, "\t").to_utf8_buffer())
 	texture = ImageTexture.create_from_image(image)
 	changed.emit(texture)
@@ -254,6 +256,8 @@ func sync() -> void:
 		while _capturing: await get_tree().process_frame
 		var account_id := _account_id()
 		if account_id.is_empty(): break
+		# Another account's picture from the server is not this one's: back to the look worn here first.
+		if source() == "remote" and str(_meta.get("account", "")) != account_id: await _drop_remote()
 		if upload_due(): result = await _upload(account_id)
 		elif source() != "saved" and not _fetched_for.has(account_id): result = await _fetch(account_id)
 		if not _sync_again: break
@@ -284,8 +288,19 @@ func _fetch(account_id: String) -> String:
 	var image := Image.new()
 	if bytes.is_empty() or image.load_png_from_buffer(bytes) != OK or image.is_empty(): return "INVALID_IMAGE"
 	image.convert(Image.FORMAT_RGBA8)
-	_store(image, outfit_key(_avatar().load_outfit()), "remote", {account_id: _sha(image.save_png_to_buffer())})
+	_store(image, outfit_key(_avatar().load_outfit()), "remote", {account_id: _sha(image.save_png_to_buffer())}, account_id)
 	return "fetched"
+
+## Forgets a picture taken from the server for another account and photographs the look worn on this device.
+## Until that photo exists (or where nothing renders) the places show their stand-in (`changed` with null).
+func _drop_remote() -> void:
+	for path in [_png_path(), _meta_path()]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	_meta = {}
+	texture = null
+	png = PackedByteArray()
+	changed.emit(null)
+	await take(_avatar().load_outfit())
 
 func _account_id() -> String:
 	if net == null or net.account == null or not net.account.signed_in(): return ""

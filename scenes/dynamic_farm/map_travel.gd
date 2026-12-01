@@ -443,10 +443,10 @@ func _make_token() -> Control:
 	face.add_child(picture)
 	return t
 
-## SEN-C-322: a new avatar photo in the avatar.
+## SEN-C-322: a new avatar photo in the avatar; null (none any more): the stand-in portrait.
 func _show_photo(texture: Texture2D) -> void:
 	var picture := token.get_node_or_null("Face/Picture") as TextureRect if token != null else null
-	if picture != null and texture != null: picture.texture = texture
+	if picture != null: picture.texture = texture if texture != null else load(AVATAR_IMAGE)
 
 ## T-06's walking time: walk_base_s + walk_per_km_s × km, between walk_min_s and walk_max_s; in ms.
 static func walk_ms(c: Dictionary, km: float) -> float:

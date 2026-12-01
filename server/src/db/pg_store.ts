@@ -379,12 +379,15 @@ export class PgStore implements Store {
       source: row.source, apple_revocation: row.apple_revocation } as DeletionRecord;
   }
 
-  /** 一个账号一行，新的覆盖旧的；users 删除时级联（schema.sql user_avatars）。 */
+  /** 一个账号一行，新的覆盖旧的；users 删除时级联（schema.sql user_avatars）。账号已删回 NO_ACCOUNT。 */
   async putUserAvatar(userId: string, avatar: UserAvatar) {
     await this.d.pool.query(
       `INSERT INTO user_avatars (user_id, png, sha256, updated_at) VALUES ($1,$2,$3,$4)
          ON CONFLICT (user_id) DO UPDATE SET png = EXCLUDED.png, sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at`,
-      [userId, avatar.png, avatar.sha256, avatar.updated_at]);
+      [userId, avatar.png, avatar.sha256, avatar.updated_at]).catch((e: { code?: string }) => {
+      // The account was deleted between the session check and the write (foreign key): the same as MemoryStore.
+      throw e.code === '23503' ? new Error('NO_ACCOUNT') : e;
+    });
   }
   async userAvatar(userId: string) {
     const r = await this.d.pool.query('SELECT png, sha256, updated_at FROM user_avatars WHERE user_id = $1', [userId]);
