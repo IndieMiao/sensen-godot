@@ -70,6 +70,10 @@ lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=2
 ; 28.6 -> 44 FPS), as much as dropping the glow. Bilinear differs only along the bake's seams.
 lightmapping/lightmap_gi/use_bicubic_filter=false
 textures/vram_compression/import_etc2_astc=true
+; SEN-C-289: save the pipeline cache whenever it grows. At the default (each 3 MB more, else only on a clean exit, which
+; Android seldom gives) it was never saved (logcat "Startup PSO cache (0.0 MiB)"), so every cold start compiled each
+; material's pipelines again on its first draw: 0.15-0.35 s of the test tablet's main thread each, seconds on a phone.
+rendering_device/pipeline_cache/save_chunk_size_mb=0.0
 
 [sensen]
 
