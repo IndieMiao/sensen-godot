@@ -199,7 +199,7 @@ func _status_messages() -> Array:
 		"Enter the 6-digit code.", "A new code is on its way.", "If this email has an account, a code is on its way.",
 		"Pick month, day and year, or leave the birthday empty.", "Profile saved.", "Password changed."]
 	for code in ["INVALID_EMAIL", "WEAK_PASSWORD", "EMAIL_TAKEN", "INVALID_CREDENTIALS", "CODE_INVALID", "CODE_EXPIRED",
-			"CODE_LOCKED", "CODE_COOLDOWN", "RATE_LIMITED", "LOGIN_REQUIRED", "INVALID_NAME", "INVALID_GENDER",
+			"CODE_LOCKED", "CODE_COOLDOWN", "RATE_LIMITED", "LOGIN_REQUIRED", "INVALID_NAME", "NAME_NOT_ALLOWED", "INVALID_GENDER",
 			"INVALID_BIRTH_DATE", "UNDER_AGE", "SAME_PASSWORD", "PASSWORD_MISMATCH", "TRANSPORT", "EMAIL_IN_USE",
 			"GOOGLE_NO_ACCOUNT", "GOOGLE_UNAVAILABLE", "GOOGLE_OFF", "APPLE_UNAVAILABLE", "APPLE_FAILED", "GOOGLE_FAILED", "UNKNOWN"]:
 		out.append(AccountSession.describe(code))

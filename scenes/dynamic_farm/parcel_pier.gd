@@ -48,7 +48,9 @@ const ARRIVE_M := 0.15
 ## A diagonal step's length in cells.
 const DIAGONAL := 1.4142135623730951
 const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
-const ZOOM_RANGE := Vector2(0.8, 1.4)
+## The pinch's zoom range (ElasticZoom.value, > 1 closer): the camera's size from 0.8 to 1.4 times the walking view, the
+## farm's own reach (dynamic_farm.gd), now with the farm's direction too (C-296).
+const ZOOM_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.8)
 ## The P0 pond's float and line at the walking scale.
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
@@ -435,12 +437,18 @@ func _process(dt: float) -> void:
 	_refresh_wait()
 
 func _place_camera() -> void:
-	cam.size = _normal_size * _zoom
+	# The pinch's zoom is > 1 closer (ElasticZoom.value): fingers apart bring the deck closer, as on the farm and in the
+	# room (C-296: it was multiplied in, the other way round).
+	cam.size = view_size(_normal_size, _zoom)
 	CameraRules.place(cam, _focus)
 	CameraRules.fit_ground_depth(cam, water_y - 0.5, 5.0)
 
 func _set_zoom(z: float) -> void:
 	_zoom = z
+
+## The camera's size at a pinch zoom (ElasticZoom.value, > 1 closer): smaller as the zoom grows.
+static func view_size(normal: float, zoom: float) -> float:
+	return normal / maxf(zoom, 0.01)
 
 # ---------------------------------------------------------------- input
 func p0_joystick(v: Vector2) -> void:
