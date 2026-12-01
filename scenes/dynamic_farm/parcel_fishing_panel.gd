@@ -26,7 +26,7 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 ## The tier names in the result line, as P0's rarity names.
-const TIERS := ["Common", "Fine", "Rare"]
+const TIERS := ["Common", "Fine", "Rare", "Legendary"]
 ## Player-visible lines as PM finalised them on C-232#28 (C-45: short, no working shown).
 const LINES := {
 	"ready": "Cast when you are ready.",
