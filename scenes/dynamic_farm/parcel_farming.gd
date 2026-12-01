@@ -475,9 +475,14 @@ func _gather_action(index: int) -> Dictionary:
 
 ## C-236 (SEN-Q-345 Q4): how the yard obstacle on `cell` is cleared (tree, bush, rock, weed), "" when it is none.
 func core_kind(cell: Vector2i) -> String:
+	return str(GatherFx.core(core_role(cell)).get("kind", ""))
+
+## The core layout role of the yard obstacle on `cell` (weed, stone, bush, tree), "" when it is none. C-290: the clear
+## command names it, so the server prices it and gives its drop (`economy.clear_drops`).
+func core_role(cell: Vector2i) -> String:
 	var anchor = _obstacles.get(cell)
 	if anchor == null or not _anchors.has(anchor): return ""
-	return str(GatherFx.core(str(_core_plan.layout[_anchors[anchor]].get("role", ""))).get("kind", ""))
+	return str(_core_plan.layout[_anchors[anchor]].get("role", ""))
 
 ## The key's verb word: Chop / Break / Pick / Pull for gathering and clearing (C-236, SEN-Q-345 Q1), else VERBS.
 func verb_label(action: Dictionary) -> String:
@@ -523,6 +528,9 @@ func _refresh_key() -> void:
 	if current.get("verb") == "clear":
 		var kind := core_kind(target)
 		if not kind.is_empty(): current.kind = kind
+		# C-290: the role rides on the command (its Energy on the key, its drop from the server) when the rules give one.
+		var role := core_role(target)
+		if not ParcelFarm.clear_drop(rules, role).is_empty(): current.command.role = role
 	_marker.visible = not current.is_empty()
 	_keys.set_shown(_marker.visible or farm.is_empty())   # MS-23
 	key_cost = 0
@@ -923,8 +931,11 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 		if index >= 0:
 			var item: Dictionary = _core_plan.layout[index]
 			var hits := int(GatherFx.core(str(item.get("role", ""))).get("hits", 1))
+			# C-290: the role's drop (Timber, Stone) pops from it as an outer object's does; a weed's herb is pulled.
+			var drop_item := str(ParcelFarm.clear_drop(rules, action.command.get("role")).get("item", ""))
 			var outcome := await strike_down({"key": "core:%s" % ParcelFarm.key(anchor), "model": item.asset, "kind": action.kind,
-				"hits": hits, "rest": item.transform, "drawn": _core_drawn.get(index, []), "cells": cells, "outer": -1, "item": ""}, action.command)
+				"hits": hits, "rest": item.transform, "drawn": _core_drawn.get(index, []), "cells": cells, "outer": -1,
+				"item": drop_item}, action.command)
 			job = null
 			return outcome
 	# C-151: Fill and Water play C-153's pail actions, as long as they last (the scene's labour_seconds).
@@ -980,7 +991,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 			if gained > 0: gains[id] = gained
 		result["gains"] = gains
 		if not announce: return result
-		if command.type in ["harvest", "gather"]: announce_gains(gains, _gain_screen(command))
+		if command.type in ["harvest", "gather", "clear_obstacle"]: announce_gains(gains, _gain_screen(command))
 		var cost := ParcelFarm.energy_cost(rules, command)
 		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["rest", "eat"] else 0, _gain_screen(command))
 	elif result.get("code") == "NO_ENERGY":

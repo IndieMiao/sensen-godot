@@ -28,7 +28,6 @@ extends RefCounted
 ## and words the Harvest and gather lines by what its key shows (walk up first, then press); copy for PM per C-45.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
-const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const BLUEPRINT := "blueprint_cottage"
 const SEED := "seed_carrot"
 const CROP := "crop_carrot"
@@ -127,13 +126,11 @@ static func step(farm: Dictionary, now_ms: int, finished := false) -> String:
 	if stage(farm, now_ms) in ["harvest", "sell"] and not gathered_once(farm): return "gather"
 	return step_past_water(farm, now_ms)
 
-## C-287: the farm has gathered: a gathering still growing back (`gathered`, kept a day), or something gathered in the bag.
+## C-287: the farm has gathered round its yard: a gathering still growing back (`gathered`, kept a day). Timber, Stone or
+## Wild Herb in the bag do not count: since C-290 clearing the yard's obstacles gives them too, and the step teaches the
+## trees and rocks round the yard (SEN-C-285 G03). A farm still before its first sale a day after gathering is taught again.
 static func gathered_once(farm: Dictionary) -> bool:
-	if not (farm.get("gathered", {}) as Dictionary).is_empty(): return true
-	var bag: Dictionary = farm.get("bag", {})
-	for source: Dictionary in Gather.rules().get("sources", {}).values():
-		if int(bag.get(str(source.get("item", "")), 0)) > 0: return true
-	return false
+	return not (farm.get("gathered", {}) as Dictionary).is_empty()
 
 ## The step `step` teaches once no ripe or dry carrot asks first (C-151): the phone's task list (C-107) has no row for
 ## the well and the water, so it reads its rows from `stage`, which this follows.
