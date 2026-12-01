@@ -938,7 +938,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
-        // 在码头沿边（C-232）：服务端没有码头几何，“人在码头”由客户端限定；结果由服务端定（fishing.ts）。
+        // 在码头沿边（C-232）：“人在码头”由客户端限定；结果由服务端定（fishing.ts）。C-297：投竿站的位置按 fishing.pier 核实离水够近。
         const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
         if (refusal) return refusal;
         break;
