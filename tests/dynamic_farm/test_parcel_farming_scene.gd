@@ -20,6 +20,9 @@ extends SceneTree
 ## C-141: crop sway is on; walking into the ripe carrot with the stick shakes it once, away from the player; standing in
 ## it shakes nothing more; the shake ends 1.2 s on.
 ## C-265: a still field is not redrawn; a change to the save or a carrot's next stage redraws it.
+## C-307: the entry sends the yard map, kept with the save; ten days on, the entry brings what came up, drawn in its own
+## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
+## a refresh due while the farm is open is settled on the device as the next entry settles it.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -30,6 +33,7 @@ const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 ## Pixels the quick bar's global rect may sit off its rest after M-16's slide back (C-147). Control only refreshes its
 ## cached global transform when the position moves by more than is_equal_approx (relative 1e-5, about 0.006 px at
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
@@ -110,10 +114,67 @@ func _run() -> void:
 	await _barn_key_and_cold_milk()
 	await _older_dataset_claim()
 	await _release_named_on_enter()
+	await _regrowth()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("PARCEL_FARMING_SCENE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _regrowth() -> void:
+	var own_dir := dir + "_regrow"
+	var store := LocalStore.new(raw.block_id, own_dir)
+	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
+	var farming := await _open(store)
+	var yard := Regrow.map_of(farming._data, farming._path, farming._core_plan.layout)
+	var saved: Dictionary = store._load().farm
+	_check(saved.get("yard") == yard, "regrowth: the entry keeps the yard map")
+	_check(saved.has("regrow") and saved.get("wild", {}).is_empty(), "regrowth: the first entry only notes the period")
+	scene.queue_free()
+	await process_frame
+	shift[0] += 10 * 86400000
+	farming = await _open(store)
+	var wild: Dictionary = farming.farm.get("wild", {})
+	_check(wild.size() >= 20, "regrowth: ten days away bring things up (%d)" % wild.size())
+	_check(farming._wild_items.size() == wild.size() and farming._wild_root.get_child_count() > 0, "regrowth: drawn in their own layer")
+	var solid: Dictionary = farming.wild_solid_cells()
+	_check(not solid.is_empty(), "regrowth: some block the way")
+	var blocked := 0
+	for at: Vector2i in solid:
+		if not scene._walk.clear_position(scene._walk.point(at)): blocked += 1
+	_check(blocked == solid.size(), "regrowth: the solid ones block the walk (%d of %d)" % [blocked, solid.size()])
+	var cells: Dictionary = farming.obstacle_cells()
+	_check(wild.keys().all(func(k): return cells.has(ParcelFarm.parse_key(k))), "regrowth: no building goes on them")
+	var key: String = wild.keys()[0]
+	var kind: String = wild[key].k
+	farming.pick(ParcelFarm.parse_key(key))
+	for _i in 3: await process_frame
+	var command: Dictionary = farming.current.get("command", {})
+	_check(command == {"type": "clear_wild", "cell": key, "kind": kind}, "regrowth: the key clears it: %s" % [command])
+	_check(farming.verb_label(farming.current) in ["Pull", "Chop", "Break"], "regrowth: the key reads %s" % farming.verb_label(farming.current))
+	var role: String = farming.wild_role(kind)
+	var drop := ParcelFarm.clear_drop(farming.rules, role)
+	var before := int(farming.farm.bag.get(drop.item, 0))
+	var result: Dictionary = await farming.send(command)
+	_check(result.get("ok", false) and not farming.farm.wild.has(key) and not farming._wild_items.has(ParcelFarm.parse_key(key)),
+		"regrowth: cleared and gone from the art")
+	_check(int(farming.farm.bag.get(drop.item, 0)) == before + int(drop.amount), "regrowth: %s gives %s" % [kind, drop.item])
+	# A period passes with the farm open: the device settles it; the next entry settles the same.
+	var at := int(farming.farm.regrow.at)
+	farming._clock_offset_ms += 8 * 3600000
+	var deadline := Time.get_ticks_msec() + 3000
+	while int(farming.farm.regrow.at) == at and Time.get_ticks_msec() < deadline: await process_frame
+	_check(int(farming.farm.regrow.at) == at + 1, "regrowth: the open farm settles the next period")
+	var local: Dictionary = farming.farm.get("wild", {}).duplicate(true)
+	_check(farming._wild_items.size() == local.size(), "regrowth: and draws it")
+	scene.queue_free()
+	await process_frame
+	shift[0] += 8 * 3600000
+	farming = await _open(store)
+	_check(farming.farm.get("wild", {}) == local, "regrowth: the entry's settlement is the device's")
+	scene.queue_free()
+	await process_frame
+	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
+	DirAccess.remove_absolute(own_dir)
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)

@@ -11,6 +11,8 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 var client: ApiClient
 var block_id: String
 var dataset: String
+## C-307: the yard map (ParcelRegrow.map_of) sent with the next entry, for the server's refresh; {} sends none.
+var yard := {}
 
 func _init(p_client: ApiClient, parcel_block_id: String, dataset_version: String) -> void:
 	client = p_client
@@ -20,8 +22,11 @@ func _init(p_client: ApiClient, parcel_block_id: String, dataset_version: String
 ## Names the dataset of the farm being opened, the one this store was made with (C-136#20; not a package-wide
 ## default): the server moves a claim made on an older registered dataset of the same community onto it, so an r4
 ## claim opens on r6 files; cell progress restarts (Q-168). Opening a claim on its own dataset moves nothing.
+## C-307: with `yard` set, the yard map goes too; the server keeps it for this dataset and settles the refresh.
 func enter() -> Dictionary:
-	return _result(await _call("/parcels/mine/enter", {"dataset_version": dataset}), true)
+	var body := {"dataset_version": dataset}
+	if not yard.is_empty(): body.yard = yard
+	return _result(await _call("/parcels/mine/enter", body), true)
 
 ## The farm without entering it (C-31 `GET /parcels/mine`): no welcome gift. The market and the
 ## carpenter on the map read it this way (C-59).

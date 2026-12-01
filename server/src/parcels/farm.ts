@@ -76,6 +76,12 @@
  * 存档 kitchen（锅、厨房升级、开锅序号、当天吃菜的记录）是在 v1 上追加的可选字段：旧存档没有时按空厨房读，版本号不变。
  * 厨房升级（SEN-C-225，0.4.7，见 kitchen.ts）：buy_kitchen_upgrade 在 Scott 处买调料架、保温柜、厨房扩建（等级、木材石头、金币），
  * 买到就装好；有保温柜后出锅的菜先进柜（kitchen.cabinet），eat from: 'cabinet' 吃柜里的、cabinet_take 拿进背包。都不花体力。
+ *
+ * 资源自动刷新（C-307，0.4.8，见 regrow.ts）：每批命令开头先结算到 now（settleFarm）：按院子格局（yard，客户端进农场时报）
+ * 每 8 小时刷杂草、草丛、树苗、石头、树枝（wild），树苗长成小树、大树，大树撒种，草丛蔓延；空着的耕地 72 小时退回普通地
+ * （idle 记每格从什么时候空着：开垦、收获时记下，播种时去掉）。clear_wild 清掉一格刷出来的东西，体力和掉落按它的清理类别
+ * （C-290 的 economy.clear_drops），不占 cleared_drops 的次数。建筑、开垦不能压刷出来的东西（CELL_OCCUPIED）。
+ * yard、wild、regrow、idle 都是在 v1 上追加的可选字段：旧存档没有时按没刷过读；换数据集时 yard、wild、idle 清空。
  */
 import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -83,6 +89,7 @@ import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { markIdle, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -176,6 +183,14 @@ export interface ParcelFarmState {
   fishing?: FishingState;
   /** C-290：清院子杂物给过几次掉落，按类（economy.clear_drops 的键）；没清出过掉落的存档没有这一项。 */
   cleared_drops?: Record<string, number>;
+  /** C-307：客户端报的院子格局（核心区、保护通道、原有杂物，regrow.ts）；没报过的存档没有。 */
+  yard?: YardMap;
+  /** C-307：刷出来的东西，格 → 类和这一段从哪个时段开始。 */
+  wild?: Record<string, WildState>;
+  /** C-307：刷新结算到哪个时段、从哪个时段起冒新东西。 */
+  regrow?: RegrowState;
+  /** C-307：空着的耕地从什么时候空着（服务端时间）。 */
+  idle?: Record<string, number>;
 }
 
 export type FarmCommand =
@@ -184,6 +199,8 @@ export type FarmCommand =
   | { type: 'place_building'; building: string; x: number; y: number; rotation: number }
   /** C-290：role 是这格杂物的类（weed / bush / tree / stone），决定体力和掉落；旧客户端不报，按 costs.clear_obstacle、不掉东西。 */
   | { type: 'clear_obstacle'; cell: string; role?: string }
+  /** C-307：清掉一格刷出来的东西；kind 是客户端看到的类（体力按它报价），和存档不符（长大了）就拒绝 WILD_CHANGED。 */
+  | { type: 'clear_wild'; cell: string; kind: string }
   | { type: 'till'; cell: string }
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
@@ -220,6 +237,8 @@ export interface FarmContext {
   parcel_id: string;
   /** C-241：投竿种子的服务端随机来源（0 到 2^32-1，routes.ts 传密码学随机数）；不传时按地块、时间、第几竿算（fishing.ts castSeed）。 */
   cast_seed?: () => number;
+  /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
+  claimed_at?: number;
 }
 
 export type FarmOutcome =
@@ -266,6 +285,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     const given = map(s.cleared_drops);
     s.cleared_drops = Object.fromEntries(Object.entries(given).filter(([, n]) => Number.isInteger(n) && n >= 0));
   }
+  // C-307：有就按 regrow.ts 的形状读，不成形的丢掉；没有就不补。
+  regrowFieldsOf(s);
   return s;
 }
 
@@ -371,6 +392,10 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
   s.tilled = [];
   s.crops = {};
   s.gathered = {};
+  // C-307：格局和刷出来的东西都是按格子记的，换了数据集就清空（客户端进新数据集时重新报格局）；结算进度保留。
+  delete s.yard;
+  delete s.wild;
+  delete s.idle;
   return s;
 }
 
@@ -435,6 +460,10 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
       case 'till': case 'harvest': case 'water':
         if (!parseCell(c.cell)) return null;
         out.push({ type: c.type, cell: c.cell as string });
+        break;
+      case 'clear_wild':
+        if (!parseCell(c.cell) || typeof c.kind !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(c.kind)) return null;
+        out.push({ type: 'clear_wild', cell: c.cell as string, kind: c.kind });
         break;
       case 'sow':
         if (!parseCell(c.cell) || typeof c.crop !== 'string' || c.crop.length > 64) return null;
@@ -530,8 +559,16 @@ function footprint(h: Placed): string[] {
 }
 
 /** 所有建筑占的格；except 是不算在内的那栋（C-229 移动时它自己）。 */
-const buildingCells = (s: ParcelFarmState, except?: number): Set<string> =>
+export const buildingCells = (s: ParcelFarmState, except?: number): Set<string> =>
   new Set(s.buildings.filter(b => b.id !== except).flatMap(footprint));
+
+/**
+ * C-307：刷新和空耕地退回结算到 now（regrow.ts settleRegrow）。parcelId 是掷数用的地块编号；claimedAt 见 FarmContext。
+ * 就地修改 s（withEconomy 之后的副本），改了返回 true。
+ */
+export function settleFarm(rules: ParcelRules, s: ParcelFarmState, now: number, parcelId: string, claimedAt?: number): boolean {
+  return settleRegrow(rules, s, now, parcelId, buildingCells(s), claimedAt);
+}
 
 /** 格子在哪栋建筑下面。 */
 const underBuilding = (s: ParcelFarmState, cell: string): boolean => buildingCells(s).has(cell);
@@ -553,7 +590,8 @@ function spotRefusal(s: ParcelFarmState, building: Placed, except?: number): { c
   const overlap = overlapped(s, f, except);
   if (overlap.length) return { code: 'BUILDING_OVERLAP', detail: { cells: overlap } };
   const mine = new Set(f);
-  const covered = [...s.tilled, ...Object.keys(s.crops)].filter(cell => mine.has(cell));
+  // C-307：刷出来的东西也不能压（先清掉）。
+  const covered = [...s.tilled, ...Object.keys(s.crops), ...Object.keys(s.wild ?? {})].filter(cell => mine.has(cell));
   if (covered.length) return { code: 'CELL_OCCUPIED', detail: { cells: [...new Set(covered)].sort() } };
   return null;
 }
@@ -570,6 +608,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   const eco = rules.economy;
   settleEnergy(rules, s, now);
   settleBoard(rules, s, now);
+  // C-307：刷新和空耕地退回补到 now（地块编号来自 token 查到的那一行；没有 ctx 时不刷）。
+  if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
     const cost = energyCost(rules, c);
@@ -658,13 +698,27 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         }
         break;
       }
+      case 'clear_wild': {
+        // C-307：服务端自己记着刷出来的东西，类别、体力、掉落都按存档；客户端看到的类不对（长大了）就拒绝，不按旧价收体力。
+        const w = s.wild?.[c.cell];
+        if (!w) return fail('NO_WILD', { cell: c.cell });
+        if (w.k !== c.kind) return fail('WILD_CHANGED', { kind: w.k });
+        const role = wildClearOf(rules, w.k);
+        const drop = role === null ? null : clearDropOf(rules, role);
+        if ((refused = pay())) return refused;
+        delete s.wild![c.cell];
+        if (drop) s.bag[drop.item] = (s.bag[drop.item] ?? 0) + drop.amount;
+        break;
+      }
       case 'till':
         if (!(s.bag[rules.till_tool] > 0)) return fail('NO_TOOL', { item: rules.till_tool });
-        if (underBuilding(s, c.cell)) return fail('CELL_OCCUPIED', { cells: [c.cell] });
+        if (underBuilding(s, c.cell) || s.wild?.[c.cell]) return fail('CELL_OCCUPIED', { cells: [c.cell] });
         if (s.tilled.includes(c.cell)) return fail('ALREADY_TILLED');
         if (s.tilled.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         if ((refused = pay())) return refused;
         s.tilled.push(c.cell);
+        // C-307：开垦的那一刻起算空着。
+        if (rules.regrow) markIdle(s, c.cell, now);
         break;
       case 'sow': {
         const rule = rules.crops[c.crop];
@@ -676,6 +730,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         take(s.bag, rule.seed, 1);
         // C-151：播下是干土，不计时，浇过水才开始长。
         s.crops[c.cell] = { crop: c.crop, planted_at: now, ripe_at: NEVER, watered_at: null };
+        // C-307：种上了就不算空着。
+        if (s.idle) delete s.idle[c.cell];
         break;
       }
       case 'draw_water': {
@@ -707,6 +763,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (isDry(crop)) return fail('NOT_WATERED');
         if (now < crop.ripe_at) return fail('NOT_RIPE', { ripe_at: crop.ripe_at });
         delete s.crops[c.cell];
+        // C-307：收完从这一刻起算空着。
+        if (rules.regrow) markIdle(s, c.cell, now);
         const amount = rules.crops[crop.crop]?.yield ?? 1;
         s.bag[crop.crop] = (s.bag[crop.crop] ?? 0) + amount;
         break;

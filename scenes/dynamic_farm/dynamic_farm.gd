@@ -570,8 +570,9 @@ func cancel_placement() -> void:
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
 ## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
 func _walk_blocked(obstacles: Dictionary, farm := {}) -> Dictionary:
+	# C-307: with the yard's refreshed stones, twigs and trees.
 	return Building.solid(_plan.core_obstacles.layout, obstacles).merged(_walk.reserved) \
-		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm))
+		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm)).merged(_farming.wild_solid_cells())
 
 ## Building.reason's `taken` and `walk_blocked` with every core obstacle cleared (C-175: what clearing would allow).
 func _cleared(farm := {}) -> Dictionary:
