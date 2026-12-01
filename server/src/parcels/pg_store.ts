@@ -48,15 +48,28 @@ export class PgParcelStore implements ParcelStore {
     return { kind: 'parcel_taken' };
   }
 
+  /**
+   * 按区域查询时另取算地图微缩模型要的几项（C-312）：数据集、已开垦格数、buildings 和旧存档的 house，
+   * 不把整份存档（背包、委托板、厨房……）读出来。按编号查询不取。
+   */
   async owners(communityId: string, layer: number, query: OwnerQuery) {
-    const select = `SELECT c.parcel_id, c.player_id, u.display_name FROM parcel_claims c
+    const from = `FROM parcel_claims c
       JOIN players p ON p.id = c.player_id LEFT JOIN users u ON u.id = p.user_id
       WHERE c.community_id = $1 AND c.layer = $2`;
     const r = 'ids' in query
-      ? await this.pool.query(`${select} AND c.parcel_id = ANY($3::text[]) ORDER BY c.parcel_id`, [communityId, layer, query.ids])
-      : await this.pool.query(`${select} AND c.center_lng BETWEEN $3 AND $5 AND c.center_lat BETWEEN $4 AND $6 ORDER BY c.parcel_id LIMIT $7`,
+      ? await this.pool.query(`SELECT c.parcel_id, c.player_id, u.display_name ${from} AND c.parcel_id = ANY($3::text[]) ORDER BY c.parcel_id`,
+        [communityId, layer, query.ids])
+      : await this.pool.query(
+        `SELECT c.parcel_id, c.player_id, u.display_name, c.dataset_version,
+           CASE WHEN jsonb_typeof(c.farm_state->'tilled') = 'array' THEN jsonb_array_length(c.farm_state->'tilled') ELSE 0 END AS tilled,
+           c.farm_state->'buildings' AS buildings, c.farm_state->'house' AS house
+         ${from} AND c.center_lng BETWEEN $3 AND $5 AND c.center_lat BETWEEN $4 AND $6 ORDER BY c.parcel_id LIMIT $7`,
         [communityId, layer, ...query.bbox, query.limit]);
-    return r.rows.map(row => ({ parcel_id: row.parcel_id as string, player_id: row.player_id as string, nickname: (row.display_name ?? null) as string | null }));
+    return r.rows.map(row => ({
+      parcel_id: row.parcel_id as string, player_id: row.player_id as string, nickname: (row.display_name ?? null) as string | null,
+      ...('bbox' in query ? { mini: { dataset_version: row.dataset_version as string, tilled: Number(row.tilled), buildings: row.buildings ?? undefined,
+        house: row.house ?? null } } : {}),
+    }));
   }
 
   async updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome> {
