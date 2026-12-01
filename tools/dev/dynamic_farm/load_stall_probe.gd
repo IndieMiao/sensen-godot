@@ -1,0 +1,69 @@
+extends SceneTree
+## C-289: how long the main thread stalls while a parcel opens. Opens dynamic_farm_host.tscn on the given farm as the
+## map does (AppRouter.open_instance) and prints, once the parcel is ready, the time it took, the longest gap between two
+## frames (the loading indicator stands still that long) and frames with no loading layer up.
+##   godot --headless --path . --script res://tools/dev/dynamic_farm/load_stall_probe.gd -- <farm.json> [delay_ms] [own]
+## delay_ms (optional): the parcel's layout takes this much longer (dynamic_farm.LAYOUT_DELAY_SETTING), a slow device.
+## own: one's own parcel on the device save (LOCAL_SAVE_SETTING, user://: run it with a private HOME); ready once the
+## save is applied.
+const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
+const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
+const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
+var _last_us := 0
+var _gaps: Array[float] = []
+var _uncovered := 0
+var _ready_ms := -1.0
+var _up := false
+var _started_us := 0
+var _router: Node
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _frame() -> void:
+	var now := Time.get_ticks_usec()
+	if _last_us > 0: _gaps.append((now - _last_us) / 1000.0)
+	_last_us = now
+	if _ready_ms < 0 and _up_and_loaded(): _ready_ms = (now - _started_us) / 1000.0
+	if _ready_ms < 0 and not _covered(): _uncovered += 1
+
+## Up, its save applied on one's own parcel (or given up on).
+func _up_and_loaded() -> bool:
+	if not _up: return false
+	var farming = _router.top_instance().get("_view").get("_farming")
+	return farming == null or farming.loaded() or farming.unavailable
+
+## A loading layer (AppRouter's or the host's) is up.
+func _covered() -> bool:
+	if is_instance_valid(_router.get("_loading")): return true
+	var host: Node = _router.top_instance()
+	return host != null and is_instance_valid(host.get("_loading"))
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	var delay_ms := int(args[1]) if args.size() > 1 else 0
+	var own := args.size() > 2 and args[2] == "own"
+	ProjectSettings.set_setting(LAYOUT_DELAY_SETTING, delay_ms)
+	ProjectSettings.set_setting(LOCAL_SAVE_SETTING, own)
+	_started_us = Time.get_ticks_usec()
+	_router = root.get_node("AppRouter")
+	process_frame.connect(_frame)
+	_router.open_instance(HOST, {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel" if own else "preview_only": true,
+		"english_ui": true, "return_context": {}})
+	var host: Node
+	while host == null:
+		await process_frame
+		host = _router.top_instance()
+	host.preview_ready.connect(func(_s): _up = true)
+	host.preview_error.connect(func(m): push_error(m); quit(1))
+	var limit := Time.get_ticks_msec() + 120000
+	while _ready_ms < 0 and Time.get_ticks_msec() < limit: await process_frame
+	process_frame.disconnect(_frame)
+	await process_frame
+	var longest := 0.0
+	for g in _gaps: longest = maxf(longest, g)
+	print("LOAD_STALL ", JSON.stringify({"ready_ms": roundf(_ready_ms), "frames": _gaps.size(), "longest_gap_ms": roundf(longest),
+		"gaps_over_100ms": _gaps.filter(func(g): return g > 100.0).map(func(g): return roundf(g)),
+		"frames_uncovered": _uncovered, "covered_after_ready": _covered(), "delay_ms": delay_ms}))
+	quit(0 if _ready_ms >= 0 else 1)

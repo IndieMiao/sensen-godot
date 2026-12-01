@@ -344,6 +344,7 @@ func _map() -> void:
 	_step(t, 600)
 	await process_frame
 	_check(router.opened.size() == 2 and router.opened[1][0] == page.HOST and router.opened[1][1].get("own_parcel") == true, "the iris closed on home: the own farm opens")
+	_check(router.opened[1][1].get(LoadingLayer.BACKDROP) == Color(page.OCCLUSION_COLOR), "C-289: its loading layer on the iris colour too")
 	await process_frame
 	await process_frame
 	router.back()

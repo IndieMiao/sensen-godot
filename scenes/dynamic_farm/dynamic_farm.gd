@@ -6,6 +6,8 @@ signal preview_error(message: String)
 signal back_requested
 ## An approach (C-73) ended: "ok", "unreachable" or "cancelled".
 signal approach_finished(result: String)
+## The layout's worker task has finished (_off_main).
+signal _task_done
 
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
@@ -104,6 +106,10 @@ const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const LOAD_LIMIT_S := 15.0
 ## One frame adds at most this much to the loading time: the first frame after a stall is not seconds of loading.
 const LOAD_FRAME_CAP_S := 0.25
+## setup's args key (C-289): true lays the parcel out on a worker thread (_off_main); the host sets it.
+const STAGED_BUILD := "staged_build"
+## Development only (C-289): the layout takes this much longer (ms), standing in for a slow device.
+const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 ## The top bar's second row, the one-line place bar (C-186, C-185 §3.1 B): its drawn height.
 const PLACE_ROW_H := float(UiTokens.SIZE_HUD_PLACE_H)
 ## C-186: ‹ and the task button take 40 wide in the clay row (Ø36 discs, 44 high), so the row keeps in 360.
@@ -158,6 +164,9 @@ var _overview := false
 var _started_ms := 0
 ## Loading time so far in drawn frames (LOAD_LIMIT_S).
 var _loading_s := 0.0
+## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first).
+var _task := -1
+var _task_out := []
 var _clip := ""
 var _summary := {}
 var _hint: Label
@@ -226,13 +235,17 @@ func _ready() -> void:
 	if not _walk.clear_position(_walk.position):
 		_fail("This farm has no safe arrival point.")
 		return
-	_plan = Scenery.plan(_data,_walk)
+	var laid: Dictionary = await _off_main(_lay_out.bind(_data, _walk,
+		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
+		int(ProjectSettings.get_setting(LAYOUT_DELAY_SETTING, 0))))
+	if laid.is_empty():
+		_fail("This farm preview could not be opened.")
+		return
+	_plan = laid.plan
 	if not _plan.ok:
 		_fail(_plan.error)
 		return
-	Shade.enforce_budget(_plan,_data,_walk)
-	_ground = Ground.build(_data,_walk,_plan.recipe,true,Shade.can_widen(_plan,_data,_walk),
-		1.0 if bool(_args.get("original_slope_material",false)) else 0.65)
+	_ground = laid.ground
 	add_child(_ground)
 	_ground_paint = GroundPaint.new(_data)
 	for chunk: Dictionary in _ground.get_meta("shade_chunks"):
@@ -345,6 +358,29 @@ func _ready() -> void:
 		"triangles":_edge_plan.get("triangles",0),"batches":_edge_plan.get("batches",0),
 		"layout_sha256":_edge_plan.get("layout_sha256",""),"covered_cells":_edge_plan.get("covered_cells",0),
 		"perimeter_cells":_edge_plan.get("perimeter_cells",0),"clusters":_edge_plan.get("clusters",[]).size()}
+
+## The parcel's scenery plan and its ground: most of the build (about 1.3 s of a desktop's main thread, many seconds of
+## an emulator's), worked out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
+static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, delay_ms: int) -> Dictionary:
+	if delay_ms > 0: OS.delay_msec(delay_ms)
+	var plan := Scenery.plan(data, walk)
+	if not plan.ok: return {"plan": plan}
+	Shade.enforce_budget(plan, data, walk)
+	return {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain)}
+
+## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
+## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
+## directly). Not under the Compatibility renderer, where AppRouter loads on the main thread too (sync_loads).
+## {} when the work failed.
+func _off_main(work: Callable) -> Dictionary:
+	if _args.get(STAGED_BUILD) != true or RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		return work.call()
+	var out := []
+	_task_out = out
+	_task = WorkerThreadPool.add_task(func(): out.append(work.call()), false, "Dynamic farm layout")
+	await _task_done
+	_task_out = []
+	return out[0] if not out.is_empty() and out[0] is Dictionary else {}
 
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
@@ -1021,6 +1057,11 @@ func _setup_world() -> void:
 	_camera.make_current()
 	_normal_size = CameraRules.close_view_size(get_viewport().get_visible_rect().size) * CameraRules.P0_VIEW_K
 
+## C-289: still loading, for the host's loading layer: not ready yet, or one's own parcel still reading its save.
+func loading() -> bool:
+	if _failed: return false
+	return not _ready_sent or (_farming != null and not _farming.loaded() and not _farming.unavailable)
+
 func _on_avatar_ready(_config) -> void:
 	# The merged body, or its parts shown separately while an unusable read back is retried (C-248).
 	if not MergedAssembler.shows_body(_rig.skeleton):
@@ -1030,6 +1071,12 @@ func _on_avatar_ready(_config) -> void:
 	_play("idle")
 
 func _process(delta: float) -> void:
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task): return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_task_done.emit()
+		return
 	if _failed or _suspended or _walk == null: return
 	if _clouds != null:
 		_cloud_drift += CLOUD_DRIFT * delta
@@ -1832,6 +1879,12 @@ func _notification(what: int) -> void:
 		if _controls != null: _controls.reset()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
+	elif what == NOTIFICATION_PREDELETE and _task >= 0:
+		# Gone while the layout is worked out (Back, Retry): its thread is waited for, the ground it made freed.
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		for laid in _task_out:
+			if laid is Dictionary and laid.get("ground") is Node: laid.ground.free()
 
 func _fail(message: String) -> void:
 	if _failed: return

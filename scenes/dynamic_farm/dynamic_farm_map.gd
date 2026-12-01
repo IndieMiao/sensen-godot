@@ -1151,11 +1151,11 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	var english_args := args.duplicate()
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place
+	# C-289: a scene pushed at once still loading (the parcel's host) shows its own loading layer on that colour too.
+	if not place.is_empty(): english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
 	var packed := _take_preload(path) if not place.is_empty() else null
 	if packed != null and router.has_method("push_packed") and router.push_packed(packed, english_args) != null: pass
-	else:
-		if not place.is_empty(): english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
-		await router.open_instance(path, english_args)
+	else: await router.open_instance(path, english_args)
 	_opening = false
 	if not _suspended:
 		# Loading cancelled/failed before a host became top, or Back already returned here.
