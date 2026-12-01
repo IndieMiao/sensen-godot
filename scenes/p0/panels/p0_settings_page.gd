@@ -203,17 +203,38 @@ static func settings(version: String, safe_top := 0.0, safe_bottom := 0.0, home 
 		end.name = "End"
 		end.add_theme_constant_override(&"separation", _END_SEP)
 		page.body.add_child(end)
-		var out := UiCommandButton.new("Sign out", UiCommandButton.Kind.SECONDARY)
-		out.name = "SignOut"
-		out.sends = false
-		out.activated.connect(func(): page.open_pressed.emit("sign_out"))
-		end.add_child(out)
+		end.add_child(page._sign_out_key())
 		page.add_delete_account(end)
 	return page
 
+## The outlined `Sign out` (48, the page's width; "sign_out").
+func _sign_out_key() -> UiCommandButton:
+	var out := UiCommandButton.new("Sign out", UiCommandButton.Kind.SECONDARY)
+	out.name = "SignOut"
+	out.sends = false
+	out.activated.connect(func(): open_pressed.emit("sign_out"))
+	return out
+
+## The dynamic farm's foot (C-293): 24 under Legal, the Danger row `Delete account ›` with no line (PM on C-243#9) and
+## 12 under it the outlined `Sign out`, the last thing in Settings as the owner asked (SEN-C-277#2 ④). P0's Settings keep
+## Sign out over Delete account (settings() with an `account`).
+func add_account_foot() -> UiCommandButton:
+	var gap := Control.new()
+	gap.custom_minimum_size.y = _END_GAP
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(gap)
+	var end := VBoxContainer.new()
+	end.name = "End"
+	end.add_theme_constant_override(&"separation", _END_SEP)
+	body.add_child(end)
+	add_delete_account(end, "")
+	var out := _sign_out_key()
+	end.add_child(out)
+	return out
+
 ## The Danger row `Delete account ›` / `Deletes your farm, items and progress` in its own card ("delete_account"):
-## in `end` (P0: 12 under Sign out), or with no `end` at the page's foot, 24 under Legal — the dynamic farm's Settings,
-## whose Sign out stays on the map's account chip; it passes no `line` (`Delete account ›` alone, PM on C-243#9).
+## in `end` (P0: 12 under Sign out; the dynamic farm: 12 over it, no `line`), or with no `end` at the page's foot, 24
+## under Legal.
 const DELETE_ROW_LINE := "Deletes your farm, items and progress"
 func add_delete_account(end: Container = null, line := DELETE_ROW_LINE) -> UiSettingRow:
 	if end == null:

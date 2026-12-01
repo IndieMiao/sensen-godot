@@ -425,7 +425,10 @@ func _level_card_first_frame() -> void:
 			"%s: centred across, its middle at %.0f %% of the height, its hero on screen (%s of %s)" % [tag,
 			UiTokens.SIZE_LEVEL_CARD_CENTRE_Y * 100.0, card.get_rect(), layer.size])
 		_check(card.modulate.a < 0.5 and scrim.modulate.a < 0.5, "%s: and fades in from there (card %.2f, scrim %.2f)" % [tag, card.modulate.a, scrim.modulate.a])
-		for i in 30: await process_frame
+		# C-335: wait out the fades in game time, not a frame count (at --fixed-fps 240, 30 frames is only 125 ms). The
+		# longest of them is the scrim's; a couple of frames more let tweens started a frame later land too.
+		await create_timer(UiKit.secs(maxf(UiTokens.MOTION_DURATION_BASE_MS, UiTokens.MOTION_DURATION_FAST_MS))).timeout
+		for i in 2: await process_frame
 		_check(is_equal_approx(card.modulate.a, 1.0) and is_equal_approx(scrim.modulate.a, 1.0) and (glow == null or is_equal_approx(glow.modulate.a, 1.0)),
 			"%s: card, scrim and light end fully in" % tag)
 		town.close()

@@ -32,6 +32,9 @@
  * 桶里的次数存在 pail_water，补发记录存在 grants，都是在 v1 上追加的字段：旧存档没有时按 0 次、没补发过算。
  * C-151 以前种下的作物没有 watered_at，按已浇过算，照原来的 ripe_at 成熟。
  *
+ * 铲平（C-292，所有者 SEN-C-277#9）：有锄头时把一格耕地（含种着作物的）铲回空地（flatten），之后可以再开垦。不花体力，
+ * 也不退开垦花的体力；作物一起没了、不退种子，且命令要带 crop: true（客户端弹过确认），否则 HAS_CROP。不改存档字段。
+ *
  * 农场等级（C-152，照 P0 家园等级）：在 Scott 处升级（upgrade_farm），花 farm_levels 里下一级的金币和材料，不花体力；
  * 材料或金币不够整批拒绝，存档不变。每级体力上限 +energy.per_level；某一级写了 buildings 的，从这一级起那类建筑能多盖
  * （井：3 级 2 口、5 级 3 口），送的 gift（井的蓝图）升级时进背包。不限制开垦格数（所有者 SEN-C-137#10）。
@@ -187,6 +190,11 @@ export type FarmCommand =
   /** C-290：role 是这格杂物的类（weed / bush / tree / stone），决定体力和掉落；旧客户端不报，按 costs.clear_obstacle、不掉东西。 */
   | { type: 'clear_obstacle'; cell: string; role?: string }
   | { type: 'till'; cell: string }
+  /**
+   * C-292：拿锄头把一格耕地铲回空地（之后可以再开垦）。不花体力，也不退开垦花的体力。格子上有作物时作物一起没了、不退种子；
+   * 这时 crop 必须为 true（客户端弹过确认），否则拒绝（HAS_CROP），免得客户端看到的状态过期时把作物误铲掉。
+   */
+  | { type: 'flatten'; cell: string; crop?: boolean }
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
   | { type: 'sell'; item: string; count: number }
@@ -438,6 +446,10 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (!parseCell(c.cell)) return null;
         out.push({ type: c.type, cell: c.cell as string });
         break;
+      case 'flatten':
+        if (!parseCell(c.cell) || (c.crop !== undefined && typeof c.crop !== 'boolean')) return null;
+        out.push(c.crop === undefined ? { type: 'flatten', cell: c.cell as string } : { type: 'flatten', cell: c.cell as string, crop: c.crop });
+        break;
       case 'sow':
         if (!parseCell(c.cell) || typeof c.crop !== 'string' || c.crop.length > 64) return null;
         out.push({ type: 'sow', cell: c.cell as string, crop: c.crop });
@@ -668,6 +680,16 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if ((refused = pay())) return refused;
         s.tilled.push(c.cell);
         break;
+      case 'flatten': {
+        // C-292：不花体力（不在 PRICED_COMMANDS 里），开垦花的体力也不退；作物不退种子。
+        if (!(s.bag[rules.till_tool] > 0)) return fail('NO_TOOL', { item: rules.till_tool });
+        const crop = s.crops[c.cell];
+        if (!s.tilled.includes(c.cell) && !crop) return fail('NOT_TILLED');
+        if (crop && c.crop !== true) return fail('HAS_CROP', { crop: crop.crop });
+        s.tilled = s.tilled.filter(cell => cell !== c.cell);
+        delete s.crops[c.cell];
+        break;
+      }
       case 'sow': {
         const rule = rules.crops[c.crop];
         if (!rule) return fail('UNKNOWN_CROP');
@@ -858,7 +880,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
-        // 在码头沿边（C-232）：服务端没有码头几何，“人在码头”由客户端限定；结果由服务端定（fishing.ts）。
+        // 在码头沿边（C-232）：“人在码头”由客户端限定；结果由服务端定（fishing.ts）。C-297：投竿站的位置按 fishing.pier 核实离水够近。
         const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
         if (refusal) return refusal;
         break;

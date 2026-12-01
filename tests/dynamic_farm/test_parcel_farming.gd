@@ -327,7 +327,7 @@ func _guide() -> void:
 		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "well"],
 		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, "water"],
 		[{"type": "draw_water", "building": 2}, "water_pail"],
-		[{"type": "water", "cell": "10,10"}, ""]]
+		[{"type": "water", "cell": "10,10"}, "gather"]]
 	for pair: Array in steps:
 		var result := ParcelFarm.apply(rules, state, [pair[0]], T0)
 		_check(result.ok, "guide: " + str(pair[0].type) + " applies")
@@ -337,7 +337,7 @@ func _guide() -> void:
 	var no_well_blueprint: Dictionary = state.duplicate(true)
 	no_well_blueprint.buildings = no_well_blueprint.buildings.filter(func(b): return b.type != "well")
 	no_well_blueprint.crops["10,10"].watered_at = null
-	_check(Guide.step(no_well_blueprint, T0) == "", "guide: a dry carrot, no well and no blueprint -> nothing")
+	_check(Guide.step(no_well_blueprint, T0) == "gather", "guide: a dry carrot, no well and no blueprint -> nothing to water (C-287: gather)")
 	# A farm past the first ten minutes (sold, the coop blueprint claimed) still hears about a dry carrot.
 	var veteran: Dictionary = no_well_blueprint.duplicate(true)
 	veteran.sales = 3
@@ -356,11 +356,33 @@ func _guide() -> void:
 	var mixed: Dictionary = state.duplicate(true)
 	mixed.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
 	_check(Guide.step(mixed, T0 + 60000) == "harvest", "guide: a ripe carrot beside a dry one -> Harvest first")
-	_check(Guide.step(state, T0 + 59999) == "", "guide: quiet while the carrot grows")
+	# C-287 (G03): while the carrot grows a farm that never gathered is taught to; once it has, the guide is quiet.
+	_check(Guide.step(state, T0 + 59999) == "gather", "guide: the carrot grows, nothing gathered yet -> gather")
+	_check(Guide.text("gather") == "Chop a tree or break a rock by your yard for Timber or Stone.", "guide: the gather line without a marked object")
+	_check(Guide.gather_text("tree", "Chop", "Timber", 2, 3, false) == "Walk to the marked tree by your yard and chop it for Timber (3 Energy)."
+		and Guide.gather_text("rock", "Break", "Stone", 1, 2, true) == "Press Break for 1 Stone (2 Energy).", "guide: the gather lines name the object, its yield and Energy")
+	var gathered: Dictionary = state.duplicate(true)
+	gathered.gathered = {"p-1:outer-groves-v2:wild_pz_rock_08:3,4:0": T0}
+	_check(Guide.step(gathered, T0 + 59999) == "", "guide: quiet while the carrot grows once something was gathered")
+	gathered.gathered = {}
+	gathered.bag.wood = 2
+	_check(Guide.step(gathered, T0 + 59999) == "gather" and not Guide.gathered_once(gathered),
+		"guide: Timber in the bag (C-290: from clearing the yard) does not count as gathering round it")
+	gathered.bag.erase("wood")
+	# C-287 (G09): the Harvest line until the key reads Harvest says to walk up to the ripe crop.
+	_check(Guide.harvest_walk_text(state, T0 + 60000) == "Your carrot is ripe. Walk up to it to harvest.", "guide: walk up to the ripe carrot")
 	_check(Guide.step(state, T0 + 60000) == "harvest", "guide: a ripe carrot -> Harvest")
 	var harvested := ParcelFarm.apply(rules, state, [{"type": "harvest", "cell": "10,10"}], T0 + 60000)
-	_check(harvested.ok and Guide.step(harvested.state, T0 + 60000) == "sell", "guide: a carrot in the bag -> sell it at the Market (C-61)")
+	# C-287: a first carrot in the bag and nothing gathered yet: gather first on the parcel; the map names the sale.
+	_check(harvested.ok and Guide.step(harvested.state, T0 + 60000) == "gather", "guide: a carrot in the bag, nothing gathered -> gather")
 	if not harvested.ok: return
+	var sold_none: Dictionary = harvested.state.duplicate(true)
+	harvested.state.gathered = {"p-1:outer-groves-v2:wild_pz_rock_08:3,4:0": T0}
+	_check(Guide.step(harvested.state, T0 + 60000) == "sell", "guide: a carrot in the bag -> sell it at the Market (C-61)")
+	_check(Guide.map_step(sold_none, T0 + 60000) == "sell", "guide: while the parcel teaches gathering the map still names the sale (C-287)")
+	var veteran_bare: Dictionary = sold_none.duplicate(true)
+	veteran_bare.sales = 1
+	_check(Guide.step(veteran_bare, T0 + 60000) != "gather", "guide: past the first sale gathering is not taught again (C-287)")
 	# C-175: a ripe carrot comes before selling the one in the bag; a pail with water left asks only for Water.
 	var ripe_too: Dictionary = harvested.state.duplicate(true)
 	ripe_too.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0, "watered_at": T0 - 60000}

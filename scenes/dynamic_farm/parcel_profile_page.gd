@@ -8,6 +8,9 @@ extends Control
 ##   paper     from y 300 over the hero's foot, radius 20 at the top, 20 / 16 in: the name (20 ExtraBold), the home line
 ##             (12 Bold muted) when there is one, `My farm` (16 ExtraBold) and the farm card when there is a home
 ## No skills, collections or voice: no data for them here (①-D ⑦, a new function the owner approved).
+## C-293 (the owner's ⑧ on SEN-C-277#2: the profile and Edit look on one background): the hero shows the dressing room's
+## own scenery (ROOM, as dressing_room.tscn draws it) instead of the design's lime-to-mint sky, the image as wide as the
+## page and its floor line ROOM_FLOOR just above the figure's feet (FLOOR_Y), so the figure stands in the same room.
 ## Motion (① 动效): the paper rises 40 and fades in over 260 (cubic out) while the figure eases from ×1.04 to ×1 over 320;
 ## scrolling moves the figure at half the speed (parallax) and, past 200, puts the strong glass behind the top bar
 ## (fades in over 120). `Look saved` (back from the dressing room's Done) is a toast under the top bar (UiBarToast).
@@ -33,11 +36,13 @@ const TOAST_TOP := 84.0
 const LOOK_SAVED_HOLD_S := 2.5
 const FARM_THUMB := preload("res://assets/ui/v3/hero/hero_home.png")
 const SHIRT := preload("res://assets/ui/icons/lucide/shirt.svg")
-## The hero's sky over the garden (the design's light lime-to-mint backdrop, until C-86 draws a scene for it).
 ## The card's › (the design's #B3B0A6).
 const CHEVRON := Color("B3B0A6")
-const SKY_TOP := Color("F1F0D2")
-const SKY_BOTTOM := Color("CFE3B4")
+## The dressing room's backdrop (C-293), where its wall meets the floor (the skirting, as a fraction of its height), and
+## where that line sits in the hero: 24 over the feet.
+const ROOM := preload("res://assets/ui/backgrounds/dressing-room.png")
+const ROOM_FLOOR := 0.65
+const FLOOR_Y := FIGURE_BOTTOM - 24.0
 
 ## {profile: {name, home_line?}, home: {name, status?, ready?}}; a missing block is left out.
 var view := {}
@@ -139,23 +144,15 @@ func _hero() -> Control:
 	hero.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	hero.custom_minimum_size.y = HERO_H + safe_top
 	hero.offset_bottom = HERO_H + safe_top
-	var sky := TextureRect.new()
-	sky.name = "Sky"
-	sky.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	sky.set_anchors_preset(Control.PRESET_FULL_RECT)
-	sky.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	sky.stretch_mode = TextureRect.STRETCH_SCALE
-	var g := Gradient.new()
-	g.set_color(0, SKY_TOP)
-	g.set_color(1, SKY_BOTTOM)
-	var tex := GradientTexture2D.new()
-	tex.gradient = g
-	tex.fill_from = Vector2(0.5, 0.0)
-	tex.fill_to = Vector2(0.5, 1.0)
-	tex.width = 4
-	tex.height = 64
-	sky.texture = tex
-	hero.add_child(sky)
+	hero.clip_contents = true
+	var room := TextureRect.new()
+	room.name = "Room"
+	room.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	room.texture = ROOM
+	room.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	room.stretch_mode = TextureRect.STRETCH_SCALE
+	hero.add_child(room)
+	hero.resized.connect(func(): place_room(room, hero.size, safe_top))
 	# The figure in a box of its own: the box moves for the parallax and scales for the entry, the preview inside it
 	# keeps its size (it renders at its own size).
 	_figure_box = Control.new()
@@ -186,6 +183,15 @@ func _hero() -> Control:
 	hero.add_child(edit_look_button)
 	hero.ready.connect(func(): preview.set_active(true))
 	return hero
+
+## The room as wide as the hero, its floor line on FLOOR_Y; never lower than the hero's top, and down to its foot at
+## least (a narrow page lifts it).
+static func place_room(room: Control, hero_size: Vector2, top := 0.0) -> void:
+	var tex: Texture2D = (room as TextureRect).texture if room is TextureRect else null
+	var tex_size: Vector2 = tex.get_size() if tex != null else Vector2.ONE
+	var h: float = hero_size.x * tex_size.y / tex_size.x
+	room.position = Vector2(0.0, clampf(FLOOR_Y + top - h * ROOM_FLOOR, minf(0.0, hero_size.y - h), 0.0))
+	room.size = Vector2(hero_size.x, h)
 
 ## `Edit look ›`: a white pill 32 high (E1, 12 in, the shirt glyph 16, 13 ExtraBold) in a 44 high hit area.
 func _edit_pill() -> Button:

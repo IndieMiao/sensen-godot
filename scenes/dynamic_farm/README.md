@@ -56,6 +56,19 @@ library), for their own lengths; the pail is put away when they end. The guide a
 for water while a dry carrot waits. Shared cases: `tests/dynamic_farm/fixtures/watering_cases.json` (server and client).
 Notes: `docs/plans/C-151.md`.
 
+## Flatten (C-292)
+
+The owner's SEN-C-277#2 item 1 and #9: tilled soil, sown or not, can be turned back into plain ground. The hoe picked in
+the bag (the quick bar's hoe opens the bag on it) is in hand, as a seed picked there is the one the key sows (C-231);
+then every tilled cell reads `Flatten` (free, so no price on the key; Till's earth colour and shovel). Picking the hoe
+again, or a seed, puts it down. An empty cell flattens on the press (the till clip, a puff of dust); a sown one asks
+first: `Flatten this plot?`, `The <Crop> here will be lost.`, `Cancel` / `Flatten` on the Energy card's
+layer (a scrim tap or Back cancels). The server's `flatten` command needs the hoe and a tilled cell, costs no Energy and
+gives none back for the tilling; a crop on the cell goes with no seed back, and only with `crop: true` (`HAS_CROP`
+otherwise, so a stale screen never flattens a crop the player did not see). The ground can be tilled again. Shared
+cases: `tests/dynamic_farm/fixtures/flatten_cases.json` (`tools/dev/dynamic_farm/flatten_cases.ts`); scene test
+`tests/dynamic_farm/test_flatten.gd`.
+
 ## Farm levels (C-152, 0.4.5)
 
 As P0's Homestead levels, Lv1 to Lv7 for now (`farm_levels` in `assets/farm/data/dynamic_farm.json`; Lv2–5 cost 100 /
@@ -282,8 +295,10 @@ time, Go travels there as to Washington Square (C-188) and opens `parcel_pier.ts
 (`scenes/aquatic_park/aquatic_park_pier.tscn`): its root's `Entrance` and the metadata contours `walk_polygon`,
 `stand_polygon`, `fish_edge` and `water_polygon` (local x/z metres, C-233#72), the water height from its `Bay`; without
 the model a straight stand-in pier with the same contours. The farm's camera (LOCK-24 ①), the room's touchpad (stick,
-tap, double tap, pinch). A tap on the water walks to the nearest point of `fish_edge` and casts toward the tap (the
-owner on SEN-C-233#50: the whole edge fishes); P0's FishingPresentation and fishing panel take over
+tap, double tap, pinch). A tap on the water walks to the spot that fishes nearest to the player and casts toward the
+tap when it lies in front, else straight out (C-297, the owner on SEN-C-291: any edge near enough to the water, no fixed
+spot; players may stand together, SEN-Q-465; `fishing.pier` in `dynamic_farm.json`, the server checks the cast's `spot`, details in
+`docs/plans/C-297.md`, pictures `tools/dev/dynamic_farm/nearest_spot_shots.gd`); P0's FishingPresentation and fishing panel take over
 (`parcel_fishing_panel.gd`, on the parcel save: `cast_line`, the reel on the cast's seed, `reel_line` replayed by the
 server, `cancel_line`). The first visit sends `visit_pier` (the Starter Rod). The bait chip (bottom left, only with bait
 in the bag) picks the next cast's bait. Jasmine sells the fish; after the first visit her shelf has the rods and baits

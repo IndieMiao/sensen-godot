@@ -535,6 +535,43 @@ func test_farm_bar_refills_used_up_slots_and_pops_new_items() -> void:
 	assert_vector(cells[2]._surface.scale).is_equal_approx(Vector2.ONE, Vector2(0.01, 0.01))
 	farm.queue_free()
 
+## C-287 (SEN-C-285 G10): the Seeds end names the seed (without a last ` Seeds` when it does not fit) and counts it as the
+## slots do, the count rolling for the same seed; without one it reads `Seeds` and a quiet ×0 over the dimmed icon.
+func test_farm_seeds_end_names_and_counts_the_seed() -> void:
+	UiMotion.reduced = false
+	var farm := _farm_bar()
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 3}
+	await await_idle_frame()
+	var end := farm.seeds_end()
+	var label := end.get_node("Label") as Label
+	var qty := end.get_node("Quantity") as Label
+	var icon := end.get_node("Icon") as TextureRect
+	assert_str(label.text).is_equal("Carrot")
+	assert_str(qty.text).is_equal("×3")
+	assert_float(icon.modulate.a).is_equal(1.0)
+	# Name and count under the icon, the count inside the tile at the right (as a slot's).
+	assert_float(label.get_global_rect().position.y).is_greater_equal(icon.get_global_rect().end.y - 4.0)
+	assert_float(qty.get_global_rect().position.y).is_greater_equal(label.get_global_rect().position.y)
+	assert_float(qty.get_global_rect().end.y).is_less_equal(end.get_global_rect().end.y)
+	assert_int(qty.horizontal_alignment).is_equal(HORIZONTAL_ALIGNMENT_RIGHT)
+	assert_str(farm.seeds_word("Corn")).is_equal("Corn")
+	assert_str(farm.seeds_word("Pumpkin Seeds")).is_equal("Pumpkin")
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 2}
+	assert_bool(UiMotion.rolling(qty)).is_true()
+	await await_millis(500)
+	assert_str(qty.text).is_equal("×2")
+	farm.seeds_item = {id = "seed_corn", icon = T, title = "Corn Seeds", quantity = 5}
+	assert_bool(UiMotion.rolling(qty)).is_false()
+	assert_str(label.text).is_equal("Corn")
+	assert_str(qty.text).is_equal("×5")
+	farm.seeds_item = {icon = T}
+	assert_str(label.text).is_equal("Seeds")
+	assert_str(qty.text).is_equal("×0")
+	assert_float(icon.modulate.a).is_equal_approx(UiTokens.OPACITY_ZERO_ICON, 0.001)
+	assert_object(icon.texture).is_same(T)
+	assert_bool(end.visible).is_true()
+	farm.queue_free()
+
 func test_farm_bar_refill_is_instant_with_reduced_motion() -> void:
 	UiMotion.reduced = true
 	var farm := _farm_bar()
