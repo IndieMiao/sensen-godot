@@ -93,6 +93,8 @@ export interface AppDeps {
   accountLimits?: AccountRouteDeps['limits'];
   /** 账号头像图上限（C-322）；不传用默认值。 */
   avatarLimits?: AccountRouteDeps['avatarLimits'];
+  /** Nickname blocklist (C-332); absent uses server/data/name_blocklist.txt. */
+  nameBlocklist?: AccountRouteDeps['nameBlocklist'];
   /** Dynamic farm parcel claims and parcel farms (C-31); absent leaves the /v1/parcels routes out. */
   parcels?: Omit<ParcelRouteDeps, 'now' | 'analytics'>;
   /** Product analytics (C-203): sign-ups, sign-ins and parcel actions; absent reports nothing. */
@@ -422,6 +424,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
+    nameBlocklist: deps.nameBlocklist,
     closeSessions: async playerId => { online?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
   }, auth);
