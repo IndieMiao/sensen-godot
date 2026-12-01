@@ -20,6 +20,9 @@ extends SceneTree
 ## C-141: crop sway is on; walking into the ripe carrot with the stick shakes it once, away from the player; standing in
 ## it shakes nothing more; the shake ends 1.2 s on.
 ## C-265: a still field is not redrawn; a change to the save or a carrot's next stage redraws it.
+## C-307: the entry sends the yard map, kept with the save; ten days on, the entry brings what came up, drawn in its own
+## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
+## a refresh due while the farm is open is settled on the device as the next entry settles it.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -30,6 +33,7 @@ const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 ## Pixels the quick bar's global rect may sit off its rest after M-16's slide back (C-147). Control only refreshes its
 ## cached global transform when the position moves by more than is_equal_approx (relative 1e-5, about 0.006 px at
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
@@ -110,10 +114,67 @@ func _run() -> void:
 	await _barn_key_and_cold_milk()
 	await _older_dataset_claim()
 	await _release_named_on_enter()
+	await _regrowth()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("PARCEL_FARMING_SCENE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _regrowth() -> void:
+	var own_dir := dir + "_regrow"
+	var store := LocalStore.new(raw.block_id, own_dir)
+	store.now_ms = func() -> int: return int(Time.get_unix_time_from_system() * 1000.0) + shift[0]
+	var farming := await _open(store)
+	var yard := Regrow.map_of(farming._data, farming._path, farming._core_plan.layout)
+	var saved: Dictionary = store._load().farm
+	_check(saved.get("yard") == yard, "regrowth: the entry keeps the yard map")
+	_check(saved.has("regrow") and saved.get("wild", {}).is_empty(), "regrowth: the first entry only notes the period")
+	scene.queue_free()
+	await process_frame
+	shift[0] += 10 * 86400000
+	farming = await _open(store)
+	var wild: Dictionary = farming.farm.get("wild", {})
+	_check(wild.size() >= 20, "regrowth: ten days away bring things up (%d)" % wild.size())
+	_check(farming._wild_items.size() == wild.size() and farming._wild_root.get_child_count() > 0, "regrowth: drawn in their own layer")
+	var solid: Dictionary = farming.wild_solid_cells()
+	_check(not solid.is_empty(), "regrowth: some block the way")
+	var blocked := 0
+	for at: Vector2i in solid:
+		if not scene._walk.clear_position(scene._walk.point(at)): blocked += 1
+	_check(blocked == solid.size(), "regrowth: the solid ones block the walk (%d of %d)" % [blocked, solid.size()])
+	var cells: Dictionary = farming.obstacle_cells()
+	_check(wild.keys().all(func(k): return cells.has(ParcelFarm.parse_key(k))), "regrowth: no building goes on them")
+	var key: String = wild.keys()[0]
+	var kind: String = wild[key].k
+	farming.pick(ParcelFarm.parse_key(key))
+	for _i in 3: await process_frame
+	var command: Dictionary = farming.current.get("command", {})
+	_check(command == {"type": "clear_wild", "cell": key, "kind": kind}, "regrowth: the key clears it: %s" % [command])
+	_check(farming.verb_label(farming.current) in ["Pull", "Chop", "Break"], "regrowth: the key reads %s" % farming.verb_label(farming.current))
+	var role: String = farming.wild_role(kind)
+	var drop := ParcelFarm.clear_drop(farming.rules, role)
+	var before := int(farming.farm.bag.get(drop.item, 0))
+	var result: Dictionary = await farming.send(command)
+	_check(result.get("ok", false) and not farming.farm.wild.has(key) and not farming._wild_items.has(ParcelFarm.parse_key(key)),
+		"regrowth: cleared and gone from the art")
+	_check(int(farming.farm.bag.get(drop.item, 0)) == before + int(drop.amount), "regrowth: %s gives %s" % [kind, drop.item])
+	# A period passes with the farm open: the device settles it; the next entry settles the same.
+	var at := int(farming.farm.regrow.at)
+	farming._clock_offset_ms += 8 * 3600000
+	var deadline := Time.get_ticks_msec() + 3000
+	while int(farming.farm.regrow.at) == at and Time.get_ticks_msec() < deadline: await process_frame
+	_check(int(farming.farm.regrow.at) == at + 1, "regrowth: the open farm settles the next period")
+	var local: Dictionary = farming.farm.get("wild", {}).duplicate(true)
+	_check(farming._wild_items.size() == local.size(), "regrowth: and draws it")
+	scene.queue_free()
+	await process_frame
+	shift[0] += 8 * 3600000
+	farming = await _open(store)
+	_check(farming.farm.get("wild", {}) == local, "regrowth: the entry's settlement is the device's")
+	scene.queue_free()
+	await process_frame
+	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
+	DirAccess.remove_absolute(own_dir)
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)
@@ -419,6 +480,9 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
 	_check(await _key(farming, cell) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "tilled soil offers Sow for 3 Energy")
+	# C-302 (takes over C-343's points): on the guide's Sow step the key sows, the Flatten capsule beside it.
+	_check(farming.tip_step == "sow" and _second_verb(farming) == "Flatten", "C-302: the guide's Sow step: Sow, Flatten beside it (%s / %s)"
+		% [farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
 	var crop: Dictionary = farming.farm.crops.get(ParcelFarm.key(cell), {})
@@ -449,6 +513,10 @@ func _first_visit() -> void:
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "at the well: Fill for 2 Energy")
 	seen = await _press(farming, well_cell)
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 190, "fill: beside the well, the pail full, 2 Energy")
+	# C-302 (C-343's points): on the guide's Water step the key waters, the Flatten capsule beside it.
+	key = await _key(farming, cell)
+	_check(key[0] == "Water" and key[2] == UiSceneAction.State.DEFAULT and farming.tip_step == "water_pail" and _second_verb(farming) == "Flatten",
+		"C-302: the guide's Water step: Water, Flatten beside it (%s / %s / %s)" % [key, farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("pail/pour") and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)])
 		and farming.farm.pail_water == 2, "water: beside the cell, the pail's pour (C-153), one of the pail's 3 used")
@@ -534,6 +602,17 @@ func _first_visit() -> void:
 	await create_timer(1.3).timeout
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(farming._crop_art.shake_of(cell).is_empty(), "C-141: the shake is over 1.2 s on")
+	# C-302 (C-343's points; C-340's hoe in hand is gone): on the guide's first Harvest the ripe carrot reads Harvest with
+	# the Flatten capsule beside it, also after picking the hoe in the bag; the card says to press it and the arrow goes.
+	farming.open_bag("hoe_starter")
+	await process_frame
+	farming.close_bag()
+	for _i in 3: await process_frame
+	_check(await _key(farming, cell) == ["Harvest", "", UiSceneAction.State.DEFAULT] and _second_verb(farming) == "Flatten",
+		"C-302: the guide's Harvest step: Harvest, Flatten beside it (%s / %s)" % [farming._key.verb, _second_verb(farming)])
+	await create_timer(farming.get_script().REDRAW_S * 2).timeout
+	_check(_tip(farming) == "Your carrot is ripe. Press Harvest!" and not farming.pointer.visible,
+		"C-302: the card says to press Harvest, no arrow: " + _tip(farming))
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("labour_harvest") and not seen.early, "harvest: beside the cell, the harvest clip")
 	_check(farming.farm.bag.get("crop_carrot") == 1 and farming.last_gains == {"crop_carrot": 1}, "harvest goes to the bag")
@@ -542,6 +621,8 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Head back to the map and tap Washington Square to sell your carrot.", "after the first harvest the card sends the carrot to the Market (C-61, C-115: at Washington Square): " + _tip(farming))
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().stages == [1, 0, 0, 0, 0, 0, 0], "the soil stays tilled, the carrot is gone")
 	_check(farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "C-151: harvested, the soil is dry again")
+	# C-302: harvested, the soil sows again, the Flatten capsule beside the key.
+	_check((await _key(farming, cell))[0] == "Sow" and _second_verb(farming) == "Flatten", "C-302: the harvested soil: Sow, Flatten beside it")
 	await _press(farming, cell)
 	await _press(farming, cell)
 	_check(farming.farm.crops.has(ParcelFarm.key(cell)) and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)]),
@@ -907,6 +988,10 @@ func _gather_taught(farming: Node) -> void:
 	scene._actor.position = back
 	scene._facing = facing
 	await process_frame
+
+## C-302: the second action's capsule verb while it shows, else "".
+func _second_verb(farming: Node) -> String:
+	return str(farming._second.verb) if farming._second.visible else ""
 
 ## Texts of the gain floats on screen.
 func _floats(farming: Node) -> Array:

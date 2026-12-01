@@ -203,6 +203,8 @@ func _any_order() -> void:
 	var built: Array = scene.buildings_state()
 	_check(built.size() == 1 and built[0].type == "coop" and int(built[0].rotation) == turned, "the coop stands first, turned %d: %s" % [turned, built])
 	_check(not scene.book_open() and not farming.bag_open() and _disc(farming) == 2, "built: back on the farm, the disc counts 2")
+	_check(int(farming._blueprints_seen().get("blueprint_coop", -1)) == 0 and int(farming._blueprints_seen().get("blueprint_well", -1)) == 1,
+		"V-1178: the coop's blueprint used, its seen count drops to the bag's 0 (a new one counts as new): %s" % [farming._blueprints_seen()])
 	_check(await _place("well"), "then the well")
 	await _build()
 	_check(await _place("cottage"), "then the cottage")

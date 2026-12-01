@@ -146,6 +146,8 @@ func set_tabs(t: Control) -> void:
 func hero_rect() -> TextureRect: return _hero
 func header() -> Control: return _header
 func scroll_part() -> ScrollContainer: return _scroll
+## C-302: the scrolling() part's box in the body (what hides or shows that part with its clip), or null.
+func scroll_box() -> Control: return _scroll_box
 
 ## C-280: puts `part` in the body inside a vertical scroll that is as tall as `part` while the panel fits the screen and
 ## gives way (down to SCROLL_MIN_H) when it does not. The scroll does not clip; a box SCROLL_BLEED wider on each side does
