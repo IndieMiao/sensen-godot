@@ -9,6 +9,8 @@ var solid: bool
 # cylinder = point + r, capsule = segment + r, box = rectangle + 0.
 var _core := Vector2.ZERO
 var _round := 0.0
+## pose.affine_inverse(), made once (C-337): the walker asks gap() for every sample it tests.
+var _inverse: Transform3D
 
 func _init(profile: Dictionary, model: Transform3D, fit: float) -> void:
 	fit = clampf(fit, 0.8, 1.0)
@@ -18,6 +20,7 @@ func _init(profile: Dictionary, model: Transform3D, fit: float) -> void:
 	var center := Vector3(profile.center_xz_m[0], height * 0.5, profile.center_xz_m[1])
 	var yaw := deg_to_rad(float(profile.get("yaw_degrees", 0)))
 	pose = Transform3D(model.basis.orthonormalized() * Basis(Vector3.UP, yaw), model * center)
+	_inverse = pose.affine_inverse()
 	solid = profile.solid
 	var k := fit * scale_m
 	match String(profile.shape):
@@ -43,7 +46,7 @@ func _init(profile: Dictionary, model: Transform3D, fit: float) -> void:
 			push_error("Unknown collision proxy shape")
 
 func _closest(p: Vector3) -> Array:
-	var local := pose.affine_inverse() * p
+	var local := _inverse * p
 	var q := Vector2(local.x, local.z)
 	return [q, q.clamp(-_core, _core)]
 
@@ -52,8 +55,11 @@ func gap(p: Vector3) -> float:
 	var pair := _closest(p)
 	return (pair[0] as Vector2).distance_to(pair[1]) - _round
 
+## gap(p) < body_radius, worked the same way without gap()'s pair array: the walker asks it for every sample.
 func touches(p: Vector3, body_radius: float) -> bool:
-	return gap(p) < body_radius
+	var local := _inverse * p
+	var q := Vector2(local.x, local.z)
+	return q.distance_to(q.clamp(-_core, _core)) - _round < body_radius
 
 ## Outward horizontal unit normal of the footprint nearest to p (ZERO on the core).
 func away(p: Vector3) -> Vector3:

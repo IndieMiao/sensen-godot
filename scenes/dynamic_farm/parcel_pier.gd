@@ -28,6 +28,12 @@ extends Node3D
 ## them, else straight out over the water. `cast_line` names that spot and the server checks it fishes (SPOT_FAR).
 ## Players may stand close together or on one spot (owner SEN-Q-465: no set gap). fish_edge is no longer what one
 ## stands on.
+## C-341: `water_polygon` stops short of water one sees: in the default view, the bay in front of the island at the
+## pier's foot (south of z 8.5) lies outside it, so a tap there cast nothing and the player stood still (the tap did meet
+## the water; no spot was looked for). A tap on the water outside water_polygon whose ray meets none of the model's land
+## or fittings on the way (the tap-only TapShore body, SHORE_LAYER) is on the bay all the same and goes to the same
+## nearest spot by the same rule; the line still lands inside water_polygon (toward the tap when it lies in front, else
+## straight out). Where one stands and how near fishes are C-297's, unchanged; a tap on land does nothing, as before.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -48,7 +54,11 @@ const ARRIVE_M := 0.15
 ## A diagonal step's length in cells.
 const DIAGONAL := 1.4142135623730951
 const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
-const ZOOM_RANGE := Vector2(0.8, 1.4)
+## C-341: the physics layer of TapShore (the model's meshes, for a tap's ray only: nothing moves against it).
+const SHORE_LAYER := 1 << 19
+## The pinch's zoom range (ElasticZoom.value, > 1 closer): the camera's size from 0.8 to 1.4 times the walking view, the
+## farm's own reach (dynamic_farm.gd), now with the farm's direction too (C-296).
+const ZOOM_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.8)
 ## The P0 pond's float and line at the walking scale.
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
@@ -128,6 +138,8 @@ var wait_spinner: UiSpinner
 var fishing_spot := []
 var _spots: Array[Vector2] = []
 var _spots_ready := false
+## C-341: the model's land and fittings for a tap's ray (_on_bay).
+var shore: StaticBody3D
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -190,6 +202,30 @@ func _build_world() -> void:
 		pier = stand_in()
 		read_contours(pier)
 		add_child(pier)
+	_build_shore()
+
+## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
+func _build_shore() -> void:
+	shore = StaticBody3D.new()
+	shore.name = "TapShore"
+	shore.collision_layer = SHORE_LAYER
+	shore.collision_mask = 0
+	add_child(shore)
+	for node in pier.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh.mesh == null or mesh == pier.get_node_or_null("Bay"): continue
+		var shape := mesh.mesh.create_trimesh_shape()
+		if shape == null: continue
+		var body := CollisionShape3D.new()
+		body.shape = shape
+		shore.add_child(body)
+		body.global_transform = mesh.global_transform
+
+## C-341: whether a tap's ray from the camera reaches the water at `water` without meeting the model's land or fittings.
+func _on_bay(screen: Vector2, water: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(cam.project_ray_origin(screen), water, SHORE_LAYER)
+	ray.hit_back_faces = true
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 ## The model's contours and entrance (C-233#72); false when one is missing or too short.
 func read_contours(node: Node3D) -> bool:
@@ -364,10 +400,11 @@ static func _heap_pop(heap: Array) -> Array:
 ## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water), walking from `from` (the
 ## player): the spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
 ## tap when it lies in front (MIN_CAST_M–MAX_CAST_M out, kept on the water), else straight out to the nearest water.
-## {origin, target, spot: [x, z]}; {} when no spot casts.
-func cast_plan(tap: Vector3, from := Vector3.INF) -> Dictionary:
+## {origin, target, spot: [x, z]}; {} when no spot casts. `bay`: the tap is on water outside water_polygon that one sees
+## (C-341, _on_bay); never under the deck.
+func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 	var t := Vector2(tap.x, tap.z)
-	if not Geometry2D.is_point_in_polygon(t, water_polygon): return {}
+	if not Geometry2D.is_point_in_polygon(t, water_polygon) and (not bay or Geometry2D.is_point_in_polygon(t, walk_polygon)): return {}
 	var rule := pier_rules()
 	var field := walk_field(from if from.is_finite() else actor.position)
 	var weight := float(rule.tap_weight)
@@ -435,12 +472,18 @@ func _process(dt: float) -> void:
 	_refresh_wait()
 
 func _place_camera() -> void:
-	cam.size = _normal_size * _zoom
+	# The pinch's zoom is > 1 closer (ElasticZoom.value): fingers apart bring the deck closer, as on the farm and in the
+	# room (C-296: it was multiplied in, the other way round).
+	cam.size = view_size(_normal_size, _zoom)
 	CameraRules.place(cam, _focus)
 	CameraRules.fit_ground_depth(cam, water_y - 0.5, 5.0)
 
 func _set_zoom(z: float) -> void:
 	_zoom = z
+
+## The camera's size at a pinch zoom (ElasticZoom.value, > 1 closer): smaller as the zoom grows.
+static func view_size(normal: float, zoom: float) -> float:
+	return normal / maxf(zoom, 0.01)
 
 # ---------------------------------------------------------------- input
 func p0_joystick(v: Vector2) -> void:
@@ -476,7 +519,8 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		return walk_to(deck)
 	var water := ground_at(screen, water_y)
 	if water.is_finite():
-		var p := cast_plan(water)
+		var inside := Geometry2D.is_point_in_polygon(Vector2(water.x, water.z), water_polygon)
+		var p := cast_plan(water, Vector3.INF, not inside and _on_bay(screen, water))
 		if not p.is_empty():
 			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
 			if not waiting.is_empty() and _stands_at(p.origin):

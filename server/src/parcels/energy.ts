@@ -103,6 +103,12 @@ export function energyCost(rules: ParcelRules, c: FarmCommand): number {
     const drop = clearDropOf(rules, c.role);
     if (drop) return drop.energy;
   }
+  // C-307：刷出来的东西按它的清理类别（树苗、小树、树枝按灌木 2，大树按树 3，草丛按杂草 2）。
+  if (c.type === 'clear_wild') {
+    const role = rules.regrow?.kinds[c.kind]?.clear;
+    const drop = role === undefined ? null : clearDropOf(rules, role);
+    return drop ? drop.energy : rules.energy.costs.clear_obstacle ?? 0;
+  }
   if (c.type === 'gather') {
     const o = parseObjectId(c.object);
     const own = o ? gatherSourceOf(rules, o.model)?.energy : undefined;

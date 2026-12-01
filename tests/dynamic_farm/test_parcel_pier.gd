@@ -17,6 +17,10 @@ extends SceneTree
 ## window and still waits for the Hook, and both land.
 ## C-297 (the owner on SEN-C-291, 3): a tap on the water walks to the spot that fishes nearest to the player (not the edge
 ## point by the tap), any edge alike; taps either side of the belvedere fish from that side; the cast names its spot.
+## C-341: a reel that gets away ends on the failure line ("No fish this time."), not the "Reeling in…" it showed while the
+## trace went out; a missed bite keeps its own line. In the default view a tap on the bay in front of the island at the
+## pier's foot (outside the model's water_polygon) walks to the nearest spot by C-297's rule and casts; a tap on the
+## island's land still does nothing.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
@@ -26,6 +30,8 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 ## The pier scene's script, for its read constants; loaded at run time (it uses autoloads a preload here would compile before).
 var Pier: GDScript
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+## C-296: the compass rose's centre in the pier model's own coordinates (muni_pier.glb's "Dock fittings", SEN-C-233).
+const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
@@ -127,6 +133,91 @@ func _read_s() -> float:
 	var frame := float(Engine.max_physics_steps_per_frame + 1) / Engine.physics_ticks_per_second
 	return Pier.READ_TRIES * (Pier.SETTLE_FRAMES * frame + Pier.READ_RETRY_S) + REPLY_S
 
+## C-296 (the owner's SEN-C-291 no. 5): the pier's pinch goes the farm's way. The farm (dynamic_farm.gd) multiplies its
+## camera's size by the spread before over the spread now, so fingers apart bring it closer; GestureArbiter's pinch factor
+## is that same ratio. Its reach: 0.8 to 1.4 times the walking view.
+func _pinch_checks(pier: Node3D) -> void:
+	await process_frame
+	var normal: float = pier.cam.size
+	pier.p0_zoom(0.8)   # fingers apart: the spread grows by a quarter
+	pier._place_camera()
+	var apart: float = pier.cam.size
+	pier.p0_zoom(1.0 / 0.8)
+	pier._place_camera()
+	var back: float = pier.cam.size
+	pier.p0_zoom(1.25)   # fingers together
+	pier._place_camera()
+	var together: float = pier.cam.size
+	pier.p0_zoom_end()
+	_check(apart < normal * 0.9 and is_equal_approx(back, normal) and together > normal * 1.1,
+		"fingers apart zoom in, together zoom out, as on the farm (%.2f → %.2f / %.2f)" % [normal, apart, together])
+	for f in [0.5, 2.0]:
+		for k in 8: pier.p0_zoom(f)
+		pier.p0_zoom_end()
+		await _until(func() -> bool: return not pier._pinch.step(0.0) and not pier._pinch.is_held(), 3.0)
+		await process_frame
+		var want: float = normal * (0.8 if f < 1.0 else 1.4)
+		_check(absf(pier.cam.size - want) < normal * 0.01, "a long pinch %s stops at %.1f× the walking view (%.2f)" % ["apart" if f < 1.0 else "together", want / normal, pier.cam.size])
+	pier._pinch = pier.ElasticZoom.new(pier.ZOOM_RANGE.x, pier.ZOOM_RANGE.y)
+	pier._set_zoom(1.0)
+	pier._place_camera()
+
+## C-296 (the owner's SEN-C-291 no. 4): the compass rose on the pier's deck flickered at its centre: its cardinal and
+## diagonal points were flat triangles at one height overlapping near the centre in different colours, and coplanar
+## overlapping faces z-fight. No two of its faces facing up at one height may overlap.
+func _compass_checks(pier: Node3D) -> void:
+	var fittings := _named(pier, "Dock fittings") as MeshInstance3D
+	_check(fittings != null and fittings.mesh != null, "the pier model has its dock fittings (the compass)")
+	if fittings == null or fittings.mesh == null: return
+	var promenade := fittings.get_parent() as Node3D
+	var centre: Vector3 = promenade.global_transform * COMPASS_AT
+	var layers := {}
+	for surface in fittings.mesh.get_surface_count():
+		var arrays := fittings.mesh.surface_get_arrays(surface)
+		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var colours = arrays[Mesh.ARRAY_COLOR]
+		var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+		for k in range(0, index.size(), 3):
+			var w: Array[Vector3] = []
+			for j in 3: w.append(fittings.global_transform * verts[index[k + j]])
+			if absf(w[0].y - w[1].y) > 1e-5 or absf(w[0].y - w[2].y) > 1e-5: continue
+			if w.any(func(v: Vector3) -> bool: return Vector2(v.x - centre.x, v.z - centre.z).length() > 0.6): continue
+			# Facing down (culled from above): Godot's front faces wind clockwise seen from the front (the importer turns
+			# glTF's counter-clockwise ones round), so a face up has its edges' cross product pointing down.
+			if (w[1] - w[0]).cross(w[2] - w[0]).y >= 0.0: continue
+			var key := snappedf(w[0].y, 0.0001)
+			if not layers.has(key): layers[key] = []
+			var colour: Color = colours[index[k]] if colours is PackedColorArray else Color.WHITE
+			layers[key].append({"poly": PackedVector2Array([Vector2(w[0].x, w[0].z), Vector2(w[1].x, w[1].z), Vector2(w[2].x, w[2].z)]), "colour": colour})
+	var faces := 0
+	var fights := 0
+	var area := 0.0
+	for key in layers:
+		var faces_at: Array = layers[key]
+		faces += faces_at.size()
+		for i in faces_at.size():
+			for j in range(i + 1, faces_at.size()):
+				if faces_at[i].colour.is_equal_approx(faces_at[j].colour): continue
+				for poly in Geometry2D.intersect_polygons(faces_at[i].poly, faces_at[j].poly):
+					var a := _area(poly)
+					if a > 1e-6:
+						fights += 1
+						area += a
+	_check(faces >= 16 + 2 * 30, "the compass's faces found (%d facing up in %d layers)" % [faces, layers.size()])
+	_check(fights == 0, "no two compass faces of different colours overlap at one height (%d pairs, %.1f cm²)" % [fights, area * 1e4])
+
+static func _area(poly: PackedVector2Array) -> float:
+	var s := 0.0
+	for i in poly.size(): s += poly[i].cross(poly[(i + 1) % poly.size()])
+	return absf(s) * 0.5
+
+func _named(n: Node, wanted: String) -> Node:
+	if n.name == wanted: return n
+	for c in n.get_children():
+		var f := _named(c, wanted)
+		if f != null: return f
+	return null
+
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
@@ -178,6 +269,23 @@ func _run() -> void:
 	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
 	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
 		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
+	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).
+	var P = pier.panel
+	_check(P.gains({"bait_worm": 2, "fish_crucian": 1}, {"bait_worm": 1, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1]],
+		"the bag's gain is the fish, the spent bait left out")
+	_check(P.gains({"fish_crucian": 1}, {"bait_worm": 2, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1], ["bait_worm", 2]],
+		"anything else the bag gained comes after the fish")
+	_check(P.gains(null, {"fish_crucian": 3}, "fish_crucian") == [["fish_crucian", 1]], "unread before the reel: the fish ×1")
+	_check(P.gains({}, {"fish_crucian": 1, "rod_starter": 1}, "fish_crucian") == [["fish_crucian", 1], ["rod_starter", 1]], "an empty bag before: all it holds now")
+	_check(P.caught_text([["fish_crucian", 1]]) == "Got Pond Crucian ×1" and P.caught_text([["fish_crucian", 1], ["bait_worm", 2]]) == "Got Pond Crucian ×1, Worm Bait ×2",
+		"the line reads %s / %s" % [P.caught_text([["fish_crucian", 1]]), P.caught_text([["fish_crucian", 1], ["bait_worm", 2]])])
+	# C-310: a Legendary fish reads the same way, its name and no tier ("Got Silver Sturgeon ×1").
+	var legend: String = P.caught_text([["fish_sturgeon", 1]])
+	_check(legend == "Got Silver Sturgeon ×1" and not legend.contains("Legendary"), "the Legendary line reads %s" % legend)
+	# C-296: a pinch zooms as on the farm (fingers apart closer, together farther) over the farm's reach.
+	await _pinch_checks(pier)
+	# C-296: the deck compass's centre does not flicker: no two of its flat faces lie in the same plane over each other.
+	if model: _compass_checks(pier)
 	# Two taps on the water on two sides of the pier: two different edge points, both cast toward the tap.
 	var spots := _two_spots(pier)
 	_check(spots.size() == 2, "two water points with an edge point each")
@@ -218,6 +326,7 @@ func _run() -> void:
 				frames.hidden_waits += 1
 			if pier.panel.phase == "playing" and Fishing.shown(pier.panel._line): frames.shown_reels += 1
 		var t0 := Time.get_ticks_msec()
+		var bag_before: Dictionary = pier.farm.bag.duplicate()
 		if i == 0:
 			await _until(func() -> bool: return not pier.panel.phase in ["ready", "casting"], REPLY_S)
 			await process_frame
@@ -243,6 +352,11 @@ func _run() -> void:
 			"tap %d: the reel played out and the save took its result, a sure bite lands (%s)" % [i + 1, str(last)])
 		if last is Dictionary and str(last.result) == "landed":
 			_check(int(pier.farm.bag.get(str(last.fish), 0)) >= 1 and pier.panel.last_result().outcome == "caught", "a landed fish is in the bag")
+			# C-296: the result says what the catch put in the bag, as the bag shows it.
+			var got := int(pier.farm.bag.get(str(last.fish), 0)) - int(bag_before.get(str(last.fish), 0))
+			var line := "Got %s ×%d" % [load("res://modules/dynamic_farm/parcel_items.gd").name_of(str(last.fish)), got]
+			_check(got == 1 and pier.panel._notice_heading.text == "Fish caught!" and pier.panel._status.text == line and pier.panel._message_card.visible,
+				"tap %d: the result says %s (%s)" % [i + 1, line, pier.panel._status.text])
 		_check(Fishing.fishing_of(pier.farm.fishing).cast == null, "no line left in the water")
 		await pier.panel.close()
 		await process_frame
@@ -275,6 +389,8 @@ func _run() -> void:
 	await _read_wait()
 	await _sure_bite_late_reveal()
 	await _missed_and_stopped()
+	await _escaped_reel()
+	if model: await _island_front()
 	_finish(router, real_router)
 
 ## C-260 (SEN-Q-395): past the two sure bites, in the newbie period. A bite left untapped is a missed bite, a failed reel:
@@ -315,6 +431,93 @@ func _missed_and_stopped() -> void:
 		and store.sent == ["cast_line", "cancel_line"] and int(pier.farm.energy.value) <= bitten + 1,
 		"stop after the bite: given up, nothing back even in the newbie period (%s, sent %s)" % [str(fs.last), store.sent])
 	await _drop(pier)
+
+## C-341: past the two sure bites, a bite hooked and never reeled gets away. While the trace goes out the card says
+## "Fish escaped / Reeling in…"; once the server has settled it, the failure line takes its place. A catch's line is C-296's.
+func _escaped_reel() -> void:
+	var store := _flaky("escaped")
+	var inner: RefCounted = store.inner
+	var farm: Dictionary = inner._load().farm
+	farm.bag["rod_starter"] = 1
+	farm["fishing"] = {"cast": null, "casts": 2, "caught": {}, "landed_at": null, "gifted_at": T0 - 86400000,
+		"bought": {"day": null, "counts": {}}, "last": null, "bites": 2}
+	inner._save(farm, 4)
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "escaped: a tap on the water")
+	await _until(func() -> bool: return pier.panel.phase == "hook", WALK_S + REEL_S)
+	_check(pier.panel.phase == "hook" and not pier.panel._sure, "escaped: a plain bite (%s)" % pier.panel.phase)
+	pier.panel._action()
+	var lines := {}
+	# The reel played the wrong way every frame (held while the fish is below the bar, let go while above): it gets away.
+	var against := func() -> void:
+		var m: Dictionary = pier.panel.model
+		if pier.panel.phase == "playing" and m.has("fish"): pier.panel.held = float(m.fish) < float(m.bar)
+		if pier.panel.phase == "settling": lines[pier.panel._status.text] = true
+	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, against)
+	var P = pier.panel
+	var fs := Fishing.fishing_of(pier.farm.fishing)
+	_check(P.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "escaped" and P.last_result().get("outcome") == "escaped",
+		"escaped: the reel let go, the fish got away (%s)" % str(fs.last))
+	_check(lines.has(str(P.LINES.escaped_line)), "escaped: while it went out the card said %s (%s)" % [P.LINES.escaped_line, lines.keys()])
+	_check(P._notice_heading.text == str(P.LINES.escaped_head) and P._status.text == str(P.LINES.escaped) and P._message_card.visible,
+		"escaped: the result card says %s / %s (%s / %s)" % [P.LINES.escaped_head, P.LINES.escaped, P._notice_heading.text, P._status.text])
+	await pier.panel.close()
+	await _drop(pier)
+
+## C-341: the default view from the entrance. The bay in front of the island at the pier's foot lies outside water_polygon
+## (south of z 8.5): a tap there met the water but cast nothing, the player stood still. Now it walks to the spot the
+## C-297 rule picks (a spot that fishes, the walk plus tap_weight × the tap's distance) and casts onto water_polygon; the
+## cast names that spot and the save takes it (SPOT_FAR otherwise). A tap on the island's land is still nothing.
+func _island_front() -> void:
+	var size := root.size
+	root.size = Vector2i(360, 640)   # a phone's portrait (the device in C-296#74 is 1600×2560)
+	var store := _flaky("island")
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	for i in 2: await physics_frame
+	# Below the island, a third of the way across (the camera keeps the width, so the island sits at the same share of it).
+	var view: Rect2 = pier.get_viewport().get_visible_rect()
+	var screen: Vector2 = view.size * Vector2(0.35, 0.9)
+	var bay: Vector3 = pier.ground_at(screen, pier.water_y)
+	_check(bay.z > 13.0 and not Geometry2D.is_point_in_polygon(Vector2(bay.x, bay.z), pier.water_polygon),
+		"island front: the tap meets the bay in front of the island (%.1f, %.1f), outside water_polygon" % [bay.x, bay.z])
+	_check(pier._on_bay(screen, pier.ground_at(screen, pier.water_y)), "island front: the tap's ray meets no land before the water")
+	_check(pier.cast_plan(bay).is_empty(), "island front: as water_polygon has it, no cast (as before C-341)")
+	var want: Dictionary = pier.cast_plan(bay, Vector3.INF, true)
+	var rule: Dictionary = pier.pier_rules()
+	var ok: bool = not want.is_empty()
+	_check(ok and Fishing.fishable_spot(rule, float(want.spot[0]), float(want.spot[1]))
+		and Geometry2D.is_point_in_polygon(Vector2(want.target.x, want.target.z), pier.water_polygon),
+		"island front: a spot that fishes, the line onto water_polygon (%s → %s)" % [want.get("spot"), want.get("target")])
+	if ok:
+		var field: Dictionary = pier.walk_field(pier.actor.position)
+		var t := Vector2(bay.x, bay.z)
+		var best := INF
+		for at: Vector2 in pier.fish_spots():
+			var c: Vector2i = pier.bp.world_to_cell(Vector3(at.x, 0, at.y))
+			if field.has(c): best = minf(best, float(field[c]) + float(rule.tap_weight) * at.distance_to(t))
+		var chosen := Vector2(float(want.spot[0]), float(want.spot[1]))
+		_check(is_equal_approx(float(field[pier.bp.world_to_cell(Vector3(chosen.x, 0, chosen.y))]) + float(rule.tap_weight) * chosen.distance_to(t), best),
+			"island front: the best spot by C-297's rule (%s)" % [want.spot])
+	_check(pier.tap_scene(screen), "island front: the tap is taken")
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	var cast = Fishing.fishing_of(pier.farm.fishing).cast
+	_check(pier.panel.phase == "waiting" and cast is Dictionary and ok and cast.get("spot") == want.spot,
+		"island front: walked there and cast, the save took the spot (%s, %s)" % [pier.panel.phase, cast.get("spot") if cast is Dictionary else null])
+	await pier.panel.close()
+	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
+	for at: Vector3 in [Vector3(-2.5, 0.0, 12.0), Vector3(2.5, 0.0, 12.5)]:   # the island's grass either side of its steps
+		var land: Vector2 = pier.cam.unproject_position(at)
+		_check(view.has_point(land), "island front: its land %s is on screen (%s)" % [at, land])
+		var before: Vector3 = pier.actor.position
+		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
+			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
+	await _drop(pier)
+	root.size = size
 
 ## C-252 with C-241: a sure bite has no hook window, so the bite read's grace runs from the Hook tap. The reads at the bite
 ## all fail past the plain window's grace, the Hook comes later still, then a read comes in: the reel plays and the fish

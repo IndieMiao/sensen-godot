@@ -1,6 +1,9 @@
 /**
  * Aquatic Park 码头钓鱼（C-232，0.4.7）。数值照 SEN-C-223 数值表第 6 节（所有者 SEN-Q-342 adopt），都在 dynamic_farm.json 的 fishing：
  * 7 种鱼（普通 / 优良 / 稀有 60 : 30 : 10）、投竿 5 体力、脱钩退 3、新手竿第一次到码头送、芦苇竿 / 碳素竿、蚯蚓 / 亮片。
+ * 0.4.8 高级鱼（C-310，数值表 SEN-C-306 第 5 节，所有者 SEN-Q-468 approve_with_grass_cap）：加 P0 旧金山剩下的 7 种鱼和传说档
+ * （档权重 60 : 30 : 10 : 4），有的鱼要好鱼竿或某种鱼饵（fish_needs），档内按 fish_weights 挑（海鲈 2）。投竿时先去掉这一竿
+ * （背包里最好的鱼竿、挂的饵）钓不到的鱼，一条都不剩的档权重算 0，再抽档；上钩时在同一竿能钓的鱼里按权重挑（catchable）。
  * 收线小游戏照 P0（modules/fishing/fishing_model.gd、scenes/p0/p0_fishing_panel.gd 的 reel_tier）：鱼在条里上下游，按住往上、
  * 松开往下，鱼在绿条里进度涨、在外面掉，涨满上钩，掉光或到时脱钩。
  *
@@ -62,10 +65,12 @@ export interface ReelRules {
 }
 /** 一根鱼竿：提竿窗口加多少毫秒、绿条加宽多少（0.03 = 3 个百分点）、条外损耗乘多少。rods 按好坏排，后面的好。 */
 export interface RodRule { id: string; hook_bonus_ms: number; band_bonus: number; loss_mult: number }
-/** 一种鱼饵：各档权重加减（[普通, 优良, 稀有]），咬钩等待乘多少（蚯蚓 0.5 = 快一倍）。 */
+/** 一种鱼饵：各档权重加减（[普通, 优良, 稀有, 传说]），咬钩等待乘多少（蚯蚓 0.5 = 快一倍）。 */
 export interface BaitRule { shift: number[]; wait: number }
 /** Jasmine 柜台限量的渔具（价格在 economy.buy_prices，不在那里的买不到）：最多拥有几个、每个玩家日最多买几个、要农场几级。 */
 export interface GoodsRule { max_owned?: number; daily?: number; min_level?: number }
+/** 一种鱼的出现条件（C-310）：rod 是最差要哪根鱼竿（rods 里排在它后面的也行），bait 是要挂哪种饵；不满足就钓不到。 */
+export interface FishNeed { rod?: string; bait?: string }
 export interface FishingRules {
   cast_energy: number;
   /** 咬钩后收线失败（脱钩、提竿晚过窗口）退的体力；咬钩前收线全退 cast_energy，咬钩后自己收竿退 0（C-260）。 */
@@ -76,10 +81,14 @@ export interface FishingRules {
   starter_rod: string;
   /** 账号前几次咬钩必上钩（P0 q(219) 的 SURE_BITES = 2）；没有这一项为 0。 */
   sure_bites?: number;
-  /** 档次权重 [普通, 优良, 稀有]。 */
+  /** 档次权重 [普通, 优良, 稀有, 传说]。 */
   weights: number[];
-  /** 鱼 → 档次（1 起）。售价在 economy.sell_prices。 */
+  /** 鱼 → 档次（1 起）。售价在 economy.sell_prices。同一档里的先后就是挑鱼的先后。 */
   fish: Record<string, number>;
+  /** C-310：鱼在档内的权重，没写的为 1。 */
+  fish_weights?: Record<string, number>;
+  /** C-310：鱼的出现条件，没写的不要条件。 */
+  fish_needs?: Record<string, FishNeed>;
   rods: RodRule[];
   baits: Record<string, BaitRule>;
   goods: Record<string, GoodsRule>;
@@ -157,6 +166,22 @@ export function parseFishingRules(r: ParcelRules, fail: (what: string) => never)
   for (const [id, b] of Object.entries(f.baits))
     if (!isId(id) || rods.has(id) || !isMap(b) || !Array.isArray(b.shift) || b.shift.length !== f.weights.length
       || !b.shift.every(n => count(n, -10_000, 10_000)) || !real(b.wait, 0.05, 10)) fail(`fishing.baits.${id} 不对`);
+  if (f.fish_weights !== undefined) {
+    if (!isMap(f.fish_weights)) fail('fishing.fish_weights 不对');
+    for (const [id, n] of Object.entries(f.fish_weights))
+      if (!Object.hasOwn(f.fish, id) || !count(n, 1, 10_000)) fail(`fishing.fish_weights.${id} 不对`);
+  }
+  if (f.fish_needs !== undefined) {
+    if (!isMap(f.fish_needs)) fail('fishing.fish_needs 不对');
+    for (const [id, need] of Object.entries(f.fish_needs))
+      if (!Object.hasOwn(f.fish, id) || !isMap(need) || Object.keys(need).some(k => k !== 'rod' && k !== 'bait')
+        || (need.rod !== undefined && !(typeof need.rod === 'string' && rods.has(need.rod)))
+        || (need.bait !== undefined && !(typeof need.bait === 'string' && Object.hasOwn(f.baits, need.bait))))
+        fail(`fishing.fish_needs.${id} 不对`);
+  }
+  // 每根鱼竿、挂什么饵（或不挂）都要有能抽的档，不然这一竿无鱼可钓。
+  for (const rod of f.rods) for (const bait of [null, ...Object.keys(f.baits)])
+    if (!tierWeights(f, bait, rod.id).some(w => w > 0)) fail(`fishing：${rod.id}${bait ? ` 挂 ${bait}` : ''} 什么鱼都钓不到`);
   if (!isMap(f.goods)) fail('fishing.goods 不对');
   for (const [id, g] of Object.entries(f.goods))
     if (!isId(id) || !isMap(g)
@@ -301,10 +326,32 @@ export function replayReel(f: FishingRules, seed: number, tier: ReelTier, inputs
 /** 没有服务端随机数时这一竿的种子：本块地、投竿时间、第几竿（客户端本地替身、共用用例用同一个算法）。正式服不用它（C-241）。 */
 export const castSeed = (parcel: string, now: number, casts: number): number => hash32(`${parcel}:${now}:${casts}`);
 
-/** 按种子抽档次：权重加上鱼饵的加减（不低于 0），没有鱼的档不抽。 */
-export function rollRarity(f: FishingRules, seed: number, bait: string | null): number {
+/** 这条鱼这一竿能不能钓到（C-310）：rod 是这一竿用的鱼竿（背包里最好的一根），bait 是挂的饵。 */
+export function catchable(f: FishingRules, fish: string, rod: string, bait: string | null): boolean {
+  const need = f.fish_needs?.[fish];
+  if (!need) return true;
+  if (need.bait !== undefined && need.bait !== bait) return false;
+  if (need.rod !== undefined) {
+    const at = f.rods.findIndex(r => r.id === rod);
+    if (at < 0 || at < f.rods.findIndex(r => r.id === need.rod)) return false;
+  }
+  return true;
+}
+
+/** 这一档里这一竿能钓到的鱼，按配置先后，带档内权重。 */
+function tierPool(f: FishingRules, rarity: number, rod: string, bait: string | null): [string, number][] {
+  return Object.keys(f.fish).filter(id => f.fish[id] === rarity && catchable(f, id, rod, bait)).map(id => [id, f.fish_weights?.[id] ?? 1]);
+}
+
+/** 这一竿各档的权重：档权重加上鱼饵的加减（不低于 0），这一竿一条都钓不到的档为 0。 */
+function tierWeights(f: FishingRules, bait: string | null, rod: string): number[] {
   const shift = bait ? f.baits[bait]?.shift ?? [] : [];
-  const weights = f.weights.map((w, i) => (Object.values(f.fish).includes(i + 1) ? Math.max(0, w + (shift[i] ?? 0)) : 0));
+  return f.weights.map((w, i) => (tierPool(f, i + 1, rod, bait).length ? Math.max(0, w + (shift[i] ?? 0)) : 0));
+}
+
+/** 按种子抽档次：权重加上鱼饵的加减（不低于 0），这一竿（rod 鱼竿、bait 饵）钓不到鱼的档不抽。 */
+export function rollRarity(f: FishingRules, seed: number, bait: string | null, rod: string): number {
+  const weights = tierWeights(f, bait, rod);
   const total = weights.reduce((a, b) => a + b, 0);
   let roll = hash32(`${seed}:r`) % total;
   for (let i = 0; i < weights.length; i++) {
@@ -314,10 +361,19 @@ export function rollRarity(f: FishingRules, seed: number, bait: string | null): 
   return weights.findIndex(w => w > 0) + 1;
 }
 
-/** 上钩时这一档里给哪条鱼：按种子在 fish 里这一档的鱼中均匀挑（按配置先后）。 */
-export function pickFish(f: FishingRules, seed: number, rarity: number): string {
-  const pool = Object.keys(f.fish).filter(id => f.fish[id] === rarity);
-  return pool[hash32(`${seed}:f`) % pool.length];
+/**
+ * 上钩时这一档里给哪条鱼：按种子在这一竿（rod、bait）能钓到的这一档鱼里按 fish_weights 挑（按配置先后）。
+ * 都钓不到（只在水里的线投下后规则改了时）就在这一档全部鱼里挑。
+ */
+export function pickFish(f: FishingRules, seed: number, rarity: number, rod: string, bait: string | null): string {
+  let pool = tierPool(f, rarity, rod, bait);
+  if (!pool.length) pool = Object.keys(f.fish).filter(id => f.fish[id] === rarity).map(id => [id, f.fish_weights?.[id] ?? 1]);
+  let roll = hash32(`${seed}:f`) % pool.reduce((a, [, w]) => a + w, 0);
+  for (const [id, w] of pool) {
+    if (roll < w) return id;
+    roll -= w;
+  }
+  return pool[0][0];
 }
 
 /** 这一竿最晚什么时候还能交结果：咬钩 + 提竿窗口 + 整局收线 + 宽限。过了按脱钩结算。 */
@@ -435,7 +491,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       fs.casts += 1;
       const wait = c.bait ? f.baits[c.bait].wait : 1;
       const bite = Math.round((f.bite_min_ms + (hash32(`${seed}:b`) % f.bite_spread_ms)) * wait);
-      fs.cast = { at: now, bite_at: now + bite, hook_ms: f.hook_window_ms + rod.hook_bonus_ms, rarity: rollRarity(f, seed, c.bait), seed,
+      fs.cast = { at: now, bite_at: now + bite, hook_ms: f.hook_window_ms + rod.hook_bonus_ms, rarity: rollRarity(f, seed, c.bait, rod.id), seed,
         bait: c.bait, rod: rod.id, ...(f.pier && c.spot ? { spot: c.spot } : {}) };
       break;
     }
@@ -445,7 +501,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       // 前两口必上钩（P0 q(219)）：提竿窗口不过期，按键不重放，收上来就是这一档里按种子挑的鱼；只挡快过服务端时钟的记录。
       if (sureBite(f, fs)) {
         if (active.bite_at + c.hook_ms + c.inputs.length * f.reel.step_ms > now + REPLAY_SLACK_MS) return fail('REEL_INPUT', { reason: 'too_fast' });
-        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity));
+        settle(rules, s, fs, now, 'landed', pickFish(f, active.seed, active.rarity, active.rod, active.bait));
         break;
       }
       // 过了最晚交结果的时刻，或提竿晚过窗口：没钩上，按脱钩算。报提竿晚过窗口时，服务端时钟也要过了那一刻（C-260）。
@@ -464,7 +520,7 @@ export function fishingCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Fis
       const rod = f.rods.find(r => r.id === active.rod) ?? f.rods[0];
       const sim = replayReel(f, active.seed, reelTier(f, active.rarity, rod), c.inputs);
       if (!sim) return fail('REEL_INPUT', { reason: 'unfinished' });
-      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity) : null);
+      settle(rules, s, fs, now, sim.outcome === 'caught' ? 'landed' : 'escaped', sim.outcome === 'caught' ? pickFish(f, active.seed, active.rarity, active.rod, active.bait) : null);
       break;
     }
     case 'cancel_line': {

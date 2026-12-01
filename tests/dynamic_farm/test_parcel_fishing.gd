@@ -6,10 +6,14 @@ extends SceneTree
 ## at Jasmine's and fish sales; the shipped numbers (SEN-C-223 §6, SEN-Q-342); the save's `fishing` read back.
 ## C-252 (SEN-Q-375): the first two bites land whatever the trace and the newbie period gives a lost fish's 5 back (in the
 ## shared cases); here the count, a sure reel's floor and missing step limit, and `bites` read from an older save.
+## C-310 (SEN-C-306 §5, SEN-Q-468): fourteen fish in four tiers, the fish that need a better rod or a bait, the tier rolls
+## per rod and bait as the server's, and a cast never biting a fish it cannot catch.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_fishing.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+## Loaded at run time: it uses autoloads (Localization, Avatar), which a preload here would compile before (as test_crops.gd).
+var ParcelItems: GDScript
 const CASES := "res://tests/dynamic_farm/fixtures/fishing_cases.json"
 ## C-297: a spot on the pier one fishes from (0.86 m from the water; the shared cases stand here too).
 const SPOT := [14.23, 2.75]
@@ -27,6 +31,7 @@ func _check(ok: bool, label: String) -> void:
 		push_error("FAIL " + label)
 
 func _run() -> void:
+	ParcelItems = load("res://modules/dynamic_farm/parcel_items.gd")
 	_rules()
 	var shared = JSON.parse_string(FileAccess.get_file_as_string(CASES))
 	_check(shared is Dictionary and shared.cases.size() >= 40 and shared.reels.size() >= 150, "the shared fixture reads")
@@ -42,9 +47,13 @@ func _run() -> void:
 
 func _rules() -> void:
 	var f: Dictionary = ParcelFarm.rules().fishing
-	_check(f.fish == {"fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 2, "fish_bass": 2, "fish_mackerel": 2, "fish_seabass": 3},
-		"seven fish in three tiers")
-	_check(f.weights == [60, 30, 10] and f.cast_energy == 5 and f.refund_fail == 3 and f.starter_rod == "rod_starter", "60/30/10, 5 Energy, 3 back")
+	_check(f.fish == {"fish_crucian": 1, "fish_carp": 1, "fish_mullet": 1, "fish_perch": 2, "fish_bass": 2, "fish_mackerel": 2,
+		"fish_trout": 2, "fish_arctic_char": 2, "fish_seabass": 3, "fish_koi": 3, "fish_catfish": 3, "fish_sturgeon": 4, "fish_eel": 4,
+		"fish_salmon": 4}, "fourteen fish in four tiers")
+	_check(f.fish_weights == {"fish_seabass": 2} and f.fish_needs == {"fish_koi": {"rod": "rod_reed"}, "fish_catfish": {"bait": "bait_worm"},
+		"fish_sturgeon": {"rod": "rod_carbon"}, "fish_eel": {"rod": "rod_carbon", "bait": "bait_worm"},
+		"fish_salmon": {"rod": "rod_carbon", "bait": "bait_lure"}}, "C-310: Sea Bass weighs 2 in its tier; five fish need a rod or a bait")
+	_check(f.weights == [60, 30, 10, 4] and f.cast_energy == 5 and f.refund_fail == 3 and f.starter_rod == "rod_starter", "60/30/10, 5 Energy, 3 back")
 	_check(f.rods.map(func(r): return r.id) == ["rod_starter", "rod_reed", "rod_carbon"] and is_equal_approx(float(f.rods[2].loss_mult), 0.9),
 		"three rods, the Carbon Rod loses 10 % less")
 	_check(f.goods.rod_carbon == {"max_owned": 1, "min_level": 4} and f.goods.bait_worm == {"daily": 30} and f.goods.bait_lure == {"daily": 10, "min_level": 4},
@@ -56,6 +65,30 @@ func _rules() -> void:
 	bad = raw.duplicate(true)
 	bad.fishing.refund_fail = 6
 	_check(ParcelFarm.parse_rules(bad).is_empty(), "more back than a cast costs is refused")
+	bad = raw.duplicate(true)
+	bad.fishing.fish_needs.fish_koi = {"rod": "rod_gold"}
+	_check(ParcelFarm.parse_rules(bad).is_empty(), "a condition naming no rod is refused")
+	bad = raw.duplicate(true)
+	bad.fishing.fish_needs.fish_koi = {"rod": "rod_reed", "time": "night"}
+	_check(ParcelFarm.parse_rules(bad).is_empty(), "a condition the rules do not know is refused")
+	bad = raw.duplicate(true)
+	for id in bad.fishing.fish: bad.fishing.fish_needs[id] = {"rod": "rod_reed"}
+	_check(ParcelFarm.parse_rules(bad).is_empty(), "a Starter Rod with nothing to catch is refused")
+	# C-310: the new fish keep P0's names and icons (assets/p0/icons/fish_*.svg), the player-visible words listed in the delivery.
+	var names := {"fish_trout": "Rainbow Trout", "fish_arctic_char": "Arctic Char", "fish_koi": "Golden Koi", "fish_catfish": "Catfish",
+		"fish_sturgeon": "Silver Sturgeon", "fish_eel": "River Eel", "fish_salmon": "Atlantic Salmon"}
+	for id: String in names:
+		_check(ParcelItems.name_of(id) == names[id] and ParcelItems.icon_of(id) != null, "%s: %s with P0's icon (%s)" % [id, names[id], ParcelItems.name_of(id)])
+	for rod in ["rod_starter", "rod_reed", "rod_carbon"]:
+		for bait in [null, "bait_worm", "bait_lure"]:
+			var bites := {}
+			for i in 600:
+				var seed_value := Fishing.cast_seed("p-1", i, i)
+				bites[Fishing.pick_fish(f, seed_value, Fishing.roll_rarity(f, seed_value, bait, rod), rod, bait)] = true
+			_check(bites.keys().all(func(id): return Fishing.catchable(f, id, rod, bait)), "%s %s: only fish it can catch bite" % [rod, bait])
+			_check(bites.has("fish_sturgeon") == (rod == "rod_carbon") and bites.has("fish_koi") == (rod != "rod_starter")
+				and bites.has("fish_catfish") == (bait == "bait_worm") and bites.has("fish_eel") == (rod == "rod_carbon" and bait == "bait_worm")
+				and bites.has("fish_salmon") == (rod == "rod_carbon" and bait == "bait_lure"), "%s %s: the gated fish as the table says" % [rod, bait])
 	bad = raw.duplicate(true)
 	bad.erase("fishing")
 	var none := ParcelFarm.parse_rules(bad)
@@ -100,10 +133,12 @@ func _reels(shared: Dictionary) -> void:
 	_check(same == shared.reels.size(), "%d of %d reels replay step for step" % [same, shared.reels.size()])
 	var rolled := 0
 	for x: Dictionary in shared.rolls:
-		if Fishing.roll_rarity(f, int(x.seed), null) == int(x.none) and Fishing.roll_rarity(f, int(x.seed), "bait_worm") == int(x.bait_worm) \
-				and Fishing.roll_rarity(f, int(x.seed), "bait_lure") == int(x.bait_lure):
-			rolled += 1
-	_check(rolled == shared.rolls.size(), "%d of %d tier rolls as the server's" % [rolled, shared.rolls.size()])
+		for rod: Dictionary in f.rods:
+			var want: Dictionary = x[rod.id]
+			if Fishing.roll_rarity(f, int(x.seed), null, rod.id) == int(want.none) and Fishing.roll_rarity(f, int(x.seed), "bait_worm", rod.id) == int(want.bait_worm) \
+					and Fishing.roll_rarity(f, int(x.seed), "bait_lure", rod.id) == int(want.bait_lure):
+				rolled += 1
+	_check(rolled == shared.rolls.size() * f.rods.size(), "%d of %d tier rolls as the server's" % [rolled, shared.rolls.size() * f.rods.size()])
 
 ## The save's fishing reads back as written; an older save has none and gains none from reading.
 func _saves() -> void:

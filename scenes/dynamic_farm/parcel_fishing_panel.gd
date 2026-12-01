@@ -26,9 +26,8 @@ extends P0FishingPanel
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
-## The tier names in the result line, as P0's rarity names.
-const TIERS := ["Common", "Fine", "Rare"]
-## Player-visible lines as PM finalised them on C-232#28 (C-45: short, no working shown).
+## Player-visible lines as PM finalised them on C-232#28 (C-45: short, no working shown). C-296: a catch says what it
+## put in the bag ("caught": the bag's gains, "gain" each, joined by "gains_sep").
 const LINES := {
 	"ready": "Cast when you are ready.",
 	"casting": "Casting...",
@@ -40,7 +39,9 @@ const LINES := {
 	"escaped": "No fish this time.",
 	"escaped_head": "Fish escaped",
 	"caught_head": "Fish caught!",
-	"caught": "%s · %s +1",
+	"caught": "Got %s",
+	"gain": "%s ×%d",
+	"gains_sep": ", ",
 	"saving": "Saving...",
 	"stopped": "Fishing stopped.",
 	"interrupted_head": "Fishing interrupted",
@@ -71,13 +72,23 @@ var _hook_at := -1
 var _revealing := false
 ## C-279: the last cast's answer was lost and no read since has shown whether the server holds the line.
 var _unsure := false
+## C-296: the bag as it was before this cast's reel went to the server (null before then); a catch's line lists what the
+## save's bag gained over it, so it always matches the bag.
+var _bag_before = null
 ## C-268: an empty strip along the top of the hint line over the thumb key (kept in place whether the hint shows or not):
 ## the pier's toasts sit above it while the panel is open, so a toast (the Starter Rod's on a cast that read the save
 ## again) never lies under the Wait / Hook key.
 var _toast_dock: Control
+## C-324: the phase the thumb key's press now down began in ("" with none). The key acts on the lift, so a finger still
+## on it when the result comes up (pressed while "Saving", the reel's trace on its way) lifted on Again: a press that
+## began in another phase than the one it lifts in is no tap; only a fresh press on Again casts again.
+var _pressed_in := ""
 
 func _ready() -> void:
 	super._ready()
+	# The key's own press and lift; `pressed` (its tap) comes between them.
+	_primary.button_down.connect(func(): _pressed_in = phase)
+	_primary.button_up.connect(func(): _pressed_in = "")
 	_toast_dock = Control.new()
 	_toast_dock.name = "ToastDock"
 	_toast_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -114,10 +125,13 @@ func open_parcel(pier: Node, target: Vector3, title: String) -> void:
 	_parcel_cast()
 
 func _action() -> void:
+	var began := _pressed_in
+	_pressed_in = ""
 	if _suppress_next_click:
 		_suppress_next_click = false
 		return
 	if busy or phase == "playing": return
+	if began != "" and began != phase: return   # C-324: held on from before this phase, not a tap on it
 	if phase == "hook": _hook()
 	elif phase in ["ready", "result", "error"]: _parcel_cast()
 
@@ -133,6 +147,7 @@ func _parcel_cast() -> void:
 	_reported = false
 	_sure = false
 	_hook_at = -1
+	_bag_before = null
 	phase = "casting"
 	_show_notice(LINES.casting)
 	cast_started.emit()
@@ -306,6 +321,7 @@ func _send_reel() -> void:
 	busy = true
 	var f: Dictionary = ParcelFarm.rules().fishing
 	var line := _line
+	_bag_before = _bag().duplicate()
 	var trace := [{"type": "reel_line", "hook_ms": _hook_ms, "inputs": inputs}]
 	var taken_at := int(line.bite_at) + _hook_ms + inputs.length() * int(f.reel.step_ms) - Fishing.REPLAY_SLACK_MS
 	# A sure reel (C-252) has no step limit and the server no deadline for it: it may end past the cast's deadline, and
@@ -387,16 +403,39 @@ func _settled(result: Dictionary) -> void:
 			var tier := int(ParcelFarm.rules().fishing.fish.get(fish, 1))
 			_last = {"outcome": "caught", "fish_id": fish, "tier": tier}
 			model["outcome"] = "caught"
-			_show_notice(LINES.caught % [ParcelItems.name_of(fish), TIERS[clampi(tier - 1, 0, TIERS.size() - 1)]], LINES.caught_head, "caught")
+			_show_notice(caught_text(gains(_bag_before, _bag(), fish)), LINES.caught_head, "caught")
 		"cancelled":
 			_last = {"outcome": "cancelled"}
 			_show_notice(LINES.stopped)
 		_:
 			_last = {"outcome": "escaped"}
 			model["outcome"] = "escaped"
-			if _message_card.visible and _notice_heading.text != LINES.escaped_head: _show_notice(LINES.escaped, LINES.escaped_head, "failed")
+			# C-341: the result's line replaces the reel's "Reeling in…" (escaped_line, shown while the trace goes out under
+			# the same heading); only a missed bite keeps its own line.
+			if _status.text != LINES.missed: _show_notice(LINES.escaped, LINES.escaped_head, "failed")
 			Input.vibrate_handheld(100)
 	_refresh_button()
+
+func _bag() -> Dictionary:
+	var bag = host.farm.get("bag") if host != null else null
+	return bag if bag is Dictionary else {}
+
+## C-296: what a landed cast put in the bag, [[item, count], ...]: every item the bag holds more of than `before` (a spent
+## bait, fewer, is not one), the landed fish first. A reel whose bag was not read before it (null) gives the fish ×1.
+static func gains(before: Variant, after: Dictionary, fish: String) -> Array:
+	if not before is Dictionary: return [[fish, 1]]
+	var out := []
+	for item in after:
+		var n := int(after[item]) - int(before.get(item, 0))
+		if n > 0: out.append([str(item), n])
+	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] == fish and b[0] != fish)
+	return out if not out.is_empty() else [[fish, 1]]
+
+## The catch's line: "Got Pond Crucian ×1" (more gains joined).
+static func caught_text(items: Array) -> String:
+	var parts := PackedStringArray()
+	for g in items: parts.append(LINES.gain % [ParcelItems.name_of(str(g[0])), int(g[1])])
+	return LINES.caught % LINES.gains_sep.join(parts)
 
 func _refresh_button() -> void:
 	super._refresh_button()
