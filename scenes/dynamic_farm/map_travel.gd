@@ -433,11 +433,20 @@ func _make_token() -> Control:
 	face.position = Vector2(ring, ring); face.size = Vector2(r - ring, r - ring) * 2.0
 	var round := StyleBoxFlat.new(); round.bg_color = UiTokens.COLOR_SURFACE; round.set_corner_radius_all(int(r)); round.anti_aliasing = true
 	face.add_theme_stylebox_override(&"panel", round); t.add_child(face)
-	var picture := TextureRect.new(); picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	picture.texture = load(AVATAR_IMAGE); picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var picture := TextureRect.new(); picture.name = "Picture"; picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# SEN-C-322: the avatar photo of the saved look (AvatarPhoto); the stand-in portrait only until the first one exists.
+	var photo := AvatarPhoto.service()
+	picture.texture = photo.texture if photo != null and photo.texture != null else load(AVATAR_IMAGE)
+	if photo != null and not photo.changed.is_connected(_show_photo): photo.changed.connect(_show_photo)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED; picture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	face.add_child(picture)
 	return t
+
+## SEN-C-322: a new avatar photo in the avatar.
+func _show_photo(texture: Texture2D) -> void:
+	var picture := token.get_node_or_null("Face/Picture") as TextureRect if token != null else null
+	if picture != null and texture != null: picture.texture = texture
 
 ## T-06's walking time: walk_base_s + walk_per_km_s × km, between walk_min_s and walk_max_s; in ms.
 static func walk_ms(c: Dictionary, km: float) -> float:

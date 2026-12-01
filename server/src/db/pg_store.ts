@@ -19,7 +19,7 @@ import { DOMAIN_VERSION, STATE_SCHEMA_VERSION } from '../domain/version.js';
 import { MAX_ACTIVE_TOKENS, TOKEN_IDLE_MS, newToken, tokenHash } from '../http/auth.js';
 import { currentOwnerFarmView, type FarmRow } from '../http/dto.js';
 import { canonicalJson, commandRecordResult, payloadHash } from '../http/hash.js';
-import type { ApplyOutcome, CommandRecord, ConsumeCodeOutcome, DeletionRecord, PlayerRow, Store, UserRow } from '../http/store.js';
+import type { ApplyOutcome, CommandRecord, ConsumeCodeOutcome, DeletionRecord, PlayerRow, Store, UserAvatar, UserRow } from '../http/store.js';
 
 export interface PgStoreDeps {
   pool: pg.Pool;
@@ -377,6 +377,20 @@ export class PgStore implements Store {
     const row = r.rows[0];
     return { user_id: row.user_id, provider_uid: row.provider_uid, requested_at: Number(row.requested_at),
       source: row.source, apple_revocation: row.apple_revocation } as DeletionRecord;
+  }
+
+  /** 一个账号一行，新的覆盖旧的；users 删除时级联（schema.sql user_avatars）。 */
+  async putUserAvatar(userId: string, avatar: UserAvatar) {
+    await this.d.pool.query(
+      `INSERT INTO user_avatars (user_id, png, sha256, updated_at) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (user_id) DO UPDATE SET png = EXCLUDED.png, sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at`,
+      [userId, avatar.png, avatar.sha256, avatar.updated_at]);
+  }
+  async userAvatar(userId: string) {
+    const r = await this.d.pool.query('SELECT png, sha256, updated_at FROM user_avatars WHERE user_id = $1', [userId]);
+    if (!r.rowCount) return null;
+    const row = r.rows[0];
+    return { png: row.png as Buffer, sha256: row.sha256 as string, updated_at: Number(row.updated_at) };
   }
 
   async revokeToken(hash: string) {

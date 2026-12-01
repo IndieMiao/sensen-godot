@@ -2,8 +2,10 @@ class_name UiHudAvatar
 extends AvatarFocusButton
 ## UI v3 HUD avatar (C-H1, docs/design/ui-v3-2026-11-24 §4.1; C-108): a Ø52 disc — a 4 ring on `hud/ringTrack`,
 ## filled from 12 o'clock with the `hud/ringFrom → hud/ringTo` gradient by `progress` (0 = no fill), round a white
-## Ø44 inner disc with the saved outfit's head rendered in 3D (AvatarFocusButton's cached portrait). Tapping it opens
-## the profile (`pressed`); pressed plays M-01. Until the portrait renders, the inner disc shows the account glyph.
+## Ø44 inner disc with the saved outfit's head. Tapping it opens the profile (`pressed`); pressed plays M-01.
+## SEN-C-322: the head is the avatar photo taken when the outfit was saved (AvatarPhoto, kept in user://), cut round as
+## the live portrait was; it is read from disk at once after a restart and follows each new save. Only before the very
+## first photo exists does the inner disc show the account glyph. Nothing is rendered live here any more.
 
 const SIZE := float(UiTokens.SIZE_HUD_AVATAR_V3)
 const RING := 4.0
@@ -42,9 +44,18 @@ func _ready() -> void:
 			_visibility_sources.append(ancestor)
 		ancestor = ancestor.get_parent()
 	portrait_ready.connect(_fit_portrait)
-	Avatar.outfit_saved.connect(set_outfit)
-	set_outfit(Avatar.load_outfit())
+	var photo := AvatarPhoto.service()
+	if photo != null:
+		photo.changed.connect(_show_photo)
+		if photo.texture != null: _show_photo(photo.texture)
 	UiMotion.press_feedback(self)
+
+## The saved look's photo, cut round, in the inner disc.
+func _show_photo(texture: Texture2D) -> void:
+	if portrait == null or texture == null: return
+	portrait.texture = AvatarPhoto.round_texture(texture)
+	portrait.modulate = Color.WHITE
+	portrait_ready.emit()
 
 func set_progress(v: float) -> void:
 	progress = clampf(v, 0.0, 1.0)

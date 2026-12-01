@@ -21,6 +21,7 @@ import type { AppleRevoker } from './apple_revoke.js';
 import { verifyGoogleIdToken, type GoogleVerifyOptions } from './google_token.js';
 import { IdTokenError } from './firebase_token.js';
 import { DEFAULT_ACCOUNT_LIMITS, type AccountLimits } from './limits.js';
+import { DEFAULT_AVATAR_LIMITS, parseAvatarUpload, type AvatarLimits } from './avatar.js';
 import { networkKey } from '../http/network.js';
 import { createHmac } from 'node:crypto';
 import { EVENTS, accountCreatedInsertId } from '../analytics/events.js';
@@ -52,6 +53,8 @@ export interface AccountRouteDeps {
   signupClosed?: boolean;
   /** 登录与发信上限（C-132）；见 limits.ts。 */
   limits?: Partial<AccountLimits>;
+  /** 账号头像图的大小与边长上限（C-322）；见 avatar.ts。 */
+  avatarLimits?: Partial<AvatarLimits>;
   /** 产品分析上报（C-203）：注册和登录（含重设密码，C-205）；删号时请 Mixpanel 删除该用户数据（C-205）。不传不上报。 */
   analytics?: Analytics;
 }
@@ -466,9 +469,37 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     if (!me) return;
     const farm = await deps.store.farmByOwner(me.player.id);
     reply.header('content-disposition', `attachment; filename="sensen-account-${me.user.id}.json"`);
+    const avatar = await deps.store.userAvatar(me.user.id);
     return reply.send({ exported_at: deps.now(), account: userView(me.user, me.player, deps.now()),
       farm: farm ? { id: farm.id, city_id: farm.region_id, location: farm.location ?? null, visit_access: farm.visit_access,
-        location_visible: farm.location_visible, version: farm.version, state: farm.state } : null });
+        location_visible: farm.location_visible, version: farm.version, state: farm.state } : null,
+      avatar: avatar ? { png_base64: avatar.png.toString('base64'), sha256: avatar.sha256, updated_at: avatar.updated_at } : null });
+  });
+
+  // —— 账号头像图（C-322）：换装间保存装扮时拍的头肩照。本版只能读写自己的，别人的读取权限留给多人卡。 ——
+  const avatarLimits = { ...DEFAULT_AVATAR_LIMITS, ...deps.avatarLimits };
+  /** 上传：`{ png_base64 }`，只收 PNG；覆盖本账号原来那张。 */
+  app.put('/v1/users/me/avatar', {
+    bodyLimit: Math.ceil(avatarLimits.maxBytes / 3) * 4 + 1024,
+    config: { rateLimit: { max: 30, timeWindow: '1 hour' } },
+  }, async (req, reply) => {
+    const me = await account(req, reply);
+    if (!me) return;
+    const parsed = parseAvatarUpload(req.body, avatarLimits);
+    if (!parsed.ok) return reply.code(parsed.code === 'IMAGE_TOO_LARGE' ? 413 : 400).send({ code: parsed.code, server_time: deps.now() });
+    const updated_at = deps.now();
+    await deps.store.putUserAvatar(me.user.id, { png: parsed.png, sha256: parsed.sha256, updated_at });
+    return reply.send({ sha256: parsed.sha256, bytes: parsed.png.length, width: parsed.width, height: parsed.height,
+      updated_at, server_time: deps.now() });
+  });
+  /** 取回自己的头像（换设备登录时用）；没有回 404 NO_AVATAR。 */
+  app.get('/v1/users/me/avatar', { config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const me = await account(req, reply);
+    if (!me) return;
+    const avatar = await deps.store.userAvatar(me.user.id);
+    if (!avatar) return reply.code(404).send({ code: 'NO_AVATAR', server_time: deps.now() });
+    return reply.header('cache-control', 'no-store').send({ png_base64: avatar.png.toString('base64'), sha256: avatar.sha256,
+      updated_at: avatar.updated_at, server_time: deps.now() });
   });
 
   /**

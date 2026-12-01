@@ -90,7 +90,8 @@ const CITY := "San Francisco"
 const CITY_ICON := "res://assets/ui/icons/lucide/compass.svg"
 const HOME_ICON := "res://assets/ui/icons/lucide/house.svg"
 const ALERT_ICON := "res://assets/ui/icons/lucide/circle-alert.svg"
-## The signed-in chip's avatar: the existing player portrait (the board's stand-in, C-85 README §5).
+## The signed-in chip's avatar: the avatar photo of the saved look (SEN-C-322, AvatarPhoto); the existing player portrait
+## (the board's stand-in, C-85 README §5) only until the first photo exists.
 const AVATAR_IMAGE := "res://assets/ui/kit_images/player_portrait.png"
 const ACCOUNT_AVATAR_LEFT := 4.0  # C-85 ⑤ .acct padding-left
 const ACCOUNT_MAX_W := 160.0      # a long name cuts with … and leaves the city chip its room
@@ -281,6 +282,14 @@ func _sign_in_gate(notice := "") -> bool:
 func _sync_guest() -> void:
 	var net := get_node_or_null("/root/Net")
 	if _claims != null and net != null and not _fake_claims(): _claims.guest = not net.account.signed_in()
+	# SEN-C-322: signed in (or restored): the avatar photo's server copy catches up (nothing is sent with the switch off).
+	var photo := AvatarPhoto.service()
+	if photo != null and net != null and net.account.signed_in(): photo.sync()
+
+## SEN-C-322: a new avatar photo (an outfit saved, or the account's photo taken from the server) in the account chip.
+func _show_photo(texture: Texture2D) -> void:
+	var face := _avatar.get_node_or_null("Face") as TextureRect if _avatar != null else null
+	if face != null and texture != null: face.texture = texture
 
 func _own_farm_entry() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/own_farm", false))
@@ -322,7 +331,9 @@ func _build_ui() -> void:
 	_account_button = MapUi.glass_pill("Sign in"); _account_button.name = "Account"
 	_account_button.clip_text = true; _account_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_account_button.pressed.connect(_account_action); row.add_child(_account_button)
-	_avatar = MapUi.avatar(load(AVATAR_IMAGE)); _avatar.name = "Avatar"
+	var photo := AvatarPhoto.service()
+	_avatar = MapUi.avatar(photo.texture if photo != null and photo.texture != null else load(AVATAR_IMAGE)); _avatar.name = "Avatar"
+	if photo != null: photo.changed.connect(_show_photo)
 	_avatar.position = Vector2(ACCOUNT_AVATAR_LEFT, (UiTokens.SIZE_TOUCH_MIN - MapUi.AVATAR) * 0.5); _account_button.add_child(_avatar)
 	# The saved account was kept although the server could not confirm it (C-110): an amber toast with Retry.
 	_account_toast = PanelContainer.new(); _account_toast.name = "AccountKept"; _account_toast.hide()
