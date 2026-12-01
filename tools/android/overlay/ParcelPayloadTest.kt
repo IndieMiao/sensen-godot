@@ -206,6 +206,12 @@ class ParcelPayloadTest {
         val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * Math.cos(polar)
         assertTrue(ground >= 1.0 && ground < 1.0005, "flat ground lit exactly 1: $ground")
     }
+    @Test fun heightsAreReadAgainOnceTheCameraHasMovedHalfAScreen() {
+        assertFalse(ParcelPayload.heightsMoved(100.0, 100.0, 1080.0, 1920.0, 0.2), "a short pan: the same buildings in view")
+        assertTrue(ParcelPayload.heightsMoved(400.0, 400.0, 1080.0, 1920.0, 0.0), "half the shorter side away")
+        assertTrue(ParcelPayload.heightsMoved(0.0, 0.0, 1080.0, 1920.0, -0.5), "zoomed out half a level: more parcels in view")
+        assertTrue(ParcelPayload.heightsMoved(Double.NaN, 0.0, 1080.0, 1920.0, 0.0), "no answer for the old centre: read again")
+    }
     @Test fun flatAgainTheStylesOwnLightsComeBack() {
         // V-1129: "[]" left our lights on. Streets v12 has none of its own: the classic flat light, 3D layers only.
         val none = JsonParser.parseString(ParcelPayload.restoreLights(emptyList())).asJsonArray

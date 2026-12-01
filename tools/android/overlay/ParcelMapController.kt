@@ -12,6 +12,7 @@ import com.mapbox.common.Cancelable
 import com.mapbox.geojson.Feature
 import com.mapbox.geojson.FeatureCollection
 import com.mapbox.geojson.Geometry
+import com.mapbox.geojson.Point
 import com.mapbox.geojson.Polygon
 import com.mapbox.geojson.MultiPolygon
 import com.mapbox.maps.LayerPosition
@@ -61,6 +62,10 @@ internal class ParcelMapController(
     private val heights = ParcelBuildingHeights()
     private var heightQuery: Cancelable? = null
     private var heightTurn = 0L // Identifies the running height query, so a cancelled one's late answer is dropped.
+    // V-1133/V-1134: where the last read looked. Panning over tiles already loaded brings no tile event, so a camera moved
+    // far enough from there (ParcelPayload.heightsMoved) reads again; otherwise new parcels in view kept 9 m.
+    private var heightsAt: Point? = null
+    private var heightsZoom = 0.0
     // V-1129: read the heights again only after new tiles of either building source have loaded (or the buildings
     // stood up), never just because the map went idle: an idle after a pan over loaded tiles costs nothing.
     private var heightsDirty = true
@@ -388,13 +393,22 @@ internal class ParcelMapController(
      */
     private fun refreshHeights() {
         val cfg = config ?: return
-        if (closed || !state.active || cfg.buildingSource != "datasf" || extrusionOpacity <= 0.0 || !heightsDirty || heightQuery != null || !map.isValid()) return
+        if (closed || !state.active || cfg.buildingSource != "datasf" || extrusionOpacity <= 0.0 || heightQuery != null || !map.isValid()) return
+        val last = heightsAt
+        if (!heightsDirty && last != null) {
+            val seen = map.pixelForCoordinate(last)
+            val moved = ParcelPayload.heightsMoved(seen.x - view.width / 2.0, seen.y - view.height / 2.0, view.width.toDouble(),
+                view.height.toDouble(), map.cameraState.zoom - heightsZoom)
+            if (moved) heightsDirty = true
+        }
+        if (!heightsDirty) return
         val style = map.style ?: return
         val source = sources["buildings"] ?: return
         if (source !in loaded || map.cameraState.zoom < cfg.minZoom || !style.styleLayerExists(BUILDING_FILL)) return
         val layers = listOfNotNull(MAPBOX_BUILDINGS.takeIf { style.styleLayerExists(it) }, BUILDING_FILL)
         heights.reset(source)
         heightsDirty = false
+        heightsAt = map.cameraState.center; heightsZoom = map.cameraState.zoom
         val turn = state.epoch
         val mine = ++heightTurn
         val screen = RenderedQueryGeometry(ScreenBox(ScreenCoordinate(0.0, 0.0), ScreenCoordinate(view.width.toDouble(), view.height.toDouble())))
@@ -430,7 +444,7 @@ internal class ParcelMapController(
             ParcelBuildingHeights.Shape(DoubleArray(ring.size * 2) { i -> if (i % 2 == 0) ring[i / 2].longitude() else ring[i / 2].latitude() })
         }
     }
-    private fun cancelHeights() { heightTurn++; heightQuery?.cancel(); heightQuery = null; heightsDirty = true }
+    private fun cancelHeights() { heightTurn++; heightQuery?.cancel(); heightQuery = null; heightsDirty = true; heightsAt = null }
     /**
      * C-130 (C-129#6): 0.4.2 drew every DataSF building with a dark frame, so the visible building was the very footprint
      * the yellow/green/red fills use. C-112 removed that frame and left Mapbox's own buildings (OpenStreetMap, 1–2 m off

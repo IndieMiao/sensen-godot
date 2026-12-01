@@ -232,6 +232,15 @@ internal object ParcelPayload {
         """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
 
     /**
+     * V-1133/V-1134: read the building heights again once the camera has moved this far from the last read: the last
+     * read's centre [dx], [dy] pixels off the screen centre by more than half the shorter side, or the zoom changed by
+     * half a level. Over loaded tiles a pan brings no tile event, so without this new parcels in view kept 9 m.
+     */
+    fun heightsMoved(dx: Double, dy: Double, width: Double, height: Double, dZoom: Double): Boolean {
+        if (!dx.isFinite() || !dy.isFinite() || !dZoom.isFinite()) return true
+        return Math.hypot(dx, dy) > 0.5 * minOf(width, height) || Math.abs(dZoom) >= 0.5
+    }
+    /**
      * The 2D lighting to put back when the map goes flat, from the style's own lights (`getStyleLights`, id and type,
      * with each light's set properties): V-1129 found that "[]" left our lights on. A style without lights (Streets
      * v12) gets the classic "flat" light, which lights only 3D layers, as before our lights.
