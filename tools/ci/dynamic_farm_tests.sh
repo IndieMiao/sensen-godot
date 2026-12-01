@@ -21,6 +21,11 @@
 # report is always written. DYNAMIC_FARM_REPORT optional path for the Markdown
 # report (it is also appended to $GITHUB_STEP_SUMMARY when set).
 # Negative controls for this script: tools/ci/test-dynamic-farm-gate.sh.
+#
+# Adding a test (C-339): nothing in this script changes. Put test_<name>.gd in
+# tests/dynamic_farm (every test_*.gd there runs) and, if its summary prefix is
+# new, add one file for it under tools/ci/dynamic_farm_summaries/ (see SUMMARY_*
+# below). Separate files, so cards adding tests side by side do not conflict.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 GODOT_BIN=${GODOT_BIN:-$(command -v godot || true)}
@@ -35,20 +40,35 @@ fixtures=$dir/fixtures/r4
 export SENSEN_LANGUAGE=en SENSEN_OFFLINE=1
 
 # The only accepted summary lines, matched against the whole (ANSI-stripped) line.
-# A new test file prints one of these forms; add its prefix here or it fails.
-#   "<PREFIX>[ key=value...] checks=N failures=M"
-SUMMARY_CHECKS=(ARRANGE_TESTS BLUEPRINT_BOOK_TESTS BUILDING_FIT_TESTS DYNAMIC_BANK_TESTS DYNAMIC_LOWER_BANK_TESTS DYNAMIC_CORE_GRASS_EDGE DYNAMIC_PATH_TESTS
-  DYNAMIC_CORE_OBSTACLE_TESTS DYNAMIC_EDGE_DECOR_TESTS DYNAMIC_EDGE_TESTS ISLAND_EXTERIOR
-  DYNAMIC_OUTER_GROVE_TESTS DYNAMIC_PALETTE_TESTS DYNAMIC_PROP_PROXY_TESTS
-  DYNAMIC_SLOPE_MATERIAL_TESTS DYNAMIC_WALK_TESTS OUTER_GATHER OUTER_GATHER_SCENE PARCEL_FARMING
-  PARCEL_FARMING_SCENE PARCEL_FARMING_SERVER KITCHEN_TESTS COTTAGE_TESTS COTTAGE_DOOR_TESTS PARCEL_TOWN PARCEL_OUTPOST DYNAMIC_HOUSE_TESTS COOP_TESTS BARN_TESTS SHEEP_PEN_TESTS CROP_TESTS PARCEL_PHONE PARCEL_BOARD
-  PARCEL_FISHING PARCEL_PIER PARCEL_PIER_RETRIES
-  MAP_TRAVEL START_SPOT_TESTS FLATTEN_TESTS SCENERY_PLAN_SAME_TESTS)
-#   "<PREFIX> passed/total"
-SUMMARY_RATIO=("DYNAMIC ENGLISH UI" "DYNAMIC MAP OCCLUSION" "DYNAMIC ROOT BACK" "PREVIEW HOST"
-  "DYNAMIC READ RETRIES" "DYNAMIC HTTPS RETRIES" "DYNAMIC RETRY CANCEL REENTRY"
-  "DYNAMIC HTTP PRECEDENCE" "DYNAMIC API STALL" "DYNAMIC SELECTION" "DYNAMIC CLAIM" "DYNAMIC CORE SIZE" "DYNAMIC MAP CAMERA"
-  "PARCEL PROFILE" "ACCOUNT DELETE")
+# Each known prefix is its own one-line file (C-339: no shared list for every new
+# test to edit and collide on), in the directory of its form:
+#   dynamic_farm_summaries/checks/  "<PREFIX>[ key=value...] checks=N failures=M"
+#   dynamic_farm_summaries/ratio/   "<PREFIX> passed/total"
+# A new test file adds a file named after its prefix (lower case, spaces as _)
+# holding just the prefix, e.g. checks/parcel_fishing = "PARCEL_FISHING";
+# without it the test fails with "no known summary line". An unreadable or
+# malformed prefix file stops the run.
+summaries=tools/ci/dynamic_farm_summaries
+SUMMARY_CHECKS=()
+SUMMARY_RATIO=()
+for form in checks ratio; do
+  for file in "$summaries/$form"/*; do
+    [[ -f $file ]] || continue
+    prefix=
+    lines=0
+    while IFS= read -r line || [[ -n $line ]]; do prefix=$line; lines=$((lines + 1)); done <"$file"
+    # Capitals, digits, _ and single inner spaces (no ERE metacharacters) for the regex.
+    if ((lines != 1)) || [[ ! $prefix =~ ^[[:upper:][:digit:]_]+( [[:upper:][:digit:]_]+)*$ ]]; then
+      echo "dynamic_farm: $file must hold one summary prefix line (A-Z, 0-9, _, single spaces)" >&2
+      exit 1
+    fi
+    if [[ $form == checks ]]; then SUMMARY_CHECKS+=("$prefix"); else SUMMARY_RATIO+=("$prefix"); fi
+  done
+done
+if ((${#SUMMARY_CHECKS[@]} == 0 || ${#SUMMARY_RATIO[@]} == 0)); then
+  echo "dynamic_farm: no summary prefixes in $summaries/checks or $summaries/ratio" >&2
+  exit 1
+fi
 summary_checks_re="^($(IFS='|'; echo "${SUMMARY_CHECKS[*]}"))( [a-z_]+=[^ ]*)* checks=([0-9]+) failures=([0-9]+)\$"
 summary_ratio_re="^($(IFS='|'; echo "${SUMMARY_RATIO[*]}")) ([0-9]+)/([0-9]+)\$"
 
@@ -196,7 +216,7 @@ run_one() {
   elif grep -q 'SCRIPT ERROR' "$log"; then
     result=FAIL; note="SCRIPT ERROR in log"
   elif ((count == 0)); then
-    result=FAIL; note="no known summary line (add a new test's prefix to SUMMARY_* in this script)"
+    result=FAIL; note="no known summary line (add a new test's prefix as a file in $summaries/checks or ratio)"
   elif ((count > 1)); then
     result=FAIL; note="$count summary lines, expected exactly one"
   elif [[ $checks == 0 ]]; then
