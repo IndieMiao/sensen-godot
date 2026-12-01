@@ -107,9 +107,15 @@ func _run() -> void:
 		page._render()
 		await _shot("08_account_kept")
 		net.restore_error = ""
-		page._account_action()
-		await _shot("09_sign_out_confirm")
-		if page._sign_out_confirm.visible: page._sign_out_confirm.hide()
+		# C-293: the chip opens the profile and Sign out is in its Settings; Back on the map asks before quitting.
+		if "_quit_confirm" in page:
+			page.is_back_navigation_locked()
+			await _shot("09_quit_confirm")
+			page._cancel_quit()
+		else:
+			page._account_action()
+			await _shot("09_sign_out_confirm")
+			if page._sign_out_confirm.visible: page._sign_out_confirm.hide()
 		net.account.token = ""; net.account.user_id = ""; net.account.display_name = ""
 	var guest := _claims(server, "nobody")
 	await guest.start()
