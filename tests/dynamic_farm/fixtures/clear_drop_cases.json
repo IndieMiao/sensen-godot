@@ -1,0 +1,493 @@
+{
+ "_note": "C-290: the same yard-clearing cases for server/test/parcels/clear_drops.test.ts and tests/dynamic_farm/test_parcel_farming.gd; parcel p-3512001. `expect` is the server's {ok, energy, bag, cleared_drops} or its refusal; regenerate only from the server rules.",
+ "parcel_id": "p-3512001",
+ "cases": [
+  {
+   "name": "a weed: 2 Energy, 1 wild herb",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "weed"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 148,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wild_herb": 1
+    },
+    "cleared_drops": {
+     "weed": 1
+    }
+   }
+  },
+  {
+   "name": "a bush (twigs): 2 Energy, 1 Timber",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "bush"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 148,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wood": 1
+    },
+    "cleared_drops": {
+     "bush": 1
+    }
+   }
+  },
+  {
+   "name": "a tree: 3 Energy, 2 Timber",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "tree"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 147,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wood": 2
+    },
+    "cleared_drops": {
+     "tree": 1
+    }
+   }
+  },
+  {
+   "name": "a stone: 2 Energy, 1 Stone",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "stone"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 148,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "stone": 1
+    },
+    "cleared_drops": {
+     "stone": 1
+    }
+   }
+  },
+  {
+   "name": "all four in one batch",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "1,1",
+     "role": "weed"
+    },
+    {
+     "type": "clear_obstacle",
+     "cell": "2,2",
+     "role": "bush"
+    },
+    {
+     "type": "clear_obstacle",
+     "cell": "3,3",
+     "role": "tree"
+    },
+    {
+     "type": "clear_obstacle",
+     "cell": "4,4",
+     "role": "stone"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 141,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wild_herb": 1,
+     "wood": 3,
+     "stone": 1
+    },
+    "cleared_drops": {
+     "weed": 1,
+     "bush": 1,
+     "tree": 1,
+     "stone": 1
+    }
+   }
+  },
+  {
+   "name": "an old client names no role: 2 Energy, nothing",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 148,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "cleared_drops": null
+   }
+  },
+  {
+   "name": "an unknown role is refused",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "boulder"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "UNKNOWN_OBSTACLE",
+    "detail": {
+     "role": "boulder"
+    }
+   }
+  },
+  {
+   "name": "a cleared cell is refused before the role's price",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "tree"
+    },
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "tree"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": false,
+    "index": 1,
+    "code": "ALREADY_CLEARED",
+    "detail": {}
+   }
+  },
+  {
+   "name": "short of a tree's 3: NO_ENERGY",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 2,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "tree"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "NO_ENERGY",
+    "detail": {
+     "need": 3,
+     "have": 2,
+     "next_in": 240000
+    }
+   }
+  },
+  {
+   "name": "past the role's cap it clears for nothing",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 150,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "cleared_drops": {
+     "tree": 72,
+     "weed": 3
+    }
+   },
+   "commands": [
+    {
+     "type": "clear_obstacle",
+     "cell": "5,5",
+     "role": "tree"
+    },
+    {
+     "type": "clear_obstacle",
+     "cell": "6,6",
+     "role": "weed"
+    }
+   ],
+   "now": 1795464000000,
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 145,
+     "at": 1795464000000,
+     "rested_on": null
+    },
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "wild_herb": 1
+    },
+    "cleared_drops": {
+     "tree": 72,
+     "weed": 4
+    }
+   }
+  }
+ ]
+}

@@ -10,7 +10,7 @@
  * rested_on 最近一次休息的玩家日（YYYY-MM-DD），没休息过为 null。C-148 以前的存档没有这个字段，按满体力补上（energyOf）。
  */
 import type { FarmCommand, ParcelFarmState } from './farm.js';
-import { gatherSourceOf, type ParcelRules } from './rules.js';
+import { clearDropOf, gatherSourceOf, type ParcelRules } from './rules.js';
 import { parseObjectId } from './farm.js';
 
 export interface EnergyState { value: number; at: number; rested_on: string | null }
@@ -94,10 +94,15 @@ export function spendEnergy(rules: ParcelRules, s: ParcelFarmState, now: number,
 
 /**
  * 一条命令的体力价：播种看作物，外围采集看这类物件的 energy（C-236：树 3、石 2、花 2，一个物件只结算一次；没写的类和
- * 认不出的编号用 costs.gather），清障碍、开垦、打水、喂动物看 costs，其余 0。
+ * 认不出的编号用 costs.gather），清院子杂物看报上来的那一类的 energy（C-290；没报、没配的用 costs.clear_obstacle），
+ * 清障碍、开垦、打水、喂动物看 costs，其余 0。
  */
 export function energyCost(rules: ParcelRules, c: FarmCommand): number {
   if (c.type === 'sow') return rules.crops[c.crop]?.energy ?? 0;
+  if (c.type === 'clear_obstacle') {
+    const drop = clearDropOf(rules, c.role);
+    if (drop) return drop.energy;
+  }
   if (c.type === 'gather') {
     const o = parseObjectId(c.object);
     const own = o ? gatherSourceOf(rules, o.model)?.energy : undefined;

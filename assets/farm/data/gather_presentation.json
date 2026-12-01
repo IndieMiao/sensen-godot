@@ -342,7 +342,7 @@
     "particles_scale": 0.5
   },
   "core_obstacles": {
-    "_note": "院子障碍物 role → 表现种类和下数（SEN-Q-345 Q4）。服务端仍是一条 clear_obstacle、2 体力、不掉东西；清掉后连树桩、碎石一起消失，格子空出。下数是 SEN-C-236 的默认（C-223 没给）：树 3、石 2 同外围，灌木 2、杂草 1 照设计稿草案。",
+    "_note": "院子障碍物 role → 表现种类和下数（SEN-Q-345 Q4）。服务端仍是一条 clear_obstacle（最后一下才发）；C-290 起命令带 role，体力和掉落按 dynamic_farm.json 的 economy.clear_drops。清掉后连树桩、碎石一起消失，格子空出。下数是 SEN-C-236 的默认（C-223 没给）：树 3、石 2 同外围，灌木 2、杂草 1 照设计稿草案。",
     "tree": {
       "kind": "tree",
       "hits": 3

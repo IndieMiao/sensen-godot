@@ -82,7 +82,7 @@ import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } fro
 import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
-import { buildingMax, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
+import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -174,13 +174,16 @@ export interface ParcelFarmState {
   kitchen: KitchenState;
   /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
   fishing?: FishingState;
+  /** C-290：清院子杂物给过几次掉落，按类（economy.clear_drops 的键）；没清出过掉落的存档没有这一项。 */
+  cleared_drops?: Record<string, number>;
 }
 
 export type FarmCommand =
   /** 旧客户端（0.4.4 及更早）放首栋小屋，等于 place_building cottage，只是第二栋时仍报 HOUSE_PLACED。 */
   | { type: 'place_house'; x: number; y: number; rotation?: number }
   | { type: 'place_building'; building: string; x: number; y: number; rotation: number }
-  | { type: 'clear_obstacle'; cell: string }
+  /** C-290：role 是这格杂物的类（weed / bush / tree / stone），决定体力和掉落；旧客户端不报，按 costs.clear_obstacle、不掉东西。 */
+  | { type: 'clear_obstacle'; cell: string; role?: string }
   | { type: 'till'; cell: string }
   | { type: 'sow'; cell: string; crop: string }
   | { type: 'harvest'; cell: string }
@@ -258,6 +261,11 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.kitchen = kitchenOf(s.kitchen);
   // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
+  // C-290：有就按类、非负整数读，不成形的条目丢掉；没有就不补。
+  if (s.cleared_drops !== undefined) {
+    const given = map(s.cleared_drops);
+    s.cleared_drops = Object.fromEntries(Object.entries(given).filter(([, n]) => Number.isInteger(n) && n >= 0));
+  }
   return s;
 }
 
@@ -420,7 +428,11 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
           || (c.rotation !== undefined && ![0, 1, 2, 3].includes(c.rotation as number))) return null;
         out.push({ type: 'place_building', building: c.building, x: c.x, y: c.y, rotation: (c.rotation as number | undefined) ?? 0 });
         break;
-      case 'clear_obstacle': case 'till': case 'harvest': case 'water':
+      case 'clear_obstacle':
+        if (!parseCell(c.cell) || (c.role !== undefined && (typeof c.role !== 'string' || !/^[a-z0-9_-]{1,64}$/.test(c.role)))) return null;
+        out.push(c.role === undefined ? { type: 'clear_obstacle', cell: c.cell as string } : { type: 'clear_obstacle', cell: c.cell as string, role: c.role });
+        break;
+      case 'till': case 'harvest': case 'water':
         if (!parseCell(c.cell)) return null;
         out.push({ type: c.type, cell: c.cell as string });
         break;
@@ -628,12 +640,24 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.house = homeOf(s.buildings);
         break;
       }
-      case 'clear_obstacle':
+      case 'clear_obstacle': {
+        // C-290：报了类就得是配过的类；掉落按这一类给，一块地一辈子最多 max_objects 次，过了照样清、不再给。
+        const drop = clearDropOf(rules, c.role);
+        if (c.role !== undefined && !drop) return fail('UNKNOWN_OBSTACLE', { role: c.role });
         if (s.cleared.includes(c.cell)) return fail('ALREADY_CLEARED');
         if (s.cleared.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         if ((refused = pay())) return refused;
         s.cleared.push(c.cell);
+        if (drop && c.role !== undefined) {
+          const given = s.cleared_drops ?? {};
+          if ((given[c.role] ?? 0) < drop.max_objects) {
+            given[c.role] = (given[c.role] ?? 0) + 1;
+            s.cleared_drops = given;
+            s.bag[drop.item] = (s.bag[drop.item] ?? 0) + drop.amount;
+          }
+        }
         break;
+      }
       case 'till':
         if (!(s.bag[rules.till_tool] > 0)) return fail('NO_TOOL', { item: rules.till_tool });
         if (underBuilding(s, c.cell)) return fail('CELL_OCCUPIED', { cells: [c.cell] });

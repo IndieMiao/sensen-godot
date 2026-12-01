@@ -42,6 +42,13 @@ export interface BuildingGrantRule { building: string; items: Record<string, num
  */
 export interface GatherSource { item: string; amount: number; max_objects: number; models: string[]; energy?: number; hits?: number }
 /**
+ * C-290（SEN-C-285 G13）：清掉院子里一类杂物（核心区障碍物的 role：weed 杂草、bush 灌木枝条、tree 树、stone 碎石）
+ * 得 amount 个 item，花 energy 体力（只在最后一下结算一次，同外围采集）。服务端没有地块几何（C-37），不知道格上真是哪类：
+ * 种类由客户端在 clear_obstacle 里报；每格仍只能清一次，max_objects 是这一类一块地一辈子最多给几次（按核心区最多
+ * 8192 格、配方 core_obstacles 的覆盖率和占比算的上限），超过了照样清、不再给。
+ */
+export interface ClearDrop { item: string; amount: number; energy: number; max_objects: number }
+/**
  * 一种可摆放的建筑（C-150）：模型名、放下要扣的蓝图、未转向时的占地（宽沿格 x、深沿格 y）和一块地上最多几栋。
  * 转 90°/270° 时宽深互换。客户端按同一个类型编号取模型和碰撞（modules/dynamic_farm/farm_building.gd）。
  */
@@ -116,6 +123,8 @@ export interface EconomyRules {
     sources: Record<string, GatherSource>;
   };
   blueprints: Record<string, BlueprintRule>;
+  /** C-290：清理院子杂物的掉落，键是核心区障碍物的 role；没有这一项（或没有这一类）等于清了不给东西、按 energy.costs.clear_obstacle 收体力。 */
+  clear_drops?: Record<string, ClearDrop>;
 }
 export interface ParcelRules {
   version: 1;
@@ -326,6 +335,12 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
       models.add(m);
     }
   }
+  if (e!.clear_drops !== undefined) {
+    if (!isMap(e!.clear_drops)) fail('economy.clear_drops 不对');
+    for (const [role, d] of Object.entries(e!.clear_drops!))
+      if (!isId(role) || !isMap(d) || !isId(d.item) || !count(d.amount, 1, 99) || !count(d.energy, 0, 1000) || !count(d.max_objects, 1, 8192))
+        fail(`economy.clear_drops.${role} 不对`);
+  }
   if (!isMap(e!.blueprints)) fail('economy.blueprints 缺失');
   for (const [id, b] of Object.entries(e!.blueprints))
     if (!isId(id) || !isMap(b) || !isId(b.item) || !count(b.amount, 1, 99) || !count(b.min_sales, 0, 1000)
@@ -344,6 +359,12 @@ export function buildingMax(rules: ParcelRules, type: string, level: number): nu
   let most = rules.buildings[type].max;
   for (const l of rules.farm_levels) if (l.level <= level && l.buildings && Object.hasOwn(l.buildings, type)) most = l.buildings[type];
   return most;
+}
+
+/** C-290：清掉 role 这一类院子杂物的掉落；没配（或没报种类）返回 null。 */
+export function clearDropOf(rules: ParcelRules, role: string | undefined): ClearDrop | null {
+  const drops = rules.economy.clear_drops;
+  return role !== undefined && drops && Object.hasOwn(drops, role) ? drops[role] : null;
 }
 
 /** 模型名对应的外围物件类别（tree / flower / rock）；不可采的模型返回 null。 */
