@@ -1,7 +1,8 @@
 extends SceneTree
 ## C-289: the parcel the host opens (dynamic_farm.STAGED_BUILD) lays itself out on a worker thread, frames going on
 ## meanwhile (the host's loading layer moves), into the same parcel as the one-frame build tests and tools still get.
-## Freed while it works, its thread is waited for and nothing comes up.
+## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player.
+## Freed while it works, its thread is waited for and nothing comes up; freed before its scenery is placed, that goes too.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 var _packed: PackedScene
 var _farm: GDScript
@@ -43,8 +44,20 @@ func _run() -> void:
 	var staged := _scene(raw, true)
 	root.add_child(staged)
 	_check(staged._ground == null and staged._task >= 0, "for the host, add_child returns with the layout on a worker thread")
-	var waited := await _until_up(staged)
+	# The frame each part comes in at.
+	var at := {}
+	var waited := 0
+	while staged.loading() and waited < 3000:
+		for part in ["_ground", "_props", "_rig"]:
+			if not at.has(part) and staged.get(part) != null: at[part] = waited
+		await process_frame
+		waited += 1
 	_check(waited > 1 and staged._ready_sent and not staged._failed, "frames go on while it is laid out, then it comes up (%d)" % waited)
+	_check(at.get("_ground", -1) >= 0 and at.get("_props", -1) > at._ground and at.get("_rig", -1) > at._props,
+		"after the layout the ground, the scenery and the player each come in a later frame (%s)" % str(at))
+	var stages: Array = staged.load_marks.map(func(mark: Array): return mark[0])
+	_check(stages.slice(0, 8) == ["ready", "layout", "planned", "ground", "art", "laid", "scenery", "rig"],
+		"its stages in order, the worker's among them (%s)" % str(stages))
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
@@ -73,6 +86,19 @@ func _run() -> void:
 	_check(_farm._orphan_tasks.is_empty() and not process_frame.is_connected(_farm._reaper),
 		"the finished layout is taken and its ground freed; nothing is left watching frames")
 	_check(not up[0], "a scene left while laid out never comes up")
+	# Back in the frame the ground is drawn first: the scenery not yet placed is freed with the scene.
+	var early := _scene(raw, true)
+	root.add_child(early)
+	var frames_left := 0
+	while early._unplaced.is_empty() and frames_left < 3000:
+		await process_frame
+		frames_left += 1
+	var unplaced: Array = [early._unplaced.meadow, early._unplaced.art.root, early._unplaced.core_art.root]
+	_check(early._ground != null and early._props == null and unplaced.all(func(node): return not node.is_inside_tree()),
+		"the ground is in, its scenery waits for the next frame")
+	root.remove_child(early)
+	early.free()
+	_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the scenery was placed, the scenery goes too")
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
