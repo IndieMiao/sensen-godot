@@ -2,7 +2,7 @@ extends MeshInstance3D
 ## One postcard of the pier seen from below the waterline. The water, UI, float
 ## and spray never enter it. Their motion must not wake a second world render.
 const MIRROR_LAYER := 1 << 18
-const BUDGET := Vector2i(256, 384)
+const BUDGET := Vector2i(192, 288)
 const INTERVAL := 0.20
 const PLAYER_STEP_M := 0.04
 
@@ -17,6 +17,12 @@ var last_frame := Vector2.ZERO
 var last_size := 0.0
 var last_aspect := -1
 var first_capture := true
+var sun: DirectionalLight3D
+var light_age := 0.0
+var last_sun := Vector3.INF
+var last_sunlight := Color(-1, -1, -1)
+var last_fill := Color(-1, -1, -1)
+var last_mask := -1.0
 @onready var promenade := get_node("../Promenade")
 
 func _ready() -> void:
@@ -43,6 +49,40 @@ func _ready() -> void:
 	mirror.far = 200.0
 	capture.add_child(mirror)
 	surface.set_shader_parameter("pier_reflection", capture.get_texture())
+	_bind_daylight.call_deferred()
+
+func _bind_daylight() -> void:
+	# ParcelPier builds its sun before the promenade; the standalone preview
+	# puts it afterwards. Bind once after both scene trees finish entering.
+	var rig := get_parent().get_parent()
+	if rig:
+		for child in rig.get_children():
+			if child is DirectionalLight3D:
+				sun = child
+				break
+	_sync_daylight()
+
+func _sync_daylight() -> void:
+	var direction := Vector3.UP
+	var direct := Color.BLACK
+	var mask := 0.0
+	if is_instance_valid(sun):
+		direction = sun.global_basis.z.normalized()
+		if sun.is_visible_in_tree(): direct = sun.light_color.srgb_to_linear() * sun.light_energy
+		# Only use the static shadow where the real light agrees with its bake.
+		if sun.shadow_enabled:
+			mask = smoothstep(0.985, 0.999, direction.dot(Vector3(.409, .682, .606).normalized()))
+	var env := get_world_3d().environment
+	var fill := env.ambient_light_color.srgb_to_linear() * env.ambient_light_energy if env else Color(.543, .570, .640)
+	if direction != last_sun or direct != last_sunlight or fill != last_fill or mask != last_mask:
+		surface.set_shader_parameter("sun_to", direction)
+		surface.set_shader_parameter("sunlight", Vector3(direct.r, direct.g, direct.b))
+		surface.set_shader_parameter("sky_fill", Vector3(fill.r, fill.g, fill.b))
+		surface.set_shader_parameter("use_sun_mask", mask)
+		last_sun = direction
+		last_sunlight = direct
+		last_fill = fill
+		last_mask = mask
 
 func _on_node_added(node: Node) -> void:
 	if node is MeshInstance3D and node.get_viewport() == get_viewport():
@@ -55,6 +95,10 @@ func _include(piece: MeshInstance3D) -> void:
 	dirty = true
 
 func _process(delta: float) -> void:
+	light_age += delta
+	if light_age >= INTERVAL:
+		light_age = 0.0
+		_sync_daylight()
 	elapsed = minf(INTERVAL, elapsed + delta)
 	if elapsed < INTERVAL or not is_visible_in_tree(): return
 	var source := get_viewport().get_camera_3d()
