@@ -34,6 +34,12 @@ const CATCH_POP_S := 0.15
 ## A line brought in (Stop) or a cast turned down: nothing. One splash per float at a time (the splash replaces itself);
 ## the white ring stays for the cast's landing only. Each one-off plays its sound from `splash_sounds` (local player only).
 var splash_fx := false
+## C-359: the splash's scene as its host holds it (the pier, for as long as it stands), so its shaders outlive each cast
+## and are not built again at the next one's first rings and spray; null: loaded here (freed with the last splash).
+var splash_scene: PackedScene
+## C-359: the landing's white ring's material as its host holds it (landing_ring_material(), the pier's for as long as it
+## stands), so its shader is not built again at each cast's landing; null: a new one for this cast.
+var ring_material: StandardMaterial3D
 ## The water's own height under the splash (SEN-C-349's handoff: the splash sits at the actual water line); INF: water_y.
 var splash_water_y := INF
 ## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent).
@@ -223,15 +229,13 @@ func _build() -> void:
 	torus.rings = 28
 	torus.ring_segments = 6
 	_splash.mesh = torus
-	_splash_material = StandardMaterial3D.new()
-	_splash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_splash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_splash_material.albedo_color = Color("e6f4e5")
+	_splash_material = ring_material if ring_material != null else landing_ring_material()
 	_splash.material_override = _splash_material
 	_splash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_splash)
 	if splash_fx:
-		_fx = (load(SPLASH_SCENE) as PackedScene).instantiate() as Node3D
+		var scene := splash_scene if splash_scene != null else load(SPLASH_SCENE) as PackedScene
+		_fx = scene.instantiate() as Node3D
 		_fx.name = "Splash"
 		add_child(_fx)   # its play() needs its materials, taken on _ready (V-1176)
 		if not remote:
@@ -240,6 +244,14 @@ func _build() -> void:
 				voice.name = "SplashVoice%d" % i
 				add_child(voice)
 				_voices.append(voice)
+
+## C-359: the white ring's material (a new one each cast unless the host hands one in: `ring_material`).
+static func landing_ring_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color("e6f4e5")
+	return material
 
 func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, color: Color) -> MeshInstance3D:
 	var mesh := MeshInstance3D.new()
