@@ -36,6 +36,7 @@ func _run() -> void:
 	_splash_warm()
 	await _warm_off()
 	_kit_alone()
+	_kit_digest()
 	await _kit_warm()
 	await _hurried()
 	await _staged()
@@ -108,6 +109,7 @@ func _warm_off() -> void:
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": _flaky("splash_off"), "parcel_id": PARCEL})
 	pier.splash_fx = false
+	_own_kit_mark(pier)
 	root.add_child(pier)
 	_check(pier.cam.get_node_or_null("FishingWarm") == null and pier.splash_scene == null and pier.ring_material == null,
 		"off: no warming, no splash scene or ring held")
@@ -161,6 +163,39 @@ func _kit_alone() -> void:
 	var plain: Node3D = Presentation.new()
 	_check(plain.kit.is_empty(), "kit: none unless the host hands one in (P0, Journey, remote players)")
 	plain.free()
+
+## C-381 (C-368#126): the kit's digest (in parcel_pier's kit_warm_key) reads all the kit's materials set: each material of
+## the pier's kit differs from a new StandardMaterial3D in its look's settings (FishingPresentation.kit_looks) and in no
+## other stored property; another setting, colour or drawing step gives another digest.
+func _kit_digest() -> void:
+	var Kit: GDScript = load("res://modules/fishing/fishing_presentation.gd")
+	var ink: Color = Pier.LINE_INK
+	var kit: Dictionary = Kit.fishing_kit(ink)
+	var looks: Dictionary = Kit.kit_looks(ink)
+	var pairs := [[kit.rod, looks.rod], [kit.line, looks.line]]
+	for role: String in kit.ovals: pairs.append([kit.ovals[role], looks.ovals.get(role, {})])
+	var whole: bool = looks.ovals.size() == kit.ovals.size()
+	var fresh := StandardMaterial3D.new()
+	for pair: Array in pairs:
+		var set_names: Array = []
+		for prop in fresh.get_property_list():
+			if prop.usage & PROPERTY_USAGE_STORAGE and pair[0].get(prop.name) != fresh.get(prop.name): set_names.append(prop.name)
+		var look_names: Array = pair[1].keys()
+		set_names.sort()
+		look_names.sort()
+		if set_names != look_names: push_error("kit material sets %s, its look %s" % [set_names, look_names])
+		whole = whole and set_names == look_names
+	_check(whole, "digest: every kit material sets its look's settings and nothing else (%d materials)" % pairs.size())
+	var digest: String = Kit.kit_digest(ink)
+	var rough: Dictionary = looks.duplicate()
+	rough.rod = looks.rod.merged({"roughness": 0.5}, true)
+	var opaque: Dictionary = Kit.kit_looks(Color(ink, 1.0))
+	var steps: Dictionary = looks.duplicate()
+	steps.steps = looks.steps.slice(0, 3)
+	_check(digest == Kit.digest_of(looks) and digest.length() == 16 and digest == Kit.kit_digest(ink)
+		and Kit.digest_of(rough) != digest and Kit.digest_of(opaque) != digest
+		and Kit.digest_of(steps) != digest,
+		"digest: the same kit the same (%s); another for a changed setting, an opaque line, or a step fewer" % digest)
 
 ## Every stored property of `a` and `b` alike.
 func _same_resource(a: Resource, b: Resource) -> bool:
@@ -319,6 +354,21 @@ func _kit_mark() -> void:
 	var changed := await _kit_pier(mark, "gl_compatibility")
 	_check(not changed.hot and changed.stepped and FileAccess.get_file_as_string(mark) == changed.key,
 		"mark: another build or driver is cold again, and marked anew")
+	# C-381 (C-368#126): a build whose kit was another (its digest), on the same engine, renderer and driver.
+	var Kit: GDScript = load("res://modules/fishing/fishing_presentation.gd")
+	var digest: String = Kit.kit_digest(Pier.LINE_INK)
+	var looks: Dictionary = Kit.kit_looks(Pier.LINE_INK)
+	looks.rod = looks.rod.merged({"roughness": 0.5}, true)
+	var then: String = Kit.digest_of(looks)
+	_check(changed.key.contains("|kit=%s|" % digest) and then != digest, "mark: the key carries the kit's digest (%s)" % changed.key)
+	f = FileAccess.open(mark, FileAccess.WRITE)
+	f.store_string(changed.key.replace("|kit=%s|" % digest, "|kit=%s|" % then))
+	f.close()
+	var kit_changed := await _kit_pier(mark, "gl_compatibility")
+	var kit_again := await _kit_pier(mark, "gl_compatibility")
+	_check(not kit_changed.hot and kit_changed.stepped and FileAccess.get_file_as_string(mark) == changed.key
+		and kit_again.hot and kit_again.drawn_in == 11 and not kit_again.stepped,
+		"mark: a build whose kit changed, on the same engine, renderer and driver, is cold once (stepped, marked anew), hot after it")
 	var other := await _kit_pier(mark, "mobile")
 	var other_again := await _kit_pier(mark, "mobile")
 	_check(not other.hot and other.stepped and other_again.hot and other_again.drawn_in == 11 and not other_again.stepped,
