@@ -155,8 +155,13 @@ func _on_online_failed(code: String) -> void:
 ## Layer 2 and later say so once; Layer 1 and a reconnect to the same layer say nothing (P0Online.layer_notice).
 func _on_joined(info: Dictionary) -> void:
 	var said := P0Online.layer_notice(info)
-	if said != "" and rt: rt.ui.toast(said, 0.0, true)   # Layer 1 is full / you're in Layer 2 (不知火舞 on #646)
+	if said != "": room_toast(said, true)   # Layer 1 is full / you're in Layer 2 (不知火舞 on #646)
 	if seat != "": _stand_up()   # a new connection starts standing
+
+## The room's toasts (the layer notice, a taken seat): P0Ui's; a room run without the runtime (the dynamic farm's
+## Washington Square, C-328) says them with its own.
+func room_toast(text: String, break_at_dot := false) -> void:
+	if rt: rt.ui.toast(text, 0.0, break_at_dot)
 
 ## The space every P0 command carries (SGODOT-228 Rest "away from the farm"): outposts are "outpost".
 func p0_space() -> String: return "outpost"
@@ -571,7 +576,7 @@ func _free_seats(prefix: String) -> Array[Marker3D]:
 func _go_sit(prefix: String) -> void:
 	var free := _free_seats(prefix)
 	if free.is_empty():
-		if rt: rt.ui.toast("No free seat")
+		room_toast("No free seat")
 		return
 	free.sort_custom(func(a, b): return _flat_distance(a.global_position, actor.position) < _flat_distance(b.global_position, actor.position))
 	walk_to(str(free[0].name))
@@ -589,7 +594,7 @@ func _on_result(seq: int, ok: bool, code: String) -> void:
 	var n := str(_sit_request.seat)
 	_sit_request = {}
 	if ok: _sit_down(n)
-	elif code == "SEAT_TAKEN" and rt: rt.ui.toast("Someone's sitting there")
+	elif code == "SEAT_TAKEN": room_toast("Someone's sitting there")
 
 func _sit_down(n: String) -> void:
 	var m := anchor(n)

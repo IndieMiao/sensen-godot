@@ -16,6 +16,10 @@
  * `board.done_today`, `board.slots.0.req`, …; null deletes). It bumps the farm version like a command, so close the
  * app first and reopen it to read the new save. Each write prints `QA_TEST_SAVE <path>=<value>` for the record. A path
  * with `__proto__`, `constructor` or `prototype`, or whose parent is not in the farm, gets 400 and writes nothing.
+ *
+ * C-328: QA_PARCEL_ONLINE=1 also opens the shared rooms (C-326, WebSocket `/v1/parcels/online`, the room table of
+ * assets/farm/data/dynamic_farm.json `online`): two accounts in Washington Square or on the pier see each other. Rooms
+ * live in this process's memory; the line `QA_PARCEL_ONLINE <room ids>` says they are on.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -26,6 +30,7 @@ import { contentVersion, DEFAULT_CONTENT_DIR, loadContent } from '../src/domain/
 import { CityCatalog } from '../src/geography/cities.js';
 import { loadParcelRules } from '../src/parcels/rules.js';
 import { loadStarterZones } from '../src/parcels/starter_zone.js';
+import { loadParcelOnline } from '../src/parcels/online.js';
 import { googleIdJwksFetcher } from '../src/accounts/google_token.js';
 import { CachedJwks } from '../src/accounts/firebase_token.js';
 import type { Mailer } from '../src/accounts/mailer.js';
@@ -57,9 +62,10 @@ function googleConfig() {
   return { audiences, keys: jwks.keys, refreshKeys: jwks.refresh };
 }
 
+const parcelOnline = process.env.QA_PARCEL_ONLINE === '1' ? loadParcelOnline(CONTENT_DIR) : undefined;
 const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
-  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: false,
+  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
   parcels: { store: parcels, rules: loadParcelRules(CONTENT_DIR), reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file') },
 });
@@ -113,5 +119,6 @@ if (process.env.QA_CONTROL_PORT) {
     });
   }).listen(Number(process.env.QA_CONTROL_PORT), '127.0.0.1');
 }
+if (parcelOnline) console.log(`QA_PARCEL_ONLINE ${parcelOnline.rooms.map(r => r.id).join(',')}`);
 console.log('QA_SERVER_READY');
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { void app.close().then(() => process.exit(0)); });
