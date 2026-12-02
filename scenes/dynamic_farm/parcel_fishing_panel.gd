@@ -35,6 +35,8 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 ## put in the bag ("caught": the bag's gains, "gain" each, joined by "gains_sep").
 ## C-347: a result floats (caught, escaped, missed, stopped) instead of a card; "unreachable_after" is the toast for a reel
 ## whose answer was lost (new; for PM under C-45).
+## C-368 (V-1347): the frames between the panel's opening (the cast's set-up) and the cast going out (_parcel_cast).
+const SEND_AFTER_FRAMES := 2
 const LINES := {
 	"ready": "Cast when you are ready.",
 	"casting": "Casting...",
@@ -202,6 +204,13 @@ func _parcel_cast() -> void:
 	var spot = host.cast_spot() if host.has_method("cast_spot") else null
 	if spot != null: cast["spot"] = spot
 	commands.append(cast)
+	# C-368 (V-1325, V-1347): the cast goes out SEND_AFTER_FRAMES frames after the panel opens: the frame that opens it sets
+	# up the cast's presentation and this panel, the next draws them for the first time, and sending (and, offline,
+	# settling it on the device) is left to the one after.
+	for i in SEND_AFTER_FRAMES: await get_tree().process_frame
+	if not is_inside_tree() or not visible:
+		busy = false
+		return
 	var result: Dictionary = await host.send(commands)
 	if not is_inside_tree() or not visible:
 		busy = false
