@@ -551,6 +551,14 @@ func _island_front() -> void:
 		var chosen := Vector2(float(want.spot[0]), float(want.spot[1]))
 		_check(is_equal_approx(float(field[pier.bp.world_to_cell(Vector3(chosen.x, 0, chosen.y))]) + float(rule.tap_weight) * chosen.distance_to(t), best),
 			"island front: the best spot by C-297's rule (%s)" % [want.spot])
+	# C-361: in the default view, before the cast: once the panel opens the fishing framing eases the view toward the
+	# player and the float, by as much as the frames until it closes play (at 100 ms a frame the island's grass left it).
+	for at: Vector3 in [Vector3(-2.5, 0.0, 12.0), Vector3(2.5, 0.0, 12.5)]:   # the island's grass either side of its steps
+		var land: Vector2 = pier.cam.unproject_position(at)
+		_check(view.has_point(land), "island front: its land %s is on screen (%s)" % [at, land])
+		var before: Vector3 = pier.actor.position
+		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
+			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
 	_check(pier.tap_scene(screen), "island front: the tap is taken")
 	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
 	var cast = Fishing.fishing_of(pier.farm.fishing).cast
@@ -558,12 +566,6 @@ func _island_front() -> void:
 		"island front: walked there and cast, the save took the spot (%s, %s)" % [pier.panel.phase, cast.get("spot") if cast is Dictionary else null])
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
-	for at: Vector3 in [Vector3(-2.5, 0.0, 12.0), Vector3(2.5, 0.0, 12.5)]:   # the island's grass either side of its steps
-		var land: Vector2 = pier.cam.unproject_position(at)
-		_check(view.has_point(land), "island front: its land %s is on screen (%s)" % [at, land])
-		var before: Vector3 = pier.actor.position
-		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
-			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
 	await _drop(pier)
 	root.size = size
 
