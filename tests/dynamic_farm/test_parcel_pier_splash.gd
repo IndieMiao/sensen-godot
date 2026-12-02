@@ -4,7 +4,7 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##   landed   a new account's sure bite: the WAIT rings while the float waits, BITE at the bite, LIFT as the reel starts,
 ##            then REEL (full while held, 60 % let go), BREACH where the fish leaves the water; each one-off's sound;
 ##            the gauge clear of the reel's rings; the breach plays out after the panel stows, then goes;
-##   escaped  a plain bite reeled the wrong way: ESCAPE, no BREACH;
+##   escaped  a plain bite reeled the wrong way (the band kept away from the fish): ESCAPE, no BREACH;
 ##   missed   a plain bite left untapped: BITE, then ESCAPE (no LIFT, no REEL);
 ##   stopped  a Stop while waiting: the rings go, no one-off.
 ## The splash's own clock (V-1176 on SEN-C-349): a loop left on for long winds back by whole intervals.
@@ -19,6 +19,7 @@ func _run() -> void:
 	_clean()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	_slow_frames()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	await _splash_clock()
@@ -149,9 +150,10 @@ func _escaped() -> void:
 	var P = pier.panel
 	await _until(func() -> bool: return P.phase == "hook", WALK_S + REEL_S)
 	P._action()
+	# The band kept away from the fish (away_from, C-361): it gets away whatever the cast's seed.
 	var against := func() -> void:
 		var m: Dictionary = P.model
-		if P.phase == "playing" and m.has("fish"): P.held = float(m.fish) < float(m.bar)
+		if P.phase == "playing" and m.has("fish"): P.held = away_from(m)
 	await _until(func() -> bool: return P.phase == "result", REEL_S, against)
 	await process_frame
 	var log: Array = pier.fishing_fx_log
