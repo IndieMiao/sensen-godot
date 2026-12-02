@@ -136,6 +136,15 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 	var where := []   # per layout item: [its batch key, its instance in that batch]
 	for item: Dictionary in planned.layout:
 		var p: Vector3 = item.transform.origin
+		# C-345: an item may bring its own mesh (the yard's refreshed saplings, young trees and branches, SEN-C-308): one
+		# batch per model for the whole layer (no colourways; a few hundred triangles each, so fewer draws beat culling).
+		if item.get("mesh") is Mesh:
+			var own := "own:%s" % item.asset
+			if not batches.has(own): batches[own] = {"asset":item.asset,"variant":-1,"shadow":item.shadow and item.role == "tree","transforms":[],"tints":[],"replacement":"","mesh":item.mesh}
+			batches[own].transforms.append(item.transform)
+			where.append([own, batches[own].transforms.size() - 1])
+			unique[item.asset] = item.triangles
+			continue
 		var variant := Palette.pick(palette, item.asset, p)
 		var replacement: String = Kit.TYPES.get(item.asset, "") if variant >= 0 else ""
 		var key := batch_key(palette, item.asset, p, cell_m)
@@ -152,7 +161,8 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 		unique[item.asset] = item.triangles
 	for key: String in batches:
 		var batch: Dictionary = batches[key]
-		var mesh := Kit.mesh(batch.replacement) if batch.replacement != "" else Palette.mesh(palette, batch.asset, batch.variant)
+		var mesh: Mesh = batch.get("mesh") if batch.get("mesh") is Mesh else Kit.mesh(batch.replacement) if batch.replacement != "" \
+			else Palette.mesh(palette, batch.asset, batch.variant)
 		if mesh == null:
 			root.free()
 			return {"ok":false,"error":"A farm scenery asset could not be loaded."}
@@ -161,8 +171,7 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 			if n <= 0: n = mesh.surface_get_array_len(0)
 			unique[batch.asset] = n / 3
 		triangles += unique[batch.asset] * batch.transforms.size()
-		var node := Art.batch(batch.asset,batch.transforms,batch.shadow,PackedColorArray(batch.tints))
-		node.multimesh.mesh = mesh
+		var node := Art.batch(batch.asset,batch.transforms,batch.shadow,PackedColorArray(batch.tints),mesh)
 		root.add_child(node)
 		batch["node"] = node
 	# Bind final rendered instances, after budget pruning. All layers go through
@@ -182,7 +191,9 @@ static func build(planned: Dictionary, walk: RefCounted, recipe: Variant = null,
 	for item: Dictionary in planned.layout:
 		proxies.append(null)
 		if not bind: continue
-		var proxy := Proxy.new(profiles[item.asset], item.transform, catalog.collision_fit_fraction)
+		var profile = item.get("collision_proxy", profiles.get(item.asset))
+		if not profile is Dictionary: continue
+		var proxy := Proxy.new(profile, item.transform, catalog.collision_fit_fraction)
 		proxies[-1] = proxy
 		walk.add_prop(proxy)
 		if wire != null and proxy.solid:

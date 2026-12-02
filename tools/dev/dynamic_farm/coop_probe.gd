@@ -49,7 +49,7 @@ func _run() -> void:
 	_seed(save_dir, cleared)
 	await _open(save_dir)
 	var id: String = raw.block_id
-	report.entered = {"build": scene.book_entries().map(func(e): return e.type), "build_label": scene._build.label, "build_visible": scene._build.visible}
+	report.entered = {"build": scene.book_entries().map(func(e): return e.type), "build_ready": scene.placeable_count()}
 	await _shot(id + "-1-build-key")
 	scene.begin_placement("coop")
 	var p = scene._placement
@@ -70,7 +70,7 @@ func _run() -> void:
 	for i in 30: await process_frame
 	await create_timer(1.0).timeout
 	var coop := _coop()
-	report.built = {"buildings": scene.buildings_state(), "build_visible": scene._build.visible,
+	report.built = {"buildings": scene.buildings_state(), "build_ready": scene.placeable_count(),
 		"walls": scene._buildings[int(coop.id)].proxies.size()}
 	_look_at_coop()
 	await _shot(id + "-3-built")

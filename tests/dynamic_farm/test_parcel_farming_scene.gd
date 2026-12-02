@@ -22,7 +22,8 @@ extends SceneTree
 ## C-265: a still field is not redrawn; a change to the save or a carrot's next stage redraws it.
 ## C-307: the entry sends the yard map, kept with the save; ten days on, the entry brings what came up, drawn in its own
 ## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
-## a refresh due while the farm is open is settled on the device as the next entry settles it.
+## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
+## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -34,6 +35,8 @@ const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
+const FarmArt = preload("res://modules/farm/farm_art.gd")
 ## Pixels the quick bar's global rect may sit off its rest after M-16's slide back (C-147). Control only refreshes its
 ## cached global transform when the position moves by more than is_equal_approx (relative 1e-5, about 0.006 px at
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
@@ -136,6 +139,7 @@ func _regrowth() -> void:
 	var wild: Dictionary = farming.farm.get("wild", {})
 	_check(wild.size() >= 20, "regrowth: ten days away bring things up (%d)" % wild.size())
 	_check(farming._wild_items.size() == wild.size() and farming._wild_root.get_child_count() > 0, "regrowth: drawn in their own layer")
+	_regrowth_art(farming, wild)
 	var solid: Dictionary = farming.wild_solid_cells()
 	_check(not solid.is_empty(), "regrowth: some block the way")
 	var blocked := 0
@@ -175,6 +179,46 @@ func _regrowth() -> void:
 	await process_frame
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
 	DirAccess.remove_absolute(own_dir)
+
+## C-345: saplings, young trees and fallen branches are drawn with SEN-C-308's models in FarmArt's vertex-colour material
+## (V-1016), grown trees with the groves' four; a cell keeps its species from sapling to grown tree.
+func _regrowth_art(farming: Node, wild: Dictionary) -> void:
+	var art: Dictionary = WildArt.art()
+	var own := {"sapling": "Sapling", "tree_small": "Young", "twig": "FallenBranch"}
+	var drawn := 0
+	for cell: Vector2i in farming._wild_items:
+		var item: Dictionary = farming._wild_items[cell]
+		if not own.has(item.kind):
+			_check(not item.has("mesh") and item.asset in art[item.kind].ids, "regrowth art: %s keeps %s" % [item.kind, item.asset])
+			continue
+		var pair: Array = farming._wild_drawn.get(cell, [])
+		var batch: MultiMeshInstance3D = pair[0] if pair.size() == 2 else null
+		var mesh: Mesh = batch.multimesh.mesh if batch != null else null
+		var colours = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if mesh != null else null
+		_check(str(item.asset).ends_with(own[item.kind]) and mesh == WildArt.model_record(item.asset).get("mesh")
+			and batch.material_override == FarmArt.material() and FarmArt.material().vertex_color_use_as_albedo
+			and colours is PackedColorArray and not (colours as PackedColorArray).is_empty(),
+			"regrowth art: %s at %s is %s in vertex colours" % [item.kind, cell, item.asset])
+		drawn += 1
+	_check(drawn > 0, "regrowth art: some saplings, young trees or branches came up (%d)" % drawn)
+	# Every species from sapling to grown tree, on the same cells: one species per cell; a young tree blocks, a sapling not.
+	var cells := []
+	for key: String in wild: cells.append(key)
+	var species_ok := true
+	var stages := {}
+	for kind: String in ["sapling", "tree_small", "tree_big"]:
+		var one := {}
+		for key: String in cells: one[key] = {"k": kind, "at": 0}
+		for item: Dictionary in WildArt.layout(one, scene._walk, farming.rules.regrow):
+			stages[item.cell] = stages.get(item.cell, []) + [art[kind].ids.find(item.asset)]
+			if kind == "tree_small": species_ok = species_ok and bool(item.collision_proxy.solid)
+			if kind == "sapling": species_ok = species_ok and not bool(item.collision_proxy.solid)
+	var seen := {}
+	for cell: Vector2i in stages:
+		var picks: Array = stages[cell]
+		species_ok = species_ok and picks.size() == 3 and picks[0] >= 0 and picks[0] == picks[1] and picks[1] == picks[2]
+		if not picks.is_empty(): seen[picks[0]] = true
+	_check(species_ok and seen.size() == 4, "regrowth art: a cell's tree is one species at every stage, all four come up (%d)" % seen.size())
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)
@@ -407,7 +451,9 @@ func _first_visit() -> void:
 	_check(scene._coins.text == "12", "the coins follow the save")
 	scene._on_farm_changed(farming.farm)
 	await _held(farming)
-	_check(farming._keys.tool_icon != null and not farming._keys.switch_visible, "the action key shows the hoe, no switch")
+	var uses: String = farming.key_item()
+	_check(farming._keys.tool_icon == (farming.item_icon(uses) if uses != "" else null) and not farming._keys.switch_visible
+		and farming._bar.in_use == uses, "C-302: the key's badge and the bar's gold frame name what the press uses (%s), no switch" % uses)
 	await _bag_drawer(farming)
 	var walk = scene._walk
 	# Clear a tree (a 2×2 block) on a cell other than its anchor: C-236 (SEN-Q-345 Q4) it is chopped, three chops with the
@@ -450,7 +496,7 @@ func _first_visit() -> void:
 	# key reads Chop with the axe for the hits, the fall and the fade, then Till with the hoe, in one frame, once the
 	# tree is gone: never the hoe beside Chop, never Chop again after Till.
 	var axe := "axe.svg"
-	var hoe: String = farming._tool_badge().resource_path.get_file()
+	var hoe: String = farming.item_icon("hoe_starter").resource_path.get_file()
 	var walked: Array = _runs(seen.trace.filter(func(look): return look[1] != UiSceneAction.State.PENDING)).map(func(run): return run[0])
 	_check(walked == [["Chop", UiSceneAction.State.DEFAULT, axe], ["Till", UiSceneAction.State.DEFAULT, hoe]]
 		and seen.trace.all(func(look): return look[2] == (axe if look[0] == "Chop" else hoe)),
@@ -478,6 +524,9 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
 	_check(await _key(farming, cell) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "tilled soil offers Sow for 3 Energy")
+	# C-302 (takes over C-343's points): on the guide's Sow step the key sows, the Flatten capsule beside it.
+	_check(farming.tip_step == "sow" and _second_verb(farming) == "Flatten", "C-302: the guide's Sow step: Sow, Flatten beside it (%s / %s)"
+		% [farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
 	var crop: Dictionary = farming.farm.crops.get(ParcelFarm.key(cell), {})
@@ -495,7 +544,7 @@ func _first_visit() -> void:
 	farming.wet_soil_preview = false
 	farming._draw_crops()
 	# C-151: the dry carrot waits for water: the guide asks for the well, the key for water the pail does not hold yet.
-	_check(_tip(farming) == "Tap Blueprints to place your well.", "a dry carrot and no well: the card asks for the well: " + _tip(farming))
+	_check(_tip(farming) == "Open your Bag to place your well.", "a dry carrot and no well: the card asks for the well: " + _tip(farming))
 	_check(await _key(farming, cell) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE], "a dry carrot: Water, the pail empty")
 	version = farming.farm_version
 	await _press(farming, cell)
@@ -508,6 +557,10 @@ func _first_visit() -> void:
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "at the well: Fill for 2 Energy")
 	seen = await _press(farming, well_cell)
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 190, "fill: beside the well, the pail full, 2 Energy")
+	# C-302 (C-343's points): on the guide's Water step the key waters, the Flatten capsule beside it.
+	key = await _key(farming, cell)
+	_check(key[0] == "Water" and key[2] == UiSceneAction.State.DEFAULT and farming.tip_step == "water_pail" and _second_verb(farming) == "Flatten",
+		"C-302: the guide's Water step: Water, Flatten beside it (%s / %s / %s)" % [key, farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("pail/pour") and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)])
 		and farming.farm.pail_water == 2, "water: beside the cell, the pail's pour (C-153), one of the pail's 3 used")
@@ -593,17 +646,17 @@ func _first_visit() -> void:
 	await create_timer(1.3).timeout
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(farming._crop_art.shake_of(cell).is_empty(), "C-141: the shake is over 1.2 s on")
-	# C-340 (SEN-C-287#96): the hoe picked in the bag does not hide the guide's first Harvest behind Flatten: the ripe
-	# carrot still reads Harvest, the card says to press it and the arrow goes; the press below harvests with it in hand.
+	# C-302 (C-343's points; C-340's hoe in hand is gone): on the guide's first Harvest the ripe carrot reads Harvest with
+	# the Flatten capsule beside it, also after picking the hoe in the bag; the card says to press it and the arrow goes.
 	farming.open_bag("hoe_starter")
 	await process_frame
 	farming.close_bag()
 	for _i in 3: await process_frame
-	_check(farming.hoe_in_hand and await _key(farming, cell) == ["Harvest", "", UiSceneAction.State.DEFAULT],
-		"C-340: the guide's Harvest step with the hoe in hand: the ripe carrot reads Harvest (%s)" % [farming._key.verb])
+	_check(await _key(farming, cell) == ["Harvest", "", UiSceneAction.State.DEFAULT] and _second_verb(farming) == "Flatten",
+		"C-302: the guide's Harvest step: Harvest, Flatten beside it (%s / %s)" % [farming._key.verb, _second_verb(farming)])
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(_tip(farming) == "Your carrot is ripe. Press Harvest!" and not farming.pointer.visible,
-		"C-340: the card says to press Harvest, no arrow: " + _tip(farming))
+		"C-302: the card says to press Harvest, no arrow: " + _tip(farming))
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("labour_harvest") and not seen.early, "harvest: beside the cell, the harvest clip")
 	_check(farming.farm.bag.get("crop_carrot") == 1 and farming.last_gains == {"crop_carrot": 1}, "harvest goes to the bag")
@@ -612,14 +665,8 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Head back to the map and tap Washington Square to sell your carrot.", "after the first harvest the card sends the carrot to the Market (C-61, C-115: at Washington Square): " + _tip(farming))
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().stages == [1, 0, 0, 0, 0, 0, 0], "the soil stays tilled, the carrot is gone")
 	_check(farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "C-151: harvested, the soil is dry again")
-	# C-340: past the guide's Harvest the hoe in hand flattens tilled soil as before (C-292); put down, Sow comes back.
-	_check(farming.hoe_in_hand and (await _key(farming, cell))[0] == "Flatten", "C-340: the hoe still in hand: Flatten on the harvested soil")
-	farming.open_bag("hoe_starter")
-	await process_frame
-	farming._on_bag_slot("hoe_starter")
-	farming.close_bag()
-	for _i in 3: await process_frame
-	_check(not farming.hoe_in_hand and (await _key(farming, cell))[0] == "Sow", "C-340: the hoe put down: Sow again")
+	# C-302: harvested, the soil sows again, the Flatten capsule beside the key.
+	_check((await _key(farming, cell))[0] == "Sow" and _second_verb(farming) == "Flatten", "C-302: the harvested soil: Sow, Flatten beside it")
 	await _press(farming, cell)
 	await _press(farming, cell)
 	_check(farming.farm.crops.has(ParcelFarm.key(cell)) and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)]),
@@ -649,7 +696,8 @@ func _reopen() -> void:
 	# C-290: the 2 Timber from the yard tree cleared earlier are in the bag too; C-287: and what the first visit gathered
 	# round the yard: a tree's 2 more Timber, or a rock's Stone, which comes after the four slots (in the bag only).
 	var stone := int(farming.farm.bag.get("stone", 0))
-	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1, "wood": 2 if stone == 1 else 4}
+	# C-302 (R3): the middle slots hold the tools and the feeds only; the Timber and Stone stay in the bag.
+	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} and int(farming.farm.bag.get("wood", 0)) == (2 if stone == 1 else 4)
 		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save (%s, Stone %d)" % [_bar_counts(farming), stone])
 	var names: Array = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
 	_check(names == ["Starter Hoe", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
@@ -733,14 +781,18 @@ func _full_bag(farming: Node) -> void:
 	await process_frame
 	var screen: Rect2 = farming._ui.get_global_rect()
 	var ids: Array = farming.bag_ids()
-	_check(ids.size() == 9 and farming._bar.slots.size() == farming._bar.slot_count and farming._bar.slot_count == 4,
-		"9 kinds of items: the quick bar shows %d (%s)" % [farming._bar.slots.size(), ids])
+	var shown: Array = farming._bar.slots.map(func(slot): return slot.id)
+	_check(ids.size() == 9 and farming._bar.slot_count == 4 and shown == farming.bar_items() and shown.has("wild_herb")
+		and shown.all(func(id): return id in farming.tool_items() or id in farming.feed_items()),
+		"9 kinds of items: the quick bar shows the tools and feeds only (C-302 R3): %s of %s" % [shown, ids])
 	_check(screen.encloses(farming._bar.get_global_rect()), "the quick bar stays on screen: %s in %s" % [farming._bar.get_global_rect(), screen])
 	await create_timer(0.5).timeout   # MS-03: the coins roll up to 1234
 	_check(screen.encloses(scene._header.get_global_rect()) and scene._coins.text == "1234", "the top bar with 1234 coins stays on screen: %s" % scene._header.get_global_rect())
-	farming.open_bag()
+	farming.open_bag("", "items")
 	await process_frame
-	_check(farming._bag_slots.size() == 9 and farming._slots.get_child_count() == 9, "the Bag lists all 9: %d" % farming._bag_slots.size())
+	var items: Array = ids.filter(func(id): return not str(id).begins_with("blueprint_"))
+	_check(farming._bag_slots.keys() == items and items.size() < ids.size() and farming._slots.get_child_count() == 9,
+		"the Bag's Items page lists all 9 but the blueprints (C-302 R2): %s" % [farming._bag_slots.keys()])
 	farming.close_bag()
 
 ## C-262 (V-836, V-823): the kitchen QA save's eight kinds — the hoe, the pail, carrots, wild herbs, cabbage, potato and
@@ -752,7 +804,7 @@ func _kitchen_bag(farming: Node) -> void:
 		"dish_herbal_tea@good": 1, "dish_carrot_cake": 1}
 	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
 	await process_frame
-	farming.open_bag()
+	farming.open_bag("", "items")
 	await process_frame
 	var ids: Array = farming.bag_ids()
 	_check(ids == ["hoe_starter", "pail", "crop_carrot", "crop_potato", "crop_cabbage", "wild_herb", "dish_herbal_tea@good", "dish_carrot_cake"],
@@ -854,9 +906,10 @@ func _energy_comes_back() -> void:
 	DirAccess.remove_absolute(energy_dir)
 
 ## The guide's card text on screen (C-35), "" when it is hidden.
-## C-228: the Blueprints key opens the book, the type's Place starts its preview; true when that preview is up.
+## C-228: the book, the type's Place starts its preview; true when that preview is up. C-302: the book is the bag's
+## Blueprints page (no Blueprints key).
 func _place_from_book(type: String) -> bool:
-	if not scene.book_open(): scene._build.activated.emit()
+	if not scene.book_open(): scene.open_book()
 	await process_frame
 	var book = scene._book
 	if book == null or not book.keys.has(type):
@@ -916,6 +969,7 @@ func _stand_by(farming: Node, index: int) -> bool:
 ## held key gathers it: the gain floats up, and the step is done (quiet again while the carrot grows). The player is put
 ## back where they stood.
 func _gather_taught(farming: Node) -> void:
+	print("DEBUG_GATHER step=%s raw=%s stage=%s gathered=%s gatherables=%d" % [farming.tip_step, farming.Guide.step(farming.farm, farming.server_now()), farming.Guide.stage(farming.farm, farming.server_now()), farming.farm.get("gathered"), farming.gatherables.size()])
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	var marked := int(farming.guide_target.get("object", -1))
 	_check(marked >= 0 and str(farming.gatherables[marked].kind) in ["tree", "rock"], "C-287: the guide marks a tree or a rock (%s)" % [farming.guide_target])
@@ -926,11 +980,11 @@ func _gather_taught(farming: Node) -> void:
 	var walk_line := "Walk to the marked %s by your yard and %s it for %s (%d Energy)." % [kind, words[0], words[2], words[4]]
 	_check(farming.tip_step == "gather" and _tip(farming) == walk_line, "C-287: the card names the marked %s: %s" % [kind, _tip(farming)])
 	_check(farming.pointer.visible, "C-287: the arrow points at it")
-	# V-995: the arrow stays above the action key and the Blueprints key (a target below the screen waited behind the
-	# key), drawn over the bottom controls and under the card.
+	# V-995: the arrow stays above the action key and the second action's capsule (C-302; a target below the screen
+	# waited behind the key), drawn over the bottom controls and under the card.
 	var key_top: float = farming._keys.get_global_rect().position.y
-	var blueprints: Control = scene._build
-	if blueprints.is_visible_in_tree(): key_top = minf(key_top, blueprints.get_global_rect().position.y)
+	var second: Control = farming._second
+	if second.is_visible_in_tree(): key_top = minf(key_top, second.get_global_rect().position.y)
 	_check(farming.pointer.position.y <= key_top and farming.pointer.get_index() > farming._keys.get_index()
 		and farming.pointer.get_index() > farming._bar.get_index() and farming.pointer.get_index() > farming.phone_button.get_index()
 		and farming.pointer.get_index() < farming._tip_box.get_index(),
@@ -979,6 +1033,10 @@ func _gather_taught(farming: Node) -> void:
 	scene._facing = facing
 	await process_frame
 
+## C-302: the second action's capsule verb while it shows, else "".
+func _second_verb(farming: Node) -> String:
+	return str(farming._second.verb) if farming._second.visible else ""
+
 ## Texts of the gain floats on screen.
 func _floats(farming: Node) -> Array:
 	return farming._ui.get_children().filter(func(n): return n is UiGainFloat).map(func(n): return n.text)
@@ -993,15 +1051,21 @@ func _bar_counts(farming: Node) -> Dictionary:
 		if slot is Dictionary and slot.has("id"): counts[slot.id] = slot.quantity
 	return counts
 
-## House placement (C-33) holds the farming UI: no key, no quick bar, the drawer closed; the Blueprints key (the Build
-## key before C-228) sits beside the key, clear of it and of the bar (C-74#17).
+## House placement (C-33) holds the farming UI: no key, no quick bar, the drawer closed. C-302 (SEN-C-294 R1): no
+## Blueprints key (nothing beside the quick bar's left end: the stick's corner); the second action's capsule, when it
+## shows, sits left of the key on its middle, clear of the key and the bar.
 func _held(farming: Node) -> void:
-	var build: Control = scene._build
 	var key: Rect2 = farming._key.get_global_rect()
 	var bar: Rect2 = farming._bar.get_global_rect()
-	var at: Rect2 = build.get_global_rect()
-	_check(at.size.x >= 180 and not at.intersects(key) and not at.intersects(bar) and is_equal_approx(at.end.y, key.end.y),
-		"Blueprints sits on the key's baseline, clear of the key and the bar: %s / %s / %s" % [at, key, bar])
+	_check(scene.get("_build") == null and not scene.has_method("_bump_count"), "no Blueprints key on the farm")
+	farming._show_second({"verb": "flatten", "refusal": "", "crop": "", "command": {"type": "flatten", "cell": "0,0"}})
+	await process_frame
+	var at: Rect2 = farming._second.get_global_rect()
+	_check(farming._second.visible and farming._second.verb == "Flatten" and not at.intersects(key) and not at.intersects(bar)
+		and at.end.x <= key.position.x and absf(at.get_center().y - key.get_center().y) <= 1.0 and at.position.x > key.position.x - 200.0,
+		"the capsule sits left of the main key on its middle, clear of the key and the bar: %s / %s / %s" % [at, key, bar])
+	farming._refresh_key()
+	await process_frame
 	farming._bar.bag_requested.emit()
 	await process_frame
 	farming.held = true
@@ -1014,12 +1078,18 @@ func _held(farming: Node) -> void:
 ## The Bag end opens the UI v3 bag panel (C-105): the quick bar slides away (M-16) and comes back where it was; a
 ## slot shows its name; ✕, Back and a tap on the dimmed area close it.
 func _bag_drawer(farming: Node) -> void:
+	farming.blueprints_seen_path = dir.path_join("blueprints_seen.json")
 	farming._bar.bag_requested.emit()
 	await process_frame
-	_check(farming.bag_open() and farming._bag.title == "Bag" and farming._bag.hero == UiArt.HERO_BAG, "Bag opens the bag panel, C-86's bag as its hero")
+	_check(farming.bag_open() and farming._bag.hero == UiArt.HERO_BAG, "Bag opens the bag panel, C-86's bag as its hero")
+	# C-302 (D1): a blueprint can be placed and the Blueprints page has not shown it yet: the bag opens there.
+	var tabs: UiPanelTabs = farming._bag.tabs()
+	_check(farming.bag_tab == "blueprints" and tabs != null and tabs.selected == 1 and scene.book_open(), "C-302: new blueprints: the Bag end opens the Blueprints page")
+	tabs.tab_selected.emit(0)
+	await process_frame
 	var ids: Array = farming._bag_slots.keys()
-	_check(ids == ["hoe_starter", "pail", "seed_carrot", "blueprint_cottage", "blueprint_well"] and farming._bag_slots.seed_carrot.item.qty == 3,
-		"the panel lists the bag: %s" % [ids])
+	_check(farming.bag_tab == "items" and ids == ["hoe_starter", "pail", "seed_carrot"] and farming._bag_slots.seed_carrot.item.qty == 3,
+		"the Items page lists the bag without its blueprints (C-302 R2): %s" % [ids])
 	_check(farming._slots.get_child_count() == 9 and farming._slots.columns == 3, "three rows of three round slots")
 	farming._bag_slots.seed_carrot.tapped.emit("seed_carrot")
 	_check(farming._picked_name.text == "Carrot Seeds ×3" and farming.bag_selected == "seed_carrot"
@@ -1073,8 +1143,14 @@ func _bag_drawer(farming: Node) -> void:
 func _placement_takes_over() -> void:
 	var house_dir := dir + "_house"
 	var farming := await _open(LocalStore.new(raw.block_id, house_dir))
-	_check(scene._build.visible and scene._build.label == "Blueprints", "a fresh save shows the Blueprints key")
-	_check(_tip(farming) == "Tap Blueprints to place your first home.", "the guide's first card points at Blueprints")
+	farming.blueprints_seen_path = house_dir.path_join("blueprints_seen.json")
+	_check(scene.get("_build") == null and farming._bar.blueprints == 2 and farming._bar.blueprint_disc().visible,
+		"a fresh save: no Blueprints key; the Bag end's disc counts the cottage's and the well's blueprints (%d)" % farming._bar.blueprints)
+	_check(_tip(farming) == "Open your Bag to place your first home.", "the guide's first card points at the Bag")
+	var end: Rect2 = farming._bar.bag_end().get_global_rect()
+	_check(farming.pointer.visible and farming.pointer.on_screen and absf(farming.pointer.target.x - end.get_center().x) <= 1.0
+		and absf(farming.pointer.target.y - (end.position.y + 4.0)) <= 1.0,
+		"C-302 (V-991 S3): the guide's arrow stands on the Bag end (%s / %s)" % [farming.pointer.target, end])
 	var far := _free_cell(scene_data(), farming, [scene._walk.cell_at(scene._walk.position)])
 	farming.pick(far)
 	await process_frame
@@ -1082,14 +1158,15 @@ func _placement_takes_over() -> void:
 	farming._key.pressed_down.emit()
 	for _i in 3: await process_frame
 	var walking: bool = not scene._route.is_empty() and farming.busy
-	scene._build.activated.emit()
+	farming._bar.bag_requested.emit()
+	await process_frame
+	_check(walking and scene.book_open() and farming.bag_tab == "blueprints", "the Bag end opens the bag on its Blueprints page")
+	scene._book.keys["cottage"].pressed.emit()
 	await process_frame
 	var at: Vector3 = scene._walk.position
-	_check(walking and scene.book_open() and scene._route.is_empty() and not farming.busy, "opening the book gives up the walk")
-	scene._book.keys["cottage"].pressed.emit()
 	for _i in 5: await process_frame
 	_check(scene._placement != null and not scene.book_open() and scene._route.is_empty() and not farming.busy,
-		"the book's Place opens the placement")
+		"the book's Place opens the placement and gives up the walk")
 	_check(_tip(farming) == "", "no card while the house is being placed")
 	_check(scene._walk.position == at and farming.farm_version == version and farming.farm.tilled.is_empty(),
 		"the player holds still and nothing was sent")
@@ -1145,7 +1222,7 @@ func _house_pops_once() -> void:
 func _placement_turns() -> void:
 	var turn_dir := dir + "_turn"
 	await _open(LocalStore.new(raw.block_id, turn_dir))
-	_check(scene._build.label == "Blueprints" and scene._build_count_label.text == "2", "the Blueprints key counts the cottage and the well")
+	_check(scene._farming._bar.blueprints == 2, "the Bag end's disc counts the cottage and the well")
 	await _place_from_book("cottage")
 	var p = scene._placement
 	_check(p._bar.secondary == "Rotate" and p._bar.confirm == "Build" and p._bar.cancel == "Cancel", "the bar: Cancel · Rotate · Build")
@@ -1169,8 +1246,8 @@ func _placement_turns() -> void:
 	var built: Array = scene.buildings_state()
 	_check(reason == "" and built.size() == 1 and int(built[0].rotation) == 2 and Building.at_of(built[0]) == start and built[0].type == "cottage",
 		"Build places the cottage turned half way round: %s" % [built])
-	_check(scene._build.visible and scene._build_count_label.text == "1" and scene._placement == null and not scene.book_open(),
-		"built: back on the farm, not in the book; the key counts the well left")
+	_check(scene._farming._bar.blueprints == 1 and scene._placement == null and not scene.book_open(),
+		"built: back on the farm, not in the book; the disc counts the well left")
 	scene.queue_free()
 	await process_frame
 	await _open(LocalStore.new(raw.block_id, turn_dir))
@@ -1223,16 +1300,16 @@ func _watering_loop() -> void:
 	_check(farming.last_gains.is_empty(), "the grant comes once")
 	_check(farming._crop_art.counts().soil == {"dry": 4, "wet": 0} and farming._crop_art.counts().stages == [0, 4, 0, 0, 0, 0, 0],
 		"ten minutes on, the four dry carrots are still at sowing: %s" % [farming._crop_art.counts()])
-	_check(scene._build.visible and scene.book_entries().map(func(e): return e.type) == ["well"], "the book offers the well")
-	_check(_tip(farming) == "Tap Blueprints to place your well.", "the card asks for the well: " + _tip(farming))
+	_check(farming._bar.blueprints == 1 and scene.book_entries().map(func(e): return e.type) == ["well"], "the book offers the well, the disc counts it")
+	_check(_tip(farming) == "Open your Bag to place your well.", "the card asks for the well: " + _tip(farming))
 	await _place_from_book("well")
 	var p = scene._placement
 	_check(p != null and p.type == "well" and p.base == Vector2i(1, 1) and p._bar.secondary == "Rotate", "the well's placement: 1×1, Rotate as the cottage's")
 	p._bar.confirmed.emit()
 	for _i in 3: await process_frame
 	var wells: Array = ParcelFarm.wells(farming.rules, farming.farm)
-	_check(wells.size() == 1 and scene._build.visible and not scene._build_count.visible and scene.book_entries().is_empty(),
-		"the well stands; no blueprint left, the key stays without a number (buildings stand) and the book is empty")
+	_check(wells.size() == 1 and not farming._bar.blueprint_disc().visible and scene.book_entries().is_empty(),
+		"the well stands; no blueprint left, no disc on the Bag end and the book is empty")
 	if wells.is_empty(): return
 	var well: Dictionary = wells[0]
 	var built: Dictionary = scene._buildings.get(int(well.id), {})

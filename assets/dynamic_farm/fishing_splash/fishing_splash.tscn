@@ -1,0 +1,45 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://assets/dynamic_farm/fishing_splash/fishing_splash.gd" id="1"]
+[ext_resource type="Shader" path="res://assets/dynamic_farm/fishing_splash/surface.gdshader" id="2"]
+[ext_resource type="Shader" path="res://assets/dynamic_farm/fishing_splash/plume.gdshader" id="3"]
+
+[sub_resource type="ShaderMaterial" id="SeaGlass"]
+resource_local_to_scene = true
+shader = ExtResource("2")
+
+[sub_resource type="ShaderMaterial" id="Salt"]
+resource_local_to_scene = true
+shader = ExtResource("3")
+
+[sub_resource type="PlaneMesh" id="WaterlinePatch"]
+size = Vector2(3.16, 3.16)
+
+[sub_resource type="SphereMesh" id="WaterBead"]
+radius = 1.0
+height = 2.0
+radial_segments = 8
+rings = 3
+
+[sub_resource type="MultiMesh" id="SprayPool"]
+resource_local_to_scene = true
+transform_format = 1
+mesh = SubResource("WaterBead")
+
+[node name="FishingSplash" type="Node3D"]
+visible = false
+script = ExtResource("1")
+
+[node name="Laps" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.014, 0)
+cast_shadow = 0
+gi_mode = 0
+mesh = SubResource("WaterlinePatch")
+material_override = SubResource("SeaGlass")
+
+[node name="Spindrift" type="MultiMeshInstance3D" parent="."]
+cast_shadow = 0
+gi_mode = 0
+custom_aabb = AABB(-1.6, -0.28, -1.6, 3.6, 1.75, 3.2)
+multimesh = SubResource("SprayPool")
+material_override = SubResource("Salt")

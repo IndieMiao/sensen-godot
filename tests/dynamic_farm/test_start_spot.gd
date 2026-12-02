@@ -193,7 +193,7 @@ func _close() -> void:
 
 ## The preview of `type` from the book; its spot, judged in the scene, and what the camera shows.
 func _preview(type: String) -> Dictionary:
-	if not scene.book_open(): scene._build.pressed.emit()
+	if not scene.book_open(): scene.open_book()
 	await process_frame
 	if scene._book == null or not scene._book.keys.has(type): return {}
 	scene._book.keys[type].pressed.emit()
