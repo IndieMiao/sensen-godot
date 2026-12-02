@@ -8,7 +8,10 @@ extends Control
 ## Only what applies here shows:
 ## - the profile: the name, and `My farm` with the home's card when there is a home (`home`: its name, status line and
 ##   what a tap does); no skills, collections or voice (no such data in the dynamic farm; ①-D ⑦);
-## - Settings with Legal — Privacy Policy (C-242; its page up, C-255), Licenses (and Map data's `Share anonymous map
+## - Settings with Privacy — signed in, `Blocked players ›` with how many once read (C-330; LOCK-22's Blocked list, P0's
+##   BP1–BP3 page): the people this account blocked in a room, each with `Unblock` (at once, no card: the row goes; a failure
+##   puts it back with `Didn't go through · try again`); the only place a block is lifted, the two never seeing each
+##   other in a room — and Legal — Privacy Policy (C-242; its page up, C-255), Licenses (and Map data's `Share anonymous map
 ##   usage`, the map SDK's own switch) and the installed package's version; no Test options, Language or Notifications.
 ##   Signed in, the Danger row `Delete account ›` (no line under it) at the foot (C-243; Google Play asks for deletion in
 ##   the app): it opens the account panel's delete step (the v3 look, in English; the password for an account that has
@@ -34,6 +37,8 @@ const DRESS := "res://scenes/dressing_room/dressing_room.tscn"
 ## Loaded at run time: the panel uses the Net autoload.
 const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
 const SignOutCard := preload("res://scenes/p0/account/p0_acc_sign_out.gd")
+const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
+const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 ## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
 const SIGN_OUT_ASK := "Sign out on this phone?"
 ## C-242: the dynamic farm's own Privacy Policy (docs/legal/dynamic-farm-privacy.md), not the Gensen app's (P0Legal). Legal's
@@ -60,6 +65,13 @@ var _delete_panel: CanvasLayer
 ## The Sign out question over Settings while it is open (C-293), and whether its Sign out is being sent.
 var _sign_out_card: Control
 var _signing_out := false
+## C-330: Blocks and the Blocked list (ParcelSafetyApi); null builds one on Net's client while signed in.
+var safety: RefCounted
+var _blocked: Array = []        # [{handle, name}] as last read, the server's order
+var _blocked_read := false      # read once at least: before that the row has no number and the page no `No one blocked`
+var _blocked_failed := false    # the last read failed and none came before: the page's empty state and Retry
+var _unblocks := 0              # Unblocks sent and answered: a read overlapping one is dropped (it may hold them)
+var _toast: ToastLayer
 
 static func open(parent: Node, map_view_ := Vector3.ZERO, home_ := {}, fade_ := false) -> Control:
 	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
@@ -166,18 +178,95 @@ func profile_view() -> Dictionary:
 		shown["home"] = {"name": str(home.get("name", "")), "status": str(home.get("status", "")), "ready": bool(home.get("ready", false))}
 	return shown
 
+## `Blocked players` carries its count once the list has been read this launch (the Blocked page reads it), `›` alone
+## before (P0's BP1 unread state): opening Settings asks the server nothing.
 func open_settings() -> P0SettingsPage:
-	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", P0SettingsPage.BLOCKED_NONE,
+	var blocked := P0SettingsPage.BLOCKED_NONE
+	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
+	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
 		false, "", privacy, "", "", "", false)
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
 		if what == "licenses": open_licenses()
 		elif what == "privacy" and privacy != "": ExternalLink.open(privacy)
+		elif what == "blocked_players": open_blocked_players()
 		elif what == "delete_account": open_delete_account()
 		elif what == "sign_out": confirm_sign_out())
 	_push(page)
 	return page
+
+## Settings › Blocked players (C-330): the rows as last read (`Traveller ab12` for one with no name), `No one blocked`
+## once read and empty, the empty state and Retry when never read; read again as it opens. `read` false: drawn again.
+func open_blocked_players(read := true) -> P0SettingsPage:
+	var page := P0SettingsPage.blocked_players(_blocked.map(func(r): return {"handle": r.handle,
+		"name": RoomSafety.shown_name({"name": r.name, "player": r.handle})}), _safe_top(), _safe_bottom(),
+		"ok" if _blocked_read else ("failed" if _blocked_failed else "reading"))
+	page.back_pressed.connect(func():
+		back()
+		var under := top()
+		if under is P0SettingsPage and (under as P0SettingsPage).kind == P0SettingsPage.Kind.SETTINGS:
+			_redraw(under, open_settings))   # the count as it is now
+	page.open_pressed.connect(func(what: String):
+		if what == "retry":   # Retry only when tapped
+			_blocked_failed = false
+			_redraw(page, open_blocked_players)
+		else: _unblock(what, page))
+	_push(page)
+	if read: _read_blocked(func(_list_changed: bool): _redraw(page, open_blocked_players.bind(false)))
+	return page
+
+## The page on top drawn again (`make`), if `page` is still on top.
+func _redraw(page: Control, make: Callable) -> void:
+	if pages.is_empty() or pages.back() != page or is_closing(): return
+	_drop(pages.pop_back())
+	make.call()
+
+## The Blocked list asked again; `then(list_changed)` when what the pages show has changed. A failed read keeps the
+## last list read; none read yet, the Blocked page shows its empty state (Settings' row keeps no number).
+func _read_blocked(then: Callable) -> void:
+	var api := _safety()
+	if api == null: return
+	var unblocks := _unblocks
+	var got = await api.blocked_list()
+	if unblocks != _unblocks or not is_inside_tree() or is_closing(): return
+	var was := [_blocked, _blocked_read, _blocked_failed]
+	if got is Array:
+		_blocked = got
+		_blocked_read = true
+		_blocked_failed = false
+	elif not _blocked_read: _blocked_failed = true
+	if was != [_blocked, _blocked_read, _blocked_failed]: then.call(was[0] != _blocked or was[1] != _blocked_read)
+
+## Unblock: the page has taken the row away already (no card, no toast); a failure puts it back with the network's line.
+func _unblock(handle: String, page: Control) -> void:
+	var api := _safety()
+	_unblocks += 1
+	var ok := false
+	if api != null: ok = await api.unblock(handle)
+	_unblocks += 1   # again at its answer: a read begun meanwhile may have been served before the Unblock was
+	if ok:
+		_blocked = _blocked.filter(func(r): return str(r.handle) != handle)
+		return
+	if not is_inside_tree(): return
+	toast().show_toast(RoomSafety.FAILED, ToastLayer.Severity.ERROR)
+	_redraw(page, open_blocked_players.bind(false))
+
+func _safety() -> RefCounted:
+	if safety != null: return safety
+	var net := get_node_or_null("/root/Net")
+	if net == null or not net.account.signed_in() or net.client == null: return null
+	safety = SafetyApi.new(net.client)
+	return safety
+
+## The pages' toast (C-330's Unblock failure), under the page header.
+func toast() -> ToastLayer:
+	if not is_instance_valid(_toast):
+		_toast = ToastLayer.new()
+		add_child(_toast)
+		_toast.anchor_bottom(_safe_top() + 120.0)
+	move_child(_toast, -1)
+	return _toast
 
 func signed_in() -> bool:
 	var net := get_node_or_null("/root/Net")

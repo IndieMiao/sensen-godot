@@ -123,3 +123,51 @@ func test_the_handshake_carries_the_demo_key_only_when_there_is_one() -> void:
 	o.start("sh_tea_1", Vector2.ZERO)
 	assert_array(o.socket.handshake_headers).contains(["x-p0-key: demo-key-1"])
 	o.stop()
+
+## C-373: the ping runs on real time. `frames` frames each `frame_ms` of real time apart, each with the delta Godot hands
+## _process for it (clamped to max_physics_steps_per_frame / physics_ticks_per_second); the clock's msec of each ping.
+func _ping_times(frames: int, frame_ms: int, dt: float) -> Array:
+	var t := {"ms": 5000}
+	online.clock = func(): return t.ms
+	var pings: Array = []
+	online.transport = func(m: Dictionary):
+		if m.t == "ping": pings.append(t.ms)
+	_join()
+	for i in frames:
+		online._tick(dt)
+		t.ms += frame_ms
+	return pings
+
+func test_slow_frames_still_ping_every_ten_seconds_of_real_time() -> void:
+	# 2 frames a second (the software-rendered emulator of SEN-C-330#40 ran at 3 to 5): Godot's delta is 8/60 s a frame,
+	# so 10 s of deltas would take 37.5 s, past the server's 30 s idle limit
+	var clamped := float(Engine.max_physics_steps_per_frame) / Engine.physics_ticks_per_second
+	var pings := _ping_times(600, 500, clamped)   # 5 minutes
+	assert_int(pings.size()).is_equal(29)
+	var at := 5000
+	for p in pings:
+		assert_int(int(p) - at).is_between(10000, 10500)
+		at = int(p)
+
+func test_pings_at_a_normal_frame_rate_are_not_more_often() -> void:
+	var pings := _ping_times(3600, 16, 0.016)   # 57.6 s at 60 frames a second
+	assert_int(pings.size()).is_equal(5)
+	var at := 5000
+	for p in pings:
+		assert_int(int(p) - at).is_between(10000, 10016)
+		at = int(p)
+
+func test_a_new_connection_waits_a_full_period_for_its_ping() -> void:
+	var t := {"ms": 0}
+	online.clock = func(): return t.ms
+	_join()
+	online._tick(0.1)
+	t.ms = 9000
+	online._reset()   # the connection dropped: the next one sends its join, then pings 10 s after its first tick
+	online._tick(0.1)
+	t.ms = 18000
+	online._tick(0.1)
+	assert_int(sent.filter(func(m): return m.t == "ping").size()).is_equal(0)
+	t.ms = 19000
+	online._tick(0.1)
+	assert_int(sent.filter(func(m): return m.t == "ping").size()).is_equal(1)
