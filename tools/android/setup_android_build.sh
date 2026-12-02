@@ -32,11 +32,11 @@ printf '4.7.2.stable\n' > "$REPO_ROOT/android/.build_version"
 cp "$OVERLAY/build.gradle" "$BUILD_DIR/build.gradle"
 cp "$OVERLAY/AndroidManifest.xml" "$BUILD_DIR/src/main/AndroidManifest.xml"
 mkdir -p "$BUILD_DIR/src/main/java/com/sensen/map"
-for name in GodotMapPlugin ParcelMapController ParcelLayerState ParcelPayload ParcelBuildingSelection ParcelBuildingHeights; do
+for name in GodotMapPlugin ParcelMapController ParcelLayerState ParcelPayload ParcelBuildingSelection ParcelBuildingHeights ParcelMiniaturePick; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/main/java/com/sensen/map/$name.kt"
 done
 mkdir -p "$BUILD_DIR/src/test/java/com/sensen/map"
-for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Test ParcelBuildingHeightsTest; do
+for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Test ParcelBuildingHeightsTest ParcelMiniaturePickTest; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/test/java/com/sensen/map/$name.kt"
 done
 
