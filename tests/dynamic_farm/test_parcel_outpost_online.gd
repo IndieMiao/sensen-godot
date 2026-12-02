@@ -147,6 +147,10 @@ func _run() -> void:
 		_check(absf(tag.position.y + tag.size.y + RO.NameTags.ABOVE - head.y) < 1.5 and absf(tag.position.x + tag.size.x * 0.5 - head.x) < 1.5,
 			"the tag sits 6 above Leo's head, centred")
 	_check(room.player_tag(1) == null, "no tag over the player")
+	# C-329 (C-328's V-1257): the names draw over the world prompts (the door's `Map` strip covered a name at the door).
+	var layer: Control = room._player_tags
+	_check(layer.get_index() > room._markers_root.get_index() and layer.get_index() < room._top.get_index() and layer.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"the names draw over the prompts and the door's strip, under the top bar, and take no tap")
 	_check(not leo.is_empty() and not (leo[0].label as Label3D).visible, "the crowd's own 3D label stays off here")
 	_check(not leo.is_empty() and (leo[0].root as Node3D).position.x > -0.5, "Leo walked: his rig follows his frames")
 	# SEN-C-330 (V-1320): a tap on Leo's figure where it is drawn (the room node sits off the world's origin) is his name card.

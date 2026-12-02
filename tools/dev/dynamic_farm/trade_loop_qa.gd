@@ -8,6 +8,7 @@ extends Control
 ## C-152's level_loop_qa.gd starts from its own save and status line on the same entry.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const FarmWarmup = preload("res://modules/dynamic_farm/farm_warmup.gd")
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ROOM := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const PARCEL_SETTING := "sensen/dynamic_farm/qa_parcel"
@@ -56,6 +57,7 @@ func _ready() -> void:
 	mine.activated.connect(_open.bind(HOST))
 	box.add_child(mine)
 	_refresh()
+	FarmWarmup.start() # C-352: as the map starts it once it shows
 
 ## The parcel's save on first start.
 func start_save() -> Dictionary:
