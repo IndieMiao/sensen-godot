@@ -8,13 +8,19 @@ extends SceneTree
 ##   - every gatherable outer object (ParcelGather.objects) stands on a cell the server takes as outer (extension, off
 ##     the walking reserve);
 ##   - the farthest a gather is sent from (GATHER_REACH_M past the object's bounds) is within economy.gather.reach_m of
-##     the object's cell centre, and the position the key sends (`at`) is the player's grid position.
+##     the object's cell centre, and the position the key sends (`at`) is the player's grid position;
+##   - C-354: the yard's own props FarmCoreObstacles.plan lays out (as ParcelRegrow.map_of sends them) are, prop for
+##     prop and in the same order, the ones the server lays out itself (server/src/parcels/yard.ts), so the server's
+##     yard refuses building, tilling and clearing exactly where the client does. The server does not lay out the outer
+##     groves first; that is the same because the cells they take (walk.reserved) are never beside a core cell, where a
+##     prop's ring could reach them (C-354#36; server/test/parcels/yard.test.ts covers the ring-around-a-hole case).
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const Shade = preload("res://modules/dynamic_farm/farm_shade.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const CASES := "res://tests/dynamic_farm/fixtures/geometry_cases.json"
 const FIXTURES := "res://tests/dynamic_farm/fixtures/"
 const RULES := "res://assets/farm/data/dynamic_farm.json"
@@ -40,6 +46,8 @@ func _run() -> void:
 	_check(key_reach > 0.0, "the key's gather reach is known (%s m)" % key_reach)
 	var worst := 0.0
 	var objects := 0
+	var props := 0
+	var grove_cells := 0
 	for file: String in cases.farms:
 		var want: Dictionary = cases.farms[file]
 		var data := Data.decode(JSON.parse_string(FileAccess.get_file_as_string(FIXTURES + file)))
@@ -55,6 +63,18 @@ func _run() -> void:
 		var plan := Scenery.plan(data, walk)
 		_check(plan.ok, "%s: scenery plans" % file)
 		if not plan.ok: continue
+		var yard := Regrow.map_of(data, Space.protected_path(data), plan.core_obstacles.layout)
+		_check(_rows_equal(yard.core, want.core) and _rows_equal(yard.keep, want.path), "%s: the yard map's core and path are the table's" % file)
+		_check(_rows_equal(yard.props, want.yard), "%s: the same yard props as the server lays out (%d of %d)" % [file, yard.props.size(), want.yard.size()])
+		props += yard.props.size()
+		var beside := 0
+		for cell: Vector2i in walk.reserved:
+			grove_cells += 1
+			for dy in range(-1, 2):
+				for dx in range(-1, 2):
+					var n := cell + Vector2i(dx, dy)
+					if core.has(n): beside += 1
+		_check(beside == 0, "%s: no grove cell is beside the core (%d)" % [file, beside])
 		Shade.enforce_budget(plan, data, walk)
 		var found: Array = Gather.objects(plan.layout, walk, data.block_id, Gather.rules(), plan.recipe.outer_groves.version)
 		_check(not found.is_empty(), "%s has gatherable objects" % file)
@@ -73,7 +93,9 @@ func _run() -> void:
 		var at: Vector2 = walk.grid_at(p)
 		_check(Vector2i(floori(at.x), floori(at.y)) == walk.cell_at(p), "%s: grid_at floors to cell_at" % file)
 	_check(objects > 0 and worst <= reach, "a gather is never sent from farther than reach_m (%.2f of %.2f m)" % [worst, reach])
-	print("SERVER_GEOMETRY objects=%d worst_m=%.2f checks=%d failures=%d" % [objects, worst, checks, failures])
+	_check(props > 0, "the farms have yard props (%d)" % props)
+	_check(grove_cells > 0, "the groves took cells to check (%d)" % grove_cells)
+	print("SERVER_GEOMETRY objects=%d props=%d worst_m=%.2f checks=%d failures=%d" % [objects, props, worst, checks, failures])
 	quit(1 if failures else 0)
 
 ## Runs [y, x, n] as {Vector2i: true}.
@@ -82,6 +104,19 @@ func _cells(runs: Array) -> Dictionary:
 	for run: Array in runs:
 		for i in int(run[2]): out[Vector2i(int(run[1]) + i, int(run[0]))] = true
 	return out
+
+## Rows of whole numbers and names, equal item for item (the table's numbers read back as floats).
+func _rows_equal(a: Array, b: Array) -> bool:
+	if a.size() != b.size(): return false
+	for i in a.size():
+		var x: Array = a[i]
+		var y: Array = b[i]
+		if x.size() != y.size(): return false
+		for j in x.size():
+			if typeof(x[j]) == TYPE_STRING or typeof(y[j]) == TYPE_STRING:
+				if str(x[j]) != str(y[j]): return false
+			elif int(x[j]) != int(y[j]): return false
+	return true
 
 func _same(a: Dictionary, b: Dictionary) -> bool:
 	if a.size() != b.size(): return false

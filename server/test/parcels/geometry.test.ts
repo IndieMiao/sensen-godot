@@ -23,8 +23,10 @@ import {
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { buildCases } from '../../tools/gen_geometry_cases.js';
+import { loadYardRecipe, planYard } from '../../src/parcels/yard.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+const yardRecipe = loadYardRecipe(DEFAULT_CONTENT_DIR);
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const FIXTURES = path.join(ROOT, 'tests', 'dynamic_farm', 'fixtures');
 const R4 = 'sf-dynamic-farm-20261118-r4';
@@ -63,17 +65,29 @@ function hosted(farms: Record<string, Uint8Array>, dataset = R8, base = 'https:/
 }
 
 /** 找一块 w×h 的格子（左下角），每格都满足 ok。 */
-function block(g: ParcelGeometry, w: number, h: number, ok: (flags: number) => boolean): [number, number] {
+function block(g: ParcelGeometry, w: number, h: number, ok: (flags: number, x: number, y: number) => boolean): [number, number] {
   for (let y = 0; y + h <= g.height; y++)
     for (let x = 0; x + w <= g.width; x++) {
       let all = true;
-      for (let dy = 0; dy < h && all; dy++) for (let dx = 0; dx < w && all; dx++) all = ok(flagsAt(g, x + dx, y + dy));
+      for (let dy = 0; dy < h && all; dy++) for (let dx = 0; dx < w && all; dx++) all = ok(flagsAt(g, x + dx, y + dy), x + dx, y + dy);
       if (all) return [x, y];
     }
   throw new Error('no such block');
 }
-const firstCell = (g: ParcelGeometry, ok: (flags: number) => boolean): string => block(g, 1, 1, ok).join(',');
+const firstCell = (g: ParcelGeometry, ok: (flags: number, x: number, y: number) => boolean): string => block(g, 1, 1, ok).join(',');
 const legalCore = (f: number) => (f & CORE) !== 0 && (f & PATH) === 0;
+/** C-354：服务端摆的院子杂物占的格。 */
+const propCells = (g: ParcelGeometry): Set<string> => {
+  const out = new Set<string>();
+  for (const [x, y, size] of planYard(g, yardRecipe).props)
+    for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) out.add(`${x + dx},${y + dy}`);
+  return out;
+};
+/** 核心区、不在保护通道、没有院子杂物的格。 */
+const freeCore = (g: ParcelGeometry) => {
+  const props = propCells(g);
+  return (f: number, x: number, y: number) => legalCore(f) && !props.has(`${x},${y}`);
+};
 
 describe('dynamic_farm_datasets.json (C-37)', () => {
   it('pins r6 and r8 (the client config.json addresses and client-manifest SHA-256) and lists r4 as retired', () => {
@@ -113,7 +127,7 @@ describe('parcel geometry (C-37)', () => {
   it('matches the shared table the client is held to (core, protected path, outer cells, centre)', () => {
     const shipped = JSON.parse(readFileSync(path.join(FIXTURES, 'geometry_cases.json'), 'utf8'));
     expect(buildCases()).toEqual(shipped);
-    expect(Object.keys(shipped.farms)).toHaveLength(3);
+    expect(Object.keys(shipped.farms)).toHaveLength(7);
   });
 
   it('decodes the pinned r8 farms: zone counts, spawn in the core, entry outside, a protected path from one to the other', () => {
@@ -240,13 +254,14 @@ describe('ParcelGeometrySource (C-37)', () => {
 
 describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
   const g = geometryOf(BIG);
-  const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g };
+  const yard = planYard(g, yardRecipe);
+  const ctx = { parcel_id: g.parcel_id, claimed_at: T0, geometry: g, yard };
   const farm = (extra: Partial<ParcelFarmState> = {}): ParcelFarmState => ({
     ...emptyFarm(), welcomed_at: T0, energy: { value: 200, at: T0, rested_on: null },
     bag: { hoe_starter: 1, blueprint_cottage: 1, blueprint_well: 1 }, ...extra,
   });
   const apply = (s: ParcelFarmState, commands: FarmCommand[], c: typeof ctx | { parcel_id: string } = ctx) => applyFarmCommands(rules, s, commands, T0, c);
-  const [hx, hy] = block(g, 3, 3, legalCore);
+  const [hx, hy] = block(g, 3, 3, freeCore(g));
   const cottage = (x: number, y: number): FarmCommand => ({ type: 'place_building', building: 'cottage', x, y, rotation: 0 });
 
   it('a cottage wholly in the core, off the path and the uncleared yard props, is built', () => {
@@ -259,13 +274,14 @@ describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
     expect(apply(farm(), [cottage(ox, oy)])).toMatchObject({ ok: false, code: 'NOT_CORE' });
     // Off the grid entirely.
     expect(apply(farm(), [cottage(g.width + 5, g.height + 5)])).toMatchObject({ ok: false, code: 'NOT_CORE' });
-    // A block straddling the path: core cells only, at least one on the path.
+    // A block straddling the path: core cells only (no yard props), at least one on the path.
+    const taken = propCells(g);
     const onPath = (() => {
       for (let y = 0; y + 3 <= g.height; y++) for (let x = 0; x + 3 <= g.width; x++) {
         let core = true, path = false;
         for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) {
           const f = flagsAt(g, x + dx, y + dy);
-          core &&= (f & CORE) !== 0;
+          core &&= (f & CORE) !== 0 && !taken.has(`${x + dx},${y + dy}`);
           path ||= (f & PATH) !== 0;
         }
         if (core && path) return [x, y];
@@ -273,14 +289,25 @@ describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
       throw new Error('no core block on the path');
     })();
     expect(apply(farm(), [cottage(onPath[0], onPath[1])])).toMatchObject({ ok: false, code: 'ON_PATH' });
-    // A weed in the middle of the spot: refused until it is cleared (cleared records its anchor cell).
-    const yard = { v: 1 as const, core: [], keep: [], props: [[hx + 1, hy + 1, 1, 0, 'weed']] as [number, number, number, 0 | 1, string][] };
-    const weedy = farm({ yard: { ...yard, core: [[0, 0, 1]] } });
-    expect(apply(weedy, [cottage(hx, hy)])).toMatchObject({ ok: false, code: 'OBSTACLE', detail: { cells: [`${hx + 1},${hy + 1}`] } });
-    expect(apply({ ...weedy, cleared: [`${hx + 1},${hy + 1}`] }, [cottage(hx, hy)]).ok).toBe(true);
-    // A 2×2 tree anchored below-left of the spot covers its corner.
-    const tree = farm({ yard: { v: 1, core: [[0, 0, 1]], keep: [], props: [[hx - 1, hy - 1, 2, 1, 'tree']] } });
-    expect(apply(tree, [cottage(hx, hy)])).toMatchObject({ ok: false, code: 'OBSTACLE', detail: { cells: [`${hx},${hy}`] } });
+    // C-354: the server's own yard props. A spot in the free core with one weed in it: refused until the weed is
+    // cleared (cleared records its anchor cell).
+    const props = propCells(g);
+    const weed = yard.props.find(([x, y, , , role]) => role === 'weed' && (() => {
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const f = flagsAt(g, x + dx, y + dy);
+        if (!legalCore(f) || ((dx || dy) && props.has(`${x + dx},${y + dy}`))) return false;
+      }
+      return true;
+    })())!;
+    expect(weed).toBeDefined();
+    const [wx, wy] = weed;
+    expect(apply(farm(), [cottage(wx - 1, wy - 1)])).toMatchObject({ ok: false, code: 'OBSTACLE', detail: { cells: [`${wx},${wy}`] } });
+    expect(apply(farm({ cleared: [`${wx},${wy}`] }), [cottage(wx - 1, wy - 1)]).ok).toBe(true);
+    // A 2×2 tree covers its whole block (its ring is core ground with no other prop): a spot from below-left of it
+    // takes all four cells.
+    const [tx, ty] = yard.props.find(p => p[4] === 'tree')!;
+    expect(apply(farm(), [cottage(tx - 1, ty - 1)])).toMatchObject({ ok: false, code: 'OBSTACLE',
+      detail: { cells: [`${tx},${ty}`, `${tx},${ty + 1}`, `${tx + 1},${ty}`, `${tx + 1},${ty + 1}`].sort() } });
   });
 
   it('moving a building is held to the same rules', () => {
@@ -289,20 +316,20 @@ describe('farm commands with the parcel geometry (C-37, Q-39, Q-40)', () => {
     const id = built.state.buildings[0].id;
     const [ox, oy] = block(g, 3, 3, f => (f & EXTENSION) !== 0);
     expect(apply(built.state, [{ type: 'move_building', building: id, x: ox, y: oy, rotation: 0 }])).toMatchObject({ ok: false, code: 'NOT_CORE' });
-    const [mx, my] = block(g, 3, 3, legalCore);
+    const [mx, my] = block(g, 3, 3, (f, x, y) => freeCore(g)(f, x, y) && (x > hx + 2 || y > hy + 2));
     expect(apply(built.state, [{ type: 'move_building', building: id, x: mx, y: my, rotation: 1 }]).ok).toBe(true);
   });
 
   it('tills only free core cells: the extension, off the parcel, the protected path and uncleared props are refused', () => {
-    const legal = firstCell(g, legalCore);
+    const legal = firstCell(g, freeCore(g));
     expect(apply(farm(), [{ type: 'till', cell: legal }]).ok).toBe(true);
     expect(apply(farm(), [{ type: 'till', cell: firstCell(g, f => (f & EXTENSION) !== 0) }])).toMatchObject({ ok: false, code: 'NOT_CORE' });
     expect(apply(farm(), [{ type: 'till', cell: `${g.width + 1},0` }])).toMatchObject({ ok: false, code: 'NOT_CORE' });
     expect(apply(farm(), [{ type: 'till', cell: `${g.spawn[0]},${g.spawn[1]}` }])).toMatchObject({ ok: false, code: 'ON_PATH' });
-    const [x, y] = legal.split(',').map(Number);
-    const stone = farm({ yard: { v: 1, core: [[0, 0, 1]], keep: [], props: [[x, y, 1, 1, 'stone']] } });
-    expect(apply(stone, [{ type: 'till', cell: legal }])).toMatchObject({ ok: false, code: 'OBSTACLE' });
-    expect(apply({ ...stone, cleared: [legal] }, [{ type: 'till', cell: legal }]).ok).toBe(true);
+    const [sx, sy] = yard.props.find(p => p[4] === 'stone')!;
+    const stone = `${sx},${sy}`;
+    expect(apply(farm(), [{ type: 'till', cell: stone }])).toMatchObject({ ok: false, code: 'OBSTACLE', detail: { cells: [stone] } });
+    expect(apply(farm({ cleared: [stone] }), [{ type: 'till', cell: stone }]).ok).toBe(true);
     // The whole batch is refused at the bad cell; nothing of it is kept.
     expect(apply(farm(), [{ type: 'till', cell: legal }, { type: 'till', cell: `${g.spawn[0]},${g.spawn[1]}` }])).toMatchObject({ ok: false, index: 1, code: 'ON_PATH' });
   });
@@ -384,7 +411,7 @@ describe('routes with the parcel geometry (C-37)', () => {
     const app = await buildApp({
       store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'), regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'),
       pepper: 'test-pepper', now: () => T0, realtimeEnabled: false, guestWrites: true,
-      parcels: { store: parcels, rules, reselect: false, geometry, guestWrites: true },
+      parcels: { store: parcels, rules, reselect: false, geometry, yardRecipe, guestWrites: true },
     });
     return { app, h, parcels };
   }
@@ -434,7 +461,7 @@ describe('routes with the parcel geometry (C-37)', () => {
     const version = enter.json().parcel.farm_version;
     // Cached now: a cached parcel keeps working while the host is down.
     h.setDown(true);
-    const legal = firstCell(narrowGeo, legalCore);
+    const legal = firstCell(narrowGeo, freeCore(narrowGeo));
     const till = await app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: version, commands: [{ type: 'till', cell: legal }] } });
     expect(till.statusCode).toBe(200);
     const fresh = await setup();
@@ -452,10 +479,11 @@ describe('routes with the parcel geometry (C-37)', () => {
     let version = (await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: {} })).json().parcel.farm_version;
     const send = (commands: unknown[]) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: version, commands } });
     const out = await send([{ type: 'till', cell: firstCell(narrowGeo, f => (f & EXTENSION) !== 0) }]);
+    const legal = firstCell(narrowGeo, freeCore(narrowGeo));
     expect([out.statusCode, out.json().code]).toEqual([422, 'NOT_CORE']);
     const path = await send([{ type: 'till', cell: `${narrowGeo.spawn[0]},${narrowGeo.spawn[1]}` }]);
     expect(path.json().code).toBe('ON_PATH');
-    const ok = await send([{ type: 'till', cell: firstCell(narrowGeo, legalCore) }]);
+    const ok = await send([{ type: 'till', cell: legal }]);
     expect(ok.statusCode).toBe(200);
     version = ok.json().parcel.farm_version;
     const farCalls = h.calls.length;
@@ -463,6 +491,98 @@ describe('routes with the parcel geometry (C-37)', () => {
     expect((await send([{ type: 'rest' }])).json().code).not.toBe('GEOMETRY_UNAVAILABLE');
     expect(h.calls.length).toBe(farCalls);
     await app.close();
+  });
+
+  it('C-354: entering stores the yard the server lays out, not the one the client reports', async () => {
+    const { app } = await setup();
+    const t = await token(app);
+    await claim(app, t, { dataset_version: R8, parcel_id: NARROW_ID });
+    const lying = { v: 1, core: [[0, 0, 1]], keep: [], props: [] };
+    const enter = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: { dataset_version: R8, yard: lying } });
+    expect(enter.statusCode).toBe(200);
+    const yard = planYard(narrowGeo, yardRecipe);
+    expect(enter.json().parcel.farm.yard).toEqual(yard);
+    // A malformed reported yard is still malformed.
+    expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: { dataset_version: R8, yard: { v: 2 } } })).statusCode).toBe(400);
+    // V-1272: a 0.4.7 or older client reports no yard; its save keeps none (C-307: no yard, no refresh), even after a
+    // spatial command, while its building and tilling are still held to the server yard.
+    const t2 = await token(app);
+    await claim(app, t2, { dataset_version: R8, parcel_id: BIG_ID });
+    const plain = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: { dataset_version: R8 } });
+    expect(plain.json().parcel.farm.yard).toBeUndefined();
+    const [bx, by] = planYard(bigGeo, yardRecipe).props.find(p => p[4] === 'stone')!;
+    const old = (commands: unknown[], v: number) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t2), payload: { base_version: v, commands } });
+    const onStone = await old([{ type: 'till', cell: `${bx},${by}` }], plain.json().parcel.farm_version);
+    expect([onStone.statusCode, onStone.json().code]).toEqual([422, 'OBSTACLE']);
+    const tilled = await old([{ type: 'till', cell: firstCell(bigGeo, freeCore(bigGeo)) }], plain.json().parcel.farm_version);
+    expect(tilled.statusCode).toBe(200);
+    expect(tilled.json().parcel.farm.yard).toBeUndefined();
+    expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: {} })).json().parcel.farm.yard).toBeUndefined();
+    // Clearing goes by that yard: a stone by its cell and role, not a cell the yard has no prop on.
+    const [sx, sy] = yard.props.find(p => p[4] === 'stone')!;
+    const send = (commands: unknown[], v: number) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: v, commands } });
+    let version = enter.json().parcel.farm_version;
+    const wrong = await send([{ type: 'clear_obstacle', cell: `${sx},${sy}`, role: 'weed' }], version);
+    expect([wrong.statusCode, wrong.json().code]).toEqual([422, 'OBSTACLE_MISMATCH']);
+    const ok = await send([{ type: 'clear_obstacle', cell: `${sx},${sy}`, role: 'stone' }], version);
+    expect(ok.statusCode).toBe(200);
+    version = ok.json().parcel.farm_version;
+    const free = firstCell(narrowGeo, freeCore(narrowGeo));
+    expect((await send([{ type: 'clear_obstacle', cell: free, role: 'weed' }], version)).json().code).toBe('NO_OBSTACLE');
+    await app.close();
+  });
+
+  it('C-354: clearing the yard needs the geometry (503 while the host is down and the parcel is not cached)', async () => {
+    const { app, h, parcels } = await setup();
+    const { token: t, player } = await guest(app);
+    await parcels.claim(player, { community_id: 'sf', layer: 0, parcel_id: NARROW_ID, dataset_version: R8, center: { lng: -122.41, lat: 37.79 } }, emptyFarm(), T0);
+    h.setDown(true);
+    const [sx, sy] = planYard(narrowGeo, yardRecipe).props[0];
+    const r = await app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: 0, commands: [{ type: 'clear_obstacle', cell: `${sx},${sy}` }] } });
+    expect([r.statusCode, r.json().code]).toEqual([503, 'GEOMETRY_UNAVAILABLE']);
+    // Entering still works while the host is down; the yard waits for the next entry.
+    const enter = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: { dataset_version: R8 } });
+    expect(enter.statusCode).toBe(200);
+    expect(enter.json().parcel.farm.yard).toBeUndefined();
+    await app.close();
+  });
+
+  it('C-354 (Q-583): a claim left on the retired r4 is refused spatial commands (DATASET_RETIRED); the rest works, the save stays', async () => {
+    const { app, h, parcels } = await setup();
+    const { token: t, player } = await guest(app);
+    await parcels.claim(player, { community_id: 'sf', layer: 0, parcel_id: NARROW_ID, dataset_version: R4, center: { lng: -122.41, lat: 37.79 } },
+      { ...emptyFarm(), tilled: ['10,10'] }, T0);
+    // An old package enters without a dataset: the claim stays on r4.
+    const enter = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: {} });
+    expect(enter.json().parcel.dataset_version).toBe(R4);
+    let version = enter.json().parcel.farm_version;
+    const send = (commands: unknown[]) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: version, commands } });
+    for (const c of [{ type: 'till', cell: '10,10' }, { type: 'place_house', x: 10, y: 10 }, { type: 'clear_obstacle', cell: '10,10', role: 'weed' }]) {
+      const r = await send([c]);
+      expect([r.statusCode, r.json().code, r.json().index]).toEqual([422, 'DATASET_RETIRED', 0]);
+      expect(r.json().parcel.farm_version).toBe(version);
+    }
+    // Sowing the soil tilled before (the welcome gift's carrot seeds) works as before, the save otherwise untouched.
+    const sow = await send([{ type: 'sow', cell: '10,10', crop: 'crop_carrot' }]);
+    expect(sow.statusCode).toBe(200);
+    expect(sow.json().parcel.farm.tilled).toEqual(['10,10']);
+    expect(Object.keys(sow.json().parcel.farm.crops)).toEqual(['10,10']);
+    version = sow.json().parcel.farm_version;
+    expect((await send([{ type: 'till', cell: '11,10' }])).json().code).toBe('DATASET_RETIRED');
+    // r4 has no geometry host: nothing was asked of it.
+    expect(h.calls.some(u => u.includes('r4'))).toBe(false);
+    await app.close();
+  });
+
+  it('C-354: routes with geometry but no yard recipe do not start', async () => {
+    const h = hosted({});
+    const geometry = new ParcelGeometrySource(h.datasets, { fetch: h.fetch, log: () => {} });
+    const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => T0, contentVersion: CV });
+    await expect(buildApp({
+      store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'), regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'),
+      pepper: 'test-pepper', now: () => T0, realtimeEnabled: false, guestWrites: true,
+      parcels: { store: new MemoryParcelStore(async () => null), rules, reselect: false, geometry, guestWrites: true },
+    })).rejects.toThrow(/yardRecipe/);
   });
 
   it('rebases to a newer dataset only when the parcel is in it', async () => {
@@ -475,7 +595,7 @@ describe('routes with the parcel geometry (C-37)', () => {
     const app = await buildApp({
       store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'), regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'),
       pepper: 'test-pepper', now: () => T0, realtimeEnabled: false, guestWrites: true,
-      parcels: { store: parcels, rules, reselect: false, geometry, guestWrites: true },
+      parcels: { store: parcels, rules, reselect: false, geometry, yardRecipe, guestWrites: true },
     });
     const enter = async (t: string) => (await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: { dataset_version: R8 } })).json().parcel;
     const inR8 = await guest(app), gone = await guest(app);
