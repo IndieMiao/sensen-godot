@@ -44,8 +44,8 @@ signal state_changed(farm: Dictionary)
 signal _early_replied
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
-## Development only (C-304): the save comes this much later (ms), standing in for a slow network (the host's Back to
-## map then shows after its load_back_after_ms).
+## Development only (C-304, debug builds only): the save comes this much later (ms), standing in for a slow network
+## (the host's Back to map then shows after its load_back_after_ms).
 const SAVE_DELAY_SETTING := "sensen/dynamic_farm/qa_save_delay_ms"
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
@@ -424,8 +424,9 @@ func prefetch_enter() -> void:
 	_early_replied.emit()
 
 func _store_enter() -> Dictionary:
-	# C-304: development only: the save comes this much later (ms), standing in for a slow network.
-	var delay_ms := int(ProjectSettings.get_setting(SAVE_DELAY_SETTING, 0))
+	# C-304: development only (debug builds; a release export ignores it): the save comes this much later (ms),
+	# standing in for a slow network.
+	var delay_ms := int(ProjectSettings.get_setting(SAVE_DELAY_SETTING, 0)) if OS.is_debug_build() else 0
 	if delay_ms > 0:
 		await get_tree().create_timer(delay_ms / 1000.0).timeout
 		if not is_inside_tree(): return {"ok": false, "code": "NETWORK"}
