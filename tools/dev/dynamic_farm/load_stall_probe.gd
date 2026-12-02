@@ -8,8 +8,8 @@ extends SceneTree
 ## save is applied.
 ## lead_ms: the map's early load of the farm's scene (dynamic_farm_map._preload_farm_view) starts this long before the
 ## host opens, as during the farm's read and the walk home; the time is counted from the host's opening.
-## C-300: as the map's _open_host does, the parcel's layout starts on a worker thread (farm_layout_job.gd) just before the
-## host is asked for, where the build has it; "enter_ms" adds lead_ms: from Enter (the read starting) to the farm ready.
+## C-300: as the map's _open_host does, the parcel's layout is asked for (farm_layout_job.gd: started once the scene has
+## loaded) just before the host is asked for, where the build has it; "enter_ms" adds lead_ms: from Enter (the read starting) to the farm ready.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -55,7 +55,6 @@ func _run() -> void:
 	# loads on the loader's threads waits for that load (seconds).
 	var job: GDScript = load(LAYOUT_JOB) if ResourceLoader.exists(LAYOUT_JOB) else null
 	if lead_ms > 0:
-		if job != null: job.warm() # as dynamic_farm_map._preload_farm_view
 		ResourceLoader.load_threaded_request("res://scenes/dynamic_farm/dynamic_farm.tscn", "PackedScene")
 		await create_timer(lead_ms / 1000.0).timeout
 	ProjectSettings.set_setting(LAYOUT_DELAY_SETTING, delay_ms)

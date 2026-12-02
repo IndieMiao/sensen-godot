@@ -1,13 +1,20 @@
 extends RefCounted
-## C-300: a parcel's layout (farm_layout.gd) on a worker thread, started as soon as the parcel's data is read: by the map
-## once its read is back (dynamic_farm_map._open_host, while the walk home ends), by the host as it opens. It runs
-## alongside the loading of the parcel's scene, instead of after it (C-289 attachment-2880 §6: about 1.3 s of a desktop).
-## The parcel's scene takes the one waiting for its farm (take); one never taken is dropped (drop) by whoever started it,
-## freed once it has finished, frame by frame, never waited for on the main thread.
+## C-300: a parcel's layout (farm_layout.gd) on a worker thread, asked for as soon as the parcel's data is read: by the map
+## once its read is back (dynamic_farm_map._open_host, while the walk home ends), by the host as it opens. The parcel's
+## scene takes the one waiting for its farm (take); one never taken is dropped (drop) by whoever started it, freed once
+## it has finished, frame by frame, never waited for on the main thread.
+## The layout's scripts are never loaded for it, on any thread: it starts once the parcel's scene (VIEW, which preloads
+## them) has finished loading, with the script the main thread then has at hand (_watch). Loading them alongside that
+## scene's load deadlocked the loader (V-1294: a threaded request for LAYOUT next to the scene's froze the app on an
+## Android emulator 10 times out of 11; on a desktop, 2 runs out of 6 hung or crashed on exit). Until then it waits
+## (pending), or the scene starts it itself (launch) if it takes it first. Still ahead of the host opening the scene and
+## of its surface settling: what the tester's build without the early load measured (V-1294: 31 % faster).
 ## Not under the Compatibility renderer (AppRouter's sync_loads), where the parcel lays itself out in one frame.
-## Light on purpose (the map preloads it): the layout's own scripts are loaded on the worker.
+## Light on purpose (the map preloads it): it preloads nothing.
 
 const LAYOUT := "res://modules/dynamic_farm/farm_layout.gd"
+## The parcel's scene (dynamic_farm_host.VIEW_SCENE, dynamic_farm_map.FARM_VIEW): loaded, its scripts are LAYOUT's too.
+const VIEW := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 ## dynamic_farm.gd's LAYOUT_DELAY_SETTING (development only): the layout takes this much longer (ms).
 const DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 ## The slope material's gain the host's parcel is laid out with (dynamic_farm.gd: without original_slope_material).
@@ -15,7 +22,8 @@ const HOST_SLOPE_GAIN := 0.65
 ## At most this many layouts wait to be taken; beyond it the oldest is dropped.
 const MAX_WAITING := 2
 
-## One layout: its farm and settings, its WorkerThreadPool task and, once done, what it made (out[0], a Dictionary).
+## One layout: its farm and settings, its WorkerThreadPool task (-1 while pending) and, once done, what it made (out[0],
+## a Dictionary).
 class Job extends RefCounted:
 	var farm: Dictionary
 	var slope_gain: float
@@ -26,57 +34,83 @@ class Job extends RefCounted:
 	func matches(farm_: Dictionary, slope_gain_: float, delay_ms_: int) -> bool:
 		return delay_ms == delay_ms_ and is_equal_approx(slope_gain, slope_gain_) and farm == farm_
 
+	func pending() -> bool:
+		return task < 0
+
 	func done() -> bool:
-		return WorkerThreadPool.is_task_completed(task)
+		return task >= 0 and WorkerThreadPool.is_task_completed(task)
 
 ## Started and not yet taken (Job).
 static var _waiting: Array = []
-## The layout's scripts asked for on the loader's threads (warm) and not yet taken by a layout.
-static var _warm_requested := false
 ## Layouts nobody takes any more, as [task, out]: freed once done (_reap).
 static var _orphans: Array = []
 static var _reaper := Callable()
+static var _watcher := Callable()
 
 ## Whether a layout started ahead is ever taken: the parcel lays itself out on a worker thread (dynamic_farm._staged).
 static func available() -> bool:
 	return RenderingServer.get_current_rendering_method() != "gl_compatibility"
 
-## The layout's scripts (LAYOUT and what it preloads) start loading on the loader's threads: the map asks as the farm is
-## asked for, just before the parcel's scene. Reached only through that scene's load, a layout's load(LAYOUT) waits for
-## all of it (about 5 s of a Steam Deck, C-300); on their own they take about 0.5 s. The next layout takes them.
-static func warm() -> void:
-	if not available() or _warm_requested or ResourceLoader.has_cached(LAYOUT): return
-	_warm_requested = ResourceLoader.load_threaded_request(LAYOUT) == OK
-
-## Starts the host's layout of `farm` on a worker thread, unless one is already waiting for it.
+## Starts the host's layout of `farm` on a worker thread, unless one is already waiting for it: now if the parcel's scene
+## has loaded, else once it has (pending meanwhile).
 static func start(farm: Dictionary) -> void:
 	if not available(): return
 	var delay_ms := int(ProjectSettings.get_setting(DELAY_SETTING, 0))
 	for job: Job in _waiting:
 		if job.matches(farm, HOST_SLOPE_GAIN, delay_ms): return
-	_waiting.append(begin(farm, HOST_SLOPE_GAIN, delay_ms))
+	var job := Job.new()
+	job.farm = farm.duplicate(true)
+	job.slope_gain = HOST_SLOPE_GAIN
+	job.delay_ms = delay_ms
+	_waiting.append(job)
 	while _waiting.size() > MAX_WAITING: _abandon(_waiting.pop_front())
+	_watch()
 
-## A new layout of `farm` on a worker thread, not kept waiting: the caller takes it.
-static func begin(farm: Dictionary, slope_gain: float, delay_ms: int) -> Job:
+## A new layout of `farm` on a worker thread with `layout` (farm_layout.gd, loaded), not kept waiting: the caller takes it.
+static func begin(farm: Dictionary, slope_gain: float, delay_ms: int, layout: GDScript) -> Job:
 	var job := Job.new()
 	job.farm = farm.duplicate(true)
 	job.slope_gain = slope_gain
 	job.delay_ms = delay_ms
-	# Its own copy: the worker never reads a dictionary the main thread holds.
-	var work_farm := farm.duplicate(true)
-	var out := job.out
-	# The scripts asked for by warm are taken here (once), else loaded on the worker.
-	var warmed := _warm_requested
-	_warm_requested = false
-	job.task = WorkerThreadPool.add_task(func():
-		var layout: GDScript = ResourceLoader.load_threaded_get(LAYOUT) if warmed else load(LAYOUT)
-		if layout != null: out.append(layout.prepare(work_farm, slope_gain, delay_ms)),
-		false, "Dynamic farm layout")
+	launch(job, layout)
 	return job
 
-## The layout waiting for `farm` with these settings, taken (the caller waits for its task and frees what it made),
-## else null.
+## Starts a pending layout with `layout` (farm_layout.gd, loaded): the worker only lays out, it loads no script.
+static func launch(job: Job, layout: GDScript) -> void:
+	if not job.pending(): return
+	# Its own copy: the worker never reads a dictionary the main thread holds.
+	var work_farm := job.farm.duplicate(true)
+	var out := job.out
+	var slope_gain := job.slope_gain
+	var delay_ms := job.delay_ms
+	job.task = WorkerThreadPool.add_task(func():
+		if layout != null: out.append(layout.prepare(work_farm, slope_gain, delay_ms)),
+		false, "Dynamic farm layout")
+
+## farm_layout.gd once the parcel's scene has finished loading (its threaded load done, or the scene held): then it is
+## compiled and in the cache, and loading it here takes no time. Else null: no script is loaded alongside that scene.
+static func layout_script() -> GDScript:
+	var status := ResourceLoader.load_threaded_get_status(VIEW)
+	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS or not ResourceLoader.has_cached(LAYOUT): return null
+	if status != ResourceLoader.THREAD_LOAD_LOADED and not ResourceLoader.has_cached(VIEW): return null
+	return load(LAYOUT) as GDScript
+
+## Starts the pending layouts once the parcel's scene has loaded, frame by frame; stops once none is pending.
+static func _watch() -> void:
+	var todo := _waiting.filter(func(job: Job): return job.pending())
+	var layout := layout_script() if not todo.is_empty() else null
+	if layout != null:
+		for job: Job in todo: launch(job, layout)
+		todo.clear()
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null: return
+	if not _watcher.is_valid(): _watcher = _watch
+	var watching := tree.process_frame.is_connected(_watcher)
+	if todo.is_empty() and watching: tree.process_frame.disconnect(_watcher)
+	elif not todo.is_empty() and not watching: tree.process_frame.connect(_watcher)
+
+## The layout waiting for `farm` with these settings, taken (the caller launches it if still pending, waits for its task
+## and frees what it made), else null.
 static func take(farm: Dictionary, slope_gain: float, delay_ms: int) -> Job:
 	for i in _waiting.size():
 		var job: Job = _waiting[i]
@@ -93,9 +127,13 @@ static func drop(farm: Dictionary) -> void:
 			_waiting.remove_at(i)
 			_abandon(job)
 
-## Layouts started and not taken (tests).
+## Layouts asked for and not taken, pending or started (tests).
 static func waiting() -> int:
 	return _waiting.size()
+
+## Layouts asked for and not yet started: their parcel's scene is still loading (tests).
+static func pending() -> int:
+	return _waiting.filter(func(job: Job): return job.pending()).size()
 
 ## Layouts left to finish (tests).
 static func orphans() -> int:

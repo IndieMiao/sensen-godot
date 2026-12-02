@@ -501,15 +501,28 @@ func _farm_layout_ahead() -> void:
 	page._lay_out_ahead(farm)
 	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: no layout ahead under sync_loads")
 	router.sync_loads = false
+	# V-1294: the layout's scripts are never loaded alongside the parcel's scene (the loader deadlocked on an emulator):
+	# asked for while that scene loads, the layout waits for it, then starts with the script the scene loaded.
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while ResourceLoader.has_cached(page.FARM_VIEW) and Time.get_ticks_msec() < until:
+		await process_frame
+	page._preload_farm_view()
+	var loading := ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_IN_PROGRESS
 	page._lay_out_ahead(farm)
-	_check(Job.waiting() == 1 and page._ahead_farm == farm, "C-300: the parcel's data read, its layout starts at once")
+	_check(Job.waiting() == 1 and page._ahead_farm == farm, "C-300: the parcel's data read, its layout is asked for at once")
+	_check(not loading or Job.pending() == 1, "C-300: the parcel's scene still loading, its layout waits for it")
+	await _view_load_done(page)
+	await process_frame
+	await process_frame
+	_check(Job.waiting() == 1 and Job.pending() == 0, "C-300: the parcel's scene loaded, its layout starts")
+	page._settle_farm_view(false)
 	page._drop_preload()
 	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: the trip called off, it is dropped")
 	page._lay_out_ahead(farm)
 	page._exit_tree()
 	_check(Job.waiting() == 0, "C-300: the map gone, it is dropped")
 	page.queue_free(); await process_frame
-	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	until = Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
 	while Job.orphans() > 0 and Time.get_ticks_msec() < until: await process_frame
 	_check(Job.orphans() == 0, "C-300: the dropped layouts finish and are freed")
 	RouterFixture.restore(root, router, real_router)

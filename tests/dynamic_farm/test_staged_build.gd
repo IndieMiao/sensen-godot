@@ -165,13 +165,15 @@ func _run() -> void:
 
 ## C-300: the layout started ahead as the parcel's data is read (farm_layout_job.gd) is taken by the parcel's scene for
 ## that farm, the same parcel as built directly; one for another farm is not; one never taken is freed once done, its
-## nodes with it. The host starts it as it opens and drops it if it goes before its scene took it.
+## nodes with it. The host starts it as it opens and drops it if it goes before its scene took it. A layout asked for
+## before the scene has loaded starts then (test_map_travel), or when the scene takes it (_test_pending_taken).
 func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	var Job: GDScript = _farm.LayoutJob
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
 	Job.start(raw)
 	Job.start(raw.duplicate(true))
 	_check(Job.waiting() == 1, "started twice for the same farm, one layout waits")
+	_check(Job.pending() == 0, "the parcel's scene loaded already (held here), the layout starts at once")
 	var early := _scene(raw, true)
 	root.add_child(early)
 	_check(early.ahead and Job.waiting() == 0 and early._task >= 0, "the parcel's scene takes the layout started ahead")
@@ -253,6 +255,22 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 		frames += 1
 	await process_frame
 	_check(Job.orphans() == 0, "and it is taken once done")
+	# Asked for while the parcel's scene loaded (pending) and taken by the scene before its watch came round: the scene
+	# starts it with its own script, the same parcel.
+	var held = Job.Job.new()
+	held.farm = raw.duplicate(true)
+	held.slope_gain = Job.HOST_SLOPE_GAIN
+	held.delay_ms = 0
+	Job._waiting.append(held)
+	_check(Job.pending() == 1, "a layout asked for before its scene loaded waits, not started")
+	var taker := _scene(raw, true)
+	root.add_child(taker)
+	_check(taker.ahead and taker._task >= 0 and Job.waiting() == 0, "the scene takes the pending layout and starts it")
+	await _until_up(taker)
+	_check(taker._ready_sent and not taker._failed and str(taker._summary.get("layout_sha256")) == str(whole_summary.get("layout_sha256")),
+		"started by the scene, the same parcel")
+	taker.queue_free()
+	await process_frame
 	# A bad farm laid out ahead fails as one laid out by the scene.
 	var bad := raw.duplicate(true)
 	bad.schema = 3

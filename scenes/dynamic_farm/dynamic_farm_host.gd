@@ -213,8 +213,8 @@ func _request_view() -> void:
 	if router!=null and router.get("sync_loads")==true:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
 
-## C-300: the parcel's layout starts on a worker thread now, alongside its scene's load (farm_layout_job.gd), unless the
-## map started it as the parcel's data came in; the parcel takes it once its scene is up. Not with a view_factory, nor
+## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd); it
+## starts on a worker thread once its scene has loaded, and the parcel takes it once its scene is up. Not with a view_factory, nor
 ## where the parcel lays itself out in its own frame (LayoutJob.available: the Compatibility renderer).
 func _lay_out_ahead() -> void:
 	if view_factory.is_valid() or not _valid_context():return

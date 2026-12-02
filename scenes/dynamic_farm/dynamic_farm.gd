@@ -422,14 +422,16 @@ func _ready() -> void:
 ## C-289: the parcel's layout (farm_layout.prepare) on a worker thread for the host (STAGED_BUILD), the main thread
 ## drawing frames meanwhile, so its loading layer keeps moving; else here and now, the scene built in one frame as before
 ## (tests and tools building it directly). Not under the Compatibility renderer, where AppRouter loads on the main thread
-## too (sync_loads). C-300: for the host, the layout started as soon as its data was read, alongside this scene's load
-## (farm_layout_job.gd), when there is one; else started now. {} when the work failed.
+## too (sync_loads). C-300: for the host, the layout asked for as soon as its data was read and started once this scene had
+## loaded (farm_layout_job.gd), when there is one; else started now. {} when the work failed.
 func _off_main(slope_gain: float, delay_ms: int) -> Dictionary:
 	if not _staged():
 		return Layout.prepare(_args.farm, slope_gain, delay_ms)
 	var job = LayoutJob.take(_args.farm, slope_gain, delay_ms)
 	ahead = job != null
-	if job == null: job = LayoutJob.begin(_args.farm, slope_gain, delay_ms)
+	# Pending (asked for while this scene loaded, and its watch not yet round): started here, with the script at hand.
+	if job != null: LayoutJob.launch(job, Layout)
+	else: job = LayoutJob.begin(_args.farm, slope_gain, delay_ms, Layout)
 	_task_out = job.out
 	_task = job.task
 	await _task_done

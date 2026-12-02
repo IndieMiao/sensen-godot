@@ -1152,9 +1152,9 @@ func _drop_preload() -> void:
 	_settle_farm_view(false)
 	_drop_ahead()
 
-## C-300: the parcel's layout starts on a worker thread as soon as its data is read (farm_layout_job.gd), while the walk
-## home ends and the parcel's scene loads; the parcel takes it once its scene is up. Not under sync_loads (as
-## _preload_farm_view), where the parcel lays itself out in one frame.
+## C-300: the parcel's layout is asked for as soon as its data is read (farm_layout_job.gd) and starts on a worker thread
+## once the parcel's scene has loaded, while the walk home ends and the host opens; the parcel takes it once its scene is
+## up. Not under sync_loads (as _preload_farm_view), where the parcel lays itself out in one frame.
 func _lay_out_ahead(farm: Dictionary) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true: return
@@ -1174,7 +1174,6 @@ func _drop_ahead() -> void:
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true or _view_loading or _farm_view != null: return
-	LayoutJob.warm() # C-300: the layout's own scripts first, so the layout started on the farm's read finds them
 	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
 
 ## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.
