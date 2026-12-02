@@ -3,8 +3,12 @@ extends Node3D
 signal preview_ready(summary:Dictionary)
 signal preview_error(message:String)
 signal closed(return_context:Dictionary)
+## The parcel's scene is no longer loading on the loader's threads (_view_scene).
+signal _view_scene_loaded
 const VIEW_SCENE:="res://scenes/dynamic_farm/dynamic_farm.tscn"
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
+const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
+const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
 var _args:Dictionary={}
 var _view:Node3D
@@ -15,16 +19,35 @@ var _hud:CanvasLayer
 var _panel:PanelContainer
 var _message:Label
 var _retry:Button
+## C-289: the loading layer (AppRouter's, in English on the same backdrop, so the hand-over does not show) from the
+## moment the host opens until the parcel is up (its save read too, `loading()`), moving all the while; else null.
+var _loading:CanvasLayer
+var _backdrop:=Color.TRANSPARENT
+## The parcel's scene once loaded (kept for Retry), and whether its threaded load is under way (_view_scene).
+var _packed:PackedScene
+var _view_requested:=false
+## C-289 (W-1001): the loading layer's frames while it shows: when it came up (µs), the last frame, and the gaps between
+## frames over LOAD_GAP_MS as [start µs, ms, ms of it drawing]; printed with the parcel's stages once it goes
+## (PARCEL_LOAD).
+const LOAD_GAP_MS:=150
+var _load_started_us:=0
+var _last_frame_us:=0
+var _load_gaps:Array=[]
+## The last frame's draw (RenderingServer.frame_pre_draw to frame_post_draw): its start (µs) and ms.
+var _draw_started_us:=0
+var _draw_ms:=0
 
 func setup(args:Dictionary) -> void:
 	_args={}
 	for key in ["farm","dataset","block_id","preview_only","own_parcel","farm_store"]:
 		if args.has(key):_args[key]=args[key].duplicate(true) if args[key] is Dictionary or args[key] is Array else args[key]
 	_args["return_context"]=args.return_context.duplicate(true) if args.get("return_context") is Dictionary else {}
+	if args.get(LoadingLayer.BACKDROP) is Color:_backdrop=args[LoadingLayer.BACKDROP]
 func _ready() -> void:
 	get_viewport().transparent_bg=false
+	_request_view()
 	_build_hud()
-	_retry.hide() # Loading while the surface settles: Retry only after an error.
+	_show_loading(true) # Loading while the surface settles: Retry only after an error.
 	if await _surface_settled():_open_view()
 
 ## C-168: as this scene is pushed the map asks Android for an opaque Godot surface (dynamic_farm_map._suspend_map), and
@@ -89,13 +112,14 @@ func _open_view() -> void:
 	if _leaving:return
 	_epoch+=1;var epoch:=_epoch
 	_drop_view()
-	_state="loading";_panel.show();_retry.hide();_message.text="Loading dynamic farm…"
+	_state="loading";_show_loading(true)
 	if not _valid_context():_failed("This dynamic farm preview is not available.",epoch);return
 	var candidate:Node
 	if view_factory.is_valid():candidate=view_factory.call()
 	elif ResourceLoader.exists(VIEW_SCENE):
-		var packed=load(VIEW_SCENE)
-		if packed is PackedScene:candidate=packed.instantiate()
+		var packed:=await _view_scene()
+		if epoch!=_epoch or _leaving:return
+		if packed!=null:candidate=packed.instantiate()
 	if not candidate is Node3D or not candidate.has_method("setup"):
 		if is_instance_valid(candidate):candidate.free()
 		_failed("This build is missing the dynamic farm scene.",epoch);return
@@ -107,7 +131,9 @@ func _open_view() -> void:
 	_view.preview_ready.connect(_ready_result.bind(epoch))
 	_view.preview_error.connect(_failed.bind(epoch))
 	_view.back_requested.connect(_child_back.bind(epoch))
-	_view.setup(_args.duplicate(true))
+	var view_args:=_args.duplicate(true)
+	view_args[STAGED_BUILD]=true # C-289: laid out on a worker thread, the loading layer moving meanwhile
+	_view.setup(view_args)
 	if _leaving or _state=="error":_drop_view();return
 	add_child(_view)
 func _ready_result(summary:Dictionary,epoch:int) -> void:
@@ -115,9 +141,11 @@ func _ready_result(summary:Dictionary,epoch:int) -> void:
 	if summary.get("dataset")!=_args.dataset or summary.get("block_id")!=_args.block_id:
 		_failed("This preview does not match the selected parcel.",epoch);return
 	_state="ready";_panel.hide();preview_ready.emit(summary.duplicate(true))
+	if not _view_loading():_show_loading(false)
 func _failed(message:String,epoch:int) -> void:
 	if epoch!=_epoch or _leaving:return
 	_state="error"
+	_show_loading(false)
 	if is_instance_valid(_view):
 		_view.process_mode=Node.PROCESS_MODE_DISABLED
 		if _view.is_inside_tree() and _view.has_method("suspend"):_view.suspend()
@@ -142,12 +170,15 @@ func is_back_navigation_locked() -> bool:
 func suspend() -> void:
 	process_mode=Node.PROCESS_MODE_DISABLED
 	if is_instance_valid(_hud):_hud.hide()
+	if _loading!=null:_loading.hide();_loading.set_process_input(false) # it takes every touch while it shows
 	if is_instance_valid(_view) and _view.has_method("suspend"):_view.suspend()
 func resume() -> void:
 	process_mode=Node.PROCESS_MODE_INHERIT
 	get_viewport().transparent_bg=false
 	if is_instance_valid(_hud):_hud.show()
-	if is_instance_valid(_view) and _state=="ready" and _view.has_method("resume"):_view.resume()
+	if _loading!=null:_loading.show();_loading.set_process_input(true)
+	# C-289: one still being laid out resumes too, or its layout would never be taken.
+	if is_instance_valid(_view) and _state!="error" and _view.has_method("resume"):_view.resume()
 func _drop_view() -> void:
 	if not is_instance_valid(_view):return
 	if _view.is_inside_tree() and _view.has_method("suspend"):_view.suspend()
@@ -163,3 +194,73 @@ func presentation_state() -> Dictionary:
 	return result
 func _exit_tree() -> void:
 	_leaving=true;_epoch+=1
+	# A load still on the loader's threads is taken by AppRouter once done (C-125), never waited for here.
+	if _view_requested:
+		_view_requested=false
+		var router:=get_node_or_null("/root/AppRouter")
+		if router!=null and router.has_method("adopt_threaded_load"):router.adopt_threaded_load(VIEW_SCENE)
+
+## C-289: the parcel's scene loads on the loader's threads from the moment the host opens (about 1.8 s on a desktop,
+## a frozen frame when loaded here on the main thread), while the surface settles and the loading layer moves.
+## Not where AppRouter loads on the main thread (sync_loads: the Compatibility renderer) nor with a view_factory.
+func _request_view() -> void:
+	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
+	var router:=get_node_or_null("/root/AppRouter")
+	if router!=null and router.get("sync_loads")==true:return
+	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
+
+## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.
+func _view_scene() -> PackedScene:
+	_request_view()
+	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		await _view_scene_loaded
+	if _view_requested:
+		_view_requested=false
+		_packed=ResourceLoader.load_threaded_get(VIEW_SCENE) as PackedScene # a failed load is taken too
+	if _packed==null:_packed=load(VIEW_SCENE) as PackedScene
+	return _packed
+
+## Shows or takes away the loading layer; while it shows, the layer takes every touch and the host's panel is hidden.
+func _show_loading(on:bool) -> void:
+	set_process(on)
+	if not on:
+		if _loading!=null:
+			remove_child(_loading);_loading.queue_free();_loading=null
+			RenderingServer.frame_pre_draw.disconnect(_on_pre_draw);RenderingServer.frame_post_draw.disconnect(_on_post_draw)
+			_report_load()
+		return
+	_panel.hide();_retry.hide()
+	if _loading!=null:return
+	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0
+	RenderingServer.frame_pre_draw.connect(_on_pre_draw);RenderingServer.frame_post_draw.connect(_on_post_draw)
+	_loading=LoadingLayer.new()
+	_loading.english=true
+	_loading.backdrop=_backdrop
+	add_child(_loading)
+
+## The parcel is still loading after it is ready: its save is read (dynamic_farm.loading()).
+func _view_loading() -> bool:
+	return is_instance_valid(_view) and _view.has_method("loading") and bool(_view.call("loading"))
+
+func _on_pre_draw() -> void:_draw_started_us=Time.get_ticks_usec()
+func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_us)/1000)
+
+## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
+## error level, the one some phones keep, W-1001 V-1113).
+func _report_load() -> void:
+	var now:=Time.get_ticks_usec()
+	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
+	var stages:=[]
+	if is_instance_valid(_view) and _view.get("load_marks") is Array:
+		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
+	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
+	printerr("PARCEL_LOAD ",JSON.stringify({"state":_state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+
+func _process(_delta:float) -> void:
+	if _loading!=null:
+		var now:=Time.get_ticks_usec()
+		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000),_draw_ms])
+		_last_frame_us=now
+	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_view_scene_loaded.emit()
+	if _state=="ready" and not _view_loading():_show_loading(false)

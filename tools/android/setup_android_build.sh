@@ -40,5 +40,13 @@ for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Te
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/test/java/com/sensen/map/$name.kt"
 done
 
+# C-314：地图微缩件（SEN-C-313 美术，所有者 Q-476/Q-484 批过）原样打成安卓资源 asset://gensen_mini_<名>.glb，给 Mapbox 的
+# model 图层用（Godot 导出的资源包里只有导入后的场景，Mapbox 读不了）。build.gradle 把 map_models 加进 assets 源目录。
+MODELS_DIR="$BUILD_DIR/map_models"
+rm -rf "$MODELS_DIR"; mkdir -p "$MODELS_DIR"
+for name in base_1 base_2 base_3 cottage coop barn sheep_pen; do
+    cp "$REPO_ROOT/assets/dynamic_farm/map_miniatures/$name.glb" "$MODELS_DIR/gensen_mini_$name.glb"
+done
+
 echo "android/build 已就绪（模板 4.7.2 + GodotMap 插件覆盖层）"
 echo "别忘了在仓库根放 mapbox_token.txt（pk token，勿提交）"

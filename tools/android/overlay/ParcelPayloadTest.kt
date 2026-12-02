@@ -239,4 +239,57 @@ class ParcelPayloadTest {
         val c = (1 - Math.abs(2 * 0.85 - 1)) * 0.15; val x = c * (1 - Math.abs((20.0 / 60) % 2 - 1)); val m = 0.85 - c / 2
         assertEquals("#%02X%02X%02X".format(Math.round((c + m) * 255), Math.round((x + m) * 255), Math.round(m * 255)), ParcelPayload.BUILDING_3D_COLOR)
     }
+
+    // C-314: the parcel miniatures as Godot (parcel_miniatures.gd) sends them.
+    private val miniature = """{"parcels":[{"block_id":"p-0132028","parts":[["base_2",-122.4070723,37.7990966,351.162,[2.97,1.69,1.69],0.0],""" +
+        """["cottage",-122.4071,37.7991,81.162,[0.5,0.5,0.5],0.84]]},{"block_id":"p-0131009","parts":[["base_1",-122.4077,37.7990,0.0,[1.0,1.0,1.0],0.0]]}]}"""
+    @Test fun miniaturesAreTheC313PartsPlacedByGodot() {
+        val list = ParcelPayload.miniatures(miniature)
+        assertEquals(listOf("p-0132028", "p-0131009"), list.map { it.id })
+        val cottage = list[0].parts[1]
+        assertEquals("cottage", cottage.model); assertEquals(81.162, cottage.yaw); assertEquals(listOf(0.5, 0.5, 0.5), cottage.scale); assertEquals(0.84, cottage.lift)
+        assertTrue(ParcelPayload.miniatures("""{"parcels":[]}""").isEmpty(), "an empty batch clears them")
+        assertEquals(7, ParcelPayload.MINIATURE_MODELS.size)
+        assertEquals("gensen_mini_sheep_pen.glb", ParcelPayload.miniatureAsset("sheep_pen"))
+    }
+    @Test fun aMalformedMiniatureBatchIsRefusedWhole() {
+        for (bad in listOf(
+            miniature.replace("\"cottage\"", "\"placeholder\""), // only the owner-approved C-313 parts
+            miniature.replace("p-0131009", "p-0132028"), // a parcel twice
+            miniature.replace("p-0131009", "0131009"),
+            miniature.replace("[0.5,0.5,0.5]", "[0.5,0.5]"),
+            miniature.replace("[0.5,0.5,0.5]", "[0.5,0.0,0.5]"),
+            miniature.replace("0.84]", "51.0]"),
+            miniature.replace("-122.4077", "\"-122.4077\""),
+            miniature.replace("37.7990,", "95.0,"),
+            """{"parcels":[{"block_id":"p-1","parts":[]}]}""",
+        )) assertFails("refused: $bad") { ParcelPayload.miniatures(bad) }
+        val tooMany = (0 until 236).joinToString(",") { i ->
+            """{"block_id":"p-$i","parts":[${(0 until 17).joinToString(",") { """["coop",-122.4,37.79,0,[1,1,1],0]""" }}]}"""
+        }
+        assertFails("over ${ParcelPayload.MAX_MINIATURE_PARTS} parts") { ParcelPayload.miniatures("""{"parcels":[$tooMany]}""") }
+    }
+    @Test fun eachPartIsAPointWithItsOwnModelAndTransform() {
+        val json = JsonParser.parseString(ParcelPayload.miniatureGeoJson(ParcelPayload.miniatures(miniature))).asJsonObject
+        val features = json.getAsJsonArray("features")
+        assertEquals(3, features.size())
+        val cottage = features[1].asJsonObject
+        assertEquals("""{"type":"Point","coordinates":[-122.4071,37.7991]}""", cottage.get("geometry").toString())
+        val p = cottage.getAsJsonObject("properties")
+        assertEquals("p-0132028", p.get("block_id").asString); assertEquals("gensen-mini-cottage", p.get("model").asString)
+        assertEquals("[0.0,0.0,81.162]", p.get("rotation").toString(), "turned about the vertical only")
+        assertEquals("[0.5,0.5,0.5]", p.get("scale").toString()); assertEquals("[0.0,0.0,0.84]", p.get("translation").toString(), "on the base's deck")
+        val layer = JsonParser.parseString(ParcelPayload.miniatureLayer("m", "s", 16.0)).asJsonObject
+        assertEquals("model", layer.get("type").asString); assertEquals(16.0, layer.get("minzoom").asDouble)
+        assertEquals("none", layer.getAsJsonObject("layout").get("visibility").asString, "hidden until the map tilts, like the 3D buildings")
+        assertEquals("""["get","model"]""", layer.getAsJsonObject("layout").get("model-id").toString())
+        val paint = layer.getAsJsonObject("paint")
+        assertEquals("""["array","number",3,["get","scale"]]""", paint.get("model-scale").toString())
+        assertFalse(paint.get("model-cast-shadows").asBoolean, "no shadows (SEN-C-200 F)")
+    }
+    @Test fun aParcelShownAsAMiniatureLosesItsOwn3dBuilding() {
+        val filter = JsonParser.parseString(ParcelPayload.withoutMiniatures(listOf("p-0132028", "bad id"))).asJsonArray
+        assertEquals("""["!",["in",["get","block_id"],["literal",["p-0132028"]]]]""", filter.toString())
+        assertEquals("""["!",["in",["get","block_id"],["literal",[]]]]""", ParcelPayload.withoutMiniatures(emptyList()), "none: every building stands")
+    }
 }

@@ -215,6 +215,11 @@ func set_starter_zone(generation: int, zone_json: String) -> void:
 	if supports_parcels() and _supports("setStarterZone") and _parcel_active and generation == _parcel_generation:
 		_plugin.setStarterZone(generation, zone_json)
 
+func set_parcel_miniatures(generation: int, miniatures_json: String) -> void:
+	# Older native plugins have no miniature layer: the parcels keep their 3D buildings.
+	if supports_parcels() and _supports("setParcelMiniatures") and _parcel_active and generation == _parcel_generation:
+		_plugin.setParcelMiniatures(generation, miniatures_json)
+
 func clear_parcel_layers(generation: int) -> void:
 	if not _parcel_active or generation != _parcel_generation: return
 	# Invalidate before touching Java: queued deferred results must not revive the departed scene.

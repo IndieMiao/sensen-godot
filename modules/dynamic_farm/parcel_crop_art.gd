@@ -30,10 +30,9 @@ extends Node3D
 ## every chunk (and a wet fade's own block) keeps LOD_BIAS, so the full meshes C-139 confirmed are what draws. On the
 ## vivo S10 (V-929) neither those LODs nor MSAA 2× / off or hard shadows saved GPU time (all within 0.1 ms of 23 ms a
 ## frame), so the field keeps drawing as it does (C-267#40); crop_sway_qa.gd's `options` mode still compares them.
-## C-309 (0.4.8): the four new crops have no stage art yet. Until their own `<crop>_stages.glb` come (listed for PM's art
-## card), each grows as the nearest existing crop, as P0's garden does for its P1 crops (p0_garden.gd CROP_CODES): pineapple
-## as the cabbage's rosette, sweet potato as the potato, strawberry and melon on the pumpkin's vine, each multiplied by its
-## own colour (an entry's optional third element, on the stage materials' albedo) so they do not read as the crop they borrow.
+## C-309 (0.4.8): the four new crops first grew as the nearest existing crop, tinted (an entry's optional third element,
+## on the stage materials' albedo, still honoured). C-346: they now draw their own six stages from C-333's
+## `<crop>_stages.glb` (owner SEN-Q-493), through the same layers and sway material as the others, untinted.
 
 const GARDEN = preload("res://assets/dynamic_farm/kitchen_garden/carrot_stages.glb")
 ## C-231: each crop's stage library and its six plant meshes in stage order (sowing .. maturity), C-230's names.
@@ -49,15 +48,15 @@ const CROPS := {
 		[&"Sowing", &"Emergence", &"StalkGrowth", &"Tasseling", &"GrainFill", &"Maturity"]],
 	"crop_pumpkin": [preload("res://assets/dynamic_farm/kitchen_garden/pumpkin_stages.glb"),
 		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
-	# C-309 stand-ins (see above): [library, its stage names, tint].
-	"crop_pineapple": [preload("res://assets/dynamic_farm/kitchen_garden/cabbage_stages.glb"),
-		[&"Sowing", &"Emergence", &"Rosette", &"HeadFormation", &"HeadFirming", &"Maturity"], Color(1.0, 0.86, 0.5)],
-	"crop_sweet_potato": [preload("res://assets/dynamic_farm/kitchen_garden/potato_stages.glb"),
-		[&"Planting", &"Emergence", &"Branching", &"Flowering", &"Bulking", &"Maturity"], Color(1.0, 0.86, 0.88)],
-	"crop_strawberry": [preload("res://assets/dynamic_farm/kitchen_garden/pumpkin_stages.glb"),
-		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"], Color(1.0, 0.82, 0.82)],
-	"crop_melon": [preload("res://assets/dynamic_farm/kitchen_garden/pumpkin_stages.glb"),
-		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"], Color(0.82, 1.0, 0.62)],
+	# C-346: C-333's stage libraries for the 0.4.8 crops (C-309).
+	"crop_pineapple": [preload("res://assets/dynamic_farm/kitchen_garden/pineapple_stages.glb"),
+		[&"Sowing", &"Emergence", &"Rosette", &"Flowering", &"FruitSet", &"Maturity"]],
+	"crop_sweet_potato": [preload("res://assets/dynamic_farm/kitchen_garden/sweet_potato_stages.glb"),
+		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"Bulking", &"Maturity"]],
+	"crop_strawberry": [preload("res://assets/dynamic_farm/kitchen_garden/strawberry_stages.glb"),
+		[&"Sowing", &"Emergence", &"LeafGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
+	"crop_melon": [preload("res://assets/dynamic_farm/kitchen_garden/melon_stages.glb"),
+		[&"Sowing", &"Emergence", &"VineGrowth", &"Flowering", &"FruitSet", &"Maturity"]],
 }
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const STAGES := ["tilled", "sowing", "emergence", "leaf_growth", "root_shoulders", "root_thickening", "maturity"]

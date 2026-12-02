@@ -262,6 +262,7 @@ android {
 
     sourceSets {
         main.res.srcDirs += ['res']
+        main.assets.srcDirs += ['map_models'] // C-314: the map miniature parts for Mapbox (setup_android_build.sh)
         debug.jniLibs.srcDirs = ['libs/debug', 'libs/debug/vulkan_validation_layers']
         release.jniLibs.srcDirs = ['libs/release']
     }

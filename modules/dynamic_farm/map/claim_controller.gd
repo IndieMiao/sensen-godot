@@ -27,7 +27,9 @@ var reselect := false
 ## Playing as this installation's guest (install-and-play, no account). The server refuses a guest's give-up, so
 ## there is no give-up entry for a guest (Q-156); it appears once the player signs in.
 var guest := false
-var owners := {} # parcel_id -> {owner, nickname}
+var owners := {} # parcel_id -> {owner, nickname[, mini]} (mini: C-312, from area reads only)
+## C-314: bumped whenever `owners` or `mine` change, so the map miniatures rebuild only then.
+var revision := 0
 var mine := {} # Parcel from the server, or empty.
 var mine_known := false
 var signed_out := false
@@ -93,7 +95,8 @@ func start() -> void:
 	signed_out = r.code in SIGNED_OUT
 	if r.ok:
 		mine = r.parcel; mine_known = true
-		if has_home(): owners[mine.parcel_id] = {"owner": "mine", "nickname": ""}
+		if has_home(): _set_owner(str(mine.parcel_id), "mine", "")
+		revision += 1
 	_sync(); changed.emit()
 
 ## Selection or source generation changed. A new generation has no native state, so everything is resent.
@@ -126,6 +129,15 @@ func refresh_area(bbox: Array) -> void:
 	# claims are permanent, and a selected parcel is always re-read by id.
 	_merge(r.owners)
 	_sync(); changed.emit()
+
+## Sets a parcel's owner as the map learns it locally (a claim, the home read); a mini it had stays while the owner is
+## the same (C-314).
+func _set_owner(id: String, owner: String, nickname: String) -> void:
+	var row := {"owner": owner, "nickname": nickname}
+	var was: Dictionary = owners.get(id, {})
+	if was.has("mini") and was.get("owner") == owner: row["mini"] = was.mini
+	owners[id] = row
+	revision += 1
 
 ## Picks `example` once the home and the zone are known and the player has none: their owners are read in one request.
 ## A read that fails lights the first candidate anyway (the server still decides the claim); a candidate claimed later
@@ -178,16 +190,16 @@ func claim(selection: Dictionary) -> void:
 	busy = false; message = ""
 	if r.ok:
 		mine = r.parcel; mine_known = true
-		owners[id] = {"owner": "mine", "nickname": ""}
+		_set_owner(id, "mine", "")
 		example = {}
 	else:
 		match r.code:
 			"ALREADY_CLAIMED":
 				mine = r.parcel; mine_known = true
-				if has_home(): owners[mine.parcel_id] = {"owner": "mine", "nickname": ""}
+				if has_home(): _set_owner(str(mine.parcel_id), "mine", "")
 				message = "You already have a home."
 			"PARCEL_TAKEN":
-				owners[id] = {"owner": "other", "nickname": ""}
+				_set_owner(id, "other", "")
 				message = "Someone just claimed this parcel."
 				refresh([id])
 			"OUTSIDE_STARTER_ZONE":
@@ -195,6 +207,7 @@ func claim(selection: Dictionary) -> void:
 				zone_known = false; read_zone() # The server's zone changed under the map: read it again.
 			"LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE": signed_out = true
 			_: message = "Could not claim. Try again."
+	revision += 1
 	_sync(); changed.emit()
 	if r.ok: claimed.emit()
 
@@ -211,7 +224,7 @@ func abandon() -> void:
 	busy = false
 	if r.ok or r.code == "NO_PARCEL":
 		owners[str(mine.parcel_id)] = {"owner": "none", "nickname": ""}
-		mine = {}
+		mine = {}; revision += 1
 		_example_read = false # Choosing again lights a house again.
 	else: message = "Could not give up this home. Try again."
 	_sync(); changed.emit()
@@ -219,7 +232,7 @@ func abandon() -> void:
 ## The player signed in (or switched account): "mine"/"other" were relative to the old identity.
 func forget() -> void:
 	_epoch += 1; busy = false; _reading_mine = false
-	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""
+	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""; revision += 1
 	example = {}; _reading_example = false; _example_read = false
 	_reading_zone = false # The zone is the same for every account; a read cut off here starts again below.
 	_sync(); changed.emit()
@@ -233,8 +246,14 @@ func pause() -> void:
 
 func _merge(rows: Dictionary) -> void:
 	for id in rows:
+		var row: Dictionary = rows[id]
+		var was: Dictionary = owners.get(id, {})
+		# C-314: a read by id carries no mini; the parcel keeps the last area read's while its owner stays the same.
+		if not row.has("mini") and was.has("mini") and was.get("owner") == row.get("owner"):
+			row = row.duplicate(); row["mini"] = was.mini
 		owners.erase(id) # Re-insert so the newest answers sit last.
-		owners[id] = rows[id]
+		owners[id] = row
+	revision += 1
 	var keep := [str(mine.get("parcel_id", "")), _selected]
 	for id in owners.keys():
 		if owners.size() <= MAX_OWNERS: break

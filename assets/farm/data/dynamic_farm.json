@@ -677,6 +677,13 @@
     "tier_min_tilled": [9, 36],
     "max_buildings": 5
   },
+  "online": {
+    "max_connections": 512,
+    "rooms": [
+      { "id": "df-pier:aquatic_park", "kind": "pier", "capacity": 12, "bounds": [-2.4, 17.6, -3.7, 10.5], "seats": [], "fishing": true },
+      { "id": "df-post:washington_square", "kind": "post", "capacity": 12, "bounds": [-3.45, 3.45, -3.15, 3.15], "seats": [] }
+    ]
+  },
   "regrow": {
     "every_hours": 8,
     "catch_up": 9,

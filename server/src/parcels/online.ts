@@ -1,0 +1,159 @@
+/**
+ * 动态农场的联机房间（C-326，方案 docs/plans/C-305.md 第一至三节）：码头、驿站同屏。
+ *
+ * 复用 P0 的房间服务（p0/online：分房、满员开新层、60 秒回原层、位置限速、快照帧、钓鱼动作广播），只换三处：
+ * - 地址 WebSocket `/v1/parcels/online`，和 Journey 的 `/v1/online` 分开，那边不动；
+ * - 身份是动态农场的登录 token（`authorization: Bearer`），只认正式账号；名单里带昵称 `name`（users.display_name），
+ *   `player` 仍是单向哈希，不带账号编号；
+ * - 房间表（编号、每房人数、可走范围、座位、有没有钓鱼广播）在 assets/farm/data/dynamic_farm.json 的 `online`，
+ *   服务端和客户端共用，数值可配。
+ * 房间只在内存里，不读也不写地块存档；钓鱼广播只是展示，钓到什么仍由各人自己的存档命令判定（parcels/fishing.ts）。
+ * 登录 token 每 60 秒复查一次（P0OnlineHub recheck），失效就断开；登出、改密、删号时立刻断开。
+ */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import type { IncomingMessage } from 'node:http';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { tokenHash } from '../http/auth.js';
+import type { PlayerRow } from '../http/store.js';
+import type { AppearanceCatalog } from '../p0/online/appearance.js';
+import { P0OnlineHub } from '../p0/online/hub.js';
+import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
+import { RULES_FILE } from './rules.js';
+
+export const ONLINE_PATH = '/v1/parcels/online';
+export const PRESENCE_PATH = '/v1/parcels/online/presence';
+
+/**
+ * C-305 §2.4 前向兼容：没在 join 里写 `actions` 的客户端（第一版联机客户端），快照帧里只发这张表的前这么多个动作
+ * （Journey 的 15 个加 P0 的 sit，idle 到 sit），以后往后加的（表情）对它们一律发 idle，不会被截成最后一项画成收线。
+ * 这个数是第一版联机客户端认得的表长，往表后加动作时不改它。
+ * 认得新动作的客户端在 join 里带 `actions: <它的表长>`。
+ */
+export const BASE_ACTIONS = 16;
+
+/** 场景种类：码头、驿站（农场拜访 `farm` 留给拜访卡）。 */
+export const ROOM_KINDS = ['pier', 'post'] as const;
+export type RoomKind = typeof ROOM_KINDS[number];
+
+export interface ParcelRoom {
+  /** 房间编号，`df-pier:<码头>`、`df-post:<驿站>`；客户端 join 时原样发。 */
+  id: string;
+  kind: RoomKind;
+  /** 每层人数，满了开下一层。 */
+  capacity: number;
+  /** 可走范围的外接框 [min_x, max_x, min_z, max_z]（场景米数），越界的位置收回框内。 */
+  bounds: [number, number, number, number];
+  /** 座位锚点名（seat_…），一座一人，由服务端裁决；没有就空。 */
+  seats: string[];
+  /** 有没有钓鱼动作广播（码头有）。 */
+  fishing: boolean;
+}
+
+export interface ParcelOnlineConfig {
+  /** 同时连接上限，超出的新连接回 503，客户端照常单人。 */
+  max_connections: number;
+  rooms: ParcelRoom[];
+}
+
+const ID_RE = /^df-(pier|post):[a-z0-9_]{1,40}$/;
+const SEAT_RE = /^seat_[a-z0-9_]+$/;
+/** 快照帧一帧最多 64 人（frame.ts FRAME_MAX_MEMBERS），每层人数不能超过它。 */
+export const MAX_CAPACITY = 64;
+export const MAX_CONNECTIONS = 10_000;
+
+const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
+
+/** dynamic_farm.json 的 `online`；格式不对就抛错，进程不启动（拼错不能悄悄变成别的人数）。 */
+export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
+  const fail = (what: string): never => { throw new Error(`${RULES_FILE}: online ${what}`); };
+  const o = raw as Record<string, unknown> | undefined;
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return fail('缺失');
+  if (!isInt(o.max_connections, 1, MAX_CONNECTIONS)) fail(`max_connections 必须是 1–${MAX_CONNECTIONS} 的整数`);
+  if (!Array.isArray(o.rooms) || !o.rooms.length) fail('rooms 不能为空');
+  const seen = new Set<string>();
+  const rooms = (o.rooms as unknown[]).map((r, i): ParcelRoom => {
+    const room = r as Record<string, unknown>;
+    const at = `rooms[${i}]`;
+    if (!room || typeof room !== 'object') fail(`${at} 不对`);
+    const id = room.id, m = typeof id === 'string' ? ID_RE.exec(id) : null;
+    if (!m || seen.has(id as string)) fail(`${at}.id 格式不对或重复`);
+    seen.add(id as string);
+    if (room.kind !== m![1]) fail(`${at}.kind 要和编号前缀一致（${m![1]}）`);
+    if (!isInt(room.capacity, 1, MAX_CAPACITY)) fail(`${at}.capacity 必须是 1–${MAX_CAPACITY} 的整数`);
+    const b = room.bounds;
+    if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === 'number' && Number.isFinite(v)) || !(b[0] < b[1] && b[2] < b[3]))
+      fail(`${at}.bounds 要是 [min_x, max_x, min_z, max_z]`);
+    const seats = room.seats ?? [];
+    if (!Array.isArray(seats) || seats.some(s => typeof s !== 'string' || !SEAT_RE.test(s)) || new Set(seats).size !== seats.length)
+      fail(`${at}.seats 不对`);
+    if (room.fishing !== undefined && typeof room.fishing !== 'boolean') fail(`${at}.fishing 要是 true / false`);
+    return { id: id as string, kind: room.kind as RoomKind, capacity: room.capacity as number, bounds: [...b as number[]] as ParcelRoom['bounds'],
+      seats: [...seats as string[]], fishing: room.fishing === true };
+  });
+  return { max_connections: o.max_connections as number, rooms };
+}
+
+export function loadParcelOnline(contentDir: string): ParcelOnlineConfig {
+  return parseParcelOnline((JSON.parse(readFileSync(path.join(contentDir, RULES_FILE), 'utf8')) as { online?: unknown }).online);
+}
+
+/** PARCEL_ONLINE：不设或 1 开，0 关；其它值返回 null，进程拒绝启动。 */
+export function parcelOnlineFromEnv(env: Record<string, string | undefined>): boolean | null {
+  const raw = env.PARCEL_ONLINE ?? '';
+  return raw === '' || raw === '1' ? true : raw === '0' ? false : null;
+}
+
+/** 房间表 → P0 房间服务的 spec（驿站用 P0 室内据点的 role，码头是自己的 pier）。 */
+export const roomSpec = (r: ParcelRoom): OutpostSpec =>
+  ({ id: r.id, role: (r.kind === 'post' ? 'post' : 'pier') as OutpostRole, capacity: r.capacity, bounds: r.bounds, seats: r.seats });
+
+export interface ParcelOnlineDeps {
+  config: ParcelOnlineConfig;
+  appearances?: AppearanceCatalog;
+  /** Bearer token 对应的正式账号玩家；游客、过期或没登录为 null。 */
+  account: (authorization: string | undefined) => Promise<PlayerRow | null>;
+  /** 名牌上的昵称；没设为 null（客户端退回 Traveller 加句柄前 4 位）。 */
+  nameOf: (player: PlayerRow) => Promise<string | null>;
+  now?: () => number;
+  recheckMs?: number;
+}
+
+export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void }
+
+/** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
+export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
+  const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now);
+  const fishing = new Set(deps.config.rooms.filter(r => r.fishing).map(r => r.id));
+  const identify = async (req: IncomingMessage) => {
+    const raw = req.headers.authorization;
+    const p = await deps.account(raw);
+    if (!p) return null;
+    const credential = tokenHash(String(raw).slice(7));
+    return { player: p.id, name: await deps.nameOf(p), credential,
+      // 每 60 秒复查：同一个 token 仍是同一个正式账号（过期、登出、改密、删号后不是）
+      still: async () => (await deps.account(raw))?.id === p.id };
+  };
+  const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
+    fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS });
+  app.server.on('upgrade', (req, socket, head) => {
+    if (req.url?.split('?')[0] === ONLINE_PATH) hub.upgrade(req, socket, head);
+  });
+  // 地图钉上的人数（LOCK-24）：每个房间各层合计。只有人数，没有名单。
+  app.get(PRESENCE_PATH, async () => ({ ok: true, rooms: rooms.presence() }));
+  // 登出（本 token / 全部 token）：响应成功后立刻断开对应的房间连接，不等 60 秒复查。
+  const signOuts = new WeakMap<FastifyRequest, string>();
+  app.addHook('preHandler', async req => {
+    if (req.method === 'DELETE' && (req.url === '/v1/auth/token' || req.url === '/v1/auth/tokens')) {
+      const p = await deps.account(req.headers.authorization);
+      if (p) signOuts.set(req, p.id);
+    }
+  });
+  app.addHook('onResponse', async (req, reply) => {
+    const player = signOuts.get(req);
+    if (!player || reply.statusCode >= 300) return;
+    hub.closePlayer(player, req.url === '/v1/auth/token' ? tokenHash(String(req.headers.authorization).slice(7)) : undefined);
+  });
+  app.addHook('preClose', async () => hub.close());
+  return { hub, rooms, closePlayer: playerId => hub.closePlayer(playerId) };
+}

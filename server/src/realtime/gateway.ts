@@ -57,7 +57,9 @@ export class OnlineGateway {
     });
     this.wss = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false });
     app.server.on('upgrade', (req, socket, head) => {
-      if (req.url?.split('?')[0] !== '/v1/online' || this.connections.size >= 10000 ||
+      // Only its own path: the dynamic farm rooms (/v1/parcels/online, C-326) share this server; buildApp answers the rest.
+      if (req.url?.split('?')[0] !== '/v1/online') return;
+      if (this.connections.size >= 10000 ||
         [...this.connections].filter(c => !c.player).length >= 64) {
         socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); return;
       }

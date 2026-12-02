@@ -40,6 +40,8 @@ extends Node3D
 ## same thing in gold (`key_item`). The bar's middle slots hold only the tools and the feeds (`bar_items`); the bag's
 ## Blueprints tab holds the blueprint book (the scene's `blueprint_page`), the Bag end's blue disc counts what can be placed.
 signal state_changed(farm: Dictionary)
+## prefetch_enter's reply has come (C-289).
+signal _early_replied
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
@@ -169,6 +171,9 @@ var picked_object := -1
 ## The parcel's gatherable outer objects (ParcelGather.objects), fixed for the visit.
 var gatherables: Array = []
 var busy := false
+## prefetch_enter's reply until enter() takes it, and whether it is still awaited.
+var _early: Variant = null
+var _early_waiting := false
 ## The farm could not be opened; the key offers Retry.
 var unavailable := false
 ## Another mode owns the screen (house placement, C-33): no key, no target.
@@ -223,6 +228,9 @@ var _keys: UiActionKey
 var _key: UiSceneAction
 var _bar: UiQuickBar
 var _toast: ToastLayer
+## C-338: when _build_ui made each part of the controls, [part, µs (Time.get_ticks_usec)] from "start"; also printed as
+## the FARM_UI_BUILD line ({"us": the whole, "parts": [part, µs it took]}), which a device's cold entry is timed by.
+var ui_parts: Array = []
 var _ui: Control
 ## The open bag panel (null when closed; one closing plays out on its own) and its slots by item id.
 var _bag: UiModalPanel
@@ -345,8 +353,9 @@ var key_short := false
 ## `core` is the scene's built core obstacle layer: {plan, root, proxies, recipe}. `body` is the
 ## scene (C-73), `outer` the drawn outer layer, {layout, root, recipe, drawn?} (its walk profiles are
 ## already bound; `drawn`: Scenery.build's batch and instance per layout item).
+## `ui`: false leaves the controls to build_ui (C-289: the scene builds them a frame later).
 func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: RefCounted, canvas: CanvasLayer,
-		body: Node = null, outer := {}) -> void:
+		body: Node = null, outer := {}, ui := true) -> void:
 	_data = data
 	_body = body
 	_walk = walk
@@ -373,6 +382,8 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 		var version := str(recipe.get("outer_groves", {}).get("version", "")) if recipe is Dictionary else ""
 		gatherables = Gather.objects(_outer_layout, walk, data.block_id, _gather, version)
 	_names = _item_names()
+	# C-338: the toasts' motion shader compiled here, on a cold entry, not with the controls (a frame later for the host).
+	ToastLayer.prepare()
 	_wild_root = Node3D.new()
 	_wild_root.name = "Regrowth"
 	add_child(_wild_root)
@@ -393,7 +404,27 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 	add_child(gather_stage)
 	wet_soil_preview = bool(ProjectSettings.get_setting(WET_SOIL_SETTING, false))
 	_build_marker()
+	if ui: _build_ui(canvas)
+
+## The farm's controls over `canvas`, when setup left them out.
+func build_ui(canvas: CanvasLayer) -> void:
 	_build_ui(canvas)
+
+## C-289: asks for the owner's farm while the scene still builds its last frames (the scene calls it after setup);
+## enter() opens the farm with this reply instead of asking again.
+func prefetch_enter() -> void:
+	if rules.is_empty() or store == null or _early_waiting or _early is Dictionary: return
+	_early_waiting = true
+	var result: Dictionary = await _store_enter()
+	_early_waiting = false
+	_early = result
+	_early_replied.emit()
+
+func _store_enter() -> Dictionary:
+	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
+	# parcel geometry of its own).
+	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
+	return await store.enter()
 
 ## Opens the owner's farm: the first entry grants the welcome gift once (Q-39).
 func enter() -> void:
@@ -404,10 +435,13 @@ func enter() -> void:
 		return
 	busy = true
 	_cover_label.text = LOADING
-	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
-	# parcel geometry of its own).
-	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
-	var result: Dictionary = await store.enter()
+	if _early_waiting: await _early_replied
+	var result: Dictionary
+	if _early is Dictionary:
+		result = _early
+		_early = null
+	else:
+		result = await _store_enter()
 	# Entering twice is safe (the gift is granted once); a lost request is retried once before Retry shows.
 	if result.get("code") == "NETWORK" and is_inside_tree(): result = await store.enter()
 	busy = false
@@ -2032,6 +2066,7 @@ func _build_marker() -> void:
 	add_child(_marker)
 
 func _build_ui(canvas: CanvasLayer) -> void:
+	ui_parts = [["start", Time.get_ticks_usec()]]
 	# Over the world and the stick, under the scene's header (Back) and the farming UI.
 	_cover = ColorRect.new()
 	_cover.name = "LoadingCover"
@@ -2046,6 +2081,7 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_cover_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_cover_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_cover.add_child(_cover_label)
+	ui_parts.append(["cover", Time.get_ticks_usec()])
 	# The main farm's world controls (P0Ui._build_bar / _build_fab), on the UI kit theme.
 	_ui = Control.new()
 	_ui.name = "FarmingUi"
@@ -2073,7 +2109,9 @@ func _build_ui(canvas: CanvasLayer) -> void:
 		for connection: Dictionary in cell.get_signal_connection_list(&"gesture"):
 			if (connection.callable as Callable).get_object() == _bar: cell.gesture.disconnect(connection.callable)
 		cell.gesture.connect(func(outcome: Dictionary): if outcome.get("kind") == &"swipe_up": open_bag())
+	ui_parts.append(["bar", Time.get_ticks_usec()])
 	_ui.add_child(_bar)
+	ui_parts.append(["bar_in", Time.get_ticks_usec()])
 	_keys = UiActionKey.new(true)   # C-186: the clay key (owner Q-285, C-185 §3.7)
 	_keys.name = "ActionKey"
 	_keys.switch_visible = false   # one action here: no switch key, no radial
@@ -2088,6 +2126,7 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_second.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_second.pressed.connect(_on_second)
 	_ui.add_child(_second)
+	ui_parts.append(["key", Time.get_ticks_usec()])
 	# C-148: the main HUD's Energy chip; the scene puts it in its top bar (it is not under _ui).
 	energy_chip = UiEnergyChip.new(true)   # C-186: the clay capsule (C-185 §3.1 A)
 	energy_chip.name = "Energy"
@@ -2111,10 +2150,12 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	phone_button.visible = false
 	phone_button.pressed.connect(func(): open_phone())
 	_ui.add_child(phone_button)
+	ui_parts.append(["buttons", Time.get_ticks_usec()])
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
 	_ui.add_child(_toast)
 	_toast.anchor_above(_bar)
+	ui_parts.append(["toast", Time.get_ticks_usec()])
 	# Centred under the top bar in a container, which lays the wrapping sentence out at the card's width.
 	_tip_box = CenterContainer.new()
 	_tip_box.name = "TipRow"
@@ -2136,6 +2177,10 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_ui.move_child(_toast, -1)
 	_ui.resized.connect(_place_bar)
 	_place_bar.call_deferred()
+	ui_parts.append(["tip", Time.get_ticks_usec()])
+	var parts := []
+	for i in range(1, ui_parts.size()): parts.append([ui_parts[i][0], int(ui_parts[i][1] - ui_parts[i - 1][1])])
+	print("FARM_UI_BUILD ", JSON.stringify({"us": int(ui_parts[-1][1] - ui_parts[0][1]), "parts": parts}))
 
 ## Bottom controls as the main farm's (BAR-1, P0Ui._place_controls): the bar at x 12, 24 above the safe bottom; the
 ## action key 16 from the right, 40 above the bar.
