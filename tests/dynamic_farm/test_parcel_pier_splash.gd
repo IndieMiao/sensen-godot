@@ -8,6 +8,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##   missed   a plain bite left untapped: BITE, then ESCAPE (no LIFT, no REEL);
 ##   stopped  a Stop while waiting: the rings go, no one-off.
 ## The splash's own clock (V-1176 on SEN-C-349): a loop left on for long winds back by whole intervals.
+## C-359: warm() draws both parts unseen for a couple of frames, then stops (a later play() is as ever); the pier warms one
+## emitter and one landing ring on the way in, then hands every cast the scene and ring material it holds, so their shaders
+## outlive each cast; a pier with its splash off (a measurement's control) does none of it.
 ## Off by default: a FishingPresentation elsewhere (P0's pond, Journey, remote players) has no splash.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_splash.gd
 
@@ -22,6 +25,8 @@ func _run() -> void:
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	await _splash_clock()
+	_splash_warm()
+	await _warm_off()
 	var plain: Node3D = load("res://modules/fishing/fishing_presentation.gd").new()
 	_check(not plain.splash_fx, "the splash is off unless asked for (P0, Journey, remote players)")
 	plain.free()
@@ -55,13 +60,61 @@ func _splash_clock() -> void:
 	_check(fx.visible and is_equal_approx(fx._age, 0.5), "a one-off keeps its own clock")
 	fx.free()
 
+## C-359: warm() shows both parts at no opacity and no power for its frames, then stops and says so; play() after it, or
+## during it, is the effect's own.
+func _splash_warm() -> void:
+	var fx: Node3D = (load(SPLASH) as PackedScene).instantiate()
+	root.add_child(fx)
+	var warmed := [0]
+	fx.warmed.connect(func() -> void: warmed[0] += 1)
+	var surface: ShaderMaterial = fx.get_node("Laps").material_override
+	var plume: ShaderMaterial = fx.get_node("Spindrift").material_override
+	fx.warm(2)
+	_check(fx.visible and fx.get_node("Spindrift").visible and fx.get_node("Laps").visible, "warm: both parts drawn")
+	_check(is_zero_approx(float(surface.get_shader_parameter("opacity"))) and is_zero_approx(float(plume.get_shader_parameter("power")))
+		and is_zero_approx(float(plume.get_shader_parameter("age"))) and not bool(plume.get_shader_parameter("looping")),
+		"warm: unseen (the rings at no opacity, the spray at no power and age 0)")
+	_check(fx.get_node("Spindrift").multimesh.visible_instance_count != 0, "warm: the spray's instances are drawn")
+	fx._process(0.016)
+	_check(fx.visible and warmed[0] == 0, "warm: still drawn after one frame")
+	fx._process(0.016)
+	_check(not fx.visible and warmed[0] == 1 and not fx.is_processing(), "warm: stopped and warmed after its frames")
+	fx.play(SplashScript.Effect.WAIT)
+	_check(is_equal_approx(float(surface.get_shader_parameter("opacity")), 0.63) and not fx.get_node("Spindrift").visible,
+		"warm: a WAIT after it is the WAIT as ever")
+	fx.play(SplashScript.Effect.BITE)
+	_check(is_equal_approx(float(plume.get_shader_parameter("power")), 1.0) and is_equal_approx(float(surface.get_shader_parameter("opacity")), 1.0),
+		"warm: a BITE after it at full power")
+	fx.warm(2)
+	fx.play(SplashScript.Effect.REEL)
+	for i in 3: fx._process(0.016)
+	_check(fx.visible and fx._effect == SplashScript.Effect.REEL and warmed[0] == 1, "warm: a play() during it plays on (no stop, no warmed)")
+	fx.free()
+
+## C-359: a pier with its splash off (the control of a measurement) warms nothing and holds no splash.
+func _warm_off() -> void:
+	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
+	pier.setup({"store": _flaky("splash_off"), "parcel_id": PARCEL})
+	pier.splash_fx = false
+	root.add_child(pier)
+	_check(pier.cam.get_node_or_null("FishingWarm") == null and pier.splash_scene == null and pier.ring_material == null,
+		"off: no warming, no splash scene or ring held")
+	await _until_read(pier)
+	await _drop(pier)
+
 ## Fishes one cast on a new account's sure bite and watches the splash, frame by frame.
 func _landed() -> void:
 	var size := root.size
 	root.size = Vector2i(360, 800)   # a 20:9 phone (1080×2400) in the game's 360-wide view
 	var store := _flaky("splash_landed")
 	var pier := _open_pier(store)
+	var warm: Node3D = pier.cam.get_node_or_null("FishingWarm")
+	_check(warm != null and warm.get_node("Splash").visible and warm.get_node("Ring").material_override == pier.ring_material,
+		"landed: on the way in an emitter and the held ring material are drawn in front of the camera")
+	_check(pier.splash_scene == load(SPLASH) and pier.ring_material != null, "landed: the pier holds the splash's scene and a ring material")
 	await _until_read(pier)
+	await _until(func() -> bool: return pier.cam.get_node_or_null("FishingWarm") == null, 0.5)
+	_check(pier.cam.get_node_or_null("FishingWarm") == null, "landed: the warming emitter and ring go once drawn")
 	for moment: String in pier.SPLASH_SOUNDS:
 		_check(load("res://modules/dynamic_farm/gather_fx.gd").sound(str(pier.SPLASH_SOUNDS[moment])) != null,
 			"the %s sound is one of the game's own files (%s)" % [moment, pier.SPLASH_SOUNDS[moment]])
@@ -73,11 +126,12 @@ func _landed() -> void:
 	await _until(func() -> bool: return pier.panel.visible, WALK_S)
 	var P = pier.panel
 	var seen := {"wait_on_float": 0, "wait_off": 0, "held": 0, "let_go": 0, "power_wrong": 0, "gauge_clear": 0, "gauge_over": 0,
-		"lift_toward_rod": false, "avoid": 0}
+		"lift_toward_rod": false, "avoid": 0, "not_held": 0}
 	var watch := func() -> void:
 		var view: Node3D = pier.view
 		if not is_instance_valid(view) or view._fx == null: return
 		var fx: Node3D = view._fx
+		if view.splash_scene != pier.splash_scene or view._splash_material != pier.ring_material: seen.not_held += 1
 		if view._fx_effect == SplashScript.Effect.WAIT and P.phase == "waiting":
 			var on := Vector2(fx.global_position.x - view.bobber_position.x, fx.global_position.z - view.bobber_position.z).length() < 0.05
 			if on and is_equal_approx(fx.global_position.y, pier.water_y): seen.wait_on_float += 1
@@ -125,6 +179,10 @@ func _landed() -> void:
 	_check(kept != null and kept.visible, "landed: the breach plays out after the panel stows")
 	await _until(func() -> bool: return false, 0.5)
 	_check(pier.get_node_or_null("Splash") == null, "landed: then it goes")
+	_check(seen.not_held == 0, "landed: the cast plays the pier's own splash scene and ring material (%d frames not)" % seen.not_held)
+	_check(ResourceLoader.has_cached(SPLASH) and ResourceLoader.has_cached("res://assets/dynamic_farm/fishing_splash/surface.gdshader")
+		and ResourceLoader.has_cached("res://assets/dynamic_farm/fishing_splash/plume.gdshader"),
+		"landed: the splash's scene and shaders outlive the cast (built once, not again at the next)")
 	await _drop(pier)
 	root.size = size
 
