@@ -77,7 +77,8 @@ static func warm(then: Callable) -> bool:
 static func warming() -> bool:
 	return _warming
 
-## The script warm gave is let go once no layout waits for it (the trip is over); the parcel's scene holds its own.
+## The script warm gave is let go once no layout waits for it: the parcel's scene took its layout (take; it holds its
+## own), or the trip is over (the map's _drop_ahead, the host gone).
 static func release() -> void:
 	if _waiting.is_empty(): _script = null
 
@@ -169,7 +170,6 @@ static func drop(farm: Dictionary) -> void:
 		if job.farm == farm:
 			_waiting.remove_at(i)
 			_abandon(job)
-	release()
 
 ## Layouts asked for and not taken, pending or started (tests).
 static func waiting() -> int:

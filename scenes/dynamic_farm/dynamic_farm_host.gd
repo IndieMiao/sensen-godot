@@ -211,6 +211,7 @@ func _exit_tree() -> void:
 	_leaving=true;_epoch+=1
 	# C-300: a layout started for the parcel and never taken (Back before its scene was up) is freed once done.
 	if _args.get("farm") is Dictionary:LayoutJob.drop(_args.farm)
+	LayoutJob.release()
 	if _loading!=null:_report_load() # C-304: left while loading (Back to map, system Back): state "left"
 	# A load still on the loader's threads is taken by AppRouter once done (C-125), never waited for here.
 	if _view_requested:

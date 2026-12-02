@@ -1160,7 +1160,7 @@ func _drop_preload() -> void:
 func _lay_out_ahead(farm: Dictionary) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true: return
-	_drop_ahead()
+	if not _ahead_farm.is_empty(): LayoutJob.drop(_ahead_farm) # another parcel's; the script warm gave is kept
 	_ahead_farm = farm.duplicate(true)
 	LayoutJob.start(_ahead_farm)
 

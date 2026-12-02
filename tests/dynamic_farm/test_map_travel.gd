@@ -508,7 +508,7 @@ func _farm_layout_ahead() -> void:
 	# alongside the scene's load.
 	Job.release() # the script an earlier warm gave (nothing waits for it)
 	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
-	while (ResourceLoader.has_cached(page.FARM_VIEW) or ResourceLoader.has_cached(Job.LAYOUT)) and Time.get_ticks_msec() < until:
+	while ResourceLoader.has_cached(page.FARM_VIEW) and Time.get_ticks_msec() < until:
 		await process_frame
 	page._preload_farm_view()
 	# Still cached from the tests before (scripts outlive their scenes here), nothing loads first: a fresh process,
@@ -523,9 +523,14 @@ func _farm_layout_ahead() -> void:
 	until = Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
 	while Job.warming() and Time.get_ticks_msec() < until: await process_frame
 	await process_frame
-	_check(not page._view_queued and page._view_loading and Job.waiting() == 1 and Job.pending() == 0,
-		"C-300: the scripts in, the parcel's scene starts loading and the layout starts alongside")
+	_check(not page._view_queued and page._view_loading and Job.waiting() == 1,
+		"C-300: the scripts in, the parcel's scene starts loading (%s %s %d)" % [page._view_queued, page._view_loading, Job.waiting()])
+	_check(Job.pending() == 0 and Job._script != null,
+		"C-300: and the layout starts alongside it, with the script warm gave (pending %d, script %s)" % [Job.pending(), Job._script != null])
 	await _view_load_done(page)
+	await process_frame
+	await process_frame
+	_check(Job.waiting() == 1 and Job.pending() == 0, "C-300: the parcel's scene loaded, its layout has started either way")
 	page._settle_farm_view(false)
 	page._drop_preload()
 	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: the trip called off, it is dropped")
