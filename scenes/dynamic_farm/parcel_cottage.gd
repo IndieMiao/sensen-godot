@@ -8,6 +8,8 @@ extends P0Room
 ## Energy chip, the Bag alone at the bottom as in P0's rooms; no action key or switch key indoors (LOCK-07).
 ## C-353 (SEN-C-294 R2, owner SEN-Q-462, as C-302 made the farm's): the bag is the farm's, `Items · Blueprints` tabs on its
 ## band; Items without the blueprints, Blueprints the farm's blueprint book page, on which nothing is placed indoors.
+## C-358: the Blueprints page names its materials as the farm does (the farm's name table, `item_names`, passed in at the
+## door; ParcelItems.display_name); the Items slots carry the farm's new-item dot by its rule and record (BagSeen).
 ## The stove is one facility with one button (SEN-Q-343, LOCK-07 复议): its strip `Stove · 1/1 free`, READY (LOCK-11)
 ## when a dish is done; tapping it walks to the stove and opens the kitchen (cottage_kitchen_ui.gd, LOCK-20).
 ## The kitchen upgrades of SEN-C-225 show when the save has them: the expanded range replaces the whole Stove node
@@ -21,6 +23,7 @@ extends P0Room
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
@@ -86,6 +89,12 @@ var bag_tab := ""
 var blueprint_page: Control
 var _thumbs: Node
 var cell_m := CELL_M
+## C-358: the farm's item names (ParcelFarming.item_names), so the blueprint page names materials as the farm's book.
+var item_names := {}
+## C-358 (C-185 P-01 as the farm's bag): the items new since a bag was last opened (id -> true), dotted for this opening;
+## the record is the farm's (BagSeen.PATH, per parcel), so opening either bag clears both.
+var bag_fresh := {}
+var bag_seen_path := BagSeen.PATH
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -100,6 +109,7 @@ func setup(args: Dictionary) -> void:
 	farm_version = int(args.get("farm_version", 0))
 	clock_offset = int(args.get("clock_offset", 0))
 	cell_m = float(args.get("cell_m", CELL_M))
+	item_names = args.get("item_names", {})
 	hit_nodes = {STOVE: "Stove"}
 	if Kitchen.has_upgrade(farm, "warming_cabinet"): hit_nodes[CABINET] = "WarmingCabinet"
 
@@ -534,6 +544,7 @@ func open_bag(focus := "", tab := TAB_ITEMS) -> void:
 	_ui.add_child(_bag)
 	_ui.move_child(_toast, -1)
 	_bag_picked = ""
+	bag_fresh = BagSeen.take_fresh(bag_seen_path, parcel_id, farm.get("bag", {}))   # C-358: as the farm's open_bag
 	_draw_bag()
 	show_bag_tab(tab)
 	if focus != "" and bag_tab == TAB_ITEMS: pick_bag_item(focus)
@@ -561,8 +572,12 @@ func show_bag_tab(tab: String) -> void:
 ## cottage shows it: a card that could be placed on the farm has the grey `Place outdoors` key (Book.indoors), so no
 ## placement starts indoors; no Arrange (the farm's mode). Its keys only shake when tapped.
 func make_blueprint_page() -> Control:
-	var entries := Book.indoors(Book.entries_for(rules, farm, KitchenCopy.item_name, ParcelItems.icon_of))
+	var entries := Book.indoors(Book.entries_for(rules, farm, item_name, ParcelItems.icon_of))
 	return Book.new(entries, _thumb, false)
+
+## C-358: an item's name as the farm's bag and blueprint book name it (ParcelFarming.item_name, the same table).
+func item_name(id: String) -> String:
+	return ParcelItems.display_name(item_names, id)
 
 ## A blueprint card's picture (BlueprintThumbs, as the farm's book), drawn the first time it is asked for in here.
 func _thumb(type: String) -> Texture2D:
@@ -602,6 +617,7 @@ func _draw_bag() -> void:
 			var id: String = ids[i]
 			slot.name = "Slot_" + id
 			slot.item = {"id": id, "icon": KitchenCopy.item_icon(id), "qty": int(farm.bag[id])}
+			slot.is_new = bag_fresh.has(id)
 			slot.tapped.connect(func(x: String): pick_bag_item("" if x == _bag_picked else x))
 			_bag_slots[id] = slot
 		grid.add_child(slot)

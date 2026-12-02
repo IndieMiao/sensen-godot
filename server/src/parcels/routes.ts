@@ -10,7 +10,8 @@ import type { PlayerRow } from '../http/store.js';
 import { EVENTS, farmCommandEvents } from '../analytics/events.js';
 import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
-import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, welcome, withEconomy } from './farm.js';
+import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, SPATIAL_COMMANDS, welcome, withEconomy, type FarmOutcome } from './farm.js';
+import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } from './geometry.js';
 import { parseYard } from './regrow.js';
 import { castView } from './fishing.js';
 import { mapMini } from './map_mini.js';
@@ -33,6 +34,11 @@ export interface ParcelRouteDeps {
   analytics?: Analytics;
   /** 投竿种子（C-241）：0 到 2^32-1；不传用密码学随机数，客户端推不出来。测试可以换成固定的。 */
   castSeed?: () => number;
+  /**
+   * 地块几何（C-37，geometry.ts）：认领时核对地块编号在数据集里、中心点由服务端算；放建筑、开垦、外围采集按地块几何校验。
+   * 正式服务（index.ts）总是传；不传（旧测试、没接数据集的 QA 服务）时与以前一样，用客户端报的中心点、不做几何校验。
+   */
+  geometry?: ParcelGeometrySource;
 }
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
@@ -116,31 +122,54 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   /** 认领：每人一块免费地，只能认领无主地块，认领后永久归属。重复认领自己那块返回 200。
    * 起步区开着时（C-130），没有地块的玩家只能认领区内地块，区外 403 OUTSIDE_STARTER_ZONE，
    * 区内太小的 403 PARCEL_TOO_SMALL（C-143）。
+   * C-37（有地块几何时）：地块编号要在这个数据集里，否则 422 UNKNOWN_PARCEL；已下线的数据集（r4）不再接受新认领，422
+   * DATASET_RETIRED；取不到数据集 503 GEOMETRY_UNAVAILABLE（重试）。中心点由服务端算（起步区内用清单里的，否则用农场数据
+   * 全部格子的重心），请求里的 center 可以不带，带了也不用（形状不对仍 400）。没有地块几何时 center 必须带，存它。
+   * 这几种拒绝和起步区一样：已有地块的玩家重试认领自己那块仍 200，换一块仍 409 ALREADY_CLAIMED。
    * 认领只建空农场；赠品在首次进入（/mine/enter）时发。 */
   app.post('/v1/parcels/claim', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
     if (!p) return;
     const b = req.body as { dataset_version?: unknown; parcel_id?: unknown; center?: unknown } | undefined;
-    const center = parseCenter(b?.center);
-    if (typeof b?.dataset_version !== 'string' || typeof b.parcel_id !== 'string' || !PARCEL_ID_RE.test(b.parcel_id) || !center)
+    const geo = deps.geometry;
+    const center = b?.center === undefined ? null : parseCenter(b.center);
+    if (typeof b?.dataset_version !== 'string' || typeof b.parcel_id !== 'string' || !PARCEL_ID_RE.test(b.parcel_id)
+      || (b.center !== undefined && !center) || (!center && !geo))
       return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const community = communityOf(deps.rules, b.dataset_version);
     if (!community) return reply.code(422).send({ code: 'UNKNOWN_DATASET', server_time: now() });
     const at = now();
-    const claim = { community_id: community, layer: DEFAULT_LAYER, parcel_id: b.parcel_id, dataset_version: b.dataset_version, center };
+    const claim = { community_id: community, layer: DEFAULT_LAYER, parcel_id: b.parcel_id, dataset_version: b.dataset_version, center: center ?? { lng: 0, lat: 0 } };
+    /** 这块不能新认领时：已有地块的玩家照旧拿到自己的（重试认领自己那块 200，换一块 409），没有的按 status、body 拒绝。 */
+    const refuse = async (status: number, body: Record<string, unknown>) => {
+      const own = await deps.store.mine(p.id);
+      if (own && sameParcel(own, claim)) return reply.send({ parcel: parcelView(own), server_time: at });
+      if (own) return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(own), server_time: at });
+      return reply.code(status).send({ ...body, server_time: at });
+    };
     // C-130 起步区：区外地块不进存储层，所以绝不会为它新建认领。已有地块的玩家照旧拿到自己的地块
     // （重试认领自己那块 200，换一块 409 ALREADY_CLAIMED），不因起步区被误拒；区内认领存数据集里的中心点。
     // C-143：区内太小的地块（客户端不给认领键）同样不进存储层，已认领的照旧。
     const zone = activeZone(deps.starterZones, community);
     if (zone) {
       const inZone = zone.parcels.get(b.parcel_id);
-      if (!inZone || zone.too_small.has(b.parcel_id)) {
-        const own = await deps.store.mine(p.id);
-        if (own && sameParcel(own, claim)) return reply.send({ parcel: parcelView(own), server_time: at });
-        if (own) return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(own), server_time: at });
-        return reply.code(403).send({ code: inZone ? 'PARCEL_TOO_SMALL' : 'OUTSIDE_STARTER_ZONE', starter_zone: zone.id, server_time: at });
-      }
+      if (!inZone || zone.too_small.has(b.parcel_id))
+        return refuse(403, { code: inZone ? 'PARCEL_TOO_SMALL' : 'OUTSIDE_STARTER_ZONE', starter_zone: zone.id });
       claim.center = { lng: inZone[0], lat: inZone[1] };
+    }
+    // C-37：地块编号要在数据集里；中心点起步区内用清单的（上面已设），否则用农场数据算的。
+    if (geo) {
+      if (!geo.covers(b.dataset_version)) return refuse(422, { code: 'DATASET_RETIRED' });
+      let geometry: ParcelGeometry | null;
+      try {
+        geometry = await geo.parcel(b.dataset_version, b.parcel_id);
+      } catch (e) {
+        if (!(e instanceof GeometryUnavailable)) throw e;
+        req.log.warn({ err: e.message }, 'parcel geometry unavailable');
+        return reply.code(503).send({ code: 'GEOMETRY_UNAVAILABLE', server_time: at });
+      }
+      if (!geometry) return refuse(422, { code: 'UNKNOWN_PARCEL' });
+      if (!zone) claim.center = { ...geometry.center };
     }
     const out = await deps.store.claim(p.id, claim, emptyFarm(), at);
     if (out.kind === 'claimed')
@@ -220,13 +249,28 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const yard = body?.yard === undefined ? undefined : parseYard(body.yard);
     if (yard === null || (yard && want === undefined)) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
+    // C-37：换到的数据集里要有这块地才换（有地块几何时先查好；查不到这次不换，下次进入再试）。
+    let rebaseTo: string | null = null;
+    if (want !== undefined && deps.geometry?.covers(want)) {
+      const own = await deps.store.mine(p.id);
+      if (own && own.dataset_version !== want && isNewerDataset(deps.rules, own.dataset_version, want)) {
+        try {
+          if (await deps.geometry.parcel(want, own.parcel_id)) rebaseTo = own.parcel_id;
+          else req.log.warn({ parcel_id: own.parcel_id, to: want }, 'parcel not in the newer dataset, not rebased');
+        } catch (e) {
+          if (!(e instanceof GeometryUnavailable)) throw e;
+          req.log.warn({ err: e.message }, 'parcel geometry unavailable, not rebased this time');
+        }
+      }
+    }
     let rebased = null as { from: string; buildings: number; cleared: number; tilled: number; crops: number } | null;
     let gift: Record<string, number> = {};
     const out = await deps.store.enter(p.id, parcel => {
       rebased = null;
       gift = {};
       let farm = parcel.farm, dataset = parcel.dataset_version;
-      if (want !== undefined && communityOf(deps.rules, want) === parcel.community_id && isNewerDataset(deps.rules, dataset, want)) {
+      if (want !== undefined && communityOf(deps.rules, want) === parcel.community_id && isNewerDataset(deps.rules, dataset, want)
+        && (!deps.geometry?.covers(want) || rebaseTo === parcel.parcel_id)) {
         rebased = { from: dataset, buildings: withEconomy(farm).buildings.length, cleared: farm.cleared.length, tilled: farm.tilled.length, crops: Object.keys(farm.crops).length };
         farm = rebaseFarm(deps.rules, farm, at);
         dataset = want;
@@ -260,6 +304,9 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
    * 地块内命令：{base_version, commands:[...]}，整批成功才写入，版本不符返回当前状态。
    * 同一请求重发（或同时发多次）时只有第一次的 base_version 对得上，其余 409，不会重复加钱或重复发放（C-58）。
    * 采集的“是否自家地块”按行锁内那一行的 parcel_id 判断，不看请求体。
+   * C-37：批里有放建筑、挪建筑、开垦或外围采集时，先取这块地的几何（取不到 503 GEOMETRY_UNAVAILABLE，地块不在它的数据集里
+   * 422 UNKNOWN_PARCEL），按它校验（farm.ts）。取几何和行锁之间地块换了数据集的，整批 422 PARCEL_CHANGED，客户端按回的状态重来。
+   * 停在已下线数据集（r4）上的旧地块没有几何，与以前一样。
    */
   app.post('/v1/parcels/mine/commands', { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
@@ -268,8 +315,27 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const commands = parseFarmCommands(b?.commands);
     if (!Number.isInteger(b?.base_version) || !commands) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
-    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel) => applyFarmCommands(deps.rules, farm, commands, at,
-      { parcel_id: parcel.parcel_id, cast_seed: castSeed, claimed_at: parcel.claimed_at }), at);
+    const geo = deps.geometry && commands.some(c => SPATIAL_COMMANDS.includes(c.type)) ? deps.geometry : undefined;
+    let geometry: ParcelGeometry | undefined;
+    if (geo) {
+      const own = await deps.store.mine(p.id);
+      if (!own) return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
+      if (geo.covers(own.dataset_version)) {
+        try {
+          geometry = await geo.parcel(own.dataset_version, own.parcel_id) ?? undefined;
+        } catch (e) {
+          if (!(e instanceof GeometryUnavailable)) throw e;
+          req.log.warn({ err: e.message }, 'parcel geometry unavailable');
+          return reply.code(503).send({ code: 'GEOMETRY_UNAVAILABLE', server_time: at });
+        }
+        if (!geometry) return reply.code(422).send({ code: 'UNKNOWN_PARCEL', parcel: parcelView(own), server_time: at });
+      }
+    }
+    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel): FarmOutcome => {
+      if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
+        : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
+      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, claimed_at: parcel.claimed_at, geometry });
+    }, at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
     switch (out.kind) {

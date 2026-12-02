@@ -1,8 +1,10 @@
 /**
- * 玩家地块内的农场状态（C-31）与它的命令。服务端不持有地块几何（障碍位置、保护通道、核心区与外围来自
- * 地块数据集，由客户端 C-33/C-34 判断），这里只管服务端能核实的部分：首次进入发一次赠品（Q-39、Q-40），
+ * 玩家地块内的农场状态（C-31）与它的命令：首次进入发一次赠品（Q-39、Q-40），
  * 放房子要扣蓝图且不压开垦格和作物，开垦要有锄头且不在房子占地内，只能在开垦格上播种并扣种子，
  * 按服务端时间判成熟，收获入包。
+ * C-37：服务端有地块几何（geometry.ts，从托管数据集核对过的）时，放建筑、挪建筑只能整栋在核心区、不压保护通道和没清的
+ * 院子原有杂物（Q-40），开垦只在核心区的合法空格（Q-39），外围采集要物件在外围、玩家报的位置在地块上且够近（见 groundRefusal
+ * 和 gather）。没有几何时（已下线的 r4 旧地块、没接数据集的测试和 QA 服务）这些仍只由客户端（C-33、C-34、C-60）判断。
  *
  * 地块经济（C-58，0.4.3）：金币余额（开局 0，与主农场 P0 的金币分开）、按配置单价出售背包里的东西、
  * 按外围物件编号采集并按服务端时间刷新、卖过东西后领一次鸡舍蓝图。数值都在 dynamic_farm.json 的 economy。
@@ -94,7 +96,8 @@ import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
-import { markIdle, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
+import { markIdle, obstacleCells, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
+import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -216,7 +219,8 @@ export type FarmCommand =
   | { type: 'harvest'; cell: string }
   | { type: 'sell'; item: string; count: number }
   | { type: 'buy'; item: string; count: number }
-  | { type: 'gather'; object: string }
+  /** C-37：at 是采的时候玩家站的位置，网格本地格坐标 [x, y]（可带小数，格 (x, y) 的中心是 x + 0.5, y + 0.5）；旧客户端不带。 */
+  | { type: 'gather'; object: string; at?: [number, number] }
   | { type: 'claim_blueprint'; blueprint: string }
   | { type: 'rest' }
   /** C-154：在养殖建筑 building（建筑 id）里喂一次。 */
@@ -249,7 +253,15 @@ export interface FarmContext {
   cast_seed?: () => number;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
+  /**
+   * C-37：这块地的几何（服务端从托管数据集核对过的，geometry.ts）。有它时放建筑、挪建筑、开垦、外围采集按地块的核心区、外围、
+   * 保护通道和步行保留区校验；没有（数据集已下线、没配几何来源的测试和 QA 服务）时与以前一样只管格子之间的冲突。
+   */
+  geometry?: ParcelGeometry;
 }
+
+/** 需要地块几何的命令（C-37）：路由只为这些命令去取几何。 */
+export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather'];
 
 export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
@@ -492,10 +504,15 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (typeof c.item !== 'string' || c.item.length > 64 || !Number.isInteger(c.count) || (c.count as number) < 1 || (c.count as number) > MAX_BUY_COUNT) return null;
         out.push({ type: 'buy', item: c.item, count: c.count as number });
         break;
-      case 'gather':
+      case 'gather': {
         if (typeof c.object !== 'string' || c.object.length > 256) return null;
-        out.push({ type: 'gather', object: c.object });
+        // C-37：站的位置（网格格坐标）；不带的旧客户端按规则 require_position 决定收不收。
+        const at = c.at;
+        if (at !== undefined && !(Array.isArray(at) && at.length === 2 && at.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < MAX_COORD)))
+          return null;
+        out.push(at === undefined ? { type: 'gather', object: c.object } : { type: 'gather', object: c.object, at: [at[0], at[1]] });
         break;
+      }
       case 'claim_blueprint':
         if (typeof c.blueprint !== 'string' || c.blueprint.length > 64) return null;
         out.push({ type: 'claim_blueprint', blueprint: c.blueprint });
@@ -597,16 +614,38 @@ function overlapped(s: ParcelFarmState, cells: string[], except?: number): strin
  * 一栋建筑能不能放在它记的位置、朝向上（place_building 和 C-229 move_building 共用）：外框不出格子上限（OUT_OF_BOUNDS），
  * 不压别的建筑（BUILDING_OVERLAP，移动时不算它自己 except），不压开垦格和作物（CELL_OCCUPIED）。能放返回 null。
  */
-function spotRefusal(s: ParcelFarmState, building: Placed, except?: number): { code: string; detail?: Record<string, unknown> } | null {
+function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, geometry?: ParcelGeometry): { code: string; detail?: Record<string, unknown> } | null {
   const [x1, y1] = farCorner(building);
   if (x1 >= MAX_COORD || y1 >= MAX_COORD) return { code: 'OUT_OF_BOUNDS' };
   const f = footprint(building);
+  // C-37：先看在不在核心区（同客户端 OUTSIDE 在 TAKEN 之前）。
+  if (geometry) {
+    const outside = groundRefusal(s, geometry, f);
+    if (outside?.code === 'NOT_CORE') return outside;
+  }
   const overlap = overlapped(s, f, except);
   if (overlap.length) return { code: 'BUILDING_OVERLAP', detail: { cells: overlap } };
   const mine = new Set(f);
   // C-307：刷出来的东西也不能压（先清掉）。
   const covered = [...s.tilled, ...Object.keys(s.crops), ...Object.keys(s.wild ?? {})].filter(cell => mine.has(cell));
   if (covered.length) return { code: 'CELL_OCCUPIED', detail: { cells: [...new Set(covered)].sort() } };
+  return groundRefusal(s, geometry, f);
+}
+
+/**
+ * C-37（Q-40 住宅、Q-39 开垦）：cells 能不能拿来盖建筑或开垦，只在服务端有这块地的几何时查：都在核心区（NOT_CORE），
+ * 不压没清的院子原有杂物（OBSTACLE，按存档里客户端报的院子格局 yard.props，清过的不算），不在保护通道上（ON_PATH）。
+ * 顺序同客户端（farm_building.gd reason、parcel_space.gd till_refusal：先核心区、再占用、再通道）。能用返回 null。
+ */
+function groundRefusal(s: ParcelFarmState, geometry: ParcelGeometry | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
+  if (!geometry) return null;
+  const outside = cells.filter(cell => !(cellFlags(geometry, cell) & CORE));
+  if (outside.length) return { code: 'NOT_CORE', detail: { cells: outside.sort() } };
+  const props = obstacleCells(s);
+  const blocked = cells.filter(cell => props.has(cell));
+  if (blocked.length) return { code: 'OBSTACLE', detail: { cells: blocked.sort() } };
+  const path = cells.filter(cell => cellFlags(geometry, cell) & PATH);
+  if (path.length) return { code: 'ON_PATH', detail: { cells: path.sort() } };
   return null;
 }
 
@@ -638,7 +677,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
     let refused: FarmOutcome | null = null;
     switch (c.type) {
       case 'place_house': case 'place_building': {
-        // 服务端没有地块几何：只在核心区、不挡入口到出生点通道由客户端判断（farm_building.gd）；这里管格子之间的冲突。
+        // C-37：有地块几何时整栋要在核心区、不压原有杂物和保护通道（groundRefusal）；“不把别的格子和出生点隔断”和养殖建筑门前
+        // 留空（apron）仍由客户端判断（farm_building.gd），它们要外围物件的占位，服务端没有。
         const type = c.type === 'place_house' ? HOME_BUILDING : c.building;
         const rule = Object.hasOwn(rules.buildings, type) ? rules.buildings[type] : undefined;
         if (!rule) return fail('UNKNOWN_BUILDING', { building: type });
@@ -656,7 +696,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           rotation: c.rotation ?? 0, built_at: now };
         if (rule.livestock) building.animals = [...rule.livestock.animals];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
-        const spot = spotRefusal(s, building);
+        const spot = spotRefusal(s, building, undefined, ctx?.geometry);
         if (spot) return fail(spot.code, spot.detail);
         take(s.bag, rule.blueprint, 1);
         for (const [item, need] of Object.entries(rule.materials ?? {})) take(s.bag, item, need);
@@ -669,7 +709,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const moved = { ...b, x: c.x, y: c.y, rotation: c.rotation };
-        const spot = spotRefusal(s, moved, b.id);
+        const spot = spotRefusal(s, moved, b.id, ctx?.geometry);
         if (spot) return fail(spot.code, spot.detail);
         b.x = c.x;
         b.y = c.y;
@@ -729,6 +769,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (underBuilding(s, c.cell) || s.wild?.[c.cell]) return fail('CELL_OCCUPIED', { cells: [c.cell] });
         if (s.tilled.includes(c.cell)) return fail('ALREADY_TILLED');
         if (s.tilled.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
+        {
+          // C-37（Q-39）：只在核心区的合法空格开垦：外围、地块外、没清的原有杂物、保护通道上拒绝。
+          const ground = groundRefusal(s, ctx?.geometry, [c.cell]);
+          if (ground) return fail(ground.code, ground.detail);
+        }
         if ((refused = pay())) return refused;
         s.tilled.push(c.cell);
         // C-307：开垦的那一刻起算空着。
@@ -831,8 +876,25 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (o.recipe_version !== eco.gather.recipe_version) return fail('STALE_RECIPE', { recipe_version: eco.gather.recipe_version });
         const src = gatherSourceOf(rules, o.model);
         if (!src) return fail('UNKNOWN_OBJECT');
-        // 服务端没有地块几何（C-37）；能核实的是：建筑占地、开垦格、作物格、清过障碍的格都在核心区，不是外围。
+        // 建筑占地、开垦格、作物格、清过障碍的格都在核心区，不是外围。
         if (underBuilding(s, o.cell) || s.tilled.includes(o.cell) || s.crops[o.cell] || s.cleared.includes(o.cell)) return fail('NOT_OUTER');
+        // C-37：有地块几何时，物件所在格要是外围里能摆物件的格（外围、不在步行保留区，farm_walk.gd try_box），核心区的报
+        // NOT_OUTER，地块外和保留区的报 NO_OBJECT；玩家报的位置要在地块上（BAD_POSITION）、离物件所在格中心不超过
+        // gather.reach_m（TOO_FAR）；不报位置的看 gather.require_position（NO_POSITION）。
+        if (ctx?.geometry) {
+          const geo = ctx.geometry, flags = cellFlags(geo, o.cell);
+          if (flags & CORE) return fail('NOT_OUTER');
+          if (!outerPool(flags)) return fail('NO_OBJECT');
+          const reach = eco.gather.reach_m;
+          if (!c.at) {
+            if (eco.gather.require_position) return fail('NO_POSITION');
+          } else {
+            if (!flagsAt(geo, Math.floor(c.at[0]), Math.floor(c.at[1]))) return fail('BAD_POSITION');
+            const [ox, oy] = o.cell.split(',').map(Number);
+            if (reach !== undefined && Math.hypot(c.at[0] - (ox + 0.5), c.at[1] - (oy + 0.5)) * GAME_CELL_M > reach)
+              return fail('TOO_FAR', { reach_m: reach });
+          }
+        }
         const id = objectId(o);
         const respawnMs = eco.gather.respawn_seconds * 1000;
         const last = s.gathered[id];

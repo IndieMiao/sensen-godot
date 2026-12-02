@@ -62,6 +62,7 @@ handle_path /dynamicfarm/* {
 | CPU | app 上限 1 核；平时空闲，认领和存档都是单条 SQL 事务 |
 | 磁盘 | 每个版本的镜像约 0.5 GB，保留当前版和上一版 → 约 1 GB；库（演练 8.4 MB，每块地的存档只有几 KB）；本机备份 14 份（演练每份加密后约 36 KB）。合计预留 5 GB 足够 |
 | 端口 | 只占 `127.0.0.1:3160`（`DF_HOST_PORT` 可改） |
+| 出网 | C-37：app 要能用 HTTPS 访问地块数据集的托管地址（`assets/farm/data/dynamic_farm_datasets.json`，现为 `oss2.sensenjoy.cn`）。启动后先后取 r8、r6 的 manifest（各约 15 MB，取时内存临时涨一两百 MB，常驻约 45 MB），之后按地块取几 KB 的农场文件并缓存。取不到时认领、放建筑、开垦、外围采集回 503 `GEOMETRY_UNAVAILABLE`，其它命令不受影响；日志里有 `parcel geometry:` 开头的行 |
 | 软件 | Docker 和 compose v2、curl、`sha256sum`、age |
 
 P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `free -m`、`df -h`、`docker stats --no-stream` 和 `uname -m`（镜像要按主机架构构建）。不够时，加主机的费用先请所有者批。
