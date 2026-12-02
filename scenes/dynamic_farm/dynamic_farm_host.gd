@@ -36,6 +36,16 @@ var _load_gaps:Array=[]
 ## The last frame's draw (RenderingServer.frame_pre_draw to frame_post_draw): its start (µs) and ms.
 var _draw_started_us:=0
 var _draw_ms:=0
+## C-304: the parcel is up but its save still has not come (slow network): after this long the loading layer offers a
+## way back to the map (Back to map, the host's own panel's words). Not shown at a normal speed: the save is asked for
+## while the scene builds (prefetch_enter) and is usually there by the time it is up. Default BACK_AFTER_MS; the
+## project setting BACK_AFTER_SETTING changes it without a build of the scene.
+const BACK_AFTER_MS:=5000
+const BACK_AFTER_SETTING:="sensen/dynamic_farm/load_back_after_ms"
+const BACK_TO_MAP:="Back to map"
+var back_after_ms:=int(ProjectSettings.get_setting(BACK_AFTER_SETTING,BACK_AFTER_MS))
+## When (msec) the parcel came up still reading its save under the layer; -1 when not waiting so.
+var _save_wait_started_ms:=-1
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -142,6 +152,7 @@ func _ready_result(summary:Dictionary,epoch:int) -> void:
 		_failed("This preview does not match the selected parcel.",epoch);return
 	_state="ready";_panel.hide();preview_ready.emit(summary.duplicate(true))
 	if not _view_loading():_show_loading(false)
+	elif _loading!=null:_save_wait_started_ms=Time.get_ticks_msec()
 func _failed(message:String,epoch:int) -> void:
 	if epoch!=_epoch or _leaving:return
 	_state="error"
@@ -194,6 +205,7 @@ func presentation_state() -> Dictionary:
 	return result
 func _exit_tree() -> void:
 	_leaving=true;_epoch+=1
+	if _loading!=null:_report_load() # C-304: left while loading (Back to map, system Back): state "left"
 	# A load still on the loader's threads is taken by AppRouter once done (C-125), never waited for here.
 	if _view_requested:
 		_view_requested=false
@@ -230,6 +242,7 @@ func _show_loading(on:bool) -> void:
 		return
 	_panel.hide();_retry.hide()
 	if _loading!=null:return
+	_save_wait_started_ms=-1
 	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0
 	RenderingServer.frame_pre_draw.connect(_on_pre_draw);RenderingServer.frame_post_draw.connect(_on_post_draw)
 	_loading=LoadingLayer.new()
@@ -253,7 +266,7 @@ func _report_load() -> void:
 	if is_instance_valid(_view) and _view.get("load_marks") is Array:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
 	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
-	printerr("PARCEL_LOAD ",JSON.stringify({"state":_state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:
@@ -263,3 +276,13 @@ func _process(_delta:float) -> void:
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
 	if _state=="ready" and not _view_loading():_show_loading(false)
+	elif _loading!=null and _save_wait_started_ms>=0 and not _loading.close_button.visible \
+			and Time.get_ticks_msec()-_save_wait_started_ms>=back_after_ms:
+		_offer_back()
+
+## C-304: the save is slow: Back to map shows on the moving layer and leaves as the panel's Back does (the parcel goes
+## with the host; its save, if it comes later, is dropped with it).
+func _offer_back() -> void:
+	_loading.offer_back(BACK_TO_MAP)
+	_loading.close_button.pressed.connect(_leave)
+	printerr("PARCEL_LOAD_BACK ",JSON.stringify({"save_wait_ms":Time.get_ticks_msec()-_save_wait_started_ms}))
