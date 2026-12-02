@@ -8,6 +8,7 @@ signal _view_scene_loaded
 const VIEW_SCENE:="res://scenes/dynamic_farm/dynamic_farm.tscn"
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
+const LayoutJob:=preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
 var _args:Dictionary={}
@@ -45,6 +46,7 @@ func setup(args:Dictionary) -> void:
 	if args.get(LoadingLayer.BACKDROP) is Color:_backdrop=args[LoadingLayer.BACKDROP]
 func _ready() -> void:
 	get_viewport().transparent_bg=false
+	_lay_out_ahead()
 	_request_view()
 	_build_hud()
 	_show_loading(true) # Loading while the surface settles: Retry only after an error.
@@ -194,6 +196,8 @@ func presentation_state() -> Dictionary:
 	return result
 func _exit_tree() -> void:
 	_leaving=true;_epoch+=1
+	# C-300: a layout started for the parcel and never taken (Back before its scene was up) is freed once done.
+	if _args.get("farm") is Dictionary:LayoutJob.drop(_args.farm)
 	# A load still on the loader's threads is taken by AppRouter once done (C-125), never waited for here.
 	if _view_requested:
 		_view_requested=false
@@ -208,6 +212,13 @@ func _request_view() -> void:
 	var router:=get_node_or_null("/root/AppRouter")
 	if router!=null and router.get("sync_loads")==true:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
+
+## C-300: the parcel's layout starts on a worker thread now, alongside its scene's load (farm_layout_job.gd), unless the
+## map started it as the parcel's data came in; the parcel takes it once its scene is up. Not with a view_factory, nor
+## where the parcel lays itself out in its own frame (LayoutJob.available: the Compatibility renderer).
+func _lay_out_ahead() -> void:
+	if view_factory.is_valid() or not _valid_context():return
+	LayoutJob.start(_args.farm)
 
 ## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.
 func _view_scene() -> PackedScene:

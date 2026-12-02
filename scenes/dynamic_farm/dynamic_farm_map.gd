@@ -66,6 +66,7 @@ const TOWN := "town"
 const PIER_ROOM := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const PIER := "pier"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -195,6 +196,8 @@ var _preloading := ""
 ## C-289: the parcel's own scene (FARM_VIEW) on the loader's threads since Enter, and once taken, held until back here.
 var _view_loading := false
 var _farm_view: PackedScene
+## C-300: the parcel whose layout this map started ahead (_lay_out_ahead) until the host has it, else {}.
+var _ahead_farm := {}
 ## The profile and the pages opened from it, over the map (parcel_profile.gd), else null.
 var _profile: Control
 ## A tap on the account chip waiting for the saved outfit's parts to load (C-133); the chip is held meanwhile.
@@ -1147,6 +1150,23 @@ func _take_preload(path: String) -> PackedScene:
 func _drop_preload() -> void:
 	if not _preloading.is_empty(): _take_preload(_preloading)
 	_settle_farm_view(false)
+	_drop_ahead()
+
+## C-300: the parcel's layout starts on a worker thread as soon as its data is read (farm_layout_job.gd), while the walk
+## home ends and the parcel's scene loads; the parcel takes it once its scene is up. Not under sync_loads (as
+## _preload_farm_view), where the parcel lays itself out in one frame.
+func _lay_out_ahead(farm: Dictionary) -> void:
+	var router := get_node_or_null("/root/AppRouter")
+	if router == null or router.get("sync_loads") == true: return
+	_drop_ahead()
+	_ahead_farm = farm.duplicate(true)
+	LayoutJob.start(_ahead_farm)
+
+## The parcel started ahead will not open from here (its trip called off, the host never opened, the map gone).
+func _drop_ahead() -> void:
+	if _ahead_farm.is_empty(): return
+	LayoutJob.drop(_ahead_farm)
+	_ahead_farm = {}
 
 ## C-289: the parcel's own scene, most of entering a farm (about 1.8 s of loading on a desktop, many times that on a
 ## phone), starts loading as the farm is asked for, alongside its read and the walk home, instead of once the host has
@@ -1154,6 +1174,7 @@ func _drop_preload() -> void:
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true or _view_loading or _farm_view != null: return
+	LayoutJob.warm() # C-300: the layout's own scripts first, so the layout started on the farm's read finds them
 	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
 
 ## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.
@@ -1251,13 +1272,14 @@ static func area_bbox(camera: Control) -> Array:
 func _open_host(farm: Dictionary) -> void:
 	if _leaving or _suspended or _opening: return
 	if _drop_farm: _drop_farm = false; _render(); return # its trip was cancelled with Back (C-188)
+	_lay_out_ahead(farm)
 	# C-188: on the way home the farm opens once the iris has closed on it.
 	if _travel != null and _travel.heading(MapTravel.HOME) and _travel.phase != MapTravel.Phase.CLOSED:
 		_farm_waiting = farm; _travel.hold = false; return
 	await _open_farm_scene(farm)
 
 func _open_farm_scene(farm: Dictionary) -> void:
-	if _leaving or _suspended or _opening: _travel_back(); return
+	if _leaving or _suspended or _opening: _drop_ahead(); _travel_back(); return
 	# Only the player's own parcel, opened from "Enter my farm", in a package with `own_farm` is farmable.
 	var own: bool = _own_farm_entry() and _entering == str(farm.block_id) and _claims != null and _claims.status(_entering) == "mine"
 	_entering = ""
@@ -1265,6 +1287,8 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	await _open_scene(HOST, {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
 		"own_parcel" if own else "preview_only": true, "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}})
 	_settle_farm_view(_suspended) # the host is up with its own request now (held), or it never opened (let go)
+	if _suspended: _ahead_farm = {} # the host has it now (it drops it if it goes before taking it)
+	else: _drop_ahead()
 
 ## Opens a 3D scene above the map through AppRouter: the parcel (dynamic_farm_host) or the Washington Square room. The map's
 ## occlusion colour is set first; the map goes opaque only once the router really pushes the scene (suspend).

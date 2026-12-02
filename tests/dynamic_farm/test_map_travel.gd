@@ -110,6 +110,7 @@ func _run() -> void:
 	await _map()
 	await _loading_backdrop()
 	await _farm_view_preload()
+	await _farm_layout_ahead()
 	print("MAP_TRAVEL checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -488,6 +489,29 @@ func _farm_view_preload() -> void:
 	page._settle_farm_view(false)
 	_check(page._farm_view == null, "C-289: called off, it is let go")
 	page.queue_free(); await process_frame
+	RouterFixture.restore(root, router, real_router)
+
+## C-300: the parcel's layout starts on a worker thread as soon as its data is read (the map's _open_host), none under
+## sync_loads; the map drops it when the parcel does not open from here (the trip called off, the host never up).
+func _farm_layout_ahead() -> void:
+	var Job: GDScript = load("res://modules/dynamic_farm/farm_layout_job.gd")
+	var farm = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/r4/p-5402049.json"))
+	var router := Router.new(); var real_router := RouterFixture.install(root, router)
+	var page := MapPage.new(); root.add_child(page)
+	page._lay_out_ahead(farm)
+	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: no layout ahead under sync_loads")
+	router.sync_loads = false
+	page._lay_out_ahead(farm)
+	_check(Job.waiting() == 1 and page._ahead_farm == farm, "C-300: the parcel's data read, its layout starts at once")
+	page._drop_preload()
+	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: the trip called off, it is dropped")
+	page._lay_out_ahead(farm)
+	page._exit_tree()
+	_check(Job.waiting() == 0, "C-300: the map gone, it is dropped")
+	page.queue_free(); await process_frame
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while Job.orphans() > 0 and Time.get_ticks_msec() < until: await process_frame
+	_check(Job.orphans() == 0, "C-300: the dropped layouts finish and are freed")
 	RouterFixture.restore(root, router, real_router)
 
 ## Waits for the farm scene's threaded load by the clock, not a frame count: headless frames are short, and on a slower
