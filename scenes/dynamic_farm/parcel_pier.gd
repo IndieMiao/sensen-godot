@@ -6,8 +6,8 @@ extends Node3D
 ## round the belvedere to the outer one) and `water_polygon` (the water a line may land in). The whole edge fishes
 ## (the owner on SEN-C-233#50: no single fishing spot, a tap on the water casts): a tap on the water walks the player to
 ## the nearest point of `fish_edge` and casts toward the tap; a tap on the deck walks there; a drag is the floating
-## joystick; two fingers pinch. One player here: other players at the pier are for later (the save holds only this
-## player's line, no spot is held).
+## joystick; two fingers pinch. The save holds only this player's line, no spot is held (C-329: the others at the pier are
+## the room's, below).
 ## Fishing goes through the home's parcel save (store: read / send, as the room's keepers): ParcelFishingPanel and
 ## FishingPresentation (the P0 pond's pose, rod, line, float, landing arc), the walking camera's scale, pitch and yaw
 ## (LOCK-24 ①; panned to frame the cast since C-348). The first visit sends `visit_pier` (the Starter Rod, once); the
@@ -46,6 +46,17 @@ extends Node3D
 ## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
 ## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
 ## key as it folded away).
+## C-329 (SEN-C-305 §2.1; the room service is C-326's): others at the pier. The pier joins its room `df-pier:aquatic_park`
+## (12 a layer, a full one opens the next; P0's toast says so) over the sign-in of the save's API client (ParcelOnline;
+## none with the local stand-in or signed out: the pier is one player's, as it is while the room cannot be reached, with no
+## window over it). The others walk (OnlineCrowd: eight animated rigs, simple figures past them) with their names over their
+## heads (RoomTags, C-327 D-819), and their casts, bites, reels and catches show as P0's pond shows them (the same
+## presentation on their float and line, at the pier's bay). This player's line goes to the room as the panel moves
+## (line_state); a catch stays shown until the player walks or casts again, the room taking it in after 3 s. Shown only:
+## the room never reads or writes the save, and what anyone catches, and the Energy it takes, is still their own save's
+## command (cast_line / reel_line, parcels/fishing.ts); two players may stand on one spot (owner SEN-Q-465). The people
+## capsule left of the place chip (SEN-Q-492 R2) counts this layer, the player too; no HUD key is added. A page over the
+## pier (suspend) leaves the room and comes back into it on resume; leaving the pier leaves it.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -53,6 +64,10 @@ const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
+const ParcelOnline = preload("res://modules/dynamic_farm/parcel_online.gd")
+const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
+const RoomTags = preload("res://scenes/dynamic_farm/parcel_room_tags.gd")
+const PeopleChip = preload("res://scenes/dynamic_farm/parcel_people_chip.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -107,6 +122,10 @@ const SETTLE_FRAMES := 60
 const RECAST_GUARD_MS := 600
 ## C-347: the result's float starts this far above the player's head, as the farm's floats above what gave them.
 const FLOAT_ABOVE := 40.0
+## C-329: the reel's hold and fish go to the room at most this often (P0's pond).
+const LINE_SEND_S := 0.25
+## C-329: the people capsule and the place chip, this far apart (D-819 1A).
+const CHIP_GAP := 8
 
 ## A read of the save (ensure_farm) has finished: whether the farm is in hand.
 signal farm_ready(ok: bool)
@@ -186,6 +205,14 @@ var shore: StaticBody3D
 var _ended_ms := -RECAST_GUARD_MS
 var result_float: UiGainFloat
 var _hud_root: Control
+## C-329: the room (null: one player here), the others in it, their names and the people capsule.
+var online: P0Online
+var crowd: Node3D
+var room_tags: Control
+var people_chip: PanelContainer
+## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
+var _line_sent := {"phase": "none"}
+var _line_left := 0.0
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -204,14 +231,18 @@ func _ready() -> void:
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
 	panel.stowed.connect(_float_result)
+	panel.cast_started.connect(func(): _tell_line(0.0))   # C-329: the cast goes to the room as it starts, its reply or not
 	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
 	# on a toast under the panel's input shield still closes it.
 	panel.opened.connect(func(_site): _dock_toast.call_deferred())
 	(panel.get_node("FishingInputShield") as Control).gui_input.connect(_on_shield_input)
+	_build_crowd()
+	attach_online(ParcelOnline.open(ParcelOnline.client_of(store)))
 	ensure_farm()
 
 func _exit_tree() -> void:
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
+	if online: online.stop()
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
@@ -504,6 +535,9 @@ func _process(dt: float) -> void:
 	if not is_instance_valid(view):
 		actor.set_input(_joy)
 	actor.step(dt)
+	crowd.step(dt, actor.position)
+	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
+	_tell_line(dt)
 	if not plan.is_empty() and not actor.mover.is_moving():
 		var at := Vector2(actor.position.x, actor.position.z)
 		var want := Vector2(plan.origin.x, plan.origin.z)
@@ -944,6 +978,92 @@ func _refresh_energy() -> void:
 	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
 	energy_chip.show_energy(int(e.value), int(e.max), regen, int(ParcelFarm.rules().fishing.cast_energy))
 
+# ---------------------------------------------------------------- the room (C-329)
+## The others at the pier (in the scene's own metres: the room's are the model's) and their names over the HUD.
+func _build_crowd() -> void:
+	var c := OnlineCrowd.new()
+	c.name = "Crowd"
+	c.show_health = false
+	c.world_tags = false
+	# Their floats and lines as this player's own (the walking scale's float and ink line; the bay under the deck).
+	c.fishing_style = {"float_scale": FLOAT_SCALE, "line_px": LINE_PX, "line_color": LINE_INK, "catch_pop": CATCH_POP,
+		"water_y": water_y + 0.02, "remote_landing_y": water_y + 0.11}
+	crowd = c
+	add_child(crowd)
+	room_tags = RoomTags.new()
+	room_tags.crowd = crowd
+	room_tags.camera = cam
+	_hud_root.add_child(room_tags)
+	_hud_root.move_child(room_tags, _pad.get_index() + 1)   # over the scene, under the top bar, the keys and the toasts
+
+## Wires a room connection to the pier and joins the pier's room where the player stands (null: no room, one player here):
+## the crowd, where the player is and what they are doing, and the layer's toast.
+func attach_online(o: P0Online) -> void:
+	online = o
+	if o == null: return
+	o.name = "Room"
+	o.crowd = crowd
+	o.source = func(): return {"position": actor.position, "yaw": atan2(actor.facing().x, actor.facing().z), "action": online_action()}
+	add_child(o)
+	o.joined.connect(_on_joined)
+	o.start(ParcelOnline.PIER_ROOM, Vector2(actor.position.x, actor.position.z))
+
+## Layer 2 and later say so once (P0's toast); a new join (a reconnect too) has no line of ours yet: the one out goes again.
+func _on_joined(info: Dictionary) -> void:
+	_line_sent = {"phase": "none"}
+	_line_left = 0.0
+	var said := P0Online.layer_notice(info)
+	if said != "": toast.show_toast(said, ToastLayer.Severity.INFO)
+
+## The people capsule: this layer's count, the player too, while in the room; hidden otherwise.
+func _refresh_people() -> void:
+	var n := online.members.size() if online != null and online.epoch != 0 else 0
+	people_chip.get_parent().visible = n > 0
+	people_chip.visible = n > 0
+	if n > 0 and people_chip.count != n: people_chip.count = n
+
+## What the room sees the player doing: a line out is fishing_wait, the reel fishing_reel (the others' rigs posed so).
+func online_action() -> String:
+	if is_instance_valid(view) and panel.visible:
+		if panel.phase in REEL_PHASES: return "fishing_reel"
+		if panel.phase in ["casting", "waiting", "hook"]: return "fishing_wait"
+	return "run" if actor.state == "move" else "idle"
+
+## The line to the room: the panel's phase as it changes (its landing with it), the reel's hold and fish at most every
+## LINE_SEND_S, the result with the fish landed, and `none` once the line is in.
+func _tell_line(dt: float) -> void:
+	_refresh_people()
+	if online == null: return
+	_line_left -= dt
+	var line := line_state()
+	if line == _line_sent: return
+	var same_phase := str(line.get("phase", "")) == str(_line_sent.get("phase", ""))
+	if same_phase and _line_left > 0.0: return
+	_line_left = LINE_SEND_S
+	_line_sent = line
+	online.fish(line)
+
+## The line as the others draw it (P0's pond's shape: OnlineCrowd.fishing_snapshot via the server). A settled cast stays
+## told until the player walks or casts again (the panel stows before the others' arc is over); the room takes it in after
+## 3 s. A line brought in (Stop) is `none`.
+func line_state() -> Dictionary:
+	if not is_instance_valid(view) or not panel.visible:
+		if str(_line_sent.get("phase", "")) == "result" and actor.state != "move": return _line_sent
+		return {"phase": "none"}
+	var phase := str(panel.phase)
+	if phase in ["ready", "error"]: return {"phase": "none"}
+	if phase == "settling": phase = "playing"
+	var out := {"phase": phase, "target": [snappedf(panel.landing.x, 0.01), snappedf(panel.landing.z, 0.01)]}
+	if phase == "playing":
+		out["held"] = bool(panel.held)
+		out["fish"] = snappedf(clampf(float(panel.model.get("fish", 0.5)), 0.0, 1.0), 0.05)
+	if phase == "result":
+		var r: Dictionary = panel.last_result()
+		if str(r.get("outcome", "")) == "cancelled": return {"phase": "none"}
+		out["outcome"] = "caught" if str(r.get("outcome", "")) == "caught" else "escaped"
+		if out.outcome == "caught": out["fish_id"] = str(r.get("fish_id", ""))
+	return out
+
 # ---------------------------------------------------------------- leaving
 func leave() -> void:
 	if _leaving: return
@@ -965,11 +1085,13 @@ func suspend() -> void:
 	_suspended = true
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
+	if online: online.hold()
 
 func resume() -> void:
 	_suspended = false
 	if _hud: _hud.show()
 	cam.make_current()
+	if online: online.release()
 
 # ---------------------------------------------------------------- HUD
 func _build_hud() -> void:
@@ -1026,6 +1148,16 @@ func _top_bar() -> HBoxContainer:
 	back.tooltip_text = "Back"
 	back.pressed.connect(leave)
 	bar.add_child(back)
+	# C-329 (SEN-Q-492 R2): the people capsule left of the place chip, on its row, CHIP_GAP from it (shown with the room).
+	var slot := MarginContainer.new()
+	slot.name = "PeopleSlot"
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slot.add_theme_constant_override(&"margin_right", CHIP_GAP - UiTokens.SPACE_S3)
+	slot.visible = false
+	bar.add_child(slot)
+	people_chip = PeopleChip.new()
+	slot.add_child(people_chip)
 	var chip := UiGlassCapsule.new()
 	chip.name = "Place"
 	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER

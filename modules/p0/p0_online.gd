@@ -29,6 +29,9 @@ var player_id := ""
 var access_key := ""   # the demo server's key (P0Session.access_key, SGODOT-232 D1); "" for local playtests
 var version := 0       # P0Session.version, sent as x-p0-version: an old build's handshake gets 426 like its requests (q(74))
 var features := ""     # P0Session.features(), sent as x-p0-features: without save_v7 the handshake gets 426 (SGODOT-397)
+## The dynamic farm's rooms (C-326, /v1/parcels/online): the sign-in token, sent as `authorization: Bearer` in place of
+## every x-p0-* header; "" for P0.
+var bearer := ""
 var outpost := ""
 ## The room kit this client draws there (the outpost's `art`), sent on join (SGODOT-218): the server puts a client that
 ## draws a kit which took a room's place (the market plaza) in that layout's instances, apart from older clients'.
@@ -63,12 +66,12 @@ static func layer_notice(info: Dictionary) -> String:
 	var n := int(info.get("room", 1))
 	return "Layer %d is full · you're in Layer %d" % [n - 1, n] if n > 1 and not bool(info.get("rejoined", false)) else ""
 
-## http://host:3110/v1 → ws://host:3110/v1/p0/online (https → wss).
-static func ws_url(base_url: String) -> String:
+## http://host:3110/v1 → ws://host:3110/v1/p0/online (https → wss); `path` the dynamic farm's /parcels/online (C-326).
+static func ws_url(base_url: String, path := "/p0/online") -> String:
 	var u := base_url.strip_edges().trim_suffix("/")
 	if u.begins_with("https://"): u = "wss://" + u.substr(8)
 	elif u.begins_with("http://"): u = "ws://" + u.substr(7)
-	return u + "/p0/online"
+	return u + path
 
 ## Members of a frame v1 for this epoch ([] for a stale or malformed frame).
 static func decode_frame(data: PackedByteArray, for_epoch: int) -> Array:
@@ -153,12 +156,17 @@ func seat_of(id: int) -> String:
 func _connect() -> void:
 	_reset()
 	socket = WebSocketPeer.new()
+	socket.handshake_headers = handshake_headers()
+	if socket.connect_to_url(url) != OK: _retry()
+
+## The upgrade's headers: P0's player, key, version and features, or the dynamic farm's sign-in token alone.
+func handshake_headers() -> PackedStringArray:
+	if bearer != "": return PackedStringArray(["authorization: Bearer " + bearer])
 	var headers := PackedStringArray(["x-p0-player: " + player_id])
 	if access_key != "": headers.append("x-p0-key: " + access_key)
 	if version > 0: headers.append("x-p0-version: %d" % version)
 	if features != "": headers.append("x-p0-features: " + features)
-	socket.handshake_headers = headers
-	if socket.connect_to_url(url) != OK: _retry()
+	return headers
 
 func _reset() -> void:
 	if connected: connection_changed.emit(false)
@@ -205,7 +213,8 @@ func _process(dt: float) -> void:
 				push_warning("P0Online: %s refused the connection or is unreachable (a demo server needs the right x-p0-key)" % url)
 			socket = null
 			if code == 4001: failed.emit("SESSION_REPLACED")   # another device took over: no reconnect
-			if code == 4001 or code == 4002:
+			if code == 4003: failed.emit("UNAUTHENTICATED")   # C-326: the sign-in token was signed out or expired: sign in first
+			if code == 4001 or code == 4002 or code == 4003:
 				_stopped = true
 				_reset()
 			else: _retry()

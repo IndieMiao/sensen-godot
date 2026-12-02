@@ -8,6 +8,11 @@ const SIT_ACTION := 15
 var show_health := true
 ## Optional (id) -> float: ground height of a member (P0 outposts lift seated players onto their seat).
 var height_of := Callable()
+## The name over each rig's head (Label3D); false when the scene draws the names itself (the dynamic farm's HUD tags, C-329).
+var world_tags := true
+## A remote line's look, set on each FishingPresentation before it is configured (property → value; C-329: the pier's float,
+## line and water heights). Empty: the presentation's defaults (P0's ponds, Journey).
+var fishing_style: Dictionary = {}
 var actors: Dictionary = {}
 ## Peer ids speaking now (P0 voice, SGODOT-383 §3): their name tag goes primary green while they do.
 var speaking: Dictionary = {}
@@ -149,6 +154,7 @@ func step(delta: float, local_position: Vector3) -> void:
 				if is_instance_valid(entry.get("fishing_view")) and int(entry.fishing_view.remote_state.get("sequence", -1)) != int(fishing.sequence): _stop_fishing(entry)
 				if not is_instance_valid(entry.get("fishing_view")):
 					entry.fishing_view = FishingPresentation.new()
+					for key in fishing_style: entry.fishing_view.set(key, fishing_style[key])
 					add_child(entry.fishing_view)
 					entry.fishing_view.configure_remote(fishing, entry.root, entry.rig, get_viewport().get_camera_3d())
 				else: entry.fishing_view.remote_state = fishing
@@ -242,5 +248,6 @@ func _new_rig() -> Dictionary:
 	label.pixel_size = .006
 	label.position.y = 1.8
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.visible = world_tags
 	root.add_child(label)
 	return {"id": -1, "root": root, "rig": rig, "label": label, "animation": "", "outfit_key": ""}
