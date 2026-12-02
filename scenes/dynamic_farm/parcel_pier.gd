@@ -1097,6 +1097,7 @@ func _attach_safety(o: P0Online) -> void:
 	if safety != null: return
 	var s: Control = RoomSafety.new()
 	_hud_root.add_child(s)   # over the scene, the names, the top bar and the keys
+	s.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)   # C-380: its drawers over the gesture bar, as the square's
 	s.setup(o, SafetyApi.new(online_client), Entry.PIER.short)
 	safety = s
 	people_pressed.connect(_open_people)

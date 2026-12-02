@@ -51,6 +51,11 @@ var transport := Callable()
 ## physics_ticks_per_second (8 / 60 s), so at 3 frames a second 10 s of deltas took about 25 s and a standing
 ## player's connection went silent past the server's 30 s idle limit.
 var clock := Callable()
+## C-380 (the pier's V-1346: a player who never left was gone from the roster for about 17 s): the room's own log lines,
+## each led by this tag — joined, roster, peer, left (ids only), a closed socket and its code, a reset and whom it dropped,
+## and a pause over STALL_MS between two polls. "" logs nothing (P0's rooms); the dynamic farm's rooms set it.
+var trace := ""
+const STALL_MS := 2000
 var socket: WebSocketPeer
 var connected := false
 var epoch := 0
@@ -66,6 +71,10 @@ var _attempt := 0
 var _stopped := true
 var _last: Dictionary = {}
 var _last_tick := -1
+## C-380: this join's roster is in. The server sends one roster, right after `joined`; from then on only `left` takes a
+## member out — a later roster in the same join only adds and updates, it never drops someone no `left` was sent for.
+var _roster_in := false
+var _polled_at := -1
 
 ## Layer 2 and later say so once (SGODOT-227 28c0580b; the user, 11-02: a room is a "Layer" to the player): the toast
 ## for a join, "" for Layer 1 and a reconnect to the layer just left. Outposts and ponds alike.
@@ -114,6 +123,7 @@ func join_message() -> Dictionary:
 
 ## Leaves the room on purpose (no reconnect, no seat kept); the socket keeps polling until the close completes.
 func stop() -> void:
+	_log("stop")
 	_stopped = true
 	if socket and socket.get_ready_state() == WebSocketPeer.STATE_OPEN:
 		_send({"t": "leave"})
@@ -177,10 +187,12 @@ func handshake_headers() -> PackedStringArray:
 
 func _reset() -> void:
 	if connected: connection_changed.emit(false)
+	if not members.is_empty(): _log("reset dropped=%s" % [_ids(members)])
 	connected = false
 	epoch = 0
 	self_id = 0
 	members.clear()
+	_roster_in = false
 	_last = {}
 	_last_tick = -1
 	_ping_at = -1
@@ -192,6 +204,10 @@ func _retry() -> void:
 	_attempt += 1
 
 func _process(dt: float) -> void:
+	if trace != "":
+		var now_ms := _now_ms()
+		if _polled_at >= 0 and now_ms - _polled_at > STALL_MS: _log("stall ms=%d" % (now_ms - _polled_at))
+		_polled_at = now_ms
 	if _stopped:
 		if socket:   # finish the close handshake
 			socket.poll()
@@ -217,6 +233,7 @@ func _process(dt: float) -> void:
 			_tick(dt)
 		WebSocketPeer.STATE_CLOSED:
 			var code := socket.get_close_code()
+			_log("closed code=%d connected=%s" % [code, connected])
 			if not connected and _attempt == 0:   # the handshake failed: a wrong demo key (401) looks like this too
 				push_warning("P0Online: %s refused the connection or is unreachable (a demo server needs the right x-p0-key)" % url)
 			socket = null
@@ -257,17 +274,30 @@ func _message(text: String) -> void:
 			room = int(m.room)
 			_last = {}
 			_last_tick = -1
+			_roster_in = false
+			_log("joined room=%d self=%d epoch=%d" % [room, self_id, epoch])
 			joined.emit(m)
 		"roster":
-			members.clear()
-			for member in m.get("members", []): members[int(member.id)] = member
+			var listed := {}
+			for member in m.get("members", []):
+				if member is Dictionary: listed[int(member.id)] = member
+			if _roster_in:   # not expected in a join: nobody is dropped without their `left`
+				var kept := _ids(members).filter(func(id): return not listed.has(id))
+				_log("roster again ids=%s kept=%s" % [_ids(listed), kept])
+			else:
+				members.clear()
+				_log("roster ids=%s" % [_ids(listed)])
+			members.merge(listed, true)
+			_roster_in = true
 			_roster()
 		"peer":
-			var member: Dictionary = m.get("member", {})
-			if not member.is_empty():
+			var member = m.get("member")
+			if member is Dictionary and not member.is_empty():
 				members[int(member.id)] = member
+				_log("peer id=%d" % int(member.id))
 				_roster()
 		"left":
+			_log("left id=%d known=%s" % [int(m.id), members.has(int(m.id))])
 			members.erase(int(m.id))
 			_roster()
 		"seat":
@@ -304,6 +334,15 @@ func _roster() -> void:
 	for id in members:
 		if int(id) != self_id: others[int(id)] = members[id]
 	crowd.call("roster", others)
+
+## C-380: one line of the room's log (`trace` set): "<trace> <what>", ids only, never a name or a handle.
+func _log(what: String) -> void:
+	if trace != "": print("%s %s %s" % [trace, outpost, what])
+
+static func _ids(of: Dictionary) -> Array:
+	var out := of.keys().map(func(id): return int(id))
+	out.sort()
+	return out
 
 func _send(message: Dictionary) -> void:
 	if transport.is_valid(): transport.call(message)

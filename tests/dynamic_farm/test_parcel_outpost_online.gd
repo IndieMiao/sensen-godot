@@ -252,6 +252,8 @@ func _run() -> void:
 		"joined, the room's Block / Report layer sits in its HUD on this connection")
 	_check(real != null and real.is_open() and real.people != null and real.people.title.text == "Washington Square · Layer 2",
 		"the pill's tap opens the people drawer (SEN-C-330), `Washington Square · Layer 2`")
+	_check(real != null and is_equal_approx(real.safe_bottom, RO.safe_bottom(room._view().y)) and is_equal_approx(real.people.safe_bottom, real.safe_bottom),
+		"C-380: its drawer over the gesture bar, from the rooms' shared inset (as the pier's)")
 	_check(room.is_back_navigation_locked() and not real.is_open() and not room._leaving, "Android Back closes the drawer, the room stays")
 	var safety := Safety.new()
 	room.safety = safety

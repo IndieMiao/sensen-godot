@@ -173,10 +173,7 @@ func room_toast(text: String, _break_at_dot := false) -> void:
 	_toasts.show_toast(text, ToastLayer.Severity.INFO)
 
 func _safe_bottom() -> float:
-	var win := DisplayServer.window_get_size()
-	if win.y <= 0: return 0.0
-	var safe := DisplayServer.get_display_safe_area()
-	return maxf(0.0, float(win.y - safe.end.y)) * _view().y / float(win.y)
+	return RoomOnline.safe_bottom(_view().y)
 
 func _process(dt: float) -> void:
 	p0_frame({}, dt)
