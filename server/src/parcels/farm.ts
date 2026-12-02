@@ -262,8 +262,8 @@ export interface FarmContext {
    */
   geometry?: ParcelGeometry;
   /**
-   * C-354：服务端按 geometry 自己摆的院子格局（yard.ts planYard）。有 geometry 时必须带：这批命令开头把存档的 yard 换成它，
-   * 放建筑、开垦不压的杂物和清杂物认的杂物都按它，不再按客户端进农场时报的。
+   * C-354：服务端按 geometry 自己摆的院子格局（yard.ts planYard）。有 geometry 时必须带：放建筑、开垦不压的杂物和清杂物认的
+   * 杂物都按它，不再按客户端进农场时报的；存档里已有格局的，这批命令开头换成它（没有的不写，见 applyFarmCommands）。
    */
   yard?: YardMap;
   /**
@@ -627,13 +627,13 @@ function overlapped(s: ParcelFarmState, cells: string[], except?: number): strin
  * 一栋建筑能不能放在它记的位置、朝向上（place_building 和 C-229 move_building 共用）：外框不出格子上限（OUT_OF_BOUNDS），
  * 不压别的建筑（BUILDING_OVERLAP，移动时不算它自己 except），不压开垦格和作物（CELL_OCCUPIED）。能放返回 null。
  */
-function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, geometry?: ParcelGeometry): { code: string; detail?: Record<string, unknown> } | null {
+function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, ctx?: FarmContext): { code: string; detail?: Record<string, unknown> } | null {
   const [x1, y1] = farCorner(building);
   if (x1 >= MAX_COORD || y1 >= MAX_COORD) return { code: 'OUT_OF_BOUNDS' };
   const f = footprint(building);
   // C-37：先看在不在核心区（同客户端 OUTSIDE 在 TAKEN 之前）。
-  if (geometry) {
-    const outside = groundRefusal(s, geometry, f);
+  if (ctx?.geometry) {
+    const outside = groundRefusal(s, ctx, f);
     if (outside?.code === 'NOT_CORE') return outside;
   }
   const overlap = overlapped(s, f, except);
@@ -642,20 +642,21 @@ function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, geom
   // C-307：刷出来的东西也不能压（先清掉）。
   const covered = [...s.tilled, ...Object.keys(s.crops), ...Object.keys(s.wild ?? {})].filter(cell => mine.has(cell));
   if (covered.length) return { code: 'CELL_OCCUPIED', detail: { cells: [...new Set(covered)].sort() } };
-  return groundRefusal(s, geometry, f);
+  return groundRefusal(s, ctx, f);
 }
 
 /**
  * C-37（Q-40 住宅、Q-39 开垦）：cells 能不能拿来盖建筑或开垦，只在服务端有这块地的几何时查：都在核心区（NOT_CORE），
- * 不压没清的院子原有杂物（OBSTACLE，按存档的院子格局 yard.props，清过的不算；C-354 起有几何时这批开头已换成服务端摆的），
+ * 不压没清的院子原有杂物（OBSTACLE，清过的不算；C-354 起按服务端摆的 ctx.yard，不按存档里客户端报的），
  * 不在保护通道上（ON_PATH）。
  * 顺序同客户端（farm_building.gd reason、parcel_space.gd till_refusal：先核心区、再占用、再通道）。能用返回 null。
  */
-function groundRefusal(s: ParcelFarmState, geometry: ParcelGeometry | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
+function groundRefusal(s: ParcelFarmState, ctx: FarmContext | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
+  const geometry = ctx?.geometry;
   if (!geometry) return null;
   const outside = cells.filter(cell => !(cellFlags(geometry, cell) & CORE));
   if (outside.length) return { code: 'NOT_CORE', detail: { cells: outside.sort() } };
-  const props = obstacleCells(s);
+  const props = obstacleCells(s, ctx!.yard);
   const blocked = cells.filter(cell => props.has(cell));
   if (blocked.length) return { code: 'OBSTACLE', detail: { cells: blocked.sort() } };
   const path = cells.filter(cell => cellFlags(geometry, cell) & PATH);
@@ -675,10 +676,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   const eco = rules.economy;
   settleEnergy(rules, s, now);
   settleBoard(rules, s, now);
-  // C-354：有地块几何时院子格局用服务端摆的（不同才换，刷新按换过的结算）。
+  // C-354：有地块几何时放建筑、开垦、清杂物按服务端摆的格局核对。存档里已有格局（0.4.8 起的客户端报过，资源刷新按它算）的
+  // 换成服务端的；没有的（0.4.7 及更早的客户端，C-307：没报过格局的存档不刷新）不写进去，免得旧客户端的存档开始刷新。
   if (ctx?.geometry) {
     if (!ctx.yard) throw new Error('FarmContext.geometry without its yard');
-    if (JSON.stringify(s.yard) !== JSON.stringify(ctx.yard)) s.yard = parseYard(ctx.yard)!;
+    if (s.yard && JSON.stringify(s.yard) !== JSON.stringify(ctx.yard)) s.yard = parseYard(ctx.yard)!;
   }
   // C-307：刷新和空耕地退回补到 now（地块编号来自 token 查到的那一行；没有 ctx 时不刷）。
   if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
@@ -716,7 +718,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           rotation: c.rotation ?? 0, built_at: now };
         if (rule.livestock) building.animals = [...rule.livestock.animals];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
-        const spot = spotRefusal(s, building, undefined, ctx?.geometry);
+        const spot = spotRefusal(s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
         take(s.bag, rule.blueprint, 1);
         for (const [item, need] of Object.entries(rule.materials ?? {})) take(s.bag, item, need);
@@ -729,7 +731,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const moved = { ...b, x: c.x, y: c.y, rotation: c.rotation };
-        const spot = spotRefusal(s, moved, b.id, ctx?.geometry);
+        const spot = spotRefusal(s, moved, b.id, ctx);
         if (spot) return fail(spot.code, spot.detail);
         b.x = c.x;
         b.y = c.y;
@@ -762,7 +764,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // C-354：有地块几何时格子要是服务端摆的一件杂物的编号格（NO_OBSTACLE），报了种类的要对得上（OBSTACLE_MISMATCH）；
         // 不报种类的旧客户端照旧（不给掉落）。
         if (ctx?.geometry) {
-          const prop = s.yard!.props.find(([x, y]) => `${x},${y}` === c.cell);
+          const prop = ctx.yard!.props.find(([x, y]) => `${x},${y}` === c.cell);
           if (!prop) return fail('NO_OBSTACLE', { cell: c.cell });
           if (c.role !== undefined && c.role !== prop[4]) return fail('OBSTACLE_MISMATCH', { role: prop[4] });
         }
@@ -798,7 +800,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.tilled.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         {
           // C-37（Q-39）：只在核心区的合法空格开垦：外围、地块外、没清的原有杂物、保护通道上拒绝。
-          const ground = groundRefusal(s, ctx?.geometry, [c.cell]);
+          const ground = groundRefusal(s, ctx, [c.cell]);
           if (ground) return fail(ground.code, ground.detail);
         }
         if ((refused = pay())) return refused;

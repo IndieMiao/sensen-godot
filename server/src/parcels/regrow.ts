@@ -310,14 +310,13 @@ function pruneWild(s: ParcelFarmState, yard: Yard, buildings: Set<string>): bool
 
 /**
  * C-37：存档里院子格局（yard）的原有杂物中还没清的占的格（清掉的按杂物编号那一格记在 cleared）；没报过格局的存档为空。
- * C-354：有地块几何的命令批开头已把 yard 换成服务端摆的（farm.ts）。
- * 放建筑、开垦不能压这些格（farm.ts groundRefusal）。
+ * 放建筑、开垦不能压这些格（farm.ts groundRefusal）。C-354：有地块几何时 farm.ts 传服务端摆的 yard，不用存档里的。
  */
-export function obstacleCells(s: ParcelFarmState): Set<string> {
+export function obstacleCells(s: ParcelFarmState, yard: YardMap | undefined = s.yard): Set<string> {
   const out = new Set<string>();
-  if (!s.yard) return out;
+  if (!yard) return out;
   const cleared = new Set(s.cleared);
-  for (const [x, y, size] of s.yard.props) {
+  for (const [x, y, size] of yard.props) {
     if (cleared.has(key(x, y))) continue;
     for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) out.add(key(x + dx, y + dy));
   }

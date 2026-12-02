@@ -502,12 +502,22 @@ describe('routes with the parcel geometry (C-37)', () => {
     expect(enter.statusCode).toBe(200);
     const yard = planYard(narrowGeo, yardRecipe);
     expect(enter.json().parcel.farm.yard).toEqual(yard);
-    // A malformed reported yard is still malformed; no yard at all also gets the server's.
+    // A malformed reported yard is still malformed.
     expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t), payload: { dataset_version: R8, yard: { v: 2 } } })).statusCode).toBe(400);
+    // V-1272: a 0.4.7 or older client reports no yard; its save keeps none (C-307: no yard, no refresh), even after a
+    // spatial command, while its building and tilling are still held to the server yard.
     const t2 = await token(app);
     await claim(app, t2, { dataset_version: R8, parcel_id: BIG_ID });
-    const plain = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: {} });
-    expect(plain.json().parcel.farm.yard).toEqual(planYard(bigGeo, yardRecipe));
+    const plain = await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: { dataset_version: R8 } });
+    expect(plain.json().parcel.farm.yard).toBeUndefined();
+    const [bx, by] = planYard(bigGeo, yardRecipe).props.find(p => p[4] === 'stone')!;
+    const old = (commands: unknown[], v: number) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t2), payload: { base_version: v, commands } });
+    const onStone = await old([{ type: 'till', cell: `${bx},${by}` }], plain.json().parcel.farm_version);
+    expect([onStone.statusCode, onStone.json().code]).toEqual([422, 'OBSTACLE']);
+    const tilled = await old([{ type: 'till', cell: firstCell(bigGeo, freeCore(bigGeo)) }], plain.json().parcel.farm_version);
+    expect(tilled.statusCode).toBe(200);
+    expect(tilled.json().parcel.farm.yard).toBeUndefined();
+    expect((await app.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: bearer(t2), payload: {} })).json().parcel.farm.yard).toBeUndefined();
     // Clearing goes by that yard: a stone by its cell and role, not a cell the yard has no prop on.
     const [sx, sy] = yard.props.find(p => p[4] === 'stone')!;
     const send = (commands: unknown[], v: number) => app.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: bearer(t), payload: { base_version: v, commands } });

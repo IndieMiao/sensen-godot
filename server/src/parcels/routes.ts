@@ -246,8 +246,9 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
    * C-209：同一次写入里拆掉 C-202 之前的旧牛棚并退还（retireDraftBuildings），退的东西不算进 gift。
    * C-307：请求体可带 yard（院子格局，regrow.ts）：和这次写入后认领所在的数据集一致（dataset_version 就是它）时存进存档，
    * 和存档里的不一样才换；同一次写入里把资源刷新和空耕地退回补到现在（settleFarm）。不成形的 yard 400 SCHEMA。
-   * C-354：有地块几何时不再采用请求里的 yard（仍核格式），存的是服务端按这次写入后认领所在数据集的几何自己摆的（yard.ts）；
-   * 取不到几何（503 那种故障）或数据集里没有这块地时这次不动存档里的格局，下次进入再换。没有几何来源时与以前一样。
+   * C-354：有地块几何时不再采用请求里的 yard（仍核格式），存的是服务端按这次写入后认领所在数据集的几何自己摆的（yard.ts），
+   * 只在请求带了 yard 或存档里已有格局时存（不报格局的旧客户端存档不刷新，C-307）；取不到几何（503 那种故障）或数据集里没有
+   * 这块地时这次不动存档里的格局，下次进入再换。没有几何来源时与以前一样。
    */
   app.post('/v1/parcels/mine/enter', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
@@ -307,10 +308,11 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       const topped = grant(deps.rules, gifted ?? farm, at);
       if (topped) for (const [id, n] of Object.entries(topped.gift)) gift[id] = (gift[id] ?? 0) + n;
       // C-307：格局按这次的数据集存；刷新和空耕地退回补到现在。
-      // C-354：有地块几何时只存服务端摆的（几何就是这次写入后这块地所在数据集的那一份才存），客户端报的不用。
+      // C-354：有地块几何时只存服务端摆的（几何就是这次写入后这块地所在数据集的那一份才存），客户端报的不用；而且只在这次报了
+      // 格局（0.4.8 起的客户端）或存档里已有格局时存，0.4.7 及更早的客户端不报，存档照旧没有格局、不刷新（C-307）。
       const settled = withEconomy(topped?.state ?? gifted ?? farm);
       let regrown = false;
-      const keep = geo ? (landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id ? serverYard : null)
+      const keep = geo ? (landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id && (yard || settled.yard) ? serverYard : null)
         : yard && dataset === want ? yard : null;
       if (keep && JSON.stringify(settled.yard) !== JSON.stringify(keep)) {
         settled.yard = parseYard(keep)!;

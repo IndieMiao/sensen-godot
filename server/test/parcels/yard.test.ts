@@ -141,6 +141,26 @@ describe('farm commands with the server yard (C-354)', () => {
     expect(out.state.yard).not.toBe(yard);
   });
 
+  it('V-1272: a save without a yard (0.4.7 and older clients) is checked against the server yard but keeps none, so it never refreshes', () => {
+    const plain = farm({ regrow: { at: 0, from: 0 } });
+    delete plain.yard;
+    expect(apply(plain, [{ type: 'till', cell: stone }])).toMatchObject({ ok: false, code: 'OBSTACLE' });
+    expect(apply(plain, [{ type: 'clear_obstacle', cell: stone, role: 'tree' }])).toMatchObject({ ok: false, code: 'OBSTACLE_MISMATCH' });
+    const first = apply(plain, [{ type: 'clear_obstacle', cell: stone, role: 'stone' }]);
+    if (!first.ok) throw new Error(first.code);
+    expect(first.state.yard).toBeUndefined();
+    // Three days of batches later (spatial or not), nothing has grown in the yard.
+    let state = first.state;
+    for (let day = 1; day <= 3; day++) {
+      const out = applyFarmCommands(rules, state, day === 1 ? [{ type: 'till', cell: stone }] : [{ type: 'sell', item: 'crop_carrot', count: 1 }],
+        T0 + day * 86_400_000, ctx);
+      if (!out.ok) throw new Error(out.code);
+      state = out.state;
+    }
+    expect(state.yard).toBeUndefined();
+    expect(Object.keys(state.wild ?? {})).toHaveLength(0);
+  });
+
   it('clears a prop by its anchor cell and its role: the drop by the server role, once', () => {
     const out = apply(farm(), [{ type: 'clear_obstacle', cell: `${tx},${ty}`, role: 'tree' }, { type: 'clear_obstacle', cell: stone, role: 'stone' }]);
     if (!out.ok) throw new Error(out.code);
