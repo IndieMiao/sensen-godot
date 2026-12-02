@@ -46,28 +46,32 @@ extends Node3D
 ## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
 ## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
 ## key as it folded away).
-## C-329 (SEN-C-305 §2.1; the room service is C-326's): others at the pier. The pier joins its room `df-pier:aquatic_park`
-## (12 a layer, a full one opens the next; P0's toast says so) over the sign-in of the save's API client (ParcelOnline;
-## none with the local stand-in or signed out: the pier is one player's, as it is while the room cannot be reached, with no
-## window over it). The others walk (OnlineCrowd: eight animated rigs, simple figures past them) with their names over their
-## heads (RoomTags, C-327 D-819), and their casts, bites, reels and catches show as P0's pond shows them (the same
-## presentation on their float and line, at the pier's bay). This player's line goes to the room as the panel moves
-## (line_state); a catch stays shown until the player walks or casts again, the room taking it in after 3 s. Shown only:
-## the room never reads or writes the save, and what anyone catches, and the Energy it takes, is still their own save's
-## command (cast_line / reel_line, parcels/fishing.ts); two players may stand on one spot (owner SEN-Q-465). The people
-## capsule left of the place chip (SEN-Q-492 R2) counts this layer, the player too; no HUD key is added. A page over the
-## pier (suspend) leaves the room and comes back into it on resume; leaving the pier leaves it.
+## C-351 (the owner on SEN-Q-534 ③; SEN-C-298 §2.4): the presentation plays SEN-C-349's splash at the float (waiting and
+## reeling rings; the bite, lift, breach and escape one-offs) with the game's own sounds (SPLASH_SOUNDS), and keeps the
+## reel's gauge off the splash's rings. Rules, Energy, the catch and the server are as they were.
+## C-329 (SEN-C-305 §2.1; the room service is C-326's, the client pieces C-328's parcel_room_online.gd): others at the
+## pier. Signed in (the save's API client with a token), the pier joins its room `df-pier:aquatic_park` (12 a layer, a full
+## one opens the next; P0's toast says so); no account, or the room out of reach: the pier is one player's, no window over
+## it. The others walk (OnlineCrowd: eight animated rigs, simple figures past them) with their names over their heads (the
+## shared NameTags, over the pier's world hints: the read's spinner and the catch's line), and their casts, bites, reels
+## and catches show as P0's pond shows them, on the pier's float and ink line at its bay (OnlineCrowd.fishing_style). This
+## player's line goes to the room as the panel moves (line_state); a catch stays shown until the player walks or casts
+## again, the room taking it in after 3 s. Shown only: the room never reads or writes the save, and what anyone catches,
+## and the Energy it takes, is still their own save's command (cast_line / reel_line, parcels/fishing.ts); two players may
+## stand on one spot (owner SEN-Q-465). The shared people pill sits left of the place chip (SEN-Q-492 R2); no HUD key is
+## added. A page over the pier (suspend) leaves the room and comes back into it on resume; leaving the pier leaves it. As
+## the Washington Square room, it leaves SEN-C-330 `online`, `crowd`, `people_pressed` (the pill's tap) and `safety`
+## (pick(screen) -> bool takes a scene tap first; close() once the pier is left).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
+const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
-const ParcelOnline = preload("res://modules/dynamic_farm/parcel_online.gd")
+const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
-const RoomTags = preload("res://scenes/dynamic_farm/parcel_room_tags.gd")
-const PeopleChip = preload("res://scenes/dynamic_farm/parcel_people_chip.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -106,6 +110,21 @@ const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
 const LINE_INK := Color("#2F3A33B3")
+## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
+## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
+## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
+## churn, the breach's rush of water or the line's snap: those moments are silent (C-351's delivery lists them).
+const SPLASH_SOUNDS := {"bite": "pluck_pop", "lift": "rustle", "breach": "item_pickup", "escape": "pluck_pop"}
+## C-359 (C-351#29, V-1243): under GL Compatibility each cast had two more single-frame stalls (120–150 ms on the emulator)
+## than without the splash, at its first rings and its first spray: the splash's scene and shaders were freed with each
+## cast's last splash and built again at the next. The landing's white ring (FishingPresentation's own material, new
+## each cast) is built again each cast too; without the splash that falls in the cast's first frame, with it on its own
+## at the landing. The pier holds the scene and one ring material (handed to each cast) while it stands, and on the way
+## in draws one emitter and one ring unseen for a couple of frames (FishingSplash.warm) so their shaders are built before
+## the first cast.
+const SPLASH_SCENE := "res://assets/dynamic_farm/fishing_splash/fishing_splash.tscn"
+## Where the warming emitter sits, in front of the pier camera (its local -Z), well inside its near and far planes.
+const SPLASH_WARM_AT := Vector3(0, 0, -2.0)
 ## The stand-in pier (no SEN-C-233 model): a deck 2.4 m wide and 16 m long out from the entrance, water round it.
 const STAND_IN_WATER_Y := -1.45
 ## Reading the save (C-256): a slow device's first frames after the trip stall past ApiClient's 10 s, and Godot's
@@ -124,11 +143,15 @@ const RECAST_GUARD_MS := 600
 const FLOAT_ABOVE := 40.0
 ## C-329: the reel's hold and fish go to the room at most this often (P0's pond).
 const LINE_SEND_S := 0.25
-## C-329: the people capsule and the place chip, this far apart (D-819 1A).
-const CHIP_GAP := 8
+## C-329: the pier's room (C-326; assets/farm/data/dynamic_farm.json `online.rooms`).
+const ROOM_ID := "df-pier:aquatic_park"
+## C-329: the people pill and the place chip, this far apart (D-819 1A).
+const PILL_GAP := 8
 
 ## A read of the save (ensure_farm) has finished: whether the farm is in hand.
 signal farm_ready(ok: bool)
+## C-329: the people pill's tap (SEN-C-330's drawer).
+signal people_pressed
 
 var store: RefCounted
 var parcel_id := ""
@@ -153,6 +176,13 @@ var actor: P0Actor
 var cam: Camera3D
 var panel: PierPanel
 var view: FishingPresentation
+## C-351: what the fishing splash and its sounds did, in order, across casts (FishingPresentation.fx_log; for tests).
+var fishing_fx_log: Array = []
+## C-359: the fishing splash on (the game); off only for a measurement's control (set before the pier enters the tree).
+var splash_fx := true
+## C-359: the splash's scene and a landing ring's material, held while the pier stands (null with the splash off).
+var splash_scene: PackedScene
+var ring_material: StandardMaterial3D
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
@@ -205,11 +235,17 @@ var shore: StaticBody3D
 var _ended_ms := -RECAST_GUARD_MS
 var result_float: UiGainFloat
 var _hud_root: Control
-## C-329: the room (null: one player here), the others in it, their names and the people capsule.
+## C-329: the signed-in ApiClient the room joins with (null or no token: no room); the room (null: one player here), the
+## others in it, their names, the people pill, and the layer of world hints the names draw over.
+var online_client: ApiClient
 var online: P0Online
 var crowd: Node3D
-var room_tags: Control
-var people_chip: PanelContainer
+var player_tags: RoomOnline.NameTags
+var people_pill: RoomOnline.PeoplePill
+var world_hints: Control
+## SEN-C-330's safety layer (Block / Report): pick(screen: Vector2) -> bool takes a scene tap first; close() when the pier
+## is left. null until it is wired.
+var safety: Object
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
@@ -217,12 +253,15 @@ var _line_left := 0.0
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
+	var client = args.get("client", store.get("client") if store != null and "client" in store else null)
+	online_client = client as ApiClient if client is ApiClient else null
 
 func _ready() -> void:
 	name = "ParcelPier"
 	_locale = TranslationServer.get_locale()
 	TranslationServer.set_locale("en")
 	_build_world()
+	_warm_splash()
 	_build_walk()
 	_build_actor()
 	_build_hud()
@@ -237,12 +276,13 @@ func _ready() -> void:
 	panel.opened.connect(func(_site): _dock_toast.call_deferred())
 	(panel.get_node("FishingInputShield") as Control).gui_input.connect(_on_shield_input)
 	_build_crowd()
-	attach_online(ParcelOnline.open(ParcelOnline.client_of(store)))
+	if RoomOnline.can_join(online_client): attach_online(RoomOnline.connection(online_client))
 	ensure_farm()
 
 func _exit_tree() -> void:
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
 	if online: online.stop()
+	_close_safety()
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
@@ -281,6 +321,29 @@ func _build_world() -> void:
 		read_contours(pier)
 		add_child(pier)
 	_build_shore()
+
+## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
+## until their shaders are built; they go once done (or with the pier).
+func _warm_splash() -> void:
+	if not splash_fx: return
+	splash_scene = load(SPLASH_SCENE) as PackedScene
+	ring_material = FishingPresentation.landing_ring_material()
+	var warm := Node3D.new()
+	warm.name = "FishingWarm"
+	cam.add_child(warm)
+	warm.position = SPLASH_WARM_AT
+	var ring := MeshInstance3D.new()
+	ring.name = "Ring"
+	ring.mesh = TorusMesh.new()
+	ring.material_override = ring_material
+	ring_material.albedo_color.a = 0.0   # unseen; each cast's presentation sets it every frame it shows the ring
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	warm.add_child(ring)
+	var fx := splash_scene.instantiate() as Node3D
+	fx.name = "Splash"
+	warm.add_child(fx)
+	fx.connect("warmed", warm.queue_free)
+	fx.call("warm")
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:
@@ -536,6 +599,7 @@ func _process(dt: float) -> void:
 		actor.set_input(_joy)
 	actor.step(dt)
 	crowd.step(dt, actor.position)
+	player_tags.step(crowd, cam, Callable())
 	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
 	_tell_line(dt)
 	if not plan.is_empty() and not actor.mover.is_moving():
@@ -720,6 +784,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		if double and not _leaving: p0_recenter()
 		return false
 	if _leaving or busy: return false
+	if safety != null and bool(safety.call("pick", screen)): return true   # SEN-C-330: the name card took the tap
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
@@ -779,6 +844,14 @@ func _begin_fishing() -> void:
 	view.line_color = LINE_INK
 	view.catch_pop = CATCH_POP
 	view.water_y = water_y + 0.02
+	view.splash_fx = splash_fx
+	view.splash_scene = splash_scene
+	view.ring_material = ring_material
+	view.splash_water_y = water_y
+	view.fx_log = fishing_fx_log
+	view.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
+	view.sfx_pitch_jitter = float(GatherFx.common().get("sfx_pitch_jitter", 0.06))
+	for moment: String in SPLASH_SOUNDS: view.splash_sounds[moment] = GatherFx.sound(str(SPLASH_SOUNDS[moment]))
 	add_child(view)
 	panel.landing = p.target
 	panel.site_id = "aquatic_park"   # the presentation looks for a FishingWater of this name (the bay has none)
@@ -838,7 +911,7 @@ func _float_result(line: Dictionary) -> void:
 	result_float = UiGainFloat.new(str(line.text), UiGainFloat.Tone.ITEM, line.get("icon") as Texture2D)
 	result_float.name = "FishingResult"
 	result_float.theme = UiKit.theme()
-	_hud_root.add_child(result_float)
+	world_hints.add_child(result_float)
 	result_float.play(Vector2(box.get_center().x, box.position.y - FLOAT_ABOVE))
 	if str(line.get("refusal", "")) != "": toast.show_toast(str(line.refusal), ToastLayer.Severity.REFUSED)
 
@@ -984,17 +1057,11 @@ func _build_crowd() -> void:
 	var c := OnlineCrowd.new()
 	c.name = "Crowd"
 	c.show_health = false
-	c.world_tags = false
 	# Their floats and lines as this player's own (the walking scale's float and ink line; the bay under the deck).
 	c.fishing_style = {"float_scale": FLOAT_SCALE, "line_px": LINE_PX, "line_color": LINE_INK, "catch_pop": CATCH_POP,
 		"water_y": water_y + 0.02, "remote_landing_y": water_y + 0.11}
 	crowd = c
 	add_child(crowd)
-	room_tags = RoomTags.new()
-	room_tags.crowd = crowd
-	room_tags.camera = cam
-	_hud_root.add_child(room_tags)
-	_hud_root.move_child(room_tags, _pad.get_index() + 1)   # over the scene, under the top bar, the keys and the toasts
 
 ## Wires a room connection to the pier and joins the pier's room where the player stands (null: no room, one player here):
 ## the crowd, where the player is and what they are doing, and the layer's toast.
@@ -1006,7 +1073,7 @@ func attach_online(o: P0Online) -> void:
 	o.source = func(): return {"position": actor.position, "yaw": atan2(actor.facing().x, actor.facing().z), "action": online_action()}
 	add_child(o)
 	o.joined.connect(_on_joined)
-	o.start(ParcelOnline.PIER_ROOM, Vector2(actor.position.x, actor.position.z))
+	o.start(ROOM_ID, Vector2(actor.position.x, actor.position.z))
 
 ## Layer 2 and later say so once (P0's toast); a new join (a reconnect too) has no line of ours yet: the one out goes again.
 func _on_joined(info: Dictionary) -> void:
@@ -1015,12 +1082,16 @@ func _on_joined(info: Dictionary) -> void:
 	var said := P0Online.layer_notice(info)
 	if said != "": toast.show_toast(said, ToastLayer.Severity.INFO)
 
-## The people capsule: this layer's count, the player too, while in the room; hidden otherwise.
+## The people pill: this layer's count, the player too, while in the room; hidden otherwise.
 func _refresh_people() -> void:
-	var n := online.members.size() if online != null and online.epoch != 0 else 0
-	people_chip.get_parent().visible = n > 0
-	people_chip.visible = n > 0
-	if n > 0 and people_chip.count != n: people_chip.count = n
+	var n := RoomOnline.people_count(online)
+	people_pill.get_parent().visible = n > 0
+	people_pill.set_count(n)
+
+func _close_safety() -> void:
+	var s := safety
+	safety = null
+	if s != null: s.call("close")
 
 ## What the room sees the player doing: a line out is fishing_wait, the reel fishing_reel (the others' rigs posed so).
 func online_action() -> String:
@@ -1070,6 +1141,7 @@ func leave() -> void:
 	if is_instance_valid(view) and panel.visible:
 		await panel.close()
 	_leaving = true
+	_close_safety()
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.top_instance() == self: router.pop_instance()
 
@@ -1111,6 +1183,15 @@ func _build_hud() -> void:
 	_pad.set("pier", self)
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_pad)
+	# C-329: the world hints over the scene (the read's spinner, the catch's line over the head), then the other players'
+	# names over them (C-328's NameTags: a name is never under a hint), then the bar, the keys and the toasts.
+	world_hints = Control.new()
+	world_hints.name = "WorldHints"
+	world_hints.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	world_hints.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(world_hints)
+	player_tags = RoomOnline.NameTags.new()
+	root.add_child(player_tags)
 	_top = _top_bar()
 	root.add_child(_top)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
@@ -1127,7 +1208,7 @@ func _build_hud() -> void:
 	wait_spinner = UiSpinner.new()
 	wait_spinner.name = "ReadWait"
 	wait_spinner.visible = false
-	root.add_child(wait_spinner)
+	world_hints.add_child(wait_spinner)
 	toast = ToastLayer.new()
 	toast.name = "Toasts"
 	root.add_child(toast)
@@ -1148,16 +1229,18 @@ func _top_bar() -> HBoxContainer:
 	back.tooltip_text = "Back"
 	back.pressed.connect(leave)
 	bar.add_child(back)
-	# C-329 (SEN-Q-492 R2): the people capsule left of the place chip, on its row, CHIP_GAP from it (shown with the room).
+	# C-329 (SEN-Q-492 R2): the shared people pill left of the place chip, on its row, PILL_GAP from it (shown with the
+	# room); its tap is people_pressed (SEN-C-330's drawer).
 	var slot := MarginContainer.new()
 	slot.name = "PeopleSlot"
 	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	slot.add_theme_constant_override(&"margin_right", CHIP_GAP - UiTokens.SPACE_S3)
+	slot.add_theme_constant_override(&"margin_right", PILL_GAP - UiTokens.SPACE_S3)
 	slot.visible = false
 	bar.add_child(slot)
-	people_chip = PeopleChip.new()
-	slot.add_child(people_chip)
+	people_pill = RoomOnline.PeoplePill.new()
+	people_pill.pressed.connect(func(): people_pressed.emit())
+	slot.add_child(people_pill)
 	var chip := UiGlassCapsule.new()
 	chip.name = "Place"
 	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER

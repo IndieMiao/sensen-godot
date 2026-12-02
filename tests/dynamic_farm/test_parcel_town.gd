@@ -145,12 +145,34 @@ func _open(who: String, store: RefCounted) -> Control:
 	for i in 4: await process_frame
 	return town
 
+## C-370: the UI motion running now, held still (paused) so a check can step it by exact times, not by frames that a busy
+## host stretches. Tweens begun after this keep their own clock. A held tween leaves the list as it finishes.
+func _hold_motion() -> Array:
+	var held := get_processed_tweens().filter(func(tw: Tween): return tw.is_valid() and tw.is_running())
+	for tw: Tween in held:
+		tw.pause()
+		var gone: WeakRef = weakref(tw)   # not the tween itself: a killed one never finishes, and would hold itself
+		tw.finished.connect(func(): held.erase(gone.get_ref()), CONNECT_ONE_SHOT)
+	return held
+
+## The held motion moves on by `secs` (callbacks at their times, as in play).
+func _step_motion(held: Array, secs: float) -> void:
+	for tw: Tween in held.duplicate():
+		if tw.is_valid(): tw.custom_step(secs)
+
+## What is still going plays on by itself (the list let go: its tweens' `finished` hooks hold it).
+func _release_motion(held: Array) -> void:
+	for tw: Tween in held:
+		if tw.is_valid(): tw.play()
+	held.clear()
+
 func _market() -> void:
 	var store := _store_with({"crop_carrot": 3, "wood": 1, "seed_carrot": 2})
 	var read: Dictionary = store.read()
 	_check(read.ok and read.farm_version == 3 and not read.farm.bag.has("hoe_starter"), "read() does not enter the farm (no gift)")
 	var town := await _open(Town.MARKET, store)
 	_check(town.card != null and town.card.title == "Market · Jasmine", "Jasmine greets")
+	_arched(town.card, "Jasmine")
 	_check(town.card.line == Town.LINES.intro, "first meeting: the coin introduction")
 	_check(town.met(Town.MARKET), "the introduction is remembered")
 	town.close()
@@ -175,17 +197,24 @@ func _market() -> void:
 	await town.sell("crop_carrot", 2)
 	_check(town.farm.coins == 36 and not town.farm.bag.has("crop_carrot") and counter.sellable() == ["wood"], "Sell All: 36 coins, no carrots left")
 	# C-211 MS-15: the sold-out card folds away in its place (clipped, shrinking), the carrot's grid icon fades.
+	# C-370: the fold (200) and the icon's fade (120) run on the motion clock, held from the sale and stepped 0.1 s, then 0.25 s
+	# more; wall-clock timers raced them, so one slow frame on a busy host had them over before the "…folding" look.
+	var motion := _hold_motion()
 	var fold: Control = counter._fold
 	var ghost: Control = counter.find_child("SoldGhost", true, false)
 	_check(fold != null and fold.clip_contents and counter.sheet.get_parent() == fold and fold.get_index() == sheet_at
 		and ghost != null, "sold out: the card folds in its place, the carrot's icon fades")
+	_check(fold != null and fold.has_meta(&"_ui_fold") and motion.has(fold.get_meta(&"_ui_fold")) and motion.size() >= 2,
+		"…the fold and the icon's fade are held on the motion clock (%d tweens)" % motion.size())
 	await process_frame
 	_check(is_instance_valid(ghost) and ghost.size.x <= 64.0 and ghost.global_position.y > counter.sheet.get_global_rect().position.y,
 		"…the icon where its cell was, not stretched over the drawer (%s)" % (ghost.get_global_rect() if is_instance_valid(ghost) else Rect2()))
-	await create_timer(0.1).timeout
+	_step_motion(motion, 0.1)
 	_check(is_instance_valid(fold) and fold.custom_minimum_size.y < counter.sheet.size.y and fold.custom_minimum_size.y > 0.0,
-		"…folding (%.0f of %.0f)" % [fold.custom_minimum_size.y, counter.sheet.size.y])
-	await create_timer(0.25).timeout
+		"…folding (%.0f of %.0f)" % [fold.custom_minimum_size.y if is_instance_valid(fold) else -1.0, counter.sheet.size.y])
+	_step_motion(motion, 0.25)
+	_release_motion(motion)
+	await process_frame   # the fold and the icon are freed at the frame's end
 	_check(counter._fold == null and not counter.sheet.is_open() and counter.sheet.get_parent() == counter.body
 		and counter.sheet.get_index() == sheet_at and counter.sheet.modulate.a == 1.0 and counter.find_child("SoldGhost", true, false) == null,
 		"folded: the card is closed, back in its place for the next pick")
@@ -315,6 +344,7 @@ func _carpenter() -> void:
 	var store := _store_with({"crop_carrot": 1})
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.card.title == "Carpenter · Scott", "Scott greets")
+	_arched(town.card, "Scott")
 	_check(town.card.line == Town.LINES.scott_wait and not town.keys.has("take"), "no blueprint before a sale")
 	town.close()
 	await process_frame
@@ -334,6 +364,19 @@ func _carpenter() -> void:
 	_check(town.card.line == Town.LINES.scott_done and store.read().farm.bag.blueprint_coop == 1, "kept after reopening")
 	town.close()
 	await process_frame
+
+## SEN-C-369 (LOCK-16 review): the greeting's portrait keeps its 96 × 112 at 4 / -28 and its top is a half circle as wide
+## as it is: the corners above the circle's centre are cut, the foot and the sides below it are not.
+func _arched(card: Control, who: String) -> void:
+	var p := card.find_child("Portrait", false, false) as TextureRect
+	_check(p != null and p.size == Vector2(96, 112) and p.position == Vector2(4, -28), "%s's portrait keeps its size and place" % who)
+	_check(p != null and p.material == UiNpcCard.arch_mask(), "%s's portrait is drawn through the arch mask" % who)
+	_check(UiNpcCard.arch_mask().get_shader_parameter(&"box") == Vector2(96, 112), "the mask is the portrait's size")
+	_check(not UiNpcCard.in_arch(Vector2(2, 2)) and not UiNpcCard.in_arch(Vector2(94, 2)) and not UiNpcCard.in_arch(Vector2(6, 20)),
+		"the top corners are cut")
+	_check(UiNpcCard.in_arch(Vector2(48, 0.5)) and UiNpcCard.in_arch(Vector2(48, 48)) and UiNpcCard.in_arch(Vector2(0.5, 48)),
+		"the circle's top, centre and side are kept")
+	_check(UiNpcCard.in_arch(Vector2(0.5, 111.5)) and UiNpcCard.in_arch(Vector2(95.5, 111.5)), "the foot's corners stay square")
 
 ## C-152: Scott's Upgrade Farm opens the sheet; Upgrade pays the next level, the sheet moves on to the one after, a toast
 ## names the level (and Lv3's well blueprint); short, the key shows the gap and the store refuses; kept after reopening.

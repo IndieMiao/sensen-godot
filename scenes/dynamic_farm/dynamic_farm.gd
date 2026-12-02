@@ -6,6 +6,10 @@ signal preview_error(message: String)
 signal back_requested
 ## An approach (C-73) ended: "ok", "unreachable" or "cancelled".
 signal approach_finished(result: String)
+## The layout's worker task has finished (_off_main).
+signal _task_done
+## A frame has been drawn since _next_stage asked for one.
+signal _stage_drawn
 
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
@@ -107,6 +111,10 @@ const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const LOAD_LIMIT_S := 15.0
 ## One frame adds at most this much to the loading time: the first frame after a stall is not seconds of loading.
 const LOAD_FRAME_CAP_S := 0.25
+## setup's args key (C-289): true lays the parcel out on a worker thread (_off_main); the host sets it.
+const STAGED_BUILD := "staged_build"
+## Development only (C-289): the layout takes this much longer (ms), standing in for a slow device.
+const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 ## The top bar's second row, the one-line place bar (C-186, C-185 §3.1 B): its drawn height.
 const PLACE_ROW_H := float(UiTokens.SIZE_HUD_PLACE_H)
 ## C-186: ‹ and the task button take 40 wide in the clay row (Ø36 discs, 44 high), so the row keeps in 360.
@@ -163,6 +171,21 @@ var _overview := false
 var _started_ms := 0
 ## Loading time so far in drawn frames (LOAD_LIMIT_S).
 var _loading_s := 0.0
+## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first).
+var _task := -1
+var _task_out := []
+## _next_stage waits for _process (the next drawn frame).
+var _stage_waiting := false
+## What the layout made still waiting for its frame (_next_stage), freed if the scene goes first.
+var _unplaced := {}
+## Parts put in the scene hidden, shown a few a frame from the next stage on (_place), and what they are drawn with
+## that has been shown once already (_show_placed).
+var _hidden: Array[Node3D] = []
+var _shown_looks := {}
+## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
+## leaving never waits for one on the main thread.
+static var _orphan_tasks: Array = []
+static var _reaper := Callable()
 var _clip := ""
 var _summary := {}
 var _hint: Label
@@ -211,6 +234,7 @@ func setup(args: Dictionary) -> void:
 
 func _ready() -> void:
 	_started_ms = Time.get_ticks_msec()
+	_mark("ready")
 	_build_ui()
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	if (_args.get("preview_only") != true and _args.get("own_parcel") != true) or not _args.get("farm") is Dictionary:
@@ -227,39 +251,64 @@ func _ready() -> void:
 	if not _walk.clear_position(_walk.position):
 		_fail("This farm has no safe arrival point.")
 		return
-	_plan = Scenery.plan(_data,_walk)
+	_mark("layout")
+	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
+	var avatar := get_tree().root.get_node_or_null("Avatar")
+	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
+	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
+	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
+		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
+		int(ProjectSettings.get_setting(LAYOUT_DELAY_SETTING, 0))))
+	if laid.is_empty():
+		_fail("This farm preview could not be opened.")
+		return
+	_plan = laid.plan
 	if not _plan.ok:
 		_fail(_plan.error)
 		return
-	Shade.enforce_budget(_plan,_data,_walk)
-	_ground = Ground.build(_data,_walk,_plan.recipe,true,Shade.can_widen(_plan,_data,_walk),
-		1.0 if bool(_args.get("original_slope_material",false)) else 0.65)
-	add_child(_ground)
-	_ground_paint = GroundPaint.new(_data)
+	for mark: Array in laid.marks: load_marks.append(mark)
+	_mark("laid")
+	var art: Dictionary = laid.art
+	var core_art: Dictionary = laid.core_art
+	if not art.ok or not core_art.ok:
+		_free_laid(laid)
+		_fail(str(art.get("error", "")) if not art.ok else str(core_art.get("error", "This farm preview could not be opened.")))
+		return
+	_setup_world()
+	_focus = _walk.position
+	_place_camera()
+	# The sky's and the sun's first draw, the ground's, then the scenery's, each in frames of their own (_next_stage,
+	# _place).
+	_unplaced = {"ground": laid.ground, "meadow": laid.meadow, "art": art, "core_art": core_art}
+	await _next_stage()
+	if _failed:
+		_free_laid(laid)
+		return
+	_mark("ground")
+	_ground = laid.ground
+	_place(_ground)
+	_ground_paint = laid.paint
 	for chunk: Dictionary in _ground.get_meta("shade_chunks"):
 		for part: MeshInstance3D in chunk.meshes:
 			part.material_override.set_shader_parameter("field_mask", _ground_paint.texture)
 	_placement_grid = _ground.find_children("CoreGrid_*", "MeshInstance3D", false, false)
-	add_child(Fieldkit.meadow(_data, _walk))
-	var art := Scenery.build(_plan,_walk,_plan.recipe)
-	if not art.ok:
-		_fail(art.error)
+	_mark("ground_in")
+	_unplaced = {"meadow": laid.meadow, "art": art, "core_art": core_art}
+	await _next_stage()
+	_unplaced = {}
+	if _failed:
+		_free_laid(laid)
 		return
+	_mark("scenery")
+	_place(laid.meadow)
 	_props = art.root
-	add_child(_props)
-	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
-	# and trees still block through the shared model-fitted profiles (Q-16).
-	var core_art := Scenery.build(_plan.core_obstacles, _walk, _plan.recipe)
-	if not core_art.ok:
-		_fail(core_art.error)
-		return
+	_place(_props)
 	core_art.root.name = "CoreObstacles"
-	add_child(core_art.root)
+	_place(core_art.root)
 	if _args.get("own_parcel") == true:
 		_farming = Farming.new()
 		_farming.name = "ParcelFarming"
 		add_child(_farming)
-	_setup_world()
 	_shade = Shade.new()
 	add_child(_shade)
 	_shade.setup(_ground,_props,_plan,_data,_walk)
@@ -275,10 +324,16 @@ func _ready() -> void:
 	_actor.name = "PreviewPlayer"
 	_actor.position = _walk.position
 	add_child(_actor)
-	var avatar := get_tree().root.get_node_or_null("Avatar")
+	_mark("scenery_in")
+	await _next_stage()
+	if _failed: return
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
+	while avatar.has_method("rig_warming") and avatar.rig_warming():
+		await _next_stage()
+		if _failed: return
+	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
 	_rig.rotation.y = PI
@@ -293,6 +348,7 @@ func _ready() -> void:
 	_focus = _actor.position
 	_place_camera()
 	_facing = Vector3(_camera.global_basis.z.x, 0, _camera.global_basis.z.z).normalized()
+	_mark("rig_in")
 	if _farming != null:
 		var store = _args.get("farm_store")
 		if not store is RefCounted or not store.has_method("enter") or not store.has_method("send"):
@@ -300,9 +356,22 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
+		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
+		await _next_stage()
+		if _failed: return
+		_mark("farming_setup")
 		_farming.setup(_data, _walk, {"plan": _plan.core_obstacles, "root": core_art.root, "proxies": core_art.proxies, "recipe": _plan.recipe,
 			"drawn": core_art.drawn}, store, _canvas,
-			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
+			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn}, not _staged())
+		_mark("farming_in")
+		if _staged():
+			# Its save asked for now, read while the last frames are drawn (it opens when the scene is up).
+			_farming.prefetch_enter()
+			# Its controls (their first layout and text) in a frame of their own.
+			await _next_stage()
+			if _failed: return
+			_mark("farming_ui")
+			_farming.build_ui(_canvas)
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
 		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
@@ -323,6 +392,7 @@ func _ready() -> void:
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
+	_mark("built")
 	_summary = {"schema":4,"dataset":_data.dataset_version,"block_id":_data.block_id,
 		"core_cells":_data.counts.core,"extension_cells":_data.counts.extension,
 		"protected_cells":_data.protected.size(),"reserved_placement_cells":_walk.reserved.size(),
@@ -345,6 +415,112 @@ func _ready() -> void:
 		"triangles":_edge_plan.get("triangles",0),"batches":_edge_plan.get("batches",0),
 		"layout_sha256":_edge_plan.get("layout_sha256",""),"covered_cells":_edge_plan.get("covered_cells",0),
 		"perimeter_cells":_edge_plan.get("perimeter_cells",0),"clusters":_edge_plan.get("clusters",[]).size()}
+
+## The parcel's scenery plan, its ground and its path paint, meadow and scenery art: most of the build (about 1.3 s of a
+## desktop's main thread, many seconds of an emulator's; on a phone's first entry the art's models are also read and
+## recoloured here, C-289 W-1001), made out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
+static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, delay_ms: int) -> Dictionary:
+	if delay_ms > 0: OS.delay_msec(delay_ms)
+	var plan := Scenery.plan(data, walk)
+	if not plan.ok: return {"plan": plan}
+	Shade.enforce_budget(plan, data, walk)
+	# The load's stages as _mark keeps them (no pipeline count off the main thread).
+	var marks := [["planned", Time.get_ticks_usec(), null]]
+	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
+		"meadow": Fieldkit.meadow(data, walk), "marks": marks}
+	# The ground's path paint (a 256² image walked cell by cell: about 0.2 s of a tablet's main thread, C-289).
+	laid.paint = GroundPaint.new(data)
+	marks.append(["ground_built", Time.get_ticks_usec(), null])
+	laid.art = Scenery.build(plan, walk, plan.recipe)
+	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
+	# and trees still block through the shared model-fitted profiles (Q-16).
+	laid.core_art = Scenery.build(plan.core_obstacles, walk, plan.recipe) if laid.art.ok else {"ok": false}
+	marks.append(["art_built", Time.get_ticks_usec(), null])
+	return laid
+
+## Frees what a layout made that never went into the scene.
+static func _free_laid(laid) -> void:
+	if not laid is Dictionary: return
+	for value in laid.values():
+		var node = value.get("root") if value is Dictionary else value
+		if node is Node and is_instance_valid(node) and not node.is_inside_tree(): node.free()
+
+## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
+## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
+## directly). Not under the Compatibility renderer, where AppRouter loads on the main thread too (sync_loads).
+## {} when the work failed.
+func _off_main(work: Callable) -> Dictionary:
+	if not _staged():
+		return work.call()
+	var out := []
+	_task_out = out
+	_task = WorkerThreadPool.add_task(func(): out.append(work.call()), false, "Dynamic farm layout")
+	await _task_done
+	_task_out = []
+	return out[0] if not out.is_empty() and out[0] is Dictionary else {}
+
+func _staged() -> bool:
+	return _args.get(STAGED_BUILD) == true and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+## C-289 (W-1001: a phone's first entry stalled seconds after the layout): for the host (_staged), waits for the next
+## drawn frame, so the farm's first draw and its set-up each take a frame of their own and the loading layer moves in
+## between; else goes straight on (one frame, as before). A scene gone meanwhile is never resumed.
+func _next_stage() -> void:
+	if not _staged(): return
+	_stage_waiting = true
+	await _stage_drawn
+	while not _hidden.is_empty():
+		_show_placed()
+		_stage_waiting = true
+		await _stage_drawn
+
+## C-289 (W-1001 V-1113): puts `node` in the scene; for the host (_staged) its parts are hidden and shown by the next
+## stage a few a frame (_show_placed). The first draw of a material is the costly one: while the pipeline cache has
+## not got it yet (an install's first entry), 0.15–0.35 s of a tablet's main thread for each, so a frame brings in at
+## most one new one. Else shown at once. Parts hidden of themselves stay hidden.
+func _place(node: Node3D) -> void:
+	add_child(node)
+	if not _staged(): return
+	for part in node.get_children():
+		if part is Node3D and part.visible:
+			part.visible = false
+			_hidden.append(part)
+
+## Shows the hidden parts drawn only with what has been shown already, and the first one bringing something new.
+func _show_placed() -> void:
+	var waiting: Array[Node3D] = []
+	var brought := false
+	for part in _hidden:
+		if not is_instance_valid(part): continue
+		var looks := _looks(part)
+		var fresh := looks.any(func(look: String) -> bool: return not _shown_looks.has(look))
+		if fresh and brought:
+			waiting.append(part)
+			continue
+		if fresh:
+			brought = true
+			for look in looks: _shown_looks[look] = true
+		part.visible = true
+	_hidden = waiting
+
+## What `part` is drawn with, as far as its pipelines go: each mesh's kind (instanced or not, casting shadows or not)
+## and shader (a ShaderMaterial's) or material.
+static func _looks(part: Node3D) -> Array[String]:
+	var looks: Array[String] = []
+	var drawn: Array = part.find_children("*", "GeometryInstance3D", true, false)
+	if part is GeometryInstance3D: drawn.append(part)
+	for geometry: GeometryInstance3D in drawn:
+		var mesh: Mesh = geometry.multimesh.mesh if geometry is MultiMeshInstance3D and geometry.multimesh != null \
+			else geometry.mesh if geometry is MeshInstance3D else null
+		var materials: Array = [geometry.material_override]
+		if materials[0] == null and mesh != null:
+			materials = range(mesh.get_surface_count()).map(func(i: int): return geometry.get_active_material(i) \
+				if geometry is MeshInstance3D else mesh.surface_get_material(i))
+		for material in materials:
+			var source: Object = material.shader if material is ShaderMaterial and material.shader != null else material
+			var id := source.get_instance_id() if source != null else 0
+			looks.append("%s %d %d" % [geometry.get_class(), id, geometry.cast_shadow])
+	return looks
 
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
@@ -966,15 +1142,43 @@ func _setup_world() -> void:
 	_camera.make_current()
 	_normal_size = CameraRules.close_view_size(get_viewport().get_visible_rect().size) * CameraRules.P0_VIEW_K
 
+## C-289 (W-1001: a phone's first entry still stalled after the layout): where the opening's time goes, for the host's
+## PARCEL_LOAD line: [stage, µs (Time.get_ticks_usec), pipelines compiled so far], from _ready on.
+var load_marks: Array = []
+
+func _mark(stage: String) -> void:
+	var pipelines := 0
+	for monitor in [Performance.PIPELINE_COMPILATIONS_CANVAS, Performance.PIPELINE_COMPILATIONS_MESH,
+			Performance.PIPELINE_COMPILATIONS_SURFACE, Performance.PIPELINE_COMPILATIONS_DRAW,
+			Performance.PIPELINE_COMPILATIONS_SPECIALIZATION]:
+		pipelines += int(Performance.get_monitor(monitor))
+	load_marks.append([stage, Time.get_ticks_usec(), pipelines])
+
+## C-289: still loading, for the host's loading layer: not ready yet, or one's own parcel still reading its save.
+func loading() -> bool:
+	if _failed: return false
+	return not _ready_sent or (_farming != null and not _farming.loaded() and not _farming.unavailable)
+
 func _on_avatar_ready(_config) -> void:
 	# The merged body, or its parts shown separately while an unusable read back is retried (C-248).
 	if not MergedAssembler.shows_body(_rig.skeleton):
 		_fail("The player appearance is incomplete.")
 		return
 	_avatar_loaded = true
+	_mark("avatar")
 	_play("idle")
 
 func _process(delta: float) -> void:
+	if _task >= 0:
+		if not WorkerThreadPool.is_task_completed(_task): return
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_task_done.emit()
+		return
+	if _stage_waiting:
+		_stage_waiting = false
+		_stage_drawn.emit()
+		return
 	if _failed or _suspended or _walk == null: return
 	if _clouds != null:
 		_cloud_drift += CLOUD_DRIFT * delta
@@ -982,11 +1186,13 @@ func _process(delta: float) -> void:
 	if not _ready_sent:
 		if _avatar_loaded and _shade.complete:
 			_ready_sent = true
+			_mark("up")
 			_summary.shadows = _shade.metrics.duplicate(true)
 			_summary.ready_ms = Time.get_ticks_msec() - _started_ms
 			preview_ready.emit(_summary.duplicate(true))
-			# Only once the scene is up: building it stalls the main thread for seconds, and an
-			# HTTP request started during that stall times out (V-123).
+			# Only once the scene is up: building it in one frame stalls the main thread for seconds, and an
+			# HTTP request started during that stall times out (V-123). Built for the host, frame by frame, its save
+			# was already asked for after the farm's set-up (prefetch_enter).
 			if _farming != null: _farming.enter()
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
@@ -1077,9 +1283,11 @@ func open_cottage() -> void:
 	if reached != "ok" or _suspended: return
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null: return
+	# C-353: the bag's blueprint pictures drawn as the farm's book draws them (cell_m); C-358: its materials named by the
+	# farm's own table (item_names).
 	var room: Node = router.push_instance(COTTAGE, {"store": _farming.store, "parcel_id": _data.block_id, "farm": _farming.farm,
 		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0),
-		"cell_m": _walk.cell_m})   # C-353: the bag's blueprint pictures drawn as the farm's book draws them
+		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
 
 func show_house() -> void:
@@ -1795,6 +2003,27 @@ func _notification(what: int) -> void:
 		if _controls != null: _controls.reset()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
+	elif what == NOTIFICATION_PREDELETE and not _unplaced.is_empty():
+		_free_laid(_unplaced)
+	elif what == NOTIFICATION_PREDELETE and _task >= 0:
+		# Gone while the layout is worked out (Back, Retry): its task is left to finish, and the ground it made freed then.
+		_orphan_tasks.append([_task, _task_out])
+		_task = -1
+		var tree := Engine.get_main_loop() as SceneTree
+		if not _reaper.is_valid(): _reaper = Callable(get_script(), &"_reap_orphans")
+		if tree != null and not tree.process_frame.is_connected(_reaper): tree.process_frame.connect(_reaper)
+
+## Takes the orphaned layouts that have finished (their tasks waited for, their ground freed); stops once none is left.
+static func _reap_orphans() -> void:
+	for i in range(_orphan_tasks.size() - 1, -1, -1):
+		var entry: Array = _orphan_tasks[i]
+		if not WorkerThreadPool.is_task_completed(entry[0]): continue
+		WorkerThreadPool.wait_for_task_completion(entry[0])
+		for laid in entry[1]: _free_laid(laid)
+		_orphan_tasks.remove_at(i)
+	var tree := Engine.get_main_loop() as SceneTree
+	if _orphan_tasks.is_empty() and tree != null and tree.process_frame.is_connected(_reaper):
+		tree.process_frame.disconnect(_reaper)
 
 func _fail(message: String) -> void:
 	if _failed: return

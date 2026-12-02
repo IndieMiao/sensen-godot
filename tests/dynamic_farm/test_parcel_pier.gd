@@ -39,7 +39,9 @@ const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_pier"
+## C-361: this run's saves, a directory per process (and one per _flaky tag beside it): runs of these files side by side on
+## one machine (the project's worktrees share user://) no longer clear each other's saves. _finish removes them.
+var DIR := "user://test_parcel_pier_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## The thumb key's and the hint line's English (P0FishingPanel's words, C-232#28).
 ## C-347: no Again (a settled cast stows).
@@ -131,6 +133,41 @@ func _until(done: Callable, budget_s: float, each := Callable()) -> void:
 		if each.is_valid(): each.call()
 		await process_frame
 		played += root.get_process_delta_time()
+
+## C-361: for a reel that must get away, the band kept on the half of the gauge away from the fish: held (rising to the
+## top) while the fish is in the lower half, let go (sinking to the bottom) while it is in the upper half. Holding only
+## while the fish is below the band, as these tests did, can land it: the bar pinned at an end, a fish turning near that
+## end stays inside a tier-1 band (0.34 wide) long enough — about 1 seed in 120 with the input read every step, about 1
+## in 25 when a frame plays several steps on one input (CI's slower frames). The cast's seed comes from the save's clock,
+## so it is another every run: the escaped reels failed now and then on CI. _away_checks: this input never lands one.
+static func away_from(model: Dictionary) -> bool:
+	return float(model.get("fish", 0.5)) < 0.5
+
+## Seeds per tier for _away_checks.
+const AWAY_SEEDS := 128
+
+## C-361: away_from lets a plain reel on every tier get away with the Starter Rod (the pier tests' rod), on AWAY_SEEDS
+## seeds from the cast's rule, its input read every step or once per frame of the most steps a frame plays (the capped
+## process delta, SlowFrames).
+func _away_checks() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	var step_s := float(f.reel.step_ms) / 1000.0
+	var most := ceili(float(Engine.max_physics_steps_per_frame + 1) / Engine.physics_ticks_per_second / step_s)
+	for rarity: String in f.reel.tiers:
+		var tier := Fishing.reel_tier(f, int(rarity), Fishing.rod_of(f, "rod_starter"))
+		for every: int in [1, most]:
+			var landed := 0
+			var top := 0.0
+			for i in AWAY_SEEDS:
+				var s := Fishing.initial(f, Fishing.cast_seed(PARCEL, T0 + i * 7919, 2 + i))
+				var held := false
+				while s.outcome == "playing":
+					if int(s.step) % every == 0: held = away_from(s)
+					Fishing.step(f, s, held, tier)
+					top = maxf(top, float(s.progress))
+				if s.outcome != "escaped": landed += 1
+			_check(landed == 0, "C-361: tier %s, the input read every %d step(s): the band kept away, all %d reels get away (%d landed, progress at most %.2f)"
+				% [rarity, every, AWAY_SEEDS, landed, top])
 
 ## The save's read in game time at most: READ_TRIES tries, each after up to SETTLE_FRAMES frames (each at most the capped
 ## delta, max_physics_steps_per_frame + 1 physics steps) and READ_RETRY_S apart, and the gift's reply.
@@ -227,16 +264,24 @@ func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 
-func _run() -> void:
-	_clean()
-	_start = Time.get_ticks_msec()
-	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+## The _flaky directories this run made (_finish removes them with DIR).
+var _dirs: Array[String] = []
+
+## With PARCEL_PIER_FRAME_MS set, every frame sleeps that long (SlowFrames): a loaded machine's slow frames.
+func _slow_frames() -> void:
 	var slow := int(OS.get_environment("PARCEL_PIER_FRAME_MS"))
 	if slow > 0:
 		var frames := SlowFrames.new()
 		frames.ms = slow
 		root.add_child(frames)
 		print("slow frames: +%d ms each" % slow)
+
+func _run() -> void:
+	_clean()
+	_start = Time.get_ticks_msec()
+	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	_slow_frames()
+	_away_checks()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
@@ -461,10 +506,10 @@ func _escaped_reel() -> void:
 	_check(pier.panel.phase == "hook" and not pier.panel._sure, "escaped: a plain bite (%s)" % pier.panel.phase)
 	pier.panel._action()
 	var lines := {}
-	# The reel played the wrong way every frame (held while the fish is below the bar, let go while above): it gets away.
+	# The band kept away from the fish every frame (away_from, C-361): it gets away whatever the cast's seed.
 	var against := func() -> void:
 		var m: Dictionary = pier.panel.model
-		if pier.panel.phase == "playing" and m.has("fish"): pier.panel.held = float(m.fish) < float(m.bar)
+		if pier.panel.phase == "playing" and m.has("fish"): pier.panel.held = away_from(m)
 		if pier.panel.phase == "settling": lines[pier.panel._status.text] = true
 	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, against)
 	var P = pier.panel
@@ -511,6 +556,14 @@ func _island_front() -> void:
 		var chosen := Vector2(float(want.spot[0]), float(want.spot[1]))
 		_check(is_equal_approx(float(field[pier.bp.world_to_cell(Vector3(chosen.x, 0, chosen.y))]) + float(rule.tap_weight) * chosen.distance_to(t), best),
 			"island front: the best spot by C-297's rule (%s)" % [want.spot])
+	# C-361: in the default view, before the cast: once the panel opens the fishing framing eases the view toward the
+	# player and the float, by as much as the frames until it closes play (at 100 ms a frame the island's grass left it).
+	for at: Vector3 in [Vector3(-2.5, 0.0, 12.0), Vector3(2.5, 0.0, 12.5)]:   # the island's grass either side of its steps
+		var land: Vector2 = pier.cam.unproject_position(at)
+		_check(view.has_point(land), "island front: its land %s is on screen (%s)" % [at, land])
+		var before: Vector3 = pier.actor.position
+		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
+			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
 	_check(pier.tap_scene(screen), "island front: the tap is taken")
 	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
 	var cast = Fishing.fishing_of(pier.farm.fishing).cast
@@ -518,12 +571,6 @@ func _island_front() -> void:
 		"island front: walked there and cast, the save took the spot (%s, %s)" % [pier.panel.phase, cast.get("spot") if cast is Dictionary else null])
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
-	for at: Vector3 in [Vector3(-2.5, 0.0, 12.0), Vector3(2.5, 0.0, 12.5)]:   # the island's grass either side of its steps
-		var land: Vector2 = pier.cam.unproject_position(at)
-		_check(view.has_point(land), "island front: its land %s is on screen (%s)" % [at, land])
-		var before: Vector3 = pier.actor.position
-		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
-			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
 	await _drop(pier)
 	root.size = size
 
@@ -593,6 +640,7 @@ func _stows(pier: Node3D, tag: String, text: String, fish: String, stow_s: float
 ## A fresh save (no gift yet) behind a FlakyStore in its own directory.
 func _flaky(tag: String) -> FlakyStore:
 	var dir := DIR + "_" + tag
+	if not dir in _dirs: _dirs.append(dir)
 	DirAccess.make_dir_recursive_absolute(dir)
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	var store := LocalStore.new(PARCEL, dir)
@@ -848,5 +896,8 @@ func _two_spots(pier: Node3D) -> Array:
 
 func _finish(router: Node, real_router: Node) -> void:
 	RouterFixture.restore(root, router, real_router)
+	for dir: String in _dirs + [DIR]:
+		for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+		DirAccess.remove_absolute(dir)
 	print("%s checks=%d failures=%d" % [summary, checks, failures])
 	quit(1 if failures else 0)

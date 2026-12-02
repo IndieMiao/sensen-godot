@@ -142,10 +142,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            99,
-                                            208,
-                                            17,
-                                            24
+                                            100,
+                                            217,
+                                            12,
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": "x3"
@@ -173,10 +173,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            178,
-                                            208,
-                                            26,
-                                            24
+                                            182,
+                                            217,
+                                            18,
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": "x20"
@@ -195,10 +195,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            291,
-                                            208,
+                                            287,
+                                            217,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -217,10 +217,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            115,
-                                            308,
+                                            111,
+                                            317,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -239,10 +239,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            203,
-                                            308,
+                                            199,
+                                            317,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -261,10 +261,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            291,
-                                            308,
+                                            287,
+                                            317,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -283,10 +283,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            115,
-                                            408,
+                                            111,
+                                            417,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -305,10 +305,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            203,
-                                            408,
+                                            199,
+                                            417,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""
@@ -327,10 +327,10 @@
                                         {
                                           "type": "Label",
                                           "rect": [
-                                            291,
-                                            408,
+                                            287,
+                                            417,
                                             1,
-                                            24
+                                            15
                                           ],
                                           "variation": "TypeMicro",
                                           "text": ""

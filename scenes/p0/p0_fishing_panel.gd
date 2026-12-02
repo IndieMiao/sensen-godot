@@ -33,6 +33,9 @@ var player_rect := Rect2()
 const GAUGE_GAP := 28.0
 const GAUGE_EDGE := 8.0
 const GAUGE_CLEAR := 8.0
+## SEN-C-351: a screen rect (viewport px) the gauge keeps off as well as the player's box: the dynamic farm's pier puts its
+## reel splash's rings here. None (no area) elsewhere: the gauge goes as before.
+var gauge_avoid := Rect2()
 
 func _ready() -> void:
 	super._ready()
@@ -88,22 +91,49 @@ func _place_gauge() -> void:
 	var origin := _root.global_position
 	var anchor := _world_anchor - origin
 	var body := Rect2(player_rect.position - origin, player_rect.size).grow(GAUGE_CLEAR)
-	_gauge.position = gauge_spot(anchor, body, _gauge.size, _root.size.x, _gauge_rows())
+	var avoid := Rect2(gauge_avoid.position - origin, gauge_avoid.size) if gauge_avoid.has_area() else Rect2()
+	_gauge.position = gauge_spot(anchor, body, _gauge.size, _root.size.x, _gauge_rows(), avoid)
 
 ## Where the gauge goes (panel coordinates): beside the float on its preferred side, then beside it on the other, and
 ## only then above or below the player's box — so it doesn't jump when the bite notice folds away mid-reel and frees
-## the rows above; the preferred spot when nothing clears it.
-static func gauge_spot(anchor: Vector2, body: Rect2, size: Vector2, width: float, rows: Vector2) -> Vector2:
+## the rows above; the preferred spot when nothing clears it. SEN-C-351: with `avoid` (panel coordinates) the gauge also
+## keeps off that rect: its gap from the float is at least the rect's reach on that side, and in each row, after the two
+## sides, the spots just beyond the player's box are tried (row by row, so it stays put as the notice folds away); when
+## none clears both, the spot clear of the player that lies least over the rect.
+static func gauge_spot(anchor: Vector2, body: Rect2, size: Vector2, width: float, rows: Vector2, avoid := Rect2()) -> Vector2:
 	var side := gauge_side(anchor.x, body, width)
 	var y := clampf(anchor.y - size.y * 0.55, rows.x, rows.y)
 	var spots: Array[Vector2] = []
+	var tries: Array[Vector2] = []
 	for row in [y, body.position.y - size.y, body.end.y]:
+		var at_y := clampf(row, rows.x, rows.y)
 		for s in [side, -side]:
-			var x := anchor.x + GAUGE_GAP if s > 0 else anchor.x - GAUGE_GAP - size.x
-			spots.append(Vector2(clampf(x, GAUGE_EDGE, maxf(GAUGE_EDGE, width - GAUGE_EDGE - size.x)), clampf(row, rows.x, rows.y)))
+			var gap := GAUGE_GAP
+			if avoid.has_area(): gap = maxf(gap, avoid.end.x - anchor.x if s > 0 else anchor.x - avoid.position.x)
+			var x := anchor.x + gap if s > 0 else anchor.x - gap - size.x
+			spots.append(Vector2(_gauge_x(x, size, width), at_y))
+			tries.append(spots.back())
+		if avoid.has_area():
+			for s in [side, -side]: tries.append(Vector2(_gauge_x(body.end.x if s > 0 else body.position.x - size.x, size, width), at_y))
+	if avoid.has_area():
+		var best := Vector2.INF
+		var least := INF
+		for at in tries:
+			var r := Rect2(at, size)
+			if r.intersects(body): continue
+			if not r.intersects(avoid): return at
+			var over := r.intersection(avoid).get_area()
+			if over < least:
+				least = over
+				best = at
+		if best.is_finite(): return best
 	for at in spots:
 		if not Rect2(at, size).intersects(body): return at
 	return spots[0]
+
+## A gauge's x kept GAUGE_EDGE inside the panel's sides.
+static func _gauge_x(x: float, size: Vector2, width: float) -> float:
+	return clampf(x, GAUGE_EDGE, maxf(GAUGE_EDGE, width - GAUGE_EDGE - size.x))
 
 ## The old layout puts the close X at the panel's safe-area top; dock it in the P0 HUD's coins/bell
 ## corner instead (hidden while fishing), so it never lands on the place chip on notched screens.

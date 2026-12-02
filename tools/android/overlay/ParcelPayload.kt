@@ -267,12 +267,25 @@ internal object ParcelPayload {
      * label above its buildings, so road and place names lie over the buildings; flat, the fills go back on top of the
      * labels (as before C-311). [layers] is the style's layer stack bottom-up as id to type; null if it has no such label.
      */
-    fun firstBaseLabel(layers: List<Pair<String, String>>, hasText: (String) -> Boolean): String? {
-        val buildings = layers.indexOfFirst { it.first == "building" }
-        return layers.withIndex().firstOrNull { (i, layer) ->
-            i > buildings && layer.second == "symbol" && !layer.first.startsWith("gensen-") && hasText(layer.first)
-        }?.value?.first
+    fun firstBaseLabel(layers: List<Pair<String, String>>, hasText: (String) -> Boolean): String? =
+        labelAfter(layers, layers.indexOfFirst { it.first == "building" }, hasText)
+    /**
+     * C-355 (V-1211, V-1259): the base map's house and block numbers (Streets v12; housenum-label in older styles), which
+     * covered half a miniature's cottage. Tilted, the miniatures go under the first text label above the last of them, so
+     * over every number (and Streets v12's building-entrance refs just below them) and still under the road and place
+     * names; the parcel's own number belongs to the building the miniature replaced. A label whose text is the tiles'
+     * house_num counts too. No number layer: the same label as firstBaseLabel.
+     */
+    fun labelOverNumbers(layers: List<Pair<String, String>>, isNumber: (String) -> Boolean, hasText: (String) -> Boolean): String? {
+        val after = maxOf(layers.indexOfFirst { it.first == "building" }, layers.indexOfLast { it.second == "symbol" && isNumber(it.first) })
+        return labelAfter(layers, after, hasText)
     }
+    val NUMBER_LABELS = setOf("building-number-label", "block-number-label", "housenum-label")
+    fun numberLabel(id: String, textField: String?): Boolean = id in NUMBER_LABELS || textField?.contains("house_num") == true
+    private fun labelAfter(layers: List<Pair<String, String>>, after: Int, hasText: (String) -> Boolean): String? =
+        layers.withIndex().firstOrNull { (i, layer) ->
+            i > after && layer.second == "symbol" && !layer.first.startsWith("gensen-") && hasText(layer.first)
+        }?.value?.first
 
     // C-314 (SEN-C-200 3b/3c, owner SEN-C-303#3): the claimed parcels' miniatures, put together in Godot
     // (parcel_miniatures.gd) from the owner-approved C-313 parts and drawn by one Mapbox model layer while the map is tilted.

@@ -1,5 +1,6 @@
 /**
- * C-329: a second player at the Aquatic Park pier for a run-through on this checkout's QA server (tools/dynamicfarm_qa_server.ts),
+ * C-329: a second player at the Aquatic Park pier for a run-through on this checkout's QA server (tools/dynamicfarm_qa_server.ts
+ * with QA_PARCEL_ONLINE=1, its rooms on),
  * over the public API only: it signs up (or signs in) with an email and a nickname, claims a home in the starter zone and
  * enters it, as the app does, then joins the pier's room (WebSocket /v1/parcels/online, df-pier:aquatic_park), walks to a
  * spot that fishes and fishes on its own save for real (visit_pier, cast_line, reel_line through /v1/parcels/mine/commands,

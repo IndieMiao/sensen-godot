@@ -16,6 +16,7 @@ signal voice_blocks(peers: Array)        # the server's blocked peers, either wa
 
 const PROTOCOL := 1
 const SEND_S := 0.1
+## The keep-alive ping's period, in real time (the server closes a connection silent for 30 s, LIMITS.idle_ms).
 const PING_S := 10.0
 const RETRY_S: Array[float] = [1.0, 2.0, 5.0]
 const FRAME_HEADER := 12
@@ -29,8 +30,9 @@ var player_id := ""
 var access_key := ""   # the demo server's key (P0Session.access_key, SGODOT-232 D1); "" for local playtests
 var version := 0       # P0Session.version, sent as x-p0-version: an old build's handshake gets 426 like its requests (q(74))
 var features := ""     # P0Session.features(), sent as x-p0-features: without save_v7 the handshake gets 426 (SGODOT-397)
-## The dynamic farm's rooms (C-326, /v1/parcels/online): the sign-in token, sent as `authorization: Bearer` in place of
-## every x-p0-* header; "" for P0.
+## The dynamic farm's rooms (C-326 / C-328, `/v1/parcels/online`): its sign-in token, sent as `authorization: Bearer`
+## in place of the P0 headers. The server closes 4003 UNAUTHENTICATED when the token is no longer good (signed out,
+## password changed, account deleted): that stops here as SESSION_REPLACED does — a reconnect would only be refused.
 var bearer := ""
 var outpost := ""
 ## The room kit this client draws there (the outpost's `art`), sent on join (SGODOT-218): the server puts a client that
@@ -44,6 +46,11 @@ var source := Callable()
 var crowd: Node
 ## Tests replace the socket send: transport.call(message: Dictionary).
 var transport := Callable()
+## Tests replace the ping's clock: () -> int, monotonic milliseconds (default Time.get_ticks_msec). The ping runs on
+## it and not on the frames' delta (C-373): Godot clamps a frame's delta to max_physics_steps_per_frame /
+## physics_ticks_per_second (8 / 60 s), so at 3 frames a second 10 s of deltas took about 25 s and a standing
+## player's connection went silent past the server's 30 s idle limit.
+var clock := Callable()
 var socket: WebSocketPeer
 var connected := false
 var epoch := 0
@@ -53,7 +60,7 @@ var members: Dictionary = {}   # id → {id, player, seat, appearance}, ourselve
 var _seq := 0
 var _act_seq := 0
 var _send_left := 0.0
-var _ping_left := PING_S
+var _ping_at := -1   # the clock's msec when the next ping is due; -1 until the first tick of a connection
 var _retry_left := -1.0
 var _attempt := 0
 var _stopped := true
@@ -66,7 +73,7 @@ static func layer_notice(info: Dictionary) -> String:
 	var n := int(info.get("room", 1))
 	return "Layer %d is full · you're in Layer %d" % [n - 1, n] if n > 1 and not bool(info.get("rejoined", false)) else ""
 
-## http://host:3110/v1 → ws://host:3110/v1/p0/online (https → wss); `path` the dynamic farm's /parcels/online (C-326).
+## http://host:3110/v1 → ws://host:3110/v1/p0/online (https → wss); the dynamic farm's rooms pass `/parcels/online`.
 static func ws_url(base_url: String, path := "/p0/online") -> String:
 	var u := base_url.strip_edges().trim_suffix("/")
 	if u.begins_with("https://"): u = "wss://" + u.substr(8)
@@ -159,7 +166,7 @@ func _connect() -> void:
 	socket.handshake_headers = handshake_headers()
 	if socket.connect_to_url(url) != OK: _retry()
 
-## The upgrade's headers: P0's player, key, version and features, or the dynamic farm's sign-in token alone.
+## The upgrade's headers: the dynamic farm's Bearer token alone, else P0's player, key, version and features.
 func handshake_headers() -> PackedStringArray:
 	if bearer != "": return PackedStringArray(["authorization: Bearer " + bearer])
 	var headers := PackedStringArray(["x-p0-player: " + player_id])
@@ -176,6 +183,7 @@ func _reset() -> void:
 	members.clear()
 	_last = {}
 	_last_tick = -1
+	_ping_at = -1
 	if crowd: crowd.call("roster", {})
 
 func _retry() -> void:
@@ -213,16 +221,17 @@ func _process(dt: float) -> void:
 				push_warning("P0Online: %s refused the connection or is unreachable (a demo server needs the right x-p0-key)" % url)
 			socket = null
 			if code == 4001: failed.emit("SESSION_REPLACED")   # another device took over: no reconnect
-			if code == 4003: failed.emit("UNAUTHENTICATED")   # C-326: the sign-in token was signed out or expired: sign in first
+			if code == 4003: failed.emit("UNAUTHENTICATED")    # the dynamic farm's token is no longer good: no reconnect
 			if code == 4001 or code == 4002 or code == 4003:
 				_stopped = true
 				_reset()
 			else: _retry()
 
 func _tick(dt: float) -> void:
-	_ping_left -= dt
-	if _ping_left <= 0.0:
-		_ping_left = PING_S
+	var now_ms := _now_ms()
+	if _ping_at < 0: _ping_at = now_ms + int(PING_S * 1000.0)
+	if now_ms >= _ping_at:
+		_ping_at = now_ms + int(PING_S * 1000.0)
 		_send({"t": "ping", "at": Time.get_ticks_msec()})
 	_send_left -= dt
 	if epoch == 0 or _send_left > 0.0 or not source.is_valid(): return
@@ -234,6 +243,9 @@ func _tick(dt: float) -> void:
 	_last = now
 	_seq += 1
 	_send({"t": "input", "seq": _seq, "epoch": epoch, "x": now.x, "z": now.z, "yaw": now.yaw, "action": now.action})
+
+func _now_ms() -> int:
+	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
 
 func _message(text: String) -> void:
 	var m = JSON.parse_string(text)

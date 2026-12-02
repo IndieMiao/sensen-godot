@@ -1,13 +1,13 @@
 extends SceneTree
 ## C-329 run-through of the pier with a second player in its room, on this checkout's QA server (server/tools/
-## dynamicfarm_qa_server.ts) and an account of its own: the pier opens on the account's save (RemoteStore) and joins
+## dynamicfarm_qa_server.ts with QA_PARCEL_ONLINE=1) and an account of its own: the pier opens on the account's save (RemoteStore) and joins
 ## df-pier:aquatic_park as the app does. The second player is server/tools/parcel_pier_peer.ts (start it once this prints
 ## PIER_QA_READY, with --near the entrance printed there). It prints what this player sees and does:
-##   PIER_QA_SEES     the others (the room's names, the name tag over each, where they stand, the people capsule);
+##   PIER_QA_SEES     the others (the room's names, the name tag over each, where they stand, the people pill);
 ##   PIER_QA_LINE     another's line as it is drawn here (its phase, and its float over the bay);
 ##   PIER_QA_TOLD     this player's own line as it goes to the room (it casts once the other's reel is seen);
 ##   PIER_QA_SAVE     this save's Energy and fish at the start and the end (the other's are its own: PEER_SAVE).
-## With a display it also saves pictures (A the other on the deck with the name over them and the people capsule, B their
+## With a display it also saves pictures (A the other on the deck with the name over them and the people pill, B their
 ## line out, C their reel, D both fishing); headless (a machine without one) it only prints. Not device evidence.
 ##   godot [--headless] --path <project> --resolution 360x800 --script res://tools/dev/dynamic_farm/pier_online_qa.gd -- \
 ##     <api base ending in /v1> <token> <parcel id> <dataset version> [<empty out dir for pictures>]
@@ -65,15 +65,15 @@ func _until(done: Callable, seconds: float) -> void:
 		await process_frame
 
 func _report() -> void:
-	var chip: Control = pier.people_chip
-	_say("capsule", "PIER_QA_SEES capsule %s" % (chip.label().text if chip.is_visible_in_tree() else "hidden"))
+	var pill: Control = pier.people_pill
+	_say("capsule", "PIER_QA_SEES people pill %s" % (pill.count_label.text if pill.is_visible_in_tree() else "hidden"))
 	for id in pier.crowd.actors:
 		var actor: Dictionary = pier.crowd.actors[id]
 		if not actor.ready: continue
 		var name := str(actor.member.get("name", "?"))
 		var action := "sit" if int(actor.action) == 15 else str(P0Online.ACTIONS[mini(int(actor.action), P0Online.ACTIONS.size() - 1)])
 		var p: Vector3 = actor.position
-		_say("at%d" % id, "PIER_QA_SEES %s tag=\"%s\" %s" % [name, pier.room_tags.tag_of(int(id)), action], " at %.1f,%.1f" % [p.x, p.z])
+		_say("at%d" % id, "PIER_QA_SEES %s tag=\"%s\" %s" % [name, _tag_of(int(id)), action], " at %.1f,%.1f" % [p.x, p.z])
 		var line: Dictionary = _line_of(actor)
 		var view = null
 		for entry: Dictionary in pier.crowd.rigs:
@@ -93,10 +93,15 @@ func _save(when: String) -> void:
 	print("PIER_QA_SAVE %s energy=%s casts=%s bites=%s caught=%s last=%s" % [when, pier.farm.get("energy"), fishing.get("casts"),
 		fishing.get("bites"), fishing.get("caught"), fishing.get("last")])
 
+## The name shown over `id` ("" none).
+func _tag_of(id: int) -> String:
+	var t: Control = pier.player_tags.tag(id)
+	return (t.get_child(0) as Label).text if t != null and t.visible else ""
+
 ## The first name tag shown ("" none).
 func _tagged() -> String:
 	for id in pier.crowd.actors:
-		var t: String = pier.room_tags.tag_of(int(id))
+		var t: String = _tag_of(int(id))
 		if t != "": return t
 	return ""
 

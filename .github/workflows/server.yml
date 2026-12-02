@@ -25,9 +25,12 @@ on:
       - 'assets/p0/p0_outposts.json'
       - 'assets/p0/p0_ponds.json'
       - 'assets/p0/city_clusters.json'
-      # and what only the server's tests read (p0_travel: the stamps; landmark_reach: the landmarks)
+      # and what only the server's tests read (p0_travel: the stamps; landmark_reach: the landmarks; parcels/yard: the
+      # client yard recipe dynamic_farm_yard.json copies)
       - 'assets/p0/stamps/**'
       - 'assets/map/landmarks.json'
+      - 'assets/dynamic_farm/499-art-recipe.json'
+      - 'assets/dynamic_farm/499-art-inventory.json'
       # the online frame both sides keep to (p0_online_rooms compares the server's bytes with it)
       - 'tests/fixtures/p0/frame_v1.hex'
   pull_request:
@@ -53,9 +56,12 @@ on:
       - 'assets/p0/p0_outposts.json'
       - 'assets/p0/p0_ponds.json'
       - 'assets/p0/city_clusters.json'
-      # and what only the server's tests read (p0_travel: the stamps; landmark_reach: the landmarks)
+      # and what only the server's tests read (p0_travel: the stamps; landmark_reach: the landmarks; parcels/yard: the
+      # client yard recipe dynamic_farm_yard.json copies)
       - 'assets/p0/stamps/**'
       - 'assets/map/landmarks.json'
+      - 'assets/dynamic_farm/499-art-recipe.json'
+      - 'assets/dynamic_farm/499-art-inventory.json'
       # the online frame both sides keep to (p0_online_rooms compares the server's bytes with it)
       - 'tests/fixtures/p0/frame_v1.hex'
 

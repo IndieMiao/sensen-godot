@@ -8,8 +8,6 @@ const SIT_ACTION := 15
 var show_health := true
 ## Optional (id) -> float: ground height of a member (P0 outposts lift seated players onto their seat).
 var height_of := Callable()
-## The name over each rig's head (Label3D); false when the scene draws the names itself (the dynamic farm's HUD tags, C-329).
-var world_tags := true
 ## A remote line's look, set on each FishingPresentation before it is configured (property → value; C-329: the pier's float,
 ## line and water heights). Empty: the presentation's defaults (P0's ponds, Journey).
 var fishing_style: Dictionary = {}
@@ -248,6 +246,5 @@ func _new_rig() -> Dictionary:
 	label.pixel_size = .006
 	label.position.y = 1.8
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.visible = world_tags
 	root.add_child(label)
 	return {"id": -1, "root": root, "rig": rig, "label": label, "animation": "", "outfit_key": ""}

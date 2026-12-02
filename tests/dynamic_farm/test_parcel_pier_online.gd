@@ -2,14 +2,16 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-329: others at the pier (SEN-C-305 §2.1; the room service is C-326's). The room is a stand-in P0Online (RoomStub): it
 ## never opens a socket; what the server would send is handed to it as the server's own messages and frames, and what it
 ## would send is kept. Checked:
-##   the connection   ParcelOnline.open builds the dynamic farm's room client from the save's API client (its base's
-##                    /parcels/online, the sign-in token as `authorization: Bearer`, no x-p0-* header); none without a
-##                    client or a token (the local stand-in, signed out): the pier is one player's, no capsule; P0's
-##                    handshake and address are as they were;
+##   the connection   the pier takes the save's API client (the remote store's) and joins with C-328's shared
+##                    connection (parcel_room_online.gd: its base's /parcels/online, the sign-in token as `authorization:
+##                    Bearer`, no x-p0-* header); none without a token (the local stand-in, signed out): the pier is one
+##                    player's, no pill; P0's handshake and address are as they were;
 ##   the others       a joined layer's people walk on the deck (OnlineCrowd), each with the name over their head (D-819's
 ##                    tag: 22 high, the same on the screen however the view zooms, at most 120 wide, `Traveller 8c3f` for
-##                    one without a name; none over the player), the crowd's own Label3D names off; the people capsule
-##                    left of the place chip, 8 apart on its row, counts the layer, the player too; one leaving goes;
+##                    one without a name; none over the player), the crowd's own Label3D names off, the names over the
+##                    pier's world hints and under its bar; the shared people pill left of the place chip, 8 apart on its
+##                    row, counts the layer, the player too, its tap is people_pressed; one leaving goes; SEN-C-330's
+##                    safety hook takes a scene tap first and is closed once the pier is left;
 ##   their lines      another's cast, reel and catch drawn on their float and line at the pier's bay (not the P0 pond's
 ##                    0.11), with the pier's float and ink line;
 ##   our line         a cast, the bite, the reel (its hold and fish) and the catch go to the room as the panel moves, the
@@ -20,7 +22,17 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##                    leaving the pier leaves it.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_online.gd
 ## Loaded at run time, as Pier (it uses the Avatar autoload, which a preload here would compile before).
-var ParcelOnline: GDScript
+var RoomOnline: GDScript
+
+## SEN-C-330's safety layer as the pier sees it: takes the taps it is told to, and is closed once.
+class SafetyStub extends RefCounted:
+	var take := false
+	var picks := 0
+	var closes := 0
+	func pick(_screen: Vector2) -> bool:
+		picks += 1
+		return take
+	func close() -> void: closes += 1
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 
 ## A room connection that never connects: the test plays the server (its messages and frames), and keeps what it sends.
@@ -46,7 +58,7 @@ func _run() -> void:
 	_clean()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
-	ParcelOnline = load("res://modules/dynamic_farm/parcel_online.gd")
+	RoomOnline = load("res://modules/dynamic_farm/parcel_room_online.gd")
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	_connection_checks()
@@ -54,7 +66,7 @@ func _run() -> void:
 	var pier := _open_pier(store)
 	router.stack.append(pier)
 	await _until_read(pier)
-	_check(pier.online == null and pier.get_node_or_null("Room") == null and not pier.people_chip.is_visible_in_tree(),
+	_check(pier.online == null and pier.get_node_or_null("Room") == null and not pier.people_pill.is_visible_in_tree(),
 		"the local stand-in has no sign-in: no room, no people capsule (the pier is one player's)")
 	var room := RoomStub.new()
 	pier.attach_online(room)
@@ -64,26 +76,34 @@ func _run() -> void:
 	await _their_line(pier, room)
 	await _our_line(pier, room, store)
 	await _layers(pier, room)
+	var safety := SafetyStub.new()
+	pier.safety = safety
+	safety.take = true
+	_check(pier.tap_scene(pier.cam.unproject_position(pier.walkable_point(pier.entrance))) and safety.picks == 1 and not pier.actor.mover.is_moving(),
+		"SEN-C-330's safety layer takes a scene tap first (a name card): the player does not walk")
 	root.remove_child(pier)
-	_check(room._stopped, "leaving the pier leaves the room")
+	_check(room._stopped and safety.closes == 1 and pier.safety == null, "leaving the pier leaves the room and closes the safety layer once")
 	router.stack.erase(pier)
 	pier.free()
 	_finish(router, real_router)
 
 func _connection_checks() -> void:
-	_check(ParcelOnline.open(null) == null, "no API client: no room")
 	var signed_out := ApiClient.new("https://farm.sensenjoy.cn/dynamicfarm/v1")
-	_check(ParcelOnline.open(signed_out) == null, "signed out (no token): no room")
+	_check(not RoomOnline.can_join(null) and not RoomOnline.can_join(signed_out), "no API client or no token: no room")
 	var client := ApiClient.new("https://farm.sensenjoy.cn/dynamicfarm/v1")
 	client.token = "tok-123"
-	var o: P0Online = ParcelOnline.open(client)
-	_check(o != null and o.url == "wss://farm.sensenjoy.cn/dynamicfarm/v1/parcels/online", "the room's address is the API's /parcels/online, wss: %s" % [o.url if o else null])
-	_check(o != null and o.handshake_headers() == PackedStringArray(["authorization: Bearer tok-123"]),
-		"the handshake carries the sign-in token alone, no x-p0-* header: %s" % [o.handshake_headers() if o else null])
-	_check(o != null and int(o.appearance.get("version", 0)) == 1 and o.appearance.get("slots") is Dictionary, "… and the player's look")
-	if o: o.free()
-	_check(ParcelOnline.client_of(RemoteStore.new(client, PARCEL, "r8")) == client and ParcelOnline.client_of(LocalStore.new(PARCEL, DIR)) == null,
-		"the save's API client is the remote store's; the local stand-in has none")
+	var o: P0Online = RoomOnline.connection(client)
+	_check(RoomOnline.can_join(client) and o.url == "wss://farm.sensenjoy.cn/dynamicfarm/v1/parcels/online", "the room's address is the API's /parcels/online, wss: %s" % o.url)
+	_check(o.handshake_headers() == PackedStringArray(["authorization: Bearer tok-123"]),
+		"the handshake carries the sign-in token alone, no x-p0-* header: %s" % [o.handshake_headers()])
+	o.free()
+	var remote: Node3D = (load(SCENE) as PackedScene).instantiate()
+	remote.setup({"store": RemoteStore.new(client, PARCEL, "r8"), "parcel_id": PARCEL})
+	var local: Node3D = (load(SCENE) as PackedScene).instantiate()
+	local.setup({"store": LocalStore.new(PARCEL, DIR), "parcel_id": PARCEL})
+	_check(remote.online_client == client and local.online_client == null, "the pier joins with the remote save's API client; the local stand-in has none")
+	remote.free()
+	local.free()
 	var p0 := P0Online.new()
 	p0.player_id = "p0-player"
 	p0.access_key = "key"
@@ -124,28 +144,36 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 		{"id": 2, "player": "bbbb0000", "name": "Mia"}]})
 	await process_frame
 	await process_frame
-	var chip: Control = pier.people_chip
+	var chip: Control = pier.people_pill
 	var place: Control = pier._top.get_node("Place")
-	_check(chip.is_visible_in_tree() and chip.label().text == "2", "joined: the people capsule shows the layer, the player too (%s)" % chip.label().text)
+	_check(chip.is_visible_in_tree() and chip.count_label.text == "2", "joined: the people pill shows the layer, the player too (%s)" % chip.count_label.text)
 	var c := chip.get_global_rect()
 	var p := place.get_global_rect()
-	_check(absf(p.position.x - c.end.x - pier.CHIP_GAP) <= 1.0 and absf(c.get_center().y - p.get_center().y) <= 1.0 and c.position.x > 0.0,
-		"… left of the place chip on its row, %d apart (capsule %s, place %s)" % [pier.CHIP_GAP, c, p])
+	_check(absf(p.position.x - c.end.x - pier.PILL_GAP) <= 1.0 and absf(c.get_center().y - p.get_center().y) <= 1.0 and c.position.x > 0.0,
+		"… left of the place chip on its row, %d apart (capsule %s, place %s)" % [pier.PILL_GAP, c, p])
 	_check(c.size.y >= 30.0 and c.size.y <= 32.0 and c.size.x >= 52.0, "… 30 high, at least 52 wide (%s)" % c.size)
 	var bar: Array = pier._top.get_children().map(func(n: Node) -> String: return str(n.name))
-	_check(chip.mouse_filter == Control.MOUSE_FILTER_IGNORE and bar == ["Back", "PeopleSlot", "Place", "Energy"],
-		"no key is added to the top bar: the capsule (it takes no tap) between Back and the place: %s" % [bar])
+	_check(bar == ["Back", "PeopleSlot", "Place", "Energy"], "no key is added to the top bar: the pill between Back and the place: %s" % [bar])
+	var pressed := [0]
+	pier.people_pressed.connect(func(): pressed[0] += 1)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	chip._gui_input(up)
+	_check(pressed[0] == 1, "the pill's tap is people_pressed (SEN-C-330's drawer)")
+	_check(pier.world_hints.get_index() < pier.player_tags.get_index() and pier.player_tags.get_index() < pier._top.get_index()
+		and pier.wait_spinner.get_parent() == pier.world_hints, "the names draw over the world hints (the read's spinner, the catch's line) and under the bar")
 	_check(not pier.toast.current_text().begins_with("Layer"), "Layer 1 says nothing")
 	var mia := _deck(pier, 1.2)
 	var frame := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": mia.x, "z": mia.z, "action": 1}]))
-	await _until(func() -> bool: return pier.room_tags.tag_of(2) == "Mia" and _rig(pier, 2) != null, 3.0, frame)
-	_check(pier.crowd.actors.has(2) and not pier.crowd.actors.has(1) and pier.room_tags.tag_of(2) == "Mia" and pier.room_tags.tag_of(1) == "",
+	await _until(func() -> bool: return _tag_of(pier, 2) == "Mia" and _rig(pier, 2) != null, 3.0, frame)
+	_check(pier.crowd.actors.has(2) and not pier.crowd.actors.has(1) and _tag_of(pier, 2) == "Mia" and _tag_of(pier, 1) == "",
 		"another at the pier walks on the deck with their name over their head; none over the player")
 	var rig: Variant = _rig(pier, 2)
 	_check(rig != null and rig.root.visible and (rig.root.global_position - mia).length() < 0.05 and not rig.label.visible,
 		"… an animated rig where the room says (%s), the crowd's own Label3D name off" % [rig.root.global_position if rig else null])
-	var tag: Control = pier.room_tags._tags[2].tag
-	var head: Vector2 = pier.cam.unproject_position(mia + Vector3.UP * 1.8)
+	var tag: Control = pier.player_tags.tag(2)
+	var head: Vector2 = pier.cam.unproject_position(mia + Vector3.UP * RoomOnline.NameTags.HEAD_M)
 	_check(is_equal_approx(tag.size.y, 22.0) and absf(tag.get_global_rect().end.y - (head.y - 6.0)) <= 1.0 and absf(tag.get_global_rect().get_center().x - head.x) <= 1.0,
 		"the tag is 22 high, 6 over the head (%s, head %s)" % [tag.get_global_rect(), head])
 	var tag_w := tag.size.x
@@ -162,19 +190,24 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	var two := _deck(pier, -1.2)
 	var three := _deck(pier, 2.4)
 	var more := func() -> void: room._frame(_frame(1, [{"id": 2, "x": mia.x, "z": mia.z}, {"id": 3, "x": two.x, "z": two.z}, {"id": 4, "x": three.x, "z": three.z}]))
-	await _until(func() -> bool: return pier.room_tags.tag_of(3) != "" and pier.room_tags.tag_of(4) != "", 3.0, more)
-	_check(pier.room_tags.tag_of(3) == "Traveller 8c3f", "one without a name is P0's Traveller and their handle's first four (%s)" % pier.room_tags.tag_of(3))
-	var long_tag: Control = pier.room_tags._tags[4].tag
-	_check(long_tag.size.x <= 120.0 + 0.5 and long_tag.size.x >= 100.0 and pier.room_tags._tags[4].label.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
+	await _until(func() -> bool: return _tag_of(pier, 3) != "" and _tag_of(pier, 4) != "", 3.0, more)
+	_check(_tag_of(pier, 3) == "Traveller 8c3f", "one without a name is P0's Traveller and their handle's first four (%s)" % _tag_of(pier, 3))
+	var long_tag: Control = pier.player_tags.tag(4)
+	_check(long_tag.size.x <= 120.0 + 0.5 and long_tag.size.x >= 100.0 and (long_tag.get_child(0) as Label).text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
 		"a long name is cut with … at 120 wide (%.0f)" % long_tag.size.x)
-	_check(chip.label().text == "4", "the capsule counts them (%s)" % chip.label().text)
+	_check(chip.count_label.text == "4", "the pill counts them (%s)" % chip.count_label.text)
 	room.say({"t": "left", "id": 3, "count": 3})
 	room.say({"t": "left", "id": 4, "count": 2})
 	for i in 3:
 		more.call()
 		await process_frame
-	_check(pier.room_tags.tag_of(3) == "" and pier.room_tags.tag_of(4) == "" and not pier.crowd.actors.has(3) and chip.label().text == "2",
-		"the ones who leave go, their names with them (%s)" % chip.label().text)
+	_check(_tag_of(pier, 3) == "" and _tag_of(pier, 4) == "" and not pier.crowd.actors.has(3) and chip.count_label.text == "2",
+		"the ones who leave go, their names with them (%s)" % chip.count_label.text)
+
+## The name shown over `id` ("" none).
+func _tag_of(pier: Node3D, id: int) -> String:
+	var t: Control = pier.player_tags.tag(id)
+	return (t.get_child(0) as Label).text if t != null and t.visible else ""
 
 func _rig(pier: Node3D, id: int) -> Variant:
 	for entry: Dictionary in pier.crowd.rigs:
@@ -262,10 +295,10 @@ func _layers(pier: Node3D, room: RoomStub) -> void:
 	room.say({"t": "roster", "count": 1, "members": [{"id": 7, "player": "aaaa0000", "name": "Me"}]})
 	await process_frame
 	_check(pier.toast.current_text() == "Layer 1 is full · you're in Layer 2", "Layer 2 says so once (%s)" % pier.toast.current_text())
-	_check(pier.people_chip.label().text == "1" and pier.crowd.actors.is_empty(), "alone in the layer: the capsule says 1")
+	_check(pier.people_pill.count_label.text == "1" and pier.crowd.actors.is_empty(), "alone in the layer: the pill says 1")
 	pier.suspend()
 	await process_frame
-	_check(room._held and room._stopped and not pier.people_chip.is_visible_in_tree(), "a page over the pier leaves the room")
+	_check(room._held and room._stopped and not pier.people_pill.is_visible_in_tree(), "a page over the pier leaves the room")
 	pier.resume()
 	await process_frame
 	_check(not room._held and not room._stopped and room.outpost == "df-pier:aquatic_park" and room.join_message().at == [pier.actor.position.x, pier.actor.position.z],
@@ -274,4 +307,4 @@ func _layers(pier: Node3D, room: RoomStub) -> void:
 		"self": 7, "epoch": 3, "spawn": [0, 0]})
 	room.say({"t": "roster", "count": 1, "members": [{"id": 7, "player": "aaaa0000", "name": "Me"}]})
 	await process_frame
-	_check(pier.people_chip.is_visible_in_tree() and pier.people_chip.label().text == "1", "… back in its layer, the capsule with it")
+	_check(pier.people_pill.is_visible_in_tree() and pier.people_pill.count_label.text == "1", "… back in its layer, the pill with it")
