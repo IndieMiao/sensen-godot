@@ -201,6 +201,12 @@ func _slow_frame_checks(router:Node) -> void:
 	for adapter in ["Maleoon 910","Mali-G78 MP24","Adreno (TM) 740","Apple M4",""]:
 		verify(not host.is_software_renderer(adapter,names),"C-301: a GPU is no software renderer: "+adapter)
 	verify(not host.is_software_renderer("SwiftShader Device",PackedStringArray([""])),"C-301: no names, none is software")
+	var swiftshader:="ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver-5.0.0)"
+	verify(host.slow_by_name("gl_compatibility",swiftshader,names),"C-301: under Compatibility a software renderer is slow by its name")
+	for method in ["mobile","forward_plus"]:
+		verify(not host.slow_by_name(method,"llvmpipe (LLVM 15.0.7, 256 bits)",names),
+			"C-301#140: a software Vulkan is left to its frames: "+method)
+	verify(not host.slow_by_name("gl_compatibility","Adreno (TM) 650",names),"C-301: a GPU under Compatibility is left to its frames")
 	var slow=host._view.args.get(host.SLOW_FRAMES)
 	verify(slow is Callable and slow.get_object()==host and slow.get_method()==&"frames_slow",
 		"C-301: the parcel asks the host whether its frames are slow")

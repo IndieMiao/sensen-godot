@@ -63,9 +63,14 @@ var _frame_ms:=PackedInt32Array()
 ## in time: on a SwiftShader emulator the layer draws in 33 ms while the scene is read on threads, and only the staged
 ## build's few frames take 0.5–0.6 s, too few to move the middle of the last ones. The project setting
 ## SOFTWARE_RENDERER_SETTING changes the names (empty: the frames alone tell) without a build of the scene.
+## C-301#140: only under Compatibility (gl_compatibility). A software Vulkan (lavapipe, llvmpipe on an emulator's
+## default renderer) built on the main thread stalled the layer 3.05–3.16 s on every opening, the staged build at most
+## 0.8 s; there the frames alone tell.
 const SOFTWARE_RENDERERS:=["SwiftShader","llvmpipe","softpipe"]
 const SOFTWARE_RENDERER_SETTING:="sensen/dynamic_farm/software_renderers"
-var software_renderer:=is_software_renderer(RenderingServer.get_video_adapter_name(),
+const NAMED_SLOW_METHOD:="gl_compatibility"
+var rendering_method:=RenderingServer.get_current_rendering_method()
+var software_renderer:=slow_by_name(rendering_method,RenderingServer.get_video_adapter_name(),
 	ProjectSettings.get_setting(SOFTWARE_RENDERER_SETTING,SOFTWARE_RENDERERS))
 
 func setup(args:Dictionary) -> void:
@@ -263,6 +268,10 @@ func frames_slow() -> bool:
 	if _frame_ms.size()<SLOW_AFTER_FRAMES:return false
 	return _middle_frame_ms()>=slow_frame_ms
 
+## C-301#140: under Compatibility (`method`), `adapter` is a software renderer by `names`.
+static func slow_by_name(method:String,adapter:String,names) -> bool:
+	return method==NAMED_SLOW_METHOD and is_software_renderer(adapter,names)
+
 ## C-301: `adapter` (a GL_RENDERER) holds one of `names`, case aside.
 static func is_software_renderer(adapter:String,names) -> bool:
 	for name in names:
@@ -303,7 +312,7 @@ func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_u
 
 ## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
 ## error level, the one some phones keep, W-1001 V-1113). C-301: also the middle frame (ms), whether the frames were
-## slow and whether the renderer is a software one.
+## slow, whether the renderer is a software one taken slow by its name and the rendering method.
 func _report_load() -> void:
 	var now:=Time.get_ticks_usec()
 	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
@@ -312,7 +321,7 @@ func _report_load() -> void:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
 	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
 	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps,
-		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow(),"software_renderer":software_renderer}))
+		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow(),"software_renderer":software_renderer,"rendering_method":rendering_method}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:
