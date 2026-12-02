@@ -91,9 +91,12 @@ func _run() -> void:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
 	_check(staged._ground.get_parent() == staged and staged._ground.get_child_count() == whole._ground.get_child_count(),
 		"its ground is in the scene, in as many pieces")
+	_check(not staged.ahead, "built for the host with nothing started ahead, it lays itself out")
+	var whole_summary: Dictionary = whole._summary.duplicate(true)
 	whole.queue_free(); staged.queue_free()
 	await process_frame
 	_test_show_placed(raw)
+	await _test_ahead(raw, whole_summary)
 	# Back while it is laid out (held there 1 s): the scene goes at once, without waiting for its worker on the main
 	# thread; the layout is taken and its ground freed once it finishes. Nothing comes up.
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
@@ -107,12 +110,12 @@ func _run() -> void:
 	left.free()
 	freeing = Time.get_ticks_msec() - freeing
 	_check(freeing < 500, "freed while laid out: it goes at once, the main thread not held for the layout (%d ms)" % freeing)
-	_check(_farm._orphan_tasks.size() == 1, "its layout is left to finish")
+	_check(_farm.LayoutJob.orphans() == 1, "its layout is left to finish")
 	var frames := 0
-	while not _farm._orphan_tasks.is_empty() and frames < 3000:
+	while _farm.LayoutJob.orphans() > 0 and frames < 3000:
 		await process_frame
 		frames += 1
-	_check(_farm._orphan_tasks.is_empty() and not process_frame.is_connected(_farm._reaper),
+	_check(_farm.LayoutJob.orphans() == 0 and not process_frame.is_connected(_farm.LayoutJob._reaper),
 		"the finished layout is taken and its ground freed; nothing is left watching frames")
 	_check(not up[0], "a scene left while laid out never comes up")
 	# Back in the frames the sky, then the ground are drawn first: what is not yet placed is freed with the scene.
@@ -160,6 +163,127 @@ func _run() -> void:
 	DirAccess.remove_absolute(dir)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## C-300: the layout started ahead as the parcel's data is read (farm_layout_job.gd) is taken by the parcel's scene for
+## that farm, the same parcel as built directly; one for another farm is not; one never taken is freed once done, its
+## nodes with it. The host starts it as it opens and drops it if it goes before its scene took it. A layout asked for
+## before the scene has loaded starts then (test_map_travel), or when the scene takes it (below).
+func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
+	var Job: GDScript = _farm.LayoutJob
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	Job.start(raw)
+	Job.start(raw.duplicate(true))
+	_check(Job.waiting() == 1, "started twice for the same farm, one layout waits")
+	_check(Job.pending() == 0, "the parcel's scene loaded already (held here), the layout starts at once")
+	var early := _scene(raw, true)
+	root.add_child(early)
+	_check(early.ahead and Job.waiting() == 0 and early._task >= 0, "the parcel's scene takes the layout started ahead")
+	await _until_up(early)
+	_check(early._ready_sent and not early._failed, "laid out ahead, it comes up")
+	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
+			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank", "outer"]:
+		_check(str(early._summary.get(key)) == str(whole_summary.get(key)), "laid out ahead, the same parcel: " + key)
+	early.queue_free()
+	await process_frame
+	# Another farm's layout is not taken; it waits until dropped.
+	var other := raw.duplicate(true)
+	other.name = str(other.get("name", "")) + " (other)"
+	Job.start(other)
+	var mine := _scene(raw, true)
+	root.add_child(mine)
+	_check(not mine.ahead and Job.waiting() == 1, "a layout started for another farm is not taken")
+	await _until_up(mine)
+	mine.queue_free()
+	# Dropped while it works (held 1 s): the main thread does not wait; done, what it made is freed.
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
+	Job.start(raw)
+	var dropping := Time.get_ticks_msec()
+	Job.drop(other)
+	Job.drop(raw)
+	dropping = Time.get_ticks_msec() - dropping
+	_check(Job.waiting() == 0 and dropping < 500, "dropped, nothing waits and the main thread is not held (%d ms)" % dropping)
+	var frames := 0
+	while Job.orphans() > 0 and frames < 3000:
+		await process_frame
+		frames += 1
+	await process_frame
+	_check(Job.orphans() == 0 and not process_frame.is_connected(Job._reaper), "the dropped layouts finish and are taken")
+	var orphans_after := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	_check(orphans_after <= orphans_before, "no node they made is left out of the tree (%d, before %d)" % [orphans_after, orphans_before])
+	# More than MAX_WAITING started: the oldest goes.
+	var farms := []
+	for i in Job.MAX_WAITING + 1:
+		var f := raw.duplicate(true)
+		f.name = "farm %d" % i
+		farms.append(f)
+		Job.start(f)
+	_check(Job.waiting() == Job.MAX_WAITING and Job.take(farms[0], Job.HOST_SLOPE_GAIN, 1000) == null,
+		"at most %d wait; the oldest is dropped" % Job.MAX_WAITING)
+	for f in farms: Job.drop(f)
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
+	frames = 0
+	while Job.orphans() > 0 and frames < 3000:
+		await process_frame
+		frames += 1
+	# The host: started as it opens, dropped (freed once done) when it goes before its scene is up.
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
+	var Host: PackedScene = load("res://scenes/dynamic_farm/dynamic_farm_host.tscn")
+	var host_args := {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "preview_only": true}
+	var host: Node3D = Host.instantiate()
+	host.setup(host_args)
+	root.add_child(host)
+	_check(is_instance_valid(host._view) and host._view.ahead and Job.waiting() == 0,
+		"the host starts the parcel's layout as it opens; its scene (loaded already) takes it")
+	root.remove_child(host)
+	host.free()
+	_check(Job.waiting() == 0 and Job.orphans() == 1, "the host gone while it is laid out, its layout is left to finish")
+	frames = 0
+	while Job.orphans() > 0 and frames < 3000:
+		await process_frame
+		frames += 1
+	# Its scene not up yet (still loading) when it goes: the host drops the layout it started.
+	host = Host.instantiate()
+	host.setup(host_args)
+	host._lay_out_ahead()
+	_check(Job.waiting() == 1, "the host starts the layout before its scene is up")
+	host._exit_tree()
+	host.free()
+	_check(Job.waiting() == 0 and Job.orphans() == 1, "gone before its scene took it, the host drops it")
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
+	frames = 0
+	while Job.orphans() > 0 and frames < 3000:
+		await process_frame
+		frames += 1
+	await process_frame
+	_check(Job.orphans() == 0, "and it is taken once done")
+	# Asked for while the parcel's scene loaded (pending) and taken by the scene before its watch came round: the scene
+	# starts it with its own script, the same parcel.
+	var held = Job.Job.new()
+	held.farm = raw.duplicate(true)
+	held.slope_gain = Job.HOST_SLOPE_GAIN
+	held.delay_ms = 0
+	Job._waiting.append(held)
+	_check(Job.pending() == 1, "a layout asked for before its scene loaded waits, not started")
+	var taker := _scene(raw, true)
+	root.add_child(taker)
+	_check(taker.ahead and taker._task >= 0 and Job.waiting() == 0, "the scene takes the pending layout and starts it")
+	await _until_up(taker)
+	_check(taker._ready_sent and not taker._failed and str(taker._summary.get("layout_sha256")) == str(whole_summary.get("layout_sha256")),
+		"started by the scene, the same parcel")
+	taker.queue_free()
+	await process_frame
+	# A bad farm laid out ahead fails as one laid out by the scene.
+	var bad := raw.duplicate(true)
+	bad.schema = 3
+	Job.start(bad)
+	var failed := _scene(bad, true)
+	var errors := []
+	failed.preview_error.connect(func(message): errors.append(message))
+	root.add_child(failed)
+	_check(failed.ahead, "a bad farm's layout started ahead is taken too")
+	await _until_up(failed)
+	_check(failed._failed and errors == ["Unsupported dynamic farm data version."], "and fails as before (%s)" % str(errors))
+	failed.queue_free()
 
 ## C-304: one's own farm through the host, its save slow (qa_save_delay_ms): up, still loading, the host's layer offers
 ## Back to map after its back_after_ms; pressed, the host goes and the farm with it, its save never asked for, and the

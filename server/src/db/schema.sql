@@ -240,3 +240,29 @@ CREATE TABLE IF NOT EXISTS parcel_reclaims (
   reclaimed_at     bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS parcel_reclaims_player ON parcel_reclaims(player_id);
+
+-- 动态农场房间里的屏蔽和举报（C-330）。只加表，旧版本服务端忽略它们。
+-- 屏蔽：一行一个方向，两人之间任一方向有一行，在房间里就互相看不见。删号随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_blocks (
+  blocker_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  blocked_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  created_at  bigint NOT NULL,
+  PRIMARY KEY (blocker_id, blocked_id),
+  CHECK (blocker_id <> blocked_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_blocks_blocked ON parcel_blocks(blocked_id);
+-- 举报：固定理由，不存自由文字；target_name 是举报时对方的昵称。保留期（默认 365 天）到了由服务端定时删除，
+-- 运维用 src/ops/parcel_reports.ts 导出。举报人或被举报人删号时，这条随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_reports (
+  id           bigserial PRIMARY KEY,
+  reporter_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  target_id    uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  reason       text NOT NULL CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other')),
+  place        text NOT NULL CHECK (length(place) <= 64),
+  layer        int  NOT NULL,
+  target_name  text,
+  created_at   bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS parcel_reports_reporter ON parcel_reports(reporter_id, created_at);
+CREATE INDEX IF NOT EXISTS parcel_reports_target ON parcel_reports(target_id);
+CREATE INDEX IF NOT EXISTS parcel_reports_created ON parcel_reports(created_at);
