@@ -3,7 +3,8 @@ extends Control
 ## UI v3 NPC dialogue card (C-N1–C-N7, C-105).
 ##   card      312 wide, `surface/paper`, radius lg 16, e2 shadow; the caller centres it 8 % above the middle
 ##             (place_centred) over a `scrim/modal` scrim
-##   portrait  96 × 112, 4 in from the left, 28 over the card's top: the NPC's 3D-rendered head (C-30#36)
+##   portrait  96 × 112, 4 in from the left, 28 over the card's top: the NPC's 3D-rendered head (C-30#36); its top is
+##             a half circle as wide as the portrait, its foot and sides below that straight (SEN-C-369, under the LOCK-16 review)
 ##   name tag  a UiTagPill (`title`, the caller's copy) on the card's top edge (12 over it), over the text column
 ##   relation  optional `type/caption` muted line with a 56 × 6 meter (`relation`, `relation_ratio`); hidden if empty
 ##   line      `type/body` bold in `text/secondary`, at most 3 lines, cut with …
@@ -94,6 +95,7 @@ func _init(portrait_: Texture2D = null, title_ := "", line_ := "") -> void:
 	_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_portrait.size = Vector2(UiTokens.SIZE_NPC_PORTRAIT_W, UiTokens.SIZE_NPC_PORTRAIT_H)
 	_portrait.position = Vector2(_PORTRAIT_LEFT, -_PORTRAIT_OVER)
+	_portrait.material = arch_mask()
 	add_child(_portrait)
 	_tag = UiTagPill.new()
 	_tag.name = "NameTag"
@@ -147,6 +149,34 @@ func set_relation_ratio(v: float) -> void:
 func close_button() -> Button: return _close
 func name_tag() -> UiTagPill: return _tag
 func line_label() -> Label: return _line
+
+## The portrait's shape (SEN-C-369): what is drawn above the half circle's centre (half the width down) and outside it is
+## cut, with a one-pixel soft edge; below it the portrait stays a plain rectangle. In the portrait's own coordinates,
+## so the texture's region and stretch do not matter. One material shared by every card.
+static var _arch: ShaderMaterial
+static func arch_mask() -> ShaderMaterial:
+	if _arch == null:
+		var sh := Shader.new()
+		sh.code = """shader_type canvas_item;
+uniform vec2 box;
+varying vec2 local;
+void vertex() { local = VERTEX; }
+void fragment() {
+	float r = box.x * 0.5;
+	float d = local.y < r ? length(local - vec2(r)) - r : max(-local.x, local.x - box.x);
+	COLOR.a *= clamp(0.5 - d / max(fwidth(d), 1e-4), 0.0, 1.0);
+}"""
+		_arch = ShaderMaterial.new()
+		_arch.shader = sh
+		_arch.set_shader_parameter(&"box", Vector2(UiTokens.SIZE_NPC_PORTRAIT_W, UiTokens.SIZE_NPC_PORTRAIT_H))
+	return _arch
+
+## Whether a point in the portrait's coordinates is inside its arched shape (the mask's rule, for checks and shots).
+static func in_arch(p: Vector2) -> bool:
+	var w := float(UiTokens.SIZE_NPC_PORTRAIT_W)
+	var r := w * 0.5
+	if p.x < 0.0 or p.x > w or p.y > UiTokens.SIZE_NPC_PORTRAIT_H: return false
+	return p.y >= r or p.distance_to(Vector2(r, r)) <= r
 
 ## Centres the card in its full-screen parent, its middle 8 % above the screen's (C-N1 / C-L4).
 func place_centred() -> void:

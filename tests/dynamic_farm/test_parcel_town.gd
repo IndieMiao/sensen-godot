@@ -172,6 +172,7 @@ func _market() -> void:
 	_check(read.ok and read.farm_version == 3 and not read.farm.bag.has("hoe_starter"), "read() does not enter the farm (no gift)")
 	var town := await _open(Town.MARKET, store)
 	_check(town.card != null and town.card.title == "Market · Jasmine", "Jasmine greets")
+	_arched(town.card, "Jasmine")
 	_check(town.card.line == Town.LINES.intro, "first meeting: the coin introduction")
 	_check(town.met(Town.MARKET), "the introduction is remembered")
 	town.close()
@@ -343,6 +344,7 @@ func _carpenter() -> void:
 	var store := _store_with({"crop_carrot": 1})
 	var town := await _open(Town.CARPENTER, store)
 	_check(town.card.title == "Carpenter · Scott", "Scott greets")
+	_arched(town.card, "Scott")
 	_check(town.card.line == Town.LINES.scott_wait and not town.keys.has("take"), "no blueprint before a sale")
 	town.close()
 	await process_frame
@@ -362,6 +364,19 @@ func _carpenter() -> void:
 	_check(town.card.line == Town.LINES.scott_done and store.read().farm.bag.blueprint_coop == 1, "kept after reopening")
 	town.close()
 	await process_frame
+
+## SEN-C-369 (LOCK-16 review): the greeting's portrait keeps its 96 × 112 at 4 / -28 and its top is a half circle as wide
+## as it is: the corners above the circle's centre are cut, the foot and the sides below it are not.
+func _arched(card: Control, who: String) -> void:
+	var p := card.find_child("Portrait", false, false) as TextureRect
+	_check(p != null and p.size == Vector2(96, 112) and p.position == Vector2(4, -28), "%s's portrait keeps its size and place" % who)
+	_check(p != null and p.material == UiNpcCard.arch_mask(), "%s's portrait is drawn through the arch mask" % who)
+	_check(UiNpcCard.arch_mask().get_shader_parameter(&"box") == Vector2(96, 112), "the mask is the portrait's size")
+	_check(not UiNpcCard.in_arch(Vector2(2, 2)) and not UiNpcCard.in_arch(Vector2(94, 2)) and not UiNpcCard.in_arch(Vector2(6, 20)),
+		"the top corners are cut")
+	_check(UiNpcCard.in_arch(Vector2(48, 0.5)) and UiNpcCard.in_arch(Vector2(48, 48)) and UiNpcCard.in_arch(Vector2(0.5, 48)),
+		"the circle's top, centre and side are kept")
+	_check(UiNpcCard.in_arch(Vector2(0.5, 111.5)) and UiNpcCard.in_arch(Vector2(95.5, 111.5)), "the foot's corners stay square")
 
 ## C-152: Scott's Upgrade Farm opens the sheet; Upgrade pays the next level, the sheet moves on to the one after, a toast
 ## names the level (and Lv3's well blueprint); short, the key shows the gap and the store refuses; kept after reopening.
