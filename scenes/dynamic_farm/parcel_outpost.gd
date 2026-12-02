@@ -14,8 +14,23 @@ extends "res://scenes/p0/p0_outpost.gd"
 ## Lock scope (C-115#9): LOCK-07 and LOCK-16 apply as on the main farm; Scott is no resident (no dialogue bar,
 ## LOCK-18) and the room holds two roles (LOCK-19 is for the main farm's outposts). C-191 (SEN-C-191#6): the board's
 ## rows are P0's UiBoardCard (E-11) with the gap on the key (LOCK-10); Jasmine's greeting and counter are unchanged.
+## C-328 (SEN-C-305 §2.2): the room is shared. Signed in (the map's ApiClient with a token), it joins the dynamic farm's
+## room `df-post:washington_square` (C-326, `/v1/parcels/online`, Bearer token): other players walk, sit and wear their
+## outfits here through P0Online and OnlineCrowd (the nearest 8 full rigs, the rest simple), their account name over
+## the head. The room's seats are the server's (dynamic_farm.json `online`): the packing stool (`seat_stool_1`), one
+## player each, with its i-seat prompt (LOCK-07 v2) while it is free and the player stands. The people pill (LOCK-30,
+## SEN-Q-492 R2) sits left of the place chip on the same row while the room is joined: how many are in this layer,
+## the player included. Its drawer and the name card (R1 / R5, Block and Report) are SEN-C-330's; the emote ring (R4)
+## comes with the emotes. Jasmine, Scott and the board still trade through the player's own parcel save. No account
+## (the device stand-in, a local package): the room is the player's alone, as before. The connection, the pill and the
+## name tags are parcel_room_online.gd's, shared with the pier (SEN-C-329). For SEN-C-330: `online` (P0Online: members,
+## self_id, room, roster_changed) and `crowd` (OnlineCrowd: actors[id].position) are this room's; `people_pressed` is
+## the pill's tap; `safety` (pick(screen) -> bool, close()) gets a scene tap first and is closed when the room is left.
+
+signal people_pressed
 
 const Town := preload("res://scenes/dynamic_farm/parcel_town.gd")
+const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const Entry := preload("res://scenes/dynamic_farm/town_entry.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
@@ -30,11 +45,24 @@ const BOARD_NAME := "Request Board"
 const TAPPABLE := ["npc_keeper", "use_counter", "npc_sam", BOARD_ANCHOR, "exit"]
 ## The top bar's second line: the city (farm-dev's chip reads `San Francisco · <place>`).
 const CITY := "San Francisco"
+## C-328: the dynamic farm's room for this space (C-326; assets/farm/data/dynamic_farm.json `online.rooms`).
+const ROOM_ID := "df-post:washington_square"
+const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+## The room's own seats on the kit (the packing stool), added to the kit's anchors here: P0's Travel Posts share
+## post.anchors.json and list no seats, so the stool is a seat only in this room.
+const SEAT_ANCHORS := "res://assets/dynamic_farm/washington_square/seats.anchors.json"
+## The people pill sits this far left of the place chip (D-819 1A / 1C).
+const PILL_GAP := 8
 
 ## store answers read() / send() for the player's parcel (parcel_farm_remote_store.gd or the local stand-in).
 var store: RefCounted
 var parcel_id := ""
 var met_path := Town.MET_PATH
+## C-328: the signed-in ApiClient the room joins with (its base_url and token); null or no token: no room.
+var online_client: ApiClient
+## SEN-C-330's safety layer (Block / Report): pick(screen: Vector2) -> bool takes a scene tap first (the name card on
+## another player); close() when the room is left. null until it is wired.
+var safety: Object
 ## The parcel save the last greeting saw ({} before one opened): the map reads its own on return.
 var farm := {}
 var town: Control
@@ -48,6 +76,9 @@ var _tags := {}       # anchor name → UiNpcNameTag
 var _icons := {}      # anchor name → UiWorldIconButton
 var _bars := {}       # anchor name → UiWorldNameBar
 var _pending_pop := false
+var _people: RoomOnline.PeoplePill   # the people pill (C-328)
+var _player_tags: RoomOnline.NameTags
+var _toasts: ToastLayer
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -59,10 +90,73 @@ func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
 	met_path = str(args.get("met_path", Town.MET_PATH))
+	outpost["seats"] = room_seats()   # the server's seats for this room (C-328): the packing stool
+	var client = args.get("client", store.get("client") if store != null and "client" in store else null)
+	online_client = client as ApiClient if client is ApiClient else null
+
+## The seats of this room in the shared room table (dynamic_farm.json `online.rooms`, which the server reads too).
+static func room_seats() -> Array:
+	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
+	var rooms = rules.get("online", {}).get("rooms", []) if rules is Dictionary and rules.get("online") is Dictionary else []
+	for r in rooms:
+		if r is Dictionary and str(r.get("id", "")) == ROOM_ID and r.get("seats") is Array: return (r.seats as Array).duplicate()
+	return []
+
+## The kit's anchors, then this room's seats (SEAT_ANCHORS) beside them.
+func _build_anchors() -> void:
+	super._build_anchors()
+	var holder := room.get_node("Anchors") as Node3D
+	for a in P0RoomAnchors.read_json(SEAT_ANCHORS).get("anchors", []):
+		var m := Marker3D.new()
+		m.name = str(a.name)
+		m.position = P0RoomAnchors.vec(a.get("position"))
+		if a.has("yaw_degrees"): m.rotation.y = deg_to_rad(float(a.yaw_degrees))
+		holder.add_child(m)
+		_anchors[str(a.name)] = m
+		_data[str(a.name)] = a
+	refresh_modules()
 
 func _room_ready() -> void:
 	super._room_ready()
 	_build_hud()
+	if RoomOnline.can_join(online_client): go_online(online_client)
+
+# ---------------------------------------------------------------- the shared room (C-328)
+## Joins this room's layer on the dynamic farm's server as the signed-in player (the token is the identity, C-326):
+## P0Online as the P0 rooms use it, only the Bearer handshake and the address differ. Reconnects as P0's do (1 / 2 / 5 s;
+## the server puts a player back in the layer left within 60 s); a token the server no longer takes (4003) stops it.
+func go_online(client: ApiClient) -> void:
+	attach_room(RoomOnline.connection(client))
+	var door := anchor_data("spawn")
+	var at := P0RoomAnchors.vec(door.get("position", [0, 0, 0]))
+	online.start(ROOM_ID, Vector2(at.x, at.z))
+
+## The connection drives the crowd, the seats and the people pill (tests hand in one with a fake transport).
+func attach_room(o: P0Online) -> void:
+	attach_online(o)
+	o.joined.connect(func(_i): _show_people())
+	o.roster_changed.connect(_show_people)
+	o.connection_changed.connect(func(_c): _show_people.call_deferred())   # said before the connection clears its roster
+
+## How many are in this layer, the player included (q(289)); the pill only while joined (D-819: hidden while it
+## reconnects, the room goes on alone).
+func people_count() -> int: return RoomOnline.people_count(online)
+
+func _show_people() -> void:
+	if _people != null: _people.set_count(people_count())
+
+## The layer notice and a taken seat (P0Outpost's), on the room's own toast layer: over the room, at the foot of the
+## screen as P0's with no quick bar.
+func room_toast(text: String, _break_at_dot := false) -> void:
+	if _toasts == null: return
+	_toasts.anchor_bottom(_view().y - UiTokens.SIZE_QUICK_BAR_BOTTOM - _safe_bottom())
+	_toasts.show_toast(text, ToastLayer.Severity.INFO)
+
+func _safe_bottom() -> float:
+	var win := DisplayServer.window_get_size()
+	if win.y <= 0: return 0.0
+	var safe := DisplayServer.get_display_safe_area()
+	return maxf(0.0, float(win.y - safe.end.y)) * _view().y / float(win.y)
 
 func _process(dt: float) -> void:
 	p0_frame({}, dt)
@@ -93,7 +187,7 @@ func _spawn_npcs() -> void:
 func _tappable() -> PackedStringArray:
 	var out := PackedStringArray()
 	for n in super._tappable():
-		if TAPPABLE.has(n): out.append(n)
+		if TAPPABLE.has(n) or _lone_seats().has(n): out.append(n)   # C-328: the stool, the room's seat
 	return out
 
 ## Names only (LOCK-07 v2, q(62)): Jasmine and Scott their names over their heads, the door i-door + Map.
@@ -103,17 +197,19 @@ func _marker(n: String, _view: Dictionary) -> Dictionary:
 			talking = is_instance_valid(town) and town.who == str(npcs[n].id)}
 	if n == "exit": return {kind = "facility", icon = load("res://assets/p0/icons/door.svg"), name = exit_to}
 	if n == BOARD_ANCHOR: return {kind = "facility", icon = P0Logic.icon("board"), name = BOARD_NAME}
+	if _lone_seats().has(n): return super._marker(n, _view)   # i-seat while free and the player stands (C-328)
 	return {}
 
 func _on_facility(n: String) -> void:
 	if n == "npc_keeper" or n == "use_counter": open_town(Town.MARKET)
 	elif n == BOARD_ANCHOR: open_town(Town.BOARD)
 	elif npcs.has(n): open_town(str(npcs[n].id))
+	elif n.begins_with("seat_"): _claim(n)   # C-328: the server holds the seat (alone: it is ours)
 
 # ---------------------------------------------------------------- the keepers' greetings (C-59 parcel_town.gd)
 ## Opens `who`'s greeting over the room; the room stands still under it and the prompts step aside.
 func open_town(who: String) -> void:
-	if is_instance_valid(town) or _leaving or store == null: return
+	if is_instance_valid(town) or _leaving or store == null or seat != "": return
 	p0_joystick(Vector2.ZERO)
 	(_pad.get("arb") as GestureArbiter).reset()
 	town = Town.open(_town_root, who, store, parcel_id, met_path)
@@ -127,10 +223,21 @@ func _town_closed(t: Control) -> void:
 ## The door, Back or the top bar's back: the room pops itself and the map comes back (AppRouter).
 func leave() -> void:
 	if _leaving: return
+	_close_safety()
 	super.leave()
 	if not _pending_pop:
 		_pending_pop = true
 		_pop.call_deferred()
+
+## The room is gone however it went (the door, Back, the map taking over): SEN-C-330's layer closes once.
+func _exit_tree() -> void:
+	_close_safety()
+	super._exit_tree()
+
+func _close_safety() -> void:
+	var s := safety
+	safety = null
+	if s != null: s.call("close")
 
 func _pop() -> void:
 	var router := get_node_or_null("/root/AppRouter")
@@ -168,6 +275,8 @@ func _build_hud() -> void:
 	_pad.set("room", self)
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_pad)
+	_player_tags = RoomOnline.NameTags.new()
+	root.add_child(_player_tags)
 	_markers_root = Control.new()
 	_markers_root.name = "Prompts"
 	_markers_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -180,6 +289,10 @@ func _build_hud() -> void:
 	_town_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_town_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_town_root)
+	_toasts = ToastLayer.new()
+	_toasts.name = "Toasts"
+	_toasts.theme = UiKit.theme()
+	root.add_child(_toasts)
 
 ## The dynamic farm's top bar (as on the parcel, C-74; C-186 / C-185 §3.3A: the farm's v3 glass): a Ø36 glass back in
 ## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. No coins capsule (coins
@@ -211,12 +324,30 @@ func _top_bar() -> HBoxContainer:
 	# Two lines trim with … by default, which leaves a label no width of its own: the room's two short lines show whole.
 	title.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	chip.detail_label().text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-	bar.add_child(chip)
+	# C-328 (LOCK-30, SEN-Q-492 R2): the people pill left of the chip on its row, 8 apart; shown while the room is joined.
+	var row := HBoxContainer.new()
+	row.name = "PlaceRow"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_theme_constant_override(&"separation", PILL_GAP)
+	row.add_child(_people_pill())
+	row.add_child(chip)
+	bar.add_child(row)
 	return bar
+
+## The people pill (parcel_room_online.gd): its tap is people_pressed (SEN-C-330's drawer).
+func _people_pill() -> Control:
+	_people = RoomOnline.PeoplePill.new()
+	_people.pressed.connect(func(): people_pressed.emit())
+	return _people
 
 func _room_frame(view: Dictionary, dt: float) -> void:
 	super._room_frame(view, dt)
 	if _markers_root != null: _markers_frame()
+	if _player_tags != null: _player_tags.step(crowd, cam, _crowd_height, is_instance_valid(town))
+
+## The other players' names over their heads (parcel_room_online.gd NameTags); down under a greeting, as the prompts.
+func player_tag(id: int) -> Control: return _player_tags.tag(id) if _player_tags != null else null
 
 ## The world prompts as P0Ui draws them for a room (P0Room._markers): an NPC's name over the head, highlighted while it
 ## is the one in reach; the door's i-door button, opened into its `Map` strip while it is the one in reach. While a
@@ -262,7 +393,7 @@ func _markers_frame() -> void:
 		icon.icon = m.icon
 		icon.place_at(at)
 		var on := area.has_point(at)
-		if n == open and on:
+		if n == open and on and str(m.kind) != "seat":   # a seat's i-seat goes Near, never a strip (P0Room._markers)
 			bar.icon = m.icon
 			bar.text = str(m.name)
 			bar.anchor_at(at)
@@ -297,10 +428,15 @@ func prompt_at(screen: Vector2) -> String:
 ## else is the room's own tap (P0Room.pick: the nearest facility to the point). Returns whether something was hit.
 func tap_scene(screen: Vector2, double := false) -> bool:
 	if is_instance_valid(town) or _leaving: return false
+	if safety != null and bool(safety.call("pick", screen)): return true   # SEN-C-330: the name card took the tap
 	var n := prompt_at(screen)
 	if n == "": n = pick(screen)
 	if n != "":
-		walk_to(n)
+		if not _standing.is_empty(): return true   # getting up from the stool: the tap waits (P0Outpost.p0_tap)
+		# C-328: a seat walks there if it is free; seated, the player gets up first (the stool's box holds no path)
+		var go := func(): _go_sit(n) if _lone_seats().has(n) else walk_to(n)
+		if seat != "": _stand_up(go)
+		else: go.call()
 		return true
 	if double: p0_recenter()
 	return false
