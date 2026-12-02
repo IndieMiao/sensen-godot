@@ -5,7 +5,8 @@ extends SceneTree
 ## each crop's own six stages from C-230's models (owner SEN-Q-346), the seed the key sows, the items' names and icons,
 ## and Jasmine's shelf (one row a seed, two and a half shown, `Farm Lv2 needed` below a crop's level).
 ## C-309 (0.4.8, SEN-C-306 §4, owner SEN-Q-468): pineapple and sweet potato from Lv5, strawberry Lv6, melon Lv7 through the
-## same shared cases (regenerated), their stand-in stages, P0 names and icons, the Harvest line and the shelf's level keys.
+## same shared cases (regenerated), P0 names, the Harvest line and the shelf's level keys. C-346 (owner SEN-Q-493): their own
+## six stages from C-333's models, untinted, and C-333's item icons for the crops and their seeds.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_crops.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const CropArt = preload("res://modules/dynamic_farm/parcel_crop_art.gd")
@@ -16,8 +17,8 @@ var ParcelItems: GDScript
 var Counter: GDScript
 const T0 := 1795406400000
 const NEW_CROPS := ["crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
-## C-309: the 0.4.8 crops, their stand-in library (C-230's) and tint.
-const CROPS_048 := {"crop_pineapple": "cabbage", "crop_sweet_potato": "potato", "crop_strawberry": "pumpkin", "crop_melon": "pumpkin"}
+## C-346: the 0.4.8 crops (C-309) and their own C-333 libraries.
+const CROPS_048 := {"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet_potato", "crop_strawberry": "strawberry", "crop_melon": "melon"}
 var checks := 0
 var failures := 0
 
@@ -140,15 +141,20 @@ func _art() -> void:
 	_check(art.counts().stages.reduce(func(a, b): return a + b, 0) == 30 and art.counts().stages[CropArt.MATURE] == 10,
 		"art: 30 plants in all: %s" % [art.counts()])
 	_check(art.counts().soil == {"dry": 0, "wet": 30}, "art: one wet block a cell")
-	# C-309: the 0.4.8 crops borrow C-230's stages until their own come, each tinted; the crops they borrow are untinted.
+	# C-346: the 0.4.8 crops grow on their own C-333 stages, untinted: each stage's sway material carries its mesh's own
+	# painted atlas (C-333's orchard_patch) and colour, as every other crop's does.
 	for crop: String in CROPS_048:
 		var lib := "res://assets/dynamic_farm/kitchen_garden/%s_stages.glb" % CROPS_048[crop]
-		var tint: Color = CropArt.CROPS[crop][2]
-		var mat := art.stage_layer(crop, CropArt.MATURE).material_override as ShaderMaterial
-		var base := art.stage_layer("crop_" + str(CROPS_048[crop]), CropArt.MATURE).material_override as ShaderMaterial
-		_check((CropArt.CROPS[crop][0] as PackedScene).resource_path == lib and tint != Color.WHITE
-			and (mat.get_shader_parameter(&"albedo") as Color).is_equal_approx((base.get_shader_parameter(&"albedo") as Color) * tint)
-			and mat != base, "art: %s grows on %s's stages, tinted %s" % [crop, CROPS_048[crop], tint])
+		var own := (CropArt.CROPS[crop][0] as PackedScene).resource_path == lib and (CropArt.CROPS[crop] as Array).size() == 2
+		for stage in range(1, 7):
+			var layer = art.stage_layer(crop, stage)
+			var painted := (layer.mesh as Mesh).surface_get_material(0) as StandardMaterial3D
+			var mat := layer.material_override as ShaderMaterial
+			own = (own and painted != null and painted.albedo_texture != null
+				and painted.albedo_texture.resource_path.ends_with("kitchen_garden/orchard_patch.png")
+				and mat.get_shader_parameter(&"albedo_tex") == painted.albedo_texture
+				and (mat.get_shader_parameter(&"albedo") as Color).is_equal_approx(painted.albedo_color))
+		_check(own, "art: %s grows on its own %s_stages.glb, untinted, on C-333's atlas" % [crop, CROPS_048[crop]])
 	# A crop the client has no art for shows the soil only; the carrot's layers are what they were.
 	art.sync({"0,0": CropArt.DRY}, {"0,0": {"crop": "crop_mystery", "planted_at": T0, "ripe_at": T0}}, T0)
 	_check(art.counts().stages == [1, 0, 0, 0, 0, 0, 0] and art.crop_counts().is_empty(), "art: an unknown crop is soil only")
@@ -197,16 +203,15 @@ func _items() -> void:
 	_check(ParcelItems.icon_of("seed_potato").resource_path == "res://assets/p0/icons/seed_potato.svg"
 		and ParcelItems.icon_of("seed_pumpkin").resource_path == "res://assets/p0/icons/seed_pumpkin.svg", "items: potato and pumpkin seeds show P0's seed art")
 	_check(ParcelItems.icon_of("seed_corn") == UiArt.item("corn"), "items: corn seeds show the corn")
-	# C-309: P0's names; pineapple and sweet potato P0's own icons, strawberry and melon P0's stand-in until their art comes.
+	# C-309: P0's names. C-346: the crops and their seeds show C-333's v3 item art.
 	var names_048 := {"crop_pineapple": "Pineapple", "seed_pineapple": "Pineapple Seeds", "crop_sweet_potato": "Sweet Potato",
 		"seed_sweet_potato": "Sweet Potato Seeds", "crop_strawberry": "Strawberry", "seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon",
 		"seed_melon": "Melon Seeds"}
 	for id: String in names_048:
 		_check(ParcelItems.name_of(id) == names_048[id] and ParcelItems.icon_of(id) != null, "items: %s is %s with an icon" % [id, names_048[id]])
-	for id in ["crop_pineapple", "seed_pineapple", "crop_sweet_potato", "seed_sweet_potato"]:
-		_check(ParcelItems.icon_of(id).resource_path == "res://assets/p0/icons/%s.svg" % id, "items: %s shows P0's icon" % id)
-	for id in ["crop_strawberry", "seed_strawberry", "crop_melon", "seed_melon"]:
-		_check(ParcelItems.icon_of(id).resource_path == "res://assets/p0/icons/field.svg", "items: %s shows P0's stand-in until its art" % id)
+	for id: String in names_048:
+		var file := "icon_item_" + id.trim_prefix("crop_")
+		_check(ParcelItems.icon_of(id).resource_path == "res://assets/ui/v3/items/%s.png" % file, "items: %s shows C-333's %s" % [id, file])
 	var lead: Array = ParcelItems.bag_order({"crop_melon": 1, "seed_melon": 1, "crop_carrot": 2, "seed_pineapple": 1, "wood": 3})
 	_check(lead == ["seed_pineapple", "seed_melon", "crop_carrot", "crop_melon", "wood"], "items: the 0.4.8 seeds and crops follow in level order: %s" % [lead])
 

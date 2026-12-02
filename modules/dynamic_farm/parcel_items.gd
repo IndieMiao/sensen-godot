@@ -8,9 +8,8 @@ extends RefCounted
 ## C-231: the five 0.4.7 crops and their seeds (P0 has no wheat; plain names until PM's C-45 final). Their produce shows
 ## C-230's v3 item art; a seed shows P0's seed art where P0 has one (potato, pumpkin), else its crop's art.
 ## C-232: the pier's fish, rods and baits are P0's, names and icons (assets/p0/icons/fish_*.svg, rod_*.svg, bait_*.svg).
-## C-309: the four 0.4.8 crops and their seeds keep P0's names (P0 content's crop_pineapple etc.; PM's C-45 final). There is
-## no v3 item art for them: pineapple and sweet potato show P0's crop and seed icons, strawberry and melon P0's stand-in
-## (`field`) until their own icons come.
+## C-309: the four 0.4.8 crops and their seeds keep P0's names (P0 content's crop_pineapple etc.; PM's C-45 final).
+## C-346: their produce and seeds show C-333's v3 item art (icon_item_<crop> / icon_item_seed_<crop>, owner SEN-Q-493).
 const NAMES := {"blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
 	"blueprint_barn": "Barn Blueprint", "blueprint_sheep_pen": "Sheep Pen Blueprint", "pail": "Pail", "egg": "Egg", "milk": "Milk",
 	"wool": "Wool", "crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
@@ -23,7 +22,10 @@ const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_ca
 ## Parcel item → UiArt item art. The hoe is the v3 row tool; the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
 	"wild_herb": "chamomile", "hoe_starter": "row_tool", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
-	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn"}
+	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn",
+	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet_potato", "crop_strawberry": "strawberry", "crop_melon": "melon",
+	"seed_pineapple": "seed_pineapple", "seed_sweet_potato": "seed_sweet_potato", "seed_strawberry": "seed_strawberry",
+	"seed_melon": "seed_melon"}
 ## The bags' fixed lead: the tools first (C-151: the pail beside the hoe), then seeds and crops (C-231: the 0.4.7 crops in
 ## their level order; C-309: the 0.4.8 crops after them, likewise). The farm's bag and the cottage's both start with these (C-262).
 const BAG_LEAD := ["hoe_starter", "pail", "seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin",
