@@ -427,6 +427,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     nameBlocklist: deps.nameBlocklist,
     closeSessions: async playerId => { online?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
+    // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
+    afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); },
   }, auth);
 
   // —— 全球城市（SGODOT-136 B0）：公开目录数据，不要求登录。 ——
