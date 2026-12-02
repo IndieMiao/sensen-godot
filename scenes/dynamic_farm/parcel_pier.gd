@@ -160,6 +160,9 @@ var splash_fx := true
 ## C-359: the splash's scene and a landing ring's material, held while the pier stands (null with the splash off).
 var splash_scene: PackedScene
 var ring_material: StandardMaterial3D
+## C-368: the rod's, line's and ovals' materials and sphere every cast is built from, held while the pier stands
+## (FishingPresentation.fishing_kit).
+var fishing_kit: Dictionary = {}
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
@@ -206,6 +209,15 @@ var wait_spinner: UiSpinner
 var fishing_spot := []
 var _spots: Array[Vector2] = []
 var _spots_ready := false
+## C-368: fish_spots worked out on a worker from the way in (WorkerThreadPool task, -1 none) and what it found.
+var _spots_task := -1
+var _spots_found: Array[Vector2] = []
+## C-368: the last walk_field's start cell and metres by cell index (the player fishes on from where they stand).
+var _dist_start := Vector2i.ZERO
+var _dist := PackedFloat64Array()
+## C-368: the walk grid's walkable cells by index ((y - grid_origin.y) * grid.x + x - grid_origin.x; 1 walks), read
+## once from bp's mask (which never changes while the pier stands) for walk_field.
+var _walk_cells := PackedByteArray()
 ## C-341: the model's land and fittings for a tap's ray (_on_bay).
 var shore: StaticBody3D
 ## C-347: when fishing last ended (Time.get_ticks_msec(); -RECAST_GUARD_MS never), and the last result's float.
@@ -223,6 +235,7 @@ func _ready() -> void:
 	TranslationServer.set_locale("en")
 	_build_world()
 	_warm_splash()
+	_warm_kit()
 	_build_walk()
 	_build_actor()
 	_build_hud()
@@ -239,6 +252,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
+	if _spots_task >= 0: _take_spots()   # the worker reads the pier: done before it goes
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
@@ -300,6 +314,17 @@ func _warm_splash() -> void:
 	warm.add_child(fx)
 	fx.connect("warmed", warm.queue_free)
 	fx.call("warm")
+
+## C-368 (C-359#29, V-1292): each cast's rod, line, float, reel and landed fish were new materials, freed with the cast
+## and built again at the next: one stall at every cast on the phone (Vulkan 226–508 ms, GL Compatibility 177–383 ms).
+## The pier holds one kit while it stands, hands it to every cast, and on the way in draws it unseen in front of the
+## camera, one kind a frame after the entry frame (FishingPresentation.warm_kit), so its shaders are built before the
+## first cast without lengthening the entry frame itself.
+func _warm_kit() -> void:
+	fishing_kit = FishingPresentation.fishing_kit(LINE_INK)
+	var warm := FishingPresentation.warm_kit(fishing_kit)
+	cam.add_child(warm)
+	warm.position = SPLASH_WARM_AT
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:
@@ -399,6 +424,10 @@ func _build_walk() -> void:
 	bp.masks = {"walkable": rows}
 	bp.anchors = {"spawn": bp.world_to_cell(entrance)}
 	grid = BlueprintGrid.new(bp)
+	_walk_cells.resize(bp.grid.x * bp.grid.y)
+	for j in bp.grid.y:
+		for i in bp.grid.x: _walk_cells[j * bp.grid.x + i] = 1 if rows[j][i] == "1" else 0
+	_spots_task = WorkerThreadPool.add_task(_find_spots.bind(pier_rules().duplicate(true)), false, "pier fish spots")
 
 func _build_actor() -> void:
 	actor = P0Actor.new()
@@ -434,65 +463,117 @@ func pier_rules() -> Dictionary:
 	return out
 
 ## Every spot one fishes from: a walkable cell's centre, to the cm, on which fishable_spot holds (any edge alike).
+## C-368: worked out on a worker from the way in (the first tap on the water worked them all out in its frame: on the
+## desktop ~0.2 s); a tap before it is done waits for it.
 func fish_spots() -> Array[Vector2]:
-	if _spots_ready: return _spots
+	if not _spots_ready:
+		if _spots_task >= 0: _take_spots()
+		else:
+			_find_spots(pier_rules())
+			_spots = _spots_found
+			_spots_ready = true
+	return _spots
+
+## C-368: the worker's spots, once it is done (waits for it otherwise).
+func _take_spots() -> void:
+	WorkerThreadPool.wait_for_task_completion(_spots_task)
+	_spots_task = -1
+	_spots = _spots_found
 	_spots_ready = true
-	var rule := pier_rules()
+
+## C-368: fish_spots' search, on the worker: reads only bp and the walk grid (neither changes while the pier stands) and
+## `rule` (its own copy, read on the main thread), writes only _spots_found.
+func _find_spots(rule: Dictionary) -> void:
+	var found: Array[Vector2] = []
 	for j in bp.grid.y:
 		for i in bp.grid.x:
 			var cell := bp.grid_origin + Vector2i(i, j)
-			if not bp.is_walkable(cell): continue
+			if _walk_cells[j * bp.grid.x + i] == 0: continue
 			var w := bp.cell_to_world(cell)
 			var at := Vector2(snappedf(w.x, 0.01), snappedf(w.z, 0.01))
-			if bp.world_to_cell(Vector3(at.x, 0, at.y)) == cell and Fishing.fishable_spot(rule, at.x, at.y): _spots.append(at)
-	return _spots
+			if bp.world_to_cell(Vector3(at.x, 0, at.y)) == cell and Fishing.fishable_spot(rule, at.x, at.y): found.append(at)
+	_spots_found = found
 
 ## How far one walks from `from` to each walkable cell (metres; 8 neighbours, a diagonal only past two open sides): cell → m.
 func walk_field(from: Vector3) -> Dictionary:
 	var start := bp.world_to_cell(walkable_point(from))
-	var dist := {start: 0.0}
-	var heap := [[0.0, start]]
+	var s := start - bp.grid_origin
+	if s.x < 0 or s.y < 0 or s.x >= bp.grid.x or s.y >= bp.grid.y or _walk_cells[s.y * bp.grid.x + s.x] == 0:
+		return {start: 0.0}   # walkable_point found no walkable cell: none is
+	var dist := _walk_dist(from)
+	var field := {}
+	for at in dist.size():
+		if dist[at] < INF: field[bp.grid_origin + Vector2i(at % bp.grid.x, at / bp.grid.x)] = dist[at]
+	return field
+
+## C-368: walk_field's metres by cell index (INF: not reached; all INF when no cell walks). A tap on the water works it out
+## in its frame (through bp's mask and Vector2i keys, on the desktop ~25 ms): on the grid's flat walkable cells and arrays
+## instead, the same search in the same order (the same metres to the last bit), and kept for the next tap from the same
+## cell.
+func _walk_dist(from: Vector3) -> PackedFloat64Array:
+	var start := bp.world_to_cell(walkable_point(from))
+	if start == _dist_start and not _dist.is_empty(): return _dist
+	var gx := bp.grid.x
+	var gy := bp.grid.y
+	var s := start - bp.grid_origin
+	var dist := PackedFloat64Array()
+	dist.resize(gx * gy)
+	dist.fill(INF)
+	_dist_start = start
+	_dist = dist
+	if s.x < 0 or s.y < 0 or s.x >= gx or s.y >= gy or _walk_cells[s.y * gx + s.x] == 0: return dist
+	dist[s.y * gx + s.x] = 0.0
+	var heap_d := PackedFloat64Array([0.0])
+	var heap_c := PackedInt32Array([s.y * gx + s.x])
 	var steps := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
-	while not heap.is_empty():
-		var top: Array = _heap_pop(heap)
-		var d: float = top[0]
-		var c: Vector2i = top[1]
-		if d > float(dist.get(c, INF)): continue
+	while not heap_d.is_empty():
+		# Pop the nearest (as a binary heap: the last item sifted down from the top).
+		var d := heap_d[0]
+		var c := heap_c[0]
+		var last_d := heap_d[heap_d.size() - 1]
+		var last_c := heap_c[heap_c.size() - 1]
+		heap_d.resize(heap_d.size() - 1)
+		heap_c.resize(heap_c.size() - 1)
+		var n := heap_d.size()
+		if n > 0:
+			var i := 0
+			while true:
+				var child := 2 * i + 1
+				if child >= n: break
+				if child + 1 < n and heap_d[child + 1] < heap_d[child]: child += 1
+				if heap_d[child] >= last_d: break
+				heap_d[i] = heap_d[child]
+				heap_c[i] = heap_c[child]
+				i = child
+			heap_d[i] = last_d
+			heap_c[i] = last_c
+		if d > dist[c]: continue
+		var cx := c % gx
+		var cy := c / gx
 		for step: Vector2i in steps:
-			var n := c + step
-			if not bp.is_walkable(n): continue
-			if step.x != 0 and step.y != 0 and not (bp.is_walkable(c + Vector2i(step.x, 0)) and bp.is_walkable(c + Vector2i(0, step.y))): continue
-			var nd := d + CELL_M * (DIAGONAL if step.x != 0 and step.y != 0 else 1.0)
-			if nd < float(dist.get(n, INF)):
-				dist[n] = nd
-				_heap_push(heap, [nd, n])
+			var nx := cx + step.x
+			var ny := cy + step.y
+			if nx < 0 or ny < 0 or nx >= gx or ny >= gy or _walk_cells[ny * gx + nx] == 0: continue
+			var diagonal := step.x != 0 and step.y != 0
+			if diagonal and (_walk_cells[cy * gx + nx] == 0 or _walk_cells[ny * gx + cx] == 0): continue
+			var nd := d + CELL_M * (DIAGONAL if diagonal else 1.0)
+			var at := ny * gx + nx
+			if nd < dist[at]:
+				dist[at] = nd
+				# Push (sifted up while its parent is farther).
+				heap_d.append(nd)
+				heap_c.append(at)
+				var i := heap_d.size() - 1
+				while i > 0:
+					var up := (i - 1) / 2
+					if heap_d[up] <= nd: break
+					heap_d[i] = heap_d[up]
+					heap_c[i] = heap_c[up]
+					i = up
+				heap_d[i] = nd
+				heap_c[i] = at
+	_dist = dist   # a packed array is copied on write: keep the filled one
 	return dist
-
-static func _heap_push(heap: Array, item: Array) -> void:
-	heap.append(item)
-	var i := heap.size() - 1
-	while i > 0:
-		var up := (i - 1) / 2
-		if float(heap[up][0]) <= float(item[0]): break
-		heap[i] = heap[up]
-		i = up
-	heap[i] = item
-
-static func _heap_pop(heap: Array) -> Array:
-	var top: Array = heap[0]
-	var last: Array = heap.pop_back()
-	if heap.is_empty(): return top
-	var i := 0
-	var n := heap.size()
-	while true:
-		var child := 2 * i + 1
-		if child >= n: break
-		if child + 1 < n and float(heap[child + 1][0]) < float(heap[child][0]): child += 1
-		if float(heap[child][0]) >= float(last[0]): break
-		heap[i] = heap[child]
-		i = child
-	heap[i] = last
-	return top
 
 ## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water), walking from `from` (the
 ## player): the spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
@@ -503,13 +584,14 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 	var t := Vector2(tap.x, tap.z)
 	if not Geometry2D.is_point_in_polygon(t, water_polygon) and (not bay or Geometry2D.is_point_in_polygon(t, walk_polygon)): return {}
 	var rule := pier_rules()
-	var field := walk_field(from if from.is_finite() else actor.position)
+	var dist := _walk_dist(from if from.is_finite() else actor.position)
 	var weight := float(rule.tap_weight)
 	var ranked := []
 	for at: Vector2 in fish_spots():
-		var c := bp.world_to_cell(Vector3(at.x, 0, at.y))
-		if not field.has(c): continue
-		ranked.append([float(field[c]) + weight * at.distance_to(t), at])
+		var c := bp.world_to_cell(Vector3(at.x, 0, at.y)) - bp.grid_origin
+		var metres := dist[c.y * bp.grid.x + c.x]   # a spot is a walkable cell, on the grid
+		if metres == INF: continue
+		ranked.append([metres + weight * at.distance_to(t), at])
 	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and (a[1].x < b[1].x or (a[1].x == b[1].x and a[1].y < b[1].y))))
 	for r: Array in ranked:
 		var at: Vector2 = r[1]
@@ -549,6 +631,7 @@ func walk_to(p: Vector3) -> bool:
 	return actor.mover.set_target_position(walkable_point(p))
 
 func _process(dt: float) -> void:
+	if _spots_task >= 0 and WorkerThreadPool.is_task_completed(_spots_task): _take_spots()
 	if _suspended or actor == null: return
 	_refresh_energy()
 	if not is_instance_valid(view):
@@ -798,6 +881,7 @@ func _begin_fishing() -> void:
 	view.splash_fx = splash_fx
 	view.splash_scene = splash_scene
 	view.ring_material = ring_material
+	view.kit = fishing_kit
 	view.splash_water_y = water_y
 	view.fx_log = fishing_fx_log
 	view.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
