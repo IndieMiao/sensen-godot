@@ -3,7 +3,7 @@ extends SceneTree
 ## them back into blueprints. First the client copy of the rules against the server on the shared cases
 ## (fixtures/arrange_cases.json, also run by server/test/parcels/farm.test.ts). Then the real scene on the local save:
 ## the book's Arrange key (only while a building stands) starts the arrange mode — the farming UI away (key, quick bar,
-## phone, Blueprints key), one marker per building, one `Done`. The coop's card says `3 Hens` and `1 Egg on the ground`
+## phone; C-302: the book is the bag's Blueprints page, no Blueprints key), one marker per building, one `Done`. The coop's card says `3 Hens` and `1 Egg on the ground`
 ## and, an egg still on its way, greys Store with `Ready in …` (D2); the cottage's has Move only (D3). The well is
 ## stored (the question lists its blueprint; D1): it goes, its blueprint is in the bag, the mode stays. The coop is
 ## moved: its own preview starts where it stands, `Move` its key, its old outline dashed; Cancel leaves it; moved
@@ -123,7 +123,7 @@ func _seed(store: RefCounted, bag: Dictionary) -> Dictionary:
 
 ## Places `type` from the book where its preview starts (turning it until it fits).
 func _place(type: String) -> bool:
-	if not scene.book_open(): scene._build.pressed.emit()
+	if not scene.book_open(): scene.open_book()
 	await process_frame
 	if scene._book == null or not scene._book.keys.has(type): return false
 	scene._book.keys[type].pressed.emit()
@@ -232,7 +232,7 @@ func _arrange() -> void:
 	await _seed(store, {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_coop": 1, "blueprint_well": 1, "crop_carrot": 2})
 	var farming := await _open(store)
 	# No building yet: the book has no Arrange key.
-	scene._build.pressed.emit()
+	scene.open_book()
 	await process_frame
 	_check(scene.book_open() and scene._book.arrange_key == null, "no building stands: the book has no Arrange key")
 	scene.close_book()
@@ -252,16 +252,16 @@ func _arrange() -> void:
 	farming = await _open(store)
 	_check(farming.farm.drops.size() == 2, "the coop's two eggs are in the save")
 	# The book's Arrange key; the mode takes the screen.
-	scene._build.pressed.emit()
+	scene.open_book()
 	await process_frame
 	_check(scene._book.arrange_key != null and scene._book.arrange_key.label == "Arrange", "a building stands: the book has Arrange")
 	scene._book.arrange_key.pressed.emit()
 	await process_frame
 	await process_frame
 	var arrange = scene._arrange
-	_check(arrange != null and not scene.book_open(), "Arrange: the book goes, the arrange mode is on")
-	_check(not farming._keys.visible and not farming._bar.visible and not farming.phone_button.visible and not scene._build.visible,
-		"the action key, quick bar, phone and Blueprints key are away (M-16)")
+	_check(arrange != null and not scene.book_open() and not farming.bag_open(), "Arrange: the bag goes, the arrange mode is on")
+	_check(not farming._keys.visible and not farming._bar.visible and not farming.phone_button.visible,
+		"the action key, quick bar and phone are away (M-16)")
 	_check(arrange.tray.visible and arrange.tray.confirm == "Done" and arrange.tray.cancel == "", "the bottom has one Done")
 	_check(arrange.markers.size() == 3, "one marker per building: %d" % arrange.markers.size())
 	for id: int in arrange.markers:
@@ -417,9 +417,9 @@ func _arrange() -> void:
 	_check(scene.close_modal() and arrange.card == null and scene._arrange != null, "Back folds the card")
 	_check(scene.close_modal() and scene._arrange == null, "Back again ends the mode")
 	await process_frame
-	_check(farming._keys.visible and scene._build.visible and scene._build_count_label.text == "1", "the farming UI is back; the key counts the well's blueprint")
+	_check(farming._keys.visible and farming._bar.visible and farming._bar.blueprints == 1, "the farming UI is back; the Bag end's disc counts the well's blueprint")
 	# Done ends it too.
-	scene._build.pressed.emit()
+	scene.open_book()
 	await process_frame
 	scene._book.arrange_key.pressed.emit()
 	await process_frame

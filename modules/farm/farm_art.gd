@@ -60,13 +60,15 @@ static func instance(asset: String, position := Vector3.ZERO, scale := 1.0) -> M
 	node.scale = Vector3.ONE * scale
 	return node
 
-static func batch(asset: String, transforms: Array, shadows := true, tints := PackedColorArray()) -> MultiMeshInstance3D:
+## `mesh`: drawn instead of `asset`'s own model (a recoloured or replacement mesh, or one outside ROOT); `asset` then only
+## names the node.
+static func batch(asset: String, transforms: Array, shadows := true, tints := PackedColorArray(), mesh: Mesh = null) -> MultiMeshInstance3D:
 	var node := MultiMeshInstance3D.new()
 	node.name = asset.to_pascal_case()
 	node.multimesh = MultiMesh.new()
 	node.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	node.multimesh.use_colors = not tints.is_empty()
-	node.multimesh.mesh = mesh_for(asset)
+	node.multimesh.mesh = mesh if mesh != null else mesh_for(asset)
 	node.multimesh.instance_count = transforms.size()
 	for i in transforms.size():
 		node.multimesh.set_instance_transform(i, transforms[i])

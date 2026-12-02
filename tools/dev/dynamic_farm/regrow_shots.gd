@@ -3,7 +3,7 @@ extends SceneTree
 ## server: one real parcel with the yard's own props cleared, a cottage and 6 tilled cells (2 sown), entered once (only
 ## the period is noted), then reopened 3, 10 and 30 days on, each time catching up at most 9 refreshes (3 days) as the
 ## server does. Each step saves the whole-yard overview and the player's view, and the key on a refreshed thing.
-## Scripted time; placeholder models until SEN-C-308; not touch or device evidence.
+## Scripted time; C-345's models (SEN-C-308's saplings, young trees and branches); not touch or device evidence.
 ##   godot --path . --script res://tools/dev/dynamic_farm/regrow_shots.gd -- <farm.json> <out>
 ## With --headless it prints the same counts without images. The save lives in <out>/save and is removed first.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"

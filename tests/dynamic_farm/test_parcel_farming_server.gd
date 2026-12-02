@@ -93,10 +93,11 @@ func _first_visit() -> Vector2i:
 	_check(not dry.ok and dry.code == "NOT_WATERED", "the server refuses to harvest a carrot not watered")
 	var empty: Dictionary = await farming.store.send(farming.farm_version, [{"type": "water", "cell": ParcelFarm.key(cell)}])
 	_check(not empty.ok and empty.code == "PAIL_EMPTY", "the server refuses water from an empty pail")
-	# The Build key offers the cottage first (its blueprint is still in the bag here), then the well.
+	# The book places the cottage first (its blueprint is still in the bag here), then the well (C-302: no Blueprints key;
+	# begin_placement takes the book's first placeable card).
 	for _i in 2:
-		if not ParcelFarm.wells(farming.rules, farming.farm).is_empty() or not scene._build.visible: break
-		scene._build.activated.emit()
+		if not ParcelFarm.wells(farming.rules, farming.farm).is_empty() or scene.placeable_count() <= 0: break
+		if not scene.begin_placement(): break
 		await process_frame
 		scene._placement._bar.confirmed.emit()
 		await _settle(farming)

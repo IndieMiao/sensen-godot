@@ -656,6 +656,16 @@
       "use": "快捷栏选中金色描边（M-03）",
       "source": "C-185 D-489 §5（所有者 Q-307 验收）"
     },
+    "bar/inUse": {
+      "value": "#E9A92F",
+      "use": "快捷栏里主行动键正在用的那件的金框（和动作键小圆标同一件）",
+      "source": "SEN-C-294 D-765 README §6（所有者 SEN-Q-462 验收）"
+    },
+    "bar/blueprintDisc": {
+      "value": "#4F7FB3",
+      "use": "Bag 端蓝色圆片（现在能摆的蓝图张数）、背包 Blueprints 页签的蓝点；同蓝图纸色",
+      "source": "SEN-C-294 D-765 README §6（所有者 SEN-Q-462 验收）"
+    },
     "action/clay/pill": {
       "value": "#FEEEDB",
       "use": "行动按钮第二行奶白药丸",
