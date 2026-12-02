@@ -25,6 +25,10 @@ const FLECKS := { # total, including curling sheets
 	Effect.BREACH: 40, Effect.ESCAPE: 7,
 }
 const PETALS := {Effect.REEL: 5, Effect.BITE: 4, Effect.LIFT: 3, Effect.BREACH: 7, Effect.ESCAPE: 2}
+## SEN-C-351 (V-1176 on SEN-C-349): a loop left on for long (a float waiting a long while) winds its clock back by whole
+## intervals once past this, so the shaders' 32-bit `age` never loses the beat; the rings keep their timing. Only the
+## notches' and spray's slow drift jumps, once in this long.
+const LOOP_WRAP_S := 600.0
 const FROTH := {Effect.WAIT: 0.0, Effect.REEL: 0.93, Effect.BITE: 0.62, Effect.LIFT: 0.67, Effect.BREACH: 1.0, Effect.ESCAPE: 0.26}
 
 @onready var _surface: ShaderMaterial = $Laps.material_override
@@ -91,10 +95,16 @@ func _process(delta: float) -> void:
 	if _effect != Effect.REEL and _effect != Effect.WAIT and _age >= LAPS[_effect].y:
 		stop()
 		return
+	if _age >= LOOP_WRAP_S and (_effect == Effect.REEL or _effect == Effect.WAIT):
+		_age = wrap_loop(_age, LAPS[_effect].x)
 	if _power != _target_power:
 		_power = move_toward(_power, _target_power, delta*2.8)
 		_apply_power()
 	_update_age()
+
+## A looping clock `age` wound back by whole `interval`s, keeping three of them so the two older rings still draw.
+static func wrap_loop(age: float, interval: float) -> float:
+	return fmod(age, interval) + 3.0 * interval
 
 func _apply_power() -> void:
 	_surface.set_shader_parameter("power", _power)

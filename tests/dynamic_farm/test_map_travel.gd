@@ -15,6 +15,8 @@ const FAKE_CLAIMS := "sensen/dynamic_farm/fake_claims"
 ## Home about 0.25 km south-east of the Washington Square pin.
 const HOME_GEO := [-122.4085, 37.7990]
 const STEP := 0.01
+## C-289: the longest wait for the farm scene's threaded load (or for it to leave the cache).
+const VIEW_LOAD_WAIT_MS := 60000
 
 ## A flat camera: 100 000 px a degree round its centre.
 class FakeCamera extends Control:
@@ -107,6 +109,7 @@ func _run() -> void:
 	await _timeline()
 	await _map()
 	await _loading_backdrop()
+	await _farm_view_preload()
 	print("MAP_TRAVEL checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -344,6 +347,7 @@ func _map() -> void:
 	_step(t, 600)
 	await process_frame
 	_check(router.opened.size() == 2 and router.opened[1][0] == page.HOST and router.opened[1][1].get("own_parcel") == true, "the iris closed on home: the own farm opens")
+	_check(not router.opened[1][1].has(LoadingLayer.BACKDROP), "C-289: the farm loads on the map picture, not the iris colour")
 	await process_frame
 	await process_frame
 	router.back()
@@ -450,3 +454,46 @@ func _loading_backdrop() -> void:
 			"the loading layer on %s: picture %s" % [case[1].to_html(false), case[2]])
 		layer.queue_free()
 	await process_frame
+
+## C-289: the parcel's own scene starts loading on the loader's threads as the farm is asked for (Enter, Preview), held
+## from the farm's opening until back on the map; none where the router loads on the main thread (sync_loads).
+func _farm_view_preload() -> void:
+	var router := Router.new(); var real_router := RouterFixture.install(root, router)
+	var page := MapPage.new(); root.add_child(page)
+	page._preload_farm_view()
+	_check(not page._view_loading, "C-289: no early load of the farm's scene under sync_loads")
+	router.sync_loads = false
+	page._preload_farm_view()
+	_check(page._view_loading, "C-289: Enter starts loading the farm's scene at once")
+	await _view_load_done(page)
+	page._settle_farm_view(true)
+	_check(not page._view_loading and page._farm_view != null, "C-289: the farm opening takes it and holds it")
+	_check(ResourceLoader.load_threaded_request(page.FARM_VIEW, "PackedScene") == OK
+		and ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_LOADED,
+		"C-289: the host's own request finds it loaded")
+	ResourceLoader.load_threaded_get(page.FARM_VIEW)
+	page.resume()
+	_check(page._farm_view == null, "C-289: back on the map it is let go")
+	# The farm opens before the early load is done: kept here until the host has asked for it, then handed to AppRouter.
+	# Once the scene let go has left the cache: still cached, the next request would find it loaded at once.
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while ResourceLoader.has_cached(page.FARM_VIEW) and Time.get_ticks_msec() < until:
+		await process_frame
+	page._preload_farm_view()
+	page._settle_farm_view(true, false)
+	_check(page._view_loading and page._farm_view == null, "C-289: a load still under way is kept while the host opens")
+	await _view_load_done(page)
+	page._settle_farm_view(true)
+	_check(not page._view_loading and page._farm_view != null, "C-289: and taken once the host is up")
+	page._settle_farm_view(false)
+	_check(page._farm_view == null, "C-289: called off, it is let go")
+	page.queue_free(); await process_frame
+	RouterFixture.restore(root, router, real_router)
+
+## Waits for the farm scene's threaded load by the clock, not a frame count: headless frames are short, and on a slower
+## runner the scene (heavier with each new model) outlasted 600 of them.
+func _view_load_done(page: Node) -> void:
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+			and Time.get_ticks_msec() < until:
+		await process_frame

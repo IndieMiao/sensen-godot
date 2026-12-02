@@ -27,6 +27,10 @@ func point(cell: Vector2i) -> Vector3:
 func cell_at(p: Vector3) -> Vector2i:
 	return Vector2i(floori(p.x / cell_m + center_grid.x), floori(-p.z / cell_m + center_grid.y))
 
+## C-37: `p` in parcel grid cell coordinates, unrounded (cell_at is its floor).
+func grid_at(p: Vector3) -> Vector2:
+	return Vector2(p.x / cell_m + center_grid.x, -p.z / cell_m + center_grid.y)
+
 func clear_cell(cell: Vector2i) -> bool:
 	return data.by_cell.has(cell) and not reserved.has(cell)
 

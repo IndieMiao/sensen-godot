@@ -13,6 +13,14 @@ extends VBoxContainer
 signal place_requested(type: String)
 signal arrange_requested
 
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Building = preload("res://modules/dynamic_farm/farm_building.gd")
+## A card's grey key when the type is at its limit (as Scott's key words it).
+const LEVEL_NEEDED := "Farm Lv%d needed"
+## C-353: a card's grey key in the cottage (ParcelCottage's bag) for a blueprint that could be placed on the farm: no
+## placement starts indoors.
+const OUTDOORS := "Place outdoors"
+
 const CARD := Vector2(248, 128)
 const CARD_GAP := 10
 const CARD_RADIUS := 16.0
@@ -43,6 +51,68 @@ var keys := {}
 var arrange_key: UiCommandButton
 var _list: VBoxContainer
 var _thumbs: Callable
+
+## The book's cards for the save `farm` (C-228, SEN-C-227 README §3): every type of `rules.buildings`, in that order,
+## whose blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
+## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
+## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else the first short material (gap).
+## A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it. `name_of` and
+## `icon_of` (item id -> String / Texture2D) name and draw the materials. C-353: the farm's book and the cottage's
+## Blueprints page both read it.
+static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, icon_of: Callable) -> Array:
+	if farm.is_empty(): return []
+	var bag: Dictionary = farm.get("bag", {})
+	var types: Dictionary = rules.get("buildings", {})
+	var built := ParcelFarm.buildings_of(farm)
+	var level := ParcelFarm.farm_level(farm)
+	var out := []
+	for type: String in types:
+		var count := int(bag.get(types[type].blueprint, 0))
+		if count <= 0 or Building.kind(type).is_empty(): continue
+		var standing := built.filter(func(b): return b.type == type).size()
+		var reason := ""
+		if standing >= ParcelFarm.building_max(rules, type, level):
+			var from := level_allowing(rules, type, standing + 1)
+			if from <= 0: continue
+			reason = LEVEL_NEEDED % from
+		var materials := []
+		var needs: Dictionary = types[type].get("materials", {})
+		for item: String in needs:
+			materials.append({"item": item, "name": name_of.call(item), "icon": icon_of.call(item),
+				"have": int(bag.get(item, 0)), "need": int(needs[item])})
+		if reason == "": reason = gap(rules, farm, type, name_of)
+		out.append({"type": type, "name": Building.kind(type).name, "count": count, "materials": materials, "reason": reason})
+	return out
+
+## C-181: the first material the type's `materials` (the barn's 20 Timber, 10 Stone) still lacks in `farm`'s bag, as
+## P0's `Need N more Timber`; "" when the bag has them all (the key places, and the server takes them with the blueprint).
+static func gap(rules: Dictionary, farm: Dictionary, type: String, name_of: Callable) -> String:
+	if type.is_empty() or not rules.get("buildings", {}).has(type): return ""
+	var bag: Dictionary = farm.get("bag", {})
+	var needs: Dictionary = rules.buildings[type].get("materials", {})
+	for item: String in needs:
+		var short := int(needs[item]) - int(bag.get(item, 0))
+		if short > 0: return "Need %d more %s" % [short, name_of.call(item)]
+	return ""
+
+## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
+static func level_allowing(rules: Dictionary, type: String, want: int) -> int:
+	var level := 1
+	while true:
+		if ParcelFarm.building_max(rules, type, level) >= want: return level
+		if ParcelFarm.next_level(rules, level).is_empty(): return 0
+		level += 1
+	return 0
+
+## C-353: `entries` as the cottage shows them: a card that could be placed has the grey OUTDOORS key instead (nothing
+## is placed indoors); the other reasons stay.
+static func indoors(entries_: Array) -> Array:
+	var out := []
+	for entry: Dictionary in entries_:
+		var e := entry.duplicate()
+		if str(e.get("reason", "")) == "": e.reason = OUTDOORS
+		out.append(e)
+	return out
 
 ## `thumbs`: type -> Texture2D (the building drawn once, BlueprintThumbs), or an empty Callable for none.
 ## `arrange`: a building stands, so the Arrange key shows (C-229).

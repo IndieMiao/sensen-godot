@@ -976,3 +976,29 @@ func test_p0_a_count_and_its_item_put_together_in_code_read_in_chinese() -> void
 	assert_array(line.call()).is_equal(["2 Pond Crucian", "3 Radishes", "10 Reeds", "2 Timber · Stone", "Stored · 12 Stone · 3 Copper Ore"])
 	TranslationServer.remove_translation(t)
 	if journey: TranslationServer.add_translation(journey)
+
+## C-338: under Journey's 中文 (no Chinese fallback on UiKit's Nunito) the first frame has a worker lay out Chinese in the
+## three weights, so a phone reads its system Chinese font there and not on the dynamic farm's first entry; not under
+## English, nor with P0's Noto Sans SC fallback.
+func test_journey_chinese_reads_the_system_chinese_font_on_a_worker_once() -> void:
+	while Localization._cjk_warm >= 0: await await_idle_frame()   # a start-up warm-up still running
+	Localization._cjk_warm = -1
+	TranslationServer.set_locale("en")
+	assert_bool(Localization.warm_cjk_fallback()).is_false()
+	TranslationServer.set_locale("zh_CN")
+	Localization.set_cjk_fonts(true)
+	assert_bool(Localization.warm_cjk_fallback()).is_false()
+	Localization.set_cjk_fonts(false)
+	assert_int(Localization._cjk_warm).is_equal(-1)
+	assert_bool(Localization.warm_cjk_fallback()).is_true()
+	assert_int(Localization._cjk_warm).is_greater_equal(0)
+	assert_int(Localization._cjk_warm_fonts.size()).is_equal(Localization.CJK_EMBOLDEN.size())
+	assert_bool(Localization.warm_cjk_fallback()).is_false()   # once
+	Localization.set_process(true)
+	var frames := 0
+	while Localization._cjk_warm >= 0 and frames < 600:
+		await await_idle_frame()
+		frames += 1
+	assert_int(Localization._cjk_warm).is_equal(-2)   # waited for and done
+	assert_array(Localization._cjk_warm_fonts).is_empty()
+	assert_bool(Localization.is_processing()).is_false()

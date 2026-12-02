@@ -12,6 +12,12 @@ extends SceneTree
 ## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
 ## C-280: on a 1600×2560 tablet (400×640) a bag of five rows with a dish picked keeps Bag, ✕ and the Eat key on the
 ## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before.
+## C-353 (SEN-C-294 R2 as C-302's farm bag): the bag has the farm's hero and `Items · Blueprints` tabs; Items holds no
+## blueprints; Blueprints is the farm's blueprint book page where nothing is placed (a card that could be placed says
+## `Place outdoors`, greyed; no Arrange); the Bag end opens Items; the quick bar stays the Bag end alone (LOCK-07).
+## C-358: the Blueprints page names materials by the farm's name table passed in at the door (as the farm's book); the
+## Items slots carry the farm's new-item dot by its record (an item whose count grew since a bag was last opened, on the
+## farm or here), gone on the next opening; every count lies inside its slot, a two-digit one off the panel's edge.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -67,7 +73,8 @@ func _run() -> void:
 	var zh := Translation.new()
 	zh.locale = "zh_CN"
 	for pair in [["Cook", "烹饪"], ["Cookbook", "菜谱"], ["Experiment", "实验"], ["Cottage", "小屋"], ["Stove", "灶台"], ["Farm", "农场"],
-			["Eat", "吃"], ["Bag", "背包"], ["Done!", "完成"], ["Stop cooking?", "停止烹饪？"]]:
+			["Eat", "吃"], ["Bag", "背包"], ["Done!", "完成"], ["Stop cooking?", "停止烹饪？"], ["Items", "物品"], ["Blueprints", "蓝图"],
+			["Place outdoors", "到室外摆放"]]:
 		zh.add_message(pair[0], pair[1])
 	TranslationServer.add_translation(zh)
 	TranslationServer.set_locale("zh_CN")
@@ -188,6 +195,7 @@ func _run() -> void:
 	await _upgraded(router, store)
 	await _cabinet_camera(router, store)
 	await _bag_fits(router, store)
+	await _bag_tabs(router, store)
 	await _reveal_tap()
 	await _experiment_drag()
 	await _recipe_below_fold()
@@ -350,7 +358,8 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 		var slots: Array = _slot_ids(grid)
 		_check(grid.get_child_count() == 15 and slots.has(dish), "five rows of items with the dish (%d slots)" % grid.get_child_count())
 		var whole := func(c: Control) -> bool: return c.is_visible_in_tree() and on.encloses(c.get_global_rect())
-		var head_ok := func() -> bool: return whole.call(bag.tag()) and whole.call(bag.close_button()) and whole.call(bag.hero_rect())
+		# C-353: the page tabs stand where the Bag tag was.
+		var head_ok := func() -> bool: return whole.call(bag.tabs()) and whole.call(bag.close_button()) and whole.call(bag.hero_rect())
 		_check(head_ok.call() and whole.call(bag.frame), "nothing picked: Bag, ✕ and the panel on the %s screen (panel %s)" % [view, bag.frame.get_global_rect()])
 		if not tablet:
 			var centre: float = bag.frame.get_global_rect().get_center().y
@@ -361,7 +370,7 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 		var eat: UiCommandButton = room._eat
 		var slot: Control = room._bag_slots[dish]
 		_check(eat.visible and str(room._bag_line.text).begins_with("Carrot Cake"), "the dish picked: its line and Eat key (%s)" % eat.label)
-		_check(head_ok.call(), "… Bag and ✕ stay whole on the screen (tag %s, ✕ %s)" % [bag.tag().get_global_rect(), bag.close_button().get_global_rect()])
+		_check(head_ok.call(), "… Bag and ✕ stay whole on the screen (tabs %s, ✕ %s)" % [bag.tabs().get_global_rect(), bag.close_button().get_global_rect()])
 		_check(whole.call(eat) and whole.call(bag.frame), "… and the Eat key and the panel's foot (Eat %s, panel %s)" % [eat.get_global_rect(), bag.frame.get_global_rect()])
 		_check(bag.scroll_part().get_global_rect().grow(0.5).encloses(slot.get_global_rect()), "… with the dish's slot in view (%s)" % slot.get_global_rect())
 		if tablet:
@@ -380,6 +389,104 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 	read.farm.bag = kept_bag
 	store._save(read.farm, int(read.farm_version))
 	root.size = was
+	for i in 2: await process_frame
+
+## C-353 (SEN-C-294 R2, owner SEN-Q-462, as C-302's farm bag): blueprints in the bag (a well that could be placed, a barn
+## short of Timber), materials and a crop. The Bag end opens the bag on Items: the farm's hero, `Items · Blueprints` tabs
+## in the tag's place, no dot; the slots without the blueprints. Blueprints: the farm's book page, the well's key greyed
+## `Place outdoors`, the barn's `Need 15 more Timber`, no Arrange; a tap on a grey key places nothing (it only shakes).
+## Items again, Back closes the bag. The quick bar is the Bag end alone, without the blueprint disc.
+func _bag_tabs(router: Node, store: RefCounted) -> void:
+	var read: Dictionary = store.read()
+	var farm: Dictionary = read.farm
+	var kept_bag: Dictionary = farm.bag.duplicate()
+	farm.bag = {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 12, "crop_carrot": 2}
+	store._save(farm, int(read.farm_version))
+	read = store.read()
+	# C-358: the farm's name table (a name the server's content gives Timber that KitchenCopy does not know) and a seen
+	# record where Stone grew (10 → 12) and the carrot came since.
+	var names := {"wood": "Oak Timber"}
+	var seen_path := DIR.path_join("bag_seen.json")
+	var seen_file := FileAccess.open(seen_path, FileAccess.WRITE)
+	seen_file.store_string(JSON.stringify({PARCEL: {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 10}}))
+	seen_file.close()
+	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
+	room.setup({"store": store, "parcel_id": PARCEL, "farm": read.farm, "farm_version": int(read.farm_version),
+		"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0), "item_names": names})
+	room.bag_seen_path = seen_path
+	router.stack.append(room)
+	root.add_child(room)
+	for i in 6: await process_frame
+	var bar: UiQuickBar = room._bar
+	_check(bar.bag_only and bar.blueprints == 0, "indoors the quick bar is the Bag end alone, no blueprint disc (LOCK-07)")
+	bar.bag_requested.emit()
+	for i in 2: await process_frame
+	var bag: UiModalPanel = room._bag
+	_check(bag != null and room.bag_tab == room.TAB_ITEMS, "the Bag end opens the bag on Items (%s)" % room.bag_tab)
+	var tabs: UiPanelTabs = bag.tabs() as UiPanelTabs
+	_check(tabs != null and tabs.count() == 2 and tabs.tab(0).text == "Items" and tabs.tab(1).text == "Blueprints"
+		and tabs.selected == 0 and not bag.tag().visible, "Items · Blueprints tabs in the tag's place, Items selected")
+	_check(not tabs.has_dot(1), "no dot on Blueprints: nothing can be placed indoors")
+	_check(bag.hero == UiArt.HERO_BAG, "the farm bag's hero")
+	var grid: GridContainer = bag.scroll_part().get_node("BagSlots")
+	var ids := _slot_ids(grid)
+	_check(ids.has("wood") and ids.has("crop_carrot") and not ids.has("blueprint_well") and not ids.has("blueprint_barn"),
+		"Items: the materials and the crop, not the blueprints (%s)" % [ids])
+	var dotted := ids.filter(func(id: String) -> bool: return (room._bag_slots[id] as UiBagSlot).is_new)
+	dotted.sort()
+	_check(dotted == ["crop_carrot", "stone"], "C-358: the farm's new-item dot on what grew or came since (%s)" % [dotted])
+	await _wait_for(func(): return bag.frame.scale.is_equal_approx(Vector2.ONE) and bag.frame.modulate.a >= 1.0, 3.0)
+	var frame: Rect2 = bag.frame.get_global_rect()
+	var outside := []
+	for id: String in room._bag_slots:
+		var slot: UiBagSlot = room._bag_slots[id]
+		var count: Rect2 = slot._qty.get_global_rect()
+		if not slot.get_global_rect().grow(0.01).encloses(count) or frame.end.x - count.end.x < UiTokens.SIZE_PANEL_PAD - 0.01:
+			outside.append("%s %s" % [slot._qty.text, count])
+	_check(outside.is_empty() and room._bag_slots.stone._qty.text == "x12", "C-358: every count inside its slot, x12 too (%s)" % [outside])
+	tabs.tab(1).pressed.emit()
+	for i in 2: await process_frame
+	var page: Control = room.blueprint_page
+	_check(room.bag_tab == room.TAB_BLUEPRINTS and tabs.selected == 1 and page != null and page.is_visible_in_tree()
+		and not bag.scroll_box().visible and not room._bag_line.visible and not room._eat.visible,
+		"Blueprints: the book's page instead of the slots")
+	var types: Array = page.entries.map(func(e): return e.type)
+	_check(types == ["barn", "well"], "the farm's cards in the rules' order (%s)" % [types])
+	var well: UiCommandButton = page.keys.get("well")
+	var barn: UiCommandButton = page.keys.get("barn")
+	_check(well != null and well.reason == "Place outdoors", "the well, placeable on the farm: Place outdoors (%s)" % (well.reason if well else "none"))
+	_check(barn != null and barn.reason == "Need 15 more Oak Timber", "the barn keeps its gap, Timber named by the farm's table (%s)" % (barn.reason if barn else "none"))
+	var barn_entry: Dictionary = page.entries.filter(func(e): return e.type == "barn")[0]
+	var materials: Array = barn_entry.materials.map(func(m): return m.name)
+	_check(materials == ["Oak Timber", "Stone"] and room.item_name("stone") == "Stone",
+		"C-358: the barn's materials by the farm's table, the rest as the farm names them (%s)" % [materials])
+	_check(page.arrange_key == null, "no Arrange indoors")
+	var asked := []
+	page.place_requested.connect(func(t: String): asked.append(t))
+	well._on_pressed()
+	for i in 2: await process_frame
+	_check(asked.is_empty() and room.bag_open() and room.blueprint_page == page, "a tap on the grey key places nothing, the bag stays")
+	var chinese := _cjk(_shown(room.get_node("RoomHud")))
+	_check(chinese.is_empty(), "the tabs and the page stay English under a Chinese locale %s" % [chinese])
+	tabs.tab(0).pressed.emit()
+	for i in 2: await process_frame
+	_check(room.bag_tab == room.TAB_ITEMS and bag.scroll_box().visible and room.blueprint_page == null, "Items again")
+	_check(room.is_back_navigation_locked() and not room.bag_open() and bar.visible, "Back closes the bag, the Bag end is back")
+	room.open_bag("", room.TAB_BLUEPRINTS)
+	for i in 2: await process_frame
+	_check(room.bag_tab == room.TAB_BLUEPRINTS and room.blueprint_page != null, "open_bag on Blueprints")
+	room.show_bag_tab(room.TAB_ITEMS)
+	_check(room._bag_slots.values().all(func(slot: UiBagSlot) -> bool: return not slot.is_new), "C-358: opened again, no dots")
+	var recorded = JSON.parse_string(FileAccess.get_file_as_string(seen_path))
+	_check(recorded is Dictionary and recorded.get(PARCEL, {}).get("stone") == 12.0 and recorded.get(PARCEL, {}).get("crop_carrot") == 2.0,
+		"C-358: the bag's counts recorded in the farm's record for this parcel (%s)" % [recorded])
+	room.close_bag()
+	var pops: int = router.pops
+	room.leave()
+	_check(await _wait_for(func(): return router.pops == pops + 1, 5.0), "the door pops the room")
+	read = store.read()
+	read.farm.bag = kept_bag
+	store._save(read.farm, int(read.farm_version))
 	for i in 2: await process_frame
 
 ## A drag that starts on a recipe row scrolls the Cookbook and does not pick the row (V-860: rows ate the drag, only the

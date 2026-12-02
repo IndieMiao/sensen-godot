@@ -443,6 +443,8 @@
     "gather": {
       "recipe_version": "outer-groves-v2",
       "respawn_seconds": 86400,
+      "reach_m": 5,
+      "require_position": true,
       "sources": {
         "tree": {
           "item": "wood",
