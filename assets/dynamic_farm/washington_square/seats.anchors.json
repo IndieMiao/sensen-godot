@@ -1,0 +1,6 @@
+{
+  "_note": "C-328: the dynamic farm's Washington Square room (parcel_outpost.gd, farm-dev's post_office kit and assets/p0/outposts/post.anchors.json) adds these seats to the kit's anchors. P0's own Travel Posts list no seats (p0_outposts.json sh_post_1 `seats` []) and keep the shared anchors file as it is. seat_stool_1 is the top of the kit's packing stool (layout.json packing_stool at 1.05, 0.087, 2.6; its collider 0.58 square, 0.53 high), facing the packing table on its west (yaw 90 = -X). The server holds who sits where: the names here are the room's `seats` in assets/farm/data/dynamic_farm.json `online` (server/test/parcels/online.test.ts checks both lists agree and the seats are inside the room's bounds).",
+  "anchors": [
+    {"name": "seat_stool_1", "position": [1.05, 0.617, 2.6], "yaw_degrees": 90, "module": "packing_stool"}
+  ]
+}

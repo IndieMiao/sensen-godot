@@ -30,6 +30,16 @@ func test_ws_url_follows_the_p0_server_url() -> void:
 	assert_str(P0Online.ws_url("http://127.0.0.1:3110/v1")).is_equal("ws://127.0.0.1:3110/v1/p0/online")
 	assert_str(P0Online.ws_url("https://p0.example.com/v1/")).is_equal("wss://p0.example.com/v1/p0/online")
 
+## C-328: the dynamic farm's rooms (`/v1/parcels/online`) take the sign-in token alone; P0's headers are unchanged.
+func test_the_dynamic_farm_handshake_is_the_bearer_token_alone() -> void:
+	assert_str(P0Online.ws_url("https://farm.example.com/dynamicfarm/v1", "/parcels/online")).is_equal("wss://farm.example.com/dynamicfarm/v1/parcels/online")
+	online.player_id = "p-1"
+	online.access_key = "k"
+	online.version = 7
+	assert_array(Array(online.handshake_headers())).is_equal(["x-p0-player: p-1", "x-p0-key: k", "x-p0-version: 7"])
+	online.bearer = "tok"
+	assert_array(Array(online.handshake_headers())).is_equal(["authorization: Bearer tok"])
+
 func test_decodes_the_server_frame_bytes() -> void:
 	var states := P0Online.decode_frame(_fixture(), 3)
 	assert_int(states.size()).is_equal(2)
