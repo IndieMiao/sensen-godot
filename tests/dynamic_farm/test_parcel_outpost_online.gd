@@ -70,7 +70,20 @@ func _steps(room: Node3D, n: int) -> void:
 		room.p0_frame({}, 1.0 / 30.0)
 		await process_frame
 
+var RO: GDScript   # parcel_room_online.gd, loaded once the autoloads are up
+
+## SEN-C-330's hook as it will plug in: takes taps it wants, closes when the room goes.
+class Safety extends RefCounted:
+	var picks: Array = []
+	var take := false
+	var closed := 0
+	func pick(screen: Vector2) -> bool:
+		picks.append(screen)
+		return take
+	func close() -> void: closed += 1
+
 func _run() -> void:
+	RO = load("res://modules/dynamic_farm/parcel_room_online.gd")
 	_clean()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
@@ -130,13 +143,13 @@ func _run() -> void:
 	_check(tag != null and tag.visible and tag_text == "Leo", "Leo's account name rides over his head (%s)" % tag_text)
 	_check(tag != null and is_equal_approx(tag.size.y, 22.0) and tag.size.x <= 120.0, "the tag is 22 high, at most 120 wide (%s)" % [tag.size if tag else Vector2.ZERO])
 	if tag != null:
-		var head: Vector2 = room.cam.unproject_position(room.crowd.to_global((leo[0].root as Node3D).position + Vector3(0, room.HEAD_M, 0)))
-		_check(absf(tag.position.y + tag.size.y + room.TAG_ABOVE - head.y) < 1.5 and absf(tag.position.x + tag.size.x * 0.5 - head.x) < 1.5,
+		var head: Vector2 = room.cam.unproject_position(room.crowd.to_global((leo[0].root as Node3D).position + Vector3(0, RO.NameTags.HEAD_M, 0)))
+		_check(absf(tag.position.y + tag.size.y + RO.NameTags.ABOVE - head.y) < 1.5 and absf(tag.position.x + tag.size.x * 0.5 - head.x) < 1.5,
 			"the tag sits 6 above Leo's head, centred")
 	_check(room.player_tag(1) == null, "no tag over the player")
 	_check(not leo.is_empty() and not (leo[0].label as Label3D).visible, "the crowd's own 3D label stays off here")
 	_check(not leo.is_empty() and (leo[0].root as Node3D).position.x > -0.5, "Leo walked: his rig follows his frames")
-	_check(room.player_tag_text({"name": "", "player": "leo0bb"}) == "Traveller leo0", "no nickname: Traveller and the handle's first four")
+	_check(RO.NameTags.tag_text({"name": "", "player": "leo0bb"}) == "Traveller leo0", "no nickname: Traveller and the handle's first four")
 	o._message(JSON.stringify({"t": "peer", "member": {"id": 2, "player": "leo0bb", "name": "Sunflower_Fisherwoman_of_the_Bay", "seat": ""}}))
 	await _steps(room, 2)
 	tag = room.player_tag(2)
@@ -200,13 +213,32 @@ func _run() -> void:
 	_check(room._toasts.current_text() == "", "a reconnect to the same layer says nothing")
 	o._message(JSON.stringify({"t": "joined", "outpost": ROOM_ID, "room": 2, "capacity": 12, "rejoined": false, "self": 1, "epoch": 4}))
 	_check(room._toasts.current_text() == "Layer 1 is full · you're in Layer 2", "layer 1 full: the notice (%s)" % room._toasts.current_text())
-	# 4. Jasmine still trades through the player's own save; the room never wrote it.
+	# 4. SEN-C-330's hooks: the pill's tap, a scene tap offered to the safety layer first, its close when the room goes.
+	var taps := [0]
+	room.people_pressed.connect(func(): taps[0] += 1)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	pill._gui_input(up)
+	_check(taps[0] == 1, "a tap on the pill is people_pressed")
+	_check(pill.mouse_filter == Control.MOUSE_FILTER_STOP and pill._has_point(Vector2(10, -6)), "the pill takes taps over its 44 high area")
+	var safety := Safety.new()
+	room.safety = safety
+	var keeper_at: Vector2 = room.cam.unproject_position(room.anchor("npc_keeper").global_position + Vector3(0, 1.0, 0))
+	safety.take = true
+	_check(room.tap_scene(keeper_at) and safety.picks.size() == 1 and room._walk.is_empty(), "a tap the safety layer takes goes no further")
+	safety.take = false
+	_check(room.tap_scene(keeper_at) and safety.picks.size() == 2 and not room._walk.is_empty(), "a tap it leaves walks on as before")
+	room.p0_joystick(Vector2(1, 0))
+	room.p0_joystick(Vector2.ZERO)
+	# 5. Jasmine still trades through the player's own save; the room never wrote it.
 	_check(saved != "" and FileAccess.get_file_as_string(store._path) == saved, "the parcel save is untouched by the room")
 	var read: Dictionary = await store.read()
 	_check(read.ok and int(read.farm_version) == 3 and int(read.farm.bag.get("crop_carrot", 0)) == 2, "the save reads as before")
 	o.stop()
 	router.pop_instance()
 	await process_frame
+	_check(safety.closed == 1, "leaving the room closes the safety layer once (%d)" % safety.closed)
 	RouterFixture.restore(root, router, real_router)
 	_clean()
 	print("PARCEL_OUTPOST_ONLINE checks=%d failures=%d" % [checks, failures])
