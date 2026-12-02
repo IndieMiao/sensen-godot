@@ -225,6 +225,8 @@ func _query_result(request: int, gen: int, style: int, payload: String) -> void:
 		_query_error(request, "contract_rejected"); return
 	_record_query(request, "ok", false)
 	# q(336): only a building's filled footprint selects. Open ground (the bare parcel outline) selects nothing.
+	# Q-587 (所有者 2026-12-02，依据 Q-587 改写 q336 的口径): tilted, a tap on one's OWN miniature base, open ground too,
+	# selects one's own parcel; native answers it as a building (ParcelMiniaturePick.kt, C-360). Others' ground: unchanged.
 	if _kind == "parcel":
 		message = PROMPT; changed.emit(); return
 	_options = []

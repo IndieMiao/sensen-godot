@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "note": "C-354：服务端自己摆院子原有杂物（server/src/parcels/yard.ts，照 modules/dynamic_farm/farm_core_obstacles.gd）用的配方和模型尺寸。core_obstacles 与 assets/dynamic_farm/499-art-recipe.json 的 core_obstacles 一致，assets 是 499-art-inventory.json 里这些模型的 bounds_godot_m 和 collision_proxy.solid；server/test/parcels/yard.test.ts 逐项核对，改了那两个文件要同步改这里。",
+  "core_obstacles": {
+    "version": "core-obstacles-v2",
+    "coverage": 0.125,
+    "roles": {
+      "weed": {
+        "share": 0.5,
+        "ids": [
+          "wild_pz_grass_24",
+          "wild_pz_foot_leafy"
+        ]
+      },
+      "stone": {
+        "share": 0.26,
+        "ids": [
+          "wild_pz_rock_13",
+          "wild_pz_softrock_10"
+        ]
+      },
+      "bush": {
+        "share": 0.17,
+        "ids": [
+          "wild_pz_bush_05",
+          "wild_pz_bush_07"
+        ]
+      },
+      "tree": {
+        "ids": [
+          "wild_pz_pine_03"
+        ],
+        "cells": 2,
+        "scale": [
+          0.85,
+          1.0
+        ]
+      }
+    }
+  },
+  "assets": {
+    "wild_pz_grass_24": {
+      "bounds_godot_m": [
+        [
+          -0.5594002604484558,
+          0.0,
+          -0.5254457592964172
+        ],
+        [
+          0.5594002604484558,
+          0.4592190384864807,
+          0.5254457592964172
+        ]
+      ],
+      "solid": false
+    },
+    "wild_pz_foot_leafy": {
+      "bounds_godot_m": [
+        [
+          -0.21347080171108246,
+          0.0,
+          -0.24373774230480194
+        ],
+        [
+          0.21347080171108246,
+          0.1862044334411621,
+          0.24373774230480194
+        ]
+      ],
+      "solid": false
+    },
+    "wild_pz_rock_13": {
+      "bounds_godot_m": [
+        [
+          -0.4633747339248657,
+          0.0,
+          -0.4624354839324951
+        ],
+        [
+          0.4633747339248657,
+          0.8185584545135498,
+          0.4624354839324951
+        ]
+      ],
+      "solid": true
+    },
+    "wild_pz_softrock_10": {
+      "bounds_godot_m": [
+        [
+          -0.4942721724510193,
+          0.0,
+          -0.5005013942718506
+        ],
+        [
+          0.4942721724510193,
+          0.44117653369903564,
+          0.5005013942718506
+        ]
+      ],
+      "solid": true
+    },
+    "wild_pz_bush_05": {
+      "bounds_godot_m": [
+        [
+          -0.6444588899612427,
+          0.0,
+          -0.6430765986442566
+        ],
+        [
+          0.6444588899612427,
+          1.0714725255966187,
+          0.6430765986442566
+        ]
+      ],
+      "solid": true
+    },
+    "wild_pz_bush_07": {
+      "bounds_godot_m": [
+        [
+          -0.6370148658752441,
+          0.0,
+          -0.63272625207901
+        ],
+        [
+          0.6370148658752441,
+          1.4519132375717163,
+          0.63272625207901
+        ]
+      ],
+      "solid": true
+    },
+    "wild_pz_pine_03": {
+      "bounds_godot_m": [
+        [
+          -1.0479722023010254,
+          0.0,
+          -1.007651925086975
+        ],
+        [
+          1.0479722023010254,
+          4.695980548858643,
+          1.007651925086975
+        ]
+      ],
+      "solid": true
+    }
+  }
+}

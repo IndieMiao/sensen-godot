@@ -100,7 +100,8 @@ internal class ParcelMapController(
         const val BUILDING_3D = "gensen-parcel-building-3d"
         /**
          * C-314: the claimed parcels' miniatures (one model per part, see ParcelPayload.miniatureLayer), shown and faded with
-         * [BUILDING_3D]; a parcel drawn here is filtered out of [BUILDING_3D]. Never hit-tested, like the 3D buildings.
+         * [BUILDING_3D]; a parcel drawn here is filtered out of [BUILDING_3D]. Not hit-tested by Mapbox; C-360: a tap first
+         * tests the line from the camera against the shown buildings' (and one's own bases') boxes (ParcelMiniaturePick).
          */
         const val MINIATURES = "gensen-parcel-miniatures"
         const val MINIATURE_SOURCE = "gensen-parcel-miniature-parts"
@@ -383,17 +384,19 @@ internal class ParcelMapController(
      * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
      * road and place names lie over the buildings (the fills move too, or they would paint over the buildings in
      * front). Flat, the fills go back under our address labels, on top of Mapbox's labels as before C-311.
+     * C-355: tilted, the miniatures go one step further up, over the house numbers (ParcelPayload.NUMBER_LABELS).
      */
     private fun orderForTilt(style: Style, tilted: Boolean) {
         val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES).filter { style.styleLayerExists(it) }
-        val anchor = if (tilted) {
-            ParcelPayload.firstBaseLabel(style.styleLayers.map { it.id to it.type }) {
-                style.getStyleLayerProperty(it, "text-field").kind != StylePropertyValueKind.UNDEFINED
-            }
-        } else ADDRESSES.takeIf { style.styleLayerExists(it) }
+        val layers = style.styleLayers.map { it.id to it.type }
+        val hasText = { id: String -> style.getStyleLayerProperty(id, "text-field").kind != StylePropertyValueKind.UNDEFINED }
+        val anchor = if (tilted) ParcelPayload.firstBaseLabel(layers, hasText) else ADDRESSES.takeIf { style.styleLayerExists(it) }
         if (anchor == null) { Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D no label to go under (tilted=$tilted)"); return }
+        val overNumbers = if (tilted) {
+            ParcelPayload.labelOverNumbers(layers, { ParcelPayload.numberLabel(it, style.getStyleLayerProperty(it, "text-field").value.toString()) }, hasText)
+        } else null
         for (id in moving) {
-            val moved = style.moveStyleLayer(id, LayerPosition(null, anchor, null))
+            val moved = style.moveStyleLayer(id, LayerPosition(null, if (id == MINIATURES) overNumbers ?: anchor else anchor, null))
             if (moved.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D move $id refused: ${moved.error}")
         }
     }
@@ -665,15 +668,78 @@ internal class ParcelMapController(
     }
     private fun runQuery(tap: WaitingQuery) {
         val cfg = config ?: return
-        val requestId = tap.requestId; val generation = tap.generation; val ticket = tap.ticket
-        fun fail(code: String) = failQuery(requestId, generation, code)
+        fun fail(code: String) = failQuery(tap.requestId, tap.generation, code)
         if (tap.revision != cameraRevision) { fail("camera_changed"); return }
         if (cfg.buildingSource == "mapbox" && mapboxLoadFailed) { fail("building_load_failed"); return }
         val buildingIds = buildingLayers() ?: run { fail("building_layer_unavailable"); return }
-        val revision = tap.revision
         val source = sources["parcels"] ?: return
+        val screen = ScreenCoordinate(tap.x * view.width, tap.y * view.height)
+        // C-360: tilted, a miniature building in front of the finger picks its own parcel (ParcelMiniaturePick).
+        val hit = miniatureHit(screen)
+        if (hit != null) { queryMiniature(tap, cfg, hit, source); return }
+        queryGround(tap, cfg, buildingIds, source, screen)
+    }
+    /** The shown miniature building (or own base, Q-587) the line from the camera through [screen] meets first; null flat or on a miss. */
+    private fun miniatureHit(screen: ScreenCoordinate): ParcelMiniaturePick.Hit? {
+        if (!miniatureLayer || extrusionOpacity <= 0.0 || miniatures.isEmpty()) return null
+        val style = map.style ?: return null
+        if (!style.styleLayerExists(MINIATURES) || map.cameraState.zoom < (config?.minZoom ?: 0.0)) return null
+        val ground = map.coordinateForPixel(screen)
+        // Over the horizon Mapbox clamps the ground point: it is not under the finger then, so no line to test.
+        val back = map.pixelForCoordinate(ground)
+        if (Math.hypot(back.x - screen.x, back.y - screen.y) > 2.0) return null
+        val camera = map.getFreeCameraOptions()
+        val eye = camera.getLocation() ?: return null
+        val altitude = camera.getAltitude() ?: return null
+        val own = state.replay().filterValues { it.own }.keys // Q-587: one's own base selects one's own parcel.
+        return ParcelMiniaturePick.pick(miniatures, ground.longitude(), ground.latitude(), eye.longitude(), eye.latitude(), altitude, own)
+    }
+    /**
+     * C-360: the hit miniature's parcel, read from the parcel fill under its building or base (in its own parcel, C-355:
+     * the bases stay on the core cells). Answered as a building tap (q336: a building selects; Q-587: so does one's own
+     * base) whose volatile geometry is the part's footprint. If the parcel fill is not under it on screen (off the view's
+     * edge), the tap falls back to the ground point under the finger as before.
+     */
+    private fun queryMiniature(tap: WaitingQuery, cfg: ParcelSourceConfig, hit: ParcelMiniaturePick.Hit, source: String) {
+        val requestId = tap.requestId; val generation = tap.generation; val ticket = tap.ticket; val revision = tap.revision
+        fun fail(code: String) = failQuery(requestId, generation, code)
+        val ring = ParcelMiniaturePick.footprint(hit.part)
+        val corners = ring.map { map.pixelForCoordinate(Point.fromLngLat(it.first, it.second)) }
+        val w = view.width.toDouble(); val h = view.height.toDouble()
+        val box = ScreenBox(
+            ScreenCoordinate(corners.minOf { it.x }.coerceIn(0.0, w), corners.minOf { it.y }.coerceIn(0.0, h)),
+            ScreenCoordinate(corners.maxOf { it.x }.coerceIn(0.0, w), corners.maxOf { it.y }.coerceIn(0.0, h)),
+        )
+        query = map.queryRenderedFeatures(RenderedQueryGeometry(box), RenderedQueryOptions(listOf(FILL), null)) { response ->
+            if (closed || !state.current(ticket) || sources["parcels"] != source) return@queryRenderedFeatures
+            if (revision != cameraRevision) { fail("camera_changed"); return@queryRenderedFeatures }
+            if (response.isError) { fail("query_failed"); return@queryRenderedFeatures }
+            val found = response.value.orEmpty().firstNotNullOfOrNull { item ->
+                val feature = item.queriedFeature.feature
+                if (item.queriedFeature.source != source || !item.layers.contains(FILL) || (cfg.sourceType == "vector" && item.queriedFeature.sourceLayer != cfg.sourceLayer)) null
+                else feature.properties()?.let { ParcelPayload.publicProperties(it) }?.takeIf { it.get("block_id").asString == hit.id }
+            }
+            if (found == null) {
+                Log.w("GodotMapPlugin", "DYNAMIC_MINIATURE_PICK ${hit.id} not under its building on screen; ground point instead")
+                val buildingIds = buildingLayers() ?: run { fail("building_layer_unavailable"); return@queryRenderedFeatures }
+                queryGround(tap, cfg, buildingIds, source, ScreenCoordinate(tap.x * view.width, tap.y * view.height)); return@queryRenderedFeatures
+            }
+            Log.i("GodotMapPlugin", "DYNAMIC_MINIATURE_PICK ${hit.id} ${hit.part.model}")
+            val geometry = Polygon.fromLngLats(listOf(ring.map { Point.fromLngLat(it.first, it.second) }))
+            val key = buildingSelection.remember(ticket, geometry)
+            result(requestId, generation, ticket.epoch, JsonObject().apply {
+                add("parcel_ids", JsonArray().apply { add(hit.id) })
+                add("properties", JsonArray().apply { add(found) })
+                addProperty("kind", "building")
+                addProperty("building_source", cfg.buildingSource); addProperty("building_key", key); addProperty("error", "")
+            }.toString())
+        }
+    }
+    private fun queryGround(tap: WaitingQuery, cfg: ParcelSourceConfig, buildingIds: List<String>, source: String, screen: ScreenCoordinate) {
+        val requestId = tap.requestId; val generation = tap.generation; val ticket = tap.ticket; val revision = tap.revision
+        fun fail(code: String) = failQuery(requestId, generation, code)
         // One rendered-query snapshot: same pixel/camera for building priority and its game parcel candidates.
-        query = map.queryRenderedFeatures(RenderedQueryGeometry(ScreenCoordinate(tap.x * view.width, tap.y * view.height)), RenderedQueryOptions(listOf(FILL) + buildingIds, null)) { response ->
+        query = map.queryRenderedFeatures(RenderedQueryGeometry(screen), RenderedQueryOptions(listOf(FILL) + buildingIds, null)) { response ->
             if (closed || !state.current(ticket) || sources["parcels"] != source) return@queryRenderedFeatures
             if (revision != cameraRevision) { fail("camera_changed"); return@queryRenderedFeatures }
             if (response.isError) { fail("query_failed"); return@queryRenderedFeatures }

@@ -1,0 +1,243 @@
+extends SceneTree
+## C-289: the parcel the host opens (dynamic_farm.STAGED_BUILD) lays itself out on a worker thread, frames going on
+## meanwhile (the host's loading layer moves), into the same parcel as the one-frame build tests and tools still get.
+## After the layout its parts come in frame by frame: the sky and ground, the scenery, the player; one's own farm's
+## set-up, then its controls, its save asked for before it is up. The ground's and the scenery's pieces come in hidden
+## and are shown a few a frame, each frame at most one bringing a material not drawn before.
+## Freed while it works, its thread is waited for and nothing comes up; freed before its scenery is placed, that goes too.
+## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
+var _packed: PackedScene
+var _farm: GDScript
+var checks := 0
+var failures := 0
+
+## The save store the own farm is opened with, counting its enters and the frame of the first.
+class CountingStore extends RefCounted:
+	var inner: RefCounted
+	var enters := 0
+	var first_frame := -1
+	func _init(store: RefCounted) -> void: inner = store
+	func enter() -> Dictionary:
+		enters += 1
+		if first_frame < 0: first_frame = Engine.get_process_frames()
+		return await inner.enter()
+	func send(base_version: int, commands: Array) -> Dictionary: return await inner.send(base_version, commands)
+	func read() -> Dictionary: return await inner.read()
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok: failures += 1
+	print("PASS " if ok else "FAIL ", label)
+
+func _scene(raw: Dictionary, staged: bool) -> Node3D:
+	var scene: Node3D = _packed.instantiate()
+	var args := {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "preview_only": true}
+	if staged: args[_farm.STAGED_BUILD] = true
+	scene.setup(args)
+	return scene
+
+## Frames drawn until `scene` is up (or has failed), at most `limit`.
+func _until_up(scene: Node3D, limit := 3000) -> int:
+	var frames := 0
+	while scene.loading() and frames < limit:
+		await process_frame
+		frames += 1
+	return frames
+
+func _run() -> void:
+	_packed = load("res://scenes/dynamic_farm/dynamic_farm.tscn")
+	_farm = load("res://scenes/dynamic_farm/dynamic_farm.gd")
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
+	var whole := _scene(raw, false)
+	root.add_child(whole)
+	_check(whole._ground != null and whole._task == -1, "built directly, the parcel is laid out within add_child as before")
+	await _until_up(whole)
+	_check(whole._ready_sent and not whole._failed, "the one-frame build comes up")
+	var staged := _scene(raw, true)
+	root.add_child(staged)
+	_check(staged._ground == null and staged._task >= 0, "for the host, add_child returns with the layout on a worker thread")
+	# The frame each part comes in at, and whether the ground's pieces were all hidden then.
+	var at := {}
+	var waited := 0
+	var ground_hidden := false
+	while staged.loading() and waited < 3000:
+		for part in ["_ground", "_props", "_rig"]:
+			if not at.has(part) and staged.get(part) != null:
+				at[part] = waited
+				if part == "_ground": ground_hidden = staged._ground.get_children().all(func(piece): return not piece.visible)
+		await process_frame
+		waited += 1
+	_check(waited > 1 and staged._ready_sent and not staged._failed, "frames go on while it is laid out, then it comes up (%d)" % waited)
+	_check(at.get("_ground", -1) >= 0 and at.get("_props", -1) > at._ground and at.get("_rig", -1) > at._props,
+		"after the layout the ground, the scenery and the player each come in a later frame (%s)" % str(at))
+	var stages: Array = staged.load_marks.map(func(mark: Array): return mark[0])
+	_check(stages.slice(0, 12) == ["ready", "layout", "planned", "ground_built", "art_built", "laid", "ground", "ground_in",
+		"scenery", "scenery_in", "rig", "rig_in"], "its stages in order, the worker's among them (%s)" % str(stages))
+	_check(ground_hidden, "the ground's pieces come in hidden")
+	var shown := func(scene: Node3D) -> Array:
+		var flags := []
+		for parent in [scene._ground, scene._props]: flags.append(parent.get_children().map(func(piece): return piece.visible))
+		return flags
+	_check(staged._hidden.is_empty() and shown.call(staged) == shown.call(whole),
+		"once up, the ground's and the scenery's pieces are shown as built directly (those hidden of themselves stay hidden)")
+	var avatar := root.get_node("Avatar")
+	_check(avatar._rig_scene != null and not avatar._rig_warming,
+		"the player's rig was read on the loader's threads and kept")
+	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
+			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
+		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
+	_check(staged._ground.get_parent() == staged and staged._ground.get_child_count() == whole._ground.get_child_count(),
+		"its ground is in the scene, in as many pieces")
+	whole.queue_free(); staged.queue_free()
+	await process_frame
+	_test_show_placed(raw)
+	# Back while it is laid out (held there 1 s): the scene goes at once, without waiting for its worker on the main
+	# thread; the layout is taken and its ground freed once it finishes. Nothing comes up.
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, 1000)
+	var left := _scene(raw, true)
+	var up := [false]
+	left.preview_ready.connect(func(_s): up[0] = true)
+	root.add_child(left)
+	_check(left._task >= 0 and left._ground == null, "a scene left while laid out")
+	var freeing := Time.get_ticks_msec()
+	root.remove_child(left)
+	left.free()
+	freeing = Time.get_ticks_msec() - freeing
+	_check(freeing < 500, "freed while laid out: it goes at once, the main thread not held for the layout (%d ms)" % freeing)
+	_check(_farm._orphan_tasks.size() == 1, "its layout is left to finish")
+	var frames := 0
+	while not _farm._orphan_tasks.is_empty() and frames < 3000:
+		await process_frame
+		frames += 1
+	_check(_farm._orphan_tasks.is_empty() and not process_frame.is_connected(_farm._reaper),
+		"the finished layout is taken and its ground freed; nothing is left watching frames")
+	_check(not up[0], "a scene left while laid out never comes up")
+	# Back in the frames the sky, then the ground are drawn first: what is not yet placed is freed with the scene.
+	for waiting_for in ["ground", "scenery"]:
+		var early := _scene(raw, true)
+		root.add_child(early)
+		var frames_left := 0
+		while (early._unplaced.is_empty() or early._unplaced.has("ground") != (waiting_for == "ground")) and frames_left < 3000:
+			await process_frame
+			frames_left += 1
+		var unplaced: Array = [early._unplaced.meadow, early._unplaced.art.root, early._unplaced.core_art.root]
+		if waiting_for == "ground": unplaced.append(early._unplaced.ground)
+		_check((early._ground == null) == (waiting_for == "ground") and early._props == null
+			and unplaced.all(func(node): return not node.is_inside_tree()), "the %s waits for its frame" % waiting_for)
+		root.remove_child(early)
+		early.free()
+		_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the %s was placed, the rest goes too" % waiting_for)
+	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
+	# One's own farm: set up, then its controls a frame later; it comes up with them and its save read.
+	var dir := OS.get_user_data_dir().path_join("c289_staged_build")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var own: Node3D = _packed.instantiate()
+	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))
+	own.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true,
+		"farm_store": store, _farm.STAGED_BUILD: true})
+	var up_frame := [-1]
+	own.preview_ready.connect(func(_s): up_frame[0] = Engine.get_process_frames())
+	root.add_child(own)
+	var without_ui := 0
+	var own_frames := 0
+	while own.loading() and own_frames < 3000:
+		if own._farming != null and own._farming.store != null and own._farming._ui == null: without_ui += 1
+		await process_frame
+		own_frames += 1
+	_check(store.enters == 1 and store.first_frame >= 0 and store.first_frame < up_frame[0],
+		"its save is asked for once, before it is up (%d enters, frame %d, up %d)" % [store.enters, store.first_frame, up_frame[0]])
+	_check(own._ready_sent and not own._failed and own._farming.loaded(), "one's own farm comes up with its save read")
+	_check(without_ui == 1, "its controls come a frame after its set-up (%d)" % without_ui)
+	_check(own._farming._ui != null and own._farming._ui.is_inside_tree() and own._farming.energy_chip.get_parent() == own._header,
+		"its controls are in, the Energy chip in the top bar")
+	own.queue_free()
+	await process_frame
+	await _test_slow_save(raw, dir)
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	DirAccess.remove_absolute(dir)
+	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+## C-304: one's own farm through the host, its save slow (qa_save_delay_ms): up, still loading, the host's layer offers
+## Back to map after its back_after_ms; pressed, the host goes and the farm with it, its save never asked for, and the
+## held-back read does not come back to the gone farm. The same farm with its save in time never offers it.
+func _test_slow_save(raw: Dictionary, dir: String) -> void:
+	var farming: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")
+	ProjectSettings.set_setting(farming.SAVE_DELAY_SETTING, 1500)
+	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))
+	var host: Node3D = load("res://scenes/dynamic_farm/dynamic_farm_host.tscn").instantiate()
+	host.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
+	host.back_after_ms = 300
+	var closed := [false]
+	host.closed.connect(func(_context): closed[0] = true)
+	root.add_child(host)
+	var frames := 0
+	while not (host._loading != null and host._loading.close_button.visible) and frames < 3000:
+		await process_frame
+		frames += 1
+	var view: Node3D = host._view
+	_check(host._state == "ready" and is_instance_valid(view) and view._ready_sent and view.loading()
+		and not view._farming.loaded(), "C-304: the save slow, the farm is up but still loading under the layer")
+	_check(host._loading != null and host._loading.close_button.visible and host._loading.close_button.text == "Back to map",
+		"C-304: Back to map shows on the layer")
+	_check(store.enters == 0, "C-304: the held-back save has not been asked for yet (%d)" % store.enters)
+	var farming_node: Node = view._farming
+	host._loading.close_button.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(closed[0], "C-304: Back to map leaves for the map")
+	host.queue_free()
+	await process_frame
+	_check(not is_instance_valid(view) and not is_instance_valid(farming_node), "C-304: the farm goes with the host")
+	var waited := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - waited < 1800: await process_frame
+	_check(store.enters == 0, "C-304: the held-back read never reaches the gone farm (%d)" % store.enters)
+	ProjectSettings.set_setting(farming.SAVE_DELAY_SETTING, null)
+	# The save in time: the farm comes up with it and the layer goes, the button never shown.
+	var quick: Node3D = load("res://scenes/dynamic_farm/dynamic_farm_host.tscn").instantiate()
+	quick.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true,
+		"farm_store": CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))})
+	quick.back_after_ms = 300
+	root.add_child(quick)
+	var offered := false
+	frames = 0
+	while (quick._state != "ready" or quick._loading != null) and frames < 3000:
+		if quick._loading != null and quick._loading.close_button.visible: offered = true
+		await process_frame
+		frames += 1
+	_check(quick._state == "ready" and quick._loading == null and quick._view._farming.loaded() and not offered,
+		"C-304: its save in time, the farm opens and Back to map never shows")
+	quick.queue_free()
+	await process_frame
+
+## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
+## new ones; a piece hidden of itself is left hidden.
+func _test_show_placed(raw: Dictionary) -> void:
+	var scene := _scene(raw, true)
+	var materials := [StandardMaterial3D.new(), StandardMaterial3D.new(), StandardMaterial3D.new()]
+	var group := Node3D.new()
+	var pieces := []
+	for i in [0, 0, 1, 0, 2, 1]:
+		var piece := MeshInstance3D.new()
+		piece.mesh = BoxMesh.new()
+		piece.material_override = materials[i]
+		group.add_child(piece)
+		pieces.append(piece)
+	var off := MeshInstance3D.new()
+	off.visible = false
+	group.add_child(off)
+	scene._place(group)
+	_check(group.visible and pieces.all(func(piece): return not piece.visible),
+		"placed for the host, its pieces are hidden")
+	var steps := []
+	for step in 4:
+		scene._show_placed()
+		steps.append(pieces.map(func(piece): return piece.visible))
+	_check(steps == [[true, true, false, true, false, false], [true, true, true, true, false, true],
+		[true, true, true, true, true, true], [true, true, true, true, true, true]],
+		"shown a material at a time, with every piece already drawn with it (%s)" % str(steps))
+	_check(not off.visible and scene._hidden.is_empty(), "a piece hidden of itself stays hidden")
+	scene.free()

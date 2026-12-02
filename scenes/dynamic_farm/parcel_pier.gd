@@ -46,11 +46,15 @@ extends Node3D
 ## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
 ## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
 ## key as it folded away).
+## C-351 (the owner on SEN-Q-534 ③; SEN-C-298 §2.4): the presentation plays SEN-C-349's splash at the float (waiting and
+## reeling rings; the bite, lift, breach and escape one-offs) with the game's own sounds (SPLASH_SOUNDS), and keeps the
+## reel's gauge off the splash's rings. Rules, Energy, the catch and the server are as they were.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
+const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
@@ -91,6 +95,21 @@ const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
 const LINE_INK := Color("#2F3A33B3")
+## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
+## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
+## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
+## churn, the breach's rush of water or the line's snap: those moments are silent (C-351's delivery lists them).
+const SPLASH_SOUNDS := {"bite": "pluck_pop", "lift": "rustle", "breach": "item_pickup", "escape": "pluck_pop"}
+## C-359 (C-351#29, V-1243): under GL Compatibility each cast had two more single-frame stalls (120–150 ms on the emulator)
+## than without the splash, at its first rings and its first spray: the splash's scene and shaders were freed with each
+## cast's last splash and built again at the next. The landing's white ring (FishingPresentation's own material, new
+## each cast) is built again each cast too; without the splash that falls in the cast's first frame, with it on its own
+## at the landing. The pier holds the scene and one ring material (handed to each cast) while it stands, and on the way
+## in draws one emitter and one ring unseen for a couple of frames (FishingSplash.warm) so their shaders are built before
+## the first cast.
+const SPLASH_SCENE := "res://assets/dynamic_farm/fishing_splash/fishing_splash.tscn"
+## Where the warming emitter sits, in front of the pier camera (its local -Z), well inside its near and far planes.
+const SPLASH_WARM_AT := Vector3(0, 0, -2.0)
 ## The stand-in pier (no SEN-C-233 model): a deck 2.4 m wide and 16 m long out from the entrance, water round it.
 const STAND_IN_WATER_Y := -1.45
 ## Reading the save (C-256): a slow device's first frames after the trip stall past ApiClient's 10 s, and Godot's
@@ -134,6 +153,13 @@ var actor: P0Actor
 var cam: Camera3D
 var panel: PierPanel
 var view: FishingPresentation
+## C-351: what the fishing splash and its sounds did, in order, across casts (FishingPresentation.fx_log; for tests).
+var fishing_fx_log: Array = []
+## C-359: the fishing splash on (the game); off only for a measurement's control (set before the pier enters the tree).
+var splash_fx := true
+## C-359: the splash's scene and a landing ring's material, held while the pier stands (null with the splash off).
+var splash_scene: PackedScene
+var ring_material: StandardMaterial3D
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
@@ -196,6 +222,7 @@ func _ready() -> void:
 	_locale = TranslationServer.get_locale()
 	TranslationServer.set_locale("en")
 	_build_world()
+	_warm_splash()
 	_build_walk()
 	_build_actor()
 	_build_hud()
@@ -250,6 +277,29 @@ func _build_world() -> void:
 		read_contours(pier)
 		add_child(pier)
 	_build_shore()
+
+## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
+## until their shaders are built; they go once done (or with the pier).
+func _warm_splash() -> void:
+	if not splash_fx: return
+	splash_scene = load(SPLASH_SCENE) as PackedScene
+	ring_material = FishingPresentation.landing_ring_material()
+	var warm := Node3D.new()
+	warm.name = "FishingWarm"
+	cam.add_child(warm)
+	warm.position = SPLASH_WARM_AT
+	var ring := MeshInstance3D.new()
+	ring.name = "Ring"
+	ring.mesh = TorusMesh.new()
+	ring.material_override = ring_material
+	ring_material.albedo_color.a = 0.0   # unseen; each cast's presentation sets it every frame it shows the ring
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	warm.add_child(ring)
+	var fx := splash_scene.instantiate() as Node3D
+	fx.name = "Splash"
+	warm.add_child(fx)
+	fx.connect("warmed", warm.queue_free)
+	fx.call("warm")
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:
@@ -745,6 +795,14 @@ func _begin_fishing() -> void:
 	view.line_color = LINE_INK
 	view.catch_pop = CATCH_POP
 	view.water_y = water_y + 0.02
+	view.splash_fx = splash_fx
+	view.splash_scene = splash_scene
+	view.ring_material = ring_material
+	view.splash_water_y = water_y
+	view.fx_log = fishing_fx_log
+	view.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
+	view.sfx_pitch_jitter = float(GatherFx.common().get("sfx_pitch_jitter", 0.06))
+	for moment: String in SPLASH_SOUNDS: view.splash_sounds[moment] = GatherFx.sound(str(SPLASH_SOUNDS[moment]))
 	add_child(view)
 	panel.landing = p.target
 	panel.site_id = "aquatic_park"   # the presentation looks for a FishingWater of this name (the bay has none)

@@ -40,11 +40,17 @@ extends Node3D
 ## same thing in gold (`key_item`). The bar's middle slots hold only the tools and the feeds (`bar_items`); the bag's
 ## Blueprints tab holds the blueprint book (the scene's `blueprint_page`), the Bag end's blue disc counts what can be placed.
 signal state_changed(farm: Dictionary)
+## prefetch_enter's reply has come (C-289).
+signal _early_replied
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+## Development only (C-304, debug builds only): the save comes this much later (ms), standing in for a slow network
+## (the host's Back to map then shows after its load_back_after_ms).
+const SAVE_DELAY_SETTING := "sensen/dynamic_farm/qa_save_delay_ms"
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
@@ -169,6 +175,9 @@ var picked_object := -1
 ## The parcel's gatherable outer objects (ParcelGather.objects), fixed for the visit.
 var gatherables: Array = []
 var busy := false
+## prefetch_enter's reply until enter() takes it, and whether it is still awaited.
+var _early: Variant = null
+var _early_waiting := false
 ## The farm could not be opened; the key offers Retry.
 var unavailable := false
 ## Another mode owns the screen (house placement, C-33): no key, no target.
@@ -348,8 +357,9 @@ var key_short := false
 ## `core` is the scene's built core obstacle layer: {plan, root, proxies, recipe}. `body` is the
 ## scene (C-73), `outer` the drawn outer layer, {layout, root, recipe, drawn?} (its walk profiles are
 ## already bound; `drawn`: Scenery.build's batch and instance per layout item).
+## `ui`: false leaves the controls to build_ui (C-289: the scene builds them a frame later).
 func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: RefCounted, canvas: CanvasLayer,
-		body: Node = null, outer := {}) -> void:
+		body: Node = null, outer := {}, ui := true) -> void:
 	_data = data
 	_body = body
 	_walk = walk
@@ -398,7 +408,33 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 	add_child(gather_stage)
 	wet_soil_preview = bool(ProjectSettings.get_setting(WET_SOIL_SETTING, false))
 	_build_marker()
+	if ui: _build_ui(canvas)
+
+## The farm's controls over `canvas`, when setup left them out.
+func build_ui(canvas: CanvasLayer) -> void:
 	_build_ui(canvas)
+
+## C-289: asks for the owner's farm while the scene still builds its last frames (the scene calls it after setup);
+## enter() opens the farm with this reply instead of asking again.
+func prefetch_enter() -> void:
+	if rules.is_empty() or store == null or _early_waiting or _early is Dictionary: return
+	_early_waiting = true
+	var result: Dictionary = await _store_enter()
+	_early_waiting = false
+	_early = result
+	_early_replied.emit()
+
+func _store_enter() -> Dictionary:
+	# C-304: development only (debug builds; a release export ignores it): the save comes this much later (ms),
+	# standing in for a slow network.
+	var delay_ms := int(ProjectSettings.get_setting(SAVE_DELAY_SETTING, 0)) if OS.is_debug_build() else 0
+	if delay_ms > 0:
+		await get_tree().create_timer(delay_ms / 1000.0).timeout
+		if not is_inside_tree(): return {"ok": false, "code": "NETWORK"}
+	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
+	# parcel geometry of its own).
+	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
+	return await store.enter()
 
 ## Opens the owner's farm: the first entry grants the welcome gift once (Q-39).
 func enter() -> void:
@@ -409,10 +445,13 @@ func enter() -> void:
 		return
 	busy = true
 	_cover_label.text = LOADING
-	# C-307: the yard map goes with the entry: the server keeps it and settles the yard's refresh by it (C-37: it has no
-	# parcel geometry of its own).
-	if "yard" in store: store.yard = Regrow.map_of(_data, _path, _core_plan.layout)
-	var result: Dictionary = await store.enter()
+	if _early_waiting: await _early_replied
+	var result: Dictionary
+	if _early is Dictionary:
+		result = _early
+		_early = null
+	else:
+		result = await _store_enter()
 	# Entering twice is safe (the gift is granted once); a lost request is retried once before Retry shows.
 	if result.get("code") == "NETWORK" and is_inside_tree(): result = await store.enter()
 	busy = false
@@ -549,7 +588,14 @@ func _gather_action(index: int) -> Dictionary:
 		return {"verb": "gather", "kind": kind, "refusal": REGROWING, "command": {}, "object": index, "ready_in_ms": ready - now}
 	if gap(index) > GATHER_REACH_M:
 		return {"verb": "gather", "kind": kind, "refusal": TOO_FAR, "command": {}, "object": index}
-	return {"verb": "gather", "kind": kind, "refusal": "", "command": {"type": "gather", "object": object.id}, "object": index}
+	return {"verb": "gather", "kind": kind, "refusal": "", "command": {"type": "gather", "object": object.id, "at": stand_at()}, "object": index}
+
+## C-37: where the player stands, as the server reads it with a gather: the parcel grid cell coordinates [x, y] (cell
+## (x, y) runs from x to x + 1), to the centimetre. The server holds the parcel geometry now and refuses a gather from
+## off the parcel or farther from the object's cell than economy.gather.reach_m.
+func stand_at() -> Array:
+	var at: Vector2 = _walk.grid_at(_player)
+	return [maxf(snappedf(at.x, 0.01), 0.0), maxf(snappedf(at.y, 0.01), 0.0)]
 
 ## C-236 (SEN-Q-345 Q4): how the yard obstacle on `cell` is cleared (tree, bush, rock, weed), "" when it is none.
 func core_kind(cell: Vector2i) -> String:
@@ -1744,8 +1790,13 @@ func item_icon(id: String) -> Texture2D:
 	return KitchenCopy.item_icon(id) if id.begins_with("dish_") else ParcelItems.icon_of(id)
 
 ## An item's name as the bag shows it (C-181: the Build key's `Need N more Timber`).
+## C-358: the cottage's blueprint page names its materials by the same table (item_names, passed in at its door).
 func item_name(id: String) -> String:
-	return str(_names.get(id, ParcelItems.name_of(id)))
+	return ParcelItems.display_name(_names, id)
+
+## The bag's item names (id -> name: P0's content table, the parcel's own, the kitchen's dishes), as item_name reads them.
+func item_names() -> Dictionary:
+	return _names
 
 ## A short notice over the scene (C-181: a tap on the Build key while materials are short says why).
 func show_notice(text: String) -> void:
@@ -2514,7 +2565,8 @@ func _safe_bottom() -> float:
 const ENERGY_JOINS_MS := 50
 ## Which items the bag held when it was last opened, per parcel on this device: an item whose count grew since shows
 ## C-185 P-01's `badge/unread` dot until the bag is opened again. Local only, never in the save (as PHONE_SEEN_PATH).
-const BAG_SEEN_PATH := "user://dynamic_farm_local/bag_seen.json"
+## C-358: the cottage's bag reads and writes the same record (BagSeen).
+const BAG_SEEN_PATH := BagSeen.PATH
 var bag_seen_path := BAG_SEEN_PATH
 ## Items marked new in the bag open now (id -> true).
 var bag_fresh := {}
@@ -2602,24 +2654,7 @@ func _write_blueprints_seen(counts: Dictionary) -> void:
 		file.store_string(JSON.stringify(all))
 		file.close()
 
-## The items whose count grew since the bag was last opened here (none recorded: every item, once per device), and
-## records the counts now; the dots stay for this opening.
+## The items whose count grew since the bag was last opened here, on the farm or in the cottage (BagSeen, C-358: one rule
+## and one record for both bags), and records the counts now; the dots stay for this opening.
 func _take_bag_fresh() -> Dictionary:
-	var raw = JSON.parse_string(FileAccess.get_file_as_string(bag_seen_path)) if FileAccess.file_exists(bag_seen_path) else null
-	var all: Dictionary = raw if raw is Dictionary else {}
-	var key := str(_data.get("block_id", ""))
-	var seen = all.get(key)
-	var counts := {}
-	var fresh := {}
-	for id: String in farm.get("bag", {}):
-		var n := int(farm.bag[id])
-		if n <= 0: continue
-		counts[id] = n
-		if n > int(seen.get(id, 0) if seen is Dictionary else 0): fresh[id] = true
-	all[key] = counts
-	DirAccess.make_dir_recursive_absolute(bag_seen_path.get_base_dir())
-	var file := FileAccess.open(bag_seen_path, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(all))
-		file.close()
-	return fresh
+	return BagSeen.take_fresh(bag_seen_path, str(_data.get("block_id", "")), farm.get("bag", {}))

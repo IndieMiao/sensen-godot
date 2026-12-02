@@ -106,12 +106,25 @@ describe('房间表（dynamic_farm.json online）', () => {
     }
   });
 
-  it('驿站的范围和座位照 P0 Travel Post（parcel_outpost.gd 用的 sh_post_1）', () => {
+  it('驿站的范围照 P0 Travel Post（parcel_outpost.gd 用的 sh_post_1），座位是动态农场锚点文件里的打包小凳（C-328）', () => {
     const p0 = JSON.parse(readFileSync(path.join(ROOT, 'assets', 'p0', 'p0_outposts.json'), 'utf8')).outposts
-      .find((o: { id: string }) => o.id === 'sh_post_1');
+      .find((o: { id: string; anchors: string }) => o.id === 'sh_post_1');
     const post = config.rooms.find(r => r.id === POST)!;
     expect(post.bounds).toEqual(p0.bounds);
-    expect(post.seats).toEqual(p0.seats);
+    // P0 自己的 Travel Post 没有座位；动态农场的驿站多一张小凳，锚点在同一个套件锚点文件里，位置在可走范围内
+    expect(p0.seats).toEqual([]);
+    expect(post.seats).toEqual(['seat_stool_1']);
+    // 小凳的锚点在动态农场自己的锚点文件里（parcel_outpost.gd SEAT_ANCHORS），P0 共用的 post.anchors.json 不动
+    const anchors = JSON.parse(readFileSync(path.join(ROOT, 'assets', 'dynamic_farm', 'washington_square', 'seats.anchors.json'), 'utf8'))
+      .anchors as { name: string; position: [number, number, number] }[];
+    expect(anchors.map(a => a.name)).toEqual(post.seats);
+    for (const seat of post.seats) {
+      const a = anchors.find(x => x.name === seat)!;
+      expect(a).toBeDefined();
+      const [x0, x1, z0, z1] = post.bounds;
+      expect(a.position[0]).toBeGreaterThanOrEqual(x0); expect(a.position[0]).toBeLessThanOrEqual(x1);
+      expect(a.position[2]).toBeGreaterThanOrEqual(z0); expect(a.position[2]).toBeLessThanOrEqual(z1);
+    }
   });
 
   it('格式不对就不启动：人数越界、编号和种类对不上、框反了、重复编号、连接上限越界', () => {
@@ -189,6 +202,41 @@ describe('房间服务（桩身份）', () => {
     const res = await app!.inject({ method: 'GET', url: PRESENCE_PATH });
     expect(res.json().rooms[POST]).toEqual({ online: 3, rooms: 2 });
     expect(res.json().rooms[PIER]).toEqual({ online: 0, rooms: 0 });
+  });
+
+  it('驿站坐下（C-328）：小凳一人一座，同房的人看到他坐着；别人再坐回 SEAT_TAKEN；站起后能坐', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    const ja = await join(a, POST, { at: [0.6, 2.4] });   // 走到小凳边上（SEAT_REACH_M 3 米内）
+    const jb = await join(b, POST, { at: [0.2, 2.0] });
+    send(a, { t: 'act', seq: 1, epoch: ja.epoch, action: 'sit', node: 'seat_stool_1', at: [1.05, 2.6] });
+    expect(await until(msg(a, 'result', 0, m => m.seq === 1))).toMatchObject({ ok: true });
+    expect(await until(msg(b, 'seat', 0, m => m.seat === 'seat_stool_1'))).toMatchObject({ id: ja.self });
+    const sit = P0_ACTIONS.indexOf('sit');
+    await until(() => b.frames.map(decode).flat().some(m => m.id === ja.self && m.action === sit));
+    send(b, { t: 'act', seq: 1, epoch: jb.epoch, action: 'sit', node: 'seat_stool_1', at: [1.05, 2.6] });
+    expect(await until(msg(b, 'result', 0, m => m.seq === 1))).toMatchObject({ ok: false, code: 'SEAT_TAKEN' });
+    send(b, { t: 'act', seq: 2, epoch: jb.epoch, action: 'sit', node: 'seat_table1_1' });
+    expect(await until(msg(b, 'result', 0, m => m.seq === 2))).toMatchObject({ ok: false, code: 'NO_SEAT' });
+    send(a, { t: 'act', seq: 2, epoch: ja.epoch, action: 'stand' });
+    await until(msg(b, 'seat', 0, m => m.id === ja.self && m.seat === ''));
+    send(b, { t: 'act', seq: 3, epoch: jb.epoch, action: 'sit', node: 'seat_stool_1', at: [1.05, 2.6] });
+    expect(await until(msg(b, 'result', 0, m => m.seq === 3))).toMatchObject({ ok: true });
+  });
+
+  it('断线重连（C-328）：断开后 60 秒内再连，回到原来那一层（rejoined），同层的人看到他回来', async () => {
+    const { port } = await stubServer({ rooms: config.rooms.map(r => ({ ...r, capacity: 2 })) });
+    const [a, b, c] = await Promise.all(['a1', 'b1', 'c1'].map(n => connect(port, 'tok-' + n)));
+    await join(a, POST);
+    await join(b, POST);
+    expect((await join(c, POST)).room).toBe(2);
+    const fromA = a.json.length;
+    c.ws.terminate();
+    for (let i = 0; i < 300 && (await app!.inject({ method: 'GET', url: PRESENCE_PATH })).json().rooms[POST].online !== 2; i++)
+      await new Promise(r => setTimeout(r, 10));
+    const again = await connect(port, 'tok-c1');
+    expect(await join(again, POST)).toMatchObject({ t: 'joined', room: 2, rejoined: true });
+    expect(a.json.slice(fromA).some(m => m.t === 'peer')).toBe(false);   // 第 1 层的人看不到第 2 层的他
   });
 
   it('不认识的房间编号（Journey 的、P0 的）：UNKNOWN_OUTPOST', async () => {

@@ -2922,6 +2922,7 @@
   "Reports are private. %s won't know it was you.": "举报是保密的，%s 不会知道是你举报的。",
   "Choose a reason": "选择原因",
   "Submit report": "提交举报",
+  "Report limit reached · try tomorrow": "今天的举报次数已用完 · 明天再试",
   "Offensive name or bio": "名字或简介不当",
   "Harassment": "骚扰",
   "Offensive voice chat": "语音内容不当",
