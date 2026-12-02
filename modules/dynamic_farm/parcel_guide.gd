@@ -72,9 +72,11 @@ const TIPS := {
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }
 ## C-231: the Harvest line names the ripe crop when it is one of the 0.4.7 crops (`Your pumpkin is ripe. Press Harvest!`;
-## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest.
+## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest. C-309: the 0.4.8 crops likewise (`Your melon is ripe.
+## Press Harvest!`; draft for PM's C-45 final).
 const HARVEST_NAMED := "Your %s is ripe. Press Harvest!"
-const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin"}
+const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin",
+	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet potato", "crop_strawberry": "strawberry", "crop_melon": "melon"}
 ## C-287 (G09): the Harvest line while the key does not read Harvest yet (`Your carrot is ripe. Walk up to it to harvest.`).
 const HARVEST_WALK := "Your %s is ripe. Walk up to it to harvest."
 ## C-287 (G03): the gather line while the marked tree or rock is out of reach (`Walk to the marked tree by your yard and

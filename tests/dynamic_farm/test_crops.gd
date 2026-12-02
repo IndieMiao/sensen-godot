@@ -4,6 +4,8 @@ extends SceneTree
 ## cows' 5 corn and the barn owners' 10 corn), malformed crop levels and barn grants refused as the server refuses them,
 ## each crop's own six stages from C-230's models (owner SEN-Q-346), the seed the key sows, the items' names and icons,
 ## and Jasmine's shelf (one row a seed, two and a half shown, `Farm Lv2 needed` below a crop's level).
+## C-309 (0.4.8, SEN-C-306 §4, owner SEN-Q-468): pineapple and sweet potato from Lv5, strawberry Lv6, melon Lv7 through the
+## same shared cases (regenerated), their stand-in stages, P0 names and icons, the Harvest line and the shelf's level keys.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_crops.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const CropArt = preload("res://modules/dynamic_farm/parcel_crop_art.gd")
@@ -14,6 +16,8 @@ var ParcelItems: GDScript
 var Counter: GDScript
 const T0 := 1795406400000
 const NEW_CROPS := ["crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin"]
+## C-309: the 0.4.8 crops, their stand-in library (C-230's) and tint.
+const CROPS_048 := {"crop_pineapple": "cabbage", "crop_sweet_potato": "potato", "crop_strawberry": "pumpkin", "crop_melon": "pumpkin"}
 var checks := 0
 var failures := 0
 
@@ -65,8 +69,20 @@ func _rules() -> void:
 	var rules := ParcelFarm.rules()
 	var levels := {}
 	for crop: String in rules.crops: levels[crop] = int(rules.crops[crop].get("min_level", 1))
-	_check(levels == {"crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 4},
-		"rules: the six crops and the level each is sold from (SEN-Q-342): %s" % [levels])
+	_check(levels == {"crop_carrot": 1, "crop_wheat": 1, "crop_potato": 1, "crop_cabbage": 2, "crop_corn": 2, "crop_pumpkin": 4,
+		"crop_pineapple": 5, "crop_sweet_potato": 5, "crop_strawberry": 6, "crop_melon": 7},
+		"rules: the ten crops and the level each is sold from (SEN-Q-342, SEN-Q-468): %s" % [levels])
+	# C-309 (SEN-C-306 §4.1): seed price, sell price, yield, sowing Energy, seconds.
+	var table := {"crop_pineapple": [20, 25, 1, 4, 120], "crop_sweet_potato": [15, 10, 2, 4, 80], "crop_strawberry": [17, 8, 3, 6, 100],
+		"crop_melon": [20, 27, 1, 6, 120]}
+	for crop: String in table:
+		var c: Dictionary = rules.crops[crop]
+		var row: Array = table[crop]
+		_check([int(rules.economy.buy_prices[c.seed]), int(rules.economy.sell_prices[crop]), int(c.yield), int(c.energy), int(c.grow_seconds)] == row,
+			"rules: %s as SEN-C-306 §4.1: %s" % [crop, row])
+	# C-309 (SEN-C-306 §4.3): Lv6 and Lv7.
+	var levels_67: Array = rules.farm_levels.slice(4).map(func(l): return [int(l.level), int(l.coins), int(l.items.wood), int(l.items.stone)])
+	_check(levels_67 == [[6, 1500, 26, 20], [7, 2000, 32, 24]] and rules.farm_levels.size() == 6, "rules: Lv6 1,500 + 26 + 20, Lv7 2,000 + 32 + 24: %s" % [levels_67])
 	_check(rules.building_grants == {"barn_corn": {"building": "barn", "items": {"crop_corn": 10}}}, "rules: a barn's owner gets 10 corn once")
 	_check(rules.buildings.barn.livestock.feed == "crop_corn" and rules.buildings.barn.livestock.feed_amount == 5, "rules: the cows eat 5 corn")
 	_check(ParcelFarm.seed_level(rules, "seed_pumpkin") == 4 and ParcelFarm.seed_level(rules, "seed_wheat") == 1
@@ -103,7 +119,7 @@ func _art() -> void:
 	add_child_safe(art)
 	art.sync(soil, crops, T0)
 	var counts := art.crop_counts()
-	_check(counts.keys().size() == 6, "art: six crops drawn: %s" % [counts.keys()])
+	_check(counts.keys().size() == 10, "art: ten crops drawn: %s" % [counts.keys()])
 	for crop: String in CropArt.CROPS:
 		var per: Array = counts.get(crop, [])
 		_check(per.size() == 7 and per[0] == 0 and per[1] == 1 and per[CropArt.MATURE] == 1 and per.reduce(func(a, b): return a + b, 0) == 3,
@@ -119,11 +135,20 @@ func _art() -> void:
 			# C-230's crops stay within their cell (its review); the carrot's leaves were never held to that.
 			own = own and (crop == CropArt.CARROT or (box.size.x <= 1.0 and box.size.z <= 1.0))
 		source.free()
-		_check(own, "art: %s's six stages are its own meshes (C-230's within one cell)" % crop)
+		_check(own, "art: %s's six stages are its library's meshes (C-230's within one cell)" % crop)
 		_check(art.ripe_layer(CropArt.MATURE, crop) and not art.ripe_layer(1, crop), "art: only %s's mature stage sways as ripe" % crop)
-	_check(art.counts().stages == [0, 6, 6, 0, 0, 0, 6] or art.counts().stages.reduce(func(a, b): return a + b, 0) == 18,
-		"art: 18 plants in all: %s" % [art.counts()])
-	_check(art.counts().soil == {"dry": 0, "wet": 18}, "art: one wet block a cell")
+	_check(art.counts().stages.reduce(func(a, b): return a + b, 0) == 30 and art.counts().stages[CropArt.MATURE] == 10,
+		"art: 30 plants in all: %s" % [art.counts()])
+	_check(art.counts().soil == {"dry": 0, "wet": 30}, "art: one wet block a cell")
+	# C-309: the 0.4.8 crops borrow C-230's stages until their own come, each tinted; the crops they borrow are untinted.
+	for crop: String in CROPS_048:
+		var lib := "res://assets/dynamic_farm/kitchen_garden/%s_stages.glb" % CROPS_048[crop]
+		var tint: Color = CropArt.CROPS[crop][2]
+		var mat := art.stage_layer(crop, CropArt.MATURE).material_override as ShaderMaterial
+		var base := art.stage_layer("crop_" + str(CROPS_048[crop]), CropArt.MATURE).material_override as ShaderMaterial
+		_check((CropArt.CROPS[crop][0] as PackedScene).resource_path == lib and tint != Color.WHITE
+			and (mat.get_shader_parameter(&"albedo") as Color).is_equal_approx((base.get_shader_parameter(&"albedo") as Color) * tint)
+			and mat != base, "art: %s grows on %s's stages, tinted %s" % [crop, CROPS_048[crop], tint])
 	# A crop the client has no art for shows the soil only; the carrot's layers are what they were.
 	art.sync({"0,0": CropArt.DRY}, {"0,0": {"crop": "crop_mystery", "planted_at": T0, "ripe_at": T0}}, T0)
 	_check(art.counts().stages == [1, 0, 0, 0, 0, 0, 0] and art.crop_counts().is_empty(), "art: an unknown crop is soil only")
@@ -155,6 +180,8 @@ func _sowing() -> void:
 	_check(sow.call("").crop == "crop_carrot" and sow.call("seed_pumpkin").crop == "crop_carrot", "sowing: nothing picked (or not in the bag): the carrot first")
 	state.bag = {"seed_potato": 1}
 	_check(sow.call("").crop == "crop_potato", "sowing: the bag's only seed")
+	state.bag = {"seed_melon": 1, "seed_strawberry": 2}
+	_check(sow.call("seed_strawberry").crop == "crop_strawberry" and sow.call("seed_melon").crop == "crop_melon", "sowing: the picked 0.4.8 seed")
 
 ## Names (plain English until PM's C-45 final) and icons: the produce shows C-230's item art; potato and pumpkin seeds
 ## P0's seed art, the other seeds their crop's.
@@ -170,6 +197,18 @@ func _items() -> void:
 	_check(ParcelItems.icon_of("seed_potato").resource_path == "res://assets/p0/icons/seed_potato.svg"
 		and ParcelItems.icon_of("seed_pumpkin").resource_path == "res://assets/p0/icons/seed_pumpkin.svg", "items: potato and pumpkin seeds show P0's seed art")
 	_check(ParcelItems.icon_of("seed_corn") == UiArt.item("corn"), "items: corn seeds show the corn")
+	# C-309: P0's names; pineapple and sweet potato P0's own icons, strawberry and melon P0's stand-in until their art comes.
+	var names_048 := {"crop_pineapple": "Pineapple", "seed_pineapple": "Pineapple Seeds", "crop_sweet_potato": "Sweet Potato",
+		"seed_sweet_potato": "Sweet Potato Seeds", "crop_strawberry": "Strawberry", "seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon",
+		"seed_melon": "Melon Seeds"}
+	for id: String in names_048:
+		_check(ParcelItems.name_of(id) == names_048[id] and ParcelItems.icon_of(id) != null, "items: %s is %s with an icon" % [id, names_048[id]])
+	for id in ["crop_pineapple", "seed_pineapple", "crop_sweet_potato", "seed_sweet_potato"]:
+		_check(ParcelItems.icon_of(id).resource_path == "res://assets/p0/icons/%s.svg" % id, "items: %s shows P0's icon" % id)
+	for id in ["crop_strawberry", "seed_strawberry", "crop_melon", "seed_melon"]:
+		_check(ParcelItems.icon_of(id).resource_path == "res://assets/p0/icons/field.svg", "items: %s shows P0's stand-in until its art" % id)
+	var lead: Array = ParcelItems.bag_order({"crop_melon": 1, "seed_melon": 1, "crop_carrot": 2, "seed_pineapple": 1, "wood": 3})
+	_check(lead == ["seed_pineapple", "seed_melon", "crop_carrot", "crop_melon", "wood"], "items: the 0.4.8 seeds and crops follow in level order: %s" % [lead])
 
 ## The Harvest line names a ripe 0.4.7 crop; a ripe carrot (or nothing ripe) keeps the carrot's line.
 func _guide() -> void:
@@ -178,6 +217,9 @@ func _guide() -> void:
 	_check(Guide.step(farm, T0) == "harvest" and Guide.text_for("harvest", farm, T0) == "Your pumpkin is ripe. Press Harvest!", "guide: a ripe pumpkin is named")
 	farm.crops = {"1,1": ripe.call("crop_corn"), "2,1": ripe.call("crop_carrot")}
 	_check(Guide.text_for("harvest", farm, T0) == "Your corn is ripe. Press Harvest!", "guide: the first ripe cell's crop")
+	for crop: String in {"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet potato", "crop_strawberry": "strawberry", "crop_melon": "melon"}:
+		farm.crops = {"1,1": ripe.call(crop)}
+		_check(Guide.text_for("harvest", farm, T0) == "Your %s is ripe. Press Harvest!" % Guide.CROP_WORDS[crop], "guide: a ripe %s is named" % crop)
 	farm.crops = {"1,1": ripe.call("crop_carrot")}
 	_check(Guide.text_for("harvest", farm, T0) == Guide.text("harvest") and Guide.text("harvest") == "Your carrot is ripe. Press Harvest!", "guide: a ripe carrot as before")
 	_check(Guide.text_for("till", farm, T0) == Guide.text("till"), "guide: other lines unchanged")
@@ -198,7 +240,8 @@ func _shelf() -> void:
 	await process_frame
 	# C-232: the tackle rows stay hidden until the first pier visit; the shelf shows three and a half rows past three (its scroll, C-238).
 	var ids: Array = counter.shelf_ids()
-	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin"], "shelf: a row per seed: %s" % [ids])
+	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
+		"seed_strawberry", "seed_melon"], "shelf: a row per seed: %s" % [ids])
 	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: three and a half rows shown, the rest scroll (C-238)")
 	var label := func(id: String) -> String: return str(counter.buy_spec(id).buttons[0].label)
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
@@ -212,7 +255,21 @@ func _shelf() -> void:
 	farm.level = 4
 	farm.coins = 100
 	counter.refresh(farm)
-	_check(ids.all(func(id): return label.call(id) == "Buy"), "shelf: at level 4 with coins every seed buys")
+	_check(ids.slice(0, 6).all(func(id): return label.call(id) == "Buy"), "shelf: at level 4 with coins every 0.4.7 seed buys")
+	# C-309 (SEN-Q-468): pineapple and sweet potato at 5, strawberry 6, melon 7.
+	var keys := func() -> Array: return ["seed_pineapple", "seed_sweet_potato", "seed_strawberry", "seed_melon"].map(label)
+	_check(keys.call() == ["Farm Lv5 needed", "Farm Lv5 needed", "Farm Lv6 needed", "Farm Lv7 needed"], "shelf: Lv4: the 0.4.8 seeds wait: %s" % [keys.call()])
+	farm.level = 5
+	counter.refresh(farm)
+	_check(keys.call() == ["Buy", "Buy", "Farm Lv6 needed", "Farm Lv7 needed"], "shelf: Lv5: pineapple and sweet potato buy: %s" % [keys.call()])
+	farm.level = 6
+	farm.coins = 16
+	counter.refresh(farm)
+	_check(keys.call() == ["Need 4 more coins", "Buy", "Need 1 more coins", "Farm Lv7 needed"], "shelf: Lv6: strawberry opens, the coins next: %s" % [keys.call()])
+	farm.level = 7
+	farm.coins = 100
+	counter.refresh(farm)
+	_check(ids.all(func(id): return label.call(id) == "Buy"), "shelf: at level 7 with coins every seed buys")
 	_check(counter.level_needed("seed_pumpkin") == 0 and counter.row_of("seed_pumpkin").buy != null and not counter.row_of("seed_pumpkin").buy.is_unavailable(),
 		"shelf: the pumpkin row's Buy is live")
 	counter.queue_free()
