@@ -33,9 +33,16 @@ func _ready() -> void:
 		_include(piece)
 	# The player's outfit can finish assembling after the pier opens.
 	get_tree().node_added.connect(_on_node_added)
+	_bind_daylight.call_deferred()
+	# Let the main view (including FishingWarm) draw before allocating a
+	# second render target and asking for the mirror's first pipelines.
+	set_process(false)
+	RenderingServer.frame_post_draw.connect(set_process.bind(true), CONNECT_ONE_SHOT)
+
+func _create_capture(target_size: Vector2i) -> void:
 	capture = SubViewport.new()
 	capture.name = "BayReflectionCapture"
-	capture.size = BUDGET
+	capture.size = target_size
 	capture.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	capture.positional_shadow_atlas_size = 0
 	capture.canvas_cull_mask = 0
@@ -49,7 +56,6 @@ func _ready() -> void:
 	mirror.far = 200.0
 	capture.add_child(mirror)
 	surface.set_shader_parameter("pier_reflection", capture.get_texture())
-	_bind_daylight.call_deferred()
 
 func _bind_daylight() -> void:
 	# ParcelPier builds its sun before the promenade; the standalone preview
@@ -120,7 +126,9 @@ func _process(delta: float) -> void:
 	last_size = source.size
 	last_aspect = source.keep_aspect
 	var ratio := minf(BUDGET.x / frame.x, BUDGET.y / frame.y)
-	capture.size = Vector2i((frame * ratio).round()).max(Vector2i(2, 2))
+	var target_size := Vector2i((frame * ratio).round()).max(Vector2i(2, 2))
+	if not capture: _create_capture(target_size)
+	elif capture.size != target_size: capture.size = target_size
 	mirror.keep_aspect = source.keep_aspect
 	mirror.size = source.size * 1.12 # Guard band for ripple displacement and throttled pans.
 	# Reflection changes handedness. Flip the right axis to give the actual
