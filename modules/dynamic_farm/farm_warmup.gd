@@ -6,13 +6,14 @@ extends RefCounted
 ## (SceneShaderForwardMobile's singleton_mutex); the main thread, running the layout's queued rendering commands at its
 ## next frame (RenderingServer::sync), waits for that lock in turn: an install's first entry stood still 3.2–3.7 s on
 ## a tablet's loading layer, not drawing (V-1296; a phone without its shader cache, 0.7 s). The .gdshader files are
-## preloaded by the parcel's scripts, so read only when a farm opens, their compile running into the layout however
-## long the map showed before (V-1296's 30 s). Made beforehand here, each compile runs on the engine's worker threads
-## without anything waiting for it, and the parcel finds the shader already made: the same Shader resource while it is
-## kept (ResourceLoader's cache), the same StandardMaterial3D shader while a material with its set-up exists (one per
-## set-up). Once compiled the engine keeps the shader on disk too (user://shader_cache), so a later start makes it
-## again quickly. Started by the map once it shows (and by the host for entries without a map); a repeated start does
-## nothing.
+## preloaded by the parcel's scripts, so made only when a farm opens, their compile running into the layout however
+## long the map showed before (V-1296's 30 s). Reading one is not enough: a Shader makes its RenderingServer shader, and
+## so starts its compile, only when first asked for it (Shader::get_rid; V-1318: read only, as D-990 did, the stall
+## stayed). Made beforehand here, each compile runs on the engine's worker threads without anything waiting for it, and
+## the parcel finds the shader already made: the same Shader resource while it is kept (ResourceLoader's cache), the
+## same StandardMaterial3D shader while a material with its set-up exists (one per set-up). Once compiled the engine
+## keeps the shader on disk too (user://shader_cache), so a later start makes it again quickly. Started by the map once
+## it shows (and by the host for entries without a map); a repeated start does nothing.
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
@@ -73,8 +74,10 @@ const KINDS := {
 		"transparency": BaseMaterial3D.TRANSPARENCY_ALPHA, "cull_mode": BaseMaterial3D.CULL_DISABLED},
 }
 
-## The shaders and materials made so far (kept), and the frame callback while some are still to come.
+## The shaders and materials made so far (kept), their RenderingServer shaders and materials, and the frame callback
+## while some are still to come.
 static var _made: Array[Resource] = []
+static var _rids: Array[RID] = []
 static var _step := Callable()
 
 static func material(kind: String) -> StandardMaterial3D:
@@ -82,9 +85,10 @@ static func material(kind: String) -> StandardMaterial3D:
 	for property: String in KINDS[kind]: m.set(property, KINDS[kind][property])
 	return m
 
-## Makes the shaders, then the materials, one a frame from the next frame on (a .gdshader's compile starts when it is
-## read, a new material's at the end of the frame it was made in, both on the main thread). Not under the Compatibility
-## renderer, whose shaders compile on first draw anyway (AppRouter.sync_loads).
+## Makes the shaders, then the materials, one a frame from the next frame on, on the main thread; asking each for its
+## RenderingServer shader (a material for its RenderingServer material, made with its shader) starts that compile there
+## and then. Not under the Compatibility renderer, whose shaders
+## compile on first draw anyway (AppRouter.sync_loads).
 static func start() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or _step.is_valid() or done(): return
@@ -104,7 +108,14 @@ static func pending() -> bool:
 
 static func _make_next() -> void:
 	var i := _made.size()
-	_made.append(load(SHADERS[i]) if i < SHADERS.size() else material(KINDS.keys()[i - SHADERS.size()]))
+	if i < SHADERS.size():
+		var shader: Shader = load(SHADERS[i])
+		_made.append(shader)
+		_rids.append(shader.get_rid())
+	else:
+		var made := material(KINDS.keys()[i - SHADERS.size()])
+		_made.append(made)
+		_rids.append(made.get_rid()) # its RenderingServer material, made with its set-up's shader
 	if not done(): return
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)

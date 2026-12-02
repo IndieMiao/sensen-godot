@@ -139,6 +139,19 @@ func _run() -> void:
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
+	# Each made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one the
+	# parcel's .gdshader materials draw with.
+	_check(warmup._rids.size() == warmup.count() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
+		"each warm-up shader and material made its RenderingServer shader or material")
+	var shader_rids := {}
+	for found: Node in host._view.find_children("*", "GeometryInstance3D", true, false):
+		var geometry := found as GeometryInstance3D
+		for material in [geometry.material_override, geometry.material_overlay]:
+			if material is ShaderMaterial and material.shader != null and warmup.SHADERS.has(material.shader.resource_path):
+				shader_rids[material.shader.resource_path] = material.shader.get_rid()
+	_check(shader_rids.has(warmup.SHADERS[0]) and shader_rids.keys().all(func(path: String) -> bool:
+			return shader_rids[path] == warmup._rids[warmup.SHADERS.find(path)]),
+		"the parcel draws with the shaders the warm-up made (%s)" % str(shader_rids.keys()))
 	# Those its warm-up made are loaded whatever the parcel loads: the ones it did not make must not be loaded now.
 	var unwarmed: Array = cached.call().filter(func(shader: String) -> bool: return not before.has(shader) \
 		and not warmup.SHADERS.has(shader))
