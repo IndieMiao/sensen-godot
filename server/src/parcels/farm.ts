@@ -4,7 +4,10 @@
  * 按服务端时间判成熟，收获入包。
  * C-37：服务端有地块几何（geometry.ts，从托管数据集核对过的）时，放建筑、挪建筑只能整栋在核心区、不压保护通道和没清的
  * 院子原有杂物（Q-40），开垦只在核心区的合法空格（Q-39），外围采集要物件在外围、玩家报的位置在地块上且够近（见 groundRefusal
- * 和 gather）。没有几何时（已下线的 r4 旧地块、没接数据集的测试和 QA 服务）这些仍只由客户端（C-33、C-34、C-60）判断。
+ * 和 gather）。没有几何时（没接数据集的测试和 QA 服务）这些仍只由客户端（C-33、C-34、C-60）判断。
+ * C-354：院子原有杂物由服务端按几何自己摆（yard.ts，FarmContext.yard），不再采信客户端报的格局；清院子杂物（clear_obstacle）
+ * 也要取几何，格子要是一件杂物的编号格、报的种类要对得上。停在已下线数据集（r4）上的地块没有几何，这几类命令一律
+ * DATASET_RETIRED（Q-583），其它命令照旧。
  *
  * 地块经济（C-58，0.4.3）：金币余额（开局 0，与主农场 P0 的金币分开）、按配置单价出售背包里的东西、
  * 按外围物件编号采集并按服务端时间刷新、卖过东西后领一次鸡舍蓝图。数值都在 dynamic_farm.json 的 economy。
@@ -84,7 +87,7 @@
  * 厨房升级（SEN-C-225，0.4.7，见 kitchen.ts）：buy_kitchen_upgrade 在 Scott 处买调料架、保温柜、厨房扩建（等级、木材石头、金币），
  * 买到就装好；有保温柜后出锅的菜先进柜（kitchen.cabinet），eat from: 'cabinet' 吃柜里的、cabinet_take 拿进背包。都不花体力。
  *
- * 资源自动刷新（C-307，0.4.8，见 regrow.ts）：每批命令开头先结算到 now（settleFarm）：按院子格局（yard，客户端进农场时报）
+ * 资源自动刷新（C-307，0.4.8，见 regrow.ts）：每批命令开头先结算到 now（settleFarm）：按院子格局（yard，C-354 起有几何时服务端摆）
  * 每 8 小时刷杂草、草丛、树苗、石头、树枝（wild），树苗长成小树、大树，大树撒种，草丛蔓延；空着的耕地 72 小时退回普通地
  * （idle 记每格从什么时候空着：开垦、收获时记下，播种时去掉）。clear_wild 清掉一格刷出来的东西，体力和掉落按它的清理类别
  * （C-290 的 economy.clear_drops），不占 cleared_drops 的次数。建筑、开垦不能压刷出来的东西（CELL_OCCUPIED）。
@@ -96,7 +99,7 @@ import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
-import { markIdle, obstacleCells, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
+import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 
 export const FARM_STATE_VERSION = 1;
@@ -258,10 +261,20 @@ export interface FarmContext {
    * 保护通道和步行保留区校验；没有（数据集已下线、没配几何来源的测试和 QA 服务）时与以前一样只管格子之间的冲突。
    */
   geometry?: ParcelGeometry;
+  /**
+   * C-354：服务端按 geometry 自己摆的院子格局（yard.ts planYard）。有 geometry 时必须带：这批命令开头把存档的 yard 换成它，
+   * 放建筑、开垦不压的杂物和清杂物认的杂物都按它，不再按客户端进农场时报的。
+   */
+  yard?: YardMap;
+  /**
+   * C-354（Q-583，所有者选 A）：认领还停在已下线的数据集（r4）上。这样的地块没有几何，放建筑、挪建筑、开垦、外围采集、清院子
+   * 杂物（SPATIAL_COMMANDS）一律 DATASET_RETIRED，其它命令照旧，存档不动。当前客户端进农场时已按 Q-168 换到新数据集。
+   */
+  retired?: boolean;
 }
 
-/** 需要地块几何的命令（C-37）：路由只为这些命令去取几何。 */
-export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather'];
+/** 需要地块几何的命令（C-37；C-354 加清院子杂物）：路由只为这些命令去取几何。 */
+export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather', 'clear_obstacle'];
 
 export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
@@ -634,7 +647,8 @@ function spotRefusal(s: ParcelFarmState, building: Placed, except?: number, geom
 
 /**
  * C-37（Q-40 住宅、Q-39 开垦）：cells 能不能拿来盖建筑或开垦，只在服务端有这块地的几何时查：都在核心区（NOT_CORE），
- * 不压没清的院子原有杂物（OBSTACLE，按存档里客户端报的院子格局 yard.props，清过的不算），不在保护通道上（ON_PATH）。
+ * 不压没清的院子原有杂物（OBSTACLE，按存档的院子格局 yard.props，清过的不算；C-354 起有几何时这批开头已换成服务端摆的），
+ * 不在保护通道上（ON_PATH）。
  * 顺序同客户端（farm_building.gd reason、parcel_space.gd till_refusal：先核心区、再占用、再通道）。能用返回 null。
  */
 function groundRefusal(s: ParcelFarmState, geometry: ParcelGeometry | undefined, cells: string[]): { code: string; detail?: Record<string, unknown> } | null {
@@ -661,6 +675,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   const eco = rules.economy;
   settleEnergy(rules, s, now);
   settleBoard(rules, s, now);
+  // C-354：有地块几何时院子格局用服务端摆的（不同才换，刷新按换过的结算）。
+  if (ctx?.geometry) {
+    if (!ctx.yard) throw new Error('FarmContext.geometry without its yard');
+    if (JSON.stringify(s.yard) !== JSON.stringify(ctx.yard)) s.yard = parseYard(ctx.yard)!;
+  }
   // C-307：刷新和空耕地退回补到 now（地块编号来自 token 查到的那一行；没有 ctx 时不刷）。
   if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
   for (const [index, c] of commands.entries()) {
@@ -675,6 +694,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       return null;
     };
     let refused: FarmOutcome | null = null;
+    if (ctx?.retired && SPATIAL_COMMANDS.includes(c.type)) return fail('DATASET_RETIRED');
     switch (c.type) {
       case 'place_house': case 'place_building': {
         // C-37：有地块几何时整栋要在核心区、不压原有杂物和保护通道（groundRefusal）；“不把别的格子和出生点隔断”和养殖建筑门前
@@ -739,6 +759,13 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const drop = clearDropOf(rules, c.role);
         if (c.role !== undefined && !drop) return fail('UNKNOWN_OBSTACLE', { role: c.role });
         if (s.cleared.includes(c.cell)) return fail('ALREADY_CLEARED');
+        // C-354：有地块几何时格子要是服务端摆的一件杂物的编号格（NO_OBSTACLE），报了种类的要对得上（OBSTACLE_MISMATCH）；
+        // 不报种类的旧客户端照旧（不给掉落）。
+        if (ctx?.geometry) {
+          const prop = s.yard!.props.find(([x, y]) => `${x},${y}` === c.cell);
+          if (!prop) return fail('NO_OBSTACLE', { cell: c.cell });
+          if (c.role !== undefined && c.role !== prop[4]) return fail('OBSTACLE_MISMATCH', { role: prop[4] });
+        }
         if (s.cleared.length >= MAX_CELLS) return fail('TOO_MANY_CELLS');
         if ((refused = pay())) return refused;
         s.cleared.push(c.cell);
