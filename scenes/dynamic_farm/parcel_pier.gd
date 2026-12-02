@@ -235,7 +235,6 @@ func _ready() -> void:
 	TranslationServer.set_locale("en")
 	_build_world()
 	_warm_splash()
-	_warm_kit()
 	_build_walk()
 	_build_actor()
 	_build_hud()
@@ -294,7 +293,17 @@ func _build_world() -> void:
 
 ## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
 ## until their shaders are built; they go once done (or with the pier).
+## C-368 (C-359#29, V-1292): each cast's rod, line, float, reel and landed fish were new materials too, freed with the
+## cast and built again at the next: one stall at every cast on the phone (Vulkan 226–508 ms, GL Compatibility 177–383
+## ms). The pier also holds their kit (FishingPresentation.fishing_kit; with the splash off too), hands it to every cast,
+## and draws it unseen here as well, one kind a frame after the entry frame (FishingPresentation.warm_kit, its own node:
+## it outlasts the splash's two frames), so its shaders are built before the first cast without lengthening the entry
+## frame itself.
 func _warm_splash() -> void:
+	fishing_kit = FishingPresentation.fishing_kit(LINE_INK)
+	var kit := FishingPresentation.warm_kit(fishing_kit)
+	cam.add_child(kit)
+	kit.position = SPLASH_WARM_AT
 	if not splash_fx: return
 	splash_scene = load(SPLASH_SCENE) as PackedScene
 	ring_material = FishingPresentation.landing_ring_material()
@@ -314,17 +323,6 @@ func _warm_splash() -> void:
 	warm.add_child(fx)
 	fx.connect("warmed", warm.queue_free)
 	fx.call("warm")
-
-## C-368 (C-359#29, V-1292): each cast's rod, line, float, reel and landed fish were new materials, freed with the cast
-## and built again at the next: one stall at every cast on the phone (Vulkan 226–508 ms, GL Compatibility 177–383 ms).
-## The pier holds one kit while it stands, hands it to every cast, and on the way in draws it unseen in front of the
-## camera, one kind a frame after the entry frame (FishingPresentation.warm_kit), so its shaders are built before the
-## first cast without lengthening the entry frame itself.
-func _warm_kit() -> void:
-	fishing_kit = FishingPresentation.fishing_kit(LINE_INK)
-	var warm := FishingPresentation.warm_kit(fishing_kit)
-	cam.add_child(warm)
-	warm.position = SPLASH_WARM_AT
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:
