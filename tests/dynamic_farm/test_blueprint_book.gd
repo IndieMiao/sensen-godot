@@ -189,6 +189,19 @@ func _any_order() -> void:
 		"Cancel goes back to the bag's Blueprints page")
 	for _i in 5: await process_frame
 	_check(scene._book.scroll.scroll_vertical == bottom, "V-1179: back where the list was scrolled (%d, want %d)" % [scene._book.scroll.scroll_vertical, bottom])
+	# V-1192: a layout pass right after (the bag and the cards settling) can make the list fit whole for a moment, which
+	# clamps the scroll to 0; the page holds the position through it while it restores.
+	var page: Control = scene._book
+	var height: float = page.scroll.custom_minimum_size.y
+	page.scroll.custom_minimum_size.y = 5000.0
+	for _i in 3: await process_frame
+	var clamped: int = page.scroll.scroll_vertical
+	page.scroll.custom_minimum_size.y = height
+	for _i in 5: await process_frame
+	_check(clamped == 0 and page.scroll.scroll_vertical == bottom and page.restoring(),
+		"V-1192: a pass that fits the list whole (clamped to %d) does not lose the position: %d" % [clamped, page.scroll.scroll_vertical])
+	await create_timer(0.7).timeout
+	_check(not page.restoring() and page.scroll.scroll_vertical == bottom, "the hold ends after RESTORE_MS, the list stays where it was")
 	# Android Back in the preview returns there too.
 	_check(await _place("well") and scene.close_modal() and scene.book_open(), "Back in the well's preview goes back to the page")
 	for _i in 5: await process_frame

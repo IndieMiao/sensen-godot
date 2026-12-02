@@ -85,24 +85,49 @@ func _add_arrange(shown: bool) -> void:
 	arrange_key.activated.connect(func(): if not closing: arrange_requested.emit())
 	add_child(arrange_key)
 
-## C-302 (D5, V-1179): back from a placement's Cancel the list returns to where it was scrolled. The list has its full
-## height only after its cards (and their wrapping NEED-TILE rows) are laid out, so the wanted position is applied again
-## each time the scroll's range changes, until it is reached or the player drags the list.
+## C-302 (D5, V-1179 / V-1192): back from a placement's Cancel the list returns to where it was scrolled. The list gets its
+## final height only after its cards (and their wrapping NEED-TILE rows) and the bag around it are laid out, and a pass in
+## between can make it fit whole for a moment, which clamps the scroll to 0. So the page holds the wanted position for
+## RESTORE_MS after it is shown: every frame and every change of the scroll's range set it again (as far as the range
+## allows). A drag of the player's own after DRAG_GRACE_MS ends the hold at once.
+const RESTORE_MS := 600
+const DRAG_GRACE_MS := 150
 var _want_scroll := -1
+var _restore_from := 0
 
 func scroll_to(at: int) -> void:
 	_want_scroll = at if scroll != null and at > 0 else -1
+	_restore_from = Time.get_ticks_msec()
+	set_process(_want_scroll >= 0)
 	_apply_scroll()
+
+## True while the page still holds a restored position (QA).
+func restoring() -> bool: return _want_scroll >= 0
 
 func _apply_scroll() -> void:
 	if _want_scroll < 0 or scroll == null: return
-	scroll.scroll_vertical = _want_scroll
-	if scroll.scroll_vertical >= _want_scroll: _want_scroll = -1
+	if scroll.scroll_vertical != _want_scroll: scroll.scroll_vertical = _want_scroll
+
+func _process(_delta: float) -> void:
+	if _want_scroll < 0:
+		set_process(false)
+		return
+	_apply_scroll()
+	if Time.get_ticks_msec() - _restore_from >= RESTORE_MS:
+		if OS.is_debug_build():
+			print("BLUEPRINT_SCROLL restored want=%d got=%d range=%d" % [_want_scroll, scroll.scroll_vertical,
+				int(scroll.get_v_scroll_bar().max_value - scroll.get_v_scroll_bar().page)])
+		_want_scroll = -1
+		set_process(false)
+
+func _player_scrolled() -> void:
+	if Time.get_ticks_msec() - _restore_from >= DRAG_GRACE_MS: _want_scroll = -1
 
 func _ready() -> void:
+	if _want_scroll >= 0: _restore_from = Time.get_ticks_msec()   # the hold counts from when the page is shown
 	if scroll != null:
 		scroll.get_v_scroll_bar().changed.connect(_apply_scroll)
-		scroll.scroll_started.connect(func(): _want_scroll = -1)   # the player's own drag wins
+		scroll.scroll_started.connect(_player_scrolled)   # the player's own drag wins
 	get_viewport().size_changed.connect(_fit_scroll)
 	_fit_scroll()
 	# A materials row (an HFlowContainer) knows how many lines it wraps to only after its first layout; the list's
