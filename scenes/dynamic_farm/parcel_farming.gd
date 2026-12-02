@@ -578,7 +578,14 @@ func _gather_action(index: int) -> Dictionary:
 		return {"verb": "gather", "kind": kind, "refusal": REGROWING, "command": {}, "object": index, "ready_in_ms": ready - now}
 	if gap(index) > GATHER_REACH_M:
 		return {"verb": "gather", "kind": kind, "refusal": TOO_FAR, "command": {}, "object": index}
-	return {"verb": "gather", "kind": kind, "refusal": "", "command": {"type": "gather", "object": object.id}, "object": index}
+	return {"verb": "gather", "kind": kind, "refusal": "", "command": {"type": "gather", "object": object.id, "at": stand_at()}, "object": index}
+
+## C-37: where the player stands, as the server reads it with a gather: the parcel grid cell coordinates [x, y] (cell
+## (x, y) runs from x to x + 1), to the centimetre. The server holds the parcel geometry now and refuses a gather from
+## off the parcel or farther from the object's cell than economy.gather.reach_m.
+func stand_at() -> Array:
+	var at: Vector2 = _walk.grid_at(_player)
+	return [maxf(snappedf(at.x, 0.01), 0.0), maxf(snappedf(at.y, 0.01), 0.0)]
 
 ## C-236 (SEN-Q-345 Q4): how the yard obstacle on `cell` is cleared (tree, bush, rock, weed), "" when it is none.
 func core_kind(cell: Vector2i) -> String:
