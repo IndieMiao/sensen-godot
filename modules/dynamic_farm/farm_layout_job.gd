@@ -3,12 +3,13 @@ extends RefCounted
 ## once its read is back (dynamic_farm_map._open_host, while the walk home ends), by the host as it opens. The parcel's
 ## scene takes the one waiting for its farm (take); one never taken is dropped (drop) by whoever started it, freed once
 ## it has finished, frame by frame, never waited for on the main thread.
-## The layout's scripts are never loaded for it, on any thread: it starts once the parcel's scene (VIEW, which preloads
-## them) has finished loading, with the script the main thread then has at hand (_watch). Loading them alongside that
-## scene's load deadlocked the loader (V-1294: a threaded request for LAYOUT next to the scene's froze the app on an
-## Android emulator 10 times out of 11; on a desktop, 2 runs out of 6 hung or crashed on exit). Until then it waits
-## (pending), or the scene starts it itself (launch) if it takes it first. Still ahead of the host opening the scene and
-## of its surface settling: what the tester's build without the early load measured (V-1294: 31 % faster).
+## The layout's scripts and the parcel's scene (VIEW, which preloads them) are never loaded at the same time: two
+## threaded loads of the same scripts deadlocked the loader (V-1294: the app froze on an Android emulator 10 entries out
+## of 11; on a desktop, 2 runs out of 6 hung or crashed on exit). The map loads the layout's scripts first, on their own
+## (warm, about 0.5 s of a desktop), then the scene (warm's `then`; the host waits for warm too); the layout starts on a
+## worker thread with the script the main thread holds by then, alongside the scene's load. The worker loads no script.
+## Without warm (its load failed, or a host opened on its own) a layout waits (pending) until the scene has loaded, or
+## the scene starts it itself (launch) when it takes it first.
 ## Not under the Compatibility renderer (AppRouter's sync_loads), where the parcel lays itself out in one frame.
 ## Light on purpose (the map preloads it): it preloads nothing.
 
@@ -46,13 +47,42 @@ static var _waiting: Array = []
 static var _orphans: Array = []
 static var _reaper := Callable()
 static var _watcher := Callable()
+## LAYOUT on the loader's threads (warm), the callables to call once it is in, and the script it gave.
+static var _warming := false
+static var _after_warm: Array[Callable] = []
+static var _script: GDScript
 
 ## Whether a layout started ahead is ever taken: the parcel lays itself out on a worker thread (dynamic_farm._staged).
 static func available() -> bool:
 	return RenderingServer.get_current_rendering_method() != "gl_compatibility"
 
-## Starts the host's layout of `farm` on a worker thread, unless one is already waiting for it: now if the parcel's scene
-## has loaded, else once it has (pending meanwhile).
+## The layout's scripts (LAYOUT and what it preloads) start loading on the loader's threads, on their own: `then` is
+## called (main thread) once they are in or have failed, and the parcel's scene is to be asked for only then. False when
+## there is nothing to wait for (`then` is not called): the scripts are at hand, the scene is already loading (it loads
+## them itself), or the parcel lays itself out in one frame (not available).
+static func warm(then: Callable) -> bool:
+	if not available() or _script != null: return false
+	if not _warming:
+		if ResourceLoader.load_threaded_get_status(VIEW) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		if ResourceLoader.has_cached(LAYOUT): # loaded already, and nothing is loading it: at hand at once
+			_script = load(LAYOUT) as GDScript
+			return false
+		if ResourceLoader.load_threaded_request(LAYOUT) != OK: return false
+		_warming = true
+	_after_warm.append(then)
+	_watch()
+	return true
+
+## The layout's scripts are loading on their own (warm): the parcel's scene is not to be asked for meanwhile.
+static func warming() -> bool:
+	return _warming
+
+## The script warm gave is let go once no layout waits for it (the trip is over); the parcel's scene holds its own.
+static func release() -> void:
+	if _waiting.is_empty(): _script = null
+
+## Starts the host's layout of `farm` on a worker thread, unless one is already waiting for it: now if the layout's
+## script is at hand (warm, or the parcel's scene has loaded), else once it is (pending meanwhile).
 static func start(farm: Dictionary) -> void:
 	if not available(): return
 	var delay_ms := int(ProjectSettings.get_setting(DELAY_SETTING, 0))
@@ -87,16 +117,27 @@ static func launch(job: Job, layout: GDScript) -> void:
 		if layout != null: out.append(layout.prepare(work_farm, slope_gain, delay_ms)),
 		false, "Dynamic farm layout")
 
-## farm_layout.gd once the parcel's scene has finished loading (its threaded load done, or the scene held): then it is
-## compiled and in the cache, and loading it here takes no time. Else null: no script is loaded alongside that scene.
+## farm_layout.gd, loaded: the one warm gave, else the one the parcel's scene has loaded (its threaded load done, or the
+## scene held: compiled and in the cache, loading it here takes no time). Else null: never loaded alongside that scene.
 static func layout_script() -> GDScript:
+	if _script != null: return _script
+	if _warming: return null
 	var status := ResourceLoader.load_threaded_get_status(VIEW)
 	if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS or not ResourceLoader.has_cached(LAYOUT): return null
 	if status != ResourceLoader.THREAD_LOAD_LOADED and not ResourceLoader.has_cached(VIEW): return null
 	return load(LAYOUT) as GDScript
 
-## Starts the pending layouts once the parcel's scene has loaded, frame by frame; stops once none is pending.
+## Frame by frame: takes what warm loaded (then calls those waiting for it) and starts the pending layouts once their
+## script is at hand; stops once nothing is warming or pending.
 static func _watch() -> void:
+	if _warming and ResourceLoader.load_threaded_get_status(LAYOUT) != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+		_warming = false
+		# Taken either way (a failed one too, so no request is left behind); failed, layouts wait for the scene.
+		_script = ResourceLoader.load_threaded_get(LAYOUT) as GDScript
+		var calls := _after_warm
+		_after_warm = []
+		for then in calls:
+			if then.is_valid(): then.call()
 	var todo := _waiting.filter(func(job: Job): return job.pending())
 	var layout := layout_script() if not todo.is_empty() else null
 	if layout != null:
@@ -106,8 +147,9 @@ static func _watch() -> void:
 	if tree == null: return
 	if not _watcher.is_valid(): _watcher = _watch
 	var watching := tree.process_frame.is_connected(_watcher)
-	if todo.is_empty() and watching: tree.process_frame.disconnect(_watcher)
-	elif not todo.is_empty() and not watching: tree.process_frame.connect(_watcher)
+	var busy := _warming or not todo.is_empty()
+	if not busy and watching: tree.process_frame.disconnect(_watcher)
+	elif busy and not watching: tree.process_frame.connect(_watcher)
 
 ## The layout waiting for `farm` with these settings, taken (the caller launches it if still pending, waits for its task
 ## and frees what it made), else null.
@@ -116,6 +158,7 @@ static func take(farm: Dictionary, slope_gain: float, delay_ms: int) -> Job:
 		var job: Job = _waiting[i]
 		if job.matches(farm, slope_gain, delay_ms):
 			_waiting.remove_at(i)
+			release()
 			return job
 	return null
 
@@ -126,6 +169,7 @@ static func drop(farm: Dictionary) -> void:
 		if job.farm == farm:
 			_waiting.remove_at(i)
 			_abandon(job)
+	release()
 
 ## Layouts asked for and not taken, pending or started (tests).
 static func waiting() -> int:

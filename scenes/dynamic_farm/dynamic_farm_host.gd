@@ -27,6 +27,8 @@ var _backdrop:=Color.TRANSPARENT
 ## The parcel's scene once loaded (kept for Retry), and whether its threaded load is under way (_view_scene).
 var _packed:PackedScene
 var _view_requested:=false
+## C-300: the parcel's scene waits to be asked for until the layout's scripts are in (farm_layout_job.warm, V-1294).
+var _view_after_warm:=false
 ## C-289 (W-1001): the loading layer's frames while it shows: when it came up (µs), the last frame, and the gaps between
 ## frames over LOAD_GAP_MS as [start µs, ms, ms of it drawing]; printed with the parcel's stages once it goes
 ## (PARCEL_LOAD).
@@ -223,7 +225,14 @@ func _request_view() -> void:
 	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
 	var router:=get_node_or_null("/root/AppRouter")
 	if router!=null and router.get("sync_loads")==true:return
+	_view_after_warm=LayoutJob.warming() # never loaded alongside the layout's scripts: asked for once they are in
+	if _view_after_warm:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
+
+## The layout's scripts in, the parcel's scene asked for (C-300).
+func _request_after_warm() -> void:
+	if _view_after_warm and not LayoutJob.warming():
+		_view_after_warm=false;_request_view()
 
 ## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd); it
 ## starts on a worker thread once its scene has loaded, and the parcel takes it once its scene is up. Not with a view_factory, nor
@@ -235,6 +244,10 @@ func _lay_out_ahead() -> void:
 ## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.
 func _view_scene() -> PackedScene:
 	_request_view()
+	while _view_after_warm and not _leaving:
+		await get_tree().process_frame
+		_request_after_warm()
+	if _leaving:return null
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		await _view_scene_loaded
 	if _view_requested:
@@ -285,6 +298,7 @@ func _process(_delta:float) -> void:
 		var now:=Time.get_ticks_usec()
 		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000),_draw_ms])
 		_last_frame_us=now
+	_request_after_warm()
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
 	if _state=="ready" and not _view_loading():_show_loading(false)

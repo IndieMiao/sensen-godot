@@ -6,10 +6,11 @@ extends SceneTree
 ## delay_ms (optional): the parcel's layout takes this much longer (dynamic_farm.LAYOUT_DELAY_SETTING), a slow device.
 ## own: one's own parcel on the device save (LOCAL_SAVE_SETTING, user://: run it with a private HOME); ready once the
 ## save is applied.
-## lead_ms: the map's early load of the farm's scene (dynamic_farm_map._preload_farm_view) starts this long before the
-## host opens, as during the farm's read and the walk home; the time is counted from the host's opening.
-## C-300: as the map's _open_host does, the parcel's layout is asked for (farm_layout_job.gd: started once the scene has
-## loaded) just before the host is asked for, where the build has it; "enter_ms" adds lead_ms: from Enter (the read starting) to the farm ready.
+## lead_ms: the map's early loads start this long before the host opens, as during the farm's read and the walk home: the
+## farm's scene (dynamic_farm_map._preload_farm_view; C-300: the layout's scripts first, farm_layout_job.warm) and the
+## host's (_preload_scene, pushed if loaded by then, as _open_scene). The time is counted from the host's opening.
+## C-300: as the map's _open_host does, the parcel's layout is asked for (farm_layout_job.gd) just before the host is
+## asked for, where the build has it; "enter_ms" adds lead_ms: from Enter (the read starting) to the farm ready.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -55,7 +56,11 @@ func _run() -> void:
 	# loads on the loader's threads waits for that load (seconds).
 	var job: GDScript = load(LAYOUT_JOB) if ResourceLoader.exists(LAYOUT_JOB) else null
 	if lead_ms > 0:
-		ResourceLoader.load_threaded_request("res://scenes/dynamic_farm/dynamic_farm.tscn", "PackedScene")
+		# As the map's trip home (_preload_scene): the host's scene on the loader's threads, pushed once there if loaded.
+		ResourceLoader.load_threaded_request(HOST, "PackedScene")
+		# As dynamic_farm_map._preload_farm_view: the layout's scripts first (C-300 warm), then the scene.
+		var view := func(): ResourceLoader.load_threaded_request("res://scenes/dynamic_farm/dynamic_farm.tscn", "PackedScene")
+		if job == null or not job.warm(view): view.call()
 		await create_timer(lead_ms / 1000.0).timeout
 	ProjectSettings.set_setting(LAYOUT_DELAY_SETTING, delay_ms)
 	ProjectSettings.set_setting(LOCAL_SAVE_SETTING, own)
@@ -64,8 +69,12 @@ func _run() -> void:
 	process_frame.connect(_frame)
 	var ahead := job != null
 	if ahead: job.start(raw)
-	_router.open_instance(HOST, {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel" if own else "preview_only": true,
-		"english_ui": true, "return_context": {}})
+	var host_args := {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel" if own else "preview_only": true,
+		"english_ui": true, "return_context": {}}
+	var packed: PackedScene = null
+	if lead_ms > 0 and ResourceLoader.load_threaded_get_status(HOST) == ResourceLoader.THREAD_LOAD_LOADED:
+		packed = ResourceLoader.load_threaded_get(HOST)
+	if packed == null or _router.push_packed(packed, host_args) == null: _router.open_instance(HOST, host_args)
 	var host: Node
 	while host == null:
 		await process_frame

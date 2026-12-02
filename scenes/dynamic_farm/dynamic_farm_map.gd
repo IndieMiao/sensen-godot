@@ -195,6 +195,8 @@ var _inside := ""
 var _preloading := ""
 ## C-289: the parcel's own scene (FARM_VIEW) on the loader's threads since Enter, and once taken, held until back here.
 var _view_loading := false
+## C-300: the parcel's scene is to load once the layout's scripts are in (farm_layout_job.warm), never alongside them.
+var _view_queued := false
 var _farm_view: PackedScene
 ## C-300: the parcel whose layout this map started ahead (_lay_out_ahead) until the host has it, else {}.
 var _ahead_farm := {}
@@ -1152,9 +1154,9 @@ func _drop_preload() -> void:
 	_settle_farm_view(false)
 	_drop_ahead()
 
-## C-300: the parcel's layout is asked for as soon as its data is read (farm_layout_job.gd) and starts on a worker thread
-## once the parcel's scene has loaded, while the walk home ends and the host opens; the parcel takes it once its scene is
-## up. Not under sync_loads (as _preload_farm_view), where the parcel lays itself out in one frame.
+## C-300: the parcel's layout starts on a worker thread as soon as its data is read (farm_layout_job.gd), alongside the
+## parcel's scene's load while the walk home ends; the parcel takes it once its scene is up. Not under sync_loads (as
+## _preload_farm_view), where the parcel lays itself out in one frame.
 func _lay_out_ahead(farm: Dictionary) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true: return
@@ -1164,16 +1166,25 @@ func _lay_out_ahead(farm: Dictionary) -> void:
 
 ## The parcel started ahead will not open from here (its trip called off, the host never opened, the map gone).
 func _drop_ahead() -> void:
-	if _ahead_farm.is_empty(): return
-	LayoutJob.drop(_ahead_farm)
+	if not _ahead_farm.is_empty(): LayoutJob.drop(_ahead_farm)
 	_ahead_farm = {}
+	LayoutJob.release()
 
 ## C-289: the parcel's own scene, most of entering a farm (about 1.8 s of loading on a desktop, many times that on a
 ## phone), starts loading as the farm is asked for, alongside its read and the walk home, instead of once the host has
 ## opened. The host then finds it loaded, or joins the load still under way. Not under sync_loads (as _preload_scene).
+## C-300: the layout's scripts first, on their own (farm_layout_job.warm: never loaded alongside this scene, V-1294), so
+## the layout started on the farm's read has them; the scene then (_request_farm_view).
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
-	if router == null or router.get("sync_loads") == true or _view_loading or _farm_view != null: return
+	if router == null or router.get("sync_loads") == true or _view_loading or _view_queued or _farm_view != null: return
+	_view_queued = true
+	if not LayoutJob.warm(_request_farm_view): _request_farm_view()
+
+## The parcel's scene starts loading, unless it was called off (or the host took over) while the layout's scripts loaded.
+func _request_farm_view() -> void:
+	if not _view_queued: return
+	_view_queued = false
 	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
 
 ## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.
@@ -1181,6 +1192,8 @@ func _preload_farm_view() -> void:
 ## not asked for it yet: AppRouter would drop it once done, and the host load it all again).
 func _settle_farm_view(keep: bool, hand_over := true) -> void:
 	if not keep: _farm_view = null
+	# Not asked for yet (the layout's scripts still loading): called off, or left to the host's own request once up.
+	if hand_over or not keep: _view_queued = false
 	if not _view_loading: return
 	if ResourceLoader.load_threaded_get_status(FARM_VIEW) == ResourceLoader.THREAD_LOAD_LOADED:
 		_view_loading = false
