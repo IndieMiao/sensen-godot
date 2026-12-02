@@ -203,4 +203,11 @@ class ParcelLayerStateTest {
         timeout.reset() // Reinstalled (new sources or style): the old countdown is retired.
         assertFalse(timeout.fires(third))
     }
+    @Test fun anOfferedHouseIsRetainedAndClearedLikeAnyColouredOne() {
+        val s = ParcelLayerState(); s.begin(1)
+        assertEquals(mapOf("p-1" to ParcelVisualState(candidate = true)), s.update(1, mapOf("p-1" to ParcelVisualState(candidate = true))))
+        assertEquals(mapOf("p-1" to ParcelVisualState(candidate = true)), s.replay())
+        s.update(1, mapOf("p-1" to ParcelVisualState()))
+        assertEquals(emptyMap(), s.replay())
+    }
 }

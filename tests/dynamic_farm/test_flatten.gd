@@ -4,7 +4,8 @@ extends SceneTree
 ## the key's choice (Space.action with the hoe in hand), and the real scene on the local save: the hoe picked in the bag
 ## puts Flatten on tilled soil (free, no price); an empty cell flattens on the press; a sown cell asks first (Cancel keeps
 ## it and sends nothing, Flatten takes the crop, no seed back); the ground can be tilled again; the hoe put down (picked
-## again, or a seed picked) gives Sow back; reopening keeps the flattened ground (the save holds it).
+## again, or a seed picked) gives Sow back; reopening keeps the flattened ground (the save holds it). C-340: the save is
+## past the guide's first Harvest, which keeps Harvest on a ripe crop with the hoe in hand (test_parcel_farming_scene).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_flatten.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -181,6 +182,8 @@ func _seed_save() -> void:
 	seeded.welcomed_at = 1
 	seeded.grants = {"watering": 1}
 	seeded.bag = {HOE: 1, "seed_carrot": 2, "pail": 1}
+	# C-340: past the guide's first Harvest (a carrot sold), where the hoe flattens a ripe carrot too.
+	seeded.sales = 1
 	_pick_cells(data, path, house, seeded)
 	DirAccess.make_dir_recursive_absolute(dir)
 	var file := FileAccess.open(dir.path_join(raw.block_id.validate_filename() + ".json"), FileAccess.WRITE)
@@ -228,6 +231,18 @@ func _scene() -> void:
 	_check(farming._keys.tool_icon == farming._tool_badge() and farming._keys.tool_icon != null, "the hoe on the key's badge")
 	_check(await _key(farming, dry) == ["Flatten", "", UiSceneAction.State.DEFAULT], "a dry carrot: Flatten")
 	_check(await _key(farming, ripe) == ["Flatten", "", UiSceneAction.State.DEFAULT], "a ripe carrot: Flatten")
+	# C-340 (SEN-C-287#96): only on the guide's first Harvest (nothing sold or harvested yet) a ripe carrot keeps Harvest.
+	var past: Dictionary = farming.farm
+	_check(not farming.guide_harvest_at(ripe), "C-340: past the guide's Harvest the hoe is not overridden")
+	var first := past.duplicate(true)
+	first.sales = 0
+	farming.farm = first
+	var on_guide: bool = farming.guide_harvest_at(ripe)
+	var not_dry: bool = farming.guide_harvest_at(dry)
+	var not_empty: bool = farming.guide_harvest_at(empty)
+	farming.farm = past
+	_check(on_guide and not not_dry and not not_empty, "C-340: on the guide's first Harvest only the ripe carrot keeps Harvest (%s %s %s)"
+		% [on_guide, not_dry, not_empty])
 	var energy: int = farming.energy_value()
 	# An empty cell flattens on the press: walk up, the hoe's clip, the soil gone, nothing spent.
 	await _press(farming, empty)
