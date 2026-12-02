@@ -32,6 +32,8 @@ signal people_pressed
 const Town := preload("res://scenes/dynamic_farm/parcel_town.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const Entry := preload("res://scenes/dynamic_farm/town_entry.gd")
+const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
+const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -61,13 +63,14 @@ var met_path := Town.MET_PATH
 ## C-328: the signed-in ApiClient the room joins with (its base_url and token); null or no token: no room.
 var online_client: ApiClient
 ## SEN-C-330's safety layer (Block / Report): pick(screen: Vector2) -> bool takes a scene tap first (the name card on
-## another player); close() when the room is left. null until it is wired.
+## another player); close() when the room is left. The room's own (room_safety.gd) once it is joined; null before.
 var safety: Object
 ## The parcel save the last greeting saw ({} before one opened): the map reads its own on return.
 var farm := {}
 var town: Control
 
 var _hud: CanvasLayer
+var _hud_root: Control
 var _pad: Control
 var _markers_root: Control
 var _town_root: Control
@@ -137,6 +140,21 @@ func attach_room(o: P0Online) -> void:
 	o.joined.connect(func(_i): _show_people())
 	o.roster_changed.connect(_show_people)
 	o.connection_changed.connect(func(_c): _show_people.call_deferred())   # said before the connection clears its roster
+	_attach_safety(o)
+
+## SEN-C-330: Block and Report over this room (room_safety.gd): the pill opens its people drawer, a tap on another
+## player's figure its name card (tap_scene asks it first), Android Back closes its top layer, leaving closes it all.
+func _attach_safety(o: P0Online) -> void:
+	if _hud_root == null or safety != null: return
+	var s: Control = RoomSafety.new()
+	_hud_root.add_child(s)   # over the touchpad, the prompts and the top bar
+	s.safe_bottom = _safe_bottom()
+	s.setup(o, SafetyApi.new(online_client), Entry.TITLE)
+	safety = s
+	people_pressed.connect(_open_people)
+
+func _open_people() -> void:
+	if safety != null and safety.has_method("open_people") and not is_instance_valid(town): safety.call("open_people")
 
 ## How many are in this layer, the player included (q(289)); the pill only while joined (D-819: hidden while it
 ## reconnects, the room goes on alone).
@@ -246,6 +264,7 @@ func _pop() -> void:
 ## Android Back: an open greeting or counter closes a layer first (as on the map); otherwise farm-dev's rule, the
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
+	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if is_instance_valid(town):
 		if not town.step_back(): town.close()
 		return true
@@ -270,6 +289,7 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(root)
+	_hud_root = root
 	_pad = TouchPad.new()
 	_pad.name = "TouchPad"
 	_pad.set("room", self)

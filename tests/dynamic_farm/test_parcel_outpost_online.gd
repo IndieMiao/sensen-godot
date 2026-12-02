@@ -222,6 +222,13 @@ func _run() -> void:
 	pill._gui_input(up)
 	_check(taps[0] == 1, "a tap on the pill is people_pressed")
 	_check(pill.mouse_filter == Control.MOUSE_FILTER_STOP and pill._has_point(Vector2(10, -6)), "the pill takes taps over its 44 high area")
+	# The room's own layer (room_safety.gd): on this connection, in the HUD; the pill opens its people drawer, Back shuts it.
+	var real: Control = room.safety as Control
+	_check(real != null and real.name == "RoomSafety" and real.online == o and real.place == "Washington Square Travel Post"
+		and real.get_parent().get_parent().name == "RoomHud",
+		"joined, the room's Block / Report layer sits in its HUD on this connection")
+	_check(real != null and real.is_open() and real.people != null, "the pill's tap opens the people drawer (SEN-C-330)")
+	_check(room.is_back_navigation_locked() and not real.is_open() and not room._leaving, "Android Back closes the drawer, the room stays")
 	var safety := Safety.new()
 	room.safety = safety
 	var keeper_at: Vector2 = room.cam.unproject_position(room.anchor("npc_keeper").global_position + Vector3(0, 1.0, 0))
