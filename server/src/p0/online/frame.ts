@@ -19,7 +19,8 @@ export function actionIndex(action: string): number {
   return i < 0 ? 0 : i;
 }
 
-export function snapshotFrame(tick: number, epoch: number, members: Occupant[]): Buffer {
+/** `known` (C-305 §2.4): how many actions the receiving client draws; a later one goes to it as 0 (idle). */
+export function snapshotFrame(tick: number, epoch: number, members: Occupant[], known: number = P0_ACTIONS.length): Buffer {
   const list = members.slice(0, FRAME_MAX_MEMBERS);
   const buffer = Buffer.alloc(FRAME_HEADER + list.length * FRAME_MEMBER);
   buffer.writeUInt16LE(1, 0); buffer.writeUInt32LE(tick >>> 0, 2);
@@ -27,7 +28,8 @@ export function snapshotFrame(tick: number, epoch: number, members: Occupant[]):
   list.forEach((m, i) => {
     const at = FRAME_HEADER + i * FRAME_MEMBER;
     buffer.writeUInt16LE(m.id, at); buffer.writeFloatLE(m.x, at + 2); buffer.writeFloatLE(m.z, at + 6);
-    buffer.writeFloatLE(m.yaw, at + 10); buffer.writeUInt8(actionIndex(m.action), at + 18);
+    buffer.writeFloatLE(m.yaw, at + 10); const action = actionIndex(m.action);
+    buffer.writeUInt8(action < known ? action : 0, at + 18);
     buffer.writeUInt32LE(Math.max(0, m.seq) >>> 0, at + 20);
   });
   return buffer;

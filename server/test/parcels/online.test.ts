@@ -1,0 +1,363 @@
+/**
+ * 动态农场联机房间（C-326）：码头、驿站复用 P0 的房间服务，身份是动态农场的登录 token，名牌是昵称。
+ * 前半段用桩身份直接挂 registerParcelOnline（分层、复查、钓鱼广播、前向兼容）；后半段走 buildApp 的真实账号
+ * （昵称、游客和失效 token 被拒、登出断开、房间不写存档）。
+ */
+import Fastify, { type FastifyInstance } from 'fastify';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
+import { buildApp } from '../../src/http/app.js';
+import { MemoryStore } from '../../src/http/memory_store.js';
+import { newInstallKey } from '../../src/http/auth.js';
+import type { PlayerRow } from '../../src/http/store.js';
+import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
+import { plotFor } from '../../src/http/app.js';
+import { loadParcelRules } from '../../src/parcels/rules.js';
+import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js';
+import { BASE_ACTIONS, loadParcelOnline, ONLINE_PATH, parcelOnlineFromEnv, parseParcelOnline, PRESENCE_PATH, registerParcelOnline, roomSpec,
+  type ParcelOnlineConfig } from '../../src/parcels/online.js';
+import { FRAME_HEADER, FRAME_MEMBER, P0_ACTIONS, snapshotFrame } from '../../src/p0/online/frame.js';
+import { publicPlayer } from '../../src/p0/online/hub.js';
+import { OutpostRooms } from '../../src/p0/online/rooms.js';
+import { AppearanceCatalog } from '../../src/p0/online/appearance.js';
+
+const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
+const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
+const config = loadParcelOnline(DEFAULT_CONTENT_DIR);
+
+let app: FastifyInstance | undefined;
+const sockets: WebSocket[] = [];
+afterEach(async () => {
+  for (const ws of sockets.splice(0)) ws.terminate();
+  await app?.close();
+  app = undefined;
+});
+
+interface Client { ws: WebSocket; json: Record<string, any>[]; frames: Buffer[]; closed?: { code: number; reason: string } }
+function connect(port: number, token?: string): Promise<Client> {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${ONLINE_PATH}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  sockets.push(ws);
+  const client: Client = { ws, json: [], frames: [] };
+  ws.on('message', (data, binary) => binary ? client.frames.push(data as Buffer) : client.json.push(JSON.parse(String(data))));
+  ws.on('close', (code, reason) => client.closed = { code, reason: String(reason) });
+  return new Promise((resolve, reject) => {
+    ws.once('open', () => resolve(client)); ws.once('error', reject);
+    ws.once('unexpected-response', (_req, res) => reject(new Error('HTTP ' + res.statusCode)));
+  });
+}
+async function until<T>(fn: () => T | undefined, ms = 3000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timeout');
+    await new Promise(r => setTimeout(r, 10));
+  }
+}
+const msg = (c: Client, t: string, from = 0, ok: (m: Record<string, any>) => boolean = () => true) =>
+  () => c.json.slice(from).find(m => m.t === t && ok(m));
+const send = (c: Client, m: object) => c.ws.send(JSON.stringify(m));
+async function join(c: Client, outpost: string, extra: object = {}) {
+  const from = c.json.length;
+  send(c, { t: 'join', outpost, ...extra });
+  return until(() => c.json.slice(from).find(m => m.t === 'joined' || m.t === 'error'));
+}
+function decode(frame: Buffer) {
+  const n = frame.readUInt16LE(10);
+  return Array.from({ length: n }, (_, i) => {
+    const at = FRAME_HEADER + i * FRAME_MEMBER;
+    return { id: frame.readUInt16LE(at), action: frame.readUInt8(at + 18) };
+  });
+}
+const listen = async (a: FastifyInstance) => {
+  const address = await a.listen({ port: 0, host: '127.0.0.1' });
+  return Number(new URL(address).port);
+};
+
+/** 桩身份：token 就是 "tok-<玩家>"，昵称 "Name <玩家>"；revoked 里的 token 失效。 */
+async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number) {
+  const revoked = new Set<string>();
+  app = Fastify({ logger: false });
+  const account = async (raw: string | undefined): Promise<PlayerRow | null> => {
+    const token = raw?.startsWith('Bearer ') ? raw.slice(7) : '';
+    return token.startsWith('tok-') && !revoked.has(token) ? { id: 'player-' + token.slice(4), install_key_hmac: '', user_id: 'u' } : null;
+  };
+  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs,
+    nameOf: async p => p.id === 'player-noname' ? null : 'Name ' + p.id.slice(7),
+    appearances: new AppearanceCatalog(path.join(ROOT, 'assets', 'avatar')) });
+  return { port: await listen(app), revoked, online };
+}
+
+describe('房间表（dynamic_farm.json online）', () => {
+  it('码头、驿站每房默认 12 人，连接上限 512；码头有钓鱼广播，驿站没有', () => {
+    expect(config.max_connections).toBe(512);
+    expect(config.rooms.map(r => [r.id, r.kind, r.capacity, r.fishing])).toEqual([[PIER, 'pier', 12, true], [POST, 'post', 12, false]]);
+  });
+
+  it('码头的框装得下码头模型 walk_polygon 的每个点（模型改了要跟着改）', () => {
+    const tscn = readFileSync(path.join(ROOT, 'scenes', 'aquatic_park', 'aquatic_park_pier.tscn'), 'utf8');
+    const raw = /metadata\/walk_polygon = PackedVector2Array\(([^)]*)\)/.exec(tscn)![1].split(',').map(Number);
+    const [x0, x1, z0, z1] = config.rooms.find(r => r.id === PIER)!.bounds;
+    for (let i = 0; i < raw.length; i += 2) {
+      expect(raw[i]).toBeGreaterThanOrEqual(x0); expect(raw[i]).toBeLessThanOrEqual(x1);
+      expect(raw[i + 1]).toBeGreaterThanOrEqual(z0); expect(raw[i + 1]).toBeLessThanOrEqual(z1);
+    }
+  });
+
+  it('驿站的范围和座位照 P0 Travel Post（parcel_outpost.gd 用的 sh_post_1）', () => {
+    const p0 = JSON.parse(readFileSync(path.join(ROOT, 'assets', 'p0', 'p0_outposts.json'), 'utf8')).outposts
+      .find((o: { id: string }) => o.id === 'sh_post_1');
+    const post = config.rooms.find(r => r.id === POST)!;
+    expect(post.bounds).toEqual(p0.bounds);
+    expect(post.seats).toEqual(p0.seats);
+  });
+
+  it('格式不对就不启动：人数越界、编号和种类对不上、框反了、重复编号、连接上限越界', () => {
+    const room = { id: PIER, kind: 'pier', capacity: 12, bounds: [0, 1, 0, 1], seats: [] };
+    expect(() => parseParcelOnline(undefined)).toThrow(/online/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [{ ...room, capacity: 0 }] })).toThrow(/capacity/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [{ ...room, capacity: 65 }] })).toThrow(/capacity/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [{ ...room, kind: 'post' }] })).toThrow(/kind/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [{ ...room, bounds: [1, 0, 0, 1] }] })).toThrow(/bounds/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [room, room] })).toThrow(/重复/);
+    expect(() => parseParcelOnline({ max_connections: 0, rooms: [room] })).toThrow(/max_connections/);
+    expect(() => parseParcelOnline({ max_connections: 512, rooms: [{ ...room, id: 'df-farm:p-1' }] })).toThrow(/id/);
+    expect(parseParcelOnline({ max_connections: 8, rooms: [{ ...room, capacity: 3 }] }).rooms[0]).toMatchObject({ capacity: 3, fishing: false });
+  });
+
+  it('PARCEL_ONLINE：不设或 1 开，0 关，别的值拒绝启动', () => {
+    expect(parcelOnlineFromEnv({})).toBe(true);
+    expect(parcelOnlineFromEnv({ PARCEL_ONLINE: '1' })).toBe(true);
+    expect(parcelOnlineFromEnv({ PARCEL_ONLINE: '0' })).toBe(false);
+    expect(parcelOnlineFromEnv({ PARCEL_ONLINE: 'off' })).toBeNull();
+  });
+
+  it('每层满 12 人，第 13 人进第 2 层；人数改配置就生效', () => {
+    const rooms = new OutpostRooms(config.rooms.map(roomSpec));
+    for (let i = 1; i <= 12; i++) expect(rooms.join('p' + i, PIER).room).toBe(1);
+    expect(rooms.join('p13', PIER)).toMatchObject({ room: 2, capacity: 12 });
+    expect(rooms.presence()[PIER]).toEqual({ online: 13, rooms: 2 });
+    const eight = new OutpostRooms(parseParcelOnline({ ...config, rooms: config.rooms.map(r => ({ ...r, capacity: 8 })) }).rooms.map(roomSpec));
+    for (let i = 1; i <= 8; i++) eight.join('p' + i, POST);
+    expect(eight.join('p9', POST).room).toBe(2);
+  });
+
+  it('前向兼容（C-305 §2.4）：表外的动作对只认得前 n 个的客户端发 idle，不截成最后一项', () => {
+    expect(BASE_ACTIONS).toBe(16);
+    expect(P0_ACTIONS[BASE_ACTIONS - 1]).toBe('sit');
+    const m = { player: 'a', outpost: PIER, room: 1, layout: '', id: 1, x: 0, z: 0, yaw: 0, action: 'sit', seat: '', seq: 0, at: 0 };
+    expect(decode(snapshotFrame(1, 1, [m]))[0].action).toBe(P0_ACTIONS.indexOf('sit'));
+    expect(decode(snapshotFrame(1, 1, [m], P0_ACTIONS.length - 1))[0].action).toBe(0);
+  });
+});
+
+describe('房间服务（桩身份）', () => {
+  it('没有 token 或 token 无效：401，不升级', async () => {
+    const { port } = await stubServer();
+    await expect(connect(port)).rejects.toThrow('HTTP 401');
+    await expect(connect(port, 'nope')).rejects.toThrow('HTTP 401');
+  });
+
+  it('名单带昵称和单向句柄，不带账号编号或 token；没设昵称就不带 name', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-alice'), b = await connect(port, 'tok-noname');
+    await join(a, PIER, { at: [5, 5] });
+    await join(b, PIER, { at: [6, 5] });
+    const roster = await until(msg(b, 'roster'));
+    const alice = roster.members.find((m: { player: string }) => m.player === publicPlayer('player-alice'));
+    expect(alice).toMatchObject({ name: 'Name alice' });
+    const peer = await until(msg(a, 'peer'));
+    expect(peer.member.player).toBe(publicPlayer('player-noname'));
+    expect(peer.member).not.toHaveProperty('name');
+    await new Promise(r => setTimeout(r, 150));
+    for (const c of [a, b]) {
+      const text = JSON.stringify(c.json);
+      expect(text).not.toMatch(/player-(alice|noname)|tok-/);
+      for (const f of c.frames) expect(f.includes(Buffer.from('player-'))).toBe(false);
+    }
+  });
+
+  it('每层满了开下一层（配置成 2 人）：第 3 人进第 2 层，和前两人互不可见；在线人数各层合计', async () => {
+    const { port } = await stubServer({ rooms: config.rooms.map(r => ({ ...r, capacity: 2 })) });
+    const [a, b, c] = await Promise.all(['a1', 'b1', 'c1'].map(n => connect(port, 'tok-' + n)));
+    expect((await join(a, POST)).room).toBe(1);
+    expect((await join(b, POST)).room).toBe(1);
+    expect(await join(c, POST)).toMatchObject({ t: 'joined', room: 2, capacity: 2 });
+    expect((await until(msg(c, 'roster'))).count).toBe(1);
+    const res = await app!.inject({ method: 'GET', url: PRESENCE_PATH });
+    expect(res.json().rooms[POST]).toEqual({ online: 3, rooms: 2 });
+    expect(res.json().rooms[PIER]).toEqual({ online: 0, rooms: 0 });
+  });
+
+  it('不认识的房间编号（Journey 的、P0 的）：UNKNOWN_OUTPOST', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-a');
+    expect(await join(a, 'sh_post_1')).toMatchObject({ t: 'error', code: 'UNKNOWN_OUTPOST' });
+    expect(await join(a, 'pond:sh_pond_1')).toMatchObject({ t: 'error', code: 'UNKNOWN_OUTPOST' });
+  });
+
+  it('码头的钓鱼动作广播给同房的人；驿站没有', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    const ja = await join(a, PIER, { at: [5, 2] });
+    await join(b, PIER, { at: [6, 2] });
+    send(a, { t: 'fish', epoch: ja.epoch, phase: 'casting', target: [40, 40] });   // 落点收回框内
+    const line = (await until(msg(b, 'fishing', 0, m => m.members.length === 1))).members[0];
+    expect(line).toMatchObject({ phase: 'casting', target: [17.6, 10.5] });
+    const c = await connect(port, 'tok-c'), d = await connect(port, 'tok-d');
+    const jc = await join(c, POST);
+    await join(d, POST);
+    send(c, { t: 'fish', epoch: jc.epoch, phase: 'casting', target: [1, 1] });
+    await new Promise(r => setTimeout(r, 700));
+    expect(d.json.some(m => m.t === 'fishing')).toBe(false);
+  });
+
+  it('前向兼容：join 写了 actions: 3 的客户端，看别人表外的动作（labour_sow 是第 3 个）是 idle；没写的照常', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-a'), old = await connect(port, 'tok-old'), now = await connect(port, 'tok-now');
+    const ja = await join(a, PIER, { at: [5, 2] });
+    await join(old, PIER, { at: [6, 2], actions: 3 });
+    await join(now, PIER, { at: [7, 2] });
+    send(a, { t: 'input', epoch: ja.epoch, seq: 1, x: 5, z: 2, yaw: 0, action: 'labour_sow' });
+    const sow = P0_ACTIONS.indexOf('labour_sow');
+    const actionsOf = (c: Client) => c.frames.map(decode).flat().filter(m => m.id === ja.self).map(m => m.action);
+    await until(() => actionsOf(now).includes(sow));
+    await new Promise(r => setTimeout(r, 250));
+    expect(actionsOf(old).length).toBeGreaterThan(0);
+    expect(actionsOf(old).every(action => action === 0)).toBe(true);
+    send(old, { t: 'join', outpost: PIER, actions: 0 });
+    await until(() => old.closed);
+    expect(old.closed?.reason).toBe('SCHEMA');
+  });
+
+  it('每 60 秒复查 token（这里 50 ms）：失效就断开 4003，房间里的人看到他离开', async () => {
+    const { port, revoked } = await stubServer({}, 50);
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    await join(a, PIER);
+    await join(b, PIER);
+    await new Promise(r => setTimeout(r, 200));
+    expect(a.closed).toBeUndefined();
+    revoked.add('tok-a');
+    await until(() => a.closed);
+    expect(a.closed).toEqual({ code: 4003, reason: 'UNAUTHENTICATED' });
+    expect((await until(msg(b, 'left'))).count).toBe(1);
+  });
+
+  it('同一个账号再连：旧连接 SESSION_REPLACED；closePlayer 断开这个人', async () => {
+    const { port, online } = await stubServer();
+    const a1 = await connect(port, 'tok-a');
+    await join(a1, PIER);
+    const a2 = await connect(port, 'tok-a');
+    await until(() => a1.closed);
+    expect(a1.closed?.code).toBe(4001);
+    await join(a2, PIER);
+    online.closePlayer('player-a');
+    await until(() => a2.closed);
+    expect(a2.closed?.code).toBe(4003);
+    expect(online.rooms.presence()[PIER].online).toBe(0);
+  });
+
+  it('连接上限（配置成 1）：多出的回 503', async () => {
+    const { port } = await stubServer({ max_connections: 1 });
+    await connect(port, 'tok-a');
+    await expect(connect(port, 'tok-b')).rejects.toThrow('HTTP 503');
+  });
+});
+
+describe('动态农场服务里的房间（buildApp，真实账号）', () => {
+  const content = loadContent(DEFAULT_CONTENT_DIR);
+  const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+
+  /** 记下地块存档的每一次写：房间服务一次都不该调用。 */
+  function watched(inner: ParcelStore) {
+    const writes: string[] = [];
+    const proxy = new Proxy(inner, { get(target, key, recv) {
+      const v = Reflect.get(target, key, recv);
+      if (typeof v !== 'function') return v;
+      return (...args: unknown[]) => { if (['claim', 'updateFarm', 'enter', 'abandon', 'reclaimIdle'].includes(String(key))) writes.push(String(key)); return v.apply(target, args); };
+    } });
+    return { proxy, writes };
+  }
+
+  async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined } = {}) {
+    const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
+    const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
+    app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
+      regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
+      parcels: { store: parcels.proxy, rules, reselect: false }, parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config });
+    const port = await listen(app);
+    return { port, writes: parcels.writes };
+  }
+  let network = 0;
+  async function account(name: string): Promise<string> {
+    const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `203.0.113.${++network}`,
+      payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
+    expect(res.statusCode).toBe(201);
+    return res.json().token;
+  }
+
+  it('登录 token 进码头、驿站；别人名牌上是昵称；房间里走动、钓鱼都不写地块存档', async () => {
+    const { port, writes } = await real();
+    const ta = await account('Mallory'), tb = await account('Bob');
+    const a = await connect(port, ta), b = await connect(port, tb);
+    const ja = await join(a, PIER, { at: [5, 2] });
+    await join(b, PIER, { at: [6, 2] });
+    expect((await until(msg(a, 'peer'))).member).toMatchObject({ name: 'Bob' });
+    const roster = await until(msg(b, 'roster'));
+    expect(roster.members.map((m: { name?: string }) => m.name).sort()).toEqual(['Bob', 'Mallory']);
+    expect(JSON.stringify([...a.json, ...b.json])).not.toContain(ta);
+    send(a, { t: 'input', epoch: ja.epoch, seq: 1, x: 5.5, z: 2, yaw: 0, action: 'fishing_wait' });
+    send(a, { t: 'fish', epoch: ja.epoch, phase: 'casting', target: [3, 9] });
+    send(a, { t: 'fish', epoch: ja.epoch, phase: 'result', outcome: 'caught', fish_id: 'fish_bass' });
+    await until(msg(b, 'fishing', 0, m => m.members[0]?.outcome === 'caught'));
+    const post = await join(b, POST);
+    expect(post).toMatchObject({ t: 'joined', outpost: POST, room: 1, capacity: 12 });
+    expect(writes).toEqual([]);
+  });
+
+  it('游客 token、没有 token：401（只认正式账号）', async () => {
+    const { port } = await real();
+    const guest = (await app!.inject({ method: 'POST', url: '/v1/auth/anonymous', payload: { install_key: newInstallKey() } })).json().token;
+    expect(typeof guest).toBe('string');
+    await expect(connect(port, guest)).rejects.toThrow('HTTP 401');
+    await expect(connect(port)).rejects.toThrow('HTTP 401');
+  });
+
+  it('登出这个 token：房间连接立刻断开 4003；同账号别的 token 的连接留着', async () => {
+    const { port } = await real();
+    const t1 = await account('Carol');
+    const t2 = (await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: '203.0.113.200',
+      payload: { email: 'carol@example.com', password: 'correct horse' } })).json().token;
+    expect(typeof t2).toBe('string');
+    const other = await connect(port, await account('Dave'));
+    await join(other, POST);
+    const c1 = await connect(port, t1);
+    await join(c1, POST);
+    const out = await app!.inject({ method: 'DELETE', url: '/v1/auth/token', headers: { authorization: `Bearer ${t1}` } });
+    expect(out.statusCode).toBeLessThan(300);
+    await until(() => c1.closed);
+    expect(c1.closed?.code).toBe(4003);
+    expect((await until(msg(other, 'left'))).count).toBe(1);
+    await expect(connect(port, t1)).rejects.toThrow('HTTP 401');
+    const c2 = await connect(port, t2);
+    expect((await join(c2, POST)).t).toBe('joined');
+  });
+
+  it('同一个服务上 Journey 的 /v1/online 照常升级；没人管的地址回 404', async () => {
+    const { port } = await real();
+    const journey = new WebSocket(`ws://127.0.0.1:${port}/v1/online`);
+    sockets.push(journey);
+    await new Promise((resolve, reject) => { journey.once('open', resolve); journey.once('error', reject); });
+    const stray = new WebSocket(`ws://127.0.0.1:${port}/v1/nothing`);
+    sockets.push(stray);
+    const status = await new Promise(resolve => { stray.once('unexpected-response', (_req, res) => resolve(res.statusCode)); stray.once('error', () => resolve('error')); });
+    expect(status).toBe(404);
+  });
+
+  it('不配房间表（PARCEL_ONLINE=0）：不挂这条地址', async () => {
+    await real({ parcelOnline: undefined });
+    expect((await app!.inject({ method: 'GET', url: PRESENCE_PATH })).statusCode).toBe(404);
+  });
+});
