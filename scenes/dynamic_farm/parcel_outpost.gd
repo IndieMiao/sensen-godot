@@ -297,13 +297,15 @@ func _build_hud() -> void:
 	_pad.set("room", self)
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_pad)
-	_player_tags = RoomOnline.NameTags.new()
-	root.add_child(_player_tags)
 	_markers_root = Control.new()
 	_markers_root.name = "Prompts"
 	_markers_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_markers_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_markers_root)
+	# C-329 (C-328's V-1257): the other players' names over the world prompts, so the door's `Map` strip does not cover a
+	# name when both stand at the door; under the top bar, the greetings and the toasts. Taps go through them to a prompt.
+	_player_tags = RoomOnline.NameTags.new()
+	root.add_child(_player_tags)
 	_top = _top_bar()
 	root.add_child(_top)
 	_town_root = Control.new()

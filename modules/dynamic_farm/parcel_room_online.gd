@@ -89,7 +89,10 @@ class PeoplePill extends PanelContainer:
 
 ## The other players' name tags (D-819 图 1): 22 high on `surface/tag`, white 12 bold, 9 in at each side, at most 120
 ## wide (cut with …), 6 above the head; the simple figures past the nearest 8 at 11 and 0.8 alpha. Only on others. The
-## nearer one (lower on screen) draws over the other. Add it full rect under the space's prompts and call step() a frame.
+## nearer one (lower on screen) draws over the other. C-329 (C-328's V-1257: the door's `Map` strip covered a name): add it
+## full rect over the space's world hints (prompts and their strips, the pier's spinner and catch line) and under its
+## top bar, keys, cards and toasts, so a name is never under a hint; it takes no input, a tap goes through to the prompt.
+## Call step() a frame.
 class NameTags extends Control:
 	const TAG_H := 22.0
 	const PAD := 9.0

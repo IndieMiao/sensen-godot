@@ -20,6 +20,9 @@
  * C-328: QA_PARCEL_ONLINE=1 also opens the shared rooms (C-326, WebSocket `/v1/parcels/online`, the room table of
  * assets/farm/data/dynamic_farm.json `online`): two accounts in Washington Square or on the pier see each other. Rooms
  * live in this process's memory; the line `QA_PARCEL_ONLINE <room ids>` says they are on.
+ * C-329: `GET /qa/farm?name=<nickname>` on the control port reads the save of the claimant with that nickname (without
+ * it, the last claimant's), so two players' fish and Energy can be read apart. A second player at the pier that fishes on
+ * its own save: tools/parcel_pier_peer.ts.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -43,12 +46,13 @@ const cv = contentVersion(CONTENT_DIR);
 const plot = plotFor(content);
 const now = () => Date.now();
 const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot, now, contentVersion: cv });
-/** Remembers who claimed last, for the test save. */
+/** Remembers who claimed last, for the test save, and every claimant (C-329: a save read by nickname). */
 class QaParcelStore extends MemoryParcelStore {
   lastPlayer: string | null = null;
+  claimants = new Set<string>();
   override async claim(...args: Parameters<MemoryParcelStore['claim']>) {
     const out = await super.claim(...args);
-    if (out.kind === 'claimed') this.lastPlayer = args[0];
+    if (out.kind === 'claimed') { this.lastPlayer = args[0]; this.claimants.add(args[0]); }
     return out;
   }
 }
@@ -112,15 +116,22 @@ async function testSave(set: Record<string, unknown>): Promise<{ status: number;
   for (const [key, value] of entries) console.log(`QA_TEST_SAVE ${key}=${JSON.stringify(value)}`);
   return { status: 200, body: { farm_version: out.parcel.farm_version, farm: out.parcel.farm } };
 }
+/** The claimant whose nickname is `name`, for the control port's reads (C-329). */
+async function claimantNamed(name: string): Promise<string | null> {
+  for (const player of parcels.claimants) if (await store.displayNameOf(player) === name) return player;
+  return null;
+}
 if (process.env.QA_CONTROL_PORT) {
   createServer((req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
     req.on('end', () => {
       const reply = (status: number, value: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
-      if (req.method === 'GET' && req.url === '/qa/farm') {
-        const player = parcels.lastPlayer;
-        void (player ? parcels.mine(player) : Promise.resolve(null)).then(row => reply(row ? 200 : 404, row ?? { error: 'no parcel claimed yet' }));
+      const url = new URL(req.url ?? '/', 'http://qa.invalid');
+      if (req.method === 'GET' && url.pathname === '/qa/farm') {
+        const name = url.searchParams.get('name');
+        const player = name === null ? Promise.resolve(parcels.lastPlayer) : claimantNamed(name);
+        void player.then(p => p ? parcels.mine(p) : null).then(row => reply(row ? 200 : 404, row ?? { error: 'no parcel claimed yet' }));
         return;
       }
       if (req.method !== 'POST' || req.url !== '/qa/test-save') { reply(404, { error: 'not found' }); return; }
