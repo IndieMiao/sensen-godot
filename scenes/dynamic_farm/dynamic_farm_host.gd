@@ -202,11 +202,10 @@ func _exit_tree() -> void:
 
 ## C-289: the parcel's scene loads on the loader's threads from the moment the host opens (about 1.8 s on a desktop,
 ## a frozen frame when loaded here on the main thread), while the surface settles and the loading layer moves.
-## Not where AppRouter loads on the main thread (sync_loads: the Compatibility renderer) nor with a view_factory.
+## Not with a view_factory. Under the Compatibility renderer too, where AppRouter loads on the main thread (C-301:
+## AppRouter.sync_loads).
 func _request_view() -> void:
 	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
-	var router:=get_node_or_null("/root/AppRouter")
-	if router!=null and router.get("sync_loads")==true:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
 
 ## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.

@@ -77,6 +77,9 @@ class Router extends Node:
 		if push: top = Node.new(); add_child(top); page.suspend()
 	func back() -> void:
 		top.queue_free(); top = null; page.resume()
+	## Loads the map hands over (C-125), taken by the test once done (C-301: also under sync_loads now).
+	var adopted: Array[String] = []
+	func adopt_threaded_load(path: String) -> void: adopted.append(path)
 ## The real map's UI, travel and handlers on fakes; its render only places the pin and the avatar.
 class MapPage extends "res://scenes/dynamic_farm/dynamic_farm_map.gd":
 	func _ready() -> void:
@@ -436,6 +439,7 @@ func _map() -> void:
 	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == page.PIER, "back from the pier, the avatar stays there")
 	page.queue_free(); plugin.queue_free()
 	await process_frame
+	for path in router.adopted: ResourceLoader.load_threaded_get(path)
 	RouterFixture.restore(root, router, real_router)
 	ProjectSettings.set_setting(OWN_FARM, null)
 	ProjectSettings.set_setting(FAKE_CLAIMS, null)
@@ -456,15 +460,12 @@ func _loading_backdrop() -> void:
 	await process_frame
 
 ## C-289: the parcel's own scene starts loading on the loader's threads as the farm is asked for (Enter, Preview), held
-## from the farm's opening until back on the map; none where the router loads on the main thread (sync_loads).
+## from the farm's opening until back on the map; also where the router loads on the main thread (C-301: sync_loads).
 func _farm_view_preload() -> void:
 	var router := Router.new(); var real_router := RouterFixture.install(root, router)
 	var page := MapPage.new(); root.add_child(page)
 	page._preload_farm_view()
-	_check(not page._view_loading, "C-289: no early load of the farm's scene under sync_loads")
-	router.sync_loads = false
-	page._preload_farm_view()
-	_check(page._view_loading, "C-289: Enter starts loading the farm's scene at once")
+	_check(router.sync_loads and page._view_loading, "C-289: Enter starts loading the farm's scene at once (C-301: under sync_loads too)")
 	await _view_load_done(page)
 	page._settle_farm_view(true)
 	_check(not page._view_loading and page._farm_view != null, "C-289: the farm opening takes it and holds it")

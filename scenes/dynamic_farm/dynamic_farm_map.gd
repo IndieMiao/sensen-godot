@@ -1128,7 +1128,7 @@ func _show_card() -> void:
 	_render()
 
 ## T-02: the scene a trip goes to starts loading on the loader's thread as it sets off. Not where AppRouter loads on the
-## main thread (sync_loads: the Compatibility renderer, whose threaded loads never finish).
+## main thread (sync_loads: the Compatibility renderer).
 func _preload_scene(path: String) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true or not _preloading.is_empty(): return
@@ -1150,10 +1150,11 @@ func _drop_preload() -> void:
 
 ## C-289: the parcel's own scene, most of entering a farm (about 1.8 s of loading on a desktop, many times that on a
 ## phone), starts loading as the farm is asked for, alongside its read and the walk home, instead of once the host has
-## opened. The host then finds it loaded, or joins the load still under way. Not under sync_loads (as _preload_scene).
+## opened. The host then finds it loaded, or joins the load still under way. Under sync_loads too, unlike
+## _preload_scene (C-301: there a threaded load finishes as on Vulkan, AppRouter.sync_loads).
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
-	if router == null or router.get("sync_loads") == true or _view_loading or _farm_view != null: return
+	if router == null or _view_loading or _farm_view != null: return
 	_view_loading = ResourceLoader.load_threaded_request(FARM_VIEW, "PackedScene") == OK
 
 ## The farm opens (`keep`: held until back on the map, so the host's own request finds it loaded) or was called off.

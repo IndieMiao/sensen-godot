@@ -110,11 +110,10 @@ func warming() -> bool:
 	return loader != null and _warming.any(func(id: String): return loader.loading(id))
 
 ## C-289: starts reading the base rig (its skeleton and animations) on the loader's threads for a scene that creates
-## one shortly; create_rig takes it. On a cold start it is about 0.15 s of a tablet's main thread. Not under
-## Compatibility (AppRouter.sync_loads), nor once it is read.
+## one shortly; create_rig takes it. On a cold start it is about 0.15 s of a tablet's main thread. Not once it is read.
+## Under Compatibility too (C-301: there a threaded load finishes as on Vulkan, AppRouter.sync_loads).
 func warm_rig() -> void:
-	var router := get_node_or_null("/root/AppRouter")
-	if _rig_warming or _rig_scene != null or (router != null and router.sync_loads): return
+	if _rig_warming or _rig_scene != null: return
 	_rig_warming = ResourceLoader.load_threaded_request(BASE_RIG_SCENE, "PackedScene") == OK
 
 ## Whether the rig warm_rig asked for is still being read (create_rig would wait for it).

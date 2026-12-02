@@ -447,8 +447,7 @@ static func _free_laid(laid) -> void:
 
 ## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
 ## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
-## directly). Not under the Compatibility renderer, where AppRouter loads on the main thread too (sync_loads).
-## {} when the work failed.
+## directly). Under the Compatibility renderer too (C-301, AppRouter.sync_loads). {} when the work failed.
 func _off_main(work: Callable) -> Dictionary:
 	if not _staged():
 		return work.call()
@@ -460,7 +459,7 @@ func _off_main(work: Callable) -> Dictionary:
 	return out[0] if not out.is_empty() and out[0] is Dictionary else {}
 
 func _staged() -> bool:
-	return _args.get(STAGED_BUILD) == true and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	return _args.get(STAGED_BUILD) == true
 
 ## C-289 (W-1001: a phone's first entry stalled seconds after the layout): for the host (_staged), waits for the next
 ## drawn frame, so the farm's first draw and its set-up each take a frame of their own and the loading layer moves in
