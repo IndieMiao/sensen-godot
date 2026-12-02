@@ -84,8 +84,8 @@ func _run() -> void:
 	_check(staged._hidden.is_empty() and shown.call(staged) == shown.call(whole),
 		"once up, the ground's and the scenery's pieces are shown as built directly (those hidden of themselves stay hidden)")
 	var avatar := root.get_node("Avatar")
-	_check(avatar._rig_scene != null and not avatar._rig_warming,
-		"the player's rig was read on the loader's threads and kept")
+	_check(avatar._rig_scene != null and ResourceLoader.load_threaded_get_status(avatar.BASE_RIG_SCENE)
+		== ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "C-371: the player's rig came from the scene read at start, none read on threads")
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)

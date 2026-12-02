@@ -252,9 +252,6 @@ func _ready() -> void:
 		_fail("This farm has no safe arrival point.")
 		return
 	_mark("layout")
-	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
-	var avatar := get_tree().root.get_node_or_null("Avatar")
-	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
 	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
 	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
 		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -327,12 +324,10 @@ func _ready() -> void:
 	_mark("scenery_in")
 	await _next_stage()
 	if _failed: return
+	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
-	while avatar.has_method("rig_warming") and avatar.rig_warming():
-		await _next_stage()
-		if _failed: return
 	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
