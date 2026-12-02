@@ -20,6 +20,7 @@ import type { AppearanceCatalog } from '../p0/online/appearance.js';
 import { P0OnlineHub } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
 import { RULES_FILE } from './rules.js';
+import type { ParcelSafety } from './safety.js';
 
 export const ONLINE_PATH = '/v1/parcels/online';
 export const PRESENCE_PATH = '/v1/parcels/online/presence';
@@ -117,6 +118,8 @@ export interface ParcelOnlineDeps {
   nameOf: (player: PlayerRow) => Promise<string | null>;
   now?: () => number;
   recheckMs?: number;
+  /** 屏蔽（C-330）：握手时读入这个人的屏蔽关系，hub 的 hides 据此让两人互相看不见。不传就没有屏蔽。 */
+  safety?: ParcelSafety;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void }
@@ -130,12 +133,18 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     const p = await deps.account(raw);
     if (!p) return null;
     const credential = tokenHash(String(raw).slice(7));
-    return { player: p.id, name: await deps.nameOf(p), credential,
+    const name = await deps.nameOf(p);
+    // 屏蔽关系先读进内存再进房（读不出来时这次握手回 503，客户端按原节奏重连），进房后名单和帧都已滤掉对方
+    await deps.safety?.load(p.id);
+    deps.safety?.seen?.(p.id, name);
+    return { player: p.id, name, credential,
       // 每 60 秒复查：同一个 token 仍是同一个正式账号（过期、登出、改密、删号后不是）
       still: async () => (await deps.account(raw))?.id === p.id };
   };
   const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
-    fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS });
+    fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS,
+    ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}) });
+  deps.safety?.attach(hub, rooms);
   app.server.on('upgrade', (req, socket, head) => {
     if (req.url?.split('?')[0] === ONLINE_PATH) hub.upgrade(req, socket, head);
   });
