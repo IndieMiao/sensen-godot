@@ -208,7 +208,7 @@ func presentation_state() -> Dictionary:
 				result["background_rgba"]=child.environment.background_color.to_html(true)
 	return result
 func _exit_tree() -> void:
-	_leaving=true;_epoch+=1
+	_leaving=true;_epoch+=1;_view_after_warm=false
 	# C-300: a layout started for the parcel and never taken (Back before its scene was up) is freed once done.
 	if _args.get("farm") is Dictionary:LayoutJob.drop(_args.farm)
 	LayoutJob.release()
@@ -223,16 +223,17 @@ func _exit_tree() -> void:
 ## a frozen frame when loaded here on the main thread), while the surface settles and the loading layer moves.
 ## Not where AppRouter loads on the main thread (sync_loads: the Compatibility renderer) nor with a view_factory.
 func _request_view() -> void:
-	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
+	if _leaving or view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
 	var router:=get_node_or_null("/root/AppRouter")
 	if router!=null and router.get("sync_loads")==true:return
 	_view_after_warm=LayoutJob.warming() # never loaded alongside the layout's scripts: asked for once they are in
 	if _view_after_warm:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
 
-## The layout's scripts in, the parcel's scene asked for (C-300).
+## The layout's scripts in, the parcel's scene asked for (C-300). Not once the host has left (C-375): out of the tree,
+## not yet freed, its request would never be taken (_exit_tree hands over only one already made).
 func _request_after_warm() -> void:
-	if _view_after_warm and not LayoutJob.warming():
+	if _view_after_warm and not _leaving and not LayoutJob.warming():
 		_view_after_warm=false;_request_view()
 
 ## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd);
