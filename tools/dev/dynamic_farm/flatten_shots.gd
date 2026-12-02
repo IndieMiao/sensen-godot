@@ -1,7 +1,7 @@
 extends SceneTree
-## Flatten captures (C-292) on C-34's local save, not the server: tilled soil with the hoe down (Sow), the bag with the
-## hoe picked (in hand), the key on empty soil and on a growing carrot (Flatten, no price), the question a sown cell asks,
-## and the ground after both were flattened. Scripted state; not touch or device evidence.
+## Flatten captures (C-292) on C-34's local save, not the server: tilled soil (Sow, C-302: Flatten in the second action's
+## capsule beside the key), a growing carrot (Harvest's Growing, Flatten beside it), the question a sown cell asks, and the
+## ground after both were flattened. Scripted state; not touch or device evidence.
 ##   godot --path "$QA" --resolution 540x1170 --script res://tools/dev/dynamic_farm/flatten_shots.gd -- <farm.json> <out>
 ## The save lives in <out>/save and is removed first.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -58,33 +58,23 @@ func _run() -> void:
 	farming = await _open()
 	farming.pick(row[0])
 	await _frames(20)
-	_shot("1-hoe-down-sow")
-	farming.open_bag("hoe_starter")
-	await _frames(30)
-	_shot("2-bag-hoe-picked")
-	farming.close_bag()
-	await _frames(30)
-	farming.pick(row[0])
-	await _frames(20)
-	_shot("3-flatten-empty")
+	_shot("1-sow-flatten-capsule")
 	farming.pick(row[1])
 	await _frames(20)
-	_shot("4-flatten-growing")
-	farming._key.pressed_down.emit()
+	_shot("2-growing-flatten-capsule")
+	farming._second.pressed.emit()
 	await _frames(40)
-	_shot("5-question")
+	_shot("3-question")
 	var card := farming._ui.find_child("FlattenCard", true, false) as Control
 	if card != null: (card.find_child("FlattenConfirm", true, false) as UiCommandButton).activated.emit()
 	await _busy(farming)
-	farming._key.released.emit()
 	farming.pick(row[0])
 	await _frames(5)
-	farming._key.pressed_down.emit()
+	farming._second.pressed.emit()
 	await _busy(farming)
-	farming._key.released.emit()
 	farming.pick(row[1])
 	await _frames(40)
-	_shot("6-flattened")
+	_shot("4-flattened")
 	print("FLATTEN_SHOTS tilled=%s crops=%s" % [farming.farm.tilled, farming.farm.crops.keys()])
 	await _close()
 	print("FLATTEN_SHOTS done %s" % out)

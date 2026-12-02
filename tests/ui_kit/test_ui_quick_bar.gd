@@ -664,3 +664,47 @@ func test_farm_bar_own_swap_does_not_refill() -> void:
 	assert_vector(farm.cells()[0]._surface.scale).is_equal(Vector2.ONE)
 	assert_float(farm.cells()[0]._surface.position.x).is_equal(farm.cells()[2]._surface.position.x)
 	farm.queue_free()
+
+## C-302 (SEN-C-294 R3, owner SEN-Q-462): the item the action key uses is framed in gold (`bar/inUse`) on its slot, or on
+## the Seeds end when it is the seed shown; one frame at a time, none for an item the bar does not hold.
+func test_farm_bar_frames_the_item_in_use() -> void:
+	var farm := _farm_bar()
+	farm.seeds_item = {id = "seed_x", icon = T, title = "X Seeds", quantity = 2}
+	await await_idle_frame()
+	assert_object(farm.in_use_target()).is_null()
+	farm.in_use = "b"
+	assert_object(farm.in_use_target()).is_same(farm.cells()[1])
+	var frame := farm.cells()[1]._surface.get_node(^"InUse") as Panel
+	var box := frame.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_str(box.border_color.to_html()).is_equal(UiTokens.COLOR_BAR_IN_USE.to_html())
+	assert_bool(box.draw_center).is_false()
+	farm.in_use = "seed_x"
+	assert_object(farm.in_use_target()).is_same(farm.seeds_end())
+	assert_bool(frame.visible).is_false()
+	farm.in_use = "nothing_on_the_bar"
+	assert_object(farm.in_use_target()).is_null()
+	farm.in_use = "a"
+	farm.collapsed = true
+	assert_object(farm.in_use_target()).is_null()
+	farm.queue_free()
+
+## C-302 (SEN-C-294 D2): the Bag end's blue disc writes how many blueprints can be placed, none at 0, not while the bag
+## is open, and takes the capacity dot's place.
+func test_farm_bag_end_disc_counts_blueprints() -> void:
+	var farm := _farm_bar()
+	await await_idle_frame()
+	var disc := farm.blueprint_disc()
+	assert_bool(disc.visible).is_false()
+	farm.capacity_warning = true
+	farm.blueprints = 2
+	assert_bool(disc.visible).is_true()
+	assert_str(disc.get("text")).is_equal("2")
+	assert_bool(farm._end_dot.visible).is_false()   # the disc wins the corner
+	assert_float(disc.size.x).is_equal_approx(26.0 / 1.5, 0.01)
+	farm.bag_open = true
+	assert_bool(disc.visible).is_false()
+	farm.bag_open = false
+	farm.blueprints = 0
+	assert_bool(disc.visible).is_false()
+	assert_bool(farm._end_dot.visible).is_true()
+	farm.queue_free()

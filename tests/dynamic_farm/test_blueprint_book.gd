@@ -1,13 +1,15 @@
 extends SceneTree
-## C-228 (0.4.7; design SEN-C-227 D-555, owner SEN-Q-344) in the real scene on the local save: the Build key that only
-## offered the rules' first buildable type is the Blueprints key; it opens the blueprint book, one card per blueprint
-## in the bag in the rules' order whatever can be built, and any card's Place starts that type's preview. Here the
-## coop, the well and the cottage are built in that order (not the rules' cottage, coop, well), the coop turned once.
-## Cancel and Android Back in a preview go back to the book where it was; Back in the book closes it. A blueprint short
-## of materials reads `Need N more …` and places nothing; a type at its level limit reads `Farm Lv3 needed`. With every
-## blueprint used the book says `No blueprints` and the key stays (buildings stand) without its number. The quick bar
-## never holds a blueprint (D4). An older save (built before C-228, a blueprint still in the bag) opens with its
-## buildings and that blueprint on its card.
+## C-228 (0.4.7; design SEN-C-227 D-555, owner SEN-Q-344) in the real scene on the local save: the blueprint book, one
+## card per blueprint in the bag in the rules' order whatever can be built, and any card's Place starts that type's
+## preview. Here the coop, the well and the cottage are built in that order (not the rules' cottage, coop, well), the coop
+## turned once. A blueprint short of materials reads `Need N more …` and places nothing; a type at its level limit reads
+## `Farm Lv3 needed`. With every blueprint used the book says `No blueprints`. The quick bar never holds a blueprint (D4).
+## An older save (built before C-228, a blueprint still in the bag) opens with its buildings and that blueprint on its card.
+## C-302 (SEN-C-294 R1–R3 / D1 / D2 / D5, owner SEN-Q-462): no Blueprints key (nothing bottom-left); the book is the bag's
+## Blueprints page (`Items · Blueprints` tabs). The Bag end's blue disc counts the blueprints that can be placed now
+## (none at 0) and the tab carries a dot; the Bag end opens on Blueprints while they are new to the page, on Items once
+## seen (V-991 S2); the Seeds end opens Items. The bag's Items page has no blueprint. Place fades the bag into the preview;
+## Cancel and Android Back in a preview go back to the Blueprints page where it was; Back there closes the bag.
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -86,14 +88,30 @@ func _types(entries: Array) -> Array:
 func _book_types() -> Array:
 	return _types(scene._book.entries) if scene._book != null else []
 
-## Opens the book (if closed) and taps `type`'s key; true when its preview is up.
+## Opens the bag on its Blueprints page (if not open) and taps `type`'s key; true when its preview is up.
 func _place(type: String) -> bool:
-	if not scene.book_open(): scene._build.pressed.emit()
+	if not scene.book_open(): scene.open_book()
 	await process_frame
 	if scene._book == null or not scene._book.keys.has(type): return false
 	scene._book.keys[type].pressed.emit()
 	await process_frame
 	return scene._placement != null and scene._placement.type == type
+
+## The Bag end's disc: its number, or -1 while it is not drawn.
+func _disc(farming: Node) -> int:
+	var disc: Control = farming._bar.blueprint_disc()
+	return int(disc.get("text")) if disc.visible else -1
+
+## Visible buttons (other than the quick bar's) over the bottom-left quarter above the quick bar: the stick's corner.
+func _bottom_left(farming: Node) -> Array:
+	var view: Vector2 = farming._ui.size
+	var bar: Rect2 = farming._bar.get_global_rect()
+	var corner := Rect2(0.0, view.y * 0.5, view.x * 0.5, bar.position.y - view.y * 0.5)
+	var out := []
+	for b: Node in scene.find_children("*", "BaseButton", true, false):
+		if not (b as Control).is_visible_in_tree() or farming._bar.is_ancestor_of(b): continue
+		if (b as Control).get_global_rect().intersects(corner): out.append(b.name)
+	return out
 
 ## Build in the preview; waits for the reply.
 func _build() -> void:
@@ -107,15 +125,22 @@ func _any_order() -> void:
 	await _seed(store, {"hoe_starter": 1, "pail": 1, "blueprint_cottage": 1, "blueprint_coop": 1, "blueprint_well": 1, "blueprint_barn": 1,
 		"wood": 12, "stone": 10})
 	var farming := await _open(store)
-	# The key and its number; the bar without blueprints (D4).
-	_check(scene._build.visible and scene._build.label == "Blueprints" and scene._build_count.visible and scene._build_count_label.text == "4",
-		"the Blueprints key shows the 4 blueprints in the bag")
+	farming.blueprints_seen_path = dir.path_join("blueprints_seen.json")
+	# R1: no Blueprints key, nothing in the stick's corner; D2: the disc counts what can be placed (not the barn: short).
+	_check(scene.get("_build") == null and _bottom_left(farming).is_empty(), "no Blueprints key bottom-left: %s" % [_bottom_left(farming)])
+	_check(_disc(farming) == 3 and scene.placeable_count() == 3 and scene.blueprint_count() == 4,
+		"the Bag end's disc counts the 3 blueprints that can be placed (the barn is short): %d" % _disc(farming))
 	_check(farming._bar.slots.all(func(slot): return not str(slot.id).begins_with("blueprint_")), "no blueprint on the quick bar: %s" % [farming._bar.slots.map(func(s): return s.id)])
-	scene._build.pressed.emit()
+	# D1: the Bag end opens on Blueprints while they are new here.
+	farming._bar.bag_end().pressed.emit()
 	await process_frame
-	_check(scene.book_open() and _book_types() == ["cottage", "coop", "barn", "well"], "the book lists the blueprints in the rules' order: %s" % [_book_types()])
-	_check(scene._book.title == "Blueprints" and scene._book.hero != null and scene._book.cards.size() == 4, "a Blueprints tag, the book's hero, one card each")
-	_check(not farming._keys.visible and not farming._bar.visible and not scene._build.visible, "under the book: no action key, quick bar or Blueprints key")
+	var tabs: UiPanelTabs = farming._bag.tabs()
+	_check(scene.book_open() and farming.bag_tab == "blueprints" and tabs != null and tabs.selected == 1 and not farming._bag.tag().visible,
+		"the Bag end opens the bag on its Blueprints page, the tabs in the tag's place")
+	_check(tabs.tab(0).text == "Items" and tabs.tab(1).text == "Blueprints" and tabs.has_dot(1) and not tabs.has_dot(0),
+		"tabs Items · Blueprints, the Blueprints tab dotted")
+	_check(_book_types() == ["cottage", "coop", "barn", "well"], "the page lists the blueprints in the rules' order: %s" % [_book_types()])
+	_check(scene._book.cards.size() == 4 and farming._bag.body.is_ancestor_of(scene._book), "one card each, in the bag's body")
 	var barn = scene._book.keys.barn
 	_check(barn.reason == "Need 8 more %s" % farming.item_name("wood") and scene._book.keys.cottage.reason == "" and scene._book.keys.well.label == "Place",
 		"short of Timber the barn's key reads its gap; the others read Place (%s)" % barn.reason)
@@ -125,22 +150,86 @@ func _any_order() -> void:
 		"the barn card's NEED-TILEs: Timber 12/20, Stone 10/10")
 	barn.pressed.emit()
 	await process_frame
-	_check(scene.book_open() and scene._placement == null, "the barn's grey key places nothing; the book stays")
-	# The well first: its preview, the chip naming it; Cancel goes back to the book.
+	_check(scene.book_open() and scene._placement == null, "the barn's grey key places nothing; the page stays")
+	# R2: the Items page has the bag's items but no blueprint; the Blueprints tab back.
+	tabs.tab_selected.emit(0)
+	await process_frame
+	_check(farming.bag_tab == "items" and scene._book == null and farming._bag_slots.has("hoe_starter") \
+		and farming._bag_slots.keys().all(func(id): return not str(id).begins_with("blueprint_")), "the Items page: the bag's items, no blueprint: %s" % [farming._bag_slots.keys()])
+	tabs.tab_selected.emit(1)
+	await process_frame
+	_check(scene.book_open() and _book_types().size() == 4, "the Blueprints tab shows the book again")
+	_check(scene.close_modal() and not farming.bag_open(), "Back closes the bag")
+	await process_frame
+	# V-991 S2: seen once, the same blueprints no longer make Blueprints the first page; the disc stays.
+	farming._bar.bag_end().pressed.emit()
+	await process_frame
+	_check(farming.bag_open() and farming.bag_tab == "items" and farming._bag.tabs().has_dot(1), "seen: the Bag end opens Items; the Blueprints tab keeps its dot")
+	farming.close_bag()
+	await process_frame
+	_check(_disc(farming) == 3, "closed: the disc is back")
+	farming._bar.seeds_pressed.emit()
+	await process_frame
+	_check(farming.bag_open() and farming.bag_tab == "items", "the Seeds end opens Items")
+	farming.close_bag()
+	await process_frame
+	# The well first: its preview, the chip naming it; Cancel goes back to the Blueprints page where it was scrolled (D5).
+	scene.open_book()
+	for _i in 3: await process_frame
+	var bar: ScrollBar = scene._book.scroll.get_v_scroll_bar()
+	var bottom := int(bar.max_value - bar.page)
+	scene._book.scroll.scroll_vertical = bottom
+	_check(bottom > 0 and scene._book.scroll.scroll_vertical == bottom, "the page's list scrolls to its end (%d)" % bottom)
 	_check(await _place("well"), "the well's Place opens the well's preview, not the first card's")
-	_check(scene._placing_chip.visible and scene._placing_name.text == "Well", "the chip under the avatar names the well")
-	_check(not scene._build.visible and not farming._keys.visible, "the preview holds the screen")
+	_check(not farming.bag_open() and scene._placing_chip.visible and scene._placing_name.text == "Well", "the bag fades out; the chip under the avatar names the well")
+	_check(not farming._keys.visible and not farming._bar.visible, "the preview holds the screen")
 	scene._placement._bar.cancelled.emit()
 	await process_frame
-	_check(scene._placement == null and scene.book_open() and not scene._placing_chip.visible, "Cancel goes back to the book")
-	# Android Back in a preview goes back to the book too; in the book it closes the book.
+	_check(scene._placement == null and scene.book_open() and farming.bag_tab == "blueprints" and not scene._placing_chip.visible,
+		"Cancel goes back to the bag's Blueprints page")
+	for _i in 5: await process_frame
+	_check(scene._book.scroll.scroll_vertical == bottom, "V-1179: back where the list was scrolled (%d, want %d)" % [scene._book.scroll.scroll_vertical, bottom])
+	# V-1192: a layout pass right after (the bag and the cards settling) can make the list fit whole for a moment, which
+	# clamps the scroll to 0; the page holds the position through it while it restores.
+	var page: Control = scene._book
+	var height: float = page.scroll.custom_minimum_size.y
+	page.scroll.custom_minimum_size.y = 5000.0
+	for _i in 3: await process_frame
+	var clamped: int = page.scroll.scroll_vertical
+	page.scroll.custom_minimum_size.y = height
+	for _i in 5: await process_frame
+	_check(clamped == 0 and page.scroll.scroll_vertical == bottom and page.restoring(),
+		"V-1192: a pass that fits the list whole (clamped to %d) does not lose the position: %d" % [clamped, page.scroll.scroll_vertical])
+	# V-1195: a later pass (after the bag's fade, past the first 600 ms) is held too.
+	await create_timer(0.7).timeout
+	page.scroll.custom_minimum_size.y = 5000.0
+	for _i in 3: await process_frame
+	page.scroll.custom_minimum_size.y = height
+	for _i in 5: await process_frame
+	_check(page.restoring() and page.scroll.scroll_vertical == bottom, "V-1195: a pass 0.7 s on is held too: %d" % page.scroll.scroll_vertical)
+	# The player's own scrolling ends the hold: a wheel step on the list, then the list goes where the player put it.
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	page.scroll.gui_input.emit(wheel)
+	page.scroll.scroll_vertical = 40
+	for _i in 3: await process_frame
+	_check(not page.restoring() and page.scroll.scroll_vertical == 40, "the player's own scroll ends the hold and stays (%d)" % page.scroll.scroll_vertical)
+	# Android Back in the preview returns there too (the list was left at 40 above).
+	var left: int = scene._book.scroll.scroll_vertical
+	_check(await _place("well") and scene.close_modal() and scene.book_open(), "Back in the well's preview goes back to the page")
+	for _i in 5: await process_frame
+	_check(left == 40 and scene._book.scroll.scroll_vertical == left, "V-1179: Back too returns where it was scrolled (%d, want %d)"
+		% [scene._book.scroll.scroll_vertical, left])
+	scene.close_book()
+	await process_frame
+	# Android Back in a preview goes back to the page too; there it closes the bag.
 	await _place("cottage")
-	_check(scene.close_modal() and scene._placement == null and scene.book_open(), "Back in the cottage's preview goes back to the book")
-	_check(scene.close_modal() and not scene.book_open() and scene._build.visible and farming._keys.visible, "Back in the book closes it; the farm's keys are back")
+	_check(scene.close_modal() and scene._placement == null and scene.book_open(), "Back in the cottage's preview goes back to the Blueprints page")
+	_check(scene.close_modal() and not scene.book_open() and not farming.bag_open() and farming._keys.visible, "Back on the page closes the bag; the farm's keys are back")
 	# Coop, then well, then cottage: none waits for another.
 	_check(await _place("coop"), "the coop's Place opens its preview")
 	var p = scene._placement
-	var start_at: Vector2i = p.at
 	p._bar.secondary_pressed.emit()
 	await create_timer(0.25).timeout
 	_check(p.rotation_steps == 1 and p._ghost.transform.basis.z.is_equal_approx(Vector3.BACK.rotated(Vector3.UP, PI * 0.5)),
@@ -155,26 +244,27 @@ func _any_order() -> void:
 	await _build()
 	var built: Array = scene.buildings_state()
 	_check(built.size() == 1 and built[0].type == "coop" and int(built[0].rotation) == turned, "the coop stands first, turned %d: %s" % [turned, built])
-	_check(not scene.book_open() and scene._build.visible and scene._build_count_label.text == "3", "built: back on the farm, the key counts 3")
+	_check(not scene.book_open() and not farming.bag_open() and _disc(farming) == 2, "built: back on the farm, the disc counts 2")
+	_check(int(farming._blueprints_seen().get("blueprint_coop", -1)) == 0 and int(farming._blueprints_seen().get("blueprint_well", -1)) == 1,
+		"V-1178: the coop's blueprint used, its seen count drops to the bag's 0 (a new one counts as new): %s" % [farming._blueprints_seen()])
 	_check(await _place("well"), "then the well")
 	await _build()
 	_check(await _place("cottage"), "then the cottage")
 	await _build()
 	built = scene.buildings_state()
 	_check(_types(built) == ["coop", "well", "cottage"] and farming.farm.house is Dictionary, "coop, well, cottage stand in the order placed: %s" % [_types(built)])
-	_check(scene._build.visible and scene._build_count_label.text == "1", "the barn's blueprint is left")
-	scene._build.pressed.emit()
+	_check(_disc(farming) == -1 and not farming.blueprints_fresh(), "the barn's blueprint is left but short of Timber: no disc")
+	scene.open_book()
 	await process_frame
-	_check(_book_types() == ["barn"], "the book holds the barn alone: %s" % [_book_types()])
+	_check(_book_types() == ["barn"] and not farming._bag.tabs().has_dot(1), "the page holds the barn alone, the tab without its dot: %s" % [_book_types()])
 	scene.close_book()
-	# Every blueprint used: the empty book.
+	# Every blueprint used: the empty page.
 	farming.farm.bag.erase("blueprint_barn")
 	scene._refresh_build()
-	_check(scene._build.visible and not scene._build_count.visible, "no blueprint left: the key stays (buildings stand), without its number")
-	scene._build.pressed.emit()
+	scene.open_book()
 	await process_frame
 	var empty: Node = scene._book.find_child("Empty", true, false)
-	_check(empty is Label and (empty as Label).text == "No blueprints" and scene._book.cards.is_empty(), "the empty book says No blueprints")
+	_check(empty is Label and (empty as Label).text == "No blueprints" and scene._book.cards.is_empty(), "the empty page says No blueprints")
 	scene.close_book()
 	await _close()
 	# Reopened, they all stand where they were.
@@ -202,8 +292,8 @@ func _older_save() -> void:
 	farming = await _open(store)
 	_check(_types(scene.buildings_state()) == ["cottage", "well"] and scene._buildings.size() == 2, "the older save's cottage and well stand")
 	_check(farming.farm.bag.get("blueprint_well") == 1 and farming.farm.bag.get("blueprint_coop") == 1, "its blueprints are still in the bag")
-	_check(scene._build.visible and scene._build_count_label.text == "2", "the Blueprints key counts them")
-	scene._build.pressed.emit()
+	_check(_disc(farming) == 1, "the Bag end's disc counts the coop's (the spare well waits for Lv3)")
+	scene.open_book()
 	await process_frame
 	var entries: Array = scene._book.entries
 	_check(_types(entries) == ["coop", "well"] and entries[1].reason == "Farm Lv3 needed" and scene._book.keys.well.reason == "Farm Lv3 needed",

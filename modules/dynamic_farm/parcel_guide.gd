@@ -23,6 +23,9 @@ extends RefCounted
 ## `finished` once this device saw every row done (ParcelTasks), which drops it. Copy as PM finalised it on C-190#29 (C-45).
 ## C-228 (0.4.7): the Build key became the Blueprints key (the blueprint book, any blueprint in any order), so the
 ## build, well, coop, barn and sheep pen lines point at Blueprints (SEN-C-227 README §6 draft; PM finalises it per C-45).
+## C-302 (SEN-C-294 R1 / R2, owner SEN-Q-462): the Blueprints key is gone and the blueprints are a page of the bag, so
+## those five lines say to open the Bag (`Open your Bag to place your coop.`; SEN-C-294 README §3 draft, PM finalises it
+## per C-45) and the parcel's arrow points at the quick bar's Bag end (PLACE_STEPS).
 ## C-287 (SEN-C-285 playtest G03, G09): before the first sale a farm that never gathered is taught to gather (`gather`),
 ## after a ripe or dry carrot and before the sale, so the map keeps naming the sale. The parcel marks the tree or rock
 ## and words the Harvest and gather lines by what its key shows (walk up first, then press); copy for PM per C-45.
@@ -37,18 +40,20 @@ const COOP := "coop"
 const BARN := "barn"
 const SHEEP_PEN := "sheep_pen"
 const WELL_BLUEPRINT := "blueprint_well"
+## C-302: the steps that place a blueprint (their arrow points at the Bag end).
+const PLACE_STEPS := ["build", "well", "coop", "barn", "sheep_pen"]
 const TIPS := {
-	"build": "Tap Blueprints to place your first home.",
+	"build": "Open your Bag to place your first home.",
 	"till": "Pick a spot in your yard and press Till.",
 	"sow": "Press Sow to plant Carrot Seeds in your soil.",
-	"well": "Tap Blueprints to place your well.",
+	"well": "Open your Bag to place your well.",
 	"water": "Fill your pail at the well, then press Water on your seeds.",
 	"water_pail": "Press Water on your seeds.",
 	"harvest": "Your carrot is ripe. Press Harvest!",
 	"gather": "Chop a tree or break a rock by your yard for Timber or Stone.",
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
 	"blueprint": "Head back to the map and tap Washington Square for a coop blueprint.",
-	"coop": "Tap Blueprints to place your coop.",
+	"coop": "Open your Bag to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
 	"buy_seeds": "Head back to the map and tap Washington Square to buy Carrot Seeds.",
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
@@ -61,13 +66,13 @@ const TIPS := {
 	"barn_coins": "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square.",
 	"barn_blueprint": "Head back to the map and tap Washington Square. Scott sells the Barn Blueprint.",
 	"gather_barn": "Gather Timber from trees and Stone from rocks for your barn.",
-	"barn": "Tap Blueprints to place your barn.",
+	"barn": "Open your Bag to place your barn.",
 	"feed_cows": "Walk up to the trough in your barn and press Feed.",
 	"pen_requests": "Deliver more requests at the Request Board to unlock the Sheep Pen.",
 	"pen_coins": "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
 	"pen_blueprint": "Head back to the map and tap Washington Square. Scott sells the Sheep Pen Blueprint.",
 	"gather_pen": "Gather Timber from trees and Stone from rocks for your sheep pen.",
-	"sheep_pen": "Tap Blueprints to place your sheep pen.",
+	"sheep_pen": "Open your Bag to place your sheep pen.",
 	"gather_herbs": "Gather Wild Herb from the flowers around your yard to feed your sheep.",
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }

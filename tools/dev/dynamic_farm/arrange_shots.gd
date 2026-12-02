@@ -53,7 +53,7 @@ func _run() -> void:
 	saved.farm.drop_seq = 2
 	store._save(saved.farm, int(saved.version) + 1)
 	farming = await _open()
-	scene._build.pressed.emit()
+	scene.open_book()
 	await _frames(20)
 	_shot("1-book")
 	scene._book.arrange_key.pressed.emit()
@@ -119,7 +119,7 @@ func _frames(n: int) -> void:
 	for _i in n: await process_frame
 
 func _place(type: String) -> void:
-	if not scene.book_open(): scene._build.pressed.emit()
+	if not scene.book_open(): scene.open_book()
 	await _frames(2)
 	if scene._book == null or not scene._book.keys.has(type): return
 	scene._book.keys[type].pressed.emit()

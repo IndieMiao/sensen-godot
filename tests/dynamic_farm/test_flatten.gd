@@ -1,11 +1,13 @@
 extends SceneTree
 ## C-292 (owner SEN-C-277#9): the hoe flattens tilled soil, sown or not, back into plain ground. The client copy of the
 ## rules against the server on the shared cases (fixtures/flatten_cases.json, also run by server/test/parcels/farm.test.ts),
-## the key's choice (Space.action with the hoe in hand), and the real scene on the local save: the hoe picked in the bag
-## puts Flatten on tilled soil (free, no price); an empty cell flattens on the press; a sown cell asks first (Cancel keeps
-## it and sends nothing, Flatten takes the crop, no seed back); the ground can be tilled again; the hoe put down (picked
-## again, or a seed picked) gives Sow back; reopening keeps the flattened ground (the save holds it). C-340: the save is
-## past the guide's first Harvest, which keeps Harvest on a ripe crop with the hoe in hand (test_parcel_farming_scene).
+## the second action's choice (Space.second_action), and the real scene on the local save. C-302 (SEN-C-294 R4, owner
+## SEN-Q-462): Flatten is the second action's capsule left of the main key (the hoe and `Flatten`), shown on tilled soil
+## while the bag holds the hoe, the main key keeping Sow / Water / Harvest; picking the hoe in the bag changes nothing.
+## The key's badge and the quick bar's gold frame name the same thing (the seed for Sow, the pail for Water, the hoe for
+## Till, nothing for Harvest). An empty cell flattens on the capsule's press; a sown cell asks first (Cancel keeps it and
+## sends nothing, Flatten takes the crop, no seed back); the ground can be tilled again; reopening keeps the flattened
+## ground (the save holds it).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_flatten.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -74,8 +76,8 @@ func _ints(v: Variant) -> Variant:
 	if v is Array: return v.map(_ints)
 	return v
 
-## The key on one cell: without the hoe in hand tilled soil sows, waters or harvests as before; with it, every tilled
-## cell (empty, dry, growing, ripe) offers Flatten, naming the crop; wild ground still offers Till, an obstacle Clear.
+## The second action on one cell: every tilled cell (empty, dry, ripe) offers Flatten, naming the crop, while the main
+## key sows, waters or harvests as before; wild ground, an obstacle's cell and a bag without the hoe offer none.
 func _key_choice() -> void:
 	var rules := ParcelFarm.rules()
 	var data := Data.decode(Fixture.farm())
@@ -93,25 +95,25 @@ func _key_choice() -> void:
 	state.tilled = keys.slice(0, 3)
 	state.crops = {keys[1]: {"crop": "crop_carrot", "planted_at": now, "ripe_at": ParcelFarm.NEVER, "watered_at": null},
 		keys[2]: {"crop": "crop_carrot", "planted_at": now - 90000, "ripe_at": now - 1000, "watered_at": now - 80000}}
-	var act := func(at: Vector2i, hoe: bool) -> Dictionary: return Space.action(rules, data, path, {}, state, at, now, "", hoe)
-	_check(act.call(free[0], false).verb == "sow" and act.call(free[1], false).verb == "water" and act.call(free[2], false).verb == "harvest",
-		"the hoe down: tilled soil sows, waters, harvests")
-	var empty: Dictionary = act.call(free[0], true)
+	var act := func(at: Vector2i) -> Dictionary: return Space.action(rules, data, path, {}, state, at, now, "")
+	var second := func(at: Vector2i, obstacles := {}) -> Dictionary: return Space.second_action(rules, data, obstacles, state, at)
+	_check(act.call(free[0]).verb == "sow" and act.call(free[1]).verb == "water" and act.call(free[2]).verb == "harvest",
+		"the main key: tilled soil sows, waters, harvests")
+	var empty: Dictionary = second.call(free[0])
 	_check(empty.verb == "flatten" and empty.refusal == "" and empty.crop == "" and empty.command == {"type": "flatten", "cell": keys[0]},
-		"the hoe in hand: empty soil offers Flatten (%s)" % [empty])
+		"the second action: empty soil offers Flatten (%s)" % [empty])
 	for i in [1, 2]:
-		var sown: Dictionary = act.call(free[i], true)
+		var sown: Dictionary = second.call(free[i])
 		_check(sown.verb == "flatten" and sown.crop == "crop_carrot" and sown.command == {"type": "flatten", "cell": keys[i]},
-			"the hoe in hand: a sown cell offers Flatten, naming its crop, the flag left to the confirmation (%s)" % [sown])
-	_check(act.call(free[3], true).verb == "till", "the hoe in hand: wild ground still offers Till")
+			"the second action: a sown cell offers Flatten, naming its crop, the flag left to the confirmation (%s)" % [sown])
+	_check(act.call(free[3]).verb == "till" and second.call(free[3]).is_empty(), "wild ground: Till, no second action")
 	var anchor := free[3]
-	var blocked: Dictionary = Space.action(rules, data, path, {free[0]: anchor}, state, free[0], now, "", true)
-	_check(blocked.verb == "clear", "an uncleared obstacle still offers Clear")
+	_check(Space.action(rules, data, path, {free[0]: anchor}, state, free[0], now, "").verb == "clear" and second.call(free[0], {free[0]: anchor}).is_empty(),
+		"an uncleared obstacle: Clear, no second action")
 	state.bag.erase(HOE)
-	var no_hoe: Dictionary = act.call(free[0], true)
-	_check(no_hoe.verb == "flatten" and no_hoe.refusal == Space.NO_TOOL and no_hoe.command.is_empty(), "no hoe in the bag: refused")
+	_check(second.call(free[0]).is_empty(), "no hoe in the bag: no Flatten")
 	_check(UiActionClay.group_of("Flatten") == UiActionClay.Group.EARTH and UiActionClay.icon_of("Flatten") == UiActionClay.icon_of("Till"),
-		"the clay key draws Flatten in Till's earth group with its shovel")
+		"the clay key keeps Flatten in Till's earth group with its shovel")
 
 func _store() -> RefCounted:
 	return LocalStore.new(raw.block_id, dir)
@@ -151,6 +153,18 @@ func _press(farming: Node, cell: Vector2i) -> void:
 	farming._key.released.emit()
 	await process_frame
 
+## The capsule's verb while it shows, else "".
+func _second(farming: Node) -> String:
+	return str(farming._second.verb) if farming._second.visible else ""
+
+## Presses the second action's capsule on `cell` and waits as _press does.
+func _press_second(farming: Node, cell: Vector2i) -> void:
+	farming.pick(cell)
+	await process_frame
+	await process_frame
+	farming._second.pressed.emit()
+	await _settle(farming)
+
 func _settle(farming: Node) -> void:
 	await process_frame
 	var deadline := Time.get_ticks_msec() + 30000
@@ -182,8 +196,6 @@ func _seed_save() -> void:
 	seeded.welcomed_at = 1
 	seeded.grants = {"watering": 1}
 	seeded.bag = {HOE: 1, "seed_carrot": 2, "pail": 1}
-	# C-340: past the guide's first Harvest (a carrot sold), where the hoe flattens a ripe carrot too.
-	seeded.sales = 1
 	_pick_cells(data, path, house, seeded)
 	DirAccess.make_dir_recursive_absolute(dir)
 	var file := FileAccess.open(dir.path_join(raw.block_id.validate_filename() + ".json"), FileAccess.WRITE)
@@ -218,41 +230,36 @@ func _scene() -> void:
 	var empty := cells[0]
 	var dry := cells[1]
 	var ripe := cells[2]
-	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "the hoe down: tilled soil offers Sow")
-	_check((await _key(farming, ripe))[0] == "Harvest", "the hoe down: a ripe carrot offers Harvest")
-	# The hoe picked in the bag (the quick bar's hoe opens the bag on it) goes into the hand.
+	var bar: UiQuickBar = farming._bar
+	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "Flatten",
+		"empty soil: the key sows, the capsule beside it offers Flatten")
+	_check(farming._second.glyph == farming.item_icon(HOE) and farming._keys.tool_icon == farming.item_icon("seed_carrot")
+		and bar.in_use_target() == bar.seeds_end(), "the capsule shows the hoe; Sow's badge is the seed and the Seeds end is framed in gold")
+	_check(await _key(farming, dry) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE] and _second(farming) == "Flatten"
+		and farming._keys.tool_icon == null and bar.in_use_target() == null, "a dry carrot: Water (the pail empty: no badge, no frame), Flatten beside")
+	_check((await _key(farming, ripe))[0] == "Harvest" and _second(farming) == "Flatten" and farming._keys.tool_icon == null and bar.in_use_target() == null,
+		"a ripe carrot: Harvest (nothing on the badge or framed), Flatten beside")
+	# Picking the hoe in the bag no longer changes the key (C-292's hoe in hand is gone).
 	farming.open_bag(HOE)
 	await process_frame
-	_check(farming.hoe_in_hand and farming.bag_selected == HOE, "the hoe picked in the bag is in hand")
+	_check(farming.bag_selected == HOE and farming.bag_tab == "items", "the quick bar's hoe opens the bag on it")
 	farming.close_bag()
 	for _i in 10: await process_frame
-	_check(farming.hoe_in_hand, "the hoe stays in hand with the bag closed")
-	_check(await _key(farming, empty) == ["Flatten", "", UiSceneAction.State.DEFAULT], "empty soil: Flatten, free, no price on the key")
-	_check(farming._keys.tool_icon == farming._tool_badge() and farming._keys.tool_icon != null, "the hoe on the key's badge")
-	_check(await _key(farming, dry) == ["Flatten", "", UiSceneAction.State.DEFAULT], "a dry carrot: Flatten")
-	_check(await _key(farming, ripe) == ["Flatten", "", UiSceneAction.State.DEFAULT], "a ripe carrot: Flatten")
-	# C-340 (SEN-C-287#96): only on the guide's first Harvest (nothing sold or harvested yet) a ripe carrot keeps Harvest.
-	var past: Dictionary = farming.farm
-	_check(not farming.guide_harvest_at(ripe), "C-340: past the guide's Harvest the hoe is not overridden")
-	var first := past.duplicate(true)
-	first.sales = 0
-	farming.farm = first
-	var on_guide: bool = farming.guide_harvest_at(ripe)
-	var not_dry: bool = farming.guide_harvest_at(dry)
-	var not_empty: bool = farming.guide_harvest_at(empty)
-	farming.farm = past
-	_check(on_guide and not not_dry and not not_empty, "C-340: on the guide's first Harvest only the ripe carrot keeps Harvest (%s %s %s)"
-		% [on_guide, not_dry, not_empty])
+	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "Flatten",
+		"the hoe picked in the bag: the key still sows")
 	var energy: int = farming.energy_value()
-	# An empty cell flattens on the press: walk up, the hoe's clip, the soil gone, nothing spent.
-	await _press(farming, empty)
+	# An empty cell flattens on the capsule's press: walk up, the hoe's clip, the soil gone, nothing spent.
+	await _press_second(farming, empty)
 	_check(_card(farming) == null, "empty soil asks nothing")
 	_check(not ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy, "flattened, no Energy spent or given back")
 	_check(farming._crop_art.counts().soil.dry + farming._crop_art.counts().soil.wet == 2, "its soil block is gone (2 left)")
-	_check(await _key(farming, empty) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "plain ground again: Till for 2 Energy")
+	_check(await _key(farming, empty) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "",
+		"plain ground again: Till for 2 Energy, no capsule")
+	_check(farming._keys.tool_icon == farming.item_icon(HOE) and bar.in_use_target() == bar.cell_for(HOE),
+		"Till: the hoe on the badge and framed in gold on the quick bar")
 	# A sown cell asks first; Cancel keeps it and sends nothing.
 	var version: int = farming.farm_version
-	await _press(farming, dry)
+	await _press_second(farming, dry)
 	var card := _card(farming)
 	_check(card != null and farming.energy_modal == "flatten", "a sown cell asks first")
 	if card != null:
@@ -266,14 +273,14 @@ func _scene() -> void:
 	_check(farming.energy_modal == "" and farming.farm_version == version and farming.farm.crops.has(ParcelFarm.key(dry)),
 		"Cancel: the card closes, the carrot stays, nothing sent")
 	# Back closes it too (the host asks close_energy first).
-	await _press(farming, dry)
+	await _press_second(farming, dry)
 	_check(_card(farming) != null, "asked again")
 	_check(scene.close_modal() if scene.has_method("close_modal") else farming.close_energy(), "Back closes the question")
 	for _i in 3: await process_frame
 	_check(farming.farm.crops.has(ParcelFarm.key(dry)) and farming.farm_version == version, "and keeps the carrot")
 	# Flatten: the carrot goes, no seed back.
 	var seeds := int(farming.farm.bag.get("seed_carrot", 0))
-	await _press(farming, dry)
+	await _press_second(farming, dry)
 	card = _card(farming)
 	if card != null: (card.find_child("FlattenConfirm", true, false) as UiCommandButton).activated.emit()
 	await _settle(farming)
@@ -283,30 +290,24 @@ func _scene() -> void:
 		"no seed back, nothing harvested, no Energy")
 	_check(farming._crop_art.counts().stages[1] == 0, "the seedling is no longer drawn")
 	# The ripe one too: nothing harvested.
-	await _press(farming, ripe)
+	await _press_second(farming, ripe)
 	card = _card(farming)
 	_check(card != null, "a ripe carrot asks too")
 	if card != null: (card.find_child("FlattenConfirm", true, false) as UiCommandButton).activated.emit()
 	await _settle(farming)
 	_check(farming.farm.tilled.is_empty() and farming.farm.crops.is_empty() and not farming.farm.bag.has("crop_carrot"),
 		"the ripe carrot flattened, nothing harvested")
-	# Tilled again (2 Energy), then the hoe put down: tilled soil sows again.
+	# Tilled again (2 Energy): the main key sows there, the capsule offers Flatten again.
 	await _press(farming, empty)
 	_check(ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy - 2, "the flattened ground tills again for 2 Energy")
-	_check(await _key(farming, empty) == ["Flatten", "", UiSceneAction.State.DEFAULT], "the hoe still in hand: Flatten")
-	farming.open_bag(HOE)
+	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "Flatten",
+		"tilled again: Sow, Flatten beside it")
+	# Held (a placement): no capsule.
+	farming.held = true
 	await process_frame
-	farming._on_bag_slot(HOE)
-	_check(not farming.hoe_in_hand and farming.bag_selected == "", "the hoe picked again is put down")
-	farming.close_bag()
-	for _i in 10: await process_frame
-	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT], "the hoe down: Sow again")
-	farming.open_bag(HOE)
+	_check(not farming._second.visible, "held: the capsule goes with the key")
+	farming.held = false
 	await process_frame
-	farming._on_bag_slot("seed_carrot")
-	_check(not farming.hoe_in_hand and farming.sow_seed == "seed_carrot", "a seed picked puts the hoe down")
-	farming.close_bag()
-	for _i in 10: await process_frame
 	await _close()
 
 ## Reopening reads the save: the flattened cells stay plain ground, the tilled one tilled.
@@ -314,5 +315,4 @@ func _reopened() -> void:
 	if cells.size() < 3: return
 	var farming := await _open()
 	_check(farming.farm.tilled == [ParcelFarm.key(cells[0])] and farming.farm.crops.is_empty(), "reopened: the save keeps the flattened ground (%s)" % [farming.farm.tilled])
-	_check(not farming.hoe_in_hand, "reopened: the hoe starts down")
 	await _close()
