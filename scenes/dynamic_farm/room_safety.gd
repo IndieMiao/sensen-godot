@@ -175,10 +175,10 @@ func figure_at(at: Vector2) -> int:
 		var actor: Dictionary = actors[id]
 		var r := _row(int(id))
 		if not bool(actor.get("ready", false)) or r.is_empty() or bool(r.get("self", false)): continue
-		var feet: Vector3 = actor.position
+		var feet := _feet(crowd, int(id), actor)
 		if cam.is_position_behind(feet): continue
 		var f := _to_layer(cam.unproject_position(feet))
-		var h := _to_layer(cam.unproject_position(feet + Vector3(0, HEAD_Y, 0)))
+		var h := _to_layer(cam.unproject_position(_head(crowd, int(id), actor)))
 		var top := minf(f.y, h.y) - 12.0
 		var bottom := maxf(f.y, h.y) + 8.0
 		if at.y < top or at.y > bottom: continue
@@ -215,11 +215,26 @@ func _place_card() -> void:
 	var cam := _camera()
 	var crowd = online.get("crowd") if is_instance_valid(online) else null
 	var actor: Dictionary = crowd.get("actors").get(card_peer, {}) if crowd != null else {}
-	if cam == null or actor.is_empty() or cam.is_position_behind(actor.position):
+	if cam == null or actor.is_empty() or cam.is_position_behind(_feet(crowd, card_peer, actor)):
 		_close_card()
 		return
-	var head := _to_layer(cam.unproject_position((actor.position as Vector3) + Vector3(0, HEAD_Y, 0))) - Vector2(0, _HEAD_GAP)
+	var head := _to_layer(cam.unproject_position(_head(crowd, card_peer, actor))) - Vector2(0, _HEAD_GAP)
 	card.call("point_at", head, Rect2(Vector2(UiTokens.SPACE_PAGE, 0), size - Vector2(UiTokens.SPACE_PAGE * 2, 0)))
+
+## Where a figure stands in the world: the crowd keeps its actors in its own (the room's) metres, on the floor or seat
+## its height_of gives, as its rigs and the name tags (parcel_room_online.gd NameTags) place them (V-1320).
+static func _feet(crowd: Node, id: int, actor: Dictionary) -> Vector3:
+	var p: Vector3 = actor.position
+	var h = crowd.get("height_of")
+	if h is Callable and (h as Callable).is_valid(): p.y = float((h as Callable).call(id))
+	return (crowd as Node3D).to_global(p) if crowd is Node3D else p
+
+static func _head(crowd: Node, id: int, actor: Dictionary) -> Vector3:
+	var p: Vector3 = actor.position
+	var h = crowd.get("height_of")
+	if h is Callable and (h as Callable).is_valid(): p.y = float((h as Callable).call(id))
+	p.y += HEAD_Y
+	return (crowd as Node3D).to_global(p) if crowd is Node3D else p
 
 func _camera() -> Camera3D:
 	return get_viewport().get_camera_3d() if is_inside_tree() else null

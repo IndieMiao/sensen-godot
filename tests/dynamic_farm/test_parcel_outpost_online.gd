@@ -149,6 +149,17 @@ func _run() -> void:
 	_check(room.player_tag(1) == null, "no tag over the player")
 	_check(not leo.is_empty() and not (leo[0].label as Label3D).visible, "the crowd's own 3D label stays off here")
 	_check(not leo.is_empty() and (leo[0].root as Node3D).position.x > -0.5, "Leo walked: his rig follows his frames")
+	# SEN-C-330 (V-1320): a tap on Leo's figure where it is drawn (the room node sits off the world's origin) is his name card.
+	var real_safety: Control = room.safety as Control
+	_check(not room.room.position.is_zero_approx(), "the room sits off the origin (%s)" % room.room.position)
+	if not leo.is_empty() and real_safety != null:
+		var body: Vector2 = room.cam.unproject_position((leo[0].root as Node3D).global_position + Vector3(0, 0.9, 0))
+		_check(room.tap_scene(body) and real_safety.card_peer == 2 and is_instance_valid(real_safety.card) and not is_instance_valid(room.town)
+			and room._walk.is_empty(), "a tap on Leo's drawn figure opens his name card, nothing else")
+		var card_name := real_safety.card.find_child("Name", true, false) as Label if is_instance_valid(real_safety.card) else null
+		_check(card_name != null and card_name.text == "Leo", "the card names Leo")
+		real_safety.call("close")
+		_check(not real_safety.is_open(), "the card closes with the layer")
 	_check(RO.NameTags.tag_text({"name": "", "player": "leo0bb"}) == "Traveller leo0", "no nickname: Traveller and the handle's first four")
 	o._message(JSON.stringify({"t": "peer", "member": {"id": 2, "player": "leo0bb", "name": "Sunflower_Fisherwoman_of_the_Bay", "seat": ""}}))
 	await _steps(room, 2)
@@ -169,13 +180,21 @@ func _run() -> void:
 	_check(not leo.is_empty() and str(leo[0].animation) == "sit_idle", "Leo's rig sits (%s)" % [leo[0].animation if not leo.is_empty() else ""])
 	_check(room._marker(STOOL, {}).is_empty(), "taken, the stool has no prompt")
 	var stool_at: Vector2 = room.cam.unproject_position(room.anchor(STOOL).global_position)
-	room.tap_scene(stool_at)
+	# SEN-C-330 (Q-492 R5): Leo sits over the stool's top, so a tap there is on him: his name card, not the seat.
+	if real_safety != null:
+		room.tap_scene(stool_at)
+		_check(real_safety.card_peer == 2 and room._toasts.current_text() == "", "a tap on Leo seated on the stool is his name card")
+		real_safety.call("close")
+	var legs_at: Vector2 = room.cam.unproject_position(room.anchor(STOOL).global_position - Vector3(0, 0.6, 0))   # its legs by the floor, under Leo
+	room.tap_scene(legs_at)
 	_check(room._toasts.current_text() == "No free seat", "a tap on the taken stool says so (%s)" % room._toasts.current_text())
 	# Leo gets up; the player taps the stool, walks there and claims it; seated once the server agrees.
 	o._message(JSON.stringify({"t": "seat", "id": 2, "seat": ""}))
 	o._frame(frame(tick, 2, [{"id": 2, "x": 1.7, "z": 1.0, "action": "idle", "seq": tick}]))
 	tick += 1
 	_check(room._marker(STOOL, {}).get("kind", "") == "seat", "free again, the stool's prompt is back")
+	await _steps(room, 20)   # Leo walks off the stool first (a tap on him would be his name card, SEN-C-330)
+	_check(real_safety == null or real_safety.figure_at(real_safety._to_layer(stool_at)) == -1, "nobody over the stool now")
 	_check(room.tap_scene(stool_at), "a tap on the free stool is taken")
 	var deadline := Time.get_ticks_msec() + 20000
 	while sent.filter(func(m): return str(m.t) == "act").is_empty() and Time.get_ticks_msec() < deadline: await _steps(room, 1)
