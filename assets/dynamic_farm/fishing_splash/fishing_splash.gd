@@ -34,10 +34,14 @@ const FROTH := {Effect.WAIT: 0.0, Effect.REEL: 0.93, Effect.BITE: 0.62, Effect.L
 @onready var _surface: ShaderMaterial = $Laps.material_override
 @onready var _plume: ShaderMaterial = $Spindrift.material_override
 @onready var _grains: MultiMesh = $Spindrift.multimesh
+## SEN-C-359: warm() is done (both parts drawn, unseen) and the emitter is stopped again.
+signal warmed
+
 var _effect := Effect.OFF
 var _age := 0.0
 var _power := 1.0
 var _target_power := 1.0
+var _warm_frames := 0
 
 func _ready() -> void:
 	# Vertex animation supplies the placement, not particle simulation. Identity transforms
@@ -54,6 +58,7 @@ func play(effect: Effect, held := true) -> void:
 		stop()
 		return
 	_effect = effect
+	_warm_frames = 0
 	_age = 0.0
 	_target_power = 0.60 if effect == Effect.REEL and not held else 1.0
 	_power = _target_power
@@ -81,16 +86,41 @@ func play(effect: Effect, held := true) -> void:
 	visible = true
 	set_process(true)
 
+## SEN-C-359: draw both parts for `frames` frames, unseen, then stop and emit `warmed`. A renderer that builds a shader
+## on its first draw (GL Compatibility) then has the rings' and the spray's before the first real splash. Unseen: the
+## rings at no opacity, the spray at no power and age 0 (every sheet and bead collapses to a point). play() sets all of
+## these again, so a warmed emitter plays as one that never was. Call after add_child(), in view of the camera.
+func warm(frames := 2) -> void:
+	_effect = Effect.OFF
+	_surface.set_shader_parameter("opacity", 0.0)
+	_surface.set_shader_parameter("age", 0.0)
+	_plume.set_shader_parameter("power", 0.0)
+	_plume.set_shader_parameter("age", 0.0)
+	_plume.set_shader_parameter("looping", false)
+	_grains.visible_instance_count = -1
+	$Spindrift.visible = true
+	visible = true
+	_warm_frames = maxi(1, frames)
+	set_process(true)
+
 func set_held(held: bool) -> void:
 	if _effect == Effect.REEL:
 		_target_power = 1.0 if held else 0.60
 
 func stop() -> void:
 	_effect = Effect.OFF
+	_warm_frames = 0
 	visible = false
 	set_process(false)
 
 func _process(delta: float) -> void:
+	if _warm_frames > 0:
+		# Each process step comes before that frame's draw: drawn once per step until this one.
+		_warm_frames -= 1
+		if _warm_frames == 0:
+			stop()
+			warmed.emit()
+		return
 	_age += delta
 	if _effect != Effect.REEL and _effect != Effect.WAIT and _age >= LAPS[_effect].y:
 		stop()
