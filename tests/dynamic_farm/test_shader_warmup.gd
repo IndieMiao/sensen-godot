@@ -4,9 +4,9 @@ extends SceneTree
 ## shader, read only when the farm opened) and a material for every StandardMaterial3D set-up a built parcel draws, the
 ## parcel's scripts load (their preloads, walked through scripts and scenes) or the art folders' models carry (the
 ## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
-## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one a
-## frame and keeps them; a repeated start does nothing; the host opening the parcel starts it and waits for it before
-## building the parcel.
+## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one at a
+## time (C-377: each once the worker pool has taken up the compiles before it) and keeps them; a repeated start does
+## nothing; the host opening the parcel starts it and waits for it before building the parcel.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -116,9 +116,21 @@ func _run() -> void:
 		scene.free()
 		await process_frame
 
-	# The player's own parcel (its garden, V-1271), opened through the host as the map opens it: the host starts the
-	# warm-up, makes one a frame from the next frame on and builds the parcel only once all are made.
+	# C-377: the next one is made only once the worker pool has taken up every task queued before it (the compiles of
+	# those made before): with each of the pool's threads held, the first one made is the only one.
 	_check(not warmup.pending() and warmup._made.is_empty(), "nothing made before it is started")
+	var hold := Semaphore.new()
+	var busy := []
+	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	warmup.start()
+	for i in 10: await process_frame
+	_check(warmup._made.size() == 1 and warmup.pending(), "the pool busy, only the first is made (%d)" % warmup._made.size())
+	for task in busy: hold.post()
+	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
+
+	# The player's own parcel (its garden, V-1271), opened through the host as the map opens it: the warm-up goes on, one
+	# at a time in its order (the ground's shader, the materials, the other shaders), and the host builds the parcel only
+	# once all are made.
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(parcels[0]))
 	var dir := "user://test_shader_warmup_%d" % Time.get_ticks_usec()
 	var host: Node = (load(HOST) as PackedScene).instantiate()
@@ -127,11 +139,20 @@ func _run() -> void:
 	root.add_child(host)
 	var made := [warmup._made.size()]
 	var built_early := false
-	while warmup.pending() and made.size() < 40:
+	while warmup.pending() and made.size() < 600:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
-	_check(made == range(warmup.count() + 1), "made one a frame from the next frame on (%s)" % str(made))
+	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
+	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
+		"made one at a time (%s)" % str(made))
+	var order: Array[String] = warmup.order()
+	_check(order.size() == warmup.count() and range(order.size()).all(func(i: int) -> bool:
+			return warmup._made[i].resource_path == order[i] if order[i].begins_with("res://") \
+				else _key(warmup._made[i]) == _key(warmup.material(order[i]))),
+		"the ground's shader first, then the materials, then the other shaders (%s)" % str(order))
+	_check(order[0] == warmup.SHADERS[0] and range(warmup.KINDS.size()).all(func(i: int) -> bool:
+			return order[i + 1] == warmup.KINDS.keys()[i]), "the materials right after the ground's shader")
 	_check(warmup.done() and not warmup.pending(), "then done")
 	_check(not built_early, "the host builds the parcel only once all are made")
 	var deadline := Time.get_ticks_msec() + 30000
@@ -139,10 +160,10 @@ func _run() -> void:
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
-	# Each made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one the
-	# parcel's .gdshader materials draw with.
-	_check(warmup._rids.size() == warmup.count() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
-		"each warm-up shader and material made its RenderingServer shader or material")
+	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one
+	# the parcel's .gdshader materials draw with.
+	_check(warmup._rids.size() == warmup.SHADERS.size() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
+		"each warm-up shader made its RenderingServer shader")
 	var shader_rids := {}
 	for found: Node in host._view.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := found as GeometryInstance3D
