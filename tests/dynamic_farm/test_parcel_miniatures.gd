@@ -68,6 +68,8 @@ func _run() -> void:
 	_mini_rows()
 	_frames()
 	_parts()
+	_shapes()
+	_growth()
 	await _controller()
 	await _first_home()
 	print("DYNAMIC MAP MINIATURES ", checks - failures, "/", checks)
@@ -130,6 +132,10 @@ func _frames() -> void:
 	var outside := _farm("p-A", [552185.5, 4183659.0], 0.0); outside.zones.core.runs.append([30, 0, 4, 0])
 	check(Minis.frame(outside, "p-A", Contract.DATASET).is_empty(), "a core row outside the grid is refused")
 	check(Minis.frame({"ok": false, "code": "network"}, "p-A", Contract.DATASET).is_empty(), "a failed read gives no frame")
+	var crowded := _farm("p-A", [552185.5, 4183659.0], 0.0)
+	crowded.grid = {"width": 100, "height": 100, "origin_cell": [-50, -50]}
+	crowded.zones.core.runs = range(83).map(func(y): return [y, 0, 100, 0])
+	check(Minis.frame(crowded, "p-A", Contract.DATASET).is_empty(), "a core over the generator's 8192 cells is refused (V-1251)")
 
 ## Metres east and north of b from a (local, fine over a parcel).
 func _offset(a: Array, b: Array) -> Vector2:
@@ -142,7 +148,8 @@ func _near(got: Vector2, want: Vector2) -> bool: return got.distance_to(want) < 
 func _parts() -> void:
 	# The real r8 farm p-0132028 (oss r8-ce232c99c9c8 farms/p-0132028.json): core box 10..64 × 10..105, 0.5 m cells, 8.838°.
 	var real := {"origin": [552185.5323, 4183659.0478], "rotation": 8.838, "cell": 0.5, "box": [10.0, 10.0, 64.0, 105.0]}
-	var p := Minis.parts({"tier": 3, "buildings": [["cottage", 30.5, 20.5, 2], ["coop", 40.5, 80.5, 1], ["well", 20.5, 20.5, 0]]}, real)
+	var p := Minis.parts({"tier": 3, "buildings": [["cottage", 30.5, 20.5, 2], ["coop", 40.5, 80.5, 1], ["well", 20.5, 20.5, 0]]}, real,
+		Minis.BUILDINGS, 1.0)
 	check(p.size() == 3 and p[0][0] == "base_3" and p[1][0] == "cottage" and p[2][0] == "coop", "tier 3 base, cottage, coop; the well is not a main building")
 	# The core box's middle, grid (37, 57.5): through the farm frame it lands where the generator's toUtm puts it.
 	var e := 552185.5323 + (37.0 * cos(deg_to_rad(8.838)) - 57.5 * sin(deg_to_rad(8.838))) * 0.5
@@ -171,7 +178,7 @@ func _parts() -> void:
 	check(_near(_offset(t[0], t[1]), Vector2(0, 10)) and t[0][0] == "base_2", "a grid turned 90° has +x north")
 	check(Minis.parts({"tier": 1, "buildings": [["barn", 15.0, 15.0, 0]]}, flat, ["cottage"]).size() == 1,
 		"a type off the map_mini list is not drawn")
-	check(Minis.parts({"tier": 1, "buildings": [["coop", 1.0, 1.0, 0]]}, flat, Minis.BUILDINGS, 1.5)[1][4] == [1.5, 1.5, 1.5],
+	check(Minis.parts({"tier": 1, "buildings": [["cottage", 5.0, 15.0, 0]]}, flat, Minis.BUILDINGS, 1.5)[1][4] == [1.5, 1.5, 1.5],
 		"building_scale stands them larger")
 	check(Minis.parts({"tier": 1, "buildings": []}, {}).is_empty() and Minis.parts({"tier": 1, "buildings": []}, flat).size() == 1,
 		"no frame, nothing; a farm with no main building is an empty base")
@@ -180,8 +187,123 @@ func _parts() -> void:
 	var shipped: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Minis.RULES)).map_mini
 	check(Minis.new().types == shipped.types.filter(func(type): return type in Minis.BUILDINGS) and shipped.types.all(func(type): return type in Minis.BUILDINGS),
 		"the map shows the server's map_mini types, each one a C-313 part")
+	var rules: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Minis.RULES)).buildings
+	check(Minis.BUILDINGS.all(func(type): return Minis.FOOTPRINTS[type] == [int(rules[type].width), int(rules[type].depth)]),
+		"each building's footprint is the farm's (dynamic_farm.json buildings)")
 	for name in Minis.BASES + Minis.BUILDINGS:
 		check(FileAccess.file_exists("res://assets/dynamic_farm/map_miniatures/%s.glb" % name), "C-313 part %s is in the repository" % name)
+
+## A farm whose core is `cells` (Vector2i set) on a width × height grid, framed at a UTM origin, unturned, 0.5 m cells.
+func _shaped(id: String, cells: Dictionary, width: int, height: int) -> Dictionary:
+	var farm := Fixture.shaped_farm(id, cells, width, height)
+	farm.source_transform = {"crs": "EPSG:32610", "rotation_deg": 0.0, "origin_m": [552185.5, 4183659.0]}
+	farm.source_cell_m = 0.5
+	return farm
+
+func _all_core(rect: Array, cells: Dictionary) -> bool:
+	for y in range(int(rect[1]), int(rect[3])):
+		for x in range(int(rect[0]), int(rect[2])):
+			if not cells.has(Vector2i(x, y)): return false
+	return true
+
+## The base rectangles parts() puts a mini's bases on, in cells.
+func _bases(mini: Dictionary, frame: Dictionary) -> Array: return Minis.base_rects(frame, Minis.footprints(mini))
+func _base(mini: Dictionary, frame: Dictionary) -> Array: return _bases(mini, frame)[0]
+
+## C-355 (V-1211): irregular parcels. The base lies on the core's cells only, never on the road or the empty lot beside.
+func _shapes() -> void:
+	var fixture := Minis.frame(_farm("p-A", [552185.5, 4183659.0], 0.0), "p-A", Contract.DATASET)
+	check(fixture.rects == [[4.0, 4.0, 44.0, 24.0]], "a rectangular core is its own one rectangle")
+	# Nb097-like: a right triangle (x + y < 40); its box would cover the road along the long side.
+	var triangle := {}
+	for y in 40:
+		for x in 40 - y: triangle[Vector2i(x, y)] = true
+	var started := Time.get_ticks_usec()
+	var tri := Minis.frame(_shaped("p-T", triangle, 40, 40), "p-T", Contract.DATASET)
+	var spent := (Time.get_ticks_usec() - started) / 1000.0
+	check(tri.box == [0.0, 0.0, 40.0, 40.0] and not tri.rects.is_empty() and tri.rects.all(func(r): return _all_core(r, triangle)),
+		"a triangle's rectangles are all core cells (%d of them, %.1f ms)" % [tri.rects.size(), spent])
+	var maximal: bool = tri.rects.all(func(r):
+		return not _all_core([r[0] - 1, r[1], r[2], r[3]], triangle) and not _all_core([r[0], r[1] - 1, r[2], r[3]], triangle) \
+			and not _all_core([r[0], r[1], r[2] + 1, r[3]], triangle) and not _all_core([r[0], r[1], r[2], r[3] + 1], triangle))
+	check(maximal and tri.rects.size() == 40, "each one as large as it goes: one per step of the triangle's edge")
+	var cells := _base({"tier": 2, "buildings": []}, tri)
+	check(_all_core(cells, triangle) and (cells[2] - cells[0]) * (cells[3] - cells[1]) == 420.0,
+		"with no building, the triangle's base is its largest rectangle (21 × 20 cells), not the 40 × 40 box: %s" % [cells])
+	var tip := {"tier": 2, "buildings": [["cottage", 4.5, 31.5, 0]]}
+	cells = _base(tip, tri)
+	var corner := Minis.parts(tip, tri)
+	var w: float = (cells[2] - cells[0]) * 0.5; var d: float = (cells[3] - cells[1]) * 0.5
+	check(_all_core(cells, triangle) and cells[0] <= 3.0 and cells[3] >= 33.0 and corner[1][5] > 0.0
+		and corner[0][4] == [maxf(w, d) / 16.0, minf(w, d) / 16.0, minf(w, d) / 16.0],
+		"a cottage in the triangle's tip gets the rectangle that holds it, the base is sent that size, the cottage on its deck: %s" % [cells])
+	# 1300 GRANT-like: a long arm on a wide bottom, and a separate block (p-0132028's core in r8 has two parts).
+	var ell := Fixture.cells([[0, 0, 50, 30], [0, 30, 26, 60], [32, 70, 12, 20]])
+	var l := Minis.frame(_shaped("p-L", ell, 50, 90), "p-L", Contract.DATASET)
+	check(l.rects.all(func(r): return _all_core(r, ell)) and l.rects.size() == 3 and l.rects.has([0.0, 0.0, 26.0, 90.0])
+		and l.rects.has([0.0, 0.0, 50.0, 30.0]) and l.rects.has([32.0, 70.0, 44.0, 90.0]), "an L and a block: the arm, the bottom and the block, never the 50 × 90 box")
+	var two := {"tier": 3, "buildings": [["cottage", 40.5, 10.5, 0], ["coop", 10.5, 50.5, 0]]}
+	var lp := Minis.parts(two, l)
+	var bases := _bases(two, l)
+	check(bases == [[0.0, 0.0, 50.0, 30.0], [0.0, 30.0, 26.0, 90.0]] and lp.size() == 4 and lp[0][0] == "base_3" and lp[1][0] == "base_3",
+		"the cottage's rectangle wins over a larger one holding the coop; the coop gets a second base on the arm left over: %s" % [bases])
+	check(is_equal_approx(lp[2][5], 0.5 * 15.0 / 16.0) and is_equal_approx(lp[3][5], 0.5 * 13.0 / 16.0) and lp[3][4][0] > 0.5,
+		"each building stands on the deck of its own base, and grows")
+	var hanging := {"tier": 3, "buildings": [["cottage", 10.5, 10.5, 0], ["coop", 25.5, 50.5, 0]]}
+	var hp := Minis.parts(hanging, l)
+	check(_bases(hanging, l) == [[0.0, 0.0, 50.0, 30.0]] and hp.size() == 3 and is_zero_approx(hp[2][5]) and hp[2][4] == [0.5, 0.5, 0.5],
+		"a coop hanging off the core's edge is on no base (the larger arm would cut through it): it stands on the ground at its true size")
+	# p-0132028 (1300 GRANT, r8) in short: the long arm holds three buildings but cuts the coop on the bottom; the bottom
+	# holds the cottage and the coop whole, the arm left over takes the barn and the sheep pen.
+	var yard := {"tier": 3, "buildings": [["cottage", 20.5, 10.5, 0], ["coop", 25.5, 20.5, 0], ["barn", 10.0, 50.5, 1], ["sheep_pen", 12.0, 80.0, 2]]}
+	var yp := Minis.parts(yard, l)
+	check(_bases(yard, l) == [[0.0, 0.0, 50.0, 30.0], [0.0, 30.0, 26.0, 90.0]] and yp.slice(2).all(func(p): return p[5] > 0.0),
+		"every building of a yard spread over an L stands on a base: %s" % [_bases(yard, l)])
+	cells = _base({"tier": 3, "buildings": [["cottage", 38.5, 80.5, 0]]}, l)
+	check(cells == [32.0, 70.0, 44.0, 90.0], "a cottage on the separate block: the base is that block: %s" % [cells])
+	check(_base({"tier": 3, "buildings": []}, l) == [0.0, 0.0, 26.0, 90.0], "no building: the largest, the arm")
+	# The largest 8192-cell farm (the generator's cap) is read once per parcel.
+	var full := Fixture.cells([[0, 0, 128, 64]], [[10, 10, 20, 20], [60, 30, 10, 30]])
+	started = Time.get_ticks_usec()
+	var many := Minis.frame(_shaped("p-F", full, 128, 64), "p-F", Contract.DATASET)
+	spent = (Time.get_ticks_usec() - started) / 1000.0
+	check(many.rects.all(func(r): return _all_core(r, full)) and spent < 500.0, "a 128 × 64 grid's rectangles in %.1f ms (%d)" % [spent, many.rects.size()])
+
+## C-355 (V-1211): at zoom 18 a cottage at its true size is about 10 × 15 px. Buildings grow up to building_scale, each
+## only as far as it stays on the base and clear of the others, the cottage first.
+func _growth() -> void:
+	var base := [0.0, 0.0, 60.0, 40.0]
+	var alone := Minis.grow(Minis.footprints({"buildings": [["cottage", 30.5, 20.5, 0]]}), [base], 5.0)
+	check(alone[0][1] == 5.0 and alone[0][0] == [23.0, 13.0, 38.0, 28.0], "a cottage with room grows 5 times about its middle")
+	var edge := Minis.grow(Minis.footprints({"buildings": [["cottage", 1.5, 38.5, 0]]}), [base], 5.0)
+	check(edge[0][1] == 5.0 and edge[0][0] == [0.0, 25.0, 15.0, 40.0], "at the base's corner it grows inward, still over its own cells")
+	var yard := Minis.footprints({"buildings": [["coop", 12.5, 20.5, 1], ["cottage", 20.5, 20.5, 0], ["barn", 45.5, 20.0, 0],
+		["sheep_pen", 30.0, 5.0, 2]]})
+	var grown := Minis.grow(yard, [base], 5.0)
+	var clear := true
+	for i in grown.size():
+		for j in grown.size():
+			if i < j and Minis._overlap(grown[i][0], grown[j][0]): clear = false
+	check(clear and grown.all(func(g): return Minis._inside(g[0], base)), "a yard grown: every building on the base, none over another")
+	check(range(yard.size()).all(func(i): return Minis._inside(yard[i][1], grown[i][0])), "each grown building still covers its own cells")
+	check(grown[1][1] > 1.0 and grown[1][1] >= grown[0][1], "the cottage grows first (%.2f), the coop beside it gets what is left (%.2f)" % [grown[1][1], grown[0][1]])
+	var tight := Minis.grow(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0], ["coop", 15.5, 10.5, 0]]}), [base], 5.0)
+	check(tight[0][1] == 1.0 and tight[1][1] == 1.0, "buildings already touching stay their true size")
+	var off := Minis.grow(Minis.footprints({"buildings": [["cottage", 70.5, 10.5, 0]]}), [base], 5.0)
+	check(off[0] == [[69.0, 9.0, 72.0, 12.0], 1.0, -1], "one on no base keeps its place and size")
+	var second := Minis.grow(Minis.footprints({"buildings": [["coop", 70.5, 10.5, 0]]}), [base, [60.0, 0.0, 80.0, 20.0]], 5.0)
+	check(second[0][2] == 1 and Minis._inside(second[0][0], [60.0, 0.0, 80.0, 20.0]) and second[0][1] == 2.75,
+		"one on a second base grows within that base (%.2f)" % second[0][1])
+	var capped := Minis.grow(Minis.footprints({"buildings": [["cottage", 30.5, 20.5, 0], ["barn", 30.0, 5.0, 0]]}), [base], 5.0, 20.0)
+	check(capped[0][1] == 5.0 and is_equal_approx(capped[1][1], 20.0 / 11.0) and is_equal_approx(capped[1][0][2] - capped[1][0][0], 20.0),
+		"the cottage takes the whole factor; the barn (11 cells long) stops at max_building_m (20 cells here): %.2f" % capped[1][1])
+	var shrunk := Minis.grow(Minis.footprints({"buildings": [["cottage", 10.5, 10.5, 0]]}), [base], 0.5)
+	check(shrunk[0] == [[9.75, 9.75, 11.25, 11.25], 0.5, 0], "building_scale under 1 shrinks it about its middle")
+	# Through parts(): the lift and size the native layer gets, placed at the grown footprint's middle.
+	var flat := {"origin": [550000.0, 4180000.0], "rotation": 0.0, "cell": 0.5, "box": base, "rects": [base]}
+	var p := Minis.parts({"tier": 1, "buildings": [["cottage", 1.5, 38.5, 0]]}, flat)
+	check(p[1][4] == [2.5, 2.5, 2.5] and _near(_offset(p[0], p[1]), Vector2(7.5 - 30.0, 32.5 - 20.0) * 0.5),
+		"the default building_scale (%s) makes a cottage 15 cells across (7.5 m here), at its grown place" % Minis.BUILDING_SCALE)
 
 func _controller() -> void:
 	var native := Native.new()
@@ -190,6 +312,19 @@ func _controller() -> void:
 	var m := Minis.new(); m.api = api; m.bridge = native; m.selector = selector; root.add_child(m)
 	m.configure({"miniatures": {"max_parts": 7, "building_scale": 1.0}})
 	check(m.max_parts == 7, "config.json miniatures.max_parts sets the limit")
+	var shipped: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://modules/dynamic_farm/map/config.json")).miniatures
+	var plain := Minis.new()
+	check(plain.building_scale == Minis.BUILDING_SCALE and float(shipped.building_scale) == Minis.BUILDING_SCALE,
+		"building_scale defaults to %s, as shipped in config.json" % Minis.BUILDING_SCALE)
+	plain.free()
+	var big := Minis.new(); big.configure({"miniatures": {"building_scale": 20}})
+	var small := Minis.new(); small.configure({"miniatures": {"building_scale": 0.1}})
+	check(big.building_scale == Minis.BUILDING_SCALE_LIMITS[1] and small.building_scale == Minis.BUILDING_SCALE_LIMITS[0],
+		"building_scale stays within %s" % [Minis.BUILDING_SCALE_LIMITS])
+	big.free(); small.free()
+	var cap := Minis.new(); cap.configure({"miniatures": {"max_building_m": 6}})
+	check(cap.max_building_m == 6.0 and float(shipped.max_building_m) == Minis.MAX_BUILDING_M, "max_building_m from config.json (%s m shipped)" % Minis.MAX_BUILDING_M)
+	cap.free()
 	var c := Claims.new(); root.add_child(c)
 	var origin := [550000.0, 4180000.0]
 	c.mine = {"parcel_id": "p-home"}

@@ -59,10 +59,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    75,
-                    100,
+                    71,
+                    109,
                     1,
-                    24
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": ""
@@ -112,10 +112,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    134,
-                    100,
-                    26,
-                    24
+                    138,
+                    109,
+                    18,
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": "x20"
@@ -165,10 +165,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    218,
-                    100,
-                    26,
-                    24
+                    222,
+                    109,
+                    18,
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": "x20"
@@ -218,10 +218,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    302,
-                    100,
-                    26,
-                    24
+                    306,
+                    109,
+                    18,
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": "x20"
@@ -262,10 +262,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    75,
-                    204,
+                    71,
+                    213,
                     1,
-                    24
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": ""
@@ -306,10 +306,10 @@
                 {
                   "type": "Label",
                   "rect": [
-                    159,
-                    204,
+                    155,
+                    213,
                     1,
-                    24
+                    15
                   ],
                   "variation": "TypeMicro",
                   "text": ""

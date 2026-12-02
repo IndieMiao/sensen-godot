@@ -11,7 +11,9 @@ extends RefCounted
 ## may stand there.
 ## `at` is the footprint's lowest-x, lowest-y cell, as the save stores it; `base` the footprint unturned (width along
 ## x, depth along y); `rotation` quarter turns 0–3 (所有者 SEN-C-134#22 第 3 题: 0, 90, 180, 270°), a quarter or
-## three-quarter turn swapping width and depth. The server checks only buildings, tilled cells and crops (C-31).
+## three-quarter turn swapping width and depth. The server checks buildings, tilled cells and crops (C-31) and, with the
+## parcel geometry (C-37), the core, the protected path and the yard's uncleared obstacles; keeping walk cells joined and
+## the apron clear stay the client's.
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")

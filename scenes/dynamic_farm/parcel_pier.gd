@@ -46,11 +46,15 @@ extends Node3D
 ## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
 ## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
 ## key as it folded away).
+## C-351 (the owner on SEN-Q-534 ③; SEN-C-298 §2.4): the presentation plays SEN-C-349's splash at the float (waiting and
+## reeling rings; the bite, lift, breach and escape one-offs) with the game's own sounds (SPLASH_SOUNDS), and keeps the
+## reel's gauge off the splash's rings. Rules, Energy, the catch and the server are as they were.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
+const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
@@ -91,6 +95,11 @@ const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
 const LINE_INK := Color("#2F3A33B3")
+## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
+## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
+## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
+## churn, the breach's rush of water or the line's snap: those moments are silent (C-351's delivery lists them).
+const SPLASH_SOUNDS := {"bite": "pluck_pop", "lift": "rustle", "breach": "item_pickup", "escape": "pluck_pop"}
 ## The stand-in pier (no SEN-C-233 model): a deck 2.4 m wide and 16 m long out from the entrance, water round it.
 const STAND_IN_WATER_Y := -1.45
 ## Reading the save (C-256): a slow device's first frames after the trip stall past ApiClient's 10 s, and Godot's
@@ -134,6 +143,8 @@ var actor: P0Actor
 var cam: Camera3D
 var panel: PierPanel
 var view: FishingPresentation
+## C-351: what the fishing splash and its sounds did, in order, across casts (FishingPresentation.fx_log; for tests).
+var fishing_fx_log: Array = []
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
@@ -745,6 +756,12 @@ func _begin_fishing() -> void:
 	view.line_color = LINE_INK
 	view.catch_pop = CATCH_POP
 	view.water_y = water_y + 0.02
+	view.splash_fx = true
+	view.splash_water_y = water_y
+	view.fx_log = fishing_fx_log
+	view.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
+	view.sfx_pitch_jitter = float(GatherFx.common().get("sfx_pitch_jitter", 0.06))
+	for moment: String in SPLASH_SOUNDS: view.splash_sounds[moment] = GatherFx.sound(str(SPLASH_SOUNDS[moment]))
 	add_child(view)
 	panel.landing = p.target
 	panel.site_id = "aquatic_park"   # the presentation looks for a FishingWater of this name (the bay has none)
