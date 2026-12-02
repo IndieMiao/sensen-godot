@@ -113,6 +113,8 @@ func _loading_checks(router:Node) -> void:
 	verify(not layer.visible and not layer.is_processing_input() and host._view.paused,"C-289: under a scene pushed over it, the layer neither shows nor takes touches")
 	host.resume()
 	verify(layer.visible and layer.is_processing_input() and not host._view.paused,"C-289: back, it shows again and the loading parcel goes on")
+	verify(not layer.close_button.visible and host.back_after_ms==host.BACK_AFTER_MS and host.BACK_AFTER_MS==5000,
+		"C-304: no Back to map while the save has been read for under 5 s (the default)")
 	host._view.still_loading=false
 	await process_frame;await process_frame
 	verify(host._loading==null and (not is_instance_valid(layer) or not layer.is_inside_tree()),"C-289: its save read, the layer goes")
@@ -120,9 +122,57 @@ func _loading_checks(router:Node) -> void:
 	host._open_view() # Retry builds again: the layer is back until it is up
 	verify(is_instance_valid(host._loading),"C-289: Retry shows the loading layer again")
 	host.queue_free();await process_frame
+	await _slow_save_checks(router)
 	var plain=Host.instantiate();plain.view_factory=_loading_factory;plain.setup(args());router.top=plain;root.add_child(plain)
 	verify(plain._loading.backdrop==Color.TRANSPARENT,"C-289: opened without a backdrop, it stands on the paper and map picture")
 	plain.queue_free();await process_frame
+
+## C-304: the parcel up, its save slow: after back_after_ms the moving layer offers Back to map, which alone takes touches
+## and leaves (the parcel goes with the host); a save read in time never shows it.
+func _slow_save_checks(router:Node) -> void:
+	var host=Host.instantiate();host.view_factory=_loading_factory;host.setup(args());host.back_after_ms=150
+	router.top=host;root.add_child(host)
+	var layer:CanvasLayer=host._loading
+	await process_frame
+	verify(host._state=="ready" and not layer.close_button.visible,"C-304: just up, still reading its save: no Back to map yet")
+	var started:=Time.get_ticks_msec()
+	while not layer.close_button.visible and Time.get_ticks_msec()-started<3000:await process_frame
+	var waited:=Time.get_ticks_msec()-started
+	verify(layer.close_button.visible and waited>=100,"C-304: the save still not read after back_after_ms: Back to map shows (%d ms)"%waited)
+	verify(layer.close_button.text=="Back to map" and layer.progress.visible and layer.progress.indeterminate
+		and layer.message.text=="Loading...","C-304: on the same moving layer, its words unchanged, the button says Back to map")
+	verify(layer.is_processing_input() and host._loading==layer and host._state=="ready","C-304: the layer stays, taking touches")
+	layer.close_button.size=Vector2(120,44);layer.close_button.global_position=Vector2(100,300)
+	var outside:=InputEventScreenTouch.new();outside.pressed=true;outside.position=Vector2(10,10)
+	var inside:=InputEventScreenTouch.new();inside.pressed=true;inside.position=Vector2(150,320)
+	var key:=InputEventKey.new();key.pressed=true;key.keycode=KEY_SPACE
+	verify(layer.takes(outside) and layer.takes(key),"C-304: a touch beside the button, or a key, is still taken by the layer")
+	verify(not layer.takes(inside),"C-304: a touch on the button is let through to it")
+	var pops:int=router.pops
+	layer.close_button.pressed.emit();layer.close_button.pressed.emit()
+	await process_frame;await process_frame
+	verify(router.pops==pops+1 and host._leaving,"C-304: Back to map leaves the farm, once")
+	verify(not is_instance_valid(host) or not host.is_inside_tree() or host._leaving,"C-304: the host is going")
+	if is_instance_valid(host):host.queue_free()
+	await process_frame
+	# A save read in time (here 1 frame after the parcel is up): no button.
+	var quick=Host.instantiate();quick.view_factory=_loading_factory;quick.setup(args());quick.back_after_ms=150
+	router.top=quick;root.add_child(quick)
+	var quick_layer:CanvasLayer=quick._loading
+	var saw_back:bool=quick_layer.close_button.visible
+	quick._view.still_loading=false
+	await process_frame;await process_frame
+	verify(not saw_back and quick._loading==null,"C-304: a save read in time: the layer goes without ever offering Back to map")
+	quick.queue_free();await process_frame
+	# Retry after an error starts a new layer: its wait starts again.
+	var again=Host.instantiate();again.view_factory=_loading_factory;again.setup(args())
+	router.top=again;root.add_child(again)
+	verify(again._save_wait_started_ms>=0,"C-304: the wait for the save starts as the parcel comes up")
+	again._failed("boom",again._epoch)
+	verify(again._loading==null,"C-304: an error takes the layer, with its button, away")
+	again._open_view()
+	verify(is_instance_valid(again._loading) and not again._loading.close_button.visible,"C-304: Retry's layer starts without the button")
+	again.queue_free();await process_frame
 
 func _run() -> void:
 	var router:=Router.new();var real_router:=RouterFixture.install(root,router)
