@@ -13,6 +13,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## Each way the save does not change (no cast, Energy as it was), and a tap on the water then casts as before (one cast,
 ## its Energy). On helpers of test_parcel_pier.gd, in a file of its own (the CI per-file limit).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_hold.gd
+## Slow frames as on a loaded machine (C-361), as test_parcel_pier.gd:
+##   PARCEL_PIER_FRAME_MS=40 godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_hold.gd
 
 ## How long the save is watched after the finger lifts (game time).
 const AFTER_S := 1.5
@@ -22,6 +24,7 @@ func _run() -> void:
 	_clean()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	_slow_frames()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	await _held_sure("reel")
@@ -147,9 +150,8 @@ func _held_plain(how: String) -> void:
 		await _until(func() -> bool: return panel.phase == "playing", REEL_S)
 		panel.auto_play = false
 		if how == "escaped": _finger(panel, true)
-		# The band kept off the fish (the opposite of auto_play's), whatever the finger: it gets away.
-		await _until(func() -> bool: return panel.phase != "playing", REEL_S,
-			func() -> void: panel.held = float(panel.model.get("fish", 0)) <= float(panel.model.get("bar", 0)))
+		# The band kept away from the fish (away_from, C-361), whatever the finger: it gets away whatever the cast's seed.
+		await _until(func() -> bool: return panel.phase != "playing", REEL_S, func() -> void: panel.held = away_from(panel.model))
 		if how == "escaped_saving":
 			_check(panel.phase == "settling" and panel._primary.text == "Reeling in", "%s: the reel ended, got away, on its way (%s)" % [tag, panel._primary.text])
 			_finger(panel, true)

@@ -15,6 +15,10 @@ opaque building keys never enter the farm payload. Multi-hit selection is explic
 Decision 1C hides standing parcel frames. q(336) (C-28, the owner 11-23) removes
 the open-ground fallback: a hit on a parcel without a building selects nothing,
 draws no rectangular parcel outline and keeps the "Tap a building" prompt.
+Q-587 (the owner 2026-12-02, C-360; 依据 Q-587 改写 q336 的口径): on the tilted map a tap on
+one's own miniature base, open ground too, selects one's own parcel, and a tap on any
+miniature building selects that building's parcel (native ParcelMiniaturePick.kt answers
+both as a building hit). Everyone else's open ground still selects nothing.
 C-112 (C-103#18) draws no parcel colour or outline and no dark building frames at
 all: only buildings are filled (own green, someone else's red, claimable yellow when
 selected), and Mapbox's own place icons are hidden. C-145 keeps them hidden while
