@@ -200,12 +200,27 @@ func _any_order() -> void:
 	for _i in 5: await process_frame
 	_check(clamped == 0 and page.scroll.scroll_vertical == bottom and page.restoring(),
 		"V-1192: a pass that fits the list whole (clamped to %d) does not lose the position: %d" % [clamped, page.scroll.scroll_vertical])
+	# V-1195: a later pass (after the bag's fade, past the first 600 ms) is held too.
 	await create_timer(0.7).timeout
-	_check(not page.restoring() and page.scroll.scroll_vertical == bottom, "the hold ends after RESTORE_MS, the list stays where it was")
-	# Android Back in the preview returns there too.
+	page.scroll.custom_minimum_size.y = 5000.0
+	for _i in 3: await process_frame
+	page.scroll.custom_minimum_size.y = height
+	for _i in 5: await process_frame
+	_check(page.restoring() and page.scroll.scroll_vertical == bottom, "V-1195: a pass 0.7 s on is held too: %d" % page.scroll.scroll_vertical)
+	# The player's own scrolling ends the hold: a wheel step on the list, then the list goes where the player put it.
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	page.scroll.gui_input.emit(wheel)
+	page.scroll.scroll_vertical = 40
+	for _i in 3: await process_frame
+	_check(not page.restoring() and page.scroll.scroll_vertical == 40, "the player's own scroll ends the hold and stays (%d)" % page.scroll.scroll_vertical)
+	# Android Back in the preview returns there too (the list was left at 40 above).
+	var left: int = scene._book.scroll.scroll_vertical
 	_check(await _place("well") and scene.close_modal() and scene.book_open(), "Back in the well's preview goes back to the page")
 	for _i in 5: await process_frame
-	_check(scene._book.scroll.scroll_vertical == bottom, "V-1179: Back too returns where it was scrolled (%d)" % scene._book.scroll.scroll_vertical)
+	_check(left == 40 and scene._book.scroll.scroll_vertical == left, "V-1179: Back too returns where it was scrolled (%d, want %d)"
+		% [scene._book.scroll.scroll_vertical, left])
 	scene.close_book()
 	await process_frame
 	# Android Back in a preview goes back to the page too; there it closes the bag.
