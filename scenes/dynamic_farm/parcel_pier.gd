@@ -266,6 +266,9 @@ var _spots_ready := false
 ## C-368: fish_spots worked out on a worker from the way in (WorkerThreadPool task, -1 none) and what it found.
 var _spots_task := -1
 var _spots_found: Array[Vector2] = []
+## C-382: a tap on the water that came before the worker's spots ({water, bay, double}; {} none): planned in the frame
+## they come in (_process), the frames between drawn as ever.
+var tap_waiting := {}
 ## C-368: each walk grid cell's index in _spots (-1: no spot), with the spots.
 var _spot_at := PackedInt32Array()
 var _spot_at_found := PackedInt32Array()
@@ -593,7 +596,9 @@ func pier_rules() -> Dictionary:
 
 ## Every spot one fishes from: a walkable cell's centre, to the cm, on which fishable_spot holds (any edge alike).
 ## C-368: worked out on a worker from the way in (the first tap on the water worked them all out in its frame: on the
-## desktop ~0.2 s); a tap before it is done waits for it.
+## desktop ~0.2 s); a call before it is done waits for it.
+## C-382 (C-368#141): a tap on the water in the first ~0.5 s after the way in waited for it so in its own frame (387 ms
+## on a phone): the tap now waits as tap_waiting, frames going on, and is planned once the spots are in.
 func fish_spots() -> Array[Vector2]:
 	if not _spots_ready:
 		if _spots_task >= 0: _take_spots()
@@ -734,8 +739,8 @@ func _walk_next(limit: float) -> int:
 ## but without ranking them all: the walk search settles cells nearest first, so once every cell left is farther than
 ## the best spot so far, no spot left can come before it (tap_weight ≥ 0). The same plan as ranking every spot.
 func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
+	if not castable(tap, bay): return {}
 	var t := Vector2(tap.x, tap.z)
-	if not Geometry2D.is_point_in_polygon(t, water_polygon) and (not bay or Geometry2D.is_point_in_polygon(t, walk_polygon)): return {}
 	var rule := pier_rules()
 	var spots := fish_spots()
 	var weight := float(rule.tap_weight)
@@ -768,6 +773,12 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 		best_v = INF
 		seen = 0
 	return {}
+
+## C-382: whether a tap on the water at `tap` is one cast_plan plans from (not the spots yet): on water_polygon, or on
+## the bay one sees (`bay`) off the deck.
+func castable(tap: Vector3, bay := false) -> bool:
+	var t := Vector2(tap.x, tap.z)
+	return Geometry2D.is_point_in_polygon(t, water_polygon) or (bay and not Geometry2D.is_point_in_polygon(t, walk_polygon))
 
 ## C-368: whether spot `a` ranks before spot `b` at the same metres (x, then z).
 static func _before(a: Vector2, b: Vector2) -> bool:
@@ -816,6 +827,11 @@ func _process(dt: float) -> void:
 		_next_view_in = -1
 		_prebuild_view()
 	if _suspended or actor == null: return
+	if not tap_waiting.is_empty() and _spots_ready and not busy:
+		var tap := tap_waiting
+		tap_waiting = {}
+		if not (_leaving or _opening or is_instance_valid(view)) and not _cast_toward(tap.water, tap.bay) and tap.double:
+			p0_recenter()
 	_refresh_energy()
 	if not is_instance_valid(view):
 		actor.set_input(_joy)
@@ -971,6 +987,7 @@ func p0_joystick(v: Vector2) -> void:
 	_joy = v
 	if not v.is_zero_approx():
 		plan = {}
+		tap_waiting = {}
 		_drop_wait()
 
 ## A pinch step; while fishing, about `at` (its centre on the screen; the screen's middle when INF).
@@ -1007,6 +1024,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		return false
 	if _leaving or busy or _opening: return false
 	if safety != null and bool(safety.call("pick", screen)): return true   # SEN-C-330: the name card took the tap
+	tap_waiting = {}
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
@@ -1016,20 +1034,30 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	if water.is_finite() and Time.get_ticks_msec() - _ended_ms < RECAST_GUARD_MS: return false   # C-347: just stowed
 	if water.is_finite():
 		var inside := Geometry2D.is_point_in_polygon(Vector2(water.x, water.z), water_polygon)
-		var p := cast_plan(water, Vector3.INF, not inside and _on_bay(screen, water))
-		if not p.is_empty():
-			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
-			if not waiting.is_empty() and _stands_at(p.origin):
-				waiting = p
-				return true
-			_drop_wait()
-			plan = p
-			if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
-				_begin_fishing()
-				return true
-			if walk_to(p.origin): return true
-			plan = {}
+		var bay := not inside and _on_bay(screen, water)
+		if not _spots_ready and castable(water, bay):
+			tap_waiting = {"water": water, "bay": bay, "double": double}   # C-382: planned once the spots are in (_process)
+			return true
+		if _cast_toward(water, bay): return true
 	if double: p0_recenter()
+	return false
+
+## A cast toward the tap on the water at `water` (cast_plan): from here, or walking to its edge point first. Returns
+## whether one is under way (or the cast waiting for the read aims there now).
+func _cast_toward(water: Vector3, bay: bool) -> bool:
+	var p := cast_plan(water, Vector3.INF, bay)
+	if p.is_empty(): return false
+	# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
+	if not waiting.is_empty() and _stands_at(p.origin):
+		waiting = p
+		return true
+	_drop_wait()
+	plan = p
+	if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
+		_begin_fishing()
+		return true
+	if walk_to(p.origin): return true
+	plan = {}
 	return false
 
 # ---------------------------------------------------------------- fishing
