@@ -29,6 +29,7 @@ import { accountLimitsFromEnv } from './accounts/limits.js';
 import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filter.js';
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
+import { PgSafetyStore, reportRetentionFromEnv, scheduleReportPurge } from './parcels/safety.js';
 
 const need = (k: string): string => {
   const v = process.env[k];
@@ -48,6 +49,8 @@ const anonymousSignupLimits = anonymousSignupLimitsFromEnv(process.env);
 if ('invalid' in anonymousSignupLimits) { console.error(`${anonymousSignupLimits.invalid} 只能是 1–1000000 的整数`); process.exit(1); }
 const parcelOnlineOn = parcelOnlineFromEnv(process.env);
 if (parcelOnlineOn === null) { console.error('PARCEL_ONLINE 只能是 0 或 1（不设为开）'); process.exit(1); }
+const reportRetentionDays = reportRetentionFromEnv(process.env);
+if (reportRetentionDays === null) { console.error('PARCEL_REPORT_RETENTION_DAYS 只能是 0–3650 的整数（不设为 365，0 = 不删）'); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
 if (guestAccountsClosed === null) { console.error('GUEST_ACCOUNTS 只能是 open 或 closed'); process.exit(1); }
 const accountLimits = accountLimitsFromEnv(process.env);
@@ -142,6 +145,7 @@ function googleConfig() {
 }
 
 const parcelStore = new PgParcelStore(pool);
+const safetyStore = new PgSafetyStore(pool);
 const analytics = createAnalytics(mixpanel);
 const app = await buildApp({
   store, content, contentVersion: cv,
@@ -179,10 +183,15 @@ const app = await buildApp({
   analytics,
   // Dynamic farm rooms (C-326): the pier and the Travel Post on /v1/parcels/online; PARCEL_ONLINE=0 leaves them out.
   parcelOnline,
+  // Blocks and reports in those rooms (C-330): kept in parcel_blocks / parcel_reports.
+  parcelSafety: safetyStore,
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
 const stopReclaim = scheduleIdleReclaim(parcelStore, parcelIdleDays, () => Date.now(), line => console.log(line));
 app.addHook('onClose', async () => { stopReclaim(); });
+// Room reports older than PARCEL_REPORT_RETENTION_DAYS (default 365, 0 = never) are deleted (C-330).
+const stopReportPurge = scheduleReportPurge(safetyStore, reportRetentionDays, () => Date.now(), line => console.log(line));
+app.addHook('onClose', async () => { stopReportPurge(); });
 // Events still queued are sent on shutdown within SHUTDOWN_MS (5 s, C-205); what is left after that is dropped and logged.
 app.addHook('onClose', async () => { await analytics.close(); });
 
@@ -204,4 +213,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays}`);

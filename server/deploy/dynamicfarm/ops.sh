@@ -13,6 +13,7 @@
 #   ops.sh guests plan                        预演：列出会删的游客号和它们的地块、进度的条数，不改数据（C-146）
 #   ops.sh guests purge --confirm-delete      删除游客号：先整库备份，再单独备份游客数据并核对条数，和库里逐字节相同才删
 #   ops.sh guests restore <游客备份.age> --confirm-restore  把删掉的游客号原样插回（AGE_IDENTITY 解密）
+#   ops.sh reports <export|count> [--days N|--since YYYY-MM-DD]  导出房间里的举报（C-330，只读）；export 的输出必须重定向到受控存储
 #   ops.sh smoke [--invite] [<入口地址>]        冒烟（只读，不建号、不认领地块）；带 --invite 时从标准输入读一行 email,password 核对登录
 #   ops.sh status                             容器、健康检查、最近的发布和备份
 set -euo pipefail
@@ -315,6 +316,18 @@ do_guests() {
   esac
 }
 
+# 房间里的举报（C-330）：只读导出，每行一条 JSON。含双方的账号编号和昵称，export 只能重定向到受控存储，不往终端打。
+do_reports() {
+  local sub="${1:-}"
+  case "$sub" in
+    export) [ ! -t 1 ] || die "reports export 的输出含账号编号和昵称：请重定向到受控存储，例如 ssh 主机 '…/ops.sh reports export' > 本机受控目录/reports.jsonl" ;;
+    count) ;;
+    *) die "用法：ops.sh reports <export|count> [--days <天数>|--since <YYYY-MM-DD>]" ;;
+  esac
+  check_env; check_release_env
+  dc exec -T app ./node_modules/.bin/tsx tools/parcel_reports.ts "$@"
+}
+
 do_smoke() {
   check_env; check_release_env
   # 默认在 app 容器里打它自己的 3000 端口；给了入口地址（如 https://…/dynamicfarm/v1）就走入口。
@@ -345,7 +358,8 @@ case "$cmd" in
   restore) lock; do_restore "$@"; start_app ;;
   invites) do_invites "$@" ;;
   guests) do_guests "$@" ;;
+  reports) do_reports "$@" ;;
   smoke) do_smoke "$@" ;;
   status) do_status ;;
-  *) sed -n '2,18p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,19p' "$0" >&2; exit 2 ;;
 esac

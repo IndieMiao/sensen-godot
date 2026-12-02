@@ -40,6 +40,7 @@ import type { PlayerRow } from './store.js';
 import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js';
 import type { Analytics } from '../analytics/mixpanel.js';
 import { ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
+import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
 export interface AppDeps {
@@ -107,6 +108,11 @@ export interface AppDeps {
    * leaves them out.
    */
   parcelOnline?: ParcelOnlineConfig;
+  /**
+   * Blocks and reports in the dynamic farm rooms (C-330): PgSafetyStore on the server. Absent with parcelOnline set, an
+   * in-memory store (tests, local runs) keeps them for this process only.
+   */
+  parcelSafety?: SafetyStore;
 }
 
 interface Regions {
@@ -429,11 +435,21 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics }, { auth, writer });
   // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
   let parcelOnline: ParcelOnline | null = null;
-  if (deps.parcelOnline && deps.realtimeEnabled !== false) parcelOnline = registerParcelOnline(app, {
-    config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile),
-    account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
-    nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
-  });
+  // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
+  let parcelSafety: ParcelSafety | null = null;
+  if (deps.parcelOnline && deps.realtimeEnabled !== false) {
+    // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
+    const seen = new Map<string, string | null>();
+    parcelSafety = new ParcelSafety(deps.parcelSafety ?? new MemorySafetyStore(async id => seen.get(id) ?? null), deps.now);
+    parcelSafety.seen = (id, name) => seen.set(id, name);
+    parcelOnline = registerParcelOnline(app, {
+      config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile),
+      account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
+      nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
+      safety: parcelSafety!,
+    });
+    registerParcelSafety(app, parcelSafety, accountAuth);
+  }
 
   registerAccounts(app, {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
@@ -443,7 +459,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     closeSessions: async playerId => { online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
-    afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); },
+    afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); },
   }, auth);
 
   // —— 全球城市（SGODOT-136 B0）：公开目录数据，不要求登录。 ——
