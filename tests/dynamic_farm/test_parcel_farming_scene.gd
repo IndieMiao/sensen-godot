@@ -22,7 +22,8 @@ extends SceneTree
 ## C-265: a still field is not redrawn; a change to the save or a carrot's next stage redraws it.
 ## C-307: the entry sends the yard map, kept with the save; ten days on, the entry brings what came up, drawn in its own
 ## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
-## a refresh due while the farm is open is settled on the device as the next entry settles it.
+## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
+## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -34,6 +35,8 @@ const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
+const FarmArt = preload("res://modules/farm/farm_art.gd")
 ## Pixels the quick bar's global rect may sit off its rest after M-16's slide back (C-147). Control only refreshes its
 ## cached global transform when the position moves by more than is_equal_approx (relative 1e-5, about 0.006 px at
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
@@ -136,6 +139,7 @@ func _regrowth() -> void:
 	var wild: Dictionary = farming.farm.get("wild", {})
 	_check(wild.size() >= 20, "regrowth: ten days away bring things up (%d)" % wild.size())
 	_check(farming._wild_items.size() == wild.size() and farming._wild_root.get_child_count() > 0, "regrowth: drawn in their own layer")
+	_regrowth_art(farming, wild)
 	var solid: Dictionary = farming.wild_solid_cells()
 	_check(not solid.is_empty(), "regrowth: some block the way")
 	var blocked := 0
@@ -175,6 +179,46 @@ func _regrowth() -> void:
 	await process_frame
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
 	DirAccess.remove_absolute(own_dir)
+
+## C-345: saplings, young trees and fallen branches are drawn with SEN-C-308's models in FarmArt's vertex-colour material
+## (V-1016), grown trees with the groves' four; a cell keeps its species from sapling to grown tree.
+func _regrowth_art(farming: Node, wild: Dictionary) -> void:
+	var art: Dictionary = WildArt.art()
+	var own := {"sapling": "Sapling", "tree_small": "Young", "twig": "FallenBranch"}
+	var drawn := 0
+	for cell: Vector2i in farming._wild_items:
+		var item: Dictionary = farming._wild_items[cell]
+		if not own.has(item.kind):
+			_check(not item.has("mesh") and item.asset in art[item.kind].ids, "regrowth art: %s keeps %s" % [item.kind, item.asset])
+			continue
+		var pair: Array = farming._wild_drawn.get(cell, [])
+		var batch: MultiMeshInstance3D = pair[0] if pair.size() == 2 else null
+		var mesh: Mesh = batch.multimesh.mesh if batch != null else null
+		var colours = mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR] if mesh != null else null
+		_check(str(item.asset).ends_with(own[item.kind]) and mesh == WildArt.model_record(item.asset).get("mesh")
+			and batch.material_override == FarmArt.material() and FarmArt.material().vertex_color_use_as_albedo
+			and colours is PackedColorArray and not (colours as PackedColorArray).is_empty(),
+			"regrowth art: %s at %s is %s in vertex colours" % [item.kind, cell, item.asset])
+		drawn += 1
+	_check(drawn > 0, "regrowth art: some saplings, young trees or branches came up (%d)" % drawn)
+	# Every species from sapling to grown tree, on the same cells: one species per cell; a young tree blocks, a sapling not.
+	var cells := []
+	for key: String in wild: cells.append(key)
+	var species_ok := true
+	var stages := {}
+	for kind: String in ["sapling", "tree_small", "tree_big"]:
+		var one := {}
+		for key: String in cells: one[key] = {"k": kind, "at": 0}
+		for item: Dictionary in WildArt.layout(one, scene._walk, farming.rules.regrow):
+			stages[item.cell] = stages.get(item.cell, []) + [art[kind].ids.find(item.asset)]
+			if kind == "tree_small": species_ok = species_ok and bool(item.collision_proxy.solid)
+			if kind == "sapling": species_ok = species_ok and not bool(item.collision_proxy.solid)
+	var seen := {}
+	for cell: Vector2i in stages:
+		var picks: Array = stages[cell]
+		species_ok = species_ok and picks.size() == 3 and picks[0] >= 0 and picks[0] == picks[1] and picks[1] == picks[2]
+		if not picks.is_empty(): seen[picks[0]] = true
+	_check(species_ok and seen.size() == 4, "regrowth art: a cell's tree is one species at every stage, all four come up (%d)" % seen.size())
 
 func _store() -> RefCounted:
 	var store := LocalStore.new(raw.block_id, dir)
