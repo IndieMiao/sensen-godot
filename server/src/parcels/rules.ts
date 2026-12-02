@@ -128,6 +128,14 @@ export interface EconomyRules {
     /** 采过后按服务端时间多少秒重新可采。 */
     respawn_seconds: number;
     sources: Record<string, GatherSource>;
+    /**
+     * C-37：服务端有地块几何时，采集命令里玩家站的位置离物件所在格中心最多几米（0.5–50）。客户端在离物件模型外框 1.2 米内
+     * 才发采集（parcel_farming.gd GATHER_REACH_M），外框角离所在格中心最远约 2.6 米（r8 起步区 63 块地实测），所以默认 5。
+     * 不写不限距离。
+     */
+    reach_m?: number;
+    /** C-37：服务端有地块几何时，不带位置的采集（旧客户端）拒绝（NO_POSITION）；不写或 false 时不带位置照收。 */
+    require_position?: boolean;
   };
   blueprints: Record<string, BlueprintRule>;
   /** C-290：清理院子杂物的掉落，键是核心区障碍物的 role；没有这一项（或没有这一类）等于清了不给东西、按 energy.costs.clear_obstacle 收体力。 */
@@ -337,6 +345,9 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
   const g = e!.gather;
   if (!isMap(g) || !isId(g.recipe_version) || !count(g.respawn_seconds, 1, 30 * 24 * 3600) || !isMap(g.sources) || !Object.keys(g.sources).length)
     fail('economy.gather 不对');
+  if (g.reach_m !== undefined && !(typeof g.reach_m === 'number' && Number.isFinite(g.reach_m) && g.reach_m >= 0.5 && g.reach_m <= 50))
+    fail('economy.gather.reach_m 要在 0.5–50 米');
+  if (g.require_position !== undefined && typeof g.require_position !== 'boolean') fail('economy.gather.require_position 要是 true 或 false');
   const models = new Set<string>();
   for (const [kind, src] of Object.entries(g.sources)) {
     if (!isId(kind) || !isMap(src) || !isId(src.item) || !count(src.amount, 1, 99) || !count(src.max_objects, 1, 1000)

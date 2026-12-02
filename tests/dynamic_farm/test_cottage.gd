@@ -15,6 +15,9 @@ extends SceneTree
 ## C-353 (SEN-C-294 R2 as C-302's farm bag): the bag has the farm's hero and `Items · Blueprints` tabs; Items holds no
 ## blueprints; Blueprints is the farm's blueprint book page where nothing is placed (a card that could be placed says
 ## `Place outdoors`, greyed; no Arrange); the Bag end opens Items; the quick bar stays the Bag end alone (LOCK-07).
+## C-358: the Blueprints page names materials by the farm's name table passed in at the door (as the farm's book); the
+## Items slots carry the farm's new-item dot by its record (an item whose count grew since a bag was last opened, on the
+## farm or here), gone on the next opening; every count lies inside its slot, a two-digit one off the panel's edge.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_cottage.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -400,9 +403,17 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	farm.bag = {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 12, "crop_carrot": 2}
 	store._save(farm, int(read.farm_version))
 	read = store.read()
+	# C-358: the farm's name table (a name the server's content gives Timber that KitchenCopy does not know) and a seen
+	# record where Stone grew (10 → 12) and the carrot came since.
+	var names := {"wood": "Oak Timber"}
+	var seen_path := DIR.path_join("bag_seen.json")
+	var seen_file := FileAccess.open(seen_path, FileAccess.WRITE)
+	seen_file.store_string(JSON.stringify({PARCEL: {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 10}}))
+	seen_file.close()
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
 	room.setup({"store": store, "parcel_id": PARCEL, "farm": read.farm, "farm_version": int(read.farm_version),
-		"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0)})
+		"clock_offset": int(store.now_ms.call()) - int(Time.get_unix_time_from_system() * 1000.0), "item_names": names})
+	room.bag_seen_path = seen_path
 	router.stack.append(room)
 	root.add_child(room)
 	for i in 6: await process_frame
@@ -421,6 +432,18 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	var ids := _slot_ids(grid)
 	_check(ids.has("wood") and ids.has("crop_carrot") and not ids.has("blueprint_well") and not ids.has("blueprint_barn"),
 		"Items: the materials and the crop, not the blueprints (%s)" % [ids])
+	var dotted := ids.filter(func(id: String) -> bool: return (room._bag_slots[id] as UiBagSlot).is_new)
+	dotted.sort()
+	_check(dotted == ["crop_carrot", "stone"], "C-358: the farm's new-item dot on what grew or came since (%s)" % [dotted])
+	await _wait_for(func(): return bag.frame.scale.is_equal_approx(Vector2.ONE) and bag.frame.modulate.a >= 1.0, 3.0)
+	var frame: Rect2 = bag.frame.get_global_rect()
+	var outside := []
+	for id: String in room._bag_slots:
+		var slot: UiBagSlot = room._bag_slots[id]
+		var count: Rect2 = slot._qty.get_global_rect()
+		if not slot.get_global_rect().grow(0.01).encloses(count) or frame.end.x - count.end.x < UiTokens.SIZE_PANEL_PAD - 0.01:
+			outside.append("%s %s" % [slot._qty.text, count])
+	_check(outside.is_empty() and room._bag_slots.stone._qty.text == "x12", "C-358: every count inside its slot, x12 too (%s)" % [outside])
 	tabs.tab(1).pressed.emit()
 	for i in 2: await process_frame
 	var page: Control = room.blueprint_page
@@ -432,7 +455,11 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	var well: UiCommandButton = page.keys.get("well")
 	var barn: UiCommandButton = page.keys.get("barn")
 	_check(well != null and well.reason == "Place outdoors", "the well, placeable on the farm: Place outdoors (%s)" % (well.reason if well else "none"))
-	_check(barn != null and barn.reason == "Need 15 more Timber", "the barn keeps its gap (%s)" % (barn.reason if barn else "none"))
+	_check(barn != null and barn.reason == "Need 15 more Oak Timber", "the barn keeps its gap, Timber named by the farm's table (%s)" % (barn.reason if barn else "none"))
+	var barn_entry: Dictionary = page.entries.filter(func(e): return e.type == "barn")[0]
+	var materials: Array = barn_entry.materials.map(func(m): return m.name)
+	_check(materials == ["Oak Timber", "Stone"] and room.item_name("stone") == "Stone",
+		"C-358: the barn's materials by the farm's table, the rest as the farm names them (%s)" % [materials])
 	_check(page.arrange_key == null, "no Arrange indoors")
 	var asked := []
 	page.place_requested.connect(func(t: String): asked.append(t))
@@ -448,6 +475,11 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	room.open_bag("", room.TAB_BLUEPRINTS)
 	for i in 2: await process_frame
 	_check(room.bag_tab == room.TAB_BLUEPRINTS and room.blueprint_page != null, "open_bag on Blueprints")
+	room.show_bag_tab(room.TAB_ITEMS)
+	_check(room._bag_slots.values().all(func(slot: UiBagSlot) -> bool: return not slot.is_new), "C-358: opened again, no dots")
+	var recorded = JSON.parse_string(FileAccess.get_file_as_string(seen_path))
+	_check(recorded is Dictionary and recorded.get(PARCEL, {}).get("stone") == 12.0 and recorded.get(PARCEL, {}).get("crop_carrot") == 2.0,
+		"C-358: the bag's counts recorded in the farm's record for this parcel (%s)" % [recorded])
 	room.close_bag()
 	var pops: int = router.pops
 	room.leave()

@@ -158,6 +158,7 @@ func _run() -> void:
 		"its controls are in, the Energy chip in the top bar")
 	own.queue_free()
 	await process_frame
+	await _test_slow_save(raw, dir)
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("STAGED_BUILD_TESTS checks=%d failures=%d" % [checks, failures])
@@ -166,7 +167,7 @@ func _run() -> void:
 ## C-300: the layout started ahead as the parcel's data is read (farm_layout_job.gd) is taken by the parcel's scene for
 ## that farm, the same parcel as built directly; one for another farm is not; one never taken is freed once done, its
 ## nodes with it. The host starts it as it opens and drops it if it goes before its scene took it. A layout asked for
-## before the scene has loaded starts then (test_map_travel), or when the scene takes it (_test_pending_taken).
+## before the scene has loaded starts then (test_map_travel), or when the scene takes it (below).
 func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	var Job: GDScript = _farm.LayoutJob
 	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
@@ -283,6 +284,57 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	await _until_up(failed)
 	_check(failed._failed and errors == ["Unsupported dynamic farm data version."], "and fails as before (%s)" % str(errors))
 	failed.queue_free()
+
+## C-304: one's own farm through the host, its save slow (qa_save_delay_ms): up, still loading, the host's layer offers
+## Back to map after its back_after_ms; pressed, the host goes and the farm with it, its save never asked for, and the
+## held-back read does not come back to the gone farm. The same farm with its save in time never offers it.
+func _test_slow_save(raw: Dictionary, dir: String) -> void:
+	var farming: GDScript = load("res://scenes/dynamic_farm/parcel_farming.gd")
+	ProjectSettings.set_setting(farming.SAVE_DELAY_SETTING, 1500)
+	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))
+	var host: Node3D = load("res://scenes/dynamic_farm/dynamic_farm_host.tscn").instantiate()
+	host.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true, "farm_store": store})
+	host.back_after_ms = 300
+	var closed := [false]
+	host.closed.connect(func(_context): closed[0] = true)
+	root.add_child(host)
+	var frames := 0
+	while not (host._loading != null and host._loading.close_button.visible) and frames < 3000:
+		await process_frame
+		frames += 1
+	var view: Node3D = host._view
+	_check(host._state == "ready" and is_instance_valid(view) and view._ready_sent and view.loading()
+		and not view._farming.loaded(), "C-304: the save slow, the farm is up but still loading under the layer")
+	_check(host._loading != null and host._loading.close_button.visible and host._loading.close_button.text == "Back to map",
+		"C-304: Back to map shows on the layer")
+	_check(store.enters == 0, "C-304: the held-back save has not been asked for yet (%d)" % store.enters)
+	var farming_node: Node = view._farming
+	host._loading.close_button.pressed.emit()
+	await process_frame
+	await process_frame
+	_check(closed[0], "C-304: Back to map leaves for the map")
+	host.queue_free()
+	await process_frame
+	_check(not is_instance_valid(view) and not is_instance_valid(farming_node), "C-304: the farm goes with the host")
+	var waited := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - waited < 1800: await process_frame
+	_check(store.enters == 0, "C-304: the held-back read never reaches the gone farm (%d)" % store.enters)
+	ProjectSettings.set_setting(farming.SAVE_DELAY_SETTING, null)
+	# The save in time: the farm comes up with it and the layer goes, the button never shown.
+	var quick: Node3D = load("res://scenes/dynamic_farm/dynamic_farm_host.tscn").instantiate()
+	quick.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "own_parcel": true,
+		"farm_store": CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))})
+	quick.back_after_ms = 300
+	root.add_child(quick)
+	var offered := false
+	frames = 0
+	while (quick._state != "ready" or quick._loading != null) and frames < 3000:
+		if quick._loading != null and quick._loading.close_button.visible: offered = true
+		await process_frame
+		frames += 1
+	_check(quick._state == "ready" and quick._loading == null and quick._view._farming.loaded() and not offered,
+		"C-304: its save in time, the farm opens and Back to map never shows")
+	quick.queue_free()
 	await process_frame
 
 ## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
