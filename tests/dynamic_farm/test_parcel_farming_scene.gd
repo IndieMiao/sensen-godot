@@ -25,12 +25,13 @@ extends SceneTree
 ## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
 ## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
 ## Run in the private preview project (README), optionally
-## with `-- <farm.json>`; without it the synthetic fixture parcel is used.
+## with `-- <farm.json> ...` (CI passes the r4 fixtures): the first file is used; default p-3139010, the parcel CI runs
+## (C-357: the synthetic fixture's whole grid is walking reserve, so nothing wild stands round its yard for C-287 to teach).
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
+const DEFAULT_FARM := "res://tests/dynamic_farm/fixtures/r4/p-3139010.json"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
-const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
@@ -102,7 +103,7 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	raw = JSON.parse_string(FileAccess.get_file_as_string(args[0])) if not args.is_empty() else Fixture.farm()
+	raw = JSON.parse_string(FileAccess.get_file_as_string(args[0] if not args.is_empty() else DEFAULT_FARM))
 	dir = "user://test_parcel_farming_scene_%d" % Time.get_ticks_usec()
 	await _first_visit()
 	await _reopen()
@@ -972,7 +973,6 @@ func _stand_by(farming: Node, index: int) -> bool:
 ## held key gathers it: the gain floats up, and the step is done (quiet again while the carrot grows). The player is put
 ## back where they stood.
 func _gather_taught(farming: Node) -> void:
-	print("DEBUG_GATHER step=%s raw=%s stage=%s gathered=%s gatherables=%d" % [farming.tip_step, farming.Guide.step(farming.farm, farming.server_now()), farming.Guide.stage(farming.farm, farming.server_now()), farming.farm.get("gathered"), farming.gatherables.size()])
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	var marked := int(farming.guide_target.get("object", -1))
 	_check(marked >= 0 and str(farming.gatherables[marked].kind) in ["tree", "rock"], "C-287: the guide marks a tree or a rock (%s)" % [farming.guide_target])

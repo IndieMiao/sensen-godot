@@ -12,7 +12,8 @@ import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
 import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, SPATIAL_COMMANDS, welcome, withEconomy, type FarmOutcome } from './farm.js';
 import { GeometryUnavailable, type ParcelGeometry, type ParcelGeometrySource } from './geometry.js';
-import { parseYard } from './regrow.js';
+import { parseYard, type YardMap } from './regrow.js';
+import { planYard, type YardRecipe } from './yard.js';
 import { castView } from './fishing.js';
 import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
@@ -39,6 +40,11 @@ export interface ParcelRouteDeps {
    * 正式服务（index.ts）总是传；不传（旧测试、没接数据集的 QA 服务）时与以前一样，用客户端报的中心点、不做几何校验。
    */
   geometry?: ParcelGeometrySource;
+  /**
+   * C-354：院子原有杂物的配方（yard.ts，assets/farm/data/dynamic_farm_yard.json）。有 geometry 时必须传：服务端按几何自己摆
+   * 院子杂物，进农场时存进存档、放建筑、开垦和清杂物按它；客户端报的 yard 只核格式、不再采用。
+   */
+  yardRecipe?: YardRecipe;
 }
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
@@ -101,6 +107,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   const now = deps.now;
   const analytics = deps.analytics ?? NO_ANALYTICS;
   const castSeed = deps.castSeed ?? randomCastSeed;
+  if (deps.geometry && !deps.yardRecipe) throw new Error('parcel routes: geometry needs yardRecipe (C-354)');
   const parcelView = (p: OwnedParcel) => ({
     community_id: p.community_id, layer: p.layer, parcel_id: p.parcel_id, dataset_version: p.dataset_version,
     center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p, now()),
@@ -239,6 +246,9 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
    * C-209：同一次写入里拆掉 C-202 之前的旧牛棚并退还（retireDraftBuildings），退的东西不算进 gift。
    * C-307：请求体可带 yard（院子格局，regrow.ts）：和这次写入后认领所在的数据集一致（dataset_version 就是它）时存进存档，
    * 和存档里的不一样才换；同一次写入里把资源刷新和空耕地退回补到现在（settleFarm）。不成形的 yard 400 SCHEMA。
+   * C-354：有地块几何时不再采用请求里的 yard（仍核格式），存的是服务端按这次写入后认领所在数据集的几何自己摆的（yard.ts），
+   * 只在请求带了 yard 或存档里已有格局时存（不报格局的旧客户端存档不刷新，C-307）；取不到几何（503 那种故障）或数据集里没有
+   * 这块地时这次不动存档里的格局，下次进入再换。没有几何来源时与以前一样。
    */
   app.post('/v1/parcels/mine/enter', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
@@ -251,18 +261,32 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const at = now();
     // C-37：换到的数据集里要有这块地才换（有地块几何时先查好；查不到这次不换，下次进入再试）。
     let rebaseTo: string | null = null;
-    if (want !== undefined && deps.geometry?.covers(want)) {
-      const own = await deps.store.mine(p.id);
-      if (own && own.dataset_version !== want && isNewerDataset(deps.rules, own.dataset_version, want)) {
+    /** C-354：这次写入后认领所在数据集的几何，用来存服务端摆的院子格局；取不到为 null。 */
+    let landed: ParcelGeometry | null = null;
+    const geo = deps.geometry;
+    const own = geo ? await deps.store.mine(p.id) : null;
+    if (geo && own) {
+      let to = own.dataset_version;
+      if (want !== undefined && geo.covers(want) && own.dataset_version !== want && isNewerDataset(deps.rules, own.dataset_version, want)) {
         try {
-          if (await deps.geometry.parcel(want, own.parcel_id)) rebaseTo = own.parcel_id;
+          const there = await geo.parcel(want, own.parcel_id);
+          if (there) { rebaseTo = own.parcel_id; to = want; landed = there; }
           else req.log.warn({ parcel_id: own.parcel_id, to: want }, 'parcel not in the newer dataset, not rebased');
         } catch (e) {
           if (!(e instanceof GeometryUnavailable)) throw e;
           req.log.warn({ err: e.message }, 'parcel geometry unavailable, not rebased this time');
         }
       }
+      if (!landed && geo.covers(to)) {
+        try {
+          landed = await geo.parcel(to, own.parcel_id);
+        } catch (e) {
+          if (!(e instanceof GeometryUnavailable)) throw e;
+          req.log.warn({ err: e.message }, 'parcel geometry unavailable, yard kept this time');
+        }
+      }
     }
+    const serverYard: YardMap | null = landed ? planYard(landed, deps.yardRecipe!) : null;
     let rebased = null as { from: string; buildings: number; cleared: number; tilled: number; crops: number } | null;
     let gift: Record<string, number> = {};
     const out = await deps.store.enter(p.id, parcel => {
@@ -284,10 +308,14 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       const topped = grant(deps.rules, gifted ?? farm, at);
       if (topped) for (const [id, n] of Object.entries(topped.gift)) gift[id] = (gift[id] ?? 0) + n;
       // C-307：格局按这次的数据集存；刷新和空耕地退回补到现在。
+      // C-354：有地块几何时只存服务端摆的（几何就是这次写入后这块地所在数据集的那一份才存），客户端报的不用；而且只在这次报了
+      // 格局（0.4.8 起的客户端）或存档里已有格局时存，0.4.7 及更早的客户端不报，存档照旧没有格局、不刷新（C-307）。
       const settled = withEconomy(topped?.state ?? gifted ?? farm);
       let regrown = false;
-      if (yard && dataset === want && JSON.stringify(settled.yard) !== JSON.stringify(yard)) {
-        settled.yard = yard;
+      const keep = geo ? (landed && dataset === landed.dataset_version && parcel.parcel_id === landed.parcel_id && (yard || settled.yard) ? serverYard : null)
+        : yard && dataset === want ? yard : null;
+      if (keep && JSON.stringify(settled.yard) !== JSON.stringify(keep)) {
+        settled.yard = parseYard(keep)!;
         regrown = true;
       }
       if (settleFarm(deps.rules, settled, at, parcel.parcel_id, parcel.claimed_at)) regrown = true;
@@ -304,9 +332,10 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
    * 地块内命令：{base_version, commands:[...]}，整批成功才写入，版本不符返回当前状态。
    * 同一请求重发（或同时发多次）时只有第一次的 base_version 对得上，其余 409，不会重复加钱或重复发放（C-58）。
    * 采集的“是否自家地块”按行锁内那一行的 parcel_id 判断，不看请求体。
-   * C-37：批里有放建筑、挪建筑、开垦或外围采集时，先取这块地的几何（取不到 503 GEOMETRY_UNAVAILABLE，地块不在它的数据集里
+   * C-37：批里有放建筑、挪建筑、开垦、外围采集或清院子杂物（C-354）时，先取这块地的几何（取不到 503 GEOMETRY_UNAVAILABLE，地块不在它的数据集里
    * 422 UNKNOWN_PARCEL），按它校验（farm.ts）。取几何和行锁之间地块换了数据集的，整批 422 PARCEL_CHANGED，客户端按回的状态重来。
-   * 停在已下线数据集（r4）上的旧地块没有几何，与以前一样。
+   * C-354（Q-583）：停在已下线数据集（r4）上的旧地块没有几何，批里这几类命令 422 DATASET_RETIRED（按行锁内那一行的数据集），
+   * 其它命令照旧。
    */
   app.post('/v1/parcels/mine/commands', { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
@@ -334,7 +363,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel): FarmOutcome => {
       if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
-      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, claimed_at: parcel.claimed_at, geometry });
+      return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, claimed_at: parcel.claimed_at,
+        geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false });
     }, at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });

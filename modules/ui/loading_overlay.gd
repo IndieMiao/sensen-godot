@@ -60,13 +60,30 @@ func _ready() -> void:
 func _text(source: String) -> String:
 	return source if english else L10n.text(source)
 
+## C-304: a way out while the scene behind is still loading: the button shows under the moving bar, and only it takes
+## touches (the scene behind the layer still gets none).
+var _back_offered := false
+func offer_back(text: String) -> void:
+	close_button.text = _text(text)
+	_back_offered = true
+	close_button.show()
+
 func failed() -> void:
+	_back_offered = false
 	message.text = _text("Could not open this place")
 	progress.hide()
 	close_button.show()
 
 func _input(event: InputEvent) -> void:
+	if takes(event):
+		get_viewport().set_input_as_handled()
+
+## Whether the layer keeps `event` from what is behind it: everything while it only loads; with Back offered (C-304)
+## all but touches on the button; once failed, keys.
+func takes(event: InputEvent) -> bool:
+	if _back_offered and close_button.visible:
+		var pointer := event is InputEventMouse or event is InputEventScreenTouch or event is InputEventScreenDrag
+		return not pointer or not close_button.get_global_rect().has_point(event.position)
 	if not close_button.visible:
-		get_viewport().set_input_as_handled()
-	elif event is InputEventKey:
-		get_viewport().set_input_as_handled()
+		return true
+	return event is InputEventKey
