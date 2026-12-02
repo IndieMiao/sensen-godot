@@ -101,5 +101,10 @@ func set_parcel_building_highlight(generation: int, _key: String, _parcel_id := 
 func set_starter_zone(_generation: int, _zone_json: String) -> void:
 	pass
 
+## C-314 dynamic farm map miniatures (`{"parcels":[{"block_id", "parts":[[model, lng, lat, yaw, [sx, sy, sz], lift]]}]}`):
+## the tilted map's model layer. Bridges without it show the parcels' 3D buildings as before.
+func set_parcel_miniatures(_generation: int, _miniatures_json: String) -> void:
+	pass
+
 func clear_parcel_layers(_generation: int) -> void:
 	pass

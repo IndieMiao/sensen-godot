@@ -315,6 +315,12 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
         runOnUiThread { parcelController?.setStarterZone(generation, zoneJson) }
     }
 
+    /** C-314: the tilted map's parcel miniatures (parts already placed by Godot, see ParcelPayload.miniatures). */
+    @UsedByGodot
+    fun setParcelMiniatures(generation: Long, miniaturesJson: String) {
+        runOnUiThread { parcelController?.setMiniatures(generation, miniaturesJson) }
+    }
+
     @UsedByGodot
     fun clearParcelLayers(generation: Long) {
         runOnUiThread { parcelController?.clear(generation) }

@@ -3,6 +3,7 @@ extends RefCounted
 ## Results are flat dictionaries: {ok, status, code, ...}. HTTP/transport details never leave this file.
 const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
+const Miniatures := preload("res://modules/dynamic_farm/map/parcel_miniatures.gd")
 const MAX_IDS := 200
 const MAX_BBOX_SPAN := 0.25
 var client: ApiClient
@@ -26,6 +27,7 @@ func owners(ids: Array) -> Dictionary:
 	return _owners(await _call("GET", "/parcels?dataset_version=%s&ids=%s" % [dataset.uri_encode(), ",".join(wanted)]), false)
 
 ## Claimed parcels inside [west, south, east, north]; unlisted parcels there are unclaimed unless truncated.
+## C-312: each row may carry `mini` (clearing tier and main buildings, C-314's map miniatures); a malformed one is left out.
 func owners_in(bbox: Array) -> Dictionary:
 	if bbox.size() != 4 or float(bbox[2]) - float(bbox[0]) > MAX_BBOX_SPAN or float(bbox[3]) - float(bbox[1]) > MAX_BBOX_SPAN:
 		return {"ok": false, "status": 0, "code": "SCHEMA"}
@@ -84,6 +86,8 @@ func _owners(r: Dictionary, area: bool) -> Dictionary:
 		if not row is Dictionary or not Contract.valid_id(row.get("parcel_id")) or not row.get("owner") in ["mine", "other", "none"]: continue
 		var nickname = row.get("nickname")
 		rows[row.parcel_id] = {"owner": row.owner, "nickname": nickname if nickname is String else ""}
+		var mini := Miniatures.parse_mini(row.get("mini")) if area else {}
+		if not mini.is_empty(): rows[row.parcel_id]["mini"] = mini
 	return {"ok": true, "status": r.status, "code": "", "owners": rows, "truncated": area and r.json.get("truncated") == true}
 
 func _call(method: String, path: String, body: Variant = null) -> Dictionary:

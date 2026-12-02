@@ -38,11 +38,15 @@ extends Control
 ## round profile key at the bottom left is gone) and Sign out is the last thing in the profile's Settings; the map is
 ## the first page, so it has no Back key and Android Back asks QUIT_ASK before leaving; the locate key is the same dark
 ## glass key as My home (LOCK-24: its look only; where it is and what it does are unchanged).
+## C-314 (SEN-C-303#3, docs/plans/C-314.md): tilted, every claimed parcel the server sent a C-312 `mini` for stands as a
+## miniature of its farm (the C-313 parts) in place of its 3D building; nothing changes flat, nor for parcels nobody owns.
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
 const Claims := preload("res://modules/dynamic_farm/map/claim_controller.gd")
 const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
+## C-314: the claimed parcels' miniatures on the tilted map (parcel_miniatures.gd).
+const Miniatures := preload("res://modules/dynamic_farm/map/parcel_miniatures.gd")
 const FakeParcelServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
 const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const AndroidBridge := preload("res://scenes/map_poc/map_bridge_android.gd")
@@ -136,6 +140,7 @@ const CHOOSE_PREVIEW := "Choose a parcel to preview."
 static var _fake_server: RefCounted
 var _selector: Node
 var _claims: Node
+var _minis: Node
 var _camera: Control
 var _bridge: MapBridge
 var _hud: Control
@@ -249,6 +254,8 @@ func _ready() -> void:
 	_claims.claimed.connect(_celebrate)
 	_claims.reselect = bool(ProjectSettings.get_setting("sensen/dynamic_farm/reselect", false))
 	_claims.changed.connect(_render); add_child(_claims)
+	_minis = Miniatures.new(); _minis.api = api; _minis.bridge = _bridge; _minis.selector = _selector
+	_minis.configure(parser.data); add_child(_minis)
 	_selector.candidates_found.connect(_show_candidates)
 	_selector.farm_ready.connect(_open_host)
 	_camera.tapped.connect(_on_map_tap)
@@ -578,6 +585,7 @@ func _render() -> void:
 	if _selector.generation > 0: _claims.show_zone(_selector.generation) # Before the parcel layers load (C-130 V-362).
 	if _selector.map_ready and _selector.generation > 0:
 		_claims.attach(_selector.generation, id)
+		if _minis != null: _minis.sync(_selector.generation, _claims, id) # The view's centre only on area reads (recenter).
 		if _area_generation != _selector.generation:
 			_area_generation = _selector.generation; _area_timer.start(0.1)
 	var state: String = _claims.status(id)
@@ -861,6 +869,7 @@ func _gate_map(notice := "") -> void:
 	if _camera != null: _camera.stop()
 	if _selector != null: _selector.pause() # clears the parcel layers and hides the native map
 	if _claims != null: _claims.pause(); _claims.forget()
+	if _minis != null: _minis.pause()
 	if _entry != null: _entry.close_card()
 	if _pier != null: _pier.close_card()
 	if not await _sign_in_gate(notice): return
@@ -1190,6 +1199,7 @@ func _refresh_area() -> void:
 	if _selector == null or _suspended or not _selector.map_ready or _selector.manifest.is_empty(): return
 	if _camera.zoom < float(_selector.manifest.native_map.get("minzoom", 16)): return
 	_claims.refresh_area(area_bbox(_camera))
+	if _minis != null: _minis.recenter(_camera.center) # With more parts than allowed, the nearest are shown.
 
 ## The ground the camera sees as [west, south, east, north]. Tilted, the far edge reaches towards the horizon, so the
 ## box is held to the claim API's span around the centre (the near parcels, where the buildings are drawn).
@@ -1262,6 +1272,7 @@ func _suspend_map(committing_preview: bool) -> void:
 		_surface_opaque_requested = _bridge.set_godot_surface_opaque(true)
 	if _selector != null: _selector.pause()
 	if _claims != null: _claims.pause()
+	if _minis != null: _minis.pause()
 	_hud.hide(); process_mode = Node.PROCESS_MODE_DISABLED
 	_record_presentation("covered", _presentation_epoch)
 

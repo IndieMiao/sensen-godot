@@ -330,6 +330,16 @@ the real scenery, obstacles and house to the walker and floods a 0.2 m lattice f
 cell outside the footprint is lost. With the walls alone, approaches from 16 directions stop with the body 0–4 cm from
 the wall outline (never inside), and a push 6° into each face keeps sliding along it.
 
+## Map miniatures (C-314)
+
+`test_parcel_miniatures.gd` checks `parcel_miniatures.gd`: UTM 10N back to lng/lat against the generator's
+`toUtm`, the C-312 `mini` rows (claim_api keeps a valid one, an id read keeps the last one), a farm JSON's frame
+(origin, turn, real cell size, core box), the parts (base over the core box, each building on its footprint cells and
+turned as in the farm, the real r8 farm p-0132028's numbers), the controller (farm reads selected-first and at most
+four at once, the part limit nearest-first, retries, older releases, nothing resent unchanged) and C-286's first home
+with miniatures around (offered houses never become miniatures, ring and hint stay, the claim is celebrated, the camera
+does not move). Fake bridges only: not Mapbox rendering. See `docs/plans/C-314.md`.
+
 ## First-home claim (C-32)
 
 `test_claim_controller.gd` runs the claim flow against `fake_parcel_server.gd`, an

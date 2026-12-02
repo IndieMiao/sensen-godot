@@ -12,6 +12,8 @@ var claims := {} # parcel_id -> {player, center}
 ## C-130 starter zone as the server would publish it ({} = switched off): claims by a player without a parcel
 ## outside `zone.parcel_ids` are refused with 403 OUTSIDE_STARTER_ZONE, as on the server.
 var zone := {}
+## C-312 `mini` per claimed parcel ({tier, buildings}), sent with area reads as the server does; none by default.
+var minis := {}
 var _seeded := {}
 
 func client(token := "fake-a") -> ApiClient:
@@ -69,7 +71,9 @@ func _owners(player: String, query: Dictionary) -> ApiClient.Response:
 			_seed(id)
 			rows.append(_owner(player, id))
 	else:
-		for id in claims: rows.append(_owner(player, id))
+		for id in claims:
+			rows.append(_owner(player, id))
+			if minis.has(id): rows[-1]["mini"] = minis[id] # C-312: area reads only.
 	return _reply(200, {"parcels": rows})
 
 func _owner(player: String, id: String) -> Dictionary:

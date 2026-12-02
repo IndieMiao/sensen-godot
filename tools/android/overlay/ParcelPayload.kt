@@ -19,6 +19,9 @@ internal data class ParcelSourceConfig(
 internal data class StarterZoneMarker(
     val ring: List<Pair<Double, Double>>, val lineColor: String, val lineWidth: Double, val maskColor: String, val maskOpacity: Double,
 )
+/** C-314: one part of a parcel's miniature, already placed by Godot (parcel_miniatures.gd). */
+internal data class MiniaturePart(val model: String, val lng: Double, val lat: Double, val yaw: Double, val scale: List<Double>, val lift: Double)
+internal data class ParcelMiniature(val id: String, val parts: List<MiniaturePart>)
 internal object ParcelPayload {
     const val EMPTY_COLLECTION = "{\"type\":\"FeatureCollection\",\"features\":[]}"
     private val idPattern = Regex("p-[A-Za-z0-9._:*-]{1,126}")
@@ -270,6 +273,77 @@ internal object ParcelPayload {
             i > buildings && layer.second == "symbol" && !layer.first.startsWith("gensen-") && hasText(layer.first)
         }?.value?.first
     }
+
+    // C-314 (SEN-C-200 3b/3c, owner SEN-C-303#3): the claimed parcels' miniatures, put together in Godot
+    // (parcel_miniatures.gd) from the owner-approved C-313 parts and drawn by one Mapbox model layer while the map is tilted.
+    /** The C-313 parts, packaged as Android assets `gensen_mini_<name>.glb` by tools/android/setup_android_build.sh. */
+    val MINIATURE_MODELS = listOf("base_1", "base_2", "base_3", "cottage", "coop", "barn", "sheep_pen")
+    fun miniatureAsset(name: String) = "gensen_mini_$name.glb"
+    fun miniatureModelId(name: String) = "gensen-mini-$name"
+    /** At most this many parts in one batch (Godot sends at most its configurable max_parts, 2000 at the very most). */
+    const val MAX_MINIATURE_PARTS = 4000
+    /**
+     * `{"parcels":[{"block_id","parts":[[model, lng, lat, yaw, [sx, sy, sz], lift], …]}]}`. Yaw is Mapbox's model-rotation
+     * z in degrees, scale its model-scale, lift metres above the ground (a building on its base's deck). Anything malformed
+     * refuses the whole batch, so a bad one never half-draws.
+     */
+    fun miniatures(raw: String): List<ParcelMiniature> {
+        require(raw.length <= 2 * 1024 * 1024)
+        val list = JsonParser.parseString(raw).asJsonObject.getAsJsonArray("parcels")
+        require(list.size() <= 3000)
+        val seen = mutableSetOf<String>()
+        var total = 0
+        return list.map { entry ->
+            val item = entry.asJsonObject
+            val id = item.get("block_id").let { require(it.isJsonPrimitive && it.asJsonPrimitive.isString); it.asString }
+            require(validId(id) && seen.add(id))
+            val parts = item.getAsJsonArray("parts")
+            require(parts.size() in 1..17)
+            total += parts.size(); require(total <= MAX_MINIATURE_PARTS)
+            ParcelMiniature(id, parts.map { p ->
+                val part = p.asJsonArray
+                require(part.size() == 6)
+                fun number(i: Int, range: ClosedFloatingPointRange<Double>) = part[i].also { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber) }
+                    .asDouble.also { require(it.isFinite() && it in range) }
+                val model = part[0].also { require(it.isJsonPrimitive && it.asJsonPrimitive.isString) }.asString
+                require(model in MINIATURE_MODELS)
+                val scale = part[4].asJsonArray.also { require(it.size() == 3) }.map {
+                    require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber); it.asDouble.also { s -> require(s.isFinite() && s > 0.0 && s <= 100.0) }
+                }
+                MiniaturePart(model, number(1, -180.0..180.0), number(2, -85.0..85.0), number(3, -360.0..360.0), scale, number(5, 0.0..50.0))
+            })
+        }
+    }
+    /** The model layer's source: one point per part, its model id and transform as properties the layer reads. */
+    fun miniatureGeoJson(list: List<ParcelMiniature>): String = JsonObject().apply {
+        addProperty("type", "FeatureCollection")
+        add("features", JsonArray().apply {
+            for (parcel in list) for (part in parcel.parts) add(JsonObject().apply {
+                addProperty("type", "Feature")
+                add("properties", JsonObject().apply {
+                    addProperty("block_id", parcel.id); addProperty("model", miniatureModelId(part.model))
+                    add("rotation", JsonArray().apply { add(0.0); add(0.0); add(part.yaw) })
+                    add("scale", JsonArray().apply { part.scale.forEach { add(it) } })
+                    add("translation", JsonArray().apply { add(0.0); add(0.0); add(part.lift) })
+                })
+                add("geometry", JsonObject().apply {
+                    addProperty("type", "Point"); add("coordinates", JsonArray().apply { add(part.lng); add(part.lat) })
+                })
+            })
+        })
+    }.toString()
+    /** The model layer: each point's own model and transform. No shadows (SEN-C-200 F), lit like the 3D buildings. */
+    fun miniatureLayer(id: String, source: String, minZoom: Double): String =
+        """{"id":"$id","type":"model","source":"$source","minzoom":$minZoom,"layout":{"visibility":"none","model-id":["get","model"]},""" +
+            """"paint":{"model-type":"common-3d","model-rotation":["array","number",3,["get","rotation"]],"model-scale":["array","number",3,["get","scale"]],""" +
+            """"model-translation":["array","number",3,["get","translation"]],"model-opacity":1,"model-cast-shadows":false,"model-receive-shadows":false}}"""
+    /** filter of the 3D building layer: a parcel shown as a miniature has no 3D building of its own. */
+    fun withoutMiniatures(ids: Collection<String>): String = JsonArray().apply {
+        add("!"); add(JsonArray().apply {
+            add("in"); add(JsonArray().apply { add("get"); add("block_id") })
+            add(JsonArray().apply { add("literal"); add(JsonArray().apply { ids.filter { validId(it) }.forEach { add(it) } }) })
+        })
+    }.toString()
 
     /** C-130 (C-129#6): drawn under the DataSF buildings at the parcel zooms, so the visible building is the DataSF
      *  footprint that every colour fills; buildings outside the dataset stay visible, lighter. */
