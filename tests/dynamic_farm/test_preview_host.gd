@@ -174,6 +174,27 @@ func _slow_save_checks(router:Node) -> void:
 	verify(is_instance_valid(again._loading) and not again._loading.close_button.visible,"C-304: Retry's layer starts without the button")
 	again.queue_free();await process_frame
 
+## C-301 (V-1291): the loading layer's frames are slow by the middle of its last ones, never from a few alone nor from a
+## phone's few long ones among many quick; the parcel is told through SLOW_FRAMES.
+func _slow_frame_checks(router:Node) -> void:
+	var host=Host.instantiate();host.view_factory=_factory;host.setup(args());router.top=host;root.add_child(host)
+	verify(host.slow_frame_ms==100,"C-301: slow from 100 ms a frame")
+	verify(not host.frames_slow(),"C-301: no frames yet: not slow")
+	host._frame_ms=PackedInt32Array([300,300,300,300])
+	verify(not host.frames_slow(),"C-301: four slow frames are not enough to tell")
+	host._frame_ms.append(250)
+	verify(host.frames_slow(),"C-301: five frames of 250–300 ms are slow")
+	var phone:=PackedInt32Array();phone.resize(24);phone.fill(16)
+	for stall in [800,600,450,300,700,900]:phone.append(stall)
+	host._frame_ms=phone
+	verify(not host.frames_slow(),"C-301: a phone's six shader stalls among its quick frames are not slow")
+	host._frame_ms=PackedInt32Array([300,300,300,300,300]);host.slow_frame_ms=0
+	verify(not host.frames_slow(),"C-301: slow_frame_ms 0 turns it off")
+	var slow=host._view.args.get(host.SLOW_FRAMES)
+	verify(slow is Callable and slow.get_object()==host and slow.get_method()==&"frames_slow",
+		"C-301: the parcel asks the host whether its frames are slow")
+	host.queue_free();await process_frame
+
 func _run() -> void:
 	var router:=Router.new();var real_router:=RouterFixture.install(root,router)
 	verify(root.get_node_or_null("AppRouter")==router,"fixture router is the one the host resolves")
@@ -213,6 +234,7 @@ func _run() -> void:
 	next.queue_free();await process_frame
 	await _surface_checks(router)
 	await _loading_checks(router)
+	await _slow_frame_checks(router)
 	RouterFixture.restore(root,router,real_router)
 	print("PREVIEW HOST ",checked-failed,"/",checked)
 	quit(1 if failed else 0)

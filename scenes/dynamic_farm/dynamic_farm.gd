@@ -113,6 +113,12 @@ const LOAD_LIMIT_S := 15.0
 const LOAD_FRAME_CAP_S := 0.25
 ## setup's args key (C-289): true lays the parcel out on a worker thread (_off_main); the host sets it.
 const STAGED_BUILD := "staged_build"
+## setup's args key (C-301, V-1291): a Callable, true while the host's loading layer's frames are slow (a software
+## renderer's, dynamic_farm_host.frames_slow). Then the parcel is laid out and comes in on the main thread without
+## waiting for frames, as built directly: each frame costs more than it shows there. Work already on other threads (the
+## rig) is still waited for frame by frame: waited for on the main thread under Compatibility, it waits for the main
+## thread's next frame and neither goes on.
+const SLOW_FRAMES := "slow_frames"
 ## Development only (C-289): the layout takes this much longer (ms), standing in for a slow device.
 const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
 ## The top bar's second row, the one-line place bar (C-186, C-185 §3.1 B): its drawn height.
@@ -176,6 +182,8 @@ var _task := -1
 var _task_out := []
 ## _next_stage waits for _process (the next drawn frame).
 var _stage_waiting := false
+## C-301: _next_stage went straight on once, the host's frames slow (the `frames_slow` mark).
+var _unstaged := false
 ## What the layout made still waiting for its frame (_next_stage), freed if the scene goes first.
 var _unplaced := {}
 ## Parts put in the scene hidden, shown a few a frame from the next stage on (_place), and what they are drawn with
@@ -254,7 +262,7 @@ func _ready() -> void:
 	_mark("layout")
 	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
 	var avatar := get_tree().root.get_node_or_null("Avatar")
-	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
+	if _staged() and not _frames_slow() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
 	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
 	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
 		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -331,7 +339,7 @@ func _ready() -> void:
 		_fail("The player appearance service is unavailable.")
 		return
 	while avatar.has_method("rig_warming") and avatar.rig_warming():
-		await _next_stage()
+		await _next_stage(true)
 		if _failed: return
 	_mark("rig")
 	_rig = avatar.create_rig()
@@ -447,9 +455,11 @@ static func _free_laid(laid) -> void:
 
 ## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
 ## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
-## directly). Under the Compatibility renderer too (C-301, AppRouter.sync_loads). {} when the work failed.
+## directly). Under the Compatibility renderer too (C-301, AppRouter.sync_loads). {} when the work failed. C-301: here
+## and now too while the host's frames are slow: the meshes it makes wait there for the main thread's next frame (a
+## Huawei MRR-W39 with frames slowed to 250 ms: 3.3 s on the worker, 0.7 s here).
 func _off_main(work: Callable) -> Dictionary:
-	if not _staged():
+	if not _staged() or _frames_slow():
 		return work.call()
 	var out := []
 	_task_out = out
@@ -461,11 +471,25 @@ func _off_main(work: Callable) -> Dictionary:
 func _staged() -> bool:
 	return _args.get(STAGED_BUILD) == true
 
+## C-301: the host's frames are slow (SLOW_FRAMES).
+func _frames_slow() -> bool:
+	var slow = _args.get(SLOW_FRAMES)
+	return slow is Callable and slow.is_valid() and slow.call() == true
+
 ## C-289 (W-1001: a phone's first entry stalled seconds after the layout): for the host (_staged), waits for the next
 ## drawn frame, so the farm's first draw and its set-up each take a frame of their own and the loading layer moves in
-## between; else goes straight on (one frame, as before). A scene gone meanwhile is never resumed.
-func _next_stage() -> void:
+## between; else goes straight on (one frame, as before). A scene gone meanwhile is never resumed. C-301: straight on,
+## what was placed hidden shown at once, while the host's frames are slow, unless `wait` (for another thread's work).
+func _next_stage(wait := false) -> void:
 	if not _staged(): return
+	if _frames_slow() and not wait:
+		if not _unstaged:
+			_unstaged = true
+			_mark("frames_slow")
+		for part in _hidden:
+			if is_instance_valid(part): part.visible = true
+		_hidden = []
+		return
 	_stage_waiting = true
 	await _stage_drawn
 	while not _hidden.is_empty():
@@ -476,10 +500,11 @@ func _next_stage() -> void:
 ## C-289 (W-1001 V-1113): puts `node` in the scene; for the host (_staged) its parts are hidden and shown by the next
 ## stage a few a frame (_show_placed). The first draw of a material is the costly one: while the pipeline cache has
 ## not got it yet (an install's first entry), 0.15–0.35 s of a tablet's main thread for each, so a frame brings in at
-## most one new one. Else shown at once. Parts hidden of themselves stay hidden.
+## most one new one. Else (C-301: also while the host's frames are slow) shown at once. Parts hidden of themselves stay
+## hidden.
 func _place(node: Node3D) -> void:
 	add_child(node)
-	if not _staged(): return
+	if not _staged() or _frames_slow(): return
 	for part in node.get_children():
 		if part is Node3D and part.visible:
 			part.visible = false

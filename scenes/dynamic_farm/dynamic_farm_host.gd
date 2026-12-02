@@ -9,6 +9,7 @@ const VIEW_SCENE:="res://scenes/dynamic_farm/dynamic_farm.tscn"
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
+const SLOW_FRAMES:="slow_frames" # dynamic_farm.gd's SLOW_FRAMES: frames_slow, for the parcel's build
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
 var _args:Dictionary={}
 var _view:Node3D
@@ -46,6 +47,17 @@ const BACK_TO_MAP:="Back to map"
 var back_after_ms:=int(ProjectSettings.get_setting(BACK_AFTER_SETTING,BACK_AFTER_MS))
 ## When (msec) the parcel came up still reading its save under the layer; -1 when not waiting so.
 var _save_wait_started_ms:=-1
+## C-301 (V-1291): the loading layer's frames are slow when the middle one of its last FRAME_SAMPLES (at least
+## SLOW_AFTER_FRAMES of them) takes slow_frame_ms or more: a software renderer's (0.2–0.6 s a frame on an emulator), where
+## each frame drawn costs more than it shows and takes the CPU from the load. Then the parcel is built without waiting
+## for frames (dynamic_farm SLOW_FRAMES), as before C-289. A phone draws the layer in 16–33 ms. 0 turns it off; the
+## project setting SLOW_FRAME_SETTING changes it without a build of the scene.
+const SLOW_FRAME_MS:=100
+const SLOW_FRAME_SETTING:="sensen/dynamic_farm/slow_frame_ms"
+const FRAME_SAMPLES:=30
+const SLOW_AFTER_FRAMES:=5
+var slow_frame_ms:=int(ProjectSettings.get_setting(SLOW_FRAME_SETTING,SLOW_FRAME_MS))
+var _frame_ms:=PackedInt32Array()
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -143,6 +155,7 @@ func _open_view() -> void:
 	_view.back_requested.connect(_child_back.bind(epoch))
 	var view_args:=_args.duplicate(true)
 	view_args[STAGED_BUILD]=true # C-289: laid out on a worker thread, the loading layer moving meanwhile
+	view_args[SLOW_FRAMES]=frames_slow
 	_view.setup(view_args)
 	if _leaving or _state=="error":_drop_view();return
 	add_child(_view)
@@ -220,7 +233,9 @@ func _request_view() -> void:
 	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
 
-## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.
+## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here. C-301: never
+## taken still loading (load_threaded_get waiting on the main thread): under Compatibility the load then waits for the
+## main thread's next frame, and neither goes on (a Huawei MRR-W39 frozen, 0% CPU).
 func _view_scene() -> PackedScene:
 	_request_view()
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
@@ -230,6 +245,17 @@ func _view_scene() -> PackedScene:
 		_packed=ResourceLoader.load_threaded_get(VIEW_SCENE) as PackedScene # a failed load is taken too
 	if _packed==null:_packed=load(VIEW_SCENE) as PackedScene
 	return _packed
+
+## C-301 (V-1291): the loading layer's frames are slow (SLOW_FRAME_MS).
+func frames_slow() -> bool:
+	if slow_frame_ms<=0 or _frame_ms.size()<SLOW_AFTER_FRAMES:return false
+	return _middle_frame_ms()>=slow_frame_ms
+
+## The middle of the loading layer's last frames (ms), 0 before any.
+func _middle_frame_ms() -> int:
+	if _frame_ms.is_empty():return 0
+	var sorted:=_frame_ms.duplicate();sorted.sort()
+	return sorted[sorted.size()/2]
 
 ## Shows or takes away the loading layer; while it shows, the layer takes every touch and the host's panel is hidden.
 func _show_loading(on:bool) -> void:
@@ -243,7 +269,7 @@ func _show_loading(on:bool) -> void:
 	_panel.hide();_retry.hide()
 	if _loading!=null:return
 	_save_wait_started_ms=-1
-	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0
+	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0;_frame_ms.clear()
 	RenderingServer.frame_pre_draw.connect(_on_pre_draw);RenderingServer.frame_post_draw.connect(_on_post_draw)
 	_loading=LoadingLayer.new()
 	_loading.english=true
@@ -258,7 +284,8 @@ func _on_pre_draw() -> void:_draw_started_us=Time.get_ticks_usec()
 func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_us)/1000)
 
 ## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
-## error level, the one some phones keep, W-1001 V-1113).
+## error level, the one some phones keep, W-1001 V-1113). C-301: also the middle frame (ms) and whether the frames were
+## slow.
 func _report_load() -> void:
 	var now:=Time.get_ticks_usec()
 	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
@@ -266,12 +293,15 @@ func _report_load() -> void:
 	if is_instance_valid(_view) and _view.get("load_marks") is Array:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
 	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
-	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps,
+		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow()}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:
 		var now:=Time.get_ticks_usec()
 		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000),_draw_ms])
+		_frame_ms.append(int((now-_last_frame_us)/1000))
+		if _frame_ms.size()>FRAME_SAMPLES:_frame_ms.remove_at(0)
 		_last_frame_us=now
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
