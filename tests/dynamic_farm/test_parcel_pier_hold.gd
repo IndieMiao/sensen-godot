@@ -8,8 +8,10 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##   missed          pressed on a plain bite and held while its hook window runs out: a missed bite, got away;
 ##   escaped         pressed during a plain reel that the fish gets away from, lifted on the result;
 ##   escaped_saving  pressed once that reel ended, while it goes to the server ("Reeling in"), lifted on the result.
-## Each way the save does not change while the result shows (no cast, Energy as it was), and a fresh tap on Again then
-## casts as before (one cast, its Energy). On helpers of test_parcel_pier.gd, in a file of its own (the CI per-file limit).
+## C-347 (SEN-Q-534): there is no Again any more: as the cast settles the key folds away and the panel stows by itself.
+## The finger lifts as it settles ("reel", "missed", "escaped") or once the panel has stowed ("saving", "escaped_saving").
+## Each way the save does not change (no cast, Energy as it was), and a tap on the water then casts as before (one cast,
+## its Energy). On helpers of test_parcel_pier.gd, in a file of its own (the CI per-file limit).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_hold.gd
 
 ## How long the save is watched after the finger lifts (game time).
@@ -75,28 +77,32 @@ func _pier_at(tag: String, bites: int) -> Node3D:
 func _saved(pier: Node3D) -> Dictionary:
 	return (pier.get_meta("store") as FlakyStore).inner._load()
 
-## The finger, down since `tag`'s moment, lifts on the result: nothing goes out and the save stays as it was; then a fresh
-## tap on Again casts once, 5 Energy, as before.
-func _lift_then_again(pier: Node3D, tag: String, outcome: String) -> void:
+## The finger, down since `tag`'s moment, lifts as the cast settles (its key folded away) or, `late`, once the panel has
+## stowed: nothing goes out and the save stays as it was; then a tap on the water casts once, 5 Energy, as before.
+func _lift_then_cast(pier: Node3D, tag: String, outcome: String, late: bool) -> void:
 	var panel: Node = pier.panel
 	var store: FlakyStore = pier.get_meta("store")
 	await _until(func() -> bool: return panel.phase == "result" and not panel.busy, REEL_S)
 	await process_frame
-	# The key itself may have let the press go (a missed bite's settle disables it); the finger is down all the same.
-	_check(panel.phase == "result" and panel._primary.text == "Again" and str(panel.last_result().get("outcome", "")) == outcome,
-		"%s: the result (%s) comes up under the finger, the key says Again (%s, %s)" % [tag, outcome, panel._primary.text, panel.last_result()])
+	_check(panel.phase == "result" and not panel._primary.visible and not panel._message_card.visible
+		and str(panel.last_result().get("outcome", "")) == outcome,
+		"%s: the result (%s) comes in under the finger: no key, no card (%s)" % [tag, outcome, panel.last_result()])
 	var before := _saved(pier)
 	var sent := store.sent.duplicate()
 	var fs := Fishing.fishing_of(before.farm.fishing)
+	if late: await _until(func() -> bool: return not panel.visible, REPLY_S)
 	_finger(panel, false)
 	await _until(func() -> bool: return false, AFTER_S)
 	var after := _saved(pier)
-	_check(panel.phase == "result" and store.sent == sent and after == before and Fishing.fishing_of(after.farm.fishing).cast == null,
-		"%s: the finger lifts on Again: no cast, the save as it was (casts %d → %d, Energy %d → %d, sent %s)" % [tag,
-			int(fs.casts), int(Fishing.fishing_of(after.farm.fishing).casts), int(before.farm.energy.value), int(after.farm.energy.value),
-			store.sent.slice(sent.size())])
-	await _tap(panel)
-	await _until(func() -> bool: return not panel.phase in ["result", "casting"], REPLY_S)
+	_check(not panel.visible and store.sent == sent and after == before and Fishing.fishing_of(after.farm.fishing).cast == null,
+		"%s: the finger lifts %s: no cast, the save as it was (casts %d → %d, Energy %d → %d, sent %s)" % [tag,
+			"after the panel stowed" if late else "as it settles", int(fs.casts), int(Fishing.fishing_of(after.farm.fishing).casts),
+			int(before.farm.energy.value), int(after.farm.energy.value), store.sent.slice(sent.size())])
+	_check(not is_instance_valid(pier.view) and pier.actor.state != "locked", "%s: the panel stowed, the player free" % tag)
+	await _until(func() -> bool: return false, pier.RECAST_GUARD_MS / 1000.0 + 0.05)
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "%s: a tap on the water" % tag)
+	await _until(func() -> bool: return panel.visible and not panel.phase in ["result", "casting"], REPLY_S)
 	var again := _saved(pier)
 	var cost := int(ParcelFarm.rules().fishing.cast_energy)
 	var cast_at := int(Fishing.fishing_of(again.farm.fishing).cast.at) if Fishing.fishing_of(again.farm.fishing).cast is Dictionary else 0
@@ -104,7 +110,7 @@ func _lift_then_again(pier: Node3D, tag: String, outcome: String) -> void:
 	_check(panel.phase in ["waiting", "hook"] and store.sent.slice(sent.size()) == ["cast_line"]
 		and int(Fishing.fishing_of(again.farm.fishing).casts) == int(fs.casts) + 1 and Fishing.fishing_of(again.farm.fishing).cast is Dictionary
 		and int(ParcelFarm.settle_energy(ParcelFarm.rules(), again.farm.duplicate(true), cast_at).value) == e_before - cost,
-		"%s: a fresh tap on Again casts once as before (%s, sent %s, casts %d, Energy %d → %d)" % [tag, panel.phase,
+		"%s: the tap on the water casts once as before (%s, sent %s, casts %d, Energy %d → %d)" % [tag, panel.phase,
 			store.sent.slice(sent.size()), int(Fishing.fishing_of(again.farm.fishing).casts), int(before.farm.energy.value), int(again.farm.energy.value)])
 	await panel.close()
 	await _drop(pier)
@@ -123,7 +129,7 @@ func _held_sure(when: String) -> void:
 		await _until(func() -> bool: return panel.phase == "settling", REEL_S)
 		_check(panel.phase == "settling" and panel._primary.text == "Saving", "%s: the reel ended, its trace on the way (%s)" % [tag, panel._primary.text])
 	_finger(panel, true)
-	await _lift_then_again(pier, tag, "caught")
+	await _lift_then_cast(pier, tag, "caught", when == "saving")
 
 ## A plain bite (past the two sure ones): "missed", the finger goes down on the bite and stays while the hook window runs
 ## out (a press is not a Hook until it lifts); "escaped", the reel plays with the band kept off the fish and the
@@ -147,4 +153,4 @@ func _held_plain(how: String) -> void:
 		if how == "escaped_saving":
 			_check(panel.phase == "settling" and panel._primary.text == "Reeling in", "%s: the reel ended, got away, on its way (%s)" % [tag, panel._primary.text])
 			_finger(panel, true)
-	await _lift_then_again(pier, tag, "escaped")
+	await _lift_then_cast(pier, tag, "escaped", how == "escaped_saving")

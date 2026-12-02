@@ -21,6 +21,10 @@ extends SceneTree
 ## trace went out; a missed bite keeps its own line. In the default view a tap on the bay in front of the island at the
 ## pier's foot (outside the model's water_polygon) walks to the nearest spot by C-297's rule and casts; a tap on the
 ## island's land still does nothing.
+## C-347 (the owner on SEN-Q-534): a settled cast does not stay on a result card with Again. The card, key, hint and gauge
+## fold away at once, the panel stows after the arc (1.3 s a catch, 0.7 s otherwise), the player is free, and the line
+## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
+## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
@@ -38,7 +42,8 @@ const T0 := 1795392000000
 const DIR := "user://test_parcel_pier"
 const PARCEL := "p-3512001"
 ## The thumb key's and the hint line's English (P0FishingPanel's words, C-232#28).
-const KEYS := ["Cast", "Wait", "Hook", "Reel", "Saving", "Again", "Retry", "Reeling in"]
+## C-347: no Again (a settled cast stows).
+const KEYS := ["Cast", "Wait", "Hook", "Reel", "Saving", "Retry", "Reeling in"]
 const GUIDES := ["Tap to cast · tap again when a fish bites", "Hold to reel · release to ease"]
 ## The summary line's prefix (test_parcel_pier_retries.gd prints its own).
 var summary := "PARCEL_PIER"
@@ -319,7 +324,7 @@ func _run() -> void:
 			"tap %d: the player stands at its edge point" % (i + 1))
 		var frames := {"hidden_waits": 0, "shown_reels": 0}
 		var watch := func() -> void:
-			seen[pier.panel._primary.text] = true
+			if pier.panel._primary.visible: seen[pier.panel._primary.text] = true
 			if pier.panel._guide.visible: seen[pier.panel._guide.text] = true
 			if pier.panel.phase == "waiting" and not pier.panel._line.is_empty() and not Fishing.shown(pier.panel._line) \
 					and not Fishing.shown(Fishing.fishing_of(pier.farm.fishing).cast):
@@ -346,7 +351,6 @@ func _run() -> void:
 		print("tap %d: reel over in %.1f s wall" % [i + 1, (Time.get_ticks_msec() - t0) / 1000.0])
 		# C-241: before the bite the save holds the cast without its tier and seed; the bite read shows them and the reel plays.
 		_check(frames.hidden_waits > 0 and frames.shown_reels > 0, "tap %d: no tier or seed before the bite, the reel on them after (%d, %d frames)" % [i + 1, frames.hidden_waits, frames.shown_reels])
-		seen[pier.panel._primary.text] = true
 		var last = Fishing.fishing_of(pier.farm.fishing).last
 		_check(pier.panel.phase == "result" and last is Dictionary and str(last.result) == "landed",
 			"tap %d: the reel played out and the save took its result, a sure bite lands (%s)" % [i + 1, str(last)])
@@ -355,13 +359,12 @@ func _run() -> void:
 			# C-296: the result says what the catch put in the bag, as the bag shows it.
 			var got := int(pier.farm.bag.get(str(last.fish), 0)) - int(bag_before.get(str(last.fish), 0))
 			var line := "Got %s ×%d" % [load("res://modules/dynamic_farm/parcel_items.gd").name_of(str(last.fish)), got]
-			_check(got == 1 and pier.panel._notice_heading.text == "Fish caught!" and pier.panel._status.text == line and pier.panel._message_card.visible,
-				"tap %d: the result says %s (%s)" % [i + 1, line, pier.panel._status.text])
+			_check(got == 1, "tap %d: the bag gained the fish once (%d)" % [i + 1, got])
+			# C-347: no result card: the panel stows and the catch's line floats over the player's head with the fish.
+			await _stows(pier, "tap %d" % (i + 1), line, str(last.fish), 1.3)
 		_check(Fishing.fishing_of(pier.farm.fishing).cast == null, "no line left in the water")
-		await pier.panel.close()
-		await process_frame
-		_check(not is_instance_valid(pier.view) and pier.actor.state != "locked", "closing the panel hands the player back")
 	var foreign := seen.keys().filter(func(t: String) -> bool: return not t in KEYS and not t in GUIDES)
+	_check(not seen.has("Again"), "C-347: the key never says Again (%s)" % [seen.keys()])
 	_check(seen.size() >= 3 and foreign.is_empty(), "on a zh_CN device the key and the hint stay English (%s; not English: %s)" % [seen.keys(), foreign])
 	var f: Dictionary = ParcelFarm.rules().fishing
 	_check(int(Fishing.fishing_of(pier.farm.fishing).casts) == 2 and int(Fishing.fishing_of(pier.farm.fishing).bites) == 2,
@@ -420,20 +423,27 @@ func _missed_and_stopped() -> void:
 		"missed bite: a late hook, got away, all %d back in the newbie period (%s, sent %s)" % [int(f.cast_energy), str(fs.last), store.sent])
 	_check(int(pier.farm.energy.value) >= before + int(f.cast_energy) - 1, "missed bite: the Energy came back (%d → %d)" % [before, int(pier.farm.energy.value)])
 	store.sent.clear()
-	pier.panel._action()
+	await _stows(pier, "missed bite", str(pier.panel.LINES.missed), "", 0.7, store)
+	# C-347: the next cast is a tap on the water (the player is on the spot: no walk).
+	_check(pier.tap_scene(pier.cam.unproject_position(spots[0])), "stop: a tap on the water casts again")
 	await _until(func() -> bool: return pier.panel.phase in ["hook", "playing"] or pier.panel.phase == "error", REEL_S)
 	_check(pier.panel.phase == "hook", "stop: the next cast bit (%s)" % pier.panel.phase)
 	var bitten := int(pier.farm.energy.value)
+	pier.result_float = null
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
 	fs = Fishing.fishing_of(pier.farm.fishing)
 	_check(fs.last is Dictionary and str(fs.last.result) == "escaped" and int(fs.last.refund) == 0 and fs.cast == null
 		and store.sent == ["cast_line", "cancel_line"] and int(pier.farm.energy.value) <= bitten + 1,
 		"stop after the bite: given up, nothing back even in the newbie period (%s, sent %s)" % [str(fs.last), store.sent])
+	await _until(func() -> bool: return false, 1.0)
+	_check(not pier.panel.visible and pier.result_float == null and not is_instance_valid(pier.view) and pier.actor.state != "locked",
+		"stop: the panel closes without a line and hands the player back")
 	await _drop(pier)
 
 ## C-341: past the two sure bites, a bite hooked and never reeled gets away. While the trace goes out the card says
-## "Fish escaped / Reeling in…"; once the server has settled it, the failure line takes its place. A catch's line is C-296's.
+## "Fish escaped / Reeling in…"; once the server has settled it, the failure line takes its place (C-347: the panel stows
+## and the line floats over the player's head). A catch's line is C-296's.
 func _escaped_reel() -> void:
 	var store := _flaky("escaped")
 	var inner: RefCounted = store.inner
@@ -462,9 +472,7 @@ func _escaped_reel() -> void:
 	_check(P.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "escaped" and P.last_result().get("outcome") == "escaped",
 		"escaped: the reel let go, the fish got away (%s)" % str(fs.last))
 	_check(lines.has(str(P.LINES.escaped_line)), "escaped: while it went out the card said %s (%s)" % [P.LINES.escaped_line, lines.keys()])
-	_check(P._notice_heading.text == str(P.LINES.escaped_head) and P._status.text == str(P.LINES.escaped) and P._message_card.visible,
-		"escaped: the result card says %s / %s (%s / %s)" % [P.LINES.escaped_head, P.LINES.escaped, P._notice_heading.text, P._status.text])
-	await pier.panel.close()
+	await _stows(pier, "escaped", str(P.LINES.escaped), "", 0.7, store)
 	await _drop(pier)
 
 ## C-341: the default view from the entrance. The bay in front of the island at the pier's foot lies outside water_polygon
@@ -548,8 +556,39 @@ func _sure_bite_late_reveal() -> void:
 	var fs := Fishing.fishing_of(pier.farm.fishing)
 	_check(pier.panel.phase == "result" and fs.last is Dictionary and str(fs.last.result) == "landed" and int(fs.bites) == 1
 		and not "cancel_line" in store.sent, "sure bite: the read came in, the reel played and the fish landed (%s, sent %s)" % [str(fs.last), store.sent])
-	await pier.panel.close()
+	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
 	await _drop(pier)
+
+## C-347: the cast just settled (the panel at "result"): its card, key, hint and gauge are folded away at once and the
+## panel stows by itself about `stow_s` later (the arc). Then the player is free, the line `text` floats over their head
+## (with `fish`'s icon, none for ""), a tap on the water right away casts nothing (nothing sent on `store`), and after
+## RECAST_GUARD_MS the pier takes taps on the water again (waited out here).
+func _stows(pier: Node3D, tag: String, text: String, fish: String, stow_s: float, store: FlakyStore = null) -> void:
+	var P = pier.panel
+	await _until(func() -> bool: return P.phase == "result", REEL_S)
+	_check(P.phase == "result" and P.visible and not (P._message_card.visible or P._primary.visible or P._guide.visible or P._gauge.visible),
+		"%s: no result card or key: they fold away as it settles (%s)" % [tag, P.phase])
+	_check(P.outcome().get("text") == text, "%s: the result's line is %s (%s)" % [tag, text, P.outcome().get("text")])
+	pier.result_float = null
+	var played := 0.0
+	while P.visible and played < REPLY_S:
+		await process_frame
+		played += root.get_process_delta_time()
+	_check(not P.visible and not is_instance_valid(pier.view) and pier.actor.state != "locked" and absf(played - stow_s) < 0.35,
+		"%s: the panel stows by itself %.2f s on (%.1f s), the player free" % [tag, played, stow_s])
+	var f: UiGainFloat = pier.result_float
+	var icon: Texture2D = load("res://modules/dynamic_farm/parcel_items.gd").icon_of(fish) if fish != "" else null
+	var head: Rect2 = pier.actor.screen_box(pier.cam)
+	_check(f != null and is_instance_valid(f) and f.text == text and f.icon() == icon and f.is_visible_in_tree(),
+		"%s: the line floats: %s%s (%s)" % [tag, text, " with the fish" if fish != "" else "", f.text if f != null else "none"])
+	if f != null and is_instance_valid(f):
+		_check(f.get_global_rect().end.y <= head.position.y and absf(f.get_global_rect().get_center().x - head.get_center().x) <= 2.0,
+			"%s: over the player's head (%s, head %s)" % [tag, f.get_global_rect(), head])
+	var sent: Array = store.sent.duplicate() if store != null else []
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty() and not pier.tap_scene(pier.cam.unproject_position(spots[0])) and not P.visible and pier.plan.is_empty()
+		and (store == null or store.sent == sent), "%s: a tap on the water as it stows casts nothing" % tag)
+	await _until(func() -> bool: return false, pier.RECAST_GUARD_MS / 1000.0 + 0.05)
 
 ## A fresh save (no gift yet) behind a FlakyStore in its own directory.
 func _flaky(tag: String) -> FlakyStore:
@@ -644,7 +683,8 @@ func _read_recovery() -> void:
 		var fish := 0
 		for id in f.fish: fish += int(pier.farm.bag.get(id, 0))
 		_check(fish == (1 if str(last.result) == "landed" else 0), "a landed fish is in the bag once (%d fish)" % fish)
-	await pier.panel.close()
+	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
+	_check(not pier.panel.visible, "the panel stows after the cast (C-347)")
 	_check(is_equal_approx(pier.toast.anchor_top(), pier.toast.size.y - UiTokens.SIZE_QUICK_BAR_BOTTOM - UiTokens.SIZE_QUICK_BAR_H),
 		"once the panel closes the pier's toasts sit where they did before it opened (%.1f)" % pier.toast.anchor_top())
 	await _drop(pier)

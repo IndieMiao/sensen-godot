@@ -255,6 +255,28 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${DATASET}&ids=${A.parcel_id}` })).statusCode).toBe(401);
     });
 
+    it('C-342: after the owner deletes the account, the parcel shows as unclaimed with no nickname and can be claimed again', async () => {
+      const ada = await account(app, 'Ada'), bob = await account(app, 'Bob');
+      expect((await claim(app, ada, A)).statusCode).toBe(201);
+      expect((await enter(app, ada)).statusCode).toBe(200);
+      const area = 'bbox=-122.43,37.77,-122.41,37.78';
+      expect((await owners(app, bob, `ids=${A.parcel_id}`)).json().parcels).toEqual([{ parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada' }]);
+      expect((await owners(app, bob, area)).json().parcels).toMatchObject([{ parcel_id: A.parcel_id, owner: 'other', nickname: 'Ada' }]);
+      const gone = await app.inject({ method: 'DELETE', url: '/v1/users/me', headers: bearer(ada), payload: { password: 'correct horse' } });
+      expect(gone.statusCode).toBe(200);
+      expect(gone.json()).toMatchObject({ ok: true, deleted: true });
+      // Neither "claimed" nor the deleted owner's nickname or farm on anyone else's map.
+      expect((await owners(app, bob, `ids=${A.parcel_id}`)).json().parcels).toEqual([{ parcel_id: A.parcel_id, owner: 'none', nickname: null }]);
+      const after = (await owners(app, bob, area)).json();
+      expect(after.parcels).toEqual([]);
+      expect(JSON.stringify(after)).not.toContain('Ada');
+      // Free again: someone else can claim it, and the same email signs up to a fresh account without a parcel.
+      expect((await claim(app, bob, A)).statusCode).toBe(201);
+      const again = await account(app, 'Ada');
+      expect(await mine(app, again)).toBeNull();
+      expect((await owners(app, again, `ids=${A.parcel_id}`)).json().parcels).toEqual([{ parcel_id: A.parcel_id, owner: 'other', nickname: 'Bob' }]);
+    });
+
     it('C-307: enter stores the yard map named with this dataset and settles; refreshes come in time and are cleared; bad maps 400', async () => {
       const ada = await account(app, 'Ada');
       await claim(app, ada, A);

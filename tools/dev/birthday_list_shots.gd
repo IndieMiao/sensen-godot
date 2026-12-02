@@ -1,6 +1,7 @@
 extends Node
 ## 注册资料步生日下拉的桌面截图（SEN-C-320）：年、月、日三个列表最多 6 行、其余滚动；没选年份时停在今年 − 25，
-## 选过后停在已选项。动态农场的 v3 外观（英文）与主农场的经典外观各拍一组。不联网：用 SENSEN_OFFLINE=1 启动。
+## 选过后停在已选项。动态农场的 v3 外观（英文）与主农场的经典外观各拍一组；row_h 是列表一行的高度（SEN-C-325：两种外观
+## 都是 44）。不联网：用 SENSEN_OFFLINE=1 启动。
 ##
 ##   BIRTHDAY_SHOTS=/tmp/out SENSEN_OFFLINE=1 SENSEN_LANGUAGE=en godot --path . --resolution 360x800 \
 ##     tools/dev/ui_preview.tscn -- res://tools/dev/birthday_list_shots.tscn notch
@@ -41,8 +42,9 @@ func _list(o: OptionButton, path: String) -> void:
 	o.show_popup()
 	await _shot(path)
 	var list := o.get_popup()
-	print("birthday_list_shots: %s rows=%.2f middle=%s size=%s" % [o.name, OptionRows.rows_shown(o),
-		o.get_item_text(OptionRows.middle_item(o)), list.size])
+	var bar := (list.find_children("*", "ScrollContainer", true, false)[0] as ScrollContainer).get_v_scroll_bar()
+	print("birthday_list_shots: %s rows=%.2f row_h=%.1f middle=%s size=%s" % [o.name, OptionRows.rows_shown(o),
+		bar.max_value / o.item_count, o.get_item_text(OptionRows.middle_item(o)), list.size])
 	list.hide()
 	await _frames(2)
 

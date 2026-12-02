@@ -16,7 +16,8 @@ extends UiDrawer
 ## C-231 (0.4.7): one row per seed the rules sell (carrot, wheat, potato, cabbage, corn, pumpkin); the shelf shows at most
 ## SHELF_ROWS of them and scrolls the rest (LOCK-15: no more than four rows; P0's counter shelf scrolls the same way).
 ## Below a crop's level (`crops.<crop>.min_level`) its Buy is grey `Farm Lv2 needed` (Scott's key's copy, C-192); a tap
-## shakes it without flashing the coins.
+## shakes it without flashing the coins. C-309 (0.4.8): the pineapple, sweet potato, strawberry and melon rows follow the same
+## way (`Farm Lv5 needed` .. `Farm Lv7 needed`).
 ## C-232 (0.4.7): once the player has been to the Aquatic Park pier (the save's `fishing.gifted_at`), the shelf also has the
 ## tackle (`economy.buy_prices` rods and baits, limits in `fishing.goods`): a rod is a one-off row (no stepper) until owned,
 ## then its row goes; baits step up to what the coins and the day's limit cover. Below the item's farm level the key is the
