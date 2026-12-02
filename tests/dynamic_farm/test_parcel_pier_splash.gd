@@ -11,8 +11,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-359: warm() draws both parts unseen for a couple of frames, then stops (a later play() is as ever); the pier warms one
 ## emitter and one landing ring on the way in, then hands every cast the scene and ring material it holds, so their shaders
 ## outlive each cast; a pier with its splash off (a measurement's control) does none of it.
-## C-368: the pier holds one kit (the rod's, line's and every oval's material and the ovals' sphere), draws it unseen once
-## ready, one shader at a time, then lets the drawing go; it builds the next cast's
+## C-368: the pier holds one kit (the rod's, line's and every oval's material and the ovals' sphere), made and drawn unseen
+## once ready, one shader pass at a time (under GL Compatibility once per install, build and driver), then lets the
+## drawing go; it builds the next cast's
 ## presentation ahead, hidden, and every cast is built from that kit's very objects. A presentation with no kit builds its
 ## own, and the kit's are the same materials. The fishing spots (on a worker from the way in), the walk field (flat grid,
 ## searched only as far as a tap needs, kept for the same start) and every cast's plan are the old search's exactly.
@@ -35,6 +36,7 @@ func _run() -> void:
 	await _warm_off()
 	_kit_alone()
 	await _kit_warm()
+	await _staged()
 	var plain: Node3D = load("res://modules/fishing/fishing_presentation.gd").new()
 	_check(not plain.splash_fx, "the splash is off unless asked for (P0, Journey, remote players)")
 	plain.free()
@@ -168,63 +170,166 @@ func _same_resource(a: Resource, b: Resource) -> bool:
 			return false
 	return true
 
-## C-368: the pier's kit and its unseen drawing on the way in (with the splash off too: the kit is not the splash's); then
-## the spots, walk field and plans against the old search.
+## C-368: the pier's kit and its unseen drawing (with the splash off too: the kit is not the splash's); then the spots,
+## walk field and plans against the old search. V-1347: on the way in the kit is empty and its drawing holds nothing; once
+## the pier is ready each step makes its part and its pieces in its own frame, the ovals' shadow pass a step of its own.
 func _kit_warm() -> void:
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": _flaky("kit_warm"), "parcel_id": PARCEL})
 	pier.splash_fx = false
+	pier.render_method = "mobile"
 	root.add_child(pier)
-	var kit: Dictionary = pier.fishing_kit
-	_check(kit.has("rod") and kit.has("line") and kit.ovals.size() == 8 and kit.sphere is SphereMesh, "kit: the pier holds one, with its splash off too")
 	var warm: Node3D = pier.cam.get_node_or_null("FishingKitWarm")
-	var pieces: Array = warm.get_children() if warm != null else []
-	var right := pieces.size() == 10
-	for piece in pieces:
-		var role := str(piece.name)
-		var want = kit.rod if role == "Rod" else kit.line if role == "FishingLine" else kit.ovals.get(role)
-		right = right and piece.material_override == want and want != null and piece.scale.is_equal_approx(Vector3.ONE * load("res://modules/fishing/fishing_presentation.gd").WARM_SCALE) \
-			and (piece.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF) == (role in ["Rod", "FishingLine"]) \
-			and (role in ["Rod", "FishingLine"] or piece.mesh == kit.sphere)
-	_check(warm != null and right, "kit: on the way in, the kit's own materials wait in front of the camera, far under a pixel (ovals on its sphere, casting shadows)")
-	_check(pieces.all(func(n: Node3D) -> bool: return not n.visible), "kit: none drawn in the frame the pier comes in")
+	_check(warm != null and warm.get_child_count() == 0 and pier.fishing_kit.is_empty(),
+		"kit: on the way in its drawing waits in front of the camera, empty, and no material of the kit is made yet")
 	_check(not is_instance_valid(pier.next_view), "kit: no next presentation built in the frame the pier comes in")
-	# Nothing drawn and nothing built ahead while the save is still being read (V-1325: the way in's frames stay as they were).
+	var kit: Dictionary = pier.fishing_kit
+	# Nothing made, drawn or built ahead while the save is still being read (V-1325, V-1347: the way in's frames stay as they were).
 	var early := 0
 	var gone: WeakRef = weakref(warm)
 	var gap: int = pier.KIT_WARM_GAP
 	await process_frame
 	while pier._reading or pier.busy or pier.farm.is_empty():
-		if pieces.any(func(n: Node3D) -> bool: return n.visible) or is_instance_valid(pier.next_view): early += 1
+		if warm.get_child_count() > 0 or not kit.is_empty() or is_instance_valid(pier.next_view): early += 1
 		await process_frame
-	_check(early == 0, "kit: nothing drawn or built ahead before the pier is ready (%d frames)" % early)
-	var order: Array = []
+	_check(early == 0, "kit: nothing made, drawn or built ahead before the pier is ready (%d frames)" % early)
+	var steps: Array = []
 	var at_frame: Array = []
-	var shown := {}
+	var parts_at: Array = []
+	var seen := {}
+	var right := true
 	var built_at := -1
-	for i in 60:
+	var warm_done := -1
+	for i in 80:
 		await process_frame
 		if built_at < 0 and is_instance_valid(pier.next_view): built_at = i
-		if gone.get_ref() == null: continue
+		if gone.get_ref() == null:
+			if warm_done < 0: warm_done = i
+			continue
 		var now: Array = []
-		for piece in pieces:
-			if piece.visible and not shown.has(piece.name):
-				shown[piece.name] = true
-				now.append(str(piece.name))
+		for piece: MeshInstance3D in warm.get_children():
+			if seen.has(piece): continue
+			seen[piece] = true
+			now.append(str(piece.name))
+			var role := str(piece.name)
+			var want = kit.get("rod") if role == "Rod" else kit.get("line") if role == "FishingLine" \
+				else kit.ovals.values()[0] if role == "OvalShadow" else kit.ovals.get(role)
+			var shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if role == "OvalShadow" else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			right = right and want != null and piece.material_override == want and piece.visible and piece.cast_shadow == shadow \
+				and piece.scale.is_equal_approx(Vector3.ONE * load("res://modules/fishing/fishing_presentation.gd").WARM_SCALE) \
+				and (role in ["Rod", "FishingLine"] or piece.mesh == kit.sphere)
 		if not now.is_empty():
 			now.sort()
-			order.append(now)
+			steps.append(now)
 			at_frame.append(i)
+			parts_at.append(kit.keys().filter(func(k: String) -> bool: return k != "sphere"))
 	var ovals: Array = kit.ovals.keys()
 	ovals.sort()
-	_check(order == [["Rod"], ovals, ["FishingLine"]] and at_frame.size() == 3 and at_frame[1] - at_frame[0] == gap and at_frame[2] - at_frame[1] == gap,
-		"kit: once ready, one shader every %d frames: the rod, the ovals, the line (%s at %s)" % [gap, order, at_frame])
+	var even := at_frame.size() == 4
+	for k in range(1, at_frame.size()): even = even and at_frame[k] - at_frame[k - 1] == gap
+	_check(steps == [["Rod"], ovals, ["OvalShadow"], ["FishingLine"]] and even,
+		"kit: once ready, one shader pass every %d frames: the rod, the ovals, their shadow, the line (%s at %s)" % [gap, steps, at_frame])
+	_check(parts_at == [["rod"], ["rod", "ovals"], ["rod", "ovals"], ["rod", "ovals", "line"]],
+		"kit: each part's materials made in the frame its step draws them (%s)" % [parts_at])
+	_check(right, "kit: the kit's own materials, far under a pixel (the ovals on its sphere, one casting only its shadow)")
 	_check(gone.get_ref() == null, "kit: then the drawing goes")
-	_check(pier.fishing_kit.rod == kit.rod and is_instance_valid(kit.rod), "kit: the pier still holds the same kit")
-	_check(built_at >= 0 and is_instance_valid(pier.next_view) and not pier.next_view.visible and pier.next_view._built
-		and _built_from_kit(pier.next_view, kit), "kit: the next cast's presentation is built ahead from the kit, hidden (frame %d)" % built_at)
+	_check(pier.fishing_kit.rod == kit.rod and is_instance_valid(kit.rod) and kit.ovals.size() == 8 and kit.sphere is SphereMesh,
+		"kit: the pier holds the whole kit, with its splash off too")
+	_check(built_at >= 0 and warm_done >= 0 and built_at > warm_done and is_instance_valid(pier.next_view) and not pier.next_view.visible
+		and pier.next_view._built and _built_from_kit(pier.next_view, kit),
+		"kit: the next cast's presentation is built ahead from the kit, hidden, after the drawing (frame %d, drawing gone %d)" % [built_at, warm_done])
 	await _until_read(pier)
 	_walk_same(pier)
+	await _drop(pier)
+	await _kit_mark()
+
+## C-368 (V-1347): under GL Compatibility the kit is drawn once per install, build and driver: the first pier draws it and
+## marks it done; the next (same key) draws nothing, makes the kit when it builds the next cast's presentation ahead, and
+## casts from it. A changed key (another build or driver) draws it again; other renderers draw it every visit.
+func _kit_mark() -> void:
+	var mark := OS.get_user_data_dir().path_join("c368_kit_mark.txt")
+	if FileAccess.file_exists(mark): DirAccess.remove_absolute(mark)
+	var first := await _kit_pier(mark, "gl_compatibility")
+	_check(first.drew and FileAccess.file_exists(mark) and FileAccess.get_file_as_string(mark) == first.key,
+		"mark: the first visit under GL draws the kit and marks it done for this build and driver")
+	var again := await _kit_pier(mark, "gl_compatibility")
+	_check(not again.drew and again.whole and again.from_kit,
+		"mark: the next visit draws nothing; the kit is whole when the next cast's presentation is built, from its objects")
+	_check(again.built_at > 0 and not again.has("early"),
+		"mark: the kit made only once the pier is ready, with that presentation (%d frames after)" % again.built_at)
+	var f := FileAccess.open(mark, FileAccess.WRITE)
+	f.store_string("an older build")
+	f.close()
+	var changed := await _kit_pier(mark, "gl_compatibility")
+	_check(changed.drew and FileAccess.get_file_as_string(mark) == changed.key, "mark: another build or driver draws it again")
+	var other := await _kit_pier(mark, "mobile")
+	_check(other.drew, "mark: other renderers draw it every visit")
+	DirAccess.remove_absolute(mark)
+
+## A pier under `method` with its mark at `mark`, until its next cast's presentation is built ahead (or 120 frames).
+func _kit_pier(mark: String, method: String) -> Dictionary:
+	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
+	pier.setup({"store": _flaky("kit_mark"), "parcel_id": PARCEL})
+	pier.splash_fx = false
+	pier.render_method = method
+	pier.kit_mark_path = mark
+	root.add_child(pier)
+	var out := {"drew": pier.cam.get_node_or_null("FishingKitWarm") != null, "key": pier.kit_warm_key()}
+	while pier._reading or pier.busy or pier.farm.is_empty():
+		if not pier.fishing_kit.is_empty(): out["early"] = true
+		await process_frame
+	var built_at := -1
+	for i in 120:
+		await process_frame
+		if is_instance_valid(pier.next_view):
+			built_at = i
+			break
+	var kit: Dictionary = pier.fishing_kit
+	out["built_at"] = built_at
+	out["whole"] = not out.has("early") and kit.has("rod") and kit.has("line") and kit.get("ovals", {}).size() == 8
+	out["from_kit"] = built_at >= 0 and _built_from_kit(pier.next_view, kit)
+	await _drop(pier)
+	return out
+
+## C-368 (V-1347): a cast at the edge point the player stands on, frame by frame: the tap's frame only stills and turns the
+## player; the next opens the presentation built ahead (the kit's) and the panel; the cast goes out two frames after that.
+func _staged() -> void:
+	var pier := _open_pier(_flaky("staged"))
+	await _until_read(pier)
+	await _until(func() -> bool: return is_instance_valid(pier.next_view), 3.0)
+	var ahead: Node3D = pier.next_view
+	var start := Vector3(14.2, 0, 2.8)
+	var plan: Dictionary = pier.cast_plan(Vector3(12.7, pier.water_y, 4.65), start)
+	pier.actor.mover.position = plan.origin
+	pier.actor.position = plan.origin
+	await process_frame
+	pier.plan = plan
+	pier._begin_fishing()
+	_check(is_instance_valid(ahead) and not ahead.visible and not is_instance_valid(pier.view) and not pier.panel.visible
+		and pier.actor.state == "locked" and pier._opening, "staged: the tap's frame stills and turns the player, nothing opens yet")
+	_check(not pier.tap_scene(pier.get_viewport().get_visible_rect().size * Vector2(0.35, 0.9)), "staged: a tap meanwhile does nothing")
+	await process_frame
+	_check(pier.view == ahead and ahead.visible and pier.panel.visible and pier.panel.phase == "casting" and not pier._opening
+		and _built_from_kit(ahead, pier.fishing_kit), "staged: the next frame opens the presentation built ahead (the kit's) and the panel")
+	var sent_at := -1
+	for i in 4:
+		if pier.busy and sent_at < 0: sent_at = i
+		await process_frame
+	_check(sent_at == pier.panel.SEND_AFTER_FRAMES, "staged: the cast goes out %d frames after the panel opens (at %d)" % [pier.panel.SEND_AFTER_FRAMES, sent_at])
+	await _until(func() -> bool: return pier.panel.phase == "result", 30.0)
+	_check(pier.panel.phase == "result", "staged: and comes back")
+	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
+	# Leaving in the frame between: the cast does not open and the player is let go.
+	await _until(func() -> bool: return is_instance_valid(pier.next_view), 3.0)
+	pier.actor.mover.position = plan.origin
+	pier.actor.position = plan.origin
+	await process_frame
+	pier.plan = pier.cast_plan(Vector3(12.7, pier.water_y, 4.65), plan.origin)
+	pier._begin_fishing()
+	pier._leaving = true
+	await process_frame
+	_check(not is_instance_valid(pier.view) and not pier.panel.visible and pier.actor.state != "locked" and not pier._opening,
+		"staged: leaving in between, the cast does not open and the player is let go")
 	await _drop(pier)
 
 ## C-368: fish_spots (the worker's) and walk_field / cast_plan (flat grid, kept) against the search before C-368.

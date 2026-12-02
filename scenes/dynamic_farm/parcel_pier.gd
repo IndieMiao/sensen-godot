@@ -73,6 +73,8 @@ const DIAGONAL := 1.4142135623730951
 const NEXT_VIEW_FRAMES := 20
 ## C-368: frames from the pier's being ready to the kit's first shader build, and between its two builds.
 const KIT_WARM_GAP := 6
+## C-368 (V-1347): the file in the app's cache that records the kit's drawing as done (_kit_warm_due).
+const KIT_WARM_MARK := "fishing_kit_warm.txt"
 ## The walk's 8 neighbours, in walk_field's order.
 const WALK_STEPS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1),
 	Vector2i(-1, 1), Vector2i(-1, -1)]
@@ -173,8 +175,15 @@ var ring_material: StandardMaterial3D
 ## C-368: the rod's, line's and ovals' materials and sphere every cast is built from, held while the pier stands
 ## (FishingPresentation.fishing_kit).
 var fishing_kit: Dictionary = {}
-## C-368: the kit's unseen drawing (FishingPresentation.warm_kit), set going once the pier is ready (null once done).
+## C-368: the kit's unseen drawing (FishingPresentation.KitWarm), set going once the pier is ready (null once done, or
+## when not due: _kit_warm_due).
 var kit_warm: FishingPresentation.KitWarm
+## C-368 (V-1347): the renderer _kit_warm_due goes by ("": the running one) and where its mark is kept ("": the app's
+## cache, KIT_WARM_MARK); tests set them (before the pier enters the tree).
+var render_method := ""
+var kit_mark_path := ""
+## C-368 (V-1347): a cast is begun (the player still, facing the water) and opens in the next frame (_begin_fishing).
+var _opening := false
 ## C-368: the pier was ready (its save read, no command out) at least once: the kit's warming and the next cast's
 ## presentation are then due.
 var _settled := false
@@ -313,20 +322,54 @@ func _build_world() -> void:
 		add_child(pier)
 	_build_shore()
 
+## C-368 (V-1347): what the kit's drawing is recorded under (_kit_warmed) as done once: the build and engine, the renderer
+## and the driver.
+func kit_warm_key() -> String:
+	return "%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""), Engine.get_version_info().string,
+		_render_method(), RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version()]
+
+func _render_method() -> String:
+	return render_method if render_method != "" else RenderingServer.get_current_rendering_method()
+
+func _kit_mark() -> String:
+	return kit_mark_path if kit_mark_path != "" else OS.get_cache_dir().path_join(KIT_WARM_MARK)
+
+## C-368 (V-1347): whether to draw the kit unseen on this visit: always but under GL Compatibility, where only until it
+## has been drawn once for this kit_warm_key (the mark sits in the app's cache, as the driver's shader cache does: clearing
+## the one clears the other).
+func _kit_warm_due() -> bool:
+	if _render_method() != "gl_compatibility": return true
+	var mark := _kit_mark()
+	return not FileAccess.file_exists(mark) or FileAccess.get_file_as_string(mark) != kit_warm_key()
+
+## C-368: the kit's drawing is done: recorded (GL Compatibility), and the next cast's presentation is built ahead next.
+func _kit_warmed() -> void:
+	if _render_method() == "gl_compatibility":
+		var f := FileAccess.open(_kit_mark(), FileAccess.WRITE)
+		if f != null: f.store_string(kit_warm_key())
+	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
+
 ## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
 ## until their shaders are built; they go once done (or with the pier).
 ## C-368 (C-359#29, V-1292): each cast's rod, line, float, reel and landed fish were new materials too, freed with the
 ## cast and built again at the next: one stall at every cast on the phone (Vulkan 226–508 ms, GL Compatibility 177–383
 ## ms). The pier also holds their kit (FishingPresentation.fishing_kit; with the splash off too), hands it to every cast,
-## and puts its unseen drawing here as well (FishingPresentation.warm_kit, its own node). V-1325: in the frames after the
+## and puts its unseen drawing here as well (FishingPresentation.KitWarm, its own node). V-1325: in the frames after the
 ## way in those builds took 1.2 s of a phone's first run under GL Compatibility, so the drawing waits for the pier to be
-## ready (_process) and then builds one shader every KIT_WARM_GAP frames.
+## ready (_process) and then builds one shader pass every KIT_WARM_GAP frames.
+## V-1347: under Forward Mobile the kit's materials and their meshes, merely made and put in the tree hidden on the way
+## in, still cost its frames 0.39 s on a phone's first run: the kit starts empty and KitWarm makes each part in the
+## frame it draws it. Under GL Compatibility a later run finds the shaders in the driver's cache (a cast's first frame
+## drew them in ~34 ms before C-368) while the drawing still cost 51–106 ms frames: it runs once per install, build and
+## driver (_kit_warm_due), and later visits build the kit when the next cast's presentation is built ahead.
 func _warm_splash() -> void:
-	fishing_kit = FishingPresentation.fishing_kit(LINE_INK)
-	kit_warm = FishingPresentation.warm_kit(fishing_kit)
-	kit_warm.gap = KIT_WARM_GAP
-	cam.add_child(kit_warm)
-	kit_warm.position = SPLASH_WARM_AT
+	fishing_kit = {}
+	if _kit_warm_due():
+		kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
+		kit_warm.gap = KIT_WARM_GAP
+		kit_warm.finished.connect(_kit_warmed)
+		cam.add_child(kit_warm)
+		kit_warm.position = SPLASH_WARM_AT
 	if not splash_fx: return
 	splash_scene = load(SPLASH_SCENE) as PackedScene
 	ring_material = FishingPresentation.landing_ring_material()
@@ -701,10 +744,10 @@ func _process(dt: float) -> void:
 		# C-368 (V-1325): the kit's shaders are built after the way in, not in its frames: on a phone's first run (no
 		# driver cache yet) they took 1.2 s there under GL Compatibility.
 		_settled = true
-		if is_instance_valid(kit_warm): kit_warm.start()
-		if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = NEXT_VIEW_FRAMES
+		if is_instance_valid(kit_warm): kit_warm.start()   # the next cast's presentation once it is done (_kit_warmed)
+		elif not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = NEXT_VIEW_FRAMES
 	if _next_view_in > 0: _next_view_in -= 1
-	elif _next_view_in == 0 and not is_instance_valid(view) and not is_instance_valid(next_view) and not _leaving:
+	elif _next_view_in == 0 and not is_instance_valid(view) and not is_instance_valid(next_view) and not _leaving and not _opening:
 		_next_view_in = -1
 		_prebuild_view()
 	if _suspended or actor == null: return
@@ -893,7 +936,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	if is_instance_valid(view):   # fishing: a double tap frames the float again (C-348), a tap does nothing
 		if double and not _leaving: p0_recenter()
 		return false
-	if _leaving or busy: return false
+	if _leaving or busy or _opening: return false
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
@@ -927,7 +970,7 @@ func selected_bait() -> Variant:
 func _begin_fishing() -> void:
 	var p := plan
 	plan = {}
-	if p.is_empty() or is_instance_valid(view): return
+	if p.is_empty() or is_instance_valid(view) or _opening: return
 	if farm.is_empty() or Fishing.fishing_of(farm.get("fishing")).gifted_at == null:
 		# The save did not come in on the way in (C-256), or the Starter Rod's gift did not: read again (or wait for the
 		# read under way), the spinner over the player meanwhile (C-261), then cast if this wait still stands, the player
@@ -946,6 +989,21 @@ func _begin_fishing() -> void:
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
+	# C-368 (V-1347): the cast opens at the start of the next frame. On the phone the tap's frame planned the cast, set up
+	# its presentation and opened the panel, and the frame after drew them all for the first time and sent the cast: one
+	# of the two went over 50 ms in a quarter of the casts. Now the tap's frame only plans and turns the player, the next
+	# sets up and opens (_open_fishing), the one after draws, and the cast goes out after that (ParcelFishingPanel).
+	_opening = true
+	get_tree().process_frame.connect(_open_fishing.bind(p), CONNECT_ONE_SHOT)
+
+## C-368 (V-1347): opens the cast _begin_fishing began a frame before: its presentation (the one built ahead, else a new
+## one) and the panel, which casts. Not when the pier is leaving or put away (suspend) or a cast is already open: the
+## player is let go then.
+func _open_fishing(p: Dictionary) -> void:
+	_opening = false
+	if _leaving or _suspended or is_instance_valid(view) or not is_inside_tree():
+		if is_instance_valid(actor) and not is_instance_valid(view): actor.lock(false)
+		return
 	if is_instance_valid(next_view):
 		view = next_view
 		next_view = null
@@ -967,8 +1025,10 @@ func _begin_fishing() -> void:
 	_pad.cancel()
 	panel.open_parcel(self, p.target, place_name)
 
-## A cast's presentation, its properties set, not yet in the tree.
+## A cast's presentation, its properties set, not yet in the tree. C-368: built from the kit, made whole first (a part
+## KitWarm has not drawn yet, or the whole kit when it is not due).
 func _new_view() -> FishingPresentation:
+	FishingPresentation.complete_kit(fishing_kit, LINE_INK)
 	var v := FishingPresentation.new()
 	v.close_up = false   # LOCK-24 ①: the walking camera, no side close-up
 	v.float_scale = FLOAT_SCALE

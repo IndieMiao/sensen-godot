@@ -65,7 +65,7 @@ const SPLASH_SCENE := "res://assets/dynamic_farm/fishing_splash/fishing_splash.t
 ## The ovals' colours by role: the float and its cap, the reel, its drum and crank, the landed fish, its fin and eye.
 const OVAL_COLORS := {"float": Color("fff2d1"), "float_cap": Color("db654f"), "reel": Color("706c52"), "reel_drum": Color("c5aa6d"),
 	"crank": Color("414e44"), "fish": Color("a7c1a5"), "fin": Color("91b8aa"), "eye": Color("233f3d")}
-## C-368: how big each of warm_kit()'s pieces is (metres): far under a pixel at the pier camera's ~2 cm per pixel.
+## C-368: how big each of KitWarm's pieces is (metres): far under a pixel at the pier camera's ~2 cm per pixel.
 const WARM_SCALE := 0.0001
 ## The cast's float meets the water this far into the cast (the white ring's moment).
 const CAST_LANDS_S := 0.85
@@ -301,53 +301,57 @@ static func oval_mesh() -> SphereMesh:
 ## C-368: everything a cast builds its rod, line and ovals from, for a host to hold across casts (`kit`): the same
 ## materials and sphere a cast makes for itself, the line in `line` (the host's `line_color`).
 static func fishing_kit(line: Color) -> Dictionary:
-	var ovals := {}
-	for role: String in OVAL_COLORS: ovals[role] = oval_material(OVAL_COLORS[role])
-	return {"rod": rod_material(), "line": line_material(line), "ovals": ovals, "sphere": oval_mesh()}
+	var kit := {}
+	complete_kit(kit, line)
+	return kit
 
-## C-368: draws `kit`'s materials in front of the camera it is put under, one shader at a time (the rod, with colours and
-## normals; every oval, on the kit's sphere and casting shadows; the line, without: as a cast draws them), so a
-## renderer that builds a shader on its first draw has them before the first cast; then it goes. Nothing is drawn until
-## its host starts it (KitWarm.start), and then one shader every `gap` frames. Unseen: each piece is WARM_SCALE across.
-static func warm_kit(kit_held: Dictionary) -> KitWarm:
-	var warm := KitWarm.new()
-	warm.name = "FishingKitWarm"
-	var rod := ImmediateMesh.new()
-	rod.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
-		rod.surface_set_color(Color("b88a51"))
-		rod.surface_set_normal(Vector3.BACK)
-		rod.surface_add_vertex(v)
-	rod.surface_end()
-	var line := ImmediateMesh.new()
-	line.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]: line.surface_add_vertex(v)
-	line.surface_end()
-	var ovals := []
-	for role: String in kit_held.ovals: ovals.append([kit_held.sphere, kit_held.ovals[role], role, true])
-	for group in [[[rod, kit_held.rod, "Rod", false]], ovals, [[line, kit_held.line, "FishingLine", false]]]:
-		var shown: Array[Node3D] = []
-		for piece in group:
-			var mesh := MeshInstance3D.new()
-			mesh.name = str(piece[2])
-			mesh.mesh = piece[0]
-			mesh.material_override = piece[1]
-			mesh.scale = Vector3.ONE * WARM_SCALE
-			if not piece[3]: mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mesh.visible = false
-			warm.add_child(mesh)
-			shown.append(mesh)
-		warm.groups.append(shown)
-	return warm
+## C-368: the kit's parts, in the order KitWarm draws them: "rod" (its material), "ovals" (every oval's material and
+## their sphere), "line" (its material).
+const KIT_PARTS: Array[String] = ["rod", "ovals", "line"]
 
-## C-368: once started, shows its next group every `gap` process steps (each step comes before that frame's draw), the
-## first `gap` steps after start(), then frees itself.
+## C-368 (V-1347): adds `part` (KIT_PARTS) to `kit` unless it has it already: its materials are made only now, so a host
+## that builds its kit part by part after its way in makes (and, under Forward Mobile, compiles) nothing in those frames.
+static func add_kit_part(kit: Dictionary, part: String, line: Color) -> void:
+	match part:
+		"rod":
+			if not kit.has("rod"): kit["rod"] = rod_material()
+		"line":
+			if not kit.has("line"): kit["line"] = line_material(line)
+		"ovals":
+			if kit.has("ovals"): return
+			var ovals := {}
+			for role: String in OVAL_COLORS: ovals[role] = oval_material(OVAL_COLORS[role])
+			kit["ovals"] = ovals
+			kit["sphere"] = oval_mesh()
+
+## C-368: every part `kit` still lacks (a cast is about to be built from it).
+static func complete_kit(kit: Dictionary, line: Color) -> void:
+	for part in KIT_PARTS: add_kit_part(kit, part, line)
+
+## C-368: draws a kit's materials in front of the camera it is put under, one shader pass at a time, as a cast draws
+## them (the rod, with colours and normals; every oval on the kit's sphere, then one casting only its shadow; the line),
+## so a renderer that builds a shader on its first draw has them before the first cast; then it goes.
+## V-1347: it holds nothing until its host starts it (start(), once the host is ready): each step then makes its part of
+## the kit (add_kit_part, unless the host has needed it meanwhile) and its pieces in its own frame, `gap` frames apart.
+## Unseen: each piece is WARM_SCALE across.
 class KitWarm extends Node3D:
-	var groups: Array = []
+	## The steps: [kit part, pieces' shadow casting] (the ovals' shadow pass apart from their colour pass).
+	const STEPS := [["rod", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF], ["ovals", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
+		["ovals", GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY], ["line", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF]]
+	## Every step drawn (a gap after the last), just before it goes.
+	signal finished
+	## The host's kit (filled in place) and its line colour.
+	var kit: Dictionary = {}
+	var line := Color.BLACK
 	var active := false
 	var gap := 1
+	## Steps drawn so far.
 	var step := 0
 	var _wait := 0
+	func _init(kit_held: Dictionary = {}, line_color := Color.BLACK) -> void:
+		name = "FishingKitWarm"
+		kit = kit_held
+		line = line_color
 	func start() -> void:
 		if active: return
 		active = true
@@ -357,12 +361,50 @@ class KitWarm extends Node3D:
 		if _wait > 0:
 			_wait -= 1
 			return
-		if step >= groups.size():
+		if step >= STEPS.size():
+			finished.emit()
 			queue_free()
+			active = false
 			return
-		for node: Node3D in groups[step]: node.visible = true
+		var part: String = STEPS[step][0]
+		FishingPresentation.add_kit_part(kit, part, line)
+		for piece in pieces(part, int(STEPS[step][1])): add_child(piece)
 		step += 1
 		_wait = gap - 1
+	## A step's pieces, shown: the rod's and the line's on a triangle of their own; the ovals' on the kit's sphere, every
+	## one for their colour pass, one for their shadow pass.
+	func pieces(part: String, shadow: int) -> Array[MeshInstance3D]:
+		var out: Array[MeshInstance3D] = []
+		match part:
+			"rod":
+				var rod := ImmediateMesh.new()
+				rod.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
+					rod.surface_set_color(Color("b88a51"))
+					rod.surface_set_normal(Vector3.BACK)
+					rod.surface_add_vertex(v)
+				rod.surface_end()
+				out.append(_piece(rod, kit.rod, "Rod", shadow))
+			"line":
+				var tri := ImmediateMesh.new()
+				tri.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]: tri.surface_add_vertex(v)
+				tri.surface_end()
+				out.append(_piece(tri, kit.line, "FishingLine", shadow))
+			"ovals":
+				if shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+					out.append(_piece(kit.sphere, kit.ovals.values()[0], "OvalShadow", shadow))
+				else:
+					for role: String in kit.ovals: out.append(_piece(kit.sphere, kit.ovals[role], role, shadow))
+		return out
+	func _piece(mesh: Mesh, material: Material, piece_name: String, shadow: int) -> MeshInstance3D:
+		var piece := MeshInstance3D.new()
+		piece.name = piece_name
+		piece.mesh = mesh
+		piece.material_override = material
+		piece.scale = Vector3.ONE * FishingPresentation.WARM_SCALE
+		piece.cast_shadow = shadow as GeometryInstance3D.ShadowCastingSetting
+		return piece
 
 func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, role: String) -> MeshInstance3D:
 	var mesh := MeshInstance3D.new()
