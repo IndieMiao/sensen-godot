@@ -19,11 +19,11 @@ var loader: PartLoader
 var user_id := "local"
 ## The parts warm_saved_outfit last asked for.
 var _warming: Array[String] = []
-## warm_rig's read of BASE_RIG_SCENE while under way, and the rig scene once read (kept for every later rig).
-var _rig_warming := false
+## The rig scene (its skeleton and animations), read once in _ready and kept for every rig (C-371).
 var _rig_scene: PackedScene
 
 func _ready() -> void:
+	_read_rig()
 	catalog = PartCatalog.load_from_file(MANIFEST_PATH)
 	if catalog == null:
 		push_error("AvatarService: manifest 加载失败，先运行转换管线")
@@ -41,7 +41,6 @@ func _ready() -> void:
 	add_child(loader)
 
 func create_rig() -> AvatarRig:
-	_take_rig_scene()
 	var packed := _rig_scene if _rig_scene != null else load(BASE_RIG_SCENE) as PackedScene
 	var rig := packed.instantiate() as AvatarRig
 	rig.setup(loader)
@@ -109,25 +108,15 @@ func _log_warmed(asked: Array[String]) -> void:
 func warming() -> bool:
 	return loader != null and _warming.any(func(id: String): return loader.loading(id))
 
-## C-289: starts reading the base rig (its skeleton and animations) on the loader's threads for a scene that creates
-## one shortly; create_rig takes it. On a cold start it is about 0.15 s of a tablet's main thread. Not once it is read.
-## Under Compatibility too (C-301: there a threaded load finishes as on Vulkan, AppRouter.sync_loads).
-func warm_rig() -> void:
-	if _rig_warming or _rig_scene != null: return
-	_rig_warming = ResourceLoader.load_threaded_request(BASE_RIG_SCENE, "PackedScene") == OK
-
-## Whether the rig warm_rig asked for is still being read (create_rig would wait for it).
-func rig_warming() -> bool:
-	if _rig_warming and ResourceLoader.load_threaded_get_status(BASE_RIG_SCENE) == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
-		return true
-	_take_rig_scene()
-	return false
-
-## Takes warm_rig's read once it is done (waits for it if not), so the scene stays loaded.
-func _take_rig_scene() -> void:
-	if not _rig_warming: return
-	_rig_warming = false
-	_rig_scene = ResourceLoader.load_threaded_get(BASE_RIG_SCENE) as PackedScene
+## C-371: reads the base rig once, here at start behind the boot splash, so no scene reads it while it loads (on a cold
+## start about 0.15 s of a tablet's main thread, C-289). It replaces C-289's warm_rig, a read on the loader's threads:
+## a create_rig while that read was under way waited for it on the main thread, and under Compatibility, with the
+## loader's threads busy with work waiting for the main thread, never went on. The QA log says what it cost:
+## `AVATAR_RIG_READ {"ms":…}`.
+func _read_rig() -> void:
+	var start := Time.get_ticks_usec()
+	_rig_scene = load(BASE_RIG_SCENE) as PackedScene
+	print("AVATAR_RIG_READ ", JSON.stringify({"ms": snappedf((Time.get_ticks_usec() - start) / 1000.0, 0.1)}))
 
 ## Local player rigs follow committed outfits; editor drafts and remote rigs do not.
 func follow_saved_outfit(rig: AvatarRig) -> void:

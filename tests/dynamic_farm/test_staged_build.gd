@@ -84,8 +84,8 @@ func _run() -> void:
 	_check(staged._hidden.is_empty() and shown.call(staged) == shown.call(whole),
 		"once up, the ground's and the scenery's pieces are shown as built directly (those hidden of themselves stay hidden)")
 	var avatar := root.get_node("Avatar")
-	_check(avatar._rig_scene != null and not avatar._rig_warming,
-		"the player's rig was read on the loader's threads and kept")
+	_check(avatar._rig_scene != null and ResourceLoader.load_threaded_get_status(avatar.BASE_RIG_SCENE)
+		== ResourceLoader.THREAD_LOAD_INVALID_RESOURCE, "C-371: the player's rig came from the scene read at start, none read on threads")
 	for key in ["layout_sha256", "instances", "batches", "placed_triangles", "unique_triangles", "core_cells",
 			"extension_cells", "reserved_placement_cells", "shadow_budget_rejected", "core_obstacles", "bank"]:
 		_check(str(staged._summary.get(key)) == str(whole._summary.get(key)), "the same parcel either way: " + key)
@@ -233,6 +233,11 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	var host: Node3D = Host.instantiate()
 	host.setup(host_args)
 	root.add_child(host)
+	# C-352: its scene comes up once the shaders are made (farm_warmup.gd, a frame each), the layout still running.
+	frames = 0
+	while not is_instance_valid(host._view) and frames < 600:
+		await process_frame
+		frames += 1
 	_check(is_instance_valid(host._view) and host._view.ahead and Job.waiting() == 0,
 		"the host starts the parcel's layout as it opens; its scene (loaded already) takes it")
 	root.remove_child(host)

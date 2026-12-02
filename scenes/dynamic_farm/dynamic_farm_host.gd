@@ -8,6 +8,7 @@ signal _view_scene_loaded
 const VIEW_SCENE:="res://scenes/dynamic_farm/dynamic_farm.tscn"
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
+const Warmup:=preload("res://modules/dynamic_farm/farm_warmup.gd")
 const LayoutJob:=preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
 const SLOW_FRAMES:="slow_frames" # dynamic_farm.gd's SLOW_FRAMES: frames_slow, for the parcel's build
@@ -84,6 +85,7 @@ func setup(args:Dictionary) -> void:
 	if args.get(LoadingLayer.BACKDROP) is Color:_backdrop=args[LoadingLayer.BACKDROP]
 func _ready() -> void:
 	get_viewport().transparent_bg=false
+	Warmup.start() # C-352: usually started on the map already
 	_lay_out_ahead()
 	_request_view()
 	_build_hud()
@@ -159,6 +161,10 @@ func _open_view() -> void:
 	elif ResourceLoader.exists(VIEW_SCENE):
 		var packed:=await _view_scene()
 		if epoch!=_epoch or _leaving:return
+		# C-352: the shaders its layout uses made first (a few frames, the loading layer up), their compile under way.
+		while Warmup.pending():
+			await get_tree().process_frame
+			if epoch!=_epoch or _leaving:return
 		if packed!=null:candidate=packed.instantiate()
 	if not candidate is Node3D or not candidate.has_method("setup"):
 		if is_instance_valid(candidate):candidate.free()

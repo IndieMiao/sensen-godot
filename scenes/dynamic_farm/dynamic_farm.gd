@@ -117,9 +117,7 @@ const LOAD_FRAME_CAP_S := 0.25
 const STAGED_BUILD := "staged_build"
 ## setup's args key (C-301, V-1291): a Callable, true while the host's loading layer's frames are slow (a software
 ## renderer's, dynamic_farm_host.frames_slow). Then the parcel is laid out and comes in on the main thread without
-## waiting for frames, as built directly: each frame costs more than it shows there. Work already on other threads (the
-## rig) is still waited for frame by frame: waited for on the main thread under Compatibility, it waits for the main
-## thread's next frame and neither goes on.
+## waiting for frames, as built directly: each frame costs more than it shows there.
 const SLOW_FRAMES := "slow_frames"
 ## Development only (C-289): the layout takes this much longer (ms), standing in for a slow device.
 const LAYOUT_DELAY_SETTING := "sensen/dynamic_farm/qa_layout_delay_ms"
@@ -250,9 +248,6 @@ func _ready() -> void:
 		_fail("This farm preview could not be opened.")
 		return
 	_mark("layout")
-	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
-	var avatar := get_tree().root.get_node_or_null("Avatar")
-	if _staged() and not _frames_slow() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
 	# C-300: the data read and laid out together, for the host on a worker thread started as soon as the data was
 	# (farm_layout_job.gd), else here.
 	var laid: Dictionary = await _off_main(1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -338,12 +333,10 @@ func _ready() -> void:
 	_mark("scenery_in")
 	await _next_stage()
 	if _failed: return
+	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
-	while avatar.has_method("rig_warming") and avatar.rig_warming():
-		await _next_stage(true)
-		if _failed: return
 	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
@@ -463,10 +456,10 @@ func _frames_slow() -> bool:
 ## C-289 (W-1001: a phone's first entry stalled seconds after the layout): for the host (_staged), waits for the next
 ## drawn frame, so the farm's first draw and its set-up each take a frame of their own and the loading layer moves in
 ## between; else goes straight on (one frame, as before). A scene gone meanwhile is never resumed. C-301: straight on,
-## what was placed hidden shown at once, while the host's frames are slow, unless `wait` (for another thread's work).
-func _next_stage(wait := false) -> void:
+## what was placed hidden shown at once, while the host's frames are slow.
+func _next_stage() -> void:
 	if not _staged(): return
-	if _frames_slow() and not wait:
+	if _frames_slow():
 		if not _unstaged:
 			_unstaged = true
 			_mark("frames_slow")
