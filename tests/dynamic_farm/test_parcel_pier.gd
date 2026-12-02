@@ -39,7 +39,9 @@ const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_pier"
+## C-361: this run's saves, a directory per process (and one per _flaky tag beside it): runs of these files side by side on
+## one machine (the project's worktrees share user://) no longer clear each other's saves. _finish removes them.
+var DIR := "user://test_parcel_pier_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## The thumb key's and the hint line's English (P0FishingPanel's words, C-232#28).
 ## C-347: no Again (a settled cast stows).
@@ -261,6 +263,9 @@ func _named(n: Node, wanted: String) -> Node:
 func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+
+## The _flaky directories this run made (_finish removes them with DIR).
+var _dirs: Array[String] = []
 
 ## With PARCEL_PIER_FRAME_MS set, every frame sleeps that long (SlowFrames): a loaded machine's slow frames.
 func _slow_frames() -> void:
@@ -635,6 +640,7 @@ func _stows(pier: Node3D, tag: String, text: String, fish: String, stow_s: float
 ## A fresh save (no gift yet) behind a FlakyStore in its own directory.
 func _flaky(tag: String) -> FlakyStore:
 	var dir := DIR + "_" + tag
+	if not dir in _dirs: _dirs.append(dir)
 	DirAccess.make_dir_recursive_absolute(dir)
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	var store := LocalStore.new(PARCEL, dir)
@@ -890,5 +896,8 @@ func _two_spots(pier: Node3D) -> Array:
 
 func _finish(router: Node, real_router: Node) -> void:
 	RouterFixture.restore(root, router, real_router)
+	for dir: String in _dirs + [DIR]:
+		for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+		DirAccess.remove_absolute(dir)
 	print("%s checks=%d failures=%d" % [summary, checks, failures])
 	quit(1 if failures else 0)
