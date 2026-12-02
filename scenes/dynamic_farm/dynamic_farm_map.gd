@@ -70,6 +70,7 @@ const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_st
 const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
+const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const OCCLUSION_COLOR := "#E7F0DF" # Existing scene BG_COLOR(.906, .941, .875), opaque RGB.
 const AREA_REFRESH_SECONDS := 0.8
@@ -269,6 +270,8 @@ func _ready() -> void:
 	_camera.setup_map(_bridge, token)
 	_selector.activate()
 	_start_claims()
+	# C-352: the parcel's shaders compile while the map shows, not when a farm first opens (an install's first entry).
+	FarmWarmup.start()
 
 ## Isolated test builds skip Net's boot. Internal and release packages reload the saved account token
 ## (`sensen/dynamic_farm/account_restore`); there is no guest sign-in any more (C-146).
