@@ -12,6 +12,7 @@ extends Node
 ## Only this node computes positions; the native layer draws what it is sent (ParcelMapController.kt, docs/plans/C-314.md
 ## for the axis conventions shared with the C-313 kit).
 const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
+const FarmData := preload("res://modules/dynamic_farm/farm_data.gd")
 const RULES := "res://assets/farm/data/dynamic_farm.json"
 ## The C-313 parts (assets/dynamic_farm/map_miniatures/, packaged for Mapbox by tools/android/setup_android_build.sh).
 const BASES := ["base_1", "base_2", "base_3"]
@@ -212,11 +213,14 @@ static func frame(farm: Variant, id: String, release: String) -> Dictionary:
 	if not runs is Array or runs.is_empty(): return {}
 	var box := [INF, INF, -INF, -INF]
 	var rows: Array = []
+	var cells := 0
 	for run in runs:
 		if not run is Array or run.size() < 3 or not _whole(run[0], 0, int(grid.height) - 1) or not _whole(run[1], 0, int(grid.width) - 1) \
 			or not _whole(run[2], 1, int(grid.width) - int(run[1])): return {}
 		box = [minf(box[0], run[1]), minf(box[1], run[0]), maxf(box[2], float(run[1]) + float(run[2])), maxf(box[3], float(run[0]) + 1.0)]
 		rows.append([int(run[0]), int(run[1]), int(run[2])])
+		cells += int(run[2])
+		if cells > FarmData.MAX_CELLS: return {} # Past the generator's cap (as the farm itself refuses it, V-1251).
 	var out := {"origin": [float(origin[0]), float(origin[1])], "rotation": float(t.rotation_deg), "cell": float(cell), "box": box,
 		"runs": rows, "width": int(grid.width), "height": int(grid.height)}
 	out["rects"] = core_rects(_core(out))

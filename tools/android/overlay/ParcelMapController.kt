@@ -389,10 +389,10 @@ internal class ParcelMapController(
         val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES).filter { style.styleLayerExists(it) }
         val layers = style.styleLayers.map { it.id to it.type }
         val hasText = { id: String -> style.getStyleLayerProperty(id, "text-field").kind != StylePropertyValueKind.UNDEFINED }
-        val anchor = if (tilted) ParcelPayload.firstBaseLabel(layers, hasText = hasText) else ADDRESSES.takeIf { style.styleLayerExists(it) }
+        val anchor = if (tilted) ParcelPayload.firstBaseLabel(layers, hasText) else ADDRESSES.takeIf { style.styleLayerExists(it) }
         if (anchor == null) { Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D no label to go under (tilted=$tilted)"); return }
         val overNumbers = if (tilted) {
-            ParcelPayload.firstBaseLabel(layers, { ParcelPayload.numberLabel(it, style.getStyleLayerProperty(it, "text-field").value.toString()) }, hasText)
+            ParcelPayload.labelOverNumbers(layers, { ParcelPayload.numberLabel(it, style.getStyleLayerProperty(it, "text-field").value.toString()) }, hasText)
         } else null
         for (id in moving) {
             val moved = style.moveStyleLayer(id, LayerPosition(null, if (id == MINIATURES) overNumbers ?: anchor else anchor, null))

@@ -132,6 +132,10 @@ func _frames() -> void:
 	var outside := _farm("p-A", [552185.5, 4183659.0], 0.0); outside.zones.core.runs.append([30, 0, 4, 0])
 	check(Minis.frame(outside, "p-A", Contract.DATASET).is_empty(), "a core row outside the grid is refused")
 	check(Minis.frame({"ok": false, "code": "network"}, "p-A", Contract.DATASET).is_empty(), "a failed read gives no frame")
+	var crowded := _farm("p-A", [552185.5, 4183659.0], 0.0)
+	crowded.grid = {"width": 100, "height": 100, "origin_cell": [-50, -50]}
+	crowded.zones.core.runs = range(83).map(func(y): return [y, 0, 100, 0])
+	check(Minis.frame(crowded, "p-A", Contract.DATASET).is_empty(), "a core over the generator's 8192 cells is refused (V-1251)")
 
 ## Metres east and north of b from a (local, fine over a parcel).
 func _offset(a: Array, b: Array) -> Vector2:
