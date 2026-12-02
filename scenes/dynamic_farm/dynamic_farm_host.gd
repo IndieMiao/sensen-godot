@@ -58,6 +58,15 @@ const FRAME_SAMPLES:=30
 const SLOW_AFTER_FRAMES:=5
 var slow_frame_ms:=int(ProjectSettings.get_setting(SLOW_FRAME_SETTING,SLOW_FRAME_MS))
 var _frame_ms:=PackedInt32Array()
+## C-301 (V-1291, C-301#85): a software renderer's frames are slow from the first, by its name (the GL_RENDERER,
+## RenderingServer.get_video_adapter_name, holding one of SOFTWARE_RENDERERS, case aside). Its frames alone do not tell
+## in time: on a SwiftShader emulator the layer draws in 33 ms while the scene is read on threads, and only the staged
+## build's few frames take 0.5–0.6 s, too few to move the middle of the last ones. The project setting
+## SOFTWARE_RENDERER_SETTING changes the names (empty: the frames alone tell) without a build of the scene.
+const SOFTWARE_RENDERERS:=["SwiftShader","llvmpipe","softpipe"]
+const SOFTWARE_RENDERER_SETTING:="sensen/dynamic_farm/software_renderers"
+var software_renderer:=is_software_renderer(RenderingServer.get_video_adapter_name(),
+	ProjectSettings.get_setting(SOFTWARE_RENDERER_SETTING,SOFTWARE_RENDERERS))
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -246,10 +255,19 @@ func _view_scene() -> PackedScene:
 	if _packed==null:_packed=load(VIEW_SCENE) as PackedScene
 	return _packed
 
-## C-301 (V-1291): the loading layer's frames are slow (SLOW_FRAME_MS).
+## C-301 (V-1291): the loading layer's frames are slow (SLOW_FRAME_MS), a software renderer's always (slow_frame_ms 0
+## turns both off).
 func frames_slow() -> bool:
-	if slow_frame_ms<=0 or _frame_ms.size()<SLOW_AFTER_FRAMES:return false
+	if slow_frame_ms<=0:return false
+	if software_renderer:return true
+	if _frame_ms.size()<SLOW_AFTER_FRAMES:return false
 	return _middle_frame_ms()>=slow_frame_ms
+
+## C-301: `adapter` (a GL_RENDERER) holds one of `names`, case aside.
+static func is_software_renderer(adapter:String,names) -> bool:
+	for name in names:
+		if not str(name).is_empty() and adapter.containsn(str(name)):return true
+	return false
 
 ## The middle of the loading layer's last frames (ms), 0 before any.
 func _middle_frame_ms() -> int:
@@ -284,8 +302,8 @@ func _on_pre_draw() -> void:_draw_started_us=Time.get_ticks_usec()
 func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_us)/1000)
 
 ## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
-## error level, the one some phones keep, W-1001 V-1113). C-301: also the middle frame (ms) and whether the frames were
-## slow.
+## error level, the one some phones keep, W-1001 V-1113). C-301: also the middle frame (ms), whether the frames were
+## slow and whether the renderer is a software one.
 func _report_load() -> void:
 	var now:=Time.get_ticks_usec()
 	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
@@ -294,7 +312,7 @@ func _report_load() -> void:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
 	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
 	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps,
-		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow()}))
+		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow(),"software_renderer":software_renderer}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:

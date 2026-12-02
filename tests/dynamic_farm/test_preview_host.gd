@@ -190,6 +190,17 @@ func _slow_frame_checks(router:Node) -> void:
 	verify(not host.frames_slow(),"C-301: a phone's six shader stalls among its quick frames are not slow")
 	host._frame_ms=PackedInt32Array([300,300,300,300,300]);host.slow_frame_ms=0
 	verify(not host.frames_slow(),"C-301: slow_frame_ms 0 turns it off")
+	host._frame_ms=PackedInt32Array();host.slow_frame_ms=100;host.software_renderer=true
+	verify(host.frames_slow(),"C-301 (C-301#85): a software renderer's frames are slow from the first, its own quick")
+	host.slow_frame_ms=0
+	verify(not host.frames_slow(),"C-301: slow_frame_ms 0 turns a software renderer's off too")
+	var names=host.SOFTWARE_RENDERERS
+	for adapter in ["Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver-5.0.0))",
+		"llvmpipe (LLVM 15.0.7, 256 bits)"]:
+		verify(host.is_software_renderer(adapter,names),"C-301: a software renderer by its name: "+adapter)
+	for adapter in ["Maleoon 910","Mali-G78 MP24","Adreno (TM) 740","Apple M4",""]:
+		verify(not host.is_software_renderer(adapter,names),"C-301: a GPU is no software renderer: "+adapter)
+	verify(not host.is_software_renderer("SwiftShader Device",PackedStringArray([""])),"C-301: no names, none is software")
 	var slow=host._view.args.get(host.SLOW_FRAMES)
 	verify(slow is Callable and slow.get_object()==host and slow.get_method()==&"frames_slow",
 		"C-301: the parcel asks the host whether its frames are slow")
