@@ -10,8 +10,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##                    tag: 22 high, the same on the screen however the view zooms, at most 120 wide, `Traveller 8c3f` for
 ##                    one without a name; none over the player), the crowd's own Label3D names off, the names over the
 ##                    pier's world hints and under its bar; the shared people pill left of the place chip, 8 apart on its
-##                    row, counts the layer, the player too, its tap is people_pressed; one leaving goes; SEN-C-330's
-##                    safety hook takes a scene tap first and is closed once the pier is left;
+##                    row, counts the layer, the player too; its tap opens SEN-C-330's people drawer (Back closes it), a
+##                    tap on another's figure their name card; one leaving goes; the safety layer takes a scene tap
+##                    first and is closed once the pier is left;
 ##   their lines      another's cast, reel and catch drawn on their float and line at the pier's bay (not the P0 pond's
 ##                    0.11), with the pier's float and ink line;
 ##   our line         a cast, the bite, the reel (its hold and fish) and the catch go to the room as the panel moves, the
@@ -160,7 +161,11 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	up.button_index = MOUSE_BUTTON_LEFT
 	up.pressed = false
 	chip._gui_input(up)
-	_check(pressed[0] == 1, "the pill's tap is people_pressed (SEN-C-330's drawer)")
+	_check(pressed[0] == 1, "the pill's tap is people_pressed")
+	var layer: Control = pier.safety
+	_check(layer != null and layer.name == "RoomSafety" and not layer.stack.is_empty() and layer.rows().size() == 2 and layer._title().begins_with("Aquatic Park"),
+		"… which opens SEN-C-330's people drawer over the pier: %s" % [layer._title() if layer else null])
+	_check(pier.is_back_navigation_locked() and layer.stack.is_empty() and not pier._leaving, "Android Back closes the drawer, not the pier")
 	_check(pier.world_hints.get_index() < pier.player_tags.get_index() and pier.player_tags.get_index() < pier._top.get_index()
 		and pier.wait_spinner.get_parent() == pier.world_hints, "the names draw over the world hints (the read's spinner, the catch's line) and under the bar")
 	_check(not pier.toast.current_text().begins_with("Layer"), "Layer 1 says nothing")
@@ -177,6 +182,10 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	_check(is_equal_approx(tag.size.y, 22.0) and absf(tag.get_global_rect().end.y - (head.y - 6.0)) <= 1.0 and absf(tag.get_global_rect().get_center().x - head.x) <= 1.0,
 		"the tag is 22 high, 6 over the head (%s, head %s)" % [tag.get_global_rect(), head])
 	var tag_w := tag.size.x
+	var at: Vector2 = pier.cam.unproject_position(mia + Vector3.UP * 0.9)
+	_check(pier.tap_scene(at) and is_instance_valid(layer.card) and layer.card_peer == 2 and not pier.actor.mover.is_moving(),
+		"a tap on Mia's figure opens her name card (R5), the player stays")
+	layer.close()
 	pier.p0_zoom(0.8)
 	pier.p0_zoom_end()
 	for i in 20:

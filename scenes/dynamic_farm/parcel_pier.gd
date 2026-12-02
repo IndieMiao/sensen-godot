@@ -60,8 +60,9 @@ extends Node3D
 ## and the Energy it takes, is still their own save's command (cast_line / reel_line, parcels/fishing.ts); two players may
 ## stand on one spot (owner SEN-Q-465). The shared people pill sits left of the place chip (SEN-Q-492 R2); no HUD key is
 ## added. A page over the pier (suspend) leaves the room and comes back into it on resume; leaving the pier leaves it. As
-## the Washington Square room, it leaves SEN-C-330 `online`, `crowd`, `people_pressed` (the pill's tap) and `safety`
-## (pick(screen) -> bool takes a scene tap first; close() once the pier is left).
+## the Washington Square room, Block and Report are SEN-C-330's layer (room_safety.gd) over the pier's HUD: the pill
+## opens the layer's people drawer (`Aquatic Park · Layer n`), a tap on another player's figure their name card (tap_scene
+## asks `safety` first), Android Back closes its top layer, a page over the pier and leaving close it.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -71,6 +72,8 @@ const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
+const RoomSafety = preload("res://scenes/dynamic_farm/room_safety.gd")
+const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
@@ -243,8 +246,8 @@ var crowd: Node3D
 var player_tags: RoomOnline.NameTags
 var people_pill: RoomOnline.PeoplePill
 var world_hints: Control
-## SEN-C-330's safety layer (Block / Report): pick(screen: Vector2) -> bool takes a scene tap first; close() when the pier
-## is left. null until it is wired.
+## SEN-C-330's safety layer (Block / Report, room_safety.gd once the room is attached): pick(screen: Vector2) -> bool takes
+## a scene tap first; close() when the pier is left. null without a room.
 var safety: Object
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
@@ -1073,6 +1076,7 @@ func attach_online(o: P0Online) -> void:
 	o.source = func(): return {"position": actor.position, "yaw": atan2(actor.facing().x, actor.facing().z), "action": online_action()}
 	add_child(o)
 	o.joined.connect(_on_joined)
+	_attach_safety(o)
 	o.start(ROOM_ID, Vector2(actor.position.x, actor.position.z))
 
 ## Layer 2 and later say so once (P0's toast); a new join (a reconnect too) has no line of ours yet: the one out goes again.
@@ -1087,6 +1091,18 @@ func _refresh_people() -> void:
 	var n := RoomOnline.people_count(online)
 	people_pill.get_parent().visible = n > 0
 	people_pill.set_count(n)
+
+## SEN-C-330: Block and Report over the pier's room, as over Washington Square's (parcel_outpost.gd _attach_safety).
+func _attach_safety(o: P0Online) -> void:
+	if safety != null: return
+	var s: Control = RoomSafety.new()
+	_hud_root.add_child(s)   # over the scene, the names, the top bar and the keys
+	s.setup(o, SafetyApi.new(online_client), Entry.PIER.short)
+	safety = s
+	people_pressed.connect(_open_people)
+
+func _open_people() -> void:
+	if safety != null and safety.has_method("open_people"): safety.call("open_people")
 
 func _close_safety() -> void:
 	var s := safety
@@ -1147,6 +1163,7 @@ func leave() -> void:
 
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
+	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if is_instance_valid(view) and panel.visible:
 		panel.close()
 		return true
@@ -1158,6 +1175,7 @@ func suspend() -> void:
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
 	if online: online.hold()
+	if safety != null: safety.call("close")   # its drawers and card; the layer stays for the return
 
 func resume() -> void:
 	_suspended = false
