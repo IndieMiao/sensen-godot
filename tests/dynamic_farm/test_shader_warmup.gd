@@ -1,10 +1,12 @@
 extends SceneTree
-## C-352: FarmWarmup makes, ahead of the parcel, a material for every StandardMaterial3D set-up a built parcel draws
-## (previews, and the player's own parcel opened through the host), the parcel's scripts load (their preloads, walked
-## through scripts and scenes) or the art folders' models carry (the engine's material key: its modes, flags and
-## features), so none of their shaders is first made by the layout's worker thread (V-1271: the own parcel's garden and
-## buildings). It makes them one a frame and keeps them; a repeated start does nothing; the host opening the parcel
-## starts it and waits for it before building the parcel.
+## C-352: FarmWarmup makes, ahead of the parcel, every .gdshader a built parcel has loaded (previews, and the player's
+## own parcel opened through the host: its scripts' preloads and what it loads as it comes up; V-1296: the ground's
+## shader, read only when the farm opened) and a material for every StandardMaterial3D set-up a built parcel draws, the
+## parcel's scripts load (their preloads, walked through scripts and scenes) or the art folders' models carry (the
+## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
+## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one a
+## frame and keeps them; a repeated start does nothing; the host opening the parcel starts it and waits for it before
+## building the parcel.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -66,6 +68,13 @@ static func _loaded(resource: Resource, into: Dictionary, where: String, seen: D
 		for name in constants:
 			if constants[name] is Resource: _loaded(constants[name], into, "%s>%s" % [where, name], seen)
 
+## The .gdshader files in `dir` and below (not the editor's add-ons).
+static func _shader_files(dir: String, into: Array) -> void:
+	for file in DirAccess.get_files_at(dir):
+		if file.get_extension() == "gdshader": into.append(dir.path_join(file))
+	for sub in DirAccess.get_directories_at(dir):
+		if not sub.begins_with(".") and sub != "addons": _shader_files(dir.path_join(sub), into)
+
 ## The models and materials in `dir` and below (loaded at run time by name: buildings, regrowth, the cottage's kitchen).
 static func _files(dir: String, into: Array) -> void:
 	for file in DirAccess.get_files_at(dir):
@@ -73,12 +82,22 @@ static func _files(dir: String, into: Array) -> void:
 	for sub in DirAccess.get_directories_at(dir): _files(dir.path_join(sub), into)
 
 func _run() -> void:
+	# The .gdshader files loaded before anything of the parcel (the autoloads'): not the parcel's to warm.
+	var shader_files := []
+	_shader_files("res://", shader_files)
+	var cached := func() -> Array:
+		return shader_files.filter(func(path: String) -> bool: return ResourceLoader.has_cached(path))
+	var before: Array = cached.call()
 	var warmup: GDScript = load("res://modules/dynamic_farm/farm_warmup.gd")
 	var art: GDScript = load("res://modules/farm/farm_art.gd")
 	var packed: PackedScene = load("res://scenes/dynamic_farm/dynamic_farm.tscn")
 	var warmed := {}
 	for kind in warmup.KINDS: warmed[_key(warmup.material(kind))] = kind
 	_check(warmed.size() == warmup.KINDS.size(), "each warm-up material has a set-up of its own")
+	_check(warmup.SHADERS.all(func(path: String) -> bool: return shader_files.has(path)),
+		"each warm-up shader is a .gdshader file")
+	# The parcel's .gdshader files: loaded by its scripts and scenes, or as a parcel comes up.
+	var parcel_shaders := {}
 	var drawn := {}
 	var parcels := OS.get_cmdline_user_args()
 	for path in parcels:
@@ -92,6 +111,8 @@ func _run() -> void:
 			frames += 1
 		_check(scene._ready_sent and not scene._failed, "%s comes up" % path.get_file())
 		_drawn(scene, drawn)
+		for shader in cached.call():
+			if not before.has(shader): parcel_shaders[shader] = path.get_file()
 		scene.free()
 		await process_frame
 
@@ -110,7 +131,7 @@ func _run() -> void:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
-	_check(made == range(warmup.KINDS.size() + 1), "made one a frame from the next frame on (%s)" % str(made))
+	_check(made == range(warmup.count() + 1), "made one a frame from the next frame on (%s)" % str(made))
 	_check(warmup.done() and not warmup.pending(), "then done")
 	_check(not built_early, "the host builds the parcel only once all are made")
 	var deadline := Time.get_ticks_msec() + 30000
@@ -118,6 +139,9 @@ func _run() -> void:
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
+	# Those its warm-up made are loaded whatever the parcel loads: the ones it did not make must not be loaded now.
+	var unwarmed: Array = cached.call().filter(func(shader: String) -> bool: return not before.has(shader) \
+		and not warmup.SHADERS.has(shader))
 	host.free()
 	await process_frame
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
@@ -139,10 +163,14 @@ func _run() -> void:
 			files.size(), str(missing.map(func(key: String): return drawn[key]))])
 	var unused := warmed.keys().filter(func(key: String) -> bool: return not drawn.has(key))
 	_check(unused.is_empty(), "and every warm-up material is one of them (unused %s)" % str(unused.map(func(key): return warmed[key])))
+	_check(unwarmed.is_empty(), "every .gdshader the own parcel has loaded once up is warmed (missing %s)" % str(unwarmed))
+	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool: return not parcel_shaders.has(shader))
+	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
+		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
 
 	# Started again, nothing more.
 	warmup.start()
 	await process_frame
-	_check(warmup._made.size() == warmup.KINDS.size() and not warmup.pending(), "started again, nothing more is made")
+	_check(warmup._made.size() == warmup.count() and not warmup.pending(), "started again, nothing more is made")
 	print("SHADER_WARMUP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
