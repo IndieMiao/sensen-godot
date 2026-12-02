@@ -91,7 +91,8 @@ const DIAGONAL := 1.4142135623730951
 const NEXT_VIEW_FRAMES := 20
 ## C-368: frames from the pier's being ready to the kit's first shader build, and between its two builds.
 const KIT_WARM_GAP := 6
-## C-368 (V-1347): the file in the app's cache that records the kit's drawing as done (_kit_warm_due).
+## C-368 (V-1347, Q-619): the file in the app's cache that records the kit's stepped drawing as done on this build,
+## renderer and driver (kit_warm_key): a visit that finds it draws the kit in its way in's frame (kit_hot).
 const KIT_WARM_MARK := "fishing_kit_warm.txt"
 ## The walk's 8 neighbours, in walk_field's order.
 const WALK_STEPS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1),
@@ -201,11 +202,14 @@ var ring_material: StandardMaterial3D
 ## C-368: the rod's, line's and ovals' materials and sphere every cast is built from, held while the pier stands
 ## (FishingPresentation.fishing_kit).
 var fishing_kit: Dictionary = {}
-## C-368: the kit's unseen drawing (FishingPresentation.KitWarm), set going once the pier is ready (null once done, or
-## when not due: _kit_warm_due).
+## C-368: the kit's unseen drawing (FishingPresentation.KitWarm): all of it in the way in's frame (kit_hot), else set
+## going step by step once the pier is ready (null once done).
 var kit_warm: FishingPresentation.KitWarm
-## C-368 (V-1347): the renderer _kit_warm_due goes by ("": the running one) and where its mark is kept ("": the app's
-## cache, KIT_WARM_MARK); tests set them (before the pier enters the tree).
+## C-368 (Q-619): this visit found the mark of a finished stepped drawing for kit_warm_key (_kit_warm_due false): the
+## kit is drawn in the way in's frame, with nothing after it.
+var kit_hot := false
+## C-368 (V-1347): the renderer kit_warm_key names ("": the running one) and where the mark is kept ("": the app's cache,
+## KIT_WARM_MARK); tests set them (before the pier enters the tree).
 var render_method := ""
 var kit_mark_path := ""
 ## C-368 (V-1347): a cast is begun (the player still, facing the water) and opens in the next frame (_begin_fishing).
@@ -381,19 +385,25 @@ func _render_method() -> String:
 func _kit_mark() -> String:
 	return kit_mark_path if kit_mark_path != "" else OS.get_cache_dir().path_join(KIT_WARM_MARK)
 
-## C-368 (V-1347): whether to draw the kit unseen on this visit: always but under GL Compatibility, where only until it
-## has been drawn once for this kit_warm_key (the mark sits in the app's cache, as the driver's shader cache does: clearing
-## the one clears the other).
-func _kit_warm_due() -> bool:
-	if _render_method() != "gl_compatibility": return true
+## C-368: the mark's content ("" when there is none).
+func _kit_record() -> String:
 	var mark := _kit_mark()
-	return not FileAccess.file_exists(mark) or FileAccess.get_file_as_string(mark) != kit_warm_key()
+	return FileAccess.get_file_as_string(mark) if FileAccess.file_exists(mark) else ""
 
-## C-368: the kit's drawing is done: recorded (GL Compatibility), and the next cast's presentation is built ahead next.
+## C-368 (Q-619): whether this visit is a cold one, its kit drawn step by step after the pier is ready: no mark of a
+## finished stepped drawing for this kit_warm_key (a first visit after installing, a cleared cache, another build, renderer
+## or driver). The mark sits in the app's cache, with the driver's shader cache. It only decides in which frames the kit's
+## shaders are built, never whether: a wrong guess slows that one way in, not a cast.
+func _kit_warm_due() -> bool:
+	return _kit_record() != kit_warm_key()
+
+## C-368: the stepped drawing is done: marked for this kit_warm_key, and the next cast's presentation is built ahead next.
 func _kit_warmed() -> void:
-	if _render_method() == "gl_compatibility":
-		var f := FileAccess.open(_kit_mark(), FileAccess.WRITE)
-		if f != null: f.store_string(kit_warm_key())
+	var f := FileAccess.open(_kit_mark(), FileAccess.WRITE)
+	if f != null:
+		f.store_string(kit_warm_key())
+		f.close()
+	print("C368_KIT_WARM marked key=%s" % kit_warm_key())
 	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
 
 ## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
@@ -406,17 +416,25 @@ func _kit_warmed() -> void:
 ## ready (_process) and then builds one shader pass every KIT_WARM_GAP frames.
 ## V-1347: under Forward Mobile the kit's materials and their meshes, merely made and put in the tree hidden on the way
 ## in, still cost its frames 0.39 s on a phone's first run: the kit starts empty and KitWarm makes each part in the
-## frame it draws it. Under GL Compatibility a later run finds the shaders in the driver's cache (a cast's first frame
-## drew them in ~34 ms before C-368) while the drawing still cost 51–106 ms frames: it runs once per install, build and
-## driver (_kit_warm_due), and later visits build the kit when the next cast's presentation is built ahead.
+## frame it draws it. V-1347 also skipped the drawing under GL Compatibility once an install had drawn it (51–106 ms
+## frames after ready), expecting the driver's cache to serve a later run's first cast: it did not (below).
+## Q-619 (V-1360): a process builds the kit's shaders once whatever a driver cache holds (a GL later run's first cast drew
+## for 120-145 ms; Forward Mobile's later runs built the kit in frames after ready, 138-178 ms). A hot visit (the mark
+## found: kit_hot) makes the whole kit and draws all its steps in the way in's own frame, which builds the pier's every
+## shader anyway (2.6-3.0 s on the phone); the drawing goes a frame later and nothing follows the pier's being ready but
+## the next cast's presentation built ahead. A cold one (no mark) keeps the stepped drawing after ready, and marks it.
 func _warm_splash() -> void:
 	fishing_kit = {}
-	if _kit_warm_due():
-		kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
-		kit_warm.gap = KIT_WARM_GAP
-		kit_warm.finished.connect(_kit_warmed)
-		cam.add_child(kit_warm)
-		kit_warm.position = SPLASH_WARM_AT
+	var record := _kit_record()
+	kit_hot = record == kit_warm_key()
+	print("C368_KIT_WARM %s mark=%s key=%s match=%s" % ["hot" if kit_hot else "cold", JSON.stringify(record) if record != "" else "none",
+		kit_warm_key(), kit_hot])
+	kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
+	kit_warm.gap = KIT_WARM_GAP
+	cam.add_child(kit_warm)
+	kit_warm.position = SPLASH_WARM_AT
+	if kit_hot: kit_warm.draw_now()
+	else: kit_warm.finished.connect(_kit_warmed)
 	if not splash_fx: return
 	splash_scene = load(SPLASH_SCENE) as PackedScene
 	ring_material = FishingPresentation.landing_ring_material()
@@ -791,7 +809,7 @@ func _process(dt: float) -> void:
 		# C-368 (V-1325): the kit's shaders are built after the way in, not in its frames: on a phone's first run (no
 		# driver cache yet) they took 1.2 s there under GL Compatibility.
 		_settled = true
-		if is_instance_valid(kit_warm): kit_warm.start()   # the next cast's presentation once it is done (_kit_warmed)
+		if is_instance_valid(kit_warm) and not kit_hot: kit_warm.start()   # the next cast's presentation once it is done (_kit_warmed)
 		elif not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = NEXT_VIEW_FRAMES
 	if _next_view_in > 0: _next_view_in -= 1
 	elif _next_view_in == 0 and not is_instance_valid(view) and not is_instance_valid(next_view) and not _leaving and not _opening:
@@ -1051,11 +1069,18 @@ func _begin_fishing() -> void:
 ## C-368 (V-1347): opens the cast _begin_fishing began a frame before: its presentation (the one built ahead, else a new
 ## one) and the panel, which casts. Not when the pier is leaving or put away (suspend) or a cast is already open: the
 ## player is let go then.
+## Q-619 (C-368#72 ①): while a cold visit's stepped drawing is still under way (in the ~24 frames after ready) the cast
+## waits for it, its steps left drawn one a frame, rather than opening with the rest of the kit built in its own frame.
 func _open_fishing(p: Dictionary) -> void:
-	_opening = false
 	if _leaving or _suspended or is_instance_valid(view) or not is_inside_tree():
+		_opening = false
 		if is_instance_valid(actor) and not is_instance_valid(view): actor.lock(false)
 		return
+	if not kit_hot and is_instance_valid(kit_warm) and not kit_warm.done:
+		print("C368_KIT_WARM hurry steps_left=%d (the cast opens once they are drawn)" % kit_warm.hurry())
+		kit_warm.finished.connect(_open_fishing.bind(p), CONNECT_ONE_SHOT)
+		return
+	_opening = false
 	if is_instance_valid(next_view):
 		view = next_view
 		next_view = null

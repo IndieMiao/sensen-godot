@@ -335,6 +335,7 @@ static func complete_kit(kit: Dictionary, line: Color) -> void:
 ## so a renderer that builds a shader on its first draw has them before the first cast; then it goes.
 ## V-1347: it holds nothing until its host starts it (start(), once the host is ready): each step then makes its part of
 ## the kit (add_kit_part, unless the host has needed it meanwhile) and its pieces in its own frame, `gap` frames apart.
+## Q-619: or every step at once (draw_now(), a hot host's way in); a cast waiting for it draws the rest one a frame (hurry()).
 ## Unseen: each piece is WARM_SCALE across.
 class KitWarm extends Node3D:
 	## The steps: [kit part, pieces' shadow casting] (the ovals' shadow pass apart from their colour pass).
@@ -349,6 +350,8 @@ class KitWarm extends Node3D:
 	var gap := 1
 	## Steps drawn so far.
 	var step := 0
+	## Every step drawn and finished said (it goes then).
+	var done := false
 	var _wait := 0
 	func _init(kit_held: Dictionary = {}, line_color := Color.BLACK) -> void:
 		name = "FishingKitWarm"
@@ -358,12 +361,28 @@ class KitWarm extends Node3D:
 		if active: return
 		active = true
 		_wait = gap
+	## C-368 (Q-619): every step at once, in this frame (a host's way in, when the shaders are known to be built quickly:
+	## its own frame then draws them); it goes a frame later, saying finished.
+	func draw_now() -> void:
+		for s in STEPS:
+			FishingPresentation.add_kit_part(kit, s[0], line)
+			for piece in pieces(s[0], int(s[1])): add_child(piece)
+		step = STEPS.size()
+		active = true
+		_wait = 1
+	## C-368 (Q-619): the steps still to draw (a cast is waiting for them), one a frame from now on.
+	func hurry() -> int:
+		active = true
+		gap = 1
+		_wait = 0
+		return STEPS.size() - step
 	func _process(_dt: float) -> void:
 		if not active: return
 		if _wait > 0:
 			_wait -= 1
 			return
 		if step >= STEPS.size():
+			done = true
 			finished.emit()
 			queue_free()
 			active = false
