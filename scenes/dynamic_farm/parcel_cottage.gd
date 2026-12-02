@@ -6,6 +6,8 @@ extends P0Room
 ## push-in, the art's own lighting rig (cottage_view: its environment and baked lights, none of P0Room's), the room's
 ## HUD drawn here — the scene touchpad, the facilities' icon buttons and name strips (LOCK-07 v2), the top bar with the
 ## Energy chip, the Bag alone at the bottom as in P0's rooms; no action key or switch key indoors (LOCK-07).
+## C-353 (SEN-C-294 R2, owner SEN-Q-462, as C-302 made the farm's): the bag is the farm's, `Items · Blueprints` tabs on its
+## band; Items without the blueprints, Blueprints the farm's blueprint book page, on which nothing is placed indoors.
 ## The stove is one facility with one button (SEN-Q-343, LOCK-07 复议): its strip `Stove · 1/1 free`, READY (LOCK-11)
 ## when a dish is done; tapping it walks to the stove and opens the kitchen (cottage_kitchen_ui.gd, LOCK-20).
 ## The kitchen upgrades of SEN-C-225 show when the save has them: the expanded range replaces the whole Stove node
@@ -25,6 +27,9 @@ const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const KitchenUi = preload("res://scenes/dynamic_farm/cottage_kitchen_ui.gd")
 const CabinetSheet = preload("res://scenes/dynamic_farm/cabinet_sheet.gd")
 const Outpost = preload("res://scenes/dynamic_farm/parcel_outpost.gd")
+const Book = preload("res://scenes/dynamic_farm/blueprint_book.gd")
+const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
+const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const KIT := "res://assets/dynamic_farm/cottage_kitchen/"
 const STOVE := "use_stove"
 ## SEN-C-225: the warming cabinet's use point (its scene's marker), and the plates it shows.
@@ -35,6 +40,13 @@ const CITY := "San Francisco"
 ## The bag's grid as the farm's (ParcelFarming.BAG_COLUMNS / BAG_MIN_SLOTS): five columns overflowed the panel (W-849).
 const BAG_COLUMNS := 3
 const BAG_MIN_SLOTS := 9
+## C-353: the bag's pages and hero as the farm's (ParcelFarming.TAB_* / BAG_HERO).
+const TAB_ITEMS := "items"
+const TAB_BLUEPRINTS := "blueprints"
+const TAB_TITLES := ["Items", "Blueprints"]
+const BAG_HERO := UiArt.HERO_BAG
+## The farm's cell (m) the blueprint pictures are drawn at when the farm does not say (FarmWalk's).
+const CELL_M := 0.8
 
 signal farm_updated(farm: Dictionary, version: int)
 
@@ -67,6 +79,13 @@ var _bag_line: Label
 var _eat: UiCommandButton
 var _pending_pop := false
 var _cabinet: CabinetSheet
+## C-353: the bag's page tabs, the page shown (TAB_ITEMS / TAB_BLUEPRINTS, "" while closed), the Blueprints page while
+## shown, and the blueprint pictures (drawn here, at the farm's cell size `cell_m`).
+var _tabs: UiPanelTabs
+var bag_tab := ""
+var blueprint_page: Control
+var _thumbs: Node
+var cell_m := CELL_M
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -80,6 +99,7 @@ func setup(args: Dictionary) -> void:
 	farm = ParcelFarm.normalize(args.get("farm", {}))
 	farm_version = int(args.get("farm_version", 0))
 	clock_offset = int(args.get("clock_offset", 0))
+	cell_m = float(args.get("cell_m", CELL_M))
 	hit_nodes = {STOVE: "Stove"}
 	if Kitchen.has_upgrade(farm, "warming_cabinet"): hit_nodes[CABINET] = "WarmingCabinet"
 
@@ -483,13 +503,18 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	return false
 
 # ---------------------------------------------------------------- the bag (eating, as P0's rooms: the Bag alone)
-## The bag over the room: the parcel's items in the farm's three-column grid, a dish's line naming its quality and
-## its Eat key (`Eat · +N Energy`; greyed `Energy full`).
-func open_bag(focus := "") -> void:
+## The bag over the room, as the farm's (C-353, ParcelFarming.open_bag): `Items · Blueprints` tabs on the band. Items: the
+## parcel's items (not the blueprints) in the farm's three-column grid, a dish's line naming its quality and its Eat key
+## (`Eat · +N Energy`; greyed `Energy full`). Blueprints: the blueprint book's page with nothing to place here
+## (show_bag_tab). The Bag end opens Items (no blueprint can be placed indoors); `tab` opens that page.
+func open_bag(focus := "", tab := TAB_ITEMS) -> void:
 	if _bag != null or _cabinet != null or farm.is_empty() or kitchen.is_open(): return
-	_bag = UiModalPanel.new("Bag", UiArt.bag_end())
+	_bag = UiModalPanel.new("Bag", BAG_HERO)
 	_bag.name = "BagPanel"
 	_bag.close_requested.connect(close_bag)
+	_tabs = UiPanelTabs.new(TAB_TITLES)
+	_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
+	_bag.set_tabs(_tabs)
 	var grid := GridContainer.new()
 	grid.name = "BagSlots"
 	grid.columns = BAG_COLUMNS
@@ -510,14 +535,50 @@ func open_bag(focus := "") -> void:
 	_ui.move_child(_toast, -1)
 	_bag_picked = ""
 	_draw_bag()
-	if focus != "": pick_bag_item(focus)
+	show_bag_tab(tab)
+	if focus != "" and bag_tab == TAB_ITEMS: pick_bag_item(focus)
 	_bag.open()
+	_bag.stagger(_bag.scroll_part().get_node("BagSlots").get_children() if bag_tab == TAB_ITEMS else blueprint_page.get("cards"))   # M-06
 	_bar.visible = false
+
+## C-353: shows the bag's page `tab` (TAB_ITEMS / TAB_BLUEPRINTS), as the farm's bag does. Items keeps its slots, name
+## line and Eat key; Blueprints gets a fresh blueprint page (its cards as the bag holds them now).
+func show_bag_tab(tab: String) -> void:
+	if _bag == null: return
+	bag_tab = TAB_BLUEPRINTS if tab == TAB_BLUEPRINTS else TAB_ITEMS
+	var items := bag_tab == TAB_ITEMS
+	_tabs.selected = 0 if items else 1
+	for part: Control in [_bag.scroll_box(), _bag_line]: part.visible = items   # the slots' scroll box and the name line
+	if not items: pick_bag_item("")
+	if blueprint_page != null:
+		blueprint_page.queue_free()
+		blueprint_page = null
+	if not items:
+		blueprint_page = make_blueprint_page()
+		_bag.body.add_child(blueprint_page)
+
+## C-353: the farm's blueprint book page for the save as it is now (Book.entries_for, the farm's cards and order) as the
+## cottage shows it: a card that could be placed on the farm has the grey `Place outdoors` key (Book.indoors), so no
+## placement starts indoors; no Arrange (the farm's mode). Its keys only shake when tapped.
+func make_blueprint_page() -> Control:
+	var entries := Book.indoors(Book.entries_for(rules, farm, KitchenCopy.item_name, ParcelItems.icon_of))
+	return Book.new(entries, _thumb, false)
+
+## A blueprint card's picture (BlueprintThumbs, as the farm's book), drawn the first time it is asked for in here.
+func _thumb(type: String) -> Texture2D:
+	if _thumbs == null:
+		_thumbs = Thumbs.new()
+		_thumbs.name = "BlueprintThumbs"
+		add_child(_thumbs)
+	return _thumbs.texture(type, Building.base_of(rules.buildings[type]), cell_m)
 
 func close_bag() -> bool:
 	if _bag == null: return false
 	_bag.close()
 	_bag = null
+	_tabs = null
+	blueprint_page = null
+	bag_tab = ""
 	_bag_slots = {}
 	_bar.visible = not kitchen.is_open()
 	return true
@@ -528,7 +589,10 @@ func _draw_bag() -> void:
 	var grid := _bag.scroll_part().get_node("BagSlots") as GridContainer
 	# C-262: the farm's bag order (its tools, seeds and crops first, then the rest as they came in), so eating a dish moves
 	# nothing: the reply's bag has its keys sorted.
-	var ids: Array = ParcelItems.bag_order(farm.get("bag", {})).filter(func(id: String) -> bool: return KitchenCopy.item_name(id) != "")
+	# C-353 (SEN-C-294 R2): the blueprints are on the Blueprints page, not in the slots.
+	var blueprints := blueprint_items()
+	var ids: Array = ParcelItems.bag_order(farm.get("bag", {})).filter(func(id: String) -> bool:
+		return KitchenCopy.item_name(id) != "" and not blueprints.has(id))
 	var count := maxi(BAG_MIN_SLOTS, ceili(float(ids.size()) / BAG_COLUMNS) * BAG_COLUMNS)
 	for c in grid.get_children(): c.queue_free()
 	_bag_slots = {}
@@ -543,6 +607,14 @@ func _draw_bag() -> void:
 		grid.add_child(slot)
 	if not _bag_slots.has(_bag_picked): _bag_picked = ""
 	pick_bag_item(_bag_picked)
+	if bag_tab == TAB_BLUEPRINTS: show_bag_tab(TAB_BLUEPRINTS)   # its cards follow the save
+
+## The rules' building blueprints (item id -> true), as ParcelFarming.blueprint_items.
+func blueprint_items() -> Dictionary:
+	var out := {}
+	for rule in rules.get("buildings", {}).values():
+		if rule is Dictionary and rule.get("blueprint") is String: out[rule.blueprint] = true
+	return out
 
 ## Selects `id` in the bag: its name (a dish with its quality) and, for a dish, the Eat key.
 func pick_bag_item(id: String) -> void:
@@ -554,7 +626,7 @@ func pick_bag_item(id: String) -> void:
 	var line := Meals.dish_line(_bag_picked, name)
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
 	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now()) if _bag_picked != "" else {}
-	_eat.visible = not eat.is_empty()
+	_eat.visible = not eat.is_empty() and bag_tab != TAB_BLUEPRINTS
 	if not eat.is_empty():
 		_eat.label = str(eat.text)
 		_eat.reason = str(eat.reason)
