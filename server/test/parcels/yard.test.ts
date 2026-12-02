@@ -10,9 +10,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, SPATIAL_COMMANDS, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { CORE, decodeFarmGeometry, flagsAt, PATH, type ParcelGeometry } from '../../src/parcels/geometry.js';
+import { CORE, decodeFarmGeometry, EXTENSION, flagsAt, PATH, RESERVE, type ParcelGeometry } from '../../src/parcels/geometry.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
-import { FixedRandom, loadYardRecipe, parseYardRecipe, planYard, ROLES } from '../../src/parcels/yard.js';
+import { FixedRandom, layOutYard, loadYardRecipe, parseYardRecipe, planYard, ROLES } from '../../src/parcels/yard.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const recipe = loadYardRecipe(DEFAULT_CONTENT_DIR);
@@ -100,6 +100,51 @@ describe('planYard (C-354)', () => {
           expect(flagsAt(g, x + dx, y + dy)).not.toBe(0);
           const other = owner.get(n);
           if (other !== undefined) expect(role === 'tree' ? true : yard.props[other][3], `${file} ${n} beside ${role}`).toBe(role === 'tree' ? false : 0);
+        }
+      }
+    }
+  });
+
+  it('C-354#36: the cells the client\'s outer groves take (farm_walk.gd reserved) never change the layout', () => {
+    // A parcel whose ground runs round a hole (not parcel ground): the core is the upper half of the ring, the extension
+    // the lower half. Groves take a band across the lower half's bottom arm, cutting the ring there (the ground stays
+    // joined, as try_box keeps it). The yard must come out prop for prop the same with and without those cells.
+    const W = 24, H = 24, cells = new Uint8Array(W * H);
+    const hole = (x: number, y: number) => x >= 8 && x <= 15 && y >= 8 && y <= 15;
+    let core = 0;
+    for (let y = 2; y <= 21; y++) for (let x = 2; x <= 21; x++) {
+      if (hole(x, y)) continue;
+      cells[y * W + x] = y <= 11 ? CORE : EXTENSION;
+      if (y <= 11) core++;
+    }
+    // The walking reserve: every core cell and every ground cell within two of the core (farm_data.gd), and the arrivals.
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!cells[y * W + x]) continue;
+      let near = false;
+      for (let dy = -2; dy <= 2 && !near; dy++) for (let dx = -2; dx <= 2 && !near; dx++) near = flagsAt({ width: W, height: H, cells } as ParcelGeometry, x + dx, y + dy) === CORE;
+      if (near || (x <= 4 && y >= 19)) cells[y * W + x] |= RESERVE;
+    }
+    const g = { dataset_version: 'test', parcel_id: 'p-ring', width: W, height: H, cells, spawn: [4, 4], entry: [3, 20], core_count: core,
+      center: { lng: 0, lat: 0 } } as ParcelGeometry;
+    const groves = new Set<number>();
+    for (let y = 16; y <= 21; y++) for (let x = 11; x <= 12; x++) groves.add(y * W + x);
+    for (const i of groves) expect(cells[i] & RESERVE).toBe(0);
+    const plain = layOutYard(g, recipe);
+    expect(plain.props.filter(p => p[3] === 1).length).toBeGreaterThan(3);
+    expect(layOutYard(g, recipe, groves)).toEqual(plain);
+    // (The check bites: cells taken right beside the core, which groves never take, do change it.)
+    const beside = new Set<number>();
+    for (let x = 2; x <= 21; x++) if (!hole(x, 12)) beside.add(12 * W + x);
+    expect(layOutYard(g, recipe, beside)).not.toEqual(plain);
+    // And on the real farms: every parcel cell next to the core (where a prop's ring can reach) is in the walking reserve,
+    // which groves never take.
+    for (const file of FARMS) {
+      const f = geometryOf(file);
+      for (let y = 0; y < f.height; y++) for (let x = 0; x < f.width; x++) {
+        if (!(flagsAt(f, x, y) & CORE)) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const n = flagsAt(f, x + dx, y + dy);
+          if (n) expect(n & RESERVE, `${file} ${x + dx},${y + dy}`).toBe(RESERVE);
         }
       }
     }

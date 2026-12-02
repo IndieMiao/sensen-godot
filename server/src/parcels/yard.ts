@@ -12,9 +12,15 @@
  * 每次抽格、抽模型、定朝向和大小用掉的随机数与客户端一样多（_fit_cell 两次 unit；_fit_block 一次 next、一次 unit，
  * 块不成立时不用），所以后面每一件都摆在同一格。
  *
- * 客户端摆的时候外围树丛已经占了一些格（farm_walk.gd reserved）；那些格只在外围、不在步行保留区（farm_data.gd 保证核心区
- * 两格以内都是保留区），离核心区格至少两格，碰不到杂物那一圈；树丛只在全地块连通时才放挡路的，放了也保持连通。所以这里
- * “空地”就是地块上的格，不用复算外围。树冠的浮点判断：pine_03 外框半宽 1.048 米 × scale ≤ 1.0，界限 1.6 米，差得远。
+ * 客户端摆的时候外围树丛已经占了一些格（farm_walk.gd reserved，杂物把它们当作不是空地）。服务端不复算外围（大量任意角度的
+ * 浮点外框），结果仍逐件相同，因为杂物的判断碰不到这些格（C-354#36 的疑问，layOutYard 的 reserved 参数和 yard.test.ts 核对）：
+ *   1. 树丛只占外围里不在步行保留区的格（farm_walk.gd try_box 拒 data.protected），farm_data.gd 保证核心区周围两格内的地块格
+ *      都在保留区；杂物只摆核心区，它的那一圈（_ring）离核心区一格，所以一圈里的“是不是空地”两边相同。
+ *   2. 全地块连通（graph.joined，第一件挡路杂物时算一次）：树丛只在地块连通时才放挡路的，放了也保持连通（try_box 先查
+ *      connected），所以“去掉树丛格后连通”等于“地块连通”。
+ *   3. 之后每件挡路杂物只查它四邻能否互相走到：它那一圈都是空地，一圈本身就连成一个环，四邻沿着环就能走到，答案总是“能”，
+ *      和外面哪些格被树丛占了无关；出生点不会被挡（候选去掉了出生点周围一格），所以不会走到整块重算（_floods_all）那一支。
+ * 树冠的浮点判断：pine_03 外框半宽 1.048 米 × scale ≤ 1.0，界限 1.6 米，差得远。
  * 客户端与服务端逐件一致由 tests/dynamic_farm/fixtures/geometry_cases.json 的 yard 核对（server/tools/gen_geometry_cases.ts
  * 写表、test_server_geometry.gd 比客户端）。
  *
@@ -102,17 +108,22 @@ const NEIGHBORS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
 export function planYard(g: ParcelGeometry, recipe: YardRecipe): YardMap {
   const cached = planned.get(g);
   if (cached?.recipe === recipe) return cached.yard;
-  const yard = plan(g, recipe);
+  const yard = layOutYard(g, recipe);
   planned.set(g, { recipe, yard });
   return yard;
 }
 const planned = new WeakMap<ParcelGeometry, { recipe: YardRecipe; yard: YardMap }>();
+const NONE: ReadonlySet<number> = new Set();
 
-function plan(g: ParcelGeometry, recipe: YardRecipe): YardMap {
+/**
+ * 摆一遍（planYard 不带缓存的那一步）。reserved 是当作“不是空地”的格（下标 y * width + x），对应客户端外围树丛占的
+ * farm_walk.gd reserved；服务端总是传空（见文件头），测试用它核对“树丛占了哪些外围格都不影响结果”。
+ */
+export function layOutYard(g: ParcelGeometry, recipe: YardRecipe, reserved: ReadonlySet<number> = NONE): YardMap {
   const W = g.width;
   const idx = (x: number, y: number) => y * W + x;
-  /** 地块上的格（farm_walk.gd clear_cell；见文件头，外围树丛占的格碰不到这里的判断）。 */
-  const ground = (x: number, y: number) => flagsAt(g, x, y) !== 0;
+  /** 空地（farm_walk.gd clear_cell：地块上、不是树丛占的格）。 */
+  const ground = (x: number, y: number) => flagsAt(g, x, y) !== 0 && !reserved.has(idx(x, y));
   const core = (x: number, y: number) => (flagsAt(g, x, y) & CORE) !== 0;
   const nearArrival = (x: number, y: number) =>
     Math.max(Math.abs(x - g.spawn[0]), Math.abs(y - g.spawn[1])) <= 1 || Math.max(Math.abs(x - g.entry[0]), Math.abs(y - g.entry[1])) <= 1;
@@ -152,7 +163,7 @@ function plan(g: ParcelGeometry, recipe: YardRecipe): YardMap {
   const floodsAll = (cells: number[]): boolean => {
     const blocked = new Set([...blocking, ...cells]);
     let open = 0;
-    for (let i = 0; i < g.cells.length; i++) if (g.cells[i] && !blocked.has(i)) open++;
+    for (let i = 0; i < g.cells.length; i++) if (g.cells[i] && !reserved.has(i) && !blocked.has(i)) open++;
     const start = idx(g.spawn[0], g.spawn[1]);
     const seen = new Set([start]);
     const queue = [start];
