@@ -54,8 +54,8 @@ func _run() -> void:
 		and room.npcs.npc_sam.name == "Scott" and room.npcs.size() == 2, "Jasmine at the counter, Scott where Sam stands, nobody else")
 	var taps := Array(room._tappable())
 	taps.sort()
-	_check(taps == ["exit", "npc_keeper", "npc_sam", "use_counter", "use_fee_board"],
-		"only the keeper, her counter, Scott, the Request Board (C-191) and the door take taps (%s)" % [taps])
+	_check(taps == ["exit", "npc_keeper", "npc_sam", "seat_stool_1", "use_counter", "use_fee_board"],
+		"only the keeper, her counter, Scott, the Request Board (C-191), the stool (C-328) and the door take taps (%s)" % [taps])
 	var board_mark: Dictionary = room._marker("use_fee_board", {})
 	_check(board_mark.kind == "facility" and board_mark.name == "Request Board", "the board is a facility named Request Board (LOCK-07 v2)")
 	var hud: Node = room.get_node_or_null("RoomHud")

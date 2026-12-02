@@ -25,15 +25,23 @@ const FLECKS := { # total, including curling sheets
 	Effect.BREACH: 40, Effect.ESCAPE: 7,
 }
 const PETALS := {Effect.REEL: 5, Effect.BITE: 4, Effect.LIFT: 3, Effect.BREACH: 7, Effect.ESCAPE: 2}
+## SEN-C-351 (V-1176 on SEN-C-349): a loop left on for long (a float waiting a long while) winds its clock back by whole
+## intervals once past this, so the shaders' 32-bit `age` never loses the beat; the rings keep their timing. Only the
+## notches' and spray's slow drift jumps, once in this long.
+const LOOP_WRAP_S := 600.0
 const FROTH := {Effect.WAIT: 0.0, Effect.REEL: 0.93, Effect.BITE: 0.62, Effect.LIFT: 0.67, Effect.BREACH: 1.0, Effect.ESCAPE: 0.26}
 
 @onready var _surface: ShaderMaterial = $Laps.material_override
 @onready var _plume: ShaderMaterial = $Spindrift.material_override
 @onready var _grains: MultiMesh = $Spindrift.multimesh
+## SEN-C-359: warm() is done (both parts drawn, unseen) and the emitter is stopped again.
+signal warmed
+
 var _effect := Effect.OFF
 var _age := 0.0
 var _power := 1.0
 var _target_power := 1.0
+var _warm_frames := 0
 
 func _ready() -> void:
 	# Vertex animation supplies the placement, not particle simulation. Identity transforms
@@ -50,6 +58,7 @@ func play(effect: Effect, held := true) -> void:
 		stop()
 		return
 	_effect = effect
+	_warm_frames = 0
 	_age = 0.0
 	_target_power = 0.60 if effect == Effect.REEL and not held else 1.0
 	_power = _target_power
@@ -77,24 +86,55 @@ func play(effect: Effect, held := true) -> void:
 	visible = true
 	set_process(true)
 
+## SEN-C-359: draw both parts for `frames` frames, unseen, then stop and emit `warmed`. A renderer that builds a shader
+## on its first draw (GL Compatibility) then has the rings' and the spray's before the first real splash. Unseen: the
+## rings at no opacity, the spray at no power and age 0 (every sheet and bead collapses to a point). play() sets all of
+## these again, so a warmed emitter plays as one that never was. Call after add_child(), in view of the camera.
+func warm(frames := 2) -> void:
+	_effect = Effect.OFF
+	_surface.set_shader_parameter("opacity", 0.0)
+	_surface.set_shader_parameter("age", 0.0)
+	_plume.set_shader_parameter("power", 0.0)
+	_plume.set_shader_parameter("age", 0.0)
+	_plume.set_shader_parameter("looping", false)
+	_grains.visible_instance_count = -1
+	$Spindrift.visible = true
+	visible = true
+	_warm_frames = maxi(1, frames)
+	set_process(true)
+
 func set_held(held: bool) -> void:
 	if _effect == Effect.REEL:
 		_target_power = 1.0 if held else 0.60
 
 func stop() -> void:
 	_effect = Effect.OFF
+	_warm_frames = 0
 	visible = false
 	set_process(false)
 
 func _process(delta: float) -> void:
+	if _warm_frames > 0:
+		# Each process step comes before that frame's draw: drawn once per step until this one.
+		_warm_frames -= 1
+		if _warm_frames == 0:
+			stop()
+			warmed.emit()
+		return
 	_age += delta
 	if _effect != Effect.REEL and _effect != Effect.WAIT and _age >= LAPS[_effect].y:
 		stop()
 		return
+	if _age >= LOOP_WRAP_S and (_effect == Effect.REEL or _effect == Effect.WAIT):
+		_age = wrap_loop(_age, LAPS[_effect].x)
 	if _power != _target_power:
 		_power = move_toward(_power, _target_power, delta*2.8)
 		_apply_power()
 	_update_age()
+
+## A looping clock `age` wound back by whole `interval`s, keeping three of them so the two older rings still draw.
+static func wrap_loop(age: float, interval: float) -> float:
+	return fmod(age, interval) + 3.0 * interval
 
 func _apply_power() -> void:
 	_surface.set_shader_parameter("power", _power)

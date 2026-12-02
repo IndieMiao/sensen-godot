@@ -5,7 +5,7 @@
  *
  *   cd server && PORT=3975 GIT_SHA=$(git rev-parse HEAD) pnpm exec tsx tools/dynamicfarm_qa_server.ts
  *
- * Env: PORT (default 3975, on 127.0.0.1 only); GIT_SHA (shown by /v1/healthz); GOOGLE_CLIENT_IDS as in src/index.ts
+ * Env: PARCEL_GEOMETRY=0 skips the C-37 parcel geometry checks (default on: needs the dataset host); PORT (default 3975, on 127.0.0.1 only); GIT_SHA (shown by /v1/healthz); GOOGLE_CLIENT_IDS as in src/index.ts
  * (the OAuth Web client ids Android asks ID tokens for; unset: the same default as the real server, empty: Google
  * sign-in off). Google sign-in also needs this machine to reach Google's public keys. Prints QA_SERVER_READY once
  * listening; stop it with `kill <its PID>`.
@@ -16,6 +16,10 @@
  * `board.done_today`, `board.slots.0.req`, …; null deletes). It bumps the farm version like a command, so close the
  * app first and reopen it to read the new save. Each write prints `QA_TEST_SAVE <path>=<value>` for the record. A path
  * with `__proto__`, `constructor` or `prototype`, or whose parent is not in the farm, gets 400 and writes nothing.
+ *
+ * C-328: QA_PARCEL_ONLINE=1 also opens the shared rooms (C-326, WebSocket `/v1/parcels/online`, the room table of
+ * assets/farm/data/dynamic_farm.json `online`): two accounts in Washington Square or on the pier see each other. Rooms
+ * live in this process's memory; the line `QA_PARCEL_ONLINE <room ids>` says they are on.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -26,6 +30,8 @@ import { contentVersion, DEFAULT_CONTENT_DIR, loadContent } from '../src/domain/
 import { CityCatalog } from '../src/geography/cities.js';
 import { loadParcelRules } from '../src/parcels/rules.js';
 import { loadStarterZones } from '../src/parcels/starter_zone.js';
+import { loadParcelOnline } from '../src/parcels/online.js';
+import { loadParcelDatasets, ParcelGeometrySource } from '../src/parcels/geometry.js';
 import { googleIdJwksFetcher } from '../src/accounts/google_token.js';
 import { CachedJwks } from '../src/accounts/firebase_token.js';
 import type { Mailer } from '../src/accounts/mailer.js';
@@ -57,11 +63,19 @@ function googleConfig() {
   return { audiences, keys: jwks.keys, refreshKeys: jwks.refresh };
 }
 
+const parcelOnline = process.env.QA_PARCEL_ONLINE === '1' ? loadParcelOnline(CONTENT_DIR) : undefined;
+// C-37: like the real server, claims, buildings, tilling and outer gathering are checked against the hosted datasets'
+// parcel geometry (fetched from the pinned addresses, so this machine must reach them). PARCEL_GEOMETRY=0 turns it off.
+const parcelRules = loadParcelRules(CONTENT_DIR);
+const geometry = process.env.PARCEL_GEOMETRY === '0' ? undefined
+  : new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(`QA_GEOMETRY ${line}`) });
+geometry?.warm();
+
 const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
-  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: false,
+  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
-  parcels: { store: parcels, rules: loadParcelRules(CONTENT_DIR), reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file') },
+  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry },
 });
 app.addHook('onResponse', async (req, reply) => { console.log(`QA_REQ ${req.method} ${req.url.split('?')[0]} ${reply.statusCode}`); });
 await app.listen({ port: Number(process.env.PORT ?? 3975), host: '127.0.0.1' });
@@ -113,5 +127,6 @@ if (process.env.QA_CONTROL_PORT) {
     });
   }).listen(Number(process.env.QA_CONTROL_PORT), '127.0.0.1');
 }
+if (parcelOnline) console.log(`QA_PARCEL_ONLINE ${parcelOnline.rooms.map(r => r.id).join(',')}`);
 console.log('QA_SERVER_READY');
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { void app.close().then(() => process.exit(0)); });

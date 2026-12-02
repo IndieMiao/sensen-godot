@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "datasets": {
+    "sf-dynamic-farm-20261124-r6": {
+      "base_url": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r6-6c3733e3b025/",
+      "client_manifest_sha256": "727ff59ae8a94c6af4620dd5ecdf605233f2c5f86ddcc11a98d93f908b9d0cb5"
+    },
+    "sf-dynamic-farm-20261125-r8": {
+      "base_url": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r8-ce232c99c9c8/",
+      "client_manifest_sha256": "063700f3ef7db2bb0c4642f58a6b63df8b68e6930cb578924e683c1ccc8b32ae"
+    }
+  },
+  "legacy": ["sf-dynamic-farm-20261118-r4"]
+}

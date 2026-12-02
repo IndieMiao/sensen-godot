@@ -7,7 +7,7 @@
   },
   "building_source": "datasf",
   "min_core_cells": 400,
-  "miniatures": {"max_parts": 200, "building_scale": 1.0},
+  "miniatures": {"max_parts": 200, "building_scale": 5.0, "max_building_m": 10.0},
   "first_home": {
     "zoom": 18.0,
     "examples": [

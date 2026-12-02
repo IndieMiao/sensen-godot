@@ -6,7 +6,8 @@
  * 时段：农场日钟（energy.day：UTC−8、04:00 换日）上每 every_hours 小时一个时段，默认 8 小时，起点 04:00、12:00、20:00。
  * 时段编号 = floor((服务端时间 + (utc_offset_hours − rollover_hour) 小时) / every_hours 小时)。
  *
- * 院子格局（yard）：服务端没有地块几何（C-37），客户端进农场时（/mine/enter）把它报上来存进存档：核心区格子、入口到出生点的
+ * 院子格局（yard）：客户端进农场时（/mine/enter）把它报上来存进存档；C-354 起有地块几何时存的是服务端按几何自己摆的
+ * （yard.ts，与客户端逐件一致），客户端报的只在没有几何来源的测试和 QA 服务上采用。内容：核心区格子、入口到出生点的
  * 保护通道（parcel_space.gd protected_path）、院子原有杂物（farm_core_obstacles.gd：位置、几格见方、挡不挡路、类别）。
  * 刷新只在有格局的存档上做；没报过格局（0.4.7 及更早的客户端）只做耕地退回。
  *
@@ -305,6 +306,21 @@ function pruneWild(s: ParcelFarmState, yard: Yard, buildings: Set<string>): bool
       changed = true;
     }
   return changed;
+}
+
+/**
+ * C-37：存档里院子格局（yard）的原有杂物中还没清的占的格（清掉的按杂物编号那一格记在 cleared）；没报过格局的存档为空。
+ * 放建筑、开垦不能压这些格（farm.ts groundRefusal）。C-354：有地块几何时 farm.ts 传服务端摆的 yard，不用存档里的。
+ */
+export function obstacleCells(s: ParcelFarmState, yard: YardMap | undefined = s.yard): Set<string> {
+  const out = new Set<string>();
+  if (!yard) return out;
+  const cleared = new Set(s.cleared);
+  for (const [x, y, size] of yard.props) {
+    if (cleared.has(key(x, y))) continue;
+    for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) out.add(key(x + dx, y + dy));
+  }
+  return out;
 }
 
 /** 没清的原有杂物占的格 → 那件杂物。 */

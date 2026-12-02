@@ -26,6 +26,41 @@ const CATCH_LIFT_S := 1.25
 ## the hand; only the fish, not the camera. 1 keeps Journey's pond, the street and remote players' fish as they were.
 var catch_pop := 1.0
 const CATCH_POP_S := 0.15
+## C-351 (the owner on SEN-Q-534 ③; SEN-C-298 §2.4; LOCK-24 复议): SEN-C-349's splash at the float, by phase. Off by
+## default: only the dynamic farm's pier turns it on (P0's pond, Journey and remote players elsewhere stay as they were).
+## Waiting (the float on the water, a bite still to come): its WAIT rings; the bite: BITE, then WAIT again while the float
+## stays down; the reel's start (the rod's lift): LIFT, then REEL, at full while held and 60 % let go; a landed fish:
+## BREACH where it leaves the water, toward the hand; one that got away (a missed bite too): ESCAPE where the float was.
+## A line brought in (Stop) or a cast turned down: nothing. One splash per float at a time (the splash replaces itself);
+## the white ring stays for the cast's landing only. Each one-off plays its sound from `splash_sounds` (local player only).
+var splash_fx := false
+## C-359: the splash's scene as its host holds it (the pier, for as long as it stands), so its shaders outlive each cast
+## and are not built again at the next one's first rings and spray; null: loaded here (freed with the last splash).
+var splash_scene: PackedScene
+## C-359: the landing's white ring's material as its host holds it (landing_ring_material(), the pier's for as long as it
+## stands), so its shader is not built again at each cast's landing; null: a new one for this cast.
+var ring_material: StandardMaterial3D
+## The water's own height under the splash (SEN-C-349's handoff: the splash sits at the actual water line); INF: water_y.
+var splash_water_y := INF
+## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent).
+var splash_sounds: Dictionary = {}
+var sfx_volume_db := -6.0
+var sfx_pitch_jitter := 0.0
+## What the splash and sounds did, in order ("splash wait", "sound bite"...), for tests; the pier hands in its own array.
+var fx_log: Array = []
+## The log keeps this many latest entries (a long session fishes on).
+const FX_LOG_MAX := 64
+## How far the reel's float strays from where the line landed (the fish's sideways pull, ±0.375 m, and the pull back,
+## 0.2 m), so the gauge (anchored where the line landed) is kept clear of the rings wherever the float is.
+const FX_SWAY_M := 0.43
+## Space left between the reel's outer ring and the gauge, px.
+const FX_GAUGE_MARGIN_PX := 4.0
+const Splash = preload("res://assets/dynamic_farm/fishing_splash/fishing_splash.gd")
+const SPLASH_SCENE := "res://assets/dynamic_farm/fishing_splash/fishing_splash.tscn"
+## The cast's float meets the water this far into the cast (the white ring's moment).
+const CAST_LANDS_S := 0.85
+const FX_NAMES := {Splash.Effect.WAIT: "wait", Splash.Effect.REEL: "reel", Splash.Effect.BITE: "bite",
+	Splash.Effect.LIFT: "lift", Splash.Effect.BREACH: "breach", Splash.Effect.ESCAPE: "escape"}
 var remote_state: Dictionary = {}
 var panel: FishingPanel
 var actor: Node3D
@@ -72,6 +107,15 @@ var _phase_age := 0.0
 var _cast_age := 10.0
 var _splash_age := 10.0
 var _finished := false
+var _fx: Node3D
+var _fx_effect: int = Splash.Effect.OFF
+## Seconds the one-off splash now playing has left (0: none; the loop for the phase may take over).
+var _fx_shot_s := 0.0
+## Where the splash sits: the float on the water, or where a landed fish came out.
+var _fx_at := Vector3.INF
+## This cast was reeled (playing), so its settling still fights; a missed bite's settling does not.
+var _fx_fought := false
+var _voices: Array[AudioStreamPlayer] = []
 
 func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Camera3D, obscuring_ui: Array) -> void:
 	panel = value
@@ -185,13 +229,29 @@ func _build() -> void:
 	torus.rings = 28
 	torus.ring_segments = 6
 	_splash.mesh = torus
-	_splash_material = StandardMaterial3D.new()
-	_splash_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_splash_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_splash_material.albedo_color = Color("e6f4e5")
+	_splash_material = ring_material if ring_material != null else landing_ring_material()
 	_splash.material_override = _splash_material
 	_splash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_splash)
+	if splash_fx:
+		var scene := splash_scene if splash_scene != null else load(SPLASH_SCENE) as PackedScene
+		_fx = scene.instantiate() as Node3D
+		_fx.name = "Splash"
+		add_child(_fx)   # its play() needs its materials, taken on _ready (V-1176)
+		if not remote:
+			for i in 2:
+				var voice := AudioStreamPlayer.new()
+				voice.name = "SplashVoice%d" % i
+				add_child(voice)
+				_voices.append(voice)
+
+## C-359: the white ring's material (a new one each cast unless the host hands one in: `ring_material`).
+static func landing_ring_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color = Color("e6f4e5")
+	return material
 
 func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, color: Color) -> MeshInstance3D:
 	var mesh := MeshInstance3D.new()
@@ -230,13 +290,16 @@ func step(dt: float) -> void:
 	var held := bool(remote_state.get("held", false)) if remote else panel.held
 	var model: Dictionary = remote_state if remote else panel.model
 	var result: Dictionary = remote_state if remote else panel.last_result()
-	if _phase != current_phase:
+	var first := _phase == ""
+	var changed := _phase != current_phase
+	if changed:
 		_phase = current_phase
 		_phase_age = float(remote_state.get("age", 0)) if remote else 0
 		if _phase == "casting": _cast_age = float(remote_state.get("cast_age", 0)) if remote else 0
-		if _phase == "hook": _splash_age = 0
-		if _phase == "playing": _splash_age = 0
-		if _phase == "result": _splash_age = 0   # a landed fish leaves the water: one splash where it came out
+		if not splash_fx:   # C-351: the splash has its own bite, lift and breach
+			if _phase == "hook": _splash_age = 0
+			if _phase == "playing": _splash_age = 0
+			if _phase == "result": _splash_age = 0   # a landed fish leaves the water: one splash where it came out
 		if _phase == "error": _cast_age = 10
 	var fighting := _phase in ["playing", "settling"]
 	if fighting and held: _crank_angle += dt * 10.0
@@ -309,8 +372,107 @@ func step(dt: float) -> void:
 	var stir := 0.7 if fighting else 0.3 if active_float and _cast_age >= 0.85 else 0.0
 	if lifting: stir = 0.7 * (1.0 - smoothstep(0.0, 1.0, _phase_age / CATCH_LIFT_S))   # the fight's rings, fading
 	if is_instance_valid(_water): _water.interact(on_water, stir)
+	if _fx != null: _step_fx(dt, changed and not first, held, on_water, active_float and not lifting, landed, str(result.get("outcome", "")))
 	_frame_camera(1.0 - exp(-dt * 7.0))
-	if not remote: panel.anchor_gauge(camera.unproject_position(_landing))
+	if not remote:
+		if _fx != null: _clear_gauge()
+		panel.anchor_gauge(camera.unproject_position(_landing))
+
+## C-351: the splash for this frame. `changed`: the phase has just changed (not the first look at it); `afloat`: the float
+## is on the water at `on_water`; `outcome`: the settled cast's (caught, escaped, cancelled).
+func _step_fx(dt: float, changed: bool, held: bool, on_water: Vector3, afloat: bool, landed: bool, outcome: String) -> void:
+	var y := water_y if splash_water_y == INF else splash_water_y
+	_fx_shot_s = maxf(0.0, _fx_shot_s - dt)
+	if afloat and _phase != "result": _fx_at = Vector3(on_water.x, y, on_water.z)
+	if changed:
+		match _phase:
+			"casting": _fx_fought = false
+			"hook": _fx_shot(Splash.Effect.BITE)
+			"playing":
+				_fx_fought = true
+				_fx_shot(Splash.Effect.LIFT)
+			"result":
+				if landed:
+					_fx_at = Vector3(_landing.x, y, _landing.z)   # where the fish leaves the water, as its arc
+					_fx_shot(Splash.Effect.BREACH)
+				elif outcome == "escaped" and _fx_at.is_finite(): _fx_shot(Splash.Effect.ESCAPE)
+				else: _fx_stop()
+			"ready", "error": _fx_stop()
+	var loop: int = Splash.Effect.OFF
+	if _phase in ["casting", "waiting", "hook"] and _cast_age >= CAST_LANDS_S:
+		loop = Splash.Effect.WAIT   # the float is on the water
+	elif _phase == "playing" or _phase == "settling" and _fx_fought:
+		loop = Splash.Effect.REEL
+	elif _phase == "settling":
+		loop = Splash.Effect.WAIT   # a missed bite going to the server: the float still lies there
+	if _fx_shot_s <= 0.0 and loop != _fx_effect:
+		if loop == Splash.Effect.OFF: _fx_stop()
+		elif _fx_at.is_finite():
+			_fx.global_position = _fx_at
+			_fx.call("play", loop, held)
+			_fx_effect = loop
+			_log("splash " + str(FX_NAMES[loop]))
+	if _fx_effect == Splash.Effect.REEL: _fx.call("set_held", held)
+	if _fx_at.is_finite():
+		_fx.global_position = _fx_at
+		# LIFT and BREACH throw toward +X: toward the rod, where the line and the fish go.
+		var toward := (actor.global_position - _fx_at) * Vector3(1, 0, 1)
+		if toward.length_squared() > 0.0001: _fx.global_basis = Basis(Vector3.UP, atan2(-toward.z, toward.x))
+
+## A one-off splash (it replaces whatever played) and its sound.
+func _fx_shot(effect: int) -> void:
+	if not _fx_at.is_finite(): return
+	_fx.global_position = _fx_at
+	_fx.call("play", effect)
+	_fx_effect = effect
+	_fx_shot_s = Splash.LAPS[effect].y
+	var name := str(FX_NAMES[effect])
+	_log("splash " + name)
+	_sound(name)
+
+func _log(entry: String) -> void:
+	fx_log.append(entry)
+	if fx_log.size() > FX_LOG_MAX: fx_log.remove_at(0)
+
+func _fx_stop() -> void:
+	if _fx_effect == Splash.Effect.OFF and _fx_shot_s <= 0.0: return
+	_fx.call("stop")
+	_fx_effect = Splash.Effect.OFF
+	_fx_shot_s = 0.0
+	_log("splash off")
+
+func _sound(name: String) -> void:
+	var stream := splash_sounds.get(name) as AudioStream
+	if stream == null or _voices.is_empty(): return
+	var voice := _voices[0]
+	for v in _voices:
+		if not v.playing:
+			voice = v
+			break
+	voice.stream = stream
+	voice.volume_db = sfx_volume_db
+	voice.pitch_scale = 1.0 + randf_range(-sfx_pitch_jitter, sfx_pitch_jitter)
+	voice.play()
+	_log("sound " + name)
+
+## C-351 (V-1177 on SEN-C-349): while the reel's splash plays, the panel's gauge keeps off its rings on screen (where the
+## float can stray to, around where the line landed), not over their side; nothing to keep off otherwise.
+func _clear_gauge() -> void:
+	if not "gauge_avoid" in panel: return
+	var fighting := _fx_effect == Splash.Effect.REEL or _phase in ["playing", "settling"] and _fx_fought
+	panel.set("gauge_avoid", reel_rings_rect() if fighting else Rect2())
+
+## The reel's rings on screen (viewport px): a circle of their reach and the float's stray round where the line landed,
+## at the water line, and FX_GAUGE_MARGIN_PX round it.
+func reel_rings_rect() -> Rect2:
+	var y := water_y if splash_water_y == INF else splash_water_y
+	var r: float = Splash.LAPS[Splash.Effect.REEL].z + FX_SWAY_M
+	var centre := Vector3(_landing.x, y, _landing.z)
+	var box := Rect2(camera.unproject_position(centre), Vector2.ZERO)
+	for i in 16:
+		var a := TAU * i / 16.0
+		box = box.expand(camera.unproject_position(centre + Vector3(cos(a), 0, sin(a)) * r))
+	return box.grow(FX_GAUGE_MARGIN_PX)
 
 ## The landed fish's scale `age` seconds into its arc: catch_pop from CATCH_POP_S out of the water until CATCH_POP_S
 ## before the hand, eased in and out (smoothstep); 1 at both ends.
@@ -453,10 +615,12 @@ func _frame_camera(blend: float) -> void:
 	camera.size = maxf(6.4, size.x / maxf(1, size.y) * 6.0)
 	preload("res://modules/farm/farm_camera.gd").fit_ground_depth(camera)
 
-func finish() -> void:
+func finish(keep_splash := true) -> void:
 	if _finished: return
 	_finished = true
 	if is_instance_valid(_water): _water.interact(Vector3.ZERO, 0)
+	if splash_fx and not remote and is_instance_valid(panel) and "gauge_avoid" in panel: panel.set("gauge_avoid", Rect2())
+	_keep_splash(keep_splash)
 	for item in _hidden:
 		if is_instance_valid(item.node): item.node.visible = item.visible
 	if is_instance_valid(rig):
@@ -472,5 +636,17 @@ func finish() -> void:
 		camera.far = _camera_far
 	queue_free()
 
+## C-351: a one-off still playing as the presentation goes (the panel stows as a landed fish's or an escape's splash
+## ends) plays out on the parent; a loop goes with it.
+func _keep_splash(keep: bool) -> void:
+	if _fx == null or not is_instance_valid(_fx): return
+	var parent := get_parent()
+	if not keep or _fx_shot_s <= 0.0 or parent == null or not parent.is_inside_tree() or parent.is_queued_for_deletion():
+		return
+	var fx := _fx
+	_fx = null
+	fx.reparent(parent)
+	fx.get_tree().create_timer(_fx_shot_s + 0.1).timeout.connect(fx.queue_free)
+
 func _exit_tree() -> void:
-	if not _finished: finish()
+	if not _finished: finish(false)
