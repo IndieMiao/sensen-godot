@@ -383,17 +383,19 @@ internal class ParcelMapController(
      * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
      * road and place names lie over the buildings (the fills move too, or they would paint over the buildings in
      * front). Flat, the fills go back under our address labels, on top of Mapbox's labels as before C-311.
+     * C-355: tilted, the miniatures go one step further up, over the house numbers (ParcelPayload.NUMBER_LABELS).
      */
     private fun orderForTilt(style: Style, tilted: Boolean) {
         val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES).filter { style.styleLayerExists(it) }
-        val anchor = if (tilted) {
-            ParcelPayload.firstBaseLabel(style.styleLayers.map { it.id to it.type }) {
-                style.getStyleLayerProperty(it, "text-field").kind != StylePropertyValueKind.UNDEFINED
-            }
-        } else ADDRESSES.takeIf { style.styleLayerExists(it) }
+        val layers = style.styleLayers.map { it.id to it.type }
+        val hasText = { id: String -> style.getStyleLayerProperty(id, "text-field").kind != StylePropertyValueKind.UNDEFINED }
+        val anchor = if (tilted) ParcelPayload.firstBaseLabel(layers, hasText) else ADDRESSES.takeIf { style.styleLayerExists(it) }
         if (anchor == null) { Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D no label to go under (tilted=$tilted)"); return }
+        val overNumbers = if (tilted) {
+            ParcelPayload.labelOverNumbers(layers, { ParcelPayload.numberLabel(it, style.getStyleLayerProperty(it, "text-field").value.toString()) }, hasText)
+        } else null
         for (id in moving) {
-            val moved = style.moveStyleLayer(id, LayerPosition(null, anchor, null))
+            val moved = style.moveStyleLayer(id, LayerPosition(null, if (id == MINIATURES) overNumbers ?: anchor else anchor, null))
             if (moved.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D move $id refused: ${moved.error}")
         }
     }
