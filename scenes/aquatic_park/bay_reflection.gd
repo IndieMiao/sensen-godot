@@ -4,6 +4,7 @@ extends MeshInstance3D
 const MIRROR_LAYER := 1 << 18
 const BUDGET := Vector2i(256, 384)
 const INTERVAL := 0.20
+const PLAYER_STEP_M := 0.04
 
 var capture: SubViewport
 var mirror: Camera3D
@@ -11,6 +12,7 @@ var surface: ShaderMaterial
 var elapsed := INTERVAL
 var dirty := true
 var last_pose := Transform3D()
+var last_player_position := Vector3.ZERO
 var last_frame := Vector2.ZERO
 var last_size := 0.0
 var last_aspect := -1
@@ -44,7 +46,7 @@ func _ready() -> void:
 
 func _on_node_added(node: Node) -> void:
 	if node is MeshInstance3D and node.get_viewport() == get_viewport():
-		var player := get_node_or_null("../../Player")
+		var player := get_node_or_null(^"../../Player")
 		if player and player.is_ancestor_of(node):
 			_include(node)
 
@@ -60,10 +62,16 @@ func _process(delta: float) -> void:
 	var frame := get_viewport().get_visible_rect().size
 	if frame.x <= 0 or frame.y <= 0: return
 	var pose := source.get_camera_transform()
-	if not dirty and pose.is_equal_approx(last_pose) and frame == last_frame and is_equal_approx(source.size, last_size) and source.keep_aspect == last_aspect: return
+	# The camera can stay still while the player walks inside its safe box.
+	# Measure from the last capture so a series of tiny steps adds up.
+	var player := get_node_or_null(^"../../Player") as Node3D
+	var player_position := player.global_position if player else Vector3.ZERO
+	var player_moved := player_position.distance_squared_to(last_player_position) >= PLAYER_STEP_M * PLAYER_STEP_M
+	if not dirty and not player_moved and pose.is_equal_approx(last_pose) and frame == last_frame and is_equal_approx(source.size, last_size) and source.keep_aspect == last_aspect: return
 	dirty = false
 	elapsed = 0.0
 	last_pose = pose
+	last_player_position = player_position
 	last_frame = frame
 	last_size = source.size
 	last_aspect = source.keep_aspect
