@@ -32,8 +32,6 @@ const STORE_FADE_MS := 220.0
 const STORED := "%s stored"
 ## The rolled blueprint on the placing chip (LOCK-06, unchanged by C-302).
 const BLUEPRINT_ICON := preload("res://assets/ui/v3/hero/hero_blueprints.png")
-## A card's grey key when the type is at its limit (as Scott's key words it).
-const BOOK_LEVEL := "Farm Lv%d needed"
 ## The main farm's pop and dust (a Homestead look swapped in), reused for a building just built (C-114).
 const Fence = preload("res://scenes/p0/p0_fence.gd")
 const HOUSE_DUST_SCALE := 4.0
@@ -368,45 +366,10 @@ func _on_farm_changed(farm: Dictionary) -> void:
 func buildings_state() -> Array:
 	return ParcelFarm.buildings_of(_farming.farm) if _farming != null else []
 
-## The blueprint book's cards (C-228, SEN-C-227 README §3): every type of the rules' `buildings`, in that order, whose
-## blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
-## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
-## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else the first short material
-## (build_gap). A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it.
+## The blueprint book's cards for the save the farm holds (Book.entries_for: C-228, SEN-C-227 README §3).
 func book_entries() -> Array:
 	if _farming == null or _farming.farm.is_empty(): return []
-	var bag: Dictionary = _farming.farm.get("bag", {})
-	var rules := ParcelFarm.rules()
-	var types: Dictionary = rules.get("buildings", {})
-	var built := buildings_state()
-	var level := ParcelFarm.farm_level(_farming.farm)
-	var out := []
-	for type: String in types:
-		var count := int(bag.get(types[type].blueprint, 0))
-		if count <= 0 or Building.kind(type).is_empty(): continue
-		var standing := built.filter(func(b): return b.type == type).size()
-		var reason := ""
-		if standing >= ParcelFarm.building_max(rules, type, level):
-			var from := _level_allowing(rules, type, standing + 1)
-			if from <= 0: continue
-			reason = BOOK_LEVEL % from
-		var materials := []
-		var needs: Dictionary = types[type].get("materials", {})
-		for item: String in needs:
-			materials.append({"item": item, "name": _farming.item_name(item), "icon": _farming.item_icon(item),
-				"have": int(bag.get(item, 0)), "need": int(needs[item])})
-		if reason == "": reason = build_gap(type)
-		out.append({"type": type, "name": Building.kind(type).name, "count": count, "materials": materials, "reason": reason})
-	return out
-
-## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
-static func _level_allowing(rules: Dictionary, type: String, want: int) -> int:
-	var level := 1
-	while true:
-		if ParcelFarm.building_max(rules, type, level) >= want: return level
-		if ParcelFarm.next_level(rules, level).is_empty(): return 0
-		level += 1
-	return 0
+	return Book.entries_for(ParcelFarm.rules(), _farming.farm, _farming.item_name, _farming.item_icon)
 
 ## Blueprints in the bag for the rules' building types.
 func blueprint_count() -> int:
@@ -488,12 +451,7 @@ func _thumb(type: String) -> Texture2D:
 ## Timber`; "" when the bag has them all (the key places, and the server takes them with the blueprint).
 func build_gap(type: String) -> String:
 	if _farming == null or type.is_empty(): return ""
-	var bag: Dictionary = _farming.farm.get("bag", {})
-	var needs: Dictionary = ParcelFarm.rules().buildings[type].get("materials", {})
-	for item: String in needs:
-		var short := int(needs[item]) - int(bag.get(item, 0))
-		if short > 0: return "Need %d more %s" % [short, _farming.item_name(item)]
-	return ""
+	return Book.gap(ParcelFarm.rules(), _farming.farm, type, _farming.item_name)
 
 func _show_placement_grid(shown: bool) -> void:
 	for part: MeshInstance3D in _placement_grid: part.visible = shown
@@ -1120,7 +1078,8 @@ func open_cottage() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null: return
 	var room: Node = router.push_instance(COTTAGE, {"store": _farming.store, "parcel_id": _data.block_id, "farm": _farming.farm,
-		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0)})
+		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0),
+		"cell_m": _walk.cell_m})   # C-353: the bag's blueprint pictures drawn as the farm's book draws them
 	_in_cottage = room != null
 
 func show_house() -> void:
