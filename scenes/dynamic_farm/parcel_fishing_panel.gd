@@ -122,6 +122,14 @@ func _fit() -> void:
 func toast_dock() -> Control:
 	return _toast_dock
 
+## C-348: the screen band the pier frames the player and the float in (P0 pond's _fishing_band): under the notice at its
+## two-line height (NOTICE_H; it grows at the bite, and the framing must not drift with it), over the hint line above the key.
+const NOTICE_H := 68.0
+func view_band() -> Rect2:
+	var notice := _message_card.get_global_rect()
+	var top := notice.position.y + maxf(notice.size.y, NOTICE_H)
+	return Rect2(0.0, top, get_viewport().get_visible_rect().size.x, maxf(1.0, _guide.get_global_rect().position.y - top))
+
 ## The last settled cast for the landing arc ({outcome, fish_id, tier}).
 func last_result() -> Dictionary:
 	return _last
