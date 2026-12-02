@@ -7,6 +7,9 @@ extends SceneTree
 ##    against one flood, CoreObstacles' local check against flooding the whole parcel, and
 ##    Proxy.touches against gap().
 ## `-- --print` prints the fingerprints instead (how GOLDEN was made, from cb390110).
+## C-362: the fingerprint writes floats to 3 decimals. Basis(Vector3.UP, yaw) turns each prop
+## with float sinf/cosf, whose last bit differs between macOS's libm and glibc, so exact digits
+## differed on macOS (arm64 and x86_64 alike) although every placement was the same.
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
@@ -16,36 +19,37 @@ const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const FIXTURES := ["r4/p-3139010.json", "r4/p-3139019.json", "r4/p-4591A011-star.json", "r4/p-5402049.json",
 	"r8/p-0078042.json", "r8/p-0147008.json", "yard/p-0178001.json"]
 const SEEDS := 4
-## Fingerprints from the code before C-337 (cb390110), "<fixture>#<seed>": sha256.
+## Fingerprints from the code before C-337 (cb390110), "<fixture>#<seed>": sha256
+## (C-362: printed again there with the rounded fingerprint).
 const GOLDEN := {
-	"r4/p-3139010.json#0": "29b27e97ff3936c1e9a4dbca1392956b3cfdc491d478b312b5207c4b96158f02",
-	"r4/p-3139010.json#1": "62a1d9e89555dabc05c48df416d0ac1eebcba8f891115d640e0d993947f3bb5c",
-	"r4/p-3139010.json#2": "5b9c5ec867a39ce7e480aebdadf6b0942b66984787a037122a2ae73c6d0fe8c8",
-	"r4/p-3139010.json#3": "b02e981b1a7cb2dd47ac9202a9699e277d4567963c5d70e0d24cd92ea707af92",
-	"r4/p-3139019.json#0": "c2b2f66714629f0719878324effd03ad63f21ddc961b159e2da757cf085d5a1a",
-	"r4/p-3139019.json#1": "b8697aa33f28320d10c691ce9c84edf7b78d5eaa39004cb76911b7736476c255",
-	"r4/p-3139019.json#2": "bfddd8ddfa5db551dc43482f80619456fbb21c904d92aa78cde2daa276b76541",
-	"r4/p-3139019.json#3": "12cb726a0f89d1fdcd472c9f2eb48b8875171c89d6d5c0b73a99f8f463bce93b",
-	"r4/p-4591A011-star.json#0": "9f6ce240c425fcfc7d702a03dc7818c0d6826e99359c4d6af14c434e53a96083",
-	"r4/p-4591A011-star.json#1": "e8b3d00fa0522265d1b1a3dcc9472babe7284fa7647b7fa363363a9cb55dc9e2",
-	"r4/p-4591A011-star.json#2": "93088affb08ca67a8024a4b259527d52833a9085467a378e7ac36d711d136dd9",
-	"r4/p-4591A011-star.json#3": "1c10dc2cefa9abac7235280601d6245cb74790284283feea6e2e73c128364c8a",
-	"r4/p-5402049.json#0": "4228d736c30359db16602528ecf310c5905a3784a1ff05d284cbeba6de2e86f3",
-	"r4/p-5402049.json#1": "b00ac003401e313bb8c277576d95d05ae31488d8589c017a0f5aa9d5e5aecd2b",
-	"r4/p-5402049.json#2": "ead583d9677b983e38456caa877246078bf608306508a62d675721dd77984069",
-	"r4/p-5402049.json#3": "7a78715f3567cadf31934eb415cc1b1d4e4f7cceb48784182bdf28af0e6a470f",
-	"r8/p-0078042.json#0": "5f9957c9cb23a20d9b362bc899cbe84d05020ce67acd1587e26d8cb5be0b35d4",
-	"r8/p-0078042.json#1": "819774d2af230cf1f9ce3674801cc9ea386687d07864539912b9c57c260958de",
-	"r8/p-0078042.json#2": "cf3595a639a51b037f5856efc6f8aecfc08dbf42829f89bd4decfc76abce413d",
-	"r8/p-0078042.json#3": "5897082e1f408ede0135cfb217e505aa8cd4d0d00ca466aae1e570064fe5e940",
-	"r8/p-0147008.json#0": "6368af8cb5d3f5d8e006211a8c2969830be4e89502e831580368a62e9faf58d3",
-	"r8/p-0147008.json#1": "dc0c45392f7abb830950c12b9b9d669beb40f6537a9c9d2899cdd83235bbc4e4",
-	"r8/p-0147008.json#2": "188904f0ae5af0eb2d1ff77922c919cd8eb77bb66188bd4996caccd67a49b8a0",
-	"r8/p-0147008.json#3": "2638f47da05f85d870bfb35875eb651b2175c00b5b97033e3e0091e5378b34a3",
-	"yard/p-0178001.json#0": "6e8a100259a92c3884932d5dd1f1a0ef8a7fa01af419963187afa5cfdd8ca25a",
-	"yard/p-0178001.json#1": "d7abfa048249727806f68c67849d4d7018fb7cbb511fb60476de03e39394066e",
-	"yard/p-0178001.json#2": "70d4e0e81611df6d5294abe451bf08dd72c06ca4e2cabd83d26ddae443c4938c",
-	"yard/p-0178001.json#3": "b4ad5ef3cf67bf3c210413660946da4515a12d1988c335eb1abe514e45b340ba",
+	"r4/p-3139010.json#0": "bdb7c9d25659b0521b1b51d0d06fcadd0798e95e0fa887135fc8eb5b6c826de7",
+	"r4/p-3139010.json#1": "cd7b044a3b22249f84dd3531948dd7a0f86b34bfe418160eaf2ad199aa32b189",
+	"r4/p-3139010.json#2": "333207385feb222fed9d55cff77ea240ebbf30853bc72581cfe8c184ab97fa66",
+	"r4/p-3139010.json#3": "26e6d562d4fea518cd7323b5a9cf5021ac3df86c125586674f2e3a49cb9dac22",
+	"r4/p-3139019.json#0": "5840409adf2a3f1b63bb3e7511eeaa550f682e8344feb7c5ff37f3b4dc22eefd",
+	"r4/p-3139019.json#1": "698c6adc035ff6bd7b46306f0040b8dc5abd8bd784cd7c60641240ea692ddf71",
+	"r4/p-3139019.json#2": "9657fdddf62e546aeae7015710f2bfacfd32e6b123b031a7027fccc9bf3eefa2",
+	"r4/p-3139019.json#3": "0019b9e246057d321a8e3ebe7fd7d08dd19a3dd925c60b918cbbc26892df90a8",
+	"r4/p-4591A011-star.json#0": "e226a5f0c4f8a98039ee5590b0efb034111e2f5980b98f666fb92f612b54781b",
+	"r4/p-4591A011-star.json#1": "a9288011dc824b1d1daced1217e255b2775b46cef07d775b046b7a56f06f7913",
+	"r4/p-4591A011-star.json#2": "c00ade6bafdace169e2002cae48cf5c66cc2276cdb142ae782b489ceb28dd697",
+	"r4/p-4591A011-star.json#3": "68f59970eb0820953b20fb288f6b3776944c3b171029fa52616e024a47879845",
+	"r4/p-5402049.json#0": "b81b74ea4aee9f2e7d7aa313d78af1f65c8208f82e66a33bcda4ef6f7f3ef5e8",
+	"r4/p-5402049.json#1": "c2df6f84b8edcfc8f12ebc2c47f81396bd26326af2d5eb3ace412388ad28ad72",
+	"r4/p-5402049.json#2": "9eb23d6e248549ed5cca025de6d0a3ab675828cef5774705d371a51d7befd5ee",
+	"r4/p-5402049.json#3": "eeb8a4fd0dd739b19bec3e563f0f241ff938613d7f91583f7bb0085bcaef41b4",
+	"r8/p-0078042.json#0": "b569290bb9b38a90495cda89139ca69420709facfef533af27a6808cb3bfaa15",
+	"r8/p-0078042.json#1": "222424af5a944a5a7363df62b192600763cd10d707a549cf90801ad591dd88c6",
+	"r8/p-0078042.json#2": "351c01e1fbd3e60fce4243aaa4556773c2d962facfe2626157a8abf05eabec1b",
+	"r8/p-0078042.json#3": "9b326e85287f37116a03dbf045d6eec346022fb800b3f75101cadb926abe426e",
+	"r8/p-0147008.json#0": "2d137c8c3e8ab7d9b11b53eb5b307a7f4ebe287840822eaa4c57c31c1966fdd2",
+	"r8/p-0147008.json#1": "768c6812ee96f5f66f9cd0d591d70525352e2afe9baefc5d69480d7f62040956",
+	"r8/p-0147008.json#2": "f25fccd32fbd33e1567739df798c8962214538504c47de9343bd488dec9f1de2",
+	"r8/p-0147008.json#3": "5d56efdf8df2533ae413af9cc9b676c1989ce9866d6a32aad11d35b0593cb537",
+	"yard/p-0178001.json#0": "1e2098b1723e7e95ef927a361c5d4b5ba85795558c7e51ab6e38fe5fa465b6f5",
+	"yard/p-0178001.json#1": "35b5363591a7366733b7cbe0814d2db69bdc234fe807d7d0e9fc21c1f47ad56d",
+	"yard/p-0178001.json#2": "f43440fd16731df4a7718d6303f8d9b915e18eb1d80076c40937757388ee0c41",
+	"yard/p-0178001.json#3": "c3c87b4ef9117b98bf3bf965d9d5dbc7c6d785d8ba9f8138c78a06a70dc32876",
 }
 var checks := 0
 var failures := 0
@@ -97,19 +101,37 @@ func _variant(base: Dictionary, variant: int) -> Dictionary:
 	return data
 
 ## Both layers item by item, role counts, summary, and the walker's reserved cells.
+## The layers' layout_sha256 are left out: they hash the same items' exact digits.
 func _fingerprint(planned: Dictionary, walk: RefCounted) -> String:
 	var lines := PackedStringArray()
 	for layer: Array in [planned.layout, planned.core_obstacles.layout]:
 		for item: Dictionary in layer:
-			lines.append(var_to_str(item))
+			lines.append(var_to_str(_rounded(item)))
 	for part in [planned.roles, planned.core_obstacles.roles, planned.outer]:
 		lines.append(var_to_str(part))
-	lines.append(str(planned.eligible_cells, " ", planned.layout_sha256, " ", planned.core_obstacles.layout_sha256,
-		" ", planned.get("shadow_budget_rejected")))
+	lines.append(str(planned.eligible_cells, " ", planned.get("shadow_budget_rejected")))
 	var reserved: Array = walk.reserved.keys()
 	reserved.sort()
 	lines.append(var_to_str(reserved))
 	return "\n".join(lines).sha256_text()
+
+## The item with its transform and box written to 3 decimals.
+static func _rounded(item: Dictionary) -> Dictionary:
+	var out := item.duplicate()
+	var t: Transform3D = item.transform
+	out.transform = _decimals([t.basis.x, t.basis.y, t.basis.z, t.origin])
+	if item.has("box"):
+		var box: AABB = item.box
+		out.box = _decimals([box.position, box.size])
+	return out
+
+static func _decimals(vectors: Array) -> String:
+	var parts := PackedStringArray()
+	for v: Vector3 in vectors:
+		for axis in 3:
+			var text := "%.3f" % v[axis]
+			parts.append("0.000" if text == "-0.000" else text)
+	return ",".join(parts)
 
 ## Walk.try_box's connectivity check (several floods that join) against one flood from
 ## the first neighbour, the check before C-337, on random solid boxes over the parcel.

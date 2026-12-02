@@ -230,6 +230,25 @@ class ParcelPayloadTest {
         assertNull(ParcelPayload.firstBaseLabel(layers.filter { it.first != "road-label" && it.first != "poi-label" }) { it in text })
         assertEquals("water-label-low", ParcelPayload.firstBaseLabel(layers.filter { it.first != "building" }) { it in text }, "no building layer: the first text label")
     }
+    @Test fun miniaturesGoOverTheHouseNumbers() {
+        // C-355 (V-1259): Streets v12 as read on the device check: building (15), building-entrance (110, text ["get","ref"]),
+        // building-number-label (111, ["get","house_num"]), block-number-label (112), road-label (113).
+        val layers = listOf("building" to "fill", "gensen-parcel-miniatures" to "model", "building-entrance" to "symbol",
+            "building-number-label" to "symbol", "block-number-label" to "symbol", "road-label" to "symbol", "poi-label" to "symbol")
+        val text = setOf("building-entrance", "building-number-label", "block-number-label", "road-label", "poi-label")
+        val fields = mapOf("building-entrance" to "[\"get\",\"ref\"]", "building-number-label" to "[\"get\",\"house_num\"]",
+            "block-number-label" to "[\"get\",\"name\"]", "road-label" to "[\"get\",\"name\"]")
+        val number = { id: String -> ParcelPayload.numberLabel(id, fields[id]) }
+        assertEquals("building-entrance", ParcelPayload.firstBaseLabel(layers) { it in text }, "the 3D buildings stay where C-311 put them")
+        assertEquals("road-label", ParcelPayload.labelOverNumbers(layers, number) { it in text },
+            "the miniatures go over the entrances and every number, and under the road names")
+        // An older style: the number only known by its house_num text, after the first road label.
+        val older = listOf("building" to "fill", "road-label" to "symbol", "old-numbers" to "symbol", "poi-label" to "symbol")
+        assertEquals("poi-label", ParcelPayload.labelOverNumbers(older, { ParcelPayload.numberLabel(it, if (it == "old-numbers") "{house_num}" else null) }) { true })
+        // No number layer at all: the same anchor as the 3D buildings; nothing above the numbers: none.
+        assertEquals("road-label", ParcelPayload.labelOverNumbers(layers.filter { !number(it.first) && it.first != "building-entrance" }, number) { it in text })
+        assertNull(ParcelPayload.labelOverNumbers(layers.dropLast(2), number) { it in text })
+    }
     @Test fun blendsAColourOverTheBuildingPaint() {
         assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")
         assertEquals("#3E9B55", ParcelPayload.over(ParcelPayload.OWN_COLOR, 1.0, ParcelPayload.BUILDING_3D_COLOR))
