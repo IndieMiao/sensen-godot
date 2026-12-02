@@ -1374,7 +1374,7 @@ func _draw_wild() -> void:
 		_wild_items[item.cell] = item
 		if i < art.drawn.size(): _wild_drawn[item.cell] = art.drawn[i]
 		if not item.solid: continue
-		var record: Dictionary = WildArt.inventory().get(item.asset, {})
+		var record: Dictionary = WildArt.model_record(item.asset)
 		if not record.get("collision_proxy") is Dictionary: continue
 		var proxy := Proxy.new(record.collision_proxy, item.transform, WildArt.fit_fraction())
 		if not proxy.solid: continue
