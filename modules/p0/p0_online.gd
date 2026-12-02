@@ -16,6 +16,7 @@ signal voice_blocks(peers: Array)        # the server's blocked peers, either wa
 
 const PROTOCOL := 1
 const SEND_S := 0.1
+## The keep-alive ping's period, in real time (the server closes a connection silent for 30 s, LIMITS.idle_ms).
 const PING_S := 10.0
 const RETRY_S: Array[float] = [1.0, 2.0, 5.0]
 const FRAME_HEADER := 12
@@ -45,6 +46,11 @@ var source := Callable()
 var crowd: Node
 ## Tests replace the socket send: transport.call(message: Dictionary).
 var transport := Callable()
+## Tests replace the ping's clock: () -> int, monotonic milliseconds (default Time.get_ticks_msec). The ping runs on
+## it and not on the frames' delta (C-373): Godot clamps a frame's delta to max_physics_steps_per_frame /
+## physics_ticks_per_second (8 / 60 s), so at 3 frames a second 10 s of deltas took about 25 s and a standing
+## player's connection went silent past the server's 30 s idle limit.
+var clock := Callable()
 var socket: WebSocketPeer
 var connected := false
 var epoch := 0
@@ -54,7 +60,7 @@ var members: Dictionary = {}   # id → {id, player, seat, appearance}, ourselve
 var _seq := 0
 var _act_seq := 0
 var _send_left := 0.0
-var _ping_left := PING_S
+var _ping_at := -1   # the clock's msec when the next ping is due; -1 until the first tick of a connection
 var _retry_left := -1.0
 var _attempt := 0
 var _stopped := true
@@ -177,6 +183,7 @@ func _reset() -> void:
 	members.clear()
 	_last = {}
 	_last_tick = -1
+	_ping_at = -1
 	if crowd: crowd.call("roster", {})
 
 func _retry() -> void:
@@ -221,9 +228,10 @@ func _process(dt: float) -> void:
 			else: _retry()
 
 func _tick(dt: float) -> void:
-	_ping_left -= dt
-	if _ping_left <= 0.0:
-		_ping_left = PING_S
+	var now_ms := _now_ms()
+	if _ping_at < 0: _ping_at = now_ms + int(PING_S * 1000.0)
+	if now_ms >= _ping_at:
+		_ping_at = now_ms + int(PING_S * 1000.0)
 		_send({"t": "ping", "at": Time.get_ticks_msec()})
 	_send_left -= dt
 	if epoch == 0 or _send_left > 0.0 or not source.is_valid(): return
@@ -235,6 +243,9 @@ func _tick(dt: float) -> void:
 	_last = now
 	_seq += 1
 	_send({"t": "input", "seq": _seq, "epoch": epoch, "x": now.x, "z": now.z, "yaw": now.yaw, "action": now.action})
+
+func _now_ms() -> int:
+	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
 
 func _message(text: String) -> void:
 	var m = JSON.parse_string(text)

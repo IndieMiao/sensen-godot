@@ -8,6 +8,7 @@ signal _view_scene_loaded
 const VIEW_SCENE:="res://scenes/dynamic_farm/dynamic_farm.tscn"
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
+const LayoutJob:=preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
 const SLOW_FRAMES:="slow_frames" # dynamic_farm.gd's SLOW_FRAMES: frames_slow, for the parcel's build
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
@@ -27,6 +28,8 @@ var _backdrop:=Color.TRANSPARENT
 ## The parcel's scene once loaded (kept for Retry), and whether its threaded load is under way (_view_scene).
 var _packed:PackedScene
 var _view_requested:=false
+## C-300: the parcel's scene waits to be asked for until the layout's scripts are in (farm_layout_job.warm, V-1294).
+var _view_after_warm:=false
 ## C-289 (W-1001): the loading layer's frames while it shows: when it came up (µs), the last frame, and the gaps between
 ## frames over LOAD_GAP_MS as [start µs, ms, ms of it drawing]; printed with the parcel's stages once it goes
 ## (PARCEL_LOAD).
@@ -81,6 +84,7 @@ func setup(args:Dictionary) -> void:
 	if args.get(LoadingLayer.BACKDROP) is Color:_backdrop=args[LoadingLayer.BACKDROP]
 func _ready() -> void:
 	get_viewport().transparent_bg=false
+	_lay_out_ahead()
 	_request_view()
 	_build_hud()
 	_show_loading(true) # Loading while the surface settles: Retry only after an error.
@@ -232,6 +236,9 @@ func presentation_state() -> Dictionary:
 	return result
 func _exit_tree() -> void:
 	_leaving=true;_epoch+=1
+	# C-300: a layout started for the parcel and never taken (Back before its scene was up) is freed once done.
+	if _args.get("farm") is Dictionary:LayoutJob.drop(_args.farm)
+	LayoutJob.release()
 	if _loading!=null:_report_load() # C-304: left while loading (Back to map, system Back): state "left"
 	# A load still on the loader's threads is taken by AppRouter once done (C-125), never waited for here.
 	if _view_requested:
@@ -245,13 +252,32 @@ func _exit_tree() -> void:
 ## AppRouter.sync_loads).
 func _request_view() -> void:
 	if view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
+	_view_after_warm=LayoutJob.warming() # never loaded alongside the layout's scripts: asked for once they are in
+	if _view_after_warm:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
+
+## The layout's scripts in, the parcel's scene asked for (C-300).
+func _request_after_warm() -> void:
+	if _view_after_warm and not LayoutJob.warming():
+		_view_after_warm=false;_request_view()
+
+## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd);
+## it starts on a worker thread once its script is at hand, and the parcel takes it once its scene is up. Not with a
+## view_factory, nor under the Compatibility renderer (LayoutJob.available; C-301: there the parcel starts its layout
+## on a worker thread once its scene is up).
+func _lay_out_ahead() -> void:
+	if view_factory.is_valid() or not _valid_context():return
+	LayoutJob.start(_args.farm)
 
 ## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here. C-301: never
 ## taken still loading (load_threaded_get waiting on the main thread): under Compatibility the load then waits for the
 ## main thread's next frame, and neither goes on (a Huawei MRR-W39 frozen, 0% CPU).
 func _view_scene() -> PackedScene:
 	_request_view()
+	while _view_after_warm and not _leaving:
+		await get_tree().process_frame
+		_request_after_warm()
+	if _leaving:return null
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)==ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		await _view_scene_loaded
 	if _view_requested:
@@ -330,6 +356,7 @@ func _process(_delta:float) -> void:
 		_frame_ms.append(int((now-_last_frame_us)/1000))
 		if _frame_ms.size()>FRAME_SAMPLES:_frame_ms.remove_at(0)
 		_last_frame_us=now
+	_request_after_warm()
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:
 		_view_scene_loaded.emit()
 	if _state=="ready" and not _view_loading():_show_loading(false)

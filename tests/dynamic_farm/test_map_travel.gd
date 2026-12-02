@@ -113,6 +113,7 @@ func _run() -> void:
 	await _map()
 	await _loading_backdrop()
 	await _farm_view_preload()
+	await _farm_layout_ahead()
 	print("MAP_TRAVEL checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -465,7 +466,9 @@ func _farm_view_preload() -> void:
 	var router := Router.new(); var real_router := RouterFixture.install(root, router)
 	var page := MapPage.new(); root.add_child(page)
 	page._preload_farm_view()
-	_check(router.sync_loads and page._view_loading, "C-289: Enter starts loading the farm's scene at once (C-301: under sync_loads too)")
+	await _warm_done(page)
+	_check(router.sync_loads and page._view_loading,
+		"C-289: Enter starts loading the farm's scene at once (C-300: once the layout's scripts are in; C-301: under sync_loads too)")
 	await _view_load_done(page)
 	page._settle_farm_view(true)
 	_check(not page._view_loading and page._farm_view != null, "C-289: the farm opening takes it and holds it")
@@ -481,6 +484,7 @@ func _farm_view_preload() -> void:
 	while ResourceLoader.has_cached(page.FARM_VIEW) and Time.get_ticks_msec() < until:
 		await process_frame
 	page._preload_farm_view()
+	await _warm_done(page)
 	page._settle_farm_view(true, false)
 	_check(page._view_loading and page._farm_view == null, "C-289: a load still under way is kept while the host opens")
 	await _view_load_done(page)
@@ -490,6 +494,62 @@ func _farm_view_preload() -> void:
 	_check(page._farm_view == null, "C-289: called off, it is let go")
 	page.queue_free(); await process_frame
 	RouterFixture.restore(root, router, real_router)
+
+## C-300: the parcel's layout starts on a worker thread as soon as its data is read (the map's _open_host), none under
+## sync_loads; the map drops it when the parcel does not open from here (the trip called off, the host never up).
+func _farm_layout_ahead() -> void:
+	var Job: GDScript = load("res://modules/dynamic_farm/farm_layout_job.gd")
+	var farm = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/r4/p-5402049.json"))
+	var router := Router.new(); var real_router := RouterFixture.install(root, router)
+	var page := MapPage.new(); root.add_child(page)
+	page._lay_out_ahead(farm)
+	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: no layout ahead under sync_loads")
+	router.sync_loads = false
+	# V-1294: the layout's scripts are never loaded alongside the parcel's scene (the loader deadlocked on an emulator):
+	# Enter loads them first, on their own, the scene only then; the layout asked for meanwhile starts once they are in,
+	# alongside the scene's load.
+	Job.release() # the script an earlier warm gave (nothing waits for it)
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while ResourceLoader.has_cached(page.FARM_VIEW) and Time.get_ticks_msec() < until:
+		await process_frame
+	page._preload_farm_view()
+	# Still cached from the tests before (scripts outlive their scenes here), nothing loads first: a fresh process,
+	# test_layout_warm.gd.
+	var warmed: bool = Job.warming()
+	_check(warmed == page._view_queued and (not warmed or not page._view_loading
+		and ResourceLoader.load_threaded_get_status(page.FARM_VIEW) == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE),
+		"C-300: Enter loads the layout's scripts first (when not loaded already), the parcel's scene not yet")
+	page._lay_out_ahead(farm)
+	_check(Job.waiting() == 1 and page._ahead_farm == farm, "C-300: the parcel's data read, its layout is asked for at once")
+	_check(not warmed or Job.pending() == 1, "C-300: the layout's scripts still loading, the layout waits for them")
+	until = Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while Job.warming() and Time.get_ticks_msec() < until: await process_frame
+	await process_frame
+	_check(not page._view_queued and page._view_loading and Job.waiting() == 1,
+		"C-300: the scripts in, the parcel's scene starts loading (%s %s %d)" % [page._view_queued, page._view_loading, Job.waiting()])
+	_check(Job.pending() == 0 and Job._script != null,
+		"C-300: and the layout starts alongside it, with the script warm gave (pending %d, script %s)" % [Job.pending(), Job._script != null])
+	await _view_load_done(page)
+	await process_frame
+	await process_frame
+	_check(Job.waiting() == 1 and Job.pending() == 0, "C-300: the parcel's scene loaded, its layout has started either way")
+	page._settle_farm_view(false)
+	page._drop_preload()
+	_check(Job.waiting() == 0 and page._ahead_farm.is_empty(), "C-300: the trip called off, it is dropped")
+	page._lay_out_ahead(farm)
+	page._exit_tree()
+	_check(Job.waiting() == 0, "C-300: the map gone, it is dropped")
+	page.queue_free(); await process_frame
+	until = Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while Job.orphans() > 0 and Time.get_ticks_msec() < until: await process_frame
+	_check(Job.orphans() == 0, "C-300: the dropped layouts finish and are freed")
+	RouterFixture.restore(root, router, real_router)
+
+## C-300: waits (by the clock) for the layout's scripts Enter loads first; the farm's scene is asked for then.
+func _warm_done(page: Node) -> void:
+	var until := Time.get_ticks_msec() + VIEW_LOAD_WAIT_MS
+	while page._view_queued and Time.get_ticks_msec() < until:
+		await process_frame
 
 ## Waits for the farm scene's threaded load by the clock, not a frame count: headless frames are short, and on a slower
 ## runner the scene (heavier with each new model) outlasted 600 of them.
