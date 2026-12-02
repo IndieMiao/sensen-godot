@@ -14,7 +14,9 @@ extends Control
 ##   no longer see each other).
 ## - Report opens the reason drawer (report_drawer.gd); sent, `Report sent` (the drawer closes, back to where it was
 ##   asked); already sent for this person this launch or within 24 h by the server, `You already reported this` (no
-##   drawer the second time); a failure keeps the drawer and its reason (`Didn't go through · try again`).
+##   drawer the second time); the day's reports used up (the server's limit), `Report limit reached · try tomorrow` and
+##   the drawer closes as when sent (C-330#29); any other failure keeps the drawer and its reason (`Didn't go through ·
+##   try again`).
 ## Leaving the room (close()) drops the drawers, the cards and any reason chosen but not sent. Every text is C-327#33's
 ## final copy (C-45).
 
@@ -30,6 +32,7 @@ const BLOCKED := "Blocked %s"
 const FAILED := "Didn't go through · try again"
 const REPORT_SENT := "Report sent"
 const REPORT_ALREADY := "You already reported this"
+const REPORT_LIMIT := "Report limit reached · try tomorrow"   # C-330#29 (C-45)
 const _BLOCK_TITLE_W := 294.0   # the confirm card's 328 less its 16 + 1 each side (as P0Ui's)
 ## A figure under a tap: within this far of its body's line on screen (px), from a little over its head to its feet.
 const PICK_HALF_W := 28.0
@@ -286,6 +289,10 @@ func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people
 	if is_instance_valid(d): d.call("set_pending", false)
 	if said == "failed":
 		toast.show_toast(FAILED, ToastLayer.Severity.ERROR)   # the drawer stays, its reason chosen (2D)
+		return
+	if said == "limit":   # trying again today won't help: back to where it was asked, nothing recorded
+		if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)
+		toast.show_toast(REPORT_LIMIT, ToastLayer.Severity.ERROR)
 		return
 	_reported[handle] = _now_ms()
 	if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)

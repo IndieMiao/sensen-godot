@@ -5,7 +5,8 @@ extends RefCounted
 ##   block(peer)          → true when the server keeps the Block (the two then leave each other's room view)
 ##   unblock(handle)      → true when lifted
 ##   blocked_list()       → [{handle, name}] in the server's order (name "" when the person has none), null when unread
-##   report(peer, reason) → "sent" | "already" (this person within 24 h) | "failed" (network, refused, the daily limit)
+##   report(peer, reason) → "sent" | "already" (this person within 24 h) | "limit" (the day's reports are used up, the
+##                          server's 429 REPORT_LIMIT) | "failed" (network, refused)
 
 ## The fixed reasons (C-327#33; P0 q(315) without voice, `Offensive name` for `Offensive name or bio`): the server's ids
 ## and the drawer's lines, in the drawer's order. No free text is ever sent.
@@ -42,7 +43,7 @@ func blocked_list() -> Variant:
 func report(peer: int, reason: String) -> String:
 	if not REASONS.any(func(r): return r.id == reason): return "failed"
 	var r := await _call("POST", BASE + "/report", {"peer": peer, "reason": reason})
-	if not r.ok: return "failed"
+	if not r.ok: return "limit" if r.json.get("code") == "REPORT_LIMIT" else "failed"
 	return "already" if r.json.get("already") == true else "sent"
 
 static func reason_ids() -> Array: return REASONS.map(func(r): return r.id)

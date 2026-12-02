@@ -53,6 +53,8 @@ const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 ## The room's own seats on the kit (the packing stool), added to the kit's anchors here: P0's Travel Posts share
 ## post.anchors.json and list no seats, so the stool is a seat only in this room.
 const SEAT_ANCHORS := "res://assets/dynamic_farm/washington_square/seats.anchors.json"
+## SEN-C-330: the place in the people drawer's title, `Washington Square · Layer 1` (C-327#33; C-330#29).
+const ROOM_PLACE := "Washington Square"
 ## The people pill sits this far left of the place chip (D-819 1A / 1C).
 const PILL_GAP := 8
 
@@ -149,7 +151,7 @@ func _attach_safety(o: P0Online) -> void:
 	var s: Control = RoomSafety.new()
 	_hud_root.add_child(s)   # over the touchpad, the prompts and the top bar
 	s.safe_bottom = _safe_bottom()
-	s.setup(o, SafetyApi.new(online_client), Entry.TITLE)
+	s.setup(o, SafetyApi.new(online_client), ROOM_PLACE)
 	safety = s
 	people_pressed.connect(_open_people)
 

@@ -174,6 +174,20 @@ func _run() -> void:
 	rd.choose("offensive_name"); rd.submit.activated.emit()
 	await frames()
 	verify(layer.toast.current_text() == "You already reported this", "the server's `already` says so too")
+	# The day's reports used up (429 REPORT_LIMIT): its own line, the drawer closes back to the people drawer (C-330#29).
+	online._message(JSON.stringify({"t": "peer", "count": 4, "member": {"id": 8, "player": "88dd88dd88dd88dd", "name": "Ray"}}))
+	await frames()
+	var ray := -1
+	for i in drawer_rows(layer.people).size():
+		if drawer_rows(layer.people)[i].find_child("Report", true, false) != null and str(layer.rows()[i].name) == "Ray": ray = i
+	drawer_rows(layer.people)[ray].find_child("Report", true, false).pressed.emit()
+	await frames()
+	rd = layer.stack.drawer()
+	answers["/parcels/online/report"] = {"ok": false, "json": {"ok": false, "code": "REPORT_LIMIT"}}
+	rd.choose("harassment"); rd.submit.activated.emit()
+	await frames()
+	verify(layer.toast.current_text() == "Report limit reached · try tomorrow" and layer.toast.current_severity() == ToastLayer.Severity.ERROR
+		and layer.stack.drawer() == layer.people, "the daily limit: `Report limit reached · try tomorrow`, back to the people drawer")
 	answers.erase("/parcels/online/report")
 	rd = null
 	layer.close()
@@ -245,7 +259,9 @@ func _run() -> void:
 	verify(await a.report(5, "rude words") == "failed" and sent.size() == before, "an unknown reason is never sent")
 	verify(SafetyApi.reason_ids() == ["offensive_name", "harassment", "cheating", "other"], "the server's reason ids")
 	answers["/parcels/online/report"] = {"ok": false, "json": {"ok": false, "code": "REPORT_LIMIT"}}
-	verify(await a.report(5, "other") == "failed", "the daily limit reads as a failure")
+	verify(await a.report(5, "other") == "limit", "the daily limit reads as `limit`")
+	answers["/parcels/online/report"] = {"ok": false, "json": {"ok": false, "code": "SCHEMA"}}
+	verify(await a.report(5, "other") == "failed", "any other refusal is a failure")
 	answers.erase("/parcels/online/report")
 
 	# ---- Settings › Blocked players
