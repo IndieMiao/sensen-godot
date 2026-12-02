@@ -4,8 +4,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { castDeadline, castSeed, castView, initialReel, pickFish, reelTier, replayReel, rollRarity, stepReel, REPLAY_SLACK_MS,
-  type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
+import { castDeadline, castSeed, castView, catchable, edgeDistance, fishableSpot, initialReel, insidePolygon, pickFish, reelTier, replayReel,
+  rollRarity, stepReel, REPLAY_SLACK_MS, type FishingRules, type ReelTier } from '../../src/parcels/fishing.js';
 import { hash32 as hash } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 
@@ -14,9 +14,13 @@ const f = rules.fishing as FishingRules;
 const T0 = Date.UTC(2026, 10, 28, 4);
 const PARCEL = 'p-3512001';
 const welcomed = (): ParcelFarmState => welcome(rules, emptyFarm(), T0)!;
+/** C-297：码头上一处能钓的位置（离水 0.86 m，见 dynamic_farm.json fishing.pier）。下面没写位置的投竿都站在这里。 */
+const SPOT: [number, number] = [14.23, 2.75];
+const atSpot = (commands: FarmCommand[]): FarmCommand[] =>
+  commands.map(c => (c.type === 'cast_line' && c.spot === undefined ? { ...c, spot: SPOT } : c));
 
 function apply(state: ParcelFarmState, commands: FarmCommand[], now = T0) {
-  return applyFarmCommands(rules, state, commands, now, { parcel_id: PARCEL });
+  return applyFarmCommands(rules, state, atSpot(commands), now, { parcel_id: PARCEL });
 }
 function run(state: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelFarmState {
   const out = apply(state, commands, now);
@@ -61,8 +65,9 @@ const doneAt = (c: { bite_at: number }, hook: number, inputs: string) => c.bite_
 
 describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
   it('ships seven fish at 60 : 30 : 10, cast 5 Energy and 3 back when a fish gets away', () => {
-    expect(f.fish).toEqual({ fish_crucian: 1, fish_carp: 1, fish_mullet: 1, fish_perch: 2, fish_bass: 2, fish_mackerel: 2, fish_seabass: 3 });
-    expect(f.weights).toEqual([60, 30, 10]);
+    // C-310 adds seven more and a Legendary tier (its own describe below); the 0.4.7 seven keep their tiers and prices.
+    expect(f.fish).toMatchObject({ fish_crucian: 1, fish_carp: 1, fish_mullet: 1, fish_perch: 2, fish_bass: 2, fish_mackerel: 2, fish_seabass: 3 });
+    expect(f.weights.slice(0, 3)).toEqual([60, 30, 10]);
     expect([f.cast_energy, f.refund_fail]).toEqual([5, 3]);
     for (const [id, price] of Object.entries({ fish_crucian: 3, fish_carp: 4, fish_mullet: 4, fish_perch: 7, fish_bass: 7, fish_mackerel: 8, fish_seabass: 14 }))
       expect(rules.economy.sell_prices[id]).toBe(price);
@@ -77,8 +82,8 @@ describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
     expect(rules.economy.buy_prices.rod_starter).toBeUndefined();
     expect(f.goods).toEqual({ rod_reed: { max_owned: 1 }, rod_carbon: { max_owned: 1, min_level: 4 }, bait_worm: { daily: 30 },
       bait_lure: { daily: 10, min_level: 4 } });
-    // Worm: bites twice as fast, Fine +10 (60/30/10 → 50/40/10); Spinner: Rare +20 (→ 45/25/30).
-    expect(f.baits).toEqual({ bait_worm: { shift: [-10, 10, 0], wait: 0.5 }, bait_lure: { shift: [-15, -5, 20], wait: 1 } });
+    // Worm: bites twice as fast, Fine +10 (60/30/10 → 50/40/10); Spinner: Rare +20 (→ 45/25/30). C-310: Legendary +0 / +5.
+    expect(f.baits).toEqual({ bait_worm: { shift: [-10, 10, 0, 0], wait: 0.5 }, bait_lure: { shift: [-15, -5, 20, 5], wait: 1 } });
   });
 
   it('keeps the P0 reel: 50 ms steps, 30 s at most, the Common / Fine / Rare tiers of fishing.json', () => {
@@ -104,11 +109,15 @@ describe('dynamic_farm.json fishing (SEN-C-223 §6, SEN-Q-342)', () => {
 describe('fishing commands (C-232)', () => {
   it('parses the four commands; malformed reels are refused before they reach the farm', () => {
     expect(parseFarmCommands([{ type: 'visit_pier' }, { type: 'cast_line' }, { type: 'cast_line', bait: 'bait_worm' },
-      { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }])).toEqual([{ type: 'visit_pier' },
-      { type: 'cast_line', bait: null }, { type: 'cast_line', bait: 'bait_worm' }, { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }]);
+      { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }, { type: 'cast_line', spot: [14.23, 2.75] }]))
+      .toEqual([{ type: 'visit_pier' }, { type: 'cast_line', bait: null, spot: null }, { type: 'cast_line', bait: 'bait_worm', spot: null },
+        { type: 'reel_line', hook_ms: 300, inputs: '0101' }, { type: 'cancel_line' }, { type: 'cast_line', bait: null, spot: [14.23, 2.75] }]);
     for (const bad of [{ type: 'reel_line', hook_ms: 300, inputs: '' }, { type: 'reel_line', hook_ms: 300, inputs: '012' },
       { type: 'reel_line', hook_ms: -1, inputs: '1' }, { type: 'reel_line', hook_ms: 1.5, inputs: '1' }, { type: 'reel_line', inputs: '1' },
-      { type: 'cast_line', bait: 3 }, { type: 'reel_line', hook_ms: 0, inputs: '1'.repeat(10_001) }])
+      { type: 'cast_line', bait: 3 }, { type: 'reel_line', hook_ms: 0, inputs: '1'.repeat(10_001) },
+      // C-297: a spot is two numbers in metres.
+      { type: 'cast_line', spot: [1] }, { type: 'cast_line', spot: [1, 2, 3] }, { type: 'cast_line', spot: ['1', 2] },
+      { type: 'cast_line', spot: [1, 1e6] }, { type: 'cast_line', spot: { x: 1, z: 2 } }])
       expect(parseFarmCommands([bad])).toBeNull();
     // The outcome is never the client's: a `landed` field is simply not read.
     expect(parseFarmCommands([{ type: 'reel_line', hook_ms: 0, inputs: '1', outcome: 'landed', fish: 'fish_seabass' }]))
@@ -133,7 +142,7 @@ describe('fishing commands (C-232)', () => {
     low.energy = { value: 5, at: T0, rested_on: null };
     const { s, c } = cast(low);
     expect(s.energy!.value).toBe(0);
-    expect(c).toMatchObject({ at: T0, rarity: rollRarity(f, castSeed(PARCEL, T0, 0), null), seed: castSeed(PARCEL, T0, 0), bait: null,
+    expect(c).toMatchObject({ at: T0, rarity: rollRarity(f, castSeed(PARCEL, T0, 0), null, 'rod_starter'), seed: castSeed(PARCEL, T0, 0), bait: null,
       rod: 'rod_starter', hook_ms: 2200 });
     expect(c.bite_at - T0).toBeGreaterThanOrEqual(f.bite_min_ms);
     expect(c.bite_at - T0).toBeLessThan(f.bite_min_ms + f.bite_spread_ms);
@@ -149,7 +158,7 @@ describe('fishing commands (C-232)', () => {
     expect(replayReel(f, c.seed, tier, inputs)!.outcome).toBe('caught');
     const at = doneAt(c, 400, inputs);
     const out = run(s, [{ type: 'reel_line', hook_ms: 400, inputs }], at);
-    const fish = pickFish(f, c.seed, c.rarity);
+    const fish = pickFish(f, c.seed, c.rarity, c.rod, c.bait);
     expect(f.fish[fish]).toBe(c.rarity);
     expect(out.bag[fish]).toBe(1);
     expect(out.fishing).toMatchObject({ cast: null, caught: { [fish]: 1 }, last: { result: 'landed', fish, at, refund: 0 } });
@@ -252,16 +261,18 @@ describe('fishing commands (C-232)', () => {
   it('rolls 60 : 30 : 10 by seed; the Worm shifts it to 50 : 40 : 10 and the Spinner to 45 : 25 : 30', () => {
     const share = (bait: string | null) => {
       const n = [0, 0, 0];
-      for (let i = 0; i < 20_000; i++) n[rollRarity(f, castSeed(PARCEL, T0 + i, i), bait) - 1]++;
+      for (let i = 0; i < 20_000; i++) n[rollRarity(f, castSeed(PARCEL, T0 + i, i), bait, 'rod_starter') - 1]++;
       return n.map(x => Math.round(x / 200));
     };
     const near = (got: number[], want: number[]) => got.forEach((g, i) => expect(Math.abs(g - want[i])).toBeLessThanOrEqual(2));
     near(share(null), [60, 30, 10]);
     near(share('bait_worm'), [50, 40, 10]);
     near(share('bait_lure'), [45, 25, 30]);
-    // Every fish of a tier can come up.
+    // Every fish of a tier can come up on a cast that can catch it (C-310: the Carbon Rod with each bait).
     const seen = new Set<string>();
-    for (let i = 0; i < 300; i++) for (const t of [1, 2, 3]) seen.add(pickFish(f, castSeed(PARCEL, T0, i), t));
+    for (let i = 0; i < 300; i++) for (const t of [1, 2, 3, 4]) for (const bait of [null, 'bait_worm', 'bait_lure'])
+      if (Object.keys(f.fish).some(id => f.fish[id] === t && catchable(f, id, 'rod_carbon', bait)))
+        seen.add(pickFish(f, castSeed(PARCEL, T0, i), t, 'rod_carbon', bait));
     expect([...seen].sort()).toEqual(Object.keys(f.fish).sort());
   });
 
@@ -321,14 +332,14 @@ describe('newbie fishing rules (C-252)', () => {
     const { s, c, inputs, at } = idleReel(freshAtPier());
     const out = applyFarmCommands(none, s, [{ type: 'reel_line', hook_ms: 100, inputs }], at, { parcel_id: PARCEL });
     expect(out.ok && out.state.fishing!.last).toMatchObject({ result: 'escaped' });
-    expect(out.ok && out.state.bag[pickFish(f, c.seed, c.rarity)]).toBeUndefined();
+    expect(out.ok && out.state.bag[pickFish(f, c.seed, c.rarity, c.rod, c.bait)]).toBeUndefined();
   });
 
   it('a new account’s first two bites land whatever the trace or the hook time; the third is judged by the replay', () => {
     // 1st: a trace that loses the fish still lands the cast's fish.
     const one = idleReel(freshAtPier());
     const first = run(one.s, [{ type: 'reel_line', hook_ms: 100, inputs: one.inputs }], one.at);
-    const fish1 = pickFish(f, one.c.seed, one.c.rarity);
+    const fish1 = pickFish(f, one.c.seed, one.c.rarity, one.c.rod, one.c.bait);
     expect(first.bag[fish1]).toBe(1);
     expect(first.fishing).toMatchObject({ cast: null, bites: 1, caught: { [fish1]: 1 }, last: { result: 'landed', fish: fish1, refund: 0 } });
     // 2nd: hooked long after the window and past the C-232 deadline: the float stays down until the player hooks.
@@ -337,7 +348,7 @@ describe('newbie fishing rules (C-252)', () => {
     const late = c2.hook_ms + 60_000;
     expect(c2.bite_at + late).toBeGreaterThan(castDeadline(f, c2));
     const second = run(s2, [{ type: 'reel_line', hook_ms: late, inputs: '0' }], c2.bite_at + late + f.reel.step_ms);
-    const fish2 = pickFish(f, c2.seed, c2.rarity);
+    const fish2 = pickFish(f, c2.seed, c2.rarity, c2.rod, c2.bait);
     expect(second.fishing).toMatchObject({ cast: null, bites: 2, last: { result: 'landed', fish: fish2 } });
     expect(second.fishing!.caught[fish2]).toBeGreaterThanOrEqual(1);
     // 3rd: the C-232 rules again — a lost reel gets away, a hook after the window gets away, a played reel lands.
@@ -356,7 +367,7 @@ describe('newbie fishing rules (C-252)', () => {
   it('a sure bite lands once: the same reel again, or twice in a batch, is refused; it still waits for the bite and the clock', () => {
     const { s, c, inputs, at } = idleReel(freshAtPier());
     const out = run(s, [{ type: 'reel_line', hook_ms: 100, inputs }], at);
-    const fish = pickFish(f, c.seed, c.rarity);
+    const fish = pickFish(f, c.seed, c.rarity, c.rod, c.bait);
     expect(apply(out, [{ type: 'reel_line', hook_ms: 100, inputs }], at + 10)).toMatchObject({ ok: false, code: 'NO_CAST' });
     expect(apply(s, [{ type: 'reel_line', hook_ms: 100, inputs }, { type: 'reel_line', hook_ms: 100, inputs }], at))
       .toMatchObject({ ok: false, index: 1, code: 'NO_CAST' });
@@ -462,7 +473,7 @@ describe('newbie fishing rules (C-252)', () => {
 describe('C-241 nothing before the bite tells the client what the cast holds', () => {
   /** 按服务端随机来源投一竿（routes.ts 传的是 node:crypto randomInt，这里换成给定的种子）。 */
   function castWith(state: ParcelFarmState, seed: number, now = T0, bait: string | null = null) {
-    const out = applyFarmCommands(rules, state, [{ type: 'cast_line', bait }], now, { parcel_id: PARCEL, cast_seed: () => seed });
+    const out = applyFarmCommands(rules, state, [{ type: 'cast_line', bait, spot: SPOT }], now, { parcel_id: PARCEL, cast_seed: () => seed });
     if (!out.ok) throw new Error(out.code);
     return { s: out.state, c: out.state.fishing!.cast! };
   }
@@ -471,7 +482,7 @@ describe('C-241 nothing before the bite tells the client what the cast holds', (
     const { c } = castWith(atPier(), 0xDEADBEEF);
     expect(c.seed).toBe(0xDEADBEEF);
     expect(c.seed).not.toBe(castSeed(PARCEL, T0, 0));
-    expect(c.rarity).toBe(rollRarity(f, 0xDEADBEEF, null));
+    expect(c.rarity).toBe(rollRarity(f, 0xDEADBEEF, null, c.rod));
     expect(c.bite_at - T0).toBe(f.bite_min_ms + castWait(0xDEADBEEF));
     // Out-of-range sources are folded into 0 … 2^32−1 like the client's own seed.
     expect(castWith(atPier(), 2 ** 32 + 5).c.seed).toBe(5);
@@ -481,7 +492,7 @@ describe('C-241 nothing before the bite tells the client what the cast holds', (
     const { s, c } = castWith(atPier(), 123_456_789);
     for (const at of [T0, c.bite_at - 1]) {
       const v = castView(s.fishing, at)!;
-      expect(v.cast).toEqual({ at: T0, bite_at: c.bite_at, hook_ms: c.hook_ms, bait: null, rod: 'rod_starter' });
+      expect(v.cast).toEqual({ at: T0, bite_at: c.bite_at, hook_ms: c.hook_ms, bait: null, rod: 'rod_starter', spot: SPOT });
       expect(JSON.stringify(v)).not.toMatch(/rarity|seed/);
       // Nothing else of the save changes, and the saved cast keeps both.
       expect({ ...v, cast: null }).toEqual({ ...s.fishing, cast: null });
@@ -503,7 +514,7 @@ describe('C-241 nothing before the bite tells the client what the cast holds', (
       x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
       const w = castWait(x) % 10;   // ten bands of bite times
       const n = byWait.get(w) ?? [0, 0, 0];
-      n[rollRarity(f, x, null) - 1]++;
+      n[rollRarity(f, x, null, 'rod_starter') - 1]++;
       byWait.set(w, n);
     }
     for (const n of byWait.values()) {
@@ -526,7 +537,7 @@ describe('C-241 nothing before the bite tells the client what the cast holds', (
     const tier = reelTier(f, shown.rarity, rodOf('rod_starter'));
     const inputs = goodInputs(shown.seed, tier);
     const out = run(s, [{ type: 'reel_line', hook_ms: 200, inputs }], doneAt(c, 200, inputs));
-    const fish = pickFish(f, 987_654_321, c.rarity);
+    const fish = pickFish(f, 987_654_321, c.rarity, c.rod, c.bait);
     expect(out.fishing!.last).toMatchObject({ result: 'landed', fish });
     expect(out.bag).toMatchObject({ [fish]: 1 });
     expect(out.bag.bait_worm).toBe(1);
@@ -572,6 +583,155 @@ describe('tackle at Jasmine’s counter (C-232)', () => {
 });
 
 /**
+ * C-310 高级鱼（0.4.8）：数值表 docs/plans/C-306.md 第 5 节，所有者 SEN-Q-468 选 approve_with_grass_cap（鱼按默认值，不加回时段）。
+ * 名单、档、售价、条件、档内权重照 5.1 表；档权重、鱼饵加减、传说档收线手感照 5.2 表；每竿钓到什么照 5.3 表。
+ */
+describe('C-310 the 0.4.8 fish: the owner-approved table (SEN-C-306 §5, SEN-Q-468)', () => {
+  // 5.1：鱼 → [档, 售价, 鱼竿条件, 鱼饵条件, 档内权重]；前 7 种是 0.4.7 已上线的。
+  const TABLE: Record<string, [number, number, string | null, string | null, number]> = {
+    fish_crucian: [1, 3, null, null, 1], fish_carp: [1, 4, null, null, 1], fish_mullet: [1, 4, null, null, 1],
+    fish_perch: [2, 7, null, null, 1], fish_bass: [2, 7, null, null, 1], fish_mackerel: [2, 8, null, null, 1],
+    fish_trout: [2, 8, null, null, 1], fish_arctic_char: [2, 9, null, null, 1],
+    fish_koi: [3, 13, 'rod_reed', null, 1], fish_catfish: [3, 14, null, 'bait_worm', 1], fish_seabass: [3, 14, null, null, 2],
+    fish_sturgeon: [4, 28, 'rod_carbon', null, 1], fish_eel: [4, 30, 'rod_carbon', 'bait_worm', 1], fish_salmon: [4, 32, 'rod_carbon', 'bait_lure', 1],
+  };
+  // 5.3：鱼竿 · 鱼饵 → [普通, 优良, 稀有, 传说 %]、每竿期望售价。
+  const ODDS: [string, string | null, number[], number][] = [
+    ['rod_starter', null, [60, 30, 10, 0], 5.94], ['rod_starter', 'bait_worm', [50, 40, 10, 0], 6.35],
+    ['rod_starter', 'bait_lure', [45, 25, 30, 0], 7.80], ['rod_reed', null, [60, 30, 10, 0], 5.91],
+    ['rod_reed', 'bait_lure', [45, 25, 30, 0], 7.70], ['rod_reed', 'bait_worm', [50, 40, 10, 0], 6.33],
+    ['rod_carbon', null, [57.7, 28.8, 9.6, 3.8], 6.76], ['rod_carbon', 'bait_worm', [48.1, 38.5, 9.6, 3.8], 7.20],
+    ['rod_carbon', 'bait_lure', [41.3, 22.9, 27.5, 8.3], 9.54],
+  ];
+  /** 这一竿每条鱼的概率，按规则算准（不抽样）。 */
+  const exact = (rod: string, bait: string | null) => {
+    const shift = bait ? f.baits[bait].shift : f.weights.map(() => 0);
+    const pools = f.weights.map((_, i) => Object.keys(f.fish).filter(id => f.fish[id] === i + 1 && catchable(f, id, rod, bait)));
+    const tiers = f.weights.map((w, i) => (pools[i].length ? Math.max(0, w + shift[i]) : 0));
+    const total = tiers.reduce((a, b) => a + b, 0);
+    const p: Record<string, number> = {};
+    pools.forEach((pool, i) => {
+      const sum = pool.reduce((a, id) => a + (f.fish_weights?.[id] ?? 1), 0);
+      for (const id of pool) p[id] = tiers[i] / total * (f.fish_weights?.[id] ?? 1) / sum;
+    });
+    return { tiers: tiers.map(t => t / total), p };
+  };
+
+  it('has the fourteen fish with the table’s tier, price, condition and weight', () => {
+    expect(Object.keys(f.fish).sort()).toEqual(Object.keys(TABLE).sort());
+    for (const [id, [tier, price, rod, bait, weight]] of Object.entries(TABLE)) {
+      expect([id, f.fish[id], rules.economy.sell_prices[id], f.fish_needs?.[id]?.rod ?? null, f.fish_needs?.[id]?.bait ?? null,
+        f.fish_weights?.[id] ?? 1]).toEqual([id, tier, price, rod, bait, weight]);
+    }
+    expect(f.weights).toEqual([60, 30, 10, 4]);
+    expect(f.baits.bait_worm).toEqual({ shift: [-10, 10, 0, 0], wait: 0.5 });
+    expect(f.baits.bait_lure).toEqual({ shift: [-15, -5, 20, 5], wait: 1 });
+    expect(f.reel.tiers['4']).toEqual({ bar_size: 0.22, fish_speed: 0.47, turn_steps: 20, gain: 0.12, loss: 0.13 });
+    // 鱼竿、鱼饵的价格和限量不改（5.2）；虹鳟、北极红点鲑进“任意优良鱼”（5.3）。
+    expect(rules.economy.buy_prices).toMatchObject({ rod_reed: 80, rod_carbon: 600, bait_worm: 2, bait_lure: 6 });
+    expect(f.goods).toEqual({ rod_reed: { max_owned: 1 }, rod_carbon: { max_owned: 1, min_level: 4 }, bait_worm: { daily: 30 },
+      bait_lure: { daily: 10, min_level: 4 } });
+    expect(rules.kitchen!.groups.fine_fish).toEqual(['fish_perch', 'fish_bass', 'fish_mackerel', 'fish_trout', 'fish_arctic_char']);
+    expect(rules.kitchen!.groups.common_fish).toEqual(['fish_crucian', 'fish_carp', 'fish_mullet']);
+  });
+
+  it('gives each rod and bait the table’s tier shares and price per cast (§5.3)', () => {
+    for (const [rod, bait, tiers, price] of ODDS) {
+      const { tiers: got, p } = exact(rod, bait);
+      got.forEach((x, i) => expect(Math.abs(x * 100 - tiers[i]), `${rod} ${bait} tier ${i + 1}`).toBeLessThan(0.05));
+      const value = Object.entries(p).reduce((a, [id, x]) => a + x * rules.economy.sell_prices[id], 0);
+      expect(Math.round(value * 100) / 100, `${rod} ${bait}`).toBe(price);
+    }
+    // 表里点名的鱼：海鲈在稀有档权重 2。
+    expect(exact('rod_starter', 'bait_worm').p).toMatchObject({ fish_seabass: 1 / 15, fish_catfish: 1 / 30 });
+    expect(exact('rod_reed', 'bait_worm').p).toMatchObject({ fish_seabass: 0.05, fish_koi: 0.025, fish_catfish: 0.025 });
+    expect(exact('rod_carbon', 'bait_worm').p.fish_eel).toBeCloseTo(4 / 104 / 2, 10);
+    expect(exact('rod_carbon', 'bait_lure').p.fish_salmon).toBeCloseTo(9 / 109 / 2, 10);
+  });
+
+  it('rolls and picks by seed as the table says, and never a fish the cast cannot catch', () => {
+    for (const [rod, bait] of ODDS) {
+      const { p } = exact(rod, bait);
+      const n: Record<string, number> = {};
+      const N = 40_000;
+      let x = 11;
+      for (let i = 0; i < N; i++) {
+        x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+        const fish = pickFish(f, x, rollRarity(f, x, bait, rod), rod, bait);
+        n[fish] = (n[fish] ?? 0) + 1;
+      }
+      expect(Object.keys(n).sort(), `${rod} ${bait}`).toEqual(Object.keys(p).sort());
+      for (const id of Object.keys(p)) expect(Math.abs(n[id] / N - p[id]), `${rod} ${bait} ${id}`).toBeLessThan(0.01);
+    }
+  });
+
+  it('a fish whose rod or bait is missing never bites: the conditions one by one', () => {
+    const can = (id: string) => [null, 'bait_worm', 'bait_lure'].flatMap(bait => ['rod_starter', 'rod_reed', 'rod_carbon']
+      .filter(rod => catchable(f, id, rod, bait)).map(rod => `${rod}${bait ? `+${bait}` : ''}`)).sort();
+    expect(can('fish_koi')).toEqual(['rod_carbon', 'rod_carbon+bait_lure', 'rod_carbon+bait_worm', 'rod_reed', 'rod_reed+bait_lure', 'rod_reed+bait_worm']);
+    expect(can('fish_catfish')).toEqual(['rod_carbon+bait_worm', 'rod_reed+bait_worm', 'rod_starter+bait_worm']);
+    expect(can('fish_sturgeon')).toEqual(['rod_carbon', 'rod_carbon+bait_lure', 'rod_carbon+bait_worm']);
+    expect(can('fish_eel')).toEqual(['rod_carbon+bait_worm']);
+    expect(can('fish_salmon')).toEqual(['rod_carbon+bait_lure']);
+    for (const id of ['fish_trout', 'fish_arctic_char', 'fish_seabass']) expect(can(id)).toHaveLength(9);
+    // 没有碳素竿就没有传说档：新手竿、芦苇竿挂什么饵都抽不到第 4 档。
+    for (let i = 0; i < 5000; i++) for (const rod of ['rod_starter', 'rod_reed']) for (const bait of [null, 'bait_worm', 'bait_lure'])
+      expect(rollRarity(f, castSeed(PARCEL, T0 + i, i), bait, rod)).toBeLessThan(4);
+  });
+
+  it('through the farm commands: the best rod in the bag and the bait on the hook decide, the reel lands only catchable fish', () => {
+    const farm = (bag: Record<string, number>, level = 4): ParcelFarmState => ({ ...atPier(), level, bag: { ...atPier().bag, ...bag } });
+    const landed: Record<string, Set<string>> = {};
+    let seed = 99;
+    for (const [label, bag, bait] of [
+      ['starter', {}, null], ['starter+worm', { bait_worm: 1 }, 'bait_worm'], ['starter+lure', { bait_lure: 1 }, 'bait_lure'],
+      ['reed+lure', { rod_reed: 1, bait_lure: 1 }, 'bait_lure'], ['carbon+worm', { rod_reed: 1, rod_carbon: 1, bait_worm: 1 }, 'bait_worm'],
+      ['carbon+lure', { rod_carbon: 1, bait_lure: 1 }, 'bait_lure'],
+    ] as [string, Record<string, number>, string | null][]) {
+      landed[label] = new Set();
+      for (let i = 0; i < 400; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        const out = applyFarmCommands(rules, farm(bag), [{ type: 'cast_line', bait, spot: SPOT }], T0, { parcel_id: PARCEL, cast_seed: () => seed });
+        if (!out.ok) throw new Error(out.code);
+        const c = out.state.fishing!.cast!;
+        const inputs = goodInputs(c.seed, reelTier(f, c.rarity, rodOf(c.rod)));
+        const done = run(out.state, [{ type: 'reel_line', hook_ms: 0, inputs }], doneAt(c, 0, inputs));
+        const fish = done.fishing!.last!.fish;
+        if (fish) {
+          expect(catchable(f, fish, c.rod, bait), `${label} ${fish}`).toBe(true);
+          expect(f.fish[fish]).toBe(c.rarity);
+          landed[label].add(fish);
+        }
+      }
+    }
+    const gated = ['fish_koi', 'fish_catfish', 'fish_sturgeon', 'fish_eel', 'fish_salmon'];
+    const got = (label: string) => gated.filter(id => landed[label].has(id));
+    expect(got('starter')).toEqual([]);
+    expect(got('starter+worm')).toEqual(['fish_catfish']);
+    expect(got('starter+lure')).toEqual([]);
+    expect(got('reed+lure')).toEqual(['fish_koi']);
+    expect(got('carbon+worm')).toEqual(['fish_koi', 'fish_catfish', 'fish_sturgeon', 'fish_eel']);
+    expect(got('carbon+lure')).toEqual(['fish_koi', 'fish_sturgeon', 'fish_salmon']);
+  });
+
+  it('refuses rules whose conditions name no rod or bait, or leave a cast nothing to catch', () => {
+    const bad = (change: (x: { fishing: Record<string, any> }) => void) => {
+      const r = structuredClone(rules) as unknown as { fishing: Record<string, any> };
+      change(r);
+      return () => parseParcelRules(r);
+    };
+    expect(bad(() => {})).not.toThrow();
+    expect(bad(r => { r.fishing.fish_needs.fish_koi = { rod: 'rod_gold' }; })).toThrow(/fish_needs\.fish_koi/);
+    expect(bad(r => { r.fishing.fish_needs.fish_koi = { bait: 'bait_cheese' }; })).toThrow(/fish_needs\.fish_koi/);
+    expect(bad(r => { r.fishing.fish_needs.fish_koi = { rod: 'rod_reed', time: 'night' }; })).toThrow(/fish_needs\.fish_koi/);
+    expect(bad(r => { r.fishing.fish_needs.fish_whale = { rod: 'rod_reed' }; })).toThrow(/fish_needs\.fish_whale/);
+    expect(bad(r => { r.fishing.fish_weights.fish_seabass = 0; })).toThrow(/fish_weights\.fish_seabass/);
+    // 每档都要条件、新手竿不挂饵什么都钓不到：拒。
+    expect(bad(r => { for (const id of Object.keys(r.fishing.fish)) r.fishing.fish_needs[id] = { rod: 'rod_reed' }; })).toThrow(/rod_starter/);
+  });
+});
+
+/**
  * 客户端和服务端同一套钓鱼规则：tests/dynamic_farm/fixtures/fishing_cases.json 的每个用例在这里按服务端跑，
  * 在 tests/dynamic_farm/test_parcel_fishing.gd 里按客户端 parcel_fishing.gd 跑，两边结果都要等于文件里记的结果。
  */
@@ -602,7 +762,85 @@ describe('C-232 the client runs the same fishing cases (shared fixture)', () => 
       }
       expect(marks).toEqual(r.marks);
     }
-    for (const x of shared.rolls) for (const bait of ['bait_worm', 'bait_lure'])
-      expect([rollRarity(f, x.seed, null), rollRarity(f, x.seed, bait)]).toEqual([x.none, x[bait]]);
+    for (const x of shared.rolls) for (const rod of f.rods) for (const bait of [null, 'bait_worm', 'bait_lure'])
+      expect(rollRarity(f, x.seed, bait, rod.id)).toBe(x[rod.id][bait ?? 'none']);
   });
+});
+
+/**
+ * C-297 就近钓鱼（所有者 SEN-C-291 第 3 条）：码头和岛的任何边缘离水够近都能钓；投竿带站的位置，服务端按 fishing.pier 核实。
+ * 两人不约定间隔（SEN-Q-465），服务端不管别人站哪。站哪里不改鱼和体力。
+ */
+describe('C-297 fishing from the nearest edge', () => {
+  const pier = f.pier!;
+  it('ships the pier: within 1 m of the water fishes, a spot required (no gap between players, SEN-Q-465)', () => {
+    expect(pier).toMatchObject({ reach_m: 1, tap_weight: 0.5, require_spot: true });
+    expect(pier).not.toHaveProperty('spacing_m');
+    expect(pier.walk_polygon.length).toBeGreaterThanOrEqual(3);
+    expect(pier.water_polygon.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('every point of the deck along the whole edge fishes; the deck’s middle, the land and the rail do not', () => {
+    // Sample the deck every 0.25 m: the spots that fish lie all round its edge (both arms, the belvedere, the foot).
+    let fishes = 0, deck = 0;
+    const xs = pier.walk_polygon.map(p => p[0]), zs = pier.walk_polygon.map(p => p[1]);
+    const fishing: [number, number][] = [];
+    for (let x = Math.min(...xs); x <= Math.max(...xs); x += 0.25) for (let z = Math.min(...zs); z <= Math.max(...zs); z += 0.25) {
+      if (!insidePolygon(x, z, pier.walk_polygon)) continue;
+      deck += 1;
+      if (!fishableSpot(pier, x, z)) continue;
+      fishes += 1;
+      fishing.push([x, z]);
+      expect(edgeDistance(x, z, pier.water_polygon)).toBeLessThanOrEqual(1);
+    }
+    expect(fishes).toBeGreaterThan(300);
+    expect(fishes).toBeLessThan(deck);
+    // Every corner of the deck's outline that lies by the water (both arms, the belvedere, the foot) has a spot within 0.5 m.
+    const shore = pier.walk_polygon.filter(p => edgeDistance(p[0], p[1], pier.water_polygon) <= 0.5);
+    expect(shore.length).toBeGreaterThan(50);
+    for (const p of shore) expect(fishing.some(q => Math.hypot(q[0] - p[0], q[1] - p[1]) <= 0.5)).toBe(true);
+    for (const far of [[14, 0], [0, 10], [9, 3.5]] as [number, number][]) expect(fishableSpot(pier, ...far)).toBe(false);
+    expect(fishableSpot(pier, 14, 3.5)).toBe(false);   // over the rail, between the deck and the water
+  });
+
+  it('a cast stands where it says; too far, or no spot, is refused and nothing changes', () => {
+    const s = atPier();
+    const at = (spot: [number, number] | null) => applyFarmCommands(rules, structuredClone(s), [spot ? { type: 'cast_line', bait: null, spot }
+      : { type: 'cast_line', bait: null }], T0, { parcel_id: PARCEL });
+    const ok = at([5, 2.4]);
+    expect(ok.ok && ok.state.fishing!.cast!.spot).toEqual([5, 2.4]);
+    expect(at([14, 0])).toMatchObject({ ok: false, code: 'SPOT_FAR', detail: { reach_m: 1 } });
+    expect(at(null)).toMatchObject({ ok: false, code: 'NO_SPOT' });
+    // Without require_spot an older client still casts, where it stands unknown (no spot in the save).
+    const lax = structuredClone(rules);
+    lax.fishing!.pier!.require_spot = false;
+    const old = applyFarmCommands(lax, structuredClone(s), [{ type: 'cast_line', bait: null }], T0, { parcel_id: PARCEL });
+    expect(old.ok && old.state.fishing!.cast).not.toHaveProperty('spot');
+    // Rules without a pier do not look at the spot at all.
+    const none = structuredClone(rules);
+    delete none.fishing!.pier;
+    const free = applyFarmCommands(none, structuredClone(s), [{ type: 'cast_line', bait: null, spot: [14, 0] }], T0, { parcel_id: PARCEL });
+    expect(free.ok && free.state.fishing!.cast).not.toHaveProperty('spot');
+  });
+
+  it('the spot changes neither the fish nor the Energy', () => {
+    const one = applyFarmCommands(rules, atPier(), [{ type: 'cast_line', bait: null, spot: [5, 2.4] }], T0, { parcel_id: PARCEL, cast_seed: () => 77 });
+    const two = applyFarmCommands(rules, atPier(), [{ type: 'cast_line', bait: null, spot: [13.4, 2.6] }], T0, { parcel_id: PARCEL, cast_seed: () => 77 });
+    if (!one.ok || !two.ok) throw new Error('cast');
+    const { spot: _a, ...c1 } = one.state.fishing!.cast!;
+    const { spot: _b, ...c2 } = two.state.fishing!.cast!;
+    expect(c1).toEqual(c2);
+    expect(one.state.energy).toEqual(two.state.energy);
+  });
+
+  it('refuses malformed pier rules at load time', () => {
+    const bad = (patch: Record<string, unknown>) => () => parseParcelRules(structuredClone({ ...rules, fishing: { ...f, pier: { ...pier, ...patch } } }));
+    expect(bad({ reach_m: 0 })).toThrow();
+    expect(bad({ tap_weight: -1 })).toThrow();
+    expect(bad({ require_spot: 1 })).toThrow();
+    expect(bad({ walk_polygon: [[0, 0], [1, 1]] })).toThrow();
+    expect(bad({ water_polygon: [[0, 0], [1, 1], [2, 'x']] })).toThrow();
+    expect(bad({})).not.toThrow();
+  });
+
 });

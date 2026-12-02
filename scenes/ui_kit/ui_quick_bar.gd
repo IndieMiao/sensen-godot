@@ -94,11 +94,23 @@ const _FLY_IN_MS := 150         # remove: into the zone's centre
 ## Presses play M-01 on the slots and ends; a count that changes rolls (MS-03); `landing_for` is where a gain lands.
 var farm_style := false
 var slot_count := SLOTS
-## Farm style: {id, icon} of the seed shown on the Seeds end, or {} (the end then shows the bag's seed icon dimmed).
+## Farm style: {id, icon, title, quantity} of the seed shown on the Seeds end, or without `id` when the bag holds none
+## (the end then shows `icon` dimmed, `Seeds` and ×0). C-287 (SEN-C-285 G10): under the icon the seed's name (a last
+## ` Seeds` / ` Seed` dropped when it does not fit, as quick_name) and its count, written as the slots write theirs.
 var seeds_item := {}: set = set_seeds_item
 var _seeds: Button
 var _seeds_icon: TextureRect
 var _seeds_label: Label
+var _seeds_qty: Label
+## The seed and count the Seeds end last showed ({id, qty}): a new count for the same seed rolls.
+var _seeds_shown := {}
+## C-287: the Seeds end's layout inside its 64 surface: the icon's top, the name line's top, the count line's top and
+## height, and the count's inset from the right (the slots' 4 padding).
+const _SEEDS_ICON_TOP := 4.0
+const _SEEDS_NAME_TOP := 31.0
+const _SEEDS_QTY_TOP := 45.0
+const _SEEDS_QTY_H := 12.0
+const _SEEDS_QTY_RIGHT := 6.0
 var _shown_qty := {}
 ## Farm style: the item ids and icons the slots last showed on screen (MS-10 compares the next ones with them). While
 ## the bar is away (a placement, the bag) they stay as last seen, so the bar refills before the player's eyes on return.
@@ -106,6 +118,23 @@ var _bar_ids: Array = []
 var _bar_icons: Array = []
 ## A drop of the bar's own drag changed the slots (the owner's next `slots` follows it): that change does not refill.
 var _own_change := false
+
+## C-302 (SEN-C-294 R3 / D2, owner SEN-Q-462), farm style: the item the action key uses now (`in_use`, the same thing
+## as its badge) is framed in gold, on its slot or on the Seeds end; "" or an item the bar does not hold frames nothing.
+## `blueprints` is how many blueprints can be placed now: a blue disc at the Bag end's top right with that number (none
+## at 0), over the capacity dot's place (the disc wins); a new number pops it 1 → DISC_BUMP → 1 in DISC_BUMP_MS.
+## Configurable defaults (SEN-C-294 README §6, drawn at 1.5×): the frame `bar/inUse` (#E9A92F) 4 px, the disc
+## `bar/blueprintDisc` (#4F7FB3) 26 across.
+const IN_USE_COLOR := UiTokens.COLOR_BAR_IN_USE
+const IN_USE_WIDTH := 4.0 / 1.5
+const DISC_COLOR := UiTokens.COLOR_BAR_BLUEPRINT_DISC
+const DISC_D := 26.0 / 1.5
+const DISC_BUMP := 1.15
+const DISC_BUMP_MS := 200.0
+var in_use := "": set = set_in_use
+var blueprints := 0: set = set_blueprints
+var _disc: _Disc
+var _frames := {}
 
 ## UI v3 (C-Q1, C-105): the bar's dark glass, `radius/lg`, drawn this far outside the slots (it takes no room, so
 ## every placement keeps its layout); hidden while collapsed or bag-only.
@@ -163,7 +192,28 @@ func set_capacity_warning(v: bool) -> void: capacity_warning = v; _refresh()
 func set_bag_only(v: bool) -> void: bag_only = v; _refresh()
 func set_bag_icon(v: Texture2D) -> void: bag_icon = v; _refresh()
 func set_seeds_item(v: Dictionary) -> void: seeds_item = v; _refresh()
+func set_in_use(v: String) -> void: in_use = v; _refresh()
 func seeds_end() -> Button: return _seeds
+
+## C-302: the number of blueprints that can be placed now on the Bag end's disc; a change while shown pops it.
+func set_blueprints(v: int) -> void:
+	var was := blueprints
+	blueprints = maxi(0, v)
+	_refresh()
+	if _disc != null and blueprints > 0 and was != blueprints and _disc.is_visible_in_tree() and not UiMotion.reduced:
+		_disc.pivot_offset = _disc.size * 0.5
+		var tw := UiMotion.tween(_disc, UiTokens.MOTION_EASING_STANDARD)
+		tw.tween_property(_disc, "scale", Vector2.ONE * DISC_BUMP, UiMotion.secs(DISC_BUMP_MS * 0.5))
+		tw.tween_property(_disc, "scale", Vector2.ONE, UiMotion.secs(DISC_BUMP_MS * 0.5))
+
+## C-302: the Bag end's blueprint disc (null outside the farm style).
+func blueprint_disc() -> Control: return _disc
+
+## C-302: what the gold frame is on now: a slot, the Seeds end, or null.
+func in_use_target() -> Control:
+	for target: Control in _frames:
+		if (_frames[target] as Control).visible: return target
+	return null
 
 ## Where a gain of `id` lands (MS-04): the slot holding it, the Seeds end for the seed it shows, else the Bag end.
 func landing_for(id: String) -> Control:
@@ -180,14 +230,78 @@ func _press_slot(e: InputEvent, cell: UiItemCell) -> void:
 	else: return
 	UiMotion.press(cell._surface, down)
 
-## Farm style: the Seeds end, a cream clay tile 56 × 68 like the Bag end: the seed's colour icon, sparkles, `Seeds`.
+## Farm style: the Seeds end, a cream clay tile 56 × 68 like the Bag end: the seed's colour icon, sparkles, the seed's
+## name (`Seeds` when none) and, C-287, its count under it at the right.
 func _build_seeds() -> Button:
 	var b := _end_tile("Seeds")
 	b.name = "SeedsEnd"
 	_seeds_icon = b.get_node("Icon") as TextureRect
 	_seeds_label = b.get_node("Label") as Label
+	var lift := UiTokens.SIZE_QUICK_SLOT_H - UiTokens.SIZE_QUICK_SLOT_SURFACE_H
+	_seeds_icon.position.y = lift + _SEEDS_ICON_TOP
+	(b.get_node("Sparkle") as Control).position.y = lift + _SEEDS_ICON_TOP - 1.0
+	_seeds_label.offset_top = lift + _SEEDS_NAME_TOP
+	_seeds_label.offset_bottom = lift + _SEEDS_NAME_TOP + _END_LABEL_H
+	# C-309: one line, never cut at both ends (`Sweet Potato` read `weet Potat`): seeds_style steps the name down to the
+	# slots' C9 floor, and a name that still overruns the tile by its glyphs' side bearings grows from the centre.
+	_seeds_label.clip_text = false
+	_seeds_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_seeds_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_seeds_qty = UiKit.label("", UiTokens.STYLE_C10_XB, UiTokens.COLOR_HUD_CLAY_INK)
+	_seeds_qty.name = "Quantity"
+	_seeds_qty.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_seeds_qty.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_seeds_qty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_seeds_qty.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_seeds_qty.anchor_right = 1.0
+	_seeds_qty.offset_right = -_SEEDS_QTY_RIGHT
+	_seeds_qty.offset_top = lift + _SEEDS_QTY_TOP
+	_seeds_qty.offset_bottom = lift + _SEEDS_QTY_TOP + _SEEDS_QTY_H
+	b.add_child(_seeds_qty)
 	b.pressed.connect(func(): seeds_pressed.emit())
 	return b
+
+## C-287: the Seeds end's name and count: the seed's (its count rolling when it changes for the same seed, MS-03), or
+## `Seeds` and a quiet ×0 without one.
+func _refresh_seeds() -> void:
+	var id := str(seeds_item.get("id", ""))
+	_seeds_label.text = seeds_word(str(seeds_item.get("title", "")) if id != "" else "")
+	_seeds_label.theme_type_variation = seeds_style(_seeds_label.text)
+	var qty := int(seeds_item.get("quantity", 0)) if id != "" else 0
+	_seeds_qty.add_theme_color_override(&"font_color", UiTokens.COLOR_HUD_CLAY_INK if id != "" else UiTokens.COLOR_HUD_CLAY_INK_SOFT)
+	var was := int(_seeds_shown.get("qty", -1)) if str(_seeds_shown.get("id", "")) == id and id != "" else -1
+	if was == qty and UiMotion.rolling(_seeds_qty): return
+	if was >= 0 and was != qty and _seeds.is_visible_in_tree() and not UiMotion.reduced:
+		_seeds_qty.text = "×%d" % was
+		UiMotion.roll(_seeds_qty, was, qty, "×%d")
+	else:
+		UiMotion._kill(_seeds_qty, &"_ui_roll")
+		_seeds_qty.text = "×%d" % qty
+	_seeds_shown = {"id": id, "qty": qty}
+
+## C-287: the Seeds end's name for a seed `title`: whole when it fits the tile on one line, else without a last
+## ` Seeds` / ` Seed` (`Carrot Seeds` → `Carrot`, as quick_name drops it); `Seeds` without one.
+func seeds_word(title: String) -> String:
+	if title.is_empty(): return "Seeds"
+	var th := UiKit.theme()
+	var font := th.get_font(&"font", UiTokens.STYLE_C11_B)
+	var fs := th.get_font_size(&"font_size", UiTokens.STYLE_C11_B)
+	if font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= UiTokens.SIZE_QUICK_END_FARM_W - _SEEDS_QTY_RIGHT * 2.0:
+		return title
+	for tail in [" Seeds", " Seed"]:
+		if title.ends_with(tail): return title.trim_suffix(tail)
+	return title
+
+## C-309: the Seeds end name's style: C11 (the end tiles' word) when `word` fits the tile on one line, else C10, else
+## C9, the quick slots' floor (UiItemCell.quick_name_style): `Sweet Potato` (seeds_word of `Sweet Potato Seeds`) is C9,
+## `Strawberry` C10; measured as the label shows it (translated). A word wider still at C9 is a naming matter.
+func seeds_style(word: String) -> StringName:
+	var th := UiKit.theme()
+	for style in [UiTokens.STYLE_C11_B, UiTokens.STYLE_C10_B]:
+		var font := th.get_font(&"font", style)
+		var fs := th.get_font_size(&"font_size", style)
+		if font.get_string_size(tr(word), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= UiTokens.SIZE_QUICK_END_FARM_W: return style
+	return UiTokens.STYLE_C9_B
 
 ## A cream clay end tile (farm style): icon 26 at the top, sparkles beside it, its word under it in ink.
 func _end_tile(word: String) -> Button:
@@ -250,6 +364,7 @@ func _build_end() -> Button:
 		_end_dot.size = Vector2(UiTokens.SIZE_CAPACITY_DOT, UiTokens.SIZE_CAPACITY_DOT)
 		_end_dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_WARNING, UiTokens.SIZE_CAPACITY_DOT * 0.5))
 		t.add_child(_end_dot)
+		_build_disc(t, lift_)
 		t.pressed.connect(func(): if bag_open: close_requested.emit() else: bag_requested.emit())
 		return t
 	var b := Button.new()
@@ -283,6 +398,48 @@ func _build_end() -> Button:
 	b.add_child(_end_dot)
 	b.pressed.connect(func(): if bag_open: close_requested.emit() else: bag_requested.emit())
 	return b
+
+## C-302: the blue disc on the Bag end's top-right corner (its centre on the surface's corner, DISC_D across), white number.
+func _build_disc(t: Button, lift: float) -> void:
+	_disc = _Disc.new()
+	_disc.name = "Blueprints"
+	_disc.position = Vector2(UiTokens.SIZE_QUICK_END_FARM_W - DISC_D * 0.5 - 3.0, lift - DISC_D * 0.5 + 3.0)
+	_disc.size = Vector2(DISC_D, DISC_D)
+	_disc.visible = false
+	t.add_child(_disc)
+
+## C-302: the gold in-use frame over `target`'s surface (a slot's surface, or the Seeds end below its lift), made once.
+func _frame_of(target: Control) -> Panel:
+	if _frames.has(target): return _frames[target]
+	var f := Panel.new()
+	f.name = "InUse"
+	f.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := StyleBoxFlat.new()
+	box.draw_center = false
+	box.border_color = IN_USE_COLOR
+	box.set_border_width_all(int(ceilf(IN_USE_WIDTH)))
+	box.set_corner_radius_all(UiTokens.SIZE_HUD_CLAY_RADIUS + 1)
+	box.set_expand_margin_all(1.0)
+	box.anti_aliasing = true
+	f.add_theme_stylebox_override(&"panel", box)
+	f.visible = false
+	var surface: Control = (target as UiItemCell)._surface if target is UiItemCell else target
+	f.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if not target is UiItemCell: f.offset_top = UiTokens.SIZE_QUICK_SLOT_H - UiTokens.SIZE_QUICK_SLOT_SURFACE_H
+	surface.add_child(f)
+	_frames[target] = f
+	return f
+
+func _refresh_in_use() -> void:
+	var lit: Control = null
+	if not in_use.is_empty() and not collapsed and not bag_only:
+		if _seeds != null and str(seeds_item.get("id", "")) == in_use: lit = _seeds
+		else:
+			for i in slot_count:
+				if i != _dragging and str(slot(i).get("id", "")) == in_use: lit = _cells[i]
+	if lit != null: _frame_of(lit).visible = true
+	for target: Control in _frames:
+		if target != lit: (_frames[target] as Control).visible = false
 
 func _build_handle() -> Button:
 	var b := Button.new()
@@ -348,9 +505,15 @@ func _refresh() -> void:
 		_seeds.visible = not collapsed and not bag_only
 		_seeds_icon.texture = seeds_item.get("icon", null)
 		_seeds_icon.modulate.a = 1.0 if str(seeds_item.get("id", "")) != "" else UiTokens.OPACITY_ZERO_ICON
+		_refresh_seeds()
 	_glass.visible = not collapsed and not bag_only
 	_end_label.text = "Close" if bag_open else "Bag"
-	_end_dot.visible = capacity_warning and not bag_open
+	var disc := _disc != null and blueprints > 0 and not bag_open
+	if _disc != null:
+		_disc.visible = disc
+		_disc.text = str(blueprints)
+	_end_dot.visible = capacity_warning and not bag_open and not disc
+	if farm_style: _refresh_in_use()
 
 # ------------------------------------------------------------------ MS-10 refill (C-185 §3.1 D / §4, C-211)
 
@@ -655,3 +818,26 @@ func _end_drag() -> void:
 		_ghost = null
 	_hide_zones()
 	_refresh()
+
+## C-302: the Bag end's blue disc: DISC_COLOR with a 1 white rim, its number in white C10 extra bold, centred.
+class _Disc extends Control:
+	var text := "":
+		set(v):
+			text = v
+			queue_redraw()
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.5
+		draw_circle(c, r, Color.WHITE, true, -1.0, true)
+		draw_circle(c, r - 1.0, UiQuickBar.DISC_COLOR, true, -1.0, true)
+		var th := UiKit.theme()
+		var font := th.get_font(&"font", UiTokens.STYLE_C10_XB)
+		var fs := th.get_font_size(&"font_size", UiTokens.STYLE_C10_XB)
+		if font == null or text.is_empty(): return
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var base := c.y + (font.get_ascent(fs) - font.get_descent(fs)) * 0.5
+		draw_string(font, Vector2(c.x - w * 0.5, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)

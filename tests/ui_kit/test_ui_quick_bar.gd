@@ -2,6 +2,7 @@ extends GdUnitTestSuite
 ## UiQuickBar and UiPinMenu (SGODOT-221, LOCK-04 / 05; plan §10.3, WP7-B F-04 §3).
 
 const T := preload("res://assets/p0/icons/seed_radish.svg")
+const ParcelItems := preload("res://modules/dynamic_farm/parcel_items.gd")
 
 var bar: UiQuickBar
 var events: Array
@@ -535,6 +536,73 @@ func test_farm_bar_refills_used_up_slots_and_pops_new_items() -> void:
 	assert_vector(cells[2]._surface.scale).is_equal_approx(Vector2.ONE, Vector2(0.01, 0.01))
 	farm.queue_free()
 
+## C-287 (SEN-C-285 G10): the Seeds end names the seed (without a last ` Seeds` when it does not fit) and counts it as the
+## slots do, the count rolling for the same seed; without one it reads `Seeds` and a quiet ×0 over the dimmed icon.
+func test_farm_seeds_end_names_and_counts_the_seed() -> void:
+	UiMotion.reduced = false
+	var farm := _farm_bar()
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 3}
+	await await_idle_frame()
+	var end := farm.seeds_end()
+	var label := end.get_node("Label") as Label
+	var qty := end.get_node("Quantity") as Label
+	var icon := end.get_node("Icon") as TextureRect
+	assert_str(label.text).is_equal("Carrot")
+	assert_str(qty.text).is_equal("×3")
+	assert_float(icon.modulate.a).is_equal(1.0)
+	# Name and count under the icon, the count inside the tile at the right (as a slot's).
+	assert_float(label.get_global_rect().position.y).is_greater_equal(icon.get_global_rect().end.y - 4.0)
+	assert_float(qty.get_global_rect().position.y).is_greater_equal(label.get_global_rect().position.y)
+	assert_float(qty.get_global_rect().end.y).is_less_equal(end.get_global_rect().end.y)
+	assert_int(qty.horizontal_alignment).is_equal(HORIZONTAL_ALIGNMENT_RIGHT)
+	assert_str(farm.seeds_word("Corn")).is_equal("Corn")
+	assert_str(farm.seeds_word("Pumpkin Seeds")).is_equal("Pumpkin")
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 2}
+	assert_bool(UiMotion.rolling(qty)).is_true()
+	await await_millis(500)
+	assert_str(qty.text).is_equal("×2")
+	farm.seeds_item = {id = "seed_corn", icon = T, title = "Corn Seeds", quantity = 5}
+	assert_bool(UiMotion.rolling(qty)).is_false()
+	assert_str(label.text).is_equal("Corn")
+	assert_str(qty.text).is_equal("×5")
+	farm.seeds_item = {icon = T}
+	assert_str(label.text).is_equal("Seeds")
+	assert_str(qty.text).is_equal("×0")
+	assert_float(icon.modulate.a).is_equal_approx(UiTokens.OPACITY_ZERO_ICON, 0.001)
+	assert_object(icon.texture).is_same(T)
+	assert_bool(end.visible).is_true()
+	farm.queue_free()
+
+## C-309: every dynamic-farm seed reads whole on the Seeds end's one line: `Sweet Potato Seeds` read `weet Potat` (cut at
+## both ends) once C-287 named the seed there. The name steps down to C9 at most and is no longer clipped; at its style it
+## fits the tile but for the glyphs' side bearings (a pixel), centred.
+func test_farm_seeds_end_shows_every_seed_whole() -> void:
+	var farm := _farm_bar()
+	await await_idle_frame()
+	var end := farm.seeds_end()
+	var label := end.get_node("Label") as Label
+	assert_str(farm.seeds_word("Sweet Potato Seeds")).is_equal("Sweet Potato")
+	assert_str(String(farm.seeds_style("Sweet Potato"))).is_equal(String(UiTokens.STYLE_C9_B))
+	assert_str(String(farm.seeds_style("Strawberry"))).is_equal(String(UiTokens.STYLE_C10_B))
+	assert_str(String(farm.seeds_style("Carrot"))).is_equal(String(UiTokens.STYLE_C11_B))
+	var th := UiKit.theme()
+	var names: Dictionary = ParcelItems.NAMES.duplicate()
+	names["seed_carrot"] = "Carrot Seeds"
+	for id in names:
+		if not str(id).begins_with("seed_"): continue
+		farm.seeds_item = {id = id, icon = T, title = names[id], quantity = 1}
+		await await_idle_frame()
+		var style := StringName(label.theme_type_variation)
+		var w := th.get_font(&"font", style).get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			th.get_font_size(&"font_size", style)).x
+		assert_bool(label.clip_text).override_failure_message(str(id)).is_false()
+		assert_float(w).override_failure_message("%s: %s %.0f" % [id, label.text, w]).is_less_equal(UiTokens.SIZE_QUICK_END_FARM_W + 1.0)
+		var r := label.get_global_rect()
+		assert_float(absf(r.get_center().x - end.get_global_rect().get_center().x)).override_failure_message(str(id)).is_less(0.6)
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 1}
+	assert_str(String(label.theme_type_variation)).is_equal(String(UiTokens.STYLE_C11_B))
+	farm.queue_free()
+
 func test_farm_bar_refill_is_instant_with_reduced_motion() -> void:
 	UiMotion.reduced = true
 	var farm := _farm_bar()
@@ -595,4 +663,48 @@ func test_farm_bar_own_swap_does_not_refill() -> void:
 	assert_object(farm.get_node_or_null(^"RefillGhost")).is_null()
 	assert_vector(farm.cells()[0]._surface.scale).is_equal(Vector2.ONE)
 	assert_float(farm.cells()[0]._surface.position.x).is_equal(farm.cells()[2]._surface.position.x)
+	farm.queue_free()
+
+## C-302 (SEN-C-294 R3, owner SEN-Q-462): the item the action key uses is framed in gold (`bar/inUse`) on its slot, or on
+## the Seeds end when it is the seed shown; one frame at a time, none for an item the bar does not hold.
+func test_farm_bar_frames_the_item_in_use() -> void:
+	var farm := _farm_bar()
+	farm.seeds_item = {id = "seed_x", icon = T, title = "X Seeds", quantity = 2}
+	await await_idle_frame()
+	assert_object(farm.in_use_target()).is_null()
+	farm.in_use = "b"
+	assert_object(farm.in_use_target()).is_same(farm.cells()[1])
+	var frame := farm.cells()[1]._surface.get_node(^"InUse") as Panel
+	var box := frame.get_theme_stylebox(&"panel") as StyleBoxFlat
+	assert_str(box.border_color.to_html()).is_equal(UiTokens.COLOR_BAR_IN_USE.to_html())
+	assert_bool(box.draw_center).is_false()
+	farm.in_use = "seed_x"
+	assert_object(farm.in_use_target()).is_same(farm.seeds_end())
+	assert_bool(frame.visible).is_false()
+	farm.in_use = "nothing_on_the_bar"
+	assert_object(farm.in_use_target()).is_null()
+	farm.in_use = "a"
+	farm.collapsed = true
+	assert_object(farm.in_use_target()).is_null()
+	farm.queue_free()
+
+## C-302 (SEN-C-294 D2): the Bag end's blue disc writes how many blueprints can be placed, none at 0, not while the bag
+## is open, and takes the capacity dot's place.
+func test_farm_bag_end_disc_counts_blueprints() -> void:
+	var farm := _farm_bar()
+	await await_idle_frame()
+	var disc := farm.blueprint_disc()
+	assert_bool(disc.visible).is_false()
+	farm.capacity_warning = true
+	farm.blueprints = 2
+	assert_bool(disc.visible).is_true()
+	assert_str(disc.get("text")).is_equal("2")
+	assert_bool(farm._end_dot.visible).is_false()   # the disc wins the corner
+	assert_float(disc.size.x).is_equal_approx(26.0 / 1.5, 0.01)
+	farm.bag_open = true
+	assert_bool(disc.visible).is_false()
+	farm.bag_open = false
+	farm.blueprints = 0
+	assert_bool(disc.visible).is_false()
+	assert_bool(farm._end_dot.visible).is_true()
 	farm.queue_free()

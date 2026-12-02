@@ -23,6 +23,12 @@ extends RefCounted
 ## `finished` once this device saw every row done (ParcelTasks), which drops it. Copy as PM finalised it on C-190#29 (C-45).
 ## C-228 (0.4.7): the Build key became the Blueprints key (the blueprint book, any blueprint in any order), so the
 ## build, well, coop, barn and sheep pen lines point at Blueprints (SEN-C-227 README §6 draft; PM finalises it per C-45).
+## C-302 (SEN-C-294 R1 / R2, owner SEN-Q-462): the Blueprints key is gone and the blueprints are a page of the bag, so
+## those five lines say to open the Bag (`Open your Bag to place your coop.`; SEN-C-294 README §3 draft, PM finalises it
+## per C-45) and the parcel's arrow points at the quick bar's Bag end (PLACE_STEPS).
+## C-287 (SEN-C-285 playtest G03, G09): before the first sale a farm that never gathered is taught to gather (`gather`),
+## after a ripe or dry carrot and before the sale, so the map keeps naming the sale. The parcel marks the tree or rock
+## and words the Harvest and gather lines by what its key shows (walk up first, then press); copy for PM per C-45.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const BLUEPRINT := "blueprint_cottage"
@@ -34,17 +40,20 @@ const COOP := "coop"
 const BARN := "barn"
 const SHEEP_PEN := "sheep_pen"
 const WELL_BLUEPRINT := "blueprint_well"
+## C-302: the steps that place a blueprint (their arrow points at the Bag end).
+const PLACE_STEPS := ["build", "well", "coop", "barn", "sheep_pen"]
 const TIPS := {
-	"build": "Tap Blueprints to place your first home.",
+	"build": "Open your Bag to place your first home.",
 	"till": "Pick a spot in your yard and press Till.",
 	"sow": "Press Sow to plant Carrot Seeds in your soil.",
-	"well": "Tap Blueprints to place your well.",
+	"well": "Open your Bag to place your well.",
 	"water": "Fill your pail at the well, then press Water on your seeds.",
 	"water_pail": "Press Water on your seeds.",
 	"harvest": "Your carrot is ripe. Press Harvest!",
+	"gather": "Chop a tree or break a rock by your yard for Timber or Stone.",
 	"sell": "Head back to the map and tap Washington Square to sell your carrot.",
 	"blueprint": "Head back to the map and tap Washington Square for a coop blueprint.",
-	"coop": "Tap Blueprints to place your coop.",
+	"coop": "Open your Bag to place your coop.",
 	"feed": "Walk up to the feeder in your coop and press Feed.",
 	"buy_seeds": "Head back to the map and tap Washington Square to buy Carrot Seeds.",
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
@@ -57,20 +66,28 @@ const TIPS := {
 	"barn_coins": "Save up coins for the Barn Blueprint. Deliver requests and sell at Washington Square.",
 	"barn_blueprint": "Head back to the map and tap Washington Square. Scott sells the Barn Blueprint.",
 	"gather_barn": "Gather Timber from trees and Stone from rocks for your barn.",
-	"barn": "Tap Blueprints to place your barn.",
+	"barn": "Open your Bag to place your barn.",
 	"feed_cows": "Walk up to the trough in your barn and press Feed.",
 	"pen_requests": "Deliver more requests at the Request Board to unlock the Sheep Pen.",
 	"pen_coins": "Save up coins for the Sheep Pen Blueprint. Deliver requests and sell at Washington Square.",
 	"pen_blueprint": "Head back to the map and tap Washington Square. Scott sells the Sheep Pen Blueprint.",
 	"gather_pen": "Gather Timber from trees and Stone from rocks for your sheep pen.",
-	"sheep_pen": "Tap Blueprints to place your sheep pen.",
+	"sheep_pen": "Open your Bag to place your sheep pen.",
 	"gather_herbs": "Gather Wild Herb from the flowers around your yard to feed your sheep.",
 	"feed_sheep": "Walk up to the feeder in your sheep pen and press Feed.",
 }
 ## C-231: the Harvest line names the ripe crop when it is one of the 0.4.7 crops (`Your pumpkin is ripe. Press Harvest!`;
-## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest.
+## draft, PM finalises it per C-45); a ripe carrot keeps TIPS.harvest. C-309: the 0.4.8 crops likewise (`Your melon is ripe.
+## Press Harvest!`; draft for PM's C-45 final).
 const HARVEST_NAMED := "Your %s is ripe. Press Harvest!"
-const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin"}
+const CROP_WORDS := {"crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage", "crop_corn": "corn", "crop_pumpkin": "pumpkin",
+	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet potato", "crop_strawberry": "strawberry", "crop_melon": "melon"}
+## C-287 (G09): the Harvest line while the key does not read Harvest yet (`Your carrot is ripe. Walk up to it to harvest.`).
+const HARVEST_WALK := "Your %s is ripe. Walk up to it to harvest."
+## C-287 (G03): the gather line while the marked tree or rock is out of reach (`Walk to the marked tree by your yard and
+## chop it for Timber (3 Energy).`), and once the key reads its verb (`Press Chop for 2 Timber (3 Energy).`).
+const GATHER_WALK := "Walk to the marked %s by your yard and %s it for %s (%d Energy)."
+const GATHER_PRESS := "Press %s for %d %s (%d Energy)."
 ## C-281: the Sow line names the seed the key sows, as the bag names it (`Press Sow to plant Corn Seeds in your soil.`;
 ## PM finalised it per C-45); Carrot Seeds reads as TIPS.sow.
 const SOW_NAMED := "Press Sow to plant %s in your soil."
@@ -112,7 +129,15 @@ static func step(farm: Dictionary, now_ms: int, finished := false) -> String:
 			return "water_pail" if int(farm.get("pail_water", 0)) > 0 else "water"
 		if int(bag.get(WELL_BLUEPRINT, 0)) > 0: return "well"
 	if finished and stage(farm, now_ms) == "feed_sheep": return ""
+	# C-287 (G03): while the first carrot grows, or before it is sold, a farm that never gathered is taught to.
+	if stage(farm, now_ms) in ["harvest", "sell"] and not gathered_once(farm): return "gather"
 	return step_past_water(farm, now_ms)
+
+## C-287: the farm has gathered round its yard: a gathering still growing back (`gathered`, kept a day). Timber, Stone or
+## Wild Herb in the bag do not count: since C-290 clearing the yard's obstacles gives them too, and the step teaches the
+## trees and rocks round the yard (SEN-C-285 G03). A farm still before its first sale a day after gathering is taught again.
+static func gathered_once(farm: Dictionary) -> bool:
+	return not (farm.get("gathered", {}) as Dictionary).is_empty()
 
 ## The step `step` teaches once no ripe or dry carrot asks first (C-151): the phone's task list (C-107) has no row for
 ## the well and the water, so it reads its rows from `stage`, which this follows.
@@ -284,18 +309,38 @@ static func text(key: String) -> String:
 
 ## The line for `key` on `farm` at `now_ms` (C-231): Harvest names the first ripe crop (cells in key order) when it is
 ## a 0.4.7 crop; C-281: Sow names `seed_name`, the seed the key sows, when given; every other line is text(key).
-static func text_for(key: String, farm: Dictionary, now_ms: int, seed_name := "") -> String:
+## C-287: `cell` (a crops key) names the crop there when it is ripe, as the key that harvests it.
+static func text_for(key: String, farm: Dictionary, now_ms: int, seed_name := "", cell := "") -> String:
 	if key == "sow" and not seed_name.is_empty(): return SOW_NAMED % seed_name
 	if key != "harvest": return text(key)
+	var word := ripe_word(farm, now_ms, cell)
+	return HARVEST_NAMED % word if word != "carrot" else text(key)
+
+## C-287 (G09): the Harvest line while the key does not read Harvest: walk up to the ripe crop (`cell`, else the first).
+static func harvest_walk_text(farm: Dictionary, now_ms: int, cell := "") -> String:
+	return HARVEST_WALK % ripe_word(farm, now_ms, cell)
+
+## The word for the ripe crop on `cell` when it is ripe, else for the first ripe crop (cells in key order): a 0.4.7 crop's
+## (CROP_WORDS), else "carrot".
+static func ripe_word(farm: Dictionary, now_ms: int, cell := "") -> String:
 	var crops: Dictionary = farm.get("crops", {})
+	if crops.has(cell) and is_ripe(crops[cell], now_ms): return str(CROP_WORDS.get(str(crops[cell].get("crop", "")), "carrot"))
 	var keys := crops.keys()
 	keys.sort()
-	for cell: String in keys:
-		var crop: Dictionary = crops[cell]
-		if not ParcelFarm.is_dry(crop) and int(crop.get("ripe_at", 0)) <= now_ms:
-			var word := str(CROP_WORDS.get(str(crop.get("crop", "")), ""))
-			return HARVEST_NAMED % word if not word.is_empty() else text(key)
-	return text(key)
+	for at: String in keys:
+		if is_ripe(crops[at], now_ms): return str(CROP_WORDS.get(str(crops[at].get("crop", "")), "carrot"))
+	return "carrot"
+
+## C-287: `crop` (a crops entry) can be harvested at `now_ms`.
+static func is_ripe(crop: Dictionary, now_ms: int) -> bool:
+	return not ParcelFarm.is_dry(crop) and int(crop.get("ripe_at", 0)) <= now_ms
+
+## C-287 (G03): the gather line for the marked object of `kind` (Gather's source kind: tree, rock, flower) giving
+## `amount` of `item_name` for `energy`, with `verb` the key's word for it (Chop, Break, Pick). `press`: the key reads
+## it now.
+static func gather_text(kind: String, verb: String, item_name: String, amount: int, energy: int, press: bool) -> String:
+	if press: return GATHER_PRESS % [verb, amount, item_name, energy]
+	return GATHER_WALK % [kind, verb.to_lower(), item_name, energy]
 
 ## The map's line for a step, or "" for the steps taught on the parcel itself.
 static func map_text(key: String) -> String:

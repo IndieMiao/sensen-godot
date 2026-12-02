@@ -24,6 +24,7 @@ import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zo
 import { signupClosedFromEnv } from './accounts/routes.js';
 import { anonymousSignupLimitsFromEnv, guestAccountsClosedFromEnv } from './http/signup_limits.js';
 import { accountLimitsFromEnv } from './accounts/limits.js';
+import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filter.js';
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
 
@@ -52,6 +53,12 @@ if ('invalid' in accountLimits) { console.error(`${accountLimits.invalid} 只能
 // Product analytics (C-203): off unless MIXPANEL_PROJECT_TOKEN and MIXPANEL_API_HOST are both set; MIXPANEL_GDPR_TOKEN adds deletion (C-205).
 const mixpanel = mixpanelConfigFromEnv(process.env);
 if (mixpanel && 'invalid' in mixpanel) { console.error(mixpanel.invalid); process.exit(1); }
+
+// Nickname blocklist (C-332): NAME_BLOCKLIST_FILE replaces server/data/name_blocklist.txt. An unreadable file stops the start.
+const nameBlocklistFile = process.env.NAME_BLOCKLIST_FILE || DEFAULT_NAME_BLOCKLIST;
+let nameBlocklist;
+try { nameBlocklist = loadNameBlocklist(nameBlocklistFile); }
+catch (error) { console.error(`昵称词表读取失败 ${nameBlocklistFile}：${(error as Error).message}`); process.exit(1); }
 
 const ROOT = process.env.ASSET_ROOT ?? path.resolve(process.cwd(), '..');
 const CONTENT_DIR = path.join(ROOT, 'assets', 'farm', 'data');
@@ -151,6 +158,7 @@ const app = await buildApp({
   guestAccountsClosed,
   // Login attempts per email+network and per email from unknown networks; verification mail per recipient and in total (C-132).
   accountLimits,
+  nameBlocklist,
   // Dynamic farm parcels (C-31). "Abandon and pick again" is for the internal test server only: it stays off unless
   // DYNAMIC_FARM_RESELECT=1 is set there; production never sets it.
   // Install-and-play (C-100): PARCEL_GUEST_WRITES=1 lets guests claim, enter and save their own parcel only. Off unless set.
@@ -185,4 +193,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'}`);

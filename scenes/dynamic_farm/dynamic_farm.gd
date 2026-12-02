@@ -30,14 +30,10 @@ const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
 ## C-229 (SEN-C-227 README §8): a stored building shrinks away over STORE_FADE_MS with dust round its footprint.
 const STORE_FADE_MS := 220.0
 const STORED := "%s stored"
+## The rolled blueprint on the placing chip (LOCK-06, unchanged by C-302).
 const BLUEPRINT_ICON := preload("res://assets/ui/v3/hero/hero_blueprints.png")
 ## A card's grey key when the type is at its limit (as Scott's key words it).
 const BOOK_LEVEL := "Farm Lv%d needed"
-## Place: the book fades out this fast into the preview.
-const BOOK_FADE_MS := 120.0
-## The Blueprints key's number pops 1 → COUNT_BUMP → 1 in COUNT_BUMP_MS when it changes.
-const COUNT_BUMP := 1.15
-const COUNT_BUMP_MS := 200.0
 ## The main farm's pop and dust (a Homestead look swapped in), reused for a building just built (C-114).
 const Fence = preload("res://scenes/p0/p0_fence.gd")
 const HOUSE_DUST_SCALE := 4.0
@@ -63,6 +59,15 @@ const PROFILE_LAYER := 25
 ## Development only: keep the own-parcel farm on the device instead of the C-31 server.
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const SPEED := 3.75
+## C-288 (G05): the camera's zoom (its width over the normal view's). Pinching in stops at ZOOM_IN_MIN; pinching out
+## goes at least to ZOOM_OUT_NEAR (the limit before C-288) and on until the whole yard (the core cells) fits on the
+## screen around the current view's middle, inside YARD_FIT_SIDE_PX at the sides and the top bar or YARD_FIT_BOTTOM_PX
+## (whichever is taller) at the top and bottom, never past ZOOM_OUT_CAP.
+const ZOOM_IN_MIN := 0.8
+const ZOOM_OUT_NEAR := 1.4
+const ZOOM_OUT_CAP := 12.0
+const YARD_FIT_SIDE_PX := 16.0
+const YARD_FIT_BOTTOM_PX := 150.0
 ## Background cloud drift in screen widths per second; negative drifts left. A group
 ## crosses a 1080-pixel-wide screen in about 100 s.
 const CLOUD_DRIFT := 0.01
@@ -148,6 +153,8 @@ var _movement := Vector2.ZERO
 var _focus := Vector3.ZERO
 var _zoom := 1.0
 var _normal_size := 7.2
+## C-288: the core cells' corners along the camera's right and up axes: Rect2 (x: right, y: up), computed once.
+var _yard_span: Variant = null
 var _avatar_loaded := false
 var _ready_sent := false
 var _failed := false
@@ -169,14 +176,10 @@ var _facing := Vector3.BACK
 # The buildings (C-33 the first house, C-150 any type) on the owner's parcel, through ParcelFarming's save, by
 # building id: {node, proxy, wire}; none in the art preview.
 var _buildings := {}
-## The Blueprints key (C-228; the Build key before it, in the same place and size): opens the blueprint book.
-var _build: UiCommandButton
-## Its cream disc with the blueprints in the bag, and the number in it.
-var _build_count: PanelContainer
-var _build_count_label: Label
-## The blueprint book while open (blueprint_book.gd), else null; where its list was scrolled when it closed for a
-## placement (opened again there on Cancel).
-var _book: Control
+## C-302 (SEN-C-294 R1 / R2, owner SEN-Q-462): no Blueprints key; the blueprint book is the bag's Blueprints page
+## (ParcelFarming's bag asks blueprint_page()). `_book` is that page while the bag shows it, else null; `_book_scroll`
+## where its list was scrolled when it closed for a placement (opened again there on Cancel, D5).
+var _book: Control: get = _get_book
 var _book_scroll := 0
 var _thumbs: Node
 ## The dark glass chip under the avatar naming the blueprint being placed (SEN-C-227 README §4 item 2).
@@ -304,7 +307,6 @@ func _ready() -> void:
 			self, {"layout": _plan.layout, "root": _props, "recipe": _plan.recipe, "drawn": art.drawn})
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
-		_farming.place_side_button(_build)
 		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
 		_door = CottageDoor.new(self)
 		_door.enter_requested.connect(open_cottage)
@@ -406,7 +408,7 @@ static func _level_allowing(rules: Dictionary, type: String, want: int) -> int:
 		level += 1
 	return 0
 
-## Blueprints in the bag for the rules' building types: the number on the Blueprints key.
+## Blueprints in the bag for the rules' building types.
 func blueprint_count() -> int:
 	if _farming == null: return 0
 	var bag: Dictionary = _farming.farm.get("bag", {})
@@ -414,86 +416,65 @@ func blueprint_count() -> int:
 	for rule: Dictionary in ParcelFarm.rules().get("buildings", {}).values(): n += int(bag.get(rule.blueprint, 0))
 	return n
 
-## The Blueprints key (C-228, SEN-C-227 README §2; owner SEN-Q-344 R2): on one's own loaded parcel while a blueprint
-## is in the bag or a building stands, unless the book or a placement holds the screen. Its disc shows the
-## blueprints in the bag (none drawn at 0); a change pops it (1 → 1.15 → 1 in 200).
+## C-302 (SEN-C-294 D2, owner SEN-Q-462): how many blueprints can be placed now (the Bag end's blue disc): per type the
+## book can place (reason ""), its blueprints in the bag, no more than its level limit leaves room for and the materials
+## in the bag pay for.
+func placeable_count() -> int:
+	if _farming == null or _farming.farm.is_empty(): return 0
+	var rules := ParcelFarm.rules()
+	var built := buildings_state()
+	var level := ParcelFarm.farm_level(_farming.farm)
+	var n := 0
+	for entry: Dictionary in book_entries():
+		if str(entry.reason) != "": continue
+		var type := str(entry.type)
+		var standing := built.filter(func(b): return b.type == type).size()
+		var can := mini(int(entry.count), ParcelFarm.building_max(rules, type, level) - standing)
+		for m: Dictionary in entry.materials:
+			if int(m.need) > 0: can = mini(can, int(m.have) / int(m.need))
+		n += maxi(0, can)
+	return n
+
+## C-302: the Bag end's disc follows the save (the Blueprints key of C-228 is gone, R1); a Build pops it as it lands.
 func _refresh_build() -> void:
-	var shown: bool = _farming != null and not _farming.farm.is_empty() and _placement == null and _book == null and _arrange == null \
-		and (blueprint_count() > 0 or not buildings_state().is_empty())
-	_build.visible = shown
-	var count := blueprint_count()
-	_build_count_label.text = str(count)
-	_build_count.visible = count > 0
-	if not shown: return
-	# The number last seen on the key: a Build made while the key was hidden pops it as it comes back.
-	var was := int(_build_count.get_meta(&"count", -1))
-	_build_count.set_meta(&"count", count)
-	if was >= 0 and was != count and count > 0: _bump_count()
+	if _farming != null: _farming.set_blueprints_ready(placeable_count())
 
-func _bump_count() -> void:
-	if UiMotion.reduced or not _build_count.is_inside_tree(): return
-	_build_count.pivot_offset = _build_count.size * 0.5
-	var tw := UiMotion.tween(_build_count, UiTokens.MOTION_EASING_STANDARD)
-	tw.tween_property(_build_count, "scale", Vector2.ONE * COUNT_BUMP, UiMotion.secs(COUNT_BUMP_MS * 0.5))
-	tw.tween_property(_build_count, "scale", Vector2.ONE, UiMotion.secs(COUNT_BUMP_MS * 0.5))
+## C-302: the blueprint book as the bag's Blueprints page (ParcelFarming.show_bag_tab asks for it each time it shows):
+## today's cards, Place starts that type's placement, Arrange the arrange mode; back from a Cancel its list is scrolled
+## where it was.
+func blueprint_page() -> Control:
+	var page := Book.new(book_entries(), _thumb, not buildings_state().is_empty())
+	page.place_requested.connect(place_from_book)
+	page.arrange_requested.connect(begin_arrange)
+	page.scroll_to(_book_scroll)   # D5: back from Cancel where it was (applied as the list gets its height)
+	_book_scroll = 0
+	return page
 
-## Opens the blueprint book (M-04 over the scrim); the farming UI is held under it (no key, no quick bar, no guide).
+func _get_book() -> Control:
+	return _farming.blueprint_page if _farming != null and _farming.bag_open() else null
+
+## Opens the bag on its Blueprints page (C-302; before, the blueprint book's own panel). Null when it cannot open now.
 func open_book() -> Control:
-	if _book != null or _farming == null or _farming.farm.is_empty() or _placement != null or _arrange != null or _back_sent: return null
-	if not _route.is_empty(): _end_route("cancelled")
-	_movement = Vector2.ZERO
-	_controls.reset()
-	_controls.process_mode = Node.PROCESS_MODE_DISABLED
-	_farming.held = true
-	_book = Book.new(book_entries(), _thumb, not buildings_state().is_empty())
-	_book.close_requested.connect(close_book)
-	_book.place_requested.connect(place_from_book)
-	_book.arrange_requested.connect(begin_arrange)
-	_canvas.add_child(_book)
-	_book.open()
-	_book.stagger(_book.cards)
-	if _book.scroll != null and _book_scroll > 0:
-		var book := _book
-		var at := _book_scroll
-		# The list has its height once laid out; the scroll position waits for that frame.
-		(func(): if is_instance_valid(book) and book.scroll != null: book.scroll.scroll_vertical = at).call_deferred()
-	_refresh_build()
+	if _farming == null or _farming.farm.is_empty() or _placement != null or _arrange != null or _back_sent: return null
+	if _farming.bag_open(): _farming.show_bag_tab(Farming.TAB_BLUEPRINTS)
+	else: _farming.open_bag("", Farming.TAB_BLUEPRINTS)
 	return _book
 
-## Closes the book (M-05, or the 120 fade into a placement); false when it was not open.
+## Closes the bag when it shows the Blueprints page (`into_placement`: the 120 fade into a placement, D5); false when it
+## did not.
 func close_book(into_placement := false) -> bool:
 	if _book == null: return false
-	_book_scroll = _book.scroll.scroll_vertical if _book.scroll != null else 0
-	var book := _book
-	_book = null
-	if into_placement and not UiMotion.reduced and book.is_inside_tree():
-		book.closing = true
-		book.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		book.scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		book.frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var tw := UiMotion.tween(book, UiTokens.MOTION_EASING_STANDARD)
-		tw.tween_property(book, "modulate:a", 0.0, UiMotion.secs(BOOK_FADE_MS))
-		tw.tween_callback(book.queue_free)
-	else:
-		book.close()
-	if not into_placement:
-		_book_scroll = 0
-		_farming.held = false
-		_controls.process_mode = Node.PROCESS_MODE_INHERIT
-		_controls.reset()
-	_refresh_build()
-	return true
+	return _farming.close_bag(into_placement)
 
 func book_open() -> bool: return _book != null
 
-## A card's Place: the book fades and that type's placement starts.
+## A card's Place: the bag fades (120) and that type's placement starts; its list's scroll is kept for Cancel.
 func place_from_book(type: String) -> void:
-	if _book == null: return
+	var page := _book
+	if page == null: return
+	var at: int = page.scroll.scroll_vertical if page.scroll != null else 0
 	close_book(true)
-	if not begin_placement(type):
-		_farming.held = false
-		_controls.process_mode = Node.PROCESS_MODE_INHERIT
-		_refresh_build()
+	if begin_placement(type): _book_scroll = at
 
 ## The book's picture of a type (BlueprintThumbs), made on first use.
 func _thumb(type: String) -> Texture2D:
@@ -550,6 +531,7 @@ func begin_placement(type := "") -> bool:
 		start.rotation if start != null else 0)
 	_placement.confirmed.connect(_on_place_confirmed)
 	_placement.cancelled.connect(cancel_placement)
+	_placement.camera_gesture.connect(camera_gesture)
 	_placing_name.text = Building.kind(type).name
 	_placing_chip.visible = true
 	_refresh_build()
@@ -560,18 +542,21 @@ func begin_placement(type := "") -> bool:
 	return true
 
 ## Cancel or Android Back in the preview (C-228, SEN-C-227 README §4 item 5): the preview ends and the book opens again
-## where it was scrolled.
+## where it was scrolled; C-302 (SEN-C-294 D5): the bag on its Blueprints page.
 func cancel_placement() -> void:
 	if _placement == null or _sending: return
 	var moving := _moving != 0
+	var at := _book_scroll
 	end_placement()
+	_book_scroll = at
 	if not moving: open_book()
 
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
 ## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
 func _walk_blocked(obstacles: Dictionary, farm := {}) -> Dictionary:
+	# C-307: with the yard's refreshed stones, twigs and trees.
 	return Building.solid(_plan.core_obstacles.layout, obstacles).merged(_walk.reserved) \
-		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm))
+		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm)).merged(_farming.wild_solid_cells())
 
 ## Building.reason's `taken` and `walk_blocked` with every core obstacle cleared (C-175: what clearing would allow).
 func _cleared(farm := {}) -> Dictionary:
@@ -589,6 +574,7 @@ func end_placement() -> void:
 	if _placement == null: return
 	_placement.queue_free()
 	_placement = null
+	_book_scroll = 0
 	_show_moved(true)
 	_moving = 0
 	_placing_chip.visible = false
@@ -626,8 +612,8 @@ func _on_place_confirmed(at: Vector2i, rotation_steps: int) -> void:
 
 # ------------------------------------------------------------------ Arrange: moving and storing (C-229)
 
-## The book's Arrange (SEN-C-227 README §5): the book fades, the farming UI stays away (key, toggle, quick bar, phone,
-## Blueprints key: M-16), every building gets its marker and the bottom has one `Done`. The camera and the player stay
+## The book's Arrange (SEN-C-227 README §5): the bag fades (C-302: the book is its Blueprints page), the farming UI
+## stays away (key, toggle, quick bar, phone: M-16), every building gets its marker and the bottom has one `Done`. The camera and the player stay
 ## as they are (R1); a drag pans.
 func begin_arrange() -> Control:
 	if _arrange != null or _farming == null or _farming.farm.is_empty() or _placement != null or buildings_state().is_empty(): return null
@@ -646,8 +632,8 @@ func begin_arrange() -> Control:
 	_refresh_build()
 	return _arrange
 
-## Done (or Back with nothing up): the markers and the tray go, the farming UI comes back; the Blueprints key shows
-## the new count (it pops when it changed). False when the mode was not on.
+## Done (or Back with nothing up): the markers and the tray go, the farming UI comes back; the Bag end's disc shows
+## the new count (it pops when it changed, C-302). False when the mode was not on.
 func end_arrange() -> bool:
 	if _arrange == null: return false
 	if _placement != null:
@@ -752,6 +738,7 @@ func begin_move(id: int) -> bool:
 		_walk_blocked(obstacles, farm), Building.at_of(b), _cleared(farm), int(b.rotation))
 	_placement.confirmed.connect(_on_move_confirmed)
 	_placement.cancelled.connect(cancel_placement)
+	_placement.camera_gesture.connect(camera_gesture)
 	_placing_name.text = Building.kind(type).name
 	_placing_chip.visible = true
 	_refresh_build()
@@ -1426,6 +1413,67 @@ func _place_camera() -> void:
 	CameraRules.place(_camera,_focus + shake)
 	CameraRules.fit_ground_depth(_camera, Cliff.LOWEST_Y, 5.0)
 
+## C-288 (G05): the zoom changed by `factor` (a pinch's ratio; over 1 out), about the screen's middle.
+func zoom_by(factor: float) -> void:
+	_zoom = clampf(_zoom * factor, ZOOM_IN_MIN, maxf(_zoom, zoom_out_limit()))
+	_overview = false
+	_place_camera()
+
+## C-288 (G05): two fingers in the placement preview: zoomed by `factor` about `from` (the fingers' middle), then the
+## ground under `from` follows the fingers to `to`.
+func camera_gesture(from: Vector2, to: Vector2, factor: float) -> void:
+	if _camera == null: return
+	var plane := Plane(Vector3.UP, 0.0)
+	var before = plane.intersects_ray(_camera.project_ray_origin(from), _camera.project_ray_normal(from))
+	_zoom = clampf(_zoom * factor, ZOOM_IN_MIN, maxf(_zoom, zoom_out_limit()))
+	_overview = false
+	_place_camera()
+	var after = plane.intersects_ray(_camera.project_ray_origin(to), _camera.project_ray_normal(to))
+	if before is Vector3 and after is Vector3:
+		_focus += (before as Vector3) - (after as Vector3)
+		_focus.y = 0.0
+		_place_camera()
+
+func zoom() -> float: return _zoom
+
+## C-288 (G05): how far out a pinch may go from the current view's middle: ZOOM_OUT_NEAR, or the zoom that shows the
+## whole yard around it (see ZOOM_OUT_CAP).
+func zoom_out_limit() -> float:
+	if _camera == null or _data.is_empty(): return ZOOM_OUT_NEAR
+	if _yard_span == null: _yard_span = _yard_extent()
+	var span: Rect2 = _yard_span
+	if span.size == Vector2.ZERO: return ZOOM_OUT_NEAR
+	var right := _camera.global_basis.x
+	var up := _camera.global_basis.y
+	var mid := Vector2(_focus.dot(right), _focus.dot(up))
+	var half := Vector2(maxf(span.end.x - mid.x, mid.x - span.position.x), maxf(span.end.y - mid.y, mid.y - span.position.y))
+	var view := get_viewport().get_visible_rect().size
+	var pad_y := maxf(top_bar_bottom(), YARD_FIT_BOTTOM_PX)
+	var usable := Vector2(maxf(view.x - 2.0 * YARD_FIT_SIDE_PX, 48.0), maxf(view.y - 2.0 * pad_y, 48.0))
+	# Orthographic, width kept: `size` metres span view.x pixels, so a pixel is size / view.x metres both ways.
+	var size := maxf(2.0 * half.x * view.x / usable.x, 2.0 * half.y * view.x / usable.y)
+	return clampf(size / _normal_size, ZOOM_OUT_NEAR, ZOOM_OUT_CAP)
+
+## The core cells' corners along the camera's right and up axes (the whole grid when it has no core).
+func _yard_extent() -> Rect2:
+	var right := _camera.global_basis.x
+	var up := _camera.global_basis.y
+	var cell_m: float = _data.cell_m
+	var low := Vector2(INF, INF)
+	var high := -low
+	var cells: Array = []
+	for cell: Vector2i in _data.by_cell:
+		if _data.by_cell[cell].zone == "core": cells.append(cell)
+	if cells.is_empty(): cells = _data.by_cell.keys()
+	for cell: Vector2i in cells:
+		var middle: Vector3 = _walk.point(cell)
+		for corner: Vector3 in [Vector3(-0.5, 0, -0.5), Vector3(0.5, 0, -0.5), Vector3(-0.5, 0, 0.5), Vector3(0.5, 0, 0.5)]:
+			var p := middle + corner * cell_m
+			var q := Vector2(p.dot(right), p.dot(up))
+			low = low.min(q)
+			high = high.max(q)
+	return Rect2(low, high - low) if low.x <= high.x else Rect2()
+
 func set_review_overview(enabled: bool) -> void:
 	# Review-only capture hook. Normal interaction retains the existing player-scale camera.
 	if not _ready_sent: return
@@ -1455,10 +1503,7 @@ func _build_ui() -> void:
 	_controls = Controls.new()
 	_canvas.add_child(_controls)
 	_controls.movement_changed.connect(func(value: Vector2): _movement = value)
-	_controls.zoom_changed.connect(func(factor: float):
-		_zoom = clampf(_zoom*factor,0.8,1.4)
-		_overview = false
-		_place_camera())
+	_controls.zoom_changed.connect(zoom_by)
 	_controls.tapped.connect(_on_tapped)
 	_controls.recenter_requested.connect(func():
 		if _actor != null:
@@ -1567,48 +1612,6 @@ func _build_ui() -> void:
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_canvas.add_child(_hint)
-	# C-228 (SEN-C-227 README §2): the Blueprints key where the Build key was, 180 × 48 clay side key (C-185 §3.1 E):
-	# the book's rolled blueprint at 32, `Blueprints`, and a cream disc at its right end with the blueprints in the bag.
-	_build = UiCommandButton.new("Blueprints", UiCommandButton.Kind.PRIMARY)
-	_build.name = "Blueprints"
-	_build.theme = UiKit.theme()
-	# 180 × 48; ParcelFarming places it beside the action key (place_side_button), clear of the key and quick bar.
-	_build.custom_minimum_size = Vector2(180, 48)
-	_build.clay = true   # C-186: the clay side key beside the clay action key (C-185 §3.1 E)
-	_build.icon = BLUEPRINT_ICON
-	_build.expand_icon = true
-	_build.add_theme_constant_override(&"icon_max_width", 32)
-	_build.add_theme_constant_override(&"h_separation", 6)
-	_build.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	# The rolled blueprint keeps its own colours (the clay key's ink would tint it).
-	for c in [&"icon_normal_color", &"icon_hover_color", &"icon_pressed_color", &"icon_hover_pressed_color", &"icon_focus_color",
-			&"icon_disabled_color"]:
-		_build.add_theme_color_override(c, Color.WHITE)
-	_build.visible = false
-	_build.activated.connect(open_book)
-	_canvas.add_child(_build)
-	_build_count = PanelContainer.new()
-	_build_count.name = "Count"
-	_build_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var disc := StyleBoxFlat.new()
-	disc.bg_color = UiTokens.COLOR_SURFACE_RAISED
-	disc.set_corner_radius_all(13)
-	disc.anti_aliasing = true
-	_build_count.add_theme_stylebox_override(&"panel", UiClay.padded(disc, 7.0, 0.0))
-	_build_count.custom_minimum_size = Vector2(26, 26)
-	_build_count_label = UiKit.label("0", UiTokens.STYLE_C13_B, UiTokens.COLOR_ACTION_CLAY_HARVEST_SIDE_INK)
-	_build_count_label.add_theme_font_override(&"font", UiKit.font(&"extrabold"))
-	_build_count_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_build_count_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_build_count.add_child(_build_count_label)
-	_build_count.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
-	_build_count.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_build_count.offset_right = -12
-	_build_count.offset_left = -12 - 26
-	_build_count.offset_top = -15
-	_build_count.offset_bottom = 11
-	_build_count.visible = false
-	_build.add_child(_build_count)
 	# The blueprint being placed (SEN-C-227 README §4 item 2): left under the avatar, the place chip's dark glass.
 	_placing_chip = PanelContainer.new()
 	_placing_chip.name = "PlacingChip"
@@ -1702,7 +1705,7 @@ func close_modal() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
-	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it.
+	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it (C-302: the bag).
 	# C-229: Back in a move's preview goes back to the arrange mode; there it folds the card, then ends the mode.
 	if _placement != null:
 		cancel_placement()
@@ -1738,6 +1741,7 @@ func open_profile() -> Control:
 	_profile.closed.connect(_profile_closed)
 	# C-243: Settings › Delete account on the parcel: back to the map, which shows the sign-in panel.
 	_profile.account_deleted.connect(_request_back)
+	_profile.signed_out.connect(_request_back)   # C-293: Settings › Sign out, likewise
 	_profile.tree_exited.connect(_profile_layer.queue_free)   # its layer goes when its pages have faded out
 	_controls.process_mode = Node.PROCESS_MODE_DISABLED
 	var profile := _profile

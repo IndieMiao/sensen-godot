@@ -166,7 +166,7 @@ for (const [name, enabled, makeStores] of makers) {
 
 /** Every row of every table, for "nothing else changed". */
 const ALL_TABLES = ['players', 'tokens', 'farms', 'farm_creations', 'commands', 'farm_snapshots', 'online_rooms', 'online_parties',
-  'online_players', 'users', 'user_identities', 'email_codes', 'account_deletions', 'parcel_claims', 'parcel_reclaims'];
+  'online_players', 'users', 'user_identities', 'email_codes', 'account_deletions', 'user_avatars', 'parcel_claims', 'parcel_reclaims'];
 async function dump(db: pg.Pool, except?: { players: string[]; farms: string[] }): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const table of ALL_TABLES) {

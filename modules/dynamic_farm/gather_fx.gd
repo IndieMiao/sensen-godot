@@ -11,7 +11,11 @@ const ART := "res://assets/dynamic_farm/gathering/"
 const SCENES := {"wild_pz_tree_20": "Linden", "wild_pz_tree_20_g": "OrchardElm", "wild_pz_pine_01": "Spruce",
 	"wild_pz_pine_03": "Fir", "wild_pz_rock_08": "Ledge", "wild_pz_rock_13": "Cobble", "wild_pz_softrock_10": "Flint",
 	"wild_pz_flower_20": "flower_20", "wild_pz_flower_23": "flower_23", "wild_pz_bush_05": "bush_05",
-	"wild_pz_bush_07": "bush_07", "wild_pz_grass_24": "grass_24", "wild_pz_foot_leafy": "foot_leafy"}
+	"wild_pz_bush_07": "bush_07", "wild_pz_grass_24": "grass_24", "wild_pz_foot_leafy": "foot_leafy",
+	# C-345: the yard's refreshed saplings, young trees and branches (SEN-C-308), all cleared as bushes.
+	"FirSapling": "FirSapling", "FirYoung": "FirYoung", "SpruceSapling": "SpruceSapling", "SpruceYoung": "SpruceYoung",
+	"LindenSapling": "LindenSapling", "LindenYoung": "LindenYoung", "OrchardElmSapling": "OrchardElmSapling",
+	"OrchardElmYoung": "OrchardElmYoung", "FallenBranch": "FallenBranch"}
 ## Model -> the plant GatherGrip holds once it is pulled up (C-235: kept in the hand until the reply).
 const HELD := {"wild_pz_flower_20": "Flower20", "wild_pz_flower_23": "Flower23", "wild_pz_grass_24": "Grass24",
 	"wild_pz_foot_leafy": "Leafy"}

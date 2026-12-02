@@ -20,6 +20,25 @@ extends Node3D
 ## one waited for (no second read); once it is in the line goes out once, else the pier's toast says it could not reach the
 ## farm. Another tap on the water from the same edge point re-aims the waiting cast; walking away (a tap on the deck, the
 ## joystick, a tap on water elsewhere) drops it and the spinner.
+## C-297 (the owner on SEN-C-291, 3: run to the nearest fishing spot, any edge of the island near enough to the water, no
+## fixed spot): a tap on the water is "fish". The player goes to the spot that
+## fishes nearest to them — any walkable cell within the rules' `fishing.pier.reach_m` of the water (ParcelFishing
+## fishable_spot, the server's own rule), scored by the walk to it plus `tap_weight` × its distance to the tap (the walk
+## decides; the tap only picks the side when both are as near) — and casts toward the tap when the tap is in front of
+## them, else straight out over the water. `cast_line` names that spot and the server checks it fishes (SPOT_FAR).
+## Players may stand close together or on one spot (owner SEN-Q-465: no set gap). fish_edge is no longer what one
+## stands on.
+## C-341: `water_polygon` stops short of water one sees: in the default view, the bay in front of the island at the
+## pier's foot (south of z 8.5) lies outside it, so a tap there cast nothing and the player stood still (the tap did meet
+## the water; no spot was looked for). A tap on the water outside water_polygon whose ray meets none of the model's land
+## or fittings on the way (the tap-only TapShore body, SHORE_LAYER) is on the bay all the same and goes to the same
+## nearest spot by the same rule; the line still lands inside water_polygon (toward the tap when it lies in front, else
+## straight out). Where one stands and how near fishes are C-297's, unchanged; a tap on land does nothing, as before.
+## C-347 (the owner on SEN-Q-534; SEN-C-298 §2.2 steps 8–10, LOCK-24 back to P0's way): a settled cast stows the panel by
+## itself (ParcelFishingPanel.stowed) and its line floats over the player's head (the farm's UiGainFloat: the catch's
+## `Got Pond Crucian ×1` with the fish, or the failure line); the player walks free and a tap on the water casts again,
+## by C-297's rule. A tap on the water within RECAST_GUARD_MS of the panel closing casts nothing (a tap meant for the
+## key as it folded away).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -36,7 +55,15 @@ const MIN_CAST_M := 1.5
 const MAX_CAST_M := 5.0
 ## Within this of the edge point counts as there.
 const ARRIVE_M := 0.15
-const ZOOM_RANGE := Vector2(0.8, 1.4)
+## C-297: without the rules' pier (a build before it), the model's own contours with these numbers.
+## A diagonal step's length in cells.
+const DIAGONAL := 1.4142135623730951
+const PIER_DEFAULTS := {"reach_m": 1.0, "tap_weight": 0.5, "require_spot": false}
+## C-341: the physics layer of TapShore (the model's meshes, for a tap's ray only: nothing moves against it).
+const SHORE_LAYER := 1 << 19
+## The pinch's zoom range (ElasticZoom.value, > 1 closer): the camera's size from 0.8 to 1.4 times the walking view, the
+## farm's own reach (dynamic_farm.gd), now with the farm's direction too (C-296).
+const ZOOM_RANGE := Vector2(1.0 / 1.4, 1.0 / 0.8)
 ## The P0 pond's float and line at the walking scale.
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
@@ -54,6 +81,10 @@ const READ_RETRY_S := 1.5
 const CALM_FRAMES := 2
 const CALM_FRAME_MS := 250
 const SETTLE_FRAMES := 60
+## C-347: a tap on the water this soon after fishing ends (SEN-C-298 §2.2 step 10: 0.6 s) does not cast.
+const RECAST_GUARD_MS := 600
+## C-347: the result's float starts this far above the player's head, as the farm's floats above what gave them.
+const FLOAT_ABOVE := 40.0
 
 ## A read of the save (ensure_farm) has finished: whether the farm is in hand.
 signal farm_ready(ok: bool)
@@ -111,6 +142,17 @@ var _waiting_since := 0
 var _wait_id := 0
 ## C-261: the pending spinner over the waiting player.
 var wait_spinner: UiSpinner
+## C-297: the spot the line is cast from ([x, z], cast_line's `spot`; [] none) and the spots that fish (cell centres to the
+## cm, worked out once).
+var fishing_spot := []
+var _spots: Array[Vector2] = []
+var _spots_ready := false
+## C-341: the model's land and fittings for a tap's ray (_on_bay).
+var shore: StaticBody3D
+## C-347: when fishing last ended (Time.get_ticks_msec(); -RECAST_GUARD_MS never), and the last result's float.
+var _ended_ms := -RECAST_GUARD_MS
+var result_float: UiGainFloat
+var _hud_root: Control
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
@@ -128,6 +170,7 @@ func _ready() -> void:
 	panel.name = "PierFishing"
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
+	panel.stowed.connect(_float_result)
 	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
 	# on a toast under the panel's input shield still closes it.
 	panel.opened.connect(func(_site): _dock_toast.call_deferred())
@@ -173,6 +216,30 @@ func _build_world() -> void:
 		pier = stand_in()
 		read_contours(pier)
 		add_child(pier)
+	_build_shore()
+
+## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
+func _build_shore() -> void:
+	shore = StaticBody3D.new()
+	shore.name = "TapShore"
+	shore.collision_layer = SHORE_LAYER
+	shore.collision_mask = 0
+	add_child(shore)
+	for node in pier.find_children("*", "MeshInstance3D", true, false):
+		var mesh := node as MeshInstance3D
+		if mesh.mesh == null or mesh == pier.get_node_or_null("Bay"): continue
+		var shape := mesh.mesh.create_trimesh_shape()
+		if shape == null: continue
+		var body := CollisionShape3D.new()
+		body.shape = shape
+		shore.add_child(body)
+		body.global_transform = mesh.global_transform
+
+## C-341: whether a tap's ray from the camera reaches the water at `water` without meeting the model's land or fittings.
+func _on_bay(screen: Vector2, water: Vector3) -> bool:
+	var ray := PhysicsRayQueryParameters3D.create(cam.project_ray_origin(screen), water, SHORE_LAYER)
+	ray.hit_back_faces = true
+	return get_world_3d().direct_space_state.intersect_ray(ray).is_empty()
 
 ## The model's contours and entrance (C-233#72); false when one is missing or too short.
 func read_contours(node: Node3D) -> bool:
@@ -271,26 +338,128 @@ func walkable_point(p: Vector3) -> Vector3:
 			if best == Vector3.INF or w.distance_squared_to(p) < best.distance_squared_to(p): best = w
 	return best if best != Vector3.INF else Vector3(p.x, 0, p.z)
 
-## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water): the nearest point of
-## fish_edge, and the tap moved to between MIN_CAST_M and MAX_CAST_M from it, kept on the water (backed toward the edge
-## until it is). {} when no edge point casts there.
-func cast_plan(tap: Vector3) -> Dictionary:
+## C-297: the rules' pier (dynamic_farm.json `fishing.pier`: the deck, the water, how near fishes), or the model's own
+## contours with PIER_DEFAULTS when the rules have none.
+func pier_rules() -> Dictionary:
+	var rule: Dictionary = ParcelFarm.rules().get("fishing", {}).get("pier", {})
+	if not rule.is_empty(): return rule
+	var out := PIER_DEFAULTS.duplicate()
+	for key in ["walk_polygon", "water_polygon"]:
+		var pts := []
+		for q in (walk_polygon if key == "walk_polygon" else water_polygon): pts.append([float(q.x), float(q.y)])
+		out[key] = pts
+	return out
+
+## Every spot one fishes from: a walkable cell's centre, to the cm, on which fishable_spot holds (any edge alike).
+func fish_spots() -> Array[Vector2]:
+	if _spots_ready: return _spots
+	_spots_ready = true
+	var rule := pier_rules()
+	for j in bp.grid.y:
+		for i in bp.grid.x:
+			var cell := bp.grid_origin + Vector2i(i, j)
+			if not bp.is_walkable(cell): continue
+			var w := bp.cell_to_world(cell)
+			var at := Vector2(snappedf(w.x, 0.01), snappedf(w.z, 0.01))
+			if bp.world_to_cell(Vector3(at.x, 0, at.y)) == cell and Fishing.fishable_spot(rule, at.x, at.y): _spots.append(at)
+	return _spots
+
+## How far one walks from `from` to each walkable cell (metres; 8 neighbours, a diagonal only past two open sides): cell → m.
+func walk_field(from: Vector3) -> Dictionary:
+	var start := bp.world_to_cell(walkable_point(from))
+	var dist := {start: 0.0}
+	var heap := [[0.0, start]]
+	var steps := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
+	while not heap.is_empty():
+		var top: Array = _heap_pop(heap)
+		var d: float = top[0]
+		var c: Vector2i = top[1]
+		if d > float(dist.get(c, INF)): continue
+		for step: Vector2i in steps:
+			var n := c + step
+			if not bp.is_walkable(n): continue
+			if step.x != 0 and step.y != 0 and not (bp.is_walkable(c + Vector2i(step.x, 0)) and bp.is_walkable(c + Vector2i(0, step.y))): continue
+			var nd := d + CELL_M * (DIAGONAL if step.x != 0 and step.y != 0 else 1.0)
+			if nd < float(dist.get(n, INF)):
+				dist[n] = nd
+				_heap_push(heap, [nd, n])
+	return dist
+
+static func _heap_push(heap: Array, item: Array) -> void:
+	heap.append(item)
+	var i := heap.size() - 1
+	while i > 0:
+		var up := (i - 1) / 2
+		if float(heap[up][0]) <= float(item[0]): break
+		heap[i] = heap[up]
+		i = up
+	heap[i] = item
+
+static func _heap_pop(heap: Array) -> Array:
+	var top: Array = heap[0]
+	var last: Array = heap.pop_back()
+	if heap.is_empty(): return top
+	var i := 0
+	var n := heap.size()
+	while true:
+		var child := 2 * i + 1
+		if child >= n: break
+		if child + 1 < n and float(heap[child + 1][0]) < float(heap[child][0]): child += 1
+		if float(heap[child][0]) >= float(last[0]): break
+		heap[i] = heap[child]
+		i = child
+	heap[i] = last
+	return top
+
+## Where to stand and where the line lands for a tap on the water at `tap` (x/z on the water), walking from `from` (the
+## player): the spot that fishes nearest to walk to (plus tap_weight × its distance to the tap), the line toward the
+## tap when it lies in front (MIN_CAST_M–MAX_CAST_M out, kept on the water), else straight out to the nearest water.
+## {origin, target, spot: [x, z]}; {} when no spot casts. `bay`: the tap is on water outside water_polygon that one sees
+## (C-341, _on_bay); never under the deck.
+func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 	var t := Vector2(tap.x, tap.z)
-	if fish_edge.size() < 2 or not Geometry2D.is_point_in_polygon(t, water_polygon): return {}
-	var origin := fish_edge[0]
-	for i in fish_edge.size() - 1:
-		var q := Geometry2D.get_closest_point_to_segment(t, fish_edge[i], fish_edge[i + 1])
-		if q.distance_squared_to(t) < origin.distance_squared_to(t): origin = q
-	var dir := (t - origin).normalized() if t.distance_to(origin) > 0.01 else Vector2.ZERO
-	if dir == Vector2.ZERO: return {}
-	var reach := clampf(t.distance_to(origin), MIN_CAST_M, MAX_CAST_M)
-	while reach >= 0.6:
-		var land := origin + dir * reach
-		if Geometry2D.is_point_in_polygon(land, water_polygon) and not Geometry2D.is_point_in_polygon(land, walk_polygon):
-			var stand := walkable_point(Vector3(origin.x, 0, origin.y))
-			return {"origin": stand, "target": Vector3(land.x, water_y, land.y)}
-		reach -= 0.25
+	if not Geometry2D.is_point_in_polygon(t, water_polygon) and (not bay or Geometry2D.is_point_in_polygon(t, walk_polygon)): return {}
+	var rule := pier_rules()
+	var field := walk_field(from if from.is_finite() else actor.position)
+	var weight := float(rule.tap_weight)
+	var ranked := []
+	for at: Vector2 in fish_spots():
+		var c := bp.world_to_cell(Vector3(at.x, 0, at.y))
+		if not field.has(c): continue
+		ranked.append([float(field[c]) + weight * at.distance_to(t), at])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0] or (a[0] == b[0] and (a[1].x < b[1].x or (a[1].x == b[1].x and a[1].y < b[1].y))))
+	for r: Array in ranked:
+		var at: Vector2 = r[1]
+		var land := _landing(at, t, rule)
+		if land.is_finite():
+			return {"origin": Vector3(at.x, 0, at.y), "target": Vector3(land.x, water_y, land.y), "spot": [at.x, at.y]}
 	return {}
+
+## Where a line from `at` lands for a tap at `t`: toward the tap when it is in front (within 90° of the way out to the
+## nearest water), else straight out; MIN_CAST_M–MAX_CAST_M out, backed toward the edge until on the water off the deck.
+## INF when neither lands.
+func _landing(at: Vector2, t: Vector2, rule: Dictionary) -> Vector2:
+	var out := _nearest_water(at, rule.water_polygon) - at
+	if out.length() < 0.01: return Vector2.INF
+	out = out.normalized()
+	var toward := (t - at).normalized() if t.distance_to(at) > 0.01 else Vector2.ZERO
+	var dirs := [toward, out] if toward.dot(out) > 0.0 else [out]
+	for dir: Vector2 in dirs:
+		var reach := clampf(t.distance_to(at), MIN_CAST_M, MAX_CAST_M) if dir == toward else MIN_CAST_M + 1.0
+		while reach >= 0.6:
+			var land := at + dir * reach
+			if Geometry2D.is_point_in_polygon(land, water_polygon) and not Geometry2D.is_point_in_polygon(land, walk_polygon): return land
+			reach -= 0.25
+	return Vector2.INF
+
+static func _nearest_water(at: Vector2, poly: Array) -> Vector2:
+	var best := Vector2.INF
+	for i in poly.size():
+		var a := Vector2(float(poly[i - 1][0]), float(poly[i - 1][1]))
+		var b := Vector2(float(poly[i][0]), float(poly[i][1]))
+		var q := Geometry2D.get_closest_point_to_segment(at, a, b)
+		if best == Vector2.INF or q.distance_squared_to(at) < best.distance_squared_to(at): best = q
+	return best
 
 ## Walks the player to `p` on the deck (the nearest walkable point); false when there is no way.
 func walk_to(p: Vector3) -> bool:
@@ -317,12 +486,18 @@ func _process(dt: float) -> void:
 	_refresh_wait()
 
 func _place_camera() -> void:
-	cam.size = _normal_size * _zoom
+	# The pinch's zoom is > 1 closer (ElasticZoom.value): fingers apart bring the deck closer, as on the farm and in the
+	# room (C-296: it was multiplied in, the other way round).
+	cam.size = view_size(_normal_size, _zoom)
 	CameraRules.place(cam, _focus)
 	CameraRules.fit_ground_depth(cam, water_y - 0.5, 5.0)
 
 func _set_zoom(z: float) -> void:
 	_zoom = z
+
+## The camera's size at a pinch zoom (ElasticZoom.value, > 1 closer): smaller as the zoom grows.
+static func view_size(normal: float, zoom: float) -> float:
+	return normal / maxf(zoom, 0.01)
 
 # ---------------------------------------------------------------- input
 func p0_joystick(v: Vector2) -> void:
@@ -357,8 +532,10 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		_drop_wait()
 		return walk_to(deck)
 	var water := ground_at(screen, water_y)
+	if water.is_finite() and Time.get_ticks_msec() - _ended_ms < RECAST_GUARD_MS: return false   # C-347: just stowed
 	if water.is_finite():
-		var p := cast_plan(water)
+		var inside := Geometry2D.is_point_in_polygon(Vector2(water.x, water.z), water_polygon)
+		var p := cast_plan(water, Vector3.INF, not inside and _on_bay(screen, water))
 		if not p.is_empty():
 			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
 			if not waiting.is_empty() and _stands_at(p.origin):
@@ -397,6 +574,7 @@ func _begin_fishing() -> void:
 		_drop_wait()
 		if not ok or p.is_empty() or _leaving or is_instance_valid(view) or not plan.is_empty(): return
 		if not _stands_at(p.origin): return
+	fishing_spot = p.get("spot", [])
 	actor.stand_still()
 	actor.face(p.target)
 	actor.lock(true)
@@ -413,6 +591,10 @@ func _begin_fishing() -> void:
 	view.configure(panel, actor, actor.rig, cam, [])
 	_bait_key.visible = false
 	panel.open_parcel(self, p.target, place_name)
+
+## C-297: the spot the line goes out from (cast_line's `spot`), null when none is known.
+func cast_spot() -> Variant:
+	return fishing_spot.duplicate() if fishing_spot.size() == 2 else null
 
 ## Whether the player stands at edge point `origin` (within the walk's arrival).
 func _stands_at(origin: Vector3) -> bool:
@@ -437,9 +619,22 @@ func _refresh_wait() -> void:
 func _end_fishing() -> void:
 	if is_instance_valid(view): view.finish()
 	view = null
+	_ended_ms = Time.get_ticks_msec()
 	toast.anchor_above(null)
 	if actor: actor.lock(false)
 	_refresh_bait()
+
+## C-347: the settled cast's line over the player's head once the panel has stowed (the catch with its fish, or the
+## failure line); a reel the server did not take also says why in a toast.
+func _float_result(line: Dictionary) -> void:
+	if str(line.get("text", "")) == "": return
+	var box := actor.screen_box(cam)
+	result_float = UiGainFloat.new(str(line.text), UiGainFloat.Tone.ITEM, line.get("icon") as Texture2D)
+	result_float.name = "FishingResult"
+	result_float.theme = UiKit.theme()
+	_hud_root.add_child(result_float)
+	result_float.play(Vector2(box.get_center().x, box.position.y - FLOAT_ABOVE))
+	if str(line.get("refusal", "")) != "": toast.show_toast(str(line.refusal), ToastLayer.Severity.REFUSED)
 
 ## The toasts sit above the panel's thumb key while it is open (a panel closed meanwhile leaves them where they are).
 func _dock_toast() -> void:
@@ -614,6 +809,7 @@ func _build_hud() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(root)
+	_hud_root = root
 	_pad = TouchPad.new()
 	_pad.name = "TouchPad"
 	_pad.set("pier", self)

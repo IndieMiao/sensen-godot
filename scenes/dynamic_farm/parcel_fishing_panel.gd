@@ -13,6 +13,7 @@ extends P0FishingPanel
 ## at once, and before the next cast while that read has not come in (`_unsure`), and fishes on the line the server holds
 ## (as on ALREADY_CASTING) instead of casting over it — a cast over it would take it in as given up (C-260: nothing back, a
 ## sure bite of C-252 spent on it).
+## C-297: `cast_line` carries the spot the pier walked the player to (host.cast_spot); the server checks it fishes.
 ## C-241: until the bite the server's save holds the cast without its tier and seed (so a client cannot line in a cast it
 ## does not like for free); at the bite the panel reads the save again (host.read_line) and reels on what it shows. A
 ## Hook tapped before that answer is timed at the tap and the reel starts when the answer is in.
@@ -20,14 +21,20 @@ extends P0FishingPanel
 ## window open and its reel off zero with no time limit, and a stalled frame is skipped — the server lands it anyway.
 ## It looks like any other bite: no words or marks (the Hook key's pop is P0's, SGODOT-480).
 ## FishingPresentation (pose, rod, line, float, landing arc) reads phase, held, model, landing and last_result().
+## C-347 (the owner on SEN-Q-534, SEN-C-298 §2.2 step 8–9; LOCK-24 back to P0's way): a settled cast does not stay on a
+## result card with an Again key. As P0's on_catch, the notice, key, hint and gauge fold away at once, the landing arc (or
+## the ripples) plays out (STOW_S), then the panel closes itself and says `stowed` with the result's line (the catch's
+## C-296 line, or C-341's failure line) for the pier to float over the player's head; the player walks free and casts
+## again with a tap on the water. A Stop (X, Back) closes as before, without a line.
 ## It extends P0FishingPanel for its look only: the gauge kept off the player's box (player_rect, set by the pier each
 ## frame) and the Hook key's pop; nothing of the P0 runtime (rt stays null).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
-## The tier names in the result line, as P0's rarity names.
-const TIERS := ["Common", "Fine", "Rare"]
-## Player-visible lines as PM finalised them on C-232#28 (C-45: short, no working shown).
+## Player-visible lines as PM finalised them on C-232#28 (C-45: short, no working shown). C-296: a catch says what it
+## put in the bag ("caught": the bag's gains, "gain" each, joined by "gains_sep").
+## C-347: a result floats (caught, escaped, missed, stopped) instead of a card; "unreachable_after" is the toast for a reel
+## whose answer was lost (new; for PM under C-45).
 const LINES := {
 	"ready": "Cast when you are ready.",
 	"casting": "Casting...",
@@ -38,8 +45,9 @@ const LINES := {
 	"escaped_line": "Reeling in…",
 	"escaped": "No fish this time.",
 	"escaped_head": "Fish escaped",
-	"caught_head": "Fish caught!",
-	"caught": "%s · %s +1",
+	"caught": "Got %s",
+	"gain": "%s ×%d",
+	"gains_sep": ", ",
 	"saving": "Saving...",
 	"stopped": "Fishing stopped.",
 	"interrupted_head": "Fishing interrupted",
@@ -48,7 +56,15 @@ const LINES := {
 	"no_rod": "You need a fishing rod.",
 	"no_bait": "That bait has run out.",
 	"unreachable": "Couldn't reach the server. Tap Cast to retry.",
+	"unreachable_after": "Couldn't reach the server.",
 }
+## C-347: how long a settled cast stays before the panel stows (P0's on_catch): the landed fish's arc (1.25 s), the
+## ripples of one that got away, a line in before the bite.
+const STOW_S := {"caught": 1.3, "escaped": 0.7, "cancelled": 0.15}
+
+## C-347: the panel closed itself after a settled cast, with the result's line: {text, icon (the fish's, or null), fish
+## ("" none), refusal (why the server did not take it, "" when it did)}.
+signal stowed(line: Dictionary)
 ## How often the bite read is tried again while the save still hides the cast, and how long past the hook window a
 ## tapped Hook waits for it before the line comes in.
 const REVEAL_RETRY_S := 0.25
@@ -70,13 +86,27 @@ var _hook_at := -1
 var _revealing := false
 ## C-279: the last cast's answer was lost and no read since has shown whether the server holds the line.
 var _unsure := false
+## C-296: the bag as it was before this cast's reel went to the server (null before then); a catch's line lists what the
+## save's bag gained over it, so it always matches the bag.
+var _bag_before = null
 ## C-268: an empty strip along the top of the hint line over the thumb key (kept in place whether the hint shows or not):
 ## the pier's toasts sit above it while the panel is open, so a toast (the Starter Rod's on a cast that read the save
 ## again) never lies under the Wait / Hook key.
 var _toast_dock: Control
+## C-324: the phase the thumb key's press now down began in ("" with none). The key acts on the lift: a press that began
+## in another phase than the one it lifts in is no tap. (C-347: a settled cast has no key to lift on any more; the panel
+## stows and only a tap on the water casts again.)
+var _pressed_in := ""
+## C-347: casts begun on this panel, so a stow waiting out a settled cast's arc does not close a later one.
+var _cast_no := 0
+## C-347: the settled cast's line for the float ({} before it settles).
+var _outcome := {}
 
 func _ready() -> void:
 	super._ready()
+	# The key's own press and lift; `pressed` (its tap) comes between them.
+	_primary.button_down.connect(func(): _pressed_in = phase)
+	_primary.button_up.connect(func(): _pressed_in = "")
 	_toast_dock = Control.new()
 	_toast_dock.name = "ToastDock"
 	_toast_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -113,12 +143,15 @@ func open_parcel(pier: Node, target: Vector3, title: String) -> void:
 	_parcel_cast()
 
 func _action() -> void:
+	var began := _pressed_in
+	_pressed_in = ""
 	if _suppress_next_click:
 		_suppress_next_click = false
 		return
 	if busy or phase == "playing": return
+	if began != "" and began != phase: return   # C-324: held on from before this phase, not a tap on it
 	if phase == "hook": _hook()
-	elif phase in ["ready", "result", "error"]: _parcel_cast()
+	elif phase in ["ready", "error"]: _parcel_cast()   # C-347: never from a result: it stows
 
 func _now() -> int: return Time.get_ticks_msec()
 
@@ -127,11 +160,14 @@ func _fishing() -> Dictionary:
 
 func _parcel_cast() -> void:
 	busy = true
+	_cast_no += 1
+	_outcome = {}
 	model = {}
 	_last = {}
 	_reported = false
 	_sure = false
 	_hook_at = -1
+	_bag_before = null
 	phase = "casting"
 	_show_notice(LINES.casting)
 	cast_started.emit()
@@ -153,7 +189,11 @@ func _parcel_cast() -> void:
 	var commands := []
 	# A line still in the water (the app closed while fishing): line it in, in the same batch, before casting again.
 	if _fishing().cast != null: commands.append({"type": "cancel_line"})
-	commands.append({"type": "cast_line", "bait": bait})
+	var cast := {"type": "cast_line", "bait": bait}
+	# C-297: the spot the pier walked the player to; the server checks it fishes.
+	var spot = host.cast_spot() if host.has_method("cast_spot") else null
+	if spot != null: cast["spot"] = spot
+	commands.append(cast)
 	var result: Dictionary = await host.send(commands)
 	if not is_inside_tree() or not visible:
 		busy = false
@@ -301,6 +341,7 @@ func _send_reel() -> void:
 	busy = true
 	var f: Dictionary = ParcelFarm.rules().fishing
 	var line := _line
+	_bag_before = _bag().duplicate()
 	var trace := [{"type": "reel_line", "hook_ms": _hook_ms, "inputs": inputs}]
 	var taken_at := int(line.bite_at) + _hook_ms + inputs.length() * int(f.reel.step_ms) - Fishing.REPLAY_SLACK_MS
 	# A sure reel (C-252) has no step limit and the server no deadline for it: it may end past the cast's deadline, and
@@ -367,36 +408,76 @@ func _line_in() -> void:
 	if not is_inside_tree(): return
 	_settled(result)
 
+## The cast is settled (the server took the reel, the late hook or the line in; or would not): its result for the
+## presentation's arc and the float, the panel's cards and key folded away (P0's on_catch), and the panel stows once the
+## arc has played (C-347).
 func _settled(result: Dictionary) -> void:
 	var last = _fishing().last
 	phase = "result"
+	# C-341: the failure line, not the reel's "Reeling in…"; a missed bite keeps its own line.
+	_outcome = {"text": LINES.missed if _status.text == LINES.missed else LINES.escaped, "icon": null, "fish": "", "refusal": ""}
 	if not result.get("ok", false) or not last is Dictionary:
 		_last = {"outcome": "escaped"}
 		model["outcome"] = "escaped"
-		_show_notice(_refusal(result), LINES.escaped_head, "failed")
-		_refresh_button()
-		return
-	match str(last.result):
-		"landed":
-			var fish := str(last.fish)
-			var tier := int(ParcelFarm.rules().fishing.fish.get(fish, 1))
-			_last = {"outcome": "caught", "fish_id": fish, "tier": tier}
-			model["outcome"] = "caught"
-			_show_notice(LINES.caught % [ParcelItems.name_of(fish), TIERS[clampi(tier - 1, 0, TIERS.size() - 1)]], LINES.caught_head, "caught")
-		"cancelled":
-			_last = {"outcome": "cancelled"}
-			_show_notice(LINES.stopped)
-		_:
-			_last = {"outcome": "escaped"}
-			model["outcome"] = "escaped"
-			if _message_card.visible and _notice_heading.text != LINES.escaped_head: _show_notice(LINES.escaped, LINES.escaped_head, "failed")
-			Input.vibrate_handheld(100)
+		var code := str(result.get("code", ""))
+		_outcome.refusal = LINES.unreachable_after if code == "NETWORK" else _refusal(result)
+	else:
+		match str(last.result):
+			"landed":
+				var fish := str(last.fish)
+				var tier := int(ParcelFarm.rules().fishing.fish.get(fish, 1))
+				_last = {"outcome": "caught", "fish_id": fish, "tier": tier}
+				model["outcome"] = "caught"
+				_outcome = {"text": caught_text(gains(_bag_before, _bag(), fish)), "icon": ParcelItems.icon_of(fish), "fish": fish, "refusal": ""}
+			"cancelled":
+				_last = {"outcome": "cancelled"}
+				_outcome.text = LINES.stopped
+			_:
+				_last = {"outcome": "escaped"}
+				model["outcome"] = "escaped"
+				Input.vibrate_handheld(100)
 	_refresh_button()
+	_stow(_cast_no, float(STOW_S.get(str(_last.outcome), 0.7)))
+
+## C-347: after `wait` (the arc), the panel closes on the settled cast `cast_no` and says its line, unless it was closed
+## or cast again meanwhile.
+func _stow(cast_no: int, wait: float) -> void:
+	await get_tree().create_timer(wait).timeout
+	if not is_inside_tree() or not visible or busy or phase != "result" or cast_no != _cast_no: return
+	var line := _outcome
+	hide()
+	closed.emit()
+	stowed.emit(line)
+
+## The settled cast's line ({text, icon, fish, refusal}; {} before it settles).
+func outcome() -> Dictionary:
+	return _outcome
+
+func _bag() -> Dictionary:
+	var bag = host.farm.get("bag") if host != null else null
+	return bag if bag is Dictionary else {}
+
+## C-296: what a landed cast put in the bag, [[item, count], ...]: every item the bag holds more of than `before` (a spent
+## bait, fewer, is not one), the landed fish first. A reel whose bag was not read before it (null) gives the fish ×1.
+static func gains(before: Variant, after: Dictionary, fish: String) -> Array:
+	if not before is Dictionary: return [[fish, 1]]
+	var out := []
+	for item in after:
+		var n := int(after[item]) - int(before.get(item, 0))
+		if n > 0: out.append([str(item), n])
+	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] == fish and b[0] != fish)
+	return out if not out.is_empty() else [[fish, 1]]
+
+## The catch's line: "Got Pond Crucian ×1" (more gains joined).
+static func caught_text(items: Array) -> String:
+	var parts := PackedStringArray()
+	for g in items: parts.append(LINES.gain % [ParcelItems.name_of(str(g[0])), int(g[1])])
+	return LINES.caught % LINES.gains_sep.join(parts)
 
 func _refresh_button() -> void:
 	super._refresh_button()
-	if phase == "result":
-		_guide.visible = false
+	if phase == "result":   # C-347: as P0's on_catch, the result has no card or key: the float says it
+		for n in [_message_card, _primary, _guide, _gauge]: n.visible = false
 
 ## Stop fishing: a line in the water comes in first (the server keeps none behind).
 func _cancel(reason := "stopped") -> void:
@@ -405,6 +486,7 @@ func _cancel(reason := "stopped") -> void:
 		await _line_in()
 	elif phase == "casting":
 		return
+	if phase == "result": return   # C-347: settled: it stows
 	if reason == "interrupted": _show_notice(LINES.interrupted, LINES.interrupted_head, "failed")
 	_refresh_button()
 

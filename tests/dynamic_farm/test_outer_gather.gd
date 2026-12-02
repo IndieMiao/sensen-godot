@@ -13,6 +13,7 @@ const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
+const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
 const PINS_PATH := "res://tests/dynamic_farm/fixtures/outer_gather_ids.json"
 const T0 := 1_800_000_000_000
 const DAY_MS := 86_400_000
@@ -112,6 +113,19 @@ func _presentation() -> void:
 	var models: Array = Gather.rules().kind_of.keys()
 	for role: String in recipe.core_obstacles.roles: models += recipe.core_obstacles.roles[role].ids
 	for model: String in models: _check(GatherFx.scene_of(model) != null, "%s has its gathering scene" % model)
+	# C-345: the yard's refreshed saplings, young trees and branches (SEN-C-308's models) are cleared with their own.
+	var regrowth: Dictionary = WildArt.art().get("models", {})
+	_check(regrowth.size() - int(regrowth.has("_note")) == 9, "nine regrowth models")
+	for model: String in regrowth:
+		if model == "_note": continue
+		var packed := GatherFx.scene_of(model)
+		var target: Node3D = packed.instantiate() if packed != null else null
+		var anim: AnimationPlayer = target.get_node_or_null("AnimationPlayer") if target != null else null
+		var mesh: MeshInstance3D = target.get_node_or_null("Plant/%s" % model) if target != null else null
+		_check(anim != null and anim.has_animation("hit") and anim.has_animation("collapse") and mesh != null
+			and mesh.material_override is StandardMaterial3D and (mesh.material_override as StandardMaterial3D).vertex_color_use_as_albedo,
+			"%s has its gathering scene: hit, collapse, vertex colours" % model)
+		if target != null: target.free()
 	for name in ["chop_hit", "tree_crack", "tree_thud", "stone_hit", "stone_crumble", "rustle", "pluck_pop", "item_pickup"]:
 		_check(GatherFx.sound(name) != null, "sound %s" % name)
 	_check(GatherFx.stage("rock", 1, 2) == 1 and GatherFx.stage("rock", 1, 3) == 0 and GatherFx.stage("tree", 2, 5) == 1, "stages >= thresholds")

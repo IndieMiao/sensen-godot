@@ -327,7 +327,7 @@ func _guide() -> void:
 		[{"type": "sow", "cell": "10,10", "crop": "crop_carrot"}, "well"],
 		[{"type": "place_building", "building": "well", "x": 30, "y": 30, "rotation": 0}, "water"],
 		[{"type": "draw_water", "building": 2}, "water_pail"],
-		[{"type": "water", "cell": "10,10"}, ""]]
+		[{"type": "water", "cell": "10,10"}, "gather"]]
 	for pair: Array in steps:
 		var result := ParcelFarm.apply(rules, state, [pair[0]], T0)
 		_check(result.ok, "guide: " + str(pair[0].type) + " applies")
@@ -337,7 +337,7 @@ func _guide() -> void:
 	var no_well_blueprint: Dictionary = state.duplicate(true)
 	no_well_blueprint.buildings = no_well_blueprint.buildings.filter(func(b): return b.type != "well")
 	no_well_blueprint.crops["10,10"].watered_at = null
-	_check(Guide.step(no_well_blueprint, T0) == "", "guide: a dry carrot, no well and no blueprint -> nothing")
+	_check(Guide.step(no_well_blueprint, T0) == "gather", "guide: a dry carrot, no well and no blueprint -> nothing to water (C-287: gather)")
 	# A farm past the first ten minutes (sold, the coop blueprint claimed) still hears about a dry carrot.
 	var veteran: Dictionary = no_well_blueprint.duplicate(true)
 	veteran.sales = 3
@@ -356,11 +356,33 @@ func _guide() -> void:
 	var mixed: Dictionary = state.duplicate(true)
 	mixed.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": ParcelFarm.NEVER, "watered_at": null}
 	_check(Guide.step(mixed, T0 + 60000) == "harvest", "guide: a ripe carrot beside a dry one -> Harvest first")
-	_check(Guide.step(state, T0 + 59999) == "", "guide: quiet while the carrot grows")
+	# C-287 (G03): while the carrot grows a farm that never gathered is taught to; once it has, the guide is quiet.
+	_check(Guide.step(state, T0 + 59999) == "gather", "guide: the carrot grows, nothing gathered yet -> gather")
+	_check(Guide.text("gather") == "Chop a tree or break a rock by your yard for Timber or Stone.", "guide: the gather line without a marked object")
+	_check(Guide.gather_text("tree", "Chop", "Timber", 2, 3, false) == "Walk to the marked tree by your yard and chop it for Timber (3 Energy)."
+		and Guide.gather_text("rock", "Break", "Stone", 1, 2, true) == "Press Break for 1 Stone (2 Energy).", "guide: the gather lines name the object, its yield and Energy")
+	var gathered: Dictionary = state.duplicate(true)
+	gathered.gathered = {"p-1:outer-groves-v2:wild_pz_rock_08:3,4:0": T0}
+	_check(Guide.step(gathered, T0 + 59999) == "", "guide: quiet while the carrot grows once something was gathered")
+	gathered.gathered = {}
+	gathered.bag.wood = 2
+	_check(Guide.step(gathered, T0 + 59999) == "gather" and not Guide.gathered_once(gathered),
+		"guide: Timber in the bag (C-290: from clearing the yard) does not count as gathering round it")
+	gathered.bag.erase("wood")
+	# C-287 (G09): the Harvest line until the key reads Harvest says to walk up to the ripe crop.
+	_check(Guide.harvest_walk_text(state, T0 + 60000) == "Your carrot is ripe. Walk up to it to harvest.", "guide: walk up to the ripe carrot")
 	_check(Guide.step(state, T0 + 60000) == "harvest", "guide: a ripe carrot -> Harvest")
 	var harvested := ParcelFarm.apply(rules, state, [{"type": "harvest", "cell": "10,10"}], T0 + 60000)
-	_check(harvested.ok and Guide.step(harvested.state, T0 + 60000) == "sell", "guide: a carrot in the bag -> sell it at the Market (C-61)")
+	# C-287: a first carrot in the bag and nothing gathered yet: gather first on the parcel; the map names the sale.
+	_check(harvested.ok and Guide.step(harvested.state, T0 + 60000) == "gather", "guide: a carrot in the bag, nothing gathered -> gather")
 	if not harvested.ok: return
+	var sold_none: Dictionary = harvested.state.duplicate(true)
+	harvested.state.gathered = {"p-1:outer-groves-v2:wild_pz_rock_08:3,4:0": T0}
+	_check(Guide.step(harvested.state, T0 + 60000) == "sell", "guide: a carrot in the bag -> sell it at the Market (C-61)")
+	_check(Guide.map_step(sold_none, T0 + 60000) == "sell", "guide: while the parcel teaches gathering the map still names the sale (C-287)")
+	var veteran_bare: Dictionary = sold_none.duplicate(true)
+	veteran_bare.sales = 1
+	_check(Guide.step(veteran_bare, T0 + 60000) != "gather", "guide: past the first sale gathering is not taught again (C-287)")
 	# C-175: a ripe carrot comes before selling the one in the bag; a pail with water left asks only for Water.
 	var ripe_too: Dictionary = harvested.state.duplicate(true)
 	ripe_too.crops["11,10"] = {"crop": "crop_carrot", "planted_at": T0, "ripe_at": T0, "watered_at": T0 - 60000}
@@ -1159,15 +1181,19 @@ func _levels() -> void:
 	_check(_ints(rules.farm_levels) == [{"level": 2, "coins": 100, "items": {"wood": 6, "stone": 4}},
 		{"level": 3, "coins": 300, "items": {"wood": 10, "stone": 8}, "buildings": {"well": 2}, "gift": {"blueprint_well": 1}},
 		{"level": 4, "coins": 600, "items": {"wood": 14, "stone": 12}},
-		{"level": 5, "coins": 1000, "items": {"wood": 20, "stone": 16}, "buildings": {"well": 3}, "gift": {"blueprint_well": 1}}],
-		"levels: Lv2–5 as shipped")
+		{"level": 5, "coins": 1000, "items": {"wood": 20, "stone": 16}, "buildings": {"well": 3}, "gift": {"blueprint_well": 1}},
+		# C-309 (SEN-C-306 §4.3, owner SEN-Q-468).
+		{"level": 6, "coins": 1500, "items": {"wood": 26, "stone": 20}},
+		{"level": 7, "coins": 2000, "items": {"wood": 32, "stone": 24}}],
+		"levels: Lv2–7 as shipped")
 	var at := func(level: int) -> Dictionary:
 		var s := ParcelFarm.empty_state()
 		s.level = level
 		return s
-	_check([1, 2, 3, 4, 5].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 210, 220, 230, 240], "levels: Max Energy +10 a level")
-	_check([1, 2, 3, 4, 5].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
-	_check(ParcelFarm.next_level(rules, 5).is_empty() and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv5 is the top")
+	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.max_energy(rules, at.call(l))) == [200, 210, 220, 230, 240, 250, 260], "levels: Max Energy +10 a level")
+	_check([1, 2, 3, 4, 5, 6, 7].map(func(l): return ParcelFarm.building_max(rules, "well", l)) == [1, 1, 2, 2, 3, 3, 3], "levels: wells 1 / 2 / 3 at Lv1 / 3 / 5")
+	_check(ParcelFarm.next_level(rules, 7).is_empty() and int(ParcelFarm.next_level(rules, 5).coins) == 1500
+		and int(ParcelFarm.next_level(rules, 1).coins) == 100, "levels: Lv7 is the top")
 	_check(ParcelFarm.empty_state().level == 1, "levels: a new farm is Lv1")
 	var old := {"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": T0}
 	_check(ParcelFarm.normalize(old).level == 1 and ParcelFarm.normalize(old.merged({"level": 0})).level == 1, "levels: no level (or a bad one) reads as Lv1")
@@ -1210,8 +1236,8 @@ func _levels() -> void:
 	_check(ParcelFarm.apply(rules, paid, [{"type": "upgrade_farm"}, {"type": "upgrade_farm"}], T0).index == 1 and paid.get("level", 1) == 1,
 		"levels: a refused batch changes nothing")
 	var top: Dictionary = paid.duplicate(true)
-	top.level = 5
-	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 5}, "levels: none past Lv5")
+	top.level = 7
+	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
 	# The local stand-in saves the level and reads it back.
 	var dir := "user://parcel_levels_test"
 	var store := LocalStore.new("block-levels", dir)
@@ -1258,9 +1284,14 @@ func _upgrade_sheet() -> void:
 	farm.level = 2
 	_check(rows.call(Upgrade.model(rules, farm).changes) == [{"icon": "energy", "text": "Max Energy 220", "note": "now 210"},
 		{"icon": "water", "text": "Wells 2", "note": "now 1"}], "sheet: Lv3 adds a well")
+	# C-309: Lv5 → Lv6 adds Max Energy only (no well, no gift).
 	farm.level = 5
+	var six: Dictionary = Upgrade.model(rules, farm)
+	_check(six.title == "Farm Lv5 → Lv6" and rows.call(six.changes) == [{"icon": "energy", "text": "Max Energy 250", "note": "now 240"}],
+		"sheet: Lv6 adds Max Energy only: %s %s" % [six.title, rows.call(six.changes)])
+	farm.level = 7
 	var top: Dictionary = Upgrade.model(rules, farm)
-	_check(top.title == "Farm Lv5" and top.top and top.tiles.is_empty(), "sheet: Lv5 is the top")
+	_check(top.title == "Farm Lv7" and top.top and top.tiles.is_empty(), "sheet: Lv7 is the top")
 	var sheet = Upgrade.new(farm)
 	root.add_child(sheet)
 	_check(not sheet.button.visible and sheet.subtitle.visible and sheet.subtitle.text == "Highest level for now", "sheet: no key at the top")

@@ -9,9 +9,13 @@
  * 0.4.7 新作物（C-231，数值照 SEN-C-223 报告，所有者 SEN-Q-342 采纳）：小麦、土豆、卷心菜、玉米、南瓜，种子在 Jasmine 处买，
  * 卷心菜和玉米 2 级、南瓜 4 级起才卖（crops.<作物>.min_level）；牛棚改喂 5 根玉米，已有牛棚的老存档进农场时送一次 10 根玉米
  * （building_grants）；
+ * 0.4.8 高级作物（C-309，数值照 SEN-C-306 §4，所有者 SEN-Q-468 批）：菠萝、甘薯 5 级，草莓 6 级，甜瓜 7 级起 Jasmine 卖种子；
+ * 农场等级加到 7 级（6 级 1,500 金币 + 26 木 + 20 石，7 级 2,000 金币 + 32 木 + 24 石）；
  * 小屋室内厨房（C-224）：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）。
  * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
  * 地图微缩模型（C-312）：地块范围查询里列哪些建筑、开垦档位分界（见 map_mini.ts）。
+ * 资源自动刷新（C-307，数值照 SEN-C-306，所有者 SEN-Q-468）：每 8 小时刷杂草、草丛、树苗、石头和树枝，树分段长大、撒种，
+ * 草丛蔓延，空耕地 72 小时退回（见 regrow.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -23,6 +27,7 @@ import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
+import { parseRegrowRules, type RegrowRules } from './regrow.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -165,6 +170,8 @@ export interface ParcelRules {
   fishing?: FishingRules;
   /** C-312 地图微缩模型的精简字段：地图显示类型名单、开垦档位分界（见 map_mini.ts）；没写时读规则补默认值。 */
   map_mini?: MapMiniRules;
+  /** C-307 资源自动刷新和空耕地退回（见 regrow.ts）；没有这一项等于不刷新、耕地不退回。 */
+  regrow?: RegrowRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -234,6 +241,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseKitchenRules(r, fail);
   parseFishingRules(r, fail);
   parseMapMini(r, fail);
+  parseRegrowRules(r, fail);
   return r;
 }
 

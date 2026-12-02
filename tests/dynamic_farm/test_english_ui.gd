@@ -14,6 +14,7 @@ var labels := {
 	"Give up and choose again": "放弃并重选", "Claim": "认领", "Cancel": "取消", "Sign in": "登录",
 	"Claim this parcel?": "认领确认", "You can only have one home.": "只能有一个家",
 	"My home": "我的家园", "Sign out": "退出登录", "Not claimed": "未认领", "Sign out on this phone?": "退出确认",
+	"Quit": "退出", "Quit game?": "退出游戏？", "Locate": "定位",
 	"Parcel": "地块", "Your home": "我的家", "Market": "市场", "Carpenter": "木匠",
 	"Can't reach the server. You're still signed in.": "账号保留提示",
 	# C-144: the router's loading layer and the v3 sign-in panel.
@@ -144,14 +145,14 @@ func _run() -> void:
 	verify(String(outside.atr(outside.text)) == "重试", "Chinese automatic translation is active outside preview scenes")
 	var map_page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
 	root.add_child(map_page)
-	for text in ["Retry", "San Francisco", "Preview in 3D", "Make this my first home", "Enter my farm", "Give up and choose again", "Claim", "Cancel", "Sign in", "Sign out"]:
+	for text in ["Retry", "San Francisco", "Preview in 3D", "Make this my first home", "Enter my farm", "Give up and choose again", "Claim", "Cancel", "Sign in", "Quit"]:
 		var nodes := text_nodes(map_page).filter(func(n: Node): return n is Button and n.text == text)
 		verify(nodes.size() >= 1 and nodes.all(func(n: Node): return String(n.atr(n.text)) == text), "map button stays English: " + text)
-	for prefix in ["Claim this parcel", "You can only have one home.", "Sign out on this phone?", "Can't reach the server."]:
+	for prefix in ["Claim this parcel", "You can only have one home.", "Quit game?", "Can't reach the server."]:
 		var lines := text_nodes(map_page).filter(func(n: Node): return n is Label and n.text.begins_with(prefix))
 		verify(lines.size() == 1 and String(lines[0].atr(lines[0].text)) == lines[0].text, "map line stays English: " + prefix)
-	# The glass keys draw their glyphs; Back and My home are named in their tooltips (C-106).
-	for text in ["Back", "My home"]:
+	# The glass keys draw their glyphs; locate and My home are named in their tooltips (C-106; no Back since C-293).
+	for text in ["Locate", "My home"]:
 		var keys := text_nodes(map_page).filter(func(n: Node): return n is Button and n.tooltip_text == text)
 		verify(keys.size() == 1 and String(keys[0].atr(keys[0].tooltip_text)) == text, "map key stays English: " + text)
 	map_page._card_tag.text = "Parcel"; map_page._details.text = "Not claimed"

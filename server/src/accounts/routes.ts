@@ -15,12 +15,14 @@ import { CODE_MAX_ATTEMPTS, CODE_RESEND_MS, CODE_TTL_MS, codeHash, emailKey, isC
   normalizeEmail, type CodePurpose } from './email.js';
 import type { Mailer } from './mailer.js';
 import { ageOn, parseProfile } from './profile.js';
+import { defaultNameBlocklist, type NameBlocklist } from './name_filter.js';
 import { DELETE_PAGE_HTML } from './delete_page.js';
 import { verifyAppleIdToken, type AppleVerifyOptions } from './apple_token.js';
 import type { AppleRevoker } from './apple_revoke.js';
 import { verifyGoogleIdToken, type GoogleVerifyOptions } from './google_token.js';
 import { IdTokenError } from './firebase_token.js';
 import { DEFAULT_ACCOUNT_LIMITS, type AccountLimits } from './limits.js';
+import { DEFAULT_AVATAR_LIMITS, parseAvatarUpload, type AvatarLimits } from './avatar.js';
 import { networkKey } from '../http/network.js';
 import { createHmac } from 'node:crypto';
 import { EVENTS, accountCreatedInsertId } from '../analytics/events.js';
@@ -38,6 +40,11 @@ export interface AccountRouteDeps {
   closeSessions?: (playerId: string) => Promise<void>;
   /** 删号前清理该玩家的联机状态（离队、离房）。 */
   beforeDelete?: (playerId: string) => Promise<void>;
+  /**
+   * 删号成功后再清掉不在 Store 里、靠外键级联不到的数据（C-342：内存地块存储）。PostgreSQL 的
+   * parcel_claims / parcel_reclaims 已在删号事务里随 players 级联删除，这里对它是空操作。
+   */
+  afterDelete?: (playerId: string) => Promise<void>;
   log?: (line: string) => void;
   /** Sign in with Apple；不配则 /v1/auth/apple 回 503。 */
   apple?: Omit<AppleVerifyOptions, 'now'>;
@@ -52,8 +59,12 @@ export interface AccountRouteDeps {
   signupClosed?: boolean;
   /** 登录与发信上限（C-132）；见 limits.ts。 */
   limits?: Partial<AccountLimits>;
+  /** 账号头像图的大小与边长上限（C-322）；见 avatar.ts。 */
+  avatarLimits?: Partial<AvatarLimits>;
   /** 产品分析上报（C-203）：注册和登录（含重设密码，C-205）；删号时请 Mixpanel 删除该用户数据（C-205）。不传不上报。 */
   analytics?: Analytics;
+  /** 昵称词表（C-332）；不传用仓库自带的 server/data/name_blocklist.txt。 */
+  nameBlocklist?: NameBlocklist;
 }
 
 /** 不存在的账号也照样查一次可信网络，免得多一次查询的耗时泄露注册与否。 */
@@ -91,6 +102,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   auth: (req: FastifyRequest) => Promise<PlayerRow | null>) {
   const log = deps.log ?? (line => console.log(line));
   const analytics = deps.analytics ?? NO_ANALYTICS;
+  const blocklist = deps.nameBlocklist ?? defaultNameBlocklist();
   /** 新账号报 account_created（时间取账号建立时间、去重键固定，补发脚本再报也只算一次）；老账号登录报 login。 */
   const trackSignIn = (user: UserRow, method: 'email' | 'google' | 'apple' | 'password_reset', created: boolean) => created
     ? analytics.track(EVENTS.accountCreated, user.id, { method }, { time: user.created_at, insertId: accountCreatedInsertId(user.id) })
@@ -188,7 +200,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     // A nickname given at sign-up is saved right away; an invalid one is simply asked for again later.
     const nickname = (req.body as { display_name?: unknown }).display_name;
     if (nickname !== undefined) {
-      const parsed = parseProfile({ display_name: nickname }, deps.now());
+      const parsed = parseProfile({ display_name: nickname }, deps.now(), { blocklist });
       if (parsed.ok) { await deps.store.updateUserProfile(created.user.id, parsed.profile); created.user.display_name = parsed.profile.display_name; }
     }
     const session = await deps.store.authUser(created.user.id, deps.now());
@@ -244,7 +256,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
       if (!user) return null;
     }
     if (!user.display_name && givenName) {
-      const parsed = parseProfile({ display_name: givenName.trim() }, deps.now());
+      const parsed = parseProfile({ display_name: givenName.trim() }, deps.now(), { blocklist });
       if (parsed.ok) {
         await deps.store.updateUserProfile(user.id, { ...parsed.profile, gender: user.gender ?? null,
           gender_custom: user.gender_custom ?? null, birth_date: user.birth_date ?? null });
@@ -381,6 +393,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
       provider_uid: apple ? 'apple:' + apple.provider_uid : user.email ? 'email:' + emailKey(user.email, deps.pepper) : 'none',
       requested_at: deps.now(), source, apple_revocation: revocation,
     });
+    if (deleted) for (const id of players) await deps.afterDelete?.(id);
     // Mixpanel data reported under this users.id is deleted in the background; a failure there is only logged (C-205).
     analytics.deleteUser(user.id);
     return deleted;
@@ -390,7 +403,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   app.put('/v1/users/me/profile', { config: { rateLimit: { max: 60, timeWindow: '1 hour' } } }, async (req, reply) => {
     const me = await account(req, reply);
     if (!me) return;
-    const parsed = parseProfile(req.body, deps.now());
+    const parsed = parseProfile(req.body, deps.now(), { blocklist, current: me.user.display_name });
     if (!parsed.ok) return reply.code(400).send({ code: parsed.code, server_time: deps.now() });
     await deps.store.updateUserProfile(me.user.id, parsed.profile);
     return reply.send({ ...userView({ ...me.user, ...parsed.profile }, me.player, deps.now()), server_time: deps.now() });
@@ -466,14 +479,48 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     if (!me) return;
     const farm = await deps.store.farmByOwner(me.player.id);
     reply.header('content-disposition', `attachment; filename="sensen-account-${me.user.id}.json"`);
+    const avatar = await deps.store.userAvatar(me.user.id);
     return reply.send({ exported_at: deps.now(), account: userView(me.user, me.player, deps.now()),
       farm: farm ? { id: farm.id, city_id: farm.region_id, location: farm.location ?? null, visit_access: farm.visit_access,
-        location_visible: farm.location_visible, version: farm.version, state: farm.state } : null });
+        location_visible: farm.location_visible, version: farm.version, state: farm.state } : null,
+      avatar: avatar ? { png_base64: avatar.png.toString('base64'), sha256: avatar.sha256, updated_at: avatar.updated_at } : null });
+  });
+
+  // —— 账号头像图（C-322）：换装间保存装扮时拍的头肩照。本版只能读写自己的，别人的读取权限留给多人卡。 ——
+  const avatarLimits = { ...DEFAULT_AVATAR_LIMITS, ...deps.avatarLimits };
+  /** 上传：`{ png_base64 }`，只收 PNG；覆盖本账号原来那张。 */
+  app.put('/v1/users/me/avatar', {
+    bodyLimit: Math.ceil(avatarLimits.maxBytes / 3) * 4 + 1024,
+    config: { rateLimit: { max: 30, timeWindow: '1 hour' } },
+  }, async (req, reply) => {
+    const me = await account(req, reply);
+    if (!me) return;
+    const parsed = parseAvatarUpload(req.body, avatarLimits);
+    if (!parsed.ok) return reply.code(parsed.code === 'IMAGE_TOO_LARGE' ? 413 : 400).send({ code: parsed.code, server_time: deps.now() });
+    const updated_at = deps.now();
+    try {
+      await deps.store.putUserAvatar(me.user.id, { png: parsed.png, sha256: parsed.sha256, updated_at });
+    } catch (e) {
+      // Deleted while this upload was on its way: the session is gone, as for any other account request.
+      if ((e as Error).message === 'NO_ACCOUNT') return reply.code(401).send({ code: 'LOGIN_REQUIRED', server_time: deps.now() });
+      throw e;
+    }
+    return reply.send({ sha256: parsed.sha256, bytes: parsed.png.length, width: parsed.width, height: parsed.height,
+      updated_at, server_time: deps.now() });
+  });
+  /** 取回自己的头像（换设备登录时用）；没有回 404 NO_AVATAR。 */
+  app.get('/v1/users/me/avatar', { config: { rateLimit: { max: 120, timeWindow: '1 hour' } } }, async (req, reply) => {
+    const me = await account(req, reply);
+    if (!me) return;
+    const avatar = await deps.store.userAvatar(me.user.id);
+    if (!avatar) return reply.code(404).send({ code: 'NO_AVATAR', server_time: deps.now() });
+    return reply.header('cache-control', 'no-store').send({ png_base64: avatar.png.toString('base64'), sha256: avatar.sha256,
+      updated_at: avatar.updated_at, server_time: deps.now() });
   });
 
   /**
    * 应用内删号（Apple 5.1.1(v)）：删除而非停用。有密码的账号要再输一次密码，防止借来的
-   * 手机一键删号。账号玩家的农场、命令、快照、联机状态随之级联删除。
+   * 手机一键删号。账号玩家的农场、命令、快照、联机状态和动态农场地块认领（C-342）随之级联删除。
    */
   app.delete('/v1/users/me', { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } }, async (req, reply) => {
     const me = await account(req, reply);

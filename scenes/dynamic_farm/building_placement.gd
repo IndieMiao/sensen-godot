@@ -7,6 +7,12 @@ extends Node3D
 ## valid shows above the bar. The caller sends the command and ends the mode.
 ## C-229 moving a built building (SEN-C-227 README §5): the same preview, its main key `Move` (`confirm_word`), starting
 ## where the building stands; `origin` (its cells there) keeps a white dashed outline of the old footprint.
+## C-288 (G05): two fingers pan and pinch the camera (LOCK-01 v2: in the modal edit mode two fingers zoom and pan, the
+## camera never turns); a second finger never moves the preview. One finger landing first moved it under itself; when
+## the second follows within TWO_FINGER_GRACE_MS that move is taken back (the fingers of a pinch land a moment apart).
+## Until every finger is up, the one left does nothing. `from` / `to`: the fingers' middle before and now; `factor`: the
+## zoom's change (over 1 out). The host (dynamic_farm.gd `camera_gesture`) moves the camera.
+signal camera_gesture(from: Vector2, to: Vector2, factor: float)
 signal confirmed(at: Vector2i, rotation: int)
 signal cancelled
 
@@ -29,6 +35,10 @@ const ORIGIN_DASH := 0.32
 const ORIGIN_WIDTH := 0.05
 const ORIGIN_LIFT := 0.034
 const ORIGIN_COLOR := Color(1, 1, 1, 0.9)
+## C-288: a second finger this soon after the first takes back the first one's move (see camera_gesture).
+const TWO_FINGER_GRACE_MS := 250
+## Mouse wheel (desktop): one notch zooms by this.
+const WHEEL_ZOOM := 1.08
 
 var at := Vector2i.ZERO
 var rotation_steps := 0
@@ -56,6 +66,14 @@ var _edges: Array = []
 var _halo: Array = []
 var _sand: Array = []
 var _finger := -1
+## C-288: the fingers down (index -> position), the preview's spot before the first one pressed, when it
+## pressed, and whether this touch has become a two-finger gesture (until every finger is up).
+var _touches := {}
+var _before_press := Vector2i.ZERO
+var _pressed_ms := 0
+var _two_finger := false
+## How many two-finger moves reached the camera (tests).
+var gesture_updates := 0
 ## Rotate's turn in progress (TURN_MS), else null.
 var _turning: Tween
 static var _outline: ImageTexture
@@ -162,15 +180,51 @@ func move_under(screen: Vector2) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
-		if event.pressed and _finger == -1 and not _on_bar(event.position):
-			_finger = event.index
-			move_under(event.position)
-		elif not event.pressed and event.index == _finger:
-			_finger = -1
+		if event.pressed:
+			if _two_finger or (_touches.is_empty() and _on_bar(event.position)):
+				if _two_finger: _touches[event.index] = event.position
+				get_viewport().set_input_as_handled()
+				return
+			_touches[event.index] = event.position
+			if _touches.size() == 1 and _finger == -1:
+				_finger = event.index
+				_before_press = at
+				_pressed_ms = Time.get_ticks_msec()
+				move_under(event.position)
+			elif _touches.size() >= 2:
+				_begin_two_finger()
+		else:
+			_touches.erase(event.index)
+			if event.index == _finger: _finger = -1
+			if _touches.is_empty(): _two_finger = false
 		get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
-		if event.index == _finger: move_under(event.position)
+		if _touches.has(event.index):
+			if _two_finger and _touches.size() >= 2:
+				var from := _middle()
+				var spread := _spread()
+				_touches[event.index] = event.position
+				var factor := spread / maxf(_spread(), 1.0) if spread > 1.0 else 1.0
+				gesture_updates += 1
+				camera_gesture.emit(from, _middle(), factor)
+			else:
+				_touches[event.index] = event.position
+				if event.index == _finger and not _two_finger: move_under(event.position)
 		get_viewport().set_input_as_handled()
+	elif event is InputEventMagnifyGesture:
+		# Trackpads and some Android builds pinch natively; a raw two-finger touch already zooms, so not twice.
+		if _touches.size() < 2:
+			camera_gesture.emit(event.position, event.position, 1.0 / maxf(event.factor, 0.01))
+		get_viewport().set_input_as_handled()
+	elif event is InputEventPanGesture:
+		if _touches.size() < 2:
+			camera_gesture.emit(event.position, event.position - event.delta, 1.0)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if event.pressed:
+			camera_gesture.emit(event.position, event.position,
+				1.0 / WHEEL_ZOOM if event.button_index == MOUSE_BUTTON_WHEEL_UP else WHEEL_ZOOM)
 	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION \
 			and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed and not _on_bar(event.position):
@@ -180,6 +234,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			_finger = -1
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and _finger == 999:
 		move_under(event.position)
+
+## A second finger is down: the camera takes the gesture; a first finger's move just before it is taken back.
+func _begin_two_finger() -> void:
+	_two_finger = true
+	if _finger != -1 and Time.get_ticks_msec() - _pressed_ms <= TWO_FINGER_GRACE_MS and at != _before_press:
+		move_to(_before_press)
+	_finger = -1
+
+func _middle() -> Vector2:
+	var sum := Vector2.ZERO
+	var points := _touches.values().slice(0, 2)
+	for p: Vector2 in points: sum += p
+	return sum / float(points.size())
+
+func _spread() -> float:
+	var points := _touches.values()
+	return (points[0] as Vector2).distance_to(points[1] as Vector2)
+
+## A gesture cut off (the app left the foreground): every finger is forgotten.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_touches.clear()
+		_finger = -1
+		_two_finger = false
 
 func _on_bar(screen: Vector2) -> bool:
 	return _bar.card_rect().grow(8).has_point(screen)
