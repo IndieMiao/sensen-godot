@@ -18,6 +18,8 @@ const GroundPaint = preload("res://modules/dynamic_farm/parcel_ground_paint.gd")
 const Ground = preload("res://modules/dynamic_farm/farm_mesh.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const Shade = preload("res://modules/dynamic_farm/farm_shade.gd")
+const Layout = preload("res://modules/dynamic_farm/farm_layout.gd")
+const LayoutJob = preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const EdgeDecor = preload("res://modules/dynamic_farm/farm_edge_decor.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const Cliff = preload("res://modules/dynamic_farm/island_cliff.gd")
@@ -171,7 +173,8 @@ var _overview := false
 var _started_ms := 0
 ## Loading time so far in drawn frames (LOAD_LIMIT_S).
 var _loading_s := 0.0
-## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first).
+## The layout's worker task while it runs (_off_main), else -1, and what it has made (freed if the scene goes first:
+## farm_layout_job.orphan).
 var _task := -1
 var _task_out := []
 ## _next_stage waits for _process (the next drawn frame).
@@ -182,10 +185,8 @@ var _unplaced := {}
 ## that has been shown once already (_show_placed).
 var _hidden: Array[Node3D] = []
 var _shown_looks := {}
-## Layouts whose scene went first (Back, Retry) as [task, out]: freed once done, frame by frame (_reap_orphans), so
-## leaving never waits for one on the main thread.
-static var _orphan_tasks: Array = []
-static var _reaper := Callable()
+## C-300: the layout was started ahead, as soon as the parcel's data was read (farm_layout_job.gd), and taken here.
+var ahead := false
 var _clip := ""
 var _summary := {}
 var _hint: Label
@@ -240,27 +241,29 @@ func _ready() -> void:
 	if (_args.get("preview_only") != true and _args.get("own_parcel") != true) or not _args.get("farm") is Dictionary:
 		_fail("This farm preview could not be opened.")
 		return
-	_data = Data.decode(_args.farm)
-	if not _data.ok:
-		_fail(_data.error)
-		return
-	if _args.get("dataset") != _data.dataset_version or _args.get("block_id") != _data.block_id:
-		_fail("The selected farm has changed. Please select it again.")
-		return
-	_walk = Walk.new(_data)
-	if not _walk.clear_position(_walk.position):
-		_fail("This farm has no safe arrival point.")
-		return
 	_mark("layout")
 	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
 	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
-	# Bound to the script, not to this scene: a scene gone first leaves its worker running a static function.
-	var laid: Dictionary = await _off_main(Callable(get_script(), &"_lay_out").bind(_data, _walk,
-		1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
-		int(ProjectSettings.get_setting(LAYOUT_DELAY_SETTING, 0))))
-	if laid.is_empty():
+	# C-300: the data read and laid out together, for the host on a worker thread started as soon as the data was
+	# (farm_layout_job.gd), else here.
+	var laid: Dictionary = await _off_main(1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
+		int(ProjectSettings.get_setting(LAYOUT_DELAY_SETTING, 0)))
+	if laid.is_empty() or not laid.get("data") is Dictionary:
+		LayoutJob.free_laid(laid)
 		_fail("This farm preview could not be opened.")
+		return
+	_data = laid.data
+	if not _data.ok:
+		_fail(_data.error)
+		return
+	if _args.get("dataset") != _data.dataset_version or _args.get("block_id") != _data.block_id:
+		LayoutJob.free_laid(laid)
+		_fail("The selected farm has changed. Please select it again.")
+		return
+	_walk = laid.walk
+	if not laid.has("plan"):
+		_fail("This farm has no safe arrival point.")
 		return
 	_plan = laid.plan
 	if not _plan.ok:
@@ -271,7 +274,7 @@ func _ready() -> void:
 	var art: Dictionary = laid.art
 	var core_art: Dictionary = laid.core_art
 	if not art.ok or not core_art.ok:
-		_free_laid(laid)
+		LayoutJob.free_laid(laid)
 		_fail(str(art.get("error", "")) if not art.ok else str(core_art.get("error", "This farm preview could not be opened.")))
 		return
 	_setup_world()
@@ -282,7 +285,7 @@ func _ready() -> void:
 	_unplaced = {"ground": laid.ground, "meadow": laid.meadow, "art": art, "core_art": core_art}
 	await _next_stage()
 	if _failed:
-		_free_laid(laid)
+		LayoutJob.free_laid(laid)
 		return
 	_mark("ground")
 	_ground = laid.ground
@@ -297,7 +300,7 @@ func _ready() -> void:
 	await _next_stage()
 	_unplaced = {}
 	if _failed:
-		_free_laid(laid)
+		LayoutJob.free_laid(laid)
 		return
 	_mark("scenery")
 	_place(laid.meadow)
@@ -416,46 +419,23 @@ func _ready() -> void:
 		"layout_sha256":_edge_plan.get("layout_sha256",""),"covered_cells":_edge_plan.get("covered_cells",0),
 		"perimeter_cells":_edge_plan.get("perimeter_cells",0),"clusters":_edge_plan.get("clusters",[]).size()}
 
-## The parcel's scenery plan, its ground and its path paint, meadow and scenery art: most of the build (about 1.3 s of a
-## desktop's main thread, many seconds of an emulator's; on a phone's first entry the art's models are also read and
-## recoloured here, C-289 W-1001), made out of the tree. `delay_ms` holds it that much longer (LAYOUT_DELAY_SETTING).
-static func _lay_out(data: Dictionary, walk: RefCounted, slope_gain: float, delay_ms: int) -> Dictionary:
-	if delay_ms > 0: OS.delay_msec(delay_ms)
-	var plan := Scenery.plan(data, walk)
-	if not plan.ok: return {"plan": plan}
-	Shade.enforce_budget(plan, data, walk)
-	# The load's stages as _mark keeps them (no pipeline count off the main thread).
-	var marks := [["planned", Time.get_ticks_usec(), null]]
-	var laid := {"plan": plan, "ground": Ground.build(data, walk, plan.recipe, true, Shade.can_widen(plan, data, walk), slope_gain),
-		"meadow": Fieldkit.meadow(data, walk), "marks": marks}
-	# The ground's path paint (a 256² image walked cell by cell: about 0.2 s of a tablet's main thread, C-289).
-	laid.paint = GroundPaint.new(data)
-	marks.append(["ground_built", Time.get_ticks_usec(), null])
-	laid.art = Scenery.build(plan, walk, plan.recipe)
-	# Separate batches outside extension occupancy and shadow budgets; stones, bushes
-	# and trees still block through the shared model-fitted profiles (Q-16).
-	laid.core_art = Scenery.build(plan.core_obstacles, walk, plan.recipe) if laid.art.ok else {"ok": false}
-	marks.append(["art_built", Time.get_ticks_usec(), null])
-	return laid
-
-## Frees what a layout made that never went into the scene.
-static func _free_laid(laid) -> void:
-	if not laid is Dictionary: return
-	for value in laid.values():
-		var node = value.get("root") if value is Dictionary else value
-		if node is Node and is_instance_valid(node) and not node.is_inside_tree(): node.free()
-
-## C-289: `work` on a worker thread for the host (STAGED_BUILD), the main thread drawing frames meanwhile, so its
-## loading layer keeps moving; else here and now, the scene built in one frame as before (tests and tools building it
-## directly). Not under the Compatibility renderer, where AppRouter loads on the main thread too (sync_loads).
-## {} when the work failed.
-func _off_main(work: Callable) -> Dictionary:
+## C-289: the parcel's layout (farm_layout.prepare) on a worker thread for the host (STAGED_BUILD), the main thread
+## drawing frames meanwhile, so its loading layer keeps moving; else here and now, the scene built in one frame as before
+## (tests and tools building it directly). Not under the Compatibility renderer, where AppRouter loads on the main thread
+## too (sync_loads). C-300: for the host, the layout asked for as soon as its data was read (farm_layout_job.gd), started
+## alongside this scene's load once its script was at hand, when there is one; else started now. {} when the work failed.
+func _off_main(slope_gain: float, delay_ms: int) -> Dictionary:
 	if not _staged():
-		return work.call()
-	var out := []
-	_task_out = out
-	_task = WorkerThreadPool.add_task(func(): out.append(work.call()), false, "Dynamic farm layout")
+		return Layout.prepare(_args.farm, slope_gain, delay_ms)
+	var job = LayoutJob.take(_args.farm, slope_gain, delay_ms)
+	ahead = job != null
+	# Pending (asked for while this scene loaded, and its watch not yet round): started here, with the script at hand.
+	if job != null: LayoutJob.launch(job, Layout)
+	else: job = LayoutJob.begin(_args.farm, slope_gain, delay_ms, Layout)
+	_task_out = job.out
+	_task = job.task
 	await _task_done
+	var out: Array = _task_out
 	_task_out = []
 	return out[0] if not out.is_empty() and out[0] is Dictionary else {}
 
@@ -2004,26 +1984,11 @@ func _notification(what: int) -> void:
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		_focused = true
 	elif what == NOTIFICATION_PREDELETE and not _unplaced.is_empty():
-		_free_laid(_unplaced)
+		LayoutJob.free_laid(_unplaced)
 	elif what == NOTIFICATION_PREDELETE and _task >= 0:
 		# Gone while the layout is worked out (Back, Retry): its task is left to finish, and the ground it made freed then.
-		_orphan_tasks.append([_task, _task_out])
+		LayoutJob.orphan(_task, _task_out)
 		_task = -1
-		var tree := Engine.get_main_loop() as SceneTree
-		if not _reaper.is_valid(): _reaper = Callable(get_script(), &"_reap_orphans")
-		if tree != null and not tree.process_frame.is_connected(_reaper): tree.process_frame.connect(_reaper)
-
-## Takes the orphaned layouts that have finished (their tasks waited for, their ground freed); stops once none is left.
-static func _reap_orphans() -> void:
-	for i in range(_orphan_tasks.size() - 1, -1, -1):
-		var entry: Array = _orphan_tasks[i]
-		if not WorkerThreadPool.is_task_completed(entry[0]): continue
-		WorkerThreadPool.wait_for_task_completion(entry[0])
-		for laid in entry[1]: _free_laid(laid)
-		_orphan_tasks.remove_at(i)
-	var tree := Engine.get_main_loop() as SceneTree
-	if _orphan_tasks.is_empty() and tree != null and tree.process_frame.is_connected(_reaper):
-		tree.process_frame.disconnect(_reaper)
 
 func _fail(message: String) -> void:
 	if _failed: return
