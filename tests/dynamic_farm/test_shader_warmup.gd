@@ -6,7 +6,8 @@ extends SceneTree
 ## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
 ## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one at a
 ## time (C-377: each once the worker pool has taken up the compiles before it) and keeps them; a repeated start does
-## nothing; the host opening the parcel starts it and waits for it before building the parcel.
+## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it starts the
+## pipelines of the parcel's first looks for the parcel's MSAA, and sets the project's MSAA setting back.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -119,6 +120,8 @@ func _run() -> void:
 	# C-377: the next one is made only once the worker pool has taken up every task queued before it (the compiles of
 	# those made before): with each of the pool's threads held, the first one made is the only one.
 	_check(not warmup.pending() and warmup._made.is_empty(), "nothing made before it is started")
+	var msaa_setting = ProjectSettings.get_setting(warmup.MSAA_SETTING)
+	var root_msaa := root.msaa_3d
 	var hold := Semaphore.new()
 	var busy := []
 	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
@@ -139,10 +142,12 @@ func _run() -> void:
 	root.add_child(host)
 	var made := [warmup._made.size()]
 	var built_early := false
+	var aimed := []
 	while warmup.pending() and made.size() < 600:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
+		if warmup._msaa_was != null: aimed.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
 	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
 	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
 		"made one at a time (%s)" % str(made))
@@ -154,12 +159,41 @@ func _run() -> void:
 	_check(order[0] == warmup.SHADERS[0] and range(warmup.KINDS.size()).all(func(i: int) -> bool:
 			return order[i + 1] == warmup.KINDS.keys()[i]), "the materials right after the ground's shader")
 	_check(warmup.done() and not warmup.pending(), "then done")
+	_check(aimed.size() == 1 and aimed[0] == mini(root_msaa, warmup.PARCEL_MSAA) and aimed[0] != msaa_setting,
+		"the renderer aimed at the parcel's MSAA for a frame (%s)" % str(aimed))
+	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
+		"then the first looks' pipelines started, the MSAA setting its own again")
 	_check(not built_early, "the host builds the parcel only once all are made")
 	var deadline := Time.get_ticks_msec() + 30000
 	while (host._state != "ready" or host._view_loading()) and Time.get_ticks_msec() < deadline: await process_frame
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
+	# C-377: the first looks' pipelines were built for what the parcel draws them with: its MSAA, their materials and
+	# vertex layouts (the ground's and the earth edge's farm_mesh's, the meadow's the botanicals').
+	var view: Node3D = host._view
+	_check(view.get_viewport().msaa_3d == mini(root_msaa, warmup.PARCEL_MSAA),
+		"the parcel draws with the MSAA its pipelines were built for (%d)" % view.get_viewport().msaa_3d)
+	var ground_format: int = warmup.ground_layout().surface_get_format(0)
+	var ground := view.find_child("Surface_*", true, false) as MeshInstance3D
+	var edge := view.find_child("EarthEdge", true, false) as MeshInstance3D
+	_check(ground != null and ground.mesh.surface_get_format(0) == ground_format
+			and ground.material_override.shader.resource_path == warmup.PIPELINES[0][0] and warmup.PIPELINES[0][1] == "ground",
+		"the ground's look is the first one's")
+	_check(edge != null and edge.mesh.surface_get_format(0) == ground_format
+			and _key(edge.material_override) == _key(warmup.material(warmup.PIPELINES[1][0])) and warmup.PIPELINES[1][1] == "ground",
+		"the earth edge's look is the second one's")
+	var formats := {}
+	var botanicals: SceneState = (load(warmup.PIPELINES[2][1]) as PackedScene).get_state()
+	for node in botanicals.get_node_count():
+		for i in botanicals.get_node_property_count(node):
+			var mesh = botanicals.get_node_property_value(node, i)
+			if mesh is ArrayMesh: formats[mesh.surface_get_format(0)] = true
+	var meadow: Array = view.find_child("MeadowDrifts", true, false).find_children("*", "MultiMeshInstance3D", false, false)
+	_check(not meadow.is_empty() and meadow.all(func(batch: MultiMeshInstance3D) -> bool:
+			return formats.has(batch.multimesh.mesh.surface_get_format(0)) \
+				and _key(batch.material_override) == _key(warmup.material(warmup.PIPELINES[2][0]))),
+		"the meadow's looks are the third one's (%d batches)" % meadow.size())
 	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one
 	# the parcel's .gdshader materials draw with.
 	_check(warmup._rids.size() == warmup.SHADERS.size() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
