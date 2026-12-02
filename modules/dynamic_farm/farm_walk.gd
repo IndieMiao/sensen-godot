@@ -170,23 +170,59 @@ func _still_connected(added: Array[Vector2i]) -> bool:
 			if clear_cell(cell + offset): targets[cell + offset] = true
 	if targets.size() <= 1:
 		return true
-	var start: Vector2i = targets.keys()[0]
-	var queue: Array[Vector2i] = [start]
-	var seen := {start: true}
-	var found := 1
-	var index := 0
-	while index < queue.size():
-		var at := queue[index]
-		index += 1
-		for offset in NEIGHBORS:
-			var next: Vector2i = at + offset
-			if clear_cell(next) and not seen.has(next):
-				seen[next] = true
-				queue.append(next)
-				if targets.has(next):
-					found += 1
-					if found == targets.size(): return true
-	return false
+	return _joined(targets.keys())
+
+## Whether the clear cells `starts` all reach one another (C-337). One flood per start, a
+## cell at a time in turn; floods that meet are joined (union-find). It stops once all have
+## joined, or once one joined group has run out of ground while others remain: a sealed
+## pocket then costs its own size, where a single flood searched the whole parcel for it.
+func _joined(starts: Array) -> bool:
+	var n := starts.size()
+	var parent := PackedInt32Array()
+	var pending := PackedInt32Array()   # per group root: cells queued, not yet expanded
+	var heads := PackedInt32Array()
+	parent.resize(n)
+	pending.resize(n)
+	heads.resize(n)
+	var owner := {}
+	var queues := []
+	for i in n:
+		parent[i] = i
+		pending[i] = 1
+		owner[starts[i]] = i
+		queues.append([starts[i]])
+	var groups := n
+	var progressed := true
+	while progressed:
+		progressed = false
+		for i in n:
+			var queue: Array = queues[i]
+			if heads[i] >= queue.size(): continue
+			progressed = true
+			var at: Vector2i = queue[heads[i]]
+			heads[i] += 1
+			var root := _root(parent, i)
+			for offset in NEIGHBORS:
+				var next: Vector2i = at + offset
+				if not clear_cell(next): continue
+				if owner.has(next):
+					var other := _root(parent, owner[next])
+					if other != root:
+						parent[other] = root
+						pending[root] += pending[other]
+						groups -= 1
+						if groups == 1: return true
+				else:
+					owner[next] = i
+					queue.append(next)
+					pending[root] += 1
+			pending[root] -= 1
+			if pending[root] == 0: return false
+	return groups == 1
+
+static func _root(parent: PackedInt32Array, i: int) -> int:
+	while parent[i] != i: i = parent[i]
+	return i
 
 func connected() -> bool:
 	if not clear_cell(data.spawn) or not clear_cell(data.entry):

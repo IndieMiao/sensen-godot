@@ -5,6 +5,8 @@ extends Node
 ## name, a claimable selection keeps C-28's yellow building fill. Selection itself stays with selection_controller.gd.
 ## C-130: while the server has a starter zone on, a player without a home can only claim inside it. The zone (from the
 ## server) is drawn by its own native layer and only hides the claim button outside it; the server still decides.
+## C-311: while the player has no home, the still-free offered houses (C-286 `examples`) go to the native layer as
+## `candidate`, which only the tilted 3D buildings colour (docs/plans/C-311.md); the flat map and the claim are unchanged.
 signal changed
 ## C-286 (playtest G04): a claim the server accepted; the map celebrates it.
 signal claimed
@@ -150,6 +152,15 @@ func pick_example() -> void:
 
 func reading_example() -> bool: return _reading_example
 
+## C-311: the offered houses (config.json first_home) the 3D buildings colour apart while the player has no home: those
+## in the zone nobody owns, as far as the map knows. The lit one (`example`) is among them; a claim clears them all.
+func candidates() -> Array:
+	if not mine_known or has_home(): return []
+	var ids: Array = []
+	for row in examples:
+		if valid_example(row) and in_zone(str(row[0])) and not taken(str(row[0])) and not ids.has(str(row[0])): ids.append(str(row[0]))
+	return ids
+
 ## Someone (the player or another) owns it, as far as the map knows.
 func taken(id: String) -> bool: return status(id) in ["mine", "other"]
 
@@ -236,15 +247,19 @@ func _sync() -> void:
 	for id in owners:
 		var owner: String = owners[id].owner
 		if owner == "none" and id != _selected: continue
-		next[id] = [id == _selected and owner != "none", owner == "other", owner == "mine"]
+		next[id] = [id == _selected and owner != "none", owner == "other", owner == "mine", false]
+	for id in candidates():
+		next[id] = next.get(id, [false, false, false, false]); next[id][3] = true
 	for id in _pushed:
-		if not next.has(id): next[id] = [false, false, false]
+		if not next.has(id): next[id] = [false, false, false, false]
 	for id in next:
 		if _pushed.get(id) != next[id]:
-			batch.append({"block_id": id, "selected": next[id][0], "claimed": next[id][1], "own": next[id][2]})
+			var row := {"block_id": id, "selected": next[id][0], "claimed": next[id][1], "own": next[id][2]}
+			if next[id][3]: row["candidate"] = true # Optional on the native side: absent means false.
+			batch.append(row)
 	_pushed = {}
 	for id in next:
-		if next[id] != [false, false, false]: _pushed[id] = next[id]
+		if next[id] != [false, false, false, false]: _pushed[id] = next[id]
 	if not batch.is_empty(): bridge.set_parcel_states(_generation, JSON.stringify(batch))
 	var names: Array = []
 	for id in owners:

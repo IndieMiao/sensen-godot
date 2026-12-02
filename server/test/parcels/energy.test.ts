@@ -226,7 +226,8 @@ describe('C-148 old saves read at full Energy', () => {
     const { energy: _e, ...rest } = settle(old);
     expect(rest).toEqual(old);
     const after = run(old, [{ type: 'till', cell: '2,2' }]);
-    expect(after).toEqual({ ...old, tilled: ['1,2', '2,2'], energy: { value: 198, at: T0, rested_on: null } });
+    // C-307: the new tilled cell counts as empty from now (idle).
+    expect(after).toEqual({ ...old, tilled: ['1,2', '2,2'], idle: { ...old.idle, '2,2': T0 }, energy: { value: 198, at: T0, rested_on: null } });
   });
 
   it('a malformed energy field reads as full rather than locking the farm', () => {

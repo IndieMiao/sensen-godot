@@ -11,6 +11,8 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const DIR := "user://dynamic_farm_local"
 
 var block_id: String
+## C-307: the yard map (ParcelRegrow.map_of) the next entry keeps, as the server does; {} keeps the saved one.
+var yard := {}
 ## Milliseconds since the epoch; tests replace it to move time.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var _path: String
@@ -34,11 +36,19 @@ func enter() -> Dictionary:
 	if granted != null:
 		for id: String in granted.gift: gift[id] = int(gift.get(id, 0)) + int(granted.gift[id])
 	var next = granted.state if granted != null else welcomed if welcomed != null else farm if took_down else null
+	# C-307: the yard map kept and the refresh settled in the same write (the server's enter).
+	var settled: Dictionary = (next if next != null else farm).duplicate(true)
+	var regrown := false
+	if not yard.is_empty() and settled.get("yard") != yard:
+		settled.yard = yard.duplicate(true)
+		regrown = true
+	if ParcelFarm.settle_regrow(rules, settled, now, block_id): regrown = true
+	if regrown: next = settled
 	if next == null:
-		return {"ok": true, "granted": false, "gift": {}, "farm": ParcelFarm.view(rules, saved.farm, now), "farm_version": saved.version,
+		return {"ok": true, "granted": false, "gift": {}, "farm": ParcelFarm.view(rules, saved.farm, now, block_id), "farm_version": saved.version,
 			"server_time": now}
 	if not _save(next, saved.version + 1): return _failure("SAVE", 0, {}, saved.farm, saved.version)
-	return {"ok": true, "granted": welcomed != null, "gift": gift, "farm": ParcelFarm.view(rules, next, now), "farm_version": saved.version + 1,
+	return {"ok": true, "granted": welcomed != null, "gift": gift, "farm": ParcelFarm.view(rules, next, now, block_id), "farm_version": saved.version + 1,
 		"server_time": now}
 
 ## The farm as saved, without entering it (no welcome gift), like the server's `GET /parcels/mine`.
@@ -46,7 +56,7 @@ func read() -> Dictionary:
 	if ParcelFarm.rules().is_empty(): return _failure("RULES", 0, {}, ParcelFarm.empty_state(), 0)
 	var saved := _load()
 	var now: int = now_ms.call()
-	return {"ok": true, "farm": ParcelFarm.view(ParcelFarm.rules(), saved.farm, now), "farm_version": saved.version, "server_time": now}
+	return {"ok": true, "farm": ParcelFarm.view(ParcelFarm.rules(), saved.farm, now, block_id), "farm_version": saved.version, "server_time": now}
 
 func send(base_version: int, commands: Array) -> Dictionary:
 	var saved := _load()
@@ -63,7 +73,7 @@ func send(base_version: int, commands: Array) -> Dictionary:
 func _failure(code: String, index: int, detail: Dictionary, farm: Dictionary, version: int) -> Dictionary:
 	var now: int = now_ms.call()
 	var rules := ParcelFarm.rules()
-	var result := {"ok": false, "code": code, "index": index, "farm": ParcelFarm.view(rules, farm, now) if not rules.is_empty() else farm,
+	var result := {"ok": false, "code": code, "index": index, "farm": ParcelFarm.view(rules, farm, now, block_id) if not rules.is_empty() else farm,
 		"farm_version": version, "server_time": now}
 	if not detail.is_empty(): result.detail = detail
 	return result

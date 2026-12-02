@@ -91,6 +91,8 @@ export interface AppDeps {
   guestAccountsClosed?: boolean;
   /** Password attempts by email and network, and verification emails by recipient and in total (C-132); see accounts/limits.ts. */
   accountLimits?: AccountRouteDeps['limits'];
+  /** 账号头像图上限（C-322）；不传用默认值。 */
+  avatarLimits?: AccountRouteDeps['avatarLimits'];
   /** Nickname blocklist (C-332); absent uses server/data/name_blocklist.txt. */
   nameBlocklist?: AccountRouteDeps['nameBlocklist'];
   /** Dynamic farm parcel claims and parcel farms (C-31); absent leaves the /v1/parcels routes out. */
@@ -421,9 +423,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   registerAccounts(app, {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
-    signupClosed: deps.signupClosed, limits: deps.accountLimits, analytics: deps.analytics, nameBlocklist: deps.nameBlocklist,
+    signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
+    nameBlocklist: deps.nameBlocklist,
     closeSessions: async playerId => { online?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
+    // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
+    afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); },
   }, auth);
 
   // —— 全球城市（SGODOT-136 B0）：公开目录数据，不要求登录。 ——
