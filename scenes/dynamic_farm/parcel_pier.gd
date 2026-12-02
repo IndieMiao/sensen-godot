@@ -75,6 +75,7 @@ const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const RoomSafety = preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
+const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -93,7 +94,7 @@ const NEXT_VIEW_FRAMES := 20
 const KIT_WARM_GAP := 6
 ## C-368 (V-1347, Q-619): the file in the app's cache that records the kit's stepped drawing as done on this build,
 ## renderer and driver (kit_warm_key): a visit that finds it draws the kit in its way in's frame (kit_hot).
-const KIT_WARM_MARK := "fishing_kit_warm.txt"
+const KIT_WARM_MARK := PierKitWarmup.MARK
 ## The walk's 8 neighbours, in walk_field's order.
 const WALK_STEPS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1),
 	Vector2i(-1, 1), Vector2i(-1, -1)]
@@ -122,7 +123,7 @@ const REEL_PHASES := ["playing", "settling"]
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
-const LINE_INK := Color("#2F3A33B3")
+const LINE_INK := PierKitWarmup.LINE_INK
 ## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
 ## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
 ## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
@@ -208,6 +209,10 @@ var kit_warm: FishingPresentation.KitWarm
 ## C-368 (Q-619): this visit found the mark of a finished stepped drawing for kit_warm_key (_kit_warm_due false): the
 ## kit is drawn in the way in's frame, with nothing after it.
 var kit_hot := false
+## C-376: the process's kit was drawn whole before this visit (on the map, PierKitWarmup, or at an earlier visit): nothing
+## of it is drawn after ready. Under Forward Mobile the visit is hot whatever the mark says (drawn on the way in); under GL
+## Compatibility not drawn at all.
+var kit_ready := false
 ## C-368 (V-1347): the renderer kit_warm_key names ("": the running one) and where the mark is kept ("": the app's cache,
 ## KIT_WARM_MARK); tests set them (before the pier enters the tree).
 var render_method := ""
@@ -337,24 +342,11 @@ func _exit_tree() -> void:
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
+	# C-376: the environment and sun the map's kit warm-up draws under too (its programs and pipelines are built for them).
 	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.54, 0.75, 0.83)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.93, 0.95, 1.0)
-	e.ambient_light_energy = 0.64
-	env.environment = e
+	env.environment = PierKitWarmup.environment()
 	add_child(env)
-	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-43, 34, 0)
-	sun.light_color = Color(1, 0.954, 0.86)
-	sun.light_energy = 0.97
-	sun.shadow_enabled = RenderingServer.get_current_rendering_method() != "gl_compatibility"
-	sun.directional_shadow_max_distance = 40.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	add_child(sun)
+	add_child(PierKitWarmup.sun())
 	cam = Camera3D.new()
 	cam.name = "PierCamera"
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -376,14 +368,13 @@ func _build_world() -> void:
 ## C-368 (V-1347): what the kit's drawing is recorded under (_kit_warmed) as done once: the build and engine, the renderer
 ## and the driver.
 func kit_warm_key() -> String:
-	return "%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""), Engine.get_version_info().string,
-		_render_method(), RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version()]
+	return PierKitWarmup.key(_render_method())
 
 func _render_method() -> String:
 	return render_method if render_method != "" else RenderingServer.get_current_rendering_method()
 
 func _kit_mark() -> String:
-	return kit_mark_path if kit_mark_path != "" else OS.get_cache_dir().path_join(KIT_WARM_MARK)
+	return PierKitWarmup.mark_path(kit_mark_path)
 
 ## C-368: the mark's content ("" when there is none).
 func _kit_record() -> String:
@@ -399,10 +390,7 @@ func _kit_warm_due() -> bool:
 
 ## C-368: the stepped drawing is done: marked for this kit_warm_key, and the next cast's presentation is built ahead next.
 func _kit_warmed() -> void:
-	var f := FileAccess.open(_kit_mark(), FileAccess.WRITE)
-	if f != null:
-		f.store_string(kit_warm_key())
-		f.close()
+	PierKitWarmup.mark(kit_mark_path, render_method)
 	print("C368_KIT_WARM marked key=%s" % kit_warm_key())
 	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
 
@@ -423,18 +411,29 @@ func _kit_warmed() -> void:
 ## found: kit_hot) makes the whole kit and draws all its steps in the way in's own frame, which builds the pier's every
 ## shader anyway (2.6-3.0 s on the phone); the drawing goes a frame later and nothing follows the pier's being ready but
 ## the next cast's presentation built ahead. A cold one (no mark) keeps the stepped drawing after ready, and marks it.
+## C-376: the kit is the process's (PierKitWarmup.kit), drawn on the map before the pier opens (or at an earlier visit):
+## then (kit_ready) its shaders are built. Under GL Compatibility the map's programs serve the pier as they are (a desktop's
+## first visit then drew no frame over 20 ms after ready): nothing is drawn, the drawing (no step left) only finishing
+## after ready. Under Forward Mobile drawing it in the pier's own world still cost a desktop's lavapipe frame 0.2 s once
+## (the line's transparent pass), so the visit is hot whatever the mark says: drawn whole on the way in, where any such
+## cost goes into the way in's long frame rather than after ready or into a cast's. A cold visit after a drawing the map
+## left unfinished draws only the steps left; once finished, either leaves the kit drawn for the process.
 func _warm_splash() -> void:
-	fishing_kit = {}
+	fishing_kit = PierKitWarmup.kit
 	var record := _kit_record()
-	kit_hot = record == kit_warm_key()
-	print("C368_KIT_WARM %s mark=%s key=%s match=%s" % ["hot" if kit_hot else "cold", JSON.stringify(record) if record != "" else "none",
-		kit_warm_key(), kit_hot])
+	kit_ready = PierKitWarmup.done()
+	kit_hot = _render_method() != "gl_compatibility" if kit_ready else record == kit_warm_key()
+	print("C368_KIT_WARM %s mark=%s key=%s match=%s steps_done=%d" % ["ready" if kit_ready else "hot" if kit_hot else "cold",
+		JSON.stringify(record) if record != "" else "none", kit_warm_key(), record == kit_warm_key(), PierKitWarmup.steps_done])
 	kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
 	kit_warm.gap = KIT_WARM_GAP
+	kit_warm.finished.connect(PierKitWarmup.all_drawn)
 	cam.add_child(kit_warm)
 	kit_warm.position = SPLASH_WARM_AT
 	if kit_hot: kit_warm.draw_now()
-	else: kit_warm.finished.connect(_kit_warmed)
+	else:
+		kit_warm.step = PierKitWarmup.steps_done
+		kit_warm.finished.connect(_kit_warmed)
 	if not splash_fx: return
 	splash_scene = load(SPLASH_SCENE) as PackedScene
 	ring_material = FishingPresentation.landing_ring_material()

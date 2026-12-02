@@ -72,6 +72,8 @@ const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
+## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
+const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const OCCLUSION_COLOR := "#E7F0DF" # Existing scene BG_COLOR(.906, .941, .875), opaque RGB.
 const AREA_REFRESH_SECONDS := 0.8
@@ -277,6 +279,15 @@ func _ready() -> void:
 	_start_claims()
 	# C-352: the parcel's shaders compile while the map shows, not when a farm first opens (an install's first entry).
 	FarmWarmup.start()
+	# C-376: then the pier's fishing kit (packages with the pier), drawn only while the map is quiet (_kit_warm_idle).
+	if _own_farm_entry():
+		var kit_warm := PierKitWarmup.start(self, _kit_warm_idle)
+		if kit_warm != null: _camera.camera_changed.connect(kit_warm.touched)
+
+## C-376: the pier's kit warm-up may draw (under GLES3 a step builds its program in its own frame): the map shows with
+## nothing opening, travelling or over it.
+func _kit_warm_idle() -> bool:
+	return not _suspended and not _gated and not _opening and not _traveling() and _profile == null
 
 ## Isolated test builds skip Net's boot. Internal and release packages reload the saved account token
 ## (`sensen/dynamic_farm/account_restore`); there is no guest sign-in any more (C-146).
