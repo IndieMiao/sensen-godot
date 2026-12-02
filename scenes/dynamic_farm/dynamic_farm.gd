@@ -67,6 +67,15 @@ const PROFILE_LAYER := 25
 ## Development only: keep the own-parcel farm on the device instead of the C-31 server.
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const SPEED := 3.75
+## C-288 (G05): the camera's zoom (its width over the normal view's). Pinching in stops at ZOOM_IN_MIN; pinching out
+## goes at least to ZOOM_OUT_NEAR (the limit before C-288) and on until the whole yard (the core cells) fits on the
+## screen around the current view's middle, inside YARD_FIT_SIDE_PX at the sides and the top bar or YARD_FIT_BOTTOM_PX
+## (whichever is taller) at the top and bottom, never past ZOOM_OUT_CAP.
+const ZOOM_IN_MIN := 0.8
+const ZOOM_OUT_NEAR := 1.4
+const ZOOM_OUT_CAP := 12.0
+const YARD_FIT_SIDE_PX := 16.0
+const YARD_FIT_BOTTOM_PX := 150.0
 ## Background cloud drift in screen widths per second; negative drifts left. A group
 ## crosses a 1080-pixel-wide screen in about 100 s.
 const CLOUD_DRIFT := 0.01
@@ -156,6 +165,8 @@ var _movement := Vector2.ZERO
 var _focus := Vector3.ZERO
 var _zoom := 1.0
 var _normal_size := 7.2
+## C-288: the core cells' corners along the camera's right and up axes: Rect2 (x: right, y: up), computed once.
+var _yard_span: Variant = null
 var _avatar_loaded := false
 var _ready_sent := false
 var _failed := false
@@ -726,6 +737,7 @@ func begin_placement(type := "") -> bool:
 		start.rotation if start != null else 0)
 	_placement.confirmed.connect(_on_place_confirmed)
 	_placement.cancelled.connect(cancel_placement)
+	_placement.camera_gesture.connect(camera_gesture)
 	_placing_name.text = Building.kind(type).name
 	_placing_chip.visible = true
 	_refresh_build()
@@ -746,8 +758,9 @@ func cancel_placement() -> void:
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
 ## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
 func _walk_blocked(obstacles: Dictionary, farm := {}) -> Dictionary:
+	# C-307: with the yard's refreshed stones, twigs and trees.
 	return Building.solid(_plan.core_obstacles.layout, obstacles).merged(_walk.reserved) \
-		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm))
+		.merged(ParcelFarm.building_cells(farm if not farm.is_empty() else _farming.farm)).merged(_farming.wild_solid_cells())
 
 ## Building.reason's `taken` and `walk_blocked` with every core obstacle cleared (C-175: what clearing would allow).
 func _cleared(farm := {}) -> Dictionary:
@@ -928,6 +941,7 @@ func begin_move(id: int) -> bool:
 		_walk_blocked(obstacles, farm), Building.at_of(b), _cleared(farm), int(b.rotation))
 	_placement.confirmed.connect(_on_move_confirmed)
 	_placement.cancelled.connect(cancel_placement)
+	_placement.camera_gesture.connect(camera_gesture)
 	_placing_name.text = Building.kind(type).name
 	_placing_chip.visible = true
 	_refresh_build()
@@ -1632,6 +1646,67 @@ func _place_camera() -> void:
 	CameraRules.place(_camera,_focus + shake)
 	CameraRules.fit_ground_depth(_camera, Cliff.LOWEST_Y, 5.0)
 
+## C-288 (G05): the zoom changed by `factor` (a pinch's ratio; over 1 out), about the screen's middle.
+func zoom_by(factor: float) -> void:
+	_zoom = clampf(_zoom * factor, ZOOM_IN_MIN, maxf(_zoom, zoom_out_limit()))
+	_overview = false
+	_place_camera()
+
+## C-288 (G05): two fingers in the placement preview: zoomed by `factor` about `from` (the fingers' middle), then the
+## ground under `from` follows the fingers to `to`.
+func camera_gesture(from: Vector2, to: Vector2, factor: float) -> void:
+	if _camera == null: return
+	var plane := Plane(Vector3.UP, 0.0)
+	var before = plane.intersects_ray(_camera.project_ray_origin(from), _camera.project_ray_normal(from))
+	_zoom = clampf(_zoom * factor, ZOOM_IN_MIN, maxf(_zoom, zoom_out_limit()))
+	_overview = false
+	_place_camera()
+	var after = plane.intersects_ray(_camera.project_ray_origin(to), _camera.project_ray_normal(to))
+	if before is Vector3 and after is Vector3:
+		_focus += (before as Vector3) - (after as Vector3)
+		_focus.y = 0.0
+		_place_camera()
+
+func zoom() -> float: return _zoom
+
+## C-288 (G05): how far out a pinch may go from the current view's middle: ZOOM_OUT_NEAR, or the zoom that shows the
+## whole yard around it (see ZOOM_OUT_CAP).
+func zoom_out_limit() -> float:
+	if _camera == null or _data.is_empty(): return ZOOM_OUT_NEAR
+	if _yard_span == null: _yard_span = _yard_extent()
+	var span: Rect2 = _yard_span
+	if span.size == Vector2.ZERO: return ZOOM_OUT_NEAR
+	var right := _camera.global_basis.x
+	var up := _camera.global_basis.y
+	var mid := Vector2(_focus.dot(right), _focus.dot(up))
+	var half := Vector2(maxf(span.end.x - mid.x, mid.x - span.position.x), maxf(span.end.y - mid.y, mid.y - span.position.y))
+	var view := get_viewport().get_visible_rect().size
+	var pad_y := maxf(top_bar_bottom(), YARD_FIT_BOTTOM_PX)
+	var usable := Vector2(maxf(view.x - 2.0 * YARD_FIT_SIDE_PX, 48.0), maxf(view.y - 2.0 * pad_y, 48.0))
+	# Orthographic, width kept: `size` metres span view.x pixels, so a pixel is size / view.x metres both ways.
+	var size := maxf(2.0 * half.x * view.x / usable.x, 2.0 * half.y * view.x / usable.y)
+	return clampf(size / _normal_size, ZOOM_OUT_NEAR, ZOOM_OUT_CAP)
+
+## The core cells' corners along the camera's right and up axes (the whole grid when it has no core).
+func _yard_extent() -> Rect2:
+	var right := _camera.global_basis.x
+	var up := _camera.global_basis.y
+	var cell_m: float = _data.cell_m
+	var low := Vector2(INF, INF)
+	var high := -low
+	var cells: Array = []
+	for cell: Vector2i in _data.by_cell:
+		if _data.by_cell[cell].zone == "core": cells.append(cell)
+	if cells.is_empty(): cells = _data.by_cell.keys()
+	for cell: Vector2i in cells:
+		var middle: Vector3 = _walk.point(cell)
+		for corner: Vector3 in [Vector3(-0.5, 0, -0.5), Vector3(0.5, 0, -0.5), Vector3(-0.5, 0, 0.5), Vector3(0.5, 0, 0.5)]:
+			var p := middle + corner * cell_m
+			var q := Vector2(p.dot(right), p.dot(up))
+			low = low.min(q)
+			high = high.max(q)
+	return Rect2(low, high - low) if low.x <= high.x else Rect2()
+
 func set_review_overview(enabled: bool) -> void:
 	# Review-only capture hook. Normal interaction retains the existing player-scale camera.
 	if not _ready_sent: return
@@ -1661,10 +1736,7 @@ func _build_ui() -> void:
 	_controls = Controls.new()
 	_canvas.add_child(_controls)
 	_controls.movement_changed.connect(func(value: Vector2): _movement = value)
-	_controls.zoom_changed.connect(func(factor: float):
-		_zoom = clampf(_zoom*factor,0.8,1.4)
-		_overview = false
-		_place_camera())
+	_controls.zoom_changed.connect(zoom_by)
 	_controls.tapped.connect(_on_tapped)
 	_controls.recenter_requested.connect(func():
 		if _actor != null:

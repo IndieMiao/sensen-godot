@@ -36,6 +36,9 @@ export interface DeletionRecord {
   apple_revocation: 'pending' | 'n/a' | 'revoked' | 'failed';
 }
 
+/** 账号头像图（C-322）：校验过的 PNG 原始字节。 */
+export interface UserAvatar { png: Buffer; sha256: string; updated_at: number }
+
 export type SaveCodeOutcome = { kind: 'saved' } | { kind: 'cooldown'; retry_after_ms: number };
 export type ConsumeCodeOutcome = 'ok' | 'invalid' | 'expired' | 'locked';
 export interface TokenRow { id: string; player_id: string; token_hash: string; last_used_at: number }
@@ -105,6 +108,9 @@ export interface Store extends RealtimePersistence {
   /** 删账号：用户行、账号玩家及其农场 / token / 命令 / 快照 / 联机状态全部级联；写墓碑。 */
   deleteUser(userId: string, tombstone: DeletionRecord): Promise<boolean>;
   deletion(userId: string): Promise<DeletionRecord | null>;
+  /** 账号头像图（C-322）：每个账号只留一张，新的覆盖旧的；删号随账号一起删。账号不存在时抛 Error('NO_ACCOUNT')。 */
+  putUserAvatar(userId: string, avatar: UserAvatar): Promise<void>;
+  userAvatar(userId: string): Promise<UserAvatar | null>;
 
   farmByOwner(ownerId: string): Promise<FarmRow | null>;
   createFarm(args: {

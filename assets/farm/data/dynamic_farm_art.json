@@ -71,5 +71,15 @@
     "wool": {"model": "res://assets/dynamic_farm/sheep_pen/wool.glb", "scale": 1.0,
       "lay": {"from_m": 0.3, "toss_m": 0.35, "rise_m": 0.15, "fall_s": 0.5, "bounce_m": 0.04, "bounce_s": 0.2}}
   },
-  "pickup": {"reach_m": 1.2, "hop_m": 0.25, "flight_s": 0.35, "shrink": 0.6, "chest_m": 0.9}
+  "pickup": {"reach_m": 1.2, "hop_m": 0.25, "flight_s": 0.35, "shrink": 0.6, "chest_m": 0.9},
+  "regrowth": {
+    "_note": "C-307: the yard's refreshed things (dynamic_farm.json regrow.kinds), drawn from 499-art-inventory.json models. Placeholders from the yard and grove models until SEN-C-308's regrowth models are merged. fit: the model's footprint as a share of the cell, turned freely (as the yard's props); scale: a plain scale in quarter turns (as the yard's trees). A model is picked, turned and sized from its cell alone.",
+    "weed": { "ids": ["wild_pz_foot_leafy", "wild_pz_grass_24"], "fit": [0.76, 0.95] },
+    "grass": { "ids": ["wild_pz_grass_24"], "fit": [1.05, 1.2] },
+    "sapling": { "ids": ["wild_pz_pine_03"], "scale": [0.16, 0.2] },
+    "tree_small": { "ids": ["wild_pz_pine_03"], "scale": [0.36, 0.42] },
+    "tree_big": { "ids": ["wild_pz_pine_03"], "scale": [0.6, 0.7] },
+    "stone": { "ids": ["wild_pz_rock_13", "wild_pz_softrock_10"], "fit": [0.76, 0.95] },
+    "twig": { "ids": ["wild_pz_bush_05"], "fit": [0.5, 0.62] }
+  }
 }

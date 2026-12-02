@@ -10,7 +10,8 @@ import type { PlayerRow } from '../http/store.js';
 import { EVENTS, farmCommandEvents } from '../analytics/events.js';
 import { NO_ANALYTICS, type Analytics } from '../analytics/mixpanel.js';
 import { energyOf } from './energy.js';
-import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, welcome, withEconomy } from './farm.js';
+import { applyFarmCommands, emptyFarm, grant, parseFarmCommands, rebaseFarm, retireDraftBuildings, settleFarm, welcome, withEconomy } from './farm.js';
+import { parseYard } from './regrow.js';
 import { castView } from './fishing.js';
 import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
@@ -78,12 +79,14 @@ function parseBbox(raw: unknown): [number, number, number, number] | null {
  * 到点的空格抽上单子、过期的换掉，抽到的和下一条命令补位抽到的是同一张）；C-202 之前的旧牛棚拆掉退还（C-209，retireDraftBuildings，
  * 进入时写回）。只补显示，不写回。
  * C-241：水里那一竿到咬钩时刻之前不带 rarity 和 seed（fishing.ts castView），客户端到咬钩时再读一次拿到。
+ * C-307：资源刷新和空耕地退回也补到现在（settleFarm，和下一条命令开头补到的一样）。
  */
-const farmView = (rules: ParcelRules, farm: OwnedParcel['farm'], at: number) => {
-  const f = withEconomy(farm);
+const farmView = (rules: ParcelRules, p: OwnedParcel, at: number) => {
+  const f = withEconomy(p.farm);
   retireDraftBuildings(rules, f);
   f.energy = energyOf(rules, f, at);
   settleBoard(rules, f, at);
+  settleFarm(rules, f, at, p.parcel_id, p.claimed_at);
   if (f.fishing !== undefined) f.fishing = castView(f.fishing, at);
   return f;
 };
@@ -94,7 +97,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   const castSeed = deps.castSeed ?? randomCastSeed;
   const parcelView = (p: OwnedParcel) => ({
     community_id: p.community_id, layer: p.layer, parcel_id: p.parcel_id, dataset_version: p.dataset_version,
-    center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p.farm, now()),
+    center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p, now()),
   });
   /** 认领、进入、地块内命令用它：装上即建号打开时游客也能写自己的地块；关着时与其它写接口一样要账号。 */
   const parcelWriter: Auth['writer'] = !deps.guestWrites ? writer : async (req, reply) => {
@@ -205,12 +208,17 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
    * C-151：同一次写入里补上还没发过的一次性补发（grant：井的蓝图和水桶），每个农场只发一次。
    * gift 是这次进入发的全部物品（首次进入的赠品加补发），什么都没发为 {}；granted 仍只表示首次进入的赠品。
    * C-209：同一次写入里拆掉 C-202 之前的旧牛棚并退还（retireDraftBuildings），退的东西不算进 gift。
+   * C-307：请求体可带 yard（院子格局，regrow.ts）：和这次写入后认领所在的数据集一致（dataset_version 就是它）时存进存档，
+   * 和存档里的不一样才换；同一次写入里把资源刷新和空耕地退回补到现在（settleFarm）。不成形的 yard 400 SCHEMA。
    */
   app.post('/v1/parcels/mine/enter', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
     const p = await parcelWriter(req, reply);
     if (!p) return;
-    const want = (req.body as { dataset_version?: unknown } | undefined | null)?.dataset_version;
+    const body = req.body as { dataset_version?: unknown; yard?: unknown } | undefined | null;
+    const want = body?.dataset_version;
     if (want !== undefined && (typeof want !== 'string' || want.length > 128)) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    const yard = body?.yard === undefined ? undefined : parseYard(body.yard);
+    if (yard === null || (yard && want === undefined)) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
     let rebased = null as { from: string; buildings: number; cleared: number; tilled: number; crops: number } | null;
     let gift: Record<string, number> = {};
@@ -231,7 +239,15 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       if (gifted) for (const [id, n] of Object.entries(deps.rules.welcome_gift)) gift[id] = (gift[id] ?? 0) + n;
       const topped = grant(deps.rules, gifted ?? farm, at);
       if (topped) for (const [id, n] of Object.entries(topped.gift)) gift[id] = (gift[id] ?? 0) + n;
-      const next = topped?.state ?? gifted;
+      // C-307：格局按这次的数据集存；刷新和空耕地退回补到现在。
+      const settled = withEconomy(topped?.state ?? gifted ?? farm);
+      let regrown = false;
+      if (yard && dataset === want && JSON.stringify(settled.yard) !== JSON.stringify(yard)) {
+        settled.yard = yard;
+        regrown = true;
+      }
+      if (settleFarm(deps.rules, settled, at, parcel.parcel_id, parcel.claimed_at)) regrown = true;
+      const next = regrown ? settled : topped?.state ?? gifted;
       return next || rebased || tookDown ? { farm: next ?? farm, dataset_version: dataset, granted: Boolean(gifted) } : null;
     }, at);
     if (out.kind === 'no_parcel') return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
@@ -252,7 +268,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const commands = parseFarmCommands(b?.commands);
     if (!Number.isInteger(b?.base_version) || !commands) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
     const at = now();
-    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel) => applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed }), at);
+    const out = await deps.store.updateFarm(p.id, b!.base_version as number, (farm, parcel) => applyFarmCommands(deps.rules, farm, commands, at,
+      { parcel_id: parcel.parcel_id, cast_seed: castSeed, claimed_at: parcel.claimed_at }), at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
     switch (out.kind) {
