@@ -5,7 +5,7 @@
  *
  *   cd server && PORT=3975 GIT_SHA=$(git rev-parse HEAD) pnpm exec tsx tools/dynamicfarm_qa_server.ts
  *
- * Env: PARCEL_GEOMETRY=0 skips the C-37 parcel geometry checks (default on: needs the dataset host); PORT (default 3975, on 127.0.0.1 only); GIT_SHA (shown by /v1/healthz); GOOGLE_CLIENT_IDS as in src/index.ts
+ * Env: PARCEL_GEOMETRY=0 skips the C-37 parcel geometry checks and the C-354 yard props (default on: needs the dataset host); PORT (default 3975, on 127.0.0.1 only); GIT_SHA (shown by /v1/healthz); GOOGLE_CLIENT_IDS as in src/index.ts
  * (the OAuth Web client ids Android asks ID tokens for; unset: the same default as the real server, empty: Google
  * sign-in off). Google sign-in also needs this machine to reach Google's public keys. Prints QA_SERVER_READY once
  * listening; stop it with `kill <its PID>`.
@@ -32,6 +32,7 @@ import { loadParcelRules } from '../src/parcels/rules.js';
 import { loadStarterZones } from '../src/parcels/starter_zone.js';
 import { loadParcelOnline } from '../src/parcels/online.js';
 import { loadParcelDatasets, ParcelGeometrySource } from '../src/parcels/geometry.js';
+import { loadYardRecipe } from '../src/parcels/yard.js';
 import { googleIdJwksFetcher } from '../src/accounts/google_token.js';
 import { CachedJwks } from '../src/accounts/firebase_token.js';
 import type { Mailer } from '../src/accounts/mailer.js';
@@ -70,12 +71,15 @@ const parcelRules = loadParcelRules(CONTENT_DIR);
 const geometry = process.env.PARCEL_GEOMETRY === '0' ? undefined
   : new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(`QA_GEOMETRY ${line}`) });
 geometry?.warm();
+// C-374: with geometry on, the parcel routes also lay out each yard's props (C-354) and need the same recipe as the real
+// server (dynamic_farm_yard.json); without it they refuse to start.
+const yardRecipe = geometry ? loadYardRecipe(CONTENT_DIR) : undefined;
 
 const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
   pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
-  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry },
+  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe },
 });
 app.addHook('onResponse', async (req, reply) => { console.log(`QA_REQ ${req.method} ${req.url.split('?')[0]} ${reply.statusCode}`); });
 await app.listen({ port: Number(process.env.PORT ?? 3975), host: '127.0.0.1' });
