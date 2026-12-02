@@ -5,7 +5,8 @@ extends SceneTree
 ## NOT Mapbox and not a phone. What it shows is where each part lands and how it turns against the farm's cells.
 ##   01_tilted.png  the parcel at a tilted map-like view, tier 3 base, cottage, coop, barn (turned), sheep pen
 ##   02_top.png     straight down, north up: the farm's core cells (thin green) and each building's footprint (red) under
-##                  the parts; the parts must sit on their footprints and the base must cover the core's box
+##                  the parts; the parts must sit on their footprints (C-355: grown up to building_scale) and the base on
+##                  core cells only (tools/dev/dynamic_farm/map_miniature_plan.gd draws the bases on irregular parcels)
 ##   03_tiers.png   the same parcel's three bases side by side (tier 1, 2, 3), no buildings
 ##   parts.json     the parts as sent (model, lng, lat, yaw, scale, lift)
 ##   curl -o farm.json https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r8-ce232c99c9c8/farms/p-0132028.json
@@ -45,7 +46,7 @@ func _run() -> void:
 	var origin: Array = parts[0]
 	var group := _assemble(parts, origin)
 	_cells(farm, frame, origin)
-	_footprints(frame, origin)
+	_footprints(frame, origin, parts[parts.size() - YARD.size()][5])
 	camera.position = Vector3(-30, 38, 48); camera.look_at(Vector3(0, 0, 0)); camera.fov = 40
 	await _shot("01_tilted.png")
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL; camera.size = 62
@@ -91,12 +92,11 @@ func _cells(farm: Dictionary, frame: Dictionary, origin: Array) -> void:
 	var node := MeshInstance3D.new(); node.name = "Cells"; node.mesh = mesh; world.add_child(node)
 
 ## Each sample building's footprint on the grid, raised to the deck: the part must stand on it.
-func _footprints(frame: Dictionary, origin: Array) -> void:
+func _footprints(frame: Dictionary, origin: Array, deck: float) -> void:
 	var mesh := ImmediateMesh.new()
 	var mat := StandardMaterial3D.new(); mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; mat.albedo_color = Color("#D2493F")
 	mat.no_depth_test = true
 	mesh.surface_begin(Mesh.PRIMITIVE_LINES, mat)
-	var deck: float = Minis.BASE_DECK * minf(frame.box[2] - frame.box[0], frame.box[3] - frame.box[1]) * frame.cell / Minis.BASE_UNITS
 	for b in YARD:
 		var size := Vector2(b[5], b[4]) if int(b[3]) % 2 else Vector2(b[4], b[5])
 		_square(mesh, frame, origin, b[1] - size.x * 0.5, b[2] - size.y * 0.5, b[1] + size.x * 0.5, b[2] + size.y * 0.5, deck + 0.05)
