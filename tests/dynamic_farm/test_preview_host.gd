@@ -1,6 +1,7 @@
 extends SceneTree
 const Host:=preload("res://scenes/dynamic_farm/dynamic_farm_host.tscn")
 const RouterFixture:=preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
 class View extends Node3D:
 	signal preview_ready(summary:Dictionary)
 	signal preview_error(message:String)
@@ -8,6 +9,8 @@ class View extends Node3D:
 	var args:Dictionary={}
 	var fail:=false
 	var paused:=false
+	## C-289: still reading its save after it is up (dynamic_farm.loading()); only on a fixture that has it.
+	var still_loading:=false
 	func setup(value:Dictionary) -> void:args=value
 	func _ready() -> void:
 		if fail:preview_error.emit("Preview fixture failure.")
@@ -45,6 +48,11 @@ func verify(value:bool,label:String) -> void:
 	print("PASS " if value else "FAIL ",label)
 func _factory() -> Node3D:
 	var v:=View.new();v.fail=_fixture_fail;return v
+## A View that also tells the host it is still loading after it is up (C-289).
+class LoadingView extends View:
+	func loading() -> bool:return still_loading
+func _loading_factory() -> Node3D:
+	var v:=LoadingView.new();v.still_loading=true;return v
 func args() -> Dictionary:
 	return {"dataset":"sf-dynamic-farm-20261118-r4","block_id":"p-A","preview_only":true,"farm":{"schema":4,"dataset_version":"sf-dynamic-farm-20261118-r4","selection_unit":"parcel","block_id":"p-A"},"return_context":{"zoom":18.5}}
 ## C-168: the parcel is built only once Android has made the opaque surface the map asked for, and its loading limit
@@ -66,7 +74,8 @@ func _surface_checks(router:Node) -> void:
 	Engine.register_singleton("GodotMap",plugin)
 	var host=Host.instantiate();host.view_factory=_factory;host.setup(args());router.top=host;root.add_child(host)
 	verify(host._state=="loading" and not is_instance_valid(host._view),"C-168: no parcel is built while Android still has the old surface")
-	verify(host._panel.visible and not host._retry.visible,"C-168: waiting for the surface shows loading, without Retry")
+	verify(is_instance_valid(host._loading) and not host._panel.visible and not host._retry.visible,
+		"C-168: waiting for the surface shows loading (C-289: the loading layer), without Retry")
 	for frame in 8:
 		if host._state!="loading":break
 		await process_frame
@@ -88,17 +97,47 @@ func _surface_checks(router:Node) -> void:
 	verify(farm.loading_timed_out(1.0),"C-168: past 15 s of drawn frames the scene still gives up")
 	farm.free()
 
+## C-289: the host's loading layer: AppRouter's look (English, on the backdrop it was opened with) from the host's first
+## frame until the parcel is up and its save read; it takes the touches meanwhile.
+func _loading_checks(router:Node) -> void:
+	var host=Host.instantiate();host.view_factory=_loading_factory
+	var with_backdrop:=args();with_backdrop[LoadingLayer.BACKDROP]=Color("E7F0DF")
+	host.setup(with_backdrop);router.top=host;root.add_child(host)
+	var layer:CanvasLayer=host._loading
+	verify(is_instance_valid(layer) and layer.english and layer.backdrop==Color("E7F0DF") and layer.layer==120,
+		"C-289: the host's loading layer is AppRouter's, in English, on the colour it was opened with")
+	verify(host._state=="ready" and host._loading==layer,"C-289: up but still reading its save: the loading layer stays")
+	await process_frame
+	verify(host._loading==layer and layer.progress.visible and layer.progress.indeterminate,"C-289: and keeps moving")
+	host.suspend()
+	verify(not layer.visible and not layer.is_processing_input() and host._view.paused,"C-289: under a scene pushed over it, the layer neither shows nor takes touches")
+	host.resume()
+	verify(layer.visible and layer.is_processing_input() and not host._view.paused,"C-289: back, it shows again and the loading parcel goes on")
+	host._view.still_loading=false
+	await process_frame;await process_frame
+	verify(host._loading==null and (not is_instance_valid(layer) or not layer.is_inside_tree()),"C-289: its save read, the layer goes")
+	host._view.still_loading=true
+	host._open_view() # Retry builds again: the layer is back until it is up
+	verify(is_instance_valid(host._loading),"C-289: Retry shows the loading layer again")
+	host.queue_free();await process_frame
+	var plain=Host.instantiate();plain.view_factory=_loading_factory;plain.setup(args());router.top=plain;root.add_child(plain)
+	verify(plain._loading.backdrop==Color.TRANSPARENT,"C-289: opened without a backdrop, it stands on the paper and map picture")
+	plain.queue_free();await process_frame
+
 func _run() -> void:
 	var router:=Router.new();var real_router:=RouterFixture.install(root,router)
 	verify(root.get_node_or_null("AppRouter")==router,"fixture router is the one the host resolves")
 	var host=Host.instantiate();host.view_factory=_factory;host.setup(args());router.top=host;root.add_child(host)
 	verify(host._state=="ready","synchronous child ready is observed before returning from add_child")
 	verify(host._view.args.preview_only==true,"child is explicitly presentation-only")
+	verify(host._view.args.get(host.STAGED_BUILD)==true,"C-289: the child lays itself out off the main thread for the host")
+	verify(host._loading==null and not host._panel.visible,"C-289: the loading layer goes once the parcel is up")
 	var epoch:int=host._epoch
 	host.suspend();verify(host._view.paused,"suspend reaches the 3D child")
 	host.resume();verify(not host._view.paused,"resume restores this preview")
 	_fixture_fail=true;host._open_view()
 	verify(host._state=="error" and host._retry.visible,"synchronous error keeps a retry and return UI")
+	verify(host._loading==null and host._panel.visible,"C-289: an error takes the loading layer away for the panel")
 	host._ready_result({"dataset":args().dataset,"block_id":"p-A"},epoch)
 	verify(host._state=="error","late ready from replaced scene is ignored")
 	_fixture_fail=false;host._open_view();verify(host._state=="ready","retry builds a fresh preview")
@@ -123,6 +162,7 @@ func _run() -> void:
 	verify(next._state=="ready","C-43: configured next dataset release opens the preview")
 	next.queue_free();await process_frame
 	await _surface_checks(router)
+	await _loading_checks(router)
 	RouterFixture.restore(root,router,real_router)
 	print("PREVIEW HOST ",checked-failed,"/",checked)
 	quit(1 if failed else 0)
