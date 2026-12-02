@@ -1,7 +1,8 @@
 class_name UiBagSlot
 extends Control
 ## UI v3 bag slot (C-P5 / C-P6, C-105): a Ø72 `surface/slot` disc with the item's 48 icon and its count (`x20`,
-## `type/micro` in `text/primary`) at the bottom right, allowed 4 past the disc's edge. States: EMPTY, FILLED,
+## `type/micro` in `text/primary`) at the bottom right, inside the slot (C-358: its right edge on the slot's, no longer 4
+## past it, so a two-digit count in a panel's last column stays off the panel's edge). States: EMPTY, FILLED,
 ## SELECTED (a 3 `action/primary` ring, M-03), NEW (a Ø8 `badge/unread` dot), LOCKED (50 % and a 16 lock), ADD (a +).
 ## A tap on a filled slot emits `tapped(id)`; presses play M-01. Data in: `item` {id, icon, qty}.
 
@@ -15,7 +16,6 @@ const _DOT := 8.0
 const _LOCK := 16.0
 const _PLUS := 20.0
 const _PLUS_STROKE := 3.5
-const _QTY_OUT := 4.0
 
 var item := {}: set = set_item
 var state: State = State.EMPTY: set = set_state
@@ -35,6 +35,14 @@ func _init(item_ := {}) -> void:
 	_qty = UiKit.label("", UiTokens.STYLE_TYPE_MICRO, UiTokens.COLOR_TEXT_PRIMARY)
 	_qty.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_qty.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_qty.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	# C-358: anchored at the slot's bottom right, growing up and left, and fitted again whenever its size changes (its
+	# text, its theme): a slot built before it has its theme (the cottage's bag) measured it wrong and drew it up to 21
+	# past the slot, against the panel's edge.
+	_qty.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	_qty.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_qty.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_qty.minimum_size_changed.connect(_fit_qty)
 	add_child(_qty)
 	item = item_
 
@@ -45,7 +53,6 @@ func set_item(v: Dictionary) -> void:
 	var q := int(v.get("qty", 0))
 	_qty.text = "x%d" % q if q > 0 else ""
 	if state in [State.EMPTY, State.FILLED]: state = State.FILLED if not v.is_empty() else State.EMPTY
-	_layout_qty()
 	queue_redraw()
 
 func set_state(v: State) -> void:
@@ -76,18 +83,18 @@ func _set_ring(a: float) -> void:
 	queue_redraw()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_RESIZED: _layout_qty()
 	# A scroll container took over the drag: the lift is no tap.
 	if what == NOTIFICATION_SCROLL_BEGIN and _down:
 		_down = false
 		UiMotion.press(self, false)
 
-## The count's right edge 4 past the disc, its baseline on the disc's bottom.
-func _layout_qty() -> void:
-	if _qty == null: return
+## The count's box its own size, its right edge on the slot's and its baseline on the slot's bottom.
+func _fit_qty() -> void:
 	var s := _qty.get_combined_minimum_size()
-	_qty.size = s
-	_qty.position = Vector2(size.x + _QTY_OUT - s.x, size.y - s.y)
+	_qty.offset_left = -s.x
+	_qty.offset_top = -s.y
+	_qty.offset_right = 0.0
+	_qty.offset_bottom = 0.0
 
 func _draw() -> void:
 	var c := size * 0.5

@@ -300,6 +300,31 @@ func _motion(pos: Vector2) -> InputEvent:
 	m.button_mask = MOUSE_BUTTON_MASK_LEFT
 	return m
 
+# ---------------------------------------------------------------- UiBagSlot
+
+## C-358: a slot built and filled before it has its theme (the cottage's bag builds its slots off the tree) puts its count
+## inside the slot once themed: its box its own size, its right edge on the slot's, its bottom on the slot's.
+func test_bag_slot_count_stays_inside_the_slot() -> void:
+	var slots := []
+	for qty in [1, 12, 120]:
+		var slot := UiBagSlot.new()
+		slot.item = {"id": "stone", "icon": null, "qty": qty}
+		slots.append(_host(slot))
+	await _settle()
+	for slot: UiBagSlot in slots:
+		var count: Label = slot._qty
+		var box := count.get_global_rect()
+		var own := slot.get_global_rect()
+		assert_vector(count.size).is_equal(count.get_combined_minimum_size())
+		assert_float(box.end.x).is_equal(own.end.x)
+		assert_float(box.end.y).is_equal(own.end.y)
+		assert_bool(own.encloses(box)).is_true()
+	assert_float(slots[1]._qty.size.x).is_greater(slots[0]._qty.size.x)   # x12 is wider than x1, grown to the left
+	slots[1].item = {"id": "stone", "icon": null, "qty": 1}
+	await _settle()
+	assert_float(slots[1]._qty.size.x).is_equal(slots[0]._qty.size.x)   # and fits again when the count shrinks
+	assert_float(slots[1]._qty.get_global_rect().end.x).is_equal(slots[1].get_global_rect().end.x)
+
 # ---------------------------------------------------------------- UiCommandButton
 
 func _signals(b: UiCommandButton) -> Array:

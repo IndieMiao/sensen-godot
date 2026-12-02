@@ -1077,9 +1077,11 @@ func open_cottage() -> void:
 	if reached != "ok" or _suspended: return
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null: return
+	# C-353: the bag's blueprint pictures drawn as the farm's book draws them (cell_m); C-358: its materials named by the
+	# farm's own table (item_names).
 	var room: Node = router.push_instance(COTTAGE, {"store": _farming.store, "parcel_id": _data.block_id, "farm": _farming.farm,
 		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0),
-		"cell_m": _walk.cell_m})   # C-353: the bag's blueprint pictures drawn as the farm's book draws them
+		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
 
 func show_house() -> void:
