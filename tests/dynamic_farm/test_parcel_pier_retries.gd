@@ -14,12 +14,7 @@ func _run() -> void:
 	_clean()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
-	var slow := int(OS.get_environment("PARCEL_PIER_FRAME_MS"))
-	if slow > 0:
-		var frames := SlowFrames.new()
-		frames.ms = slow
-		root.add_child(frames)
-		print("slow frames: +%d ms each" % slow)
+	_slow_frames()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	await _missed_clock_ahead(true)

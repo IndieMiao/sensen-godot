@@ -132,6 +132,41 @@ func _until(done: Callable, budget_s: float, each := Callable()) -> void:
 		await process_frame
 		played += root.get_process_delta_time()
 
+## C-361: for a reel that must get away, the band kept on the half of the gauge away from the fish: held (rising to the
+## top) while the fish is in the lower half, let go (sinking to the bottom) while it is in the upper half. Holding only
+## while the fish is below the band, as these tests did, can land it: the bar pinned at an end, a fish turning near that
+## end stays inside a tier-1 band (0.34 wide) long enough — about 1 seed in 120 with the input read every step, about 1
+## in 25 when a frame plays several steps on one input (CI's slower frames). The cast's seed comes from the save's clock,
+## so it is another every run: the escaped reels failed now and then on CI. _away_checks: this input never lands one.
+static func away_from(model: Dictionary) -> bool:
+	return float(model.get("fish", 0.5)) < 0.5
+
+## Seeds per tier for _away_checks.
+const AWAY_SEEDS := 128
+
+## C-361: away_from lets a plain reel on every tier get away with the Starter Rod (the pier tests' rod), on AWAY_SEEDS
+## seeds from the cast's rule, its input read every step or once per frame of the most steps a frame plays (the capped
+## process delta, SlowFrames).
+func _away_checks() -> void:
+	var f: Dictionary = ParcelFarm.rules().fishing
+	var step_s := float(f.reel.step_ms) / 1000.0
+	var most := ceili(float(Engine.max_physics_steps_per_frame + 1) / Engine.physics_ticks_per_second / step_s)
+	for rarity: String in f.reel.tiers:
+		var tier := Fishing.reel_tier(f, int(rarity), Fishing.rod_of(f, "rod_starter"))
+		for every: int in [1, most]:
+			var landed := 0
+			var top := 0.0
+			for i in AWAY_SEEDS:
+				var s := Fishing.initial(f, Fishing.cast_seed(PARCEL, T0 + i * 7919, 2 + i))
+				var held := false
+				while s.outcome == "playing":
+					if int(s.step) % every == 0: held = away_from(s)
+					Fishing.step(f, s, held, tier)
+					top = maxf(top, float(s.progress))
+				if s.outcome != "escaped": landed += 1
+			_check(landed == 0, "C-361: tier %s, the input read every %d step(s): the band kept away, all %d reels get away (%d landed, progress at most %.2f)"
+				% [rarity, every, AWAY_SEEDS, landed, top])
+
 ## The save's read in game time at most: READ_TRIES tries, each after up to SETTLE_FRAMES frames (each at most the capped
 ## delta, max_physics_steps_per_frame + 1 physics steps) and READ_RETRY_S apart, and the gift's reply.
 func _read_s() -> float:
@@ -227,16 +262,21 @@ func _clean() -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 
-func _run() -> void:
-	_clean()
-	_start = Time.get_ticks_msec()
-	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+## With PARCEL_PIER_FRAME_MS set, every frame sleeps that long (SlowFrames): a loaded machine's slow frames.
+func _slow_frames() -> void:
 	var slow := int(OS.get_environment("PARCEL_PIER_FRAME_MS"))
 	if slow > 0:
 		var frames := SlowFrames.new()
 		frames.ms = slow
 		root.add_child(frames)
 		print("slow frames: +%d ms each" % slow)
+
+func _run() -> void:
+	_clean()
+	_start = Time.get_ticks_msec()
+	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	_slow_frames()
+	_away_checks()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
@@ -461,10 +501,10 @@ func _escaped_reel() -> void:
 	_check(pier.panel.phase == "hook" and not pier.panel._sure, "escaped: a plain bite (%s)" % pier.panel.phase)
 	pier.panel._action()
 	var lines := {}
-	# The reel played the wrong way every frame (held while the fish is below the bar, let go while above): it gets away.
+	# The band kept away from the fish every frame (away_from, C-361): it gets away whatever the cast's seed.
 	var against := func() -> void:
 		var m: Dictionary = pier.panel.model
-		if pier.panel.phase == "playing" and m.has("fish"): pier.panel.held = float(m.fish) < float(m.bar)
+		if pier.panel.phase == "playing" and m.has("fish"): pier.panel.held = away_from(m)
 		if pier.panel.phase == "settling": lines[pier.panel._status.text] = true
 	await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, against)
 	var P = pier.panel
