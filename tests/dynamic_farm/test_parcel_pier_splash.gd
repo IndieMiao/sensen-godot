@@ -11,10 +11,11 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-359: warm() draws both parts unseen for a couple of frames, then stops (a later play() is as ever); the pier warms one
 ## emitter and one landing ring on the way in, then hands every cast the scene and ring material it holds, so their shaders
 ## outlive each cast; a pier with its splash off (a measurement's control) does none of it.
-## C-368: the pier holds one kit (the rod's, line's and every oval's material and the ovals' sphere), draws it unseen on the
-## way in one kind a frame, then lets the drawing go; every cast is built from that kit's very objects. A presentation with
-## no kit builds its own, and the kit's are the same materials. The fishing spots (on a worker from the way in) and the walk
-## field (flat grid, kept for the same start) are the old search's exactly, and so is every cast's plan.
+## C-368: the pier holds one kit (the rod's, line's and every oval's material and the ovals' sphere), draws it unseen once
+## ready, one shader at a time, then lets the drawing go; it builds the next cast's
+## presentation ahead, hidden, and every cast is built from that kit's very objects. A presentation with no kit builds its
+## own, and the kit's are the same materials. The fishing spots (on a worker from the way in), the walk field (flat grid,
+## searched only as far as a tap needs, kept for the same start) and every cast's plan are the old search's exactly.
 ## Off by default: a FishingPresentation elsewhere (P0's pond, Journey, remote players) has no splash.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_splash.gd
 
@@ -145,6 +146,8 @@ func _kit_alone() -> void:
 		oval.roughness = 0.65
 		ovals_same = ovals_same and kit.ovals.has(role) and _same_resource(kit.ovals[role], oval)
 	_check(ovals_same, "kit: each of the 8 ovals' materials is a cast's own, in its colour")
+	_check(kit.ovals.values().all(func(m: StandardMaterial3D) -> bool: return not m.vertex_color_use_as_albedo),
+		"kit: the ovals draw no vertex colour (GlesAlbedo leaves them as they are)")
 	var sphere := SphereMesh.new()
 	sphere.radius = 1
 	sphere.height = 2
@@ -185,21 +188,41 @@ func _kit_warm() -> void:
 			and (role in ["Rod", "FishingLine"] or piece.mesh == kit.sphere)
 	_check(warm != null and right, "kit: on the way in, the kit's own materials wait in front of the camera, far under a pixel (ovals on its sphere, casting shadows)")
 	_check(pieces.all(func(n: Node3D) -> bool: return not n.visible), "kit: none drawn in the frame the pier comes in")
-	var order: Array = []
-	var shown := {}
+	_check(not is_instance_valid(pier.next_view), "kit: no next presentation built in the frame the pier comes in")
+	# Nothing drawn and nothing built ahead while the save is still being read (V-1325: the way in's frames stay as they were).
+	var early := 0
 	var gone: WeakRef = weakref(warm)
-	for i in 8:
+	var gap: int = pier.KIT_WARM_GAP
+	await process_frame
+	while pier._reading or pier.busy or pier.farm.is_empty():
+		if pieces.any(func(n: Node3D) -> bool: return n.visible) or is_instance_valid(pier.next_view): early += 1
 		await process_frame
-		if gone.get_ref() == null: break
+	_check(early == 0, "kit: nothing drawn or built ahead before the pier is ready (%d frames)" % early)
+	var order: Array = []
+	var at_frame: Array = []
+	var shown := {}
+	var built_at := -1
+	for i in 60:
+		await process_frame
+		if built_at < 0 and is_instance_valid(pier.next_view): built_at = i
+		if gone.get_ref() == null: continue
 		var now: Array = []
 		for piece in pieces:
 			if piece.visible and not shown.has(piece.name):
 				shown[piece.name] = true
 				now.append(str(piece.name))
-		if not now.is_empty(): order.append("+".join(now) if now.size() < 8 else "ovals")
-	_check(order == ["Rod", "FishingLine", "ovals"], "kit: drawn one kind a frame, rod, line, ovals (%s)" % [order])
+		if not now.is_empty():
+			now.sort()
+			order.append(now)
+			at_frame.append(i)
+	var ovals: Array = kit.ovals.keys()
+	ovals.sort()
+	_check(order == [["Rod"], ovals, ["FishingLine"]] and at_frame.size() == 3 and at_frame[1] - at_frame[0] == gap and at_frame[2] - at_frame[1] == gap,
+		"kit: once ready, one shader every %d frames: the rod, the ovals, the line (%s at %s)" % [gap, order, at_frame])
 	_check(gone.get_ref() == null, "kit: then the drawing goes")
 	_check(pier.fishing_kit.rod == kit.rod and is_instance_valid(kit.rod), "kit: the pier still holds the same kit")
+	_check(built_at >= 0 and is_instance_valid(pier.next_view) and not pier.next_view.visible and pier.next_view._built
+		and _built_from_kit(pier.next_view, kit), "kit: the next cast's presentation is built ahead from the kit, hidden (frame %d)" % built_at)
 	await _until_read(pier)
 	_walk_same(pier)
 	await _drop(pier)

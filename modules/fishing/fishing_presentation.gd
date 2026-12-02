@@ -126,6 +126,7 @@ var _fx_at := Vector3.INF
 ## This cast was reeled (playing), so its settling still fights; a missed bite's settling does not.
 var _fx_fought := false
 var _voices: Array[AudioStreamPlayer] = []
+var _built := false
 
 func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Camera3D, obscuring_ui: Array) -> void:
 	panel = value
@@ -147,7 +148,7 @@ func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Came
 	_landing = panel.landing + Vector3.UP * 0.11
 	_prepare_actor()
 	_water = get_parent().find_child(panel.site_id, true, false) as FishingWater
-	_build()
+	if not _built: _build()
 	_frame_camera(1.0)
 	step(0.0)
 
@@ -162,7 +163,7 @@ func configure_remote(state: Dictionary, player: Node3D, avatar: AvatarRig, cam:
 	_landing = Vector3(state.target[0], 0.11, state.target[1])
 	_cast_age = float(state.get("cast_age", 10))
 	_prepare_actor()
-	_build()
+	if not _built: _build()
 	step(0)
 
 func _prepare_actor() -> void:
@@ -181,7 +182,14 @@ func _prepare_actor() -> void:
 func _start_cast() -> void:
 	_cast_age = 0
 
+## C-368: builds its rod, line, float, reel, fish and splash now, ahead of configure() (which then only sets them up):
+## a host can do it in a quiet frame, with this in the tree and hidden, rather than in the cast's own frame (V-1325:
+## 10-25 ms of a phone's main thread). Its properties (kit, float_scale, splash_fx...) must be set first.
+func prebuild() -> void:
+	if not _built: _build()
+
 func _build() -> void:
+	_built = true
 	_rod_material = kit.rod if kit.has("rod") else rod_material()
 	_line_material = kit.line if kit.has("line") else line_material(line_color)
 	for spec in [[_rod, _rod_material, "Rod"], [_line, _line_material, "FishingLine"]]:
@@ -273,7 +281,8 @@ static func line_material(color: Color) -> StandardMaterial3D:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return material
 
-## C-368: an oval's material in `color`.
+## C-368: an oval's material in `color`. (Not the rod's shader with white vertex colours: under GL Compatibility
+## GlesAlbedo swaps every vertex-coloured StandardMaterial3D for a matte one, which would change the ovals' look.)
 static func oval_material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
@@ -296,11 +305,11 @@ static func fishing_kit(line: Color) -> Dictionary:
 	for role: String in OVAL_COLORS: ovals[role] = oval_material(OVAL_COLORS[role])
 	return {"rod": rod_material(), "line": line_material(line), "ovals": ovals, "sphere": oval_mesh()}
 
-## C-368: draws `kit`'s materials in front of the camera it is put under, one kind a frame (each its own shader: the rod,
-## with colours and normals; the line, without; then every oval, on the kit's sphere and casting shadows, as a cast draws
-## them), so a renderer that builds a shader on its first draw has them before the first cast without stacking all three
-## builds in one frame; then it goes. Nothing is drawn in the frame it is added. Unseen: each piece is WARM_SCALE across.
-static func warm_kit(kit_held: Dictionary) -> Node3D:
+## C-368: draws `kit`'s materials in front of the camera it is put under, one shader at a time (the rod, with colours and
+## normals; every oval, on the kit's sphere and casting shadows; the line, without: as a cast draws them), so a
+## renderer that builds a shader on its first draw has them before the first cast; then it goes. Nothing is drawn until
+## its host starts it (KitWarm.start), and then one shader every `gap` frames. Unseen: each piece is WARM_SCALE across.
+static func warm_kit(kit_held: Dictionary) -> KitWarm:
 	var warm := KitWarm.new()
 	warm.name = "FishingKitWarm"
 	var rod := ImmediateMesh.new()
@@ -316,7 +325,7 @@ static func warm_kit(kit_held: Dictionary) -> Node3D:
 	line.surface_end()
 	var ovals := []
 	for role: String in kit_held.ovals: ovals.append([kit_held.sphere, kit_held.ovals[role], role, true])
-	for group in [[[rod, kit_held.rod, "Rod", false]], [[line, kit_held.line, "FishingLine", false]], ovals]:
+	for group in [[[rod, kit_held.rod, "Rod", false]], ovals, [[line, kit_held.line, "FishingLine", false]]]:
 		var shown: Array[Node3D] = []
 		for piece in group:
 			var mesh := MeshInstance3D.new()
@@ -331,16 +340,29 @@ static func warm_kit(kit_held: Dictionary) -> Node3D:
 		warm.groups.append(shown)
 	return warm
 
-## C-368: shows one of its groups at each process step (each comes before that frame's draw), then frees itself.
+## C-368: once started, shows its next group every `gap` process steps (each step comes before that frame's draw), the
+## first `gap` steps after start(), then frees itself.
 class KitWarm extends Node3D:
 	var groups: Array = []
+	var active := false
+	var gap := 1
 	var step := 0
+	var _wait := 0
+	func start() -> void:
+		if active: return
+		active = true
+		_wait = gap
 	func _process(_dt: float) -> void:
+		if not active: return
+		if _wait > 0:
+			_wait -= 1
+			return
 		if step >= groups.size():
 			queue_free()
 			return
 		for node: Node3D in groups[step]: node.visible = true
 		step += 1
+		_wait = gap - 1
 
 func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, role: String) -> MeshInstance3D:
 	var mesh := MeshInstance3D.new()

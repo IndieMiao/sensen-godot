@@ -202,6 +202,12 @@ func _parcel_cast() -> void:
 	var spot = host.cast_spot() if host.has_method("cast_spot") else null
 	if spot != null: cast["spot"] = spot
 	commands.append(cast)
+	# C-368 (V-1325): the cast goes out the frame after the tap. The tap's frame already plans the cast and sets up its
+	# presentation and this panel; sending (and, offline, settling it on the device) is left to the next.
+	await get_tree().process_frame
+	if not is_inside_tree() or not visible:
+		busy = false
+		return
 	var result: Dictionary = await host.send(commands)
 	if not is_inside_tree() or not visible:
 		busy = false
