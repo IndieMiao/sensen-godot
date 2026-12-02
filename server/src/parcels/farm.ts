@@ -63,6 +63,8 @@
  * 农场不到作物的 min_level（卷心菜、玉米 2 级，南瓜 4 级）报 CONDITION_NOT_MET {level, min_level}，金币和背包都不动。牛棚改喂 5 根玉米，
  * 不再收胡萝卜（规则 livestock.feed 换了，代码不分作物）；喂过还没下的奶照原来的 ready_at 下。已有牛棚的老存档在 0.4.7 第一次进农场时
  * 送 10 根玉米（rules.building_grants，见 grant），新玩家第一次进入就记下、以后盖了牛棚也不送。不加存档字段，版本号不变。
+ * 高级作物（C-309，0.4.8，SEN-C-306 §4，所有者 SEN-Q-468）：菠萝、甘薯 5 级，草莓 6 级，甜瓜 7 级，同一条 min_level 规则；
+ * 农场 6、7 级只是 farm_levels 多两项，代码不变。
  * 钓鱼（C-232，0.4.7，见 fishing.ts）：Aquatic Park 码头投竿、收线小游戏由服务端重放判定、鱼进背包；第一次到码头送新手竿，
  * 鱼竿和鱼饵在 Jasmine 柜台买（buy，限量见 fishing.goods）。存在 fishing，也是 v1 上追加的可选字段：旧存档按没钓过读。换数据集不动它。
  *

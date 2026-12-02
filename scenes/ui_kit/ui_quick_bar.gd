@@ -204,7 +204,11 @@ func _build_seeds() -> Button:
 	(b.get_node("Sparkle") as Control).position.y = lift + _SEEDS_ICON_TOP - 1.0
 	_seeds_label.offset_top = lift + _SEEDS_NAME_TOP
 	_seeds_label.offset_bottom = lift + _SEEDS_NAME_TOP + _END_LABEL_H
-	_seeds_label.clip_text = true
+	# C-309: one line, never cut at both ends (`Sweet Potato` read `weet Potat`): seeds_style steps the name down to the
+	# slots' C9 floor, and a name that still overruns the tile by its glyphs' side bearings grows from the centre.
+	_seeds_label.clip_text = false
+	_seeds_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_seeds_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_seeds_qty = UiKit.label("", UiTokens.STYLE_C10_XB, UiTokens.COLOR_HUD_CLAY_INK)
 	_seeds_qty.name = "Quantity"
 	_seeds_qty.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -224,6 +228,7 @@ func _build_seeds() -> Button:
 func _refresh_seeds() -> void:
 	var id := str(seeds_item.get("id", ""))
 	_seeds_label.text = seeds_word(str(seeds_item.get("title", "")) if id != "" else "")
+	_seeds_label.theme_type_variation = seeds_style(_seeds_label.text)
 	var qty := int(seeds_item.get("quantity", 0)) if id != "" else 0
 	_seeds_qty.add_theme_color_override(&"font_color", UiTokens.COLOR_HUD_CLAY_INK if id != "" else UiTokens.COLOR_HUD_CLAY_INK_SOFT)
 	var was := int(_seeds_shown.get("qty", -1)) if str(_seeds_shown.get("id", "")) == id and id != "" else -1
@@ -248,6 +253,17 @@ func seeds_word(title: String) -> String:
 	for tail in [" Seeds", " Seed"]:
 		if title.ends_with(tail): return title.trim_suffix(tail)
 	return title
+
+## C-309: the Seeds end name's style: C11 (the end tiles' word) when `word` fits the tile on one line, else C10, else
+## C9, the quick slots' floor (UiItemCell.quick_name_style): `Sweet Potato` (seeds_word of `Sweet Potato Seeds`) is C9,
+## `Strawberry` C10; measured as the label shows it (translated). A word wider still at C9 is a naming matter.
+func seeds_style(word: String) -> StringName:
+	var th := UiKit.theme()
+	for style in [UiTokens.STYLE_C11_B, UiTokens.STYLE_C10_B]:
+		var font := th.get_font(&"font", style)
+		var fs := th.get_font_size(&"font_size", style)
+		if font.get_string_size(tr(word), HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= UiTokens.SIZE_QUICK_END_FARM_W: return style
+	return UiTokens.STYLE_C9_B
 
 ## A cream clay end tile (farm style): icon 26 at the top, sparkles beside it, its word under it in ink.
 func _end_tile(word: String) -> Button:

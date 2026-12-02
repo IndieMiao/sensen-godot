@@ -71,9 +71,11 @@ cases: `tests/dynamic_farm/fixtures/flatten_cases.json` (`tools/dev/dynamic_farm
 
 ## Farm levels (C-152, 0.4.5)
 
-As P0's Homestead levels, Lv1 to Lv5 for now (`farm_levels` in `assets/farm/data/dynamic_farm.json`; Lv2–5 cost 100 /
+As P0's Homestead levels, Lv1 to Lv7 for now (`farm_levels` in `assets/farm/data/dynamic_farm.json`; Lv2–5 cost 100 /
 300 / 600 / 1,000 coins since owner decision SEN-Q-282 (C-198, 0.4.6), materials as on SEN-C-152#14; a farm upgraded at
-the earlier 40 / 60 / 70 / 80 keeps its level and coins). Scott's greeting has `Upgrade Farm`, which opens the upgrade
+the earlier 40 / 60 / 70 / 80 keeps its level and coins; C-309 (0.4.8, SEN-C-306 §4.3, owner SEN-Q-468) adds Lv6 for 1,500
+coins, 26 Timber and 20 Stone and Lv7 for 2,000, 32 and 24, which only raise Max Energy and open the 0.4.8 seeds: pineapple
+and sweet potato from Lv5, strawberry Lv6, melon Lv7). Scott's greeting has `Upgrade Farm`, which opens the upgrade
 sheet (`parcel_upgrade.gd`, P0's HOME-1 in the kit: NEED-TILEs for Timber, Stone and Coins, What changes, the first gap on
 the Upgrade key per LOCK-10); Upgrade sends `upgrade_farm`. The server takes the next level's coins and materials (no
 Energy) or refuses the whole batch (`NOT_ENOUGH` naming the first short material, then `NOT_ENOUGH_COINS`; `MAX_LEVEL`

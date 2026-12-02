@@ -16,6 +16,9 @@ const FOCUS_GLOW := 3          # C-85 README §2.7: 3 px glow in the edge colour
 const CODE_GAP := 8.0
 const SHOW_W := 56.0           # the in-field "Show" key
 const HERO_OVER := 32.0        # the hero's top above the card's (as UiModalPanel)
+## A dropdown's rows (the gender and birthday lists): one touch target high, as the classic look's lists and the v3
+## settings rows (SEN-C-325; Godot's own list rows were about 23).
+const LIST_ROW_H := UiTokens.SIZE_TOUCH_MIN
 
 static func field_box(edge: Color, fill: Color, glow := false, right := UiTokens.SPACE_S6) -> StyleBoxFlat:
 	var b := StyleBoxFlat.new()
@@ -44,6 +47,7 @@ static func style_field(c: Control, error := false, right := UiTokens.SPACE_S6) 
 		c.add_theme_stylebox_override(&"pressed", field_box(UiTokens.COLOR_ACTION_PRIMARY, fill, true, right))
 		c.add_theme_stylebox_override(&"disabled", field_box(UiTokens.COLOR_SECONDARY_EDGE, UiTokens.COLOR_SURFACE_SUNKEN, false, right))
 		c.add_theme_stylebox_override(&"hover_pressed", field_box(UiTokens.COLOR_ACTION_PRIMARY, fill, true, right))
+		style_list(c as OptionButton)
 	var size := UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_TYPE_BODY)
 	c.add_theme_font_override(&"font", UiKit.font(&"bold") if c is OptionButton else UiKit.font())
 	c.add_theme_font_size_override(&"font_size", size)
@@ -54,6 +58,14 @@ static func style_field(c: Control, error := false, right := UiTokens.SPACE_S6) 
 		c.add_theme_color_override(&"caret_color", UiTokens.COLOR_PRIMARY_INK)
 		c.add_theme_color_override(&"selection_color", Color(UiTokens.COLOR_ACTION_PRIMARY, 0.35))
 	c.custom_minimum_size.y = FIELD_H
+
+## The dropdown's list: rows LIST_ROW_H high (its text or radio mark, whichever is taller, plus the spacing).
+static func style_list(o: OptionButton, row_h := LIST_ROW_H) -> void:
+	var list := o.get_popup()
+	list.remove_theme_constant_override(&"v_separation")
+	var text_h := list.get_theme_font(&"font").get_height(list.get_theme_font_size(&"font_size"))
+	var mark_h := maxi(list.get_theme_icon(&"radio_checked").get_height(), list.get_theme_icon(&"radio_unchecked").get_height())
+	list.add_theme_constant_override(&"v_separation", maxi(0, row_h - ceili(maxf(text_h, mark_h))))
 
 ## The card surface: paper, radius xl, e2; content under the band.
 static func card_box() -> StyleBoxFlat:

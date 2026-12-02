@@ -127,4 +127,116 @@ class ParcelPayloadTest {
         assertEquals("""["interpolate",["linear"],["zoom"],15,0,16.0,0.3]""", ParcelPayload.mapboxBuildingOpacity(16.0))
         assertEquals("""["interpolate",["linear"],["zoom"],15,0,15.5,0.3]""", ParcelPayload.mapboxBuildingOpacity(12.0))
     }
+
+    // C-311: the 3D buildings.
+    @Test fun candidateIsAnOptionalBoolean() {
+        val row = """{"block_id":"p-0132028","selected":false,"claimed":false,"own":false}"""
+        assertFalse(ParcelPayload.states("[$row]").getValue("p-0132028").candidate)
+        assertTrue(ParcelPayload.states("[${row.replace("}", ",\"candidate\":true}")}]").getValue("p-0132028").candidate)
+        assertFails { ParcelPayload.states("[${row.replace("}", ",\"candidate\":1}")}]") }
+        assertFalse(ParcelVisualState(candidate = true).empty, "an offered house is kept like any coloured one")
+    }
+    @Test fun extrudedBuildingsKeepTheirFlatColourAndOfferedHousesGetTheirOwn() {
+        val states = mapOf(
+            "p-1" to ParcelVisualState(own = true), "p-2" to ParcelVisualState(claimed = true),
+            "p-3" to ParcelVisualState(candidate = true), "p-4" to ParcelVisualState(candidate = true),
+            "p-5" to ParcelVisualState(selected = true, claimed = true),
+        )
+        val color = JsonParser.parseString(ParcelPayload.extrusionColor(states, "p-4")).asJsonArray
+        fun colorOf(id: String): String {
+            for (i in 2 until color.size() - 1 step 2) if (color[i].asJsonArray.any { it.asString == id }) return color[i + 1].asString
+            return color[color.size() - 1].asString
+        }
+        val base = ParcelPayload.BUILDING_3D_COLOR
+        assertEquals(ParcelPayload.over(ParcelPayload.OWN_COLOR, ParcelPayload.OWN_OPACITY, base), colorOf("p-1"))
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_OPACITY, base), colorOf("p-2"))
+        assertEquals(ParcelPayload.CANDIDATE_COLOR, colorOf("p-3"), "an offered free house has its own colour")
+        assertEquals(ParcelPayload.over(ParcelPayload.CLAIMABLE_COLOR, 0.65, base), colorOf("p-4"), "picked, it turns the claimable yellow")
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_SELECTED_OPACITY, base), colorOf("p-5"))
+        assertEquals(base, colorOf("p-9"), "everything else stands in the building paint")
+        val labels = (2 until color.size() - 1 step 2).flatMap { i -> color[i].asJsonArray.map { it.asString } }
+        assertEquals(labels.distinct(), labels, "each parcel in one branch only (Mapbox refuses repeated match labels)")
+        val colours = setOf(colorOf("p-1"), colorOf("p-2"), colorOf("p-3"), colorOf("p-4"), colorOf("p-5"), base)
+        assertEquals(6, colours.size, "own, someone else's, offered, claimable, selected and plain all differ")
+    }
+    @Test fun theSelectedParcelStandsTaller() {
+        val states = mapOf("p-1" to ParcelVisualState(selected = true, own = true), "p-2" to ParcelVisualState(own = true), "p-3" to ParcelVisualState(candidate = true))
+        assertEquals(setOf("p-1"), ParcelPayload.raised(states, ""))
+        assertEquals(setOf("p-1", "p-3"), ParcelPayload.raised(states, "p-3"))
+        assertEquals(setOf("p-1"), ParcelPayload.raised(states, "not-an-id"))
+        val height = JsonParser.parseString(ParcelPayload.extrusionHeight(states, "p-3")).asJsonArray
+        assertEquals("+", height[0].asString)
+        assertEquals("""["match",["get","block_id"],"",9.0,9.0]""", height[1].toString(), "no matched height yet: 9 m")
+        val raise = height[2].asJsonArray
+        assertEquals(listOf("p-1", "p-3"), raise[2].asJsonArray.map { it.asString }); assertEquals(ParcelPayload.SELECTED_RAISE_M, raise[3].asDouble)
+        assertEquals(0.0, raise[4].asDouble)
+        val none = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "")).asJsonArray[2].asJsonArray
+        assertEquals("""["match",["get","block_id"],"",0.0,0.0]""", none.toString(), "still a valid expression with nothing selected")
+    }
+    @Test fun matchedHeightsGoIntoOneExpressionGroupedByHeight() {
+        // V-1129: one style update for all heights, not a feature state per parcel.
+        val heights = mapOf("p-1" to 12.0, "p-2" to 24.0, "p-3" to 12.0, "bad id" to 30.0, "p-4" to Double.NaN)
+        val height = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "", heights)).asJsonArray[1].asJsonArray
+        assertEquals("""["match",["get","block_id"],["p-1","p-3"],12.0,["p-2"],24.0,9.0]""", height.toString())
+        val labels = (2 until height.size() - 1 step 2).flatMap { i -> height[i].asJsonArray.map { it.asString } }
+        assertEquals(labels.distinct(), labels, "each parcel in one branch only")
+        val many = (0 until 3000).associate { "p-$it" to (1 + it % 120).toDouble() }
+        val big = JsonParser.parseString(ParcelPayload.extrusionHeight(emptyMap(), "", many)).asJsonArray[1].asJsonArray
+        assertEquals(2 + 120 * 2 + 1, big.size(), "3000 parcels, 120 heights: 120 branches")
+    }
+    @Test fun theBuildingsStandOnlyWhileTheMapIsTilted() {
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(0.0), "default flat map: no 3D layer")
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(0.5))
+        assertEquals(0.1, ParcelPayload.extrusionOpacity(1.0))
+        assertEquals(0.5, ParcelPayload.extrusionOpacity(5.5))
+        assertEquals(1.0, ParcelPayload.extrusionOpacity(10.0)); assertEquals(1.0, ParcelPayload.extrusionOpacity(70.0))
+        assertEquals(0.0, ParcelPayload.extrusionOpacity(Double.NaN))
+        val steps = (0..700).map { ParcelPayload.extrusionOpacity(it / 10.0) }.distinct()
+        assertTrue(steps.size <= 11, "a pinch restyles the layer at most 11 times: $steps")
+    }
+    @Test fun lightsHaveNoShadowsAndLeaveFlatGroundAsItWas() {
+        val lights = JsonParser.parseString(ParcelPayload.LIGHTS).asJsonArray
+        val ambient = lights.first { it.asJsonObject.get("type").asString == "ambient" }.asJsonObject.getAsJsonObject("properties")
+        val sun = lights.first { it.asJsonObject.get("type").asString == "directional" }.asJsonObject.getAsJsonObject("properties")
+        assertFalse(sun.get("cast-shadows").asBoolean, "SEN-C-200 F: shadows turned the map black; off")
+        val polar = Math.toRadians(sun.getAsJsonArray("direction")[1].asDouble)
+        // Mapbox lights the flat map (normal straight up) in linear colour: ambient + directional × cos(polar).
+        fun srgb(linear: Double) = Math.round(255 * Math.pow(linear.coerceAtMost(1.0), 1 / 2.2)).toInt()
+        assertEquals(248, srgb(0.5 + 0.58 * Math.cos(Math.toRadians(40.0))), "V-1129's phone reading of white under the first lights")
+        val ground = ambient.get("intensity").asDouble + sun.get("intensity").asDouble * Math.cos(polar)
+        assertTrue(ground >= 1.0 && ground < 1.0005, "flat ground lit exactly 1: $ground")
+    }
+    @Test fun heightsAreReadAgainOnceTheCameraHasMovedHalfAScreen() {
+        assertFalse(ParcelPayload.heightsMoved(100.0, 100.0, 1080.0, 1920.0, 0.2), "a short pan: the same buildings in view")
+        assertTrue(ParcelPayload.heightsMoved(400.0, 400.0, 1080.0, 1920.0, 0.0), "half the shorter side away")
+        assertTrue(ParcelPayload.heightsMoved(0.0, 0.0, 1080.0, 1920.0, -0.5), "zoomed out half a level: more parcels in view")
+        assertTrue(ParcelPayload.heightsMoved(Double.NaN, 0.0, 1080.0, 1920.0, 0.0), "no answer for the old centre: read again")
+    }
+    @Test fun flatAgainTheStylesOwnLightsComeBack() {
+        // V-1129: "[]" left our lights on. Streets v12 has none of its own: the classic flat light, 3D layers only.
+        val none = JsonParser.parseString(ParcelPayload.restoreLights(emptyList())).asJsonArray
+        assertEquals(1, none.size()); assertEquals("flat", none[0].asJsonObject.get("type").asString)
+        val own = JsonParser.parseString(ParcelPayload.restoreLights(listOf(
+            Triple("sun", "flat", mapOf("intensity" to JsonParser.parseString("0.4"), "anchor" to JsonParser.parseString("\"map\""))),
+        ))).asJsonArray
+        assertEquals("""[{"id":"sun","type":"flat","properties":{"intensity":0.4,"anchor":"map"}}]""", own.toString())
+        assertTrue(ParcelPayload.LIGHTS.contains("\"ambient\"") && ParcelPayload.LIGHT_PROPERTIES.keys.containsAll(listOf("flat", "ambient", "directional")))
+    }
+    @Test fun tiltedTheBuildingsGoUnderTheFirstBaseMapTextAboveItsBuildings() {
+        val layers = listOf("land" to "background", "water-label-low" to "symbol", "building" to "fill", "gensen-parcel-building-base" to "fill",
+            "road-number-shield" to "symbol", "road-label" to "symbol", "gensen-parcel-addresses" to "symbol", "poi-label" to "symbol")
+        val text = setOf("water-label-low", "road-label", "gensen-parcel-addresses", "poi-label")
+        assertEquals("road-label", ParcelPayload.firstBaseLabel(layers) { it in text }, "a text label above the buildings, not a shield, not ours")
+        assertNull(ParcelPayload.firstBaseLabel(layers.filter { it.first != "road-label" && it.first != "poi-label" }) { it in text })
+        assertEquals("water-label-low", ParcelPayload.firstBaseLabel(layers.filter { it.first != "building" }) { it in text }, "no building layer: the first text label")
+    }
+    @Test fun blendsAColourOverTheBuildingPaint() {
+        assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")
+        assertEquals("#3E9B55", ParcelPayload.over(ParcelPayload.OWN_COLOR, 1.0, ParcelPayload.BUILDING_3D_COLOR))
+        assertEquals("#DED7D3", ParcelPayload.over(ParcelPayload.OWN_COLOR, 0.0, ParcelPayload.BUILDING_3D_COLOR))
+        assertEquals("#808080", ParcelPayload.over("#FFFFFF", 0.5, "#000000"))
+        // hsl(20, 15%, 85%) by the CSS formula.
+        val c = (1 - Math.abs(2 * 0.85 - 1)) * 0.15; val x = c * (1 - Math.abs((20.0 / 60) % 2 - 1)); val m = 0.85 - c / 2
+        assertEquals("#%02X%02X%02X".format(Math.round((c + m) * 255), Math.round((x + m) * 255), Math.round(m * 255)), ParcelPayload.BUILDING_3D_COLOR)
+    }
 }

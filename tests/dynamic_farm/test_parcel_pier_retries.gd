@@ -5,6 +5,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-275: a missed bite's late hook turned down as early is sent again until taken, never past the deadline.
 ## C-278: a reel's trace turned down as early likewise.
 ## C-279: a cast that went through but whose answer was lost is fished on from the save, not cast over.
+## C-347: a settled cast stows the panel: its line is checked where the notice was, and a reel never taken floats the
+## failure line with the refusal in a toast.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier_retries.gd
 
 func _run() -> void:
@@ -87,8 +89,9 @@ func _lost_cast(kind: String) -> void:
 	_check(panel.phase == "result" and fs.cast == null and int(fs.casts) == bites + 1 and int(fs.bites) == bites + 1 and fs.last is Dictionary
 		and str(fs.last.result) == want and int(fs.last.refund) == refund and not "cancel_line" in store.sent,
 		"%s: one cast on the save, %s, %d back (casts %d, bites %d, %s, sent %s)" % [tag, want, refund, int(fs.casts), int(fs.bites), str(fs.last), store.sent])
-	var head := str(panel.LINES.escaped_head) if kind == "past_deadline_plain" else str(panel.LINES.caught_head)
-	_check(panel._notice_heading.text == head, "%s: the notice as before (%s)" % [tag, panel._notice_heading.text])
+	var line: String = panel.outcome().get("text", "")
+	_check(line == str(panel.LINES.missed) if kind == "past_deadline_plain" else line.begins_with("Got "),
+		"%s: the result's line as before (C-347: it floats) (%s)" % [tag, line])
 	var server_e := int(ParcelFarm.settle_energy(rules, saved.duplicate(true), int(inner.now_ms.call())).value)
 	_check(chip.energy == server_e and int(pier.energy_now().value) == server_e,
 		"%s: the chip ends on the save's Energy (%d, save %d)" % [tag, chip.energy, server_e])
@@ -136,7 +139,7 @@ func _missed_clock_ahead(newbie: bool) -> void:
 	_check(pier.panel.phase == "result" and fs.cast == null and fs.last is Dictionary and str(fs.last.result) == "escaped"
 		and int(fs.last.refund) == want and int(fs.bites) == 3 and reels >= 2 and not "cancel_line" in store.sent,
 		"%s: the late hook sent again until taken (%d sends), a failed reel, %d back (%s, sent %s)" % [tag, reels, want, str(fs.last), store.sent])
-	_check(pier.panel._notice_heading.text == str(pier.panel.LINES.escaped_head), "%s: the missed bite's notice as before (%s)" % [tag, pier.panel._notice_heading.text])
+	_check(pier.panel.outcome().get("text") == str(pier.panel.LINES.missed), "%s: the missed bite's line as before (%s)" % [tag, pier.panel.outcome().get("text")])
 	await _drop(pier)
 
 ## C-275: the late hook is not sent past this cast's deadline. The device's clock 1 s ahead, and the answer that turns the
@@ -154,7 +157,16 @@ func _missed_past_deadline() -> void:
 		"%s: one late hook, turned down, not sent again (sent %s, cast %s)" % [tag, store.sent, str(fs.cast)])
 	await _until(func() -> bool: return false, 2.0)
 	_check(store.sent.count("reel_line") == 1 and not pier.panel.busy, "%s: still nothing more sent (%s)" % [tag, store.sent])
+	_turned_down(pier, tag, str(pier.panel.LINES.missed))
 	await _drop(pier)
+
+## C-347: a reel_line the server never took (turned down past the deadline): the panel has stowed, the failure line floats
+## and the toast says why (the refusal's own words, as the card said them before).
+func _turned_down(pier: Node3D, tag: String, text: String) -> void:
+	var why: String = pier.panel._refusal({"ok": false, "code": "REEL_INPUT"})
+	_check(not pier.panel.visible and pier.panel.outcome().get("text") == text and pier.panel.outcome().get("refusal") == why
+		and pier.toast.current_text() == why,
+		"%s: stowed, %s floats, the toast says %s (%s)" % [tag, text, why, pier.toast.current_text()])
 
 ## C-278 (V-957 on C-275): the device's clock 1 s ahead of the server's, so its bite comes a second early. The player hooks
 ## 1.5 s into the device's window (the bite read already shows the cast, so the reel starts at the tap): the trace claims
@@ -184,8 +196,8 @@ func _reel_clock_ahead(sure: bool) -> void:
 		and outcome == ("caught" if landed else "escaped") and int(fs.bites) == (1 if sure else 3) and reels >= 2
 		and not "cancel_line" in store.sent and (landed or not sure),
 		"%s: the trace sent again until taken (%d sends), settled by the server's replay (%s, panel %s, sent %s)" % [tag, reels, str(fs.last), outcome, store.sent])
-	var head := str(pier.panel.LINES.caught_head) if landed else str(pier.panel.LINES.escaped_head)
-	_check(pier.panel._notice_heading.text == head, "%s: the reel's notice as before (%s)" % [tag, pier.panel._notice_heading.text])
+	var line: String = pier.panel.outcome().get("text", "")
+	_check(line.begins_with("Got ") if landed else line == str(pier.panel.LINES.escaped), "%s: the reel's line as before (%s)" % [tag, line])
 	await _drop(pier)
 
 ## C-278: the reel's trace is not sent past this cast's deadline. The device's clock 1 s ahead, and the answer that turns the
@@ -203,4 +215,5 @@ func _reel_past_deadline() -> void:
 		"%s: one trace, turned down, not sent again (sent %s, cast %s)" % [tag, store.sent, str(fs.cast)])
 	await _until(func() -> bool: return false, 2.0)
 	_check(store.sent.count("reel_line") == 1 and not pier.panel.busy, "%s: still nothing more sent (%s)" % [tag, store.sent])
+	_turned_down(pier, tag, str(pier.panel.LINES.escaped))
 	await _drop(pier)

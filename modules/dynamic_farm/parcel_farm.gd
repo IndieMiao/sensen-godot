@@ -60,6 +60,8 @@ extends RefCounted
 ## pumpkin 4): below it `buy` is refused CONDITION_NOT_MET {level, min_level}. The cows eat 5 corn (the barn's
 ## `livestock.feed`). The rules' optional `building_grants` ({id: {building, items}}) are noted on entering like `grants`,
 ## but give their items only to a farm that owns that building then (one standing, or its blueprint bought).
+## C-309 (0.4.8, SEN-C-306 §4's numbers, owner SEN-Q-468): pineapple and sweet potato from level 5, strawberry 6, melon 7,
+## by the same `min_level`; Lv6 and Lv7 are two more `farm_levels` entries. Rules only, no code change here.
 ## C-224 (0.4.7) the cottage kitchen, ParcelKitchen's (server kitchen.ts): `cook` / `cook_inputs` / `collect_dish` on the
 ## cottage's stoves with the minigames judged by replay, `eat` a dish for Energy (the day's cap, 50 over Max), dishes sold at
 ## their recipe's price. All free; the save's `kitchen` (absent before it: an empty kitchen).

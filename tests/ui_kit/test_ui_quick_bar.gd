@@ -2,6 +2,7 @@ extends GdUnitTestSuite
 ## UiQuickBar and UiPinMenu (SGODOT-221, LOCK-04 / 05; plan §10.3, WP7-B F-04 §3).
 
 const T := preload("res://assets/p0/icons/seed_radish.svg")
+const ParcelItems := preload("res://modules/dynamic_farm/parcel_items.gd")
 
 var bar: UiQuickBar
 var events: Array
@@ -570,6 +571,36 @@ func test_farm_seeds_end_names_and_counts_the_seed() -> void:
 	assert_float(icon.modulate.a).is_equal_approx(UiTokens.OPACITY_ZERO_ICON, 0.001)
 	assert_object(icon.texture).is_same(T)
 	assert_bool(end.visible).is_true()
+	farm.queue_free()
+
+## C-309: every dynamic-farm seed reads whole on the Seeds end's one line: `Sweet Potato Seeds` read `weet Potat` (cut at
+## both ends) once C-287 named the seed there. The name steps down to C9 at most and is no longer clipped; at its style it
+## fits the tile but for the glyphs' side bearings (a pixel), centred.
+func test_farm_seeds_end_shows_every_seed_whole() -> void:
+	var farm := _farm_bar()
+	await await_idle_frame()
+	var end := farm.seeds_end()
+	var label := end.get_node("Label") as Label
+	assert_str(farm.seeds_word("Sweet Potato Seeds")).is_equal("Sweet Potato")
+	assert_str(String(farm.seeds_style("Sweet Potato"))).is_equal(String(UiTokens.STYLE_C9_B))
+	assert_str(String(farm.seeds_style("Strawberry"))).is_equal(String(UiTokens.STYLE_C10_B))
+	assert_str(String(farm.seeds_style("Carrot"))).is_equal(String(UiTokens.STYLE_C11_B))
+	var th := UiKit.theme()
+	var names: Dictionary = ParcelItems.NAMES.duplicate()
+	names["seed_carrot"] = "Carrot Seeds"
+	for id in names:
+		if not str(id).begins_with("seed_"): continue
+		farm.seeds_item = {id = id, icon = T, title = names[id], quantity = 1}
+		await await_idle_frame()
+		var style := StringName(label.theme_type_variation)
+		var w := th.get_font(&"font", style).get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			th.get_font_size(&"font_size", style)).x
+		assert_bool(label.clip_text).override_failure_message(str(id)).is_false()
+		assert_float(w).override_failure_message("%s: %s %.0f" % [id, label.text, w]).is_less_equal(UiTokens.SIZE_QUICK_END_FARM_W + 1.0)
+		var r := label.get_global_rect()
+		assert_float(absf(r.get_center().x - end.get_global_rect().get_center().x)).override_failure_message(str(id)).is_less(0.6)
+	farm.seeds_item = {id = "seed_carrot", icon = T, title = "Carrot Seeds", quantity = 1}
+	assert_str(String(label.theme_type_variation)).is_equal(String(UiTokens.STYLE_C11_B))
 	farm.queue_free()
 
 func test_farm_bar_refill_is_instant_with_reduced_motion() -> void:
