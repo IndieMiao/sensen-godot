@@ -5,10 +5,13 @@ extends SceneTree
 ## own (farm_layout_job.warm); the parcel's scene is asked for only once they are in, by the map's callback and by a
 ## host opened meanwhile (it waits); the layout asked for meanwhile starts then, with the script the main thread holds,
 ## alongside the scene's load, and the parcel's scene takes it.
+## C-375: a host that leaves the tree (not yet freed) just before the scripts are in never asks for its scene: nobody
+## would take that request.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const JOB := "res://modules/dynamic_farm/farm_layout_job.gd"
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const FARM := "res://tests/dynamic_farm/fixtures/r4/p-5402049.json"
+const OTHER_FARM := "res://tests/dynamic_farm/fixtures/r4/p-3139010.json"
 const WAIT_MS := 60000
 var checks := 0
 var failures := 0
@@ -41,12 +44,29 @@ func _run() -> void:
 	host.setup({"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id, "preview_only": true})
 	root.add_child(host)
 	_check(host._view_after_warm and not host._view_requested, "a host opened meanwhile waits to ask for its scene")
+	# C-375: another parcel's host, opened meanwhile too, leaves the tree (Back; not yet freed) in the last frame of the
+	# scripts' load: its wait resumes in the next frame, after the scripts are in.
+	var other = JSON.parse_string(FileAccess.get_file_as_string(OTHER_FARM))
+	var gone: Node3D = Host.instantiate()
+	gone.setup({"farm": other, "dataset": other.dataset_version, "block_id": other.block_id, "preview_only": true})
+	root.add_child(gone)
+	_check(gone._view_after_warm and not gone._view_requested, "the other host waits to ask for its scene too")
 	var overlap := false
 	var until := Time.get_ticks_msec() + WAIT_MS
 	while Job.warming() and Time.get_ticks_msec() < until:
 		if ResourceLoader.load_threaded_get_status(Job.VIEW) != ResourceLoader.THREAD_LOAD_INVALID_RESOURCE: overlap = true
 		await process_frame
+		if Job.warming() and gone.is_inside_tree():
+			# This frame's watch has seen the scripts still loading: wait here until they are in, then leave.
+			while ResourceLoader.load_threaded_get_status(Job.LAYOUT) == ResourceLoader.THREAD_LOAD_IN_PROGRESS \
+					and Time.get_ticks_msec() < until:
+				OS.delay_msec(1)
+			root.remove_child(gone)
 	_check(not Job.warming() and not overlap, "the parcel's scene was never asked for while the scripts loaded")
+	for i in 3: await process_frame
+	_check(not gone.is_inside_tree() and gone._leaving and not gone._view_requested and not gone._view_after_warm,
+		"the host gone before the scripts were in never asks for its scene (nobody would take it)")
+	gone.free()
 	_check(view_when_called[0] == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE and Job._script != null,
 		"the scripts in, the map's callback runs (the scene not yet asked for) and the script is held")
 	_check(Job.pending() == 0 and ResourceLoader.load_threaded_get_status(Job.VIEW) == ResourceLoader.THREAD_LOAD_IN_PROGRESS,

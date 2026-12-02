@@ -98,13 +98,11 @@ static func build(data: Dictionary, walk: RefCounted, recipe: Dictionary, soften
 	root.set_meta("shade_padding_cells",padding)
 	for key: String in tops:
 		var part: Dictionary = tops[key]
-		var mesh := _add(root,part.tool,"Surface_" + key.replace(":","_"),false)
-		mesh.material_override = _ground_material(part.surface, data, recipe)
+		var mesh := _add(root,part.tool,"Surface_" + key.replace(":","_"),false,_ground_material(part.surface, data, recipe))
 		if not shaded.has(part.chunk): shaded[part.chunk] = []
 		shaded[part.chunk].append(mesh)
 	for key:String in slopes:
 		var part:Dictionary=slopes[key]
-		var mesh:=_add(root,part.tool,"Slope_"+key.replace(":","_"),false)
 		var material:=_ground_material(part.surface,data,recipe)
 		var base:Color=material.get_shader_parameter("clearing_color")
 		material.set_meta("original_clearing_color",base)
@@ -115,11 +113,10 @@ static func build(data: Dictionary, walk: RefCounted, recipe: Dictionary, soften
 		linear.b*=slope_gain
 		linear.a=1.0
 		material.set_shader_parameter("clearing_color",linear.linear_to_srgb())
-		mesh.material_override=material
+		var mesh:=_add(root,part.tool,"Slope_"+key.replace(":","_"),false,material)
 		shaded[part.chunk].append(mesh)
 	for chunk: Vector2i in grids:
-		var mesh := _add(root,grids[chunk],"CoreGrid_%d_%d" % [chunk.x,chunk.y],false)
-		mesh.material_override = _ground_material(3, data, recipe)
+		var mesh := _add(root,grids[chunk],"CoreGrid_%d_%d" % [chunk.x,chunk.y],false,_ground_material(3, data, recipe))
 		mesh.hide()
 		shaded[chunk].append(mesh)
 	_add(root,rim,"EarthEdge",true)
@@ -166,16 +163,22 @@ static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector
 	_triangle(st,a,b,c,normal,color)
 	_triangle(st,a,c,d,normal,color)
 
-static func _add(parent: Node3D, st: SurfaceTool, node_name: String, shadows: bool) -> MeshInstance3D:
+## `material`: the mesh's material, else the vertex-colour one (EarthEdge). C-375: set once, never replaced. The ground is
+## built on a worker thread (farm_layout_job.gd), where replacing an override frees the old material before the new one
+## reaches the RenderingServer (GeometryInstance3D.set_material_override); a frame drawn on the main thread in between
+## finds the new instance on the freed material (logcat: Parameter "material" is null, material_storage.cpp).
+static func _add(parent: Node3D, st: SurfaceTool, node_name: String, shadows: bool, material: Material = null) -> MeshInstance3D:
 	st.index()
 	var mesh := MeshInstance3D.new()
 	mesh.name = node_name
 	mesh.mesh = st.commit()
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.vertex_color_is_srgb = true
-	material.roughness = 1.0
-	material.metallic_specular = 0.12
+	if material == null:
+		var vertex_colour := StandardMaterial3D.new()
+		vertex_colour.vertex_color_use_as_albedo = true
+		vertex_colour.vertex_color_is_srgb = true
+		vertex_colour.roughness = 1.0
+		vertex_colour.metallic_specular = 0.12
+		material = vertex_colour
 	mesh.material_override = material
 	if not shadows:
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
