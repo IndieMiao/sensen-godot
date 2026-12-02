@@ -51,6 +51,17 @@ void vertex() {
 }
 """
 static var _shader: Shader
+## The first material on MOTION_SHADER compiles it, on the main thread; kept for as long as the game runs.
+static var _compiled: ShaderMaterial
+
+## Compiles MOTION_SHADER once, before a layer's first _ready (C-338: the farm compiles it a frame before its controls
+## are built, so a cold entry's controls frame does not also compile a shader).
+static func prepare() -> void:
+	if _shader != null: return
+	_shader = Shader.new()
+	_shader.code = MOTION_SHADER
+	_compiled = ShaderMaterial.new()
+	_compiled.shader = _shader
 const _LINE_GAP := 4.0
 
 var _anchor: WeakRef
@@ -84,9 +95,7 @@ func _ready() -> void:
 	_action.mouse_filter = Control.MOUSE_FILTER_STOP
 	_action.gui_input.connect(_on_action_input)
 	add_child(_panel)
-	if _shader == null:
-		_shader = Shader.new()
-		_shader.code = MOTION_SHADER
+	prepare()
 	_motion = ShaderMaterial.new()
 	_motion.shader = _shader
 	_panel.material = _motion

@@ -223,6 +223,9 @@ var _keys: UiActionKey
 var _key: UiSceneAction
 var _bar: UiQuickBar
 var _toast: ToastLayer
+## C-338: when _build_ui made each part of the controls, [part, µs (Time.get_ticks_usec)] from "start"; also printed as
+## the FARM_UI_BUILD line ({"us": the whole, "parts": [part, µs it took]}), which a device's cold entry is timed by.
+var ui_parts: Array = []
 var _ui: Control
 ## The open bag panel (null when closed; one closing plays out on its own) and its slots by item id.
 var _bag: UiModalPanel
@@ -373,6 +376,8 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 		var version := str(recipe.get("outer_groves", {}).get("version", "")) if recipe is Dictionary else ""
 		gatherables = Gather.objects(_outer_layout, walk, data.block_id, _gather, version)
 	_names = _item_names()
+	# C-338: the toasts' motion shader compiled here, on a cold entry, not with the controls (a frame later for the host).
+	ToastLayer.prepare()
 	_wild_root = Node3D.new()
 	_wild_root.name = "Regrowth"
 	add_child(_wild_root)
@@ -2032,6 +2037,7 @@ func _build_marker() -> void:
 	add_child(_marker)
 
 func _build_ui(canvas: CanvasLayer) -> void:
+	ui_parts = [["start", Time.get_ticks_usec()]]
 	# Over the world and the stick, under the scene's header (Back) and the farming UI.
 	_cover = ColorRect.new()
 	_cover.name = "LoadingCover"
@@ -2046,6 +2052,7 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_cover_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_cover_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_cover.add_child(_cover_label)
+	ui_parts.append(["cover", Time.get_ticks_usec()])
 	# The main farm's world controls (P0Ui._build_bar / _build_fab), on the UI kit theme.
 	_ui = Control.new()
 	_ui.name = "FarmingUi"
@@ -2073,7 +2080,9 @@ func _build_ui(canvas: CanvasLayer) -> void:
 		for connection: Dictionary in cell.get_signal_connection_list(&"gesture"):
 			if (connection.callable as Callable).get_object() == _bar: cell.gesture.disconnect(connection.callable)
 		cell.gesture.connect(func(outcome: Dictionary): if outcome.get("kind") == &"swipe_up": open_bag())
+	ui_parts.append(["bar", Time.get_ticks_usec()])
 	_ui.add_child(_bar)
+	ui_parts.append(["bar_in", Time.get_ticks_usec()])
 	_keys = UiActionKey.new(true)   # C-186: the clay key (owner Q-285, C-185 §3.7)
 	_keys.name = "ActionKey"
 	_keys.switch_visible = false   # one action here: no switch key, no radial
@@ -2088,6 +2097,7 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_second.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_second.pressed.connect(_on_second)
 	_ui.add_child(_second)
+	ui_parts.append(["key", Time.get_ticks_usec()])
 	# C-148: the main HUD's Energy chip; the scene puts it in its top bar (it is not under _ui).
 	energy_chip = UiEnergyChip.new(true)   # C-186: the clay capsule (C-185 §3.1 A)
 	energy_chip.name = "Energy"
@@ -2111,10 +2121,12 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	phone_button.visible = false
 	phone_button.pressed.connect(func(): open_phone())
 	_ui.add_child(phone_button)
+	ui_parts.append(["buttons", Time.get_ticks_usec()])
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
 	_ui.add_child(_toast)
 	_toast.anchor_above(_bar)
+	ui_parts.append(["toast", Time.get_ticks_usec()])
 	# Centred under the top bar in a container, which lays the wrapping sentence out at the card's width.
 	_tip_box = CenterContainer.new()
 	_tip_box.name = "TipRow"
@@ -2136,6 +2148,10 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_ui.move_child(_toast, -1)
 	_ui.resized.connect(_place_bar)
 	_place_bar.call_deferred()
+	ui_parts.append(["tip", Time.get_ticks_usec()])
+	var parts := []
+	for i in range(1, ui_parts.size()): parts.append([ui_parts[i][0], int(ui_parts[i][1] - ui_parts[i - 1][1])])
+	print("FARM_UI_BUILD ", JSON.stringify({"us": int(ui_parts[-1][1] - ui_parts[0][1]), "parts": parts}))
 
 ## Bottom controls as the main farm's (BAR-1, P0Ui._place_controls): the bar at x 12, 24 above the safe bottom; the
 ## action key 16 from the right, 40 above the bar.

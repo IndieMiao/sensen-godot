@@ -444,6 +444,9 @@ func _first_visit() -> void:
 		"the pail has its icon (C-151)")
 	_check(farming._bar.bag_icon == UiArt.bag_end() and farming._bar.bag_icon != UiArt.SYS_BAG and scene._coins_icon.texture == UiArt.COIN,
 		"the Bag end shows the v3 bag coloured (C-211), the coins capsule the v3 coin (C-105)")
+	# C-338: the controls' build timed part by part (FARM_UI_BUILD), for a device's cold entry.
+	_check(farming.ui_parts.map(func(part): return part[0]) == ["start", "cover", "bar", "bar_in", "key", "buttons", "toast", "tip"],
+		"the controls' build is timed part by part (C-338): %s" % [farming.ui_parts.map(func(part): return part[0])])
 	_check(scene._coins_capsule.visible and scene._coins.text == "0", "the top bar shows the parcel's coins, 0 on a new parcel (C-59)")
 	scene._on_farm_changed(farming.farm.merged({"coins": 12}, true))
 	_check(UiMotion.rolling(scene._coins), "the coins roll to the new number (C-186 MS-03)")

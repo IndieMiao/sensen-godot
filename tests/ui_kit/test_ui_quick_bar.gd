@@ -630,6 +630,25 @@ func test_bag_end_icon_is_the_grey_bag_coloured_orange() -> void:
 	assert_float(c.g).is_greater(c.b)
 	assert_float(img.get_pixel(0, 0).a).is_equal(grey.get_pixel(0, 0).a)   # its shape kept
 
+## C-338: the Bag end is baked (tools/ui/bake_bag_end.gd): the same pixels as the tint, none made when a bar is built
+## (tinting read the grey bag back from the GPU, a phone's farm entry waiting on it for up to a second).
+func test_bag_end_is_the_tint_baked() -> void:
+	var baked := UiArt.bag_end().get_image().duplicate() as Image
+	if baked.is_compressed(): baked.decompress()
+	baked.convert(Image.FORMAT_RGBA8)
+	var made := UiArt.tinted(UiArt.SYS_BAG, UiTokens.COLOR_BAR_BAG_SHADE, UiTokens.COLOR_BAR_BAG_LIGHT)
+	assert_object(made).is_not_same(UiArt.SYS_BAG)
+	var tint := made.get_image().duplicate() as Image
+	tint.convert(Image.FORMAT_RGBA8)
+	assert_vector(Vector2(baked.get_size())).is_equal(Vector2(tint.get_size()))
+	assert_bool(baked.get_data() == tint.get_data()).is_true()
+	var before := UiArt._tints.size()
+	var farm := UiQuickBar.new(true)
+	farm.bag_icon = UiArt.bag_end()
+	add_child(farm)
+	assert_int(UiArt._tints.size()).is_equal(before)
+	farm.queue_free()
+
 ## Away (a placement, the bag) the bar keeps what it last showed; back on screen, it refills before the player's eyes.
 func test_farm_bar_refills_on_return_what_changed_while_away() -> void:
 	UiMotion.reduced = false
