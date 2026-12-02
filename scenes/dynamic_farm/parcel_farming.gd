@@ -47,6 +47,7 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
@@ -1780,8 +1781,13 @@ func item_icon(id: String) -> Texture2D:
 	return KitchenCopy.item_icon(id) if id.begins_with("dish_") else ParcelItems.icon_of(id)
 
 ## An item's name as the bag shows it (C-181: the Build key's `Need N more Timber`).
+## C-358: the cottage's blueprint page names its materials by the same table (item_names, passed in at its door).
 func item_name(id: String) -> String:
-	return str(_names.get(id, ParcelItems.name_of(id)))
+	return ParcelItems.display_name(_names, id)
+
+## The bag's item names (id -> name: P0's content table, the parcel's own, the kitchen's dishes), as item_name reads them.
+func item_names() -> Dictionary:
+	return _names
 
 ## A short notice over the scene (C-181: a tap on the Build key while materials are short says why).
 func show_notice(text: String) -> void:
@@ -2550,7 +2556,8 @@ func _safe_bottom() -> float:
 const ENERGY_JOINS_MS := 50
 ## Which items the bag held when it was last opened, per parcel on this device: an item whose count grew since shows
 ## C-185 P-01's `badge/unread` dot until the bag is opened again. Local only, never in the save (as PHONE_SEEN_PATH).
-const BAG_SEEN_PATH := "user://dynamic_farm_local/bag_seen.json"
+## C-358: the cottage's bag reads and writes the same record (BagSeen).
+const BAG_SEEN_PATH := BagSeen.PATH
 var bag_seen_path := BAG_SEEN_PATH
 ## Items marked new in the bag open now (id -> true).
 var bag_fresh := {}
@@ -2638,24 +2645,7 @@ func _write_blueprints_seen(counts: Dictionary) -> void:
 		file.store_string(JSON.stringify(all))
 		file.close()
 
-## The items whose count grew since the bag was last opened here (none recorded: every item, once per device), and
-## records the counts now; the dots stay for this opening.
+## The items whose count grew since the bag was last opened here, on the farm or in the cottage (BagSeen, C-358: one rule
+## and one record for both bags), and records the counts now; the dots stay for this opening.
 func _take_bag_fresh() -> Dictionary:
-	var raw = JSON.parse_string(FileAccess.get_file_as_string(bag_seen_path)) if FileAccess.file_exists(bag_seen_path) else null
-	var all: Dictionary = raw if raw is Dictionary else {}
-	var key := str(_data.get("block_id", ""))
-	var seen = all.get(key)
-	var counts := {}
-	var fresh := {}
-	for id: String in farm.get("bag", {}):
-		var n := int(farm.bag[id])
-		if n <= 0: continue
-		counts[id] = n
-		if n > int(seen.get(id, 0) if seen is Dictionary else 0): fresh[id] = true
-	all[key] = counts
-	DirAccess.make_dir_recursive_absolute(bag_seen_path.get_base_dir())
-	var file := FileAccess.open(bag_seen_path, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(all))
-		file.close()
-	return fresh
+	return BagSeen.take_fresh(bag_seen_path, str(_data.get("block_id", "")), farm.get("bag", {}))

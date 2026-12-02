@@ -60,6 +60,11 @@ static func name_of(id: String) -> String:
 	if _names.is_empty(): _names = _content_names()
 	return str(_names.get(id, ""))
 
+## C-358: an item's name as the farm's bag names it: `names` (the farm's table, ParcelFarming.item_names: P0's content,
+## the parcel's own, the kitchen's dishes) first, else name_of. The farm and the cottage's blueprint page both use it.
+static func display_name(names: Dictionary, id: String) -> String:
+	return str(names.get(id, name_of(id)))
+
 static func icon_of(id: String) -> Texture2D:
 	if ART.has(id):
 		var art := UiArt.item(str(ART[id]))
