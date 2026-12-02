@@ -107,7 +107,55 @@ func set_cjk_fonts(on: bool) -> void:
 		cjk.variation_embolden = float(CJK_EMBOLDEN[weight])
 		font.fallbacks = [cjk]
 
+## C-338: under Journey's 中文 (no Chinese fallback on Nunito, set_cjk_fonts off) a phone reads a system Chinese font the
+## first time Nunito lays out Chinese: its font list and the font file, 0.4–1.1 s on the main thread. The dynamic farm
+## does that on its first entry although it draws English: its root does not translate, but its controls are built out
+## of the tree, where `Seeds` reads 种子, and each lays that out once as it enters (the quick bar, the bag's Eat, the
+## book's Place, the energy chip's Full …). So the first frame after start-up has a worker lay out a few Chinese
+## characters in each of UiKit's three weights, while nothing else uses them yet: the system font is read there, and
+## every later layout finds it read. Not under English, nor under P0's 中文 (its Noto Sans SC fallback draws them).
+const CJK_WARM_TEXT := "种子背包"
+var _cjk_warm := -1
+var _cjk_warm_fonts: Array[Font] = []
+
+func _ready() -> void:
+	# A frame on: P0's main scene picks its language and fonts in its _ready (use_p0).
+	set_process(true)
+
+func _process(_delta: float) -> void:
+	if _cjk_warm < 0:
+		set_process(warm_cjk_fallback())
+	elif WorkerThreadPool.is_task_completed(_cjk_warm):
+		WorkerThreadPool.wait_for_task_completion(_cjk_warm)
+		_cjk_warm = -2
+		_cjk_warm_fonts.clear()
+		set_process(false)
+
+## Starts the warm-up (C-338) when the locale is Chinese and a UiKit weight has no fallback; true when it started.
+func warm_cjk_fallback() -> bool:
+	if _cjk_warm != -1 or not TranslationServer.get_locale().begins_with("zh"): return false
+	var rids := []
+	for weight in CJK_EMBOLDEN:
+		var font := load("res://assets/ui/fonts/nunito_w%d.tres" % weight) as Font
+		if font == null or not font.fallbacks.is_empty(): continue
+		_cjk_warm_fonts.append(font)   # held until the worker is done with their RIDs
+		rids.append(font.get_rids())
+	if rids.is_empty(): return false
+	_cjk_warm = WorkerThreadPool.add_task(_lay_out_cjk.bind(rids, TranslationServer.get_locale()), false, "CJK fallback warm-up")
+	return true
+
+static func _lay_out_cjk(rids: Array, language: String) -> void:
+	var ts := TextServerManager.get_primary_interface()
+	for font_rids in rids:
+		var shaped := ts.create_shaped_text()
+		ts.shaped_text_add_string(shaped, CJK_WARM_TEXT, font_rids, 16, {}, language)
+		ts.shaped_text_shape(shaped)
+		ts.free_rid(shaped)
+
 func _exit_tree() -> void:
+	if _cjk_warm >= 0:
+		WorkerThreadPool.wait_for_task_completion(_cjk_warm)
+		_cjk_warm = -2
 	# P0's table is a script's Translation: let it go before the engine unloads its script (a crash at quit otherwise)
 	if p0_translation != null:
 		TranslationServer.remove_translation(p0_translation)

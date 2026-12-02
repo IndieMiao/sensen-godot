@@ -12,6 +12,19 @@ func before_test() -> void:
 	toasts.size = Vector2(360, 800)   # after _ready: it anchors itself full-rect
 	toasts.set_process(false)   # tests drive time with advance()
 
+## C-338: the motion shader is compiled once, by prepare() or the first layer, and every layer's card shares it.
+func test_the_motion_shader_is_compiled_once_and_shared() -> void:
+	ToastLayer.prepare()
+	var shader: Shader = ToastLayer._shader
+	assert_object(shader).is_not_null()
+	assert_object(ToastLayer._compiled.shader).is_same(shader)
+	ToastLayer.prepare()
+	assert_object(ToastLayer._shader).is_same(shader)
+	assert_object((toasts._motion as ShaderMaterial).shader).is_same(shader)
+	var other := ToastLayer.new()
+	add_child(auto_free(other))
+	assert_object((other._motion as ShaderMaterial).shader).is_same(shader)
+
 func test_duration_grows_with_length_and_is_capped() -> void:
 	assert_float(ToastLayer.duration_ms("Bag full")).is_equal_approx(float(UiTokens.MOTION_TOAST_BASE_MS), 0.01)
 	assert_float(ToastLayer.duration_ms("x".repeat(45))).is_equal_approx(float(UiTokens.MOTION_TOAST_BASE_MS + 2 * UiTokens.MOTION_TOAST_PER20_CHARS_MS), 0.01)
