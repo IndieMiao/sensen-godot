@@ -235,9 +235,9 @@ func _request_after_warm() -> void:
 	if _view_after_warm and not LayoutJob.warming():
 		_view_after_warm=false;_request_view()
 
-## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd); it
-## starts on a worker thread once its scene has loaded, and the parcel takes it once its scene is up. Not with a view_factory, nor
-## where the parcel lays itself out in its own frame (LayoutJob.available: the Compatibility renderer).
+## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd);
+## it starts on a worker thread once its script is at hand, and the parcel takes it once its scene is up. Not with a
+## view_factory, nor where the parcel lays itself out in its own frame (LayoutJob.available: the Compatibility renderer).
 func _lay_out_ahead() -> void:
 	if view_factory.is_valid() or not _valid_context():return
 	LayoutJob.start(_args.farm)
