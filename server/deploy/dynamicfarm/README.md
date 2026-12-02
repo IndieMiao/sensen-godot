@@ -48,7 +48,7 @@ handle_path /dynamicfarm/* {
 |---|---|
 | `.env` 必填 | `POSTGRES_PASSWORD`、`TOKEN_PEPPER`、`TRUSTED_PROXIES`、`INVITE_EMAIL_DOMAIN`、`PG_IMAGE`、`AGE_RECIPIENT`、`SMTP_URL`、`MAIL_FROM`（后两项 C-101 起必填，含发信密码，只放 `.env`） |
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
-| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330） |
+| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`NODE_OPTIONS`、`DATABASE_URL` |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
 
@@ -179,7 +179,15 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 
 - 导出含双方的玩家编号、账号编号（`users.id`）和昵称，只能重定向到受控存储，标准输出是终端时 `ops.sh` 拒绝。不要贴进卡片、仓库或聊天。
 - 默认导出最近 365 天。保留期由 `.env` 的 `PARCEL_REPORT_RETENTION_DAYS` 定（不写为 365，0 为不删），app 启动时和之后每小时删掉更早的举报；启动日志最后的 `report_retention_days=` 显示当前值。
+- 隐私政策（`docs/legal/dynamic-farm-privacy.md`）对玩家承诺举报保留 365 天后删除、删号时一并删除。要改 `PARCEL_REPORT_RETENTION_DAYS`（包括改成 0）时，先改政策并重新发布，再改 `.env` 重启 app；政策没改之前保持 365（C-378）。
 - 屏蔽记录在 `parcel_blocks`（一行一个方向），没有保留期，解除屏蔽就删。删号时，这个账号的屏蔽、它提交的举报和针对它的举报都随账号一起删除。
+
+导出文件的删除规则（C-378）。库里的举报按上面的保留期和删号规则删除，导出文件在操作员本机，服务端删不到，由人按下面做，保证导出不比库里留得久：
+
+- 谁删：执行导出的人。导出只放在一个受控目录，文件名带导出日期（如 `reports-2026-12-01.jsonl`），不复制到别处，不放进会同步或备份的目录。
+- 多久内删：处理完（看完、需要的重置昵称或停用账号做完）就删，最长不超过导出后 7 天。不把导出内容抄到别处留存。下次要看时重新导出，不留旧导出做对比。
+- 删号后：服务端已删掉这个账号的举报，但删号前做的导出里还有。知道有人删号（例如处理删号请求）时，手上的导出立即删掉，需要时重新导出；其余情况旧导出最晚在导出后 7 天随上一条规则删掉。
+- `ops.sh` 不在主机上留导出文件（导出只写到标准输出），所以没有自动清理；主机上不要把导出重定向到文件。
 
 ## 产品分析（Mixpanel）
 

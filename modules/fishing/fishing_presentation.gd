@@ -16,6 +16,8 @@ var line_color := Color("f5e9c9")
 ## The water's height where the splash and rings sit (C-232: the Aquatic Park bay lies 1.45 m under the pier's deck);
 ## Journey's and P0's ponds keep 0.085.
 var water_y := 0.085
+## A remote player's float height over its line's landing (Journey's and P0's ponds 0.11; C-329: the pier's bay is lower).
+var remote_landing_y := 0.11
 const RING_PX := 1.5
 const RING_GAP_PX := 1.5
 const RING_INK := Color("#2F3A33CC")   # ink, 80 %
@@ -160,7 +162,7 @@ func configure_remote(state: Dictionary, player: Node3D, avatar: AvatarRig, cam:
 	camera = cam
 	process_priority = 110
 	_rig_transform = rig.transform
-	_landing = Vector3(state.target[0], 0.11, state.target[1])
+	_landing = Vector3(state.target[0], remote_landing_y, state.target[1])
 	_cast_age = float(state.get("cast_age", 10))
 	_prepare_actor()
 	if not _built: _build()

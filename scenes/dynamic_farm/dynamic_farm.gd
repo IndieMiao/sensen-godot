@@ -242,9 +242,6 @@ func _ready() -> void:
 		_fail("This farm preview could not be opened.")
 		return
 	_mark("layout")
-	# The player's rig is read on the loader's threads meanwhile, not on the main thread when it comes in.
-	var avatar := get_tree().root.get_node_or_null("Avatar")
-	if _staged() and avatar != null and avatar.has_method("warm_rig"): avatar.warm_rig()
 	# C-300: the data read and laid out together, for the host on a worker thread started as soon as the data was
 	# (farm_layout_job.gd), else here.
 	var laid: Dictionary = await _off_main(1.0 if bool(_args.get("original_slope_material",false)) else 0.65,
@@ -330,12 +327,10 @@ func _ready() -> void:
 	_mark("scenery_in")
 	await _next_stage()
 	if _failed: return
+	var avatar := get_tree().root.get_node_or_null("Avatar")
 	if avatar == null or avatar.get("loader") == null:
 		_fail("The player appearance service is unavailable.")
 		return
-	while avatar.has_method("rig_warming") and avatar.rig_warming():
-		await _next_stage()
-		if _failed: return
 	_mark("rig")
 	_rig = avatar.create_rig()
 	_rig.assembler = MergedAssembler.new()
