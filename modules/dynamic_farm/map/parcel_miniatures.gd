@@ -23,10 +23,24 @@ const BASE_DECK := 0.5
 const MAX_SCALE := 100.0
 ## Defaults, config.json `miniatures` overrides: the most parts sent at once (SEN-C-200 §3 budget: about 200 on screen;
 ## the nearest to the view first, the selected parcel and the home before them), and how much larger than its true size
-## each building stands (1 = the farm's own proportions).
+## each building may stand (C-355: at its true size a cottage is about 10 × 15 px at zoom 18; 5 makes it a 7.5 m house)
+## though no longer than max_building_m on its long side (the yards, already 2–4 times a cottage, stop there). Each
+## building grows only as far as it stays on its base and clear of the others (parts()).
 const MAX_PARTS := 200
 const MAX_PARTS_LIMIT := 2000
-const BUILDING_SCALE := 1.0
+const BUILDING_SCALE := 5.0
+const BUILDING_SCALE_LIMITS := [0.5, 8.0]
+const MAX_BUILDING_M := 10.0
+const MAX_BUILDING_M_LIMITS := [2.0, 40.0]
+## A building too close to the base's edge or a neighbour for building_scale tries this much smaller, down to its true size.
+const SCALE_STEP := 0.25
+## The main buildings' footprints [width, depth] in cells (dynamic_farm.json buildings; a test keeps them the same).
+const FOOTPRINTS := {"cottage": [3, 3], "coop": [7, 5], "barn": [11, 6], "sheep_pen": [6, 6]}
+## Bases one parcel may stand on (one per rectangle of an irregular core holding buildings the first does not), and the
+## most parts native takes for one parcel (ParcelPayload.miniatures).
+const MAX_BASES := 4
+const MAX_PARCEL_PARTS := 17
+const EPS := 1e-6
 ## Farm JSONs read at once, and how many parcels' frames are kept.
 const MAX_FETCHES := 4
 const MAX_FRAMES := 600
@@ -48,6 +62,7 @@ var bridge: MapBridge
 var selector: Node
 var max_parts := MAX_PARTS
 var building_scale := BUILDING_SCALE
+var max_building_m := MAX_BUILDING_M
 ## C-312 map_mini.types shared with the server: the building types the map shows, in order.
 var types: Array = BUILDINGS.duplicate()
 var _frames := {} # "<release>|<id>" -> frame (see frame()); oldest first
@@ -69,14 +84,18 @@ func _init() -> void:
 		var listed = parser.data.get("map_mini", {}).get("types") if parser.data.get("map_mini") is Dictionary else null
 		if listed is Array: types = listed.filter(func(t): return t in BUILDINGS)
 
-## config.json `miniatures`: {max_parts, building_scale}; anything missing or odd keeps the default.
+## config.json `miniatures`: {max_parts, building_scale, max_building_m}; anything missing or odd keeps the default.
 func configure(config: Dictionary) -> void:
 	var raw = config.get("miniatures")
 	if not raw is Dictionary: return
 	var parts = raw.get("max_parts")
 	if (parts is int or parts is float) and is_finite(float(parts)): max_parts = int(clampf(float(parts), 0, MAX_PARTS_LIMIT))
 	var scale = raw.get("building_scale")
-	if (scale is int or scale is float) and is_finite(float(scale)): building_scale = clampf(float(scale), 0.5, 3.0)
+	if (scale is int or scale is float) and is_finite(float(scale)):
+		building_scale = clampf(float(scale), BUILDING_SCALE_LIMITS[0], BUILDING_SCALE_LIMITS[1])
+	var longest = raw.get("max_building_m")
+	if (longest is int or longest is float) and is_finite(float(longest)):
+		max_building_m = clampf(float(longest), MAX_BUILDING_M_LIMITS[0], MAX_BUILDING_M_LIMITS[1])
 
 ## Sends this generation the miniatures of `claims`' parcels (owners with a mini); reads farm JSONs still missing.
 ## Cheap when nothing changed: call it from every render.
@@ -120,7 +139,7 @@ func _build() -> void:
 		if frame.is_empty(): continue
 		var built: Array = _parts.get(key, [])
 		if built.is_empty() or built[0] != mini:
-			built = [mini.duplicate(true), parts(mini, frame, types, building_scale)]; _parts[key] = built
+			built = [mini.duplicate(true), parts(mini, frame, types, building_scale, max_building_m)]; _parts[key] = built
 		var list: Array = built[1]
 		if list.is_empty(): continue
 		rows.append([order, _distance(list[0]), str(id), list])
@@ -175,8 +194,9 @@ func _read(key: String, id: String, release: String) -> void:
 	if _claims != null and _generation > 0: sync(_generation, _claims, _selected, _center)
 	_pump()
 
-## What the map needs of a farm JSON: the grid's UTM origin (grid point 0, 0), its turn, the real cell size and the core
-## cells' box [min x, min y, max x, max y) in cells. {} for anything that is not this parcel's farm in this release.
+## What the map needs of a farm JSON: the grid's UTM origin (grid point 0, 0), its turn, the real cell size, the core
+## cells' box [min x, min y, max x, max y) in cells, and (C-355) the core's rows and the grid's size with the core's
+## largest rectangles (core_rects(): every base lies on one). {} for anything that is not this parcel's farm in this release.
 static func frame(farm: Variant, id: String, release: String) -> Dictionary:
 	if not farm is Dictionary or not Contract.farm_matches(farm, id, release): return {}
 	var t = farm.get("source_transform")
@@ -191,11 +211,55 @@ static func frame(farm: Variant, id: String, release: String) -> Dictionary:
 	var runs = zones.get("core", {}).get("runs") if zones is Dictionary and zones.get("core") is Dictionary else null
 	if not runs is Array or runs.is_empty(): return {}
 	var box := [INF, INF, -INF, -INF]
+	var rows: Array = []
 	for run in runs:
 		if not run is Array or run.size() < 3 or not _whole(run[0], 0, int(grid.height) - 1) or not _whole(run[1], 0, int(grid.width) - 1) \
 			or not _whole(run[2], 1, int(grid.width) - int(run[1])): return {}
 		box = [minf(box[0], run[1]), minf(box[1], run[0]), maxf(box[2], float(run[1]) + float(run[2])), maxf(box[3], float(run[0]) + 1.0)]
-	return {"origin": [float(origin[0]), float(origin[1])], "rotation": float(t.rotation_deg), "cell": float(cell), "box": box}
+		rows.append([int(run[0]), int(run[1]), int(run[2])])
+	var out := {"origin": [float(origin[0]), float(origin[1])], "rotation": float(t.rotation_deg), "cell": float(cell), "box": box,
+		"runs": rows, "width": int(grid.width), "height": int(grid.height)}
+	out["rects"] = core_rects(_core(out))
+	return out
+
+## C-355: the core's cells as a width × height mask, less the cells of `taken` rectangles.
+static func _core(frame: Dictionary, taken: Array = []) -> Array:
+	var width: int = frame.width
+	var core := PackedByteArray(); core.resize(width * int(frame.height))
+	for run in frame.runs:
+		for k in int(run[2]): core[int(run[0]) * width + int(run[1]) + k] = 1
+	for r in taken:
+		for y in range(int(r[1]), int(r[3])):
+			for x in range(int(r[0]), int(r[2])): core[y * width + x] = 0
+	return [core, width, int(frame.height)]
+
+## C-355: every rectangle of `mask`'s cells (_core()) that cannot grow on any side, [x0, y0, x1, y1) in cells. A base on
+## one of them stays on the parcel whatever its shape (a triangle, an L), where the core's box would cover the road beside
+## it. Row by row, the cells' column heights through a rising stack; a rectangle the next row could carry on is left for
+## that row.
+static func core_rects(mask: Array) -> Array:
+	var core: PackedByteArray = mask[0]
+	var width: int = mask[1]
+	var height: int = mask[2]
+	var heights := PackedInt32Array(); heights.resize(width + 1) # heights[width] stays 0: closes every row.
+	var out: Array = []
+	for y in height:
+		for x in width: heights[x] = heights[x] + 1 if core[y * width + x] else 0
+		var stack: Array = [] # [first column, height], heights rising
+		for x in width + 1:
+			var start := x
+			while not stack.is_empty() and stack[-1][1] > heights[x]:
+				var top: Array = stack.pop_back()
+				start = top[0]
+				if not _covers(core, width, height, y + 1, start, x): out.append([float(start), float(y + 1 - top[1]), float(x), float(y + 1)])
+			if heights[x] > 0 and (stack.is_empty() or stack[-1][1] < heights[x]): stack.append([start, heights[x]])
+	return out
+
+static func _covers(core: PackedByteArray, width: int, height: int, y: int, x0: int, x1: int) -> bool:
+	if y >= height: return false
+	for x in range(x0, x1):
+		if core[y * width + x] == 0: return false
+	return true
 
 ## A C-312 mini as the map keeps it, {} if anything is off: {tier 1–3, buildings [[type, x, y, turn]], dataset_version?}.
 static func parse_mini(raw: Variant) -> Dictionary:
@@ -213,29 +277,122 @@ static func parse_mini(raw: Variant) -> Dictionary:
 		out["dataset_version"] = raw.dataset_version
 	return out
 
-## One parcel's parts for the native model layer: [model, lng, lat, yaw, [scale x, y, z], lift] each, the base first.
-## Positions follow the farm grid exactly (C-312 cells through the farm's UTM frame); the base covers the core's box,
-## a building stands on the base's deck at its footprint's middle, turned as in the farm (docs/plans/C-314.md).
-static func parts(mini: Dictionary, frame: Dictionary, shown: Array = BUILDINGS, scale := BUILDING_SCALE) -> Array:
+## One parcel's parts for the native model layer: [model, lng, lat, yaw, [scale x, y, z], lift] each, the bases first.
+## Positions follow the farm grid exactly (C-312 cells through the farm's UTM frame), turned as in the farm
+## (docs/plans/C-314.md). C-355: each base lies on one of the core's rectangles (base_rects()), never past the parcel; a
+## building stands on the deck of the base it is on, grown up to `scale` around its footprint as far as it stays on that
+## base and clear of the others (grow()); one on no base stands on the ground at its true size.
+static func parts(mini: Dictionary, frame: Dictionary, shown: Array = BUILDINGS, scale := BUILDING_SCALE, longest := MAX_BUILDING_M) -> Array:
 	if frame.is_empty() or not _whole(mini.get("tier"), 1, 3): return []
-	var box: Array = frame.box
 	var cell: float = frame.cell
-	var w: float = (box[2] - box[0]) * cell
-	var d: float = (box[3] - box[1]) * cell
-	# The kit's base is square; stretched to the box, its long side along the model's x. Its height takes the short
-	# side's stretch, so it reads the same whichever axis order Mapbox scales in (x, then the model's z or its y).
-	var turn := 0 if w >= d else 1
-	var long := maxf(w, d) / BASE_UNITS
-	var short := minf(w, d) / BASE_UNITS
-	if short <= 0.0 or long > MAX_SCALE: return [] # Native refuses the whole batch over its bounds.
-	var out: Array = [[BASES[int(mini.tier) - 1]] + _place(frame, (box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5, turn)
-		+ [[long, short, short], 0.0]]
-	var deck := BASE_DECK * short
-	var size := cell * scale
+	var feet := footprints(mini, shown)
+	var bases := base_rects(frame, feet)
+	var out: Array = []
+	var decks: Array = []
+	for box in bases:
+		var w: float = (box[2] - box[0]) * cell
+		var d: float = (box[3] - box[1]) * cell
+		# The kit's base is square; stretched to the rectangle, its long side along the model's x. Its height takes the
+		# short side's stretch, so it reads the same whichever axis order Mapbox scales in (x, then the model's z or its y).
+		var turn := 0 if w >= d else 1
+		var long := maxf(w, d) / BASE_UNITS
+		var short := minf(w, d) / BASE_UNITS
+		if short <= 0.0 or long > MAX_SCALE: return [] # Native refuses the whole batch over its bounds.
+		out.append([BASES[int(mini.tier) - 1]] + _place(frame, (box[0] + box[2]) * 0.5, (box[1] + box[3]) * 0.5, turn)
+			+ [[long, short, short], 0.0])
+		decks.append(BASE_DECK * short)
+	var grown := grow(feet, bases, scale, longest / cell)
+	for i in feet.size():
+		var r: Array = grown[i][0]
+		var size: float = cell * grown[i][1]
+		var on: int = grown[i][2]
+		out.append([feet[i][0]] + _place(frame, (r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5, feet[i][2]) + [[size, size, size], decks[on] if on >= 0 else 0.0])
+	return out
+
+## The mini's buildings the map shows: [type, footprint [x0, y0, x1, y1) in cells, turn]. A quarter turn swaps width and
+## depth; C-312 already sends the footprint's middle.
+static func footprints(mini: Dictionary, shown: Array = BUILDINGS) -> Array:
+	var out: Array = []
 	for b in mini.get("buildings", []):
 		if not b[0] in shown or not b[0] in BUILDINGS: continue
-		out.append([b[0]] + _place(frame, float(b[1]), float(b[2]), int(b[3])) + [[size, size, size], deck])
+		var size: Array = FOOTPRINTS[b[0]]
+		var half := Vector2(size[1], size[0]) * 0.5 if int(b[3]) % 2 else Vector2(size[0], size[1]) * 0.5
+		out.append([b[0], [float(b[1]) - half.x, float(b[2]) - half.y, float(b[1]) + half.x, float(b[2]) + half.y], int(b[3])])
 	return out
+
+## The core rectangles the bases cover. The first is the best of the core's (_best()); while a building is on none, the
+## next is the best of the core left over that holds one (at most MAX_BASES, and no more parts than native takes for a
+## parcel). A frame without rectangles keeps the core's box.
+static func base_rects(frame: Dictionary, feet: Array) -> Array:
+	var bases: Array = [_best(frame.get("rects", []), feet, false)]
+	if bases[0].is_empty(): bases[0] = frame.box
+	var left := feet.filter(func(f): return not _inside(f[1], bases[0]))
+	while not left.is_empty() and bases.size() < MAX_BASES and bases.size() + feet.size() < MAX_PARCEL_PARTS and frame.has("runs"):
+		var next := _best(core_rects(_core(frame, bases)), left, true)
+		if next.is_empty(): break
+		bases.append(next)
+		left = left.filter(func(f): return not _inside(f[1], next))
+	return bases
+
+## Of `rects`, the one holding the cottage, then cutting through the fewest of `feet` (a building cut by a base can stand
+## on no other: the bases do not overlap), then holding the most, then the largest. [] if none (or, `holding`, none that
+## holds one of them).
+static func _best(rects: Array, feet: Array, holding: bool) -> Array:
+	var best: Array = []
+	var top := -INF
+	for r in rects:
+		var score: float = (r[2] - r[0]) * (r[3] - r[1]) # At most 544 × 544 cells, under 1e6.
+		var held := false
+		for f in feet:
+			if _inside(f[1], r):
+				held = true
+				score += 1e10 if f[0] == "cottage" else 1e6
+			elif _overlap(f[1], r): score -= 1e8
+		if (held or not holding) and score > top: top = score; best = r
+	return best
+
+## Each building's [footprint, scale, base index or -1] on `bases`: the cottage first, then the rest in order, each tries
+## `scale` (or less, to stay within `longest` cells on its long side) and steps down until its grown footprint fits on its
+## base clear of the others (those not tried yet count at their true size). A grown footprint still covers its own cells;
+## at its base's edge it moves inward. A building on no base, or any building with `scale` at most 1 (shrunk about its
+## middle), keeps its place.
+static func grow(feet: Array, bases: Array, scale: float, longest := INF) -> Array:
+	var out: Array = []
+	for f in feet:
+		var on := -1
+		for k in bases.size():
+			if _inside(f[1], bases[k]): on = k; break
+		out.append([_widen(f[1], scale) if scale < 1.0 else f[1], minf(scale, 1.0), on])
+	if scale <= 1.0: return out
+	var order: Array = range(feet.size()).filter(func(i): return feet[i][0] == "cottage")
+	order += range(feet.size()).filter(func(i): return feet[i][0] != "cottage")
+	for i in order:
+		if out[i][2] < 0: continue
+		var foot: Array = feet[i][1]
+		var s := minf(scale, longest / maxf(foot[2] - foot[0], foot[3] - foot[1]))
+		while s > 1.0 + EPS:
+			var r := _widen(feet[i][1], s, bases[out[i][2]])
+			if not r.is_empty() and range(out.size()).all(func(j): return j == i or not _overlap(r, out[j][0])):
+				out[i] = [r, s, out[i][2]]; break
+			s -= SCALE_STEP
+	return out
+
+## `rect` grown `s` times about its middle; inside `base` (moved inward at its edges) or [] when it cannot fit.
+static func _widen(rect: Array, s: float, base: Array = []) -> Array:
+	var w: float = (rect[2] - rect[0]) * s
+	var h: float = (rect[3] - rect[1]) * s
+	var x0: float = (rect[0] + rect[2] - w) * 0.5
+	var y0: float = (rect[1] + rect[3] - h) * 0.5
+	if not base.is_empty():
+		if w > base[2] - base[0] + EPS or h > base[3] - base[1] + EPS: return []
+		x0 = clampf(x0, base[0], base[2] - w); y0 = clampf(y0, base[1], base[3] - h)
+	return [x0, y0, x0 + w, y0 + h]
+
+static func _inside(a: Array, r: Array) -> bool:
+	return a[0] >= r[0] - EPS and a[1] >= r[1] - EPS and a[2] <= r[2] + EPS and a[3] <= r[3] + EPS
+
+static func _overlap(a: Array, b: Array) -> bool:
+	return a[0] < b[2] - EPS and b[0] < a[2] - EPS and a[1] < b[3] - EPS and b[1] < a[3] - EPS
 
 ## [lng, lat, yaw] of grid point (x, y) for a model turned `turn` quarters in the farm (FarmBuilding.transform: the
 ## model's front, +Z, faces −y on the grid at 0, +x at 1). The grid lies turned rotation_deg anticlockwise from east.

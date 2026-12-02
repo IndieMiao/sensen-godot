@@ -230,6 +230,17 @@ class ParcelPayloadTest {
         assertNull(ParcelPayload.firstBaseLabel(layers.filter { it.first != "road-label" && it.first != "poi-label" }) { it in text })
         assertEquals("water-label-low", ParcelPayload.firstBaseLabel(layers.filter { it.first != "building" }) { it in text }, "no building layer: the first text label")
     }
+    @Test fun miniaturesGoOverTheHouseNumbers() {
+        // C-355: Streets v12 has its house and block numbers right above the buildings, under the road names.
+        val layers = listOf("building" to "fill", "gensen-parcel-miniatures" to "model", "building-entrance" to "symbol",
+            "building-number-label" to "symbol", "block-number-label" to "symbol", "old-numbers" to "symbol", "road-label" to "symbol")
+        val text = setOf("building-number-label", "block-number-label", "old-numbers", "road-label")
+        val fields = mapOf("building-number-label" to "[\"get\",\"house_num\"]", "old-numbers" to "{house_num}", "road-label" to "[\"get\",\"name\"]")
+        assertEquals("building-number-label", ParcelPayload.firstBaseLabel(layers) { it in text }, "the 3D buildings stay under the numbers")
+        assertEquals("road-label", ParcelPayload.firstBaseLabel(layers, { ParcelPayload.numberLabel(it, fields[it]) }) { it in text },
+            "the miniatures go over every number, by name or by its house_num text, and under the road names")
+        assertNull(ParcelPayload.firstBaseLabel(layers.dropLast(1), { ParcelPayload.numberLabel(it, fields[it]) }) { it in text })
+    }
     @Test fun blendsAColourOverTheBuildingPaint() {
         assertEquals("#DED7D3", ParcelPayload.BUILDING_3D_COLOR, "Streets v12 building paint hsl(20, 15%, 85%)")
         assertEquals("#3E9B55", ParcelPayload.over(ParcelPayload.OWN_COLOR, 1.0, ParcelPayload.BUILDING_3D_COLOR))
