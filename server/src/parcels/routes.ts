@@ -31,6 +31,8 @@ export interface ParcelRouteDeps {
   guestWrites?: boolean;
   /** 起步区（C-130）：开着时新玩家只能认领区内地块；不传等于不限制。 */
   starterZones?: StarterZones;
+  /** 放弃地块成功后（C-397）：拜访那边送走这块地上的访客。不传就不管。 */
+  abandoned?: (playerId: string, parcel: OwnedParcel) => void | Promise<void>;
   /** 产品分析上报（C-203）；不传不上报。 */
   analytics?: Analytics;
   /** 投竿种子（C-241）：0 到 2^32-1；不传用密码学随机数，客户端推不出来。测试可以换成固定的。 */
@@ -384,6 +386,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     if (!deps.reselect) return reply.code(403).send({ code: 'RESELECT_DISABLED', server_time: now() });
     const gone = await deps.store.abandon(p.id);
     if (!gone) return reply.code(404).send({ code: 'NO_PARCEL', server_time: now() });
+    await deps.abandoned?.(p.id, gone);
     return reply.send({ abandoned: { community_id: gone.community_id, layer: gone.layer, parcel_id: gone.parcel_id }, server_time: now() });
   });
 }
