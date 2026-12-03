@@ -68,6 +68,19 @@ const SHAKE_MS := 200
 static func self_tap(box: Rect2, start: Vector2, end: Vector2, held_ms: int) -> bool:
 	return box.has_area() and box.grow(HIT_GROW).has_point(start) and held_ms <= TAP_MS and start.distance_to(end) <= TAP_MOVE
 
+## C-398: a figure's screen box as P0Actor.screen_box has it, for a scene whose player is not a P0Actor (the farm's, with
+## its own rig): feet at `feet` (global), up to the outfit's top once `rig` has drawn (else P0Actor.HEAD_M), and
+## P0Actor.HALF_WIDTH_M either side of the body's axis.
+static func figure_box(camera: Camera3D, feet: Vector3, rig: Node3D) -> Rect2:
+	if camera == null: return Rect2()
+	var box := DressingCamera.merged_aabb(rig) if rig != null else AABB()
+	var top := box.end.y if box.has_volume() else feet.y + P0Actor.HEAD_M
+	var at := camera.unproject_position(feet)
+	var head := camera.unproject_position(Vector3(feet.x, top, feet.z))
+	var side := camera.unproject_position(feet + camera.global_basis.x * P0Actor.HALF_WIDTH_M).x - at.x
+	var r := Rect2(at, Vector2.ZERO).expand(head)
+	return Rect2(r.position.x - absf(side), r.position.y, r.size.x + absf(side) * 2.0, r.size.y)
+
 ## The top middle of a screen box: where the player's head is on the screen.
 static func head_of(box: Rect2) -> Vector2:
 	return Vector2(box.get_center().x, box.position.y)

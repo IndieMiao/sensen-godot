@@ -6,6 +6,10 @@ signal zoom_changed(factor: float)
 signal recenter_requested
 ## A short press that never left the dead zone: a tap on the world at that point.
 signal tapped(position: Vector2)
+## C-398: the last tap's release point and how long it was held (ms), set before `tapped` (the fixed emotes' self tap).
+var tap_end := Vector2.ZERO
+var tap_held_ms := 0
+var _at := Vector2.ZERO
 
 const TAP_MS := 300
 
@@ -94,11 +98,13 @@ func _press(id: int, p: Vector2) -> void:
 	last_press_position = p
 	finger = id
 	origin = p
+	_at = p
 	value = Vector2.ZERO
 	_steered = false
 	queue_redraw()
 
 func _drag(p: Vector2) -> void:
+	_at = p
 	var raw := ((p - origin) / _radius()).limit_length(1.0)
 	value = Vector2.ZERO if raw.length() < 0.14 else raw
 	_steered = _steered or not value.is_zero_approx()
@@ -108,6 +114,8 @@ func _drag(p: Vector2) -> void:
 func _lift() -> void:
 	var tap := not _steered and Time.get_ticks_msec() - last_press_ms <= TAP_MS
 	var at := origin
+	tap_end = _at
+	tap_held_ms = Time.get_ticks_msec() - last_press_ms
 	_cancel()
 	if tap: tapped.emit(at)
 

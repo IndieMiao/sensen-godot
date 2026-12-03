@@ -7,6 +7,7 @@
  * - “允许拜访”开关默认开，能读能改，关掉时正在拜访的人被送走；删号时一并删除；
  * - 屏蔽当下访客被送走；农场主放弃地块时访客被送走（C-397），农场主本人也被移出、之后要进别人认领的这块地得过正常拜访判定
  *   （C-399）；读地块途中撞上放弃，进房和视图都不会凭旧农场主放人（C-399，用能卡住的读来排时序）；访客房间不进公开的在线人数。
+ * - 固定表情（C-398）：农场房间沿用 C-394 的转发，农场主和访客互相收到；没写 emotes 的旧客户端（0.4.8）收不到；屏蔽了的互相收不到。
  * 走 buildApp 的真实账号（内存存储）；最后一段在 PostgreSQL 上核对 PgVisitStore 和级联删除（没有 TEST_DATABASE_URL 时跳过）。
  */
 import type { FastifyInstance } from 'fastify';
@@ -23,7 +24,7 @@ import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, parseParcelOnline, PRESENCE_PATH } from '../../src/parcels/online.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 import { farmRoomId, MemoryVisitStore, parseFarmRoom, PgVisitStore, VISIT_FARM_FIELDS, VISIT_PATHS } from '../../src/parcels/visits.js';
-import { publicPlayer } from '../../src/p0/online/hub.js';
+import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 import { newInstallKey } from '../../src/http/auth.js';
 
@@ -416,6 +417,73 @@ describe('“允许拜访”开关', () => {
     const gone = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'ben@example.com', password: 'correct horse' } });
     expect(gone.json()).toMatchObject({ ok: true, deleted: true });
     expect(visitStore.settings.size).toBe(0);
+  });
+});
+
+describe('固定表情（C-398）：农场房间和码头、驿站一样转发', () => {
+  const ALL = [...EMOTES];
+  const emotes = (c: Client) => c.json.filter(m => m.t === 'emote');
+  const quiet = () => new Promise(r => setTimeout(r, 250));
+  /** join 时带上它画得出的表情（新客户端）；不带就是 0.4.8。 */
+  async function joinWith(c: Client, list?: string[]) {
+    const from = c.json.length;
+    send(c, { t: 'join', outpost: ROOM_A, at: [5, -5], ...(list ? { emotes: list } : {}) });
+    return until(() => c.json.slice(from).find(m => m.t === 'joined' || m.t === 'error'));
+  }
+
+  it('农场主和访客互相收到对方的表情（带发送者编号），不回给自己；没写 emotes 的旧客户端一条也收不到', async () => {
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben'), old = await account('Old');
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token), o = await connect(old.token);
+    const ja = await joinWith(a, ALL), jb = await joinWith(b, ALL);
+    expect(await joinWith(o)).toMatchObject({ t: 'joined', outpost: ROOM_A });
+    await until(() => names(a).length === 3 || undefined);
+    send(a, { t: 'emote', epoch: ja.epoch, emote: 'wave' });
+    expect(await until(() => emotes(b)[0])).toEqual({ t: 'emote', epoch: jb.epoch, id: ja.self, emote: 'wave' });
+    send(b, { t: 'emote', epoch: jb.epoch, emote: 'heart' });
+    expect(await until(() => emotes(a)[0])).toEqual({ t: 'emote', epoch: ja.epoch, id: jb.self, emote: 'heart' });
+    await quiet();
+    expect(emotes(a)).toHaveLength(1);
+    expect(emotes(b)).toHaveLength(1);
+    expect(emotes(o)).toEqual([]);
+    expect(o.closed).toBeUndefined();
+  });
+
+  it('冷却沿用 C-394：同一个人 2.75 秒内只算一次', async () => {
+    expect(LIMITS.emote_ms).toBe(2_750);
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinWith(a, ALL);
+    await joinWith(b, ALL);
+    await until(() => names(b).length === 2 || undefined);
+    send(a, { t: 'emote', epoch: ja.epoch, emote: 'wave' });
+    send(a, { t: 'emote', epoch: ja.epoch, emote: 'laugh' });
+    await until(() => emotes(b)[0]);
+    await quiet();
+    expect(emotes(b).map(m => m.emote)).toEqual(['wave']);
+  });
+
+  it('屏蔽了的两个访客互相收不到对方的表情，农场主照样收到两人的', async () => {
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token), c = await connect(cat.token);
+    await joinWith(a, ALL);
+    const jb = await joinWith(b, ALL), jc = await joinWith(c, ALL);
+    await until(() => names(b).length === 3 || undefined);
+    expect((await call(ben.token, 'POST', SAFETY_PATHS.block, { peer: peerOf(b, 'Cat') })).statusCode).toBe(200);
+    await until(() => names(b).length === 2 || undefined);
+    send(b, { t: 'emote', epoch: jb.epoch, emote: 'heart' });
+    send(c, { t: 'emote', epoch: jc.epoch, emote: 'laugh' });
+    await until(() => emotes(a).length === 2 || undefined);
+    await quiet();
+    expect(emotes(a).map(m => m.emote).sort()).toEqual(['heart', 'laugh']);
+    expect(emotes(b)).toEqual([]);
+    expect(emotes(c)).toEqual([]);
+    expect(b.json.some(m => m.t === 'departed') || c.json.some(m => m.t === 'departed')).toBe(false);
   });
 });
 
