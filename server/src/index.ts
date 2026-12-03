@@ -30,6 +30,7 @@ import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filte
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
 import { PgSafetyStore, reportRetentionFromEnv, scheduleReportPurge } from './parcels/safety.js';
+import { PgVisitStore } from './parcels/visits.js';
 
 const need = (k: string): string => {
   const v = process.env[k];
@@ -185,6 +186,8 @@ const app = await buildApp({
   parcelOnline,
   // Blocks and reports in those rooms (C-330): kept in parcel_blocks / parcel_reports.
   parcelSafety: safetyStore,
+  // Farm visits (C-390): each player's "allow visits" setting in parcel_visit_settings (default on).
+  parcelVisits: new PgVisitStore(pool),
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
 const stopReclaim = scheduleIdleReclaim(parcelStore, parcelIdleDays, () => Date.now(), line => console.log(line));

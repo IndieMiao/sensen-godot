@@ -33,7 +33,7 @@ handle_path /dynamicfarm/* {
 }
 ```
 
-`handle_path` 会去掉 `/dynamicfarm` 前缀，app 收到的是 `/v1/…`。联机用的 WebSocket（Journey 的 `/v1/online`，动态农场码头、驿站房间的 `/v1/parcels/online`，C-326）走同一条转发。房间的开关和部署核对见 [docs/plans/C-326.md](../../../docs/plans/C-326.md)。
+`handle_path` 会去掉 `/dynamicfarm` 前缀，app 收到的是 `/v1/…`。联机用的 WebSocket（Journey 的 `/v1/online`，动态农场码头、驿站房间的 `/v1/parcels/online`，C-326）走同一条转发。房间的开关和部署核对见 [docs/plans/C-326.md](../../../docs/plans/C-326.md)；农场拜访（访客房间 `df-farm:…`、只读视图和“允许拜访”开关，随 `PARCEL_ONLINE` 一起开关，新表启动时自动建）见 [docs/plans/C-390.md](../../../docs/plans/C-390.md)。
 
 - **代理在主机上**：连 `127.0.0.1:3160`。app 看到的来源是本项目网段的网关，默认 `172.30.96.1`，`TRUSTED_PROXIES` 填这个地址。
 - **代理在容器里**：把代理容器加入 `dynamicfarm_default` 网络，转发到 `dynamicfarm-app-1:3000`，`TRUSTED_PROXIES` 填本项目网段（默认 `172.30.96.0/24`）。

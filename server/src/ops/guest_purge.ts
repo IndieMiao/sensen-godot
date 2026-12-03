@@ -6,7 +6,7 @@
  * 的玩家 user_id 非空；预置农场的系统玩家 install_key_hmac 是 `preset:…`，都不会被选中。
  * 一并备份和删除的是会随这些玩家级联删除的全部行：tokens、farms（及 farm_creations、commands、farm_snapshots）、
  * online_players、parcel_claims（地块和地块存档）、parcel_reclaims，以及房间里的屏蔽和举报 parcel_blocks、parcel_reports
- * （C-330；任一方是游客的行）。库里出现别的表引用这些表时工具拒绝运行，
+ * （C-330；任一方是游客的行）、“允许拜访”开关 parcel_visit_settings（C-390）。库里出现别的表引用这些表时工具拒绝运行，
  * 免得新表的数据没备份就被级联删掉。online_rooms / online_parties 的状态里不存游客（游客进不了联机）。
  *
  * 备份文件（UTF-8 文本）：第一行是 JSON 头（格式、库名、规则、各表条数、正文的 SHA-256），之后每张表一行
@@ -22,10 +22,16 @@ import { parseArgs } from 'node:util';
 import type pg from 'pg';
 import { insideGitWorkTree } from '../accounts/invite_cli.js';
 
-export const BACKUP_FORMAT = 'sensen-guest-backup/2';
-/** 第 1 版（C-146）的备份没有 C-330 的 parcel_blocks、parcel_reports：读回时这两张表按空补齐，照常能核对、删除和恢复。 */
+export const BACKUP_FORMAT = 'sensen-guest-backup/3';
+/** 第 1 版（C-146）的备份没有 C-330 的 parcel_blocks、parcel_reports，第 1、2 版都没有 C-390 的 parcel_visit_settings：
+ * 读回时这些表按空补齐，照常能核对、删除和恢复。 */
 export const BACKUP_FORMAT_V1 = 'sensen-guest-backup/1';
-const ADDED_IN_V2 = ['parcel_blocks', 'parcel_reports'];
+export const BACKUP_FORMAT_V2 = 'sensen-guest-backup/2';
+/** 旧格式的备份当时还没有的表。 */
+const MISSING_IN: Record<string, readonly string[]> = {
+  [BACKUP_FORMAT_V1]: ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings'],
+  [BACKUP_FORMAT_V2]: ['parcel_visit_settings'],
+};
 /** 游客号的判定，写进备份头；改它要同时改格式版本。 */
 export const GUEST_RULE = "user_id IS NULL AND install_key_hmac ~ '^[0-9a-f]{64}$'";
 
@@ -43,6 +49,7 @@ export const GUEST_TABLES: readonly GuestTable[] = [
   { name: 'parcel_reclaims', where: 'player_id = ANY(:players)', order: 'id' },
   { name: 'parcel_blocks', where: 'blocker_id = ANY(:players) OR blocked_id = ANY(:players)', order: 'blocker_id, blocked_id' },
   { name: 'parcel_reports', where: 'reporter_id = ANY(:players) OR target_id = ANY(:players)', order: 'id' },
+  { name: 'parcel_visit_settings', where: 'player_id = ANY(:players)', order: 'player_id' },
 ];
 const TABLE_NAMES = GUEST_TABLES.map(t => t.name);
 
@@ -61,6 +68,7 @@ export const KNOWN_REFERENCES: readonly string[] = [
   'commands.farm_id>farms', 'farm_snapshots.farm_id>farms', 'online_players.player_id>players',
   'parcel_claims.player_id>players', 'parcel_reclaims.player_id>players',
   'parcel_blocks.blocker_id>players', 'parcel_blocks.blocked_id>players', 'parcel_reports.reporter_id>players', 'parcel_reports.target_id>players',
+  'parcel_visit_settings.player_id>players',
 ];
 
 export type Counts = Record<string, number>;
@@ -176,13 +184,13 @@ export function parseGuestBackup(text: string): ParsedBackup {
   if (cut < 0) throw new GuestPurgeError('备份文件不完整：没有头');
   let header: BackupHeader;
   try { header = JSON.parse(text.slice(0, cut)) as BackupHeader; } catch { throw new GuestPurgeError('备份头不是 JSON'); }
-  const v1 = header?.format === BACKUP_FORMAT_V1;
-  if (header?.format !== BACKUP_FORMAT && !v1) throw new GuestPurgeError(`不是 ${BACKUP_FORMAT} 格式的备份`);
+  const missing = Object.hasOwn(MISSING_IN, String(header?.format)) ? MISSING_IN[header.format]! : null;
+  if (header?.format !== BACKUP_FORMAT && !missing) throw new GuestPurgeError(`不是 ${BACKUP_FORMAT} 格式的备份`);
   if (header.rule !== GUEST_RULE) throw new GuestPurgeError('备份用的游客判定和当前工具不同');
   if (typeof header.database !== 'string' || !header.database) throw new GuestPurgeError('备份头缺库名');
   const body = text.slice(cut + 1);
   if (sha256(body) !== header.sha256) throw new GuestPurgeError('备份正文的 SHA-256 和头里记的不一致（文件被截断或改过）');
-  const tables = v1 ? GUEST_TABLES.filter(t => !ADDED_IN_V2.includes(t.name)) : GUEST_TABLES;
+  const tables = missing ? GUEST_TABLES.filter(t => !missing.includes(t.name)) : GUEST_TABLES;
   const lines = body.split('\n');
   if (lines.pop() !== '' || lines.length !== tables.length) throw new GuestPurgeError('备份正文的表数不对');
   const rows = new Map<string, string>();
@@ -196,10 +204,10 @@ export function parseGuestBackup(text: string): ParsedBackup {
       throw new GuestPurgeError(`备份里 ${name} 有 ${Array.isArray(parsed) ? parsed.length : '?'} 行，头里记的是 ${header.counts?.[name]}`);
     rows.set(name, line.slice(tab + 1));
   });
-  if (!v1) return { header, body, rows };
-  // 第 1 版：后加的表当时还没有，按空补齐；正文按当前的表顺序重排成和新快照同样的写法（空表是 `[]`，同 snapshot）
-  for (const name of ADDED_IN_V2) rows.set(name, '[]');
-  const counts = { ...header.counts, ...Object.fromEntries(ADDED_IN_V2.map(name => [name, 0])) };
+  if (!missing) return { header, body, rows };
+  // 旧格式：后加的表当时还没有，按空补齐；正文按当前的表顺序重排成和新快照同样的写法（空表是 `[]`，同 snapshot）
+  for (const name of missing) rows.set(name, '[]');
+  const counts = { ...header.counts, ...Object.fromEntries(missing.map(name => [name, 0])) };
   return { header: { ...header, counts }, body: GUEST_TABLES.map(t => `${t.name}\t${rows.get(t.name)}\n`).join(''), rows };
 }
 

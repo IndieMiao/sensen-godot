@@ -684,7 +684,8 @@
     "rooms": [
       { "id": "df-pier:aquatic_park", "kind": "pier", "capacity": 12, "bounds": [-2.4, 17.6, -3.7, 10.5], "seats": [], "fishing": true },
       { "id": "df-post:washington_square", "kind": "post", "capacity": 12, "bounds": [-3.45, 3.45, -3.15, 3.15], "seats": ["seat_stool_1"] }
-    ]
+    ],
+    "farm": { "visitors": 8, "bounds": [-40, 480, -480, 40] }
   },
   "regrow": {
     "every_hours": 8,

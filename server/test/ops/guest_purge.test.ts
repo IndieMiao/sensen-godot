@@ -25,7 +25,7 @@ import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { DAY_MS, reclaimIdleParcels } from '../../src/parcels/reclaim.js';
 import { createInvites } from '../../src/accounts/invites.js';
 import {
-  BACKUP_FORMAT, BACKUP_FORMAT_V1, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
+  BACKUP_FORMAT, BACKUP_FORMAT_V1, BACKUP_FORMAT_V2, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
   runGuestPurgeCli, type GuestPurgeIo,
 } from '../../src/ops/guest_purge.js';
 
@@ -168,7 +168,7 @@ for (const [name, enabled, makeStores] of makers) {
 /** Every row of every table, for "nothing else changed". */
 const ALL_TABLES = ['players', 'tokens', 'farms', 'farm_creations', 'commands', 'farm_snapshots', 'online_rooms', 'online_parties',
   'online_players', 'users', 'user_identities', 'email_codes', 'account_deletions', 'user_avatars', 'parcel_claims', 'parcel_reclaims',
-  'parcel_blocks', 'parcel_reports'];
+  'parcel_blocks', 'parcel_reports', 'parcel_visit_settings'];
 async function dump(db: pg.Pool, except?: { players: string[]; farms: string[] }): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const table of ALL_TABLES) {
@@ -220,7 +220,7 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
     const before = await dump(pool!);
     const plan = await planGuestPurge(pool!);
     expect(plan.counts).toEqual({ players: 3, farms: 1, farm_creations: 1, commands: 1, farm_snapshots: 1, tokens: 4,
-      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0 });
+      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0, parcel_visit_settings: 0 });
     expect(plan.totals.players).toBe(6);
     expect(plan.kept).toEqual({ account_players: 2, other_players: 1 });
     expect(await dump(pool!)).toEqual(before);
@@ -248,19 +248,27 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
 
   });
 
-  it('a backup made before C-330 (format 1, without parcel_blocks / parcel_reports) still deletes and restores', async () => {
-    const before = await dump(pool!);
-    const v2 = await backupGuests(pool!, clock);
-    const header = JSON.parse(v2.slice(0, v2.indexOf('\n')));
-    const body = v2.slice(v2.indexOf('\n') + 1).split('\n').filter(l => l && !/^parcel_(blocks|reports)\t/.test(l)).join('\n') + '\n';
+  /** An older format's backup of the same guests: its missing tables' lines and counts left out (C-330, C-390). */
+  const older = (current: string, format: string, missing: string[]) => {
+    const header = JSON.parse(current.slice(0, current.indexOf('\n')));
+    const body = current.slice(current.indexOf('\n') + 1).split('\n').filter(l => l && !missing.includes(l.slice(0, l.indexOf('\t')))).join('\n') + '\n';
     const counts = { ...header.counts };
-    delete counts.parcel_blocks; delete counts.parcel_reports;
-    const v1 = JSON.stringify({ ...header, format: BACKUP_FORMAT_V1, counts, sha256: createHash('sha256').update(body, 'utf8').digest('hex') }) + '\n' + body;
-    expect(parseGuestBackup(v1).body).toBe(parseGuestBackup(v2).body);
+    for (const name of missing) delete counts[name];
+    return JSON.stringify({ ...header, format, counts, sha256: createHash('sha256').update(body, 'utf8').digest('hex') }) + '\n' + body;
+  };
+
+  for (const [format, missing, made] of [
+    [BACKUP_FORMAT_V1, ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings'], 'C-330 (format 1, without parcel_blocks / parcel_reports)'],
+    [BACKUP_FORMAT_V2, ['parcel_visit_settings'], 'C-390 (format 2, without parcel_visit_settings)'],
+  ] as const) it(`a backup made before ${made} still deletes and restores`, async () => {
+    const before = await dump(pool!);
+    const current = await backupGuests(pool!, clock);
+    const old = older(current, format, [...missing]);
+    expect(parseGuestBackup(old).body).toBe(parseGuestBackup(current).body);
     const database = (await pool!.query('SELECT current_database() AS db')).rows[0].db as string;
-    await purgeGuests(pool!, v1, database);
+    await purgeGuests(pool!, old, database);
     expect((await planGuestPurge(pool!)).counts.players).toBe(0);
-    await restoreGuests(pool!, v1, database);
+    await restoreGuests(pool!, old, database);
     expect(await dump(pool!)).toEqual(before);
   });
 

@@ -39,7 +39,7 @@ export interface ReportRow {
   reporter_id: string;
   target_id: string;
   reason: ReportReason;
-  /** 房间编号（df-pier:… / df-post:…）和层号。 */
+  /** 房间编号（df-pier:… / df-post:… / 农场拜访 df-farm:…，最长 64）和层号。 */
   place: string;
   layer: number;
   /** 举报时对方的昵称（“Offensive name” 要看当时的名字；之后改名不影响这条）。 */
@@ -219,6 +219,8 @@ export class ParcelSafety {
   private rooms?: OutpostRooms;
   /** 握手时看到的昵称（没有 PostgreSQL 时，内存实现的屏蔽名单从这里取名字）。 */
   seen?: (player: string, name: string | null) => void;
+  /** 加了一条屏蔽之后（C-390：两人一个在对方的农场里时送走）。 */
+  blocked?: (blocker: string, target: string) => void;
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,
     readonly limits = { sameTargetMs: SAFETY_LIMITS.same_target_ms, perReporter: SAFETY_LIMITS.per_reporter, windowMs: SAFETY_LIMITS.per_reporter_ms }) {}
@@ -253,6 +255,7 @@ export class ParcelSafety {
     await this.store.block(player, at.target, this.now());
     this.link(player, at.target, true);
     this.hub?.seenChanged(player, at.target);
+    this.blocked?.(player, at.target);
     return { ok: true };
   }
 
@@ -279,7 +282,8 @@ export class ParcelSafety {
     if (!(REPORT_REASONS as readonly string[]).includes(reason)) return refuse('SCHEMA', 400);
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
-    const outcome = await this.store.report({ reporter_id: player, target_id: at.target, reason: reason as ReportReason, place: at.outpost,
+    // place 最长 64（parcel_reports）：农场的访客房间编号带地块编号，超长的截断
+    const outcome = await this.store.report({ reporter_id: player, target_id: at.target, reason: reason as ReportReason, place: at.outpost.slice(0, 64),
       layer: at.room, created_at: this.now() }, this.limits);
     if (outcome.kind === 'limit') return refuse('REPORT_LIMIT', 429);
     return { ok: true, already: outcome.kind === 'already' };

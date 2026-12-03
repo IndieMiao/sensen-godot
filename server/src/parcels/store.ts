@@ -60,6 +60,8 @@ export interface ParcelStore {
   /** 玩家的免费地块；没有返回 null。 */
   mine(playerId: string): Promise<OwnedParcel | null>;
   claim(playerId: string, claim: ParcelClaim, farm: ParcelFarmState, now: number): Promise<ClaimOutcome>;
+  /** 这块地的认领（农场拜访的只读视图用，C-390）；无人认领为 null。只读，不加锁。 */
+  byParcel(communityId: string, layer: number, parcelId: string): Promise<OwnedParcel | null>;
   /** 已被认领的地块及认领者昵称；没出现在结果里的就是无人认领。 */
   owners(communityId: string, layer: number, query: OwnerQuery): Promise<ParcelOwner[]>;
   /** 行锁内：版本门控 → apply → 写回并加一。apply 失败整批不写。apply 拿到的 parcel 是锁住的那一行（本人地块编号由此而来）。 */
@@ -118,6 +120,11 @@ export class MemoryParcelStore implements ParcelStore {
     const row: OwnedParcel = { ...structuredClone(claim), player_id: playerId, claimed_at: now, farm_version: 0, farm: structuredClone(farm), updated_at: now };
     this.rows.set(keyOf(claim), row);
     return { kind: 'claimed', parcel: structuredClone(row) };
+  }
+
+  async byParcel(communityId: string, layer: number, parcelId: string) {
+    const row = this.rows.get(keyOf({ community_id: communityId, layer, parcel_id: parcelId }));
+    return row ? structuredClone(row) : null;
   }
 
   async owners(communityId: string, layer: number, query: OwnerQuery) {

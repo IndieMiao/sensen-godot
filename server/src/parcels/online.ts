@@ -21,6 +21,7 @@ import { P0OnlineHub } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
 import { RULES_FILE } from './rules.js';
 import type { ParcelSafety } from './safety.js';
+import type { ParcelVisits } from './visits.js';
 
 export const ONLINE_PATH = '/v1/parcels/online';
 export const PRESENCE_PATH = '/v1/parcels/online/presence';
@@ -33,7 +34,7 @@ export const PRESENCE_PATH = '/v1/parcels/online/presence';
  */
 export const BASE_ACTIONS = 16;
 
-/** 场景种类：码头、驿站（农场拜访 `farm` 留给拜访卡）。 */
+/** 房间表里的场景种类：码头、驿站。农场拜访的房间（`df-farm:…`）不在表里，按地块现开（visits.ts，C-390）。 */
 export const ROOM_KINDS = ['pier', 'post'] as const;
 export type RoomKind = typeof ROOM_KINDS[number];
 
@@ -51,11 +52,24 @@ export interface ParcelRoom {
   fishing: boolean;
 }
 
+/** 农场拜访的房间（C-390，visits.ts）：每块地一个，`df-farm:<社区>:<地块>`，只有一层。 */
+export interface FarmRoomConfig {
+  /** 每块地最多几个访客（农场主另算，总能进自家的）；满了拒绝，不开第 2 层。 */
+  visitors: number;
+  /** 可走范围的外接框 [min_x, max_x, min_z, max_z]（农场场景米数：x 向东、z 向南为负），越界的位置收回框内。 */
+  bounds: [number, number, number, number];
+}
+
 export interface ParcelOnlineConfig {
   /** 同时连接上限，超出的新连接回 503，客户端照常单人。 */
   max_connections: number;
   rooms: ParcelRoom[];
+  /** 农场拜访；dynamic_farm.json 没写时用 DEFAULT_FARM_ROOM。 */
+  farm?: FarmRoomConfig;
 }
+
+/** 没写 `online.farm` 时的默认值：8 个访客（C-305 §2.3），范围盖住最大的地块（geometry.ts MAX_AXIS 格 × 0.8 米）。 */
+export const DEFAULT_FARM_ROOM: FarmRoomConfig = { visitors: 8, bounds: [-40, 480, -480, 40] };
 
 const ID_RE = /^df-(pier|post):[a-z0-9_]{1,40}$/;
 const SEAT_RE = /^seat_[a-z0-9_]+$/;
@@ -92,7 +106,18 @@ export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
     return { id: id as string, kind: room.kind as RoomKind, capacity: room.capacity as number, bounds: [...b as number[]] as ParcelRoom['bounds'],
       seats: [...seats as string[]], fishing: room.fishing === true };
   });
-  return { max_connections: o.max_connections as number, rooms };
+  let farm = DEFAULT_FARM_ROOM;
+  if (o.farm !== undefined) {
+    const f = o.farm as Record<string, unknown>;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) fail('farm 不对');
+    // 农场主另占一个位置：访客数加 1 不能超过一帧的人数
+    if (!isInt(f.visitors, 1, MAX_CAPACITY - 1)) fail(`farm.visitors 必须是 1–${MAX_CAPACITY - 1} 的整数`);
+    const b = f.bounds;
+    if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === 'number' && Number.isFinite(v)) || !(b[0] < b[1] && b[2] < b[3]))
+      fail('farm.bounds 要是 [min_x, max_x, min_z, max_z]');
+    farm = { visitors: f.visitors as number, bounds: [...b as number[]] as FarmRoomConfig['bounds'] };
+  }
+  return { max_connections: o.max_connections as number, rooms, farm };
 }
 
 export function loadParcelOnline(contentDir: string): ParcelOnlineConfig {
@@ -120,13 +145,16 @@ export interface ParcelOnlineDeps {
   recheckMs?: number;
   /** 屏蔽（C-330）：握手时读入这个人的屏蔽关系，hub 的 hides 据此让两人互相看不见。不传就没有屏蔽。 */
   safety?: ParcelSafety;
+  /** 农场拜访（C-390）：`df-farm:…` 房间的准入（admit / pass）和房间表（spec）。不传就没有农场房间。 */
+  visits?: ParcelVisits;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void }
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
-  const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now);
+  const visits = deps.visits;
+  const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now, visits ? (id, layout) => visits.spec(id, layout) : undefined);
   const fishing = new Set(deps.config.rooms.filter(r => r.fishing).map(r => r.id));
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;
@@ -143,13 +171,18 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   };
   const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
     fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS,
-    ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}) });
+    ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}),
+    ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}) });
   deps.safety?.attach(hub, rooms);
+  visits?.attach(hub, rooms);
+  // 屏蔽当下两人一个在对方的农场里：送走（C-390）
+  if (deps.safety && visits) deps.safety.blocked = (a, b) => visits.blocked(a, b);
   app.server.on('upgrade', (req, socket, head) => {
     if (req.url?.split('?')[0] === ONLINE_PATH) hub.upgrade(req, socket, head);
   });
-  // 地图钉上的人数（LOCK-24）：每个房间各层合计。只有人数，没有名单。
-  app.get(PRESENCE_PATH, async () => ({ ok: true, rooms: rooms.presence() }));
+  // 地图钉上的人数（LOCK-24）：每个房间各层合计。只有人数，没有名单。农场的访客房间不列（C-390：谁家有人不公开）。
+  app.get(PRESENCE_PATH, async () => ({ ok: true,
+    rooms: Object.fromEntries(Object.entries(rooms.presence()).filter(([id]) => !visits?.isFarmRoom(id))) }));
   // 登出（本 token / 全部 token）：响应成功后立刻断开对应的房间连接，不等 60 秒复查。
   const signOuts = new WeakMap<FastifyRequest, string>();
   app.addHook('preHandler', async req => {
