@@ -159,9 +159,15 @@ func _attach_safety(o: P0Online) -> void:
 	var s: Control = RoomSafety.new()
 	_hud_root.add_child(s)   # over the touchpad, the prompts and the top bar
 	s.safe_bottom = _safe_bottom()
+	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
 	s.setup(o, SafetyApi.new(online_client), ROOM_PLACE)
 	safety = s
 	people_pressed.connect(_open_people)
+
+## C-410 (D-819 figure 2, README §2): the top edge of Block / Report's toast pill (`Blocked Leo`, `Report sent`…), 12
+## under the top bar (back, people pill, place chip), as the farm's under its HUD; it stays under the bar if that grows.
+func safety_toast_top() -> float:
+	return _top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5
 
 func _open_people() -> void:
 	if safety != null and safety.has_method("open_people") and not is_instance_valid(town): safety.call("open_people")

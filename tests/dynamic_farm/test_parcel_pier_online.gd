@@ -13,7 +13,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##                    row, counts the layer, the player too; its tap opens SEN-C-330's people drawer (Back closes it), a
 ##                    tap on another's figure their name card, its drawer over the gesture bar (C-380); one leaving
 ##                    goes, and only with their `left` (C-380); the safety layer takes a scene tap first and is closed
-##                    once the pier is left;
+##                    once the pier is left; C-410: its `Blocked Mia` is D-819 figure 2's dark glass pill, centred, one
+##                    line, 12 under the top bar, clear of the bar, the people pill and the place chip;
 ##   their lines      another's cast, reel and catch drawn on their float and line at the pier's bay (not the P0 pond's
 ##                    0.11), with the pier's float and ink line;
 ##   our line         a cast, the bite, the reel (its hold and fish) and the catch go to the room as the panel moves, the
@@ -35,6 +36,13 @@ class SafetyStub extends RefCounted:
 		picks += 1
 		return take
 	func close() -> void: closes += 1
+
+## SEN-C-330's server as the safety layer asks it (ParcelSafetyApi): every Block kept.
+class SafetyAnswers extends RefCounted:
+	var blocked: Array = []
+	func block(peer: int) -> bool:
+		blocked.append(peer)
+		return true
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 
 ## A room connection that never connects: the test plays the server (its messages and frames), and keeps what it sends.
@@ -197,6 +205,27 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	var at: Vector2 = pier.cam.unproject_position(mia + Vector3.UP * 0.9)
 	_check(pier.tap_scene(at) and is_instance_valid(layer.card) and layer.card_peer == 2 and not pier.actor.mover.is_moving(),
 		"a tap on Mia's figure opens her name card (R5), the player stays")
+	# C-410 (D-819 figure 2): Block on her card, kept: `Blocked Mia` is the dark glass pill under the top bar.
+	var answers := SafetyAnswers.new()
+	layer.api = answers
+	layer.card.block.pressed.emit()
+	await process_frame
+	layer.stack.card().move_pressed.emit()
+	await process_frame
+	await process_frame
+	var t: ToastLayer = layer.toast
+	var pill: Control = t._panel
+	var box := pill.get_theme_stylebox(&"panel") as UiStyleBox
+	var bar_rect: Rect2 = pier._top.get_global_rect()
+	_check(answers.blocked == [2] and t.current_text() == "Blocked Mia" and t.current_severity() == ToastLayer.Severity.SUCCESS
+		and t.is_pill() and box.bg_color == UiTokens.COLOR_GLASS_FILL_STRONG and is_equal_approx(pill.size.y, UiTokens.SIZE_TOAST_MIN_H)
+		and t.label().get_line_count() == 1 and absf(pill.position.x * 2.0 + pill.size.x - t.size.x) <= 1.0,
+		"C-410: `Blocked Mia` is D-819 figure 2's dark glass pill, centred, one line (%s)" % pill.get_global_rect())
+	_check(is_equal_approx(pill.get_global_rect().position.y, bar_rect.end.y + UiTokens.SPACE_S5)
+		and is_equal_approx(t.pill_top(), pier.safety_toast_top())
+		and [pier._top, pier.people_pill, place].all(func(c: Control) -> bool: return not pill.get_global_rect().intersects(c.get_global_rect())),
+		"… 12 under the top bar, clear of the bar, the people pill and the place chip (bar %s, pill %s)" % [bar_rect, pill.get_global_rect()])
+	t.dismiss()
 	layer.close()
 	pier.p0_zoom(0.8)
 	pier.p0_zoom_end()

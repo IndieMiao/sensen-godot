@@ -245,6 +245,32 @@ func _run() -> void:
 	await frames()
 	verify(layer.stack.is_empty() and sent.is_empty(), "✕ sends nothing and goes back to the room (it came from the card)")
 
+	# ---- C-410: place_toast() makes the toasts D-819 figure 2's pill (before or after the layer is ready); unplaced,
+	# they keep their place at toast_bottom (the farm room re-anchors its own, C-407)
+	verify(not layer.toast.is_pill(), "unplaced: the toasts sit at toast_bottom, as before")
+	var bar := Control.new()
+	bar.position = Vector2(0, 8)
+	bar.size = Vector2(400, 44)
+	view.add_child(bar)
+	layer.place_toast(64.0, [bar])
+	layer.toast.show_toast(RoomSafety.REPORT_SENT, ToastLayer.Severity.SUCCESS)
+	await frames()
+	var p: Control = layer.toast._panel
+	verify(layer.toast.is_pill() and is_equal_approx(p.position.y, 64.0)
+		and (p.get_theme_stylebox(&"panel") as UiStyleBox).bg_color == UiTokens.COLOR_GLASS_FILL_STRONG
+		and absf(p.position.x * 2.0 + p.size.x - layer.toast.size.x) <= 1.0 and layer.toast.label().get_line_count() == 1,
+		"placed after ready: `Report sent` is the dark glass pill, centred, one line, its top at 64 (%s)" % p.get_rect())
+	bar.size = Vector2(400, 80)
+	await frames()
+	verify(is_equal_approx(layer.toast._panel.position.y, 88.0 + ToastLayer.PILL_GAP), "under the bar if it grows (%s)" % layer.toast._panel.position)
+	layer.toast.dismiss()
+	var early: Control = RoomSafety.new()
+	early.place_toast(70.0)
+	view.add_child(early)
+	verify(early.toast.is_pill() and is_equal_approx(early.toast.pill_top(), 70.0), "placed before ready: the pill from the start")
+	early.queue_free()
+	bar.queue_free()
+
 	# ---- ParcelSafetyApi
 	sent.clear()
 	var a := api()
