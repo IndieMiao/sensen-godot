@@ -164,6 +164,11 @@ const OPEN_FAILED := "Could not open your farm."
 const SCRIM := Color(0.184, 0.227, 0.2, UiTokens.OPACITY_SCRIM_MODAL)
 
 var store: RefCounted
+## C-391: another player's farm, visited (the store is parcel_visit.gd's, read only): it is drawn as the owner sees it
+## (buildings, fields, crops, drops, the yard, what was gathered) and nothing more. None of the controls show (no key,
+## quick bar, bag, phone, tasks, guide, Energy or coins; `_ui` stays hidden), a tap picks nothing, no target cell is
+## marked and nothing is picked up or sent. Set before setup.
+var visiting := false
 var rules := {}
 var farm := {}
 var farm_version := -1
@@ -444,7 +449,7 @@ func enter() -> void:
 		_toast.show_toast(OPEN_FAILED, ToastLayer.Severity.ERROR)
 		return
 	busy = true
-	_cover_label.text = LOADING
+	_cover_label.text = "" if visiting else LOADING
 	if _early_waiting: await _early_replied
 	var result: Dictionary
 	if _early is Dictionary:
@@ -500,6 +505,9 @@ func loaded() -> bool:
 ## Called by the scene every frame with the player's cell in front; `steering`: the stick is in
 ## use. For gathering, also the player's position and facing direction.
 func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, facing := Vector3.ZERO) -> void:
+	if visiting:
+		_update_visit(delta, player)
+		return
 	_steering_now = steering
 	if steering:
 		picked = null
@@ -531,10 +539,26 @@ func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, 
 	_refresh_energy()
 	_place_pointer()
 
+## C-391: visiting, the farm only lives on: crops sway as the player brushes past, animals walk (no drop is picked up),
+## and the yard, the crops and what was gathered are redrawn as time passes.
+func _update_visit(delta: float, player) -> void:
+	_placed = player is Vector3
+	if _placed: _player = player
+	if sway: _update_sway(delta)
+	if livestock != null and not farm.is_empty(): livestock.update(delta, _player, server_now(), true)
+	_redraw_left -= delta
+	if _redraw_left <= 0.0:
+		_redraw_left = REDRAW_S
+		_settle_regrow()
+		if _wild_deferred: _draw_wild()
+		_draw_crops()
+		_draw_gathered()
+
 ## A tap picks an outer object under the ray (`from`, `dir`), else that ground cell, until the
 ## player moves again. A tap landing on a core cell keeps that cell even when a tall outer
 ## object's bounds stand in front of it on the slanted view (V-127).
 func pick(cell: Vector2i, from := Vector3.ZERO, dir := Vector3.ZERO) -> void:
+	if visiting: return
 	var on_core: bool = _data.by_cell.has(cell) and _data.by_cell[cell].zone == "core"
 	picked_object = _object_on_ray(from, dir) if not on_core and not dir.is_zero_approx() else -1
 	if picked_object >= 0: picked = null
@@ -1393,7 +1417,7 @@ func _adopt(result: Dictionary) -> void:
 	_draw_crops()
 	_draw_gathered()
 	if livestock != null: livestock.sync(farm, rules, server_now())
-	_draw_bag()
+	if not visiting: _draw_bag()   # C-391: no bag on another's farm (nor its seen-marks kept on this device)
 	_refresh_tip()
 	_refresh_tasks()
 	state_changed.emit(farm.duplicate(true))
@@ -2199,6 +2223,12 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_ui.move_child(_toast, -1)
 	_ui.resized.connect(_place_bar)
 	_place_bar.call_deferred()
+	if visiting:   # C-391: none of the farm's controls on another player's farm, and no `your farm` on the cover
+		_ui.visible = false
+		_cover_label.text = ""
+		# The scene puts these in its top bar on one's own farm; here they stay under the hidden controls.
+		_ui.add_child(energy_chip)
+		_ui.add_child(task_button)
 	ui_parts.append(["tip", Time.get_ticks_usec()])
 	var parts := []
 	for i in range(1, ui_parts.size()): parts.append([ui_parts[i][0], int(ui_parts[i][1] - ui_parts[i - 1][1])])
@@ -2243,8 +2273,11 @@ func _place_bar() -> void:
 
 ## The guide's card (C-35): the current step's sentence while nothing else holds the screen. A tap closes it until
 ## the next step; finishing the step moves it on.
+## The guide's card (the dark glass guide bar), or null before build_ui: what the visit notice stays under (C-402).
+func guide_card() -> Control: return _tip
+
 func _refresh_tip() -> void:
-	if _tip == null: return
+	if _tip == null or visiting: return
 	# C-190: past every task row on this device, the sheep's feeding is not taught again once their wool was sold.
 	var step := "" if unavailable else Guide.step(farm, server_now(), Tasks.done_count(farm, server_now(), _reached()) >= Tasks.TASKS.size())
 	# C-287 (V-987): a parcel with no tree or rock to gather (an outer layout from another recipe version) skips that step.
@@ -2477,7 +2510,7 @@ func _on_task_pressed(key: String) -> void:
 ## Buttons follow the save: shown once it is read and nothing holds the screen; a task not yet seen marks both. A step
 ## done while the drop-down is up plays its finishing beat there, and the rows move on a second later.
 func _refresh_tasks() -> void:
-	if task_button == null: return
+	if task_button == null or visiting: return
 	var ready := not farm.is_empty() and not held
 	task_button.visible = ready
 	phone_button.visible = ready

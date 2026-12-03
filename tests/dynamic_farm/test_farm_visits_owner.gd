@@ -36,6 +36,14 @@ func _initialize() -> void:
 		quit(1))
 	_run.call_deferred()
 
+## C-402 (4D / 5B): `layer`'s toast is the dark glass pill, centred on the layer, on one line, its top at `top`.
+func pill_ok(layer: ToastLayer, top: float) -> bool:
+	var p: Control = layer._panel
+	var box := p.get_theme_stylebox(&"panel") as UiStyleBox
+	return layer.is_pill() and box.bg_color == UiTokens.COLOR_GLASS_FILL_STRONG and is_equal_approx(p.position.y, top) \
+		and absf(p.position.x * 2.0 + p.size.x - layer.size.x) <= 1.0 and layer.label().get_line_count() == 1 \
+		and is_equal_approx(p.size.y, UiTokens.SIZE_TOAST_MIN_H)
+
 func verify(value: bool, label: String) -> void:
 	checks += 1
 	if not value: failures += 1
@@ -134,29 +142,49 @@ func _run() -> void:
 	online.stop()   # no socket here: the server's messages come scripted
 	await frames()
 	var toast: ToastLayer = owner.safety.toast
+	var notice: ToastLayer = owner.notices   # C-402: the visit notice is 4D's pill, apart from Block / Report's toast
+	verify(notice != null and notice.is_pill() and notice.get_index() < owner.safety.get_index(),
+		"the visit notice: 4D's pill, under the name card and its drawers")
 	online._message(JSON.stringify({"t": "joined", "outpost": ROOM, "room": 1, "capacity": 9, "rejoined": false, "self": 1, "epoch": 1}))
 	online._message(JSON.stringify({"t": "roster", "count": 1, "members": [me]}))
-	verify(toast.current_text() == "", "alone on the farm: no notice")
+	verify(notice.current_text() == "", "alone on the farm: no notice")
 	now.ms = 1000
 	online._message(JSON.stringify({"t": "peer", "count": 2, "member": leo}))
-	verify(toast.current_text() == "Leo is visiting" and is_equal_approx(toast._left, 3.0), "Leo comes: `Leo is visiting` for 3 s")
-	toast.dismiss()
+	verify(notice.current_text() == "Leo is visiting" and is_equal_approx(notice._left, 3.0) and toast.current_text() == "",
+		"Leo comes: `Leo is visiting` for 3 s")
+	verify(pill_ok(notice, 110.0), "4D: a dark glass pill, centred, one line, its top at 110 (%s)" % notice._panel.get_rect())
+	notice.dismiss()
 	online._reset()   # the connection drops and comes back: the server puts the owner back with Leo still there
 	online._message(JSON.stringify({"t": "joined", "outpost": ROOM, "room": 1, "capacity": 9, "rejoined": true, "self": 2, "epoch": 2}))
 	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [member(2, "me00me00me00me00", "Sen"), member(4, "ab12ab12ab12ab12", "Leo")]}))
-	verify(toast.current_text() == "", "back after a reconnect: nothing for Leo, still here")
+	verify(notice.current_text() == "", "back after a reconnect: nothing for Leo, still here")
 	now.ms = 5000
 	online._message(JSON.stringify({"t": "peer", "count": 3, "member": member(5, "ef56ef56ef56ef56", "Mia")}))
 	now.ms = 5400
 	online._message(JSON.stringify({"t": "peer", "count": 4, "member": member(6, "aa66aa66aa66aa66", "Ann")}))
-	verify(toast.current_text() == "Mia and Ann are visiting", "two within a second: `Mia and Ann are visiting`")
+	verify(notice.current_text() == "Mia and Ann are visiting" and pill_ok(notice, 110.0), "two within a second: `Mia and Ann are visiting`")
 	now.ms = 5800
 	online._message(JSON.stringify({"t": "peer", "count": 5, "member": member(7, "bb77bb77bb77bb77", "Bo")}))
-	verify(toast.current_text() == "Mia and 2 others are visiting", "a third: `Mia and 2 others are visiting`")
-	toast.dismiss()
+	verify(notice.current_text() == "Mia and 2 others are visiting" and pill_ok(notice, 110.0),
+		"a third: `Mia and 2 others are visiting`, one line")
+	# V-1436: the guide bar where the notice starts — the notice goes under it, also when the bar comes meanwhile.
+	var guide := Control.new()
+	hud.add_child(guide)
+	guide.position = Vector2(32, 110)
+	guide.size = Vector2(296, 50)
+	owner.place_notice(110.0, [guide])
+	verify(pill_ok(notice, 110.0 + 50.0 + ToastLayer.PILL_GAP)
+		and not notice._panel.get_global_rect().intersects(guide.get_global_rect()), "the guide bar showing: under it, clear of it")
+	guide.visible = false
+	notice.advance(0.016)
+	verify(pill_ok(notice, 110.0), "the guide bar gone: back under the place chip")
+	guide.visible = true
+	notice.advance(0.016)
+	verify(pill_ok(notice, 168.0), "the guide bar coming back while it shows: under it again")
+	notice.dismiss()
 	online._message(JSON.stringify({"t": "left", "id": 6, "count": 4}))
 	online._message(JSON.stringify({"t": "left", "id": 7, "count": 3}))
-	verify(toast.current_text() == "", "leaving: nothing")
+	verify(notice.current_text() == "", "leaving: nothing")
 
 	# ---- the visitors' names and the name card (R5)
 	for at in [[4, Vector3(10, 0, -8)], [5, Vector3(14, 0, -8)]]:   # the room's frames: scene (0, 0) and (4, 0)
@@ -249,6 +277,11 @@ func _run() -> void:
 	await frames()
 	verify(sent.back() == ["PUT", "/parcels/visits/settings", {"allow_visits": false}] and row.on and not row.pending
 		and host.toast().current_text() == "Didn't go through · try again", "refused: back on, `Didn't go through · try again`")
+	var header: Control = settings.header
+	verify(pill_ok(host.toast(), load("res://scenes/p0/panels/p0_settings_page.gd").header_bottom() + UiTokens.SPACE_S5)
+		and not host.toast()._panel.get_global_rect().intersects(header.get_global_rect()),
+		"5B: the pill under the header on one line, clear of the title and the back key (%s, header %s)"
+		% [host.toast()._panel.get_global_rect(), header.get_global_rect()])
 	answers["/parcels/visits/settings"] = {"ok": true, "json": {"ok": true, "allow_visits": true}}
 	host.back()
 	await frames(3)

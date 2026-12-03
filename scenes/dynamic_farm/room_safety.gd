@@ -45,6 +45,8 @@ var online: Node
 var api: RefCounted
 ## The place as the drawer's title names it (`Aquatic Park`, `Washington Square`).
 var place := ""
+## C-391: a room with one layer titles its drawer whole (a visit: `Mia's farm`, C-327#33); "" for `<place> · Layer <n>`.
+var title := ""
 ## The screen y the toasts' bottom edge sits at (under the HUD, C-327 v2 R1).
 var toast_bottom := 168.0
 var safe_bottom := 0.0
@@ -122,6 +124,7 @@ func _row(peer: int) -> Dictionary:
 	return {}
 
 func _title() -> String:
+	if title != "": return title
 	var layer := maxi(1, int(online.get("room"))) if is_instance_valid(online) else 1
 	return "%s · Layer %d" % [place, layer] if place != "" else "Layer %d" % layer
 

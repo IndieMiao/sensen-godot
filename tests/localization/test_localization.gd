@@ -1011,6 +1011,7 @@ func test_cjk_warm_up_reads_the_font_list_before_it_shapes() -> void:
 	while Localization._cjk_warm >= 0: await await_idle_frame()   # a start-up warm-up still running
 	var ts := TextServerManager.get_primary_interface()
 	var keep_read: Callable = Localization.read_font_list
+	var keep_cjk := not Localization._cjk_held.is_empty()   # set back at the end (the locale: after_test)
 	var reading := Semaphore.new()
 	var release := Semaphore.new()
 	Localization.read_font_list = func() -> void:
@@ -1051,3 +1052,4 @@ func test_cjk_warm_up_reads_the_font_list_before_it_shapes() -> void:
 	assert_int(Localization._cjk_warm).is_equal(-2)
 	assert_int(sized.call(16).size()).is_equal(rids.size())   # then shaped in every weight
 	Localization.read_font_list = keep_read
+	Localization.set_cjk_fonts(keep_cjk)

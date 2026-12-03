@@ -1,5 +1,9 @@
 extends Node3D
 ## Art scene; with `own_parcel` it also farms the owner's parcel (ParcelFarming, C-34).
+## C-391: with `visit` (parcel_visit.gd's view of another player's farm) it shows that farm as its owner sees it, read
+## only (ParcelFarming `visiting`: no key, bar, bag, Energy, coins, tasks or cottage door), and joins the farm's room
+## (farm_room.gd): the others and the owner walk there, the people pill opens `<owner>'s farm`, a tap on someone opens
+## their name card. The room refusing the visitor or ending the visit goes back to the map, which says why.
 ## The host owns selection, network, identity, claims and return routing.
 signal preview_ready(summary: Dictionary)
 signal preview_error(message: String)
@@ -36,6 +40,7 @@ const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
 ## C-392: the owner's side of farm visits (the visitors on the farm, the visit notice, the name card) and the room's id.
 const FarmRoom = preload("res://scenes/dynamic_farm/farm_room.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
+const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 ## C-229 (SEN-C-227 README §8): a stored building shrinks away over STORE_FADE_MS with dust round its footprint.
 const STORE_FADE_MS := 220.0
 const STORED := "%s stored"
@@ -60,6 +65,7 @@ const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
 const PROFILE_LAYER := 25
@@ -238,7 +244,8 @@ var _grip: Node3D
 var _shake_m := 0.0
 var _shake_left := 0.0
 var _shake_s := 0.0
-## C-392: the farm's own visitor room (farm_room.gd) on one's own parcel while signed in; null otherwise.
+## The farm's room (farm_room.gd) while signed in: C-392 the owner's own visitor room on one's own parcel, C-391 the
+## visited farm's room while visiting; null otherwise.
 var visits: Node
 
 func setup(args: Dictionary) -> void:
@@ -249,7 +256,7 @@ func _ready() -> void:
 	_mark("ready")
 	_build_ui()
 	get_viewport().size_changed.connect(_on_viewport_resized)
-	if (_args.get("preview_only") != true and _args.get("own_parcel") != true) or not _args.get("farm") is Dictionary:
+	if (_args.get("preview_only") != true and _args.get("own_parcel") != true and not visiting()) or not _args.get("farm") is Dictionary:
 		_fail("This farm preview could not be opened.")
 		return
 	_mark("layout")
@@ -316,9 +323,10 @@ func _ready() -> void:
 	_place(_props)
 	core_art.root.name = "CoreObstacles"
 	_place(core_art.root)
-	if _args.get("own_parcel") == true:
+	if _args.get("own_parcel") == true or visiting():
 		_farming = Farming.new()
 		_farming.name = "ParcelFarming"
+		_farming.visiting = visiting()
 		add_child(_farming)
 	_shade = Shade.new()
 	add_child(_shade)
@@ -359,7 +367,7 @@ func _ready() -> void:
 	_facing = Vector3(_camera.global_basis.z.x, 0, _camera.global_basis.z.z).normalized()
 	_mark("rig_in")
 	if _farming != null:
-		var store = _args.get("farm_store")
+		var store = _args.get("farm_store") if not visiting() else Visit.Store.new(_args.visit)
 		if not store is RefCounted or not store.has_method("enter") or not store.has_method("send"):
 			var net := get_tree().root.get_node_or_null("Net")
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
@@ -383,6 +391,8 @@ func _ready() -> void:
 			_farming.build_ui(_canvas)
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
+		_build_visits(store)
+	if _farming != null and not visiting():
 		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
 		_door = CottageDoor.new(self)
 		_door.enter_requested.connect(open_cottage)
@@ -398,7 +408,6 @@ func _ready() -> void:
 		UiClay.round_button(_farming.task_button, HUD_BUTTON_W)
 		_farming.tip_top = top_bar_bottom() + UiTokens.SPACE_S5
 		_farming.bar_bottom = top_bar_bottom()
-		_build_visits(store)
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
@@ -532,6 +541,10 @@ static func _looks(part: Node3D) -> Array[String]:
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
 	if _failed: return
+	if visiting():   # C-391: the owner's coins are not shown, nor their blueprints counted
+		_sync_buildings(farm)
+		_ground_paint.update(farm)
+		return
 	var coins := int(farm.get("coins", 0))
 	# MS-03: the number rolls to the new value (rising pops the coin, falling flashes) once the capsule has shown one.
 	if _coins_capsule.visible and _coins.text.is_valid_int() and int(_coins.text) != coins:
@@ -1202,7 +1215,7 @@ func _process(delta: float) -> void:
 			# HTTP request started during that stall times out (V-123). Built for the host, frame by frame, its save
 			# was already asked for after the farm's set-up (prefetch_enter).
 			if _farming != null: _farming.enter()
-			# C-392: the farm's visitor room, joined once the scene is up (as the save is read: no request in a stall).
+			# C-392 / C-391: the farm's room, joined once the scene is up (as the save is read: no request in a stall).
 			if visits != null: visits.start(_actor.position, _visit_state)
 		elif loading_timed_out(delta):
 			_fail("The farm preview could not finish loading.")
@@ -1210,7 +1223,9 @@ func _process(delta: float) -> void:
 	if not _focused: return
 	var dt := clampf(delta,0,0.1)
 	# C-392: the visitors walk and their names follow them, placing a building too (the camera may pan meanwhile).
-	if visits != null: visits.step(dt, _actor.position, _camera, profile_open())
+	if visits != null:
+		visits.step(dt, _actor.position, _camera, profile_open())
+		visits.place_pill(_place_chip)   # C-391: the visitor's people pill left of the place chip (none on one's own farm)
 	if _placement != null:
 		# C-247: a placement or Move preview holds the player and the camera, but the farm's clock goes on as in the
 		# arrange mode: the Energy chip's `+1 in m:ss` counts, animals walk and lay (V-779). Held: no key, no pickup.
@@ -1846,25 +1861,38 @@ func _safe_top() -> float:
 	return UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(),
 		get_viewport().get_visible_rect().size, 0.0).y
 
-# ---------------------------------------------------------------- farm visits, the owner's side (C-392)
-## On one's own parcel, signed in (the farm's ApiClient with a token, not the development local save): its visitor room
-## (C-390) and the visitors in it; joined once the scene is up (_process). No account, no room: the farm is the owner's
-## alone.
-func _build_visits(store: Variant) -> void:
-	if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): return
+# ---------------------------------------------------------------- farm visits (C-392 the owner's side, C-391 the visitor's)
+## Signed in (the farm's ApiClient with a token, not the development local save), the farm's room (C-390) and the others
+## in it, joined once the scene is up (_process). On one's own parcel, its own visitor room (C-392); visiting, the room
+## the visit's view named (C-391), whose end (refused at the door, the visit ended) goes back to the map, which says why.
+## No account, no room: the farm is the player's alone. Tests hand in a connection (`o`, its socket replaced), which is
+## attached and not started.
+func _build_visits(store: Variant, o: P0Online = null) -> void:
+	if visits != null: return
+	if o == null and bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): return
 	var client = _args.get("client", store.get("client") if store is Object and "client" in store else null)
-	if not (client is ApiClient) or not RoomOnline.can_join(client): return
-	var room := RoomOnline.farm_room(str(_data.dataset_version), str(_data.block_id))
+	if visiting() and not (client is ApiClient):   # the visit's store is the view, not the server: the app's sign-in
+		var net := get_tree().root.get_node_or_null("Net")
+		client = net.client if net != null and net.get("client") is ApiClient else null
+	if not (client is ApiClient): client = null
+	if o == null and (client == null or not RoomOnline.can_join(client)): return
+	var room := str(_args.visit.get("room", "")) if visiting() \
+		else RoomOnline.farm_room(str(_data.dataset_version), str(_data.block_id))
 	if room == "": return
 	var v: Node = FarmRoom.new()
 	add_child(v)
 	# The names over the scene, under the top bar and the farm's keys; the notices under the top bar (D-819 4D). The room's
-	# metres start at the grid's corner (C-392#10, as the visitors' side).
+	# metres start at the grid's corner (C-391#8, C-392#10).
 	v.setup(self, _canvas, _controls.get_index() + 1, top_bar_bottom() + UiTokens.SPACE_S5 + UiTokens.SIZE_TOAST_MIN_H,
-		client, room, FarmRoom.corner(_walk))
+		client if o == null else null, room, FarmRoom.corner(_walk), _args.visit if visiting() else {})
+	# C-402 (4D, V-1436): the visit notice, a pill where the guide bar starts, and under the bar while it shows.
+	v.place_notice(top_bar_bottom() + UiTokens.SPACE_S5, [_farming.guide_card()] if _farming != null else [])
+	v.source = _visit_state
+	if o != null: v.attach(o, SafetyApi.new(client))
+	if visiting(): v.ended.connect(_visit_ended)
 	visits = v
 
-## Where the owner is (scene metres; farm_room.gd turns them into the room's) and what they do, as the visitors see it.
+## Where the player is (scene metres; farm_room.gd turns them into the room's) and what they do, as the others see it.
 func _visit_state() -> Dictionary:
 	return {"position": _actor.position, "yaw": atan2(_facing.x, _facing.z), "action": "run" if _clip == "run" else "idle"}
 
@@ -1876,13 +1904,21 @@ func screen_point(world: Vector3, lift := 0.0) -> Vector2:
 func player_position() -> Vector3:
 	return _actor.position if _actor != null else Vector3.ZERO
 
+## C-391: another player's farm, visited (setup's `visit`, never with `own_parcel`).
+func visiting() -> bool:
+	return _args.get("own_parcel") != true and _args.get("visit") is Dictionary and not (_args.visit as Dictionary).is_empty()
+
+func _visit_ended(line: String) -> void:
+	Visit.leave_notice(line)
+	_request_back()
+
 ## A tap picks an outer object under it (C-60), else the ground cell, for the main key.
 func _on_tapped(at: Vector2) -> void:
 	if _farming == null or not _ready_sent or _camera == null or not _farming.loaded(): return
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
-	if visits != null and visits.pick(at): return   # C-392: a visitor's name card took the tap (R5)
+	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
 	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
 
@@ -1907,7 +1943,7 @@ func close_modal() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
-	if visits != null and visits.back(): return true   # C-392: a visitor's name card or its Block / Report
+	if visits != null and visits.back(): return true   # C-392 / C-391: a name card, the people drawer or Block / Report
 	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it (C-302: the bag).
 	# C-229: Back in a move's preview goes back to the arrange mode; there it folds the card, then ends the mode.
 	if _placement != null:

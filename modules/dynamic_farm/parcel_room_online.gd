@@ -134,7 +134,13 @@ class NameTags extends Control:
 	const HEAD_M := 1.85
 	const HEAD_SEATED_M := 1.4
 	const HEAD_SIMPLE_M := 1.4
+	## C-391 (D-819 图 1 / 4C): the farm's owner in their own farm has a small house before the name.
+	const HOME_ICON := preload("res://assets/ui/icons/lucide/house.svg")
+	const HOME_PX := 12.0
+	const HOME_GAP := 3.0
 	var tags := {}   # crowd member id → its tag (PanelContainer)
+	## The owner's handle (the roster's `player`) in a farm's room; "" elsewhere.
+	var home_player := ""
 
 	func _init() -> void:
 		name = "PlayerTags"
@@ -163,7 +169,7 @@ class NameTags extends Control:
 				var at := cam.unproject_position(head)
 				if not area.has_point(at): continue
 				var tag := _tag(int(id))
-				_fill(tag, tag_text(a.member), full)
+				_fill(tag, tag_text(a.member), full, home_player != "" and str(a.member.get("player", "")) == home_player)
 				tag.position = Vector2(roundf(at.x - tag.size.x * 0.5), roundf(at.y - ABOVE - tag.size.y))
 				shown[int(id)] = at.y
 		for id in tags.keys():
@@ -209,13 +215,26 @@ class NameTags extends Control:
 		tags[id] = t
 		return t
 
-	func _fill(t: PanelContainer, text: String, full: bool) -> void:
+	func _fill(t: PanelContainer, text: String, full: bool, home := false) -> void:
 		var label := t.get_child(0) as Label
 		var px := FONT if full else FONT_SIMPLE
-		if label.text == text and label.get_theme_font_size(&"font_size") == px: return
+		if label.text == text and label.get_theme_font_size(&"font_size") == px and bool(t.get_meta(&"home", false)) == home: return
 		label.text = text
 		label.add_theme_font_size_override(&"font_size", px)
 		var natural := label.get_theme_font(&"font").get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
-		label.custom_minimum_size.x = minf(ceilf(natural), MAX_W - PAD * 2.0)
+		var lead := HOME_PX + HOME_GAP if home else 0.0
+		label.custom_minimum_size.x = minf(ceilf(natural), MAX_W - PAD * 2.0 - lead)
+		(t.get_theme_stylebox(&"panel") as StyleBoxFlat).content_margin_left = PAD + lead
+		var icon := label.get_node_or_null(^"Home") as TextureRect
+		if home and icon == null:
+			icon = UiKit.icon(HOME_ICON, HOME_PX)
+			icon.name = "Home"
+			icon.modulate = UiTokens.COLOR_TEXT_ON_DARK
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			label.add_child(icon)
+		if icon != null:
+			icon.visible = home
+			icon.position = Vector2(-lead, (TAG_H - HOME_PX) * 0.5)
+		t.set_meta(&"home", home)
 		t.modulate.a = 1.0 if full else ALPHA_SIMPLE
 		t.reset_size()
