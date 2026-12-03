@@ -57,7 +57,7 @@ export const DELETE_PAGE_HTML = `<!doctype html>
     <ul>
       <li>Our encrypted backups can keep deleted data until those backups are deleted.</li>
       <li>After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.</li>
-      <li>We ask Mixpanel, our product analytics service, to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.</li>
+      <li>When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.</li>
     </ul>
     <p>You can also delete your account in the app: <b>Account → Delete account</b>.</p>
     <div class="tabs" role="tablist">
