@@ -5,7 +5,8 @@ extends SceneTree
 ## parcel's scripts load (their preloads, walked through scripts and scenes) or the art folders' models carry (the
 ## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
 ## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one at a
-## time (C-377: each once the worker pool has taken up the compiles before it) and keeps them; a repeated start does
+## time (C-377: each once the worker pool has taken up the compiles before it; after a start that made them all, one a
+## frame) and keeps them; a repeated start does
 ## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it reads the
 ## botanicals' model ahead (dropped), starts the pipelines of the parcel's first looks for the parcel's MSAA, and sets the
 ## project's MSAA setting back.
@@ -121,6 +122,8 @@ func _run() -> void:
 	# C-377: the next one is made only once the worker pool has taken up every task queued before it (the compiles of
 	# those made before): with each of the pool's threads held, the first one made is the only one.
 	_check(not warmup.pending() and warmup._made.is_empty(), "nothing made before it is started")
+	warmup.made_file = "user://test_shader_warmup_made_%d.cfg" % Time.get_ticks_usec()
+	_check(not warmup.made_before(), "no start has made them all yet")
 	var msaa_setting = ProjectSettings.get_setting(warmup.MSAA_SETTING)
 	var root_msaa := root.msaa_3d
 	var hold := Semaphore.new()
@@ -243,6 +246,27 @@ func _run() -> void:
 	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool: return not parcel_shaders.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
 		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
+
+	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
+	# one a frame with every thread held.
+	_check(warmup.made_before(), "the start that made them all says so")
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._piped = false
+	busy.clear()
+	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	warmup.start()
+	for i in 10: await process_frame
+	_check(warmup._made.size() >= 9 and warmup._gate < 0, "a later start, the pool busy, makes one a frame (%d)" % warmup._made.size())
+	for task in busy: hold.post()
+	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
+	var frames := 0
+	while warmup.pending() and frames < 600:
+		await process_frame
+		frames += 1
+	_check(warmup.done() and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting, "and is done")
+	DirAccess.remove_absolute(warmup.made_file)
 
 	# Started again, nothing more.
 	warmup.start()

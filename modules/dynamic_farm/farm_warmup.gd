@@ -25,6 +25,10 @@ extends RefCounted
 ## get_shader_rid, with no RenderingServer material to update; it shows the code only in the editor). The ground's shader
 ## comes first, then the materials (the layout's models and meshes build with them, possibly while the map's warm-up still
 ## runs), then the other shaders.
+## C-377: not after a start that made them all (MADE, this engine and this list): their compiles are read from the
+## shader cache then, nothing piles up, and the gate only held the steps back behind the pool's other start-up work (a
+## phone's later start: the 35 over 5.3 s against 1.6 s ungated, the last ones into the farm's load, which came up
+## 0.9 s later). Then they are made one a frame, as before.
 ## C-377 (a phone's Mali-G77): then the pipelines of the parcel's first looks (PIPELINES). A frame draws a mesh with the
 ## pipeline for its material's shader, its vertex layout and the frame's buffers (their MSAA among them), and waits for it
 ## if it is not built yet. The engine starts building one on its worker pool as a mesh is made with a material, or put in
@@ -133,6 +137,9 @@ static var _gate := -1
 static var _read := 0
 static var _piped := false
 static var _msaa_was = null
+## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
+static var made_file := "user://farm_warmup.cfg"
+static var _gated := true
 
 static func material(kind: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -155,8 +162,17 @@ static func start() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or _step.is_valid() or done(): return
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return
+	_gated = not made_before()
 	_step = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_make_next")
 	tree.process_frame.connect(_step)
+
+## What a start that made them all wrote: this engine's build and this list.
+static func _made_key() -> String:
+	return "%s %s" % [Engine.get_version_info().hash, str(order()).md5_text()]
+
+static func made_before() -> bool:
+	var config := ConfigFile.new()
+	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == _made_key()
 
 static func count() -> int:
 	return SHADERS.size() + KINDS.size()
@@ -183,9 +199,13 @@ static func _make_next() -> void:
 			var made := material(next)
 			_made.append(made)
 			made.inspect_native_shader_code() # its shader, made once per set-up while a material with it exists
-		_gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
+		if _gated: _gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
 		return
 	if not _piped and not _pipe(): return
+	if _gated:
+		var config := ConfigFile.new()
+		config.set_value("warmup", "made", _made_key())
+		config.save(made_file)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)
 	_step = Callable()
