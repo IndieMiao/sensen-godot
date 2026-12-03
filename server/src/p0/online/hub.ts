@@ -286,11 +286,27 @@ export class P0OnlineHub {
     c.dressedAt = now;
     c.appearance = this.parseAppearance(b.appearance);
     this.send(c, { t: 'appearance_result', ok: true });
-    const me = this.deps.rooms.occupant(c.player);
+    this.reannounce(c.player);
+  }
+
+  /** The others in a player's room get them again as a `peer` (their outfit or name changed); nothing outside a room. */
+  private reannounce(player: string): void {
+    const me = this.deps.rooms.occupant(player);
     if (!me) return;
     const members = this.deps.rooms.members(me.outpost, me.room, me.layout);
-    for (const m of members) if (m.player !== c.player && this.sees(m.player, c.player))
+    for (const m of members) if (m.player !== player && this.sees(m.player, player))
       this.toPlayer(m.player, { t: 'peer', count: this.seenBy(m.player, members).length, member: this.view(me) });
+  }
+
+  /** C-396: a player's nickname changed (their profile saved). Every session of theirs carries the new name, and the others
+   * in their room get them again as a `peer` at once, so their tag reads it without a reconnect. Same name: nothing sent. */
+  rename(player: string, name: string | null): void {
+    let changed = false;
+    for (const c of this.conns) if (c.player === player && (c.name ?? null) !== (name || null)) {
+      changed = true;
+      if (name) c.name = name; else delete c.name;
+    }
+    if (changed && this.byPlayer.has(player)) this.reannounce(player);
   }
 
   /** A pond room's line (`{t:'fish', epoch, phase, target?, held?, fish?, outcome?, fish_id?}`), sent by the client as its

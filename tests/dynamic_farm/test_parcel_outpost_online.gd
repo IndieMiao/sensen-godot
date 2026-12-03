@@ -171,7 +171,14 @@ func _run() -> void:
 	tag = room.player_tag(2)
 	_check(tag != null and tag.size.x <= 120.0 and str((tag.get_child(0) as Label).text) == "Sunflower_Fisherwoman_of_the_Bay",
 		"a long name is cut to 120 wide (%s)" % [tag.size if tag else Vector2.ZERO])
+	# SEN-C-396: a renamed player's `peer` (the same id, a new name) retitles the tag over the same figure, no reconnect.
+	var leo_root: Node = (leo[0].root as Node) if not leo.is_empty() else null
 	o._message(JSON.stringify({"t": "peer", "member": {"id": 2, "player": "leo0bb", "name": "Leo", "seat": ""}}))
+	await _steps(room, 2)
+	tag = room.player_tag(2)
+	leo = crowd.rigs.filter(func(e): return int(e.id) == 2)
+	_check(tag != null and str((tag.get_child(0) as Label).text) == "Leo" and not leo.is_empty() and leo[0].root == leo_root
+		and o.members.size() == 2, "renamed back, the same Leo's tag reads Leo at once")
 	_check(room.anchor(STOOL) != null and room._marker(STOOL, {}).get("kind", "") == "seat", "the free stool has its i-seat prompt")
 	# Leo sits on the stool: lifted onto it; its prompt goes and a tap on it says it is taken.
 	o._message(JSON.stringify({"t": "seat", "id": 2, "seat": STOOL}))

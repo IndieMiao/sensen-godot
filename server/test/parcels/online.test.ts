@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { buildApp } from '../../src/http/app.js';
+import { parseNameBlocklist, type NameBlocklist } from '../../src/accounts/name_filter.js';
 import { MemoryStore } from '../../src/http/memory_store.js';
 import { newInstallKey } from '../../src/http/auth.js';
 import type { PlayerRow } from '../../src/http/store.js';
@@ -191,6 +192,31 @@ describe('房间服务（桩身份）', () => {
       expect(text).not.toMatch(/player-(alice|noname)|tok-/);
       for (const f of c.frames) expect(f.includes(Buffer.from('player-'))).toBe(false);
     }
+  });
+
+  it('改昵称（C-396）：同房的人马上收到带新昵称的 peer，不用重连；别的房间、本人不收；昵称没变不发', async () => {
+    const { port, online } = await stubServer();
+    const a = await connect(port, 'tok-alice'), b = await connect(port, 'tok-bob'), c = await connect(port, 'tok-carol');
+    await join(a, PIER, { at: [5, 5] });
+    await join(b, PIER, { at: [6, 5] });
+    await join(c, POST);
+    await until(msg(a, 'peer'));
+    const [fa, fb, fc] = [a.json.length, b.json.length, c.json.length];
+    online.renamed('player-alice', 'Alicia');
+    const peer = await until(msg(b, 'peer', fb));
+    expect(peer.member).toMatchObject({ player: publicPlayer('player-alice'), name: 'Alicia' });
+    expect(peer.count).toBe(2);
+    online.renamed('player-alice', 'Alicia');
+    online.renamed('player-nobody', 'Ghost');
+    await new Promise(r => setTimeout(r, 150));
+    expect(b.json.slice(fb).filter(m => m.t === 'peer')).toHaveLength(1);
+    expect(a.json.slice(fa).some(m => m.t === 'peer')).toBe(false);
+    expect(c.json.slice(fc).some(m => m.t === 'peer')).toBe(false);
+    // 之后进来的人在名单里看到的也是新昵称
+    const d = await connect(port, 'tok-dave');
+    await join(d, PIER, { at: [7, 5] });
+    const roster = await until(msg(d, 'roster'));
+    expect(roster.members.find((m: { player: string }) => m.player === publicPlayer('player-alice'))).toMatchObject({ name: 'Alicia' });
   });
 
   it('每层满了开下一层（配置成 2 人）：第 3 人进第 2 层，和前两人互不可见；在线人数各层合计', async () => {
@@ -428,12 +454,12 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     return { proxy, writes };
   }
 
-  async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined } = {}) {
+  async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
-      parcels: { store: parcels.proxy, rules, reselect: false }, parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config });
+      parcels: { store: parcels.proxy, rules, reselect: false }, parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -462,6 +488,28 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     const post = await join(b, POST);
     expect(post).toMatchObject({ t: 'joined', outpost: POST, room: 1, capacity: 12 });
     expect(writes).toEqual([]);
+  });
+
+  it('改昵称（C-396）：保存成功后同房的人几秒内看到新昵称，不用重连；改名被拒（空、词表）时不发', async () => {
+    const { port } = await real({ nameBlocklist: parseNameBlocklist('turnip\n') });
+    const ta = await account('Mallory'), tb = await account('Bob');
+    const a = await connect(port, ta), b = await connect(port, tb);
+    await join(a, PIER, { at: [5, 2] });
+    await join(b, PIER, { at: [6, 2] });
+    await until(msg(a, 'peer', 0, m => m.member.name === 'Bob'));
+    const from = a.json.length;
+    const save = (name: string) => app!.inject({ method: 'PUT', url: '/v1/users/me/profile', headers: { authorization: `Bearer ${tb}` },
+      payload: { display_name: name } });
+    expect((await save('')).statusCode).toBe(400);
+    expect((await save('Turnip')).json().code).toBe('NAME_NOT_ALLOWED');
+    const ok = await save('Robert');
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().display_name).toBe('Robert');
+    const peer = await until(msg(a, 'peer', from), 2000);
+    expect(peer.member).toMatchObject({ name: 'Robert' });
+    expect(a.json.slice(from).filter(m => m.t === 'peer').map(m => m.member.name)).toEqual(['Robert']);
+    expect(b.closed).toBeUndefined();
+    expect(JSON.stringify(a.json)).not.toContain(tb);
   });
 
   it('游客 token、没有 token：401（只认正式账号）', async () => {
