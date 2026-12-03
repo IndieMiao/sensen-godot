@@ -123,13 +123,20 @@ func _ready() -> void:
 	set_process(true)
 
 func _process(_delta: float) -> void:
-	if _cjk_warm < 0:
+	if _cjk_warm == -1:
 		set_process(warm_cjk_fallback())
-	elif WorkerThreadPool.is_task_completed(_cjk_warm):
-		WorkerThreadPool.wait_for_task_completion(_cjk_warm)
-		_cjk_warm = -2
-		_cjk_warm_fonts.clear()
+	elif not cjk_warming():
 		set_process(false)
+
+## C-401: the warm-up still on its worker (reading the system's font list, then shaping); once done, waited for (so
+## what it read is this thread's to read too) and false from then on. Asked each frame: it waits for nothing.
+func cjk_warming() -> bool:
+	if _cjk_warm < 0: return false
+	if not WorkerThreadPool.is_task_completed(_cjk_warm): return true
+	WorkerThreadPool.wait_for_task_completion(_cjk_warm)
+	_cjk_warm = -2
+	_cjk_warm_fonts.clear()
+	return false
 
 ## Starts the warm-up (C-338) when the locale is Chinese and a UiKit weight has no fallback; true when it started.
 func warm_cjk_fallback() -> bool:
@@ -148,8 +155,25 @@ func warm_cjk_fallback() -> bool:
 ## takes, and the first fallback reads the system's font list (on vivo V2121A 1.2 s, a JNI file check per font), so a
 ## tap in that time had the main thread wait for it: Loading's theme or labels, the entry page frozen 1.0–1.5 s. The
 ## list read here, each shaping below holds the lock about 20 ms.
+## C-401: reading it there is not thread-safe as such. Godot 4.7.2's Android OS (platform/android/os_android.cpp,
+## OS_Android::_load_system_font_config, ed1daf0bf) has no lock of its own: get_system_fonts(), get_system_font_path()
+## and get_system_font_path_for_text() each read the list while `font_config_loaded` is false, clearing and filling the
+## same alias map, font list and name set, and set it only at the end (a file check per font, through
+## DirAccessJAndroid::file_exists to Java: a storage scope, a canonical path and isExternalStorageManager() each). Only
+## the text server's lock kept them apart: the main thread reads the list through it, as a shaping finds no glyph in a
+## font and its fallbacks (TextServerAdvanced::_find_sys_font_for_text, under _THREAD_SAFE_METHOD_). A first such
+## shaping on the main thread while this read runs would read the list beside it, both writing it at once. Taking that
+## lock again would bring the frozen tap back. Instead what lays Chinese out in a font without it on the main thread
+## waits for this task (cjk_warming): the places opened from the map (AppRouter.font_list_read, under their loading
+## layer; the dynamic farm's host as well), whose controls are built out of the tree (see above), the dynamic farm's
+## being the very one this warm-up is for. Before them, under Journey's 中文, the map's labels and buttons do not
+## translate (map_ui) and the rest draws in the project's default font, Noto Sans SC, or GameUi's Nunito falling back to
+## it. Once this task has shaped it has taken that lock after its read, so a later read through the lock, on any thread,
+## sees the whole list.
+## Reads the list (OS.get_system_fonts; a test's own, to watch it).
+static var read_font_list := func() -> void: OS.get_system_fonts()
 static func _lay_out_cjk(rids: Array, language: String) -> void:
-	OS.get_system_fonts()
+	read_font_list.call()
 	var ts := TextServerManager.get_primary_interface()
 	for font_rids in rids:
 		var shaped := ts.create_shaped_text()
@@ -161,6 +185,7 @@ func _exit_tree() -> void:
 	if _cjk_warm >= 0:
 		WorkerThreadPool.wait_for_task_completion(_cjk_warm)
 		_cjk_warm = -2
+		_cjk_warm_fonts.clear()
 	# P0's table is a script's Translation: let it go before the engine unloads its script (a crash at quit otherwise)
 	if p0_translation != null:
 		TranslationServer.remove_translation(p0_translation)

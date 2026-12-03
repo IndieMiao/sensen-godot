@@ -1004,11 +1004,52 @@ func test_journey_chinese_reads_the_system_chinese_font_on_a_worker_once() -> vo
 	assert_bool(Localization.is_processing()).is_false()
 
 ## C-377: the warm-up reads the system's font list before it shapes, outside the text server's lock (a phone's 1.2 s
-## read under it froze a tap's Loading layer), and only then shapes in the three weights.
+## read under it froze a tap's Loading layer), and only then shapes in the three weights. C-401: as it runs, not as the
+## source reads: its read held, another thread shapes at once (the lock is free) and the warm-up has shaped nothing yet
+## (no size cache at its size in any weight); let go, it shapes in all three, and only then is it no longer warming.
 func test_cjk_warm_up_reads_the_font_list_before_it_shapes() -> void:
-	var source := FileAccess.get_file_as_string("res://modules/ui/localization.gd")
-	var body := source.substr(source.find("static func _lay_out_cjk("))
-	body = body.substr(0, body.find("\nfunc "))
-	var listed := body.find("OS.get_system_fonts()")
-	assert_int(listed).is_greater(0)
-	assert_int(body.find("shaped_text_shape(")).is_greater(listed)
+	while Localization._cjk_warm >= 0: await await_idle_frame()   # a start-up warm-up still running
+	var ts := TextServerManager.get_primary_interface()
+	var keep_read: Callable = Localization.read_font_list
+	var keep_cjk := not Localization._cjk_held.is_empty()   # set back at the end (the locale: after_test)
+	var reading := Semaphore.new()
+	var release := Semaphore.new()
+	Localization.read_font_list = func() -> void:
+		reading.post()
+		release.wait()
+	TranslationServer.set_locale("zh_CN")
+	Localization.set_cjk_fonts(false)
+	var rids := []
+	for weight in Localization.CJK_EMBOLDEN:
+		for rid: RID in (load("res://assets/ui/fonts/nunito_w%d.tres" % weight) as Font).get_rids():
+			ts.font_clear_size_cache(rid)
+			rids.append(rid)
+	var sized := func(size: int) -> Array:
+		return rids.filter(func(rid: RID) -> bool: return Vector2i(size, 0) in ts.font_get_size_cache_list(rid))
+	Localization._cjk_warm = -1
+	assert_bool(Localization.warm_cjk_fallback()).is_true()
+	reading.wait()   # the warm-up is in its read
+	var probe := WorkerThreadPool.add_task(func() -> void:
+		var shaped := ts.create_shaped_text()
+		ts.shaped_text_add_string(shaped, "probe", rids, 13, {}, "en")
+		ts.shaped_text_shape(shaped)
+		ts.free_rid(shaped))
+	var deadline := Time.get_ticks_msec() + 5000
+	while not WorkerThreadPool.is_task_completed(probe) and Time.get_ticks_msec() < deadline: await await_idle_frame()
+	var probed := WorkerThreadPool.is_task_completed(probe)
+	var shaped_while_reading: Array = sized.call(16)
+	var warming := Localization.cjk_warming()
+	release.post()
+	WorkerThreadPool.wait_for_task_completion(probe)
+	assert_bool(probed).override_failure_message("another thread could not shape while the list was read").is_true()
+	assert_array(shaped_while_reading).is_empty()
+	assert_bool(warming).is_true()
+	var frames := 0
+	while Localization.cjk_warming() and frames < 600:
+		await await_idle_frame()
+		frames += 1
+	assert_bool(Localization.cjk_warming()).is_false()
+	assert_int(Localization._cjk_warm).is_equal(-2)
+	assert_int(sized.call(16).size()).is_equal(rids.size())   # then shaped in every weight
+	Localization.read_font_list = keep_read
+	Localization.set_cjk_fonts(keep_cjk)

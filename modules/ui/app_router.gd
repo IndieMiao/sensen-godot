@@ -167,8 +167,17 @@ func open_instance(scene_path: String, args := {}) -> void:
 	if scene_path == FARM and _reuse_farm(args): return
 	var packed := await _load_with_feedback(scene_path, args)
 	if packed == null: return
+	await font_list_read()
 	_push_packed(packed, args)
 	await _end_transition()
+
+## C-401: a place opened from the map is made only once Localization's Chinese warm-up has read the system's font list
+## (Localization._lay_out_cjk: read outside the text server's lock, and Godot's Android OS reads it with no lock of its
+## own; the place's controls may lay Chinese out in a font without it, which reads that list on this thread). Waited for
+## a frame at a time under the loading layer, usually not at all: the read takes about a second from the first frame.
+func font_list_read() -> void:
+	var l10n := get_node_or_null(^"/root/Localization")
+	while l10n != null and l10n.has_method(&"cjk_warming") and l10n.cjk_warming(): await get_tree().process_frame
 
 
 func _load_with_feedback(scene_path: String, args := {}) -> PackedScene:

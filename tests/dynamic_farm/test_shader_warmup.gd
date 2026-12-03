@@ -138,7 +138,7 @@ func _run() -> void:
 	warmup.made_file = "user://test_shader_warmup_made_%d.cfg" % Time.get_ticks_usec()
 	_check(not warmup.made_before(), "no start has made them all yet")
 	var unsealed := ConfigFile.new()
-	unsealed.set_value("warmup", "made", warmup._made_key().trim_suffix(" " + warmup.MADE_VERSION))
+	unsealed.set_value("warmup", "made", warmup.made_key().trim_suffix(" " + warmup.MADE_VERSION))
 	unsealed.save(warmup.made_file)
 	_check(not warmup.made_before(), "nor has one before C-400, which did not seal them")
 	var msaa_setting = ProjectSettings.get_setting(warmup.MSAA_SETTING)
@@ -307,9 +307,46 @@ func _run() -> void:
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
 		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
 
+	_check(warmup.made_before(), "the start that made them all says so")
+	# C-401: after an update that changed a shader's code, or code it includes, the list the same, the file names what the
+	# older build made: the first start after it waits for the pool again (the new code's compiles are not in the shader
+	# cache), and once it made them all says so for the new code.
+	var code: Dictionary = warmup.shader_code()
+	var include := "res://modules/render/gles_colour.gdshaderinc"
+	_check(warmup.SHADERS.all(func(path: String) -> bool: return code.has(path)) and code.has(include)
+			and code.keys().all(func(path: String) -> bool: return not code[path].is_empty()),
+		"the key reads every warm-up shader's code and what it includes (%d files)" % code.size())
+	var older := ConfigFile.new()
+	for changed in [warmup.SHADERS[3], include]:
+		var before_update: Dictionary = code.duplicate()
+		before_update[changed] = before_update[changed].replace("\n", "\n\n")
+		older.set_value("warmup", "made", warmup.made_key(before_update))
+		older.save(warmup.made_file)
+		_check(not warmup.made_before(), "a start before an update of %s did not make these" % changed.get_file())
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._piped = false
+	warmup._taken.clear()
+	warmup._sealed.clear()
+	warmup._seal = 0
+	busy.clear()
+	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	warmup.start()
+	for i in 10: await process_frame
+	_check(warmup._gated and warmup._made.size() == 1,
+		"the first start after the update, the pool busy, makes only the first (%d)" % warmup._made.size())
+	for task in busy: hold.post()
+	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
+	var updated_frames := 0
+	while (warmup.pending() or warmup.sealing()) and updated_frames < 3000:
+		await process_frame
+		updated_frames += 1
+	_check(warmup.done() and warmup._seal == warmup.count() and warmup.made_before(),
+		"and once it made and sealed them all says so for the new code")
+
 	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
 	# one a frame with every thread held, nor reads the botanicals' model ahead.
-	_check(warmup.made_before(), "the start that made them all says so")
 	warmup._made.clear()
 	warmup._rids.clear()
 	warmup._read = 0

@@ -232,12 +232,29 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	var host_args := {"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "preview_only": true}
 	var host: Node3D = Host.instantiate()
 	host.setup(host_args)
+	# C-401: and once Localization's Chinese warm-up has read the system's font list (its read held here): the parcel's
+	# controls lay Chinese out in UiKit's Nunito as they are built, which reads that list on this thread otherwise.
+	var l10n: Node = root.get_node("Localization")
+	while l10n.cjk_warming(): await process_frame   # a start-up warm-up still running
+	var keep_warm: int = l10n._cjk_warm
+	var hold := Semaphore.new()
+	l10n._cjk_warm = WorkerThreadPool.add_task(hold.wait)
 	root.add_child(host)
+	var Warmup: GDScript = load("res://modules/dynamic_farm/farm_warmup.gd")
+	frames = 0
+	while (Warmup.pending() or frames < 30) and frames < 600:
+		await process_frame
+		frames += 1
+	_check(not Warmup.pending() and not is_instance_valid(host._view),
+		"C-401: the shaders made, the host still waits for the font list's read before it builds the parcel")
+	hold.post()
 	# C-352: its scene comes up once the shaders are made (farm_warmup.gd, one at a time), the layout still running.
 	frames = 0
 	while not is_instance_valid(host._view) and frames < 600:
 		await process_frame
 		frames += 1
+	_check(not l10n.cjk_warming(), "C-401: built once the read is done")
+	l10n._cjk_warm = keep_warm
 	_check(is_instance_valid(host._view) and host._view.ahead and Job.waiting() == 0,
 		"the host starts the parcel's layout as it opens; its scene (loaded already) takes it")
 	root.remove_child(host)

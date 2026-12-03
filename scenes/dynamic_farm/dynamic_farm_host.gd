@@ -167,7 +167,9 @@ func _open_view() -> void:
 		var packed:=await _view_scene()
 		if epoch!=_epoch or _leaving:return
 		# C-352: the shaders its layout uses made first (a few frames, the loading layer up), their compile under way.
-		while Warmup.pending():
+		# C-401: and the system's font list read (Localization.cjk_warming): the parcel's controls lay Chinese out in
+		# UiKit's Nunito as they are built, reading that list on this thread otherwise, beside the warm-up's read.
+		while Warmup.pending() or _cjk_warming():
 			await get_tree().process_frame
 			if epoch!=_epoch or _leaving:return
 		if packed!=null:candidate=packed.instantiate()
@@ -188,6 +190,9 @@ func _open_view() -> void:
 	_view.setup(view_args)
 	if _leaving or _state=="error":_drop_view();return
 	add_child(_view)
+static func _cjk_warming() -> bool:
+	var l10n:=(Engine.get_main_loop() as SceneTree).root.get_node_or_null(^"Localization")
+	return l10n!=null and l10n.has_method(&"cjk_warming") and l10n.cjk_warming()
 func _ready_result(summary:Dictionary,epoch:int) -> void:
 	if epoch!=_epoch or _leaving or _state!="loading":return
 	if summary.get("dataset")!=_args.dataset or summary.get("block_id")!=_args.block_id:
