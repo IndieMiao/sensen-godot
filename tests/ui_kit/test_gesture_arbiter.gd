@@ -61,6 +61,9 @@ func test_scene_short_still_release_is_a_tap() -> void:
 	var out := a.feed(_touch(0, Vector2(105, 404), false), 300)
 	assert_array(_kinds(out)).contains_exactly(["joystick_end", "tap"])
 	assert_bool(out[1].double).is_false()
+	# C-394: the tap says where the finger went down and how long it stayed (the emote ring's tap on oneself)
+	assert_vector(out[1].start).is_equal(Vector2(100, 400))
+	assert_int(out[1].held).is_equal(300)
 
 func test_scene_long_still_press_is_not_a_tap() -> void:
 	var a := GestureArbiter.new(GestureArbiter.Mode.SCENE)

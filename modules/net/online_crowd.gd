@@ -16,6 +16,11 @@ var actors: Dictionary = {}
 var speaking: Dictionary = {}
 const SPEAKING_COLOR := Color("3E7D43")   # UiTokens.COLOR_PRIMARY
 var rigs: Array[Dictionary] = []
+## C-394: a fixed emote on another player (emote()): Wave plays the rig's own clip this long, the others hop once
+## (EMOTE_HOP_M high over EMOTE_HOP_S, in place); the bubble over the head is the room's HUD (parcel_emotes.gd).
+const EMOTE_WAVE_S := 2.0
+const EMOTE_HOP_M := 0.18
+const EMOTE_HOP_S := 0.36
 var bodies: MultiMeshInstance3D
 var heads: MultiMeshInstance3D
 var gestures: MultiMeshInstance3D
@@ -91,6 +96,25 @@ func roster(members: Dictionary) -> void:
 		actors[id].outfit_key = str(members[id].player) + config.to_json_text()
 	_selection_at = 0
 
+## C-394: member `id` sent a fixed emote (`wave` plays its clip, the others a hop) while it stands idle and has no line out.
+func emote(id: int, kind: String) -> void:
+	if not actors.has(id): return
+	actors[id].emote = kind
+	actors[id].emote_at = _time
+
+## A hop's height `t` seconds into it (0 before and after): one parabola, EMOTE_HOP_M at its top.
+static func emote_hop(t: float) -> float:
+	if t <= 0.0 or t >= EMOTE_HOP_S: return 0.0
+	var u := t / EMOTE_HOP_S
+	return 4.0 * EMOTE_HOP_M * u * (1.0 - u)
+
+## The emote an actor plays now ("" for none): only while idle (a step or a line out ends it), until its time is up.
+func _emote_now(actor: Dictionary) -> String:
+	var kind := str(actor.get("emote", ""))
+	if kind == "" or int(actor.action) != 0: return ""
+	var age := _time - float(actor.get("emote_at", 0.0))
+	return kind if age < (EMOTE_WAVE_S if kind == "wave" else EMOTE_HOP_S) else ""
+
 func fishing_snapshot(states: Array) -> void:
 	for actor in actors.values(): actor.fishing = {}
 	for state in states:
@@ -143,6 +167,9 @@ func step(delta: float, local_position: Vector3) -> void:
 		var fishing: Dictionary = actor.get("fishing", {}) if _time - float(actor.get("fishing_at", 0)) < 1.0 else {}
 		var fishing_action := int(actor.action) in [13, 14]
 		var attacking := _time < float(actor.gesture_until)
+		var emote := _emote_now(actor) if fishing.is_empty() else ""
+		if emote == "wave" and not detailed.has(id): wave = true   # a simple figure waves its stick; a rig plays the clip
+		var hop := emote_hop(_time - float(actor.get("emote_at", 0.0))) if emote != "" and emote != "wave" else 0.0
 		if detailed.has(id):
 			var entry: Dictionary = detailed[id]
 			entry.root.show()
@@ -164,6 +191,8 @@ func step(delta: float, local_position: Vector3) -> void:
 			if animation == "attack": animation = "labour_harvest"
 			if fishing_action: animation = "idle"
 			if int(actor.action) == SIT_ACTION: animation = "sit_idle"
+			if emote == "wave": animation = "emote_wave"
+			(entry.rig as Node3D).position.y = hop
 			if fishing.is_empty() and animation != entry.animation:
 				entry.animation = animation
 				entry.rig.play_motion(animation)
@@ -177,7 +206,7 @@ func step(delta: float, local_position: Vector3) -> void:
 		else:
 			var basis := Basis(Vector3.UP, float(actor.yaw))
 			if work: basis = basis.rotated(Vector3.RIGHT, sin(_time * 5) * .25)
-			var bob := absf(sin(_time * 9 + id)) * .025 if int(actor.action) in [1, 2] else 0.0
+			var bob := (absf(sin(_time * 9 + id)) * .025 if int(actor.action) in [1, 2] else 0.0) + hop
 			bodies.multimesh.set_instance_transform(simple, Transform3D(basis, point + Vector3(0, .55 + bob, 0)))
 			heads.multimesh.set_instance_transform(simple, Transform3D(Basis.IDENTITY, point + Vector3(0, 1.12 + bob, 0)))
 			var tint := Color.from_hsv(fmod(float(id) * .618, 1.0), .28, .95)

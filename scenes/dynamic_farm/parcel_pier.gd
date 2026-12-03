@@ -63,6 +63,9 @@ extends Node3D
 ## the Washington Square room, Block and Report are SEN-C-330's layer (room_safety.gd) over the pier's HUD: the pill
 ## opens the layer's people drawer (`Aquatic Park · Layer n`), a tap on another player's figure their name card (tap_scene
 ## asks `safety` first), Android Back closes its top layer, a page over the pier and leaving close it.
+## C-394: the fixed emotes (parcel_emotes.gd, SEN-C-327 图 3 3A): a tap on the player's own figure while they stand (not
+## walking, not fishing) opens the ring of four over the head; a key puts its bubble over the head for 2 s (Wave its clip,
+## the others a hop) and tells the room, whose other players show it over this player's name. No HUD key is added.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -76,6 +79,7 @@ const RoomSafety = preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
+const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -304,6 +308,9 @@ var world_hints: Control
 ## SEN-C-330's safety layer (Block / Report, room_safety.gd once the room is attached): pick(screen: Vector2) -> bool takes
 ## a scene tap first; close() when the pier is left. null without a room.
 var safety: Object
+## C-394: the fixed emotes (parcel_emotes.gd): the ring over the head and the bubbles over heads; over the other players'
+## names, under the bar.
+var emotes: Emotes.Layer
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
@@ -334,6 +341,7 @@ func _ready() -> void:
 	panel.opened.connect(func(_site): _dock_toast.call_deferred())
 	(panel.get_node("FishingInputShield") as Control).gui_input.connect(_on_shield_input)
 	_build_crowd()
+	emotes.crowd = crowd
 	if RoomOnline.can_join(online_client): attach_online(RoomOnline.connection(online_client))
 	ensure_farm()
 
@@ -870,6 +878,8 @@ func _process(dt: float) -> void:
 	actor.step(dt)
 	crowd.step(dt, actor.position)
 	player_tags.step(crowd, cam, Callable())
+	if emotes.ring_open and not can_emote(): emotes.close_ring()
+	emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
 	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
 	_tell_line(dt)
 	if not plan.is_empty() and not actor.mover.is_moving():
@@ -1048,6 +1058,26 @@ func ground_at(screen: Vector2, y: float) -> Vector3:
 	if absf(dir.y) < 0.0001: return Vector3.INF
 	var t := (y - from.y) / dir.y
 	return from + dir * t if t > 0.0 else Vector3.INF
+
+## C-394: a scene tap that was on the player's own figure (parcel_emotes.gd self_tap: down at `start`, up at `end`, held
+## `held_ms`) while they may emote opens the ring over the head; true when it did (the tap goes nowhere else).
+func emote_tap(start: Vector2, end: Vector2, held_ms: int) -> bool:
+	if not can_emote() or emotes.ring_open: return false
+	var box := actor.screen_box(cam)
+	if not Emotes.self_tap(box, start, end, held_ms): return false
+	emotes.open_ring(Emotes.head_of(box))
+	return true
+
+## Whether the ring may open (D-819 图 3: not walking, fishing or seated): standing on the deck, no cast under way or
+## waiting, the pier not being left or covered.
+func can_emote() -> bool:
+	if _leaving or _opening or _suspended or actor == null or emotes == null: return false
+	if is_instance_valid(view) or not plan.is_empty() or not waiting.is_empty() or not tap_waiting.is_empty(): return false
+	return actor.state != "move" and not actor.mover.is_moving() and _joy.is_zero_approx()
+
+## The player's own emote went (the ring's key): Wave plays the rig's clip (the others hop in the layer).
+func _on_emote(kind: String) -> void:
+	if kind == "wave": actor.gesture("emote_wave", OnlineCrowd.EMOTE_WAVE_S)
 
 ## A tap: on the deck walks there; on the water walks to its edge point and casts toward it. Returns whether it did.
 func tap_scene(screen: Vector2, double := false) -> bool:
@@ -1401,6 +1431,7 @@ func attach_online(o: P0Online) -> void:
 	o.source = func(): return {"position": actor.position, "yaw": atan2(actor.facing().x, actor.facing().z), "action": online_action()}
 	add_child(o)
 	o.joined.connect(_on_joined)
+	emotes.attach(o)
 	_attach_safety(o)
 	o.start(ROOM_ID, Vector2(actor.position.x, actor.position.z))
 
@@ -1484,12 +1515,16 @@ func leave() -> void:
 		await panel.close()
 	_leaving = true
 	_close_safety()
+	if emotes: emotes.close()
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.top_instance() == self: router.pop_instance()
 
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
+	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
+		emotes.close_ring()
+		return true
 	if is_instance_valid(view) and panel.visible:
 		panel.close()
 		return true
@@ -1502,6 +1537,7 @@ func suspend() -> void:
 	if _hud: _hud.hide()
 	if online: online.hold()
 	if safety != null: safety.call("close")   # its drawers and card; the layer stays for the return
+	if emotes: emotes.close()
 
 func resume() -> void:
 	_suspended = false
@@ -1536,6 +1572,12 @@ func _build_hud() -> void:
 	root.add_child(world_hints)
 	player_tags = RoomOnline.NameTags.new()
 	root.add_child(player_tags)
+	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and the keys.
+	emotes = Emotes.Layer.new()
+	emotes.tags = player_tags
+	emotes.self_rig = actor.rig if actor != null else null
+	emotes.emoted.connect(_on_emote)
+	root.add_child(emotes)
 	_top = _top_bar()
 	root.add_child(_top)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
@@ -1655,7 +1697,10 @@ class TouchPad extends Control:
 						pier.p0_joystick(Vector2.ZERO)
 						queue_redraw()
 				&"tap":
-					if pier.tap_scene(get_global_transform() * o.pos, bool(o.double)): arb.consume_tap()
+					var at: Vector2 = get_global_transform() * o.pos
+					# C-394: a tap on the player's own figure opens the emote ring (walking or fishing it does not)
+					if not look and pier.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
+					elif pier.tap_scene(at, bool(o.double)): arb.consume_tap()
 				&"pinch":
 					if look: pier.look_release()
 					pier.p0_zoom(o.factor, get_global_transform() * o.center)
