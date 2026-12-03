@@ -9,6 +9,7 @@ extends Control
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const FarmWarmup = preload("res://modules/dynamic_farm/farm_warmup.gd")
+const LoadingLayer = preload("res://modules/ui/loading_overlay.gd")
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ROOM := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const PARCEL_SETTING := "sensen/dynamic_farm/qa_parcel"
@@ -76,11 +77,17 @@ func _refresh() -> void:
 func _open(path: String) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null: return
+	await router.open_instance(path, open_args(path))
+
+## What AppRouter.open_instance gets for the room or the parcel. C-366: their loading layer in English, as the map asks
+## for it (dynamic_farm_map._open_scene, C-144), so on a 中文 phone AppRouter's layer says Loading... like the parcel's own
+## layer after it, not 正在加载… for its first frame.
+func open_args(path: String) -> Dictionary:
 	var block := str(farm.block_id)
-	if path == ROOM:
-		await router.open_instance(ROOM, {"store": LocalStore.new(block), "parcel_id": block})
-	else:
-		await router.open_instance(HOST, {"farm": farm, "dataset": farm.dataset_version, "block_id": block, "own_parcel": true})
+	var args := {"store": LocalStore.new(block), "parcel_id": block} if path == ROOM \
+		else {"farm": farm, "dataset": farm.dataset_version, "block_id": block, "own_parcel": true}
+	args[LoadingLayer.ENGLISH_UI] = true
+	return args
 
 func suspend() -> void:
 	hide()
