@@ -375,9 +375,14 @@ func _build_world() -> void:
 
 ## C-368 (V-1347): what the kit's drawing is recorded under (_kit_warmed) as done once: the build and engine, the renderer
 ## and the driver.
+## C-381 (C-368#126): and the kit itself (FishingPresentation.kit_digest: its materials' settings, colours and drawing
+## steps), so a build with a changed kit is cold once on the same engine and driver. The project's version
+## (application/config/version) is unset in the packages and the Android versionCode cannot be read from a script, so
+## the build is told apart by its kit, the part of it this mark is about.
 func kit_warm_key() -> String:
-	return "%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""), Engine.get_version_info().string,
-		_render_method(), RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version()]
+	return "%s|kit=%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""),
+		FishingPresentation.kit_digest(LINE_INK), Engine.get_version_info().string, _render_method(),
+		RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version()]
 
 func _render_method() -> String:
 	return render_method if render_method != "" else RenderingServer.get_current_rendering_method()
@@ -403,7 +408,7 @@ func _kit_warmed() -> void:
 	if f != null:
 		f.store_string(kit_warm_key())
 		f.close()
-	print("C368_KIT_WARM marked key=%s" % kit_warm_key())
+	printerr("C368_KIT_WARM marked key=%s" % kit_warm_key())
 	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
 
 ## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
@@ -423,11 +428,13 @@ func _kit_warmed() -> void:
 ## found: kit_hot) makes the whole kit and draws all its steps in the way in's own frame, which builds the pier's every
 ## shader anyway (2.6-3.0 s on the phone); the drawing goes a frame later and nothing follows the pier's being ready but
 ## the next cast's presentation built ahead. A cold one (no mark) keeps the stepped drawing after ready, and marks it.
+## C-381 (C-368#141): the C368_KIT_WARM lines go out with printerr: logcat's godot tag at the error level, the one a
+## release package keeps on phones that drop the rest (vivo V2121A, log.tag=E), as PARCEL_LOAD's.
 func _warm_splash() -> void:
 	fishing_kit = {}
 	var record := _kit_record()
 	kit_hot = record == kit_warm_key()
-	print("C368_KIT_WARM %s mark=%s key=%s match=%s" % ["hot" if kit_hot else "cold", JSON.stringify(record) if record != "" else "none",
+	printerr("C368_KIT_WARM %s mark=%s key=%s match=%s" % ["hot" if kit_hot else "cold", JSON.stringify(record) if record != "" else "none",
 		kit_warm_key(), kit_hot])
 	kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
 	kit_warm.gap = KIT_WARM_GAP
@@ -1077,7 +1084,7 @@ func _open_fishing(p: Dictionary) -> void:
 		if is_instance_valid(actor) and not is_instance_valid(view): actor.lock(false)
 		return
 	if not kit_hot and is_instance_valid(kit_warm) and not kit_warm.done:
-		print("C368_KIT_WARM hurry steps_left=%d (the cast opens once they are drawn)" % kit_warm.hurry())
+		printerr("C368_KIT_WARM hurry steps_left=%d (the cast opens once they are drawn)" % kit_warm.hurry())
 		kit_warm.finished.connect(_open_fishing.bind(p), CONNECT_ONE_SHOT)
 		return
 	_opening = false

@@ -267,28 +267,58 @@ static func landing_ring_material() -> StandardMaterial3D:
 	material.albedo_color = Color("e6f4e5")
 	return material
 
+## C-381: everything the kit's materials set on a new StandardMaterial3D (rod_material, line_material, oval_material
+## are made from these and their colour alone): with the engine, they decide the shaders the kit builds. kit_digest()
+## reads them, so a changed kit has another digest (test_parcel_pier_splash checks the materials have nothing else).
+const ROD_LOOK := {"vertex_color_use_as_albedo": true, "roughness": 0.65}
+const LINE_LOOK := {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED, "cull_mode": BaseMaterial3D.CULL_DISABLED}
+const OVAL_LOOK := {"roughness": 0.65}
+
 ## C-368: the rod's material (its colours are the mesh's).
 static func rod_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	material.roughness = 0.65
-	return material
+	return _material(ROD_LOOK)
 
 ## C-368: the line's material, in `color`.
 static func line_material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	if color.a < 1.0: material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return material
+	return _material(line_look(color))
 
 ## C-368: an oval's material in `color`. (Not the rod's shader with white vertex colours: under GL Compatibility
 ## GlesAlbedo swaps every vertex-coloured StandardMaterial3D for a matte one, which would change the ovals' look.)
 static func oval_material(color: Color) -> StandardMaterial3D:
+	return _material(oval_look(color))
+
+## C-381: the line's material's settings in `color` (an opaque line has no transparency).
+static func line_look(color: Color) -> Dictionary:
+	var look := LINE_LOOK.duplicate()
+	look["albedo_color"] = color
+	if color.a < 1.0: look["transparency"] = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return look
+
+## C-381: an oval's material's settings in `color`.
+static func oval_look(color: Color) -> Dictionary:
+	var look := OVAL_LOOK.duplicate()
+	look["albedo_color"] = color
+	return look
+
+## C-381: the kit a host holds with its line in `line` (fishing_kit), as its materials' settings and the steps KitWarm
+## draws it in (each step's pieces and shadow pass): what decides the shaders its drawing builds, besides the engine.
+static func kit_looks(line: Color) -> Dictionary:
+	var ovals := {}
+	for role: String in OVAL_COLORS: ovals[role] = oval_look(OVAL_COLORS[role])
+	return {"rod": ROD_LOOK, "line": line_look(line), "ovals": ovals, "steps": KitWarm.STEPS}
+
+## C-381: a short digest of `looks` (kit_looks): another kit (a material's setting, a colour or a step changed) has
+## another one.
+static func digest_of(looks: Dictionary) -> String:
+	return var_to_str(looks).sha256_text().substr(0, 16)
+
+## C-381: the digest of the kit a host holds with its line in `line` (parcel_pier's kit_warm_key).
+static func kit_digest(line: Color) -> String:
+	return digest_of(kit_looks(line))
+
+static func _material(look: Dictionary) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.65
+	for property: String in look: material.set(property, look[property])
 	return material
 
 ## C-368: the sphere every oval is scaled from.

@@ -267,6 +267,20 @@ func _clean() -> void:
 ## The _flaky directories this run made (_finish removes them with DIR).
 var _dirs: Array[String] = []
 
+## C-381 (C-368#126): this file's own record of the kit's drawing (parcel_pier's kit_mark_path), in DIR: _clean clears it
+## at the start and _finish with DIR, so a file's first pier is cold whatever file ran before it, never on the app
+## cache's shared record. Every pier a file opens in the tree takes it (_own_kit_mark).
+func _kit_mark_file() -> String:
+	return DIR.path_join("kit_warm_%s.txt" % summary.to_lower())
+
+## C-381: whether each pier this file opened (in order) was hot (its kit drawn in the way in's frame) or cold.
+var kit_visits: Array[String] = []
+
+## C-381: `pier` keeps its kit's record in this file's own (_kit_mark_file); before it enters the tree.
+func _own_kit_mark(pier: Node3D) -> void:
+	pier.kit_mark_path = _kit_mark_file()
+	pier.ready.connect(func() -> void: kit_visits.append("hot" if pier.kit_hot else "cold"), CONNECT_ONE_SHOT)
+
 ## With PARCEL_PIER_FRAME_MS set, every frame sleeps that long (SlowFrames): a loaded machine's slow frames.
 func _slow_frames() -> void:
 	var slow := int(OS.get_environment("PARCEL_PIER_FRAME_MS"))
@@ -293,6 +307,7 @@ func _run() -> void:
 	_check(TranslationServer.translate("Cast") != "Cast", "the device locale is zh_CN with its translations (Cast → %s)" % TranslationServer.translate("Cast"))
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": store, "parcel_id": PARCEL})
+	_own_kit_mark(pier)
 	router.stack.append(pier)
 	root.add_child(pier)
 	pier.panel.auto_play = true
@@ -653,6 +668,7 @@ func _open_pier(store: FlakyStore) -> Node3D:
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": store, "parcel_id": PARCEL})
 	pier.read_retry_s = 0.05
+	_own_kit_mark(pier)
 	root.add_child(pier)
 	pier.panel.auto_play = true
 	return pier
@@ -896,6 +912,10 @@ func _two_spots(pier: Node3D) -> Array:
 
 func _finish(router: Node, real_router: Node) -> void:
 	RouterFixture.restore(root, router, real_router)
+	if not kit_visits.is_empty():
+		print("%s kit visits: %s" % [summary, ",".join(kit_visits)])
+		_check(kit_visits[0] == "cold", "C-381: the file's first pier is cold, on its own kit record, whatever ran before (%s)"
+			% ",".join(kit_visits))
 	for dir: String in _dirs + [DIR]:
 		for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 		DirAccess.remove_absolute(dir)
