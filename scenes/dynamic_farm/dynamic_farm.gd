@@ -1894,6 +1894,8 @@ func _build_visits(store: Variant, o: P0Online = null) -> void:
 	# metres start at the grid's corner (C-391#8, C-392#10).
 	v.setup(self, _canvas, _controls.get_index() + 1, top_bar_bottom() + UiTokens.SPACE_S5 + UiTokens.SIZE_TOAST_MIN_H,
 		client if o == null else null, room, FarmRoom.corner(_walk), _args.visit if visiting() else {})
+	# C-402 (4D, V-1436): the visit notice, a pill where the guide bar starts, and under the bar while it shows.
+	v.place_notice(top_bar_bottom() + UiTokens.SPACE_S5, [_farming.guide_card()] if _farming != null else [])
 	v.source = _visit_state
 	v.emotes.self_rig = _rig   # C-398: the hop of the player's own emotes
 	v.emotes.emoted.connect(_on_emote)

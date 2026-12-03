@@ -45,6 +45,14 @@ extends RefCounted
 ## against 1.17–1.19 s without; its resources made at the main thread's frame). Read once the shaders are made, on the
 ## loader's threads and dropped (READ_AHEAD), it costs the map no frame, and an install's first entry is up 1.2–2.5 s
 ## sooner (13.2–14.2 s against 14.8–16.8 s on that phone): the parcel reads that model again as it opens.
+## C-400: the engine writes a compiled shader to its shader cache only when something waits for its compile, a
+## RenderingServer material's first update (ShaderRD::_compile_version_end): those a start made and nothing drew with
+## were compiled again at every later start, on every thread of the pool (that phone: 2.0–7.3 s after the launch), and a
+## tap at 6 s waited for them behind its scene's threaded load (tap to the host 1.1 s against 0.25 s). A material asked for
+## its shader alone (C-377) left all but the parcel's first looks so. So a start that makes them waits for the gate
+## (SEAL_AFTER_MS after its compiles were taken up, by then done) and then gives each a RenderingServer material, one a
+## frame (sealing): that update finds the compile done and writes it to the cache. Only then does it write made_file;
+## a later start reads every one from the cache.
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
@@ -127,12 +135,25 @@ const READ_AHEAD := "res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb"
 const PARCEL_MSAA := Viewport.MSAA_2X
 const MSAA_SETTING := "rendering/anti_aliasing/quality/msaa_3d"
 
+## C-400: how long after its compiles were taken up (the gate after it done) a made one is sealed, and what made_file says
+## a start that made and sealed them all with (an earlier one did not seal them).
+const SEAL_AFTER_MS := 1500
+const MADE_VERSION := "sealed"
+
 ## The shaders and materials made so far (kept), the .gdshader files' RenderingServer shaders, the frame callback while
 ## some are still to come, and the worker pool's task queued after the last one's compile (-1: none).
 static var _made: Array[Resource] = []
 static var _rids: Array[RID] = []
 static var _step := Callable()
 static var _gate := -1
+## C-400: when each made one's compiles were taken up (msec, a start that waits for the gate), the materials made to seal
+## the .gdshader files (kept), how many are sealed, the frame callback while some are still to seal, and SEAL_AFTER_MS
+## (tests: 0).
+static var _taken: Array[int] = []
+static var _sealed: Array[Material] = []
+static var _seal := 0
+static var _sealing := Callable()
+static var seal_after_ms := SEAL_AFTER_MS
 ## C-377: READ_AHEAD not asked for yet (0), being read on the loader's threads (1), read, not readable or not read (2); the first
 ## looks' pipelines started; the MSAA setting's own value while the renderer is aimed at the parcel's.
 static var _read := 0
@@ -167,9 +188,9 @@ static func start() -> void:
 	_step = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_make_next")
 	tree.process_frame.connect(_step)
 
-## What a start that made them all wrote: this engine's build and this list.
+## What a start that made them all wrote: this engine's build and this list, sealed.
 static func _made_key() -> String:
-	return "%s %s" % [Engine.get_version_info().hash, str(order()).md5_text()]
+	return "%s %s %s" % [Engine.get_version_info().hash, str(order()).md5_text(), MADE_VERSION]
 
 static func made_before() -> bool:
 	var config := ConfigFile.new()
@@ -190,6 +211,7 @@ static func _make_next() -> void:
 		if not WorkerThreadPool.is_task_completed(_gate): return
 		WorkerThreadPool.wait_for_task_completion(_gate)
 		_gate = -1
+		_taken.append(Time.get_ticks_msec())
 	if _made.size() < count():
 		var next: String = order()[_made.size()]
 		if next.begins_with("res://"):
@@ -203,13 +225,39 @@ static func _make_next() -> void:
 		if _gated: _gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
 		return
 	if not _piped and not _pipe(): return
-	if _gated:
-		var config := ConfigFile.new()
-		config.set_value("warmup", "made", _made_key())
-		config.save(made_file)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)
 	_step = Callable()
+	if _gated and tree != null and not _sealing.is_valid():
+		_sealing = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_seal_next")
+		tree.process_frame.connect(_sealing)
+
+## C-400: seals the next made one once SEAL_AFTER_MS have passed since its compiles were taken up: a RenderingServer
+## material with its shader (a set-up's own, or a ShaderMaterial of a .gdshader file's, kept), whose first update at this
+## frame's end writes the compile to the shader cache. Then writes made_file.
+static func _seal_next() -> void:
+	if _seal < _made.size():
+		if Time.get_ticks_msec() - _taken[_seal] < seal_after_ms: return
+		var made: Resource = _made[_seal]
+		if made is Shader:
+			var shaded := ShaderMaterial.new()
+			shaded.shader = made
+			_sealed.append(shaded)
+			shaded.get_rid()
+		else:
+			(made as Material).get_rid()
+		_seal += 1
+		return
+	var config := ConfigFile.new()
+	config.set_value("warmup", "made", _made_key())
+	config.save(made_file)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.process_frame.is_connected(_sealing): tree.process_frame.disconnect(_sealing)
+	_sealing = Callable()
+
+## Sealing still (a start that made them, after it is done).
+static func sealing() -> bool:
+	return _sealing.is_valid()
 
 ## The gate's task: done once the pool has started every task queued before it.
 static func _queued() -> void:
@@ -217,6 +265,13 @@ static func _queued() -> void:
 
 ## C-377: reads READ_AHEAD on the loader's threads and drops it, then starts the first looks' pipelines once the renderer
 ## aims at the parcel's MSAA (from the frame after it is set); true once started.
+## C-389, the cost of aiming it so: the setting is the whole project's, not the parcel view's. For the frame it is set
+## (from this setting it to setting it back), every mesh made or put in a scene anywhere else, the map's among them, has
+## its pipelines built ahead for the parcel's MSAA too, not for the MSAA its own view draws with, and builds those as it
+## is first drawn, as if none were built ahead. That is one frame a start, after the shaders, usually while the map
+## shows, and little else is made in it. Replace this with the engine's own way once it can build pipelines ahead for a
+## given viewport's MSAA (or framebuffer format) without the project setting; drop it if the parcel comes to draw with
+## the project's MSAA (dynamic_farm._take_parcel_aa).
 static func _pipe() -> bool:
 	if _read == 0:
 		_read = 1 if _gated and ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2

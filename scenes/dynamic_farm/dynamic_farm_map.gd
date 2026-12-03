@@ -502,9 +502,10 @@ func _build_ui() -> void:
 		_close_celebration)
 	# Under the place pins and the panels: added last and moved to the bottom of the HUD.
 	_marker = FirstHomeMarker.new(); _hud.add_child(_marker); _hud.move_child(_marker, 0)
-	# C-391: the visit's answers (full, can't visit, ended) over the bottom card, as the rooms' toasts.
+	# C-391: the visit's answers (full, can't visit, ended). C-402 (SEN-C-327 D-819 4B, 4F; C-391#58): the dark glass pill
+	# under the top bar and its lines, one line, clear of the bottom card and its flag.
 	_toasts = ToastLayer.new(); _toasts.name = "Toasts"; _toasts.theme = UiKit.theme(); _hud.add_child(_toasts)
-	_toasts.anchor_above(_bottom)
+	_toasts.anchor_pill(_top.offset_top, [_top])
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
@@ -1070,7 +1071,7 @@ func _owner_line(id: String) -> String:
 	var owner: String = _claims.owner_name(id) if _claims != null else ""
 	return owner if not owner.is_empty() else str(_selector.selection.get("name", ""))
 
-## One toast over the bottom card (ToastLayer: a new one replaces the one showing).
+## One toast, the pill under the top bar (ToastLayer: a new one replaces the one showing).
 func show_toast(text: String) -> void:
 	if _toasts != null and not text.is_empty(): _toasts.show_toast(text, ToastLayer.Severity.INFO)
 

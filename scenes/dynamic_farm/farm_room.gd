@@ -10,7 +10,8 @@ extends Node
 ## - no people pill on one's own farm (R3): the owner deals with visitors through their name tags, the visit notice and
 ##   the name card;
 ## - someone coming in shows one notice for 3 s under the HUD: `%s is visiting`; several within the same second, one notice
-##   (`%s and %s are visiting`, `%s and %d others are visiting`). Each person once while they stay: the room coming back
+##   (`%s and %s are visiting`, `%s and %d others are visiting`). C-402: 4D's dark glass pill, centred, one line, under the
+##   place chip and under the guide bar while that shows (place_notice()); Each person once while they stay: the room coming back
 ##   after a reconnect says nothing for those still there; leaving says nothing; one who left and comes again is told again;
 ## - a tap on a visitor's figure opens their name card (C-330's room_safety.gd: the name, Block / Report); Block asks
 ##   first and, kept, the server sends that visitor back to the map (C-390), their figure and name go with the room's `left`.
@@ -63,6 +64,8 @@ var tags: RoomOnline.NameTags
 var safety: Control
 ## C-398: the emote ring and bubbles (parcel_emotes.gd Layer), over the names, under the farm's keys and top bar.
 var emotes: Emotes.Layer
+## The owner's side: the visit notice (4D's pill, ToastLayer.anchor_pill); null on the visitor's.
+var notices: ToastLayer
 var room_id := ""
 ## The room's (0, 0) in the scene: the grid's corner (corner()).
 var origin := Vector3.ZERO
@@ -164,12 +167,23 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 		pill.theme = UiKit.theme()
 		hud.add_child(pill)
 		pill.pressed.connect(open_people)
+	if not visiting():
+		notices = ToastLayer.new()
+		notices.name = "VisitNotice"
+		notices.theme = UiKit.theme()
+		hud.add_child(notices)
+		notices.anchor_pill(toast_bottom - UiTokens.SIZE_TOAST_MIN_H)
 	var s: Control = RoomSafety.new()
 	s.toast_bottom = toast_bottom
 	hud.add_child(s)
 	s.safe_bottom = RoomOnline.safe_bottom(s.get_viewport().get_visible_rect().size.y) if s.is_inside_tree() else 0.0
 	safety = s
 	if client != null: attach(RoomOnline.connection(client), SafetyApi.new(client))
+
+## C-402: the visit notice's top edge (canvas units: under the place chip) and the controls it stays under while they
+## show (the farm's guide bar), so it never covers them (V-1436).
+func place_notice(top: float, below: Array = []) -> void:
+	if notices != null: notices.anchor_pill(top, below)
 
 ## Wires a room connection (tests hand in one with a fake transport) and Block / Report's server to the farm.
 func attach(o: P0Online, api: RefCounted) -> void:
@@ -236,7 +250,7 @@ func _on_roster() -> void:
 	_show_people()
 	if visiting() or online == null or online.epoch == 0: return
 	var said := arrivals.update(online.members, online.self_id, _now_ms())
-	if said != "": (safety.get("toast") as ToastLayer).show_toast(said, ToastLayer.Severity.INFO, "", NOTICE_S)
+	if said != "" and notices != null: notices.show_toast(said, ToastLayer.Severity.INFO, "", NOTICE_S)
 
 ## How many are in the room, the player included (0 while not joined).
 func people_count() -> int: return RoomOnline.people_count(online)

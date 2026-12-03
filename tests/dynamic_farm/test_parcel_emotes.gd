@@ -13,6 +13,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##                   the rig, Wave plays its clip; the room hears `{t:'emote', epoch, emote}`; the join names the four;
 ##   cooldown        3 s: the ring opens with its keys at half opacity and the arc of what is left; a key then sends nothing
 ##                   and the ring stays; once over, a key sends again;
+##   fixed frames    C-408 (C-398#30): stepped at a fixed 1/60, 1/30 or 1/120 s (a device's frame), a cooldown that ends
+##                   while the ring is open leaves its keys whole and arcless, and so does the ring opened again after;
 ##   the others      Mia's emote from the room puts its bubble 6 over her name tag, her rig plays Wave or hops; a stale
 ##                   epoch, the player's own id or someone not in the layer is ignored; she leaves, her bubble goes;
 ##   alone           no room (signed out): the ring and the bubble work, nothing is sent.
@@ -30,6 +32,7 @@ func _run() -> void:
 	Emotes = load("res://modules/dynamic_farm/parcel_emotes.gd")
 	OnlineCrowd = load("res://modules/net/online_crowd.gd")
 	_unit_checks()
+	_fixed_frames()
 	# The headless window is 0 × 0, which drops what root.push_input hands the GUI (_device_tap): give it the view's size.
 	root.size = Vector2i(root.get_visible_rect().size)
 	var router := Router.new()
@@ -246,6 +249,45 @@ func _send(pier: Node3D, room: RoomStub) -> void:
 	await _until(func() -> bool: return pier.emotes.bubble(Emotes.SELF) == null, Emotes.BUBBLE_S + 0.5)
 	await process_frame
 	_check(not is_instance_valid(bubble) and pier.emotes.bubble(Emotes.SELF) == null, "after 2 s the bubble goes")
+
+## C-408: 3.0 stepped down by a fixed 1/60 (1/30, 1/120) ends on a remainder near 1e-15, then 0; the keys must take
+## that last 0 (they once compared with is_equal_approx and stayed at half opacity, the ring looking cooled for good).
+func _fixed_frames() -> void:
+	for hz in [60, 30, 120]:
+		var layer = Emotes.Layer.new()
+		root.add_child(layer)
+		var head := Vector2(180, 400)
+		layer.open_ring(head)
+		layer.choose("heart")
+		layer.open_ring(head)
+		var dt: float = 1.0 / hz
+		var frames := 0
+		var cooled := false
+		while frames < int((Emotes.COOLDOWN_S + 0.5) * hz):
+			layer.step(dt, head)
+			layer._idle_left = Emotes.RING_IDLE_S   # held open: the cooldown ends with the ring up
+			frames += 1
+			cooled = cooled or is_equal_approx(layer.key("wave").modulate.a, 0.5)
+		var whole := func() -> bool:
+			for k in Emotes.KINDS:
+				var key = layer.key(k)
+				if key.modulate.a != 1.0 or key.cooling != 0.0: return false
+			return true
+		_check(cooled and layer.ring_open and layer.cooldown_left == 0.0 and whole.call(),
+			"1/%d s frames: the cooldown over while the ring is open, its four keys whole, no arc (alpha %.2f, cooling %s)"
+			% [hz, layer.key("wave").modulate.a, layer.key("wave").cooling])
+		layer.close_ring()
+		layer.open_ring(head)
+		_check(whole.call(), "… and the ring opened again shows no cooldown")
+		layer.close()
+		root.remove_child(layer)
+		layer.free()
+	var key = Emotes.EmoteKey.new("wave")
+	key.cooling = 0.5
+	key.cooling = 1e-15
+	key.cooling = 0.0
+	_check(key.modulate.a == 1.0 and key.cooling == 0.0, "a key down to 1e-15 of its cooldown, then ready, is whole (alpha %.2f)" % key.modulate.a)
+	key.free()
 
 func _cooldown(pier: Node3D, room: RoomStub) -> void:
 	pier.emotes.cooldown_left = 2.0
