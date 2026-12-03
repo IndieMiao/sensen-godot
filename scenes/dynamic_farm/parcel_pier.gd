@@ -449,6 +449,7 @@ func _warm_splash() -> void:
 	warm.name = "FishingWarm"
 	cam.add_child(warm)
 	warm.position = SPLASH_WARM_AT
+	_warm_pier_surfaces(warm)
 	var ring := MeshInstance3D.new()
 	ring.name = "Ring"
 	ring.mesh = TorusMesh.new()
@@ -461,6 +462,32 @@ func _warm_splash() -> void:
 	warm.add_child(fx)
 	fx.connect("warmed", warm.queue_free)
 	fx.call("warm")
+
+## C-364: the bay binds its own reflection texture in _ready(), so use that instance's
+## active material, not the scene subresource. The imported promenade shares one finish.
+func _warm_pier_surfaces(warm: Node3D) -> void:
+	var bay := pier.get_node_or_null("Bay") as MeshInstance3D
+	var promenade := pier.get_node_or_null("Promenade")
+	if bay == null or promenade == null: return   # plain stand-in
+	_warm_surface(warm, bay, "BaySurface")
+	for node in promenade.find_children("*", "MeshInstance3D", true, false):
+		var piece := node as MeshInstance3D
+		if not piece.mesh or piece.mesh.get_surface_count() != 1: continue
+		var finish := piece.get_active_material(0) as ShaderMaterial
+		if finish and finish.shader and finish.shader.resource_path == "res://assets/aquatic_park/pier_finish.gdshader":
+			_warm_surface(warm, piece, "PierFinish")
+			break
+
+## Submit the same vertex format + material in the existing two-frame warmup.
+## Subpixel, not hidden/transparent: no visible patch or new render variant.
+func _warm_surface(warm: Node3D, source: MeshInstance3D, label: String) -> void:
+	var sample := MeshInstance3D.new()
+	sample.name = label
+	sample.mesh = source.mesh
+	sample.material_override = source.get_active_material(0)
+	sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sample.scale = Vector3.ONE * (0.0001 / maxf(1.0, source.get_aabb().size.length()))
+	warm.add_child(sample)
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:

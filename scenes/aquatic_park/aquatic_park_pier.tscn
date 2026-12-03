@@ -4,7 +4,10 @@
 [ext_resource type="Shader" path="res://scenes/aquatic_park/bay_water.gdshader" id="2"]
 [ext_resource type="Texture2D" path="res://assets/aquatic_park/tidal_field.png" id="3"]
 
+[ext_resource type="Script" path="res://scenes/aquatic_park/bay_reflection.gd" id="4"]
+
 [sub_resource type="ShaderMaterial" id="BaySurface"]
+render_priority = -100
 shader = ExtResource("2")
 shader_parameter/contact_field = ExtResource("3")
 
@@ -267,6 +270,7 @@ metadata/stand_polygon = PackedVector2Array(2.29, 8.49147, 2.29063, 8.47442, 2.3
 position = Vector3(0, -1.45, 0)
 cast_shadow = 0
 mesh = SubResource("WaterPlane")
+script = ExtResource("4")
 
 [node name="Walkway" type="StaticBody3D" parent="."]
 
