@@ -14,6 +14,27 @@ func test_loading_navigation_blocks_duplicate_requests_and_back_until_ready() ->
 	assert_that(AppRouter.top_instance().args).is_equal({"loading": true})
 	assert_that(AppRouter._loading).is_null()
 
+## C-401: a place is made only once Localization's Chinese warm-up has read the system's font list (Godot's Android OS
+## reads it with no lock of its own, and a place's controls may read it laying Chinese out): loaded meanwhile, it waits
+## under its loading layer, frames going on, and is pushed once the warm-up is done.
+func test_a_place_waits_for_the_font_list_read() -> void:
+	while Localization.cjk_warming(): await get_tree().process_frame   # a start-up warm-up still running
+	var keep := Localization._cjk_warm
+	var hold := Semaphore.new()
+	Localization._cjk_warm = WorkerThreadPool.add_task(hold.wait)   # the warm-up, its read under way
+	AppRouter.open_instance(PROBE, {"k": 2})
+	for frame in 30: await get_tree().process_frame
+	var depth := AppRouter.instance_depth()
+	var loading_shown: bool = AppRouter._loading != null and AppRouter._loading.visible
+	hold.post()
+	while AppRouter._navigation_pending: await get_tree().process_frame
+	assert_int(depth).is_equal(0)
+	assert_bool(loading_shown).is_true()
+	assert_int(AppRouter.instance_depth()).is_equal(1)
+	assert_that(AppRouter.top_instance().args).is_equal({"k": 2})
+	assert_int(Localization._cjk_warm).is_equal(-2)
+	Localization._cjk_warm = keep
+
 ## 李元芳 on 0.3.0 (11-06): a scene whose threaded load failed once failed again at once on every later try, until the
 ## app restarted — the failed load was never taken from ResourceLoader. Now it is: a place that failed opens on the next
 ## try once it can (here: the file fixed in between).

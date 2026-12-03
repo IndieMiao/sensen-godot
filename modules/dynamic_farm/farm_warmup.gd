@@ -25,10 +25,10 @@ extends RefCounted
 ## get_shader_rid, with no RenderingServer material to update; it shows the code only in the editor). The ground's shader
 ## comes first, then the materials (the layout's models and meshes build with them, possibly while the map's warm-up still
 ## runs), then the other shaders.
-## C-377: not after a start that made them all (made_file: this engine and this list): their compiles are read from the
-## shader cache then, nothing piles up, and the gate only held the steps back behind the pool's other start-up work (a
-## phone's later start: the 35 over 5.3 s against 1.6 s ungated, the last ones into the farm's load, which came up
-## 0.9 s later). Then they are made one a frame, as before, and READ_AHEAD is not read: made by then, it was read beside
+## C-377: not after a start that made them all (made_file: this engine, this list, C-401: and its code): their compiles
+## are read from the shader cache then, nothing piles up, and the gate only held the steps back behind the pool's other
+## start-up work (a phone's later start: the 35 over 5.3 s against 1.6 s ungated, the last ones into the farm's load,
+## which came up 0.9 s later). Then they are made one a frame, as before, and READ_AHEAD is not read: made by then, it was read beside
 ## the farm's load (a tap at 3 s: 4.2–4.6 s against 1.1 s alone), which came up 1.8 s later.
 ## C-377 (a phone's Mali-G77): then the pipelines of the parcel's first looks (PIPELINES). A frame draws a mesh with the
 ## pipeline for its material's shader, its vertex layout and the frame's buffers (their MSAA among them), and waits for it
@@ -141,6 +141,8 @@ static var _msaa_was = null
 ## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
 static var made_file := "user://farm_warmup.cfg"
 static var _gated := true
+## C-401: made_key()'s hash of the shaders' code, read once.
+static var _code_md5 := ""
 
 static func material(kind: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -167,13 +169,44 @@ static func start() -> void:
 	_step = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_make_next")
 	tree.process_frame.connect(_step)
 
-## What a start that made them all wrote: this engine's build and this list.
-static func _made_key() -> String:
-	return "%s %s" % [Engine.get_version_info().hash, str(order()).md5_text()]
+## What a start that made them all wrote: this engine's build, this list and its .gdshader files' code (C-401: an update
+## that changed a shader's code, or a file it includes, with the list the same, compiles that shader anew: not from the
+## shader cache, so the first start after it waits for the pool again). `code` is shader_code()'s.
+static func made_key(code = null) -> String:
+	if code == null:
+		if _code_md5.is_empty(): _code_md5 = _md5(shader_code())
+		return "%s %s %s" % [Engine.get_version_info().hash, str(order()).md5_text(), _code_md5]
+	return "%s %s %s" % [Engine.get_version_info().hash, str(order()).md5_text(), _md5(code)]
+
+## C-401: SHADERS' code and the code they include (#include "…", followed on), by path.
+static func shader_code() -> Dictionary:
+	var code := {}
+	var queue: Array[String] = SHADERS.duplicate()
+	while not queue.is_empty():
+		var path: String = queue.pop_front()
+		if code.has(path): continue
+		code[path] = FileAccess.get_file_as_string(path)
+		for line: String in code[path].split("\n"):
+			line = line.strip_edges()
+			if not line.begins_with("#include"): continue
+			var included := line.get_slice("\"", 1)
+			if included.is_empty(): continue
+			queue.append(included if included.begins_with("res://") else path.get_base_dir().path_join(included).simplify_path())
+	return code
+
+static func _md5(code: Dictionary) -> String:
+	var paths := code.keys()
+	paths.sort()
+	var context := HashingContext.new()
+	context.start(HashingContext.HASH_MD5)
+	for path: String in paths:
+		context.update(("%s\n%d\n" % [path, code[path].length()]).to_utf8_buffer())
+		context.update(code[path].to_utf8_buffer())
+	return context.finish().hex_encode()
 
 static func made_before() -> bool:
 	var config := ConfigFile.new()
-	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == _made_key()
+	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == made_key()
 
 static func count() -> int:
 	return SHADERS.size() + KINDS.size()
@@ -205,7 +238,7 @@ static func _make_next() -> void:
 	if not _piped and not _pipe(): return
 	if _gated:
 		var config := ConfigFile.new()
-		config.set_value("warmup", "made", _made_key())
+		config.set_value("warmup", "made", made_key())
 		config.save(made_file)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)

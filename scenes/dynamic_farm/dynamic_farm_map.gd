@@ -1318,6 +1318,11 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	if _suspended: _ahead_farm = {} # the host has it now (it drops it if it goes before taking it)
 	else: _drop_ahead()
 
+## C-401: Localization's Chinese warm-up still reading the system's font list (AppRouter.font_list_read).
+func _font_list_reading() -> bool:
+	var l10n := get_node_or_null(^"/root/Localization")
+	return l10n != null and l10n.has_method(&"cjk_warming") and l10n.cjk_warming()
+
 ## Opens a 3D scene above the map through AppRouter: the parcel (dynamic_farm_host) or the Washington Square room. The map's
 ## occlusion colour is set first; the map goes opaque only once the router really pushes the scene (suspend).
 ## C-188: after a trip (the iris closed on `place`) a scene preloaded in time is pushed at once; else its loading layer
@@ -1337,7 +1342,10 @@ func _open_scene(path: String, args: Dictionary) -> void:
 	english_args[LoadingLayer.ENGLISH_UI] = true # its loading layer in English as well (C-144)
 	_inside = place
 	var packed := _take_preload(path) if not place.is_empty() else null
-	if packed != null and router.has_method("push_packed") and router.push_packed(packed, english_args) != null: pass
+	# C-401: not pushed at once while the system's font list is still being read (AppRouter.font_list_read): opened
+	# through the router then, which waits for it under its loading layer.
+	var reading: bool = router.has_method("font_list_read") and _font_list_reading()
+	if packed != null and not reading and router.has_method("push_packed") and router.push_packed(packed, english_args) != null: pass
 	else:
 		# C-289 (the owner's C-289#6): the farm loads on the map picture, as its own loading layer (the host's) goes on.
 		if not place.is_empty() and path != HOST: english_args[LoadingLayer.BACKDROP] = Color(OCCLUSION_COLOR)
