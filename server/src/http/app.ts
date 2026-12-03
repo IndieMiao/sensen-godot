@@ -460,6 +460,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); },
+    // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
+    renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },
   }, auth);
 
   // —— 全球城市（SGODOT-136 B0）：公开目录数据，不要求登录。 ——
