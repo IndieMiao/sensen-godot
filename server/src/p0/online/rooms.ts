@@ -4,7 +4,7 @@
  */
 
 /** Outpost roles, the same ids as the counter entries (open_keeper_greeting(role), SGODOT-224). */
-export type OutpostRole = 'tackle' | 'tea' | 'post' | 'market' | 'mine_hut' | 'casino' | 'church' | 'pond' | 'landmark' | 'pier';   // casino: San Francisco's card room only (SGODOT-351); church: Grace Cathedral, a place to see (11-06); pond: a pond's room, `pond:<id>` (outposts.ts pondRoomSpec); landmark: `landmark:<id>` (landmarkRoomSpec, SGODOT-462); pier: the dynamic farm's pier room, `df-pier:<id>` (parcels/online.ts, C-326)
+export type OutpostRole = 'tackle' | 'tea' | 'post' | 'market' | 'mine_hut' | 'casino' | 'church' | 'pond' | 'landmark' | 'pier' | 'farm';   // farm: a dynamic farm parcel's visitor room, `df-farm:<community>:<parcel>` (parcels/visits.ts, C-390); casino: San Francisco's card room only (SGODOT-351); church: Grace Cathedral, a place to see (11-06); pond: a pond's room, `pond:<id>` (outposts.ts pondRoomSpec); landmark: `landmark:<id>` (landmarkRoomSpec, SGODOT-462); pier: the dynamic farm's pier room, `df-pier:<id>` (parcels/online.ts, C-326)
 export interface OutpostSpec {
   id: string;
   role: OutpostRole;
@@ -22,6 +22,9 @@ export interface OutpostSpec {
   before?: { art: string; bounds: [number, number, number, number]; seats: string[] };
   /** Set on a layout's own spec (`art`, over a `before`): '' for the room older clients have. */
   layout?: string;
+  /** How many instances it may open (default MAX_ROOMS); a full last one refuses SERVER_FULL. A farm visit room has one
+   * (C-390: a second layer would not see the owner). */
+  max_rooms?: number;
 }
 export interface Occupant {
   player: string; outpost: string; room: number;
@@ -115,7 +118,7 @@ export class OutpostRooms {
     const back = this.recent.get(player);
     let room = back && back.outpost === outpost && back.layout === layout && back.until >= this.now() && free(back.room) ? back.room : 0;
     const rejoined = room > 0;
-    for (let n = 1; !room && n <= MAX_ROOMS; n++) if (free(n)) room = n;
+    for (let n = 1; !room && n <= Math.min(MAX_ROOMS, spec.max_rooms ?? MAX_ROOMS); n++) if (free(n)) room = n;
     if (!room) throw new Error('SERVER_FULL');
     this.recent.delete(player);
     if (!rooms.has(room)) rooms.set(room, new Map());

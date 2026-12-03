@@ -48,6 +48,12 @@ export class PgParcelStore implements ParcelStore {
     return { kind: 'parcel_taken' };
   }
 
+  async byParcel(communityId: string, layer: number, parcelId: string) {
+    const r = await this.pool.query('SELECT * FROM parcel_claims WHERE community_id = $1 AND layer = $2 AND parcel_id = $3',
+      [communityId, layer, parcelId]);
+    return r.rows[0] ? rowToParcel(r.rows[0]) : null;
+  }
+
   /**
    * 按区域查询时另取算地图微缩模型要的几项（C-312）：数据集、已开垦格数、buildings 和旧存档的 house，
    * 不把整份存档（背包、委托板、厨房……）读出来。按编号查询不取。

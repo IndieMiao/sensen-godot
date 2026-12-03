@@ -76,7 +76,11 @@ export interface P0OnlineDeps { rooms: OutpostRooms; appearances?: AppearanceCat
   /** C-305 §2.4: how many of P0_ACTIONS a client that names no `actions` in its join draws; a later action (one appended
    * after its build, an emote) goes to it as idle, never as another index clamped onto its last (fishing_reel). Absent:
    * every client gets every index, as P0 always has. */
-  baseActions?: number }
+  baseActions?: number;
+  /** C-390 (farm visits): a join of a room that needs something looked up first (the parcel's owner, their visit setting)
+   * gets a promise here — an error code refuses the join, null lets it go on to `pass` and the room as ever. undefined
+   * (every other room): the join goes on at once, as before. */
+  admit?: (player: string, outpost: string) => Promise<string | null> | undefined }
 
 export class P0OnlineHub {
   readonly conns = new Set<Conn>();
@@ -168,7 +172,7 @@ export class P0OnlineHub {
     try {
       switch (b.t) {
         case 'ping': this.send(c, { t: 'pong', at: b.at, time: (this.deps.now ?? Date.now)() }); break;
-        case 'join': this.join(c, b); break;
+        case 'join': this.joinFirst(c, b); break;
         case 'leave': this.depart(c, false); this.send(c, { t: 'departed' }); break;
         case 'input': this.input(c, b); break;
         case 'act': this.act(c, b); break;
@@ -176,11 +180,28 @@ export class P0OnlineHub {
         case 'fish': this.fish(c, b); break;
         default: throw new Error('SCHEMA');
       }
-    } catch (error) {
-      const code = error instanceof Error ? error.message : '';
-      if (code === 'SCHEMA') c.ws.close(4002, 'SCHEMA');
-      else this.send(c, { t: 'error', code: /^[A-Z_]{3,40}$/.test(code) ? code : 'ONLINE_UNAVAILABLE' });
-    }
+    } catch (error) { this.failed(c, error); }
+  }
+
+  /** A message that could not be done: SCHEMA closes the socket, any other code goes back as `{t:'error', code}`. */
+  private failed(c: Conn, error: unknown): void {
+    const code = error instanceof Error ? error.message : '';
+    if (code === 'SCHEMA') c.ws.close(4002, 'SCHEMA');
+    else this.send(c, { t: 'error', code: /^[A-Z_]{3,40}$/.test(code) ? code : 'ONLINE_UNAVAILABLE' });
+  }
+
+  /** C-390: a join whose room `admit` looks something up first; once it answers, the join as ever (its `pass`, its room),
+   * unless the session has gone or been replaced meanwhile. A lookup that fails answers ONLINE_UNAVAILABLE. */
+  private joinFirst(c: Conn, b: Record<string, unknown>): void {
+    if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
+    const admitting = this.deps.admit?.(c.player, b.outpost);
+    if (!admitting) { this.join(c, b); return; }
+    const live = () => this.byPlayer.get(c.player) === c && c.ws.readyState === WebSocket.OPEN;
+    admitting.then(code => {
+      if (!live()) return;
+      if (code) { this.send(c, { t: 'error', code }); return; }
+      try { this.join(c, b); } catch (error) { this.failed(c, error); }
+    }, () => { if (live()) this.send(c, { t: 'error', code: 'ONLINE_UNAVAILABLE' }); });
   }
 
   private join(c: Conn, b: Record<string, unknown>): void {
@@ -422,6 +443,16 @@ export class P0OnlineHub {
   private end(c: Conn, code: number, reason: string): void {
     if (this.byPlayer.get(c.player) === c) { this.byPlayer.delete(c.player); this.depart(c, false); }
     c.ws.close(code, reason);
+  }
+
+  /** C-390: sends a player out of the room it is in, from outside the hub (a farm visit ended: the owner turned visits
+   * off, a Block, the owner's account deleted). The others see it leave; no reconnect place is kept; the player gets
+   * `{t:'departed', code}` and stays connected. Nothing when it is in no room. */
+  evict(player: string, code: string): void {
+    const c = this.byPlayer.get(player);
+    if (!c || !this.deps.rooms.occupant(player)) return;
+    this.depart(c, false);
+    this.send(c, { t: 'departed', code });
   }
 
   /** A message to one player's socket, from outside the hub (P0Voice's voice_blocks). */

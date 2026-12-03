@@ -39,8 +39,9 @@ import { createLogMailer, type Mailer } from '../accounts/mailer.js';
 import type { PlayerRow } from './store.js';
 import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js';
 import type { Analytics } from '../analytics/mixpanel.js';
-import { ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
+import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
 import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
+import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
 export interface AppDeps {
@@ -113,6 +114,11 @@ export interface AppDeps {
    * in-memory store (tests, local runs) keeps them for this process only.
    */
   parcelSafety?: SafetyStore;
+  /**
+   * Farm visits (C-390): each player's "allow visits" setting, PgVisitStore on the server. Visits need the parcels and the
+   * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
+   */
+  parcelVisits?: VisitStore;
 }
 
 interface Regions {
@@ -437,18 +443,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelOnline: ParcelOnline | null = null;
   // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
   let parcelSafety: ParcelSafety | null = null;
+  // C-390: farm visits, a room per parcel (df-farm:…) and a read-only view; the "allow visits" setting.
+  let parcelVisits: ParcelVisits | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
     parcelSafety = new ParcelSafety(deps.parcelSafety ?? new MemorySafetyStore(async id => seen.get(id) ?? null), deps.now);
     parcelSafety.seen = (id, name) => seen.set(id, name);
+    if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
+      rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     parcelOnline = registerParcelOnline(app, {
       config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile),
       account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
       nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
       safety: parcelSafety!,
+      ...(parcelVisits ? { visits: parcelVisits } : {}),
     });
     registerParcelSafety(app, parcelSafety, accountAuth);
+    if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });
   }
 
   registerAccounts(app, {
@@ -459,7 +471,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     closeSessions: async playerId => { online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
-    afterDelete: async playerId => { await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); },
+    afterDelete: async playerId => {
+      await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
+    },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
     renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },
   }, auth);

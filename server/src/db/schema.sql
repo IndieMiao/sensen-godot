@@ -266,3 +266,11 @@ CREATE TABLE IF NOT EXISTS parcel_reports (
 CREATE INDEX IF NOT EXISTS parcel_reports_reporter ON parcel_reports(reporter_id, created_at);
 CREATE INDEX IF NOT EXISTS parcel_reports_target ON parcel_reports(target_id);
 CREATE INDEX IF NOT EXISTS parcel_reports_created ON parcel_reports(created_at);
+
+-- 动态农场拜访（C-390）：每个玩家一个“允许拜访”开关。没有这一行就是默认的允许（开）；关掉或再打开都存一行。
+-- 只加表，旧版本服务端忽略它。删号随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_visit_settings (
+  player_id     uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  allow_visits  boolean NOT NULL,
+  updated_at    bigint NOT NULL
+);
