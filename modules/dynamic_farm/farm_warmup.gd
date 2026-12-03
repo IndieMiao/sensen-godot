@@ -1,5 +1,5 @@
 extends RefCounted
-## C-352: the shaders the parcel draws with, made early on the main thread, one a frame, and kept: its scripts'
+## C-352: the shaders the parcel draws with, made early on the main thread, one at a time, and kept: its scripts'
 ## .gdshader files (SHADERS) and its StandardMaterial3D set-ups (KINDS).
 ## A shader whose compile is still running when the parcel's layout (dynamic_farm._lay_out, on a worker thread) builds
 ## meshes with it makes the layout wait for the compile while it holds the mobile renderer's shader lock
@@ -14,6 +14,37 @@ extends RefCounted
 ## same StandardMaterial3D shader while a material with its set-up exists (one per set-up). Once compiled the engine
 ## keeps the shader on disk too (user://shader_cache), so a later start makes it again quickly. Started by the map once
 ## it shows (and by the host for entries without a map); a repeated start does nothing.
+## C-377: nothing on the main thread waits for these compiles, nor for a pile of them. The engine compiles each shader's
+## variants as tasks on its worker pool, first come first served, and a frame waits for a compile wherever it needs the
+## result: a material's first update (its uniforms, at the frame's draw), a sky or particles shader as it is made
+## (Shader::get_rid). Started one a frame, 22 shaders' compiles queued up within the first frames: the first material's
+## update waited 1.7–1.8 s for all of them, each later material 0.25 s for its own, the island's sky 0.4 s and the
+## gathering motes' particles 0.5 s for those ahead of theirs (an install's first start, the tablet's map: C-377's
+## frame log). So the next one is made only once the pool has taken up every task queued before (a task of nothing
+## queued after it, done), and a material is asked for its shader alone (inspect_native_shader_code: BaseMaterial3D's
+## get_shader_rid, with no RenderingServer material to update; it shows the code only in the editor). The ground's shader
+## comes first, then the materials (the layout's models and meshes build with them, possibly while the map's warm-up still
+## runs), then the other shaders.
+## C-377: not after a start that made them all (made_file: this engine and this list): their compiles are read from the
+## shader cache then, nothing piles up, and the gate only held the steps back behind the pool's other start-up work (a
+## phone's later start: the 35 over 5.3 s against 1.6 s ungated, the last ones into the farm's load, which came up
+## 0.9 s later). Then they are made one a frame, as before, and READ_AHEAD is not read: made by then, it was read beside
+## the farm's load (a tap at 3 s: 4.2–4.6 s against 1.1 s alone), which came up 1.8 s later.
+## C-377 (a phone's Mali-G77): then the pipelines of the parcel's first looks (PIPELINES). A frame draws a mesh with the
+## pipeline for its material's shader, its vertex layout and the frame's buffers (their MSAA among them), and waits for it
+## if it is not built yet. The engine starts building one on its worker pool as a mesh is made with a material, or put in
+## a scene, for the buffers the project's settings give; that phone's driver builds them one after another on a thread of
+## its own, about half a second each (the ubershader's). The parcel lowers the view to 2× MSAA
+## (dynamic_farm._take_parcel_aa), not the project's 4×, so none built ahead served it: an install's first entry stood
+## still 1.9–2.5 s at the ground's first draw (its pipeline built as it was drawn, behind those of the scene just put in),
+## then 1.4 s at the earth edge's (simpleperf: the driver's thread busy throughout, the main thread and the pool waiting).
+## So, once the shaders are made, the renderer is aimed for a frame at the parcel's MSAA (the project setting it reads
+## every frame, set back right after) and a mesh with each first look's material and vertex layout is made and freed:
+## their pipelines build while the map shows. The layouts are made here (LAYOUTS), not read from the models: reading the
+## botanicals' model as the map came up made the map's first frame 0.4 s longer still (an install's first start: 1.55–1.64 s
+## against 1.17–1.19 s without; its resources made at the main thread's frame). Read once the shaders are made, on the
+## loader's threads and dropped (READ_AHEAD), it costs the map no frame, and an install's first entry is up 1.2–2.5 s
+## sooner (13.2–14.2 s against 14.8–16.8 s on that phone): the parcel reads that model again as it opens.
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
@@ -74,49 +105,155 @@ const KINDS := {
 		"transparency": BaseMaterial3D.TRANSPARENCY_ALPHA, "cull_mode": BaseMaterial3D.CULL_DISABLED},
 }
 
-## The shaders and materials made so far (kept), their RenderingServer shaders and materials, and the frame callback
-## while some are still to come.
+## C-377: the looks the parcel draws first (its ground, the ground's earth edge, then its meadow and scenery: the fieldkit's
+## botanicals with Art.material()), whose pipelines are built ahead: [what it is drawn with (a .gdshader file or a set-up,
+## as made here), its vertex layout (LAYOUTS)].
+const PIPELINES := [
+	["res://modules/dynamic_farm/parcel_ground.gdshader", "ground"],
+	["ground_edge", "ground"],
+	["art", "model"],
+]
+## The vertex layouts, as a triangle's arrays: farm_mesh's ground (normal and colour, indexed) and the glTF models' (the
+## importer's: normal, tangent and colour, indexed, compressed). tests/dynamic_farm/test_shader_warmup.gd checks they are
+## the ground's, the earth edge's and the meadow's.
+const LAYOUTS := {
+	"ground": {"tangent": false, "flags": 0},
+	"model": {"tangent": true, "flags": Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES},
+}
+## C-377: the model read ahead, before the pipelines (the parcel's meadow and scenery: parcel_fieldkit's botanicals).
+const READ_AHEAD := "res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb"
+## The parcel's MSAA at most (dynamic_farm._take_parcel_aa lowers a view above it to it), and the project setting the
+## renderer builds pipelines ahead for.
+const PARCEL_MSAA := Viewport.MSAA_2X
+const MSAA_SETTING := "rendering/anti_aliasing/quality/msaa_3d"
+
+## The shaders and materials made so far (kept), the .gdshader files' RenderingServer shaders, the frame callback while
+## some are still to come, and the worker pool's task queued after the last one's compile (-1: none).
 static var _made: Array[Resource] = []
 static var _rids: Array[RID] = []
 static var _step := Callable()
+static var _gate := -1
+## C-377: READ_AHEAD not asked for yet (0), being read on the loader's threads (1), read, not readable or not read (2); the first
+## looks' pipelines started; the MSAA setting's own value while the renderer is aimed at the parcel's.
+static var _read := 0
+static var _piped := false
+static var _msaa_was = null
+## C-377: where a start that made them all says so (a test's own file), and whether this one waits for the gate.
+static var made_file := "user://farm_warmup.cfg"
+static var _gated := true
 
 static func material(kind: String) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	for property: String in KINDS[kind]: m.set(property, KINDS[kind][property])
 	return m
 
-## Makes the shaders, then the materials, one a frame from the next frame on, on the main thread; asking each for its
-## RenderingServer shader (a material for its RenderingServer material, made with its shader) starts that compile there
-## and then. Not under the Compatibility renderer, whose shaders
-## compile on first draw anyway (AppRouter.sync_loads).
+## What is made, in order: a .gdshader file's path or a set-up's name (KINDS). The ground's shader, the materials, then
+## the other shaders.
+static func order() -> Array[String]:
+	var out: Array[String] = [SHADERS[0]]
+	out.append_array(KINDS.keys())
+	out.append_array(SHADERS.slice(1))
+	return out
+
+## Makes them one at a time from the next frame on, on the main thread, each once the worker pool has taken up the
+## compiles before it: asking a .gdshader file for its RenderingServer shader, or a material for its shader, starts that
+## compile there and then. Not under the Compatibility renderer, whose shaders compile on first draw anyway
+## (AppRouter.sync_loads).
 static func start() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or _step.is_valid() or done(): return
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return
+	_gated = not made_before()
 	_step = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_make_next")
 	tree.process_frame.connect(_step)
+
+## What a start that made them all wrote: this engine's build and this list.
+static func _made_key() -> String:
+	return "%s %s" % [Engine.get_version_info().hash, str(order()).md5_text()]
+
+static func made_before() -> bool:
+	var config := ConfigFile.new()
+	return config.load(made_file) == OK and config.get_value("warmup", "made", "") == _made_key()
 
 static func count() -> int:
 	return SHADERS.size() + KINDS.size()
 
 static func done() -> bool:
-	return _made.size() == count()
+	return _made.size() == count() and _gate < 0 and _piped
 
-## Started and not done yet.
+## Started and not done yet (the last compile may still be under way).
 static func pending() -> bool:
 	return _step.is_valid()
 
 static func _make_next() -> void:
-	var i := _made.size()
-	if i < SHADERS.size():
-		var shader: Shader = load(SHADERS[i])
-		_made.append(shader)
-		_rids.append(shader.get_rid())
-	else:
-		var made := material(KINDS.keys()[i - SHADERS.size()])
-		_made.append(made)
-		_rids.append(made.get_rid()) # its RenderingServer material, made with its set-up's shader
-	if not done(): return
+	if _gate >= 0:
+		if not WorkerThreadPool.is_task_completed(_gate): return
+		WorkerThreadPool.wait_for_task_completion(_gate)
+		_gate = -1
+	if _made.size() < count():
+		var next: String = order()[_made.size()]
+		if next.begins_with("res://"):
+			var shader: Shader = load(next)
+			_made.append(shader)
+			_rids.append(shader.get_rid())
+		else:
+			var made := material(next)
+			_made.append(made)
+			made.inspect_native_shader_code() # its shader, made once per set-up while a material with it exists
+		if _gated: _gate = WorkerThreadPool.add_task(Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_queued"), true)
+		return
+	if not _piped and not _pipe(): return
+	if _gated:
+		var config := ConfigFile.new()
+		config.set_value("warmup", "made", _made_key())
+		config.save(made_file)
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree != null and tree.process_frame.is_connected(_step): tree.process_frame.disconnect(_step)
 	_step = Callable()
+
+## The gate's task: done once the pool has started every task queued before it.
+static func _queued() -> void:
+	pass
+
+## C-377: reads READ_AHEAD on the loader's threads and drops it, then starts the first looks' pipelines once the renderer
+## aims at the parcel's MSAA (from the frame after it is set); true once started.
+static func _pipe() -> bool:
+	if _read == 0:
+		_read = 1 if _gated and ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
+		return false
+	if _read == 1:
+		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		ResourceLoader.load_threaded_get(READ_AHEAD)
+		_read = 2
+	var tree := Engine.get_main_loop() as SceneTree
+	var msaa: int = mini(tree.root.msaa_3d, PARCEL_MSAA) if tree != null else PARCEL_MSAA
+	if _msaa_was == null and ProjectSettings.get_setting(MSAA_SETTING) != msaa:
+		_msaa_was = ProjectSettings.get_setting(MSAA_SETTING)
+		ProjectSettings.set_setting(MSAA_SETTING, msaa)
+		return false
+	for look: Array in PIPELINES:
+		var made: Resource = _made[order().find(look[0])]
+		var material := made as Material
+		if made is Shader:
+			var shaded := ShaderMaterial.new()
+			shaded.shader = made
+			material = shaded
+		var surface := RenderingServer.mesh_get_surface(layout(look[1]).get_rid(), 0)
+		surface["material"] = material.get_rid()
+		RenderingServer.free_rid(RenderingServer.mesh_create_from_surfaces([surface]))
+	if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
+	_msaa_was = null
+	_piped = true
+	return true
+
+## A triangle in the vertex layout `kind` (LAYOUTS).
+static func layout(kind: String) -> ArrayMesh:
+	var triangle := SurfaceTool.new()
+	triangle.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner in [Vector3.ZERO, Vector3.RIGHT, Vector3.BACK]:
+		triangle.set_normal(Vector3.UP)
+		if LAYOUTS[kind].tangent: triangle.set_tangent(Plane(Vector3.RIGHT, 1.0))
+		triangle.set_color(Color.WHITE)
+		triangle.add_vertex(corner)
+	triangle.index()
+	return triangle.commit(null, LAYOUTS[kind].flags)

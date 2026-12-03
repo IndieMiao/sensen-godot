@@ -233,7 +233,7 @@ func _test_ahead(raw: Dictionary, whole_summary: Dictionary) -> void:
 	var host: Node3D = Host.instantiate()
 	host.setup(host_args)
 	root.add_child(host)
-	# C-352: its scene comes up once the shaders are made (farm_warmup.gd, a frame each), the layout still running.
+	# C-352: its scene comes up once the shaders are made (farm_warmup.gd, one at a time), the layout still running.
 	frames = 0
 	while not is_instance_valid(host._view) and frames < 600:
 		await process_frame

@@ -4,9 +4,12 @@ extends SceneTree
 ## shader, read only when the farm opened) and a material for every StandardMaterial3D set-up a built parcel draws, the
 ## parcel's scripts load (their preloads, walked through scripts and scenes) or the art folders' models carry (the
 ## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
-## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one a
-## frame and keeps them; a repeated start does nothing; the host opening the parcel starts it and waits for it before
-## building the parcel.
+## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one at a
+## time (C-377: each once the worker pool has taken up the compiles before it; after a start that made them all, one a
+## frame) and keeps them; a repeated start does
+## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it reads the
+## botanicals' model ahead (dropped), starts the pipelines of the parcel's first looks for the parcel's MSAA, and sets the
+## project's MSAA setting back.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -116,9 +119,25 @@ func _run() -> void:
 		scene.free()
 		await process_frame
 
-	# The player's own parcel (its garden, V-1271), opened through the host as the map opens it: the host starts the
-	# warm-up, makes one a frame from the next frame on and builds the parcel only once all are made.
+	# C-377: the next one is made only once the worker pool has taken up every task queued before it (the compiles of
+	# those made before): with each of the pool's threads held, the first one made is the only one.
 	_check(not warmup.pending() and warmup._made.is_empty(), "nothing made before it is started")
+	warmup.made_file = "user://test_shader_warmup_made_%d.cfg" % Time.get_ticks_usec()
+	_check(not warmup.made_before(), "no start has made them all yet")
+	var msaa_setting = ProjectSettings.get_setting(warmup.MSAA_SETTING)
+	var root_msaa := root.msaa_3d
+	var hold := Semaphore.new()
+	var busy := []
+	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	warmup.start()
+	for i in 10: await process_frame
+	_check(warmup._made.size() == 1 and warmup.pending(), "the pool busy, only the first is made (%d)" % warmup._made.size())
+	for task in busy: hold.post()
+	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
+
+	# The player's own parcel (its garden, V-1271), opened through the host as the map opens it: the warm-up goes on, one
+	# at a time in its order (the ground's shader, the materials, the other shaders), and the host builds the parcel only
+	# once all are made.
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(parcels[0]))
 	var dir := "user://test_shader_warmup_%d" % Time.get_ticks_usec()
 	var host: Node = (load(HOST) as PackedScene).instantiate()
@@ -127,22 +146,69 @@ func _run() -> void:
 	root.add_child(host)
 	var made := [warmup._made.size()]
 	var built_early := false
-	while warmup.pending() and made.size() < 40:
+	var aimed := []
+	var read_early := false
+	while warmup.pending() and made.size() < 600:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
-	_check(made == range(warmup.count() + 1), "made one a frame from the next frame on (%s)" % str(made))
+		if warmup._msaa_was != null: aimed.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
+		if warmup._read != 0 and warmup._made.size() < warmup.count(): read_early = true
+	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
+	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
+		"made one at a time (%s)" % str(made))
+	var order: Array[String] = warmup.order()
+	_check(order.size() == warmup.count() and range(order.size()).all(func(i: int) -> bool:
+			return warmup._made[i].resource_path == order[i] if order[i].begins_with("res://") \
+				else _key(warmup._made[i]) == _key(warmup.material(order[i]))),
+		"the ground's shader first, then the materials, then the other shaders (%s)" % str(order))
+	_check(order[0] == warmup.SHADERS[0] and range(warmup.KINDS.size()).all(func(i: int) -> bool:
+			return order[i + 1] == warmup.KINDS.keys()[i]), "the materials right after the ground's shader")
 	_check(warmup.done() and not warmup.pending(), "then done")
+	_check(aimed.size() == 1 and aimed[0] == mini(root_msaa, warmup.PARCEL_MSAA) and aimed[0] != msaa_setting,
+		"the renderer aimed at the parcel's MSAA for a frame (%s)" % str(aimed))
+	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
+		"then the first looks' pipelines started, the MSAA setting its own again")
+	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the shaders were made, not before")
 	_check(not built_early, "the host builds the parcel only once all are made")
 	var deadline := Time.get_ticks_msec() + 30000
 	while (host._state != "ready" or host._view_loading()) and Time.get_ticks_msec() < deadline: await process_frame
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
-	# Each made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one the
-	# parcel's .gdshader materials draw with.
-	_check(warmup._rids.size() == warmup.count() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
-		"each warm-up shader and material made its RenderingServer shader or material")
+	# C-377: the first looks' pipelines were built for what the parcel draws them with: its MSAA, their materials and
+	# vertex layouts (the ground's and the earth edge's farm_mesh's, the meadow's the botanicals' glTF meshes', every one
+	# of them in that layout).
+	var view: Node3D = host._view
+	_check(view.get_viewport().msaa_3d == mini(root_msaa, warmup.PARCEL_MSAA),
+		"the parcel draws with the MSAA its pipelines were built for (%d)" % view.get_viewport().msaa_3d)
+	var ground_format: int = warmup.layout("ground").surface_get_format(0)
+	var model_format: int = warmup.layout("model").surface_get_format(0)
+	var ground := view.find_child("Surface_*", true, false) as MeshInstance3D
+	var edge := view.find_child("EarthEdge", true, false) as MeshInstance3D
+	_check(ground != null and ground.mesh.surface_get_format(0) == ground_format
+			and ground.material_override.shader.resource_path == warmup.PIPELINES[0][0] and warmup.PIPELINES[0][1] == "ground",
+		"the ground's look is the first one's")
+	_check(edge != null and edge.mesh.surface_get_format(0) == ground_format
+			and _key(edge.material_override) == _key(warmup.material(warmup.PIPELINES[1][0])) and warmup.PIPELINES[1][1] == "ground",
+		"the earth edge's look is the second one's")
+	var formats := {}
+	var botanicals: SceneState = (load("res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb") as PackedScene).get_state()
+	for node in botanicals.get_node_count():
+		for i in botanicals.get_node_property_count(node):
+			var mesh = botanicals.get_node_property_value(node, i)
+			if mesh is ArrayMesh:
+				for surface in mesh.get_surface_count(): formats[mesh.surface_get_format(surface)] = true
+	_check(formats.keys() == [model_format], "the botanicals' meshes are all in the model layout (%s)" % str(formats.keys()))
+	var meadow: Array = view.find_child("MeadowDrifts", true, false).find_children("*", "MultiMeshInstance3D", false, false)
+	_check(not meadow.is_empty() and warmup.PIPELINES[2][1] == "model" and meadow.all(func(batch: MultiMeshInstance3D) -> bool:
+			return batch.multimesh.mesh.surface_get_format(0) == model_format \
+				and _key(batch.material_override) == _key(warmup.material(warmup.PIPELINES[2][0]))),
+		"the meadow's looks are the third one's (%d batches)" % meadow.size())
+	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one
+	# the parcel's .gdshader materials draw with.
+	_check(warmup._rids.size() == warmup.SHADERS.size() and warmup._rids.all(func(rid: RID) -> bool: return rid.is_valid()),
+		"each warm-up shader made its RenderingServer shader")
 	var shader_rids := {}
 	for found: Node in host._view.find_children("*", "GeometryInstance3D", true, false):
 		var geometry := found as GeometryInstance3D
@@ -180,6 +246,30 @@ func _run() -> void:
 	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool: return not parcel_shaders.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
 		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
+
+	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
+	# one a frame with every thread held, nor reads the botanicals' model ahead.
+	_check(warmup.made_before(), "the start that made them all says so")
+	warmup._made.clear()
+	warmup._rids.clear()
+	warmup._read = 0
+	warmup._piped = false
+	busy.clear()
+	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	warmup.start()
+	for i in 10: await process_frame
+	_check(warmup._made.size() >= 9 and warmup._gate < 0, "a later start, the pool busy, makes one a frame (%d)" % warmup._made.size())
+	for task in busy: hold.post()
+	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
+	var frames := 0
+	var read_later := false
+	while warmup.pending() and frames < 600:
+		await process_frame
+		frames += 1
+		if warmup._read == 1: read_later = true
+	_check(warmup.done() and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting, "and is done")
+	_check(not read_later and warmup._read == 2, "without reading the botanicals' model ahead (the farm's load reads it)")
+	DirAccess.remove_absolute(warmup.made_file)
 
 	# Started again, nothing more.
 	warmup.start()
