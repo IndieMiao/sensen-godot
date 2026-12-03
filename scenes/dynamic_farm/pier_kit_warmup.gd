@@ -19,7 +19,10 @@ extends Node
 ## Once every step is drawn it marks the drawing done for this build, renderer and driver as the pier's own stepped
 ## drawing does (mark_path(), key()), and goes.
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
-## Loaded only once a step needs it: the map's script does not load the fishing scripts.
+## The fishing presentation's script (with fishing_splash.gd, its ring's shader and farm_camera.gd): the map's script
+## does not load it, and nothing here does before the map is quiet. V-1384: loaded on the map's _ready (start() asked
+## step_count()) it cost the map's first frame 0.39-0.41 s on a phone, every run; so start() and done() leave it be
+## (no step can be drawn before it is loaded), and the warm-up has it loaded on a thread (_presentation_ready).
 const PRESENTATION := "res://modules/fishing/fishing_presentation.gd"
 ## The pier's line colour (parcel_pier.LINE_INK): the kit's line material is made in it.
 const LINE_INK := Color("#2F3A33B3")
@@ -51,6 +54,10 @@ var warm: Node3D
 var made := 0
 var _rids: Array[RID] = []
 var _touched_ms := -IDLE_MS
+## PRESENTATION once loaded (_presentation_ready); whether its threaded load was asked for.
+var _presentation: GDScript
+var _loading := false
+var _load_failed := false
 
 ## A warm-up under `parent` (the map), drawing while `map_idle` says so; null when the kit is drawn already.
 static func start(parent: Node, map_idle := Callable()) -> Node:
@@ -64,8 +71,9 @@ static func start(parent: Node, map_idle := Callable()) -> Node:
 static func step_count() -> int:
 	return (load(PRESENTATION).KitWarm.STEPS as Array).size()
 
+## Every step drawn. With none drawn (a step is drawn only once PRESENTATION is loaded) the script is not loaded to say no.
 static func done() -> bool:
-	return steps_done >= step_count()
+	return steps_done > 0 and steps_done >= step_count()
 
 ## Every step drawn (the pier's own drawing finished).
 static func all_drawn() -> void:
@@ -78,8 +86,14 @@ static func forget() -> void:
 
 ## C-368 (V-1347): what a finished stepped drawing is recorded under: the build and engine, the renderer (`method`, ""
 ## the running one) and the driver.
+## C-381 (C-368#126): and the kit itself (FishingPresentation.kit_digest: its materials' settings, colours and drawing
+## steps), so a build with a changed kit is cold once on the same engine and driver. The project's version
+## (application/config/version) is unset in the packages and the Android versionCode cannot be read from a script, so
+## the build is told apart by its kit, the part of it this mark is about. Asked only where PRESENTATION is loaded (the
+## pier, a finished drawing).
 static func key(method := "") -> String:
-	return "%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""), Engine.get_version_info().string,
+	return "%s|kit=%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""),
+		load(PRESENTATION).kit_digest(LINE_INK), Engine.get_version_info().string,
 		method if method != "" else RenderingServer.get_current_rendering_method(), RenderingServer.get_video_adapter_name(),
 		RenderingServer.get_video_adapter_api_version()]
 
@@ -114,8 +128,8 @@ func _process(_dt: float) -> void:
 		return
 	var go := quiet()
 	if is_instance_valid(warm): warm.active = go
-	if not go: return
-	var presentation: GDScript = load(PRESENTATION)
+	if not _presentation_ready(go) or not go: return
+	var presentation := _presentation
 	var parts: Array = presentation.KIT_PARTS
 	if made < parts.size():
 		presentation.add_kit_part(kit, parts[made], LINE_INK)
@@ -138,6 +152,27 @@ func _process(_dt: float) -> void:
 	# This frame's drawing (a step may be added below, in the KitWarm's own _process): the world renders only in frames
 	# the warm-up runs, never while the map is put away.
 	view.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+## Whether PRESENTATION is loaded (_presentation); `go`: the map is quiet. Already loaded (the pier opened, a test): taken
+## as it is. Otherwise loaded on a loader thread, asked for in the first quiet frame (after FarmWarmup, whose compiles
+## use the worker threads) and looked at in every frame the warm-up runs after: the frame that takes it does not parse
+## it. Only with no loader thread to be had is it loaded in a quiet frame itself, as before.
+func _presentation_ready(go: bool) -> bool:
+	if _presentation != null: return true
+	if _loading:
+		var status := ResourceLoader.load_threaded_get_status(PRESENTATION)
+		if status == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		_loading = false
+		if status == ResourceLoader.THREAD_LOAD_LOADED: _presentation = ResourceLoader.load_threaded_get(PRESENTATION)
+		else: _load_failed = true
+		if _presentation != null: return true
+	if not go: return false
+	if not _load_failed and not ResourceLoader.has_cached(PRESENTATION):
+		_loading = ResourceLoader.load_threaded_request(PRESENTATION, "GDScript") == OK
+		if _loading: return false
+		_load_failed = true
+	_presentation = load(PRESENTATION)
+	return _presentation != null
 
 ## Put away with the map (its processing disabled) or gone with it: the steps drawn so far are the process's (the pier
 ## goes on from there).
@@ -190,7 +225,7 @@ func _build_view() -> void:
 func _drawn() -> void:
 	all_drawn()
 	mark(mark_file)
-	print("C376_KIT_WARM map drawn key=%s" % key())
+	printerr("C376_KIT_WARM map drawn key=%s" % key())
 	_finish()
 
 func _finish() -> void:

@@ -1,6 +1,9 @@
 extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ## C-376: the pier's fishing kit drawn while the map shows (PierKitWarmup, pier_kit_warmup.gd), on helpers of
 ## test_parcel_pier.gd:
+##   fresh    (first, before anything loads the fishing scripts) V-1384: start() and done() leave the presentation's script
+##            unloaded (the map's _ready); the first quiet frame has it loaded on a loader thread, and the kit is made once
+##            it is in;
 ##   map      under a stand-in map: nothing while the map is busy or FarmWarmup still runs; then the kit's parts made one
 ##            a frame, a world of its own set up as the pier's (its environment and sun, the root viewport's 3D settings),
 ##            and KitWarm's four steps GAP frames apart, the pier's own pieces; nothing while the map is put away (its
@@ -28,6 +31,7 @@ func _run() -> void:
 	summary = "PIER_KIT_WARMUP"
 	_clean()
 	_start = Time.get_ticks_msec()
+	await _fresh()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
 	_slow_frames()
 	var router := Router.new()
@@ -79,6 +83,35 @@ func _same(a: Resource, b: Resource) -> bool:
 		if not prop.usage & PROPERTY_USAGE_STORAGE or prop.name in ["resource_name", "resource_path", "resource_local_to_scene"]: continue
 		if a.get(prop.name) != b.get(prop.name): return false
 	return true
+
+## V-1384 (C-376#28): loaded in the map's _ready, the presentation's script cost a phone's map 0.39-0.41 s every run.
+func _fresh() -> void:
+	KitWarmup.forget()
+	var cached_before := ResourceLoader.has_cached(PRESENTATION)
+	var map := Map.new()
+	map.name = "FreshMap"
+	map.busy = true
+	root.add_child(map)
+	var node: Node = KitWarmup.start(map, map.idle)
+	_check(not cached_before and node != null and not KitWarmup.done() and not ResourceLoader.has_cached(PRESENTATION),
+		"fresh: start() and done() leave the fishing presentation's script unloaded (before %s, after %s)"
+		% [cached_before, ResourceLoader.has_cached(PRESENTATION)])
+	node.mark_file = _no_mark("c376_fresh_mark.txt")
+	for i in 5: await process_frame
+	_check(not node._loading and not ResourceLoader.has_cached(PRESENTATION) and KitWarmup.kit.is_empty(),
+		"fresh: nor while the map is busy")
+	map.busy = false
+	await process_frame
+	var threaded: bool = node._loading
+	var frames := 1
+	while KitWarmup.kit.is_empty() and frames < 600:
+		await process_frame
+		frames += 1
+	_check(threaded and node._presentation == load(PRESENTATION) and KitWarmup.kit.has("rod") and not node._load_failed,
+		"fresh: once quiet it is loaded on a loader thread, then the kit made (%d frames)" % frames)
+	map.free()   # before a step is drawn: nothing drawn for the process
+	_check(KitWarmup.steps_done == 0, "fresh: put away before drawing, no step counts as drawn")
+	KitWarmup.forget()
 
 func _map() -> void:
 	KitWarmup.forget()

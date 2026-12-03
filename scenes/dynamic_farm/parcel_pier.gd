@@ -367,6 +367,10 @@ func _build_world() -> void:
 
 ## C-368 (V-1347): what the kit's drawing is recorded under (_kit_warmed) as done once: the build and engine, the renderer
 ## and the driver.
+## C-381 (C-368#126): and the kit itself (FishingPresentation.kit_digest: its materials' settings, colours and drawing
+## steps), so a build with a changed kit is cold once on the same engine and driver. The project's version
+## (application/config/version) is unset in the packages and the Android versionCode cannot be read from a script, so
+## the build is told apart by its kit, the part of it this mark is about.
 func kit_warm_key() -> String:
 	return PierKitWarmup.key(_render_method())
 
@@ -391,7 +395,7 @@ func _kit_warm_due() -> bool:
 ## C-368: the stepped drawing is done: marked for this kit_warm_key, and the next cast's presentation is built ahead next.
 func _kit_warmed() -> void:
 	PierKitWarmup.mark(kit_mark_path, render_method)
-	print("C368_KIT_WARM marked key=%s" % kit_warm_key())
+	printerr("C368_KIT_WARM marked key=%s" % kit_warm_key())
 	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
 
 ## C-359: holds the splash's scene and a ring material, and draws an emitter and a ring unseen in front of the camera
@@ -418,12 +422,14 @@ func _kit_warmed() -> void:
 ## (the line's transparent pass), so the visit is hot whatever the mark says: drawn whole on the way in, where any such
 ## cost goes into the way in's long frame rather than after ready or into a cast's. A cold visit after a drawing the map
 ## left unfinished draws only the steps left; once finished, either leaves the kit drawn for the process.
+## C-381 (C-368#141): the C368_KIT_WARM lines go out with printerr: logcat's godot tag at the error level, the one a
+## release package keeps on phones that drop the rest (vivo V2121A, log.tag=E), as PARCEL_LOAD's.
 func _warm_splash() -> void:
 	fishing_kit = PierKitWarmup.kit
 	var record := _kit_record()
 	kit_ready = PierKitWarmup.done()
 	kit_hot = _render_method() != "gl_compatibility" if kit_ready else record == kit_warm_key()
-	print("C368_KIT_WARM %s mark=%s key=%s match=%s steps_done=%d" % ["ready" if kit_ready else "hot" if kit_hot else "cold",
+	printerr("C368_KIT_WARM %s mark=%s key=%s match=%s steps_done=%d" % ["ready" if kit_ready else "hot" if kit_hot else "cold",
 		JSON.stringify(record) if record != "" else "none", kit_warm_key(), record == kit_warm_key(), PierKitWarmup.steps_done])
 	kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
 	kit_warm.gap = KIT_WARM_GAP
@@ -1076,7 +1082,7 @@ func _open_fishing(p: Dictionary) -> void:
 		if is_instance_valid(actor) and not is_instance_valid(view): actor.lock(false)
 		return
 	if not kit_hot and is_instance_valid(kit_warm) and not kit_warm.done:
-		print("C368_KIT_WARM hurry steps_left=%d (the cast opens once they are drawn)" % kit_warm.hurry())
+		printerr("C368_KIT_WARM hurry steps_left=%d (the cast opens once they are drawn)" % kit_warm.hurry())
 		kit_warm.finished.connect(_open_fishing.bind(p), CONNECT_ONE_SHOT)
 		return
 	_opening = false
