@@ -217,6 +217,13 @@ static func _queued() -> void:
 
 ## C-377: reads READ_AHEAD on the loader's threads and drops it, then starts the first looks' pipelines once the renderer
 ## aims at the parcel's MSAA (from the frame after it is set); true once started.
+## C-389, the cost of aiming it so: the setting is the whole project's, not the parcel view's. For the frame it is set
+## (from this setting it to setting it back), every mesh made or put in a scene anywhere else, the map's among them, has
+## its pipelines built ahead for the parcel's MSAA too, not for the MSAA its own view draws with, and builds those as it
+## is first drawn, as if none were built ahead. That is one frame a start, after the shaders, usually while the map
+## shows, and little else is made in it. Replace this with the engine's own way once it can build pipelines ahead for a
+## given viewport's MSAA (or framebuffer format) without the project setting; drop it if the parcel comes to draw with
+## the project's MSAA (dynamic_farm._take_parcel_aa).
 static func _pipe() -> bool:
 	if _read == 0:
 		_read = 1 if _gated and ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
