@@ -5,6 +5,8 @@ extends SceneTree
 ## server. Not touch, device or server evidence (the Android test item records those).
 ## C-402: the notice is 4D's dark glass pill; captures of all three sentences (`Leo is visiting`, `Ava and Kai are visiting`,
 ## `Kai and 2 others are visiting`), each under the guide bar when the farm's guide shows, and 5B's pill under the header.
+## C-407: Block / Report's toast (the Block / Report server scripted) as the notice's pill in its place, one at a time:
+## `Blocked Leo`, then `Kai is visiting` in its place; then `Report sent` in the notice's place (C-407-*.png).
 ##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/visit_owner_shots.gd -- <farm.json> <out>
 ## The save lives in <out>/save and is removed first.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -14,6 +16,11 @@ const VisitsApi = preload("res://modules/dynamic_farm/parcel_visits_api.gd")
 
 class Gate extends RefCounted:
 	signal opened
+
+## C-407: Block / Report's server, scripted: kept and sent.
+class ScriptedSafety extends RefCounted:
+	func block(_peer: int) -> bool: return true
+	func report(_peer: int, _reason: String) -> String: return "sent"
 
 var scene
 var out := ""
@@ -114,6 +121,31 @@ func _run() -> void:
 	visits.back()
 	await _frames(10)
 
+	# C-407: `Blocked Leo` as the notice's pill under the guide bar; Kai coming takes its place; reporting Kai, `Report sent`
+	# takes the notice's place.
+	visits.safety.api = ScriptedSafety.new()
+	visits.safety.confirm_block(4)
+	await _frames(10)
+	visits.safety.stack.card().move_pressed.emit()
+	await _frames(12)
+	var safety_toast: ToastLayer = visits.safety_toast()
+	print("VISIT_OWNER_SHOTS C-407 toast=%s notice=%s guide=%s" % [safety_toast.current_text(), visits.notices.current_text(),
+		_guide(farming)])
+	_shot("1-blocked", "C-407")
+	visits.clock = func(): return base + 20000
+	online._message(JSON.stringify({"t": "peer", "count": 3, "member": {"id": 8, "player": "kai8kai8kai8kai8", "name": "Kai"}}))
+	await _frames(12)
+	print("VISIT_OWNER_SHOTS C-407 toast=%s notice=%s" % [safety_toast.current_text(), visits.notices.current_text()])
+	_shot("2-blocked-then-visiting", "C-407")
+	visits.safety.start_report(8)
+	await _frames(10)
+	visits.safety._reporting.emit_signal(&"submitted", "harassment")
+	await _frames(12)
+	print("VISIT_OWNER_SHOTS C-407 toast=%s notice=%s" % [safety_toast.current_text(), visits.notices.current_text()])
+	_shot("3-visiting-then-report-sent", "C-407")
+	safety_toast.dismiss()
+	await _frames(10)
+
 	# Settings › Privacy › Farm visits, the server scripted: on as read, then a change refused. Signed in again (Net may
 	# have dropped the stand-in token on the unreachable server).
 	net.account.token = "c392-qa"
@@ -151,7 +183,7 @@ func _guide(farming: Node) -> String:
 func _frames(n: int) -> void:
 	for _i in n: await process_frame
 
-func _shot(name: String) -> void:
+func _shot(name: String, card := "C-392") -> void:
 	var image := root.get_texture().get_image()
 	if image == null: return
-	image.save_png(out.path_join("C-392-%s.png" % name))
+	image.save_png(out.path_join("%s-%s.png" % [card, name]))

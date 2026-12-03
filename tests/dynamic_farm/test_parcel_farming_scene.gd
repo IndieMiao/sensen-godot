@@ -24,6 +24,8 @@ extends SceneTree
 ## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
 ## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
 ## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
+## C-407 (V-1458): the owner's room joined on this farm (a scripted connection): the visit notice and Block / Report's
+## toast sit under the real guide bar (guide_card()), one at a time.
 ## Run in the private preview project (README), optionally
 ## with `-- <farm.json> ...` (CI passes the r4 fixtures): the first file is used; default p-3139010, the parcel CI runs
 ## (C-357: the synthetic fixture's whole grid is walking reserve, so nothing wild stands round its yard for C-287 to teach).
@@ -429,6 +431,7 @@ func _first_visit() -> void:
 	var tip_rect: Rect2 = farming._tip.get_global_rect()
 	_check(tip_rect.position.y >= scene._place_chip.get_global_rect().end.y and tip_rect.end.y < farming._bar.get_global_rect().position.y,
 		"the card sits under the top bar's two rows, above the quick bar: %s / %s / %s" % [tip_rect, scene._place_chip.get_global_rect(), farming._bar.get_global_rect()])
+	await _room_toasts_under_guide(farming)
 	await _profile_from_avatar(farming)
 	farming._tip.tapped.emit()
 	_check(_tip(farming) == "", "a tap closes the card")
@@ -725,6 +728,40 @@ func _reopen() -> void:
 	await process_frame
 	_check(TranslationServer.get_locale() == "zh_CN", "leaving the parcel leaves the locale unchanged")
 	TranslationServer.set_locale(outside)
+
+## C-407 (V-1458 #2): the owner's room on this farm, its socket a recorder: `Leo is visiting` shows under the real guide
+## bar (the scene hands guide_card() to the room), Block / Report's toast in the same place takes its place; then the room
+## goes again (this farm's later checks have none).
+func _room_toasts_under_guide(farming: Node) -> void:
+	var o := P0Online.new()
+	o.transport = func(_m: Dictionary): pass
+	scene._build_visits(null, o)
+	var room: Node = scene.visits
+	var guide: Control = farming.guide_card()
+	if room == null or room.notices == null:
+		_check(false, "the owner's room is built on this farm")
+		return
+	o._message(JSON.stringify({"t": "joined", "rejoined": false, "self": 1, "room": 1, "capacity": 9, "epoch": 1}))
+	o._message(JSON.stringify({"t": "roster", "count": 1, "members": [{"id": 1, "player": "me00me00me00me00", "name": "Sen"}]}))
+	o._message(JSON.stringify({"t": "peer", "count": 2, "member": {"id": 4, "player": "ab12ab12ab12ab12", "name": "Leo"}}))
+	await process_frame
+	var notice: ToastLayer = room.notices
+	var bar := guide.get_global_rect()
+	var pill: Rect2 = notice._panel.get_global_rect()
+	_check(guide == farming._tip and guide.is_visible_in_tree() and notice.current_text() == "Leo is visiting"
+		and pill.position.y >= bar.end.y and not pill.intersects(bar),
+		"the visit notice under the real guide bar, clear of it: %s / %s" % [pill, bar])
+	var safety_toast: ToastLayer = room.safety_toast()
+	safety_toast.show_toast(load("res://scenes/dynamic_farm/room_safety.gd").REPORT_SENT, ToastLayer.Severity.SUCCESS)
+	await process_frame
+	var card: Rect2 = safety_toast._panel.get_global_rect()
+	_check(notice.current_text() == "" and safety_toast.is_pill() and is_equal_approx(card.position.y, pill.position.y)
+		and not card.intersects(bar), "`Report sent` takes the notice's place, under the guide bar too: %s" % card)
+	safety_toast.dismiss()
+	room.stop()
+	for n in [room.tags, room.notices, room.safety, room.crowd, room]: (n as Node).queue_free()
+	scene.visits = null
+	await process_frame
 
 ## C-61 (C-59#242): seven and more kinds of items with coins stay on screen. The bar shows the first five, the Bag
 ## the rest; the coins sit in the top bar, which keeps inside the screen.

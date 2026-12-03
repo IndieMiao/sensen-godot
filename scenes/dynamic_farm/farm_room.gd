@@ -11,8 +11,10 @@ extends Node
 ##   the name card;
 ## - someone coming in shows one notice for 3 s under the HUD: `%s is visiting`; several within the same second, one notice
 ##   (`%s and %s are visiting`, `%s and %d others are visiting`). C-402: 4D's dark glass pill, centred, one line, under the
-##   place chip and under the guide bar while that shows (place_notice()); Each person once while they stay: the room coming back
-##   after a reconnect says nothing for those still there; leaving says nothing; one who left and comes again is told again;
+##   place chip and under the guide bar while that shows (place_notice()). C-407: Block / Report's toasts (`Blocked Leo`,
+##   `Report sent`) are the same pill in the same place, and whichever comes later takes the other's place. Each person
+##   once while they stay: the room coming back after a reconnect says nothing for those still there; leaving says
+##   nothing; one who left and comes again is told again;
 ## - a tap on a visitor's figure opens their name card (C-330's room_safety.gd: the name, Block / Report); Block asks
 ##   first and, kept, the server sends that visitor back to the map (C-390), their figure and name go with the room's `left`.
 ##
@@ -56,6 +58,9 @@ var tags: RoomOnline.NameTags
 var safety: Control
 ## The owner's side: the visit notice (4D's pill, ToastLayer.anchor_pill); null on the visitor's.
 var notices: ToastLayer
+## C-407: where the room's toasts sit (place_notice()): the pill's top edge and the controls it stays under.
+var _toast_top := 0.0
+var _toast_below: Array = []
 var room_id := ""
 ## The room's (0, 0) in the scene: the grid's corner (corner()).
 var origin := Vector3.ZERO
@@ -157,18 +162,39 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 		notices.name = "VisitNotice"
 		notices.theme = UiKit.theme()
 		hud.add_child(notices)
-		notices.anchor_pill(toast_bottom - UiTokens.SIZE_TOAST_MIN_H)
+	_toast_top = toast_bottom - UiTokens.SIZE_TOAST_MIN_H
 	var s: Control = RoomSafety.new()
 	s.toast_bottom = toast_bottom
 	hud.add_child(s)
 	s.safe_bottom = RoomOnline.safe_bottom(s.get_viewport().get_visible_rect().size.y) if s.is_inside_tree() else 0.0
 	safety = s
+	if notices != null: notices.anchor_pill(_toast_top)
+	if s.is_node_ready(): _pair_toasts()
+	else: s.ready.connect(_pair_toasts, CONNECT_ONE_SHOT)   # its toast layer comes with its _ready
 	if client != null: attach(RoomOnline.connection(client), SafetyApi.new(client))
 
 ## C-402: the visit notice's top edge (canvas units: under the place chip) and the controls it stays under while they
-## show (the farm's guide bar), so it never covers them (V-1436).
+## show (the farm's guide bar), so it never covers them (V-1436). C-407: Block / Report's toast too, in the same place.
 func place_notice(top: float, below: Array = []) -> void:
-	if notices != null: notices.anchor_pill(top, below)
+	_toast_top = top
+	_toast_below = below
+	for t in [notices, safety_toast()]:
+		if t != null: (t as ToastLayer).anchor_pill(top, below)
+
+## Block / Report's toast (room_safety.gd's layer); null before that layer is ready.
+func safety_toast() -> ToastLayer:
+	return safety.get("toast") as ToastLayer if safety != null else null
+
+## C-407 (D-819 2C / 2D / 2F, V-1458): Block / Report's toast is the visit notice's pill, in its place; one shows at a
+## time, the newer in place of the older (as when both were one layer). Each keeps its layer: the notice under the name
+## card and its drawers, Block / Report's over them.
+func _pair_toasts() -> void:
+	var t := safety_toast()
+	if t == null: return
+	t.anchor_pill(_toast_top, _toast_below)
+	if notices == null: return
+	notices.shown.connect(func(_text: String, _severity: int): t.dismiss())
+	t.shown.connect(func(_text: String, _severity: int): notices.dismiss())
 
 ## Wires a room connection (tests hand in one with a fake transport) and Block / Report's server to the farm.
 func attach(o: P0Online, api: RefCounted) -> void:

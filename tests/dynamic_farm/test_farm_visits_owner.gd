@@ -9,6 +9,8 @@ extends SceneTree
 ##   Block asks first and sends; the room's `left` takes the card and the name away; Back closes the card;
 ## - Settings › Privacy: `Farm visits` first (before Blocked players), read once (waiting at half opacity), a tap sends at
 ##   once (no second tap while waiting), kept stays, refused goes back with `Didn't go through · try again`.
+## - C-407: Block / Report's toast is the visit notice's pill in its place; either one showing, the other coming takes
+##   its place (both orders), so the two never show together.
 ## Loaded at run time: they use autoloads (Localization), which a preload here would compile before.
 var Owner: GDScript
 var RoomOnline: GDScript
@@ -215,9 +217,34 @@ func _run() -> void:
 	confirm.move_pressed.emit()
 	await frames()
 	verify(sent.back() == ["POST", "/parcels/online/block", {"peer": 4}] and toast.current_text() == "Blocked Leo", "and blocks Leo")
+	# C-407 (D-819 2C, V-1458): Block / Report's toast is the visit notice's pill in its place (under the guide bar still
+	# showing from above), and the two never show together: the later takes the earlier's place.
+	verify(pill_ok(toast, 168.0) and toast.current_severity() == ToastLayer.Severity.SUCCESS
+		and not toast._panel.get_global_rect().intersects(guide.get_global_rect()),
+		"2C: `Blocked Leo` is the dark glass pill, centred, one line, in the notice's place under the guide bar (%s)"
+		% toast._panel.get_rect())
+	now.ms = 9000
+	online._message(JSON.stringify({"t": "peer", "count": 4, "member": member(8, "cc88cc88cc88cc88", "Kai")}))
+	verify(notice.current_text() == "Kai is visiting" and is_equal_approx(notice._left, 3.0) and toast.current_text() == ""
+		and pill_ok(notice, 168.0), "someone comes while `Blocked Leo` shows: `Kai is visiting` takes its place, 3 s")
+	await create_timer(0.4).timeout
+	verify(not toast._panel.visible and notice._panel.visible, "`Blocked Leo` gone once its exit plays: one pill on screen")
 	online._message(JSON.stringify({"t": "left", "id": 4, "count": 2}))   # the server sends him back to the map (C-390)
 	owner.step(0.016, Vector3(-4, 0, 0), cam)
 	verify(owner.tags.tag(4) == null and not owner.pick(mid), "Leo's figure and name go with the room's `left`")
+	# C-407: the other way round — Block while `Kai is visiting` shows: `Blocked Mia` takes its place.
+	var mia_mid := (cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5
+	verify(notice.current_text() == "Kai is visiting" and owner.pick(mia_mid), "Mia's card, Kai's notice showing")
+	await frames()
+	owner.safety.card.block.pressed.emit()
+	await frames()
+	owner.safety.stack.card().move_pressed.emit()
+	await frames()
+	verify(sent.back() == ["POST", "/parcels/online/block", {"peer": 5}] and toast.current_text() == "Blocked Mia"
+		and notice.current_text() == "" and pill_ok(toast, 168.0), "Block while the notice shows: `Blocked Mia` takes its place")
+	await create_timer(0.4).timeout
+	verify(not notice._panel.visible and toast._panel.visible, "the notice gone once its exit plays: one pill on screen")
+	toast.dismiss()
 	owner.pick((cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5)
 	await frames()
 	verify(owner.is_open(), "Mia's card")
