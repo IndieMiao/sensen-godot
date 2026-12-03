@@ -29,6 +29,13 @@ extends Node
 ## the grid, farm_walk.gd point()) — inside the server's box online.farm.bounds [-40, 480, -480, 40] (C-390). `origin` is that
 ## corner in the scene; the crowd stands there, so the room's positions it keeps draw where they are on the farm.
 ## Every text is C-327#33's final copy (C-45). The app going to the background closes the drawers and cards.
+##
+## C-398: the fixed emotes in this room, on both sides, as at the pier and Washington Square (C-394, parcel_emotes.gd): a
+## tap on the player's own figure while they stand opens the ring of four over the head (the farm decides when: its
+## emote_tap / can_emote); a key puts the bubble over the head for 2 s (Wave its clip, the others a hop) and tells the
+## room, whose others show it over this player's name tag (the owner's, with its house, for a visitor). Cooldown, bubble,
+## the tap outside the ring and the old clients (the join's `emotes`, the server forwarding only to those that named
+## them) are C-394's; nothing is added on the screen in words.
 
 ## The visitor's side only: the visit is over (refused at the door or ended by the server); `line` is what the map says.
 signal ended(line: String)
@@ -38,6 +45,7 @@ const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Visit := preload("res://modules/dynamic_farm/parcel_visit.gd")
 const OnlineCrowd := preload("res://modules/net/online_crowd.gd")
+const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 
 const VISITING_ONE := "%s is visiting"
 const VISITING_TWO := "%s and %s are visiting"
@@ -53,6 +61,8 @@ var online: P0Online
 var crowd: Node3D
 var tags: RoomOnline.NameTags
 var safety: Control
+## C-398: the emote ring and bubbles (parcel_emotes.gd Layer), over the names, under the farm's keys and top bar.
+var emotes: Emotes.Layer
 var room_id := ""
 ## The room's (0, 0) in the scene: the grid's corner (corner()).
 var origin := Vector3.ZERO
@@ -139,6 +149,11 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 	tags = RoomOnline.NameTags.new()
 	hud.add_child(tags)
 	hud.move_child(tags, mini(names_at, hud.get_child_count() - 1))
+	emotes = Emotes.Layer.new()
+	emotes.tags = tags
+	emotes.crowd = crowd
+	hud.add_child(emotes)
+	hud.move_child(emotes, tags.get_index() + 1)
 	if visiting():
 		owner_name = Visit.owner_name(view)
 		c.height_of = func(_id: int) -> float: return 0.0
@@ -164,6 +179,7 @@ func attach(o: P0Online, api: RefCounted) -> void:
 	o.source = _source
 	add_child(o)
 	o.roster_changed.connect(_on_roster)
+	emotes.attach(o)
 	safety.call("setup", o, api, "")
 	if visiting():
 		o.joined.connect(func(_i): _show_people())
@@ -193,6 +209,28 @@ func step(dt: float, player_at: Vector3, cam: Camera3D, hidden := false) -> void
 	crowd.call("step", dt, p)
 	tags.step(crowd, cam, crowd.get("height_of"), hidden)
 	if online != null: online.spawn_at = Vector2(p.x, p.z)   # a rejoin puts the player where they are
+
+## C-398: one frame of the emotes: `box` is the player's own figure on the screen (Emotes.figure_box); `allowed` whether
+## the ring may stay open (standing, nothing over the farm); `hidden` takes the bubbles and ring down with the names.
+func step_emotes(dt: float, box: Rect2, allowed: bool, hidden := false) -> void:
+	if emotes == null: return
+	if emotes.ring_open and (not allowed or hidden): emotes.close_ring()
+	emotes.visible = not hidden
+	emotes.step(dt, Emotes.head_of(box) if box.has_area() else Vector2.INF)
+
+## C-398: a tap that was on the player's own figure (`box`; down at `start`, up at `end`, held `held_ms`) opens the ring
+## over the head; true when it did (the tap goes nowhere else). The farm says whether the player may emote now.
+func emote_tap(box: Rect2, start: Vector2, end: Vector2, held_ms: int) -> bool:
+	if emotes == null or emotes.ring_open or is_open(): return false
+	if not Emotes.self_tap(box, start, end, held_ms): return false
+	emotes.open_ring(Emotes.head_of(box))
+	return true
+
+## C-398: Android Back folds an open ring; false when none was open.
+func fold_emotes() -> bool:
+	if emotes == null or not emotes.ring_open: return false
+	emotes.close_ring()
+	return true
 
 func _on_roster() -> void:
 	_show_people()
@@ -234,6 +272,7 @@ func is_open() -> bool:
 ## nothing kept.
 func close() -> void:
 	if safety != null: safety.call("close")
+	if emotes != null: emotes.close()
 
 ## The farm put aside (a page pushed over it: the cottage): out of the room until it comes back, as the pier does.
 func hold() -> void:

@@ -4,6 +4,8 @@ extends Node3D
 ## only (ParcelFarming `visiting`: no key, bar, bag, Energy, coins, tasks or cottage door), and joins the farm's room
 ## (farm_room.gd): the others and the owner walk there, the people pill opens `<owner>'s farm`, a tap on someone opens
 ## their name card. The room refusing the visitor or ending the visit goes back to the map, which says why.
+## C-398: in the farm's room (both sides), a tap on the player's own figure while they stand opens C-394's emote ring
+## (farm_room.gd step_emotes / emote_tap; can_emote here); Wave plays the rig's clip for its time, a step ends it.
 ## The host owns selection, network, identity, claims and return routing.
 signal preview_ready(summary: Dictionary)
 signal preview_error(message: String)
@@ -41,6 +43,8 @@ const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
 const FarmRoom = preload("res://scenes/dynamic_farm/farm_room.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
+const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
+const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 ## C-229 (SEN-C-227 README §8): a stored building shrinks away over STORE_FADE_MS with dust round its footprint.
 const STORE_FADE_MS := 220.0
 const STORED := "%s stored"
@@ -247,6 +251,8 @@ var _shake_s := 0.0
 ## The farm's room (farm_room.gd) while signed in: C-392 the owner's own visitor room on one's own parcel, C-391 the
 ## visited farm's room while visiting; null otherwise.
 var visits: Node
+## C-398: Wave's clip still playing (seconds); a step or a labour clip ends it.
+var _wave_left := 0.0
 
 func setup(args: Dictionary) -> void:
 	_args = args.duplicate(true)
@@ -1226,6 +1232,8 @@ func _process(delta: float) -> void:
 	if visits != null:
 		visits.step(dt, _actor.position, _camera, profile_open())
 		visits.place_pill(_place_chip)   # C-391: the visitor's people pill left of the place chip (none on one's own farm)
+		visits.step_emotes(dt, self_box(), can_emote(), profile_open())   # C-398
+	_wave_left = maxf(0.0, _wave_left - dt)
 	if _placement != null:
 		# C-247: a placement or Move preview holds the player and the camera, but the farm's clock goes on as in the
 		# arrange mode: the Energy chip's `+1 in m:ss` counts, animals walk and lay (V-779). Held: no key, no pickup.
@@ -1262,9 +1270,10 @@ func _process(delta: float) -> void:
 			# Turn toward the stick even when blocked, so the key can target what the player pushes against.
 			if not direction.is_zero_approx(): _facing = direction.normalized()
 			if moving:
+				_wave_left = 0.0
 				_actor.look_at(_actor.position+direction,Vector3.UP)
 				_play("run")
-			else:
+			elif _wave_left <= 0.0:   # C-398: Wave plays out where the player stands
 				_play("idle")
 	if _farming != null:
 		_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), steering,
@@ -1886,9 +1895,31 @@ func _build_visits(store: Variant, o: P0Online = null) -> void:
 	v.setup(self, _canvas, _controls.get_index() + 1, top_bar_bottom() + UiTokens.SPACE_S5 + UiTokens.SIZE_TOAST_MIN_H,
 		client if o == null else null, room, FarmRoom.corner(_walk), _args.visit if visiting() else {})
 	v.source = _visit_state
+	v.emotes.self_rig = _rig   # C-398: the hop of the player's own emotes
+	v.emotes.emoted.connect(_on_emote)
 	if o != null: v.attach(o, SafetyApi.new(client))
 	if visiting(): v.ended.connect(_visit_ended)
 	visits = v
+
+## C-398: the player's own figure on the screen (the emote ring's self tap and where it opens).
+func self_box() -> Rect2:
+	if _actor == null or _camera == null: return Rect2()
+	return Emotes.figure_box(_camera, _actor.global_position, _rig)
+
+## C-398 (C-394, D-819 图 3): whether the emote ring may open or stay open: in the farm's room, the farm up and read,
+## the player standing (no stick, route, labour or Wave's step), nothing over the farm (a placement, the arrange mode,
+## the book, bag, phone or Energy card, the profile, a name card or its drawers), not leaving or in the cottage.
+func can_emote() -> bool:
+	if visits == null or _failed or _suspended or _back_sent or not _ready_sent or _farming == null or not _farming.loaded(): return false
+	if _in_cottage or _cottage_opening or _placement != null or _arrange != null or book_open() or profile_open(): return false
+	if _farming.held or _farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "" or visits.is_open(): return false
+	return _movement.is_zero_approx() and _route.is_empty() and _labour_left <= 0.0 and _clip != "run"
+
+## C-398: the player's own emote went (the ring's key): Wave plays the rig's clip (the others hop, farm_room.gd's layer).
+func _on_emote(kind: String) -> void:
+	if kind != "wave": return
+	_wave_left = OnlineCrowd.EMOTE_WAVE_S
+	_play("emote_wave")
 
 ## Where the player is (scene metres; farm_room.gd turns them into the room's) and what they do, as the others see it.
 func _visit_state() -> Dictionary:
@@ -1916,6 +1947,8 @@ func _on_tapped(at: Vector2) -> void:
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
+	# C-398: a tap on the player's own figure opens the emote ring (walking, busy or under a card it does not)
+	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
 	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
@@ -1942,6 +1975,7 @@ func close_modal() -> bool:
 		_profile.back()
 		return true
 	if visits != null and visits.back(): return true   # C-392 / C-391: a name card, the people drawer or Block / Report
+	if visits != null and visits.fold_emotes(): return true   # C-398: the emote ring folds first
 	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it (C-302: the bag).
 	# C-229: Back in a move's preview goes back to the arrange mode; there it folds the card, then ends the mode.
 	if _placement != null:
