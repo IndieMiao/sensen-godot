@@ -37,7 +37,9 @@ extends RefCounted
 ## every frame, set back right after) and a mesh with each first look's material and vertex layout is made and freed:
 ## their pipelines build while the map shows. The layouts are made here (LAYOUTS), not read from the models: reading the
 ## botanicals' model as the map came up made the map's first frame 0.4 s longer still (an install's first start: 1.55–1.64 s
-## against 1.17–1.19 s without; its resources made at the main thread's frame).
+## against 1.17–1.19 s without; its resources made at the main thread's frame). Read once the shaders are made, on the
+## loader's threads and dropped (READ_AHEAD), it costs the map no frame, and an install's first entry is up 1.2–2.5 s
+## sooner (13.2–14.2 s against 14.8–16.8 s on that phone): the parcel reads that model again as it opens.
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
@@ -113,6 +115,8 @@ const LAYOUTS := {
 	"ground": {"tangent": false, "flags": 0},
 	"model": {"tangent": true, "flags": Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES},
 }
+## C-377: the model read ahead, before the pipelines (the parcel's meadow and scenery: parcel_fieldkit's botanicals).
+const READ_AHEAD := "res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb"
 ## The parcel's MSAA at most (dynamic_farm._take_parcel_aa lowers a view above it to it), and the project setting the
 ## renderer builds pipelines ahead for.
 const PARCEL_MSAA := Viewport.MSAA_2X
@@ -124,7 +128,9 @@ static var _made: Array[Resource] = []
 static var _rids: Array[RID] = []
 static var _step := Callable()
 static var _gate := -1
-## C-377: the first looks' pipelines started; the MSAA setting's own value while the renderer is aimed at the parcel's.
+## C-377: READ_AHEAD not asked for yet (0), being read on the loader's threads (1), read or not readable (2); the first
+## looks' pipelines started; the MSAA setting's own value while the renderer is aimed at the parcel's.
+static var _read := 0
 static var _piped := false
 static var _msaa_was = null
 
@@ -188,9 +194,16 @@ static func _make_next() -> void:
 static func _queued() -> void:
 	pass
 
-## C-377: starts the first looks' pipelines once the renderer aims at the parcel's MSAA (from the frame after it is set);
-## true once started.
+## C-377: reads READ_AHEAD on the loader's threads and drops it, then starts the first looks' pipelines once the renderer
+## aims at the parcel's MSAA (from the frame after it is set); true once started.
 static func _pipe() -> bool:
+	if _read == 0:
+		_read = 1 if ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
+		return false
+	if _read == 1:
+		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
+		ResourceLoader.load_threaded_get(READ_AHEAD)
+		_read = 2
 	var tree := Engine.get_main_loop() as SceneTree
 	var msaa: int = mini(tree.root.msaa_3d, PARCEL_MSAA) if tree != null else PARCEL_MSAA
 	if _msaa_was == null and ProjectSettings.get_setting(MSAA_SETTING) != msaa:

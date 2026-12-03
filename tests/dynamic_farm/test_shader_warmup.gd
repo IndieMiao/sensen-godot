@@ -6,8 +6,9 @@ extends SceneTree
 ## engine's material key: its modes, flags and features), so none of their shaders is first made, or still compiling,
 ## when the layout's worker thread builds with it (V-1271: the own parcel's garden and buildings). It makes them one at a
 ## time (C-377: each once the worker pool has taken up the compiles before it) and keeps them; a repeated start does
-## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it starts the
-## pipelines of the parcel's first looks for the parcel's MSAA, and sets the project's MSAA setting back.
+## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it reads the
+## botanicals' model ahead (dropped), starts the pipelines of the parcel's first looks for the parcel's MSAA, and sets the
+## project's MSAA setting back.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -143,11 +144,13 @@ func _run() -> void:
 	var made := [warmup._made.size()]
 	var built_early := false
 	var aimed := []
+	var read_early := false
 	while warmup.pending() and made.size() < 600:
 		await process_frame
 		made.append(warmup._made.size())
 		if warmup.pending() and is_instance_valid(host._view): built_early = true
 		if warmup._msaa_was != null: aimed.append(ProjectSettings.get_setting(warmup.MSAA_SETTING))
+		if warmup._read != 0 and warmup._made.size() < warmup.count(): read_early = true
 	var steps := range(1, made.size()).map(func(i: int) -> int: return made[i] - made[i - 1])
 	_check(made.back() == warmup.count() and steps.all(func(step: int) -> bool: return step == 0 or step == 1),
 		"made one at a time (%s)" % str(made))
@@ -163,6 +166,7 @@ func _run() -> void:
 		"the renderer aimed at the parcel's MSAA for a frame (%s)" % str(aimed))
 	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
 		"then the first looks' pipelines started, the MSAA setting its own again")
+	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the shaders were made, not before")
 	_check(not built_early, "the host builds the parcel only once all are made")
 	var deadline := Time.get_ticks_msec() + 30000
 	while (host._state != "ready" or host._view_loading()) and Time.get_ticks_msec() < deadline: await process_frame
