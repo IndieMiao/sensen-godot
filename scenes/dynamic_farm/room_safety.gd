@@ -47,8 +47,11 @@ var api: RefCounted
 var place := ""
 ## C-391: a room with one layer titles its drawer whole (a visit: `Mia's farm`, C-327#33); "" for `<place> · Layer <n>`.
 var title := ""
-## The screen y the toasts' bottom edge sits at (under the HUD, C-327 v2 R1).
+## The screen y the toasts' bottom edge sits at (under the HUD, C-327 v2 R1), until place_toast() makes them the pill.
 var toast_bottom := 168.0
+## C-410: the pill's top edge and the controls it stays under (place_toast()); -1 while the toasts sit at toast_bottom.
+var _pill_top := -1.0
+var _pill_below: Array = []
 var safe_bottom := 0.0
 var stack: ModalStack
 var toast: ToastLayer
@@ -72,7 +75,16 @@ func _ready() -> void:
 	add_child(stack)
 	toast = ToastLayer.new()
 	add_child(toast)
-	toast.anchor_bottom(toast_bottom)
+	if _pill_top >= 0.0: toast.anchor_pill(_pill_top, _pill_below)
+	else: toast.anchor_bottom(toast_bottom)
+
+## C-410 (D-819 figure 2, README §2): the toasts (`Blocked Leo`, `Report sent`…) are the dark glass pill (C-402's
+## ToastLayer.anchor_pill), centred, the top edge at layer-local `top`, or under `below` (e.g. the room's top bar) while
+## those show. Before or after _ready.
+func place_toast(top: float, below: Array = []) -> void:
+	_pill_top = top
+	_pill_below = below
+	if toast != null: toast.anchor_pill(top, below)
 
 ## The room this layer serves (a new one after a reconnect is the same P0Online).
 func setup(online_: Node, api_: RefCounted, place_: String) -> void:

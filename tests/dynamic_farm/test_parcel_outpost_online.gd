@@ -6,7 +6,8 @@ extends SceneTree
 ## chip counts the layer; the packing stool is the room's one seat, held by the server — taken, it has no prompt and a
 ## tap says so; free, a tap walks there and claims it, and the player sits once the server agrees; the joystick stands
 ## up. A dropped connection hides the pill and comes back into the same layer without the layer notice; a full
-## layer 1 says so. The parcel save is never touched by any of it.
+## layer 1 says so. The parcel save is never touched by any of it. C-410: Block / Report's toast (`Blocked Leo`) is D-819
+## figure 2's dark glass pill, centred, one line, 12 under the top bar, clear of the bar, the people pill and the place chip.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
@@ -18,6 +19,13 @@ const PARCEL := "p-3512001"
 const STOOL := "seat_stool_1"
 var checks := 0
 var failures := 0
+
+## SEN-C-330's server as the safety layer asks it (ParcelSafetyApi): every Block kept.
+class SafetyAnswers extends RefCounted:
+	var blocked: Array = []
+	func block(peer: int) -> bool:
+		blocked.append(peer)
+		return true
 
 class Router extends Node:
 	var stack: Array = []
@@ -163,6 +171,27 @@ func _run() -> void:
 			and room._walk.is_empty(), "a tap on Leo's drawn figure opens his name card, nothing else")
 		var card_name := real_safety.card.find_child("Name", true, false) as Label if is_instance_valid(real_safety.card) else null
 		_check(card_name != null and card_name.text == "Leo", "the card names Leo")
+		# C-410 (D-819 figure 2): Block on his card, kept: `Blocked Leo` is the dark glass pill under the top bar.
+		var answers := SafetyAnswers.new()
+		real_safety.set("api", answers)
+		real_safety.card.block.pressed.emit()
+		await _steps(room, 1)
+		real_safety.stack.card().move_pressed.emit()
+		await _steps(room, 2)
+		var t: ToastLayer = real_safety.toast
+		var toast_pill: Control = t._panel
+		var box := toast_pill.get_theme_stylebox(&"panel") as UiStyleBox
+		var bar_rect: Rect2 = room._top.get_global_rect()
+		var place: Control = room._top.find_child("Place", true, false)
+		_check(answers.blocked == [2] and t.current_text() == "Blocked Leo" and t.current_severity() == ToastLayer.Severity.SUCCESS
+			and t.is_pill() and box.bg_color == UiTokens.COLOR_GLASS_FILL_STRONG and is_equal_approx(toast_pill.size.y, UiTokens.SIZE_TOAST_MIN_H)
+			and t.label().get_line_count() == 1 and absf(toast_pill.position.x * 2.0 + toast_pill.size.x - t.size.x) <= 1.0,
+			"C-410: `Blocked Leo` is D-819 figure 2's dark glass pill, centred, one line (%s)" % toast_pill.get_global_rect())
+		_check(is_equal_approx(toast_pill.get_global_rect().position.y, bar_rect.end.y + UiTokens.SPACE_S5)
+			and is_equal_approx(t.pill_top(), room.safety_toast_top())
+			and [room._top, pill, place].all(func(c: Control) -> bool: return not toast_pill.get_global_rect().intersects(c.get_global_rect())),
+			"… 12 under the top bar, clear of the bar, the people pill and the place chip (bar %s, pill %s)" % [bar_rect, toast_pill.get_global_rect()])
+		t.dismiss()
 		real_safety.call("close")
 		_check(not real_safety.is_open(), "the card closes with the layer")
 	_check(RO.NameTags.tag_text({"name": "", "player": "leo0bb"}) == "Traveller leo0", "no nickname: Traveller and the handle's first four")
