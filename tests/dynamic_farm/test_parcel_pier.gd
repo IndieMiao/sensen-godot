@@ -25,6 +25,7 @@ extends SceneTree
 ## fold away at once, the panel stows after the arc (1.3 s a catch, 0.7 s otherwise), the player is free, and the line
 ## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
 ## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
+## C-382: a tap on the water before the spots are worked out is held, frames going on, and casts once they are in.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
@@ -453,8 +454,59 @@ func _run() -> void:
 	await _sure_bite_late_reveal()
 	await _missed_and_stopped()
 	await _escaped_reel()
+	await _tap_before_spots()
 	if model: await _island_front()
 	_finish(router, real_router)
+
+## C-382 (C-368#141): a tap on the water while the worker still works out the spots (here a stand-in task that takes
+## SPOTS_HELD_MS) does not wait for it in its own frame: it is held (tap_waiting), frames go on, and once the spots are in
+## it walks and casts the same plan as a tap after them. A tap on the deck meanwhile drops it.
+const SPOTS_HELD_MS := 400
+func _tap_before_spots() -> void:
+	var store := _flaky("early")
+	var pier := _open_pier(store)
+	await _until_read(pier)
+	pier.panel.auto_play = false
+	var spots := _two_spots(pier)
+	_check(not spots.is_empty(), "early tap: a water point")
+	if spots.is_empty():
+		await _drop(pier)
+		return
+	var want: Dictionary = pier.cast_plan(spots[0])
+	var screen: Vector2 = pier.cam.unproject_position(spots[0])
+	var hold := func() -> void:
+		pier._spots_ready = false
+		pier._spots_task = WorkerThreadPool.add_task(OS.delay_msec.bind(SPOTS_HELD_MS), false, "held spots")
+	# A tap on the deck meanwhile drops the held tap.
+	hold.call()
+	_check(pier.tap_scene(screen) and not pier.tap_waiting.is_empty() and pier.plan.is_empty(), "early tap: held")
+	var deck: Vector3 = pier.walkable_point(pier.entrance)
+	pier.tap_scene(pier.cam.unproject_position(deck))
+	_check(pier.tap_waiting.is_empty(), "early tap: a tap on the deck drops it")
+	await _until(func() -> bool: return pier._spots_ready and not pier.actor.mover.is_moving(), WALK_S)
+	_check(pier.plan.is_empty() and not pier._opening and not pier.panel.visible, "early tap: dropped, no cast once the spots are in")
+	# Held until the spots are in, then the same cast as a tap after them.
+	hold.call()
+	var t0 := Time.get_ticks_usec()
+	var taken: bool = pier.tap_scene(screen)
+	var tap_ms := (Time.get_ticks_usec() - t0) / 1000.0
+	_check(taken and tap_ms < SPOTS_HELD_MS * 0.5 and not pier.tap_waiting.is_empty() and pier.plan.is_empty(),
+		"early tap: taken in %.1f ms, not waiting for the spots in its frame" % tap_ms)
+	var frames := 0
+	var held := 0
+	while not pier._spots_ready and frames < 1000:
+		await process_frame
+		frames += 1
+		if not pier._spots_ready and not pier.tap_waiting.is_empty() and pier.plan.is_empty() and not pier._opening: held += 1
+	_check(frames >= 1 and held == frames - 1 and pier.tap_waiting.is_empty() and (not pier.plan.is_empty() or pier._opening),
+		"early tap: held while frames went on (%d of %d), planned the frame the spots came in" % [held, frames])
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	var cast = Fishing.fishing_of(pier.farm.fishing).cast
+	_check(pier.panel.phase in ["waiting", "hook"] and cast is Dictionary and cast.get("spot") == want.spot,
+		"early tap: walked there and cast, the spot as a tap after the spots (%s, %s)" % [want.spot, cast.get("spot") if cast is Dictionary else null])
+	await pier.panel.close()
+	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
+	await _drop(pier)
 
 ## C-260 (SEN-Q-395): past the two sure bites, in the newbie period. A bite left untapped is a missed bite, a failed reel:
 ## the panel sends a hook after the window (reel_line, not cancel_line) and all 5 come back. Stop after the next bite is
