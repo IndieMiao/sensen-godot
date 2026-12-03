@@ -37,6 +37,17 @@ void vertex() {
 	mirror_uv = vec2(dot(offset, mirror_u), dot(offset, mirror_v)) + 0.5;
 }
 
+// The mirror includes opaque sky, so only RGB needs filtering. A symmetric,
+// rotated footprint softens stair steps without shifting the ripple projection.
+vec3 soft_reflection(vec2 st) {
+	vec2 texel = 1.0 / vec2(textureSize(pier_reflection, 0));
+	vec2 a = texel * vec2(.35, .95);
+	vec2 b = texel * vec2(.95, -.35);
+	vec3 sum = texture(pier_reflection, st + a).rgb + texture(pier_reflection, st - a).rgb;
+	sum += texture(pier_reflection, st + b).rgb + texture(pier_reflection, st - b).rgb;
+	return src_linear(sum * .25);
+}
+
 void fragment() {
 	vec2 uv = (bay + vec2(10.0, 19.0)) / 36.0;
 	vec2 inner = min(uv, 1.0 - uv);
@@ -64,8 +75,8 @@ void fragment() {
 		vec2 st = mirror_uv + drift * mirror_scale;
 		vec2 edge = min(st, 1.0-st);
 		float valid = smoothstep(.0, .025, min(edge.x,edge.y));
-		// One bilinear sample of the deliberately soft, low-res capture.
-		vec3 reflection = src_linear(texture(pier_reflection, st).rgb);
+		// Filter before the ink curve, which would sharpen individual capture texels.
+		vec3 reflection = soft_reflection(st);
 		// Sky stays a cool wash. Dark timber and silhouettes show through it.
 		float ink = 1.0 - smoothstep(.08,.46,dot(reflection,vec3(.2126,.7152,.0722)));
 		// Keep warm paint and the player readable even where they are sky-bright.
