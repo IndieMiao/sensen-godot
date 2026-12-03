@@ -212,6 +212,11 @@ class Layer extends Control:
 	var _idle_left := 0.0
 	var _hop_t := -1.0
 	var _head := Vector2.INF
+	## A press outside the open ring is being taken to its release (_gui_input), and for how long.
+	var _swallowing := false
+	var _swallow_s := 0.0
+	## A release that never came (the gesture lost): the layer lets input through after this, the pointer up.
+	const SWALLOW_MAX_S := 1.0
 
 	func _init() -> void:
 		name = "Emotes"
@@ -307,6 +312,9 @@ class Layer extends Control:
 	## One frame: `head` is the player's head on the screen (INF: off it).
 	func step(dt: float, head: Vector2) -> void:
 		_head = head
+		if _swallowing:
+			_swallow_s += dt
+			if _swallow_s > SWALLOW_MAX_S and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): _release_input()
 		cooldown_left = maxf(0.0, cooldown_left - dt)
 		if ring_open:
 			_show_cooling()
@@ -343,6 +351,7 @@ class Layer extends Control:
 	## The room is left or covered: the ring folds at once, the bubbles go, the player stands back on the ground.
 	func close() -> void:
 		ring_open = false
+		_swallowing = false
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		for k in KINDS: (keys[k] as EmoteKey).visible = false
 		for id in bubbles: if is_instance_valid(bubbles[id]): (bubbles[id] as Node).queue_free()
@@ -356,11 +365,30 @@ class Layer extends Control:
 		var b = bubbles.get(id)
 		return b if is_instance_valid(b) and not (b as Node).is_queued_for_deletion() else null
 
+	## V-1418: a press outside the open ring folds it and is the layer's alone, to its release. A device sends one
+	## touch as two presses, the emulated mouse button first and then the touch (Input, emulate_mouse_from_touch): the
+	## layer keeps taking input until the gesture ends, so the touch's press and release never reach the scene's
+	## touchpad (where they were a tap: the player walked there, or cast on the water).
 	func _gui_input(e: InputEvent) -> void:
+		if _swallowing:
+			accept_event()
+			if Kit.up(e): _release_input.call_deferred()   # after the gesture's other release, sent with this one
+			return
 		if not ring_open: return
 		if Kit.down(e):
 			accept_event()
 			close_ring()
+			_swallowing = true
+			_swallow_s = 0.0
+			mouse_filter = Control.MOUSE_FILTER_STOP
+
+	## The press outside is over: the layer lets input through again (unless the ring opened meanwhile).
+	func _release_input() -> void:
+		_swallowing = false
+		if not ring_open: mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _notification(what: int) -> void:
+		if what in [NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT] and _swallowing: _release_input()
 
 	func _place_ring(head: Vector2) -> void:
 		var points := Kit.ring_points(head, get_viewport_rect().size.x if is_inside_tree() else 0.0)

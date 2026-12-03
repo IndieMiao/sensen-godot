@@ -6,7 +6,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##                   the ring of four over the head (Wave, Thumbs up, Heart, Laugh; Ø48 keys, their icons SEN-C-393's 128
 ##                   cut, screen-reader names only); a press held longer, one that drags (the joystick) or one beside the
 ##                   figure does not; walking or a cast under way it does not either;
-##   the ring        over the names and under the top bar; no key is added to the HUD; a press outside folds it, as do 4 s
+##   the ring        over the names and under the top bar; no key is added to the HUD; a tap outside folds it and goes no
+##                   further, sent as a device sends it (the emulated mouse press, then the touch: V-1418), as do 4 s
 ##                   with nothing pressed and Android Back;
 ##   sending         a key folds the ring, puts its bubble 6 over the head (Ø40, tail 6) for 2 s, then it goes; Heart hops
 ##                   the rig, Wave plays its clip; the room hears `{t:'emote', epoch, emote}`; the join names the four;
@@ -29,6 +30,8 @@ func _run() -> void:
 	Emotes = load("res://modules/dynamic_farm/parcel_emotes.gd")
 	OnlineCrowd = load("res://modules/net/online_crowd.gd")
 	_unit_checks()
+	# The headless window is 0 × 0, which drops what root.push_input hands the GUI (_device_tap): give it the view's size.
+	root.size = Vector2i(root.get_visible_rect().size)
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	var store := _flaky("emotes")
@@ -105,6 +108,43 @@ func _press(pier: Node3D, at: Vector2, to := Vector2.INF, held_s := 0.0) -> void
 	pier.p0_joystick(Vector2.ZERO)
 	await process_frame
 
+## A tap as a device sends it: Godot's mouse emulation (Input._parse_input_event, emulate_mouse_from_touch) puts the
+## emulated mouse button first and the touch after it, each through the viewport's GUI dispatch (root.push_input; the
+## headless display server does not hand Input.parse_input_event events to the viewport).
+func _device_tap(at: Vector2) -> void:
+	for pressed in [true, false]:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT
+		m.pressed = pressed
+		m.position = at
+		m.global_position = at
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		root.push_input(m)
+		var t := InputEventScreenTouch.new()
+		t.index = 0
+		t.pressed = pressed
+		t.position = at
+		root.push_input(t)
+		await process_frame
+
+## A point on the screen over water the pier casts toward, clear of the ring (INF: none).
+func _water_point(pier: Node3D) -> Vector2:
+	var view: Vector2 = pier.get_viewport().get_visible_rect().size
+	var ring := Rect2(_head(pier) - Vector2(140, 140), Vector2(280, 160))
+	for y in range(int(view.y) - 40, 100, -20):
+		for x in range(20, int(view.x) - 20, 20):
+			var at := Vector2(x, y)
+			if ring.has_point(at): continue
+			var deck: Vector3 = pier.ground_at(at, 0.0)
+			if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), pier.walk_polygon): continue
+			var w: Vector3 = pier.ground_at(at, pier.water_y)
+			if w.is_finite() and Geometry2D.is_point_in_polygon(Vector2(w.x, w.z), pier.water_polygon) and pier.castable(w): return at
+	return Vector2.INF
+
+## The cast commands the save has heard.
+func _casts(pier: Node3D) -> int:
+	return (pier.store.sent as Array).count("cast_line")
+
 ## A key's tap (its release).
 func _key(pier: Node3D, kind: String) -> void:
 	var up := InputEventMouseButton.new()
@@ -157,14 +197,28 @@ func _tap(pier: Node3D) -> void:
 		ok = ok and is_equal_approx(r.size.x, 48.0) and r.end.y <= head.y - Emotes.RING_CLEAR + 1.0 and key.scale.is_equal_approx(Vector2.ONE)
 		ok = ok and str(key.get("accessibility_name")) == Emotes.NAMES[k]
 	_check(ok, "the keys are Ø48 over the head (%s), each named for screen readers only" % [pier.emotes.key("wave").get_global_rect()])
-	var outside := InputEventScreenTouch.new()
-	outside.pressed = true
-	outside.position = Vector2(20, 700)
-	pier.emotes._gui_input(outside)
-	_check(not pier.emotes.ring_open and pier.emotes.mouse_filter == Control.MOUSE_FILTER_IGNORE and not pier.actor.mover.is_moving(),
-		"a press outside the ring folds it, and goes no further")
+	# V-1418: a real tap outside the ring, through the input singleton as a device sends it (the emulated mouse press
+	# first, then the touch), on the deck and on the water: the ring folds and the tap goes nowhere else.
+	var deck: Vector2 = pier.cam.unproject_position(pier.walkable_point(pier.actor.position + Vector3(1.5, 0, 2.5)))
+	var water := _water_point(pier)
+	var energy := int(pier.energy_now().get("value", -1))
+	var casts := _casts(pier)
+	await _device_tap(deck)
 	await _until(func() -> bool: return false, 0.2)
-	_check(not _keys_up(pier), "… its keys gone")
+	_check(not pier.emotes.ring_open and not _keys_up(pier) and pier.emotes.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"a tap outside the ring (on the deck) folds it, its keys gone, the layer lets input through again")
+	_check(not pier.actor.mover.is_moving() and pier.actor.state != "move" and pier.plan.is_empty(), "… and the player does not walk there")
+	pier.emote_tap(_body(pier), _body(pier), 10)
+	_check(pier.emotes.ring_open and water.is_finite(), "the ring again (a water point on the screen: %s)" % water)
+	await _device_tap(water)
+	await _until(func() -> bool: return false, 0.3)
+	_check(not pier.emotes.ring_open and not pier.actor.mover.is_moving() and pier.plan.is_empty() and pier.tap_waiting.is_empty()
+		and not is_instance_valid(pier.view) and _casts(pier) == casts and int(pier.energy_now().get("value", -1)) == energy,
+		"a tap outside it on the water folds it and casts nothing, the Energy as it was (%d)" % energy)
+	await _device_tap(deck)
+	await _until(func() -> bool: return pier.actor.mover.is_moving(), 0.5)
+	_check(pier.actor.mover.is_moving() or pier.actor.state == "move", "with the ring closed, the next tap on the deck walks as before")
+	await _until(func() -> bool: return not pier.actor.mover.is_moving() and pier.actor.state != "move", WALK_S)
 	pier.emote_tap(_body(pier), _body(pier), 10)
 	await _until(func() -> bool: return not pier.emotes.ring_open, Emotes.RING_IDLE_S + 0.5)
 	_check(not pier.emotes.ring_open, "4 s with nothing pressed folds it")
@@ -173,11 +227,13 @@ func _tap(pier: Node3D) -> void:
 
 func _send(pier: Node3D, room: RoomStub) -> void:
 	_check(pier.emote_tap(_body(pier), _body(pier), 10), "the ring again")
+	await _until(func() -> bool: return false, 0.3)
 	var before := room.sent.size()
-	_key(pier, "heart")
+	var at: Vector2 = pier.emotes.key("heart").get_global_rect().get_center()
+	await _device_tap(at)   # as a device sends it: the emulated mouse button, then the touch
 	var told: Array = room.sent.slice(before).filter(func(m: Dictionary) -> bool: return m.t == "emote")
-	_check(told == [{"t": "emote", "epoch": 1, "emote": "heart"}], "Heart goes to the room: %s" % [told])
-	_check(not pier.emotes.ring_open, "… the ring folds")
+	_check(told == [{"t": "emote", "epoch": 1, "emote": "heart"}], "a tap on Heart (a device's pair of presses) sends it once: %s" % [told])
+	_check(not pier.emotes.ring_open and not pier.actor.mover.is_moving() and pier.plan.is_empty(), "… the ring folds, the player stays")
 	var hop := [0.0]   # a lambda takes locals by value: the highest point goes in a box
 	var bubble: Control = pier.emotes.bubble(Emotes.SELF)
 	await _until(func() -> bool: return false, 0.4, func(): hop[0] = maxf(hop[0], pier.actor.rig.position.y))

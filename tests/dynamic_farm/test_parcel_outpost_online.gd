@@ -323,6 +323,28 @@ func _emotes(room: Node3D, o: P0Online, sent: Array, tick: int) -> int:
 	me = room.actor.screen_box(room.cam)
 	_check(room.emote_tap(me.get_center(), me.get_center(), 10), "the ring again")
 	_check(room.is_back_navigation_locked() and not layer.ring_open and not room._leaving, "Android Back folds the ring, the room stays")
+	# V-1418: a device's tap outside the ring (the emulated mouse press, then the touch) on Jasmine's counter folds the
+	# ring and goes no further: nobody walks there, no greeting.
+	_check(room.emote_tap(me.get_center(), me.get_center(), 10), "the ring once more")
+	var size_was := root.size
+	root.size = Vector2i(room._view())   # headless: a 0 × 0 window drops what push_input hands the GUI
+	var counter: Vector2 = room.cam.unproject_position(room.anchor("npc_keeper").global_position + Vector3(0, 1.0, 0))
+	for pressed in [true, false]:
+		var m := InputEventMouseButton.new()
+		m.button_index = MOUSE_BUTTON_LEFT
+		m.pressed = pressed
+		m.position = counter
+		m.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		root.push_input(m)
+		var t := InputEventScreenTouch.new()
+		t.pressed = pressed
+		t.position = counter
+		root.push_input(t)
+		await _steps(room, 1)
+	await _steps(room, 2)
+	_check(not layer.ring_open and room._walk.is_empty() and not is_instance_valid(room.town) and layer.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"a device's tap outside the ring on the counter folds it and goes no further (walk %s)" % [room._walk])
+	root.size = size_was
 	layer.close()
 	return tick + 10
 
