@@ -5,7 +5,7 @@
  * - 每块地一个房间、只有一层，最多 8 个访客，农场主另算；被屏蔽（任一方向）、关了拜访对访客是同一个结果，
  *   都不是而只是人满时单独回满员（C-390#13 改后的 AC2）；
  * - “允许拜访”开关默认开，能读能改，关掉时正在拜访的人被送走；删号时一并删除；
- * - 屏蔽当下访客被送走；访客房间不进公开的在线人数。
+ * - 屏蔽当下访客被送走；农场主放弃地块时访客被送走（C-397）；访客房间不进公开的在线人数。
  * 走 buildApp 的真实账号（内存存储）；最后一段在 PostgreSQL 上核对 PgVisitStore 和级联删除（没有 TEST_DATABASE_URL 时跳过）。
  */
 import type { FastifyInstance } from 'fastify';
@@ -99,14 +99,14 @@ const peerOf = (c: Client, name: string): number => {
   throw new Error('no peer ' + name);
 };
 
-async function real(over: { online?: typeof config } = {}) {
+async function real(over: { online?: typeof config; reselect?: boolean } = {}) {
   clock = T0;
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
   visitStore = new MemoryVisitStore();
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
-    parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false },
+    parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: over.reselect ?? false },
     parcelOnline: over.online ?? config, parcelSafety: safetyStore, parcelVisits: visitStore });
   port = Number(new URL(await app.listen({ port: 0, host: '127.0.0.1' })).port);
 }
@@ -374,6 +374,51 @@ describe('“允许拜访”开关', () => {
     const gone = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'ben@example.com', password: 'correct horse' } });
     expect(gone.json()).toMatchObject({ ok: true, deleted: true });
     expect(visitStore.settings.size).toBe(0);
+  });
+});
+
+describe('放弃地块（C-397）：送走这块地上的访客', () => {
+  it('农场主放弃后访客马上收到 VISIT_ENDED、连接还在；之后进房、拿视图都是 VISIT_UNAVAILABLE；别的地上的访客和开关照旧', async () => {
+    await real({ reselect: true });
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan');
+    await ownerFarm(ann.token);
+    expect((await call(dan.token, 'POST', '/v1/parcels/claim', { dataset_version: DATASET, ...B })).statusCode).toBe(201);
+    const a = await connect(ann.token), b = await connect(ben.token), c = await connect(cat.token);
+    expect(await join(a, ROOM_A)).toMatchObject({ t: 'joined', outpost: ROOM_A });
+    expect(await join(b, ROOM_A)).toMatchObject({ t: 'joined', outpost: ROOM_A });
+    const roomB = farmRoomId('sf', B.parcel_id);
+    expect((await view(cat.token, B.parcel_id)).statusCode).toBe(200);
+    expect(await join(c, roomB)).toMatchObject({ t: 'joined', outpost: roomB });
+    await until(() => names(a).length === 2 || undefined);
+
+    const gone = await call(ann.token, 'POST', '/v1/parcels/mine/abandon', {});
+    expect(gone.statusCode).toBe(200);
+    expect(gone.json().abandoned).toEqual({ community_id: 'sf', layer: 0, parcel_id: A.parcel_id });
+    expect(await until(() => b.json.find(m => m.t === 'departed'))).toEqual({ t: 'departed', code: 'VISIT_ENDED' });
+    expect(b.closed).toBeUndefined();
+    // 之后再进房、再拿视图：这块地没人认领了，回同一个“不能拜访”
+    expect(await join(b, ROOM_A)).toEqual({ t: 'error', code: 'VISIT_UNAVAILABLE' });
+    expect((await view(ben.token)).json()).toEqual({ ok: false, code: 'VISIT_UNAVAILABLE' });
+    expect(await join(b, PIER)).toMatchObject({ t: 'joined', outpost: PIER });
+    // 别的地上的访客没被送走；放弃的人的拜访开关是人的设置，留着
+    expect(c.json.some(m => m.t === 'departed')).toBe(false);
+    expect((await view(cat.token, B.parcel_id)).statusCode).toBe(200);
+    expect((await call(ann.token, 'GET', VISIT_PATHS.settings)).json()).toEqual({ ok: true, allow_visits: true });
+
+    // 别人重新认领这块地：按新的农场主进房，没有旧农场主的残留
+    expect((await call(ben.token, 'POST', '/v1/parcels/claim', { dataset_version: DATASET, ...A })).statusCode).toBe(201);
+    expect((await view(cat.token)).json()).toMatchObject({ ok: true, room: ROOM_A, owner: { handle: publicPlayer(ben.player) } });
+  });
+
+  it('放弃并重选关着（正式配置）：403 RESELECT_DISABLED，访客留在房里', async () => {
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await ownerFarm(ann.token);
+    const b = await connect(ben.token);
+    expect(await join(b, ROOM_A)).toMatchObject({ t: 'joined', outpost: ROOM_A });
+    expect((await call(ann.token, 'POST', '/v1/parcels/mine/abandon', {})).json()).toMatchObject({ code: 'RESELECT_DISABLED' });
+    expect((await view(ben.token)).statusCode).toBe(200);
+    expect(b.json.some(m => m.t === 'departed')).toBe(false);
   });
 });
 
