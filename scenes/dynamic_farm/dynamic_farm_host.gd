@@ -11,6 +11,7 @@ const LoadingLayer:=preload("res://modules/ui/loading_overlay.gd")
 const Warmup:=preload("res://modules/dynamic_farm/farm_warmup.gd")
 const LayoutJob:=preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
+const SLOW_FRAMES:="slow_frames" # dynamic_farm.gd's SLOW_FRAMES: frames_slow, for the parcel's build
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
 var _args:Dictionary={}
 var _view:Node3D
@@ -50,6 +51,31 @@ const BACK_TO_MAP:="Back to map"
 var back_after_ms:=int(ProjectSettings.get_setting(BACK_AFTER_SETTING,BACK_AFTER_MS))
 ## When (msec) the parcel came up still reading its save under the layer; -1 when not waiting so.
 var _save_wait_started_ms:=-1
+## C-301 (V-1291): the loading layer's frames are slow when the middle one of its last FRAME_SAMPLES (at least
+## SLOW_AFTER_FRAMES of them) takes slow_frame_ms or more: a software renderer's (0.2–0.6 s a frame on an emulator), where
+## each frame drawn costs more than it shows and takes the CPU from the load. Then the parcel is built without waiting
+## for frames (dynamic_farm SLOW_FRAMES), as before C-289. A phone draws the layer in 16–33 ms. 0 turns it off; the
+## project setting SLOW_FRAME_SETTING changes it without a build of the scene.
+const SLOW_FRAME_MS:=100
+const SLOW_FRAME_SETTING:="sensen/dynamic_farm/slow_frame_ms"
+const FRAME_SAMPLES:=30
+const SLOW_AFTER_FRAMES:=5
+var slow_frame_ms:=int(ProjectSettings.get_setting(SLOW_FRAME_SETTING,SLOW_FRAME_MS))
+var _frame_ms:=PackedInt32Array()
+## C-301 (V-1291, C-301#85): a software renderer's frames are slow from the first, by its name (the GL_RENDERER,
+## RenderingServer.get_video_adapter_name, holding one of SOFTWARE_RENDERERS, case aside). Its frames alone do not tell
+## in time: on a SwiftShader emulator the layer draws in 33 ms while the scene is read on threads, and only the staged
+## build's few frames take 0.5–0.6 s, too few to move the middle of the last ones. The project setting
+## SOFTWARE_RENDERER_SETTING changes the names (empty: the frames alone tell) without a build of the scene.
+## C-301#140: only under Compatibility (gl_compatibility). A software Vulkan (lavapipe, llvmpipe on an emulator's
+## default renderer) built on the main thread stalled the layer 3.05–3.16 s on every opening, the staged build at most
+## 0.8 s; there the frames alone tell.
+const SOFTWARE_RENDERERS:=["SwiftShader","llvmpipe","softpipe"]
+const SOFTWARE_RENDERER_SETTING:="sensen/dynamic_farm/software_renderers"
+const NAMED_SLOW_METHOD:="gl_compatibility"
+var rendering_method:=RenderingServer.get_current_rendering_method()
+var software_renderer:=slow_by_name(rendering_method,RenderingServer.get_video_adapter_name(),
+	ProjectSettings.get_setting(SOFTWARE_RENDERER_SETTING,SOFTWARE_RENDERERS))
 
 func setup(args:Dictionary) -> void:
 	_args={}
@@ -153,6 +179,7 @@ func _open_view() -> void:
 	_view.back_requested.connect(_child_back.bind(epoch))
 	var view_args:=_args.duplicate(true)
 	view_args[STAGED_BUILD]=true # C-289: laid out on a worker thread, the loading layer moving meanwhile
+	view_args[SLOW_FRAMES]=frames_slow
 	_view.setup(view_args)
 	if _leaving or _state=="error":_drop_view();return
 	add_child(_view)
@@ -227,11 +254,10 @@ func _exit_tree() -> void:
 
 ## C-289: the parcel's scene loads on the loader's threads from the moment the host opens (about 1.8 s on a desktop,
 ## a frozen frame when loaded here on the main thread), while the surface settles and the loading layer moves.
-## Not where AppRouter loads on the main thread (sync_loads: the Compatibility renderer) nor with a view_factory.
+## Not with a view_factory. Under the Compatibility renderer too, where AppRouter loads on the main thread (C-301:
+## AppRouter.sync_loads).
 func _request_view() -> void:
 	if _leaving or view_factory.is_valid() or _packed!=null or _view_requested or not _valid_context() or not ResourceLoader.exists(VIEW_SCENE):return
-	var router:=get_node_or_null("/root/AppRouter")
-	if router!=null and router.get("sync_loads")==true:return
 	_view_after_warm=LayoutJob.warming() # never loaded alongside the layout's scripts: asked for once they are in
 	if _view_after_warm:return
 	_view_requested=ResourceLoader.load_threaded_request(VIEW_SCENE,"PackedScene")==OK
@@ -244,12 +270,15 @@ func _request_after_warm() -> void:
 
 ## C-300: the parcel's layout is asked for now, unless the map did as the parcel's data came in (farm_layout_job.gd);
 ## it starts on a worker thread once its script is at hand, and the parcel takes it once its scene is up. Not with a
-## view_factory, nor where the parcel lays itself out in its own frame (LayoutJob.available: the Compatibility renderer).
+## view_factory, nor under the Compatibility renderer (LayoutJob.available; C-301: there the parcel starts its layout
+## on a worker thread once its scene is up).
 func _lay_out_ahead() -> void:
 	if view_factory.is_valid() or not _valid_context():return
 	LayoutJob.start(_args.farm)
 
-## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here.
+## The parcel's scene: the threaded load once done (_process watches it frame by frame), else loaded here. C-301: never
+## taken still loading (load_threaded_get waiting on the main thread): under Compatibility the load then waits for the
+## main thread's next frame, and neither goes on (a Huawei MRR-W39 frozen, 0% CPU).
 func _view_scene() -> PackedScene:
 	_request_view()
 	while _view_after_warm and not _leaving:
@@ -264,6 +293,30 @@ func _view_scene() -> PackedScene:
 	if _packed==null:_packed=load(VIEW_SCENE) as PackedScene
 	return _packed
 
+## C-301 (V-1291): the loading layer's frames are slow (SLOW_FRAME_MS), a software renderer's always (slow_frame_ms 0
+## turns both off).
+func frames_slow() -> bool:
+	if slow_frame_ms<=0:return false
+	if software_renderer:return true
+	if _frame_ms.size()<SLOW_AFTER_FRAMES:return false
+	return _middle_frame_ms()>=slow_frame_ms
+
+## C-301#140: under Compatibility (`method`), `adapter` is a software renderer by `names`.
+static func slow_by_name(method:String,adapter:String,names) -> bool:
+	return method==NAMED_SLOW_METHOD and is_software_renderer(adapter,names)
+
+## C-301: `adapter` (a GL_RENDERER) holds one of `names`, case aside.
+static func is_software_renderer(adapter:String,names) -> bool:
+	for name in names:
+		if not str(name).is_empty() and adapter.containsn(str(name)):return true
+	return false
+
+## The middle of the loading layer's last frames (ms), 0 before any.
+func _middle_frame_ms() -> int:
+	if _frame_ms.is_empty():return 0
+	var sorted:=_frame_ms.duplicate();sorted.sort()
+	return sorted[sorted.size()/2]
+
 ## Shows or takes away the loading layer; while it shows, the layer takes every touch and the host's panel is hidden.
 func _show_loading(on:bool) -> void:
 	set_process(on)
@@ -276,7 +329,7 @@ func _show_loading(on:bool) -> void:
 	_panel.hide();_retry.hide()
 	if _loading!=null:return
 	_save_wait_started_ms=-1
-	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0
+	_load_started_us=Time.get_ticks_usec();_last_frame_us=_load_started_us;_load_gaps=[];_draw_ms=0;_frame_ms.clear()
 	RenderingServer.frame_pre_draw.connect(_on_pre_draw);RenderingServer.frame_post_draw.connect(_on_post_draw)
 	_loading=LoadingLayer.new()
 	_loading.english=true
@@ -291,7 +344,8 @@ func _on_pre_draw() -> void:_draw_started_us=Time.get_ticks_usec()
 func _on_post_draw() -> void:_draw_ms=int((Time.get_ticks_usec()-_draw_started_us)/1000)
 
 ## One line per opening, the stages and the frames the loading layer could not draw (logcat: the godot tag, at the
-## error level, the one some phones keep, W-1001 V-1113).
+## error level, the one some phones keep, W-1001 V-1113). C-301: also the middle frame (ms), whether the frames were
+## slow, whether the renderer is a software one taken slow by its name and the rendering method.
 func _report_load() -> void:
 	var now:=Time.get_ticks_usec()
 	var ms:=func(us:int) -> int:return int((us-_load_started_us)/1000)
@@ -299,12 +353,15 @@ func _report_load() -> void:
 	if is_instance_valid(_view) and _view.get("load_marks") is Array:
 		for mark:Array in _view.load_marks:stages.append([mark[0],ms.call(mark[1]),mark[2]])
 	var gaps:=_load_gaps.map(func(gap:Array):return [ms.call(gap[0]),gap[1],gap[2]])
-	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps}))
+	printerr("PARCEL_LOAD ",JSON.stringify({"state":"left" if _leaving else _state,"ms":ms.call(now),"stages":stages,"stalls":gaps,
+		"frame_ms":_middle_frame_ms(),"slow_frames":frames_slow(),"software_renderer":software_renderer,"rendering_method":rendering_method}))
 
 func _process(_delta:float) -> void:
 	if _loading!=null:
 		var now:=Time.get_ticks_usec()
 		if now-_last_frame_us>LOAD_GAP_MS*1000:_load_gaps.append([_last_frame_us,int((now-_last_frame_us)/1000),_draw_ms])
+		_frame_ms.append(int((now-_last_frame_us)/1000))
+		if _frame_ms.size()>FRAME_SAMPLES:_frame_ms.remove_at(0)
 		_last_frame_us=now
 	_request_after_warm()
 	if _view_requested and ResourceLoader.load_threaded_get_status(VIEW_SCENE)!=ResourceLoader.THREAD_LOAD_IN_PROGRESS:

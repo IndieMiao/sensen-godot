@@ -25,6 +25,9 @@ var loading_overlay_factory := Callable()
 const LOAD_TIMEOUT_MS := 30000
 const LOAD_TRIES := 2
 ## _load_with_feedback loads on the main thread rather than threaded: under the Compatibility renderer (0.3.3 h1).
+## C-301: on a phone's GPU (forced Compatibility) threaded loads finish as soon as main-thread ones, whatever the frame
+## rate; 0.3.3's never-ending ones were on a software-rendered emulator and simulator. Entering a farm (the map's
+## early load, the host's, the parcel's layout) loads threaded there too, its loading layer moving.
 var sync_loads := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 ## 实例栈（PRD §3.2 第二层空间）：地图常驻为底，农场/地点/换装房压在上面。
 var _stack: Array[Node] = []

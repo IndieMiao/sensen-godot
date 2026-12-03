@@ -10,7 +10,8 @@ extends RefCounted
 ## worker thread with the script the main thread holds by then, alongside the scene's load. The worker loads no script.
 ## Without warm (its load failed, or a host opened on its own) a layout waits (pending) until the scene has loaded, or
 ## the scene starts it itself (launch) when it takes it first.
-## Not under the Compatibility renderer (AppRouter's sync_loads), where the parcel lays itself out in one frame.
+## Not under the Compatibility renderer (AppRouter's sync_loads): there the parcel starts its layout on a worker thread
+## once its scene is up (C-301), none ahead.
 ## Light on purpose (the map preloads it): it preloads nothing.
 
 const LAYOUT := "res://modules/dynamic_farm/farm_layout.gd"
@@ -52,14 +53,15 @@ static var _warming := false
 static var _after_warm: Array[Callable] = []
 static var _script: GDScript
 
-## Whether a layout started ahead is ever taken: the parcel lays itself out on a worker thread (dynamic_farm._staged).
+## Whether a layout is started ahead: not under the Compatibility renderer (C-301: there the parcel's own worker-thread
+## layout, dynamic_farm._staged, starts once its scene is up).
 static func available() -> bool:
 	return RenderingServer.get_current_rendering_method() != "gl_compatibility"
 
 ## The layout's scripts (LAYOUT and what it preloads) start loading on the loader's threads, on their own: `then` is
 ## called (main thread) once they are in or have failed, and the parcel's scene is to be asked for only then. False when
 ## there is nothing to wait for (`then` is not called): the scripts are at hand, the scene is already loading (it loads
-## them itself), or the parcel lays itself out in one frame (not available).
+## them itself), or no layout is started ahead (not available).
 static func warm(then: Callable) -> bool:
 	if not available() or _script != null: return false
 	if not _warming:
