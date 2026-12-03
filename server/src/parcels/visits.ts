@@ -11,7 +11,9 @@
  * 房间 join 回 `{t:'error', code:'VISIT_UNAVAILABLE'}`，看不出是哪一种。这几种都不是、只是人满时，才单独回
  * `VISIT_FULL`（同样 403；设计稿满员和不能拜访是两句提示，C-390#13）：先判屏蔽和开关，所以被屏蔽的人永远看不到满员。
  * 送走：农场主关掉拜访、两人之间加了屏蔽、农场主放弃地块（C-397）或删号时，正在拜访的人被移出房间，
- * 收到 `{t:'departed', code:'VISIT_ENDED'}`，连接保留（客户端回地图）。
+ * 收到 `{t:'departed', code:'VISIT_ENDED'}`，连接保留（客户端回地图）。放弃地块和删号时农场主本人也一样被移出（C-399）：
+ * 它不再是这块地的农场主，别人重新认领后，它要进房得和别的访客一样过开关、屏蔽和人数。
+ * 时序（C-399）：进房和拿视图读地块的途中农场主放弃了地块（或删号），这次读作废、重读，不会凭读到的旧农场主放人进房。
  * 只能看：本模块只读地块，不写。改农场的接口仍全是 `/v1/parcels/mine/…`，按登录 token 找这个人自己的那块地（routes.ts），
  * 拜访不新增任何写别人农场的路径。
  * 开关：`GET` / `PUT /v1/parcels/visits/settings` `{allow_visits}`，每个玩家一个，没存过就是开；存在 parcel_visit_settings，
@@ -43,6 +45,8 @@ export type VisitorFarm = Partial<Pick<ParcelFarmState, typeof VISIT_FARM_FIELDS
 
 /** 访客房间没人以后，它的农场主记录留这么久（刚拿到视图、还没 join 的访客要用）。 */
 const ROOM_KEEP_MS = 10 * 60 * 1000;
+/** 读地块途中撞上放弃（或删号）时最多读几次；都撞上就当不能拜访。 */
+const LOOKUP_TRIES = 3;
 
 export const farmRoomId = (community: string, parcelId: string): string => `${FARM_ROOM_PREFIX}${community}:${parcelId}`;
 
@@ -108,6 +112,8 @@ export interface ParcelVisitsDeps {
 }
 
 interface FarmRoom { owner: string; allow: boolean; at: number }
+/** 一次进行中的读（C-399）：owner 是读到的农场主（还没读到为 null）；途中有人放弃或删号就把 stale 置上。 */
+interface Reading { owner: string | null; stale: boolean }
 type ViewAnswer = { status: number; body: Record<string, unknown> };
 const refused = (code: string = VISIT_UNAVAILABLE): ViewAnswer => ({ status: 403, body: { ok: false, code } });
 
@@ -120,6 +126,8 @@ export class ParcelVisits {
   private farms = new Map<string, FarmRoom>();
   /** 这个进程里改过开关的玩家 → 改后的值：比读到的新（读和改同时发生时以改的为准）。 */
   private toggled = new Map<string, boolean>();
+  /** 正在读地块的进房和视图（C-399）：leave 把读到（或还没读到）这个农场主的标成作废。 */
+  private reading = new Set<Reading>();
   private hub?: P0OnlineHub;
   private rooms?: OutpostRooms;
 
@@ -142,7 +150,11 @@ export class ParcelVisits {
     if (!this.isFarmRoom(outpost)) return undefined;
     const at = parseFarmRoom(this.deps.rules, outpost);
     if (!at) return Promise.resolve(VISIT_UNAVAILABLE);
-    return this.lookup(outpost, at.community, at.parcel_id).then(found => found ? null : VISIT_UNAVAILABLE);
+    const reading: Reading = { owner: null, stale: false };
+    this.reading.add(reading);
+    return this.lookup(outpost, at.community, at.parcel_id, reading)
+      .then(found => found ? null : VISIT_UNAVAILABLE)
+      .finally(() => this.reading.delete(reading));
   }
 
   /** 房间服务的 pass（进房那一刻，同步）：访客房间按 welcome 判定，别的房间不管。 */
@@ -162,16 +174,27 @@ export class ParcelVisits {
     return members.filter(m => m.player !== room.owner).length < this.deps.config.visitors ? null : VISIT_FULL;
   }
 
-  /** 读这块地和农场主的拜访开关，记进 farms；没人认领为 null。 */
-  private async lookup(id: string, community: string, parcelId: string): Promise<{ parcel: OwnedParcel; room: FarmRoom } | null> {
-    const parcel = await this.deps.parcels.byParcel(community, DEFAULT_LAYER, parcelId);
-    if (!parcel) return null;
-    const allow = await this.deps.store.allows(parcel.player_id);
-    const now = this.deps.now();
-    this.prune(now);
-    const room = { owner: parcel.player_id, allow, at: now };
-    this.farms.set(id, room);
-    return { parcel, room };
+  /**
+   * 读这块地和农场主的拜访开关，记进 farms；没人认领为 null。`reading` 已登记在 this.reading 里：读的途中撞上放弃或删号
+   * （leave 把它标成作废），读到的可能是放弃前的旧农场主，不记、重读（重读在 leave 之后开始，读到的是放弃后的地块）；
+   * 一直撞上就当没人认领。返回后 reading.owner 是读到的农场主，调用方还在用读到的东西时留着登记，之后放弃照样标作废。
+   */
+  private async lookup(id: string, community: string, parcelId: string, reading: Reading): Promise<{ parcel: OwnedParcel; room: FarmRoom } | null> {
+    for (let tries = 0; tries < LOOKUP_TRIES; tries++) {
+      reading.owner = null;
+      reading.stale = false;
+      const parcel = await this.deps.parcels.byParcel(community, DEFAULT_LAYER, parcelId);
+      if (!parcel) return null;
+      reading.owner = parcel.player_id;
+      const allow = await this.deps.store.allows(parcel.player_id);
+      if (reading.stale) continue;
+      const now = this.deps.now();
+      this.prune(now);
+      const room = { owner: parcel.player_id, allow, at: now };
+      this.farms.set(id, room);
+      return { parcel, room };
+    }
+    return null;
   }
 
   /** 没人、也很久没人读过的访客房间记录删掉。 */
@@ -185,7 +208,13 @@ export class ParcelVisits {
     const community = communityOf(this.deps.rules, dataset);
     if (!community) return { status: 422, body: { ok: false, code: 'UNKNOWN_DATASET' } };
     const id = farmRoomId(community, parcelId);
-    const found = await this.lookup(id, community, parcelId);
+    const reading: Reading = { owner: null, stale: false };
+    this.reading.add(reading);
+    try { return await this.viewOf(viewer, id, community, parcelId, reading); } finally { this.reading.delete(reading); }
+  }
+
+  private async viewOf(viewer: string, id: string, community: string, parcelId: string, reading: Reading): Promise<ViewAnswer> {
+    const found = await this.lookup(id, community, parcelId, reading);
     if (!found) return refused();
     const owner = found.parcel.player_id;
     const blocked = viewer !== owner && !!this.deps.safety && (await this.deps.safety.store.hiddenWith(viewer)).includes(owner);
@@ -193,6 +222,8 @@ export class ParcelVisits {
     if (no) return refused(no);
     const at = this.deps.now();
     const [row] = await this.deps.parcels.owners(community, DEFAULT_LAYER, { ids: [parcelId] });
+    // C-399：读完以后、给出视图之前农场主放弃了（或删号），这块地已经不是它的：和没人认领一样
+    if (reading.stale) return refused();
     const p = found.parcel;
     return { status: 200, body: {
       ok: true, room: id, visitors: this.deps.config.visitors,
@@ -221,22 +252,34 @@ export class ParcelVisits {
   }
 
   /**
-   * 放弃地块（C-397，POST /v1/parcels/mine/abandon 成功后）：和删号同一条路，送走它农场里的访客，删掉它的农场主记录；
-   * 这块地没人认领了，之后进房和拿视图都重新读地块，回 VISIT_UNAVAILABLE。开关是人的设置，留着。
+   * 放弃地块（C-397，POST /v1/parcels/mine/abandon 成功后）：和删号同一条路，把它农场房间里的人（访客和它自己，C-399）
+   * 都送走，删掉它的农场主记录，正在读的进房和视图作废重读；这块地没人认领了，之后进房和拿视图都重新读地块，
+   * 回 VISIT_UNAVAILABLE。`parcel` 是放弃的那块地：它的房间没有记录（或记的还是它）也清空。开关是人的设置，留着。
    */
-  abandoned(owner: string): void { this.leave(owner); }
+  abandoned(owner: string, parcel?: Pick<OwnedParcel, 'community_id' | 'layer' | 'parcel_id'>): void {
+    this.leave(owner, parcel && parcel.layer === DEFAULT_LAYER ? farmRoomId(parcel.community_id, parcel.parcel_id) : undefined);
+  }
 
-  /** 删号：送走它农场里的访客，开关一并删除（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
+  /** 删号：送走它农场房间里的人（含它自己），开关一并删除（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     this.leave(player);
     this.toggled.delete(player);
     await this.deps.store.forgetPlayer?.(player);
   }
 
-  /** 这个人不再是任何农场的农场主：送走访客，删掉它的农场主记录。 */
-  private leave(owner: string): void {
-    this.endVisits(owner);
-    for (const [id, r] of [...this.farms]) if (r.owner === owner) this.farms.delete(id);
+  /**
+   * 这个人不再是任何农场的农场主：它当农场主的房间（和 `room`）里的人连它自己全部送走，删掉它的农场主记录；
+   * 正在读、读到它或还没读到农场主的进房和视图标成作废（读到的可能是它放弃前的记录）。
+   */
+  private leave(owner: string, room?: string): void {
+    for (const r of this.reading) if (r.owner === null || r.owner === owner) r.stale = true;
+    // 放弃的那块地的房间：已经记成别人的（放弃后马上被重新认领、新农场主读过了）就不动
+    const ids = new Set<string>(room && (this.farms.get(room)?.owner ?? owner) === owner ? [room] : []);
+    for (const [id, r] of this.farms) if (r.owner === owner) ids.add(id);
+    for (const id of ids) {
+      this.farms.delete(id);
+      for (const m of this.rooms?.members(id, 1) ?? []) this.hub?.evict(m.player, VISIT_ENDED);
+    }
   }
 
   private endVisits(owner: string): void {
