@@ -75,6 +75,7 @@ const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const RoomSafety = preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
+const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -93,7 +94,7 @@ const NEXT_VIEW_FRAMES := 20
 const KIT_WARM_GAP := 6
 ## C-368 (V-1347, Q-619): the file in the app's cache that records the kit's stepped drawing as done on this build,
 ## renderer and driver (kit_warm_key): a visit that finds it draws the kit in its way in's frame (kit_hot).
-const KIT_WARM_MARK := "fishing_kit_warm.txt"
+const KIT_WARM_MARK := PierKitWarmup.MARK
 ## The walk's 8 neighbours, in walk_field's order.
 const WALK_STEPS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1), Vector2i(1, 1), Vector2i(1, -1),
 	Vector2i(-1, 1), Vector2i(-1, -1)]
@@ -122,7 +123,7 @@ const REEL_PHASES := ["playing", "settling"]
 const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
-const LINE_INK := Color("#2F3A33B3")
+const LINE_INK := PierKitWarmup.LINE_INK
 ## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
 ## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
 ## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
@@ -208,6 +209,10 @@ var kit_warm: FishingPresentation.KitWarm
 ## C-368 (Q-619): this visit found the mark of a finished stepped drawing for kit_warm_key (_kit_warm_due false): the
 ## kit is drawn in the way in's frame, with nothing after it.
 var kit_hot := false
+## C-376: the process's kit was drawn whole before this visit (on the map, PierKitWarmup, or at an earlier visit): nothing
+## of it is drawn after ready. Under Forward Mobile the visit is hot whatever the mark says (drawn on the way in); under GL
+## Compatibility not drawn at all.
+var kit_ready := false
 ## C-368 (V-1347): the renderer kit_warm_key names ("": the running one) and where the mark is kept ("": the app's cache,
 ## KIT_WARM_MARK); tests set them (before the pier enters the tree).
 var render_method := ""
@@ -266,6 +271,9 @@ var _spots_ready := false
 ## C-368: fish_spots worked out on a worker from the way in (WorkerThreadPool task, -1 none) and what it found.
 var _spots_task := -1
 var _spots_found: Array[Vector2] = []
+## C-382: a tap on the water that came before the worker's spots ({water, bay, double}; {} none): planned in the frame
+## they come in (_process), the frames between drawn as ever.
+var tap_waiting := {}
 ## C-368: each walk grid cell's index in _spots (-1: no spot), with the spots.
 var _spot_at := PackedInt32Array()
 var _spot_at_found := PackedInt32Array()
@@ -337,24 +345,11 @@ func _exit_tree() -> void:
 
 # ---------------------------------------------------------------- world
 func _build_world() -> void:
+	# C-376: the environment and sun the map's kit warm-up draws under too (its programs and pipelines are built for them).
 	var env := WorldEnvironment.new()
-	var e := Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.54, 0.75, 0.83)
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.93, 0.95, 1.0)
-	e.ambient_light_energy = 0.64
-	env.environment = e
+	env.environment = PierKitWarmup.environment()
 	add_child(env)
-	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-43, 34, 0)
-	sun.light_color = Color(1, 0.954, 0.86)
-	sun.light_energy = 0.97
-	sun.shadow_enabled = RenderingServer.get_current_rendering_method() != "gl_compatibility"
-	sun.directional_shadow_max_distance = 40.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	add_child(sun)
+	add_child(PierKitWarmup.sun())
 	cam = Camera3D.new()
 	cam.name = "PierCamera"
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -380,15 +375,13 @@ func _build_world() -> void:
 ## (application/config/version) is unset in the packages and the Android versionCode cannot be read from a script, so
 ## the build is told apart by its kit, the part of it this mark is about.
 func kit_warm_key() -> String:
-	return "%s|kit=%s|%s|%s|%s|%s" % [ProjectSettings.get_setting("application/config/version", ""),
-		FishingPresentation.kit_digest(LINE_INK), Engine.get_version_info().string, _render_method(),
-		RenderingServer.get_video_adapter_name(), RenderingServer.get_video_adapter_api_version()]
+	return PierKitWarmup.key(_render_method())
 
 func _render_method() -> String:
 	return render_method if render_method != "" else RenderingServer.get_current_rendering_method()
 
 func _kit_mark() -> String:
-	return kit_mark_path if kit_mark_path != "" else OS.get_cache_dir().path_join(KIT_WARM_MARK)
+	return PierKitWarmup.mark_path(kit_mark_path)
 
 ## C-368: the mark's content ("" when there is none).
 func _kit_record() -> String:
@@ -404,10 +397,7 @@ func _kit_warm_due() -> bool:
 
 ## C-368: the stepped drawing is done: marked for this kit_warm_key, and the next cast's presentation is built ahead next.
 func _kit_warmed() -> void:
-	var f := FileAccess.open(_kit_mark(), FileAccess.WRITE)
-	if f != null:
-		f.store_string(kit_warm_key())
-		f.close()
+	PierKitWarmup.mark(kit_mark_path, render_method)
 	printerr("C368_KIT_WARM marked key=%s" % kit_warm_key())
 	if not is_instance_valid(next_view) and not is_instance_valid(view): _next_view_in = KIT_WARM_GAP
 
@@ -428,20 +418,31 @@ func _kit_warmed() -> void:
 ## found: kit_hot) makes the whole kit and draws all its steps in the way in's own frame, which builds the pier's every
 ## shader anyway (2.6-3.0 s on the phone); the drawing goes a frame later and nothing follows the pier's being ready but
 ## the next cast's presentation built ahead. A cold one (no mark) keeps the stepped drawing after ready, and marks it.
+## C-376: the kit is the process's (PierKitWarmup.kit), drawn on the map before the pier opens (or at an earlier visit):
+## then (kit_ready) its shaders are built. Under GL Compatibility the map's programs serve the pier as they are (a desktop's
+## first visit then drew no frame over 20 ms after ready): nothing is drawn, the drawing (no step left) only finishing
+## after ready. Under Forward Mobile drawing it in the pier's own world still cost a desktop's lavapipe frame 0.2 s once
+## (the line's transparent pass), so the visit is hot whatever the mark says: drawn whole on the way in, where any such
+## cost goes into the way in's long frame rather than after ready or into a cast's. A cold visit after a drawing the map
+## left unfinished draws only the steps left; once finished, either leaves the kit drawn for the process.
 ## C-381 (C-368#141): the C368_KIT_WARM lines go out with printerr: logcat's godot tag at the error level, the one a
 ## release package keeps on phones that drop the rest (vivo V2121A, log.tag=E), as PARCEL_LOAD's.
 func _warm_splash() -> void:
-	fishing_kit = {}
+	fishing_kit = PierKitWarmup.kit
 	var record := _kit_record()
-	kit_hot = record == kit_warm_key()
-	printerr("C368_KIT_WARM %s mark=%s key=%s match=%s" % ["hot" if kit_hot else "cold", JSON.stringify(record) if record != "" else "none",
-		kit_warm_key(), kit_hot])
+	kit_ready = PierKitWarmup.done()
+	kit_hot = _render_method() != "gl_compatibility" if kit_ready else record == kit_warm_key()
+	printerr("C368_KIT_WARM %s mark=%s key=%s match=%s steps_done=%d" % ["ready" if kit_ready else "hot" if kit_hot else "cold",
+		JSON.stringify(record) if record != "" else "none", kit_warm_key(), record == kit_warm_key(), PierKitWarmup.steps_done])
 	kit_warm = FishingPresentation.KitWarm.new(fishing_kit, LINE_INK)
 	kit_warm.gap = KIT_WARM_GAP
+	kit_warm.finished.connect(PierKitWarmup.all_drawn)
 	cam.add_child(kit_warm)
 	kit_warm.position = SPLASH_WARM_AT
 	if kit_hot: kit_warm.draw_now()
-	else: kit_warm.finished.connect(_kit_warmed)
+	else:
+		kit_warm.step = PierKitWarmup.steps_done
+		kit_warm.finished.connect(_kit_warmed)
 	if not splash_fx: return
 	splash_scene = load(SPLASH_SCENE) as PackedScene
 	ring_material = FishingPresentation.landing_ring_material()
@@ -449,6 +450,7 @@ func _warm_splash() -> void:
 	warm.name = "FishingWarm"
 	cam.add_child(warm)
 	warm.position = SPLASH_WARM_AT
+	_warm_pier_surfaces(warm)
 	var ring := MeshInstance3D.new()
 	ring.name = "Ring"
 	ring.mesh = TorusMesh.new()
@@ -461,6 +463,32 @@ func _warm_splash() -> void:
 	warm.add_child(fx)
 	fx.connect("warmed", warm.queue_free)
 	fx.call("warm")
+
+## C-364: the bay binds its own reflection texture in _ready(), so use that instance's
+## active material, not the scene subresource. The imported promenade shares one finish.
+func _warm_pier_surfaces(warm: Node3D) -> void:
+	var bay := pier.get_node_or_null("Bay") as MeshInstance3D
+	var promenade := pier.get_node_or_null("Promenade")
+	if bay == null or promenade == null: return   # plain stand-in
+	_warm_surface(warm, bay, "BaySurface")
+	for node in promenade.find_children("*", "MeshInstance3D", true, false):
+		var piece := node as MeshInstance3D
+		if not piece.mesh or piece.mesh.get_surface_count() != 1: continue
+		var finish := piece.get_active_material(0) as ShaderMaterial
+		if finish and finish.shader and finish.shader.resource_path == "res://assets/aquatic_park/pier_finish.gdshader":
+			_warm_surface(warm, piece, "PierFinish")
+			break
+
+## Submit the same vertex format + material in the existing two-frame warmup.
+## Subpixel, not hidden/transparent: no visible patch or new render variant.
+func _warm_surface(warm: Node3D, source: MeshInstance3D, label: String) -> void:
+	var sample := MeshInstance3D.new()
+	sample.name = label
+	sample.mesh = source.mesh
+	sample.material_override = source.get_active_material(0)
+	sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sample.scale = Vector3.ONE * (0.0001 / maxf(1.0, source.get_aabb().size.length()))
+	warm.add_child(sample)
 
 ## C-341: every mesh of the model but the bay, as one collision body on SHORE_LAYER that a tap's ray meets (_on_bay).
 func _build_shore() -> void:
@@ -600,7 +628,9 @@ func pier_rules() -> Dictionary:
 
 ## Every spot one fishes from: a walkable cell's centre, to the cm, on which fishable_spot holds (any edge alike).
 ## C-368: worked out on a worker from the way in (the first tap on the water worked them all out in its frame: on the
-## desktop ~0.2 s); a tap before it is done waits for it.
+## desktop ~0.2 s); a call before it is done waits for it.
+## C-382 (C-368#141): a tap on the water in the first ~0.5 s after the way in waited for it so in its own frame (387 ms
+## on a phone): the tap now waits as tap_waiting, frames going on, and is planned once the spots are in.
 func fish_spots() -> Array[Vector2]:
 	if not _spots_ready:
 		if _spots_task >= 0: _take_spots()
@@ -741,8 +771,8 @@ func _walk_next(limit: float) -> int:
 ## but without ranking them all: the walk search settles cells nearest first, so once every cell left is farther than
 ## the best spot so far, no spot left can come before it (tap_weight ≥ 0). The same plan as ranking every spot.
 func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
+	if not castable(tap, bay): return {}
 	var t := Vector2(tap.x, tap.z)
-	if not Geometry2D.is_point_in_polygon(t, water_polygon) and (not bay or Geometry2D.is_point_in_polygon(t, walk_polygon)): return {}
 	var rule := pier_rules()
 	var spots := fish_spots()
 	var weight := float(rule.tap_weight)
@@ -775,6 +805,12 @@ func cast_plan(tap: Vector3, from := Vector3.INF, bay := false) -> Dictionary:
 		best_v = INF
 		seen = 0
 	return {}
+
+## C-382: whether a tap on the water at `tap` is one cast_plan plans from (not the spots yet): on water_polygon, or on
+## the bay one sees (`bay`) off the deck.
+func castable(tap: Vector3, bay := false) -> bool:
+	var t := Vector2(tap.x, tap.z)
+	return Geometry2D.is_point_in_polygon(t, water_polygon) or (bay and not Geometry2D.is_point_in_polygon(t, walk_polygon))
 
 ## C-368: whether spot `a` ranks before spot `b` at the same metres (x, then z).
 static func _before(a: Vector2, b: Vector2) -> bool:
@@ -823,6 +859,11 @@ func _process(dt: float) -> void:
 		_next_view_in = -1
 		_prebuild_view()
 	if _suspended or actor == null: return
+	if not tap_waiting.is_empty() and _spots_ready and not busy:
+		var tap := tap_waiting
+		tap_waiting = {}
+		if not (_leaving or _opening or is_instance_valid(view)) and not _cast_toward(tap.water, tap.bay) and tap.double:
+			p0_recenter()
 	_refresh_energy()
 	if not is_instance_valid(view):
 		actor.set_input(_joy)
@@ -978,6 +1019,7 @@ func p0_joystick(v: Vector2) -> void:
 	_joy = v
 	if not v.is_zero_approx():
 		plan = {}
+		tap_waiting = {}
 		_drop_wait()
 
 ## A pinch step; while fishing, about `at` (its centre on the screen; the screen's middle when INF).
@@ -1014,6 +1056,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 		return false
 	if _leaving or busy or _opening: return false
 	if safety != null and bool(safety.call("pick", screen)): return true   # SEN-C-330: the name card took the tap
+	tap_waiting = {}
 	var deck := ground_at(screen, 0.0)
 	if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), walk_polygon):
 		plan = {}
@@ -1023,20 +1066,30 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 	if water.is_finite() and Time.get_ticks_msec() - _ended_ms < RECAST_GUARD_MS: return false   # C-347: just stowed
 	if water.is_finite():
 		var inside := Geometry2D.is_point_in_polygon(Vector2(water.x, water.z), water_polygon)
-		var p := cast_plan(water, Vector3.INF, not inside and _on_bay(screen, water))
-		if not p.is_empty():
-			# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
-			if not waiting.is_empty() and _stands_at(p.origin):
-				waiting = p
-				return true
-			_drop_wait()
-			plan = p
-			if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
-				_begin_fishing()
-				return true
-			if walk_to(p.origin): return true
-			plan = {}
+		var bay := not inside and _on_bay(screen, water)
+		if not _spots_ready and castable(water, bay):
+			tap_waiting = {"water": water, "bay": bay, "double": double}   # C-382: planned once the spots are in (_process)
+			return true
+		if _cast_toward(water, bay): return true
 	if double: p0_recenter()
+	return false
+
+## A cast toward the tap on the water at `water` (cast_plan): from here, or walking to its edge point first. Returns
+## whether one is under way (or the cast waiting for the read aims there now).
+func _cast_toward(water: Vector3, bay: bool) -> bool:
+	var p := cast_plan(water, Vector3.INF, bay)
+	if p.is_empty(): return false
+	# Waiting for the read at this tap's edge point already: the waiting cast goes toward the new tap.
+	if not waiting.is_empty() and _stands_at(p.origin):
+		waiting = p
+		return true
+	_drop_wait()
+	plan = p
+	if Vector2(actor.position.x, actor.position.z).distance_to(Vector2(p.origin.x, p.origin.z)) <= ARRIVE_M:
+		_begin_fishing()
+		return true
+	if walk_to(p.origin): return true
+	plan = {}
 	return false
 
 # ---------------------------------------------------------------- fishing

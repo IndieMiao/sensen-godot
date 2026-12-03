@@ -23,6 +23,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 
 const SPLASH := "res://assets/dynamic_farm/fishing_splash/fishing_splash.tscn"
 const SplashScript = preload("res://assets/dynamic_farm/fishing_splash/fishing_splash.gd")
+## C-376: the process's kit (each kit test below starts as a new process: nothing drawn on the map).
+const KitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 
 func _run() -> void:
 	summary = "PARCEL_PIER_SPLASH"
@@ -213,6 +215,7 @@ func _same_resource(a: Resource, b: Resource) -> bool:
 ## shadow pass a step of its own; then the visit is marked for this build, renderer and driver.
 func _kit_warm() -> void:
 	var mark := _no_mark("c368_kit_warm.txt")
+	KitWarmup.forget()   # C-376: a new process's (nothing drawn on the map)
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": _flaky("kit_warm"), "parcel_id": PARCEL})
 	pier.splash_fx = false
@@ -296,6 +299,7 @@ func _no_mark(file: String) -> String:
 ## drawn one a frame, the cast opens (the kit whole, its presentation the kit's) in the frame after the last, as ever.
 func _hurried() -> void:
 	var mark := _no_mark("c368_kit_hurry.txt")
+	KitWarmup.forget()
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": _flaky("kit_hurry"), "parcel_id": PARCEL})
 	pier.splash_fx = false
@@ -377,6 +381,7 @@ func _kit_mark() -> void:
 
 ## A pier under `method` with its mark at `mark`, until its next cast's presentation is built ahead (or 120 frames).
 func _kit_pier(mark: String, method: String) -> Dictionary:
+	KitWarmup.forget()   # C-376: each visit a new process's
 	var pier: Node3D = (load(SCENE) as PackedScene).instantiate()
 	pier.setup({"store": _flaky("kit_mark"), "parcel_id": PARCEL})
 	pier.splash_fx = false

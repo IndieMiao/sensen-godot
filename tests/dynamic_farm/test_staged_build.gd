@@ -93,6 +93,7 @@ func _run() -> void:
 		"its ground is in the scene, in as many pieces")
 	_check(not staged.ahead, "built for the host with nothing started ahead, it lays itself out")
 	var whole_summary: Dictionary = whole._summary.duplicate(true)
+	await _test_slow_frames(raw, whole, shown)
 	whole.queue_free(); staged.queue_free()
 	await process_frame
 	_test_show_placed(raw)
@@ -340,6 +341,43 @@ func _test_slow_save(raw: Dictionary, dir: String) -> void:
 	_check(quick._state == "ready" and quick._loading == null and quick._view._farming.loaded() and not offered,
 		"C-304: its save in time, the farm opens and Back to map never shows")
 	quick.queue_free()
+	await process_frame
+
+## C-301 (V-1291): the host's frames slow (SLOW_FRAMES), the parcel is laid out and comes in within add_child, nothing
+## hidden, as built directly: the same parcel. One laid out ahead and under way (C-300) is waited for instead.
+func _test_slow_frames(raw: Dictionary, whole: Node3D, shown: Callable) -> void:
+	var slow := _scene(raw, true)
+	slow._args[_farm.SLOW_FRAMES] = func() -> bool: return true
+	root.add_child(slow)
+	_check(slow._task == -1 and slow._ground != null and slow._props != null and slow._rig != null and slow._hidden.is_empty(),
+		"C-301: frames slow, it is laid out and comes in within add_child, nothing hidden")
+	var hidden_seen := false
+	var frames := 0
+	while slow.loading() and frames < 3000:
+		await process_frame
+		frames += 1
+		hidden_seen = hidden_seen or not slow._hidden.is_empty()
+	var stages: Array = slow.load_marks.map(func(mark: Array): return mark[0])
+	_check(slow._ready_sent and not slow._failed and stages.has("frames_slow"),
+		"C-301: frames slow, the parcel comes up (%s)" % str(stages))
+	_check(not hidden_seen, "C-301: frames slow, nothing is hidden on the way up")
+	_check(shown.call(slow) == shown.call(whole) and str(slow._summary.get("layout_sha256")) == str(whole._summary.get("layout_sha256")),
+		"C-301: the same parcel, shown as built directly")
+	_check(not slow.ahead, "C-301: frames slow, nothing started ahead, it lays itself out here")
+	slow.queue_free()
+	await process_frame
+	# A layout started ahead (C-300) and under way already is taken and waited for, not laid out again here.
+	var Job: GDScript = _farm.LayoutJob
+	Job.start(raw)
+	var taker := _scene(raw, true)
+	taker._args[_farm.SLOW_FRAMES] = func() -> bool: return true
+	root.add_child(taker)
+	_check(taker.ahead and Job.waiting() == 0 and taker._task >= 0, "C-301: frames slow, the layout under way ahead is taken")
+	await _until_up(taker)
+	_check(taker._ready_sent and not taker._failed
+		and str(taker._summary.get("layout_sha256")) == str(whole._summary.get("layout_sha256")),
+		"C-301: frames slow, laid out ahead, the same parcel comes up")
+	taker.queue_free()
 	await process_frame
 
 ## Pieces placed for the host are shown by material: each call those with materials shown already and the first with

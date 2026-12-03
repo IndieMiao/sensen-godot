@@ -32,6 +32,7 @@ var labels := {
 ## Loaded at run time, like the map does: the panel uses the Net autoload.
 const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
 const Overlay := preload("res://modules/ui/loading_overlay.gd")
+const TRADE_QA := "res://tools/dev/dynamic_farm/trade_loop_qa.gd"
 const CJK := "[\\x{3000}-\\x{9fff}\\x{ff00}-\\x{ffef}]"
 
 func _initialize() -> void:
@@ -86,7 +87,13 @@ func _loading_layer() -> void:
 	var router := root.get_node_or_null("/root/AppRouter")
 	verify(router != null, "AppRouter autoload present")
 	if router == null: return
-	for case in [[{Overlay.ENGLISH_UI: true}, true], [{}, false]]:
+	# C-366: the Trade QA entry (a stand-in for the map, C-301#54's phone runs) asks for it in English as the map does, for
+	# the room and the parcel; only then does its first frame say what the parcel's own layer says next.
+	var qa = load(TRADE_QA).new()
+	qa.farm = {"block_id": "qa-366", "dataset_version": "qa"}
+	for path in [qa.ROOM, qa.HOST]:
+		verify(qa.open_args(path).get(Overlay.ENGLISH_UI) == true, "Trade QA opens %s with an English loading layer" % path.get_file())
+	for case in [[{Overlay.ENGLISH_UI: true}, true], [{}, false], [qa.open_args(qa.HOST), true]]:
 		var done := [false]
 		var load_it := func(): await router._load_with_feedback("res://scenes/dynamic_farm/dynamic_farm_host.tscn", case[0]); done[0] = true
 		load_it.call()
@@ -98,6 +105,7 @@ func _loading_layer() -> void:
 			if done[0]: break
 			await process_frame
 		router._clear_transition()
+	qa.free()
 	await process_frame
 
 ## C-144: the map's v3 sign-in panel (V-378): every mode the board covers is English whatever the locale, as approved in

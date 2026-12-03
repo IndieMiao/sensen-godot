@@ -72,6 +72,8 @@ const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
+## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
+const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const OCCLUSION_COLOR := "#E7F0DF" # Existing scene BG_COLOR(.906, .941, .875), opaque RGB.
 const AREA_REFRESH_SECONDS := 0.8
@@ -277,6 +279,15 @@ func _ready() -> void:
 	_start_claims()
 	# C-352: the parcel's shaders compile while the map shows, not when a farm first opens (an install's first entry).
 	FarmWarmup.start()
+	# C-376: then the pier's fishing kit (packages with the pier), drawn only while the map is quiet (_kit_warm_idle).
+	if _own_farm_entry():
+		var kit_warm := PierKitWarmup.start(self, _kit_warm_idle)
+		if kit_warm != null: _camera.camera_changed.connect(kit_warm.touched)
+
+## C-376: the pier's kit warm-up may draw (under GLES3 a step builds its program in its own frame): the map shows with
+## nothing opening, travelling or over it.
+func _kit_warm_idle() -> bool:
+	return not _suspended and not _gated and not _opening and not _traveling() and _profile == null
 
 ## Isolated test builds skip Net's boot. Internal and release packages reload the saved account token
 ## (`sensen/dynamic_farm/account_restore`); there is no guest sign-in any more (C-146).
@@ -1136,7 +1147,7 @@ func _show_card() -> void:
 	_render()
 
 ## T-02: the scene a trip goes to starts loading on the loader's thread as it sets off. Not where AppRouter loads on the
-## main thread (sync_loads: the Compatibility renderer, whose threaded loads never finish).
+## main thread (sync_loads: the Compatibility renderer).
 func _preload_scene(path: String) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true or not _preloading.is_empty(): return
@@ -1158,8 +1169,8 @@ func _drop_preload() -> void:
 	_drop_ahead()
 
 ## C-300: the parcel's layout starts on a worker thread as soon as its data is read (farm_layout_job.gd), alongside the
-## parcel's scene's load while the walk home ends; the parcel takes it once its scene is up. Not under sync_loads (as
-## _preload_farm_view), where the parcel lays itself out in one frame.
+## parcel's scene's load while the walk home ends; the parcel takes it once its scene is up. Not under sync_loads
+## (LayoutJob.available; C-301: there the parcel starts its layout on a worker thread once its scene is up).
 func _lay_out_ahead(farm: Dictionary) -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router == null or router.get("sync_loads") == true: return
@@ -1175,12 +1186,14 @@ func _drop_ahead() -> void:
 
 ## C-289: the parcel's own scene, most of entering a farm (about 1.8 s of loading on a desktop, many times that on a
 ## phone), starts loading as the farm is asked for, alongside its read and the walk home, instead of once the host has
-## opened. The host then finds it loaded, or joins the load still under way. Not under sync_loads (as _preload_scene).
+## opened. The host then finds it loaded, or joins the load still under way. Under sync_loads too, unlike
+## _preload_scene (C-301: there a threaded load finishes as on Vulkan, AppRouter.sync_loads).
 ## C-300: the layout's scripts first, on their own (farm_layout_job.warm: never loaded alongside this scene, V-1294), so
-## the layout started on the farm's read has them; the scene then (_request_farm_view).
+## the layout started on the farm's read has them; the scene then (_request_farm_view). Under sync_loads warm has
+## nothing to load (no layout is started ahead there), the scene at once.
 func _preload_farm_view() -> void:
 	var router := get_node_or_null("/root/AppRouter")
-	if router == null or router.get("sync_loads") == true or _view_loading or _view_queued or _farm_view != null: return
+	if router == null or _view_loading or _view_queued or _farm_view != null: return
 	_view_queued = true
 	if not LayoutJob.warm(_request_farm_view): _request_farm_view()
 
