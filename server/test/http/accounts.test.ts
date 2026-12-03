@@ -320,7 +320,20 @@ for (const [name, enabled, makeStore] of makers) {
       expect(page.statusCode).toBe(200);
       expect(page.headers['content-type']).toContain('text/html');
       expect(page.headers['content-security-policy']).toContain("connect-src 'self'");
-      expect(page.body).toContain('Delete your Sensen account');
+      // Google Play: the store's app name, what is deleted, and what is kept and for how long
+      // (wording from docs/legal/dynamic-farm-privacy.md "Delete your account" / "How long we keep it").
+      expect(page.body).toContain('<title>Delete your Gensen account</title>');
+      expect(page.body).toContain('<footer>Gensen · Account deletion</footer>');
+      expect(page.body).not.toContain('Sensen');
+      expect(page.body).toContain('Your account, profile, profile picture, farm and Farm visits setting.');
+      expect(page.body).toContain('Any blocks between you and other players, and reports you made or that are about you.');
+      expect(page.body).toContain('Our encrypted backups can keep deleted data until those backups are deleted.');
+      expect(page.body).toContain("we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.");
+      expect(page.body).toContain('When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.');
+      // The in-app path as the client shows it: the map's account chip (the player's name) opens Profile
+      // (parcel_profile_page.gd), whose gear is Settings, whose Danger row is Delete account (p0_settings_page.gd).
+      expect(page.body).toContain('tap your name at the top right of the map to open <b>Profile</b>, then <b>Settings → Delete account</b>.');
+      expect(page.body).not.toContain('Account → Delete account');
       // Only inline data: resources are allowed; nothing may be loaded from another host.
       expect(page.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)|https?:\/\//);
     });
