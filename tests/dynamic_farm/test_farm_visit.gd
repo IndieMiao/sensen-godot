@@ -329,9 +329,19 @@ func _map() -> void:
 	_check(page._toasts.current_text() == "%s's farm is full · try again later" % owner and selector.opened == 0
 		and page._visit_key.visible and page._visit_key.text == "Visit farm",
 		"full: the map stays and says %s's farm is full · try again later (4B)" % owner)
+	# C-402 (4B, C-391#58): the pill under the top bar, one line, far from the bottom card and its flag.
+	var pill: Control = page._toasts._panel
+	var top_end: float = page._top.get_global_rect().position.y + page._top.get_combined_minimum_size().y
+	_check(page._toasts.is_pill() and page._toasts.label().get_line_count() == 1
+		and is_equal_approx(pill.get_global_rect().position.y, top_end + ToastLayer.PILL_GAP)
+		and absf(pill.get_global_rect().get_center().x - page._hud.get_global_rect().get_center().x) <= 1.0
+		and pill.get_global_rect().end.y + UiTokens.SPACE_S9 * 2.0 < page._bottom.get_global_rect().position.y,
+		"4B: a dark glass pill under the top bar, one line, clear of the bottom card (%s, card %s)"
+		% [pill.get_global_rect(), page._bottom.get_global_rect()])
 	answer.now = {"ok": true, "status": 403, "json": {"ok": false, "code": "VISIT_UNAVAILABLE"}}
 	await page._visit()
-	_check(page._toasts.current_text() == "Can't visit this farm right now" and selector.opened == 0,
+	_check(page._toasts.current_text() == "Can't visit this farm right now" and selector.opened == 0
+		and page._toasts.label().get_line_count() == 1,
 		"visits off or a block: Can't visit this farm right now (4B)")
 	_check(page._open.visible and not page._visit_key.visible, "then the card offers Preview in 3D")
 	page._visit_refused[taken] = Time.get_ticks_msec() - page.VISIT_REFUSED_MS - 1

@@ -3,6 +3,8 @@ extends SceneTree
 ## scene with C-34's local save. The room is scripted: the farm's own P0Online is stopped before it reaches a server and fed
 ## the room's messages (a visitor `Leo` coming in near the owner), and Settings' `Farm visits` answers come from a scripted
 ## server. Not touch, device or server evidence (the Android test item records those).
+## C-402: the notice is 4D's dark glass pill; captures of all three sentences (`Leo is visiting`, `Ava and Kai are visiting`,
+## `Kai and 2 others are visiting`), each under the guide bar when the farm's guide shows, and 5B's pill under the header.
 ##   godot --path . --resolution 540x1170 --script res://tools/dev/dynamic_farm/visit_owner_shots.gd -- <farm.json> <out>
 ## The save lives in <out>/save and is removed first.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
@@ -33,7 +35,9 @@ func _run() -> void:
 	var now := int(Time.get_unix_time_from_system() * 1000.0)
 	var seeded := ParcelFarm.empty_state()
 	seeded.welcomed_at = now - 86400000
-	seeded.bag = {"hoe_starter": 1, "pail": 1}
+	# C-402: the first home's blueprint in the bag, so the guide bar (`Open your Bag to place your first home.`) shows
+	# where the visit notice would start, as on the device in V-1436.
+	seeded.bag = {"hoe_starter": 1, "pail": 1, load("res://modules/dynamic_farm/parcel_guide.gd").BLUEPRINT: 1}
 	store._save(seeded, 2)
 	var net: Node = root.get_node("Net")
 	net.account.token = "c392-qa"
@@ -72,8 +76,33 @@ func _run() -> void:
 		online.crowd.sample(4, {"position": visits.to_room(at), "yaw": -0.6, "hp": 0, "max_hp": 0, "action": 0, "serial": 0})
 		await process_frame
 		if visits.tags.tag(4) != null and i > 10: break
-	print("VISIT_OWNER_SHOTS notice=%s after_ms=%d" % [visits.safety.toast.current_text(), Time.get_ticks_msec() - started])
+	print("VISIT_OWNER_SHOTS notice=%s after_ms=%d guide=%s" % [visits.notices.current_text(), Time.get_ticks_msec() - started,
+		_guide(farming)])
 	_shot("4D-visiting")
+	# C-402: two within a second, then three (the room's clock moves on past the merge window between the two shots).
+	var others := [{"id": 5, "player": "ava5ava5ava5ava5", "name": "Ava"}, {"id": 6, "player": "kai6kai6kai6kai6", "name": "Kai"}]
+	var base := Time.get_ticks_msec() + 5000
+	visits.clock = func(): return base
+	for m in others: online._message(JSON.stringify({"t": "peer", "count": 3, "member": m}))
+	await _frames(12)
+	print("VISIT_OWNER_SHOTS notice=%s" % visits.notices.current_text())
+	_shot("4D-two-visiting")
+	for id in [4, 5, 6]: online._message(JSON.stringify({"t": "left", "id": id, "count": 1}))
+	visits.clock = func(): return base + 10000
+	var three := [{"id": 6, "player": "kai6kai6kai6kai6", "name": "Kai"}, {"id": 5, "player": "ava5ava5ava5ava5", "name": "Ava"},
+		{"id": 7, "player": "zoe7zoe7zoe7zoe7", "name": "Zoe"}]
+	for m in three: online._message(JSON.stringify({"t": "peer", "count": 4, "member": m}))
+	await _frames(12)
+	print("VISIT_OWNER_SHOTS notice=%s" % visits.notices.current_text())
+	_shot("4D-many-visiting")
+	for id in [5, 6, 7]: online._message(JSON.stringify({"t": "left", "id": id, "count": 1}))
+	online._message(JSON.stringify({"t": "peer", "count": 2, "member": {"id": 4, "player": "ab12ab12ab12ab12", "name": "Leo"}}))
+	for i in 600:
+		online.crowd.sample(4, {"position": visits.to_room(at), "yaw": -0.6, "hp": 0, "max_hp": 0, "action": 0, "serial": 0})
+		await process_frame
+		if visits.tags.tag(4) != null and i > 10: break
+	visits.notices.dismiss()
+	await _frames(20)
 	var cam := root.get_viewport().get_camera_3d()
 	var mid := (cam.unproject_position(at) + cam.unproject_position(at + Vector3(0, 1.8, 0))) * 0.5
 	scene._on_tapped(mid)
@@ -113,6 +142,11 @@ func _run() -> void:
 	_shot("5B-failed")
 	print("VISIT_OWNER_SHOTS done %s" % out)
 	quit(0)
+
+## The guide bar's sentence while it shows ("" when it does not).
+func _guide(farming: Node) -> String:
+	var card: Control = farming.guide_card()
+	return str(card.get("tip")) if card != null and card.is_visible_in_tree() else ""
 
 func _frames(n: int) -> void:
 	for _i in n: await process_frame

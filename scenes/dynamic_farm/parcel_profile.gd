@@ -322,12 +322,13 @@ func _safety() -> RefCounted:
 	safety = SafetyApi.new(net.client)
 	return safety
 
-## The pages' toast (C-330's Unblock failure), under the page header.
+## The pages' toast (C-330's Unblock failure, C-392's `Farm visits` failure), under the page header. C-402 (SEN-C-327
+## D-819 5B): the dark glass pill, centred SPACE_S5 under the header on one line, clear of the title and the back key.
 func toast() -> ToastLayer:
 	if not is_instance_valid(_toast):
 		_toast = ToastLayer.new()
 		add_child(_toast)
-		_toast.anchor_bottom(_safe_top() + 120.0)
+		_toast.anchor_pill(P0SettingsPage.header_bottom(_safe_top()) + UiTokens.SPACE_S5)
 	move_child(_toast, -1)
 	return _toast
 
