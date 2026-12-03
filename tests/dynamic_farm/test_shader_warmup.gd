@@ -15,6 +15,15 @@ const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
 var checks := 0
 var failures := 0
+## C-389: the first BaseMaterial3D found for each key (_key), to compare its shader with the warm-up's.
+static var _materials := {}
+
+## C-389: a material's shader, as Material.inspect_native_shader_code() hands it (deferred, to this group's
+## _inspect_shader) when the engine has its editor tools, as this test's Godot does (BaseMaterial3D.get_shader_rid is not
+## a script's to call).
+class ShaderInspector extends Node:
+	var into: Array
+	func _inspect_shader(shader: RID) -> void: into.append(shader)
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -57,7 +66,9 @@ static func _loaded(resource: Resource, into: Dictionary, where: String, seen: D
 	if resource == null or seen.has(resource): return
 	seen[resource] = true
 	if resource is Material:
-		if resource is BaseMaterial3D: into[_key(resource)] = where
+		if resource is BaseMaterial3D:
+			into[_key(resource)] = where
+			if not _materials.has(_key(resource)): _materials[_key(resource)] = resource
 		_loaded(resource.next_pass, into, where, seen)
 	elif resource is Mesh:
 		for i in resource.get_surface_count(): _loaded(resource.surface_get_material(i), into, where, seen)
@@ -129,6 +140,11 @@ func _run() -> void:
 	var hold := Semaphore.new()
 	var busy := []
 	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
+	var inspected := []
+	var inspector := ShaderInspector.new()
+	inspector.into = inspected
+	root.add_child(inspector)
+	inspector.add_to_group("_native_shader_source_visualizer")
 	warmup.start()
 	for i in 10: await process_frame
 	_check(warmup._made.size() == 1 and warmup.pending(), "the pool busy, only the first is made (%d)" % warmup._made.size())
@@ -165,6 +181,10 @@ func _run() -> void:
 	_check(order[0] == warmup.SHADERS[0] and range(warmup.KINDS.size()).all(func(i: int) -> bool:
 			return order[i + 1] == warmup.KINDS.keys()[i]), "the materials right after the ground's shader")
 	_check(warmup.done() and not warmup.pending(), "then done")
+	# C-389: each warm-up material made its shader as it was asked for it (inspect_native_shader_code), one each, in order.
+	var material_shaders: Array = inspected.duplicate()
+	_check(material_shaders.size() == warmup.KINDS.size() and material_shaders.all(func(rid: RID) -> bool: return rid.is_valid()),
+		"each warm-up material made its shader (%d of %d)" % [material_shaders.size(), warmup.KINDS.size()])
 	_check(aimed.size() == 1 and aimed[0] == mini(root_msaa, warmup.PARCEL_MSAA) and aimed[0] != msaa_setting,
 		"the renderer aimed at the parcel's MSAA for a frame (%s)" % str(aimed))
 	_check(warmup._piped and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting,
@@ -242,6 +262,21 @@ func _run() -> void:
 			files.size(), str(missing.map(func(key: String): return drawn[key]))])
 	var unused := warmed.keys().filter(func(key: String) -> bool: return not drawn.has(key))
 	_check(unused.is_empty(), "and every warm-up material is one of them (unused %s)" % str(unused.map(func(key): return warmed[key])))
+	# C-389: the farm's StandardMaterial3D of each set-up draws with the very shader its warm-up material made (the engine
+	# keeps one a set-up while a material with it exists), so none is made or compiled anew as the layout builds with it.
+	inspected.clear()
+	var kinds: Array = warmup.KINDS.keys()
+	var farm_materials: Array = kinds.map(func(kind: String): return _materials.get(_key(warmup.material(kind))))
+	for material in farm_materials:
+		if material != null: material.inspect_native_shader_code()
+	await process_frame
+	var unshared: Array = range(kinds.size()).filter(func(i: int) -> bool:
+		return not (farm_materials[i] is StandardMaterial3D and inspected.size() == kinds.size()
+			and material_shaders.size() == kinds.size() and inspected[i].is_valid() and inspected[i] == material_shaders[i])) \
+		.map(func(i: int) -> String: return kinds[i])
+	_check(unshared.is_empty(), "the farm's StandardMaterial3D of each set-up shares its warm-up material's shader (not %s)"
+		% str(unshared))
+	inspector.free()
 	_check(unwarmed.is_empty(), "every .gdshader the own parcel has loaded once up is warmed (missing %s)" % str(unwarmed))
 	var shaders_unused: Array = warmup.SHADERS.filter(func(shader: String) -> bool: return not parcel_shaders.has(shader))
 	_check(not parcel_shaders.is_empty() and shaders_unused.is_empty(),
