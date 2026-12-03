@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "job_id": "6cc08b85657448738aaca78ad8ebb81d",
+  "provider": "sensenjoy",
+  "endpoint": "/images/generations",
+  "project_id": "sensen-godot",
+  "card_id": "C-393",
+  "requester": {
+    "work_item_id": "W-1368",
+    "assignment_id": "A-1258",
+    "role_id": "ui_ux_designer"
+  },
+  "request": {
+    "model": "gpt-image-2",
+    "size": "1024x1024",
+    "quality": "high",
+    "n": 1,
+    "background": "transparent",
+    "reference_attachments": [],
+    "prompt_sha256": "9bbf34094ba165e8d5bff9a5090dabe3e2bc9a37266bf48ab2057f48e30f1dc4",
+    "prompt_chars": 1712
+  },
+  "created_at": "2026-12-03T06:26:58.771Z",
+  "finished_at": "2026-12-03T06:29:38.887Z",
+  "provider_created": 1796279245,
+  "revised_prompts": [],
+  "usage": {
+    "input_tokens": 424,
+    "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 424
+    },
+    "output_tokens": 915,
+    "output_tokens_details": {
+      "image_tokens": 915,
+      "text_tokens": 0
+    },
+    "total_tokens": 1339
+  },
+  "images": [
+    {
+      "file": "image-6cc08b85-1.png",
+      "mime": "image/png",
+      "size": 2238432,
+      "sha256": "5e09e8546275d47ffd292a4270d955613700cc1c85738ee7a2827d64f4068d81"
+    }
+  ]
+}

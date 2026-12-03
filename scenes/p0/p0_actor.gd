@@ -107,6 +107,10 @@ func attack(clip: String, seconds: float, lock := 0.0) -> void:
 	_attack_lock = minf(lock, seconds)
 	_play(clip, true)
 
+## C-394: a gesture clip (the fixed emote Wave) for `seconds` where the player stands; a step ends it at once.
+func gesture(clip: String, seconds: float) -> void:
+	attack(clip, seconds, 0.0)
+
 ## A slash clip is playing (the sword shows in hand only then).
 func attacking() -> bool: return _attack_left > 0.0
 

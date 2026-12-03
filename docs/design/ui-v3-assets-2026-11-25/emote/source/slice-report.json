@@ -1,0 +1,128 @@
+{
+ "sheet": "E1-sheet.png",
+ "sheet_sha256": "5e09e8546275d47ffd292a4270d955613700cc1c85738ee7a2827d64f4068d81",
+ "components": 5,
+ "assigned": 4,
+ "assets": [
+  {
+   "name": "icon_emote_wave",
+   "cell": 0,
+   "src_bbox": [
+    50,
+    20,
+    616,
+    606
+   ],
+   "components": 1,
+   "touches_cell_edge": false,
+   "src_px": [
+    566,
+    586
+   ],
+   "files": {
+    "256": {
+     "path": "256/icon_emote_wave.png",
+     "sha256": "1b7c071997317887f67ae85c0e116fbf6e445b01ec9f7abd190fb5c4198cd462"
+    },
+    "128": {
+     "path": "128/icon_emote_wave.png",
+     "sha256": "c81d2e75be4db28c9a751fadd6782042822139d7be5fb646ce1b59ad5d7ae454"
+    },
+    "96": {
+     "path": "96/icon_emote_wave.png",
+     "sha256": "e7cfad4d36d4765c34074127887e2e9e6ae94a458c2dfaacef623becab1f5753"
+    }
+   }
+  },
+  {
+   "name": "icon_emote_thumbs_up",
+   "cell": 1,
+   "src_bbox": [
+    693,
+    22,
+    1182,
+    612
+   ],
+   "components": 1,
+   "touches_cell_edge": false,
+   "src_px": [
+    489,
+    590
+   ],
+   "files": {
+    "256": {
+     "path": "256/icon_emote_thumbs_up.png",
+     "sha256": "3018c96a5e6d989ea4aee6c12b135cc48ae6bd36f7387bff1fa8f84a85ba5a0a"
+    },
+    "128": {
+     "path": "128/icon_emote_thumbs_up.png",
+     "sha256": "c347fbb9d32604a0263d075e42b45adba94642f80aace93bcaafec68db782b96"
+    },
+    "96": {
+     "path": "96/icon_emote_thumbs_up.png",
+     "sha256": "20c7dfabee8feb17b4464a58e5e1975c95d56f19011b6a9e1962958e5e078070"
+    }
+   }
+  },
+  {
+   "name": "icon_emote_heart",
+   "cell": 2,
+   "src_bbox": [
+    29,
+    704,
+    587,
+    1191
+   ],
+   "components": 1,
+   "touches_cell_edge": false,
+   "src_px": [
+    558,
+    487
+   ],
+   "files": {
+    "256": {
+     "path": "256/icon_emote_heart.png",
+     "sha256": "6bcda310849005a72d51191f9da547a27bb3dd59f63dd039ad352f16f7f6c0f9"
+    },
+    "128": {
+     "path": "128/icon_emote_heart.png",
+     "sha256": "62e8396534465ff1a5ffa590aa76fad20464e92c24b7e384d31371ff2eba7b9d"
+    },
+    "96": {
+     "path": "96/icon_emote_heart.png",
+     "sha256": "a7eb03c3a49ff69efec3829c7c7045f411689ae21f8b3cc2b3e49ef98c50eb75"
+    }
+   }
+  },
+  {
+   "name": "icon_emote_laugh",
+   "cell": 3,
+   "src_bbox": [
+    661,
+    653,
+    1189,
+    1204
+   ],
+   "components": 1,
+   "touches_cell_edge": false,
+   "src_px": [
+    528,
+    551
+   ],
+   "files": {
+    "256": {
+     "path": "256/icon_emote_laugh.png",
+     "sha256": "34938c73a778586d9d37fd8d73d9e76337b52e414ef976b591cdc5a206ca42d1"
+    },
+    "128": {
+     "path": "128/icon_emote_laugh.png",
+     "sha256": "6daa24e67070c0533c18ed5e989a0dd4c5e60ee1c70b04eca37ea2c101f12e54"
+    },
+    "96": {
+     "path": "96/icon_emote_laugh.png",
+     "sha256": "c9c22426578d33472d4a0f4f6aa9c44f5831f3b818a2c8c514d1ba76a7e34932"
+    }
+   }
+  }
+ ]
+}

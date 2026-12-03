@@ -19,7 +19,8 @@ import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js'
 import { BASE_ACTIONS, loadParcelOnline, ONLINE_PATH, parcelOnlineFromEnv, parseParcelOnline, PRESENCE_PATH, registerParcelOnline, roomSpec,
   type ParcelOnlineConfig } from '../../src/parcels/online.js';
 import { FRAME_HEADER, FRAME_MEMBER, P0_ACTIONS, snapshotFrame } from '../../src/p0/online/frame.js';
-import { publicPlayer } from '../../src/p0/online/hub.js';
+import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
+import type { ParcelSafety } from '../../src/parcels/safety.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
 import { AppearanceCatalog } from '../../src/p0/online/appearance.js';
 
@@ -77,14 +78,14 @@ const listen = async (a: FastifyInstance) => {
 };
 
 /** 桩身份：token 就是 "tok-<玩家>"，昵称 "Name <玩家>"；revoked 里的 token 失效。 */
-async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number) {
+async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety) {
   const revoked = new Set<string>();
   app = Fastify({ logger: false });
   const account = async (raw: string | undefined): Promise<PlayerRow | null> => {
     const token = raw?.startsWith('Bearer ') ? raw.slice(7) : '';
     return token.startsWith('tok-') && !revoked.has(token) ? { id: 'player-' + token.slice(4), install_key_hmac: '', user_id: 'u' } : null;
   };
-  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs,
+  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety,
     nameOf: async p => p.id === 'player-noname' ? null : 'Name ' + p.id.slice(7),
     appearances: new AppearanceCatalog(path.join(ROOT, 'assets', 'avatar')) });
   return { port: await listen(app), revoked, online };
@@ -278,6 +279,104 @@ describe('房间服务（桩身份）', () => {
     send(old, { t: 'join', outpost: PIER, actions: 0 });
     await until(() => old.closed);
     expect(old.closed?.reason).toBe('SCHEMA');
+  });
+
+  describe('固定表情（C-394）', () => {
+    const ALL = [...EMOTES];
+    const emotes = (c: Client) => c.json.filter(m => m.t === 'emote');
+    const quiet = () => new Promise(r => setTimeout(r, 250));
+
+    it('发给同一层里写了 emotes 的人（带对方的 epoch 和发送者编号），不回给自己；0.4.8 那样没写的收不到消息，帧里动作仍是 idle', async () => {
+      const { port } = await stubServer();
+      const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), old = await connect(port, 'tok-old'), post = await connect(port, 'tok-p');
+      const ja = await join(a, PIER, { at: [5, 2], emotes: ALL });
+      const jb = await join(b, PIER, { at: [6, 2], emotes: ALL });
+      await join(old, PIER, { at: [7, 2] });   // 0.4.8：join 里既没有 actions 也没有 emotes
+      await join(post, POST, { emotes: ALL });
+      send(a, { t: 'input', epoch: ja.epoch, seq: 1, x: 5, z: 2, yaw: 0, action: 'idle' });
+      send(a, { t: 'emote', epoch: ja.epoch, emote: 'heart' });
+      expect(await until(msg(b, 'emote'))).toEqual({ t: 'emote', epoch: jb.epoch, id: ja.self, emote: 'heart' });
+      await quiet();
+      expect(emotes(a)).toEqual([]);
+      expect(emotes(old)).toEqual([]);
+      expect(emotes(post)).toEqual([]);
+      // 旧客户端看发送者的动作：一直是 idle（0），没有被截成最后一项 fishing_reel
+      const actionsOf = (c: Client) => c.frames.map(decode).flat().filter(m => m.id === ja.self).map(m => m.action);
+      expect(actionsOf(old).length).toBeGreaterThan(0);
+      expect(actionsOf(old).every(action => action === 0)).toBe(true);
+    });
+
+    it('只发对方认得的表情：join 只写了 wave 的人收不到 heart；服务端不认得的种类不转发，连接留着', async () => {
+      const { port } = await stubServer();
+      const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), c = await connect(port, 'tok-c');
+      const ja = await join(a, PIER, { emotes: ALL });
+      await join(b, PIER, { emotes: ['wave', 'dance'] });
+      await join(c, PIER, { emotes: ALL });
+      send(a, { t: 'emote', epoch: ja.epoch, emote: 'dance' });
+      await quiet();
+      expect(emotes(c)).toEqual([]);
+      send(a, { t: 'emote', epoch: ja.epoch, emote: 'heart' });
+      await until(msg(c, 'emote'));
+      await quiet();
+      expect(emotes(b)).toEqual([]);
+      expect(a.closed).toBeUndefined();
+    });
+
+    it(`同一个人 ${LIMITS.emote_ms} ms 内只算一次（客户端自己冷却 3 秒）；过了再发照常`, async () => {
+      const { port } = await stubServer();
+      const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+      const ja = await join(a, PIER, { emotes: ALL });
+      await join(b, PIER, { emotes: ALL });
+      const was = LIMITS.emote_ms;
+      LIMITS.emote_ms = 400;
+      try {
+        send(a, { t: 'emote', epoch: ja.epoch, emote: 'wave' });
+        send(a, { t: 'emote', epoch: ja.epoch, emote: 'laugh' });
+        await until(msg(b, 'emote'));
+        await quiet();
+        expect(emotes(b).map(m => m.emote)).toEqual(['wave']);
+        await new Promise(r => setTimeout(r, 250));
+        send(a, { t: 'emote', epoch: ja.epoch, emote: 'laugh' });
+        await until(() => emotes(b).length === 2 || undefined);
+        expect(emotes(b).map(m => m.emote)).toEqual(['wave', 'laugh']);
+      } finally { LIMITS.emote_ms = was; }
+    });
+
+    it('旧 epoch、没进房间的不发；emote 不是字符串、emotes 格式不对断开 SCHEMA', async () => {
+      const { port } = await stubServer();
+      const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+      const ja = await join(a, PIER, { emotes: ALL });
+      await join(b, PIER, { emotes: ALL });
+      send(a, { t: 'emote', epoch: ja.epoch + 1, emote: 'wave' });
+      const lone = await connect(port, 'tok-lone');
+      send(lone, { t: 'emote', epoch: 0, emote: 'wave' });
+      await quiet();
+      expect(emotes(b)).toEqual([]);
+      send(a, { t: 'emote', epoch: ja.epoch, emote: 3 });
+      await until(() => a.closed);
+      expect(a.closed?.reason).toBe('SCHEMA');
+      send(b, { t: 'join', outpost: PIER, emotes: 'wave' });
+      await until(() => b.closed);
+      expect(b.closed?.reason).toBe('SCHEMA');
+      const c = await connect(port, 'tok-c');
+      send(c, { t: 'join', outpost: PIER, emotes: Array(17).fill('wave') });
+      await until(() => c.closed);
+      expect(c.closed?.reason).toBe('SCHEMA');
+    });
+
+    it('屏蔽了的两个人互相收不到对方的表情（C-330）', async () => {
+      const safety = { load: async () => {}, attach: () => {},
+        hides: (x: string, y: string) => [x, y].sort().join() === 'player-a,player-b' } as unknown as ParcelSafety;
+      const { port } = await stubServer({}, undefined, safety);
+      const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), c = await connect(port, 'tok-c');
+      const ja = await join(a, PIER, { emotes: ALL });
+      await join(b, PIER, { emotes: ALL });
+      await join(c, PIER, { emotes: ALL });
+      send(a, { t: 'emote', epoch: ja.epoch, emote: 'heart' });
+      await until(msg(c, 'emote'));
+      await quiet();
+      expect(emotes(b)).toEqual([]);
+    });
   });
 
   it('每 60 秒复查 token（这里 50 ms）：失效就断开 4003，房间里的人看到他离开', async () => {

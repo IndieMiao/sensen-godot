@@ -26,6 +26,10 @@ extends "res://scenes/p0/p0_outpost.gd"
 ## name tags are parcel_room_online.gd's, shared with the pier (SEN-C-329). For SEN-C-330: `online` (P0Online: members,
 ## self_id, room, roster_changed) and `crowd` (OnlineCrowd: actors[id].position) are this room's; `people_pressed` is
 ## the pill's tap; `safety` (pick(screen) -> bool, close()) gets a scene tap first and is closed when the room is left.
+## C-394: the fixed emotes (parcel_emotes.gd, SEN-C-327 图 3 3A, SEN-Q-492 R4): a tap on the player's own figure while
+## they stand (not walking, not seated, no greeting up) opens the ring of four over the head; a key puts its bubble over
+## the head for 2 s (Wave its clip, the others a hop) and tells the room, whose other players show it over this player's
+## name. No HUD key is added; alone (no account) only the player sees it.
 
 signal people_pressed
 
@@ -34,6 +38,7 @@ const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const Entry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
+const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -83,6 +88,8 @@ var _bars := {}       # anchor name → UiWorldNameBar
 var _pending_pop := false
 var _people: RoomOnline.PeoplePill   # the people pill (C-328)
 var _player_tags: RoomOnline.NameTags
+## C-394: the emote ring and bubbles, over the other players' names.
+var emotes: Emotes.Layer
 var _toasts: ToastLayer
 
 func setup(args: Dictionary) -> void:
@@ -142,6 +149,7 @@ func attach_room(o: P0Online) -> void:
 	o.joined.connect(func(_i): _show_people())
 	o.roster_changed.connect(_show_people)
 	o.connection_changed.connect(func(_c): _show_people.call_deferred())   # said before the connection clears its roster
+	if emotes != null: emotes.attach(o)
 	_attach_safety(o)
 
 ## SEN-C-330: Block and Report over this room (room_safety.gd): the pill opens its people drawer, a tap on another
@@ -227,6 +235,7 @@ func _on_facility(n: String) -> void:
 ## Opens `who`'s greeting over the room; the room stands still under it and the prompts step aside.
 func open_town(who: String) -> void:
 	if is_instance_valid(town) or _leaving or store == null or seat != "": return
+	if emotes != null: emotes.close_ring()
 	p0_joystick(Vector2.ZERO)
 	(_pad.get("arb") as GestureArbiter).reset()
 	town = Town.open(_town_root, who, store, parcel_id, met_path)
@@ -241,6 +250,7 @@ func _town_closed(t: Control) -> void:
 func leave() -> void:
 	if _leaving: return
 	_close_safety()
+	if emotes != null: emotes.close()
 	super.leave()
 	if not _pending_pop:
 		_pending_pop = true
@@ -264,6 +274,9 @@ func _pop() -> void:
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
+	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
+		emotes.close_ring()
+		return true
 	if is_instance_valid(town):
 		if not town.step_back(): town.close()
 		return true
@@ -272,6 +285,7 @@ func is_back_navigation_locked() -> bool:
 func suspend() -> void:
 	super.suspend()
 	if _hud: _hud.hide()
+	if emotes != null: emotes.close()
 
 func resume() -> void:
 	super.resume()
@@ -303,6 +317,13 @@ func _build_hud() -> void:
 	# name when both stand at the door; under the top bar, the greetings and the toasts. Taps go through them to a prompt.
 	_player_tags = RoomOnline.NameTags.new()
 	root.add_child(_player_tags)
+	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and greetings.
+	emotes = Emotes.Layer.new()
+	emotes.tags = _player_tags
+	emotes.crowd = crowd
+	emotes.self_rig = actor.rig if actor != null else null
+	emotes.emoted.connect(_on_emote)
+	root.add_child(emotes)
 	_top = _top_bar()
 	root.add_child(_top)
 	_town_root = Control.new()
@@ -366,6 +387,10 @@ func _room_frame(view: Dictionary, dt: float) -> void:
 	super._room_frame(view, dt)
 	if _markers_root != null: _markers_frame()
 	if _player_tags != null: _player_tags.step(crowd, cam, _crowd_height, is_instance_valid(town))
+	if emotes != null:
+		if emotes.ring_open and not can_emote(): emotes.close_ring()
+		emotes.visible = not is_instance_valid(town)   # under a greeting, as the names
+		emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
 
 ## The other players' names over their heads (parcel_room_online.gd NameTags); down under a greeting, as the prompts.
 func player_tag(id: int) -> Control: return _player_tags.tag(id) if _player_tags != null else null
@@ -445,6 +470,25 @@ func prompt_at(screen: Vector2) -> String:
 	for n in _tags: if (_tags[n] as Control).visible and (_tags[n] as UiNpcNameTag).hit_rect().has_point(screen): return n
 	return ""
 
+## C-394: a scene tap that was on the player's own figure (parcel_emotes.gd self_tap: down at `start`, up at `end`, held
+## `held_ms`) while they may emote opens the ring over the head; true when it did (the tap goes nowhere else).
+func emote_tap(start: Vector2, end: Vector2, held_ms: int) -> bool:
+	if not can_emote() or emotes.ring_open: return false
+	var box := actor.screen_box(cam)
+	if not Emotes.self_tap(box, start, end, held_ms): return false
+	emotes.open_ring(Emotes.head_of(box))
+	return true
+
+## Whether the ring may open (D-819 图 3: not walking, fishing or seated): standing, no greeting up, not getting up.
+func can_emote() -> bool:
+	if emotes == null or actor == null or _leaving or is_instance_valid(town): return false
+	if seat != "" or not _standing.is_empty() or not _glide.is_empty() or not _sit_request.is_empty(): return false
+	return actor.state != "move" and not actor.mover.is_moving()
+
+## The player's own emote went (the ring's key): Wave plays the rig's clip (the others hop in the layer).
+func _on_emote(kind: String) -> void:
+	if kind == "wave": actor.gesture("emote_wave", OnlineCrowd.EMOTE_WAVE_S)
+
 ## A tap on the scene (P0Ui._tap_at for a room): a prompt walks to its own anchor; a double tap recenters; anything
 ## else is the room's own tap (P0Room.pick: the nearest facility to the point). Returns whether something was hit.
 func tap_scene(screen: Vector2, double := false) -> bool:
@@ -491,7 +535,10 @@ class TouchPad extends Control:
 					room.p0_joystick(Vector2.ZERO)
 					queue_redraw()
 				&"tap":
-					if room.tap_scene(get_global_transform() * o.pos, bool(o.double)): arb.consume_tap()
+					var at: Vector2 = get_global_transform() * o.pos
+					# C-394: a tap on the player's own figure opens the emote ring (walking or seated it does not)
+					if room.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
+					elif room.tap_scene(at, bool(o.double)): arb.consume_tap()
 				&"pinch": room.p0_zoom(o.factor, get_global_transform_with_canvas() * o.center)
 				&"pinch_end": room.p0_zoom_end()
 	func _draw() -> void:

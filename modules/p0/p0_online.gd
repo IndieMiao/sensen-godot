@@ -13,6 +13,7 @@ signal connection_changed(connected: bool)
 signal fishing(states: Array)            # a pond room's lines of the others (11-02): OnlineCrowd.fishing_snapshot's shape
 signal roster_changed                    # members changed (P0VoiceRoom puts this phone's mutes on the new peers)
 signal voice_blocks(peers: Array)        # the server's blocked peers, either way, in this room (P0Voice, SGODOT-383)
+signal emoted(id: int, kind: String)     # C-394: another player in this room sent a fixed emote this client draws
 
 const PROTOCOL := 1
 const SEND_S := 0.1
@@ -40,6 +41,9 @@ var outpost := ""
 var layout := ""
 var spawn_at := Vector2.ZERO
 var appearance: Dictionary = {}
+## C-394: the fixed emotes this client draws, named in the join (`emotes`): the server sends an emote only to a client that
+## named it. Empty (P0's rooms, 0.4.8): none named, none sent.
+var emotes: Array = []
 ## () -> {position: Vector3, yaw: float, action: String}; read at the send rate.
 var source := Callable()
 ## An OnlineCrowd (or anything with roster / sample / step) that draws the other players.
@@ -119,6 +123,7 @@ func join_message() -> Dictionary:
 	var join := {"t": "join", "outpost": outpost, "at": [spawn_at.x, spawn_at.y]}
 	if not appearance.is_empty(): join.appearance = appearance
 	if layout != "": join.layout = layout
+	if not emotes.is_empty(): join.emotes = emotes.duplicate()
 	return join
 
 ## Leaves the room on purpose (no reconnect, no seat kept); the socket keeps polling until the close completes.
@@ -166,6 +171,13 @@ func fish(state: Dictionary) -> void:
 	m["t"] = "fish"
 	m["epoch"] = epoch
 	_send(m)
+
+## C-394: a fixed emote to the others in the room (the server counts one every 2.75 s at most); false while not joined
+## (the player's own bubble shows all the same: only they see it).
+func emote(kind: String) -> bool:
+	if epoch == 0: return false
+	_send({"t": "emote", "epoch": epoch, "emote": kind})
+	return true
 
 func seat_of(id: int) -> String:
 	return str(members.get(id, {}).get("seat", ""))
@@ -311,6 +323,10 @@ func _message(text: String) -> void:
 			# peer ids as LiveKit identities: "4" (the server sends strings; a number from JSON is a float, never "4.0")
 			voice_blocks.emit((m.get("blocked", []) as Array).map(func(i): return str(int(i)) if (i is float or i is int) else str(i))
 				if m.get("blocked") is Array else [])
+		"emote":
+			var id := int(m.get("id", -1))
+			if int(m.get("epoch", -1)) != epoch or id == self_id or not members.has(id): return
+			emoted.emit(id, str(m.get("emote", "")))
 		"fishing":
 			if int(m.get("epoch", -1)) != epoch: return
 			var states: Array = m.get("members", []) if m.get("members", []) is Array else []

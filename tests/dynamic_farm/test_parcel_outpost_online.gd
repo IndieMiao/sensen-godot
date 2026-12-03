@@ -147,6 +147,7 @@ func _run() -> void:
 		_check(absf(tag.position.y + tag.size.y + RO.NameTags.ABOVE - head.y) < 1.5 and absf(tag.position.x + tag.size.x * 0.5 - head.x) < 1.5,
 			"the tag sits 6 above Leo's head, centred")
 	_check(room.player_tag(1) == null, "no tag over the player")
+	tick = await _emotes(room, o, sent, tick)
 	# C-329 (C-328's V-1257): the names draw over the world prompts (the door's `Map` strip covered a name at the door).
 	var layer: Control = room._player_tags
 	_check(layer.get_index() > room._markers_root.get_index() and layer.get_index() < room._top.get_index() and layer.mouse_filter == Control.MOUSE_FILTER_IGNORE,
@@ -208,6 +209,8 @@ func _run() -> void:
 	_check(room.seat == "", "not seated before the server agrees")
 	if not claim.is_empty(): o._message(JSON.stringify({"t": "result", "seq": claim[-1].seq, "ok": true, "code": ""}))
 	_check(room.seat == STOOL, "seated once the server agrees")
+	var me: Rect2 = room.actor.screen_box(room.cam)
+	_check(not room.emote_tap(me.get_center(), me.get_center(), 10) and not room.emotes.ring_open, "C-394: seated, a tap on oneself opens no emote ring")
 	await _steps(room, 15)
 	_check(absf(room.actor.position.y - room.seat_root_y(STOOL)) < 0.03, "the player is up on the stool")
 	room.p0_joystick(Vector2(1, 0))
@@ -276,6 +279,52 @@ func _run() -> void:
 	_clean()
 	print("PARCEL_OUTPOST_ONLINE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## C-394: the fixed emotes here as at the pier (the pier's test has the rest): the join names them, a tap on one's own figure
+## opens the ring of four over the head, no HUD key; a key goes to the room and shows its bubble over the head; Leo's
+## emote shows over his name tag and his rig hops; a greeting up takes the ring and bubbles down; Back folds the ring.
+func _emotes(room: Node3D, o: P0Online, sent: Array, tick: int) -> int:
+	var Emotes: GDScript = load("res://modules/dynamic_farm/parcel_emotes.gd")
+	_check(o.join_message().get("emotes", []) == Emotes.KINDS, "C-394: the join names the four emotes (%s)" % [o.join_message().get("emotes")])
+	var layer: Control = room.emotes
+	_check(layer != null and layer.get_index() == room._player_tags.get_index() + 1 and layer.get_index() < room._top.get_index(),
+		"the emote layer is over the names, under the top bar")
+	var me: Rect2 = room.actor.screen_box(room.cam)
+	var at := Vector2(me.end.x + 4.0, me.get_center().y)
+	_check(room.emote_tap(at, at, 40) and layer.ring_open, "a tap on one's own figure opens the ring")
+	var head: Vector2 = Emotes.head_of(me)
+	var keys_ok := true
+	for k: String in Emotes.KINDS: keys_ok = keys_ok and layer.key(k).visible and layer.key(k).get_global_rect().end.y <= head.y
+	_check(keys_ok, "… its four keys over the head")
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	layer.key("thumbs_up")._gui_input(up)
+	var told := sent.filter(func(m): return str(m.t) == "emote")
+	_check(told.size() == 1 and told[0].emote == "thumbs_up" and int(told[0].epoch) == 2 and not layer.ring_open and layer.bubble(Emotes.SELF) != null,
+		"Thumbs up goes to the room, its bubble over the head (%s)" % [told])
+	o._message(JSON.stringify({"t": "emote", "epoch": 2, "id": 2, "emote": "heart"}))
+	var hop := [0.0]
+	for i in 10:
+		o._frame(frame(tick + i, 2, [{"id": 2, "x": 0.2, "z": 0.8, "action": "idle", "seq": tick + i}]))
+		await _steps(room, 1)
+		for e in room.crowd.rigs: if int(e.id) == 2: hop[0] = maxf(hop[0], (e.rig as Node3D).position.y)
+	var b: Control = layer.bubble(2)
+	var tag: Control = room.player_tag(2)
+	_check(b != null and b.visible and tag != null and absf(b.get_global_rect().end.y - (tag.get_global_rect().position.y - 6.0)) <= 2.5,
+		"Leo's Heart shows 6 over his name tag")
+	_check(hop[0] > 0.05, "… and his rig hops (%.3f)" % hop[0])
+	room.open_town("market")
+	await _steps(room, 1)
+	_check(not layer.visible and not room.can_emote(), "a greeting up: the bubbles go down with the names, no ring")
+	if is_instance_valid(room.town): room.town.close()
+	await _steps(room, 2)
+	layer.cooldown_left = 0.0
+	me = room.actor.screen_box(room.cam)
+	_check(room.emote_tap(me.get_center(), me.get_center(), 10), "the ring again")
+	_check(room.is_back_navigation_locked() and not layer.ring_open and not room._leaving, "Android Back folds the ring, the room stays")
+	layer.close()
+	return tick + 10
 
 func _clean() -> void:
 	if not DirAccess.dir_exists_absolute(DIR): return
