@@ -42,6 +42,11 @@ var splash_scene: PackedScene
 ## C-359: the landing's white ring's material as its host holds it (landing_ring_material(), the pier's for as long as it
 ## stands), so its shader is not built again at each cast's landing; null: a new one for this cast.
 var ring_material: StandardMaterial3D
+## C-368: the rod's, the line's and every oval's (the float, the reel, its crank, the landed fish) materials and the ovals'
+## sphere as their host holds them (fishing_kit(), the pier's for as long as it stands), so their shaders outlive each cast
+## and are not built again in the next one's first frame; empty: new ones for this cast. The host's line colour is the
+## kit's (`line_color` is not applied to a held line material).
+var kit: Dictionary = {}
 ## The water's own height under the splash (SEN-C-349's handoff: the splash sits at the actual water line); INF: water_y.
 var splash_water_y := INF
 ## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent).
@@ -59,6 +64,11 @@ const FX_SWAY_M := 0.43
 const FX_GAUGE_MARGIN_PX := 4.0
 const Splash = preload("res://assets/dynamic_farm/fishing_splash/fishing_splash.gd")
 const SPLASH_SCENE := "res://assets/dynamic_farm/fishing_splash/fishing_splash.tscn"
+## The ovals' colours by role: the float and its cap, the reel, its drum and crank, the landed fish, its fin and eye.
+const OVAL_COLORS := {"float": Color("fff2d1"), "float_cap": Color("db654f"), "reel": Color("706c52"), "reel_drum": Color("c5aa6d"),
+	"crank": Color("414e44"), "fish": Color("a7c1a5"), "fin": Color("91b8aa"), "eye": Color("233f3d")}
+## C-368: how big each of KitWarm's pieces is (metres): far under a pixel at the pier camera's ~2 cm per pixel.
+const WARM_SCALE := 0.0001
 ## The cast's float meets the water this far into the cast (the white ring's moment).
 const CAST_LANDS_S := 0.85
 const FX_NAMES := {Splash.Effect.WAIT: "wait", Splash.Effect.REEL: "reel", Splash.Effect.BITE: "bite",
@@ -118,6 +128,7 @@ var _fx_at := Vector3.INF
 ## This cast was reeled (playing), so its settling still fights; a missed bite's settling does not.
 var _fx_fought := false
 var _voices: Array[AudioStreamPlayer] = []
+var _built := false
 
 func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Camera3D, obscuring_ui: Array) -> void:
 	panel = value
@@ -139,7 +150,7 @@ func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Came
 	_landing = panel.landing + Vector3.UP * 0.11
 	_prepare_actor()
 	_water = get_parent().find_child(panel.site_id, true, false) as FishingWater
-	_build()
+	if not _built: _build()
 	_frame_camera(1.0)
 	step(0.0)
 
@@ -154,7 +165,7 @@ func configure_remote(state: Dictionary, player: Node3D, avatar: AvatarRig, cam:
 	_landing = Vector3(state.target[0], remote_landing_y, state.target[1])
 	_cast_age = float(state.get("cast_age", 10))
 	_prepare_actor()
-	_build()
+	if not _built: _build()
 	step(0)
 
 func _prepare_actor() -> void:
@@ -173,15 +184,16 @@ func _prepare_actor() -> void:
 func _start_cast() -> void:
 	_cast_age = 0
 
+## C-368: builds its rod, line, float, reel, fish and splash now, ahead of configure() (which then only sets them up):
+## a host can do it in a quiet frame, with this in the tree and hidden, rather than in the cast's own frame (V-1325:
+## 10-25 ms of a phone's main thread). Its properties (kit, float_scale, splash_fx...) must be set first.
+func prebuild() -> void:
+	if not _built: _build()
+
 func _build() -> void:
-	_rod_material = StandardMaterial3D.new()
-	_rod_material.vertex_color_use_as_albedo = true
-	_rod_material.roughness = 0.65
-	_line_material = StandardMaterial3D.new()
-	_line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_line_material.albedo_color = line_color
-	if line_color.a < 1.0: _line_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_line_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_built = true
+	_rod_material = kit.rod if kit.has("rod") else rod_material()
+	_line_material = kit.line if kit.has("line") else line_material(line_color)
 	for spec in [[_rod, _rod_material, "Rod"], [_line, _line_material, "FishingLine"]]:
 		var mesh := MeshInstance3D.new()
 		mesh.name = spec[2]
@@ -192,8 +204,8 @@ func _build() -> void:
 	_bobber = Node3D.new()
 	_bobber.name = "Float"
 	add_child(_bobber)
-	_oval(_bobber, Vector3(0.07, 0.11, 0.07), Vector3.ZERO, Color("fff2d1"))
-	_oval(_bobber, Vector3(0.055, 0.06, 0.055), Vector3(0, 0.075, 0), Color("db654f"))
+	_oval(_bobber, Vector3(0.07, 0.11, 0.07), Vector3.ZERO, "float")
+	_oval(_bobber, Vector3(0.055, 0.06, 0.055), Vector3(0, 0.075, 0), "float_cap")
 	_bobber.scale = Vector3.ONE * float_scale
 	if float_ring:
 		_ring = MeshInstance3D.new()
@@ -212,17 +224,17 @@ func _build() -> void:
 	_reel = Node3D.new()
 	_reel.name = "FishingReel"
 	add_child(_reel)
-	_oval(_reel, Vector3(0.07, 0.045, 0.07), Vector3.ZERO, Color("706c52"))
-	_oval(_reel, Vector3(0.055, 0.05, 0.055), Vector3.ZERO, Color("c5aa6d"))
+	_oval(_reel, Vector3(0.07, 0.045, 0.07), Vector3.ZERO, "reel")
+	_oval(_reel, Vector3(0.055, 0.05, 0.055), Vector3.ZERO, "reel_drum")
 	_crank = Node3D.new()
 	_reel.add_child(_crank)
-	_oval(_crank, Vector3(0.018, 0.025, 0.018), Vector3(0.035, 0.09, 0), Color("414e44"))
+	_oval(_crank, Vector3(0.018, 0.025, 0.018), Vector3(0.035, 0.09, 0), "crank")
 	_catch = Node3D.new()
 	_catch.name = "LandedFish"
 	add_child(_catch)
-	_catch_material = _oval(_catch, Vector3(0.23, 0.10, 0.07), Vector3.ZERO, Color("a7c1a5")).material_override
-	_oval(_catch, Vector3(0.07, 0.13, 0.045), Vector3(0.24, 0, 0), Color("91b8aa"))
-	_oval(_catch, Vector3.ONE * 0.018, Vector3(-0.14, 0.025, 0.065), Color("233f3d"))
+	_catch_material = _oval(_catch, Vector3(0.23, 0.10, 0.07), Vector3.ZERO, "fish").material_override
+	_oval(_catch, Vector3(0.07, 0.13, 0.045), Vector3(0.24, 0, 0), "fin")
+	_oval(_catch, Vector3.ONE * 0.018, Vector3(-0.14, 0.025, 0.065), "eye")
 	_catch.hide()
 	_splash = MeshInstance3D.new()
 	var torus := TorusMesh.new()
@@ -255,19 +267,203 @@ static func landing_ring_material() -> StandardMaterial3D:
 	material.albedo_color = Color("e6f4e5")
 	return material
 
-func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, color: Color) -> MeshInstance3D:
-	var mesh := MeshInstance3D.new()
+## C-381: everything the kit's materials set on a new StandardMaterial3D (rod_material, line_material, oval_material
+## are made from these and their colour alone): with the engine, they decide the shaders the kit builds. kit_digest()
+## reads them, so a changed kit has another digest (test_parcel_pier_splash checks the materials have nothing else).
+const ROD_LOOK := {"vertex_color_use_as_albedo": true, "roughness": 0.65}
+const LINE_LOOK := {"shading_mode": BaseMaterial3D.SHADING_MODE_UNSHADED, "cull_mode": BaseMaterial3D.CULL_DISABLED}
+const OVAL_LOOK := {"roughness": 0.65}
+
+## C-368: the rod's material (its colours are the mesh's).
+static func rod_material() -> StandardMaterial3D:
+	return _material(ROD_LOOK)
+
+## C-368: the line's material, in `color`.
+static func line_material(color: Color) -> StandardMaterial3D:
+	return _material(line_look(color))
+
+## C-368: an oval's material in `color`. (Not the rod's shader with white vertex colours: under GL Compatibility
+## GlesAlbedo swaps every vertex-coloured StandardMaterial3D for a matte one, which would change the ovals' look.)
+static func oval_material(color: Color) -> StandardMaterial3D:
+	return _material(oval_look(color))
+
+## C-381: the line's material's settings in `color` (an opaque line has no transparency).
+static func line_look(color: Color) -> Dictionary:
+	var look := LINE_LOOK.duplicate()
+	look["albedo_color"] = color
+	if color.a < 1.0: look["transparency"] = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return look
+
+## C-381: an oval's material's settings in `color`.
+static func oval_look(color: Color) -> Dictionary:
+	var look := OVAL_LOOK.duplicate()
+	look["albedo_color"] = color
+	return look
+
+## C-381: the kit a host holds with its line in `line` (fishing_kit), as its materials' settings and the steps KitWarm
+## draws it in (each step's pieces and shadow pass): what decides the shaders its drawing builds, besides the engine.
+static func kit_looks(line: Color) -> Dictionary:
+	var ovals := {}
+	for role: String in OVAL_COLORS: ovals[role] = oval_look(OVAL_COLORS[role])
+	return {"rod": ROD_LOOK, "line": line_look(line), "ovals": ovals, "steps": KitWarm.STEPS}
+
+## C-381: a short digest of `looks` (kit_looks): another kit (a material's setting, a colour or a step changed) has
+## another one.
+static func digest_of(looks: Dictionary) -> String:
+	return var_to_str(looks).sha256_text().substr(0, 16)
+
+## C-381: the digest of the kit a host holds with its line in `line` (parcel_pier's kit_warm_key).
+static func kit_digest(line: Color) -> String:
+	return digest_of(kit_looks(line))
+
+static func _material(look: Dictionary) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	for property: String in look: material.set(property, look[property])
+	return material
+
+## C-368: the sphere every oval is scaled from.
+static func oval_mesh() -> SphereMesh:
 	var sphere := SphereMesh.new()
 	sphere.radius = 1
 	sphere.height = 2
 	sphere.radial_segments = 12
 	sphere.rings = 6
-	mesh.mesh = sphere
+	return sphere
+
+## C-368: everything a cast builds its rod, line and ovals from, for a host to hold across casts (`kit`): the same
+## materials and sphere a cast makes for itself, the line in `line` (the host's `line_color`).
+static func fishing_kit(line: Color) -> Dictionary:
+	var kit := {}
+	complete_kit(kit, line)
+	return kit
+
+## C-368: the kit's parts, in the order KitWarm draws them: "rod" (its material), "ovals" (every oval's material and
+## their sphere), "line" (its material).
+const KIT_PARTS: Array[String] = ["rod", "ovals", "line"]
+
+## C-368 (V-1347): adds `part` (KIT_PARTS) to `kit` unless it has it already: its materials are made only now, so a host
+## that builds its kit part by part after its way in makes (and, under Forward Mobile, compiles) nothing in those frames.
+static func add_kit_part(kit: Dictionary, part: String, line: Color) -> void:
+	match part:
+		"rod":
+			if not kit.has("rod"): kit["rod"] = rod_material()
+		"line":
+			if not kit.has("line"): kit["line"] = line_material(line)
+		"ovals":
+			if kit.has("ovals"): return
+			var ovals := {}
+			for role: String in OVAL_COLORS: ovals[role] = oval_material(OVAL_COLORS[role])
+			kit["ovals"] = ovals
+			kit["sphere"] = oval_mesh()
+
+## C-368: every part `kit` still lacks (a cast is about to be built from it).
+static func complete_kit(kit: Dictionary, line: Color) -> void:
+	for part in KIT_PARTS: add_kit_part(kit, part, line)
+
+## C-368: draws a kit's materials in front of the camera it is put under, one shader pass at a time, as a cast draws
+## them (the rod, with colours and normals; every oval on the kit's sphere, then one casting only its shadow; the line),
+## so a renderer that builds a shader on its first draw has them before the first cast; then it goes.
+## V-1347: it holds nothing until its host starts it (start(), once the host is ready): each step then makes its part of
+## the kit (add_kit_part, unless the host has needed it meanwhile) and its pieces in its own frame, `gap` frames apart.
+## Q-619: or every step at once (draw_now(), a hot host's way in); a cast waiting for it draws the rest one a frame (hurry()).
+## Unseen: each piece is WARM_SCALE across.
+class KitWarm extends Node3D:
+	## The steps: [kit part, pieces' shadow casting] (the ovals' shadow pass apart from their colour pass).
+	const STEPS := [["rod", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF], ["ovals", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF],
+		["ovals", GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY], ["line", GeometryInstance3D.SHADOW_CASTING_SETTING_OFF]]
+	## Every step drawn (a gap after the last), just before it goes.
+	signal finished
+	## The host's kit (filled in place) and its line colour.
+	var kit: Dictionary = {}
+	var line := Color.BLACK
+	var active := false
+	var gap := 1
+	## Steps drawn so far.
+	var step := 0
+	## Every step drawn and finished said (it goes then).
+	var done := false
+	var _wait := 0
+	func _init(kit_held: Dictionary = {}, line_color := Color.BLACK) -> void:
+		name = "FishingKitWarm"
+		kit = kit_held
+		line = line_color
+	func start() -> void:
+		if active: return
+		active = true
+		_wait = gap
+	## C-368 (Q-619): every step at once, in this frame (a host's way in, when the shaders are known to be built quickly:
+	## its own frame then draws them); it goes a frame later, saying finished.
+	func draw_now() -> void:
+		for s in STEPS:
+			FishingPresentation.add_kit_part(kit, s[0], line)
+			for piece in pieces(s[0], int(s[1])): add_child(piece)
+		step = STEPS.size()
+		active = true
+		_wait = 1
+	## C-368 (Q-619): the steps still to draw (a cast is waiting for them), one a frame from now on.
+	func hurry() -> int:
+		active = true
+		gap = 1
+		_wait = 0
+		return STEPS.size() - step
+	func _process(_dt: float) -> void:
+		if not active: return
+		if _wait > 0:
+			_wait -= 1
+			return
+		if step >= STEPS.size():
+			done = true
+			finished.emit()
+			queue_free()
+			active = false
+			return
+		var part: String = STEPS[step][0]
+		FishingPresentation.add_kit_part(kit, part, line)
+		for piece in pieces(part, int(STEPS[step][1])): add_child(piece)
+		step += 1
+		_wait = gap - 1
+	## A step's pieces, shown: the rod's and the line's on a triangle of their own; the ovals' on the kit's sphere, every
+	## one for their colour pass, one for their shadow pass.
+	func pieces(part: String, shadow: int) -> Array[MeshInstance3D]:
+		var out: Array[MeshInstance3D] = []
+		match part:
+			"rod":
+				var rod := ImmediateMesh.new()
+				rod.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
+					rod.surface_set_color(Color("b88a51"))
+					rod.surface_set_normal(Vector3.BACK)
+					rod.surface_add_vertex(v)
+				rod.surface_end()
+				out.append(_piece(rod, kit.rod, "Rod", shadow))
+			"line":
+				var tri := ImmediateMesh.new()
+				tri.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+				for v in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]: tri.surface_add_vertex(v)
+				tri.surface_end()
+				out.append(_piece(tri, kit.line, "FishingLine", shadow))
+			"ovals":
+				if shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+					out.append(_piece(kit.sphere, kit.ovals.values()[0], "OvalShadow", shadow))
+				else:
+					for role: String in kit.ovals: out.append(_piece(kit.sphere, kit.ovals[role], role, shadow))
+		return out
+	func _piece(mesh: Mesh, material: Material, piece_name: String, shadow: int) -> MeshInstance3D:
+		var piece := MeshInstance3D.new()
+		piece.name = piece_name
+		piece.mesh = mesh
+		piece.material_override = material
+		piece.scale = Vector3.ONE * FishingPresentation.WARM_SCALE
+		piece.cast_shadow = shadow as GeometryInstance3D.ShadowCastingSetting
+		return piece
+
+func _oval(parent: Node3D, radii: Vector3, position_at: Vector3, role: String) -> MeshInstance3D:
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = kit.sphere if kit.has("sphere") else oval_mesh()
 	mesh.scale = radii
 	mesh.position = position_at
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.65
+	var material: StandardMaterial3D = kit.ovals[role] if kit.has("ovals") else oval_material(OVAL_COLORS[role])
+	material.albedo_color = OVAL_COLORS[role]   # a held fish's body keeps the last catch's tier colour till now
 	mesh.material_override = material
 	parent.add_child(mesh)
 	return mesh

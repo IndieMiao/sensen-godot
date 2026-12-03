@@ -71,6 +71,31 @@ func test_roster_feeds_the_crowd_without_ourselves_and_frames_skip_us() -> void:
 	online._message(JSON.stringify({"t": "left", "id": 4, "count": 1}))
 	assert_bool(crowd.rosters[-1].is_empty()).is_true()
 
+## C-380 (the pier's V-1346: a player who never left was gone for about 17 s): in a join, only their `left` takes a member
+## out. The join's own roster is the whole room; a later one (the server sends none) adds and updates, drops nobody; a
+## new join's roster is the whole room again.
+func test_no_member_is_dropped_without_their_left() -> void:
+	var said := []
+	online.roster_changed.connect(func(): said.append(online.members.size()))
+	_join(3, 1)
+	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [{"id": 1, "player": "me-000001", "seat": ""}, {"id": 4, "player": "them-00004", "seat": ""}]}))
+	online._message(JSON.stringify({"t": "peer", "count": 3, "member": {"id": 5, "player": "kai-000005", "seat": ""}}))
+	assert_array(online.members.keys()).contains_exactly_in_any_order([1, 4, 5])
+	online._message(JSON.stringify({"t": "roster", "count": 1, "members": [{"id": 1, "player": "me-000001", "seat": ""}]}))
+	assert_array(online.members.keys()).contains_exactly_in_any_order([1, 4, 5])
+	assert_array(crowd.rosters[-1].keys()).contains_exactly_in_any_order([4, 5])
+	online._message(JSON.stringify({"t": "peer", "count": 3, "member": null}))   # nothing to add: nothing changes
+	assert_array(online.members.keys()).contains_exactly_in_any_order([1, 4, 5])
+	online._frame(_fixture())   # a frame without someone is no leave either
+	assert_array(online.members.keys()).contains_exactly_in_any_order([1, 4, 5])
+	online._message(JSON.stringify({"t": "left", "id": 5, "count": 2}))
+	assert_array(online.members.keys()).contains_exactly_in_any_order([1, 4])
+	assert_array(crowd.rosters[-1].keys()).is_equal([4])
+	_join(4, 2, 2)   # another layer: its roster is the room
+	online._message(JSON.stringify({"t": "roster", "count": 1, "members": [{"id": 2, "player": "me-000001", "seat": ""}]}))
+	assert_array(online.members.keys()).is_equal([2])
+	assert_array(said).is_equal([2, 3, 3, 2, 1])
+
 ## SGODOT-218: the join names the kit drawn there (the market plaza's own instances); none set, the join is as before.
 func test_the_join_names_the_kit_drawn_there() -> void:
 	online.outpost = "sh_market_1"

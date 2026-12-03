@@ -11,8 +11,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier.gd"
 ##                    one without a name; none over the player), the crowd's own Label3D names off, the names over the
 ##                    pier's world hints and under its bar; the shared people pill left of the place chip, 8 apart on its
 ##                    row, counts the layer, the player too; its tap opens SEN-C-330's people drawer (Back closes it), a
-##                    tap on another's figure their name card; one leaving goes; the safety layer takes a scene tap
-##                    first and is closed once the pier is left;
+##                    tap on another's figure their name card, its drawer over the gesture bar (C-380); one leaving
+##                    goes, and only with their `left` (C-380); the safety layer takes a scene tap first and is closed
+##                    once the pier is left;
 ##   their lines      another's cast, reel and catch drawn on their float and line at the pier's bay (not the P0 pond's
 ##                    0.11), with the pier's float and ink line;
 ##   our line         a cast, the bite, the reel (its hold and fish) and the catch go to the room as the panel moves, the
@@ -97,7 +98,13 @@ func _connection_checks() -> void:
 	_check(RoomOnline.can_join(client) and o.url == "wss://farm.sensenjoy.cn/dynamicfarm/v1/parcels/online", "the room's address is the API's /parcels/online, wss: %s" % o.url)
 	_check(o.handshake_headers() == PackedStringArray(["authorization: Bearer tok-123"]),
 		"the handshake carries the sign-in token alone, no x-p0-* header: %s" % [o.handshake_headers()])
+	_check(o.trace == "PARCEL_ROOM", "C-380: the room logs who comes and goes, ids only, under PARCEL_ROOM (%s)" % o.trace)
 	o.free()
+	# C-380 (V-1345): the gesture bar's inset in HUD units: 132 of 2400 device px at the bottom is 44 of an 800 high HUD.
+	_check(is_equal_approx(RoomOnline.bottom_inset(Rect2i(0, 96, 1080, 2172), Vector2i(1080, 2400), 800.0), 44.0)
+		and RoomOnline.bottom_inset(Rect2i(0, 0, 1080, 2400), Vector2i(1080, 2400), 800.0) == 0.0
+		and RoomOnline.bottom_inset(Rect2i(), Vector2i(1080, 2400), 800.0) == 0.0,
+		"the safe area's bottom inset, in the HUD's units (none reported: none)")
 	var remote: Node3D = (load(SCENE) as PackedScene).instantiate()
 	remote.setup({"store": RemoteStore.new(client, PARCEL, "r8"), "parcel_id": PARCEL})
 	var local: Node3D = (load(SCENE) as PackedScene).instantiate()
@@ -111,6 +118,7 @@ func _connection_checks() -> void:
 	var headers := p0.handshake_headers()
 	_check(headers.has("x-p0-player: p0-player") and headers.has("x-p0-key: key") and not Array(headers).any(func(h: String) -> bool: return h.begins_with("authorization")),
 		"P0's handshake is as it was: %s" % [headers])
+	_check(p0.trace == "", "P0's rooms log nothing")
 	_check(P0Online.ws_url("http://127.0.0.1:3110/v1") == "ws://127.0.0.1:3110/v1/p0/online", "P0's address is as it was")
 	p0.free()
 
@@ -165,6 +173,10 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	var layer: Control = pier.safety
 	_check(layer != null and layer.name == "RoomSafety" and not layer.stack.is_empty() and layer.rows().size() == 2 and layer._title().begins_with("Aquatic Park"),
 		"… which opens SEN-C-330's people drawer over the pier: %s" % [layer._title() if layer else null])
+	var view_h: float = pier.get_viewport().get_visible_rect().size.y
+	_check(layer != null and is_equal_approx(layer.safe_bottom, RoomOnline.safe_bottom(view_h)) and layer.people != null
+		and is_equal_approx(layer.people.safe_bottom, layer.safe_bottom),
+		"C-380: the drawer keeps its last row over the gesture bar, as Washington Square's (%s)" % [layer.safe_bottom if layer else null])
 	_check(pier.is_back_navigation_locked() and layer.stack.is_empty() and not pier._leaving, "Android Back closes the drawer, not the pier")
 	_check(pier.world_hints.get_index() < pier.player_tags.get_index() and pier.player_tags.get_index() < pier._top.get_index()
 		and pier.wait_spinner.get_parent() == pier.world_hints, "the names draw over the world hints (the read's spinner, the catch's line) and under the bar")
@@ -212,6 +224,13 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 		await process_frame
 	_check(_tag_of(pier, 3) == "" and _tag_of(pier, 4) == "" and not pier.crowd.actors.has(3) and chip.count_label.text == "2",
 		"the ones who leave go, their names with them (%s)" % chip.count_label.text)
+	# C-380 (V-1346): only their `left` takes someone out — a roster missing Mia, or frames without her, are no leave.
+	room.say({"t": "roster", "count": 1, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"}]})
+	for i in 3:
+		room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}]))
+		await process_frame
+	_check(chip.count_label.text == "2" and pier.crowd.actors.has(2) and _tag_of(pier, 2) == "Mia",
+		"no `left` for Mia: she stays, the pill at 2 (%s)" % chip.count_label.text)
 
 ## The name shown over `id` ("" none).
 func _tag_of(pier: Node3D, id: int) -> String:

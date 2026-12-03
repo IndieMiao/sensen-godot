@@ -17,11 +17,14 @@ extends RefCounted
 ##
 ## A space with the room also leaves one hook for SEN-C-330's safety layer (Block / Report): `safety`, an object with
 ## pick(screen: Vector2) -> bool (a tap it took, e.g. on another player for the name card) and close() (the space is
-## left). See parcel_outpost.gd (tap_scene, leave).
+## left). See parcel_outpost.gd (tap_scene, leave). Its drawers sit over the system's gesture bar: safe_bottom(view_h)
+## (C-380), set on the layer as it is attached.
 
 const PATH := "/parcels/online"
 const PERSON := preload("res://assets/ui/kit_icons/count_person.svg")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
+## C-380: the rooms' log lines (P0Online.trace), so a roster that loses someone on a device can be read back from logcat.
+const TRACE := "PARCEL_ROOM"
 
 ## A P0Online for one of the dynamic farm's rooms, signed in as `client` (its base_url and token).
 static func connection(client: ApiClient) -> P0Online:
@@ -29,6 +32,7 @@ static func connection(client: ApiClient) -> P0Online:
 	o.url = P0Online.ws_url(client.base_url, PATH)
 	o.bearer = client.token
 	o.appearance = OnlineAppearance.payload(Avatar.load_outfit())
+	o.trace = TRACE
 	return o
 
 ## Whether `client` can join a room: signed in (a token). Local packages without an account stay alone.
@@ -38,6 +42,15 @@ static func can_join(client: ApiClient) -> bool:
 ## How many are in the layer `o` is in, the player included (q(289)); 0 while not joined.
 static func people_count(o: P0Online) -> int:
 	return o.members.size() if o != null and o.epoch > 0 else 0
+
+## C-380 (V-1345): the system's bottom inset (a gesture bar) in a room's HUD units, `view_h` high: the safety layer's
+## drawers (the people drawer, the report form) keep their last row over it, in every room alike.
+static func safe_bottom(view_h: float) -> float:
+	return bottom_inset(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(), view_h)
+
+static func bottom_inset(safe: Rect2i, win: Vector2i, view_h: float) -> float:
+	if win.y <= 0 or safe.size.y <= 0: return 0.0
+	return maxf(0.0, float(win.y - safe.end.y)) * view_h / float(win.y)
 
 ## The people pill (D-819): 30 high, at least 52 wide, the place chip's glass; hidden until a count over 0.
 class PeoplePill extends PanelContainer:
