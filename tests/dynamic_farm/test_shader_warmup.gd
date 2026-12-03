@@ -9,7 +9,9 @@ extends SceneTree
 ## frame) and keeps them; a repeated start does
 ## nothing; the host opening the parcel starts it and waits for it before building the parcel. C-377: then it reads the
 ## botanicals' model ahead (dropped), starts the pipelines of the parcel's first looks for the parcel's MSAA, and sets the
-## project's MSAA setting back.
+## project's MSAA setting back. C-400: a start that made them then seals them (a RenderingServer material each, so the
+## engine writes their compiles to its shader cache), one a frame once their compiles are done, and only then says it made
+## them all.
 ## Loaded at run time: the scene's scripts use autoloads a preload here would compile before.
 const HOST := "res://scenes/dynamic_farm/dynamic_farm_host.tscn"
 const ART_FOLDERS := ["res://assets/farm/art", "res://assets/dynamic_farm"]
@@ -135,6 +137,10 @@ func _run() -> void:
 	_check(not warmup.pending() and warmup._made.is_empty(), "nothing made before it is started")
 	warmup.made_file = "user://test_shader_warmup_made_%d.cfg" % Time.get_ticks_usec()
 	_check(not warmup.made_before(), "no start has made them all yet")
+	var unsealed := ConfigFile.new()
+	unsealed.set_value("warmup", "made", warmup._made_key().trim_suffix(" " + warmup.MADE_VERSION))
+	unsealed.save(warmup.made_file)
+	_check(not warmup.made_before(), "nor has one before C-400, which did not seal them")
 	var msaa_setting = ProjectSettings.get_setting(warmup.MSAA_SETTING)
 	var root_msaa := root.msaa_3d
 	var hold := Semaphore.new()
@@ -191,6 +197,25 @@ func _run() -> void:
 		"then the first looks' pipelines started, the MSAA setting its own again")
 	_check(not read_early and warmup._read == 2, "the botanicals' model read ahead once the shaders were made, not before")
 	_check(not built_early, "the host builds the parcel only once all are made")
+	# C-400: then sealed, one a frame, each SEAL_AFTER_MS after its compiles were taken up (the gate after it done); the
+	# made file only once all are.
+	_check(warmup.sealing() and not warmup.made_before(), "then sealing, not yet said to have made them all")
+	_check(warmup._taken.size() == warmup.count(), "each one's compiles taken up once (%d)" % warmup._taken.size())
+	var sealed := [warmup._seal]
+	var sealed_at := []
+	while warmup.sealing() and sealed.size() < 3000:
+		await process_frame
+		if warmup._seal > sealed.back(): sealed_at.append(Time.get_ticks_msec() - warmup._taken[warmup._seal - 1])
+		sealed.append(warmup._seal)
+	var seal_steps := range(1, sealed.size()).map(func(i: int) -> int: return sealed[i] - sealed[i - 1])
+	_check(warmup._seal == warmup.count() and seal_steps.all(func(step: int) -> bool: return step == 0 or step == 1),
+		"sealed one a frame (%d)" % warmup._seal)
+	_check(sealed_at.all(func(ms: int) -> bool: return ms >= warmup.seal_after_ms),
+		"each %d ms or more after its compiles were taken up (%s)" % [warmup.seal_after_ms, str(sealed_at.slice(0, 5))])
+	_check(warmup._sealed.size() == warmup.SHADERS.size() and range(warmup._sealed.size()).all(func(i: int) -> bool:
+			return (warmup._sealed[i] as ShaderMaterial).shader == warmup._made[warmup.order().find(warmup.SHADERS[i])]),
+		"each .gdshader file sealed by a material of its own, kept")
+	_check(not warmup.sealing() and warmup.made_before(), "then said to have made them all")
 	var deadline := Time.get_ticks_msec() + 30000
 	while (host._state != "ready" or host._view_loading()) and Time.get_ticks_msec() < deadline: await process_frame
 	_check(host._state == "ready" and is_instance_valid(host._view) and host._view.has_node("ParcelFarming"),
@@ -289,6 +314,9 @@ func _run() -> void:
 	warmup._rids.clear()
 	warmup._read = 0
 	warmup._piped = false
+	warmup._taken.clear()
+	warmup._sealed.clear()
+	warmup._seal = 0
 	busy.clear()
 	for i in OS.get_processor_count(): busy.append(WorkerThreadPool.add_task(hold.wait, true))
 	warmup.start()
@@ -304,6 +332,8 @@ func _run() -> void:
 		if warmup._read == 1: read_later = true
 	_check(warmup.done() and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting, "and is done")
 	_check(not read_later and warmup._read == 2, "without reading the botanicals' model ahead (the farm's load reads it)")
+	_check(not warmup.sealing() and warmup._seal == 0 and warmup._taken.is_empty(),
+		"nor seals them (their compiles came from the shader cache)")
 	DirAccess.remove_absolute(warmup.made_file)
 
 	# Started again, nothing more.
