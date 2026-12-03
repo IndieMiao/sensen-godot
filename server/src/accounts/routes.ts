@@ -45,6 +45,8 @@ export interface AccountRouteDeps {
    * parcel_claims / parcel_reclaims 已在删号事务里随 players 级联删除，这里对它是空操作。
    */
   afterDelete?: (playerId: string) => Promise<void>;
+  /** 改昵称保存成功后（C-396）：已在联机房间里的人，同房的人马上看到新昵称。 */
+  renamed?: (playerId: string, name: string | null) => Promise<void>;
   log?: (line: string) => void;
   /** Sign in with Apple；不配则 /v1/auth/apple 回 503。 */
   apple?: Omit<AppleVerifyOptions, 'now'>;
@@ -406,6 +408,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     const parsed = parseProfile(req.body, deps.now(), { blocklist, current: me.user.display_name });
     if (!parsed.ok) return reply.code(400).send({ code: parsed.code, server_time: deps.now() });
     await deps.store.updateUserProfile(me.user.id, parsed.profile);
+    if (parsed.profile.display_name !== me.user.display_name) await deps.renamed?.(me.player.id, parsed.profile.display_name);
     return reply.send({ ...userView({ ...me.user, ...parsed.profile }, me.player, deps.now()), server_time: deps.now() });
   });
 
