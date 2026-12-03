@@ -144,7 +144,12 @@ func warm_cjk_fallback() -> bool:
 	_cjk_warm = WorkerThreadPool.add_task(_lay_out_cjk.bind(rids, TranslationServer.get_locale()), false, "CJK fallback warm-up")
 	return true
 
+## C-377: the system's font list first, outside the text server. Shaping holds the text server's lock for as long as it
+## takes, and the first fallback reads the system's font list (on vivo V2121A 1.2 s, a JNI file check per font), so a
+## tap in that time had the main thread wait for it: Loading's theme or labels, the entry page frozen 1.0–1.5 s. The
+## list read here, each shaping below holds the lock about 20 ms.
 static func _lay_out_cjk(rids: Array, language: String) -> void:
+	OS.get_system_fonts()
 	var ts := TextServerManager.get_primary_interface()
 	for font_rids in rids:
 		var shaped := ts.create_shaped_text()

@@ -1002,3 +1002,13 @@ func test_journey_chinese_reads_the_system_chinese_font_on_a_worker_once() -> vo
 	assert_int(Localization._cjk_warm).is_equal(-2)   # waited for and done
 	assert_array(Localization._cjk_warm_fonts).is_empty()
 	assert_bool(Localization.is_processing()).is_false()
+
+## C-377: the warm-up reads the system's font list before it shapes, outside the text server's lock (a phone's 1.2 s
+## read under it froze a tap's Loading layer), and only then shapes in the three weights.
+func test_cjk_warm_up_reads_the_font_list_before_it_shapes() -> void:
+	var source := FileAccess.get_file_as_string("res://modules/ui/localization.gd")
+	var body := source.substr(source.find("static func _lay_out_cjk("))
+	body = body.substr(0, body.find("\nfunc "))
+	var listed := body.find("OS.get_system_fonts()")
+	assert_int(listed).is_greater(0)
+	assert_int(body.find("shaped_text_shape(")).is_greater(listed)
