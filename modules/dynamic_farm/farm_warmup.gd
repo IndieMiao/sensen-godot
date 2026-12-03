@@ -25,10 +25,11 @@ extends RefCounted
 ## get_shader_rid, with no RenderingServer material to update; it shows the code only in the editor). The ground's shader
 ## comes first, then the materials (the layout's models and meshes build with them, possibly while the map's warm-up still
 ## runs), then the other shaders.
-## C-377: not after a start that made them all (MADE, this engine and this list): their compiles are read from the
+## C-377: not after a start that made them all (made_file: this engine and this list): their compiles are read from the
 ## shader cache then, nothing piles up, and the gate only held the steps back behind the pool's other start-up work (a
 ## phone's later start: the 35 over 5.3 s against 1.6 s ungated, the last ones into the farm's load, which came up
-## 0.9 s later). Then they are made one a frame, as before.
+## 0.9 s later). Then they are made one a frame, as before, and READ_AHEAD is not read: made by then, it was read beside
+## the farm's load (a tap at 3 s: 4.2–4.6 s against 1.1 s alone), which came up 1.8 s later.
 ## C-377 (a phone's Mali-G77): then the pipelines of the parcel's first looks (PIPELINES). A frame draws a mesh with the
 ## pipeline for its material's shader, its vertex layout and the frame's buffers (their MSAA among them), and waits for it
 ## if it is not built yet. The engine starts building one on its worker pool as a mesh is made with a material, or put in
@@ -132,7 +133,7 @@ static var _made: Array[Resource] = []
 static var _rids: Array[RID] = []
 static var _step := Callable()
 static var _gate := -1
-## C-377: READ_AHEAD not asked for yet (0), being read on the loader's threads (1), read or not readable (2); the first
+## C-377: READ_AHEAD not asked for yet (0), being read on the loader's threads (1), read, not readable or not read (2); the first
 ## looks' pipelines started; the MSAA setting's own value while the renderer is aimed at the parcel's.
 static var _read := 0
 static var _piped := false
@@ -218,7 +219,7 @@ static func _queued() -> void:
 ## aims at the parcel's MSAA (from the frame after it is set); true once started.
 static func _pipe() -> bool:
 	if _read == 0:
-		_read = 1 if ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
+		_read = 1 if _gated and ResourceLoader.load_threaded_request(READ_AHEAD) == OK else 2
 		return false
 	if _read == 1:
 		if ResourceLoader.load_threaded_get_status(READ_AHEAD) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false

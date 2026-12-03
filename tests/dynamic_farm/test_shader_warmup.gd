@@ -248,7 +248,7 @@ func _run() -> void:
 		"and every warm-up shader is one the parcel loads (%d; unused %s)" % [parcel_shaders.size(), str(shaders_unused)])
 
 	# C-377: a later start (that one made them all: their compiles come from the shader cache) does not wait for the pool,
-	# one a frame with every thread held.
+	# one a frame with every thread held, nor reads the botanicals' model ahead.
 	_check(warmup.made_before(), "the start that made them all says so")
 	warmup._made.clear()
 	warmup._rids.clear()
@@ -262,10 +262,13 @@ func _run() -> void:
 	for task in busy: hold.post()
 	for task in busy: WorkerThreadPool.wait_for_task_completion(task)
 	var frames := 0
+	var read_later := false
 	while warmup.pending() and frames < 600:
 		await process_frame
 		frames += 1
+		if warmup._read == 1: read_later = true
 	_check(warmup.done() and ProjectSettings.get_setting(warmup.MSAA_SETTING) == msaa_setting, "and is done")
+	_check(not read_later and warmup._read == 2, "without reading the botanicals' model ahead (the farm's load reads it)")
 	DirAccess.remove_absolute(warmup.made_file)
 
 	# Started again, nothing more.
