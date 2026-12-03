@@ -196,3 +196,18 @@ func test_a_new_connection_waits_a_full_period_for_its_ping() -> void:
 	t.ms = 19000
 	online._tick(0.1)
 	assert_int(sent.filter(func(m): return m.t == "ping").size()).is_equal(1)
+
+## C-391: the server takes a visitor out of a farm's room (`departed`, C-390): the room stops for good, no reconnect.
+func test_departed_stops_the_room_for_good() -> void:
+	online.outpost = "df-farm:sf:p-3512001"
+	online._stopped = false
+	_join()
+	online._message(JSON.stringify({"t": "roster", "members": [{"id": 1, "player": "a"}, {"id": 2, "player": "b"}]}))
+	var codes: Array = []
+	online.departed.connect(func(code: String): codes.append(code))
+	online._message(JSON.stringify({"t": "departed", "code": "VISIT_ENDED"}))
+	assert_array(codes).is_equal(["VISIT_ENDED"])
+	assert_bool(online._stopped).is_true()
+	assert_int(online.epoch).is_equal(0)
+	assert_dict(online.members).is_empty()
+	assert_float(online._retry_left).is_less(0.0)

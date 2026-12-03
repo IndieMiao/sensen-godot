@@ -40,6 +40,13 @@ extends Control
 ## glass key as My home (LOCK-24: its look only; where it is and what it does are unchanged).
 ## C-314 (SEN-C-303#3, docs/plans/C-314.md): tilted, every claimed parcel the server sent a C-312 `mini` for stands as a
 ## miniature of its farm (the C-313 parts) in place of its 3D building; nothing changes flat, nor for parcels nobody owns.
+## C-391 (SEN-C-305 §2.3; C-327 D-819 4A, 4B, 4F; the server SEN-C-390): signed in, in a package that enters one's own
+## farm, another player's parcel card has `Visit farm` in place of `Preview in 3D`. The server decides on the tap
+## (parcel_visit.gd view(): the farm as a visitor sees it): let in, the farm opens read only and joins its room
+## (dynamic_farm.gd `visit`); full, the map stays and says `<owner>'s farm is full · try again later`; visits off or a
+## block between the two (one answer), `Can't visit this farm right now`, and that card offers `Preview in 3D` for
+## VISIT_REFUSED_MS. The key shows • • • while the server answers. Back from a visit the room ended (`The visit has
+## ended`) or refused at its door, the map says so once (parcel_visit.gd notice).
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
@@ -60,6 +67,9 @@ const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
 const ROOM := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const TownEntry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const MapTravel := preload("res://scenes/dynamic_farm/map_travel.gd")
+const Visit := preload("res://modules/dynamic_farm/parcel_visit.gd")
+## C-391: a card the server just answered "can't visit" for offers `Preview in 3D` this long (ms), then Visit farm again.
+const VISIT_REFUSED_MS := 60000
 ## The Washington Square pin's place in the avatar's trips (C-188).
 const TOWN := "town"
 ## C-232: the Aquatic Park pier's pin (town_entry.gd pier()), its 3D space and its place in the trips.
@@ -172,6 +182,15 @@ var _claim_toast: PanelContainer
 var _claim_note: Label
 var _open: Button
 var _claim: Button
+## C-391: `Visit farm` on another player's parcel; the parcel whose visit the server is answering (""); the view it let
+## in, until its farm opens; parcels it refused (id → msec).
+var _visit_key: Button
+var _visit_asking := ""
+var _visit_view := {}
+var _visit_refused := {}
+var _toasts: ToastLayer
+## Tests: the visit's server answer (parcel_visit.gd `request`: (path) -> {ok, status, json}); unset, the server's.
+var visit_request := Callable()
 var _confirm: Control
 var _enter: Button
 var _reselect: Button
@@ -483,6 +502,9 @@ func _build_ui() -> void:
 		_close_celebration)
 	# Under the place pins and the panels: added last and moved to the bottom of the HUD.
 	_marker = FirstHomeMarker.new(); _hud.add_child(_marker); _hud.move_child(_marker, 0)
+	# C-391: the visit's answers (full, can't visit, ended) over the bottom card, as the rooms' toasts.
+	_toasts = ToastLayer.new(); _toasts.name = "Toasts"; _toasts.theme = UiKit.theme(); _hud.add_child(_toasts)
+	_toasts.anchor_above(_bottom)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
@@ -521,6 +543,8 @@ func _build_card() -> void:
 	MapUi.set_icon(_claim, load(HOME_ICON), 18); _claim.hide(); _claim.pressed.connect(_ask_claim); actions.add_child(_claim)
 	_enter = MapUi.command("Enter my farm", UiTokens.BUTTON_CMD_PRIMARY); _enter.name = "EnterFarm"
 	_enter.hide(); _enter.pressed.connect(_enter_farm); actions.add_child(_enter)
+	_visit_key = MapUi.command(Visit.VISIT_FARM, UiTokens.BUTTON_CMD_PRIMARY); _visit_key.name = "VisitFarm"
+	_visit_key.hide(); _visit_key.pressed.connect(_visit); actions.add_child(_visit_key)
 	_open = MapUi.command("Preview in 3D", UiTokens.BUTTON_CMD_SECONDARY); _open.name = "Preview"
 	_open.disabled = true; _open.pressed.connect(_preview); actions.add_child(_open)
 	_reselect = MapUi.link("Give up and choose again", UiTokens.COLOR_ACTION_DANGER); _reselect.name = "GiveUp"
@@ -623,7 +647,10 @@ func _render() -> void:
 	if not claimable or not idle: _confirm.hide()
 	_claim.visible = claimable and not _confirm.visible; _claim.disabled = not idle
 	_enter.visible = state == "mine"; _enter.disabled = not idle
-	_open.visible = state != "mine"
+	var visitable := state == "other" and visits_on() and not refused_visit(id)
+	_visit_key.visible = visitable; _visit_key.disabled = not idle or not _visit_asking.is_empty()
+	_visit_key.text = BUSY_DOTS if _visit_asking == id and not id.is_empty() else Visit.VISIT_FARM
+	_open.visible = state != "mine" and not visitable
 	_reselect.visible = state == "mine" and _claims.can_give_up(); _reselect.disabled = not idle
 	_home.visible = _claims.has_home() and not _place_card_open()
 	_home.disabled = _selector.manifest.is_empty() or _opening or _traveling()
@@ -914,7 +941,7 @@ func _gate_map(notice := "") -> void:
 
 ## Ownership and the framed home were relative to the previous account.
 func _account_changed() -> void:
-	_framed_home = ""; _player_moved = false
+	_framed_home = ""; _player_moved = false; _visit_refused = {}; _visit_view = {}
 	_sync_guest()
 	if _claims != null: _claims.forget()
 	_render()
@@ -988,12 +1015,12 @@ func _retry_map() -> void:
 
 func _preview() -> void:
 	if _selector != null and not _opening:
-		_entering = ""; _preload_farm_view(); _selector.open_farm()
+		_entering = ""; _visit_view = {}; _preload_farm_view(); _selector.open_farm()
 		_settle_unread()
 
 func _enter_farm() -> void:
 	if _selector != null and not _opening and not _traveling():
-		_entering = str(_selector.selection.get("block_id", ""))
+		_entering = str(_selector.selection.get("block_id", "")); _visit_view = {}
 		var mine: bool = _claims != null and _claims.status(_entering) == "mine"
 		_preload_farm_view()
 		_selector.open_farm(_home_release() if mine else "")
@@ -1001,6 +1028,51 @@ func _enter_farm() -> void:
 		# C-188: the avatar walks home meanwhile (or stays there) and the iris closes on it once the farm is read.
 		if mine and _selector.busy and _travel != null and _own_farm_entry() and _travel.depart(MapTravel.HOME, _card):
 			_travel.hold = true; _preload_scene(HOST); _render()
+
+## C-391: visits are offered signed in (the server's account), in a package that enters one's own farm.
+func visits_on() -> bool:
+	if not _own_farm_entry() or _fake_claims() or _claims == null or _claims.signed_out: return false
+	var net := get_node_or_null("/root/Net")
+	return net != null and net.get("client") is ApiClient and not str(net.client.token).is_empty()
+
+## The server said "can't visit" for this parcel within VISIT_REFUSED_MS: its card offers Preview in 3D meanwhile.
+func refused_visit(id: String) -> bool:
+	return _visit_refused.has(id) and Time.get_ticks_msec() - int(_visit_refused[id]) < VISIT_REFUSED_MS
+
+## Visit farm: the server decides (the visitor's view, parcel_visit.gd). Let in, the parcel's farm is read as a preview's
+## is (from the release its owner's save belongs to, when still served) and opens as a visit; refused, the map stays and
+## says why.
+func _visit() -> void:
+	if _selector == null or _opening or _traveling() or not _visit_asking.is_empty() or _claims == null: return
+	var id := str(_selector.selection.get("block_id", ""))
+	if id.is_empty() or _claims.status(id) != "other": return
+	_visit_asking = id; _render()
+	var net := get_node_or_null("/root/Net")
+	var api := Visit.new(net.client if net != null else null, str(_claims.api.get("dataset")))
+	api.request = visit_request
+	var r: Dictionary = await api.view(id)
+	_visit_asking = ""
+	if not is_inside_tree() or _leaving: return
+	if _suspended or str(_selector.selection.get("block_id", "")) != id or _opening:
+		_render(); return # the map moved on meanwhile: nothing opens
+	if not r.ok:
+		if r.code == Visit.UNAVAILABLE: _visit_refused[id] = Time.get_ticks_msec()
+		show_toast(Visit.refusal_line(str(r.code), _owner_line(id)))
+		_render(); return
+	_visit_view = r.view
+	_entering = ""
+	_preload_farm_view()
+	_selector.open_farm(_selector.home_release(str((r.view.parcel as Dictionary).get("dataset_version", ""))))
+	_settle_unread()
+
+## The owner as the full line names them: their nickname, else the parcel's name.
+func _owner_line(id: String) -> String:
+	var owner: String = _claims.owner_name(id) if _claims != null else ""
+	return owner if not owner.is_empty() else str(_selector.selection.get("name", ""))
+
+## One toast over the bottom card (ToastLayer: a new one replaces the one showing).
+func show_toast(text: String) -> void:
+	if _toasts != null and not text.is_empty(): _toasts.show_toast(text, ToastLayer.Severity.INFO)
 
 func _claim_selection() -> void:
 	_confirm.hide()
@@ -1311,9 +1383,16 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	# Only the player's own parcel, opened from "Enter my farm", in a package with `own_farm` is farmable.
 	var own: bool = _own_farm_entry() and _entering == str(farm.block_id) and _claims != null and _claims.status(_entering) == "mine"
 	_entering = ""
+	# C-391: a parcel the server just let the player visit opens as a visit (read only, its room), else as a preview.
+	var visit: Dictionary = _visit_view if not own and str(_visit_view.get("parcel", {}).get("parcel_id", "")) == str(farm.block_id) else {}
+	_visit_view = {}
 	_settle_farm_view(true, false)
-	await _open_scene(HOST, {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
-		"own_parcel" if own else "preview_only": true, "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}})
+	var args := {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
+		"return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}}
+	if own: args.own_parcel = true
+	elif not visit.is_empty(): args.visit = visit
+	else: args.preview_only = true
+	await _open_scene(HOST, args)
 	_settle_farm_view(_suspended) # the host is up with its own request now (held), or it never opened (let go)
 	if _suspended: _ahead_farm = {} # the host has it now (it drops it if it goes before taking it)
 	else: _drop_ahead()
@@ -1390,6 +1469,7 @@ func resume() -> void:
 	# Re-reads the player's parcel; a guest sign-in that failed earlier (offline, rate limited) is retried here.
 	if _claims != null: _start_claims()
 	_record_presentation("map", _presentation_epoch)
+	show_toast(Visit.take_notice()) # C-391: back from a visit the room ended or refused at its door
 
 func _restore_surface_mode() -> void:
 	if _surface_opaque_requested and _bridge != null:

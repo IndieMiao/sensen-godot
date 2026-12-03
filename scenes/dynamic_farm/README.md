@@ -319,3 +319,26 @@ stands with its four jars and the cabinet with a plate per dish it keeps; the ca
 (`cabinet_take`). With the cabinet a collected dish goes into it while it has room (6), else the bag. Notes:
 `docs/plans/C-225.md`; tests: `test_kitchen.gd` (shared `fixtures/kitchen_cases.json`), `test_parcel_town.gd`,
 `test_cottage.gd`; emulator package `GATHER_QA_ENTRY=upgrades`.
+
+## Visiting another player's farm (C-391, the visitor's side)
+
+The server is SEN-C-390 (`docs/plans/C-390.md`); the design SEN-C-327 D-819 4A, 4B, 4C, 4F with C-327#33's copy.
+Signed in, in a package that enters one's own farm, the map's card for someone else's parcel has `Visit farm` in place of
+`Preview in 3D`. A tap asks the server for the visitor's view (`modules/dynamic_farm/parcel_visit.gd`,
+`GET /v1/parcels/visit`); the key shows `• • •` meanwhile. Full: the map stays and says `<owner>'s farm is full · try
+again later`. Visits off or a block between the two (one answer): `Can't visit this farm right now`, and that card offers
+`Preview in 3D` for a minute. Let in, the parcel's farm is read from the release its owner's save belongs to and opens
+with `setup({..., visit: <view>})`.
+
+Visiting, `ParcelFarming` runs with `visiting` and parcel_visit.gd's read-only store: the farm is drawn as its owner sees
+it (buildings, fields and crops, landed drops, the yard, what was gathered; animals walk), and none of the farm's controls
+show (no key, quick bar, bag, phone, tasks, guide, Energy, coins or cottage door). A tap picks nothing; every command is
+refused by the store without asking the server, which only ever writes the player's own parcel. The player walks.
+
+The farm's room (`farm_room.gd`) joins the view's `df-farm:<community>:<parcel>` once the farm is up: the others and the
+owner through `OnlineCrowd` with their name tags (the owner's with a small house), the people pill left of the place chip
+(its drawer `<owner>'s farm`, Block / Report) and the name card on a tap on someone (room_safety.gd, SEN-C-330). Positions
+on the wire are metres from the parcel grid's corner (x east, z south negative), inside the server's `online.farm.bounds`
+for every parcel size. A join refused at the door (full, can't visit) or the server ending the visit
+(`{t:"departed"}`, P0Online `departed`) goes back to the map, which says the line once (`The visit has ended`).
+`tests/dynamic_farm/test_farm_visit.gd`; desktop captures `tools/dev/dynamic_farm/visit_shots.gd`.
