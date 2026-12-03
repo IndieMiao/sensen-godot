@@ -59,7 +59,14 @@ func _run() -> void:
 		{"status": 200, "json": {"ok": true, "deleted": true}},
 		{"status": 200, "json": {"ok": true}},
 	])
-	net.use_transport(t.callable(), "https://example.test/v1", "user://test_account_delete.json")
+	# C-392: Settings reads its `Farm visits` switch as it opens; answered here, apart from the scripted account requests.
+	var scripted := t.callable()
+	var visits_reads := [0]
+	net.use_transport(func(method: String, url: String, headers: PackedStringArray, body: String) -> ApiClient.Response:
+		if method == "GET" and url.ends_with("/parcels/visits/settings"):
+			visits_reads[0] += 1
+			return ApiClient.Response.new(true, 200, {"ok": true, "allow_visits": true}, "")
+		return await scripted.call(method, url, headers, body), "https://example.test/v1", "user://test_account_delete.json")
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, true) # a package that needs an account (C-146)
 	sign_in_locally(net)
@@ -74,6 +81,8 @@ func _run() -> void:
 	var settings: Control = host.top()
 	var row: Node = settings.find_child("DeleteAccount", true, false)
 	verify(row != null and row.is_visible_in_tree(), "signed in: Settings has Delete account")
+	await frames()
+	verify(visits_reads[0] == 1, "signed in: Settings reads its Farm visits switch once (C-392)")
 	verify(settings.body.get_child(settings.body.get_child_count() - 1).is_ancestor_of(row), "at the foot of Settings, under Legal")
 	var policy: Node = settings.find_child("PrivacyPolicy", true, false)
 	var licenses: Node = settings.find_child("Licenses", true, false)
