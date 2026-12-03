@@ -59,7 +59,7 @@ export const DELETE_PAGE_HTML = `<!doctype html>
       <li>After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.</li>
       <li>When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.</li>
     </ul>
-    <p>You can also delete your account in the app: <b>Account → Delete account</b>.</p>
+    <p>You can also delete your account in the app: tap your name at the top right of the map to open <b>Profile</b>, then <b>Settings → Delete account</b>.</p>
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tab-password" aria-selected="true">Use password</button>
       <button type="button" role="tab" id="tab-code" aria-selected="false">Forgot password? Use email code</button>

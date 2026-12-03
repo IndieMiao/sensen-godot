@@ -330,6 +330,10 @@ for (const [name, enabled, makeStore] of makers) {
       expect(page.body).toContain('Our encrypted backups can keep deleted data until those backups are deleted.');
       expect(page.body).toContain("we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.");
       expect(page.body).toContain('When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.');
+      // The in-app path as the client shows it: the map's account chip (the player's name) opens Profile
+      // (parcel_profile_page.gd), whose gear is Settings, whose Danger row is Delete account (p0_settings_page.gd).
+      expect(page.body).toContain('tap your name at the top right of the map to open <b>Profile</b>, then <b>Settings → Delete account</b>.');
+      expect(page.body).not.toContain('Account → Delete account');
       // Only inline data: resources are allowed; nothing may be loaded from another host.
       expect(page.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)|https?:\/\//);
     });
