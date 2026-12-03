@@ -170,11 +170,13 @@ func _run() -> void:
 		"the own parcel comes up with its farming")
 	_drawn(host._view, drawn)
 	# C-377: the first looks' pipelines were built for what the parcel draws them with: its MSAA, their materials and
-	# vertex layouts (the ground's and the earth edge's farm_mesh's, the meadow's the botanicals').
+	# vertex layouts (the ground's and the earth edge's farm_mesh's, the meadow's the botanicals' glTF meshes', every one
+	# of them in that layout).
 	var view: Node3D = host._view
 	_check(view.get_viewport().msaa_3d == mini(root_msaa, warmup.PARCEL_MSAA),
 		"the parcel draws with the MSAA its pipelines were built for (%d)" % view.get_viewport().msaa_3d)
-	var ground_format: int = warmup.ground_layout().surface_get_format(0)
+	var ground_format: int = warmup.layout("ground").surface_get_format(0)
+	var model_format: int = warmup.layout("model").surface_get_format(0)
 	var ground := view.find_child("Surface_*", true, false) as MeshInstance3D
 	var edge := view.find_child("EarthEdge", true, false) as MeshInstance3D
 	_check(ground != null and ground.mesh.surface_get_format(0) == ground_format
@@ -184,14 +186,16 @@ func _run() -> void:
 			and _key(edge.material_override) == _key(warmup.material(warmup.PIPELINES[1][0])) and warmup.PIPELINES[1][1] == "ground",
 		"the earth edge's look is the second one's")
 	var formats := {}
-	var botanicals: SceneState = (load(warmup.PIPELINES[2][1]) as PackedScene).get_state()
+	var botanicals: SceneState = (load("res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb") as PackedScene).get_state()
 	for node in botanicals.get_node_count():
 		for i in botanicals.get_node_property_count(node):
 			var mesh = botanicals.get_node_property_value(node, i)
-			if mesh is ArrayMesh: formats[mesh.surface_get_format(0)] = true
+			if mesh is ArrayMesh:
+				for surface in mesh.get_surface_count(): formats[mesh.surface_get_format(surface)] = true
+	_check(formats.keys() == [model_format], "the botanicals' meshes are all in the model layout (%s)" % str(formats.keys()))
 	var meadow: Array = view.find_child("MeadowDrifts", true, false).find_children("*", "MultiMeshInstance3D", false, false)
-	_check(not meadow.is_empty() and meadow.all(func(batch: MultiMeshInstance3D) -> bool:
-			return formats.has(batch.multimesh.mesh.surface_get_format(0)) \
+	_check(not meadow.is_empty() and warmup.PIPELINES[2][1] == "model" and meadow.all(func(batch: MultiMeshInstance3D) -> bool:
+			return batch.multimesh.mesh.surface_get_format(0) == model_format \
 				and _key(batch.material_override) == _key(warmup.material(warmup.PIPELINES[2][0]))),
 		"the meadow's looks are the third one's (%d batches)" % meadow.size())
 	# Each .gdshader made its RenderingServer shader as it was made (a Shader read only makes none, V-1318), the very one

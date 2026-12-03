@@ -35,7 +35,9 @@ extends RefCounted
 ## then 1.4 s at the earth edge's (simpleperf: the driver's thread busy throughout, the main thread and the pool waiting).
 ## So, once the shaders are made, the renderer is aimed for a frame at the parcel's MSAA (the project setting it reads
 ## every frame, set back right after) and a mesh with each first look's material and vertex layout is made and freed:
-## their pipelines build while the map shows.
+## their pipelines build while the map shows. The layouts are made here (LAYOUTS), not read from the models: reading the
+## botanicals' model as the map came up made the map's first frame 0.4 s longer still (an install's first start: 1.55–1.64 s
+## against 1.17–1.19 s without; its resources made at the main thread's frame).
 
 ## The .gdshader files the parcel's scripts and scenes load (all of them read, and their compiles started, as the farm
 ## opens), the ground's first: its layout builds with it. tests/dynamic_farm/test_shader_warmup.gd checks this is every
@@ -98,12 +100,19 @@ const KINDS := {
 
 ## C-377: the looks the parcel draws first (its ground, the ground's earth edge, then its meadow and scenery: the fieldkit's
 ## botanicals with Art.material()), whose pipelines are built ahead: [what it is drawn with (a .gdshader file or a set-up,
-## as made here), its vertex layout ("ground": farm_mesh's normal and colour, or the meshes of a model)].
+## as made here), its vertex layout (LAYOUTS)].
 const PIPELINES := [
 	["res://modules/dynamic_farm/parcel_ground.gdshader", "ground"],
 	["ground_edge", "ground"],
-	["art", "res://assets/dynamic_farm/fieldkit/parcel_botanicals.glb"],
+	["art", "model"],
 ]
+## The vertex layouts, as a triangle's arrays: farm_mesh's ground (normal and colour, indexed) and the glTF models' (the
+## importer's: normal, tangent and colour, indexed, compressed). tests/dynamic_farm/test_shader_warmup.gd checks they are
+## the ground's, the earth edge's and the meadow's.
+const LAYOUTS := {
+	"ground": {"tangent": false, "flags": 0},
+	"model": {"tangent": true, "flags": Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES},
+}
 ## The parcel's MSAA at most (dynamic_farm._take_parcel_aa lowers a view above it to it), and the project setting the
 ## renderer builds pipelines ahead for.
 const PARCEL_MSAA := Viewport.MSAA_2X
@@ -140,8 +149,6 @@ static func start() -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or _step.is_valid() or done(): return
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility": return
-	for look: Array in PIPELINES:
-		if look[1].begins_with("res://"): ResourceLoader.load_threaded_request(look[1])
 	_step = Callable(load("res://modules/dynamic_farm/farm_warmup.gd"), &"_make_next")
 	tree.process_frame.connect(_step)
 
@@ -181,19 +188,15 @@ static func _make_next() -> void:
 static func _queued() -> void:
 	pass
 
-## C-377: starts the first looks' pipelines once their models are read (on the loader's threads) and the renderer aims at
-## the parcel's MSAA (from the frame after it is set); true once started.
+## C-377: starts the first looks' pipelines once the renderer aims at the parcel's MSAA (from the frame after it is set);
+## true once started.
 static func _pipe() -> bool:
-	for look: Array in PIPELINES:
-		if look[1].begins_with("res://") \
-				and ResourceLoader.load_threaded_get_status(look[1]) == ResourceLoader.THREAD_LOAD_IN_PROGRESS: return false
 	var tree := Engine.get_main_loop() as SceneTree
 	var msaa: int = mini(tree.root.msaa_3d, PARCEL_MSAA) if tree != null else PARCEL_MSAA
 	if _msaa_was == null and ProjectSettings.get_setting(MSAA_SETTING) != msaa:
 		_msaa_was = ProjectSettings.get_setting(MSAA_SETTING)
 		ProjectSettings.set_setting(MSAA_SETTING, msaa)
 		return false
-	var layouts := {"ground": [ground_layout()]}
 	for look: Array in PIPELINES:
 		var made: Resource = _made[order().find(look[0])]
 		var material := made as Material
@@ -201,44 +204,22 @@ static func _pipe() -> bool:
 			var shaded := ShaderMaterial.new()
 			shaded.shader = made
 			material = shaded
-		if not layouts.has(look[1]): layouts[look[1]] = _layouts(look[1])
-		for mesh: ArrayMesh in layouts[look[1]]:
-			var surfaces := []
-			for i in mesh.get_surface_count():
-				var surface := RenderingServer.mesh_get_surface(mesh.get_rid(), i)
-				surface["material"] = material.get_rid()
-				surfaces.append(surface)
-			RenderingServer.free_rid(RenderingServer.mesh_create_from_surfaces(surfaces))
+		var surface := RenderingServer.mesh_get_surface(layout(look[1]).get_rid(), 0)
+		surface["material"] = material.get_rid()
+		RenderingServer.free_rid(RenderingServer.mesh_create_from_surfaces([surface]))
 	if _msaa_was != null: ProjectSettings.set_setting(MSAA_SETTING, _msaa_was)
 	_msaa_was = null
 	_piped = true
 	return true
 
-## A triangle in the layout of farm_mesh's ground: normal and colour, indexed.
-static func ground_layout() -> ArrayMesh:
-	var ground := SurfaceTool.new()
-	ground.begin(Mesh.PRIMITIVE_TRIANGLES)
+## A triangle in the vertex layout `kind` (LAYOUTS).
+static func layout(kind: String) -> ArrayMesh:
+	var triangle := SurfaceTool.new()
+	triangle.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for corner in [Vector3.ZERO, Vector3.RIGHT, Vector3.BACK]:
-		ground.set_normal(Vector3.UP)
-		ground.set_color(Color.WHITE)
-		ground.add_vertex(corner)
-	ground.index()
-	return ground.commit()
-
-## One mesh for each vertex layout of the model at `path`, read on the loader's threads (none if it could not be read).
-static func _layouts(path: String) -> Array[ArrayMesh]:
-	var out: Array[ArrayMesh] = []
-	var scene := ResourceLoader.load_threaded_get(path) as PackedScene
-	if scene == null: return out
-	var formats := {}
-	var state := scene.get_state()
-	for node in state.get_node_count():
-		for i in state.get_node_property_count(node):
-			var mesh = state.get_node_property_value(node, i)
-			if not mesh is ArrayMesh: continue
-			var format := []
-			for surface in mesh.get_surface_count(): format.append(mesh.surface_get_format(surface))
-			if not formats.has(format):
-				formats[format] = true
-				out.append(mesh)
-	return out
+		triangle.set_normal(Vector3.UP)
+		if LAYOUTS[kind].tangent: triangle.set_tangent(Plane(Vector3.RIGHT, 1.0))
+		triangle.set_color(Color.WHITE)
+		triangle.add_vertex(corner)
+	triangle.index()
+	return triangle.commit(null, LAYOUTS[kind].flags)
