@@ -11,7 +11,7 @@ export const DELETE_PAGE_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <link rel="icon" href="data:,">
-<title>Delete your Sensen account</title>
+<title>Delete your Gensen account</title>
 <style>
   :root { --ink:#232b30; --muted:#69716e; --paper:#fffdf8; --line:#e4e2d6; --lime:#cafa91; --green:#5d8f2e; --coral:#c9585b; }
   * { box-sizing: border-box; }
@@ -20,6 +20,7 @@ export const DELETE_PAGE_HTML = `<!doctype html>
   main { max-width:440px; margin:0 auto; padding:48px 20px 64px; }
   .card { background:#fff; border:1px solid var(--line); border-radius:20px; padding:28px 24px; box-shadow:0 8px 30px rgba(35,43,48,.08); }
   h1 { font-size:24px; margin:0 0 8px; }
+  h2 { font-size:16px; margin:18px 0 6px; }
   p { margin:0 0 14px; color:var(--muted); }
   ul { margin:0 0 18px; padding-left:20px; color:var(--muted); }
   .tabs { display:flex; gap:8px; margin:18px 0 14px; }
@@ -45,12 +46,18 @@ export const DELETE_PAGE_HTML = `<!doctype html>
 <body>
 <main>
   <div class="card" id="form-card">
-    <h1>Delete your Sensen account</h1>
+    <h1>Delete your Gensen account</h1>
     <p>This permanently deletes your account. It cannot be undone.</p>
+    <h2>What we delete</h2>
     <ul>
-      <li>Your email sign-in, nickname and profile</li>
-      <li>Your farm, crops, items and progress</li>
-      <li>Your place in parties and shared spaces</li>
+      <li>Your account, profile, profile picture, farm and Farm visits setting.</li>
+      <li>Any blocks between you and other players, and reports you made or that are about you.</li>
+    </ul>
+    <h2>What we keep, and for how long</h2>
+    <ul>
+      <li>Our encrypted backups can keep deleted data until those backups are deleted.</li>
+      <li>After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.</li>
+      <li>When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.</li>
     </ul>
     <p>You can also delete your account in the app: <b>Account → Delete account</b>.</p>
     <div class="tabs" role="tablist">
@@ -79,7 +86,7 @@ export const DELETE_PAGE_HTML = `<!doctype html>
     <h1>Your account has been deleted</h1>
     <p>Your account, profile and farm have been removed. You can close this page.</p>
   </div>
-  <footer>Sensen · Account deletion</footer>
+  <footer>Gensen · Account deletion</footer>
 </main>
 <script>
 (function () {
