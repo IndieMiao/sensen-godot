@@ -6,9 +6,10 @@
  * 视图里**没有**背包、金币、体力、委托板、厨房、钓鱼和补发记录（VISIT_FARM_FIELDS 是全部字段）。
  * 房间：每块地一个 `df-farm:<社区>:<地块>`，只有一层；访客最多 online.farm.visitors 个（默认 8），农场主另算、总能进自家的。
  * 满了不开第 2 层（第 2 层看不到农场主）。
- * 谁能进：这块地有人认领；访客是正式账号；农场主没关拜访；两人之间没有屏蔽（任一方向）；访客没满。满员、被屏蔽、关了拜访
- * （以及没人认领、地块编号不对）对访客一律是同一个结果：HTTP 403 `{ok:false, code:'VISIT_UNAVAILABLE'}`，房间 join 回
- * `{t:'error', code:'VISIT_UNAVAILABLE'}`，看不出是哪一种。
+ * 谁能进：这块地有人认领；访客是正式账号；农场主没关拜访；两人之间没有屏蔽（任一方向）；访客没满。
+ * 被屏蔽、关了拜访（以及没人认领、地块编号不对）对访客一律是同一个结果：HTTP 403 `{ok:false, code:'VISIT_UNAVAILABLE'}`，
+ * 房间 join 回 `{t:'error', code:'VISIT_UNAVAILABLE'}`，看不出是哪一种。这几种都不是、只是人满时，才单独回
+ * `VISIT_FULL`（同样 403；设计稿满员和不能拜访是两句提示，C-390#13）：先判屏蔽和开关，所以被屏蔽的人永远看不到满员。
  * 送走：农场主关掉拜访、两人之间加了屏蔽、农场主删号时，正在拜访的人被移出房间，收到 `{t:'departed', code:'VISIT_ENDED'}`，
  * 连接保留（客户端回地图）。
  * 只能看：本模块只读地块，不写。改农场的接口仍全是 `/v1/parcels/mine/…`，按登录 token 找这个人自己的那块地（routes.ts），
@@ -30,6 +31,8 @@ import { DEFAULT_LAYER, type OwnedParcel, type ParcelStore } from './store.js';
 
 /** 拒绝进入的唯一结果（满员、被屏蔽、关了拜访、没人认领都是它）。 */
 export const VISIT_UNAVAILABLE = 'VISIT_UNAVAILABLE';
+/** 能拜访、只是访客满了（先排除了被屏蔽和关了拜访）。 */
+export const VISIT_FULL = 'VISIT_FULL';
 /** 拜访被结束（关了拜访、屏蔽、删号）时 departed 带的 code。 */
 export const VISIT_ENDED = 'VISIT_ENDED';
 export const FARM_ROOM_PREFIX = 'df-farm:';
@@ -106,7 +109,7 @@ export interface ParcelVisitsDeps {
 
 interface FarmRoom { owner: string; allow: boolean; at: number }
 type ViewAnswer = { status: number; body: Record<string, unknown> };
-const refused = (): ViewAnswer => ({ status: 403, body: { ok: false, code: VISIT_UNAVAILABLE } });
+const refused = (code: string = VISIT_UNAVAILABLE): ViewAnswer => ({ status: 403, body: { ok: false, code } });
 
 /**
  * 农场拜访的房间准入和只读视图。房间服务（registerParcelOnline）用它的 spec / admit / pass，屏蔽用 blocked；
@@ -146,16 +149,17 @@ export class ParcelVisits {
   pass(player: string, outpost: string): string | null {
     if (!this.isFarmRoom(outpost)) return null;
     const room = this.farms.get(outpost);
-    return room && this.welcome(player, outpost, room, this.deps.safety?.hides(player, room.owner) ?? false) ? null : VISIT_UNAVAILABLE;
+    return room ? this.welcome(player, outpost, room, this.deps.safety?.hides(player, room.owner) ?? false) : VISIT_UNAVAILABLE;
   }
 
-  /** 能不能进：农场主总能；访客要开着拜访、没有屏蔽、没满（已在房里的不算新进）。 */
-  private welcome(player: string, outpost: string, room: FarmRoom, blocked: boolean): boolean {
-    if (player === room.owner) return true;
-    if (!(this.toggled.get(room.owner) ?? room.allow) || blocked) return false;
+  /** 能不能进（null 能）：农场主总能；访客先看开着拜访、没有屏蔽（否则 VISIT_UNAVAILABLE），再看没满（否则 VISIT_FULL；
+   * 已在房里的不算新进）。 */
+  private welcome(player: string, outpost: string, room: FarmRoom, blocked: boolean): string | null {
+    if (player === room.owner) return null;
+    if (!(this.toggled.get(room.owner) ?? room.allow) || blocked) return VISIT_UNAVAILABLE;
     const members = this.rooms?.members(outpost, 1) ?? [];
-    if (members.some(m => m.player === player)) return true;
-    return members.filter(m => m.player !== room.owner).length < this.deps.config.visitors;
+    if (members.some(m => m.player === player)) return null;
+    return members.filter(m => m.player !== room.owner).length < this.deps.config.visitors ? null : VISIT_FULL;
   }
 
   /** 读这块地和农场主的拜访开关，记进 farms；没人认领为 null。 */
@@ -176,7 +180,7 @@ export class ParcelVisits {
       if (now - r.at > ROOM_KEEP_MS && !(this.rooms?.members(id, 1).length)) this.farms.delete(id);
   }
 
-  /** 只读视图：能进时给视图和房间编号；不能进时一律 403 VISIT_UNAVAILABLE。 */
+  /** 只读视图：能进时给视图和房间编号；不能进时 403 VISIT_UNAVAILABLE，只是人满时 403 VISIT_FULL。 */
   async view(viewer: string, dataset: string, parcelId: string): Promise<ViewAnswer> {
     const community = communityOf(this.deps.rules, dataset);
     if (!community) return { status: 422, body: { ok: false, code: 'UNKNOWN_DATASET' } };
@@ -185,7 +189,8 @@ export class ParcelVisits {
     if (!found) return refused();
     const owner = found.parcel.player_id;
     const blocked = viewer !== owner && !!this.deps.safety && (await this.deps.safety.store.hiddenWith(viewer)).includes(owner);
-    if (!this.welcome(viewer, id, found.room, blocked)) return refused();
+    const no = this.welcome(viewer, id, found.room, blocked);
+    if (no) return refused(no);
     const at = this.deps.now();
     const [row] = await this.deps.parcels.owners(community, DEFAULT_LAYER, { ids: [parcelId] });
     const p = found.parcel;

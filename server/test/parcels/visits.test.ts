@@ -2,7 +2,8 @@
  * 农场拜访的服务端（C-390）。
  * - 只读视图：访客拿到建筑、田、作物、掉落物、外围采过没有、农场等级和农场主昵称，没有背包、金币、体力等；
  * - 访客的任何请求（写接口、视图、房间里的消息）都改不了别人的地；
- * - 每块地一个房间、只有一层，最多 8 个访客，农场主另算；满员、被屏蔽（任一方向）、关了拜访对访客是同一个结果；
+ * - 每块地一个房间、只有一层，最多 8 个访客，农场主另算；被屏蔽（任一方向）、关了拜访对访客是同一个结果，
+ *   都不是而只是人满时单独回满员（C-390#13 改后的 AC2）；
  * - “允许拜访”开关默认开，能读能改，关掉时正在拜访的人被送走；删号时一并删除；
  * - 屏蔽当下访客被送走；访客房间不进公开的在线人数。
  * 走 buildApp 的真实账号（内存存储）；最后一段在 PostgreSQL 上核对 PgVisitStore 和级联删除（没有 TEST_DATABASE_URL 时跳过）。
@@ -214,9 +215,9 @@ describe('房间：每块地一个，只有一层，最多 8 个访客，农场�
       clients.push(c);
     }
     const ninth = visitors[8]!;
-    expect((await view(ninth.token)).json()).toEqual({ ok: false, code: 'VISIT_UNAVAILABLE' });
+    expect((await view(ninth.token)).json()).toEqual({ ok: false, code: 'VISIT_FULL' });
     const late = await connect(ninth.token);
-    expect(await join(late, ROOM_A)).toEqual({ t: 'error', code: 'VISIT_UNAVAILABLE' });
+    expect(await join(late, ROOM_A)).toEqual({ t: 'error', code: 'VISIT_FULL' });
     // 农场主不占访客的位置
     const owner = await connect(ann.token);
     expect(await join(owner, ROOM_A)).toMatchObject({ t: 'joined', room: 1 });
@@ -247,8 +248,8 @@ describe('房间：每块地一个，只有一层，最多 8 个访客，农场�
     const b = await connect(ben.token), c = await connect(cat.token);
     expect((await view(ben.token)).json().visitors).toBe(1);
     expect(await join(b, ROOM_A, [50, 50])).toMatchObject({ t: 'joined', capacity: 2, spawn: [10, 0] });
-    expect((await view(cat.token)).statusCode).toBe(403);
-    expect(await join(c, ROOM_A)).toEqual({ t: 'error', code: 'VISIT_UNAVAILABLE' });
+    expect((await view(cat.token)).json()).toEqual({ ok: false, code: 'VISIT_FULL' });
+    expect(await join(c, ROOM_A)).toEqual({ t: 'error', code: 'VISIT_FULL' });
   });
 
   it('房间编号：只认规则里的社区和成形的地块编号；没人认领的地对访客也是同一个结果', async () => {
@@ -268,44 +269,43 @@ describe('房间：每块地一个，只有一层，最多 8 个访客，农场�
   });
 });
 
-describe('满员、被屏蔽、关了拜访：对访客是同一个结果', () => {
-  it('三种情况（屏蔽两个方向）视图都回 403 {ok:false, code:VISIT_UNAVAILABLE}，join 都回同一个 error', async () => {
+describe('被屏蔽、关了拜访：对访客是同一个结果；只是人满时单独回满员', () => {
+  it('屏蔽两个方向、关了拜访都回 403 VISIT_UNAVAILABLE、join 同一个 error（人满与否都一样）；能拜访只是人满才回 VISIT_FULL', async () => {
     await real({ online: parseParcelOnline({ max_connections: 50, rooms: config.rooms, farm: { visitors: 1, bounds: [-40, 480, -480, 40] } }) });
-    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan');
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan'), eve = await account('Eve');
     await ownerFarm(ann.token);
-    const answers: { status: number; body: string; join: unknown }[] = [];
-    const record = async (who: { token: string }) => {
+    type Answer = { status: number; body: string; join: unknown };
+    const ask = async (who: { token: string }): Promise<Answer> => {
       const res = await view(who.token);
       const c = await connect(who.token);
-      answers.push({ status: res.statusCode, body: res.body, join: await join(c, ROOM_A) });
+      const answer = { status: res.statusCode, body: res.body, join: await join(c, ROOM_A) };
       c.ws.close();
+      return answer;
     };
-    // 满员：Cat 占了唯一的位置，Ben 来
+    const unavailable: Answer = { status: 403, body: JSON.stringify({ ok: false, code: 'VISIT_UNAVAILABLE' }), join: { t: 'error', code: 'VISIT_UNAVAILABLE' } };
+    const full: Answer = { status: 403, body: JSON.stringify({ ok: false, code: 'VISIT_FULL' }), join: { t: 'error', code: 'VISIT_FULL' } };
+    // 屏蔽：Ann 屏蔽 Ben，Dan 屏蔽 Ann（在码头）
+    const a = await connect(ann.token), b = await connect(ben.token), d = await connect(dan.token);
+    await join(a, PIER); await join(b, PIER); await join(d, PIER);
+    await until(() => names(a).length === 3 || undefined);
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.block, { peer: peerOf(a, 'Ben') })).statusCode).toBe(200);
+    expect((await call(dan.token, 'POST', SAFETY_PATHS.block, { peer: peerOf(d, 'Ann') })).statusCode).toBe(200);
+    b.ws.close(); d.ws.close();
+    // 人满（Cat 占了唯一的位置）：只是人满的 Eve 看到满员；被屏蔽的两个仍是“不能拜访”，看不出满员，也就看不出被屏蔽
     const catClient = await connect(cat.token);
     expect(await join(catClient, ROOM_A)).toMatchObject({ t: 'joined' });
-    await record(ben);
+    expect(await ask(eve)).toEqual(full);
+    expect(await ask(ben)).toEqual(unavailable);
+    expect(await ask(dan)).toEqual(unavailable);
+    // 没满：被屏蔽的仍是同一个结果
     send(catClient, { t: 'leave' });
     await until(() => catClient.json.some(m => m.t === 'departed') || undefined);
-    // 被屏蔽：Ann 屏蔽了 Ben（在码头）
-    const a = await connect(ann.token), b = await connect(ben.token);
-    await join(a, PIER); await join(b, PIER);
-    await until(() => names(a).length === 2 || undefined);
-    expect((await call(ann.token, 'POST', SAFETY_PATHS.block, { peer: peerOf(a, 'Ben') })).statusCode).toBe(200);
-    b.ws.close();
-    await record(ben);
-    // 访客屏蔽了农场主：Dan 屏蔽 Ann
-    const d = await connect(dan.token);
-    await join(d, PIER);
-    await until(() => names(d).length === 2 || undefined);
-    expect((await call(dan.token, 'POST', SAFETY_PATHS.block, { peer: peerOf(d, 'Ann') })).statusCode).toBe(200);
-    d.ws.close();
-    await record(dan);
-    // 关了拜访：Cat 来
+    expect(await ask(ben)).toEqual(unavailable);
+    expect(await ask(dan)).toEqual(unavailable);
+    // 关了拜访：Eve 看到的和被屏蔽的一样
     expect((await call(ann.token, 'PUT', VISIT_PATHS.settings, { allow_visits: false })).statusCode).toBe(200);
-    await record(cat);
-    expect(answers).toHaveLength(4);
-    for (const x of answers) expect(x).toEqual({ status: 403, body: JSON.stringify({ ok: false, code: 'VISIT_UNAVAILABLE' }),
-      join: { t: 'error', code: 'VISIT_UNAVAILABLE' } });
+    expect(await ask(eve)).toEqual(unavailable);
+    expect(await ask(cat)).toEqual(unavailable);
     // 农场主自己总能进自家的
     expect(await join(a, ROOM_A)).toMatchObject({ t: 'joined', outpost: ROOM_A });
     expect((await view(ann.token)).statusCode).toBe(200);
