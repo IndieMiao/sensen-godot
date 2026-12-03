@@ -1,23 +1,36 @@
 extends Node
-## C-391: a farm's shared room inside the farm scene (SEN-C-305 §2.3; the server's `df-farm:<community>:<parcel>`,
-## SEN-C-390, docs/plans/C-390.md): one layer, the owner and up to 8 visitors. The visitor's side (C-391) joins it with
-## the room the visit's view named; the owner's side is SEN-C-392's. Built from the rooms' shared pieces
-## (parcel_room_online.gd): P0Online over the sign-in token, OnlineCrowd for the others (the nearest 8 full rigs), their
-## name tags (the owner's with a small house, D-819 4C), the people pill left of the place chip (LOCK-30, Q-492 R2) and
-## SEN-C-330's safety layer (room_safety.gd: the pill's drawer, titled `<owner>'s farm`, and the name card on a tap on
-## another player's figure, Q-492 R5).
+## A farm's shared room inside the farm scene (SEN-C-305 §2.3; the server's `df-farm:<community>:<parcel>`, SEN-C-390,
+## docs/plans/C-390.md): one layer, the owner and up to 8 visitors. One script for both sides (C-391#16): the owner's
+## (C-392) on one's own parcel, the visitor's (C-391) with the visit's view (setup's `view`).
 ##
-## Positions on the wire are the parcel's metres from its grid's corner: x = the scene's x + centre.x × cell, z = the
-## scene's z − centre.y × cell (x east, z south negative; the scene's own are centred on the grid, farm_walk.gd point()),
-## so every parcel up to the largest (544 cells) lies inside the server's `online.farm.bounds` [-40, 480, -480, 40].
-## Owner and visitors use the same, whoever is in whose farm. The crowd stands at that corner in the scene.
+## The owner's side (C-392: SEN-C-327 D-819 4D / 4E, Q-492 R3 / R5). On one's own parcel, signed in, the farm joins its
+## own visitor room (the owner always gets in, visits on or off) so the visitors walk on the farm and see the owner:
+## - the visitors walk here (OnlineCrowd, as at the pier) with their names over their heads (parcel_room_online.gd NameTags);
+##   the owner's own figure has none;
+## - no people pill on one's own farm (R3): the owner deals with visitors through their name tags, the visit notice and
+##   the name card;
+## - someone coming in shows one notice for 3 s under the HUD: `%s is visiting`; several within the same second, one notice
+##   (`%s and %s are visiting`, `%s and %d others are visiting`). Each person once while they stay: the room coming back
+##   after a reconnect says nothing for those still there; leaving says nothing; one who left and comes again is told again;
+## - a tap on a visitor's figure opens their name card (C-330's room_safety.gd: the name, Block / Report); Block asks
+##   first and, kept, the server sends that visitor back to the map (C-390), their figure and name go with the room's `left`.
 ##
-## The room refusing the join (VISIT_FULL, VISIT_UNAVAILABLE: the visit was let in by the view a moment before, then
-## the farm filled or visits went off) or the server taking the visitor out (`departed`, VISIT_ENDED: visits turned off,
-## a block, the owner's account gone) emits `ended(line)`: the scene goes back to the map, which says the line
-## (C-327#33: `<owner>'s farm is full · try again later`, `Can't visit this farm right now`, `The visit has ended`).
-## Leaving the room (close(): the scene goes, the app goes to the background) drops the drawers and cards.
+## The visitor's side (C-391), joined with the room the visit's view named: the others and the owner walk there, the
+## owner's name tag with a small house before it (D-819 4C); the people pill left of the place chip (LOCK-30, Q-492 R2)
+## opens SEN-C-330's drawer titled `<owner>'s farm`; a tap on another player's figure opens their name card (Q-492 R5).
+## No visit notice here. The room refusing the join (VISIT_FULL, VISIT_UNAVAILABLE: the visit was let in by the view a
+## moment before, then the farm filled or visits went off) or the server taking the visitor out (`departed`, VISIT_ENDED:
+## visits turned off, a block, the owner's account gone, the parcel given up) emits `ended(line)`: the scene goes back to
+## the map, which says the line (C-327#33: `<owner>'s farm is full · try again later`, `Can't visit this farm right now`,
+## `The visit has ended`).
+##
+## Coordinates (C-391#8, C-392#7, C-392#10; the same on both sides): the room's metres have their origin at the grid's
+## corner — room x = scene x + center_grid.x × cell_m, room z = scene z − center_grid.y × cell_m (the scene's are centred on
+## the grid, farm_walk.gd point()) — inside the server's box online.farm.bounds [-40, 480, -480, 40] (C-390). `origin` is that
+## corner in the scene; the crowd stands there, so the room's positions it keeps draw where they are on the farm.
+## Every text is C-327#33's final copy (C-45). The app going to the background closes the drawers and cards.
 
+## The visitor's side only: the visit is over (refused at the door or ended by the server); `line` is what the map says.
 signal ended(line: String)
 
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
@@ -25,95 +38,167 @@ const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Visit := preload("res://modules/dynamic_farm/parcel_visit.gd")
 const OnlineCrowd := preload("res://modules/net/online_crowd.gd")
-## The people pill sits this far left of the place chip (D-819 1A / 4C).
+
+const VISITING_ONE := "%s is visiting"
+const VISITING_TWO := "%s and %s are visiting"
+const VISITING_MANY := "%s and %d others are visiting"
+## D-819 4D: the notice stays 3 s; arrivals this close together share one notice.
+const NOTICE_S := 3.0
+const MERGE_MS := 1000
+## The visitor's people pill sits this far left of the place chip (D-819 1A / 4C).
 const PILL_GAP := 8.0
 
+## The room (P0Online), the others walking (OnlineCrowd), their names (NameTags) and Block / Report (room_safety.gd).
 var online: P0Online
 var crowd: Node3D
 var tags: RoomOnline.NameTags
 var safety: Control
-var pill: RoomOnline.PeoplePill
 var room_id := ""
+## The room's (0, 0) in the scene: the grid's corner (corner()).
+var origin := Vector3.ZERO
+## () -> {position: Vector3 (scene metres), yaw, action}: where the player is and what they do; the room gets it in its
+## own metres (_source()). start() may hand in another.
+var source := Callable()
+var arrivals := Arrivals.new()
+var clock := Callable()   # tests: the ms clock the notices merge on
+## The visitor's side: the visit's view (parcel_visit.gd), its owner's name and the people pill; empty / null on the owner's.
+var view := {}
 var owner_name := ""
-## () -> {position: Vector3 (the scene's), facing: Vector3, moving: bool}: the player, read at the send rate and a frame.
-var body := Callable()
-## The scene's position of the grid's corner, the room's (0, 0).
-var corner := Vector3.ZERO
-## The signed-in ApiClient the room and its safety layer talk through (Block, Report).
-var client: ApiClient
+var pill: RoomOnline.PeoplePill
 var _ended := false
 
-## The scene's position of the parcel grid's corner (`walk`: FarmWalk), where the room's 0, 0 is.
-static func corner_of(walk: RefCounted) -> Vector3:
-	return Vector3(-walk.center_grid.x * walk.cell_m, 0.0, walk.center_grid.y * walk.cell_m)
+## Who has been told about (handle → true) and the notice being put together.
+class Arrivals extends RefCounted:
+	var told := {}
+	var batch: Array = []
+	var batch_at := -MERGE_MS * 2
 
-## A scene position in the room's metres.
-static func to_room(at: Vector3, corner_: Vector3) -> Vector3:
-	return Vector3(at.x - corner_.x, 0.0, at.z - corner_.z)
+	## The members as the room lists them now (id → member, the owner `self_id` among them): the notice to show for
+	## those who came ("" for none). Only on a roster as the server has it (joined): a dropped connection says nothing.
+	func update(members: Dictionary, self_id: int, now_ms: int) -> String:
+		var here := {}
+		var names := {}
+		for id in members:
+			if int(id) == self_id: continue
+			var m: Dictionary = members[id]
+			var handle := str(m.get("player", ""))
+			if handle == "": continue
+			here[handle] = true
+			names[handle] = RoomSafety.shown_name(m)
+		for handle in told.keys():
+			if not here.has(handle): told.erase(handle)   # gone: coming again is a new visit
+		var came: Array = []
+		for handle in here:
+			if told.has(handle): continue
+			told[handle] = true
+			came.append(names[handle])
+		if came.is_empty(): return ""
+		if now_ms - batch_at > MERGE_MS or batch.is_empty():
+			batch = []
+			batch_at = now_ms
+		batch.append_array(came)
+		return text(batch)
 
-## `scene` holds the crowd (the farm scene's world); `hud` (its CanvasLayer) the tags (`tags_at` its index there: over the world's touch,
-## under the top bar) and the safety layer (on top). `view` is the visit's (parcel_visit.gd): its room and owner.
-func setup(scene: Node3D, walk: RefCounted, hud: Node, tags_at: int, view: Dictionary, connection: P0Online,
-		api_client: ApiClient = null) -> void:
+	static func text(who: Array) -> String:
+		if who.is_empty(): return ""
+		if who.size() == 1: return VISITING_ONE % str(who[0])
+		if who.size() == 2: return VISITING_TWO % [str(who[0]), str(who[1])]
+		return VISITING_MANY % [str(who[0]), who.size() - 1]
+
+## The grid's corner in a farm's scene metres (`walk`: farm_walk.gd, its center_grid and cell_m): the room's (0, 0).
+static func corner(walk: RefCounted) -> Vector3:
+	var centre: Vector2 = walk.get("center_grid")
+	var cell := float(walk.get("cell_m"))
+	return Vector3(-centre.x * cell, 0, centre.y * cell)
+
+## A scene point in the room's metres (x and z; y as it is).
+func to_room(p: Vector3) -> Vector3:
+	return p - origin
+
+## The visitor's side: another player's farm, visited (`view`: parcel_visit.gd's).
+func visiting() -> bool:
+	return not view.is_empty()
+
+## Builds the room's pieces: the crowd under `world` (the farm's scene root) at `origin_` (corner()), the names over the scene
+## in `hud` (under the top bar and the farm's controls: `names_at` its index there) and Block / Report over everything in
+## `hud`, its notices' bottom edge at `toast_bottom` (under the top bar). `client` is the signed-in ApiClient (null: the
+## connection comes through attach()). With `view_` (a visit's view) it is the visitor's side: the people pill in `hud`
+## and the owner's house before their name.
+func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client: ApiClient, room: String,
+		origin_ := Vector3.ZERO, view_ := {}) -> void:
 	name = "FarmRoom"
-	client = api_client
-	room_id = str(view.get("room", ""))
-	owner_name = Visit.owner_name(view)
-	corner = corner_of(walk)
-	crowd = OnlineCrowd.new()
-	crowd.name = "RoomCrowd"
-	crowd.show_health = false
-	crowd.height_of = func(_id: int) -> float: return 0.0
-	crowd.position = corner
-	scene.add_child(crowd)
+	room_id = room
+	origin = origin_
+	view = view_
+	var c := OnlineCrowd.new()
+	c.name = "Visitors"
+	c.show_health = false
+	c.position = origin
+	crowd = c
+	world.add_child(crowd)
 	tags = RoomOnline.NameTags.new()
-	tags.home_player = Visit.owner_handle(view)
-	tags.theme = UiKit.theme()
 	hud.add_child(tags)
-	hud.move_child(tags, clampi(tags_at, 0, hud.get_child_count() - 1))
-	pill = RoomOnline.PeoplePill.new()
-	pill.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	pill.theme = UiKit.theme()
-	hud.add_child(pill)
-	safety = RoomSafety.new()
-	hud.add_child(safety)
-	safety.safe_bottom = RoomOnline.safe_bottom(hud.get_viewport().get_visible_rect().size.y)
-	pill.pressed.connect(open_people)
-	attach(connection)
+	hud.move_child(tags, mini(names_at, hud.get_child_count() - 1))
+	if visiting():
+		owner_name = Visit.owner_name(view)
+		c.height_of = func(_id: int) -> float: return 0.0
+		tags.home_player = Visit.owner_handle(view)
+		tags.theme = UiKit.theme()
+		pill = RoomOnline.PeoplePill.new()
+		pill.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		pill.theme = UiKit.theme()
+		hud.add_child(pill)
+		pill.pressed.connect(open_people)
+	var s: Control = RoomSafety.new()
+	s.toast_bottom = toast_bottom
+	hud.add_child(s)
+	s.safe_bottom = RoomOnline.safe_bottom(s.get_viewport().get_visible_rect().size.y) if s.is_inside_tree() else 0.0
+	safety = s
+	if client != null: attach(RoomOnline.connection(client), SafetyApi.new(client))
 
-## The connection (tests hand in one with a fake transport): the crowd, our position, the pill, the safety layer.
-func attach(o: P0Online) -> void:
+## Wires a room connection (tests hand in one with a fake transport) and Block / Report's server to the farm.
+func attach(o: P0Online, api: RefCounted) -> void:
 	online = o
+	o.name = "Room"
 	o.crowd = crowd
 	o.source = _source
 	add_child(o)
-	o.roster_changed.connect(_show_people)
-	o.joined.connect(func(_i): _show_people())
-	o.connection_changed.connect(func(_c): _show_people.call_deferred())
-	o.failed.connect(_on_failed)
-	o.departed.connect(func(_code): _end(Visit.ENDED_LINE))
-	safety.setup(o, SafetyApi.new(client), "")
-	safety.title = Visit.FARM_TITLE % owner_name
+	o.roster_changed.connect(_on_roster)
+	safety.call("setup", o, api, "")
+	if visiting():
+		o.joined.connect(func(_i): _show_people())
+		o.connection_changed.connect(func(_c): _show_people.call_deferred())
+		o.failed.connect(_on_failed)
+		o.departed.connect(func(_code): _end(Visit.ENDED_LINE))
+		safety.set("title", Visit.FARM_TITLE % owner_name)
 
-## Joins at the player's place.
-func start() -> void:
-	var p: Dictionary = body.call() if body.is_valid() else {}
-	var at := to_room(p.get("position", Vector3.ZERO), corner)
-	online.start(room_id, Vector2(at.x, at.z))
+## Joins the farm's room where the player stands (`at`, scene metres); `source_` (else `source`) says where they are and
+## what they do. The room gets both in its own metres.
+func start(at: Vector3, source_ := Callable()) -> void:
+	if online == null or room_id == "": return
+	if source_.is_valid(): source = source_
+	var p := to_room(at)
+	online.start(room_id, Vector2(p.x, p.z))
 
+## The player as the room sends it (its metres).
 func _source() -> Dictionary:
-	var p: Dictionary = body.call() if body.is_valid() else {}
-	var facing: Vector3 = p.get("facing", Vector3.BACK)
-	return {"position": to_room(p.get("position", Vector3.ZERO), corner), "yaw": atan2(facing.x, facing.z),
-		"action": "run" if bool(p.get("moving", false)) else "idle"}
+	var s: Dictionary = source.call() if source.is_valid() else {}
+	s.position = to_room(s.get("position", origin))
+	return s
 
-## One frame: the others move and their tags follow (`hidden`: a page is over the farm).
-func step(dt: float, hidden := false) -> void:
+## One frame: the others walk, their names follow them (down while `hidden`: a page over the farm).
+func step(dt: float, player_at: Vector3, cam: Camera3D, hidden := false) -> void:
 	if crowd == null: return
-	var p: Dictionary = body.call() if body.is_valid() else {}
-	crowd.step(dt, to_room(p.get("position", Vector3.ZERO), corner))
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	tags.step(crowd, cam, crowd.height_of, hidden)
+	var p := to_room(player_at)
+	crowd.call("step", dt, p)
+	tags.step(crowd, cam, crowd.get("height_of"), hidden)
+	if online != null: online.spawn_at = Vector2(p.x, p.z)   # a rejoin puts the player where they are
+
+func _on_roster() -> void:
+	_show_people()
+	if visiting() or online == null or online.epoch == 0: return
+	var said := arrivals.update(online.members, online.self_id, _now_ms())
+	if said != "": (safety.get("toast") as ToastLayer).show_toast(said, ToastLayer.Severity.INFO, "", NOTICE_S)
 
 ## How many are in the room, the player included (0 while not joined).
 func people_count() -> int: return RoomOnline.people_count(online)
@@ -121,7 +206,7 @@ func people_count() -> int: return RoomOnline.people_count(online)
 func _show_people() -> void:
 	if pill != null: pill.set_count(people_count())
 
-## The pill left of the place chip, `PILL_GAP` apart, its middle on the chip's.
+## The visitor's pill left of the place chip, `PILL_GAP` apart, its middle on the chip's.
 func place_pill(chip: Control) -> void:
 	if pill == null or chip == null: return
 	var size := pill.get_combined_minimum_size()
@@ -129,26 +214,37 @@ func place_pill(chip: Control) -> void:
 	var chip_box := Rect2(chip.position, chip.size)
 	pill.position = Vector2(chip_box.position.x - PILL_GAP - size.x, chip_box.position.y + (chip_box.size.y - size.y) * 0.5)
 
+## The pill's drawer (`<owner>'s farm`).
 func open_people() -> void:
-	if safety != null: safety.open_people()
+	if safety != null: safety.call("open_people")
 
-## A tap the room takes (another player's figure: their name card).
+## A tap at a screen point: true when the name card took it (on another player's figure, or off an open card).
 func pick(screen: Vector2) -> bool:
-	return safety != null and safety.pick(screen)
+	return safety != null and bool(safety.call("pick", screen))
 
-## Android Back closes the room's top layer first; false when none was open.
+## Android Back: closes the name card or the drawer it opened; false when none was open.
 func back() -> bool:
-	return safety != null and safety.back()
+	return safety != null and bool(safety.call("back"))
 
-func is_open() -> bool: return safety != null and safety.is_open()
+## Anything open (the name card, the people drawer, a confirm or reason drawer): the farm leaves its own taps alone.
+func is_open() -> bool:
+	return safety != null and bool(safety.call("is_open"))
 
-## The drawers and cards close (the app went to the background, a page covers the farm).
-func close_layers() -> void:
-	if safety != null: safety.close()
-
-## The room is left for good.
+## A page over the farm (the profile), the app in the background or the farm going away: the card and its drawers close,
+## nothing kept.
 func close() -> void:
-	close_layers()
+	if safety != null: safety.call("close")
+
+## The farm put aside (a page pushed over it: the cottage): out of the room until it comes back, as the pier does.
+func hold() -> void:
+	close()
+	if online != null: online.hold()
+
+func release() -> void:
+	if online != null: online.release()
+
+func stop() -> void:
+	close()
 	if online != null: online.stop()
 
 func _on_failed(code: String) -> void:
@@ -157,8 +253,11 @@ func _on_failed(code: String) -> void:
 func _end(line: String) -> void:
 	if _ended: return
 	_ended = true
-	close()
+	stop()
 	ended.emit(line)
 
+func _now_ms() -> int:
+	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
+
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED: close_layers()
+	if what == NOTIFICATION_APPLICATION_PAUSED: close()

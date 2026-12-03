@@ -36,6 +36,21 @@ static func connection(client: ApiClient) -> P0Online:
 	o.trace = TRACE
 	return o
 
+## C-392: a parcel's own visitor room on the server (C-390, server/src/parcels/visits.ts farmRoomId):
+## `df-farm:<community>:<parcel id>`, the community the one whose datasets list `dataset` (dynamic_farm.json
+## `communities`, which the server reads too); "" for a dataset no community lists or no parcel id.
+const FARM_ROOM_PREFIX := "df-farm:"
+const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+
+static func farm_room(dataset: String, parcel_id: String) -> String:
+	if dataset == "" or parcel_id == "": return ""
+	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
+	var communities = rules.get("communities", []) if rules is Dictionary else []
+	for c in communities:
+		if c is Dictionary and c.get("datasets") is Array and (c.datasets as Array).has(dataset):
+			return FARM_ROOM_PREFIX + str(c.get("id", "")) + ":" + parcel_id
+	return ""
+
 ## Whether `client` can join a room: signed in (a token). Local packages without an account stay alone.
 static func can_join(client: ApiClient) -> bool:
 	return client != null and client.token != ""

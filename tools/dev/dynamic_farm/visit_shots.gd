@@ -137,19 +137,19 @@ func _farm_shots() -> void:
 	while not farming.loaded() and Time.get_ticks_msec() < deadline: await process_frame
 	var o := P0Online.new()
 	o.transport = func(_m: Dictionary): pass
-	scene._open_room(o)
-	var room: Node = scene.room()
+	scene._build_visits(null, o)
+	var room: Node = scene.visits
 	o._message(JSON.stringify({"t": "joined", "epoch": 3, "self": 1, "room": 1, "capacity": 9}))
 	o._message(JSON.stringify({"t": "roster", "members": [{"id": 1, "player": "h-leo-0002", "name": "Leo",
 		"appearance": {}}, {"id": 2, "player": OWNER, "name": "Mia", "appearance": {}}]}))
-	var wire: Vector3 = room._source().position
+	var wire: Vector3 = o.source.call().position
 	o._frame(_frame(1, 3, [{"id": 2, "x": wire.x + 1.4, "z": wire.z - 0.6}]))
 	await _frames(90)
 	await _shot("4-visiting-mia-farm")
 	room.open_people()
 	await _frames(40)
 	await _shot("5-drawer-mias-farm")
-	room.close_layers()
+	room.close()
 	o._message(JSON.stringify({"t": "departed", "code": "VISIT_ENDED"}))
 	await _frames(2)
 	scene.queue_free()

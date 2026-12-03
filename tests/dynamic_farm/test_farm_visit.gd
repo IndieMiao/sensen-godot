@@ -24,6 +24,7 @@ const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const Claims := preload("res://modules/dynamic_farm/map/claim_controller.gd")
 const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 const FakeServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
+const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
 const OWNER := "h-mia-0001"
@@ -175,7 +176,7 @@ func _scene() -> void:
 	var sent: Dictionary = await farming.send({"type": "harvest", "cell": key})
 	_check(not sent.get("ok", true) and str(sent.get("code", "")) == "VISIT_READ_ONLY" and farming.farm == before,
 		"a command is refused here and the farm is unchanged")
-	_check(scene.room() == null, "no account: no room, the farm is the player's alone")
+	_check(scene.visits == null, "no account: no room, the farm is the player's alone")
 	var from: Vector3 = scene.player_position()
 	scene._movement = Vector2(1, 0)
 	for i in 12: await process_frame
@@ -186,16 +187,16 @@ func _scene() -> void:
 	var o := P0Online.new()
 	var out: Array = []
 	o.transport = func(m: Dictionary): out.append(m)
-	scene._open_room(o)
-	var room: Node = scene.room()
-	_check(room != null and room.room_id == "df-farm:sf:" + raw.block_id, "the room is the one the view named")
-	var corner: Vector3 = room.corner
+	scene._build_visits(null, o)
+	var room: Node = scene.visits
+	_check(room != null and room.room_id == "df-farm:sf:" + raw.block_id and room.visiting(), "the room is the one the view named")
+	var corner: Vector3 = room.origin
 	var walk: RefCounted = scene._walk
 	_check(corner.is_equal_approx(Vector3(-walk.center_grid.x * walk.cell_m, 0, walk.center_grid.y * walk.cell_m)),
 		"the room's 0, 0 is the grid's corner")
 	var me: Vector3 = scene.player_position()
-	var wire: Vector3 = room._source().position
-	_check(wire.is_equal_approx(Vector3(me.x - corner.x, 0, me.z - corner.z)) and wire.x >= 0.0 and wire.z <= 0.0,
+	var wire: Vector3 = o.source.call().position
+	_check(wire.is_equal_approx(me - corner) and wire.x >= 0.0 and wire.z <= 0.0,
 		"positions go out from the corner: x east, z south negative (%s)" % wire)
 	_check(not room.pill.visible, "no pill before the room is joined")
 	o._message(JSON.stringify({"t": "joined", "epoch": 3, "self": 1, "room": 1, "capacity": 9}))
@@ -226,7 +227,7 @@ func _scene() -> void:
 	var screen: Vector2 = scene._camera.unproject_position(mia_at + Vector3(0, 1.0, 0))
 	scene._on_tapped(screen)
 	_check(is_instance_valid(room.safety.card), "a tap on the owner opens their name card (Q-492 R5)")
-	room.close_layers()
+	room.close()
 	o._message(JSON.stringify({"t": "error", "code": "VISIT_FULL"}))
 	await process_frame
 	_check(state.back == 1 and Visit.take_notice() == "Mia's farm is full · try again later",
@@ -237,7 +238,8 @@ func _scene() -> void:
 		o2.transport = func(_m: Dictionary): pass
 		var r2: Node = FarmRoom.new()
 		scene.add_child(r2)
-		r2.setup(scene, walk, scene._canvas, 1, view, o2)
+		r2.setup(scene, scene._canvas, 1, 150.0, null, str(view.room), FarmRoom.corner(walk), view)
+		r2.attach(o2, SafetyApi.new())
 		var said := {"line": ""}
 		r2.ended.connect(func(line: String): said.line = line)
 		o2._message(JSON.stringify({"t": c[0], "code": c[1]}))

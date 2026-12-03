@@ -8,10 +8,12 @@ extends Control
 ## Only what applies here shows:
 ## - the profile: the name, and `My farm` with the home's card when there is a home (`home`: its name, status line and
 ##   what a tap does); no skills, collections or voice (no such data in the dynamic farm; ①-D ⑦);
-## - Settings with Privacy — signed in, `Blocked players ›` with how many once read (C-330; LOCK-22's Blocked list, P0's
-##   BP1–BP3 page): the people this account blocked in a room, each with `Unblock` (at once, no card: the row goes; a failure
-##   puts it back with `Didn't go through · try again`); the only place a block is lifted, the two never seeing each
-##   other in a room — and Legal — Privacy Policy (C-242; its page up, C-255), Licenses (and Map data's `Share anonymous map
+## - Settings with Privacy — signed in, the `Farm visits` switch (C-392: on by default, sent at once, back and
+##   `Didn't go through · try again` when it does not go through) then `Blocked players ›` with how many once read
+##   (C-330; LOCK-22's Blocked list, P0's BP1–BP3 page): the people this account blocked in a room, each with `Unblock`
+##   (at once, no card: the row goes; a failure puts it back with `Didn't go through · try again`); the only place a
+##   block is lifted, the two never seeing each other in a room — and Legal — Privacy Policy (C-242; its page up,
+##   C-255), Licenses (and Map data's `Share anonymous map
 ##   usage`, the map SDK's own switch) and the installed package's version; no Test options, Language or Notifications.
 ##   Signed in, the Danger row `Delete account ›` (no line under it) at the foot (C-243; Google Play asks for deletion in
 ##   the app): it opens the account panel's delete step (the v3 look, in English; the password for an account that has
@@ -38,6 +40,9 @@ const DRESS := "res://scenes/dressing_room/dressing_room.tscn"
 const ACCOUNT_PANEL := "res://scenes/account/account_panel.gd"
 const SignOutCard := preload("res://scenes/p0/account/p0_acc_sign_out.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
+const VisitsApi := preload("res://modules/dynamic_farm/parcel_visits_api.gd")
+## C-392 (SEN-C-327 D-819 5A / 5B; C-327#33): the Privacy group's first row, signed in.
+const FARM_VISITS := "Farm visits"
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 ## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
 const SIGN_OUT_ASK := "Sign out on this phone?"
@@ -72,6 +77,13 @@ var _blocked_read := false      # read once at least: before that the row has no
 var _blocked_failed := false    # the last read failed and none came before: the page's empty state and Retry
 var _unblocks := 0              # Unblocks sent and answered: a read overlapping one is dropped (it may hold them)
 var _toast: ToastLayer
+## C-392: the `Farm visits` switch's server (ParcelVisitsApi; null builds one on Net's client while signed in), its value
+## as last read or kept (on until read: the server's default), whether a change is on its way, and the row showing it.
+var visits_api: RefCounted
+var _allow_visits := true
+var _visits_read := false
+var _visits_sending := false
+var _visits_toggle: UiSettingRow
 
 static func open(parent: Node, map_view_ := Vector3.ZERO, home_ := {}, fade_ := false) -> Control:
 	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
@@ -179,12 +191,13 @@ func profile_view() -> Dictionary:
 	return shown
 
 ## `Blocked players` carries its count once the list has been read this launch (the Blocked page reads it), `›` alone
-## before (P0's BP1 unread state): opening Settings asks the server nothing.
+## before (P0's BP1 unread state): opening Settings does not ask for the list. C-392: signed in, Privacy starts with the
+## `Farm visits` switch (visits_row), read the first time Settings opens.
 func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false)
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [])
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -215,6 +228,56 @@ func open_blocked_players(read := true) -> P0SettingsPage:
 	_push(page)
 	if read: _read_blocked(func(_list_changed: bool): _redraw(page, open_blocked_players.bind(false)))
 	return page
+
+# ---------------------------------------------------------------- Farm visits (C-392)
+## Settings › Privacy › `Farm visits` (D-819 5A / 5B): on means anyone may visit the farm (the server's default). The
+## switch shows the value as last read or kept; the first time Settings opens it is read, the switch waiting (half
+## opacity, no tap) until it comes (a failed read leaves it as it was). A tap sends the change at once, no Save: the
+## switch shows its new side at half opacity until the server answers; kept, it stays (turned off, the server sends anyone
+## visiting back to the map, C-390); refused or lost, it goes back and `Didn't go through · try again` shows.
+func visits_row() -> UiSettingRow:
+	var row := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, FARM_VISITS)
+	row.name = "FarmVisits"
+	row.on = _allow_visits
+	_visits_toggle = row
+	row.toggled.connect(func(on: bool): _send_visits(on))
+	if _visits_sending: row.set_pending(true)
+	elif not _visits_read: _read_visits()
+	return row
+
+func _read_visits() -> void:
+	var api := _visits_api()
+	if api == null: return
+	_visits_read = true   # asked: a later Settings shows what came
+	if is_instance_valid(_visits_toggle): _visits_toggle.set_pending(true)
+	var got = await api.allows()
+	if not is_inside_tree() or _visits_sending: return
+	if got is bool: _allow_visits = got
+	else: _visits_read = false   # not read: asked again the next time Settings opens
+	if is_instance_valid(_visits_toggle):
+		_visits_toggle.on = _allow_visits
+		_visits_toggle.set_pending(false)
+
+func _send_visits(on: bool) -> void:
+	var api := _visits_api()
+	_visits_sending = true
+	if is_instance_valid(_visits_toggle): _visits_toggle.set_pending(true)
+	var kept := false
+	if api != null: kept = await api.set_allow(on)
+	_visits_sending = false
+	if kept: _allow_visits = on
+	if not is_inside_tree(): return
+	if is_instance_valid(_visits_toggle):
+		_visits_toggle.on = _allow_visits
+		_visits_toggle.set_pending(false)
+	if not kept: toast().show_toast(RoomSafety.FAILED, ToastLayer.Severity.ERROR)
+
+func _visits_api() -> RefCounted:
+	if visits_api != null: return visits_api
+	var net := get_node_or_null("/root/Net")
+	if net == null or not net.account.signed_in() or net.client == null: return null
+	visits_api = VisitsApi.new(net.client)
+	return visits_api
 
 ## The page on top drawn again (`make`), if `page` is still on top.
 func _redraw(page: Control, make: Callable) -> void:
