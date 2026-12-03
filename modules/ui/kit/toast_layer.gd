@@ -18,6 +18,11 @@ extends Control
 ## ×0.96 with a fade, 200 back-out; out up 8 with a fade, 160 cubic-in; a replaced toast fades out in 120 while the new
 ## one comes in. The motion is drawn by a vertex shader (MOTION_SHADER), so the card's rect — where it sits, what a tap
 ## hits, what hosts measure — is always the settled one. Reduced motion: 120 fades. Text, lengths and rules unchanged.
+## C-402 (SEN-C-327 D-819 4B, 4D, 4F, 5B): anchor_pill() turns a layer's toast into the farm visits' notice — the place
+## chip's dark glass (`COLOR_GLASS_FILL_STRONG`) as a full-round pill, centred, as wide as its sentence on one line (it
+## wraps only past the screen's width less SPACE_PAGE each side), its top edge at a given y and below any of the given
+## controls showing (the farm's guide bar). Info's disc is white with an ink "i"; the others keep their tone. Only the
+## layers that ask for it change; durations and rules are the same.
 
 signal shown(text: String, severity: Severity)
 ## The toast's action (its text, e.g. "Open bag") was tapped; the toast closes.
@@ -63,8 +68,15 @@ static func prepare() -> void:
 	_compiled = ShaderMaterial.new()
 	_compiled.shader = _shader
 const _LINE_GAP := 4.0
+## C-402 (4D): the pill under a control it keeps clear of (the guide bar), and its padding left and right.
+const PILL_GAP := UiTokens.SPACE_S4
+const PILL_PAD_X := UiTokens.SPACE_PAGE
 
 var _anchor: WeakRef
+## anchor_pill(): the dark glass pill, its top edge at `_pill_top` and under `_pill_below`'s showing controls.
+var _pill := false
+var _pill_top := 0.0
+var _pill_below: Array = []
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _width := WIDTH
 
@@ -184,6 +196,7 @@ static func glyph(severity: Severity) -> Texture2D: return _GLYPHS[severity]
 
 ## Sit above `c` (a drawer's fixed decision area, or a collapsed quick bar handle); null = the quick bar.
 func anchor_above(c: Control) -> void:
+	_pill = false
 	_anchor = weakref(c) if c != null else null
 	_bottom_y = -1.0
 	_width = WIDTH
@@ -191,10 +204,40 @@ func anchor_above(c: Control) -> void:
 
 ## Sit with the bottom edge at layer-local `y`, `width` wide: the foot of a drawer with no decision area (q(16)).
 func anchor_bottom(y: float, width := WIDTH) -> void:
+	_pill = false
 	_anchor = null
 	_bottom_y = y
 	_width = width
 	_place()
+
+## C-402: the dark glass pill (4D), centred, its top edge at layer-local `top`, or PILL_GAP under the lowest of `below`
+## (Controls, e.g. the guide bar) showing there — looked at again each frame while the pill is up, so a bar that comes
+## meanwhile pushes it down.
+func anchor_pill(top: float, below: Array = []) -> void:
+	_pill = true
+	_pill_top = top
+	_pill_below = below.filter(func(c): return c is Control).map(func(c): return weakref(c))
+	_anchor = null
+	_bottom_y = -1.0
+	if _panel != null and _panel.visible: _render_look()
+	_place()
+
+## Whether anchor_pill() set this layer's look.
+func is_pill() -> bool: return _pill
+
+## The pill's top edge, layer-local: `_pill_top`, or under the controls given showing there (their laid-out height:
+## a container that once held more keeps a taller rect).
+func pill_top() -> float:
+	var top := _pill_top
+	var inv := get_global_transform().affine_inverse()
+	for ref in _pill_below:
+		var c := (ref as WeakRef).get_ref() as Control
+		if c == null or not c.is_visible_in_tree(): continue
+		var at := inv * c.get_global_rect().position
+		var h := minf(c.size.y, c.get_combined_minimum_size().y) if c is Container else c.size.y
+		if h <= 0.0: continue
+		top = maxf(top, at.y + h + PILL_GAP)
+	return top
 
 ## Layer-local y of the edge the toast sits above.
 func anchor_top() -> float:
@@ -266,11 +309,15 @@ func advance(delta: float) -> void:
 	_clock_ms += int(delta * 1000.0)
 	if _current.is_empty(): return
 	_left -= delta
-	if _left <= 0.0: dismiss()
+	if _left <= 0.0:
+		dismiss()
+		return
+	if _pill and not _pill_below.is_empty() and _panel != null and not is_equal_approx(_panel.position.y, pill_top()): _place()
 
 func _render() -> void:
 	if _panel == null: return
 	fill(_panel, _current.severity, str(_current.text), str(_current.action), _current.get("icon") as Texture2D)
+	_render_look()
 	_kill_tween()
 	_leaving = false
 	_panel.visible = true
@@ -314,6 +361,7 @@ func _fade_ghost() -> void:
 	if from_disc != null and to_disc != null:
 		to_disc.severity = from_disc.severity
 		to_disc.item = from_disc.item
+		to_disc.on_dark = from_disc.on_dark
 	add_child(ghost)
 	move_child(ghost, _panel.get_index())
 	ghost.position = _panel.position
@@ -335,14 +383,67 @@ func _kill_tween() -> void:
 	if _tween != null and _tween.is_valid(): _tween.kill()
 	_tween = null
 
+## The pill's look over fill()'s card (anchor_pill), or the card as fill() left it.
+func _render_look() -> void:
+	if _panel == null: return
+	pill_look(_panel, _pill)
+	if _disc != null:
+		_disc.on_dark = _pill
+		_disc.queue_redraw()
+
+## C-402 (4D): a card() as the dark glass pill — `COLOR_GLASS_FILL_STRONG`, full round, the e3 shadow, SPACE_PAGE each
+## side; white ExtraBold 14 text; a 20 disc. `on` false gives fill()'s card back.
+static func pill_look(panel: PanelContainer, on := true) -> void:
+	var text := panel.find_child("Text", true, false) as Label
+	var disc := panel.find_child("Disc", true, false) as Control
+	if not on:
+		text.remove_theme_color_override(&"font_color")
+		disc.custom_minimum_size = Vector2.ONE * UiTokens.SIZE_TOAST_ICON_V3
+		return
+	var box := UiStyleBox.make(UiTokens.COLOR_GLASS_FILL_STRONG, UiTokens.RADIUS_PILL)
+	box.shadow_color = UiTokens.ELEVATION_E3_COLOR
+	box.shadow_size = UiTokens.ELEVATION_E3_BLUR * 0.5
+	box.shadow_offset = Vector2(0, UiTokens.ELEVATION_E3_OFFSET_Y)
+	panel.add_theme_stylebox_override(&"panel", box.with_margins(PILL_PAD_X, UiTokens.SIZE_TOAST_PAD_TOP, PILL_PAD_X,
+		UiTokens.SIZE_TOAST_PAD_BOTTOM))
+	text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK)
+	disc.custom_minimum_size = Vector2.ONE * UiTokens.SIZE_TOAST_ICON
+	if disc is _Disc: (disc as _Disc).on_dark = true
+
 func _place() -> void:
 	if _panel == null or not _panel.visible: return
+	if _pill:
+		_place_pill()
+		return
+	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var w := minf(_width, size.x - UiTokens.SPACE_PAGE * 2.0)
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	var h := _panel.get_combined_minimum_size().y
 	_panel.size = Vector2(w, h)
 	var bottom := _bottom_y if _bottom_y >= 0.0 else anchor_top() - UiTokens.SPACE_OVERLAY_BODY
 	_panel.position = Vector2(UiTokens.SPACE_PAGE, bottom - h)
+
+## The pill: one line as wide as its sentence, centred; past the screen's width less SPACE_PAGE each side, that width and
+## the sentence wraps.
+func _place_pill() -> void:
+	var widest := maxf(size.x - UiTokens.SPACE_PAGE * 2.0, 0.0)
+	# Measured on the label itself: the containers' cached minimum sizes catch up with a new text only a frame later.
+	var lead := UiTokens.SIZE_TOAST_ICON + _ICON_GAP + PILL_PAD_X * 2.0
+	var pad_y := UiTokens.SIZE_TOAST_PAD_TOP + UiTokens.SIZE_TOAST_PAD_BOTTOM
+	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var line := _label.get_minimum_size()
+	var w := ceilf(line.x + lead)
+	var h := maxf(UiTokens.SIZE_TOAST_MIN_H, ceilf(line.y + pad_y))
+	if w > widest:
+		_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		w = widest
+		var f := _label.get_theme_font(&"font")
+		var lines := f.get_multiline_string_size(_label.text, HORIZONTAL_ALIGNMENT_LEFT, w - lead,
+			_label.get_theme_font_size(&"font_size"))
+		h = maxf(UiTokens.SIZE_TOAST_MIN_H, ceilf(lines.y + pad_y))
+	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
+	_panel.size = Vector2(w, h)
+	_panel.position = Vector2(roundf((size.x - w) * 0.5), pill_top())
 
 func _on_panel_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
@@ -353,6 +454,8 @@ func _on_panel_input(e: InputEvent) -> void:
 class _Disc extends Control:
 	var severity := ToastLayer.Severity.INFO
 	var item := false
+	## C-402 (4D): on the dark pill, Info's disc is white with an ink "i" (the other tones keep theirs).
+	var on_dark := false
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -362,9 +465,10 @@ class _Disc extends Control:
 		if item: return   # the item's icon (the Glyph child) on the white card
 		var r := size.x * 0.5
 		var c := size * 0.5
-		draw_circle(c, r, ToastLayer.disc_color(severity), true, -1.0, true)
+		var white_info := on_dark and severity == ToastLayer.Severity.INFO
+		draw_circle(c, r, UiTokens.COLOR_SURFACE_RAISED if white_info else ToastLayer.disc_color(severity), true, -1.0, true)
 		var w := 2.2 * r / 10.0
-		var ink := UiTokens.COLOR_SURFACE_RAISED
+		var ink := UiTokens.COLOR_TEXT if white_info else UiTokens.COLOR_SURFACE_RAISED
 		match severity:
 			ToastLayer.Severity.SUCCESS:
 				draw_polyline(PackedVector2Array([c + Vector2(-4.4, 0.4) * r / 10.0, c + Vector2(-1.4, 3.3) * r / 10.0,

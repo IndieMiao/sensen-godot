@@ -164,3 +164,56 @@ func test_a_number_never_wraps_away_from_its_unit() -> void:
 	toasts.show_toast("Request complete · +20 coins", ToastLayer.Severity.SUCCESS)
 	assert_str(toasts.current_text()).is_equal("Request complete · +20 coins")
 	assert_str(toasts.label().text).is_equal("Request complete · +20 coins")
+
+## C-402 (SEN-C-327 D-819 4B / 4D / 4F / 5B): anchor_pill() is the farm visits' notice — the dark glass pill, full round,
+## centred, as wide as its sentence on one line, its top edge at the given y; Info's disc white with an ink "i".
+func test_the_pill_is_dark_glass_centred_and_one_line() -> void:
+	toasts.theme = UiKit.theme()   # the game's ExtraBold 14: one line is 40 high
+	toasts.anchor_pill(110.0)
+	assert_bool(toasts.is_pill()).is_true()
+	for text in ["Leo is visiting", "Ava and Kai are visiting", "Kai and 2 others are visiting",
+			"Didn't go through · try again", "Can't visit this farm right now", "Mia's farm is full · try again later"]:
+		toasts.show_toast(text)
+		var p := toasts._panel
+		var box := p.get_theme_stylebox(&"panel") as UiStyleBox
+		assert_str(box.bg_color.to_html()).is_equal(UiTokens.COLOR_GLASS_FILL_STRONG.to_html())
+		assert_float(box.corner_radius.x).is_equal(float(UiTokens.RADIUS_PILL))
+		assert_float(p.position.y).is_equal(110.0)
+		assert_float(absf(p.position.x * 2.0 + p.size.x - 360.0)).is_less_equal(1.0)
+		assert_float(p.size.x).is_less_equal(360.0 - UiTokens.SPACE_PAGE * 2.0)
+		assert_int(toasts.label().get_line_count()).is_equal(1)
+		assert_float(p.size.y).is_equal(float(UiTokens.SIZE_TOAST_MIN_H))
+		assert_str(toasts.label().get_theme_color(&"font_color").to_html()).is_equal(UiTokens.COLOR_TEXT_ON_DARK.to_html())
+	assert_bool(toasts._disc.on_dark).is_true()
+	assert_float(toasts._disc.custom_minimum_size.x).is_equal(float(UiTokens.SIZE_TOAST_ICON))
+	var short := toasts._panel.size.x
+	toasts.show_toast("Leo is visiting")
+	assert_float(toasts._panel.size.x).is_less(short)   # as wide as its sentence
+	toasts.show_toast("x ".repeat(60))   # past the screen's width: that width, and it wraps
+	assert_float(toasts._panel.size.x).is_equal(360.0 - UiTokens.SPACE_PAGE * 2.0)
+	toasts.anchor_above(null)   # back to the card: white, left, 232 wide
+	toasts.show_toast("Rest used today")
+	assert_bool(toasts.is_pill()).is_false()
+	assert_str((toasts._panel.get_theme_stylebox(&"panel") as UiStyleBox).bg_color.to_html()).is_equal(UiTokens.COLOR_SURFACE_RAISED.to_html())
+	assert_float(toasts._panel.position.x).is_equal(float(UiTokens.SPACE_PAGE))
+	assert_float(toasts._panel.size.x).is_equal(float(ToastLayer.WIDTH))
+	assert_bool(toasts._disc.on_dark).is_false()
+
+## C-402 (V-1436): the pill stays under the controls given while they show (the guide bar), also one that comes while
+## the pill is up, and goes back up when they go.
+func test_the_pill_stays_under_the_guide_bar() -> void:
+	var guide := Control.new()
+	toasts.add_child(guide)
+	guide.position = Vector2(32, 110)
+	guide.size = Vector2(296, 50)
+	guide.visible = false
+	toasts.anchor_pill(110.0, [guide, null])
+	toasts.show_toast("Leo is visiting")
+	assert_float(toasts._panel.position.y).is_equal(110.0)
+	guide.visible = true
+	toasts.advance(0.016)
+	assert_float(toasts._panel.position.y).is_equal(110.0 + 50.0 + ToastLayer.PILL_GAP)
+	assert_bool(toasts._panel.get_rect().intersects(guide.get_rect())).is_false()
+	guide.visible = false
+	toasts.advance(0.016)
+	assert_float(toasts._panel.position.y).is_equal(110.0)

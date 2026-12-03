@@ -46,6 +46,10 @@ const _BODY_SIZE := 13      # the licence text: Regular 13 (Caption R12 a step u
 const _PARAGRAPH_GAP := 8
 const _EMPTY_TOP := 15      # BLOCKED's `No one blocked` under the header: 68 from its middle (BP3)
 const NO_ONE_BLOCKED := "No one blocked"
+
+## The header's bottom edge in canvas units (`safe_top` included): what a page's notice sits under (C-402, 5B).
+static func header_bottom(safe_top := 0.0) -> float:
+	return safe_top + _HEADER_Y + _HEADER_H
 const READ_FAILED := "Check your connection and try again."
 ## settings(blocked): no Privacy group, or the row with no number (the list not read this launch)
 const BLOCKED_NONE := -1

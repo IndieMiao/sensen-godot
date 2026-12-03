@@ -2273,6 +2273,9 @@ func _place_bar() -> void:
 
 ## The guide's card (C-35): the current step's sentence while nothing else holds the screen. A tap closes it until
 ## the next step; finishing the step moves it on.
+## The guide's card (the dark glass guide bar), or null before build_ui: what the visit notice stays under (C-402).
+func guide_card() -> Control: return _tip
+
 func _refresh_tip() -> void:
 	if _tip == null or visiting: return
 	# C-190: past every task row on this device, the sheep's feeding is not taught again once their wool was sold.
