@@ -8,7 +8,8 @@ extends RefCounted
 ##   starts it at its door: `o.start(room_id, Vector2(x, z))`. It reconnects as P0's rooms do (1 / 2 / 5 s; the server
 ##   puts a player back in the layer left within 60 s) and stops for good on 4001 (another device) and 4003 (the token
 ##   is no longer good). Its `members` (id → {id, player, name?, seat, appearance}), `self_id`, `room` and
-##   `roster_changed` are what the room's UI reads.
+##   `roster_changed` are what the room's UI reads. The space's emote layer (C-394, parcel_emotes.gd Layer.attach) names
+##   the fixed emotes it draws in the join, so the room sends it the others' emotes.
 ## - PeoplePill: the people pill (LOCK-30, SEN-Q-492 R2; SEN-C-327 D-819 1A / 1C) for the place chip's row, 8 to its
 ##   left: the chip's dark glass, a person 16 and how many are in this layer, the player included; shown only while
 ##   joined. `pressed` is its tap (SEN-C-330 opens the layer's people drawer on it).

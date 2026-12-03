@@ -106,6 +106,28 @@ func test_the_join_names_the_kit_drawn_there() -> void:
 	assert_dict(online.join_message()).is_equal({"t": "join", "outpost": "sh_market_1", "at": [1.0, 2.0],
 		"appearance": {"hair": "h1"}, "layout": "market_plaza"})
 
+## C-394: the fixed emotes. The join names the emotes this client draws (none named: P0's rooms and 0.4.8 get none sent);
+## emote() goes out only while joined; another's emote is told for this epoch, from someone in the room, never our own.
+func test_emotes_are_named_in_the_join_sent_while_joined_and_told_from_the_room() -> void:
+	online.outpost = "df-pier:aquatic_park"
+	online.spawn_at = Vector2(1, 2)
+	assert_bool(online.join_message().has("emotes")).is_false()
+	online.emotes = ["wave", "heart"]
+	assert_array(online.join_message().emotes).is_equal(["wave", "heart"])
+	assert_bool(online.emote("heart")).is_false()
+	assert_array(sent).is_empty()
+	_join()
+	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [{"id": 1, "player": "me-000001"}, {"id": 4, "player": "them-00004"}]}))
+	assert_bool(online.emote("heart")).is_true()
+	assert_dict(sent[-1]).is_equal({"t": "emote", "epoch": 3, "emote": "heart"})
+	var told := []
+	online.emoted.connect(func(id, kind): told.append([id, kind]))
+	online._message(JSON.stringify({"t": "emote", "epoch": 3, "id": 4, "emote": "wave"}))
+	online._message(JSON.stringify({"t": "emote", "epoch": 2, "id": 4, "emote": "wave"}))
+	online._message(JSON.stringify({"t": "emote", "epoch": 3, "id": 1, "emote": "wave"}))
+	online._message(JSON.stringify({"t": "emote", "epoch": 3, "id": 9, "emote": "wave"}))
+	assert_array(told).is_equal([[4, "wave"]])
+
 func test_joined_reports_room_and_rejoin() -> void:
 	var got := []
 	online.joined.connect(func(info): got.append(info))

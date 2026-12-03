@@ -3,7 +3,7 @@ extends RefCounted
 ## One place for touch thresholds and gesture decisions (SGODOT-211, WP7-B F-04). Each instance tracks
 ## one surface in one mode and turns pointer input into outcome dictionaries {kind = …}:
 ##   SCENE  (Z2 scene band, LOCK-01 / 07): joystick_show / joystick_move {vector} / joystick_end,
-##          tap {pos, double}, pinch_start / pinch {factor, center} / pinch_end
+##          tap {pos, double, start, held}, pinch_start / pinch {factor, center} / pinch_end
 ##   SLOT   (quick bar slot, LOCK-04 / 05 v1.11): tap, lift, drag_start / drag_move {pos} / drop {pos} (where it
 ##          lands: drop_on_bar), swipe_up, cancel (released while only lifted, a second finger, or moving past the
 ##          slop before the lift). A lifted slot drags at once.
@@ -177,7 +177,8 @@ func _scene_release(state: int, held: int, still: bool, pos: Vector2, now_ms: in
 	var out := [{kind = &"joystick_end"}]
 	if state == _S.PRESSED and still and held <= TAP_MAX_MS:
 		var double := now_ms - _last_tap_ms <= DOUBLE_TAP_MS and not _last_tap_consumed
-		out.append({kind = &"tap", pos = pos, double = double})
+		# start / held (C-394): where the finger went down and how long it stayed, for a tap that asks more of itself
+		out.append({kind = &"tap", pos = pos, double = double, start = _start, held = held})
 		# A double tap ends the chain; a third quick tap starts a new one.
 		_last_tap_ms = -100000 if double else now_ms
 		_last_tap_consumed = false

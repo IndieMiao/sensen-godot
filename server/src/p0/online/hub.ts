@@ -35,7 +35,18 @@ export const LIMITS = {
   fishing_ticks: 5,
   /** A landed or lost fish stays shown this long, then the line is in. */
   result_ms: 3_000,
+  /** C-394: one emote a player counts this often at most (the client's own cooldown is 3 s; the 250 ms under it take
+   * the network's jitter, so two emotes a client sent 3 s apart are never dropped for arriving closer). */
+  emote_ms: 2_750,
 };
+
+/** C-394 (C-305 §2.4, SEN-C-327 图 3): the fixed emotes, shown as a bubble over the head for 2 s (and Wave's clip, the
+ * others a hop) by the clients that draw them. Only shown: never saved, no reward, no words. A client names the ones it
+ * draws in its join (`emotes`); an emote goes only to the clients that named it, so an older build (0.4.8, which names
+ * none) never gets one — not as a message, nor as an action in the frame (emotes are not actions). */
+export const EMOTES = ['wave', 'thumbs_up', 'heart', 'laugh'] as const;
+/** The most kinds a join may name (a newer build's longer list is read up to this). */
+export const EMOTES_MAX = 16;
 
 /** A pond room's fishing (11-02, pond multiplayer): what the others see of a line — its cast, bite, reel and the fish
  * landed, the shape OnlineCrowd.fishing_snapshot / FishingPresentation.configure_remote read (the realtime room's
@@ -51,7 +62,11 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
   /** The identify hook's credential and recheck (Identity); checkedAt: when it last passed. */
   credential?: string; still?: () => Promise<boolean>; checkedAt: number;
   /** How many of P0_ACTIONS this client draws (its join's `actions`, else deps.baseActions): later ones go out as idle. */
-  known: number }
+  known: number;
+  /** C-394: the emotes this client draws (its join's `emotes`); none: it is sent none. */
+  emotes: Set<string>;
+  /** When this player's last emote counted (LIMITS.emote_ms). */
+  emotedAt: number }
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
  * name the others' tags show, an opaque credential (closePlayer) and a recheck — false ends the session. */
@@ -145,7 +160,7 @@ export class P0OnlineHub {
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
       ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now,
-      known: this.deps.baseActions ?? P0_ACTIONS.length };
+      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -178,6 +193,7 @@ export class P0OnlineHub {
         case 'act': this.act(c, b); break;
         case 'appearance': this.dress(c, b); break;
         case 'fish': this.fish(c, b); break;
+        case 'emote': this.emote(c, b); break;
         default: throw new Error('SCHEMA');
       }
     } catch (error) { this.failed(c, error); }
@@ -213,6 +229,12 @@ export class P0OnlineHub {
     if (b.actions !== undefined) {
       if (!Number.isSafeInteger(b.actions) || Number(b.actions) < 1) throw new Error('SCHEMA');
       c.known = Math.min(Number(b.actions), P0_ACTIONS.length);
+    }
+    // C-394: the emotes it draws (names this server does not know are dropped; a join without the field keeps the last)
+    if (b.emotes !== undefined) {
+      if (!Array.isArray(b.emotes) || b.emotes.length > EMOTES_MAX || !b.emotes.every(e => typeof e === 'string' && e.length <= 40))
+        throw new Error('SCHEMA');
+      c.emotes = new Set((b.emotes as string[]).filter(e => (EMOTES as readonly string[]).includes(e)));
     }
     // A rejoin of the room the player is already in is never refused (a pass running out does not kick, §11.5.1).
     const refused = this.deps.rooms.occupant(c.player)?.outpost === b.outpost ? null : this.deps.pass?.(c.player, b.outpost);
@@ -333,6 +355,24 @@ export class P0OnlineHub {
       f.outcome = b.outcome === 'caught' ? 'caught' : 'escaped';
       f.fishId = f.outcome === 'caught' && typeof b.fish_id === 'string' && /^[a-z0-9_]{1,40}$/.test(b.fish_id) ? b.fish_id : undefined;
       f.held = false;
+    }
+  }
+
+  /** C-394: an emote (`{t:'emote', epoch, emote}`) to the others in the room who see this player and draw that emote, as
+   * `{t:'emote', epoch, id, emote}`; never back to the sender (its own bubble is shown at once, connected or not). Ignored
+   * outside a room, for a stale epoch, for a kind this server does not know (a newer build's), and within LIMITS.emote_ms
+   * of the player's last one. */
+  private emote(c: Conn, b: Record<string, unknown>): void {
+    if (typeof b.emote !== 'string') throw new Error('SCHEMA');
+    const me = this.deps.rooms.occupant(c.player);
+    if (!me || b.epoch !== c.epoch || !(EMOTES as readonly string[]).includes(b.emote)) return;
+    const now = Date.now();
+    if (now - c.emotedAt < LIMITS.emote_ms) return;
+    c.emotedAt = now;
+    for (const m of this.deps.rooms.members(me.outpost, me.room, me.layout)) {
+      if (m.player === c.player || !this.sees(m.player, c.player)) continue;
+      const to = this.byPlayer.get(m.player);
+      if (to?.emotes.has(b.emote)) this.send(to, { t: 'emote', epoch: to.epoch, id: me.id, emote: b.emote });
     }
   }
 
