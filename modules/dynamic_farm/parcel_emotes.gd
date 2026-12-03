@@ -114,10 +114,11 @@ class Kit:
 class EmoteKey extends Control:
 	var kind := ""
 	var layer: Control
-	## The cooldown still to go, 0–1 (0: ready).
+	## The cooldown still to go, 0–1 (0: ready). Compared exactly: C-408, a cooldown stepped down at a fixed frame time
+	## ends on a remainder near 1e-15 and then 0, which is_equal_approx took as no change (the key stayed at half opacity).
 	var cooling := 0.0:
 		set(v):
-			if is_equal_approx(v, cooling): return
+			if v == cooling: return
 			cooling = v
 			modulate.a = 0.5 if v > 0.0 else 1.0
 			queue_redraw()
