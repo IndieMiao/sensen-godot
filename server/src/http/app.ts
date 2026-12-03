@@ -438,9 +438,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     });
   });
 
-  // C-397: abandoning a parcel sends its visitors away at once (parcelVisits is set below, before any request arrives).
+  // C-397: abandoning a parcel sends its visitors away at once (parcelVisits is set below, before any request arrives);
+  // C-399: the former owner too, if it stands in that farm room.
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics,
-    abandoned: playerId => parcelVisits?.abandoned(playerId) }, { auth, writer });
+    abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel) }, { auth, writer });
   // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
   let parcelOnline: ParcelOnline | null = null;
   // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
