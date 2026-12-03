@@ -62,6 +62,9 @@ func _run() -> void:
 	net.use_transport(t.callable(), "https://example.test/v1", "user://test_account_delete.json")
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, true) # a package that needs an account (C-146)
+	# C-404: the photo upload is on by default; its server sync is test_avatar_photo's, so this transport only sees
+	# the account's own requests.
+	AvatarPhoto.upload_override = false
 	sign_in_locally(net)
 	var map: Control = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
 	map.profile_wait_seconds = 0.2
@@ -211,5 +214,6 @@ func _run() -> void:
 	current_scene = null
 	net.account.clear(net.account_path)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, restore_was)
+	AvatarPhoto.upload_override = null
 	print("ACCOUNT DELETE ", checks - failures, "/", checks)
 	quit(1 if failures else 0)

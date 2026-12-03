@@ -78,9 +78,12 @@ func _run() -> void:
 	var net: Node = root.get_node("Net")
 	var t := FakeTransport.new([])
 	net.use_transport(t.callable(), "https://example.test/v1", "user://test_c322_account.json")
-	Photo.upload_override = false
 	var config: Dictionary = Photo.read_config()
-	verify(not bool(config.get("upload_enabled", true)), "the shipped config keeps the upload switch off")
+	verify(bool(config.get("upload_enabled", false)), "the shipped config turns the upload switch on (SEN-C-404)")
+	var probe: Node = Photo.new()
+	verify(probe.upload_enabled(), "with no test override a new client uploads by default")
+	probe.free()
+	Photo.upload_override = false
 	verify(int(config.get("size_px", 0)) == 256 and int(config.get("upload_max_bytes", 0)) == 262144,
 		"defaults: 256 px, 256 KiB (the server's limit)")
 
