@@ -116,14 +116,15 @@ func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bo
 ## under it the Danger row `Delete account ›` / `Deletes your farm, items and progress` in its own card
 ## ("delete_account").
 ## The dynamic farm (C-128) shows only what applies to it there: `show_tests` false leaves out `Test options ›` (P0's test
-## accounts), and a `version` of "" leaves out the Version row (its package's version could not be read).
+## accounts), and a `version` of "" leaves out the Version row (its package's version could not be read). C-392:
+## `privacy_rows` (its own rows, e.g. the `Farm visits` switch) go first in the Privacy group, before Blocked players.
 const ACCOUNT_ROW := {"apple": "Signed in with Apple", "google": "Signed in with Google", "email": "Signed in with email",
 	"code": "Signed in with a test code"}
 const _END_GAP := 8     # Legal → Sign out: 24 with the column's two 8s
 const _END_SEP := 12    # Sign out → Delete account
 static func settings(version: String, safe_top := 0.0, safe_bottom := 0.0, home := {}, notifications := "",
 		blocked := BLOCKED_NONE, voice_chat := false, language := "", privacy_url := "", support_code := "",
-		account := "", terms_url := "", show_tests := true) -> P0SettingsPage:
+		account := "", terms_url := "", show_tests := true, privacy_rows: Array = []) -> P0SettingsPage:
 	var page := P0SettingsPage.new(Kind.SETTINGS, "Settings", safe_top, safe_bottom)
 	if ACCOUNT_ROW.has(account):
 		var who := UiSettingRow.new(UiSettingRow.Kind.VALUE, str(ACCOUNT_ROW[account]))
@@ -151,7 +152,7 @@ static func settings(version: String, safe_top := 0.0, safe_bottom := 0.0, home 
 		tests.name = "TestOptions"
 		tests.pressed.connect(func(): page.open_pressed.emit("test_options"))
 		page._group("", [tests])
-	var privacy: Array = []
+	var privacy: Array = privacy_rows.duplicate()
 	if blocked != BLOCKED_NONE:
 		var row := UiSettingRow.new(UiSettingRow.Kind.LINK, "Blocked players", "", str(blocked) if blocked >= 0 else "")
 		row.name = "BlockedPlayers"

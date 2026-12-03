@@ -12,6 +12,8 @@ extends PanelContainer
 ##   TOGGLE title, an optional line, the 48 × 28 Toggle on the right (Gensen Refactor/Toggle 1236:107861: green track
 ##          on, neutral off); the whole row switches it (q(133) v3 `Share anonymous map usage`).
 ## set_danger(): Kind=Danger's red title and › (`Delete account`).
+## set_pending(true) (TOGGLE, C-392; SEN-C-327 D-819 5B): sent and waiting for the server — the switch shows its new side
+## at half opacity and the row takes no tap until set_pending(false).
 ## group(rows) puts rows in a 16-radius card, 1 apart on the border colour (SettingRow's Group).
 ## Emits pressed (LINK), toggled(on) (TOGGLE).
 
@@ -27,6 +29,9 @@ const _TOGGLE_OFF := "res://assets/ui/kit_icons/toggle_off.svg"
 ## TOGGLE: whether it is on. Setting it redraws the switch; a tap on the row flips it and emits toggled.
 var on := false: set = set_on
 var _switch: TextureRect
+## TOGGLE: waiting for the server (set_pending): no tap, the switch at half opacity.
+var pending := false
+const _PENDING_ALPHA := 0.5
 
 const _MIN_H := 52.0
 const _PAD_X := 16
@@ -104,6 +109,7 @@ func _init(kind_ := Kind.LINK, title := "", line := "", value := "", credit := "
 	hit.focus_mode = Control.FOCUS_NONE
 	for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"focus", &"disabled"]: hit.add_theme_stylebox_override(st, StyleBoxEmpty.new())
 	hit.pressed.connect(func():
+		if pending: return
 		if kind == Kind.TOGGLE:
 			on = not on
 			toggled.emit(on)
@@ -115,6 +121,10 @@ func set_danger() -> void:
 	for id in ["Title", "Chevron"]:
 		var l := find_child(id, true, false) as Label
 		if l: l.add_theme_color_override(&"font_color", UiTokens.COLOR_DANGER)
+
+func set_pending(v: bool) -> void:
+	pending = v
+	if _switch != null: _switch.modulate.a = _PENDING_ALPHA if v else 1.0
 
 func set_on(v: bool) -> void:
 	on = v
