@@ -13,6 +13,9 @@ signal connection_changed(connected: bool)
 signal fishing(states: Array)            # a pond room's lines of the others (11-02): OnlineCrowd.fishing_snapshot's shape
 signal roster_changed                    # members changed (P0VoiceRoom puts this phone's mutes on the new peers)
 signal voice_blocks(peers: Array)        # the server's blocked peers, either way, in this room (P0Voice, SGODOT-383)
+## C-391: the server took us out of the room (`{t:"departed", code}`; the dynamic farm's visits, C-390: VISIT_ENDED when the
+## owner turned visits off, a block came between the two or the owner's account went). No reconnect: it would be refused.
+signal departed(code: String)
 signal emoted(id: int, kind: String)     # C-394: another player in this room sent a fixed emote this client draws
 
 const PROTOCOL := 1
@@ -238,11 +241,11 @@ func _process(dt: float) -> void:
 				_attempt = 0
 				connection_changed.emit(true)
 				_send(join_message())
-			while socket.get_available_packet_count() > 0:
+			while not _stopped and socket.get_available_packet_count() > 0:   # C-391: `departed` stops it mid-read
 				var packet := socket.get_packet()
 				if socket.was_string_packet(): _message(packet.get_string_from_utf8())
 				else: _frame(packet)
-			_tick(dt)
+			if not _stopped: _tick(dt)
 		WebSocketPeer.STATE_CLOSED:
 			var code := socket.get_close_code()
 			_log("closed code=%d connected=%s" % [code, connected])
@@ -319,6 +322,10 @@ func _message(text: String) -> void:
 			result.emit(int(m.seq), bool(m.ok), str(m.get("code", "")))
 		"error":
 			failed.emit(str(m.get("code", "")))
+		"departed":
+			_log("departed code=%s" % str(m.get("code", "")))
+			stop()
+			departed.emit(str(m.get("code", "")))
 		"voice_blocks":
 			# peer ids as LiveKit identities: "4" (the server sends strings; a number from JSON is a float, never "4.0")
 			voice_blocks.emit((m.get("blocked", []) as Array).map(func(i): return str(int(i)) if (i is float or i is int) else str(i))

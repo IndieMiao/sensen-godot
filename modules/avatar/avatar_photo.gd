@@ -9,8 +9,8 @@ extends Node
 ## Only the dynamic farm creates this (AvatarPhoto.service(), a child of the Avatar autoload): the P0 package never does,
 ## so its saves take no photo.
 ##
-## Server copy (accounts only): with `upload_enabled` (assets/avatar/portrait_photo.json, off until the privacy text of
-## SEN-C-323 is out) a photo of a saved look is sent after the save (PUT /users/me/avatar) and, if that fails, again at
+## Server copy (accounts only): with `upload_enabled` (assets/avatar/portrait_photo.json, on since SEN-C-404 once the
+## privacy text of SEN-C-323 was out) a photo of a saved look is sent after the save (PUT /users/me/avatar) and, if that fails, again at
 ## the next start or sign-in, until the server has this exact picture for the signed-in account. A device with no saved
 ## look of its own (a new phone) takes the account's picture from the server instead (GET /users/me/avatar). While the
 ## switch is off this sends and asks nothing.
