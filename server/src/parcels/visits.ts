@@ -29,7 +29,7 @@ import { communityOf, type ParcelRules } from './rules.js';
 import type { ParcelSafety } from './safety.js';
 import { DEFAULT_LAYER, type OwnedParcel, type ParcelStore } from './store.js';
 
-/** 拒绝进入的唯一结果（满员、被屏蔽、关了拜访、没人认领都是它）。 */
+/** 不能拜访时的结果：被屏蔽（两个方向）、关了拜访、没人认领都是它，对访客看起来一样。 */
 export const VISIT_UNAVAILABLE = 'VISIT_UNAVAILABLE';
 /** 能拜访、只是访客满了（先排除了被屏蔽和关了拜访）。 */
 export const VISIT_FULL = 'VISIT_FULL';

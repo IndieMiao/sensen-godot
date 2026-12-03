@@ -9,6 +9,7 @@
  *   服务端和客户端共用，数值可配。
  * 房间只在内存里，不读也不写地块存档；钓鱼广播只是展示，钓到什么仍由各人自己的存档命令判定（parcels/fishing.ts）。
  * 登录 token 每 60 秒复查一次（P0OnlineHub recheck），失效就断开；登出、改密、删号时立刻断开。
+ * 改昵称成功后（C-396）同房的人马上收到带新昵称的 peer，不用重连。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -149,7 +150,9 @@ export interface ParcelOnlineDeps {
   visits?: ParcelVisits;
 }
 
-export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void }
+export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
+  /** 改昵称成功后（C-396）：同房的人马上收到新名牌，不用重连。 */
+  renamed: (playerId: string, name: string | null) => void }
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
@@ -197,5 +200,11 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     hub.closePlayer(player, req.url === '/v1/auth/token' ? tokenHash(String(req.headers.authorization).slice(7)) : undefined);
   });
   app.addHook('preClose', async () => hub.close());
-  return { hub, rooms, closePlayer: playerId => hub.closePlayer(playerId) };
+  return { hub, rooms, closePlayer: playerId => hub.closePlayer(playerId),
+    renamed: (playerId, name) => {
+      // 只有连着房间的人要更新（内存屏蔽名单的名字也跟着换）；没连着的下次握手时 nameOf 读到的就是新昵称
+      if (![...hub.conns].some(c => c.player === playerId)) return;
+      deps.safety?.seen?.(playerId, name);
+      hub.rename(playerId, name);
+    } };
 }

@@ -474,6 +474,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     afterDelete: async playerId => {
       await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
     },
+    // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
+    renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },
   }, auth);
 
   // —— 全球城市（SGODOT-136 B0）：公开目录数据，不要求登录。 ——
