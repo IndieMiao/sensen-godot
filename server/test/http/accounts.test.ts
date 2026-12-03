@@ -329,7 +329,7 @@ for (const [name, enabled, makeStore] of makers) {
       expect(page.body).toContain('Any blocks between you and other players, and reports you made or that are about you.');
       expect(page.body).toContain('Our encrypted backups can keep deleted data until those backups are deleted.');
       expect(page.body).toContain("we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.");
-      expect(page.body).toContain('Mixpanel completes deletion within 30 days.');
+      expect(page.body).toContain('When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.');
       // Only inline data: resources are allowed; nothing may be loaded from another host.
       expect(page.body).not.toMatch(/<script[^>]+src=|<link[^>]+href="(?!data:)|https?:\/\//);
     });
