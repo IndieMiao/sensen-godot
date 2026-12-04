@@ -391,6 +391,11 @@ static func resource_problems(name: String, info: Dictionary) -> PackedStringArr
 		if not s in info.internal: problems.append("%s: script reference in property data (%s)" % [name, s])
 	return problems
 
+## Build the patterns once on the main thread: inspection runs on worker threads (C-425#26).
+static func prepare() -> void:
+	_scripts(); _path(); _line(); _scheme()
+	PackManifest.prepare()
+
 static func _ends_with_any(text: String, suffixes: Array) -> bool:
 	for s in suffixes:
 		if text.ends_with(s): return true

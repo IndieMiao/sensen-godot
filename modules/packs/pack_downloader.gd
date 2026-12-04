@@ -7,6 +7,8 @@ extends RefCounted
 ##   app restart too) asks for the rest with Range; a server that answers 200 instead starts the file over;
 ## - retrying a dropped connection or server error after each of `retry_delays` (1, 2, 5 s by default), then giving up
 ##   until the next request (never retrying without end);
+## - a whole file with the wrong SHA-256 is deleted and downloaded again at most `hash_retries` times (1): each try is
+##   the whole pack, and on mobile data nobody was asked for more than one download (C-425#26);
 ## - out of disk space (checked before and while writing, or a failed write): the part file is deleted, nothing half
 ##   written stays, and the result is NO_SPACE.
 ## Result: {ok: true} or {ok: false, code, error}; codes NETWORK, HTTP_<status>, BAD_HASH, NO_SPACE, WRITE_FAILED.
@@ -19,6 +21,7 @@ var wait: Callable
 var space_left: Callable
 var retry_delays: Array = PackConfig.DEFAULT_RETRY_DELAYS.duplicate()
 var space_reserve_bytes := PackConfig.DEFAULT_SPACE_RESERVE_MB * PackConfig.MB
+var hash_retries := 1
 ## Called with (received bytes, total) as a download progresses.
 var progress := Callable()
 
@@ -45,6 +48,7 @@ static func file_sha256(path: String) -> String:
 
 func fetch_file(url: String, part: String, final: String, expected_bytes: int, expected_sha: String) -> Dictionary:
 	var attempt := 0
+	var bad_hashes := 0
 	var last := {}
 	while true:
 		var have := file_size(part)
@@ -77,7 +81,8 @@ func fetch_file(url: String, part: String, final: String, expected_bytes: int, e
 			return {"ok": true}
 		DirAccess.remove_absolute(part)   # a whole file with the wrong bytes: start over
 		last = _fail("BAD_HASH", "%s: SHA-256 differs" % final.get_file())
-		if attempt >= retry_delays.size(): return last
+		bad_hashes += 1
+		if bad_hashes > hash_retries or attempt >= retry_delays.size(): return last
 		await _pause(retry_delays[attempt])
 		attempt += 1
 	return last

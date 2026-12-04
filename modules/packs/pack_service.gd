@@ -8,7 +8,8 @@ extends Node
 ##
 ## Interface only: nothing here shows anything to the player. Callers (SEN-C-427) decide what to show meanwhile.
 ##   await Packs.ensure_pack(id) -> {ok: true} or {ok: false, code, error}
-##     codes: NEEDS_CONFIRMATION (pack over the ask size, Q-686: ask the player, then approve(id)), UNKNOWN_PACK,
+##     codes: NEEDS_CONFIRMATION (pack over the ask size, Q-686: ask the player, then approve(id)), DISABLED (not set
+##     up: test and tool processes), UNKNOWN_PACK,
 ##     NO_MANIFEST, NETWORK, HTTP_<status>, BAD_HASH, BAD_PACK, NO_SPACE, CACHE_FULL, WRITE_FAILED, MOUNT_FAILED
 ##   Packs.approve(id) / Packs.decline(id): the player's answer to confirmation_needed.
 ##   Packs.set_pinned(ids): packs the cache keeps (the home farm's, the current space's).
@@ -55,6 +56,8 @@ var _states: Dictionary = {}
 var _inflight: Dictionary = {}
 var _queue: Array[String] = []
 var _refreshing := false
+## Pack files being downloaded, checked or mounted: the cache never removes these (C-425#26).
+var _busy_files: Dictionary = {}
 var _store: Dictionary = {"content_version": 0, "last_used": {}}
 
 func _ready() -> void:
@@ -69,6 +72,7 @@ static func _offline_process() -> bool:
 
 ## (Re)configure: a fresh state read from config.root, the cached manifest loaded and stale files removed.
 func setup(p_config: PackConfig, p_transport: Callable, p_wait := Callable(), p_space_left := Callable()) -> void:
+	PackInspector.prepare()
 	config = p_config
 	transport = p_transport
 	wait = p_wait if p_wait.is_valid() else _timer_wait
@@ -105,6 +109,7 @@ func set_pinned(ids: Array) -> void:
 ## Fetch and accept the current manifest. On failure the cached one (if any) stays in use.
 ## {ok, content_version} or {ok: false, code, error}; STALE_MANIFEST when the server's is older than one accepted.
 func refresh_manifest() -> Dictionary:
+	if config == null: return _disabled()
 	if _refreshing: return await _refreshed
 	_refreshing = true
 	var result := await _refresh_manifest()
@@ -193,6 +198,7 @@ func _fetch_small(url: String, limit: int) -> Dictionary:
 ## Make a pack available: download it if needed (queued, one at a time), check it and mount it.
 ## Concurrent calls for the same pack share one result. approved: the player agreed to a large download.
 func ensure_pack(id: String, approved := false) -> Dictionary:
+	if config == null: return _disabled()
 	if mounted.has(id): return {"ok": true}
 	if approved: _approved[id] = true
 	if _inflight.has(id):
@@ -224,6 +230,13 @@ func _ensure(id: String) -> Dictionary:
 			return _fail("NO_MANIFEST" if refreshed.ok else refreshed.code, refreshed.get("error", "no manifest"))
 	if not packs.has(id): return _fail("UNKNOWN_PACK", "%s is not in the manifest" % id)
 	var pack: Dictionary = packs[id]
+	_busy_files[pack.file] = true
+	var result := await _fetch_and_mount(pack)
+	_busy_files.erase(pack.file)
+	return result
+
+func _fetch_and_mount(pack: Dictionary) -> Dictionary:
+	var id: String = pack.id
 	var final := config.root.path_join(pack.file)
 	if not FileAccess.file_exists(final):
 		if int(pack.bytes) > config.ask_above_bytes and not _approved.has(id):
@@ -302,7 +315,7 @@ func cache_bytes() -> int:
 func make_room(needed: int, keep := "") -> bool:
 	var excess := cache_bytes() + needed - config.cache_limit_bytes
 	if excess <= 0: return true
-	var protected := {}
+	var protected := _busy_files.duplicate()
 	for id in mounted: protected[mounted[id]] = true
 	for id in pinned.keys() + [keep]:
 		if packs.has(id): protected[packs[id].file] = true
@@ -327,7 +340,7 @@ func make_room(needed: int, keep := "") -> bool:
 ## and their warm marks. Mounted files stay until the next start. Without a manifest nothing is removed.
 func prune() -> void:
 	if packs.is_empty(): return
-	var listed := {}
+	var listed := _busy_files.duplicate()
 	for id in packs: listed[packs[id].file] = true
 	for id in mounted: listed[mounted[id]] = true
 	for name in DirAccess.get_files_at(config.root):
@@ -431,3 +444,7 @@ func _set_state(id: String, value: String) -> void:
 
 static func _fail(code: String, error: String) -> Dictionary:
 	return {"ok": false, "code": code, "error": error}
+
+## Not set up: a test or tool process, where the autoload does nothing (C-425#25).
+static func _disabled() -> Dictionary:
+	return _fail("DISABLED", "the pack service is not set up in this process")

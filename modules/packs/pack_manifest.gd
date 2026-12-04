@@ -113,8 +113,7 @@ static func check_pack(entry) -> String:
 	for uid in uids:
 		if not uid is String or not uid.begins_with("uid://") or ResourceUID.text_to_id(uid) == ResourceUID.INVALID_ID:
 			return "%s: bad uid %s" % [id, str(uid)]
-		if not uids[uid] is String or not (uids[uid] as String).begins_with(prefix):
-			return "%s: a uid names a file outside the pack" % id
+		if not _in_pack(uids[uid], prefix): return "%s: a uid names a file outside the pack" % id
 	var files = entry.get("files")
 	if not files is Array or files.is_empty(): return "%s: files must be a non-empty list" % id
 	var seen := {}
@@ -126,8 +125,18 @@ static func check_pack(entry) -> String:
 	var warm = entry.get("warm", [])
 	if not warm is Array: return "%s: warm must be a list" % id
 	for path in warm:
-		if not path is String or not path.begins_with(prefix): return "%s: warm names a file outside the pack" % id
+		if not _in_pack(path, prefix): return "%s: warm names a file outside the pack" % id
 	return ""
+
+## A res:// path inside the pack directory: the prefix, then a plain relative path (no empty, `.` or `..` part, so
+## `res://<pack>/../../modules/x` cannot point back into the base game, C-425#26).
+static func _in_pack(path, prefix: String) -> bool:
+	return path is String and (path as String).begins_with(prefix) \
+		and PackInspector.entry_name_ok((path as String).trim_prefix("res://"))
+
+## Build the patterns once on the main thread (inspection runs on worker threads, C-425#26).
+static func prepare() -> void:
+	_id(); _hex(); _commit(); _relative()
 
 ## A JSON number that is a whole number, as an int; -1 otherwise.
 static func _int(value) -> int:

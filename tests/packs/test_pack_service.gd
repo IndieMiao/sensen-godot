@@ -92,8 +92,9 @@ func test_bad_hash_is_not_kept_or_mounted() -> void:
 	assert_bool(s.is_mounted(id)).is_false()
 	assert_array(_pcks()).is_empty()
 	assert_array(_parts()).is_empty()
-	assert_array(waits).is_equal([1.0, 2.0, 5.0])   # downloaded again after each delay, then given up
-	assert_int(server.pack_requests().size()).is_equal(4)
+	# Downloaded again once (each try is the whole pack: no repeated big downloads on mobile data), then given up.
+	assert_array(waits).is_equal([1.0])
+	assert_int(server.pack_requests().size()).is_equal(2)
 
 func test_bad_signature_downloads_nothing() -> void:
 	var id := PackFixture.new_id("sig")
@@ -215,6 +216,35 @@ func test_latest_pointer_is_trusted_for_nothing_but_where_to_look() -> void:
 	var again: Dictionary = await s.refresh_manifest()
 	assert_bool(again.get("unchanged", false)).is_true()
 	assert_array(server.requests.slice(before).map(func(r): return r.url)).is_equal([BASE + "/latest.json"])
+
+func test_not_set_up_is_disabled() -> void:
+	# Test and tool processes leave the autoload unconfigured: callers get a result, not a null reference.
+	var s: Node = Service.new()
+	add_child(auto_free(s))
+	assert_str((await s.ensure_pack("anything")).code).is_equal("DISABLED")
+	assert_str((await s.refresh_manifest()).code).is_equal("DISABLED")
+
+func test_pack_in_use_is_never_evicted() -> void:
+	var a := PackFixture.new_id("busy")
+	var b := PackFixture.new_id("busy")
+	var pa := _art(a)
+	var pb := _art(b)
+	server.publish(BASE, [pa, pb])
+	var c := PackFixture.config(root, BASE)
+	c.cache_limit_bytes = pa.entry.bytes + pb.entry.bytes / 2
+	var s := _service(c)
+	assert_bool((await s.refresh_manifest()).ok).is_true()
+	var f := FileAccess.open(root.path_join(pa.entry.file), FileAccess.WRITE)
+	f.store_buffer(pa.blob)
+	f.close()
+	# A pack being checked or mounted (downloaded, not yet mounted) stays, whatever its age.
+	s._busy_files[pa.entry.file] = true
+	assert_bool(s.make_room(pb.entry.bytes)).is_false()
+	s.prune()
+	assert_array(_pcks()).is_equal([pa.entry.file])
+	s._busy_files.clear()
+	assert_bool(s.make_room(pb.entry.bytes)).is_true()
+	assert_array(_pcks()).is_empty()
 
 func test_never_any_manifest_reports_it() -> void:
 	server.offline = true
