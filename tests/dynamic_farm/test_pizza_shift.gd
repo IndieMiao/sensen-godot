@@ -207,10 +207,16 @@ func _run() -> void:
 	page.leave()
 	await _frames(3)
 	_check(FileAccess.file_exists(DIR.path_join(PARCEL + ".json")), "Leave shop keeps the pizza on the device")
+	# F: back while the save cannot be read (V-1575): the empty counter, the kept pizza untouched; the bell reads first.
+	store.lose = "read"
 	page = await _open(store)
+	_check(page.step == "counter" and page.need_sync and FileAccess.file_exists(DIR.path_join(PARCEL + ".json")) and store.calls == 1,
+		"an offline entry keeps the pizza on the device")
+	await page.call_customer()
+	await _frames(3)
 	var resume := _find(page, "ResumeCard")
-	_check(resume != null and int(page.order.id) == 1,
-		"back in the shop: the order waiting, Continue or Let customer go")
+	_check(resume != null and int(page.order.id) == 1 and store.calls == 1,
+		"back online, the bell reads the save: the order waiting, Continue or Let customer go, no call")
 	resume.continue_pressed.emit()
 	await _frames(4)
 	_check(page.step == "top" and page.work.sauce_grid() == grid and page.work.cheese_grid() == cheese and page.work.pieces.size() == 5
@@ -318,6 +324,27 @@ func _run() -> void:
 	page = await _open(store)
 	await _frames(6)
 	_check(store.served.size() == 4 and page.step == "result", "Later, then back: the kept pizza is handed over and paid")
+	# M2: Later, an offline visit, then back online: the kept hand-over is still sent (V-1575).
+	page.leave()
+	await _frames(2)
+	page = await _open(store)
+	await _to_bench(page)
+	await _quick_to_serve(page, 2)
+	ms += 20000
+	store.lose = "drop"
+	await page.hand_over()
+	await _frames(4)
+	(_find(page, "FailCard") as Node).later_pressed.emit()
+	await _frames(3)
+	store.lose = "read"
+	page = await _open(store)
+	_check(page.step == "counter" and FileAccess.file_exists(DIR.path_join(PARCEL + ".json")) and store.served.size() == 4,
+		"Later, then an offline visit: the hand-over still kept, nothing sent")
+	page.leave()
+	await _frames(2)
+	page = await _open(store)
+	await _frames(6)
+	_check(store.served.size() == 5 and page.step == "result", "back online: the kept hand-over is sent and paid")
 	# N: an order that ran out while away (the server let the customer go, the refund back).
 	page.queue_free()
 	await _frames(2)

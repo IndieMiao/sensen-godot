@@ -275,8 +275,11 @@ func _begin() -> void:
 	var r := await read_farm()
 	if not is_inside_tree(): return
 	if lost(r):
+		# Nothing read, nothing decided: the kept pizza stays on disk until the bell reads the save (V-1575).
 		need_sync = true
 		_toast_line(LINES.offline)
+		_show_counter_empty()
+		return
 	_route(true)
 
 ## Where the shift stands after reading the save (C-435 §8.3): an order waiting is continued (a kept hand-over goes
@@ -554,10 +557,11 @@ func call_customer() -> void:
 			_call_lost()
 			return
 		need_sync = false
-		if not Shop.order_of(farm).is_empty():
+		if not Shop.order_of(farm).is_empty() or not read_snapshot().is_empty():
+			# An order still open, or a pizza kept from before an offline entry: routed as on entering.
 			busy = false
 			_close_result()
-			_route(false)
+			_route(true)
 			return
 	var e := energy_now()
 	var cost := int(rules.get("call_energy", 0))
