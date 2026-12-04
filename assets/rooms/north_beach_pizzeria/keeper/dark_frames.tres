@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1"]
+[ext_resource type="Texture2D" path="res://assets/rooms/north_beach_pizzeria/keeper/cap_pigments.png" id="2"]
+
+[resource]
+shader = ExtResource("1")
+shader_parameter/albedo_tex = ExtResource("2")
+shader_parameter/ao_strength = 1.0
+shader_parameter/smoothness = 0.1
+shader_parameter/diffuse_strength = 1.0
+shader_parameter/emission_strength = 0.0
+shader_parameter/rim_strength = 0.0
