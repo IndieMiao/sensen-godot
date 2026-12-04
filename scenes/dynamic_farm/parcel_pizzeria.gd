@@ -9,7 +9,7 @@ extends "res://scenes/dynamic_farm/parcel_outpost.gd"
 ## every room is (P0Room.ROOM_PITCH_DEG) and framed on the keeper and the counter (frame_all).
 ## A tap on the pizzaiolo or the order counter walks to the order point in front of it and opens his greeting
 ## (pizzeria_greeting.gd; LOCK-16 增补 Q-698: the same NPC card, one primary key `Work`, no counter drawer). Work asks
-## for the shift: `work_requested`, and WORK_SCENE over the room once SEN-C-439 has made it.
+## for the shift: `work_requested`, and WORK_SCENE (SEN-C-439's pizza_shift.tscn) over the room.
 ## Alone: the pizzeria has no room on the server yet (parcels/online.ts knows `df-pier` and `df-post` only), so no
 ## other players, people pill, Block / Report or seat; the player's own emotes stay as in the post's offline room.
 signal work_requested
@@ -21,7 +21,7 @@ const LAYOUT := "res://assets/dynamic_farm/north_beach_pizzeria/layout.json"
 const ANCHORS := "res://assets/dynamic_farm/north_beach_pizzeria/pizzeria.anchors.json"
 ## The art's keeper (SEN-C-436's shopkeeper.tscn, already built from his look) stands for the npc_keeper anchor.
 const KEEPER_NODE := "Shopkeeper"
-## SEN-C-439's portrait page: opened over the room by Work once it exists (store, parcel_id and client as the room has).
+## SEN-C-439's portrait page (pizza_shift.tscn): opened over the room by Work (store, parcel_id and client as the room has).
 const WORK_SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 ## The outpost's id here (P0Outpost.outpost; not a P0 outpost, no runtime reads it).
 const PIZZERIA_ID := "df_north_beach_pizzeria"
@@ -76,7 +76,7 @@ func open_town(_who: String) -> void:
 	town.closed.connect(_town_closed.bind(town))
 	town.work_requested.connect(start_work)
 
-## Work: the shift starts (SEN-C-439's page over the room when it exists; until then the greeting just closes).
+## Work: the shift starts (SEN-C-439's page over the room).
 func start_work() -> void:
 	work_requested.emit()
 	if not ResourceLoader.exists(WORK_SCENE): return

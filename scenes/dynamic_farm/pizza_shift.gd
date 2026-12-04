@@ -1,0 +1,1581 @@
+extends Control
+## The pizza shift (C-439; SEN-C-431 card 6): the portrait page the pizzaiolo's Work opens over the North Beach Pizzeria
+## (parcel_pizzeria.gd WORK_SCENE, args store / parcel_id / client). SEN-C-435 v2's flow on SEN-C-441's art and SEN-C-437's
+## server:
+##   01 the counter: the bell calls the next customer (`pizza_call`: the server takes the Energy and makes the order); the
+##      customer walks in (their look from the order's look_seed), the order card pops, the stamp takes the order;
+##   02 the bench: sauce and cheese are brushed on, toppings put down or dragged from their trays, the halves guided,
+##      the trays' badges say what is done, off or still wanted; undo, hold to clear;
+##   03 the oven: a bake is the rules' fixed time (`bake_ms`); the heat gauge says how the bakes stand against the order;
+##      bake again or serve;
+##   06 the hand-over: the whole pizza goes to the server once (`pizza_serve`), the server grades it and pays; the
+##      customer reacts and the result card shows the server's grade, parts, coins, item and Energy back.
+## Slicing and boxing (04, 05) are SEN-C-440's: the steps are listed in STEPS and the oven's Serve leads straight to the
+## hand-over until then (the rules' `pizza.steps` decide what the server scores).
+## Leaving (C-435 §7–§8, numbers SEN-Q-697): the pause layer (the pause key or Back) stops the bake; Start over clears
+## the pizza (no Energy); Leave shop keeps the order and this pizza on the device (SNAPSHOT_DIR) for the next visit; Let
+## customer go is `pizza_drop` (the rules' refund back). Going to the background pauses and saves. A call whose answer
+## was lost reads the save before calling again (an order there is shown, not called twice); a hand-over that failed
+## stays on the S08 card: Retry reads the save first and sends the same pizza again (the order number is the server's
+## guard against paying twice), Later leaves with the pizza kept to be handed over on the next visit.
+## Everything paid, graded or spent comes from the server's reply; the page never works a grade out.
+signal left
+
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Parts = preload("res://scenes/dynamic_farm/pizza_parts.gd")
+const Cards = preload("res://scenes/dynamic_farm/pizza_cards.gd")
+const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
+const Dough = preload("res://scenes/dynamic_farm/pizza_dough.gd")
+const Customer = preload("res://scenes/dynamic_farm/pizza_customer.gd")
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const STATIONS := {"counter": "res://assets/pizzeria/service/stations/counter.tscn",
+	"prep": "res://assets/pizzeria/service/stations/prep.tscn", "bake": "res://assets/pizzeria/service/stations/bake.tscn",
+	"handoff": "res://assets/pizzeria/service/stations/handoff.tscn"}
+const SPRINKLE := "res://assets/pizzeria/service/effects/cheese_sprinkle.tscn"
+const BUBBLE_FX := "res://assets/pizzeria/service/effects/curd_bubble.tscn"
+const SMOKE_FX := "res://assets/pizzeria/service/effects/oven_air.tscn"
+## The art's stations are drawn for a 360 × 810 portrait; the page scales one to cover the screen.
+const STATION := Vector2(360, 810)
+const SNAPSHOT_DIR := "user://pizza_shift"
+## The steps the dots show (P-H4), in order; SEN-C-440 puts slice and box between bake and serve.
+const STEPS := ["order", "top", "bake", "serve"]
+## The dough on the bench (C-435: Ø260 on the round board).
+const DOUGH_R := 130.0
+## A bake lasts the rules' bake_ms and this much more, so the server's check (bake_ms − 250) always passes.
+const BAKE_MARGIN_MS := 150
+## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
+const SERVE_MARGIN_MS := 400
+const SWIPE := 48.0
+const TAP := 10.0
+const HOLD_CLEAR_MS := 600
+## Player-visible copy (PM's C-45 final, C-439#15 / #16).
+const LINES := {
+	"call": "Call customer", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
+	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
+	"serve": "Serve", "hand": "Hand it over", "left_half": "Left half", "right_half": "Right half",
+	"hello": "Hi! Here's my order.", "mine": "That's my pizza!",
+	"react": {"perfect": "Perfect, thank you!", "great": "Looks great!", "okay": "It'll do.", "bad": "That's not what I asked for."},
+	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
+	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
+	"let_go_yes": "Let go", "clear_ask": "Clear this step?", "clear": "Clear",
+	"gone": "The customer has left.", "settled": "This order is already done.", "refused": "The customer couldn't take this pizza.",
+	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
+}
+
+var store: RefCounted
+var parcel_id := ""
+var farm := {}
+var farm_version := -1
+var rules := {}
+var order := {}
+var work: Shop.Work
+## "counter" (no order, the bell), "order" (the card, Take order), "top", "bake", "serve", "result", "loading".
+var step := "loading"
+## Moments of this pizza in ms after the call (server clock): when it went to the oven, each bake [in, out].
+var topped := -1
+var bakes: Array = []
+## The bake under way: its start (ms after the call) and its share done when the pause stopped it; -1 none.
+var baking_from := -1
+var baking_paused := -1.0
+## A request is out (the bell, the hand-over, letting go): further presses wait.
+var busy := false
+## The last call or read did not reach the server: the next bell reads the save first (C-435 §2.3).
+var need_sync := false
+var offline := false
+## The submission waiting to reach the server (a failure, Later, or a leave while it was out); {} none.
+var pending := {}
+var paused := false
+## Tests replace the clock (ms) and the snapshot directory.
+var clock := func() -> int: return Time.get_ticks_msec()
+var snapshot_dir := SNAPSHOT_DIR
+var server_offset := 0
+## The tool picked on the bench: {kind, id}.
+var tool := {}
+
+var _stage: Control
+var _station: Node2D
+var _station_name := ""
+var _dough: Node2D
+var customer: Customer
+var _hud: Control
+var _pad: Control
+var energy_chip: UiEnergyChip
+var _offline_mark: Control
+var ticket: Control
+var _coins: UiGlassCapsule
+var steps_view: Control
+var pause_key: UiGlassButton
+var _title_bubble: Control
+var bubble: Control
+var _tools: HBoxContainer
+var tools := {}
+var _trays: HBoxContainer
+var _tray_list: Array = []
+var undo_key: Control
+var heat: Control
+var stamps: Control
+var order_card: Control
+var _toast: ToastLayer
+var layer: Control
+var _modal: Control
+var _box: Node2D
+var _sprinkle: Node2D
+## Input on the bench: the stroke, the lifted piece, the tray drag, the swipe.
+var _press := Vector2.INF
+var _press_at := 0
+var _stroke := false
+var _stroke_paused := false
+var _lifted := -1
+var _ghost: TextureRect
+## The halves the picked tool was for after the last change (a change of half is said, C-435 §3.2).
+var _last_for: Array = []
+
+# ---------------------------------------------------------------- lifecycle
+func setup(args: Dictionary) -> void:
+	store = args.get("store") as RefCounted
+	parcel_id = str(args.get("parcel_id", ""))
+
+func _ready() -> void:
+	name = "PizzaShift"
+	theme = UiKit.theme()
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	rules = Shop.rules()
+	var bg := ColorRect.new()
+	bg.color = Color("3A2A1E")
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bg)
+	_stage = Control.new()
+	_stage.name = "Stage"
+	_stage.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_stage.clip_contents = true
+	add_child(_stage)
+	_pad = Pad.new()
+	_pad.name = "Pad"
+	_pad.page = self
+	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_pad)
+	# The HUD, the cards and the toasts on their own canvas: the oven art's mouth light (a PointLight2D) lights only
+	# the stations' canvas, never the controls (V-1539).
+	var front := CanvasLayer.new()
+	front.name = "Front"
+	add_child(front)
+	_hud = Control.new()
+	_hud.name = "Hud"
+	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.theme = theme   # a CanvasLayer does not pass the page's theme on
+	front.add_child(_hud)
+	customer = Customer.new()
+	customer.size = Vector2(180, 240)
+	_build_hud()
+	layer = Control.new()
+	layer.name = "Layer"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.theme = theme
+	front.add_child(layer)
+	_toast = ToastLayer.new()
+	_toast.name = "Toast"
+	_toast.theme = theme
+	front.add_child(_toast)
+	resized.connect(_layout)
+	_show_station("counter")
+	_layout()
+	_begin.call_deferred()
+
+func _process(_dt: float) -> void:
+	_refresh_energy()
+	_refresh_patience()
+	if step == "bake" and baking_from >= 0 and not paused:
+		var share := clampf(float(now_rel() - baking_from) / float(bake_time()), 0.0, 1.0)
+		heat.level = bakes.size() + share
+		stamps.level = bakes.size() + share * 0.99
+		if share >= 1.0: _bake_done()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if step in ["top", "bake", "serve"] and not paused: open_pause()
+		save_snapshot()
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed(&"ui_cancel"):
+		back()
+		get_viewport().set_input_as_handled()
+
+## Back (C-435 P-H1: the system Back is the pause key): an open card or question first, then the pause layer.
+func back() -> void:
+	if _modal != null:
+		if _modal.has_meta("on_back"): (_modal.get_meta("on_back") as Callable).call()
+		else: close_modal()
+	elif step == "result": leave()
+	else: open_pause()
+
+## Android Back reaches the AppRouter first (it would pop this page): the page's own Back instead, the page kept
+## (still loading, with nothing to pause, the router closes it).
+func is_back_navigation_locked() -> bool:
+	if step == "loading" and _modal == null: return false
+	back()
+	return true
+
+## The farm as last read: the server's clock, then the whole save.
+func now() -> int: return int(clock.call()) + server_offset
+
+## Milliseconds since this customer was called (the server's clock); 0 with no order.
+func now_rel() -> int:
+	return maxi(0, now() - int(order.get("at", now()))) if not order.is_empty() else 0
+
+func bake_time() -> int: return int(rules.get("bake_ms", 4000)) + BAKE_MARGIN_MS
+
+# ---------------------------------------------------------------- the save
+func _adopt(r: Dictionary) -> void:
+	if r.has("server_time"): server_offset = int(r.server_time) - int(clock.call())
+	if r.get("farm") is Dictionary and int(r.get("farm_version", -1)) >= farm_version:
+		farm = r.farm
+		farm_version = int(r.farm_version)
+	offline = str(r.get("code", "")) == "NETWORK"
+	_offline_mark.visible = offline
+
+func read_farm() -> Dictionary:
+	if store == null: return {"ok": false, "code": "NETWORK"}
+	var r: Dictionary = await store.read()
+	if not is_inside_tree(): return r
+	_adopt(r)
+	return r
+
+func send(commands: Array) -> Dictionary:
+	if store == null: return {"ok": false, "code": "NETWORK"}
+	var r: Dictionary = await store.send(farm_version, commands)
+	if not is_inside_tree(): return r
+	_adopt(r)
+	return r
+
+## The reply had no answer from the server (no reply, a timeout, a 5xx without the save).
+static func lost(r: Dictionary) -> bool:
+	return not r.get("ok", false) and (str(r.get("code", "")) in ["NETWORK", ""] or not r.has("farm"))
+
+# ---------------------------------------------------------------- the snapshot (C-435 §8.2)
+func _snapshot_path() -> String:
+	return snapshot_dir.path_join((parcel_id if parcel_id != "" else "parcel").validate_filename() + ".json")
+
+func save_snapshot() -> void:
+	if order.is_empty() or not step in ["top", "bake", "serve"] and pending.is_empty(): return
+	DirAccess.make_dir_recursive_absolute(snapshot_dir)
+	var f := FileAccess.open(_snapshot_path(), FileAccess.WRITE)
+	if f == null: return
+	f.store_string(JSON.stringify({"order_id": int(order.id), "step": step if step in ["top", "bake", "serve"] else "serve",
+		"work": work.to_dict() if work != null else {}, "topped": topped, "bakes": bakes, "pending": pending}))
+	f.close()
+
+func read_snapshot() -> Dictionary:
+	var path := _snapshot_path()
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
+	return raw if raw is Dictionary and int(raw.get("order_id", 0)) >= 1 else {}
+
+func clear_snapshot() -> void:
+	if FileAccess.file_exists(_snapshot_path()): DirAccess.remove_absolute(_snapshot_path())
+
+# ---------------------------------------------------------------- entering
+func _begin() -> void:
+	var r := await read_farm()
+	if not is_inside_tree(): return
+	if lost(r):
+		# Nothing read, nothing decided: the kept pizza stays on disk until the bell reads the save (V-1575).
+		need_sync = true
+		_toast_line(LINES.offline)
+		_show_counter_empty()
+		return
+	_route(true)
+
+## Where the shift stands after reading the save (C-435 §8.3): an order waiting is continued (a kept hand-over goes
+## straight to the server again); a kept pizza whose order has gone shows how it ended.
+func _route(entering: bool) -> void:
+	order = Shop.order_of(farm)
+	var snap := read_snapshot()
+	if not order.is_empty():
+		if int(snap.get("order_id", 0)) == int(order.id) and snap.get("pending") is Dictionary and not snap.pending.is_empty():
+			_restore(snap)
+			_show_serve(true)
+			_submit()
+			return
+		_show_resume(snap if int(snap.get("order_id", 0)) == int(order.id) else {})
+		return
+	if not snap.is_empty():
+		var ended := Shop.settled(farm, int(snap.order_id))
+		clear_snapshot()
+		if str(ended.get("result", "")) == "served" and entering:
+			order = {"id": int(snap.order_id)}
+			_show_counter_empty()
+			show_result(ended)
+			return
+		if str(ended.get("result", "")) == "expired":
+			_show_counter_empty()
+			_show_gone({"id": int(snap.order_id)}, int(ended.get("refund", 0)))
+			return
+	_show_counter_empty()
+
+func _restore(snap: Dictionary) -> void:
+	work = Shop.Work.from_dict(snap.get("work"), rules.sauces.size()) as Shop.Work
+	topped = int(snap.get("topped", -1))
+	bakes = Array(snap.get("bakes", [])).filter(func(b): return b is Array and b.size() == 2)
+	pending = snap.get("pending", {}) if snap.get("pending") is Dictionary else {}
+
+# ---------------------------------------------------------------- stations
+func _show_station(which: String) -> void:
+	if which == _station_name and _station != null: return
+	var old := _station
+	_station_name = which
+	_station = (load(STATIONS[which]) as PackedScene).instantiate()
+	_station.name = "Station_" + which
+	_stage.add_child(_station)
+	if old != null:
+		# M-15: the next station fades in over the last (260 ms).
+		_station.modulate.a = 0.0
+		var tw := create_tween()
+		tw.tween_property(_station, "modulate:a", 1.0, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0)
+		tw.tween_callback(old.queue_free)
+	_seat()
+	_layout()
+
+## Puts the customer and the dough where the station's sockets are; off this station they wait outside the tree.
+func _seat() -> void:
+	if customer.get_parent() != null: customer.get_parent().remove_child(customer)
+	if _dough != null and _dough.get_parent() != null: _dough.get_parent().remove_child(_dough)
+	if not is_instance_valid(_box): _box = null
+	if _station_name in ["counter", "handoff"]:
+		var socket := _station.get_node_or_null(^"GuestSocket")
+		if socket != null:
+			socket.add_child(customer)
+			customer.position = Vector2(-customer.size.x * 0.5, -customer.size.y + 34.0)
+	if _dough != null:
+		var socket: Node = null
+		if _station_name == "prep": socket = _station.get_node_or_null(^"PizzaSocket")
+		elif _station_name == "bake": socket = _station.get_node_or_null(^"BladeAssembly/PizzaSocket")
+		if socket != null: socket.add_child(_dough)
+
+func _layout() -> void:
+	var view := size
+	if view.x <= 0.0: return
+	if _station != null:
+		var s := maxf(view.x / STATION.x, view.y / STATION.y)
+		_station.scale = Vector2.ONE * s
+		_station.position = view * 0.5
+	var top := _safe(true) + 8.0
+	var bottom := view.y - _safe(false) - 16.0
+	if _hud == null: return
+	pause_key.position = Vector2(12 - 4, top - 4)
+	energy_chip.position = Vector2(pause_key.position.x + 44 + 2, top + (36 - energy_chip.size.y) * 0.5)
+	_offline_mark.position = Vector2(energy_chip.position.x + energy_chip.size.x + 6, top + 8)
+	ticket.position = Vector2(view.x - 12 - ticket.size.x, top)
+	_coins.position = Vector2(view.x - 12 - _coins.size.x, top + (36 - _coins.size.y) * 0.5)
+	steps_view.position = Vector2((view.x - steps_view.size.x) * 0.5, top + 36 + 8)
+	_tools.size = Vector2(view.x, 0)
+	_tools.position = Vector2(0, bottom - _tools.get_combined_minimum_size().y)
+	undo_key.position = Vector2(16, _tools.position.y - 12 - undo_key.size.y)
+	# The gauge under the pizza on the peel, the stamps over the oven's mouth (C-435 §4.1).
+	heat.position = Vector2((view.x - heat.size.x) * 0.5, _station_point(Vector2(0, 150)).y if _station_name == "bake" else 0.0)
+	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, _station_point(Vector2(0, -205)).y if _station_name == "bake" else 0.0)
+	if _station_name == "prep":
+		_trays.size = Vector2(view.x - 16, 0)
+		var rail := _station_point(Vector2(0, -172))
+		_trays.position = Vector2(8, maxf(steps_view.position.y + 24, rail.y - _trays.get_combined_minimum_size().y * 0.62))
+	_toast.anchor_pill(view.y * 0.42)
+
+## A point of the station (its 360 × 810 art) on the screen.
+func _station_point(p: Vector2) -> Vector2:
+	return _station.get_global_transform_with_canvas() * p if _station != null else p
+
+func _safe(top_edge: bool) -> float:
+	if not (OS.has_feature("android") or OS.has_feature("ios")) or not is_inside_tree(): return 0.0
+	var m := UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(), get_viewport_rect().size, 0.0)
+	return m.y if top_edge else m.w
+
+# ---------------------------------------------------------------- the HUD
+func _build_hud() -> void:
+	pause_key = UiGlassButton.new(GameUi.icon("pause"))
+	pause_key.name = "Pause"
+	pause_key.pressed.connect(open_pause)
+	_hud.add_child(pause_key)
+	energy_chip = UiEnergyChip.new(true)
+	energy_chip.name = "Energy"
+	energy_chip.visible = false
+	_hud.add_child(energy_chip)
+	energy_chip.size = energy_chip.get_combined_minimum_size()
+	_offline_mark = Parts.Offline.new()
+	_offline_mark.visible = false
+	_hud.add_child(_offline_mark)
+	ticket = Parts.Ticket.new()
+	ticket.opened.connect(show_order_card)
+	ticket.peek.connect(func(on: bool):
+		if on: show_order_card()
+		else: close_modal())
+	_hud.add_child(ticket)
+	ticket.size = ticket.custom_minimum_size
+	_coins = UiGlassCapsule.coins(P0Logic.icon("coin"))
+	_coins.name = "Coins"
+	_coins.visible = false
+	_hud.add_child(_coins)
+	steps_view = Parts.Steps.new()
+	steps_view.count = STEPS.size()
+	_hud.add_child(steps_view)
+	_title_bubble = Parts.Bubble.new()
+	_title_bubble.name = "StepTitle"
+	_title_bubble.visible = false
+	_hud.add_child(_title_bubble)
+	bubble = Parts.Bubble.new()
+	bubble.visible = false
+	_hud.add_child(bubble)
+	_trays = HBoxContainer.new()
+	_trays.name = "Trays"
+	_trays.alignment = BoxContainer.ALIGNMENT_CENTER
+	_trays.add_theme_constant_override(&"separation", 2)
+	_trays.visible = false
+	_hud.add_child(_trays)
+	heat = Parts.Heat.new()
+	heat.visible = false
+	_hud.add_child(heat)
+	heat.size = heat.custom_minimum_size
+	stamps = Parts.Heat.new()
+	stamps.name = "BakeStamps"
+	stamps.part = "stamps"
+	stamps.visible = false
+	_hud.add_child(stamps)
+	stamps.size = Vector2(heat.size.x, 40)
+	_tools = HBoxContainer.new()
+	_tools.name = "Tools"
+	_tools.alignment = BoxContainer.ALIGNMENT_CENTER
+	_tools.add_theme_constant_override(&"separation", 40)
+	_tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_tools)
+	undo_key = UndoKey.new()
+	undo_key.page = self
+	undo_key.visible = false
+	_hud.add_child(undo_key)
+
+## The bench objects along the foot for this step: [{id, art, text, selected?, recommended?, disabled?}].
+func set_tools(list: Array) -> void:
+	for c in _tools.get_children():
+		_tools.remove_child(c)
+		c.queue_free()
+	tools = {}
+	for t: Dictionary in list:
+		var b := Parts.Tool.new(t.art, t.text)
+		b.name = "Tool_" + str(t.id)
+		b.selected = t.get("selected", false)
+		b.recommended = t.get("recommended", false)
+		b.disabled = t.get("disabled", false)
+		var id := str(t.id)
+		b.pressed.connect(func(): _tool_pressed(id))
+		b.refused.connect(func(): _tool_refused(id))
+		_tools.add_child(b)
+		tools[id] = b
+		if t.has("energy"): b.cost = int(t.energy)
+	_layout.call_deferred()
+
+func _refresh_energy() -> void:
+	var e := energy_now()
+	energy_chip.visible = not e.is_empty()
+	if e.is_empty(): return
+	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
+	energy_chip.show_energy(int(e.value), int(e.max), regen, int(rules.get("call_energy", 0)))
+	energy_chip.size = energy_chip.get_combined_minimum_size()
+
+## The save's Energy now, settled on a copy (the pier's and the farm's way): {value, max, next_in}; {} unread.
+func energy_now() -> Dictionary:
+	var fr := ParcelFarm.rules()
+	if farm.is_empty() or fr.is_empty(): return {}
+	var probe := farm.duplicate()
+	var t := now()
+	var e := ParcelFarm.settle_energy(fr, probe, t)
+	return {"value": int(e.value), "max": ParcelFarm.max_energy(fr, probe), "next_in": ParcelFarm.next_tick_in(fr, probe, t)}
+
+func _refresh_patience() -> void:
+	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
+	var share := clampf(1.0 - float(now_rel()) / limit, 0.0, 1.0) if limit > 0 and step in ["order", "top", "bake", "serve"] else -1.0
+	if ticket.patience != share: ticket.patience = share
+	if is_instance_valid(order_card) and order_card.has_method("set_patience"): order_card.patience = share
+
+func _set_step_dot() -> void:
+	steps_view.current = maxi(0, STEPS.find(step))
+	steps_view.visible = step in STEPS or step == "result"
+	if step == "result": steps_view.current = STEPS.size()
+
+## A step's title in the bubble under the dots (P-H6): one at a time, 1.6 s.
+func step_title(text: String) -> void:
+	_title_bubble.text = text
+	_title_bubble.visible = true
+	_title_bubble.position = Vector2((size.x - _title_bubble.size.x) * 0.5, steps_view.position.y + 28)
+	_title_bubble.modulate.a = 1.0
+	var tw := _title_bubble.create_tween()
+	tw.tween_interval(1.6)
+	tw.tween_property(_title_bubble, "modulate:a", 0.0, 0.3)
+	tw.tween_callback(func(): _title_bubble.visible = false)
+
+func _toast_line(text: String) -> void:
+	_toast.show_toast(text, ToastLayer.Severity.INFO)
+
+func _buzz(ms: int) -> void:
+	if OS.has_feature("mobile"): Input.vibrate_handheld(ms)
+
+## A float over the Energy capsule (-8 at a call, +4 back): the v3 float colours.
+func energy_float(n: int) -> void:
+	if n == 0: return
+	var f := UiGainFloat.new(("+%d" if n > 0 else "%d") % n, UiGainFloat.Tone.ENERGY_GAIN if n > 0 else UiGainFloat.Tone.ENERGY_COST)
+	f.name = "EnergyFloat"
+	_hud.add_child(f)
+	f.play(energy_chip.position + Vector2(energy_chip.size.x * 0.5, energy_chip.size.y + 30))
+
+# ---------------------------------------------------------------- 01 the counter
+func _show_counter_empty() -> void:
+	_drop_order_card()
+	step = "counter"
+	order = {}
+	work = null
+	topped = -1
+	bakes = []
+	pending = {}
+	_show_station("counter")
+	customer.leave()
+	bubble.visible = false
+	_trays.visible = false
+	heat.visible = false
+	stamps.visible = false
+	undo_key.visible = false
+	ticket.number = ""
+	_coins.visible = false
+	ticket.visible = true
+	_set_step_dot()
+	steps_view.current = -1
+	set_tools([{"id": "bell", "art": Art.art("bell"), "text": LINES.call, "energy": int(rules.get("call_energy", 0)),
+		"recommended": true}])
+
+## The bell (and Next customer): a call, safely (C-435 §2.3). A lost answer is read back before anything is sent again.
+func call_customer() -> void:
+	if busy: return
+	busy = true
+	if tools.has("bell"): tools.bell.text = "…"
+	var r := {}
+	if need_sync:
+		r = await read_farm()
+		if not is_inside_tree(): return
+		if lost(r):
+			_call_lost()
+			return
+		need_sync = false
+		if not Shop.order_of(farm).is_empty() or not read_snapshot().is_empty():
+			# An order still open, or a pizza kept from before an offline entry: routed as on entering.
+			busy = false
+			_close_result()
+			_route(true)
+			return
+	var e := energy_now()
+	var cost := int(rules.get("call_energy", 0))
+	if not e.is_empty() and int(e.value) < cost:
+		busy = false
+		_bell_text()
+		open_energy_card(cost)
+		return
+	for attempt in 2:
+		r = await send([{"type": "pizza_call"}])
+		if not is_inside_tree(): return
+		if str(r.get("code", "")) != "VERSION_CONFLICT" or not Shop.order_of(farm).is_empty(): break
+	busy = false
+	_bell_text()
+	if r.get("ok", false):
+		energy_float(-cost)
+		_close_result()
+		_new_customer()
+		return
+	if lost(r):
+		_call_lost()
+		return
+	match str(r.get("code", "")):
+		"NO_ENERGY": open_energy_card(cost)
+		"ORDER_OPEN", "VERSION_CONFLICT":
+			_close_result()
+			_route(false)
+		"CONDITION_NOT_MET": _toast_line(LINES.level % int(r.get("detail", {}).get("min_level", rules.get("min_level", 2))))
+		_: _toast_line(LINES.failed)
+
+func _call_lost() -> void:
+	busy = false
+	need_sync = true
+	_bell_text()
+	_toast_line(LINES.offline)
+
+func _bell_text() -> void:
+	if tools.has("bell"): tools.bell.text = LINES.call
+
+## A new customer: in through the door, then their order (S01).
+func _new_customer() -> void:
+	order = Shop.order_of(farm)
+	if order.is_empty():
+		_show_counter_empty()
+		return
+	work = null
+	topped = -1
+	bakes = []
+	pending = {}
+	step = "order"
+	_show_station("counter")
+	ticket.number = ""
+	_coins.visible = false
+	ticket.visible = true
+	_set_step_dot()
+	set_tools([])
+	customer.show_look(int(order.get("look_seed", 0)))
+	customer.walk_in()
+	_bubble_wait(true)
+	await get_tree().create_timer(Customer.WALK_S).timeout
+	if not is_inside_tree() or step != "order": return
+	_show_order()
+
+func _bubble_wait(on: bool) -> void:
+	bubble.visible = true
+	bubble.still = false
+	bubble.waiting = on
+	_place_bubble()
+
+func _say(text: String) -> void:
+	bubble.visible = true
+	bubble.text = text
+	_place_bubble()
+
+## By the customer's head, clear of the order card over the counter and of a sheet's top (on a wide screen the
+## station's scale lifts the head under the card and the sheet reaches it); over a sheet its tail tucks under the edge.
+func _place_bubble() -> void:
+	var head := _station_point(Vector2(0, 64 - 200))
+	var y := head.y
+	if is_instance_valid(order_card) and order_card.get_parent() == _hud:
+		y = maxf(y, order_card.position.y + order_card.size.y + 8.0)
+	if _modal != null and _modal.has_meta("sheet_top"):
+		y = maxf(minf(y, float(_modal.get_meta("sheet_top")) - 28.0), steps_view.position.y + 24.0)
+	bubble.position = Vector2(clampf(head.x + 30, 8, size.x - bubble.size.x - 8), y)
+
+## The order card from the bubble (M-04) and the stamp to take it (S01). The order card is the order's only words.
+func _show_order() -> void:
+	step = "order"
+	_set_step_dot()
+	customer.stand()
+	_open_order_card(false)
+	_say(LINES.hello)
+	set_tools([{"id": "take", "art": Art.art("order_stamp"), "text": LINES.take, "recommended": true}])
+
+func _open_order_card(overlay: bool) -> void:
+	if is_instance_valid(order_card): order_card.queue_free()
+	order_card = Cards.OrderCard.new(rules, order, size.x - 24.0)
+	order_card.tapped.connect(func(): _take_order() if step == "order" and not overlay else close_modal())
+	if overlay:
+		var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
+		veil.add_child(order_card)
+		order_card.position = Vector2(12, steps_view.position.y + 24)
+		_open_modal(veil)
+	else:
+		_hud.add_child(order_card)
+		order_card.position = Vector2(12, steps_view.position.y + 24)
+		order_card.resized.connect(func(): if bubble.visible: _place_bubble())
+	order_card.pivot_offset = Vector2(order_card.size.x * 0.3, 0)
+	order_card.scale = Vector2.ONE * 0.88
+	order_card.create_tween().tween_property(order_card, "scale", Vector2.ONE, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0) \
+		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+## The order card on the counter goes (the order let go, settled, or shown another way).
+func _drop_order_card() -> void:
+	if is_instance_valid(order_card): order_card.queue_free()
+	order_card = null
+
+## The ticket: the order card over the page (tap anywhere closes it; held, it shows while held).
+func show_order_card() -> void:
+	if order.is_empty() or step == "order": return
+	close_modal()
+	_open_order_card(true)
+
+## Take order: the stamp lands on the card, the card flies into the ticket, the bench comes (S01 → S02).
+func _take_order() -> void:
+	if step != "order" or busy: return
+	busy = true
+	set_tools([])
+	var stamp := TextureRect.new()
+	stamp.texture = Art.art("order_stamp")
+	stamp.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	stamp.size = Vector2(56, 56)
+	stamp.position = order_card.position + order_card.size - Vector2(72, 64)
+	stamp.pivot_offset = stamp.size * 0.5
+	stamp.scale = Vector2.ONE * 1.3
+	stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(stamp)
+	_buzz(20)
+	var tw := create_tween()
+	tw.tween_property(stamp, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(0.15)
+	var card := order_card
+	tw.tween_callback(func(): stamp.queue_free())
+	tw.tween_property(card, "position", ticket.position, UiTokens.MOTION_DURATION_FLY_MS / 1000.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(card, "scale", Vector2.ONE * 0.12, UiTokens.MOTION_DURATION_FLY_MS / 1000.0)
+	await tw.finished
+	if not is_inside_tree(): return
+	card.queue_free()
+	order_card = null
+	ticket.number = Art.number(order)
+	UiMotion.land(ticket)
+	busy = false
+	work = Shop.Work.new(rules.sauces.size())
+	topped = -1
+	bakes = []
+	# A new order starts with its first ingredient picked, not the last order's.
+	tool = {}
+	_show_top()
+
+# ---------------------------------------------------------------- 02 the bench
+func _show_top() -> void:
+	step = "top"
+	baking_from = -1
+	_set_step_dot()
+	bubble.visible = false
+	_show_station("prep")
+	if _dough == null:
+		_dough = Dough.new(rules.sauces.size())
+		_dough.name = "Pizza"
+		_dough.radius = DOUGH_R
+	_seat()
+	_dough.position = Vector2.ZERO
+	_dough.scale = Vector2.ONE
+	_dough.bake_look("raw")
+	_dough.show_work(work)
+	_build_trays()
+	heat.visible = false
+	stamps.visible = false
+	undo_key.visible = true
+	if tool.is_empty() or not _tray_list.any(func(t): return t.kind == tool.get("kind") and t.id == tool.get("id")):
+		var need := Shop.needed(rules, order)
+		tool = need[0] if not need.is_empty() else _tray_list[0]
+	_refresh_top()
+	save_snapshot()
+
+func _build_trays() -> void:
+	for c in _trays.get_children():
+		_trays.remove_child(c)
+		c.queue_free()
+	var served := int(Shop.state_of(farm).get("served", 0))
+	_tray_list = Shop.trays(rules, order, Shop.open_toppings(Shop.raw_rules(), served))
+	for t: Dictionary in _tray_list:
+		var tray := Parts.Tray.new(t.kind, t.id)
+		var picked := t
+		tray.picked.connect(func(): pick_tool(picked.kind, picked.id))
+		tray.dragged.connect(func(at: Vector2): _drag_from_tray(picked, at))
+		tray.dropped.connect(func(at: Vector2): _drop_from_tray(picked, at))
+		_trays.add_child(tray)
+	_trays.visible = true
+
+func pick_tool(kind: String, id: String) -> void:
+	tool = {"kind": kind, "id": id}
+	_refresh_top()
+
+## The badges, the tool, the half guide and the Bake peel for what is on the dough now.
+func _refresh_top() -> void:
+	if step != "top" or work == null: return
+	var list := Shop.badges(rules, order, work, _tray_list)
+	for i in _trays.get_child_count():
+		var tray: Parts.Tray = _trays.get_child(i)
+		tray.badge = list[i] if i < list.size() else {}
+		tray.picked_now = tray.kind == tool.get("kind") and tray.id == tool.get("id")
+	var for_halves := Shop.halves_for(rules, order, work, str(tool.get("kind", "")), str(tool.get("id", "")))
+	var dim: Array = Shop.HALVES.filter(func(h): return not for_halves.has(h)) if not for_halves.is_empty() else []
+	_dough.set_guide(dim, Shop.split(order))
+	var ready := Shop.ready(list)
+	set_tools([
+		{"id": "tool", "art": Art.tool_art(str(tool.get("kind", "")), str(tool.get("id", ""))),
+			"text": Art.ingredient_name(str(tool.get("kind", "")), str(tool.get("id", ""))), "selected": true},
+		{"id": "bake", "art": Art.art("peel_button"), "text": LINES.bake, "recommended": ready, "disabled": work.is_empty()}])
+	undo_key.modulate.a = 0.4 if work.actions.is_empty() else 1.0
+
+## The order's half wants this tool and the other is done: say which (C-435 §3.2, P-H6).
+func _half_hint() -> void:
+	var for_halves := Shop.halves_for(rules, order, work, str(tool.get("kind", "")), str(tool.get("id", "")))
+	if for_halves.size() == 1: step_title(LINES.left_half if for_halves[0] == "L" else LINES.right_half)
+
+func _changed(stroke_only := false) -> void:
+	if stroke_only: _dough.show_paint()
+	else: _dough.show_work(work)
+	_refresh_top()
+
+## A point on the screen as the dough's (x right, y up, radius 1).
+func dough_point(screen: Vector2) -> Vector2:
+	return _dough.to_dough(_dough.get_global_transform_with_canvas().affine_inverse() * screen)
+
+func on_dough(screen: Vector2) -> bool:
+	return _dough != null and dough_point(screen).length() <= 1.0
+
+## A press on the bench: a piece under the finger is lifted; else the picked sauce or cheese starts a stroke.
+func bench_press(at: Vector2) -> void:
+	if step != "top" or paused or work == null: return
+	_press = at
+	_press_at = int(clock.call())
+	_stroke = false
+	_lifted = -1
+	var p := dough_point(at)
+	var piece := work.piece_at(p.x, p.y) if on_dough(at) else -1
+	if piece >= 0:
+		_lifted = piece
+		var found: Array = work.pieces.filter(func(x): return x.i == piece)
+		_ghost_start(str(found[0].id), str(found[0].k), at)
+		_dough.get_node("Pieces").lifted = piece
+		_dough.get_node("Pieces").queue_redraw()
+		return
+	# A stroke may start off the dough: it paints where the finger is on it (C-435 §1.4).
+	if tool.get("kind") in ["sauce", "cheese"]:
+		_stroke = true
+		_stroke_paused = false
+		work.begin_stroke(tool.kind, Shop.sauce_code(rules, tool.id) if tool.kind == "sauce" else 0)
+		if on_dough(at):
+			work.add_point(p.x, p.y)
+			_stroke_fx(at)
+			_changed(true)
+
+func bench_drag(at: Vector2) -> void:
+	if step != "top" or work == null or _press == Vector2.INF: return
+	if _lifted >= 0:
+		_ghost_move(at)
+		return
+	if not _stroke: return
+	# Off the dough the stroke pauses; back on, it goes on as a new stroke from there (not across the gap).
+	if on_dough(at):
+		if work.actions.is_empty() or not work.actions.back().k in ["sauce", "cheese"] or _stroke_paused:
+			work.end_stroke()
+			work.begin_stroke(tool.kind, Shop.sauce_code(rules, tool.id) if tool.kind == "sauce" else 0)
+			_stroke_paused = false
+		var p := dough_point(at)
+		work.add_point(p.x, p.y)
+		_stroke_fx(at)
+		_changed(true)
+	elif not work.actions.is_empty() and not work.actions.back().p.is_empty():
+		_stroke_paused = true
+
+func bench_release(at: Vector2) -> void:
+	if step != "top" or work == null or _press == Vector2.INF: return
+	var tap := at.distance_to(_press) < TAP
+	if _lifted >= 0:
+		_dough.get_node("Pieces").lifted = -1
+		if on_dough(at) and not tap:
+			var p := dough_point(at)
+			work.move(_lifted, p.x, p.y)
+			_buzz(15)
+		elif not on_dough(at):
+			work.remove(_lifted)
+		_ghost_end()
+		_lifted = -1
+		_after_change()
+	elif _stroke:
+		work.end_stroke()
+		_stroke = false
+		_after_change()
+	elif tap and on_dough(at) and tool.get("kind") in ["topping", "season"]:
+		_put(str(tool.kind), str(tool.id), at)
+	_press = Vector2.INF
+
+## One topping (or pinch) at a screen point on the dough, at the most the server takes (max_toppings / max_season).
+func _put(kind: String, id: String, at: Vector2) -> void:
+	var piece_kind := "top" if kind == "topping" else "season"
+	var have := work.pieces.filter(func(p): return p.k == piece_kind).size()
+	if have >= int(rules.get("max_toppings" if piece_kind == "top" else "max_season", 60)): return
+	var p := dough_point(at)
+	work.place(id, p.x, p.y, randf_range(-20.0, 20.0), piece_kind)
+	_buzz(15)
+	_after_change()
+	# A piece put where the order does not want it flashes and buzzes harder (C-435 §3.4).
+	var b := Shop.badges(rules, order, work, [{"kind": kind, "id": id}])
+	if not b.is_empty() and b[0].state == "off": _buzz(35)
+
+func _after_change() -> void:
+	_changed()
+	_half_hint_if_done()
+	save_snapshot()
+
+func _half_hint_if_done() -> void:
+	var for_halves := Shop.halves_for(rules, order, work, str(tool.get("kind", "")), str(tool.get("id", "")))
+	if for_halves != _last_for and for_halves.size() == 1 and not _last_for.is_empty(): _half_hint()
+	_last_for = for_halves
+
+func _drag_from_tray(t: Dictionary, at: Vector2) -> void:
+	if step != "top" or paused or not t.kind in ["topping", "season"]: return
+	if _ghost == null: _ghost_start(str(t.id), "top" if t.kind == "topping" else "season", at)
+	_ghost_move(at)
+
+func _drop_from_tray(t: Dictionary, at: Vector2) -> void:
+	if _ghost == null: return
+	_ghost_end()
+	if step == "top" and on_dough(at): _put(str(t.kind), str(t.id), at)
+
+func _ghost_start(id: String, kind: String, at: Vector2) -> void:
+	_ghost_end()
+	_ghost = TextureRect.new()
+	_ghost.name = "Ghost"
+	_ghost.texture = Art.art(id) if kind == "top" else Art.art("tray")
+	_ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	var side := DOUGH_R * Dough.PIECE * (_station.scale.x if _station != null else 1.0) * 1.15
+	_ghost.size = Vector2(side, side)
+	_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_ghost)
+	_ghost_move(at)
+
+func _ghost_move(at: Vector2) -> void:
+	if _ghost != null: _ghost.position = at - _ghost.size * 0.5 - Vector2(0, 28)
+
+func _ghost_end() -> void:
+	if _ghost != null: _ghost.queue_free()
+	_ghost = null
+
+## The cheese's shower (SEN-C-441's sprinkle) under the finger.
+func _stroke_fx(at: Vector2) -> void:
+	if tool.get("kind") != "cheese" or DisplayServer.get_name() == "headless": return
+	if _sprinkle == null:
+		_sprinkle = (load(SPRINKLE) as PackedScene).instantiate()
+		_hud.add_child(_sprinkle)
+	_sprinkle.position = at
+	_sprinkle.restart()
+
+## Undo: the last action back; held 600 ms: the step cleared after asking (C-435 §1.3).
+func undo() -> void:
+	if step != "top" or work == null or paused: return
+	if work.undo():
+		_changed()
+		save_snapshot()
+
+func ask_clear() -> void:
+	if step != "top" or work == null or work.actions.is_empty(): return
+	_ask(LINES.clear_ask, "", LINES.clear, LINES.cancel, func(yes: bool):
+		if yes:
+			work.clear()
+			_changed()
+			save_snapshot())
+
+func _tool_pressed(id: String) -> void:
+	match id:
+		"bell": call_customer()
+		"take": _take_order()
+		"tool": pass
+		"bake":
+			if step == "top": _to_oven()
+			elif step == "bake": start_bake()
+		"serve": _show_serve(false)
+		"hand": hand_over()
+
+func _tool_refused(id: String) -> void:
+	if id == "bake" and step == "top": _toast_line(LINES.empty)
+
+# ---------------------------------------------------------------- 03 the oven
+func _to_oven() -> void:
+	if work == null or work.is_empty():
+		_toast_line(LINES.empty)
+		return
+	topped = now_rel()
+	_show_bake()
+
+func _show_bake() -> void:
+	step = "bake"
+	_set_step_dot()
+	_trays.visible = false
+	undo_key.visible = false
+	_show_station("bake")
+	if _dough == null:
+		_dough = Dough.new(rules.sauces.size())
+		_dough.name = "Pizza"
+		_dough.radius = DOUGH_R
+	_dough.set_guide([], false)
+	_seat()
+	_dough.show_work(work)
+	_dough.bake_look(_look())
+	for g in [heat, stamps]:
+		g.want = int(order.get("bake", 2))
+		g.most = 4
+		g.outs = range(1, bakes.size() + 1)
+		g.level = bakes.size()
+		g.visible = true
+	_peel_out(true)
+	_bake_tools()
+	save_snapshot()
+	_layout()
+
+## The pizza's finishes: raw before the first bake, baked from it (a shade over, then burnt, past the order's bakes).
+func _look() -> String:
+	if bakes.is_empty(): return "raw"
+	var d := Shop.doneness(order, bakes.size())
+	return "baked" if d == "raw" else d
+
+func _bake_tools() -> void:
+	var want := int(order.get("bake", 2))
+	var n := bakes.size()
+	var list: Array = []
+	if n < 4: list.append({"id": "bake", "art": Art.art("fire_button"), "text": LINES.bake if n == 0 else LINES.bake_again, "recommended": n < want})
+	if n > 0: list.append({"id": "serve", "art": Art.art("handoff_button"), "text": LINES.serve, "recommended": n >= want})
+	set_tools(list)
+
+## Into the oven (the Bake fire, or a swipe up on the peel): a fixed bake (C-434 §1.4), the gauge filling as it goes.
+func start_bake() -> void:
+	if step != "bake" or baking_from >= 0 or paused or bakes.size() >= 4: return
+	baking_from = now_rel()
+	set_tools([])
+	_peel_in()
+
+func _bake_done() -> void:
+	var out := baking_from + bake_time()
+	bakes.append([baking_from, maxi(out, now_rel())])
+	baking_from = -1
+	for g in [heat, stamps]:
+		g.outs = range(1, bakes.size() + 1)
+		g.level = bakes.size()
+	_dough.bake_look(_look())
+	_peel_out(false)
+	var look := _look()
+	if look == "burnt":
+		step_title(LINES.burnt)
+		_buzz(40)
+	elif bakes.size() < int(order.get("bake", 2)): step_title(LINES.one_more)
+	_bake_tools()
+	save_snapshot()
+
+## The peel up into the mouth and back out (the art's BladeAssembly), the fire's glow and the cheese's blisters.
+func _peel_in() -> void:
+	var blade := _station.get_node_or_null(^"BladeAssembly") as Node2D
+	if blade == null: return
+	var tw := blade.create_tween()
+	tw.tween_property(blade, "position:y", -6.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(blade, "scale", Vector2.ONE * 0.82, 0.4)
+	_fx_on(true)
+
+func _peel_out(at_once: bool) -> void:
+	var blade := _station.get_node_or_null(^"BladeAssembly") as Node2D
+	if blade == null: return
+	if at_once:
+		blade.position.y = 102.0
+		blade.scale = Vector2.ONE
+	else:
+		var tw := blade.create_tween()
+		tw.tween_property(blade, "position:y", 102.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(blade, "scale", Vector2.ONE, 0.4)
+	_fx_on(false)
+
+func _fx_on(on: bool) -> void:
+	if _station == null or DisplayServer.get_name() == "headless": return
+	var air := _station.get_node_or_null(^"AirSocket")
+	for c in air.get_children() if air != null else []: c.queue_free()
+	var bubbles := _dough.get_node_or_null(^"Blisters") if _dough != null else null
+	if bubbles != null: bubbles.queue_free()
+	if not on: return
+	if bakes.size() + 1 > int(order.get("bake", 2)) and air != null:
+		var smoke: Node2D = (load(SMOKE_FX) as PackedScene).instantiate()
+		var m := (smoke as CanvasItem).material as ShaderMaterial
+		if m != null: m.set_shader_parameter("density", 0.3 if bakes.size() + 1 == int(order.get("bake", 2)) + 1 else 0.6)
+		air.add_child(smoke)
+	if work != null and Shop.cover(work.cheese_grid(), "L", 1) + Shop.cover(work.cheese_grid(), "R", 1) > 0.3:
+		var holder := Node2D.new()
+		holder.name = "Blisters"
+		_dough.add_child(holder)
+		var grid := work.cheese_grid()
+		var k := 0
+		for i in Shop.CELLS:
+			if int(grid[i]) == 0 or k >= 6 or i % 5 != 0: continue
+			var b: Node2D = (load(BUBBLE_FX) as PackedScene).instantiate()
+			var a := deg_to_rad((i % 12) * 30.0 + 15.0)
+			var r := ((i / 12) + 0.5) / 3.0
+			b.position = _dough.from_dough(Vector2(cos(a), sin(a)) * r)
+			holder.add_child(b)
+			k += 1
+
+# ---------------------------------------------------------------- 06 the hand-over
+func _show_serve(submitting: bool) -> void:
+	step = "serve"
+	baking_from = -1
+	_set_step_dot()
+	heat.visible = false
+	stamps.visible = false
+	_trays.visible = false
+	undo_key.visible = false
+	_show_station("counter")
+	customer.show_look(int(order.get("look_seed", 0)))
+	customer.stand()
+	ticket.number = Art.number(order)
+	if is_instance_valid(_box): _box.queue_free()
+	_box = (load(STATIONS.handoff) as PackedScene).instantiate()
+	_box.name = "Box"
+	var socket := _station.get_node_or_null(^"ParcelSocket")
+	(socket if socket != null else _station).add_child(_box)
+	_box.position = Vector2(0, 40)
+	_box.scale = Vector2.ONE * 0.75
+	if submitting:
+		_box.position = Vector2(0, -60)
+		_box.scale = Vector2.ONE * 0.45
+		set_tools([])
+		_bubble_wait(true)
+	else:
+		_say(LINES.mine)
+		set_tools([{"id": "hand", "art": Art.art("handoff_button"), "text": LINES.hand, "recommended": true}])
+	save_snapshot()
+
+## Hand it over (the object, or a swipe up on the box): the box to the customer, the `…` while the server settles.
+func hand_over() -> void:
+	if step != "serve" or busy: return
+	set_tools([])
+	_buzz(20)
+	if is_instance_valid(_box):
+		var tw := _box.create_tween()
+		tw.tween_property(_box, "position", Vector2(0, -60), 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(_box, "scale", Vector2.ONE * 0.45, 0.4)
+	_bubble_wait(true)
+	if pending.is_empty():
+		pending = Shop.submission(work, maxi(0, topped), bakes, now_rel())
+	save_snapshot()
+	_submit()
+
+## The kept pizza to the server (C-435 §7.1–§7.4). Waits past the server's shortest time first, so it is never refused
+## as too fast; the same pizza goes again on a retry (the order number keeps it from being paid twice).
+func _submit() -> void:
+	if busy or pending.is_empty() or order.is_empty(): return
+	busy = true
+	var need := Shop.min_serve_ms(rules, Array(pending.get("bakes", [])).size()) + SERVE_MARGIN_MS
+	while now_rel() < need:
+		await get_tree().create_timer(minf(0.5, (need - now_rel()) / 1000.0 + 0.05)).timeout
+		if not is_inside_tree(): return
+	pending.t.served = maxi(int(pending.t.served), int(pending.t.topped))
+	var id := int(order.id)
+	var r := {}
+	for attempt in 3:
+		r = await send([{"type": "pizza_serve", "order_id": id, "pizza": pending}])
+		if not is_inside_tree(): return
+		var code := str(r.get("code", ""))
+		if code == "VERSION_CONFLICT" and Shop.order_of(farm).get("id") == id: continue
+		if code == "TOO_FAST":
+			var wait := int(r.get("detail", {}).get("min_ms", 0)) - int(r.get("detail", {}).get("elapsed_ms", 0)) + SERVE_MARGIN_MS
+			await get_tree().create_timer(clampf(wait / 1000.0, 0.2, 30.0)).timeout
+			if not is_inside_tree(): return
+			continue
+		break
+	busy = false
+	_settle_reply(r, id)
+
+## How a hand-over ended, from the save the reply carried: paid (the result), not heard (S08, the pizza kept), or
+## refused for good (one line; the kept pizza is dropped: the order has gone or the server will not take it).
+func _settle_reply(r: Dictionary, id: int) -> void:
+	var ended := Shop.settled(farm, id)
+	var text := ""
+	match str(ended.get("result", "")):
+		"served":
+			pending = {}
+			clear_snapshot()
+			show_result(ended)
+			return
+		"expired": text = LINES.gone
+		"dropped": text = LINES.settled
+	if text == "" and lost(r):
+		save_snapshot()
+		_show_fail()
+		return
+	if text == "":
+		match str(r.get("code", "")):
+			"PIZZA_INPUT": text = LINES.refused
+			"COINS_CAP": text = LINES.coins_full
+			"NO_ORDER", "ORDER_MISMATCH": text = LINES.settled
+			_:
+				save_snapshot()
+				_show_fail()
+				return
+	pending = {}
+	clear_snapshot()
+	_notice(text, int(ended.get("refund", 0)) if ended.get("result") == "expired" else 0)
+
+## S08: the hand-over did not get through. The customer waits, the box on the counter, the `…` still.
+func _show_fail() -> void:
+	bubble.still = true
+	bubble.waiting = true
+	var card := Cards.FailCard.new(size.x - 24.0)
+	card.retry_pressed.connect(retry_submit)
+	card.later_pressed.connect(leave)
+	_open_sheet(card, false)
+	card.set_meta("on_back", leave)
+
+## Retry: the save read first (a hand-over that did get through is shown, not sent again), then the same pizza.
+func retry_submit() -> void:
+	if busy: return
+	var sheet := _modal
+	if sheet != null and sheet.find_child("Retry", true, false) != null:
+		(sheet.find_child("Retry", true, false) as UiCommandButton).phase = CommandLifecycle.State.SUBMITTING
+	var id := int(order.get("id", 0))
+	var r := await read_farm()
+	if not is_inside_tree(): return
+	if lost(r):
+		if sheet != null and sheet.find_child("Retry", true, false) != null:
+			(sheet.find_child("Retry", true, false) as UiCommandButton).phase = CommandLifecycle.State.IDLE
+		_toast_line(LINES.offline)
+		return
+	close_modal()
+	bubble.still = false
+	_bubble_wait(true)
+	if Shop.order_of(farm).get("id") == id:
+		_submit()
+	else:
+		_settle_reply({"ok": false, "code": "NO_ORDER", "farm": farm}, id)
+
+## A refusal for good (§7.4): one line and OK, then the counter as the save has it (an order still open is continued).
+func _notice(text: String, refund: int) -> void:
+	bubble.visible = false
+	if refund > 0: energy_float(refund)
+	var card := Cards.NoticeCard.new(size.x - 24.0, text)
+	card.ok_pressed.connect(func():
+		close_modal()
+		_route(false))
+	_open_sheet(card, false)
+
+# ---------------------------------------------------------------- the result (S07)
+## The server's settlement: the customer's reaction and line, the result card, the coins into their capsule.
+func show_result(last: Dictionary) -> void:
+	step = "result"
+	_set_step_dot()
+	set_tools([])
+	var tier := str(last.get("tier", "okay"))
+	customer.react(tier)
+	_say(LINES.react.get(tier, ""))
+	if is_instance_valid(_box): _box.visible = false
+	ticket.visible = false
+	var coins := int(farm.get("coins", 0))
+	_coins.text = str(coins - int(last.get("coins", 0)))
+	_coins.visible = true
+	_layout()
+	if int(last.get("energy", 0)) > 0: energy_float(int(last.energy))
+	var card := Cards.ResultCard.new(size.x - 24.0, last, int(rules.get("call_energy", 0)))
+	card.next_pressed.connect(call_customer)
+	card.done_pressed.connect(leave)
+	_open_sheet(card, true)
+	card.set_meta("on_back", leave)
+	var roll := create_tween()
+	roll.tween_interval(0.6)
+	roll.tween_callback(func():
+		UiMotion.roll(_coins.label(), float(coins - int(last.get("coins", 0))), float(coins), "%d", _coins))
+
+func _close_result() -> void:
+	if _modal != null and _modal.find_child("ResultCard", true, false) != null: close_modal()
+
+# ---------------------------------------------------------------- pausing and leaving (C-435 §8)
+func open_pause() -> void:
+	if paused or step == "loading" or _modal != null and _modal.name == "SheetLayer": return
+	close_modal()
+	paused = true
+	if baking_from >= 0: baking_paused = clampf(float(now_rel() - baking_from) / bake_time(), 0.0, 1.0)
+	var panel := UiModalPanel.new(LINES.paused, Art.art("peel_button"))
+	panel.name = "PauseLayer"
+	var keys: Array = []
+	var resume := UiCommandButton.new(LINES.resume, UiCommandButton.Kind.PRIMARY)
+	resume.name = "Resume"
+	resume.activated.connect(resume_play)
+	keys.append(resume)
+	if step in ["top", "bake", "serve"] and pending.is_empty():
+		var again := UiCommandButton.new(LINES.restart, UiCommandButton.Kind.SECONDARY)
+		again.name = "StartOver"
+		again.activated.connect(ask_restart)
+		keys.append(again)
+	var leave_key := UiCommandButton.new(LINES.leave, UiCommandButton.Kind.SECONDARY)
+	leave_key.name = "Leave"
+	leave_key.activated.connect(leave)
+	keys.append(leave_key)
+	for k in keys: panel.body.add_child(k)
+	if not order.is_empty() and pending.is_empty() and step != "result":
+		var let := LinkButton.new()
+		let.name = "LetGo"
+		let.text = LINES.let_go
+		let.underline = LinkButton.UNDERLINE_MODE_ALWAYS
+		let.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_MUTED)
+		let.add_theme_font_override(&"font", UiKit.font(&"bold"))
+		let.add_theme_font_size_override(&"font_size", 14)
+		let.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		let.pressed.connect(ask_let_go.bind(true))
+		panel.body.add_child(let)
+	panel.close_requested.connect(resume_play)
+	panel.set_meta("on_back", resume_play)
+	layer.add_child(panel)
+	_modal = panel
+	panel.open()
+
+func resume_play() -> void:
+	if not paused: return
+	paused = false
+	if baking_from >= 0 and baking_paused >= 0.0:
+		baking_from = now_rel() - int(baking_paused * bake_time())
+	baking_paused = -1.0
+	close_modal()
+
+## Start over (C-435 §8.1): this order's pizza from a bare dough on the bench, no Energy.
+func ask_restart() -> void:
+	_ask(LINES.restart_ask, "", LINES.restart, LINES.cancel, func(yes: bool):
+		if not yes: return
+		paused = false
+		baking_from = -1
+		baking_paused = -1.0
+		work = Shop.Work.new(rules.sauces.size())
+		topped = -1
+		bakes = []
+		_show_top(), false)
+
+## Let customer go (C-435 §8.1; SEN-Q-697 gives the rules' refund back, the Energy shows what the server gave): asked
+## first (PM's copy on C-439#15: no line about the Energy), then `pizza_drop` and the empty counter. Cancel goes back
+## to where it was asked (the pause layer, or the continue card).
+func ask_let_go(from_pause := true) -> void:
+	_ask(LINES.let_go_ask, "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
+		if yes: _let_go()
+		elif from_pause:
+			paused = false
+			open_pause()
+		else: _route(false))
+
+func _let_go() -> void:
+	if busy or order.is_empty(): return
+	busy = true
+	var id := int(order.id)
+	var r := await send([{"type": "pizza_drop", "order_id": id}])
+	if not is_inside_tree(): return
+	busy = false
+	var ended := Shop.settled(farm, id)
+	if ended.is_empty() and not r.get("ok", false):
+		_toast_line(LINES.offline if lost(r) else LINES.failed)
+		paused = false
+		open_pause()
+		return
+	paused = false
+	clear_snapshot()
+	energy_float(int(ended.get("refund", 0)))
+	_show_counter_empty()
+
+## Leave shop (and Done, Later): the order and this pizza stay (on the server and in the snapshot) for the next visit.
+func leave() -> void:
+	save_snapshot()
+	close_modal()
+	left.emit()
+	var router := get_node_or_null(^"/root/AppRouter")
+	if router != null and router.has_method("pop_instance") and router.has_method("top_instance") and router.top_instance() == self:
+		router.pop_instance()
+	elif get_parent() != null:
+		queue_free()
+
+## An order kept on the server (and maybe a pizza on the device): S09b over the counter, Continue or Let customer go.
+func _show_resume(snap: Dictionary) -> void:
+	_drop_order_card()
+	bubble.visible = false
+	step = "counter"
+	_show_station("counter")
+	customer.show_look(int(order.get("look_seed", 0)))
+	customer.stand()
+	ticket.number = Art.number(order)
+	ticket.visible = true
+	_coins.visible = false
+	set_tools([])
+	_set_step_dot()
+	steps_view.current = -1
+	var at := maxi(0, STEPS.find(str(snap.get("step", "order"))))
+	var card := Cards.ResumeCard.new(order, at, STEPS.size(), size.x - 24.0)
+	card.continue_pressed.connect(func():
+		close_modal()
+		_continue(snap))
+	card.let_go_pressed.connect(func():
+		close_modal()
+		ask_let_go(false))
+	var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.5))
+	veil.add_child(card)
+	card.position = Vector2(12, steps_view.position.y + 24)
+	_open_modal(veil)
+	veil.set_meta("on_back", leave)
+
+## The order ran out while away (the server let the customer go and gave the refund back): Customer left, OK.
+func _show_gone(gone_order: Dictionary, refund: int) -> void:
+	if refund > 0: energy_float(refund)
+	var card := Cards.ResumeCard.new(gone_order, 0, STEPS.size(), size.x - 24.0, true)
+	card.ok_pressed.connect(func():
+		close_modal()
+		_show_counter_empty())
+	var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.5))
+	veil.add_child(card)
+	card.position = Vector2(12, steps_view.position.y + 24)
+	_open_modal(veil)
+
+## Continue: back where it was left (the pizza as it was); with no pizza kept, from the order card (no Energy again).
+func _continue(snap: Dictionary) -> void:
+	if snap.is_empty() or not str(snap.get("step", "")) in ["top", "bake", "serve"]:
+		_show_order()
+		return
+	_restore(snap)
+	match str(snap.step):
+		"top": _show_top()
+		"bake": _show_bake()
+		"serve": _show_serve(false)
+
+# ---------------------------------------------------------------- modal layers
+func _scrim(color: Color) -> Control:
+	var veil := ColorRect.new()
+	veil.name = "Scrim"
+	veil.color = color
+	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	veil.mouse_filter = Control.MOUSE_FILTER_STOP
+	return veil
+
+func _open_modal(c: Control) -> void:
+	close_modal()
+	layer.add_child(c)
+	_modal = c
+	if c is ColorRect:
+		(c as ColorRect).gui_input.connect(func(e: InputEvent):
+			if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed \
+					and c.get_child_count() > 0 and c.get_child(0) is Cards.OrderCard:
+				close_modal())
+
+## A sheet on the safe bottom (S07, S08, refusals), from below (M-04); `scrim` dims the scene a little (S07's 0.40).
+func _open_sheet(card: Control, scrim: bool) -> void:
+	var holder := Control.new()
+	holder.name = "SheetLayer"
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if scrim:
+		var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.4))
+		veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(veil)
+	holder.add_child(card)
+	_open_modal(holder)
+	if card.has_meta("on_back"): holder.set_meta("on_back", card.get_meta("on_back"))
+	card.set_meta("holder", holder)
+	await get_tree().process_frame
+	if not is_instance_valid(card): return
+	var h := card.get_combined_minimum_size().y
+	card.size = Vector2(size.x - 24.0, h)
+	var rest := Vector2(12, size.y - _safe(false) - 12 - h)
+	holder.set_meta("sheet_top", rest.y)
+	if bubble.visible: _place_bubble()
+	card.position = rest + Vector2(0, 80)
+	card.modulate.a = 0.0
+	var tw := card.create_tween()
+	tw.tween_property(card, "position", rest, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(card, "modulate:a", 1.0, 0.12)
+	if card.has_meta("on_back"): holder.set_meta("on_back", card.get_meta("on_back"))
+
+func close_modal() -> void:
+	if _modal == null: return
+	var m := _modal
+	_modal = null
+	if m is UiModalPanel: (m as UiModalPanel).close()
+	else: m.queue_free()
+	if is_instance_valid(order_card) and not order_card.is_inside_tree(): order_card = null
+
+## A yes / no question over the modal scrim (Start over, Let customer go, Clear this step).
+func _ask(question: String, detail: String, yes: String, no: String, done: Callable, danger := true) -> void:
+	close_modal()
+	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	veil.add_child(center)
+	var card := Cards.AskCard.new(question, detail, yes, no, danger)
+	center.add_child(card)
+	card.answered.connect(func(y: bool):
+		close_modal()
+		done.call(y))
+	veil.set_meta("on_back", func():
+		close_modal()
+		done.call(false))
+	_open_modal(veil)
+	UiMotion.panel_in(card, veil)
+
+## The Energy card (LOCK-09, as SEN-C-148 opens it on the farm) for a call short of Energy: facts and `Free to do now`.
+func open_energy_card(need: int) -> void:
+	var view := {"energy": energy_now(), "bag": {"slots": []}, "coins": int(farm.get("coins", 0)),
+		"rest": {"used": 0, "limit": 1, "resets_in": 0, "amount": int(ParcelFarm.rules().get("energy", {}).get("rest_amount", 60))}}
+	view.energy.regen_ms = int(ParcelFarm.rules().get("energy", {}).get("regen_ms", 240000))
+	var facts := P0Logic.energy_card(view, need, LINES.call, false)
+	for t: Dictionary in facts.tiles: t.icon = P0Logic.icon(str(t.icon))
+	var card := UiEnergyCard.card(facts)
+	card.name = "EnergyCard"
+	card.free_pressed.connect(close_modal)
+	card.tile_pressed.connect(func(_go: String): close_modal())
+	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center.add_child(card)
+	veil.add_child(center)
+	veil.gui_input.connect(func(e: InputEvent):
+		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and e.pressed: close_modal())
+	_open_modal(veil)
+	UiMotion.panel_in(card, veil)
+
+func _exit_tree() -> void:
+	# The dough and the customer wait outside the tree between stations; they go with the page.
+	if is_instance_valid(_dough) and _dough.get_parent() == null: _dough.free()
+	if is_instance_valid(customer) and customer.get_parent() == null: customer.free()
+
+# ---------------------------------------------------------------- the router's protocol
+func suspend() -> void:
+	set_process(false)
+	hide()
+	($Front as CanvasLayer).visible = false
+
+func resume() -> void:
+	set_process(true)
+	show()
+	($Front as CanvasLayer).visible = true
+
+## The bench and the counter under the HUD: strokes and pieces on the dough, a swipe up on the peel (bake) or the box
+## (hand over). Everything else (the trays, the objects, the ticket) takes its own presses above it.
+class Pad extends Control:
+	var page: Control
+	var _down := Vector2.INF
+	var _t := 0
+	func _ready() -> void: mouse_filter = Control.MOUSE_FILTER_STOP
+	func _gui_input(e: InputEvent) -> void:
+		var at: Vector2 = get_global_transform_with_canvas() * (e.position if "position" in e else Vector2.ZERO)
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+			if e.pressed:
+				_down = at
+				_t = Time.get_ticks_msec()
+				page.bench_press(at)
+			else:
+				var swipe: float = _down.y - at.y
+				var fast: float = swipe / maxf(0.001, (Time.get_ticks_msec() - _t) / 1000.0)
+				if _down != Vector2.INF and swipe > SWIPE and fast > 300.0 and absf(at.x - _down.x) < swipe:
+					if page.step == "bake": page.start_bake()
+					elif page.step == "serve": page.hand_over()
+				page.bench_release(at)
+				_down = Vector2.INF
+			accept_event()
+		elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and _down != Vector2.INF:
+			page.bench_drag(at)
+			accept_event()
+
+## Undo (P-U1): a tap takes the last action back; held 600 ms, a ring fills and the step is cleared after asking.
+class UndoKey extends Control:
+	var page: Control
+	var _down := 0
+	var _ring := 0.0
+	func _init() -> void:
+		name = "Undo"
+		custom_minimum_size = Vector2(48, 48)
+		size = custom_minimum_size
+		mouse_filter = Control.MOUSE_FILTER_STOP
+	func _process(_dt: float) -> void:
+		if _down == 0: return
+		_ring = clampf(float(Time.get_ticks_msec() - _down) / HOLD_CLEAR_MS, 0.0, 1.0)
+		queue_redraw()
+		if _ring >= 1.0:
+			_down = 0
+			_ring = 0.0
+			page.ask_clear()
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, 20.0, UiTokens.COLOR_GLASS_FILL)
+		var icon := GameUi.icon("rotate-ccw")
+		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(10, 10), Vector2(20, 20)), false, Color.WHITE)
+		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+	func _gui_input(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+			if e.pressed: _down = Time.get_ticks_msec()
+			elif _down != 0:
+				_down = 0
+				_ring = 0.0
+				queue_redraw()
+				page.undo()
+			accept_event()

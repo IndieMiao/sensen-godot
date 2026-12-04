@@ -1,0 +1,148 @@
+extends SceneTree
+## C-439 end to end on this checkout's own server (server/tools/dynamicfarm_qa_server.ts, memory stores): the pizza
+## shift page driven headless through the real remote store, so every call, refusal and grade is SEN-C-437's code.
+## A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control port; then three customers
+## (the server's teaching orders): one made to the order, one made wrong (no cheese, one bake short), one half and
+## half made right; a fourth let go. Checks the Energy and coins against the save and the grades against each other.
+## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
+##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
+##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
+const ZONE := "res://assets/farm/data/dynamic_farm_starter_zone.json"
+var checks := 0
+var failures := 0
+var host: Node
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	print(("ok   " if ok else "FAIL ") + label)
+	if not ok: failures += 1
+
+func _frames(n := 3) -> void:
+	for i in n: await process_frame
+
+func _wait(s: float) -> void:
+	await create_timer(s).timeout
+
+func _at(page: Control, x: float, y: float) -> Vector2:
+	return page._dough.get_global_transform_with_canvas() * page._dough.from_dough(Vector2(x, y))
+
+func _brush(page: Control, h: String) -> void:
+	var y := -0.9
+	while y <= 0.91:
+		var x0 := -0.95 if h != "R" else 0.07
+		var x1 := 0.95 if h != "L" else -0.07
+		page.bench_press(_at(page, x0, y))
+		var x := x0
+		while x <= x1:
+			page.bench_drag(_at(page, x, y))
+			x += 0.06
+		page.bench_release(_at(page, x1, y))
+		y += 0.1
+
+## The pizza the order asks for (`right`), or one made wrong: no cheese anywhere and a bake short.
+func _make(page: Control, right: bool) -> void:
+	var o: Dictionary = page.order
+	var r: Dictionary = page.rules
+	for h in ["L", "R"]:
+		var w := Shop.want(o, h)
+		if w.sauce != null:
+			page.pick_tool("sauce", str(w.sauce))
+			_brush(page, h)
+		if w.cheese and right:
+			page.pick_tool("cheese", "mozzarella")
+			_brush(page, h)
+		var row := 0
+		for id in w.toppings:
+			var span: Array = r.amounts[str(w.toppings[id])]
+			var n := int(span[0]) + (int(span[1]) - int(span[0])) / 2
+			page.pick_tool("topping", str(id))
+			for k in n:
+				var x := (-0.55 if h == "L" else 0.55) + (0.12 if k % 2 else -0.12)
+				var y := -0.7 + 0.2 * k + row * 0.07
+				page.bench_press(_at(page, x, y))
+				page.bench_release(_at(page, x, y))
+			row += 1
+		for id in w.season:
+			page.pick_tool("season", str(id))
+			var x := -0.4 if h == "L" else 0.4
+			page.bench_press(_at(page, x, 0.6))
+			page.bench_release(_at(page, x, 0.6))
+
+func _serve_one(page: Control, right: bool) -> Dictionary:
+	await page.call_customer()
+	await _wait(1.5)
+	await page._take_order()
+	await _frames(4)
+	_make(page, right)
+	await _frames(2)
+	page._tool_pressed("bake")
+	await _frames(3)
+	var n: int = int(page.order.bake) if right else maxi(1, int(page.order.bake) - 1)
+	for i in n:
+		page.start_bake()
+		await _wait(page.bake_time() / 1000.0 + 0.3)
+	page._tool_pressed("serve")
+	await _frames(3)
+	await page.hand_over()
+	var until := Time.get_ticks_msec() + 30000
+	while page.step != "result" and Time.get_ticks_msec() < until: await process_frame
+	return Shop.last_of(page.farm)
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	var base := args[0] if args.size() > 0 else "http://127.0.0.1:3975/v1"
+	var control_base := args[1] if args.size() > 1 else "http://127.0.0.1:3976"
+	host = Node.new()
+	root.add_child(host)
+	var client := ApiClient.new(base, ApiClient.make_http_transport(host))
+	var control := ApiClient.new(control_base, ApiClient.make_http_transport(host))
+	var reg := await client.request("POST", "/auth/email/register", {"email": "pizza-e2e-%d@example.com" % Time.get_ticks_usec(),
+		"password": "pizza e2e pass", "display_name": "PizzaE2e"})
+	_check(reg.is_success(), "register on the QA server")
+	client.token = str(reg.json.get("token", ""))
+	var zone: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ZONE)).zones[0]
+	var parcel := ""
+	for id in zone.parcels:
+		if Array(zone.get("too_small", [])).has(id): continue
+		var c := await client.request("POST", "/parcels/claim", {"dataset_version": zone.dataset_version, "parcel_id": id, "center": zone.parcels[id]})
+		if c.is_success():
+			parcel = str(id)
+			break
+	_check(parcel != "", "claim a starter-zone parcel")
+	var store := RemoteStore.new(client, parcel, str(zone.dataset_version))
+	var entered: Dictionary = await store.enter()
+	var lv := await control.request("POST", "/qa/test-save", {"set": {"level": 2}})
+	_check(entered.get("ok", false) and lv.is_success(), "first entry, then Lv2 (the pizzeria's level)")
+	var page: Control = (load(SCENE) as PackedScene).instantiate()
+	page.setup({"store": store, "parcel_id": parcel})
+	page.snapshot_dir = "user://pizza_shift_e2e"
+	root.add_child(page)
+	await _wait(1.0)
+	var energy0: int = page.energy_now().value
+	var coins0 := int(page.farm.get("coins", 0))
+	_check(page.step == "counter", "the empty counter (energy %d, coins %d)" % [energy0, coins0])
+	var first := await _serve_one(page, true)
+	print("FIRST order ", page.farm.pizza.get("last"))
+	_check(first.get("result") == "served" and first.get("tier") == "perfect", "the first teaching order made to the order: Perfect (%s, %s)" % [first.get("tier"), first.get("score")])
+	_check(int(page.farm.coins) == coins0 + int(first.coins), "the coins are the server's: +%d" % int(first.coins))
+	_check(page.energy_now().value == energy0 - 8 + int(first.get("energy", 0)), "8 Energy for the call, %d back" % int(first.get("energy", 0)))
+	var second := await _serve_one(page, false)
+	print("SECOND order ", page.farm.pizza.get("last"))
+	_check(second.get("result") == "served" and int(second.score) < int(first.score) and second.tier != "perfect",
+		"the second made wrong (no cheese, a bake short): a lower grade (%s, %s)" % [second.get("tier"), second.get("score")])
+	var third := await _serve_one(page, true)
+	print("THIRD order ", page.farm.pizza.get("last"))
+	_check(third.get("result") == "served" and third.get("tier") == "perfect", "the half and half made right: Perfect (%s, %s)" % [third.get("tier"), third.get("score")])
+	await page.call_customer()
+	await _wait(1.5)
+	var before: int = page.energy_now().value
+	await page._let_go()
+	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before + 4, "a fourth let go: 4 Energy back")
+	print("PIZZA_SHIFT_E2E checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
