@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# On-demand resource packs (owner's SEN-C-416, plan SEN-C-419 §2.3, SEN-C-424): from HEAD, in a private staging copy,
+# export a base game pack (the Android preset, every on-demand directory left out) and a patch against it with the
+# chosen pack directories put back; cut the patch into one pack per directory, check that each carries art only,
+# write the manifest and sign it (tools/android/resource_packs.py). No upload, publish or device.
+#
+# Signing needs SENSEN_PACK_SIGNING_KEY (a managed key file a person provides); without it the build stops before
+# exporting. --unsigned builds without a signature for local checks; such a directory must not be published.
+set -euo pipefail
+umask 077
+fail() { echo "resource packs: $*" >&2; exit 1; }
+usage='usage: build_resource_packs.sh [--unsigned] --content-version N NEW_OUTPUT_DIRECTORY PACK_DIRECTORY...'
+unsigned= version=
+while (($#)); do
+    case $1 in
+        --unsigned) unsigned=1; shift ;;
+        --content-version) (($# >= 2)) || fail "$usage"; version=$2; shift 2 ;;
+        *) break ;;
+    esac
+done
+[[ $version =~ ^[1-9][0-9]{0,8}$ ]] && (($# >= 2)) || fail "$usage"
+out=$1
+shift
+[[ $out == /* ]] || fail 'output directory must be an absolute path'
+[[ ! -e $out && ! -L $out ]] || fail 'output directory must be new'
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
+if [[ -z $unsigned ]]; then
+    python3 -B "$root/tools/android/resource_packs.py" sign-check
+fi
+for dir in "${TMPDIR:?private TMPDIR required}" "$(dirname "$out")"; do
+    [[ -d $dir ]] || fail 'existing parent directory required'
+    if git -C "$(cd "$dir" && pwd -P)" rev-parse --git-dir >/dev/null 2>&1; then
+        fail 'staging and output must be outside any repository'
+    fi
+done
+godot=$(command -v "${GODOT_BIN:-godot}") || fail 'Godot required'
+[[ $("$godot" --version) == 4.7.2.stable.* ]] || fail 'Godot 4.7.2 stable required'
+rev=$(git rev-parse HEAD)
+project_files=(project.godot export_presets.cfg icon.svg icon.svg.import assets modules scenes addons native tools/android)
+git ls-tree -rz --name-only "$rev" -- "${project_files[@]}" | python3 "$root/tools/android/check_export_inputs.py" tracked
+work=$(mktemp -d "$TMPDIR/resource-packs.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+p=$work/project
+mkdir -p "$p" "$work/home" "$work/tmp"
+git archive "$rev" -- "${project_files[@]}" | tar -xf - -C "$p"
+tool=(python3 -B "$p/tools/android/resource_packs.py")
+"${tool[@]}" presets "$p" "$@"
+# A private HOME: no account's editor settings, export credentials or caches.
+clean=(env -i "PATH=$PATH" "HOME=$work/home" "CFFIXED_USER_HOME=$work/home" "TMPDIR=$work/tmp" LANG=en_US.UTF-8)
+run_editor() {
+    local rc=0 pattern='^SCRIPT ERROR:|^ERROR:'
+    # As build_worker_apk.sh: a cold import reports legacy FBX textures it cannot find; only import failures count.
+    if [[ $1 == --import ]]; then
+        pattern='SCRIPT ERROR:|ERROR: (Error importing|Failed to import|Failed to (create|instantiate) an autoload)'
+    fi
+    "${clean[@]}" "$godot" --headless --path "$p" "$@" >"$work/editor.log" 2>&1 || rc=$?
+    if ((rc)) || grep -Eq "$pattern" "$work/editor.log"; then
+        grep -E "$pattern" "$work/editor.log" | head -20 >&2 || true
+        fail "Godot $1 failed (editor exit=$rc)"
+    fi
+}
+run_editor --import
+run_editor --export-pack 'Resource Pack Base' "$work/base.pck"
+run_editor --export-patch 'Resource Pack Patch' "$work/patch.pck" --patches "$work/base.pck"
+"${tool[@]}" cut --base "$work/base.pck" --patch "$work/patch.pck" --source-commit "$rev" --content-version "$version" \
+    "$work/packs" "$@"
+if [[ -z $unsigned ]]; then
+    "${tool[@]}" sign "$work/packs"
+fi
+mv "$work/packs" "$out" # Never replace an earlier build.
+cat "$out/build.json"
