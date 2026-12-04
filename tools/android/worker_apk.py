@@ -80,7 +80,11 @@ def inspect_zip(apk, unsigned, variant='android'):
             f.seek(z.start_dir - 16)
             require(f.read(16) != b'APK Sig Block 42', 'APK Signing Block present')
         require(z.testzip() is None, 'corrupt ZIP entry')
-        return farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant)
+        config = farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant)
+        if variant == 'dynamic-farm-release':
+            # C-422: the old content the dynamic farm cannot reach is really left out.
+            config['release_exclusion'] = farm.release_exclusion(names, z.read)
+        return config
 
 
 def inspect(apk, identity, build_tools, signer=None, variant='android', commit=None):

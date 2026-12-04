@@ -269,11 +269,94 @@ class WorkerAPK(unittest.TestCase):
         self.assertIn('package/name="Gensen"', preset)  # The owner's Google Play app name (C-283, C-1#381).
         self.assertIn('package/signed=false', preset)
         self.assertIn('runnable=false', preset)
-        # Only the package name and the display name differ from the preview's preset.
+        # Only the package name, the display name and (C-422) the left-out old content differ from the preview's preset.
         preview, _ = worker_preset(PRESETS, 'dynamic-farm')
-        self.assertEqual(preset.replace('package/name="Gensen"', 'package/name="Dynamic Farm Preview"'), preview)
+        excluded = re.search(r'^exclude_filter="([^"]*)"$', preset, re.M)[1]
+        preview_excluded = re.search(r'^exclude_filter="([^"]*)"$', preview, re.M)[1]
+        self.assertEqual(excluded, ','.join([preview_excluded, *farm.RELEASE_EXCLUDE_FILTER]))
+        self.assertEqual(preset.replace('package/name="Gensen"', 'package/name="Dynamic Farm Preview"')
+                         .replace(excluded, preview_excluded), preview)
         for path in farm.RAW_FILES:
             self.assertIn(path, preset)
+
+    def test_release_excludes_exactly_the_directories_c421_marked_excludable(self):
+        # C-422: the 51 directories of docs/plans/C-421.md §3 marked 能排除, nothing more or less.
+        plan = (ROOT / 'docs/plans/C-421.md').read_text()
+        marked = re.findall(r'^\| [^|]+ \| `([^`]+)` \|[^|]+\|[^|]+\|[^|]+\| 能排除 \|', plan, re.M)
+        self.assertEqual(len(marked), 51)
+        self.assertEqual(sorted(farm.RELEASE_EXCLUDED_DIRS), sorted(marked))
+        self.assertEqual(len(set(farm.RELEASE_EXCLUDED_DIRS)), 51)
+        # Godot's filter (String.matchn): case-insensitive, `*` crosses `/`. Matched against every tracked project file,
+        # the patterns pick exactly the files whose C-421 directory is excluded.
+        tracked = subprocess.run(['git', '-C', ROOT, 'ls-files', '-z'], capture_output=True, check=True).stdout
+        files = [f for f in tracked.decode().split('\0') if f and not f.endswith(('.import', '.uid'))]
+        import fnmatch
+        matched = {f for f in files if any(fnmatch.fnmatchcase(f.lower(), p.lower()) for p in farm.RELEASE_EXCLUDE_FILTER)}
+        expected = {f for f in files if farm.report_directory(f) in farm.RELEASE_EXCLUDED_DIRS}
+        self.assertEqual(sorted(matched - expected), [])
+        self.assertEqual(sorted(expected - matched), [])
+        self.assertEqual({farm.report_directory(f) for f in expected}, set(farm.RELEASE_EXCLUDED_DIRS))
+        # What the dynamic farm needs stays: the pond water art, the room the cottage borrows, the raw files.
+        self.assertEqual({farm.report_directory(f) for f in matched} & {
+            'assets/ponds/art', 'assets/rooms/basic_room', 'assets/map', 'assets/map/cities', 'assets/monsters',
+            'assets/p0/art', 'assets/avatar/parts'}, set())
+        self.assertEqual(matched & set(farm.RAW_FILES), set())
+
+    def test_only_the_release_preset_leaves_old_content_out(self):
+        # C-422: the export_presets.cfg presets and the other dynamic farm packages keep everything.
+        def exclusions(text):
+            return {p for line in re.findall(r'^exclude_filter="([^"]*)"$', text, re.M) for p in line.split(',')}
+
+        self.assertEqual(len(re.findall(r'^exclude_filter=', PRESETS, re.M)), 5)
+        self.assertEqual(exclusions(PRESETS) & set(farm.RELEASE_EXCLUDE_FILTER), set())
+        for variant in ('android', 'dynamic-farm', 'dynamic-farm-internal'):
+            preset, _ = worker_preset(PRESETS, variant)
+            with self.subTest(variant=variant):
+                self.assertEqual(exclusions(preset) & set(farm.RELEASE_EXCLUDE_FILTER), set())
+        preset, _ = worker_preset(PRESETS, 'dynamic-farm-release')
+        excluded = re.search(r'^exclude_filter="([^"]*)"$', preset, re.M)[1].split(',')
+        self.assertEqual(excluded[-len(farm.RELEASE_EXCLUDE_FILTER):], list(farm.RELEASE_EXCLUDE_FILTER))
+        self.assertIn('tests/*', excluded)   # the Android preset's own exclusions stay
+
+    def test_release_readback_refuses_excluded_or_orphaned_content(self):
+        settings = exported_settings('dynamic-farm-release')
+        kept = ('assets/assets/ponds/art/caustic_web.png.import', 'assets/.godot/imported/caustic_web.png-1.etc2.ctex',
+                'assets/scenes/dynamic_farm/dynamic_farm.tscn.remap', 'assets/.godot/exported/1/export-2-dynamic_farm.scn')
+        remaps = {kept[0]: b'[remap]\npath.etc2="res://.godot/imported/caustic_web.png-1.etc2.ctex"\n',
+                  kept[2]: b'[remap]\npath="res://.godot/exported/1/export-2-dynamic_farm.scn"\n'}
+
+        def build(extra=()):
+            with zipfile.ZipFile(self.apk, 'w') as z:
+                for name in dict.fromkeys(FARM_FILES + kept + tuple(extra)):
+                    z.writestr(name, encode_settings(settings) if name == 'assets/project.binary'
+                               else remaps.get(name, b'fixture'))
+
+        build()
+        record = inspect_zip(self.apk, True, 'dynamic-farm-release')['release_exclusion']
+        self.assertEqual(record['directories'], 51)
+        self.assertEqual(record['converted_entries'], 2)
+        for extra in ('assets/assets/rooms/bakery/room.glb.import', 'assets/modules/mining/mine_art.gdc',
+                      'assets/modules/mining/monsters/placeholder/boss_slime_king.json',
+                      'assets/assets/ponds/catalog.json', 'assets/assets/landmarks/alcatraz_island/ground/x.tres.remap',
+                      'assets/.godot/imported/room_albedo.png-9.etc2.ctex'):
+            build((extra,))
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'excluded|no remaining'):
+                inspect_zip(self.apk, True, 'dynamic-farm-release')
+        # The preview and internal packages keep the old content.
+        self.fixture(FARM_FILES + ('assets/assets/rooms/bakery/room.glb.import',), exported_settings('dynamic-farm'))
+        self.assertNotIn('release_exclusion', inspect_zip(self.apk, True, 'dynamic-farm'))
+
+    def test_exported_entries_map_back_to_their_project_file(self):
+        for entry, source in (('assets/assets/rooms/bakery/a.png.import', 'assets/rooms/bakery/a.png'),
+                              ('assets/scenes/dynamic_farm/dynamic_farm.tscn.remap', 'scenes/dynamic_farm/dynamic_farm.tscn'),
+                              ('assets/modules/mining/mine_art.gdc', 'modules/mining/mine_art.gd'),
+                              ('assets/modules/mining/mine_art.gd.remap', 'modules/mining/mine_art.gd'),
+                              ('assets/assets/ponds/catalog.json', 'assets/ponds/catalog.json')):
+            self.assertEqual(farm.exported_source(entry), source)
+        self.assertEqual(farm.report_directory('assets/landmarks/alcatraz_island/ground/a.tres'),
+                         'assets/landmarks/alcatraz_island')
+        self.assertEqual(farm.report_directory('assets/ponds/catalog.json'), 'assets/ponds')
+        self.assertEqual(farm.report_directory('assets/ponds/art/foam/a.png'), 'assets/ponds/art')
 
     def test_internal_preset_is_a_separate_unsigned_package_with_the_same_version(self):
         preset, identity = worker_preset(PRESETS, 'dynamic-farm-internal')
