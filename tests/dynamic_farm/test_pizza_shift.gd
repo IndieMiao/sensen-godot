@@ -8,7 +8,8 @@ extends SceneTree
 ## inside the server's checks, sent once past the shortest time); the result from the save; a lost call read back
 ## before calling again (no second charge); letting the customer go (the refund); a failed hand-over kept and retried
 ## (paid once even when the first one did get through); Later and the hand-over sent on the next visit; an order that
-## ran out while away; the Energy card when short.
+## ran out while away; the Energy card when short; the system Back through the AppRouter (the pause key); continuing
+## at the oven; the customer's lines clear of the cards on a wide screen.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
@@ -383,6 +384,31 @@ func _run() -> void:
 	await page.call_customer()
 	await _frames(2)
 	_check(_find(page, "EnergyCard") != null and store.log.count("pizza_call") == sent, "short of Energy: the Energy card (LOCK-09), no call")
+	# P: a wide screen (a 1600 × 2560 tablet is 360 × 576): the customer's lines clear of the order card and the result card.
+	page.queue_free()
+	await _frames(2)
+	_clean()
+	store = FakeStore.new(self)
+	page = await _open(store)
+	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	page.size = Vector2(360, 576)
+	await _frames(2)
+	await page.call_customer()
+	await _wait(1.4)
+	await _frames(3)
+	_check(page.step == "order" and page.bubble.visible and not page.bubble.get_rect().intersects(page.order_card.get_rect()),
+		"a wide screen: Hi! under the order card, not behind it")
+	await page._take_order()
+	await _frames(3)
+	await _quick_to_serve(page, 2)
+	ms += 20000
+	await page.hand_over()
+	await _frames(4)
+	# (the headless fonts make the card taller than on the device: the line then stops under the step dots)
+	var dots: float = page.steps_view.position.y + 24.0
+	_check(page.step == "result" and page.bubble.visible and page._modal != null and page._modal.has_meta("sheet_top")
+		and page.bubble.position.y >= dots and page.bubble.position.y <= maxf(float(page._modal.get_meta("sheet_top")) - 28.0, dots),
+		"a wide screen: the reaction over the result card, under the step dots")
 	page.queue_free()
 	await _frames(2)
 	_clean()

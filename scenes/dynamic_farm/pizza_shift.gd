@@ -643,17 +643,24 @@ func _say(text: String) -> void:
 	bubble.text = text
 	_place_bubble()
 
+## By the customer's head, clear of the order card over the counter and of a sheet's top (on a wide screen the
+## station's scale lifts the head under the card and the sheet reaches it); over a sheet its tail tucks under the edge.
 func _place_bubble() -> void:
 	var head := _station_point(Vector2(0, 64 - 200))
-	bubble.position = Vector2(clampf(head.x + 30, 8, size.x - bubble.size.x - 8), head.y)
+	var y := head.y
+	if is_instance_valid(order_card) and order_card.get_parent() == _hud:
+		y = maxf(y, order_card.position.y + order_card.size.y + 8.0)
+	if _modal != null and _modal.has_meta("sheet_top"):
+		y = maxf(minf(y, float(_modal.get_meta("sheet_top")) - 28.0), steps_view.position.y + 24.0)
+	bubble.position = Vector2(clampf(head.x + 30, 8, size.x - bubble.size.x - 8), y)
 
 ## The order card from the bubble (M-04) and the stamp to take it (S01). The order card is the order's only words.
 func _show_order() -> void:
 	step = "order"
 	_set_step_dot()
 	customer.stand()
-	_say(LINES.hello)
 	_open_order_card(false)
+	_say(LINES.hello)
 	set_tools([{"id": "take", "art": Art.art("order_stamp"), "text": LINES.take, "recommended": true}])
 
 func _open_order_card(overlay: bool) -> void:
@@ -668,6 +675,7 @@ func _open_order_card(overlay: bool) -> void:
 	else:
 		_hud.add_child(order_card)
 		order_card.position = Vector2(12, steps_view.position.y + 24)
+		order_card.resized.connect(func(): if bubble.visible: _place_bubble())
 	order_card.pivot_offset = Vector2(order_card.size.x * 0.3, 0)
 	order_card.scale = Vector2.ONE * 0.88
 	order_card.create_tween().tween_property(order_card, "scale", Vector2.ONE, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0) \
@@ -1437,6 +1445,8 @@ func _open_sheet(card: Control, scrim: bool) -> void:
 	var h := card.get_combined_minimum_size().y
 	card.size = Vector2(size.x - 24.0, h)
 	var rest := Vector2(12, size.y - _safe(false) - 12 - h)
+	holder.set_meta("sheet_top", rest.y)
+	if bubble.visible: _place_bubble()
 	card.position = rest + Vector2(0, 80)
 	card.modulate.a = 0.0
 	var tw := card.create_tween()
