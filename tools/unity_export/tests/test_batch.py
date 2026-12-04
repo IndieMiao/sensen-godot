@@ -152,3 +152,13 @@ def test_batch_file(tmp_path):
     assert batch.load_batch(good)["dirs"] == ["skin01"]
     shipped = batch.load_batch(Path(__file__).resolve().parent.parent / "batch1.json")
     assert len(shipped["dirs"]) == len(set(shipped["dirs"])) == 54
+
+
+def test_pack_source_textures_dir_is_lowercase():
+    # SEN-C-443：Godot 的 FBX 导入按小写 textures/ 找贴图，包里的目录必须同样小写。
+    import convert
+    assert convert.pack_source_rel(Path("AvatarPaks/skin94/skin94/Textures/T_skin94_cloth_D.png")) == \
+        Path("AvatarPaks/skin94/skin94/textures/T_skin94_cloth_D.png")
+    assert convert.pack_source_rel(Path("AvatarPaks/skin01/skin01/T_skin01_cloth_D.png")) == \
+        Path("AvatarPaks/skin01/skin01/T_skin01_cloth_D.png")
+    assert convert.pack_source_rel(Path("A/TEXTURES/x/SK_Textures.fbx")) == Path("A/textures/x/SK_Textures.fbx")
