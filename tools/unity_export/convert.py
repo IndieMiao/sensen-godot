@@ -112,7 +112,8 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
     char = unity_root / batch_mod.CHAR
     for r in recipes:
         dst = lambda src: _stage_at(Path(src), godot_root,
-                                    Path(batch_mod.PACKS_DIR) / r["pack"] / "source" / Path(src).relative_to(char), report)
+                                    Path(batch_mod.PACKS_DIR) / r["pack"] / "source" / pack_source_rel(Path(src).relative_to(char)),
+                                    report)
         r["fbx"] = dst(r["fbx"])
         for m in r["materials"]:
             for k in ("albedo", "ao"):
@@ -128,6 +129,13 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
     print("\n".join(rpt) or "clean")
     print(f"{len(recipes)} 件配方，{len(rows)} 个部件定义")
     return 1 if report.errors else 0
+
+def pack_source_rel(rel: Path) -> Path:
+    """包内源文件的相对路径：名为 Textures（任意大小写）的目录一律写成小写 textures。
+    Godot 的 FBX 导入在 FBX 里记的贴图路径找不到时，按小写 <模型目录>/textures/<文件名>
+    去找；macOS 不分大小写能找到 Textures/，导入场景就记下小写路径，到区分大小写的
+    Android 上找不到贴图（SEN-C-443）。"""
+    return Path(*("textures" if part.lower() == "textures" else part for part in rel.parts))
 
 def _stage(src, godot_root: Path, part_id: str, report, name: str = None) -> str:
     """拷贝到 assets/avatar/source/<part_id>/，返回 res:// 路径。同名文件真正幂等覆盖：用
