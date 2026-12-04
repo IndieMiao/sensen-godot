@@ -340,7 +340,9 @@ PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-4
 
 自制。张择端·森用 Blender 分件建模并固定相机渲染；柜台/炉台复用同项目 SEN-C-436 的自制布景（attachment-4180），不使用概念图或界面稿像素。工程、渲染原图、打包方式和导入元数据见 SEN-C-441 attachment-4272 的 `source-map.tsv`（按完整路径逐件可查）。Q-687 允许自制成品入库；本条不替代所有者看图验收或发布授权。
 
-返工源包：attachment-4319，含更新工程和全套 106 件 `source-map.tsv`。炉口局部照明、八帧火焰、菠萝／玉米／番茄片与相应食材格已重制；下列五项成品按新包登记。其余成品沿用 attachment-4272，内容与哈希未变。
+炉口及配料修订源包：attachment-4319（当时 106 件）。
+
+Q-705 去手修订：attachment-4337 含无手源工程、原图和当前全部 104 项 `source-map.tsv`。同机位渲染单独滚刀和无手递盒小图；移除烤炉手套、原握刀图和托盒手臂的资源及引用。两张共用图集保留其余区域位置，未改的成品沿用原附件及哈希。
 
 | 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
 |---|---|---|---|---|---|---|
@@ -370,7 +372,7 @@ PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-4
 | `assets/pizzeria/service/pieces/cream_layer.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `8cea70aef41d5c780ffad34fe73eb84300b913d16e7ce5394ee96d03be371511` |
 | `assets/pizzeria/service/pieces/cream_spoon.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `976d9662997bee7fca1068854092b4dfb8a044906997e9fd46db1c6bd89b89d0` |
 | `assets/pizzeria/service/pieces/cutter.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `56a948027ae34c552434c233903290e5ff7c11393d55bbfbc627a5697322200c` |
-| `assets/pizzeria/service/pieces/cutting_hand.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `ffc9a50c61c60cf860356611d597fb3ec34f2bbeb74ded190ef9f0f90f9dc847` |
+| `assets/pizzeria/service/pieces/working_cutter.tres` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `39f6872ddd9be9a1d9542d935795c3a3cfa407dae7a8f9d093fbcb184bb08c06` |
 | `assets/pizzeria/service/pieces/dough_baked.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `5f87188c9f1bf04d9d4014a4ddffc1d57b669b9caeadc352787c695ccd422306` |
 | `assets/pizzeria/service/pieces/dough_burnt.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `d7e3becb8edd7559495730832d17a04a213dc7a0526ce94e1ce9bc2b6575ed99` |
 | `assets/pizzeria/service/pieces/dough_raw.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `d6147c3268ae1adca2cb02efaaa88df685c881d8e041cab432c6423dee1003fb` |
@@ -385,13 +387,11 @@ PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-4
 | `assets/pizzeria/service/pieces/fire_button.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `4d05e13089fa5746d68ce78ab74c80ea435d19f3de44216c402bc175d5d900b8` |
 | `assets/pizzeria/service/pieces/handoff_box.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `2809ee6b0a19f88bdb134ec9b1d5143b50d46533ecdedeb87fe22c30210f6d4b` |
 | `assets/pizzeria/service/pieces/handoff_button.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `7559dc60989d6e3ae9aa6565030fc37a171a0a07a776d875f21afc131fb751c8` |
-| `assets/pizzeria/service/pieces/handoff_hands.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `e0998bc866795497d8ae7198a6af164c18f60bff0d1403e719902d5d9ec9c33d` |
 | `assets/pizzeria/service/pieces/mozzarella.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `cdcb18ef161e787c83229d3f0fb8760c4d3b8189f7c76ad9adec54e3aee63fb7` |
 | `assets/pizzeria/service/pieces/mushroom.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `8b2069c4099e8efe8738e946a0780a8643cc57422d1c1f311a8daa7d807c1c9a` |
 | `assets/pizzeria/service/pieces/olive.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `dd32e642b209f803de4fa71658c12c4a74217b4400473c8be8ee64c5839d8a18` |
 | `assets/pizzeria/service/pieces/onion.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `dbc922738cf39205e657b399cdb22adb5449cffb076bfa403e350aadb2a10ab6` |
 | `assets/pizzeria/service/pieces/order_stamp.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `f3fdbfcebb6319ec32b70a054d01668bebc82d19df184130d00ecd0cbc3d9274` |
-| `assets/pizzeria/service/pieces/oven_mitt.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `c23d505f93528981d7c9d8f32794daf85804958e3363d1dc98d687f3f064e64d` |
 | `assets/pizzeria/service/pieces/oven_peel.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `bed52f027b1f3036d4dc8798e337e5026e5a1d84b6bf8cf7f5013323b6ebac9a` |
 | `assets/pizzeria/service/pieces/peel_button.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `c35d11150732659304c9815c041b8e7ead5955e0be302f3d1a4fd7b48fef18b5` |
 | `assets/pizzeria/service/pieces/pepper.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `819e2324b6312cf4fc9d5d03e188fdd7ba866ddb94ae001a9b9f86e7871f0460` |
@@ -416,22 +416,22 @@ PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-4
 | `assets/pizzeria/service/pieces/well_pineapple.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `a87ef4822cffef88593c5c024737f7770872f54816c0fe6fae4f000f946d7dbb` |
 | `assets/pizzeria/service/pieces/well_tomato.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `fb578a1176e6a5135d62a5e490a6e111c1e811e36afdb1136367e623b75d0382` |
 | `assets/pizzeria/service/pieces/well_tomato_slice.tres` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `a30e19c9f7e64fd00ed73a793b2cf765c727f4bb1f7e94d77e91a8bc9bb4af8c` |
-| `assets/pizzeria/service/stations/bake.tscn` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `847a660ffd4de7e742f88bf38e34a4f2c93cb066fde81532192c6809ad5baf74` |
+| `assets/pizzeria/service/stations/bake.tscn` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `c0916ec553758571672630be3d57934d015c4f49d06131594055a5101b6bf987` |
 | `assets/pizzeria/service/stations/counter.tscn` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `ae9810dbf0c5d00213d19a9a473af109bd5179b11cff6e8ac140105c30c8d890` |
 | `assets/pizzeria/service/stations/cut.tscn` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `5aec3650faad1d24227face785fa34d5e531946a1f5573b1a05d8819c8280077` |
-| `assets/pizzeria/service/stations/handoff.tscn` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `4f4451acb282cdd12dfe26e144d9180358cb5ac027fc230d5e2473882ca4fdc0` |
+| `assets/pizzeria/service/stations/handoff.tscn` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `b12b511bb4ba79b027cc449a208b3ff3721e0497371fc09399809c381d09252e` |
 | `assets/pizzeria/service/stations/pack.tscn` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `32e7a944e5d4feca561948542fb2c5bf8bc7de3c64096c6f3c8740cf53ced991` |
 | `assets/pizzeria/service/stations/prep.tscn` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `3b41348e49589429260e4fb7d55582dd4741de13046fb84fdf0103963bff8c82` |
 | `assets/pizzeria/service/textures/bases_1.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `9d31ec6f06ac18ab34c8a8a4f91af4cd716c7a5cf2d2b23c6716ad73e2d2e037` |
 | `assets/pizzeria/service/textures/counterware_1.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `a583a4c2686cc48f97385e7147ef0bb9678f6244dbba9df787378eccb515037d` |
 | `assets/pizzeria/service/textures/counterware_2.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `68787c17c1f1448eba7bfbc9fa732839c6fb140a236eadef13761b2de361056a` |
-| `assets/pizzeria/service/textures/counterware_3.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `6dfb93edb3f29f75a692b28050bd6f744283a360a7f77dfd72e22e7f8e2704b5` |
+| `assets/pizzeria/service/textures/counterware_3.webp` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `d9479d09a1b523c6a47f2c3a472a81f3a866d050fcaf37c6fa34e12bf027da7d` |
 | `assets/pizzeria/service/textures/curd_flake.png` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `a160c34d5bb39cf07b3d59b0b8a045100f28223aa72c9b68dcef2c9b3abb86a4` |
 | `assets/pizzeria/service/textures/embers_1.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `a17f6ca0fb3329180610140ec47584c4dcc7a5818a0bde8ce327b980ce4d4de5` |
 | `assets/pizzeria/service/textures/food_1.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `e9b22f004b56262af85e9eb0b3e5af5f9f527318aeb9be23356ffaf1bec8fbd4` |
 | `assets/pizzeria/service/textures/food_2.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `e9bb93ac7c300badc015f84815975a85945661f1ad5e2a88a049ac1ac9f7ed0a` |
 | `assets/pizzeria/service/textures/hearth.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `60703c4b8ca93afb5b1831ce5188d4a4d7e945c3f1acce5458b801fc6d0f6a1a` |
-| `assets/pizzeria/service/textures/mise_1.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `9cdd11f02eb5158a78d8c424b59cdfc94c08fe6000aacec758763a931de9b003` |
+| `assets/pizzeria/service/textures/mise_1.webp` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `fe5ecdb5619c150b11d83ac2ab754efd0553d3c6bdf3d5f04cf80c2916bef6b6` |
 | `assets/pizzeria/service/textures/service_front.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `8ae655841cb7e94325d6c2a0c8ae650d2b54349d2a678ee4725ff91807bbdea8` |
 | `assets/pizzeria/service/textures/service_rear.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `2d0d47288e8aad963fa8dabc9401a456529051a2f5231681bdb9d599188ed553` |
 | `assets/pizzeria/service/textures/worktop.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `d4a7db425bf8233e2825e55ad1f4059074f7f7443074a5ec89bfbd46ea7b1280` |

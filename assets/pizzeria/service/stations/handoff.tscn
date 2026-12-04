@@ -1,16 +1,10 @@
 [gd_scene format=3]
 
 [ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/handoff_box.tres" id="r1"]
-[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/handoff_hands.tres" id="r2"]
 
 [node name="Handoff" type="Node2D"]
 
 [node name="SealedBox" type="Sprite2D" parent="."]
 texture = ExtResource("r1")
-position = Vector2(0, 0)
-scale = Vector2(0.6964286, 0.6964286)
-
-[node name="Hands" type="Sprite2D" parent="."]
-texture = ExtResource("r2")
 position = Vector2(0, 0)
 scale = Vector2(0.6964286, 0.6964286)
