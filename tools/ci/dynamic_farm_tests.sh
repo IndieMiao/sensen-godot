@@ -14,12 +14,24 @@
 # loopback TLS fixture for test_read_retries_https.gd must start, otherwise
 # that file FAILs; locally it is skipped.
 #
-# Env: GODOT_BIN (default: godot on PATH), DYNAMIC_FARM_TIMEOUT seconds per
-# file (default 180), DYNAMIC_FARM_TOTAL_TIMEOUT seconds for all files (default
-# 1080, below the CI step's 20 minutes): each file's limit is clipped to the
-# remaining budget and files left when it runs out are NOT RUN failures, so the
-# report is always written. DYNAMIC_FARM_REPORT optional path for the Markdown
-# report (it is also appended to $GITHUB_STEP_SUMMARY when set).
+# Env (each a positive whole number of seconds or files):
+#   DYNAMIC_FARM_TIMEOUT        per file (default 180).
+#   DYNAMIC_FARM_TOTAL_TIMEOUT  wall clock for all files together (default 1080, below
+#                               the CI step's 20 minutes). Each file's limit is clipped
+#                               to what is left; files not started when it runs out are
+#                               NOT RUN failures, so the report is always written, and
+#                               the summary says "时限用完" with the killed and not-run files.
+#   DYNAMIC_FARM_JOBS           files run side by side (C-446; default 3 on Linux, 1
+#                               elsewhere). Most files wait on frames, so their times
+#                               barely change side by side. With more than one, every
+#                               worker gets its own user:// (XDG_DATA_HOME, Linux only),
+#                               seeded with a copy of the project's current one, so files
+#                               never share or race on saved state. 1 runs one file
+#                               after another exactly as before.
+#   DYNAMIC_FARM_VERBOSE=1      also print the full output of passing files (by default a
+#                               passing file is one line; failures always print in full).
+#   DYNAMIC_FARM_REPORT         optional path for the Markdown report (it is also
+#                               appended to $GITHUB_STEP_SUMMARY when set).
 # Negative controls for this script: tools/ci/test-dynamic-farm-gate.sh.
 #
 # Adding a test (C-339): nothing in this script changes. Put test_<name>.gd in
@@ -31,7 +43,18 @@ cd "$(dirname "$0")/../.."
 GODOT_BIN=${GODOT_BIN:-$(command -v godot || true)}
 limit=${DYNAMIC_FARM_TIMEOUT:-180}
 total_limit=${DYNAMIC_FARM_TOTAL_TIMEOUT:-1080}
-run_start=$SECONDS
+if [[ $(uname -s) == Linux ]]; then default_jobs=3; else default_jobs=1; fi
+jobs=${DYNAMIC_FARM_JOBS:-$default_jobs}
+verbose=0
+[[ ${DYNAMIC_FARM_VERBOSE:-} == 1 ]] && verbose=1
+for setting in "DYNAMIC_FARM_TIMEOUT=$limit" "DYNAMIC_FARM_TOTAL_TIMEOUT=$total_limit" "DYNAMIC_FARM_JOBS=$jobs"; do
+  if [[ ! ${setting#*=} =~ ^[1-9][0-9]{0,5}$ ]]; then
+    echo "dynamic_farm: $setting must be a positive whole number" >&2
+    exit 1
+  fi
+done
+run_start=$(date +%s)
+deadline=$((run_start + total_limit))
 ci_mode=0
 case ${CI:-} in 1 | true | TRUE | True) ci_mode=1 ;; esac
 dir=tests/dynamic_farm
@@ -73,12 +96,23 @@ summary_checks_re="^($(IFS='|'; echo "${SUMMARY_CHECKS[*]}"))( [a-z_]+=[^ ]*)* c
 summary_ratio_re="^($(IFS='|'; echo "${SUMMARY_RATIO[*]}")) ([0-9]+)/([0-9]+)\$"
 
 work=$(mktemp -d)
-fixture_pid=
+mkdir -p "$work/claim" "$work/res" "$work/pids"
+worker_pids=()
+# Stops the workers, then whatever they left running: each worker keeps the PID of its
+# current timed Godot (GNU timeout passes the TERM on) and of a TLS fixture in $work/pids.
 cleanup() {
-  if [[ -n $fixture_pid ]]; then kill "$fixture_pid" 2>/dev/null; wait "$fixture_pid" 2>/dev/null; fi
+  local pid file
+  for pid in ${worker_pids[@]+"${worker_pids[@]}"}; do kill "$pid" 2>/dev/null; done
+  for file in "$work"/pids/*; do
+    [[ -f $file ]] || continue
+    read -r pid <"$file" && [[ -n $pid ]] && kill "$pid" 2>/dev/null
+  done
+  wait 2>/dev/null
   rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [[ -z $GODOT_BIN || ! -x $GODOT_BIN ]]; then
   echo "dynamic_farm: GODOT_BIN is not an executable Godot" >&2
@@ -92,16 +126,10 @@ fi
 parcels=()
 while read -r _ name; do parcels+=("$fixtures/${name#\*}"); done < "$fixtures/SHA256SUMS"
 
-rows=()      # | file | result | checks | seconds | note |
-skipped=()   # | file or variant | reason |
-failed=0
-passed=0
-total_checks=0
-
-# Start the loopback TLS fixture for test_read_retries_https.gd. Prints its
-# Godot user args (origin, trusted CA, unrelated CA) or returns 1.
+# Start the loopback TLS fixture for test_read_retries_https.gd in $1 (a worker's own
+# directory). Prints its Godot user args (origin, trusted CA, unrelated CA) or returns 1.
 start_https_fixture() {
-  local tls=$work/tls port_file=$work/tls/port
+  local tls=$1/tls port_file=$1/tls/port
   mkdir -p "$tls"
   local cert
   for cert in trusted other; do
@@ -112,6 +140,7 @@ start_https_fixture() {
   python3 -I "$dir/retry_https_fixture.py" --cert "$tls/trusted.pem" --key "$tls/trusted.key" \
     --port-file "$port_file" --journal "$tls/journal.jsonl" >"$tls/server.log" 2>&1 &
   fixture_pid=$!
+  echo "$fixture_pid" >"$work/pids/fixture.$worker"
   for _ in $(seq 50); do
     [[ -s $port_file ]] && break
     kill -0 "$fixture_pid" 2>/dev/null || return 1
@@ -144,55 +173,80 @@ limited() {
 }
 
 stop_https_fixture() {
-  if [[ -n $fixture_pid ]]; then kill "$fixture_pid" 2>/dev/null; wait "$fixture_pid" 2>/dev/null; fixture_pid=; fi
+  if [[ -n $fixture_pid ]]; then
+    kill "$fixture_pid" 2>/dev/null; wait "$fixture_pid" 2>/dev/null; fixture_pid=
+    rm -f "$work/pids/fixture.$worker"
+  fi
 }
 
+# Output of files finishing side by side must not interleave: one block at a time.
+print_block() {
+  until mkdir "$work/print.lock" 2>/dev/null; do sleep 0.1; done
+  cat "$1"
+  rmdir "$work/print.lock"
+}
+
+#   run_one NAME INDEX: runs one file and leaves its result in $work/res/INDEX.*:
+# .row (its report row), .skip (its Skipped rows, if any) and .outcome, one line:
+# pass CHECKS | fail | skip | budget (killed at the end of the total budget) | not_run.
 run_one() {
-  local name=$1 log=$work/$1.log args=() start rc summary checks failures note= file_limit
-  if [[ $name == test_parcel_farming_server ]]; then
-    # Its arguments are a running C-31 server and the parcel owner's token (file header).
-    skipped+=("| $name.gd | needs a running C-31 server and the parcel owner's token; run by hand |")
-    rows+=("| $name.gd | SKIPPED | – | – | see Skipped |")
+  local name=$1 out=$work/res/$2 log=$wdir/$1.log block=$wdir/block args=() rc summary checks failures note= file_limit outcome
+  : >"$out.skip"
+  if [[ ! -f $dir/$name.gd ]]; then
+    echo "| $name.gd | FAIL | – | – | file not found |" >"$out.row"; echo fail >"$out.outcome"
+    echo "FAIL $name.gd: file not found" >"$block"; print_block "$block"
     return
   fi
-  local remaining=$((total_limit - (SECONDS - run_start)))
+  if [[ $name == test_parcel_farming_server ]]; then
+    # Its arguments are a running C-31 server and the parcel owner's token (file header).
+    echo "| $name.gd | needs a running C-31 server and the parcel owner's token; run by hand |" >"$out.skip"
+    echo "| $name.gd | SKIPPED | – | – | see Skipped |" >"$out.row"; echo skip >"$out.outcome"
+    return
+  fi
+  local remaining=$((deadline - $(date +%s)))
   if ((remaining < 1)); then
-    rows+=("| $name.gd | NOT RUN | – | – | total budget ${total_limit}s used up |")
-    failed=$((failed + 1))
+    echo "| $name.gd | NOT RUN | – | – | total budget ${total_limit}s used up (时限用完) |" >"$out.row"
+    echo not_run >"$out.outcome"
+    echo "NOT RUN $name.gd: 时限用完, the ${total_limit}s total budget is used up" >"$block"; print_block "$block"
     return
   fi
   if [[ $name == test_read_retries_https ]]; then
     # Not in a subshell: the fixture's PID must stay in fixture_pid for cleanup.
-    if ! start_https_fixture >"$work/https_args"; then
-      echo "::group::$name.gd (loopback TLS fixture did not start)"
-      cat "$work/tls/openssl.log" "$work/tls/server.log" 2>/dev/null
-      echo "::endgroup::"
+    if ! start_https_fixture "$wdir" >"$wdir/https_args"; then
+      {
+        echo "::group::$name.gd (loopback TLS fixture did not start)"
+        cat "$wdir/tls/openssl.log" "$wdir/tls/server.log" 2>/dev/null
+        echo "::endgroup::"
+      } >"$block"
+      print_block "$block"
       stop_https_fixture
       if ((ci_mode)); then
-        rows+=("| $name.gd | FAIL | – | – | loopback TLS fixture could not start (openssl/python3); required with CI=1 |")
-        failed=$((failed + 1))
+        echo "| $name.gd | FAIL | – | – | loopback TLS fixture could not start (openssl/python3); required with CI=1 |" >"$out.row"
+        echo fail >"$out.outcome"
       else
-        skipped+=("| $name.gd | loopback TLS fixture could not start (openssl/python3) |")
-        rows+=("| $name.gd | SKIPPED | – | – | see Skipped |")
+        echo "| $name.gd | loopback TLS fixture could not start (openssl/python3) |" >"$out.skip"
+        echo "| $name.gd | SKIPPED | – | – | see Skipped |" >"$out.row"; echo skip >"$out.outcome"
       fi
       return
     fi
-    while IFS= read -r line; do args+=("$line"); done <"$work/https_args" # no mapfile in macOS's bash 3.2
+    while IFS= read -r line; do args+=("$line"); done <"$wdir/https_args" # no mapfile in macOS's bash 3.2
   else
     args=("${parcels[@]}")
   fi
   # Clip this file's limit to what is left of the total budget (at least 1 s).
-  remaining=$((total_limit - (SECONDS - run_start)))
+  remaining=$((deadline - $(date +%s)))
   file_limit=$((limit < remaining ? limit : remaining > 0 ? remaining : 1))
-  start=$SECONDS
+  local start=$SECONDS
+  # In the background only so cleanup can stop it (its PID is in $work/pids).
   limited "$file_limit" "$GODOT_BIN" --headless --path . \
-    --script "res://$dir/$name.gd" -- "${args[@]}" >"$log" 2>&1
+    --script "res://$dir/$name.gd" -- "${args[@]}" >"$log" 2>&1 &
+  local child=$!
+  echo "$child" >"$work/pids/godot.$worker"
+  wait "$child"
   rc=$?
+  rm -f "$work/pids/godot.$worker"
   local seconds=$((SECONDS - start))
   [[ $name == test_read_retries_https ]] && stop_https_fixture
-  echo "::group::$name.gd (exit $rc, ${seconds}s)"
-  cat "$log"
-  echo "::endgroup::"
   # Exactly one line in a known summary form (see SUMMARY_*); other "a/b" or
   # "checks=" output before or after it is never read as the summary.
   local count=0
@@ -208,9 +262,12 @@ run_one() {
   done < <(LC_ALL=C sed -E $'s/\033\\[[0-9;]*m//g; s/[[:space:]]+$//' "$log" |
     grep -E -e "$summary_checks_re" -e "$summary_ratio_re")
   local result=PASS
+  outcome=fail
   if [[ $rc == 124 || $rc == 137 ]]; then
     result=TIMEOUT; note="killed after ${file_limit}s"
-    ((file_limit < limit)) && note+=" (rest of the ${total_limit}s total budget)"
+    if ((file_limit < limit)); then
+      note+=" (rest of the ${total_limit}s total budget, 时限用完)"; outcome=budget
+    fi
   elif [[ $rc != 0 ]]; then
     result=FAIL; note="exit $rc"
   elif grep -q 'SCRIPT ERROR' "$log"; then
@@ -228,37 +285,103 @@ run_one() {
   fi
   # A test that skips part of its cases (e.g. no real parcels) says SKIP.
   while IFS= read -r line; do
-    skipped+=("| $name.gd (part) | ${line//|//} |")
+    echo "| $name.gd (part) | ${line//|//} |" >>"$out.skip"
     note="${note:+$note; }partial skip"
   done < <(grep -E '(^| )SKIP ' "$log")
-  if [[ $result == PASS ]]; then
-    passed=$((passed + 1)); total_checks=$((total_checks + checks))
+  [[ $result == PASS ]] && outcome="pass $checks"
+  echo "$outcome" >"$out.outcome"
+  echo "| $name.gd | $result | ${checks:-?} | $seconds | $note |" >"$out.row"
+  if [[ $result == PASS ]] && ((!verbose)); then
+    echo "PASS $name.gd (exit 0, ${seconds}s, $checks checks${note:+; $note})" >"$block"
   else
-    failed=$((failed + 1))
+    {
+      echo "::group::$name.gd (exit $rc, ${seconds}s)"
+      cat "$log"
+      echo "::endgroup::"
+      [[ $result == PASS ]] || echo "$result $name.gd: $note"
+    } >"$block"
   fi
-  rows+=("| $name.gd | $result | ${checks:-?} | $seconds | $note |")
+  print_block "$block"
+}
+
+#   worker K: takes the next file nobody has taken (mkdir is atomic) until none are left.
+worker() {
+  worker=$1
+  wdir=$work/w$1
+  fixture_pid=
+  mkdir -p "$wdir"
+  if ((jobs > 1)); then
+    # Its own user://: Godot puts it under $XDG_DATA_HOME (an absolute path) on Linux.
+    local from=${XDG_DATA_HOME:-$HOME/.local/share}/godot/app_userdata/$app
+    export XDG_DATA_HOME=$wdir/data
+    mkdir -p "$XDG_DATA_HOME/godot/app_userdata"
+    if [[ -n $app && -d $from ]]; then cp -R "$from" "$XDG_DATA_HOME/godot/app_userdata/"; fi
+  fi
+  local i
+  for ((i = 0; i < ${#selected[@]}; i++)); do
+    mkdir "$work/claim/$i" 2>/dev/null || continue
+    run_one "${selected[i]%.gd}" "$i"
+  done
 }
 
 selected=("$@")
 if [[ ${#selected[@]} == 0 ]]; then
   for path in "$dir"/test_*.gd; do selected+=("$(basename "$path" .gd)"); done
 fi
-for name in "${selected[@]}"; do
-  name=${name%.gd}
-  if [[ ! -f $dir/$name.gd ]]; then
-    rows+=("| $name.gd | FAIL | – | – | file not found |"); failed=$((failed + 1)); continue
+# The user:// directory name (application/config/name) each worker's copy starts from.
+app=
+[[ -f project.godot ]] && app=$(sed -n 's/^config\/name="\(.*\)"$/\1/p' project.godot | head -n 1)
+((jobs > ${#selected[@]})) && jobs=${#selected[@]}
+((jobs < 1)) && jobs=1
+echo "dynamic_farm: ${#selected[@]} files, $jobs at a time; ${limit}s per file, ${total_limit}s in total"
+for ((k = 1; k <= jobs; k++)); do
+  worker "$k" &
+  worker_pids+=($!)
+done
+wait
+worker_pids=()
+used=$(($(date +%s) - run_start))
+
+rows=()      # | file | result | checks | seconds | note |
+skipped=()   # | file or variant | reason |
+failed=0
+passed=0
+total_checks=0
+budget_killed=()
+not_run=()
+failed_files=()
+for ((i = 0; i < ${#selected[@]}; i++)); do
+  name=${selected[i]%.gd}
+  if [[ ! -f $work/res/$i.outcome ]]; then
+    # A worker died without a result (it should not); never a pass.
+    rows+=("| $name.gd | FAIL | – | – | no result (the worker stopped) |"); failed=$((failed + 1))
+    failed_files+=("$name.gd"); continue
   fi
-  run_one "$name"
+  read -r outcome checks <"$work/res/$i.outcome"
+  rows+=("$(cat "$work/res/$i.row")")
+  while IFS= read -r line; do skipped+=("$line"); done <"$work/res/$i.skip"
+  case $outcome in
+    pass) passed=$((passed + 1)); total_checks=$((total_checks + checks)) ;;
+    skip) ;;
+    budget) failed=$((failed + 1)); budget_killed+=("$name.gd") ;;
+    not_run) failed=$((failed + 1)); not_run+=("$name.gd") ;;
+    *) failed=$((failed + 1)); failed_files+=("$name.gd") ;;
+  esac
 done
 # Variants that exist in the test code but have no input in the repository.
 skipped+=("| test_mesh_edges.gd --legacy | compares against res://old_farm_mesh.gd, which is not in the repository; the default mode runs above |")
 
+time_up=$((${#budget_killed[@]} + ${#not_run[@]}))
 report=$work/report.md
 {
   echo "## dynamic_farm tests"
   echo
-  echo "Fixtures: ${#parcels[@]} r4 parcels in \`$fixtures\` (checksums verified). Timeout ${limit}s per file, ${total_limit}s in total; $((SECONDS - run_start))s used."
+  echo "Fixtures: ${#parcels[@]} r4 parcels in \`$fixtures\` (checksums verified). Timeout ${limit}s per file, ${total_limit}s in total, $jobs files at a time; ${used}s used."
   echo
+  if ((time_up)); then
+    echo "**时限用完: the ${total_limit}s total budget ran out.** Killed at the budget: ${budget_killed[*]:-none}. Not run: ${not_run[*]:-none}."
+    echo
+  fi
   echo "| file | result | checks | s | note |"
   echo "| --- | --- | --- | --- | --- |"
   printf '%s\n' "${rows[@]}"
@@ -274,4 +397,16 @@ report=$work/report.md
 cat "$report"
 [[ -n ${GITHUB_STEP_SUMMARY:-} ]] && cat "$report" >>"$GITHUB_STEP_SUMMARY"
 [[ -n ${DYNAMIC_FARM_REPORT:-} ]] && cp "$report" "$DYNAMIC_FARM_REPORT"
+# The last lines of the step: why it failed, without reading the table.
+if ((time_up)); then
+  echo "::error title=dynamic_farm 时限用完::the ${total_limit}s total budget ran out after ${used}s; killed: ${budget_killed[*]:-none}; not run: ${not_run[*]:-none}"
+  echo "dynamic_farm FAILED: 时限用完 (total budget ${total_limit}s used up after ${used}s)"
+  for file in ${budget_killed[@]+"${budget_killed[@]}"}; do echo "  killed at the budget: $file"; done
+  for file in ${not_run[@]+"${not_run[@]}"}; do echo "  not run: $file"; done
+fi
+if ((${#failed_files[@]})); then
+  echo "::error title=dynamic_farm failed::${failed_files[*]}"
+  echo "dynamic_farm FAILED files:"
+  for file in "${failed_files[@]}"; do echo "  $file"; done
+fi
 [[ $failed == 0 && $passed -gt 0 ]]

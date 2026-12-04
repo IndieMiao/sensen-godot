@@ -45,6 +45,14 @@ t test_read_retries_https '[[ $1 == https://127.0.0.1:* && -s $2 && -s $3 ]] || 
 curl -sS --cacert "$2" "$1/parcel-catalog.json" -o /dev/null -w "%{http_code}\n" | grep -qx 404 || exit 4
 echo "DYNAMIC HTTPS RETRIES 1/1"'
 for name in hang_a hang_b hang_c; do t "test_$name" 'echo "started"; exec sleep 60'; done
+t test_hang_d 'echo "started"; exec sleep 60'
+# C-446: each parallel worker has its own user:// (XDG_DATA_HOME) seeded from the caller's.
+for name in xdg_a xdg_b; do
+  t "test_$name" 'own=$XDG_DATA_HOME/godot/app_userdata/GateApp
+[[ $XDG_DATA_HOME != "$GATE_XDG" && -f $own/seed.txt ]] || exit 5
+mkdir "$own/only_mine" || exit 6
+sleep 1; echo "DYNAMIC_WALK_TESTS checks=1 failures=0"'
+done
 # Ignores TERM (inherited by sleep): only the KILL kill_after later ends it.
 t test_hang_stubborn 'trap "" TERM; echo "started"; exec sleep 60'
 t test_exit3 'echo "DYNAMIC_WALK_TESTS checks=1 failures=0"; exit 3'
@@ -140,9 +148,30 @@ grep -Fq '| test_read_retries_https.gd | loopback TLS fixture could not start' "
 run 0 CI=1 -- test_read_retries_https
 row test_read_retries_https PASS ''
 
-echo "== per-file and total time limits"
+# out <text>: the step's output holds this line (its last lines are the failure summary).
+out() {
+  if ! grep -Fxq -- "$1" "$root/out.log"; then
+    cat "$root/out.log" >&2
+    echo "FAIL: expected the output line '$1'" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+  echo "ok: output says '$1'"
+}
+# outre <ERE>: as out, for a whole line matching the pattern.
+outre() {
+  if ! grep -Eq -- "$1" "$root/out.log"; then
+    cat "$root/out.log" >&2
+    echo "FAIL: expected an output line matching '$1'" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+  echo "ok: output matches '$1'"
+}
+
+echo "== per-file and total time limits (one file at a time, as before C-446)"
 start=$SECONDS
-run 1 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=8 -- test_hang_a test_hang_b test_hang_c test_ok
+run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=8 -- test_hang_a test_hang_b test_hang_c test_ok
 took=$((SECONDS - start))
 row test_hang_a TIMEOUT 'killed after 3s'
 row test_hang_b TIMEOUT 'killed after 3s'
@@ -154,6 +183,112 @@ if ((took > 14)); then
   exit 1
 fi
 echo "ok: report written after ${took}s for an 8s budget"
+# C-446: the failure summary says the budget ran out and names the killed and unrun files.
+grep -Fq '**时限用完: the 8s total budget ran out.** Killed at the budget: test_hang_c.gd. Not run: test_ok.gd.' "$root/report.md"
+out '  killed at the budget: test_hang_c.gd'
+out '  not run: test_ok.gd'
+outre '^dynamic_farm FAILED: 时限用完 \(total budget 8s used up after [0-9]+s\)$'
+grep -Fq '::error title=dynamic_farm 时限用完::' "$root/out.log"
+# Killed by the per-file limit only is a TIMEOUT failure, not 时限用完.
+if grep -Fq -e 'killed at the budget: test_hang_a' -e 'killed at the budget: test_hang_b' "$root/out.log"; then
+  echo "FAIL: a per-file timeout was reported as the total budget" >&2
+  exit 1
+fi
+out 'dynamic_farm FAILED files:'
+out '  test_hang_a.gd'
+
+echo "== side by side (C-446): same results, gates unchanged"
+start=$SECONDS
+run 1 DYNAMIC_FARM_JOBS=3 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=60 -- \
+  test_ok test_exit3 test_hang_a test_hang_stubborn test_ratio_ok test_failures test_zero_then_ratio
+took=$((SECONDS - start))
+row test_ok PASS ''
+row test_exit3 FAIL 'exit 3'
+row test_hang_a TIMEOUT 'killed after 3s'
+row test_hang_stubborn TIMEOUT 'killed after 3s'
+row test_ratio_ok PASS ''
+row test_failures FAIL '1 failures'
+row test_zero_then_ratio FAIL '0 checks ran'
+grep -Fq 'dynamic_farm: 2 passed, 5 failed' "$root/report.md"
+grep -Fq '60s in total, 3 files at a time' "$root/report.md"
+if grep -Fq '时限用完' "$root/out.log"; then
+  echo "FAIL: per-file timeouts within the budget were reported as 时限用完" >&2
+  exit 1
+fi
+# One at a time this is 3 s + (3 s and 10 s to KILL) at least; side by side the hangs overlap.
+if ((took > 18)); then
+  echo "FAIL: three at a time took ${took}s" >&2
+  exit 1
+fi
+echo "ok: three at a time in ${took}s"
+# Rows keep the order of the files asked for, whatever finished first.
+sed '/^### Skipped/q' "$root/report.md" | grep -E '^\| test_' | cut -d'|' -f2 | tr -d ' ' >"$root/order"
+printf '%s.gd\n' test_ok test_exit3 test_hang_a test_hang_stubborn test_ratio_ok test_failures test_zero_then_ratio |
+  diff - "$root/order"
+pass=$((pass + 1))
+echo "ok: report rows in the order asked for"
+run 0 DYNAMIC_FARM_JOBS=4 DYNAMIC_FARM_TIMEOUT=10 -- test_ok test_ratio_ok test_ansi_ok
+row test_ansi_ok PASS ''
+# Passing files print one line each; failing ones print their whole output.
+outre '^PASS test_ok\.gd \(exit 0, [0-9]+s, 3 checks\)$'
+run 1 DYNAMIC_FARM_JOBS=2 DYNAMIC_FARM_TIMEOUT=10 -- test_ok test_exit3
+outre '^::group::test_exit3\.gd \(exit 3, [0-9]+s\)$'
+out 'FAIL test_exit3.gd: exit 3'
+run 0 DYNAMIC_FARM_JOBS=2 DYNAMIC_FARM_VERBOSE=1 DYNAMIC_FARM_TIMEOUT=10 -- test_ok test_ratio_ok
+outre '^::group::test_ok\.gd \(exit 0, [0-9]+s\)$'
+out 'PREVIEW HOST 12/12'
+
+echo "== side by side, total budget used up"
+start=$SECONDS
+run 1 DYNAMIC_FARM_JOBS=2 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=5 -- \
+  test_hang_a test_hang_b test_hang_c test_hang_d test_ok
+took=$((SECONDS - start))
+row test_hang_a TIMEOUT 'killed after 3s'
+row test_hang_b TIMEOUT 'killed after 3s'
+row test_hang_c TIMEOUT '5s total budget'
+row test_hang_d TIMEOUT '5s total budget'
+row test_ok 'NOT RUN' 'total budget 5s used up'
+grep -Fq '**时限用完: the 5s total budget ran out.** Killed at the budget: test_hang_c.gd test_hang_d.gd. Not run: test_ok.gd.' "$root/report.md"
+out '  killed at the budget: test_hang_c.gd'
+out '  killed at the budget: test_hang_d.gd'
+out '  not run: test_ok.gd'
+if ((took > 10)); then
+  echo "FAIL: total budget 5s, run took ${took}s" >&2
+  exit 1
+fi
+echo "ok: report written after ${took}s for a 5s budget"
+
+echo "== side by side, each worker its own user://"
+gate_xdg=$root/xdg
+mkdir -p "$gate_xdg/godot/app_userdata/GateApp"
+echo seeded >"$gate_xdg/godot/app_userdata/GateApp/seed.txt"
+printf '[application]\n\nconfig/name="GateApp"\n' >"$root/project.godot"
+run 0 DYNAMIC_FARM_JOBS=2 XDG_DATA_HOME="$gate_xdg" GATE_XDG="$gate_xdg" -- test_xdg_a test_xdg_b
+row test_xdg_a PASS ''
+row test_xdg_b PASS ''
+if [[ -e $gate_xdg/godot/app_userdata/GateApp/only_mine ]]; then
+  echo "FAIL: a worker wrote to the caller's user://" >&2
+  exit 1
+fi
+echo "ok: the caller's user:// is untouched"
+# One at a time keeps the caller's user:// (as before C-446): the workers' copy check fails.
+run 1 DYNAMIC_FARM_JOBS=1 XDG_DATA_HOME="$gate_xdg" GATE_XDG="$gate_xdg" -- test_xdg_a
+row test_xdg_a FAIL 'exit 5'
+rm "$root/project.godot"
+
+echo "== settings must be positive whole numbers"
+for bad in DYNAMIC_FARM_JOBS=0 DYNAMIC_FARM_JOBS=two DYNAMIC_FARM_TOTAL_TIMEOUT=-5 DYNAMIC_FARM_TOTAL_TIMEOUT=18m \
+  DYNAMIC_FARM_TIMEOUT=1.5 DYNAMIC_FARM_TIMEOUT=x; do
+  rm -f "$root/report.md"
+  run 1 "$bad" -- test_ok
+  if [[ -e $root/report.md ]] || ! grep -Fq "$bad must be a positive whole number" "$root/out.log"; then
+    cat "$root/out.log" >&2
+    echo "FAIL: '$bad' did not stop the run" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+  echo "ok: '$bad' stops the run"
+done
 
 # C-207: macOS has no GNU timeout (and mac-mini no gtimeout); the script falls back to
 # perl. A PATH with every tool but those two runs the same limits through it.
@@ -172,7 +307,7 @@ if PATH=$nt command -v timeout >/dev/null || PATH=$nt command -v gtimeout >/dev/
   exit 1
 fi
 start=$SECONDS
-run 1 PATH="$nt" DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=60 -- test_ok test_exit3 test_hang_a test_hang_stubborn
+run 1 PATH="$nt" DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_TIMEOUT=3 DYNAMIC_FARM_TOTAL_TIMEOUT=60 -- test_ok test_exit3 test_hang_a test_hang_stubborn
 took=$((SECONDS - start))
 row test_ok PASS ''
 row test_exit3 FAIL 'exit 3'

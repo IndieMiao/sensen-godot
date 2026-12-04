@@ -88,7 +88,13 @@ e.g. `checks/parcel_fishing` = `PARCEL_FISHING`; the script itself is not edited
 adding tests side by side do not conflict. All files share a total
 budget (`DYNAMIC_FARM_TOTAL_TIMEOUT`, default 1080 s, inside the step's 20 minutes): the last
 file's limit is clipped to what is left, later files are reported as NOT RUN failures, and the
-report table still shows which files timed out.
+report table still shows which files timed out. When the budget runs out, the report and the
+step's last lines say `时限用完` and list the files killed at the budget and those not run (C-446).
+Files run side by side (C-446, `DYNAMIC_FARM_JOBS`, default 3 on Linux, 1 elsewhere); each
+worker gets its own `user://` (`XDG_DATA_HOME`, a copy of the current one), and the report keeps
+the files' order. `DYNAMIC_FARM_JOBS=1` runs them one after another as before. A passing file
+prints one line in the log; failing files print their whole output (`DYNAMIC_FARM_VERBOSE=1`
+prints every file's).
 `test_read_retries_https.gd` gets a loopback TLS fixture with throwaway certificates; with
 `CI=1` a fixture that cannot start fails that file, locally it is skipped.
 `tools/ci/test-dynamic-farm-gate.sh` (run first in the same step) checks these rules with a
