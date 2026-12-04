@@ -5,14 +5,28 @@
 [ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/oven_peel.tres" id="r3"]
 [ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/oven_mitt.tres" id="r4"]
 
+[sub_resource type="Gradient" id="EmberFalloff"]
+offsets = PackedFloat32Array(0, 0.38, 0.74, 1)
+colors = PackedColorArray(1,1,1,1, 0.86,0.86,0.86,1, 0.29,0.29,0.29,1, 0,0,0,1)
+
+[sub_resource type="GradientTexture2D" id="EmberPool"]
+gradient = SubResource("EmberFalloff")
+width = 96
+height = 96
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
 [node name="BrickHearth" type="Node2D"]
 
 [node name="HearthAndWoodpile" type="Sprite2D" parent="."]
+light_mask = 0
 texture = ExtResource("r1")
 position = Vector2(0, 0)
 scale = Vector2(0.7692308, 0.7988166)
 
 [node name="Fire" type="AnimatedSprite2D" parent="."]
+light_mask = 0
 sprite_frames = ExtResource("r2")
 animation = &"embers"
 position = Vector2(0, -66.70118)
@@ -20,6 +34,7 @@ scale = Vector2(0.7692308, 0.7988166)
 autoplay = "embers"
 
 [node name="BladeAssembly" type="Node2D" parent="."]
+modulate = Color(0.85, 0.82, 0.79, 1)
 position = Vector2(0, 102)
 scale = Vector2(1, 1)
 
@@ -48,3 +63,12 @@ flip_h = true
 [node name="AirSocket" type="Node2D" parent="."]
 position = Vector2(0, -56)
 scale = Vector2(1, 1)
+
+[node name="MouthBounce" type="PointLight2D" parent="."]
+position = Vector2(0, -39)
+scale = Vector2(1.03, 1)
+color = Color(1, 0.57, 0.18, 1)
+energy = 0.24
+texture = SubResource("EmberPool")
+texture_scale = 3.3
+height = 0.0
