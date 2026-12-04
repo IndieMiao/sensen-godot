@@ -321,6 +321,14 @@ choose a production signing identity, install an app or authorize publication.
      https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1 "$TMPDIR/internal"
    ```
 
+   **Load trace (C-421).** `--load-trace` after the preview or internal variant (e.g.
+   `--dynamic-farm-internal TARGET --load-trace DIR`) stages `sensen/debug/load_trace=true`: the
+   `LoadTrace` autoload (`modules/debug/load_trace.gd`) prints each resource path the game loads once to
+   logcat as `LOAD_TRACE <n> <ms> <path>`, and `load_trace_report.py` maps a capture back to source files
+   and C-419's inventory (`docs/plans/C-421.md`). The release and main packages refuse it at staging and
+   readback, and the release package's `fixed_server` turns it off at run time. `unsigned.json` records
+   `config.load_trace`.
+
    **Release package (C-98, C-101).** `--dynamic-farm-release` builds the release of the
    dynamic farm from the same staging. It keeps the preview's package `com.gensen.mapfarm`,
    its user directory and the `Android` preset's version; only the display name becomes `Gensen`
