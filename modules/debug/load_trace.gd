@@ -2,6 +2,8 @@ extends Node
 ## C-421: the runtime load trace. When on, every path the ResourceLoader is asked about is printed once, in order, as
 ## `LOAD_TRACE <n> <ms since start> <path> [type hint]` (on Android: logcat, tag godot), so a walk through the game
 ## lists the resources it actually uses (tools/android/load_trace_report.py maps the paths back to source files).
+## Lines go to stderr (printerr), which Android logs at error level: the test vivo's log.tag=E drops godot's info
+## lines (C-289#82), and device settings are not changed for a capture.
 ##
 ## Off by default. On only in a package built with `build_worker_apk.sh ... --load-trace` (it stages
 ## sensen/debug/load_trace=true; the release package refuses it at staging and readback), or in a debug build started
@@ -26,8 +28,8 @@ class Recorder extends ResourceFormatLoader:
 	var _seen := {}
 	var _mutex := Mutex.new()
 	var _start := Time.get_ticks_msec()
-	## Where a line goes: print by default; tests collect them.
-	var sink := func(line: String) -> void: print(line)
+	## Where a line goes: printerr by default (see above); tests collect them.
+	var sink := func(line: String) -> void: printerr(line)
 
 	func _recognize_path(path: String, type: StringName) -> bool:
 		_mutex.lock()
@@ -67,11 +69,11 @@ func _init() -> void:
 		return
 	recorder = Recorder.new()
 	ResourceLoader.add_resource_format_loader(recorder, true)
-	print("%s_BEGIN engine=%s app=%s version=%s" % [PREFIX, Engine.get_version_info().string,
+	printerr("%s_BEGIN engine=%s app=%s version=%s" % [PREFIX, Engine.get_version_info().string,
 		ProjectSettings.get_setting("application/config/name", ""), ProjectSettings.get_setting("application/config/version", "")])
 
 func _exit_tree() -> void:
 	if recorder:
 		ResourceLoader.remove_resource_format_loader(recorder)
-		print("%s_END paths=%d" % [PREFIX, recorder.seen().size()])
+		printerr("%s_END paths=%d" % [PREFIX, recorder.seen().size()])
 		recorder = null

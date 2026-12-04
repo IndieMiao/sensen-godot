@@ -2,7 +2,7 @@
 
     python3 -I tools/android/load_trace_report.py --apk APK|--project DIR [--inventory CSV] --out NEW_DIR TRACE...
 
-TRACE: logcat (`adb logcat -v threadtime -s godot`) or Godot stdout holding `LOAD_TRACE <n> <ms> <path> [type]`
+TRACE: logcat (`adb logcat -v threadtime -s godot`) or Godot stdout/stderr holding `LOAD_TRACE <n> <ms> <path> [type]`
 lines; several files (or several app starts in one file) are joined. The paths the loader sees are mapped back to
 source files with the package's `.remap` / `.import` files (`--apk`, the exact APK walked) or the project's
 `.import` files (`--project`, a desktop run). `--inventory` is C-419's per-entry CSV (category, source_path,
