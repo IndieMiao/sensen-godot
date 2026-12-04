@@ -213,6 +213,13 @@ func back() -> void:
 	elif step == "result": leave()
 	else: open_pause()
 
+## Android Back reaches the AppRouter first (it would pop this page): the page's own Back instead, the page kept
+## (still loading, with nothing to pause, the router closes it).
+func is_back_navigation_locked() -> bool:
+	if step == "loading" and _modal == null: return false
+	back()
+	return true
+
 ## The farm as last read: the server's clock, then the whole save.
 func now() -> int: return int(clock.call()) + server_offset
 
@@ -963,12 +970,12 @@ func _show_bake() -> void:
 	_set_step_dot()
 	_trays.visible = false
 	undo_key.visible = false
-	_dough.set_guide([], false)
 	_show_station("bake")
 	if _dough == null:
 		_dough = Dough.new(rules.sauces.size())
 		_dough.name = "Pizza"
 		_dough.radius = DOUGH_R
+	_dough.set_guide([], false)
 	_seat()
 	_dough.show_work(work)
 	_dough.bake_look(_look())

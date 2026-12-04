@@ -233,6 +233,26 @@ func _run() -> void:
 	await _frames(3)
 	_check(page.bakes.size() == 1 and page.tools.bake.recommended and page.tools.has("serve") and not page.tools.serve.recommended,
 		"one bake of two: Bake again recommended")
+	# G2: the system Back is the pause key (V-1580): the router asks the page first and the page stays; Back again resumes.
+	var router := root.get_node(^"AppRouter")
+	router._stack.append(page)
+	router.handle_back()
+	_check(page.is_inside_tree() and router.top_instance() == page and _find(page, "PauseLayer") != null and page.paused,
+		"Back keeps the page and opens the pause layer")
+	router.handle_back()
+	_check(page.is_inside_tree() and router.top_instance() == page and not page.paused, "Back on the pause layer resumes")
+	router._stack.erase(page)
+	# G3: leaving at the oven, then Continue (V-1580): the pizza back in the oven, its bake kept.
+	page.open_pause()
+	page.leave()
+	await _frames(3)
+	page = await _open(store)
+	resume = _find(page, "ResumeCard")
+	_check(resume != null and int(page.order.id) == 1, "back at the oven's order: Continue or Let customer go")
+	resume.continue_pressed.emit()
+	await _frames(4)
+	_check(page.step == "bake" and page._dough != null and page._dough.is_inside_tree() and page.bakes.size() == 1
+		and page.tools.has("serve") and page.tools.bake.recommended, "Continue at the oven: the pizza in the oven, one bake kept")
 	page.start_bake()
 	page.open_pause()
 	ms += 60000
