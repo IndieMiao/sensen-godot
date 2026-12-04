@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AvatarPartDef" format=3]
+
+[ext_resource type="Script" path="res://modules/avatar/assembly/part_def.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/keeper/PulletHood.glb" id="2"]
+
+[resource]
+script = ExtResource("1")
+id = "hairhat_npc_pizzaiolo"
+slot = &"hairHat"
+attach = "socket"
+scene = ExtResource("2")

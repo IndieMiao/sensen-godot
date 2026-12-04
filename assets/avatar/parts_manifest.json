@@ -1032,6 +1032,36 @@
 			"res": "res://assets/avatar/parts/shoes3_npc_gabriel.res",
 			"thumb": "res://assets/avatar/thumbs/shoes3_npc_gabriel.png",
 			"unity_guid": ""
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat_npc_pizzaiolo",
+			"pack": "builtin",
+			"res": "res://assets/rooms/north_beach_pizzeria/keeper/hairhat_npc_pizzaiolo.tres",
+			"slot": "hairHat",
+			"thumb": "res://assets/rooms/north_beach_pizzeria/keeper/hairhat_npc_pizzaiolo.png",
+			"tier": 0,
+			"unity_guid": ""
+		},
+		{
+			"attach": "socket",
+			"id": "glass_npc_pizzaiolo",
+			"pack": "builtin",
+			"res": "res://assets/rooms/north_beach_pizzeria/keeper/glass_npc_pizzaiolo.tres",
+			"slot": "glass",
+			"thumb": "res://assets/rooms/north_beach_pizzeria/keeper/glass_npc_pizzaiolo.png",
+			"tier": 0,
+			"unity_guid": ""
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth_npc_pizzaiolo",
+			"pack": "builtin",
+			"res": "res://assets/rooms/north_beach_pizzeria/keeper/cloth_npc_pizzaiolo.res",
+			"slot": "cloth",
+			"thumb": "res://assets/rooms/north_beach_pizzeria/keeper/cloth_npc_pizzaiolo.png",
+			"tier": 0,
+			"unity_guid": ""
 		}
 	],
 	"version": 1
