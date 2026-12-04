@@ -9,7 +9,7 @@
 [ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/WindowGarden.glb" id="WindowGarden"]
 [ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/DoorMat.glb" id="DoorMat"]
 [ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/BasilTub.glb" id="BasilTub"]
-[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/Shopkeeper.glb" id="Shopkeeper"]
+[ext_resource type="PackedScene" path="res://scenes/north_beach_pizzeria/shopkeeper.tscn" id="Shopkeeper"]
 [ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/StaffStep.glb" id="StaffStep"]
 [ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/SillLamp.glb" id="SillLamp"]
 
