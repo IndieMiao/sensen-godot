@@ -157,12 +157,17 @@ class WorkerAPK(unittest.TestCase):
             inspect_zip(self.apk, True)   # the main farm package still carries party voice
 
     def test_every_package_leaves_the_on_demand_packs_out(self):
-        # SEN-C-429: the part packs reach players as downloads only. The worker's source preset stays as it is.
+        # SEN-C-429: the part packs reach players as downloads only. SEN-C-442: the worker's source preset "Android"
+        # carries ON_DEMAND itself (android_p0.sh and the editor export it directly); every worker preset is byte for
+        # byte the one built from the source without it.
         android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', PRESETS) if 'name="Android"' in b.splitlines()]
-        self.assertNotIn('assets/avatar/packs', android[0])
+        self.assertIn(',assets/avatar/packs/*"\n', android[0])
+        bare = PRESETS.replace(android[0], android[0].replace(',assets/avatar/packs/*', ''), 1)
+        self.assertNotIn('assets/avatar/packs', re.split(r'(?m)(?=^\[preset\.1\]$)', bare)[0])
         for variant in farm.VARIANTS:
             with self.subTest(variant=variant):
                 preset, identity = worker_preset(PRESETS, variant)
+                self.assertEqual(worker_preset(bare, variant), (preset, identity))
                 excludes = re.search(r'^exclude_filter="([^"\n]*)"$', preset, re.M)[1].split(',')
                 self.assertIn('assets/avatar/packs/*', excludes)
                 self.assertIn('assets/avatar/source/*.fbx', excludes)   # the preset's own patterns stay
@@ -182,8 +187,9 @@ class WorkerAPK(unittest.TestCase):
             inspect_zip(self.apk, True, variant)
 
     def test_direct_presets_carry_the_on_demand_exclusion(self):
-        # SEN-C-433: iOS, Android P0, P0 Preview and Play are exported as they stand; export_presets.cfg is in step
-        # with ON_DEMAND, which `exclude-presets` writes into those four presets only.
+        # SEN-C-433: iOS, Android P0, P0 Preview and Play are exported as they stand, and since SEN-C-442 "Android"
+        # too (android_p0.sh, the editor); export_presets.cfg is in step with ON_DEMAND, which `exclude-presets` writes
+        # into those five presets only.
         self.assertEqual(farm.excluded_presets(PRESETS), PRESETS)
         bare = PRESETS.replace(',assets/avatar/packs/*', '')
         self.assertEqual(bare.count('\n'), PRESETS.count('\n'))

@@ -56,7 +56,10 @@ ON_DEMAND = ('assets/avatar/packs/*',)
 # (tools/p0/build_demo_apk.sh), the Play AAB (tools/p0/play_aab.py) and the iOS game pack (exported by hand,
 # docs/qa/release-playbook-android-ios.md). They carry ON_DEMAND in the file itself: `exclude-presets` writes it there,
 # their export scripts refuse a preset without it and test_worker_apk keeps the file in step with ON_DEMAND.
-DIRECT_PRESETS = ('iOS', 'Android P0', 'Android P0 Preview', 'Android Play')
+# "Android" (SEN-C-442) is also the worker's source preset (excluded_preset() adds ON_DEMAND there anyway, so the
+# worker presets do not change), but tools/p0/android_p0.sh and the editor still export it directly
+# (docs/qa/local-android-test-steamdeck.md).
+DIRECT_PRESETS = ('Android', 'iOS', 'Android P0', 'Android P0 Preview', 'Android Play')
 DISABLED = 'http://127.0.0.1:9'
 # The isolated Journey test service confirmed in C-38#46 (tailnet only). Anything else is refused:
 # production, devserver, P0 and every other address.
