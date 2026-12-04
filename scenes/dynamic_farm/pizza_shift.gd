@@ -166,6 +166,7 @@ func _ready() -> void:
 	_hud.name = "Hud"
 	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.theme = theme   # a CanvasLayer does not pass the page's theme on
 	front.add_child(_hud)
 	customer = Customer.new()
 	customer.size = Vector2(180, 240)
@@ -174,9 +175,11 @@ func _ready() -> void:
 	layer.name = "Layer"
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.theme = theme
 	front.add_child(layer)
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
+	_toast.theme = theme
 	front.add_child(_toast)
 	resized.connect(_layout)
 	_show_station("counter")
