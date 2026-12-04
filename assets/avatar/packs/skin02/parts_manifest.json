@@ -1,0 +1,419 @@
+{
+	"pack": "skin02",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth2",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2f118e53c51f92443820bcfde470aa97"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_1",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_1.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "af609f557c4883249a93592b9012e306"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_2",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_2.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "feea02e58535a9b4e8866b886938bc8b"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_3",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_3.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2d516fd3a60315e46bdffd0623f93a82"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_4",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_4.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7ed25d6734fc7f4459a3eb5ffc73d587"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_5",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_5.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3a8560318d9a5ce41b24fc72d68e6d0b"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_6",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_6.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1d040fe9d67fd6d4eb458ae5bb0197dc"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_7",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_7.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fc4f3ba3e12d8cd448256ea84f6614db"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_8",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_8.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "5661fd039dd151b4db7e98487e31997c"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth2_9",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/cloth2_9.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9e0696ede015a8a4ea788da8dccb9a27"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "cd4157a2128d3294aae46697a9285b55"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b7ab079f17c889b49ac5dc9cf45a986b"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4854f6ea9de5d9c49adee4752a8d6aab"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_3.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4e8e1abbce973fc40adbddbb22e35fc3"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_4.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f0a1d2a808ff2804abd1a60932d714c9"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_5",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_5.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f729234b4eca8134798e99add8b24577"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_6",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_6.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7c48816b071ffa6439d55f6382293769"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_7",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_7.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b75a5a56a44cdc44b88af5800b1ce5d5"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat2_8",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/hairhat2_8.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bcd39f2317e05aa45b01cb22faa495ed"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_1",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_1.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f94476b146616e04ca523f657a48225d"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_2",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_2.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d249a2d3a4197ef46a0ab6e78e11d8a6"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_3",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_3.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "06e452584c1e9bc4cae4a7a6edab0d0d"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_4",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_4.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "07721e57eeddcec41a5a59addb4a3529"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_5",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_5.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4a8da064f45defa4fae274fbf836183b"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_6",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_6.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b3d2dbb9407344c428d8d49f179a3a13"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes2_7",
+			"pack": "skin02",
+			"res": "res://assets/avatar/packs/skin02/parts/shoes2_7.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ba4b3d87e138c8243a52f9b073f7b70a"
+		}
+	],
+	"version": 1
+}

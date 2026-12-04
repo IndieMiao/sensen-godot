@@ -1,0 +1,36 @@
+{
+	"pack": "skin58",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth58",
+			"pack": "skin58",
+			"res": "res://assets/avatar/packs/skin58/parts/cloth58.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2e153f11c4963c04a84afde8bc69a67a"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag8",
+			"pack": "skin58",
+			"res": "res://assets/avatar/packs/skin58/parts/messengerbag8.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "809625dd2dfd061418c5f0d66b5a47ee"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes58",
+			"pack": "skin58",
+			"res": "res://assets/avatar/packs/skin58/parts/shoes58.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c6a9de390267d43458825816a75e3dc7"
+		}
+	],
+	"version": 1
+}

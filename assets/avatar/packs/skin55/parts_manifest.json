@@ -1,0 +1,117 @@
+{
+	"pack": "skin55",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth55",
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/cloth55.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "63c6bd7e0dd8aeb47af7f957d0f616a3"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat67",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/hairhat67.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ae4ab08e83204ce46b821587373df10f"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat67_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/hairhat67_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1defc032881bcf44c9718202dd918fbe"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat67_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/hairhat67_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "85bfe829392878642a1e975b9d8dbfc5"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag6",
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/messengerbag6.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "18821dd861faf8a4c9cf8466d5398335"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes55",
+			"pack": "skin55",
+			"res": "res://assets/avatar/packs/skin55/parts/shoes55.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6ed7232b4598fe0479c2697865cd3ab8"
+		}
+	],
+	"version": 1
+}

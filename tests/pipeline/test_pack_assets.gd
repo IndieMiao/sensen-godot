@@ -1,0 +1,66 @@
+extends GdUnitTestSuite
+## The converted on-demand pack parts (SEN-C-429, tools/unity_export/convert.py --batch + extract_parts.gd): each
+## pack's manifest names parts that load, keep their files inside the pack's directory (the whole directory becomes
+## one downloadable pack and is left out of every package) and carry a colour texture.
+
+const MANIFEST := "res://assets/avatar/parts_manifest.json"
+
+func _packs() -> Dictionary:
+	var out := {}
+	for path in PartCatalog.pack_manifests():
+		out[path.get_base_dir()] = JSON.parse_string(FileAccess.get_file_as_string(path))
+	return out
+
+func test_each_pack_manifest_names_its_own_parts() -> void:
+	var builtin := {}
+	for p in JSON.parse_string(FileAccess.get_file_as_string(MANIFEST)).parts:
+		builtin[p.id] = true
+	var seen := {}
+	var packs := _packs()
+	assert_int(packs.size()).is_greater(0)
+	for dir in packs:
+		var data: Dictionary = packs[dir]
+		var pack: String = dir.get_file()
+		assert_str(str(data.pack)).is_equal(pack)
+		assert_int(data.parts.size()).override_failure_message(dir).is_greater(0)
+		for p in data.parts:
+			assert_str(str(p.pack)).is_equal(pack)
+			assert_bool(str(p.res).begins_with(dir + "/parts/")).override_failure_message(p.res).is_true()
+			assert_str(str(p.thumb)).is_empty()
+			assert_bool(builtin.has(p.id) or seen.has(p.id)).override_failure_message(p.id).is_false()
+			assert_str(str(p.unity_guid)).has_length(32)
+			seen[p.id] = true
+
+func test_every_pack_part_loads_with_a_colour_texture_from_its_pack() -> void:
+	var packs := _packs()
+	for dir in packs:
+		for p in packs[dir].parts:
+			var def := load(str(p.res)) as AvatarPartDef
+			assert_object(def).override_failure_message(str(p.res)).is_not_null()
+			if def == null:
+				continue
+			assert_str(def.id).is_equal(str(p.id))
+			assert_str(String(def.slot)).is_equal(str(p.slot))
+			var meshes: Array[Mesh] = []
+			if def.attach == "mesh":
+				assert_object(def.mesh).is_not_null()
+				assert_object(def.skin).override_failure_message(p.id).is_not_null()
+				meshes.append(def.mesh)
+			else:
+				assert_object(def.scene).is_not_null()
+				var inst: Node = (def.scene as PackedScene).instantiate()
+				var found := inst.find_children("*", "MeshInstance3D", true, false)
+				# A socket part bakes only its own meshes, never a whole outfit FBX (cf. test_converted_assets).
+				assert_int(found.size()).override_failure_message(p.id).is_between(1, 3)
+				for mi in found:
+					meshes.append((mi as MeshInstance3D).mesh)
+				inst.free()
+			for mesh in meshes:
+				for s in mesh.get_surface_count():
+					var mat := mesh.surface_get_material(s) as ShaderMaterial
+					assert_object(mat).override_failure_message(p.id).is_not_null()
+					var tex: Texture2D = mat.get_shader_parameter("albedo_tex") as Texture2D if mat else null
+					assert_object(tex).override_failure_message("%s: 没有颜色贴图" % p.id).is_not_null()
+					if tex:
+						assert_bool(tex.resource_path.begins_with(dir + "/source/")).override_failure_message(
+							"%s: %s" % [p.id, tex.resource_path]).is_true()

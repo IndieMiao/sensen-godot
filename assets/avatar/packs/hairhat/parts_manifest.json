@@ -1,0 +1,330 @@
+{
+	"pack": "hairhat",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "hairhat21",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat21.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bc6c9e4327c8f0e49aab1db67773a612"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat22",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat22.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "45aa0e782b63bb94d9a64c7a6cc2281e"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat23",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat23.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4bf3405fd04e0204dac5b8fcd23f50a7"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat24",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat24.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6ed06712368ecc344882efb75465c0fe"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat50_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat50_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "39a5689d3c533d84a8b47fdf4b4e63c0"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat50_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat50_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "797c1778ce0e112409579d1ab33b48bd"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat50_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat50_3.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "953c98e6359fdc64d9527060a71d37ed"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat50_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat50_4.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fe832c9a801fecd48baf8c14753a3725"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat6_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat6_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f475092a6f9ad50438438652dca0dd11"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat6_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat6_3.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "17d4e057620aaf5449d81718c8404a7b"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat6_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat6_4.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "31c1042c1ca0c574e8ca9bcbb0565fb6"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "hairhat",
+			"res": "res://assets/avatar/packs/hairhat/parts/hairhat9.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "352556d3ace93d34bb505a758bde25d3"
+		}
+	],
+	"version": 1
+}
