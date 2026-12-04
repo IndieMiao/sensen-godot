@@ -324,7 +324,7 @@ opens over the room (store, parcel_id, client). No server room yet (`parcels/onl
 `df-pier` / `df-post` only): the pizzeria is one player's, no people pill. Tests: `test_parcel_pizzeria.gd`, the pin in
 `test_claim_controller.gd` and `test_map_travel.gd`.
 
-## The pizza shift (C-439)
+## The pizza shift (C-439, C-440)
 
 The pizzaiolo's Work opens `pizza_shift.tscn` over the pizzeria: SEN-C-435 v2's portrait flow on SEN-C-441's stations
 (`assets/pizzeria/service/stations`) and SEN-C-437's commands on the home's save. 01 the counter: the bell (`Call
@@ -337,13 +337,20 @@ undo and hold-to-clear. 03 the oven: one bake is the rules' `bake_ms` (the serve
 stamps say how the bakes stand against the order. 06 the hand-over: the whole pizza goes once as `pizza_serve` (the 36
 cells and points of `pizza_work.gd`, docs/plans/C-437.md), sent only past the server's shortest time; the customer's
 reaction and the result card show `pizza.last` as the server settled it (grade, parts, coins, tip, item, Energy back).
-Slicing and boxing are SEN-C-440's (Serve goes straight to the hand-over until then). Leaving: the pause key or Back
+04 the cutting board and 05 the box (C-440, on because the rules' `pizza.steps` list `slices` and `box`): a swipe from
+off the pizza across its middle to off it is a cut through the centre, snapped onto the order's guide lines (one along
+the halves' divide), counted on the goal card (`6 slices`, `3 on each side`, `2 / 6`) the way the server counts cuts;
+undo, hold to clear; Box it up puts the pizza in SEN-C-441's box, a swipe down closes the lid (undo opens it), Seal the
+box presses the wax and a second later the box is at the counter; the cuts and the box go with the hand-over and the
+server scores them (`slices` 10, `box` 5 of 100). Without those steps in the rules the oven's Serve leads straight to the
+hand-over. Leaving: the pause key or Back
 opens the pause layer (Resume, Start over, Leave shop, Let customer go = `pizza_drop`, the rules' refund); going to the
 background pauses; the pizza is kept in `user://pizza_shift/<parcel>.json` and continued from the S09b card; a call whose
 answer was lost reads the save before calling again; a failed hand-over stays on S08 (Retry reads the save first and
-sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (C-439#15, #16). Tests: `test_pizza_shop.gd` (logic), `test_pizza_shift.gd` (the page on a stand-in for the
-server); desktop end to end on this checkout's own server: `tools/dev/dynamic_farm/pizza_shift_server_e2e.gd`; device
-QA entry on that server: `tools/dev/dynamic_farm/pizza_shift_qa.tscn`. Notes: `docs/plans/C-439.md`.
+sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (C-439#15, #16; the
+cutting board's and the box's put to PM on C-440#9). Tests: `test_pizza_shop.gd` (logic), `test_pizza_shift.gd` (the page
+on a stand-in for the server); desktop end to end on this checkout's own server: `tools/dev/dynamic_farm/pizza_shift_server_e2e.gd`;
+device QA entry on that server: `tools/dev/dynamic_farm/pizza_shift_qa.tscn`. Notes: `docs/plans/C-439.md`, `docs/plans/C-440.md`.
 
 ## Kitchen upgrades (SEN-C-225, 0.4.7)
 

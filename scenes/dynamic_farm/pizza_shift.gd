@@ -848,6 +848,7 @@ func _build_trays() -> void:
 		tray.dragged.connect(func(at: Vector2): _drag_from_tray(picked, at))
 		tray.dropped.connect(func(at: Vector2): _drop_from_tray(picked, at))
 		_trays.add_child(tray)
+	_trays.mouse_filter = Control.MOUSE_FILTER_PASS
 	_trays.visible = true
 
 func pick_tool(kind: String, id: String) -> void:
@@ -1227,6 +1228,7 @@ func _show_cut() -> void:
 	_dough.bake_look(_look())
 	# The trays stay on the rail (C-435 §5: the same bench, fewer scene changes), quiet: no badges, no picking.
 	_build_trays()
+	_trays.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for tray: Parts.Tray in _trays.get_children():
 		tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rest_cutter(true)

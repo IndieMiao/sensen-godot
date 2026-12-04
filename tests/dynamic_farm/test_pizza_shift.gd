@@ -366,7 +366,8 @@ func _run() -> void:
 	card = _find(page, "ResultCard") as Control
 	_check(page.step == "result" and card != null and str(_find(card, "Tier").text) == "Perfect!"
 		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") != null and _find(card, "Energy") != null, "the result card shows the server's grade, coins, item and Energy back")
-	_check(_find(card, "Part_slices") != null and _find(card, "Part_box") != null, "the server's slices and box parts are rows on the result card")
+	_check(_find(card, "Part_slices") != null and _find(card, "Part_box") != null and (_find(card, "Parts") as GridContainer).columns == 2,
+		"the server's slices and box parts are on the result card, six parts two to a row")
 	_check(page._coins.visible and not page.ticket.visible and not FileAccess.file_exists(DIR.path_join(PARCEL + ".json")),
 		"the coins capsule in the ticket's place; nothing kept on the device")
 	# I: a call whose answer is lost is read back before calling again.
