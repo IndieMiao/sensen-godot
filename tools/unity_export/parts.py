@@ -14,8 +14,10 @@ class Report:
 def find_ap_asset(unity_root: Path, asset_name: str):
     roots = [unity_root / "Assets/_Gensen/Characters/AvatarPaks",
              unity_root / "Assets/_Gensen/Characters/BaseCharacter/BaseParts"]
+    # 文件名要逐字相等：macOS 默认卷不分大小写，rglob 字面量会让 ap_hairHatGirl（skinBase01）
+    # 命中 skin03 的 ap_hairhatgirl，两件就成了同一件。
     for root in roots:
-        hits = sorted(root.rglob(f"{asset_name}.asset"))
+        hits = sorted(p for p in root.rglob("*.asset") if p.name == f"{asset_name}.asset")
         if hits:
             return hits[0]
     return None
@@ -51,7 +53,10 @@ def build_recipe(unity_root: Path, asset_name: str, tier: int,
     if mb is None:
         report.error(f"{asset_name}: YAML 解析失败")
         return None
-    part_name = str(mb.get("partName", ""))
+    # 以 ap 资产名为键的条目只修部件本身的身份：partName 为空或写错（part_name）、缺 guid 字段（unity_guid，
+    # 取自 Addressables 表）。路径类修正仍按 part_id 取。
+    asset_ov = (overrides or {}).get(asset_name, {})
+    part_name = str(asset_ov.get("part_name") or mb.get("partName") or "")
     try:
         if part_id is not None and naming.slug(part_id) != part_id:
             raise ValueError(f"新 id {part_id!r} 不是规范 slug（小写字母、数字、下划线）")
@@ -65,7 +70,7 @@ def build_recipe(unity_root: Path, asset_name: str, tier: int,
     pak_dir = ap_path.parent
     folder = _resolve_override_path(ov["folder"], unity_root) if "folder" in ov else convention.variant_dir(pak_dir, part_name)
     recipe = {"id": part_id, "slot": slot, "attach": attach, "tier": tier,
-              "unity_guid": str(mb.get("guid", "")), "materials": [], "offset": None,
+              "unity_guid": str(mb.get("guid") or asset_ov.get("unity_guid") or ""), "materials": [], "offset": None,
               "thumb_src": None, "fbx": None, "mesh_name": None, "src_files": []}
     slot_word = _slot_word(part_name, slot)
     if attach == "mesh":
@@ -83,7 +88,7 @@ def build_recipe(unity_root: Path, asset_name: str, tier: int,
             return None
         recipe["fbx"] = fbx
         pos, rot, scale = mb.get("postion", {}), mb.get("rotation", {}), mb.get("scale", {})
-        recipe["offset"] = {"pos": _v(pos), "rot": _v(rot), "scale": _v(scale, 1.0)}
+        recipe["offset"] = _offset_to_godot(_v(pos), _v(rot), _v(scale, 1.0))
         albedo = _resolve_override_path(ov["albedo"], unity_root) if "albedo" in ov else convention.find_texture(folder, slot_word, "D")
         ao = _resolve_override_path(ov["ao"], unity_root) if "ao" in ov else convention.find_texture(folder, slot_word, "AO")
         if albedo is None:
@@ -167,6 +172,13 @@ def _precise_texture(folder: Path, mat_file: Path, slot_word: str, kind: str):
 def _slot_word(part_name: str, slot: str) -> str:
     m = re.match(r"([a-zA-Z]+)", part_name)
     return m.group(1) if m else slot
+
+def _offset_to_godot(pos, rot, scale):
+    """部件自身的挂点偏移从 Unity 左手系换到 Godot 右手系。Unity 导入 FBX 时把 X 轴取反，
+    所以两边整套挂点互为 X 镜像：位置取反 x；欧拉角两边都是先 Z 再 X 后 Y，镜像后 y、z 取反。
+    现有 54 件的偏移全是零，不受影响；背饰（70 件里 61 件有偏移）和腰包靠它才不左右反、不歪反。"""
+    flip = lambda v: 0.0 - v  # 不写出 -0.0
+    return {"pos": [flip(pos[0]), pos[1], pos[2]], "rot": [rot[0], flip(rot[1]), flip(rot[2])], "scale": scale}
 
 def _v(d, default=0.0):
     if not isinstance(d, dict):
