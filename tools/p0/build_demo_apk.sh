@@ -158,6 +158,12 @@ version = int(re.search(r"version/code=(\d+)", seg).group(1))
 # Settings › Version (q(129)) shows the name too: `0.2.1 (2026101001)`.
 named = re.search(r'version/name="([^"]*)"', seg)
 if not named: sys.exit(f'build_demo_apk: the "{os.environ["P0_PRESET"]}" preset has no version/name (Settings › Version reads it)')
+# The on-demand part packs reach players as downloads only (SEN-C-429, SEN-C-433): the preset leaves them out.
+sys.path.insert(0, "tools/android"); import dynamic_farm_export as farm
+excludes = re.search(r'^exclude_filter="([^"\n]*)"$', seg, re.M)
+if not excludes or not set(farm.ON_DEMAND) <= set(excludes.group(1).split(",")):
+    sys.exit(f'build_demo_apk: the "{os.environ["P0_PRESET"]}" preset must exclude the on-demand packs'
+             ' (tools/android/dynamic_farm_export.py exclude-presets)')
 version_name = named.group(1)
 json.dump({"url": url.rstrip("/"), "key": key, "version": version, "name": version_name}, open("assets/p0/demo_server.json", "w"))
 PY
@@ -173,6 +179,7 @@ BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
 "$BT/aapt" dump xmltree "$OUT" AndroidManifest.xml > "$LOGS/manifest.txt"
 python3 - "$OUT" "$SERVER" "$KEY" "$LOGS" "$COMMIT" "$DIRTY" "$DEV_CLEARTEXT" <<'PY'
 import fnmatch, hashlib, json, os, re, sys, zipfile
+sys.path.insert(0, "tools/android"); import dynamic_farm_export as farm
 apk, server, key, logs, commit, dirty, dev_cleartext = sys.argv[1:8]
 presets = open("export_presets.cfg").read()
 seg = presets[presets.index(f'name="{os.environ["P0_PRESET"]}"\n'):]
@@ -191,6 +198,8 @@ with zipfile.ZipFile(apk) as z:
 NATIVE = ["lib/arm64-v8a/libmapbox-maps.so", "lib/arm64-v8a/libmapbox-common.so",
           "lib/arm64-v8a/liblkjingle_peerconnection_so.so", "assets/mapbox_token.txt"]
 native_missing = [n for n in NATIVE if n not in entries]
+# The on-demand part packs and their imported products (SEN-C-433): none in the APK.
+on_demand = farm.on_demand_entries(sorted(entries))
 # Settings › Legal › Licenses (q(129)): licenses.json and every file a row opens. They are plain files the export takes
 # only through the preset's include_filter; one left out reads blank on the phone (a QA export, 10-11).
 LEGAL = "assets/assets/p0/legal/licenses.json"
@@ -220,6 +229,7 @@ result = {
     "native_ok": not native_missing, "native_missing": native_missing,
     "legal_ok": not legal_missing, "legal_missing": legal_missing,
     "permissions_ok": not banned_present, "banned_present": banned_present,
+    "on_demand_ok": not on_demand, "on_demand_present": on_demand[:20], "on_demand_count": len(on_demand),
     "untracked_exported": untracked[:200], "untracked_exported_count": len(untracked),
     # P0_DEV_CLEARTEXT: the host let through for this export (an internal voice test), else null; whether the APK's
     # manifest names a network security config at all
@@ -229,7 +239,7 @@ result = {
 json.dump(result, open(f"{logs}/build.json", "w"), indent=2)
 print(json.dumps(result, indent=2))
 ok = result["package"] == os.environ["P0_PACKAGE"] and result["server_matches"] and result["version_baked"] == result["version_code"] \
-    and result["native_ok"] and result["legal_ok"] and result["permissions_ok"] \
+    and result["native_ok"] and result["legal_ok"] and result["permissions_ok"] and result["on_demand_ok"] \
     and result["network_security_config"] == bool(dev_cleartext)
 sys.exit(0 if ok else 1)
 PY

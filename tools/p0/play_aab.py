@@ -18,7 +18,7 @@ import tempfile
 from urllib.parse import urlsplit
 import zipfile
 
-from check_play_aab import CheckError, UPLOAD_CERT, verify, sha256, production_clean_source
+from check_play_aab import CheckError, UPLOAD_CERT, farm, verify, sha256, production_clean_source
 
 ROOT = Path(__file__).resolve().parents[2]
 KEEP_ADB = ROOT / 'tools/p0/godot_keep_adb.sh'
@@ -73,6 +73,10 @@ def configured_presets(text, code, name):
         require(required in segment.splitlines(), 'Android Play preset is missing: ' + required)
     for abi in ('armeabi-v7a', 'x86', 'x86_64'):
         require('architectures/' + abi + '=false' in segment.splitlines(), 'Play preset must use the reviewed arm64 ABI')
+    # SEN-C-433: the on-demand packs stay out (tools/android/dynamic_farm_export.py exclude-presets writes them in).
+    excludes = re.search(r'^exclude_filter="([^"\n]*)"$', segment, re.M)
+    require(excludes is not None and set(farm.ON_DEMAND) <= set(excludes[1].split(',')),
+            'Android Play preset must exclude the on-demand packs')
     changed, n = re.subn(r'^version/code=\d+$', 'version/code=' + str(code), segment, flags=re.M)
     require(n == 1, 'Play version/code missing or duplicated')
     changed, n = re.subn(r'^version/name="[^"\n]*"$', 'version/name="' + name + '"', changed, flags=re.M)
