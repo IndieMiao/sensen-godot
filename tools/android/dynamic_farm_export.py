@@ -76,6 +76,9 @@ FARM_FORBIDDEN_PERMISSIONS = tuple('android.permission.' + name for name in (
     'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT', 'POST_NOTIFICATIONS'))
 # The party voice SDK's (LiveKit) native library: in the main farm package, never in a dynamic farm one.
 VOICE_LIBRARY = 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'
+# C-421's runtime load trace (modules/debug/load_trace.gd): a QA-only switch, staged on request in the preview and
+# internal packages; refused in the release package at staging and readback (and off there at run time anyway).
+LOAD_TRACE = 'debug/load_trace'
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
 OVERRIDDEN = re.compile(r'^(?:sensen/)?network/(?:online_qa|base_url|mobile_base_url|fixed_server)\.')
 
@@ -101,11 +104,11 @@ def internal_target(url):
     return url
 
 
-def staged_project(text, target=None, release=False):
+def staged_project(text, target=None, release=False, load_trace=False):
     # Net reads online_qa before the map scene starts, so it never boots or signs in anonymously.
     # Retain the real autoloads.
     if re.search(r'^(?:network/(?:online_qa|fixed_server)|config/(?:use_custom_user_dir|custom_user_dir_name)|dynamic_farm/\w+|'
-                 r'account/\w+)[=.]', text, re.M) or any(OVERRIDDEN.match(line) for line in text.splitlines()):
+                 r'account/\w+|debug/load_trace)[=.]', text, re.M) or any(OVERRIDDEN.match(line) for line in text.splitlines()):
         raise ValueError('unexpected pre-existing QA overrides')
     url, user_dir, extra, variant = DISABLED, PREVIEW_USER_DIR, '', 'dynamic-farm'
     if release:
@@ -114,6 +117,8 @@ def staged_project(text, target=None, release=False):
             raise ValueError('the release package has a fixed target')
         url, extra = RELEASE_TARGET, ''.join(f'\n{key}=true' for key in RELEASE_SETTINGS)
         variant = 'dynamic-farm-release'
+        if load_trace:
+            raise ValueError('no load trace in the release package')
     elif target is not None:
         url, user_dir = internal_target(target), 'DynamicFarmInternal'
         extra = ''.join(f'\n{key}=true' for key in INTERNAL_SETTINGS)
@@ -123,6 +128,8 @@ def staged_project(text, target=None, release=False):
     text = replace_one(text, r'^run/main_scene="[^"]+"$', f'run/main_scene="{MAP_SCENE}"')
     text = replace_one(text, r'^\[application\]$', '[application]\nconfig/use_custom_user_dir=true\n'
                        f'config/custom_user_dir_name="{user_dir}"')
+    if load_trace:
+        extra += f'\n{LOAD_TRACE}=true'
     text = replace_one(text, r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true' + extra)
     for key in URL_KEYS:
         text = replace_one(text, rf'^{key}="[^"]+"$', f'{key}="{url}"')
@@ -210,6 +217,10 @@ def exported_config(settings, variant):
     config = dict(variant=variant, online_qa=s.get('network/online_qa', False), journey_base_url=urls[0],
                   journey_mobile_base_url=urls[1], fixed_server=s.get(FIXED_SERVER, False),
                   **{key.split('/')[1]: s.get(key, False) for key in INTERNAL_SETTINGS})
+    if LOAD_TRACE in s:
+        if variant not in ('dynamic-farm', 'dynamic-farm-internal') or s[LOAD_TRACE] is not True:
+            raise ValueError('load trace outside a preview or internal package')
+        config['load_trace'] = True
     if GUEST_PLAY in s:
         raise ValueError('guest entry (install-and-play) in a package; there is none since C-146')
     if unknown:
