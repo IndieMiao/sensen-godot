@@ -674,6 +674,58 @@
       ]
     }
   },
+  "pizza": {
+    "min_level": 2,
+    "call_energy": 8,
+    "drop_refund": 4,
+    "order_ttl_ms": 86400000,
+    "bake_ms": 4000,
+    "min_serve_base_ms": 8000,
+    "slice_extra_ms": 2000,
+    "steps": ["toppings", "sauce", "cheese", "bake"],
+    "weights": { "toppings": 35, "sauce": 15, "cheese": 15, "bake": 20, "slices": 10, "box": 5 },
+    "tiers": [["perfect", 90, 26, 0.25], ["great", 72, 18, 0.10], ["okay", 45, 10, 0], ["bad", 0, 4, 0]],
+    "perfect_cap": 98,
+    "perfect_tip": { "chance": 0.10, "coins": 10 },
+    "energy_back": { "chance": 0.10, "amount": 4 },
+    "amounts": { "few": [2, 3], "normal": [4, 6], "lots": [7, 9] },
+    "max_toppings": 60,
+    "max_season": 20,
+    "ingredients": {
+      "sauces": { "tomato": "novice", "cream": "skilled" },
+      "toppings": { "pepperoni": "novice", "mushroom": "novice", "corn": "novice", "pepper": "skilled", "onion": "skilled",
+        "pineapple": "skilled", "olive": "veteran", "tomato_slice": "veteran" },
+      "seasonings": { "chili": "skilled", "herbs": "skilled" }
+    },
+    "personalities": {
+      "easygoing": { "weight": 30, "shift": -5 },
+      "regular": { "weight": 35, "shift": 0 },
+      "picky": { "weight": 15, "shift": 5, "mult": 1.25, "difficulty": 1 },
+      "generous": { "weight": 12, "shift": 0, "mult_great_up": 1.4, "drop_bonus": 0.10 },
+      "hurry": { "weight": 8, "shift": 0, "mult": 1.2, "limit_ms": 75000, "penalty": 10, "band": "skilled", "difficulty": 1 }
+    },
+    "critic": { "chance": 0.02, "min_level": 3, "band": "veteran", "daily": 1, "shift": 8, "mult": 2.0, "difficulty": 2,
+      "gift_amount": 3, "gift_extra": [["bait_lure", 2, 4]] },
+    "vague": { "chance": { "skilled": 0.10, "veteran": 0.15 }, "mult": 1.2, "difficulty": 2 },
+    "twist": { "chance": 0.04, "band": "veteran", "amount": "few", "difficulty": 1 },
+    "special": { "weight_mult": 1.5, "bonus": 2 },
+    "bands": [["novice", 0, 2, 4], ["skilled", 10, 3, 7], ["veteran", 50, 4, 9]],
+    "moves": { "split": 25, "topping": 40, "amount": 15, "sauce": 10, "cheese": 10, "season": 10, "bake": 10, "slices": 10 },
+    "split_min_served": 2,
+    "four_slices": 0.2,
+    "plain_chance": 0.05,
+    "tutorial_personality": "easygoing",
+    "adjust": { "recent": 3, "below": 55, "minus": 2, "floor": 2, "streak": 5, "plus": 1 },
+    "drops": { "daily": 5, "pool": [["seed", 55, 3], ["bait_worm", 15, 3], ["wood", 15, 5], ["stone", 15, 5]] },
+    "tutorial": [
+      { "split": false, "halves": { "L": { "sauce": "tomato", "cheese": true, "toppings": {}, "season": [] },
+        "R": { "sauce": "tomato", "cheese": true, "toppings": {}, "season": [] } }, "bake": 2, "slices": 6 },
+      { "split": false, "halves": { "L": { "sauce": "tomato", "cheese": true, "toppings": { "pepperoni": "normal" }, "season": [] },
+        "R": { "sauce": "tomato", "cheese": true, "toppings": { "pepperoni": "normal" }, "season": [] } }, "bake": 2, "slices": 6 },
+      { "split": true, "halves": { "L": { "sauce": "tomato", "cheese": true, "toppings": { "pepperoni": "normal" }, "season": [] },
+        "R": { "sauce": "tomato", "cheese": false, "toppings": {}, "season": [] } }, "bake": 2, "slices": 6 }
+    ]
+  },
   "map_mini": {
     "types": ["cottage", "coop", "barn", "sheep_pen"],
     "tier_min_tilled": [9, 36],
