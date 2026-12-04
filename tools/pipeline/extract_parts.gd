@@ -4,7 +4,8 @@
 ## parts 数组的 ] 之前：已有条目逐字节不变，它们的 .res / 场景 / 缩略图也不会重写。
 ## 配方带 pack 的（tools/unity_export/convert.py --batch，SEN-C-429）是按需资源包里的部件：.res 和场景写到
 ## assets/avatar/packs/<包>/parts/，每包一份 assets/avatar/packs/<包>/parts_manifest.json（整份重写），
-## 不碰内置清单，也不出缩略图。一份配方不能两种混着。
+## 不碰内置清单，也不出缩略图；最后按全部包清单重写基础包里的索引 assets/avatar/pack_parts.json（SEN-C-427）。
+## 一份配方不能两种混着。
 extends SceneTree
 
 const PARTS_DIR := "res://assets/avatar/parts"
@@ -68,6 +69,10 @@ func _write_packs(recipes: Array) -> void:
 		var f := FileAccess.open(pack_manifest_path(pack), FileAccess.WRITE)
 		f.store_string(JSON.stringify({"version": 1, "pack": pack, "parts": by_pack[pack]}, "\t"))
 		f.close()
+	# The base game's index of every pack's parts (SEN-C-427), rewritten from all the pack manifests.
+	var index := FileAccess.open(PartCatalog.PACK_PARTS, FileAccess.WRITE)
+	index.store_string(JSON.stringify(PartCatalog.pack_index(), "\t") + "\n")
+	index.close()
 	for e in _errors:
 		printerr("ERROR: " + e)
 	var added: int = by_pack.values().reduce(func(n, a): return n + a.size(), 0)

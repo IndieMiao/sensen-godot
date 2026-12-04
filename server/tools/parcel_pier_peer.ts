@@ -11,6 +11,9 @@
  *   cd server && pnpm exec tsx tools/parcel_pier_peer.ts --base http://127.0.0.1:3975/v1 --email peer@example.com \
  *     --name Peer --casts 3 [--near <x>,<z>] [--stay <seconds after the last cast>] [--password <8+ characters>]
  *   … --account-only    signs up, claims and enters, prints {"token", "parcel_id", "dataset_version"} and stops
+ *   … --wear <slot>=<part>,…   joins wearing these parts (SEN-C-427: on-demand pack parts, on a QA server started with
+ *     APPEARANCE_PACK_PARTS=1), the other slots their defaults; --rewear <slot>=<part>,… --rewear-after <seconds> changes
+ *     into another look that long after it is ready (PEER_DRESSED ok|<code>)
  *
  * Output lines: PEER_READY, PEER_SEES <name> <x> <z> <action>, PEER_SEES_LINE <name> <phase>, PEER_CAST <n> …,
  * PEER_SAVE {…}. Never use it against the real server: it makes accounts and claims homes.
@@ -35,6 +38,11 @@ const CASTS = Number(arg('casts', '3'));
 const STAY_S = Number(arg('stay', '20'));
 const NEAR = (arg('near') ?? '').split(',').map(Number);
 const ACCOUNT_ONLY = process.argv.includes('--account-only');
+/** `cloth=cloth1_2,hairHat=hairhat21` → {version: 1, slots}; the server fills in the slots left out. */
+const look = (raw?: string) => raw ? { version: 1, slots: Object.fromEntries(raw.split(',').map(pair => pair.split('='))) } : undefined;
+const WEAR = look(arg('wear'));
+const REWEAR = look(arg('rewear'));
+const REWEAR_AFTER_S = Number(arg('rewear-after', '20'));
 const ROOM = 'df-pier:aquatic_park';
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const DATASET = (JSON.parse(readFileSync(path.join(ROOT, 'modules', 'dynamic_farm', 'map', 'config.json'), 'utf8')) as { dataset_version: string }).dataset_version;
@@ -143,10 +151,11 @@ function openRoom(): Promise<void> {
       if (lines.get(l.id) !== said) { lines.set(l.id, said); console.log(`PEER_SEES_LINE ${names.get(l.id) ?? l.id} ${said}`); }
     }
     if (m.t === 'error') console.log(`PEER_ROOM_ERROR ${m.code}`);
+    if (m.t === 'appearance_result') console.log(`PEER_DRESSED ${m.ok ? 'ok' : m.code}`);
   });
   sock.on('close', (code, reason) => console.log(`PEER_ROOM_CLOSED ${code} ${reason}`));
   return new Promise((resolve, reject) => {
-    sock.once('open', () => { send({ t: 'join', outpost: ROOM, at: pos }); resolve(); });
+    sock.once('open', () => { send({ t: 'join', outpost: ROOM, at: pos, ...(WEAR ? { appearance: WEAR } : {}) }); resolve(); });
     sock.once('error', reject);
   });
 }
@@ -224,6 +233,7 @@ if (!at.length) throw new Error('no spot fishes');
 pos = at[Math.min(at.length - 1, 8)];
 await openRoom();
 console.log(`PEER_READY ${NAME} parcel=${parcel}`);
+if (REWEAR) setTimeout(() => send({ t: 'appearance', appearance: REWEAR }), REWEAR_AFTER_S * 1000);
 await delay(2000);
 for (let n = 1; n <= CASTS; n++) {
   const spot = at[(n * 3) % Math.min(at.length, 12)];

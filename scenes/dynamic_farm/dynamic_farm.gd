@@ -1026,6 +1026,10 @@ func _leave(built: Dictionary, ms: float, gone: bool) -> void:
 			tw.parallel().tween_property(mesh, "transparency", 1.0, UiMotion.secs(ms))
 	tw.tween_callback(node.queue_free)
 
+## SEN-C-427: a building's on-demand pack could not be downloaded; its miniature stays and the player where they are.
+func _download_failed(text: String) -> void:
+	if _farming != null and _farming._toast != null: _farming._toast.show_toast(text, ToastLayer.Severity.REFUSED)
+
 static func _spot(b: Dictionary) -> String:
 	return "%s %d %d %d %d %d" % [b.type, int(b.x), int(b.y), int(b.width), int(b.depth), int(b.rotation)]
 
@@ -1042,7 +1046,10 @@ func _build_building(building: Dictionary) -> void:
 	node.name = "Building%d" % int(building.id)
 	node.transform = Building.transform(_walk, at, base, turns)
 	var model := Building.model(type, base, _walk.cell_m)
-	if model != null: node.add_child(model)
+	if model != null:
+		node.add_child(model)
+		# SEN-C-427: art in an on-demand pack not downloaded yet stands as its miniature; a failed download says so.
+		for waiting in model.find_children("PackBuilding", "", true, false): waiting.download_failed.connect(_download_failed)
 	add_child(node)
 	var proxies := Building.proxies(_walk, type, at, base, turns, Building.cutouts_of(building))
 	var wires := []

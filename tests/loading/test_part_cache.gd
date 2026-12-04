@@ -34,6 +34,3 @@ func test_clear() -> void:
 	cache.clear()
 	assert_object(cache.get_part("a")).is_null()
 	assert_int(cache.total_bytes()).is_equal(0)
-
-func test_content_repo_stub_ok() -> void:
-	assert_int(ContentRepo.new().ensure_available("anything")).is_equal(OK)

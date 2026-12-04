@@ -34,9 +34,9 @@ func _ready() -> void:
 	var npc := catalog.apply_npc_only(PartCatalog.load_npc_only(NPC_ONLY_PATH))
 	if npc > 0:
 		print("AvatarService: %d NPC-only parts kept out of the player pools" % npc)
-	for path in PartCatalog.pack_manifests():
-		if catalog.add_pack(path) < 0:
-			push_warning("AvatarService: 资源包部件清单加载失败 %s" % path)
+	# Every pack's parts, from the base game's index (SEN-C-427): the packs themselves arrive as downloads.
+	if catalog.add_pack(PartCatalog.PACK_PARTS) < 0:
+		push_warning("AvatarService: 资源包部件清单加载失败 %s" % PartCatalog.PACK_PARTS)
 	loader = PartLoader.new()
 	loader.name = "PartLoader"
 	loader.catalog = catalog

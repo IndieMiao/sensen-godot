@@ -21,6 +21,16 @@ var rigs: Array[Dictionary] = []
 const EMOTE_WAVE_S := 2.0
 const EMOTE_HOP_M := 0.18
 const EMOTE_HOP_S := 0.36
+## SEN-C-427: a part another player wears comes from an on-demand pack not downloaded yet; their rig wears the slot's
+## default part meanwhile (Q-686). When a download fails the room says DOWNLOAD_FAILED once (download_failed; the scene
+## shows it, the player stays where they are), quiet again until a download succeeds; the rigs still waiting ask again
+## every RETRY_S, so the parts come on by themselves once the network is back.
+signal download_failed(text: String)
+## The copy PM set per C-45 (C-427#5), word for word.
+const DOWNLOAD_FAILED := "Download failed. Please try again."
+const RETRY_S := 30.0
+var _download_told := false
+var _retry_at := RETRY_S
 var bodies: MultiMeshInstance3D
 var heads: MultiMeshInstance3D
 var gestures: MultiMeshInstance3D
@@ -43,6 +53,9 @@ func _ready() -> void:
 	var gesture := BoxMesh.new()
 	gesture.size = Vector3(.06, .06, .65)
 	gestures = _instances(gesture, Color("e8d49e"))
+	var avatar := get_node_or_null("/root/Avatar")
+	if avatar != null and avatar.loader != null:
+		avatar.loader.pack_ready.connect(_on_pack_ready)
 
 func _instances(mesh: Mesh, color: Color) -> MultiMeshInstance3D:
 	var node := MultiMeshInstance3D.new()
@@ -145,6 +158,10 @@ func sample(id: int, state: Dictionary) -> void:
 
 func step(delta: float, local_position: Vector3) -> void:
 	_time += delta
+	if _time >= _retry_at:
+		_retry_at = _time + RETRY_S
+		for entry in rigs:
+			if entry.id != -1: entry.rig.retry_downloads()
 	if _time >= _selection_at:
 		_selection_at = _time + .5
 		_select_rigs(local_position)
@@ -259,11 +276,22 @@ func _apply_appearance(entry: Dictionary, id: int) -> void:
 	entry.rig.hide()
 	entry.rig.apply_config(actor.config)
 
+func _on_pack_ready(_pack: String) -> void:
+	_download_told = false
+
+## Not for a pack over the ask size (Q-686: another player's clothes never ask; their slot keeps its default part) or
+## a process without the pack service (tests, tools).
+func _on_download_failed(_slot: StringName, _part_id: String, code: String) -> void:
+	if _download_told or code in ["NEEDS_CONFIRMATION", "DISABLED"]: return
+	_download_told = true
+	download_failed.emit(DOWNLOAD_FAILED)
+
 func _new_rig() -> Dictionary:
 	var root := Node3D.new()
 	add_child(root)
 	var rig := Avatar.create_rig()
 	rig.assembler = AvatarAssemblerMerged.new()
+	rig.part_download_failed.connect(_on_download_failed)
 	for child in rig.get_children():
 		if child is RigActivity:
 			child.reduced_distance = 45

@@ -397,9 +397,13 @@ def check_pack(directory, files, base_names=None, uid_paths=None):
         if base_names is not None and name in base_names:
             problems.append(f'{name}: already in the base package')
         if name.endswith(('.import', '.remap')):
+            # Godot's export ends these with one NUL (SEN-C-427); the client reads the text up to any other one.
+            stored = data.removesuffix(b'\0')
             try:
-                content = data.decode()
+                content = stored.decode()
             except UnicodeDecodeError:
+                content = None
+            if content is None or '\0' in content:
                 problems.append(f'{name}: not text')
                 continue
             section = content.split('\n[deps]', 1)[0]

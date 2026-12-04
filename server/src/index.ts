@@ -29,6 +29,7 @@ import { accountLimitsFromEnv } from './accounts/limits.js';
 import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filter.js';
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
+import { packPartsFromEnv } from './p0/online/appearance.js';
 import { PgSafetyStore, reportRetentionFromEnv, scheduleReportPurge } from './parcels/safety.js';
 import { PgVisitStore } from './parcels/visits.js';
 
@@ -50,6 +51,7 @@ const anonymousSignupLimits = anonymousSignupLimitsFromEnv(process.env);
 if ('invalid' in anonymousSignupLimits) { console.error(`${anonymousSignupLimits.invalid} 只能是 1–1000000 的整数`); process.exit(1); }
 const parcelOnlineOn = parcelOnlineFromEnv(process.env);
 if (parcelOnlineOn === null) { console.error('PARCEL_ONLINE 只能是 0 或 1（不设为开）'); process.exit(1); }
+if (packPartsFromEnv(process.env) === null) { console.error('APPEARANCE_PACK_PARTS 只能是 0 或 1（不设为关）'); process.exit(1); }
 const reportRetentionDays = reportRetentionFromEnv(process.env);
 if (reportRetentionDays === null) { console.error('PARCEL_REPORT_RETENTION_DAYS 只能是 0–3650 的整数（不设为 365，0 = 不删）'); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);

@@ -344,6 +344,14 @@ func _build_hud() -> void:
 	_toasts.name = "Toasts"
 	_toasts.theme = UiKit.theme()
 	root.add_child(_toasts)
+	if crowd != null: crowd.download_failed.connect(_download_failed)
+
+## SEN-C-427: a part another player wears could not be downloaded (OnlineCrowd.download_failed); they keep its slot's
+## default part and the player stays where they are.
+func _download_failed(text: String) -> void:
+	if _toasts == null: return
+	_toasts.anchor_bottom(_view().y - UiTokens.SIZE_QUICK_BAR_BOTTOM - _safe_bottom())
+	_toasts.show_toast(text, ToastLayer.Severity.REFUSED)
 
 ## The dynamic farm's top bar (as on the parcel, C-74; C-186 / C-185 §3.3A: the farm's v3 glass): a Ø36 glass back in
 ## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. No coins capsule (coins
