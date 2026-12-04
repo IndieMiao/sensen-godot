@@ -475,7 +475,7 @@ def available_packs(root):
 # --- signing ---------------------------------------------------------------------------------------------------------
 
 def openssl(*args, stdin=None):
-    p = subprocess.run(['openssl', *args], input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.run(['openssl', *args], input=stdin or b'', stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     require(p.returncode == 0, f'openssl {args[0]} failed')
     return p.stdout
 
@@ -496,7 +496,8 @@ def signing_key():
 
 def public_key(key):
     """The public half of a signing key (PEM), checked to be RSA of 3072 bits or more."""
-    public = openssl('pkey', '-in', str(key), '-pubout')
+    # An empty pass phrase: a protected key fails here instead of waiting for one on the terminal.
+    public = openssl('pkey', '-in', str(key), '-passin', 'pass:', '-pubout')
     described = openssl('pkey', '-pubin', '-noout', '-text', stdin=public).decode()
     bits = re.match(r'(?:RSA )?Public-Key: \((\d+) bit\)\nModulus:', described)
     require(bits and int(bits[1]) >= 3072, 'signing key must be RSA of at least 3072 bits')
@@ -514,7 +515,7 @@ def sign(out):
     require(manifest.is_file(), 'no manifest to sign')
     public = public_key(key)
     signature = Path(out) / SIGNATURE
-    openssl('dgst', '-sha256', '-sign', str(key), '-out', str(signature), str(manifest))
+    openssl('dgst', '-sha256', '-sign', str(key), '-passin', 'pass:', '-out', str(signature), str(manifest))
     verify_signature(manifest, signature, public)
     return fingerprint(public)
 

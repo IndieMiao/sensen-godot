@@ -444,3 +444,20 @@ choose a production signing identity, install an app or authorize publication.
 Local checks: `python3 -m unittest discover -s tools/android -p test_worker_apk.py -v`.
 With SDK platform 36 and its build-tools/JDK configured, the fixture test uses
 real `aapt`, `zipalign` and `apksigner`. Fixture bytes are **not** a game export.
+
+## On-demand resource packs (SEN-C-424)
+
+`build_resource_packs.sh` builds downloadable art packs from HEAD: one pack per directory under the on-demand
+directories (`ON_DEMAND` in `dynamic_farm_export.py`, today `assets/avatar/packs/<pack>`), each a Godot game pack with
+art only, a `manifest.json` listing every pack and every file's SHA-256, and `manifest.json.sig`. It needs Godot 4.7.2
+and a new output directory outside any repository; it uploads, publishes and installs nothing.
+
+```sh
+SENSEN_PACK_SIGNING_KEY=<managed key file> bash tools/android/build_resource_packs.sh --content-version 1 \
+  "$TMPDIR/packs" assets/avatar/packs/skin01 assets/avatar/packs/hairhat
+python3 tools/android/resource_packs.py verify "$TMPDIR/packs" --public-key <public key PEM>
+```
+
+Without `SENSEN_PACK_SIGNING_KEY` the build stops before exporting; `--unsigned` builds without a signature for local
+checks only. Design, Godot 4.7.2 measurements (UID cache, `replace_files=false`) and the checks:
+`docs/plans/C-424.md`. Local checks: `python3 -m unittest discover -s tools/android -p test_resource_packs.py -v`.
