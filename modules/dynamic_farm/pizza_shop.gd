@@ -21,7 +21,7 @@ const OFF_WRONG := 0.1
 const OFF_NONE := 0.2
 const RASTER := Work.RASTER
 
-## Player-visible words (PM's C-45 final on SEN-C-439; placeholders until then are the C-435 spec §9 lines).
+## Player-visible words (PM's C-45 final, C-439#15 / #16).
 const TOPPING_NAMES := {"pepperoni": "Pepperoni", "mushroom": "Mushroom", "corn": "Corn", "pepper": "Pepper", "onion": "Onion",
 	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice"}
 ## A few / lots of: the topping in the plural.

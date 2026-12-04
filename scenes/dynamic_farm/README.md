@@ -341,8 +341,7 @@ Slicing and boxing are SEN-C-440's (Serve goes straight to the hand-over until t
 opens the pause layer (Resume, Start over, Leave shop, Let customer go = `pizza_drop`, the rules' refund); going to the
 background pauses; the pizza is kept in `user://pizza_shift/<parcel>.json` and continued from the S09b card; a call whose
 answer was lost reads the save before calling again; a failed hand-over stays on S08 (Retry reads the save first and
-sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (placeholders listed in
-docs/plans/C-439.md). Tests: `test_pizza_shop.gd` (logic), `test_pizza_shift.gd` (the page on a stand-in for the
+sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (C-439#15, #16). Tests: `test_pizza_shop.gd` (logic), `test_pizza_shift.gd` (the page on a stand-in for the
 server); desktop end to end on this checkout's own server: `tools/dev/dynamic_farm/pizza_shift_server_e2e.gd`; device
 QA entry on that server: `tools/dev/dynamic_farm/pizza_shift_qa.tscn`. Notes: `docs/plans/C-439.md`.
 

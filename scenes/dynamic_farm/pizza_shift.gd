@@ -48,7 +48,7 @@ const SERVE_MARGIN_MS := 400
 const SWIPE := 48.0
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
-## Player-visible copy (PM's C-45 final on SEN-C-439; the C-435 spec §9 placeholders until then).
+## Player-visible copy (PM's C-45 final, C-439#15 / #16).
 const LINES := {
 	"call": "Call customer", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
 	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
@@ -56,7 +56,7 @@ const LINES := {
 	"hello": "Hi! Here's my order.", "mine": "That's my pizza!",
 	"react": {"perfect": "Perfect, thank you!", "great": "Looks great!", "okay": "It'll do.", "bad": "That's not what I asked for."},
 	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
-	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let customer go", "let_go_detail": "You'll get %d Energy back.",
+	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
 	"let_go_yes": "Let go", "clear_ask": "Clear this step?", "clear": "Clear",
 	"gone": "The customer has left.", "settled": "This order is already done.", "refused": "The customer couldn't take this pizza.",
 	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
@@ -157,11 +157,16 @@ func _ready() -> void:
 	_pad.page = self
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(_pad)
+	# The HUD, the cards and the toasts on their own canvas: the oven art's mouth light (a PointLight2D) lights only
+	# the stations' canvas, never the controls (V-1539).
+	var front := CanvasLayer.new()
+	front.name = "Front"
+	add_child(front)
 	_hud = Control.new()
 	_hud.name = "Hud"
 	_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_hud)
+	front.add_child(_hud)
 	customer = Customer.new()
 	customer.size = Vector2(180, 240)
 	_build_hud()
@@ -169,10 +174,10 @@ func _ready() -> void:
 	layer.name = "Layer"
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(layer)
+	front.add_child(layer)
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
-	add_child(_toast)
+	front.add_child(_toast)
 	resized.connect(_layout)
 	_show_station("counter")
 	_layout()
@@ -1261,7 +1266,7 @@ func open_pause() -> void:
 		let.add_theme_font_override(&"font", UiKit.font(&"bold"))
 		let.add_theme_font_size_override(&"font_size", 14)
 		let.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		let.pressed.connect(ask_let_go)
+		let.pressed.connect(ask_let_go.bind(true))
 		panel.body.add_child(let)
 	panel.close_requested.connect(resume_play)
 	panel.set_meta("on_back", resume_play)
@@ -1289,12 +1294,16 @@ func ask_restart() -> void:
 		bakes = []
 		_show_top(), false)
 
-## Let customer go (C-435 §8.1; SEN-Q-697 gives the rules' refund back): `pizza_drop`, then the empty counter.
-func ask_let_go() -> void:
-	var refund := int(rules.get("drop_refund", 0))
-	_ask(LINES.let_go_ask, LINES.let_go_detail % refund if refund > 0 else "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
+## Let customer go (C-435 §8.1; SEN-Q-697 gives the rules' refund back, the Energy shows what the server gave): asked
+## first (PM's copy on C-439#15: no line about the Energy), then `pizza_drop` and the empty counter. Cancel goes back
+## to where it was asked (the pause layer, or the continue card).
+func ask_let_go(from_pause := true) -> void:
+	_ask(LINES.let_go_ask, "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
 		if yes: _let_go()
-		else: open_pause())
+		elif from_pause:
+			paused = false
+			open_pause()
+		else: _route(false))
 
 func _let_go() -> void:
 	if busy or order.is_empty(): return
@@ -1306,6 +1315,7 @@ func _let_go() -> void:
 	var ended := Shop.settled(farm, id)
 	if ended.is_empty() and not r.get("ok", false):
 		_toast_line(LINES.offline if lost(r) else LINES.failed)
+		paused = false
 		open_pause()
 		return
 	paused = false
@@ -1345,7 +1355,7 @@ func _show_resume(snap: Dictionary) -> void:
 		_continue(snap))
 	card.let_go_pressed.connect(func():
 		close_modal()
-		ask_let_go())
+		ask_let_go(false))
 	var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.5))
 	veil.add_child(card)
 	card.position = Vector2(12, steps_view.position.y + 24)
@@ -1478,10 +1488,12 @@ func _exit_tree() -> void:
 func suspend() -> void:
 	set_process(false)
 	hide()
+	($Front as CanvasLayer).visible = false
 
 func resume() -> void:
 	set_process(true)
 	show()
+	($Front as CanvasLayer).visible = true
 
 ## The bench and the counter under the HUD: strokes and pieces on the dough, a swipe up on the peel (bake) or the box
 ## (hand over). Everything else (the trays, the objects, the ticket) takes its own presses above it.

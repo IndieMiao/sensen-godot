@@ -265,6 +265,18 @@ func _run() -> void:
 	await _frames(3)
 	_check(store.calls == 2 and _find(page, "ResumeCard") != null and int(page.order.id) == 2, "the next bell reads the save first: the waiting order, no second Energy")
 	# J: letting the customer go.
+	page.close_modal()
+	page.open_pause()
+	page.ask_let_go(true)
+	await _frames(2)
+	var ask := _find(page, "AskCard")
+	_check(ask != null and str(_find(ask, "Question").text) == "Let this customer go?" and _find(ask, "Detail") == null,
+		"Let customer go asks first, PM's line only (C-439#15)")
+	ask.answered.emit(false)
+	await _frames(3)
+	_check(_find(page, "PauseLayer") != null and page.paused, "Cancel goes back to the pause layer")
+	page.resume_play()
+	await _frames(2)
 	var energy_before: int = page.energy_now().value
 	await page._let_go()
 	_check(store.log.has("pizza_drop") and page.energy_now().value == energy_before + 4 and page.step == "counter" and page.order_card == null,

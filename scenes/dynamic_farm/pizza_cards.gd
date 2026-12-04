@@ -1,15 +1,15 @@
 extends RefCounted
 ## The cards of the pizza shift (C-439; SEN-C-435 v2): the order card (S01, O-1…O-7), the result card (S07, R-1…R-5),
 ## the delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue this order" card (S09b, §8.3) and
-## the small yes / no card (Start over, Let customer go, Clear this step). UI v3 tokens; copy is PM's C-45 final (until
-## then the C-435 spec's placeholders, see pizza_shop.gd). Every number shown comes from the save or the rules.
+## the small yes / no card (Start over, Let customer go, Clear this step). UI v3 tokens; copy is PM's C-45 final (C-439#15 /
+## #16). Every number shown comes from the save or the rules.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const Parts = preload("res://scenes/dynamic_farm/pizza_parts.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 
-## Player-visible lines (PM's C-45 final on SEN-C-439).
+## Player-visible lines (PM's C-45 final, C-439#15 / #16).
 const LINES := {
 	"order_tag": "ORDER %s", "left": "LEFT", "right": "RIGHT",
 	"next": "Next customer", "done": "Done", "tip": "Tip +%d",
