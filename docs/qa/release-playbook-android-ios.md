@@ -104,7 +104,11 @@ $BT/aapt dump permissions roaming/*.apk | grep -E "VIBRATE|INTERNET"   # 两行�
 ```bash
 cp build/ios-release/sensen.pck output/<批次>/ios/sensen-<上一版>.pck    # 留底比对
 godot --headless --path . --export-pack "iOS" build/ios-release/sensen.pck > output/<批次>/ios/export-pack.log 2>&1
+python3 tools/android/dynamic_farm_export.py check-pack build/ios-release/sensen.pck   # 回读：没有角色部件按需资源包
 ```
+
+iOS preset 和 Android P0、P0 Preview、Play 一样排除 `assets/avatar/packs/*`（SEN-C-433，定义在
+`tools/android/dynamic_farm_export.py` 的 `ON_DEMAND`）；`check-pack` 发现这些包或它们的导入产物进了 pck 就报错退出。
 
 用主工程的 iOS preset（`export_presets.cfg` 里的 include_filter 决定 json 等非资源文件是否进包）。
 校验：用 Python 解析两份 pck 的文件表（格式版本 4：头部 `GDPC`，`dir_offset` 指向文件表，每项 path/offset/size/md5），

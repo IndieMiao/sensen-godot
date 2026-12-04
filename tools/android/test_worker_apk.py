@@ -22,6 +22,21 @@ FILES = ('AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/
          'lib/arm64-v8a/libgodot_android.so', 'lib/arm64-v8a/libmapbox-maps.so',
          'lib/arm64-v8a/libmapbox-common.so', 'lib/arm64-v8a/liblkjingle_peerconnection_so.so')
 TARGET = farm.APPROVED_TARGETS[0]
+
+
+def products(sources, scenes):
+    # One imported file (from a source's .import) and one converted scene copy (named by the md5 of its res:// path),
+    # as an APK stores them.
+    imported = next(re.search(r'"res://(\.godot/imported/[^"]+)"', path.read_text())[1]
+                    for path in sorted((ROOT / sources).rglob('*.import')))
+    scene = next(path for path in sorted((ROOT / scenes).rglob('*.tscn')))
+    digest = hashlib.md5(('res://' + scene.relative_to(ROOT).as_posix()).encode()).hexdigest()
+    return ('assets/' + imported, f'assets/.godot/exported/133200997/export-{digest}-{scene.stem}.scn')
+
+
+# SEN-C-429 review (V-1513): the packs' imported products and converted scenes live outside assets/avatar/packs/.
+ON_DEMAND_PRODUCTS = products('assets/avatar/packs', 'assets/avatar/packs')
+BUILT_IN_PRODUCTS = products('assets/avatar/source', 'assets/avatar/parts')
 SCENES = tuple('assets/scenes/dynamic_farm/' + name + '.tscn.remap'
                for name in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'))
 # No party voice in a dynamic farm package (C-272): its SDK's native library is absent.
@@ -142,8 +157,9 @@ class WorkerAPK(unittest.TestCase):
             inspect_zip(self.apk, True)   # the main farm package still carries party voice
 
     def test_every_package_leaves_the_on_demand_packs_out(self):
-        # SEN-C-429: the part packs reach players as downloads only. The source presets stay as they are.
-        self.assertNotIn('assets/avatar/packs', PRESETS)
+        # SEN-C-429: the part packs reach players as downloads only. The worker's source preset stays as it is.
+        android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', PRESETS) if 'name="Android"' in b.splitlines()]
+        self.assertNotIn('assets/avatar/packs', android[0])
         for variant in farm.VARIANTS:
             with self.subTest(variant=variant):
                 preset, identity = worker_preset(PRESETS, variant)
@@ -154,14 +170,68 @@ class WorkerAPK(unittest.TestCase):
                 self.assertEqual(worker_preset(preset, variant), (preset, identity))
 
     def test_readback_refuses_on_demand_pack_content(self):
-        entry = 'assets/assets/avatar/packs/skin01/parts/cloth1_2.res'
+        for entry in ('assets/assets/avatar/packs/skin01/parts/cloth1_2.res', *ON_DEMAND_PRODUCTS):
+            for variant, files in (('android', FILES), ('dynamic-farm-release', FARM_FILES)):
+                with self.subTest(entry=entry, variant=variant):
+                    self.fixture(files + (entry,), exported_settings(variant))
+                    with self.assertRaisesRegex(ValueError, 'on-demand pack'):
+                        inspect_zip(self.apk, True, variant)
         for variant, files in (('android', FILES), ('dynamic-farm-release', FARM_FILES)):
-            with self.subTest(variant=variant):
-                self.fixture(files + (entry,), exported_settings(variant))
-                with self.assertRaisesRegex(ValueError, 'on-demand pack'):
-                    inspect_zip(self.apk, True, variant)
-                self.fixture(files + ('assets/assets/avatar/parts/cloth1.res',), exported_settings(variant))
-                inspect_zip(self.apk, True, variant)
+            self.fixture(files + ('assets/assets/avatar/parts/cloth1.res', *BUILT_IN_PRODUCTS),
+                         exported_settings(variant))
+            inspect_zip(self.apk, True, variant)
+
+    def test_direct_presets_carry_the_on_demand_exclusion(self):
+        # SEN-C-433: iOS, Android P0, P0 Preview and Play are exported as they stand; export_presets.cfg is in step
+        # with ON_DEMAND, which `exclude-presets` writes into those four presets only.
+        self.assertEqual(farm.excluded_presets(PRESETS), PRESETS)
+        bare = PRESETS.replace(',assets/avatar/packs/*', '')
+        self.assertEqual(bare.count('\n'), PRESETS.count('\n'))
+        self.assertEqual(farm.excluded_presets(bare), PRESETS)
+        for block in re.split(r'(?m)(?=^\[preset\.\d+\]$)', PRESETS)[1:]:
+            name = re.search(r'^name="([^"\n]*)"$', block, re.M)[1]
+            excludes = re.search(r'^exclude_filter="([^"\n]*)"$', block, re.M)[1].split(',')
+            with self.subTest(preset=name):
+                self.assertEqual(set(farm.ON_DEMAND) <= set(excludes), name in farm.DIRECT_PRESETS)
+                self.assertEqual(len(excludes), len(set(excludes)))
+        with self.assertRaisesRegex(ValueError, 'direct export preset'):
+            farm.excluded_presets(PRESETS.replace('name="Android P0 Preview"', 'name="Android P0 Beta"'))
+        with self.assertRaisesRegex(ValueError, 'direct export preset'):
+            farm.excluded_presets(PRESETS + PRESETS[PRESETS.index('[preset.1]'):PRESETS.index('[preset.2]')])
+
+    def test_cli_writes_the_exclusion_into_a_preset_file(self):
+        presets = self.tmp / 'export_presets.cfg'
+        presets.write_text(PRESETS.replace(',assets/avatar/packs/*', ''))
+        script = Path(farm.__file__)
+        subprocess.run(['python3', script, 'exclude-presets', presets], check=True)
+        self.assertEqual(presets.read_text(), PRESETS)
+
+    def test_game_pack_readback(self):
+        # The iOS game pack (SEN-C-433): Godot 4.7's PCK format 4 file table, read back without the file data.
+        def pack(names):
+            table = struct.pack('<I', len(names))
+            for name in names:
+                data = name.encode() + b'\0' * (-len(name) % 4)
+                table += struct.pack('<I', len(data)) + data + struct.pack('<QQ', 0, 7) + b'\0' * 20
+            header = b'GDPC' + struct.pack('<5IQQ', 4, 4, 7, 2, 2, 104, 104 + 64) + b'\0' * 64
+            path = self.tmp / 'fixture.pck'
+            path.write_bytes(header + b'x' * 64 + table)
+            return path
+        base = ['project.binary', 'assets/avatar/parts/cloth1.res',
+                *(name[len('assets/'):] for name in BUILT_IN_PRODUCTS)]
+        self.assertEqual(farm.check_pack(pack(base)), dict(entries=len(base), bytes=7 * len(base)))
+        for entry in ('assets/avatar/packs/skin01/parts/cloth1_2.res', *ON_DEMAND_PRODUCTS):
+            with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, 'on-demand pack'):
+                farm.check_pack(pack(base + [entry[len('assets/'):] if entry.startswith('assets/.godot') else entry]))
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            farm.check_pack(pack(base + base[:1]))
+        path = pack(base)
+        path.write_bytes(path.read_bytes()[:-30])
+        with self.assertRaisesRegex(ValueError, 'truncated'):
+            farm.check_pack(path)
+        path.write_bytes(b'GDPC' + struct.pack('<5IQQ', 4, 4, 7, 2, 3, 0, 0))
+        with self.assertRaisesRegex(ValueError, 'encrypted'):
+            farm.check_pack(path)
 
     def test_dynamic_readback_records_and_refuses_unused_permissions(self):
         preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
