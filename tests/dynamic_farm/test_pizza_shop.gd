@@ -13,6 +13,12 @@ var failures := 0
 const HALF_HALF := {"id": 3, "at": 1000, "look_seed": 7, "personality": "easygoing", "critic": false, "vague": false, "asked": false,
 	"split": true, "halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
 		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
+## SEN-C-449: the most trays an order can ask for under the rules (veteran band, difficulty 11: target 9 + 1 after five
+## perfect, + 1): cream, three toppings and both seasonings on one half, three other toppings on the other.
+const MOST_TRAYS := {"id": 9, "at": 1000, "look_seed": 7, "personality": "regular", "critic": false, "vague": false, "asked": false,
+	"split": true, "halves": {"L": {"sauce": "cream", "cheese": true, "toppings": {"pepperoni": "normal", "mushroom": "normal", "corn": "normal"},
+		"season": ["chili", "herbs"]}, "R": {"sauce": "tomato", "cheese": true, "toppings": {"pepper": "normal", "onion": "normal", "olive": "normal"},
+		"season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 11}
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -120,6 +126,23 @@ func _run() -> void:
 	var trays := Shop.trays(r, HALF_HALF, open)
 	_check(trays.size() == 5 and trays[0] == {"kind": "sauce", "id": "tomato"} and trays[1].kind == "cheese" and trays[2] == {"kind": "topping", "id": "pepperoni"}
 		and trays.slice(3).all(func(t): return t.kind == "topping" and t.id != "pepperoni"), "trays: sauce, cheese, the order's topping, two others")
+	# SEN-C-449: what the order asks for is never left out; the decoys stop at six trays (C-435 §3.1).
+	var veteran := Shop.open_toppings(Shop.raw_rules(), 50)
+	var most := Shop.trays(r, MOST_TRAYS, veteran)
+	var asked := Shop.needed(r, MOST_TRAYS)
+	_check(asked.size() == 11 and most.size() == 11 and asked.all(func(n): return most.has(n)) and most[0] == {"kind": "sauce", "id": "tomato"},
+		"a veteran's order asking for 11 trays (the rules' most): all 11 there, no decoy")
+	var whole_most := MOST_TRAYS.duplicate(true)
+	whole_most.split = false
+	whole_most.halves.R = whole_most.halves.L.duplicate(true)
+	var eight := Shop.trays(r, whole_most, Shop.open_toppings(Shop.raw_rules(), 10))
+	_check(eight.size() == 8 and eight[6] == {"kind": "season", "id": "chili"} and eight[7] == {"kind": "season", "id": "herbs"},
+		"a whole pizza asking for cream, three toppings and both seasonings: 8 trays, the herbs no longer cut at the seventh")
+	var three := HALF_HALF.duplicate(true)
+	three.halves.L.toppings = {"pepperoni": "normal", "mushroom": "few", "corn": "lots"}
+	var six := Shop.trays(r, three, veteran)
+	_check(six.size() == 6 and six.slice(5).all(func(t): return t.kind == "topping" and not t.id in ["pepperoni", "mushroom", "corn"]),
+		"five trays asked for: one decoy, six in all")
 	var work := Work.new(2)
 	var b := Shop.badges(r, HALF_HALF, work, trays)
 	_check(b[0].wanted and b[0].state == "" and b[1].wanted and b[2].target == 4 and not b[3].wanted and not Shop.ready(b), "nothing done yet")
