@@ -1,0 +1,242 @@
+extends RefCounted
+## The pizza being made on this device (C-439; SEN-C-435 S02), as SEN-C-437 judges it (docs/plans/C-437.md): the
+## player's actions on the dough in order, what they add up to (the sauce and cheese paint, the toppings and pinches on
+## the dough), and the 36 cells the server scores (cell i is ring floor(i / 12), 0 innermost, of three equal rings;
+## sector i % 12, sector k from +x counter-clockwise [30k°, 30k+30°); the left half x < 0 is sectors 3–8; sauce values
+## by `ingredients.sauces` order). Points are the dough's: x right, y up, radius 1.
+## An action is
+##   {k: "sauce", c: code, p: [x, y, …]}  a ladle stroke (later strokes cover earlier ones)
+##   {k: "cheese", p: [x, y, …]}           a stroke of cheese
+##   {k: "top", id, x, y, r}               a topping put down (r: its turn, degrees)
+##   {k: "season", id, x, y}               a pinch of a seasoning
+##   {k: "mv", i, x, y}                    topping or pinch i (its action's index) dragged to x, y
+##   {k: "off", i}                         topping or pinch i dragged off the dough
+## Undo takes the last action back; Clear takes them all. Saved as is in the shift's snapshot (C-435 §8.2).
+
+const SECTORS := 12
+const RINGS := 3
+const CELLS := 36
+## A topping this close to the dividing line counts on both halves (server EDGE_X).
+const EDGE_X := 0.06
+## The paint raster over the dough's square [-1, 1]²: RASTER × RASTER samples; a sample counts as painted at PAINTED,
+## a cell when at least half its samples are (the server's "一格有一半以上被涂到才算").
+const RASTER := 48
+const PAINTED := 0.5
+## Brush radii in dough radii (the dough is 1): the sauce ladle's spread and the cheese's.
+const SAUCE_BRUSH := 0.17
+const CHEESE_BRUSH := 0.15
+## Points along a stroke at most this far apart (in dough radii) before the gap is filled.
+const STROKE_STEP := 0.06
+
+var actions: Array = []
+## The sauce rasters, one after the other per code (1 …): 0 … 1 per sample (one array: painting writes in place).
+var sauce := PackedFloat32Array()
+var cheese := PackedFloat32Array()
+## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"), id, x, y, r}.
+var pieces: Array = []
+var _sauces := 1
+
+func _init(sauce_kinds := 1) -> void:
+	_sauces = maxi(1, sauce_kinds)
+	_clear_rasters()
+
+func _clear_rasters() -> void:
+	sauce = PackedFloat32Array()
+	sauce.resize(_sauces * RASTER * RASTER)
+	cheese = PackedFloat32Array()
+	cheese.resize(RASTER * RASTER)
+	pieces = []
+
+func is_empty() -> bool:
+	return pieces.is_empty() and not _painted(cheese) and not _painted(sauce)
+
+## The raster of sauce code `code` (a copy, for drawing).
+func sauce_raster(code: int) -> PackedFloat32Array:
+	var n := RASTER * RASTER
+	return sauce.slice((code - 1) * n, code * n)
+
+func sauce_kinds() -> int: return _sauces
+
+func _painted(r: PackedFloat32Array) -> bool:
+	for v in r: if v >= PAINTED: return true
+	return false
+
+## A stroke starts (sauce `code` or cheese); add_point extends it.
+func begin_stroke(kind: String, code := 0) -> void:
+	var a := {"k": kind, "p": []}
+	if kind == "sauce": a.c = clampi(code, 1, _sauces)
+	actions.append(a)
+
+func add_point(x: float, y: float) -> void:
+	if actions.is_empty(): return
+	var a: Dictionary = actions.back()
+	if not a.k in ["sauce", "cheese"]: return
+	var p: Array = a.p
+	if p.size() >= 2:
+		var last := Vector2(p[-2], p[-1])
+		var to := Vector2(x, y)
+		var n := int(ceil(last.distance_to(to) / STROKE_STEP))
+		for s in range(1, n):
+			var q := last.lerp(to, float(s) / n)
+			_stamp(a, q.x, q.y)
+	_stamp(a, x, y)
+	p.append_array([snappedf(x, 0.001), snappedf(y, 0.001)])
+
+## A stroke that never reached the dough is not kept (nothing to undo).
+func end_stroke() -> void:
+	if not actions.is_empty() and actions.back().k in ["sauce", "cheese"] and actions.back().p.is_empty(): actions.pop_back()
+
+func place(id: String, x: float, y: float, rot := 0.0, kind := "top") -> int:
+	var a := {"k": kind, "id": id, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001)}
+	if kind == "top": a.r = snappedf(rot, 1.0)
+	actions.append(a)
+	pieces.append({"i": actions.size() - 1, "k": kind, "id": id, "x": a.x, "y": a.y, "r": float(a.get("r", 0.0))})
+	return actions.size() - 1
+
+func move(i: int, x: float, y: float) -> void:
+	actions.append({"k": "mv", "i": i, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001)})
+	for piece: Dictionary in pieces:
+		if piece.i == i: piece.x = actions.back().x; piece.y = actions.back().y
+
+func remove(i: int) -> void:
+	actions.append({"k": "off", "i": i})
+	pieces = pieces.filter(func(p): return p.i != i)
+
+## The piece nearest the point within `reach` (dough radii), -1 for none: what a press on the dough picks up.
+func piece_at(x: float, y: float, reach := 0.13) -> int:
+	var best := -1
+	var near := reach
+	for piece: Dictionary in pieces:
+		var d := Vector2(piece.x, piece.y).distance_to(Vector2(x, y))
+		if d <= near: near = d; best = int(piece.i)
+	return best
+
+func undo() -> bool:
+	if actions.is_empty(): return false
+	actions.pop_back()
+	rebuild()
+	return true
+
+func clear() -> void:
+	actions = []
+	_clear_rasters()
+
+## Everything worked out again from the actions (after undo, or a snapshot read back).
+func rebuild() -> void:
+	_clear_rasters()
+	var kept := actions
+	actions = []
+	for a: Dictionary in kept:
+		match str(a.get("k", "")):
+			"sauce", "cheese":
+				actions.append({"k": a.k, "p": []} if a.k == "cheese" else {"k": a.k, "c": clampi(int(a.get("c", 1)), 1, _sauces), "p": []})
+				var p: Array = a.get("p", [])
+				for j in range(0, p.size() - 1, 2): add_point(float(p[j]), float(p[j + 1]))
+			"top", "season":
+				place(str(a.id), float(a.x), float(a.y), float(a.get("r", 0.0)), a.k)
+			"mv": move(int(a.i), float(a.x), float(a.y))
+			"off": remove(int(a.i))
+
+## One brush stamp at x, y: a soft disc; sauce of another code under it gives way (the later stroke covers).
+func _stamp(a: Dictionary, x: float, y: float) -> void:
+	var cheese_stroke: bool = a.k == "cheese"
+	var radius := CHEESE_BRUSH if cheese_stroke else SAUCE_BRUSH
+	var step := 2.0 / RASTER
+	var c0 := maxi(0, int((x - radius + 1.0) / step))
+	var c1 := mini(RASTER - 1, int((x + radius + 1.0) / step))
+	var r0 := maxi(0, int((1.0 - y - radius) / step))
+	var r1 := mini(RASTER - 1, int((1.0 - y + radius) / step))
+	var cells := sample_cells()
+	for row in range(r0, r1 + 1):
+		for col in range(c0, c1 + 1):
+			var i := row * RASTER + col
+			if cells[i] < 0: continue
+			var p := sample_point(i)
+			var d := p.distance_to(Vector2(x, y))
+			if d >= radius: continue
+			var v := 1.0 if d < radius * 0.6 else (radius - d) / (radius * 0.4)
+			if cheese_stroke:
+				cheese[i] = maxf(cheese[i], v)
+			else:
+				var code: int = a.c
+				for k in _sauces:
+					var at := k * RASTER * RASTER + i
+					sauce[at] = maxf(sauce[at], v) if k == code - 1 else minf(sauce[at], 1.0 - v)
+
+## The sauce grid SEN-C-437 takes: per cell the code covering at least half of it, else 0.
+func sauce_grid() -> Array:
+	var out: Array = []
+	out.resize(CELLS)
+	out.fill(0)
+	var fractions: Array = []
+	for k in _sauces: fractions.append(_cell_fractions(sauce_raster(k + 1)))
+	for cell in CELLS:
+		var best := 0.0
+		for k in _sauces:
+			if fractions[k][cell] >= 0.5 and fractions[k][cell] > best: best = fractions[k][cell]; out[cell] = k + 1
+	return out
+
+func cheese_grid() -> Array:
+	var f := _cell_fractions(cheese)
+	var out: Array = []
+	for cell in CELLS: out.append(1 if f[cell] >= 0.5 else 0)
+	return out
+
+## Per cell, the share of its samples painted.
+func _cell_fractions(r: PackedFloat32Array) -> PackedFloat32Array:
+	var hit := PackedFloat32Array(); hit.resize(CELLS)
+	var all := PackedFloat32Array(); all.resize(CELLS)
+	var cells := sample_cells()
+	for i in r.size():
+		var c := cells[i]
+		if c < 0: continue
+		all[c] += 1.0
+		if r[i] >= PAINTED: hit[c] += 1.0
+	for c in CELLS: hit[c] = hit[c] / all[c] if all[c] > 0.0 else 0.0
+	return hit
+
+## The toppings and pinches as SEN-C-437 takes them: [[id, x, y], …].
+func points(kind: String) -> Array:
+	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y])
+
+func to_dict() -> Dictionary:
+	return {"actions": actions.duplicate(true)}
+
+static func from_dict(d: Variant, sauce_kinds: int) -> RefCounted:
+	var w = load("res://modules/dynamic_farm/pizza_work.gd").new(sauce_kinds)
+	if d is Dictionary and d.get("actions") is Array:
+		w.actions = d.actions.filter(func(a): return a is Dictionary)
+		w.rebuild()
+	return w
+
+# ---------------------------------------------------------------- the cells
+## Which of the 36 cells a point of the dough (x right, y up, radius 1) is in; -1 off the dough.
+static func cell_at(x: float, y: float) -> int:
+	var r := sqrt(x * x + y * y)
+	if r > 1.0: return -1
+	var deg := fposmod(rad_to_deg(atan2(y, x)), 360.0)
+	return mini(RINGS - 1, int(r * RINGS)) * SECTORS + mini(SECTORS - 1, int(deg / 30.0))
+
+## The cell is on the left half (sectors 3–8, x < 0).
+static func left_cell(i: int) -> bool:
+	var s := i % SECTORS
+	return s >= 3 and s <= 8
+
+## The halves a topping at x counts on.
+static func halves_at(x: float) -> Array:
+	return ["L", "R"] if absf(x) < EDGE_X else ["L"] if x < 0.0 else ["R"]
+
+## The raster sample i's point on the dough.
+static func sample_point(i: int) -> Vector2:
+	var step := 2.0 / RASTER
+	return Vector2(-1.0 + (i % RASTER + 0.5) * step, 1.0 - (i / RASTER + 0.5) * step)
+
+static var _sample_cells := PackedInt32Array()
+## Each raster sample's cell (-1 off the dough), worked out once.
+static func sample_cells() -> PackedInt32Array:
+	if _sample_cells.is_empty():
+		_sample_cells.resize(RASTER * RASTER)
+		for i in RASTER * RASTER:
+			var p := sample_point(i)
+			_sample_cells[i] = cell_at(p.x, p.y)
+	return _sample_cells

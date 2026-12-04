@@ -319,10 +319,32 @@ to the other two (C-188) and opens `parcel_pizzeria.tscn`: the Washington Square
 Shopkeeper). Its camera, sun and ambience are the art's signed view (`assets/dynamic_farm/north_beach_pizzeria/layout.json`,
 linear tone mapping), pitched to the rooms' 33°; anchors in `pizzeria.anchors.json`. A tap on the pizzaiolo or the order
 counter walks to the order point and opens his greeting (`pizzeria_greeting.gd`; LOCK-16 增补 SEN-Q-698: the same NPC card,
-one primary key `Work`, no counter drawer). Work closes it and emits `work_requested`; once SEN-C-439 adds
-`pizza_shift.tscn` it opens over the room (store, parcel_id, client). No server room yet (`parcels/online.ts` knows
+one primary key `Work`, no counter drawer). Work closes it and emits `work_requested`; `pizza_shift.tscn` (C-439, below)
+opens over the room (store, parcel_id, client). No server room yet (`parcels/online.ts` knows
 `df-pier` / `df-post` only): the pizzeria is one player's, no people pill. Tests: `test_parcel_pizzeria.gd`, the pin in
 `test_claim_controller.gd` and `test_map_travel.gd`.
+
+## The pizza shift (C-439)
+
+The pizzaiolo's Work opens `pizza_shift.tscn` over the pizzeria: SEN-C-435 v2's portrait flow on SEN-C-441's stations
+(`assets/pizzeria/service/stations`) and SEN-C-437's commands on the home's save. 01 the counter: the bell (`Call
+customer` with the rules' Energy) is `pizza_call`; the customer is a shared rig dressed from the order's `look_seed`
+(SeededOutfit, `pizza_customer.gd`) behind the counter art, and the order card (`pizza_cards.gd`) is the order's only
+words; the stamp takes it. 02 the bench: the trays (the default sauce, cheese, the order's ingredients and two toppings
+it did not ask for) with badges, sauce and cheese brushed on (the art's whole-pizza layers shown through the paint's
+mask, `pizza_dough.gd`), toppings tapped or dragged on, dragged off to remove, the half guide (dimmed half, divider),
+undo and hold-to-clear. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count), the gauge and the
+stamps say how the bakes stand against the order. 06 the hand-over: the whole pizza goes once as `pizza_serve` (the 36
+cells and points of `pizza_work.gd`, docs/plans/C-437.md), sent only past the server's shortest time; the customer's
+reaction and the result card show `pizza.last` as the server settled it (grade, parts, coins, tip, item, Energy back).
+Slicing and boxing are SEN-C-440's (Serve goes straight to the hand-over until then). Leaving: the pause key or Back
+opens the pause layer (Resume, Start over, Leave shop, Let customer go = `pizza_drop`, the rules' refund); going to the
+background pauses; the pizza is kept in `user://pizza_shift/<parcel>.json` and continued from the S09b card; a call whose
+answer was lost reads the save before calling again; a failed hand-over stays on S08 (Retry reads the save first and
+sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (placeholders listed in
+docs/plans/C-439.md). Tests: `test_pizza_shop.gd` (logic), `test_pizza_shift.gd` (the page on a stand-in for the
+server); desktop end to end on this checkout's own server: `tools/dev/dynamic_farm/pizza_shift_server_e2e.gd`; device
+QA entry on that server: `tools/dev/dynamic_farm/pizza_shift_qa.tscn`. Notes: `docs/plans/C-439.md`.
 
 ## Kitchen upgrades (SEN-C-225, 0.4.7)
 

@@ -1,0 +1,163 @@
+extends SceneTree
+## C-439: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The rules as
+## the client reads them (SEN-Q-697's numbers from dynamic_farm.json), the 36 cells as SEN-C-437 defines them, the paint
+## and pieces adding up to the grids and points the server takes (undo and a snapshot round trip give the same), the
+## order worded for the card, the badges, the half guide, the trays, the submission's shape and timings, and reading a
+## settled order back from the save.
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
+var checks := 0
+var failures := 0
+
+## SEN-C-437's third teaching order (dynamic_farm.json pizza.tutorial[2]): left cheese and pepperoni, right sauce only.
+const HALF_HALF := {"id": 3, "at": 1000, "look_seed": 7, "personality": "easygoing", "critic": false, "vague": false, "asked": false,
+	"split": true, "halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
+		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("FAIL " + label)
+
+## Brushes the whole of one half (or both, h == "") with the stroke kind, in rows.
+func _brush(w: Work, kind: String, code: int, h: String) -> void:
+	var y := -0.95
+	while y <= 0.95:
+		w.begin_stroke(kind, code)
+		var x0 := -1.0 if h != "R" else 0.02
+		var x1 := 1.0 if h != "L" else -0.02
+		var x := x0
+		while x <= x1:
+			if Vector2(x, y).length() <= 1.0: w.add_point(x, y)
+			x += 0.05
+		w.end_stroke()
+		y += 0.1
+
+func _run() -> void:
+	var r := Shop.rules()
+	_check(r.call_energy == 8 and r.drop_refund == 4 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2,
+		"the rules' numbers as SEN-Q-697 set them (8 Energy, 4 back, 24 hours, 4 s a bake, farm Lv2)")
+	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
+		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
+	_check(Shop.min_serve_ms(r, 2) == 16000 and Shop.min_serve_ms(r, 1) == 12000, "the server's shortest serve: 8 s + 4 s a bake")
+
+	# The 36 cells (docs/plans/C-437.md).
+	_check(Work.cell_at(0.1, 0.05) == 0 and Work.cell_at(-0.5, 0.1) == 12 + 5 and Work.cell_at(0.0, 0.95) == 24 + 3
+		and Work.cell_at(0.5, -0.5) == 24 + 10 and Work.cell_at(0.3, -0.3) == 12 + 10 and Work.cell_at(1.2, 0.0) == -1, "a point's cell: ring floor(r·3), sector from +x anticlockwise")
+	var left := 0
+	for i in 36: if Work.left_cell(i): left += 1
+	_check(left == 18 and Work.left_cell(3) and Work.left_cell(8) and not Work.left_cell(2) and not Work.left_cell(9),
+		"the left half is sectors 3–8, 18 cells")
+	_check(Work.halves_at(0.03) == ["L", "R"] and Work.halves_at(-0.2) == ["L"] and Work.halves_at(0.2) == ["R"],
+		"a topping on the line counts on both halves (|x| < 0.06)")
+
+	# Paint to grids.
+	var w := Work.new(2)
+	_check(w.is_empty() and w.sauce_grid().size() == 36 and w.sauce_grid().all(func(v): return v == 0), "a bare dough: empty grids")
+	_brush(w, "sauce", 1, "L")
+	var g := w.sauce_grid()
+	_check(Shop.cover(g, "L", 1) >= 0.8 and Shop.cover(g, "R", 0) <= 0.12, "the left half brushed with tomato covers it, the right stays bare")
+	_check(g.all(func(v): return v is int and v >= 0 and v <= 2), "sauce cells are 0, 1 or 2")
+	_brush(w, "sauce", 2, "R")
+	g = w.sauce_grid()
+	_check(Shop.cover(g, "R", 2) >= 0.8 and Shop.cover(g, "L", 1) >= 0.8, "cream on the right, tomato kept on the left")
+	var before := w.sauce_grid()
+	w.begin_stroke("sauce", 2)
+	for k in 20: w.add_point(-0.9 + k * 0.09, 0.0)
+	w.end_stroke()
+	_check(w.sauce_grid() != before, "a later stroke covers the earlier sauce")
+	w.undo()
+	_check(w.sauce_grid() == before, "undo gives back the grid before the stroke")
+	_brush(w, "cheese", 0, "L")
+	var cg := w.cheese_grid()
+	_check(Shop.cover(cg, "L", 1) >= 0.8 and Shop.cover(cg, "R", 1) <= 0.12 and cg.all(func(v): return v == 0 or v == 1), "cheese on the left only")
+	var i0 := w.place("pepperoni", -0.4, 0.3, 10.0)
+	w.place("pepperoni", -0.5, -0.2)
+	w.place("pepperoni", 0.03, 0.5)
+	_check(Shop.count_on(w.pieces, "pepperoni", "L") == 3 and Shop.count_on(w.pieces, "pepperoni", "R") == 1, "pieces count per half, the one on the line on both")
+	w.move(i0, 0.6, 0.1)
+	_check(Shop.count_on(w.pieces, "pepperoni", "L") == 2 and Shop.count_on(w.pieces, "pepperoni", "R") == 2, "a piece dragged across moves halves")
+	w.remove(i0)
+	_check(w.pieces.size() == 2 and w.points("top").size() == 2, "a piece dragged off the dough is gone")
+	w.undo()
+	_check(w.pieces.size() == 3, "undo puts it back")
+	var copy := Work.from_dict(JSON.parse_string(JSON.stringify(w.to_dict())), 2) as Work
+	_check(copy.sauce_grid() == w.sauce_grid() and copy.cheese_grid() == w.cheese_grid() and copy.points("top") == w.points("top"),
+		"the snapshot's actions give the same pizza back")
+	w.clear()
+	_check(w.is_empty() and w.actions.is_empty(), "Clear empties the step")
+
+	# The order card's words.
+	var lines := Shop.half_lines(r, HALF_HALF)
+	_check(Shop.title(HALF_HALF) == "Half & Half" and lines.size() == 2 and lines[0].text == "Cheese + pepperoni"
+		and lines[1].text == "Sauce only" and lines[0].half == "L", "the concept's order: Half & Half, Cheese + pepperoni / Sauce only")
+	var whole := HALF_HALF.duplicate(true)
+	whole.split = false
+	whole.halves.R = whole.halves.L.duplicate(true)
+	whole.halves.L.toppings = {"mushroom": "few"}
+	whole.halves.L.cheese = false
+	whole.halves.L.sauce = "cream"
+	_check(Shop.half_lines(r, whole).size() == 1 and Shop.half_lines(r, whole)[0].text == "Cream sauce + a few mushrooms + no cheese"
+		and Shop.title(whole) == "Classic", "a whole pizza: one line, the cream, the amount and the missing cheese said")
+	_check(Shop.bakes_text(1) == "1 bake" and Shop.bakes_text(2) == "2 bakes", "the bakes chip")
+	var picky := HALF_HALF.duplicate(true)
+	picky.personality = "picky"
+	_check(Shop.personality_tag(picky) == "Picky" and Shop.personality_tag(HALF_HALF) == "", "Picky shows; easygoing has no tag")
+	var hurry := HALF_HALF.duplicate(true)
+	hurry.personality = "hurry"
+	_check(Shop.patience_ms(r, hurry) == 75000 and Shop.patience_ms(r, HALF_HALF) == 0, "only the hurried customer's patience runs")
+	var twist := HALF_HALF.duplicate(true)
+	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
+	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
+
+	# Trays and badges.
+	var open := Shop.open_toppings(Shop.raw_rules(), 0)
+	_check(open == ["pepperoni", "mushroom", "corn"] and Shop.open_toppings(Shop.raw_rules(), 10).has("pepper"), "the novice band's toppings")
+	var trays := Shop.trays(r, HALF_HALF, open)
+	_check(trays.size() == 5 and trays[0] == {"kind": "sauce", "id": "tomato"} and trays[1].kind == "cheese" and trays[2] == {"kind": "topping", "id": "pepperoni"}
+		and trays.slice(3).all(func(t): return t.kind == "topping" and t.id != "pepperoni"), "trays: sauce, cheese, the order's topping, two others")
+	var work := Work.new(2)
+	var b := Shop.badges(r, HALF_HALF, work, trays)
+	_check(b[0].wanted and b[0].state == "" and b[1].wanted and b[2].target == 4 and not b[3].wanted and not Shop.ready(b), "nothing done yet")
+	_brush(work, "sauce", 1, "")
+	_brush(work, "cheese", 0, "L")
+	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
+	b = Shop.badges(r, HALF_HALF, work, trays)
+	_check(b[0].state == "done" and b[1].state == "done" and b[2].state == "done" and b[2].count == 4 and Shop.ready(b),
+		"sauce everywhere, cheese and four pepperoni on the left: every badge done, Bake recommended")
+	work.place("mushroom", 0.5, 0.2)
+	b = Shop.badges(r, HALF_HALF, work, trays)
+	var mush: Dictionary = b.filter(func(x): return x.id == "mushroom")[0]
+	_check(mush.state == "off" and not Shop.ready(b), "a mushroom the order did not ask for is off the order")
+	work.undo()
+	work.place("pepperoni", 0.5, 0.2)
+	b = Shop.badges(r, HALF_HALF, work, trays)
+	_check(b[2].state == "off", "pepperoni on the sauce-only half is off")
+	work.undo()
+	_brush(work, "cheese", 0, "R")
+	b = Shop.badges(r, HALF_HALF, work, trays)
+	_check(b[1].state == "off", "cheese on the half without it is off")
+	var guide := Work.new(2)
+	_check(Shop.halves_for(r, HALF_HALF, guide, "cheese", "mozzarella") == ["L"] and Shop.halves_for(r, HALF_HALF, guide, "sauce", "tomato") == []
+		and Shop.halves_for(r, HALF_HALF, guide, "topping", "pepperoni") == ["L"], "the half guide: cheese and pepperoni left, sauce both")
+
+	# The submission and the save.
+	var sub := Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000)
+	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
+		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bakes == [[5000, 9150], [9300, 13450]]
+		and sub.t == {"topped": 4200, "served": 15000} and not sub.has("cuts") and not sub.has("box"),
+		"the hand-over's submission: grids, points, bakes and moments; no cuts or box before SEN-C-440")
+	_check(Shop.doneness(HALF_HALF, 1) == "raw" and Shop.doneness(HALF_HALF, 2) == "right" and Shop.doneness(HALF_HALF, 3) == "over"
+		and Shop.doneness(HALF_HALF, 4) == "burnt", "bakes against the order: raw, right, over, burnt")
+	var farm := {"pizza": {"order": HALF_HALF.duplicate(true), "last": {"order_id": 2, "result": "served"}}}
+	_check(Shop.order_of(farm).id == 3 and Shop.settled(farm, 3).is_empty(), "an order still open is not settled")
+	farm.pizza.order = null
+	farm.pizza.last = {"order_id": 3, "result": "served", "tier": "perfect", "coins": 26}
+	_check(Shop.order_of(farm).is_empty() and Shop.settled(farm, 3).tier == "perfect" and Shop.settled(farm, 4).is_empty(),
+		"the settlement read back from the save for its order only")
+	print("PIZZA_SHOP checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)

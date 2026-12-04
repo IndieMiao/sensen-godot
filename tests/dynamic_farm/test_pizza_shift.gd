@@ -1,0 +1,341 @@
+extends SceneTree
+## C-439: the pizza shift page (scenes/dynamic_farm/pizza_shift.tscn) headless, on a stand-in for the server's pizza
+## commands that keeps SEN-C-437's contract (base_version, ORDER_OPEN, NO_ENERGY, NO_ORDER, TOO_FAST, the refund, the
+## settlement in `pizza.last`) and can lose a request before or after applying it. Its grade is whatever the test sets:
+## the page only shows what comes back. Checked: the bell calls once and the Energy follows the save; the order card;
+## taking the order; brushing, putting toppings, the badges and the half guide; leaving mid-pizza and continuing it
+## with the same pizza; two bakes of the rules' time; the hand-over's submission (grids, points, bake times, moments
+## inside the server's checks, sent once past the shortest time); the result from the save; a lost call read back
+## before calling again (no second charge); letting the customer go (the refund); a failed hand-over kept and retried
+## (paid once even when the first one did get through); Later and the hand-over sent on the next visit; an order that
+## ran out while away; the Energy card when short.
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
+const DIR := "user://test_pizza_shift"
+const PARCEL := "p-3512001"
+const T0 := 1796385000000
+const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
+	"halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
+		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
+var checks := 0
+var failures := 0
+## The server's clock and the page's (ms).
+var ms := T0
+var tier := "perfect"
+
+## The server's pizza commands on one parcel save (SEN-C-437's contract; the grade is the test's `tier`).
+## `lose`: "drop" the next request is lost before the server sees it; "after" it is applied and its reply lost.
+class FakeStore extends RefCounted:
+	var t: Object
+	var farm := {}
+	var version := 1
+	var log: Array = []
+	var lose := ""
+	var calls := 0
+	var served: Array = []
+	func _init(test: Object) -> void:
+		t = test
+		farm = {"v": 1, "level": 2, "coins": 100, "bag": {}, "energy": {"value": 100, "at": int(t.ms), "rested_on": null},
+			"pizza": {"seq": 0, "order": null, "served": 0, "perfect_streak": 0, "recent": [], "first_perfect": false,
+				"day": {"key": null, "drops": 0, "critic": 0}, "last": null, "sig": 0}}
+	func _now() -> int: return int(t.ms)
+	func _reply(ok: bool, code := "") -> Dictionary:
+		var r := {"ok": ok, "code": code, "index": 0, "farm": farm.duplicate(true), "farm_version": version, "server_time": _now()}
+		return r
+	func read() -> Dictionary:
+		log.append("read")
+		if lose == "read":
+			lose = ""
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return _reply(true)
+	func send(base: int, commands: Array) -> Dictionary:
+		var c: Dictionary = commands[0]
+		log.append(c.type)
+		if lose == "drop":
+			lose = ""
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		if base != version: return _reply(false, "VERSION_CONFLICT")
+		var refused := _apply(c)
+		if refused != "": return _reply(false, refused)
+		version += 1
+		if lose == "after":
+			lose = ""
+			return {"ok": false, "code": "NETWORK", "index": 0}
+		return _reply(true)
+	func _apply(c: Dictionary) -> String:
+		var p: Dictionary = farm.pizza
+		var e: Dictionary = farm.energy
+		match c.type:
+			"pizza_call":
+				if p.order != null: return "ORDER_OPEN"
+				if int(e.value) < 8: return "NO_ENERGY"
+				e.value = int(e.value) - 8
+				p.seq = int(p.seq) + 1
+				var o: Dictionary = ORDER.duplicate(true)
+				o.id = p.seq
+				o.at = _now()
+				p.order = o
+				calls += 1
+			"pizza_serve":
+				if p.order == null: return "NO_ORDER"
+				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
+				if _now() - int(p.order.at) < 8000 + 4000 * Array(c.pizza.bakes).size(): return "TOO_FAST"
+				served.append(c.pizza.duplicate(true))
+				var coins: int = {"perfect": 26, "great": 18, "okay": 10, "bad": 4}[t.tier]
+				p.last = {"order_id": int(p.order.id), "result": "served", "at": _now(), "score": 95, "tier": t.tier,
+					"parts": {"toppings": 1, "sauce": 1, "cheese": 0.9, "bake": 1}, "coins": coins, "tip": 0, "item": ["wood", 5], "energy": 4}
+				farm.coins = int(farm.coins) + coins
+				e.value = int(e.value) + 4
+				p.order = null
+				p.served = int(p.served) + 1
+			"pizza_drop":
+				if p.order == null: return "NO_ORDER"
+				p.last = {"order_id": int(p.order.id), "result": "dropped", "at": _now(), "refund": 4}
+				e.value = int(e.value) + 4
+				p.order = null
+		return ""
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("FAIL " + label)
+
+func _frames(n := 3) -> void:
+	for i in n: await process_frame
+
+func _wait(seconds: float) -> void:
+	await create_timer(seconds).timeout
+
+func _open(store: FakeStore) -> Control:
+	var page: Control = (load(SCENE) as PackedScene).instantiate()
+	page.setup({"store": store, "parcel_id": PARCEL})
+	page.clock = func() -> int: return ms - T0 + 100000
+	page.snapshot_dir = DIR
+	root.add_child(page)
+	await _frames(6)
+	return page
+
+func _find(page: Node, n: String) -> Node:
+	return page.find_child(n, true, false)
+
+## A point of the dough on the screen.
+func _at(page: Control, x: float, y: float) -> Vector2:
+	return page._dough.get_global_transform_with_canvas() * page._dough.from_dough(Vector2(x, y))
+
+## Brushes with the picked sauce or cheese, row by row over half h ("" both).
+func _brush(page: Control, h: String) -> void:
+	var y := -0.9
+	while y <= 0.91:
+		var x0 := -0.95 if h != "R" else 0.05
+		var x1 := 0.95 if h != "L" else -0.05
+		page.bench_press(_at(page, x0, y))
+		var x := x0
+		while x <= x1:
+			page.bench_drag(_at(page, x, y))
+			x += 0.06
+		page.bench_release(_at(page, x1, y))
+		y += 0.1
+
+func _tap(page: Control, x: float, y: float) -> void:
+	page.bench_press(_at(page, x, y))
+	page.bench_release(_at(page, x, y))
+
+## Through a new customer to the bench: the bell, the walk in, Take order.
+func _to_bench(page: Control) -> void:
+	await page.call_customer()
+	await _wait(1.4)
+	await page._take_order()
+	await _frames(3)
+
+## A quick pizza through the oven to the hand-over: one stroke of sauce, `n` bakes of the rules' time.
+func _quick_to_serve(page: Control, n: int) -> void:
+	page.pick_tool("sauce", "tomato")
+	page.bench_press(_at(page, -0.5, 0.0))
+	page.bench_drag(_at(page, 0.5, 0.0))
+	page.bench_release(_at(page, 0.5, 0.0))
+	page._tool_pressed("bake")
+	await _frames(2)
+	for i in n:
+		page.start_bake()
+		ms += page.bake_time() + 20
+		await _frames(3)
+	page._tool_pressed("serve")
+	await _frames(3)
+
+func _run() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	# A: entering reads the save; the empty counter with the bell and its price; the Energy capsule.
+	var page := await _open(store)
+	_check(page.step == "counter" and page.tools.has("bell") and store.log == ["read"], "entering reads the save once: the empty counter and the bell")
+	_check(page.energy_chip.visible and page.energy_now().value == 100, "the Energy capsule reads the save")
+	_check(page.tools.bell.cost == 8, "the bell shows the rules' 8 Energy")
+	# B: the call.
+	await page.call_customer()
+	_check(store.calls == 1 and page.energy_now().value == 92 and int(page.order.id) == 1, "the bell is one pizza_call; the server's Energy comes back")
+	await _wait(1.4)
+	_check(page.step == "order" and page.order_card != null and str(_find(page.order_card, "Title").text) == "Half & Half"
+		and str(_find(page.order_card, "LineL").text) == "Cheese + pepperoni" and str(_find(page.order_card, "LineR").text) == "Sauce only"
+		and page.tools.has("take"), "the customer is in and the order card shows the server's order; Take order")
+	_check(page.customer.rig != null, "the customer is a rig with the order's look (no stand-in figure)")
+	# C: taking the order.
+	await page._take_order()
+	await _frames(3)
+	_check(page.step == "top" and page._tray_list.size() == 5 and page.tool == {"kind": "sauce", "id": "tomato"} and page.ticket.number == "01",
+		"Take order: the bench with five trays, the sauce picked, the ticket 01")
+	# D: brushing, toppings, badges and the half guide.
+	_brush(page, "")
+	page.pick_tool("cheese", "mozzarella")
+	_check(page._dough.dim_halves == ["R"] and page._dough.divider, "cheese is for the left half: the right is dimmed, the divider drawn")
+	_brush(page, "L")
+	page.pick_tool("topping", "pepperoni")
+	for k in 5: _tap(page, -0.55, -0.6 + k * 0.3)
+	var badges := Shop.badges(page.rules, page.order, page.work, page._tray_list)
+	_check(Shop.ready(badges) and page.tools.bake.recommended and not page.tools.bake.disabled, "every badge done: Bake recommended")
+	_tap(page, 0.5, 0.3)
+	badges = Shop.badges(page.rules, page.order, page.work, page._tray_list)
+	_check(badges[2].state == "off" and not page.tools.bake.recommended, "a pepperoni on the sauce-only half: off, Bake no longer recommended")
+	page.undo()
+	_check(page.work.pieces.size() == 5 and page.tools.bake.recommended, "undo takes it back")
+	var grid: Array = page.work.sauce_grid()
+	var cheese: Array = page.work.cheese_grid()
+	# E: leaving mid-pizza keeps the order and the pizza; continuing gives it back.
+	page.leave()
+	await _frames(3)
+	_check(FileAccess.file_exists(DIR.path_join(PARCEL + ".json")), "Leave shop keeps the pizza on the device")
+	page = await _open(store)
+	var resume := _find(page, "ResumeCard")
+	_check(resume != null and int(page.order.id) == 1,
+		"back in the shop: the order waiting, Continue or Let customer go")
+	resume.continue_pressed.emit()
+	await _frames(4)
+	_check(page.step == "top" and page.work.sauce_grid() == grid and page.work.cheese_grid() == cheese and page.work.pieces.size() == 5
+		and store.calls == 1, "Continue: the same pizza on the bench, no second call")
+	# G: the oven.
+	page._tool_pressed("bake")
+	await _frames(3)
+	_check(page.step == "bake" and page.topped >= 0 and page.tools.has("bake") and not page.tools.has("serve"), "to the oven: Bake")
+	page.start_bake()
+	ms += 2000
+	await _frames(3)
+	_check(page.bakes.is_empty() and page.baking_from >= 0, "a bake under way is not out early")
+	ms += page.bake_time()
+	await _frames(3)
+	_check(page.bakes.size() == 1 and page.tools.bake.recommended and page.tools.has("serve") and not page.tools.serve.recommended,
+		"one bake of two: Bake again recommended")
+	page.start_bake()
+	page.open_pause()
+	ms += 60000
+	await _frames(2)
+	page.resume_play()
+	await _frames(2)
+	_check(page.bakes.size() == 1, "the pause stops the bake")
+	ms += page.bake_time()
+	await _frames(3)
+	_check(page.bakes.size() == 2 and page.tools.serve.recommended and page._dough.finish == "right", "two bakes: Serve recommended, the pizza baked")
+	# H: the hand-over.
+	page._tool_pressed("serve")
+	await _frames(3)
+	_check(page.step == "serve" and page.tools.has("hand"), "Serve: the counter, Hand it over")
+	ms += 5000
+	await page.hand_over()
+	await _frames(4)
+	_check(store.served.size() == 1, "one pizza_serve")
+	var sub: Dictionary = store.served[0] if not store.served.is_empty() else {}
+	var bakes: Array = sub.get("bakes", [])
+	_check(sub.get("sauce", []) == grid and sub.get("cheese", []) == cheese and Array(sub.get("toppings", [])).size() == 5
+		and Array(sub.get("toppings", [])).all(func(p): return p[0] == "pepperoni" and float(p[1]) < 0.0),
+		"the submission is the pizza made: the same grids, five pepperoni on the left")
+	_check(bakes.size() == 2 and bakes.all(func(b): return int(b[1]) - int(b[0]) >= 4000 - 250) and int(sub.t.topped) <= int(bakes[0][0])
+		and int(bakes[0][1]) <= int(bakes[1][0]) and int(bakes[1][1]) <= int(sub.t.served), "bakes long enough and in order after topping, before serving")
+	var card := _find(page, "ResultCard")
+	_check(page.step == "result" and card != null and str(_find(card, "Tier").text) == "Perfect!"
+		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") != null and _find(card, "Energy") != null, "the result card shows the server's grade, coins, item and Energy back")
+	_check(page._coins.visible and not page.ticket.visible and not FileAccess.file_exists(DIR.path_join(PARCEL + ".json")),
+		"the coins capsule in the ticket's place; nothing kept on the device")
+	# I: a call whose answer is lost is read back before calling again.
+	store.lose = "after"
+	await page.call_customer()
+	_check(store.calls == 2 and page.need_sync and page.offline, "the call's answer lost: the server has called, the page does not know")
+	await page.call_customer()
+	await _frames(3)
+	_check(store.calls == 2 and _find(page, "ResumeCard") != null and int(page.order.id) == 2, "the next bell reads the save first: the waiting order, no second Energy")
+	# J: letting the customer go.
+	var energy_before: int = page.energy_now().value
+	await page._let_go()
+	_check(store.log.has("pizza_drop") and page.energy_now().value == energy_before + 4 and page.step == "counter" and page.order_card == null,
+		"Let customer go: the refund back, the empty counter, no order card left")
+	# K: a lost hand-over is kept and retried; the same pizza is paid once.
+	page.pick_tool("topping", "pepperoni")
+	await _to_bench(page)
+	_check(page.tool == {"kind": "sauce", "id": "tomato"}, "a new order starts with its first ingredient picked")
+	await _quick_to_serve(page, 2)
+	ms += 20000
+	store.lose = "drop"
+	await page.hand_over()
+	await _frames(4)
+	_check(_find(page, "FailCard") != null and not page.pending.is_empty() and store.served.size() == 1, "a lost hand-over: S08, the pizza kept")
+	await page.retry_submit()
+	await _frames(4)
+	_check(store.served.size() == 2 and page.step == "result", "Retry reads the save, the order still open: the same pizza again, paid")
+	# L: the hand-over got through but its answer was lost: Retry shows the result, nothing sent twice.
+	await _to_bench(page)
+	await _quick_to_serve(page, 2)
+	ms += 20000
+	store.lose = "after"
+	await page.hand_over()
+	await _frames(4)
+	_check(_find(page, "FailCard") != null and store.served.size() == 3, "the answer lost after the server paid: S08")
+	var serves := store.log.count("pizza_serve")
+	await page.retry_submit()
+	await _frames(4)
+	_check(store.log.count("pizza_serve") == serves and page.step == "result" and _find(page, "ResultCard") != null, "Retry finds it paid in the save: the result, no second hand-over")
+	# M: Later leaves with the pizza kept; the next visit hands it over.
+	await _to_bench(page)
+	await _quick_to_serve(page, 2)
+	ms += 20000
+	store.lose = "drop"
+	await page.hand_over()
+	await _frames(4)
+	(_find(page, "FailCard") as Node).later_pressed.emit()
+	await _frames(3)
+	page = await _open(store)
+	await _frames(6)
+	_check(store.served.size() == 4 and page.step == "result", "Later, then back: the kept pizza is handed over and paid")
+	# N: an order that ran out while away (the server let the customer go, the refund back).
+	page.queue_free()
+	await _frames(2)
+	await _write_snapshot({"order_id": 9, "step": "top", "work": {"actions": []}, "topped": -1, "bakes": [], "pending": {}})
+	store.farm.pizza.order = null
+	store.farm.pizza.last = {"order_id": 9, "result": "expired", "at": ms, "refund": 4}
+	page = await _open(store)
+	var gone := _find(page, "ResumeCard")
+	_check(gone != null and str(_find(gone, "Title").text) == "Customer left" and _find(gone, "OK") != null, "an order run out: Customer left, OK")
+	# O: short of Energy: the Energy card, nothing sent.
+	page.close_modal()
+	page._show_counter_empty()
+	store.farm.energy.value = 3
+	await page.read_farm()
+	var sent := store.log.count("pizza_call")
+	await page.call_customer()
+	await _frames(2)
+	_check(_find(page, "EnergyCard") != null and store.log.count("pizza_call") == sent, "short of Energy: the Energy card (LOCK-09), no call")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+func _write_snapshot(snap: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	var f := FileAccess.open(DIR.path_join(PARCEL + ".json"), FileAccess.WRITE)
+	f.store_string(JSON.stringify(snap))
+	f.close()
+
+func _clean() -> void:
+	if not DirAccess.dir_exists_absolute(DIR): return
+	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))

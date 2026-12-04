@@ -1,0 +1,404 @@
+extends RefCounted
+## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§4), drawn with the UI v3 tokens over SEN-C-441's
+## art: the bench objects that act as buttons (Tool), the ingredient trays with their badges (Tray), the order ticket
+## (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the offline mark
+## (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays them out.
+
+const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
+
+## A bench object that acts as a button (C-435 §1.3): the object 72 in an 88 hit area, its name in a pill under it.
+## `selected` rings it and lights the pill; `recommended` bobs it with a breathing ring (the next step is ready);
+## `disabled` greys it (a press still emits `refused`, the caller shakes it and says why).
+class Tool extends Control:
+	signal pressed
+	signal refused
+	const SIDE := 72.0
+	const HIT := 88.0
+	const PILL_H := 30.0
+	var texture: Texture2D: set = set_texture
+	var text := "": set = set_text
+	var selected := false: set = set_selected
+	var recommended := false: set = set_recommended
+	var disabled := false: set = set_disabled
+	## The Energy it costs (the bell, C-435 §2.1: `Call customer ⚡8` in its pill); 0 none.
+	var cost := 0: set = set_cost
+	var _label: Label
+	var _bob := 0.0
+	var _glow := 0.0
+	var _press := 1.0
+	func _init(tex: Texture2D = null, text_ := "") -> void:
+		texture = tex
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		custom_minimum_size = Vector2(maxf(HIT, 96.0), HIT + PILL_H - 4.0)
+		_label = UiKit.label(text_, UiTokens.STYLE_TYPE_BUTTON_ON_ACTION, UiTokens.COLOR_TEXT_ON_DARK)
+		_label.name = "Label"
+		_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_label.add_theme_color_override(&"font_outline_color", Color(0.12, 0.1, 0.07, 0.85))
+		_label.add_theme_constant_override(&"outline_size", 3)
+		_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_label)
+		text = text_
+	func set_texture(v: Texture2D) -> void: texture = v; queue_redraw()
+	func set_text(v: String) -> void:
+		text = v
+		if _label: _label.text = v; _place_label()
+	func set_selected(v: bool) -> void: selected = v; queue_redraw()
+	func set_cost(v: int) -> void:
+		cost = v
+		if _label: _place_label()
+		queue_redraw()
+	func _cost_w() -> float:
+		return 0.0 if cost <= 0 else 30.0 + UiKit.font(&"extrabold").get_string_size(str(cost), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	func set_recommended(v: bool) -> void: recommended = v; set_process(v); queue_redraw()
+	func set_disabled(v: bool) -> void:
+		disabled = v
+		modulate = Color(1, 1, 1, 1) if not v else Color(0.72, 0.72, 0.72, 0.9)
+		queue_redraw()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED: _place_label()
+	func _place_label() -> void:
+		var w := _label.get_combined_minimum_size().x + 32.0
+		_label.size = Vector2(w, PILL_H)
+		_label.position = Vector2((size.x - w - _cost_w()) * 0.5, size.y - PILL_H)
+	func _process(delta: float) -> void:
+		_bob += delta * TAU / (UiTokens.MOTION_DURATION_LOOP_BOB_MS / 1000.0)
+		queue_redraw()
+	func _draw() -> void:
+		var c := Vector2(size.x * 0.5, (size.y - PILL_H) * 0.5 + 2.0)
+		var lift := -4.0 * (0.5 + 0.5 * sin(_bob)) if recommended else 0.0
+		if selected or recommended:
+			var a := 0.5 if selected else 0.2 + 0.25 * (0.5 + 0.5 * sin(_bob))
+			draw_circle(c, 48.0 + 6.0, Color(UiTokens.COLOR_ACTION_PRIMARY, a * 0.45))
+			draw_arc(c, 48.0, 0, TAU, 64, Color(UiTokens.COLOR_ACTION_PRIMARY, 0.95 if selected else a + 0.3), 4.0, true)
+		if texture != null:
+			var s := SIDE * (1.06 if selected else 1.0) * _press
+			draw_texture_rect(texture, Rect2(c + Vector2(-s * 0.5, -s * 0.5 + lift), Vector2(s, s)), false)
+		var w := _label.size.x + _cost_w()
+		var pill := Rect2(Vector2((size.x - w) * 0.5, size.y - PILL_H), Vector2(w, PILL_H))
+		var on := (selected or recommended) and not disabled
+		draw_style_box(UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY if on else UiTokens.COLOR_GLASS_FILL_STRONG, PILL_H * 0.5), pill)
+		if cost > 0:
+			var chip := Rect2(Vector2(pill.end.x - _cost_w() - 2, pill.position.y + 6), Vector2(_cost_w() - 6, PILL_H - 12))
+			draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL_STRONG, chip.size.y * 0.5), chip)
+			var bolt := P0Logic.icon("energy")
+			if bolt != null: draw_texture_rect(bolt, Rect2(chip.position + Vector2(4, 2), Vector2(14, 14)), false)
+			draw_string(UiKit.font(&"extrabold"), chip.position + Vector2(19, 13.5), str(cost), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+	func _gui_input(e: InputEvent) -> void:
+		var down: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch
+		if not down: return
+		if e.pressed:
+			_press = 0.94; queue_redraw()
+		else:
+			_press = 1.0; queue_redraw()
+			if Rect2(Vector2.ZERO, size).grow(8.0).has_point(e.position):
+				if disabled:
+					UiMotion.shake(self); refused.emit()
+				else: pressed.emit()
+		accept_event()
+
+## An ingredient's tray on the bench rail with its badge above (C-435 §3.1): nothing yet; a ring (sauce, cheese) or a
+## `2/3` pill (toppings, seasonings) under way; a green tick when done; an orange `!` when off the order.
+## A press picks the ingredient (`picked`); a drag out of a topping's tray (`dragged`, with the finger) lays one.
+class Tray extends Control:
+	signal picked
+	signal dragged(at: Vector2)
+	signal dropped(at: Vector2)
+	const WELL := 56.0
+	const BADGE := 40.0
+	var kind := ""
+	var id := ""
+	var badge := {}: set = set_badge
+	var picked_now := false: set = set_picked_now
+	var _down := Vector2.INF
+	var _dragging := false
+	func _init(kind_: String, id_: String) -> void:
+		kind = kind_
+		id = id_
+		name = "Tray_%s" % id_
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		custom_minimum_size = Vector2(WELL, WELL + BADGE + 6.0)
+	func set_badge(v: Dictionary) -> void: badge = v; queue_redraw()
+	func set_picked_now(v: bool) -> void: picked_now = v; queue_redraw()
+	func _draw() -> void:
+		var well := Rect2(Vector2((size.x - WELL) * 0.5, size.y - WELL), Vector2(WELL, WELL))
+		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), well.grow(3.0))
+		var tex := Art.well_of(kind, id)
+		if tex != null: draw_texture_rect(tex, well, false)
+		if kind == "season": _shaker(well)
+		var state := str(badge.get("state", ""))
+		var wanted: bool = badge.get("wanted", false)
+		if not wanted and state != "off": return
+		var c := Vector2(size.x * 0.5, BADGE * 0.5)
+		draw_colored_polygon(PackedVector2Array([c + Vector2(-6, BADGE * 0.42), c + Vector2(6, BADGE * 0.42), c + Vector2(0, BADGE * 0.5 + 6.0)]), Color.WHITE)
+		draw_circle(c + Vector2(0, 2), BADGE * 0.5, Color(0, 0, 0, 0.12))
+		draw_circle(c, BADGE * 0.5, Color.WHITE)
+		var icon := Art.icon_of(kind, id)
+		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(14, 14), Vector2(28, 28)), false)
+		elif kind == "season": _flakes(c, 9.0)
+		if kind in ["sauce", "cheese"] and state == "doing":
+			draw_arc(c, BADGE * 0.5 - 1.5, -PI * 0.5, -PI * 0.5 + TAU * float(badge.get("progress", 0.0)), 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+		if kind in ["topping", "season"] and int(badge.get("target", 0)) > 0 and state in ["doing", "off"]:
+			var t := "%d/%d" % [int(badge.count), int(badge.target)]
+			var f := UiKit.font(&"bold")
+			var tw := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 10.0
+			var pill := Rect2(Vector2(c.x - tw * 0.5, c.y + BADGE * 0.5 - 12.0), Vector2(tw, 18))
+			draw_style_box(UiStyleBox.make(UiTokens.COLOR_SURFACE_PAPER, 9.0, UiTokens.COLOR_BORDER, 1.0), pill)
+			draw_string(f, pill.position + Vector2(5, 13), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTokens.COLOR_TEXT)
+		if state == "done": Art.tick(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0, UiTokens.COLOR_ACTION_PRIMARY)
+		elif state == "off": Art.bang(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0)
+	## A seasoning's tray has no art yet (docs/plans/C-439.md): the empty tray with its flakes in it.
+	func _shaker(well: Rect2) -> void:
+		_flakes(well.get_center(), 14.0)
+	func _flakes(c: Vector2, spread: float) -> void:
+		var tint := Color("C2412D") if id == "chili" else Color("4E8A3A")
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash(id)
+		for k in 14:
+			var p := c + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * spread
+			draw_circle(p, rng.randf_range(1.5, 2.6), tint.lightened(rng.randf_range(0.0, 0.25)))
+	func _gui_input(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+			if e.pressed:
+				_down = e.position; _dragging = false
+			else:
+				if _dragging: dropped.emit(get_global_transform_with_canvas() * e.position)
+				elif _down != Vector2.INF: picked.emit()
+				_down = Vector2.INF; _dragging = false
+			accept_event()
+		elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and _down != Vector2.INF:
+			if kind in ["topping", "season"] and (_dragging or e.position.distance_to(_down) > 10.0):
+				_dragging = true
+				dragged.emit(get_global_transform_with_canvas() * e.position)
+			accept_event()
+
+## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
+## order. A tap opens the order card, a hold shows it while held (`peek` true / false). A hurried customer's patience
+## runs along its foot (O-7).
+class Ticket extends Control:
+	signal opened
+	signal peek(on: bool)
+	var number := "": set = set_number
+	var patience := -1.0: set = set_patience
+	var _held := false
+	var _at := 0
+	func _init() -> void:
+		name = "Ticket"
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		custom_minimum_size = Vector2(68, 36)
+	func set_number(v: String) -> void: number = v; modulate.a = 1.0 if v != "" else 0.6; queue_redraw()
+	func set_patience(v: float) -> void: patience = v; queue_redraw()
+	func _draw() -> void:
+		var r := Rect2(Vector2(0, 0), Vector2(size.x, 36))
+		draw_style_box(UiStyleBox.make(Color(0, 0, 0, 0.14), 18.0), Rect2(r.position + Vector2(0, 2), r.size))
+		draw_style_box(UiStyleBox.make(UiTokens.COLOR_SURFACE_PAPER, 18.0, Art.WARM_EDGE, 1.5), r)
+		Art.receipt(self, Vector2(18, 18), UiTokens.COLOR_TEXT_SECONDARY)
+		var f := UiKit.font(&"extrabold")
+		draw_string(f, Vector2(32, 24), number if number != "" else "--", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTokens.COLOR_TEXT)
+		if patience >= 0.0:
+			var bar := Rect2(Vector2(10, 31), Vector2(size.x - 20, 3))
+			draw_rect(bar, UiTokens.COLOR_SURFACE_SUNKEN)
+			draw_rect(Rect2(bar.position, Vector2(bar.size.x * patience, 3)), UiTokens.COLOR_HUD_ENERGY_LOW if patience < 0.3 else UiTokens.COLOR_ACTION_PRIMARY)
+	func _gui_input(e: InputEvent) -> void:
+		if number == "": return
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+			if e.pressed:
+				_at = Time.get_ticks_msec(); _held = false
+				get_tree().create_timer(0.25).timeout.connect(func():
+					if _at != 0 and Time.get_ticks_msec() - _at >= 240: _held = true; peek.emit(true))
+			else:
+				if _held: peek.emit(false)
+				elif _at != 0: opened.emit()
+				_at = 0; _held = false
+			accept_event()
+
+## The step dots under the top bar (P-H4): done white, the current one larger in lime, the rest hollow. Only shows.
+class Steps extends Control:
+	var count := 4: set = set_count
+	var current := 0: set = set_current
+	func _init() -> void:
+		name = "Steps"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+	func set_count(v: int) -> void: count = v; _size(); queue_redraw()
+	func set_current(v: int) -> void: current = v; queue_redraw()
+	func _size() -> void: custom_minimum_size = Vector2(16 + count * 6 + (count - 1) * 8 + 4, 16); size = custom_minimum_size
+	func _draw() -> void:
+		draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL, 8.0), Rect2(Vector2.ZERO, custom_minimum_size))
+		for i in count:
+			var c := Vector2(10 + i * 14 + 3, 8)
+			if i < current: draw_circle(c, 3.0, Color.WHITE)
+			elif i == current: draw_circle(c, 4.0, UiTokens.COLOR_ACTION_PRIMARY)
+			else: draw_arc(c, 2.5, 0, TAU, 16, Color(1, 1, 1, 0.6), 1.5, true)
+
+## A speech bubble over the customer (world/bubble): one line, or the waiting `…` with its dots taking turns (C-W1).
+class Bubble extends Control:
+	var text := "": set = set_text
+	var waiting := false: set = set_waiting
+	var still := false
+	var _t := 0.0
+	var _label: Label
+	func _init() -> void:
+		name = "Bubble"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_label = UiKit.label("", UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_TEXT)
+		_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_label.position = Vector2(14, 6)
+		add_child(_label)
+	func set_text(v: String) -> void:
+		text = v; waiting = false
+		_label.text = v
+		_label.visible = true
+		var w := _label.get_combined_minimum_size().x
+		size = Vector2(w + 28, 38)
+		_label.size = Vector2(w, 26)
+		set_process(false)
+		queue_redraw()
+	func set_waiting(v: bool) -> void:
+		waiting = v
+		if v:
+			_label.visible = false
+			size = Vector2(64, 38)
+		set_process(v and not still)
+		queue_redraw()
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, Vector2(size.x, 32))
+		draw_style_box(UiStyleBox.make(Color(0, 0, 0, 0.12), 16.0), Rect2(r.position + Vector2(0, 2), r.size))
+		draw_style_box(UiStyleBox.make(UiTokens.COLOR_WORLD_BUBBLE, 16.0), r)
+		var tail := size.x * 0.5
+		draw_colored_polygon(PackedVector2Array([Vector2(tail - 7, 31), Vector2(tail + 7, 31), Vector2(tail, 38)]), UiTokens.COLOR_WORLD_BUBBLE)
+		if waiting:
+			for i in 3:
+				var up := 0.0 if still else maxf(0.0, sin(_t * TAU / 1.2 - i * 0.9)) * 4.0
+				draw_circle(Vector2(size.x * 0.5 + (i - 1) * 12.0, 16.0 - up), 3.5, UiTokens.COLOR_TEXT_SECONDARY)
+
+## The heat gauge and the bake stamps over the oven (C-435 §4.1): one segment per bake up to the server's most, each
+## coloured by what that many bakes is against the order (raw dough, right, over, burnt); the pointer follows the bakes
+## done and the one under way; a tick where each bake came out. The stamps (1 DONE · 2 NEXT) only for more than one bake.
+class Heat extends Control:
+	const BAR := Vector2(264, 20)
+	## "bar" the gauge, or "stamps" the bake stamps (they stand over the oven's mouth, the gauge under the pizza).
+	var part := "bar"
+	var want := 2
+	var most := 4
+	## Bakes done plus the share of the one in the oven.
+	var level := 0.0: set = set_level
+	var outs: Array = []
+	func _init() -> void:
+		name = "Heat"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(BAR.x, 34)
+	func set_level(v: float) -> void: level = v; queue_redraw()
+	func _zone(n: int) -> Color:
+		if n < want: return Color("EAD9B0")
+		if n == want: return UiTokens.COLOR_ACTION_PRIMARY
+		return UiTokens.COLOR_HEAT_PAST if n == want + 1 else UiTokens.COLOR_HEAT_BURNT
+	func _draw() -> void:
+		if part == "stamps":
+			_stamps()
+			return
+		var x0 := (size.x - BAR.x) * 0.5
+		var top := 10.0
+		var r := Rect2(Vector2(x0, top), BAR)
+		draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL, 10.0), r)
+		var inner := r.grow(-3.0)
+		var seg := inner.size.x / most
+		for i in most:
+			var c := _zone(i + 1)
+			draw_rect(Rect2(inner.position + Vector2(i * seg, 0), Vector2(seg - (1.0 if i < most - 1 else 0.0), inner.size.y)), c)
+		var t0 := inner.position.x + (want - 1) * seg
+		draw_line(Vector2(t0, inner.position.y), Vector2(t0, inner.end.y), Color.WHITE, 2.0)
+		draw_line(Vector2(t0 + seg, inner.position.y), Vector2(t0 + seg, inner.end.y), Color.WHITE, 2.0)
+		for o in outs:
+			draw_circle(Vector2(inner.position.x + float(o) * seg, inner.end.y + 5.0), 2.5, Color.WHITE)
+		var px := inner.position.x + clampf(level, 0.0, most) * seg
+		draw_colored_polygon(PackedVector2Array([Vector2(px - 7, top - 10), Vector2(px + 7, top - 10), Vector2(px, top + 2)]), Color.WHITE)
+		draw_line(Vector2(px, top), Vector2(px, r.end.y), Color.WHITE, 2.0)
+	func _stamps() -> void:
+		if want > 1:
+			var done := int(floor(level + 0.001))
+			var w := (want - 1) * 56.0
+			for i in want:
+				var c := Vector2(size.x * 0.5 - w * 0.5 + i * 56.0, 18.0)
+				if i > 0: draw_line(c + Vector2(-56 + 20, 0), c + Vector2(-20, 0), Color("8C5A3A"), 2.0)
+				draw_circle(c, 18.0, Color("8C5A3A") if i < done else Color("B07A4A") if i == done else Color("6E4A33"))
+				draw_arc(c, 18.0, 0, TAU, 40, Color(1, 1, 1, 0.9 if i == done else 0.5), 2.0, true)
+				var f := UiKit.font(&"extrabold")
+				var t := str(i + 1)
+				draw_string(f, c + Vector2(-f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x * 0.5, 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
+				if i < done: Art.tick(self, c + Vector2(13, 13), 7.0, UiTokens.COLOR_ACTION_PRIMARY)
+
+## The offline mark beside the Energy capsule (P-H5): glass disc, the cloud with its line through. No words.
+class Offline extends Control:
+	func _init() -> void:
+		name = "Offline"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(20, 20)
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_circle(c, 10.0, UiTokens.COLOR_GLASS_FILL)
+		Art.cloud(self, c, 6.0, Color.WHITE)
+		draw_line(c + Vector2(-6, -6), c + Vector2(6, 6), Color.WHITE, 1.6, true)
+
+## A small pizza drawn from the order (O-2): the baked dough, each half's sauce and cheese and a few of its toppings, the
+## halves split by a dashed white line.
+class Preview extends Control:
+	var order := {}
+	func _init(order_: Dictionary, side := 88.0) -> void:
+		order = order_
+		name = "Preview"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(side, side)
+		clip_contents = false
+		_build.call_deferred()
+	func _build() -> void:
+		var side := custom_minimum_size.x
+		var dough := _pic(Art.art("dough_baked"), Vector2.ZERO, side)
+		add_child(dough)
+		var split := Shop.split(order)
+		for h in Shop.HALVES:
+			var w := Shop.want(order, h)
+			var half := Control.new()
+			half.clip_contents = true
+			half.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			half.position = Vector2(0 if h == "L" else side * 0.5, 0)
+			half.size = Vector2(side * 0.5, side)
+			add_child(half)
+			var off := Vector2(0 if h == "L" else -side * 0.5, 0)
+			var inner := side * 0.9 / 0.84 * 0.92
+			var at := off + Vector2((side - inner) * 0.5, (side - inner) * 0.5)
+			if w.sauce != null: half.add_child(_pic(Art.art("cream_layer" if str(w.sauce) == "cream" else "tomato_layer"), at, inner))
+			if w.cheese: half.add_child(_pic(Art.art("cheese_baked"), at, inner))
+			var spots := [Vector2(-0.45, 0.35), Vector2(-0.5, -0.25), Vector2(-0.2, 0.0), Vector2(-0.25, -0.55), Vector2(-0.2, 0.55)]
+			var k := 0
+			for id in w.toppings:
+				for j in (3 if split else 2):
+					if k >= spots.size(): break
+					var p: Vector2 = spots[k]
+					if h == "R": p.x = -p.x
+					var piece := _pic(Art.art(str(id)), off + Vector2(side * 0.5, side * 0.5) + p * side * 0.42 - Vector2(side, side) * 0.09, side * 0.18)
+					half.add_child(piece)
+					k += 1
+		if split:
+			var line := _Dash.new()
+			line.size = Vector2(side, side)
+			add_child(line)
+	func _pic(tex: Texture2D, at: Vector2, side: float) -> TextureRect:
+		var t := TextureRect.new()
+		t.texture = tex
+		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		t.position = at
+		t.size = Vector2(side, side)
+		return t
+	class _Dash extends Control:
+		func _ready() -> void: mouse_filter = Control.MOUSE_FILTER_IGNORE
+		func _draw() -> void:
+			var y := size.y * 0.08
+			while y < size.y * 0.92:
+				draw_line(Vector2(size.x * 0.5, y), Vector2(size.x * 0.5, minf(y + 5.0, size.y * 0.92)), Color.WHITE, 2.0)
+				y += 8.0
