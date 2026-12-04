@@ -1,7 +1,7 @@
 [gd_scene format=4]
 
 [ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_7tthm"]
-[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin95/source/AvatarPaks/skin95/skin95/Textures/T_skin95_hairHat_D.png" id="2_5t1sx"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin95/source/AvatarPaks/skin95/skin95/textures/T_skin95_hairHat_D.png" id="2_5t1sx"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_vuo5w"]
 render_priority = 0

@@ -1,7 +1,7 @@
 [gd_scene format=4]
 
 [ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_5as8s"]
-[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin103/source/AvatarPaks/skin103/skin103/Textures/T_skin103_glass49_D.png" id="2_fx4og"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin103/source/AvatarPaks/skin103/skin103/textures/T_skin103_glass49_D.png" id="2_fx4og"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_43txh"]
 render_priority = 0
