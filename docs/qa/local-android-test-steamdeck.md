@@ -69,6 +69,9 @@ cp /tmp/export_presets.orig export_presets.cfg && git status --short   # 必须�
 
 - Gradle 首次要下载 `gradle-8.11.1-bin.zip`，直连会超时，经 FlClash 代理 `127.0.0.1:7890` 可用。
   `GRADLE_OPTS` 里**不要**写 `-Dhttp.nonProxyHosts=a|b`：`gradlew` 会把 `|` 当成管道而报错。
+- "Android" preset 排除角色部件按需资源包 `assets/avatar/packs/*`（SEN-C-442，定义在
+  `tools/android/dynamic_farm_export.py` 的 `ON_DEMAND`），临时改 preset 时不要删掉这一项；
+  回读：`unzip -l build/farm-dev-qa.apk | grep -c avatar/packs` 应为 0。
 - debug 包使用 Godot 默认 debug 证书，不能覆盖正式 Journey 安装；正式签名 keystore 不在本机。
 - 产物约 300MB（arm64 + x86_64）。检查：`aapt2 dump badging`、
   `unzip -l ... | grep -E 'mapbox_token|lib/x86_64'`。
