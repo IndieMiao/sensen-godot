@@ -194,6 +194,28 @@ func test_no_manifest_reachable_uses_the_cached_one() -> void:
 	assert_str(r.code).is_equal("NETWORK")
 	assert_int(later.content_version).is_equal(2)
 
+func test_latest_pointer_is_trusted_for_nothing_but_where_to_look() -> void:
+	var id := PackFixture.new_id("ptr")
+	var p := _art(id)
+	server.publish(BASE, [p], 2)
+	var s := _service()
+	# A pointer whose version differs from the signed manifest it names.
+	server.point(BASE, 5, "manifests/2/manifest.json")
+	assert_str((await s.refresh_manifest()).code).is_equal("BAD_MANIFEST")
+	# A pointer out of the download base is not followed.
+	server.point(BASE, 2, "../other/manifest.json")
+	var before := server.requests.size()
+	assert_str((await s.refresh_manifest()).code).is_equal("BAD_MANIFEST")
+	assert_int(server.requests.size()).is_equal(before + 1)   # latest.json only
+	assert_bool(s.packs.is_empty()).is_true()
+	# The right one is accepted; asking again with nothing new fetches latest.json only.
+	server.point(BASE, 2)
+	assert_bool((await s.refresh_manifest()).ok).is_true()
+	before = server.requests.size()
+	var again: Dictionary = await s.refresh_manifest()
+	assert_bool(again.get("unchanged", false)).is_true()
+	assert_array(server.requests.slice(before).map(func(r): return r.url)).is_equal([BASE + "/latest.json"])
+
 func test_never_any_manifest_reports_it() -> void:
 	server.offline = true
 	var s := _service()
@@ -205,14 +227,17 @@ func test_older_manifest_is_not_accepted() -> void:
 	var id := PackFixture.new_id("replay")
 	var p := _art(id)
 	var old := server.publish(BASE, [p], 1)
-	var old_sig: PackedByteArray = server.files[BASE + "/manifest.json.sig"]
+	var old_sig: PackedByteArray = server.files[BASE + "/manifests/1/manifest.json.sig"]
 	server.publish(BASE, [p], 2)
 	var s := _service()
 	assert_int((await s.refresh_manifest()).content_version).is_equal(2)
-	# Someone serves the older, correctly signed manifest again.
-	server.serve(BASE + "/manifest.json", old)
-	server.serve(BASE + "/manifest.json.sig", old_sig)
+	# latest.json (not signed) points back at the older, correctly signed manifest.
+	server.point(BASE, 1)
 	var r: Dictionary = await s.refresh_manifest()
+	assert_str(r.code).is_equal("STALE_MANIFEST")
+	# Or claims a newer version while naming the old manifest.
+	server.point(BASE, 3, "manifests/1/manifest.json")
+	r = await s.refresh_manifest()
 	assert_str(r.code).is_equal("STALE_MANIFEST")
 	assert_int(s.content_version).is_equal(2)
 	# Nor from the cache: the cached file replaced by the old one is refused at the next start.
@@ -281,7 +306,7 @@ func test_large_pack_waits_for_the_player() -> void:
 	# At or under the size it downloads without asking (on any network, Q-686).
 	var small := PackFixture.new_id("small")
 	var q := _art(small)
-	server.publish(BASE, [p, q])
+	server.publish(BASE, [p, q], 2)   # new content comes with a new content version
 	assert_bool((await s.refresh_manifest()).ok).is_true()
 	c.ask_above_bytes = q.entry.bytes
 	assert_bool((await s.ensure_pack(small)).ok).is_true()

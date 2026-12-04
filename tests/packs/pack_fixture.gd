@@ -154,14 +154,22 @@ class Server:
 	func serve(url: String, data: PackedByteArray) -> void:
 		files[url] = data
 
-	## Serve a signed manifest and the packs it lists.
-	func publish(base: String, packs: Array, version := 1, k: CryptoKey = null, manifest := PackedByteArray()) -> PackedByteArray:
-		var data := manifest if not manifest.is_empty() else PackFixture.manifest_bytes(packs.map(func(p): return p.entry), version)
-		serve(base + "/manifest.json", data)
-		serve(base + "/manifest.json.sig", PackFixture.sign(data, k))
+	## Publish as the download host lays it out (SEN-C-426, C-425#15): the signed manifest and its signature under
+	## manifests/<version>/, latest.json pointing at them, and the packs it lists.
+	func publish(base: String, packs: Array, version := 1, k: CryptoKey = null) -> PackedByteArray:
+		var data := PackFixture.manifest_bytes(packs.map(func(p): return p.entry), version)
+		serve("%s/manifests/%d/manifest.json" % [base, version], data)
+		serve("%s/manifests/%d/manifest.json.sig" % [base, version], PackFixture.sign(data, k))
+		point(base, version)
 		for p in packs:
 			serve(base + "/" + p.entry.file, p.blob)
 		return data
+
+	## latest.json naming version's manifest (or other paths, for tests of a bad pointer).
+	func point(base: String, version: int, manifest := "", signature := "") -> void:
+		var m := manifest if manifest != "" else "manifests/%d/manifest.json" % version
+		var s := signature if signature != "" else m + ".sig"
+		serve(base + "/latest.json", JSON.stringify({"content_version": version, "manifest": m, "signature": s}).to_utf8_buffer())
 
 	func pack_requests() -> Array:
 		return requests.filter(func(r): return (r.url as String).ends_with(".pck"))

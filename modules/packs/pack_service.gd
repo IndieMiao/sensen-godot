@@ -112,14 +112,25 @@ func refresh_manifest() -> Dictionary:
 	_refreshed.emit(result)
 	return result
 
+## latest.json names the current manifest (SEN-C-426); the same version as the one in use is not fetched again.
 func _refresh_manifest() -> Dictionary:
-	var url := config.manifest_url()
-	var data := await _fetch_small(url, PackManifest.MAX_MANIFEST_BYTES)
+	var pointer := await _fetch_small(config.latest_url(), PackManifest.MAX_LATEST_BYTES)
+	if not pointer.ok: return pointer
+	var latest := PackManifest.parse_latest(pointer.bytes)
+	if not latest.ok: return latest
+	if latest.content_version < _floor():
+		return _fail("STALE_MANIFEST", "latest.json names content_version %d, older than %d" % [latest.content_version, _floor()])
+	if latest.content_version == content_version and not packs.is_empty():
+		return {"ok": true, "content_version": content_version, "unchanged": true}
+	var data := await _fetch_small(config.url(latest.manifest), PackManifest.MAX_MANIFEST_BYTES)
 	if not data.ok: return data
-	var sig := await _fetch_small(url + SIGNATURE_SUFFIX, MAX_SIGNATURE_BYTES)
+	var sig := await _fetch_small(config.url(latest.signature), MAX_SIGNATURE_BYTES)
 	if not sig.ok: return sig
 	var parsed := PackManifest.parse(data.bytes, sig.bytes, config.public_key_pem, config.platform, _floor())
 	if not parsed.ok: return parsed
+	if parsed.content_version != latest.content_version:
+		return _fail("BAD_MANIFEST", "latest.json names content_version %d, the manifest is %d" % [
+			latest.content_version, parsed.content_version])
 	if not (_write_atomic(_manifest_path(), data.bytes) and _write_atomic(_manifest_path() + SIGNATURE_SUFFIX, sig.bytes)):
 		return {"ok": false, "code": "WRITE_FAILED", "error": "could not keep the manifest"}
 	_accept(parsed)
@@ -238,7 +249,8 @@ func _download(pack: Dictionary) -> Dictionary:
 	var d := PackDownloader.new(transport, wait, space_left)
 	d.retry_delays = config.retry_delays
 	d.space_reserve_bytes = config.space_reserve_bytes
-	return await d.fetch_file(config.pack_url(pack.file), part, final, int(pack.bytes), str(pack.sha256))
+	# pack.file is <id>-<sha256 12>.pck (PackManifest.check_pack): a plain name, inside the cache and the base URL.
+	return await d.fetch_file(config.url(pack.file), part, final, int(pack.bytes), str(pack.sha256))
 
 func _mount(pack: Dictionary) -> Dictionary:
 	var final := config.root.path_join(pack.file)

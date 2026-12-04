@@ -25,10 +25,12 @@ func test_defaults_follow_the_decisions() -> void:
 	assert_int(c.cache_limit_bytes).is_equal(500 * 1000 * 1000)   # C-416#19
 	assert_array(c.retry_delays).is_equal([1.0, 2.0, 5.0])        # C-416#19
 	assert_int(c.ask_above_bytes).is_equal(50 * 1000 * 1000)      # Q-686
-	assert_str(c.base_url).is_equal("https://download-us.sensenjoy.cn:8443/farm/packs")   # Q-685
-	assert_str(c.manifest_url()).is_equal("https://download-us.sensenjoy.cn:8443/farm/packs/manifest.json")
+	# Q-685, laid out as SEN-C-426 serves it (C-425#15).
+	assert_str(c.base_url).is_equal("https://download-us.sensenjoy.cn:8443/farm/packs/android")
+	assert_str(c.latest_url()).is_equal("https://download-us.sensenjoy.cn:8443/farm/packs/android/latest.json")
 	# The address is a project setting, not only code.
 	assert_str(str(ProjectSettings.get_setting("sensen/packs/base_url"))).is_equal(c.base_url)
+	assert_str(PackConfig.from_project().base_url).is_equal(c.base_url)
 
 func test_settings_override_the_defaults() -> void:
 	var keys := {"sensen/packs/base_url": "https://example.test/p/", "sensen/packs/cache_limit_mb": 100,
@@ -70,12 +72,30 @@ func test_older_content_version_is_refused() -> void:
 	assert_bool(_parse(data, 4).ok).is_true()
 	assert_str(_parse(data, 5).code).is_equal("STALE_MANIFEST")
 
+func test_latest_pointer() -> void:
+	var ok := PackManifest.parse_latest(JSON.stringify({"content_version": 7, "manifest": "manifests/7/manifest.json",
+		"signature": "manifests/7/manifest.json.sig"}).to_utf8_buffer())
+	assert_bool(ok.ok).is_true()
+	assert_int(ok.content_version).is_equal(7)
+	# Only a plain path under the download base: no way out, no other host or scheme.
+	for bad in ["../manifest.json", "/etc/manifest.json", "https://evil.test/m.json", "manifests//7/m.json",
+			"manifests/./m.json", "manifests\\7\\m.json", "", "m.json?x=1"]:
+		var r := PackManifest.parse_latest(JSON.stringify({"content_version": 7, "manifest": bad,
+			"signature": "manifests/7/manifest.json.sig"}).to_utf8_buffer())
+		assert_str(r.get("code", "")).override_failure_message(bad).is_equal("BAD_MANIFEST")
+	for bad in [{"content_version": 0, "manifest": "a", "signature": "b"}, {"manifest": "a", "signature": "b"},
+			{"content_version": 1.5, "manifest": "a", "signature": "b"}, {"content_version": 1, "manifest": 3, "signature": "b"}]:
+		assert_str(PackManifest.parse_latest(JSON.stringify(bad).to_utf8_buffer()).get("code", "")) \
+			.override_failure_message(str(bad)).is_equal("BAD_MANIFEST")
+	assert_str(PackManifest.parse_latest("[1]".to_utf8_buffer()).code).is_equal("BAD_MANIFEST")
+
 func test_malformed_entries_are_refused() -> void:
 	var cases := {
 		"id differs from the directory": func(e): e.directory = PackFixture.ROOT + "/skin02",
 		"directory outside on-demand content": func(e): e.directory = "modules/skin01",
 		"nested directory": func(e): e.directory = PackFixture.ROOT + "/x/skin01",
 		"file name not id-sha": func(e): e.file = "skin01.pck",
+		"file outside the cache": func(e): e.file = "../" + e.file,
 		"uppercase id": func(e): e.id = "Skin01",
 		"uid outside the pack": func(e): e.uids = {"uid://abc": "res://modules/x.res"},
 		"not a uid": func(e): e.uids = {"res://x": "res://%s/skin01/x.res" % PackFixture.ROOT},

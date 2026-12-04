@@ -83,7 +83,8 @@ auth/google_ios_client_id="870347303349-3lmi6ghlhuon2t1idp3mdbnqknj8ug2i.apps.go
 auth/google_web_client_id="870347303349-bkbtvblhsj7epud9cm2ma2ia9r0blj5i.apps.googleusercontent.com"
 network/base_url="https://farm.sensenjoy.cn/v1"
 network/mobile_base_url="https://farm.sensenjoy.cn/preview/journey/v1"
-packs/base_url="https://download-us.sensenjoy.cn:8443/farm/packs"
+packs/base_url="https://download-us.sensenjoy.cn:8443/farm/packs/android"
+packs/base_url.ios="https://download-us.sensenjoy.cn:8443/farm/packs/ios"
 
 [threading]
 

@@ -13,10 +13,12 @@ const ENGINE := "4.7.2"
 const ON_DEMAND_ROOTS := ["assets/avatar/packs"]
 const MAX_MANIFEST_BYTES := 8 * 1024 * 1024
 const MAX_SIGNATURE_BYTES := 4096
+const MAX_LATEST_BYTES := 4096
 
 static var _id_pattern: RegEx
 static var _hex_pattern: RegEx
 static var _commit_pattern: RegEx
+static var _relative_pattern: RegEx
 
 ## {ok: true, manifest, packs: {id: pack}, content_version} or {ok: false, code, error}.
 ## Codes: BAD_SIGNATURE, BAD_MANIFEST, STALE_MANIFEST.
@@ -53,6 +55,30 @@ static func parse(data: PackedByteArray, signature: PackedByteArray, public_pem:
 		packs[entry.id] = entry
 		files[entry.file] = true
 	return {"ok": true, "manifest": m, "packs": packs, "content_version": version}
+
+## latest.json, the download host's pointer to the current manifest (SEN-C-426): not signed, so it is trusted for
+## nothing but where to look; the manifest it names must verify, carry the same content_version and not be older.
+## {ok, content_version, manifest, signature} or {ok: false, code: BAD_MANIFEST, error}.
+static func parse_latest(data: PackedByteArray) -> Dictionary:
+	if data.is_empty() or data.size() > MAX_LATEST_BYTES: return fail("BAD_MANIFEST", "latest.json size %d" % data.size())
+	var json := JSON.new()
+	if json.parse(data.get_string_from_utf8()) != OK or not json.data is Dictionary:
+		return fail("BAD_MANIFEST", "latest.json is not a JSON object")
+	var l: Dictionary = json.data
+	var version := _int(l.get("content_version"))
+	if version < 1: return fail("BAD_MANIFEST", "latest.json content_version must be a positive integer")
+	for key in ["manifest", "signature"]:
+		if not l.get(key) is String or not relative_path_ok(l[key]):
+			return fail("BAD_MANIFEST", "latest.json %s must be a plain relative path" % key)
+	return {"ok": true, "content_version": version, "manifest": l.manifest, "signature": l.signature}
+
+## A plain path under the download base: letters, digits, `._-/`, no empty, `.` or `..` part (so no scheme, host,
+## absolute path or way out of the base).
+static func relative_path_ok(path: String) -> bool:
+	if path.is_empty() or path.length() > 256 or not _matches(_relative(), path): return false
+	for part in path.split("/"):
+		if part in ["", ".", ".."]: return false
+	return true
 
 static func fail(code: String, error: String) -> Dictionary:
 	return {"ok": false, "code": code, "error": error}
@@ -120,6 +146,10 @@ static func _id() -> RegEx:
 static func _hex() -> RegEx:
 	if _hex_pattern == null: _hex_pattern = RegEx.create_from_string("^[0-9a-f]{64}$")
 	return _hex_pattern
+
+static func _relative() -> RegEx:
+	if _relative_pattern == null: _relative_pattern = RegEx.create_from_string("^[A-Za-z0-9._/-]+$")
+	return _relative_pattern
 
 static func _commit() -> RegEx:
 	if _commit_pattern == null: _commit_pattern = RegEx.create_from_string("^[0-9a-f]{40}$")
