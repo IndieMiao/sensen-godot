@@ -20,6 +20,8 @@ COPY assets/ponds/catalog.json assets/ponds/catalog.json
 COPY assets/blueprints assets/blueprints
 COPY assets/avatar/parts_manifest.json assets/avatar/parts_manifest.json
 COPY assets/avatar/demo_denylist.json assets/avatar/demo_denylist.json
+# The on-demand packs' parts (SEN-C-427): read only with APPEARANCE_PACK_PARTS=1.
+COPY assets/avatar/pack_parts.json assets/avatar/pack_parts.json
 USER farm
 ENV NODE_ENV=production ASSET_ROOT=/repo
 WORKDIR /repo/server

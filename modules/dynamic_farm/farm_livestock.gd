@@ -14,6 +14,8 @@ const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ART_PATH := "res://assets/farm/data/dynamic_farm_art.json"
+## SEN-C-427: a building whose art is in an on-demand pack stands as its map miniature until the pack is mounted.
+const PackBuilding = preload("res://modules/dynamic_farm/farm_pack_building.gd")
 ## Placeholder ground sits just above the farm ground so the two never fight.
 const GROUND_LIFT := 0.004
 ## Pickup feel (C-154#19 design) when the file leaves it out.
@@ -274,11 +276,16 @@ static func floor_rect(type: String, base: Vector2i, radius: float) -> Rect2:
 	return Rect2(Vector2.ZERO, Vector2(base)).grow(-(t + radius))
 
 ## The building's model in its own frame (pivot on the footprint's middle): the art's scene where it exists (built
-## in cells, so scaled by `cell_m`), else a placeholder of the parts, the fence and the sandy floor.
+## in cells, so scaled by `cell_m`), else a placeholder of the parts, the fence and the sandy floor. SEN-C-427: art in
+## an on-demand pack (`pack`) not mounted yet stands as the building's map miniature meanwhile (PackBuilding), never the
+## placeholder (LOCK-24).
 static func model(type: String, base: Vector2i, cell_m: float) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Livestock_" + type
 	var path := str(building_art(type).get("scene", ""))
+	if PackBuilding.waits(building_art(type)):
+		root.add_child(PackBuilding.make(type, building_art(type), cell_m, model.bind(type, base, cell_m)))
+		return root
 	if not path.is_empty() and ResourceLoader.exists(path):
 		var scene = load(path)
 		if scene is PackedScene:
@@ -469,6 +476,7 @@ static func _bottle(look: Dictionary, unit: float) -> Node3D:
 
 ## Every mesh under `node` drawn see-through (placement's preview), by the instances' own transparency.
 static func see_through(node: Node, amount := 0.4) -> void:
+	for waiting in node.find_children("PackBuilding", "", true, false): waiting.set("see_through", amount)
 	for child in node.find_children("*", "GeometryInstance3D", true, false):
 		(child as GeometryInstance3D).transparency = amount
 		(child as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

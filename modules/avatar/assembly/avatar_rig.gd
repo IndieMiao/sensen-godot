@@ -5,6 +5,8 @@ signal config_applied(config: AvatarConfig)
 signal slot_applied(slot: StringName, part_id: String)
 signal part_load_failed(slot: StringName, part_id: String, err: int)
 signal busy_changed(busy: bool)
+## SEN-C-427: an on-demand part's pack could not be downloaded (Packs' code); its slot keeps the stand-in.
+signal part_download_failed(slot: StringName, part_id: String, code: String)
 
 @export var slot_table: AvatarSlotTable
 var skeleton: Skeleton3D
@@ -17,6 +19,10 @@ var _slot_request: Dictionary = {} # slot -> request_id（in-flight）
 var _req_slot: Dictionary = {}     # request_id -> slot
 var _loaded_defs: Dictionary = {}  # slot -> AvatarPartDef（当前已装）
 var _pending_defs: Dictionary = {} # slot -> AvatarPartDef|null（到货待应用）
+## SEN-C-427 (Q-686): slot -> an on-demand part whose pack is not mounted yet. The slot's default part stands in (an
+## optional slot stays empty) until the pack is mounted, then the part itself goes on.
+var _waiting: Dictionary = {}
+var _upgrades: Dictionary = {}     # slot -> true: the request putting a waited-for part on (the rig is not busy for it)
 var _initial_loading := false
 var _last_busy := false
 
@@ -38,6 +44,8 @@ func setup(p_loader: PartLoader) -> void:
 	loader = p_loader
 	loader.load_finished.connect(_on_load_finished)
 	loader.load_failed.connect(_on_load_failed)
+	loader.pack_ready.connect(_on_pack_ready)
+	loader.pack_failed.connect(_on_pack_failed)
 
 func apply_config(config: AvatarConfig) -> void:
 	if _current.is_empty():
@@ -67,8 +75,21 @@ func current_config() -> AvatarConfig:
 	return cfg
 
 ## 装配状态以目标请求为准。保存方必须等它变为 false，才能持久化 current_config()。
+## A slot waiting for its pack (SEN-C-427) wears its stand-in meanwhile and does not keep the rig busy, nor does putting
+## the part on once the pack is mounted: the figure stays on show throughout.
 func is_busy() -> bool:
-	return _initial_loading or not _slot_request.is_empty() or not _pending_defs.is_empty()
+	if _initial_loading or not _pending_defs.is_empty(): return true
+	return _slot_request.keys().any(func(slot): return not _upgrades.has(slot))
+
+## The on-demand parts still waiting for their packs, slot -> part id (SEN-C-427).
+func waiting_parts() -> Dictionary:
+	return _waiting.duplicate()
+
+## Ask again for the packs the waiting slots need (one that failed, say the network was down); a pack being fetched
+## is not asked for twice.
+func retry_downloads() -> void:
+	for slot in _waiting:
+		loader.fetch(_waiting[slot])
 
 func is_slot_busy(slot: StringName) -> bool:
 	return _slot_request.has(slot) or _pending_defs.has(slot)
@@ -85,11 +106,18 @@ func desired_config() -> AvatarConfig:
 
 func _set_desired(slot: StringName, part_id: String) -> void:
 	_desired[slot] = part_id
-	if _slot_request.has(slot):
-		var old_req: int = _slot_request[slot]
-		loader.cancel(old_req)
-		_req_slot.erase(old_req)
-		_slot_request.erase(slot)
+	_waiting.erase(slot)
+	if part_id != "" and String(_current.get(slot, "")) != part_id and not loader.is_available(part_id):
+		# Q-686: the slot's default part until the part's pack is mounted, no block or placeholder (LOCK-24).
+		_waiting[slot] = part_id
+		_wear(slot, _stand_in(slot))
+		loader.fetch(part_id)
+		return
+	_wear(slot, part_id)
+
+## Put `part_id` on the slot ("" empties it), loading it first unless it is on already.
+func _wear(slot: StringName, part_id: String) -> void:
+	_cancel_request(slot)
 	if part_id == "":
 		if _current.get(slot, "") != "" or _pending_defs.has(slot):
 			_pending_defs[slot] = null
@@ -101,12 +129,46 @@ func _set_desired(slot: StringName, part_id: String) -> void:
 	_slot_request[slot] = rid
 	_req_slot[rid] = slot
 
+func _cancel_request(slot: StringName) -> void:
+	_upgrades.erase(slot)
+	if not _slot_request.has(slot): return
+	var old_req: int = _slot_request[slot]
+	loader.cancel(old_req)
+	_req_slot.erase(old_req)
+	_slot_request.erase(slot)
+
+## What a slot wears while its part's pack downloads: the slot's default part, or nothing for an optional slot (its
+## default is empty, as a new player's).
+func _stand_in(slot: StringName) -> String:
+	var sdef := slot_table.slot(slot)
+	return sdef.default_part if sdef and sdef.required else ""
+
+func _on_pack_ready(pack: String) -> void:
+	var any := false
+	for slot in _waiting.keys():
+		var meta = loader.catalog.part(_waiting[slot]) if loader.catalog else null
+		if meta == null or meta.pack != pack: continue
+		var id: String = _waiting[slot]
+		_waiting.erase(slot)
+		_wear(slot, id)
+		if _slot_request.has(slot): _upgrades[slot] = true
+		any = true
+	if any:
+		_try_apply()
+		_sync_busy_state()
+
+func _on_pack_failed(pack: String, code: String) -> void:
+	for slot in _waiting.keys():
+		var meta = loader.catalog.part(_waiting[slot]) if loader.catalog else null
+		if meta != null and meta.pack == pack: part_download_failed.emit(slot, _waiting[slot], code)
+
 func _on_load_finished(request_id: int, part_id: String, resource: Resource) -> void:
 	var slot = _req_slot.get(request_id)
 	if slot == null:
 		return
 	_req_slot.erase(request_id)
 	_slot_request.erase(slot)
+	_upgrades.erase(slot)
 	var def := resource as AvatarPartDef
 	if def == null:
 		_handle_slot_failure(slot, part_id, ERR_INVALID_DATA)
@@ -122,11 +184,15 @@ func _on_load_failed(request_id: int, part_id: String, err: int) -> void:
 		return
 	_req_slot.erase(request_id)
 	_slot_request.erase(slot)
+	_upgrades.erase(slot)
 	_handle_slot_failure(slot, part_id, err)
 	_sync_busy_state()
 
 func _handle_slot_failure(slot: StringName, part_id: String, err: int) -> void:
 	part_load_failed.emit(slot, part_id, err)
+	if _waiting.has(slot):   # the stand-in failed: the slot keeps what it wears and still waits for its pack
+		_try_apply()
+		return
 	var sdef := slot_table.slot(slot)
 	if sdef and sdef.required and part_id != sdef.default_part and sdef.default_part != "":
 		var rid := loader.request_part(sdef.default_part)
