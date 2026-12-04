@@ -59,7 +59,8 @@ SCRIPT_SUFFIXES = ('.gd', '.gdc', '.cs', '.gdextension')
 GODOT_PATH = re.compile(r'"(res://[^"]*)"')
 # A string in a resource's property data that names a script (Godot still reads the legacy inline external reference,
 # type and path, from property data): checked as a length-prefixed string, like every string the format stores.
-SCRIPT_STRING = re.compile(rb'(?:\.(?:gd|gdc|cs|gdextension)|Script|GDExtension)\x00')
+# Godot recognises extensions case-insensitively (.GD is a script too, V-1558).
+SCRIPT_STRING = re.compile(rb'(?:\.(?i:gd|gdc|cs|gdextension)|Script|GDExtension)\x00')
 INVALID_UID = 2 ** 64 - 1
 
 
@@ -311,7 +312,7 @@ def resource_problems(name, info):
     than ALLOWED_SCRIPTS."""
     problems = [f'{name}: embedded {kind}' for kind in info.internal if is_script_type(kind) or kind in CODE_TYPES]
     for kind, path in info.external:
-        if (is_script_type(kind) or path.endswith(SCRIPT_SUFFIXES)) and path not in ALLOWED_SCRIPTS:
+        if (is_script_type(kind) or path.lower().endswith(SCRIPT_SUFFIXES)) and path not in ALLOWED_SCRIPTS:
             problems.append(f'{name}: references script {path}')
     if info.script_class and not any(path in ALLOWED_SCRIPTS for _kind, path in info.external):
         problems.append(f'{name}: script class {info.script_class} without an allowed script')
@@ -473,7 +474,9 @@ def cut(patch_path, base_path, directories, max_bytes=MAX_PACK_BYTES):
     if problems:
         raise ValueError('refusing to build resource packs:\n  ' + '\n  '.join(problems))
     left = sorted(set(patch) - claimed)
-    receipt = dict(patch_entries=len(patch), base_entries=len(base), dropped_entries=len(left), dropped=left[:20])
+    # Unsigned until `sign` runs: an --unsigned build says so in its receipt (V-1559).
+    receipt = dict(patch_entries=len(patch), base_entries=len(base), dropped_entries=len(left), dropped=left[:20],
+                   signed=False)
     return packs, uids, receipt
 
 
@@ -558,10 +561,17 @@ def signing_key():
     return key
 
 
+# The DER of the rsaEncryption algorithm identifier (1.2.840.113549.1.1.1): PKCS#1 v1.5 keys, which Godot's
+# Crypto.verify checks. An RSA-PSS key (…1.1.10) is refused (V-1559).
+RSA_ENCRYPTION = bytes.fromhex('06092a864886f70d010101')
+
+
 def public_key(key):
-    """The public half of a signing key (PEM), checked to be RSA of 3072 bits or more."""
+    """The public half of a signing key (PEM), checked to be rsaEncryption RSA of 3072 bits or more."""
     # An empty pass phrase: a protected key fails here instead of waiting for one on the terminal.
     public = openssl('pkey', '-in', str(key), '-passin', 'pass:', '-pubout')
+    der = openssl('pkey', '-pubin', '-outform', 'DER', stdin=public)
+    require(RSA_ENCRYPTION in der[:32], 'signing key must be RSA of at least 3072 bits (rsaEncryption, not RSA-PSS)')
     described = openssl('pkey', '-pubin', '-noout', '-text', stdin=public).decode()
     bits = re.match(r'(?:RSA )?Public-Key: \((\d+) bit\)\nModulus:', described)
     require(bits and int(bits[1]) >= 3072, 'signing key must be RSA of at least 3072 bits')
@@ -664,6 +674,7 @@ def main():
         receipt_file = a.out / RECEIPT
         receipt = json.loads(receipt_file.read_text())
         receipt['signer_sha256'] = sign(a.out)
+        receipt['signed'] = True
         receipt_file.write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
     else:
         manifest = verify(a.out, a.public_key.read_bytes())
