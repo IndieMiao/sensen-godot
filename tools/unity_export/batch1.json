@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "第一批（SEN-C-429，盘点 SEN-C-420 第 7 节）",
+  "dirs": ["BaseCharacter", "skinBase01", "hairHat", "messengerBag",
+           "skin01", "skin02", "skin03", "skin04", "skin06", "skin11", "skin14", "skin19", "skin20", "skin21",
+           "skin22", "skin23", "skin24", "skin25", "skin26", "skin31", "skin33", "skin34", "skin35", "skin41",
+           "skin42", "skin47", "skin49", "skin50", "skin53", "skin54", "skin55", "skin56", "skin58", "skin60",
+           "skin64", "skin71", "skin72", "skin75", "skin76", "skin80", "skin81", "skin82", "skin83", "skin84",
+           "skin85", "skin86", "skin94", "skin95", "skin96", "skin98", "skin99", "skin100", "skin102", "skin103"]
+}

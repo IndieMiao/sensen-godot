@@ -44,6 +44,7 @@ slot_name = &"shoulderBag"
 attach_bone = "Chest_M"
 required = false
 default_part = ""
+bone_axes = true
 
 [sub_resource type="Resource" id="s07"]
 script = ExtResource("2")
@@ -51,6 +52,7 @@ slot_name = &"messengerBag"
 attach_bone = "Chest_M"
 required = false
 default_part = ""
+bone_axes = true
 
 [sub_resource type="Resource" id="s08"]
 script = ExtResource("2")
@@ -58,6 +60,7 @@ slot_name = &"pocketBag"
 attach_bone = "RootPart1_M"
 required = false
 default_part = ""
+bone_axes = true
 
 [sub_resource type="Resource" id="s09"]
 script = ExtResource("2")
@@ -80,6 +83,7 @@ slot_name = &"handleft"
 attach_bone = "Wrist_L"
 required = false
 default_part = ""
+bone_axes = true
 
 [sub_resource type="Resource" id="s12"]
 script = ExtResource("2")
@@ -87,6 +91,7 @@ slot_name = &"handright"
 attach_bone = "Wrist_R"
 required = false
 default_part = ""
+bone_axes = true
 
 [sub_resource type="Resource" id="s13"]
 script = ExtResource("2")

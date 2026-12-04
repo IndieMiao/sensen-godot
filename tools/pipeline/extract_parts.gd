@@ -2,11 +2,15 @@
 ## 用法: godot --headless --path . --script res://tools/pipeline/extract_parts.gd -- <recipes.json路径> [--append]
 ## 默认整份重写 parts_manifest.json。--append（SGODOT-229）只提取清单里还没有的 id，新条目按文本插到
 ## parts 数组的 ] 之前：已有条目逐字节不变，它们的 .res / 场景 / 缩略图也不会重写。
+## 配方带 pack 的（tools/unity_export/convert.py --batch，SEN-C-429）是按需资源包里的部件：.res 和场景写到
+## assets/avatar/packs/<包>/parts/，每包一份 assets/avatar/packs/<包>/parts_manifest.json（整份重写），
+## 不碰内置清单，也不出缩略图。一份配方不能两种混着。
 extends SceneTree
 
 const PARTS_DIR := "res://assets/avatar/parts"
 const THUMBS_DIR := "res://assets/avatar/thumbs"
 const MANIFEST_PATH := "res://assets/avatar/parts_manifest.json"
+const PACKS_DIR := "res://assets/avatar/packs"
 
 var _errors: PackedStringArray = []
 
@@ -23,6 +27,14 @@ func _initialize() -> void:
 	if typeof(recipes) != TYPE_DICTIONARY:
 		push_error("recipes.json 解析失败: %s" % args[0])
 		quit(2)
+		return
+	var packed: Array = recipes.parts.filter(func(r): return str(r.get("pack", "builtin")) != "builtin")
+	if not packed.is_empty():
+		if packed.size() != recipes.parts.size() or append:
+			push_error("带 pack 的配方要单独一份、不用 --append")
+			quit(2)
+			return
+		_write_packs(packed)
 		return
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(PARTS_DIR))
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(THUMBS_DIR))
@@ -42,6 +54,28 @@ func _initialize() -> void:
 		printerr("ERROR: " + e)
 	print("提取完成: %d 部件, %d 错误" % [manifest_parts.size(), _errors.size()])
 	quit(1 if _errors.size() > 0 else 0)
+
+## Pack recipes: each pack's parts and manifest under PACKS_DIR/<pack>/, the builtin manifest untouched.
+func _write_packs(recipes: Array) -> void:
+	var by_pack := {}
+	for recipe in recipes:
+		var pack := str(recipe.pack)
+		if not by_pack.has(pack): by_pack[pack] = []
+		var entry = _process_part(recipe)
+		if entry != null:
+			by_pack[pack].append(entry)
+	for pack in by_pack:
+		var f := FileAccess.open(pack_manifest_path(pack), FileAccess.WRITE)
+		f.store_string(JSON.stringify({"version": 1, "pack": pack, "parts": by_pack[pack]}, "\t"))
+		f.close()
+	for e in _errors:
+		printerr("ERROR: " + e)
+	var added: int = by_pack.values().reduce(func(n, a): return n + a.size(), 0)
+	print("提取完成: %d 包 %d 部件, %d 错误" % [by_pack.size(), added, _errors.size()])
+	quit(1 if _errors.size() > 0 else 0)
+
+static func pack_manifest_path(pack: String) -> String:
+	return "%s/%s/parts_manifest.json" % [PACKS_DIR, pack]
 
 ## --append: extract only the new ids and insert their entries into the manifest text.
 func _append(recipes: Dictionary) -> void:
@@ -99,6 +133,9 @@ static func append_entries(text: String, entries: Array) -> String:
 
 func _process_part(recipe: Dictionary):
 	var id: String = recipe.id
+	var pack := str(recipe.get("pack", "builtin"))
+	var parts_dir := PARTS_DIR if pack == "builtin" else "%s/%s/parts" % [PACKS_DIR, pack]
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(parts_dir))
 	var scene_res = load(String(recipe.fbx))
 	if scene_res == null or not (scene_res is PackedScene):
 		_errors.append("%s: FBX 未导入或加载失败 %s" % [id, recipe.fbx])
@@ -126,9 +163,9 @@ func _process_part(recipe: Dictionary):
 			mesh.surface_set_material(s, materials[mini(s, materials.size() - 1)])
 		def.mesh = mesh
 		def.skin = mi.skin.duplicate(true) if mi.skin else null
-		res_path = "%s/%s.res" % [PARTS_DIR, id]
+		res_path = "%s/%s.res" % [parts_dir, id]
 	else:
-		var scene_path := "%s/%s_scene.tscn" % [PARTS_DIR, id]
+		var scene_path := "%s/%s_scene.tscn" % [parts_dir, id]
 		var root := _build_socket_scene(inst, materials, int(recipe.get("tier", 0)), mesh_name, id)
 		if root == null:
 			_errors.append("%s: socket FBX 内没有网格" % id)
@@ -144,15 +181,15 @@ func _process_part(recipe: Dictionary):
 			def.offset_pos = _v3(off.pos)
 			def.offset_rot_deg = _v3(off.rot)
 			def.offset_scale = _v3(off.scale, Vector3.ONE)
-		res_path = "%s/%s.res" % [PARTS_DIR, id]
+		res_path = "%s/%s.res" % [parts_dir, id]
 	inst.free()
 	var err := ResourceSaver.save(def, res_path, ResourceSaver.FLAG_COMPRESS)
 	if err != OK:
 		_errors.append("%s: 保存失败 err=%d" % [id, err])
 		return null
-	var thumb_path := _write_thumb(id, recipe.get("thumb_src"))
+	var thumb_path := _write_thumb(id, recipe.get("thumb_src")) if pack == "builtin" else ""
 	var entry := {"id": id, "slot": String(recipe.slot), "attach": def.attach, "tier": def.tier,
-		"pack": "builtin", "res": res_path, "thumb": thumb_path,
+		"pack": pack, "res": res_path, "thumb": thumb_path,
 		"unity_guid": String(recipe.get("unity_guid", ""))}
 	if typeof(recipe.get("offset")) == TYPE_DICTIONARY:
 		entry["offset"] = recipe.offset

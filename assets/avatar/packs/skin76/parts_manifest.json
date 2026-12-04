@@ -1,0 +1,151 @@
+{
+	"pack": "skin76",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack48",
+			"offset": {
+				"pos": [
+					-0.059,
+					0.665,
+					-0.054
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/backpack48.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "457206a75abd6dc4a9306463b59d678e"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth75",
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/cloth75.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fae80ebbf0ad9a8468860e3a6c5e3fff"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat88",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/hairhat88.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "70cd4073c6506c54ba82d940d7f08677"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat88_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/hairhat88_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bf00d8659754fac4fa35e040c5810065"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat88_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/hairhat88_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "050bb91e9e412fe45b7b35d97bfced58"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag6",
+			"offset": {
+				"pos": [
+					-0.0052,
+					0.1291,
+					0.1104
+				],
+				"rot": [
+					286.00305,
+					-171.74654,
+					-277.65088
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin76",
+			"res": "res://assets/avatar/packs/skin76/parts/pocketbag6.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b91ccd510e7b46447861dae2f1cbfbee"
+		}
+	],
+	"version": 1
+}

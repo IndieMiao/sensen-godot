@@ -12,3 +12,9 @@ extends Resource
 ## 因为 Unity 是左手系、Godot 是右手系，那边的四元数不能逐字照搬。
 @export var socket_offset_pos: Vector3 = Vector3.ZERO
 @export var socket_offset_rot_deg: Vector3 = Vector3.ZERO
+
+## Unity 里这个挂点就是骨骼自己的坐标系（DT_AvatarBase.prefab 里 *_socket 的局部旋转是单位四元数）：斜挎包、
+## 腰包、肩包和两只手。头部四个挂点和背饰的 *_socket 带着骨骼轴向归一化那一层旋转，其余没有，所以部件
+## 自身的偏移是在原始骨骼系里写的。为 true 时 assembler 不做轴向归一化（SEN-C-429：不然 messengerBag17
+## 这种挂点斜挎包会横着戳出去）。
+@export var bone_axes: bool = false
