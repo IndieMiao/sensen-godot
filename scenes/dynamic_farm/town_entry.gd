@@ -10,6 +10,10 @@ extends Control
 ## C-232 (0.4.7): the same pin and card for the Aquatic Park pier (`pier()`, P0's coast pond glyph; Go opens
 ## parcel_pier.tscn). The owner's "no place icons on the map" (C-103#17) stays: each pin is a fixed 3D space's entry, not a
 ## POI. Each entry keeps its own place in `lat` / `lon`, its glyph and copy; the constants below stay Washington Square's.
+## C-438 (SEN-C-431; LOCK-19 增补, the owner's Q-698): the same pin and card for the North Beach Pizzeria (`pizzeria()`,
+## SEN-C-436's glyph; Go opens parcel_pizzeria.tscn), the sixth outpost. Its map hides it below the rules' farm level
+## (`pizza.min_level`), and where its pin and Washington Square's would overlap on screen it gives way (`yields_to`,
+## C-431#19: the Travel Post shows first).
 signal go_requested
 signal card_changed(open: bool)
 
@@ -27,6 +31,12 @@ const GO := "Go"
 ## Copy as PM finalised it on C-232#28 (C-45): the title only, no subtitle.
 const PIER := {"lat": 37.8066, "lon": -122.4242, "icon": "res://assets/p0/icons/pond_coast.svg", "short": "Aquatic Park",
 	"title": "Aquatic Park Pier", "subtitle": "", "node": "AquaticPark"}
+## C-438: the North Beach Pizzeria on Columbus Ave, south-east of Washington Square (PM on C-431#19: Columbus Ave, about
+## 37.7993, -122.4079). Copy as PM finalised it on SEN-C-438#15 (C-45): the short name and the title, no subtitle.
+const PIZZERIA := {"lat": 37.7993, "lon": -122.4079, "icon": "res://assets/p0/icons/north_beach_pizzeria.svg",
+	"short": "Pizzeria", "title": "North Beach Pizzeria", "subtitle": "", "node": "NorthBeachPizzeria"}
+## The scene node's name by entry (tests and the map find them by it).
+const ENTRY_NAMES := {"WashingtonSquare": "TownEntry", "AquaticPark": "PierEntry", "NorthBeachPizzeria": "PizzeriaEntry"}
 ## The pin's name is shown whole (C-145; C-115#62): "Washington Square" is wider than a map pin's usual 96 px short name.
 ## Only the width changes, not the copy or its style.
 const NAME_MAX_W := 160.0
@@ -53,6 +63,8 @@ var _safe_bottom := 0.0
 ## C-188's trip (map_travel.gd): the pin floats up this much while the avatar walks to it (T-07).
 var travel_lift := 0.0
 var _travel_pop := 1.0
+## C-438: the entry this pin gives way to: hidden while the two pins would overlap on screen (null: never).
+var yields_to: Control
 
 ## C-232: the pier's entry (same pin, card and Go; its own place and copy).
 static func pier() -> Control:
@@ -66,8 +78,23 @@ static func pier() -> Control:
 	e.node_name = str(PIER.node)
 	return e
 
+## C-438: the North Beach Pizzeria's entry (same pin, card and Go; its own place and copy).
+static func pizzeria() -> Control:
+	return of(PIZZERIA)
+
+static func of(spec: Dictionary) -> Control:
+	var e: Control = load("res://scenes/dynamic_farm/town_entry.gd").new()
+	e.lat = float(spec.lat)
+	e.lon = float(spec.lon)
+	e.icon_path = str(spec.icon)
+	e.short_name = str(spec.short)
+	e.title = str(spec.title)
+	e.subtitle = str(spec.subtitle)
+	e.node_name = str(spec.node)
+	return e
+
 func _ready() -> void:
-	name = "TownEntry" if node_name == "WashingtonSquare" else "PierEntry"
+	name = str(ENTRY_NAMES.get(node_name, node_name + "Entry"))
 	theme = UiKit.theme()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -84,8 +111,20 @@ func _process(_dt: float) -> void:
 func place() -> void:
 	if pin == null: return
 	var at := screen_point()
-	pin.visible = visible and at != Vector2.INF and Rect2(Vector2.ZERO, size).grow(UiMapDestination.DISC).has_point(at)
+	pin.visible = visible and at != Vector2.INF and Rect2(Vector2.ZERO, size).grow(UiMapDestination.DISC).has_point(at) \
+		and not gives_way(at)
 	if pin.visible: pin.position = at - pin.anchor_offset() - Vector2(0, travel_lift)
+
+## C-438: whether this pin gives way at `at` (its screen point) to `yields_to`'s, shown with its footprint overlapping.
+func gives_way(at: Vector2) -> bool:
+	if yields_to == null or not yields_to.visible or yields_to.pin == null: return false
+	var other: Vector2 = yields_to.screen_point()
+	if other == Vector2.INF: return false
+	var mine := pin.footprint()
+	mine.position += at
+	var theirs: Rect2 = yields_to.pin.footprint()
+	theirs.position += other
+	return mine.intersects(theirs)
 
 func screen_point() -> Vector2:
 	if camera == null or not camera.has_method("geo_screen"): return Vector2.INF

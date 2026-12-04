@@ -114,11 +114,14 @@ static func room_seats() -> Array:
 		if r is Dictionary and str(r.get("id", "")) == ROOM_ID and r.get("seats") is Array: return (r.seats as Array).duplicate()
 	return []
 
-## The kit's anchors, then this room's seats (SEAT_ANCHORS) beside them.
+## The room's own seats file (SEAT_ANCHORS; C-438: the pizzeria has none, "").
+func seat_anchors() -> String: return SEAT_ANCHORS
+
+## The kit's anchors, then this room's seats (seat_anchors()) beside them.
 func _build_anchors() -> void:
 	super._build_anchors()
 	var holder := room.get_node("Anchors") as Node3D
-	for a in P0RoomAnchors.read_json(SEAT_ANCHORS).get("anchors", []):
+	for a in P0RoomAnchors.read_json(seat_anchors()).get("anchors", []):
 		var m := Marker3D.new()
 		m.name = str(a.name)
 		m.position = P0RoomAnchors.vec(a.get("position"))
