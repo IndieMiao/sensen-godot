@@ -1,0 +1,156 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/RoomShell.glb" id="RoomShell"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/Pantry.glb" id="Pantry"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/BrickOven.glb" id="BrickOven"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/Firelight.glb" id="Firelight"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/OrderCounter.glb" id="OrderCounter"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/PrepBench.glb" id="PrepBench"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/WindowGarden.glb" id="WindowGarden"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/DoorMat.glb" id="DoorMat"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/BasilTub.glb" id="BasilTub"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/Shopkeeper.glb" id="Shopkeeper"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/StaffStep.glb" id="StaffStep"]
+[ext_resource type="PackedScene" path="res://assets/rooms/north_beach_pizzeria/SillLamp.glb" id="SillLamp"]
+
+[sub_resource type="BoxShape3D" id="StaffStepBox"]
+size = Vector3(1.25, 0.38, 0.87)
+
+[sub_resource type="BoxShape3D" id="FloorBox"]
+size = Vector3(6.15, 0.23, 4.9)
+
+[sub_resource type="BoxShape3D" id="RearWallBox"]
+size = Vector3(6.1, 3.05, 0.2)
+
+[sub_resource type="BoxShape3D" id="WindowWallBox"]
+size = Vector3(0.21, 3.06, 4.66)
+
+[sub_resource type="BoxShape3D" id="OrderCounterBox"]
+size = Vector3(2.47, 0.88, 0.85)
+
+[sub_resource type="BoxShape3D" id="PrepBenchBox"]
+size = Vector3(1.84, 1.02, 0.95)
+
+[sub_resource type="BoxShape3D" id="OvenBox"]
+size = Vector3(2.02, 2.1, 1.54)
+
+[sub_resource type="BoxShape3D" id="DresserBox"]
+size = Vector3(2.54, 2.5, 0.59)
+
+[sub_resource type="BoxShape3D" id="BasilTubBox"]
+size = Vector3(0.53, 0.52, 0.53)
+
+[sub_resource type="BoxShape3D" id="OpenFrontEdgeBox"]
+size = Vector3(6.17, 0.4, 0.09)
+
+[sub_resource type="BoxShape3D" id="OpenRightEdgeBox"]
+size = Vector3(0.09, 0.4, 4.92)
+
+[node name="NorthBeachPizzeria" type="Node3D"]
+
+[node name="RoomShell" parent="." instance=ExtResource("RoomShell")]
+position = Vector3(0, 0, 0)
+
+[node name="Pantry" parent="." instance=ExtResource("Pantry")]
+position = Vector3(-1.44, 0, -1.99)
+
+[node name="BrickOven" parent="." instance=ExtResource("BrickOven")]
+position = Vector3(1.44, 0, -1.57)
+
+[node name="Firelight" parent="." instance=ExtResource("Firelight")]
+position = Vector3(1.44, 1.12, -1.16)
+
+[node name="OrderCounter" parent="." instance=ExtResource("OrderCounter")]
+position = Vector3(-1.06, 0, -0.09)
+
+[node name="PrepBench" parent="." instance=ExtResource("PrepBench")]
+position = Vector3(1.84, 0, 0.05)
+
+[node name="WindowGarden" parent="." instance=ExtResource("WindowGarden")]
+position = Vector3(-2.74, 1.093, -0.55)
+
+[node name="DoorMat" parent="." instance=ExtResource("DoorMat")]
+position = Vector3(-0.06, 0, 1.68)
+
+[node name="BasilTub" parent="." instance=ExtResource("BasilTub")]
+position = Vector3(-2.42, 0, 0.75)
+
+[node name="Shopkeeper" parent="." instance=ExtResource("Shopkeeper")]
+position = Vector3(-0.84, 0.396, -0.6)
+
+[node name="StaffStep" parent="." instance=ExtResource("StaffStep")]
+position = Vector3(-0.84, 0, -0.79)
+
+[node name="SillLamp" parent="." instance=ExtResource("SillLamp")]
+position = Vector3(-2.81, 0, 0.99)
+
+[node name="HearthLight" type="OmniLight3D" parent="BrickOven"]
+position = Vector3(0, 1.42, 0.87)
+light_color = Color(1, 0.57, 0.22, 1)
+light_energy = 0.78
+omni_range = 1.52
+omni_attenuation = 1.55
+
+[node name="Fixtures" type="StaticBody3D" parent="."]
+
+[node name="StaffStep" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(-0.84, 0.19, -0.79)
+shape = SubResource("StaffStepBox")
+
+[node name="Floor" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(0, -0.086, 0)
+shape = SubResource("FloorBox")
+
+[node name="RearWall" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(0, 1.52, -2.34)
+shape = SubResource("RearWallBox")
+
+[node name="WindowWall" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(-2.94, 1.53, -0.09)
+shape = SubResource("WindowWallBox")
+
+[node name="OrderCounter" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(-1.06, 0.45, -0.09)
+shape = SubResource("OrderCounterBox")
+
+[node name="PrepBench" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(1.84, 0.52, 0.05)
+shape = SubResource("PrepBenchBox")
+
+[node name="Oven" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(1.44, 1.06, -1.57)
+shape = SubResource("OvenBox")
+
+[node name="Dresser" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(-1.44, 1.25, -1.89)
+shape = SubResource("DresserBox")
+
+[node name="BasilTub" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(-2.42, 0.28, 0.75)
+shape = SubResource("BasilTubBox")
+
+[node name="OpenFrontEdge" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(0, 0.22, 2.46)
+shape = SubResource("OpenFrontEdgeBox")
+
+[node name="OpenRightEdge" type="CollisionShape3D" parent="Fixtures"]
+position = Vector3(3.09, 0.22, 0)
+shape = SubResource("OpenRightEdgeBox")
+
+[node name="PlayerSpawn" type="Marker3D" parent="."]
+position = Vector3(0, 0.04, 1.47)
+
+[node name="ExitPoint" type="Marker3D" parent="."]
+position = Vector3(0, 0.04, 2.06)
+
+[node name="OrderPoint" type="Marker3D" parent="."]
+position = Vector3(-0.84, 0.04, 0.68)
+
+[node name="DialogueAnchor" type="Marker3D" parent="Shopkeeper"]
+position = Vector3(0, 1.89, 0)
+
+[node name="OvenMouth" type="Marker3D" parent="BrickOven"]
+position = Vector3(0, 1.3, 0.82)
+
+[node name="PizzaBoard" type="Marker3D" parent="PrepBench"]
+position = Vector3(-0.3, 1.15, 0.11)

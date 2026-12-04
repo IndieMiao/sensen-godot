@@ -1,0 +1,36 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/north_beach_pizzeria/north_beach_pizzeria.tscn" id="1"]
+
+[sub_resource type="Environment" id="RoomDaylight"]
+background_mode = 1
+background_color = Color(0.77, 0.815, 0.75, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.87, 0.925, 1.0, 1)
+ambient_light_energy = 0.50
+reflected_light_source = 1
+
+[node name="PizzeriaPresentation" type="Node3D"]
+
+[node name="Daylight" type="WorldEnvironment" parent="."]
+environment = SubResource("RoomDaylight")
+
+[node name="WindowLight" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-48, 8, 0)
+light_color = Color(1, 0.941, 0.878, 1)
+light_energy = 0.85
+shadow_enabled = true
+directional_shadow_mode = 0
+directional_shadow_max_distance = 24.0
+directional_shadow_blend_splits = false
+
+[node name="Art" parent="." instance=ExtResource("1")]
+
+[node name="RoomCamera" type="Camera3D" parent="."]
+projection = 1
+keep_aspect = 0
+size = 8.2
+near = 0.1
+far = 40.0
+position = Vector3(4.02, 5.47, 8.0)
+rotation_degrees = Vector3(-25.65, 26.7, 0)
