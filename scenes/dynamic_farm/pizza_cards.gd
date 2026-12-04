@@ -216,10 +216,12 @@ class ResultCard extends Sheet:
 		next.unavailable_pressed.connect(func(_r): next_pressed.emit())
 		keys.add_child(next)
 		# The call's Energy beside the words (R-5: Next customer ⚡8), the key's label moved left to make room.
-		next.label = LINES.next + "          "
+		next.label = LINES.next + "        "
 		var cost := Art.energy_chip(call_energy)
 		next.add_child(cost)
-		next.resized.connect(func(): cost.position = Vector2(next.size.x - cost.size.x - 14, (next.size.y - 18.0) * 0.5))
+		var place := func(): cost.position = Vector2(next.size.x - cost.get_combined_minimum_size().x - 16, (next.size.y - 18.0) * 0.5)
+		next.resized.connect(place)
+		cost.ready.connect(place)
 	func _part_row(k: String, v: float) -> PanelContainer:
 		var p := PanelContainer.new()
 		p.name = "Part_" + k
