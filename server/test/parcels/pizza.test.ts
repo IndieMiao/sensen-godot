@@ -80,7 +80,8 @@ describe('dynamic_farm.json pizza (SEN-Q-697)', () => {
     // 分数线、掉落率照方案 3.2；没有每天金币上限这一项（体力就是上限）。
     expect(p.tiers.map(t => [t[1], t[3]])).toEqual([[90, 0.25], [72, 0.1], [45, 0], [0, 0]]);
     expect(Object.keys(p)).not.toContain('daily_coins');
-    expect(p.steps).toEqual(['toppings', 'sauce', 'cheese', 'bake']);
+    // SEN-C-440 打开切块、装盒（权重 10、5，方案 1.6 节）。
+    expect(p.steps).toEqual(['toppings', 'sauce', 'cheese', 'bake', 'slices', 'box']);
   });
 
   it('refuses out-of-bounds pizza rules at startup; a file without pizza has no shop', () => {
@@ -142,19 +143,35 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697)', () => {
     const o = order();
     const right = perfect(o);
     expect(serveWith(o, right).pizza!.last).toMatchObject({ result: 'served', score: 100, tier: 'perfect', coins: 26, tip: 0 });
-    // 烤差一次：(35 + 15 + 15 + 20 × 0.4) / 85 = 86 分，满意。
+    // 烤差一次：35 + 15 + 15 + 20 × 0.4 + 10 + 5 = 88 分，满意。
     const great = { ...right, bakes: right.bakes.slice(0, 1), t: { ...right.t } };
-    expect(serveWith(o, great).pizza!.last).toMatchObject({ score: 86, tier: 'great', coins: 18 });
-    // 没芝士、只烤 0 次不行……烤 4 次（差 2）、芝士没撒：(35 + 15) / 85 = 59 分，一般。
+    expect(serveWith(o, great).pizza!.last).toMatchObject({ score: 88, tier: 'great', coins: 18 });
+    // 没芝士、只烤 0 次不行……烤 4 次（差 2）、芝士没撒：35 + 15 + 10 + 5 = 65 分，一般。
     const okayBakes: [number, number][] = [[1000, 5000], [5100, 9100], [9200, 13200], [13300, 17300]];
     const okay = { ...right, cheese: Array(GRID_CELLS).fill(0), bakes: okayBakes, t: { topped: 1000, served: 17400 } };
-    expect(serveWith(o, okay).pizza!.last).toMatchObject({ score: 59, tier: 'okay', coins: 10 });
-    // 什么都没放，烤 4 次：0 分，不满意。
+    expect(serveWith(o, okay).pizza!.last).toMatchObject({ score: 65, tier: 'okay', coins: 10 });
+    // 什么都没放，烤 4 次：只剩切块和装盒 15 分，不满意。
     const bad = { ...okay, sauce: Array(GRID_CELLS).fill(0), toppings: [] };
-    expect(serveWith(o, bad).pizza!.last).toMatchObject({ score: 0, tier: 'bad', coins: 4 });
+    expect(serveWith(o, bad).pizza!.last).toMatchObject({ score: 15, tier: 'bad', coins: 4 });
     const after = serveWith(o, right);
     expect(after.coins).toBe(26);
     expect(after.pizza).toMatchObject({ order: null, served: 21, perfect_streak: 1, recent: [100] });
+  });
+
+  it('slicing and boxing count on the shipped rules (SEN-C-440): a cut short 92, uneven cuts 98, an unsealed box 95, no cuts refused', () => {
+    const o = order();
+    const right = perfect(o);
+    // 少一刀：4 块（差 2 块）切块 0.2：35 + 15 + 15 + 20 + 10 × 0.2 + 5 = 92 分。
+    expect(serveWith(o, { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } }).pizza!.last)
+      .toMatchObject({ score: 92, parts: { slices: 0.2, box: 1 } });
+    // 块数对、最歪的一刀偏 13 度：均匀度一半，切块 0.8 → 98 分。
+    expect(serveWith(o, { ...right, cuts: [0, 60, 146] }).pizza!.last).toMatchObject({ score: 98, parts: { slices: 0.8 } });
+    // 没封盒，或装进的块数和切出的不一样：装盒 0 → 95 分。
+    expect(serveWith(o, { ...right, box: { slices: 6, sealed: false } }).pizza!.last).toMatchObject({ score: 95, parts: { box: 0 } });
+    expect(serveWith(o, { ...right, box: { slices: 4, sealed: true } }).pizza!.last).toMatchObject({ score: 95, parts: { box: 0 } });
+    // 开了切块、装盒以后，不交切线或装盒就拒收。
+    expect(apply(withOrder(o), [serve(o, { ...right, cuts: undefined })], serveAt(o))).toMatchObject({ ok: false, code: 'PIZZA_INPUT', detail: { reason: 'bad_cut' } });
+    expect(apply(withOrder(o), [serve(o, { ...right, box: undefined })], serveAt(o))).toMatchObject({ ok: false, code: 'PIZZA_INPUT', detail: { reason: 'bad_box' } });
   });
 
   it('personality moves the tier lines and multiplies coins; picky needs 95, easygoing 85; the critic doubles', () => {
@@ -163,7 +180,7 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697)', () => {
     expect(tierLines(p, order({ critic: true }))).toEqual([98, 80, 53, 0]);
     const o = order();
     const right = perfect(o);
-    const great = { ...right, bakes: right.bakes.slice(0, 1) }; // 86 分
+    const great = { ...right, bakes: right.bakes.slice(0, 1) }; // 88 分
     expect(serveWith(order({ personality: 'picky' }), right).pizza!.last).toMatchObject({ tier: 'perfect', coins: 33 }); // 26 × 1.25 = 32.5
     expect(serveWith(order({ personality: 'easygoing' }), great).pizza!.last).toMatchObject({ tier: 'perfect', coins: 26 });
     expect(serveWith(order({ personality: 'generous' }), great).pizza!.last).toMatchObject({ tier: 'great', coins: 25 }); // 18 × 1.4
@@ -279,18 +296,18 @@ describe('pizza_serve: replay and cheating', () => {
     expect(apply(withOrder(o), [{ ...serve(o, right), order_id: 4 } as FarmCommand], serveAt(o))).toMatchObject({ ok: false, code: 'ORDER_MISMATCH' });
   });
 
-  it('serving before 8 s + 4 s per bake on the server clock is TOO_FAST, whatever the client times say', () => {
+  it('serving before 8 s + 4 s per bake + 2 s for slicing on the server clock is TOO_FAST, whatever the client times say', () => {
     const o = order();
     const right = perfect(o);
-    expect(apply(withOrder(o), [serve(o, right)], o.at + 15_999)).toMatchObject({ ok: false, code: 'TOO_FAST', detail: { min_ms: 16_000 } });
-    expect(apply(withOrder(o), [serve(o, right)], o.at + 16_000).ok).toBe(true);
+    expect(apply(withOrder(o), [serve(o, right)], o.at + 17_999)).toMatchObject({ ok: false, code: 'TOO_FAST', detail: { min_ms: 18_000 } });
+    expect(apply(withOrder(o), [serve(o, right)], o.at + 18_000).ok).toBe(true);
   });
 
   it('client-sent score, tier or coins are ignored', () => {
     const o = order();
     const cmds = parseFarmCommands([{ type: 'pizza_serve', order_id: o.id, pizza: { ...perfect(o), sauce: Array(GRID_CELLS).fill(0), score: 100, tier: 'perfect', coins: 999 } }])!;
     const last = run(withOrder(o), cmds, serveAt(o), NO_LUCK).pizza!.last;
-    expect(last).toMatchObject({ score: 82, tier: 'great', coins: 18 });
+    expect(last).toMatchObject({ score: 85, tier: 'great', coins: 18 });
   });
 
   it('PIZZA_INPUT reasons', () => {

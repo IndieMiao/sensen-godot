@@ -682,7 +682,7 @@
     "bake_ms": 4000,
     "min_serve_base_ms": 8000,
     "slice_extra_ms": 2000,
-    "steps": ["toppings", "sauce", "cheese", "bake"],
+    "steps": ["toppings", "sauce", "cheese", "bake", "slices", "box"],
     "weights": { "toppings": 35, "sauce": 15, "cheese": 15, "bake": 20, "slices": 10, "box": 5 },
     "tiers": [["perfect", 90, 26, 0.25], ["great", 72, 18, 0.10], ["okay", 45, 10, 0], ["bad", 0, 4, 0]],
     "perfect_cap": 98,

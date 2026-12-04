@@ -1,8 +1,10 @@
 extends RefCounted
-## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§4), drawn with the UI v3 tokens over SEN-C-441's
+## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§6), drawn with the UI v3 tokens over SEN-C-441's
 ## art: the bench objects that act as buttons (Tool), the ingredient trays with their badges (Tray), the order ticket
-## (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the offline mark
-## (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays them out.
+## (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the cutting goal
+## and the box's card with its lid arrow (SliceGoal, BoxCard, LidArrow; SEN-C-440), a cut's finger trail (Trail), the
+## offline mark (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays
+## them out.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
@@ -330,6 +332,162 @@ class Heat extends Control:
 				var t := str(i + 1)
 				draw_string(f, c + Vector2(-f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x * 0.5, 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 				if i < done: Art.tick(self, c + Vector2(13, 13), 7.0, UiTokens.COLOR_ACTION_PRIMARY)
+
+## The cutting board's goal (C-435 §5, S04; SEN-C-440): the paper card with the cutter, the slices the order wants
+## (`6 slices`, a half and half order's `3 on each side` under it), and below it the count so far (`2 / 6`): dark glass
+## while short, lime with a tick when right, orange when cut past it.
+class SliceGoal extends Control:
+	var want := 6
+	var count := 0: set = set_count
+	var _card: PanelContainer
+	var _pill: Control
+	func _init(title: String, each_side: String, want_: int) -> void:
+		name = "SliceGoal"
+		want = want_
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_card = PanelContainer.new()
+		_card.name = "Card"
+		_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var b := Art.paper()
+		b.set_content_margin_all(10)
+		b.content_margin_right = 16
+		b.content_margin_bottom = 14
+		_card.add_theme_stylebox_override(&"panel", b)
+		add_child(_card)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override(&"separation", 8)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_card.add_child(row)
+		var icon := UiKit.icon(Art.art("cutter"), 32)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(icon)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override(&"separation", 0)
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(col)
+		var t := UiKit.label(title, UiTokens.STYLE_TYPE_TITLE)
+		t.name = "Title"
+		col.add_child(t)
+		if each_side != "":
+			var c := UiKit.label(each_side, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+			c.name = "EachSide"
+			col.add_child(c)
+		_pill = Control.new()
+		_pill.name = "Count"
+		_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pill.draw.connect(_draw_pill)
+		add_child(_pill)
+		_fit.call_deferred()
+	func set_count(v: int) -> void:
+		count = v
+		if _pill != null: _fit()
+	## The count's words (only numbers, C-440#9).
+	func text() -> String: return "%d / %d" % [count, want]
+	func _fit() -> void:
+		_card.reset_size()
+		_card.size = _card.get_combined_minimum_size()
+		var f := UiKit.font(&"extrabold")
+		var w := f.get_string_size(text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 24.0 + (18.0 if count == want else 0.0)
+		_pill.size = Vector2(w, 24)
+		_pill.position = Vector2(14, _card.size.y - 10)
+		custom_minimum_size = Vector2(_card.size.x, _pill.position.y + _pill.size.y)
+		size = custom_minimum_size
+		_pill.queue_redraw()
+	func _draw_pill() -> void:
+		var right := count == want
+		var bg := UiTokens.COLOR_ACTION_PRIMARY if right else Art.OFF if count > want else UiTokens.COLOR_GLASS_FILL_STRONG
+		_pill.draw_style_box(UiStyleBox.make(bg, 12.0), Rect2(Vector2.ZERO, _pill.size))
+		var f := UiKit.font(&"extrabold")
+		_pill.draw_string(f, Vector2(12, 17), text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
+		if right: Art.tick(_pill, Vector2(_pill.size.x - 15, 12), 7.0, UiTokens.COLOR_STATUS_READY)
+
+## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box, `6 / 6 slices` and `Ready to seal`; with
+## the slices short of or past the order the warm orange face and the `!` instead of the tick (not a stop).
+class BoxCard extends PanelContainer:
+	func _init(right: bool, slices_text: String, ready_text: String) -> void:
+		name = "BoxCard"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT if right else Color("FBE3D6"), UiTokens.RADIUS_CELL,
+			UiTokens.COLOR_ACTION_PRIMARY if right else Art.OFF, 1.5).with_margins(12, 8, 18, 8)
+		add_theme_stylebox_override(&"panel", b)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override(&"separation", 10)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(row)
+		var mark := Control.new()
+		mark.name = "Mark"
+		mark.custom_minimum_size = Vector2(40, 40)
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.draw.connect(func():
+			var box := Art.art("handoff_box")
+			if box != null: mark.draw_texture_rect(box, Rect2(Vector2(0, 4), Vector2(36, 36)), false)
+			if right: Art.tick(mark, Vector2(32, 32), 8.0, UiTokens.COLOR_STATUS_READY)
+			else: Art.bang(mark, Vector2(32, 32), 8.0))
+		row.add_child(mark)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override(&"separation", 0)
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(col)
+		var l := UiKit.label(slices_text, UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_STATUS_READY if right else Color("A4472B"))
+		l.name = "Slices"
+		col.add_child(l)
+		var c := UiKit.label(ready_text, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
+		c.name = "Ready"
+		col.add_child(c)
+
+## The bent arrow over the open lid (C-435 §6): a swipe down closes it.
+class LidArrow extends Control:
+	func _init() -> void:
+		name = "LidArrow"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(72, 44)
+		size = custom_minimum_size
+	func _draw() -> void:
+		var ink := UiTokens.COLOR_ACTION_PRIMARY
+		var pts := PackedVector2Array()
+		for k in 17:
+			var a := PI * 1.1 + PI * 0.75 * k / 16.0
+			pts.append(Vector2(36, 44) + Vector2.from_angle(a) * 32.0)
+		draw_polyline(pts, Color(0, 0, 0, 0.18), 9.0, true)
+		draw_polyline(pts, ink, 6.0, true)
+		var tip := pts[pts.size() - 1]
+		var along := (tip - pts[pts.size() - 2]).normalized()
+		var side := Vector2(-along.y, along.x)
+		draw_colored_polygon(PackedVector2Array([tip + along * 10.0, tip + side * 8.0, tip - side * 8.0]), ink)
+
+## A finger's trail over the pizza while it cuts (C-435 §1.4: white 0.5, 10 wide, round ends; it fades in 200 ms) and
+## the miss: the trail flashes red for 120 ms (§5: a swipe that did not cross the pizza).
+class Trail extends Control:
+	var points := PackedVector2Array()
+	var tint := Color(1, 1, 1, 0.5)
+	func _init() -> void:
+		name = "Trail"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	func start(at: Vector2) -> void:
+		points = PackedVector2Array([at])
+		tint = Color(1, 1, 1, 0.5)
+		modulate.a = 1.0
+		visible = true
+		queue_redraw()
+	func extend(at: Vector2) -> void:
+		points.append(at)
+		queue_redraw()
+	## The trail goes: faded (a cut) or red first (a miss).
+	func finish(missed: bool) -> void:
+		var tw := create_tween()
+		if missed:
+			tint = Color(Art.OFF, 0.85)
+			queue_redraw()
+			tw.tween_interval(0.12)
+		tw.tween_property(self, "modulate:a", 0.0, 0.2)
+		tw.tween_callback(func(): visible = false)
+	func _draw() -> void:
+		if points.size() < 2: return
+		draw_polyline(points, tint, 10.0, true)
+		draw_circle(points[0], 5.0, tint)
+		draw_circle(points[points.size() - 1], 5.0, tint)
 
 ## The offline mark beside the Energy capsule (P-H5): glass disc, the cloud with its line through. No words.
 class Offline extends Control:

@@ -17,7 +17,8 @@ const LINES := {
 	"continue": "Continue", "let_go": "Let customer go", "left_shop": "Customer left",
 }
 const TIER_COLORS := {"perfect": Color("F0C33C"), "great": Color("94C242"), "okay": Color("E3B341"), "bad": Color("D98A78")}
-const PART_ICONS := {"toppings": "pepperoni", "sauce": "tomato_brush", "cheese": "mozzarella", "bake": "fire_button"}
+const PART_ICONS := {"toppings": "pepperoni", "sauce": "tomato_brush", "cheese": "mozzarella", "bake": "fire_button",
+	"slices": "cutter", "box": "handoff_box"}
 
 ## The order slip: the paper card with its warm foot.
 class Slip extends PanelContainer:
@@ -41,8 +42,9 @@ class Tag extends Control:
 		draw_style_box(UiStyleBox.make(Art.TAG_RED, 5.0), Rect2(Vector2.ZERO, size))
 		draw_string(UiKit.font(&"extrabold"), Vector2(8, 15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
-## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip,
-## the personality's tag (C-431#19) and, for a hurried customer, the patience bar along its foot (O-7).
+## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip
+## and, when the rules slice (SEN-C-440), the slices chip; the personality's tag (C-431#19) and, for a hurried customer,
+## the patience bar along its foot (O-7).
 class OrderCard extends Control:
 	signal tapped
 	var order := {}
@@ -96,6 +98,10 @@ class OrderCard extends Control:
 		var bakes := Art.pill(Shop.bakes_text(int(order.get("bake", 2))), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
 		bakes.name = "Bakes"
 		chips.add_child(bakes)
+		if Shop.slicing(r):
+			var slices := Art.pill(Shop.slices_text(Shop.slices_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("cutter"))
+			slices.name = "Slices"
+			chips.add_child(slices)
 		_bar = Control.new()
 		_bar.name = "Patience"
 		_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
