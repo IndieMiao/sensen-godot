@@ -41,6 +41,8 @@ INVENTORY = [
      '.godot/exported/133200997/export-aa-dynamic_farm_map.scn', 300, 200),
     ('其它·脚本/场景/数据', 'modules/ui/localization.gdc', 'modules/ui/localization.gdc', 50, 40),
     ('其它·地标岛', 'assets/landmarks/griffith/dome.glb', '.godot/imported/dome.glb-9.scn', 7000, 6000),
+    ('其它·脚本/场景/数据', 'modules/avatar/assembly/assembler.gdc', 'modules/avatar/assembly/assembler.gdc', 70, 60),
+    ('农场建筑和场景', 'assets/farm/data/yard.json', 'assets/farm/data/yard.json', 90, 30),
 ]
 
 
@@ -95,7 +97,11 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(dirs['assets/landmarks/griffith']['verdict'], 'excludable')
         self.assertEqual(dirs['scenes/dynamic_farm']['verdict'], 'keep')  # an exported scene, mapped by its remap
         self.assertEqual(dirs['modules/ui']['verdict'], 'keep')  # a compiled script
+        # Only scripts or raw data, none loaded: a script loaded by another script and FileAccess reads leave no line.
+        self.assertEqual(dirs['modules/avatar/assembly']['verdict'], 'unseen')
+        self.assertEqual(dirs['assets/farm/data']['verdict'], 'unseen')
         summary = json.loads((out / 'summary.json').read_text())
+        self.assertEqual(summary['unseen_directories'], 2)
         self.assertEqual(summary['excludable_directories'], 2)
         self.assertEqual(summary['excludable_raw_bytes'], 12000)
         self.assertEqual(summary['starts'], 2)

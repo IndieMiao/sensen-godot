@@ -14,7 +14,9 @@ Writes into the new directory OUT:
   dirs.csv         per directory of the inventory: entries/bytes, used entries/bytes, verdict
   summary.json     counts
 A directory is `excludable` only if none of its entries was loaded in any of the walks; the walks only cover what
-was done in them, so the verdict is evidence for the slimming card, not a proof.
+was done in them, so the verdict is evidence for the slimming card, not a proof. A directory holding only files the
+trace cannot see (scripts, which other scripts load through GDScript's own cache, and raw data read with FileAccess)
+is `unseen` when none was loaded: the trace says nothing about it either way.
 """
 import argparse
 import csv
@@ -27,6 +29,8 @@ import zipfile
 LINE = re.compile(r'LOAD_TRACE (\d+) (\d+) (res://.*?)(?: ([A-Za-z_][A-Za-z0-9_]*))?\s*$')
 PATH_KEY = re.compile(r'^path(?:\.\w+)?="(res://[^"]+)"\s*$', re.M)
 IMPORT_DEST = re.compile(r'^dest_files=\[(.*)\]\s*$', re.M)
+# Files the trace cannot see: scripts loaded by other scripts (GDScript's cache, not the ResourceLoader) and raw data.
+UNTRACED = ('.gd', '.json', '.txt', '.md', '.dat', '.cfg', '.binary')
 
 
 def parse_traces(texts):
@@ -126,7 +130,8 @@ def directory_verdicts(rows, used, traced, mapping, depth):
         key = directory('res://' + source, depth)
         d = dirs.setdefault(key, {'directory': key, 'categories': {}, 'entries': 0, 'raw_bytes': 0,
                                   'deflate6_bytes': 0, 'used_entries': 0, 'used_raw_bytes': 0,
-                                  'used_deflate6_bytes': 0, 'used_examples': []})
+                                  'used_deflate6_bytes': 0, 'used_examples': [], 'traceable': 0})
+        d['traceable'] += not source.endswith(UNTRACED)
         raw, packed = int(row['raw_bytes']), int(row['deflate6_bytes'])
         d['categories'][row['category']] = d['categories'].get(row['category'], 0) + raw
         d['entries'] += 1
@@ -140,7 +145,7 @@ def directory_verdicts(rows, used, traced, mapping, depth):
                 d['used_examples'].append(source)
     for d in dirs.values():
         d['category'] = max(d['categories'], key=d['categories'].get)
-        d['verdict'] = 'keep' if d['used_entries'] else 'excludable'
+        d['verdict'] = 'keep' if d['used_entries'] else 'excludable' if d['traceable'] else 'unseen'
     return sorted(dirs.values(), key=lambda d: (d['category'], -d['raw_bytes']))
 
 
@@ -180,6 +185,7 @@ def main(argv=None):
                             d['deflate6_bytes'], d['used_entries'], d['used_raw_bytes'], d['used_deflate6_bytes'],
                             ' '.join(d['used_examples'])])
         summary.update(inventory_entries=len(rows), directories=len(dirs),
+                       unseen_directories=sum(d['verdict'] == 'unseen' for d in dirs),
                        excludable_directories=sum(d['verdict'] == 'excludable' for d in dirs),
                        excludable_raw_bytes=sum(d['raw_bytes'] for d in dirs if d['verdict'] == 'excludable'),
                        excludable_deflate6_bytes=sum(d['deflate6_bytes'] for d in dirs

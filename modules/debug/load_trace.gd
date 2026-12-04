@@ -2,8 +2,8 @@ extends Node
 ## C-421: the runtime load trace. When on, every path the ResourceLoader is asked about is printed once, in order, as
 ## `LOAD_TRACE <n> <ms since start> <path> [type hint]` (on Android: logcat, tag godot), so a walk through the game
 ## lists the resources it actually uses (tools/android/load_trace_report.py maps the paths back to source files).
-## Lines go to stderr (printerr), which Android logs at error level: the test vivo's log.tag=E drops godot's info
-## lines (C-289#82), and device settings are not changed for a capture.
+## Lines go to stderr (printerr), which Android logs at error level, so a phone whose log.tag lets only errors through
+## (the test vivo's is E, C-289#82) still keeps them; device settings are not changed for a capture.
 ##
 ## Off by default. On only in a package built with `build_worker_apk.sh ... --load-trace` (it stages
 ## sensen/debug/load_trace=true; the release package refuses it at staging and readback), or in a debug build started
@@ -12,9 +12,11 @@ extends Node
 ##
 ## How: a ResourceFormatLoader at the front of the list that only watches. The ResourceLoader asks every loader
 ## whether it recognizes a path before loading it; this one notes the path and always answers no, so the real loader
-## still does the loading. It sees load(), preload(), ext_resources of a scene, class_name scripts, threaded loads,
-## and also ResourceLoader.exists() probes (counted as used: conservative). Not seen: FileAccess reads of res:// files
-## (JSON data), and what loads before the first autoload (project settings' resources, the boot splash).
+## still does the loading. It sees load(), preload() of resources, ext_resources of a scene (scripts included), threaded
+## loads, and also ResourceLoader.exists() probes (counted as used: conservative). Not seen: a script another script
+## preloads or names by class_name (GDScript loads it through its own cache, not the ResourceLoader; on the C-421 walk
+## dynamic_farm.gd's preloaded modules/avatar/assembly scripts left no line), FileAccess reads of res:// files (JSON
+## data), and what loads before the first autoload (project settings' resources, the boot splash).
 ## First in [autoload], so it registers before the other autoloads' scripts are loaded.
 
 const SETTING := "sensen/debug/load_trace"
