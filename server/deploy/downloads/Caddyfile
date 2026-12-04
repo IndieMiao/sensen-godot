@@ -1,5 +1,20 @@
 {
 	auto_https disable_redirects
+	# 不保存访问者的 IP（隐私政策写了“不保存 IP 地址”，SEN-C-426）：站点里不写 log，不开访问日志；
+	# 默认日志里的错误记录会带上请求，这里删掉其中的 IP、端口和请求头（含 X-Forwarded-For）。
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>remote_ip delete
+				request>remote_port delete
+				request>client_ip delete
+				request>headers delete
+			}
+		}
+		level INFO
+	}
 }
 
 http://download-us.sensenjoy.cn {
@@ -21,6 +36,44 @@ https://download-us.sensenjoy.cn:8443 {
 		}
 		file_server
 	}
+
+	# 按需资源包（SEN-C-426），由 packs.py publish 发布，布局见 packs.md。
+	# 只放行三种文件，其它（目录、写到一半的 .part、build.json）一律 404：
+	#   <包>-<SHA-256 前 12 位>.pck、manifests/<内容版本>/manifest.json(.sig)：不可变，长缓存；
+	#   latest.json：唯一会变的文件，每次都要回源核对（ETag）。
+	# 不加 encode：file_server 直接按 Range 返回 206，断点续传的字节和原文件一致。
+	@packs path /farm/packs/*
+	handle @packs {
+		root * /srv/sensen-downloads
+		@pack_files {
+			path_regexp ^/farm/packs/[a-z0-9]+/(?:[a-z0-9][a-z0-9_-]{0,63}-[0-9a-f]{12}\.pck|manifests/[1-9][0-9]{0,9}/manifest\.json(?:\.sig)?)$
+			file
+		}
+		@pack_latest {
+			path_regexp ^/farm/packs/[a-z0-9]+/latest\.json$
+			file
+		}
+		handle @pack_files {
+			header {
+				Cache-Control "public, max-age=31536000, immutable"
+				X-Content-Type-Options nosniff
+			}
+			@binary path *.pck *.sig
+			header @binary Content-Type application/octet-stream
+			file_server
+		}
+		handle @pack_latest {
+			header {
+				Cache-Control no-cache
+				X-Content-Type-Options nosniff
+			}
+			file_server
+		}
+		handle {
+			respond "Not found" 404
+		}
+	}
+
 	handle {
 		respond "Not found" 404
 	}

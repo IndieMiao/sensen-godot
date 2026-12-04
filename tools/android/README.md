@@ -461,3 +461,4 @@ python3 tools/android/resource_packs.py verify "$TMPDIR/packs" --public-key <pub
 Without `SENSEN_PACK_SIGNING_KEY` the build stops before exporting; `--unsigned` builds without a signature for local
 checks only. Design, Godot 4.7.2 measurements (UID cache, `replace_files=false`) and the checks:
 `docs/plans/C-424.md`. Local checks: `python3 -m unittest discover -s tools/android -p test_resource_packs.py -v`.
+Publishing a signed build on the US download host (`/farm/packs/`): `server/deploy/downloads/packs.md` (SEN-C-426).

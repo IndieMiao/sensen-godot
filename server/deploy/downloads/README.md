@@ -10,6 +10,7 @@
 - `/srv/sensen-downloads` 仅保存公开 APK、`release.json`、`SHA256SUMS`，关闭目录列表；每次发布使用版本与哈希组成的新目录。
 - TCP 80 用于证书 HTTP challenge 和 HTTPS 跳转；8443 用于独立 HTTPS 下载。443 及 18443 的现有 Xray、1194 的 OpenVPN 与原 nftables 规则保持。
 - Caddy 自动申请/续期证书，开机启动；支持 Range 断点续传、明确 APK MIME/附件下载与不可变缓存。
+- 按需资源包放在 `https://download-us.sensenjoy.cn:8443/farm/packs/android/`（SEN-C-426）：文件不可变、长缓存、支持 Range；Caddy 不记访问日志，默认日志删掉请求的 IP。目录规则、启用和每次发布的步骤见 [packs.md](packs.md)。
 
 ## 当前版本
 
