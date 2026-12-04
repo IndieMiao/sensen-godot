@@ -190,6 +190,15 @@ class CraftedInputTest(unittest.TestCase):
                         packs.pck_files(path)
                     self.assertEqual(len(self.check({bad: b'{}'})), 1)
 
+    def test_a_mapping_may_end_with_the_exports_nul_only(self):
+        # SEN-C-427: Godot's export writes .import / .remap with one NUL after the text; the client reads to a NUL.
+        name = f'{PACK}/source/T_D.png.import'
+        text = art_pack()[name]
+        self.assertEqual(self.check({name: text + b'\0'}), [])
+        for bad in (text[:8] + b'\0' + text[9:] + b'\0', text + b'\0\0'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.check({name: bad}), [f'{name}: not text'])
+
     def test_redirects_must_stay_in_res(self):
         name = f'{PACK}/parts/x.tscn.remap'
         self.assertEqual(self.check({name: b'[remap]\n\npath="user://evil.scn"\n'}),

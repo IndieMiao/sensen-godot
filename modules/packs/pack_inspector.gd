@@ -179,8 +179,11 @@ static func check_files(directory: String, files: Dictionary, uid_paths: Diction
 			problems.append_array(_dependency_problems(name, info, directory, sources, uid_paths, known_uid, base_has))
 	return problems
 
+## SEN-C-427: Godot's export writes a .import or .remap file with one NUL after its text (seen in every such entry of
+## the packs build_resource_packs.sh makes); that one is no part of it. Any other NUL still makes it "not text".
 static func _mapping_problems(name: String, data: PackedByteArray, files: Dictionary) -> PackedStringArray:
 	var problems := PackedStringArray()
+	if not data.is_empty() and data[data.size() - 1] == 0: data = data.slice(0, data.size() - 1)
 	var content := data.get_string_from_utf8()
 	if content.to_utf8_buffer() != data:
 		problems.append("%s: not text" % name)
