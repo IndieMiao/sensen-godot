@@ -47,8 +47,8 @@ extends Control
 ## block between the two (one answer), `Can't visit this farm right now`, and that card offers `Preview in 3D` for
 ## VISIT_REFUSED_MS. The key shows • • • while the server answers. Back from a visit the room ended (`The visit has
 ## ended`) or refused at its door, the map says so once (parcel_visit.gd notice).
-## C-432: any other failure (a 404, a timeout, no network) stays on the map and says `Couldn't visit this farm. Please
-## try again.`; the card keeps Visit farm for another tap.
+## C-432: any other failure (a 404, a timeout, no network) stays on the map and says `Couldn't visit. Try again.`; the
+## card keeps Visit farm for another tap.
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")

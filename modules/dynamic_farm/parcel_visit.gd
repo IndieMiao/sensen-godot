@@ -11,7 +11,7 @@ extends RefCounted
 ## Every line is C-327#33's final copy (C-45). `notice` carries a line from the farm back to the map (`The visit has
 ## ended`, a refusal at the room's door): the map shows it once on its return.
 ## C-432 (SEN-C-421#69): any other failure of the view (a 404 from a server without the visits, a timeout, no network, a
-## 5xx, an answer that is not a view) says FAILED_LINE, PM's final copy on C-432#4 (C-45), in place of the generic
+## 5xx, an answer that is not a view) says FAILED_LINE, PM's final copy on C-432#21 (C-45), in place of the generic
 ## `Didn't go through · try again`.
 
 const VIEW_PATH := "/parcels/visit"
@@ -24,7 +24,7 @@ const FARM_TITLE := "%s's farm"
 const FULL_LINE := "%s's farm is full · try again later"
 const UNAVAILABLE_LINE := "Can't visit this farm right now"
 const ENDED_LINE := "The visit has ended"
-const FAILED_LINE := "Couldn't visit this farm. Please try again."
+const FAILED_LINE := "Couldn't visit. Try again."
 
 ## The line the map shows when it is back (take_notice), "" for none.
 static var notice := ""

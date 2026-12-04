@@ -124,10 +124,10 @@ func _api() -> void:
 	_check(Visit.refusal_line("VISIT_FULL", "Mia") == "Mia's farm is full · try again later"
 		and Visit.refusal_line("VISIT_UNAVAILABLE", "Mia") == "Can't visit this farm right now",
 		"the lines: full, can't visit (C-327#33)")
-	_check(Visit.refusal_line("NETWORK", "Mia") == "Couldn't visit this farm. Please try again."
-		and Visit.refusal_line("", "Mia") == "Couldn't visit this farm. Please try again."
-		and Visit.refusal_line("SCHEMA", "Mia") == "Couldn't visit this farm. Please try again.",
-		"any other failure (no network, a 404, a timeout, not a view): C-432#4's line")
+	_check(Visit.refusal_line("NETWORK", "Mia") == "Couldn't visit. Try again."
+		and Visit.refusal_line("", "Mia") == "Couldn't visit. Try again."
+		and Visit.refusal_line("SCHEMA", "Mia") == "Couldn't visit. Try again.",
+		"any other failure (no network, a 404, a timeout, not a view): C-432#21's line")
 	_check(Visit.FARM_TITLE % "Mia" == "Mia's farm" and Visit.ENDED_LINE == "The visit has ended" and Visit.VISIT_FARM == "Visit farm",
 		"the drawer's title, the end's line and the key (C-327#33)")
 	_check(Visit.owner_name(view_of("p-A", "sf-r8", farm, null)) == "Traveller h-mi", "an owner without a name: Traveller and the handle's first four")
@@ -351,10 +351,10 @@ func _map() -> void:
 		answer.now = failed
 		var asked := paths.size()
 		await page._visit()
-		_check(page._toasts.current_text() == "Couldn't visit this farm. Please try again." and selector.opened == 0
+		_check(page._toasts.current_text() == "Couldn't visit. Try again." and selector.opened == 0
 			and page._visit_key.visible and page._visit_key.text == "Visit farm" and not page._visit_key.disabled
 			and not page._open.visible and not page.refused_visit(taken) and paths.size() == asked + 1,
-			"failed (%s): the map stays, says Couldn't visit this farm. Please try again., Visit farm again" % failed.status)
+			"failed (%s): the map stays, says Couldn't visit. Try again., Visit farm again" % failed.status)
 	answer.now = {"ok": true, "status": 403, "json": {"ok": false, "code": "VISIT_UNAVAILABLE"}}
 	await page._visit()
 	_check(page._toasts.current_text() == "Can't visit this farm right now" and selector.opened == 0
