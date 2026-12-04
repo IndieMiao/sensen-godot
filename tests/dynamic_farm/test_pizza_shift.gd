@@ -343,6 +343,14 @@ func _run() -> void:
 	await _frames(4)
 	_check(page.step == "box" and page.lid_closed and page.cuts == [90.0, 30.0, 150.0] and page.bakes.size() == 2 and page._dough.is_inside_tree(),
 		"leaving at the box and Continue: the box, its lid closed, the cuts and bakes kept")
+	page.open_pause()
+	page.ask_restart()
+	await _frames(2)
+	(_find(page, "AskCard") as Node).answered.emit(false)
+	await _frames(2)
+	_check(page.paused and _find(page, "PauseLayer") != null and page.step == "box", "Start over, Cancel: back on the pause layer, the box as it was")
+	page.resume_play()
+	await _frames(2)
 	page.seal_box()
 	_check(page.sealed and page.boxed >= page.sliced and page.tools.is_empty() and not page.undo_key.visible, "Seal the box: sealed, nothing more to do here")
 	await _wait(1.2)
@@ -461,6 +469,26 @@ func _run() -> void:
 	page = await _open(store)
 	var gone := _find(page, "ResumeCard")
 	_check(gone != null and str(_find(gone, "Title").text) == "Customer left" and _find(gone, "OK") != null, "an order run out: Customer left, OK")
+	# N2: a hand-over kept from before the shift sliced (no cuts in it) is not sent: Continue takes it to be cut.
+	page.queue_free()
+	await _frames(2)
+	var old := ORDER.duplicate(true)
+	old.id = 30
+	old.at = ms - 60000
+	store.farm.pizza.order = old
+	store.farm.pizza.seq = 30
+	var served_before := store.served.size()
+	await _write_snapshot({"order_id": 30, "step": "serve", "work": {"actions": []}, "topped": 1000, "bakes": [[2000, 6200], [6300, 10500]],
+		"pending": {"sauce": [], "cheese": [], "toppings": [], "season": [], "bakes": [[2000, 6200], [6300, 10500]], "t": {"topped": 1000, "served": 11000}}})
+	page = await _open(store)
+	await _frames(4)
+	resume = _find(page, "ResumeCard")
+	_check(resume != null and store.served.size() == served_before and not store.log.slice(-2).has("pizza_serve"), "an old uncut hand-over is not sent: Continue or Let customer go")
+	resume.continue_pressed.emit()
+	await _frames(4)
+	_check(page.step == "cut" and page.pending.is_empty() and page.bakes.size() == 2, "Continue: to the cutting board with its two bakes")
+	store.farm.pizza.order = null
+	clear_snapshot_file()
 	# O: short of Energy: the Energy card, nothing sent.
 	page.close_modal()
 	page._show_counter_empty()
@@ -504,6 +532,9 @@ func _run() -> void:
 ## Every Label's text under a node.
 func _label_texts(n: Node) -> Array:
 	return n.find_children("*", "Label", true, false).map(func(l): return str(l.text))
+
+func clear_snapshot_file() -> void:
+	if FileAccess.file_exists(DIR.path_join(PARCEL + ".json")): DirAccess.remove_absolute(DIR.path_join(PARCEL + ".json"))
 
 func _write_snapshot(snap: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)

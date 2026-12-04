@@ -55,7 +55,7 @@ const SERVE_MARGIN_MS := 400
 const SWIPE := 48.0
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
-## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing: placeholders put to PM on C-440#9).
+## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10).
 const LINES := {
 	"call": "Call customer", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
 	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
@@ -319,6 +319,8 @@ func _route(entering: bool) -> void:
 	order = Shop.order_of(farm)
 	var snap := read_snapshot()
 	if not order.is_empty():
+		# A hand-over kept from before this shift sliced and boxed carries no cuts: it goes back to be cut, not sent.
+		if Shop.slicing(rules) and snap.get("pending") is Dictionary and not snap.pending.has("cuts"): snap.pending = {}
 		if int(snap.get("order_id", 0)) == int(order.id) and snap.get("pending") is Dictionary and not snap.pending.is_empty():
 			_restore(snap)
 			_show_serve(true)
@@ -1297,6 +1299,9 @@ func _cut_release(at: Vector2) -> void:
 	_press = Vector2.INF
 	if is_instance_valid(_cutter): _cutter.visible = false
 	_rest_cutter(true)
+	if paused:
+		_trail.finish(false)
+		return
 	var line := Shop.cut_of(dough_point(from), dough_point(at), Shop.guide_lines(order))
 	var cut := Shop.can_cut(cuts, line)
 	_trail.finish(not cut and from.distance_to(at) >= TAP)
@@ -1647,8 +1652,11 @@ func resume_play() -> void:
 ## Start over (C-435 §8.1): this order's pizza from a bare dough on the bench, no Energy.
 func ask_restart() -> void:
 	_ask(LINES.restart_ask, "", LINES.restart, LINES.cancel, func(yes: bool):
-		if not yes: return
 		paused = false
+		if not yes:
+			# Cancel goes back to the pause layer it was asked from (not a page left paused with nothing on it).
+			open_pause()
+			return
 		baking_from = -1
 		baking_paused = -1.0
 		work = Shop.Work.new(rules.sauces.size())

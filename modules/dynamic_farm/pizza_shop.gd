@@ -32,7 +32,7 @@ const RIM_OUT := 0.92
 const CENTRE_REACH := 0.3
 const GUIDE_SNAP_DEG := 8.0
 
-## Player-visible words (PM's C-45 final, C-439#15 / #16).
+## Player-visible words (PM's C-45 final, C-439#15 / #16; slices C-440#10).
 const TOPPING_NAMES := {"pepperoni": "Pepperoni", "mushroom": "Mushroom", "corn": "Corn", "pepper": "Pepper", "onion": "Onion",
 	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice"}
 ## A few / lots of: the topping in the plural.
@@ -45,7 +45,7 @@ const TIER_NAMES := {"perfect": "Perfect!", "great": "Great!", "okay": "Okay", "
 const PART_NAMES := {"toppings": "Toppings", "sauce": "Sauce", "cheese": "Cheese", "bake": "Bake", "slices": "Slices", "box": "Box"}
 const LINES := {"title_split": "Half & Half", "title_whole": "Classic", "no_sauce": "No sauce", "cheese": "Cheese", "no_cheese": "No cheese",
 	"sauce_only": "Sauce only", "plain": "Plain", "few": "A few %s", "lots": "Lots of %s", "join": " + ",
-	"bakes": "%d bakes", "bake": "1 bake", "slices": "%d slices", "each_side": "%d on each side"}
+	"bakes": "%d bakes", "bake": "1 bake", "slices": "%d slices", "slice": "1 slice", "each_side": "%d on each side"}
 
 static var _rules := {}
 static var _raw := {}
@@ -178,7 +178,7 @@ static func slices_wanted(order: Dictionary) -> int:
 	return int(order.get("slices", 6))
 
 static func slices_text(n: int) -> String:
-	return LINES.slices % n
+	return LINES.slice if n == 1 else LINES.slices % n
 
 ## A half and half order's second goal line: as many on each side.
 static func each_side_text(order: Dictionary) -> String:
