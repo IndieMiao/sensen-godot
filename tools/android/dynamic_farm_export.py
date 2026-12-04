@@ -113,11 +113,21 @@ RELEASE_EXCLUDED_DIRS = (
 # against every project file's path, and `*` also crosses `/`. A three-part directory is `dir/*`. The two shorter
 # ones: every subdirectory of `modules/mining` is excluded as well, so `modules/mining/*` is exactly it; `assets/ponds`
 # keeps `art/`, so its own files are named one by one (test_worker_apk checks the patterns against the tree).
+# The old entry scenes that preload files from those directories go with them, or they would stay in the package unable
+# to compile (C-422's pack smoke): the main farm, the starter mine (offline and online), P0's mine and the two landmark
+# islands. Only runtime paths in AppRouter, LandmarkScenes and P0Runtime name them; the dynamic farm calls none of
+# those routes, and nothing it compiles (preload, extends, class_name, scene resources) reaches them.
+RELEASE_EXCLUDED_SCENES = (
+    'scenes/farm/farm.gd', 'scenes/farm/farm.tscn', 'scenes/mine/mine.gd', 'scenes/mine/mine.tscn',
+    'scenes/mine/online_mine.gd', 'scenes/mine/online_mine.tscn', 'scenes/p0/p0_mine.gd', 'scenes/p0/p0_mine.tscn',
+    'scenes/landmark/alcatraz_island.gd', 'scenes/landmark/alcatraz_island.tscn',
+    'scenes/landmark/griffith_observatory.gd', 'scenes/landmark/griffith_observatory.tscn')
 RELEASE_EXCLUDE_FILTER = (
     *(d + '/*' for d in RELEASE_EXCLUDED_DIRS if d.count('/') == 2 and not d.startswith('modules/mining/')),
     'modules/mining/*',
     'assets/ponds/catalog.json', *(f'assets/ponds/{name}{ext}' for name in ('crescent', 'gourd', 'meander')
-                                   for ext in ('.svg', '_shore.png')))
+                                   for ext in ('.svg', '_shore.png')),
+    *RELEASE_EXCLUDED_SCENES)
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
 OVERRIDDEN = re.compile(r'^(?:sensen/)?network/(?:online_qa|base_url|mobile_base_url|fixed_server)\.')
 
@@ -215,14 +225,15 @@ def exported_source(entry):
 
 
 def release_exclusion(names, read):
-    """C-422's readback of a release APK: no entry from an excluded directory, and no imported or exported file
+    """C-422's readback of a release APK: no entry from an excluded directory or old entry scene, and no imported or exported file
     (`.godot/imported`, `.godot/exported`) that no remaining `.import` or `.remap` points at, which is where an excluded
     file's converted data would be. Returns what was checked, for the build record."""
     excluded = set(RELEASE_EXCLUDED_DIRS)
     assets = [n for n in names if n.startswith('assets/') and not n.endswith('/')]
-    found = sorted(n for n in assets if not n.startswith('assets/.godot/') and report_directory(exported_source(n)) in excluded)
+    found = sorted(n for n in assets if not n.startswith('assets/.godot/') and (
+        report_directory(exported_source(n)) in excluded or exported_source(n) in RELEASE_EXCLUDED_SCENES))
     if found:
-        raise ValueError(f'{len(found)} entries from release-excluded directories, e.g. ' + ', '.join(found[:3]))
+        raise ValueError(f'{len(found)} entries from release-excluded directories or scenes, e.g. ' + ', '.join(found[:3]))
     referenced = set()
     for n in assets:
         if n.endswith(('.import', '.remap')):
@@ -231,7 +242,8 @@ def release_exclusion(names, read):
     orphans = sorted(n for n in converted if n.removeprefix('assets/') not in referenced)
     if orphans:
         raise ValueError(f'{len(orphans)} converted files no remaining resource points at, e.g. ' + ', '.join(orphans[:3]))
-    return dict(directories=len(excluded), asset_entries=len(assets), converted_entries=len(converted))
+    return dict(directories=len(excluded), scene_files=len(RELEASE_EXCLUDED_SCENES), asset_entries=len(assets),
+                converted_entries=len(converted))
 
 
 def apk_filename(variant, version_name, version_code, commit, signed=False):

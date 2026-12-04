@@ -293,8 +293,10 @@ class WorkerAPK(unittest.TestCase):
         import fnmatch
         matched = {f for f in files if any(fnmatch.fnmatchcase(f.lower(), p.lower()) for p in farm.RELEASE_EXCLUDE_FILTER)}
         expected = {f for f in files if farm.report_directory(f) in farm.RELEASE_EXCLUDED_DIRS}
-        self.assertEqual(sorted(matched - expected), [])
+        # ... and the old entry scenes that preload from them (C-422's pack smoke), nothing else.
+        self.assertEqual(sorted(matched - expected), sorted(farm.RELEASE_EXCLUDED_SCENES))
         self.assertEqual(sorted(expected - matched), [])
+        self.assertTrue(set(farm.RELEASE_EXCLUDED_SCENES) <= set(files))
         self.assertEqual({farm.report_directory(f) for f in expected}, set(farm.RELEASE_EXCLUDED_DIRS))
         # What the dynamic farm needs stays: the pond water art, the room the cottage borrows, the raw files.
         self.assertEqual({farm.report_directory(f) for f in matched} & {
@@ -338,7 +340,8 @@ class WorkerAPK(unittest.TestCase):
         for extra in ('assets/assets/rooms/bakery/room.glb.import', 'assets/modules/mining/mine_art.gdc',
                       'assets/modules/mining/monsters/placeholder/boss_slime_king.json',
                       'assets/assets/ponds/catalog.json', 'assets/assets/landmarks/alcatraz_island/ground/x.tres.remap',
-                      'assets/.godot/imported/room_albedo.png-9.etc2.ctex'):
+                      'assets/.godot/imported/room_albedo.png-9.etc2.ctex', 'assets/scenes/mine/online_mine.gd.remap',
+                      'assets/scenes/landmark/griffith_observatory.tscn.remap', 'assets/scenes/farm/farm.gdc'):
             build((extra,))
             with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'excluded|no remaining'):
                 inspect_zip(self.apk, True, 'dynamic-farm-release')
