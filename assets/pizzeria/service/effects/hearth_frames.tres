@@ -1,0 +1,18 @@
+[gd_resource type="SpriteFrames" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_0.tres" id="ember_0"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_1.tres" id="ember_1"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_2.tres" id="ember_2"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_3.tres" id="ember_3"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_4.tres" id="ember_4"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_5.tres" id="ember_5"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_6.tres" id="ember_6"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/ember_7.tres" id="ember_7"]
+
+[resource]
+animations = [{
+"frames": [{"duration": 1.0, "texture": ExtResource("ember_0")}, {"duration": 1.0, "texture": ExtResource("ember_1")}, {"duration": 1.0, "texture": ExtResource("ember_2")}, {"duration": 1.0, "texture": ExtResource("ember_3")}, {"duration": 1.0, "texture": ExtResource("ember_4")}, {"duration": 1.0, "texture": ExtResource("ember_5")}, {"duration": 1.0, "texture": ExtResource("ember_6")}, {"duration": 1.0, "texture": ExtResource("ember_7")}],
+"loop": true,
+"name": &"embers",
+"speed": 5.33
+}]

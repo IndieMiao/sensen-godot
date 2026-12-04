@@ -1,0 +1,50 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/hearth.webp" id="r1"]
+[ext_resource type="SpriteFrames" path="res://assets/pizzeria/service/effects/hearth_frames.tres" id="r2"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/oven_peel.tres" id="r3"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/oven_mitt.tres" id="r4"]
+
+[node name="BrickHearth" type="Node2D"]
+
+[node name="HearthAndWoodpile" type="Sprite2D" parent="."]
+texture = ExtResource("r1")
+position = Vector2(0, 0)
+scale = Vector2(0.7692308, 0.7988166)
+
+[node name="Fire" type="AnimatedSprite2D" parent="."]
+sprite_frames = ExtResource("r2")
+animation = &"embers"
+position = Vector2(0, -66.70118)
+scale = Vector2(0.7692308, 0.7988166)
+autoplay = "embers"
+
+[node name="BladeAssembly" type="Node2D" parent="."]
+position = Vector2(0, 102)
+scale = Vector2(1, 1)
+
+[node name="Blade" type="Sprite2D" parent="BladeAssembly"]
+texture = ExtResource("r3")
+position = Vector2(0, 0)
+scale = Vector2(0.7256944, 0.6770833)
+
+[node name="PizzaSocket" type="Node2D" parent="BladeAssembly"]
+position = Vector2(0, -61)
+scale = Vector2(0.72, 0.5)
+
+[node name="LeftMitt" type="Sprite2D" parent="BladeAssembly"]
+texture = ExtResource("r4")
+position = Vector2(-34, 117)
+scale = Vector2(0.6222222, 0.6222222)
+rotation = 0.39
+
+[node name="RightMitt" type="Sprite2D" parent="BladeAssembly"]
+texture = ExtResource("r4")
+position = Vector2(35, 124)
+scale = Vector2(0.6222222, 0.6222222)
+rotation = -0.41
+flip_h = true
+
+[node name="AirSocket" type="Node2D" parent="."]
+position = Vector2(0, -56)
+scale = Vector2(1, 1)

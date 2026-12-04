@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/worktop.webp" id="r1"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/round_board.tres" id="r2"]
+
+[node name="KnifeBoard" type="Node2D"]
+
+[node name="ButcherBlock" type="Sprite2D" parent="."]
+texture = ExtResource("r1")
+position = Vector2(0, 0)
+scale = Vector2(0.7692308, 0.7988166)
+
+[node name="WellRail" type="Node2D" parent="."]
+position = Vector2(0, -172)
+scale = Vector2(1, 1)
+
+[node name="RoundBoard" type="Sprite2D" parent="."]
+texture = ExtResource("r2")
+position = Vector2(0, 6)
+scale = Vector2(0.6305221, 0.6305221)
+
+[node name="PizzaSocket" type="Node2D" parent="."]
+position = Vector2(0, 6)
+scale = Vector2(1, 1)
+
+[node name="ToolSocket" type="Node2D" parent="."]
+position = Vector2(68, 87)
+scale = Vector2(1, 1)

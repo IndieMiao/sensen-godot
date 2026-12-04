@@ -1,0 +1,32 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/curd_flake.png" id="1"]
+
+[sub_resource type="ParticleProcessMaterial" id="Shower"]
+particle_flag_disable_z = true
+emission_shape = 1
+emission_sphere_radius = 5.0
+direction = Vector3(0, -1, 0)
+spread = 76.0
+initial_velocity_min = 22.0
+initial_velocity_max = 46.0
+angular_velocity_min = -135.0
+angular_velocity_max = 180.0
+angle_min = -85.0
+angle_max = 95.0
+gravity = Vector3(0, 235, 0)
+scale_min = 0.088
+scale_max = 0.152
+
+[node name="CheeseSprinkle" type="GPUParticles2D"]
+emitting = false
+amount = 18
+one_shot = true
+lifetime = 0.38
+explosiveness = 0.82
+randomness = 0.23
+local_coords = false
+fixed_fps = 30
+visibility_rect = Rect2(-42, -38, 84, 94)
+texture = ExtResource("1")
+process_material = SubResource("Shower")

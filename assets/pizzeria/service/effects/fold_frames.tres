@@ -1,0 +1,17 @@
+[gd_resource type="SpriteFrames" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_lid_open.tres" id="box_lid_open"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_fold_1.tres" id="box_fold_1"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_fold_2.tres" id="box_fold_2"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_fold_3.tres" id="box_fold_3"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_fold_4.tres" id="box_fold_4"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_fold_5.tres" id="box_fold_5"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_lid_closed.tres" id="box_lid_closed"]
+
+[resource]
+animations = [{
+"frames": [{"duration": 1.0, "texture": ExtResource("box_lid_open")}, {"duration": 1.0, "texture": ExtResource("box_fold_1")}, {"duration": 1.0, "texture": ExtResource("box_fold_2")}, {"duration": 1.0, "texture": ExtResource("box_fold_3")}, {"duration": 1.0, "texture": ExtResource("box_fold_4")}, {"duration": 1.0, "texture": ExtResource("box_fold_5")}, {"duration": 1.0, "texture": ExtResource("box_lid_closed")}],
+"loop": false,
+"name": &"close",
+"speed": 29.17
+}]

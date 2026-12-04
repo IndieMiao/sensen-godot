@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/service_rear.webp" id="r1"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/service_front.webp" id="r2"]
+
+[node name="ServiceCounter" type="Node2D"]
+
+[node name="PantryAndDoor" type="Sprite2D" parent="."]
+texture = ExtResource("r1")
+position = Vector2(0, 0)
+scale = Vector2(0.7692308, 0.7988166)
+
+[node name="GuestSocket" type="Node2D" parent="."]
+position = Vector2(0, 64)
+scale = Vector2(1, 1)
+
+[node name="CounterLedge" type="Sprite2D" parent="."]
+texture = ExtResource("r2")
+position = Vector2(0, 0)
+scale = Vector2(0.7692308, 0.7988166)
+
+[node name="ParcelSocket" type="Node2D" parent="."]
+position = Vector2(0, 157)
+scale = Vector2(1, 1)
