@@ -1,0 +1,339 @@
+# 美术来源和授权登记
+
+SEN-C-423（需求 SEN-C-416，方案 [SEN-C-419](../plans/C-419.md) 第 5.1 节、第 7 节第 3 张）。作者 哪吒·森。
+
+本登记只记账：逐条写已有美术的来源、授权依据和所有者拍板编号，以及以后新增美术怎么登记。登记本身不删除、不移动、不改写任何美术文件，也不改历史提交。
+
+- 文件大小和 SHA-256 按 `a07ef248e3eb97934f115f4d22308cec854313cb`（integration/dynamicfarm）上的文件计算。以后文件改了，在同一提交里更新对应行的哈希（第 6 节）。
+- 本登记覆盖三类已有文件：Pandazole 模型（第 3 节）、Mixamo 原始动作（第 4 节）、角色部件源文件（第 5 节）。其它美术的情况见第 8 节。
+
+## 1. 依据：所有者拍板
+
+| 编号 | 所有者的选择 | 对本登记的影响 |
+|---|---|---|
+| SEN-Q-687 | 选“维持现状，新美术也照旧进公开仓库”（`keep`，C-416#23）。选项原文写明的影响：“最省事，但第三方素材会被公开，有违约风险。” | 三类已有文件都留在原处，不建私有美术存储；以后新增美术照旧进公开仓库 |
+| SEN-Q-688 | 选“版权已转给我们，可以公开源文件”（`public_ok`，C-417#14） | sensen-unity 里外包或委托交付的角色模型版权归我们，源文件可以进公开仓库；仓库里已有的角色部件源文件同样适用 |
+| SEN-Q-684 | 选“都能用：skin30 那款特效包买过授权，其余是自制或免费素材”（`all_ok`，C-417#10）。选项原文写明：“照常迁；付费素材的原文件不进公开仓库” | skin30 付费特效包的原文件是唯一例外，不进公开仓库（第 7 节） |
+| SEN-Q-685 | PM 按花钱类授权代定：下载包放现有美国下载机 `download-us.sensenjoy.cn`（C-416#17） | 第 7 节的例外：只有导出后的资源包放到这台下载机上 |
+
+PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-417#15、C-417#17（Q-688 的迁移口径）。
+
+## 2. 总表
+
+| 类别 | 位置 | 件数 | 来源 | 授权依据 | 拍板 | 处理 |
+|---|---|---:|---|---|---|---|
+| Pandazole 模型 | `assets/farm/art/wild_pz_*.glb` | 36 | Unity Asset Store 付费素材包 “Pandazole - Nature Environment Low poly Pack 1.0.0” | 所有者 11-08 说明两个资源包“都是asset store购买有授权的”，11-09 批准入库 | Q-687；批准索引第 276、304 条 | 原样保留 |
+| Mixamo 原始动作 | `assets/avatar/source/mixamo/*.fbx` | 12 | Adobe Mixamo，Y Bot 骨架、不带蒙皮下载 | Mixamo 动作可免版税用在商业游戏里；不能把原始文件当素材单独对外分发 | Q-687 | 原样保留 |
+| 角色部件源文件 | `assets/avatar/source/<部件>/` 下的 FBX、PNG | 57 个 FBX、56 张 PNG | sensen-unity 工程（`tools/unity_export` 迁入）；NPC 专用件在此基础上由本项目改色、改形 | 自制，或外包、委托交付且版权已归我们 | Q-688、Q-687 | 原样保留 |
+| 例外：skin30 付费特效原文件 | 不在仓库里 | 2 | Unity Asset Store 付费特效包（Cartoon FX Remaster） | 所有者确认买过授权 | Q-684、Q-685 | 原文件不进公开仓库，只放下载机（第 7 节） |
+
+## 3. Pandazole 模型（36 个）
+
+- **来源**：Unity Asset Store 付费素材包 “Pandazole - Nature Environment Low poly Pack 1.0.0”。第三列是素材包里的原件名，取自 `assets/farm/art/manifest.json` 各条的 `source`。`_dk`、`_g`、`_lt` 结尾的是同一个原件的调色版本。
+- **入库**：2026-11-09，提交 `1770dffcf`（盘古，野外 v7 正式版，SGODOT-422）。
+- **授权依据**：
+  - 所有者 2026-11-08 20:2x 在奕星终端说：「这两个资源包都是asset store购买有授权的」（LMHPOLY、Pandazole），见 [批准索引](../governance/approvals-index.md) 第 276 条。
+  - 所有者 2026-11-09 14:39 在飞书 bot 单聊 position 579 回复：「野外素材入库 ok」（野外素材入库，36 个 glb），见批准索引第 304 条。
+  - `assets/farm/art/manifest.json` 的 `license` 字段和 `assets/dynamic_farm/499-art-inventory.json` 的 `approval_record_in_manifest` 字段，记的都是同一条：“Unity Asset Store（Pandazole - Nature Environment Low poly Pack 1.0.0），用户 11-09 14:38 bot 579 确认入库”。
+- **公开仓库**：Q-687 选维持现状，36 个文件留在原处。Unity Asset Store 的标准授权一般不允许把素材源文件公开分发（SEN-C-419 第 5.1 节），所有者选这一项时，选项原文已经写明有违约风险。
+- **改动记录**：表里 6 个文件在 2026-12-01 被提交 `43b89c456`（采集用网格调整）改过，所以和 manifest 里 11-09 记的哈希不一样。本表记的是当前文件的哈希。
+
+| # | 文件 | 素材包原件 | 字节 | SHA-256 | 备注 |
+|---:|---|---|---:|---|---|
+| 1 | `wild_pz_bush_05.glb` | Bush_05 | 6892 | `29fbc12b7fa4b0712f79f19aa984cb99de372d80c4184ed93c99cc6c8a7a566f` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 2 | `wild_pz_bush_07.glb` | Bush_07 | 8072 | `f72cb451dafbd5c722ad32f0dde34c6bc9dcb93478ac9fc9d30e7892b9efd676` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 3 | `wild_pz_bush_11.glb` | Bush_11 | 11096 | `815a40c20d120d5c4f1e6c056588059a064b8f5319e329b01c679a7d1ab218a6` | |
+| 4 | `wild_pz_bush_15.glb` | Bush_15 | 14456 | `2ef38eaff85723a267e69ddb67272adce46f3d4bdc42f5998ece4aa590445e38` | |
+| 5 | `wild_pz_flower_20.glb` | Flower_20 | 10092 | `e1a502c8d338d3c4ef693944b8c20a9c2cb7f27a9b9425dcf421af1156f4c56a` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 6 | `wild_pz_flower_23.glb` | Flower_23 | 8220 | `dbaff391791139a360411f699b477ab69ce9ecfe05fd07264d5ed06a57580ff4` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 7 | `wild_pz_flower_26.glb` | Flower_26 | 10628 | `6dc029662c369d76a073801fb08be65197ba80185f8200886b24a488d862b17a` | |
+| 8 | `wild_pz_foot_leafy.glb` | Grass_41 | 5504 | `be9300219e7574168fe76a8ac270ee5e8af3de37a7807b27efb98d044361732d` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 9 | `wild_pz_grass_24.glb` | Grass_24 | 9976 | `4764d7a64fc28cd8ed80c056ac38ddcee6dd978426c85635a4fd9f2585ad27f2` | 12-01 改过（`43b89c456`），manifest 里的哈希是 11-09 原值 |
+| 10 | `wild_pz_grass_40.glb` | Grass_40 | 14460 | `590b02d2d7af43ca2e3923e0b2bc17ca77d4ab358dd784d4eb58ab4ce7b56379` | |
+| 11 | `wild_pz_grass_41.glb` | Grass_41 | 5500 | `c6b702e80d21775434e64e585234a6fd93c0b7d789b22d3b79667825abbcf399` | |
+| 12 | `wild_pz_log_01.glb` | Log_01 | 17116 | `802ed44e8c491e780294eaf024567b028cbfbf2e818d4ee16f0f7199d5a80b1a` | |
+| 13 | `wild_pz_log_02.glb` | Log_02 | 18860 | `9746fc94263a9421b4fd846cadebad280c6ad0cf16e58f95eabf74f6bfa50e35` | |
+| 14 | `wild_pz_log_05.glb` | Log_05 | 14468 | `2d4a270b581c32a168593f23f74b48e596170eb72e5b9891120266d362436aaf` | |
+| 15 | `wild_pz_pine_01.glb` | Tree_01 | 90556 | `f143f38380e35f9ec1bd3b044a111d017a271c0304be85d1d3e17acbf81c3af9` | |
+| 16 | `wild_pz_pine_01_dk.glb` | Tree_01 | 90564 | `9b606e7ecdae93be24e5f5908338d5f8e1c7491518090ab2187c8e1ffe7cd1bf` | |
+| 17 | `wild_pz_pine_01_g.glb` | Tree_01 | 90560 | `3d18b58cf4679ceb726c938dcf5a4ad57060e7cd87506e41d50ca1ccfc9e9576` | |
+| 18 | `wild_pz_pine_03.glb` | Tree_03 | 35916 | `f5e8ac236021137aa6a2da7128ae449fd3f96ef1d7ffb3c70614ef88a99cf52e` | |
+| 19 | `wild_pz_pine_03_dk.glb` | Tree_03 | 35924 | `235a0d1cb33c6730f604006377234f124a1462c78d2596c3e990cff3ecdc9460` | |
+| 20 | `wild_pz_pine_03_lt.glb` | Tree_03 | 35924 | `271ef54126209aa0e308e76e5f4f176455031581dffb5082312ecbd92dc9b4fc` | |
+| 21 | `wild_pz_pine_04.glb` | Tree_04 | 44116 | `f1600816d20d7fe966c46e3b16bbbee699e1be4fd3f176a6741901527aa8296a` | |
+| 22 | `wild_pz_rock_08.glb` | HardRock_08 | 6072 | `348588e4b748736aa8bdf5a82309110a941791172d80849f71454b7ba5b39bcc` | |
+| 23 | `wild_pz_rock_13.glb` | HardRock_13 | 4876 | `08ef039456e137bd8c24e8ac3259e4fb32443e15898104965f0de0de421688f2` | |
+| 24 | `wild_pz_rock_16.glb` | HardRock_16 | 6876 | `209443794f4b75688246f5eee7fac60abfe4ec4664001ff87489f3e78b67224d` | |
+| 25 | `wild_pz_rock_19.glb` | HardRock_19 | 4012 | `8439357db9568b337b00eac97c0b8b52b0277748b29914ca0cb72087ac9165e0` | |
+| 26 | `wild_pz_rock_21.glb` | HardRock_21 | 4228 | `145b3273d8ef0d1283b3ef7526d90d2dff9b10da21ed47495703d7e5539b37eb` | |
+| 27 | `wild_pz_rock_22.glb` | HardRock_22 | 5096 | `ec314507faed46e7636b36b84d40734f709d7669c4112225971f5f50c6b8acbe` | |
+| 28 | `wild_pz_rock_27.glb` | HardRock_27 | 3764 | `83dfb4f2d247600ef737f382e92b1d487e41c04740083d81349d8a1be40c8d85` | |
+| 29 | `wild_pz_rock_29.glb` | HardRock_29 | 6608 | `1fa1df64f0775e89b603fb9e9aa44a7c91e7b624167fbb51c880a0fd1d3d2b77` | |
+| 30 | `wild_pz_rock_30.glb` | HardRock_30 | 6176 | `9f62ccb7f6c06f233ec440de68a942c789ec9c479053f24c51833049337b4c02` | |
+| 31 | `wild_pz_rosette.glb` | Foliage_07 | 4372 | `dde6fec4e749a6f33df042ce2f4bfec858220538e4a27268b86698d4cb3e442c` | |
+| 32 | `wild_pz_softrock_10.glb` | SoftRock_10 | 10964 | `fa3819e63d3c7d841f24675822864fd98abcdf60b0959ec2abfe2e6f8df87035` | |
+| 33 | `wild_pz_tree_20.glb` | Tree_20 | 32456 | `a30af983454d6163612d3de167ee9ac234eb004ed64a04a234134aff6ba9d88f` | |
+| 34 | `wild_pz_tree_20_dk.glb` | Tree_20 | 32464 | `c027f4101b3ea0f381d0cb6b9c11367318d168da3739edb2fb3114b16823aed8` | |
+| 35 | `wild_pz_tree_20_g.glb` | Tree_20 | 32460 | `1438c49507379eea567ed8df30558069c71ddc6f3567cc8ae428b36a35378be5` | |
+| 36 | `wild_pz_tree_20_lt.glb` | Tree_20 | 32464 | `7b4bf1ce8541e8d2c677934a8b6cec5949c516f20c82e41a16db213f6b91b638` | |
+
+## 4. Mixamo 原始动作（12 个）
+
+- **来源**：Adobe Mixamo（<https://www.mixamo.com/>），Y Bot 版动作，按 `assets/avatar/source/mixamo/README.md` 第一节的方式下载：FBX Binary、Without Skin、30 fps。`clips.json` 把它们重定向到本项目的 dt 骨架，结果写进 `assets/avatar/base/animations.res`。第二列是 `clips.json` 里用到这个文件的动作编号。
+- **入库**：2026-09-09 提交 `def104c00` 5 个；2026-10-08 提交 `63d90c581` 5 个（`clips.json` 记为“2026-10-08 用户上传，SGODOT-230”）；2026-10-10 提交 `794545031` 2 个（记为“用户 10-10 上传的 Mixamo 剑盾挥砍”，SGODOT-291）。仓库里的批准索引没有找到这 12 个文件单独的入库批准。
+- **授权依据**：同目录 README 写明：“Mixamo 动作可免版税用于商业游戏，无需署名；不能把原始动画文件当资产包对外分发，团队内部共享（含入库）允许。”本卡没有对照 Adobe 当前条款原文再核一次。
+- **公开仓库**：仓库公开后，原始文件在仓库里就等于对外分发（SEN-C-419 第 5.1 节第 2 条）。Q-687 选维持现状，12 个文件留在原处，所有者选这一项时，选项原文已经写明有违约风险。
+
+| 文件 | 用到它的动作 | 字节 | SHA-256 | 入库提交 |
+|---|---|---:|---|---|
+| `crouching_idle.fbx` | `labour_water` | 514928 | `8713d6de4a3baa5ff40dcdfced92ad41cccd238cd6cfd099dd23988eac4068bb` | `def104c00` 2026-09-09 |
+| `digging.fbx` | `labour_till`, `labour_clear` | 574768 | `491d4f2fa5b9b4dcd03a9957186fdfed41747e450dcc308b80a5825e9dda86f2` | `def104c00` 2026-09-09 |
+| `drinking.fbx` | `drink_stand` | 742576 | `513ee4563b9b60fab1aef580e8ab88bb51078a074bdcb3fed00313730138d69c` | `63d90c581` 2026-10-08 |
+| `picking_up.fbx` | `labour_drain`, `labour_shelter`, `labour_harvest` | 1035200 | `eef738f7e9ba79bcae438ffc304cbc791aa41908a68c6c0232a7c0427c126830` | `def104c00` 2026-09-09 |
+| `plant_a_plant.fbx` | `labour_sow` | 932080 | `fd09ccb4eed0e5ef71698f790bf49543b48c479cf1974a178caba807b85637ff` | `def104c00` 2026-09-09 |
+| `sit_to_stand.fbx` | `sit_up` | 518176 | `f6913a3d00fc02cecaa8ecc57a525a11ad9aa8a6112f663866cfbb0d73e10896` | `63d90c581` 2026-10-08 |
+| `sitting_idle.fbx` | `sit_idle` | 532256 | `9caa024758a321e45ad955afa999ee63ca124ac528368056740766ae4ac9b1c6` | `63d90c581` 2026-10-08 |
+| `sitting_talking.fbx` | `sit_talk` | 3858272 | `ed5f3c2c474ab66a4e6aa84cfaacac181afb85a0bdebe7423a5f1c2159c10532` | `63d90c581` 2026-10-08 |
+| `stand_to_sit.fbx` | `sit_down` | 511984 | `fa913fa702e054abbe541fda7e1485132f554740bf3b8736912b5024652f7d66` | `63d90c581` 2026-10-08 |
+| `sword_and_shield_slash.fbx` | `attack_slash_b` | 396128 | `40e36e5d00816e1084590f997023d12ca2c2fc4032f9a47070d3b1303def2c98` | `794545031` 2026-10-10 |
+| `sword_and_shield_slash_2.fbx` | `attack_slash` | 386384 | `85d148e53d44e3b3dd87063fbf986ac05ec8261158fb184abe9f94275d9dbfeb` | `794545031` 2026-10-10 |
+| `waving.fbx` | `emote_wave` | 303760 | `a294c65bda68f0044529eb35aed9c37bdb49c64823bec3710a769cb86cf678a9` | `def104c00` 2026-09-09 |
+
+## 5. 角色部件源文件（`assets/avatar/source/`）
+
+- **来源**：sensen-unity 工程（Perforce 工作区，团结引擎 2022.3.55t1），用 `tools/unity_export` 导出后迁入。SEN-C-420 用只读快照 `mac-mini:/Users/Shared/sensen-unity-ro/20261204/`（SEN-C-417#3）核对过：57 个 FBX 里 46 个和快照逐字节相同，11 个是改过的 NPC 版本。下表“快照对照”一列是本卡按 SHA-256 重新逐个核对的结果，数字和 SEN-C-420 一致。
+- **原始制作路径**：从 FBX 里记录的原始文件路径看，分三类：
+  - “内部工程”：`sensen_dcc001`、`DccMainNew` 等内部 DCC 工程目录；
+  - “美术交付目录”：美术个人电脑上的“整理提交”“贴图提交”或 `waibao` 等目录，像是外包或委托分批交付的；
+  - “其它”：只有 `shoes2` 一件，路径是 `D:\fbx`。
+
+  SEN-C-420 第 6 节没有发现商店素材的痕迹，所以模型都按自制登记。
+- **授权依据**：内部工程的是自制。外包或委托交付的，所有者在 Q-688 确认版权已归我们、可以公开源文件。NPC 专用件的贴图改色、模型改形是本项目美术做的，做法和审批写在各批 README 里（`README_229.md`、`README_batch2.md`、`README_284.md`、`README_284b.md`、`README_batch3.md`），Gabriel 三件见提交 `2c49035b6`、`90f38ca28`。
+- **公开仓库**：Q-687 维持现状，Q-688 可以公开。全部留在原处。
+- `mixamo/` 子目录不在本节，见第 4 节。`.import` 是 Godot 导入设置，不单独登记。
+
+### 5.1 按部件目录
+
+| 目录 | sensen-unity 原件所在包 | 原始制作路径 | 快照对照（文件数） | 迁入和改动记录 |
+|---|---|---|---|---|
+| `base` | BaseCharacter | 内部工程 | 逐字节相同 4 | `README.md`（`tools/unity_export` 迁入） |
+| `body00` | BaseCharacter | 内部工程 | 逐字节相同 3 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth0` | BaseCharacter | 内部工程 | 逐字节相同 3 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth1` | skin01 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth11` | skin11 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth11_npc_mei` | skin11 | 内部工程 | 逐字节相同 1；同名但改过 1 | `README_229.md`（SGODOT-229） |
+| `cloth12_npc_finn` | skin12 | 内部工程 | 逐字节相同 1；同名但改过 1 | `README_batch2.md`（SGODOT-227） |
+| `cloth1_1` | skin01 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth1_1_npc_nadia` | skin01 | 内部工程 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `cloth1_1_npc_rafa` | skin01 | 内部工程 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `cloth1_npc_ivo` | skin01 | 内部工程 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_284.md`（SGODOT-284） |
+| `cloth1_npc_lou` | skin01 | 内部工程 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `cloth28` | skin28 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `cloth36_npc_gabriel` | skin36 | 内部工程 | 同名但改过 1；快照里没有（本项目新做） 1 | 提交 `2c49035b6`、`90f38ca28`（Gabriel） |
+| `cloth36_npc_sigrid` | skin36 | 内部工程 | 逐字节相同 1；同名但改过 1 | `README_batch2.md`（SGODOT-227） |
+| `cloth42` | skin42 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `eyes00` | BaseCharacter | 内部工程 | 逐字节相同 1 | `README.md`（`tools/unity_export` 迁入） |
+| `glass0` | BaseCharacter | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `glass1` | skin01 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `glass3` | skin05 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `glass5` | skin10 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `glass8` | skin16 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat0` | BaseCharacter | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat0_npc_gabriel` | BaseCharacter | 只有贴图，没有 FBX | 快照里没有（本项目新做） 1 | 提交 `2c49035b6`、`90f38ca28`（Gabriel）；模型用 `hairhat0` 的 |
+| `hairhat0_npc_tomo` | BaseCharacter | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_284.md`（SGODOT-284） |
+| `hairhat12_npc_mei` | skin11 | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_229.md`（SGODOT-229） |
+| `hairhat20` | hairHat | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat36_npc_pip` | skin28 | 改过的 FBX 没留原路径，原件在交付目录 | 同名但改过 2 | `README_batch2.md`（SGODOT-227） |
+| `hairhat36_npc_rafa` | skin28 | 改过的 FBX 没留原路径，原件在交付目录 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `hairhat36_npc_sigrid` | skin28 | 美术交付目录 | 逐字节相同 1；同名但改过 1 | `README_batch2.md`（SGODOT-227） |
+| `hairhat41` | skin33 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat41_npc_auburn` | skin33 | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_284b.md`（SGODOT-284） |
+| `hairhat41_npc_nadia_baker` | skin33 | 美术交付目录 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `hairhat43` | skin35 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat43_npc_black` | skin35 | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_284b.md`（SGODOT-284） |
+| `hairhat51` | skin40 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat51_npc_lena` | skin40 | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_batch3.md`（SGODOT-362 等） |
+| `hairhat70` | skin58 | 美术交付目录 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `hairhat71_npc_kai` | skin59 | 改过的 FBX 没留原路径，原件在交付目录 | 同名但改过 2 | `README_229.md`（SGODOT-229） |
+| `hairhat80_npc_ama` | skin68 | 美术交付目录 | 逐字节相同 1；同名但改过 1 | `README_229.md`（SGODOT-229） |
+| `hairhat80_npc_granny_wu` | skin68 | 美术交付目录 | 逐字节相同 1；快照里没有（本项目新做） 1 | `README_284.md`（SGODOT-284） |
+| `hairhat_npc_ivo` | skin40 | 美术交付目录 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_284.md`（SGODOT-284） |
+| `mask16_npc_ivo` | skin34 | 美术交付目录 | 同名但改过 1；快照里没有（本项目新做） 1 | `README_284.md`（SGODOT-284） |
+| `mask16_npc_kai` | skin34 | 美术交付目录 | 逐字节相同 1；同名但改过 1 | `README_229.md`（SGODOT-229） |
+| `messengerbag1` | skin01 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `messengerbag2` | skin06 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `messengerbag3` | skin40 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `messengerbag4` | skin47 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes0` | BaseCharacter | 内部工程 | 逐字节相同 3 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes1` | skin01 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes2` | skin02 | 其它（`D:\fbx`） | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes3` | skin03 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes3_npc_gabriel` | skin03 | 内部工程 | 同名但改过 2 | 提交 `2c49035b6`、`90f38ca28`（Gabriel） |
+| `shoes4` | skin04 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+| `shoes5` | skin05 | 内部工程 | 逐字节相同 2 | `README.md`（`tools/unity_export` 迁入） |
+
+### 5.2 逐个文件
+
+快照对照：“相同”是和快照里同名文件逐字节相同；“改过”是快照里有同名原件，但本项目改过；“新做”是快照里没有，由本项目新做（多为 NPC 改色贴图）。
+
+| 文件 | 字节 | SHA-256 | 快照对照 | 快照原件（`Assets/_Gensen/Characters/` 下） |
+|---|---:|---|---|---|
+| `base/SK_DtBase.fbx` | 1012256 | `86ec0836cfb0d62b946c7bdf505c596362cb3e8b497b51746f3aec0c7e3def3a` | 相同 | `BaseCharacter/Models/SK_DtBase.fbx` |
+| `base/dt@idle02.fbx` | 1424608 | `d14240e1bca3bf70d7874721217ba57fec337ad4baccb134e463f553c5defc18` | 相同 | `BaseCharacter/Animations/dt@idle02.fbx` |
+| `base/dt@run01.fbx` | 673312 | `2af94962d4b0438908c7add682e82c0f1bcedebc97b97057ec0dc9ce15f53c4b` | 相同 | `BaseCharacter/Animations/dt@run01.fbx` |
+| `base/dt@walk01.fbx` | 847552 | `eee83b1523b16cdeb6932b89e067034fce7980aa89b9efc78e264cbfe4f6007c` | 相同 | `BaseCharacter/Animations/dt@walk01.fbx` |
+| `body00/SK_DtBase.fbx` | 1012256 | `86ec0836cfb0d62b946c7bdf505c596362cb3e8b497b51746f3aec0c7e3def3a` | 相同 | `BaseCharacter/Models/SK_DtBase.fbx` |
+| `body00/T_base_boy_body_AO.png` | 413951 | `03da3d31c1320dc95e5f2d9d6c2a7252ac779d188d5c4e1ba1e15dcc329f2520` | 相同 | `BaseCharacter/Texture/T_base_boy_body_AO.png` |
+| `body00/T_base_boy_body_D.png` | 524607 | `6310690c90ad8970055d093be8ba1a47418d5ad9ae90f483d3717c885aae0573` | 相同 | `BaseCharacter/Texture/T_base_boy_body_D.png` |
+| `cloth0/SK_DtBase.fbx` | 1012256 | `86ec0836cfb0d62b946c7bdf505c596362cb3e8b497b51746f3aec0c7e3def3a` | 相同 | `BaseCharacter/Models/SK_DtBase.fbx` |
+| `cloth0/T_base_boy_cloth_AO.png` | 217287 | `2378193698c5d71d21a75edef6360913256d07bc0c9fb1bed11a29faca669c41` | 相同 | `BaseCharacter/Texture/T_base_boy_cloth_AO.png` |
+| `cloth0/T_base_boy_cloth_D.png` | 39485 | `6b7167dcd7ff2e99e15999f57678c64e4bfe5a163164b4c2395923fcb7ca7146` | 相同 | `BaseCharacter/Texture/T_base_boy_cloth_D.png` |
+| `cloth1/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1/T_skin01_cloth_D 1.png` | 49023 | `7a3053200320feefe2927234849a96f50fcea1efe72edbbfbd04e27c7d2a95d3` | 相同 | `AvatarPaks/skin01/skin01/T_skin01_cloth_D 1.png` |
+| `cloth11/SK_dt_skin11.fbx` | 1211408 | `fd31c841f1de69cfb252e53d0b312001ae5421499ebf98dbb37f168e5a5ae3cf` | 相同 | `AvatarPaks/skin11/skin11/SK_dt_skin11.fbx` |
+| `cloth11/T_skin11_cloth_D.png` | 895096 | `393db58677a96cc0e5708373c2a07b51d80d9522a413af487ca3635a17a48cf5` | 相同 | `AvatarPaks/skin11/skin11/T_skin11_cloth_D.png` |
+| `cloth11_npc_mei/SK_dt_skin11.fbx` | 1211408 | `fd31c841f1de69cfb252e53d0b312001ae5421499ebf98dbb37f168e5a5ae3cf` | 相同 | `AvatarPaks/skin11/skin11/SK_dt_skin11.fbx` |
+| `cloth11_npc_mei/T_skin11_cloth_D.png` | 466856 | `40c2d69616102b7badabe7c6dc57002bd4ea2ee4b9e45def9f2db703b626d333` | 改过 | `AvatarPaks/skin11/skin11/T_skin11_cloth_D.png` |
+| `cloth12_npc_finn/SK_dt_skin12.fbx` | 1233344 | `6aa9e2cb04124703e14a1d339fdb3c511e54cbcd59bae90eecc657a260a684fe` | 相同 | `AvatarPaks/skin12/skin12/SK_dt_skin12.fbx` |
+| `cloth12_npc_finn/T_skin12_cloth_D.png` | 303644 | `63710632b6293f644eb7c69450aa58537d04152656e2670930db4fd9b427a15d` | 改过 | `AvatarPaks/skin12/skin12/T_skin12_cloth_D.png` |
+| `cloth1_1/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1_1/T_skin01_1_cloth_D 1.png` | 259814 | `8a7267c7c70bbb4c20275ffdc22a18e8444f0085f7078bd276edf9af709da211` | 相同 | `AvatarPaks/skin01/skin01_1/T_skin01_1_cloth_D 1.png` |
+| `cloth1_1_npc_nadia/SK_dt_skin01.fbx` | 1470576 | `06a741350b9d9e1dc5db22eac902f7f3df0e6dfff4db74d71a7bd8cfe463a81a` | 改过 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1_1_npc_nadia/T_nadia_apron_cloth01_D.png` | 329527 | `34a5ca1a75264f331b3fff0d6fb4407108016eff3f26b67a8a46a6d1cdc2934f` | 新做 | — |
+| `cloth1_1_npc_rafa/SK_dt_skin01.fbx` | 1520692 | `38533ac85525b84daf0945e8f879783f9192295c80755b0ea0b127713e122820` | 改过 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1_1_npc_rafa/T_rafa_cloth01_D.png` | 260520 | `9967f7926335aaf8b68c6e1ca102fe94d6ef3fa916295918276db714be14aad5` | 新做 | — |
+| `cloth1_npc_ivo/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1_npc_ivo/T_ivo_cloth_D.png` | 51977 | `c6f8956a38a5d6389c2ca92de8efba91b07b47c281484d4061ae85fa6ef918b4` | 新做 | — |
+| `cloth1_npc_lou/SK_dt_skin01.fbx` | 1494128 | `e5e9364529be8560a960b1bf23df649f04f6230e04e5ca853fcb5a73f8b58a9e` | 改过 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `cloth1_npc_lou/T_lou_cloth01_D.png` | 163578 | `e7428e77acb733592bca8db0c242ad72aca345c74a235708c63ce03e24b70e9d` | 新做 | — |
+| `cloth28/SK_dt_skin28.fbx` | 1196640 | `43f573a02078c1832055ae421791371a395b72aed3de5fc35ddb8e3fbe863ef2` | 相同 | `AvatarPaks/skin28/skin28/SK_dt_skin28.fbx` |
+| `cloth28/T_skin28_cloth_D.png` | 950829 | `c762c38afdd6a7ec8cb7887124065c20515eca3a6395dc1f2f4029242593811c` | 相同 | `AvatarPaks/skin28/skin28/T_skin28_cloth_D.png` |
+| `cloth36_npc_gabriel/SK_dt_skin36.fbx` | 1232476 | `145d75b1afcf21b81ce0cc941f2076155786fc7f746d3a12c3a6128bdc7f07e0` | 改过 | `AvatarPaks/skin36/skin36/SK_dt_skin36.fbx` |
+| `cloth36_npc_gabriel/T_gabriel_cloth_D.png` | 201006 | `a06ee4ed569813b471091c9a6b4280dbc678337c940079b650eaa11e30ea2716` | 新做 | — |
+| `cloth36_npc_sigrid/SK_dt_skin36.fbx` | 1232928 | `a6eb2b2b8ff143be3ca1d189da16312388d7a9b25d4fb8ae944c40c35fbc9901` | 相同 | `AvatarPaks/skin36/skin36/SK_dt_skin36.fbx` |
+| `cloth36_npc_sigrid/T_skin36_cloth_D.png` | 398671 | `faf04375b0161c33eb3440af3164795429099c5473cd2702c69725505d3cc8e1` | 改过 | `AvatarPaks/skin36/skin36/T_skin36_cloth_D.png` |
+| `cloth42/SK_dt_skin42.fbx` | 1031296 | `efd4cec62c4012b770d0d6013a390707d836a866cdffc3b01ca3ccaabff575db` | 相同 | `AvatarPaks/skin42/skin42/SK_dt_skin42.fbx` |
+| `cloth42/T_skin42_cloth_D.png` | 688243 | `bf33b9ad32118ed182c260c37357c6aea8af6adffdd505cdb76e956e4641c866` | 相同 | `AvatarPaks/skin42/skin42/T_skin42_cloth_D.png` |
+| `eyes00/SK_DtBase.fbx` | 1012256 | `86ec0836cfb0d62b946c7bdf505c596362cb3e8b497b51746f3aec0c7e3def3a` | 相同 | `BaseCharacter/Models/SK_DtBase.fbx` |
+| `glass0/SM_glass1.fbx` | 57696 | `a74ddaa0a5383b4230d4199b2fdf8fae9f8561c65ef19c77c356d03f201352d2` | 相同 | `BaseCharacter/Models/SM_glass1.fbx` |
+| `glass0/T_base_boy_glass_D.png` | 228 | `c85af99a990dbfab23d7df6067fd317b37db96c688ba83c4972018ac03915fe5` | 相同 | `BaseCharacter/Texture/T_base_boy_glass_D.png` |
+| `glass1/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `glass1/T_skin01_glasses_D.png` | 228 | `c85af99a990dbfab23d7df6067fd317b37db96c688ba83c4972018ac03915fe5` | 相同 | `AvatarPaks/skin01/skin01/T_skin01_glasses_D.png` |
+| `glass3/SM_glass3.fbx` | 48832 | `5976c2791f2768d31ff4f5bcf772a9dbc389b74a9c5165fe4c8156be267f80f2` | 相同 | `AvatarPaks/skin05/skin05/SM_glass3.fbx` |
+| `glass3/T_skin05_glass_D 1.png` | 35953 | `d554be859f93f0f9c43022314fd47e9c707f6cfb8a97ac28faa2c5215dc2b3ab` | 相同 | `AvatarPaks/skin05/skin05/T_skin05_glass_D 1.png` |
+| `glass5/SM_glass5.fbx` | 36048 | `0039fce74eb3a9f4f46e49f086e2b634cc99a3993dc15afe306bcf1996f0dd14` | 相同 | `AvatarPaks/skin10/skin10/SM_glass5.fbx` |
+| `glass5/T_skin10_glass_D.png` | 25051 | `1d9d8925d97335190a20f020ecd750eed298275374f35015c21a9548045754f2` | 相同 | `AvatarPaks/skin10/skin10/T_skin10_glass_D.png` |
+| `glass8/SM_glass8.fbx` | 30624 | `a8890387fb4d61bb3c6176bc6bda4f307209632227d39803c2c0b001e0781816` | 相同 | `AvatarPaks/skin16/skin16/SM_glass8.fbx` |
+| `glass8/T_skin16_glass_D.png` | 75381 | `c297fc087ffe05b9100afddb17a3d32cb5e791292cd5e36dfa587896777327ff` | 相同 | `AvatarPaks/skin16/skin16/T_skin16_glass_D.png` |
+| `hairhat0/SM_hairHat0.fbx` | 80528 | `f0ace8d1c9c7412fcc8d74a10d82a413fce5875c1544bd217954aa60aeefd29d` | 相同 | `BaseCharacter/Models/SM_hairHat0.fbx` |
+| `hairhat0/T_base_boy_hairHat_D.png` | 334078 | `83eb3e76199182afacd8aa4a2e0244c1a4ec285fb946c2876b6930ccc03f84c5` | 相同 | `BaseCharacter/Texture/T_base_boy_hairHat_D.png` |
+| `hairhat0_npc_gabriel/T_gabriel_hairHat_D.png` | 156577 | `7cc4404bec33a7c8753cad4a3f31dbede30eb049351574d0a4b2ffb8377d672d` | 新做 | — |
+| `hairhat0_npc_tomo/SM_hairHat0.fbx` | 80528 | `f0ace8d1c9c7412fcc8d74a10d82a413fce5875c1544bd217954aa60aeefd29d` | 相同 | `BaseCharacter/Models/SM_hairHat0.fbx` |
+| `hairhat0_npc_tomo/T_tomo_hairHat_D.png` | 368796 | `4bd8dff9f9a171a73c61735e399bda4e73fdc2474841b50f7e2ed183e17341f3` | 新做 | — |
+| `hairhat12_npc_mei/SM_hairHat12.fbx` | 115056 | `4ecdbc50ed36e2495064dd622b316125d60cb91d1bd2c14f1565c5b66ceb89d6` | 相同 | `AvatarPaks/skin11/skin11/SM_hairHat12.fbx` |
+| `hairhat12_npc_mei/T_skin11_hairHat_2_D.png` | 570071 | `a5bf6d94e4d1a3e4b5ea03e6703fe4520357caff9480b304bdfce701ff46e00a` | 新做 | — |
+| `hairhat20/SM_hairHat20.fbx` | 44752 | `6ed2af10e30983461fba3dace2c3a4fde7aa04ab341a858d40fae92c0611d133` | 相同 | `AvatarPaks/hairHat/hairHat20/SM_hairHat20.fbx` |
+| `hairhat20/T_hairHat20_D.png` | 67439 | `e9adacffb30e8784db3657900ac18ecd82cb70b8fa9cdb2c54c751974fe7a00a` | 相同 | `AvatarPaks/hairHat/hairHat20/T_hairHat20_D.png` |
+| `hairhat36_npc_pip/SM_hairHat36.fbx` | 56732 | `4d9f753eefbd69c80060b0b2d4fd352d9e7dccfd8d4308afc20f315e069fce4a` | 改过 | `AvatarPaks/skin28/skin28/SM_hairHat36.fbx` |
+| `hairhat36_npc_pip/T_skin28_hairHat_D.png` | 800761 | `6a64d96ea08f227ba2d66b89ff23427928dc92c5e9eccc7ee580701b919d99aa` | 改过 | `AvatarPaks/skin28/skin28/T_skin28_hairHat_D.png` |
+| `hairhat36_npc_rafa/SM_hairHat36.fbx` | 56732 | `4d9f753eefbd69c80060b0b2d4fd352d9e7dccfd8d4308afc20f315e069fce4a` | 改过 | `AvatarPaks/skin28/skin28/SM_hairHat36.fbx` |
+| `hairhat36_npc_rafa/T_rafa_hairHat36_D.png` | 789457 | `78e7feea9b1c42970d341924a352f61e74cfbfdf88d40e9f3735dad4d1abcbe5` | 新做 | — |
+| `hairhat36_npc_sigrid/SM_hairHat36.fbx` | 71120 | `c224b4dc56b8522ebc5d26e149d96ee0e12ccf17213b9466dc6f4a11c6c9a4c8` | 相同 | `AvatarPaks/skin28/skin28/SM_hairHat36.fbx` |
+| `hairhat36_npc_sigrid/T_skin28_hairHat_D.png` | 848413 | `9f22937de046fb7006b071ed172e9bde5a55c1b8405a86f5203cbe687f7190eb` | 改过 | `AvatarPaks/skin28/skin28/T_skin28_hairHat_D.png` |
+| `hairhat41/SM_hairHat41.fbx` | 81520 | `ad74fdd4bdf1482853bc4349434ff86d1a765f57024d918d5531f86f5e7dfb3d` | 相同 | `AvatarPaks/skin33/skin33/SM_hairHat41.fbx` |
+| `hairhat41/T_skin33_hairHat_D.png` | 479163 | `b5233412e931634e453151595d1f04be0ab204f4d064f0cbe7c4f28dde42e7d5` | 相同 | `AvatarPaks/skin33/skin33/T_skin33_hairHat_D.png` |
+| `hairhat41_npc_auburn/SM_hairHat41.fbx` | 81520 | `ad74fdd4bdf1482853bc4349434ff86d1a765f57024d918d5531f86f5e7dfb3d` | 相同 | `AvatarPaks/skin33/skin33/SM_hairHat41.fbx` |
+| `hairhat41_npc_auburn/T_auburn_hairHat41_D.png` | 427761 | `04878e601e5e7bacf62570f871235846fbcbdadc88943253010f5533312b3929` | 新做 | — |
+| `hairhat41_npc_nadia_baker/SM_hairHat41.fbx` | 58956 | `48794143777e278174b09e056d92f22873b167c23320bf7ecf0d4eaba0fab580` | 改过 | `AvatarPaks/skin33/skin33/SM_hairHat41.fbx` |
+| `hairhat41_npc_nadia_baker/T_nadia_baker_hairHat41_D.png` | 424307 | `1e39844d0751d6b981cf7156887ca63d8b792f1155845285051520339e25782c` | 新做 | — |
+| `hairhat43/SM_hairHat43.fbx` | 55952 | `0dea6d028d61b45bfb8332ce835c9ce730b53f2d1ecc0458b4005e6442748e7a` | 相同 | `AvatarPaks/skin35/skin35/SM_hairHat43.fbx` |
+| `hairhat43/T_skin35_hairHat_D.png` | 282417 | `dfc9c323c68e0454875e0ca581dccd2de18df9628aaaa236b7715db6ea596733` | 相同 | `AvatarPaks/skin35/skin35/T_skin35_hairHat_D.png` |
+| `hairhat43_npc_black/SM_hairHat43.fbx` | 55952 | `0dea6d028d61b45bfb8332ce835c9ce730b53f2d1ecc0458b4005e6442748e7a` | 相同 | `AvatarPaks/skin35/skin35/SM_hairHat43.fbx` |
+| `hairhat43_npc_black/T_black_hairHat43_D.png` | 285214 | `139d8089f30bc6ac1ec5f3bd03d4faee693aabee29528cbdfbb2e2b50dc6841b` | 新做 | — |
+| `hairhat51/SM_hairHat51.fbx` | 60912 | `8119356d6c891b6ab295051ed7f9f9a62d380103da0020459d3a57b9352afb64` | 相同 | `AvatarPaks/skin40/skin40/SM_hairHat51.fbx` |
+| `hairhat51/T_skin40_hairHat_D.png` | 1999489 | `cf2acf9b46c7b3a74945ec0d9d556bd37c5672f0538c757d0d553cfc89acb39d` | 相同 | `AvatarPaks/skin40/skin40/T_skin40_hairHat_D.png` |
+| `hairhat51_npc_lena/SM_hairHat51.fbx` | 60912 | `8119356d6c891b6ab295051ed7f9f9a62d380103da0020459d3a57b9352afb64` | 相同 | `AvatarPaks/skin40/skin40/SM_hairHat51.fbx` |
+| `hairhat51_npc_lena/T_lena_hairHat51_D.png` | 2055555 | `6604d2b9b9c301397d9c43f6b27d72cc3f4a2b25fb6cc93362ec4024d3096fc4` | 新做 | — |
+| `hairhat70/SM_hairHat70.fbx` | 45888 | `7d77d5d0841dce8c71435d67b247bd84d856441e45252dbaf6e4b265e862af48` | 相同 | `AvatarPaks/skin58/skin58/SM_hairHat70.fbx` |
+| `hairhat70/T_skin58_hairHat_D.png` | 114384 | `3fc4e397a3912b96303d4a61da7e9f8abbb7828b6b2ccbbc51bc4d9b50fc5581` | 相同 | `AvatarPaks/skin58/skin58/T_skin58_hairHat_D.png` |
+| `hairhat71_npc_kai/SM_hairHat71.fbx` | 36204 | `0440fae01b3b4cbce7b8ca910524a9f7415b3702ac31d2f4c5dffe74a572b938` | 改过 | `AvatarPaks/skin59/skin59/SM_hairHat71.fbx` |
+| `hairhat71_npc_kai/T_skin59_hairHat_D.png` | 89005 | `7eac3758772f43114fe5ce7508b714e630ae0e66aa4b29e61ecae07237691866` | 改过 | `AvatarPaks/skin59/skin59/T_skin59_hairHat_D.png` |
+| `hairhat80_npc_ama/SM_hairHat80.fbx` | 49328 | `a4ea181a135b502a8ddea40d4244172d198c440b41ac2dad2ca1a31179ab0889` | 相同 | `AvatarPaks/skin68/skin68/SM_hairHat80.fbx` |
+| `hairhat80_npc_ama/T_skin68_hairHat_D.png` | 92777 | `ef4152b88737528b6d7bda09a987b306a0eeaaab604cfb0aa9cd5efd9cfb3478` | 改过 | `AvatarPaks/skin68/skin68/T_skin68_hairHat_D.png` |
+| `hairhat80_npc_granny_wu/SM_hairHat80.fbx` | 49328 | `a4ea181a135b502a8ddea40d4244172d198c440b41ac2dad2ca1a31179ab0889` | 相同 | `AvatarPaks/skin68/skin68/SM_hairHat80.fbx` |
+| `hairhat80_npc_granny_wu/T_granny_wu_hairHat_D.png` | 89976 | `e24deaa57d3a38a78e56b5ca71d2c4045c4162c7b3094a9ed904e02a9e368080` | 新做 | — |
+| `hairhat_npc_ivo/SM_hairHat51.fbx` | 57116 | `0d329ca1a7cb4122300e4286ebfe8a226826908e6b806c38dd4f4fc244f00d45` | 改过 | `AvatarPaks/skin40/skin40/SM_hairHat51.fbx` |
+| `hairhat_npc_ivo/T_ivo_hairHat_D.png` | 276252 | `f0624664f9986206f99b397bbaf90408db0ac08db285dd00304545ede9fa2d00` | 新做 | — |
+| `mask16_npc_ivo/SM_mask16.fbx` | 34780 | `4c476d2733d348441983c44cefcd3477472d4f42dd4e4c9446f996be3da200d7` | 改过 | `AvatarPaks/skin34/skin34/SM_mask16.fbx` |
+| `mask16_npc_ivo/T_ivo_mask_D.png` | 108604 | `b66832fb453e6b55c6a5c1120c12eec377665b52463f70f8c774fa542118f7b6` | 新做 | — |
+| `mask16_npc_kai/SM_mask16.fbx` | 34064 | `9962cdb14c2ae5b2cbc3ca9fe3f1f69d7667c7352dadb1520a6dbe27e13cda5c` | 相同 | `AvatarPaks/skin34/skin34/SM_mask16.fbx` |
+| `mask16_npc_kai/T_skin34_mask_2_D.png` | 133983 | `c15135082556e53780de81645a4d4c18653a313f89b0723dfd1b405fbd13f7e2` | 改过 | `AvatarPaks/skin34/skin34_2/T_skin34_mask_2_D.png` |
+| `messengerbag1/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `messengerbag1/T_skin01_bag_D.png` | 144576 | `88e828c1dd75304ad0c53fb5f999bba4ed10585c9a1ad3fa40d1e1a1215ade88` | 相同 | `AvatarPaks/skin01/skin01/T_skin01_bag_D.png` |
+| `messengerbag2/SK_dt_skin06.fbx` | 1428704 | `a841c43b99f2285ca9029bece19bf25366cb5b025ab7c2a5e699d11eee59cff5` | 相同 | `AvatarPaks/skin06/skin06/SK_dt_skin06.fbx` |
+| `messengerbag2/T_skin06_messengerBag_D.png` | 123677 | `85787d1103f4f76b167e1e19b3df6d4f963c7a1bcd4f17a92d6e8350f115ab75` | 相同 | `AvatarPaks/skin06/skin06/T_skin06_messengerBag_D.png` |
+| `messengerbag3/SK_dt_skin40.fbx` | 1271472 | `ec610151e6e30459523338d72c359245ec0de50c08d779c137479a1c20e3abab` | 相同 | `AvatarPaks/skin40/skin40/SK_dt_skin40.fbx` |
+| `messengerbag3/T_skin40_messengerBag_D.png` | 2600807 | `f1a4531b3af5c1083f228902328a282829b58057077f8003d45dedc8f5698ea8` | 相同 | `AvatarPaks/skin40/skin40/T_skin40_messengerBag_D.png` |
+| `messengerbag4/SK_dt_skin47.fbx` | 1209216 | `e143bcace037730e34ccc5e4bd9dc6e1a0bd9851db8dec4fba76e8b1eef46c23` | 相同 | `AvatarPaks/skin47/skin47/SK_dt_skin47.fbx` |
+| `messengerbag4/T_skin47_messengerBag_D.png` | 89770 | `2a6bdae38551101ced4dac4a247b43cd08f80087bd2e9f87e4b4430e7a59294d` | 相同 | `AvatarPaks/skin47/skin47/T_skin47_messengerBag_D.png` |
+| `shoes0/SK_DtBase.fbx` | 1012256 | `86ec0836cfb0d62b946c7bdf505c596362cb3e8b497b51746f3aec0c7e3def3a` | 相同 | `BaseCharacter/Models/SK_DtBase.fbx` |
+| `shoes0/T_base_boy_shoes_AO.png` | 68373 | `138816b6b5daf7908a7c0fe7984911f63f8f1e2eea4fa0d5733236d53b8f580d` | 相同 | `BaseCharacter/Texture/T_base_boy_shoes_AO.png` |
+| `shoes0/T_base_boy_shoes_D.png` | 63881 | `e6a4ce729f1056a921f6dfb06eb8a88adc5024b8bd19004af02ccbe6c4440a4d` | 相同 | `BaseCharacter/Texture/T_base_boy_shoes_D.png` |
+| `shoes1/SK_dt_skin01.fbx` | 1522816 | `2ced73fa4cb64e73bc459a6339cb68625a235add2d9f72b612fd1933b8d36f02` | 相同 | `AvatarPaks/skin01/skin01/SK_dt_skin01.fbx` |
+| `shoes1/T_skin01_shoes_D.png` | 88400 | `c8d4bd76d6f75c664511c09cdb4742ea7013c41b7fd447ef71a522997ec18a94` | 相同 | `AvatarPaks/skin01/skin01/T_skin01_shoes_D.png` |
+| `shoes2/SK_dt_skin02.fbx` | 1250208 | `211daf8e35ab2def2e2fe4bc39f11cc7b57e04871fb2835337e72a1e1db6dd10` | 相同 | `AvatarPaks/skin02/skin02/SK_dt_skin02.fbx` |
+| `shoes2/T_skin02_shoes_D.png` | 268676 | `b1b4cee582a3c0ded258271dd4c3f0f462f2bce361472f00c9b0a8af6082b15e` | 相同 | `AvatarPaks/skin02/skin02/T_skin02_shoes_D.png` |
+| `shoes3/SK_dt_skin03.fbx` | 1127424 | `fc8ea72a89c6f0d9b53842c066963af64fd0a3c617c3ed43f5c282ca596c5310` | 相同 | `AvatarPaks/skin03/Skin03/SK_dt_skin03.fbx` |
+| `shoes3/T_skin03_shoes_D.png` | 37923 | `06972c7947a70222d74f50eaba22f9a8f571ea636e4ac0e12c5e82c61cf4dc1d` | 相同 | `AvatarPaks/skin03/Skin03/T_skin03_shoes_D.png` |
+| `shoes3_npc_gabriel/SK_dt_skin03.fbx` | 1116240 | `42afc8efdd1909af71cbebfc555085b2f87be36a668a01814c18a36681f55164` | 改过 | `AvatarPaks/skin03/Skin03/SK_dt_skin03.fbx` |
+| `shoes3_npc_gabriel/T_skin03_shoes_D.png` | 32085 | `7b831c7b61497c4b4439d433e51acba1de370dc3ddfdaf4c8e4c89eb649a4504` | 改过 | `AvatarPaks/skin03/Skin03/T_skin03_shoes_D.png` |
+| `shoes4/SK_dt_skin04.fbx` | 1189376 | `a54b7961167a7f601cb23295930e7c602c05ec72286618bd38b594bd16d30a4e` | 相同 | `AvatarPaks/skin04/skin04/SK_dt_skin04.fbx` |
+| `shoes4/T_skin04_shoes_D.png` | 139083 | `9270e3bad9df0bf50ea1f3de2e569b6a41c2073b5b3371ccb7fd8cc2f702a77e` | 相同 | `AvatarPaks/skin04/skin04/T_skin04_shoes_D.png` |
+| `shoes5/SK_dt_skin05.fbx` | 1260112 | `23c227935c410c56229b040d6559086cc36d34c16d8dabf350a31fea9e2df10a` | 相同 | `AvatarPaks/skin05/skin05/SK_dt_skin05.fbx` |
+| `shoes5/T_skin05_shoes_D.png` | 63404 | `bb40b1f4884031f5bd7d6ba8d425b9621bfda6088a0358771dc95b1a3e647980` | 相同 | `AvatarPaks/skin05/skin05/T_skin05_shoes_D.png` |
+
+## 6. 以后新增美术怎么登记
+
+按 Q-687，新增美术照旧进公开仓库，唯一例外见第 7 节。每次新增或替换美术文件（模型、贴图、动作、特效，以及 sensen-unity 迁入的角色部件）都要登记：
+
+1. **和美术文件同一个提交里登记**。在本文件末尾“新增登记”里加一节，标题写卡号，每个文件一行：
+
+   | 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
+   |---|---|---|---|---|---|---|
+
+   - **来源类别**只填一种：自制；外包或委托（版权已归我们）；第三方免费（写授权名，例如 CC0、CC BY 4.0）；第三方付费（写商店和素材包名、版本）；平台素材（例如 Mixamo）。
+   - **原件出处**：自制的写工程或源文件位置；sensen-unity 迁入的写快照里的原路径；第三方写素材包里的原件名。
+   - **授权依据**：写出授权条款名称或链接，以及所有者的原话或拍板编号。
+   - **拍板或批准出处**：写所有者拍板编号（例如 SEN-Q-688）或批准记录的位置。自制美术写验收的卡号。
+2. **已有的逐件记录照常写**。农场模型在 `assets/farm/art/manifest.json` 写 `source`、`license`；角色部件按批写 `README_<批次>.md`。登记行可以直接引用这些记录，但不能省掉登记行。
+3. **说不清来源或授权的，不提交**。在卡上写明缺什么，交 PM，需要时由 PM 问所有者。第三方付费素材在所有者确认买过授权之前不提交。
+4. **要署名的，同时写进设置 › Licenses**（和 OpenStreetMap 数据的做法一样），并在登记行里注明。
+5. **已登记的文件改了**，在同一提交里更新那一行的 SHA-256，备注写改动的提交和原因。删除或移走已登记的文件时，登记行保留，备注写删除或移走的提交和原因。
+6. **审核时对照**：代码审核看到新增或替换的美术文件，要核对本文件里有对应的登记行，哈希一致。
+
+## 7. 唯一例外：skin30 付费特效包的原文件
+
+依据 SEN-Q-684（所有者确认 skin30 那款特效包买过授权，付费素材的原文件不进公开仓库）和 SEN-Q-685（下载包放现有美国下载机）。
+
+| sensen-unity 快照里的原件 | 字节 | SHA-256 | 来源 |
+|---|---:|---|---|
+| `Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr bubble.png` | 77519 | `1cfa56244dc8f1cb23cdeaf994c0787ffeeb34304d1eab1bedf7a8c6b9768ac4` | Unity Asset Store 付费特效包 Cartoon FX Remaster（`cfxr` 前缀，SEN-C-420 第 6 节） |
+| `Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr stretch trait blur.png` | 8729 | `f2cdd6d20e666598f4253b0cce6fc563be657223e1770eeeadc3dacc89b12258` | 同上 |
+
+规则：
+
+1. 这两个原文件，以及以后从同一个付费特效包取用的其它原文件，都不提交进公开仓库。由它们直接改出来的贴图同样不提交，包括改名、改格式、缩放和 Godot 的 `.import` 设置。
+2. 迁移 skin30 时（SEN-C-417 的后续批次），出包机从只读快照读取原文件，在临时目录里导入、导出成资源包。资源包按需下载方案（SEN-C-424、SEN-C-426）放到 `download-us.sensenjoy.cn`，不进仓库，也不进基础包。
+3. 公开仓库里只留登记：快照路径、SHA-256、授权依据（本节表格）。出包时先核对原文件的 SHA-256 和本表一致，不一致就不出包。
+4. 同在 skin30 的 `art/T_FX_Tile_0032.TGA`，按 Q-684 的选择算“自制或免费素材”，不属于这个例外，迁移时按第 6 节正常登记。以后如果查明它也来自这个付费包，就按本节处理。
+5. 截至 `a07ef248e3eb97934f115f4d22308cec854313cb`，仓库里没有这两个文件（`git ls-files` 里没有 `cfxr` 开头的文件）。
+
+## 8. 没覆盖到的
+
+- 批准索引第 276 条同时提到 LMHPOLY 资源包。本卡按文件名和记录搜索，没有在仓库里找到标为 LMHPOLY 的文件，所以没有登记。以后找到了，按第 6 节补登记。
+- 其它已有美术（棚圈、作物、小屋、房间、地标岛等）不在本卡范围。SEN-C-419 第 5.1 节第 4 条抽查过，它们是自建模型或来自内部美术流程，但没有逐个核对来源。需要时另开卡逐项补登记。
+- Pandazole 的授权依据是所有者的说明。Mixamo 的依据是仓库 README 的摘要。本卡没有看到购买记录，也没有对照两家当前的条款原文。
+
+## 新增登记
+
+（还没有。按第 6 节在下面追加。）
