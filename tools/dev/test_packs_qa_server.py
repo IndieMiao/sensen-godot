@@ -53,6 +53,7 @@ class PacksQaServerTest(unittest.TestCase):
         status, headers, _ = self.get('/farm/packs/android/latest.json')
         self.assertEqual((status, headers['Content-Type']), (200, 'application/json'))
         self.assertEqual(self.get('/farm/packs/android/skin01-0123456789ab.pck', {'Range': 'bytes=50000-'})[0], 416)
+        self.assertEqual(self.get('/farm/packs/android/skin01-0123456789ab.pck', {'Range': 'bytes=500-100'})[0], 416)
 
     def test_nothing_outside_the_root_and_no_directories(self):
         for path in ('/farm/packs/android/', '/farm/packs/android/../../../secret.txt', '/../secret.txt',

@@ -48,6 +48,7 @@ var see_through := -1.0
 ## building pack comes near it), and a process without the pack service (tests, tools).
 const QUIET := ["NEEDS_CONFIRMATION", "DISABLED"]
 var _told := false
+var _retrying := false
 
 ## The art entry's `scene` is not here yet: its pack is not mounted (in the editor the pack's art sits in the project).
 static func waits(art: Dictionary) -> bool:
@@ -102,10 +103,14 @@ func _on_mounted(p: String) -> void:
 
 func _on_failed(p: String, code: String) -> void:
 	if p != pack: return
-	if not _told and not code in QUIET:
+	if code in QUIET: return   # asking again would answer the same: the miniature stays, nothing is said
+	if not _told:
 		_told = true
 		download_failed.emit(DOWNLOAD_FAILED)
-	if is_inside_tree(): get_tree().create_timer(RETRY_S).timeout.connect(_retry)
+	if is_inside_tree() and not _retrying:   # one retry pending per building, however many buildings heard it
+		_retrying = true
+		get_tree().create_timer(RETRY_S).timeout.connect(_retry)
 
 func _retry() -> void:
+	_retrying = false
 	if is_inside_tree() and fetcher.mounted.is_connected(_on_mounted): fetcher.fetch(pack)

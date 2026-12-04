@@ -23,11 +23,15 @@ func is_available(part_id: String) -> bool:
 	var meta = catalog.part(part_id) if catalog else null
 	return meta == null or content_repo.is_available(meta)
 
-## Download and mount the pack of an on-demand part not here yet; pack_ready or pack_failed tells when it is done.
-## A pack already being fetched is not asked for twice.
+## Download and mount the pack of an on-demand part not here yet; pack_ready or pack_failed tells when it is done
+## (pack_ready on the next frame when the part is here already: a caller still waiting for it goes on). A pack already
+## being fetched is not asked for twice.
 func fetch(part_id: String) -> void:
 	var meta = catalog.part(part_id) if catalog else null
-	if meta == null or content_repo.is_available(meta) or _fetching.has(meta.pack): return
+	if meta == null or _fetching.has(meta.pack): return
+	if content_repo.is_available(meta):
+		pack_ready.emit.call_deferred(meta.pack)
+		return
 	var pack: String = meta.pack
 	_fetching[pack] = true
 	var result: Dictionary = await content_repo.fetch(pack)

@@ -22,7 +22,7 @@ var _pending_defs: Dictionary = {} # slot -> AvatarPartDef|null（到货待应�
 ## SEN-C-427 (Q-686): slot -> an on-demand part whose pack is not mounted yet. The slot's default part stands in (an
 ## optional slot stays empty) until the pack is mounted, then the part itself goes on.
 var _waiting: Dictionary = {}
-var _upgrades: Dictionary = {}     # slot -> true: the request putting a waited-for part on (the rig is not busy for it)
+var _upgrades: Dictionary = {}     # slot -> part id: the request putting a waited-for part on (the rig is not busy for it)
 var _initial_loading := false
 var _last_busy := false
 
@@ -88,7 +88,7 @@ func waiting_parts() -> Dictionary:
 ## Ask again for the packs the waiting slots need (one that failed, say the network was down); a pack being fetched
 ## is not asked for twice.
 func retry_downloads() -> void:
-	for slot in _waiting:
+	for slot in _waiting.keys():
 		loader.fetch(_waiting[slot])
 
 func is_slot_busy(slot: StringName) -> bool:
@@ -106,6 +106,7 @@ func desired_config() -> AvatarConfig:
 
 func _set_desired(slot: StringName, part_id: String) -> void:
 	_desired[slot] = part_id
+	if part_id != "" and _upgrades.get(slot, "") == part_id: return   # already being put on: the figure stays shown
 	_waiting.erase(slot)
 	if part_id != "" and String(_current.get(slot, "")) != part_id and not loader.is_available(part_id):
 		# Q-686: the slot's default part until the part's pack is mounted, no block or placeholder (LOCK-24).
@@ -143,21 +144,24 @@ func _stand_in(slot: StringName) -> String:
 	var sdef := slot_table.slot(slot)
 	return sdef.default_part if sdef and sdef.required else ""
 
+## The waiting parts of `pack` whose files are here now go on; any other keeps waiting.
 func _on_pack_ready(pack: String) -> void:
 	var any := false
 	for slot in _waiting.keys():
 		var meta = loader.catalog.part(_waiting[slot]) if loader.catalog else null
-		if meta == null or meta.pack != pack: continue
+		if meta == null or meta.pack != pack or not loader.is_available(_waiting[slot]): continue
 		var id: String = _waiting[slot]
 		_waiting.erase(slot)
 		_wear(slot, id)
-		if _slot_request.has(slot): _upgrades[slot] = true
+		if _slot_request.has(slot): _upgrades[slot] = id
 		any = true
 	if any:
 		_try_apply()
 		_sync_busy_state()
 
+## A part whose file is here after all (the pack mounted, another of its parts missing) goes on; the rest wait.
 func _on_pack_failed(pack: String, code: String) -> void:
+	_on_pack_ready(pack)
 	for slot in _waiting.keys():
 		var meta = loader.catalog.part(_waiting[slot]) if loader.catalog else null
 		if meta != null and meta.pack == pack: part_download_failed.emit(slot, _waiting[slot], code)
@@ -194,7 +198,8 @@ func _handle_slot_failure(slot: StringName, part_id: String, err: int) -> void:
 		_try_apply()
 		return
 	var sdef := slot_table.slot(slot)
-	if sdef and sdef.required and part_id != sdef.default_part and sdef.default_part != "":
+	if sdef and sdef.required and part_id != sdef.default_part and sdef.default_part != "" \
+			and String(_current.get(slot, "")) != sdef.default_part:
 		var rid := loader.request_part(sdef.default_part)
 		_desired[slot] = sdef.default_part
 		_slot_request[slot] = rid

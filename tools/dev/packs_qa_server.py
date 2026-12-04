@@ -69,7 +69,7 @@ def handler(state):
             status = 200
             if asked:
                 m = re.fullmatch(r'bytes=(\d+)-(\d*)', asked)
-                if not m or int(m[1]) >= size:
+                if not m or int(m[1]) >= size or (m[2] and int(m[2]) < int(m[1])):
                     return self.reply(416, path, asked, {'Content-Range': f'bytes */{size}'})
                 start, end, status = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1), 206
             headers = {'Content-Type': TYPES.get(file.suffix, 'application/octet-stream'), 'Accept-Ranges': 'bytes',

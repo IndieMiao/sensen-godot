@@ -86,7 +86,8 @@ func test_fetch_says_when_the_pack_is_mounted_or_not() -> void:
 	# Mounted, yet the part's file is not there: the manifest's pack is not the one the index knows.
 	await loader.fetch("fx_pack_cloth3")
 	meta.res_path = "res://tests/fixtures/parts/fx_pack_cloth3.tres"
-	await loader.fetch("fx_pack_cloth3")   # here now: nothing to fetch
-	assert_array(said).is_equal([["failed", "fx_rig", "NETWORK"], ["failed", "fx_rig", "MISSING"]])
+	await loader.fetch("fx_pack_cloth3")   # here now: nothing to fetch, a caller still waiting goes on
+	await get_tree().process_frame
+	assert_array(said).is_equal([["failed", "fx_rig", "NETWORK"], ["failed", "fx_rig", "MISSING"], ["ready", "fx_rig"]])
 	assert_array(calls).is_equal(["refresh", "ensure fx_rig", "ensure fx_rig"])
 	assert_bool(loader.fetching("fx_rig")).is_false()
