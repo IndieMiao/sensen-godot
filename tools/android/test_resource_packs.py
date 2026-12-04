@@ -32,13 +32,16 @@ def string(text):
     return struct.pack('<I', len(data)) + data
 
 
-def resource(main_type, external=(), internal=(), script_class='', compress=None):
+def resource(main_type, external=(), internal=(), script_class='', compress=None, uids=(), data=b''):
     """A binary resource as ResourceFormatSaverBinary (format 6) writes one, down to the resource table and each
-    embedded resource's type; compress = None (RSRC), 1 (deflate) or 2 (zstd), as RSCC."""
+    embedded resource's type; compress = None (RSRC), 1 (deflate) or 2 (zstd), as RSCC. uids: the external resources'
+    UIDs (none by default); data: property data after the main resource's type."""
     head = struct.pack('<5I', 0, 0, 4, 7, 6) + string(main_type) + struct.pack('<QI', 0, 2 | (8 if script_class else 0))
     head += struct.pack('<Q', 2 ** 64 - 1) + (string(script_class) if script_class else b'') + b'\0' * 44
     head += struct.pack('<I', 1) + string('resource_name')
-    head += struct.pack('<I', len(external)) + b''.join(string(t) + string(p) + struct.pack('<Q', 0) for t, p in external)
+    uids = list(uids) + [2 ** 64 - 1] * (len(external) - len(uids))
+    head += struct.pack('<I', len(external)) + b''.join(string(t) + string(p) + struct.pack('<Q', u)
+                                                         for (t, p), u in zip(external, uids))
     types = [*internal, main_type]
     paths = [string(f'local://{i}') for i in range(len(types))]
     start = (0 if compress else 4) + len(head) + 4 + sum(len(p) + 8 for p in paths)
@@ -47,7 +50,7 @@ def resource(main_type, external=(), internal=(), script_class='', compress=None
         offsets.append(start + len(bodies))
         bodies += string(kind) + struct.pack('<I', 0)
     stream = head + struct.pack('<I', len(types)) + b''.join(p + struct.pack('<Q', o) for p, o in zip(paths, offsets))
-    stream += bodies
+    stream += bodies + data
     if not compress:
         return b'RSRC' + stream
     block = 64
@@ -162,6 +165,57 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(problems([('Script', 'res://modules/net/net_service.gd')]),
                          ['r.res: references script res://modules/net/net_service.gd'])
         self.assertEqual(problems([('Resource', 'res://modules/x.gdc')]), ['r.res: references script res://modules/x.gdc'])
+
+
+class CraftedInputTest(unittest.TestCase):
+    """Inputs Godot's exporter does not write but a hand-made file could: each must still be refused."""
+
+    def check(self, changes):
+        return packs.check_pack(PACK, {**art_pack(), **changes}, set(BASE))
+
+    def test_nul_and_control_bytes(self):
+        name = f'{PACK}/parts/cloth.res'
+        for data in (resource('Resource', internal=['GDScript\0pad']),
+                     resource('Resource', [('Script\0x', 'res://modules/ui/app_router.gd\0.png')])):
+            self.assertEqual(self.check({name: data}), [f'{name}: control or NUL byte in resource string'])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'p.pck'
+            for bad in (f'{PACK}/evil.gd\0.remap', f'{PACK}/../../modules/x.res', f'/{PACK}/x.json', 'user://x.json'):
+                with self.subTest(bad=bad):
+                    path.write_bytes(packs.pck_bytes({bad: b'{}'}))
+                    with self.assertRaises(ValueError):
+                        packs.pck_files(path)
+                    self.assertEqual(len(self.check({bad: b'{}'})), 1)
+
+    def test_redirects_must_stay_in_res(self):
+        name = f'{PACK}/parts/x.tscn.remap'
+        self.assertEqual(self.check({name: b'[remap]\n\npath="user://evil.scn"\n'}),
+                         [f'{name}: redirects to "user://evil.scn", not a res:// path', f'{name}: names a user:// path'])
+        imported = f'{PACK}/source/T_D.png.import'
+        self.assertEqual(self.check({imported: b'[remap]\n\npath.etc2=res://x.ctex\n'}),
+                         [f'{imported}: redirects to res://x.ctex, not a res:// path'])
+        scn = '.godot/imported/SK.fbx-skin01.scn'
+        self.assertEqual(self.check({scn: resource('PackedScene', [('Texture2D', 'user://x.png')])}),
+                         [f'{scn}: depends on user://x.png, not a res:// path'])
+
+    def test_uid_must_name_the_checked_path(self):
+        # Godot loads a known UID's path, not the path written next to it.
+        scn = '.godot/imported/SK.fbx-skin01.scn'
+        data = resource('PackedScene', [('Resource', f'res://{PACK}/source/T_D.png')], uids=[7])
+        files, uid, router = {**art_pack(), scn: data}, packs.uid_text(7), 'res://modules/ui/app_router.gd'
+        self.assertEqual(packs.check_pack(PACK, files, set(BASE), {uid: router}),
+                         [f'{scn}: {uid} names {router}, not res://{PACK}/source/T_D.png'])
+        self.assertEqual(packs.check_pack(PACK, files, set(BASE), {uid: f'res://{PACK}/source/T_D.png'}), [])
+
+    def test_script_strings_in_property_data(self):
+        name = f'{PACK}/parts/cloth.res'
+        legacy = struct.pack('<I', 24) + string('Script') + string('res://modules/x.gd')
+        self.assertEqual(self.check({name: resource('Resource', data=legacy)}),
+                         [f'{name}: script reference in property data (Script)',
+                          f'{name}: script reference in property data (res://modules/x.gd)'])
+        self.assertEqual(self.check({name: resource('Resource', data=string('a.gd is fine as a name? no'))}), [])
+        self.assertEqual(self.check({name: resource('Resource', script_class='Evil')}),
+                         [f'{name}: script class Evil without an allowed script'])
 
 
 class CheckPackTest(unittest.TestCase):

@@ -57,6 +57,10 @@ ALLOWED_SCRIPTS = ('res://modules/avatar/assembly/part_def.gd',)
 CODE_TYPES = ('GDExtension', 'Shader', 'VisualShader', 'ShaderInclude')
 SCRIPT_SUFFIXES = ('.gd', '.gdc', '.cs', '.gdextension')
 GODOT_PATH = re.compile(r'"(res://[^"]*)"')
+# A string in a resource's property data that names a script (Godot still reads the legacy inline external reference,
+# type and path, from property data): checked as a length-prefixed string, like every string the format stores.
+SCRIPT_STRING = re.compile(rb'(?:\.(?:gd|gdc|cs|gdextension)|Script|GDExtension)\x00')
+INVALID_UID = 2 ** 64 - 1
 
 
 def require(condition, message):
@@ -66,6 +70,27 @@ def require(condition, message):
 
 def sha256(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def text(raw, what):
+    """A stored name or string: Godot reads up to the first NUL, so a NUL inside (or any control byte) could make it
+    read something other than what is checked here; refused."""
+    raw = raw.rstrip(b'\0')
+    require(not any(b < 0x20 or b == 0x7f for b in raw), f'control or NUL byte in {what}')
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        raise ValueError(f'{what} is not UTF-8') from None
+
+
+def entry_name(name):
+    """A game pack entry name: a plain relative path (no empty, `.` or `..` part, no backslash, scheme or control
+    byte)."""
+    parts = name.split('/')
+    require(name and '\\' not in name and ':' not in name and all(part not in ('', '.', '..') for part in parts)
+            and not any(ord(c) < 0x20 or ord(c) == 0x7f for c in name),
+            f'unexpected game pack entry name {name!r}')
+    return name
 
 
 # --- game packs ------------------------------------------------------------------------------------------------------
@@ -97,7 +122,7 @@ def read_pck(path):
 
     entries = {}
     for _ in range(struct.unpack('<I', take(4))[0]):
-        name = take(struct.unpack('<I', take(4))[0]).rstrip(b'\0').decode().removeprefix('res://')
+        name = entry_name(text(take(struct.unpack('<I', take(4))[0]), 'game pack entry name').removeprefix('res://'))
         offset, size = struct.unpack('<QQ', take(16))
         take(16)  # md5
         file_flags = struct.unpack('<I', take(4))[0]
@@ -181,6 +206,8 @@ class ResourceInfo:
     script_class: str
     external: tuple   # ((type, res:// path), ...)
     internal: tuple   # types of the embedded resources, the main one last
+    external_uids: tuple = ()   # the uid text of each external resource, '' when it has none
+    inline: tuple = ()   # script-like strings in the property data
 
 
 def decompressed(data):
@@ -233,7 +260,7 @@ def resource_info(data):
         return struct.unpack('<I', take(4))[0]
 
     def string():
-        return take(u32()).rstrip(b'\0').decode()
+        return text(take(u32()), 'resource string')
 
     big_endian, _real64, major, _minor, version = (u32() for _ in range(5))
     require(not big_endian and major == 4 and version in (5, 6), 'unsupported binary resource format')
@@ -245,11 +272,11 @@ def resource_info(data):
     take(4 * 11)  # reserved
     for _ in range(u32()):
         string()  # property names
-    external = []
+    external, uids = [], []
     for _ in range(u32()):
         external.append((string(), string()))
-        if flags & 2:
-            take(8)
+        uid = struct.unpack('<Q', take(8))[0] if flags & 2 else INVALID_UID
+        uids.append('' if uid == INVALID_UID else uid_text(uid))
     offsets = []
     for _ in range(u32()):
         string()
@@ -259,7 +286,20 @@ def resource_info(data):
         at = offset
         internal.append(string())
     require(not internal or internal[-1] == main_type, 'binary resource main type mismatch')
-    return ResourceInfo(main_type, script_class, tuple(external), tuple(internal))
+    return ResourceInfo(main_type, script_class, tuple(external), tuple(internal), tuple(uids),
+                        inline_scripts(stream, min(offsets, default=len(stream))))
+
+
+def inline_scripts(stream, start):
+    """Length-prefixed strings from `start` on that end like a script path or script type."""
+    found = []
+    for match in SCRIPT_STRING.finditer(stream, start):
+        end = match.end()
+        for length in range(end - match.start(), min(4096, end - start - 4) + 1):
+            if struct.unpack_from('<I', stream, end - length - 4)[0] == length:
+                found.append(stream[end - length:end - 1].decode('utf-8', 'replace'))
+                break
+    return tuple(found)
 
 
 def is_script_type(kind):
@@ -273,6 +313,10 @@ def resource_problems(name, info):
     for kind, path in info.external:
         if (is_script_type(kind) or path.endswith(SCRIPT_SUFFIXES)) and path not in ALLOWED_SCRIPTS:
             problems.append(f'{name}: references script {path}')
+    if info.script_class and not any(path in ALLOWED_SCRIPTS for _kind, path in info.external):
+        problems.append(f'{name}: script class {info.script_class} without an allowed script')
+    problems += [f'{name}: script reference in property data ({found})' for found in info.inline
+                 if found not in info.internal]
     return problems
 
 
@@ -322,14 +366,22 @@ def source_path(name):
     return name.removesuffix('.import').removesuffix('.remap')
 
 
-def check_pack(directory, files, base_names=None):
+def check_pack(directory, files, base_names=None, uid_paths=None):
     """Refuse a pack that carries anything but art; return the list of reasons (empty when it is fine).
     base_names, when given, are the base package's entries: a pack's dependency outside on-demand content must be
-    there, and a pack entry must not be (load_resource_pack(..., false) would silently keep the base's)."""
+    there, and a pack entry must not be (load_resource_pack(..., false) would silently keep the base's).
+    uid_paths ({uid text: res:// path}): Godot loads an external resource by its UID when the UID is known, so a
+    known UID must name the same path the check looked at."""
     problems = []
+    uid_paths = uid_paths or {}
     sources = {source_path(name) for name in files if name.startswith(directory + '/')}
     for name in sorted(files):
         data = files[name]
+        try:
+            entry_name(name)
+        except ValueError as exc:
+            problems.append(str(exc))
+            continue
         prefix = next((p for p in CONVERTED_SUFFIXES if name.startswith(p)), None)
         if prefix:
             allowed = CONVERTED_SUFFIXES[prefix]
@@ -345,11 +397,18 @@ def check_pack(directory, files, base_names=None):
             problems.append(f'{name}: already in the base package')
         if name.endswith(('.import', '.remap')):
             try:
-                pointed = targets(data.decode())
+                content = data.decode()
             except UnicodeDecodeError:
                 problems.append(f'{name}: not text')
                 continue
-            problems += [f'{name}: points outside the pack at {t}' for t in pointed if t not in files]
+            section = content.split('\n[deps]', 1)[0]
+            redirects = [value for key, value in re.findall(r'(?m)^([\w./-]+)=(.*)$', section)
+                         if key == 'path' or key.startswith('path.')]
+            problems += [f'{name}: redirects to {v}, not a res:// path' for v in redirects
+                         if not re.fullmatch(r'"res://[^"]*"', v)]
+            schemes = sorted(set(re.findall(r'([A-Za-z][\w+.-]*)://', content)) - {'res', 'uid'})
+            problems += [f'{name}: names a {scheme}:// path' for scheme in schemes]
+            problems += [f'{name}: points outside the pack at {t}' for t in targets(content) if t not in files]
         elif name.endswith('.json'):
             try:
                 json.loads(data.decode())
@@ -365,7 +424,12 @@ def check_pack(directory, files, base_names=None):
                 problems.append(f'{name}: {exc}')
                 continue
             problems += resource_problems(name, info)
-            for _kind, path in info.external:
+            for (_kind, path), uid in zip(info.external, info.external_uids):
+                if uid in uid_paths and uid_paths[uid] != path:
+                    problems.append(f'{name}: {uid} names {uid_paths[uid]}, not {path}')
+                if not path.startswith('res://'):
+                    problems.append(f'{name}: depends on {path}, not a res:// path')
+                    continue
                 path = path.removeprefix('res://')
                 owner = on_demand_root(path)
                 if owner is not None and owner != directory:
@@ -394,7 +458,7 @@ def cut(patch_path, base_path, directories, max_bytes=MAX_PACK_BYTES):
         require(not members & claimed, f'{directory}: shares exported files with another pack')
         claimed |= members
         files = {name: patch[name] for name in members}
-        problems += check_pack(directory, files, set(base))
+        problems += check_pack(directory, files, set(base), {**base_uids, **patch_uids})
         size = len(pck_bytes(files))
         if size > max_bytes:
             problems.append(f'{directory}: {size} bytes, over the {max_bytes}-byte pack limit; split the directory')
@@ -549,7 +613,7 @@ def verify(out, public_pem):
         listed = {f['path']: (f['bytes'], f['sha256']) for f in pack['files']}
         require(listed == {name: (len(data), sha256(data)) for name, data in files.items()},
                 f'{pack["file"]}: files differ from the manifest')
-        problems = check_pack(directory, files)
+        problems = check_pack(directory, files, uid_paths=pack['uids'])
         require(not problems, f'{pack["file"]}: ' + '; '.join(problems))
     return manifest
 
