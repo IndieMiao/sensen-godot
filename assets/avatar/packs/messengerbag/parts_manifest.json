@@ -1,0 +1,233 @@
+{
+	"pack": "messengerbag",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "messengerbag17",
+			"offset": {
+				"pos": [
+					-0.135,
+					0.131,
+					-0.001
+				],
+				"rot": [
+					270.6635,
+					-213.72745,
+					-243.26367
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag17.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0ffc8ab711f87bc42bf39171cc13f9a5"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag18",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag18.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0cce9b6ffadb0ad4892f5ba09eb744b8"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag18_1",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag18_1.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "79275dfed7b85a047b1b16622ad69c11"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag18_2",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag18_2.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "af7e3d7337d8af242a080dcf801427f6"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag18_3",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag18_3.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b5ba0a7586681c84cbaf69cfd6ea9903"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag19",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag19.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3ac61d65154ecb343be7c309bc954eb9"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag20",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag20.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "243e7a1739633c44e87b4d472f83f834"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag21",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag21.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "5b59099e2b3556a41b547d73d9f20468"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag22",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag22.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bd348389aa2f98041afc1addb34bd62d"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag23",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag23.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a118476a03449204e8c20325b1e599e0"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag24",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag24.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "14dce6a5776bb6a4cb0eff0c0abd47a0"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag25",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag25.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2f10761a2a2e481469c0dc51a04ac790"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag26",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag26.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0c92fb061bc7a42439f661ce16394526"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag27",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag27.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "526b2e66e266a704ea5888d3f8e3ac12"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag28",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag28.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9abee772a67efad4d94a1fcf31b441b5"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag29",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag29.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3af3536d80e554347a6547bd707fbf29"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag2_1",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag2_1.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "072d0eb7053b46044a752740ead0520b"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag2_2",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag2_2.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3278f0147409bda41a97339519e5d0ca"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag2_3",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag2_3.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7f7afc75cdd13014a956138ae2caae5f"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag2_4",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag2_4.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "27b4f2817e785f048a073bdd213ed21d"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag30",
+			"pack": "messengerbag",
+			"res": "res://assets/avatar/packs/messengerbag/parts/messengerbag30.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4172cc70623d65b44929440270c9b51d"
+		}
+	],
+	"version": 1
+}

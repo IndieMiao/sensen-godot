@@ -1,0 +1,55 @@
+[gd_scene format=4]
+
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_gfhtn"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin56/source/AvatarPaks/skin56/skin56/T_skin56_mask_D.png" id="2_2jmno"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_m71tc"]
+render_priority = 0
+shader = ExtResource("1_gfhtn")
+shader_parameter/albedo_tex = ExtResource("2_2jmno")
+shader_parameter/ao_strength = 0.1
+shader_parameter/smoothness = 0.1
+shader_parameter/diffuse_strength = 1.0
+shader_parameter/emission_strength = 0.3
+shader_parameter/rim_strength = 0.0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_8b3rc"]
+_surfaces = [{
+"aabb": AABB(0.023439951, 0.097515866, -0.13174385, 0.061151683, 0.040093765, 0.067613415),
+"format": 34359742465,
+"index_count": 102,
+"index_data": PackedByteArray("DwAQABEAEQAQABIAEQASAAcABwAIABEABwASABMAEwASABAAEwACAAcADAARAAgADAAPABEACAAAAAwADAAAAAsACwAUAAwADwAMABQAFQAUAAsAFAAVAA8ACwAKABUAFQAKAAkACQAPABUADwAJAAYABgAQAA8ADQAQAAYADQATABAABgABAA0AFgANAAEAAQADABYADgATAA0AAgATAA4ADgAFAAIAFwAOAA0ABQAOABcADQAWABcAFwAWAAMAFwAEAAUAAwAEABcA"),
+"lods": [0.018743496, PackedByteArray("DAANAA4ADgANAAMAAQADAA0ABgABAA0ABgANAAwAAwAEAA4ADgAEAAUADgAFAAIADgACAAcADAAOAAcADAAJAAYABwAIAAwACQAMAAoACAAAAAwACgAMAAsADAAAAAsA"), 0.03537613, PackedByteArray("AAABAAIAAgABAAMAAwAEAAIAAgAEAAUABgABAAAAAAACAAcABwAIAAAAAAAJAAYACQAAAAoACgAAAAsA")],
+"name": "mask_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 24,
+"vertex_data": PackedByteArray("zsSDPWa2xz3iiAO+CYBFPaQOCT4s3Iy9hVfyPJpj5T0NBL29OrcfPbPBBj7RVoO9SvnaPM1P/D2D84q9NmrGPADX7z0MtJ69o5+CPR/dAD580cC9XxgePeE22j2Pddu9xUxPPdfpzj182fW98mSqPTNk6j0fL+29YT6tPfbY3T1/Mvq9kxeZPRRDzD08DAS+JkOCPXtK0z0WVwa++4s3PYrpDD6YpJS9JAXAPPZU+z0PZKS9IYKkPc3n8T0S7vW9Zll4PUO2BD6Oxci9pMJNPYVj2j1MqPu9LO0bPQrW5T0Y3uC9Yf/rPM0q8T0b9cG9DE6VPZo81z3c5wa+pFCnPXHq5j2zrgC+0QQWPfHlCj6oCoy9HO3RPLgrAz793JK9")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_s0lme"]
+resource_name = "mask"
+_surfaces = [{
+"aabb": AABB(0.023439951, 0.097515866, -0.13174385, 0.061151683, 0.040093765, 0.067613415),
+"attribute_data": PackedByteArray("gNfKPcbUPz8jtFg/UorHPkQ/MT/6BVQ/UhR1PyQl9T6s+Xk/gjoqP4ZeYT+6Z0c/7mQBP1SKxz6uqPk+DVNXP1Aujz7KPlI/2C8jPlSKxz7AzWE9EoPoPkARszxTISI/eK4JPj5MND81oVQ/QB7lPm9DWT9Acjo/kHMvPtJE5T7WXQE/cKHmPvxHlj5ATEM/Njf6Ptu4Rz9Wzy4/zc5EP+Dypz3CDh8/IGnRPTxn+D5Ow2c/VX0BP6jlaz/uNCY/"),
+"format": 34359742487,
+"index_count": 102,
+"index_data": PackedByteArray("DwAQABEAEQAQABIAEQASAAcABwAIABEABwASABMAEwASABAAEwACAAcADAARAAgADAAPABEACAAAAAwADAAAAAsACwAUAAwADwAMABQAFQAUAAsAFAAVAA8ACwAKABUAFQAKAAkACQAPABUADwAJAAYABgAQAA8ADQAQAAYADQATABAABgABAA0AFgANAAEAAQADABYADgATAA0AAgATAA4ADgAFAAIAFwAOAA0ABQAOABcADQAWABcAFwAWAAMAFwAEAAUAAwAEABcA"),
+"lods": [0.018743496, PackedByteArray("DAANAA4ADgANAAMAAQADAA0ABgABAA0ABgANAAwAAwAEAA4ADgAEAAUADgAFAAIADgACAAcADAAOAAcADAAJAAYABwAIAAwACQAMAAoACAAAAAwACgAMAAsADAAAAAsA"), 0.03537613, PackedByteArray("AAABAAIAAgABAAMAAwAEAAIAAgAEAAUABgABAAAAAAACAAcABwAIAAAAAAAJAAYACQAAAAoACgAAAAsA")],
+"material": SubResource("ShaderMaterial_m71tc"),
+"name": "mask_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 24,
+"vertex_data": PackedByteArray("zsSDPWa2xz3iiAO+CYBFPaQOCT4s3Iy9hVfyPJpj5T0NBL29OrcfPbPBBj7RVoO9SvnaPM1P/D2D84q9NmrGPADX7z0MtJ69o5+CPR/dAD580cC9XxgePeE22j2Pddu9xUxPPdfpzj182fW98mSqPTNk6j0fL+29YT6tPfbY3T1/Mvq9kxeZPRRDzD08DAS+JkOCPXtK0z0WVwa++4s3PYrpDD6YpJS9JAXAPPZU+z0PZKS9IYKkPc3n8T0S7vW9Zll4PUO2BD6Oxci9pMJNPYVj2j1MqPu9LO0bPQrW5T0Y3uC9Yf/rPM0q8T0b9cG9DE6VPZo81z3c5wa+pFCnPXHq5j2zrgC+0QQWPfHlCj6oCoy9HO3RPLgrAz793JK9MCMyGyY7SuBdq1W90l3Xu6AWG0w4XRrGkmqksFyE1Z5nQpiVvJYHp9oQfGkGfsW09LQ/vLZTLMyWGExAB1M/zGwcsjK1SFfSarw2utxO0tY6+ny5mlJx9O/nMyL0OTTvBB0c5vhNkNVJYgf6C1LaxlwrucZGXpXEFbIL9t1THdDrWQX/s1MNzJso4d8XT5vOXChQ13lTEszOLT/UWldfyY3ivvRbSQ/e+9eR5Q9UL9/iV27Rgl8TtaJAF8ABbL61")
+}]
+blend_shape_mode = 0
+shadow_mesh = SubResource("ArrayMesh_8b3rc")
+
+[node name="SocketPart" type="Node3D" unique_id=492480670]
+
+[node name="mask" type="MeshInstance3D" parent="." unique_id=1274942813]
+transform = Transform3D(0, 0, 1, 0.9999355, -0.011353135, 0, 0.011353135, 0.9999355, 0, 0, 0, 0)
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_s0lme")

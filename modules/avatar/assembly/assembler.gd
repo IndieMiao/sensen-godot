@@ -51,9 +51,10 @@ func _sync_sockets(rig: AvatarRig, parts: Dictionary) -> void:
 ##     使部件资产统一按模型坐标建模，不必关心每根骨头的轴向约定。
 ##     这一项按目标骨架实时推导，而非照搬 Unity 的四元数——两边手性不同。
 ##  2. 该槽位的授权偏移（slot_def.socket_offset_*），在归一化后的模型系里施加。
+## Unity 那边没做归一化的挂点（slot_def.bone_axes）跳过第 1 项，部件直接按骨骼系摆放。
 static func socket_frame(skeleton: Skeleton3D, bone_idx: int, slot_def: AvatarSlotDef) -> Transform3D:
 	var normalize := Basis.IDENTITY
-	if skeleton != null and bone_idx >= 0 and bone_idx < skeleton.get_bone_count():
+	if skeleton != null and bone_idx >= 0 and bone_idx < skeleton.get_bone_count() and not (slot_def != null and slot_def.bone_axes):
 		normalize = skeleton.get_bone_global_rest(bone_idx).basis.orthonormalized().inverse()
 	var authored := Transform3D.IDENTITY
 	if slot_def != null:

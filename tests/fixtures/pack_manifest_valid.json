@@ -1,0 +1,11 @@
+{
+	"version": 1,
+	"pack": "fx_pack",
+	"parts": [
+		{ "id": "fx_pack_cloth", "slot": "cloth", "attach": "mesh", "tier": 0, "pack": "fx_pack",
+		  "res": "res://tests/fixtures/parts/fx_cloth_a.tres", "thumb": "", "unity_guid": "dd" },
+		{ "id": "fx_pack_hat", "slot": "hairHat", "attach": "socket", "tier": 0, "pack": "fx_pack",
+		  "res": "res://tests/fixtures/parts/fx_glass_a.tres", "thumb": "", "unity_guid": "ee",
+		  "offset": { "pos": [0.1, 0.0, 0.0], "rot": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0] } }
+	]
+}

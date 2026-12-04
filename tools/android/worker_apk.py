@@ -39,6 +39,7 @@ def worker_preset(text, variant='android'):
 
     if variant != 'android':
         header, options = farm.staged_preset(header, options, variant)
+    header = farm.excluded_preset(header)
     identity = dict(package=value(r'^package/unique_name="([a-zA-Z0-9_.]+)"$'),
                     version_code=value(r'^version/code=(\d+)$'), version_name=value(r'^version/name="([^"\n]+)"$'))
     options, count = re.subn(r'^package/signed=(?:true|false)$', 'package/signed=false', options, flags=re.M)
@@ -74,6 +75,8 @@ def inspect_zip(apk, unsigned, variant='android'):
                 path = f'assets/scenes/dynamic_farm/{scene}.tscn'
                 require(path in names or path + '.remap' in names, 'missing dynamic farm scene: ' + scene)
         require(required <= set(names), 'missing Android, Godot or plugin payload')
+        # On-demand packs reach players as downloads only (SEN-C-429).
+        require(not farm.on_demand_entries(names), 'on-demand pack content in a package')
         if unsigned:
             require(not any(re.match(r'^META-INF/(?:[^/]+\.(?:SF|RSA|DSA|EC)|SIG-[^/]+)$', n, re.I)
                             for n in names), 'JAR signature metadata present')

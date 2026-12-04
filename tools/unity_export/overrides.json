@@ -185,6 +185,18 @@
     "fbx": "Assets/_Gensen/Characters/AvatarPaks/skinBase01/art/SM_hairHatGirl.fbx",
     "albedo": "Assets/_Gensen/Characters/AvatarPaks/skinBase01/art/T_skinBase01_hairHat_2_D.png"
   },
+  "hairhat53_1": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin42/skin42/T_skin42_hairHat_1_D.png"
+  },
+  "hairhat53_2": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin42/skin42_1/T_skin42_hairHat_1-2_D.png"
+  },
+  "hairhat54_1": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin42/skin42_1/T_skin42_hairHat_2_D.png"
+  },
+  "backpack33": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin56/skin56/T_skin56_handright_D.png"
+  },
   "ap_shoes11": {
     "part_name": "shoes11",
     "unity_guid": "81d4358b03443c74d89a5520fc8b508c"
@@ -278,6 +290,7 @@
   },
   "_pending": {
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_cloth61.asset": "与 skin61/ap_cloth61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
-    "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_shoes61.asset": "与 skin61/ap_shoes61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认"
+    "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_shoes61.asset": "与 skin61/ap_shoes61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
+    "Assets/_Gensen/Characters/AvatarPaks/skin14/ap_headset2.asset": "预制体是空的（skin14/prefab_empty.prefab），Unity 里穿上什么也不显示；同目录的 SM_headset02.fbx 是不是它的模型要美术确认"
   }
 }
