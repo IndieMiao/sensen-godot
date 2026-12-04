@@ -7,8 +7,12 @@ from pathlib import Path
 import re
 import struct
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'android'))
+import dynamic_farm_export as farm  # noqa: E402  (ON_DEMAND, the one exclusion list)
 
 PACKAGE = 'app.gensen.maps'
 UPLOAD_CERT = '0a734126e2754b12c4e10bbe5c7837f45c2b935e3819b50a55b81217489f0492'
@@ -157,6 +161,8 @@ def check_archive(aab, server, key, code, name):
         require(set(NATIVE) <= entries, 'required native library missing')
         asset_entry(entries, 'mapbox_token.txt')
         production_clean_archive(z, entries)
+        # On-demand packs reach players as downloads only (SEN-C-429, SEN-C-433), with their imported products.
+        require(not any(farm.on_demand_entries(entries, root) for root in ASSET_ROOTS), 'on-demand pack content in Play bundle')
         config = json.loads(z.read(asset_entry(entries, 'assets/p0/demo_server.json')))
         require(config.get('url') == server and config.get('key') == key and config.get('version') == code and config.get('name') == name,
                 'baked endpoint/key/version mismatch')
@@ -183,7 +189,7 @@ def check_archive(aab, server, key, code, name):
             libraries.append({'path': info.filename, 'load_segments': len(aligns), 'min_alignment': min(aligns)})
         require(bool(libraries), 'no native libraries inspected')
     return {'zip_crc_ok': True, 'production_clean': True, 'native_ok': True, 'elf_16kb_ok': True, 'libraries': libraries,
-            'server': server, 'key_matches': True, 'key_present': bool(key), 'version_baked': code,
+            'on_demand_ok': True, 'server': server, 'key_matches': True, 'key_present': bool(key), 'version_baked': code,
             'legal_ok': True, 'legal_versions': versions, 'account_legal_versions_present': version_entry is not None}
 
 def verify(aab, *, server, key, code, name, bundletool, java_home, expected_cert=UPLOAD_CERT):
