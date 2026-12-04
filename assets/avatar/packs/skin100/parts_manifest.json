@@ -1,0 +1,63 @@
+{
+	"pack": "skin100",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth101",
+			"pack": "skin100",
+			"res": "res://assets/avatar/packs/skin100/parts/cloth101.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "e81518c8f4f927b44a50708354ba37cf"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat113",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin100",
+			"res": "res://assets/avatar/packs/skin100/parts/hairhat113.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6671bc32d19edb24ea5e997178a1f490"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes100",
+			"pack": "skin100",
+			"res": "res://assets/avatar/packs/skin100/parts/shoes100.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "95e16cccedcf65241988a8c569fe0ec2"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag16",
+			"pack": "skin100",
+			"res": "res://assets/avatar/packs/skin100/parts/shouderbag16.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "e77a67f97a0a71641bd8e7809ec3ed37"
+		}
+	],
+	"version": 1
+}

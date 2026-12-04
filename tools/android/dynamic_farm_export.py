@@ -41,6 +41,11 @@ RAW_FILES = ('modules/dynamic_farm/map/config.json', 'assets/dynamic_farm/499-ar
              # Settings › Licenses (C-128): the main farm's credits and the texts they open.
              'assets/p0/legal/licenses.json', 'assets/p0/legal/mapbox-maps-android-LICENSE.md',
              'assets/p0/legal/odbl-1.0.txt', 'assets/p0/legal/cc-by-4.0.txt', 'assets/p0/legal/unicode-license-v3.txt')
+# On-demand content (SEN-C-429): the character part packs converted from sensen-unity (assets/avatar/packs/<pack>/:
+# sources, parts and the pack's part manifest). Players get them only as downloadable resource packs (SEN-C-430), so
+# every package built from the worker preset leaves them out and its readback refuses any of their entries. Further
+# directories a package drops (SEN-C-422's release slimming) go through the same exclude_filter step.
+ON_DEMAND = ('assets/avatar/packs/*',)
 DISABLED = 'http://127.0.0.1:9'
 # The isolated Journey test service confirmed in C-38#46 (tailnet only). Anything else is refused:
 # production, devserver, P0 and every other address.
@@ -148,6 +153,20 @@ def staged_preset(header, options, variant):
     for key, path in LAUNCHER_ICONS.items():
         options = replace_one(options, rf'^launcher_icons/{key}="[^"\n]*"$', f'launcher_icons/{key}="{path}"')
     return header, options
+
+
+def excluded_preset(header):
+    """The preset header with ON_DEMAND added to its exclude_filter, each pattern once (so it is idempotent)."""
+    def add(match):
+        items = [item for item in match[1].split(',') if item]
+        return 'exclude_filter="' + ','.join(dict.fromkeys([*items, *ON_DEMAND])) + '"'
+    return replace_one(header, r'^exclude_filter="([^"\n]*)"$', add)
+
+
+def on_demand_entries(names):
+    """The package entries that come from ON_DEMAND directories (an export stores res://x as assets/x)."""
+    prefixes = tuple('assets/' + pattern.rstrip('*') for pattern in ON_DEMAND)
+    return [name for name in names if name.startswith(prefixes)]
 
 
 def apk_filename(variant, version_name, version_code, commit, signed=False):

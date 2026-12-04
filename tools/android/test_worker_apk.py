@@ -141,6 +141,28 @@ class WorkerAPK(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'missing Android'):
             inspect_zip(self.apk, True)   # the main farm package still carries party voice
 
+    def test_every_package_leaves_the_on_demand_packs_out(self):
+        # SEN-C-429: the part packs reach players as downloads only. The source presets stay as they are.
+        self.assertNotIn('assets/avatar/packs', PRESETS)
+        for variant in farm.VARIANTS:
+            with self.subTest(variant=variant):
+                preset, identity = worker_preset(PRESETS, variant)
+                excludes = re.search(r'^exclude_filter="([^"\n]*)"$', preset, re.M)[1].split(',')
+                self.assertIn('assets/avatar/packs/*', excludes)
+                self.assertIn('assets/avatar/source/*.fbx', excludes)   # the preset's own patterns stay
+                self.assertEqual(len(excludes), len(set(excludes)))
+                self.assertEqual(worker_preset(preset, variant), (preset, identity))
+
+    def test_readback_refuses_on_demand_pack_content(self):
+        entry = 'assets/assets/avatar/packs/skin01/parts/cloth1_2.res'
+        for variant, files in (('android', FILES), ('dynamic-farm-release', FARM_FILES)):
+            with self.subTest(variant=variant):
+                self.fixture(files + (entry,), exported_settings(variant))
+                with self.assertRaisesRegex(ValueError, 'on-demand pack'):
+                    inspect_zip(self.apk, True, variant)
+                self.fixture(files + ('assets/assets/avatar/parts/cloth1.res',), exported_settings(variant))
+                inspect_zip(self.apk, True, variant)
+
     def test_dynamic_readback_records_and_refuses_unused_permissions(self):
         preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
         badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**identity)
