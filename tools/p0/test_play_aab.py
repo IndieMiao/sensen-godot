@@ -41,6 +41,7 @@ version/name="old"
 [preset.4]
 name="Android Play"
 custom_features="p0,store"
+exclude_filter="tests/*,assets/avatar/packs/*"
 [preset.4.options]
 gradle_build/export_format=1
 gradle_build/use_gradle_build=true
@@ -147,6 +148,24 @@ class PlayBundleChecks(unittest.TestCase):
                 with self.assertRaises(checks.CheckError):
                     checks.check_archive(aab, 'https://example.invalid/v1', 'synthetic-private-key', 2026111501, '0.3.11')
 
+    def test_on_demand_packs_and_their_products_refused(self):
+        # SEN-C-433: the part packs, their imported files and converted scenes, in either asset root.
+        packs = Path(checks.farm.ROOT) / 'assets/avatar/packs'
+        imported, _ = checks.farm.on_demand_products()
+        scene = next(packs.rglob('*.tscn'))
+        digest = hashlib.md5(('res://' + scene.relative_to(checks.farm.ROOT).as_posix()).encode()).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp:
+            aab = Path(tmp) / 'fake.aab'
+            for root in checks.ASSET_ROOTS:
+                for relative in ('assets/avatar/packs/skin01/parts/cloth1_2.res', sorted(imported)[0],
+                                 f'.godot/exported/133200997/export-{digest}-{scene.stem}.scn'):
+                    self.archive(aab, root, extra={root + relative: b'part'})
+                    with self.subTest(root=root, entry=relative), self.assertRaisesRegex(checks.CheckError, 'on-demand'):
+                        checks.check_archive(aab, 'https://example.invalid/v1', 'synthetic-private-key', 2026111501, '0.3.11')
+                self.archive(aab, root, extra={root + 'assets/avatar/parts/cloth1.res': b'part'})
+                self.assertTrue(checks.check_archive(aab, 'https://example.invalid/v1', 'synthetic-private-key', 2026111501,
+                                                     '0.3.11')['on_demand_ok'])
+
     def test_arm64_path_cannot_hide_wrong_machine_header(self):
         with tempfile.TemporaryDirectory() as tmp:
             aab = Path(tmp) / 'fake.aab'
@@ -181,6 +200,11 @@ class PlayBuildSafety(unittest.TestCase):
         self.assertIn('version/code=2026111501\nversion/name="0.3.11"', modified)
         with self.assertRaises(checks.CheckError):
             build.configured_presets(original.replace('p0,store', 'p0,accounts_ui_qa'), 2026111501, '0.3.11')
+        # SEN-C-433: the on-demand part packs stay out of the Play bundle.
+        for excludes in ('exclude_filter="tests/*"', 'exclude_filter="tests/*,assets/avatar/packs/*.res"', ''):
+            with self.subTest(excludes=excludes), self.assertRaisesRegex(checks.CheckError, 'on-demand'):
+                build.configured_presets(original.replace('exclude_filter="tests/*,assets/avatar/packs/*"', excludes),
+                                         2026111501, '0.3.11')
 
     def test_original_export_inputs_restored_on_failure_and_interrupt(self):
         with tempfile.TemporaryDirectory() as tmp:

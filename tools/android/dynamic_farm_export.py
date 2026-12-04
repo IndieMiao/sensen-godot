@@ -14,9 +14,15 @@ Nothing a player sees carries "sensen" (C-142, the owner's C-101#91): the packag
 launcher icon (farm-dev's P0 icon, tools/app_icon/android, owner's C-142#7) and the delivered APK file names.
 The domains, the `[sensen]` setting section and code identifiers are internal and stay.
 """
+from functools import lru_cache
+import hashlib
+import json
+from pathlib import Path
 import re
 import struct
 import sys
+
+ROOT = Path(__file__).resolve().parents[2]
 
 # The owner's package name (C-142#7, Q-171). It replaced com.sensen.dynamicfarm.cardigan, so 0.4.x installs are not
 # upgraded in place: testers uninstall the old package once. The internal package keeps its own name so it can sit
@@ -46,6 +52,11 @@ RAW_FILES = ('modules/dynamic_farm/map/config.json', 'assets/dynamic_farm/499-ar
 # every package built from the worker preset leaves them out and its readback refuses any of their entries. Further
 # directories a package drops (SEN-C-422's release slimming) go through the same exclude_filter step.
 ON_DEMAND = ('assets/avatar/packs/*',)
+# The presets exported as they stand in export_presets.cfg (SEN-C-433): the P0 demo and preview APKs
+# (tools/p0/build_demo_apk.sh), the Play AAB (tools/p0/play_aab.py) and the iOS game pack (exported by hand,
+# docs/qa/release-playbook-android-ios.md). They carry ON_DEMAND in the file itself: `exclude-presets` writes it there,
+# their export scripts refuse a preset without it and test_worker_apk keeps the file in step with ON_DEMAND.
+DIRECT_PRESETS = ('iOS', 'Android P0', 'Android P0 Preview', 'Android Play')
 DISABLED = 'http://127.0.0.1:9'
 # The isolated Journey test service confirmed in C-38#46 (tailnet only). Anything else is refused:
 # production, devserver, P0 and every other address.
@@ -259,10 +270,93 @@ def excluded_preset(header, variant='android'):
     return replace_one(header, r'^exclude_filter="([^"\n]*)"$', add)
 
 
-def on_demand_entries(names):
-    """The package entries that come from ON_DEMAND directories (an export stores res://x as assets/x)."""
-    prefixes = tuple('assets/' + pattern.rstrip('*') for pattern in ON_DEMAND)
-    return [name for name in names if name.startswith(prefixes)]
+def excluded_presets(text):
+    """export_presets.cfg with ON_DEMAND added to each DIRECT_PRESETS exclude_filter; every other preset as it is."""
+    blocks = re.split(r'(?m)(?=^\[preset\.\d+\]$)', text)
+    found = []
+    for i, block in enumerate(blocks):
+        name = re.findall(r'^name="([^"\n]*)"$', block, re.M)
+        if name and name[0] in DIRECT_PRESETS:
+            header, options = re.split(r'(?m)(?=^\[preset\.\d+\.options\]$)', block, maxsplit=1)
+            blocks[i] = excluded_preset(header) + options
+            found.append(name[0])
+    if sorted(found) != sorted(DIRECT_PRESETS):
+        raise ValueError('expected each direct export preset once')
+    return ''.join(blocks)
+
+
+# An export's converted copy of a text resource (.tscn -> .scn): .godot/exported/<n>/export-<md5 of res:// path>-<file>.
+EXPORTED = re.compile(r'\.godot/exported/[^/]+/export-([0-9a-f]{32})-')
+
+
+@lru_cache(maxsize=None)
+def on_demand_products(root=ROOT):
+    """What an export makes of the ON_DEMAND sources outside their own directories: the imported files (.godot/imported,
+    named in each source's .import file) and the md5 of every source's res:// path, which names its converted copy."""
+    imported, hashes = set(), set()
+    for pattern in ON_DEMAND:
+        for path in (Path(root) / pattern.rstrip('*')).rglob('*'):
+            if not path.is_file():
+                continue
+            hashes.add(hashlib.md5(('res://' + path.relative_to(root).as_posix()).encode()).hexdigest())
+            if path.suffix == '.import':
+                for line in path.read_text().splitlines():
+                    if line.startswith('dest_files='):
+                        imported.update(re.findall(r'"res://(\.godot/imported/[^"]+)"', line))
+    return frozenset(imported), frozenset(hashes)
+
+
+def on_demand_entries(names, prefix='assets/'):
+    """The package entries that come from ON_DEMAND directories or are their imported or converted products. A package
+    stores res://x under prefix: assets/x in an APK, base/assets/x in a Play AAB, x in a game pack."""
+    sources = tuple(prefix + pattern.rstrip('*') for pattern in ON_DEMAND)
+    imported, hashes = on_demand_products()
+    imported = {prefix + path for path in imported}
+
+    def product(name):
+        converted = EXPORTED.match(name, len(prefix)) if name.startswith(prefix) else None
+        return name in imported or bool(converted and converted[1] in hashes)
+    return [name for name in names if name.startswith(sources) or product(name)]
+
+
+def pck_entries(path):
+    """The file table of an exported Godot 4 game pack (PCK format 3 or 4, Godot 4.7): {res-relative path: size}."""
+    with open(path, 'rb') as f:
+        header = f.read(40)
+        if len(header) < 40 or header[:4] != b'GDPC':
+            raise ValueError('not a Godot game pack')
+        version, _, _, _, flags, _, table = struct.unpack('<5IQQ', header[4:])
+        if version not in (3, 4) or flags & 1:
+            raise ValueError('unsupported or encrypted game pack directory')
+        f.seek(table)
+        blob = f.read()
+
+    def take(size):
+        nonlocal at
+        if at + size > len(blob):
+            raise ValueError('truncated game pack')
+        at += size
+        return blob[at - size:at]
+
+    at = 0
+    entries = {}
+    for _ in range(struct.unpack('<I', take(4))[0]):
+        name = take(struct.unpack('<I', take(4))[0]).rstrip(b'\0').decode().removeprefix('res://')
+        _, size = struct.unpack('<QQ', take(16))
+        take(20)   # md5, file flags
+        if name in entries:
+            raise ValueError('duplicate game pack entry')
+        entries[name] = size
+    return entries
+
+
+def check_pack(path):
+    """Read back a game pack exported from a DIRECT_PRESETS preset (the iOS game pack): no on-demand content."""
+    entries = pck_entries(path)
+    found = on_demand_entries(entries, '')
+    if found:
+        raise ValueError(f'on-demand pack content in a game pack: {len(found)} entries, e.g. {found[0]}')
+    return dict(entries=len(entries), bytes=sum(entries.values()))
 
 
 def apk_filename(variant, version_name, version_code, commit, signed=False):
@@ -368,12 +462,20 @@ def exported_config(settings, variant):
 if __name__ == '__main__':
     # Early check for build_worker_apk.sh, before any staging or tool start.
     # `plugins VARIANT`: the Android plugins to prepare for that variant, one per line.
+    # `exclude-presets FILE`: add ON_DEMAND to the DIRECT_PRESETS in an export_presets.cfg, in place.
+    # `check-pack PCK`: read back a game pack (the iOS one) and print its entry count and bytes.
     try:
         if len(sys.argv) == 3 and sys.argv[1] == 'plugins':
             print('\n'.join(android_plugins(sys.argv[2])))
         elif len(sys.argv) == 3 and sys.argv[1] == 'check-target':
             internal_target(sys.argv[2])
+        elif len(sys.argv) == 3 and sys.argv[1] == 'exclude-presets':
+            presets = Path(sys.argv[2])
+            presets.write_text(excluded_presets(presets.read_text()))
+        elif len(sys.argv) == 3 and sys.argv[1] == 'check-pack':
+            print(json.dumps(check_pack(sys.argv[2]), sort_keys=True))
         else:
-            raise ValueError('usage: dynamic_farm_export.py check-target URL | plugins VARIANT')
+            raise ValueError('usage: dynamic_farm_export.py check-target URL | plugins VARIANT | exclude-presets FILE'
+                             ' | check-pack PCK')
     except ValueError as exc:
         raise SystemExit(str(exc))
