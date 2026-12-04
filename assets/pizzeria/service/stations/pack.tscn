@@ -1,0 +1,34 @@
+[gd_scene format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/worktop.webp" id="r1"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/box_base.tres" id="r2"]
+[ext_resource type="SpriteFrames" path="res://assets/pizzeria/service/effects/fold_frames.tres" id="r3"]
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/pieces/wax.tres" id="r4"]
+
+[node name="DispatchBox" type="Node2D"]
+
+[node name="ButcherBlock" type="Sprite2D" parent="."]
+texture = ExtResource("r1")
+position = Vector2(0, 0)
+scale = Vector2(0.7692308, 0.7988166)
+
+[node name="CartonAndTissue" type="Sprite2D" parent="."]
+texture = ExtResource("r2")
+position = Vector2(0, -14)
+scale = Vector2(0.9337349, 0.9337349)
+
+[node name="PizzaSocket" type="Node2D" parent="."]
+position = Vector2(0, 78.70745)
+scale = Vector2(0.945, 0.848)
+
+[node name="FoldingLid" type="AnimatedSprite2D" parent="."]
+sprite_frames = ExtResource("r3")
+animation = &"close"
+position = Vector2(0, -14)
+scale = Vector2(0.9337349, 0.9337349)
+
+[node name="Wax" type="Sprite2D" parent="."]
+texture = ExtResource("r4")
+position = Vector2(0, 63.53182)
+scale = Vector2(0.4140625, 0.4140625)
+visible = false

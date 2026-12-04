@@ -1,0 +1,9 @@
+[gd_resource type="AtlasTexture" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/food_1.webp" id="1"]
+
+[resource]
+resource_name = "cheese_raw"
+atlas = ExtResource("1")
+region = Rect2(4, 432, 420, 420)
+filter_clip = true
