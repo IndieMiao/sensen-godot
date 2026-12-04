@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -165,6 +166,8 @@ class ResourceTest(unittest.TestCase):
         self.assertEqual(problems([('Script', 'res://modules/net/net_service.gd')]),
                          ['r.res: references script res://modules/net/net_service.gd'])
         self.assertEqual(problems([('Resource', 'res://modules/x.gdc')]), ['r.res: references script res://modules/x.gdc'])
+        # Godot recognises extensions case-insensitively (V-1558).
+        self.assertEqual(problems([('Resource', 'res://modules/x.GD')]), ['r.res: references script res://modules/x.GD'])
 
 
 class CraftedInputTest(unittest.TestCase):
@@ -214,6 +217,8 @@ class CraftedInputTest(unittest.TestCase):
                          [f'{name}: script reference in property data (Script)',
                           f'{name}: script reference in property data (res://modules/x.gd)'])
         self.assertEqual(self.check({name: resource('Resource', data=string('a.gd is fine as a name? no'))}), [])
+        self.assertEqual(self.check({name: resource('Resource', data=string('res://modules/x.Gd'))}),
+                         [f'{name}: script reference in property data (res://modules/x.Gd)'])
         self.assertEqual(self.check({name: resource('Resource', script_class='Evil')}),
                          [f'{name}: script class Evil without an allowed script'])
 
@@ -312,6 +317,7 @@ class CutTest(unittest.TestCase):
         self.assertEqual(uids['skin02'], {packs.uid_text(12): f'res://{OTHER}/source/T_D.png'})
         self.assertEqual(receipt['dropped'], ['.godot/exported/1/export-ffff-base_scene.scn',
                                               '.godot/global_script_class_cache.cfg', '.godot/uid_cache.bin'])
+        self.assertIs(receipt['signed'], False)   # until `sign` runs; an --unsigned build stays so (V-1559)
         files, _, receipt = self.cut(self.patch())
         self.assertEqual(list(files), ['skin01'])
         self.assertEqual(receipt['dropped_entries'], 3 + len(art_pack(OTHER)))
@@ -423,11 +429,23 @@ class SigningTest(unittest.TestCase):
             packs.verify(self.out, public)
 
     def test_weak_or_unsupported_keys_are_refused(self):
-        # Godot's Crypto.verify cannot load Ed25519 keys; RSA below 3072 bits is too weak.
-        for algorithm in (('-algorithm', 'ed25519'), ('-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048')):
+        # Godot's Crypto.verify cannot load Ed25519 keys; RSA below 3072 bits is too weak; Crypto.verify checks
+        # PKCS#1 v1.5, so an RSA-PSS key is refused too (V-1559).
+        for algorithm in (('-algorithm', 'ed25519'), ('-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:2048'),
+                          ('-algorithm', 'RSA-PSS', '-pkeyopt', 'rsa_keygen_bits:3072')):
             with self.subTest(algorithm=algorithm), patch.dict(os.environ, {packs.SIGNING_KEY: str(self.key(*algorithm))}):
                 with self.assertRaisesRegex(ValueError, 'RSA of at least 3072 bits'):
                     packs.sign(self.out)
+
+    def test_sign_command_marks_the_receipt_signed(self):
+        (self.out / 'build.json').write_text(json.dumps({'signed': False}))
+        key = self.key('-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:3072')
+        p = subprocess.run(['python3', '-B', ROOT / 'tools/android/resource_packs.py', 'sign', self.out],
+                           env={**os.environ, packs.SIGNING_KEY: str(key)}, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        receipt = json.loads((self.out / 'build.json').read_text())
+        self.assertIs(receipt['signed'], True)
+        self.assertRegex(receipt['signer_sha256'], '^[0-9a-f]{64}$')
 
     def test_verify_checks_every_pack(self):
         files = art_pack()
@@ -447,6 +465,38 @@ class SigningTest(unittest.TestCase):
         (self.out / name).write_bytes(blob[:-1] + b'\1')
         with self.assertRaisesRegex(ValueError, 'size or hash differs'):
             packs.verify(self.out, public)
+
+
+class ClientTest(unittest.TestCase):
+    """The game's download module (modules/packs, SEN-C-425) checks packs again before mounting them, with the
+    same on-demand directories and allowed scripts as this tool."""
+
+    def constant(self, path, name):
+        source = (ROOT / path).read_text()
+        match = re.search(rf'^const {name} := \[([^\]]*)\]', source, re.M)
+        self.assertIsNotNone(match, name)
+        return tuple(re.findall(r'"([^"]*)"', match[1]))
+
+    def test_on_demand_directories_match(self):
+        self.assertEqual(self.constant('modules/packs/pack_manifest.gd', 'ON_DEMAND_ROOTS'),
+                         tuple(p.removesuffix('/*') for p in farm.ON_DEMAND))
+
+    def test_allowed_scripts_and_suffixes_match(self):
+        client = 'modules/packs/pack_inspector.gd'
+        self.assertEqual(self.constant(client, 'ALLOWED_SCRIPTS'), packs.ALLOWED_SCRIPTS)
+        self.assertEqual(self.constant(client, 'SOURCE_SUFFIXES'), packs.SOURCE_SUFFIXES)
+        self.assertEqual(self.constant(client, 'RESOURCE_SUFFIXES'), packs.RESOURCE_SUFFIXES)
+        self.assertEqual(self.constant(client, 'CODE_TYPES'), packs.CODE_TYPES)
+        self.assertEqual(self.constant(client, 'SCRIPT_SUFFIXES'), packs.SCRIPT_SUFFIXES)
+
+    def test_built_in_public_key_fingerprint(self):
+        # The operator's key (C-425#7): its DER SHA-256 as fingerprint() computes it.
+        source = (ROOT / 'modules/packs/pack_key.gd').read_text()
+        pem = re.search(r'const PEM := """(.*?)"""', source, re.S)[1].encode()
+        if shutil.which('openssl'):
+            self.assertEqual(packs.fingerprint(pem), 'f31976aa90f69439619106f9bd774bf7ec8440aa1acca6b92ed8e6506a59992d')
+        self.assertIn('const FINGERPRINT := "f31976aa90f69439619106f9bd774bf7ec8440aa1acca6b92ed8e6506a59992d"',
+                      source)
 
 
 class ScriptTest(unittest.TestCase):
