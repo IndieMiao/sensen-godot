@@ -34,9 +34,20 @@ def products(sources, scenes):
     return ('assets/' + imported, f'assets/.godot/exported/133200997/export-{digest}-{scene.stem}.scn')
 
 
+def pointers(sources, scenes):
+    # The .import and .remap entries that point at products(sources, scenes), as an APK stores them next to the
+    # converted files. A release readback (C-422) refuses converted files that nothing remaining points at.
+    source = next(path for path in sorted((ROOT / sources).rglob('*.import')))
+    scene = next(path for path in sorted((ROOT / scenes).rglob('*.tscn')))
+    imported, exported = (p.removeprefix('assets/') for p in products(sources, scenes))
+    return {'assets/' + source.relative_to(ROOT).as_posix(): f'dest_files=["res://{imported}"]\n'.encode(),
+            'assets/' + scene.relative_to(ROOT).as_posix() + '.remap': f'path="res://{exported}"\n'.encode()}
+
+
 # SEN-C-429 review (V-1513): the packs' imported products and converted scenes live outside assets/avatar/packs/.
 ON_DEMAND_PRODUCTS = products('assets/avatar/packs', 'assets/avatar/packs')
 BUILT_IN_PRODUCTS = products('assets/avatar/source', 'assets/avatar/parts')
+BUILT_IN_POINTERS = pointers('assets/avatar/source', 'assets/avatar/parts')
 SCENES = tuple('assets/scenes/dynamic_farm/' + name + '.tscn.remap'
                for name in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'))
 # No party voice in a dynamic farm package (C-272): its SDK's native library is absent.
@@ -78,11 +89,11 @@ class WorkerAPK(unittest.TestCase):
         self.apk = self.tmp / 'fixture.apk'
         self.cfg, self.identity = worker_preset(PRESETS)
 
-    def fixture(self, files=FILES, settings=None):
+    def fixture(self, files=FILES, settings=None, contents=None):
         with zipfile.ZipFile(self.apk, 'w') as z:
             for name in files:
                 z.writestr(name, encode_settings(settings or exported_settings('android'))
-                           if name == 'assets/project.binary' else b'fixture')
+                           if name == 'assets/project.binary' else (contents or {}).get(name, b'fixture'))
 
     def test_generated_preset_is_unsigned_only_and_keeps_identity(self):
         self.assertEqual(self.cfg.count('[preset.0]'), 1)
@@ -177,8 +188,8 @@ class WorkerAPK(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'on-demand pack'):
                         inspect_zip(self.apk, True, variant)
         for variant, files in (('android', FILES), ('dynamic-farm-release', FARM_FILES)):
-            self.fixture(files + ('assets/assets/avatar/parts/cloth1.res', *BUILT_IN_PRODUCTS),
-                         exported_settings(variant))
+            self.fixture(files + ('assets/assets/avatar/parts/cloth1.res', *BUILT_IN_PRODUCTS, *BUILT_IN_POINTERS),
+                         exported_settings(variant), BUILT_IN_POINTERS)
             inspect_zip(self.apk, True, variant)
 
     def test_direct_presets_carry_the_on_demand_exclusion(self):
