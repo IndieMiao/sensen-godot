@@ -6,6 +6,8 @@ extends SceneTree
 ## Run it against a project directory: an exported package's `assets/` unpacked (it holds project.binary), or a source
 ## copy. The script lives outside that project:
 ##   godot --headless --path <dir> --script <absolute path>/pack_smoke.gd
+## With `-- --paths <file>` it also loads each `res://` path listed there, one per line or as a CSV's first column (C-421's
+## `used.csv`: what the real-device walk loaded), as kind `walked`.
 ## Compare two packages' FAIL lines (for example before and after leaving content out): a FAIL only in the second is
 ## something the left-out content broke. Engine errors (missing dependencies, parse errors) go to stderr as usual.
 
@@ -41,7 +43,16 @@ func _run() -> void:
 		var ok := res != null
 		if ok and res is Script: ok = (res as Script).can_instantiate() or (res.has_method("is_abstract") and res.call("is_abstract"))
 		failed += _report(kind, ok, path)
-	print("PACK_SMOKE_END files=%d farm_scenes=%d failed=%d" % [files.size(), scenes, failed])
+	var walked := 0
+	var args := OS.get_cmdline_user_args()
+	var at := args.find("--paths")
+	if at >= 0 and at + 1 < args.size():
+		for line in FileAccess.get_file_as_string(args[at + 1]).split("\n"):
+			var path := line.get_slice(",", 0).strip_edges()
+			if not path.begins_with("res://"): continue
+			walked += 1
+			failed += _report("walked", ResourceLoader.exists(path) and ResourceLoader.load(path) != null, path)
+	print("PACK_SMOKE_END files=%d farm_scenes=%d walked=%d failed=%d" % [files.size(), scenes, walked, failed])
 	quit(0)
 
 
