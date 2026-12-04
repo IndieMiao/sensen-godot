@@ -438,6 +438,25 @@ func _map() -> void:
 	router.back()
 	_step(t, 600)
 	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == page.PIER, "back from the pier, the avatar stays there")
+	# C-438: at Lv2 the North Beach Pizzeria's pin is a place too; Go walks there and the pizzeria opens on the home's save.
+	page.home_farm = {"level": 2}; page._farm_parcel = "p-home"
+	page._render()
+	_check(t.places.has(page.PIZZERIA) and page._pizza.visible and t.get_index() > page._pizza.get_index(),
+		"the pizzeria's pin is a place, under the avatar")
+	page._pizza.open_card(); page._open_pizzeria()
+	_check(t.heading(page.PIZZERIA), "Go walks to the pizzeria")
+	_step(t, 2500)
+	_step(t, 1000)
+	await process_frame
+	await process_frame
+	_check(router.opened.back()[0] == page.PIZZERIA_ROOM and router.opened.back()[1].get("parcel_id") == "p-home",
+		"the iris closed: the pizzeria opens on the home's save")
+	await process_frame
+	await process_frame
+	_check(page._inside == page.PIZZERIA and MapTravel.at == page.PIZZERIA, "the avatar is at the pizzeria")
+	router.back()
+	_step(t, 600)
+	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == page.PIZZERIA, "back from the pizzeria, the avatar stays there")
 	page.queue_free(); plugin.queue_free()
 	await process_frame
 	for path in router.adopted: ResourceLoader.load_threaded_get(path)

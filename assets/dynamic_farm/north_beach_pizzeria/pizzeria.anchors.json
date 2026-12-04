@@ -1,0 +1,12 @@
+{
+  "_note": "C-438: the pizzeria's anchors in the art's metres (north_beach_pizzeria.tscn). The pizzaiolo is the art's Shopkeeper on the staff step behind the order counter, facing the room (+Z); the player greets him from the art's OrderPoint in front of the counter, and a tap on the counter does the same (LOCK-16). The player comes in at the art's PlayerSpawn and leaves by its ExitPoint on the open front edge (the door's i-door + Map over it).",
+  "anchors": [
+    {"name": "npc_keeper", "position": [-0.84, 0.396, -0.6], "yaw_degrees": 180},
+    {"name": "stand_keeper", "position": [-0.84, 0.04, 0.68], "yaw_degrees": 0},
+    {"name": "use_counter", "position": [-1.06, 0.9, -0.09]},
+    {"name": "stand_counter", "position": [-0.84, 0.04, 0.68], "yaw_degrees": 0},
+    {"name": "spawn", "position": [0.0, 0.04, 1.47], "yaw_degrees": 0},
+    {"name": "exit", "position": [0.0, 0.04, 2.06]},
+    {"name": "badge_exit", "position": [0.0, 0.0, 2.4]}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "_note": "C-438: the North Beach Pizzeria room (SEN-C-436's scenes/north_beach_pizzeria/north_beach_pizzeria.tscn) as P0Room reads a kit. Values from the art's signed view, north_beach_pizzeria_view.tscn: its RoomCamera (position, its forward ray to y 1.0, size 8.2, near 0.1, far 40; P0Room pitches it to 33 degrees), its WindowLight (rotation -48 / 8 degrees: from sun_position towards the origin, energy 0.85, colour 1 / 0.941 / 0.878, orthogonal shadow to 24 m with Godot's default biases) and its Environment (background 0.77 / 0.815 / 0.75, ambient 0.87 / 0.925 / 1.0 at 0.5; linear tone mapping is parcel_pizzeria.gd's). Metres of the art, floor top y 0.029.",
+  "units": "metres",
+  "camera": {"position": [4.02, 5.47, 8.0], "target": [-0.16, 1.0, -0.31], "size": 8.2, "near": 0.1, "far": 40.0},
+  "review_lighting": {
+    "background": "C4D0BF",
+    "ambient": 0.5,
+    "ambient_color": "DEECFF",
+    "sun": 0.85,
+    "sun_color": "FFF0E0",
+    "sun_position": [0.93, 7.43, 6.63],
+    "sun_target": [0, 0, 0],
+    "shadow_distance": 24.0,
+    "shadow_bias": 0.1,
+    "shadow_normal_bias": 2.0,
+    "points": []
+  },
+  "lighting": {"angular_distance": 0}
+}

@@ -422,6 +422,37 @@ func _map_guide(page: Control, selector: Node, home_pick: Dictionary) -> void:
 		and pier_labels.has("Distance") and pier_pin.card.find_child("Primary", true, false) != null and not page._bottom.visible,
 		"a tap on it opens its card: Aquatic Park Pier, Distance, Go (%s)" % [pier_labels])
 	check(page.is_back_navigation_locked() and not pier_pin.is_open() and page._bottom.visible, "Back closes the pier's card")
+	# C-438 (LOCK-19 增补, Q-698): the North Beach Pizzeria's pin, hidden below the rules' farm level (2) by the home's save
+	# as last read, carded the same way, and giving way to Washington Square's where the two would overlap (C-431#19).
+	var pizza: Control = page._pizza
+	var saved_farm: Dictionary = page.home_farm
+	check(page.pizzeria_level() == 2 and int(saved_farm.get("level", 1)) < 2, "the pizzeria opens at Lv2; this save is below it")
+	page._camera.frame_center(pizza.lon, pizza.lat, 17.5)
+	page._render(); await process_frame
+	check(not pizza.visible and not pizza.pin.visible and pier_pin.visible, "below Lv2 the pizzeria's pin is hidden")
+	page.home_farm = saved_farm.merged({"level": 2}, true)
+	page._render(); await process_frame
+	var pizza_at: Vector2 = pizza.screen_point()
+	check(pizza.visible and pizza.pin.visible and pizza.pin.text == "Pizzeria" and pizza_at.distance_to(page._camera.size * 0.5) < 1.0,
+		"at Lv2 the pizzeria's pin shows on its spot")
+	check(not pizza.gives_way(pizza_at), "close in, beside Washington Square, it does not give way")
+	page._on_map_tap((pizza_at - Vector2(0, 16)) / page._camera.size)
+	await process_frame
+	var pizza_labels: Array = pizza.card.find_children("*", "Label", true, false).map(func(l): return l.text) if pizza.is_open() else []
+	check(pizza.is_open() and not entry.is_open() and not pier_pin.is_open() and pizza_labels.has("North Beach Pizzeria")
+		and pizza_labels.has("Distance") and pizza.card.find_child("Primary", true, false) != null and not page._bottom.visible,
+		"a tap on it opens its card: North Beach Pizzeria, Distance, Go (%s)" % [pizza_labels])
+	check(page.is_back_navigation_locked() and not pizza.is_open() and page._bottom.visible, "Back closes the pizzeria's card")
+	page._camera.frame_center(entry.LON, entry.LAT, 14.0)
+	page._render(); await process_frame
+	check(entry.pin.visible and pizza.visible and not pizza.pin.visible and pizza.gives_way(pizza.screen_point()),
+		"zoomed out, where the two pins would overlap, the pizzeria gives way to Washington Square")
+	page._on_map_tap((pizza.screen_point() - Vector2(0, 16)) / page._camera.size)
+	await process_frame
+	check(not pizza.is_open(), "a pin that gave way takes no tap")
+	entry.close_card()
+	page.home_farm = saved_farm
+	page._render(); await process_frame
 	page._camera.frame_center(entry.LON, entry.LAT + 0.0004, 17.5) # the pin low on the screen, where the card goes
 	await process_frame
 	var low: Vector2 = entry.screen_point()

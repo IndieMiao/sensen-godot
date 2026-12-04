@@ -306,6 +306,24 @@ in the bag) picks the next cast's bait. Jasmine sells the fish; after the first 
 (shared `fixtures/fishing_cases.json`), `test_parcel_pier.gd`, the pin in `test_claim_controller.gd` and
 `test_map_travel.gd`, the shelf in `test_parcel_town.gd`; review pictures: `tools/dev/dynamic_farm/pier_shots.gd`.
 
+## North Beach Pizzeria (C-438)
+
+The map's third place pin (`town_entry.gd` `pizzeria()`: SEN-C-436's glyph, short name `Pizzeria`, card `North Beach
+Pizzeria`, Distance, Go; copy as PM finalised it on C-438#15) on Columbus Ave (37.7993, -122.4079, C-431#19), the
+dynamic farm's sixth outpost (LOCK-19 增补, the owner's SEN-Q-698). It shows once the home's save, as the map last read
+it, is at the rules' `pizza.min_level` (2, SEN-C-437; the default when the rules lack it), and gives way to Washington
+Square's pin wherever the two would overlap on screen (`yields_to`; a pin that gave way takes no tap). Go travels there as
+to the other two (C-188) and opens `parcel_pizzeria.tscn`: the Washington Square room's way of running (it extends
+`parcel_outpost.gd`: touchpad, name tags, the door's i-door + `Map`, top bar, Back walking out) on SEN-C-436's room
+(`scenes/north_beach_pizzeria/north_beach_pizzeria.tscn`: walk grid from its colliders, the pizzaiolo the art's own
+Shopkeeper). Its camera, sun and ambience are the art's signed view (`assets/dynamic_farm/north_beach_pizzeria/layout.json`,
+linear tone mapping), pitched to the rooms' 33°; anchors in `pizzeria.anchors.json`. A tap on the pizzaiolo or the order
+counter walks to the order point and opens his greeting (`pizzeria_greeting.gd`; LOCK-16 增补 SEN-Q-698: the same NPC card,
+one primary key `Work`, no counter drawer). Work closes it and emits `work_requested`; once SEN-C-439 adds
+`pizza_shift.tscn` it opens over the room (store, parcel_id, client). No server room yet (`parcels/online.ts` knows
+`df-pier` / `df-post` only): the pizzeria is one player's, no people pill. Tests: `test_parcel_pizzeria.gd`, the pin in
+`test_claim_controller.gd` and `test_map_travel.gd`.
+
 ## Kitchen upgrades (SEN-C-225, 0.4.7)
 
 Scott sells the cottage kitchen's three upgrades (the owner's table SEN-C-223 §4.3, SEN-Q-342; `kitchen.upgrades` in

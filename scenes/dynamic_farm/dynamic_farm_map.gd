@@ -9,6 +9,9 @@ extends Control
 ## packages with `own_farm` (C-59#29): internal test packages and the release package (C-98).
 ## C-232 (0.4.7): a second fixed place pin, the Aquatic Park pier (TownEntry.pier()), carded and travelled to the same
 ## way; Go opens the pier (parcel_pier.tscn), where the player fishes into the home's parcel save. One place card at a time.
+## C-438 (SEN-C-431, LOCK-19 增补 Q-698): a third, the North Beach Pizzeria (TownEntry.pizzeria()), shown from the rules'
+## `pizza.min_level` (2) by the home's save as last read, giving way to Washington Square's pin where they would overlap;
+## Go opens parcel_pizzeria.tscn, where the pizzaiolo greets (Work).
 ## C-110: the map frames the player's home on entry and has a "My home" key; the account chip (Sign in, or the name
 ## with Sign out behind it) stays at the top right whether or not a parcel is selected.
 ## The guide (C-35, C-61) gives the next step: in the hint under the top row with nothing selected, on the home's card.
@@ -77,6 +80,12 @@ const TOWN := "town"
 ## C-232: the Aquatic Park pier's pin (town_entry.gd pier()), its 3D space and its place in the trips.
 const PIER_ROOM := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const PIER := "pier"
+## C-438: the North Beach Pizzeria's pin (town_entry.gd pizzeria()), its 3D space and its place in the trips.
+const PIZZERIA_ROOM := "res://scenes/dynamic_farm/parcel_pizzeria.tscn"
+const PIZZERIA := "pizzeria"
+## C-438: the farm level the pizzeria opens at when the rules do not say (`pizza.min_level`, SEN-C-437; owner Q-697).
+const PIZZERIA_MIN_LEVEL := 2
+const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -208,6 +217,7 @@ var _locate: Button
 var _bottom: VBoxContainer
 var _entry: Control # The Washington Square pin and its place card (TownEntry).
 var _pier: Control # C-232: the Aquatic Park pier's pin and card (TownEntry.pier()).
+var _pizza: Control # C-438: the North Beach Pizzeria's pin and card (TownEntry.pizzeria()).
 ## The avatar and its trips (C-188, map_travel.gd); the parcel card hidden while a trip has taken it away; the farm read
 ## for Enter my farm, opened once the iris has closed on home; a farm read whose trip was cancelled (Back), not opened;
 ## the place whose scene is open (the iris opens from it on the way back); the scene a trip preloads (T-02).
@@ -486,8 +496,11 @@ func _build_ui() -> void:
 	_pier = TownEntry.pier(); _pier.visible = false; _hud.add_child(_pier); _hud.move_child(_pier, 0)
 	_pier.go_requested.connect(_open_pier)
 	_pier.card_changed.connect(func(open: bool): _on_entry_card(open, _pier))
+	_pizza = TownEntry.pizzeria(); _pizza.visible = false; _pizza.yields_to = _entry; _hud.add_child(_pizza); _hud.move_child(_pizza, 0)
+	_pizza.go_requested.connect(_open_pizzeria)
+	_pizza.card_changed.connect(func(open: bool): _on_entry_card(open, _pizza))
 	# Over the pins, under the panels and keys; its iris over everything (added last below).
-	_travel = MapTravel.new(); _hud.add_child(_travel); _hud.move_child(_travel, 2)   # over both pins (C-232)
+	_travel = MapTravel.new(); _hud.add_child(_travel); _hud.move_child(_travel, 3)   # over the three pins (C-232, C-438)
 	_travel.fade_in.assign([_top])
 	_travel.closed.connect(_travel_closed)
 	_travel.cancelled.connect(_travel_cancelled)
@@ -924,8 +937,7 @@ func _gate_map(notice := "") -> void:
 	if _selector != null: _selector.pause() # clears the parcel layers and hides the native map
 	if _claims != null: _claims.pause(); _claims.forget()
 	if _minis != null: _minis.pause()
-	if _entry != null: _entry.close_card()
-	if _pier != null: _pier.close_card()
+	for e: Control in _places(): e.close_card()
 	if not await _sign_in_gate(notice): return
 	_account_changed()
 	if _suspended or _leaving: return # resume() loads the map again
@@ -1095,20 +1107,39 @@ func _open_sign_in() -> void:
 
 ## The Washington Square pin (C-115): in packages that enter one's own farm, once the map shows; the card's Distance and Go
 ## need the home. Its card stands over the map's panels while it is open.
-## C-232: the Aquatic Park pin likewise.
+## C-232: the Aquatic Park pin likewise. C-438: the pizzeria's too, once the home's save (as last read) is at its level.
 func _render_entry() -> void:
 	if _entry == null: return
 	var center = _claims.mine.get("center") if _claims != null and _claims.has_home() else null
-	for e: Control in [_entry, _pier]:
-		if e == null: continue
+	for e: Control in _places():
 		e.camera = _camera
-		e.visible = _own_farm_entry() and not _selector.manifest.is_empty() and not _suspended and not _leaving
+		e.visible = _own_farm_entry() and not _selector.manifest.is_empty() and not _suspended and not _leaving \
+			and (e != _pizza or pizzeria_open())
 		e.home_center = center if Geo.valid_point(center) else []
 		if not e.visible: e.close_card()
 
-## A place card (Washington Square's or the pier's, C-232) is open.
+## The map's place pins that exist (Washington Square's, the pier's, the pizzeria's).
+func _places() -> Array[Control]:
+	var out: Array[Control] = []
+	for e: Control in [_entry, _pier, _pizza]: if e != null: out.append(e)
+	return out
+
+## C-438 (LOCK-19 增补, Q-698): the pizzeria shows from the rules' farm level, judged by the home's save as last read
+## (no save read yet, or another parcel's: hidden).
+func pizzeria_open() -> bool:
+	if home_farm.is_empty() or _claims == null or not _claims.has_home(): return false
+	if str(_claims.mine.get("parcel_id", "")) != _farm_parcel: return false
+	return int(home_farm.get("level", 1)) >= pizzeria_level()
+
+static func pizzeria_level() -> int:
+	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH)) if FileAccess.file_exists(RULES_PATH) else null
+	var pizza = rules.get("pizza") if rules is Dictionary else null
+	var level = pizza.get("min_level") if pizza is Dictionary else null
+	return int(level) if (level is float or level is int) and int(level) >= 1 else PIZZERIA_MIN_LEVEL
+
+## A place card (Washington Square's, the pier's or the pizzeria's) is open.
 func _place_card_open() -> bool:
-	return (_entry != null and _entry.is_open()) or (_pier != null and _pier.is_open())
+	return _places().any(func(e: Control): return e.is_open())
 
 ## A tap on the map: the Washington Square pin first (farm-dev's city map takes a pin's tap before the ground), else the
 ## building under it.
@@ -1116,8 +1147,8 @@ func _on_map_tap(point: Vector2) -> void:
 	if _traveling(): # a tap while walking skips to the end (C-188, D-437 ④); nothing is picked meanwhile
 		if _travel.walking(): _travel.skip()
 		return
-	for e: Control in [_entry, _pier]:
-		if e != null and e.visible and not _opening and e.hit(point * _camera.size):
+	for e: Control in _places():
+		if e.visible and not _opening and e.hit(point * _camera.size):
 			e.open_card(); return
 	_selector.tap(point, _camera.zoom)
 
@@ -1125,9 +1156,9 @@ func _on_map_tap(point: Vector2) -> void:
 ## cover it, flies to the middle first.
 func _on_entry_card(open: bool, entry: Control = null) -> void:
 	if entry == null: entry = _entry
-	if open:   # one place card at a time (C-232: the pier's and Washington Square's)
-		for other: Control in [_entry, _pier]:
-			if other != null and other != entry and other.is_open(): other.close_card()
+	if open:   # one place card at a time (C-232: the pier's and Washington Square's; C-438: the pizzeria's)
+		for other: Control in _places():
+			if other != entry and other.is_open(): other.close_card()
 	_hud.move_child(entry, -1 if open else 0)
 	open = _place_card_open()
 	_bottom.visible = not open; _locate.visible = not open
@@ -1162,7 +1193,17 @@ func _open_pier() -> void:
 	_pier.close_card()
 	await _enter_place(PIER_ROOM)
 
-## One of the map's 3D spaces (the Washington Square room, the pier) over the map, trading through the home's save.
+## C-438: Go on the North Beach Pizzeria card: the pizzeria above the map (parcel_pizzeria.tscn); the avatar walks there
+## first as to Washington Square.
+func _open_pizzeria() -> void:
+	if not _own_farm_entry() or _claims == null or not _claims.has_home() or _opening or _profile != null or _traveling(): return
+	var card: Control = _pizza.card if _pizza.is_open() else null
+	if _travel != null and _travel.depart(PIZZERIA, card, card.get_node_or_null("Sheet") if card != null else null):
+		_preload_scene(PIZZERIA_ROOM); _render(); return
+	_pizza.close_card()
+	await _enter_place(PIZZERIA_ROOM)
+
+## One of the map's 3D spaces (the Washington Square room, the pier, the pizzeria) over the map, trading through the home's save.
 func _enter_place(path: String) -> void:
 	if _claims == null or not _claims.has_home(): _travel_back(); return
 	var home: Dictionary = _claims.mine
@@ -1182,6 +1223,7 @@ func _render_travel() -> void:
 	if Geo.valid_point(center): places[MapTravel.HOME] = {"geo": center, "pin": null}
 	if _entry != null and _entry.visible: places[TOWN] = {"geo": [TownEntry.LON, TownEntry.LAT], "pin": _entry}
 	if _pier != null and _pier.visible: places[PIER] = {"geo": [_pier.lon, _pier.lat], "pin": _pier}
+	if _pizza != null and _pizza.visible: places[PIZZERIA] = {"geo": [_pizza.lon, _pizza.lat], "pin": _pizza}
 	_travel.places = places
 	var parcel := str(_claims.mine.get("parcel_id", "")) if places.has(MapTravel.HOME) else ""
 	if parcel != MapTravel.home_parcel:
@@ -1192,12 +1234,14 @@ func _render_travel() -> void:
 func _travel_card_gone() -> void:
 	if _travel.destination() == TOWN: _entry.close_card()
 	elif _travel.destination() == PIER: _pier.close_card()
+	elif _travel.destination() == PIZZERIA: _pizza.close_card()
 	else: _travel_card = true; _render()
 
 ## The iris has closed on the place: its scene opens (the farm once read).
 func _travel_closed(place: String) -> void:
 	if place == TOWN: await _enter_town()
 	elif place == PIER: await _enter_place(PIER_ROOM)
+	elif place == PIZZERIA: await _enter_place(PIZZERIA_ROOM)
 	elif not _farm_waiting.is_empty():
 		var farm := _farm_waiting; _farm_waiting = {}
 		await _open_farm_scene(farm)
@@ -1529,10 +1573,9 @@ func is_back_navigation_locked() -> bool:
 		return true
 	if _traveling(): # Back while walking calls the trip off (C-188); past the arrival it waits for the scene
 		_travel.cancel(); return true
-	if _entry != null and _entry.is_open():
-		_entry.close_card(); return true
-	if _pier != null and _pier.is_open():
-		_pier.close_card(); return true
+	for e: Control in _places():
+		if e.is_open():
+			e.close_card(); return true
 	# C-293: an open dialog goes first, as its Cancel (or Later) would; then, on the first page, QUIT_ASK before leaving.
 	for dialog in [[_quit_confirm, _cancel_quit], [_confirm, _cancel_claim], [_celebration, _close_celebration], [_welcome, _close_welcome]]:
 		if dialog[0] != null and dialog[0].visible:
