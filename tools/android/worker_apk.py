@@ -39,7 +39,7 @@ def worker_preset(text, variant='android'):
 
     if variant != 'android':
         header, options = farm.staged_preset(header, options, variant)
-    header = farm.excluded_preset(header)
+    header = farm.excluded_preset(header, variant)
     identity = dict(package=value(r'^package/unique_name="([a-zA-Z0-9_.]+)"$'),
                     version_code=value(r'^version/code=(\d+)$'), version_name=value(r'^version/name="([^"\n]+)"$'))
     options, count = re.subn(r'^package/signed=(?:true|false)$', 'package/signed=false', options, flags=re.M)
@@ -83,7 +83,11 @@ def inspect_zip(apk, unsigned, variant='android'):
             f.seek(z.start_dir - 16)
             require(f.read(16) != b'APK Sig Block 42', 'APK Signing Block present')
         require(z.testzip() is None, 'corrupt ZIP entry')
-        return farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant)
+        config = farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant)
+        if variant == 'dynamic-farm-release':
+            # C-422: the old content the dynamic farm cannot reach is really left out.
+            config['release_exclusion'] = farm.release_exclusion(names, z.read)
+        return config
 
 
 def inspect(apk, identity, build_tools, signer=None, variant='android', commit=None):

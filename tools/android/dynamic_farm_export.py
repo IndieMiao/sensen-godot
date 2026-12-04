@@ -98,6 +98,55 @@ VOICE_LIBRARY = 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'
 # C-421's runtime load trace (modules/debug/load_trace.gd): a QA-only switch, staged on request in the preview and
 # internal packages; refused in the release package at staging and readback (and off there at run time anyway).
 LOAD_TRACE = 'debug/load_trace'
+# C-422 (owner's SEN-C-416, plan SEN-C-419 §7 card 2): the release package leaves out the old content the dynamic farm
+# cannot reach. These are the 51 directories C-421's real-device load trace marked excludable (docs/plans/C-421.md §3,
+# 185.7 MB raw). A directory is C-421's report key (load_trace_report.directory, depth 3): the first three parts of a
+# file's folder, so `assets/landmarks/alcatraz_island` holds its `ground/` too, while `assets/ponds` and
+# `modules/mining` are only the files directly in them. Only the release package; the preview and internal packages
+# and the other presets keep everything. Nothing is deleted from the repository.
+RELEASE_EXCLUDED_DIRS = (
+    # Old shop and room interiors (P0 rooms, the street).
+    'assets/rooms/bakery', 'assets/rooms/blacksmith_shop', 'assets/rooms/burger_shop', 'assets/rooms/clothing_store_a',
+    'assets/rooms/clothing_store_b', 'assets/rooms/coffee_shop', 'assets/rooms/coffee_shop_0',
+    'assets/rooms/convenience_store', 'assets/rooms/deluxe_room_10', 'assets/rooms/farm_tools_store',
+    'assets/rooms/fruit_shop', 'assets/rooms/market_plaza', 'assets/rooms/milk_tea_shop', 'assets/rooms/mine_hut',
+    'assets/rooms/poi_church', 'assets/rooms/standard_room_5', 'assets/rooms/tackle_shop', 'assets/rooms/tavern',
+    'assets/rooms/tea_house',
+    # Landmark islands and the map's POI pin art.
+    'assets/landmarks/_shared', 'assets/landmarks/alcatraz_island', 'assets/landmarks/griffith_observatory',
+    'assets/map/poi',
+    # Old interface art (GameUi falls back to drawn panels and icons when it is missing).
+    'assets/ui/farm', 'assets/ui/game', 'assets/ui/loading', 'assets/p0/looks', 'assets/p0/stamps',
+    # The starter mine, its monsters and its scripts.
+    'assets/mine/backdrop', 'assets/mine/props', 'assets/mine/rocks', 'assets/mine/types',
+    'assets/monsters/mob_cave_bat', 'assets/monsters/mob_rock_beetle', 'assets/monsters/mob_shroomling',
+    'assets/monsters/slime_king', 'modules/mining', 'modules/mining/monsters',
+    # P0 ponds and blueprints, placeholder props.
+    'assets/ponds', 'assets/ponds/ground', 'assets/ponds/p0',
+    'assets/blueprints/la_a', 'assets/blueprints/la_b', 'assets/blueprints/la_c', 'assets/blueprints/safe_grid',
+    'assets/blueprints/sh_a', 'assets/blueprints/sh_b', 'assets/blueprints/sh_c',
+    'assets/props/mailbox_placeholder', 'assets/props/workbench_placeholder',
+    # Avatar part thumbnails (PartThumbnailer draws them).
+    'assets/avatar/thumbs')
+# Godot's export filter (EditorExportPlatform._edit_files_with_filter): each pattern is matched case-insensitively
+# against every project file's path, and `*` also crosses `/`. A three-part directory is `dir/*`. The two shorter
+# ones: every subdirectory of `modules/mining` is excluded as well, so `modules/mining/*` is exactly it; `assets/ponds`
+# keeps `art/`, so its own files are named one by one (test_worker_apk checks the patterns against the tree).
+# The old entry scenes that preload files from those directories go with them, or they would stay in the package unable
+# to compile (C-422's pack smoke): the main farm, the starter mine (offline and online), P0's mine and the two landmark
+# islands. Only runtime paths in AppRouter, LandmarkScenes and P0Runtime name them; the dynamic farm calls none of
+# those routes, and nothing it compiles (preload, extends, class_name, scene resources) reaches them.
+RELEASE_EXCLUDED_SCENES = (
+    'scenes/farm/farm.gd', 'scenes/farm/farm.tscn', 'scenes/mine/mine.gd', 'scenes/mine/mine.tscn',
+    'scenes/mine/online_mine.gd', 'scenes/mine/online_mine.tscn', 'scenes/p0/p0_mine.gd', 'scenes/p0/p0_mine.tscn',
+    'scenes/landmark/alcatraz_island.gd', 'scenes/landmark/alcatraz_island.tscn',
+    'scenes/landmark/griffith_observatory.gd', 'scenes/landmark/griffith_observatory.tscn')
+RELEASE_EXCLUDE_FILTER = (
+    *(d + '/*' for d in RELEASE_EXCLUDED_DIRS if d.count('/') == 2 and not d.startswith('modules/mining/')),
+    'modules/mining/*',
+    'assets/ponds/catalog.json', *(f'assets/ponds/{name}{ext}' for name in ('crescent', 'gourd', 'meander')
+                                   for ext in ('.svg', '_shore.png')),
+    *RELEASE_EXCLUDED_SCENES)
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
 OVERRIDDEN = re.compile(r'^(?:sensen/)?network/(?:online_qa|base_url|mobile_base_url|fixed_server)\.')
 
@@ -176,11 +225,51 @@ def staged_preset(header, options, variant):
     return header, options
 
 
-def excluded_preset(header):
-    """The preset header with ON_DEMAND added to its exclude_filter, each pattern once (so it is idempotent)."""
+def report_directory(path):
+    """C-421's directory key for a project file (load_trace_report.directory, depth 3)."""
+    return '/'.join(path.split('/')[:-1][:3]) or '.'
+
+
+def exported_source(entry):
+    """The project file an APK `assets/` entry carries: Godot exports `x.png` as `x.png.import`, `x.tscn` as
+    `x.tscn.remap` and a script as `x.gd` or `x.gdc` with `x.gd.remap`."""
+    path = entry.removeprefix('assets/').removesuffix('.import').removesuffix('.remap')
+    return path[:-1] if path.endswith('.gdc') else path
+
+
+def release_exclusion(names, read):
+    """C-422's readback of a release APK: no entry from an excluded directory or old entry scene, and no imported or exported file
+    (`.godot/imported`, `.godot/exported`) that no remaining `.import` or `.remap` points at, which is where an excluded
+    file's converted data would be. Returns what was checked, for the build record."""
+    excluded = set(RELEASE_EXCLUDED_DIRS)
+    assets = [n for n in names if n.startswith('assets/') and not n.endswith('/')]
+    found = sorted(n for n in assets if not n.startswith('assets/.godot/') and (
+        report_directory(exported_source(n)) in excluded or exported_source(n) in RELEASE_EXCLUDED_SCENES))
+    if found:
+        raise ValueError(f'{len(found)} entries from release-excluded directories or scenes, e.g. ' + ', '.join(found[:3]))
+    referenced = set()
+    for n in assets:
+        if n.endswith(('.import', '.remap')):
+            referenced.update(re.findall(r'"res://(\.godot/(?:imported|exported)/[^"]+)"', read(n).decode('utf-8', 'replace')))
+    converted = [n for n in assets if n.startswith(('assets/.godot/imported/', 'assets/.godot/exported/'))]
+    orphans = sorted(n for n in converted if n.removeprefix('assets/') not in referenced)
+    if orphans:
+        raise ValueError(f'{len(orphans)} converted files no remaining resource points at, e.g. ' + ', '.join(orphans[:3]))
+    return dict(directories=len(excluded), scene_files=len(RELEASE_EXCLUDED_SCENES), asset_entries=len(assets),
+                converted_entries=len(converted))
+
+
+def excluded_preset(header, variant='android'):
+    """The preset header with ON_DEMAND, and for the release package (C-422) RELEASE_EXCLUDE_FILTER, added to its
+    exclude_filter, each pattern once (so it is idempotent). Godot applies the exclude filter after the include filter,
+    so it wins over the Android preset's raw files there."""
+    if variant not in VARIANTS:
+        raise ValueError('unknown package variant')
+    extra = (*ON_DEMAND, *(RELEASE_EXCLUDE_FILTER if variant == 'dynamic-farm-release' else ()))
+
     def add(match):
         items = [item for item in match[1].split(',') if item]
-        return 'exclude_filter="' + ','.join(dict.fromkeys([*items, *ON_DEMAND])) + '"'
+        return 'exclude_filter="' + ','.join(dict.fromkeys([*items, *extra])) + '"'
     return replace_one(header, r'^exclude_filter="([^"\n]*)"$', add)
 
 
