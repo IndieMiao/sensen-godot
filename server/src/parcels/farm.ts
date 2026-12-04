@@ -98,6 +98,7 @@ import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } fro
 import { claimSeedAid } from './seed_aid.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
+import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
 import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
@@ -192,6 +193,8 @@ export interface ParcelFarmState {
   kitchen: KitchenState;
   /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
   fishing?: FishingState;
+  /** SEN-C-437：北滩披萨店（pizza.ts）；没召唤过顾客的存档没有这一项。 */
+  pizza?: PizzaState;
   /** C-290：清院子杂物给过几次掉落，按类（economy.clear_drops 的键）；没清出过掉落的存档没有这一项。 */
   cleared_drops?: Record<string, number>;
   /** C-307：客户端报的院子格局（核心区、保护通道、原有杂物，regrow.ts）；没报过的存档没有。 */
@@ -247,13 +250,17 @@ export type FarmCommand =
   /** C-224：小屋厨房的开锅、上报小游戏输入、出锅、吃菜（kitchen.ts）。 */
   | KitchenCommand
   /** C-232：码头钓鱼（fishing.ts）。 */
-  | FishingCommand;
+  | FishingCommand
+  /** SEN-C-437：北滩披萨店（pizza.ts）。 */
+  | PizzaCommand;
 
 /** 命令执行时服务端核实过的上下文：本人地块编号（来自 token 查到的那一行，不来自请求体）。 */
 export interface FarmContext {
   parcel_id: string;
   /** C-241：投竿种子的服务端随机来源（0 到 2^32-1，routes.ts 传密码学随机数）；不传时按地块、时间、第几竿算（fishing.ts castSeed）。 */
   cast_seed?: () => number;
+  /** SEN-C-437：披萨店订单和结算掷数的服务端随机来源（同 cast_seed）；不传时按地块、时间、单号算（pizza.ts pizzaSeed）。 */
+  pizza_seed?: () => number;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
   /**
@@ -315,6 +322,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.kitchen = kitchenOf(s.kitchen);
   // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
+  // SEN-C-437：同上，没有就不补。
+  if (s.pizza !== undefined) s.pizza = pizzaOf(s.pizza);
   // C-290：有就按类、非负整数读，不成形的条目丢掉；没有就不补。
   if (s.cleared_drops !== undefined) {
     const given = map(s.cleared_drops);
@@ -558,8 +567,8 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         out.push({ type: c.type, request: c.request as number });
         break;
       default: {
-        // C-224：厨房命令；C-232：钓鱼命令（形状检查在 kitchen.ts / fishing.ts）。
-        const k = parseKitchenCommand(c) ?? parseFishingCommand(c);
+        // C-224：厨房命令；C-232：钓鱼命令；SEN-C-437：披萨店命令（形状检查在 kitchen.ts / fishing.ts / pizza.ts）。
+        const k = parseKitchenCommand(c) ?? parseFishingCommand(c) ?? parsePizzaCommand(c);
         if (!k) return null;
         out.push(k);
       }
@@ -684,6 +693,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
   }
   // C-307：刷新和空耕地退回补到 now（地块编号来自 token 查到的那一行；没有 ctx 时不刷）。
   if (ctx) settleFarm(rules, s, now, ctx.parcel_id, ctx.claimed_at);
+  // SEN-C-437：过期没交的披萨订单按放弃处理（退体力）。
+  settlePizza(rules, s, now);
   for (const [index, c] of commands.entries()) {
     const fail = (code: string, detail?: Record<string, unknown>): FarmOutcome => ({ ok: false, index, code, ...(detail ? { detail } : {}) });
     const cost = energyCost(rules, c);
@@ -1033,6 +1044,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       case 'visit_pier': case 'cast_line': case 'reel_line': case 'cancel_line': {
         // 在码头沿边（C-232）：“人在码头”由客户端限定；结果由服务端定（fishing.ts）。C-297：投竿站的位置按 fishing.pier 核实离水够近。
         const refusal = fishingCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, ctx?.cast_seed);
+        if (refusal) return refusal;
+        break;
+      }
+      case 'pizza_call': case 'pizza_ask': case 'pizza_serve': case 'pizza_drop': {
+        // SEN-C-437：在北滩披萨店里（客户端限定，同厨房不查站位）；订单、判分、奖励由服务端定（pizza.ts）。
+        const refusal = pizzaCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, MAX_COINS, ctx?.pizza_seed);
         if (refusal) return refusal;
         break;
       }

@@ -14,6 +14,7 @@
  * 小屋室内厨房（C-224）：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）。
  * 码头钓鱼（C-232）：鱼和档次、投竿体力、鱼竿和鱼饵、收线小游戏（见 fishing.ts）。
  * 地图微缩模型（C-312）：地块范围查询里列哪些建筑、开垦档位分界（见 map_mini.ts）。
+ * 北滩披萨店（SEN-C-437，方案 docs/plans/C-434.md，数值按所有者 SEN-Q-697）：召唤体力、订单生成、判分、档位和奖励（见 pizza.ts）。
  * 资源自动刷新（C-307，数值照 SEN-C-306，所有者 SEN-Q-468）：每 8 小时刷杂草、草丛、树苗、石头和树枝，树分段长大、撒种，
  * 草丛蔓延，空耕地 72 小时退回（见 regrow.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
@@ -28,6 +29,7 @@ import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
 import { parseRegrowRules, type RegrowRules } from './regrow.js';
+import { parsePizzaRules, type PizzaRules } from './pizza.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -180,6 +182,8 @@ export interface ParcelRules {
   map_mini?: MapMiniRules;
   /** C-307 资源自动刷新和空耕地退回（见 regrow.ts）；没有这一项等于不刷新、耕地不退回。 */
   regrow?: RegrowRules;
+  /** SEN-C-437 北滩披萨店（见 pizza.ts）；没有这一项等于没有披萨店。 */
+  pizza?: PizzaRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -250,6 +254,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseFishingRules(r, fail);
   parseMapMini(r, fail);
   parseRegrowRules(r, fail);
+  parsePizzaRules(r, fail);
   return r;
 }
 

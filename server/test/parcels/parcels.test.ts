@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
 import { buildApp } from '../../src/http/app.js';
@@ -14,7 +15,7 @@ import type { Store } from '../../src/http/store.js';
 import { newInstallKey } from '../../src/http/auth.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { plotFor } from '../../src/http/app.js';
-import { loadParcelRules } from '../../src/parcels/rules.js';
+import { loadParcelRules, parseParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js';
 import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { parcelReselectFromEnv } from '../../src/parcels/routes.js';
@@ -755,6 +756,37 @@ for (const [name, enabled, makeStores] of makers) {
       // Even with a fresh base version, a second gather or claim is refused.
       expect((await command(app, ada, v + 4, [{ type: 'gather', object: tree }])).json().code).toBe('NOT_RESPAWNED');
       expect((await command(app, ada, v + 4, [{ type: 'claim_blueprint', blueprint: 'coop' }])).json().code).toBe('BLUEPRINT_CLAIMED');
+    });
+
+    it('SEN-C-437 a pizza order is called and settled once over HTTP: a resent serve is 409, a later one NO_ORDER', async () => {
+      // 1 级就开放、两个概率奖励不出，只看召唤扣体力和结算一次。
+      const raw = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, 'dynamic_farm.json'), 'utf8'));
+      const shop = parseParcelRules({ ...raw, pizza: { ...raw.pizza, min_level: 1, perfect_tip: { chance: 0, coins: 10 }, energy_back: { chance: 0, amount: 4 } } });
+      await app.close();
+      app = await appFor(stores, { rules: shop });
+      const ada = await account(app, 'Ada');
+      await claim(app, ada, A);
+      await enter(app, ada);
+      const energy = (await mine(app, ada)).farm.energy.value;
+      const called = await command(app, ada, 1, [{ type: 'pizza_call' }]);
+      expect(called.statusCode).toBe(200);
+      const farm = called.json().parcel.farm;
+      // 第一单是固定教学单：整张番茄酱加芝士、不加配料、烤 2 次。
+      expect(farm.pizza.order).toMatchObject({ id: 1, at: T0, split: false, bake: 2, personality: 'easygoing' });
+      expect(farm.energy.value).toBe(energy - 8);
+      clock = T0 + 30_000;
+      const pizza = { sauce: Array(36).fill(1), cheese: Array(36).fill(1), toppings: [], bakes: [[1000, 5000], [5100, 9100]],
+        t: { topped: 1000, served: 9200 }, score: 100, coins: 999 };
+      const served = [{ type: 'pizza_serve', order_id: 1, pizza }];
+      const ok = await command(app, ada, 2, served);
+      expect(ok.statusCode).toBe(200);
+      expect(ok.json().parcel.farm).toMatchObject({ coins: 26, pizza: { order: null, served: 1, last: { order_id: 1, tier: 'perfect', coins: 26 } } });
+      const retry = await command(app, ada, 2, served);
+      expect(retry.statusCode).toBe(409);
+      expect(retry.json()).toMatchObject({ code: 'VERSION_CONFLICT', parcel: { farm_version: 3, farm: { coins: 26 } } });
+      expect((await command(app, ada, 3, served)).json()).toMatchObject({ code: 'NO_ORDER', index: 0, parcel: { farm: { coins: 26 } } });
+      // 形状不对（没有单号）是 400。
+      expect((await command(app, ada, 3, [{ type: 'pizza_drop' }])).statusCode).toBe(400);
     });
 
     it('C-58 gather: only one\'s own parcel; respawn follows server time; the coop blueprint needs a sale first', async () => {
