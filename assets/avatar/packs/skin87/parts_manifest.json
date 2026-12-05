@@ -1,0 +1,80 @@
+{
+	"pack": "skin87",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth86",
+			"pack": "skin87",
+			"res": "res://assets/avatar/packs/skin87/parts/cloth86.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8fa8f29dcef57cc478aae43490620a6d"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat100",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin87",
+			"res": "res://assets/avatar/packs/skin87/parts/hairhat100.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ce8b1e5a7c0e88b4487f05d866697905"
+		},
+		{
+			"attach": "socket",
+			"id": "headset29",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin87",
+			"res": "res://assets/avatar/packs/skin87/parts/headset29.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f8c1c503ffe0c5841bf2d0008567fde1"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes86",
+			"pack": "skin87",
+			"res": "res://assets/avatar/packs/skin87/parts/shoes86.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a2885be9d35c8aa4c99e1217d017ad52"
+		}
+	],
+	"version": 1
+}

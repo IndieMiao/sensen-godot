@@ -247,12 +247,60 @@ def test_private_files_stay_out_of_the_repository(tmp_path):
     assert hashlib.sha256((repo / rel).read_bytes()).hexdigest() != digest        # 仓库里是占位图
     assert not list(repo.rglob("cfxr*"))
     pf.write()
-    entry = json.loads((repo / convert.PRIVATE_MANIFEST).read_text(encoding="utf-8"))["files"][rel]
-    assert entry["sha256"] == digest and entry["reason"] == "Q-684" and report.errors == []
+    manifest_text = (repo / convert.PRIVATE_MANIFEST).read_text(encoding="utf-8")
+    entry = json.loads(manifest_text)["files"][rel]
+    assert entry == {"sha256": digest, "bytes": len(src.read_bytes()), "pack": "skin30"} and report.errors == []
+    assert "cfxr" not in manifest_text                                            # 清单不记原文件名（SEN-C-461）
     # 没给 --private-dir：记错误（这一包出不了正式包）
     pf2 = convert.PrivateFiles({"dirs": ["skin30"], "patterns": ["^cfxr "]}, repo, None, report)
     pf2.stage(src, Path("assets/avatar/packs/skin30/source") / rel_char, rel_char)
     assert any("--private-dir" in e for e in report.errors)
+    assert not any("cfxr" in e for e in report.errors)
+
+
+def test_private_tga_gets_a_tga_placeholder(tmp_path):
+    """T_FX_Tile_ 一族是 .TGA（SEN-C-461）：占位图照原扩展名做成 tga，Godot 照常能导入。"""
+    repo, private = tmp_path / "repo", tmp_path / "private"
+    src = tmp_path / "snap/Assets/_Gensen/Characters/AvatarPaks/skin30/art/T_FX_Tile_0032.TGA"
+    src.parent.mkdir(parents=True)
+    src.write_bytes(b"licensed tga bytes")
+    report = convert.parts_mod.Report()
+    pf = convert.PrivateFiles({"dirs": ["skin30"], "patterns": ["^T_FX_Tile_"]}, repo, private, report)
+    rel_char = Path("AvatarPaks/skin30/art/T_FX_Tile_0032.TGA")
+    res = pf.stage(src, Path("assets/avatar/packs/skin30/source") / rel_char, Path("Assets/_Gensen/Characters") / rel_char)
+    digest = hashlib.sha256(src.read_bytes()).hexdigest()
+    rel = f"assets/avatar/packs/skin30/source/AvatarPaks/skin30/art/private_{digest[:8]}.tga"
+    assert res == "res://" + rel and report.errors == []
+    head = (repo / rel).read_bytes()[:18]
+    assert head[2] == 2 and int.from_bytes(head[12:14], "little") == 64 and head[16] == 32   # 不压缩 64×64 BGRA
+    assert len((repo / rel).read_bytes()) == 18 + 64 * 64 * 4
+    assert (private / rel).read_bytes() == src.read_bytes()
+    assert not list(repo.rglob("T_FX_Tile*"))
+
+
+def test_private_dir_must_be_outside_any_repository(tmp_path):
+    """--private-dir 和出包脚本一样核对（SEN-C-461）：绝对路径、已存在、不在仓库里，也不在要写的工程里。"""
+    proj = tmp_path / "proj"
+    (proj / "inner").mkdir(parents=True)
+    outside = tmp_path / "private"
+    outside.mkdir()
+    assert convert.private_dir_problem(str(outside), proj) is None
+    assert convert.private_dir_problem("private", proj) == "要写绝对路径"
+    assert convert.private_dir_problem(str(tmp_path / "missing"), proj) == "目录不存在"
+    assert convert.private_dir_problem(str(proj / "inner"), proj) == "在要写的工程里"
+    assert convert.private_dir_problem(str(ROOT / "tools"), tmp_path / "elsewhere") == "在 Git 仓库里"
+
+
+def test_samples_refuse_private_files(tmp_path):
+    """旧的样例转换（samples.json）不拷付费素材，记错误（SEN-C-461）。"""
+    unity = tmp_path / "snap"
+    paid = unity / "Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr bubble.png"
+    own = unity / "Assets/_Gensen/Characters/AvatarPaks/skin30/art/T_hudie.png"
+    paid.parent.mkdir(parents=True)
+    report = convert.parts_mod.Report()
+    pf = convert.PrivateFiles({"dirs": ["skin30"], "patterns": ["^cfxr "]}, tmp_path / "repo", None, report)
+    assert pf.matches_source(paid, unity) and not pf.matches_source(own, unity)
+    assert not pf.matches_source(tmp_path / "elsewhere/cfxr bubble.png", unity)
 
 
 def test_generated_textures_match_the_committed_files(tmp_path):

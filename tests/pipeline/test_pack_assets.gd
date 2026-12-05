@@ -50,8 +50,13 @@ func test_every_pack_part_loads_with_a_colour_texture_from_its_pack() -> void:
 				assert_object(def.scene).is_not_null()
 				var inst: Node = (def.scene as PackedScene).instantiate()
 				var found := inst.find_children("*", "MeshInstance3D", true, false)
-				# A socket part bakes only its own meshes, never a whole outfit FBX (cf. test_converted_assets).
-				assert_int(found.size()).override_failure_message(p.id).is_between(1, 3)
+				# A socket part bakes only its own meshes, never a whole outfit FBX (cf. test_converted_assets). A
+				# particles-only one (SEN-C-460: skin29 pocketBag2, skin30 pocketBag3) has none.
+				if found.is_empty():
+					assert_array(inst.find_children("*", "GPUParticles3D", true, false)).override_failure_message(
+						p.id).is_not_empty()
+				else:
+					assert_int(found.size()).override_failure_message(p.id).is_between(1, 3)
 				for mi in found:
 					meshes.append((mi as MeshInstance3D).mesh)
 				inst.free()
@@ -66,7 +71,7 @@ func test_every_pack_part_loads_with_a_colour_texture_from_its_pack() -> void:
 							"%s: %s" % [p.id, tex.resource_path]).is_true()
 
 ## SEN-C-457 第三批：自带骨骼的挂件（配方 tier 1）部件场景里带自己的骨架和一段循环、自动播放的待机动画，动画轨道都指到
-## 这副骨架上的骨骼。第三批里 40 件，其余挂点件没有动画。
+## 这副骨架上的骨骼。第三批里 40 件，第四批（SEN-C-461）4 件，其余挂点件没有动画。
 func test_rigged_pack_parts_carry_their_skeleton_and_looping_idle() -> void:
 	var packs := _packs()
 	var rigged := 0
@@ -96,7 +101,7 @@ func test_rigged_pack_parts_carry_their_skeleton_and_looping_idle() -> void:
 				assert_int(skel.find_bone(String(path.get_concatenated_subnames()))).override_failure_message(
 					"%s: %s" % [p.id, path]).is_not_equal(-1)
 			inst.free()
-	assert_int(rigged).is_equal(40)
+	assert_int(rigged).is_equal(44)
 
 ## SEN-C-457：tools/unity_export/overrides.json 指定双面的部件（伞面、巫师帽这类从上面或正面看是背面的单面壳），
 ## 部件里每块面的材质都用双面着色器。
@@ -129,3 +134,41 @@ func test_double_sided_overrides_draw_both_faces() -> void:
 					var mat := mesh.surface_get_material(s) as ShaderMaterial
 					assert_str(mat.shader.resource_path).override_failure_message(p.id).ends_with("_double.gdshader")
 	assert_int(checked).is_equal(wanted.size())
+
+## SEN-C-461：overrides.json 按面指定材质的多材质件，每块面用指定的颜色贴图（null 是按文件名认出的那块）；带附带模型的
+## 挂件（skin87 hairHat100 是头发加一圈水晶）两个模型都在部件场景里。
+func test_surface_and_extra_model_overrides() -> void:
+	var overrides: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tools/unity_export/overrides.json"))
+	var checked := 0
+	var packs := _packs()
+	for dir in packs:
+		for p in packs[dir].parts:
+			var ov = overrides.get(p.id)
+			if not (ov is Dictionary and (ov.has("surfaces") or ov.has("extra_models"))):
+				continue
+			checked += 1
+			var def := load(str(p.res)) as AvatarPartDef
+			var meshes: Array[Mesh] = []
+			if def.attach == "mesh":
+				meshes.append(def.mesh)
+			else:
+				var inst: Node = (def.scene as PackedScene).instantiate()
+				for mi in inst.find_children("*", "MeshInstance3D", true, false):
+					meshes.append((mi as MeshInstance3D).mesh)
+				inst.free()
+			# 主模型一个网格，每个附带模型一个；面比指定的多时，多出来的用最后一个（同 extract_parts.gd）。
+			var specs: Array = [ov.get("surfaces", [null])]
+			for extra in ov.get("extra_models", []):
+				specs.append(extra.surfaces)
+			assert_int(meshes.size()).override_failure_message(p.id).is_equal(specs.size())
+			for m in mini(meshes.size(), specs.size()):
+				var list: Array = specs[m]
+				if m == 0 and ov.has("surfaces"):
+					assert_int(meshes[0].get_surface_count()).override_failure_message(p.id).is_equal(list.size())
+				for s in meshes[m].get_surface_count():
+					var spec = list[mini(s, list.size() - 1)]
+					var tex := (meshes[m].surface_get_material(s) as ShaderMaterial).get_shader_parameter("albedo_tex") as Texture2D
+					assert_object(tex).override_failure_message(p.id).is_not_null()
+					if spec is Dictionary and tex:
+						assert_str(tex.resource_path).override_failure_message(p.id).ends_with("/" + String(spec.albedo).get_file())
+	assert_int(checked).is_equal(14)

@@ -521,6 +521,7 @@ class PrivateFilesTest(unittest.TestCase):
         (self.project / self.path).write_bytes(b'placeholder')
         (self.private / self.path).parent.mkdir(parents=True)
         (self.private / self.path).write_bytes(self.original)
+        (self.project / packs.PRIVATE_MANIFEST).parent.mkdir(parents=True, exist_ok=True)
         (self.project / packs.PRIVATE_MANIFEST).write_text(json.dumps({'version': 1, 'files': {
             self.path: {'sha256': hashlib.sha256(self.original).hexdigest(), 'bytes': len(self.original)}}}))
 
@@ -551,6 +552,7 @@ class PrivateFilesTest(unittest.TestCase):
         listing = ROOT / packs.PRIVATE_MANIFEST
         if not listing.exists():
             self.skipTest('no private files yet')
+        self.assertNotIn('cfxr', listing.read_text().lower())   # the list names no original file (SEN-C-461)
         for path, entry in json.loads(listing.read_text())['files'].items():
             tracked = ROOT / path
             self.assertTrue(tracked.exists(), path)

@@ -1,0 +1,364 @@
+[gd_scene format=4]
+
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon_alpha.gdshader" id="1_8aqf0"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin67/source/AvatarPaks/skin67/skin67/T_skin67_headset_D.png" id="2_f6hla"]
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_fx_particle_add.gdshader" id="3_k6vue"]
+[ext_resource type="Texture2D" path="res://modules/avatar/shaders/fx_dot.png" id="4_i7gww"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_i32jy"]
+render_priority = 0
+shader = ExtResource("1_8aqf0")
+shader_parameter/albedo_tex = ExtResource("2_f6hla")
+shader_parameter/ao_strength = 0.1
+shader_parameter/smoothness = 0.1
+shader_parameter/diffuse_strength = 1.67
+shader_parameter/emission_strength = 1.0
+shader_parameter/rim_strength = 0.0
+shader_parameter/rim_color = null
+shader_parameter/rim_power = null
+shader_parameter/rim_tex_strength = null
+shader_parameter/mask_emission = null
+shader_parameter/metallic = null
+shader_parameter/metallic_from_tex = null
+shader_parameter/roughness_from_tex = null
+shader_parameter/occlusion_strength = null
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_3whhv"]
+_surfaces = [{
+"aabb": AABB(0.068144396, -0.3295563, -0.70906097, 0.7951438, 0.0090280175, 1.4181219),
+"format": 34359742465,
+"index_count": 24,
+"index_data": PackedByteArray("AAABAAIAAQAAAAMAAwAEAAEAAgAFAAAABgAFAAIAAgAHAAYACAAGAAcABwAJAAgA"),
+"name": "pasted__headset_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 10,
+"vertex_data": PackedByteArray("N/MyPyTHp749Z/M+MTGlPgWXpb63k2g+GmrcPoo3pr674XAmPXBcPj33pL4FhTU/So+LPUgcpL5o5qE+dABdP5q7qL674XAmOPMyPyTHp748Z/O+MjGlPgWXpb64k2i+PXBcPj33pL4FhTW/So+LPUgcpL5o5qG+")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_unvjh"]
+resource_name = "headset"
+_surfaces = [{
+"aabb": AABB(0.068144396, -0.3295563, -0.70906097, 0.7951438, 0.0090280175, 1.4181219),
+"attribute_data": PackedByteArray("WDlUP7geBT51kyg/lPbGPkmdAD8K+aA+bVZ9P5ay7D5CPjg//DoQP0mdAD9AFYw8IR80PrgeBT5XW7E+lPbGPtqsejyWsuw+vAWSPvw6ED8="),
+"format": 34359742487,
+"index_count": 24,
+"index_data": PackedByteArray("AAABAAIAAQAAAAMAAwAEAAEAAgAFAAAABgAFAAIAAgAHAAYACAAGAAcABwAJAAgA"),
+"material": SubResource("ShaderMaterial_i32jy"),
+"name": "pasted__headset_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 10,
+"vertex_data": PackedByteArray("N/MyPyTHp749Z/M+MTGlPgWXpb63k2g+GmrcPoo3pr674XAmPXBcPj33pL4FhTU/So+LPUgcpL5o5qE+dABdP5q7qL674XAmOPMyPyTHp748Z/O+MjGlPgWXpb64k2i+PXBcPj33pL4FhTW/So+LPUgcpL5o5qG+b4GP/gKA/79vgY/+A4D/v2+Bj/7/f/+/b4GP/vl//79vgY/++n//v2+Bj/7/f/+/b4GP/vx//79vgY/++3//v2+Bj/4FgP+/b4GP/gSA/78=")
+}]
+blend_shape_mode = 0
+shadow_mesh = SubResource("ArrayMesh_3whhv")
+
+[sub_resource type="Curve" id="Curve_l0kfv"]
+_data = [Vector2(0, 0), 0.0, 0.0, 0, 0, Vector2(0.125, 0.69269), 0.0, 0.0, 0, 0, Vector2(0.25, 0.62024), 0.0, 0.0, 0, 0, Vector2(0.375, 0.29872), 0.0, 0.0, 0, 0, Vector2(0.5, 0.52166), 0.0, 0.0, 0, 0, Vector2(0.625, 0.34444), 0.0, 0.0, 0, 0, Vector2(0.75, 0.18666), 0.0, 0.0, 0, 0, Vector2(0.875, 0.37737), 0.0, 0.0, 0, 0, Vector2(1, 0.11579), 0.0, 0.0, 0, 0]
+point_count = 9
+
+[sub_resource type="CurveTexture" id="CurveTexture_i64ln"]
+curve = SubResource("Curve_l0kfv")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_3xef7"]
+lifetime_randomness = 0.3333
+emission_shape = 6
+emission_ring_axis = Vector3(0, 0, 1)
+emission_ring_height = 0.0
+emission_ring_radius = 0.53519
+emission_ring_inner_radius = 0.53519
+emission_ring_cone_angle = 90.0
+direction = Vector3(-0.24254, 0.97014, 0)
+spread = 180.0
+flatness = 1.0
+initial_velocity_min = 0.0531
+initial_velocity_max = 0.0531
+radial_velocity_min = -0.12878
+radial_velocity_max = 0.12878
+gravity = Vector3(0, 0, 0)
+scale_min = 0.05151
+scale_max = 0.07727
+scale_curve = SubResource("CurveTexture_i64ln")
+anim_speed_min = 1.0
+anim_speed_max = 1.0
+anim_offset_min = 0.25
+anim_offset_max = 0.25
+turbulence_enabled = true
+turbulence_noise_strength = 0.0258
+turbulence_noise_scale = 5.0
+turbulence_noise_speed_random = 0.35
+turbulence_influence_min = 0.0258
+turbulence_influence_max = 0.0258
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_mb47q"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = 2
+shader_parameter/anim_v_frames = 2
+
+[sub_resource type="QuadMesh" id="QuadMesh_80cch"]
+material = SubResource("ShaderMaterial_mb47q")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_wl3d8"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_5dbeb"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_ef7ca"]
+material = SubResource("ShaderMaterial_5dbeb")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_72rga"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_jllvo"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_a23yh"]
+material = SubResource("ShaderMaterial_jllvo")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_pko20"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_b6tjh"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_llon7"]
+material = SubResource("ShaderMaterial_b6tjh")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_ukilo"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_4gs21"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_meeva"]
+material = SubResource("ShaderMaterial_4gs21")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_dltlp"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_rpvcg"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_5k5yt"]
+material = SubResource("ShaderMaterial_rpvcg")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_e2j6v"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_x1cfp"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_spst4"]
+material = SubResource("ShaderMaterial_x1cfp")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_ks37p"]
+direction = Vector3(0, 0, 1)
+spread = 0.0
+gravity = Vector3(0, 0, 0)
+scale_min = 0.15
+scale_max = 0.15
+color = Color(1, 0.90406173, 0.55660367, 1)
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_8jhd0"]
+render_priority = 0
+shader = ExtResource("3_k6vue")
+shader_parameter/fx_tex = ExtResource("4_i7gww")
+shader_parameter/fx_color = null
+shader_parameter/fx_intensity = null
+shader_parameter/alpha_from_red = null
+shader_parameter/color_from_texture = null
+shader_parameter/vertex_color_power = null
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_nw8k2"]
+material = SubResource("ShaderMaterial_8jhd0")
+
+[node name="SocketPart" type="Node3D" unique_id=1067973436]
+
+[node name="headset" type="MeshInstance3D" parent="." unique_id=1119509003]
+transform = Transform3D(0, 0, 1, 0.9999355, -0.011353135, 0, 0.011353135, 0.9999355, 0, -8.357265e-16, -1.0603432e-15, -3.8686063e-17)
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_unvjh")
+
+[node name="lizi" type="GPUParticles3D" parent="." unique_id=68015013]
+transform = Transform3D(-0.256523, 0.950908, 0.173118, -0.045089, 0.167142, -0.984901, -0.965486, -0.260455, 0, 0.071, -0.402, 0)
+cast_shadow = 0
+amount = 10
+lifetime = 3.0
+visibility_aabb = AABB(-0.9988, -0.9988, -0.9988, 1.9976, 1.9976, 1.9976)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_3xef7")
+draw_pass_1 = SubResource("QuadMesh_80cch")
+
+[node name="star1" type="GPUParticles3D" parent="." unique_id=1369582857]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.332, -0.339, 0.413)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_wl3d8")
+draw_pass_1 = SubResource("QuadMesh_ef7ca")
+
+[node name="star1 (1)" type="GPUParticles3D" parent="." unique_id=326185478]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.491, -0.339, 0.329)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_72rga")
+draw_pass_1 = SubResource("QuadMesh_a23yh")
+
+[node name="star1 (2)" type="GPUParticles3D" parent="." unique_id=1892978646]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.592, -0.339, 0.195)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_pko20")
+draw_pass_1 = SubResource("QuadMesh_llon7")
+
+[node name="star1 (3)" type="GPUParticles3D" parent="." unique_id=1550681948]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.623, -0.339, 0.006)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_ukilo")
+draw_pass_1 = SubResource("QuadMesh_meeva")
+
+[node name="star1 (4)" type="GPUParticles3D" parent="." unique_id=535338564]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.593, -0.339, -0.194)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_dltlp")
+draw_pass_1 = SubResource("QuadMesh_5k5yt")
+
+[node name="star1 (5)" type="GPUParticles3D" parent="." unique_id=1482916649]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.491, -0.339, -0.328)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_e2j6v")
+draw_pass_1 = SubResource("QuadMesh_spst4")
+
+[node name="star1 (6)" type="GPUParticles3D" parent="." unique_id=607742394]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.33, -0.339, -0.414)
+cast_shadow = 0
+amount = 1
+lifetime = 111111.0
+visibility_aabb = AABB(-0.15, -0.15, -0.15, 0.3, 0.3, 0.3)
+local_coords = true
+process_material = SubResource("ParticleProcessMaterial_ks37p")
+draw_pass_1 = SubResource("QuadMesh_nw8k2")

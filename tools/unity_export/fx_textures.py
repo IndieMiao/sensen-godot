@@ -27,6 +27,17 @@ def png(path: Path, w: int, h: int, rows) -> None:
     path.write_bytes(data)
 
 
+def tga(path: Path, w: int, h: int, rows) -> None:
+    """不压缩的 TGA（BGR 或 BGRA，左上角起），付费素材里 .tga 的占位图用（SEN-C-461）。rows 同 png()。"""
+    n = 4 if len(rows[0]) == w * 4 else 3
+    head = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, w, h, n * 8, (8 if n == 4 else 0) | 0x20)
+    body = bytearray()
+    for r in rows:
+        for i in range(0, w * n, n):
+            body += bytes((r[i + 2], r[i + 1], r[i])) + bytes(r[i + 3:i + n])
+    path.write_bytes(head + bytes(body))
+
+
 def env_color(d):
     """世界方向（y 朝上）的环境色，0..1 sRGB。"""
     x, y, z = d

@@ -634,7 +634,7 @@ def verify(out, public_pem):
 
 # --- files that stay out of the public repository (SEN-C-460) --------------------------------------------------------
 
-PRIVATE_MANIFEST = 'assets/avatar/packs/private_files.json'
+PRIVATE_MANIFEST = 'tools/android/private_files.json'  # outside the on-demand directories, where every file belongs to a pack
 
 
 def private_overlay(project, private_dir, directories, allow_placeholders=False):

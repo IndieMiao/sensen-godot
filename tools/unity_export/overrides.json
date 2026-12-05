@@ -669,10 +669,192 @@
   "backpack49": {
     "double_sided": true
   },
+  "hairhat58_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin46/skin46/M_skin46_hair 1.mat"
+  },
+  "hairhat58_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin46/skin46/M_skin46_hair 2.mat"
+  },
+  "hairhat58_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin46/skin46/M_skin46_hair 3.mat"
+  },
+  "hairhat80_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin68/skin68/M_skin_hairHat 1.mat"
+  },
+  "hairhat80_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin68/skin68/M_skin_hairHat 2.mat"
+  },
+  "headset27": {
+    "blend": "alpha"
+  },
+  "backpack42": {
+    "blend": "alpha"
+  },
+  "glass36": {
+    "blend": "alpha"
+  },
+  "backpack25": {
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_01.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_D.png"
+      },
+      null
+    ]
+  },
+  "shoes45": {
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_01.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_D.png"
+      },
+      null
+    ]
+  },
+  "cloth45": {
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_01.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_D.png"
+      },
+      null,
+      {
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/xingxing-.png",
+        "blend": "alpha"
+      }
+    ]
+  },
+  "hairhat57": {
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_hairAlphaTwoSide.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_D.png"
+      },
+      null
+    ]
+  },
+  "cloth46": {
+    "surfaces": [
+      null,
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin46/skin46/M_skin46_cloth 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin46/skin46/T_skin46_cloth_01_D.png"
+      },
+      null
+    ]
+  },
+  "hairhat79": {
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/M_skin_hairHat01.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/T_skin67_hairhat_01_D 2.png",
+        "blend": "alpha"
+      },
+      null
+    ]
+  },
+  "cloth86": {
+    "surfaces": [
+      null,
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/M_skin87_cloth 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/T_skin87_cloth_1_D.png"
+      },
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/M_skin87_cloth 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/T_skin87_cloth_1_D.png"
+      }
+    ]
+  },
+  "hairhat100": {
+    "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin87/test87/skin87TEX/SK_hairHat100.fbx",
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/M_skin87_hair.mat",
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/T_skin87_hairHat_D.png",
+    "extra_models": [
+      {
+        "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin87/test87/skin87TEX/SK_headset29.fbx",
+        "surfaces": [
+          {
+            "material": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/M_skin87_headset.mat",
+            "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin87/skin87/T_skin87_headset_D.png",
+            "slot": "headset",
+            "part_name": "headset29"
+          }
+        ]
+      }
+    ]
+  },
+  "cloth87": {
+    "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/SK_dt_skin88.fbx",
+    "surfaces": [
+      null,
+      null,
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/M_skin88_cloth 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/T_skin88_cloth_1_D.png",
+        "blend": "alpha"
+      }
+    ]
+  },
+  "shoes87": {
+    "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/SK_dt_skin88.fbx",
+    "surfaces": [
+      null,
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/M_skin88_shoes 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin88/skin88/T_skin88_shoes_2_D.png"
+      }
+    ]
+  },
+  "hairhat57_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_hair 1.mat",
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_hairAlphaTwoSide 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_01_D.png"
+      },
+      null
+    ]
+  },
+  "hairhat57_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_hair 2.mat",
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/M_skin45_hairAlphaTwoSide 2.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin45/skin45/T_skin45_01_02_D.png"
+      },
+      null
+    ]
+  },
+  "hairhat79_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/M_skin_hairHat 1.mat",
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/T_skin67_hairhat_01_01_D.png",
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/M_skin_hairHat01.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/T_skin67_hairhat_01_D 2.png",
+        "blend": "alpha"
+      },
+      null
+    ]
+  },
+  "hairhat79_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/M_skin_hairHat.mat",
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/T_skin67_hairhat_D.png",
+    "surfaces": [
+      {
+        "material": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/M_skin_hairHat01 1.mat",
+        "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin67/skin67/T_skin67_hairhat_01_02_D.png",
+        "blend": "alpha"
+      },
+      null
+    ]
+  },
   "_pending": {
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_cloth61.asset": "与 skin61/ap_cloth61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_shoes61.asset": "与 skin61/ap_shoes61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
-    "Assets/_Gensen/Characters/AvatarPaks/skin14/ap_headset2.asset": "预制体是空的（skin14/prefab_empty.prefab），Unity 里穿上什么也不显示；同目录的 SM_headset02.fbx 是不是它的模型要美术确认"
+    "Assets/_Gensen/Characters/AvatarPaks/skin14/ap_headset2.asset": "预制体是空的（skin14/prefab_empty.prefab），Unity 里穿上什么也不显示；同目录的 SM_headset02.fbx 是不是它的模型要美术确认",
+    "Assets/_Gensen/Characters/AvatarPaks/skin68/ap_pocketBag5.asset": "部件定义指向的预制体在快照和补拷目录里都找不到，没有模型和贴图（同 SEN-C-420 第 5 节、SEN-C-460）"
   },
   "_fx": {
     "skin29": {
