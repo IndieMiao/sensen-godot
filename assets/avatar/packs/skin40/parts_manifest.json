@@ -1,0 +1,53 @@
+{
+	"pack": "skin40",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack20",
+			"offset": {
+				"pos": [
+					-0.052,
+					0.25,
+					-0.05
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin40",
+			"res": "res://assets/avatar/packs/skin40/parts/backpack20.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "1831b5fa35b5a6d4b946a9d4da854d90"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth40",
+			"pack": "skin40",
+			"res": "res://assets/avatar/packs/skin40/parts/cloth40.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0e2ec824bf49e984b98022821395f8cf"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes40",
+			"pack": "skin40",
+			"res": "res://assets/avatar/packs/skin40/parts/shoes40.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d67537160933995458417385bf49a304"
+		}
+	],
+	"version": 1
+}

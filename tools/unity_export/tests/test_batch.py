@@ -149,6 +149,28 @@ def test_builtin_pending_and_override_entries(tmp_path):
     assert recipes["hairhat5"]["materials"][0]["blend"] == "alpha"
     assert rows["hairhat5"]["material_status"] == "approx" and "alpha" in rows["hairhat5"]["material_notes"][-1]
     assert "blend" not in recipes["cloth7_1"]["materials"][0]
+    assert "double_sided" not in recipes["hairhat5"]["materials"][0]
+
+
+def test_override_double_sided(tmp_path):
+    # SEN-C-457：overrides 指定双面；能转的记成近似，没找到材质、转不了的状态不变，只多一条说明
+    snapshot(tmp_path)
+    recipes, rows, report = rows_by_id(tmp_path, ["skin07"], {"hairhat5": {"double_sided": True}})
+    assert recipes["hairhat5"]["materials"][0]["double_sided"] is True
+    assert rows["hairhat5"]["material_status"] == "no_material"
+    assert rows["hairhat5"]["material_notes"][-1] == "overrides.json 指定双面"
+    assert any("hairhat5: overrides.json 指定双面" in w for w in report.warnings)
+    assert "double_sided" not in recipes["hairhat5_2"]["materials"][0]
+
+
+def test_override_moves_a_socket_part(tmp_path):
+    # SEN-C-457：挂点件的位置可在 overrides 里按 Unity 坐标改写，旋转照旧取 ap_*.asset；报告里记一笔
+    snapshot(tmp_path)
+    recipes, _, report = rows_by_id(tmp_path, ["skin07"], {"hairhat5": {"postion": {"x": 0.02, "y": 0.04, "z": 0.1}}})
+    assert recipes["hairhat5"]["offset"]["pos"] == [-0.02, 0.04, 0.1]
+    assert recipes["hairhat5"]["offset"]["rot"] == [0.0, -30.0, 0.0]
+    assert recipes["hairhat5_2"]["offset"]["pos"] == [-0.1, 0.0, 0.0]
+    assert any("hairhat5: 挂点位置" in w for w in report.warnings)
 
 
 def test_batch_file(tmp_path):

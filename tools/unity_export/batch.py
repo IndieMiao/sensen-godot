@@ -526,13 +526,26 @@ class Batch:
             shader = dict(shader, material_status="approx",
                           material_notes=shader["material_notes"] + [f"overrides.json 指定整件按 {ov['blend']} 画"])
             report.warn(f"{pid}: 近似：overrides.json 指定整件按 {ov['blend']} 画")
+        if ov.get("double_sided"):
+            # 着色器认不出、按主着色器单面画时，模型里朝外的面法线反了的（skin69 巫师帽正面看是空的，SEN-C-457），
+            # 看图后在 overrides.json 指定双面，能转的记成近似。
+            entry["double_sided"] = True
+            status = "approx" if shader["material_status"] == "ok" else shader["material_status"]
+            shader = dict(shader, material_status=status,
+                          material_notes=shader["material_notes"] + ["overrides.json 指定双面"])
+            report.warn(f"{pid}: overrides.json 指定双面")
         recipe = {"id": pid, "slot": slot, "attach": i["attach"], "tier": 0, "pack": pack,
                   "unity_guid": i["guid"], "offset": None, "thumb_src": None, "fbx": fbx, "src_files": [],
                   "mesh_name": ov.get("mesh_name", i.get("mesh_name")) if i["attach"] == "mesh" else None,
                   "materials": [entry]}
         if i["attach"] == "socket":
             mb = i["mb"]
-            recipe["offset"] = parts._offset_to_godot(parts._v(mb.get("postion", {})), parts._v(mb.get("rotation", {})),
+            # 挂点骨骼认不准时（肩包挂点的父骨骼在快照里对不上，SEN-C-456 第 3 节），按原偏移会陷进身体的部件
+            # （肩包两只小鸟，SEN-C-457）看图后在 overrides.json 用 "postion" 改写，写法同 ap_*.asset（Unity 坐标），报告里记一笔。
+            pos = ov.get("postion", mb.get("postion", {}))
+            if "postion" in ov:
+                report.warn(f"{pid}: 挂点位置按 overrides.json 改成 {ov['postion']}（原 {mb.get('postion')}）")
+            recipe["offset"] = parts._offset_to_godot(parts._v(pos), parts._v(mb.get("rotation", {})),
                                                       parts._v(mb.get("scale", {}), 1.0))
         if rig is not None:
             row.update(rig=rig["result"], anim=self.rel(rig["anim"]) if rig["anim"] else None, rig_notes=rig["notes"])

@@ -1,0 +1,330 @@
+{
+	"pack": "prop01",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack1.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "773ccef7413114f4d931b3ea8351e978"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack10",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.081,
+					-0.085
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack10.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "6d0ca864422e710468a5fe29058e279f"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack11",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.113,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack11.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "e052bb876b26de542aba41d05ef4115c"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack2.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "156fecbbd56cd13488781693c9ae8dd8"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack3",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.065,
+					-0.05
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack3.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "d10c3a0ec26172343a1d24cc2a2f3448"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					-180.0,
+					-30.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack4.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "9443acf98bfe9ce4388e624b96751cba"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack5",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack5.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "b3789f648f359ce4d8735671b03ff069"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack54",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.183,
+					-0.018
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack54.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "0f7eb804c204459418970cc14024d050"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack55",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.063,
+					0.032
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.2,
+					1.2,
+					1.2
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack55.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "187cab2c4ef93694eb2fdfbf13db9838"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack5_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack5_1.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "2da29000cd86df8489a74c8b5c5be70d"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack8",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.272,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack8.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "65d12a24c0a068048a1e8cb16621caae"
+		},
+		{
+			"attach": "socket",
+			"id": "backpack9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.05,
+					0.033
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "prop01",
+			"res": "res://assets/avatar/packs/prop01/parts/backpack9.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "2bf78cf4b4926864ca3c9a027b0702ee"
+		}
+	],
+	"version": 1
+}
