@@ -1,0 +1,61 @@
+[gd_scene format=4]
+
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_hptxh"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin73/source/AvatarPaks/skin73/skin73/T_skin73_mask_D.png" id="2_iydby"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_05gg2"]
+render_priority = 0
+shader = ExtResource("1_hptxh")
+shader_parameter/albedo_tex = ExtResource("2_iydby")
+shader_parameter/ao_strength = 0.1
+shader_parameter/smoothness = 0.1
+shader_parameter/diffuse_strength = 1.3
+shader_parameter/emission_strength = 0.3
+shader_parameter/rim_strength = 0.0
+shader_parameter/rim_color = null
+shader_parameter/rim_power = null
+shader_parameter/rim_tex_strength = null
+shader_parameter/mask_emission = null
+shader_parameter/metallic = null
+shader_parameter/metallic_from_tex = null
+shader_parameter/roughness_from_tex = null
+shader_parameter/occlusion_strength = null
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_smk7g"]
+_surfaces = [{
+"aabb": AABB(0.0075921156, 0.12114868, 0.026233263, 0.018882737, 0.020650558, 0.027959786),
+"format": 34359742465,
+"index_count": 6,
+"index_data": PackedByteArray("AAABAAIAAgADAAAA"),
+"name": "mask_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 4,
+"vertex_data": PackedByteArray("hSj8O80c+D2p1Uw9SMf4O6S5Aj4k59Y8yuHYPNIzET4Ftfg8xTbYPI/BCj6I+V09")
+}]
+blend_shape_mode = 0
+
+[sub_resource type="ArrayMesh" id="ArrayMesh_ud37l"]
+resource_name = "mask"
+_surfaces = [{
+"aabb": AABB(0.0075921156, 0.12114868, 0.026233263, 0.018882737, 0.020650558, 0.027959786),
+"attribute_data": PackedByteArray("OZwbPrBaYD85nBs+YPfmPYTDZD9g9+Y9hMNkP7BaYD8="),
+"format": 34359742487,
+"index_count": 6,
+"index_data": PackedByteArray("AAABAAIAAgADAAAA"),
+"material": SubResource("ShaderMaterial_05gg2"),
+"name": "mask_mat",
+"primitive": 3,
+"uv_scale": Vector4(0, 0, 0, 0),
+"vertex_count": 4,
+"vertex_data": PackedByteArray("hSj8O80c+D2p1Uw9SMf4O6S5Aj4k59Y8yuHYPNIzET4Ftfg8xTbYPI/BCj6I+V092E1TvarAg9jYTVO9qsCD2NhNU72qwIPY2E1TvarAg9g=")
+}]
+blend_shape_mode = 0
+shadow_mesh = SubResource("ArrayMesh_smk7g")
+
+[node name="SocketPart" type="Node3D" unique_id=932963803]
+
+[node name="mask" type="MeshInstance3D" parent="." unique_id=83908354]
+transform = Transform3D(0, 0, 1, 0.9999355, -0.011353135, 0, 0.011353135, 0.9999355, 0, 0, -1.3131624e-32, 2.7462816e-32)
+cast_shadow = 0
+mesh = SubResource("ArrayMesh_ud37l")

@@ -1,0 +1,16 @@
+{
+	"pack": "skinbase02",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "cloth94",
+			"pack": "skinbase02",
+			"res": "res://assets/avatar/packs/skinbase02/parts/cloth94.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6cccf359a4c0ab2448f6062d04148fac"
+		}
+	],
+	"version": 1
+}

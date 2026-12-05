@@ -1,0 +1,573 @@
+{
+	"pack": "glass",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "glass10",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass10.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f38ba11fe3345a4408dfec76636177d7"
+		},
+		{
+			"attach": "socket",
+			"id": "glass11",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass11.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "99db515b8d5cffa458e52f140b8edd61"
+		},
+		{
+			"attach": "socket",
+			"id": "glass13",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass13.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a7f5251a42f0a264892c03a8a2fbbb32"
+		},
+		{
+			"attach": "socket",
+			"id": "glass14",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass14.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9f136249b5f296f43ae44743ded935d0"
+		},
+		{
+			"attach": "socket",
+			"id": "glass15",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass15.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6e99963a1b5db174ca63535ef310cf2e"
+		},
+		{
+			"attach": "socket",
+			"id": "glass16",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass16.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7dbfe978e4332dd4ebc59c8fc68b973a"
+		},
+		{
+			"attach": "socket",
+			"id": "glass17",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass17.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "581a2872558c94f4dbecf1bbf392c25e"
+		},
+		{
+			"attach": "socket",
+			"id": "glass18",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass18.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "29f7eef312cc3ab4791186d9fdb8353d"
+		},
+		{
+			"attach": "socket",
+			"id": "glass19",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass19.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3568ad4168e782c44811e8bb16bda523"
+		},
+		{
+			"attach": "socket",
+			"id": "glass37",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass37.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7eca920cd4fcf9d46a5c9482a9037e18"
+		},
+		{
+			"attach": "socket",
+			"id": "glass38",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass38.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "341a894c84ae42a4b9ab773f23ab5d1a"
+		},
+		{
+			"attach": "socket",
+			"id": "glass39",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass39.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "35841a17b2af7f9429a243d25596ed92"
+		},
+		{
+			"attach": "socket",
+			"id": "glass3_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass3_2.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fa0beca60e3e577478c5793bec8cba25"
+		},
+		{
+			"attach": "socket",
+			"id": "glass3_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass3_3.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "5d8c997cd61be6b47be7019a847c2095"
+		},
+		{
+			"attach": "socket",
+			"id": "glass3_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass3_4.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f6c78d3fabbd7204eb95354081b3c9a2"
+		},
+		{
+			"attach": "socket",
+			"id": "glass40",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass40.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0212ae962e78f4c44aaa54341a739b42"
+		},
+		{
+			"attach": "socket",
+			"id": "glass41",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass41.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "32b212cbaea6f4549a449375450b1383"
+		},
+		{
+			"attach": "socket",
+			"id": "glass42",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass42.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9e6a3ab4ecbdc9e4ca538affb83f0896"
+		},
+		{
+			"attach": "socket",
+			"id": "glass43",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass43.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8368b3438f6732b42b8770959107c762"
+		},
+		{
+			"attach": "socket",
+			"id": "glass44",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass44.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "80777eb72f9c51046b28e00c8e35a0f6"
+		},
+		{
+			"attach": "socket",
+			"id": "glass9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "glass",
+			"res": "res://assets/avatar/packs/glass/parts/glass9.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7e2363aaaad65d8428c5cd3a61533f15"
+		}
+	],
+	"version": 1
+}

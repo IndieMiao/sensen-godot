@@ -410,6 +410,14 @@ class Batch:
             report.warn(f"{pid}: 颜色贴图同分 {albedo.name} / " + " / ".join(t.name for t in ties))
         entry = {"albedo": albedo, "ao": ao, "floats": floats}
         shader = self._material_effects(entry, mat, search, slot, i["part_name"], pak, pid, report)
+        if ov.get("blend"):
+            # 一件部件只配一个材质：Unity 里另一块面（头盔面罩、灯泡）用的透明材质着色器在快照里认不出，或者配不上，
+            # 但颜色贴图那一块的 A 通道就是半透明的，整件按透明画（不透明的地方 A=1，看起来一样）。看图后在
+            # overrides.json 里指定，记成近似（SEN-C-455）。
+            entry["blend"] = ov["blend"]
+            shader = dict(shader, material_status="approx",
+                          material_notes=shader["material_notes"] + [f"overrides.json 指定整件按 {ov['blend']} 画"])
+            report.warn(f"{pid}: 近似：overrides.json 指定整件按 {ov['blend']} 画")
         recipe = {"id": pid, "slot": slot, "attach": i["attach"], "tier": 0, "pack": pack,
                   "unity_guid": i["guid"], "offset": None, "thumb_src": None, "fbx": fbx, "src_files": [],
                   "mesh_name": ov.get("mesh_name", i.get("mesh_name")) if i["attach"] == "mesh" else None,
@@ -439,7 +447,7 @@ class Batch:
                 # 没有 ORM 贴图就不做贴图驱动的那几样（遮蔽、粗糙、金属、发光遮罩），只留颜色和正反面。
                 params.pop("flags", None)
                 params["floats"] = {k: v for k, v in params.get("floats", {}).items()
-                                    if k not in ("occlusion_strength", "mask_emission", "metallic")}
+                                    if k not in ("occlusion_strength", "ao_strength", "mask_emission", "metallic")}
                 notes.append("找不到 ORM 贴图，遮蔽、粗糙、金属和发光遮罩不做")
                 status = "approx" if status == "ok" else status
             else:

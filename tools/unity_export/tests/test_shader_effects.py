@@ -189,7 +189,8 @@ def test_orm_channels(tmp_path):
     f = materials.godot_features(materials.Graph(sg.write(tmp_path / "orm.shadergraph")))
     assert (f["metallic"], f["metallic_scale"], f["roughness_tex"], f["occlusion"]) == ("tex", "_KMetallic", True, "_KAo")
     p = materials.material_params(f, {"floats": {"_KAo": 1.0, "_KMetallic": 1.0}, "colors": {}})
-    assert p == {"floats": {"metallic": 1.0, "occlusion_strength": 1.0},
+    # ao_strength 0：遮蔽只算 ORM 的 R × _KAo 一道，不再和主着色器的 _Kao 那道相乘（SEN-C-455#6）
+    assert p == {"floats": {"metallic": 1.0, "occlusion_strength": 1.0, "ao_strength": 0.0},
                  "flags": {"metallic_from_tex": True, "roughness_from_tex": True}, "needs_orm": True}
 
 

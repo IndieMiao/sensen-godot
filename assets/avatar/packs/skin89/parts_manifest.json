@@ -1,0 +1,117 @@
+{
+	"pack": "skin89",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack61",
+			"offset": {
+				"pos": [
+					0.17,
+					0.043,
+					-0.331
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/backpack61.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "231176211ee95034dbcc56b951b197bc"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth88",
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/cloth88.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8343940161babc04189c0fa73129129f"
+		},
+		{
+			"attach": "socket",
+			"id": "glass34",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/glass34.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "177056d2edb70f44aafe20524ccbe826"
+		},
+		{
+			"attach": "mesh",
+			"id": "hairhat102",
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/hairhat102.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c3484b3ef7b46304280f6e68b754d5de"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag23",
+			"offset": {
+				"pos": [
+					0.17,
+					0.247,
+					0.088
+				],
+				"rot": [
+					8.370013,
+					-208.0006,
+					-276.3515
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/pocketbag23.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2dcc559c2762b07468b71570be178d19"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes88",
+			"pack": "skin89",
+			"res": "res://assets/avatar/packs/skin89/parts/shoes88.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3f14dafcc992ad54c92b8afbd8bd9df1"
+		}
+	],
+	"version": 1
+}

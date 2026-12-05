@@ -109,7 +109,7 @@ func test_the_pack_index_matches_the_pack_manifests() -> void:
 	var built = JSON.parse_string(JSON.stringify(PartCatalog.pack_index()))
 	assert_bool(JSON.stringify(shipped) == JSON.stringify(built)).is_true()
 	var cat := _catalog()
-	assert_int(cat.add_pack(PartCatalog.PACK_PARTS)).is_equal(406)
+	assert_int(cat.add_pack(PartCatalog.PACK_PARTS)).is_equal(695)   # batch 1: 406, batch 2 (SEN-C-455): 289
 	for id in cat.all_ids():
 		if cat.is_unreleased(id):
 			var meta: PartCatalog.AvatarPartMeta = cat.part(id)
@@ -118,7 +118,7 @@ func test_the_pack_index_matches_the_pack_manifests() -> void:
 ## The shipped packs, as the game loads them: every pack manifest adds its parts, none reaches a player pool.
 func test_the_shipped_packs_load_and_stay_out_of_every_pool() -> void:
 	var paths := PartCatalog.pack_manifests()
-	assert_int(paths.size()).is_equal(53)
+	assert_int(paths.size()).is_equal(88)   # 53 + 35 packs (SEN-C-455)
 	var cat := _catalog()
 	var plain := _catalog()
 	var total := 0
@@ -126,7 +126,7 @@ func test_the_shipped_packs_load_and_stay_out_of_every_pool() -> void:
 		var added := cat.add_pack(path)
 		assert_int(added).override_failure_message(path).is_greater(0)
 		total += added
-	assert_int(total).is_equal(406)
+	assert_int(total).is_equal(695)
 	for slot_def in Avatar.slot_table.slots:
 		var slot: StringName = slot_def.slot_name
 		assert_array(_ids(cat.parts_for_slot(slot, true))).is_equal(_ids(plain.parts_for_slot(slot, true)))
