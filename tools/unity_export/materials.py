@@ -369,6 +369,9 @@ def material_params(f: dict, mat: dict) -> dict:
     if f["occlusion"] is not None:
         extra_floats["occlusion_strength"] = floats.get(f["occlusion"], 1.0) if isinstance(f["occlusion"], str) \
             else float(f["occlusion"])
+        # 遮蔽改由 ORM 的 R × occlusion_strength 做；主着色器那道 mix(1, R, ao_strength)（_Kao，没存时默认 0.3）
+        # 也压同一张贴图的 R，两道相乘遮蔽就算了两次（SEN-C-455#6，V-1629），所以关掉。
+        extra_floats["ao_strength"] = 0.0
     if extra_floats:
         out["floats"] = extra_floats
     if flags:

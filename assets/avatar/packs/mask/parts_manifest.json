@@ -1,0 +1,708 @@
+{
+	"pack": "mask",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "mask10",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.02,
+					-0.01
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask10.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3928b9f6cc04ff94182a2490cee3e05f"
+		},
+		{
+			"attach": "socket",
+			"id": "mask11",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask11.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6e7a2702bc3f0814b8a4c6847829d55d"
+		},
+		{
+			"attach": "socket",
+			"id": "mask12",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask12.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a0a94f14b723d82419f849752ac0afbc"
+		},
+		{
+			"attach": "socket",
+			"id": "mask34",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask34.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "27ec5ee9957923a488b3063bf5a21d47"
+		},
+		{
+			"attach": "socket",
+			"id": "mask35",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask35.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "89f7ad361967ec948a5f5719ee631f4d"
+		},
+		{
+			"attach": "socket",
+			"id": "mask36",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask36.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "20557b8d94f9d7f469b64d0954d4a64c"
+		},
+		{
+			"attach": "socket",
+			"id": "mask37",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask37.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c3a51778b5d337241968c093a81bb6bf"
+		},
+		{
+			"attach": "socket",
+			"id": "mask38",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask38.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9394cfe112c05ef4593c30b33ae1af13"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_1.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0d035db9678eaea4da4719ee95a9f60a"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_10",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_10.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a2c526cf9d02d1a40bd362020325f6fd"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_11",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_11.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "348309254a46c6d41ba59deac02f2867"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_12",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_12.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f783bf3e5d096844e83b5b4ce1debc4a"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_2.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9b6b585c971b4cd45b4a9b8d18f200b5"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_3.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "606cd0d7bdebc3f498b194ed8fcc7a68"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_4.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "e32b1ac390ce48d4b86993980b42533b"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_5",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_5.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ce1b587daf8832b498ac74388b6b6e8c"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_6",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_6.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8e37fd26eb97c2347b2fcfd80721c4d3"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_7",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_7.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4cd43df96144ef54c80ffcf771de7208"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_8",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_8.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4c1c69f9a6908614e8041b27cecf4cb0"
+		},
+		{
+			"attach": "socket",
+			"id": "mask3_9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask3_9.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c7ae779378d85614597e5f4baf07a0e0"
+		},
+		{
+			"attach": "socket",
+			"id": "mask4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask4.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0a84cc8a29536fe47a901d101bced090"
+		},
+		{
+			"attach": "socket",
+			"id": "mask5",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask5.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8f439ab7221583146b1b6e1b16387bb0"
+		},
+		{
+			"attach": "socket",
+			"id": "mask6",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask6.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "393dea767bdec2741b9732f3076640a0"
+		},
+		{
+			"attach": "socket",
+			"id": "mask7",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask7.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8f2db4a19d67a7d4a86c1c32ec15ee76"
+		},
+		{
+			"attach": "socket",
+			"id": "mask8",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask8.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "eec1e7df45126c149a392043bccad103"
+		},
+		{
+			"attach": "socket",
+			"id": "mask9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "mask",
+			"res": "res://assets/avatar/packs/mask/parts/mask9.res",
+			"slot": "mask",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fd64fe8fe4b9d444ab3e41803ba61d87"
+		}
+	],
+	"version": 1
+}

@@ -139,11 +139,16 @@ def test_builtin_pending_and_override_entries(tmp_path):
     pending = f"{batch.CHAR}/AvatarPaks/skin07/ap_hairHat5_2.asset"
     albedo = f"{batch.CHAR}/AvatarPaks/skin07/skin07/T_skin07_cloth_1_D.png"
     recipes, rows, _ = rows_by_id(tmp_path, ["BaseCharacter", "skin07"],
-                                  {"_pending": {pending: "待定"}, "cloth7_1": {"albedo": albedo}}, {"1" * 32: "cloth7"})
+                                  {"_pending": {pending: "待定"}, "cloth7_1": {"albedo": albedo},
+                                   "hairhat5": {"blend": "alpha"}}, {"1" * 32: "cloth7"})
     assert rows["cloth7"]["status"] == "builtin" and "cloth7" not in recipes
     assert rows["cloth00"]["status"] == "ok"
     assert rows[pending]["status"] == "pending" and "hairhat5_2" not in recipes
     assert Path(recipes["cloth7_1"]["materials"][0]["albedo"]).name == "T_skin07_cloth_1_D.png"
+    # SEN-C-455：overrides 指定整件按透明画，结果记成近似
+    assert recipes["hairhat5"]["materials"][0]["blend"] == "alpha"
+    assert rows["hairhat5"]["material_status"] == "approx" and "alpha" in rows["hairhat5"]["material_notes"][-1]
+    assert "blend" not in recipes["cloth7_1"]["materials"][0]
 
 
 def test_batch_file(tmp_path):

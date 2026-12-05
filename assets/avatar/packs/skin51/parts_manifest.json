@@ -1,0 +1,134 @@
+{
+	"pack": "skin51",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack29",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.073,
+					-0.135
+				],
+				"rot": [
+					0.5390453,
+					-358.58798,
+					-41.78514
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/backpack29.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4290332a189787a40aad54a76bc915f0"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth51",
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/cloth51.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "10746afacc0f53b469efab00c03cba48"
+		},
+		{
+			"attach": "socket",
+			"id": "glass12",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/glass12.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bb647ddffea242c4c99481b0cf876d93"
+		},
+		{
+			"attach": "socket",
+			"id": "glass12_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/glass12_1.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ec6a57d6a4ff3b740b8ef8d05d4c3b13"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat63",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/hairhat63.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c6ce59f4632cc90459de3b1e8224701a"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes51",
+			"pack": "skin51",
+			"res": "res://assets/avatar/packs/skin51/parts/shoes51.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8ee538c6e41f8dd47b9f3f91a67ad71b"
+		}
+	],
+	"version": 1
+}

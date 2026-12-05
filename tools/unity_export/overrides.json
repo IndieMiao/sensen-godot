@@ -153,7 +153,8 @@
     "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin22/skin22/SM_headsets15.fbx"
   },
   "headset26": {
-    "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin57/skin57/SM_headst26.fbx"
+    "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin57/skin57/SM_headst26.fbx",
+    "blend": "alpha"
   },
   "backpack29": {
     "fbx": "Assets/_Gensen/Characters/AvatarPaks/skin51/skin51/SM_packpack29.fbx"
@@ -287,6 +288,189 @@
   },
   "ap_hairHat79_2": {
     "part_name": "hairHat79_2"
+  },
+  "glass9": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/glass/glass9/T_headset3_D.png"
+  },
+  "mask4": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/mask/mask4/T_headset3_D.png"
+  },
+  "glass6": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin08/skin08/T_skin08_mask_D 1.png",
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin08/skin08/M_skin08_mask.mat"
+  },
+  "hairhat47_3": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin38/skin38/T_skin38_hairHat_02_D.png",
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin38/skin38/M_skin38_hair 3.mat"
+  },
+  "shoes104_1": {
+    "albedo": "Assets/_Gensen/Characters/AvatarPaks/skin106/skin106/Textures/T_skin106_shoesM_D.png",
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin106/skin106/M_skin106_shoesM.mat"
+  },
+  "glass3_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/glass/glass3/M_skin05_glass_alpha 2.mat"
+  },
+  "cloth5_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_cloth 2.mat"
+  },
+  "shoes5_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_shoes 2.mat"
+  },
+  "glass3_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/glass/glass3/M_skin05_glass_alpha 3.mat"
+  },
+  "cloth5_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_cloth 3.mat"
+  },
+  "shoes5_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_shoes 3.mat"
+  },
+  "glass3_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/glass/glass3/M_skin05_glass_alpha 4.mat"
+  },
+  "cloth5_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_cloth 4.mat"
+  },
+  "shoes5_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/Skin05_1/M_skin05_shoes 4.mat"
+  },
+  "hairhat5_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/skin05/M_skin05_hair 1.mat"
+  },
+  "hairhat5_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin05/skin05/M_skin05_hair 2.mat"
+  },
+  "hairhat5_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset5/M_skin05_hair 3.mat"
+  },
+  "hairhat5_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset5/M_skin05_hair 4.mat"
+  },
+  "headset5": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset5/M_headse5.mat"
+  },
+  "headset6": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset6/M_headse6.mat"
+  },
+  "headset10": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset10/M_headse10.mat"
+  },
+  "headset12": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset12/M_headse12.mat"
+  },
+  "headset21_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset21/M_skin39_headset 1.mat"
+  },
+  "headset21_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset21/M_skin39_headset 2.mat"
+  },
+  "headset21_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset21/M_skin39_headset 3.mat"
+  },
+  "headset21_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/headset/headset21/M_skin39_headset 4.mat"
+  },
+  "mask3_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 1.mat"
+  },
+  "mask3_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 2.mat"
+  },
+  "mask3_3": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 3.mat"
+  },
+  "mask3_4": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 4.mat"
+  },
+  "mask3_5": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 5.mat"
+  },
+  "mask3_6": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 6.mat"
+  },
+  "mask3_7": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 7.mat"
+  },
+  "mask3_8": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 8.mat"
+  },
+  "mask3_9": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 9.mat"
+  },
+  "mask3_10": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 10.mat"
+  },
+  "mask3_11": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 11.mat"
+  },
+  "mask3_12": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/mask/mask3/Materials/M_skin14_mask 12.mat"
+  },
+  "hairhat7_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin07/skin07/M_skin07_hair 1.mat"
+  },
+  "hairhat7_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin07/skin07/M_skin07_hair 2.mat"
+  },
+  "hairhat8_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin08/skin08/M_skin08_hair 1.mat"
+  },
+  "hairhat8_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin08/skin08/M_skin08_hair 2.mat"
+  },
+  "hairhat25_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin17/skin17/M_skin16_hair 1.mat"
+  },
+  "hairhat25_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin17/skin17/M_skin16_hair 2.mat"
+  },
+  "hairhat44_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin36/skin36/M_skin36_hair 1.mat"
+  },
+  "hairhat44_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin36/skin36/M_skin36_hair 2.mat"
+  },
+  "hairhat45_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin37/skin37/M_skin37_hair 1.mat"
+  },
+  "hairhat45_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin37/skin37/M_skin37_hair 2.mat"
+  },
+  "hairhat60_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin48/skin48/M_skin48_hair 1.mat"
+  },
+  "hairhat60_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin48/skin48/M_skin48_hair 2.mat"
+  },
+  "hairhat69_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin57/skin57/M_skin57_hair 1.mat"
+  },
+  "hairhat69_2": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin57/skin57/M_skin57_hair 2.mat"
+  },
+  "hairhat47_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin38/skin38/M_skin38_hair 1.mat"
+  },
+  "hairhat85_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin73/skin73/M_skin73_hair 1.mat"
+  },
+  "glass12_1": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin51/skin51/M_skin51_glass.mat"
+  },
+  "messengerbag16": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin74/skin74/M_skin73_message.mat"
+  },
+  "hairhat73": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin61/skin61/M_skin_hairHat3.mat"
+  },
+  "hairhat74": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin62/skin62/M_skin_hairHat 2.mat"
+  },
+  "pocketbag15": {
+    "material": "Assets/_Gensen/Characters/AvatarPaks/skin07/skin07/M_skin07_pocket 1.mat"
+  },
+  "backpack36": {
+    "blend": "alpha"
   },
   "_pending": {
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_cloth61.asset": "与 skin61/ap_cloth61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",

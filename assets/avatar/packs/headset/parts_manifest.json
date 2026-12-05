@@ -1,0 +1,870 @@
+{
+	"pack": "headset",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "hairhat5_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/hairhat5_3.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "bdf7978c58f6bf04db470f2b185766a3"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat5_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/hairhat5_4.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "061bcba422ccd23449fb6af205ef2bb8"
+		},
+		{
+			"attach": "socket",
+			"id": "headset10",
+			"offset": {
+				"pos": [
+					0.0,
+					0.069,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset10.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a735a2dfa4424f64d822f368f558cc61"
+		},
+		{
+			"attach": "socket",
+			"id": "headset11",
+			"offset": {
+				"pos": [
+					0.0,
+					0.075,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset11.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a7ccc435d7a52144ca75c0e77e918b74"
+		},
+		{
+			"attach": "socket",
+			"id": "headset12",
+			"offset": {
+				"pos": [
+					0.0,
+					0.075,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset12.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4b2d030038181c74fade210e4ccac472"
+		},
+		{
+			"attach": "socket",
+			"id": "headset13",
+			"offset": {
+				"pos": [
+					0.019,
+					0.057,
+					0.003
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset13.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d69f4729fc23d0a4292b4bce872b1e68"
+		},
+		{
+			"attach": "socket",
+			"id": "headset21_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset21_1.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "306dc459edffe524395be4767525c3c2"
+		},
+		{
+			"attach": "socket",
+			"id": "headset21_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset21_2.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f9d28e406a4c4224fac554484f042054"
+		},
+		{
+			"attach": "socket",
+			"id": "headset21_3",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset21_3.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9d6367d9205924e4aa8ea110a82810a3"
+		},
+		{
+			"attach": "socket",
+			"id": "headset21_4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset21_4.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ee9a58f70336e58449cf179cb8c98066"
+		},
+		{
+			"attach": "socket",
+			"id": "headset3",
+			"offset": {
+				"pos": [
+					-0.02,
+					0.08,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset3.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4ef7b2a25ae96c9469510f5a209b0a4e"
+		},
+		{
+			"attach": "socket",
+			"id": "headset30",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset30.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "73deaaedb81cf9b489a53248fb1bb8f5"
+		},
+		{
+			"attach": "socket",
+			"id": "headset31",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset31.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c5eca4c2984106b44b636af9a00a41f3"
+		},
+		{
+			"attach": "socket",
+			"id": "headset32",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset32.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "42629cd36b5ffc84991b7b859dac948f"
+		},
+		{
+			"attach": "socket",
+			"id": "headset33",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset33.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "89368e41858b37a44a715ce243765df0"
+		},
+		{
+			"attach": "socket",
+			"id": "headset34",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset34.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "acc5711b55fcfbb4cbbb740cffaf219b"
+		},
+		{
+			"attach": "socket",
+			"id": "headset35",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset35.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "e123bea9507c317498400fb4ea0bf807"
+		},
+		{
+			"attach": "socket",
+			"id": "headset36",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset36.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "46a5205fd9a98cc43814c2a113a9d776"
+		},
+		{
+			"attach": "socket",
+			"id": "headset37",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset37.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3e3b38a567f72494b9bf151b8c2b695d"
+		},
+		{
+			"attach": "socket",
+			"id": "headset38",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset38.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "40a5cb1fb1d7c304da58c02d547af0dd"
+		},
+		{
+			"attach": "socket",
+			"id": "headset39",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset39.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "cf297a87ed33e03419790265a960af4b"
+		},
+		{
+			"attach": "socket",
+			"id": "headset4",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.2,
+					1.2,
+					1.2
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset4.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ef20e47da41975549ab5e2fb226a25c8"
+		},
+		{
+			"attach": "socket",
+			"id": "headset40",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.089707784,
+					-30.449257,
+					-359.67035
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset40.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8a3e7ac4514fd1449985d18e26b97ca8"
+		},
+		{
+			"attach": "socket",
+			"id": "headset41",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset41.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "9d5cd28569faa5a4fbe43c8595438363"
+		},
+		{
+			"attach": "socket",
+			"id": "headset42",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset42.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8ea5141a7cdfd0641b16654cb7ae5219"
+		},
+		{
+			"attach": "socket",
+			"id": "headset43",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset43.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "fcc9a07caff6f864f870250594a1c692"
+		},
+		{
+			"attach": "socket",
+			"id": "headset44",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset44.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f48dd3573ed6d294cbb6d8520c408d1d"
+		},
+		{
+			"attach": "socket",
+			"id": "headset5",
+			"offset": {
+				"pos": [
+					0.0,
+					0.05,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset5.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0695af99dde196742a9359a1bea0200d"
+		},
+		{
+			"attach": "socket",
+			"id": "headset6",
+			"offset": {
+				"pos": [
+					0.0,
+					0.09,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset6.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "4e367657ea0271649ab27d6be043d905"
+		},
+		{
+			"attach": "socket",
+			"id": "headset7",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					-0.03
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset7.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "85091c702d2fe7f4f81a3eda61269a25"
+		},
+		{
+			"attach": "socket",
+			"id": "headset8",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset8.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0a88f9f0801f9c94ca518509c2421ab5"
+		},
+		{
+			"attach": "socket",
+			"id": "headset9",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.1,
+					1.1,
+					1.1
+				]
+			},
+			"pack": "headset",
+			"res": "res://assets/avatar/packs/headset/parts/headset9.res",
+			"slot": "headset",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "659428589f043874282e16ea3f0fdb88"
+		}
+	],
+	"version": 1
+}

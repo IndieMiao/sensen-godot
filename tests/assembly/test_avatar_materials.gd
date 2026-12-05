@@ -70,10 +70,15 @@ func test_new_params_default_to_nothing() -> void:
 	assert_str(FileAccess.get_file_as_string("res://modules/avatar/shaders/avatar_toon.gdshader")) \
 		.contains("render_mode cull_back, depth_draw_opaque;").not_contains("#define")
 
-## 已迁的部件（内置清单和第一批各包）材质都还是主着色器、没有新参数：这张卡不改它们的 .res。
+## 已迁的部件（内置清单和第一批各包）材质都还是主着色器、没有新参数：这张卡不改它们的 .res。第二批（SEN-C-455）
+## 的包按 Unity 着色器用了变体，不在这里查。
 func test_migrated_parts_keep_the_main_shader() -> void:
 	var entries: Array = (JSON.parse_string(FileAccess.get_file_as_string("res://assets/avatar/parts_manifest.json")) as Dictionary).parts
+	var batch1: Array = (JSON.parse_string(FileAccess.get_file_as_string("res://tools/unity_export/batch1.json")) as Dictionary).dirs
+	var first := batch1.map(func(d): return String(d).to_lower())
 	for pack in DirAccess.get_directories_at("res://assets/avatar/packs"):
+		if not first.has(pack):
+			continue
 		var path := "res://assets/avatar/packs/%s/parts_manifest.json" % pack
 		if FileAccess.file_exists(path):
 			entries.append_array((JSON.parse_string(FileAccess.get_file_as_string(path)) as Dictionary).parts.slice(0, 2))
@@ -91,3 +96,37 @@ func test_migrated_parts_keep_the_main_shader() -> void:
 				assert_that(mat.get_shader_parameter(p)).is_null()
 			checked += 1
 	assert_int(checked).is_greater(60)
+
+## SEN-C-455 第二批：透明、双面、镂空、ORM 的部件 .res 里确实用了对应的变体和参数（真机核对的那几件）。
+func test_second_batch_parts_use_the_variants() -> void:
+	var cases := {
+		"glass/parts/glass37.res": "avatar_toon_alpha.gdshader",
+		"skin05/parts/cloth5_2.res": "avatar_toon_double.gdshader",
+		"skin89/parts/cloth88.res": "avatar_toon_clip_double.gdshader",
+		"skin61/parts/hairhat73.res": "avatar_toon_alpha.gdshader",
+		"skin104/parts/cloth105.res": "avatar_toon.gdshader",
+	}
+	for res in cases:
+		var def := load("res://assets/avatar/packs/" + res) as AvatarPartDef
+		assert_object(def).is_not_null()
+		var mat := _first_material(def)
+		assert_object(mat).is_not_null()
+		assert_str(mat.shader.resource_path.get_file()).is_equal(cases[res])
+	# ORM：遮蔽只算 ORM 的 R × occlusion_strength 一道，主着色器那道 ao_strength 关掉（SEN-C-455#6）。
+	var orm := _first_material(load("res://assets/avatar/packs/skin104/parts/cloth105.res") as AvatarPartDef)
+	assert_float(orm.get_shader_parameter("occlusion_strength")).is_equal_approx(1.0, 0.001)
+	assert_float(orm.get_shader_parameter("ao_strength")).is_equal_approx(0.0, 0.001)
+	assert_bool(orm.get_shader_parameter("metallic_from_tex")).is_true()
+	var rim: Color = _first_material(load("res://assets/avatar/packs/skin89/parts/cloth88.res") as AvatarPartDef) \
+		.get_shader_parameter("rim_color")
+	assert_float(rim.g).is_greater(0.5)
+
+## 蒙皮件的材质在网格上，挂点件的在部件场景的网格节点上。
+func _first_material(def: AvatarPartDef) -> ShaderMaterial:
+	if def.mesh != null:
+		return def.mesh.surface_get_material(0) as ShaderMaterial
+	var root := def.scene.instantiate()
+	var mesh := root.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+	var mat := mesh.mesh.surface_get_material(0) as ShaderMaterial
+	root.free()
+	return mat
