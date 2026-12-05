@@ -3,8 +3,8 @@
 set -euo pipefail
 umask 077
 fail() { echo "worker APK: $*" >&2; exit 1; }
-usage='usage: build_worker_apk.sh [--dynamic-farm | --dynamic-farm-internal APPROVED_TARGET | --dynamic-farm-release] [--load-trace] NEW_OUTPUT_DIRECTORY'
-variant=android target= load_trace=
+usage='usage: build_worker_apk.sh [--dynamic-farm | --dynamic-farm-internal APPROVED_TARGET | --dynamic-farm-release] [--load-trace] [--qa-outfit SLOT=PART,...] NEW_OUTPUT_DIRECTORY'
+variant=android target= load_trace= qa_outfit=
 case ${1:-} in
     --dynamic-farm) variant=dynamic-farm; shift ;;
     # Internal test package only: Journey at an approved isolated test service (C-39).
@@ -18,6 +18,15 @@ if [[ ${1:-} == --load-trace ]]; then
         fail 'the load trace is for the dynamic farm preview or internal package only'
     load_trace=1
     shift
+fi
+# SEN-C-430: a tester's outfit of on-demand pack parts (AvatarService.QA_OUTFIT_SETTING), for the preview and internal
+# packages only; dynamic_farm_export.staged_project checks the spec.
+if [[ ${1:-} == --qa-outfit ]]; then
+    [[ $variant == dynamic-farm || $variant == dynamic-farm-internal ]] ||
+        fail 'the QA outfit is for the dynamic farm preview or internal package only'
+    (($# >= 2)) || fail "$usage"
+    qa_outfit=$2
+    shift 2
 fi
 [[ $# == 1 ]] || fail "$usage"
 [[ $1 == /* ]] || fail 'output directory must be an absolute path'
@@ -75,12 +84,13 @@ if not re.fullmatch(rb'pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', pk):
 Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
 if [[ $variant == dynamic-farm* ]]; then
-    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" <<'PYPROJECT'
+    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" <<'PYPROJECT'
 from pathlib import Path
 import sys
 from dynamic_farm_export import staged_project
 p = Path(sys.argv[1])
-p.write_text(staged_project(p.read_text(), sys.argv[2] or None, sys.argv[3] == 'dynamic-farm-release', sys.argv[4] == '1'))
+p.write_text(staged_project(p.read_text(), sys.argv[2] or None, sys.argv[3] == 'dynamic-farm-release', sys.argv[4] == '1',
+                            sys.argv[5] or None))
 PYPROJECT
     )
 fi

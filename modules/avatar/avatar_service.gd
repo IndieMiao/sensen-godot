@@ -10,6 +10,15 @@ const DENYLIST_PATH := "res://assets/avatar/demo_denylist.json"
 ## NPC-only parts (SGODOT-229): in the catalogue for the outpost NPCs, out of every player pool. Separate file for
 ## the same reason as the denylist.
 const NPC_ONLY_PATH := "res://assets/avatar/npc_only.json"
+## SEN-C-430: a tester's outfit of on-demand pack parts, which no player can pick yet (C-417#4): `slot=part,slot=part`,
+## worn over the saved look by load_outfit (so also sent to the room: only a QA server with APPEARANCE_PACK_PARTS=1
+## takes it). Never saved, never in the wardrobe's lists. As LoadTrace: set only in a preview or internal package built
+## with `build_worker_apk.sh … --qa-outfit SPEC` (the release package refuses it at staging and readback), or in a debug
+## build started with the user argument --qa-outfit=SPEC; never in the release package whatever else is set.
+const QA_OUTFIT_SETTING := "sensen/debug/qa_outfit"
+const QA_OUTFIT_ARG := "--qa-outfit="
+## Set only in the release package (tools/android/dynamic_farm_export.py RELEASE_SETTINGS).
+const RELEASE_SETTING := "sensen/network/fixed_server"
 
 var slot_table: AvatarSlotTable = preload("res://modules/avatar/data/slot_table.tres")
 var catalog: PartCatalog
@@ -17,6 +26,8 @@ var cache := PartCache.new()
 var store := LocalOutfitStore.new()
 var loader: PartLoader
 var user_id := "local"
+## slot -> pack part id: the QA outfit (QA_OUTFIT_SETTING), empty unless a QA package or debug run sets one.
+var qa_outfit: Dictionary = {}
 ## The parts warm_saved_outfit last asked for.
 var _warming: Array[String] = []
 ## The rig scene (its skeleton and animations), read once in _ready and kept for every rig (C-371).
@@ -28,20 +39,49 @@ func _ready() -> void:
 	if catalog == null:
 		push_error("AvatarService: manifest 加载失败，先运行转换管线")
 		catalog = PartCatalog.new()
-	var denied := catalog.apply_denylist(PartCatalog.load_denylist(DENYLIST_PATH))
+	var denylist := PartCatalog.load_denylist(DENYLIST_PATH)
+	var denied := catalog.apply_denylist(denylist)
 	if denied > 0:
 		print("AvatarService: demo denylist 剔除 %d 个部件" % denied)
-	var npc := catalog.apply_npc_only(PartCatalog.load_npc_only(NPC_ONLY_PATH))
+	var npc_only := PartCatalog.load_npc_only(NPC_ONLY_PATH)
+	var npc := catalog.apply_npc_only(npc_only)
 	if npc > 0:
 		print("AvatarService: %d NPC-only parts kept out of the player pools" % npc)
-	# Every pack's parts, from the base game's index (SEN-C-427): the packs themselves arrive as downloads.
-	if catalog.add_pack(PartCatalog.PACK_PARTS) < 0:
+	# Every pack's parts, from the base game's index (SEN-C-427): the packs themselves arrive as downloads. Both lists
+	# hold for them too (SEN-C-430#6).
+	if catalog.add_pack(PartCatalog.PACK_PARTS, denylist + npc_only) < 0:
 		push_warning("AvatarService: 资源包部件清单加载失败 %s" % PartCatalog.PACK_PARTS)
 	loader = PartLoader.new()
 	loader.name = "PartLoader"
 	loader.catalog = catalog
 	loader.cache = cache
 	add_child(loader)
+	qa_outfit = parse_qa_outfit(qa_outfit_spec(str(ProjectSettings.get_setting(QA_OUTFIT_SETTING, "")),
+		bool(ProjectSettings.get_setting(RELEASE_SETTING, false)), OS.is_debug_build(), OS.get_cmdline_user_args()))
+	if not qa_outfit.is_empty():
+		print("AVATAR_QA_OUTFIT ", JSON.stringify(qa_outfit))
+
+## The QA outfit's spec: never in the release package; else the package's setting, or a debug build's user argument.
+static func qa_outfit_spec(setting: String, release: bool, debug_build: bool, user_args: PackedStringArray) -> String:
+	if release: return ""
+	if setting != "": return setting
+	if debug_build:
+		for a in user_args:
+			if a.begins_with(QA_OUTFIT_ARG): return a.substr(QA_OUTFIT_ARG.length())
+	return ""
+
+## slot -> part for each `slot=part` of the spec naming an on-demand pack part in its own slot; anything else is left
+## out (a builtin part, a part of another slot, an unknown id or slot).
+func parse_qa_outfit(spec: String) -> Dictionary:
+	var outfit := {}
+	for item in spec.split(",", false):
+		var pair := item.split("=")
+		if pair.size() != 2: continue
+		var slot := StringName(pair[0].strip_edges())
+		var meta: PartCatalog.AvatarPartMeta = catalog.part(pair[1].strip_edges())
+		if slot_table.slot(slot) != null and meta != null and meta.unreleased and meta.slot == slot:
+			outfit[slot] = meta.id
+	return outfit
 
 func create_rig() -> AvatarRig:
 	var packed := _rig_scene if _rig_scene != null else load(BASE_RIG_SCENE) as PackedScene
@@ -54,8 +94,9 @@ func create_rig() -> AvatarRig:
 func load_outfit() -> AvatarConfig:
 	var cfg := store.load_outfit(user_id)
 	if cfg == null:
-		return slot_table.default_config()
+		cfg = slot_table.default_config()
 	_drop_missing_parts(cfg)
+	for slot in qa_outfit: cfg.slots[slot] = qa_outfit[slot]
 	return cfg
 
 ## 把存档里已经不存在的部件换掉：必选槽回落到默认件，可选槽清空。

@@ -16,6 +16,9 @@ var _next_id := 1
 var _by_path: Dictionary = {}   # res_path -> {waiters: Array[{rid: int, part_id: String}]}
 var _cancelled: Dictionary = {} # request_id -> true
 var _fetching: Dictionary = {}  # pack -> true while fetch() waits for it
+## pack -> the manifest version it was mounted without a waited-for part's file under (MISSING, SEN-C-430#7): asked for
+## again only once the manifest changes, not on every retry.
+var _missing: Dictionary = {}
 
 ## Whether the part's art is here to load: an on-demand pack's part only once its pack is mounted. An unknown id is
 ## "available" (its request fails as before).
@@ -25,7 +28,7 @@ func is_available(part_id: String) -> bool:
 
 ## Download and mount the pack of an on-demand part not here yet; pack_ready or pack_failed tells when it is done
 ## (pack_ready on the next frame when the part is here already: a caller still waiting for it goes on). A pack already
-## being fetched is not asked for twice.
+## being fetched is not asked for twice, nor one mounted without a waited-for part's file until the manifest changes.
 func fetch(part_id: String) -> void:
 	var meta = catalog.part(part_id) if catalog else null
 	if meta == null or _fetching.has(meta.pack): return
@@ -33,13 +36,18 @@ func fetch(part_id: String) -> void:
 		pack_ready.emit.call_deferred(meta.pack)
 		return
 	var pack: String = meta.pack
+	if _missing.has(pack) and _missing[pack] == content_repo.manifest_version(): return
+	_missing.erase(pack)
 	_fetching[pack] = true
 	var result: Dictionary = await content_repo.fetch(pack)
 	_fetching.erase(pack)
 	if result.get("ok", false) and content_repo.is_available(meta):
 		pack_ready.emit(pack)
-	else:   # mounted without this part's file: the manifest's pack is not the one the index knows
-		pack_failed.emit(pack, "MISSING" if result.get("ok", false) else str(result.get("code", "NETWORK")))
+	elif result.get("ok", false):   # mounted without this part's file: the manifest's pack is not the one the index knows
+		_missing[pack] = content_repo.manifest_version()
+		pack_failed.emit(pack, "MISSING")
+	else:
+		pack_failed.emit(pack, str(result.get("code", "NETWORK")))
 
 func fetching(pack: String) -> bool:
 	return _fetching.has(pack)

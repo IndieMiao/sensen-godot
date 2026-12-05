@@ -100,6 +100,11 @@ VOICE_LIBRARY = 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'
 # C-421's runtime load trace (modules/debug/load_trace.gd): a QA-only switch, staged on request in the preview and
 # internal packages; refused in the release package at staging and readback (and off there at run time anyway).
 LOAD_TRACE = 'debug/load_trace'
+# SEN-C-430: a tester's outfit of on-demand pack parts no player can pick yet (C-417#4), worn over the saved look
+# (modules/avatar/avatar_service.gd QA_OUTFIT_SETTING): `slot=part,slot=part`. Staged on request in the preview and
+# internal packages like LOAD_TRACE; refused in the release package at staging and readback (and off there at run time).
+QA_OUTFIT = 'debug/qa_outfit'
+QA_OUTFIT_SPEC = re.compile(r'[A-Za-z]+=[a-z0-9_]+(?:,[A-Za-z]+=[a-z0-9_]+)*')
 # C-422 (owner's SEN-C-416, plan SEN-C-419 §7 card 2): the release package leaves out the old content the dynamic farm
 # cannot reach. These are the 51 directories C-421's real-device load trace marked excludable (docs/plans/C-421.md §3,
 # 185.7 MB raw). A directory is C-421's report key (load_trace_report.directory, depth 3): the first three parts of a
@@ -174,12 +179,14 @@ def internal_target(url):
     return url
 
 
-def staged_project(text, target=None, release=False, load_trace=False):
+def staged_project(text, target=None, release=False, load_trace=False, qa_outfit=None):
     # Net reads online_qa before the map scene starts, so it never boots or signs in anonymously.
     # Retain the real autoloads.
     if re.search(r'^(?:network/(?:online_qa|fixed_server)|config/(?:use_custom_user_dir|custom_user_dir_name)|dynamic_farm/\w+|'
-                 r'account/\w+|debug/load_trace)[=.]', text, re.M) or any(OVERRIDDEN.match(line) for line in text.splitlines()):
+                 r'account/\w+|debug/(?:load_trace|qa_outfit))[=.]', text, re.M) or any(OVERRIDDEN.match(line) for line in text.splitlines()):
         raise ValueError('unexpected pre-existing QA overrides')
+    if qa_outfit is not None and (release or not QA_OUTFIT_SPEC.fullmatch(qa_outfit)):
+        raise ValueError('a QA outfit is slot=part,... in a preview or internal package only')
     url, user_dir, extra, variant = DISABLED, PREVIEW_USER_DIR, '', 'dynamic-farm'
     if release:
         # Same package and user directory as the preview; no target can be chosen.
@@ -200,6 +207,8 @@ def staged_project(text, target=None, release=False, load_trace=False):
                        f'config/custom_user_dir_name="{user_dir}"')
     if load_trace:
         extra += f'\n{LOAD_TRACE}=true'
+    if qa_outfit is not None:
+        extra += f'\n{QA_OUTFIT}="{qa_outfit}"'
     text = replace_one(text, r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true' + extra)
     for key in URL_KEYS:
         text = replace_one(text, rf'^{key}="[^"]+"$', f'{key}="{url}"')
@@ -428,6 +437,11 @@ def exported_config(settings, variant):
         if variant not in ('dynamic-farm', 'dynamic-farm-internal') or s[LOAD_TRACE] is not True:
             raise ValueError('load trace outside a preview or internal package')
         config['load_trace'] = True
+    if QA_OUTFIT in s:
+        if (variant not in ('dynamic-farm', 'dynamic-farm-internal') or not isinstance(s[QA_OUTFIT], str)
+                or not QA_OUTFIT_SPEC.fullmatch(s[QA_OUTFIT])):
+            raise ValueError('QA outfit outside a preview or internal package')
+        config['qa_outfit'] = s[QA_OUTFIT]
     if GUEST_PLAY in s:
         raise ValueError('guest entry (install-and-play) in a package; there is none since C-146')
     if unknown:
