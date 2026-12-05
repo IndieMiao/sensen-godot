@@ -5,7 +5,7 @@ from pathlib import Path
 import naming
 
 OVERRIDES = json.loads((Path(__file__).resolve().parent.parent / "overrides.json").read_text(encoding="utf-8"))
-PATH_KEYS = {"fbx", "folder", "albedo", "ao", "mat_folder"}
+PATH_KEYS = {"fbx", "folder", "albedo", "ao", "mat_folder", "material"}
 
 def test_asset_entries_only_fix_identity():
     for key, entry in OVERRIDES.items():

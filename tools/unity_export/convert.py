@@ -28,6 +28,8 @@ def main():
     ap.add_argument("--overrides", default="overrides.json")
     ap.add_argument("--out", default="out")
     ap.add_argument("--batch", help="按 Unity 目录整批转换（批次清单，如 batch1.json），产物进 assets/avatar/packs/")
+    ap.add_argument("--addressables", help="Addressables 组目录（AssetGroups），用来把材质的着色器编号对到文件；"
+                                           "缺省用快照旁边的 <快照>-addressables/AddressableAssetsData/AssetGroups（SEN-C-428）")
     args = ap.parse_args()
 
     unity_root = Path(args.unity_root).resolve()
@@ -35,7 +37,12 @@ def main():
     out_dir = Path(args.out); out_dir.mkdir(parents=True, exist_ok=True)
     if args.batch:
         overrides = json.loads(Path(args.overrides).read_text(encoding="utf-8"))
-        sys.exit(_convert_batch(unity_root, godot_root, batch_mod.load_batch(args.batch), overrides, out_dir))
+        groups = Path(args.addressables) if args.addressables else \
+            Path(str(unity_root) + "-addressables") / "AddressableAssetsData/AssetGroups"
+        if not groups.is_dir():
+            print(f"WARN: 没有 Addressables 组目录 {groups}，材质的着色器只能按参数名比对")
+        sys.exit(_convert_batch(unity_root, godot_root, batch_mod.load_batch(args.batch), overrides, out_dir,
+                                [groups] if groups.is_dir() else []))
     samples = json.loads(Path(args.samples).read_text(encoding="utf-8"))
     overrides = json.loads(Path(args.overrides).read_text(encoding="utf-8")) if Path(args.overrides).is_file() else {}
 
@@ -91,7 +98,8 @@ def main():
     if report.errors:
         sys.exit(1)
 
-def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: dict, out_dir: Path) -> int:
+def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: dict, out_dir: Path,
+                   groups_dirs=()) -> int:
     """整批转换（batch.py）：每个目录一个包，源文件按快照里相对 Characters 的路径落到
     assets/avatar/packs/<包>/source/，同一模型、贴图在包里只放一份。已在内置清单里的部件
     （按部件编号，NPC 改色件除外）不重复转换，id 也不重复占用。"""
@@ -107,7 +115,7 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
         if pid in ids and pid not in npc and entry.get("unity_guid"):
             builtin.setdefault(entry["unity_guid"], pid)
     report = parts_mod.Report()
-    b = batch_mod.Batch(unity_root, overrides)
+    b = batch_mod.Batch(unity_root, overrides, groups_dirs)
     recipes, rows = b.recipes(spec["dirs"], registry, report, builtin)
     char = unity_root / batch_mod.CHAR
     for r in recipes:
@@ -124,11 +132,26 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
     (out_dir / "batch_rows.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     with (out_dir / "guid_map.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f); w.writerow(["unity_guid", "part_id"]); w.writerows((r["unity_guid"], r["id"]) for r in recipes)
+    write_material_report(rows, out_dir / "materials.csv")
     rpt = ["ERROR: " + e for e in report.errors] + ["WARN: " + w for w in report.warnings]
     (out_dir / "report.txt").write_text("\n".join(rpt) or "clean", encoding="utf-8")
     print("\n".join(rpt) or "clean")
     print(f"{len(recipes)} 件配方，{len(rows)} 个部件定义")
     return 1 if report.errors else 0
+
+MATERIAL_STATUS = {"ok": "能转", "approx": "近似", "unsupported": "转不了", "no_material": "没找到材质"}
+
+def write_material_report(rows: list, path: Path) -> None:
+    """每件部件的材质转换结果（SEN-C-454）：用的哪个材质、对到哪个着色器、能不能转和原因。"""
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["unity_dir", "part_id", "material", "shader", "result", "notes"])
+        for r in rows:
+            if r.get("status") != "ok":
+                continue
+            w.writerow([r["pak"], r["id"], r.get("material") or "", r.get("shader") or "",
+                        MATERIAL_STATUS.get(r.get("material_status"), r.get("material_status") or ""),
+                        "；".join(r.get("material_notes") or [])])
 
 def pack_source_rel(rel: Path) -> Path:
     """包内源文件的相对路径：名为 Textures（任意大小写）的目录一律写成小写 textures。

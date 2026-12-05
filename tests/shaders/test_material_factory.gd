@@ -43,8 +43,9 @@ func test_factory_sets_params() -> void:
 ## 回归：shader 必须走引擎标准光照，不能再自带 light()。
 ## 2026-09-01 真机比对发现，一期那个自定义两段 ramp（配 SPECULAR=0 / ROUGHNESS=1）
 ## 与 Unity 原版（URP Lit）根本不是同一个光照模型，画面因此完全没有体积感。
+## SEN-C-454 起着色逻辑在 avatar_toon.gdshaderinc，各变体只定 render_mode。
 func test_shader_uses_engine_lighting_not_custom_ramp() -> void:
-	var src := FileAccess.get_file_as_string("res://modules/avatar/shaders/avatar_toon.gdshader")
+	var src := FileAccess.get_file_as_string("res://modules/avatar/shaders/avatar_toon.gdshaderinc")
 	assert_bool(src.contains("void light()")).is_false()
 	assert_bool(src.contains("SPECULAR = 0.0")).is_false()
 	assert_bool(src.contains("ROUGHNESS = 1.0;")).is_false()
@@ -55,3 +56,4 @@ func test_shader_uses_engine_lighting_not_custom_ramp() -> void:
 func test_factory_ignores_unknown_keys() -> void:
 	var m := AvatarMaterialFactory.create({"albedo_tex": PlaceholderTexture2D.new(), "bogus_key": 1.0})
 	assert_object(m).is_not_null()
+
