@@ -1,6 +1,6 @@
 [gd_scene format=4]
 
-[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_nkbr7"]
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon_double.gdshader" id="1_nkbr7"]
 [ext_resource type="Texture2D" path="res://assets/avatar/packs/skin66/source/AvatarPaks/skin66/skin66/T_skin66_backpack_D.png" id="2_mic47"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_1lqf2"]

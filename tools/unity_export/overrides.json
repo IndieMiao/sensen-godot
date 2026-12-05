@@ -660,6 +660,15 @@
   "hairhat81": {
     "double_sided": true
   },
+  "hairhat82": {
+    "double_sided": true
+  },
+  "backpack40": {
+    "double_sided": true
+  },
+  "backpack49": {
+    "double_sided": true
+  },
   "_pending": {
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_cloth61.asset": "与 skin61/ap_cloth61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_shoes61.asset": "与 skin61/ap_shoes61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",

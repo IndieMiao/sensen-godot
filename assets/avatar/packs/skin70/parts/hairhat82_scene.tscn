@@ -1,6 +1,6 @@
 [gd_scene format=4]
 
-[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon.gdshader" id="1_vojov"]
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_toon_double.gdshader" id="1_vojov"]
 [ext_resource type="Texture2D" path="res://assets/avatar/packs/skin70/source/AvatarPaks/skin70/skin70/T_skin70_hairHat_D.png" id="2_3vx1k"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_q0bss"]
