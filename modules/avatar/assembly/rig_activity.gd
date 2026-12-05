@@ -4,6 +4,8 @@ extends Node
 ## 挂在 AvatarRig 下；rig 上所有 AnimationPlayer/GPUParticles3D 的播放权归本节点。
 ## socket 部件自带的动画（T1：挂件的待机动画，SEN-C-456）ACTIVE 每帧更新；REDUCED 降到每秒 reduced_anim_fps 次；
 ## SLEEP 停住。角色自己的动画 REDUCED 照常播，SLEEP 停住。
+## 挂件上的粒子特效（GPUParticles3D，SEN-C-460）：ACTIVE 照常（全部粒子、模拟每秒 particle_fps 次）；REDUCED 只发
+## reduced_particle_ratio 的粒子、模拟降到每秒 reduced_particle_fps 次；SLEEP 不发、也不画。
 
 enum Level { ACTIVE, REDUCED, SLEEP }
 
@@ -12,6 +14,10 @@ enum Level { ACTIVE, REDUCED, SLEEP }
 @export var check_interval := 0.25
 ## REDUCED 档挂件动画每秒更新几次；0 表示这一档也停住。
 @export var reduced_anim_fps := 10.0
+## 粒子特效（SEN-C-460）：ACTIVE 档的模拟帧率（Godot 默认 30）；REDUCED 档的模拟帧率和发射比例（0.5 是一半的粒子）。
+@export var particle_fps := 30
+@export var reduced_particle_fps := 10
+@export var reduced_particle_ratio := 0.5
 
 signal level_changed(level: int)
 
@@ -91,8 +97,15 @@ func _apply_recursive(node: Node, level: int) -> void:
 		if c is AnimationPlayer and c.get_parent() != get_parent():
 			_apply_part_player(c as AnimationPlayer, level)
 		elif c is GPUParticles3D:
-			(c as GPUParticles3D).emitting = (level == Level.ACTIVE)
+			_apply_particles(c as GPUParticles3D, level)
 		_apply_recursive(c, level)
+
+func _apply_particles(p: GPUParticles3D, level: int) -> void:
+	p.visible = level != Level.SLEEP
+	p.emitting = level != Level.SLEEP
+	p.amount_ratio = reduced_particle_ratio if level == Level.REDUCED else 1.0
+	p.fixed_fps = reduced_particle_fps if level == Level.REDUCED else particle_fps
+	p.interpolate = true
 
 func _apply_part_player(p: AnimationPlayer, level: int) -> void:
 	var moving := level == Level.ACTIVE or (level == Level.REDUCED and reduced_anim_fps > 0.0)

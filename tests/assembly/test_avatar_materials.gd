@@ -130,3 +130,72 @@ func _first_material(def: AvatarPartDef) -> ShaderMaterial:
 	var mat := mesh.mesh.surface_get_material(0) as ShaderMaterial
 	root.free()
 	return mat
+
+## SEN-C-460 第四批：AVATAR_FX 变体（主着色器加顶点飘动、自发光贴图、星星等）、水晶、粒子特效的着色器都编得过，参数齐全。
+const FX_VARIANTS := ["avatar_toon_fx", "avatar_toon_fx_double", "avatar_toon_fx_alpha", "avatar_toon_fx_alpha_double",
+	"avatar_toon_fx_clip", "avatar_toon_fx_clip_double"]
+
+func _uniforms(path: String) -> Array:
+	var names := []
+	for u in (load(path) as Shader).get_shader_uniform_list():
+		names.append(String(u.name))
+	return names
+
+func test_fx_crystal_and_particle_shaders_compile() -> void:
+	for f in FX_VARIANTS:
+		var names := _uniforms("res://modules/avatar/shaders/%s.gdshader" % f)
+		for p in ["albedo_tex", "rim_color", "wpo_noise_tex", "wpo_mask_tex", "wpo_intensity", "wpo_axis",
+				"base_tex_power", "albedo_tex_power", "emission_tex", "emission_tex_scroll", "distort_tex", "back_tex",
+				"use_back_tex", "star_tex", "star_dissolve_tex", "star_color", "star_spin_tex", "star_spin_tex2",
+				"mask_tex", "mask_color", "alpha_value"]:
+			assert_array(names).contains([p])
+		assert_bool(names.has("alpha_scissor")).is_equal(f.contains("_clip"))
+	assert_array(_uniforms(AvatarMaterialFactory.CRYSTAL_SHADER)).contains(["albedo_tex", "orme_tex", "env_tex", "tint",
+		"fresnel_color", "smooth_amount", "cube_intensity", "refract_amount", "final_intensity"])
+	for blend in AvatarMaterialFactory.PARTICLE_SHADERS:
+		assert_array(_uniforms(AvatarMaterialFactory.PARTICLE_SHADERS[blend])).contains(["fx_tex", "fx_color",
+			"fx_intensity", "alpha_from_red", "color_from_texture", "vertex_color_power", "facing", "anim_h_frames",
+			"anim_v_frames"])
+
+## 主着色器和 SEN-C-454 的六个变体里没有 AVATAR_FX 那一段：已迁部件画法和开销都不变。
+func test_fx_section_only_in_fx_variants() -> void:
+	for f in VARIANTS:
+		assert_str(FileAccess.get_file_as_string("res://modules/avatar/shaders/%s.gdshader" % f)).not_contains("AVATAR_FX")
+		assert_array(_uniforms("res://modules/avatar/shaders/%s.gdshader" % f)).not_contains(["wpo_intensity"])
+	for f in FX_VARIANTS:
+		var code := FileAccess.get_file_as_string("res://modules/avatar/shaders/%s.gdshader" % f)
+		assert_str(code).contains("#define AVATAR_FX")
+		var plain := FileAccess.get_file_as_string("res://modules/avatar/shaders/%s.gdshader" % f.replace("_fx", ""))
+		# 正反面和混合方式和同名的非 fx 变体一样
+		assert_str(code.get_slice("render_mode", 1).get_slice(";", 0)).is_equal(plain.get_slice("render_mode", 1).get_slice(";", 0))
+
+func test_factory_builds_fx_crystal_and_particle_materials() -> void:
+	var m := AvatarMaterialFactory.create({"shader": "fx", "blend": "alpha", "double_sided": true, "wpo_intensity": 0.03,
+		"wpo_speed": 0.25, "wpo_axis": [-0.0, 1.0, 1.0], "emission_tex_scroll": [-0.55, 0.55], "use_back_tex": true,
+		"star_color": [0.0, 2.06, 7.92, 1.0], "wpo_noise_tex": "res://modules/avatar/shaders/wpo_noise.png",
+		"smoothness": 0.1})
+	assert_str(m.shader.resource_path.get_file()).is_equal("avatar_toon_fx_alpha_double.gdshader")
+	assert_float(m.get_shader_parameter("wpo_intensity")).is_equal_approx(0.03, 0.0001)
+	assert_vector(m.get_shader_parameter("wpo_axis")).is_equal(Vector3(0, 1, 1))
+	assert_vector(m.get_shader_parameter("emission_tex_scroll")).is_equal(Vector2(-0.55, 0.55))
+	assert_bool(m.get_shader_parameter("use_back_tex")).is_true()
+	assert_float((m.get_shader_parameter("star_color") as Color).b).is_equal_approx(7.92, 0.001)
+	assert_object(m.get_shader_parameter("wpo_noise_tex")).is_not_null()
+	assert_float(m.get_shader_parameter("smoothness")).is_equal_approx(0.1, 0.0001)
+	# fx 的参数只在 fx / crystal 着色器上设：主着色器的配方带了也不管（已迁部件的配方都没有）
+	assert_that(AvatarMaterialFactory.create({"wpo_intensity": 1.0}).get_shader_parameter("wpo_intensity")).is_null()
+	var c := AvatarMaterialFactory.create({"shader": "crystal", "cube_intensity": 2.9, "tint": [1, 1, 1, 0]})
+	assert_str(c.shader.resource_path).is_equal(AvatarMaterialFactory.CRYSTAL_SHADER)
+	assert_float(c.get_shader_parameter("cube_intensity")).is_equal_approx(2.9, 0.001)
+	assert_str((c.get_shader_parameter("env_tex") as Texture2D).resource_path).is_equal(AvatarMaterialFactory.CRYSTAL_ENV)
+	var p := AvatarMaterialFactory.particle({"blend": "mix", "texture": "res://modules/avatar/shaders/fx_dot.png",
+		"color": [0.2, 0.57, 0.9, 1.0], "intensity": 10.0, "alpha_from_red": true, "facing": "mesh", "anim": [6, 6],
+		"color_from_texture": false, "vertex_color_power": 2})
+	assert_str(p.shader.resource_path).is_equal(AvatarMaterialFactory.PARTICLE_SHADERS["mix"])
+	assert_float(p.get_shader_parameter("fx_intensity")).is_equal_approx(10.0, 0.001)
+	assert_int(p.get_shader_parameter("facing")).is_equal(1)
+	assert_int(p.get_shader_parameter("anim_h_frames")).is_equal(6)
+	assert_bool(p.get_shader_parameter("alpha_from_red")).is_true()
+	assert_bool(p.get_shader_parameter("color_from_texture")).is_false()
+	assert_int(p.get_shader_parameter("vertex_color_power")).is_equal(2)
+	assert_str(AvatarMaterialFactory.particle({}).shader.resource_path).is_equal(AvatarMaterialFactory.PARTICLE_SHADERS["add"])

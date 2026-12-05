@@ -508,6 +508,56 @@ class ClientTest(unittest.TestCase):
                       source)
 
 
+class PrivateFilesTest(unittest.TestCase):
+    """SEN-C-460 (Q-684): licensed originals stay out of the repository; the pack build puts them back."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.project, self.private = root / 'project', root / 'private'
+        self.path = 'assets/avatar/packs/skin30/source/AvatarPaks/skin30/art/private_1cfa5624.png'
+        self.original = b'the licensed original'
+        (self.project / self.path).parent.mkdir(parents=True)
+        (self.project / self.path).write_bytes(b'placeholder')
+        (self.private / self.path).parent.mkdir(parents=True)
+        (self.private / self.path).write_bytes(self.original)
+        (self.project / packs.PRIVATE_MANIFEST).write_text(json.dumps({'version': 1, 'files': {
+            self.path: {'sha256': hashlib.sha256(self.original).hexdigest(), 'bytes': len(self.original)}}}))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_originals_replace_the_placeholders(self):
+        done = packs.private_overlay(self.project, self.private, ['assets/avatar/packs/skin30'])
+        self.assertEqual(done, [self.path])
+        self.assertEqual((self.project / self.path).read_bytes(), self.original)
+        # Other packs do not need them.
+        self.assertEqual(packs.private_overlay(self.project, None, ['assets/avatar/packs/skin29']), [])
+
+    def test_missing_or_wrong_originals_are_refused(self):
+        with self.assertRaisesRegex(ValueError, 'pass --private-dir'):
+            packs.private_overlay(self.project, None, ['assets/avatar/packs/skin30'])
+        self.assertEqual(packs.private_overlay(self.project, None, ['assets/avatar/packs/skin30'],
+                                               allow_placeholders=True), [])
+        self.assertEqual((self.project / self.path).read_bytes(), b'placeholder')
+        (self.private / self.path).write_bytes(b'something else')
+        with self.assertRaisesRegex(ValueError, 'not the original'):
+            packs.private_overlay(self.project, self.private, ['assets/avatar/packs/skin30'])
+        (self.private / self.path).unlink()
+        with self.assertRaisesRegex(ValueError, 'not in'):
+            packs.private_overlay(self.project, self.private, ['assets/avatar/packs/skin30'])
+
+    def test_the_repository_carries_no_original(self):
+        listing = ROOT / packs.PRIVATE_MANIFEST
+        if not listing.exists():
+            self.skipTest('no private files yet')
+        for path, entry in json.loads(listing.read_text())['files'].items():
+            tracked = ROOT / path
+            self.assertTrue(tracked.exists(), path)
+            self.assertNotEqual(hashlib.sha256(tracked.read_bytes()).hexdigest(), entry['sha256'], path)
+            self.assertNotIn('cfxr', Path(path).name.lower())
+
+
 class ScriptTest(unittest.TestCase):
     def test_build_stops_before_exporting_without_a_key(self):
         env = {k: v for k, v in os.environ.items() if k != packs.SIGNING_KEY}

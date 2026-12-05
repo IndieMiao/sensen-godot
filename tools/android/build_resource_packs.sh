@@ -6,15 +6,19 @@
 #
 # Signing needs SENSEN_PACK_SIGNING_KEY (a managed key file a person provides); without it the build stops before
 # exporting. --unsigned builds without a signature for local checks; such a directory must not be published.
+# --private-dir: the licensed originals the public repository leaves out (Q-684, SEN-C-460), put back over their
+# placeholders in the staged copy before the import (resource_packs.py private). A signed build of a pack that needs
+# them fails without it; an unsigned one keeps the placeholders.
 set -euo pipefail
 umask 077
 fail() { echo "resource packs: $*" >&2; exit 1; }
-usage='usage: build_resource_packs.sh [--unsigned] --content-version N NEW_OUTPUT_DIRECTORY PACK_DIRECTORY...'
-unsigned= version=
+usage='usage: build_resource_packs.sh [--unsigned] [--private-dir DIR] --content-version N NEW_OUTPUT_DIRECTORY PACK_DIRECTORY...'
+unsigned= version= private=
 while (($#)); do
     case $1 in
         --unsigned) unsigned=1; shift ;;
         --content-version) (($# >= 2)) || fail "$usage"; version=$2; shift 2 ;;
+        --private-dir) (($# >= 2)) || fail "$usage"; private=$2; shift 2 ;;
         *) break ;;
     esac
 done
@@ -27,6 +31,12 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 if [[ -z $unsigned ]]; then
     python3 -B "$root/tools/android/resource_packs.py" sign-check
+fi
+if [[ -n $private ]]; then
+    [[ $private == /* && -d $private ]] || fail 'private directory must be an existing absolute path'
+    if git -C "$(cd "$private" && pwd -P)" rev-parse --git-dir >/dev/null 2>&1; then
+        fail 'private directory must be outside any repository'
+    fi
 fi
 for dir in "${TMPDIR:?private TMPDIR required}" "$(dirname "$out")"; do
     [[ -d $dir ]] || fail 'existing parent directory required'
@@ -46,6 +56,10 @@ mkdir -p "$p" "$work/home" "$work/tmp"
 git archive "$rev" -- "${project_files[@]}" | tar -xf - -C "$p"
 tool=(python3 -B "$p/tools/android/resource_packs.py")
 "${tool[@]}" presets "$p" "$@"
+private_args=()
+[[ -z $private ]] || private_args+=(--private-dir "$private")
+[[ -z $unsigned ]] || private_args+=(--allow-placeholders)
+"${tool[@]}" private "$p" ${private_args[@]+"${private_args[@]}"} "$@"
 # A private HOME: no account's editor settings, export credentials or caches.
 clean=(env -i "PATH=$PATH" "HOME=$work/home" "CFFIXED_USER_HOME=$work/home" "TMPDIR=$work/tmp" LANG=en_US.UTF-8)
 run_editor() {

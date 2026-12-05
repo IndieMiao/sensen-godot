@@ -632,6 +632,40 @@ def verify(out, public_pem):
     return manifest
 
 
+# --- files that stay out of the public repository (SEN-C-460) --------------------------------------------------------
+
+PRIVATE_MANIFEST = 'assets/avatar/packs/private_files.json'
+
+
+def private_overlay(project, private_dir, directories, allow_placeholders=False):
+    """Put the licensed originals back into a staged project before it is imported (Q-684: skin30's paid effect
+    textures). The repository carries a self-made placeholder at each path PRIVATE_MANIFEST lists, with the original's
+    SHA-256 and size (tools/unity_export/convert.py --private-dir wrote both); the original sits at the same
+    repository-relative path under private_dir, a managed directory outside any repository. Only entries in the chosen
+    pack directories count. Without private_dir a build that needs one fails, unless allow_placeholders (an unsigned
+    local build, never published) keeps the placeholders. Returns the paths replaced."""
+    listing = Path(project) / PRIVATE_MANIFEST
+    if not listing.exists():
+        return []
+    files = json.loads(listing.read_text())['files']
+    wanted = [path for path in sorted(files) if any(path.startswith(d.rstrip('/') + '/') for d in directories)]
+    if not wanted:
+        return []
+    if private_dir is None:
+        require(allow_placeholders, f'{len(wanted)} licensed file(s) the public repository leaves out are needed '
+                                    f'({wanted[0]}…): pass --private-dir')
+        return []
+    for path in wanted:
+        entry = files[path]
+        original = Path(private_dir) / path
+        require(original.is_file(), f'{path}: not in {private_dir}')
+        data = original.read_bytes()
+        require(len(data) == entry['bytes'] and sha256(data) == entry['sha256'],
+                f'{path}: {original} is not the original the manifest names (size or SHA-256 differ)')
+        (Path(project) / path).write_bytes(data)
+    return wanted
+
+
 # --- command line ----------------------------------------------------------------------------------------------------
 
 def main():
@@ -650,6 +684,11 @@ def main():
     build.add_argument('directories', nargs='+')
     cmd.add_parser('sign-check', help='fail unless a usable signing key is configured')
     cmd.add_parser('sign', help='sign the manifest in a built pack directory').add_argument('out', type=Path)
+    private = cmd.add_parser('private', help='put the licensed originals back into a staged project (SEN-C-460)')
+    private.add_argument('project', type=Path)
+    private.add_argument('--private-dir', type=Path)
+    private.add_argument('--allow-placeholders', action='store_true')
+    private.add_argument('directories', nargs='+')
     check = cmd.add_parser('verify', help='verify a signed pack directory against a public key')
     check.add_argument('out', type=Path)
     check.add_argument('--public-key', type=Path, required=True)
@@ -672,6 +711,10 @@ def main():
                        packs=[dict(id=p['id'], file=p['file'], bytes=p['bytes'], sha256=p['sha256'],
                                    files=len(p['files']), uids=len(p['uids'])) for p in manifest['packs']])
         (a.out / RECEIPT).write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
+    elif a.cmd == 'private':
+        directories = [pack_directory(d) for d in a.directories]
+        done = private_overlay(a.project, a.private_dir, directories, a.allow_placeholders)
+        print(json.dumps(dict(private_files=len(done)), sort_keys=True))
     elif a.cmd == 'sign-check':
         public_key(signing_key())
     elif a.cmd == 'sign':

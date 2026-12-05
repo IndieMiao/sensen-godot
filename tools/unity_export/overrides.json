@@ -673,5 +673,63 @@
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_cloth61.asset": "与 skin61/ap_cloth61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
     "Assets/_Gensen/Characters/AvatarPaks/skin62/ap_shoes61.asset": "与 skin61/ap_shoes61.asset 同名同 partName，按资产名定位不到；网格引用和 skin61 交叉，归属待美术确认",
     "Assets/_Gensen/Characters/AvatarPaks/skin14/ap_headset2.asset": "预制体是空的（skin14/prefab_empty.prefab），Unity 里穿上什么也不显示；同目录的 SM_headset02.fbx 是不是它的模型要美术确认"
+  },
+  "_fx": {
+    "skin29": {
+      "_note": "SEN-C-460：粒子材质的编号对不上文件（.meta 加密），按发射器名字和材质的颜色、着色器认的，记成近似；混合方式、颜色和透明度取贴图哪里按材质的着色器读（batch.py 的 _fx）",
+      "PS_huohua_planefire": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/Shader Graphs_New Shader Graph 1.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/anim sheet.png"
+      },
+      "guid:4efab4014dcb7bf4d91d58e448e6d60e": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/M_sphere 1.mat"
+      },
+      "PS_shizi": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/M_shizi.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/T_shizi.png"
+      },
+      "PS_Sphere": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin29/art/M_sphere.mat"
+      }
+    },
+    "skin30": {
+      "_note": "SEN-C-460：同 skin29；bubble 一族用的是付费特效包的贴图（Q-684），见 _private",
+      "PS_Sphere": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/M_sphere 1.mat"
+      },
+      "Particle System": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/M_sphere 2.mat"
+      },
+      "PS_hudie": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/M_hudie.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/T_hudie.png"
+      },
+      "PS_shuipao": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/Shader Graphs_S_shuipao.mat",
+        "mesh": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/SM_FireBlob_03.fbx"
+      },
+      "bubble": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/Shader Graphs_bubble.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr bubble.png"
+      },
+      "bubble_burest1": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/Shader Graphs_bubble 1.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr bubble.png"
+      },
+      "bubble_burest2": {
+        "mat": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/Shader Graphs_bubble 1.mat",
+        "texture": "Assets/_Gensen/Characters/AvatarPaks/skin30/art/cfxr stretch trait blur.png"
+      }
+    }
+  },
+  "_private": {
+    "dirs": [
+      "skin30"
+    ],
+    "patterns": [
+      "^cfxr ",
+      "^T_FX_Tile_"
+    ],
+    "reason": "Q-684：skin30 的特效贴图按已购的付费特效包处理，原文件不进公开仓库，只放下载服务器"
   }
 }

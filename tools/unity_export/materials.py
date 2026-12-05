@@ -98,6 +98,8 @@ def read_material(mat_path) -> dict:
 
 # ---- shadergraph ----
 
+# 节点里直接选的贴图在材质里存成的参数名（Graph.embedded）。
+_EMBEDDED = re.compile(r"^_Sample\w+_[0-9a-f]{32}_\w+_\d+_(Texture2D|Cubemap)$")
 # 和着色器效果无关、Unity 自己往材质里存的参数。
 _UNITY_PROPS = {"unity_Lightmaps", "unity_LightmapsInd", "unity_ShadowMasks", "_QueueControl", "_QueueOffset"}
 # 连线上这些节点本身就说明了用途，记进来源里（其余节点只是运算，往上追它的输入）。
@@ -132,6 +134,7 @@ class Graph:
         self.transparent = target.get("m_SurfaceType") == 1
         self.two_sided = target.get("m_RenderFace") == 0   # URP RenderFace：0 双面、1 背面、2 正面
         self.alpha_clip = bool(target.get("m_AlphaClip"))
+        self.alpha_mode = int(target.get("m_AlphaMode", 0))   # URP：0 透明混合、1 预乘、2 叠加、3 相乘
         self.cast_shadows = bool(target.get("m_CastShadows", True))
         graph = next((o for o in objs if kind(o) == "GraphData"), {})
         self._in = {}    # (节点, 输入槽) → (节点, 输出槽)
@@ -144,6 +147,54 @@ class Graph:
         self.blocks = {str(o.get("m_SerializedDescriptor", "")): o["m_ObjectId"] for o in objs if kind(o) == "BlockNode"}
         self._kind = kind
         self._memo = {}
+        # 节点里直接选的贴图（没接属性）：Unity 给材质存成 _<节点类型>_<节点编号>_<槽名>_<槽号>_<类型> 这样的参数
+        # （_SampleTexture2D_8f74…_Texture_1_Texture2D）。SEN-C-460 起比对着色器时算作这个着色器的参数。
+        self.embedded = set()
+        for o in objs:
+            k = kind(o).removesuffix("Node")
+            if not k.startswith(("SampleTexture2D", "SampleCubemap", "SampleRawCubemap", "SampleReflectedCubemap")):
+                continue
+            for slot in self._slots(o):
+                t = self._kind(slot)
+                if slot.get("m_SlotType") == 0 and t.endswith("InputMaterialSlot") and \
+                        ("Texture2D" in t or "Cubemap" in t) and (o["m_ObjectId"], slot["m_Id"]) not in self._in:
+                    typ = "Cubemap" if "Cubemap" in t else "Texture2D"
+                    self.embedded.add(f"_{k}_{o['m_ObjectId']}_{slot.get('m_DisplayName')}_{slot['m_Id']}_{typ}")
+
+    def upstream(self, nid) -> set:
+        """节点往上游连到的所有节点（含自己）。"""
+        seen, stack = set(), [nid]
+        while stack:
+            n = stack.pop()
+            if n in seen:
+                continue
+            seen.add(n)
+            for s in self._slots(self._by_id[n]):
+                if s.get("m_SlotType") == 0 and (n, s["m_Id"]) in self._in:
+                    stack.append(self._in[(n, s["m_Id"])][0])
+        return seen
+
+    def input_node(self, nid, name: str):
+        """节点名为 name 的输入槽接的上游节点，没接时 None。"""
+        for s in self._slots(self._by_id[nid]):
+            if s.get("m_SlotType") == 0 and s.get("m_DisplayName") == name and (nid, s["m_Id"]) in self._in:
+                return self._in[(nid, s["m_Id"])][0]
+        return None
+
+    def vector3(self, nid) -> list:
+        """Vector3 节点三个分量：接了连线的记 1（乘的是同一个飘动量），没接的取槽里的值。"""
+        out = []
+        for c in "XYZ":
+            s = next((s for s in self._slots(self._by_id[nid])
+                      if s.get("m_DisplayName") == c and s.get("m_SlotType") == 0), None)
+            if s is None:
+                out.append(0.0)
+            elif (nid, s["m_Id"]) in self._in:
+                out.append(1.0)
+            else:
+                v = s.get("m_Value", 0.0)
+                out.append(float(v) if isinstance(v, (int, float)) else 0.0)
+        return out
 
     def _slots(self, node):
         return [self._by_id[s["m_Id"]] for s in node.get("m_Slots", []) if s["m_Id"] in self._by_id]
@@ -242,10 +293,12 @@ _BASE_COLOR = {"_BaseColor.RGBA", "_Kd", "_FinalIntensity"}
 _VERTEX_PASSTHROUGH = {"Position", "NormalVector"}
 
 
-def godot_features(g: Graph) -> dict:
+def godot_features(g: Graph, fx: dict = None) -> dict:
     """着色器在 Godot 这边怎么做：{"blend": opaque|alpha|clip, "double_sided", "metallic": None|"const"|"tex",
     "roughness_tex", "occlusion", "rim": [边光项], "mask_emission", "approx": [近似的说明], "unsupported": [原因]}。
-    边光项：{"color": 颜色参数或 None（贴图色）, "power": 指数参数, "scale": [乘上去的参数]}。"""
+    边光项：{"color": 颜色参数或 None（贴图色）, "power": 指数参数, "scale": [乘上去的参数]}。
+    fx 是字典时（第四批，SEN-C-460），avatar_toon_fx 能做的效果（顶点飘动、自发光贴图、星星、正反面不同底色、
+    常数透明度）不算转不了，认出来的记进 fx（见 _fx_wpo、_fx_base、_fx_emission）。"""
     f = {"blend": "alpha" if g.transparent else "clip" if g.alpha_clip else "opaque",
          "double_sided": g.two_sided, "metallic": None, "metallic_scale": None, "roughness_tex": False,
          "occlusion": None, "rim": [], "mask_emission": None, "flicker": False, "approx": [],
@@ -257,13 +310,17 @@ def godot_features(g: Graph) -> dict:
         bad.append("不是 URP Lit/Unlit 着色器")
     for block in sorted(g.blocks):
         if block.startswith("VertexDescription.") and g.sources(block) - _VERTEX_PASSTHROUGH:
+            if fx is not None and block == "VertexDescription.Position" and _fx_wpo(g, fx):
+                continue
             bad.append("顶点动画（" + _names(g.sources(block) - _VERTEX_PASSTHROUGH) + "）")
             break
     used = set().union(*(g.sources(b) for b in g.blocks)) if g.blocks else set()
     for special, why in (("CustomFunction", "自定义函数节点（水晶、镭射类）"), ("SampleCubemap", "立方体贴图（反射、星空类）")):
-        if special in used:
+        if special in used and not (fx is not None and special == "SampleCubemap" and _fx_cube_in_emission_only(g)):
             bad.append(why)
     extra = g.sources("SurfaceDescription.BaseColor") - _BASE_COLOR
+    if extra and fx is not None:
+        extra = _fx_base(extra, fx)
     if extra:
         bad.append("底色不止一张贴图（" + _names(extra) + "）")
     smooth = g.sources("SurfaceDescription.Smoothness")
@@ -289,7 +346,10 @@ def godot_features(g: Graph) -> dict:
         bad.append("遮蔽来源不认识（" + _names(occ) + "）")
     alpha = g.sources("SurfaceDescription.Alpha")
     if alpha - {"_BaseColor.A"}:
-        bad.append("透明度来源不认识（" + _names(alpha) + "）")
+        if fx is not None and alpha - {"_BaseColor.A"} <= {"_AlphaUseTexOrFloat", "_Alpha"}:
+            fx["alpha_switch"] = True   # _AlphaUseTexOrFloat 关时透明度用常数 _Alpha
+        else:
+            bad.append("透明度来源不认识（" + _names(alpha) + "）")
     if g.sources("SurfaceDescription.AlphaClipThreshold"):
         bad.append("镂空阈值接了连线")
     if g.sources("SurfaceDescription.NormalTS"):
@@ -328,11 +388,190 @@ def godot_features(g: Graph) -> dict:
     if "Time" in emission:
         f["flicker"] = True   # 白色边光（_FresnelHighLight）随时间闪烁：材质里这道边光是 0 时看不出来
         allowed.add("Time")
-    if emission - allowed:
-        bad.append("自发光来源不认识（" + _names(emission - allowed) + "）")
+    rest = emission - allowed
+    if rest and fx is not None:
+        rest = _fx_emission(rest, fx)
+    if rest:
+        bad.append("自发光来源不认识（" + _names(rest) + "）")
     if len(f["rim"]) > 1:
         bad.append(f"有 {len(f['rim'])} 道彩色边光")
     return f
+
+
+# ---- 第四批：各包自带着色器（SEN-C-460） ----
+
+# 顶点飘动（*_WPO、skin30、wpo、DonutAvatar_WPO 一族）的顶点位置用到的来源。
+_WPO = {"(内嵌贴图).R", "(内嵌贴图).RGBA", "SampleTexture2DLOD", "_wpo_intensity", "_wpo_speed", "_Intensity", "_Speed",
+        "_WPOMask.R", "_WPOTex.RGBA", "_XY_Or_YZ", "Position"}
+# 闪烁的星星（Skin45）：_StarColor × saturate(内嵌贴图.A × 溶解(内嵌贴图.R, fract(time × 2))) × _StariIntensity。
+_STAR = {"_StarColor", "(内嵌贴图).A", "(内嵌贴图).R", "Time", "_StariIntensity"}
+
+
+def wpo_axes(g: Graph):
+    """飘动方向：(axis_a, axis_b 或 None)，Unity 模型坐标。DonutAvatar_WPO 一族是 lerp(a, b, _XY_Or_YZ)，其余只有一个
+    Vector3（skin29 是 (0, 1, 1)，skin30 和 wpo 是 (1, 1, 0)）。认不出返回 None。"""
+    nid = g.blocks.get("VertexDescription.Position")
+    if nid is None:
+        return None
+    nodes = g.upstream(nid)
+    for n in nodes:
+        o = g._by_id[n]
+        t_slot = next((s["m_Id"] for s in g._slots(o) if s.get("m_DisplayName") == "T"), None)
+        if g._kind(o) == "LerpNode" and (n, t_slot) in g._in and g._node_sources(*g._in[(n, t_slot)]) == {"_XY_Or_YZ"}:
+            a, b = g.input_node(n, "A"), g.input_node(n, "B")
+            if a and b and g._kind(g._by_id[a]) == g._kind(g._by_id[b]) == "Vector3Node":
+                return g.vector3(a), g.vector3(b)
+    vec3 = [n for n in nodes if g._kind(g._by_id[n]) == "Vector3Node"]
+    return (g.vector3(vec3[0]), None) if len(vec3) == 1 else None
+
+
+def _fx_wpo(g: Graph, fx: dict) -> bool:
+    src = g.sources("VertexDescription.Position")
+    axes = wpo_axes(g) if src <= _WPO and "SampleTexture2DLOD" in src else None
+    if axes is None:
+        return False
+    fx["wpo"] = {"axes": list(axes), "xy": "_XY_Or_YZ" if "_XY_Or_YZ" in src else None,
+                 "intensity": "_wpo_intensity" if "_wpo_intensity" in src else "_Intensity",
+                 "speed": "_wpo_speed" if "_wpo_speed" in src else "_Speed"}
+    return True
+
+
+def _fx_cube_in_emission_only(g: Graph) -> bool:
+    """skin30_alpha：立方体贴图只在自发光里、乘 _CubeIntensity，近似时不做这一项。"""
+    return "_CubeIntensity" in g.props and all("SampleCubemap" not in g.sources(b) for b in g.blocks
+                                               if b != "SurfaceDescription.Emission")
+
+
+def _fx_base(extra: set, fx: dict) -> set:
+    """底色里多出来的：正反面不同底色（TwoSideSignColor）、星星（Skin45 把星星也加进底色）。返回还认不出的。"""
+    if "_BaseColor_1.RGBA" in extra and extra <= {"_BaseColor_1.RGBA", "NormalVector", "ViewDirection"}:
+        fx["back_tex"] = True
+        return set()
+    if extra == {"_BaseColor.A"}:
+        # DonutAvatar_WPOTwoSide：不透明，底色和自发光却乘了贴图的 A。衣服贴图 A 都是 1，按不乘画。
+        fx.setdefault("approx", []).append("底色乘贴图 A 通道那一下不做（不透明贴图 A 是 1）")
+        fx["alpha_times"] = True
+        return set()
+    if extra <= {"_BaseTexPower", "_BasePower"}:
+        fx["albedo_power"] = next(iter(extra))   # skin29_Fresnel：底色也先取次方
+        return set()
+    if "_StarColor" in extra and extra <= _STAR:
+        fx["star"] = True
+        return set()
+    return extra
+
+
+def _fx_emission(rest: set, fx: dict) -> set:
+    """自发光里多出来的，avatar_toon_fx 能做的记进 fx，返回还认不出的。"""
+    rest = set(rest)
+    for p in ("_BaseTexPower", "_BasePower"):
+        if p in rest:
+            fx["base_power"] = p
+            rest -= {p, "_Kd"}   # skin30_alpha 是 (底色 × _Kd) 的次方
+    if fx.get("back_tex"):
+        rest -= {"_BaseColor_1.RGBA", "NormalVector", "ViewDirection"}   # 自发光里的底色也分正反面
+    if fx.get("alpha_times"):
+        rest.discard("_BaseColor.A")
+    if "_EmissiveTex.RGBA" in rest:
+        fx["emissive"] = {"strength": "_EmissiveIntensity"}
+        rest -= {"_EmissiveTex.RGBA", "_EmissiveIntensity"}
+        if "_DistortIntensity" in rest:
+            # skin30_alpha：流光贴图按 _Tilling、_Panner × _Speed 滚动，一张内嵌贴图扭动 uv，再乘一张内嵌遮罩。
+            fx["emissive"].update(tiling="_Tilling", panner="_Panner", speed="_Speed", distort="_DistortIntensity", mask=True)
+            rest -= {"_Tilling", "_Panner", "_Speed", "_DistortIntensity", "(内嵌贴图).RGBA", "Time"}
+        if "SampleCubemap" in rest:
+            fx.setdefault("approx", []).append("立方体贴图那一项（_CubeIntensity）不做")
+            rest -= {"SampleCubemap", "_CubeIntensity", "NormalVector", "ViewDirection"}
+    if "_StariIntensity" in rest:
+        fx["star"] = True
+        rest -= _STAR
+    if "_rotatorStarIntensity" in rest:
+        fx["star_spin"] = True
+        rest -= {"_rotatorStarIntensity", "(内嵌贴图).RGBA", "Time"}
+    if "_MaskColor" in rest and "(内嵌贴图).G" in rest:
+        fx["mask_color"] = True
+        rest -= {"_MaskColor", "(内嵌贴图).G"}
+    return rest
+
+
+def fx_params(fx: dict, mat: dict) -> dict:
+    """fx 效果 + 材质里存的值 → 配方里这条材质要加的：floats、colors、vectors、flags 和 fx_textures（贴图用途 → 由
+    batch.py 按文件名找：wpo_mask、emissive、emissive_mask、back、star、star_dissolve、star_spin、star_spin2、mask；
+    noise 是基础包里自制的 wpo_noise.png）。强度是 0 的效果不加（也不找贴图）。"""
+    floats, colors = mat.get("floats", {}), mat.get("colors", {})
+    fl, co, vec, flags, roles = {}, {}, {}, {}, {}
+    w = fx.get("wpo")
+    if w and floats.get(w["intensity"], 0.0):
+        a, b = w["axes"]
+        t = floats.get(w["xy"], 0.0) if w["xy"] else 0.0
+        axis = [a[i] + ((b or a)[i] - a[i]) * t for i in range(3)]
+        fl.update(wpo_intensity=floats[w["intensity"]], wpo_speed=floats.get(w["speed"], 0.0))
+        vec["wpo_axis"] = [-axis[0], axis[1], axis[2]]   # Unity x → Godot -x
+        roles.update(wpo_noise_tex="noise", wpo_mask_tex="wpo_mask")
+    if fx.get("base_power") and floats.get(fx["base_power"], 1.0) != 1.0:
+        fl["base_tex_power"] = floats[fx["base_power"]]
+    if fx.get("albedo_power") and floats.get(fx["albedo_power"], 1.0) != 1.0:
+        fl["albedo_tex_power"] = floats[fx["albedo_power"]]
+    e = fx.get("emissive")
+    if e and floats.get(e["strength"], 1.0):
+        fl["emission_tex_strength"] = floats.get(e["strength"], 1.0)
+        roles["emission_tex"] = "emissive"
+        if e.get("distort"):
+            tiling = colors.get(e["tiling"], [1.0, 1.0])
+            panner = colors.get(e["panner"], [0.0, 0.0])
+            speed = floats.get(e["speed"], 0.0)
+            vec["emission_tex_tiling"] = [tiling[0], tiling[1]]
+            vec["emission_tex_scroll"] = [panner[0] * speed, -panner[1] * speed]   # Godot 的 V 朝向相反
+            fl["distort_strength"] = floats.get(e["distort"], 0.0)
+            roles.update(distort_tex="noise", emission_mask_tex="emissive_mask")
+    if fx.get("star") and floats.get("_StariIntensity", 1.0):
+        fl.update(star_strength=floats.get("_StariIntensity", 1.0), star_speed=2.0)
+        co["star_color"] = colors.get("_StarColor", [0.0, 0.53, 1.0, 1.0])
+        roles.update(star_tex="star", star_dissolve_tex="star_dissolve")
+    if fx.get("star_spin") and floats.get("_rotatorStarIntensity", 0.0):
+        fl["star_spin_strength"] = floats["_rotatorStarIntensity"]
+        roles.update(star_spin_tex="star_spin", star_spin_tex2="star_spin2")
+    if fx.get("mask_color") and any(colors.get("_MaskColor", [0.0, 0.0, 0.0])[:3]):
+        co["mask_color"] = colors["_MaskColor"]
+        roles["mask_tex"] = "mask"
+    if fx.get("back_tex"):
+        flags["use_back_tex"] = True
+        roles["back_tex"] = "back"
+    if fx.get("alpha_switch") and floats.get("_AlphaUseTexOrFloat", 1.0) == 0.0:
+        fl["alpha_value"] = floats.get("_Alpha", 1.0)
+    return {k: v for k, v in (("floats", fl), ("colors", co), ("vectors", vec), ("flags", flags), ("fx_textures", roles)) if v}
+
+
+def particle_draw(g: Graph) -> dict:
+    """粒子材质的着色器（S_A_Tex_Add、S_A_Tex、bubble 等不受光的）→ avatar_fx_particle 的设置：混合方式（URP 透明的
+    AlphaMode 2 是叠加，其余透明和不透明都按半透明）、颜色取不取贴图、透明度取贴图 A 还是 R、粒子颜色乘几次。"""
+    base = g.sources("SurfaceDescription.BaseColor")
+    alpha = g.sources("SurfaceDescription.Alpha")
+    nid = g.blocks.get("SurfaceDescription.BaseColor")
+    vcol = sum(1 for n in g.upstream(nid) if g._kind(g._by_id[n]) == "VertexColorNode") if nid else 0
+    return {"blend": "add" if g.transparent and g.alpha_mode == 2 else "mix",
+            "color_from_texture": any(s.endswith(".RGBA") and not s.startswith("_Color") for s in base),
+            "alpha_from_red": any(s.endswith(".R") for s in alpha) and not any(s.endswith(".A") for s in alpha),
+            "vertex_color_power": vcol}
+
+
+# 水晶（skin87、skin88 用的着色器快照里没有；DonutAvatar_Crystal 一族）：材质参数 → avatar_crystal 的参数。
+_CRYSTAL_PROPS = {"_BaseMap", "_ORMEMap", "_CubeMap"}
+_CRYSTAL_FLOATS = {"_FresnelPower": "fresnel_power", "_Ao": "ao_add", "_Metallic": "metallic_add",
+                   "_CubeMapIntensity": "cube_intensity", "_ReflectAmount": "reflect_amount",
+                   "_RefractAmount": "refract_amount", "_EmissionIntensity": "emission_intensity",
+                   "_FinalIntensity": "final_intensity"}
+_CRYSTAL_COLORS = {"_Color": "tint", "_EmissionColor": "emission_color", "_FresnelColor": "fresnel_color"}
+
+
+def crystal_params(mat: dict) -> dict:
+    floats, colors = mat.get("floats", {}), mat.get("colors", {})
+    fl = {v: floats[k] for k, v in _CRYSTAL_FLOATS.items() if k in floats}
+    smooth = floats.get("_Smooth", floats.get("_Rough"))
+    if smooth is not None:
+        fl["smooth_amount"] = smooth
+    co = {v: [c[0], c[1], c[2], 1.0] for k, v in _CRYSTAL_COLORS.items() if (c := colors.get(k))}
+    return {"shader": "crystal", "floats": fl, "colors": co, "fx_textures": {"orme_tex": "orme"}}
 
 
 def material_params(f: dict, mat: dict) -> dict:
@@ -400,18 +639,24 @@ class ShaderIndex:
     """快照里的着色器：先查 Addressables 组（加 overrides.json 的 "_shaders" 手工对照），查不到的按材质存的参数名
     比对快照里还没认领的 shadergraph。resolve(编号) 返回 {"graphs": [Graph], "how": 认法, "note": 说明}。"""
 
-    def __init__(self, unity_root, groups_dirs=(), pinned=None, char_rel="Assets/_Gensen/Characters"):
+    def __init__(self, unity_root, groups_dirs=(), pinned=None, char_rel="Assets/_Gensen/Characters", embedded=False,
+                 extra_roots=()):
         self.root = Path(unity_root)
+        # SEN-C-460：快照外补拷的目录（H-229 的 <快照>-extra：Vfx、General、Shaders），Addressables 指到那里的着色器在这里找。
+        self.extra_roots = [Path(r) for r in extra_roots]
         self.char = self.root / char_rel
         self.table = load_shader_table(groups_dirs)
         self.table.update(pinned or {})
+        # SEN-C-460：比对时把节点里直接选的贴图（材质存成 _SampleTexture2D_<节点>… 的参数）也算作着色器的参数，
+        # skin45、skin46 的自带着色器靠它才认得出。第一到三批不开（结果和以前一样）。
+        self.embedded = embedded
         self._graphs = {}
         self._mat_props = None
         self._cache = {}
 
     def graph(self, rel: str):
         if rel not in self._graphs:
-            p = self.root / rel
+            p = next((r / rel for r in [self.root] + self.extra_roots if (r / rel).is_file()), self.root / rel)
             self._graphs[rel] = Graph(p, rel) if p.is_file() and p.suffix == ".shadergraph" else None
         return self._graphs[rel]
 
@@ -457,6 +702,9 @@ class ShaderIndex:
         freq = Counter(p for props in mats for p in props)
         common = {p for p, c in freq.items() if c >= len(mats) / 2}
         core = {p for p, c in freq.items() if c >= 0.9 * len(mats)}
+        if self.embedded:
+            # 改过着色器后材质里会留下已经删掉的节点贴图（skin45 的材质比 Skin45.shadergraph 多一张），不算缺。
+            core = {p for p in core if not _EMBEDDED.match(p)}
         legacy = self._legacy()
         cands = []
         for p in sorted(self.char.rglob("*.shadergraph")):
@@ -465,6 +713,8 @@ class ShaderIndex:
                 continue
             g = self.graph(rel)
             props = set(g.props) - _UNITY_PROPS
+            if self.embedded:
+                props |= g.embedded & common
             if props and props <= common:
                 missing = core - props - legacy
                 cands.append(((-len(missing), len(props)), g, missing))
@@ -482,30 +732,70 @@ class ShaderIndex:
 _RENDER_ONLY = ("blend", "double_sided")
 
 
-def classify(index: ShaderIndex, mat_path) -> dict:
+def _common_wpo(feats: list):
+    """几个候选着色器只差顶点飘动方向时（skin68 cloth67：DonutAvatar_WPO 是 (1,1,1)，WPOTwoSide 一族是 (0,1,1)），
+    方向按多数取、一样多取第一个，把各候选的 fx 改成同一份，返回第一个候选；差别不止这个时返回 None。"""
+    wpos = [x.get("fx", {}).get("wpo") for x in feats]
+    if not all(wpos) or len({json.dumps(w["axes"]) for w in wpos}) == 1:
+        return None
+    counts = Counter(json.dumps(w["axes"]) for w in wpos)
+    best = max(counts, key=lambda k: (counts[k], -[json.dumps(w["axes"]) for w in wpos].index(k)))
+    for x in feats:
+        x["fx"] = dict(x["fx"], wpo=dict(x["fx"]["wpo"], axes=json.loads(best)))
+        x["fx"]["wpo_note"] = "几个候选着色器的飘动方向不一样，按多数取"
+    return feats[0]
+
+
+def classify(index: ShaderIndex, mat_path, fx: bool = False) -> dict:
     """一个材质在 Godot 这边的转换结果：{"shader": 着色器名, "how", "status": ok|approx|unsupported,
     "notes": [说明], "params": material_params 的结果, "floats": extract_floats 的结果}。
     比对出几个候选、差别只在双面/镂空/投影时，按最宽的做（双面、镂空）并记成近似；差别更大就记成转不了。
-    转不了的材质只用主着色器的参数（和以前一样），notes 写原因。"""
+    转不了的材质只用主着色器的参数（和以前一样），notes 写原因。
+    fx（第四批，SEN-C-460）：各包自带着色器能做的效果交给 avatar_toon_fx（params 带 "shader": "fx"）；水晶材质交给
+    avatar_crystal（"shader": "crystal"），着色器快照里没有时按材质参数认、记成近似。"""
     mat = read_material(mat_path)
     res = index.resolve(mat["shader"]) if mat["shader"] else {"graphs": [], "how": "none", "note": "材质没有着色器"}
     out = {"shader": " / ".join(g.name for g in res["graphs"]) or "?", "how": res["how"], "status": "ok",
            "notes": [res["note"]] if res["note"] and len(res["graphs"]) <= 1 else [], "params": {},
            "floats": extract_floats(mat_path)}
+    group = index._materials().get(mat["shader"], []) if fx else []
+    if fx and group and all(_CRYSTAL_PROPS <= p for p in group) and \
+            (not res["graphs"] or all("Crystal" in g.name for g in res["graphs"])):
+        out["params"] = crystal_params(mat)
+        if not res["graphs"]:
+            out.update(shader="水晶（快照里没有）", status="approx",
+                       notes=["快照里没有这个着色器，参数名同 DonutAvatar_Crystal（_Rough 换成 _Smooth），按它的算式做"])
+        elif any("CustomFunction" in g.sources(b) for g in res["graphs"] for b in g.blocks):
+            out["status"] = "approx"
+            out["notes"].append("星空、流星的自定义函数不做")
+        out["notes"].append("立方体环境贴图认不出是哪张，用自制的 crystal_env.png")
+        out["status"] = "approx"
+        return out
     if not res["graphs"]:
         out["status"] = "unsupported"
         return out
-    feats = [godot_features(g) for g in res["graphs"]]
+    fxs = [{} if fx else None for _ in res["graphs"]]
+    feats = [godot_features(g, d) for g, d in zip(res["graphs"], fxs)]
+    for f, d in zip(feats, fxs):
+        if d:
+            f["fx"] = d
+            f["approx"] = f["approx"] + d.get("approx", [])
     f = feats[0]
     if len(feats) > 1:
         def core(x):
-            return {k: (json.dumps(v, sort_keys=True) if isinstance(v, (list, dict)) else v) for k, v in x.items()
-                    if k not in _RENDER_ONLY + ("approx", "flicker")}
+            out = {k: (json.dumps(v, sort_keys=True) if isinstance(v, (list, dict)) else v) for k, v in x.items()
+                   if k not in _RENDER_ONLY + ("approx", "flicker", "fx")}
+            if x.get("fx"):
+                out["fx"] = json.dumps({k: v for k, v in x["fx"].items() if k not in ("approx", "wpo_note", "alpha_times")}, sort_keys=True)
+            return out
+        f = _common_wpo(feats) or f
         if any(core(x) != core(f) for x in feats[1:]):
             out["status"] = "unsupported"
             out["notes"].append("着色器认不准：" + res["note"] + "，效果不同")
             return out
         f = dict(f)
+        if f.get("fx", {}).get("wpo_note"):
+            out["notes"].append(f["fx"]["wpo_note"])
         if len({x["blend"] for x in feats}) > 1:
             f["blend"] = "alpha" if any(x["blend"] == "alpha" for x in feats) else "clip"
         f["double_sided"] = any(x["double_sided"] for x in feats)
@@ -523,4 +813,11 @@ def classify(index: ShaderIndex, mat_path) -> dict:
         out["notes"] += f["approx"]
         out["status"] = "approx"
     out["params"] = material_params(f, mat)
+    if f.get("fx"):
+        extra = fx_params(f["fx"], mat)
+        if extra:
+            p = out["params"]
+            p["shader"] = "fx"
+            for k, v in extra.items():
+                p[k] = {**p.get(k, {}), **v}
     return out

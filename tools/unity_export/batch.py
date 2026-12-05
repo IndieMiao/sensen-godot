@@ -21,11 +21,31 @@ from pathlib import Path
 
 import naming
 import parts
+import particles
 import unity_yaml
 import materials
 
 CHAR = "Assets/_Gensen/Characters"
 PACKS_DIR = "assets/avatar/packs"
+# 第四批（SEN-C-460）：顶点飘动、扭动用的噪声。Unity 那张所有 WPO 材质共用、快照里认不出文件，用基础包里自制的。
+FX_NOISE = "res://modules/avatar/shaders/wpo_noise.png"
+# 第四批着色器要的几张贴图（materials.fx_params 的 fx_textures 用途）按文件名找：T_<…>_M 是飘动或流光遮罩，_E 是
+# 自发光，_ORME 是水晶的 ORM + 发光遮罩，背面底色是另一张 _D；skin45 的星星就叫 staralpha / substar，skin46 转动的
+# 两颗星是 _M1、_M2。
+FX_TEXTURE_FILES = {
+    "wpo_mask": r"^T_.*_M\d*( \d+)?\.png$",
+    "emissive": r"^T_.*_E( \d+)?\.png$",
+    "emissive_mask": r"^T_.*_M\d*( \d+)?\.png$",
+    "orme": r"^T_.*_ORME( \d+)?\.png$",
+    "mask": r"^T_.*_M\d*( \d+)?\.png$",
+    "back": r"^T_.*_D( \d+)?\.(png|tga|jpg)$",
+    "star": r"^staralpha\.png$",
+    "star_dissolve": r"^substar\.png$",
+    "star_spin": r"^T_.*_M1\.png$",
+    "star_spin2": r"^T_.*_M2\.png$",
+}
+# skin29、skin30 的飘动遮罩是时间戳命名的图（20250305-141949.png 这种），按 _M 找不到时用目录里唯一的这种图。
+STAMP_IMAGE = r"^\d{8}-\d{6}\.(png|jpg)$"
 
 # 槽位词 → 文件名里可能的写法，越具体越靠前；第一个有命中的写法即停（hair 不能抢 hairHat 的）。
 # 美术的拼写错误照收：colth（skin26）、sheos、packpack、shouderBag。
@@ -194,14 +214,17 @@ def pick(files: list, slot: str, part_name: str, pak: Path):
 class Batch:
     """一次整批转换用到的快照索引：部件定义、各包的模型/贴图/材质/预制体。"""
 
-    def __init__(self, unity_root: Path, overrides: dict, groups_dirs=()):
+    def __init__(self, unity_root: Path, overrides: dict, groups_dirs=(), fx: bool = False, extra_roots=()):
         self.root = Path(unity_root)
         self.char = self.root / CHAR
         self.overrides = overrides or {}
+        # 第四批（SEN-C-460，批次清单写 "fx": true）：各包自带着色器、水晶、粒子特效。前三批不开，结果和以前一样。
+        self.fx = fx
         # 着色器编号 → shadergraph：快照自带的 Addressables 组（有的话）、另给的组目录、overrides 的 "_shaders"。
         own = self.root / "Assets/AddressableAssetsData/AssetGroups"
         self.shaders = materials.ShaderIndex(self.root, ([own] if own.is_dir() else []) + list(groups_dirs),
-                                             pinned=self.overrides.get("_shaders"), char_rel=CHAR)
+                                             pinned=self.overrides.get("_shaders"), char_rel=CHAR, embedded=fx,
+                                             extra_roots=extra_roots if fx else ())
         self.pending = set((self.overrides.get("_pending") or {}).keys())
         self._mesh_names = {}
         self._fbx_info = {}
@@ -324,15 +347,17 @@ class Batch:
             return None, "多个模型都含这些网格: " + ", ".join(self.rel(f[0]) for f in fits)
         return fits[0]
 
-    def socket_fbx(self, pak: Path, ap: Path, mb: dict, part_name: str):
-        """挂点件的模型：socketPrefab 反查到的预制体同名 FBX（去掉 Variant/重名后缀），
-        反查不到时按型号名在包里找。返回 (FBX, 预制体或 None) 或 (None, 原因)。"""
-        prefab = None
+    def socket_prefab(self, pak: Path, mb: dict):
+        """socketPrefab 反查到的预制体，反查不到或反查到几个时 None。"""
         fid = int(ref(mb, "socketPrefab").get("fileID", 0)) & 0x7FFFFFFFFFFFFFFF
         hits = self.prefab_index().get(fid, []) if fid else []
         same = sorted(set(h for h in hits if pak in h.parents) or set(hits))
-        if len(same) == 1:   # 一个预制体的变体们会共用源对象的编号，反查到几个时不认
-            prefab = same[0]
+        return same[0] if len(same) == 1 else None   # 一个预制体的变体们会共用源对象的编号，反查到几个时不认
+
+    def socket_fbx(self, pak: Path, ap: Path, mb: dict, part_name: str):
+        """挂点件的模型：socketPrefab 反查到的预制体同名 FBX（去掉 Variant/重名后缀），
+        反查不到时按型号名在包里找。返回 (FBX, 预制体或 None) 或 (None, 原因)。"""
+        prefab = self.socket_prefab(pak, mb)
         base, _ = variant_of(part_name)
         stems = []
         if prefab is not None:
@@ -378,7 +403,7 @@ class Batch:
                     fbx, info = hit[0], self.fbx_info(hit[0])
                     break
         if "ParticleSystem:" in text:
-            notes.append("预制体上的粒子特效不做（第四批）")
+            notes.append("预制体上的粒子特效另做（见 fx.csv）" if self.fx else "预制体上的粒子特效不做（第四批）")
         if info["materials"] > 1:
             notes.append(f"模型有 {info['materials']} 个材质，管线一件只配一个")
         if not info["skinned"]:
@@ -491,6 +516,9 @@ class Batch:
             if fbx is None:
                 i["error"] = prefab
                 prefab = None
+                only = self.socket_prefab(pak, i["mb"]) if self.fx else None
+                if only is not None and particles.has_particles(only):
+                    return self._fx_only_recipe(pak, pack, i, only, report)
         if fbx is None:
             row.update(status="error", reason=i.get("error", "找不到模型"))
             report.error(f"{pid}: {row['reason']}")
@@ -547,6 +575,8 @@ class Batch:
                 report.warn(f"{pid}: 挂点位置按 overrides.json 改成 {ov['postion']}（原 {mb.get('postion')}）")
             recipe["offset"] = parts._offset_to_godot(parts._v(pos), parts._v(mb.get("rotation", {})),
                                                       parts._v(mb.get("scale", {}), 1.0))
+        if self.fx and prefab is not None and particles.has_particles(prefab):
+            recipe["fx"] = self._fx(pak, prefab, pid, row, report)
         if rig is not None:
             row.update(rig=rig["result"], anim=self.rel(rig["anim"]) if rig["anim"] else None, rig_notes=rig["notes"])
             if rig["anim"]:
@@ -559,14 +589,67 @@ class Batch:
                    albedo_ties=[self.rel(t) for t in ties], material_ties=[self.rel(t) for t in mat_ties], **shader)
         return recipe
 
+    # ---- 粒子特效（SEN-C-460） ----
+    def _fx(self, pak: Path, prefab: Path, pid: str, row: dict, report: parts.Report) -> dict:
+        """挂件预制体上的粒子特效：particles.convert 的结果，贴图换成快照里的源文件路径（convert.py 拷进包里）。
+        overrides.json 的 "_fx": {包目录: {发射器名或 "guid:<粒子材质编号>": {"mat", "texture", "mesh", "blend",
+        "alpha_from_red"}}} 指定
+        Unity 材质（读 _Color 和强度）和贴图；没指定的用自制柔光点。结果行记发射器数和说明（fx.csv）。"""
+        path = lambda v: parts._resolve_override_path(v, self.root)
+        mapping = {}
+        for name, m in (self.overrides.get("_fx", {}).get(pak.name) or {}).items():
+            if name.startswith("_"):
+                continue
+            d = {}
+            if m.get("mat"):
+                mat = materials.read_material(path(m["mat"]))
+                c = mat["colors"].get("_Color", [1.0, 1.0, 1.0, 1.0])
+                d["color"] = [c[0], c[1], c[2], 1.0]
+                d["intensity"] = next((mat["floats"][k] for k in ("_Color_Intensity", "_ColorIntensity", "_EmissiveIntensity")
+                                       if k in mat["floats"]), 1.0)
+                # 混合方式、颜色和透明度取贴图哪里：按材质用的着色器读（S_A_Tex_Add 叠加、粒子颜色乘两次；bubble 只拿贴图 R
+                # 当透明度），认不出着色器时按叠加、贴图 A。
+                res = self.shaders.resolve(mat["shader"]) if mat["shader"] else {"graphs": []}
+                if len(res["graphs"]) == 1:
+                    d.update(materials.particle_draw(res["graphs"][0]), shader=res["graphs"][0].name)
+            d.update({k: v for k, v in m.items() if k in ("blend", "alpha_from_red", "color_from_texture",
+                                                          "vertex_color_power")})
+            for k in ("texture", "mesh"):
+                if m.get(k):
+                    d[k] = path(m[k])
+            mapping[name] = d
+        fx = particles.convert(prefab, mapping)
+        fx["prefab"] = self.rel(prefab)
+        notes = sorted({n for e in fx["emitters"] for n in e["notes"]})
+        row.update(fx=len(fx["emitters"]), fx_prefab=self.rel(prefab), fx_notes=notes)
+        report.warn(f"{pid}: 粒子特效 {len(fx['emitters'])} 个发射器（{self.rel(prefab)}），近似：" + "；".join(notes))
+        return fx
+
+    def _fx_only_recipe(self, pak: Path, pack: str, i: dict, prefab: Path, report: parts.Report) -> dict:
+        """只有粒子、没有模型的挂件（skin29 pocketBag2、skin30 pocketBag3）：部件场景里只放粒子。"""
+        row, pid, mb = i["row"], i["pid"], i["mb"]
+        ov = self.overrides.get(pid, {})
+        pos = ov.get("postion", mb.get("postion", {}))
+        recipe = {"id": pid, "slot": i["slot"], "attach": "socket", "tier": 0, "pack": pack, "unity_guid": i["guid"],
+                  "offset": parts._offset_to_godot(parts._v(pos), parts._v(mb.get("rotation", {})),
+                                                   parts._v(mb.get("scale", {}), 1.0)),
+                  "thumb_src": None, "fbx": None, "src_files": [], "mesh_name": None, "materials": []}
+        recipe["fx"] = self._fx(pak, prefab, pid, row, report)
+        row.update(status="ok", fbx=None, prefab=self.rel(prefab), material_status="fx_only",
+                   material_notes=["只有粒子特效，没有模型"])
+        return recipe
+
     def _material_effects(self, entry: dict, mat, search: Path, slot: str, part_name: str, pak: Path, pid: str,
                           report: parts.Report) -> dict:
         """按材质的着色器给配方里的材质加上透明、双面、边光、ORM（materials.classify），返回这件结果行要记的
         shader / material_status / material_notes。没找到材质文件的按主着色器的默认参数（和以前一样）。"""
         if mat is None:
             return {"shader": None, "material_status": "no_material", "material_notes": ["没找到材质文件，按默认参数"]}
-        c = materials.classify(self.shaders, mat)
+        c = materials.classify(self.shaders, mat, fx=self.fx)
         params, notes, status = dict(c["params"]), list(c["notes"]), c["status"]
+        roles = params.pop("fx_textures", {})
+        if roles:
+            status = self._fx_textures(entry, params, roles, mat, search, slot, part_name, pak, notes, status)
         if params.pop("needs_orm", False):
             orm, _ = pick(self.files(search, r"^T_.*_ORM[EA]?( \d+)?\.(png|tga)$"), slot, part_name, pak)
             if orm is None:
@@ -578,6 +661,8 @@ class Batch:
                 status = "approx" if status == "ok" else status
             else:
                 entry["ao"] = orm
+        if params.get("shader") == "crystal":
+            entry["floats"] = {}   # 水晶着色器没有主着色器那几个参数
         entry["floats"] = {**entry["floats"], **params.pop("floats", {})}
         entry.update(params)
         if status != "ok":
@@ -585,9 +670,56 @@ class Batch:
                         + "；".join(notes))
         return {"shader": c["shader"], "material_status": status, "material_notes": notes}
 
+    def _fx_textures(self, entry: dict, params: dict, roles: dict, mat: Path, search: Path, slot: str, part_name: str,
+                     pak: Path, notes: list, status: str) -> str:
+        """第四批着色器要的贴图（SEN-C-460）：用途 → 文件，放进 entry["fx_textures"]（uniform 名 → 路径）。材质里贴图的
+        编号对不上文件（.meta 加密），按 FX_TEXTURE_FILES 的文件名找，找不到的效果关掉；按文件名猜的都记成近似。"""
+        found = {}
+        for uniform, role in sorted(roles.items()):
+            if role == "noise":
+                found[uniform] = FX_NOISE
+                if "wpo_noise.png" not in "".join(notes):
+                    notes.append("飘动、扭动的噪声贴图认不出是哪张，用自制的 wpo_noise.png")
+                continue
+            files = self.files(search, FX_TEXTURE_FILES[role])
+            if role == "back":
+                files = [f for f in files if f != entry["albedo"]]
+            hit, _ = pick(files, slot, part_name, pak)
+            if hit is None and len(files) == 1:
+                hit = files[0]
+            if hit is None and role == "wpo_mask":
+                stamps = self.files(mat.parent, STAMP_IMAGE)
+                hit = stamps[0] if len(stamps) == 1 else None
+            if hit is None:
+                _fx_drop(params, uniform)
+                notes.append(f"找不到 {uniform} 的贴图，这个效果不做")
+            else:
+                found[uniform] = hit
+        if any(not str(v).startswith("res://") for v in found.values()):
+            notes.append("效果贴图按文件名认：" + "、".join(f"{k}={Path(v).name}" for k, v in sorted(found.items())
+                                                        if not str(v).startswith("res://")))
+            status = "approx" if status == "ok" else status
+        if found:
+            entry["fx_textures"] = found
+        return status
+
+
+def _fx_drop(params: dict, uniform: str) -> None:
+    """找不到贴图时把用它的效果关掉（强度清零或去掉开关）。"""
+    off = {"wpo_mask_tex": ("wpo_intensity",), "emission_tex": ("emission_tex_strength",),
+           "star_tex": ("star_strength",), "star_dissolve_tex": ("star_strength",),
+           "star_spin_tex": ("star_spin_strength",), "star_spin_tex2": (), "mask_tex": (),
+           "back_tex": (), "emission_mask_tex": (), "orme_tex": ()}
+    for k in off.get(uniform, ()):
+        params.get("floats", {}).pop(k, None)
+    if uniform == "mask_tex":
+        params.get("colors", {}).pop("mask_color", None)
+    if uniform == "back_tex":
+        params.get("flags", {}).pop("use_back_tex", None)
+
 
 def load_batch(path) -> dict:
-    """批次清单：{"version": 1, "name": 批次名, "dirs": [Unity 目录名…]}。"""
+    """批次清单：{"version": 1, "name": 批次名, "dirs": [Unity 目录名…]}，第四批起可加 "fx": true（SEN-C-460）。"""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if data.get("version") != 1 or not isinstance(data.get("dirs"), list) or not data["dirs"]:
         raise ValueError(f"批次清单格式不对: {path}")
