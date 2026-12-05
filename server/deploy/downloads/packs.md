@@ -123,7 +123,9 @@
 第一次是 SEN-C-427 出第一批内容时。内容版本 `N` 每次发布加一。
 
 1. 出包（Agent，mac-mini）：`bash tools/android/build_resource_packs.sh --unsigned --content-version N <新输出目录> <包目录>...`，
-   在卡上写明输出目录和源提交。
+   在卡上写明输出目录和源提交。整批里有要付费原文件的包（如 skin30，见 `tools/android/private_files.json`）时还要带
+   `--private-dir /Users/cg_sensen/.local/share/sensen-godot/private-assets`；不带时这些包里只有占位图，`build.json` 的
+   `private_files` 记下每个这样的包要几件、换进了几件（`originals` 小于 `files`），下一步 `sign` 会拒签（SEN-C-462）。
 2. 签名（张良，mac-mini，受管签名账号，按 SEN-C-425#7）。签名账号要能写输出目录（`sign` 在里面写
    `manifest.json.sig` 并改 `build.json`），也要能读执行命令的那份仓库；私钥路径写绝对路径（zsh 不展开
    `=~cg_android_sign` 这种写法，签名会因找不到私钥被拒，C-427#6）：
@@ -136,6 +138,8 @@
    ```
 
    预期：`verify` 输出 `{"content_version": N, "packs": <包数>}`。
+   `sign` 报 `cannot sign: built with placeholders…` 或 `…does not record whether the licensed originals were put back…`
+   时没有生成签名：把原样输出贴到卡上，由开发带 `--private-dir` 重新出包（同一内容版本号）后再签。
 3. 操作机：只传清单、签名和包。
 
    ```sh

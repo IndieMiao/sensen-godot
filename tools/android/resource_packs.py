@@ -587,7 +587,13 @@ def fingerprint(public_pem):
 
 
 def sign(out):
-    """Sign out/manifest.json into out/manifest.json.sig; return the signer's public key fingerprint (SHA-256 of DER)."""
+    """Sign out/manifest.json into out/manifest.json.sig and mark out/build.json signed with the signer's public key
+    fingerprint (SHA-256 of DER), which is returned. A batch whose build.json does not show every licensed original
+    put back is refused before the key is touched (require_originals)."""
+    receipt_file = Path(out) / RECEIPT
+    require(receipt_file.is_file(), f'cannot sign: no {RECEIPT} (cut writes it)')
+    receipt = json.loads(receipt_file.read_text())
+    require_originals(receipt)
     key = signing_key()
     manifest = Path(out) / MANIFEST
     require(manifest.is_file(), 'no manifest to sign')
@@ -595,7 +601,10 @@ def sign(out):
     signature = Path(out) / SIGNATURE
     openssl('dgst', '-sha256', '-sign', str(key), '-passin', 'pass:', '-out', str(signature), str(manifest))
     verify_signature(manifest, signature, public)
-    return fingerprint(public)
+    receipt['signer_sha256'] = fingerprint(public)
+    receipt['signed'] = True
+    receipt_file.write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
+    return receipt['signer_sha256']
 
 
 def verify_signature(manifest, signature, public_pem):
@@ -666,6 +675,40 @@ def private_overlay(project, private_dir, directories, allow_placeholders=False)
     return wanted
 
 
+def private_status(project, directories):
+    """Which licensed originals the chosen packs need and how many of them a staged project carries (by SHA-256 and
+    size against PRIVATE_MANIFEST), checked after the export: [{pack, files, originals}] for each pack that needs any.
+    cut records it in build.json as `private_files`; sign refuses a batch where originals < files (SEN-C-462)."""
+    listing = Path(project) / PRIVATE_MANIFEST
+    files = json.loads(listing.read_text())['files'] if listing.exists() else {}
+    status = []
+    for directory in directories:
+        wanted = [path for path in sorted(files) if path.startswith(directory.rstrip('/') + '/')]
+        originals = 0
+        for path in wanted:
+            staged = Path(project) / path
+            data = staged.read_bytes() if staged.is_file() else b''
+            originals += len(data) == files[path]['bytes'] and sha256(data) == files[path]['sha256']
+        if wanted:
+            status.append(dict(pack=directory.rsplit('/', 1)[1], files=len(wanted), originals=originals))
+    return status
+
+
+def require_originals(receipt):
+    """Refuse to sign a batch built without the licensed originals: an --unsigned build may keep the placeholders, and
+    a signature must not make such a batch publishable (V-1653). A build.json from before SEN-C-462 does not say, so
+    it is refused too."""
+    status = receipt.get('private_files')
+    require(isinstance(status, list), f'cannot sign: {RECEIPT} does not record whether the licensed originals were '
+                                      'put back (built before SEN-C-462); rebuild the batch with build_resource_packs.sh '
+                                      '--private-dir')
+    missing = [f'{p["pack"]} ({p["files"] - p["originals"]} of {p["files"]} file(s))' for p in status
+               if p['originals'] != p['files']]
+    require(not missing, 'cannot sign: built with placeholders instead of the licensed originals the public repository '
+                         'leaves out, for ' + ', '.join(missing) + '; rebuild the batch with build_resource_packs.sh '
+                         '--private-dir')
+
+
 # --- command line ----------------------------------------------------------------------------------------------------
 
 def main():
@@ -680,6 +723,7 @@ def main():
     build.add_argument('--source-commit', required=True)
     build.add_argument('--content-version', type=int, required=True)
     build.add_argument('--max-bytes', type=int, default=MAX_PACK_BYTES)
+    build.add_argument('--project', type=Path, required=True, help='the staged project the patch was exported from')
     build.add_argument('out', type=Path)
     build.add_argument('directories', nargs='+')
     cmd.add_parser('sign-check', help='fail unless a usable signing key is configured')
@@ -709,7 +753,8 @@ def main():
         receipt.update(source_commit=a.source_commit, content_version=a.content_version,
                        base_sha256=sha256(a.base.read_bytes()), max_pack_bytes=a.max_bytes,
                        packs=[dict(id=p['id'], file=p['file'], bytes=p['bytes'], sha256=p['sha256'],
-                                   files=len(p['files']), uids=len(p['uids'])) for p in manifest['packs']])
+                                   files=len(p['files']), uids=len(p['uids'])) for p in manifest['packs']],
+                       private_files=private_status(a.project, directories))
         (a.out / RECEIPT).write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
     elif a.cmd == 'private':
         directories = [pack_directory(d) for d in a.directories]
@@ -718,11 +763,7 @@ def main():
     elif a.cmd == 'sign-check':
         public_key(signing_key())
     elif a.cmd == 'sign':
-        receipt_file = a.out / RECEIPT
-        receipt = json.loads(receipt_file.read_text())
-        receipt['signer_sha256'] = sign(a.out)
-        receipt['signed'] = True
-        receipt_file.write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
+        sign(a.out)
     else:
         manifest = verify(a.out, a.public_key.read_bytes())
         print(json.dumps(dict(packs=len(manifest['packs']), content_version=manifest['content_version']), sort_keys=True))

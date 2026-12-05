@@ -405,6 +405,7 @@ class SigningTest(unittest.TestCase):
         self.out = self.tmp / 'out'
         self.out.mkdir()
         (self.out / 'manifest.json').write_text('{"engine": "4.7.2", "format": 1, "packs": []}\n')
+        (self.out / 'build.json').write_text(json.dumps({'signed': False, 'private_files': []}))
 
     def key(self, *algorithm):
         key = self.tmp / f'key-{len(list(self.tmp.iterdir()))}.pem'
@@ -447,7 +448,6 @@ class SigningTest(unittest.TestCase):
                     packs.sign(self.out)
 
     def test_sign_command_marks_the_receipt_signed(self):
-        (self.out / 'build.json').write_text(json.dumps({'signed': False}))
         key = self.key('-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:3072')
         p = subprocess.run(['python3', '-B', ROOT / 'tools/android/resource_packs.py', 'sign', self.out],
                            env={**os.environ, packs.SIGNING_KEY: str(key)}, capture_output=True, text=True)
@@ -535,6 +535,18 @@ class PrivateFilesTest(unittest.TestCase):
         # Other packs do not need them.
         self.assertEqual(packs.private_overlay(self.project, None, ['assets/avatar/packs/skin29']), [])
 
+    def test_status_counts_the_originals_in_place(self):
+        # What cut records in build.json for sign (SEN-C-462): only packs that need originals are listed.
+        self.assertEqual(packs.private_status(self.project, ['assets/avatar/packs/skin30', 'assets/avatar/packs/skin29']),
+                         [dict(pack='skin30', files=1, originals=0)])
+        packs.private_overlay(self.project, self.private, ['assets/avatar/packs/skin30'])
+        self.assertEqual(packs.private_status(self.project, ['assets/avatar/packs/skin30']),
+                         [dict(pack='skin30', files=1, originals=1)])
+        (self.project / self.path).unlink()
+        self.assertEqual(packs.private_status(self.project, ['assets/avatar/packs/skin30']),
+                         [dict(pack='skin30', files=1, originals=0)])
+        self.assertEqual(packs.private_status(self.tmp.name, ['assets/avatar/packs/skin30']), [])  # no listing
+
     def test_missing_or_wrong_originals_are_refused(self):
         with self.assertRaisesRegex(ValueError, 'pass --private-dir'):
             packs.private_overlay(self.project, None, ['assets/avatar/packs/skin30'])
@@ -558,6 +570,86 @@ class PrivateFilesTest(unittest.TestCase):
             self.assertTrue(tracked.exists(), path)
             self.assertNotEqual(hashlib.sha256(tracked.read_bytes()).hexdigest(), entry['sha256'], path)
             self.assertNotIn('cfxr', Path(path).name.lower())
+
+
+@unittest.skipUnless(shutil.which('openssl'), 'openssl required')
+class PrivateSigningTest(unittest.TestCase):
+    """SEN-C-462 (V-1653): a batch cut from a staged copy that kept the placeholders (an --unsigned build without
+    --private-dir) is never signed; cut, sign and verify run as commands, as the build script and the signer run them."""
+
+    TOOL = ROOT / 'tools/android/resource_packs.py'
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.project = self.tmp / 'project'
+        self.path = f'{PACK}/source/private_0123abcd.png'
+        self.original = b'the licensed original'
+        (self.project / self.path).parent.mkdir(parents=True)
+        (self.project / packs.PRIVATE_MANIFEST).parent.mkdir(parents=True)
+        (self.project / packs.PRIVATE_MANIFEST).write_text(json.dumps({'version': 1, 'files': {self.path: {
+            'sha256': hashlib.sha256(self.original).hexdigest(), 'bytes': len(self.original), 'pack': 'skin01'}}}))
+        (self.tmp / 'base.pck').write_bytes(packs.pck_bytes(BASE))
+        (self.tmp / 'patch.pck').write_bytes(packs.pck_bytes({**art_pack(), **art_pack(OTHER)}))
+        self.key = self.tmp / 'key.pem'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:3072', '-out', self.key],
+                       check=True, capture_output=True)
+        self.public = self.tmp / 'public.pem'
+        subprocess.run(['openssl', 'pkey', '-in', self.key, '-pubout', '-out', self.public], check=True,
+                       capture_output=True)
+
+    def run_tool(self, *args):
+        return subprocess.run(['python3', '-B', self.TOOL, *map(str, args)], capture_output=True, text=True,
+                              env={**os.environ, packs.SIGNING_KEY: str(self.key)})
+
+    def build(self, staged):
+        """Cut a batch of skin01 (which needs the original) and skin02 (which does not) from a staged copy that has
+        `staged` at the private path; return the output directory and its build.json."""
+        (self.project / self.path).write_bytes(staged)
+        out = self.tmp / f'out-{len(list(self.tmp.glob("out-*")))}'
+        p = self.run_tool('cut', '--base', self.tmp / 'base.pck', '--patch', self.tmp / 'patch.pck', '--project',
+                          self.project, '--source-commit', COMMIT, '--content-version', 5, out, PACK, OTHER)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return out, json.loads((out / 'build.json').read_text())
+
+    def test_a_batch_with_the_originals_signs_and_verifies(self):
+        out, receipt = self.build(self.original)
+        self.assertEqual(receipt['private_files'], [dict(pack='skin01', files=1, originals=1)])
+        p = self.run_tool('sign', out)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIs(json.loads((out / 'build.json').read_text())['signed'], True)
+        p = self.run_tool('verify', out, '--public-key', self.public)
+        self.assertEqual((p.returncode, json.loads(p.stdout)), (0, {'content_version': 5, 'packs': 2}), p.stderr)
+        # verify reads only the manifest and the packs: a batch signed before SEN-C-462 (no private_files) still passes.
+        receipt = json.loads((out / 'build.json').read_text())
+        del receipt['private_files']
+        (out / 'build.json').write_text(json.dumps(receipt))
+        self.assertEqual(self.run_tool('verify', out, '--public-key', self.public).returncode, 0)
+
+    def test_a_batch_with_placeholders_is_refused(self):
+        out, receipt = self.build(b'placeholder')
+        self.assertEqual(receipt['private_files'], [dict(pack='skin01', files=1, originals=0)])
+        p = self.run_tool('sign', out)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('cannot sign: built with placeholders instead of the licensed originals', p.stderr)
+        self.assertIn('for skin01 (1 of 1 file(s))', p.stderr)
+        self.assertIn('--private-dir', p.stderr)
+        self.assertFalse((out / packs.SIGNATURE).exists())
+        self.assertEqual(json.loads((out / 'build.json').read_text()), receipt)
+
+    def test_a_receipt_without_the_record_is_refused(self):
+        out, receipt = self.build(self.original)
+        del receipt['private_files']
+        (out / 'build.json').write_text(json.dumps(receipt))
+        p = self.run_tool('sign', out)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('does not record whether the licensed originals were put back (built before SEN-C-462)', p.stderr)
+        self.assertFalse((out / packs.SIGNATURE).exists())
+        (out / 'build.json').unlink()
+        p = self.run_tool('sign', out)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('cannot sign: no build.json', p.stderr)
+        self.assertFalse((out / packs.SIGNATURE).exists())
 
 
 class ScriptTest(unittest.TestCase):
