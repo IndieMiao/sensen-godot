@@ -54,6 +54,35 @@ def fbx_mesh_names(path: Path) -> list:
     return sorted(out)
 
 
+def fbx_info(path: Path) -> dict:
+    """二进制 FBX 里的网格名、骨骼名（LimbNode）、有没有蒙皮（Cluster）和动画曲线（SEN-C-456）。只读节点名字符串。"""
+    data = Path(path).read_bytes()
+    info = {"meshes": set(), "limbs": set(), "skinned": False, "animated": False}
+    if not data.startswith(b"Kaydara FBX Binary"):
+        return info
+    for m in re.finditer(rb"([\x20-\x7e]{1,64})\x00\x01Model", data):
+        tail = data[m.end():m.end() + 40]
+        if b"LimbNode" in tail[:16]:
+            info["limbs"].add(m.group(1).decode("ascii"))
+        elif b"Mesh" in tail:
+            info["meshes"].add(m.group(1).decode("ascii"))
+    info["skinned"] = re.search(rb"\x00\x01SubDeformer.{1,8}Cluster", data, re.S) is not None
+    info["animated"] = re.search(rb"\x00\x01AnimCurve(?!Node)", data) is not None
+    info["materials"] = len(re.findall(rb"[\x20-\x7e]{1,64}\x00\x01Material", data))
+    return info
+
+
+def prefab_has_animator(text: str) -> bool:
+    """预制体上挂了带控制器的 Animator（自带骨骼挂件靠它循环播待机动画），或者改了嵌套模型 Animator 的控制器。"""
+    return re.search(r"^Animator:\n(?:  .*\n)*?  m_Controller: \{fileID: [1-9]", text, re.M) is not None or \
+        re.search(r"propertyPath: m_Controller\n\s+value: .*\n\s+objectReference: \{fileID: [1-9]", text) is not None
+
+
+def prefab_names(text: str) -> list:
+    """预制体里嵌套模型实例改过的名字（m_Name），如 SM_backpack49 预制体里嵌着的 SK_backpack49。"""
+    return re.findall(r"propertyPath: m_Name\n\s+value: (.+)", text)
+
+
 def prefab_object_ids(text: str) -> set:
     """预制体里能被外部 fileID 指到的对象编号：自身文档的编号，加上嵌套实例按
     “实例编号 XOR 源对象编号”算出的编号（SEN-C-428 第 0 节）。"""
@@ -175,6 +204,7 @@ class Batch:
                                              pinned=self.overrides.get("_shaders"), char_rel=CHAR)
         self.pending = set((self.overrides.get("_pending") or {}).keys())
         self._mesh_names = {}
+        self._fbx_info = {}
         self._prefab_index = None
         self._base_guids = None
         self._mesh_users = None
@@ -199,6 +229,11 @@ class Batch:
         if fbx not in self._mesh_names:
             self._mesh_names[fbx] = fbx_mesh_names(fbx)
         return self._mesh_names[fbx]
+
+    def fbx_info(self, fbx: Path) -> dict:
+        if fbx not in self._fbx_info:
+            self._fbx_info[fbx] = fbx_info(fbx)
+        return self._fbx_info[fbx]
 
     def prefab_index(self) -> dict:
         if self._prefab_index is None:
@@ -317,6 +352,76 @@ class Batch:
                     return hit[0], prefab
         return None, f"找不到模型（预制体 {self.rel(prefab) if prefab else '反查不到'}）"
 
+    def rig(self, fbx: Path, prefab, part_name: str, ov: dict, pid: str, report: parts.Report):
+        """自带骨骼和待机动画的挂件（SEN-C-456）。模型有蒙皮、或者预制体上有带控制器的 Animator 时才看，其余挂点件
+        原样返回 (fbx, None)。返回 (模型, {"anim": 待机动画 FBX 或 None, "result": 结果, "notes": [...]})：
+
+        - 模型：预制体里嵌着另一个有蒙皮的模型时用它（skin77 的 SM_backpack49 预制体删了静态网格、嵌着 SK_backpack49）。
+        - 待机动画：控制器指向的动画在快照里只能按文件对（.meta 加密），所以在模型旁边找只有动画、没有网格的 FBX，
+          动画里的骨骼全在模型里的优先，再看共有骨骼多少、文件名带不带型号和 idle；模型自己带动画曲线时用它自己。
+          overrides.json 可用 "anim" 指定。打分相同的记进报告。
+        - 结果："animated" 带骨架和待机动画转；"static" 没有可用的动画或骨架，按静态挂件转（和以前一样）。"""
+        text = prefab.read_text(encoding="utf-8", errors="replace") if prefab else ""
+        info = self.fbx_info(fbx)
+        animator = prefab_has_animator(text)
+        if not info["skinned"] and not animator:
+            return fbx, None
+        notes = []
+        norm = lambda s: re.sub(r"\d+", lambda d: str(int(d.group(0))), s.lower())
+        if not info["skinned"] and "fbx" not in ov:
+            dirs = {prefab.parent, fbx.parent} if prefab else {fbx.parent}
+            pool = [f for d in sorted(dirs) for f in self.files(d, r".*\.fbx$") if f.parent == d]
+            for name in prefab_names(text):
+                hit = [f for f in pool if norm(f.stem) == norm(name.strip()) and self.fbx_info(f)["skinned"]]
+                if hit:
+                    notes.append(f"预制体里嵌的是 {hit[0].name}，用它（不用 {fbx.name}）")
+                    fbx, info = hit[0], self.fbx_info(hit[0])
+                    break
+        if "ParticleSystem:" in text:
+            notes.append("预制体上的粒子特效不做（第四批）")
+        if info["materials"] > 1:
+            notes.append(f"模型有 {info['materials']} 个材质，管线一件只配一个")
+        if not info["skinned"]:
+            notes.append("模型没有蒙皮骨骼，待机动画不做，按静态挂件转")
+            return fbx, {"anim": None, "result": "static", "notes": notes}
+        if "anim" in ov:
+            anim, ties = parts._resolve_override_path(ov["anim"], self.root), []
+        else:
+            anim, ties = self.pick_anim(fbx, prefab, part_name)
+        if anim is None and info["animated"]:
+            anim = fbx
+            notes.append("模型自己带动画，用它")
+        if ties:
+            notes.append("待机动画同分: " + " / ".join(t.name for t in [anim] + ties))
+            report.warn(f"{pid}: 待机动画同分 {anim.name} / " + " / ".join(t.name for t in ties))
+        if anim is None:
+            notes.append("找不到待机动画，按静态挂件转")
+            report.warn(f"{pid}: 找不到待机动画，按静态挂件转")
+            return fbx, {"anim": None, "result": "static", "notes": notes}
+        missing = sorted(self.fbx_info(anim)["limbs"] - info["limbs"])
+        if missing:
+            notes.append("动画里有模型没有的骨骼，那几条轨道不播: " + ", ".join(missing))
+        return fbx, {"anim": anim, "result": "animated", "notes": notes}
+
+    def pick_anim(self, model: Path, prefab, part_name: str):
+        """模型的待机动画：同目录（和预制体目录）里只有动画的 FBX。返回 (选中的或 None, 同分的其它候选)。"""
+        limbs = self.fbx_info(model)["limbs"]
+        dirs = sorted({model.parent} | ({prefab.parent} if prefab else set()))
+        num = model_number(variant_of(part_name)[0])
+        scored = []
+        for f in (f for d in dirs for f in self.files(d, r".*\.fbx$") if f.parent == d and f != model):
+            fi = self.fbx_info(f)
+            shared = fi["limbs"] & limbs
+            if fi["meshes"] or not fi["animated"] or not shared:
+                continue
+            numbers = {str(int(n)) for n in re.findall(r"\d+", f.stem)}
+            scored.append(((not fi["limbs"] - limbs, len(shared), num in numbers, "idle" in f.stem.lower()), f))
+        if not scored:
+            return None, []
+        scored.sort(key=lambda x: (x[0], -len(x[1].name), str(x[1])), reverse=True)
+        best = scored[0][0]
+        return scored[0][1], [f for sc, f in scored[1:] if sc == best]
+
     # ---- 配方 ----
     def recipes(self, pak_names: list, registry: naming.SlugRegistry, report: parts.Report, skip_guids=()):
         """返回 (配方列表, 每件的结果行)。skip_guids：已在内置清单里的部件编号，不重复转换。"""
@@ -390,6 +495,9 @@ class Batch:
             row.update(status="error", reason=i.get("error", "找不到模型"))
             report.error(f"{pid}: {row['reason']}")
             return None
+        rig = None
+        if i["attach"] == "socket":
+            fbx, rig = self.rig(fbx, prefab, i["part_name"], ov, pid, report)
         search = path(ov["folder"]) if "folder" in ov else self.part_dir(pak, i["part_name"])
         textures = self.files(search, r"^T_.*_D( \d+)?\.(png|tga|jpg)$")
         if "albedo" in ov:
@@ -426,6 +534,11 @@ class Batch:
             mb = i["mb"]
             recipe["offset"] = parts._offset_to_godot(parts._v(mb.get("postion", {})), parts._v(mb.get("rotation", {})),
                                                       parts._v(mb.get("scale", {}), 1.0))
+        if rig is not None:
+            row.update(rig=rig["result"], anim=self.rel(rig["anim"]) if rig["anim"] else None, rig_notes=rig["notes"])
+            if rig["anim"]:
+                # 自带骨骼和待机动画的挂件（SEN-C-456）：extract_parts.gd 保留模型的骨架和蒙皮，带上循环的待机动画。
+                recipe.update(tier=1, rig=True, anim_fbx=rig["anim"])
         row.update(status="ok", fbx=self.rel(fbx), mesh_name=recipe["mesh_name"],
                    albedo=self.rel(albedo) if not str(albedo).startswith("res://") else str(albedo),
                    ao=self.rel(entry["ao"]) if entry["ao"] else None, material=self.rel(mat) if mat else None,

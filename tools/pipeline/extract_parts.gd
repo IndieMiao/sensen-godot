@@ -171,9 +171,14 @@ func _process_part(recipe: Dictionary):
 		res_path = "%s/%s.res" % [parts_dir, id]
 	else:
 		var scene_path := "%s/%s_scene.tscn" % [parts_dir, id]
-		var root := _build_socket_scene(inst, materials, int(recipe.get("tier", 0)), mesh_name, id)
+		var root: Node3D = null
+		if recipe.get("rig"):
+			root = _rig_scene(inst, recipe, materials, id)
+		else:
+			root = _build_socket_scene(inst, materials, int(recipe.get("tier", 0)), mesh_name, id)
 		if root == null:
-			_errors.append("%s: socket FBX 内没有网格" % id)
+			if not recipe.get("rig"):   # _rig_scene records its own reason
+				_errors.append("%s: socket FBX 内没有网格" % id)
 			inst.free()
 			return null
 		var packed := PackedScene.new()
@@ -292,6 +297,101 @@ func _build_socket_scene(fbx_root: Node, materials: Array[ShaderMaterial], tier:
 			player.owner = root
 	return root if found else null
 
+## SEN-C-456：自带骨骼和待机动画的挂件（配方带 rig 和 anim_fbx，见 tools/unity_export/batch.py 的 Batch.rig）。
+func _rig_scene(fbx_root: Node, recipe: Dictionary, materials: Array[ShaderMaterial], id: String) -> Node3D:
+	var anim_path := _str_or_empty(recipe.get("anim_fbx"))
+	var anim_res = load(anim_path) if anim_path != "" else null
+	if not (anim_res is PackedScene):
+		_errors.append("%s: 待机动画 FBX 未导入或加载失败 %s" % [id, anim_path])
+		return null
+	var anim_root: Node = (anim_res as PackedScene).instantiate()
+	var notes: Array = []
+	var root := build_rig_scene(fbx_root, anim_root, materials, notes)
+	anim_root.free()
+	for n in notes:
+		if root == null:
+			_errors.append("%s: %s" % [id, n])
+		else:
+			print("%s: %s" % [id, n])
+	return root
+
+## 挂件场景：SocketPart → 模型的 Skeleton3D（带它下面的蒙皮网格和骨骼挂点）+ AnimationPlayer（循环的 idle）。
+## 骨架摆在它在 FBX 里的位置（_global_in_fbx，和静态挂件烘网格同一个坐标系），骨骼姿势回到静止姿势；网格换上
+## 管线的材质、不投影。待机动画取 anim_root 里的第一段动画（RESET 除外），轨道改指到新骨架，模型里没有的骨骼和
+## 不是骨骼的轨道去掉（数量记进 notes）。Unity 里控制器只是循环播这一段，所以 idle 循环播放、自动开始；远近降频
+## 归 RigActivity。做不出来时返回 null，原因在 notes。
+static func build_rig_scene(fbx_root: Node, anim_root: Node, materials: Array[ShaderMaterial], notes: Array) -> Node3D:
+	var src_skel := _find_skeleton(fbx_root)
+	if src_skel == null:
+		notes.append("模型里没有骨架")
+		return null
+	var src_player := _find_anim_player(anim_root)
+	var source: Animation = null
+	if src_player != null:
+		for anim_name in src_player.get_animation_list():
+			if anim_name != &"RESET":
+				source = src_player.get_animation(anim_name)
+				break
+	if source == null:
+		notes.append("待机动画 FBX 里没有动画")
+		return null
+	var root := Node3D.new()
+	root.name = "SocketPart"
+	var skel := src_skel.duplicate() as Skeleton3D
+	skel.transform = _global_in_fbx(src_skel, fbx_root)
+	skel.reset_bone_poses()
+	root.add_child(skel)
+	var meshes := 0
+	for n in skel.find_children("*", "", true, false):
+		n.owner = root
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null: continue
+		var mesh := (mi.mesh as ArrayMesh).duplicate(true) as ArrayMesh
+		for s in mesh.get_surface_count():
+			mesh.surface_set_material(s, materials[mini(s, materials.size() - 1)])
+		mi.mesh = mesh
+		if mi.skin != null: mi.skin = mi.skin.duplicate(true)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		meshes += 1
+	skel.owner = root
+	if meshes == 0:
+		root.free()
+		notes.append("模型的骨架下没有网格")
+		return null
+	var anim := source.duplicate(true) as Animation
+	anim.loop_mode = Animation.LOOP_LINEAR
+	var to_skel := String(root.get_path_to(skel))
+	var dropped := 0
+	for t in range(anim.get_track_count() - 1, -1, -1):
+		var path := anim.track_get_path(t)
+		var target := src_player.get_node(src_player.root_node).get_node_or_null(NodePath(String(path.get_concatenated_names())))
+		var bone := String(path.get_concatenated_subnames())
+		if target is Skeleton3D and bone != "" and skel.find_bone(bone) != -1:
+			anim.track_set_path(t, NodePath("%s:%s" % [to_skel, bone]))
+		else:
+			anim.remove_track(t)
+			dropped += 1
+	if anim.get_track_count() == 0:
+		root.free()
+		notes.append("待机动画里没有对得上模型骨骼的轨道")
+		return null
+	if dropped > 0:
+		notes.append("待机动画去掉 %d 条对不上模型骨骼的轨道" % dropped)
+	var player := AnimationPlayer.new()
+	player.name = "AnimationPlayer"
+	var lib := AnimationLibrary.new()
+	lib.add_animation(&"idle", anim)
+	player.add_animation_library("", lib)
+	player.autoplay = "idle"
+	root.add_child(player)
+	player.owner = root
+	return root
+
+static func _find_skeleton(root: Node) -> Skeleton3D:
+	if root is Skeleton3D: return root
+	var found := root.find_children("*", "Skeleton3D", true, false)
+	return found[0] as Skeleton3D if not found.is_empty() else null
+
 ## 网格相对 fbx_root 的全局变换。
 ##
 ## 必须走全局而不是 node.transform（历史缺陷）：BoneAttachment3D 那层的变换在场景未进树时
@@ -317,7 +417,7 @@ static func _global_in_fbx(node: Node3D, fbx_root: Node) -> Transform3D:
 		cur = cur.get_parent()
 	return t
 
-func _find_anim_player(root: Node) -> AnimationPlayer:
+static func _find_anim_player(root: Node) -> AnimationPlayer:
 	var stack: Array = [root]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
