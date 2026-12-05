@@ -9,6 +9,7 @@
 !assets/ponds/catalog.json
 !assets/avatar/parts_manifest.json
 !assets/avatar/demo_denylist.json
+!assets/avatar/pack_parts.json
 !assets/blueprints/*/r*/farm_blueprint.json
 server/node_modules
 server/.env
