@@ -1,9 +1,10 @@
 extends SceneTree
-## C-439: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The rules as
-## the client reads them (SEN-Q-697's numbers from dynamic_farm.json), the 36 cells as SEN-C-437 defines them, the paint
-## and pieces adding up to the grids and points the server takes (undo and a snapshot round trip give the same), the
-## order worded for the card, the badges, the half guide, the trays, the submission's shape and timings, and reading a
-## settled order back from the save.
+## C-439 / C-440: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The
+## rules as the client reads them (SEN-Q-697's numbers from dynamic_farm.json, slicing and boxing on), the 36 cells as
+## SEN-C-437 defines them, the paint and pieces adding up to the grids and points the server takes (undo and a snapshot
+## round trip give the same), the order worded for the card, the badges, the half guide, the trays, the guide lines and a
+## swipe read as a cut the way the server counts cuts, the submission's shape and timings, and reading a settled order
+## back from the save.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 var checks := 0
@@ -49,7 +50,8 @@ func _run() -> void:
 		"the rules' numbers as SEN-Q-697 set them (8 Energy, 4 back, 24 hours, 4 s a bake, farm Lv2)")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
-	_check(Shop.min_serve_ms(r, 2) == 16000 and Shop.min_serve_ms(r, 1) == 12000, "the server's shortest serve: 8 s + 4 s a bake")
+	_check(Shop.slicing(r) and Shop.boxing(r) and Shop.min_serve_ms(r, 2) == 18000 and Shop.min_serve_ms(r, 1) == 14000,
+		"slicing and boxing on (C-440); the server's shortest serve: 8 s + 4 s a bake + 2 s for slicing")
 
 	# The 36 cells (docs/plans/C-437.md).
 	_check(Work.cell_at(0.1, 0.05) == 0 and Work.cell_at(-0.5, 0.1) == 12 + 5 and Work.cell_at(0.0, 0.95) == 24 + 3
@@ -110,6 +112,8 @@ func _run() -> void:
 	_check(Shop.half_lines(r, whole).size() == 1 and Shop.half_lines(r, whole)[0].text == "Cream sauce + a few mushrooms + no cheese"
 		and Shop.title(whole) == "Classic", "a whole pizza: one line, the cream, the amount and the missing cheese said")
 	_check(Shop.bakes_text(1) == "1 bake" and Shop.bakes_text(2) == "2 bakes", "the bakes chip")
+	_check(Shop.slices_text(Shop.slices_wanted(HALF_HALF)) == "6 slices" and Shop.each_side_text(HALF_HALF) == "3 on each side"
+		and Shop.each_side_text(whole) == "", "the slices chip and goal: 6 slices, 3 on each side for half and half only")
 	var picky := HALF_HALF.duplicate(true)
 	picky.personality = "picky"
 	_check(Shop.personality_tag(picky) == "Picky" and Shop.personality_tag(HALF_HALF) == "", "Picky shows; easygoing has no tag")
@@ -168,12 +172,33 @@ func _run() -> void:
 	_check(Shop.halves_for(r, HALF_HALF, guide, "cheese", "mozzarella") == ["L"] and Shop.halves_for(r, HALF_HALF, guide, "sauce", "tomato") == []
 		and Shop.halves_for(r, HALF_HALF, guide, "topping", "pepperoni") == ["L"], "the half guide: cheese and pepperoni left, sauce both")
 
+	# Slicing (C-440): the guide lines, swipes read as cuts, cuts counted as the server counts them.
+	_check(Shop.guide_lines(HALF_HALF) == [90.0, 150.0, 30.0] and Shop.guide_lines({"slices": 4}) == [90.0, 0.0]
+		and Shop.guide_lines({"slices": 8}) == [90.0, 135.0, 0.0, 45.0], "guide lines: as many as half the slices, one along the halves' divide")
+	_check(Shop.distinct_cuts([0, 1, 2, 60, 120, 179]) == [0.0, 60.0, 120.0] and Shop.slices_of([90, 30, 150]) == 6
+		and Shop.slices_of([]) == 0 and Shop.slices_of([90, 92]) == 2, "cuts within 3° are one (server distinctCuts); two slices a line")
+	var g6 := Shop.guide_lines(HALF_HALF)
+	_check(Shop.cut_of(Vector2(-1.2, 0.0), Vector2(1.2, 0.0), g6) == 0.0 and Shop.cut_of(Vector2(0.1, -1.3), Vector2(-0.05, 1.3), g6) == 90.0
+		and Shop.cut_of(Vector2.from_angle(deg_to_rad(204.0)) * 1.2, Vector2.from_angle(deg_to_rad(24.0)) * 1.2, g6) == 30.0,
+		"a swipe across is a cut through the centre; within 8° of a guide line it snaps onto it")
+	_check(is_equal_approx(Shop.cut_of(Vector2(-1.2, -0.35), Vector2(1.2, 0.35), g6), 16.3), "off the guides: the swipe's own angle, to 0.1°")
+	_check(Shop.cut_of(Vector2(0.0, 0.5), Vector2(0.0, -1.3), g6) < 0.0 and Shop.cut_of(Vector2(-1.2, 0.5), Vector2(1.2, 0.5), g6) < 0.0
+		and Shop.cut_of(Vector2(-1.3, 0.0), Vector2(-1.0, 0.9), g6) < 0.0, "not a cut: an end on the pizza, a line wide of the middle, one that misses it")
+	_check(Shop.can_cut([90.0], 30.0) and not Shop.can_cut([90.0], 92.0) and not Shop.can_cut([0.0], 179.0) and not Shop.can_cut([], -1.0)
+		and not Shop.can_cut([0, 22, 45, 67, 90, 112, 135, 157], 10.0), "a new cut is a new line, at most 8")
+
 	# The submission and the save.
 	var sub := Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000)
 	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
 		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bakes == [[5000, 9150], [9300, 13450]]
 		and sub.t == {"topped": 4200, "served": 15000} and not sub.has("cuts") and not sub.has("box"),
-		"the hand-over's submission: grids, points, bakes and moments; no cuts or box before SEN-C-440")
+		"the hand-over's submission without slicing rules: grids, points, bakes and moments; no cuts or box")
+	sub = Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000, r, {"cuts": [90.0, 30.04, 179.97], "sliced": 14000, "boxed": 14600, "sealed": true})
+	_check(sub.cuts == [90.0, 30.0, 0.0] and sub.box == {"slices": 6, "sealed": true} and sub.t == {"topped": 4200, "sliced": 14000, "boxed": 14600, "served": 15000},
+		"with slicing and boxing (C-440): the cuts to 0.1° on [0, 180), every slice in the sealed box, sliced and boxed")
+	sub = Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 13000, r, {"cuts": [90.0], "sliced": 12000, "boxed": -1, "sealed": false})
+	_check(sub.box == {"slices": 2, "sealed": false} and sub.t == {"topped": 4200, "sliced": 13450, "boxed": 13450, "served": 13450},
+		"the moments never go back (a clock off by a little keeps the server's order): sliced, boxed and served after the last bake")
 	_check(Shop.doneness(HALF_HALF, 1) == "raw" and Shop.doneness(HALF_HALF, 2) == "right" and Shop.doneness(HALF_HALF, 3) == "over"
 		and Shop.doneness(HALF_HALF, 4) == "burnt", "bakes against the order: raw, right, over, burnt")
 	var farm := {"pizza": {"order": HALF_HALF.duplicate(true), "last": {"order_id": 2, "result": "served"}}}
