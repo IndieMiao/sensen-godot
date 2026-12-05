@@ -179,3 +179,17 @@ jobs:
       - name: e2e
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.verify.outputs.skip_e2e != 'true' }}
         run: tools/ci/timed.sh server-tests pnpm -r test
+      # C-448: the on-demand pack suites, each through run_tests.sh --ci-headless under its own
+      # timeout (a hang is a TIMEOUT failure), after the script's negative controls. Last, so it
+      # cannot change any earlier step's time or outcome. The script's 8-minute total budget ends
+      # before the 10-minute step limit, so its report (job summary "gdUnit suites") is written.
+      - name: ondemand_suites
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          GDUNIT_SUITE_TIMEOUT: '300'
+          GDUNIT_SUITES_TOTAL_TIMEOUT: '480'
+        run: |
+          tools/ci/timed.sh ondemand_suites-control tools/ci/test-gdunit-suites-gate.sh
+          tools/ci/timed.sh ondemand_suites tools/ci/gdunit_suites.sh \
+            res://tests/assembly res://tests/loading res://tests/catalog res://tests/net res://tests/packs

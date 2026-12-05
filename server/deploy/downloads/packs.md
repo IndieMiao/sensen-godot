@@ -92,12 +92,13 @@
 5. 下载机：确认没有地方在存 IP。
 
    ```sh
-   sudo journalctl -u caddy --since "-15 min" -o cat | grep -cE '"(remote_ip|client_ip|remote_port)"'
+   sudo journalctl -u caddy --since "-15 min" -o cat | grep -v '"logger":"admin.api"' | grep -cE '"(remote_ip|client_ip|remote_port)"'
    sudo ls -la /var/log/caddy 2>&1
    sudo nft list ruleset | grep -cw log
    ```
 
-   预期：第一条 `0`（不是 0 时看命中行的时间，早于第 4 步 reload 的是旧配置留下的，回帖说明）；第二条报
+   预期：第一条 `0`（`admin.api` 是第 4 步本机 reload 自己的记录，地址是 127.0.0.1，先排除；不是 0 时看命中行的时间，
+   早于第 4 步 reload 的是旧配置留下的，回帖说明）；第二条报
    “No such file or directory”或目录里没有访问日志文件；第三条 `0`（防火墙规则不记日志）。
    任何一条不符，把输出回帖，不要删日志文件（删数据要另行批准）。
 
@@ -123,10 +124,13 @@
 
 1. 出包（Agent，mac-mini）：`bash tools/android/build_resource_packs.sh --unsigned --content-version N <新输出目录> <包目录>...`，
    在卡上写明输出目录和源提交。
-2. 签名（张良，mac-mini，受管签名账号，按 SEN-C-425#7）：
+2. 签名（张良，mac-mini，受管签名账号，按 SEN-C-425#7）。签名账号要能写输出目录（`sign` 在里面写
+   `manifest.json.sig` 并改 `build.json`），也要能读执行命令的那份仓库；私钥路径写绝对路径（zsh 不展开
+   `=~cg_android_sign` 这种写法，签名会因找不到私钥被拒，C-427#6）：
 
    ```sh
-   sudo -u cg_android_sign env SENSEN_PACK_SIGNING_KEY=~cg_android_sign/signing-packs/sensen-pack-v1.pem \
+   sudo chown -R cg_android_sign <输出目录>
+   sudo -u cg_android_sign env SENSEN_PACK_SIGNING_KEY=/Users/cg_android_sign/signing-packs/sensen-pack-v1.pem \
      python3 tools/android/resource_packs.py sign <输出目录>
    python3 tools/android/resource_packs.py verify <输出目录> --public-key server/deploy/downloads/pack-signing-public.pem
    ```
@@ -149,7 +153,8 @@
    预期一行：`{"content_version": N, "latest": N, "latest_updated": true, "manifest": "new", "new_packs": <新包数>, "packs": <包数>, "platform": "android"}`。
    被拒时输出以 `✗` 开头的原因，退出码 1，下载目录里什么都没写；把原因回帖，不要手工改下载目录。
    同一批重复发布是安全的：输出 `"new_packs": 0, "manifest": "already published"`。
-5. 操作机：从公网完整回读。
+5. 操作机：从公网完整回读。`packs.py check` 用系统的 CA 证书验 HTTPS：操作机的 Python 如果是 python.org 的安装包装的，
+   先运行一次它自带的 `/Applications/Python 3.x/Install Certificates.command`，否则会报 `CERTIFICATE_VERIFY_FAILED`。
 
    ```sh
    python3 server/deploy/downloads/packs.py check https://download-us.sensenjoy.cn:8443

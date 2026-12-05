@@ -307,8 +307,11 @@ class CaddyTest(Base):
             self.server_check(replace_once(CADDYFILE, '\t@packs path', '\tencode gzip\n\t@packs path'))
 
     def test_served_packs_are_immutable_resumable_and_logged_without_ips(self):
-        port, redirect = free_port(), free_port()
-        text = replace_once(CADDYFILE, '\tauto_https disable_redirects', '\tadmin off\n\tauto_https disable_redirects')
+        port, redirect, admin = free_port(), free_port(), free_port()
+        # The admin endpoint stays on, as on the download host, and the config is reloaded once (packs.md part one,
+        # step 4): the only records that may carry an address are the admin API's own, of that local reload (C-427#7).
+        text = replace_once(CADDYFILE, '\tauto_https disable_redirects',
+                            '\tadmin 127.0.0.1:%d\n\tauto_https disable_redirects' % admin)
         text = replace_once(text, 'http://download-us.sensenjoy.cn {', 'http://127.0.0.1:%d {' % redirect)
         text = replace_once(text, 'https://download-us.sensenjoy.cn:8443 {', 'http://127.0.0.1:%d {' % port)
         # DEBUG also logs 4xx handler errors, each with its request: the filter must strip them too.
@@ -336,6 +339,8 @@ class CaddyTest(Base):
                     break
                 except OSError:
                     time.sleep(0.1)
+            subprocess.run([CADDY, 'reload', '--config', str(config), '--adapter', 'caddyfile', '--address',
+                            '127.0.0.1:%d' % admin, '--force'], env=env, check=True, capture_output=True, timeout=30)
             lines = []
             summary = packs.check(base, 'android', self.public, say=lines.append)
             self.assertEqual((summary['content_version'], summary['packs'], summary['bytes']), (1, 2, 270000))
@@ -372,6 +377,11 @@ class CaddyTest(Base):
             self.assertFalse({'remote_ip', 'remote_port', 'client_ip', 'headers'} & set(record['request']), record)
             self.assertNotIn('203.0.113.9', json.dumps(record))
         self.assertFalse([r for r in records if str(r.get('logger', '')).startswith('http.log.access')])
+        # packs.md part one, step 5: no record but the admin API's has an address field, anywhere in it.
+        self.assertTrue([r for r in records if r.get('logger') == 'admin.api'], 'expected the reload in the log')
+        for record in records:
+            if record.get('logger') != 'admin.api':
+                self.assertIsNone(re.search(r'"(remote_ip|client_ip|remote_port)"', json.dumps(record)), record)
 
 
 if __name__ == '__main__':

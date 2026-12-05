@@ -97,6 +97,24 @@ func test_mappings_stay_in_the_pack() -> void:
 	assert_str(text).contains("a.png.import: names a user:// path")
 	assert_str(text).contains("b.png.import: points outside the pack")
 
+## SEN-C-427: Godot's export writes each .import and .remap with one NUL after the text (every such entry of a pack
+## build_resource_packs.sh made had it, and every one was refused before). That one passes; a NUL inside does not.
+func test_an_exported_mapping_ends_with_one_nul() -> void:
+	var files := PackFixture.art_files(_dir())
+	var name := _dir() + "/source/T.png.import"
+	var exported: PackedByteArray = files[name].duplicate()
+	exported.append(0)
+	files[name] = exported
+	assert_array(Array(_inspect(files))).is_empty()
+	var inside: PackedByteArray = exported.duplicate()
+	inside[8] = 0
+	files[name] = inside
+	assert_str(_joined(_inspect(files))).contains("T.png.import: not text")
+	var two: PackedByteArray = exported.duplicate()
+	two.append(0)
+	files[name] = two
+	assert_str(_joined(_inspect(files))).contains("T.png.import: not text")
+
 func test_broken_files_are_refused() -> void:
 	var files := PackFixture.art_files(_dir())
 	files[_dir() + "/bad.json"] = "{".to_utf8_buffer()

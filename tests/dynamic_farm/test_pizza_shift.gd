@@ -9,8 +9,10 @@ extends SceneTree
 ## before calling again (no second charge); letting the customer go (the refund); a failed hand-over kept and retried
 ## (paid once even when the first one did get through); Later and the hand-over sent on the next visit; an order that
 ## ran out while away; the Energy card when short; the system Back through the AppRouter (the pause key); continuing
-## at the oven; the customer's lines clear of the cards on a wide screen; an order asking for more trays than fit across
-## (SEN-C-449): every one there, the row sliding sideways, the last one's seasoning dragged onto the pizza.
+## at the oven; on a phone and on wide screens (SEN-C-447) the customer's lines clear of the cards and back by their head
+## when a card goes, the bake stamps clear of the step dots and the step title, the phone's places as they were; an order
+## asking for more trays than fit across (SEN-C-449): every one there, the row sliding sideways, the last one's seasoning
+## dragged onto the pizza.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
@@ -394,42 +396,86 @@ func _run() -> void:
 	await page.call_customer()
 	await _frames(2)
 	_check(_find(page, "EnergyCard") != null and store.log.count("pizza_call") == sent, "short of Energy: the Energy card (LOCK-09), no call")
-	# P: a wide screen (a 1600 × 2560 tablet is 360 × 576): the customer's lines clear of the order card and the result card.
 	page.queue_free()
 	await _frames(2)
+	# P: the layout on a phone (1080 × 2400 is 360 × 800) and on a tablet (1600 × 2560 is 400 × 640; less the system
+	# bars, which the headless page does not have, about 400 × 600: the result card then leaves no room under the dots):
+	# the customer's lines clear of the cards, the bake stamps clear of the step dots and the step title.
+	await _layout_case(Vector2(360, 800), "a phone")
+	await _layout_case(Vector2(400, 640), "a tablet")
+	await _layout_case(Vector2(400, 600), "a tablet less its bars")
+	await _tray_cases()
+	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+## One shift on a page of this size: the order, two bakes, the hand-over and the result, its layout checked at each.
+func _layout_case(view: Vector2, label: String) -> void:
 	_clean()
-	store = FakeStore.new(self)
-	page = await _open(store)
+	var store := FakeStore.new(self)
+	var page := await _open(store)
 	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
-	page.size = Vector2(360, 576)
+	page.size = view
 	await _frames(2)
+	var phone := view.y / view.x > 2.0
+	var head: Vector2 = page._station_point(Vector2(0, 64 - 200))
 	await page.call_customer()
 	await _wait(1.4)
 	await _frames(3)
 	_check(page.step == "order" and page.bubble.visible and not page.bubble.get_rect().intersects(page.order_card.get_rect()),
-		"a wide screen: Hi! under the order card, not behind it")
+		label + ": Hi! under the order card, not behind it")
+	if phone:
+		_check(page.bubble.position.y == head.y, label + ": Hi! by the customer's head, where it was")
 	await page._take_order()
 	await _frames(3)
-	await _quick_to_serve(page, 2)
+	page.pick_tool("sauce", "tomato")
+	page.bench_press(_at(page, -0.5, 0.0))
+	page.bench_drag(_at(page, 0.5, 0.0))
+	page.bench_release(_at(page, 0.5, 0.0))
+	page._tool_pressed("bake")
+	await _frames(2)
+	page.start_bake()
+	ms += page.bake_time() + 20
+	await _frames(3)
+	var stamps: Rect2 = page.stamps.get_rect()
+	var oven: float = page._station_point(Vector2(0, -205)).y
+	_check(page._title_bubble.visible and page._title_bubble.text == "One more bake" and not stamps.intersects(page._title_bubble.get_rect())
+		and not stamps.intersects(page.steps_view.get_rect()), label + ": the bake stamps clear of the step dots and One more bake")
+	_check(page.stamps.position.y == oven if phone else page.stamps.position.y >= oven, label + ": the stamps over the oven's mouth"
+		+ (", where they were" if phone else " or under the title"))
+	page.start_bake()
+	ms += page.bake_time() + 20
+	await _frames(3)
+	page._tool_pressed("serve")
+	await _frames(3)
 	ms += 20000
 	await page.hand_over()
 	await _frames(4)
-	# (the headless fonts make the card taller than on the device: the line then stops under the step dots)
-	var dots: float = page.steps_view.position.y + 24.0
-	_check(page.step == "result" and page.bubble.visible and page._modal != null and page._modal.has_meta("sheet_top")
-		and page.bubble.position.y >= dots and page.bubble.position.y <= maxf(float(page._modal.get_meta("sheet_top")) - 28.0, dots),
-		"a wide screen: the reaction over the result card, under the step dots")
+	var sheet_top: float = float(page._modal.get_meta("sheet_top", INF)) if page._modal != null else INF
+	var bar_end: float = page.steps_view.position.y - 8.0
+	var line: Rect2 = page.bubble.get_rect()
+	# The bubble's body (32 high) shows whole; at most its tail and 4 px of the rounded foot tuck under the card's edge.
+	_check(page.step == "result" and page.bubble.visible and page.bubble.text == "Perfect, thank you!" and line.position.y + 28.0 <= sheet_top
+		and line.position.y >= bar_end and not line.intersects(page._coins.get_rect()), label + ": the reaction over the result card, under the top bar")
+	_check(page.steps_view.visible != line.intersects(page.steps_view.get_rect()), label + ": the step dots step aside only under the line")
+	if phone:
+		_check(page.bubble.position.y == minf(head.y, sheet_top - 28.0) and page.steps_view.visible, label + ": the reaction where it was")
+	page.close_modal()
+	await _frames(2)
+	_check(page.bubble.position.y == head.y and page.steps_view.visible, label + ": the card gone, the line back by the customer's head")
+	print("%s: view %s, sheet top %.0f, line %.0f, dots %.0f, stamps %.0f (oven %.0f)" % [label, view, sheet_top, line.position.y,
+		page.steps_view.position.y, stamps.position.y, oven])
 	page.queue_free()
 	await _frames(2)
 	_clean()
-	# Q: SEN-C-449 an order asking for 11 trays, on a phone (360 × 800), the wide screen above and a 1600 × 2560 tablet
-	# under the project's expand stretch (400 × 640).
+
+## Q: SEN-C-449 an order asking for 11 trays, on a phone (360 × 800), a short wide screen (360 × 576) and a 1600 × 2560
+## tablet under the project's expand stretch (400 × 640). R: an order whose trays fit keeps C-439's row.
+func _tray_cases() -> void:
 	for view: Vector2 in [Vector2(360, 800), Vector2(360, 576), Vector2(400, 640)]:
 		await _most_trays(view)
-	# R: an order whose trays fit keeps C-439's row: centred, the gap 2, nothing sliding.
 	next_order = ORDER
-	store = FakeStore.new(self)
-	page = await _open(store)
+	var store := FakeStore.new(self)
+	var page := await _open(store)
 	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	page.size = Vector2(360, 800)
 	await _frames(2)
@@ -444,8 +490,6 @@ func _run() -> void:
 	page.queue_free()
 	await _frames(2)
 	_clean()
-	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
-	quit(1 if failures else 0)
 
 func _write_snapshot(snap: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(DIR)

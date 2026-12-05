@@ -48,6 +48,9 @@ const TRAY_EDGE := 8.0
 const BAKE_MARGIN_MS := 150
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
 const SERVE_MARGIN_MS := 400
+## The step title's bubble (P-H6) this far under the top of the step dots, this tall with its tail.
+const TITLE_GAP := 28.0
+const TITLE_H := 38.0
 const SWIPE := 48.0
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
@@ -381,9 +384,11 @@ func _layout() -> void:
 	_tools.size = Vector2(view.x, 0)
 	_tools.position = Vector2(0, bottom - _tools.get_combined_minimum_size().y)
 	undo_key.position = Vector2(16, _tools.position.y - 12 - undo_key.size.y)
-	# The gauge under the pizza on the peel, the stamps over the oven's mouth (C-435 §4.1).
+	# The gauge under the pizza on the peel, the stamps over the oven's mouth (C-435 §4.1), never higher than under the
+	# step title's place (a short or wide screen lifts the oven under the dots and the title, SEN-C-447).
 	heat.position = Vector2((view.x - heat.size.x) * 0.5, _station_point(Vector2(0, 150)).y if _station_name == "bake" else 0.0)
-	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, _station_point(Vector2(0, -205)).y if _station_name == "bake" else 0.0)
+	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, maxf(_station_point(Vector2(0, -205)).y,
+		steps_view.position.y + TITLE_GAP + TITLE_H + 4.0) if _station_name == "bake" else 0.0)
 	if _station_name == "prep": _lay_trays(view)
 	_toast.anchor_pill(view.y * 0.42)
 
@@ -553,7 +558,7 @@ func _set_step_dot() -> void:
 func step_title(text: String) -> void:
 	_title_bubble.text = text
 	_title_bubble.visible = true
-	_title_bubble.position = Vector2((size.x - _title_bubble.size.x) * 0.5, steps_view.position.y + 28)
+	_title_bubble.position = Vector2((size.x - _title_bubble.size.x) * 0.5, steps_view.position.y + TITLE_GAP)
 	_title_bubble.modulate.a = 1.0
 	var tw := _title_bubble.create_tween()
 	tw.tween_interval(1.6)
@@ -692,14 +697,19 @@ func _say(text: String) -> void:
 
 ## By the customer's head, clear of the order card over the counter and of a sheet's top (on a wide screen the
 ## station's scale lifts the head under the card and the sheet reaches it); over a sheet its tail tucks under the edge.
+## A sheet too tall for the line under the step dots (the result card on a wide screen, SEN-C-447) lifts it up to the
+## top bar, over the dots: the dots step aside while it is there. With no sheet it is back by the head.
 func _place_bubble() -> void:
 	var head := _station_point(Vector2(0, 64 - 200))
 	var y := head.y
 	if is_instance_valid(order_card) and order_card.get_parent() == _hud:
 		y = maxf(y, order_card.position.y + order_card.size.y + 8.0)
 	if _modal != null and _modal.has_meta("sheet_top"):
-		y = maxf(minf(y, float(_modal.get_meta("sheet_top")) - 28.0), steps_view.position.y + 24.0)
+		var over := float(_modal.get_meta("sheet_top")) - 28.0
+		var under_dots := steps_view.position.y + 24.0
+		y = maxf(minf(y, over), under_dots if over >= under_dots else steps_view.position.y - 8.0)
 	bubble.position = Vector2(clampf(head.x + 30, 8, size.x - bubble.size.x - 8), y)
+	steps_view.visible = (step in STEPS or step == "result") and not bubble.get_rect().intersects(steps_view.get_rect())
 
 ## The order card from the bubble (M-04) and the stamp to take it (S01). The order card is the order's only words.
 func _show_order() -> void:
@@ -1511,6 +1521,8 @@ func close_modal() -> void:
 	if m is UiModalPanel: (m as UiModalPanel).close()
 	else: m.queue_free()
 	if is_instance_valid(order_card) and not order_card.is_inside_tree(): order_card = null
+	# A sheet that held the line down lets it back to the customer's head (SEN-C-447).
+	if bubble.visible: _place_bubble()
 
 ## A yes / no question over the modal scrim (Start over, Let customer go, Clear this step).
 func _ask(question: String, detail: String, yes: String, no: String, done: Callable, danger := true) -> void:

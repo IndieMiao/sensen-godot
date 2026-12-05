@@ -52,7 +52,7 @@ if not job.get('services'):
 steps = job['steps']
 label = lambda s: s.get('name') or s['uses'].split('@')[0]
 contract = ['actions/checkout', 'Verify candidate', 'actions/setup-node', 'pnpm/action-setup', 'install',
-            'build', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e']
+            'build', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e', 'ondemand_suites']
 got = [label(s) for s in steps]
 if got != contract:
     fail.append(f'step contract changed:\n  want {contract}\n  got  {got}')
@@ -80,6 +80,7 @@ want_if = {
     'dynamic_farm': "${{ !cancelled() && steps.build.outcome == 'success' }}",
     'deps': "${{ !cancelled() && steps.install.outcome == 'success' }}",
     'e2e': "${{ !cancelled() && steps.deps.outcome == 'success' && steps.verify.outputs.skip_e2e != 'true' }}",
+    'ondemand_suites': "${{ !cancelled() && steps.build.outcome == 'success' }}",
 }
 for name, cond in want_if.items():
     if by[name].get('if') != cond:

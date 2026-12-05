@@ -154,6 +154,7 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 	c.position = origin
 	crowd = c
 	world.add_child(crowd)
+	c.download_failed.connect(_download_failed)
 	tags = RoomOnline.NameTags.new()
 	hud.add_child(tags)
 	hud.move_child(tags, mini(names_at, hud.get_child_count() - 1))
@@ -195,6 +196,13 @@ func place_notice(top: float, below: Array = []) -> void:
 	_toast_below = below
 	for t in [notices, safety_toast()]:
 		if t != null: (t as ToastLayer).anchor_pill(top, below)
+
+## SEN-C-427: a part a visitor (or the host) wears could not be downloaded (OnlineCrowd.download_failed); they keep its
+## slot's default part and the player stays where they are. In the room's notice place: the visit notice's layer on the
+## owner's side, Block / Report's on the visitor's.
+func _download_failed(text: String) -> void:
+	var t: ToastLayer = notices if notices != null else safety_toast()
+	if t != null: t.show_toast(text, ToastLayer.Severity.REFUSED)
 
 ## Block / Report's toast (room_safety.gd's layer); null before that layer is ready.
 func safety_toast() -> ToastLayer:

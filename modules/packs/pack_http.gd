@@ -87,6 +87,8 @@ static func fetch(host: Node, url: String, offset: int, on_response: Callable, o
 		var got := false
 		while http.get_status() == HTTPClient.STATUS_BODY and Time.get_ticks_msec() < frame_end:
 			http.poll()
+			# A connection cut mid-body leaves STATUS_BODY here: reading then only logs an engine error (SEN-C-427).
+			if http.get_status() != HTTPClient.STATUS_BODY: break
 			var chunk := http.read_response_body_chunk()
 			if chunk.is_empty(): break
 			got = true
