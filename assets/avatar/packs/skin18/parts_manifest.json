@@ -1,0 +1,127 @@
+{
+	"pack": "skin18",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack13",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.207,
+					-0.063
+				],
+				"rot": [
+					0.0,
+					-180.0,
+					-55.0
+				],
+				"scale": [
+					1.1,
+					1.1,
+					1.1
+				]
+			},
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/backpack13.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b8fc7c7740adad546842a17e5bbe4d96"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth18",
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/cloth18.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1b5954fada7098e49892d723389e12dd"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth18_1",
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/cloth18_1.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "5da1907b6ad9a874d887b2f62dadaaca"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat26",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/hairhat26.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "000d860417e57294d8b2666ced7d6238"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat26_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/hairhat26_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "58e46c9fa3e2d6746871c7ef3cfd2bca"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes18",
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/shoes18.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1163aa3565643994d8a0a1b4ba9734ca"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes18_1",
+			"pack": "skin18",
+			"res": "res://assets/avatar/packs/skin18/parts/shoes18_1.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "2366c7a8cd7339c45918c8a99b4a29f2"
+		}
+	],
+	"version": 1
+}

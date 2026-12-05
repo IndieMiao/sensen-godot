@@ -1,0 +1,194 @@
+{
+	"pack": "shouderbag",
+	"parts": [
+		{
+			"attach": "mesh",
+			"id": "shouderbag10",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag10.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "207438d69452138449505e9437bc635a"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag11",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag11.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "6ab5ca0f40aef7441b1356717da75c08"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag12",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag12.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "066b3fa1df680194fabfe631b59fdc87"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag13",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag13.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "69896592cbdfbeb41953a03f6ae33c04"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag14",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag14.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0d75465ea70f4774bb33d0a4de746da3"
+		},
+		{
+			"attach": "socket",
+			"id": "shouderbag3",
+			"offset": {
+				"pos": [
+					0.005,
+					0.044,
+					0.107
+				],
+				"rot": [
+					292.1785,
+					-268.14874,
+					-181.12762
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag3.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "7bef626e4efa47549b953dd0240de58a"
+		},
+		{
+			"attach": "socket",
+			"id": "shouderbag4",
+			"offset": {
+				"pos": [
+					-1.198,
+					0.037,
+					-0.002
+				],
+				"rot": [
+					273.8694,
+					-312.81836,
+					-135.45874
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag4.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7a652874adb1e9247afded12648385b7"
+		},
+		{
+			"attach": "socket",
+			"id": "shouderbag5",
+			"offset": {
+				"pos": [
+					0.049,
+					0.004,
+					-0.124
+				],
+				"rot": [
+					276.4525,
+					-291.15387,
+					-160.57545
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag5.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "e333e48771e1e524583cebab6e59e6f2"
+		},
+		{
+			"attach": "socket",
+			"id": "shouderbag6",
+			"offset": {
+				"pos": [
+					0.023,
+					-0.001,
+					-0.114
+				],
+				"rot": [
+					279.45514,
+					-241.3706,
+					-223.8724
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag6.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "427d0bb6907da764aa97c4a00e7362f7"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag7",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag7.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "14902de08558edf46ba7c0e124bd7ed2"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag8",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag8.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a97078ec9e833264c85c80397ad549ba"
+		},
+		{
+			"attach": "mesh",
+			"id": "shouderbag9",
+			"pack": "shouderbag",
+			"res": "res://assets/avatar/packs/shouderbag/parts/shouderbag9.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "955ccbd0f6249a841a2f131a8ab36963"
+		}
+	],
+	"version": 1
+}

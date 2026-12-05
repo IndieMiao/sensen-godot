@@ -1,0 +1,127 @@
+{
+	"pack": "skin69",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack43",
+			"offset": {
+				"pos": [
+					0.0,
+					0.003,
+					-0.102
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/backpack43.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "82231735d253e98489fcb20b34f3d320"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth68",
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/cloth68.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ebe32bbe1dd71d04ab9403893bf81c64"
+		},
+		{
+			"attach": "socket",
+			"id": "glass32",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/glass32.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8112102a3c3058146bc124b5c0c7419f"
+		},
+		{
+			"attach": "mesh",
+			"id": "hairhat81",
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/hairhat81.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "01f10f7257568b542be2e46ed342e7da"
+		},
+		{
+			"attach": "mesh",
+			"id": "messengerbag14",
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/messengerbag14.res",
+			"slot": "messengerBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "dccd6068fd0c6894db289984b5c9faad"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes68",
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/shoes68.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "7849ff94bd00abe4da6f1d22738c7a7d"
+		},
+		{
+			"attach": "socket",
+			"id": "shouderbag1",
+			"offset": {
+				"pos": [
+					0.039,
+					-0.009,
+					-0.14
+				],
+				"rot": [
+					278.50113,
+					-219.65279,
+					-232.92494
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin69",
+			"res": "res://assets/avatar/packs/skin69/parts/shouderbag1.res",
+			"slot": "shoulderBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "7111d2c122db3684a841407616f72fa6"
+		}
+	],
+	"version": 1
+}

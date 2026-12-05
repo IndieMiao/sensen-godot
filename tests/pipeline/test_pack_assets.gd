@@ -64,3 +64,36 @@ func test_every_pack_part_loads_with_a_colour_texture_from_its_pack() -> void:
 					if tex:
 						assert_bool(tex.resource_path.begins_with(dir + "/source/")).override_failure_message(
 							"%s: %s" % [p.id, tex.resource_path]).is_true()
+
+## SEN-C-457 第三批：自带骨骼的挂件（配方 tier 1）部件场景里带自己的骨架和一段循环、自动播放的待机动画，动画轨道都指到
+## 这副骨架上的骨骼。第三批里 40 件，其余挂点件没有动画。
+func test_rigged_pack_parts_carry_their_skeleton_and_looping_idle() -> void:
+	var packs := _packs()
+	var rigged := 0
+	for dir in packs:
+		for p in packs[dir].parts:
+			if p.attach != "socket":
+				continue
+			var def := load(str(p.res)) as AvatarPartDef
+			var inst: Node = (def.scene as PackedScene).instantiate()
+			var players := inst.find_children("*", "AnimationPlayer", true, false)
+			if int(p.tier) != 1:
+				assert_array(players).override_failure_message(p.id).is_empty()
+				inst.free()
+				continue
+			rigged += 1
+			assert_int(players.size()).override_failure_message(p.id).is_equal(1)
+			var player := players[0] as AnimationPlayer
+			assert_str(player.autoplay).override_failure_message(p.id).is_equal("idle")
+			var idle := player.get_animation("idle")
+			assert_int(idle.loop_mode).override_failure_message(p.id).is_equal(Animation.LOOP_LINEAR)
+			assert_float(idle.length).override_failure_message(p.id).is_greater(0.5)
+			assert_int(idle.get_track_count()).override_failure_message(p.id).is_greater(0)
+			var skel := inst.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D
+			for t in idle.get_track_count():
+				var path := idle.track_get_path(t)
+				assert_str(String(path.get_concatenated_names())).is_equal(String(skel.name))
+				assert_int(skel.find_bone(String(path.get_concatenated_subnames()))).override_failure_message(
+					"%s: %s" % [p.id, path]).is_not_equal(-1)
+			inst.free()
+	assert_int(rigged).is_equal(40)

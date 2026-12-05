@@ -1,0 +1,208 @@
+{
+	"pack": "skin16",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "backpack7",
+			"offset": {
+				"pos": [
+					0.0,
+					-0.05,
+					0.0
+				],
+				"rot": [
+					0.0,
+					-180.0,
+					-40.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/backpack7.res",
+			"slot": "backpack",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "6cb208d984d76754e805a73eb712700a"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth16",
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/cloth16.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ed367440b0c8e35438bdcf60027818fb"
+		},
+		{
+			"attach": "mesh",
+			"id": "cloth16_1",
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/cloth16_1.res",
+			"slot": "cloth",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "118546569305a284cab68b969b427bf9"
+		},
+		{
+			"attach": "socket",
+			"id": "glass8_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/glass8_1.res",
+			"slot": "glass",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d63fd198038f0ca45b99b59b77f4f812"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat18",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/hairhat18.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "eacbc22fefa40d84fa634fce66ddc288"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat18_1",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/hairhat18_1.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "8e94db8e5b5b1674e8514a91ee8c2c23"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat18_2",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/hairhat18_2.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a325a89134e3c664c9f73ce1e4c49fbf"
+		},
+		{
+			"attach": "socket",
+			"id": "hairhat19",
+			"offset": {
+				"pos": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"rot": [
+					0.0,
+					0.0,
+					0.0
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/hairhat19.res",
+			"slot": "hairHat",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "be78915efe97a384f816050a2cdcb7d2"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes16",
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/shoes16.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "ecdf0443772d2114eb29c7625bfc3cce"
+		},
+		{
+			"attach": "mesh",
+			"id": "shoes16_1",
+			"pack": "skin16",
+			"res": "res://assets/avatar/packs/skin16/parts/shoes16_1.res",
+			"slot": "shoes",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "884b7ebbc4d693547a4e52e96ebf73e3"
+		}
+	],
+	"version": 1
+}

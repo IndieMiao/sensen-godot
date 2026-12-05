@@ -1,0 +1,546 @@
+{
+	"pack": "pocketbag",
+	"parts": [
+		{
+			"attach": "socket",
+			"id": "pocketbag10",
+			"offset": {
+				"pos": [
+					0.001,
+					0.016,
+					-0.171
+				],
+				"rot": [
+					278.38013,
+					-286.29132,
+					-162.60133
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag10.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "0e61c74d68188614ea4ab2ed88e77925"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag11",
+			"offset": {
+				"pos": [
+					0.002,
+					0.046,
+					-0.013
+				],
+				"rot": [
+					287.4332,
+					-277.1218,
+					-170.74586
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag11.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "30ca529b7eab8c54081444b1b68b37a1"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag12",
+			"offset": {
+				"pos": [
+					0.067,
+					-0.003,
+					0.0
+				],
+				"rot": [
+					275.71112,
+					-337.22574,
+					-113.35112
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag12.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "b2433f3c3d663854d8383f60e0320e12"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag13",
+			"offset": {
+				"pos": [
+					0.057,
+					0.142,
+					0.078
+				],
+				"rot": [
+					285.14798,
+					-77.41563,
+					-279.94333
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag13.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "26fa8659642cbad42b7bf8e6c321f99b"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag14",
+			"offset": {
+				"pos": [
+					-0.0625,
+					0.1326,
+					0.1222
+				],
+				"rot": [
+					277.0553,
+					-203.93909,
+					-244.65613
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag14.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d19be39f0d618d543add8e416313060f"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag24",
+			"offset": {
+				"pos": [
+					0.005,
+					0.126,
+					-0.13
+				],
+				"rot": [
+					281.05563,
+					-348.5714,
+					-89.01979
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag24.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "a862db62751828b429289f9883de08df"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag25",
+			"offset": {
+				"pos": [
+					0.005,
+					0.138,
+					-0.148
+				],
+				"rot": [
+					281.05563,
+					-348.5714,
+					-89.01979
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag25.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "fbede2a3f53d4f741b0c5d100d3d901a"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag26",
+			"offset": {
+				"pos": [
+					0.004,
+					0.098,
+					-0.14
+				],
+				"rot": [
+					294.5767,
+					-201.02179,
+					-243.77312
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag26.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "e8cad9a515e7f4c429b3c73792d30a1b"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag27",
+			"offset": {
+				"pos": [
+					-0.071,
+					0.113,
+					-0.132
+				],
+				"rot": [
+					297.08585,
+					-197.91359,
+					-250.48907
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag27.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "289a7cd289c01ce4fa02948d628c35fc"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag28",
+			"offset": {
+				"pos": [
+					0.004,
+					0.125,
+					-0.126
+				],
+				"rot": [
+					359.36472,
+					-16.642933,
+					-359.90707
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag28.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "d97c68e8ce04ee541a2f3aa49c3698fe"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag29",
+			"offset": {
+				"pos": [
+					0.003,
+					0.048,
+					0.1976
+				],
+				"rot": [
+					336.12268,
+					-178.85083,
+					-336.4194
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag29.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1daa71e4e67f3ea4b88db42215741041"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag30",
+			"offset": {
+				"pos": [
+					-0.036,
+					0.119,
+					0.135
+				],
+				"rot": [
+					286.15677,
+					-328.29623,
+					-111.80938
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag30.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "3d3876dc3a81b0d4caf81f618a0d252e"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag31",
+			"offset": {
+				"pos": [
+					0.005,
+					0.132,
+					-0.123
+				],
+				"rot": [
+					272.48303,
+					-280.08167,
+					-169.20576
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag31.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "c8c9255b17b46fc4a8642428d76526b4"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag7",
+			"offset": {
+				"pos": [
+					0.0058,
+					0.1384,
+					0.0867
+				],
+				"rot": [
+					278.1968,
+					-138.41292,
+					-305.1094
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag7.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 1,
+			"unity_guid": "ba397d7b376c64c499c540d982a20916"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag8",
+			"offset": {
+				"pos": [
+					0.005,
+					0.136,
+					-0.146
+				],
+				"rot": [
+					274.53784,
+					-270.1293,
+					-178.2342
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag8.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "5e6eccbb5d3dee549919b2a5274bbcce"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag8_1",
+			"offset": {
+				"pos": [
+					0.005,
+					0.136,
+					-0.146
+				],
+				"rot": [
+					274.53784,
+					-270.1293,
+					-178.2342
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag8_1.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "f258e8e24e28cb841a642b9f89f5a5b6"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag8_2",
+			"offset": {
+				"pos": [
+					0.005,
+					0.136,
+					-0.146
+				],
+				"rot": [
+					274.53784,
+					-270.1293,
+					-178.2342
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag8_2.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "eccdcaa77e73d094aa94efdc4473d3b5"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag8_3",
+			"offset": {
+				"pos": [
+					0.005,
+					0.136,
+					-0.146
+				],
+				"rot": [
+					274.53784,
+					-270.1293,
+					-178.2342
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag8_3.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1890d91f23c56aa43978456903d18964"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag8_4",
+			"offset": {
+				"pos": [
+					0.005,
+					0.136,
+					-0.146
+				],
+				"rot": [
+					274.53784,
+					-270.1293,
+					-178.2342
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag8_4.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "1e9353302a047c541abfaeb83d1d8825"
+		},
+		{
+			"attach": "socket",
+			"id": "pocketbag9",
+			"offset": {
+				"pos": [
+					0.118,
+					-0.005,
+					0.0
+				],
+				"rot": [
+					275.602,
+					-333.77695,
+					-116.6959
+				],
+				"scale": [
+					1.0,
+					1.0,
+					1.0
+				]
+			},
+			"pack": "pocketbag",
+			"res": "res://assets/avatar/packs/pocketbag/parts/pocketbag9.res",
+			"slot": "pocketBag",
+			"thumb": "",
+			"tier": 0,
+			"unity_guid": "a0aaa213483dd034ea71a0e12d2a685e"
+		}
+	],
+	"version": 1
+}
