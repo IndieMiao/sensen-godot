@@ -145,6 +145,29 @@ func _run() -> void:
 	var after_return: String = page._last_presentation.get("stage")
 	await create_timer(0.5).timeout
 	verify(after_return == "map" and page._last_presentation.get("stage") == "map", "a settled line is not written once the map is back")
+	# C-451: Android keeps 1024 bytes of a log line; every part of a snapshot is its own line under that.
+	var chain: Array = []
+	for level in 9: chain.append("FrameLayout alpha=1.0 transition=1.0 visibility=0 shown=true layer=0")
+	var big := {"stage": "covered_settled", "viewport_transparent": false, "surface_opaque_requested": true,
+		"host": {"state": "ready", "note": "水".repeat(400)},
+		"native": {"godot_composite_alpha": 1.0, "window": {"alpha": 1.0, "dim_amount": 0.0, "dim_behind": false},
+			"godot_view_chain": chain, "surfaces": [{"visibility": 0, "shown": true, "surface_valid": true}]}}
+	var lines: Array[String] = page.presentation_lines(big)
+	verify(lines.all(func(line: String): return line.begins_with("DYNAMIC_MAP_PRESENTATION ") and line.to_utf8_buffer().size() <= 1000), "every presentation line fits Android's 1024-byte log entry")
+	var by_part := {}
+	var pieces := ""
+	for line in lines:
+		var rest := line.trim_prefix("DYNAMIC_MAP_PRESENTATION ")
+		var head := rest.get_slice(" ", 0)
+		if head.contains("/"): pieces += rest.substr(head.length() + 1) # the summary, cut for its length
+		elif rest.begins_with("{"): by_part[""] = JSON.parse_string(rest)
+		else: by_part[head] = JSON.parse_string(rest.substr(head.length() + 1))
+	var summary = JSON.parse_string(pieces)
+	verify(summary is Dictionary and summary.stage == "covered_settled" and summary.host.note.length() == 400 and not summary.has("native"), "a summary too long for one line is cut into pieces that join back")
+	verify(by_part.has("native") and by_part.native.window.dim_amount == 0.0 and by_part.native.stage == "covered_settled" and not by_part.native.has("godot_view_chain"), "the plugin's state, window dim included, is its own line")
+	verify(by_part.has("godot_view_chain") and by_part.godot_view_chain.godot_view_chain.size() == 9 and by_part.has("surfaces"), "the Godot views and the map's surfaces are their own lines")
+	var small: Array[String] = page.presentation_lines({"stage": "map", "native": {}})
+	verify(small.size() == 2 and small[0] == "DYNAMIC_MAP_PRESENTATION {\"stage\":\"map\"}", "a short snapshot keeps the summary line as before")
 	plugin.surface_supported = false
 	var before_missing := router.opened
 	await page._open_host(farm)

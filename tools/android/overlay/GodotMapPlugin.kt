@@ -623,11 +623,8 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
             val view: View = next
             val transition = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) view.transitionAlpha else 1f
             alphas += view.alpha; alphas += transition
-            chain.put(JSONObject().apply {
-                put("view", view.javaClass.simpleName); put("alpha", GodotComposition.rounded(view.alpha))
-                put("transition_alpha", GodotComposition.rounded(transition))
-                put("visibility", view.visibility); put("shown", view.isShown); put("layer_type", view.layerType)
-            })
+            // One short string per level: the whole line has to fit Android's 1024-byte log entry.
+            chain.put(GodotComposition.level(view.javaClass.simpleName, view.alpha, transition, view.visibility, view.isShown, view.layerType))
             next = view.parent as? View
         }
         state.put("godot_view_chain", chain)
@@ -819,6 +816,8 @@ internal object GodotComposition {
     fun product(alphas: List<Float>): Float = alphas.fold(1f) { total, alpha -> total * alpha.coerceIn(0f, 1f) }
     fun dimBehind(flags: Int): Boolean = (flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0
     fun rounded(value: Float): Double = Math.round(value * 1000.0) / 1000.0
+    fun level(view: String, alpha: Float, transition: Float, visibility: Int, shown: Boolean, layerType: Int): String =
+        "$view alpha=${rounded(alpha)} transition=${rounded(transition)} visibility=$visibility shown=$shown layer=$layerType"
 }
 
 
