@@ -16,7 +16,6 @@ extends SceneTree
 ## dots and the step title, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
 ## the row sliding sideways, the last one's seasoning dragged onto the pizza.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
-const Cards = preload("res://scenes/dynamic_farm/pizza_cards.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
 const PARCEL := "p-3512001"
@@ -393,7 +392,7 @@ func _run() -> void:
 	var tipped: Dictionary = store.farm.pizza.last.duplicate(true)
 	tipped.coins = 36
 	tipped.tip = 10
-	var tip_card: Control = Cards.ResultCard.new(360.0, tipped, 8)
+	var tip_card: Control = page.Cards.ResultCard.new(360.0, tipped, 8)
 	var tip_item := _find(tip_card, "Tip")
 	var tip_lines: Array = tip_item.find_children("*", "Label", true, false).map(func(l): return l.text) if tip_item != null else []
 	_check(str(_find(tip_card, "Coins").text) == "+26" and tip_lines == ["Tip +10"] and tip_item.get_parent() == _find(tip_card, "Gains"),
