@@ -184,6 +184,10 @@ func _process_part(recipe: Dictionary):
 			root = _rig_scene(inst, recipe, materials, id)
 		else:
 			root = _build_socket_scene(inst, materials, int(recipe.get("tier", 0)), mesh_name, id)
+			if root != null and not _add_extra_models(root, recipe, id):
+				root.free()
+				inst.free()
+				return null
 		if root == null:
 			if not recipe.get("rig"):   # _rig_scene records its own reason
 				_errors.append("%s: socket FBX 内没有网格" % id)
@@ -214,6 +218,28 @@ func _process_part(recipe: Dictionary):
 	if typeof(recipe.get("offset")) == TYPE_DICTIONARY:
 		entry["offset"] = recipe.offset
 	return entry
+
+## SEN-C-461：Unity 预制体里还嵌着别的模型时（skin87 hairHat100 是头发加一圈水晶），配方的 "extra_models" 每个
+## {fbx, materials} 的网格也烘进同一个 SocketPart，和主模型同一个坐标系（各自 FBX 的根）。加载失败记错误。
+func _add_extra_models(root: Node3D, recipe: Dictionary, id: String) -> bool:
+	for extra in recipe.get("extra_models", []):
+		var scene_res = load(String(extra.fbx))
+		if not (scene_res is PackedScene):
+			_errors.append("%s: 附带模型 FBX 未导入或加载失败 %s" % [id, extra.fbx])
+			return false
+		var inst := (scene_res as PackedScene).instantiate()
+		var part := _build_socket_scene(inst, _build_materials(extra), 0, "", id)
+		inst.free()
+		if part == null:
+			_errors.append("%s: 附带模型里没有网格 %s" % [id, extra.fbx])
+			return false
+		for mi in part.get_children():
+			mi.owner = null
+			part.remove_child(mi)
+			root.add_child(mi)
+			mi.owner = root
+		part.free()
+	return true
 
 ## SEN-C-460：挂件上的粒子特效（配方的 "fx"，tools/unity_export/particles.py）放在 SocketPart 下，和网格同一个坐标系
 ## （FBX 根）。一个发射器都搭不出来时记错误。

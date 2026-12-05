@@ -391,6 +391,9 @@ class Batch:
         animator = prefab_has_animator(text)
         if not info["skinned"] and not animator:
             return fbx, None
+        if ov.get("extra_models"):
+            # 几个模型拼成的挂件（SEN-C-461，skin87 hairHat100）：各自的骨架对不到一段待机动画，按静态挂件转。
+            return fbx, {"anim": None, "result": "static", "notes": ["overrides.json 指定了附带模型，按静态挂件转"]}
         notes = []
         norm = lambda s: re.sub(r"\d+", lambda d: str(int(d.group(0))), s.lower())
         if not info["skinned"] and "fbx" not in ov:
@@ -404,7 +407,7 @@ class Batch:
                     break
         if "ParticleSystem:" in text:
             notes.append("预制体上的粒子特效另做（见 fx.csv）" if self.fx else "预制体上的粒子特效不做（第四批）")
-        if info["materials"] > 1:
+        if info["materials"] > 1 and "surfaces" not in ov:
             notes.append(f"模型有 {info['materials']} 个材质，管线一件只配一个")
         if not info["skinned"]:
             notes.append("模型没有蒙皮骨骼，待机动画不做，按静态挂件转")
@@ -562,10 +565,19 @@ class Batch:
             shader = dict(shader, material_status=status,
                           material_notes=shader["material_notes"] + ["overrides.json 指定双面"])
             report.warn(f"{pid}: overrides.json 指定双面")
+        mats, extra, notes = self._more_materials(ov, entry, pak, slot, i["part_name"], pid, report)
+        if notes:
+            shader = dict(shader, material_notes=shader["material_notes"] + notes)
+        if extra and (i["attach"] != "socket" or (rig or {}).get("anim")):
+            row.update(status="error", reason="extra_models 只给静态挂件用")
+            report.error(f"{pid}: overrides.json 的 extra_models 只给静态挂件用")
+            return None
         recipe = {"id": pid, "slot": slot, "attach": i["attach"], "tier": 0, "pack": pack,
                   "unity_guid": i["guid"], "offset": None, "thumb_src": None, "fbx": fbx, "src_files": [],
                   "mesh_name": ov.get("mesh_name", i.get("mesh_name")) if i["attach"] == "mesh" else None,
-                  "materials": [entry]}
+                  "materials": mats}
+        if extra:
+            recipe["extra_models"] = extra
         if i["attach"] == "socket":
             mb = i["mb"]
             # 挂点骨骼认不准时（肩包挂点的父骨骼在快照里对不上，SEN-C-456 第 3 节），按原偏移会陷进身体的部件
@@ -588,6 +600,47 @@ class Batch:
                    prefab=self.rel(prefab) if prefab else None,
                    albedo_ties=[self.rel(t) for t in ties], material_ties=[self.rel(t) for t in mat_ties], **shader)
         return recipe
+
+    # ---- 多材质、组合模型（SEN-C-461） ----
+    def _more_materials(self, ov: dict, entry: dict, pak: Path, slot: str, part_name: str, pid: str,
+                        report: parts.Report):
+        """overrides.json 看图后指定的另几块面和附带模型，返回 (材质列表, 附带模型列表或 None, 结果行说明)：
+
+        - "surfaces"：按 Godot 导入后的面序，每块面一个材质，null 是这件按文件名认出的那个（entry）。Unity 部件定义里
+          的材质编号对不上文件（.meta 加密），哪块面用哪个材质、哪张贴图要看图认。没写时整件只配 entry（同前三批）。
+        - "extra_models"：Unity 预制体里还嵌着别的模型（skin87 的 hairHat100 预制体是头发加一圈水晶），每个
+          {"fbx", "surfaces"} 跟着这件部件一起摆在 FBX 根的坐标系里，只给静态挂件用。
+
+        每块面的写法 {"material", "albedo", "slot", "part_name", "blend", "double_sided"}：slot、part_name 用来按文件名找
+        ORM 和效果贴图，缺省同这件部件。"""
+        path = lambda v: parts._resolve_override_path(v, self.root)
+        notes = []
+
+        def surface(spec, label):
+            if spec is None:
+                return entry
+            mat = path(spec["material"]) if spec.get("material") else None
+            e = {"albedo": path(spec["albedo"]), "ao": None, "floats": materials.extract_floats(mat) if mat else {}}
+            s, n = spec.get("slot", slot), spec.get("part_name", part_name)
+            shader = self._material_effects(e, mat, self.part_dir(pak, n), s, n, pak, pid, report)
+            if spec.get("blend"):
+                e["blend"] = spec["blend"]
+            if spec.get("double_sided"):
+                e["double_sided"] = True
+            notes.append(f"{label}按 overrides.json：{mat.name if mat else '没有材质'}、{Path(e['albedo']).name}"
+                         f"（{shader['shader'] or '主着色器'}）")
+            return e
+
+        mats = [surface(s, f"第 {k} 块面") for k, s in enumerate(ov.get("surfaces") or [None])]
+        extra = None
+        if ov.get("extra_models"):
+            extra = [{"fbx": path(m["fbx"]),
+                      "materials": [surface(s, f"附带模型 {Path(m['fbx']).name} 第 {k} 块面")
+                                    for k, s in enumerate(m["surfaces"])]}
+                     for m in ov["extra_models"]]
+        if ov.get("surfaces") or extra:
+            report.warn(f"{pid}: 多材质按 overrides.json：" + "；".join(notes))
+        return mats, extra, notes
 
     # ---- 粒子特效（SEN-C-460） ----
     def _fx(self, pak: Path, prefab: Path, pid: str, row: dict, report: parts.Report) -> dict:

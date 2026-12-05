@@ -1,0 +1,56 @@
+[gd_scene format=3]
+
+[ext_resource type="Shader" path="res://modules/avatar/shaders/avatar_fx_particle_mix.gdshader" id="1_aiamd"]
+[ext_resource type="Texture2D" path="res://assets/avatar/packs/skin29/source/AvatarPaks/skin29/art/T_shizi.png" id="2_3dilb"]
+
+[sub_resource type="Gradient" id="Gradient_nnd76"]
+offsets = PackedFloat32Array(0, 0.1, 0.7324, 0.8, 1)
+colors = PackedColorArray(1, 1, 1, 0, 1, 0.9044, 0.8635, 0.9999, 1, 0.2997, 0, 1, 1, 0.2997, 0, 1, 1, 0.2997, 0, 0)
+
+[sub_resource type="GradientTexture1D" id="GradientTexture1D_1ep78"]
+gradient = SubResource("Gradient_nnd76")
+
+[sub_resource type="ParticleProcessMaterial" id="ParticleProcessMaterial_nen60"]
+lifetime_randomness = 0.5
+emission_shape = 6
+emission_ring_axis = Vector3(0, 0, 1)
+emission_ring_height = 0.0
+emission_ring_radius = 0.35
+emission_ring_inner_radius = 0.35
+emission_ring_cone_angle = 90.0
+direction = Vector3(0, 0, 1)
+spread = 0.0
+initial_velocity_min = 0.4
+initial_velocity_max = 0.7
+gravity = Vector3(0, 0, 0)
+scale_min = 0.01
+scale_max = 0.03
+color_ramp = SubResource("GradientTexture1D_1ep78")
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_hwqjr"]
+render_priority = 0
+shader = ExtResource("1_aiamd")
+shader_parameter/fx_tex = ExtResource("2_3dilb")
+shader_parameter/fx_color = Color(0.9254902, 0.40321815, 0.08235295, 1)
+shader_parameter/fx_intensity = 35.37
+shader_parameter/alpha_from_red = false
+shader_parameter/color_from_texture = true
+shader_parameter/vertex_color_power = 2
+shader_parameter/facing = 0
+shader_parameter/anim_h_frames = null
+shader_parameter/anim_v_frames = null
+
+[sub_resource type="QuadMesh" id="QuadMesh_gxf7i"]
+material = SubResource("ShaderMaterial_hwqjr")
+
+[node name="SocketPart" type="Node3D" unique_id=1246091314]
+
+[node name="PS_shizi (1)" type="GPUParticles3D" parent="." unique_id=229163198]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0.833, 0)
+cast_shadow = 0
+amount = 4
+lifetime = 2.0
+preprocess = 2.0
+visibility_aabb = AABB(-1.78, -1.78, -1.78, 3.56, 3.56, 3.56)
+process_material = SubResource("ParticleProcessMaterial_nen60")
+draw_pass_1 = SubResource("QuadMesh_gxf7i")

@@ -163,6 +163,30 @@ def test_override_double_sided(tmp_path):
     assert "double_sided" not in recipes["hairhat5_2"]["materials"][0]
 
 
+def test_override_surfaces_and_extra_models(tmp_path):
+    # SEN-C-461：多材质件按 overrides 每块面配材质（null 是按文件名认出的那个）；挂点件可带附带模型，按静态挂件转
+    snapshot(tmp_path)
+    skin = f"{batch.CHAR}/AvatarPaks/skin07/skin07"
+    recipes, rows, report = rows_by_id(tmp_path, ["skin07"], {
+        "cloth7": {"surfaces": [{"albedo": f"{skin}/T_skin07_cloth_1_D.png", "blend": "alpha"}, None]},
+        "hairhat5": {"extra_models": [{"fbx": f"{skin}/SK_backpack9.fbx",
+                                       "surfaces": [{"albedo": f"{skin}/T_skin07_shoes_D 1.png"}]}]}})
+    mats = recipes["cloth7"]["materials"]
+    assert len(mats) == 2 and Path(mats[0]["albedo"]).name == "T_skin07_cloth_1_D.png" and mats[0]["blend"] == "alpha"
+    assert mats[1]["albedo"].name == "T_skin07_cloth_D.png" and "blend" not in mats[1]
+    assert "第 0 块面按 overrides.json：没有材质、T_skin07_cloth_1_D.png（主着色器）" in rows["cloth7"]["material_notes"]
+    assert len(recipes["shoes7"]["materials"]) == 1 and "extra_models" not in recipes["shoes7"]
+    extra = recipes["hairhat5"]["extra_models"]
+    assert [Path(e["fbx"]).name for e in extra] == ["SK_backpack9.fbx"]
+    assert Path(extra[0]["materials"][0]["albedo"]).name == "T_skin07_shoes_D 1.png"
+    assert len(recipes["hairhat5"]["materials"]) == 1 and "extra_models" not in recipes["hairhat5_2"]
+    assert any(w.startswith("hairhat5: 多材质按 overrides.json：附带模型 SK_backpack9.fbx") for w in report.warnings)
+    # 附带模型只给挂点件
+    _, rows, report = rows_by_id(tmp_path, ["skin07"], {"cloth7": {"extra_models": [
+        {"fbx": f"{skin}/SK_backpack9.fbx", "surfaces": [None]}]}})
+    assert rows["cloth7"]["status"] == "error" and any("extra_models 只给静态挂件用" in e for e in report.errors)
+
+
 def test_override_moves_a_socket_part(tmp_path):
     # SEN-C-457：挂点件的位置可在 overrides 里按 Unity 坐标改写，旋转照旧取 ap_*.asset；报告里记一笔
     snapshot(tmp_path)

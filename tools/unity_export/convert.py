@@ -1,4 +1,4 @@
-import argparse, csv, hashlib, json, os, re, shutil, stat, sys
+import argparse, csv, hashlib, json, os, re, shutil, stat, subprocess, sys
 from pathlib import Path
 import addressables, batch as batch_mod, fx_textures, naming, parts as parts_mod
 
@@ -39,6 +39,10 @@ def main():
 
     unity_root = Path(args.unity_root).resolve()
     godot_root = Path(args.godot_root).resolve()
+    if args.private_dir:
+        problem = private_dir_problem(args.private_dir, godot_root)
+        if problem:
+            sys.exit(f"--private-dir {args.private_dir}: {problem}")
     out_dir = Path(args.out); out_dir.mkdir(parents=True, exist_ok=True)
     if args.batch:
         overrides = json.loads(Path(args.overrides).read_text(encoding="utf-8"))
@@ -58,11 +62,19 @@ def main():
     registry = naming.SlugRegistry()
     _ = addressables.load_guid_table(unity_root)  # 一期保留备用（overrides/约定已覆盖样例）；全量迁移时启用
     recipes, guid_rows = [], []
+    # 样例转换不拷付费素材（Q-684）：_private 匹配到的源文件记错误，要转就走 --batch 和 --private-dir（SEN-C-461）。
+    private = PrivateFiles(overrides.get("_private"), godot_root, None, report)
+
+    def stage(src, part_id, name=None):
+        if private.matches_source(Path(src), unity_root):
+            report.error(f"{part_id}: 用到付费素材（{private.reason}），样例转换不拷，改用 --batch 和 --private-dir")
+            return ""
+        return _stage(src, godot_root, part_id, report, name)
 
     base_dir = unity_root / "Assets/_Gensen/Characters/BaseCharacter"
     base_fbx = base_dir / "Models/SK_DtBase.fbx"
-    base = {"fbx": _stage(base_fbx, godot_root, "base", report),
-            "anim_fbx": {k: _stage(base_dir / f"Animations/{v}", godot_root, "base", report)
+    base = {"fbx": stage(base_fbx, "base"),
+            "anim_fbx": {k: stage(base_dir / f"Animations/{v}", "base")
                          for k, v in {"idle": "dt@idle02.fbx", "walk": "dt@walk01.fbx", "run": "dt@run01.fbx"}.items()}}
 
     # 基础部件的 FBX/贴图不在部件目录约定内（Models/ 与 Texture/）：用 build_recipe 的 forced
@@ -86,13 +98,13 @@ def main():
         sid = r["id"]
         # albedo_as：贴图落进 source/<id>/ 时用的文件名（如去掉 Unity 重名后缀里的空格 "…_D 2.png"）。
         albedo_as = (overrides.get(sid) or {}).get("albedo_as")
-        r["fbx"] = _stage(Path(r["fbx"]), godot_root, sid, report)
+        r["fbx"] = stage(Path(r["fbx"]), sid)
         for m in r["materials"]:
             # res:// 直通值（overrides 指向仓库内资产）不拷贝、原样进 recipe
             m["albedo"] = m["albedo"] if str(m["albedo"]).startswith("res://") \
-                else (_stage(m["albedo"], godot_root, sid, report, albedo_as) if m["albedo"] else None)
+                else (stage(m["albedo"], sid, albedo_as) if m["albedo"] else None)
             m["ao"] = m["ao"] if str(m["ao"]).startswith("res://") \
-                else (_stage(m["ao"], godot_root, sid, report) if m["ao"] else None)
+                else (stage(m["ao"], sid) if m["ao"] else None)
         # 样例里写了 "id" 的 NPC 变体和原件共用同一个 unity_guid：以后按 guid 反查部件时要排除 npc_only 的 id。
         guid_rows.append((r["unity_guid"], sid))
 
@@ -143,7 +155,9 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
         r["fbx"] = dst(r["fbx"])
         if r.get("anim_fbx"):
             r["anim_fbx"] = dst(r["anim_fbx"])
-        for m in r["materials"]:
+        for extra in r.get("extra_models") or []:
+            extra["fbx"] = dst(extra["fbx"])
+        for m in r["materials"] + [m for e in r.get("extra_models") or [] for m in e["materials"]]:
             for k in ("albedo", "ao"):
                 if m[k] and not str(m[k]).startswith("res://"):
                     m[k] = dst(m[k])
@@ -203,16 +217,38 @@ def write_fx_report(rows: list, path: Path) -> None:
                 w.writerow([r["pak"], r["id"], r["fx_prefab"], r["fx"], "；".join(r.get("fx_notes") or [])])
 
 
-PRIVATE_MANIFEST = "assets/avatar/packs/private_files.json"
+PRIVATE_MANIFEST = "tools/android/private_files.json"   # 不放在按需目录里：那里每个文件都得属于一个包（SEN-C-461）
+
+
+def private_dir_problem(given: str, godot_root: Path):
+    """--private-dir 要和 build_resource_packs.sh 一样（SEN-C-461）：写绝对路径、目录已存在、不在任何 Git 仓库里，
+    也不在要写的工程里（隔离副本不是仓库）。没问题返回 None。"""
+    path = Path(given)
+    if not path.is_absolute():
+        return "要写绝对路径"
+    if not path.is_dir():
+        return "目录不存在"
+    real = path.resolve()
+    if real == godot_root or godot_root in real.parents:
+        return "在要写的工程里"
+    try:
+        inside = subprocess.run(["git", "-C", str(real), "rev-parse", "--git-dir"],
+                                capture_output=True).returncode == 0
+    except OSError:
+        return "没有 git，核对不了是不是在仓库里"
+    return "在 Git 仓库里" if inside else None
 
 
 class PrivateFiles:
-    """不进公开仓库的付费素材（Q-684：skin30 的 Cartoon FX Remaster 贴图，SEN-C-460）。overrides.json 的 "_private"：
+    """不进公开仓库的付费素材（Q-684：skin30 的付费特效贴图，SEN-C-460）。overrides.json 的 "_private"：
     {"dirs": [包目录], "patterns": [文件名正则], "reason": 出处}。匹配到的源文件：
-    - 仓库里同目录放一张自制的占位图，文件名 private_<原文件 SHA-256 前 8 位><扩展名>（不带原名），测试和预览照常能载；
+    - 仓库里同目录放一张自制的占位图（柔光点，png 或 tga 照原扩展名），文件名 private_<原文件 SHA-256 前 8 位><扩展名>
+      （不带原名），测试和预览照常能载；
     - 原文件拷到 --private-dir 下同一个仓库相对路径（没给就不拷，记一条错误：这一包出不了正式包）；
-    - assets/avatar/packs/private_files.json 记下路径、原文件 SHA-256 和字节数，build_resource_packs.sh --private-dir
-      出包时核对后换回原文件。"""
+    - tools/android/private_files.json 记下路径、包目录、原文件 SHA-256 和字节数，不记原文件名（SEN-C-461），
+      build_resource_packs.sh --private-dir 出包时核对后换回原文件。"""
+
+    PLACEHOLDERS = {".png": fx_textures.png, ".tga": fx_textures.tga}
 
     def __init__(self, cfg: dict, godot_root: Path, private_dir: Path, report):
         cfg = cfg or {}
@@ -227,16 +263,24 @@ class PrivateFiles:
         pak = parts[1] if len(parts) > 2 and parts[0] == "AvatarPaks" else parts[0]
         return pak in self.dirs and any(p.search(rel_char.name) for p in self.patterns)
 
+    def matches_source(self, src: Path, unity_root: Path) -> bool:
+        """快照里的源文件（绝对路径）是不是付费素材；不在 Characters 下的不是。"""
+        try:
+            return self.matches(Path(src).resolve().relative_to(unity_root / batch_mod.CHAR))
+        except ValueError:
+            return False
+
     def stage(self, src: Path, rel: Path, source: Path) -> str:
+        write = self.PLACEHOLDERS.get(src.suffix.lower())
+        if write is None:
+            self.report.error(f"{source.parent}: 付费素材的占位图只做了 png 和 tga，{src.suffix} 要另做")
+            return ""
         data = src.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         rel = rel.parent / f"private_{digest[:8]}{src.suffix.lower()}"
         dst = self.root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        if src.suffix.lower() != ".png":
-            self.report.error(f"{source}: 付费素材只认 png（占位图是 png），{src.suffix} 要另做")
-            return ""
-        fx_textures.png(dst, 64, 64, fx_textures.dot())
+        write(dst, 64, 64, fx_textures.dot())
         import_path = dst.parent / (dst.name + ".import")
         if not import_path.exists():
             import_path.write_text(_PNG_IMPORT_PRESET, encoding="utf-8")
@@ -245,15 +289,15 @@ class PrivateFiles:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(data)
         else:
-            self.report.error(f"{source}: 是付费素材（{self.reason}），没给 --private-dir，原文件没存下，这一包出不了正式包")
-        self.entries[rel.as_posix()] = {"sha256": digest, "bytes": len(data), "source": source.as_posix(),
-                                        "reason": self.reason}
+            self.report.error(f"{rel}: 是付费素材（{self.reason}），没给 --private-dir，原文件没存下，这一包出不了正式包")
+        self.entries[rel.as_posix()] = {"sha256": digest, "bytes": len(data), "pack": rel.parts[3]}
         return "res://" + rel.as_posix()
 
     def write(self) -> None:
         if not self.entries:
             return
         path = self.root / PRIVATE_MANIFEST
+        path.parent.mkdir(parents=True, exist_ok=True)
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"version": 1, "files": {}}
         old["files"].update(self.entries)
         old["files"] = dict(sorted(old["files"].items()))
