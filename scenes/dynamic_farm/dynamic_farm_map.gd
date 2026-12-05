@@ -259,6 +259,11 @@ var _leaving := false
 var _opening := false
 var _suspended := false
 var _presentation_epoch := 0
+## C-451: the longest presentation JSON on one line, under Android's 1024-byte log entry with its prefix.
+const PRESENTATION_LINE_BYTES := 960
+## C-451: a covered map writes its presentation line again this long after, once the 3D scene has settled.
+var _presentation_settle_s := 2.0
+var _last_presentation: Dictionary = {}
 var _surface_opaque_requested := false
 var _restoring := false # Reloading the saved account before the first ownership read.
 var _framed_home := "" # Parcel the camera was moved to automatically; "" until the home is framed.
@@ -1531,8 +1536,11 @@ func _restore_surface_mode() -> void:
 		_bridge.set_godot_surface_opaque(false)
 	_surface_opaque_requested = false
 
-func _record_presentation(stage: String, epoch: int) -> void:
+func _record_presentation(stage: String, epoch: int, settle := 0.0) -> void:
 	if _bridge == null: return
+	if settle > 0.0:
+		await get_tree().create_timer(settle).timeout
+		if not is_inside_tree() or epoch != _presentation_epoch or _bridge == null: return
 	_bridge.map_visibility_state() # Ask UI thread to refresh; its old return value is not an ACK.
 	await get_tree().create_timer(0.2).timeout
 	if not is_inside_tree() or epoch != _presentation_epoch: return
@@ -1544,7 +1552,38 @@ func _record_presentation(stage: String, epoch: int) -> void:
 	var top = router.top_instance() if router != null else null
 	if is_instance_valid(top) and top.has_method("presentation_state"): state["host"] = top.presentation_state()
 	# No parcel, player, credential or coordinates. Snapshot freshness is sample_uptime_ms, not a frame guarantee.
-	print("DYNAMIC_MAP_PRESENTATION ", JSON.stringify(state))
+	_last_presentation = state
+	for line in presentation_lines(state): print(line)
+	# C-451: a dim that stays under the 3D scene (C-450) shows in this later line, not in the one taken mid-switch.
+	if stage in ["covered", "covered_foreground"]: _record_presentation(stage + "_settled", epoch, _presentation_settle_s)
+
+## C-451: Android keeps only the first 1024 bytes of a log line, so a snapshot is written as several lines, each a whole
+## JSON object with its stage: the summary, then `native` (the plugin's state), `godot_view_chain` (the Godot picture's
+## views up to the window) and `surfaces` (the map's). A part still too long goes out in numbered pieces.
+static func presentation_lines(state: Dictionary) -> Array[String]:
+	var stage = state.get("stage")
+	var summary := state.duplicate(); summary.erase("native")
+	var native: Dictionary = state.get("native", {}).duplicate()
+	var parts := [["", summary], ["native", native]]
+	for key in ["godot_view_chain", "surfaces"]:
+		if native.has(key):
+			parts.append([key, {"stage": stage, key: native[key]}]); native.erase(key)
+	native["stage"] = stage
+	var lines: Array[String] = []
+	for part in parts:
+		var prefix: String = "DYNAMIC_MAP_PRESENTATION " + ("" if part[0] == "" else part[0] + " ")
+		var text := JSON.stringify(part[1])
+		if text.to_utf8_buffer().size() <= PRESENTATION_LINE_BYTES:
+			lines.append(prefix + text); continue
+		var pieces: Array[String] = [""]
+		var bytes := 0
+		for character in text:
+			var size := character.to_utf8_buffer().size()
+			if bytes + size > PRESENTATION_LINE_BYTES - 16: pieces.append(""); bytes = 0
+			pieces[-1] += character; bytes += size
+		for index in pieces.size():
+			lines.append("%s%d/%d %s" % [prefix, index + 1, pieces.size(), pieces[index]])
+	return lines
 
 func _leave() -> void:
 	if _leaving or _opening: return
