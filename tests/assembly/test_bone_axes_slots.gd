@@ -28,3 +28,11 @@ func test_socket_frames() -> void:
 		var model := skel.get_bone_global_rest(bone).basis.orthonormalized() * frame.basis
 		assert_vector(model.get_euler()).override_failure_message(String(slot)).is_equal_approx(Vector3.ZERO, Vector3.ONE * 0.001)
 	rig.free()
+
+## SEN-C-456：Unity 里 shoudlerBag_socket 的父节点和 backpack_socket（Chest_M）不是同一根骨骼。肩包挂点件全在第三批，
+## 挂在 Chest_M 时 6 件里 4 件陷进胸口；挂在 Neck_M（和 Chest_M 同轴向，高 0.19 m）时猫、鸟、提袋都落在肩上。
+func test_shoulder_bag_socket_is_the_neck_bone() -> void:
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	assert_str(table.slot(&"shoulderBag").attach_bone).is_equal("Neck_M")
+	assert_str(table.slot(&"backpack").attach_bone).is_equal("Chest_M")
+	assert_str(table.slot(&"messengerBag").attach_bone).is_equal("Chest_M")

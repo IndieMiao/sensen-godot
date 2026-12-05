@@ -123,6 +123,8 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
                                     Path(batch_mod.PACKS_DIR) / r["pack"] / "source" / pack_source_rel(Path(src).relative_to(char)),
                                     report)
         r["fbx"] = dst(r["fbx"])
+        if r.get("anim_fbx"):
+            r["anim_fbx"] = dst(r["anim_fbx"])
         for m in r["materials"]:
             for k in ("albedo", "ao"):
                 if m[k] and not str(m[k]).startswith("res://"):
@@ -133,6 +135,7 @@ def _convert_batch(unity_root: Path, godot_root: Path, spec: dict, overrides: di
     with (out_dir / "guid_map.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f); w.writerow(["unity_guid", "part_id"]); w.writerows((r["unity_guid"], r["id"]) for r in recipes)
     write_material_report(rows, out_dir / "materials.csv")
+    write_rig_report(rows, out_dir / "rigs.csv")
     rpt = ["ERROR: " + e for e in report.errors] + ["WARN: " + w for w in report.warnings]
     (out_dir / "report.txt").write_text("\n".join(rpt) or "clean", encoding="utf-8")
     print("\n".join(rpt) or "clean")
@@ -152,6 +155,18 @@ def write_material_report(rows: list, path: Path) -> None:
             w.writerow([r["pak"], r["id"], r.get("material") or "", r.get("shader") or "",
                         MATERIAL_STATUS.get(r.get("material_status"), r.get("material_status") or ""),
                         "；".join(r.get("material_notes") or [])])
+
+RIG_RESULT = {"animated": "带骨架和待机动画", "static": "按静态挂件转"}
+
+def write_rig_report(rows: list, path: Path) -> None:
+    """自带骨骼和待机动画的挂件（SEN-C-456）：用的模型、待机动画和结果。"""
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["unity_dir", "part_id", "model", "anim", "result", "notes"])
+        for r in rows:
+            if r.get("status") == "ok" and r.get("rig"):
+                w.writerow([r["pak"], r["id"], r["fbx"], r.get("anim") or "", RIG_RESULT.get(r["rig"], r["rig"]),
+                            "；".join(r.get("rig_notes") or [])])
 
 def pack_source_rel(rel: Path) -> Path:
     """包内源文件的相对路径：名为 Textures（任意大小写）的目录一律写成小写 textures。

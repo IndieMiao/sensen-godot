@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "name": "第三批候选（SEN-C-456 按 SEN-C-420 第 7 节列出：自带骨骼的挂件所在目录，不含第四批 skin29、30、45、87、88；最终清单由 SEN-C-457 定）",
+  "dirs": ["prop01", "pocketBag", "shouderBag",
+           "skin15", "skin16", "skin18", "skin32", "skin39", "skin40", "skin43", "skin44", "skin65", "skin66", "skin69",
+           "skin70", "skin77", "skin78", "skin79", "skin93"]
+}

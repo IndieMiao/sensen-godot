@@ -41,7 +41,7 @@ default_part = "shoes0"
 [sub_resource type="Resource" id="s06"]
 script = ExtResource("2")
 slot_name = &"shoulderBag"
-attach_bone = "Chest_M"
+attach_bone = "Neck_M"
 required = false
 default_part = ""
 bone_axes = true

@@ -2,12 +2,16 @@ class_name RigActivity
 extends Node
 ## 角色活动度三档控制：按屏幕可见性+相机距离节流动画/粒子。
 ## 挂在 AvatarRig 下；rig 上所有 AnimationPlayer/GPUParticles3D 的播放权归本节点。
+## socket 部件自带的动画（T1：挂件的待机动画，SEN-C-456）ACTIVE 每帧更新；REDUCED 降到每秒 reduced_anim_fps 次；
+## SLEEP 停住。角色自己的动画 REDUCED 照常播，SLEEP 停住。
 
 enum Level { ACTIVE, REDUCED, SLEEP }
 
 @export var reduced_distance := 8.0
 @export var sleep_distance := 16.0
 @export var check_interval := 0.25
+## REDUCED 档挂件动画每秒更新几次；0 表示这一档也停住。
+@export var reduced_anim_fps := 10.0
 
 signal level_changed(level: int)
 
@@ -15,6 +19,9 @@ var current_level: int = Level.ACTIVE
 var _accum := 0.0
 var _applied_once := false
 var _notifier: VisibleOnScreenNotifier3D
+## REDUCED 档由本节点手动推进的挂件动画，和攒下的时间。
+var _stepped: Array[AnimationPlayer] = []
+var _step_accum := 0.0
 
 func _ready() -> void:
 	var rig := get_parent() as Node3D
@@ -29,6 +36,7 @@ func _ready() -> void:
 		rig.config_applied.connect(func(_c): apply_level(current_level))
 
 func _process(delta: float) -> void:
+	step_reduced(delta)
 	_accum += delta
 	if _accum < check_interval:
 		return
@@ -55,6 +63,7 @@ func level_for(distance: float, on_screen: bool) -> int:
 func apply_level(level: int) -> void:
 	_applied_once = true
 	current_level = level
+	_stepped.clear()
 	var rig := get_parent()
 	var main_player := rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	if main_player:
@@ -62,17 +71,39 @@ func apply_level(level: int) -> void:
 	_apply_recursive(rig, level)
 	level_changed.emit(level)
 
+## REDUCED 档：攒够 1/reduced_anim_fps 秒才把挂件动画一次推进攒下的时间，动作快慢不变，只是更新得少。
+func step_reduced(delta: float) -> void:
+	if _stepped.is_empty():
+		return
+	_step_accum += delta
+	# 留 1 毫秒余量：60 帧/秒时 6 帧攒出的 0.09999… 秒也算够了 1/10 秒，不然要等第 7 帧。
+	if _step_accum < 1.0 / reduced_anim_fps - 0.001:
+		return
+	for p in _stepped:
+		if is_instance_valid(p):
+			p.advance(_step_accum)
+	_step_accum = 0.0
+
 func _apply_recursive(node: Node, level: int) -> void:
 	for c in node.get_children():
 		if c == self:
 			continue
 		if c is AnimationPlayer and c.get_parent() != get_parent():
-			# socket 部件内的 T1 动画：仅 ACTIVE 时播放
-			(c as AnimationPlayer).playback_active = (level == Level.ACTIVE)
-			if level == Level.ACTIVE and not (c as AnimationPlayer).is_playing():
-				var list := (c as AnimationPlayer).get_animation_list()
-				if list.size() > 0:
-					(c as AnimationPlayer).play(list[0])
+			_apply_part_player(c as AnimationPlayer, level)
 		elif c is GPUParticles3D:
 			(c as GPUParticles3D).emitting = (level == Level.ACTIVE)
 		_apply_recursive(c, level)
+
+func _apply_part_player(p: AnimationPlayer, level: int) -> void:
+	var moving := level == Level.ACTIVE or (level == Level.REDUCED and reduced_anim_fps > 0.0)
+	p.playback_active = moving
+	p.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL if level == Level.REDUCED \
+		else AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_IDLE
+	if not moving:
+		return
+	if not p.is_playing():
+		var list := p.get_animation_list()
+		if list.size() > 0:
+			p.play(list[0])
+	if level == Level.REDUCED:
+		_stepped.append(p)

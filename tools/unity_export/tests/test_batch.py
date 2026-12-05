@@ -167,3 +167,121 @@ def test_pack_source_textures_dir_is_lowercase():
     assert convert.pack_source_rel(Path("AvatarPaks/skin01/skin01/T_skin01_cloth_D.png")) == \
         Path("AvatarPaks/skin01/skin01/T_skin01_cloth_D.png")
     assert convert.pack_source_rel(Path("A/TEXTURES/x/SK_Textures.fbx")) == Path("A/textures/x/SK_Textures.fbx")
+
+
+BACKPACK = 8
+
+
+def rig_fbx(path: Path, meshes=(), limbs=(), skinned=False, animated=False, materials=1):
+    """够 fbx_info 读的“FBX”：Model 节点（网格、骨骼）、蒙皮 Cluster、动画曲线、材质（SEN-C-456）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = b"".join(b"\x00\x10" + m.encode() + b"\x00\x01Model\x05\x00\x00\x00Mesh" for m in meshes)
+    body += b"".join(b"\x00\x10" + j.encode() + b"\x00\x01Model\x08\x00\x00\x00LimbNode" for j in limbs)
+    body += b"\x00\x10skin\x00\x01SubDeformerS\x07\x00\x00\x00Cluster" if skinned else b""
+    body += b"\x00\x10\x00\x01AnimCurveS\x00\x00\x00\x00" if animated else b""
+    body += b"".join(b"\x00\x10mat%d\x00\x01Material" % k for k in range(materials if meshes else 0))
+    path.write_bytes(b"Kaydara FBX Binary  \x00" + body)
+
+
+def test_fbx_info_reads_bones_skin_and_animation(tmp_path):
+    rig_fbx(tmp_path / "SK_a.fbx", ["backpack01_mod"], ["root_jnt", "tail_jnt"], skinned=True, materials=2)
+    rig_fbx(tmp_path / "AS_a.fbx", [], ["root_jnt"], animated=True)
+    sk, anim = batch.fbx_info(tmp_path / "SK_a.fbx"), batch.fbx_info(tmp_path / "AS_a.fbx")
+    assert (sk["meshes"], sk["limbs"], sk["skinned"], sk["animated"], sk["materials"]) == \
+        ({"backpack01_mod"}, {"root_jnt", "tail_jnt"}, True, False, 2)
+    assert (anim["meshes"], anim["limbs"], anim["skinned"], anim["animated"]) == (set(), {"root_jnt"}, False, True)
+    (tmp_path / "b.fbx").write_text("; FBX ascii")
+    assert batch.fbx_info(tmp_path / "b.fbx")["limbs"] == set()
+
+
+ANIMATOR = """--- !u!95 &7
+Animator:
+  serializedVersion: 6
+  m_Avatar: {fileID: 0}
+  m_Controller: {fileID: 9100000, guid: 7f08985880e5d6e40a2960c26fb6b829, type: 2}
+"""
+
+
+def test_prefab_animator_and_nested_names():
+    assert batch.prefab_has_animator(ANIMATOR)
+    assert not batch.prefab_has_animator(ANIMATOR.replace("{fileID: 9100000, guid: 7f08985880e5d6e40a2960c26fb6b829, type: 2}",
+                                                          "{fileID: 0}"))
+    variant = ("    - target: {fileID: 5, guid: " + "0" * 32 + ", type: 3}\n      propertyPath: m_Controller\n      value: \n"
+               "      objectReference: {fileID: 9100000, guid: " + "1" * 32 + ", type: 2}\n")
+    assert batch.prefab_has_animator(variant)
+    names = "      propertyPath: m_Name\n      value: SM_backpack49\n--\n      propertyPath: m_Name\n      value: SK_backpack49\n"
+    assert batch.prefab_names(names) == ["SM_backpack49", "SK_backpack49"]
+
+
+def rig_snapshot(tmp: Path) -> Path:
+    snapshot(tmp)
+    char = tmp / batch.CHAR
+    prop = char / "AvatarPaks/prop01"
+    rig_fbx(prop / "backpack1/SK_backpack01.fbx", ["backpack01_mod"], ["root_jnt", "tail_jnt", "end_jnt"], skinned=True)
+    rig_fbx(prop / "backpack1/AS_backpack01_idle01.fbx", [], ["root_jnt", "tail_jnt"], animated=True)
+    rig_fbx(prop / "backpack1/AS_other.fbx", [], ["wing_jnt"], animated=True)      # 别的骨骼，不是它的
+    rig_fbx(prop / "backpack1/AS_bigger.fbx", [], ["root_jnt", "tail_jnt", "end_jnt", "x_jnt"], animated=True)  # 多出模型没有的骨骼
+    touch(prop / "backpack1/T_backpack01_D.png")
+    ap(prop, "backpack1", BACKPACK, "1" * 32)
+    rig_fbx(prop / "backpack2/SK_backpack02.fbx", ["backpack02"], ["root_jnt"], skinned=True)   # 没有待机动画
+    touch(prop / "backpack2/T_backpack02_D.png")
+    ap(prop, "backpack2", BACKPACK, "2" * 32)
+    return tmp
+
+
+def test_a_rigged_socket_part_gets_its_idle_animation(tmp_path):
+    rig_snapshot(tmp_path)
+    recipes, rows, report = rows_by_id(tmp_path, ["prop01", "skin07"])
+    bag = recipes["backpack1"]
+    assert (bag["attach"], bag["tier"], bag["rig"]) == ("socket", 1, True)
+    assert Path(bag["fbx"]).name == "SK_backpack01.fbx"
+    assert Path(bag["anim_fbx"]).name == "AS_backpack01_idle01.fbx"   # 骨骼全在模型里的优先
+    assert rows["backpack1"]["rig"] == "animated" and rows["backpack1"]["anim"].endswith("AS_backpack01_idle01.fbx")
+    # 没有待机动画的按静态挂件转（和以前一样），记进报告
+    plain = recipes["backpack2"]
+    assert (plain["tier"], "rig" in plain, "anim_fbx" in plain) == (0, False, False)
+    assert rows["backpack2"]["rig"] == "static" and "找不到待机动画" in rows["backpack2"]["rig_notes"][-1]
+    assert any(w.startswith("backpack2: 找不到待机动画") for w in report.warnings)
+    # 静态挂件的配方不多任何键
+    assert set(recipes["hairhat5"]) == {"id", "slot", "attach", "tier", "pack", "unity_guid", "offset", "thumb_src", "fbx",
+                                        "src_files", "mesh_name", "materials"}
+    assert "rig" not in rows["hairhat5"]
+
+
+def test_the_idle_is_picked_by_bones_and_overrides_win(tmp_path):
+    rig_snapshot(tmp_path)
+    prop = tmp_path / batch.CHAR / "AvatarPaks/prop01"
+    b = batch.Batch(tmp_path, {})
+    model = prop / "backpack1/SK_backpack01.fbx"
+    # 一个目录两件挂件（skin29 的 backpack14@idle、hairHat37@idle）：按骨骼分开
+    rig_fbx(prop / "backpack1/hairHat37@idle.fbx", [], ["hair_jnt"], animated=True)
+    assert b.pick_anim(model, None, "backpack1") == (prop / "backpack1/AS_backpack01_idle01.fbx", [])
+    _, rig = b.rig(model, None, "backpack1", {"anim": f"{batch.CHAR}/AvatarPaks/prop01/backpack1/AS_bigger.fbx"},
+                   "backpack1", parts.Report())
+    assert rig["anim"].name == "AS_bigger.fbx" and "x_jnt" in rig["notes"][-1]
+
+
+def test_a_prefab_nesting_the_skinned_model_uses_it(tmp_path):
+    rig_snapshot(tmp_path)
+    skin = tmp_path / batch.CHAR / "AvatarPaks/skin07/skin07"
+    rig_fbx(skin / "SM_backpack49.fbx", ["backpack"], [])
+    rig_fbx(skin / "SK_backpack49.fbx", ["backpack"], ["seat", "ribbon_jnt"], skinned=True, materials=2)
+    rig_fbx(skin / "AS_Prop_backpack49_Idle_01.fbx", [], ["seat", "ribbon_jnt"], animated=True)
+    prefab = skin / "SM_backpack49.prefab"
+    prefab.write_text("      propertyPath: m_Name\n      value: SM_backpack49\n      propertyPath: m_Name\n"
+                      "      value: SK_backpack49\n" + ANIMATOR + "--- !u!198 &3\nParticleSystem:\n", encoding="utf-8")
+    report = parts.Report()
+    fbx, rig = batch.Batch(tmp_path, {}).rig(skin / "SM_backpack49.fbx", prefab, "backpack49", {}, "backpack49", report)
+    assert fbx.name == "SK_backpack49.fbx" and rig["result"] == "animated"
+    assert rig["anim"].name == "AS_Prop_backpack49_Idle_01.fbx"
+    assert rig["notes"] == ["预制体里嵌的是 SK_backpack49.fbx，用它（不用 SM_backpack49.fbx）", "预制体上的粒子特效不做（第四批）",
+                            "模型有 2 个材质，管线一件只配一个"]
+    # 静态模型、预制体没有 Animator：不当挂件动画看
+    assert batch.Batch(tmp_path, {}).rig(skin / "SM_backpack49.fbx", None, "backpack49", {}, "x", report) == \
+        (skin / "SM_backpack49.fbx", None)
+
+
+def test_batch3_file():
+    shipped = batch.load_batch(Path(__file__).resolve().parent.parent / "batch3.json")
+    assert len(shipped["dirs"]) == len(set(shipped["dirs"])) == 19
+    assert not {"skin29", "skin30", "skin45", "skin87", "skin88"} & set(shipped["dirs"])   # 第四批
