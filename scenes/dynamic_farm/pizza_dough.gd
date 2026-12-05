@@ -2,7 +2,7 @@ extends Node2D
 ## The pizza on the bench and the peel (C-439; SEN-C-435 S02 / S03): SEN-C-441's dough, sauce, cheese and topping pieces
 ## laid out from a PizzaShop.Work. The sauce and the cheese are the art's whole-pizza layers shown through the work's
 ## paint (its RASTER² samples as a soft mask), so a stroke shows where it went; the toppings are the art's pieces at
-## serving size; a pinch of seasoning is a few drawn flakes (no seasoning art yet, see docs/plans/C-439.md).
+## serving size; each seasoning pinch uses its own SEN-C-445 piece from the same camera.
 ## Its own coordinates: the dough's centre at 0, radius `radius` px; the work's are the dough's (x right, y up, radius 1).
 ## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). The half divider and the dimmed half are the
 ## spec's §3.2 guide, drawn over everything. On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn across the
@@ -19,8 +19,6 @@ const DOUGH_DISC := 0.98
 const PIECE := 0.27
 const DIM := Color(0.09, 0.08, 0.06, 0.25)
 const DIVIDER := Color(1, 1, 1, 0.92)
-## Seasoning flakes until the art has a seasoning (docs/plans/C-439.md, known gap).
-const FLAKES := {"chili": Color("C2412D"), "herbs": Color("4E8A3A")}
 ## A cut is a dark groove with a light edge across the whole pizza; a guide line is dashed white at 0.35 (C-435 §5).
 const CUT := Color(0.24, 0.14, 0.08, 0.7)
 const CUT_EDGE := Color(1, 0.97, 0.9, 0.55)
@@ -223,25 +221,13 @@ class Pieces extends Node2D:
 		for p: Dictionary in dough.work.pieces:
 			if int(p.i) == lifted: continue
 			var at: Vector2 = dough.from_dough(Vector2(p.x, p.y))
-			if p.k == "season":
-				_flakes(at, str(p.id), int(p.i))
-				continue
 			var tex: Texture2D = dough.piece(str(p.id))
 			if tex == null: continue
-			draw_set_transform(at, deg_to_rad(float(p.r)), Vector2.ONE)
+			# A pinch has no stored rotation; turn successive pinches without changing the recipe or save.
+			var angle := float(p.i) * 137.5 if p.k == "season" else float(p.r)
+			draw_set_transform(at, deg_to_rad(angle), Vector2.ONE)
 			draw_texture_rect(tex, Rect2(-side * 0.5, -side * 0.5, side, side), false)
 		draw_set_transform(Vector2.ZERO)
-	func _flakes(at: Vector2, id: String, seed_: int) -> void:
-		var tint: Color = FLAKES.get(id, Color("8C5A3A"))
-		var rng := RandomNumberGenerator.new()
-		rng.seed = seed_ * 7919 + 17
-		for k in 7:
-			var p: Vector2 = at + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * dough.radius * 0.07
-			var a := rng.randf() * TAU
-			var s: float = dough.radius * rng.randf_range(0.018, 0.03)
-			var pts := PackedVector2Array([p + Vector2(cos(a), sin(a)) * s * 1.6, p + Vector2(cos(a + 2.2), sin(a + 2.2)) * s,
-				p + Vector2(cos(a + 4.1), sin(a + 4.1)) * s])
-			draw_colored_polygon(pts, tint.lightened(rng.randf_range(0.0, 0.2)))
 
 ## The cuts across the pizza and the dashed guide lines not cut yet (C-435 §5).
 class Cuts extends Node2D:

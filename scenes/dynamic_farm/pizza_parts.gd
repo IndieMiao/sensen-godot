@@ -128,7 +128,6 @@ class Tray extends Control:
 		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), well.grow(3.0))
 		var tex := Art.well_of(kind, id)
 		if tex != null: draw_texture_rect(tex, well, false)
-		if kind == "season": _shaker(well)
 		var state := str(badge.get("state", ""))
 		var wanted: bool = badge.get("wanted", false)
 		if not wanted and state != "off": return
@@ -138,7 +137,6 @@ class Tray extends Control:
 		draw_circle(c, BADGE * 0.5, Color.WHITE)
 		var icon := Art.icon_of(kind, id)
 		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(14, 14), Vector2(28, 28)), false)
-		elif kind == "season": _flakes(c, 9.0)
 		if kind in ["sauce", "cheese"] and state == "doing":
 			draw_arc(c, BADGE * 0.5 - 1.5, -PI * 0.5, -PI * 0.5 + TAU * float(badge.get("progress", 0.0)), 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
 		if kind in ["topping", "season"] and int(badge.get("target", 0)) > 0 and state in ["doing", "off"]:
@@ -150,16 +148,6 @@ class Tray extends Control:
 			draw_string(f, pill.position + Vector2(5, 13), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTokens.COLOR_TEXT)
 		if state == "done": Art.tick(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0, UiTokens.COLOR_ACTION_PRIMARY)
 		elif state == "off": Art.bang(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0)
-	## A seasoning's tray has no art yet (docs/plans/C-439.md): the empty tray with its flakes in it.
-	func _shaker(well: Rect2) -> void:
-		_flakes(well.get_center(), 14.0)
-	func _flakes(c: Vector2, spread: float) -> void:
-		var tint := Color("C2412D") if id == "chili" else Color("4E8A3A")
-		var rng := RandomNumberGenerator.new()
-		rng.seed = hash(id)
-		for k in 14:
-			var p := c + Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * spread
-			draw_circle(p, rng.randf_range(1.5, 2.6), tint.lightened(rng.randf_range(0.0, 0.25)))
 	func _gui_input(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:

@@ -1,0 +1,9 @@
+[gd_resource type="AtlasTexture" format=3]
+
+[ext_resource type="Texture2D" path="res://assets/pizzeria/service/textures/seasonings.webp" id="1"]
+
+[resource]
+resource_name = "well_herbs"
+atlas = ExtResource("1")
+region = Rect2(172, 4, 160, 160)
+filter_clip = true
