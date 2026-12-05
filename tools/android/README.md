@@ -329,6 +329,13 @@ choose a production signing identity, install an app or authorize publication.
    readback, and the release package's `fixed_server` turns it off at run time. `unsigned.json` records
    `config.load_trace`.
 
+   **QA outfit (SEN-C-430).** `--qa-outfit SLOT=PART,…` after the preview or internal variant (and after
+   `--load-trace` when both are given) stages `sensen/debug/qa_outfit`: the tester's own figure wears those
+   on-demand pack parts (no player can pick them yet) over the saved look, downloading their packs as another
+   player's would; only a QA server with `APPEARANCE_PACK_PARTS=1` takes the look. Only pack parts in their own
+   slot count. The release and main packages refuse it at staging and readback, and the release package's
+   `fixed_server` turns it off at run time. `unsigned.json` records `config.qa_outfit` (`docs/plans/C-430.md`).
+
    **Release package (C-98, C-101).** `--dynamic-farm-release` builds the release of the
    dynamic farm from the same staging. It keeps the preview's package `com.gensen.mapfarm`,
    its user directory and the `Android` preset's version; only the display name becomes `Gensen`
