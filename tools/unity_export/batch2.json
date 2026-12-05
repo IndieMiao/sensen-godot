@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "第二批候选（SEN-C-454 按 SEN-C-420 第 7 节列出，最终清单由 SEN-C-455 定）",
+  "dirs": ["glass", "headset", "mask", "skinBase02",
+           "skin05", "skin07", "skin08", "skin09", "skin10", "skin12", "skin13", "skin17", "skin27", "skin28", "skin36", "skin37",
+           "skin38", "skin48", "skin51", "skin52", "skin57", "skin59", "skin61", "skin62", "skin63", "skin73",
+           "skin74", "Skin89", "skin90", "skin97", "skin101", "skin104", "skin105", "skin106", "skin107"]
+}

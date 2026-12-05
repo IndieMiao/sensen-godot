@@ -213,10 +213,17 @@ func _build_materials(recipe: Dictionary) -> Array[ShaderMaterial]:
 				params["albedo_tex"] = String(m.albedo)
 			if m.get("ao"):
 				params["ao_tex"] = String(m.ao)
-			var floats = m.get("floats", {})
-			if typeof(floats) == TYPE_DICTIONARY:
-				for k in floats:
-					params[k] = floats[k]
+			# SEN-C-454：透明/镂空（blend）、双面、边光颜色（colors）和 ORM 开关（flags），由
+			# tools/unity_export/materials.py 从 Unity 着色器读出；主着色器的材质没有这些键。
+			for k in ["floats", "colors", "flags"]:
+				var group = m.get(k, {})
+				if typeof(group) == TYPE_DICTIONARY:
+					for p in group:
+						params[p] = group[p]
+			if m.get("blend"):
+				params["blend"] = String(m.blend)
+			if m.get("double_sided"):
+				params["double_sided"] = true
 		result.append(AvatarMaterialFactory.create(params))
 	if result.is_empty():
 		result.append(AvatarMaterialFactory.create({}))

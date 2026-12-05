@@ -1,0 +1,93 @@
+extends GdUnitTestSuite
+## SEN-C-454：Unity DonutAvatar 的透明、双面、镂空、边光、ORM 变体（modules/avatar/shaders/avatar_toon*.gdshader，
+## 逻辑在 avatar_toon.gdshaderinc）。放在 assembly 套件里：所有角色都用这几个着色器，合并检查要跑到。
+
+const VARIANTS := ["avatar_toon", "avatar_toon_double", "avatar_toon_alpha", "avatar_toon_alpha_double",
+	"avatar_toon_clip", "avatar_toon_clip_double"]
+
+## 无头的占位渲染器也会把着色器语言整段编译一遍（编不过时打 SHADER ERROR、参数表是空的），所以参数表齐全就说明
+## 每个变体都编得过；主着色器一编不过，所有角色都画不出来。
+func test_every_variant_compiles() -> void:
+	for f in VARIANTS:
+		var shader: Shader = load("res://modules/avatar/shaders/%s.gdshader" % f)
+		var names := []
+		for u in shader.get_shader_uniform_list():
+			names.append(String(u.name))
+		for p in ["albedo_tex", "ao_tex", "smoothness", "rim_color", "rim_power", "rim_tex_strength", "mask_emission",
+				"metallic", "metallic_from_tex", "roughness_from_tex", "occlusion_strength"]:
+			assert_array(names).contains([p])
+		assert_bool(names.has("alpha_scissor")).is_equal(f.contains("_clip"))
+
+## SEN-C-454：透明、双面、镂空各是一个着色器文件（render_mode 只能写死），逻辑都在同一份 include。
+func test_blend_and_sides_pick_the_variant() -> void:
+	var cases := {
+		["opaque", false]: ["avatar_toon.gdshader", "cull_back", ""],
+		["opaque", true]: ["avatar_toon_double.gdshader", "cull_disabled", ""],
+		["alpha", false]: ["avatar_toon_alpha.gdshader", "blend_mix, cull_back", "#define AVATAR_ALPHA"],
+		["alpha", true]: ["avatar_toon_alpha_double.gdshader", "blend_mix, cull_disabled", "#define AVATAR_ALPHA"],
+		["clip", false]: ["avatar_toon_clip.gdshader", "cull_back", "#define AVATAR_CLIP"],
+		["clip", true]: ["avatar_toon_clip_double.gdshader", "cull_disabled", "#define AVATAR_CLIP"],
+	}
+	for key in cases:
+		var want: Array = cases[key]
+		var m := AvatarMaterialFactory.create({"blend": key[0], "double_sided": key[1]})
+		assert_str(m.shader.resource_path).is_equal("res://modules/avatar/shaders/" + want[0])
+		var code := FileAccess.get_file_as_string(m.shader.resource_path)
+		assert_str(code).contains("render_mode %s" % want[1])
+		if want[2] != "":
+			assert_str(code).contains(want[2])
+		else:
+			assert_str(code).not_contains("#define AVATAR_")
+	# 没写混合方式的（所有已迁部件的配方）和不认识的，都是原来的不透明单面。
+	assert_object(AvatarMaterialFactory.create({}).shader).is_same(AvatarMaterialFactory.SHADER)
+	assert_object(AvatarMaterialFactory.create({"blend": "additive"}).shader).is_same(AvatarMaterialFactory.SHADER)
+
+func test_factory_sets_rim_and_orm_params() -> void:
+	var m := AvatarMaterialFactory.create({"blend": "clip", "double_sided": true, "rim_color": [1.1, 2.35, 1.9, 1.0],
+		"rim_power": 2.25, "rim_tex_strength": 0.4, "mask_emission": 0.5, "metallic": 1.0, "occlusion_strength": 1.0,
+		"metallic_from_tex": true, "roughness_from_tex": true})
+	var c: Color = m.get_shader_parameter("rim_color")
+	assert_float(c.g).is_equal_approx(2.35, 0.001)
+	assert_float(m.get_shader_parameter("rim_power")).is_equal_approx(2.25, 0.001)
+	assert_float(m.get_shader_parameter("rim_tex_strength")).is_equal_approx(0.4, 0.001)
+	assert_float(m.get_shader_parameter("mask_emission")).is_equal_approx(0.5, 0.001)
+	assert_float(m.get_shader_parameter("metallic")).is_equal_approx(1.0, 0.001)
+	assert_float(m.get_shader_parameter("occlusion_strength")).is_equal_approx(1.0, 0.001)
+	assert_bool(m.get_shader_parameter("metallic_from_tex")).is_true()
+	assert_bool(m.get_shader_parameter("roughness_from_tex")).is_true()
+
+## 新加的参数默认什么都不加：主着色器的材质（已迁的全部部件，都不设这些参数）画出来和以前一样。
+func test_new_params_default_to_nothing() -> void:
+	var inc := FileAccess.get_file_as_string("res://modules/avatar/shaders/avatar_toon.gdshaderinc")
+	for line in ["uniform vec4 rim_color : source_color = vec4(0.0, 0.0, 0.0, 1.0);",
+			"uniform float rim_tex_strength : hint_range(0.0, 4.0) = 0.0;",
+			"uniform float mask_emission : hint_range(0.0, 4.0) = 0.0;",
+			"uniform float metallic : hint_range(0.0, 1.0) = 0.0;",
+			"uniform bool metallic_from_tex = false;", "uniform bool roughness_from_tex = false;",
+			"uniform float occlusion_strength : hint_range(0.0, 4.0) = 0.0;"]:
+		assert_str(inc).contains(line)
+	# 主着色器没有透明和镂空那两段。
+	assert_str(FileAccess.get_file_as_string("res://modules/avatar/shaders/avatar_toon.gdshader")) \
+		.contains("render_mode cull_back, depth_draw_opaque;").not_contains("#define")
+
+## 已迁的部件（内置清单和第一批各包）材质都还是主着色器、没有新参数：这张卡不改它们的 .res。
+func test_migrated_parts_keep_the_main_shader() -> void:
+	var entries: Array = (JSON.parse_string(FileAccess.get_file_as_string("res://assets/avatar/parts_manifest.json")) as Dictionary).parts
+	for pack in DirAccess.get_directories_at("res://assets/avatar/packs"):
+		var path := "res://assets/avatar/packs/%s/parts_manifest.json" % pack
+		if FileAccess.file_exists(path):
+			entries.append_array((JSON.parse_string(FileAccess.get_file_as_string(path)) as Dictionary).parts.slice(0, 2))
+	var checked := 0
+	for e in entries:
+		var def := load(String(e.res)) as AvatarPartDef
+		if def == null or def.mesh == null:
+			continue
+		for s in def.mesh.get_surface_count():
+			var mat := def.mesh.surface_get_material(s) as ShaderMaterial
+			assert_object(mat).is_not_null()
+			assert_object(mat.shader).is_same(AvatarMaterialFactory.SHADER)
+			for p in ["rim_color", "rim_tex_strength", "mask_emission", "metallic", "metallic_from_tex",
+					"roughness_from_tex", "occlusion_strength"]:
+				assert_that(mat.get_shader_parameter(p)).is_null()
+			checked += 1
+	assert_int(checked).is_greater(60)

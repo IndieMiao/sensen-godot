@@ -8,6 +8,9 @@ samples.json 那条路靠目录约定找模型和贴图，换色变体、配饰�
 - 挂点件：socketPrefab 的 fileID 能反查出预制体（SEN-C-428 第 0 节），模型是预制体同名的 FBX。
 - 贴图和材质参数：快照的 .meta 加密，材质和贴图对不上编号，只能按文件名打分：槽位词、型号、
   换色编号（文件名里单独的数字）、所在目录。打分相同的候选记进报告，不静默猜。
+- 材质用的着色器（SEN-C-454）：材质里着色器的编号按 Addressables 的 Shaders 组（或按参数名比对）对到
+  shadergraph，读出透明、双面、镂空、边光、ORM（materials.classify）。要 ORM 的材质改用 T_*_ORM 贴图；
+  转不了的效果记进每件的结果（material_status / material_notes），材质按主着色器的参数转。
 
 产物落在 assets/avatar/packs/<包>/：源文件、部件 .res、缩略图和这一包的部件清单。这些目录不进
 任何安装包（tools/android/dynamic_farm_export.py 的 ON_DEMAND），由按需资源包下发。
@@ -162,10 +165,14 @@ def pick(files: list, slot: str, part_name: str, pak: Path):
 class Batch:
     """一次整批转换用到的快照索引：部件定义、各包的模型/贴图/材质/预制体。"""
 
-    def __init__(self, unity_root: Path, overrides: dict):
+    def __init__(self, unity_root: Path, overrides: dict, groups_dirs=()):
         self.root = Path(unity_root)
         self.char = self.root / CHAR
         self.overrides = overrides or {}
+        # 着色器编号 → shadergraph：快照自带的 Addressables 组（有的话）、另给的组目录、overrides 的 "_shaders"。
+        own = self.root / "Assets/AddressableAssetsData/AssetGroups"
+        self.shaders = materials.ShaderIndex(self.root, ([own] if own.is_dir() else []) + list(groups_dirs),
+                                             pinned=self.overrides.get("_shaders"), char_rel=CHAR)
         self.pending = set((self.overrides.get("_pending") or {}).keys())
         self._mesh_names = {}
         self._prefab_index = None
@@ -394,24 +401,55 @@ class Batch:
             report.error(f"{pid}: 找不到颜色贴图（{self.rel(search)}）")
             return None
         ao, _ = pick(self.files(search, r"^T_.*_AO( \d+)?\.png$"), slot, i["part_name"], pak)
-        mat, mat_ties = pick(self.files(search, r"^M_.*\.mat$"), slot, i["part_name"], pak)
+        if "material" in ov:   # 按文件名认不出材质的（M_headse10 这类拼写），在 overrides.json 里指定
+            mat, mat_ties = path(ov["material"]), []
+        else:
+            mat, mat_ties = pick(self.files(search, r"^M_.*\.mat$"), slot, i["part_name"], pak)
         floats = materials.extract_floats(mat) if mat else {}
         if ties:
             report.warn(f"{pid}: 颜色贴图同分 {albedo.name} / " + " / ".join(t.name for t in ties))
+        entry = {"albedo": albedo, "ao": ao, "floats": floats}
+        shader = self._material_effects(entry, mat, search, slot, i["part_name"], pak, pid, report)
         recipe = {"id": pid, "slot": slot, "attach": i["attach"], "tier": 0, "pack": pack,
                   "unity_guid": i["guid"], "offset": None, "thumb_src": None, "fbx": fbx, "src_files": [],
                   "mesh_name": ov.get("mesh_name", i.get("mesh_name")) if i["attach"] == "mesh" else None,
-                  "materials": [{"albedo": albedo, "ao": ao, "floats": floats}]}
+                  "materials": [entry]}
         if i["attach"] == "socket":
             mb = i["mb"]
             recipe["offset"] = parts._offset_to_godot(parts._v(mb.get("postion", {})), parts._v(mb.get("rotation", {})),
                                                       parts._v(mb.get("scale", {}), 1.0))
         row.update(status="ok", fbx=self.rel(fbx), mesh_name=recipe["mesh_name"],
                    albedo=self.rel(albedo) if not str(albedo).startswith("res://") else str(albedo),
-                   ao=self.rel(ao) if ao else None, material=self.rel(mat) if mat else None,
+                   ao=self.rel(entry["ao"]) if entry["ao"] else None, material=self.rel(mat) if mat else None,
                    prefab=self.rel(prefab) if prefab else None,
-                   albedo_ties=[self.rel(t) for t in ties], material_ties=[self.rel(t) for t in mat_ties])
+                   albedo_ties=[self.rel(t) for t in ties], material_ties=[self.rel(t) for t in mat_ties], **shader)
         return recipe
+
+    def _material_effects(self, entry: dict, mat, search: Path, slot: str, part_name: str, pak: Path, pid: str,
+                          report: parts.Report) -> dict:
+        """按材质的着色器给配方里的材质加上透明、双面、边光、ORM（materials.classify），返回这件结果行要记的
+        shader / material_status / material_notes。没找到材质文件的按主着色器的默认参数（和以前一样）。"""
+        if mat is None:
+            return {"shader": None, "material_status": "no_material", "material_notes": ["没找到材质文件，按默认参数"]}
+        c = materials.classify(self.shaders, mat)
+        params, notes, status = dict(c["params"]), list(c["notes"]), c["status"]
+        if params.pop("needs_orm", False):
+            orm, _ = pick(self.files(search, r"^T_.*_ORM[EA]?( \d+)?\.(png|tga)$"), slot, part_name, pak)
+            if orm is None:
+                # 没有 ORM 贴图就不做贴图驱动的那几样（遮蔽、粗糙、金属、发光遮罩），只留颜色和正反面。
+                params.pop("flags", None)
+                params["floats"] = {k: v for k, v in params.get("floats", {}).items()
+                                    if k not in ("occlusion_strength", "mask_emission", "metallic")}
+                notes.append("找不到 ORM 贴图，遮蔽、粗糙、金属和发光遮罩不做")
+                status = "approx" if status == "ok" else status
+            else:
+                entry["ao"] = orm
+        entry["floats"] = {**entry["floats"], **params.pop("floats", {})}
+        entry.update(params)
+        if status != "ok":
+            report.warn(f"{pid}: 材质 {mat.name}（{c['shader']}）" + ("转不了：" if status == "unsupported" else "近似：")
+                        + "；".join(notes))
+        return {"shader": c["shader"], "material_status": status, "material_notes": notes}
 
 
 def load_batch(path) -> dict:
