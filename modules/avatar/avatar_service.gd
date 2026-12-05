@@ -12,7 +12,8 @@ const DENYLIST_PATH := "res://assets/avatar/demo_denylist.json"
 const NPC_ONLY_PATH := "res://assets/avatar/npc_only.json"
 ## SEN-C-430: a tester's outfit of on-demand pack parts, which no player can pick yet (C-417#4): `slot=part,slot=part`,
 ## worn over the saved look by load_outfit (so also sent to the room: only a QA server with APPEARANCE_PACK_PARTS=1
-## takes it). Never saved, never in the wardrobe's lists. As LoadTrace: set only in a preview or internal package built
+## takes it). Never saved (save_outfit keeps the saved parts in its slots, SEN-C-453), never in the wardrobe's lists.
+## As LoadTrace: set only in a preview or internal package built
 ## with `build_worker_apk.sh … --qa-outfit SPEC` (the release package refuses it at staging and readback), or in a debug
 ## build started with the user argument --qa-outfit=SPEC; never in the release package whatever else is set.
 const QA_OUTFIT_SETTING := "sensen/debug/qa_outfit"
@@ -32,6 +33,13 @@ var qa_outfit: Dictionary = {}
 var _warming: Array[String] = []
 ## The rig scene (its skeleton and animations), read once in _ready and kept for every rig (C-371).
 var _rig_scene: PackedScene
+## SEN-C-453: the player's own on-demand parts (own_waiting_parts) whose pack failed to download are asked for again
+## every retry_s while any still waits, as OnlineCrowd does for another player's: the rigs wearing the slot's default
+## part meanwhile (Q-686) put the part on by themselves once the network is back, the player staying in the scene. The
+## rigs share the loader, so one fetch serves every rig waiting for the pack, and a retry says nothing of its own.
+const RETRY_S := 30.0
+var retry_s := RETRY_S
+var _retry_armed := false
 
 func _ready() -> void:
 	_read_rig()
@@ -56,6 +64,7 @@ func _ready() -> void:
 	loader.catalog = catalog
 	loader.cache = cache
 	add_child(loader)
+	loader.pack_failed.connect(_on_pack_failed)
 	qa_outfit = parse_qa_outfit(qa_outfit_spec(str(ProjectSettings.get_setting(QA_OUTFIT_SETTING, "")),
 		bool(ProjectSettings.get_setting(RELEASE_SETTING, false)), OS.is_debug_build(), OS.get_cmdline_user_args()))
 	if not qa_outfit.is_empty():
@@ -92,11 +101,16 @@ func create_rig() -> AvatarRig:
 	return rig
 
 func load_outfit() -> AvatarConfig:
+	var cfg := _saved_outfit()
+	for slot in qa_outfit: cfg.slots[slot] = qa_outfit[slot]
+	return cfg
+
+## The saved look (the default one before any save), without parts no longer here.
+func _saved_outfit() -> AvatarConfig:
 	var cfg := store.load_outfit(user_id)
 	if cfg == null:
 		cfg = slot_table.default_config()
 	_drop_missing_parts(cfg)
-	for slot in qa_outfit: cfg.slots[slot] = qa_outfit[slot]
 	return cfg
 
 ## 把存档里已经不存在的部件换掉：必选槽回落到默认件，可选槽清空。
@@ -119,9 +133,48 @@ func _drop_missing_parts(cfg: AvatarConfig) -> void:
 			% [id, slot_def.slot_name, replacement])
 
 func save_outfit(config: AvatarConfig) -> Error:
-	var error := store.save_outfit(user_id, config)
+	var error := store.save_outfit(user_id, _without_qa_outfit(config))
 	if error == OK: outfit_saved.emit(config.duplicate_config())
 	return error
+
+## What save_outfit writes: `config` with each QA outfit slot as the save has it, whatever is worn there (the QA part,
+## or the stand-in while its pack downloads). load_outfit wears the QA outfit in those slots again anyway.
+func _without_qa_outfit(config: AvatarConfig) -> AvatarConfig:
+	if qa_outfit.is_empty(): return config
+	var saved := _saved_outfit()
+	var cfg := config.duplicate_config()
+	for slot in qa_outfit:
+		if saved.slots.has(slot): cfg.slots[slot] = saved.slots[slot]
+		else: cfg.slots.erase(slot)
+	return cfg
+
+## The player's own on-demand parts not here yet: those of load_outfit's look (the saved look, the QA outfit) whose
+## pack is not mounted.
+func own_waiting_parts() -> Array[String]:
+	var waiting: Array[String] = []
+	if loader == null: return waiting
+	var cfg := load_outfit()
+	for slot in slot_table.slot_names():
+		var id := String(cfg.slots.get(slot, ""))
+		if id != "" and not waiting.has(id) and not loader.is_available(id): waiting.append(id)
+	return waiting
+
+## A pack the player's own look waits for could not be mounted: ask again in retry_s, once however many rigs heard it.
+## Not for a pack that needs the player's yes first (over the ask size, Q-686) nor without the pack service.
+func _on_pack_failed(pack: String, code: String) -> void:
+	if _retry_armed or code in ["NEEDS_CONFIRMATION", "DISABLED"] or not is_inside_tree(): return
+	if not own_waiting_parts().any(func(id: String): return catalog.part(id).pack == pack): return
+	_retry_armed = true
+	get_tree().create_timer(retry_s).timeout.connect(_retry_own)
+
+## Ask again for the packs the player's own look still waits for, and again every retry_s while any part waits (a pack
+## mounted without the part is asked for only once the manifest changes: PartLoader).
+func _retry_own() -> void:
+	var waiting := own_waiting_parts()
+	_retry_armed = not waiting.is_empty() and is_inside_tree()
+	if not _retry_armed: return
+	get_tree().create_timer(retry_s).timeout.connect(_retry_own)
+	for id in waiting: loader.fetch(id)
 
 ## Starts loading the saved outfit's parts into the cache on the loader's threads, so the first rig to wear it later
 ## shows at once instead of waiting for a cold load (C-133: the dynamic farm map has no player of its own, so after a

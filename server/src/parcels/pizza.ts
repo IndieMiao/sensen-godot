@@ -2,7 +2,7 @@
  * 北滩披萨店（SEN-C-437，方案 docs/plans/C-434.md 第四节）：召唤顾客扣体力、服务端生成订单，交付时按提交的成品描述判分、
  * 定档、发奖。数值在 dynamic_farm.json 的 pizza，按所有者 SEN-Q-697 批复：召唤 8 体力、放弃退 4、订单留 24 小时、农场 2 级开放、
  * 不设每天金币上限；四档基准金币 完美 26 / 满意 18 / 一般 10 / 不满意 4；完美时 10% 多给 10 金币（小费）；每交一单 10% 恢复 4 体力。
- * 分数线、性格和事件倍率、物品掉落照方案第 2、3 节。
+ * 分数线、性格和事件倍率、物品掉落照方案第 2、3 节。SEN-Q-741：切出的块数不对的一单最高只给“满意”（wrong_slices_tier，可去掉）。
  *
  * 命令（都走 POST /v1/parcels/mine/commands，整批原子、base_version 防重放）：
  *   pizza_call               结算体力，扣 call_energy，生成顾客和订单写进 pizza.order。同一时间只有一单（ORDER_OPEN）。
@@ -94,6 +94,8 @@ export interface PizzaRules {
   tiers: [TierName, number, number, number][];
   /** 完美门槛加上性格、评论家后最高到几分。 */
   perfect_cap: number;
+  /** SEN-Q-741：切出的块数和订单不一样时，这一单最高只给这一档（分数照算，金币按封顶后的档）；不写这一项就不封顶。 */
+  wrong_slices_tier?: TierName;
   /** SEN-Q-697：完美时 chance 概率多给 coins 金币（小费，不乘倍率）。 */
   perfect_tip: { chance: number; coins: number };
   /** SEN-Q-697：每交一单 chance 概率恢复 amount 体力（不超过上限）。 */
@@ -210,6 +212,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
     if (!Array.isArray(t) || t.length !== 4 || t[0] !== TIER_NAMES[i] || !count(t[1], 0, 100) || !count(t[2], 0, 10_000) || !chance(t[3])
       || (i > 0 && t[1] >= p.tiers[i - 1][1]) || (i === TIER_NAMES.length - 1 && t[1] !== 0)) fail(`pizza.tiers[${i}] 不对`);
   });
+  if (p.wrong_slices_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.wrong_slices_tier)) fail('pizza.wrong_slices_tier 不对');
   if (!isMap(p.perfect_tip) || !chance(p.perfect_tip.chance) || !count(p.perfect_tip.coins, 0, 10_000)) fail('pizza.perfect_tip 不对');
   if (!isMap(p.energy_back) || !chance(p.energy_back.chance) || !count(p.energy_back.amount, 0, 1000)) fail('pizza.energy_back 不对');
   if (!isMap(p.amounts) || !AMOUNTS.every(a => Array.isArray(p.amounts[a]) && p.amounts[a].length === 2
@@ -673,9 +676,11 @@ export function tierLines(p: PizzaRules, o: PizzaOrder): number[] {
   const shift = (p.personalities[o.personality]?.shift ?? 0) + (o.critic ? p.critic.shift : 0);
   return p.tiers.map(([, line], i) => (i === p.tiers.length - 1 ? 0 : i === 0 ? Math.min(p.perfect_cap, line + shift) : Math.max(1, line + shift)));
 }
-export function tierOf(p: PizzaRules, o: PizzaOrder, score: number): number {
-  const lines = tierLines(p, o);
-  return lines.findIndex(line => score >= line);
+/** 按分数线定档；开了切块、块数又不对时，最高只到 wrong_slices_tier（SEN-Q-741）。 */
+export function tierOf(p: PizzaRules, o: PizzaOrder, score: number, cuts?: number[]): number {
+  const tier = tierLines(p, o).findIndex(line => score >= line);
+  if (p.wrong_slices_tier === undefined || !p.steps.includes('slices') || distinctCuts(cuts ?? []).length * 2 === o.slices) return tier;
+  return Math.max(tier, TIER_NAMES.indexOf(p.wrong_slices_tier));
 }
 
 /** 基准金币 × 性格倍率 × 含糊倍率，四舍五入，加招牌加成（不含小费）。tier 是 tiers 的序号（0 完美）。 */
@@ -877,7 +882,7 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       let score = scored.score;
       const x = p.personalities[o.personality];
       if (x?.limit_ms !== undefined && elapsed > x.limit_ms) score = Math.max(0, score - (x.penalty ?? 0));
-      const tier = tierOf(p, o, score);
+      const tier = tierOf(p, o, score, c.pizza.cuts);
       const perfect = tier === 0;
       const rolls = rollsOf(seed('serve'));
       const tip = perfect && rolls.tip < p.perfect_tip.chance ? p.perfect_tip.coins : 0;

@@ -8,7 +8,7 @@ extends SceneTree
 ## (the goal, swipes that are and are not cuts, snapping onto the guide lines, undo, past the order); the box (the lid,
 ## undo, the seal, leaving and continuing at the box, on to the counter); the hand-over's submission (grids, points,
 ## bake times, cuts, the box, moments in the server's order, sent once past the shortest time); the result from the
-## save (with the slices and box rows); a lost call read back before calling again (no second charge); letting the
+## save (with the slices and box rows, a tip its own item beside the coins); a lost call read back before calling again (no second charge); letting the
 ## customer go (the refund); a failed hand-over kept and retried (paid once even when the first one did get through);
 ## Later and the hand-over sent on the next visit; an order that ran out while away; the Energy card when short; the
 ## system Back through the AppRouter (the pause key); continuing at the oven; on a phone and on wide screens (SEN-C-447)
@@ -387,6 +387,17 @@ func _run() -> void:
 		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") != null and _find(card, "Energy") != null, "the result card shows the server's grade, coins, item and Energy back")
 	_check(_find(card, "Part_slices") != null and _find(card, "Part_box") != null and (_find(card, "Parts") as GridContainer).columns == 2,
 		"the server's slices and box parts are on the result card, six parts two to a row")
+	_check(_find(card, "Tip") == null, "no tip: no tip item on the result card")
+	# SEN-Q-741: the server's coins include the tip; the card shows the tip as its own item and the coins without it.
+	var tipped: Dictionary = store.farm.pizza.last.duplicate(true)
+	tipped.coins = 36
+	tipped.tip = 10
+	var tip_card: Control = page.Cards.ResultCard.new(360.0, tipped, 8)
+	var tip_item := _find(tip_card, "Tip")
+	var tip_lines: Array = tip_item.find_children("*", "Label", true, false).map(func(l): return l.text) if tip_item != null else []
+	_check(str(_find(tip_card, "Coins").text) == "+26" and tip_lines == ["Tip +10"] and tip_item.get_parent() == _find(tip_card, "Gains"),
+		"a tip: Tip +10 its own item beside the coins, the coins +26 without it")
+	tip_card.free()
 	_check(page._coins.visible and not page.ticket.visible and not FileAccess.file_exists(DIR.path_join(PARCEL + ".json")),
 		"the coins capsule in the ticket's place; nothing kept on the device")
 	# I: a call whose answer is lost is read back before calling again.
