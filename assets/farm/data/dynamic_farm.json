@@ -686,6 +686,7 @@
     "weights": { "toppings": 35, "sauce": 15, "cheese": 15, "bake": 20, "slices": 10, "box": 5 },
     "tiers": [["perfect", 90, 26, 0.25], ["great", 72, 18, 0.10], ["okay", 45, 10, 0], ["bad", 0, 4, 0]],
     "perfect_cap": 98,
+    "wrong_slices_tier": "great",
     "perfect_tip": { "chance": 0.10, "coins": 10 },
     "energy_back": { "chance": 0.10, "amount": 4 },
     "amounts": { "few": [2, 3], "normal": [4, 6], "lots": [7, 9] },

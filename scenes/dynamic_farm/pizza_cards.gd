@@ -159,7 +159,7 @@ class Sheet extends PanelContainer:
 		body.add_theme_constant_override(&"separation", 12)
 		add_child(body)
 
-## The result card (S07): the server's grade, each part's result (two to a row past four), the coins (with the tip), the
+## The result card (S07): the server's grade, each part's result (two to a row past four), the coins and the tip apart, the
 ## item and the Energy back, then Next customer (a call, with its Energy) and Done. Only what the server returned in
 ## `pizza.last`.
 class ResultCard extends Sheet:
@@ -204,11 +204,13 @@ class ResultCard extends Sheet:
 		gains.add_theme_constant_override(&"separation", 10)
 		body.add_child(gains)
 		gains.add_child(UiKit.icon(P0Logic.icon("coin"), 32))
-		coins_label = UiKit.label("+%d" % int(last.get("coins", 0)), UiTokens.STYLE_TYPE_DISPLAY, UiTokens.COLOR_GOLD_INK)
+		# The server's coins include the tip; the tip is its own item beside them (SEN-Q-741), so the coins show without it.
+		var tip_coins := maxi(0, int(last.get("tip", 0)))
+		coins_label = UiKit.label("+%d" % (int(last.get("coins", 0)) - tip_coins), UiTokens.STYLE_TYPE_DISPLAY, UiTokens.COLOR_GOLD_INK)
 		coins_label.name = "Coins"
 		gains.add_child(coins_label)
-		if int(last.get("tip", 0)) > 0:
-			var tip := Art.pill(LINES.tip % int(last.tip), UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+		if tip_coins > 0:
+			var tip := Art.pill(LINES.tip % tip_coins, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
 			tip.name = "Tip"
 			tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 			gains.add_child(tip)

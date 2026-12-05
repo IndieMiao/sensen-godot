@@ -4,7 +4,8 @@ extends SceneTree
 ## A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control port; then four customers (the
 ## server's three teaching orders and one more), each pizza baked, cut and boxed: one made to the order, one made wrong
 ## (no cheese, one bake short), one half and half made right, one made right but cut a slice pair short; a fifth let go.
-## Checks the Energy and coins against the save and the grades and the slices part against each other.
+## Checks the Energy and coins against the save and the grades and the slices part against each other; the wrong slice
+## count at most Great (SEN-Q-741).
 ## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -166,8 +167,9 @@ func _run() -> void:
 		and Dictionary(third.get("parts", {})).get("slices") == 1.0, "cut along the guide lines and sealed: the server's slices and box parts are full")
 	var fourth := await _serve_one(page, true, false)
 	print("FOURTH order ", page.farm.pizza.get("last"))
-	_check(fourth.get("result") == "served" and int(fourth.score) < int(first.score) and float(Dictionary(fourth.parts).get("slices", 1.0)) < 1.0,
-		"made right but a slice pair short: the server takes it off the slices part (%s, %s, slices %s)" % [fourth.get("tier"), fourth.get("score"),
+	_check(fourth.get("result") == "served" and int(fourth.score) < int(first.score) and float(Dictionary(fourth.parts).get("slices", 1.0)) < 1.0
+		and fourth.get("tier") != "perfect" and int(fourth.get("tip", -1)) == 0,
+		"made right but a slice pair short: the slices part down and at most Great, no tip (SEN-Q-741) (%s, %s, slices %s)" % [fourth.get("tier"), fourth.get("score"),
 			Dictionary(fourth.get("parts", {})).get("slices")])
 	await page.call_customer()
 	await _wait(1.5)

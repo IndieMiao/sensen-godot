@@ -82,12 +82,15 @@ describe('dynamic_farm.json pizza (SEN-Q-697)', () => {
     expect(Object.keys(p)).not.toContain('daily_coins');
     // SEN-C-440 打开切块、装盒（权重 10、5，方案 1.6 节）。
     expect(p.steps).toEqual(['toppings', 'sauce', 'cheese', 'bake', 'slices', 'box']);
+    // SEN-Q-741：块数切错最高只给“满意”，默认打开。
+    expect(p.wrong_slices_tier).toBe('great');
   });
 
   it('refuses out-of-bounds pizza rules at startup; a file without pizza has no shop', () => {
     expect(() => withPizza({ call_energy: 4, drop_refund: 5 })).toThrow(/pizza 不对/);
     expect(() => withPizza({ tiers: [['perfect', 90, 26, 0.25], ['great', 95, 18, 0.1], ['okay', 45, 10, 0], ['bad', 0, 4, 0]] })).toThrow(/tiers\[1\]/);
     expect(() => withPizza({ perfect_tip: { chance: 1.5, coins: 10 } })).toThrow(/perfect_tip/);
+    expect(() => withPizza({ wrong_slices_tier: 'superb' as never })).toThrow(/wrong_slices_tier/);
     expect(() => withPizza({ steps: ['toppings', 'glaze' as never] })).toThrow(/steps/);
     const { pizza: _gone, ...raw } = structuredClone(RAW);
     const none = parseParcelRules(raw);
@@ -172,6 +175,35 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697)', () => {
     // 开了切块、装盒以后，不交切线或装盒就拒收。
     expect(apply(withOrder(o), [serve(o, { ...right, cuts: undefined })], serveAt(o))).toMatchObject({ ok: false, code: 'PIZZA_INPUT', detail: { reason: 'bad_cut' } });
     expect(apply(withOrder(o), [serve(o, { ...right, box: undefined })], serveAt(o))).toMatchObject({ ok: false, code: 'PIZZA_INPUT', detail: { reason: 'bad_box' } });
+  });
+
+  it('SEN-Q-741 a wrong slice count caps the tier at great: regular 92 is great for 18, picky stays great, right count unchanged', () => {
+    const o = order(), right = perfect(o);
+    const short = { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } }; // 92 分，见上一条
+    expect(serveWith(o, right).pizza!.last).toMatchObject({ score: 100, tier: 'perfect', coins: 26 });
+    expect(serveWith(o, short)).toMatchObject({ coins: 18, pizza: { perfect_streak: 0, recent: [92], last: { score: 92, tier: 'great', coins: 18, tip: 0 } } });
+    // 挑剔顾客 92 分本来就是“满意”（门槛 95），封顶后不变：18 × 1.25 = 22.5 → 23。
+    const picky = order({ personality: 'picky' });
+    expect(serveWith(picky, short).pizza!.last).toMatchObject({ score: 92, tier: 'great', coins: 23 });
+    // 多切一刀（8 块）一样封顶；块数对、只是切歪了（98 分）不封顶。
+    expect(serveWith(o, { ...right, cuts: [0, 45, 90, 135], box: { slices: 8, sealed: true } }).pizza!.last).toMatchObject({ score: 92, tier: 'great' });
+    expect(serveWith(o, { ...right, cuts: [0, 60, 146] }).pizza!.last).toMatchObject({ score: 98, tier: 'perfect', coins: 26 });
+    // 封顶只压高不抬低：块数错又少烤一次（80 分）仍是“满意”，更低的照分数线。
+    expect(serveWith(o, { ...short, bakes: right.bakes.slice(0, 1) }).pizza!.last).toMatchObject({ score: 80, tier: 'great', coins: 18 });
+    // 被封顶的单子不是“完美”，小费不掷。
+    const tipping = withPizza({ perfect_tip: { chance: 1, coins: 10 }, energy_back: { chance: 0, amount: 4 } });
+    expect(serveWith(o, short, tipping).pizza!.last).toMatchObject({ tier: 'great', coins: 18, tip: 0 });
+  });
+
+  it('SEN-Q-741 without wrong_slices_tier a wrong slice count scores as before: regular 92 is perfect for 26', () => {
+    const { wrong_slices_tier: _cap, ...raw } = structuredClone(RAW.pizza);
+    const off = parseParcelRules({ ...structuredClone(RAW), pizza: { ...raw, perfect_tip: { chance: 0, coins: 10 }, energy_back: { chance: 0, amount: 4 } } });
+    expect((off.pizza as PizzaRules).wrong_slices_tier).toBeUndefined();
+    const o = order(), right = perfect(o);
+    const short = { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } };
+    expect(serveWith(o, short, off)).toMatchObject({ coins: 26, pizza: { perfect_streak: 1, last: { score: 92, tier: 'perfect', coins: 26 } } });
+    expect(serveWith(order({ personality: 'picky' }), short, off).pizza!.last).toMatchObject({ tier: 'great', coins: 23 });
+    expect(serveWith(o, right, off).pizza!.last).toMatchObject({ score: 100, tier: 'perfect', coins: 26 });
   });
 
   it('personality moves the tier lines and multiplies coins; picky needs 95, easygoing 85; the critic doubles', () => {
