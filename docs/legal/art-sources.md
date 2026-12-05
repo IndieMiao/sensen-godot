@@ -435,3 +435,16 @@ Q-705 去手修订：attachment-4337 含无手源工程、原图和当前全部 
 | `assets/pizzeria/service/textures/service_front.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `8ae655841cb7e94325d6c2a0c8ae650d2b54349d2a678ee4725ff91807bbdea8` |
 | `assets/pizzeria/service/textures/service_rear.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `2d0d47288e8aad963fa8dabc9401a456529051a2f5231681bdb9d599188ed553` |
 | `assets/pizzeria/service/textures/worktop.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `d4a7db425bf8233e2825e55ad1f4059074f7f7443074a5ec89bfbd46ea7b1280` |
+
+### SEN-C-445 · 北滩披萨辣椒与香草
+
+张择端·森用 Blender 分件建模、按 SEN-C-441 的固定机位预渲染。可编辑源件和逐件映射见本卡 attachment-4406 的 `source-map.tsv`。
+
+| 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
+|---|---|---|---|---|---|---|
+| `assets/pizzeria/service/pieces/chili.tres` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `450e2e1f2dc75795e438f8a959c6155007a62f40558e1feeda5b4722ad743283` |
+| `assets/pizzeria/service/pieces/herbs.tres` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `b7ad8bf53b3ccbd6af28d75811b92975bff0f3a73ac335579ef3b57ed7758f6f` |
+| `assets/pizzeria/service/pieces/well_chili.tres` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `98e072f4adff09ff3e99a1ccabec8cde5f0349fcc88231dc57256a59ee0119a6` |
+| `assets/pizzeria/service/pieces/well_herbs.tres` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `54a900f966443070faf041b2a34d103aec49577005a5c97edad2f985a6269733` |
+| `assets/pizzeria/service/textures/seasonings.webp` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `499b2f919def494e74b214d4b8263bcbebed6e2e2ed7ac10399756ee263b3b73` |
+| `assets/pizzeria/service/textures/seasonings.webp.import` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `8bfea38819481ffe3bcb99235cbc5652dfe66c0104837aeb87d66cf4233203fc` |

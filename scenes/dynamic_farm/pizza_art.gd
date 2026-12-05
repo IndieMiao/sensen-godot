@@ -21,14 +21,14 @@ static func well_of(kind: String, id: String) -> Texture2D:
 	match kind:
 		"sauce": return art("well_" + id)
 		"cheese": return art("well_mozzarella")
-		"topping": return art("well_" + id)
+		"topping", "season": return art("well_" + id)
 	return art("tray")
 
 static func tool_art(kind: String, id: String) -> Texture2D:
 	match kind:
 		"sauce": return art("cream_spoon" if id == "cream" else "sauce_spoon")
 		"cheese": return art("cheese_button")
-		"topping": return art(id)
+		"topping", "season": return art(id)
 	return art("tray")
 
 ## The ingredient itself, small (the badge, the order card).
@@ -36,7 +36,7 @@ static func icon_of(kind: String, id: String) -> Texture2D:
 	match kind:
 		"sauce": return art("cream_brush" if id == "cream" else "tomato_brush")
 		"cheese": return art("mozzarella")
-		"topping": return art(id)
+		"topping", "season": return art(id)
 	return null
 
 static func ingredient_name(kind: String, id: String) -> String:

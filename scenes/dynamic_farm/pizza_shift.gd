@@ -830,7 +830,7 @@ func bench_press(at: Vector2) -> void:
 	if piece >= 0:
 		_lifted = piece
 		var found: Array = work.pieces.filter(func(x): return x.i == piece)
-		_ghost_start(str(found[0].id), str(found[0].k), at)
+		_ghost_start(str(found[0].id), at)
 		_dough.get_node("Pieces").lifted = piece
 		_dough.get_node("Pieces").queue_redraw()
 		return
@@ -910,7 +910,7 @@ func _half_hint_if_done() -> void:
 
 func _drag_from_tray(t: Dictionary, at: Vector2) -> void:
 	if step != "top" or paused or not t.kind in ["topping", "season"]: return
-	if _ghost == null: _ghost_start(str(t.id), "top" if t.kind == "topping" else "season", at)
+	if _ghost == null: _ghost_start(str(t.id), at)
 	_ghost_move(at)
 
 func _drop_from_tray(t: Dictionary, at: Vector2) -> void:
@@ -918,11 +918,11 @@ func _drop_from_tray(t: Dictionary, at: Vector2) -> void:
 	_ghost_end()
 	if step == "top" and on_dough(at): _put(str(t.kind), str(t.id), at)
 
-func _ghost_start(id: String, kind: String, at: Vector2) -> void:
+func _ghost_start(id: String, at: Vector2) -> void:
 	_ghost_end()
 	_ghost = TextureRect.new()
 	_ghost.name = "Ghost"
-	_ghost.texture = Art.art(id) if kind == "top" else Art.art("tray")
+	_ghost.texture = Art.art(id)
 	_ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	var side := DOUGH_R * Dough.PIECE * (_station.scale.x if _station != null else 1.0) * 1.15
 	_ghost.size = Vector2(side, side)
