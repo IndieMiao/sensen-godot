@@ -48,6 +48,9 @@ const MAKING := ["top", "bake", "cut", "box", "serve"]
 ## The dough on the bench (C-435: Ø260 on the round board); on the cutting board's larger board it is Ø280 (§5).
 const DOUGH_R := 130.0
 const CUT_SCALE := 280.0 / 260.0
+## The trays' gap when they fit across, and the margin at the screen's edges when they slide (SEN-C-449).
+const TRAY_GAP := 2.0
+const TRAY_EDGE := 8.0
 ## A bake lasts the rules' bake_ms and this much more, so the server's check (bake_ms − 250) always passes.
 const BAKE_MARGIN_MS := 150
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
@@ -131,6 +134,10 @@ var _tools: HBoxContainer
 var tools := {}
 var _trays: HBoxContainer
 var _tray_list: Array = []
+## SEN-C-449: the trays' row clipped to the screen, and how far it has slid left when the trays do not fit across.
+var _tray_rail: Control
+var _tray_shift := 0.0
+var _tray_shift_from := 0.0
 var undo_key: Control
 var heat: Control
 var stamps: Control
@@ -413,10 +420,7 @@ func _layout() -> void:
 	heat.position = Vector2((view.x - heat.size.x) * 0.5, _station_point(Vector2(0, 150)).y if _station_name == "bake" else 0.0)
 	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, maxf(_station_point(Vector2(0, -205)).y,
 		steps_view.position.y + TITLE_GAP + TITLE_H + 4.0) if _station_name == "bake" else 0.0)
-	if _station_name in ["prep", "cut"]:
-		_trays.size = Vector2(view.x - 16, 0)
-		var rail := _station_point(Vector2(0, -172))
-		_trays.position = Vector2(8, maxf(steps_view.position.y + 24, rail.y - _trays.get_combined_minimum_size().y * 0.62))
+	if _station_name in ["prep", "cut"]: _lay_trays(view)
 	# The cutting goal top left over the rail (S04); the box's card and the lid arrow over the open lid (S05).
 	if is_instance_valid(goal): goal.position = Vector2(12, steps_view.position.y + 24)
 	if is_instance_valid(box_card) and _station_name == "pack":
@@ -424,6 +428,44 @@ func _layout() -> void:
 		box_card.position = Vector2((view.x - box_card.size.x) * 0.5, _station_point(Vector2(0, -168)).y - box_card.size.y * 0.5)
 		_lid_arrow.position = Vector2(view.x * 0.5 + 8, box_card.position.y + box_card.size.y + 4)
 	_toast.anchor_pill(view.y * 0.42)
+
+## The trays over the well rail. As many as fit across (six on a 360 wide screen) sit centred as C-439 put them; more
+## (SEN-C-449: an order can ask for up to 11) slide sideways, the gaps widened so the screen's edge cuts the last one
+## seen in half: there are more. A sideways press on a tray slides them (pizza_parts.gd Tray), a downward one still
+## lifts a topping.
+func _lay_trays(view: Vector2) -> void:
+	var rail := _station_point(Vector2(0, -172))
+	var h := _trays.get_combined_minimum_size().y
+	var y := maxf(steps_view.position.y + 24, rail.y - h * 0.62)
+	var n := _trays.get_child_count()
+	var well: float = Parts.Tray.WELL
+	var slides := n * well + (n - 1) * TRAY_GAP > view.x - TRAY_EDGE
+	for tray: Control in _trays.get_children(): tray.slides = slides
+	_trays.alignment = BoxContainer.ALIGNMENT_BEGIN if slides else BoxContainer.ALIGNMENT_CENTER
+	# The rail clips only at the screen's sides: the picked tray's ring stands 3 past its well.
+	_tray_rail.position = Vector2(0, y - TRAY_EDGE)
+	_tray_rail.size = Vector2(view.x, h + TRAY_EDGE * 2)
+	if not slides:
+		_tray_shift = 0.0
+		_trays.add_theme_constant_override(&"separation", int(TRAY_GAP))
+		_trays.size = Vector2(view.x - TRAY_EDGE * 2, h)
+		_trays.position = Vector2(TRAY_EDGE, TRAY_EDGE)
+		return
+	# Whole trays in view, then half of one at the right edge.
+	var room := view.x - TRAY_EDGE - well * 0.5
+	var whole := maxi(1, floori((room + TRAY_GAP) / (well + TRAY_GAP)))
+	var gap := floorf((room - whole * well) / whole)
+	_trays.add_theme_constant_override(&"separation", int(gap))
+	var across := n * well + (n - 1) * gap
+	_tray_shift = clampf(_tray_shift, 0.0, maxf(0.0, TRAY_EDGE * 2 + across - view.x))
+	_trays.size = Vector2(across, h)
+	_trays.position = Vector2(TRAY_EDGE - _tray_shift, TRAY_EDGE)
+
+## A sideways press on a tray: the row follows the finger.
+func _slide_trays(by: float, began: bool) -> void:
+	if began: _tray_shift_from = _tray_shift
+	_tray_shift = _tray_shift_from - by
+	_lay_trays(size)
 
 ## A point of the station (its 360 × 810 art) on the screen.
 func _station_point(p: Vector2) -> Vector2:
@@ -469,12 +511,17 @@ func _build_hud() -> void:
 	bubble = Parts.Bubble.new()
 	bubble.visible = false
 	_hud.add_child(bubble)
+	_tray_rail = Control.new()
+	_tray_rail.name = "TrayRail"
+	_tray_rail.clip_contents = true
+	_tray_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_tray_rail)
 	_trays = HBoxContainer.new()
 	_trays.name = "Trays"
 	_trays.alignment = BoxContainer.ALIGNMENT_CENTER
-	_trays.add_theme_constant_override(&"separation", 2)
+	_trays.add_theme_constant_override(&"separation", int(TRAY_GAP))
 	_trays.visible = false
-	_hud.add_child(_trays)
+	_tray_rail.add_child(_trays)
 	heat = Parts.Heat.new()
 	heat.visible = false
 	_hud.add_child(heat)
@@ -859,9 +906,12 @@ func _build_trays() -> void:
 		tray.picked.connect(func(): pick_tool(picked.kind, picked.id))
 		tray.dragged.connect(func(at: Vector2): _drag_from_tray(picked, at))
 		tray.dropped.connect(func(at: Vector2): _drop_from_tray(picked, at))
+		tray.slid.connect(_slide_trays)
 		_trays.add_child(tray)
 	_trays.mouse_filter = Control.MOUSE_FILTER_PASS
 	_trays.visible = true
+	_tray_shift = 0.0
+	_layout()
 
 func pick_tool(kind: String, id: String) -> void:
 	tool = {"kind": kind, "id": id}

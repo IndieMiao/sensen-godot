@@ -208,8 +208,9 @@ static func needed(r: Dictionary, order: Dictionary) -> Array:
 
 ## The trays on the prep bench: the default sauce always, every sauce, cheese, topping and seasoning the order asks for,
 ## and toppings it does not (up to `decoys`, from those the player's band has, chosen by the order's number) so the right
-## ones have to be picked; at most `limit` in all.
-static func trays(r: Dictionary, order: Dictionary, open_toppings: Array, decoys := 2, limit := 7) -> Array:
+## ones have to be picked. The decoys stop at `limit` trays in all (C-435 §3.1: four to six); what the order asks for is
+## never left out (SEN-C-449: a veteran's order can ask for up to 11); the bench slides when they do not fit.
+static func trays(r: Dictionary, order: Dictionary, open_toppings: Array, decoys := 2, limit := 6) -> Array:
 	var need := needed(r, order)
 	var out: Array = []
 	if not r.sauces.is_empty(): out.append({"kind": "sauce", "id": r.sauces[0]})
@@ -221,7 +222,7 @@ static func trays(r: Dictionary, order: Dictionary, open_toppings: Array, decoys
 	for i in decoys:
 		if spare.is_empty() or out.size() >= limit: break
 		out.append({"kind": "topping", "id": spare.pop_at(posmod(seed * 7 + i * 3, spare.size()))})
-	return out.slice(0, limit)
+	return out
 
 ## The toppings a player at `served` customers has (SEN-C-437 bands; the server refuses others as `bad_topping`).
 static func open_toppings(raw_rules: Dictionary, served: int) -> Array:

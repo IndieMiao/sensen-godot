@@ -13,7 +13,8 @@ extends SceneTree
 ## Later and the hand-over sent on the next visit; an order that ran out while away; the Energy card when short; the
 ## system Back through the AppRouter (the pause key); continuing at the oven; on a phone and on wide screens (SEN-C-447)
 ## the customer's lines clear of the cards and back by their head when a card goes, the bake stamps clear of the step
-## dots and the step title, the phone's places as they were.
+## dots and the step title, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
+## the row sliding sideways, the last one's seasoning dragged onto the pizza.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
@@ -22,8 +23,17 @@ const T0 := 1796385000000
 const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
 	"halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
 		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
+## SEN-C-449: the most trays an order can ask for (a veteran's, difficulty 11): cream, three toppings and both
+## seasonings on one half, three other toppings on the other: 11 trays.
+const MOST_TRAYS := {"look_seed": 2919301147, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": true,
+	"halves": {"L": {"sauce": "cream", "cheese": true, "toppings": {"pepperoni": "normal", "mushroom": "normal", "corn": "normal"},
+		"season": ["chili", "herbs"]}, "R": {"sauce": "tomato", "cheese": true, "toppings": {"pepper": "normal", "onion": "normal",
+		"olive": "normal"}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 11}
+const TRAY_WELL := 56.0
 var checks := 0
 var failures := 0
+## The order the stand-in server hands out on the next call.
+var next_order: Dictionary = ORDER
 ## The server's clock and the page's (ms).
 var ms := T0
 var tier := "perfect"
@@ -76,7 +86,7 @@ class FakeStore extends RefCounted:
 				if int(e.value) < 8: return "NO_ENERGY"
 				e.value = int(e.value) - 8
 				p.seq = int(p.seq) + 1
-				var o: Dictionary = ORDER.duplicate(true)
+				var o: Dictionary = t.next_order.duplicate(true)
 				o.id = p.seq
 				o.at = _now()
 				p.order = o
@@ -507,6 +517,7 @@ func _run() -> void:
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
+	await _tray_cases()
 	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -570,6 +581,29 @@ func _layout_case(view: Vector2, label: String) -> void:
 	await _frames(2)
 	_clean()
 
+## Q: SEN-C-449 an order asking for 11 trays, on a phone (360 × 800), a short wide screen (360 × 576) and a 1600 × 2560
+## tablet under the project's expand stretch (400 × 640). R: an order whose trays fit keeps C-439's row.
+func _tray_cases() -> void:
+	for view: Vector2 in [Vector2(360, 800), Vector2(360, 576), Vector2(400, 640)]:
+		await _most_trays(view)
+	next_order = ORDER
+	var store := FakeStore.new(self)
+	var page := await _open(store)
+	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	page.size = Vector2(360, 800)
+	await _frames(2)
+	await _to_bench(page)
+	var row: Array = page._trays.get_children()
+	var span := Rect2(row[0].get_global_rect().position, Vector2.ZERO)
+	for tray: Control in row: span = span.merge(tray.get_global_rect())
+	_check(row.size() == 5 and row.all(func(t): return not t.slides) and absf(span.get_center().x - 180.0) < 0.6
+		and is_equal_approx(row[1].get_global_rect().position.x - row[0].get_global_rect().end.x, 2.0)
+		and row[0].get_global_rect().position.distance_to(Vector2(36, 228 - 102 * 0.62)) < 0.5,
+		"five trays fit: centred with the gap 2 over the well rail as before (C-439: the first at 36, 164.76), no sliding")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
 ## Every Label's text under a node.
 func _label_texts(n: Node) -> Array:
 	return n.find_children("*", "Label", true, false).map(func(l): return str(l.text))
@@ -582,6 +616,72 @@ func _write_snapshot(snap: Dictionary) -> void:
 	var f := FileAccess.open(DIR.path_join(PARCEL + ".json"), FileAccess.WRITE)
 	f.store_string(JSON.stringify(snap))
 	f.close()
+
+## SEN-C-449 on a `view` sized page: the bench of an order asking for 11 trays has every one; the row slides (the screen
+## cuts the last tray in view in half); a sideways press slides it without picking, as far as the last tray and no
+## further; a press going down from the herbs, last of all, puts a pinch on the pizza.
+func _most_trays(view: Vector2) -> void:
+	next_order = MOST_TRAYS
+	var store := FakeStore.new(self)
+	store.farm.pizza.served = 50
+	var page := await _open(store)
+	page.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	page.size = view
+	await _frames(2)
+	await _to_bench(page)
+	var where := "%dx%d" % [int(view.x), int(view.y)]
+	var row: Array = page._trays.get_children()
+	var asked := Shop.needed(page.rules, page.order)
+	_check(page.step == "top" and row.size() == 11 and asked.size() == 11
+		and asked.all(func(n): return row.any(func(t): return t.kind == n.kind and t.id == n.id)),
+		"%s: 11 trays asked for, 11 on the bench" % where)
+	var screen := Rect2(Vector2.ZERO, view)
+	var seen := func(t: Control) -> bool: return screen.encloses(t.get_global_rect())
+	var first: Control = row[0]
+	var last: Control = row[row.size() - 1]
+	var cut := row.filter(func(t): return t.get_global_rect().position.x < view.x and t.get_global_rect().end.x > view.x)
+	_check(row.all(func(t): return t.slides) and seen.call(first) and not seen.call(last) and cut.size() == 1
+		and cut[0].get_global_rect().intersection(screen).size.x >= TRAY_WELL * 0.4, "%s: the row slides, the edge cuts a tray in half" % where)
+	_check(page._tray_rail.clip_contents and page._tray_rail.get_global_rect().end.x <= view.x + 0.5
+		and page._tray_rail.get_global_rect().end.y <= _at(page, 0.0, -1.0).y + 40.0, "%s: the row is clipped at the screen's edge, over the pizza" % where)
+	var tool: Dictionary = page.tool
+	var from: Vector2 = row[3].get_global_rect().get_center()
+	await _finger(row[3], from, from + Vector2(-600, 6))
+	_check(seen.call(last) and not seen.call(first) and page.tool == tool and page._tray_list.size() == 11,
+		"%s: a sideways press slides the row to its end (the herbs in view), picking nothing" % where)
+	var end_x: float = last.get_global_rect().end.x
+	_check(end_x <= view.x and end_x >= view.x - 12.0, "%s: no further than the last tray" % where)
+	await _finger(last, last.get_global_rect().get_center(), _at(page, -0.5, 0.2))
+	_check(page.work.pieces.any(func(p): return p.k == "season" and p.id == "herbs"), "%s: the herbs dragged down onto the pizza" % where)
+	var back: Vector2 = row[5].get_global_rect().get_center()
+	await _finger(row[5], back, back + Vector2(600, -4))
+	_check(seen.call(first) and is_equal_approx(first.get_global_rect().position.x, 8.0), "%s: and back to the start" % where)
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## A finger on `tray` from `from` to `to` (screen points), in a few moves, as the device sends it: the touch and the
+## mouse it emulates, each in the tray's own coordinates at that moment.
+func _finger(tray: Control, from: Vector2, to: Vector2) -> void:
+	var local := func(at: Vector2) -> Vector2: return tray.get_global_transform_with_canvas().affine_inverse() * at
+	var down := InputEventScreenTouch.new()
+	down.pressed = true
+	down.position = local.call(from)
+	tray._gui_input(down)
+	for k in range(1, 9):
+		var at := from.lerp(to, k / 8.0)
+		var drag := InputEventScreenDrag.new()
+		drag.position = local.call(at)
+		tray._gui_input(drag)
+		var move := InputEventMouseMotion.new()
+		move.position = local.call(at)
+		tray._gui_input(move)
+		await _frames(1)
+	var up := InputEventScreenTouch.new()
+	up.pressed = false
+	up.position = local.call(to)
+	tray._gui_input(up)
+	await _frames(2)
 
 func _clean() -> void:
 	if not DirAccess.dir_exists_absolute(DIR): return

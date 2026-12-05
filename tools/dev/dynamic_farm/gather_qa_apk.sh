@@ -52,6 +52,8 @@
 # shots (C-208: stills to compare two builds, debug) or option_shots (C-267: a still per GPU-load option, debug).
 # GATHER_QA_ENTRY=pizza (C-438): tools/dev/dynamic_farm/pizzeria_loop_qa.tscn, package com.sensen.dynamicfarm.pizzaqa: a
 # stand-in for the map's North Beach Pizzeria Go, its save at farm Lv2 (the pizzaiolo's greeting and Work, the door back).
+# GATHER_QA_ENTRY=pizzatrays (SEN-C-449): tools/dev/dynamic_farm/pizza_trays_qa.tscn, package com.sensen.dynamicfarm.pizzatraysqa:
+# one key straight into the pizza shift on a stand-in whose bell brings an order asking for 11 trays (the rules' most).
 # GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
 # GATHER_QA_SWAY_VSYNC=0 (C-269) bakes in `vsync` false: the sway QA renders uncapped, so a phase's GPU time is not
 # stretched by the device lowering the GPU clock to the capped frame rate.
@@ -89,7 +91,8 @@ kitchenbuilt) entry=kitchen_built_loop_qa qa_id=kitchenbuiltqa qa_ver=kitchen-bu
 yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=DynamicFarmYardQa ;;
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
 pizza) entry=pizzeria_loop_qa qa_id=pizzaqa qa_ver=pizza-qa qa_name='Pizza QA' qa_dir=DynamicFarmPizzaQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway or pizza' ;;
+pizzatrays) entry=pizza_trays_qa qa_id=pizzatraysqa qa_ver=pizza-trays-qa qa_name='Pizza Trays QA' qa_dir=DynamicFarmPizzaTraysQa ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway, pizza or pizzatrays' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | split | options | scene_split | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, scene_split, record, shots or option_shots' ;; esac

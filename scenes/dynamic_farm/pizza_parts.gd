@@ -107,14 +107,22 @@ class Tray extends Control:
 	signal picked
 	signal dragged(at: Vector2)
 	signal dropped(at: Vector2)
+	## SEN-C-449: the row is wider than the screen and this press slides it: `by` is how far the finger has gone across
+	## since it went down (screen x), `began` on the first.
+	signal slid(by: float, began: bool)
 	const WELL := 56.0
 	const BADGE := 40.0
 	var kind := ""
 	var id := ""
 	var badge := {}: set = set_badge
 	var picked_now := false: set = set_picked_now
+	## The row slides (set by the page when its trays do not fit across): a press that sets off sideways (within about 27°
+	## of level) slides it; one that sets off downwards, even aslant to the far side of the pizza, still lifts a topping.
+	var slides := false
 	var _down := Vector2.INF
+	var _down_x := 0.0
 	var _dragging := false
+	var _sliding := false
 	func _init(kind_: String, id_: String) -> void:
 		kind = kind_
 		id = id_
@@ -151,16 +159,25 @@ class Tray extends Control:
 	func _gui_input(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
-				_down = e.position; _dragging = false
+				_down = e.position; _dragging = false; _sliding = false
+				_down_x = (get_global_transform_with_canvas() * e.position).x
 			else:
 				if _dragging: dropped.emit(get_global_transform_with_canvas() * e.position)
-				elif _down != Vector2.INF: picked.emit()
-				_down = Vector2.INF; _dragging = false
+				elif _down != Vector2.INF and not _sliding: picked.emit()
+				_down = Vector2.INF; _dragging = false; _sliding = false
 			accept_event()
 		elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and _down != Vector2.INF:
-			if kind in ["topping", "season"] and (_dragging or e.position.distance_to(_down) > 10.0):
+			var at: Vector2 = get_global_transform_with_canvas() * e.position
+			# Touch and its emulated mouse both arrive: the slide follows where the finger is, not the steps it took.
+			if not _dragging and not _sliding and slides and e.position.distance_to(_down) > 10.0 \
+					and absf(e.position.x - _down.x) > 2.0 * absf(e.position.y - _down.y):
+				_sliding = true
+				slid.emit(at.x - _down_x, true)
+			elif _sliding:
+				slid.emit(at.x - _down_x, false)
+			elif kind in ["topping", "season"] and (_dragging or e.position.distance_to(_down) > 10.0):
 				_dragging = true
-				dragged.emit(get_global_transform_with_canvas() * e.position)
+				dragged.emit(at)
 			accept_event()
 
 ## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
