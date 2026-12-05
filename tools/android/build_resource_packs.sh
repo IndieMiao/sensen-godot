@@ -8,7 +8,8 @@
 # exporting. --unsigned builds without a signature for local checks; such a directory must not be published.
 # --private-dir: the licensed originals the public repository leaves out (Q-684, SEN-C-460), put back over their
 # placeholders in the staged copy before the import (resource_packs.py private). A signed build of a pack that needs
-# them fails without it; an unsigned one keeps the placeholders.
+# them fails without it; an unsigned one keeps the placeholders. build.json's `private_files` records, per pack that needs
+# them, how many the staged copy carried; `resource_packs.py sign` refuses a batch built with placeholders (SEN-C-462).
 set -euo pipefail
 umask 077
 fail() { echo "resource packs: $*" >&2; exit 1; }
@@ -81,8 +82,8 @@ run_editor() {
 run_editor --import
 run_editor --export-pack 'Resource Pack Base' "$work/base.pck"
 run_editor --export-patch 'Resource Pack Patch' "$work/patch.pck" --patches "$work/base.pck"
-"${tool[@]}" cut --base "$work/base.pck" --patch "$work/patch.pck" --source-commit "$rev" --content-version "$version" \
-    "$work/packs" "$@"
+"${tool[@]}" cut --base "$work/base.pck" --patch "$work/patch.pck" --project "$p" --source-commit "$rev" \
+    --content-version "$version" "$work/packs" "$@"
 if [[ -z $unsigned ]]; then
     "${tool[@]}" sign "$work/packs"
 fi
