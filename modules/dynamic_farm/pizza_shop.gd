@@ -6,6 +6,8 @@ extends RefCounted
 ##   - Work (pizza_work.gd): the pizza being made on this device and the cells and points SEN-C-437 judges;
 ##   - the order's needs per half and the badges over the trays (done, under way, off the order), worked out here from
 ##     what is on the dough the way the server scores it, only to guide: the grade is the server's (C-435 §1.5);
+##   - slicing and boxing (SEN-C-440): the guide lines for the order's slices, a swipe read as a cut, the cuts counted
+##     as the server counts them;
 ##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`).
 ## The order and the reward are never worked out here: only the server generates and settles (SEN-C-437 §4).
 
@@ -20,8 +22,17 @@ const FULL_COVER := 0.8
 const OFF_WRONG := 0.1
 const OFF_NONE := 0.2
 const RASTER := Work.RASTER
+## Cuts within this many degrees are one cut; the server takes at most MAX_CUTS (SEN-C-437 SAME_CUT_DEG, MAX_CUTS).
+const SAME_CUT_DEG := 3.0
+const MAX_CUTS := 8
+## A swipe is a cut when both its ends are off the pizza (C-435 §5: from outside the rim across to outside it), it
+## passes the centre within CENTRE_REACH (the server only takes lines through the centre: the swipe is snapped onto
+## one), and it is snapped onto a guide line within GUIDE_SNAP_DEG. In dough radii and degrees.
+const RIM_OUT := 0.92
+const CENTRE_REACH := 0.3
+const GUIDE_SNAP_DEG := 8.0
 
-## Player-visible words (PM's C-45 final, C-439#15 / #16).
+## Player-visible words (PM's C-45 final, C-439#15 / #16; slices C-440#10).
 const TOPPING_NAMES := {"pepperoni": "Pepperoni", "mushroom": "Mushroom", "corn": "Corn", "pepper": "Pepper", "onion": "Onion",
 	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice"}
 ## A few / lots of: the topping in the plural.
@@ -34,7 +45,7 @@ const TIER_NAMES := {"perfect": "Perfect!", "great": "Great!", "okay": "Okay", "
 const PART_NAMES := {"toppings": "Toppings", "sauce": "Sauce", "cheese": "Cheese", "bake": "Bake", "slices": "Slices", "box": "Box"}
 const LINES := {"title_split": "Half & Half", "title_whole": "Classic", "no_sauce": "No sauce", "cheese": "Cheese", "no_cheese": "No cheese",
 	"sauce_only": "Sauce only", "plain": "Plain", "few": "A few %s", "lots": "Lots of %s", "join": " + ",
-	"bakes": "%d bakes", "bake": "1 bake"}
+	"bakes": "%d bakes", "bake": "1 bake", "slices": "%d slices", "slice": "1 slice", "each_side": "%d on each side"}
 
 static var _rules := {}
 static var _raw := {}
@@ -82,6 +93,13 @@ static func use_rules(r: Dictionary) -> void:
 ## The server's shortest time from the call to the serve for this many bakes (minServeMs).
 static func min_serve_ms(r: Dictionary, bakes: int) -> int:
 	return int(r.min_serve_base_ms) + bakes * int(r.bake_ms) + (int(r.slice_extra_ms) if r.steps.has("slices") else 0)
+
+## Slicing and boxing are on when the rules' steps list them (the server scores only the steps listed, SEN-C-440).
+static func slicing(r: Dictionary) -> bool:
+	return Array(r.get("steps", [])).has("slices")
+
+static func boxing(r: Dictionary) -> bool:
+	return Array(r.get("steps", [])).has("box")
 
 ## The sauce's grid value (1 for the first of `ingredients.sauces`, …); 0 for none.
 static func sauce_code(r: Dictionary, sauce: Variant) -> int:
@@ -154,6 +172,17 @@ static func half_lines(r: Dictionary, order: Dictionary) -> Array:
 
 static func bakes_text(n: int) -> String:
 	return LINES.bake if n == 1 else LINES.bakes % n
+
+## The slices the order wants (4, 6 or 8): the order card's chip and the cutting board's goal (SEN-C-440).
+static func slices_wanted(order: Dictionary) -> int:
+	return int(order.get("slices", 6))
+
+static func slices_text(n: int) -> String:
+	return LINES.slice if n == 1 else LINES.slices % n
+
+## A half and half order's second goal line: as many on each side.
+static func each_side_text(order: Dictionary) -> String:
+	return LINES.each_side % (slices_wanted(order) / 2) if split(order) else ""
 
 ## The personality's tag on the order card (PM, C-431#19): Picky, Generous, In a hurry; none for the others.
 static func personality_tag(order: Dictionary) -> String:
@@ -321,11 +350,69 @@ static func halves_for(r: Dictionary, order: Dictionary, work: Work, kind: Strin
 	if wanting.size() == 2: return [] if undone.size() != 1 else undone
 	return undone if not undone.is_empty() else wanting
 
+# ---------------------------------------------------------------- slicing (SEN-C-440)
+## How far apart two cut lines are, in degrees on [0, 180) (a line's angle and its opposite are the same line).
+static func line_dist(a: float, b: float) -> float:
+	var d := fmod(absf(a - b), 180.0)
+	return minf(d, 180.0 - d)
+
+## The cuts as the server counts them (distinctCuts): each line once, those within SAME_CUT_DEG of one counted dropped.
+static func distinct_cuts(cuts: Array) -> Array:
+	var out: Array = []
+	var sorted := cuts.map(func(c): return fposmod(float(c), 180.0))
+	sorted.sort()
+	for c: float in sorted:
+		if not out.any(func(x): return line_dist(x, c) <= SAME_CUT_DEG): out.append(c)
+	return out
+
+## The slices the cuts make: two per line through the centre (server sliceScore); 0 uncut.
+static func slices_of(cuts: Array) -> int:
+	return distinct_cuts(cuts).size() * 2
+
+## The guide lines for the order's slices (C-435 §5): evenly spaced, one along the halves' divide (90°), which a half and
+## half order needs and the server's ideal for it keeps.
+static func guide_lines(order: Dictionary) -> Array:
+	var k := maxi(1, slices_wanted(order) / 2)
+	return range(k).map(func(j): return fposmod(90.0 + j * 180.0 / k, 180.0))
+
+## A swipe from `a` to `b` (dough coordinates, radius 1) read as a cut: its line's angle in [0, 180), snapped onto a
+## guide line when near one; -1 when it is not a cut (an end on the pizza, or the line wide of the centre).
+static func cut_of(a: Vector2, b: Vector2, guides: Array) -> float:
+	if a.length() < RIM_OUT or b.length() < RIM_OUT: return -1.0
+	var d := b - a
+	if d.length() < 1.0: return -1.0
+	var along := -a.dot(d) / d.length_squared()
+	if along < 0.0 or along > 1.0 or absf(a.cross(d)) / d.length() > CENTRE_REACH: return -1.0
+	var deg := fposmod(rad_to_deg(atan2(d.y, d.x)), 180.0)
+	for g in guides:
+		if line_dist(deg, float(g)) < GUIDE_SNAP_DEG: return float(g)
+	return fposmod(snappedf(deg, 0.1), 180.0)
+
+## A new cut adds a line: not one already cut (within SAME_CUT_DEG) and not past the server's most.
+static func can_cut(cuts: Array, deg: float) -> bool:
+	return deg >= 0.0 and cuts.size() < MAX_CUTS and not cuts.any(func(c): return line_dist(float(c), deg) <= SAME_CUT_DEG)
+
 # ---------------------------------------------------------------- serving
-## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bakes and the moments, ms after the call.
-static func submission(work: Work, topped: int, bakes: Array, served: int) -> Dictionary:
-	return {"sauce": work.sauce_grid(), "cheese": work.cheese_grid(), "toppings": work.points("top"), "season": work.points("season"),
-		"bakes": bakes.map(func(b): return [int(b[0]), int(b[1])]), "t": {"topped": topped, "served": served}}
+## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bakes and the moments, ms after the call;
+## with the rules `r` slicing and boxing (SEN-C-440), the cuts, the box (every slice in, sealed or not) and when the
+## pizza went into the box and was sealed (`cut`: {cuts, sliced, boxed, sealed}). The moments go in the server's order
+## (topped, the bakes, sliced, boxed, served): a later one is never put before an earlier one.
+static func submission(work: Work, topped: int, bakes: Array, served: int, r := {}, cut := {}) -> Dictionary:
+	var out := {"sauce": work.sauce_grid(), "cheese": work.cheese_grid(), "toppings": work.points("top"), "season": work.points("season"),
+		"bakes": bakes.map(func(b): return [int(b[0]), int(b[1])]), "t": {"topped": topped}}
+	var at := topped
+	for b in bakes: at = maxi(at, int(b[1]))
+	var cuts: Array = Array(cut.get("cuts", [])).map(func(c): return fposmod(snappedf(float(c), 0.1), 180.0))
+	if slicing(r):
+		out.cuts = cuts
+		at = maxi(at, int(cut.get("sliced", at)))
+		out.t.sliced = at
+	if boxing(r):
+		out.box = {"slices": slices_of(cuts), "sealed": cut.get("sealed", false) == true}
+		at = maxi(at, int(cut.get("boxed", at)))
+		out.t.boxed = at
+	out.t.served = maxi(at, served)
+	return out
 
 ## How the bake count lands against the order (C-434 §1.4: right, one off, two or more off): "raw", "right", "over",
 ## "burnt" for over by two or more. Used by the heat gauge and the pizza's look.

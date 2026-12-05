@@ -5,7 +5,8 @@ extends Node2D
 ## serving size; each seasoning pinch uses its own SEN-C-445 piece from the same camera.
 ## Its own coordinates: the dough's centre at 0, radius `radius` px; the work's are the dough's (x right, y up, radius 1).
 ## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). The half divider and the dimmed half are the
-## spec's §3.2 guide, drawn over everything.
+## spec's §3.2 guide, drawn over everything. On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn across the
+## pizza and the guide lines not cut yet are dashed (set_cuts); a new cut flashes white once.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
@@ -18,6 +19,11 @@ const DOUGH_DISC := 0.98
 const PIECE := 0.27
 const DIM := Color(0.09, 0.08, 0.06, 0.25)
 const DIVIDER := Color(1, 1, 1, 0.92)
+## A cut is a dark groove with a light edge across the whole pizza; a guide line is dashed white at 0.35 (C-435 §5).
+const CUT := Color(0.24, 0.14, 0.08, 0.7)
+const CUT_EDGE := Color(1, 0.97, 0.9, 0.55)
+const CUT_GUIDE := Color(1, 1, 1, 0.35)
+
 const MASKED := """
 shader_type canvas_item;
 uniform sampler2D mask : filter_linear;
@@ -41,11 +47,18 @@ var dim_halves: Array = []
 var divider := false
 ## "raw", "baked", "over" or "burnt": which finishes show (bake_look).
 var finish := "raw"
+## The cuts made (line angles, degrees from +x anticlockwise, the dough's way) and the guide lines for the order.
+var cuts: Array = []
+var cut_guides: Array = []
+## The newest cut's flash (1 → 0) and its line.
+var flash := 0.0: set = set_flash
+var flash_line := 0.0
 
 var _dough: Sprite2D
 var _sauce: Array[Sprite2D] = []
 var _cheese: Array[Sprite2D] = []
 var _pieces: Node2D
+var _cuts: Node2D
 var _guide: Node2D
 var _shader: Shader
 var _textures := {}
@@ -71,6 +84,10 @@ func _init(sauce_kinds := 1) -> void:
 	_pieces.name = "Pieces"
 	_pieces.dough = self
 	add_child(_pieces)
+	_cuts = Cuts.new()
+	_cuts.name = "Cuts"
+	_cuts.dough = self
+	add_child(_cuts)
 	_guide = Guide.new()
 	_guide.name = "Guide"
 	_guide.dough = self
@@ -178,6 +195,21 @@ func set_guide(halves: Array, split: bool) -> void:
 	divider = split
 	_guide.queue_redraw()
 
+## The cuts and the order's guide lines (both [] off the cutting board).
+func set_cuts(lines: Array, guides: Array) -> void:
+	cuts = lines
+	cut_guides = guides
+	_cuts.queue_redraw()
+
+## The cut along `line` flashes white (C-435 §5: the snapped cut's light sweep).
+func flash_cut(line: float) -> void:
+	flash_line = line
+	var tw := create_tween()
+	tw.tween_method(set_flash, 1.0, 0.0, 0.32)
+
+func set_flash(v: float) -> void:
+	flash = v
+	if _cuts != null: _cuts.queue_redraw()
 ## The toppings and pinches, in the order they were put down.
 class Pieces extends Node2D:
 	var dough: Node2D
@@ -196,6 +228,30 @@ class Pieces extends Node2D:
 			draw_set_transform(at, deg_to_rad(angle), Vector2.ONE)
 			draw_texture_rect(tex, Rect2(-side * 0.5, -side * 0.5, side, side), false)
 		draw_set_transform(Vector2.ZERO)
+
+## The cuts across the pizza and the dashed guide lines not cut yet (C-435 §5).
+class Cuts extends Node2D:
+	var dough: Node2D
+	func _draw() -> void:
+		var r: float = dough.radius * 0.98
+		for g in dough.cut_guides:
+			if dough.cuts.any(func(c): return absf(fposmod(float(c) - float(g) + 90.0, 180.0) - 90.0) <= 3.0): continue
+			var dir := _dir(float(g))
+			var s := -r
+			while s < r:
+				draw_line(dir * s, dir * minf(s + 9.0, r), CUT_GUIDE, 2.5, true)
+				s += 15.0
+		for c in dough.cuts:
+			var dir := _dir(float(c))
+			var side := Vector2(-dir.y, dir.x)
+			draw_line(-dir * r + side, dir * r + side, CUT_EDGE, 2.0, true)
+			draw_line(-dir * r, dir * r, CUT, 2.5, true)
+		if dough.flash > 0.0:
+			var dir := _dir(dough.flash_line)
+			draw_line(-dir * r, dir * r, Color(1, 1, 1, 0.85 * dough.flash), 6.0, true)
+	## A line's direction in this node's space (y down; the line's angle is the dough's, y up).
+	func _dir(deg: float) -> Vector2:
+		return Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
 
 ## The half-and-half guide: the dimmed half and the dashed divider.
 class Guide extends Node2D:

@@ -1,9 +1,10 @@
 extends SceneTree
-## C-439 end to end on this checkout's own server (server/tools/dynamicfarm_qa_server.ts, memory stores): the pizza
-## shift page driven headless through the real remote store, so every call, refusal and grade is SEN-C-437's code.
-## A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control port; then three customers
-## (the server's teaching orders): one made to the order, one made wrong (no cheese, one bake short), one half and
-## half made right; a fourth let go. Checks the Energy and coins against the save and the grades against each other.
+## C-439 / C-440 end to end on this checkout's own server (server/tools/dynamicfarm_qa_server.ts, memory stores): the
+## pizza shift page driven headless through the real remote store, so every call, refusal and grade is SEN-C-437's code.
+## A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control port; then four customers (the
+## server's three teaching orders and one more), each pizza baked, cut and boxed: one made to the order, one made wrong
+## (no cheese, one bake short), one half and half made right, one made right but cut a slice pair short; a fifth let go.
+## Checks the Energy and coins against the save and the grades and the slices part against each other.
 ## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -74,7 +75,30 @@ func _make(page: Control, right: bool) -> void:
 			page.bench_press(_at(page, x, 0.6))
 			page.bench_release(_at(page, x, 0.6))
 
-func _serve_one(page: Control, right: bool) -> Dictionary:
+## A swipe across the pizza along `deg` (the dough's degrees).
+func _swipe(page: Control, deg: float) -> void:
+	var d := Vector2.from_angle(deg_to_rad(deg)) * 1.3
+	page.bench_press(_at(page, -d.x, -d.y))
+	page.bench_drag(_at(page, 0.0, 0.0))
+	page.bench_release(_at(page, d.x, d.y))
+
+## Cut along the order's guide lines (all, or one fewer: a slice pair short), box it, seal it.
+func _cut_and_box(page: Control, slices_right: bool) -> void:
+	if page.tools.has("slice"):
+		page._tool_pressed("slice")
+		await _frames(3)
+		var lines: Array = Shop.guide_lines(page.order)
+		if not slices_right: lines = lines.slice(0, lines.size() - 1)
+		for deg in lines: _swipe(page, float(deg))
+	if page.tools.has("box_it"):
+		page._tool_pressed("box_it")
+		await _frames(3)
+		page.seal_box()
+		await _wait(1.3)
+	elif page.tools.has("serve"): page._tool_pressed("serve")
+	await _frames(3)
+
+func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await page.call_customer()
 	await _wait(1.5)
 	await page._take_order()
@@ -87,8 +111,7 @@ func _serve_one(page: Control, right: bool) -> Dictionary:
 	for i in n:
 		page.start_bake()
 		await _wait(page.bake_time() / 1000.0 + 0.3)
-	page._tool_pressed("serve")
-	await _frames(3)
+	await _cut_and_box(page, slices_right)
 	await page.hand_over()
 	var until := Time.get_ticks_msec() + 30000
 	while page.step != "result" and Time.get_ticks_msec() < until: await process_frame
@@ -139,10 +162,17 @@ func _run() -> void:
 	var third := await _serve_one(page, true)
 	print("THIRD order ", page.farm.pizza.get("last"))
 	_check(third.get("result") == "served" and third.get("tier") == "perfect", "the half and half made right: Perfect (%s, %s)" % [third.get("tier"), third.get("score")])
+	_check(Dictionary(first.get("parts", {})).get("slices") == 1.0 and Dictionary(first.get("parts", {})).get("box") == 1.0
+		and Dictionary(third.get("parts", {})).get("slices") == 1.0, "cut along the guide lines and sealed: the server's slices and box parts are full")
+	var fourth := await _serve_one(page, true, false)
+	print("FOURTH order ", page.farm.pizza.get("last"))
+	_check(fourth.get("result") == "served" and int(fourth.score) < int(first.score) and float(Dictionary(fourth.parts).get("slices", 1.0)) < 1.0,
+		"made right but a slice pair short: the server takes it off the slices part (%s, %s, slices %s)" % [fourth.get("tier"), fourth.get("score"),
+			Dictionary(fourth.get("parts", {})).get("slices")])
 	await page.call_customer()
 	await _wait(1.5)
 	var before: int = page.energy_now().value
 	await page._let_go()
-	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before + 4, "a fourth let go: 4 Energy back")
+	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before + 4, "a fifth let go: 4 Energy back")
 	print("PIZZA_SHIFT_E2E checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

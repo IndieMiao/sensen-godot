@@ -17,7 +17,8 @@ const LINES := {
 	"continue": "Continue", "let_go": "Let customer go", "left_shop": "Customer left",
 }
 const TIER_COLORS := {"perfect": Color("F0C33C"), "great": Color("94C242"), "okay": Color("E3B341"), "bad": Color("D98A78")}
-const PART_ICONS := {"toppings": "pepperoni", "sauce": "tomato_brush", "cheese": "mozzarella", "bake": "fire_button"}
+const PART_ICONS := {"toppings": "pepperoni", "sauce": "tomato_brush", "cheese": "mozzarella", "bake": "fire_button",
+	"slices": "cutter", "box": "handoff_box"}
 
 ## The order slip: the paper card with its warm foot.
 class Slip extends PanelContainer:
@@ -41,8 +42,9 @@ class Tag extends Control:
 		draw_style_box(UiStyleBox.make(Art.TAG_RED, 5.0), Rect2(Vector2.ZERO, size))
 		draw_string(UiKit.font(&"extrabold"), Vector2(8, 15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
-## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip,
-## the personality's tag (C-431#19) and, for a hurried customer, the patience bar along its foot (O-7).
+## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip
+## and, when the rules slice (SEN-C-440), the slices chip; the personality's tag (C-431#19) and, for a hurried customer,
+## the patience bar along its foot (O-7).
 class OrderCard extends Control:
 	signal tapped
 	var order := {}
@@ -96,6 +98,10 @@ class OrderCard extends Control:
 		var bakes := Art.pill(Shop.bakes_text(int(order.get("bake", 2))), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
 		bakes.name = "Bakes"
 		chips.add_child(bakes)
+		if Shop.slicing(r):
+			var slices := Art.pill(Shop.slices_text(Shop.slices_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("cutter"))
+			slices.name = "Slices"
+			chips.add_child(slices)
 		_bar = Control.new()
 		_bar.name = "Patience"
 		_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -153,8 +159,9 @@ class Sheet extends PanelContainer:
 		body.add_theme_constant_override(&"separation", 12)
 		add_child(body)
 
-## The result card (S07): the server's grade, each part's result, the coins (with the tip), the item and the Energy back,
-## then Next customer (a call, with its Energy) and Done. Only what the server returned in `pizza.last`.
+## The result card (S07): the server's grade, each part's result (two to a row past four), the coins (with the tip), the
+## item and the Energy back, then Next customer (a call, with its Energy) and Done. Only what the server returned in
+## `pizza.last`.
 class ResultCard extends Sheet:
 	signal next_pressed
 	signal done_pressed
@@ -176,9 +183,19 @@ class ResultCard extends Sheet:
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		top.add_child(name_l)
 		var parts: Dictionary = last.get("parts", {}) if last.get("parts") is Dictionary else {}
-		for k in ["toppings", "sauce", "cheese", "bake", "slices", "box"]:
-			if not parts.has(k): continue
-			body.add_child(_part_row(k, float(parts[k])))
+		var keys_shown: Array = ["toppings", "sauce", "cheese", "bake", "slices", "box"].filter(func(k): return parts.has(k))
+		# More than four parts (with the slices and the box, SEN-C-440) go two to a row, so the card stays the height it
+		# was with four and the customer above it stays in view.
+		var grid := GridContainer.new()
+		grid.name = "Parts"
+		grid.columns = 2 if keys_shown.size() > 4 else 1
+		grid.add_theme_constant_override(&"h_separation", 8)
+		grid.add_theme_constant_override(&"v_separation", 8)
+		body.add_child(grid)
+		for k in keys_shown:
+			var row := _part_row(k, float(parts[k]), grid.columns > 1)
+			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			grid.add_child(row)
 		var sep := HSeparator.new()
 		body.add_child(sep)
 		var gains := HBoxContainer.new()
@@ -222,17 +239,23 @@ class ResultCard extends Sheet:
 		var place := func(): cost.position = Vector2(next.size.x - cost.get_combined_minimum_size().x - 16, (next.size.y - 18.0) * 0.5)
 		next.resized.connect(place)
 		cost.ready.connect(place)
-	func _part_row(k: String, v: float) -> PanelContainer:
+	## A part's pill: its icon, its name, the server's mark; `half` (two to a row) is narrower: a smaller icon, the name
+	## cut short rather than the pill widening the card.
+	func _part_row(k: String, v: float, half := false) -> PanelContainer:
 		var p := PanelContainer.new()
 		p.name = "Part_" + k
-		p.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 22.0).with_margins(10, 4, 12, 4))
+		p.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 22.0)
+			.with_margins(6 if half else 10, 4, 8 if half else 12, 4))
 		var h := HBoxContainer.new()
-		h.add_theme_constant_override(&"separation", 10)
+		h.add_theme_constant_override(&"separation", 6 if half else 10)
 		p.add_child(h)
-		h.add_child(UiKit.icon(Art.art(PART_ICONS.get(k, "pepperoni")), 32))
+		h.add_child(UiKit.icon(Art.art(PART_ICONS.get(k, "pepperoni")), 26 if half else 32))
 		var l := UiKit.label(Shop.PART_NAMES.get(k, k.capitalize()), UiTokens.STYLE_TYPE_BODY_BOLD)
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		if half:
+			l.clip_text = true
+			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		h.add_child(l)
 		var mark := _Mark.new(v)
 		mark.name = "Mark"

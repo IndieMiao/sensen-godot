@@ -775,8 +775,9 @@ for (const [name, enabled, makeStores] of makers) {
       expect(farm.pizza.order).toMatchObject({ id: 1, at: T0, split: false, bake: 2, personality: 'easygoing' });
       expect(farm.energy.value).toBe(energy - 8);
       clock = T0 + 30_000;
+      // 切 6 块、装盒封好（SEN-C-440 打开了切块、装盒）。
       const pizza = { sauce: Array(36).fill(1), cheese: Array(36).fill(1), toppings: [], bakes: [[1000, 5000], [5100, 9100]],
-        t: { topped: 1000, served: 9200 }, score: 100, coins: 999 };
+        cuts: [90, 30, 150], box: { slices: 6, sealed: true }, t: { topped: 1000, sliced: 9150, boxed: 9180, served: 9200 }, score: 100, coins: 999 };
       const served = [{ type: 'pizza_serve', order_id: 1, pizza }];
       const ok = await command(app, ada, 2, served);
       expect(ok.statusCode).toBe(200);
