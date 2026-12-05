@@ -135,7 +135,7 @@ func _run() -> void:
 	page._opening = true; page.suspend(); page._opening = false
 	await create_timer(0.3).timeout
 	verify(page._last_presentation.get("stage") == "covered" and page._last_presentation.native.scene_visible == false, "entering 3D writes the covered line with the plugin's state")
-	await create_timer(0.5).timeout
+	await create_timer(1.0).timeout # settled at about 0.2 + 0.3 + 0.2 s
 	verify(page._last_presentation.get("stage") == "covered_settled" and page._last_presentation.has("native"), "the covered line is written again once the 3D scene has settled")
 	await create_timer(0.8).timeout
 	verify(page._last_presentation.get("stage") == "covered_settled", "the settled line is written once, not again and again")

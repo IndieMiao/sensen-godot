@@ -128,6 +128,6 @@ class GodotMapPluginTest {
         assertFalse(GodotComposition.dimBehind(0))
         assertFalse(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON))
         assertTrue(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_DIM_BEHIND))
-        assertTrue(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_FULLSCREEN))
+        assertTrue(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON))
     }
 }
