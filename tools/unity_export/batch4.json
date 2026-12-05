@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "第四批候选（SEN-C-460 按 SEN-C-420 第 7 节列出：特殊着色器和粒子特效所在目录；最终清单由 SEN-C-461 定）",
+  "dirs": ["skin29", "skin30", "skin45", "skin46", "skin67", "skin68", "skin87", "skin88"],
+  "fx": true
+}

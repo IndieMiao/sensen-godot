@@ -12,6 +12,7 @@ const PARTS_DIR := "res://assets/avatar/parts"
 const THUMBS_DIR := "res://assets/avatar/thumbs"
 const MANIFEST_PATH := "res://assets/avatar/parts_manifest.json"
 const PACKS_DIR := "res://assets/avatar/packs"
+const PartFx := preload("res://tools/pipeline/part_fx.gd")
 
 var _errors: PackedStringArray = []
 
@@ -141,11 +142,15 @@ func _process_part(recipe: Dictionary):
 	var pack := str(recipe.get("pack", "builtin"))
 	var parts_dir := PARTS_DIR if pack == "builtin" else "%s/%s/parts" % [PACKS_DIR, pack]
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(parts_dir))
-	var scene_res = load(String(recipe.fbx))
-	if scene_res == null or not (scene_res is PackedScene):
-		_errors.append("%s: FBX 未导入或加载失败 %s" % [id, recipe.fbx])
-		return null
-	var inst: Node = (scene_res as PackedScene).instantiate()
+	# SEN-C-460：只有粒子、没有模型的挂件（fbx 是 null），部件场景里只放粒子。
+	var inst: Node = Node3D.new()
+	if recipe.get("fbx") != null:
+		var scene_res = load(String(recipe.fbx))
+		inst.free()
+		if scene_res == null or not (scene_res is PackedScene):
+			_errors.append("%s: FBX 未导入或加载失败 %s" % [id, recipe.fbx])
+			return null
+		inst = (scene_res as PackedScene).instantiate()
 	var def := AvatarPartDef.new()
 	def.id = id
 	def.slot = StringName(String(recipe.slot))
@@ -172,7 +177,10 @@ func _process_part(recipe: Dictionary):
 	else:
 		var scene_path := "%s/%s_scene.tscn" % [parts_dir, id]
 		var root: Node3D = null
-		if recipe.get("rig"):
+		if recipe.get("fbx") == null:
+			root = Node3D.new()
+			root.name = "SocketPart"
+		elif recipe.get("rig"):
 			root = _rig_scene(inst, recipe, materials, id)
 		else:
 			root = _build_socket_scene(inst, materials, int(recipe.get("tier", 0)), mesh_name, id)
@@ -181,6 +189,8 @@ func _process_part(recipe: Dictionary):
 				_errors.append("%s: socket FBX 内没有网格" % id)
 			inst.free()
 			return null
+		if typeof(recipe.get("fx")) == TYPE_DICTIONARY:
+			_add_particles(root, recipe.fx, id)
 		var packed := PackedScene.new()
 		packed.pack(root)
 		ResourceSaver.save(packed, scene_path)
@@ -204,6 +214,19 @@ func _process_part(recipe: Dictionary):
 	if typeof(recipe.get("offset")) == TYPE_DICTIONARY:
 		entry["offset"] = recipe.offset
 	return entry
+
+## SEN-C-460：挂件上的粒子特效（配方的 "fx"，tools/unity_export/particles.py）放在 SocketPart 下，和网格同一个坐标系
+## （FBX 根）。一个发射器都搭不出来时记错误。
+func _add_particles(root: Node3D, fx: Dictionary, id: String) -> void:
+	var notes: Array = []
+	var built := PartFx.build_all(fx, notes)
+	for p in built:
+		root.add_child(p)
+		p.owner = root
+	for n in notes:
+		print("%s: %s" % [id, n])
+	if built.is_empty() and not fx.get("emitters", []).is_empty():
+		_errors.append("%s: 粒子特效一个都没搭出来" % id)
 
 ## AMENDMENT (controller ruling): recipes 的 materials 是数组（cloth87 等多材质部件每条 entry
 ## 一个材质）。空数组时回退到默认材质，避免 mesh/socket 无材质可用。
@@ -229,6 +252,14 @@ func _build_materials(recipe: Dictionary) -> Array[ShaderMaterial]:
 				params["blend"] = String(m.blend)
 			if m.get("double_sided"):
 				params["double_sided"] = true
+			# SEN-C-460：第四批的 fx / crystal 着色器，向量参数和效果贴图（uniform 名 → res:// 路径）。
+			if m.get("shader"):
+				params["shader"] = String(m.shader)
+			for k in ["vectors", "fx_textures"]:
+				var group = m.get(k, {})
+				if typeof(group) == TYPE_DICTIONARY:
+					for p in group:
+						params[p] = group[p]
 		result.append(AvatarMaterialFactory.create(params))
 	if result.is_empty():
 		result.append(AvatarMaterialFactory.create({}))
