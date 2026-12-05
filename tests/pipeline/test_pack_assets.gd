@@ -97,3 +97,35 @@ func test_rigged_pack_parts_carry_their_skeleton_and_looping_idle() -> void:
 					"%s: %s" % [p.id, path]).is_not_equal(-1)
 			inst.free()
 	assert_int(rigged).is_equal(40)
+
+## SEN-C-457：tools/unity_export/overrides.json 指定双面的部件（伞面、巫师帽这类从上面或正面看是背面的单面壳），
+## 部件里每块面的材质都用双面着色器。
+func test_double_sided_overrides_draw_both_faces() -> void:
+	var overrides: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://tools/unity_export/overrides.json"))
+	var wanted := {}
+	for id in overrides:
+		if overrides[id] is Dictionary and overrides[id].get("double_sided", false):
+			wanted[id] = true
+	assert_array(wanted.keys()).contains(["backpack40", "backpack49", "hairhat81", "hairhat82"])
+	var checked := 0
+	var packs := _packs()
+	for dir in packs:
+		for p in packs[dir].parts:
+			if not wanted.has(p.id):
+				continue
+			checked += 1
+			var def := load(str(p.res)) as AvatarPartDef
+			var meshes: Array[Mesh] = []
+			if def.attach == "mesh":
+				meshes.append(def.mesh)
+			else:
+				var inst: Node = (def.scene as PackedScene).instantiate()
+				for mi in inst.find_children("*", "MeshInstance3D", true, false):
+					meshes.append((mi as MeshInstance3D).mesh)
+				inst.free()
+			assert_array(meshes).override_failure_message(p.id).is_not_empty()
+			for mesh in meshes:
+				for s in mesh.get_surface_count():
+					var mat := mesh.surface_get_material(s) as ShaderMaterial
+					assert_str(mat.shader.resource_path).override_failure_message(p.id).ends_with("_double.gdshader")
+	assert_int(checked).is_equal(wanted.size())
