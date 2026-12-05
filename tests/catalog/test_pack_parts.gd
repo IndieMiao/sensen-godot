@@ -43,6 +43,17 @@ func test_pack_parts_are_findable_but_in_no_pool() -> void:
 	assert_bool(cat.set_npc_only("fx_pack_cloth", false)).is_false()
 	assert_array(_ids(cat.parts_for_slot(&"cloth"))).not_contains(["fx_pack_cloth"])
 
+## SEN-C-430#6: a pack part the demo denylist or the NPC-only list names is not added (no wire look keeps it, as the
+## server refuses it).
+func test_pack_parts_on_the_lists_are_left_out() -> void:
+	var cat := _catalog()
+	assert_int(cat.add_pack(FIXTURE, PackedStringArray(["fx_pack_hat", "no_such_part"]))).is_equal(1)
+	assert_bool(cat.has_part("fx_pack_cloth")).is_true()
+	assert_bool(cat.has_part("fx_pack_hat")).is_false()
+	# An id on the list is still taken for the all-or-nothing check: listed twice the pack is refused as before.
+	var twice := {"id": "fx_new", "slot": "cloth", "attach": "mesh", "pack": "fx", "res": "res://x.res"}
+	assert_int(_catalog().add_pack(_write({"version": 1, "pack": "fx", "parts": [twice, twice]}), PackedStringArray(["fx_new"]))).is_equal(-1)
+
 func test_a_bad_pack_adds_nothing() -> void:
 	var cat := _catalog()
 	var size := cat.size()
@@ -135,3 +146,34 @@ func _first_shipped_pack_part(slot: StringName) -> String:
 		if meta.unreleased and meta.slot == slot:
 			return meta.id
 	return ""
+
+## SEN-C-430: the QA outfit, pack parts a tester wears over the saved look (no player can pick them, C-417#4). Off
+## unless a preview or internal package was built with it or a debug build was started with it; never in the release
+## package. Only pack parts in their own slot; never saved.
+func test_the_qa_outfit_is_off_unless_asked_for_and_never_in_release() -> void:
+	var arg := PackedStringArray(["--qa-outfit=cloth=x"])
+	var none := PackedStringArray()
+	const AvatarSvc := preload("res://modules/avatar/avatar_service.gd")
+	assert_str(AvatarSvc.qa_outfit_spec("", false, true, none)).is_empty()
+	assert_str(AvatarSvc.qa_outfit_spec("", false, false, arg)).is_empty()
+	assert_str(AvatarSvc.qa_outfit_spec("", false, true, arg)).is_equal("cloth=x")
+	assert_str(AvatarSvc.qa_outfit_spec("hairHat=y", false, false, none)).is_equal("hairHat=y")
+	assert_str(AvatarSvc.qa_outfit_spec("hairHat=y", true, true, arg)).is_empty()
+	assert_str(str(ProjectSettings.get_setting(AvatarSvc.QA_OUTFIT_SETTING, ""))).is_empty()
+	assert_dict(Avatar.qa_outfit).is_empty()
+
+func test_the_qa_outfit_wears_pack_parts_in_their_own_slot_only() -> void:
+	var svc: Node = auto_free(load("res://modules/avatar/avatar_service.gd").new())
+	svc.catalog = _catalog()
+	svc.catalog.add_pack(FIXTURE)
+	svc.user_id = "test_qa_outfit_%d" % Time.get_ticks_usec()
+	svc.qa_outfit = svc.parse_qa_outfit("cloth=fx_pack_cloth,hairHat=fx_pack_cloth,shoes=shoes1,glass=nope,wings=fx_pack_hat,hairHat=fx_pack_hat,junk")
+	assert_dict(svc.qa_outfit).is_equal({&"cloth": "fx_pack_cloth", &"hairHat": "fx_pack_hat"})
+	var defaults: AvatarConfig = svc.slot_table.default_config()
+	var worn: AvatarConfig = svc.load_outfit()
+	assert_str(String(worn.slots[&"cloth"])).is_equal("fx_pack_cloth")
+	assert_str(String(worn.slots[&"hairHat"])).is_equal("fx_pack_hat")
+	assert_str(String(worn.slots[&"shoes"])).is_equal(String(defaults.slots[&"shoes"]))
+	# The wardrobe still lists none of them.
+	for slot in [&"cloth", &"hairHat"]:
+		assert_array(_ids(svc.catalog.parts_for_slot(slot))).not_contains(["fx_pack_cloth", "fx_pack_hat"])

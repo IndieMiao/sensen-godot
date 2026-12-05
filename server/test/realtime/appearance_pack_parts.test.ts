@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -24,6 +25,21 @@ describe('on-demand pack parts on the wire (SEN-C-427)', () => {
     expect(() => catalog.parse(look({ hairHat: cloth }))).toThrow('APPEARANCE_INVALID');
     expect(catalog.parse(look({ cloth: 'cloth1' }))).toEqual(look({ cloth: 'cloth1' }));   // the builtin parts as before
     for (const part of index) expect(catalog.parse(look({ [part.slot]: part.id })).slots).toMatchObject({ [part.slot]: part.id });
+  });
+  it('keep to the demo denylist and the NPC-only list when switched on (SEN-C-430#6)', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'appearance-'));
+    try {
+      const [hidden, npc, kept] = [index.find(p => p.slot === 'cloth')!, index.find(p => p.slot === 'hairHat')!, index.find(p => p.slot === 'shoes')!];
+      for (const name of ['parts_manifest.json', 'pack_parts.json']) copyFileSync(path.join(repo, 'assets/avatar', name), path.join(root, name));
+      writeFileSync(path.join(root, 'demo_denylist.json'), JSON.stringify({ version: 1, hidden: [hidden.id] }));
+      writeFileSync(path.join(root, 'npc_only.json'), JSON.stringify({ version: 1, npc_only: [npc.id] }));
+      const catalog = new AvatarCatalog(root, true);
+      expect(() => catalog.parse(look({ cloth: hidden.id }))).toThrow('APPEARANCE_INVALID');
+      expect(() => catalog.parse(look({ hairHat: npc.id }))).toThrow('APPEARANCE_INVALID');
+      expect(catalog.parse(look({ shoes: kept.id })).slots.shoes).toBe(kept.id);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   it('APPEARANCE_PACK_PARTS is 0, 1 or unset', () => {
     expect(packPartsFromEnv({})).toBe(false);

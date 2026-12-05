@@ -13,6 +13,8 @@ const CELL_M := 0.8
 signal gate(result: Dictionary)
 
 var asked: Array[String] = []
+## The content version of the manifest in use, as the fake pack service reports it.
+var version := 1
 ## A new path each test: a loaded scene stays in the resource cache after its file goes.
 var scene := ""
 
@@ -23,8 +25,10 @@ func before_test() -> void:
 	Livestock._art = {"version": 1, "buildings": {
 		"fx_yard": {"name": "Yard", "scene": scene, "pack": "fx_yard", "miniature": MINI},
 		"fx_bare": {"name": "Bare", "scene": scene, "pack": "fx_bare"}}}
+	version = 1
 	var fetcher := PackBuilding.Fetcher.new()
 	fetcher.repo.refresh = func() -> Dictionary: return {"ok": true}
+	fetcher.repo.version = func() -> int: return version
 	fetcher.repo.ensure = func(pack: String) -> Dictionary:
 		asked.append(pack)
 		var result: Dictionary = await gate
@@ -135,3 +139,68 @@ func test_a_mounted_pack_or_art_without_a_pack_builds_as_before() -> void:
 	for type in ["coop", "barn", "sheep_pen"]:
 		assert_bool(PackBuilding.waits(Livestock.building_art(type))).override_failure_message(type).is_false()
 		assert_str(str(Livestock.building_art(type).get("pack", ""))).is_empty()
+
+## SEN-C-430#7: several buildings of one pack in the scene, the download fails: the line is said once for the pack (not
+## once a building, left to the toast's 2 s de-duplication), and one retry is pending for the pack, not one a building.
+func test_buildings_of_one_pack_say_a_failure_once_and_retry_once() -> void:
+	var said: Array = []
+	var models: Array = []
+	for i in 3:
+		var model: Node3D = auto_free(Livestock.model("fx_yard", Vector2i(6, 6), CELL_M))
+		add_child(model)
+		_waiting(model).download_failed.connect(func(text): said.append(text))
+		models.append(model)
+	await get_tree().process_frame
+	assert_array(asked).is_equal(["fx_yard"])   # one fetch for the three
+	gate.emit({"ok": false, "code": "NETWORK", "error": "offline"})
+	await _until(func(): return not said.is_empty())
+	for i in 3: await get_tree().process_frame
+	assert_array(said).is_equal(["Download failed. Please try again."])
+	assert_dict(PackBuilding.fetcher._retrying).is_equal({"fx_yard": true})
+	PackBuilding.fetcher.retry("fx_yard")   # the timer's call
+	await get_tree().process_frame
+	assert_array(asked).is_equal(["fx_yard", "fx_yard"])
+	gate.emit({"ok": false, "code": "NETWORK", "error": "offline"})
+	for i in 3: await get_tree().process_frame
+	assert_int(said.size()).is_equal(1)
+	# The scene goes: nothing waits for the pack, so a pending retry asks for nothing, and a new scene says it again.
+	for model in models: remove_child(model)
+	PackBuilding.fetcher.retry("fx_yard")
+	await get_tree().process_frame
+	assert_int(asked.size()).is_equal(2)
+	assert_dict(PackBuilding.fetcher._told).is_empty()
+	var again: Node3D = auto_free(Livestock.model("fx_yard", Vector2i(6, 6), CELL_M))
+	add_child(again)
+	_waiting(again).download_failed.connect(func(text): said.append(text))
+	await get_tree().process_frame
+	gate.emit({"ok": false, "code": "NETWORK", "error": "offline"})
+	await _until(func(): return said.size() == 2)
+	assert_int(said.size()).is_equal(2)
+
+## SEN-C-430#7: the pack mounts without the building's scene (MISSING): said once, no retry every RETRY_S; asked for
+## again once the manifest changes.
+func test_a_pack_without_the_buildings_scene_waits_for_a_new_manifest() -> void:
+	var said: Array = []
+	var model: Node3D = auto_free(Livestock.model("fx_yard", Vector2i(6, 6), CELL_M))
+	add_child(model)
+	var waiting := _waiting(model)
+	waiting.download_failed.connect(func(text): said.append(text))
+	await get_tree().process_frame
+	gate.emit({"ok": true})   # mounted, but the scene is not in it
+	await _until(func(): return not said.is_empty())
+	assert_array(said).is_equal(["Download failed. Please try again."])
+	assert_dict(PackBuilding.fetcher._retrying).is_empty()
+	PackBuilding.fetcher.fetch("fx_yard")   # anyone asking again under the same manifest: nothing fetched
+	PackBuilding.fetcher.manifest_changed(1)
+	await get_tree().process_frame
+	assert_array(asked).is_equal(["fx_yard"])
+	assert_object(waiting.get_node_or_null("Miniature")).is_not_null()
+	version = 2
+	_mount()
+	PackBuilding.fetcher.manifest_changed(2)
+	await get_tree().process_frame
+	assert_array(asked).is_equal(["fx_yard", "fx_yard"])
+	gate.emit({"ok": true})
+	await _until(func(): return waiting.get_node_or_null("Miniature") == null)
+	assert_object(model.find_child("Barn", true, false)).is_not_null()
+	assert_int(said.size()).is_equal(1)

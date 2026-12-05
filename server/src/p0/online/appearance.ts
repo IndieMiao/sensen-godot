@@ -24,7 +24,8 @@ export function packPartsFromEnv(env: Record<string, string | undefined>): boole
 /** Cosmetic IDs only: no paths, transforms, ownership grants or combat attributes. `root`: assets/avatar (its parts
  * manifest, the demo denylist and the NPC-only list). `packParts` (SEN-C-427): also the parts of the on-demand packs
  * (pack_parts.json, the index the game ships; the client downloads a pack when someone in the room wears its part).
- * Off unless APPEARANCE_PACK_PARTS=1: no player picks them yet (C-417#4), only QA servers and their test players do. */
+ * Off unless APPEARANCE_PACK_PARTS=1: no player picks them yet (C-417#4), only QA servers and their test players do.
+ * The demo denylist and the NPC-only list hold for them as for the builtin parts (SEN-C-430#6). */
 export class AppearanceCatalog {
   private parts = new Map<string, string>();
   constructor(root: string, packParts = packPartsFromEnv(process.env)) {
@@ -34,9 +35,10 @@ export class AppearanceCatalog {
     // NPC-only parts (SGODOT-229) dress the outpost NPCs on the client; no player may send them.
     const npcFile = path.join(root, 'npc_only.json');
     const npcOnly = new Set<string>(existsSync(npcFile) ? JSON.parse(readFileSync(npcFile, 'utf8')).npc_only ?? [] : []);
-    for (const part of manifest.parts) if (!denied.has(part.id) && !npcOnly.has(part.id)) this.parts.set(part.id, part.slot);
+    const wearable = (id: string) => !denied.has(id) && !npcOnly.has(id);
+    for (const part of manifest.parts) if (wearable(part.id)) this.parts.set(part.id, part.slot);
     if (packParts) for (const part of JSON.parse(readFileSync(path.join(root, 'pack_parts.json'), 'utf8')).parts)
-      if (!this.parts.has(part.id)) this.parts.set(part.id, part.slot);
+      if (!this.parts.has(part.id) && wearable(part.id)) this.parts.set(part.id, part.slot);
   }
   parse(raw: unknown): Appearance {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('APPEARANCE_INVALID');

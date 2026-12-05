@@ -8,6 +8,8 @@ extends RefCounted
 var ensure := Callable()
 ## () -> Dictionary，同 Packs.refresh_manifest；不设就用 Packs。
 var refresh := Callable()
+## () -> int，同 Packs.content_version（用着的清单的内容版本）；不设就用 Packs。
+var version := Callable()
 ## 本进程第一次要下包前先取一次新清单（启动时不联网，C-425；缓存的清单可能是旧的，C-427#8）。
 var _refreshed := false
 
@@ -25,6 +27,13 @@ func fetch(pack: String) -> Dictionary:
 		await _refresh()
 		result = await _ensure(pack)
 	return result
+
+## The content version of the manifest in use (0 without one or without the pack service): a pack mounted without a
+## part's file is asked for again only once this changes (SEN-C-430#7).
+func manifest_version() -> int:
+	if version.is_valid(): return int(version.call())
+	var packs := _packs()
+	return int(packs.get("content_version")) if packs != null and packs.get("content_version") != null else 0
 
 func _ensure(pack: String) -> Dictionary:
 	if ensure.is_valid(): return await ensure.call(pack)

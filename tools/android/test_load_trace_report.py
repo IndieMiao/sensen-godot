@@ -165,6 +165,33 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("[[ $variant == dynamic-farm || $variant == dynamic-farm-internal ]]", script)
         self.assertIn("sys.argv[4] == '1'", script)
 
+    def test_qa_outfit_staged_only_when_asked_and_never_in_release(self):
+        # SEN-C-430: a tester's outfit of on-demand pack parts, the same switch rules as the load trace.
+        spec = 'cloth=cloth1_2,hairHat=hairhat21'
+        self.assertNotIn(farm.QA_OUTFIT, PROJECT)
+        for target in (None, farm.APPROVED_TARGETS[0]):
+            self.assertNotIn(farm.QA_OUTFIT, farm.staged_project(PROJECT, target))
+            staged = farm.staged_project(PROJECT, target, qa_outfit=spec)
+            self.assertIn(f'\n{farm.QA_OUTFIT}="{spec}"\n', staged)
+        for bad in ('cloth=x"\nnetwork/fixed_server=true', 'cloth=', 'cloth=X', '=x', 'cloth=x,', 'cloth=x;y'):
+            with self.assertRaises(ValueError):
+                farm.staged_project(PROJECT, farm.APPROVED_TARGETS[0], qa_outfit=bad)
+        with self.assertRaises(ValueError):
+            farm.staged_project(PROJECT, release=True, qa_outfit=spec)
+        with self.assertRaises(ValueError):
+            farm.staged_project(PROJECT.replace('[sensen]', f'[sensen]\n{farm.QA_OUTFIT}="{spec}"'))
+        on = {'sensen/' + farm.QA_OUTFIT: spec}
+        for variant in ('dynamic-farm', 'dynamic-farm-internal'):
+            self.assertEqual(farm.exported_config(exported(variant, **on), variant)['qa_outfit'], spec)
+            with self.assertRaises(ValueError):
+                farm.exported_config(exported(variant, **{'sensen/' + farm.QA_OUTFIT: True}), variant)
+        with self.assertRaises(ValueError):
+            farm.exported_config(exported('dynamic-farm-release', **on), 'dynamic-farm-release')
+        with self.assertRaises(ValueError):
+            farm.exported_config(on, 'android')
+        script = (ROOT / 'tools/android/build_worker_apk.sh').read_text()
+        self.assertIn("the QA outfit is for the dynamic farm preview or internal package only", script)
+
     def test_autoload_first(self):
         autoloads = PROJECT[PROJECT.index('[autoload]'):].split('\n\n')[0].splitlines()[1:]
         self.assertEqual(autoloads[0], 'LoadTrace="*res://modules/debug/load_trace.gd"')

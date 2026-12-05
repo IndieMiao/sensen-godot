@@ -52,7 +52,9 @@ static func load_from_file(path: String) -> PartCatalog:
 ## Adds one on-demand pack's parts (PACKS_DIR/<pack>/parts_manifest.json, SEN-C-429) as unreleased: part(id) finds
 ## them, every player pool leaves them out — which ones open to players and how waits for the owner (C-417#4).
 ## All or nothing: -1 when the file is missing or malformed or an id is taken, else how many parts it added.
-func add_pack(path: String) -> int:
+## `left_out`: ids the demo denylist or the NPC-only list name, not added at all (SEN-C-430#6: no wire look carries
+## them, as the server's AppearanceCatalog refuses them).
+func add_pack(path: String, left_out := PackedStringArray()) -> int:
 	var data = _read_manifest(path)
 	if data == null:
 		return -1
@@ -63,8 +65,9 @@ func add_pack(path: String) -> int:
 		if meta == null or meta.pack == "builtin" or _by_id.has(meta.id) or seen.has(meta.id):
 			push_warning("PartCatalog: 资源包清单里的条目非法或 id 重复 %s: %s" % [path, str(entry)])
 			return -1
-		meta.unreleased = true
 		seen[meta.id] = true
+		if meta.id in left_out: continue
+		meta.unreleased = true
 		metas.append(meta)
 	for meta in metas:
 		_by_id[meta.id] = meta

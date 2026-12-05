@@ -91,3 +91,22 @@ func test_fetch_says_when_the_pack_is_mounted_or_not() -> void:
 	assert_array(said).is_equal([["failed", "fx_rig", "NETWORK"], ["failed", "fx_rig", "MISSING"], ["ready", "fx_rig"]])
 	assert_array(calls).is_equal(["refresh", "ensure fx_rig", "ensure fx_rig"])
 	assert_bool(loader.fetching("fx_rig")).is_false()
+
+## SEN-C-430#7: a pack mounted without the part's file (MISSING) is not asked for again on every retry; once the
+## manifest in use changes, it is.
+func test_a_pack_missing_the_part_is_asked_for_again_only_under_a_new_manifest() -> void:
+	var loader := _loader([{"ok": true}, {"ok": true}])
+	loader.catalog.part("fx_pack_cloth3").res_path = "res://assets/avatar/packs/fx_rig/parts/fx_pack_cloth3.res"
+	var manifest := [3]
+	loader.content_repo.version = func() -> int: return manifest[0]
+	var said: Array = []
+	loader.pack_failed.connect(func(pack, code): said.append([pack, code]))
+	await loader.fetch("fx_pack_cloth3")
+	await loader.fetch("fx_pack_cloth3")   # the 30 s retry: nothing fetched, nothing said
+	await loader.fetch("fx_pack_cloth3")
+	assert_array(said).is_equal([["fx_rig", "MISSING"]])
+	assert_array(calls).is_equal(["refresh", "ensure fx_rig"])
+	manifest[0] = 4
+	await loader.fetch("fx_pack_cloth3")
+	assert_array(calls).is_equal(["refresh", "ensure fx_rig", "ensure fx_rig"])
+	assert_array(said).is_equal([["fx_rig", "MISSING"], ["fx_rig", "MISSING"]])
