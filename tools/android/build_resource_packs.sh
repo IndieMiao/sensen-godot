@@ -69,8 +69,12 @@ run_editor() {
         pattern='SCRIPT ERROR:|ERROR: (Error importing|Failed to import|Failed to (create|instantiate) an autoload)'
     fi
     "${clean[@]}" "$godot" --headless --path "$p" "$@" >"$work/editor.log" 2>&1 || rc=$?
-    if ((rc)) || grep -Eq "$pattern" "$work/editor.log"; then
-        grep -E "$pattern" "$work/editor.log" | head -20 >&2 || true
+    # Packs with particle effects (SEN-C-461) leave the headless editor's particle shader cache to be reported as a
+    # leak once the export is done; that line alone is not a failure.
+    local leak="^ERROR: [0-9]+ RID allocations of type '[A-Za-z0-9_]*DummyShaderE' were leaked at exit\.$"
+    grep -Ev "$leak" "$work/editor.log" >"$work/editor.checked" || true
+    if ((rc)) || grep -Eq "$pattern" "$work/editor.checked"; then
+        grep -E "$pattern" "$work/editor.checked" | head -20 >&2 || true
         fail "Godot $1 failed (editor exit=$rc)"
     fi
 }
