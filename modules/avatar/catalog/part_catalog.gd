@@ -6,6 +6,8 @@ const REQUIRED_FIELDS := ["id", "slot", "attach", "res"]
 const DENYLIST_VERSION := 1
 const NPC_ONLY_VERSION := 1
 const PACKS_DIR := "res://assets/avatar/packs"
+## pack_index() as shipped in the base game (SEN-C-427).
+const PACK_PARTS := "res://assets/avatar/pack_parts.json"
 
 class AvatarPartMeta:
 	extends RefCounted
@@ -67,6 +69,21 @@ func add_pack(path: String) -> int:
 	for meta in metas:
 		_by_id[meta.id] = meta
 	return metas.size()
+
+## Every pack's part entries in one file (SEN-C-427), PACK_PARTS in the base game: the packs themselves stay out of
+## every package, so this is how the game knows a part another player wears, its slot and the pack to download.
+## The entries as the pack manifests write them (unity_guid left out), packs in name order. extract_parts.gd writes
+## it after a conversion; test_pack_parts keeps it equal to the pack manifests.
+static func pack_index(dir := PACKS_DIR) -> Dictionary:
+	var parts: Array = []
+	for path in pack_manifests(dir):
+		var data = _read_manifest(path)
+		if data == null: continue
+		for entry in data.parts:
+			var kept: Dictionary = (entry as Dictionary).duplicate()
+			kept.erase("unity_guid")
+			parts.append(kept)
+	return {"version": MANIFEST_VERSION, "parts": parts}
 
 ## The pack manifests under dir, in name order. None in an exported package: every export leaves the packs out
 ## (tools/android/dynamic_farm_export.py ON_DEMAND); they arrive as downloadable resource packs.

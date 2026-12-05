@@ -1,7 +1,8 @@
 extends GdUnitTestSuite
 ## On-demand pack parts (SEN-C-429): the batch converted from sensen-unity sits in assets/avatar/packs/<pack>/, each
 ## pack with its own part manifest. They are unreleased: part(id) finds them, no player pool does (outfit list,
-## passers-by, a saved outfit, an online appearance) until the owner decides which open (C-417#4).
+## passers-by, a saved outfit) until the owner decides which open (C-417#4). Another player's online appearance may
+## carry one (SEN-C-427): its pack downloads meanwhile.
 
 const MANIFEST := "res://assets/avatar/parts_manifest.json"
 const FIXTURE := "res://tests/fixtures/pack_manifest_valid.json"
@@ -71,14 +72,37 @@ func test_a_saved_outfit_drops_pack_parts() -> void:
 	assert_str(String(cfg.slots[&"cloth"])).is_equal(String(defaults.slots[&"cloth"]))
 	assert_str(String(cfg.slots[&"hairHat"])).is_equal(String(defaults.slots[&"hairHat"]))
 
-func test_online_appearance_refuses_pack_parts_even_for_an_npc() -> void:
+## SEN-C-427: another player's look keeps an on-demand part in its own slot (the rig wears the slot's default part
+## until the pack is downloaded); in another slot it is refused as any wrong part is.
+func test_online_appearance_keeps_another_players_pack_parts_in_their_slot() -> void:
 	var id := _first_shipped_pack_part(&"cloth")
 	assert_str(id).is_not_empty()
-	var raw := {"version": 1, "slots": {"cloth": id, "shoes": "shoes1"}}
+	var defaults := Avatar.slot_table.default_config()
 	for allow_npc in [false, true]:
-		var cfg := OnlineAppearance.config(raw, allow_npc)
-		assert_str(String(cfg.slots[&"cloth"])).is_equal(String(Avatar.slot_table.default_config().slots[&"cloth"]))
+		var cfg := OnlineAppearance.config({"version": 1, "slots": {"cloth": id, "shoes": "shoes1"}}, allow_npc)
+		assert_str(String(cfg.slots[&"cloth"])).is_equal(id)
 		assert_str(String(cfg.slots[&"shoes"])).is_equal("shoes1")
+		var wrong := OnlineAppearance.config({"version": 1, "slots": {"hairHat": id}}, allow_npc)
+		assert_str(String(wrong.slots[&"hairHat"])).is_equal(String(defaults.slots[&"hairHat"]))
+	# The player's own look never carries one (load_outfit drops them), so neither does what they send.
+	var own: AvatarConfig = defaults.duplicate_config()
+	own.slots[&"cloth"] = id
+	Avatar._drop_missing_parts(own)
+	assert_str(String(OnlineAppearance.payload(own).slots[&"cloth"])).is_equal(String(defaults.slots[&"cloth"]))
+
+## The base game's index (SEN-C-427) is every pack manifest's entries: a package without the packs still knows each
+## part's slot and pack. Rewritten by extract_parts.gd; regenerate it if this fails.
+func test_the_pack_index_matches_the_pack_manifests() -> void:
+	var shipped = JSON.parse_string(FileAccess.get_file_as_string(PartCatalog.PACK_PARTS))
+	# Both as the file holds them (keys sorted, numbers read back as floats).
+	var built = JSON.parse_string(JSON.stringify(PartCatalog.pack_index()))
+	assert_bool(JSON.stringify(shipped) == JSON.stringify(built)).is_true()
+	var cat := _catalog()
+	assert_int(cat.add_pack(PartCatalog.PACK_PARTS)).is_equal(406)
+	for id in cat.all_ids():
+		if cat.is_unreleased(id):
+			var meta: PartCatalog.AvatarPartMeta = cat.part(id)
+			assert_str(meta.res_path).starts_with("%s/%s/" % [PartCatalog.PACKS_DIR, meta.pack])
 
 ## The shipped packs, as the game loads them: every pack manifest adds its parts, none reaches a player pool.
 func test_the_shipped_packs_load_and_stay_out_of_every_pool() -> void:

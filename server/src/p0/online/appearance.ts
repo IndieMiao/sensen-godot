@@ -14,17 +14,29 @@ export const DEFAULT_SLOTS = {
 export type Appearance = { version: 1; slots: Record<keyof typeof DEFAULT_SLOTS, string> };
 export const defaultAppearance = (): Appearance => ({ version: 1, slots: { ...DEFAULT_SLOTS } });
 
+/** APPEARANCE_PACK_PARTS=1: the on-demand pack parts (SEN-C-427) may be worn on the wire; unset or 0, not. Anything else
+ * stops the process (null). */
+export function packPartsFromEnv(env: Record<string, string | undefined>): boolean | null {
+  const raw = env.APPEARANCE_PACK_PARTS ?? '';
+  return raw === '' || raw === '0' ? false : raw === '1' ? true : null;
+}
+
 /** Cosmetic IDs only: no paths, transforms, ownership grants or combat attributes. `root`: assets/avatar (its parts
- * manifest, the demo denylist and the NPC-only list). */
+ * manifest, the demo denylist and the NPC-only list). `packParts` (SEN-C-427): also the parts of the on-demand packs
+ * (pack_parts.json, the index the game ships; the client downloads a pack when someone in the room wears its part).
+ * Off unless APPEARANCE_PACK_PARTS=1: no player picks them yet (C-417#4), only QA servers and their test players do. */
 export class AppearanceCatalog {
   private parts = new Map<string, string>();
-  constructor(root: string) {
+  constructor(root: string, packParts = packPartsFromEnv(process.env)) {
+    if (packParts === null) throw new Error('APPEARANCE_PACK_PARTS must be 0 or 1');
     const manifest = JSON.parse(readFileSync(path.join(root, 'parts_manifest.json'), 'utf8'));
     const denied = new Set(JSON.parse(readFileSync(path.join(root, 'demo_denylist.json'), 'utf8')).hidden);
     // NPC-only parts (SGODOT-229) dress the outpost NPCs on the client; no player may send them.
     const npcFile = path.join(root, 'npc_only.json');
     const npcOnly = new Set<string>(existsSync(npcFile) ? JSON.parse(readFileSync(npcFile, 'utf8')).npc_only ?? [] : []);
     for (const part of manifest.parts) if (!denied.has(part.id) && !npcOnly.has(part.id)) this.parts.set(part.id, part.slot);
+    if (packParts) for (const part of JSON.parse(readFileSync(path.join(root, 'pack_parts.json'), 'utf8')).parts)
+      if (!this.parts.has(part.id)) this.parts.set(part.id, part.slot);
   }
   parse(raw: unknown): Appearance {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('APPEARANCE_INVALID');

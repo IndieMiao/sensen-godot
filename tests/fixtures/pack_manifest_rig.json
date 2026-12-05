@@ -1,0 +1,10 @@
+{
+	"version": 1,
+	"pack": "fx_rig",
+	"parts": [
+		{ "id": "fx_pack_cloth3", "slot": "cloth", "attach": "mesh", "pack": "fx_rig",
+		  "res": "res://tests/fixtures/parts/fx_pack_cloth3.tres" },
+		{ "id": "fx_pack_glass", "slot": "glass", "attach": "socket", "pack": "fx_rig",
+		  "res": "res://tests/fixtures/parts/fx_pack_glass.tres" }
+	]
+}

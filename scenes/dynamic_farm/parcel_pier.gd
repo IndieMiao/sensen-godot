@@ -1420,6 +1420,12 @@ func _build_crowd() -> void:
 		"water_y": water_y + 0.02, "remote_landing_y": water_y + 0.11}
 	crowd = c
 	add_child(crowd)
+	c.download_failed.connect(_download_failed)
+
+## SEN-C-427: a part another player wears could not be downloaded (OnlineCrowd.download_failed); they keep its slot's
+## default part and the player stays where they are.
+func _download_failed(text: String) -> void:
+	if toast != null: toast.show_toast(text, ToastLayer.Severity.REFUSED)
 
 ## Wires a room connection to the pier and joins the pier's room where the player stands (null: no room, one player here):
 ## the crowd, where the player is and what they are doing, and the layer's toast.
