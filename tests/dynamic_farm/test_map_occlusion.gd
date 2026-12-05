@@ -63,6 +63,7 @@ func _run() -> void:
 	var selector := Selector.new(); selector.bridge = bridge
 	var page := MapPage.new(); root.add_child(page); page.add_child(selector)
 	page._bridge = bridge; page._selector = selector
+	page._presentation_settle_s = 0.3
 	var router := Router.new(); var real_router := RouterFixture.install(root, router)
 	verify(root.get_node_or_null("AppRouter") == router, "fixture router is the one the map resolves")
 	var farm := {"dataset_version":"sf-dynamic-farm-20261118-r4", "block_id":"p-A"}
@@ -118,6 +119,7 @@ func _run() -> void:
 	verify(plugin.opaque, "3D foreground preserves the explicit opaque mode")
 	await create_timer(0.25).timeout
 	verify(not plugin.shown, "diagnostic cache polling never changes presentation state")
+	verify(page._last_presentation.get("stage") == "covered_foreground", "foreground under a 3D scene writes its presentation line")
 	router.top.queue_free(); router.top = null
 	page._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
 	verify(plugin.shown and root.transparent_bg and selector.activations == previous_activations + 1, "foreground root map restores native visibility and transparent viewport")
@@ -129,6 +131,20 @@ func _run() -> void:
 	page.suspend()
 	verify(not plugin.opaque and not plugin.calls.any(func(call: Array): return call[0] == "surface"), "ordinary map Activity pause does not request a 3D Surface format")
 	page.resume()
+	# C-451: under a 3D scene the presentation line comes once more after it settles; not after the map is back.
+	page._opening = true; page.suspend(); page._opening = false
+	await create_timer(0.3).timeout
+	verify(page._last_presentation.get("stage") == "covered" and page._last_presentation.native.scene_visible == false, "entering 3D writes the covered line with the plugin's state")
+	await create_timer(0.5).timeout
+	verify(page._last_presentation.get("stage") == "covered_settled" and page._last_presentation.has("native"), "the covered line is written again once the 3D scene has settled")
+	await create_timer(0.8).timeout
+	verify(page._last_presentation.get("stage") == "covered_settled", "the settled line is written once, not again and again")
+	page.suspend()
+	page.resume()
+	await create_timer(0.3).timeout
+	var after_return: String = page._last_presentation.get("stage")
+	await create_timer(0.5).timeout
+	verify(after_return == "map" and page._last_presentation.get("stage") == "map", "a settled line is not written once the map is back")
 	plugin.surface_supported = false
 	var before_missing := router.opened
 	await page._open_host(farm)

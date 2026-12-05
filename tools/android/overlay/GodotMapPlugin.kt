@@ -10,11 +10,13 @@ import android.graphics.drawable.ColorDrawable
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.view.SurfaceView
 import android.view.SurfaceHolder
+import android.view.WindowManager
 import android.os.SystemClock
 import android.widget.FrameLayout
 import java.util.Locale
@@ -84,6 +86,7 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
     private var godotObservedFormat = Int.MIN_VALUE
     private var godotSurfaceGeneration = 0L
     private var godotFormatError = ""
+    private var godotZOrder = "default"
     private var presentationDestroyed = false
     private val godotSurfaceCallbacks = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
@@ -163,6 +166,7 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
         val surface = godot.renderView?.view
         if (surface != null) {
             surface.setZOrderMediaOverlay(true)
+            godotZOrder = "media_overlay"
             surface.holder.setFormat(PixelFormat.TRANSLUCENT)
             Log.i(TAG, "Godot SurfaceView -> setZOrderMediaOverlay(true) + TRANSLUCENT")
         } else {
@@ -601,7 +605,48 @@ class GodotMapPlugin(godot: Godot) : GodotPlugin(godot) {
             put("godot_format_error", godotFormatError)
             put("epoch", parcelLifecycleEpoch.get()); put("sample_uptime_ms", SystemClock.uptimeMillis())
             put("surfaces", surfaces)
+            putGodotComposition(this)
         }.toString()
+    }
+
+    /**
+     * C-451: what Android composes the Godot picture with, for a screen dimmed as a whole (C-450): the alpha of the
+     * Godot SurfaceView and each parent up to the window, the window's own alpha and dim, and the Surface's Z order.
+     * Only read here, never set.
+     */
+    private fun putGodotComposition(state: JSONObject) {
+        val surface = godot.renderView?.view
+        val chain = JSONArray()
+        val alphas = mutableListOf<Float>()
+        var next: View? = surface
+        while (next != null && chain.length() < 16) {
+            val view: View = next
+            val transition = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) view.transitionAlpha else 1f
+            alphas += view.alpha; alphas += transition
+            chain.put(JSONObject().apply {
+                put("view", view.javaClass.simpleName); put("alpha", GodotComposition.rounded(view.alpha))
+                put("transition_alpha", GodotComposition.rounded(transition))
+                put("visibility", view.visibility); put("shown", view.isShown); put("layer_type", view.layerType)
+            })
+            next = view.parent as? View
+        }
+        state.put("godot_view_chain", chain)
+        state.put("godot_surface_z", godotZOrder)
+        state.put("godot_surface_index", (surface?.parent as? ViewGroup)?.indexOfChild(surface) ?: -1)
+        val activity = getActivity()
+        val attrs = activity?.window?.attributes
+        if (attrs != null) {
+            state.put("window", JSONObject().apply {
+                put("alpha", GodotComposition.rounded(attrs.alpha)); put("dim_amount", GodotComposition.rounded(attrs.dimAmount))
+                put("dim_behind", GodotComposition.dimBehind(attrs.flags))
+                put("flags", String.format(Locale.US, "0x%08X", attrs.flags)); put("format", attrs.format)
+                put("screen_brightness", GodotComposition.rounded(attrs.screenBrightness))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) put("color_mode", attrs.colorMode)
+            })
+            alphas += attrs.alpha
+        }
+        state.put("godot_composite_alpha", GodotComposition.rounded(GodotComposition.product(alphas)))
+        state.put("window_focus", activity?.hasWindowFocus() ?: false)
     }
 
     /**
@@ -765,6 +810,15 @@ internal class NativeMapPresentation(
         fun opaqueRgb(value: String): Int? =
             if (Regex("#[0-9a-fA-F]{6}").matches(value)) (value.drop(1).toLong(16) or 0xff000000L).toInt() else null
     }
+}
+
+
+/** C-451: plain arithmetic for the composition diagnostics, kept apart from Android views for JVM tests. */
+internal object GodotComposition {
+    /** Alpha the Godot picture is drawn with once every level multiplies in; 1 when nothing dims it. */
+    fun product(alphas: List<Float>): Float = alphas.fold(1f) { total, alpha -> total * alpha.coerceIn(0f, 1f) }
+    fun dimBehind(flags: Int): Boolean = (flags and WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0
+    fun rounded(value: Float): Double = Math.round(value * 1000.0) / 1000.0
 }
 
 

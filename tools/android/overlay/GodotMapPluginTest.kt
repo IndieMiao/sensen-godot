@@ -2,9 +2,12 @@ package com.sensen.map
 
 import java.util.Locale
 import android.graphics.PixelFormat
+import android.view.WindowManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class GodotMapPluginTest {
     @Test
@@ -103,5 +106,22 @@ class GodotMapPluginTest {
         assertEquals(before, mode.snapshot())
         mode.request(false)
         repeat(3) { assertEquals(PixelFormat.TRANSLUCENT, mode.format()) }
+    }
+    @Test fun compositeAlphaIsOneWhenNothingDimsTheGodotPicture() {
+        assertEquals(1f, GodotComposition.product(listOf(1f, 1f, 1f, 1f, 1f)))
+        assertEquals(1f, GodotComposition.product(emptyList()))
+    }
+    @Test fun compositeAlphaMultipliesEveryLevelLikeTheDimmedPier() {
+        // C-450: the dimmed pier was the whole frame times 0.70; one level at 0.7 anywhere in the chain shows it.
+        assertEquals(0.7, GodotComposition.rounded(GodotComposition.product(listOf(1f, 0.7f, 1f))))
+        assertEquals(0.49, GodotComposition.rounded(GodotComposition.product(listOf(0.7f, 1f, 0.7f))))
+        assertEquals(0.0, GodotComposition.rounded(GodotComposition.product(listOf(1f, 0f))))
+        assertEquals(1.0, GodotComposition.rounded(GodotComposition.product(listOf(1.5f, 1f))))
+    }
+    @Test fun dimBehindReadsOnlyItsWindowFlag() {
+        assertFalse(GodotComposition.dimBehind(0))
+        assertFalse(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON))
+        assertTrue(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_DIM_BEHIND))
+        assertTrue(GodotComposition.dimBehind(WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_FULLSCREEN))
     }
 }
