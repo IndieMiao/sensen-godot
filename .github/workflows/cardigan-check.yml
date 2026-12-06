@@ -137,12 +137,33 @@ jobs:
         env:
           SKIP_E2E: ${{ steps.verify.outputs.skip_e2e }}
         run: |
+          godot_sha256=cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+          # >>> godot-import-key (C-471; cases: tools/ci/test-check-inputs.sh)
+          # Content key of the Godot import cache (.godot/imported), computed here before any
+          # candidate script runs. It lists the git blob ID (= content) of every import input:
+          # the import driver, project settings, editor plugins, each *.import file and its
+          # source, resources and glTF buffers an import may load, and the scripts that run
+          # during import. Bump v1 to drop every existing cache entry.
+          godot_import_key=$(
+            set -eo pipefail
+            {
+              git ls-files -s -- project.godot tools/run_tests.sh addons \
+                '*.import' '*.tres' '*.res' '*.gdshader' '*.gdshaderinc' '*.gltf' '*.bin'
+              git ls-files -z -- '*.import' | sed -z 's/\.import$//' |
+                xargs -0 -r git --literal-pathspecs ls-files -s --
+              { git grep -lzE '^extends (EditorScenePostImport|EditorScenePostImportPlugin|EditorImportPlugin|EditorPlugin)([^A-Za-z0-9_]|$)' \
+                  -- '*.gd' || (($? == 1)); } | xargs -0 -r git --literal-pathspecs ls-files -s --
+            } | LC_ALL=C sort -u | sha256sum | cut -c1-64
+          )
+          [[ $godot_import_key =~ ^[0-9a-f]{64}$ ]]
+          echo "godot_import_key=godot-import-v1-linux-${godot_sha256:0:16}-$godot_import_key" >> "$GITHUB_OUTPUT"
+          # <<< godot-import-key
           (
             cd "$RUNNER_TEMP"
             archive=Godot_v4.7.2-stable_linux.x86_64.zip
             curl --fail --location --retry 3 --output "$archive" \
               "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$archive"
-            echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $archive" | sha256sum --check --strict
+            echo "$godot_sha256  $archive" | sha256sum --check --strict
             unzip -q "$archive"
             bin="$PWD/${archive%.zip}"
             "$bin" --version
@@ -154,11 +175,33 @@ jobs:
           # C-470: pnpm -r typecheck, then pnpm -r test, run in the background alongside the Godot
           # steps; deps and e2e below wait for and report their own result (tools/ci/server_checks.sh).
           tools/ci/server_checks.sh start
+      # C-471: Godot import cache. Only .godot/imported is cached: the import's own scan rebuilds
+      # the script class and UID caches and the files it writes next to sources. Exact key only
+      # (no restore-keys), so a hit holds the output of a successful full import of exactly these
+      # inputs; Godot still checks every source and output MD5 and reimports any mismatch.
+      # Card and batch checks both read and write. A cache service error never fails the check:
+      # it falls back to the full import.
+      - name: godot_cache_restore
+        id: godot_cache
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .godot/imported
+          key: ${{ steps.install.outputs.godot_import_key }}
       - name: build
         id: build
         run: |
           tools/ci/timed.sh autoload-control tools/ci/test-autoload-gate.sh
           tools/ci/timed.sh import tools/run_tests.sh --ci-import
+      # Written right after a successful import, before any test can touch .godot; skipped on a
+      # hit, a failed build or a cancelled run.
+      - name: godot_cache_save
+        if: ${{ steps.build.outcome == 'success' && steps.godot_cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .godot/imported
+          key: ${{ steps.install.outputs.godot_import_key }}
       - name: test
         if: ${{ steps.verify.outputs.skip_test != 'true' }}
         run: tools/ci/timed.sh p0 tools/run_tests.sh --ci-headless res://tests/p0
