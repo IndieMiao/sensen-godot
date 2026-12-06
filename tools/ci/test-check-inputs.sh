@@ -3,11 +3,13 @@
 # .github/workflows/cardigan-check.yml (merge_tier, scope, affected_paths, skip_checks).
 #
 # 1. Static: the dispatch inputs, the host's step contract (names, order, count) and that
-#    inputs reach "Verify candidate" only through env.
+#    inputs reach "Verify candidate" only through env; the C-471 Godot import cache steps.
 # 2. Behaviour: runs the real "Verify candidate" script, extracted from the workflow, in a
 #    throwaway git repository with missing, valid, invalid and injection-style inputs and
 #    compares the step outputs. Injection cases also check that no marker file appears and
 #    that GITHUB_OUTPUT holds exactly the five normalized keys.
+# 3. Behaviour: runs the real Godot import cache key block, extracted from "install", in a
+#    throwaway git repository: which file changes move the key and which do not.
 #
 # Needs bash, git and python3 with PyYAML. Does not touch the repository or the network.
 set -euo pipefail
@@ -52,7 +54,7 @@ if not job.get('services'):
 steps = job['steps']
 label = lambda s: s.get('name') or s['uses'].split('@')[0]
 contract = ['actions/checkout', 'Verify candidate', 'actions/setup-node', 'pnpm/action-setup', 'install',
-            'build', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e', 'ondemand_suites']
+            'godot_cache_restore', 'build', 'godot_cache_save', 'test', 'lint', 'dynamic_farm', 'deps', 'e2e', 'ondemand_suites']
 got = [label(s) for s in steps]
 if got != contract:
     fail.append(f'step contract changed:\n  want {contract}\n  got  {got}')
@@ -103,9 +105,38 @@ df = by['dynamic_farm']
 if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4'}:
     fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs; got {df.get("timeout-minutes")} {df.get("env")}')
 
+# C-471: Godot import cache. Both steps are optional in the host contract, pinned to a commit,
+# cache only .godot/imported under the exact content key from install (no restore-keys), never
+# fail the check, and the save step runs only after a successful build that missed the cache.
+cache_action = 'actions/cache/{}@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
+key_expr = '${{ steps.install.outputs.godot_import_key }}'
+for name, kind in (('godot_cache_restore', 'restore'), ('godot_cache_save', 'save')):
+    s = by[name]
+    if s.get('uses') != cache_action.format(kind):
+        fail.append(f'step {name}: uses {s.get("uses")!r}, want {cache_action.format(kind)!r}')
+    if s.get('with') != {'path': '.godot/imported', 'key': key_expr}:
+        fail.append(f'step {name}: with must be exactly path .godot/imported and the install key, got {s.get("with")}')
+    if s.get('continue-on-error') is not True:
+        fail.append(f'step {name}: needs continue-on-error: true')
+if by['godot_cache_restore'].get('id') != 'godot_cache' or 'if' in by['godot_cache_restore']:
+    fail.append('godot_cache_restore: want id godot_cache and the default condition')
+save_if = "${{ steps.build.outcome == 'success' && steps.godot_cache.outputs.cache-hit != 'true' }}"
+if by['godot_cache_save'].get('if') != save_if:
+    fail.append(f'godot_cache_save: if is {by["godot_cache_save"].get("if")!r}, want {save_if!r}')
+install_run = by['install']['run']
+block = re.search(r'^# >>> godot-import-key.*?\n(.*?)^# <<< godot-import-key$', install_run, re.S | re.M)
+if not block:
+    fail.append('install: missing the godot-import-key block')
+elif install_run.find('# >>> godot-import-key') > install_run.find('pnpm install'):
+    fail.append('install: the cache key must be computed before any candidate script runs')
+sha = re.search(r'^godot_sha256=([0-9a-f]{64})$', install_run, re.M)
+if not sha or install_run.find(sha.group(0)) > install_run.find('# >>> godot-import-key'):
+    fail.append('install: godot_sha256 must be set before the key block')
+
 if fail:
     print('\n'.join('FAIL: ' + f for f in fail), file=sys.stderr)
     sys.exit(1)
+(root / 'godot_key.sh').write_text(sha.group(0) + '\n' + block.group(1))
 (root / 'verify.sh').write_text(verify['run'])
 (root / 'lc_all').write_text(verify['env'].get('LC_ALL', ''))
 print(f'static: 10 inputs, {len(steps)} steps in contract order, inputs only via env')
@@ -232,3 +263,84 @@ for bad in "CANDIDATE_SHA=0000000000000000000000000000000000000000" CHECK_KIND=d
 done
 
 echo "behaviour: $pass cases passed"
+
+# ---- 3. behaviour of the extracted Godot import cache key block (C-471) ----
+krepo=$root/keyrepo
+git init -q "$krepo"
+(
+  cd "$krepo"
+  mkdir -p tools addons/gdUnit4 'assets/odd dir' scripts scenes docs server
+  echo '[application]' >project.godot
+  echo '[preset.0]' >export_presets.cfg
+  echo 'echo import' >tools/run_tests.sh
+  echo '[plugin]' >addons/gdUnit4/plugin.cfg
+  printf 'extends EditorPlugin\n' >addons/gdUnit4/plugin.gd
+  echo png-a >assets/a.png
+  printf '[remap]\nimporter="texture"\n' >assets/a.png.import
+  echo png-odd >'assets/odd dir/sp ace [x]*?.png'
+  printf '[remap]\nimporter="texture"\n' >'assets/odd dir/sp ace [x]*?.png.import'
+  echo '[gd_resource]' >assets/m.tres
+  echo 'shader_type spatial;' >assets/s.gdshader
+  echo '{}' >assets/m.gltf
+  echo bin >assets/m.bin
+  printf '@tool\nextends EditorScenePostImport\n' >assets/post_import.gd
+  printf 'extends Node\n# extends EditorPlugin\n' >scripts/game.gd
+  echo '[gd_scene]' >scenes/x.tscn
+  echo doc >docs/readme.md
+  echo 'export {}' >server/x.ts
+  git add -A
+  git -c user.name=t -c user.email=t@t commit -q -m base
+)
+key() {
+  : >"$root/kout"
+  (cd "$krepo" && GITHUB_OUTPUT="$root/kout" bash -eo pipefail "$root/godot_key.sh") >"$root/klog" 2>&1 ||
+    { cat "$root/klog" >&2; echo "FAIL: key block failed" >&2; exit 1; }
+  [[ $(wc -l <"$root/kout") == 1 ]] && grep -E '^godot_import_key=godot-import-v1-linux-cadd3204e728a35d-[0-9a-f]{64}$' "$root/kout" |
+    cut -d= -f2 || { cat "$root/kout" >&2; echo "FAIL: malformed key output" >&2; exit 1; }
+}
+base_key=$(key)
+[[ $(key) == "$base_key" ]] || { echo "FAIL: key is not stable" >&2; exit 1; }
+pass=0
+# keycase <moves|stays> <description> <shell command run in the repository>
+keycase() {
+  local want=$1 what=$2 got
+  git -C "$krepo" reset -q --hard
+  git -C "$krepo" clean -fdq
+  (cd "$krepo" && eval "$3" && git add -A)
+  got=$(key)
+  if [[ $want == moves && $got == "$base_key" ]] || [[ $want == stays && $got != "$base_key" ]]; then
+    echo "FAIL: key should have $([[ $want == moves ]] && echo changed || echo stayed) for: $what" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+}
+keycase moves 'project settings' 'echo x >>project.godot'
+keycase moves 'export presets' 'echo x >>export_presets.cfg'
+keycase moves 'import driver' 'echo x >>tools/run_tests.sh'
+keycase moves 'editor plugin config' 'echo x >>addons/gdUnit4/plugin.cfg'
+keycase moves 'new addon file' 'echo x >addons/gdUnit4/new.gd'
+keycase moves 'imported source' 'echo x >>assets/a.png'
+keycase moves 'import settings' 'echo x >>assets/a.png.import'
+keycase moves 'source with spaces and glob characters' "echo x >>'assets/odd dir/sp ace [x]*?.png'"
+keycase moves 'import file with spaces and glob characters' "echo x >>'assets/odd dir/sp ace [x]*?.png.import'"
+keycase moves 'renamed source' 'git mv assets/a.png assets/b.png && git mv assets/a.png.import assets/b.png.import'
+keycase moves 'new imported source' 'echo c >assets/c.wav && echo "[remap]" >assets/c.wav.import'
+keycase moves 'resource' 'echo x >>assets/m.tres'
+keycase moves 'shader' 'echo x >>assets/s.gdshader'
+keycase moves 'glTF' 'echo x >>assets/m.gltf'
+keycase moves 'glTF buffer' 'echo x >>assets/m.bin'
+keycase moves 'post-import script' 'echo x >>assets/post_import.gd'
+keycase moves 'new import plugin outside addons' 'printf "@tool\nextends EditorImportPlugin\n" >scripts/importer.gd'
+keycase stays 'game script' 'echo x >>scripts/game.gd'
+keycase stays 'new game script' 'printf "extends Node2D\n" >scripts/other.gd'
+keycase stays 'scene' 'echo x >>scenes/x.tscn'
+keycase stays 'docs' 'echo x >>docs/readme.md'
+keycase stays 'server code' 'echo x >>server/x.ts'
+keycase stays 'untracked file' 'echo x >untracked.png && echo untracked.png >>.git/info/exclude'
+# Outside a git repository the block fails instead of writing a constant key.
+rc=0
+(cd "$root" && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES=$root GITHUB_OUTPUT="$root/kout2" \
+  bash -eo pipefail "$root/godot_key.sh") >/dev/null 2>&1 || rc=$?
+[[ $rc != 0 && ! -s $root/kout2 ]] || { echo "FAIL: key block succeeded outside a git repository" >&2; exit 1; }
+pass=$((pass + 1))
+echo "godot import key: $pass cases passed"
