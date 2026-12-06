@@ -30,6 +30,7 @@ import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filte
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
 import { packPartsFromEnv } from './p0/online/appearance.js';
+import { AppearanceCatalog } from './realtime/appearance.js';
 import { PgSafetyStore, reportRetentionFromEnv, scheduleReportPurge } from './parcels/safety.js';
 import { PgVisitStore } from './parcels/visits.js';
 
@@ -86,6 +87,8 @@ const parcelYardRecipe = loadYardRecipe(CONTENT_DIR);
 
 // C-326: the dynamic farm rooms' table (dynamic_farm.json `online`) must parse, or the server does not start.
 const parcelOnline = parcelOnlineOn ? loadParcelOnline(CONTENT_DIR) : undefined;
+// SEN-C-469: the NPC-only parts the rooms refuse a player; 0 means the image left assets/avatar/npc_only.json out.
+console.log(`appearance npc_only=${new AppearanceCatalog(path.join(CONTENT_DIR, 'regions.json')).npcOnly}`);
 
 const content = loadContent(CONTENT_DIR);
 const cv = contentVersion(CONTENT_DIR);
