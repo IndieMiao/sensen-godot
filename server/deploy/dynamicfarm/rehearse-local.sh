@@ -42,7 +42,7 @@ image() {
   local sha="$1" dir="$R/images/$1"
   mkdir -p "$dir"
   git -C "$REPO" archive "$HEAD_SHA" package.json pnpm-lock.yaml pnpm-workspace.yaml packages/blueprint-core server \
-    assets/farm/data assets/ponds/catalog.json assets/avatar/parts_manifest.json assets/avatar/demo_denylist.json assets/blueprints \
+    assets/farm/data assets/ponds/catalog.json assets/avatar/parts_manifest.json assets/avatar/demo_denylist.json assets/avatar/npc_only.json assets/blueprints \
     | tar -x -C "$dir"
   ln -s "$REPO/node_modules" "$dir/node_modules"
   ln -s "$REPO/server/node_modules" "$dir/server/node_modules"
