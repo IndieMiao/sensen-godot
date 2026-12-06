@@ -28,6 +28,8 @@ export function packPartsFromEnv(env: Record<string, string | undefined>): boole
  * The demo denylist and the NPC-only list hold for them as for the builtin parts (SEN-C-430#6). */
 export class AppearanceCatalog {
   private parts = new Map<string, string>();
+  /** How many parts the NPC-only list holds (0 with no npc_only.json): the start-up log shows it (SEN-C-469). */
+  readonly npcOnly: number;
   constructor(root: string, packParts = packPartsFromEnv(process.env)) {
     if (packParts === null) throw new Error('APPEARANCE_PACK_PARTS must be 0 or 1');
     const manifest = JSON.parse(readFileSync(path.join(root, 'parts_manifest.json'), 'utf8'));
@@ -35,6 +37,7 @@ export class AppearanceCatalog {
     // NPC-only parts (SGODOT-229) dress the outpost NPCs on the client; no player may send them.
     const npcFile = path.join(root, 'npc_only.json');
     const npcOnly = new Set<string>(existsSync(npcFile) ? JSON.parse(readFileSync(npcFile, 'utf8')).npc_only ?? [] : []);
+    this.npcOnly = npcOnly.size;
     const wearable = (id: string) => !denied.has(id) && !npcOnly.has(id);
     for (const part of manifest.parts) if (wearable(part.id)) this.parts.set(part.id, part.slot);
     if (packParts) for (const part of JSON.parse(readFileSync(path.join(root, 'pack_parts.json'), 'utf8')).parts)
