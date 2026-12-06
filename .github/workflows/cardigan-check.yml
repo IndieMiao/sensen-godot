@@ -134,6 +134,8 @@ jobs:
       - uses: pnpm/action-setup@41ff72655975bd51cab0327fa583b6e92b6d3061 # v4.2.0; packageManager in package.json
       - name: install
         id: install
+        env:
+          SKIP_E2E: ${{ steps.verify.outputs.skip_e2e }}
         run: |
           (
             cd "$RUNNER_TEMP"
@@ -149,6 +151,9 @@ jobs:
           tools/ci/timed.sh install pnpm install --frozen-lockfile
           # Both toolchains now share a workspace. Don't import installed npm packages as game assets.
           find . -type d -name node_modules -prune -exec sh -ec 'for dir do touch "$dir/.gdignore"; done' sh {} +
+          # C-470: pnpm -r typecheck, then pnpm -r test, run in the background alongside the Godot
+          # steps; deps and e2e below wait for and report their own result (tools/ci/server_checks.sh).
+          tools/ci/server_checks.sh start
       - name: build
         id: build
         run: |
@@ -169,16 +174,17 @@ jobs:
         timeout-minutes: 20
         env:
           DYNAMIC_FARM_TOTAL_TIMEOUT: '1080'
+          DYNAMIC_FARM_JOBS: '4' # C-470; per-file and total limits unchanged (C-446)
         run: |
           tools/ci/timed.sh dynamic_farm-control tools/ci/test-dynamic-farm-gate.sh
           tools/ci/timed.sh dynamic_farm tools/ci/dynamic_farm_tests.sh
       - name: deps
         id: deps
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: tools/ci/timed.sh typecheck pnpm -r typecheck
+        run: tools/ci/server_checks.sh wait typecheck # pnpm -r typecheck, started by install
       - name: e2e
         if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.verify.outputs.skip_e2e != 'true' }}
-        run: tools/ci/timed.sh server-tests pnpm -r test
+        run: tools/ci/server_checks.sh wait server-tests # pnpm -r test, started by install
       # C-448: the on-demand pack suites, each through run_tests.sh --ci-headless under its own
       # timeout (a hang is a TIMEOUT failure), after the script's negative controls. Last, so it
       # cannot change any earlier step's time or outcome. The script's 8-minute total budget ends

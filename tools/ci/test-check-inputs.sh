@@ -88,6 +88,20 @@ for name, cond in want_if.items():
 for name in ('install', 'build'):
     if 'if' in by[name]:
         fail.append(f'step {name}: must not gain a condition')
+# C-470: install starts typecheck → server tests in the background (skipping the tests exactly
+# when e2e is skipped by scope); deps and e2e report those two results; dynamic_farm runs 4 files
+# side by side with the C-446 time limits unchanged.
+if (by['install'].get('env') or {}).get('SKIP_E2E') != '${{ steps.verify.outputs.skip_e2e }}':
+    fail.append('install: env SKIP_E2E must be ${{ steps.verify.outputs.skip_e2e }}')
+if not by['install']['run'].rstrip().endswith('tools/ci/server_checks.sh start'):
+    fail.append('install: must end by starting tools/ci/server_checks.sh')
+for name, phase in (('deps', 'typecheck'), ('e2e', 'server-tests')):
+    cmd = by[name]['run'].split('#')[0].strip()
+    if cmd != f'tools/ci/server_checks.sh wait {phase}':
+        fail.append(f'step {name}: run must be "tools/ci/server_checks.sh wait {phase}", got {cmd!r}')
+df = by['dynamic_farm']
+if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TOTAL_TIMEOUT': '1080', 'DYNAMIC_FARM_JOBS': '4'}:
+    fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs; got {df.get("timeout-minutes")} {df.get("env")}')
 
 if fail:
     print('\n'.join('FAIL: ' + f for f in fail), file=sys.stderr)
