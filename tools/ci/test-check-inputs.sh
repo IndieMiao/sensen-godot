@@ -271,6 +271,7 @@ git init -q "$krepo"
   cd "$krepo"
   mkdir -p tools addons/gdUnit4 'assets/odd dir' scripts scenes docs server
   echo '[application]' >project.godot
+  echo '[preset.0]' >export_presets.cfg
   echo 'echo import' >tools/run_tests.sh
   echo '[plugin]' >addons/gdUnit4/plugin.cfg
   printf 'extends EditorPlugin\n' >addons/gdUnit4/plugin.gd
@@ -314,6 +315,7 @@ keycase() {
   pass=$((pass + 1))
 }
 keycase moves 'project settings' 'echo x >>project.godot'
+keycase moves 'export presets' 'echo x >>export_presets.cfg'
 keycase moves 'import driver' 'echo x >>tools/run_tests.sh'
 keycase moves 'editor plugin config' 'echo x >>addons/gdUnit4/plugin.cfg'
 keycase moves 'new addon file' 'echo x >addons/gdUnit4/new.gd'

@@ -141,13 +141,13 @@ jobs:
           # >>> godot-import-key (C-471; cases: tools/ci/test-check-inputs.sh)
           # Content key of the Godot import cache (.godot/imported), computed here before any
           # candidate script runs. It lists the git blob ID (= content) of every import input:
-          # the import driver, project settings, editor plugins, each *.import file and its
-          # source, resources and glTF buffers an import may load, and the scripts that run
-          # during import. Bump v1 to drop every existing cache entry.
+          # the import driver, project settings, export presets, editor plugins, each *.import
+          # file and its source, resources and glTF buffers an import may load, and the scripts
+          # that run during import. Bump v1 to drop every existing cache entry.
           godot_import_key=$(
             set -eo pipefail
             {
-              git ls-files -s -- project.godot tools/run_tests.sh addons \
+              git ls-files -s -- project.godot export_presets.cfg tools/run_tests.sh addons \
                 '*.import' '*.tres' '*.res' '*.gdshader' '*.gdshaderinc' '*.gltf' '*.bin'
               git ls-files -z -- '*.import' | sed -z 's/\.import$//' |
                 xargs -0 -r git --literal-pathspecs ls-files -s --
