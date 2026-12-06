@@ -7,9 +7,10 @@
 # 2. Behaviour: runs the real "Verify candidate" script, extracted from the workflow, in a
 #    throwaway git repository with missing, valid, invalid and injection-style inputs and
 #    compares the step outputs. Injection cases also check that no marker file appears and
-#    that GITHUB_OUTPUT holds exactly the five normalized keys.
-# 3. Behaviour: runs the real Godot import cache key block, extracted from "install", in a
-#    throwaway git repository: which file changes move the key and which do not.
+#    that GITHUB_OUTPUT holds exactly the seven normalized keys. C-472: which check kinds,
+#    tiers and GODOT_CACHE_WRITE values may write the Godot import cache.
+# 3. Behaviour: runs the real Godot import cache key block, extracted from "Verify candidate",
+#    in a throwaway git repository: which file changes move the key and which do not.
 #
 # Needs bash, git and python3 with PyYAML. Does not touch the repository or the network.
 set -euo pipefail
@@ -106,39 +107,56 @@ if df.get('timeout-minutes') != 20 or (df.get('env') or {}) != {'DYNAMIC_FARM_TO
     fail.append(f'dynamic_farm: want timeout-minutes 20, total 1080s, 4 jobs; got {df.get("timeout-minutes")} {df.get("env")}')
 
 # C-471: Godot import cache. Both steps are optional in the host contract, pinned to a commit,
-# cache only .godot/imported under the exact content key from install (no restore-keys), never
-# fail the check, and the save step runs only after a successful build that missed the cache.
+# cache only .godot/imported under the exact content key (no restore-keys), never fail the
+# check, and the save step runs only after a successful build that missed the cache.
+# C-472: the key and the write permission come from "Verify candidate", which ends before any
+# candidate code runs; install (pnpm lifecycle scripts, server checks) can append to its own
+# GITHUB_OUTPUT, so nothing may read install's outputs, and install writes none.
 cache_action = 'actions/cache/{}@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
-key_expr = '${{ steps.install.outputs.godot_import_key }}'
+key_expr = '${{ steps.verify.outputs.godot_import_key }}'
 for name, kind in (('godot_cache_restore', 'restore'), ('godot_cache_save', 'save')):
     s = by[name]
     if s.get('uses') != cache_action.format(kind):
         fail.append(f'step {name}: uses {s.get("uses")!r}, want {cache_action.format(kind)!r}')
     if s.get('with') != {'path': '.godot/imported', 'key': key_expr}:
-        fail.append(f'step {name}: with must be exactly path .godot/imported and the install key, got {s.get("with")}')
+        fail.append(f'step {name}: with must be exactly path .godot/imported and the Verify candidate key, got {s.get("with")}')
     if s.get('continue-on-error') is not True:
         fail.append(f'step {name}: needs continue-on-error: true')
 if by['godot_cache_restore'].get('id') != 'godot_cache' or 'if' in by['godot_cache_restore']:
     fail.append('godot_cache_restore: want id godot_cache and the default condition')
-save_if = "${{ steps.build.outcome == 'success' && steps.godot_cache.outputs.cache-hit != 'true' }}"
+save_if = ("${{ steps.verify.outputs.godot_cache_save == 'true' && steps.build.outcome == 'success' && "
+           "steps.godot_cache.outputs.cache-hit != 'true' }}")
 if by['godot_cache_save'].get('if') != save_if:
     fail.append(f'godot_cache_save: if is {by["godot_cache_save"].get("if")!r}, want {save_if!r}')
+if 'steps.install.outputs' in pathlib.Path(workflow).read_text():
+    fail.append('no step may read install outputs: candidate code in install can rewrite them')
 install_run = by['install']['run']
-block = re.search(r'^# >>> godot-import-key.*?\n(.*?)^# <<< godot-import-key$', install_run, re.S | re.M)
+if 'GITHUB_OUTPUT' in install_run or 'godot_import_key' in install_run:
+    fail.append('install: must not write step outputs')
+if '"$GODOT_SHA256  $archive" | sha256sum --check --strict' not in install_run:
+    fail.append('install: the Godot download must be checked against job env GODOT_SHA256')
+if not re.fullmatch(r'[0-9a-f]{64}', str((job.get('env') or {}).get('GODOT_SHA256', ''))):
+    fail.append('job env GODOT_SHA256 must be the 64-hex Godot archive hash')
+if verify['env'].get('GODOT_CACHE_WRITE') != 'merge_check':
+    fail.append(f'Verify candidate env GODOT_CACHE_WRITE: want merge_check, got {verify["env"].get("GODOT_CACHE_WRITE")!r}')
+verify_run = verify['run']
+block = re.search(r'^# >>> godot-import-key.*?\n(.*?)^# <<< godot-import-key$', verify_run, re.S | re.M)
 if not block:
-    fail.append('install: missing the godot-import-key block')
-elif install_run.find('# >>> godot-import-key') > install_run.find('pnpm install'):
-    fail.append('install: the cache key must be computed before any candidate script runs')
-sha = re.search(r'^godot_sha256=([0-9a-f]{64})$', install_run, re.M)
-if not sha or install_run.find(sha.group(0)) > install_run.find('# >>> godot-import-key'):
-    fail.append('install: godot_sha256 must be set before the key block')
+    fail.append('Verify candidate: missing the godot-import-key block')
+elif verify_run.find('# <<< godot-import-key') > verify_run.find('>> "$GITHUB_OUTPUT"'):
+    fail.append('Verify candidate: the cache key must be computed before the outputs are written')
+for name, s in by.items():
+    if name != 'Verify candidate' and '# >>> godot-import-key' in (s.get('run') or ''):
+        fail.append(f'step {name}: the cache key belongs in Verify candidate only')
 
 if fail:
     print('\n'.join('FAIL: ' + f for f in fail), file=sys.stderr)
     sys.exit(1)
-(root / 'godot_key.sh').write_text(sha.group(0) + '\n' + block.group(1))
+(root / 'godot_key.sh').write_text(block.group(1) + 'echo "$godot_import_key"\n')
 (root / 'verify.sh').write_text(verify['run'])
 (root / 'lc_all').write_text(verify['env'].get('LC_ALL', ''))
+(root / 'godot_sha256').write_text(job['env']['GODOT_SHA256'])
+(root / 'cache_write').write_text(verify['env']['GODOT_CACHE_WRITE'])
 print(f'static: 10 inputs, {len(steps)} steps in contract order, inputs only via env')
 PY
 
@@ -149,25 +167,40 @@ git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m candi
 sha=$(git -C "$repo" rev-parse HEAD)
 marker=$root/pwned
 lc_all=$(cat "$root/lc_all")
+godot_sha256=$(cat "$root/godot_sha256")
+cache_write=$(cat "$root/cache_write")
+# The candidate repository is one empty commit, so its import key lists nothing.
+empty_key=godot_import_key=godot-import-v2-linux-${godot_sha256:0:16}-$(printf '' | sha256sum | cut -c1-64)
 pass=0
 
 # run <expected outputs> <env assignments...>
 #   unset NAME in the assignments removes the variable (an input GitHub did not pass).
+#   The expected outputs are the five scope keys, optionally followed by godot_cache_save=…
+#   (default true: the default kind is merge_check under the workflow's GODOT_CACHE_WRITE);
+#   the import key is always the empty repository's key.
 run() {
   local want=$1 rc=0 envs=(CANDIDATE_SHA="$sha" CHECK_KIND=merge_check MERGE_TIER=single CHECK_SCOPE=full
-                          AFFECTED_PATHS= SKIP_CHECKS=) unsets=()
+                          AFFECTED_PATHS= SKIP_CHECKS= GODOT_SHA256="$godot_sha256"
+                          GODOT_CACHE_WRITE="$cache_write") unsets=()
   shift
+  [[ $want == *godot_cache_save=* ]] || want+=" godot_cache_save=true"
+  want=${want% godot_cache_save=*}" $empty_key godot_cache_save=${want##*godot_cache_save=}"
   while (($#)); do
     if [[ $1 == unset ]]; then unsets+=(-u "$2"); shift 2; else envs+=("$1"); shift; fi
   done
+  local i
+  for ((i = 1; i < ${#unsets[@]}; i += 2)); do  # also drop the default assignment
+    for j in "${!envs[@]}"; do [[ ${envs[j]} == "${unsets[i]}="* ]] && unset 'envs[j]'; done
+  done
+  envs=("${envs[@]}")
   : >"$root/out" && : >"$root/summary"
   (cd "$repo" && env "${unsets[@]}" "${envs[@]}" LC_ALL="$lc_all" GITHUB_OUTPUT="$root/out" \
     GITHUB_STEP_SUMMARY="$root/summary" bash -eo pipefail "$root/verify.sh") >"$root/log" 2>&1 || rc=$?
   local got
   got=$(paste -sd' ' "$root/out")
-  if [[ $rc != 0 || $got != "$want" || -e $marker || $(wc -l <"$root/out") != 5 ]]; then
+  if [[ $rc != 0 || $got != "$want" || -e $marker || $(wc -l <"$root/out") != 7 ]]; then
     cat "$root/log" >&2
-    echo "FAIL: rc=$rc marker=$([[ -e $marker ]] && echo yes || echo no) for: ${envs[*]:6} ${unsets[*]}" >&2
+    echo "FAIL: rc=$rc marker=$([[ -e $marker ]] && echo yes || echo no) for: ${envs[*]:8} ${unsets[*]}" >&2
     echo "  want: $want" >&2
     echo "  got:  $got" >&2
     exit 1
@@ -253,6 +286,31 @@ done
 run "$FULL" CHECK_SCOPE=docs_only "SKIP_CHECKS=$(printf 'test\nskip_e2e=true')"
 run "$FULL" "MERGE_TIER=$(printf 'single\nscope=docs_only')" CHECK_SCOPE=docs_only SKIP_CHECKS=test
 
+# C-472: who may write the Godot import cache. Prechecks run unreviewed candidate code and never
+# write; with the default policy every merge check (card or batch: reviewed and accepted) writes.
+[[ $cache_write == merge_check ]] || { echo "FAIL: default GODOT_CACHE_WRITE is $cache_write" >&2; exit 1; }
+for tier in single card batch; do
+  run "$(full "$tier") godot_cache_save=true" "MERGE_TIER=$tier"
+  run "$(full "$tier") godot_cache_save=false" "MERGE_TIER=$tier" CHECK_KIND=precheck
+done
+run "$(full batch) godot_cache_save=false" MERGE_TIER=batch CHECK_KIND=precheck GODOT_CACHE_WRITE=batch
+run "merge_tier=single scope=docs_only affected_paths= skip_test=true skip_e2e=true godot_cache_save=false" \
+  CHECK_KIND=precheck CHECK_SCOPE=docs_only SKIP_CHECKS=test,e2e
+# batch: only batch merge checks write; an invalid tier is single.
+run "$(full batch) godot_cache_save=true" MERGE_TIER=batch GODOT_CACHE_WRITE=batch
+run "$(full card) godot_cache_save=false" MERGE_TIER=card GODOT_CACHE_WRITE=batch
+run "$(full single) godot_cache_save=false" GODOT_CACHE_WRITE=batch
+run "$FULL godot_cache_save=false" "MERGE_TIER=batch " GODOT_CACHE_WRITE=batch
+# off, unknown, empty or missing: nobody writes.
+for policy in off '' Merge_check merge_check, all true 'merge_check ' "\$(touch $marker)" \
+              "$(printf 'merge_check\ngodot_cache_save=true')"; do
+  run "$(full batch) godot_cache_save=false" MERGE_TIER=batch "GODOT_CACHE_WRITE=$policy"
+done
+run "$(full batch) godot_cache_save=false" MERGE_TIER=batch unset GODOT_CACHE_WRITE
+# The kind input cannot smuggle a second output line; a bad kind still fails (below).
+run "$(full card) godot_cache_save=false" MERGE_TIER=card CHECK_KIND=precheck \
+  "SKIP_CHECKS=$(printf 'x\ngodot_cache_save=true')"
+
 # The existing candidate and kind checks still fail the step.
 for bad in "CANDIDATE_SHA=0000000000000000000000000000000000000000" CHECK_KIND=deploy "CHECK_KIND=merge_check;x"; do
   rc=0
@@ -269,10 +327,21 @@ krepo=$root/keyrepo
 git init -q "$krepo"
 (
   cd "$krepo"
-  mkdir -p tools addons/gdUnit4 'assets/odd dir' scripts scenes docs server
+  mkdir -p tools/ci addons/gdUnit4 'assets/odd dir' scripts scenes docs server packages/core .github/workflows
   echo '[application]' >project.godot
   echo '[preset.0]' >export_presets.cfg
   echo 'echo import' >tools/run_tests.sh
+  echo 'print()' >tools/godot_keep_adb_settings.py
+  echo 'echo timed' >tools/ci/timed.sh
+  echo 'echo gate' >tools/ci/test-autoload-gate.sh
+  echo 'echo start' >tools/ci/server_checks.sh
+  echo 'echo later' >tools/ci/dynamic_farm_tests.sh
+  echo 'name: check' >.github/workflows/cardigan-check.yml
+  echo '{"scripts":{}}' >package.json
+  echo '{"scripts":{}}' >packages/core/package.json
+  echo 'export {}' >packages/core/index.ts
+  echo 'lockfileVersion: 9' >pnpm-lock.yaml
+  echo 'packages: []' >pnpm-workspace.yaml
   echo '[plugin]' >addons/gdUnit4/plugin.cfg
   printf 'extends EditorPlugin\n' >addons/gdUnit4/plugin.gd
   echo png-a >assets/a.png
@@ -292,11 +361,10 @@ git init -q "$krepo"
   git -c user.name=t -c user.email=t@t commit -q -m base
 )
 key() {
-  : >"$root/kout"
-  (cd "$krepo" && GITHUB_OUTPUT="$root/kout" bash -eo pipefail "$root/godot_key.sh") >"$root/klog" 2>&1 ||
+  (cd "$krepo" && GODOT_SHA256="$godot_sha256" bash -eo pipefail "$root/godot_key.sh") >"$root/kout" 2>"$root/klog" ||
     { cat "$root/klog" >&2; echo "FAIL: key block failed" >&2; exit 1; }
-  [[ $(wc -l <"$root/kout") == 1 ]] && grep -E '^godot_import_key=godot-import-v1-linux-cadd3204e728a35d-[0-9a-f]{64}$' "$root/kout" |
-    cut -d= -f2 || { cat "$root/kout" >&2; echo "FAIL: malformed key output" >&2; exit 1; }
+  [[ $(wc -l <"$root/kout") == 1 ]] && grep -E "^godot-import-v2-linux-${godot_sha256:0:16}-[0-9a-f]{64}\$" "$root/kout" ||
+    { cat "$root/kout" >&2; echo "FAIL: malformed key output" >&2; exit 1; }
 }
 base_key=$(key)
 [[ $(key) == "$base_key" ]] || { echo "FAIL: key is not stable" >&2; exit 1; }
@@ -331,16 +399,41 @@ keycase moves 'glTF' 'echo x >>assets/m.gltf'
 keycase moves 'glTF buffer' 'echo x >>assets/m.bin'
 keycase moves 'post-import script' 'echo x >>assets/post_import.gd'
 keycase moves 'new import plugin outside addons' 'printf "@tool\nextends EditorImportPlugin\n" >scripts/importer.gd'
+# C-472: candidate code that runs before the cache is written (import helpers, build wrappers,
+# the server-check launcher, pnpm install and its lifecycle scripts) is part of the key, so a
+# candidate that changes it can only write under a key of its own.
+keycase moves 'adb settings helper run by the import driver' 'echo x >>tools/godot_keep_adb_settings.py'
+keycase moves 'build timing wrapper' 'echo x >>tools/ci/timed.sh'
+keycase moves 'autoload gate run before the import' 'echo x >>tools/ci/test-autoload-gate.sh'
+keycase moves 'server-check launcher started in install' 'echo x >>tools/ci/server_checks.sh'
+keycase moves 'root package.json (lifecycle scripts)' "echo '{\"scripts\":{\"postinstall\":\"x\"}}' >package.json"
+keycase moves 'workspace package.json (lifecycle scripts)' "echo '{\"scripts\":{\"prepare\":\"x\"}}' >packages/core/package.json"
+keycase moves 'new workspace package' 'mkdir -p tools/new && echo "{}" >tools/new/package.json'
+keycase moves 'lockfile' 'echo x >>pnpm-lock.yaml'
+keycase moves 'workspace settings' 'echo x >>pnpm-workspace.yaml'
+keycase moves 'new .npmrc' 'echo x >.npmrc'
+keycase moves 'nested .npmrc' 'echo x >packages/core/.npmrc'
+keycase moves 'new pnpmfile' 'echo x >.pnpmfile.cjs'
 keycase stays 'game script' 'echo x >>scripts/game.gd'
 keycase stays 'new game script' 'printf "extends Node2D\n" >scripts/other.gd'
 keycase stays 'scene' 'echo x >>scenes/x.tscn'
 keycase stays 'docs' 'echo x >>docs/readme.md'
 keycase stays 'server code' 'echo x >>server/x.ts'
+keycase stays 'workspace package code' 'echo x >>packages/core/index.ts'
+keycase stays 'CI script that runs after the cache is written' 'echo x >>tools/ci/dynamic_farm_tests.sh'
+keycase stays "candidate's own workflow copy (the baseline's runs)" 'echo x >>.github/workflows/cardigan-check.yml'
 keycase stays 'untracked file' 'echo x >untracked.png && echo untracked.png >>.git/info/exclude'
 # Outside a git repository the block fails instead of writing a constant key.
 rc=0
-(cd "$root" && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES=$root GITHUB_OUTPUT="$root/kout2" \
-  bash -eo pipefail "$root/godot_key.sh") >/dev/null 2>&1 || rc=$?
+(cd "$root" && mkdir -p nogit && cd nogit && GIT_CEILING_DIRECTORIES=$root GODOT_SHA256="$godot_sha256" \
+  bash -eo pipefail "$root/godot_key.sh") >"$root/kout2" 2>/dev/null || rc=$?
 [[ $rc != 0 && ! -s $root/kout2 ]] || { echo "FAIL: key block succeeded outside a git repository" >&2; exit 1; }
 pass=$((pass + 1))
+# A missing or malformed engine hash fails instead of writing a key without the engine.
+for bad in '' cadd3204e728a35d "${godot_sha256}0" "$(printf '%s\nx' "$godot_sha256")"; do
+  rc=0
+  (cd "$krepo" && GODOT_SHA256="$bad" bash -eo pipefail "$root/godot_key.sh") >"$root/kout2" 2>/dev/null || rc=$?
+  [[ $rc != 0 && ! -s $root/kout2 ]] || { echo "FAIL: key block accepted GODOT_SHA256=$bad" >&2; exit 1; }
+  pass=$((pass + 1))
+done
 echo "godot import key: $pass cases passed"
