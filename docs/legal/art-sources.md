@@ -448,3 +448,9 @@ Q-705 去手修订：attachment-4337 含无手源工程、原图和当前全部 
 | `assets/pizzeria/service/pieces/well_herbs.tres` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `54a900f966443070faf041b2a34d103aec49577005a5c97edad2f985a6269733` |
 | `assets/pizzeria/service/textures/seasonings.webp` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `499b2f919def494e74b214d4b8263bcbebed6e2e2ed7ac10399756ee263b3b73` |
 | `assets/pizzeria/service/textures/seasonings.webp.import` | 自制 | 张择端·森 | attachment-4406 · `source-map.tsv` | Q-687 | SEN-C-445 | `8bfea38819481ffe3bcb99235cbc5652dfe66c0104837aeb87d66cf4233203fc` |
+
+### SEN-C-485 · 柜台顾客的牵引入场与蓄势离场
+
+| 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
+|---|---|---|---|---|---|---|
+| `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4870 · `bake_guest.gd`（沿用项目角色骨架和待机姿态，自编曲线和骨骼关键帧） | SEN-Q-687 | SEN-C-485；按 SEN-Q-771 / SEN-C-485#70 返工，不代表成片已验收 | `2ac45c3b4a36ccba5f1631ea101d05f8ffa3df331589a9400ee07c513da0de05` |
