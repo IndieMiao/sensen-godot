@@ -954,11 +954,11 @@ export function mirrored(o: PizzaOrder): PizzaOrder {
 
 /**
  * 各项得分和总分（已开放项加权折成 100 分，四舍五入；用时只影响小费，不扣分，SEN-Q-763、SEN-Q-768）。半边订单不分左右：按原样和两边对调各判一次，
- * 取总分高的那种对应（各项都按同一种对应，不能两边各对一半）。
+ * 取总分高的那种对应（各项都按同一种对应，不能两边各对一半）。整张订单中途改主意加在“一半”上（SEN-C-480：对白不说左右）也一样。
  */
 export function scorePizza(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts } {
   const a = scoreAs(p, o, pz);
-  if (!o.split) return a;
+  if (!o.split && !o.twist) return a;
   const b = scoreAs(p, mirrored(o), pz);
   return b.exact > a.exact ? b : a;
 }

@@ -580,6 +580,17 @@ describe('scoring rules (plan §1.4, SEN-C-478)', () => {
     expect(scorePizza(p, o, { ...asked, toppings: [...asked.toppings.filter(t => t[0] !== 'corn'), ...corn] }).score).toBeLessThan(100);
   });
 
+  it('a whole pizza\'s change of mind on one half (SEN-C-480: the customer names no side) is right on either half', () => {
+    const o = order({ twist: { after: 'sauce', half: 'L', topping: 'corn', amount: 'few' } });
+    const asked = perfect(o);
+    expect(scorePizza(p, o, asked).score).toBe(100);
+    const corn = asked.toppings.map(([id, x, y]) => [id, id === 'corn' ? -x : x, y] as [string, number, number]);
+    expect(scorePizza(p, o, { ...asked, toppings: corn }).score).toBe(100);
+    // 两半都放：多放的那一半扣分。
+    const both = [...asked.toppings, ...corn.filter(t => t[0] === 'corn')];
+    expect(scorePizza(p, o, { ...asked, toppings: both }).score).toBeLessThan(100);
+  });
+
   it('bake: one bake is right on the new rules (0.4 one off, 0 more); an order from before keeps its own count', () => {
     expect([1, 2, 3].map(n => bakeScore(p, order(), n))).toEqual([1, 0.4, 0]);
     expect([1, 2, 3].map(n => bakeScore(p, order({ bake: 2 }), n))).toEqual([0.4, 1, 0.4]);
