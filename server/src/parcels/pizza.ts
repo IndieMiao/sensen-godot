@@ -1,24 +1,32 @@
 /**
- * 北滩披萨店（SEN-C-437，方案 docs/plans/C-434.md 第四节）：召唤顾客扣体力、服务端生成订单，交付时按提交的成品描述判分、
- * 定档、发奖。数值在 dynamic_farm.json 的 pizza，按所有者 SEN-Q-697 批复：召唤 8 体力、放弃退 4、订单留 24 小时、农场 2 级开放、
- * 不设每天金币上限；四档基准金币 完美 26 / 满意 18 / 一般 10 / 不满意 4；完美时 10% 多给 10 金币（小费）；每交一单 10% 恢复 4 体力。
- * 分数线、性格和事件倍率、物品掉落照方案第 2、3 节。SEN-Q-741：切出的块数不对的一单最高只给“满意”（wrong_slices_tier，可去掉）。
+ * 北滩披萨店（SEN-C-437，方案 docs/plans/C-434.md 第四节）：服务端生成订单，交付时按提交的成品描述判分、定档、发奖。
+ * 数值在 dynamic_farm.json 的 pizza，按所有者 SEN-Q-697 批复：订单留 24 小时、农场 2 级开放、不设每天金币上限；四档基准金币
+ * 完美 26 / 满意 18 / 一般 10 / 不满意 4；完美时 10% 多给 10 金币（小费）。分数线、性格和事件倍率照方案第 2、3 节。
+ * SEN-Q-741：切出的块数不对的一单最高只给“满意”（wrong_slices_tier，可去掉）。
+ * SEN-C-478 改版（所有者 SEN-Q-762 第 1～3 条、SEN-Q-763，方案 docs/plans/C-478.md）：开店一次扣 open_energy（40）接一组
+ * shift_size（5）位顾客，交单或放走后 arrival_ms 来下一位；放走不退体力、算进 5 位；结算只给金币和小费，不掉物品
+ * （energy_back 留着、默认 0）；半边订单不分左右，左右互换都算对；没酱或没芝士的订单只按 bare_chance 出；订单带菜名；
+ * 调料和配料一样按颗数计分；订单不再要求烤几次，烤 bake_right（1）次满分；记下每单从顾客到柜台到交单的用时。
  *
  * 命令（都走 POST /v1/parcels/mine/commands，整批原子、base_version 防重放）：
- *   pizza_call               结算体力，扣 call_energy，生成顾客和订单写进 pizza.order。同一时间只有一单（ORDER_OPEN）。
+ *   pizza_open               结算体力，扣 open_energy，开一组（pizza.shift），第 1 位顾客写进 pizza.order。
+ *                            已开着一组（SHIFT_OPEN）、还有改版前的单（ORDER_OPEN）都不能再开。
+ *   pizza_close {shift_id}   确认退出：当前单和剩下的顾客作废，体力不退，已交的单照常；写收店汇总 pizza.last_shift。
  *   pizza_ask   {order_id}   含糊订单点了 What?：记 asked，之后不再有含糊倍率。不花体力。
- *   pizza_serve {order_id, pizza}  校验成品描述（PIZZA_INPUT）、服务端时钟最短用时（TOO_FAST），判分、定档、发金币和物品，清掉订单，写 pizza.last。
- *   pizza_drop  {order_id}   放弃，退 drop_refund（不超过体力上限），清掉订单。
- * 订单过了 order_ttl_ms 没交，下一批命令开头（settlePizza）按放弃处理（退 drop_refund）。
+ *   pizza_serve {order_id, pizza}  校验成品描述（PIZZA_INPUT）、服务端时钟最短用时（TOO_FAST），判分、定档、发金币，写 pizza.last，
+ *                            然后来下一位；第 shift_size 位交完收店。
+ *   pizza_drop  {order_id}   放走：不退体力、没有金币、算进这一组，然后来下一位（同上）。
+ * 订单过了 order_ttl_ms 没交（按顾客到柜台算），下一批命令开头（settlePizza）这一组按过期收店，体力不退。
+ * 改版前存档里还在做的单（没有 shift、订单带 bake）：照旧交或放走，按旧的烤几次和调料规则判分，不扣也不退体力，交完回到开店。
  *
  * 防刷（方案 4.6）：订单种子和结算时的掷数都取服务端随机来源（routes.ts 传 node:crypto randomInt，经 FarmContext.pizza_seed），
- * 掉落、小费、回体力在结算时才掷，玩家不能先看到这单的奖励再决定放弃；客户端报的分数、档位、金币一律不收；单号只增不减，
- * 结算后订单清掉，再交 NO_ORDER；客户端报的时刻只用来查顺序和每次烤的时长，最短用时只信服务端时钟。
- * 没有随机来源（本地替身、单元测试）时按地块、时间、单号算可预测的种子。
+ * 小费、回体力在结算时才掷，玩家不能先看到这单的奖励再决定放走；客户端报的分数、档位、金币一律不收；单号只增不减，
+ * 结算后订单换成下一位，再交旧单号是 ORDER_MISMATCH（没有下一位时 NO_ORDER）；客户端报的时刻只用来查顺序和每次烤的时长，
+ * 最短用时只信服务端时钟。没有随机来源（本地替身、单元测试）时按地块、时间、单号算可预测的种子。
  *
  * 饼面格（给客户端，SEN-C-439）：酱和芝士各 36 格，第 i 格是第 floor(i / 12) 圈（0 最里）的第 i % 12 个扇区；第 k 个扇区是
  * 从 +x 轴逆时针 [30k°, 30k+30°)。左半（x < 0）是扇区 3–8，右半是 9–11、0–2。配料坐标在单位圆里，|x| < 0.06 算压线、两半各算一次。
- * 切块的角度是过圆心的直线和 +x 轴的夹角（0–180°），分界线是 90°。
+ * 切块的角度是过圆心的直线和 +x 轴的夹角（0–180°），分界线是 90°。订单的 halves.L / R 只是两半各要什么，不定哪边在左。
  *
  * 存档字段 pizza（v1 上追加的可选字段，没来过披萨店的存档没有，版本号不变）：见 PizzaState。
  */
@@ -34,7 +42,7 @@ export type TierName = typeof TIER_NAMES[number];
 export const AMOUNTS = ['few', 'normal', 'lots'] as const;
 export type Amount = typeof AMOUNTS[number];
 export type HalfKey = 'L' | 'R';
-export const MOVES = ['split', 'topping', 'amount', 'sauce', 'cheese', 'season', 'bake', 'slices'] as const;
+export const MOVES = ['split', 'topping', 'amount', 'sauce', 'cheese', 'season', 'slices'] as const;
 export type Move = typeof MOVES[number];
 
 /** 饼面格数（12 扇区 × 3 圈）、每半边几格。 */
@@ -62,8 +70,6 @@ export interface PersonalityRule {
   /** 金币倍率（不写为 1）；mult_great_up 只在满意及以上乘（大方 1.4）。 */
   mult?: number;
   mult_great_up?: number;
-  /** 掉落率加几（0.10 = 10 个百分点），只加在本来会掉的档上。 */
-  drop_bonus?: number;
   /** 急性子：召唤到交付超过 limit_ms（服务端时钟）总分扣 penalty。 */
   limit_ms?: number;
   penalty?: number;
@@ -78,38 +84,51 @@ export interface HalfOrder {
   toppings: Record<string, Amount>;
   season: string[];
 }
-export interface TutorialOrder { split: boolean; halves: Record<HalfKey, HalfOrder>; bake: number; slices: number }
+export interface TutorialOrder { split: boolean; halves: Record<HalfKey, HalfOrder>; slices: number }
+/** 菜名用词（GEN-002）：没有配料时叫 plain；调料、非默认的酱、没酱、没芝士是配料名前面的修饰词。 */
+export interface PizzaNames {
+  plain: string;
+  no_sauce: string;
+  no_cheese: string;
+  sauces: Record<string, string>;
+  toppings: Record<string, string>;
+  seasonings: Record<string, string>;
+}
 export interface PizzaRules {
   min_level: number;
-  call_energy: number;
-  drop_refund: number;
+  /** SEN-C-478：开店一次扣几点体力、一组几位顾客、交单或放走后过多久下一位到柜台。 */
+  open_energy: number;
+  shift_size: number;
+  arrival_ms: number;
   order_ttl_ms: number;
   bake_ms: number;
   min_serve_base_ms: number;
   slice_extra_ms: number;
+  /** 订单不再要求烤几次：烤这么多次满分，差 1 次 0.4，差更多 0（新烤炉上线前）。 */
+  bake_right: number;
   /** 判分开放的步骤（SEN-C-439 阶段 toppings / sauce / cheese / bake；SEN-C-440 再开 slices / box）。 */
   steps: PizzaStep[];
   weights: Record<PizzaStep, number>;
-  /** [档, 基准门槛, 基准金币, 掉落率]，按 perfect / great / okay / bad 排，最后一档门槛 0。 */
-  tiers: [TierName, number, number, number][];
+  /** [档, 基准门槛, 基准金币]，按 perfect / great / okay / bad 排，最后一档门槛 0。 */
+  tiers: [TierName, number, number][];
   /** 完美门槛加上性格、评论家后最高到几分。 */
   perfect_cap: number;
   /** SEN-Q-741：切出的块数和订单不一样时，这一单最高只给这一档（分数照算，金币按封顶后的档）；不写这一项就不封顶。 */
   wrong_slices_tier?: TierName;
   /** SEN-Q-697：完美时 chance 概率多给 coins 金币（小费，不乘倍率）。 */
   perfect_tip: { chance: number; coins: number };
-  /** SEN-Q-697：每交一单 chance 概率恢复 amount 体力（不超过上限）。 */
+  /** SEN-Q-697：每交一单 chance 概率恢复 amount 体力（不超过上限）。SEN-C-478 起默认 0（结算只给金币和小费）。 */
   energy_back: { chance: number; amount: number };
   /** 份量 → 每半边颗数区间 [少, 多]。 */
   amounts: Record<Amount, [number, number]>;
+  /** 要的每种调料按这个份量的颗数计分（T-01：和配料同一套）。 */
+  season_amount: Amount;
   max_toppings: number;
   max_season: number;
   /** 材料 → 从哪一段起开放（bands 的名字）；sauces 的先后定饼面格的值（第一种 1、第二种 2……）。 */
   ingredients: { sauces: Record<string, string>; toppings: Record<string, string>; seasonings: Record<string, string> };
   personalities: Record<string, PersonalityRule>;
-  critic: { chance: number; min_level: number; band: string; daily: number; shift: number; mult: number; difficulty: number;
-    /** 完美时必给的“好东西”：已解锁的最高一档种子 × gift_amount，或 gift_extra 里到了等级的 [物品, 个数, 等级]。 */
-    gift_amount: number; gift_extra: [string, number, number][] };
+  critic: { chance: number; min_level: number; band: string; daily: number; shift: number; mult: number; difficulty: number };
   vague: { chance: Record<string, number>; mult: number; difficulty: number };
   twist: { chance: number; band: string; amount: Amount; difficulty: number };
   special: { weight_mult: number; bonus: number };
@@ -123,8 +142,10 @@ export interface PizzaRules {
   four_slices: number;
   /** 新手段允许全是默认值（纯芝士）的概率。 */
   plain_chance: number;
+  /** GEN-010：没酱或没芝士（半边订单哪一边都算）的订单只在这个概率下才可能出，其余都有酱有芝士。 */
+  bare_chance: number;
+  names: PizzaNames;
   adjust: { recent: number; below: number; minus: number; floor: number; streak: number; plus: number };
-  drops: { daily: number; pool: [string, number, number][] };
   tutorial: TutorialOrder[];
   tutorial_personality: string;
 }
@@ -132,7 +153,9 @@ export interface PizzaRules {
 /** 一位顾客的订单（服务端生成，原样下发给客户端显示）。 */
 export interface PizzaOrder {
   id: number;
-  /** 召唤的服务端时间。 */
+  /** 这一组的第几位（1 起，SEN-C-478）；改版前的单没有。 */
+  no?: number;
+  /** 顾客到柜台的服务端时间（交单下一位是交单时刻 + arrival_ms），用时和最短用时都从这里算。 */
   at: number;
   look_seed: number;
   personality: string;
@@ -142,17 +165,44 @@ export interface PizzaOrder {
   split: boolean;
   halves: Record<HalfKey, HalfOrder>;
   twist?: { after: 'sauce'; half: HalfKey; topping: string; amount: Amount };
-  bake: number;
+  /** 菜名（GEN-002，按配料组合生成，左右互换同名）；改版前的单没有。 */
+  name?: string;
+  /** 改版前的单才有：要烤几次（照旧判分）。 */
+  bake?: number;
   slices: number;
   /** 当天招牌配料。 */
   special: string;
   difficulty: number;
 }
 export type PizzaParts = Partial<Record<PizzaStep, number>>;
+/** 一单怎么结束的（no 是这一组的第几位；served_ms 是顾客到柜台到交单的用时）。 */
 export type PizzaLast =
-  | { order_id: number; result: 'served'; at: number; score: number; tier: TierName; parts: PizzaParts; coins: number; tip: number;
-    item: [string, number] | null; energy: number }
-  | { order_id: number; result: 'dropped' | 'expired'; at: number; refund: number };
+  | { order_id: number; no?: number; result: 'served'; at: number; score: number; tier: TierName; parts: PizzaParts; coins: number;
+    tip: number; energy: number; served_ms: number }
+  | { order_id: number; no?: number; result: 'dropped' | 'expired'; at: number };
+/** 一组里已经结束的一位：交了（金币含小费）或放走了。 */
+export interface ShiftEntry {
+  no: number;
+  order_id: number;
+  result: 'served' | 'dropped';
+  tier?: TierName;
+  coins?: number;
+  tip?: number;
+  served_ms?: number;
+}
+/** 开着的一组（SEN-C-478）：开店时间、几位、结束了的各位（当前这位是 results.length + 1）。 */
+export interface PizzaShift { id: number; opened_at: number; size: number; results: ShiftEntry[] }
+/** 收店汇总：done 五位做完，closed 确认退出，expired 订单放过期。金币含小费。 */
+export interface ShiftSummary {
+  id: number;
+  opened_at: number;
+  closed_at: number;
+  end: 'done' | 'closed' | 'expired';
+  size: number;
+  coins: number;
+  tip: number;
+  results: ShiftEntry[];
+}
 export interface PizzaState {
   /** 上一位顾客的单号；新单取它 + 1。 */
   seq: number;
@@ -162,12 +212,15 @@ export interface PizzaState {
   perfect_streak: number;
   /** 最近几单的分数（adjust.recent 条，旧的在前）。 */
   recent: number[];
-  first_perfect: boolean;
-  /** 当天（玩家日）掉了几次物品、来过几位评论家。 */
-  day: { key: string | null; drops: number; critic: number };
+  /** 当天（玩家日）来过几位评论家。 */
+  day: { key: string | null; critic: number };
   last: PizzaLast | null;
   /** 上一单内容的指纹，不连着出一模一样的。 */
   sig: number;
+  /** 开过几组（组号只增）；开着的一组；上一组的收店汇总。 */
+  shifts: number;
+  shift: PizzaShift | null;
+  last_shift: ShiftSummary | null;
 }
 
 export interface PizzaSubmission {
@@ -181,10 +234,11 @@ export interface PizzaSubmission {
   t: { topped: number; served: number; sliced?: number; boxed?: number };
 }
 export type PizzaCommand =
-  | { type: 'pizza_call' }
+  | { type: 'pizza_open' }
+  | { type: 'pizza_close'; shift_id: number }
   | { type: 'pizza_ask' | 'pizza_drop'; order_id: number }
   | { type: 'pizza_serve'; order_id: number; pizza: PizzaSubmission };
-export const PIZZA_COMMANDS = ['pizza_call', 'pizza_ask', 'pizza_serve', 'pizza_drop'] as const;
+export const PIZZA_COMMANDS = ['pizza_open', 'pizza_close', 'pizza_ask', 'pizza_serve', 'pizza_drop'] as const;
 
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
@@ -199,17 +253,17 @@ const chance = (v: unknown): v is number => real(v, 0, 1);
 export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): void {
   const p = r.pizza;
   if (p === undefined) return;
-  if (!isMap(p) || !count(p.min_level, 1, 99) || !count(p.call_energy, 0, 1000) || !count(p.drop_refund, 0, p.call_energy)
-    || !count(p.order_ttl_ms, 60_000, 30 * 86_400_000) || !count(p.bake_ms, 0, 600_000) || !count(p.min_serve_base_ms, 0, 3_600_000)
-    || !count(p.slice_extra_ms, 0, 600_000) || !count(p.perfect_cap, 1, 100) || !count(p.max_toppings, 1, SHAPE_ITEMS)
-    || !count(p.max_season, 0, SHAPE_ITEMS)) fail('pizza 不对');
+  if (!isMap(p) || !count(p.min_level, 1, 99) || !count(p.open_energy, 0, 1000) || !count(p.shift_size, 1, 50)
+    || !count(p.arrival_ms, 0, 60_000) || !count(p.order_ttl_ms, 60_000, 30 * 86_400_000) || !count(p.bake_ms, 0, 600_000)
+    || !count(p.min_serve_base_ms, 0, 3_600_000) || !count(p.slice_extra_ms, 0, 600_000) || !count(p.bake_right, 1, MAX_BAKES)
+    || !count(p.perfect_cap, 1, 100) || !count(p.max_toppings, 1, SHAPE_ITEMS) || !count(p.max_season, 0, SHAPE_ITEMS)) fail('pizza 不对');
   if (!Array.isArray(p.steps) || !p.steps.length || new Set(p.steps).size !== p.steps.length
     || !p.steps.every(s => (PIZZA_STEPS as readonly string[]).includes(s))) fail('pizza.steps 不对');
   if (!isMap(p.weights) || !PIZZA_STEPS.every(s => count(p.weights[s], 0, 1000)) || !p.steps.some(s => p.weights[s] > 0))
     fail('pizza.weights 不对');
   if (!Array.isArray(p.tiers) || p.tiers.length !== TIER_NAMES.length) fail('pizza.tiers 要正好四档');
   p.tiers.forEach((t, i) => {
-    if (!Array.isArray(t) || t.length !== 4 || t[0] !== TIER_NAMES[i] || !count(t[1], 0, 100) || !count(t[2], 0, 10_000) || !chance(t[3])
+    if (!Array.isArray(t) || t.length !== 3 || t[0] !== TIER_NAMES[i] || !count(t[1], 0, 100) || !count(t[2], 0, 10_000)
       || (i > 0 && t[1] >= p.tiers[i - 1][1]) || (i === TIER_NAMES.length - 1 && t[1] !== 0)) fail(`pizza.tiers[${i}] 不对`);
   });
   if (p.wrong_slices_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.wrong_slices_tier)) fail('pizza.wrong_slices_tier 不对');
@@ -217,6 +271,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   if (!isMap(p.energy_back) || !chance(p.energy_back.chance) || !count(p.energy_back.amount, 0, 1000)) fail('pizza.energy_back 不对');
   if (!isMap(p.amounts) || !AMOUNTS.every(a => Array.isArray(p.amounts[a]) && p.amounts[a].length === 2
     && count(p.amounts[a][0], 1, 60) && count(p.amounts[a][1], p.amounts[a][0], 60))) fail('pizza.amounts 不对');
+  if (!(AMOUNTS as readonly string[]).includes(p.season_amount)) fail('pizza.season_amount 不对');
   if (!Array.isArray(p.bands) || !p.bands.length) fail('pizza.bands 不对');
   const bands = new Set<string>();
   p.bands.forEach((b, i) => {
@@ -241,7 +296,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   for (const [id, x] of Object.entries(p.personalities))
     if (!isId(id) || !isMap(x) || !count(x.weight, 0, 10_000) || !count(x.shift, -50, 50)
       || (x.mult !== undefined && !real(x.mult, 0, 10)) || (x.mult_great_up !== undefined && !real(x.mult_great_up, 0, 10))
-      || (x.drop_bonus !== undefined && !chance(x.drop_bonus)) || (x.limit_ms !== undefined && !count(x.limit_ms, 1000, 3_600_000))
+      || (x.limit_ms !== undefined && !count(x.limit_ms, 1000, 3_600_000))
       || (x.penalty !== undefined && !count(x.penalty, 0, 100)) || (x.band !== undefined && !band(x.band))
       || (x.difficulty !== undefined && !count(x.difficulty, 0, 10))) fail(`pizza.personalities.${id} 不对`);
   if (!Object.entries(p.personalities).some(([, x]) => x.weight > 0 && (x.band === undefined || x.band === firstBand)))
@@ -250,9 +305,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   if (!Object.hasOwn(p.personalities, p.tutorial_personality)) fail('pizza.tutorial_personality 不在 personalities 里');
   const c = p.critic;
   if (!isMap(c) || !chance(c.chance) || !count(c.min_level, 1, 99) || !band(c.band) || !count(c.daily, 0, 100) || !count(c.shift, -50, 50)
-    || !real(c.mult, 0, 10) || !count(c.difficulty, 0, 10) || !count(c.gift_amount, 1, 99) || !Array.isArray(c.gift_extra)
-    || !c.gift_extra.every(g => Array.isArray(g) && g.length === 3 && isId(g[0]) && count(g[1], 1, 99) && count(g[2], 1, 99)))
-    fail('pizza.critic 不对');
+    || !real(c.mult, 0, 10) || !count(c.difficulty, 0, 10)) fail('pizza.critic 不对');
   const v = p.vague;
   if (!isMap(v) || !isMap(v.chance) || !Object.entries(v.chance).every(([b, x]) => band(b) && chance(x)) || !real(v.mult, 0, 10)
     || !count(v.difficulty, 0, 10)) fail('pizza.vague 不对');
@@ -261,14 +314,20 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
     fail('pizza.twist 不对');
   if (!isMap(p.special) || !real(p.special.weight_mult, 0, 100) || !count(p.special.bonus, 0, 10_000)) fail('pizza.special 不对');
   if (!isMap(p.moves) || !MOVES.every(m => count(p.moves[m], 0, 10_000))) fail('pizza.moves 不对');
-  if (!count(p.split_min_served, 0, 1_000_000) || !chance(p.four_slices) || !chance(p.plain_chance)) fail('pizza 订单生成参数不对');
+  if (!count(p.split_min_served, 0, 1_000_000) || !chance(p.four_slices) || !chance(p.plain_chance) || !chance(p.bare_chance))
+    fail('pizza 订单生成参数不对');
   const a = p.adjust;
   if (!isMap(a) || !count(a.recent, 1, 50) || !count(a.below, 0, 100) || !count(a.minus, 0, 50) || !count(a.floor, 0, 50)
     || !count(a.streak, 1, 1000) || !count(a.plus, 0, 50)) fail('pizza.adjust 不对');
-  const d = p.drops;
-  if (!isMap(d) || !count(d.daily, 0, 1000) || !Array.isArray(d.pool) || !d.pool.length
-    || !d.pool.every(x => Array.isArray(x) && x.length === 3 && isId(x[0]) && count(x[1], 0, 10_000) && count(x[2], 1, 99))
-    || !d.pool.some(x => x[1] > 0)) fail('pizza.drops 不对');
+  // 菜名用词：每种配料、调料、非默认的酱都有，词各不相同（不同配料组合菜名不同），不含连接用的 , & /。
+  const n = p.names;
+  const word = (v: unknown) => typeof v === 'string' && /^[A-Za-z][A-Za-z' -]{0,39}$/.test(v);
+  if (!isMap(n) || !isMap(n.sauces) || !isMap(n.toppings) || !isMap(n.seasonings) || !word(n.plain) || !word(n.no_sauce) || !word(n.no_cheese)
+    || !Object.keys(ing.sauces).slice(1).every(id => word(n.sauces[id])) || !Object.keys(ing.toppings).every(id => word(n.toppings[id]))
+    || !Object.keys(ing.seasonings).every(id => word(n.seasonings[id]))) fail('pizza.names 不对');
+  const words = [n.plain, n.no_sauce, n.no_cheese, ...Object.keys(ing.sauces).slice(1).map(id => n.sauces[id]),
+    ...Object.keys(ing.toppings).map(id => n.toppings[id]), ...Object.keys(ing.seasonings).map(id => n.seasonings[id])];
+  if (new Set(words).size !== words.length) fail('pizza.names 有重复的词');
   if (!Array.isArray(p.tutorial) || p.tutorial.length > 20) fail('pizza.tutorial 不对');
   p.tutorial.forEach((o, i) => { if (!isTutorial(p, o)) fail(`pizza.tutorial[${i}] 不对`); });
 }
@@ -284,14 +343,14 @@ const isHalf = (p: PizzaRules, h: unknown): h is HalfOrder => {
 const isTutorial = (p: PizzaRules, o: unknown): o is TutorialOrder => {
   const x = o as TutorialOrder;
   return isMap(x) && typeof x.split === 'boolean' && isMap(x.halves) && isHalf(p, x.halves.L) && isHalf(p, x.halves.R)
-    && count(x.bake, 1, MAX_BAKES) && [2, 4, 6, 8, 10, 12, 14, 16].includes(x.slices);
+    && [2, 4, 6, 8, 10, 12, 14, 16].includes(x.slices);
 };
 
 // ───────────────────────────── 存档 ─────────────────────────────
 
 export function emptyPizza(): PizzaState {
-  return { seq: 0, order: null, served: 0, perfect_streak: 0, recent: [], first_perfect: false, day: { key: null, drops: 0, critic: 0 },
-    last: null, sig: 0 };
+  return { seq: 0, order: null, served: 0, perfect_streak: 0, recent: [], day: { key: null, critic: 0 }, last: null, sig: 0,
+    shifts: 0, shift: null, last_shift: null };
 }
 
 const isLooseHalf = (h: unknown): h is HalfOrder => {
@@ -304,13 +363,24 @@ const isOrder = (o: unknown): o is PizzaOrder => {
   const x = o as PizzaOrder;
   return isMap(x) && count(x.id, 1, MAX_MS) && Number.isFinite(x.at) && count(x.look_seed, 0, 0xFFFFFFFF) && isId(x.personality)
     && typeof x.critic === 'boolean' && typeof x.vague === 'boolean' && typeof x.asked === 'boolean' && typeof x.split === 'boolean'
-    && isMap(x.halves) && isLooseHalf(x.halves.L) && isLooseHalf(x.halves.R) && count(x.bake, 1, MAX_BAKES) && count(x.slices, 2, 2 * MAX_CUTS)
-    && isId(x.special) && count(x.difficulty, 0, 100)
+    && isMap(x.halves) && isLooseHalf(x.halves.L) && isLooseHalf(x.halves.R) && (x.bake === undefined || count(x.bake, 1, MAX_BAKES))
+    && count(x.slices, 2, 2 * MAX_CUTS) && isId(x.special) && count(x.difficulty, 0, 100) && (x.no === undefined || count(x.no, 1, 50))
+    && (x.name === undefined || (typeof x.name === 'string' && x.name.length <= 200))
     && (x.twist === undefined || (isMap(x.twist) && x.twist.after === 'sauce' && (x.twist.half === 'L' || x.twist.half === 'R')
       && isId(x.twist.topping) && (AMOUNTS as readonly string[]).includes(x.twist.amount)));
 };
 
-/** 存档里的 pizza：不成形的部分丢掉（订单不成形就当没有）。返回新对象。 */
+const isEntry = (e: unknown): e is ShiftEntry => {
+  const x = e as ShiftEntry;
+  return isMap(x) && count(x.no, 1, 50) && count(x.order_id, 1, MAX_MS) && (x.result === 'served' || x.result === 'dropped');
+};
+const isShift = (v: unknown): v is PizzaShift => {
+  const x = v as PizzaShift;
+  return isMap(x) && count(x.id, 1, MAX_MS) && Number.isFinite(x.opened_at) && count(x.size, 1, 50) && Array.isArray(x.results)
+    && x.results.length < x.size && x.results.every(isEntry);
+};
+
+/** 存档里的 pizza：不成形的部分丢掉（订单不成形就当没有；开着的一组没有当前这位也当没有）。返回新对象。 */
 export function pizzaOf(raw: unknown): PizzaState {
   const out = emptyPizza();
   if (!isMap(raw)) return out;
@@ -320,13 +390,17 @@ export function pizzaOf(raw: unknown): PizzaState {
   if (count(raw.served, 0, MAX_MS)) out.served = raw.served;
   if (count(raw.perfect_streak, 0, MAX_MS)) out.perfect_streak = raw.perfect_streak;
   if (Array.isArray(raw.recent)) out.recent = raw.recent.filter(n => count(n, 0, 100)).slice(-50);
-  out.first_perfect = raw.first_perfect === true;
   const d = raw.day;
-  if (isMap(d) && typeof d.key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.key) && count(d.drops, 0, 100_000) && count(d.critic, 0, 100_000))
-    out.day = { key: d.key, drops: d.drops, critic: d.critic };
+  if (isMap(d) && typeof d.key === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.key) && count(d.critic, 0, 100_000))
+    out.day = { key: d.key, critic: d.critic };
   if (isMap(raw.last) && count(raw.last.order_id, 1, MAX_MS) && Number.isFinite(raw.last.at)
     && ['served', 'dropped', 'expired'].includes(raw.last.result as string)) out.last = structuredClone(raw.last) as unknown as PizzaLast;
   if (count(raw.sig, 0, 0xFFFFFFFF)) out.sig = raw.sig;
+  if (count(raw.shifts, 0, MAX_MS)) out.shifts = raw.shifts;
+  if (isShift(raw.shift) && out.order) out.shift = structuredClone(raw.shift);
+  if (out.shift && out.shift.id > out.shifts) out.shifts = out.shift.id;
+  if (isMap(raw.last_shift) && count(raw.last_shift.id, 1, MAX_MS) && Array.isArray(raw.last_shift.results))
+    out.last_shift = structuredClone(raw.last_shift) as unknown as ShiftSummary;
   return out;
 }
 
@@ -378,7 +452,7 @@ const sameHalf = (a: HalfOrder, b: HalfOrder): boolean => JSON.stringify(normHal
 const normHalf = (h: HalfOrder) => ({ s: h.sauce, c: h.cheese, t: Object.entries(h.toppings).sort(), z: [...h.season].sort() });
 
 /** 订单的难度分（方案 2.4 节）：整张的配料、份量、酱、芝士、调味只算一次，半边不同每边各算。 */
-export function orderDifficulty(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves' | 'bake' | 'slices' | 'personality' | 'critic' | 'vague' | 'twist'>): number {
+export function orderDifficulty(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves' | 'slices' | 'personality' | 'critic' | 'vague' | 'twist'>): number {
   const firstSauce = Object.keys(p.ingredients.sauces)[0];
   let d = 0;
   for (const h of o.split ? [o.halves.L, o.halves.R] : [o.halves.L]) {
@@ -388,7 +462,6 @@ export function orderDifficulty(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'ha
     d += h.season.length;
   }
   if (o.split) d += 2;
-  if (o.bake !== 2) d += 1;
   if (o.slices === 8) d += 1;
   d += p.personalities[o.personality]?.difficulty ?? 0;
   if (o.critic) d += p.critic.difficulty;
@@ -397,9 +470,25 @@ export function orderDifficulty(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'ha
   return d;
 }
 
-/** 订单内容的指纹（不含单号、时间、外观）：连着两单不一样。 */
-export const orderSig = (o: Pick<PizzaOrder, 'split' | 'halves' | 'bake' | 'slices'>): number =>
-  hash32(JSON.stringify([o.split, normHalf(o.halves.L), normHalf(o.halves.R), o.bake, o.slices]));
+/** 订单内容的指纹（不含单号、时间、外观；左右互换算同一单）：连着两单不一样。 */
+export const orderSig = (o: Pick<PizzaOrder, 'split' | 'halves' | 'slices'>): number =>
+  hash32(JSON.stringify([o.split, [JSON.stringify(normHalf(o.halves.L)), JSON.stringify(normHalf(o.halves.R))].sort(), o.slices]));
+
+/** 一边的菜名：调料、非默认的酱（或没酱）、没芝士的修饰词在前，配料按配置先后连起来（A, B & C）；没有配料是 plain。 */
+function halfName(p: PizzaRules, h: HalfOrder): string {
+  const n = p.names;
+  const words = Object.keys(p.ingredients.seasonings).filter(id => h.season.includes(id)).map(id => n.seasonings[id]);
+  if (h.sauce === null) words.push(n.no_sauce);
+  else if (h.sauce !== Object.keys(p.ingredients.sauces)[0]) words.push(n.sauces[h.sauce]);
+  if (!h.cheese) words.push(n.no_cheese);
+  const tops = Object.keys(p.ingredients.toppings).filter(id => Object.hasOwn(h.toppings, id)).map(id => n.toppings[id]);
+  words.push(!tops.length ? n.plain : tops.length === 1 ? tops[0] : `${tops.slice(0, -1).join(', ')} & ${tops.at(-1)}`);
+  return words.join(' ');
+}
+/** 菜名（GEN-002）：按配料组合（酱、芝士、配料种类、调料）生成，份量和中途改主意不算；半边不同是“甲 / 乙”，按字母排（不分左右）。 */
+export function pizzaName(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves'>): string {
+  return o.split ? [halfName(p, o.halves.L), halfName(p, o.halves.R)].sort().join(' / ') : halfName(p, o.halves.L);
+}
 
 /**
  * 生成一单（方案 2.4–2.6）。不改 ps。seed 是这一单的随机种子；ps 是交单前的店铺记录（段位、最近成绩、当天评论家数）。
@@ -410,12 +499,12 @@ export function generateOrder(rules: ParcelRules, ps: PizzaState, level: number,
   const special = specialOf(rules, now);
   const firstSauce = Object.keys(p.ingredients.sauces)[0];
   const look = hash32(`${seed >>> 0}:look`);
-  // 教学单（方案 2.6）：固定内容、随和，照常扣体力、照常发奖。
+  // 教学单（方案 2.6）：固定内容、随和，照常发奖。
   if (ps.served < p.tutorial.length) {
     const t = p.tutorial[ps.served];
-    const base = { split: t.split, halves: { L: cloneHalf(t.halves.L), R: cloneHalf(t.halves.R) }, bake: t.bake, slices: t.slices,
+    const base = { split: t.split, halves: { L: cloneHalf(t.halves.L), R: cloneHalf(t.halves.R) }, slices: t.slices,
       personality: p.tutorial_personality, critic: false, vague: false };
-    return { id, at: now, look_seed: look, ...base, asked: false, special, difficulty: orderDifficulty(p, base) };
+    return { id, at: now, look_seed: look, ...base, asked: false, name: pizzaName(p, base), special, difficulty: orderDifficulty(p, base) };
   }
   let best: PizzaOrder | null = null;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -443,6 +532,8 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
   const critic = band >= bandRank(p, p.critic.band) && level >= p.critic.min_level && criticToday < p.critic.daily && r() < p.critic.chance;
   const vague = !critic && r() < (p.vague.chance[p.bands[band][0]] ?? 0);
   const twisted = !critic && !vague && band >= bandRank(p, p.twist.band) && r() < p.twist.chance;
+  // GEN-010：只有这一单抽中 bare_chance，才可能去掉酱或芝士。
+  const bare = r() < p.bare_chance;
   // 评论家本身就是一种顾客，不叠性格（按 regular）。
   const personality = critic ? 'regular' : pickWeighted(r, Object.entries(p.personalities)
     .filter(([, x]) => x.band === undefined || band >= bandRank(p, x.band)).map(([k, x]) => [k, x.weight] as [string, number])) ?? 'regular';
@@ -453,7 +544,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
   if (recent.length >= a.recent && recent.reduce((x, y) => x + y, 0) / recent.length < a.below) target = Math.max(a.floor, target - a.minus);
   else if (ps.perfect_streak >= a.streak) target = Math.min(hi + 1, target + a.plus);
   const o: PizzaOrder = { id, at: now, look_seed: look, personality, critic, vague, asked: false, split: false,
-    halves: { L: plainHalf(firstSauce), R: plainHalf(firstSauce) }, bake: 2, slices: 6, special, difficulty: 0 };
+    halves: { L: plainHalf(firstSauce), R: plainHalf(firstSauce) }, slices: 6, special, difficulty: 0 };
   const diff = () => orderDifficulty(p, o) + (twisted ? p.twist.difficulty : 0);
   /** 这一步改哪半边：整张时两半一起改。 */
   const halvesFor = (): HalfOrder[] => o.split ? [r() < 0.5 ? o.halves.L : o.halves.R] : [o.halves.L, o.halves.R];
@@ -484,7 +575,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
       case 'sauce': {
         const hs = halvesFor();
         if (hs[0].sauce !== firstSauce) return false;
-        const choices: (string | null)[] = [...open.sauces.filter(s => s !== firstSauce), ...(band > 0 || o.split ? [null] : [])];
+        const choices: (string | null)[] = [...open.sauces.filter(s => s !== firstSauce), ...(bare && (band > 0 || o.split) ? [null] : [])];
         if (!choices.length) return false;
         const to = choices[Math.floor(r() * choices.length)];
         for (const h of hs) h.sauce = to;
@@ -492,7 +583,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
       }
       case 'cheese': {
         const hs = halvesFor();
-        if (!hs[0].cheese || (!o.split && band === 0)) return false;
+        if (!bare || !hs[0].cheese || (!o.split && band === 0)) return false;
         for (const h of hs) h.cheese = false;
         return true;
       }
@@ -502,11 +593,6 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
         if (!free.length) return false;
         const s = free[Math.floor(r() * free.length)];
         for (const h of hs) h.season.push(s);
-        return true;
-      }
-      case 'bake': {
-        if (o.bake !== 2) return false;
-        o.bake = band >= p.bands.length - 1 && r() < 0.5 ? 3 : 1;
         return true;
       }
       case 'slices':
@@ -533,8 +619,8 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
   }
   // 半边不同却两边一样：收回半边不同。
   if (o.split && sameHalf(o.halves.L, o.halves.R)) o.split = false;
-  // 不太水（方案 2.5）：没有配料、整张、烤 2 次、6 块的纯芝士披萨，只在新手段按 plain_chance 留着，别的加一种配料。
-  const plain = !o.split && !Object.keys(o.halves.L.toppings).length && o.bake === 2 && o.slices === 6;
+  // 不太水（方案 2.5）：没有配料、整张、6 块的纯芝士披萨，只在新手段按 plain_chance 留着，别的加一种配料。
+  const plain = !o.split && !Object.keys(o.halves.L.toppings).length && o.slices === 6;
   if (plain && !(band === 0 && r() < p.plain_chance)) {
     const t = pickWeighted(r, open.toppings.map(x => [x, toppingWeight(x)] as [string, number]))!;
     o.halves.L.toppings[t] = 'normal';
@@ -549,6 +635,7 @@ function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: numb
     if (free.length) o.twist = { after: 'sauce', half, topping: free[Math.floor(r() * free.length)], amount: p.twist.amount };
   }
   o.difficulty = orderDifficulty(p, o);
+  o.name = pizzaName(p, o);
   return o;
 }
 
@@ -569,7 +656,15 @@ function wanted(o: PizzaOrder, half: HalfKey): HalfOrder {
   return h;
 }
 
-/** 配料和调味一项（方案 1.4）：每半边要的各种平均分减不要的扣分，两半平均。 */
+/** 放了 n 颗、要 [lo, hi] 颗：区间里 1，每差一颗扣 0.25。 */
+const countScore = (n: number, [lo, hi]: [number, number]): number => Math.max(0, 1 - 0.25 * (n < lo ? lo - n : n > hi ? n - hi : 0));
+/** 改版前的单（带 bake）：调料照旧，放了就算对。 */
+const legacy = (o: PizzaOrder): boolean => o.bake !== undefined;
+
+/**
+ * 配料和调料一项（方案 1.4）：每半边要的各种平均分减不要的扣分，两半平均。每一颗都按实际放下的算（T-01、GEN-009）：
+ * 配料按订单份量、调料按 season_amount 的颗数区间计分，不封顶也不截掉。
+ */
 export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>): number {
   let total = 0;
   for (const half of ['L', 'R'] as HalfKey[]) {
@@ -577,12 +672,9 @@ export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmiss
     const counts = new Map<string, number>();
     for (const [id, x] of [...pz.toppings, ...pz.season]) if (halvesAt(x).includes(half)) counts.set(id, (counts.get(id) ?? 0) + 1);
     const scores: number[] = [];
-    for (const [id, amount] of Object.entries(want.toppings)) {
-      const n = counts.get(id) ?? 0, [lo, hi] = p.amounts[amount];
-      const k = n < lo ? lo - n : n > hi ? n - hi : 0;
-      scores.push(Math.max(0, 1 - 0.25 * k));
-    }
-    for (const s of want.season) scores.push((counts.get(s) ?? 0) >= 1 ? 1 : 0);
+    for (const [id, amount] of Object.entries(want.toppings)) scores.push(countScore(counts.get(id) ?? 0, p.amounts[amount]));
+    for (const s of want.season)
+      scores.push(legacy(o) ? ((counts.get(s) ?? 0) >= 1 ? 1 : 0) : countScore(counts.get(s) ?? 0, p.amounts[p.season_amount]));
     let penalty = 0;
     for (const [id, n] of counts)
       if (!Object.hasOwn(want.toppings, id) && !want.season.includes(id)) penalty += n >= 2 ? 0.5 : 0.25;
@@ -613,8 +705,9 @@ export function sauceScore(p: PizzaRules, o: PizzaOrder, grid: number[]): number
 export function cheeseScore(o: PizzaOrder, grid: number[]): number {
   return (coverHalf(grid, 'L', o.halves.L.cheese ? 1 : null) + coverHalf(grid, 'R', o.halves.R.cheese ? 1 : null)) / 2;
 }
-export function bakeScore(o: PizzaOrder, bakes: number): number {
-  const d = Math.abs(bakes - o.bake);
+/** 烤：订单不再要求次数，烤 bake_right 次满分（改版前的单按它的 bake）；差 1 次 0.4，差更多 0。 */
+export function bakeScore(p: PizzaRules, o: PizzaOrder, bakes: number): number {
+  const d = Math.abs(bakes - (o.bake ?? p.bake_right));
   return d === 0 ? 1 : d === 1 ? 0.4 : 0;
 }
 
@@ -653,22 +746,37 @@ export function boxScore(cuts: number[], box: { slices: number; sealed: boolean 
   return box.sealed && box.slices === distinctCuts(cuts).length * 2 ? 1 : 0;
 }
 
-/** 各项得分和总分（已开放项加权折成 100 分，四舍五入；急性子超时扣分在 settle 里）。 */
+/** 半边订单两边对调（GEN-011：不指定左右）：要的东西和改主意的那一边一起换。 */
+export function mirrored(o: PizzaOrder): PizzaOrder {
+  return { ...o, halves: { L: o.halves.R, R: o.halves.L }, ...(o.twist ? { twist: { ...o.twist, half: o.twist.half === 'L' ? 'R' : 'L' } } : {}) };
+}
+
+/**
+ * 各项得分和总分（已开放项加权折成 100 分，四舍五入；急性子超时扣分在 settle 里）。半边订单不分左右：按原样和两边对调各判一次，
+ * 取总分高的那种对应（各项都按同一种对应，不能两边各对一半）。
+ */
 export function scorePizza(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts } {
+  const a = scoreAs(p, o, pz);
+  if (!o.split) return a;
+  const b = scoreAs(p, mirrored(o), pz);
+  return b.exact > a.exact ? b : a;
+}
+
+function scoreAs(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts; exact: number } {
   const parts: PizzaParts = {};
   for (const step of p.steps)
     switch (step) {
       case 'toppings': parts.toppings = toppingScore(p, o, pz); break;
       case 'sauce': parts.sauce = sauceScore(p, o, pz.sauce); break;
       case 'cheese': parts.cheese = cheeseScore(o, pz.cheese); break;
-      case 'bake': parts.bake = bakeScore(o, pz.bakes.length); break;
+      case 'bake': parts.bake = bakeScore(p, o, pz.bakes.length); break;
       case 'slices': parts.slices = sliceScore(o, pz.cuts ?? []); break;
       case 'box': parts.box = boxScore(pz.cuts ?? [], pz.box ?? { slices: -1, sealed: false }); break;
     }
   let sum = 0, weight = 0;
   for (const step of p.steps) { sum += p.weights[step] * parts[step]!; weight += p.weights[step]; }
   for (const k of Object.keys(parts) as PizzaStep[]) parts[k] = Math.round(parts[k]! * 1000) / 1000;
-  return { score: Math.round((sum / weight) * 100), parts };
+  return { score: Math.round((sum / weight) * 100), parts, exact: sum / weight };
 }
 
 /** 这位顾客的档位门槛（性格、评论家加减，完美最高 perfect_cap，最后一档 0）。 */
@@ -727,8 +835,10 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
 /** 请求体里披萨店命令的形状检查；不是披萨店命令返回 undefined，形状不对返回 null。 */
 export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | null | undefined {
   switch (c.type) {
-    case 'pizza_call':
-      return { type: 'pizza_call' };
+    case 'pizza_open':
+      return { type: 'pizza_open' };
+    case 'pizza_close':
+      return count(c.shift_id, 1, MAX_MS) ? { type: 'pizza_close', shift_id: c.shift_id } : null;
     case 'pizza_ask': case 'pizza_drop':
       return count(c.order_id, 1, MAX_MS) ? { type: c.type, order_id: c.order_id } : null;
     case 'pizza_serve': {
@@ -742,7 +852,7 @@ export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | nu
 }
 
 /**
- * 成品描述的内容检查（方案 4.4 的 PIZZA_INPUT reason）；能收返回 null。elapsed 是服务端时钟的“现在 − 召唤时刻”。
+ * 成品描述的内容检查（方案 4.4 的 PIZZA_INPUT reason）；能收返回 null。elapsed 是服务端时钟的“现在 − 顾客到柜台”。
  */
 export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, elapsed: number): string | null {
   const sauces = Object.keys(p.ingredients.sauces).length;
@@ -771,7 +881,7 @@ export const minServeMs = (p: PizzaRules, bakes: number): number =>
 
 type Fail<R> = (code: string, detail?: Record<string, unknown>) => R;
 
-/** 退或回体力（放弃退 4、过期退 4、做一单回 4）：先结算到 now，加到上限为止；到上限时计时停在 now。返回实际加了多少。 */
+/** 回体力（每交一单的 energy_back）：先结算到 now，加到上限为止；到上限时计时停在 now。返回实际加了多少。 */
 function giveEnergy(rules: ParcelRules, s: ParcelFarmState, now: number, n: number): number {
   const e = settleEnergy(rules, s, now), max = maxEnergy(rules, s);
   const back = Math.max(0, Math.min(n, max - e.value));
@@ -783,13 +893,44 @@ function giveEnergy(rules: ParcelRules, s: ParcelFarmState, now: number, n: numb
 /** 当天的记录：换了玩家日就清零。 */
 function today(rules: ParcelRules, ps: PizzaState, now: number): PizzaState['day'] {
   const key = dayKey(rules, now);
-  if (ps.day.key !== key) ps.day = { key, drops: 0, critic: 0 };
+  if (ps.day.key !== key) ps.day = { key, critic: 0 };
   return ps.day;
 }
 
+/** 这一组的下一位：生成订单写进 ps.order，at 是顾客到柜台的时刻。就地改 ps。 */
+function nextCustomer(rules: ParcelRules, ps: PizzaState, level: number, now: number, at: number, seed: number): void {
+  const sh = ps.shift!;
+  const order = generateOrder(rules, ps, level, now, seed, ps.seq + 1);
+  order.no = sh.results.length + 1;
+  order.at = at;
+  ps.seq = order.id;
+  ps.order = order;
+  ps.sig = orderSig(order);
+  if (order.critic) today(rules, ps, now).critic += 1;
+}
+
+/** 收店：开着的这一组写成汇总（pizza.last_shift），当前单（如有）由调用方先清掉。 */
+function closeShift(ps: PizzaState, at: number, end: ShiftSummary['end']): void {
+  const sh = ps.shift!;
+  const sum = (k: 'coins' | 'tip') => sh.results.reduce((a, r) => a + (r[k] ?? 0), 0);
+  ps.last_shift = { id: sh.id, opened_at: sh.opened_at, closed_at: at, end, size: sh.size, coins: sum('coins'), tip: sum('tip'),
+    results: sh.results };
+  ps.shift = null;
+}
+
+/** 一位结束（交了或放走）：记进这一组，没满就 arrival_ms 后来下一位，满了收店；改版前的单（没有开着的一组）交完就回到开店。 */
+function afterCustomer(rules: ParcelRules, ps: PizzaState, level: number, now: number, entry: ShiftEntry, seed: () => number): void {
+  ps.order = null;
+  const sh = ps.shift;
+  if (!sh) return;
+  sh.results.push(entry);
+  if (sh.results.length >= sh.size) closeShift(ps, now, 'done');
+  else nextCustomer(rules, ps, level, now, now + rules.pizza!.arrival_ms, seed());
+}
+
 /**
- * 过了 order_ttl_ms 还没交的订单按放弃处理（退 drop_refund，pizza.last 记 expired）。就地改 s，改了返回 true。
- * applyFarmCommands 在每批命令开头调用，读档（routes.ts farmView）在副本上调用。
+ * 过了 order_ttl_ms（从顾客到柜台算）还没交的订单：这一组按过期收店，当前单和剩下的顾客作废，体力不退（改版前的单也不退），
+ * pizza.last 记 expired。就地改 s，改了返回 true。applyFarmCommands 在每批命令开头调用，读档（routes.ts farmView）在副本上调用。
  */
 export function settlePizza(rules: ParcelRules, s: ParcelFarmState, now: number): boolean {
   const p = rules.pizza;
@@ -799,40 +940,18 @@ export function settlePizza(rules: ParcelRules, s: ParcelFarmState, now: number)
   if (!o || now < o.at + p.order_ttl_ms) return false;
   const at = o.at + p.order_ttl_ms;
   ps.order = null;
-  ps.last = { order_id: o.id, result: 'expired', at, refund: giveEnergy(rules, s, now, p.drop_refund) };
+  ps.last = { order_id: o.id, ...(o.no ? { no: o.no } : {}), result: 'expired', at };
+  if (ps.shift) closeShift(ps, at, 'expired');
   s.pizza = ps;
   return true;
 }
 
 /** 交付时掷的数（方案 4.5：结算时才掷，不用订单的种子）。 */
-interface Rolls { tip: number; energy: number; drop: number; pool: number; pick: number }
+interface Rolls { tip: number; energy: number }
 const rollsOf = (seed: number): Rolls => {
   const r = rng(hash32(`${seed >>> 0}:serve`));
-  return { tip: r(), energy: r(), drop: r(), pool: r(), pick: r() };
+  return { tip: r(), energy: r() };
 };
-
-/** 掉落池里抽一份：seed 是当前等级能种的种子里随机一种。 */
-function poolItem(rules: ParcelRules, level: number, rolls: Rolls): [string, number] | null {
-  const p = rules.pizza!;
-  const kind = pickWeighted(() => rolls.pool, p.drops.pool.map(x => [x, x[1]] as [[string, number, number], number]));
-  if (!kind) return null;
-  if (kind[0] !== 'seed') return [kind[0], kind[2]];
-  const seeds = unlockedSeeds(rules, level);
-  return seeds.length ? [seeds[Math.floor(rolls.pick * seeds.length)][0], kind[2]] : null;
-}
-/** 当前等级能种的种子 [种子, 等级]，按配置先后。 */
-function unlockedSeeds(rules: ParcelRules, level: number): [string, number][] {
-  return Object.values(rules.crops).filter(c => (c.min_level ?? 1) <= level).map(c => [c.seed, c.min_level ?? 1]);
-}
-/** 评论家完美必给的“好东西”：已解锁的最高一档种子 × gift_amount，到了等级的 gift_extra 也在候选里。 */
-function criticGift(rules: ParcelRules, level: number, rolls: Rolls): [string, number] | null {
-  const c = rules.pizza!.critic;
-  const seeds = unlockedSeeds(rules, level);
-  const top = Math.max(0, ...seeds.map(([, l]) => l));
-  const options: [string, number][] = [...seeds.filter(([, l]) => l === top).map(([id]) => [id, c.gift_amount] as [string, number]),
-    ...c.gift_extra.filter(([, , l]) => level >= l).map(([id, n]) => [id, n] as [string, number])];
-  return options.length ? options[Math.floor(rolls.pick * options.length)] : null;
-}
 
 /**
  * 一条披萨店命令（farm.ts applyFarmCommands 里调用，体力已结算到 now）。成功返回 null 并改 s.pizza，拒绝返回原因、不改存档
@@ -845,31 +964,41 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
   const ps = pizzaOf(s.pizza);
   const level = Number.isInteger(s.level) && s.level >= 1 ? s.level : 1;
   const seed = (what: string) => (randomSeed ? randomSeed() >>> 0 : pizzaSeed(parcel, now, ps.seq, what));
-  if (c.type === 'pizza_call') {
+  if (c.type === 'pizza_open') {
     if (level < p.min_level) return fail('CONDITION_NOT_MET', { level, min_level: p.min_level });
+    // 防重复开店、重复扣点：开着一组（连点、另一台设备）或还有改版前的单都不再开。
+    if (ps.shift) return fail('SHIFT_OPEN', { shift_id: ps.shift.id });
     if (ps.order) return fail('ORDER_OPEN', { order_id: ps.order.id });
     const e = s.energy!;
-    if (e.value < p.call_energy) return fail('NO_ENERGY', { need: p.call_energy, have: e.value, next_in: nextTickIn(rules, s, now) });
+    if (e.value < p.open_energy) return fail('NO_ENERGY', { need: p.open_energy, have: e.value, next_in: nextTickIn(rules, s, now) });
     if (e.value >= maxEnergy(rules, s)) e.at = now;
-    e.value -= p.call_energy;
-    const order = generateOrder(rules, ps, level, now, seed('call'), ps.seq + 1);
-    ps.seq = order.id;
-    ps.order = order;
-    ps.sig = orderSig(order);
-    if (order.critic) today(rules, ps, now).critic += 1;
+    e.value -= p.open_energy;
+    ps.shifts += 1;
+    ps.shift = { id: ps.shifts, opened_at: now, size: p.shift_size, results: [] };
+    nextCustomer(rules, ps, level, now, now, seed('call'));
+    s.pizza = ps;
+    return null;
+  }
+  if (c.type === 'pizza_close') {
+    if (!ps.shift) return fail('NO_SHIFT');
+    if (ps.shift.id !== c.shift_id) return fail('SHIFT_MISMATCH', { shift_id: ps.shift.id });
+    ps.order = null;
+    closeShift(ps, now, 'closed');
     s.pizza = ps;
     return null;
   }
   const o = ps.order;
   if (!o) return fail('NO_ORDER');
   if (o.id !== c.order_id) return fail('ORDER_MISMATCH', { order_id: o.id });
+  const no = o.no ? { no: o.no } : {};
   switch (c.type) {
     case 'pizza_ask':
       o.asked = true;
       break;
     case 'pizza_drop':
-      ps.order = null;
-      ps.last = { order_id: o.id, result: 'dropped', at: now, refund: giveEnergy(rules, s, now, p.drop_refund) };
+      // 放走：不退体力、没有金币，算进这一组。
+      ps.last = { order_id: o.id, ...no, result: 'dropped', at: now };
+      afterCustomer(rules, ps, level, now, { no: o.no ?? 0, order_id: o.id, result: 'dropped' }, () => seed('call'));
       break;
     case 'pizza_serve': {
       const elapsed = now - o.at;
@@ -888,27 +1017,16 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       const tip = perfect && rolls.tip < p.perfect_tip.chance ? p.perfect_tip.coins : 0;
       const coins = orderCoins(p, o, tier) + tip;
       if (s.coins + coins > maxCoins) return fail('COINS_CAP', { coins: s.coins, max: maxCoins });
-      // 物品（方案 3.3）：评论家完美给“好东西”（不占每天次数）；生涯第一次完美必掉；别的按档位掉落率，每天封顶。
-      const day = today(rules, ps, now);
-      let item: [string, number] | null = null;
-      if (perfect && o.critic) item = criticGift(rules, level, rolls);
-      else {
-        const base = p.tiers[tier][3];
-        const rate = base > 0 ? Math.min(1, base + (x?.drop_bonus ?? 0)) : 0;
-        if ((perfect && !ps.first_perfect) || (day.drops < p.drops.daily && rolls.drop < rate)) {
-          item = poolItem(rules, level, rolls);
-          if (item) day.drops += 1;
-        }
-      }
+      // 结算只给金币和小费（Q-762，T-04：不掉物品）；energy_back 默认 0。
       const energy = rolls.energy < p.energy_back.chance ? giveEnergy(rules, s, now, p.energy_back.amount) : 0;
       s.coins += coins;
-      if (item) s.bag[item[0]] = (s.bag[item[0]] ?? 0) + item[1];
       ps.served += 1;
       ps.perfect_streak = perfect ? ps.perfect_streak + 1 : 0;
       ps.recent = [...ps.recent, score].slice(-p.adjust.recent);
-      if (perfect) ps.first_perfect = true;
-      ps.order = null;
-      ps.last = { order_id: o.id, result: 'served', at: now, score, tier: p.tiers[tier][0], parts: scored.parts, coins, tip, item, energy };
+      const name = p.tiers[tier][0];
+      ps.last = { order_id: o.id, ...no, result: 'served', at: now, score, tier: name, parts: scored.parts, coins, tip, energy, served_ms: elapsed };
+      afterCustomer(rules, ps, level, now, { no: o.no ?? 0, order_id: o.id, result: 'served', tier: name, coins, tip, served_ms: elapsed },
+        () => seed('call'));
       break;
     }
   }

@@ -2,8 +2,10 @@ extends Control
 ## The pizza shift (C-439; SEN-C-431 card 6): the portrait page the pizzaiolo's Work opens over the North Beach Pizzeria
 ## (parcel_pizzeria.gd WORK_SCENE, args store / parcel_id / client). SEN-C-435 v2's flow on SEN-C-441's art and SEN-C-437's
 ## server:
-##   01 the counter: the bell calls the next customer (`pizza_call`: the server takes the Energy and makes the order); the
-##      customer walks in (their look from the order's look_seed), the order card pops, the stamp takes the order;
+##   01 the counter: the bell opens the shop (`pizza_open`: the server takes the Energy once for a shift of customers and
+##      makes the first order; SEN-C-478); the next customers of the shift are waiting in the save as soon as the last
+##      is served or let go, and the bell (Next customer) only brings them in. The customer walks in (their look from the
+##      order's look_seed), the order card pops, the stamp takes the order;
 ##   02 the bench: sauce and cheese are brushed on, toppings put down or dragged from their trays, the halves guided,
 ##      the trays' badges say what is done, off or still wanted; undo, hold to clear;
 ##   03 the oven: a bake is the rules' fixed time (`bake_ms`); the heat gauge says how the bakes stand against the order;
@@ -19,10 +21,11 @@ extends Control
 ## leads straight to the hand-over, as before SEN-C-440.
 ## Leaving (C-435 §7–§8, numbers SEN-Q-697): the pause layer (the pause key or Back) stops the bake; Start over clears
 ## the pizza (no Energy); Leave shop keeps the order and this pizza on the device (SNAPSHOT_DIR) for the next visit; Let
-## customer go is `pizza_drop` (the rules' refund back). Going to the background pauses and saves. A call whose answer
-## was lost reads the save before calling again (an order there is shown, not called twice); a hand-over that failed
-## stays on the S08 card: Retry reads the save first and sends the same pizza again (the order number is the server's
-## guard against paying twice), Later leaves with the pizza kept to be handed over on the next visit.
+## customer go is `pizza_drop` (no Energy back, SEN-Q-763; the shift's next customer comes in). Going to the background
+## pauses and saves. A call whose answer was lost reads the save before calling again (an order there is shown, not
+## called twice); a hand-over that failed stays on the S08 card: Retry reads the save first and sends the same pizza
+## again (the order number is the server's guard against paying twice), Later leaves with the pizza kept to be handed
+## over on the next visit.
 ## Everything paid, graded or spent comes from the server's reply; the page never works a grade out.
 signal left
 
@@ -571,7 +574,7 @@ func _refresh_energy() -> void:
 	energy_chip.visible = not e.is_empty()
 	if e.is_empty(): return
 	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
-	energy_chip.show_energy(int(e.value), int(e.max), regen, int(rules.get("call_energy", 0)))
+	energy_chip.show_energy(int(e.value), int(e.max), regen, int(rules.get("open_energy", 0)))
 	energy_chip.size = energy_chip.get_combined_minimum_size()
 
 ## The save's Energy now, settled on a copy (the pier's and the farm's way): {value, max, next_in}; {} unread.
@@ -658,7 +661,7 @@ func _show_counter_empty() -> void:
 	ticket.visible = true
 	_set_step_dot()
 	steps_view.current = -1
-	set_tools([{"id": "bell", "art": Art.art("bell"), "text": LINES.call, "energy": int(rules.get("call_energy", 0)),
+	set_tools([{"id": "bell", "art": Art.art("bell"), "text": LINES.call, "energy": int(rules.get("open_energy", 0)),
 		"recommended": true}])
 
 ## No cuts, no box yet (a new pizza, or one started over).
@@ -679,9 +682,14 @@ func _clear_extras() -> void:
 	_cutter = null
 	if _trail != null: _trail.visible = false
 
-## The bell (and Next customer): a call, safely (C-435 §2.3). A lost answer is read back before anything is sent again.
+## The bell (and Next customer): the shift's next customer when the save has one waiting (SEN-C-478: nothing sent, no
+## Energy), else the shop opened, safely (C-435 §2.3). A lost answer is read back before anything is sent again.
 func call_customer() -> void:
 	if busy: return
+	if not need_sync and not Shop.order_of(farm).is_empty() and Shop.order_of(farm).get("id") != order.get("id"):
+		_close_result()
+		_new_customer()
+		return
 	busy = true
 	if tools.has("bell"): tools.bell.text = "…"
 	var r := {}
@@ -699,14 +707,14 @@ func call_customer() -> void:
 			_route(true)
 			return
 	var e := energy_now()
-	var cost := int(rules.get("call_energy", 0))
+	var cost := int(rules.get("open_energy", 0))
 	if not e.is_empty() and int(e.value) < cost:
 		busy = false
 		_bell_text()
 		open_energy_card(cost)
 		return
 	for attempt in 2:
-		r = await send([{"type": "pizza_call"}])
+		r = await send([{"type": "pizza_open"}])
 		if not is_inside_tree(): return
 		if str(r.get("code", "")) != "VERSION_CONFLICT" or not Shop.order_of(farm).is_empty(): break
 	busy = false
@@ -721,7 +729,7 @@ func call_customer() -> void:
 		return
 	match str(r.get("code", "")):
 		"NO_ENERGY": open_energy_card(cost)
-		"ORDER_OPEN", "VERSION_CONFLICT":
+		"SHIFT_OPEN", "ORDER_OPEN", "VERSION_CONFLICT":
 			_close_result()
 			_route(false)
 		"CONDITION_NOT_MET": _toast_line(LINES.level % int(r.get("detail", {}).get("min_level", rules.get("min_level", 2))))
@@ -1162,7 +1170,7 @@ func _show_bake() -> void:
 	_dough.show_work(work)
 	_dough.bake_look(_look())
 	for g in [heat, stamps]:
-		g.want = int(order.get("bake", 2))
+		g.want = Shop.bakes_wanted(order)
 		g.most = 4
 		g.outs = range(1, bakes.size() + 1)
 		g.level = bakes.size()
@@ -1179,7 +1187,7 @@ func _look() -> String:
 	return "baked" if d == "raw" else d
 
 func _bake_tools() -> void:
-	var want := int(order.get("bake", 2))
+	var want := Shop.bakes_wanted(order)
 	var n := bakes.size()
 	var list: Array = []
 	if n < 4: list.append({"id": "bake", "art": Art.art("fire_button"), "text": LINES.bake if n == 0 else LINES.bake_again, "recommended": n < want})
@@ -1214,7 +1222,7 @@ func _bake_done() -> void:
 	if look == "burnt":
 		step_title(LINES.burnt)
 		_buzz(40)
-	elif bakes.size() < int(order.get("bake", 2)): step_title(LINES.one_more)
+	elif bakes.size() < Shop.bakes_wanted(order): step_title(LINES.one_more)
 	_bake_tools()
 	save_snapshot()
 
@@ -1246,10 +1254,10 @@ func _fx_on(on: bool) -> void:
 	var bubbles := _dough.get_node_or_null(^"Blisters") if _dough != null else null
 	if bubbles != null: bubbles.queue_free()
 	if not on: return
-	if bakes.size() + 1 > int(order.get("bake", 2)) and air != null:
+	if bakes.size() + 1 > Shop.bakes_wanted(order) and air != null:
 		var smoke: Node2D = (load(SMOKE_FX) as PackedScene).instantiate()
 		var m := (smoke as CanvasItem).material as ShaderMaterial
-		if m != null: m.set_shader_parameter("density", 0.3 if bakes.size() + 1 == int(order.get("bake", 2)) + 1 else 0.6)
+		if m != null: m.set_shader_parameter("density", 0.3 if bakes.size() + 1 == Shop.bakes_wanted(order) + 1 else 0.6)
 		air.add_child(smoke)
 	if work != null and Shop.cover(work.cheese_grid(), "L", 1) + Shop.cover(work.cheese_grid(), "R", 1) > 0.3:
 		var holder := Node2D.new()
@@ -1648,7 +1656,9 @@ func show_result(last: Dictionary) -> void:
 	_coins.visible = true
 	_layout()
 	if int(last.get("energy", 0)) > 0: energy_float(int(last.energy))
-	var card := Cards.ResultCard.new(size.x - 24.0, last, int(rules.get("call_energy", 0)))
+	# Next customer: the shift's next one is already waiting (no Energy), or the shop opens again.
+	var cost := 0 if not Shop.order_of(farm).is_empty() else int(rules.get("open_energy", 0))
+	var card := Cards.ResultCard.new(size.x - 24.0, last, cost)
 	card.next_pressed.connect(call_customer)
 	card.done_pressed.connect(leave)
 	_open_sheet(card, true)
@@ -1725,9 +1735,10 @@ func ask_restart() -> void:
 		_fresh_finish()
 		_show_top(), false)
 
-## Let customer go (C-435 §8.1; SEN-Q-697 gives the rules' refund back, the Energy shows what the server gave): asked
-## first (PM's copy on C-439#15: no line about the Energy), then `pizza_drop` and the empty counter. Cancel goes back
-## to where it was asked (the pause layer, or the continue card).
+## Let customer go (C-435 §8.1; SEN-Q-763: no Energy back, the customer counts in the shift): asked first (PM's copy on
+## C-439#15: no line about the Energy), then `pizza_drop` and the shift's next customer (the empty counter after the
+## last, or for an order from before the shift). Cancel goes back to where it was asked (the pause layer, or the
+## continue card).
 func ask_let_go(from_pause := true) -> void:
 	_ask(LINES.let_go_ask, "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
 		if yes: _let_go()
@@ -1751,8 +1762,8 @@ func _let_go() -> void:
 		return
 	paused = false
 	clear_snapshot()
-	energy_float(int(ended.get("refund", 0)))
-	_show_counter_empty()
+	if Shop.order_of(farm).is_empty(): _show_counter_empty()
+	else: _new_customer()
 
 ## Leave shop (and Done, Later): the order and this pizza stay (on the server and in the snapshot) for the next visit.
 func leave() -> void:
@@ -1794,7 +1805,8 @@ func _show_resume(snap: Dictionary) -> void:
 	_open_modal(veil)
 	veil.set_meta("on_back", leave)
 
-## The order ran out while away (the server let the customer go and gave the refund back): Customer left, OK.
+## The order ran out while away (the server let the customer go; a refund only for an order from before SEN-C-478):
+## Customer left, OK.
 func _show_gone(gone_order: Dictionary, refund: int) -> void:
 	if refund > 0: energy_float(refund)
 	var card := Cards.ResumeCard.new(gone_order, 0, step_list().size(), size.x - 24.0, true)

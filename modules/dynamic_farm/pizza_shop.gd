@@ -1,7 +1,8 @@
 extends RefCounted
 ## The North Beach Pizzeria's shift on the client (C-439; SEN-C-431): what the portrait page (pizza_shift.gd) needs of
 ## SEN-C-437's pizza commands, kept apart from the page so it can be checked headless.
-##   - the rules' `pizza` section as the client reads it (Energy per customer, refund, order time, bake time …);
+##   - the rules' `pizza` section as the client reads it (Energy to open the shop for a shift of customers, order time,
+##     bake time …; SEN-C-478);
 ##   - the order the server generated (`farm.pizza.order`), worded for the order card (copy: PM's C-45 final);
 ##   - Work (pizza_work.gd): the pizza being made on this device and the cells and points SEN-C-437 judges;
 ##   - the order's needs per half and the badges over the trays (done, under way, off the order), worked out here from
@@ -62,11 +63,15 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	var ing = p.get("ingredients")
 	if not ing is Dictionary or not ing.get("sauces") is Dictionary or not ing.get("toppings") is Dictionary: return {}
 	var out := {}
-	for k in ["min_level", "call_energy", "drop_refund", "order_ttl_ms", "bake_ms", "min_serve_base_ms", "slice_extra_ms", "max_toppings",
+	for k in ["min_level", "open_energy", "shift_size", "order_ttl_ms", "bake_ms", "min_serve_base_ms", "slice_extra_ms", "max_toppings",
 			"max_season"]:
 		var v = p.get(k)
 		if not (v is float or v is int) or v < 0: return {}
 		out[k] = int(v)
+	# SEN-C-478: an order no longer asks for a number of bakes (this many is right); each seasoning wanted counts by this
+	# amount's pinches, as the toppings do.
+	out.bake_right = int(p.get("bake_right", 1))
+	out.season_amount = str(p.get("season_amount", "few"))
 	out.steps = Array(p.get("steps", [])).map(func(s): return str(s))
 	out.sauces = Array(ing.sauces.keys())
 	out.toppings = Array(ing.toppings.keys())
@@ -110,7 +115,13 @@ static func sauce_code(r: Dictionary, sauce: Variant) -> int:
 static func state_of(farm: Dictionary) -> Dictionary:
 	return farm.get("pizza") if farm.get("pizza") is Dictionary else {}
 
-## The customer waiting (`pizza.order`), {} when none.
+## The shift open (`pizza.shift`, SEN-C-478: one Energy charge for `shift_size` customers), {} when none.
+static func shift_of(farm: Dictionary) -> Dictionary:
+	var s = state_of(farm).get("shift")
+	return s if s is Dictionary and int(s.get("id", 0)) >= 1 else {}
+
+## The customer waiting (`pizza.order`), {} when none. In an open shift the server has the next one waiting as soon as
+## the last is served or let go.
 static func order_of(farm: Dictionary) -> Dictionary:
 	var o = state_of(farm).get("order")
 	return o if o is Dictionary and int(o.get("id", 0)) >= 1 else {}
@@ -169,6 +180,11 @@ static func half_line(r: Dictionary, w: Dictionary) -> String:
 static func half_lines(r: Dictionary, order: Dictionary) -> Array:
 	if not split(order): return [{"half": "", "text": half_line(r, want(order, "L"))}]
 	return HALVES.map(func(h: String): return {"half": h, "text": half_line(r, want(order, h))})
+
+## The bakes the order wants: an order from before SEN-C-478 says how many; a new one does not, and the rules' bake_right
+## (one) is right.
+static func bakes_wanted(order: Dictionary) -> int:
+	return int(order.get("bake", rules().get("bake_right", 1)))
 
 static func bakes_text(n: int) -> String:
 	return LINES.bake if n == 1 else LINES.bakes % n
@@ -301,14 +317,10 @@ static func _piece_badge(r: Dictionary, order: Dictionary, pieces: Array, b: Dic
 		var w := want(order, h)
 		var n := count_on(pieces, b.id, h)
 		any = any or n > 0
-		if b.kind == "season":
-			if w.season.has(b.id):
-				b.target += 1; b.count += mini(n, 1)
-				if n == 0: done = false
-			elif n > 0: off = true
-			continue
-		if w.toppings.has(b.id):
-			var span: Array = r.amounts.get(str(w.toppings[b.id]), [1, 1])
+		var amount = w.toppings.get(b.id) if b.kind != "season" else (season_amount(r, order) if w.season.has(b.id) else null)
+		if amount != null:
+			# An order from before takes one pinch of a seasoning or more (no amount: never too many).
+			var span: Array = r.amounts.get(str(amount), [1, 1 << 20])
 			b.target += int(span[0])
 			b.count += n
 			if n < int(span[0]): done = false
@@ -317,6 +329,11 @@ static func _piece_badge(r: Dictionary, order: Dictionary, pieces: Array, b: Dic
 	b.wanted = b.target > 0
 	b.progress = clampf(float(b.count) / b.target, 0.0, 1.0) if b.wanted else 0.0
 	b.state = "off" if off else "done" if b.wanted and done else "doing" if any else ""
+
+## The amount each seasoning wanted is counted by (SEN-C-478, T-01: every pinch counts, as the toppings' pieces do); an
+## order from before (it says its bakes) takes one pinch, as the server still scores it.
+static func season_amount(r: Dictionary, order: Dictionary) -> String:
+	return "" if order.has("bake") else str(r.get("season_amount", "few"))
 
 ## All the order's badges done and none off: the Bake peel is recommended (C-435 §1.3).
 static func ready(badge_list: Array) -> bool:
@@ -345,7 +362,7 @@ static func halves_for(r: Dictionary, order: Dictionary, work: Work, kind: Strin
 				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(str(w.toppings.get(id, "normal")), [1, 1])[0])
 			"season":
 				wants = w.season.has(id)
-				done = count_on(work.pieces, id, h) > 0
+				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(season_amount(r, order), [1, 1])[0])
 		if wants: wanting.append(h)
 		if wants and not done: undone.append(h)
 	if wanting.size() == 2: return [] if undone.size() != 1 else undone
@@ -418,7 +435,7 @@ static func submission(work: Work, topped: int, bakes: Array, served: int, r := 
 ## How the bake count lands against the order (C-434 §1.4: right, one off, two or more off): "raw", "right", "over",
 ## "burnt" for over by two or more. Used by the heat gauge and the pizza's look.
 static func doneness(order: Dictionary, bakes: int) -> String:
-	var want_n := int(order.get("bake", 2))
+	var want_n := bakes_wanted(order)
 	if bakes < want_n: return "raw"
 	if bakes == want_n: return "right"
 	return "over" if bakes == want_n + 1 else "burnt"

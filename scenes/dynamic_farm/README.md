@@ -328,15 +328,18 @@ opens over the room (store, parcel_id, client). No server room yet (`parcels/onl
 
 The pizzaiolo's Work opens `pizza_shift.tscn` over the pizzeria: SEN-C-435 v2's portrait flow on SEN-C-441's stations
 (`assets/pizzeria/service/stations`) and SEN-C-437's commands on the home's save. 01 the counter: the bell (`Call
-customer` with the rules' Energy) is `pizza_call`; the customer is a shared rig dressed from the order's `look_seed`
+customer` with the rules' Energy) is `pizza_open`, which takes 40 Energy once for a shift of five (SEN-C-478,
+docs/plans/C-478.md); the shift's next customer is in the save as soon as the last is served or let go, and Next
+customer brings them in without a command; the customer is a shared rig dressed from the order's `look_seed`
 (SeededOutfit, `pizza_customer.gd`) behind the counter art, and the order card (`pizza_cards.gd`) is the order's only
 words; the stamp takes it. 02 the bench: the trays (the default sauce, cheese, the order's ingredients and two toppings
 it did not ask for) with badges, sauce and cheese brushed on (the art's whole-pizza layers shown through the paint's
 mask, `pizza_dough.gd`), toppings tapped or dragged on, dragged off to remove, the half guide (dimmed half, divider),
-undo and hold-to-clear. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count), the gauge and the
-stamps say how the bakes stand against the order. 06 the hand-over: the whole pizza goes once as `pizza_serve` (the 36
+undo and hold-to-clear. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count: one is right since
+SEN-C-478, an order from before says its own), the gauge and the stamps say how the bakes stand against the order. 06 the hand-over: the whole pizza goes once as `pizza_serve` (the 36
 cells and points of `pizza_work.gd`, docs/plans/C-437.md), sent only past the server's shortest time; the customer's
-reaction and the result card show `pizza.last` as the server settled it (grade, parts, coins, tip, item, Energy back).
+reaction and the result card show `pizza.last` as the server settled it (grade, parts, coins, tip; no item since
+SEN-C-478).
 04 the cutting board and 05 the box (C-440, on because the rules' `pizza.steps` list `slices` and `box`): a swipe from
 off the pizza across its middle to off it is a cut through the centre, snapped onto the order's guide lines (one along
 the halves' divide), counted on the goal card (`6 slices`, `3 on each side`, `2 / 6`) the way the server counts cuts;
@@ -344,7 +347,7 @@ undo, hold to clear; Box it up puts the pizza in SEN-C-441's box, a swipe down c
 box presses the wax and a second later the box is at the counter; the cuts and the box go with the hand-over and the
 server scores them (`slices` 10, `box` 5 of 100). Without those steps in the rules the oven's Serve leads straight to the
 hand-over. Leaving: the pause key or Back
-opens the pause layer (Resume, Start over, Leave shop, Let customer go = `pizza_drop`, the rules' refund); going to the
+opens the pause layer (Resume, Start over, Leave shop, Let customer go = `pizza_drop`, no Energy back); going to the
 background pauses; the pizza is kept in `user://pizza_shift/<parcel>.json` and continued from the S09b card; a call whose
 answer was lost reads the save before calling again; a failed hand-over stays on S08 (Retry reads the save first and
 sends the same pizza; Later leaves and hands it over on the next visit). Copy: PM's C-45 final (C-439#15, #16; the
