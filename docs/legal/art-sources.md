@@ -338,7 +338,7 @@ PM 落实记录：C-416#24、C-416#26（Q-687 和 Q-684 的存放口径），C-4
 
 ### SEN-C-441 · 北滩披萨制作竖屏美术
 
-本节记录 SEN-C-441 的原始制作方式；后续替换的四张背景以表内 SEN-C-484 行及文末生图记录为准，其余物件沿用原来源。张择端·森用 Blender 分件建模并固定相机渲染；柜台/炉台复用同项目 SEN-C-436 的自制布景（attachment-4180），不使用概念图或界面稿像素。工程、渲染原图、打包方式和导入元数据见 SEN-C-441 attachment-4272 的 `source-map.tsv`（按完整路径逐件可查）。Q-687 允许自制成品入库；本条不替代所有者看图验收或发布授权。
+本节记录 SEN-C-441 的原始制作方式；后续替换的四张背景和火焰图集以表内 SEN-C-484 行及文末记录为准，其余物件沿用原来源。张择端·森用 Blender 分件建模并固定相机渲染；柜台/炉台复用同项目 SEN-C-436 的自制布景（attachment-4180），不使用概念图或界面稿像素。工程、渲染原图、打包方式和导入元数据见 SEN-C-441 attachment-4272 的 `source-map.tsv`（按完整路径逐件可查）。Q-687 允许自制成品入库；本条不替代所有者看图验收或发布授权。
 
 炉口及配料修订源包：attachment-4319（当时 106 件）。
 
@@ -427,7 +427,7 @@ Q-705 去手修订：attachment-4337 含无手源工程、原图和当时全部 
 | `assets/pizzeria/service/textures/counterware_2.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `68787c17c1f1448eba7bfbc9fa732839c6fb140a236eadef13761b2de361056a` |
 | `assets/pizzeria/service/textures/counterware_3.webp` | 自制 | 张择端·森 | attachment-4337 · `source-map.tsv` | Q-687 | SEN-C-441 | `d9479d09a1b523c6a47f2c3a472a81f3a866d050fcaf37c6fa34e12bf027da7d` |
 | `assets/pizzeria/service/textures/curd_flake.png` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `a160c34d5bb39cf07b3d59b0b8a045100f28223aa72c9b68dcef2c9b3abb86a4` |
-| `assets/pizzeria/service/textures/embers_1.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `a17f6ca0fb3329180610140ec47584c4dcc7a5818a0bde8ce327b980ce4d4de5` |
+| `assets/pizzeria/service/textures/embers_1.webp` | 自制 | 张择端·森 | attachment-4856（透明火焰源包，沿用 C-441 attachment-4337 中的火焰网格） | Q-687 | SEN-C-484#97 | `679dc40cfa534c149f039ad30cf029392f10e56e06c1556ceb1b145ebd0a2dac` |
 | `assets/pizzeria/service/textures/food_1.webp` | 自制 | 张择端·森 | attachment-4319 · `source-map.tsv` | Q-687 | SEN-C-441 | `e9b22f004b56262af85e9eb0b3e5af5f9f527318aeb9be23356ffaf1bec8fbd4` |
 | `assets/pizzeria/service/textures/food_2.webp` | 自制 | 张择端·森 | attachment-4272 · `source-map.tsv` | Q-687 | SEN-C-441 | `e9bb93ac7c300badc015f84815975a85945661f1ad5e2a88a049ac1ac9f7ed0a` |
 | `assets/pizzeria/service/textures/hearth.webp` | 自制 | 张良（项目生图） | attachment-4824（原图兼导入源） | Q-687 | SEN-C-484（需求 SEN-C-473#6） | `f2a3a27d191b389e1254072a0443cb71b879ddfa8a7570a30782bce3e279610b` |
@@ -467,3 +467,5 @@ Q-705 去手修订：attachment-4337 含无手源工程、原图和当时全部 
 ```sh
 cwebp -m 6 -sharp_yuv -q 85 -resize 468 1014 "$input_png" -o "$output_webp"
 ```
+
+**火焰图集替换（SEN-C-484#97）：** 原八帧是旧炉景的矩形裁片，会把旧砖拱和炉底盖在新背景上。本次提交 `Isolate the eight hearth flame poses on transparent film` 从 SEN-C-441 的可编辑场景单独渲染火舌和焰心，复用原相机、材质与八个形变相位；不是重新生图。每帧保留原 248×185 裁区，按原位置打包为 1024×968 的无损 RGBA WebP。原有帧顺序、5.33 帧/秒循环、Fire 节点和取帧资源均不变。源工程、渲染脚本、八张透明原图及打包脚本见 attachment-4856（SHA-256 `40954b7a9bda617fc73c7e5aebadc62fd3353f12bc455fb4257e8d054842e949`）。
