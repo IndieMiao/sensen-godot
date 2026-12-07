@@ -689,6 +689,7 @@
     "tiers": [["perfect", 90, 26], ["great", 72, 18], ["okay", 45, 10], ["bad", 0, 4]],
     "perfect_cap": 98,
     "wrong_slices_tier": "great",
+    "mistake_tier": "great",
     "patience": {
       "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000, "grace_ms": 3600,
       "moods": [0.5, 0.75, 1.0],

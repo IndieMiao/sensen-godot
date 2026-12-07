@@ -9,7 +9,8 @@ extends RefCounted
 ##     and the halves (T-03), then the slices;
 ##   - twist_line: the change of mind the server put in `twist` (C-434 §2.3: after the sauce, a topping on one half);
 ##   - verdict_line: after the hand-over, a line for the server's tier and the part it marked lowest (a little off at half
-##     marks or more, wrong below).
+##     marks or more, wrong below); an obvious mistake the server named (`mistake`: burnt, a topping left off or a wrong
+##     one; SEN-Q-810 caps such a pizza below perfect) is what the customer points out instead.
 ## Half and half orders never name a side (SEN-Q-762 third: either way round is right); a half is told apart by what is on
 ## it. Which of a few wordings a customer uses follows the order (its id and look), so the same order always reads the
 ## same. The words are PM's final (SEN-Q-790 by C-45: the author's draft, a great tier with a part wrong as "Good, but …").
@@ -89,6 +90,8 @@ const LINES := {
 		"cheese": "The cheese isn't how I asked.", "bake": "It's not baked right.",
 		"slices": "The slices aren't what I asked for.", "box": "The box isn't closed right."},
 	"major_all": "It's just not right.",
+	# an obvious mistake the server named (SEN-Q-810): burnt, or a topping left off / a wrong one (the toppings' own line)
+	"mistake": {"burnt": "It's burnt."},
 }
 ## The parts in the order a customer looks at them (the lowest first; a tie goes to the earlier).
 const PARTS := ["toppings", "sauce", "cheese", "bake", "slices", "box"]
@@ -315,11 +318,18 @@ static func verdict_line(last: Dictionary, order: Dictionary) -> String:
 	var parts: Dictionary = last.get("parts", {}) if last.get("parts") is Dictionary else {}
 	var worst := worst_part(parts)
 	if tier == "perfect": return str(_pick(LINES.perfect, order, 4))
+	var said := mistake_line(str(last.get("mistake", "")))
+	if said != "": return LINES.great_but % (said.substr(0, 1).to_lower() + said.substr(1)) if tier == "great" else LINES.get(tier, LINES.okay) % said
 	if tier == "great" and worst == "": return LINES.great_all
 	var why: String = LINES.major_all if worst == "" else LINES.minor[worst] if float(parts[worst]) >= MINOR else LINES.major[worst]
 	# Great with a part wrong: not "Really good!" and then what was wrong (SEN-Q-790).
 	if tier == "great" and worst != "" and float(parts[worst]) < MINOR: return LINES.great_but % (why.substr(0, 1).to_lower() + why.substr(1))
 	return LINES.get(tier, LINES.okay) % why
+
+## The words for an obvious mistake the server named (SEN-Q-810), "" for none or one this client does not know.
+static func mistake_line(mistake: String) -> String:
+	if mistake == "toppings": return LINES.major.toppings
+	return str(LINES.mistake.get(mistake, ""))
 
 # ---------------------------------------------------------------- the ticket
 ## The ticket's words (the order card's only words, GEN-002 / GEN-008): what the customer said, the plain repeat when

@@ -134,6 +134,8 @@ describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
     expect([p.arrival_ms, p.bake_right, p.season_amount, p.bare_chance]).toEqual([1500, 1, 'few', 0.08]);
     expect(p.steps).toEqual(['toppings', 'sauce', 'cheese', 'bake', 'slices', 'box']);
     expect(p.wrong_slices_tier).toBe('great');
+    // SEN-Q-810：有明显错误最高只给“满意”。
+    expect(p.mistake_tier).toBe('great');
   });
 
   it('refuses out-of-bounds pizza rules at startup; a file without pizza has no shop', () => {
@@ -150,6 +152,7 @@ describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
     expect(() => withPizza({ personalities: { ...RAW.pizza.personalities, hurry: { ...RAW.pizza.personalities.hurry, patience_mult: 0 } } }))
       .toThrow(/personalities.hurry/);
     expect(() => withPizza({ wrong_slices_tier: 'superb' })).toThrow(/wrong_slices_tier/);
+    expect(() => withPizza({ mistake_tier: 'superb' })).toThrow(/mistake_tier/);
     expect(() => withPizza({ steps: ['toppings', 'glaze'] })).toThrow(/steps/);
     expect(() => withPizza({ season_amount: 'heaps' })).toThrow(/season_amount/);
     expect(() => withPizza({ bare_chance: 2 })).toThrow(/订单生成参数/);
@@ -353,6 +356,92 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     expect(serveWith(o, short, off)).toMatchObject({ coins: 26, pizza: { perfect_streak: 1, last: { score: 92, tier: 'perfect', coins: 26 } } });
     expect(serveWith(order({ personality: 'picky' }), short, off).pizza!.last).toMatchObject({ tier: 'great', coins: 23 });
     expect(serveWith(o, right, off).pizza!.last).toMatchObject({ score: 100, tier: 'perfect', coins: 26 });
+  });
+
+  describe('SEN-Q-810 an obvious mistake (burnt, a topping left off or a wrong one) caps the tier at great, whatever the score', () => {
+    /** 照订单转着烤，在平均熟度到目标的 k 倍时出炉（新手炉况没有窜火、换边，熟度随时间线性涨）。 */
+    const bakedTo = (o: PizzaOrder, k: number): PizzaSubmission => {
+      const right = perfect(o), b = right.bake!;
+      const dur = Math.round((b.out_ms - b.in_ms) * k / 50) * 50;
+      const turns = Array.from({ length: Math.floor(dur / 100) }, (_, i) => [(i + 1) * 100, ((i + 1) * 150) / 10] as [number, number]);
+      return { ...right, bake: { in_ms: b.in_ms, out_ms: b.in_ms + dur, turns }, t: { topped: 1000, served: b.in_ms + dur + 100 } };
+    };
+    const ovenOrder = (patch: Partial<PizzaOrder> = {}) => order({ oven: NOVICE_OVEN, ...patch });
+
+    it('burnt (the client\'s Burnt!: mean doneness over 1.25 × the target): 93 for an easygoing customer is great, not perfect', () => {
+      const o = ovenOrder({ personality: 'easygoing' });
+      const burnt = bakedTo(o, 1.3);
+      expect(bakeModel(p.oven, o.oven!, burnt.bake!.turns, burnt.bake!.out_ms - burnt.bake!.in_ms).mean).toBeGreaterThan(125);
+      const last = serveWith(o, burnt).pizza!.last;
+      expect(last).toMatchObject({ result: 'served', tier: 'great', coins: 18, mistake: 'burnt' });
+      expect((last as { score: number }).score).toBeGreaterThanOrEqual(90);
+      // 普通顾客（档位线 90）一样封顶；小费按“满意”查（开心 3）。
+      expect(serveWith(ovenOrder(), burnt, rules).pizza!.last).toMatchObject({ tier: 'great', tip: 3, coins: 21, mistake: 'burnt' });
+      // 烤过头但没焦（1.2 倍，客户端 over）不算明显错误。
+      const over = serveWith(o, bakedTo(o, 1.2)).pizza!.last;
+      expect(over).toMatchObject({ tier: 'perfect', coins: 26 });
+      expect(over).not.toHaveProperty('mistake');
+    });
+
+    it('a topping left off one half (toppings 0.75, 91) or two of an unwanted one on a half is great; the shift entry agrees', () => {
+      const o = order({ personality: 'easygoing', halves: { L: { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal', mushroom: 'normal' }, season: [] },
+        R: { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal', mushroom: 'normal' }, season: [] } } });
+      const right = perfect(o);
+      expect(serveWith(o, right).pizza!.last).toMatchObject({ score: 100, tier: 'perfect' });
+      const leftOff = { ...right, toppings: right.toppings.filter(([id, x]) => !(id === 'mushroom' && x > 0)) };
+      expect(serveWith(o, leftOff).pizza!.last).toMatchObject({ score: 91, tier: 'great', coins: 18, parts: { toppings: 0.75 }, mistake: 'toppings' });
+      const wrong = { ...right, toppings: [...right.toppings, ['corn', 0.5, 0.3], ['corn', 0.5, 0.4]] as [string, number, number][] };
+      expect(serveWith(o, wrong).pizza!.last).toMatchObject({ score: 91, tier: 'great', mistake: 'toppings' });
+      // 结算记录（一组里的这一位）和 pizza.last 同一档、同样金币。
+      const shift = run(inShift(o), [serve(o, leftOff)], serveAt(o), rules);
+      const last = shift.pizza!.last as { tier: string; coins: number; tip: number };
+      expect(shift.pizza!.shift!.results[0]).toMatchObject({ tier: 'great', coins: last.coins, tip: last.tip });
+      // 一颗没要的（扣 0.25，96 分）或份量少一颗（区间外一颗 0.75）不算明显错误，照分数线。
+      const one = { ...right, toppings: [...right.toppings, ['corn', 0.5, 0.3]] as [string, number, number][] };
+      expect(serveWith(o, one).pizza!.last).toMatchObject({ score: 96, tier: 'perfect' });
+      const fewer = { ...right, toppings: right.toppings.filter((t, i) => !(t[0] === 'mushroom' && t[1] > 0 && i === right.toppings.findIndex(u => u[0] === 'mushroom' && u[1] > 0))) };
+      const short = serveWith(o, fewer).pizza!.last;
+      expect(short).toMatchObject({ tier: 'perfect' });
+      expect(short).not.toHaveProperty('mistake');
+      // 一种调料一撮没放也算少放一种料。
+      const herbs = order({ personality: 'easygoing', halves: { L: { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal' }, season: ['herbs'] },
+        R: { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal' }, season: ['herbs'] } } });
+      const noHerbs = { ...perfect(herbs), season: perfect(herbs).season.filter(([, x]) => x < 0) };
+      expect(serveWith(herbs, noHerbs).pizza!.last).toMatchObject({ tier: 'great', mistake: 'toppings' });
+    });
+
+    it('half and half judges the mistake on the same matching as the score: swapped halves are no mistake', () => {
+      const L: HalfOrder = { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal' }, season: [] };
+      const R: HalfOrder = { sauce: 'tomato', cheese: true, toppings: { mushroom: 'normal' }, season: [] };
+      const o = order({ personality: 'easygoing', split: true, halves: { L, R } });
+      const swapped = perfect(order({ split: true, halves: { L: R, R: L } }));
+      const last = serveWith(o, swapped).pizza!.last;
+      expect(last).toMatchObject({ score: 100, tier: 'perfect' });
+      expect(last).not.toHaveProperty('mistake');
+    });
+
+    it('no mistake: easygoing still perfect from 85, the others unchanged; burnt with a topping left off says burnt', () => {
+      const o = ovenOrder({ personality: 'easygoing' });
+      // 芝士没撒（85 分）不算明显错误：随和顾客仍是完美，挑剔顾客照分数线。
+      const right = perfect(o);
+      const still = { ...right, cheese: Array(GRID_CELLS).fill(0) };
+      const last = serveWith(o, still).pizza!.last as { score: number; tier: string };
+      expect(last.score).toBeGreaterThanOrEqual(85);
+      expect(last.score).toBeLessThan(90);
+      expect(last).toMatchObject({ tier: 'perfect' });
+      expect(last).not.toHaveProperty('mistake');
+      expect(serveWith(ovenOrder({ personality: 'picky' }), still).pizza!.last).toMatchObject({ tier: 'great' });
+      const both = { ...bakedTo(o, 1.3), toppings: [] };
+      expect(serveWith(o, both).pizza!.last).toMatchObject({ mistake: 'burnt' });
+    });
+
+    it('without mistake_tier the mistake is still named but the score decides the tier, as before', () => {
+      const { mistake_tier: _cap, ...raw } = structuredClone(RAW.pizza);
+      const off = parseParcelRules({ ...structuredClone(RAW), pizza: { ...raw, patience: NO_TIP } });
+      expect((off.pizza as PizzaRules).mistake_tier).toBeUndefined();
+      const o = ovenOrder({ personality: 'easygoing' });
+      expect(serveWith(o, bakedTo(o, 1.3), off).pizza!.last).toMatchObject({ tier: 'perfect', coins: 26, mistake: 'burnt' });
+    });
   });
 
   it('personality moves the tier lines and multiplies coins; picky needs 95, easygoing 85; the critic doubles', () => {
