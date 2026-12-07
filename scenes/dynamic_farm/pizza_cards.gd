@@ -44,8 +44,8 @@ class Tag extends Control:
 		draw_string(UiKit.font(&"extrabold"), Vector2(8, 15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
 ## The customer speaking (SEN-C-480, the owner's 对话气泡): the NPC card's look (UiNpcCard: the `NpcCard` paper, the name
-## on a tag pill over its top edge, the words in body bold text/secondary) with a tail to the customer (`tail_x` from its
-## left; up from under them, or down from over them with `tail_down`), and the keys under the words (`key_list`:
+## on a tag pill over its top edge, the words in body bold text/secondary) with a tail up to the customer (`tail_x` from
+## its left), and the keys under the words (`key_list`:
 ## [{id, text, kind?}], a `link` one as a link under them). `key_pressed(id)`; a press elsewhere on it is `tapped`.
 ## Its height is worked out at its width as it enters the tree, so its first frame is already its size (SEN-C-480#6: the
 ## old order card stood a column high for a frame, over the customer).
@@ -56,7 +56,6 @@ class TalkCard extends Control:
 	const PAD := Vector4(16, 20, 16, 14)
 	var line := "": set = set_line
 	var tail_x := -1.0: set = set_tail_x
-	var tail_down := false: set = set_tail_down
 	var keys := {}
 	var _width := 0.0
 	var _box: PanelContainer
@@ -125,8 +124,6 @@ class TalkCard extends Control:
 		_line.text = v
 		if is_inside_tree(): _fit()
 	func set_tail_x(v: float) -> void: tail_x = v; queue_redraw()
-	func set_tail_down(v: bool) -> void: tail_down = v; queue_redraw()
-	func the_line() -> Label: return _line
 	## The words wrapped at the card's width now, the card as tall as they and the keys are (never a frame taller).
 	func _fit() -> void:
 		var inner := _width - PAD.x - PAD.z
@@ -143,9 +140,7 @@ class TalkCard extends Control:
 	func _draw() -> void:
 		if tail_x < 0.0: return
 		var x := clampf(tail_x, 24.0, size.x - 24.0)
-		var y := size.y if tail_down else 0.0
-		var tip := y + (TAIL if tail_down else -TAIL)
-		draw_colored_polygon(PackedVector2Array([Vector2(x - TAIL, y), Vector2(x + TAIL, y), Vector2(x, tip)]), UiTokens.COLOR_SURFACE_PAPER)
+		draw_colored_polygon(PackedVector2Array([Vector2(x - TAIL, 0), Vector2(x + TAIL, 0), Vector2(x, -TAIL)]), UiTokens.COLOR_SURFACE_PAPER)
 	func _gui_input(e: InputEvent) -> void:
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
 			tapped.emit()
@@ -164,6 +159,7 @@ class Receipt extends Control:
 		_width = width
 		_slip = Slip.new()
 		_slip.name = "Slip"
+		_slip.mouse_filter = Control.MOUSE_FILTER_PASS
 		add_child(_slip)
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override(&"separation", 8)
