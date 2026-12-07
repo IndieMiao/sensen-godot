@@ -1,43 +1,59 @@
-extends TextureRect
+extends Control
 ## The customer behind the counter (C-439; SEN-C-435 S01 / S06 / S07): a shared avatar rig in its own small 3D stage,
 ## shown between the counter art's back wall and its front ledge (SEN-C-441 counter.tscn's GuestSocket). The look is the
 ## server's `look_seed` put together the way the map's passers-by are (SeededOutfit over Avatar's catalog, which already
 ## leaves out the demo denylist; C-434 §4.3): the same order always shows the same person. No block or stand-in figure
 ## (LOCK-24): until the rig's parts are in, nothing shows.
-## walk_in() brings them to the counter (the rig's walk clip), react(tier) plays the server's grade: a happy hop and a
-## wave for Perfect, a nod for Great, still for Okay, a head shake for the last; leave() walks them out again.
-## The shift's flow waits on these as SEN-C-485 hands them over (C-485#25): `await walk_in()` (false when cut short),
-## `await leave()`, or the `arrived` / `departed` signals; stand() for one already at the counter, clear_look() to clear
-## the counter at once. SEN-C-485 re-keys the motions behind the same calls.
+## walk_in() brings them to the counter on keyed footfalls, react(tier) plays the server's grade: a happy hop and a
+## wave for Perfect, a nod for Great, still for Okay, a head shake for the last.
 signal arrived
 signal departed
-## One walk in or out: each caller waits on its own, so a listener starting the next motion never takes the last one's
-## end (or its cutting short) for its own.
-class Move:
+## Each caller waits on its own motion. An arrived/departed listener can start the next motion
+## immediately without inheriting the previous motion's completion or cancellation.
+class Crossing:
 	signal finished(completed: bool)
+	var clip: StringName
+	func _init(name_: StringName) -> void: clip = name_
 
 const SeededOutfit = preload("res://modules/avatar/seeded_outfit.gd")
 ## The stage's picture (2× the shown size for sharpness) and where the figure stands in it.
 const STAGE := Vector2i(360, 480)
+## The original centred film gate clips the propeller by up to 23 source pixels on a
+## walking pose. Sample an extra strip above, not below the opaque counter. Neither
+## the target resolution nor the projected size/position of the guest changes.
+const HEADROOM_PX := 32.0
 const CAMERA_Y := 1.05
 const CAMERA_Z := 3.1
 const FOV := 30.0
-const WALK_FROM := -1.6
-const WALK_S := 1.2
+const CROSSINGS: AnimationLibrary = preload("res://assets/pizzeria/service/animation/guest_crossing.res")
+## Artist timing, from first contact to the held idle. Does not gate any command by wall clock.
+@export_range(1.0, 5.0, 0.01) var entry_seconds := 1.35
 
 var viewport: SubViewport
 var rig: Node3D
 var _holder: Node3D
 var _camera: Camera3D
+var _image := TextureRect.new()
+var _crossing := AnimationPlayer.new()
+var _move: Crossing
+## The 360x480 stage travels with the customer rather than cutting them at its internal edge.
+## Reproject the horizontal part of the baked root path onto the station; depth stays in 3D.
+var stage_path := Vector2.ZERO:
+	set(value):
+		stage_path = value
+		_holder.position.z = value.y
+		_position_picture()
 var _look := -1
 var _tween: Tween
-var _move: Move
+
+func _position_picture() -> void:
+	var picture_h := minf(size.y, size.x * STAGE.y / STAGE.x)
+	var px_per_m := picture_h / (2.0 * tan(deg_to_rad(FOV * 0.5)) * (CAMERA_Z - stage_path.y))
+	_image.position = Vector2(stage_path.x * px_per_m, -picture_h * HEADROOM_PX / STAGE.y)
 
 func _init() -> void:
 	name = "Customer"
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	viewport = SubViewport.new()
 	viewport.name = "Stage"
 	viewport.own_world_3d = true
@@ -59,20 +75,29 @@ func _init() -> void:
 	sun.light_energy = 0.95
 	viewport.add_child(sun)
 	_camera = Camera3D.new()
-	_camera.fov = FOV
+	var gate_h := 2.0 * _camera.near * tan(deg_to_rad(FOV * 0.5))
+	_camera.set_frustum(gate_h, Vector2(0.0, gate_h * HEADROOM_PX / STAGE.y), _camera.near, _camera.far)
 	_camera.transform = Transform3D(Basis(), Vector3(0, CAMERA_Y, CAMERA_Z)).looking_at(Vector3(0, CAMERA_Y - 0.12, 0), Vector3.UP)
 	viewport.add_child(_camera)
 	_holder = Node3D.new()
 	_holder.name = "Spot"
 	viewport.add_child(_holder)
-	texture = viewport.get_texture()
+	_image.texture = viewport.get_texture()
+	_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_image)
+	_image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	resized.connect(_position_picture)
+	_crossing.name = "Crossing"
+	add_child(_crossing)
+	_crossing.animation_finished.connect(_crossing_finished)
 
 ## The customer for `look_seed`: built once per look (a new customer replaces the last).
 func show_look(look_seed: int) -> void:
 	if look_seed == _look and rig != null: return
+	clear_look()
 	_look = look_seed
-	if rig != null: rig.queue_free()
-	rig = null
 	var avatar := get_node_or_null("/root/Avatar")
 	if avatar == null or not avatar.has_method("create_rig"): return
 	rig = avatar.create_rig()
@@ -80,37 +105,59 @@ func show_look(look_seed: int) -> void:
 		if child is RigActivity:
 			child.reduced_distance = 50.0
 			child.sleep_distance = 80.0
+	rig.name = "Guest"
 	_holder.add_child(rig)
-	rig.config_applied.connect(func(_c): _idle())
+	_crossing.add_animation_library(&"", CROSSINGS)
+	_idle()
+	rig.config_applied.connect(_look_applied)
 	rig.apply_config(SeededOutfit.config_for("pizza:%d" % look_seed))
 
 func _idle() -> void:
 	if rig != null and rig.has_method("play_motion"): rig.play_motion("idle")
 
-## Standing at the counter at once (a customer already waiting).
+## A cold first load must not use up the visible entrance; later part upgrades must not restart it.
+func _look_applied(_config: AvatarConfig) -> void:
+	if _move != null and _move.clip == &"enter" and not _crossing.is_playing(): _start_entry()
+
 func stand() -> void:
 	_kill()
-	_holder.position = Vector3.ZERO
-	_holder.rotation = Vector3.ZERO
+	_holder.transform = Transform3D.IDENTITY
+	stage_path = Vector2.ZERO
 	_idle()
 
-## In through the door to the counter (C-435 §2.1: 1.2 s), then `arrived`: true at the counter, false when another
-## motion cut the walk short.
 func walk_in() -> bool:
 	_kill()
-	if rig == null or not is_inside_tree():
-		stand()
+	_holder.transform = Transform3D.IDENTITY
+	# The first ready signal starts at the offscreen key, before the first visible draw.
+	if rig == null:
 		arrived.emit()
 		return true
-	_holder.position = Vector3(WALK_FROM, 0, -0.2)
-	_holder.rotation.y = deg_to_rad(70.0)
-	if rig.has_method("play_motion"): rig.play_motion("walk")
-	_tween = create_tween()
-	_tween.tween_property(_holder, "position", Vector3.ZERO, WALK_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	_tween.parallel().tween_property(_holder, "rotation:y", 0.0, WALK_S * 0.6).set_delay(WALK_S * 0.4)
-	var move := _start_move()
-	_tween.tween_callback(func(): _idle(); arrived.emit(); _end_move(move))
-	return await move.finished
+	_move = Crossing.new(&"enter")
+	if rig.visible: _start_entry()
+	return await _move.finished
+
+func _start_entry() -> void:
+	_play_crossing(&"enter", CROSSINGS.get_animation(&"enter").length / entry_seconds)
+
+func _play_crossing(clip: StringName, speed := 1.0) -> void:
+	# The usual activity LOD still owns the outfit's attachments. Only the body player yields
+	# to this one-shot, so a notifier sleeping offscreen cannot stall the completion signal.
+	var body := rig.get_node("AnimationPlayer") as AnimationPlayer
+	body.stop()
+	_crossing.play(clip, -1, speed)
+	_crossing.advance(0)
+
+func _crossing_finished(clip: StringName) -> void:
+	if _move == null or clip != _move.clip: return
+	var completed := _move
+	_move = null
+	if clip == &"enter":
+		stand()
+		arrived.emit()
+	elif clip == &"exit":
+		clear_look()
+		departed.emit()
+	completed.finished.emit(true)
 
 ## The grade's reaction (the server's tier).
 func react(tier: String) -> void:
@@ -133,48 +180,36 @@ func react(tier: String) -> void:
 	_tween.tween_interval(1.2)
 	_tween.tween_callback(_idle)
 
-## Out of the door again (the order settled or let go), then gone and `departed`. Off the station, or with nobody
-## there, they are gone at once.
+## Visible goodbye, distinct from an instantaneous route reset or an off-station teardown.
 func leave() -> void:
-	if rig == null or not is_inside_tree():
+	if rig == null or not is_inside_tree() or not rig.visible:
 		clear_look()
-		departed.emit()
 		return
-	_kill()
-	if rig.has_method("play_motion"): rig.play_motion("walk")
-	_tween = create_tween()
-	_tween.tween_property(_holder, "rotation:y", deg_to_rad(-110.0), WALK_S * 0.3)
-	_tween.tween_property(_holder, "position", Vector3(WALK_FROM, 0, -0.2), WALK_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	var move := _start_move()
-	_tween.tween_callback(func():
-		_move = null
-		clear_look()
-		departed.emit()
-		move.finished.emit(true))
-	await move.finished
+	# A confirmed dismissal during the approach must not teleport the feet to the idle mark.
+	if _move != null and _move.clip == &"enter" and not await _move.finished: return
+	if _move == null or _move.clip != &"exit":
+		_kill()
+		_move = Crossing.new(&"exit")
+		_holder.transform = Transform3D.IDENTITY
+		_play_crossing(&"exit")
+	await _move.finished
 
-## Gone from the counter at once (the counter cleared, nobody waiting).
 func clear_look() -> void:
 	_kill()
-	if rig != null: rig.queue_free()
+	if rig != null:
+		_crossing.remove_animation_library(&"")
+		rig.config_applied.disconnect(_look_applied)
+		_holder.remove_child(rig)
+		rig.queue_free()
 	rig = null
 	_look = -1
-	_holder.position = Vector3.ZERO
-	_holder.rotation = Vector3.ZERO
+	stage_path = Vector2.ZERO
 
-func _start_move() -> Move:
-	_move = Move.new()
-	return _move
-
-func _end_move(move: Move) -> void:
-	if _move == move: _move = null
-	move.finished.emit(true)
-
-## Stops the motion under way; a walk waited on ends as cut short.
 func _kill() -> void:
+	if _crossing.is_playing(): _crossing.stop(true)
 	if _tween != null and _tween.is_valid(): _tween.kill()
 	_tween = null
 	if _move != null:
-		var cut := _move
+		var cancelled := _move
 		_move = null
-		cut.finished.emit(false)
+		cancelled.finished.emit(false)

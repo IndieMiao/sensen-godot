@@ -827,7 +827,8 @@ func _new_customer() -> void:
 	ticket.visible = true
 	_set_step_dot()
 	customer.show_look(int(order.get("look_seed", 0)))
-	if await customer.walk_in() and _current(turn) and step == "order" and not Shop.order_of(farm).is_empty():
+	var arriving_id := int(order.id)
+	if await customer.walk_in() and _current(turn) and step == "order" and Shop.order_of(farm).get("id") == arriving_id:
 		_show_order()
 
 ## After a customer (SEN-Q-763): served (the result card up for `hold_s` with their reaction) or let go, they walk out;
