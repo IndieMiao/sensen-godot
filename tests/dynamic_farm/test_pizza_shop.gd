@@ -311,6 +311,14 @@ func _brick_oven(r: Dictionary) -> void:
 			% [case.label, roundi(_fastest(lrec.turns)), lrec.turns.size()])
 		_check(absf(float(lag.bake.mean()) - float(Shop.bake_model(ov, oven, lrec.turns, lrec.out_ms - lrec.in_ms).mean)) < 3.0,
 			"%s: the live bake and the record's bake come out close" % case.label)
+	# V-1768: the server refuses a bake shorter than min_ms (bad_bake_time, 250 ms slack): 1.3 s is one; 3 s is not.
+	for case in [[1332, false], [int(ov.min_ms), true]]:
+		var short := Shop.OvenRun.new(ov, oven)
+		short.push(2000)
+		short.steer(90.0)
+		short.update(2000 + int(case[0]))
+		short.pull(2000 + int(case[0]))
+		_check(_turns_ok(ov, short.record()) == case[1], "out after %d ms: %s" % [case[0], "taken" if case[1] else "refused by the server's bakeRefusal"])
 	var still_run := Shop.OvenRun.new(ov, oven)
 	still_run.push(1000)
 	still_run.update(9000)

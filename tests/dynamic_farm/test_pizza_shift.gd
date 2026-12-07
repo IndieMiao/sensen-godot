@@ -78,6 +78,8 @@ class FakeStore extends RefCounted:
 	var log: Array = []
 	var lose := ""
 	var calls := 0
+	## The next hand-over refused as the server refuses a pizza it does not take (PIZZA_INPUT), once.
+	var refuse := false
 	var served: Array = []
 	func _init(test: Object) -> void:
 		t = test
@@ -125,6 +127,11 @@ class FakeStore extends RefCounted:
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
 				var oven_ms := 3000 if c.pizza.get("bake") is Dictionary else 4000 * Array(c.pizza.get("bakes", [])).size()
+				# The server's bakeRefusal: no bake under the oven's min_ms (less its 250 ms slack).
+				var sent_bake = c.pizza.get("bake")
+				if refuse or sent_bake is Dictionary and int(sent_bake.out_ms) - int(sent_bake.in_ms) < 2750:
+					refuse = false
+					return "PIZZA_INPUT"
 				if _now() - int(p.order.at) < 8000 + oven_ms + 2000: return "TOO_FAST"
 				served.append(c.pizza.duplicate(true))
 				# The tip by the mood at the hand-over and the grade (SEN-Q-768's table), as the server pays it.
@@ -474,6 +481,20 @@ func _run() -> void:
 	_check(page.step == "bake" and page._dough != null and page._dough.is_inside_tree() and page.bake.is_empty() and not page.in_oven(),
 		"Continue at the oven: the pizza on the peel, not in yet")
 	var small: float = page._dough.get_global_transform_with_canvas().get_scale().x
+	# V-1768: under the oven's shortest time (3 s) a pull down does nothing, and the pause (or the background) puts the
+	# pizza back on the peel unbaked: the server takes no shorter bake.
+	page.push_in()
+	ms += 1000
+	await _frames(2)
+	_pull(page, _round(page, -90.0, 1.4))
+	_check(page.in_oven() and not page.can_pull() and page.bake.is_empty(), "1 s in: a pull down the peel does nothing, the pizza stays in")
+	page.open_pause()
+	await _wait(0.5)
+	_check(page.step == "bake" and not page.in_oven() and page.bake.is_empty() and page._fire == null and page._dough.finish == "raw"
+		and page._dough.sectors.is_empty() and page._oven_zoom == 1.0 and page.hint.kind == "up",
+		"paused 1 s in: back on the peel at the mouth, unbaked, the view out again, the arrow up")
+	page.resume_play()
+	await _frames(2)
 	page.push_in()
 	await _wait(0.5)
 	var fire: Node2D = page._fire
@@ -941,6 +962,7 @@ func _run() -> void:
 	# bars, which the headless page does not have, about 400 × 600: the result card then leaves no room under the dots):
 	# the customer's lines clear of the cards, the heat gauge on screen and clear of the step dots in the oven.
 	await _dialogue_cases()
+	await _refusal_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
@@ -1007,6 +1029,30 @@ func _dialogue_cases() -> void:
 	page.queue_free()
 	await _frames(2)
 	next_order = ORDER
+	_clean()
+
+## C-483#104: a pizza the server refuses (PIZZA_INPUT): its notice, OK, and the order back at the counter with no box
+## left standing there.
+func _refusal_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	var page := await _open(store)
+	await _to_bench(page)
+	await _quick_to_serve(page)
+	ms += 20000
+	store.refuse = true
+	await _hand_over(page)
+	await _frames(4)
+	var notice := _find(page, "NoticeCard")
+	_check(notice != null and store.log.has("pizza_serve") and store.served.is_empty(), "a refused pizza: the notice, nothing paid")
+	if notice != null: (notice as Node).ok_pressed.emit()
+	await _until(func(): return page.step == "order" and page.talk != null)
+	await _frames(2)
+	_check(page.step == "order" and int(page.order.id) == 1 and (page._box == null or not is_instance_valid(page._box))
+		and page._station.find_children("Box", "", true, false).filter(func(n): return not n.is_queued_for_deletion()).is_empty(),
+		"OK: the same order back at the counter, the refused box gone from it")
+	page.queue_free()
+	await _frames(2)
 	_clean()
 
 ## One shift on a page of this size: the order, the brick oven, the cuts and the box, the hand-over and the result, its layout

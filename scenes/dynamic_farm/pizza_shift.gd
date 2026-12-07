@@ -152,6 +152,8 @@ var hint: Control
 var _flash: ColorRect
 var _oven_zoom := 1.0: set = _set_oven_zoom
 var _was_flaring := false
+## The push in's tweens (the zoom, the peel into the mouth): stopped when the pizza leaves the oven before they end.
+var _push_tweens: Array[Tween] = []
 ## A press on the pizza in the oven: the finger's last angle round the pizza (NAN none) and how far it turned it.
 var _turn_from := NAN
 var _turned := 0.0
@@ -796,11 +798,14 @@ func _show_counter_empty() -> void:
 	set_tools([{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
 		"recommended": true}])
 
-## The counter with the bench's things put away: the order card, the step's extras, the trays, the gauges, the keys.
-## The customer is left as they are.
+## The counter with the bench's things put away: the customer's words, the step's extras, the last box, the trays, the
+## gauges, the keys. The customer is left as they are.
 func _bare_counter() -> void:
 	_drop_talk()
 	_clear_extras()
+	# The last pizza's box goes too (a refused one stood on the counter as the order came back, C-483#104).
+	if is_instance_valid(_box): _box.queue_free()
+	_box = null
 	_show_station("counter")
 	bubble.visible = false
 	_trays.visible = false
@@ -1447,6 +1452,7 @@ func push_in() -> void:
 	_show_hint("turn")
 	var tw := create_tween()
 	tw.tween_property(self, "_oven_zoom", OVEN_ZOOM, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_push_tweens.append(tw)
 	_fire = Parts.Fire.new()
 	_fire.radius = _dough.radius
 	_fire.side = Shop.fire_side(oven_run.oven, 0)
@@ -1481,10 +1487,19 @@ func _oven_tick() -> void:
 	if heat.zone(mean) == "right" and not (hint.visible and hint.kind == "down"): _show_hint("down")
 	if t >= int(oven_run.ov.get("max_ms", 60000)) - OVEN_SPARE_MS: pull_out()
 
+## In the oven long enough to come out: the server takes no bake shorter than the oven's `min_ms` (bad_bake_time).
+func can_pull() -> bool:
+	return in_oven() and oven_run.since(now_rel()) >= int(oven_run.ov.get("min_ms", 3000))
+
 ## Pull the peel down (a swipe down from below the pizza): out of the oven, once; the server bakes it again from the
-## record. Straight on to the cutting board (or the box, or the hand-over) after a moment to see it.
+## record. Straight on to the cutting board (or the box, or the hand-over) after a moment to see it. Out before the
+## oven's shortest time (the pause, the background; V-1768) it is no bake the server would take: back on the peel at the
+## mouth, unbaked, to be pushed in again.
 func pull_out() -> void:
 	if not in_oven(): return
+	if not can_pull():
+		_show_bake()
+		return
 	oven_run.pull(now_rel())
 	bake = oven_run.record()
 	var r := Shop.bake_model(oven_run.ov, oven_run.oven, bake.turns, int(bake.out_ms) - int(bake.in_ms))
@@ -1537,6 +1552,8 @@ func _after_bake() -> void:
 
 ## The oven's run, its fire and the zoom gone (a new pizza, another step).
 func _leave_oven() -> void:
+	for tw in _push_tweens: if tw.is_valid(): tw.kill()
+	_push_tweens.clear()
 	oven_run = null
 	if is_instance_valid(_fire): _fire.queue_free()
 	_fire = null
@@ -1590,9 +1607,10 @@ func _oven_drag(at: Vector2) -> void:
 	oven_run.steer(d)
 	_turned += absf(d)
 
-## A swipe down the peel from below the pizza, not a circle: out of the oven.
+## A swipe down the peel from below the pizza, not a circle: out of the oven, once it has been in `min_ms`.
 func _oven_swipe_down(from: Vector2) -> void:
-	if not in_oven() or _turned > TURN_NOT_PULL: return
+	# Before the oven's shortest time a pull does nothing (V-1768): the pizza stays in.
+	if not can_pull() or _turned > TURN_NOT_PULL: return
 	var c := _dough.get_global_transform_with_canvas().origin
 	var r: float = _dough.radius * absf((_dough.get_parent() as Node2D).get_global_transform_with_canvas().get_scale().y)
 	if from.y >= c.y + r * PULL_FROM: pull_out()
@@ -1604,6 +1622,7 @@ func _peel_in() -> void:
 	var tw := blade.create_tween()
 	tw.tween_property(blade, "position:y", -6.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(blade, "scale", Vector2.ONE * 0.82, 0.4)
+	_push_tweens.append(tw)
 	_fx_on(true)
 
 func _peel_out(at_once: bool) -> void:
@@ -2196,7 +2215,8 @@ func open_pause() -> void:
 	close_modal()
 	_carry_back()
 	paused = true
-	# The fire does not stop for the pause (the server's clock runs on): a baking pizza comes out now.
+	# The fire does not stop for the pause (the server's clock runs on): a baking pizza comes out now (in under the
+	# oven's shortest time, back on the peel unbaked, V-1768).
 	if step == "bake" and in_oven(): pull_out()
 	var panel := UiModalPanel.new(LINES.paused, Art.art("peel_button"))
 	panel.name = "PauseLayer"
