@@ -2,10 +2,13 @@ extends Control
 ## The pizza shift (C-439; SEN-C-431 card 6): the portrait page the pizzaiolo's Work opens over the North Beach Pizzeria
 ## (parcel_pizzeria.gd WORK_SCENE, args store / parcel_id / client). SEN-C-435 v2's flow on SEN-C-441's art and SEN-C-437's
 ## server:
-##   01 the counter: the bell opens the shop (`pizza_open`: the server takes the Energy once for a shift of customers and
-##      makes the first order; SEN-C-478); the next customers of the shift are waiting in the save as soon as the last
-##      is served or let go, and the bell (Next customer) only brings them in. The customer walks in (their look from the
-##      order's look_seed), the order card pops, the stamp takes the order;
+##   01 the counter: Open shop (`pizza_open`: the server takes the Energy once for a shift of five customers and makes
+##      the first order; SEN-C-478, SEN-Q-763; short of it, the Energy card). The customer walks in (their look from the
+##      order's look_seed), the order card pops, the stamp takes the order. The shift then runs by itself (SEN-C-479):
+##      after a customer is served (their reaction and the result card) or let go, they walk out, and NEXT_GAP_S after
+##      they are out of the door (C-485#25) the next of the shift walks in; there is no key to call them and no count of
+##      the five. After the fifth the shift's summary (every customer's grade, the coins and the tips), then Open shop
+##      again. The order's number is its place in the shift (01–05);
 ##   02 the bench: sauce and cheese are brushed on, toppings put down or dragged from their trays, the halves guided,
 ##      the trays' badges say what is done, off or still wanted; undo, hold to clear;
 ##   03 the brick oven (SEN-C-483, the owner's SEN-Q-768 plan one): the peel pushed up slides the pizza in (the view
@@ -19,18 +22,20 @@ extends Control
 ##   05 the box (SEN-C-440): the pizza and its slices in the box, the lid closed (a swipe down, or the seal does it), the
 ##      wax seal; then on to the hand-over;
 ##   06 the hand-over: the whole pizza goes to the server once (`pizza_serve`: with the cuts and the box), the server
-##      grades it and pays; the customer reacts and the result card shows the server's grade, parts, coins, item and
-##      Energy back.
+##      grades it and pays; the customer reacts and the result card shows the server's grade, the pizza's name, the
+##      parts, the coins and the tip (no item: SEN-Q-762).
 ## Which steps there are follows the rules' `pizza.steps` (what the server scores): without slicing and boxing the oven
 ## leads straight to the hand-over, as before SEN-C-440.
-## Leaving (C-435 §7–§8, numbers SEN-Q-697): the pause layer (the pause key or Back) brings a baking pizza out (the fire
-## does not stop, SEN-C-483); Start over clears
-## the pizza (no Energy); Leave shop keeps the order and this pizza on the device (SNAPSHOT_DIR) for the next visit; Let
-## customer go is `pizza_drop` (no Energy back, SEN-Q-763; the shift's next customer comes in). Going to the background
-## pauses and saves. A call whose answer was lost reads the save before calling again (an order there is shown, not
-## called twice); a hand-over that failed stays on the S08 card: Retry reads the save first and sends the same pizza
-## again (the order number is the server's guard against paying twice), Later leaves with the pizza kept to be handed
-## over on the next visit.
+## Leaving (C-435 §7–§8, numbers SEN-Q-697; SEN-Q-763): the pause layer (the pause key or Back) brings a baking pizza
+## out (the fire does not stop, SEN-C-483); Start over clears the pizza (no Energy); Leave shop with a shift open asks
+## first, saying the Energy is not given back, and closes the shop (`pizza_close`: this customer and the rest of the
+## shift are gone, those served stay paid); with none open it just leaves. Let customer go is `pizza_drop` (no Energy
+## back; the customer counts in the shift and the next comes in). Going to the background, losing the network or the
+## app dying is no leaving: the shift and this pizza (kept on the device, SNAPSHOT_DIR) are there on the next visit, the
+## order continued from the S09b card. An opening whose answer was lost reads the save before opening again (an order
+## there is shown, not paid twice); a hand-over that failed stays on the S08 card: Retry reads the save first and sends
+## the same pizza again (the order number is the server's guard against paying twice), Later leaves with the pizza kept
+## to be handed over on the next visit.
 ## Everything paid, graded or spent comes from the server's reply; the page never works a grade out. The customer's
 ## patience (SEN-Q-768: only the tip) runs round their face on the ticket for every customer, on the server's clock.
 signal left
@@ -71,15 +76,20 @@ const TURN_NOT_PULL := 30.0
 const OVEN_SPARE_MS := 300
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
 const SERVE_MARGIN_MS := 400
+## SEN-Q-763: the next customer of a shift walks in this long after the last walked out (1–2 s; from the departure,
+## C-485#25); the result card stays this long, with the customer's reaction, before the customer walks out.
+const NEXT_GAP_S := 1.5
+const RESULT_HOLD_S := 2.0
 ## The step title's bubble (P-H6) this far under the top of the step dots, this tall with its tail.
 const TITLE_GAP := 28.0
 const TITLE_H := 38.0
 const SWIPE := 48.0
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
-## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10).
+## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10; opening and closing the shop
+## C-479#11).
 const LINES := {
-	"call": "Call customer", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
+	"open": "Open shop", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
 	"burnt": "Burnt!", "empty": "Add toppings first.",
 	"serve": "Serve", "hand": "Hand it over", "left_half": "Left half", "right_half": "Right half",
 	"hello": "Hi! Here's my order.", "mine": "That's my pizza!",
@@ -91,6 +101,8 @@ const LINES := {
 	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
 	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.", "box_slices": "%d / %d slices",
 	"ready_seal": "Ready to seal", "seal": "Seal the box",
+	"close_ask": "Close the shop?", "close_detail": "Energy won't be refunded.",
+	"close_yes": "Close shop",
 }
 
 var store: RefCounted
@@ -100,11 +112,12 @@ var farm_version := -1
 var rules := {}
 var order := {}
 var work: Shop.Work
-## "counter" (no order, the bell), "order" (the card, Take order), "top", "bake", "cut", "box", "serve", "result",
-## "loading".
+## "counter" (no order: Open shop; or an order kept, its S09b card), "order" (the card, Take order), "top", "bake",
+## "cut", "box", "serve", "result" (the result card, then the customer walking out), "next" (a customer let go walking
+## out, the next of the shift on the way), "summary" (the shift's summary), "loading".
 var step := "loading"
-## Moments of this pizza in ms after the call (server clock): when it went to the oven, the bake (SEN-C-483: {in_ms,
-## out_ms, turns}, {} before it went in), when it went into the box and when the box was sealed.
+## Moments of this pizza in ms after the customer reached the counter (server clock): when it went to the oven, the
+## bake (SEN-C-483: {in_ms, out_ms, turns}, {} before it went in), when it went into the box and when the box was sealed.
 var topped := -1
 var bake := {}
 var sliced := -1
@@ -124,17 +137,22 @@ var _was_flaring := false
 ## A press on the pizza in the oven: the finger's last angle round the pizza (NAN none) and how far it turned it.
 var _turn_from := NAN
 var _turned := 0.0
-## A request is out (the bell, the hand-over, letting go): further presses wait.
+## A request is out (opening, the hand-over, letting go, closing): further presses wait.
 var busy := false
-## The last call or read did not reach the server: the next bell reads the save first (C-435 §2.3).
+## The last opening or read did not reach the server: the next Open shop reads the save first (C-435 §2.3).
 var need_sync := false
 var offline := false
 ## The submission waiting to reach the server (a failure, Later, or a leave while it was out); {} none.
 var pending := {}
 var paused := false
-## Tests replace the clock (ms) and the snapshot directory.
+## Tests replace the clock (ms), the snapshot directory and the shift's pauses.
 var clock := func() -> int: return Time.get_ticks_msec()
 var snapshot_dir := SNAPSHOT_DIR
+var next_gap_s := NEXT_GAP_S
+var result_hold_s := RESULT_HOLD_S
+## The shift's flow (a customer walking in or out, the pause before the next): each turn takes a new number, and one still
+## waiting stops when a newer one has started.
+var _turn := 0
 var server_offset := 0
 ## The tool picked on the bench: {kind, id}.
 var tool := {}
@@ -262,7 +280,6 @@ func back() -> void:
 	if _modal != null:
 		if _modal.has_meta("on_back"): (_modal.get_meta("on_back") as Callable).call()
 		else: close_modal()
-	elif step == "result": leave()
 	else: open_pause()
 
 ## Android Back reaches the AppRouter first (it would pop this page): the page's own Back instead, the page kept
@@ -275,7 +292,7 @@ func is_back_navigation_locked() -> bool:
 ## The farm as last read: the server's clock, then the whole save.
 func now() -> int: return int(clock.call()) + server_offset
 
-## Milliseconds since this customer was called (the server's clock); 0 with no order.
+## Milliseconds since this customer reached the counter (the order's `at`, the server's clock); 0 with no order.
 func now_rel() -> int:
 	return maxi(0, now() - int(order.get("at", now()))) if not order.is_empty() else 0
 
@@ -321,8 +338,8 @@ func save_snapshot() -> void:
 	DirAccess.make_dir_recursive_absolute(snapshot_dir)
 	var f := FileAccess.open(_snapshot_path(), FileAccess.WRITE)
 	if f == null: return
-	f.store_string(JSON.stringify({"order_id": int(order.id), "step": step if step in MAKING else "serve",
-		"work": work.to_dict() if work != null else {}, "topped": topped, "bake": bake, "cuts": cuts, "sliced": sliced,
+	f.store_string(JSON.stringify({"order_id": int(order.id), "no": int(order.get("no", 0)), "name": str(order.get("name", "")),
+		"step": step if step in MAKING else "serve", "work": work.to_dict() if work != null else {}, "topped": topped, "bake": bake, "cuts": cuts, "sliced": sliced,
 		"boxed": boxed, "lid": lid_closed, "sealed": sealed, "pending": pending}))
 	f.close()
 
@@ -333,6 +350,34 @@ func read_snapshot() -> Dictionary:
 
 func clear_snapshot() -> void:
 	if FileAccess.file_exists(_snapshot_path()): DirAccess.remove_absolute(_snapshot_path())
+
+## The shift this device opened, whose summary it still owes (kept beside the snapshot): a shift that ran out while away
+## shows its summary on the next visit here (SEN-C-479; C-478#24).
+func _shift_path() -> String:
+	return snapshot_dir.path_join((parcel_id if parcel_id != "" else "parcel").validate_filename() + ".shift.json")
+
+func expect_summary(shift_id: int) -> void:
+	DirAccess.make_dir_recursive_absolute(snapshot_dir)
+	var f := FileAccess.open(_shift_path(), FileAccess.WRITE)
+	if f == null: return
+	f.store_string(JSON.stringify({"shift": shift_id}))
+	f.close()
+
+func expected_summary() -> int:
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(_shift_path())) if FileAccess.file_exists(_shift_path()) else null
+	return int(raw.get("shift", 0)) if raw is Dictionary else 0
+
+func forget_shift() -> void:
+	if FileAccess.file_exists(_shift_path()): DirAccess.remove_absolute(_shift_path())
+
+## The last shift's summary when it is to be shown: it ended with the order `done_id` (just served or let go here), or it
+## is the one this device opened (it ran out while away, or the page went before its summary). A shift closed by Leave
+## shop has none. {} when none is due.
+func summary_due(done_id := 0) -> Dictionary:
+	var sum := Shop.shift_summary(farm)
+	if sum.is_empty() or str(sum.get("end", "")) == "closed": return {}
+	if done_id > 0 and Array(sum.results).any(func(e): return int(e.get("order_id", 0)) == done_id): return sum
+	return sum if int(sum.id) == expected_summary() else {}
 
 # ---------------------------------------------------------------- entering
 func _begin() -> void:
@@ -346,11 +391,28 @@ func _begin() -> void:
 		return
 	_route(true)
 
-## Where the shift stands after reading the save (C-435 §8.3): an order waiting is continued (a kept hand-over goes
-## straight to the server again); a kept pizza whose order has gone shows how it ended.
+## Where the shift stands after reading the save (C-435 §8.3; SEN-Q-763: back after the background, a lost network or
+## the app dying, the same shift and the same order): a kept pizza whose order has gone shows how it ended (paid: its
+## result, and the shift goes on; run out: Customer left); an order waiting is continued (a kept hand-over goes straight
+## to the server again; a pizza kept, the S09b card; a shift's customer with nothing made yet walks in again); with no
+## order, the summary of a shift that ended while away, or Open shop.
 func _route(entering: bool) -> void:
+	_next_turn()
 	order = Shop.order_of(farm)
 	var snap := read_snapshot()
+	if not snap.is_empty() and int(snap.order_id) != int(order.get("id", 0)):
+		var ended := Shop.settled(farm, int(snap.order_id))
+		clear_snapshot()
+		if str(ended.get("result", "")) == "served" and entering:
+			_show_counter_empty()
+			order = {"id": int(snap.order_id), "no": int(snap.get("no", 0))}
+			show_result(ended, str(snap.get("name", "")))
+			return
+		if str(ended.get("result", "")) == "expired":
+			_show_counter_empty()
+			_show_gone({"id": int(snap.order_id), "no": int(snap.get("no", 0))}, int(ended.get("refund", 0)))
+			return
+		snap = {}
 	if not order.is_empty():
 		# A hand-over kept from before this shift sliced and boxed carries no cuts: it goes back to be cut, not sent.
 		if Shop.slicing(rules) and snap.get("pending") is Dictionary and not snap.pending.has("cuts"): snap.pending = {}
@@ -358,26 +420,16 @@ func _route(entering: bool) -> void:
 		# pizza kept (its bakes as one bake), not sent as it was.
 		if order.has("oven") and snap.get("pending") is Dictionary and not snap.pending.is_empty() and not snap.pending.has("bake"):
 			snap.pending = {}
-		if int(snap.get("order_id", 0)) == int(order.id) and snap.get("pending") is Dictionary and not snap.pending.is_empty():
+		if snap.get("pending") is Dictionary and not snap.pending.is_empty():
 			_restore(snap)
 			_show_serve(true)
 			_submit()
-			return
-		_show_resume(snap if int(snap.get("order_id", 0)) == int(order.id) else {})
+		elif snap.is_empty() and int(order.get("no", 0)) >= 1: _new_customer()
+		else: _show_resume(snap)
 		return
-	if not snap.is_empty():
-		var ended := Shop.settled(farm, int(snap.order_id))
-		clear_snapshot()
-		if str(ended.get("result", "")) == "served" and entering:
-			order = {"id": int(snap.order_id)}
-			_show_counter_empty()
-			show_result(ended)
-			return
-		if str(ended.get("result", "")) == "expired":
-			_show_counter_empty()
-			_show_gone({"id": int(snap.order_id)}, int(ended.get("refund", 0)))
-			return
-	_show_counter_empty()
+	var sum := summary_due()
+	if not sum.is_empty(): show_summary(sum)
+	else: _show_counter_empty()
 
 ## The bake kept on the device: a finished one as it was; one kept by a client from before SEN-C-483 (its bakes) as one
 ## bake from the first in to the last out; one never brought out (the app gone mid-bake) is not kept: it bakes again.
@@ -684,8 +736,10 @@ func energy_float(n: int) -> void:
 	f.play(energy_chip.position + Vector2(energy_chip.size.x * 0.5, energy_chip.size.y + 30))
 
 # ---------------------------------------------------------------- 01 the counter
+## The counter with nobody at it and the shop not open: Open shop with its Energy (SEN-Q-763).
 func _show_counter_empty() -> void:
-	_drop_order_card()
+	_next_turn()
+	_bare_counter()
 	step = "counter"
 	order = {}
 	work = null
@@ -694,21 +748,27 @@ func _show_counter_empty() -> void:
 	_leave_oven()
 	_fresh_finish()
 	pending = {}
-	_show_station("counter")
-	customer.leave()
-	bubble.visible = false
-	_clear_extras()
-	_trays.visible = false
-	heat.visible = false
-	hint.visible = false
-	undo_key.visible = false
+	customer.clear_look()
 	ticket.number = ""
 	_coins.visible = false
 	ticket.visible = true
 	_set_step_dot()
 	steps_view.current = -1
-	set_tools([{"id": "bell", "art": Art.art("bell"), "text": LINES.call, "energy": int(rules.get("open_energy", 0)),
+	set_tools([{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
 		"recommended": true}])
+
+## The counter with the bench's things put away: the order card, the step's extras, the trays, the gauges, the keys.
+## The customer is left as they are.
+func _bare_counter() -> void:
+	_drop_order_card()
+	_clear_extras()
+	_show_station("counter")
+	bubble.visible = false
+	_trays.visible = false
+	heat.visible = false
+	hint.visible = false
+	undo_key.visible = false
+	set_tools([])
 
 ## No cuts, no box yet (a new pizza, or one started over).
 func _fresh_finish() -> void:
@@ -728,35 +788,31 @@ func _clear_extras() -> void:
 	_cutter = null
 	if _trail != null: _trail.visible = false
 
-## The bell (and Next customer): the shift's next customer when the save has one waiting (SEN-C-478: nothing sent, no
-## Energy), else the shop opened, safely (C-435 §2.3). A lost answer is read back before anything is sent again.
-func call_customer() -> void:
+## Open shop (SEN-Q-763): one `pizza_open`, the shift's 40 Energy taken once, its first customer in; short of the
+## Energy, the Energy card and nothing sent. Safe to press again (C-435 §2.3): a lost answer is read back before anything
+## is sent again, and a shift already open (another device, a stale screen) is continued, not paid for twice.
+func open_shop() -> void:
 	if busy: return
-	if not need_sync and not Shop.order_of(farm).is_empty() and Shop.order_of(farm).get("id") != order.get("id"):
-		_close_result()
-		_new_customer()
-		return
 	busy = true
-	if tools.has("bell"): tools.bell.text = "…"
+	if tools.has("open"): tools.open.text = "…"
 	var r := {}
 	if need_sync:
 		r = await read_farm()
 		if not is_inside_tree(): return
 		if lost(r):
-			_call_lost()
+			_open_lost()
 			return
 		need_sync = false
 		if not Shop.order_of(farm).is_empty() or not read_snapshot().is_empty():
 			# An order still open, or a pizza kept from before an offline entry: routed as on entering.
 			busy = false
-			_close_result()
 			_route(true)
 			return
 	var e := energy_now()
 	var cost := int(rules.get("open_energy", 0))
 	if not e.is_empty() and int(e.value) < cost:
 		busy = false
-		_bell_text()
+		_open_text()
 		open_energy_card(cost)
 		return
 	for attempt in 2:
@@ -764,38 +820,48 @@ func call_customer() -> void:
 		if not is_inside_tree(): return
 		if str(r.get("code", "")) != "VERSION_CONFLICT" or not Shop.order_of(farm).is_empty(): break
 	busy = false
-	_bell_text()
+	_open_text()
 	if r.get("ok", false):
 		energy_float(-cost)
-		_close_result()
+		expect_summary(int(Shop.shift_of(farm).get("id", 0)))
 		_new_customer()
 		return
 	if lost(r):
-		_call_lost()
+		_open_lost()
 		return
 	match str(r.get("code", "")):
 		"NO_ENERGY": open_energy_card(cost)
-		"SHIFT_OPEN", "ORDER_OPEN", "VERSION_CONFLICT":
-			_close_result()
-			_route(false)
+		"SHIFT_OPEN", "ORDER_OPEN", "VERSION_CONFLICT": _route(false)
 		"CONDITION_NOT_MET": _toast_line(LINES.level % int(r.get("detail", {}).get("min_level", rules.get("min_level", 2))))
 		_: _toast_line(LINES.failed)
 
-func _call_lost() -> void:
+func _open_lost() -> void:
 	busy = false
 	need_sync = true
-	_bell_text()
+	_open_text()
 	_toast_line(LINES.offline)
 
-func _bell_text() -> void:
-	if tools.has("bell"): tools.bell.text = LINES.call
+func _open_text() -> void:
+	if tools.has("open"): tools.open.text = LINES.open
 
-## A new customer: in through the door, then their order (S01).
+## A new turn of the shift's flow; the ones before it stop where they wait.
+func _next_turn() -> int:
+	_turn += 1
+	return _turn
+
+func _current(turn: int) -> bool:
+	return is_inside_tree() and turn == _turn
+
+## The shift's customer waiting in the save walks in through the door; once at the counter, their order (S01). The
+## result card of the last one, if still up, goes as they come.
 func _new_customer() -> void:
+	var turn := _next_turn()
 	order = Shop.order_of(farm)
 	if order.is_empty():
 		_show_counter_empty()
 		return
+	_close_result()
+	_bare_counter()
 	work = null
 	topped = -1
 	bake = {}
@@ -803,18 +869,41 @@ func _new_customer() -> void:
 	_fresh_finish()
 	pending = {}
 	step = "order"
-	_show_station("counter")
 	ticket.number = ""
 	_coins.visible = false
 	ticket.visible = true
 	_set_step_dot()
-	set_tools([])
 	customer.show_look(int(order.get("look_seed", 0)))
-	customer.walk_in()
-	_bubble_wait(true)
-	await get_tree().create_timer(Customer.WALK_S).timeout
-	if not is_inside_tree() or step != "order": return
-	_show_order()
+	var arriving_id := int(order.id)
+	if await customer.walk_in() and _current(turn) and step == "order" and Shop.order_of(farm).get("id") == arriving_id:
+		_show_order()
+
+## After a customer (SEN-Q-763): served (the result card up for `hold_s` with their reaction) or let go, they walk out;
+## the shift's next customer walks in `next_gap_s` after they are out of the door (C-485#25: counted from the departure),
+## or after the last one of the shift its summary; Open shop when neither (an order from before the shifts). Waits while
+## the pause layer is up. `done_id` is the order just ended.
+func _advance(hold_s: float, done_id: int) -> void:
+	var turn := _next_turn()
+	if hold_s > 0.0:
+		await get_tree().create_timer(hold_s).timeout
+		if not await _unpaused(turn): return
+	bubble.visible = false
+	await customer.leave()
+	if not await _unpaused(turn): return
+	if not Shop.order_of(farm).is_empty():
+		await get_tree().create_timer(next_gap_s).timeout
+		if not await _unpaused(turn): return
+		_new_customer()
+		return
+	_close_result()
+	var sum := summary_due(done_id)
+	if not sum.is_empty(): show_summary(sum)
+	else: _show_counter_empty()
+
+## Holds the flow while the pause layer is up; false when this turn is over (a newer one, the page gone).
+func _unpaused(turn: int) -> bool:
+	while _current(turn) and paused: await get_tree().process_frame
+	return _current(turn)
 
 func _bubble_wait(on: bool) -> void:
 	bubble.visible = true
@@ -1181,7 +1270,7 @@ func ask_clear() -> void:
 
 func _tool_pressed(id: String) -> void:
 	match id:
-		"bell": call_customer()
+		"open": open_shop()
 		"take": _take_order()
 		"tool": pass
 		"bake":
@@ -1750,7 +1839,7 @@ func _settle_reply(r: Dictionary, id: int) -> void:
 		"served":
 			pending = {}
 			clear_snapshot()
-			show_result(ended)
+			show_result(ended, str(order.get("name", "")))
 			return
 		"expired": text = LINES.gone
 		"dropped": text = LINES.settled
@@ -1814,8 +1903,9 @@ func _notice(text: String, refund: int) -> void:
 	_open_sheet(card, false)
 
 # ---------------------------------------------------------------- the result (S07)
-## The server's settlement: the customer's reaction and line, the result card, the coins into their capsule.
-func show_result(last: Dictionary) -> void:
+## The server's settlement: the customer's reaction and line, the result card (with the pizza's name `dish`), the coins
+## into their capsule; then the customer walks out and the shift goes on by itself.
+func show_result(last: Dictionary, dish := "") -> void:
 	step = "result"
 	_set_step_dot()
 	set_tools([])
@@ -1829,24 +1919,39 @@ func show_result(last: Dictionary) -> void:
 	_coins.visible = true
 	_layout()
 	if int(last.get("energy", 0)) > 0: energy_float(int(last.energy))
-	# Next customer: the shift's next one is already waiting (no Energy), or the shop opens again.
-	var cost := 0 if not Shop.order_of(farm).is_empty() else int(rules.get("open_energy", 0))
-	var card := Cards.ResultCard.new(size.x - 24.0, last, cost)
-	card.next_pressed.connect(call_customer)
-	card.done_pressed.connect(leave)
+	var card := Cards.ResultCard.new(size.x - 24.0, last, dish)
+	card.set_meta("on_back", open_pause)
 	_open_sheet(card, true)
-	card.set_meta("on_back", leave)
 	var roll := create_tween()
 	roll.tween_interval(0.6)
 	roll.tween_callback(func():
 		UiMotion.roll(_coins.label(), float(coins - int(last.get("coins", 0))), float(coins), "%d", _coins))
+	_advance(result_hold_s, int(last.get("order_id", 0)))
 
 func _close_result() -> void:
-	if _modal != null and _modal.find_child("ResultCard", true, false) != null: close_modal()
+	if _result_up(): close_modal()
+
+func _result_up() -> bool:
+	return _modal != null and _modal.find_child("ResultCard", true, false) != null
+
+## The shift's summary (SEN-Q-763 #4) over the empty counter: every customer's end, the coins and the tips; OK, then Open
+## shop. Shown once: the shift is forgotten here.
+func show_summary(sum: Dictionary) -> void:
+	_show_counter_empty()
+	forget_shift()
+	step = "summary"
+	set_tools([])
+	var card := Cards.ShiftCard.new(size.x - 24.0, sum)
+	var done := func():
+		close_modal()
+		_show_counter_empty()
+	card.ok_pressed.connect(done)
+	card.set_meta("on_back", done)
+	_open_sheet(card, true)
 
 # ---------------------------------------------------------------- pausing and leaving (C-435 §8)
 func open_pause() -> void:
-	if paused or step == "loading" or _modal != null and _modal.name == "SheetLayer": return
+	if paused or step == "loading" or _modal != null and _modal.name == "SheetLayer" and not _result_up(): return
 	close_modal()
 	paused = true
 	# The fire does not stop for the pause (the server's clock runs on): a baking pizza comes out now.
@@ -1865,10 +1970,10 @@ func open_pause() -> void:
 		keys.append(again)
 	var leave_key := UiCommandButton.new(LINES.leave, UiCommandButton.Kind.SECONDARY)
 	leave_key.name = "Leave"
-	leave_key.activated.connect(leave)
+	leave_key.activated.connect(ask_leave.bind(true))
 	keys.append(leave_key)
 	for k in keys: panel.body.add_child(k)
-	if not order.is_empty() and pending.is_empty() and step != "result":
+	if not order.is_empty() and pending.is_empty() and not step in ["result", "next"]:
 		var let := LinkButton.new()
 		let.name = "LetGo"
 		let.text = LINES.let_go
@@ -1906,9 +2011,9 @@ func ask_restart() -> void:
 		_show_top(), false)
 
 ## Let customer go (C-435 §8.1; SEN-Q-763: no Energy back, the customer counts in the shift): asked first (PM's copy on
-## C-439#15: no line about the Energy), then `pizza_drop` and the shift's next customer (the empty counter after the
-## last, or for an order from before the shift). Cancel goes back to where it was asked (the pause layer, or the
-## continue card).
+## C-439#15: no line about the Energy), then `pizza_drop`; the customer walks out and the shift goes on (the next
+## customer, or the summary after the last; Open shop for an order from before the shifts). Cancel goes back to where it
+## was asked (the pause layer, or the continue card).
 func ask_let_go(from_pause := true) -> void:
 	_ask(LINES.let_go_ask, "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
 		if yes: _let_go()
@@ -1932,10 +2037,56 @@ func _let_go() -> void:
 		return
 	paused = false
 	clear_snapshot()
-	if Shop.order_of(farm).is_empty(): _show_counter_empty()
-	else: _new_customer()
+	# Out from the bench to the counter, the customer there, then out of the door.
+	bake = {}
+	_leave_oven()
+	_bare_counter()
+	step = "next"
+	_set_step_dot()
+	customer.show_look(int(order.get("look_seed", 0)))
+	customer.stand()
+	_advance(0.0, id)
 
-## Leave shop (and Done, Later): the order and this pizza stay (on the server and in the snapshot) for the next visit.
+## Leave shop (the pause layer's, or Back on a kept order's card; SEN-Q-763): with a shift open, asked first (the Energy
+## is not given back), then the shop closed; Cancel goes back where it was asked. With none open (nothing paid for), it
+## just leaves: an order from before the shifts stays for the next visit.
+func ask_leave(from_pause := true) -> void:
+	if Shop.shift_of(farm).is_empty():
+		leave()
+		return
+	_ask(LINES.close_ask, LINES.close_detail, LINES.close_yes, LINES.cancel, func(yes: bool):
+		paused = false
+		if yes: close_shop()
+		elif from_pause: open_pause()
+		else: _route(false))
+
+## Closing the shop (`pizza_close`): this customer and the rest of the shift are gone, the Energy stays spent, those
+## served stay paid; then the page goes. A shift already closed (another device, the order run out) just leaves. Not
+## heard: nothing closed, back on the pause layer.
+func close_shop() -> void:
+	if busy: return
+	busy = true
+	var r := {}
+	for attempt in 2:
+		var sh := Shop.shift_of(farm)
+		if sh.is_empty(): break
+		r = await send([{"type": "pizza_close", "shift_id": int(sh.id)}])
+		if not is_inside_tree(): return
+		if str(r.get("code", "")) != "VERSION_CONFLICT": break
+	busy = false
+	if not Shop.shift_of(farm).is_empty() and not r.get("ok", false):
+		_toast_line(LINES.offline if lost(r) else LINES.failed)
+		if step == "counter" and not order.is_empty(): _route(false)
+		else: open_pause()
+		return
+	_next_turn()
+	clear_snapshot()
+	forget_shift()
+	pending = {}
+	leave()
+
+## Leave the page (Later, an empty counter, Back on a kept order's card): the order and this pizza stay (on the server
+## and in the snapshot) for the next visit.
 func leave() -> void:
 	save_snapshot()
 	close_modal()
@@ -1973,7 +2124,7 @@ func _show_resume(snap: Dictionary) -> void:
 	veil.add_child(card)
 	card.position = Vector2(12, steps_view.position.y + 24)
 	_open_modal(veil)
-	veil.set_meta("on_back", leave)
+	veil.set_meta("on_back", ask_leave.bind(false))
 
 ## The order ran out while away (the server let the customer go; a refund only for an order from before SEN-C-478):
 ## Customer left, OK.
@@ -1982,7 +2133,9 @@ func _show_gone(gone_order: Dictionary, refund: int) -> void:
 	var card := Cards.ResumeCard.new(gone_order, 0, step_list().size(), size.x - 24.0, true)
 	card.ok_pressed.connect(func():
 		close_modal()
-		_show_counter_empty())
+		var sum := summary_due(int(gone_order.get("id", 0)))
+		if not sum.is_empty(): show_summary(sum)
+		else: _show_counter_empty())
 	var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.5))
 	veil.add_child(card)
 	card.position = Vector2(12, steps_view.position.y + 24)
@@ -2086,7 +2239,7 @@ func open_energy_card(need: int) -> void:
 	var view := {"energy": energy_now(), "bag": {"slots": []}, "coins": int(farm.get("coins", 0)),
 		"rest": {"used": 0, "limit": 1, "resets_in": 0, "amount": int(ParcelFarm.rules().get("energy", {}).get("rest_amount", 60))}}
 	view.energy.regen_ms = int(ParcelFarm.rules().get("energy", {}).get("regen_ms", 240000))
-	var facts := P0Logic.energy_card(view, need, LINES.call, false)
+	var facts := P0Logic.energy_card(view, need, LINES.open, false)
 	for t: Dictionary in facts.tiles: t.icon = P0Logic.icon(str(t.icon))
 	var card := UiEnergyCard.card(facts)
 	card.name = "EnergyCard"

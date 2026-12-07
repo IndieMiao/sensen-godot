@@ -145,6 +145,25 @@ static func last_of(farm: Dictionary) -> Dictionary:
 	var l = state_of(farm).get("last")
 	return l if l is Dictionary and int(l.get("order_id", 0)) >= 1 else {}
 
+## The last shift's summary (`pizza.last_shift`, SEN-C-478) for the shift's summary card (SEN-C-479), {} when none:
+## its end (done, closed, expired), its coins (tips in them) and tips, and each customer's end in the order they came
+## ({no, order_id, result: served | dropped | expired, tier, coins, tip}). A shift ended by an order running out lists
+## that customer too, from `pizza.last`: the server's summary leaves them out (C-478#24).
+static func shift_summary(farm: Dictionary) -> Dictionary:
+	var s = state_of(farm).get("last_shift")
+	if not s is Dictionary or int(s.get("id", 0)) < 1: return {}
+	var out: Dictionary = s.duplicate(true)
+	var rows: Array = Array(out.get("results", [])).filter(func(e): return e is Dictionary)
+	var l := last_of(farm)
+	if str(out.get("end", "")) == "expired" and str(l.get("result", "")) == "expired" and int(l.get("no", 0)) >= 1 \
+			and not rows.any(func(e): return int(e.get("order_id", 0)) == int(l.order_id)):
+		rows.append({"no": int(l.no), "order_id": int(l.order_id), "result": "expired"})
+	rows.sort_custom(func(a, b): return int(a.get("no", 0)) < int(b.get("no", 0)))
+	out.results = rows
+	out.coins = int(out.get("coins", 0))
+	out.tip = int(out.get("tip", 0))
+	return out
+
 ## The settlement of order `id` when the save already has it (a lost reply, a retry, a stale screen: SEN-C-437 §给客户端),
 ## else {}: no order open any more and `last` is this order.
 static func settled(farm: Dictionary, id: int) -> Dictionary:
