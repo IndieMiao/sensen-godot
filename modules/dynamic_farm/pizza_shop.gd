@@ -6,7 +6,8 @@ extends RefCounted
 ##   - the order the server generated (`farm.pizza.order`): what each half wants (the customer says it, SEN-C-480's
 ##     pizza_talk.gd);
 ##   - Work (pizza_work.gd): the pizza being made on this device and the cells and points SEN-C-437 judges;
-##   - the trays on the bench: every ingredient the player has, never what the order asks for (SEN-C-480, GEN-008);
+##   - the trays on the bench: every ingredient the player has, never what the order asks for (SEN-C-480, GEN-008); nothing
+##     on them says how far the pizza has got (SEN-C-481, GEN-009; the grade is the server's, C-435 §1.5);
 ##   - slicing and boxing (SEN-C-440): the order's lines a cut snaps onto, a swipe read as a cut, the cuts counted as the
 ##     server counts them;
 ##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`).
