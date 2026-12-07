@@ -1,11 +1,12 @@
 extends SceneTree
 ## C-439 / C-440 end to end on this checkout's own server (server/tools/dynamicfarm_qa_server.ts, memory stores): the
-## pizza shift page driven headless through the real remote store, so every call, refusal and grade is SEN-C-437's code.
-## A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control port; then four customers (the
-## server's three teaching orders and one more), each pizza baked, cut and boxed: one made to the order, one made wrong
-## (no cheese, one bake short), one half and half made right, one made right but cut a slice pair short; a fifth let go.
-## Checks the Energy and coins against the save and the grades and the slices part against each other; the wrong slice
-## count at most Great (SEN-Q-741).
+## pizza shift page driven headless through the real remote store, so every opening, refusal and grade is SEN-C-437's
+## code as SEN-C-478 changed it. A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control
+## port; the bell opens the shop for 40 Energy and the shift's five come one after another (the server's three teaching
+## orders and two more), each pizza baked, cut and boxed: one made to the order (one bake), one made wrong (no cheese, a
+## bake over), one half and half made right, one made right but cut a slice pair short; the fifth let go, which closes
+## the shift. Checks the Energy (40 once, nothing back) and coins against the save and the grades and the slices part
+## against each other; the wrong slice count at most Great (SEN-Q-741).
 ## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -47,7 +48,7 @@ func _brush(page: Control, h: String) -> void:
 		page.bench_release(_at(page, x1, y))
 		y += 0.1
 
-## The pizza the order asks for (`right`), or one made wrong: no cheese anywhere and a bake short.
+## The pizza the order asks for (`right`), or one made wrong: no cheese anywhere (and a bake over, see _serve_one).
 func _make(page: Control, right: bool) -> void:
 	var o: Dictionary = page.order
 	var r: Dictionary = page.rules
@@ -70,11 +71,13 @@ func _make(page: Control, right: bool) -> void:
 				page.bench_press(_at(page, x, y))
 				page.bench_release(_at(page, x, y))
 			row += 1
+		var pinches := int(r.amounts.get(Shop.season_amount(r, o), [1, 1])[0])
 		for id in w.season:
 			page.pick_tool("season", str(id))
 			var x := -0.4 if h == "L" else 0.4
-			page.bench_press(_at(page, x, 0.6))
-			page.bench_release(_at(page, x, 0.6))
+			for k in pinches:
+				page.bench_press(_at(page, x, 0.6 - 0.15 * k))
+				page.bench_release(_at(page, x, 0.6 - 0.15 * k))
 
 ## A swipe across the pizza along `deg` (the dough's degrees).
 func _swipe(page: Control, deg: float) -> void:
@@ -108,7 +111,7 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await _frames(2)
 	page._tool_pressed("bake")
 	await _frames(3)
-	var n: int = int(page.order.bake) if right else maxi(1, int(page.order.bake) - 1)
+	var n: int = Shop.bakes_wanted(page.order) + (0 if right else 1)
 	for i in n:
 		page.start_bake()
 		await _wait(page.bake_time() / 1000.0 + 0.3)
@@ -155,11 +158,14 @@ func _run() -> void:
 	print("FIRST order ", page.farm.pizza.get("last"))
 	_check(first.get("result") == "served" and first.get("tier") == "perfect", "the first teaching order made to the order: Perfect (%s, %s)" % [first.get("tier"), first.get("score")])
 	_check(int(page.farm.coins) == coins0 + int(first.coins), "the coins are the server's: +%d" % int(first.coins))
-	_check(page.energy_now().value == energy0 - 8 + int(first.get("energy", 0)), "8 Energy for the call, %d back" % int(first.get("energy", 0)))
+	_check(page.energy_now().value == energy0 - 40 and int(first.get("energy", -1)) == 0 and not first.has("item"),
+		"40 Energy to open the shop, nothing back, no item")
+	_check(int(first.get("no", 0)) == 1 and int(first.get("served_ms", 0)) > 0 and int(Shop.order_of(page.farm).get("no", 0)) == 2,
+		"#1 of the shift, its time kept; #2 waiting")
 	var second := await _serve_one(page, false)
 	print("SECOND order ", page.farm.pizza.get("last"))
 	_check(second.get("result") == "served" and int(second.score) < int(first.score) and second.tier != "perfect",
-		"the second made wrong (no cheese, a bake short): a lower grade (%s, %s)" % [second.get("tier"), second.get("score")])
+		"the second made wrong (no cheese, a bake over): a lower grade (%s, %s)" % [second.get("tier"), second.get("score")])
 	var third := await _serve_one(page, true)
 	print("THIRD order ", page.farm.pizza.get("last"))
 	_check(third.get("result") == "served" and third.get("tier") == "perfect", "the half and half made right: Perfect (%s, %s)" % [third.get("tier"), third.get("score")])
@@ -175,6 +181,10 @@ func _run() -> void:
 	await _wait(1.5)
 	var before: int = page.energy_now().value
 	await page._let_go()
-	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before + 4, "a fifth let go: 4 Energy back")
+	var sum: Dictionary = Shop.state_of(page.farm).get("last_shift", {})
+	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before, "the fifth let go: no Energy back")
+	_check(Shop.shift_of(page.farm).is_empty() and Shop.order_of(page.farm).is_empty() and str(sum.get("end", "")) == "done"
+		and Array(sum.get("results", [])).size() == 5 and page.step == "counter", "five done: the shift closed with its summary, the bell again")
+	_check(int(page.farm.coins) == coins0 + int(sum.get("coins", -1)), "the summary's coins are the coins paid")
 	print("PIZZA_SHIFT_E2E checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

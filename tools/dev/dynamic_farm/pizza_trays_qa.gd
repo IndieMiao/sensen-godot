@@ -2,8 +2,9 @@ extends Control
 ## Emulator QA entry for the pizza bench's trays (SEN-C-449): one key opens the pizza shift (pizza_shift.tscn) through
 ## AppRouter on a stand-in for the server's pizza commands whose bell always brings the order asking for the most trays
 ## the rules allow (a veteran's, 11: cream, three toppings and both seasonings on one half, three other toppings on the
-## other), so the row too wide for the screen can be looked at, slid and dragged from with real touches. Only the call
-## and letting the customer go are answered; the grade is never worked out here. No map, server, account or network.
+## other), so the row too wide for the screen can be looked at, slid and dragged from with real touches. Only opening the
+## shop (SEN-C-478's pizza_open) and letting the customer go are answered; the grade is never worked out here. No map,
+## server, account or network.
 ## Staged only by tools/dev/dynamic_farm/gather_qa_apk.sh with GATHER_QA_ENTRY=pizzatrays; never the main scene of a
 ## delivered package.
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
@@ -18,8 +19,8 @@ class StandIn extends RefCounted:
 	var version := 1
 	func _init() -> void:
 		farm = {"v": 1, "level": 3, "coins": 100, "bag": {}, "energy": {"value": 100, "at": _now(), "rested_on": null},
-			"pizza": {"seq": 0, "order": null, "served": 50, "perfect_streak": 0, "recent": [], "first_perfect": true,
-				"day": {"key": null, "drops": 0, "critic": 0}, "last": null, "sig": 0}}
+			"pizza": {"seq": 0, "order": null, "served": 50, "perfect_streak": 0, "recent": [],
+				"day": {"key": null, "critic": 0}, "last": null, "sig": 0}}
 	func _now() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 	func _reply(ok: bool, code := "") -> Dictionary:
 		return {"ok": ok, "code": code, "index": 0, "farm": farm.duplicate(true), "farm_version": version, "server_time": _now()}
@@ -30,9 +31,9 @@ class StandIn extends RefCounted:
 		var c: Dictionary = commands[0]
 		var p: Dictionary = farm.pizza
 		match str(c.get("type", "")):
-			"pizza_call":
-				if p.order != null: return _reply(false, "ORDER_OPEN")
-				farm.energy.value = int(farm.energy.value) - 8
+			"pizza_open":
+				if p.order != null: return _reply(false, "SHIFT_OPEN")
+				farm.energy.value = int(farm.energy.value) - 40
 				p.seq = int(p.seq) + 1
 				var o: Dictionary = MOST_TRAYS.duplicate(true)
 				o.id = p.seq

@@ -95,7 +95,7 @@ class OrderCard extends Control:
 			h.add_child(l)
 		var chips := HBoxContainer.new()
 		col.add_child(chips)
-		var bakes := Art.pill(Shop.bakes_text(int(order.get("bake", 2))), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
+		var bakes := Art.pill(Shop.bakes_text(Shop.bakes_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
 		bakes.name = "Bakes"
 		chips.add_child(bakes)
 		if Shop.slicing(r):
@@ -160,8 +160,8 @@ class Sheet extends PanelContainer:
 		add_child(body)
 
 ## The result card (S07): the server's grade, each part's result (two to a row past four), the coins and the tip apart, the
-## item and the Energy back, then Next customer (a call, with its Energy) and Done. Only what the server returned in
-## `pizza.last`.
+## item and the Energy back, then Next customer (the next of the shift, or the shop opened again with its Energy,
+## SEN-C-478: the chip only when it costs) and Done. Only what the server returned in `pizza.last`.
 class ResultCard extends Sheet:
 	signal next_pressed
 	signal done_pressed
@@ -234,7 +234,9 @@ class ResultCard extends Sheet:
 		next.activated.connect(func(): next_pressed.emit())
 		next.unavailable_pressed.connect(func(_r): next_pressed.emit())
 		keys.add_child(next)
-		# The call's Energy beside the words (R-5: Next customer ⚡8), the key's label moved left to make room.
+		# The call's Energy beside the words (R-5: Next customer ⚡8), the key's label moved left to make room; none for the
+		# next customer of a shift already paid for.
+		if call_energy <= 0: return
 		next.label = LINES.next + "        "
 		var cost := Art.energy_chip(call_energy)
 		next.add_child(cost)

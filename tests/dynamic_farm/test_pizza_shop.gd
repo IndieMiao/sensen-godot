@@ -4,13 +4,14 @@ extends SceneTree
 ## SEN-C-437 defines them, the paint and pieces adding up to the grids and points the server takes (undo and a snapshot
 ## round trip give the same), the order worded for the card, the badges, the half guide, the trays, the guide lines and a
 ## swipe read as a cut the way the server counts cuts, the submission's shape and timings, and reading a settled order
-## back from the save.
+## back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
+## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 var checks := 0
 var failures := 0
 
-## SEN-C-437's third teaching order (dynamic_farm.json pizza.tutorial[2]): left cheese and pepperoni, right sauce only.
+## An order from before SEN-C-478 (it says its bakes): left cheese and pepperoni, right sauce only.
 const HALF_HALF := {"id": 3, "at": 1000, "look_seed": 7, "personality": "easygoing", "critic": false, "vague": false, "asked": false,
 	"split": true, "halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
 		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
@@ -46,8 +47,10 @@ func _brush(w: Work, kind: String, code: int, h: String) -> void:
 
 func _run() -> void:
 	var r := Shop.rules()
-	_check(r.call_energy == 8 and r.drop_refund == 4 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2,
-		"the rules' numbers as SEN-Q-697 set them (8 Energy, 4 back, 24 hours, 4 s a bake, farm Lv2)")
+	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2
+		and not r.has("call_energy") and not r.has("drop_refund"),
+		"the rules' numbers (SEN-Q-763: 40 Energy opens a shift of 5; 24 hours, 4 s a bake, farm Lv2)")
+	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
 	_check(Shop.slicing(r) and Shop.boxing(r) and Shop.min_serve_ms(r, 2) == 18000 and Shop.min_serve_ms(r, 1) == 14000,
@@ -168,6 +171,21 @@ func _run() -> void:
 	_brush(work, "cheese", 0, "R")
 	b = Shop.badges(r, HALF_HALF, work, trays)
 	_check(b[1].state == "off", "cheese on the half without it is off")
+	# SEN-C-478 (T-01): a seasoning counts its pinches as a topping counts its pieces (a few: 2–3); one from before takes one.
+	var herbs := HALF_HALF.duplicate(true)
+	herbs.erase("bake")
+	herbs.halves.L.season = ["herbs"]
+	var pinch := [{"kind": "season", "id": "herbs"}]
+	var seasoned := Work.new(2)
+	seasoned.place("herbs", -0.5, 0.2, 0.0, "season")
+	var hb: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
+	var old_hb: Dictionary = Shop.badges(r, HALF_HALF.merged({"halves": herbs.halves}, true), seasoned, pinch)[0]
+	seasoned.place("herbs", -0.5, 0.4, 0.0, "season")
+	var hb2: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
+	for k in 2: seasoned.place("herbs", -0.4, -0.2 - 0.2 * k, 0.0, "season")
+	var hb4: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
+	_check(hb.state == "doing" and hb.count == 1 and hb.target == 2 and hb2.state == "done" and hb2.count == 2 and hb4.state == "off"
+		and hb4.count == 4 and old_hb.state == "done", "herbs: one pinch of two, two done, four too many (counted as four); one is enough before")
 	var guide := Work.new(2)
 	_check(Shop.halves_for(r, HALF_HALF, guide, "cheese", "mozzarella") == ["L"] and Shop.halves_for(r, HALF_HALF, guide, "sauce", "tomato") == []
 		and Shop.halves_for(r, HALF_HALF, guide, "topping", "pepperoni") == ["L"], "the half guide: cheese and pepperoni left, sauce both")
@@ -200,7 +218,15 @@ func _run() -> void:
 	_check(sub.box == {"slices": 2, "sealed": false} and sub.t == {"topped": 4200, "sliced": 13450, "boxed": 13450, "served": 13450},
 		"the moments never go back (a clock off by a little keeps the server's order): sliced, boxed and served after the last bake")
 	_check(Shop.doneness(HALF_HALF, 1) == "raw" and Shop.doneness(HALF_HALF, 2) == "right" and Shop.doneness(HALF_HALF, 3) == "over"
-		and Shop.doneness(HALF_HALF, 4) == "burnt", "bakes against the order: raw, right, over, burnt")
+		and Shop.doneness(HALF_HALF, 4) == "burnt", "bakes against an order from before that asks for two: raw, right, over, burnt")
+	var fresh := HALF_HALF.duplicate(true)
+	fresh.erase("bake")
+	_check(Shop.bakes_wanted(fresh) == 1 and Shop.bakes_wanted(HALF_HALF) == 2 and Shop.doneness(fresh, 1) == "right"
+		and Shop.doneness(fresh, 2) == "over" and Shop.doneness(fresh, 3) == "burnt",
+		"SEN-C-478: an order asking for no bakes: one is right, two over, three burnt")
+	var shift_farm := {"pizza": {"order": fresh, "shift": {"id": 1, "size": 5, "results": []}}}
+	_check(Shop.shift_of(shift_farm).id == 1 and Shop.shift_of({}).is_empty() and Shop.shift_of({"pizza": {"shift": null}}).is_empty(),
+		"the shift open read from the save")
 	var farm := {"pizza": {"order": HALF_HALF.duplicate(true), "last": {"order_id": 2, "result": "served"}}}
 	_check(Shop.order_of(farm).id == 3 and Shop.settled(farm, 3).is_empty(), "an order still open is not settled")
 	farm.pizza.order = null
