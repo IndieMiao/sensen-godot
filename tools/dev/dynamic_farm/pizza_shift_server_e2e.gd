@@ -87,7 +87,14 @@ func _swipe(page: Control, deg: float) -> void:
 	page.bench_drag(_at(page, 0.0, 0.0))
 	page.bench_release(_at(page, d.x, d.y))
 
-## Cut along the order's guide lines (all, or one fewer: a slice pair short), box it, seal it.
+## A finger from `from` to `to` (screen) on the bench.
+func _drag(page: Control, from: Vector2, to: Vector2) -> void:
+	page.bench_press(from)
+	for k in range(1, 7): page.bench_drag(from.lerp(to, k / 6.0))
+	page.bench_release(to)
+
+## Cut along the order's guide lines (all, or one fewer: a slice pair short), box it: the pizza dragged into the box
+## (C-482), which closes and seals it.
 func _cut_and_box(page: Control, slices_right: bool) -> void:
 	if page.tools.has("slice"):
 		page._tool_pressed("slice")
@@ -98,7 +105,7 @@ func _cut_and_box(page: Control, slices_right: bool) -> void:
 	if page.tools.has("box_it"):
 		page._tool_pressed("box_it")
 		await _frames(3)
-		page.seal_box()
+		_drag(page, _at(page, 0.0, 0.0), page._dough.get_parent().get_global_transform_with_canvas().origin)
 		await _wait(1.3)
 	elif page.tools.has("serve"): page._tool_pressed("serve")
 	await _frames(3)
@@ -123,7 +130,8 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 		page.start_bake()
 		await _wait(page.bake_time() / 1000.0 + 0.3)
 	await _cut_and_box(page, slices_right)
-	await page.hand_over()
+	# The hand-over (C-482): the box on the counter dragged to the customer.
+	_drag(page, page._box.get_global_transform_with_canvas().origin, page._customer_rect().get_center())
 	var until := Time.get_ticks_msec() + 30000
 	while page.step != "result" and Time.get_ticks_msec() < until: await process_frame
 	return Shop.last_of(page.farm)

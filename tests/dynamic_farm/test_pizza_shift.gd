@@ -12,8 +12,11 @@ extends SceneTree
 ## shift; the order card (with its slices); taking the order; brushing, putting toppings, the badges and the
 ## half guide; leaving mid-pizza and continuing it with the same pizza; the app dying mid-pizza and coming back to the
 ## same shift and order; two bakes of the rules' time; the cutting board
-## (the goal, swipes that are and are not cuts, snapping onto the guide lines, undo, past the order); the box (the lid,
-## undo, the seal, leaving and continuing at the box, on to the counter); the hand-over's submission (grids, points,
+## (the goal, swipes that are and are not cuts, snapping onto the guide lines, undo, past the order; C-482: a zigzag is one
+## straight cut from its two ends, previewed as the line then drawn and counted); the box (C-482: no Seal the box, the
+## pizza dragged into the box packs it and the lid closes by itself, a drop beside it goes back, leaving and continuing
+## at the box, on to the counter); the hand-over (C-482: no Hand it over, the box dragged to the customer, a drop
+## elsewhere goes back, handed over once); its submission (grids, points,
 ## bake times, cuts, the box, moments in the server's order, sent once past the shortest time); the result from the
 ## save (with the slices and box rows, the pizza's name, a tip its own item beside the coins, no item, no Energy back,
 ## no keys); letting the customer go (no Energy back, the next customer in); a failed hand-over kept and retried (paid
@@ -232,16 +235,42 @@ func _swipe(page: Control, deg: float, off := 0.0, from := 1.3) -> void:
 		page.bench_drag(_at(page, p.x, p.y))
 	page.bench_release(_at(page, b.x, b.y))
 
-## The cutting board and the box: cuts along `lines`, Box it up, Seal the box, on to the counter.
-func _cut_and_box(page: Control, lines: Array) -> void:
+## A finger along `points` (screen) on the bench: pressed at the first, dragged through the rest, let go at the last.
+func _path(page: Control, points: Array) -> void:
+	page.bench_press(points[0])
+	for at in points.slice(1): page.bench_drag(at)
+	page.bench_release(points[points.size() - 1])
+
+## The middle of the open box (its PizzaSocket) and of the box on the counter, on the screen.
+func _box_middle(page: Control) -> Vector2:
+	return page._dough.get_parent().get_global_transform_with_canvas().origin
+
+func _counter_box(page: Control) -> Vector2:
+	return page._box.get_global_transform_with_canvas().origin
+
+## The cutting board and the box: cuts along `lines`, Box it up, the pizza dragged into the box, on to the counter. With
+## a `label` (a page of a phone's or a tablet's size) the pizza waiting by the box is checked whole on the screen, under
+## the box, with the arrow from it into the box.
+func _cut_and_box(page: Control, lines: Array, label := "") -> void:
 	page._tool_pressed("slice")
 	await _frames(3)
 	for deg in lines: _swipe(page, float(deg))
 	page._tool_pressed("box_it")
 	await _frames(3)
-	page.seal_box()
+	if label != "":
+		var foot: float = _at(page, 0.0, -1.0).y
+		var arrow: Rect2 = page._drag_arrow.get_rect()
+		_check(page.step == "box" and foot <= page.size.y and _at(page, 0.0, 1.0).y > _box_middle(page).y and page._drag_arrow.visible
+			and arrow.end.y <= _at(page, 0.0, 1.0).y and arrow.position.y >= _box_middle(page).y - 1.0,
+			label + ": the pizza whole on the screen under the open box, the arrow from it into the box")
+	_path(page, [_at(page, 0.0, 0.0), _box_middle(page)])
 	await _wait(1.2)
 	await _frames(2)
+
+## The hand-over (C-482): the box on the counter dragged to the customer.
+func _hand_over(page: Control) -> void:
+	_path(page, [_counter_box(page), page._customer_rect().get_center()])
+	await _frames(1)
 
 ## A quick pizza through the oven, the cutting board and the box to the hand-over: one stroke of sauce, `n` bakes of the
 ## rules' time, three cuts.
@@ -390,18 +419,51 @@ func _run() -> void:
 	_check(goal.text() == "8 / 6" and not page.tools.box_it.recommended, "a cut past the order: 8 / 6")
 	page.undo()
 	_check(page.cuts == [90.0, 30.0, 150.0] and goal.text() == "6 / 6", "undo takes the last cut back")
-	# H1: the box (C-440): the lid, undo, leaving and continuing, the seal.
+	# H0b (C-482, GEN-012): a cut is one straight line from where the swipe began to where it ended, whatever the path.
+	var to_screen: Transform2D = page._trail.get_global_transform_with_canvas()
+	var zig := [_at(page, -1.3, 0.0), _at(page, -0.7, 0.6), _at(page, -0.3, -0.6), _at(page, 0.2, 0.7), _at(page, 0.6, -0.5)]
+	page.bench_press(zig[0])
+	for at in zig.slice(1): page.bench_drag(at)
+	var mid: Array = page._trail.ends.duplicate()
+	var start: Vector2 = page._dough.from_dough(page.dough_point(zig[0]))
+	var finger: Vector2 = page._dough.from_dough(page.dough_point(zig[4]))
+	var to_dough: Transform2D = page._dough.get_global_transform_with_canvas().affine_inverse() * to_screen
+	var straight := mid.size() == 2
+	for e in mid:
+		var p: Vector2 = to_dough * e
+		straight = straight and absf((finger - start).normalized().cross(p - start)) < 0.5 and p.length() <= page._dough.radius * 0.99
+	_check(page._trail.visible and straight and not page._trail.cut, "mid zigzag: one straight line from the press to the finger, on the pizza, not a cut yet")
+	page.bench_drag(_at(page, 1.3, 0.0))
+	var aimed: Array = page._trail.ends.duplicate()
+	var drawn: Array = page._dough.cut_ends(0.0).map(func(e): return page._dough.get_global_transform_with_canvas() * e)
+	var same := aimed.size() == 2
+	for e in aimed: same = same and ((to_screen * e).distance_to(drawn[0]) < 0.5 or (to_screen * e).distance_to(drawn[1]) < 0.5)
+	_check(page._trail.cut and same, "ended off the far side: the preview is the cut across the pizza where it will be drawn")
+	page.bench_release(_at(page, 1.3, 0.0))
+	_check(page.cuts == [90.0, 30.0, 150.0, 0.0] and goal.text() == "8 / 6" and page._dough.cuts.size() == 4,
+		"let go: the zigzag is one straight cut, the one previewed, drawn and counted (8 / 6)")
+	page.undo()
+	_path(page, [_at(page, -1.3, 0.3), _at(page, -0.4, 0.9), _at(page, 0.4, 0.9), _at(page, 0.5, 0.2)])
+	_check(page.cuts == [90.0, 30.0, 150.0] and not page._trail.cut, "a curve ending on the pizza: no cut")
+	_check(Shop.clip_to(Vector2(-2, 0), Vector2(2, 0), 1.0) == [Vector2(-1, 0), Vector2(1, 0)]
+		and Shop.clip_to(Vector2(-2, 1.5), Vector2(2, 1.5), 1.0).is_empty() and Shop.clip_to(Vector2(0, 0), Vector2(0, 0), 1.0).is_empty(),
+		"a line not yet a cut is clipped to the pizza")
+	# H1: the box (C-440; C-482, GEN-005): the pizza by the open box, no Seal the box; a drop beside the box and a tap
+	# leave it out; leaving and continuing; dragged into the box it is packed and the lid closes by itself.
 	page._tool_pressed("box_it")
 	await _frames(3)
 	var card: Control = page.box_card
+	var rest: Vector2 = page._dough.position
 	_check(page.step == "box" and page._station_name == "pack" and page.sliced >= bake_out and card != null and card.visible
-		and str(_find(card, "Slices").text) == "6 / 6 slices" and str(_find(card, "Ready").text) == "Ready to seal"
-		and page.tools.has("seal") and page._dough.cuts.size() == 3, "Box it up: the pizza in the box, 6 / 6 slices, Ready to seal, Seal the box")
-	page.close_lid()
-	_check(page.lid_closed and not card.visible and not page.sealed, "a swipe down closes the lid")
-	page.undo()
-	_check(not page.lid_closed and card.visible, "undo opens it again")
-	page.close_lid()
+		and str(_find(card, "Slices").text) == "6 / 6 slices" and _find(card, "Ready") == null and page.tools.is_empty()
+		and not page.undo_key.visible and page._dough.cuts.size() == 3 and rest.length() > page.PACK_REACH * page.DOUGH_R
+		and not _label_texts(page).has("Seal the box"), "Box it up: the pizza out of the box, 6 / 6 slices, no Seal the box, no undo")
+	_path(page, [_at(page, 0.0, 0.0), _box_middle(page) + Vector2(page.size.x * 0.45, 0)])
+	await _wait(0.3)
+	_check(not page.sealed and page.step == "box" and page._dough.position.distance_to(rest) < 0.5 and page._dough.is_inside_tree()
+		and page.boxed == -1, "dropped beside the box: not packed, the pizza back where it was")
+	_path(page, [_at(page, 0.0, 0.0), _at(page, 0.0, 0.0)])
+	_check(not page.sealed and page._dough.position.distance_to(rest) < 0.5, "a tap on the pizza: not packed")
 	page.open_pause()
 	page.leave()
 	await _frames(3)
@@ -409,26 +471,44 @@ func _run() -> void:
 	resume = _find(page, "ResumeCard")
 	resume.continue_pressed.emit()
 	await _frames(4)
-	_check(page.step == "box" and page.lid_closed and page.cuts == [90.0, 30.0, 150.0] and page.bakes.size() == 2 and page._dough.is_inside_tree(),
-		"leaving at the box and Continue: the box, its lid closed, the cuts and bakes kept")
+	_check(page.step == "box" and not page.sealed and page.cuts == [90.0, 30.0, 150.0] and page.bakes.size() == 2 and page._dough.is_inside_tree()
+		and page._dough.position.distance_to(rest) < 0.5, "leaving at the box and Continue: the pizza by the open box, the cuts and bakes kept")
 	page.open_pause()
 	page.ask_restart()
 	await _frames(2)
 	(_find(page, "AskCard") as Node).answered.emit(false)
 	await _frames(2)
 	_check(page.paused and _find(page, "PauseLayer") != null and page.step == "box", "Start over, Cancel: back on the pause layer, the box as it was")
+	page.bench_press(_at(page, 0.0, 0.0))
+	page.bench_drag(_box_middle(page))
+	page.bench_release(_box_middle(page))
+	_check(not page.sealed, "paused: the pizza is not taken up")
 	page.resume_play()
 	await _frames(2)
-	page.seal_box()
-	_check(page.sealed and page.boxed >= page.sliced and page.tools.is_empty() and not page.undo_key.visible, "Seal the box: sealed, nothing more to do here")
-	await _wait(1.2)
+	await _finger(page._pad, _at(page, 0.0, 0.0), _box_middle(page))
+	_check(page.sealed and page.boxed >= page.sliced and page.tools.is_empty() and not page.undo_key.visible and not page.box_card.visible
+		and not page._drag_arrow.visible, "dragged into the box: packed and sealed, nothing more to do here")
+	await _wait(0.6)
+	var lid: AnimatedSprite2D = page._lid()
+	_check(lid != null and lid.frame == lid.sprite_frames.get_frame_count(&"close") - 1 and page._dough.position == Vector2.ZERO,
+		"the lid closed by itself over the pizza in the box")
+	await _wait(0.8)
 	await _frames(2)
-	# H: the hand-over.
-	_check(page.step == "serve" and page.tools.has("hand"), "a second after the seal: the counter, Hand it over")
+	# H: the hand-over (C-482, GEN-006): no Hand it over; a drop off the customer puts the box back; dragged to them it is
+	# handed over, once.
+	_check(page.step == "serve" and page.tools.is_empty() and not _label_texts(page).has("Hand it over") and page._drag_arrow.visible,
+		"a second after packing: the counter, the box, no Hand it over, the arrow to the customer")
+	var box_rest: Vector2 = page._box.position
+	_path(page, [_counter_box(page), _counter_box(page) + Vector2(page.size.x * 0.4, 0)])
+	await _wait(0.3)
+	_check(store.served.is_empty() and page.pending.is_empty() and page._box.position.distance_to(box_rest) < 0.5 and page.step == "serve",
+		"dropped off the customer: nothing sent, the box back on the counter")
 	ms += 5000
-	await page.hand_over()
+	await _finger(page._pad, _counter_box(page), page._customer_rect().get_center())
+	_path(page, [_counter_box(page), page._customer_rect().get_center()])
+	page.hand_over()
 	await _frames(4)
-	_check(store.served.size() == 1, "one pizza_serve")
+	_check(store.served.size() == 1, "dragged to the customer: one pizza_serve, a second drag and drop does nothing")
 	var sub: Dictionary = store.served[0] if not store.served.is_empty() else {}
 	var bakes: Array = sub.get("bakes", [])
 	_check(sub.get("sauce", []) == grid and sub.get("cheese", []) == cheese and Array(sub.get("toppings", [])).size() == 5
@@ -522,9 +602,13 @@ func _run() -> void:
 	await _quick_to_serve(page, 2)
 	ms += 20000
 	store.lose = "drop"
-	await page.hand_over()
+	await _hand_over(page)
 	await _frames(4)
 	_check(_find(page, "FailCard") != null and not page.pending.is_empty() and store.served.size() == 1, "a lost hand-over: S08, the pizza kept")
+	await _hand_over(page)
+	page.hand_over()
+	await _frames(4)
+	_check(store.served.size() == 1, "on S08 the box is not handed over again (Retry sends it)")
 	await page.retry_submit()
 	await _frames(4)
 	_check(store.served.size() == 2 and page.step == "result", "Retry reads the save, the order still open: the same pizza again, paid")
@@ -741,9 +825,11 @@ func _layout_case(view: Vector2, label: String) -> void:
 	page.start_bake()
 	ms += page.bake_time() + 20
 	await _frames(3)
-	await _cut_and_box(page, [90, 30, 150])
+	await _cut_and_box(page, [90, 30, 150], label)
 	ms += 20000
-	await page.hand_over()
+	_check(page.step == "serve" and page._customer_rect().has_area() and not page._customer_rect().has_point(_counter_box(page)),
+		label + ": the box on the counter clear of where it is handed over")
+	await _hand_over(page)
 	await _frames(4)
 	var sheet_top: float = float(page._modal.get_meta("sheet_top", INF)) if page._modal != null else INF
 	var bar_end: float = page.steps_view.position.y - 8.0

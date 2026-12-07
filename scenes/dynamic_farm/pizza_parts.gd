@@ -2,7 +2,7 @@ extends RefCounted
 ## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§6), drawn with the UI v3 tokens over SEN-C-441's
 ## art: the bench objects that act as buttons (Tool), the ingredient trays with their badges (Tray), the order ticket
 ## (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the cutting goal
-## and the box's card with its lid arrow (SliceGoal, BoxCard, LidArrow; SEN-C-440), a cut's finger trail (Trail), the
+## and the box's card (SliceGoal, BoxCard; SEN-C-440), the arrow to drag along (DragArrow), a cut's line (Trail), the
 ## offline mark (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays
 ## them out.
 
@@ -406,10 +406,11 @@ class SliceGoal extends Control:
 		_pill.draw_string(f, Vector2(12, 17), text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
 		if right: Art.tick(_pill, Vector2(_pill.size.x - 15, 12), 7.0, UiTokens.COLOR_STATUS_READY)
 
-## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box, `6 / 6 slices` and `Ready to seal`; with
-## the slices short of or past the order the warm orange face and the `!` instead of the tick (not a stop).
+## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box and `6 / 6 slices`; with the slices short of or
+## past the order the warm orange face and the `!` instead of the tick (not a stop). C-482: no seal, so no `Ready to
+## seal` under it.
 class BoxCard extends PanelContainer:
-	func _init(right: bool, slices_text: String, ready_text: String) -> void:
+	func _init(right: bool, slices_text: String) -> void:
 		name = "BoxCard"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT if right else Color("FBE3D6"), UiTokens.RADIUS_CELL,
@@ -429,70 +430,66 @@ class BoxCard extends PanelContainer:
 			if right: Art.tick(mark, Vector2(32, 32), 8.0, UiTokens.COLOR_STATUS_READY)
 			else: Art.bang(mark, Vector2(32, 32), 8.0))
 		row.add_child(mark)
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override(&"separation", 0)
-		col.alignment = BoxContainer.ALIGNMENT_CENTER
-		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(col)
 		var l := UiKit.label(slices_text, UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_STATUS_READY if right else Color("A4472B"))
 		l.name = "Slices"
-		col.add_child(l)
-		var c := UiKit.label(ready_text, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
-		c.name = "Ready"
-		col.add_child(c)
+		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(l)
 
-## The bent arrow over the open lid (C-435 §6): a swipe down closes it.
-class LidArrow extends Control:
+## The arrow from a thing to where it is dragged (C-482): up from the pizza to the open box (05), up from the box to the
+## customer (06). Drawn from its bottom centre up to its top; no words.
+class DragArrow extends Control:
 	func _init() -> void:
-		name = "LidArrow"
+		name = "DragArrow"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(72, 44)
-		size = custom_minimum_size
+		custom_minimum_size = Vector2(28, 24)
+		size = Vector2(28, 56)
 	func _draw() -> void:
 		var ink := UiTokens.COLOR_ACTION_PRIMARY
-		var pts := PackedVector2Array()
-		for k in 17:
-			var a := PI * 1.1 + PI * 0.75 * k / 16.0
-			pts.append(Vector2(36, 44) + Vector2.from_angle(a) * 32.0)
-		draw_polyline(pts, Color(0, 0, 0, 0.18), 9.0, true)
-		draw_polyline(pts, ink, 6.0, true)
-		var tip := pts[pts.size() - 1]
-		var along := (tip - pts[pts.size() - 2]).normalized()
-		var side := Vector2(-along.y, along.x)
-		draw_colored_polygon(PackedVector2Array([tip + along * 10.0, tip + side * 8.0, tip - side * 8.0]), ink)
+		var foot := Vector2(size.x * 0.5, size.y)
+		var tip := Vector2(size.x * 0.5, 0.0)
+		var head := PackedVector2Array([tip, tip + Vector2(size.x * 0.5, 14.0), tip + Vector2(-size.x * 0.5, 14.0)])
+		draw_line(foot, tip + Vector2(0, 10), Color(0, 0, 0, 0.18), 9.0, true)
+		draw_line(foot, tip + Vector2(0, 10), ink, 6.0, true)
+		draw_colored_polygon(head, ink)
 
-## A finger's trail over the pizza while it cuts (C-435 §1.4: white 0.5, 10 wide, round ends; it fades in 200 ms) and
-## the miss: the trail flashes red for 120 ms (§5: a swipe that did not cross the pizza).
+## The cutter's line over the pizza while the finger is down (C-482, GEN-012): one straight line, never the finger's
+## path. Not a cut yet: the straight line from the press to the finger, on the pizza only (white 0.4); a cut: the line
+## it will make across the pizza, as it is then drawn and counted (white 0.85). It fades in 200 ms; a miss flashes red
+## for 120 ms first (§5: a swipe that did not cross the pizza).
 class Trail extends Control:
-	var points := PackedVector2Array()
-	var tint := Color(1, 1, 1, 0.5)
+	## The line's ends (this control's space; [] none) and whether it is a cut.
+	var ends: Array = []
+	var cut := false
+	var tint := Color(1, 1, 1, 0.4)
 	func _init() -> void:
 		name = "Trail"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	func start(at: Vector2) -> void:
-		points = PackedVector2Array([at])
-		tint = Color(1, 1, 1, 0.5)
+	func start() -> void:
+		ends = []
+		cut = false
 		modulate.a = 1.0
 		visible = true
 		queue_redraw()
-	func extend(at: Vector2) -> void:
-		points.append(at)
+	func aim(line_ends: Array, is_cut: bool) -> void:
+		ends = line_ends
+		cut = is_cut
+		tint = Color(1, 1, 1, 0.85 if cut else 0.4)
 		queue_redraw()
-	## The trail goes: faded (a cut) or red first (a miss).
+	## The line goes: faded (a cut) or red first (a miss).
 	func finish(missed: bool) -> void:
 		var tw := create_tween()
-		if missed:
+		if missed and not ends.is_empty():
 			tint = Color(Art.OFF, 0.85)
 			queue_redraw()
 			tw.tween_interval(0.12)
 		tw.tween_property(self, "modulate:a", 0.0, 0.2)
 		tw.tween_callback(func(): visible = false)
 	func _draw() -> void:
-		if points.size() < 2: return
-		draw_polyline(points, tint, 10.0, true)
-		draw_circle(points[0], 5.0, tint)
-		draw_circle(points[points.size() - 1], 5.0, tint)
+		if ends.size() != 2: return
+		draw_line(ends[0], ends[1], tint, 6.0, true)
+		draw_circle(ends[0], 3.0, tint)
+		draw_circle(ends[1], 3.0, tint)
 
 ## The offline mark beside the Energy capsule (P-H5): glass disc, the cloud with its line through. No words.
 class Offline extends Control:
