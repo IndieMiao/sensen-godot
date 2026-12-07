@@ -3,12 +3,12 @@ extends RefCounted
 ## SEN-C-437's pizza commands, kept apart from the page so it can be checked headless.
 ##   - the rules' `pizza` section as the client reads it (Energy to open the shop for a shift of customers, order time,
 ##     bake time …; SEN-C-478);
-##   - the order the server generated (`farm.pizza.order`), worded for the order card (copy: PM's C-45 final);
+##   - the order the server generated (`farm.pizza.order`): what each half wants (the customer says it, SEN-C-480's
+##     pizza_talk.gd);
 ##   - Work (pizza_work.gd): the pizza being made on this device and the cells and points SEN-C-437 judges;
-##   - the order's needs per half and the badges over the trays (done, under way, off the order), worked out here from
-##     what is on the dough the way the server scores it, only to guide: the grade is the server's (C-435 §1.5);
-##   - slicing and boxing (SEN-C-440): the guide lines for the order's slices, a swipe read as a cut, the cuts counted
-##     as the server counts them;
+##   - the trays on the bench: every ingredient the player has, never what the order asks for (SEN-C-480, GEN-008);
+##   - slicing and boxing (SEN-C-440): the order's lines a cut snaps onto, a swipe read as a cut, the cuts counted as the
+##     server counts them;
 ##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`).
 ## The order and the reward are never worked out here: only the server generates and settles (SEN-C-437 §4).
 
@@ -16,12 +16,6 @@ const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const HALVES := ["L", "R"]
 const CELLS := Work.CELLS
-## Coverage the server scores full (c ≥ 0.8). The badges call a half off the order when it has half the wrong sauce
-## that zeroes it on the server (0.2), or a fifth of a sauce or cheese it wants none of (the server's 0.1–0.4 ramp:
-## a stray brush edge is not called off).
-const FULL_COVER := 0.8
-const OFF_WRONG := 0.1
-const OFF_NONE := 0.2
 const RASTER := Work.RASTER
 ## Cuts within this many degrees are one cut; the server takes at most MAX_CUTS (SEN-C-437 SAME_CUT_DEG, MAX_CUTS).
 const SAME_CUT_DEG := 3.0
@@ -36,17 +30,10 @@ const GUIDE_SNAP_DEG := 8.0
 ## Player-visible words (PM's C-45 final, C-439#15 / #16; slices C-440#10).
 const TOPPING_NAMES := {"pepperoni": "Pepperoni", "mushroom": "Mushroom", "corn": "Corn", "pepper": "Pepper", "onion": "Onion",
 	"pineapple": "Pineapple", "olive": "Olive", "tomato_slice": "Tomato slice"}
-## A few / lots of: the topping in the plural.
-const TOPPING_PLURALS := {"pepperoni": "pepperoni", "mushroom": "mushrooms", "corn": "corn", "pepper": "peppers", "onion": "onions",
-	"pineapple": "pineapple", "olive": "olives", "tomato_slice": "tomato slices"}
 const SEASONING_NAMES := {"chili": "Chili", "herbs": "Herbs"}
 const SAUCE_NAMES := {"tomato": "Sauce", "cream": "Cream sauce"}
-const PERSONALITY_TAGS := {"picky": "Picky", "generous": "Generous", "hurry": "In a hurry"}
 const TIER_NAMES := {"perfect": "Perfect!", "great": "Great!", "okay": "Okay", "bad": "Not quite"}
-const PART_NAMES := {"toppings": "Toppings", "sauce": "Sauce", "cheese": "Cheese", "bake": "Bake", "slices": "Slices", "box": "Box"}
-const LINES := {"title_split": "Half & Half", "title_whole": "Classic", "no_sauce": "No sauce", "cheese": "Cheese", "no_cheese": "No cheese",
-	"sauce_only": "Sauce only", "plain": "Plain", "few": "A few %s", "lots": "Lots of %s", "join": " + ",
-	"bakes": "%d bakes", "bake": "1 bake", "slices": "%d slices", "slice": "1 slice", "each_side": "%d on each side"}
+const LINES := {"slices": "%d slices", "slice": "1 slice"}
 
 static var _rules := {}
 static var _raw := {}
@@ -152,104 +139,66 @@ static func want(order: Dictionary, h: String) -> Dictionary:
 static func split(order: Dictionary) -> bool:
 	return order.get("split") == true
 
-static func title(order: Dictionary) -> String:
-	return LINES.title_split if split(order) else LINES.title_whole
-
-## One half worded for the order card: tomato sauce is the default and goes unsaid; `Sauce only`, `Plain`.
-static func half_line(r: Dictionary, w: Dictionary) -> String:
-	var parts: Array[String] = []
-	var sauce = w.sauce
-	var default_sauce: String = r.sauces[0] if not r.sauces.is_empty() else "tomato"
-	if sauce == null: parts.append(LINES.no_sauce)
-	elif str(sauce) != default_sauce: parts.append(SAUCE_NAMES.get(str(sauce), str(sauce).capitalize()))
-	if w.cheese: parts.append(LINES.cheese)
-	for id: String in r.toppings:
-		if not w.toppings.has(id): continue
-		var amount := str(w.toppings[id])
-		var many: String = TOPPING_PLURALS.get(id, id.replace("_", " "))
-		parts.append(LINES.few % many if amount == "few" else LINES.lots % many if amount == "lots" else TOPPING_NAMES.get(id, id.capitalize()))
-	for id in w.season: parts.append(SEASONING_NAMES.get(str(id), str(id).capitalize()))
-	if parts.is_empty(): return LINES.sauce_only if sauce != null else LINES.plain
-	# Cheese goes unsaid only when nothing else is asked for (`Sauce only`); with toppings its absence is said.
-	if not w.cheese and (not w.toppings.is_empty() or not w.season.is_empty()): parts.append(LINES.no_cheese)
-	# Lower case after the first part (`Cheese + pepperoni`), as the C-435 order card writes it.
-	for i in range(1, parts.size()): parts[i] = parts[i].substr(0, 1).to_lower() + parts[i].substr(1)
-	return LINES.join.join(parts)
-
-## The order card's rows: one per half ({half: "L"/"R", text}) or one for the whole pizza ({half: "", text}).
-static func half_lines(r: Dictionary, order: Dictionary) -> Array:
-	if not split(order): return [{"half": "", "text": half_line(r, want(order, "L"))}]
-	return HALVES.map(func(h: String): return {"half": h, "text": half_line(r, want(order, h))})
+## The dish's name (SEN-C-478, GEN-002: from what is on it; shown only once the pizza is handed over); "" for an order
+## from before it.
+static func dish_name(order: Dictionary) -> String:
+	return str(order.get("name", ""))
 
 ## The bakes the order wants: an order from before SEN-C-478 says how many; a new one does not, and the rules' bake_right
 ## (one) is right.
 static func bakes_wanted(order: Dictionary) -> int:
 	return int(order.get("bake", rules().get("bake_right", 1)))
 
-static func bakes_text(n: int) -> String:
-	return LINES.bake if n == 1 else LINES.bakes % n
-
-## The slices the order wants (4, 6 or 8): the order card's chip and the cutting board's goal (SEN-C-440).
+## The slices the order wants (4, 6 or 8; the customer says how many, SEN-C-440).
 static func slices_wanted(order: Dictionary) -> int:
 	return int(order.get("slices", 6))
 
 static func slices_text(n: int) -> String:
 	return LINES.slice if n == 1 else LINES.slices % n
 
-## A half and half order's second goal line: as many on each side.
-static func each_side_text(order: Dictionary) -> String:
-	return LINES.each_side % (slices_wanted(order) / 2) if split(order) else ""
-
-## The personality's tag on the order card (PM, C-431#19): Picky, Generous, In a hurry; none for the others.
-static func personality_tag(order: Dictionary) -> String:
-	return PERSONALITY_TAGS.get(str(order.get("personality", "")), "")
-
 ## How long this customer waits before the score drops (the hurried one's `limit_ms`), 0 for no limit.
 static func patience_ms(r: Dictionary, order: Dictionary) -> int:
 	var x = r.personalities.get(str(order.get("personality", "")))
 	return int(x.get("limit_ms", 0)) if x is Dictionary else 0
 
-## Every ingredient the order asks for, in tray order: sauces, cheese, toppings, seasonings: [{kind, id}].
-static func needed(r: Dictionary, order: Dictionary) -> Array:
+## Whether any half of the order (its change of mind too) asks for this ingredient.
+static func asks(order: Dictionary, kind: String, id: String) -> bool:
+	for h: String in HALVES:
+		var w := want(order, h)
+		match kind:
+			"sauce": if w.sauce != null and str(w.sauce) == id: return true
+			"cheese": if w.cheese: return true
+			"topping": if w.toppings.has(id): return true
+			"season": if w.season.has(id): return true
+	return false
+
+## The trays on the prep bench (GEN-003, GEN-008: the bins the player has, never only what the order asks for): every
+## sauce, the cheese, every topping and every seasoning open at `served` customers (SEN-C-437 bands), in the rules' order;
+## what an order asks for that is not open yet (an order from before) is there too. The bench slides when they do not
+## fit (SEN-C-449).
+static func bench(r: Dictionary, order: Dictionary, raw_rules: Dictionary, served: int) -> Array:
 	var out: Array = []
-	var ws := HALVES.map(func(h: String): return want(order, h))
-	for s: String in r.sauces:
-		if ws.any(func(w): return w.sauce != null and str(w.sauce) == s): out.append({"kind": "sauce", "id": s})
-	if ws.any(func(w): return w.cheese): out.append({"kind": "cheese", "id": "mozzarella"})
-	for t: String in r.toppings:
-		if ws.any(func(w): return w.toppings.has(t)): out.append({"kind": "topping", "id": t})
-	for s: String in r.seasonings:
-		if ws.any(func(w): return w.season.has(s)): out.append({"kind": "season", "id": s})
+	for group: Array in [["sauce", "sauces"], ["cheese", ""], ["topping", "toppings"], ["season", "seasonings"]]:
+		if group[0] == "cheese":
+			out.append({"kind": "cheese", "id": "mozzarella"})
+			continue
+		var open := open_of(raw_rules, group[1], served)
+		for id: String in r.get(group[1], []):
+			if open.has(id) or asks(order, group[0], id): out.append({"kind": group[0], "id": id})
 	return out
 
-## The trays on the prep bench: the default sauce always, every sauce, cheese, topping and seasoning the order asks for,
-## and toppings it does not (up to `decoys`, from those the player's band has, chosen by the order's number) so the right
-## ones have to be picked. The decoys stop at `limit` trays in all (C-435 §3.1: four to six); what the order asks for is
-## never left out (SEN-C-449: a veteran's order can ask for up to 11); the bench slides when they do not fit.
-static func trays(r: Dictionary, order: Dictionary, open_toppings: Array, decoys := 2, limit := 6) -> Array:
-	var need := needed(r, order)
-	var out: Array = []
-	if not r.sauces.is_empty(): out.append({"kind": "sauce", "id": r.sauces[0]})
-	for n: Dictionary in need:
-		if not out.any(func(t): return t.kind == n.kind and t.id == n.id): out.append(n)
-	if not out.any(func(t): return t.kind == "cheese"): out.insert(mini(out.size(), 1), {"kind": "cheese", "id": "mozzarella"})
-	var spare: Array = open_toppings.filter(func(t): return not out.any(func(x): return x.kind == "topping" and x.id == t))
-	var seed := int(order.get("id", 0))
-	for i in decoys:
-		if spare.is_empty() or out.size() >= limit: break
-		out.append({"kind": "topping", "id": spare.pop_at(posmod(seed * 7 + i * 3, spare.size()))})
-	return out
-
-## The toppings a player at `served` customers has (SEN-C-437 bands; the server refuses others as `bad_topping`).
-static func open_toppings(raw_rules: Dictionary, served: int) -> Array:
+## The ingredients of a group (`sauces`, `toppings`, `seasonings`) a player at `served` customers has (SEN-C-437 bands; the
+## server refuses other toppings as `bad_topping`).
+static func open_of(raw_rules: Dictionary, group: String, served: int) -> Array:
 	var p = raw_rules.get("pizza", {})
 	var bands: Array = p.get("bands", [])
 	var at := 0
 	for i in bands.size(): if served >= int(bands[i][1]): at = i
 	var names := bands.slice(0, at + 1).map(func(b): return str(b[0]))
 	var out: Array = []
-	for id in p.get("ingredients", {}).get("toppings", {}):
-		if names.has(str(p.ingredients.toppings[id])): out.append(str(id))
+	var ing: Dictionary = p.get("ingredients", {}).get(group, {})
+	for id in ing:
+		if names.has(str(ing[id])): out.append(str(id))
 	return out
 
 ## The share of half `h` (its 18 cells) a grid has at `value` (0 counts any non-zero value as itself).
@@ -260,113 +209,10 @@ static func cover(grid: Array, h: String, value: int) -> float:
 		if (value == 0 and int(grid[i]) != 0) or (value != 0 and int(grid[i]) == value): n += 1
 	return n / 18.0
 
-## How many of one topping (or pinches of a seasoning) count on half h.
-static func count_on(pieces: Array, id: String, h: String) -> int:
-	var n := 0
-	for p: Dictionary in pieces:
-		if p.id == id and Work.halves_at(float(p.x)).has(h): n += 1
-	return n
-
-# ---------------------------------------------------------------- the badges over the trays
-## A badge per tray (C-435 §3.1): {kind, id, state, done, count, target, progress}. `state` is "" (nothing yet), "doing",
-## "done" or "off" (too much, on a half that does not want it, or not on the order at all). count / target are for the
-## toppings' and pinches' `2/3`; progress (0–1) is the sauce's and cheese's ring.
-static func badges(r: Dictionary, order: Dictionary, work: Work, tray_list: Array) -> Array:
-	var sauce_grid := work.sauce_grid()
-	var cheese_grid := work.cheese_grid()
-	var out: Array = []
-	for t: Dictionary in tray_list:
-		var b := {"kind": t.kind, "id": t.id, "state": "", "wanted": false, "count": 0, "target": 0, "progress": 0.0}
-		match t.kind:
-			"sauce": _sauce_badge(r, order, sauce_grid, b)
-			"cheese": _cheese_badge(order, cheese_grid, b)
-			_: _piece_badge(r, order, work.pieces, b)
-		out.append(b)
-	return out
-
-static func _sauce_badge(r: Dictionary, order: Dictionary, grid: Array, b: Dictionary) -> void:
-	var code := sauce_code(r, b.id)
-	var wanting: Array = HALVES.filter(func(h: String): return want(order, h).sauce != null and str(want(order, h).sauce) == b.id)
-	var off := false
-	var progress := 0.0
-	for h: String in HALVES:
-		var mine := cover(grid, h, code)
-		if wanting.has(h): progress += minf(1.0, mine / FULL_COVER) / wanting.size()
-		elif mine >= (OFF_NONE if want(order, h).sauce == null else OFF_WRONG): off = true
-	b.wanted = not wanting.is_empty()
-	b.progress = progress
-	b.state = "off" if off else "done" if b.wanted and progress >= 0.999 else "doing" if progress > 0.0 else ""
-
-static func _cheese_badge(order: Dictionary, grid: Array, b: Dictionary) -> void:
-	var wanting: Array = HALVES.filter(func(h: String): return want(order, h).cheese)
-	var off := false
-	var progress := 0.0
-	for h: String in HALVES:
-		var mine := cover(grid, h, 1)
-		if wanting.has(h): progress += minf(1.0, mine / FULL_COVER) / wanting.size()
-		elif mine >= OFF_NONE: off = true
-	b.wanted = not wanting.is_empty()
-	b.progress = progress
-	b.state = "off" if off else "done" if b.wanted and progress >= 0.999 else "doing" if progress > 0.0 else ""
-
-static func _piece_badge(r: Dictionary, order: Dictionary, pieces: Array, b: Dictionary) -> void:
-	var off := false
-	var done := true
-	var any := false
-	for h: String in HALVES:
-		var w := want(order, h)
-		var n := count_on(pieces, b.id, h)
-		any = any or n > 0
-		var amount = w.toppings.get(b.id) if b.kind != "season" else (season_amount(r, order) if w.season.has(b.id) else null)
-		if amount != null:
-			# An order from before takes one pinch of a seasoning or more (no amount: never too many).
-			var span: Array = r.amounts.get(str(amount), [1, 1 << 20])
-			b.target += int(span[0])
-			b.count += n
-			if n < int(span[0]): done = false
-			if n > int(span[1]): off = true
-		elif n > 0: off = true
-	b.wanted = b.target > 0
-	b.progress = clampf(float(b.count) / b.target, 0.0, 1.0) if b.wanted else 0.0
-	b.state = "off" if off else "done" if b.wanted and done else "doing" if any else ""
-
 ## The amount each seasoning wanted is counted by (SEN-C-478, T-01: every pinch counts, as the toppings' pieces do); an
 ## order from before (it says its bakes) takes one pinch, as the server still scores it.
 static func season_amount(r: Dictionary, order: Dictionary) -> String:
 	return "" if order.has("bake") else str(r.get("season_amount", "few"))
-
-## All the order's badges done and none off: the Bake peel is recommended (C-435 §1.3).
-static func ready(badge_list: Array) -> bool:
-	return not badge_list.any(func(b): return b.state == "off") \
-		and badge_list.filter(func(b): return b.wanted).all(func(b): return b.state == "done")
-
-## The halves the current tool is for (C-435 §3.2): those that want it and are not done yet; [] when both are (no
-## highlight) or neither does.
-static func halves_for(r: Dictionary, order: Dictionary, work: Work, kind: String, id: String) -> Array:
-	if not split(order): return []
-	var wanting: Array = []
-	var undone: Array = []
-	for h: String in HALVES:
-		var w := want(order, h)
-		var wants := false
-		var done := false
-		match kind:
-			"sauce":
-				wants = w.sauce != null and str(w.sauce) == id
-				done = cover(work.sauce_grid(), h, sauce_code(r, id)) >= FULL_COVER
-			"cheese":
-				wants = w.cheese
-				done = cover(work.cheese_grid(), h, 1) >= FULL_COVER
-			"topping":
-				wants = w.toppings.has(id)
-				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(str(w.toppings.get(id, "normal")), [1, 1])[0])
-			"season":
-				wants = w.season.has(id)
-				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(season_amount(r, order), [1, 1])[0])
-		if wants: wanting.append(h)
-		if wants and not done: undone.append(h)
-	if wanting.size() == 2: return [] if undone.size() != 1 else undone
-	return undone if not undone.is_empty() else wanting
 
 # ---------------------------------------------------------------- slicing (SEN-C-440)
 ## How far apart two cut lines are, in degrees on [0, 180) (a line's angle and its opposite are the same line).
@@ -387,8 +233,9 @@ static func distinct_cuts(cuts: Array) -> Array:
 static func slices_of(cuts: Array) -> int:
 	return distinct_cuts(cuts).size() * 2
 
-## The guide lines for the order's slices (C-435 §5): evenly spaced, one along the halves' divide (90°), which a half and
-## half order needs and the server's ideal for it keeps.
+## The lines a cut snaps onto for the order's slices (C-435 §5): evenly spaced, one along the halves' divide (90°), which a
+## half and half order needs and the server's ideal for it keeps. Not drawn (T-05: no target shown); a cut near one is put
+## on it.
 static func guide_lines(order: Dictionary) -> Array:
 	var k := maxi(1, slices_wanted(order) / 2)
 	return range(k).map(func(j): return fposmod(90.0 + j * 180.0 / k, 180.0))

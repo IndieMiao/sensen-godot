@@ -6,11 +6,13 @@ extends SceneTree
 ## orders and two more), each pizza baked, cut and boxed: one made to the order (one bake), one made wrong (no cheese, a
 ## bake over), one half and half made right, one made right but cut a slice pair short; the fifth let go, which closes
 ## the shift. Checks the Energy (40 once, nothing back) and coins against the save and the grades and the slices part
-## against each other; the wrong slice count at most Great (SEN-Q-741).
+## against each other; the wrong slice count at most Great (SEN-Q-741). SEN-C-480: each customer says the server's order
+## in their words (printed: SAID) and their verdict before the result card (VERDICT).
 ## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const ZONE := "res://assets/farm/data/dynamic_farm_starter_zone.json"
@@ -105,6 +107,9 @@ func _cut_and_box(page: Control, slices_right: bool) -> void:
 func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await page.call_customer()
 	await _wait(1.5)
+	print("SAID ", page.talk.line if page.talk != null else "-")
+	_check(page.talk != null and page.talk.line == Talk.order_line(page.rules, page.order), "#%d says the server's order in their words"
+		% int(page.order.get("no", 0)))
 	await page._take_order()
 	await _frames(4)
 	_make(page, right)
@@ -119,6 +124,9 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await page.hand_over()
 	var until := Time.get_ticks_msec() + 30000
 	while page.step != "result" and Time.get_ticks_msec() < until: await process_frame
+	print("VERDICT ", page.talk.line if page.talk != null else "-")
+	_check(page.talk != null and page.talk.line == Talk.verdict_line(Shop.last_of(page.farm), page.order) and page._modal == null,
+		"the verdict before the result card")
 	return Shop.last_of(page.farm)
 
 func _run() -> void:
