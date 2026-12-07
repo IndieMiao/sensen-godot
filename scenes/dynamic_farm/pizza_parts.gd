@@ -23,7 +23,7 @@ class Tool extends Control:
 	var selected := false: set = set_selected
 	var recommended := false: set = set_recommended
 	var disabled := false: set = set_disabled
-	## The Energy it costs (the bell, C-435 §2.1: `Call customer ⚡8` in its pill); 0 none.
+	## The Energy it costs (Open shop, SEN-C-479: `Open shop ⚡40` in its pill); 0 none.
 	var cost := 0: set = set_cost
 	var _label: Label
 	var _bob := 0.0

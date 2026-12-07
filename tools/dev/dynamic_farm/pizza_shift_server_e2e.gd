@@ -2,12 +2,13 @@ extends SceneTree
 ## C-439 / C-440 end to end on this checkout's own server (server/tools/dynamicfarm_qa_server.ts, memory stores): the
 ## pizza shift page driven headless through the real remote store, so every opening, refusal and grade is SEN-C-437's
 ## code as SEN-C-478 changed it. A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control
-## port; the bell opens the shop for 40 Energy and the shift's five come one after another (the server's three teaching
-## orders and two more), each pizza baked, cut and boxed: one made to the order (one bake), one made wrong (no cheese, a
-## bake over), one half and half made right, one made right but cut a slice pair short; the fifth let go, which closes
-## the shift. Checks the Energy (40 once, nothing back) and coins against the save and the grades and the slices part
-## against each other; the wrong slice count at most Great (SEN-Q-741). SEN-C-480: each customer says the server's order
-## in their words (printed: SAID) and their verdict before the result card (VERDICT).
+## port; Open shop opens the shop for 40 Energy and the shift's five walk in one after another by themselves (SEN-C-479:
+## the server's three teaching orders and two more), each pizza baked, cut and boxed: one made to the order (one bake),
+## one made wrong (no cheese, a bake over), one half and half made right, one made right but cut a slice pair short; the
+## fifth let go, which closes the shift and shows its summary. Checks the Energy (40 once, nothing back) and coins
+## against the save and the grades and the slices part against each other; the wrong slice count at most Great
+## (SEN-Q-741); the summary's coins are the coins paid. SEN-C-480: each customer says the server's order in their words
+## (printed: SAID) and their verdict before the result card (VERDICT).
 ## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -104,9 +105,15 @@ func _cut_and_box(page: Control, slices_right: bool) -> void:
 	elif page.tools.has("serve"): page._tool_pressed("serve")
 	await _frames(3)
 
+## The shift's next customer at the counter (Open shop first on the empty counter); false when none came.
+func _next_customer(page: Control) -> bool:
+	if page.step == "counter" and page.tools.has("open"): await page.open_shop()
+	var until := Time.get_ticks_msec() + 30000
+	while not (page.step == "order" and page.talk != null) and Time.get_ticks_msec() < until: await process_frame
+	return page.step == "order"
+
 func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
-	await page.call_customer()
-	await _wait(1.5)
+	_check(await _next_customer(page), "customer #%d at the counter" % int(page.order.get("no", 0)))
 	print("SAID ", page.talk.line if page.talk != null else "-")
 	_check(page.talk != null and page.talk.line == Talk.order_line(page.rules, page.order), "#%d says the server's order in their words"
 		% int(page.order.get("no", 0)))
@@ -185,14 +192,16 @@ func _run() -> void:
 		and fourth.get("tier") != "perfect" and int(fourth.get("tip", -1)) == 0,
 		"made right but a slice pair short: the slices part down and at most Great, no tip (SEN-Q-741) (%s, %s, slices %s)" % [fourth.get("tier"), fourth.get("score"),
 			Dictionary(fourth.get("parts", {})).get("slices")])
-	await page.call_customer()
-	await _wait(1.5)
+	_check(await _next_customer(page), "customer #5 at the counter by itself")
 	var before: int = page.energy_now().value
 	await page._let_go()
 	var sum: Dictionary = Shop.state_of(page.farm).get("last_shift", {})
 	_check(Shop.last_of(page.farm).get("result") == "dropped" and page.energy_now().value == before, "the fifth let go: no Energy back")
+	var until := Time.get_ticks_msec() + 15000
+	while page.step != "summary" and Time.get_ticks_msec() < until: await process_frame
 	_check(Shop.shift_of(page.farm).is_empty() and Shop.order_of(page.farm).is_empty() and str(sum.get("end", "")) == "done"
-		and Array(sum.get("results", [])).size() == 5 and page.step == "counter", "five done: the shift closed with its summary, the bell again")
+		and Array(sum.get("results", [])).size() == 5 and page.step == "summary" and page.find_child("ShiftCard", true, false) != null,
+		"five done: the shift closed, its summary shown")
 	_check(int(page.farm.coins) == coins0 + int(sum.get("coins", -1)), "the summary's coins are the coins paid")
 	print("PIZZA_SHIFT_E2E checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

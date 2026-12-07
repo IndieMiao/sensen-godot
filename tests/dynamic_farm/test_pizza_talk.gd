@@ -146,6 +146,30 @@ func _run() -> void:
 				told = false
 				push_error("not told apart: %s / %s -> '%s' / '%s'" % [a_half, b_half, tl, tr])
 	_check(told, "every pair of different halves (%d) told apart both ways" % (halves.size() * (halves.size() - 1)))
+	# V-1741: an amount never runs on over the toppings after it: the usual amounts first, then a few / lots of, then the
+	# seasonings (the server's orders from the device's run).
+	var lots := order(26, half("cream", true, {"pepperoni": "lots", "pepper": "normal", "onion": "normal"}), null, 8)
+	_check(Talk.repeat_line(r, lots) == "Again: Cream sauce, cheese, peppers, onions and lots of pepperoni. 8 slices."
+		and Talk.order_line(r, lots).contains("peppers, onions and lots of pepperoni"), "lots of pepperoni said after the peppers and onions")
+	var mixed := order(27, half("tomato", true, {"pepperoni": "few", "pineapple": "lots", "tomato_slice": "normal"}, ["herbs"]))
+	_check(Talk.repeat_line(r, mixed) == "Again: Tomato sauce, cheese, tomato slices, a little pepperoni, lots of pineapple and a few herbs. 6 slices.",
+		"the usual amount first, then each amount said with its own topping, the seasonings last")
+	var riddle := order(28, half("tomato", true, {"mushroom": "lots", "olive": "normal"}), null, 6, {"vague": true})
+	_check(Talk.order_line(r, riddle).contains("salty little rings and heaps of something from the forest floor"),
+		"a vague order the same way round")
+	# Every mix of amounts: no topping without an amount is said after one with an amount.
+	var ordered := true
+	for a in ["few", "normal", "lots"]:
+		for b in ["few", "normal", "lots"]:
+			for c in ["few", "normal", "lots"]:
+				var o := order(29, half("tomato", true, {"pepperoni": a, "mushroom": b, "corn": c}))
+				var said: Array = Talk._tops(r, o, Talk._half(o, "L"))
+				var seen_amount := false
+				for w: String in said:
+					var counted := w.begins_with("a few ") or w.begins_with("a little ") or w.begins_with("lots of ")
+					if seen_amount and not counted: ordered = false
+					seen_amount = seen_amount or counted
+	_check(ordered, "for every mix of amounts the plain ones come first")
 	# V-1735: no cutting board in the rules, no slices said.
 	var uncut := r.duplicate(true)
 	uncut.steps = ["toppings", "sauce", "cheese", "bake"]

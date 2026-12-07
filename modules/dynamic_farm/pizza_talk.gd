@@ -138,11 +138,18 @@ static func _season_words(r: Dictionary, order: Dictionary, id: String) -> Strin
 ## The toppings and seasonings of a half, in the trays' order: [`a few mushrooms`, `pepperoni`, `a little chili`].
 static func _tops(r: Dictionary, order: Dictionary, w: Dictionary) -> Array:
 	var out: Array = []
-	for id: String in r.toppings:
-		if w.toppings.has(id): out.append(topping_words(id, str(w.toppings[id])))
+	for id: String in _toppings_said(r, w): out.append(topping_words(id, str(w.toppings[id])))
 	for id: String in r.seasonings:
 		if w.season.has(id): out.append(_season_words(r, order, id))
 	return out
+
+## A half's toppings in the order they are said: the usual amounts first, then those with "a few" / "lots of" (and the
+## seasonings after them all), so an amount never seems to run on over the toppings after it (V-1741: "lots of
+## pepperoni, peppers and onions" read as lots of all three). In the trays' order within each.
+static func _toppings_said(r: Dictionary, w: Dictionary) -> Array:
+	var plain: Array = r.toppings.filter(func(id): return w.toppings.has(id) and str(w.toppings[id]) == "normal")
+	var counted: Array = r.toppings.filter(func(id): return w.toppings.has(id) and str(w.toppings[id]) != "normal")
+	return plain + counted
 
 static func _sauce(w: Dictionary) -> String:
 	return LINES.no_sauce if w.sauce == null else str(SAUCE_WORDS.get(str(w.sauce), str(w.sauce) + " sauce"))
@@ -217,8 +224,7 @@ static func _riddle_base(w: Dictionary) -> String:
 
 static func _riddle_tops(r: Dictionary, w: Dictionary) -> Array:
 	var out: Array = []
-	for id: String in r.toppings:
-		if not w.toppings.has(id): continue
+	for id: String in _toppings_said(r, w):
 		var thing: String = TOPPING_RIDDLES.get(id, topping_words(id, "normal"))
 		match str(w.toppings[id]):
 			"few": out.append(LINES.riddle_few % thing)

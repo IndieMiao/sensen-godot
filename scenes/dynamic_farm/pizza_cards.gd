@@ -1,20 +1,22 @@
 extends RefCounted
 ## The cards of the pizza shift (C-439; SEN-C-435 v2): the customer's speech (SEN-C-480: the order said at the counter, a
 ## change of mind, the verdict) and the ticket's words in place of the order card, the result card (S07, R-1…R-5), the
-## delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue this order" card (S09b, §8.3) and the
-## small yes / no card (Start over, Let customer go, Clear this step). UI v3 tokens; copy is PM's C-45 final (C-439#15 /
-## #16; SEN-C-480's words PM's final, SEN-Q-790). Every number shown comes from the save or the
-## rules; nothing shows the order's answer (no picture of it, no list of its parts, GEN-002 / GEN-008).
+## shift's summary (SEN-C-479), the delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue this
+## order" card (S09b, §8.3) and the small yes / no card (Start over, Let customer go, Clear this step, Close the shop). UI
+## v3 tokens; copy is PM's C-45 final (C-439#15 / #16; C-479#11; SEN-C-480's words SEN-Q-790). Every number shown comes
+## from the save or the rules; nothing shows the order's answer (no picture of it, no list of its parts, GEN-002 /
+## GEN-008).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const Parts = preload("res://scenes/dynamic_farm/pizza_parts.gd")
 
-## Player-visible lines (PM's C-45 final, C-439#15 / #16; Okay! and What? SEN-C-480, as in the reference's 好的 / 什么？).
+## Player-visible lines (PM's C-45 final, C-439#15 / #16; the shift's summary C-479#11; Okay! and What? SEN-C-480, as in
+## the reference's 好的 / 什么？).
 const LINES := {
-	"order_tag": "ORDER %s",
-	"next": "Next customer", "done": "Done", "tip": "Tip +%d",
+	"order_tag": "ORDER %s", "tip": "Tip +%d",
+	"shift_done": "Shift done", "no": "#%d", "let_go_row": "Let go", "left_row": "Left",
 	"fail": "Couldn't deliver the order.", "retry": "Retry", "later": "Later", "ok": "OK",
 	"continue": "Continue", "let_go": "Let customer go", "left_shop": "Customer left",
 	"okay": "Okay!", "what": "What?",
@@ -212,15 +214,12 @@ class Sheet extends PanelContainer:
 		add_child(body)
 
 ## The result card (S07), after the customer's verdict (SEN-C-480: what was off is in their words, not in marks): the
-## server's grade, the dish's name (SEN-C-478, GEN-002), the coins and the tip apart and any Energy back (no item,
-## SEN-Q-762), then Next customer (the next of the shift, or the shop opened again with its Energy, SEN-C-478: the chip
-## only when it costs) and Done. Only what the server returned in `pizza.last` and the order's name.
+## server's grade, the pizza's name (the order's `name`, SEN-C-478; an order from before has none), the coins and the tip
+## apart, and Energy back when the rules give any. No item (SEN-Q-762) and no keys: the shift goes on by itself
+## (SEN-Q-763). Only what the server returned in `pizza.last`.
 class ResultCard extends Sheet:
-	signal next_pressed
-	signal done_pressed
-	var next: UiCommandButton
 	var coins_label: Label
-	func _init(width: float, last: Dictionary, call_energy: int, dish := "") -> void:
+	func _init(width: float, last: Dictionary, dish := "") -> void:
 		super(width)
 		name = "ResultCard"
 		var tier := str(last.get("tier", "okay"))
@@ -236,7 +235,7 @@ class ResultCard extends Sheet:
 		name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		top.add_child(name_l)
 		if dish != "":
-			var dish_l := UiKit.label(dish, UiTokens.STYLE_TYPE_TITLE, UiTokens.COLOR_TEXT_SECONDARY)
+			var dish_l := UiKit.label(dish, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
 			dish_l.name = "Dish"
 			dish_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			dish_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -262,30 +261,6 @@ class ResultCard extends Sheet:
 			gains.add_child(tip)
 		if int(last.get("energy", 0)) > 0:
 			gains.add_child(_cell(P0Logic.icon("energy"), "+%d" % int(last.energy), "Energy"))
-		var keys := HBoxContainer.new()
-		keys.add_theme_constant_override(&"separation", 10)
-		body.add_child(keys)
-		var done := UiCommandButton.new(LINES.done, UiCommandButton.Kind.SECONDARY)
-		done.name = "Done"
-		done.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		done.activated.connect(func(): done_pressed.emit())
-		keys.add_child(done)
-		next = UiCommandButton.new(LINES.next, UiCommandButton.Kind.PRIMARY)
-		next.name = "Next"
-		next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		next.size_flags_stretch_ratio = 1.6
-		next.activated.connect(func(): next_pressed.emit())
-		next.unavailable_pressed.connect(func(_r): next_pressed.emit())
-		keys.add_child(next)
-		# The call's Energy beside the words (R-5: Next customer ⚡8), the key's label moved left to make room; none for the
-		# next customer of a shift already paid for.
-		if call_energy <= 0: return
-		next.label = LINES.next + "        "
-		var cost := Art.energy_chip(call_energy)
-		next.add_child(cost)
-		var place := func(): cost.position = Vector2(next.size.x - cost.get_combined_minimum_size().x - 16, (next.size.y - 18.0) * 0.5)
-		next.resized.connect(place)
-		cost.ready.connect(place)
 	func _cell(icon: Texture2D, text: String, id: String) -> Control:
 		var h := HBoxContainer.new()
 		h.name = id
@@ -313,6 +288,80 @@ class _Medal extends Control:
 		var pep := Art.art("pepperoni")
 		if pep != null:
 			for p in [Vector2(-9, -6), Vector2(8, -8), Vector2(0, 8)]: draw_texture_rect(pep, Rect2(c + p - Vector2(7, 7), Vector2(14, 14)), false)
+
+## The shift's summary (SEN-Q-763 #4: after the fifth, or a shift run out while away): a row per customer in the order
+## they came (#1 to #5: the grade and the coins without the tip; Let go; Left for one whose order ran out), the shift's
+## coins and its tips apart (as the result card has them), then OK (back to Open shop). No count of the five beyond the
+## rows. Only what the server kept in `pizza.last_shift` (Shop.shift_summary).
+class ShiftCard extends Sheet:
+	signal ok_pressed
+	func _init(width: float, sum: Dictionary) -> void:
+		super(width)
+		name = "ShiftCard"
+		var title := UiKit.label(LINES.shift_done, UiTokens.STYLE_TYPE_TITLE)
+		title.name = "Title"
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		body.add_child(title)
+		var rows := VBoxContainer.new()
+		rows.name = "Rows"
+		rows.add_theme_constant_override(&"separation", 6)
+		body.add_child(rows)
+		for e: Dictionary in Array(sum.get("results", [])):
+			rows.add_child(_row(e))
+		body.add_child(HSeparator.new())
+		var gains := HBoxContainer.new()
+		gains.name = "Gains"
+		gains.alignment = BoxContainer.ALIGNMENT_CENTER
+		gains.add_theme_constant_override(&"separation", 10)
+		body.add_child(gains)
+		gains.add_child(UiKit.icon(P0Logic.icon("coin"), 32))
+		var tips := maxi(0, int(sum.get("tip", 0)))
+		var coins := UiKit.label("+%d" % (int(sum.get("coins", 0)) - tips), UiTokens.STYLE_TYPE_DISPLAY, UiTokens.COLOR_GOLD_INK)
+		coins.name = "Total"
+		gains.add_child(coins)
+		if tips > 0:
+			var tip := Art.pill(LINES.tip % tips, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+			tip.name = "Tip"
+			tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			gains.add_child(tip)
+		var ok := UiCommandButton.new(LINES.ok, UiCommandButton.Kind.PRIMARY)
+		ok.name = "OK"
+		ok.activated.connect(func(): ok_pressed.emit())
+		body.add_child(ok)
+	## One customer: #n, their grade (its colour's dot) or how they went, and the coins they paid without the tip.
+	func _row(e: Dictionary) -> PanelContainer:
+		var p := PanelContainer.new()
+		p.name = "Row%d" % int(e.get("no", 0))
+		p.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 18.0).with_margins(12, 4, 12, 4))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override(&"separation", 10)
+		p.add_child(h)
+		var no := UiKit.label(LINES.no % int(e.get("no", 0)), UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+		no.name = "No"
+		no.custom_minimum_size.x = 28
+		h.add_child(no)
+		var result := str(e.get("result", ""))
+		var tier := str(e.get("tier", ""))
+		var dot := Control.new()
+		dot.name = "Dot"
+		dot.custom_minimum_size = Vector2(12, 12)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var tint: Color = TIER_COLORS.get(tier, UiTokens.COLOR_GOLD) if result == "served" else UiTokens.COLOR_TEXT_MUTED
+		dot.draw.connect(func(): dot.draw_circle(dot.size * 0.5, 6.0, tint))
+		h.add_child(dot)
+		var text: String = Shop.TIER_NAMES.get(tier, tier.capitalize()) if result == "served" \
+			else LINES.let_go_row if result == "dropped" else LINES.left_row
+		var what := UiKit.label(text, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT if result == "served" else UiTokens.COLOR_TEXT_MUTED)
+		what.name = "Result"
+		what.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		h.add_child(what)
+		if result == "served":
+			var paid := UiKit.label("+%d" % (int(e.get("coins", 0)) - maxi(0, int(e.get("tip", 0)))), UiTokens.STYLE_TYPE_BODY_BOLD,
+				UiTokens.COLOR_GOLD_INK)
+			paid.name = "Coins"
+			h.add_child(paid)
+		return p
 
 ## The delivery failed (S08): the broken cloud, the one line, Later and Retry.
 class FailCard extends Sheet:
