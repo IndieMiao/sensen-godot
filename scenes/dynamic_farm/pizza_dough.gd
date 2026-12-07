@@ -25,6 +25,8 @@ const DIVIDER := Color(1, 1, 1, 0.92)
 const CUT := Color(0.24, 0.14, 0.08, 0.7)
 const CUT_EDGE := Color(1, 0.97, 0.9, 0.55)
 const CUT_GUIDE := Color(1, 1, 1, 0.35)
+## A cut runs across the pizza to this share of its radius (drawn, previewed and counted the same way, C-482).
+const CUT_REACH := 0.98
 
 const MASKED := """
 shader_type canvas_item;
@@ -238,6 +240,12 @@ func flash_cut(line: float) -> void:
 func set_flash(v: float) -> void:
 	flash = v
 	if _cuts != null: _cuts.queue_redraw()
+
+## The ends of the cut along `line` (degrees, the dough's way) in this node's space: the one straight line across the
+## pizza that is drawn, previewed while the finger is down and counted (C-482, GEN-012).
+func cut_ends(line: float) -> Array:
+	var dir := Vector2(cos(deg_to_rad(line)), -sin(deg_to_rad(line))) * radius * CUT_REACH
+	return [-dir, dir]
 ## The sectors' browning (SEN-C-483): under the toppings the crust's edge (radius 0.84–1) in each sector's colour; `over`
 ## the whole sector darkened where it is past right.
 class Sectors extends Node2D:
@@ -266,7 +274,6 @@ class Sectors extends Node2D:
 			for i in range(steps, -1, -1): pts.append(Vector2(cos(a0 + span * i / steps), sin(a0 + span * i / steps)) * inner)
 			if over: pts = PackedVector2Array([Vector2.ZERO] + Array(pts.slice(0, steps + 1)))
 			draw_colored_polygon(pts, c)
-
 ## The toppings and pinches, in the order they were put down.
 class Pieces extends Node2D:
 	var dough: Node2D
@@ -290,7 +297,7 @@ class Pieces extends Node2D:
 class Cuts extends Node2D:
 	var dough: Node2D
 	func _draw() -> void:
-		var r: float = dough.radius * 0.98
+		var r: float = dough.radius * CUT_REACH
 		for g in dough.cut_guides:
 			if dough.cuts.any(func(c): return absf(fposmod(float(c) - float(g) + 90.0, 180.0) - 90.0) <= 3.0): continue
 			var dir := _dir(float(g))
@@ -299,13 +306,13 @@ class Cuts extends Node2D:
 				draw_line(dir * s, dir * minf(s + 9.0, r), CUT_GUIDE, 2.5, true)
 				s += 15.0
 		for c in dough.cuts:
-			var dir := _dir(float(c))
-			var side := Vector2(-dir.y, dir.x)
-			draw_line(-dir * r + side, dir * r + side, CUT_EDGE, 2.0, true)
-			draw_line(-dir * r, dir * r, CUT, 2.5, true)
+			var ends: Array = dough.cut_ends(float(c))
+			var side := Vector2(-_dir(float(c)).y, _dir(float(c)).x)
+			draw_line(ends[0] + side, ends[1] + side, CUT_EDGE, 2.0, true)
+			draw_line(ends[0], ends[1], CUT, 2.5, true)
 		if dough.flash > 0.0:
-			var dir := _dir(dough.flash_line)
-			draw_line(-dir * r, dir * r, Color(1, 1, 1, 0.85 * dough.flash), 6.0, true)
+			var ends: Array = dough.cut_ends(dough.flash_line)
+			draw_line(ends[0], ends[1], Color(1, 1, 1, 0.85 * dough.flash), 6.0, true)
 	## A line's direction in this node's space (y down; the line's angle is the dough's, y up).
 	func _dir(deg: float) -> Vector2:
 		return Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
