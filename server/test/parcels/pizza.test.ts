@@ -411,6 +411,14 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     const tips = new Set(Array.from({ length: 50 }, (_, i) =>
       (run(withOrder(o), [serve(o, right)], o.at + 30_000, rules, () => i * 7919).pizza!.last as { tip: number }).tip));
     expect([...tips]).toEqual([4]);
+    // SEN-C-483#12：同一组第 2 位起扣 3.6 秒宽限（客户端停结果卡、上一位离场、下一位进门），第 1 位不扣；served_ms 照记原值。
+    expect(p.patience.grace_ms).toBe(3600);
+    const second = { ...o, no: 2 };
+    const inShiftAt = (oo: PizzaOrder, ms: number) => run(inShift(oo, [{ no: 1, order_id: 4, result: 'dropped' }]), [serve(oo, right)], oo.at + ms, rules)
+      .pizza!.last as { mood: string; tip: number; served_ms: number };
+    expect(inShiftAt(second, 59_100)).toMatchObject({ mood: 'happy', tip: 4, served_ms: 59_100 });
+    expect(inShiftAt(second, 59_101)).toMatchObject({ mood: 'calm', tip: 2 });
+    expect(at(right, 59_100)).toMatchObject({ mood: 'calm' });
     // 存了耐心的单按存的算（配置以后变了也不影响已经下发的单）。
     expect(run(withOrder({ ...o, patience_ms: 200_000 }), [serve(o, right)], o.at + 100_000, rules).pizza!.last).toMatchObject({ mood: 'happy', tip: 4 });
   });

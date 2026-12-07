@@ -133,6 +133,11 @@ func _run() -> void:
 	_check(Shop.mood_of(r, HALF_HALF, 60500) == "happy" and Shop.mood_of(r, HALF_HALF, 60501) == "calm"
 		and Shop.mood_of(r, HALF_HALF, 90750) == "calm" and Shop.mood_of(r, HALF_HALF, 121000) == "impatient"
 		and Shop.mood_of(r, HALF_HALF, 121001) == "angry", "the mood by the share used: ≤ 50% happy, ≤ 75% calm, ≤ 100% impatient, then angry")
+	var second := HALF_HALF.duplicate(true)
+	second.no = 2
+	_check(Shop.patience_elapsed(r, second, 10000) == 6400 and Shop.patience_elapsed(r, HALF_HALF, 10000) == 10000
+		and Shop.patience_elapsed(r, second, 1000) == 0 and Shop.mood_of(r, second, 64100) == "happy" and Shop.mood_of(r, second, 64101) == "calm",
+		"SEN-C-483#12: from the shift's second customer the first 3.6 s do not count (the server's grace_ms)")
 	var twist := HALF_HALF.duplicate(true)
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")

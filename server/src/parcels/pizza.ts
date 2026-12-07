@@ -166,6 +166,11 @@ export interface PatienceRules {
   base_ms: number;
   per_topping_ms: number;
   split_ms: number;
+  /**
+   * 同一组第 2 位起，心情从 order.at 之后这么多毫秒才开始算（SEN-C-483#12：服务端记的到柜台时刻是交单后 arrival_ms，
+   * 客户端还要停结果卡、等上一位离场，下一位实际晚约 3.6 秒进门）；不写为 0。只影响心情和小费，served_ms 照记原值。
+   */
+  grace_ms?: number;
   /** 开心、平静、不耐烦的上限（已用时间 / 耐心），超过最后一个是生气。 */
   moods: [number, number, number];
   /** 心情 → 四档（完美、满意、一般、不满意）的小费金币。 */
@@ -364,6 +369,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   const band = (v: unknown) => typeof v === 'string' && bands.has(v);
   const pt = p.patience;
   if (!isMap(pt) || !count(pt.base_ms, 1000, 3_600_000) || !count(pt.per_topping_ms, 0, 600_000) || !count(pt.split_ms, 0, 600_000)
+    || (pt.grace_ms !== undefined && !count(pt.grace_ms, 0, 60_000))
     || !Array.isArray(pt.moods) || pt.moods.length !== 3 || !pt.moods.every((x, i) => real(x, 0.01, 10) && (i === 0 || x > pt.moods[i - 1]))
     || !isMap(pt.tips) || !MOODS.every(m => Array.isArray(pt.tips[m]) && pt.tips[m].length === TIER_NAMES.length
       && pt.tips[m].every(x => count(x, 0, 10_000)))) fail('pizza.patience 不对');
@@ -1176,9 +1182,12 @@ export function settlePizza(rules: ParcelRules, s: ParcelFarmState, now: number)
   return true;
 }
 
-/** 交单时的心情：已用时间（服务端时钟，从顾客到柜台）占耐心的比例，按 patience.moods 的分界。 */
+/** 算心情用的已用时间：同一组第 2 位起扣掉 grace_ms（顾客实际进门比 order.at 晚），不小于 0。 */
+export const patienceElapsed = (p: PizzaRules, o: Pick<PizzaOrder, 'no'>, elapsed: number): number =>
+  Math.max(0, elapsed - ((o.no ?? 1) > 1 ? p.patience.grace_ms ?? 0 : 0));
+/** 交单时的心情：已用时间（服务端时钟，从顾客到柜台，第 2 位起扣宽限）占耐心的比例，按 patience.moods 的分界。 */
 export function moodOf(p: PizzaRules, o: PizzaOrder, elapsed: number): Mood {
-  const share = elapsed / (o.patience_ms ?? patienceMs(p, o));
+  const share = patienceElapsed(p, o, elapsed) / (o.patience_ms ?? patienceMs(p, o));
   const at = p.patience.moods.findIndex(line => share <= line);
   return MOODS[at < 0 ? MOODS.length - 1 : at];
 }

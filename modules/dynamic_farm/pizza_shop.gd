@@ -226,11 +226,18 @@ static func patience_ms(r: Dictionary, order: Dictionary) -> int:
 	var x = r.personalities.get(str(order.get("personality", "")))
 	return roundi(t * (float(x.get("patience_mult", 1.0)) if x is Dictionary else 1.0))
 
+## The time that counts against the patience `elapsed` ms after the order's `at` (the server's patienceElapsed): from the
+## shift's second customer on, less the rules' grace_ms (the result card, the last one leaving and the next walking in,
+## SEN-C-483#12).
+static func patience_elapsed(r: Dictionary, order: Dictionary, elapsed: int) -> int:
+	var grace := int(r.get("patience", {}).get("grace_ms", 0)) if int(order.get("no", 1)) > 1 else 0
+	return maxi(0, elapsed - grace)
+
 ## The customer's mood `elapsed` ms after reaching the counter (the server's moodOf): happy, calm, impatient, angry.
 static func mood_of(r: Dictionary, order: Dictionary, elapsed: int) -> String:
 	var t := patience_ms(r, order)
 	if t <= 0: return ""
-	var share := float(elapsed) / t
+	var share := float(patience_elapsed(r, order, elapsed)) / t
 	var lines: Array = r.get("patience", {}).get("moods", [0.5, 0.75, 1.0])
 	for i in lines.size():
 		if share <= float(lines[i]): return MOODS[i]

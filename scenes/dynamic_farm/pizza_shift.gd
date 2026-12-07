@@ -630,7 +630,8 @@ func energy_now() -> Dictionary:
 ## away), round their face on the ticket with their mood; the order card's bar too. Only the tip depends on it.
 func _refresh_patience() -> void:
 	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
-	var share := clampf(1.0 - float(now_rel()) / limit, 0.0, 1.0) if limit > 0 and (step == "order" or step in MAKING) else -1.0
+	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, order, now_rel())) / limit, 0.0, 1.0) \
+		if limit > 0 and (step == "order" or step in MAKING) else -1.0
 	var mood := Shop.mood_of(rules, order, now_rel()) if share >= 0.0 else ""
 	if ticket.patience != share: ticket.patience = share
 	if ticket.mood != mood: ticket.mood = mood
