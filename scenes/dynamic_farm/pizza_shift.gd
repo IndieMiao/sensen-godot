@@ -646,7 +646,7 @@ func _show_counter_empty() -> void:
 	_fresh_finish()
 	pending = {}
 	_show_station("counter")
-	customer.leave()
+	customer.clear_look()
 	bubble.visible = false
 	_clear_extras()
 	_trays.visible = false
@@ -714,7 +714,13 @@ func call_customer() -> void:
 	if r.get("ok", false):
 		energy_float(-cost)
 		_close_result()
-		_new_customer()
+		if step == "result":
+			busy = true
+			bubble.visible = false
+			await customer.leave()
+			if not is_inside_tree(): return
+			busy = false
+		await _new_customer()
 		return
 	if lost(r):
 		_call_lost()
@@ -755,11 +761,9 @@ func _new_customer() -> void:
 	_set_step_dot()
 	set_tools([])
 	customer.show_look(int(order.get("look_seed", 0)))
-	customer.walk_in()
-	_bubble_wait(true)
-	await get_tree().create_timer(Customer.WALK_S).timeout
-	if not is_inside_tree() or step != "order": return
-	_show_order()
+	bubble.visible = false
+	if await customer.walk_in() and is_inside_tree() and step == "order" and not Shop.order_of(farm).is_empty():
+		_show_order()
 
 func _bubble_wait(on: bool) -> void:
 	bubble.visible = true
@@ -1752,6 +1756,13 @@ func _let_go() -> void:
 	paused = false
 	clear_snapshot()
 	energy_float(int(ended.get("refund", 0)))
+	busy = true
+	bubble.visible = false
+	_drop_order_card()
+	set_tools([])
+	await customer.leave()
+	if not is_inside_tree(): return
+	busy = false
 	_show_counter_empty()
 
 ## Leave shop (and Done, Later): the order and this pizza stay (on the server and in the snapshot) for the next visit.
