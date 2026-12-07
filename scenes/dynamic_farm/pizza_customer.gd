@@ -27,7 +27,7 @@ const CAMERA_Z := 3.1
 const FOV := 30.0
 const CROSSINGS: AnimationLibrary = preload("res://assets/pizzeria/service/animation/guest_crossing.res")
 ## Artist timing, from first contact to the held idle. Does not gate any command by wall clock.
-@export_range(1.0, 5.0, 0.01) var entry_seconds := 2.70
+@export_range(1.0, 5.0, 0.01) var entry_seconds := 1.35
 
 var viewport: SubViewport
 var rig: Node3D

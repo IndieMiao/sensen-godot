@@ -470,8 +470,8 @@ cwebp -m 6 -sharp_yuv -q 85 -resize 468 1014 "$input_png" -o "$output_webp"
 
 **火焰图集替换（SEN-C-484#97）：** 原八帧是旧炉景的矩形裁片，会把旧砖拱和炉底盖在新背景上。本次提交 `Isolate the eight hearth flame poses on transparent film` 从 SEN-C-441 的可编辑场景单独渲染火舌和焰心，复用原相机、材质与八个形变相位；不是重新生图。每帧保留原 248×185 裁区，按原位置打包为 1024×968 的无损 RGBA WebP。原有帧顺序、5.33 帧/秒循环、Fire 节点和取帧资源均不变。源工程、渲染脚本、八张透明原图及打包脚本见 attachment-4856（SHA-256 `40954b7a9bda617fc73c7e5aebadc62fd3353f12bc455fb4257e8d054842e949`）。
 
-### SEN-C-485 · 柜台顾客慢步进场、收步与转身离场
+### SEN-C-485 · 柜台顾客快步进场、收步与转身离场
 
 | 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
 |---|---|---|---|---|---|---|
-| `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4913 · `bake_guest.gd`（从走路版 attachment-4829 重排脚步与换重心，复用项目骨架、走路和待机姿态；不含第三方动作） | SEN-Q-687 | SEN-Q-777 / SEN-C-485#198、#200 要求放慢走路；取代 SEN-Q-771 的牵引方案，不代表本版成片已验收 | `e2775e7f00ed7fe1ebf4393c6ae769eab980d3a48d7576158beabf78529c6c09` |
+| `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4927 · `bake_guest.gd`（沿用 attachment-4913 的脚步、转向和待机姿态，仅调整入场与离场时码；复用项目骨架，不含第三方动作） | SEN-Q-687 | SEN-Q-779 / SEN-C-485#304、#311：恢复第一版步速，保留 SEN-Q-777 的走路姿态；非本版成片验收 | `93b19c6dd6413c912e08a985645e82775408aa7ec2ef16ff5744a10fb7d8d949` |
