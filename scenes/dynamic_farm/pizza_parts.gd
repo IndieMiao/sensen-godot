@@ -181,32 +181,32 @@ class Tray extends Control:
 			accept_event()
 
 ## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
-## order. A tap opens the order card, a hold shows it while held (`peek` true / false). A hurried customer's patience
-## runs along its foot (O-7).
+## order. A tap opens the order card, a hold shows it while held (`peek` true / false). SEN-Q-768: while there is a
+## customer the receipt is their face, its look their mood and the ring round it the patience left (every customer;
+## no seconds shown); a new customer's ring is full again.
 class Ticket extends Control:
 	signal opened
 	signal peek(on: bool)
 	var number := "": set = set_number
 	var patience := -1.0: set = set_patience
+	var mood := "": set = set_mood
 	var _held := false
 	var _at := 0
 	func _init() -> void:
 		name = "Ticket"
 		mouse_filter = Control.MOUSE_FILTER_STOP
-		custom_minimum_size = Vector2(68, 36)
+		custom_minimum_size = Vector2(72, 36)
 	func set_number(v: String) -> void: number = v; modulate.a = 1.0 if v != "" else 0.6; queue_redraw()
 	func set_patience(v: float) -> void: patience = v; queue_redraw()
+	func set_mood(v: String) -> void: mood = v; queue_redraw()
 	func _draw() -> void:
 		var r := Rect2(Vector2(0, 0), Vector2(size.x, 36))
 		draw_style_box(UiStyleBox.make(Color(0, 0, 0, 0.14), 18.0), Rect2(r.position + Vector2(0, 2), r.size))
 		draw_style_box(UiStyleBox.make(UiTokens.COLOR_SURFACE_PAPER, 18.0, Art.WARM_EDGE, 1.5), r)
-		Art.receipt(self, Vector2(18, 18), UiTokens.COLOR_TEXT_SECONDARY)
+		if mood != "" and patience >= 0.0: Mood.face(self, Vector2(18, 18), 14.0, mood, patience)
+		else: Art.receipt(self, Vector2(18, 18), UiTokens.COLOR_TEXT_SECONDARY)
 		var f := UiKit.font(&"extrabold")
-		draw_string(f, Vector2(32, 24), number if number != "" else "--", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTokens.COLOR_TEXT)
-		if patience >= 0.0:
-			var bar := Rect2(Vector2(10, 31), Vector2(size.x - 20, 3))
-			draw_rect(bar, UiTokens.COLOR_SURFACE_SUNKEN)
-			draw_rect(Rect2(bar.position, Vector2(bar.size.x * patience, 3)), UiTokens.COLOR_HUD_ENERGY_LOW if patience < 0.3 else UiTokens.COLOR_ACTION_PRIMARY)
+		draw_string(f, Vector2(36, 24), number if number != "" else "--", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTokens.COLOR_TEXT)
 	func _gui_input(e: InputEvent) -> void:
 		if number == "": return
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
@@ -282,61 +282,153 @@ class Bubble extends Control:
 				var up := 0.0 if still else maxf(0.0, sin(_t * TAU / 1.2 - i * 0.9)) * 4.0
 				draw_circle(Vector2(size.x * 0.5 + (i - 1) * 12.0, 16.0 - up), 3.5, UiTokens.COLOR_TEXT_SECONDARY)
 
-## The heat gauge and the bake stamps over the oven (C-435 §4.1): one segment per bake up to the server's most, each
-## coloured by what that many bakes is against the order (raw dough, right, over, burnt); the pointer follows the bakes
-## done and the one under way; a tick where each bake came out. The stamps (1 DONE · 2 NEXT) only for more than one bake.
+## The heat gauge under the pizza in the brick oven (SEN-C-483 §1, S03 colours): the whole pizza's average doneness from
+## raw (beige) through just right (lime: the order's oven's width either side of the target, the same for every order
+## of the player's band) to past it (orange) and burnt (dark brown); the pointer follows the doneness.
 class Heat extends Control:
 	const BAR := Vector2(264, 20)
-	## "bar" the gauge, or "stamps" the bake stamps (they stand over the oven's mouth, the gauge under the pizza).
-	var part := "bar"
-	var want := 2
-	var most := 4
-	## Bakes done plus the share of the one in the oven.
+	## The gauge's right end in doneness (the target 100 at 100 × (1 + zero_off) is burnt through).
+	var top := 140.0
+	var target := 100.0
+	## The green zone's half width (the oven's `width`).
+	var width := 0.15: set = set_width
+	## The pizza's average doneness.
 	var level := 0.0: set = set_level
-	var outs: Array = []
 	func _init() -> void:
 		name = "Heat"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		custom_minimum_size = Vector2(BAR.x, 34)
 	func set_level(v: float) -> void: level = v; queue_redraw()
-	func _zone(n: int) -> Color:
-		if n < want: return Color("EAD9B0")
-		if n == want: return UiTokens.COLOR_ACTION_PRIMARY
-		return UiTokens.COLOR_HEAT_PAST if n == want + 1 else UiTokens.COLOR_HEAT_BURNT
+	func set_width(v: float) -> void: width = v; queue_redraw()
+	## The zone a doneness is in: "raw", "right", "over", "burnt".
+	func zone(v: float) -> String:
+		if v < target * (1.0 - width): return "raw"
+		if v <= target * (1.0 + width): return "right"
+		return "over" if v <= target * 1.25 else "burnt"
 	func _draw() -> void:
-		if part == "stamps":
-			_stamps()
-			return
 		var x0 := (size.x - BAR.x) * 0.5
-		var top := 10.0
-		var r := Rect2(Vector2(x0, top), BAR)
+		var top_y := 10.0
+		var r := Rect2(Vector2(x0, top_y), BAR)
 		draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL, 10.0), r)
 		var inner := r.grow(-3.0)
-		var seg := inner.size.x / most
-		for i in most:
-			var c := _zone(i + 1)
-			draw_rect(Rect2(inner.position + Vector2(i * seg, 0), Vector2(seg - (1.0 if i < most - 1 else 0.0), inner.size.y)), c)
-		var t0 := inner.position.x + (want - 1) * seg
-		draw_line(Vector2(t0, inner.position.y), Vector2(t0, inner.end.y), Color.WHITE, 2.0)
-		draw_line(Vector2(t0 + seg, inner.position.y), Vector2(t0 + seg, inner.end.y), Color.WHITE, 2.0)
-		for o in outs:
-			draw_circle(Vector2(inner.position.x + float(o) * seg, inner.end.y + 5.0), 2.5, Color.WHITE)
-		var px := inner.position.x + clampf(level, 0.0, most) * seg
-		draw_colored_polygon(PackedVector2Array([Vector2(px - 7, top - 10), Vector2(px + 7, top - 10), Vector2(px, top + 2)]), Color.WHITE)
-		draw_line(Vector2(px, top), Vector2(px, r.end.y), Color.WHITE, 2.0)
-	func _stamps() -> void:
-		if want > 1:
-			var done := int(floor(level + 0.001))
-			var w := (want - 1) * 56.0
-			for i in want:
-				var c := Vector2(size.x * 0.5 - w * 0.5 + i * 56.0, 18.0)
-				if i > 0: draw_line(c + Vector2(-56 + 20, 0), c + Vector2(-20, 0), Color("8C5A3A"), 2.0)
-				draw_circle(c, 18.0, Color("8C5A3A") if i < done else Color("B07A4A") if i == done else Color("6E4A33"))
-				draw_arc(c, 18.0, 0, TAU, 40, Color(1, 1, 1, 0.9 if i == done else 0.5), 2.0, true)
-				var f := UiKit.font(&"extrabold")
-				var t := str(i + 1)
-				draw_string(f, c + Vector2(-f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x * 0.5, 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
-				if i < done: Art.tick(self, c + Vector2(13, 13), 7.0, UiTokens.COLOR_ACTION_PRIMARY)
+		var at := func(v: float) -> float: return inner.position.x + inner.size.x * clampf(v / top, 0.0, 1.0)
+		var lo: float = at.call(target * (1.0 - width))
+		var hi: float = at.call(target * (1.0 + width))
+		var past: float = at.call(target * 1.25)
+		draw_rect(Rect2(inner.position, Vector2(lo - inner.position.x, inner.size.y)), Color("EAD9B0"))
+		draw_rect(Rect2(Vector2(lo, inner.position.y), Vector2(hi - lo, inner.size.y)), UiTokens.COLOR_ACTION_PRIMARY)
+		draw_rect(Rect2(Vector2(hi, inner.position.y), Vector2(past - hi, inner.size.y)), UiTokens.COLOR_HEAT_PAST)
+		draw_rect(Rect2(Vector2(past, inner.position.y), Vector2(inner.end.x - past, inner.size.y)), UiTokens.COLOR_HEAT_BURNT)
+		var px: float = at.call(level)
+		draw_colored_polygon(PackedVector2Array([Vector2(px - 7, top_y - 10), Vector2(px + 7, top_y - 10), Vector2(px, top_y + 2)]), Color.WHITE)
+		draw_line(Vector2(px, top_y), Vector2(px, r.end.y), Color.WHITE, 2.0)
+
+## A customer's face for their mood (SEN-Q-768 §6.1): happy, calm, impatient or angry; the patience ring round it (share
+## left, 1 → 0) when `ring` is 0 or more. Drawn, so it reads at the ticket's 24 px.
+class Mood extends Control:
+	const COLORS := {"happy": Color("F2C94C"), "calm": Color("F2C94C"), "impatient": Color("F2A33A"), "angry": Color("E0664A")}
+	var mood := "happy": set = set_mood
+	var ring := -1.0: set = set_ring
+	func _init(m := "happy", px := 24.0) -> void:
+		name = "Mood"
+		mood = m
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(px, px)
+		size = custom_minimum_size
+	func set_mood(v: String) -> void: mood = v; queue_redraw()
+	func set_ring(v: float) -> void: ring = v; queue_redraw()
+	func _draw() -> void:
+		face(self, size * 0.5, minf(size.x, size.y) * 0.5, mood, ring)
+	## A face of radius `r` at `c` on any canvas item (the ticket draws it too).
+	static func face(ci: CanvasItem, c: Vector2, r: float, m: String, left := -1.0) -> void:
+		var inner := r - (3.0 if left >= 0.0 else 0.0)
+		if left >= 0.0:
+			ci.draw_arc(c, r - 1.2, 0, TAU, 40, UiTokens.COLOR_SURFACE_SUNKEN, 2.4, true)
+			if left > 0.0:
+				var ink := UiTokens.COLOR_ACTION_PRIMARY if m == "happy" else Color("E3B341") if m == "calm" else UiTokens.COLOR_HEAT_PAST
+				ci.draw_arc(c, r - 1.2, -PI * 0.5, -PI * 0.5 + TAU * clampf(left, 0.0, 1.0), 40, ink, 2.4, true)
+		ci.draw_circle(c, inner, COLORS.get(m, COLORS.happy))
+		var ink := Color("5A3A22")
+		var e := inner * 0.36
+		var eye := maxf(1.2, inner * 0.11)
+		ci.draw_circle(c + Vector2(-e, -inner * 0.18), eye, ink)
+		ci.draw_circle(c + Vector2(e, -inner * 0.18), eye, ink)
+		var w := maxf(1.2, inner * 0.1)
+		var mouth := c + Vector2(0, inner * 0.3)
+		match m:
+			"happy": ci.draw_arc(mouth + Vector2(0, -inner * 0.22), inner * 0.42, PI * 0.2, PI * 0.8, 12, ink, w, true)
+			"calm": ci.draw_line(mouth + Vector2(-inner * 0.3, 0), mouth + Vector2(inner * 0.3, 0), ink, w, true)
+			_:
+				ci.draw_arc(mouth + Vector2(0, inner * 0.3), inner * 0.38, PI * 1.25, PI * 1.75, 12, ink, w, true)
+				if m == "angry":
+					ci.draw_line(c + Vector2(-e - eye * 2, -inner * 0.42), c + Vector2(-e + eye * 1.5, -inner * 0.3), ink, w, true)
+					ci.draw_line(c + Vector2(e + eye * 2, -inner * 0.42), c + Vector2(e - eye * 1.5, -inner * 0.3), ink, w, true)
+
+## The oven's fire round the pizza in the oven (SEN-C-483 board 1): flames on the order's fire side, in the peel's
+## socket (its squash gives the oven floor's perspective), not turning with the pizza. A flare (`flare`) makes them
+## taller and brighter. `side` in degrees the dough's way (anticlockwise, y up).
+class Fire extends Node2D:
+	var side := 180.0: set = set_side
+	var flare := false: set = set_flare
+	var radius := 130.0
+	var _t := 0.0
+	func _init() -> void:
+		name = "Fire"
+	func set_side(v: float) -> void: side = v; queue_redraw()
+	func set_flare(v: bool) -> void: flare = v; queue_redraw()
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+	func _draw() -> void:
+		var a := deg_to_rad(-side)
+		var along := Vector2(cos(a), sin(a))
+		var glow := Color(1.0, 0.55, 0.15, 0.34 if flare else 0.2)
+		for i in 4:
+			draw_circle(along * radius * (1.25 + i * 0.06), radius * (0.62 - i * 0.12), Color(glow, glow.a * (0.5 + i * 0.2)))
+		var tongues := 7
+		for i in tongues:
+			var off := (float(i) / (tongues - 1) - 0.5) * 1.3
+			var dir := Vector2(cos(a + off), sin(a + off))
+			var base := dir * radius * 1.06
+			var tall := radius * (0.32 + 0.1 * sin(_t * 7.0 + i * 1.7)) * (1.8 if flare else 1.0) * (1.0 - absf(off) * 0.5)
+			var side_v := Vector2(-dir.y, dir.x) * radius * 0.09
+			var tip := base + dir * tall + side_v * sin(_t * 5.0 + i) * 0.6
+			draw_colored_polygon(PackedVector2Array([base - side_v, tip, base + side_v]), Color(1.0, 0.62, 0.18, 0.85))
+			draw_colored_polygon(PackedVector2Array([base - side_v * 0.5, base + (tip - base) * 0.6, base + side_v * 0.5]),
+				Color(1.0, 0.9, 0.45, 0.9 if flare else 0.7))
+
+## A drawn gesture hint (SEN-C-483 board 1): an arrow up the peel (push it in), round the pizza (turn it) or down the peel
+## (pull it out). No words.
+class Gesture extends Control:
+	var kind := "up": set = set_kind
+	var _t := 0.0
+	func _init() -> void:
+		name = "Gesture"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(120, 120)
+		size = custom_minimum_size
+	func set_kind(v: String) -> void: kind = v; queue_redraw()
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
+	func _draw() -> void:
+		var ink := Color(1, 1, 1, 0.55 + 0.35 * sin(_t * TAU / 1.4))
+		var c := size * 0.5
+		match kind:
+			"turn":
+				var r := minf(size.x, size.y) * 0.5 - 6.0
+				draw_arc(c, r, -PI * 0.15, PI * 0.95, 32, ink, 4.0, true)
+				_head(c + Vector2(cos(PI * 0.95), sin(PI * 0.95)) * r, Vector2(-sin(PI * 0.95), cos(PI * 0.95)), ink)
+			_:
+				var down := kind == "down"
+				var a := c + Vector2(0, -size.y * 0.4 if down else size.y * 0.4)
+				var b := c + Vector2(0, size.y * 0.4 if down else -size.y * 0.4)
+				draw_line(a, b, ink, 4.0, true)
+				_head(b, Vector2(0, 1 if down else -1), ink)
+				draw_arc(a, 10.0, 0, TAU, 24, ink, 3.0, true)
+	func _head(tip: Vector2, along: Vector2, ink: Color) -> void:
+		var side := Vector2(-along.y, along.x)
+		draw_colored_polygon(PackedVector2Array([tip + along * 10.0, tip - along * 4.0 + side * 10.0, tip - along * 4.0 - side * 10.0]), ink)
 
 ## The cutting board's goal (C-435 §5, S04; SEN-C-440): the paper card with the cutter, the slices the order wants
 ## (`6 slices`, a half and half order's `3 on each side` under it), and below it the count so far (`2 / 6`): dark glass

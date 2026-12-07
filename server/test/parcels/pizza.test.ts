@@ -3,6 +3,8 @@
  * 四档 26 / 18 / 10 / 4、完美 10% 小费 10、防重放、防刷。
  * SEN-C-478（所有者 SEN-Q-762 第 1～3 条、SEN-Q-763）：开店 40 体力接一组 5 位、放走不退、确认退出作废剩下的、意外中断续做、
  * 每组 #1～#5、收店汇总；结算只给金币和小费；半边不分左右；九成以上有酱有芝士；菜名；按颗数计分；烤一次满分；记下用时。
+ * SEN-C-483（所有者 SEN-Q-768 plan1_recommended）：砖炉转饼按 8 扇区重算火候（熟度 12 + 均匀 8），小费按交单心情 × 档位查表，
+ * 急性子耐心 × 0.7、小费 × 1.5，不再扣总分。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -10,9 +12,9 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { maxEnergy } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, MAX_COINS, parseFarmCommands, welcome, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { bakeScore, bandIndex, cutDeviation, distinctCuts, emptyPizza, generateOrder, GRID_CELLS, leftCell, mirrored, openOf, orderDifficulty,
-  orderSig, pizzaName, pizzaOf, scorePizza, sliceScore, tierLines, toppingScore, type HalfKey, type HalfOrder, type PizzaOrder, type PizzaRules,
-  type PizzaState, type PizzaSubmission, type ShiftEntry } from '../../src/parcels/pizza.js';
+import { bakeModel, bakeScore, bandIndex, cutDeviation, distinctCuts, emptyPizza, generateOrder, GRID_CELLS, leftCell, mirrored, openOf, orderDifficulty,
+  orderSig, ovenFor, patienceMs, pizzaName, pizzaOf, scorePizza, sliceScore, tierLines, toppingScore, type BakeRecord, type HalfKey, type HalfOrder,
+  type Oven, type PizzaOrder, type PizzaRules, type PizzaState, type PizzaSubmission, type ShiftEntry } from '../../src/parcels/pizza.js';
 import { loadParcelRules, parseParcelRules, RULES_FILE, type ParcelRules } from '../../src/parcels/rules.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -25,8 +27,9 @@ const DAY = 86_400_000;
 /** 改过 pizza 段的规则（测概率、步骤）。 */
 const withPizza = (patch: Record<string, unknown>): ParcelRules =>
   parseParcelRules({ ...structuredClone(RAW), pizza: { ...structuredClone(RAW.pizza), ...patch } });
-/** 小费不出（定额测金币）。 */
-const NO_LUCK = withPizza({ perfect_tip: { chance: 0, coins: 10 } });
+/** 小费表全 0（定额测金币；SEN-Q-768 起小费按心情查表，不再随机）。 */
+const NO_TIP = { ...RAW.pizza.patience, tips: { happy: [0, 0, 0, 0], calm: [0, 0, 0, 0], impatient: [0, 0, 0, 0], angry: [0, 0, 0, 0] } };
+const NO_LUCK = withPizza({ patience: NO_TIP });
 
 /** 进过农场、2 级、体力满的农场（过了新手期）。 */
 const level2 = (level = 2): ParcelFarmState => ({ ...welcome(rules, emptyFarm(), T0 - 30 * DAY)!, level });
@@ -56,6 +59,24 @@ const inShift = (o: PizzaOrder, results: ShiftEntry[] = [], s = level2()): Parce
     shift: { id: 1, opened_at: T0, size: 5, results } } });
 
 /**
+ * 烤得正好的一次（SEN-C-483）：从进炉起一直匀速转（每 100 毫秒一个点，dps 度/秒），找平均熟度最接近目标的出炉时刻。
+ * 窜火、换边都在，匀速转够快就烤得匀。
+ */
+function idealBake(oven: Oven, inMs = 1000, dps = 150, r: PizzaRules = p): BakeRecord {
+  let best = { dur: 0, off: Infinity };
+  for (let dur = r.oven.min_ms; dur <= r.oven.max_ms; dur += 50) {
+    const turns = Array.from({ length: Math.floor(dur / 100) }, (_, i) => [(i + 1) * 100, ((i + 1) * dps) / 10] as [number, number]);
+    const off = Math.abs(bakeModel(r.oven, oven, turns, dur).mean - 100);
+    if (off < best.off) best = { dur, off };
+    else if (off > best.off + 5) break;
+  }
+  const turns = Array.from({ length: Math.floor(best.dur / 100) }, (_, i) => [(i + 1) * 100, ((i + 1) * dps) / 10] as [number, number]);
+  return { in_ms: inMs, out_ms: inMs + best.dur, turns };
+}
+/** 测试用的炉况：火在左边（180°）、新手段强度，没有窜火和换边。 */
+const NOVICE_OVEN: Oven = { side: 180, strength: 0.4, width: 0.15, ms: 10_000, flares: [] };
+
+/**
  * 照订单做得完全对的成品：酱、芝士涂满对的半边，配料每种放区间下限颗，调料放 season_amount 的下限颗，烤够次数
  * （改版后 bake_right 次，改版前的单按它的 bake）。
  */
@@ -74,10 +95,15 @@ function perfect(o: PizzaOrder, r: PizzaRules = p): PizzaSubmission {
     const pinches = o.bake === undefined ? r.amounts[r.season_amount][0] : 1;
     for (const s of o.halves[half].season) for (let k = 0; k < pinches; k++) season.push([s, x, 0.6 + 0.05 * k]);
   }
+  const cuts = Array.from({ length: o.slices / 2 }, (_, j) => (90 + (j * 180) / (o.slices / 2)) % 180);
+  // 带炉况的单（SEN-C-483 起生成的）交一次转饼记录；之前的单交每次烤的时刻。
+  if (o.oven) {
+    const bake = idealBake(o.oven, 1000, 150, r);
+    return { sauce, cheese, toppings, season, bakes: [], bake, cuts, box: { slices: o.slices, sealed: true }, t: { topped: 1000, served: bake.out_ms + 100 } };
+  }
   const bakes: [number, number][] = [];
   let at = 1000;
   for (let i = 0; i < (o.bake ?? r.bake_right); i++, at += r.bake_ms + 100) bakes.push([at, at + r.bake_ms]);
-  const cuts = Array.from({ length: o.slices / 2 }, (_, j) => (90 + (j * 180) / (o.slices / 2)) % 180);
   return { sauce, cheese, toppings, season, bakes, cuts, box: { slices: o.slices, sealed: true }, t: { topped: 1000, served: at + 100 } };
 }
 /** 交得出去的时刻：过了最短用时。 */
@@ -92,11 +118,12 @@ const servePerfect = (s: ParcelFarmState, r: ParcelRules = NO_LUCK): ParcelFarmS
 };
 
 describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
-  it('ships the owner-approved numbers: open 40 for 5, 24 h, farm Lv2, 26 / 18 / 10 / 4, 10% tip of 10, no Energy back, no items', () => {
+  it('ships the owner-approved numbers: open 40 for 5, 24 h, farm Lv2, 26 / 18 / 10 / 4, no Energy back, no items', () => {
     expect([p.open_energy, p.shift_size, p.order_ttl_ms, p.min_level]).toEqual([40, 5, 24 * 3600 * 1000, 2]);
     // 5 位 × 原来每位 8 点 = 40（C-473#17 第 4 题），金币档位不变。
     expect(p.tiers).toEqual([['perfect', 90, 26], ['great', 72, 18], ['okay', 45, 10], ['bad', 0, 4]]);
-    expect(p.perfect_tip).toEqual({ chance: 0.1, coins: 10 });
+    // SEN-Q-768：完美 10% 概率 +10 的小费去掉了。
+    expect(Object.keys(p)).not.toContain('perfect_tip');
     // Q-762 第 1 条“只给金币和小费”：回体力的配置项留着，默认 0（C-478#12 a）；没有掉落池和评论家礼物。
     expect(p.energy_back.chance).toBe(0);
     expect(Object.keys(p)).not.toContain('drops');
@@ -115,7 +142,13 @@ describe('dynamic_farm.json pizza (SEN-Q-697, SEN-C-478)', () => {
     expect(() => withPizza({ bake_right: 0 })).toThrow(/pizza 不对/);
     expect(() => withPizza({ tiers: [['perfect', 90, 26], ['great', 95, 18], ['okay', 45, 10], ['bad', 0, 4]] })).toThrow(/tiers\[1\]/);
     expect(() => withPizza({ tiers: [['perfect', 90, 26, 0.25], ['great', 72, 18, 0.1], ['okay', 45, 10, 0], ['bad', 0, 4, 0]] })).toThrow(/tiers\[0\]/);
-    expect(() => withPizza({ perfect_tip: { chance: 1.5, coins: 10 } })).toThrow(/perfect_tip/);
+    expect(() => withPizza({ patience: { ...RAW.pizza.patience, moods: [0.75, 0.5, 1] } })).toThrow(/patience/);
+    expect(() => withPizza({ patience: { ...RAW.pizza.patience, tips: { ...RAW.pizza.patience.tips, angry: [0, 0, 0] } } })).toThrow(/patience/);
+    expect(() => withPizza({ oven: { ...RAW.pizza.oven, even_zero: 0.1 } })).toThrow(/pizza.oven 不对/);
+    const { veteran: _v, ...bands } = RAW.pizza.oven.bands;
+    expect(() => withPizza({ oven: { ...RAW.pizza.oven, bands } })).toThrow(/oven.bands.veteran/);
+    expect(() => withPizza({ personalities: { ...RAW.pizza.personalities, hurry: { ...RAW.pizza.personalities.hurry, patience_mult: 0 } } }))
+      .toThrow(/personalities.hurry/);
     expect(() => withPizza({ wrong_slices_tier: 'superb' })).toThrow(/wrong_slices_tier/);
     expect(() => withPizza({ steps: ['toppings', 'glaze'] })).toThrow(/steps/);
     expect(() => withPizza({ season_amount: 'heaps' })).toThrow(/season_amount/);
@@ -307,14 +340,13 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     // 封顶只压高不抬低：块数错又多烤一次（80 分）仍是“满意”，更低的照分数线。
     const twice = { ...short, bakes: [[1000, 5000], [5100, 9100]] as [number, number][], t: { topped: 1000, served: 9200 } };
     expect(serveWith(o, twice).pizza!.last).toMatchObject({ score: 80, tier: 'great', coins: 18 });
-    // 被封顶的单子不是“完美”，小费不掷。
-    const tipping = withPizza({ perfect_tip: { chance: 1, coins: 10 } });
-    expect(serveWith(o, short, tipping).pizza!.last).toMatchObject({ tier: 'great', coins: 18, tip: 0 });
+    // 被封顶的单子按“满意”查小费（开心时 3），不按完美的 4。
+    expect(serveWith(o, short, rules).pizza!.last).toMatchObject({ tier: 'great', coins: 21, tip: 3, mood: 'happy' });
   });
 
   it('SEN-Q-741 without wrong_slices_tier a wrong slice count scores as before: regular 92 is perfect for 26', () => {
     const { wrong_slices_tier: _cap, ...raw } = structuredClone(RAW.pizza);
-    const off = parseParcelRules({ ...structuredClone(RAW), pizza: { ...raw, perfect_tip: { chance: 0, coins: 10 } } });
+    const off = parseParcelRules({ ...structuredClone(RAW), pizza: { ...raw, patience: NO_TIP } });
     expect((off.pizza as PizzaRules).wrong_slices_tier).toBeUndefined();
     const o = order(), right = perfect(o);
     const short = { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } };
@@ -341,19 +373,46 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     expect(serveWith(order({ vague: true, asked: true }), right).pizza!.last).toMatchObject({ coins: 26 });
   });
 
-  it('an in-a-hurry customer takes 10 off after 75 s on the server clock (from reaching the counter)', () => {
+  it('SEN-Q-768 an in-a-hurry customer: patience × 0.7, tip × 1.5 rounded up, coins × 1.2; time never takes points off', () => {
     const o = order({ personality: 'hurry' });
     const right = perfect(o);
-    expect(run(withOrder(o), [serve(o, right)], o.at + 70_000, NO_LUCK).pizza!.last).toMatchObject({ score: 100, coins: 31 });
-    expect(run(withOrder(o), [serve(o, right)], o.at + 80_000, NO_LUCK).pizza!.last).toMatchObject({ score: 90, tier: 'perfect' });
+    // 满张一种配料：耐心 (105 + 6) × 0.7 = 77.7 秒。开心（≤ 50%）完美 4 × 1.5 = 6，金币 26 × 1.2 = 31。
+    expect(patienceMs(p, o)).toBe(77_700);
+    expect(run(withOrder(o), [serve(o, right)], o.at + 38_000, rules).pizza!.last)
+      .toMatchObject({ score: 100, tier: 'perfect', mood: 'happy', tip: 6, coins: 37 });
+    // 80 秒过了耐心（生气）：分数、档位、基础金币不变，只是没有小费（原来的“75 秒扣 10 分”取消）。
+    expect(run(withOrder(o), [serve(o, right)], o.at + 80_000, rules).pizza!.last)
+      .toMatchObject({ score: 100, tier: 'perfect', mood: 'angry', tip: 0, coins: 31 });
+    // 平静时满意 2 × 1.5 = 3，不耐烦时满意 1 × 1.5 = 1.5 → 2。
+    const short = { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } };
+    expect(run(withOrder(o), [serve(o, short)], o.at + 50_000, rules).pizza!.last).toMatchObject({ tier: 'great', mood: 'calm', tip: 3 });
+    expect(run(withOrder(o), [serve(o, short)], o.at + 70_000, rules).pizza!.last).toMatchObject({ tier: 'great', mood: 'impatient', tip: 2 });
   });
 
-  it('a perfect pizza gets the 10-coin tip when the 10% comes up; never on a lower tier', () => {
-    const always = withPizza({ perfect_tip: { chance: 1, coins: 10 } });
-    const o = order(), right = perfect(o);
-    expect(serveWith(o, right, always)).toMatchObject({ coins: 36, pizza: { last: { coins: 36, tip: 10 } } });
-    const twice = { ...right, bakes: [[1000, 5000], [5100, 9100]] as [number, number][], t: { topped: 1000, served: 9200 } };
-    expect(serveWith(o, twice, always).pizza!.last).toMatchObject({ tier: 'great', coins: 18, tip: 0 });
+  it('SEN-Q-768 the tip is the mood at the serve × the tier, from the table, never random; time only changes the tip', () => {
+    // 耐心 T：105 秒 + 每种配料 6 秒 + 半边 10 秒；满张一种 111 秒，半边两种 127 秒（方案 6.1 的例子）。
+    const o = order();
+    expect(patienceMs(p, o)).toBe(111_000);
+    const halfTwo = order({ split: true, halves: { L: { sauce: 'tomato', cheese: true, toppings: { pepperoni: 'normal' }, season: [] },
+      R: { sauce: 'tomato', cheese: true, toppings: { mushroom: 'few' }, season: ['chili'] } } });
+    expect(patienceMs(p, halfTwo)).toBe(127_000);
+    const right = perfect(o);
+    const short = { ...right, cuts: [90, 0], box: { slices: 4, sealed: true } }; // 92 分，满意
+    const okay = { ...right, sauce: Array(GRID_CELLS).fill(0), cheese: Array(GRID_CELLS).fill(0) }; // 70 分，一般
+    const at = (pz: PizzaSubmission, ms: number) => run(withOrder(o), [serve(o, pz)], o.at + ms, rules).pizza!.last;
+    // 开心 ≤ 55.5 秒、平静 ≤ 83.25 秒、不耐烦 ≤ 111 秒、之后生气；表：开心 4/3/1/0，平静 2/2/1/0，不耐烦 1/1/0/0，生气 0。
+    expect(at(right, 55_500)).toMatchObject({ tier: 'perfect', mood: 'happy', tip: 4, coins: 30 });
+    expect(at(right, 55_501)).toMatchObject({ tier: 'perfect', mood: 'calm', tip: 2, coins: 28 });
+    expect(at(short, 70_000)).toMatchObject({ tier: 'great', mood: 'calm', tip: 2, coins: 20 });
+    expect(at(right, 100_000)).toMatchObject({ tier: 'perfect', mood: 'impatient', tip: 1, coins: 27 });
+    expect(at(right, 111_001)).toMatchObject({ score: 100, tier: 'perfect', mood: 'angry', tip: 0, coins: 26 });
+    expect(at(okay, 30_000)).toMatchObject({ score: 70, tier: 'okay', mood: 'happy', tip: 1, coins: 11 });
+    // 同一单不管种子怎么掷，小费都一样。
+    const tips = new Set(Array.from({ length: 50 }, (_, i) =>
+      (run(withOrder(o), [serve(o, right)], o.at + 30_000, rules, () => i * 7919).pizza!.last as { tip: number }).tip));
+    expect([...tips]).toEqual([4]);
+    // 存了耐心的单按存的算（配置以后变了也不影响已经下发的单）。
+    expect(run(withOrder({ ...o, patience_ms: 200_000 }), [serve(o, right)], o.at + 100_000, rules).pizza!.last).toMatchObject({ mood: 'happy', tip: 4 });
   });
 
   it('no Energy back on the shipped rules; the setting still works when turned on, up to the cap', () => {
@@ -362,26 +421,11 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     const shipped = run(low, [serve(o, right)], serveAt(o), rules, () => 0);
     expect(shipped.energy!.value).toBe(50);
     expect(shipped.pizza!.last).toMatchObject({ energy: 0 });
-    const on = withPizza({ perfect_tip: { chance: 0, coins: 10 }, energy_back: { chance: 1, amount: 4 } });
+    const on = withPizza({ patience: NO_TIP, energy_back: { chance: 1, amount: 4 } });
     expect(run(low, [serve(o, right)], serveAt(o), on)).toMatchObject({ energy: { value: 54 }, pizza: { last: { energy: 4 } } });
     const full = run(withOrder(o), [serve(o, right)], serveAt(o), on);
     expect(full.energy!.value).toBe(maxEnergy(rules, full));
     expect(full.pizza!.last).toMatchObject({ energy: 0 });
-  });
-
-  it('with the shipped 10% the tip comes up about one pizza in ten, from the server random source', () => {
-    let tips = 0, perfects = 0;
-    const N = 2000;
-    for (let i = 0; i < N; i++) {
-      const o = order();
-      const seed = () => (i * 2654435761) >>> 0;
-      const last = run(withOrder(o), [serve(o, perfect(o))], serveAt(o), rules, seed).pizza!.last as { tip: number; tier: string };
-      perfects += last.tier === 'perfect' ? 1 : 0;
-      tips += last.tip === 10 ? 1 : 0;
-    }
-    expect(perfects).toBe(N);
-    expect(tips / N).toBeGreaterThan(0.08);
-    expect(tips / N).toBeLessThan(0.12);
   });
 
   it('coins never pass the balance cap (COINS_CAP), nothing changes', () => {
@@ -679,6 +723,181 @@ describe('order generation (plan §2, SEN-C-478)', () => {
     const s = { ...level2(), pizza: { ...emptyPizza(), served: 30 } };
     const a = run(s, [OPEN], T0, rules, () => 1), b = run(s, [OPEN], T0, rules, () => 0xDEADBEEF);
     expect(a.pizza!.order!.look_seed).not.toBe(b.pizza!.order!.look_seed);
+  });
+});
+
+describe('SEN-C-483 brick oven: turn the pizza, pull it out by its colour (SEN-Q-768 plan1)', () => {
+  const ov = p.oven;
+  /** 每 100 毫秒一个点：angle(t) 给出累计角度。 */
+  const record = (dur: number, angle: (t: number) => number): [number, number][] =>
+    Array.from({ length: Math.floor(dur / 100) }, (_, i) => [(i + 1) * 100, angle((i + 1) * 100)] as [number, number]);
+  const oven = (patch: Partial<Oven> = {}): Oven => ({ ...NOVICE_OVEN, ...patch });
+
+  it('the 8-sector model gives the plan\'s edge spreads for a 10 s bake: still 36 / 64 / 88 %, half a turn midway 18 / 32 / 44 %', () => {
+    const at = (strength: number, turns: [number, number][]) => bakeModel(ov, oven({ strength }), turns, 10_000);
+    const still = [0.4, 0.8, 1.2].map(s => at(s, []).spread);
+    expect(still.map(x => Math.round(x * 100))).toEqual([36, 64, 88]);
+    // 第 5 秒前后 0.7 秒里转半圈（180°/0.7 s，在手势上限 270°/s 以内；方案按瞬间转完算，转的这 0.7 秒让差异再小 1 个点）。
+    const half: [number, number][] = [[4650, 0], [5350, 180]];
+    const halves = [0.4, 0.8, 1.2].map(s => at(s, half).spread * 100);
+    [18, 32, 44].forEach((plan, i) => expect(Math.abs(halves[i] - plan)).toBeLessThan(1.5));
+    // 每 2.5 秒转 1/4 圈：差异都在 12% 以内（均匀分满分）。
+    const quarters = record(10_000, t => 90 * Math.min(3, Math.floor(t / 2500)) + (t % 2500 >= 2200 ? (90 * (t % 2500 - 2200)) / 300 : 0));
+    expect([0.4, 0.8, 1.2].every(s => at(s, quarters).spread < 0.12)).toBe(true);
+    // 和客户端 tests/dynamic_farm/test_pizza_shop.gd 同一例子（窜火、换边、转动都有），两边结果要一样。
+    const shared = bakeModel(ov, { side: 180, strength: 0.8, width: 0.1, ms: 9000, flares: [[3000, 2000]], shift: [5000, -120] },
+      [[100, 10], [500, 60], [2000, 200], [4000, 200], [4600, 350]], 9500);
+    expect(shared.mean).toBeCloseTo(115.185709, 5);
+    expect(shared.spread).toBeCloseTo(0.281694, 5);
+    expect([shared.points, shared.sectors[0], shared.sectors[4]].map(x => Math.round(x * 1e4) / 1e4)).toEqual([15, 131.8876, 100.6992]);
+    // 不转时平均熟度在目标时长到 100 附近（8 个扇区和连续模型差一点）。
+    expect(at(0.8, []).mean).toBeGreaterThan(97);
+    expect(at(0.8, []).mean).toBeLessThan(103);
+  });
+
+  it('bake points: doneness 12 (full within the band\'s width, 0 at 40 % off) + evenness 8 (full ≤ 12 %, 0 at ≥ 50 %), rounded', () => {
+    const o = oven();
+    const ideal = idealBake(o);
+    const best = bakeModel(ov, o, ideal.turns, ideal.out_ms - ideal.in_ms);
+    expect(best).toMatchObject({ done: 1, even: 1, points: 20, score: 1 });
+    // 新手不转也拿一半以上的均匀分：差异 36% → 8 × (0.5 − 0.36) / 0.38 = 2.9 → 共 15 分。
+    expect(bakeModel(ov, o, [], 10_000)).toMatchObject({ done: 1, points: 15, score: 0.75 });
+    // 拉早了（5 秒，平均熟度约 50）熟度 0；烤太久（14 秒，约 140）熟度 0；8 秒（约 80，偏 20%）熟度 12 × (1 − 0.05 / 0.25) = 9.6。
+    expect(bakeModel(ov, o, record(5000, t => t * 0.15), 5000).done).toBe(0);
+    expect(bakeModel(ov, o, record(14_000, t => t * 0.15), 14_000).done).toBe(0);
+    const early = bakeModel(ov, o, record(8000, t => t * 0.15), 8000);
+    expect(early.mean).toBeGreaterThan(78);
+    expect(early.mean).toBeLessThan(82);
+    expect(early.done).toBeGreaterThan(0.7);
+    expect(early.done).toBeLessThan(0.9);
+    // 熟手、老手不转就拿不到均匀分。
+    expect(bakeModel(ov, oven({ strength: 0.8, width: 0.1, ms: 9000 }), [], 9000).even).toBe(0);
+    expect(bakeModel(ov, oven({ strength: 1.2, width: 0.07, ms: 8000 }), [], 8000).even).toBe(0);
+  });
+
+  it('a flare doubles the fire side for 2 s and a fire shift moves it: the same still pizza bakes unevenly and darker', () => {
+    const o = oven({ strength: 0.8, ms: 9000 });
+    const calm = bakeModel(ov, o, [], 6000);
+    const flared = bakeModel(ov, { ...o, flares: [[2000, 2000]] }, [], 6000);
+    expect(flared.mean).toBeGreaterThan(calm.mean);
+    expect(flared.spread).toBeGreaterThan(calm.spread);
+    // 火那一侧（第 4 扇区，180°）多出来的正好是窜火 2 秒里翻倍的部分；背对火的扇区不变。
+    expect(flared.sectors[0]).toBeCloseTo(calm.sectors[0], 6);
+    expect(flared.sectors[4] - calm.sectors[4]).toBeCloseTo(calm.sectors[4] / 3, 6);
+    // 换边 180°：两边都烤到，不转也比不换边匀。
+    expect(bakeModel(ov, { ...o, shift: [3000, 180] }, [], 6000).spread).toBeLessThan(calm.spread);
+    // 跟着窜火把饼转开（火边的扇区挪走），比不管它匀。
+    const away = record(6000, t => (t < 2000 ? 0 : Math.min(180, ((t - 2000) * 270) / 1000)));
+    expect(bakeModel(ov, { ...o, flares: [[2000, 2000]] }, away, 6000).spread).toBeLessThan(flared.spread);
+  });
+
+  it('every new order carries its oven by band and its patience; the same seed makes the same oven; flares never overlap', () => {
+    const ps = (served: number): PizzaState => ({ ...emptyPizza(), served });
+    const novice = generateOrder(rules, ps(5), 3, T0, 1234, 9);
+    expect(novice.oven).toMatchObject({ strength: 0.4, width: 0.15, ms: 10_000, flares: [] });
+    expect(novice.oven!.shift).toBeUndefined();
+    expect(novice.patience_ms).toBe(patienceMs(p, novice));
+    expect(generateOrder(rules, ps(5), 3, T0, 1234, 9)).toEqual(novice);
+    // 教学单也带炉况和耐心（新手段）。
+    expect(generateOrder(rules, ps(0), 3, T0, 77, 1)).toMatchObject({ oven: { strength: 0.4 }, patience_ms: expect.any(Number) });
+    let skilledFlares = 0, veteranShifts = 0;
+    const N = 2000;
+    for (let i = 0; i < N; i++) {
+      const sk = ovenFor(p, 1, i * 2654435761);
+      expect(sk).toMatchObject({ strength: 0.8, width: 0.1, ms: 9000 });
+      expect(sk.flares.length).toBeLessThanOrEqual(1);
+      expect(sk.shift).toBeUndefined();
+      skilledFlares += sk.flares.length;
+      const vt = ovenFor(p, 2, i * 2654435761);
+      expect(vt.flares.length).toBeGreaterThanOrEqual(1);
+      expect(vt.flares.length).toBeLessThanOrEqual(2);
+      for (const [at, len] of [...sk.flares, ...vt.flares]) {
+        expect(at).toBeGreaterThanOrEqual(ov.flare_from_ms);
+        expect(len).toBe(2000);
+      }
+      if (vt.flares.length === 2) expect(vt.flares[1][0]).toBeGreaterThanOrEqual(vt.flares[0][0] + vt.flares[0][1]);
+      expect(vt.flares.every(([at, len]) => at + len <= 8000 - 1000)).toBe(true);
+      if (vt.shift) {
+        veteranShifts++;
+        expect(Math.abs(vt.shift[1])).toBeGreaterThanOrEqual(90);
+        expect(Math.abs(vt.shift[1])).toBeLessThanOrEqual(180);
+      }
+      expect(Number.isInteger(vt.side) && vt.side >= 0 && vt.side < 360).toBe(true);
+    }
+    expect(skilledFlares / N).toBeGreaterThan(0.35);
+    expect(skilledFlares / N).toBeLessThan(0.45);
+    expect(veteranShifts / N).toBeGreaterThan(0.25);
+    expect(veteranShifts / N).toBeLessThan(0.35);
+  });
+
+  it('the server recomputes the bake from the record and the order\'s own oven: the client cannot claim the points', () => {
+    const o = order({ oven: oven({ strength: 0.8, width: 0.1, ms: 9000, flares: [[3000, 2000]] }) });
+    const right = perfect(o);
+    expect(right.bake).toBeDefined();
+    const served = run(withOrder(o), [serve(o, right)], serveAt(o), NO_LUCK).pizza!.last;
+    expect(served).toMatchObject({ score: 100, tier: 'perfect', parts: { bake: 1 } });
+    // 不转：熟手段均匀分 0，熟度还在 → 火候约 12 / 20，总分 100 − 8 = 92。
+    const still = { ...right, bake: { ...right.bake!, turns: [] } };
+    const r = bakeModel(p.oven, o.oven!, [], right.bake!.out_ms - right.bake!.in_ms);
+    const last = run(withOrder(o), [serve(o, { ...still, score: 100, parts: { bake: 1 } } as PizzaSubmission)], serveAt(o), NO_LUCK).pizza!.last;
+    expect(last).toMatchObject({ parts: { bake: r.score } });
+    expect((last as { score: number }).score).toBe(Math.round(100 - 20 * (1 - r.score)));
+    // 同一份记录换一张炉况（火在另一侧）结果不同：分数跟着本单的炉况走。
+    const flipped = order({ oven: { ...o.oven!, side: o.oven!.side + 90 } });
+    expect(run(withOrder(flipped), [serve(flipped, still)], serveAt(flipped), NO_LUCK).pizza!.last).toMatchObject({
+      parts: { bake: bakeModel(p.oven, flipped.oven!, [], right.bake!.out_ms - right.bake!.in_ms).score } });
+  });
+
+  it('PIZZA_INPUT bad_bake for an oven order: no record, too short or long, out of order, too many points, turning too fast', () => {
+    const o = order({ oven: oven() });
+    const right = perfect(o);
+    const reason = (pz: PizzaSubmission, now = serveAt(o)) => {
+      const out = apply(withOrder(o), [serve(o, pz)], now, rules);
+      return out.ok ? 'ok' : `${out.code}:${(out.detail as { reason?: string } | undefined)?.reason ?? ''}`;
+    };
+    const bake = right.bake!;
+    expect(reason(right)).toBe('ok');
+    // 只交旧的每次烤的时刻不行（这一单有炉况）。
+    expect(reason({ ...right, bake: undefined, bakes: [[1000, 11_000]] })).toBe('PIZZA_INPUT:bad_bake');
+    expect(reason({ ...right, bake: { in_ms: 1000, out_ms: 3500, turns: [] }, t: { topped: 1000, served: 3600 } })).toBe('PIZZA_INPUT:bad_bake'); // 不到 3 秒
+    expect(reason({ ...right, bake: { in_ms: 1000, out_ms: 62_000, turns: [] }, t: { topped: 1000, served: 62_100 } }, o.at + 90_000))
+      .toBe('PIZZA_INPUT:bad_bake'); // 超过 60 秒
+    expect(reason({ ...right, bake: { ...bake, in_ms: 500 } })).toBe('PIZZA_INPUT:bad_bake'); // 早于加完料
+    expect(reason({ ...right, bake: { ...bake, turns: [[200, 10], [100, 20]] } })).toBe('PIZZA_INPUT:bad_bake'); // 时刻倒退
+    expect(reason({ ...right, bake: { ...bake, turns: [[100, 10], [100, 20]] } })).toBe('PIZZA_INPUT:bad_bake'); // 时刻重复
+    expect(reason({ ...right, bake: { ...bake, turns: [[bake.out_ms - bake.in_ms + 1, 0]] } })).toBe('PIZZA_INPUT:bad_bake'); // 出炉之后
+    expect(reason({ ...right, bake: { ...bake, turns: [[100, 40]] } })).toBe('PIZZA_INPUT:bad_bake'); // 100 毫秒转 40°（400°/s）
+    expect(reason({ ...right, bake: { ...bake, turns: [[100, 27]] } })).toBe('ok'); // 270°/s 正好
+    expect(reason({ ...right, bake: { ...bake, turns: [[0, 0], [100, 20]] } })).toBe('ok'); // 进炉那一刻记一个 [0, 0] 也行
+    expect(reason({ ...right, bake: { ...bake, turns: [[0, 5]] } })).toBe('PIZZA_INPUT:bad_bake');
+    const many = Array.from({ length: 301 }, (_, i) => [(i + 1) * 30, 0] as [number, number]);
+    expect(reason({ ...right, bake: { in_ms: 1000, out_ms: 11_000, turns: many }, t: { topped: 1000, served: 11_100 } })).toBe('PIZZA_INPUT:bad_bake');
+    // 出炉要在交付之前、不晚于服务端时钟。
+    expect(reason({ ...right, t: { topped: 1000, served: bake.out_ms - 10 } })).toBe('PIZZA_INPUT:bad_time');
+    // 形状不对是 SCHEMA。
+    expect(parseFarmCommands([{ type: 'pizza_serve', order_id: 5, pizza: { ...right, bake: { in_ms: 1000, out_ms: 'x', turns: [] } } }])).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_serve', order_id: 5, pizza: { ...right, bake: { in_ms: 1000, out_ms: 9000, turns: [[1, 2, 3]] } } }])).toBeNull();
+  });
+
+  it('the shortest serve with the oven is 8 s + 3 s in the oven + 2 s for slicing on the server clock (TOO_FAST)', () => {
+    const o = order({ oven: oven() });
+    const quick = { ...perfect(o), bake: { in_ms: 1000, out_ms: 4000, turns: [] }, t: { topped: 1000, served: 4100 } };
+    expect(apply(withOrder(o), [serve(o, quick)], o.at + 12_999, rules)).toMatchObject({ ok: false, code: 'TOO_FAST', detail: { min_ms: 13_000 } });
+    expect(apply(withOrder(o), [serve(o, quick)], o.at + 13_000, rules)).toMatchObject({ ok: true });
+  });
+
+  it('an order made before this card (no oven) still takes the new client\'s single bake as one bake', () => {
+    const o = order();
+    const right = perfect(o);
+    const one = { ...right, bakes: [], bake: { in_ms: 1000, out_ms: 9000, turns: [] }, t: { topped: 1000, served: 9100 } };
+    expect(run(withOrder(o), [serve(o, one)], serveAt(o), NO_LUCK).pizza!.last).toMatchObject({ score: 100, parts: { bake: 1 } });
+  });
+
+  it('saves keep the oven and patience; a malformed oven drops the order like any malformed order', () => {
+    const o = order({ oven: oven({ flares: [[2000, 2000]], shift: [3000, -120] }), patience_ms: 111_000 });
+    expect(pizzaOf(JSON.parse(JSON.stringify({ ...emptyPizza(), seq: 5, order: o }))).order).toEqual(o);
+    expect(pizzaOf({ ...emptyPizza(), seq: 5, order: { ...o, oven: { ...o.oven, flares: 'x' } } }).order).toBeNull();
+    expect(pizzaOf({ ...emptyPizza(), seq: 5, order: { ...o, patience_ms: -1 } }).order).toBeNull();
   });
 });
 

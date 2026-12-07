@@ -9,7 +9,10 @@ extends RefCounted
 ##     what is on the dough the way the server scores it, only to guide: the grade is the server's (C-435 §1.5);
 ##   - slicing and boxing (SEN-C-440): the guide lines for the order's slices, a swipe read as a cut, the cuts counted
 ##     as the server counts them;
-##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`).
+##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`);
+##   - SEN-C-483 (owner's SEN-Q-768, plan one): the brick oven's model (Bake, the server's bakeModel: 8 sectors, the fire
+##     on one side of the order's own oven) and the turning on the peel recorded as the server takes it (OvenRun); the
+##     customer's patience and mood, which only set the tip.
 ## The order and the reward are never worked out here: only the server generates and settles (SEN-C-437 §4).
 
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
@@ -44,6 +47,10 @@ const SAUCE_NAMES := {"tomato": "Sauce", "cream": "Cream sauce"}
 const PERSONALITY_TAGS := {"picky": "Picky", "generous": "Generous", "hurry": "In a hurry"}
 const TIER_NAMES := {"perfect": "Perfect!", "great": "Great!", "okay": "Okay", "bad": "Not quite"}
 const PART_NAMES := {"toppings": "Toppings", "sauce": "Sauce", "cheese": "Cheese", "bake": "Bake", "slices": "Slices", "box": "Box"}
+## SEN-Q-768: the customer's mood at the hand-over (the server's MOODS), by the share of their patience used.
+const MOODS := ["happy", "calm", "impatient", "angry"]
+## The brick oven's target doneness (the server's OVEN_TARGET).
+const OVEN_TARGET := 100.0
 const LINES := {"title_split": "Half & Half", "title_whole": "Classic", "no_sauce": "No sauce", "cheese": "Cheese", "no_cheese": "No cheese",
 	"sauce_only": "Sauce only", "plain": "Plain", "few": "A few %s", "lots": "Lots of %s", "join": " + ",
 	"bakes": "%d bakes", "bake": "1 bake", "slices": "%d slices", "slice": "1 slice", "each_side": "%d on each side"}
@@ -82,6 +89,10 @@ static func parse_rules(raw: Variant) -> Dictionary:
 		if not r is Array or r.size() != 2: return {}
 		out.amounts[a] = [int(r[0]), int(r[1])]
 	out.personalities = p.get("personalities", {}) if p.get("personalities") is Dictionary else {}
+	# SEN-C-483: the patience (only the tip) and the brick oven, as the server reads them.
+	out.patience = p.get("patience", {}) if p.get("patience") is Dictionary else {}
+	out.oven = p.get("oven", {}) if p.get("oven") is Dictionary else {}
+	out.bands = Array(p.get("bands", [])).map(func(b): return str(b[0]) if b is Array and not b.is_empty() else "")
 	return out
 
 ## The rules file as read (the bands and ingredient levels the trays need), once.
@@ -95,9 +106,12 @@ static func raw_rules() -> Dictionary:
 static func use_rules(r: Dictionary) -> void:
 	_rules = r
 
-## The server's shortest time from the call to the serve for this many bakes (minServeMs).
-static func min_serve_ms(r: Dictionary, bakes: int) -> int:
-	return int(r.min_serve_base_ms) + bakes * int(r.bake_ms) + (int(r.slice_extra_ms) if r.steps.has("slices") else 0)
+## The server's shortest time from the call to the serve for this submission (minServeMs): a brick-oven bake counts the
+## oven's least time, a submission kept from before SEN-C-483 its bakes.
+static func min_serve_ms(r: Dictionary, sub: Dictionary) -> int:
+	var oven_ms := int(r.get("oven", {}).get("min_ms", 3000)) if sub.get("bake") is Dictionary \
+		else Array(sub.get("bakes", [])).size() * int(r.bake_ms)
+	return int(r.min_serve_base_ms) + oven_ms + (int(r.slice_extra_ms) if r.steps.has("slices") else 0)
 
 ## Slicing and boxing are on when the rules' steps list them (the server scores only the steps listed, SEN-C-440).
 static func slicing(r: Dictionary) -> bool:
@@ -181,14 +195,6 @@ static func half_lines(r: Dictionary, order: Dictionary) -> Array:
 	if not split(order): return [{"half": "", "text": half_line(r, want(order, "L"))}]
 	return HALVES.map(func(h: String): return {"half": h, "text": half_line(r, want(order, h))})
 
-## The bakes the order wants: an order from before SEN-C-478 says how many; a new one does not, and the rules' bake_right
-## (one) is right.
-static func bakes_wanted(order: Dictionary) -> int:
-	return int(order.get("bake", rules().get("bake_right", 1)))
-
-static func bakes_text(n: int) -> String:
-	return LINES.bake if n == 1 else LINES.bakes % n
-
 ## The slices the order wants (4, 6 or 8): the order card's chip and the cutting board's goal (SEN-C-440).
 static func slices_wanted(order: Dictionary) -> int:
 	return int(order.get("slices", 6))
@@ -204,10 +210,31 @@ static func each_side_text(order: Dictionary) -> String:
 static func personality_tag(order: Dictionary) -> String:
 	return PERSONALITY_TAGS.get(str(order.get("personality", "")), "")
 
-## How long this customer waits before the score drops (the hurried one's `limit_ms`), 0 for no limit.
+## How long this customer is patient (SEN-Q-768, the server's patienceMs): the order's own `patience_ms`; an order made
+## before it by the rules: base + each topping kind + a half and half, × the personality's patience_mult (hurried 0.7).
 static func patience_ms(r: Dictionary, order: Dictionary) -> int:
+	if int(order.get("patience_ms", 0)) > 0: return int(order.patience_ms)
+	var pt: Dictionary = r.get("patience", {})
+	if pt.is_empty(): return 0
+	var kinds := {}
+	for h in HALVES:
+		var half = order.get("halves", {}).get(h)
+		if half is Dictionary and half.get("toppings") is Dictionary:
+			for id in half.toppings: kinds[str(id)] = true
+	if order.get("twist") is Dictionary: kinds[str(order.twist.get("topping", ""))] = true
+	var t := float(pt.get("base_ms", 0)) + kinds.size() * float(pt.get("per_topping_ms", 0)) + (float(pt.get("split_ms", 0)) if split(order) else 0.0)
 	var x = r.personalities.get(str(order.get("personality", "")))
-	return int(x.get("limit_ms", 0)) if x is Dictionary else 0
+	return roundi(t * (float(x.get("patience_mult", 1.0)) if x is Dictionary else 1.0))
+
+## The customer's mood `elapsed` ms after reaching the counter (the server's moodOf): happy, calm, impatient, angry.
+static func mood_of(r: Dictionary, order: Dictionary, elapsed: int) -> String:
+	var t := patience_ms(r, order)
+	if t <= 0: return ""
+	var share := float(elapsed) / t
+	var lines: Array = r.get("patience", {}).get("moods", [0.5, 0.75, 1.0])
+	for i in lines.size():
+		if share <= float(lines[i]): return MOODS[i]
+	return MOODS[MOODS.size() - 1]
 
 ## Every ingredient the order asks for, in tray order: sauces, cheese, toppings, seasonings: [{kind, id}].
 static func needed(r: Dictionary, order: Dictionary) -> Array:
@@ -411,15 +438,16 @@ static func can_cut(cuts: Array, deg: float) -> bool:
 	return deg >= 0.0 and cuts.size() < MAX_CUTS and not cuts.any(func(c): return line_dist(float(c), deg) <= SAME_CUT_DEG)
 
 # ---------------------------------------------------------------- serving
-## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bakes and the moments, ms after the call;
+## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bake (SEN-C-483: in, out and the turn record)
+## and the moments, ms after the call;
 ## with the rules `r` slicing and boxing (SEN-C-440), the cuts, the box (every slice in, sealed or not) and when the
 ## pizza went into the box and was sealed (`cut`: {cuts, sliced, boxed, sealed}). The moments go in the server's order
-## (topped, the bakes, sliced, boxed, served): a later one is never put before an earlier one.
-static func submission(work: Work, topped: int, bakes: Array, served: int, r := {}, cut := {}) -> Dictionary:
+## (topped, the bake, sliced, boxed, served): a later one is never put before an earlier one.
+static func submission(work: Work, topped: int, bake: Dictionary, served: int, r := {}, cut := {}) -> Dictionary:
 	var out := {"sauce": work.sauce_grid(), "cheese": work.cheese_grid(), "toppings": work.points("top"), "season": work.points("season"),
-		"bakes": bakes.map(func(b): return [int(b[0]), int(b[1])]), "t": {"topped": topped}}
-	var at := topped
-	for b in bakes: at = maxi(at, int(b[1]))
+		"bake": {"in_ms": int(bake.get("in_ms", topped)), "out_ms": int(bake.get("out_ms", topped)),
+			"turns": Array(bake.get("turns", [])).map(func(p): return [int(p[0]), float(p[1])])}, "t": {"topped": topped}}
+	var at := maxi(topped, int(out.bake.out_ms))
 	var cuts: Array = Array(cut.get("cuts", [])).map(func(c): return fposmod(snappedf(float(c), 0.1), 180.0))
 	if slicing(r):
 		out.cuts = cuts
@@ -432,10 +460,179 @@ static func submission(work: Work, topped: int, bakes: Array, served: int, r := 
 	out.t.served = maxi(at, served)
 	return out
 
-## How the bake count lands against the order (C-434 §1.4: right, one off, two or more off): "raw", "right", "over",
-## "burnt" for over by two or more. Used by the heat gauge and the pizza's look.
-static func doneness(order: Dictionary, bakes: int) -> String:
-	var want_n := bakes_wanted(order)
-	if bakes < want_n: return "raw"
-	if bakes == want_n: return "right"
-	return "over" if bakes == want_n + 1 else "burnt"
+# ---------------------------------------------------------------- the brick oven (SEN-C-483)
+## The order's oven (the server sends it with the order): {side, strength, width, ms, flares, shift?}. An order made before
+## SEN-C-483 has none: the first band's oven with the fire on the left, no flares (only to show the bake: the server still
+## counts that order's bakes).
+static func oven_of(r: Dictionary, order: Dictionary) -> Dictionary:
+	var o = order.get("oven")
+	if o is Dictionary and o.has("ms"): return o
+	var first: String = r.get("bands", ["novice"])[0] if not Array(r.get("bands", [])).is_empty() else "novice"
+	var b: Dictionary = r.get("oven", {}).get("bands", {}).get(first, {})
+	return {"side": 180, "strength": float(b.get("strength", 0.4)), "width": float(b.get("width", 0.15)),
+		"ms": int(b.get("target_ms", 10000)), "flares": []}
+
+## Where the fire is (degrees, the dough's way: anticlockwise from +x) `t` ms after the pizza went in: the oven's side,
+## turned by its shift once it has come.
+static func fire_side(oven: Dictionary, t: float) -> float:
+	return Bake.side_at(oven, t)
+
+## A flare under way `t` ms after the pizza went in.
+static func flaring(oven: Dictionary, t: float) -> bool:
+	return Bake.flare_at(oven, t)
+
+## The turn record's angle at `t` (the server's: [0, 0] before the first point, straight between points, still after
+## the last).
+static func turn_at(turns: Array, t: float) -> float:
+	var t0 := 0.0
+	var a0 := 0.0
+	for pt in turns:
+		var t1 := float(pt[0])
+		var a1 := float(pt[1])
+		if t < t1: return a0 + (a1 - a0) * (t - t0) / (t1 - t0) if t1 > t0 else a1
+		t0 = t1
+		a0 = a1
+	return a0
+
+## The bake the server works out (bakeModel) from the oven's rules `ov`, the order's oven, the turn record and the time in
+## the oven: {sectors, mean, spread, done, even, points, score}.
+static func bake_model(ov: Dictionary, oven: Dictionary, turns: Array, dur: int) -> Dictionary:
+	var b := Bake.new(ov, oven)
+	b.run_to(dur, func(t: float) -> float: return turn_at(turns, t), true)
+	return b.result()
+
+## The look of a doneness for the dough's art (raw, baked, right, over, burnt) against the oven's width.
+static func look_of(mean: float, width: float) -> String:
+	if mean < OVEN_TARGET * 0.6: return "raw"
+	if mean < OVEN_TARGET * (1.0 - width): return "baked"
+	if mean <= OVEN_TARGET * (1.0 + width): return "right"
+	return "over" if mean <= OVEN_TARGET * 1.25 else "burnt"
+
+## The 8-sector model of the server's bakeModel, run step by step (the page runs it as the pizza bakes, with the live
+## angle; bake_model runs it over the record, as the server does).
+class Bake extends RefCounted:
+	var ov: Dictionary
+	var oven: Dictionary
+	var sectors: Array[float] = []
+	## How far it has run (ms after the pizza went in).
+	var t := 0.0
+	var _rate := 0.0
+	func _init(oven_rules: Dictionary, the_oven: Dictionary) -> void:
+		ov = oven_rules
+		oven = the_oven
+		for k in int(ov.get("sectors", 8)): sectors.append(0.0)
+		_rate = OVEN_TARGET / (float(oven.get("ms", 10000)) * (1.0 + float(oven.get("strength", 0.0)) / PI))
+	## Runs whole steps up to `to` (and the last part step with `finish`), the angle from `angle_at(mid-step)`.
+	func run_to(to: float, angle_at: Callable, finish := false) -> void:
+		var step := float(ov.get("step_ms", 50))
+		var n := sectors.size()
+		var s := float(oven.get("strength", 0.0))
+		var mult := float(ov.get("flare_mult", 2.0))
+		while t < to and (finish or t + step <= to):
+			var dt := minf(step, to - t)
+			var tm := t + dt / 2.0
+			var phi: float = angle_at.call(tm)
+			var side := side_at(oven, tm)
+			var flare := flare_at(oven, tm)
+			for k in n:
+				var c := maxf(0.0, cos(deg_to_rad(360.0 * k / n + phi - side)))
+				sectors[k] += _rate * (1.0 + s * c) * ((1.0 + (mult - 1.0) * c) if flare else 1.0) * dt
+			t += dt
+	static func side_at(o: Dictionary, at: float) -> float:
+		var sh = o.get("shift")
+		return float(o.get("side", 0)) + (float(sh[1]) if sh is Array and sh.size() == 2 and at >= float(sh[0]) else 0.0)
+	static func flare_at(o: Dictionary, at: float) -> bool:
+		for f in o.get("flares", []):
+			if f is Array and f.size() == 2 and at >= float(f[0]) and at < float(f[0]) + float(f[1]): return true
+		return false
+	func mean() -> float:
+		var sum := 0.0
+		for d in sectors: sum += d
+		return sum / sectors.size()
+	func spread() -> float:
+		var m := mean()
+		return (sectors.max() - sectors.min()) / m if m > 0.0 else 1.0
+	func result() -> Dictionary:
+		var m := mean()
+		var sp := spread()
+		var width := float(oven.get("width", 0.15))
+		var zero := float(ov.get("zero_off", 0.4))
+		var off := absf(m - OVEN_TARGET) / OVEN_TARGET
+		var done := 1.0 if off <= width else clampf(1.0 - (off - width) / (zero - width), 0.0, 1.0)
+		var full := float(ov.get("even_full", 0.12))
+		var even := 1.0 - clampf((sp - full) / (float(ov.get("even_zero", 0.5)) - full), 0.0, 1.0)
+		var dp := int(ov.get("done_points", 12))
+		var ep := int(ov.get("even_points", 8))
+		var points := roundi(dp * done + ep * even)
+		return {"sectors": sectors.duplicate(), "mean": m, "spread": sp, "done": done, "even": even, "points": points,
+			"score": float(points) / maxi(1, dp + ep)}
+
+## One bake on the peel (SEN-C-483 §2.1, §2.4): pushed in at `in_ms`, turned by the finger (following it, at most the
+## oven's hand_dps), pulled out at `out_ms`. The turning goes into the record the server checks: a point every `spacing`
+## ms while it turns (the tick before a turn starts too, so the straight line between points is the turn), at most
+## max_points (past that every other point goes and the spacing doubles: the speed between points only drops).
+class OvenRun extends RefCounted:
+	var ov: Dictionary
+	var oven: Dictionary
+	var in_ms := -1
+	var out_ms := -1
+	## The pizza's angle (degrees, anticlockwise, from where it went in) and where the finger wants it.
+	var turn := 0.0
+	var target := 0.0
+	var turns: Array = []
+	var spacing := 100
+	var bake: Bake
+	var _t := 0
+	var _tick := [0, 0.0]
+	var _last := [0, 0.0]
+	func _init(oven_rules: Dictionary, the_oven: Dictionary) -> void:
+		ov = oven_rules
+		oven = the_oven
+		bake = Bake.new(ov, oven)
+	func push(at: int) -> void:
+		in_ms = at
+	func baking() -> bool:
+		return in_ms >= 0 and out_ms < 0
+	## The ms since it went in (`now` the page's ms after the call).
+	func since(now: int) -> int:
+		return maxi(0, now - in_ms)
+	## The finger turned the pizza by `deg` (it follows at the hand's speed).
+	func steer(deg: float) -> void:
+		if baking(): target += deg
+	## The pizza turns towards the finger, the record ticks, the model bakes up to now.
+	func update(now: int) -> void:
+		if not baking(): return
+		var t := mini(since(now), int(ov.get("max_ms", 60000)))
+		var most := float(ov.get("hand_dps", 180)) * (t - _t) / 1000.0
+		turn += clampf(target - turn, -most, most)
+		target = turn + clampf(target - turn, -90.0, 90.0)
+		_t = t
+		while int(_tick[0]) + spacing <= t: _record(int(_tick[0]) + spacing, turn)
+		var a := turn
+		bake.run_to(t, func(_tm: float) -> float: return a)
+	func _record(t: int, a: float) -> void:
+		a = snappedf(a, 0.1)
+		if a != float(_tick[1]):
+			if _last != _tick: _add(_tick)
+			_add([t, a])
+		_tick = [t, a]
+	func _add(pt: Array) -> void:
+		if int(pt[0]) == 0 and float(pt[1]) == 0.0: return
+		turns.append(pt.duplicate())
+		_last = pt.duplicate()
+		if turns.size() >= int(ov.get("max_points", 300)):
+			var kept: Array = []
+			for i in turns.size():
+				if i % 2 == 1 or i == turns.size() - 1: kept.append(turns[i])
+			turns = kept
+			spacing *= 2
+	## Out of the oven at `now`: the last turn recorded at that moment.
+	func pull(now: int) -> void:
+		if not baking(): return
+		update(now)
+		var t := mini(since(now), int(ov.get("max_ms", 60000)))
+		if t > int(_tick[0]): _record(t, turn)
+		out_ms = in_ms + t
+	## The bake as `pizza_serve` takes it: {in_ms, out_ms, turns}.
+	func record() -> Dictionary:
+		return {"in_ms": in_ms, "out_ms": out_ms, "turns": turns.duplicate(true)}

@@ -42,9 +42,9 @@ class Tag extends Control:
 		draw_style_box(UiStyleBox.make(Art.TAG_RED, 5.0), Rect2(Vector2.ZERO, size))
 		draw_string(UiKit.font(&"extrabold"), Vector2(8, 15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
-## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip
-## and, when the rules slice (SEN-C-440), the slices chip; the personality's tag (C-431#19) and, for a hurried customer,
-## the patience bar along its foot (O-7).
+## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill and, when the rules
+## slice (SEN-C-440), the slices chip (no bakes chip since SEN-C-483); the personality's tag (C-431#19) and every
+## customer's patience bar along its foot (O-7; SEN-Q-768).
 class OrderCard extends Control:
 	signal tapped
 	var order := {}
@@ -95,9 +95,7 @@ class OrderCard extends Control:
 			h.add_child(l)
 		var chips := HBoxContainer.new()
 		col.add_child(chips)
-		var bakes := Art.pill(Shop.bakes_text(Shop.bakes_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
-		bakes.name = "Bakes"
-		chips.add_child(bakes)
+		# SEN-C-483 (SEN-Q-768 plan one): an order never says how many bakes; the oven is the same one push in, turn, pull out.
 		if Shop.slicing(r):
 			var slices := Art.pill(Shop.slices_text(Shop.slices_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("cutter"))
 			slices.name = "Slices"
@@ -209,10 +207,16 @@ class ResultCard extends Sheet:
 		coins_label = UiKit.label("+%d" % (int(last.get("coins", 0)) - tip_coins), UiTokens.STYLE_TYPE_DISPLAY, UiTokens.COLOR_GOLD_INK)
 		coins_label.name = "Coins"
 		gains.add_child(coins_label)
-		if tip_coins > 0:
-			var tip := Art.pill(LINES.tip % tip_coins, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+		# SEN-Q-768: the tip is the customer's mood at the hand-over × the grade; the mood's face beside it (a slow pizza's
+		# Tip +0 says why). A settlement from before it has no mood: the tip only when there was one.
+		var mood := str(last.get("mood", ""))
+		if tip_coins > 0 or mood != "":
+			var tip := HBoxContainer.new()
 			tip.name = "Tip"
+			tip.add_theme_constant_override(&"separation", 4)
 			tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			if mood != "": tip.add_child(Parts.Mood.new(mood, 26.0))
+			tip.add_child(Art.pill(LINES.tip % tip_coins, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK))
 			gains.add_child(tip)
 		var item = last.get("item")
 		if item is Array and item.size() == 2:

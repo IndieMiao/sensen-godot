@@ -3,11 +3,12 @@ extends SceneTree
 ## pizza shift page driven headless through the real remote store, so every opening, refusal and grade is SEN-C-437's
 ## code as SEN-C-478 changed it. A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control
 ## port; the bell opens the shop for 40 Energy and the shift's five come one after another (the server's three teaching
-## orders and two more), each pizza baked, cut and boxed: one made to the order (one bake), one made wrong (no cheese, a
-## bake over), one half and half made right, one made right but cut a slice pair short; the fifth let go, which closes
-## the shift. Checks the Energy (40 once, nothing back) and coins against the save and the grades and the slices part
-## against each other; the wrong slice count at most Great (SEN-Q-741).
-## Desktop, headless, real clocks (bakes take the rules' 4 s); not device evidence.
+## orders and two more), each pizza baked, cut and boxed: one made to the order (turned in the brick oven and pulled out
+## in the green, SEN-C-483), one made wrong (no cheese, left in past the green), one half and half made right, one made
+## right but cut a slice pair short; the fifth let go, which closes the shift. Checks the Energy (40 once, nothing back)
+## and coins against the save and the grades and the slices part against each other; the wrong slice count at most Great
+## (SEN-Q-741); the server's bake part, its tip and the customer's mood (SEN-Q-768).
+## Desktop, headless, real clocks (a bake takes about the oven's 10 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
@@ -102,6 +103,28 @@ func _cut_and_box(page: Control, slices_right: bool) -> void:
 	elif page.tools.has("serve"): page._tool_pressed("serve")
 	await _frames(3)
 
+## The brick oven (SEN-C-483): pushed in, the finger circling the pizza (a quarter turn every half second) until the
+## gauge is in the green (`right`) or past it, then a pull down the peel; on to the cutting board.
+func _bake(page: Control, right: bool) -> void:
+	page.push_in()
+	await _wait(0.5)
+	var socket: Node2D = page._dough.get_parent()
+	var round_at := func(deg: float, r: float) -> Vector2:
+		return socket.get_global_transform_with_canvas() * (Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg))) * page._dough.radius * r)
+	var a := 0.0
+	var until := Time.get_ticks_msec() + 40000
+	while page.in_oven() and Time.get_ticks_msec() < until and page.heat.zone(page.heat.level) != ("right" if right else "over"):
+		page.bench_press(round_at.call(a, 0.8))
+		for i in 6:
+			a += 15.0
+			await _wait(0.08)
+			page.bench_drag(round_at.call(a, 0.8))
+		page.bench_release(round_at.call(a, 0.8))
+	page.bench_press(round_at.call(-90.0, 1.4))
+	page._oven_swipe_down(round_at.call(-90.0, 1.4))
+	page.bench_release(round_at.call(-90.0, 1.8))
+	await _wait(1.0)
+
 func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await page.call_customer()
 	await _wait(1.5)
@@ -111,10 +134,7 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	await _frames(2)
 	page._tool_pressed("bake")
 	await _frames(3)
-	var n: int = Shop.bakes_wanted(page.order) + (0 if right else 1)
-	for i in n:
-		page.start_bake()
-		await _wait(page.bake_time() / 1000.0 + 0.3)
+	await _bake(page, right)
 	await _cut_and_box(page, slices_right)
 	await page.hand_over()
 	var until := Time.get_ticks_msec() + 30000
@@ -157,6 +177,8 @@ func _run() -> void:
 	var first := await _serve_one(page, true)
 	print("FIRST order ", page.farm.pizza.get("last"))
 	_check(first.get("result") == "served" and first.get("tier") == "perfect", "the first teaching order made to the order: Perfect (%s, %s)" % [first.get("tier"), first.get("score")])
+	_check(float(Dictionary(first.get("parts", {})).get("bake", 0)) >= 0.9 and str(first.get("mood", "")) == "happy" and int(first.get("tip", -1)) == 4,
+		"SEN-C-483: turned and pulled out in the green, the server's bake part near full; quick, happy: the tip is 4 (%s)" % [first.get("parts")])
 	_check(int(page.farm.coins) == coins0 + int(first.coins), "the coins are the server's: +%d" % int(first.coins))
 	_check(page.energy_now().value == energy0 - 40 and int(first.get("energy", -1)) == 0 and not first.has("item"),
 		"40 Energy to open the shop, nothing back, no item")
@@ -165,7 +187,7 @@ func _run() -> void:
 	var second := await _serve_one(page, false)
 	print("SECOND order ", page.farm.pizza.get("last"))
 	_check(second.get("result") == "served" and int(second.score) < int(first.score) and second.tier != "perfect",
-		"the second made wrong (no cheese, a bake over): a lower grade (%s, %s)" % [second.get("tier"), second.get("score")])
+		"the second made wrong (no cheese, left in past the green): a lower grade (%s, %s)" % [second.get("tier"), second.get("score")])
 	var third := await _serve_one(page, true)
 	print("THIRD order ", page.farm.pizza.get("last"))
 	_check(third.get("result") == "served" and third.get("tier") == "perfect", "the half and half made right: Perfect (%s, %s)" % [third.get("tier"), third.get("score")])

@@ -7,6 +7,8 @@ extends Node2D
 ## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). The half divider and the dimmed half are the
 ## spec's §3.2 guide, drawn over everything. On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn across the
 ## pizza and the guide lines not cut yet are dashed (set_cuts); a new cut flashes white once.
+## SEN-C-483 (brick oven): each sector of the pizza browns on its own (set_sectors): the crust's edge in the sector's colour
+## under the toppings, and a scorch over the top where it is past right. The whole node turns with the peel (`rotation`).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
@@ -60,6 +62,10 @@ var _cheese: Array[Sprite2D] = []
 var _pieces: Node2D
 var _cuts: Node2D
 var _guide: Node2D
+## SEN-C-483: each sector's doneness (the oven's model, target OVEN_TARGET) and the two layers that show it.
+var sectors: Array = []
+var _crust: Node2D
+var _scorch: Node2D
 var _shader: Shader
 var _textures := {}
 
@@ -70,6 +76,10 @@ func _init(sauce_kinds := 1) -> void:
 	_dough.name = "Dough"
 	_dough.texture = piece("dough_raw")
 	add_child(_dough)
+	_crust = Sectors.new()
+	_crust.name = "Crust"
+	_crust.dough = self
+	add_child(_crust)
 	for code in sauce_kinds:
 		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)])
 		s.name = "Sauce%d" % (code + 1)
@@ -84,6 +94,11 @@ func _init(sauce_kinds := 1) -> void:
 	_pieces.name = "Pieces"
 	_pieces.dough = self
 	add_child(_pieces)
+	_scorch = Sectors.new()
+	_scorch.name = "Scorch"
+	_scorch.dough = self
+	_scorch.over = true
+	add_child(_scorch)
 	_cuts = Cuts.new()
 	_cuts.name = "Cuts"
 	_cuts.dough = self
@@ -179,6 +194,19 @@ func bake_look(look: String) -> void:
 	_pieces.modulate = shade
 	set_radius(radius)
 
+## The brick oven's sectors (their doneness, [] for none): sector k is centred on 360k/n degrees, the dough's way.
+func set_sectors(list: Array) -> void:
+	sectors = list
+	_crust.queue_redraw()
+	_scorch.queue_redraw()
+
+## A sector's colour for its doneness (100 just right): none while raw, golden to right, browner past it, dark burnt.
+static func sector_color(d: float) -> Color:
+	if d <= 40.0: return Color(0.79, 0.54, 0.24, 0.0)
+	if d <= 100.0: return Color(0.79, 0.54, 0.24, 0.55 * (d - 40.0) / 60.0)
+	if d <= 125.0: return Color(0.79, 0.54, 0.24, 0.55).lerp(Color(0.54, 0.29, 0.12, 0.75), (d - 100.0) / 25.0)
+	return Color(0.54, 0.29, 0.12, 0.75).lerp(Color(0.23, 0.13, 0.08, 0.9), clampf((d - 125.0) / 15.0, 0.0, 1.0))
+
 ## A point in this node's space as the dough's (x right, y up, radius 1).
 func to_dough(local: Vector2) -> Vector2:
 	return Vector2(local.x, -local.y) / radius
@@ -210,6 +238,35 @@ func flash_cut(line: float) -> void:
 func set_flash(v: float) -> void:
 	flash = v
 	if _cuts != null: _cuts.queue_redraw()
+## The sectors' browning (SEN-C-483): under the toppings the crust's edge (radius 0.84–1) in each sector's colour; `over`
+## the whole sector darkened where it is past right.
+class Sectors extends Node2D:
+	var dough: Node2D
+	var over := false
+	func _draw() -> void:
+		var list: Array = dough.sectors
+		var n := list.size()
+		if n == 0: return
+		var r: float = dough.radius
+		var span := TAU / n
+		for k in n:
+			var d := float(list[k])
+			var c: Color = dough.sector_color(d)
+			if over:
+				if d <= 100.0: continue
+				c.a = clampf((d - 100.0) / 40.0, 0.0, 1.0) * 0.45
+			if c.a <= 0.0: continue
+			# The dough's angles run anticlockwise with y up; the canvas's y is down.
+			var a0 := -(k * span) - span * 0.5
+			var pts := PackedVector2Array()
+			var steps := 8
+			var outer := r * 0.99
+			var inner := 0.0 if over else r * 0.84
+			for i in steps + 1: pts.append(Vector2(cos(a0 + span * i / steps), sin(a0 + span * i / steps)) * outer)
+			for i in range(steps, -1, -1): pts.append(Vector2(cos(a0 + span * i / steps), sin(a0 + span * i / steps)) * inner)
+			if over: pts = PackedVector2Array([Vector2.ZERO] + Array(pts.slice(0, steps + 1)))
+			draw_colored_polygon(pts, c)
+
 ## The toppings and pinches, in the order they were put down.
 class Pieces extends Node2D:
 	var dough: Node2D

@@ -689,7 +689,21 @@
     "tiers": [["perfect", 90, 26], ["great", 72, 18], ["okay", 45, 10], ["bad", 0, 4]],
     "perfect_cap": 98,
     "wrong_slices_tier": "great",
-    "perfect_tip": { "chance": 0.10, "coins": 10 },
+    "patience": {
+      "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000,
+      "moods": [0.5, 0.75, 1.0],
+      "tips": { "happy": [4, 3, 1, 0], "calm": [2, 2, 1, 0], "impatient": [1, 1, 0, 0], "angry": [0, 0, 0, 0] }
+    },
+    "oven": {
+      "min_ms": 3000, "max_ms": 60000, "step_ms": 50, "sectors": 8, "hand_dps": 180, "max_turn_dps": 270, "max_points": 300,
+      "done_points": 12, "even_points": 8, "zero_off": 0.4, "even_full": 0.12, "even_zero": 0.5,
+      "flare_ms": 2000, "flare_mult": 2, "flare_from_ms": 2000,
+      "bands": {
+        "novice": { "strength": 0.4, "width": 0.15, "target_ms": 10000, "flare_chance": 0, "flares": [1, 1], "shift_chance": 0, "shift_deg": [90, 180] },
+        "skilled": { "strength": 0.8, "width": 0.10, "target_ms": 9000, "flare_chance": 0.4, "flares": [1, 1], "shift_chance": 0, "shift_deg": [90, 180] },
+        "veteran": { "strength": 1.2, "width": 0.07, "target_ms": 8000, "flare_chance": 1, "flares": [1, 2], "shift_chance": 0.3, "shift_deg": [90, 180] }
+      }
+    },
     "energy_back": { "chance": 0, "amount": 4 },
     "amounts": { "few": [2, 3], "normal": [4, 6], "lots": [7, 9] },
     "season_amount": "few",
@@ -706,7 +720,7 @@
       "regular": { "weight": 35, "shift": 0 },
       "picky": { "weight": 15, "shift": 5, "mult": 1.25, "difficulty": 1 },
       "generous": { "weight": 12, "shift": 0, "mult_great_up": 1.4 },
-      "hurry": { "weight": 8, "shift": 0, "mult": 1.2, "limit_ms": 75000, "penalty": 10, "band": "skilled", "difficulty": 1 }
+      "hurry": { "weight": 8, "shift": 0, "mult": 1.2, "patience_mult": 0.7, "tip_mult": 1.5, "band": "skilled", "difficulty": 1 }
     },
     "critic": { "chance": 0.02, "min_level": 3, "band": "veteran", "daily": 1, "shift": 8, "mult": 2.0, "difficulty": 2 },
     "vague": { "chance": { "skilled": 0.10, "veteran": 0.15 }, "mult": 1.2, "difficulty": 2 },
