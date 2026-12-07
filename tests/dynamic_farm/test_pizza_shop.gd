@@ -2,7 +2,8 @@ extends SceneTree
 ## C-439 / C-440: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The
 ## rules as the client reads them (SEN-Q-697's numbers from dynamic_farm.json, slicing and boxing on), the 36 cells as
 ## SEN-C-437 defines them, the paint and pieces adding up to the grids and points the server takes (undo and a snapshot
-## round trip give the same), the order worded for the card, the badges, the half guide, the trays, the guide lines and a
+## round trip give the same), the order worded for the card, the trays, SEN-C-481's piece counts (every piece once, by
+## its half; T-01), the dough's states and the strokes' ways (GEN-003, GEN-004), the guide lines and a
 ## swipe read as a cut the way the server counts cuts, the submission's shape and timings, and reading a settled order
 ## back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
 ## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save. SEN-C-479: the
@@ -128,7 +129,7 @@ func _run() -> void:
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
 
-	# Trays and badges.
+	# Trays.
 	var open := Shop.open_toppings(Shop.raw_rules(), 0)
 	_check(open == ["pepperoni", "mushroom", "corn"] and Shop.open_toppings(Shop.raw_rules(), 10).has("pepper"), "the novice band's toppings")
 	var trays := Shop.trays(r, HALF_HALF, open)
@@ -151,45 +152,70 @@ func _run() -> void:
 	var six := Shop.trays(r, three, veteran)
 	_check(six.size() == 6 and six.slice(5).all(func(t): return t.kind == "topping" and not t.id in ["pepperoni", "mushroom", "corn"]),
 		"five trays asked for: one decoy, six in all")
-	var work := Work.new(2)
-	var b := Shop.badges(r, HALF_HALF, work, trays)
-	_check(b[0].wanted and b[0].state == "" and b[1].wanted and b[2].target == 4 and not b[3].wanted and not Shop.ready(b), "nothing done yet")
-	_brush(work, "sauce", 1, "")
-	_brush(work, "cheese", 0, "L")
-	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
-	b = Shop.badges(r, HALF_HALF, work, trays)
-	_check(b[0].state == "done" and b[1].state == "done" and b[2].state == "done" and b[2].count == 4 and Shop.ready(b),
-		"sauce everywhere, cheese and four pepperoni on the left: every badge done, Bake recommended")
-	work.place("mushroom", 0.5, 0.2)
-	b = Shop.badges(r, HALF_HALF, work, trays)
-	var mush: Dictionary = b.filter(func(x): return x.id == "mushroom")[0]
-	_check(mush.state == "off" and not Shop.ready(b), "a mushroom the order did not ask for is off the order")
-	work.undo()
-	work.place("pepperoni", 0.5, 0.2)
-	b = Shop.badges(r, HALF_HALF, work, trays)
-	_check(b[2].state == "off", "pepperoni on the sauce-only half is off")
-	work.undo()
-	_brush(work, "cheese", 0, "R")
-	b = Shop.badges(r, HALF_HALF, work, trays)
-	_check(b[1].state == "off", "cheese on the half without it is off")
-	# SEN-C-478 (T-01): a seasoning counts its pinches as a topping counts its pieces (a few: 2–3); one from before takes one.
-	var herbs := HALF_HALF.duplicate(true)
-	herbs.erase("bake")
-	herbs.halves.L.season = ["herbs"]
-	var pinch := [{"kind": "season", "id": "herbs"}]
-	var seasoned := Work.new(2)
-	seasoned.place("herbs", -0.5, 0.2, 0.0, "season")
-	var hb: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
-	var old_hb: Dictionary = Shop.badges(r, HALF_HALF.merged({"halves": herbs.halves}, true), seasoned, pinch)[0]
-	seasoned.place("herbs", -0.5, 0.4, 0.0, "season")
-	var hb2: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
-	for k in 2: seasoned.place("herbs", -0.4, -0.2 - 0.2 * k, 0.0, "season")
-	var hb4: Dictionary = Shop.badges(r, herbs, seasoned, pinch)[0]
-	_check(hb.state == "doing" and hb.count == 1 and hb.target == 2 and hb2.state == "done" and hb2.count == 2 and hb4.state == "off"
-		and hb4.count == 4 and old_hb.state == "done", "herbs: one pinch of two, two done, four too many (counted as four); one is enough before")
-	var guide := Work.new(2)
-	_check(Shop.halves_for(r, HALF_HALF, guide, "cheese", "mozzarella") == ["L"] and Shop.halves_for(r, HALF_HALF, guide, "sauce", "tomato") == []
-		and Shop.halves_for(r, HALF_HALF, guide, "topping", "pepperoni") == ["L"], "the half guide: cheese and pepperoni left, sauce both")
+	# SEN-C-481 (T-01, GEN-009): what is on the dough is counted piece by piece, the same for every topping and seasoning,
+	# never held at an amount; taken off, the piece and its half count one fewer.
+	var counted := Work.new(2)
+	for k in 8: counted.place("pineapple", -0.6 + 0.05 * k, 0.2 + 0.03 * k, 0.0)
+	for k in 4: counted.place("herbs", 0.4 + 0.05 * k, -0.3, 0.0, "season")
+	for k in 9: counted.place("mushroom", 0.3, -0.6 + 0.1 * k, 0.0)
+	_check(counted.count("pineapple") == 8 and counted.count("herbs") == 4 and counted.count("mushroom") == 9
+		and counted.points("top").size() == 17 and counted.points("season").size() == 4,
+		"8 pineapple are 8, 4 herbs 4, 9 mushrooms 9 (past any amount), and so they are sent")
+	var on_line := counted.place("herbs", 0.02, 0.6, 0.0, "season")
+	_check(counted.count("herbs") == 5 and counted.count("herbs", "L") == 1 and counted.count("herbs", "R") == 5,
+		"a pinch on the dividing line is one pinch, counted on both halves as the server counts it")
+	counted.remove(on_line)
+	var a_pine: int = counted.pieces.filter(func(p): return p.id == "pineapple")[0].i
+	counted.remove(a_pine)
+	_check(counted.count("pineapple") == 7 and counted.count("pineapple", "L") == 7 and counted.count("herbs") == 4
+		and counted.count("herbs", "L") == 0 and counted.points("top").size() == 16, "taking one off: that topping and its half one fewer")
+	# SEN-C-481 (GEN-003): the dough starts as a ball, is put on the board and rolled out; kept as it is in the snapshot.
+	var ball := Work.new(2)
+	_check(ball.dough == Work.BALL and ball.rolled == 0.0 and not ball.is_flat(), "a new pizza is a ball of dough")
+	ball.dough = Work.BOARD
+	ball.rolled = 0.4
+	var kept_ball := Work.from_dict(JSON.parse_string(JSON.stringify(ball.to_dict())), 2) as Work
+	_check(kept_ball.dough == Work.BOARD and is_equal_approx(kept_ball.rolled, 0.4), "half rolled out on the board, kept as it was")
+	var before_dough := Work.from_dict({"actions": []}, 2) as Work
+	var painted_before := Work.from_dict({"actions": [{"k": "top", "id": "corn", "x": 0.1, "y": 0.1, "r": 0.0}], "dough": "ball"}, 2) as Work
+	_check(before_dough.is_flat() and painted_before.is_flat() and painted_before.count("corn") == 1,
+		"a pizza kept from before the dough is rolled out; one with anything on it is always flat")
+	# SEN-C-481 (GEN-004): the sauce goes where the stroke goes; across, down and round are three different pizzas, each
+	# streaked its own way (round: along the circle, within about 15° where the brush's later stamps overlap); the drawn
+	# way never changes what is painted.
+	var across := Work.new(2)
+	across.begin_stroke("sauce", 1)
+	for k in 17: across.add_point(-0.8 + 0.1 * k, 0.1)
+	across.end_stroke()
+	var down := Work.new(2)
+	down.begin_stroke("sauce", 1)
+	for k in 17: down.add_point(0.1, -0.8 + 0.1 * k)
+	down.end_stroke()
+	var round_and := Work.new(2)
+	round_and.begin_stroke("sauce", 1)
+	for k in 41: round_and.add_point(0.55 * cos(k * TAU / 40.0), 0.55 * sin(k * TAU / 40.0))
+	round_and.end_stroke()
+	var ga := across.sauce_grid()
+	var gd := down.sauce_grid()
+	var gr := round_and.sauce_grid()
+	_check(ga != gd and gd != gr and ga != gr and ga.count(0) > 18 and gd.count(0) > 18 and gr.count(0) > 9,
+		"across, down and round strokes paint three different pizzas, none filled in")
+	var centre := (Work.RASTER / 2) * Work.RASTER + Work.RASTER * 3 / 4
+	var way_of := func(w: Work, x: float, y: float) -> Vector2:
+		var col := int((x + 1.0) / 2.0 * Work.RASTER)
+		var row := int((1.0 - y) / 2.0 * Work.RASTER)
+		return w.sauce_way[row * Work.RASTER + col]
+	_check(way_of.call(across, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01 and way_of.call(down, 0.1, 0.0).distance_to(Vector2(-1, 0)) < 0.01
+		and way_of.call(round_and, 0.0, 0.55).distance_to(Vector2(1, 0)) < 0.5 and way_of.call(round_and, 0.55, 0.0).distance_to(Vector2(-1, 0)) < 0.5
+		and way_of.call(round_and, 0.39, 0.39).distance_to(Vector2(0, -1)) < 0.5 and way_of.call(down, 0.6, -0.6) == Vector2(1, 0)
+		and down.sauce[centre] == 0.0,
+		"each sample's streaks go the way the stroke over it went (across, down, round); unpainted ones lie level")
+	var back_again := Work.new(2)
+	back_again.begin_stroke("sauce", 1)
+	for k in 17: back_again.add_point(0.8 - 0.1 * k, 0.1)
+	back_again.end_stroke()
+	_check(back_again.sauce_grid() == ga and back_again.sauce_raster(1) == across.sauce_raster(1)
+		and way_of.call(back_again, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01, "a stroke the other way along the same line is the same paint, the same streaks")
 
 	# Slicing (C-440): the guide lines, swipes read as cuts, cuts counted as the server counts them.
 	_check(Shop.guide_lines(HALF_HALF) == [90.0, 150.0, 30.0] and Shop.guide_lines({"slices": 4}) == [90.0, 0.0]
@@ -207,6 +233,11 @@ func _run() -> void:
 		and not Shop.can_cut([0, 22, 45, 67, 90, 112, 135, 157], 10.0), "a new cut is a new line, at most 8")
 
 	# The submission and the save.
+	var work := Work.new(2)
+	_brush(work, "sauce", 1, "")
+	_brush(work, "cheese", 0, "L")
+	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
+	_brush(work, "cheese", 0, "R")
 	var sub := Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000)
 	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
 		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bakes == [[5000, 9150], [9300, 13450]]

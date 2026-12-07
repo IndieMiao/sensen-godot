@@ -1,7 +1,7 @@
 extends RefCounted
 ## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§6), drawn with the UI v3 tokens over SEN-C-441's
-## art: the bench objects that act as buttons (Tool), the ingredient trays with their badges (Tray), the order ticket
-## (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the cutting goal
+## art: the bench objects that act as buttons (Tool), the ingredient trays (Tray), the dough bowl and the bin (DoughBowl,
+## Bin; SEN-C-481), the order ticket (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake stamps (Heat), the cutting goal
 ## and the box's card with its lid arrow (SliceGoal, BoxCard, LidArrow; SEN-C-440), a cut's finger trail (Trail), the
 ## offline mark (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays
 ## them out.
@@ -100,9 +100,10 @@ class Tool extends Control:
 				else: pressed.emit()
 		accept_event()
 
-## An ingredient's tray on the bench rail with its badge above (C-435 §3.1): nothing yet; a ring (sauce, cheese) or a
-## `2/3` pill (toppings, seasonings) under way; a green tick when done; an orange `!` when off the order.
-## A press picks the ingredient (`picked`); a drag out of a topping's tray (`dragged`, with the finger) lays one.
+## An ingredient's tray on the bench rail (C-435 §3.1; SEN-C-481, GEN-003 / GEN-009): only the ingredient, no count, tick
+## or progress. A tap takes the ingredient up (`picked`; the page puts it back on a second tap); the one in hand is lifted
+## out of its well (`picked_now`: it rises over the well with its shadow under it). A drag out of any tray (`dragged`,
+## with the finger) takes it straight to the pizza: a topping laid where it is let go, sauce or cheese spread along the way.
 class Tray extends Control:
 	signal picked
 	signal dragged(at: Vector2)
@@ -111,51 +112,55 @@ class Tray extends Control:
 	## since it went down (screen x), `began` on the first.
 	signal slid(by: float, began: bool)
 	const WELL := 56.0
-	const BADGE := 40.0
+	## The room over the well the lifted ingredient rises into (the row's height is kept as C-439 laid it out).
+	const LIFT_ROOM := 40.0
+	## How high the ingredient in hand rises, and how long it takes.
+	const LIFT := 14.0
+	const LIFT_S := 0.12
 	var kind := ""
 	var id := ""
-	var badge := {}: set = set_badge
 	var picked_now := false: set = set_picked_now
 	## The row slides (set by the page when its trays do not fit across): a press that sets off sideways (within about 27°
-	## of level) slides it; one that sets off downwards, even aslant to the far side of the pizza, still lifts a topping.
+	## of level) slides it; one that sets off downwards, even aslant to the far side of the pizza, still takes from it.
 	var slides := false
+	## 0 resting, 1 lifted (eased between).
+	var lift := 0.0: set = set_lift
 	var _down := Vector2.INF
 	var _down_x := 0.0
 	var _dragging := false
 	var _sliding := false
+	var _tween: Tween
 	func _init(kind_: String, id_: String) -> void:
 		kind = kind_
 		id = id_
 		name = "Tray_%s" % id_
 		mouse_filter = Control.MOUSE_FILTER_STOP
-		custom_minimum_size = Vector2(WELL, WELL + BADGE + 6.0)
-	func set_badge(v: Dictionary) -> void: badge = v; queue_redraw()
-	func set_picked_now(v: bool) -> void: picked_now = v; queue_redraw()
+		custom_minimum_size = Vector2(WELL, WELL + LIFT_ROOM + 6.0)
+	func set_picked_now(v: bool) -> void:
+		if v == picked_now: return
+		picked_now = v
+		if not is_inside_tree():
+			lift = 1.0 if v else 0.0
+			return
+		if _tween != null: _tween.kill()
+		_tween = create_tween()
+		_tween.tween_property(self, "lift", 1.0 if v else 0.0, LIFT_S).set_trans(Tween.TRANS_BACK if v else Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	func set_lift(v: float) -> void: lift = v; queue_redraw()
 	func _draw() -> void:
 		var well := Rect2(Vector2((size.x - WELL) * 0.5, size.y - WELL), Vector2(WELL, WELL))
 		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), well.grow(3.0))
 		var tex := Art.well_of(kind, id)
 		if tex != null: draw_texture_rect(tex, well, false)
-		var state := str(badge.get("state", ""))
-		var wanted: bool = badge.get("wanted", false)
-		if not wanted and state != "off": return
-		var c := Vector2(size.x * 0.5, BADGE * 0.5)
-		draw_colored_polygon(PackedVector2Array([c + Vector2(-6, BADGE * 0.42), c + Vector2(6, BADGE * 0.42), c + Vector2(0, BADGE * 0.5 + 6.0)]), Color.WHITE)
-		draw_circle(c + Vector2(0, 2), BADGE * 0.5, Color(0, 0, 0, 0.12))
-		draw_circle(c, BADGE * 0.5, Color.WHITE)
-		var icon := Art.icon_of(kind, id)
-		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(14, 14), Vector2(28, 28)), false)
-		if kind in ["sauce", "cheese"] and state == "doing":
-			draw_arc(c, BADGE * 0.5 - 1.5, -PI * 0.5, -PI * 0.5 + TAU * float(badge.get("progress", 0.0)), 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
-		if kind in ["topping", "season"] and int(badge.get("target", 0)) > 0 and state in ["doing", "off"]:
-			var t := "%d/%d" % [int(badge.count), int(badge.target)]
-			var f := UiKit.font(&"bold")
-			var tw := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 10.0
-			var pill := Rect2(Vector2(c.x - tw * 0.5, c.y + BADGE * 0.5 - 12.0), Vector2(tw, 18))
-			draw_style_box(UiStyleBox.make(UiTokens.COLOR_SURFACE_PAPER, 9.0, UiTokens.COLOR_BORDER, 1.0), pill)
-			draw_string(f, pill.position + Vector2(5, 13), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTokens.COLOR_TEXT)
-		if state == "done": Art.tick(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0, UiTokens.COLOR_ACTION_PRIMARY)
-		elif state == "off": Art.bang(self, c + Vector2(BADGE * 0.36, -BADGE * 0.36), 8.0)
+		if lift <= 0.01: return
+		# The ingredient in hand, up out of its well: its shadow on the well, it over it, a little larger.
+		var c := well.get_center()
+		var held := Art.tool_art(kind, id)
+		if held == null: return
+		var side := WELL * 0.6 * (1.0 + 0.12 * lift)
+		draw_set_transform(c + Vector2(2, 8), 0.0, Vector2(1.0, 0.4))
+		draw_circle(Vector2.ZERO, side * 0.36, Color(0, 0, 0, 0.16 * lift))
+		draw_set_transform(Vector2.ZERO)
+		draw_texture_rect(held, Rect2(c - Vector2(side, side) * 0.5 - Vector2(0, LIFT * lift), Vector2(side, side)), false)
 	func _gui_input(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
@@ -175,10 +180,94 @@ class Tray extends Control:
 				slid.emit(at.x - _down_x, true)
 			elif _sliding:
 				slid.emit(at.x - _down_x, false)
-			elif kind in ["topping", "season"] and (_dragging or e.position.distance_to(_down) > 10.0):
+			elif _dragging or e.position.distance_to(_down) > 10.0:
 				_dragging = true
 				dragged.emit(at)
 			accept_event()
+
+## The dough bowl at the foot of the bench (SEN-C-481, GEN-003): a ball of dough in it while the pizza has not started.
+## A drag takes the ball out (`dragged` / `dropped` with the finger, the page puts it on the board); a tap does the same
+## in one go (`tapped`). Empty, it takes no touches.
+class DoughBowl extends Control:
+	signal dragged(at: Vector2)
+	signal dropped(at: Vector2)
+	signal tapped
+	const SIDE := 76.0
+	var full := true: set = set_full
+	var _down := Vector2.INF
+	var _dragging := false
+	func _init() -> void:
+		name = "DoughBowl"
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		custom_minimum_size = Vector2(SIDE, SIDE)
+		size = custom_minimum_size
+	func set_full(v: bool) -> void:
+		full = v
+		mouse_filter = Control.MOUSE_FILTER_STOP if v else Control.MOUSE_FILTER_IGNORE
+		queue_redraw()
+	## The ball's centre (local), where a drag starts from.
+	func ball_center() -> Vector2: return size * 0.5 - Vector2(0, 4)
+	func _draw() -> void:
+		var c := size * 0.5
+		draw_set_transform(c + Vector2(0, SIDE * 0.3), 0.0, Vector2(1.0, 0.36))
+		draw_circle(Vector2.ZERO, SIDE * 0.44, Color(0, 0, 0, 0.22))
+		draw_set_transform(Vector2.ZERO)
+		var bowl := Art.art("tray")
+		if bowl != null: draw_texture_rect(bowl, Rect2(c - Vector2(SIDE, SIDE) * 0.5, Vector2(SIDE, SIDE)), false)
+		if full and not _dragging: draw_ball(self, ball_center(), SIDE * 0.3)
+	## A ball of dough of radius r at `at` (the bowl's, and the one under the finger).
+	static func draw_ball(ci: CanvasItem, at: Vector2, r: float) -> void:
+		var tex := Art.art("dough_raw")
+		ci.draw_circle(at + Vector2(r * 0.08, r * 0.16), r * 1.02, Color(0.16, 0.09, 0.04, 0.3))
+		if tex != null: ci.draw_texture_rect(tex, Rect2(at - Vector2(r, r) / 0.98, Vector2(r, r) * 2.0 / 0.98), false)
+		ci.draw_arc(at, r * 0.86, 0.0, TAU, 48, Color(0.55, 0.38, 0.22, 0.22), r * 0.2, true)
+		ci.draw_circle(at + Vector2(-r * 0.28, -r * 0.32), r * 0.42, Color(1, 0.98, 0.92, 0.2))
+		ci.draw_circle(at + Vector2(-r * 0.34, -r * 0.4), r * 0.18, Color(1, 1, 1, 0.22))
+	func _gui_input(e: InputEvent) -> void:
+		if not full: return
+		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
+			if e.pressed:
+				_down = e.position; _dragging = false
+			else:
+				if _dragging: dropped.emit(get_global_transform_with_canvas() * e.position)
+				elif _down != Vector2.INF: tapped.emit()
+				_down = Vector2.INF; _dragging = false
+				queue_redraw()
+			accept_event()
+		elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and _down != Vector2.INF:
+			if _dragging or e.position.distance_to(_down) > 10.0:
+				if not _dragging: queue_redraw()
+				_dragging = true
+				dragged.emit(get_global_transform_with_canvas() * e.position)
+			accept_event()
+
+## The bin at the foot of the bench (SEN-C-481): a pizza gone wrong is dragged into it and the order starts again from a
+## new ball of dough (no Energy). Only shows: the page tells it when the pizza is over it (`hover`: it grows, lit).
+class Bin extends Control:
+	const GLYPH := preload("res://assets/ui/kit_icons/trash.svg")
+	const R := 26.0
+	const HOVER_R := 32.0
+	## A pizza let go this far from its centre falls in.
+	const REACH := 56.0
+	var hover := false: set = set_hover
+	func _init() -> void:
+		name = "Bin"
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		custom_minimum_size = Vector2(HOVER_R, HOVER_R) * 2.0
+		size = custom_minimum_size
+	func set_hover(v: bool) -> void:
+		if v == hover: return
+		hover = v
+		queue_redraw()
+	func center() -> Vector2: return position + size * 0.5
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := HOVER_R if hover else R
+		draw_circle(c + Vector2(0, 2), r, Color(0, 0, 0, 0.16))
+		draw_circle(c, r, UiTokens.COLOR_TEXT if hover else UiTokens.COLOR_GLASS_FILL)
+		if hover: draw_arc(c, r, 0.0, TAU, 64, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+		var g := 28.0 if hover else 24.0
+		draw_texture_rect(GLYPH, Rect2(c - Vector2(g, g) * 0.5, Vector2(g, g)), false, Color.WHITE)
 
 ## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
 ## order. A tap opens the order card, a hold shows it while held (`peek` true / false). A hurried customer's patience

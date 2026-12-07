@@ -12,6 +12,12 @@ extends RefCounted
 ##   {k: "mv", i, x, y}                    topping or pinch i (its action's index) dragged to x, y
 ##   {k: "off", i}                         topping or pinch i dragged off the dough
 ## Undo takes the last action back; Clear takes them all. Saved as is in the shift's snapshot (C-435 §8.2).
+## The dough (SEN-C-481, GEN-003): a new pizza starts as a ball in its bowl (BALL), is put on the board (BOARD) and rolled
+## out there (`rolled` 0 → 1) until it is flat (FLAT); only flat dough takes sauce, cheese and toppings. Not sent: the
+## server judges only what is on the dough. A snapshot from before it is flat dough.
+## The paint's look (SEN-C-481, GEN-004): beside each sauce sample's value (what is scored) the way the last stroke over it
+## went (`sauce_way`, as cos 2θ / sin 2θ so a stroke and its way back are the same line): the sauce is drawn streaked
+## along the strokes that laid it; it never changes what counts as painted.
 
 const SECTORS := 12
 const RINGS := 3
@@ -27,6 +33,11 @@ const SAUCE_BRUSH := 0.17
 const CHEESE_BRUSH := 0.15
 ## Points along a stroke at most this far apart (in dough radii) before the gap is filled.
 const STROKE_STEP := 0.06
+const BALL := "ball"
+const BOARD := "board"
+const FLAT := "flat"
+## A stamp this strong turns the sample's streaks to its stroke's way.
+const WAY_AT := 0.25
 
 var actions: Array = []
 ## The sauce rasters, one after the other per code (1 …): 0 … 1 per sample (one array: painting writes in place).
@@ -34,6 +45,11 @@ var sauce := PackedFloat32Array()
 var cheese := PackedFloat32Array()
 ## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"), id, x, y, r}.
 var pieces: Array = []
+## Per sauce sample, the way of the last stroke over it (cos 2θ, sin 2θ); (1, 0) where none has been.
+var sauce_way := PackedVector2Array()
+## The dough: BALL, BOARD or FLAT, and how far it has been rolled out on the board (0 – 1).
+var dough := BALL
+var rolled := 0.0
 var _sauces := 1
 
 func _init(sauce_kinds := 1) -> void:
@@ -45,7 +61,13 @@ func _clear_rasters() -> void:
 	sauce.resize(_sauces * RASTER * RASTER)
 	cheese = PackedFloat32Array()
 	cheese.resize(RASTER * RASTER)
+	sauce_way = PackedVector2Array()
+	sauce_way.resize(RASTER * RASTER)
+	sauce_way.fill(Vector2(1, 0))
 	pieces = []
+
+func is_flat() -> bool:
+	return dough == FLAT
 
 func is_empty() -> bool:
 	return pieces.is_empty() and not _painted(cheese) and not _painted(sauce)
@@ -72,14 +94,16 @@ func add_point(x: float, y: float) -> void:
 	var a: Dictionary = actions.back()
 	if not a.k in ["sauce", "cheese"]: return
 	var p: Array = a.p
+	var way := Vector2.ZERO
 	if p.size() >= 2:
 		var last := Vector2(p[-2], p[-1])
 		var to := Vector2(x, y)
+		if to.distance_to(last) > 0.0001: way = Vector2.from_angle(2.0 * (to - last).angle())
 		var n := int(ceil(last.distance_to(to) / STROKE_STEP))
 		for s in range(1, n):
 			var q := last.lerp(to, float(s) / n)
-			_stamp(a, q.x, q.y)
-	_stamp(a, x, y)
+			_stamp(a, q.x, q.y, way)
+	_stamp(a, x, y, way)
 	p.append_array([snappedf(x, 0.001), snappedf(y, 0.001)])
 
 ## A stroke that never reached the dough is not kept (nothing to undo).
@@ -102,7 +126,16 @@ func remove(i: int) -> void:
 	actions.append({"k": "off", "i": i})
 	pieces = pieces.filter(func(p): return p.i != i)
 
-## The piece nearest the point within `reach` (dough radii), -1 for none: what a press on the dough picks up.
+## How many of one topping (or pinches of a seasoning) are on the dough: every piece put down and not taken off counts
+## once (T-01, GEN-009); with `half` ("L" / "R") those that count on that half as the server counts them (a piece on the
+## dividing line, within EDGE_X, counts on both).
+func count(id: String, half := "") -> int:
+	var n := 0
+	for p: Dictionary in pieces:
+		if p.id == id and (half == "" or halves_at(float(p.x)).has(half)): n += 1
+	return n
+
+## The piece nearest the point within `reach` (dough radii), -1 for none: what a press and drag on the dough moves.
 func piece_at(x: float, y: float, reach := 0.13) -> int:
 	var best := -1
 	var near := reach
@@ -117,6 +150,7 @@ func undo() -> bool:
 	rebuild()
 	return true
 
+## Clear: everything off the dough (the dough stays as it is).
 func clear() -> void:
 	actions = []
 	_clear_rasters()
@@ -137,8 +171,9 @@ func rebuild() -> void:
 			"mv": move(int(a.i), float(a.x), float(a.y))
 			"off": remove(int(a.i))
 
-## One brush stamp at x, y: a soft disc; sauce of another code under it gives way (the later stroke covers).
-func _stamp(a: Dictionary, x: float, y: float) -> void:
+## One brush stamp at x, y: a soft disc; sauce of another code under it gives way (the later stroke covers). `way` is the
+## stroke's (cos 2θ, sin 2θ) there, ZERO at its first point.
+func _stamp(a: Dictionary, x: float, y: float, way := Vector2.ZERO) -> void:
 	var cheese_stroke: bool = a.k == "cheese"
 	var radius := CHEESE_BRUSH if cheese_stroke else SAUCE_BRUSH
 	var step := 2.0 / RASTER
@@ -162,6 +197,7 @@ func _stamp(a: Dictionary, x: float, y: float) -> void:
 				for k in _sauces:
 					var at := k * RASTER * RASTER + i
 					sauce[at] = maxf(sauce[at], v) if k == code - 1 else minf(sauce[at], 1.0 - v)
+				if way != Vector2.ZERO and v >= WAY_AT: sauce_way[i] = way
 
 ## The sauce grid SEN-C-437 takes: per cell the code covering at least half of it, else 0.
 func sauce_grid() -> Array:
@@ -200,12 +236,19 @@ func points(kind: String) -> Array:
 	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y])
 
 func to_dict() -> Dictionary:
-	return {"actions": actions.duplicate(true)}
+	return {"actions": actions.duplicate(true), "dough": dough, "rolled": snappedf(rolled, 0.001)}
 
 static func from_dict(d: Variant, sauce_kinds: int) -> RefCounted:
 	var w = load("res://modules/dynamic_farm/pizza_work.gd").new(sauce_kinds)
+	if d is Dictionary:
+		var kept := str(d.get("dough", FLAT))
+		w.dough = kept if kept in [BALL, BOARD, FLAT] else FLAT
+		w.rolled = 1.0 if w.dough == FLAT else clampf(float(d.get("rolled", 0.0)), 0.0, 1.0)
+		if w.dough == BALL: w.rolled = 0.0
 	if d is Dictionary and d.get("actions") is Array:
 		w.actions = d.actions.filter(func(a): return a is Dictionary)
+		# Anything on the dough means it was flat (a snapshot cannot hold paint on a ball).
+		if not w.actions.is_empty(): w.dough = FLAT; w.rolled = 1.0
 		w.rebuild()
 	return w
 

@@ -26,6 +26,12 @@ extends SceneTree
 ## the customer's lines clear of the cards and back by their head when a card goes, the bake stamps clear of the step
 ## dots and the step title, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
 ## the row sliding sideways, the last one's seasoning dragged onto the pizza.
+## SEN-C-481: the bench starts with a ball of dough in its bowl and nothing in hand, Bake the only key; nothing goes on
+## before the ball is on the board and rubbed out; the sauce drawn is the samples scored, along the strokes; no dimmed
+## half, badge or count; a tray in hand lifts and a second tap puts it back; every tap is a piece (close together too),
+## 8 pineapple 8, 4 herbs 4, one dragged off one fewer on its half; held still the pizza is taken up (its dab taken back)
+## and goes back; dragged into the bin the same order starts again from a new ball, nothing sent, no Energy; the bin and
+## bowl at the foot on every screen.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
@@ -213,12 +219,26 @@ func _tap(page: Control, x: float, y: float) -> void:
 	page.bench_release(_at(page, x, y))
 
 ## Through a new customer to the bench: Open shop on the empty counter (the shift's next walks in by itself), the walk
-## in, Take order.
+## in, Take order, the dough out of its bowl and rolled out.
 func _to_bench(page: Control) -> void:
 	if page.step == "counter" and page.tools.has("open"): await page.open_shop()
 	await _until(func(): return page.step == "order" and page.tools.has("take"))
 	await page._take_order()
 	await _frames(3)
+	_ready_dough(page)
+
+## The dough out of its bowl onto the board, then rubbed out flat (SEN-C-481).
+func _ready_dough(page: Control) -> void:
+	var from: Vector2 = page.bowl.get_global_rect().get_center()
+	page.drag_dough(from.lerp(_at(page, 0.0, 0.0), 0.5))
+	page.drop_dough(_at(page, 0.0, 0.0))
+	_rub(page)
+
+## Rubs the dough on the board back and forth.
+func _rub(page: Control) -> void:
+	page.bench_press(_at(page, -0.4, 0.0))
+	for k in 8: page.bench_drag(_at(page, 0.4 if k % 2 == 0 else -0.4, 0.04 * k))
+	page.bench_release(_at(page, 0.0, 0.3))
 
 ## A swipe across the pizza at `deg` (the dough's degrees), `off` dough radii wide of the centre, from `from` radii out.
 func _swipe(page: Control, deg: float, off := 0.0, from := 1.3) -> void:
@@ -280,25 +300,75 @@ func _run() -> void:
 	_check(chip != null and _label_texts(chip).has("6 slices") and page.steps_view.count == 6,
 		"the order card says the slices (6 slices); six step dots")
 	_check(page.customer.rig != null, "the customer is a rig with the order's look (no stand-in figure)")
-	# C: taking the order.
+	# C: taking the order (SEN-C-481): an empty board, the dough in its bowl, nothing in hand, no key at the foot but Bake.
 	await page._take_order()
 	await _frames(3)
-	_check(page.step == "top" and page._tray_list.size() == 5 and page.tool == {"kind": "sauce", "id": "tomato"} and page.ticket.number == "01",
-		"Take order: the bench with five trays, the sauce picked, the ticket 01")
-	# D: brushing, toppings, badges and the half guide.
+	_check(page.step == "top" and page._tray_list.size() == 5 and page.tool.is_empty() and page.ticket.number == "01"
+		and page.work.dough == "ball" and page.bowl.visible and page.bowl.full and page.bin.visible and not page._dough.get_node("Dough").visible,
+		"Take order: the bench with five trays, nothing in hand, the dough a ball in its bowl, the board empty, the bin")
+	_check(page.tools.keys() == ["bake"] and page.tools.bake.disabled and not page.tools.bake.recommended,
+		"no sauce or topping key at the foot: only Bake, closed until the dough is rolled out with something on it")
+	# C2: the dough first (GEN-003): nothing goes on a ball; dropped off the board it goes back; on the board it is rolled.
+	page.pick_tool("topping", "pepperoni")
+	_tap(page, 0.0, 0.0)
+	var pep_tray: Control = page._trays.get_child(page._tray_list.find({"kind": "topping", "id": "pepperoni"}))
+	await _finger(pep_tray, pep_tray.get_global_rect().get_center(), _at(page, 0.2, 0.1))
+	_check(page.work.pieces.is_empty() and page.work.actions.is_empty(), "before the dough is out nothing goes on: a tap or a tray's drag puts nothing down")
+	await _finger(page.bowl, page.bowl.get_global_rect().get_center(), page.bowl.get_global_rect().get_center() + Vector2(-20, -40))
+	_check(page.work.dough == "ball" and page.bowl.full, "the dough let go off the board goes back into its bowl")
+	await _finger(page.bowl, page.bowl.get_global_rect().get_center(), _at(page, 0.1, -0.1))
+	_check(page.work.dough == "board" and not page.bowl.full and page._dough.get_node("Dough").visible
+		and is_equal_approx(page._dough.dough_scale(), page.Dough.BALL_SCALE), "dragged onto the board: a ball of dough on it, the bowl empty")
+	page.pick_tool("sauce", "tomato")
+	page.bench_press(_at(page, -0.3, 0.0))
+	page.bench_drag(_at(page, 0.3, 0.0))
+	page.bench_release(_at(page, 0.3, 0.0))
+	_check(page.work.actions.is_empty() and page.work.dough == "board" and page.work.rolled > 0.1 and page.work.rolled < 1.0
+		and page._dough.dough_scale() > page.Dough.BALL_SCALE and page.tools.bake.disabled,
+		"a rub before it is out rolls the dough, painting nothing (part way: it has grown)")
+	_rub(page)
+	_check(page.work.dough == "flat" and is_equal_approx(page._dough.dough_scale(), 1.0) and page.work.actions.is_empty() and not page.pizza_up,
+		"rubbed a few more times it is rolled out flat; rubbing on does not carry it off")
+	# D: the paint follows the finger (GEN-004); what is drawn is what is scored.
+	page.bench_press(_at(page, -0.8, 0.3))
+	for k in range(1, 9): page.bench_drag(_at(page, -0.8 + 0.2 * k, 0.3))
+	page.bench_release(_at(page, 0.8, 0.3))
+	var drawn: Image = page._dough.mask_image("sauce1")
+	var raster: PackedFloat32Array = page.work.sauce_raster(1)
+	var same := drawn != null and drawn.get_width() == Shop.RASTER
+	var under_line := 0
+	for i in Shop.RASTER * Shop.RASTER:
+		if not same: break
+		var px := drawn.get_pixel(i % Shop.RASTER, i / Shop.RASTER)
+		if absi(int(round(px.r * 255.0)) - int(clampf(raster[i], 0.0, 1.0) * 255.0)) > 1: same = false
+		if raster[i] >= 0.5 and absf(px.g - 1.0) > 0.01: same = false
+		if raster[i] >= 0.5: under_line += 1
+	_check(same and under_line > 0, "one stroke across: the drawn sauce is the scored samples, streaked along the stroke")
+	var line_grid: Array = page.work.sauce_grid()
+	_check(line_grid.count(0) > 18 and line_grid.count(1) > 0, "a stroke covers only where it went: no swirl, nothing filled in")
+	page.undo()
+	_check(page.work.actions.is_empty(), "undo takes the stroke back")
 	_brush(page, "")
 	page.pick_tool("cheese", "mozzarella")
-	_check(page._dough.dim_halves == ["R"] and page._dough.divider, "cheese is for the left half: the right is dimmed, the divider drawn")
+	_check(page._dough.divider and not "dim_halves" in page._dough and page._trays.get_children().all(func(t): return not "badge" in t),
+		"a half and half order: the divider only; no half dimmed and no badge over any tray (GEN-007, GEN-009)")
+	await _frames(12)
+	var cheese_tray: Control = page._trays.get_child(page._tray_list.find({"kind": "cheese", "id": "mozzarella"}))
+	_check(cheese_tray.picked_now and cheese_tray.lift > 0.9 and page._trays.get_children().filter(func(t): return t.picked_now).size() == 1,
+		"the cheese in hand is lifted out of its tray, the only one")
+	page._tray_tapped({"kind": "cheese", "id": "mozzarella"})
+	_check(page.tool.is_empty() and not cheese_tray.picked_now, "a second tap puts it back")
+	page._tray_tapped({"kind": "cheese", "id": "mozzarella"})
 	_brush(page, "L")
 	page.pick_tool("topping", "pepperoni")
-	for k in 5: _tap(page, -0.55, -0.6 + k * 0.3)
-	var badges := Shop.badges(page.rules, page.order, page.work, page._tray_list)
-	_check(Shop.ready(badges) and page.tools.bake.recommended and not page.tools.bake.disabled, "every badge done: Bake recommended")
+	# Close together, as fast fingers put them: every tap is a piece (T-01).
+	for k in 5: _tap(page, -0.55, -0.3 + k * 0.08)
+	_check(page.work.count("pepperoni") == 5 and page.work.count("pepperoni", "L") == 5 and page.tools.bake.disabled == false
+		and not page.tools.bake.recommended, "five taps close together are five pepperoni; Bake open, nothing marked ready")
 	_tap(page, 0.5, 0.3)
-	badges = Shop.badges(page.rules, page.order, page.work, page._tray_list)
-	_check(badges[2].state == "off" and not page.tools.bake.recommended, "a pepperoni on the sauce-only half: off, Bake no longer recommended")
+	_check(page.work.count("pepperoni") == 6 and page.work.count("pepperoni", "R") == 1, "one on the other half is just one more piece there")
 	page.undo()
-	_check(page.work.pieces.size() == 5 and page.tools.bake.recommended, "undo takes it back")
+	_check(page.work.pieces.size() == 5, "undo takes it back")
 	var grid: Array = page.work.sauce_grid()
 	var cheese: Array = page.work.cheese_grid()
 	# E: leaving mid-pizza keeps the order and the pizza; continuing gives it back.
@@ -499,9 +569,55 @@ func _run() -> void:
 	await _until(func(): return page.step == "order" and page.order_card != null)
 	_check(store.log.has("pizza_drop") and page.energy_now().value == energy_before and page.step == "order" and int(page.order.no) == 3
 		and page.order_card != null, "Let customer go: no Energy back (SEN-Q-763), the shift's #3 walks in")
-	# J2: the app dying mid-pizza (no leaving): back, the same shift and the same order, the pizza kept.
+	# J1 (SEN-C-481, T-01 / GEN-009): every piece put down counts once, every one taken off once, by its half.
 	await page._take_order()
 	await _frames(3)
+	_ready_dough(page)
+	page.pick_tool("topping", "pineapple")
+	for k in 8: _tap(page, -0.5 + 0.07 * (k % 4), -0.4 + 0.07 * (k / 4))
+	page.pick_tool("season", "herbs")
+	for k in 4: _tap(page, 0.45 + 0.05 * k, 0.4)
+	_check(page.work.count("pineapple") == 8 and page.work.count("herbs") == 4 and Shop.submission(page.work, 0, [], 0).toppings.size() == 8
+		and Shop.submission(page.work, 0, [], 0).season.size() == 4, "8 pineapple taps are 8 pineapple, 4 herb pinches 4 herbs, as sent")
+	var first_pine: Dictionary = page.work.pieces.filter(func(p): return p.id == "pineapple")[0]
+	var off_from := _at(page, float(first_pine.x), float(first_pine.y))
+	page.bench_press(off_from)
+	page.bench_drag(off_from + Vector2(0, 30))
+	page.bench_drag(_at(page, -1.6, 0.0))
+	page.bench_release(_at(page, -1.6, 0.0))
+	_check(page.work.count("pineapple") == 7 and page.work.count("pineapple", "L") == 7 and page.work.count("pineapple", "R") == 0
+		and page.work.count("herbs") == 4, "one pineapple dragged off the pizza: 7, the left half one fewer, the herbs as they were")
+	# J1b: the bin (SEN-C-481): held still with something in hand the pizza is taken up; let go off the bin it goes back.
+	page.pick_tool("sauce", "tomato")
+	var sends_before := store.log.size()
+	var energy_now: int = page.energy_now().value
+	page.bench_press(_at(page, 0.0, 0.0))
+	await _wait(0.6)
+	await _frames(2)
+	_check(page.pizza_up and page.work.count("pineapple") == 7 and not page.work.actions.any(func(x): return x.k == "sauce"),
+		"held still on the pizza with sauce in hand: the pizza is taken up, the dab under the finger taken back")
+	page.bench_drag(_at(page, 0.0, 0.0) + Vector2(10, 40))
+	page.bench_release(_at(page, 0.0, 0.0) + Vector2(10, 40))
+	await _wait(0.3)
+	_check(not page.pizza_up and page._dough.position == Vector2.ZERO and page.work.count("pineapple") == 7, "let go off the bin: back on the board as it was")
+	page.pick_tool("season", "herbs")
+	page._tray_tapped({"kind": "season", "id": "herbs"})
+	var order_id := int(page.order.id)
+	page.bench_press(_at(page, 0.3, -0.3))
+	page.bench_drag(_at(page, 0.3, -0.3) + Vector2(0, 20))
+	_check(page.pizza_up, "nothing in hand: a drag on the pizza takes it up")
+	page.bench_drag(page.bin.center() + Vector2(4, -6))
+	_check(page.bin.hover, "over the bin the bin lights")
+	page.bench_release(page.bin.center() + Vector2(4, -6))
+	await _frames(2)
+	_check(page.step == "top" and int(page.order.id) == order_id and page.work.dough == "ball" and page.work.pieces.is_empty()
+		and page.work.actions.is_empty() and page.bowl.full and not page.bin.hover and page._dough.position == Vector2.ZERO,
+		"into the bin: the same order on a bare board, a new ball in the bowl")
+	_check(store.log.size() == sends_before and page.energy_now().value == energy_now and page.topped == -1 and page.bakes.is_empty(),
+		"the bin sends nothing and takes no Energy")
+	_check(page.read_snapshot().get("work", {}).get("dough") == "ball", "the kept pizza is the new ball")
+	_ready_dough(page)
+	# J2: the app dying mid-pizza (no leaving): back, the same shift and the same order, the pizza kept.
 	page.pick_tool("sauce", "tomato")
 	page.bench_press(_at(page, -0.5, 0.0))
 	page.bench_drag(_at(page, 0.5, 0.0))
@@ -530,7 +646,7 @@ func _run() -> void:
 	_check(store.served.size() == 2 and page.step == "result", "Retry reads the save, the order still open: the same pizza again, paid")
 	# L: the hand-over got through but its answer was lost: Retry shows the result, nothing sent twice.
 	await _to_bench(page)
-	_check(page.tool == {"kind": "sauce", "id": "tomato"}, "a new order starts with its first ingredient picked")
+	_check(page.tool.is_empty() and page.work.dough == "flat", "a new order starts with nothing in hand (the dough rolled out here)")
 	await _quick_to_serve(page, 2)
 	ms += 20000
 	store.lose = "after"
@@ -723,6 +839,16 @@ func _layout_case(view: Vector2, label: String) -> void:
 		_check(page.bubble.position.y == head.y, label + ": Hi! by the customer's head, where it was")
 	await page._take_order()
 	await _frames(3)
+	# SEN-C-481: the bin, the dough bowl, Undo and Bake at the bench's foot: all on screen, none over another or the board.
+	var foot: Array = [page.bin.get_rect(), page.bowl.get_rect(), page.undo_key.get_rect(), page.tools.bake.get_global_rect()]
+	var screen := Rect2(Vector2.ZERO, view)
+	var apart := true
+	for i in foot.size():
+		for j in range(i + 1, foot.size()): if (foot[i] as Rect2).intersects(foot[j]): apart = false
+	var board_foot: float = page._station_point(Vector2(0, 6 + 148)).y
+	_check(apart and foot.all(func(r): return screen.encloses(r)) and page.bin.get_rect().position.y >= board_foot - 8.0
+		and page.bowl.get_rect().position.y >= board_foot - 8.0, label + ": the bin and the dough bowl at the foot, clear of Undo, Bake and the board")
+	_ready_dough(page)
 	page.pick_tool("sauce", "tomato")
 	page.bench_press(_at(page, -0.5, 0.0))
 	page.bench_drag(_at(page, 0.5, 0.0))

@@ -5,8 +5,8 @@ extends RefCounted
 ##     bake time …; SEN-C-478);
 ##   - the order the server generated (`farm.pizza.order`), worded for the order card (copy: PM's C-45 final);
 ##   - Work (pizza_work.gd): the pizza being made on this device and the cells and points SEN-C-437 judges;
-##   - the order's needs per half and the badges over the trays (done, under way, off the order), worked out here from
-##     what is on the dough the way the server scores it, only to guide: the grade is the server's (C-435 §1.5);
+##   - the trays on the bench (nothing on them says what the order wants or how far the pizza has got: SEN-C-481,
+##     GEN-008, GEN-009; the grade is the server's, C-435 §1.5);
 ##   - slicing and boxing (SEN-C-440): the guide lines for the order's slices, a swipe read as a cut, the cuts counted
 ##     as the server counts them;
 ##   - the submission `pizza_serve` takes and how a reply settles a served order (`farm.pizza.last`).
@@ -16,12 +16,6 @@ const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const HALVES := ["L", "R"]
 const CELLS := Work.CELLS
-## Coverage the server scores full (c ≥ 0.8). The badges call a half off the order when it has half the wrong sauce
-## that zeroes it on the server (0.2), or a fifth of a sauce or cheese it wants none of (the server's 0.1–0.4 ramp:
-## a stray brush edge is not called off).
-const FULL_COVER := 0.8
-const OFF_WRONG := 0.1
-const OFF_NONE := 0.2
 const RASTER := Work.RASTER
 ## Cuts within this many degrees are one cut; the server takes at most MAX_CUTS (SEN-C-437 SAME_CUT_DEG, MAX_CUTS).
 const SAME_CUT_DEG := 3.0
@@ -286,106 +280,10 @@ static func count_on(pieces: Array, id: String, h: String) -> int:
 		if p.id == id and Work.halves_at(float(p.x)).has(h): n += 1
 	return n
 
-# ---------------------------------------------------------------- the badges over the trays
-## A badge per tray (C-435 §3.1): {kind, id, state, done, count, target, progress}. `state` is "" (nothing yet), "doing",
-## "done" or "off" (too much, on a half that does not want it, or not on the order at all). count / target are for the
-## toppings' and pinches' `2/3`; progress (0–1) is the sauce's and cheese's ring.
-static func badges(r: Dictionary, order: Dictionary, work: Work, tray_list: Array) -> Array:
-	var sauce_grid := work.sauce_grid()
-	var cheese_grid := work.cheese_grid()
-	var out: Array = []
-	for t: Dictionary in tray_list:
-		var b := {"kind": t.kind, "id": t.id, "state": "", "wanted": false, "count": 0, "target": 0, "progress": 0.0}
-		match t.kind:
-			"sauce": _sauce_badge(r, order, sauce_grid, b)
-			"cheese": _cheese_badge(order, cheese_grid, b)
-			_: _piece_badge(r, order, work.pieces, b)
-		out.append(b)
-	return out
-
-static func _sauce_badge(r: Dictionary, order: Dictionary, grid: Array, b: Dictionary) -> void:
-	var code := sauce_code(r, b.id)
-	var wanting: Array = HALVES.filter(func(h: String): return want(order, h).sauce != null and str(want(order, h).sauce) == b.id)
-	var off := false
-	var progress := 0.0
-	for h: String in HALVES:
-		var mine := cover(grid, h, code)
-		if wanting.has(h): progress += minf(1.0, mine / FULL_COVER) / wanting.size()
-		elif mine >= (OFF_NONE if want(order, h).sauce == null else OFF_WRONG): off = true
-	b.wanted = not wanting.is_empty()
-	b.progress = progress
-	b.state = "off" if off else "done" if b.wanted and progress >= 0.999 else "doing" if progress > 0.0 else ""
-
-static func _cheese_badge(order: Dictionary, grid: Array, b: Dictionary) -> void:
-	var wanting: Array = HALVES.filter(func(h: String): return want(order, h).cheese)
-	var off := false
-	var progress := 0.0
-	for h: String in HALVES:
-		var mine := cover(grid, h, 1)
-		if wanting.has(h): progress += minf(1.0, mine / FULL_COVER) / wanting.size()
-		elif mine >= OFF_NONE: off = true
-	b.wanted = not wanting.is_empty()
-	b.progress = progress
-	b.state = "off" if off else "done" if b.wanted and progress >= 0.999 else "doing" if progress > 0.0 else ""
-
-static func _piece_badge(r: Dictionary, order: Dictionary, pieces: Array, b: Dictionary) -> void:
-	var off := false
-	var done := true
-	var any := false
-	for h: String in HALVES:
-		var w := want(order, h)
-		var n := count_on(pieces, b.id, h)
-		any = any or n > 0
-		var amount = w.toppings.get(b.id) if b.kind != "season" else (season_amount(r, order) if w.season.has(b.id) else null)
-		if amount != null:
-			# An order from before takes one pinch of a seasoning or more (no amount: never too many).
-			var span: Array = r.amounts.get(str(amount), [1, 1 << 20])
-			b.target += int(span[0])
-			b.count += n
-			if n < int(span[0]): done = false
-			if n > int(span[1]): off = true
-		elif n > 0: off = true
-	b.wanted = b.target > 0
-	b.progress = clampf(float(b.count) / b.target, 0.0, 1.0) if b.wanted else 0.0
-	b.state = "off" if off else "done" if b.wanted and done else "doing" if any else ""
-
 ## The amount each seasoning wanted is counted by (SEN-C-478, T-01: every pinch counts, as the toppings' pieces do); an
 ## order from before (it says its bakes) takes one pinch, as the server still scores it.
 static func season_amount(r: Dictionary, order: Dictionary) -> String:
 	return "" if order.has("bake") else str(r.get("season_amount", "few"))
-
-## All the order's badges done and none off: the Bake peel is recommended (C-435 §1.3).
-static func ready(badge_list: Array) -> bool:
-	return not badge_list.any(func(b): return b.state == "off") \
-		and badge_list.filter(func(b): return b.wanted).all(func(b): return b.state == "done")
-
-## The halves the current tool is for (C-435 §3.2): those that want it and are not done yet; [] when both are (no
-## highlight) or neither does.
-static func halves_for(r: Dictionary, order: Dictionary, work: Work, kind: String, id: String) -> Array:
-	if not split(order): return []
-	var wanting: Array = []
-	var undone: Array = []
-	for h: String in HALVES:
-		var w := want(order, h)
-		var wants := false
-		var done := false
-		match kind:
-			"sauce":
-				wants = w.sauce != null and str(w.sauce) == id
-				done = cover(work.sauce_grid(), h, sauce_code(r, id)) >= FULL_COVER
-			"cheese":
-				wants = w.cheese
-				done = cover(work.cheese_grid(), h, 1) >= FULL_COVER
-			"topping":
-				wants = w.toppings.has(id)
-				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(str(w.toppings.get(id, "normal")), [1, 1])[0])
-			"season":
-				wants = w.season.has(id)
-				done = wants and count_on(work.pieces, id, h) >= int(r.amounts.get(season_amount(r, order), [1, 1])[0])
-		if wants: wanting.append(h)
-		if wants and not done: undone.append(h)
-	if wanting.size() == 2: return [] if undone.size() != 1 else undone
-	return undone if not undone.is_empty() else wanting
 
 # ---------------------------------------------------------------- slicing (SEN-C-440)
 ## How far apart two cut lines are, in degrees on [0, 180) (a line's angle and its opposite are the same line).

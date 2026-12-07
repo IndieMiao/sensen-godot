@@ -1,12 +1,17 @@
 extends Node2D
 ## The pizza on the bench and the peel (C-439; SEN-C-435 S02 / S03): SEN-C-441's dough, sauce, cheese and topping pieces
-## laid out from a PizzaShop.Work. The sauce and the cheese are the art's whole-pizza layers shown through the work's
-## paint (its RASTER² samples as a soft mask), so a stroke shows where it went; the toppings are the art's pieces at
-## serving size; each seasoning pinch uses its own SEN-C-445 piece from the same camera.
-## Its own coordinates: the dough's centre at 0, radius `radius` px; the work's are the dough's (x right, y up, radius 1).
-## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). The half divider and the dimmed half are the
-## spec's §3.2 guide, drawn over everything. On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn across the
-## pizza and the guide lines not cut yet are dashed (set_cuts); a new cut flashes white once.
+## laid out from a PizzaShop.Work. Its own coordinates: the dough's centre at 0, radius `radius` px; the work's are the
+## dough's (x right, y up, radius 1).
+## The dough (SEN-C-481, GEN-003): nothing on the board while it is a ball in its bowl; put on the board it is a ball,
+## growing and losing its round shading as it is rolled out (`work.rolled`), the whole disc once flat.
+## The sauce and the cheese (SEN-C-481, GEN-004, SEN-C-473#20) are drawn from the work's paint, the same RASTER² samples
+## the server's cells are worked out from (a sample counts as painted at Work.PAINTED, and that is where the drawn edge
+## runs): the sauce is coloured here, thicker inside and thin, the dough showing through, at its edge, streaked the way
+## each stroke went; the cheese is the art's shreds. Neither edge is a clean line: a fine noise wobbles it either side of
+## the painted line, as a spread sauce or a scattered handful would (the same everywhere: it moves no cell).
+## Baking swaps the art's raw finishes for baked or burnt ones (bake_look). A half and half order has the dashed divider
+## (neutral: both halves the same brightness, GEN-007). On the cutting board (SEN-C-440, C-435 §5) the cuts are drawn
+## across the pizza and the guide lines not cut yet are dashed (set_cuts); a new cut flashes white once.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
@@ -15,35 +20,92 @@ const PIECES := "res://assets/pizzeria/service/pieces/%s.tres"
 const LAYER_DISC := 0.84
 const RIM := 0.9
 const DOUGH_DISC := 0.98
+## The dough as a ball, its radius against the rolled-out dough's (SEN-C-481).
+const BALL_SCALE := 0.42
 ## A topping piece's size in dough radii (C-435: pepperoni about 30 px on the 260 dough).
 const PIECE := 0.27
-const DIM := Color(0.09, 0.08, 0.06, 0.25)
 const DIVIDER := Color(1, 1, 1, 0.92)
 ## A cut is a dark groove with a light edge across the whole pizza; a guide line is dashed white at 0.35 (C-435 §5).
 const CUT := Color(0.24, 0.14, 0.08, 0.7)
 const CUT_EDGE := Color(1, 0.97, 0.9, 0.55)
 const CUT_GUIDE := Color(1, 1, 1, 0.35)
+## Each sauce's colours (SEN-C-481): where it is thin at the edge, its body, and its deeper streaks.
+const SAUCE_LOOKS := {
+	"tomato": [Color("D9583A"), Color("B92D1A"), Color("7E1B10")],
+	"cream": [Color("FBF4E3"), Color("F1E5C8"), Color("D8C6A0")],
+}
+## How far the drawn edge wobbles either side of the painted line, in sample value (0.5 is the line): the sauce's
+## smeared, the cheese's scattered more (SEN-C-473#20).
+const SAUCE_RAGGED := 0.3
+const CHEESE_RAGGED := 0.42
 
 const MASKED := """
 shader_type canvas_item;
+// The work's paint (r: the sample's value, what is scored; g, b: the stroke's way as cos 2θ, sin 2θ).
 uniform sampler2D mask : filter_linear;
 uniform float span = 1.0;
 uniform float turn = 0.0;
 uniform vec2 tex_size = vec2(420.0);
+// The painted line (Work.PAINTED) and how far the drawn edge wobbles round it.
+uniform float painted = 0.5;
+uniform float ragged = 0.3;
+// 0: the sauce, coloured here; 1: the art's texture (the cheese).
+uniform int mode = 0;
+uniform vec4 thin_color : source_color = vec4(0.85, 0.35, 0.23, 1.0);
+uniform vec4 body_color : source_color = vec4(0.73, 0.18, 0.1, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.5, 0.1, 0.06, 1.0);
+uniform float grain = 26.0;
+uniform float seed = 0.0;
 varying vec2 local;
-void vertex() { local = VERTEX; }
+varying vec4 tint;
+void vertex() { local = VERTEX; tint = COLOR; }
+float hash(vec2 p) {
+	p = 50.0 * fract(p * 0.3183099 + vec2(0.71, 0.113));
+	return fract(p.x * p.y * (p.x + p.y));
+}
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
+	return v;
+}
 void fragment() {
 	vec2 p = vec2(local.x * cos(turn) - local.y * sin(turn), local.x * sin(turn) + local.y * cos(turn));
 	vec2 uv = p / tex_size * span + 0.5;
-	float m = texture(mask, uv).r;
-	COLOR.a *= smoothstep(0.32, 0.62, m);
+	vec4 m = texture(mask, uv);
+	float edge = painted + (fbm(uv * grain + seed) - 0.5) * 2.0 * ragged;
+	float shown = smoothstep(edge - 0.04, edge + 0.04, m.r);
+	// Nothing past the dough's edge (the mask's border samples would otherwise smear out past it).
+	shown *= 1.0 - smoothstep(0.995, 1.01, length(uv * 2.0 - 1.0));
+	if (mode == 1) {
+		COLOR.a *= shown;
+	} else {
+		vec2 way2 = m.gb * 2.0 - 1.0;
+		float a = 0.5 * atan(way2.y, way2.x);
+		vec2 along = vec2(cos(a), sin(a));
+		vec2 across = vec2(-along.y, along.x);
+		// Streaks: noise long along the stroke, fine across it; blotches where it lies thicker or thinner.
+		float streak = fbm(vec2(dot(uv, along) * 6.0, dot(uv, across) * 58.0) + seed * 3.1);
+		float blot = fbm(uv * 7.0 + seed * 1.7);
+		float thick = clamp((m.r - edge) / 0.3, 0.0, 1.0) * mix(0.55, 1.0, smoothstep(0.25, 0.65, blot));
+		vec3 c = mix(thin_color.rgb, body_color.rgb, smoothstep(0.05, 0.7, thick));
+		c = mix(c, deep_color.rgb, clamp((streak - 0.42) * 2.2, 0.0, 1.0) * 0.75 * thick);
+		c = mix(c, thin_color.rgb, clamp((0.38 - streak) * 2.5, 0.0, 1.0) * 0.6);
+		c += vec3(1.0, 0.92, 0.85) * pow(clamp(streak * 1.15, 0.0, 1.0), 6.0) * 0.55 * thick;
+		COLOR = vec4(c * tint.rgb, shown * mix(0.55, 0.96, thick) * tint.a);
+	}
 }
 """
 
 var radius := 130.0: set = set_radius
 var work: Shop.Work
-## The halves dimmed for the current tool (C-435 §3.2) and whether the order is half and half (the divider).
-var dim_halves: Array = []
+## The order is half and half: the dashed divider (the same for every tool, nothing dimmed: GEN-007, T-05).
 var divider := false
 ## "raw", "baked", "over" or "burnt": which finishes show (bake_look).
 var finish := "raw"
@@ -55,6 +117,7 @@ var flash := 0.0: set = set_flash
 var flash_line := 0.0
 
 var _dough: Sprite2D
+var _ball: Node2D
 var _sauce: Array[Sprite2D] = []
 var _cheese: Array[Sprite2D] = []
 var _pieces: Node2D
@@ -66,18 +129,33 @@ var _textures := {}
 func _init(sauce_kinds := 1) -> void:
 	_shader = Shader.new()
 	_shader.code = MASKED
+	_ball = Ball.new()
+	_ball.name = "BallShade"
+	_ball.dough = self
+	_ball.under = true
+	add_child(_ball)
 	_dough = Sprite2D.new()
 	_dough.name = "Dough"
 	_dough.texture = piece("dough_raw")
 	add_child(_dough)
+	var lit := Ball.new()
+	lit.name = "BallLight"
+	lit.dough = self
+	add_child(lit)
 	for code in sauce_kinds:
-		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)])
+		var look: Array = SAUCE_LOOKS["tomato" if code == 0 else "cream"]
+		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)], 0, SAUCE_RAGGED, code * 17.0)
 		s.name = "Sauce%d" % (code + 1)
+		var m := s.material as ShaderMaterial
+		m.set_shader_parameter("thin_color", look[0])
+		m.set_shader_parameter("body_color", look[1])
+		m.set_shader_parameter("deep_color", look[2])
 		_sauce.append(s)
 	# The cheese art is a ring of shreds; a second, smaller and turned, fills its middle.
 	for i in 2:
-		var c := _layer("cheese_raw")
+		var c := _layer("cheese_raw", 1, CHEESE_RAGGED, 40.0 + i * 23.0)
 		c.name = "Cheese%d" % i
+		(c.material as ShaderMaterial).set_shader_parameter("grain", 44.0)
 		if i == 1: c.rotation_degrees = 90.0
 		_cheese.append(c)
 	_pieces = Pieces.new()
@@ -99,11 +177,17 @@ func piece(id: String) -> Texture2D:
 		_textures[id] = load(PIECES % id) if ResourceLoader.exists(PIECES % id) else null
 	return _textures[id]
 
-func _layer(art: String) -> Sprite2D:
+## A paint layer: `mode` 0 the sauce (coloured by the shader; the art only sizes it), 1 the art's texture (the cheese);
+## its edge wobbles `ragged` round the painted line, `seed` keeps layers from wobbling alike.
+func _layer(art: String, mode: int, ragged: float, seed: float) -> Sprite2D:
 	var s := Sprite2D.new()
 	s.texture = piece(art)
 	var m := ShaderMaterial.new()
 	m.shader = _shader
+	m.set_shader_parameter("mode", mode)
+	m.set_shader_parameter("ragged", ragged)
+	m.set_shader_parameter("seed", seed)
+	m.set_shader_parameter("painted", Shop.Work.PAINTED)
 	s.material = m
 	add_child(s)
 	return s
@@ -111,13 +195,22 @@ func _layer(art: String) -> Sprite2D:
 func set_radius(v: float) -> void:
 	radius = v
 	if _dough == null: return
-	_fit(_dough, 2.0 * radius / DOUGH_DISC)
+	_fit(_dough, 2.0 * radius / DOUGH_DISC * dough_scale())
+	_dough.visible = work == null or work.dough != Shop.Work.BALL
 	for s in _sauce: _fit(s, 2.0 * radius * RIM / LAYER_DISC)
 	_fit(_cheese[0], 2.0 * radius * RIM / LAYER_DISC)
 	_fit(_cheese[1], 2.0 * radius * RIM / LAYER_DISC * 0.55)
 	_masks()
 	_pieces.queue_redraw()
 	_guide.queue_redraw()
+	for b in [_ball, get_node_or_null(^"BallLight")]:
+		if b != null: b.queue_redraw()
+
+## The dough's size against the rolled-out dough: a ball (BALL_SCALE) growing evenly as it is rolled out; 1 once flat
+## (and for a pizza from before the dough, SEN-C-481).
+func dough_scale() -> float:
+	if work == null or work.dough == Shop.Work.FLAT: return 1.0
+	return lerpf(BALL_SCALE, 1.0, clampf(work.rolled, 0.0, 1.0))
 
 ## Scales a sprite so its texture is `px` wide, and tells its mask how much of the dough it spans and how it is turned
 ## (the mask is the dough's, read where each of the layer's points lands).
@@ -131,11 +224,14 @@ func _fit(s: Sprite2D, px: float) -> void:
 		m.set_shader_parameter("span", px / (2.0 * radius))
 		m.set_shader_parameter("turn", s.rotation)
 
-## The work changed: masks and pieces again.
+## The work changed: the dough, the masks and the pieces again.
 func show_work(w: Shop.Work) -> void:
 	work = w
-	_masks()
-	_pieces.queue_redraw()
+	set_radius(radius)
+
+## Only the dough's rolling changed.
+func show_dough() -> void:
+	set_radius(radius)
 
 ## Only the paint changed (a stroke under way): the masks.
 func show_paint() -> void:
@@ -146,22 +242,27 @@ func _masks() -> void:
 		for s in _sauce + _cheese: s.visible = false
 		return
 	for code in _sauce.size():
-		_set_mask(_sauce[code], work.sauce_raster(code + 1))
+		_set_mask(_sauce[code], work.sauce_raster(code + 1), work.sauce_way)
 	for c in _cheese: _set_mask(c, work.cheese)
 
-## The raster as the layer's mask (a sample per texel, the shader's linear filter smooths it).
-func _set_mask(s: Sprite2D, raster: PackedFloat32Array) -> void:
+## The raster as the layer's mask, a sample per texel (the shader's linear filter smooths it): red the sample's value
+## (exactly what the cells are worked out from), green and blue the way of the strokes over it (the sauce's streaks).
+func _set_mask(s: Sprite2D, raster: PackedFloat32Array, way := PackedVector2Array()) -> void:
 	var n := Shop.RASTER
 	var bytes := PackedByteArray()
-	bytes.resize(n * n)
+	bytes.resize(n * n * 3)
 	var any := false
 	for i in n * n:
 		var v := clampf(raster[i], 0.0, 1.0)
-		bytes[i] = int(v * 255.0)
+		bytes[i * 3] = int(v * 255.0)
+		var w := way[i] if i < way.size() else Vector2(1, 0)
+		bytes[i * 3 + 1] = int(round((w.x * 0.5 + 0.5) * 255.0))
+		bytes[i * 3 + 2] = int(round((w.y * 0.5 + 0.5) * 255.0))
 		if v > 0.0: any = true
 	s.visible = any
 	if not any: return
-	var image := Image.create_from_data(n, n, false, Image.FORMAT_L8, bytes)
+	var image := Image.create_from_data(n, n, false, Image.FORMAT_RGB8, bytes)
+	s.set_meta("mask_image", image)
 	var m := s.material as ShaderMaterial
 	var tex = m.get_shader_parameter("mask")
 	if tex is ImageTexture and (tex as ImageTexture).get_size() == Vector2(n, n): (tex as ImageTexture).update(image)
@@ -190,10 +291,15 @@ func from_dough(p: Vector2) -> Vector2:
 func on_dough(local: Vector2) -> bool:
 	return to_dough(local).length() <= 1.0
 
-func set_guide(halves: Array, split: bool) -> void:
-	dim_halves = halves
+## The divider for a half and half order (on the bench), none elsewhere.
+func set_divider(split: bool) -> void:
 	divider = split
 	_guide.queue_redraw()
+
+## The painted mask a layer shows (the image its texture was last made from), for checks: "sauce1", "sauce2", "cheese".
+func mask_image(layer: String) -> Image:
+	var s: Sprite2D = _cheese[0] if layer == "cheese" else _sauce[int(layer.trim_prefix("sauce")) - 1]
+	return s.get_meta("mask_image") as Image if s.visible and s.has_meta("mask_image") else null
 
 ## The cuts and the order's guide lines (both [] off the cutting board).
 func set_cuts(lines: Array, guides: Array) -> void:
@@ -253,18 +359,30 @@ class Cuts extends Node2D:
 	func _dir(deg: float) -> Vector2:
 		return Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg)))
 
-## The half-and-half guide: the dimmed half and the dashed divider.
+## The half-and-half divider: a dashed line down the rolled-out dough's middle, both halves as bright as each other.
 class Guide extends Node2D:
 	var dough: Node2D
 	func _draw() -> void:
 		var r: float = dough.radius
-		for h in dough.dim_halves:
-			var pts := PackedVector2Array([Vector2.ZERO])
-			var from := PI * 0.5 if h == "L" else -PI * 0.5
-			for k in 33: pts.append(Vector2.from_angle(from + PI * k / 32.0) * r * RIM)
-			draw_colored_polygon(pts, DIM)
-		if dough.divider:
+		if dough.divider and dough.work != null and dough.work.is_flat():
 			var y := -r * RIM
 			while y < r * RIM:
 				draw_line(Vector2(0, y), Vector2(0, minf(y + 8.0, r * RIM)), DIVIDER, 2.5, true)
 				y += 13.0
+
+## The dough as a ball (SEN-C-481): its shadow on the board (`under`, drawn before the dough) or the light on its top and
+## the shade round its foot (over it), fading out as it is rolled out; nothing once flat.
+class Ball extends Node2D:
+	var dough: Node2D
+	var under := false
+	func _draw() -> void:
+		var w = dough.work
+		if w == null or w.dough == Shop.Work.BALL or w.dough == Shop.Work.FLAT: return
+		var plump := 1.0 - clampf(float(w.rolled), 0.0, 1.0)
+		var r: float = dough.radius * dough.dough_scale()
+		if under:
+			draw_circle(Vector2(r * 0.06, r * 0.14), r * 1.02, Color(0.16, 0.09, 0.04, 0.3 * plump))
+			return
+		draw_arc(Vector2.ZERO, r * 0.86, 0.0, TAU, 64, Color(0.55, 0.38, 0.22, 0.22 * plump), r * 0.2, true)
+		draw_circle(Vector2(-r * 0.28, -r * 0.32), r * 0.42, Color(1, 0.98, 0.92, 0.2 * plump))
+		draw_circle(Vector2(-r * 0.34, -r * 0.4), r * 0.18, Color(1, 1, 1, 0.22 * plump))
