@@ -5,8 +5,16 @@ extends TextureRect
 ## leaves out the demo denylist; C-434 §4.3): the same order always shows the same person. No block or stand-in figure
 ## (LOCK-24): until the rig's parts are in, nothing shows.
 ## walk_in() brings them to the counter (the rig's walk clip), react(tier) plays the server's grade: a happy hop and a
-## wave for Perfect, a nod for Great, still for Okay, a head shake for the last.
+## wave for Perfect, a nod for Great, still for Okay, a head shake for the last; leave() walks them out again.
+## The shift's flow waits on these as SEN-C-485 hands them over (C-485#25): `await walk_in()` (false when cut short),
+## `await leave()`, or the `arrived` / `departed` signals; stand() for one already at the counter, clear_look() to clear
+## the counter at once. SEN-C-485 re-keys the motions behind the same calls.
 signal arrived
+signal departed
+## One walk in or out: each caller waits on its own, so a listener starting the next motion never takes the last one's
+## end (or its cutting short) for its own.
+class Move:
+	signal finished(completed: bool)
 
 const SeededOutfit = preload("res://modules/avatar/seeded_outfit.gd")
 ## The stage's picture (2× the shown size for sharpness) and where the figure stands in it.
@@ -23,6 +31,7 @@ var _holder: Node3D
 var _camera: Camera3D
 var _look := -1
 var _tween: Tween
+var _move: Move
 
 func _init() -> void:
 	name = "Customer"
@@ -85,16 +94,23 @@ func stand() -> void:
 	_holder.rotation = Vector3.ZERO
 	_idle()
 
-## In through the door to the counter (C-435 §2.1: 1.2 s), then `arrived`.
-func walk_in() -> void:
+## In through the door to the counter (C-435 §2.1: 1.2 s), then `arrived`: true at the counter, false when another
+## motion cut the walk short.
+func walk_in() -> bool:
 	_kill()
+	if rig == null or not is_inside_tree():
+		stand()
+		arrived.emit()
+		return true
 	_holder.position = Vector3(WALK_FROM, 0, -0.2)
 	_holder.rotation.y = deg_to_rad(70.0)
-	if rig != null and rig.has_method("play_motion"): rig.play_motion("walk")
+	if rig.has_method("play_motion"): rig.play_motion("walk")
 	_tween = create_tween()
 	_tween.tween_property(_holder, "position", Vector3.ZERO, WALK_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	_tween.parallel().tween_property(_holder, "rotation:y", 0.0, WALK_S * 0.6).set_delay(WALK_S * 0.4)
-	_tween.tween_callback(func(): _idle(); arrived.emit())
+	var move := _start_move()
+	_tween.tween_callback(func(): _idle(); arrived.emit(); _end_move(move))
+	return await move.finished
 
 ## The grade's reaction (the server's tier).
 func react(tier: String) -> void:
@@ -117,13 +133,48 @@ func react(tier: String) -> void:
 	_tween.tween_interval(1.2)
 	_tween.tween_callback(_idle)
 
-## Gone from the counter (the order settled and the next not called yet).
+## Out of the door again (the order settled or let go), then gone and `departed`. Off the station, or with nobody
+## there, they are gone at once.
 func leave() -> void:
+	if rig == null or not is_inside_tree():
+		clear_look()
+		departed.emit()
+		return
+	_kill()
+	if rig.has_method("play_motion"): rig.play_motion("walk")
+	_tween = create_tween()
+	_tween.tween_property(_holder, "rotation:y", deg_to_rad(-110.0), WALK_S * 0.3)
+	_tween.tween_property(_holder, "position", Vector3(WALK_FROM, 0, -0.2), WALK_S).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	var move := _start_move()
+	_tween.tween_callback(func():
+		_move = null
+		clear_look()
+		departed.emit()
+		move.finished.emit(true))
+	await move.finished
+
+## Gone from the counter at once (the counter cleared, nobody waiting).
+func clear_look() -> void:
 	_kill()
 	if rig != null: rig.queue_free()
 	rig = null
 	_look = -1
+	_holder.position = Vector3.ZERO
+	_holder.rotation = Vector3.ZERO
 
+func _start_move() -> Move:
+	_move = Move.new()
+	return _move
+
+func _end_move(move: Move) -> void:
+	if _move == move: _move = null
+	move.finished.emit(true)
+
+## Stops the motion under way; a walk waited on ends as cut short.
 func _kill() -> void:
 	if _tween != null and _tween.is_valid(): _tween.kill()
 	_tween = null
+	if _move != null:
+		var cut := _move
+		_move = null
+		cut.finished.emit(false)

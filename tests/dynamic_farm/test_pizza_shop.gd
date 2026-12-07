@@ -5,7 +5,8 @@ extends SceneTree
 ## round trip give the same), the order worded for the card, the badges, the half guide, the trays, the guide lines and a
 ## swipe read as a cut the way the server counts cuts, the submission's shape and timings, and reading a settled order
 ## back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
-## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save.
+## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save. SEN-C-479: the
+## shift's summary read from the save (a customer whose order ran out added from `pizza.last`, C-478#24).
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 var checks := 0
@@ -233,5 +234,23 @@ func _run() -> void:
 	farm.pizza.last = {"order_id": 3, "result": "served", "tier": "perfect", "coins": 26}
 	_check(Shop.order_of(farm).is_empty() and Shop.settled(farm, 3).tier == "perfect" and Shop.settled(farm, 4).is_empty(),
 		"the settlement read back from the save for its order only")
+	# SEN-C-479: the shift's summary.
+	var rows := [{"no": 2, "order_id": 12, "result": "dropped"}, {"no": 1, "order_id": 11, "result": "served", "tier": "great", "coins": 28, "tip": 10}]
+	var done := {"pizza": {"last": {"order_id": 12, "no": 2, "result": "dropped"}, "last_shift": {"id": 4, "end": "done", "size": 5,
+		"coins": 28, "tip": 10, "results": rows}}}
+	var sum := Shop.shift_summary(done)
+	_check(sum.id == 4 and sum.coins == 28 and sum.tip == 10 and sum.results.map(func(e): return e.no) == [1, 2]
+		and Array(done.pizza.last_shift.results)[0].no == 2, "a shift's summary: its coins and tips, the customers in the order they came, the save untouched")
+	_check(Shop.shift_summary({}).is_empty() and Shop.shift_summary({"pizza": {"last_shift": null}}).is_empty(), "no shift ended: no summary")
+	var ran_out := {"pizza": {"last": {"order_id": 13, "no": 3, "result": "expired", "at": 5}, "last_shift": {"id": 4, "end": "expired",
+		"size": 5, "coins": 28, "tip": 10, "results": rows.duplicate(true)}}}
+	sum = Shop.shift_summary(ran_out)
+	_check(sum.results.size() == 3 and sum.results[2] == {"no": 3, "order_id": 13, "result": "expired"} and sum.coins == 28,
+		"a shift ended by an order running out: that customer added from pizza.last (C-478#24), nothing paid for them")
+	ran_out.pizza.last_shift.results.append({"no": 3, "order_id": 13, "result": "expired"})
+	_check(Shop.shift_summary(ran_out).results.size() == 3, "a summary that already lists them: not twice")
+	ran_out.pizza.last_shift.end = "closed"
+	ran_out.pizza.last_shift.results = rows.duplicate(true)
+	_check(Shop.shift_summary(ran_out).results.size() == 2, "a shop closed by leaving: only those who were served or let go")
 	print("PIZZA_SHOP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)

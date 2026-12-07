@@ -1,22 +1,27 @@
 extends SceneTree
-## C-439 / C-440: the pizza shift page (scenes/dynamic_farm/pizza_shift.tscn) headless, on a stand-in for the server's
-## pizza commands that keeps SEN-C-437's contract as SEN-C-478 changed it (base_version, pizza_open taking 40 Energy once
-## for a shift of 5, SHIFT_OPEN, NO_ENERGY, the next customer waiting 1.5 s after a serve or a let go, NO_ORDER,
-## ORDER_MISMATCH, TOO_FAST with the slicing's 2 s, no Energy back, the settlement in `pizza.last`) and can lose a
-## request before or after applying it. Its grade is whatever the test sets: the page only shows what comes back. Its
-## orders say their bakes (two), as an order from before SEN-C-478 does, so the oven's second bake stays covered; an
-## order asking for none (one is right) is test_pizza_shop.gd's. Checked: the bell opens the shop once and the Energy
-## follows the save; the shift's next customer brought in by Next customer with nothing sent; the order card (with its
-## slices); taking the order; brushing, putting toppings, the badges and the
-## half guide; leaving mid-pizza and continuing it with the same pizza; two bakes of the rules' time; the cutting board
+## C-439 / C-440 / C-479: the pizza shift page (scenes/dynamic_farm/pizza_shift.tscn) headless, on a stand-in for the
+## server's pizza commands that keeps SEN-C-437's contract as SEN-C-478 changed it (base_version, pizza_open taking 40
+## Energy once for a shift of 5, SHIFT_OPEN, NO_ENERGY, the next customer waiting 1.5 s after a serve or a let go,
+## pizza_close, NO_ORDER, ORDER_MISMATCH, TOO_FAST with the slicing's 2 s, no Energy back, the settlement in `pizza.last`
+## and the shift's summary in `pizza.last_shift`) and can lose a request before or after applying it. Its grade is
+## whatever the test sets: the page only shows what comes back. Its orders say their bakes (two), as an order from
+## before SEN-C-478 does, so the oven's second bake stays covered; an order asking for none (one is right) is
+## test_pizza_shop.gd's. Checked: Open shop opens the shop once and the Energy follows the save; no key to call a
+## customer and no count of the five; after a result or a let go the customer walks out and the shift's next walks in
+## by itself, the pause counted from their departure, nothing sent and no Energy; the order's number its place in the
+## shift; the order card (with its slices); taking the order; brushing, putting toppings, the badges and the
+## half guide; leaving mid-pizza and continuing it with the same pizza; the app dying mid-pizza and coming back to the
+## same shift and order; two bakes of the rules' time; the cutting board
 ## (the goal, swipes that are and are not cuts, snapping onto the guide lines, undo, past the order); the box (the lid,
 ## undo, the seal, leaving and continuing at the box, on to the counter); the hand-over's submission (grids, points,
 ## bake times, cuts, the box, moments in the server's order, sent once past the shortest time); the result from the
-## save (with the slices and box rows, a tip its own item beside the coins, no item, no Energy back); letting the
-## customer go (no Energy back, the next customer in); a failed hand-over kept and retried (paid once even when the first
-## one did get through); the fifth closing the shift and the bell opening the next; a lost opening read back before
-## opening again (no second charge);
-## Later and the hand-over sent on the next visit; an order that ran out while away; the Energy card when short; the
+## save (with the slices and box rows, the pizza's name, a tip its own item beside the coins, no item, no Energy back,
+## no keys); letting the customer go (no Energy back, the next customer in); a failed hand-over kept and retried (paid
+## once even when the first one did get through); the fifth closing the shift, its summary (each customer, the coins,
+## the tips) and Open shop again; a lost opening read back before opening again (no second charge); Leave shop with a
+## shift open asking first (the Energy not given back), Cancel, then the shop closed (`pizza_close`) and the page gone;
+## Later and the hand-over sent on the next visit; an order that ran out while away (Customer left, then the summary
+## with that customer in it, C-478#24); the Energy card when short; the
 ## system Back through the AppRouter (the pause key); continuing at the oven; on a phone and on wide screens (SEN-C-447)
 ## the customer's lines clear of the cards and back by their head when a card goes, the bake stamps clear of the step
 ## dots and the step title, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
@@ -28,7 +33,8 @@ const PARCEL := "p-3512001"
 const T0 := 1796385000000
 const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
 	"halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
-		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4}
+		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4,
+	"name": "Cheeseless Margherita / Pepperoni"}
 ## SEN-C-449: the most trays an order can ask for (a veteran's, difficulty 11): cream, three toppings and both
 ## seasonings on one half, three other toppings on the other: 11 trays.
 const MOST_TRAYS := {"look_seed": 2919301147, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": true,
@@ -113,6 +119,11 @@ class FakeStore extends RefCounted:
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
 				p.last = {"order_id": int(p.order.id), "result": "dropped", "at": _now()}
 				_after("dropped", 0)
+			"pizza_close":
+				if p.shift == null: return "NO_SHIFT"
+				if int(c.shift_id) != int(p.shift.id): return "SHIFT_MISMATCH"
+				p.order = null
+				_close("closed")
 		return ""
 	## The shift's next customer, at the counter at `at`.
 	func _next(at: int) -> void:
@@ -129,11 +140,19 @@ class FakeStore extends RefCounted:
 		var o: Dictionary = p.order
 		p.order = null
 		if p.shift == null: return
-		p.shift.results.append({"no": int(o.get("no", 0)), "order_id": int(o.id), "result": result, "coins": coins})
+		var entry := {"no": int(o.get("no", 0)), "order_id": int(o.id), "result": result}
+		if result == "served": entry.merge({"tier": t.tier, "coins": coins, "tip": 0})
+		p.shift.results.append(entry)
 		if Array(p.shift.results).size() < int(p.shift.size):
 			_next(_now() + 1500)
 			return
-		p.last_shift = {"id": p.shift.id, "end": "done", "results": p.shift.results}
+		_close("done")
+	## The shift's summary (coins with the tips), the shift closed.
+	func _close(end: String) -> void:
+		var p: Dictionary = farm.pizza
+		var rows: Array = p.shift.results
+		p.last_shift = {"id": p.shift.id, "opened_at": p.shift.opened_at, "closed_at": _now(), "end": end, "size": p.shift.size,
+			"coins": rows.reduce(func(a, r): return a + int(r.get("coins", 0)), 0), "tip": 0, "results": rows}
 		p.shift = null
 
 func _initialize() -> void:
@@ -151,11 +170,19 @@ func _frames(n := 3) -> void:
 func _wait(seconds: float) -> void:
 	await create_timer(seconds).timeout
 
+## Frames until `cond` holds (at most `seconds`); whether it does.
+func _until(cond: Callable, seconds := 8.0) -> bool:
+	var end := Time.get_ticks_msec() + int(seconds * 1000)
+	while not cond.call() and Time.get_ticks_msec() < end: await process_frame
+	return cond.call()
+
 func _open(store: FakeStore) -> Control:
 	var page: Control = (load(SCENE) as PackedScene).instantiate()
 	page.setup({"store": store, "parcel_id": PARCEL})
 	page.clock = func() -> int: return ms - T0 + 100000
 	page.snapshot_dir = DIR
+	page.result_hold_s = 0.3
+	page.next_gap_s = 0.3
 	root.add_child(page)
 	await _frames(6)
 	return page
@@ -185,12 +212,11 @@ func _tap(page: Control, x: float, y: float) -> void:
 	page.bench_press(_at(page, x, y))
 	page.bench_release(_at(page, x, y))
 
-## Through a new customer to the bench: the bell or Next customer (unless the shift's next is already at the counter),
-## the walk in, Take order.
+## Through a new customer to the bench: Open shop on the empty counter (the shift's next walks in by itself), the walk
+## in, Take order.
 func _to_bench(page: Control) -> void:
-	if page.step != "order":
-		await page.call_customer()
-		await _wait(1.4)
+	if page.step == "counter" and page.tools.has("open"): await page.open_shop()
+	await _until(func(): return page.step == "order" and page.tools.has("take"))
 	await page._take_order()
 	await _frames(3)
 
@@ -237,14 +263,16 @@ func _run() -> void:
 	var store := FakeStore.new(self)
 	# A: entering reads the save; the empty counter with the bell and its price; the Energy capsule.
 	var page := await _open(store)
-	_check(page.step == "counter" and page.tools.has("bell") and store.log == ["read"], "entering reads the save once: the empty counter and the bell")
+	_check(page.step == "counter" and page.tools.keys() == ["open"] and store.log == ["read"],
+		"entering reads the save once: the empty counter and Open shop, no key to call a customer")
 	_check(page.energy_chip.visible and page.energy_now().value == 100, "the Energy capsule reads the save")
-	_check(page.tools.bell.cost == 40 and page.energy_chip.visible, "the bell shows the rules' 40 Energy to open the shop")
+	_check(page.tools.open.cost == 40 and page.tools.open.text == "Open shop" and page.energy_chip.visible,
+		"Open shop shows the rules' 40 Energy")
 	# B: opening the shop.
-	await page.call_customer()
+	await page.open_shop()
 	_check(store.calls == 1 and page.energy_now().value == 60 and int(page.order.id) == 1 and int(page.order.no) == 1,
-		"the bell is one pizza_open; the server's Energy comes back; the shift's #1")
-	await _wait(1.4)
+		"Open shop is one pizza_open; the server's Energy comes back; the shift's #1")
+	await _until(func(): return page.step == "order" and page.order_card != null)
 	_check(page.step == "order" and page.order_card != null and str(_find(page.order_card, "Title").text) == "Half & Half"
 		and str(_find(page.order_card, "LineL").text) == "Cheese + pepperoni" and str(_find(page.order_card, "LineR").text) == "Sauce only"
 		and page.tools.has("take"), "the customer is in and the order card shows the server's order; Take order")
@@ -282,11 +310,11 @@ func _run() -> void:
 	page = await _open(store)
 	_check(page.step == "counter" and page.need_sync and FileAccess.file_exists(DIR.path_join(PARCEL + ".json")) and store.calls == 1,
 		"an offline entry keeps the pizza on the device")
-	await page.call_customer()
+	await page.open_shop()
 	await _frames(3)
 	var resume := _find(page, "ResumeCard")
 	_check(resume != null and int(page.order.id) == 1 and store.calls == 1,
-		"back online, the bell reads the save: the order waiting, Continue or Let customer go, no call")
+		"back online, Open shop reads the save: the order waiting, Continue or Let customer go, nothing opened")
 	resume.continue_pressed.emit()
 	await _frames(4)
 	_check(page.step == "top" and page.work.sauce_grid() == grid and page.work.cheese_grid() == cheese and page.work.pieces.size() == 5
@@ -415,9 +443,10 @@ func _run() -> void:
 	_check(page.step == "result" and card != null and str(_find(card, "Tier").text) == "Perfect!"
 		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") == null and _find(card, "Energy") == null,
 		"the result card shows the server's grade and coins; no item, no Energy back (SEN-Q-762)")
-	var next_key: UiCommandButton = _find(card, "Next")
-	_check(next_key != null and not str(next_key.label).ends_with(" "),
-		"Next customer: the shift's next is paid for, no Energy on the key")
+	_check(_find(card, "Dish") != null and str(_find(card, "Dish").text) == "Cheeseless Margherita / Pepperoni",
+		"the result card names the pizza (the order's name)")
+	_check(card.find_children("*", "UiCommandButton", true, false).is_empty() and page.tools.is_empty(),
+		"no Next customer or Done: the shift goes on by itself")
 	_check(_find(card, "Part_slices") != null and _find(card, "Part_box") != null and (_find(card, "Parts") as GridContainer).columns == 2,
 		"the server's slices and box parts are on the result card, six parts two to a row")
 	_check(_find(card, "Tip") == null, "no tip: no tip item on the result card")
@@ -425,7 +454,7 @@ func _run() -> void:
 	var tipped: Dictionary = store.farm.pizza.last.duplicate(true)
 	tipped.coins = 36
 	tipped.tip = 10
-	var tip_card: Control = page.Cards.ResultCard.new(360.0, tipped, 8)
+	var tip_card: Control = page.Cards.ResultCard.new(360.0, tipped)
 	var tip_item := _find(tip_card, "Tip")
 	var tip_lines: Array = tip_item.find_children("*", "Label", true, false).map(func(l): return l.text) if tip_item != null else []
 	_check(str(_find(tip_card, "Coins").text) == "+26" and tip_lines == ["Tip +10"] and tip_item.get_parent() == _find(tip_card, "Gains"),
@@ -433,14 +462,25 @@ func _run() -> void:
 	tip_card.free()
 	_check(page._coins.visible and not page.ticket.visible and not FileAccess.file_exists(DIR.path_join(PARCEL + ".json")),
 		"the coins capsule in the ticket's place; nothing kept on the device")
-	# I: Next customer: the shift's #2 is waiting in the save; nothing sent, no Energy.
+	# I: the shift goes on by itself: the customer walks out after the result, and next_gap_s after they are out of the
+	# door the shift's #2 walks in (in the save already: nothing sent, no Energy).
 	var sends := store.log.size()
-	await page.call_customer()
-	await _frames(2)
-	_check(store.log.size() == sends and store.calls == 1 and page.energy_now().value == 60 and int(page.order.id) == 2
-		and int(page.order.no) == 2 and _find(page, "ResultCard") == null, "Next customer: the shift's #2 comes in, nothing sent, no Energy")
-	await _wait(1.4)
-	_check(page.step == "order" and page.order_card != null, "#2 at the counter with the order card")
+	var gone_at := [0]
+	page.customer.departed.connect(func(): gone_at[0] = Time.get_ticks_msec(), CONNECT_ONE_SHOT)
+	_check(await _until(func(): return gone_at[0] > 0) and page.customer.rig == null, "after the result the customer walks out")
+	var in_at := [0]
+	await _until(func():
+		if in_at[0] == 0 and int(page.order.get("id", 0)) == 2: in_at[0] = Time.get_ticks_msec()
+		return in_at[0] > 0)
+	_check(in_at[0] - gone_at[0] >= int(page.next_gap_s * 1000) - 20 and _find(page, "ResultCard") == null,
+		"the next walks in only the pause after the last is out of the door (%d ms), the result card gone" % (in_at[0] - gone_at[0]))
+	await _until(func(): return page.step == "order" and page.order_card != null)
+	_check(store.log.size() == sends and store.calls == 1 and page.energy_now().value == 60 and int(page.order.no) == 2
+		and page.order_card != null and page.tools.has("take"), "#2 at the counter with the order card: nothing sent, no Energy")
+	_check(page.ticket.number == "" and page.Art.number(page.order) == "02" and str(_find(page.order_card, "OrderTag").text) == "ORDER 02",
+		"the order's number is its place in the shift: 02")
+	_check(page.Art.number({"id": 41, "no": 3}) == "03" and page.Art.number({"id": 7}) == "07" and page.Art.number({"id": 123}) == "123",
+		"an order from before the shifts keeps its own number")
 	# J: letting the customer go.
 	page.open_pause()
 	page.ask_let_go(true)
@@ -455,13 +495,30 @@ func _run() -> void:
 	await _frames(2)
 	var energy_before: int = page.energy_now().value
 	await page._let_go()
-	await _wait(1.4)
+	_check(page.step == "next" and page.order_card == null and page.tools.is_empty(), "Let customer go: the customer walks out, nothing to press")
+	await _until(func(): return page.step == "order" and page.order_card != null)
 	_check(store.log.has("pizza_drop") and page.energy_now().value == energy_before and page.step == "order" and int(page.order.no) == 3
-		and page.order_card != null, "Let customer go: no Energy back (SEN-Q-763), the shift's #3 comes in")
+		and page.order_card != null, "Let customer go: no Energy back (SEN-Q-763), the shift's #3 walks in")
+	# J2: the app dying mid-pizza (no leaving): back, the same shift and the same order, the pizza kept.
+	await page._take_order()
+	await _frames(3)
+	page.pick_tool("sauce", "tomato")
+	page.bench_press(_at(page, -0.5, 0.0))
+	page.bench_drag(_at(page, 0.5, 0.0))
+	page.bench_release(_at(page, 0.5, 0.0))
+	var made: Array = page.work.sauce_grid()
+	page._notification(NOTIFICATION_APPLICATION_PAUSED)
+	_check(page.paused and _find(page, "PauseLayer") != null, "to the background: paused")
+	page.free()
+	page = await _open(store)
+	resume = _find(page, "ResumeCard")
+	_check(resume != null and int(page.order.no) == 3 and int(Shop.shift_of(page.farm).id) == 1 and store.calls == 1,
+		"the app died: back, the same shift's #3 with Continue")
+	resume.continue_pressed.emit()
+	await _frames(4)
+	_check(page.step == "top" and page.work.sauce_grid() == made, "Continue: the same pizza")
 	# K: a lost hand-over is kept and retried; the same pizza is paid once.
 	page.pick_tool("topping", "pepperoni")
-	await _to_bench(page)
-	_check(page.tool == {"kind": "sauce", "id": "tomato"}, "a new order starts with its first ingredient picked")
 	await _quick_to_serve(page, 2)
 	ms += 20000
 	store.lose = "drop"
@@ -473,6 +530,7 @@ func _run() -> void:
 	_check(store.served.size() == 2 and page.step == "result", "Retry reads the save, the order still open: the same pizza again, paid")
 	# L: the hand-over got through but its answer was lost: Retry shows the result, nothing sent twice.
 	await _to_bench(page)
+	_check(page.tool == {"kind": "sauce", "id": "tomato"}, "a new order starts with its first ingredient picked")
 	await _quick_to_serve(page, 2)
 	ms += 20000
 	store.lose = "after"
@@ -497,8 +555,20 @@ func _run() -> void:
 	_check(store.served.size() == 4 and page.step == "result", "Later, then back: the kept pizza is handed over and paid")
 	_check(store.farm.pizza.shift == null and Array(store.farm.pizza.last_shift.results).size() == 5 and Shop.order_of(page.farm).is_empty(),
 		"that was the fifth: the shift closed, no one waiting")
-	var key: UiCommandButton = _find(_find(page, "ResultCard"), "Next")
-	_check(key != null and str(key.label).ends_with(" "), "Next customer after the fifth opens the shop again: its 40 Energy on the key")
+	# M1: the fifth out of the door: the shift's summary, then Open shop.
+	_check(await _until(func(): return page.step == "summary"), "the fifth walks out: the shift's summary")
+	var sum := _find(page, "ShiftCard")
+	var rows: Array = _find(sum, "Rows").get_children() if sum != null else []
+	_check(rows.size() == 5 and str(_find(rows[0], "No").text) == "#1" and str(_find(rows[0], "Result").text) == "Perfect!"
+		and str(_find(rows[0], "Coins").text) == "+26" and str(_find(rows[1], "Result").text) == "Let go" and _find(rows[1], "Coins") == null,
+		"the summary: each customer #1 to #5, the grade and coins, Let go for the one let go")
+	_check(str(_find(sum, "Total").text) == "+104" and _find(sum, "Tip") == null and page.tools.is_empty(),
+		"the summary: the shift's coins (+104), no tips, Open shop not yet")
+	_check(not _label_texts(page).any(func(t): return "/5" in t or "/ 5" in t), "no count of the five anywhere")
+	(sum as Node).ok_pressed.emit()
+	await _frames(2)
+	_check(page.step == "counter" and page.tools.keys() == ["open"] and page.tools.open.cost == 40 and _find(page, "ShiftCard") == null,
+		"OK: Open shop again, its 40 Energy")
 	# M2: Later, an offline visit, then back online: the kept hand-over is still sent (V-1575).
 	page.leave()
 	await _frames(2)
@@ -521,16 +591,31 @@ func _run() -> void:
 	await _frames(6)
 	_check(store.served.size() == 5 and page.step == "result" and store.calls == 2 and int(store.farm.pizza.shift.id) == 2
 		and int(store.farm.energy.value) == 20, "back online: the kept hand-over is sent and paid (a second shift opened for 40)")
-	# N: an order that ran out while away (the server let the customer go and closed the shift).
+	# N: the second shift's #2 ran out while away (the server let the customer go and closed the shift as expired; its
+	# summary leaves them out, C-478#24): Customer left, then the summary with them in it.
 	page.queue_free()
 	await _frames(2)
-	await _write_snapshot({"order_id": 9, "step": "top", "work": {"actions": []}, "topped": -1, "bakes": [], "pending": {}})
+	var late: Dictionary = store.farm.pizza.order
+	await _write_snapshot({"order_id": int(late.id), "no": 2, "step": "top", "work": {"actions": []}, "topped": -1, "bakes": [], "pending": {}})
 	store.farm.pizza.order = null
-	store.farm.pizza.shift = null
-	store.farm.pizza.last = {"order_id": 9, "result": "expired", "at": ms}
+	store.farm.pizza.last = {"order_id": int(late.id), "no": 2, "result": "expired", "at": ms}
+	store._close("expired")
 	page = await _open(store)
 	var gone := _find(page, "ResumeCard")
 	_check(gone != null and str(_find(gone, "Title").text) == "Customer left" and _find(gone, "OK") != null, "an order run out: Customer left, OK")
+	(gone as Node).ok_pressed.emit()
+	await _frames(3)
+	sum = _find(page, "ShiftCard")
+	rows = _find(sum, "Rows").get_children() if sum != null else []
+	_check(page.step == "summary" and rows.size() == 2 and str(_find(rows[0], "Result").text) == "Perfect!"
+		and str(_find(rows[1], "No").text) == "#2" and str(_find(rows[1], "Result").text) == "Left",
+		"then the shift's summary: #1 Perfect!, #2 Left (the one whose order ran out)")
+	(sum as Node).ok_pressed.emit()
+	await _frames(2)
+	page.queue_free()
+	await _frames(2)
+	page = await _open(store)
+	_check(page.step == "counter" and _find(page, "ShiftCard") == null, "the summary is shown once")
 	# N2: a hand-over kept from before the shift sliced (no cuts in it) is not sent: Continue takes it to be cut.
 	page.queue_free()
 	await _frames(2)
@@ -557,21 +642,54 @@ func _run() -> void:
 	store.farm.energy.value = 3
 	await page.read_farm()
 	var sent := store.log.count("pizza_open")
-	await page.call_customer()
+	store.farm.energy.value = 39
+	await page.read_farm()
+	await page.open_shop()
 	await _frames(2)
-	_check(_find(page, "EnergyCard") != null and store.log.count("pizza_open") == sent, "short of Energy: the Energy card (LOCK-09), the shop not opened")
+	_check(_find(page, "EnergyCard") != null and store.log.count("pizza_open") == sent, "39 Energy, short of 40: the Energy card (LOCK-09), the shop not opened")
 	# I2: an opening whose answer is lost is read back before opening again.
 	page.close_modal()
 	store.farm.energy.value = 100
 	await page.read_farm()
 	store.lose = "after"
-	await page.call_customer()
+	await page.open_shop()
 	_check(store.calls == 3 and page.need_sync and page.offline, "the opening's answer lost: the server has opened, the page does not know")
-	await page.call_customer()
-	await _frames(3)
-	_check(store.calls == 3 and _find(page, "ResumeCard") != null and int(page.order.no) == 1 and int(store.farm.energy.value) == 60,
-		"the next bell reads the save first: the waiting order, no second Energy")
-	page.queue_free()
+	await page.open_shop()
+	await _until(func(): return page.step == "order" and page.order_card != null)
+	_check(store.calls == 3 and int(page.order.no) == 1 and int(store.farm.energy.value) == 60,
+		"the next Open shop reads the save first: the shift's #1 walks in, no second Energy")
+	# R: Leave shop with the shift open asks first, saying the Energy is not given back; Cancel; then the shop closed.
+	page.open_pause()
+	page.ask_leave()
+	await _frames(2)
+	ask = _find(page, "AskCard")
+	_check(ask != null and str(_find(ask, "Question").text) == "Close the shop?"
+		and str(_find(ask, "Detail").text) == "Energy won't be refunded."
+		and str(_find(ask, "Yes").label) == "Close shop",
+		"Leave shop with a shift open: asked first, the Energy not given back")
+	ask.answered.emit(false)
+	await _frames(2)
+	_check(page.paused and _find(page, "PauseLayer") != null and page.is_inside_tree() and not store.log.has("pizza_close"),
+		"Cancel: back on the pause layer, nothing sent")
+	page.ask_leave()
+	await _frames(2)
+	var shift_id := int(store.farm.pizza.shift.id)
+	var left := [false]
+	page.left.connect(func(): left[0] = true)
+	(_find(page, "AskCard") as Node).answered.emit(true)
+	await _until(func(): return left[0])
+	_check(left[0] and store.log.has("pizza_close") and store.farm.pizza.shift == null and str(store.farm.pizza.last_shift.end) == "closed"
+		and int(store.farm.pizza.last_shift.id) == shift_id and int(store.farm.energy.value) == 60 and store.farm.pizza.order == null,
+		"Close shop: pizza_close, the rest of the shift gone, the Energy not given back, the page gone")
+	await _frames(2)
+	page = await _open(store)
+	_check(page.step == "counter" and page.tools.has("open") and _find(page, "ShiftCard") == null,
+		"back: Open shop, no summary for a shop closed by leaving")
+	page.open_pause()
+	var quits := [false]
+	page.left.connect(func(): quits[0] = true)
+	page.ask_leave()
+	_check(quits[0] and not store.log.slice(-1).has("pizza_close"), "Leave shop with no shift open: no question, just leaves")
 	await _frames(2)
 	# P: the layout on a phone (1080 × 2400 is 360 × 800) and on a tablet (1600 × 2560 is 400 × 640; less the system
 	# bars, which the headless page does not have, about 400 × 600: the result card then leaves no room under the dots):
@@ -594,8 +712,10 @@ func _layout_case(view: Vector2, label: String) -> void:
 	await _frames(2)
 	var phone := view.y / view.x > 2.0
 	var head: Vector2 = page._station_point(Vector2(0, 64 - 200))
-	await page.call_customer()
-	await _wait(1.4)
+	# The result stays up while its layout is checked (the shift's flow would take it away).
+	page.result_hold_s = 60.0
+	await page.open_shop()
+	await _until(func(): return page.step == "order" and page.order_card != null)
 	await _frames(3)
 	_check(page.step == "order" and page.bubble.visible and not page.bubble.get_rect().intersects(page.order_card.get_rect()),
 		label + ": Hi! under the order card, not behind it")

@@ -48,9 +48,11 @@ static func ingredient_name(kind: String, id: String) -> String:
 	return id
 
 # ---------------------------------------------------------------- looks
-## The order's number as the ticket and the ORDER tag show it (01, 02 …).
+## The order's number as the ticket and the ORDER tag show it: its place in the shift (01 to 05, SEN-Q-763); an order
+## from before the shifts, its order number.
 static func number(order: Dictionary) -> String:
-	return "%02d" % int(order.get("id", 0)) if int(order.get("id", 0)) < 100 else str(int(order.get("id", 0)))
+	var n := int(order.get("no", 0)) if int(order.get("no", 0)) >= 1 else int(order.get("id", 0))
+	return "%02d" % n if n < 100 else str(n)
 
 ## The order slip's paper (surface/paper, e2 shadow) with the concept's warm edge along its foot (3).
 static func paper(radius := UiTokens.RADIUS_LG) -> StyleBoxFlat:
