@@ -16,14 +16,15 @@ class Crossing:
 	func _init(name_: StringName) -> void: clip = name_
 
 const SeededOutfit = preload("res://modules/avatar/seeded_outfit.gd")
-## The stage target and the original framing of the seated portrait.
-const STAGE := Vector2i(360, 480)
+## Fit the expanded render target, lens and display to the same factor. A standing guest
+## keeps the original 360×480 density; hats and crossing poses get transparent padding.
+const PORTRAIT := Vector2i(360, 480)
+## The airborne heel needs more vertical clearance than a 1.25× frame provides.
+const FRAME_MARGIN := 4.0 / 3.0
+const STAGE := Vector2i(Vector2(PORTRAIT) * FRAME_MARGIN)
 const CAMERA_Y := 1.05
 const CAMERA_Z := 3.1
 const FOV := 30.0
-## Transparent overscan for flying heels, wide hands and hats. Expand the lens and the
-## displayed picture equally; preserve the idle silhouette size and GuestSocket mark.
-const FRAME_MARGIN := 1.24
 const CROSSINGS: AnimationLibrary = preload("res://assets/pizzeria/service/animation/guest_crossing.res")
 ## Artist timing, from the first tug to the held idle. Does not gate any command by wall clock.
 @export_range(1.0, 2.0, 0.01) var entry_seconds := 1.65
@@ -35,7 +36,7 @@ var _camera: Camera3D
 var _image := TextureRect.new()
 var _crossing := AnimationPlayer.new()
 var _move: Crossing
-## The 360x480 stage travels with the customer rather than cutting them at its internal edge.
+## The padded stage travels with the customer rather than cutting them at its internal edge.
 ## Project travel in the picture plane (including the lift) onto the station. The pose can
 ## swoop above/around its idle mark without hitting the small viewport's top or side edge.
 var stage_path := Vector3.ZERO:
