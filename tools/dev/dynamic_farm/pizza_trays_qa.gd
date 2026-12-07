@@ -2,7 +2,7 @@ extends Control
 ## Emulator QA entry for the pizza bench's trays (SEN-C-449): one key opens the pizza shift (pizza_shift.tscn) through
 ## AppRouter on a stand-in for the server's pizza commands whose bell always brings the order asking for the most trays
 ## the rules allow (a veteran's, 11: cream, three toppings and both seasonings on one half, three other toppings on the
-## other), so the row too wide for the screen can be looked at, slid and dragged from with real touches. Only opening the
+## other), so the trays too many for one row (two rows since C-499) can be looked at and dragged from with real touches. Only opening the
 ## shop (SEN-C-478's pizza_open) and letting the customer go are answered; the grade is never worked out here. No map,
 ## server, account or network.
 ## Staged only by tools/dev/dynamic_farm/gather_qa_apk.sh with GATHER_QA_ENTRY=pizzatrays; never the main scene of a
