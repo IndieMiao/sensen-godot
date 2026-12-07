@@ -4,7 +4,7 @@ extends Control
 ## server's `look_seed` put together the way the map's passers-by are (SeededOutfit over Avatar's catalog, which already
 ## leaves out the demo denylist; C-434 §4.3): the same order always shows the same person. No block or stand-in figure
 ## (LOCK-24): until the rig's parts are in, nothing shows.
-## walk_in() brings them to the counter in a keyed elastic arc, react(tier) plays the server's grade: a happy hop and a
+## walk_in() brings them to the counter on keyed footfalls, react(tier) plays the server's grade: a happy hop and a
 ## wave for Perfect, a nod for Great, still for Okay, a head shake for the last.
 signal arrived
 signal departed
@@ -16,18 +16,14 @@ class Crossing:
 	func _init(name_: StringName) -> void: clip = name_
 
 const SeededOutfit = preload("res://modules/avatar/seeded_outfit.gd")
-## Fit the expanded render target, lens and display to the same factor. A standing guest
-## keeps the original 360×480 density; hats and crossing poses get transparent padding.
-const PORTRAIT := Vector2i(360, 480)
-## The airborne heel needs more vertical clearance than a 1.25× frame provides.
-const FRAME_MARGIN := 4.0 / 3.0
-const STAGE := Vector2i(Vector2(PORTRAIT) * FRAME_MARGIN)
+## The stage's picture (2× the shown size for sharpness) and where the figure stands in it.
+const STAGE := Vector2i(360, 480)
 const CAMERA_Y := 1.05
 const CAMERA_Z := 3.1
 const FOV := 30.0
 const CROSSINGS: AnimationLibrary = preload("res://assets/pizzeria/service/animation/guest_crossing.res")
-## Artist timing, from the first tug to the held idle. Does not gate any command by wall clock.
-@export_range(1.0, 2.0, 0.01) var entry_seconds := 1.65
+## Artist timing, from first contact to the held idle. Does not gate any command by wall clock.
+@export_range(1.0, 5.0, 0.01) var entry_seconds := 2.70
 
 var viewport: SubViewport
 var rig: Node3D
@@ -36,15 +32,14 @@ var _camera: Camera3D
 var _image := TextureRect.new()
 var _crossing := AnimationPlayer.new()
 var _move: Crossing
-## The padded stage travels with the customer rather than cutting them at its internal edge.
-## Project travel in the picture plane (including the lift) onto the station. The pose can
-## swoop above/around its idle mark without hitting the small viewport's top or side edge.
-var stage_path := Vector3.ZERO:
+## The 360x480 stage travels with the customer rather than cutting them at its internal edge.
+## Reproject the horizontal part of the baked root path onto the station; depth stays in 3D.
+var stage_path := Vector2.ZERO:
 	set(value):
 		stage_path = value
-		_holder.position.z = value.z
+		_holder.position.z = value.y
 		var picture_h := minf(size.y, size.x * STAGE.y / STAGE.x)
-		_image.position = Vector2(value.x, -value.y) * picture_h / (2.0 * tan(deg_to_rad(FOV * 0.5)) * (CAMERA_Z - value.z))
+		_image.position.x = value.x * picture_h / (2.0 * tan(deg_to_rad(FOV * 0.5)) * (CAMERA_Z - value.y))
 var _look := -1
 var _tween: Tween
 
@@ -72,7 +67,7 @@ func _init() -> void:
 	sun.light_energy = 0.95
 	viewport.add_child(sun)
 	_camera = Camera3D.new()
-	_camera.fov = rad_to_deg(2.0 * atan(FRAME_MARGIN * tan(deg_to_rad(FOV * 0.5))))
+	_camera.fov = FOV
 	_camera.transform = Transform3D(Basis(), Vector3(0, CAMERA_Y, CAMERA_Z)).looking_at(Vector3(0, CAMERA_Y - 0.12, 0), Vector3.UP)
 	viewport.add_child(_camera)
 	_holder = Node3D.new()
@@ -82,8 +77,6 @@ func _init() -> void:
 	_image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_image.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_image.scale = Vector2.ONE * FRAME_MARGIN
-	_image.resized.connect(func(): _image.pivot_offset = _image.size * 0.5)
 	add_child(_image)
 	_image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_crossing.name = "Crossing"
@@ -119,7 +112,7 @@ func _look_applied(_config: AvatarConfig) -> void:
 func stand() -> void:
 	_kill()
 	_holder.transform = Transform3D.IDENTITY
-	stage_path = Vector3.ZERO
+	stage_path = Vector2.ZERO
 	_idle()
 
 func walk_in() -> bool:
@@ -200,7 +193,7 @@ func clear_look() -> void:
 		rig.queue_free()
 	rig = null
 	_look = -1
-	stage_path = Vector3.ZERO
+	stage_path = Vector2.ZERO
 
 func _kill() -> void:
 	if _crossing.is_playing(): _crossing.stop(true)
