@@ -3,7 +3,7 @@ extends RefCounted
 ## change of mind, the verdict) and the ticket's words in place of the order card, the result card (S07, R-1…R-5), the
 ## delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue this order" card (S09b, §8.3) and the
 ## small yes / no card (Start over, Let customer go, Clear this step). UI v3 tokens; copy is PM's C-45 final (C-439#15 /
-## #16; SEN-C-480's words are the author's draft until PM settles them). Every number shown comes from the save or the
+## #16; SEN-C-480's words PM's final, SEN-Q-790). Every number shown comes from the save or the
 ## rules; nothing shows the order's answer (no picture of it, no list of its parts, GEN-002 / GEN-008).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")

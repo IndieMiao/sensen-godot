@@ -128,8 +128,10 @@ func _run() -> void:
 	var parts := {"toppings": 1.0, "sauce": 1.0, "cheese": 0.9, "bake": 1.0, "slices": 0.6, "box": 1.0}
 	_check(Talk.worst_part(parts) == "slices" and Talk.worst_part({"toppings": 1.0}) == "", "the lowest part, none when all are full")
 	_check(Talk.verdict_line({"tier": "great", "parts": parts}, pep) == "Really good! The slices are a little off, though.", "Great: the slices a little off")
-	_check(Talk.verdict_line({"tier": "great", "parts": {"cheese": 0.0, "bake": 0.4}}, pep) == "Really good! The cheese isn't how I asked.",
-		"Great with a part wrong (below half marks): said so")
+	_check(Talk.verdict_line({"tier": "great", "parts": {"cheese": 0.0, "bake": 0.4}}, pep) == "Good, but the cheese isn't how I asked.",
+		"Great with a part wrong (below half marks): Good, but … (SEN-Q-790)")
+	_check(Talk.verdict_line({"tier": "great", "parts": {"sauce": 0.2}}, pep) == "Good, but that's not the sauce I asked for.",
+		"Good, but … with the sentence's first letter lower case")
 	_check(Talk.verdict_line({"tier": "okay", "parts": {"toppings": 0.3, "sauce": 0.3}}, pep) == "Hmm, it'll do. The toppings aren't what I asked for.",
 		"Okay: the earlier of two equally low parts")
 	_check(Talk.verdict_line({"tier": "bad", "parts": {"sauce": 0.0}}, pep) == "That's not what I ordered. That's not the sauce I asked for.", "Not quite: the sauce")
