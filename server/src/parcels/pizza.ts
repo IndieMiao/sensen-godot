@@ -53,6 +53,8 @@ export type Move = typeof MOVES[number];
 /** 饼面格数（12 扇区 × 3 圈）、每半边几格。 */
 export const GRID_CELLS = 36;
 export const HALF_CELLS = 18;
+/** 一格被一种酱涂到这么多就算涂满（SEN-C-505：刷子边缘发虚，看着涂满的格子不扣分）。 */
+export const FULL_SHARE = 0.9;
 /** 压线：|x| 小于它的配料两半各算一次。 */
 export const EDGE_X = 0.06;
 /** 坐标在单位圆里的余量（x² + y² 不超过它）。 */
@@ -311,6 +313,8 @@ export interface PizzaState {
 
 export interface PizzaSubmission {
   sauce: number[];
+  /** SEN-C-505：每种酱（按 ingredients.sauces 的先后）各占每格多少（0–1）；之前的客户端不交，按 sauce 里的格值算整格。 */
+  sauce_share?: number[][];
   cheese: number[];
   toppings: [string, number, number][];
   season: [string, number, number][];
@@ -837,7 +841,7 @@ export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmiss
   return total / 2;
 }
 
-/** 覆盖一项（酱、芝士）：value 是要的格值，null 是不要；grid 里别的非 0 值是错的。 */
+/** 覆盖一项（芝士）：value 是要的格值，null 是不要；grid 里别的非 0 值是错的。 */
 function coverHalf(grid: number[], half: HalfKey, value: number | null): number {
   let mine = 0, other = 0;
   grid.forEach((v, i) => {
@@ -850,10 +854,36 @@ function coverHalf(grid: number[], half: HalfKey, value: number | null): number 
   const c = mine / HALF_CELLS;
   return c >= 0.8 ? 1 : c < 0.4 ? 0 : (c - 0.4) / 0.4;
 }
-export function sauceScore(p: PizzaRules, o: PizzaOrder, grid: number[]): number {
+/** 第 i 格的面积（三圈等宽：中心、中间、外圈一格是 1 : 3 : 5）；半边 6 个扇区合计 HALF_AREA。 */
+export const cellArea = (i: number): number => 2 * Math.floor(i / 12) + 1;
+export const HALF_AREA = 54;
+/** 每种酱各占每格多少：交了 sauce_share 用它（够 FULL_SHARE 算 1），没交按格值算整格。 */
+export function sauceShares(p: PizzaRules, pz: Pick<PizzaSubmission, 'sauce' | 'sauce_share'>): number[][] {
+  return Object.keys(p.ingredients.sauces).map((_, k) => {
+    const row = pz.sauce_share?.[k];
+    return row ? row.map(s => (s >= FULL_SHARE ? 1 : s)) : pz.sauce.map(v => (v === k + 1 ? 1 : 0));
+  });
+}
+/**
+ * 酱一项（SEN-C-505，所有者拍板 SEN-Q-812 选 area_weighted）：每半边按实际面积算，每格按自身面积加权。
+ * 要这种酱：错的酱占半边 ≥ 0.2 得 0，否则得分就是要的酱占半边的面积；不要酱：涂到的面积 ≤ 0.1 得 1，≥ 0.4 得 0，中间线性。
+ */
+function sauceHalf(shares: number[][], half: HalfKey, value: number | null): number {
+  let mine = 0, other = 0;
+  shares.forEach((cells, k) => cells.forEach((s, i) => {
+    if (leftCell(i) !== (half === 'L')) return;
+    if (k + 1 === value) mine += s * cellArea(i);
+    else other += s * cellArea(i);
+  }));
+  if (value === null) return 1 - ramp(other / HALF_AREA, 0.1, 0.4);
+  if (other / HALF_AREA >= 0.2) return 0;
+  return clamp01(mine / HALF_AREA);
+}
+export function sauceScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'sauce' | 'sauce_share'>): number {
   const codes = Object.keys(p.ingredients.sauces);
   const code = (s: string | null) => (s === null ? null : codes.indexOf(s) + 1);
-  return (coverHalf(grid, 'L', code(o.halves.L.sauce)) + coverHalf(grid, 'R', code(o.halves.R.sauce))) / 2;
+  const shares = sauceShares(p, pz);
+  return (sauceHalf(shares, 'L', code(o.halves.L.sauce)) + sauceHalf(shares, 'R', code(o.halves.R.sauce))) / 2;
 }
 export function cheeseScore(o: PizzaOrder, grid: number[]): number {
   return (coverHalf(grid, 'L', o.halves.L.cheese ? 1 : null) + coverHalf(grid, 'R', o.halves.R.cheese ? 1 : null)) / 2;
@@ -968,7 +998,7 @@ function scoreAs(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: nu
   for (const step of p.steps)
     switch (step) {
       case 'toppings': parts.toppings = toppingScore(p, o, pz); break;
-      case 'sauce': parts.sauce = sauceScore(p, o, pz.sauce); break;
+      case 'sauce': parts.sauce = sauceScore(p, o, pz); break;
       case 'cheese': parts.cheese = cheeseScore(o, pz.cheese); break;
       case 'bake': parts.bake = bakePart(p, o, pz); break;
       case 'slices': parts.slices = sliceScore(o, pz.cuts ?? []); break;
@@ -1017,6 +1047,7 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
   const grid = (g: unknown): g is number[] => Array.isArray(g) && g.length <= SHAPE_CELLS && g.every(x => real(x, -1e6, 1e6));
   const points = (g: unknown): g is [string, number, number][] => Array.isArray(g) && g.length <= SHAPE_ITEMS && g.every(isPoint);
   if (!grid(v.sauce) || !grid(v.cheese) || !points(v.toppings) || (v.season !== undefined && !points(v.season))) return null;
+  if (v.sauce_share !== undefined && !(Array.isArray(v.sauce_share) && v.sauce_share.length <= 16 && v.sauce_share.every(grid))) return null;
   if (v.bakes !== undefined && !(Array.isArray(v.bakes) && v.bakes.length <= 16
     && v.bakes.every(b => Array.isArray(b) && b.length === 2 && isMs(b[0]) && isMs(b[1])))) return null;
   const bake = v.bake;
@@ -1029,7 +1060,8 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
   if (!isMap(t) || !isMs(t.topped) || !isMs(t.served) || (t.sliced !== undefined && !isMs(t.sliced)) || (t.boxed !== undefined && !isMs(t.boxed)))
     return null;
   return {
-    sauce: [...v.sauce], cheese: [...v.cheese], toppings: v.toppings.map(x => [x[0], x[1], x[2]]),
+    sauce: [...v.sauce], ...(v.sauce_share !== undefined ? { sauce_share: (v.sauce_share as number[][]).map(g => [...g]) } : {}),
+    cheese: [...v.cheese], toppings: v.toppings.map(x => [x[0], x[1], x[2]]),
     season: ((v.season as [string, number, number][] | undefined) ?? []).map(x => [x[0], x[1], x[2]]),
     bakes: ((v.bakes as [number, number][] | undefined) ?? []).map(b => [b[0], b[1]]),
     ...(isMap(bake) ? { bake: { in_ms: bake.in_ms as number, out_ms: bake.out_ms as number,
@@ -1066,6 +1098,8 @@ export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, e
   const sauces = Object.keys(p.ingredients.sauces).length;
   if (pz.sauce.length !== GRID_CELLS || pz.cheese.length !== GRID_CELLS || !pz.sauce.every(v => count(v, 0, sauces))
     || !pz.cheese.every(v => count(v, 0, 1))) return 'bad_grid';
+  if (pz.sauce_share && (pz.sauce_share.length !== sauces || !pz.sauce_share.every(g => g.length === GRID_CELLS && g.every(s => real(s, 0, 1)))
+    || !pz.sauce_share.reduce((sum, g) => sum.map((s, i) => s + g[i]), Array<number>(GRID_CELLS).fill(0)).every(s => s <= 1.001))) return 'bad_grid';
   const toppings = new Set(openOf(p, p.ingredients.toppings, band)), seasonings = new Set(openOf(p, p.ingredients.seasonings, band));
   if (!pz.toppings.every(([id]) => toppings.has(id)) || !pz.season.every(([id]) => seasonings.has(id))) return 'bad_topping';
   if (pz.toppings.length > p.max_toppings || pz.season.length > p.max_season) return 'too_many';
