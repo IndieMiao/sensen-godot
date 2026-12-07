@@ -17,11 +17,15 @@ extends Control
 ##   03 the oven: a bake is the rules' fixed time (`bake_ms`); the heat gauge says how the bakes stand against the order;
 ##      bake again or slice;
 ##   04 the cutting board (SEN-C-440): a swipe from off the pizza across it to off it is a cut through the centre,
-##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut; undo, hold to clear;
-##   05 the box (SEN-C-440): the pizza and its slices in the box, the lid closed (a swipe down, or the seal does it), the
-##      wax seal; then on to the hand-over;
-##   06 the hand-over: the whole pizza goes to the server once (`pizza_serve`: with the cuts and the box), the server
-##      grades it and pays; the customer reacts and says what they think (the tier, and the part the server marked
+##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut; undo, hold to clear.
+##      Only the swipe's two ends count (C-482, GEN-012): while the finger is down one straight line shows, the cut it
+##      would make across the pizza (or, not a cut yet, the straight line from the press to the finger on the pizza), and
+##      the cut drawn and counted after letting go is that same line;
+##   05 the box (SEN-C-440; C-482, GEN-005): the pizza waits by the open box; dragged into it, it is packed: the lid
+##      closes by itself and the wax goes on, then on to the hand-over. Let go anywhere else, it goes back. No seal key;
+##   06 the hand-over (C-482, GEN-006; SEN-Q-763): the box is dragged to the customer; let go anywhere else, it goes
+##      back. No hand-over key. The whole pizza goes to the server once (`pizza_serve`: with the cuts and the box), the
+##      server grades it and pays; the customer reacts and says what they think (the tier, and the part the server marked
 ##      lowest), then the result card shows the grade, the pizza's name, the coins and the tip (no item: SEN-Q-762).
 ## Which steps there are follows the rules' `pizza.steps` (what the server scores): without slicing and boxing the oven
 ## leads straight to the hand-over, as before SEN-C-440.
@@ -77,6 +81,17 @@ const RESULT_HOLD_S := 2.0
 const TITLE_GAP := 28.0
 const TITLE_H := 38.0
 const SWIPE := 48.0
+## C-482 (GEN-005 / GEN-006): the pizza waits under the open box at this size, its centre this far down the station
+## (raised on a screen that shows less of the station); dropped with its centre within PACK_REACH dough radii of the
+## box's middle it is packed. The box is handed over when let go with its middle on the customer (their figure, this
+## much wider all round). Both go back where they were taken from in RETURN_S.
+const PIZZA_REST_SCALE := 0.6
+const PIZZA_REST_Y := 300.0
+const PACK_REACH := 0.5
+const HANDOFF_PAD := 24.0
+## The box on the counter (the counter's ParcelSocket's space).
+const BOX_REST := Vector2(0, 40)
+const RETURN_S := 0.18
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
 ## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10; opening and closing the shop
@@ -84,14 +99,13 @@ const HOLD_CLEAR_MS := 600
 const LINES := {
 	"open": "Open shop", "offline": "Couldn't reach the shop.", "bake": "Bake",
 	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
-	"serve": "Serve", "hand": "Hand it over", "mine": "That's my pizza!",
+	"serve": "Serve", "mine": "That's my pizza!",
 	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
 	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
 	"let_go_yes": "Let go", "clear_ask": "Clear this step?", "clear": "Clear",
 	"gone": "The customer has left.", "settled": "This order is already done.", "refused": "The customer couldn't take this pizza.",
 	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
 	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.",
-	"ready_seal": "Ready to seal", "seal": "Seal the box",
 	"close_ask": "Close the shop?", "close_detail": "Energy won't be refunded.",
 	"close_yes": "Close shop",
 }
@@ -113,9 +127,9 @@ var topped := -1
 var bakes: Array = []
 var sliced := -1
 var boxed := -1
-## The cuts (line angles, the dough's degrees) and the box: lid closed, sealed.
+## The cuts (line angles, the dough's degrees) and the box: the pizza packed in it, the lid closed and sealed (C-482: one
+## drop does all three).
 var cuts: Array = []
-var lid_closed := false
 var sealed := false
 ## The bake under way: its start (ms after the call) and its share done when the pause stopped it; -1 none.
 var baking_from := -1
@@ -180,10 +194,10 @@ var layer: Control
 var _modal: Control
 var _box: Node2D
 var _sprinkle: Node2D
-## The cutting board's goal, the box's card and its lid arrow, a cut's trail, the cutter under the finger.
+## The cutting board's goal, the box's card, the drag arrow, a cut's line, the cutter under the finger.
 var goal: Control
 var box_card: Control
-var _lid_arrow: Control
+var _drag_arrow: Control
 var _trail: Control
 var _cutter: TextureRect
 ## Input on the bench: the stroke, the lifted piece, the tray drag, the swipe.
@@ -193,6 +207,11 @@ var _stroke := false
 var _stroke_paused := false
 var _lifted := -1
 var _ghost: TextureRect
+## What the finger carries (C-482): "pizza" (into the box), "box" (to the customer) or ""; the finger's offset from it
+## (its parent's space); the tween taking it back home.
+var _carry := ""
+var _carry_grab := Vector2.ZERO
+var _carry_tween: Tween
 
 # ---------------------------------------------------------------- lifecycle
 func setup(args: Dictionary) -> void:
@@ -248,6 +267,8 @@ func _ready() -> void:
 	resized.connect(_layout)
 	_show_station("counter")
 	_layout()
+	# C-498: the customer's stage drawn once unseen while the save is read, so the first walk-in builds nothing.
+	Customer.warm_up(self)
 	_begin.call_deferred()
 
 func _process(_dt: float) -> void:
@@ -331,8 +352,7 @@ func save_snapshot() -> void:
 	# The order goes too (its words for a result shown on the next visit), and what the customer has said.
 	f.store_string(JSON.stringify({"order_id": int(order.id), "no": int(order.get("no", 0)), "name": str(order.get("name", "")),
 		"step": step if step in MAKING else "serve", "work": work.to_dict() if work != null else {}, "topped": topped, "bakes": bakes, "cuts": cuts, "sliced": sliced,
-		"boxed": boxed, "lid": lid_closed, "sealed": sealed, "pending": pending, "order": order, "asked": asked_shown,
-		"twist": twist_said}))
+		"boxed": boxed, "sealed": sealed, "pending": pending, "order": order, "asked": asked_shown, "twist": twist_said}))
 	f.close()
 
 func read_snapshot() -> Dictionary:
@@ -428,7 +448,6 @@ func _restore(snap: Dictionary) -> void:
 	cuts = Array(snap.get("cuts", [])).filter(func(c): return c is float or c is int).map(func(c): return float(c))
 	sliced = int(snap.get("sliced", -1))
 	boxed = int(snap.get("boxed", -1))
-	lid_closed = snap.get("lid") == true
 	sealed = snap.get("sealed") == true
 	pending = snap.get("pending", {}) if snap.get("pending") is Dictionary else {}
 	asked_shown = snap.get("asked") == true
@@ -493,12 +512,16 @@ func _layout() -> void:
 		steps_view.position.y + TITLE_GAP + TITLE_H + 4.0) if _station_name == "bake" else 0.0)
 	if _station_name in ["prep", "cut"]: _lay_trays(view)
 	_place_talk()
-	# The cutting goal top left over the rail (S04); the box's card and the lid arrow over the open lid (S05).
+	# The cutting goal top left over the rail (S04); the box's card over the open lid (S05); the pizza waiting by the box
+	# and the arrow from it into the box, or from the box on the counter to the customer (C-482).
 	if is_instance_valid(goal): goal.position = Vector2(12, steps_view.position.y + 24)
 	if is_instance_valid(box_card) and _station_name == "pack":
 		box_card.size = box_card.get_combined_minimum_size()
 		box_card.position = Vector2((view.x - box_card.size.x) * 0.5, _station_point(Vector2(0, -168)).y - box_card.size.y * 0.5)
-		_lid_arrow.position = Vector2(view.x * 0.5 + 8, box_card.position.y + box_card.size.y + 4)
+	if step == "box" and not sealed and _carry == "" and _dough != null and _dough.is_inside_tree():
+		_dough.position = _pizza_rest()
+		_dough.scale = Vector2.ONE * PIZZA_REST_SCALE
+	_lay_drag_arrow()
 	_toast.anchor_pill(view.y * 0.42)
 
 ## The trays over the well rail. As many as fit across (six on a 360 wide screen) sit centred as C-439 put them; more
@@ -745,17 +768,17 @@ func _fresh_finish() -> void:
 	cuts = []
 	sliced = -1
 	boxed = -1
-	lid_closed = false
 	sealed = false
 
-## The cutting goal, the box's card and arrow, the trail and the held cutter go (they belong to one step).
+## The cutting goal, the box's card, the drag arrow, the trail and the held cutter go (they belong to one step).
 func _clear_extras() -> void:
-	for c in [goal, box_card, _lid_arrow, _cutter]:
+	for c in [goal, box_card, _drag_arrow, _cutter]:
 		if is_instance_valid(c): c.queue_free()
 	goal = null
 	box_card = null
-	_lid_arrow = null
+	_drag_arrow = null
 	_cutter = null
+	_carry = ""
 	if _trail != null: _trail.visible = false
 
 ## Open shop (SEN-Q-763): one `pizza_open`, the shift's 40 Energy taken once, its first customer in; short of the
@@ -1138,6 +1161,9 @@ func bench_press(at: Vector2) -> void:
 	if step == "cut":
 		_cut_press(at)
 		return
+	if step in ["box", "serve"]:
+		_carry_press(at)
+		return
 	if step != "top" or paused or work == null: return
 	_press = at
 	_press_at = int(clock.call())
@@ -1166,6 +1192,9 @@ func bench_drag(at: Vector2) -> void:
 	if step == "cut":
 		_cut_drag(at)
 		return
+	if _carry != "":
+		_carry_drag(at)
+		return
 	if step != "top" or work == null or _press == Vector2.INF: return
 	if _lifted >= 0:
 		_ghost_move(at)
@@ -1187,6 +1216,9 @@ func bench_drag(at: Vector2) -> void:
 func bench_release(at: Vector2) -> void:
 	if step == "cut":
 		_cut_release(at)
+		return
+	if _carry != "":
+		_carry_release(at)
 		return
 	if step != "top" or work == null or _press == Vector2.INF: return
 	var tap := at.distance_to(_press) < TAP
@@ -1261,8 +1293,8 @@ func _stroke_fx(at: Vector2) -> void:
 	_sprinkle.position = at
 	_sprinkle.restart()
 
-## Undo: the last action back (on the bench a stroke or a piece, on the cutting board a cut, in the box the closed lid
-## before the seal); held 600 ms: the step cleared after asking (C-435 §1.3).
+## Undo: the last action back (on the bench a stroke or a piece, on the cutting board a cut; a packed box is not
+## undone, C-482); held 600 ms: the step cleared after asking (C-435 §1.3).
 func undo() -> void:
 	if paused: return
 	match step:
@@ -1275,7 +1307,6 @@ func undo() -> void:
 			cuts.pop_back()
 			_refresh_cut()
 			save_snapshot()
-		"box": open_lid()
 
 func ask_clear() -> void:
 	var some := work != null and not work.actions.is_empty() if step == "top" else not cuts.is_empty() if step == "cut" else false
@@ -1303,8 +1334,6 @@ func _tool_pressed(id: String) -> void:
 			if next_step(step) == "box": _to_box()
 			else: _to_serve()
 		"serve": _to_serve()
-		"seal": seal_box()
-		"hand": hand_over()
 
 func _tool_refused(id: String) -> void:
 	if id == "bake" and step == "top": _toast_line(LINES.empty)
@@ -1498,11 +1527,12 @@ func _rest_cutter(on: bool) -> void:
 		socket.add_child(lying)
 	if lying != null: lying.visible = on
 
-## A cut (C-435 §5): the finger takes the cutter up from off the pizza, the trail follows it; let go off the far side.
+## A cut (C-435 §5): the finger takes the cutter up from off the pizza; let go off the far side. Only where it was
+## pressed and where it is now count (C-482, GEN-012): the line over the pizza is straight whatever path the finger takes.
 func _cut_press(at: Vector2) -> void:
 	if paused or work == null: return
 	_press = at
-	_trail.start(at)
+	_trail.start()
 	_rest_cutter(false)
 	if not is_instance_valid(_cutter):
 		_cutter = TextureRect.new()
@@ -1517,28 +1547,45 @@ func _cut_press(at: Vector2) -> void:
 
 func _cut_drag(at: Vector2) -> void:
 	if _press == Vector2.INF: return
-	_trail.extend(at)
+	_aim_cut(at)
 	_hold_cutter(at)
 
 ## The wheel (a third in from the art's top left) under the finger.
 func _hold_cutter(at: Vector2) -> void:
 	if is_instance_valid(_cutter): _cutter.position = at - _cutter.size * Vector2(0.36, 0.3)
 
-## Let go: across the pizza through its middle is a cut (snapped onto a guide line when near one), flashed and buzzed;
-## anything else is no cut: the trail flashes red and the cutter goes back by the board.
+## The cut a swipe from the press to `at` makes: its line (the dough's degrees, snapped through the centre and onto a
+## guide line when near one), or -1 when it is no cut (an end on the pizza, wide of the middle, a line already cut, past
+## the most). The preview while the finger is down and the cut on letting go are both this.
+func cut_line(at: Vector2) -> float:
+	if _press == Vector2.INF or _dough == null: return -1.0
+	var line := Shop.cut_of(dough_point(_press), dough_point(at), Shop.guide_lines(order))
+	return line if Shop.can_cut(cuts, line) else -1.0
+
+## The one straight line shown while cutting: the cut it would make, across the pizza where it is then drawn and
+## counted (the dough's cut_ends); not a cut yet, the straight line from the press to the finger, on the pizza only.
+func _aim_cut(at: Vector2) -> float:
+	var line := cut_line(at)
+	var local: Array = _dough.cut_ends(line) if line >= 0.0 \
+		else Shop.clip_to(dough_point(_press), dough_point(at), Dough.CUT_REACH).map(func(p): return _dough.from_dough(p))
+	var to_trail := _trail.get_global_transform_with_canvas().affine_inverse() * _dough.get_global_transform_with_canvas()
+	_trail.aim(local.map(func(p): return to_trail * p), line >= 0.0)
+	return line
+
+## Let go: the line shown is the cut (flashed along the same line and buzzed); anything else is no cut: the line
+## flashes red and the cutter goes back by the board.
 func _cut_release(at: Vector2) -> void:
 	if _press == Vector2.INF: return
-	var from := _press
-	_press = Vector2.INF
 	if is_instance_valid(_cutter): _cutter.visible = false
 	_rest_cutter(true)
 	if paused:
+		_press = Vector2.INF
 		_trail.finish(false)
 		return
-	var line := Shop.cut_of(dough_point(from), dough_point(at), Shop.guide_lines(order))
-	var cut := Shop.can_cut(cuts, line)
-	_trail.finish(not cut and from.distance_to(at) >= TAP)
-	if not cut: return
+	var line := _aim_cut(at)
+	_press = Vector2.INF
+	_trail.finish(line < 0.0)
+	if line < 0.0: return
 	cuts.append(line)
 	_dough.flash_cut(line)
 	_buzz(15)
@@ -1577,8 +1624,6 @@ func _show_box() -> void:
 	_show_station("pack")
 	_ensure_dough()
 	_seat()
-	_dough.position = Vector2.ZERO
-	_dough.scale = Vector2.ONE
 	_dough.set_guide([], false)
 	_dough.set_cuts(cuts, [])
 	_dough.show_work(work)
@@ -1587,13 +1632,15 @@ func _show_box() -> void:
 	if lid != null:
 		lid.stop()
 		lid.animation = &"close"
-		lid.frame = lid.sprite_frames.get_frame_count(&"close") - 1 if lid_closed or sealed else 0
+		lid.frame = lid.sprite_frames.get_frame_count(&"close") - 1 if sealed else 0
 	var wax := _station.get_node_or_null(^"Wax") as Node2D
 	if wax != null: wax.visible = sealed
-	box_card = Parts.BoxCard.new(Shop.slices_text(Shop.slices_of(cuts)), LINES.ready_seal)
+	_dough.position = Vector2.ZERO if sealed else _pizza_rest()
+	_dough.scale = Vector2.ONE if sealed else Vector2.ONE * PIZZA_REST_SCALE
+	box_card = Parts.BoxCard.new(Shop.slices_text(Shop.slices_of(cuts)))
 	_hud.add_child(box_card)
-	_lid_arrow = Parts.LidArrow.new()
-	_hud.add_child(_lid_arrow)
+	_drag_arrow = Parts.DragArrow.new()
+	_hud.add_child(_drag_arrow)
 	_refresh_box()
 	save_snapshot()
 	_layout()
@@ -1602,49 +1649,64 @@ func _show_box() -> void:
 func _lid() -> AnimatedSprite2D:
 	return _station.get_node_or_null(^"FoldingLid") as AnimatedSprite2D if _station != null and _station_name == "pack" else null
 
-## The card and the arrow while the lid is open; Seal the box until sealed; undo (the lid) while it is closed.
+## The card while the box is open; no keys here (C-482: no seal key, a packed box is not undone).
 func _refresh_box() -> void:
 	if step != "box": return
-	var open := not lid_closed and not sealed
-	if is_instance_valid(box_card): box_card.visible = open
-	if is_instance_valid(_lid_arrow): _lid_arrow.visible = open
-	set_tools([] if sealed else [{"id": "seal", "art": Art.art("wax_stamp"), "text": LINES.seal, "recommended": true}])
-	undo_key.visible = not sealed
-	undo_key.modulate.a = 1.0 if lid_closed and not sealed else 0.4
+	if is_instance_valid(box_card): box_card.visible = not sealed
+	set_tools([])
+	undo_key.visible = false
+	_lay_drag_arrow()
 
-## The lid folds down over the pizza (a swipe down on it, or the seal first).
-func close_lid() -> void:
-	if step != "box" or lid_closed or sealed or paused: return
-	lid_closed = true
-	var lid := _lid()
-	if lid != null: lid.play(&"close")
-	_refresh_box()
-	save_snapshot()
+## Where the pizza waits by the open box (the box's PizzaSocket's space): PIZZA_REST_Y down the station, raised so it is
+## whole on a screen showing less of the station (SEN-C-447's wide screens), but never nearer the box's middle than 1.4
+## times PACK_REACH (on a squat screen its foot is then under the screen's edge): it is never packed where it waits.
+func _pizza_rest() -> Vector2:
+	var socket := _dough.get_parent() as Node2D if _dough != null else null
+	if socket == null or _station == null: return Vector2.ZERO
+	var bottom := (_station.get_global_transform_with_canvas().affine_inverse() * Vector2(0, size.y - _safe(false))).y
+	var half := DOUGH_R * PIZZA_REST_SCALE * socket.scale.y
+	var y := (socket.transform.affine_inverse() * Vector2(0, minf(PIZZA_REST_Y, bottom - half - 12.0))).y
+	return Vector2(0, maxf(y, PACK_REACH * DOUGH_R * 1.4))
 
-## Undo before the seal: the lid opens again.
-func open_lid() -> void:
-	if step != "box" or not lid_closed or sealed: return
-	lid_closed = false
-	var lid := _lid()
-	if lid != null: lid.play_backwards(&"close")
-	_refresh_box()
-	save_snapshot()
+## The drag arrow: from the waiting pizza up into the box (05), from the box on the counter up to the customer (06);
+## hidden while carrying, once packed and once handed over.
+func _lay_drag_arrow() -> void:
+	if not is_instance_valid(_drag_arrow): return
+	var from := Vector2.INF
+	var to := Vector2.INF
+	if step == "box" and not sealed and _dough != null and _dough.is_inside_tree():
+		var socket := _dough.get_parent() as Node2D
+		from = socket.get_global_transform_with_canvas() * _pizza_rest()
+		from.y -= DOUGH_R * PIZZA_REST_SCALE * socket.scale.y * _station.scale.y + 6.0
+		to = socket.get_global_transform_with_canvas() * Vector2.ZERO
+	elif step == "serve" and pending.is_empty() and not busy and is_instance_valid(_box):
+		from = _box.get_global_transform_with_canvas() * Vector2(0, -_box_half_height() - 6.0)
+		to = _customer_rect().get_center()
+	_drag_arrow.visible = from != Vector2.INF and _carry == "" and not paused
+	if not _drag_arrow.visible: return
+	var h := clampf(from.y - to.y, 0.0, 56.0)
+	_drag_arrow.visible = h >= 24.0
+	_drag_arrow.size = Vector2(_drag_arrow.custom_minimum_size.x, h)
+	_drag_arrow.position = Vector2(from.x - _drag_arrow.size.x * 0.5, from.y - h)
+	_drag_arrow.queue_redraw()
 
-## Seal the box: closed first if still open (the fold, 240 ms), then the wax pressed on (1.4 → 1, a buzz); a second
-## later the box is at the counter (C-435 §6). Sealed cannot be undone.
-func seal_box() -> void:
+## Packed (C-482, GEN-005): the pizza dropped into the box settles in it (RETURN_S), the lid folds down by itself
+## (240 ms), the wax goes on (1.4 → 1, a buzz); a second later the box is at the counter (C-435 §6). Cannot be undone.
+func pack_pizza() -> void:
 	if step != "box" or sealed or paused: return
-	var was_open := not lid_closed
-	close_lid()
 	sealed = true
 	boxed = now_rel()
 	_refresh_box()
 	save_snapshot()
+	var tw := _dough.create_tween()
+	tw.tween_property(_dough, "position", Vector2.ZERO, RETURN_S).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(_dough, "scale", Vector2.ONE, RETURN_S)
+	var lid := _lid()
 	var wax := _station.get_node_or_null(^"Wax") as Node2D
+	if lid != null: tw.tween_callback(lid.play.bind(&"close"))
 	if wax != null:
 		var rest := wax.scale
-		var tw := wax.create_tween()
-		if was_open: tw.tween_interval(0.24)
+		tw.tween_interval(0.24)
 		tw.tween_callback(func():
 			wax.scale = rest * 1.4
 			wax.visible = true
@@ -1652,11 +1714,96 @@ func seal_box() -> void:
 		tw.tween_property(wax, "scale", rest, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	_after_seal()
 
-## A second after the seal (held while paused), the box goes to the counter.
+## A second after packing (held while paused), the box goes to the counter.
 func _after_seal() -> void:
 	await get_tree().create_timer(1.0).timeout
 	while is_inside_tree() and paused: await get_tree().process_frame
 	if is_inside_tree() and step == "box" and sealed: _show_serve(false)
+
+# ---------------------------------------------------------------- carrying (C-482)
+## A press on the pizza waiting by the open box, or on the box at the counter, takes it up (not while paused, packed,
+## handed over or waiting on the server). The thing follows the finger from where it was taken.
+func _carry_press(at: Vector2) -> void:
+	_carry_back()
+	if _carry_tween != null: _carry_tween.kill()
+	_carry_tween = null
+	if paused or busy: return
+	var node: Node2D = null
+	if step == "box" and not sealed and _dough != null and on_dough(at):
+		_carry = "pizza"
+		node = _dough
+	elif step == "serve" and pending.is_empty() and _on_box(at):
+		_carry = "box"
+		node = _box
+	if node == null: return
+	node.position = _carry_home()
+	_carry_grab = node.position - _parent_point(node, at)
+	_lay_drag_arrow()
+
+func _carry_drag(at: Vector2) -> void:
+	var node := _carried()
+	if node == null:
+		_carry = ""
+		return
+	node.position = _parent_point(node, at) + _carry_grab
+
+## Let go: the pizza with its centre in the box is packed, the box with its middle on the customer is handed over;
+## anywhere else the thing goes back where it was taken from, nothing done and nothing lost.
+func _carry_release(at: Vector2) -> void:
+	var node := _carried()
+	if node == null:
+		_carry = ""
+		return
+	_carry_drag(at)
+	var what := _carry
+	if what == "pizza" and not paused and node.position.length() <= PACK_REACH * DOUGH_R:
+		_carry = ""
+		pack_pizza()
+	elif what == "box" and not paused and _customer_rect().has_point(node.get_global_transform_with_canvas().origin):
+		_carry = ""
+		hand_over()
+	else:
+		_carry_back()
+
+## What is carried back where it was taken from (a drop off its target, the pause, a new press); nothing else changes.
+func _carry_back() -> void:
+	var node := _carried()
+	var home := _carry_home()
+	_carry = ""
+	if node == null: return
+	_carry_tween = node.create_tween()
+	_carry_tween.tween_property(node, "position", home, RETURN_S).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_carry_tween.tween_callback(_lay_drag_arrow)
+
+## Where the carried thing waits: the pizza by the open box, the box on the counter.
+func _carry_home() -> Vector2:
+	return _pizza_rest() if _carry == "pizza" else BOX_REST
+
+func _carried() -> Node2D:
+	match _carry:
+		"pizza": return _dough if _dough != null and _dough.is_inside_tree() else null
+		"box": return _box if is_instance_valid(_box) and _box.is_inside_tree() else null
+	return null
+
+## A screen point in `node`'s parent's space.
+func _parent_point(node: Node2D, at: Vector2) -> Vector2:
+	return (node.get_parent() as CanvasItem).get_global_transform_with_canvas().affine_inverse() * at
+
+## The box's picture (the handoff art's SealedBox) under a screen point, and its half height in the box's own space.
+func _on_box(at: Vector2) -> bool:
+	var art := _box.get_node_or_null(^"SealedBox") as Sprite2D if is_instance_valid(_box) else null
+	return art != null and art.get_rect().has_point(art.get_global_transform_with_canvas().affine_inverse() * at)
+
+func _box_half_height() -> float:
+	var art := _box.get_node_or_null(^"SealedBox") as Sprite2D if is_instance_valid(_box) else null
+	return art.get_rect().size.y * art.scale.y * 0.5 if art != null else 0.0
+
+## Where the box is handed over (C-482, GEN-006): the customer's figure on the screen, HANDOFF_PAD wider all round.
+func _customer_rect() -> Rect2:
+	if customer == null or not customer.is_inside_tree(): return Rect2()
+	var xf := customer.get_global_transform_with_canvas()
+	var r := Rect2(xf.origin, customer.size * xf.get_scale())
+	return r.grow(HANDOFF_PAD)
 
 # ---------------------------------------------------------------- 06 the hand-over
 func _show_serve(submitting: bool) -> void:
@@ -1677,31 +1824,34 @@ func _show_serve(submitting: bool) -> void:
 	_box.name = "Box"
 	var socket := _station.get_node_or_null(^"ParcelSocket")
 	(socket if socket != null else _station).add_child(_box)
-	_box.position = Vector2(0, 40)
+	_box.position = BOX_REST
 	_box.scale = Vector2.ONE * 0.75
+	set_tools([])
 	if submitting:
 		_box.position = Vector2(0, -60)
 		_box.scale = Vector2.ONE * 0.45
-		set_tools([])
 		_bubble_wait(true)
 	else:
 		_say(LINES.mine)
-		set_tools([{"id": "hand", "art": Art.art("handoff_button"), "text": LINES.hand, "recommended": true}])
+		_drag_arrow = Parts.DragArrow.new()
+		_hud.add_child(_drag_arrow)
+		_lay_drag_arrow()
 	save_snapshot()
 
-## Hand it over (the object, or a swipe up on the box): the box to the customer, the `…` while the server settles.
+## Handed over (the box dragged to the customer, C-482): the box goes to them, the `…` while the server settles. Once
+## per pizza: a box already handed over (the submission kept) or out to the server is not taken again.
 func hand_over() -> void:
-	if step != "serve" or busy: return
-	set_tools([])
+	if step != "serve" or busy or not pending.is_empty(): return
+	_carry = ""
 	_buzz(20)
+	if is_instance_valid(_drag_arrow): _drag_arrow.visible = false
 	if is_instance_valid(_box):
 		var tw := _box.create_tween()
 		tw.tween_property(_box, "position", Vector2(0, -60), 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tw.parallel().tween_property(_box, "scale", Vector2.ONE * 0.45, 0.4)
 	_bubble_wait(true)
-	if pending.is_empty():
-		pending = Shop.submission(work, maxi(0, topped), bakes, now_rel(), rules,
-			{"cuts": cuts, "sliced": sliced, "boxed": boxed, "sealed": sealed})
+	pending = Shop.submission(work, maxi(0, topped), bakes, now_rel(), rules,
+		{"cuts": cuts, "sliced": sliced, "boxed": boxed, "sealed": sealed})
 	save_snapshot()
 	_submit()
 
@@ -1869,6 +2019,7 @@ func show_summary(sum: Dictionary) -> void:
 func open_pause() -> void:
 	if paused or step == "loading" or _modal != null and _modal.name == "SheetLayer" and not _result_up(): return
 	close_modal()
+	_carry_back()
 	paused = true
 	if baking_from >= 0: baking_paused = clampf(float(now_rel() - baking_from) / bake_time(), 0.0, 1.0)
 	var panel := UiModalPanel.new(LINES.paused, Art.art("peel_button"))
@@ -2198,8 +2349,8 @@ func resume() -> void:
 	($Front as CanvasLayer).visible = true
 
 ## The bench and the counter under the HUD: strokes and pieces on the dough, cuts across the pizza, a swipe up on the
-## peel (bake) or the box (hand over), a swipe down on the open lid (close it). Everything else (the trays, the objects,
-## the ticket) takes its own presses above it.
+## peel (bake), the pizza dragged into the box and the box to the customer (C-482). Everything else (the trays, the
+## objects, the ticket) takes its own presses above it.
 class Pad extends Control:
 	var page: Control
 	var _down := Vector2.INF
@@ -2217,8 +2368,6 @@ class Pad extends Control:
 				var fast: float = swipe / maxf(0.001, (Time.get_ticks_msec() - _t) / 1000.0)
 				if _down != Vector2.INF and absf(swipe) > SWIPE and absf(fast) > 300.0 and absf(at.x - _down.x) < absf(swipe):
 					if swipe > 0.0 and page.step == "bake": page.start_bake()
-					elif swipe > 0.0 and page.step == "serve": page.hand_over()
-					elif swipe < 0.0 and page.step == "box": page.close_lid()
 				page.bench_release(at)
 				_down = Vector2.INF
 			accept_event()
