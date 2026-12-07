@@ -18,6 +18,10 @@ class Crossing:
 const SeededOutfit = preload("res://modules/avatar/seeded_outfit.gd")
 ## The stage's picture (2× the shown size for sharpness) and where the figure stands in it.
 const STAGE := Vector2i(360, 480)
+## The original centred film gate clips the propeller by up to 23 source pixels on a
+## walking pose. Sample an extra strip above, not below the opaque counter. Neither
+## the target resolution nor the projected size/position of the guest changes.
+const HEADROOM_PX := 32.0
 const CAMERA_Y := 1.05
 const CAMERA_Z := 3.1
 const FOV := 30.0
@@ -38,10 +42,14 @@ var stage_path := Vector2.ZERO:
 	set(value):
 		stage_path = value
 		_holder.position.z = value.y
-		var picture_h := minf(size.y, size.x * STAGE.y / STAGE.x)
-		_image.position.x = value.x * picture_h / (2.0 * tan(deg_to_rad(FOV * 0.5)) * (CAMERA_Z - value.y))
+		_position_picture()
 var _look := -1
 var _tween: Tween
+
+func _position_picture() -> void:
+	var picture_h := minf(size.y, size.x * STAGE.y / STAGE.x)
+	var px_per_m := picture_h / (2.0 * tan(deg_to_rad(FOV * 0.5)) * (CAMERA_Z - stage_path.y))
+	_image.position = Vector2(stage_path.x * px_per_m, -picture_h * HEADROOM_PX / STAGE.y)
 
 func _init() -> void:
 	name = "Customer"
@@ -67,7 +75,8 @@ func _init() -> void:
 	sun.light_energy = 0.95
 	viewport.add_child(sun)
 	_camera = Camera3D.new()
-	_camera.fov = FOV
+	var gate_h := 2.0 * _camera.near * tan(deg_to_rad(FOV * 0.5))
+	_camera.set_frustum(gate_h, Vector2(0.0, gate_h * HEADROOM_PX / STAGE.y), _camera.near, _camera.far)
 	_camera.transform = Transform3D(Basis(), Vector3(0, CAMERA_Y, CAMERA_Z)).looking_at(Vector3(0, CAMERA_Y - 0.12, 0), Vector3.UP)
 	viewport.add_child(_camera)
 	_holder = Node3D.new()
@@ -79,6 +88,7 @@ func _init() -> void:
 	_image.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_image)
 	_image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	resized.connect(_position_picture)
 	_crossing.name = "Crossing"
 	add_child(_crossing)
 	_crossing.animation_finished.connect(_crossing_finished)

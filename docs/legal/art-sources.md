@@ -474,4 +474,4 @@ cwebp -m 6 -sharp_yuv -q 85 -resize 468 1014 "$input_png" -o "$output_webp"
 
 | 文件 | 来源类别 | 作者或供应方 | 原件出处 | 授权依据 | 拍板或批准出处 | SHA-256 |
 |---|---|---|---|---|---|---|
-| `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4911 · `bake_guest.gd`（从走路版 attachment-4829 重排脚步与换重心，复用项目骨架、走路和待机姿态；不含第三方动作） | SEN-Q-687 | SEN-Q-777 / SEN-C-485#198、#200 要求放慢走路；取代 SEN-Q-771 的牵引方案，不代表本版成片已验收 | `e2775e7f00ed7fe1ebf4393c6ae769eab980d3a48d7576158beabf78529c6c09` |
+| `assets/pizzeria/service/animation/guest_crossing.res` | 自制 | 张择端·森 | attachment-4913 · `bake_guest.gd`（从走路版 attachment-4829 重排脚步与换重心，复用项目骨架、走路和待机姿态；不含第三方动作） | SEN-Q-687 | SEN-Q-777 / SEN-C-485#198、#200 要求放慢走路；取代 SEN-Q-771 的牵引方案，不代表本版成片已验收 | `e2775e7f00ed7fe1ebf4393c6ae769eab980d3a48d7576158beabf78529c6c09` |
