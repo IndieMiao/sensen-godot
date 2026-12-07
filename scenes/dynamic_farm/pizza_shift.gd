@@ -4,11 +4,13 @@ extends Control
 ## server:
 ##   01 the counter: Open shop (`pizza_open`: the server takes the Energy once for a shift of five customers and makes
 ##      the first order; SEN-C-478, SEN-Q-763; short of it, the Energy card). The customer walks in (their look from the
-##      order's look_seed), the order card pops, the stamp takes the order. The shift then runs by itself (SEN-C-479):
-##      after a customer is served (their reaction and the result card) or let go, they walk out, and NEXT_GAP_S after
-##      they are out of the door (C-485#25) the next of the shift walks in; there is no key to call them and no count of
-##      the five. After the fifth the shift's summary (every customer's grade, the coins and the tips), then Open shop
-##      again. The order's number is its place in the shift (01–05);
+##      order's look_seed) and once they stand at the counter says what they want in their own words (SEN-C-480,
+##      pizza_talk.gd): Okay! takes the order (the words fly into the ticket, where a tap reads them again), What? has it
+##      said again plainly (a vague order's `pizza_ask`), or the customer is let go. The shift then runs by itself
+##      (SEN-C-479): after a customer is served (their verdict, then the result card) or let go, they walk out, and
+##      NEXT_GAP_S after they are out of the door (C-485#25) the next of the shift walks in; there is no key to call them
+##      and no count of the five. After the fifth the shift's summary (every customer's grade, the coins and the tips),
+##      then Open shop again. The order's number is its place in the shift (01–05);
 ##   02 the bench (SEN-C-481): an empty board and a ball of dough in its bowl; the ball is dragged onto the board and
 ##      rolled out there by rubbing it a few times (ROLL_PATH), and only then takes anything. Everything comes from the
 ##      trays themselves, no key at the foot: a tap takes an ingredient up out of its tray (it rises; a second tap puts it
@@ -16,22 +18,23 @@ extends Control
 ##      stroke, overlapping, as little as the player likes; drawn from the same samples the server's cells are), a
 ##      topping goes down at each tap, a press and drag moves one, off the pizza takes it off. Nothing says what the
 ##      order wants: no count, tick, progress, dimmed half or half named (GEN-007, GEN-008, GEN-009); a half and half
-##      order has the plain divider. Every piece put down counts, once (T-01). A pizza gone wrong goes into the bin
-##      (dragged there, or held still on it first when something is in hand): this order starts again from a new ball,
-##      no Energy. Undo, hold to clear;
+##      order has the plain divider; the customer's words are the only order (SEN-C-480, T-05), and one who changes their
+##      mind (`twist`) says so once the sauce is on. Every piece put down counts, once (T-01). A pizza gone wrong goes
+##      into the bin (dragged there, or held still on it first when something is in hand): this order starts again from
+##      a new ball, no Energy. Undo, hold to clear;
 ##   03 the oven: a bake is the rules' fixed time (`bake_ms`); the heat gauge says how the bakes stand against the order;
 ##      bake again or slice;
 ##   04 the cutting board (SEN-C-440): a swipe from off the pizza across it to off it is a cut through the centre,
-##      snapped onto the order's guide lines when near one; the goal card counts the slices; undo, hold to clear. Only
-##      the swipe's two ends count (C-482, GEN-012): while the finger is down one straight line shows, the cut it would
-##      make across the pizza (or, not a cut yet, the straight line from the press to the finger on the pizza), and the
-##      cut drawn and counted after letting go is that same line;
+##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut; undo, hold to clear.
+##      Only the swipe's two ends count (C-482, GEN-012): while the finger is down one straight line shows, the cut it
+##      would make across the pizza (or, not a cut yet, the straight line from the press to the finger on the pizza), and
+##      the cut drawn and counted after letting go is that same line;
 ##   05 the box (SEN-C-440; C-482, GEN-005): the pizza waits by the open box; dragged into it, it is packed: the lid
 ##      closes by itself and the wax goes on, then on to the hand-over. Let go anywhere else, it goes back. No seal key;
 ##   06 the hand-over (C-482, GEN-006; SEN-Q-763): the box is dragged to the customer; let go anywhere else, it goes
-##      back. No hand-over key. The whole pizza goes to the server once (`pizza_serve`: with the cuts and the box), the server
-##      grades it and pays; the customer reacts and the result card shows the server's grade, the pizza's name, the
-##      parts, the coins and the tip (no item: SEN-Q-762).
+##      back. No hand-over key. The whole pizza goes to the server once (`pizza_serve`: with the cuts and the box), the
+##      server grades it and pays; the customer reacts and says what they think (the tier, and the part the server marked
+##      lowest), then the result card shows the grade, the pizza's name, the coins and the tip (no item: SEN-Q-762).
 ## Which steps there are follows the rules' `pizza.steps` (what the server scores): without slicing and boxing the oven
 ## leads straight to the hand-over, as before SEN-C-440.
 ## Leaving (C-435 §7–§8, numbers SEN-Q-697; SEN-Q-763): the pause layer (the pause key or Back) stops the bake; Start
@@ -52,6 +55,7 @@ const Cards = preload("res://scenes/dynamic_farm/pizza_cards.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const Dough = preload("res://scenes/dynamic_farm/pizza_dough.gd")
 const Customer = preload("res://scenes/dynamic_farm/pizza_customer.gd")
+const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const STATIONS := {"counter": "res://assets/pizzeria/service/stations/counter.tscn",
 	"prep": "res://assets/pizzeria/service/stations/prep.tscn", "bake": "res://assets/pizzeria/service/stations/bake.tscn",
@@ -75,6 +79,8 @@ const TRAY_EDGE := 8.0
 const BAKE_MARGIN_MS := 150
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
 const SERVE_MARGIN_MS := 400
+## The customer's verdict stays this long before the result card comes (a tap brings it sooner; SEN-C-480).
+const VERDICT_S := 2.2
 ## SEN-Q-763: the next customer of a shift walks in this long after the last walked out (1–2 s; from the departure,
 ## C-485#25); the result card stays this long, with the customer's reaction, before the customer walks out.
 const NEXT_GAP_S := 1.5
@@ -107,17 +113,15 @@ const HELD_SCALE := 0.6
 ## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10; opening and closing the shop
 ## C-479#11).
 const LINES := {
-	"open": "Open shop", "offline": "Couldn't reach the shop.", "take": "Take order", "bake": "Bake",
+	"open": "Open shop", "offline": "Couldn't reach the shop.", "bake": "Bake",
 	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
-	"serve": "Serve",
-	"hello": "Hi! Here's my order.", "mine": "That's my pizza!",
-	"react": {"perfect": "Perfect, thank you!", "great": "Looks great!", "okay": "It'll do.", "bad": "That's not what I asked for."},
+	"serve": "Serve", "mine": "That's my pizza!",
 	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
 	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
 	"let_go_yes": "Let go", "clear_ask": "Clear this step?", "clear": "Clear",
 	"gone": "The customer has left.", "settled": "This order is already done.", "refused": "The customer couldn't take this pizza.",
 	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
-	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.", "box_slices": "%d / %d slices",
+	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.",
 	"close_ask": "Close the shop?", "close_detail": "Energy won't be refunded.",
 	"close_yes": "Close shop",
 }
@@ -159,6 +163,7 @@ var clock := func() -> int: return Time.get_ticks_msec()
 var snapshot_dir := SNAPSHOT_DIR
 var next_gap_s := NEXT_GAP_S
 var result_hold_s := RESULT_HOLD_S
+var verdict_s := VERDICT_S
 ## The shift's flow (a customer walking in or out, the pause before the next): each turn takes a new number, and one still
 ## waiting stops when a newer one has started.
 var _turn := 0
@@ -197,7 +202,14 @@ var bowl: Parts.DoughBowl
 var bin: Parts.Bin
 var heat: Control
 var stamps: Control
-var order_card: Control
+## The customer's words on the counter (Cards.TalkCard: the order, What?'s answer, the verdict); null when they say nothing.
+var talk: Control
+## What? was answered for this order (a vague one's is the server's `asked`); the change of mind has been said.
+var asked_shown := false
+var twist_said := false
+## The settlement whose result card follows the verdict ({} once shown), and its pizza's name.
+var verdict := {}
+var verdict_dish := ""
 var _toast: ToastLayer
 var layer: Control
 var _modal: Control
@@ -377,9 +389,10 @@ func save_snapshot() -> void:
 	DirAccess.make_dir_recursive_absolute(snapshot_dir)
 	var f := FileAccess.open(_snapshot_path(), FileAccess.WRITE)
 	if f == null: return
+	# The order goes too (its words for a result shown on the next visit), and what the customer has said.
 	f.store_string(JSON.stringify({"order_id": int(order.id), "no": int(order.get("no", 0)), "name": str(order.get("name", "")),
 		"step": step if step in MAKING else "serve", "work": work.to_dict() if work != null else {}, "topped": topped, "bakes": bakes, "cuts": cuts, "sliced": sliced,
-		"boxed": boxed, "sealed": sealed, "pending": pending}))
+		"boxed": boxed, "sealed": sealed, "pending": pending, "order": order, "asked": asked_shown, "twist": twist_said}))
 	f.close()
 
 func read_snapshot() -> Dictionary:
@@ -444,7 +457,9 @@ func _route(entering: bool) -> void:
 		clear_snapshot()
 		if str(ended.get("result", "")) == "served" and entering:
 			_show_counter_empty()
-			order = {"id": int(snap.order_id), "no": int(snap.get("no", 0))}
+			var kept = snap.get("order")
+			order = kept if kept is Dictionary and int(kept.get("id", 0)) == int(snap.order_id) \
+				else {"id": int(snap.order_id), "no": int(snap.get("no", 0))}
 			show_result(ended, str(snap.get("name", "")))
 			return
 		if str(ended.get("result", "")) == "expired":
@@ -475,6 +490,8 @@ func _restore(snap: Dictionary) -> void:
 	boxed = int(snap.get("boxed", -1))
 	sealed = snap.get("sealed") == true
 	pending = snap.get("pending", {}) if snap.get("pending") is Dictionary else {}
+	asked_shown = snap.get("asked") == true
+	twist_said = snap.get("twist") == true
 
 # ---------------------------------------------------------------- stations
 func _show_station(which: String) -> void:
@@ -543,6 +560,7 @@ func _layout() -> void:
 	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, maxf(_station_point(Vector2(0, -205)).y,
 		steps_view.position.y + TITLE_GAP + TITLE_H + 4.0) if _station_name == "bake" else 0.0)
 	if _station_name in ["prep", "cut"]: _lay_trays(view)
+	_place_talk()
 	# The cutting goal top left over the rail (S04); the box's card over the open lid (S05); the pizza waiting by the box
 	# and the arrow from it into the box, or from the box on the counter to the customer (C-482).
 	if is_instance_valid(goal): goal.position = Vector2(12, steps_view.position.y + 24)
@@ -617,9 +635,9 @@ func _build_hud() -> void:
 	_offline_mark.visible = false
 	_hud.add_child(_offline_mark)
 	ticket = Parts.Ticket.new()
-	ticket.opened.connect(show_order_card)
+	ticket.opened.connect(show_receipt)
 	ticket.peek.connect(func(on: bool):
-		if on: show_order_card()
+		if on: show_receipt()
 		else: close_modal())
 	_hud.add_child(ticket)
 	ticket.size = ticket.custom_minimum_size
@@ -722,7 +740,6 @@ func _refresh_patience() -> void:
 	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
 	var share := clampf(1.0 - float(now_rel()) / limit, 0.0, 1.0) if limit > 0 and (step == "order" or step in MAKING) else -1.0
 	if ticket.patience != share: ticket.patience = share
-	if is_instance_valid(order_card) and order_card.has_method("set_patience"): order_card.patience = share
 
 ## The steps this shift has, in order (P-H4): the cutting board and the box only when the rules score them.
 func step_list() -> Array:
@@ -794,7 +811,7 @@ func _show_counter_empty() -> void:
 ## The counter with the bench's things put away: the order card, the step's extras, the trays, the gauges, the keys.
 ## The customer is left as they are.
 func _bare_counter() -> void:
-	_drop_order_card()
+	_drop_talk()
 	_clear_extras()
 	_show_station("counter")
 	bubble.visible = false
@@ -901,6 +918,8 @@ func _new_customer() -> void:
 	bakes = []
 	_fresh_finish()
 	pending = {}
+	asked_shown = false
+	twist_said = false
 	step = "order"
 	ticket.number = ""
 	_coins.visible = false
@@ -921,6 +940,7 @@ func _advance(hold_s: float, done_id: int) -> void:
 		await get_tree().create_timer(hold_s).timeout
 		if not await _unpaused(turn): return
 	bubble.visible = false
+	_drop_talk()
 	await customer.leave()
 	if not await _unpaused(turn): return
 	if not Shop.order_of(farm).is_empty():
@@ -949,15 +969,12 @@ func _say(text: String) -> void:
 	bubble.text = text
 	_place_bubble()
 
-## By the customer's head, clear of the order card over the counter and of a sheet's top (on a wide screen the
-## station's scale lifts the head under the card and the sheet reaches it); over a sheet its tail tucks under the edge.
-## A sheet too tall for the line under the step dots (the result card on a wide screen, SEN-C-447) lifts it up to the
-## top bar, over the dots: the dots step aside while it is there. With no sheet it is back by the head.
+## By the customer's head, clear of a sheet's top (on a wide screen the station's scale lifts the head and the sheet
+## reaches it); over a sheet its tail tucks under the edge. A sheet too tall for the line under the step dots (SEN-C-447)
+## lifts it up to the top bar, over the dots: the dots step aside while it is there. With no sheet it is back by the head.
 func _place_bubble() -> void:
 	var head := _station_point(Vector2(0, 64 - 200))
 	var y := head.y
-	if is_instance_valid(order_card) and order_card.get_parent() == _hud:
-		y = maxf(y, order_card.position.y + order_card.size.y + 8.0)
 	if _modal != null and _modal.has_meta("sheet_top"):
 		var over := float(_modal.get_meta("sheet_top")) - 28.0
 		var under_dots := steps_view.position.y + 24.0
@@ -965,54 +982,100 @@ func _place_bubble() -> void:
 	bubble.position = Vector2(clampf(head.x + 30, 8, size.x - bubble.size.x - 8), y)
 	steps_view.visible = (step in step_list() or step == "result") and not bubble.get_rect().intersects(steps_view.get_rect())
 
-## The order card from the bubble (M-04) and the stamp to take it (S01). The order card is the order's only words.
+## The customer at the counter says what they want (SEN-C-480): their words under them, Okay! to take the order, What?
+## to have it said again plainly (once; then the plain words are what they say), Let customer go.
 func _show_order() -> void:
 	step = "order"
 	_set_step_dot()
 	customer.stand()
-	_open_order_card(false)
-	_say(LINES.hello)
-	set_tools([{"id": "take", "art": Art.art("order_stamp"), "text": LINES.take, "recommended": true}])
+	bubble.visible = false
+	set_tools([])
+	var asked := _asked()
+	var keys: Array = [{"id": "okay", "text": Cards.LINES.okay}]
+	if not asked: keys.append({"id": "what", "text": Cards.LINES.what, "kind": UiCommandButton.Kind.SECONDARY})
+	keys.append({"id": "let_go", "text": Cards.LINES.let_go, "link": true})
+	_open_talk(Talk.repeat_line(rules, order) if asked else Talk.order_line(rules, order), keys)
 
-func _open_order_card(overlay: bool) -> void:
-	if is_instance_valid(order_card): order_card.queue_free()
-	order_card = Cards.OrderCard.new(rules, order, size.x - 24.0)
-	order_card.tapped.connect(func(): _take_order() if step == "order" and not overlay else close_modal())
-	if overlay:
-		var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
-		veil.add_child(order_card)
-		order_card.position = Vector2(12, steps_view.position.y + 24)
-		_open_modal(veil)
-	else:
-		_hud.add_child(order_card)
-		order_card.position = Vector2(12, steps_view.position.y + 24)
-		order_card.resized.connect(func(): if bubble.visible: _place_bubble())
-	order_card.pivot_offset = Vector2(order_card.size.x * 0.3, 0)
-	order_card.scale = Vector2.ONE * 0.88
-	order_card.create_tween().tween_property(order_card, "scale", Vector2.ONE, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0) \
+## What? was answered for this order: here, or (a vague order) by the server.
+func _asked() -> bool:
+	return asked_shown or order.get("asked") == true
+
+## The customer's words under them on the counter (M-04 from their tail), over the foot of the counter, the tail up to
+## their head; a sheet's words (the verdict over the result card) above the sheet.
+func _open_talk(text: String, keys: Array) -> void:
+	_drop_talk()
+	talk = Cards.TalkCard.new(Talk.name_of(order), text, size.x - 24.0, keys)
+	talk.key_pressed.connect(_talk_key)
+	_hud.add_child(talk)
+	_place_talk()
+	talk.pivot_offset = Vector2(talk.tail_x, 0)
+	talk.scale = Vector2.ONE * 0.88
+	talk.create_tween().tween_property(talk, "scale", Vector2.ONE, UiTokens.MOTION_DURATION_MODERATE_MS / 1000.0) \
 		.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-## The order card on the counter goes (the order let go, settled, or shown another way).
-func _drop_order_card() -> void:
-	if is_instance_valid(order_card): order_card.queue_free()
-	order_card = null
+func _place_talk() -> void:
+	if not is_instance_valid(talk) or talk.get_parent() != _hud: return
+	var bottom := size.y - _safe(false) - 16.0
+	if _modal != null and _modal.has_meta("sheet_top"): bottom = float(_modal.get_meta("sheet_top")) - 12.0
+	talk.position = Vector2(12, bottom - talk.size.y)
+	talk.tail_x = _station_point(Vector2(0, 64 - 200)).x - talk.position.x
+	# Over a sheet too tall to leave room under the step dots, the words give way to it.
+	talk.visible = talk.position.y >= steps_view.position.y + 24.0 or not (_modal != null and _modal.has_meta("sheet_top"))
 
-## The ticket: the order card over the page (tap anywhere closes it; held, it shows while held).
-func show_order_card() -> void:
+func _drop_talk() -> void:
+	if is_instance_valid(talk): talk.queue_free()
+	talk = null
+
+func _talk_key(id: String) -> void:
+	match id:
+		"okay": _take_order()
+		"what": ask_again()
+		"let_go": ask_let_go(false, true)
+
+## What? (换一种说法): the order said again plainly, sauce first (T-03). A vague order tells the server first (`pizza_ask`:
+## its bonus is gone, C-434 §2.3); unheard, nothing changes.
+func ask_again() -> void:
+	if step != "order" or busy or order.is_empty() or _asked(): return
+	if order.get("vague") == true:
+		busy = true
+		var id := int(order.id)
+		var r := {}
+		for attempt in 2:
+			r = await send([{"type": "pizza_ask", "order_id": id}])
+			if not is_inside_tree(): return
+			if str(r.get("code", "")) != "VERSION_CONFLICT": break
+		busy = false
+		if not r.get("ok", false):
+			_toast_line(LINES.offline if lost(r) else LINES.failed)
+			return
+		if Shop.order_of(farm).get("id") == id: order = Shop.order_of(farm)
+	asked_shown = true
+	_show_order()
+
+## The ticket: the customer's words over the page (tap anywhere closes them; held, they show while held).
+func show_receipt() -> void:
 	if order.is_empty() or step == "order": return
 	close_modal()
-	_open_order_card(true)
+	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
+	var card := Cards.Receipt.new(Talk.name_of(order), Talk.receipt(rules, order, _asked(), twist_said), Art.number(order), size.x - 24.0)
+	card.tapped.connect(close_modal)
+	veil.add_child(card)
+	card.position = Vector2(12, steps_view.position.y + 24)
+	_open_modal(veil)
 
-## Take order: the stamp lands on the card, the card flies into the ticket, the bench comes (S01 → S02).
+## Okay!: the stamp lands on the words, they fly into the ticket, the bench comes (S01 → S02).
 func _take_order() -> void:
-	if step != "order" or busy: return
+	if step != "order" or busy or not is_instance_valid(talk): return
 	busy = true
 	set_tools([])
+	var card := talk
+	talk = null
+	for k in card.keys.values(): k.disabled = true
 	var stamp := TextureRect.new()
 	stamp.texture = Art.art("order_stamp")
 	stamp.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	stamp.size = Vector2(56, 56)
-	stamp.position = order_card.position + order_card.size - Vector2(72, 64)
+	stamp.position = card.position + card.size - Vector2(72, 64)
 	stamp.pivot_offset = stamp.size * 0.5
 	stamp.scale = Vector2.ONE * 1.3
 	stamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1021,14 +1084,12 @@ func _take_order() -> void:
 	var tw := create_tween()
 	tw.tween_property(stamp, "scale", Vector2.ONE, 0.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 	tw.tween_interval(0.15)
-	var card := order_card
 	tw.tween_callback(func(): stamp.queue_free())
 	tw.tween_property(card, "position", ticket.position, UiTokens.MOTION_DURATION_FLY_MS / 1000.0).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	tw.parallel().tween_property(card, "scale", Vector2.ONE * 0.12, UiTokens.MOTION_DURATION_FLY_MS / 1000.0)
 	await tw.finished
 	if not is_inside_tree(): return
 	card.queue_free()
-	order_card = null
 	ticket.number = Art.number(order)
 	UiMotion.land(ticket)
 	busy = false
@@ -1080,7 +1141,7 @@ func _build_trays() -> void:
 		_trays.remove_child(c)
 		c.queue_free()
 	var served := int(Shop.state_of(farm).get("served", 0))
-	_tray_list = Shop.trays(rules, order, Shop.open_toppings(Shop.raw_rules(), served))
+	_tray_list = Shop.bench(rules, order, Shop.raw_rules(), served)
 	for t: Dictionary in _tray_list:
 		var tray := Parts.Tray.new(t.kind, t.id)
 		var picked := t
@@ -1095,9 +1156,11 @@ func _build_trays() -> void:
 	_layout()
 
 ## Takes an ingredient up into the hand (what a tap on its tray or a drag out of it does).
-func pick_tool(kind: String, id: String) -> void:
+func pick_tool(kind: String, id: String, talk := true) -> void:
 	tool = {"kind": kind, "id": id}
 	_refresh_top()
+	# On from the sauce: a customer who changes their mind says so now (a drag out of a tray hears it once let go).
+	if talk and kind != "sauce": _twist_if_due()
 
 ## A tap on a tray: its ingredient up into the hand; tapped again, back into the tray.
 func _tray_tapped(t: Dictionary) -> void:
@@ -1116,6 +1179,38 @@ func _refresh_top() -> void:
 	bowl.full = work.dough == Shop.Work.BALL
 	set_tools([{"id": "bake", "art": Art.art("peel_button"), "text": LINES.bake, "disabled": not work.is_flat() or work.is_empty()}])
 	undo_key.modulate.a = 0.4 if work.actions.is_empty() else 1.0
+
+## The change of mind (the server's `twist`, C-434 §2.3: after the sauce) is due: not said yet, and the sauce is on (or the
+## order wants none); at the Bake peel always (V-1735: it counts whether or not the sauce went on).
+func _twist_due(baking := false) -> bool:
+	if twist_said or step != "top" or work == null or Talk.twist(order).is_empty(): return false
+	if baking: return true
+	var wants_sauce := Shop.HALVES.any(func(h): return Shop.want(order, h).sauce != null)
+	return not wants_sauce or Array(work.sauce_grid()).any(func(v): return int(v) != 0)
+
+## The customer calls it over from the counter: their words over the bench until Okay! (or a tap), then the ticket holds
+## them too. True when said now.
+func _twist_if_due(baking := false) -> bool:
+	if not _twist_due(baking): return false
+	twist_said = true
+	save_snapshot()
+	close_modal()
+	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
+	var card := Cards.TalkCard.new(Talk.name_of(order), Talk.twist_line(rules, order), size.x - 24.0,
+		[{"id": "okay", "text": Cards.LINES.okay}])
+	card.name = "TwistCard"
+	var heard := func():
+		close_modal()
+		UiMotion.land(ticket)
+	card.key_pressed.connect(func(_id): heard.call())
+	card.tapped.connect(heard)
+	veil.add_child(card)
+	card.position = Vector2(12, ticket.position.y + ticket.size.y + 14.0)
+	card.tail_x = ticket.position.x + ticket.size.x * 0.5 - 12.0
+	_open_modal(veil)
+	veil.set_meta("on_back", heard)
+	_buzz(20)
+	return true
 
 func _changed(stroke_only := false) -> void:
 	if stroke_only: _dough.show_paint()
@@ -1422,7 +1517,7 @@ func _drop_pizza_hold() -> void:
 ## finger, put down where it is let go; sauce or cheese spread along the way the finger goes over the dough.
 func _drag_from_tray(t: Dictionary, at: Vector2) -> void:
 	if step != "top" or paused: return
-	if tool.get("kind") != t.kind or tool.get("id") != t.id: pick_tool(str(t.kind), str(t.id))
+	if tool.get("kind") != t.kind or tool.get("id") != t.id: pick_tool(str(t.kind), str(t.id), false)
 	if t.kind in ["sauce", "cheese"]:
 		if _ghost == null: _ghost_start(Art.tool_art(str(t.kind), str(t.id)), at)
 		if work == null or not work.is_flat():
@@ -1447,6 +1542,7 @@ func _drop_from_tray(t: Dictionary, at: Vector2) -> void:
 	_ghost_end()
 	if step == "top" and t.kind in ["topping", "season"] and work != null and work.is_flat() and on_dough(at):
 		_put(str(t.kind), str(t.id), at)
+	if step == "top" and t.kind != "sauce": _twist_if_due()
 
 ## What is under the finger, lifted off the bench (its shadow under it): an ingredient, a piece, a tool, or (`ball`) the
 ## dough out of its bowl.
@@ -1513,7 +1609,7 @@ func _tool_pressed(id: String) -> void:
 		"take": _take_order()
 		"tool": pass
 		"bake":
-			if step == "top": _to_oven()
+			if step == "top" and not _twist_if_due(true): _to_oven()
 			elif step == "bake": start_bake()
 		"slice": _to_cut()
 		"box_it":
@@ -1681,20 +1777,21 @@ func _show_cut() -> void:
 	for tray: Parts.Tray in _trays.get_children():
 		tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_rest_cutter(true)
-	goal = Parts.SliceGoal.new(Shop.slices_text(Shop.slices_wanted(order)), Shop.each_side_text(order), Shop.slices_wanted(order))
+	goal = Parts.SliceGoal.new()
 	_hud.add_child(goal)
 	undo_key.visible = true
 	_refresh_cut()
 	save_snapshot()
 	_layout()
 
-## The cuts on the pizza, the goal's count, Box it up (recommended at the order's slices, not before the first cut).
+## The cuts on the pizza, the slices they make, Box it up (from the first cut; nothing says whether the slices are the
+## order's, T-05).
 func _refresh_cut() -> void:
 	if step != "cut": return
 	var have := Shop.slices_of(cuts)
-	_dough.set_cuts(cuts, Shop.guide_lines(order))
+	_dough.set_cuts(cuts, [])
 	if is_instance_valid(goal): goal.count = have
-	set_tools([_next_tool("cut", have == Shop.slices_wanted(order), cuts.is_empty())])
+	set_tools([_next_tool("cut", not cuts.is_empty(), cuts.is_empty())])
 	undo_key.modulate.a = 0.4 if cuts.is_empty() else 1.0
 
 ## The cutter lying by the board (the art's ToolSocket, beside the pizza), or taken up by the finger.
@@ -1822,9 +1919,7 @@ func _show_box() -> void:
 	if wax != null: wax.visible = sealed
 	_dough.position = Vector2.ZERO if sealed else _pizza_rest()
 	_dough.scale = Vector2.ONE if sealed else Vector2.ONE * PIZZA_REST_SCALE
-	var have := Shop.slices_of(cuts)
-	var want := Shop.slices_wanted(order)
-	box_card = Parts.BoxCard.new(have == want, LINES.box_slices % [have, want])
+	box_card = Parts.BoxCard.new(Shop.slices_text(Shop.slices_of(cuts)))
 	_hud.add_child(box_card)
 	_drag_arrow = Parts.DragArrow.new()
 	_hud.add_child(_drag_arrow)
@@ -2141,7 +2236,8 @@ func _notice(text: String, refund: int) -> void:
 	_open_sheet(card, false)
 
 # ---------------------------------------------------------------- the result (S07)
-## The server's settlement: the customer's reaction and line, the result card (with the pizza's name `dish`), the coins
+## The server's settlement: the customer reacts and says what they think (SEN-C-480: by the tier and the part the server
+## marked lowest), then (a tap on their words, or VERDICT_S) the result card (with the pizza's name `dish`) and the coins
 ## into their capsule; then the customer walks out and the shift goes on by itself.
 func show_result(last: Dictionary, dish := "") -> void:
 	step = "result"
@@ -2149,9 +2245,23 @@ func show_result(last: Dictionary, dish := "") -> void:
 	set_tools([])
 	var tier := str(last.get("tier", "okay"))
 	customer.react(tier)
-	_say(LINES.react.get(tier, ""))
+	bubble.visible = false
 	if is_instance_valid(_box): _box.visible = false
 	ticket.visible = false
+	verdict = last
+	verdict_dish = dish
+	_open_talk(Talk.verdict_line(last, order), [])
+	talk.tapped.connect(show_result_card)
+	var turn := _next_turn()
+	await get_tree().create_timer(verdict_s).timeout
+	if await _unpaused(turn): show_result_card()
+
+## The result card under the customer's words (once), then the shift goes on (`_advance`).
+func show_result_card() -> void:
+	if verdict.is_empty() or step != "result": return
+	var last := verdict
+	var dish := verdict_dish
+	verdict = {}
 	var coins := int(farm.get("coins", 0))
 	_coins.text = str(coins - int(last.get("coins", 0)))
 	_coins.visible = true
@@ -2278,10 +2388,11 @@ func ask_restart() -> void:
 ## Let customer go (C-435 §8.1; SEN-Q-763: no Energy back, the customer counts in the shift): asked first (PM's copy on
 ## C-439#15: no line about the Energy), then `pizza_drop`; the customer walks out and the shift goes on (the next
 ## customer, or the summary after the last; Open shop for an order from before the shifts). Cancel goes back to where it
-## was asked (the pause layer, or the continue card).
-func ask_let_go(from_pause := true) -> void:
+## was asked (the pause layer, the continue card, or the customer's words at the counter).
+func ask_let_go(from_pause := true, at_counter := false) -> void:
 	_ask(LINES.let_go_ask, "", LINES.let_go_yes, LINES.cancel, func(yes: bool):
 		if yes: _let_go()
+		elif at_counter: pass
 		elif from_pause:
 			paused = false
 			open_pause()
@@ -2290,12 +2401,15 @@ func ask_let_go(from_pause := true) -> void:
 func _let_go() -> void:
 	if busy or order.is_empty(): return
 	busy = true
+	# The customer's words go at once (V-1741: not lit up again while the request is out).
+	if is_instance_valid(talk): talk.visible = false
 	var id := int(order.id)
 	var r := await send([{"type": "pizza_drop", "order_id": id}])
 	if not is_inside_tree(): return
 	busy = false
 	var ended := Shop.settled(farm, id)
 	if ended.is_empty() and not r.get("ok", false):
+		_place_talk()
 		_toast_line(LINES.offline if lost(r) else LINES.failed)
 		paused = false
 		open_pause()
@@ -2363,7 +2477,7 @@ func leave() -> void:
 
 ## An order kept on the server (and maybe a pizza on the device): S09b over the counter, Continue or Let customer go.
 func _show_resume(snap: Dictionary) -> void:
-	_drop_order_card()
+	_drop_talk()
 	_clear_extras()
 	bubble.visible = false
 	step = "counter"
@@ -2438,7 +2552,7 @@ func _open_modal(c: Control) -> void:
 	if c is ColorRect:
 		(c as ColorRect).gui_input.connect(func(e: InputEvent):
 			if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed \
-					and c.get_child_count() > 0 and c.get_child(0) is Cards.OrderCard:
+					and c.get_child_count() > 0 and c.get_child(0) is Cards.Receipt:
 				close_modal())
 
 ## A sheet on the safe bottom (S07, S08, refusals), from below (M-04); `scrim` dims the scene a little (S07's 0.40).
@@ -2451,6 +2565,8 @@ func _open_sheet(card: Control, scrim: bool) -> void:
 		var veil := _scrim(Color(UiTokens.COLOR_SCRIM, 0.4))
 		veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		holder.add_child(veil)
+	# Unseen until it is laid out and rises from the foot (V-1741: not a frame drawn at the top over the customer).
+	card.modulate.a = 0.0
 	holder.add_child(card)
 	_open_modal(holder)
 	if card.has_meta("on_back"): holder.set_meta("on_back", card.get_meta("on_back"))
@@ -2462,6 +2578,7 @@ func _open_sheet(card: Control, scrim: bool) -> void:
 	var rest := Vector2(12, size.y - _safe(false) - 12 - h)
 	holder.set_meta("sheet_top", rest.y)
 	if bubble.visible: _place_bubble()
+	_place_talk()
 	card.position = rest + Vector2(0, 80)
 	card.modulate.a = 0.0
 	var tw := card.create_tween()
@@ -2475,9 +2592,9 @@ func close_modal() -> void:
 	_modal = null
 	if m is UiModalPanel: (m as UiModalPanel).close()
 	else: m.queue_free()
-	if is_instance_valid(order_card) and not order_card.is_inside_tree(): order_card = null
 	# A sheet that held the line down lets it back to the customer's head (SEN-C-447).
 	if bubble.visible: _place_bubble()
+	_place_talk()
 
 ## A yes / no question over the modal scrim (Start over, Let customer go, Clear this step).
 func _ask(question: String, detail: String, yes: String, no: String, done: Callable, danger := true) -> void:

@@ -99,7 +99,7 @@ func _run() -> void:
 	root.add_child(page)
 	await _wait(0.8)
 	await page.open_shop()
-	while not (page.step == "order" and page.tools.has("take")): await process_frame
+	while not (page.step == "order" and page.talk != null): await process_frame
 	await page._take_order()
 	await _wait(0.6)
 	await _shot("01_bench_ball_in_bowl")

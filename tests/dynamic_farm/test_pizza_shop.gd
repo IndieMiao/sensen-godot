@@ -2,10 +2,10 @@ extends SceneTree
 ## C-439 / C-440: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The
 ## rules as the client reads them (SEN-Q-697's numbers from dynamic_farm.json, slicing and boxing on), the 36 cells as
 ## SEN-C-437 defines them, the paint and pieces adding up to the grids and points the server takes (undo and a snapshot
-## round trip give the same), the order worded for the card, the trays, SEN-C-481's piece counts (every piece once, by
-## its half; T-01), the dough's states and the strokes' ways (GEN-003, GEN-004), the guide lines and a
-## swipe read as a cut the way the server counts cuts, the submission's shape and timings, and reading a settled order
-## back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
+## round trip give the same), the trays on the bench (SEN-C-480: every one the player has, not the order's), SEN-C-481's
+## piece counts (every piece once, by its half; T-01), the dough's states and the strokes' ways (GEN-003, GEN-004), the
+## lines a cut snaps onto and a swipe read as a cut the way the server counts cuts, the submission's shape and timings,
+## and reading a settled order back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
 ## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save. SEN-C-479: the
 ## shift's summary read from the save (a customer whose order ran out added from `pizza.last`, C-478#24).
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
@@ -91,9 +91,9 @@ func _run() -> void:
 	var i0 := w.place("pepperoni", -0.4, 0.3, 10.0)
 	w.place("pepperoni", -0.5, -0.2)
 	w.place("pepperoni", 0.03, 0.5)
-	_check(Shop.count_on(w.pieces, "pepperoni", "L") == 3 and Shop.count_on(w.pieces, "pepperoni", "R") == 1, "pieces count per half, the one on the line on both")
+	_check(_count(w, "pepperoni", "L") == 3 and _count(w, "pepperoni", "R") == 1, "pieces count per half, the one on the line on both")
 	w.move(i0, 0.6, 0.1)
-	_check(Shop.count_on(w.pieces, "pepperoni", "L") == 2 and Shop.count_on(w.pieces, "pepperoni", "R") == 2, "a piece dragged across moves halves")
+	_check(_count(w, "pepperoni", "L") == 2 and _count(w, "pepperoni", "R") == 2, "a piece dragged across moves halves")
 	w.remove(i0)
 	_check(w.pieces.size() == 2 and w.points("top").size() == 2, "a piece dragged off the dough is gone")
 	w.undo()
@@ -104,24 +104,10 @@ func _run() -> void:
 	w.clear()
 	_check(w.is_empty() and w.actions.is_empty(), "Clear empties the step")
 
-	# The order card's words.
-	var lines := Shop.half_lines(r, HALF_HALF)
-	_check(Shop.title(HALF_HALF) == "Half & Half" and lines.size() == 2 and lines[0].text == "Cheese + pepperoni"
-		and lines[1].text == "Sauce only" and lines[0].half == "L", "the concept's order: Half & Half, Cheese + pepperoni / Sauce only")
-	var whole := HALF_HALF.duplicate(true)
-	whole.split = false
-	whole.halves.R = whole.halves.L.duplicate(true)
-	whole.halves.L.toppings = {"mushroom": "few"}
-	whole.halves.L.cheese = false
-	whole.halves.L.sauce = "cream"
-	_check(Shop.half_lines(r, whole).size() == 1 and Shop.half_lines(r, whole)[0].text == "Cream sauce + a few mushrooms + no cheese"
-		and Shop.title(whole) == "Classic", "a whole pizza: one line, the cream, the amount and the missing cheese said")
-	_check(Shop.bakes_text(1) == "1 bake" and Shop.bakes_text(2) == "2 bakes", "the bakes chip")
-	_check(Shop.slices_text(Shop.slices_wanted(HALF_HALF)) == "6 slices" and Shop.each_side_text(HALF_HALF) == "3 on each side"
-		and Shop.each_side_text(whole) == "", "the slices chip and goal: 6 slices, 3 on each side for half and half only")
-	var picky := HALF_HALF.duplicate(true)
-	picky.personality = "picky"
-	_check(Shop.personality_tag(picky) == "Picky" and Shop.personality_tag(HALF_HALF) == "", "Picky shows; easygoing has no tag")
+	# The order (SEN-C-480: the customer says it, pizza_talk.gd; test_pizza_talk.gd).
+	_check(Shop.slices_text(Shop.slices_wanted(HALF_HALF)) == "6 slices" and Shop.slices_text(1) == "1 slice", "the slices said as a count")
+	_check(Shop.dish_name(HALF_HALF.merged({"name": "Pepperoni / Margherita"})) == "Pepperoni / Margherita" and Shop.dish_name(HALF_HALF) == "",
+		"the dish's name from the order (SEN-C-478); none on an order from before")
 	var hurry := HALF_HALF.duplicate(true)
 	hurry.personality = "hurry"
 	_check(Shop.patience_ms(r, hurry) == 75000 and Shop.patience_ms(r, HALF_HALF) == 0, "only the hurried customer's patience runs")
@@ -129,29 +115,27 @@ func _run() -> void:
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
 
-	# Trays.
-	var open := Shop.open_toppings(Shop.raw_rules(), 0)
-	_check(open == ["pepperoni", "mushroom", "corn"] and Shop.open_toppings(Shop.raw_rules(), 10).has("pepper"), "the novice band's toppings")
-	var trays := Shop.trays(r, HALF_HALF, open)
-	_check(trays.size() == 5 and trays[0] == {"kind": "sauce", "id": "tomato"} and trays[1].kind == "cheese" and trays[2] == {"kind": "topping", "id": "pepperoni"}
-		and trays.slice(3).all(func(t): return t.kind == "topping" and t.id != "pepperoni"), "trays: sauce, cheese, the order's topping, two others")
-	# SEN-C-449: what the order asks for is never left out; the decoys stop at six trays (C-435 §3.1).
-	var veteran := Shop.open_toppings(Shop.raw_rules(), 50)
-	var most := Shop.trays(r, MOST_TRAYS, veteran)
-	var asked := Shop.needed(r, MOST_TRAYS)
-	_check(asked.size() == 11 and most.size() == 11 and asked.all(func(n): return most.has(n)) and most[0] == {"kind": "sauce", "id": "tomato"},
-		"a veteran's order asking for 11 trays (the rules' most): all 11 there, no decoy")
-	var whole_most := MOST_TRAYS.duplicate(true)
-	whole_most.split = false
-	whole_most.halves.R = whole_most.halves.L.duplicate(true)
-	var eight := Shop.trays(r, whole_most, Shop.open_toppings(Shop.raw_rules(), 10))
-	_check(eight.size() == 8 and eight[6] == {"kind": "season", "id": "chili"} and eight[7] == {"kind": "season", "id": "herbs"},
-		"a whole pizza asking for cream, three toppings and both seasonings: 8 trays, the herbs no longer cut at the seventh")
-	var three := HALF_HALF.duplicate(true)
-	three.halves.L.toppings = {"pepperoni": "normal", "mushroom": "few", "corn": "lots"}
-	var six := Shop.trays(r, three, veteran)
-	_check(six.size() == 6 and six.slice(5).all(func(t): return t.kind == "topping" and not t.id in ["pepperoni", "mushroom", "corn"]),
-		"five trays asked for: one decoy, six in all")
+	# The trays on the bench (SEN-C-480, GEN-008): every one the player's band has, in the rules' order, whatever the order.
+	var raw := Shop.raw_rules()
+	_check(Shop.open_of(raw, "toppings", 0) == ["pepperoni", "mushroom", "corn"] and Shop.open_of(raw, "sauces", 0) == ["tomato"]
+		and Shop.open_of(raw, "seasonings", 0).is_empty() and Shop.open_of(raw, "toppings", 10).has("pepper")
+		and Shop.open_of(raw, "sauces", 10) == ["tomato", "cream"], "the novice band's sauce and toppings; the skilled band's more")
+	var trays := Shop.bench(r, HALF_HALF, raw, 0)
+	_check(trays == [{"kind": "sauce", "id": "tomato"}, {"kind": "cheese", "id": "mozzarella"}, {"kind": "topping", "id": "pepperoni"},
+		{"kind": "topping", "id": "mushroom"}, {"kind": "topping", "id": "corn"}], "a novice's bench: the sauce, the cheese, the three toppings")
+	var plain := HALF_HALF.duplicate(true)
+	plain.halves.L.toppings = {}
+	_check(Shop.bench(r, plain, raw, 0) == trays, "the same bench whatever the order asks for: nothing told by which trays are there")
+	var skilled := Shop.bench(r, HALF_HALF, raw, 10)
+	_check(skilled.size() == 11 and skilled[1] == {"kind": "sauce", "id": "cream"} and skilled[2].kind == "cheese"
+		and skilled.slice(-2) == [{"kind": "season", "id": "chili"}, {"kind": "season", "id": "herbs"}], "a skilled player's bench: 11 trays")
+	# SEN-C-449: a veteran's bench has every tray, the 11 the largest order asks for among them.
+	var most := Shop.bench(r, MOST_TRAYS, raw, 50)
+	var wanted := most.filter(func(t): return Shop.asks(MOST_TRAYS, t.kind, t.id))
+	_check(most.size() == 13 and wanted.size() == 11 and most[0] == {"kind": "sauce", "id": "tomato"}, "a veteran's bench: 13 trays, the order's 11 among them")
+	var early := HALF_HALF.duplicate(true)
+	early.halves.R.sauce = "cream"
+	_check(Shop.bench(r, early, raw, 0).has({"kind": "sauce", "id": "cream"}), "what an order asks for is there even before its band")
 	# SEN-C-481 (T-01, GEN-009): what is on the dough is counted piece by piece, the same for every topping and seasoning,
 	# never held at an amount; taken off, the piece and its half count one fewer.
 	var counted := Work.new(2)
@@ -216,8 +200,12 @@ func _run() -> void:
 	back_again.end_stroke()
 	_check(back_again.sauce_grid() == ga and back_again.sauce_raster(1) == across.sauce_raster(1)
 		and way_of.call(back_again, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01, "a stroke the other way along the same line is the same paint, the same streaks")
+	var work := Work.new(2)
+	_brush(work, "sauce", 1, "")
+	_brush(work, "cheese", 0, "L")
+	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
 
-	# Slicing (C-440): the guide lines, swipes read as cuts, cuts counted as the server counts them.
+	# Slicing (C-440): the lines a cut snaps onto, swipes read as cuts, cuts counted as the server counts them.
 	_check(Shop.guide_lines(HALF_HALF) == [90.0, 150.0, 30.0] and Shop.guide_lines({"slices": 4}) == [90.0, 0.0]
 		and Shop.guide_lines({"slices": 8}) == [90.0, 135.0, 0.0, 45.0], "guide lines: as many as half the slices, one along the halves' divide")
 	_check(Shop.distinct_cuts([0, 1, 2, 60, 120, 179]) == [0.0, 60.0, 120.0] and Shop.slices_of([90, 30, 150]) == 6
@@ -233,11 +221,6 @@ func _run() -> void:
 		and not Shop.can_cut([0, 22, 45, 67, 90, 112, 135, 157], 10.0), "a new cut is a new line, at most 8")
 
 	# The submission and the save.
-	var work := Work.new(2)
-	_brush(work, "sauce", 1, "")
-	_brush(work, "cheese", 0, "L")
-	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
-	_brush(work, "cheese", 0, "R")
 	var sub := Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000)
 	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
 		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bakes == [[5000, 9150], [9300, 13450]]
@@ -285,3 +268,7 @@ func _run() -> void:
 	_check(Shop.shift_summary(ran_out).results.size() == 2, "a shop closed by leaving: only those who were served or let go")
 	print("PIZZA_SHOP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## How many of one topping count on half h.
+static func _count(w: Work, id: String, h: String) -> int:
+	return w.pieces.filter(func(p): return p.id == id and Work.halves_at(float(p.x)).has(h)).size()

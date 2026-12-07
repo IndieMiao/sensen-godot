@@ -1,11 +1,10 @@
 extends RefCounted
 ## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§6), drawn with the UI v3 tokens over SEN-C-441's
 ## art: the bench objects that act as buttons (Tool), the ingredient trays (Tray), the dough bowl and the bin (DoughBowl,
-## Bin; SEN-C-481), the order ticket (Ticket), the step dots (Steps), the speech bubble (Bubble), the heat gauge and bake
-## stamps (Heat), the cutting goal and the box's card (SliceGoal, BoxCard; SEN-C-440), the arrow to drag along
-## (DragArrow), a cut's line (Trail), the
-## offline mark (Offline) and the small pizza drawn from an order (Preview). Each is plain Control code; the page lays
-## them out.
+## Bin; SEN-C-481), the order ticket (Ticket), the step dots (Steps), the waiting bubble (Bubble), the heat gauge and bake
+## stamps (Heat), the slices cut and the box's card (SliceGoal, BoxCard; SEN-C-440), the arrow to drag along (DragArrow),
+## a cut's line (Trail) and the offline mark (Offline). None of them shows what the order asks for (SEN-C-480, GEN-008,
+## T-05): the customer says it. Each is plain Control code; the page lays them out.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
@@ -271,8 +270,8 @@ class Bin extends Control:
 		draw_texture_rect(GLYPH, Rect2(c - Vector2(g, g) * 0.5, Vector2(g, g)), false, Color.WHITE)
 
 ## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
-## order. A tap opens the order card, a hold shows it while held (`peek` true / false). A hurried customer's patience
-## runs along its foot (O-7).
+## order. A tap opens the customer's words (SEN-C-480), a hold shows them while held (`peek` true / false). A hurried
+## customer's patience runs along its foot (O-7).
 class Ticket extends Control:
 	signal opened
 	signal peek(on: bool)
@@ -328,7 +327,8 @@ class Steps extends Control:
 			elif i == current: draw_circle(c, 4.0, UiTokens.COLOR_ACTION_PRIMARY)
 			else: draw_arc(c, 2.5, 0, TAU, 16, Color(1, 1, 1, 0.6), 1.5, true)
 
-## A speech bubble over the customer (world/bubble): one line, or the waiting `…` with its dots taking turns (C-W1).
+## A bubble over the customer (world/bubble) while the server settles: the waiting `…` with its dots taking turns (C-W1),
+## or one short line.
 class Bubble extends Control:
 	var text := "": set = set_text
 	var waiting := false: set = set_waiting
@@ -428,17 +428,14 @@ class Heat extends Control:
 				draw_string(f, c + Vector2(-f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x * 0.5, 7), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color.WHITE)
 				if i < done: Art.tick(self, c + Vector2(13, 13), 7.0, UiTokens.COLOR_ACTION_PRIMARY)
 
-## The cutting board's goal (C-435 §5, S04; SEN-C-440): the paper card with the cutter, the slices the order wants
-## (`6 slices`, a half and half order's `3 on each side` under it), and below it the count so far (`2 / 6`): dark glass
-## while short, lime with a tick when right, orange when cut past it.
+## The slices cut so far on the cutting board (C-435 §5, S04; SEN-C-440): the paper card with the cutter and the count
+## (`4 slices`). It says nothing of the order's slices (SEN-C-480, T-05: no target count; the customer said it).
 class SliceGoal extends Control:
-	var want := 6
 	var count := 0: set = set_count
 	var _card: PanelContainer
-	var _pill: Control
-	func _init(title: String, each_side: String, want_: int) -> void:
+	var _label: Label
+	func _init() -> void:
 		name = "SliceGoal"
-		want = want_
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_card = PanelContainer.new()
 		_card.name = "Card"
@@ -446,7 +443,6 @@ class SliceGoal extends Control:
 		var b := Art.paper()
 		b.set_content_margin_all(10)
 		b.content_margin_right = 16
-		b.content_margin_bottom = 14
 		_card.add_theme_stylebox_override(&"panel", b)
 		add_child(_card)
 		var row := HBoxContainer.new()
@@ -456,55 +452,32 @@ class SliceGoal extends Control:
 		var icon := UiKit.icon(Art.art("cutter"), 32)
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(icon)
-		var col := VBoxContainer.new()
-		col.add_theme_constant_override(&"separation", 0)
-		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_child(col)
-		var t := UiKit.label(title, UiTokens.STYLE_TYPE_TITLE)
-		t.name = "Title"
-		col.add_child(t)
-		if each_side != "":
-			var c := UiKit.label(each_side, UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_SECONDARY)
-			c.name = "EachSide"
-			col.add_child(c)
-		_pill = Control.new()
-		_pill.name = "Count"
-		_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_pill.draw.connect(_draw_pill)
-		add_child(_pill)
-		_fit.call_deferred()
+		_label = UiKit.label(text(), UiTokens.STYLE_TYPE_TITLE)
+		_label.name = "Title"
+		_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(_label)
+		_fit()
 	func set_count(v: int) -> void:
 		count = v
-		if _pill != null: _fit()
+		if _label != null:
+			_label.text = text()
+			_fit()
 	## The count's words (only numbers, C-440#9).
-	func text() -> String: return "%d / %d" % [count, want]
+	func text() -> String: return Shop.slices_text(count)
 	func _fit() -> void:
 		_card.reset_size()
 		_card.size = _card.get_combined_minimum_size()
-		var f := UiKit.font(&"extrabold")
-		var w := f.get_string_size(text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 24.0 + (18.0 if count == want else 0.0)
-		_pill.size = Vector2(w, 24)
-		_pill.position = Vector2(14, _card.size.y - 10)
-		custom_minimum_size = Vector2(_card.size.x, _pill.position.y + _pill.size.y)
+		custom_minimum_size = _card.size
 		size = custom_minimum_size
-		_pill.queue_redraw()
-	func _draw_pill() -> void:
-		var right := count == want
-		var bg := UiTokens.COLOR_ACTION_PRIMARY if right else Art.OFF if count > want else UiTokens.COLOR_GLASS_FILL_STRONG
-		_pill.draw_style_box(UiStyleBox.make(bg, 12.0), Rect2(Vector2.ZERO, _pill.size))
-		var f := UiKit.font(&"extrabold")
-		_pill.draw_string(f, Vector2(12, 17), text(), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color.WHITE)
-		if right: Art.tick(_pill, Vector2(_pill.size.x - 15, 12), 7.0, UiTokens.COLOR_STATUS_READY)
 
-## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box and `6 / 6 slices`; with the slices short of or
-## past the order the warm orange face and the `!` instead of the tick (not a stop). C-482: no seal, so no `Ready to
-## seal` under it.
+## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box and `6 slices`. One look whatever the slices
+## (SEN-C-480, T-05: it does not say whether they are the order's). C-482: no seal, so no `Ready to seal` under it.
 class BoxCard extends PanelContainer:
-	func _init(right: bool, slices_text: String) -> void:
+	func _init(slices_text: String) -> void:
 		name = "BoxCard"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT if right else Color("FBE3D6"), UiTokens.RADIUS_CELL,
-			UiTokens.COLOR_ACTION_PRIMARY if right else Art.OFF, 1.5).with_margins(12, 8, 18, 8)
+		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiTokens.COLOR_ACTION_PRIMARY, 1.5) \
+			.with_margins(12, 8, 18, 8)
 		add_theme_stylebox_override(&"panel", b)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override(&"separation", 10)
@@ -516,11 +489,9 @@ class BoxCard extends PanelContainer:
 		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mark.draw.connect(func():
 			var box := Art.art("handoff_box")
-			if box != null: mark.draw_texture_rect(box, Rect2(Vector2(0, 4), Vector2(36, 36)), false)
-			if right: Art.tick(mark, Vector2(32, 32), 8.0, UiTokens.COLOR_STATUS_READY)
-			else: Art.bang(mark, Vector2(32, 32), 8.0))
+			if box != null: mark.draw_texture_rect(box, Rect2(Vector2(0, 4), Vector2(36, 36)), false))
 		row.add_child(mark)
-		var l := UiKit.label(slices_text, UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_STATUS_READY if right else Color("A4472B"))
+		var l := UiKit.label(slices_text, UiTokens.STYLE_TYPE_HEADLINE, UiTokens.COLOR_STATUS_READY)
 		l.name = "Slices"
 		l.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		row.add_child(l)
@@ -592,63 +563,3 @@ class Offline extends Control:
 		draw_circle(c, 10.0, UiTokens.COLOR_GLASS_FILL)
 		Art.cloud(self, c, 6.0, Color.WHITE)
 		draw_line(c + Vector2(-6, -6), c + Vector2(6, 6), Color.WHITE, 1.6, true)
-
-## A small pizza drawn from the order (O-2): the baked dough, each half's sauce and cheese and a few of its toppings, the
-## halves split by a dashed white line.
-class Preview extends Control:
-	var order := {}
-	func _init(order_: Dictionary, side := 88.0) -> void:
-		order = order_
-		name = "Preview"
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(side, side)
-		clip_contents = false
-		_build.call_deferred()
-	func _build() -> void:
-		var side := custom_minimum_size.x
-		var dough := _pic(Art.art("dough_baked"), Vector2.ZERO, side)
-		add_child(dough)
-		var split := Shop.split(order)
-		for h in Shop.HALVES:
-			var w := Shop.want(order, h)
-			var half := Control.new()
-			half.clip_contents = true
-			half.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			half.position = Vector2(0 if h == "L" else side * 0.5, 0)
-			half.size = Vector2(side * 0.5, side)
-			add_child(half)
-			var off := Vector2(0 if h == "L" else -side * 0.5, 0)
-			var inner := side * 0.9 / 0.84 * 0.92
-			var at := off + Vector2((side - inner) * 0.5, (side - inner) * 0.5)
-			if w.sauce != null: half.add_child(_pic(Art.art("cream_layer" if str(w.sauce) == "cream" else "tomato_layer"), at, inner))
-			if w.cheese: half.add_child(_pic(Art.art("cheese_baked"), at, inner))
-			var spots := [Vector2(-0.45, 0.35), Vector2(-0.5, -0.25), Vector2(-0.2, 0.0), Vector2(-0.25, -0.55), Vector2(-0.2, 0.55)]
-			var k := 0
-			for id in w.toppings:
-				for j in (3 if split else 2):
-					if k >= spots.size(): break
-					var p: Vector2 = spots[k]
-					if h == "R": p.x = -p.x
-					var piece := _pic(Art.art(str(id)), off + Vector2(side * 0.5, side * 0.5) + p * side * 0.42 - Vector2(side, side) * 0.09, side * 0.18)
-					half.add_child(piece)
-					k += 1
-		if split:
-			var line := _Dash.new()
-			line.size = Vector2(side, side)
-			add_child(line)
-	func _pic(tex: Texture2D, at: Vector2, side: float) -> TextureRect:
-		var t := TextureRect.new()
-		t.texture = tex
-		t.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		t.position = at
-		t.size = Vector2(side, side)
-		return t
-	class _Dash extends Control:
-		func _ready() -> void: mouse_filter = Control.MOUSE_FILTER_IGNORE
-		func _draw() -> void:
-			var y := size.y * 0.08
-			while y < size.y * 0.92:
-				draw_line(Vector2(size.x * 0.5, y), Vector2(size.x * 0.5, minf(y + 5.0, size.y * 0.92)), Color.WHITE, 2.0)
-				y += 8.0
