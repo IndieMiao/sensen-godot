@@ -54,30 +54,21 @@ uniform int mode = 0;
 uniform vec4 thin_color : source_color = vec4(0.85, 0.35, 0.23, 1.0);
 uniform vec4 body_color : source_color = vec4(0.73, 0.18, 0.1, 1.0);
 uniform vec4 deep_color : source_color = vec4(0.5, 0.1, 0.06, 1.0);
-uniform float grain = 26.0;
+// A tiling noise picture (noise_texture()): every wobble and streak is read from it, never worked out per pixel from
+// large numbers (a hash like that turned to contour lines on a phone GPU's lower precision, SEN-C-481 W-1740).
+uniform sampler2D noise : filter_linear_mipmap, repeat_enable;
+// The edge's noise, in the noise picture's repeats across the dough (the picture has 64 bumps across).
+uniform float grain = 0.4;
 uniform float seed = 0.0;
 varying vec2 local;
 varying vec4 tint;
 void vertex() { local = VERTEX; tint = COLOR; }
-float hash(vec2 p) {
-	p = 50.0 * fract(p * 0.3183099 + vec2(0.71, 0.113));
-	return fract(p.x * p.y * (p.x + p.y));
-}
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-}
-float fbm(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
-	return v;
+float fbm(highp vec2 p) {
+	return texture(noise, p).r * 0.62 + texture(noise, p * 2.13 + vec2(0.37, 0.71)).r * 0.38;
 }
 void fragment() {
-	vec2 p = vec2(local.x * cos(turn) - local.y * sin(turn), local.x * sin(turn) + local.y * cos(turn));
-	vec2 uv = p / tex_size * span + 0.5;
+	highp vec2 p = vec2(local.x * cos(turn) - local.y * sin(turn), local.x * sin(turn) + local.y * cos(turn));
+	highp vec2 uv = p / tex_size * span + 0.5;
 	vec4 m = texture(mask, uv);
 	float edge = painted + (fbm(uv * grain + seed) - 0.5) * 2.0 * ragged;
 	float shown = smoothstep(edge - 0.04, edge + 0.04, m.r);
@@ -89,15 +80,17 @@ void fragment() {
 		vec2 way2 = m.gb * 2.0 - 1.0;
 		float a = 0.5 * atan(way2.y, way2.x);
 		vec2 along = vec2(cos(a), sin(a));
-		vec2 across = vec2(-along.y, along.x);
-		// Streaks: noise long along the stroke, fine across it; blotches where it lies thicker or thinner.
-		float streak = fbm(vec2(dot(uv, along) * 6.0, dot(uv, across) * 58.0) + seed * 3.1);
-		float blot = fbm(uv * 7.0 + seed * 1.7);
+		// Streaks: fine noise smeared along the way the stroke went here (a few reads stepping along it, so a curved
+		// stroke's streaks curve with it); blotches where it lies thicker or thinner.
+		float streak = 0.0;
+		for (int k = -3; k <= 3; k++) streak += texture(noise, (uv + along * float(k) * 0.016) * 0.9 + seed * 0.31).r;
+		streak = clamp(0.5 + (streak / 7.0 - 0.5) * 2.0, 0.0, 1.0);
+		float blot = fbm(uv * 0.11 + seed * 0.17);
 		float thick = clamp((m.r - edge) / 0.3, 0.0, 1.0) * mix(0.55, 1.0, smoothstep(0.25, 0.65, blot));
 		vec3 c = mix(thin_color.rgb, body_color.rgb, smoothstep(0.05, 0.7, thick));
 		c = mix(c, deep_color.rgb, clamp((streak - 0.42) * 2.2, 0.0, 1.0) * 0.75 * thick);
 		c = mix(c, thin_color.rgb, clamp((0.38 - streak) * 2.5, 0.0, 1.0) * 0.6);
-		c += vec3(1.0, 0.92, 0.85) * pow(clamp(streak * 1.15, 0.0, 1.0), 6.0) * 0.55 * thick;
+		c += vec3(1.0, 0.92, 0.85) * pow(clamp(streak * 1.1, 0.0, 1.0), 6.0) * 0.28 * thick;
 		COLOR = vec4(c * tint.rgb, shown * mix(0.55, 0.96, thick) * tint.a);
 	}
 }
@@ -144,7 +137,7 @@ func _init(sauce_kinds := 1) -> void:
 	add_child(lit)
 	for code in sauce_kinds:
 		var look: Array = SAUCE_LOOKS["tomato" if code == 0 else "cream"]
-		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)], 0, SAUCE_RAGGED, code * 17.0)
+		var s := _layer(["tomato_layer", "cream_layer"][mini(code, 1)], 0, SAUCE_RAGGED, code * 0.37)
 		s.name = "Sauce%d" % (code + 1)
 		var m := s.material as ShaderMaterial
 		m.set_shader_parameter("thin_color", look[0])
@@ -153,9 +146,9 @@ func _init(sauce_kinds := 1) -> void:
 		_sauce.append(s)
 	# The cheese art is a ring of shreds; a second, smaller and turned, fills its middle.
 	for i in 2:
-		var c := _layer("cheese_raw", 1, CHEESE_RAGGED, 40.0 + i * 23.0)
+		var c := _layer("cheese_raw", 1, CHEESE_RAGGED, 0.53 + i * 0.29)
 		c.name = "Cheese%d" % i
-		(c.material as ShaderMaterial).set_shader_parameter("grain", 44.0)
+		(c.material as ShaderMaterial).set_shader_parameter("grain", 0.7)
 		if i == 1: c.rotation_degrees = 90.0
 		_cheese.append(c)
 	_pieces = Pieces.new()
@@ -171,6 +164,23 @@ func _init(sauce_kinds := 1) -> void:
 	_guide.dough = self
 	add_child(_guide)
 	set_radius(radius)
+
+static var _noise: Texture2D
+## The paint's tiling noise picture (256², a bump about every 4 px), made once: the edges' wobble and the sauce's streaks
+## and blotches all read it.
+static func noise_texture() -> Texture2D:
+	if _noise == null:
+		var n := FastNoiseLite.new()
+		n.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+		n.seed = 481
+		n.frequency = 1.0 / 4.0
+		n.fractal_type = FastNoiseLite.FRACTAL_FBM
+		n.fractal_octaves = 3
+		var image := n.get_seamless_image(256, 256)
+		image.convert(Image.FORMAT_L8)
+		image.generate_mipmaps()
+		_noise = ImageTexture.create_from_image(image)
+	return _noise
 
 func piece(id: String) -> Texture2D:
 	if not _textures.has(id):
@@ -188,6 +198,7 @@ func _layer(art: String, mode: int, ragged: float, seed: float) -> Sprite2D:
 	m.set_shader_parameter("ragged", ragged)
 	m.set_shader_parameter("seed", seed)
 	m.set_shader_parameter("painted", Shop.Work.PAINTED)
+	m.set_shader_parameter("noise", noise_texture())
 	s.material = m
 	add_child(s)
 	return s
