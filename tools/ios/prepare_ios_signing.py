@@ -38,7 +38,8 @@ def main():
         parser.error("invalid bundle identifier")
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         parser.error("version must contain three numeric components")
-    if not re.fullmatch(r"[1-9]\d{0,3}(?:\.\d{1,2}){0,2}", args.build):
+    # SEN-C-475: the dynamic farm's build is its Android version code (e.g. 2026112904), ten digits.
+    if not re.fullmatch(r"[1-9]\d{0,9}(?:\.\d{1,2}){0,2}", args.build):
         parser.error("build must use Apple's numeric CFBundleVersion format")
 
     project = args.project.resolve()

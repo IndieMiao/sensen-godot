@@ -154,6 +154,13 @@ RELEASE_EXCLUDE_FILTER = (
     'assets/ponds/catalog.json', *(f'assets/ponds/{name}{ext}' for name in ('crescent', 'gourd', 'meander')
                                    for ext in ('.svg', '_shore.png')),
     *RELEASE_EXCLUDED_SCENES)
+# The iOS release package (SEN-C-475, tools/ios/dynamic_farm_ios_export.sh): the owner's existing App Store Connect app
+# Gensen (SEN-C-474#3). The export path's stem names the Xcode project (sensen.xcodeproj, sensen/, sensen.pck), as
+# tools/ios's injectors expect. Its version and build are the Android release preset's unless a version is given.
+IOS_TEAM = 'XN4Z77ZX73'
+IOS_BUNDLE = 'app.gensen.maps'
+IOS_PROJECT = 'sensen'
+IOS_SCENES = tuple(f'scenes/dynamic_farm/{name}.tscn' for name in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'))
 # A feature-tag override (e.g. `network/base_url.mobile=`) would win at run time over the staged value.
 OVERRIDDEN = re.compile(r'^(?:sensen/)?network/(?:online_qa|base_url|mobile_base_url|fixed_server)\.')
 
@@ -215,20 +222,24 @@ def staged_project(text, target=None, release=False, load_trace=False, qa_outfit
     return text
 
 
-def staged_preset(header, options, variant):
+def raw_included(header):
+    """The preset header with RAW_FILES added to its include_filter (which must already carry mapbox_token.txt)."""
     if 'export_filter="all_resources"' not in header.splitlines():
         raise ValueError('dynamic inventory needs all imported resources')
 
     def add_files(match):
         items = match[1].split(',')
         if 'mapbox_token.txt' not in items:
-            raise ValueError('missing mapbox_token.txt in Android include_filter')
+            raise ValueError('missing mapbox_token.txt in include_filter')
         return 'include_filter="' + ','.join(dict.fromkeys([*items, *RAW_FILES])) + '"'
+    return replace_one(header, r'^include_filter="([^"\n]*)"$', add_files)
 
+
+def staged_preset(header, options, variant):
     if variant not in PACKAGES:
         raise ValueError('unknown package variant')
     package, name = PACKAGES[variant], NAMES[variant]
-    header = replace_one(header, r'^include_filter="([^"\n]*)"$', add_files)
+    header = raw_included(header)
     options = replace_one(options, r'^package/unique_name="[^"\n]+"$', f'package/unique_name="{package}"')
     options = replace_one(options, r'^package/name="[^"\n]*"$', f'package/name="{name}"')
     for key, path in LAUNCHER_ICONS.items():
@@ -333,17 +344,19 @@ def on_demand_entries(names, prefix='assets/'):
     return [name for name in names if name.startswith(sources) or product(name)]
 
 
-def pck_entries(path):
-    """The file table of an exported Godot 4 game pack (PCK format 3 or 4, Godot 4.7): {res-relative path: size}."""
+def pck_files(path):
+    """The file table of an exported Godot 4 game pack (PCK format 3 or 4, Godot 4.7):
+    {res-relative path: (offset in the file, size)}."""
     with open(path, 'rb') as f:
         header = f.read(40)
         if len(header) < 40 or header[:4] != b'GDPC':
             raise ValueError('not a Godot game pack')
-        version, _, _, _, flags, _, table = struct.unpack('<5IQQ', header[4:])
+        version, _, _, _, flags, base, table = struct.unpack('<5IQQ', header[4:])
         if version not in (3, 4) or flags & 1:
             raise ValueError('unsupported or encrypted game pack directory')
         f.seek(table)
         blob = f.read()
+    base = base if flags & 2 else 0   # PACK_REL_FILEBASE: offsets count from the file data's start
 
     def take(size):
         nonlocal at
@@ -356,12 +369,34 @@ def pck_entries(path):
     entries = {}
     for _ in range(struct.unpack('<I', take(4))[0]):
         name = take(struct.unpack('<I', take(4))[0]).rstrip(b'\0').decode().removeprefix('res://')
-        _, size = struct.unpack('<QQ', take(16))
+        offset, size = struct.unpack('<QQ', take(16))
         take(20)   # md5, file flags
         if name in entries:
             raise ValueError('duplicate game pack entry')
-        entries[name] = size
+        entries[name] = (base + offset, size)
     return entries
+
+
+def pck_entries(path):
+    """The file table of an exported Godot 4 game pack: {res-relative path: size}."""
+    return {name: size for name, (_, size) in pck_files(path).items()}
+
+
+def pck_reader(path):
+    """read(name): one game pack entry's bytes (entries are stored whole, never compressed)."""
+    files = pck_files(path)
+
+    def read(name):
+        if name not in files:
+            raise ValueError('missing game pack entry: ' + name)
+        offset, size = files[name]
+        with open(path, 'rb') as f:
+            f.seek(offset)
+            data = f.read(size)
+        if len(data) != size:
+            raise ValueError('truncated game pack')
+        return data
+    return read
 
 
 def check_pack(path):
@@ -371,6 +406,50 @@ def check_pack(path):
     if found:
         raise ValueError(f'on-demand pack content in a game pack: {len(found)} entries, e.g. {found[0]}')
     return dict(entries=len(entries), bytes=sum(entries.values()))
+
+
+def ios_preset(text, short_version, build):
+    """export_presets.cfg's iOS preset staged as the dynamic farm release package (SEN-C-475), alone as preset 0: the
+    Android release package's content (RAW_FILES in, ON_DEMAND and RELEASE_EXCLUDE_FILTER out), the owner's existing
+    App Store Connect app (SEN-C-474#3) and an Xcode project only (signing, archive and upload are separate steps)."""
+    if not re.fullmatch(r'\d+\.\d+\.\d+', short_version):
+        raise ValueError('the iOS version is three numbers')
+    if not re.fullmatch(r'[1-9]\d{0,9}', build):
+        raise ValueError('the iOS build is one number (the Android version code)')
+    blocks = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', text) if 'name="iOS"' in b.splitlines()]
+    if len(blocks) != 1:
+        raise ValueError('expected one iOS preset')
+    header, options = re.split(r'(?m)^\[preset\.\d+\.options\]$', blocks[0])
+    if 'platform="iOS"' not in header.splitlines():
+        raise ValueError('expected an iOS preset')
+    header = excluded_preset(raw_included(header), 'dynamic-farm-release')
+    header = re.sub(r'^\[preset\.\d+\]', '[preset.0]', header)
+    header = replace_one(header, r'^runnable=(?:true|false)$', 'runnable=false')
+    header = replace_one(header, r'^export_path="[^"\n]*"$', f'export_path="{IOS_PROJECT}.ipa"')
+    for key, value in (('application/app_store_team_id', IOS_TEAM), ('application/bundle_identifier', IOS_BUNDLE),
+                       ('application/short_version', short_version), ('application/version', build)):
+        options = replace_one(options, rf'^{re.escape(key)}="[^"\n]*"$', f'{key}="{value}"')
+    options = replace_one(options, r'^application/export_project_only=(?:true|false)$',
+                          'application/export_project_only=true')
+    return header + '[preset.0.options]' + options
+
+
+def check_ios_pack(path):
+    """Read back the iOS game pack of ios_preset like a release APK (worker_apk.inspect_zip): the dynamic farm's raw
+    files and scenes in, no on-demand content, C-422's exclusion, and the release package's exported settings."""
+    entries = pck_entries(path)
+    read = pck_reader(path)
+    found = on_demand_entries(entries, '')
+    if found:
+        raise ValueError(f'on-demand pack content in a game pack: {len(found)} entries, e.g. {found[0]}')
+    missing = [p for p in ('project.binary', 'mapbox_token.txt', *RAW_FILES) if p not in entries]
+    missing += [s for s in IOS_SCENES if s not in entries and s + '.remap' not in entries]
+    if missing:
+        raise ValueError('missing dynamic farm payload in the game pack: ' + ', '.join(missing))
+    # release_exclusion reads names as an APK stores them (assets/<res path>).
+    exclusion = release_exclusion(['assets/' + n for n in entries], lambda n: read(n.removeprefix('assets/')))
+    config = exported_config(project_settings(read('project.binary')), 'dynamic-farm-release')
+    return dict(entries=len(entries), bytes=sum(entries.values()), config=config, release_exclusion=exclusion)
 
 
 def apk_filename(variant, version_name, version_code, commit, signed=False):
@@ -493,8 +572,26 @@ if __name__ == '__main__':
             presets.write_text(excluded_presets(presets.read_text()))
         elif len(sys.argv) == 3 and sys.argv[1] == 'check-pack':
             print(json.dumps(check_pack(sys.argv[2]), sort_keys=True))
+        # `ios-preset FILE [VERSION]`: FILE becomes the staged iOS preset alone, with the Android release preset's
+        # version name (or VERSION) and version code as the iOS version and build; prints them.
+        elif len(sys.argv) in (3, 4) and sys.argv[1] == 'ios-preset':
+            presets = Path(sys.argv[2])
+            text = presets.read_text()
+            android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', text) if 'name="Android"' in b.splitlines()]
+            if len(android) != 1:
+                raise ValueError('expected one Android preset')
+            name = re.findall(r'^version/name="([^"\n]+)"$', android[0], re.M)
+            code = re.findall(r'^version/code=(\d+)$', android[0], re.M)
+            if len(name) != 1 or len(code) != 1:
+                raise ValueError('missing or ambiguous Android version')
+            version = sys.argv[3] if len(sys.argv) == 4 else name[0]
+            presets.write_text(ios_preset(text, version, code[0]))
+            print(json.dumps(dict(version=version, build=code[0], android_version=name[0]), sort_keys=True))
+        # `check-ios-pack PCK`: read back the iOS release game pack; prints what was checked.
+        elif len(sys.argv) == 3 and sys.argv[1] == 'check-ios-pack':
+            print(json.dumps(check_ios_pack(sys.argv[2]), sort_keys=True))
         else:
             raise ValueError('usage: dynamic_farm_export.py check-target URL | plugins VARIANT | exclude-presets FILE'
-                             ' | check-pack PCK')
+                             ' | check-pack PCK | ios-preset FILE [VERSION] | check-ios-pack PCK')
     except ValueError as exc:
         raise SystemExit(str(exc))
