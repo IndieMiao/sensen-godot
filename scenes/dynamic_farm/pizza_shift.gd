@@ -52,7 +52,11 @@ extends Control
 ## the same pizza again (the order number is the server's guard against paying twice), Later leaves with the pizza kept
 ## to be handed over on the next visit.
 ## Everything paid, graded or spent comes from the server's reply; the page never works a grade out. The customer's
-## patience (SEN-Q-768: only the tip) runs round their face on the ticket for every customer, on the server's clock.
+## patience (SEN-Q-768: only the tip) runs round their face on the ticket for every customer, on the server's clock,
+## from when they start ordering (SEN-C-504, the owner's SEN-Q-811 start_on_talk: their words up for the first time,
+## not while the one before is graded, leaves or they walk in): that moment goes to the server at once (`pizza_talk`,
+## never later than the rules' talk_max_ms); one not heard is kept on the device and goes with the next command, so the
+## background, a lost network or the app dying neither gives nor takes patience.
 signal left
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
@@ -181,6 +185,10 @@ var offline := false
 ## The submission waiting to reach the server (a failure, Later, or a leave while it was out); {} none.
 var pending := {}
 var paused := false
+## SEN-C-504: a `pizza_talk` on its way to the server; the other commands wait for it. The order whose customer has
+## started ordering on this page.
+var _talking := false
+var _spoken_id := 0
 ## Tests replace the clock (ms), the snapshot directory and the shift's pauses.
 var clock := func() -> int: return Time.get_ticks_msec()
 var snapshot_dir := SNAPSHOT_DIR
@@ -381,6 +389,7 @@ func _adopt(r: Dictionary) -> void:
 	if r.get("farm") is Dictionary and int(r.get("farm_version", -1)) >= farm_version:
 		farm = r.farm
 		farm_version = int(r.farm_version)
+		_heard_talk()
 	offline = str(r.get("code", "")) == "NETWORK"
 	_offline_mark.visible = offline
 
@@ -391,12 +400,112 @@ func read_farm() -> Dictionary:
 	_adopt(r)
 	return r
 
+## Commands to the server, after a `pizza_talk` on its way; a moment the customer started ordering that the server has not
+## heard yet goes first in the same batch (SEN-C-504). A server that does not take it: the commands again without it.
 func send(commands: Array) -> Dictionary:
+	while _talking and is_inside_tree(): await get_tree().process_frame
+	if not is_inside_tree(): return {"ok": false, "code": "NETWORK"}
+	var batch := _talk_first(commands)
+	var r := await _send(batch)
+	if batch.size() > commands.size() and _talk_refused(r) and is_inside_tree():
+		_drop_talk_moment()
+		r = await _send(commands)
+	return r
+
+func _send(commands: Array) -> Dictionary:
 	if store == null: return {"ok": false, "code": "NETWORK"}
 	var r: Dictionary = await store.send(farm_version, commands)
 	if not is_inside_tree(): return r
 	_adopt(r)
 	return r
+
+# ---------------------------------------------------------------- when the customer starts ordering (SEN-C-504)
+## The moment kept on the device until the server has it ({order_id, at_ms}, beside the snapshot), {} when none.
+func _talk_path() -> String:
+	return snapshot_dir.path_join((parcel_id if parcel_id != "" else "parcel").validate_filename() + ".talk.json")
+
+func _owed_talk() -> Dictionary:
+	var raw = JSON.parse_string(FileAccess.get_file_as_string(_talk_path())) if FileAccess.file_exists(_talk_path()) else null
+	return {"order_id": int(raw.order_id), "at_ms": int(raw.at_ms)} \
+		if raw is Dictionary and int(raw.get("order_id", 0)) >= 1 and int(raw.get("at_ms", -1)) >= 0 else {}
+
+func _owe_talk(id: int, at_ms: int) -> void:
+	DirAccess.make_dir_recursive_absolute(snapshot_dir)
+	var f := FileAccess.open(_talk_path(), FileAccess.WRITE)
+	if f == null: return
+	f.store_string(JSON.stringify({"order_id": id, "at_ms": at_ms}))
+	f.close()
+
+func _forget_talk() -> void:
+	if FileAccess.file_exists(_talk_path()): DirAccess.remove_absolute(_talk_path())
+
+## The order waiting in the save, with the moment its customer started ordering when only this device knows it yet.
+func _farm_order() -> Dictionary:
+	var o := Shop.order_of(farm)
+	var owed := _owed_talk()
+	if o.is_empty() or o.has("talk_ms") or int(owed.get("order_id", 0)) != int(o.id): return o
+	o = o.duplicate(true)
+	o.talk_ms = int(owed.at_ms)
+	return o
+
+## `commands` with the kept moment first, while the save's order is that customer's and the server has not heard it.
+func _talk_first(commands: Array) -> Array:
+	var owed := _owed_talk()
+	var o := Shop.order_of(farm)
+	if owed.is_empty() or o.is_empty() or o.has("talk_ms") or int(o.id) != int(owed.order_id): return commands
+	return [{"type": "pizza_talk", "order_id": int(owed.order_id), "at_ms": int(owed.at_ms)}] + commands
+
+## A save read: the kept moment goes once the server has it (its own moment shown from then on) or the customer has gone.
+func _heard_talk() -> void:
+	var owed := _owed_talk()
+	if owed.is_empty(): return
+	var o := Shop.order_of(farm)
+	if int(o.get("id", 0)) != int(owed.order_id):
+		_forget_talk()
+		return
+	if not o.has("talk_ms"): return
+	_forget_talk()
+	if int(order.get("id", 0)) == int(o.id) and order.get("talk_ms") != o.talk_ms:
+		order = order.duplicate(true)
+		order.talk_ms = int(o.talk_ms)
+
+## The customer starts ordering now (their words up for the first time; What? and a walk in again after the app came back
+## keep the first moment): their patience runs from here (never later than the rules' talk_max_ms after reaching the
+## counter, as the server takes it), and the moment goes to the server at once.
+func _start_talk() -> void:
+	if order.is_empty(): return
+	_spoken_id = int(order.id)
+	if not order.has("talk_ms"):
+		var t := Shop.talk_ms(rules, now_rel())
+		if t < 0: return
+		order = order.duplicate(true)
+		order.talk_ms = t
+		_owe_talk(int(order.id), t)
+	_tell_talk()
+
+## The kept moment to the server by itself (`pizza_talk`); not heard, it stays kept for the next command.
+func _tell_talk() -> void:
+	if _talking or store == null or _talk_first([]).is_empty(): return
+	_talking = true
+	for attempt in 2:
+		var cmds := _talk_first([])
+		if cmds.is_empty(): break
+		var r := await _send(cmds)
+		if not is_inside_tree(): return
+		if _talk_refused(r): _drop_talk_moment()
+		if str(r.get("code", "")) != "VERSION_CONFLICT": break
+	_talking = false
+
+## A server without `pizza_talk` (SCHEMA) or the rules' talk_max_ms (NO_TALK) counts the patience by the old rule.
+static func _talk_refused(r: Dictionary) -> bool:
+	return not r.get("ok", false) and str(r.get("code", "")) in ["SCHEMA", "NO_TALK"]
+
+## The moment not taken: forgotten here too, so the page counts the patience as that server does.
+func _drop_talk_moment() -> void:
+	_forget_talk()
+	if order.has("talk_ms") and not Shop.order_of(farm).has("talk_ms"):
+		order = order.duplicate(true)
+		order.erase("talk_ms")
 
 ## The reply had no answer from the server (no reply, a timeout, a 5xx without the save).
 static func lost(r: Dictionary) -> bool:
@@ -472,7 +581,8 @@ func _begin() -> void:
 ## order, the summary of a shift that ended while away, or Open shop.
 func _route(entering: bool) -> void:
 	_next_turn()
-	order = Shop.order_of(farm)
+	order = _farm_order()
+	_tell_talk()
 	var snap := read_snapshot()
 	if not snap.is_empty() and int(snap.order_id) != int(order.get("id", 0)):
 		var ended := Shop.settled(farm, int(snap.order_id))
@@ -778,13 +888,15 @@ func energy_now() -> Dictionary:
 	var e := ParcelFarm.settle_energy(fr, probe, t)
 	return {"value": int(e.value), "max": ParcelFarm.max_energy(fr, probe), "next_in": ParcelFarm.next_tick_in(fr, probe, t)}
 
-## SEN-Q-768: every customer's patience (from reaching the counter, on the server's clock; it runs on while the page is
-## away), round their face on the ticket with their mood; the order card's bar too. Only the tip depends on it.
+## SEN-Q-768: every customer's patience (from when they start ordering, SEN-C-504: full while they walk in; on the
+## server's clock, it runs on while the page is away), round their face on the ticket with their mood; the order card's
+## bar too. Only the tip depends on it.
 func _refresh_patience() -> void:
 	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
-	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, order, now_rel())) / limit, 0.0, 1.0) \
+	var elapsed := now_rel() if order.has("talk_ms") or step != "order" or _spoken_id == int(order.get("id", 0)) else 0
+	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, order, elapsed)) / limit, 0.0, 1.0) \
 		if limit > 0 and (step == "order" or step in MAKING) else -1.0
-	var mood := Shop.mood_of(rules, order, now_rel()) if share >= 0.0 else ""
+	var mood := Shop.mood_of(rules, order, elapsed) if share >= 0.0 else ""
 	if ticket.patience != share: ticket.patience = share
 	if ticket.mood != mood: ticket.mood = mood
 
@@ -958,7 +1070,7 @@ func _current(turn: int) -> bool:
 ## result card of the last one, if still up, goes as they come.
 func _new_customer() -> void:
 	var turn := _next_turn()
-	order = Shop.order_of(farm)
+	order = _farm_order()
 	if order.is_empty():
 		_show_counter_empty()
 		return
@@ -1038,6 +1150,7 @@ func _place_bubble() -> void:
 ## to have it said again plainly (once; then the plain words are what they say), Let customer go.
 func _show_order() -> void:
 	step = "order"
+	_start_talk()
 	_set_step_dot()
 	customer.stand()
 	bubble.visible = false
@@ -1100,7 +1213,7 @@ func ask_again() -> void:
 		if not r.get("ok", false):
 			_toast_line(LINES.offline if lost(r) else LINES.failed)
 			return
-		if Shop.order_of(farm).get("id") == id: order = Shop.order_of(farm)
+		if Shop.order_of(farm).get("id") == id: order = _farm_order()
 	asked_shown = true
 	_show_order()
 

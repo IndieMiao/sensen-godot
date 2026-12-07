@@ -18,6 +18,9 @@
  *                            已开着一组（SHIFT_OPEN）、还有改版前的单（ORDER_OPEN）都不能再开。
  *   pizza_close {shift_id}   确认退出：当前单和剩下的顾客作废，体力不退，已交的单照常；写收店汇总 pizza.last_shift。
  *   pizza_ask   {order_id}   含糊订单点了 What?：记 asked，之后不再有含糊倍率。不花体力。
+ *   pizza_talk  {order_id, at_ms}  顾客开口点单（SEN-C-504，所有者 SEN-Q-811 选 start_on_talk）：客户端报出点单对白的时刻
+ *                            （顾客到柜台后的毫秒），服务端记 order.talk_ms = min(at_ms, 现在 − 到柜台, patience.talk_max_ms)，
+ *                            每单只记第一次。耐心从这一刻起算；没报过的单按 grace_ms 的旧规则。不花体力。
  *   pizza_serve {order_id, pizza}  校验成品描述（PIZZA_INPUT）、服务端时钟最短用时（TOO_FAST），判分、定档、发金币，写 pizza.last，
  *                            然后来下一位；第 shift_size 位交完收店。
  *   pizza_drop  {order_id}   放走：不退体力、没有金币、算进这一组，然后来下一位（同上）。
@@ -171,6 +174,11 @@ export interface PatienceRules {
    * 客户端还要停结果卡、等上一位离场，下一位实际晚约 3.6 秒进门）；不写为 0。只影响心情和小费，served_ms 照记原值。
    */
   grace_ms?: number;
+  /**
+   * SEN-C-504（SEN-Q-811 start_on_talk）：pizza_talk 报的开口时刻最多算到顾客到柜台后这么多毫秒（防客户端拖延起点）；
+   * 不写这一项就不收 pizza_talk（NO_TALK），耐心照 grace_ms 的旧规则。
+   */
+  talk_max_ms?: number;
   /** 开心、平静、不耐烦的上限（已用时间 / 耐心），超过最后一个是生气。 */
   moods: [number, number, number];
   /** 心情 → 四档（完美、满意、一般、不满意）的小费金币。 */
@@ -258,6 +266,8 @@ export interface PizzaOrder {
   /** SEN-C-483：本单炉况、耐心毫秒（SEN-C-483 之前生成的单没有：按次数判烤、耐心按现在的规则算）。 */
   oven?: Oven;
   patience_ms?: number;
+  /** SEN-C-504：顾客开口点单的时刻（到柜台后的毫秒，pizza_talk 记下，不超过 talk_max_ms）；耐心从 at + talk_ms 起算。 */
+  talk_ms?: number;
 }
 export type PizzaParts = Partial<Record<PizzaStep, number>>;
 /** 一单怎么结束的（no 是这一组的第几位；served_ms 是顾客到柜台到交单的用时）。 */
@@ -325,8 +335,9 @@ export type PizzaCommand =
   | { type: 'pizza_open' }
   | { type: 'pizza_close'; shift_id: number }
   | { type: 'pizza_ask' | 'pizza_drop'; order_id: number }
+  | { type: 'pizza_talk'; order_id: number; at_ms: number }
   | { type: 'pizza_serve'; order_id: number; pizza: PizzaSubmission };
-export const PIZZA_COMMANDS = ['pizza_open', 'pizza_close', 'pizza_ask', 'pizza_serve', 'pizza_drop'] as const;
+export const PIZZA_COMMANDS = ['pizza_open', 'pizza_close', 'pizza_ask', 'pizza_talk', 'pizza_serve', 'pizza_drop'] as const;
 
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
@@ -369,7 +380,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   const band = (v: unknown) => typeof v === 'string' && bands.has(v);
   const pt = p.patience;
   if (!isMap(pt) || !count(pt.base_ms, 1000, 3_600_000) || !count(pt.per_topping_ms, 0, 600_000) || !count(pt.split_ms, 0, 600_000)
-    || (pt.grace_ms !== undefined && !count(pt.grace_ms, 0, 60_000))
+    || (pt.grace_ms !== undefined && !count(pt.grace_ms, 0, 60_000)) || (pt.talk_max_ms !== undefined && !count(pt.talk_max_ms, 0, 60_000))
     || !Array.isArray(pt.moods) || pt.moods.length !== 3 || !pt.moods.every((x, i) => real(x, 0.01, 10) && (i === 0 || x > pt.moods[i - 1]))
     || !isMap(pt.tips) || !MOODS.every(m => Array.isArray(pt.tips[m]) && pt.tips[m].length === TIER_NAMES.length
       && pt.tips[m].every(x => count(x, 0, 10_000)))) fail('pizza.patience 不对');
@@ -483,6 +494,7 @@ const isOrder = (o: unknown): o is PizzaOrder => {
     && count(x.slices, 2, 2 * MAX_CUTS) && isId(x.special) && count(x.difficulty, 0, 100) && (x.no === undefined || count(x.no, 1, 50))
     && (x.name === undefined || (typeof x.name === 'string' && x.name.length <= 200))
     && (x.oven === undefined || isOven(x.oven)) && (x.patience_ms === undefined || count(x.patience_ms, 1000, 36_000_000))
+    && (x.talk_ms === undefined || count(x.talk_ms, 0, 60_000))
     && (x.twist === undefined || (isMap(x.twist) && x.twist.after === 'sauce' && (x.twist.half === 'L' || x.twist.half === 'R')
       && isId(x.twist.topping) && (AMOUNTS as readonly string[]).includes(x.twist.amount)));
 };
@@ -1049,6 +1061,8 @@ export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | nu
       return count(c.shift_id, 1, MAX_MS) ? { type: 'pizza_close', shift_id: c.shift_id } : null;
     case 'pizza_ask': case 'pizza_drop':
       return count(c.order_id, 1, MAX_MS) ? { type: c.type, order_id: c.order_id } : null;
+    case 'pizza_talk':
+      return count(c.order_id, 1, MAX_MS) && count(c.at_ms, 0, MAX_MS) ? { type: 'pizza_talk', order_id: c.order_id, at_ms: c.at_ms } : null;
     case 'pizza_serve': {
       if (!count(c.order_id, 1, MAX_MS)) return null;
       const pizza = parsePizzaSubmission(c.pizza);
@@ -1182,10 +1196,13 @@ export function settlePizza(rules: ParcelRules, s: ParcelFarmState, now: number)
   return true;
 }
 
-/** 算心情用的已用时间：同一组第 2 位起扣掉 grace_ms（顾客实际进门比 order.at 晚），不小于 0。 */
-export const patienceElapsed = (p: PizzaRules, o: Pick<PizzaOrder, 'no'>, elapsed: number): number =>
-  Math.max(0, elapsed - ((o.no ?? 1) > 1 ? p.patience.grace_ms ?? 0 : 0));
-/** 交单时的心情：已用时间（服务端时钟，从顾客到柜台，第 2 位起扣宽限）占耐心的比例，按 patience.moods 的分界。 */
+/**
+ * 算心情用的已用时间（elapsed 是从顾客到柜台算的）：顾客开口点单过（pizza_talk，SEN-C-504）从开口算，扣掉 talk_ms；
+ * 没报过开口的单照旧规则，同一组第 2 位起扣掉 grace_ms。不小于 0。
+ */
+export const patienceElapsed = (p: PizzaRules, o: Pick<PizzaOrder, 'no' | 'talk_ms'>, elapsed: number): number =>
+  Math.max(0, elapsed - (o.talk_ms ?? ((o.no ?? 1) > 1 ? p.patience.grace_ms ?? 0 : 0)));
+/** 交单时的心情：已用时间（服务端时钟，从顾客开口点单，见 patienceElapsed）占耐心的比例，按 patience.moods 的分界。 */
 export function moodOf(p: PizzaRules, o: PizzaOrder, elapsed: number): Mood {
   const share = patienceElapsed(p, o, elapsed) / (o.patience_ms ?? patienceMs(p, o));
   const at = p.patience.moods.findIndex(line => share <= line);
@@ -1245,6 +1262,13 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
     case 'pizza_ask':
       o.asked = true;
       break;
+    case 'pizza_talk': {
+      // SEN-C-504：开口时刻只记第一次；不晚于服务端现在，最多 talk_max_ms（客户端拖不出更多耐心）。
+      const max = p.patience.talk_max_ms;
+      if (max === undefined) return fail('NO_TALK');
+      if (o.talk_ms === undefined) o.talk_ms = Math.max(0, Math.min(c.at_ms, now - o.at, max));
+      break;
+    }
     case 'pizza_drop':
       // 放走：不退体力、没有金币，算进这一组。
       ps.last = { order_id: o.id, ...no, result: 'dropped', at: now };

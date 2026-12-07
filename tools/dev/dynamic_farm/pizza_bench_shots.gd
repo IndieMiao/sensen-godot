@@ -30,6 +30,11 @@ class StandIn extends RefCounted:
 	func send(base: int, commands: Array) -> Dictionary:
 		if base != version: return _reply(false, "VERSION_CONFLICT")
 		var p: Dictionary = farm.pizza
+		# SEN-C-504: when the customer started ordering, kept on the order.
+		if commands.size() == 1 and str(commands[0].type) == "pizza_talk" and p.order != null:
+			if not p.order.has("talk_ms"): p.order.talk_ms = int(commands[0].at_ms)
+			version += 1
+			return _reply(true)
 		if str(commands[0].type) != "pizza_open" or p.shift != null: return _reply(false, "NOT_HERE")
 		farm.energy.value = int(farm.energy.value) - 40
 		p.shifts = 1
