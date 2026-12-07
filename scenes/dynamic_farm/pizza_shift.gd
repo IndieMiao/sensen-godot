@@ -1019,7 +1019,9 @@ func _show_top() -> void:
 	_seat()
 	_dough.position = Vector2.ZERO
 	_dough.scale = Vector2.ONE
+	# Raw again: the last pizza's browning is not this one's (C-483#54).
 	_dough.bake_look("raw")
+	_dough.set_sectors([])
 	_dough.set_cuts([], [])
 	_dough.show_work(work)
 	_build_trays()

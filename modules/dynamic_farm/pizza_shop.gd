@@ -625,17 +625,23 @@ class OvenRun extends RefCounted:
 	## The finger turned the pizza by `deg` (it follows at the hand's speed).
 	func steer(deg: float) -> void:
 		if baking(): target += deg
-	## The pizza turns towards the finger, the record ticks, the model bakes up to now.
+	## The pizza turns towards the finger, the record ticks, the model bakes up to now. Within a frame the pizza turns
+	## evenly from where it was to where it is now (C-483#54: a long frame's turning is spread over its ticks, as the
+	## server reads the record, never put all on the first tick past it).
 	func update(now: int) -> void:
 		if not baking(): return
 		var t := mini(since(now), int(ov.get("max_ms", 60000)))
 		var most := float(ov.get("hand_dps", 180)) * (t - _t) / 1000.0
+		var t0 := _t
+		var a0 := turn
 		turn += clampf(target - turn, -most, most)
 		target = turn + clampf(target - turn, -90.0, 90.0)
 		_t = t
-		while int(_tick[0]) + spacing <= t: _record(int(_tick[0]) + spacing, turn)
-		var a := turn
-		bake.run_to(t, func(_tm: float) -> float: return a)
+		var a1 := turn
+		var along := func(tm: float) -> float:
+			return a0 if tm <= t0 or t <= t0 else (a1 if tm >= t else a0 + (a1 - a0) * (tm - t0) / (t - t0))
+		while int(_tick[0]) + spacing <= t: _record(int(_tick[0]) + spacing, along.call(float(int(_tick[0]) + spacing)))
+		bake.run_to(t, along)
 	func _record(t: int, a: float) -> void:
 		a = snappedf(a, 0.1)
 		if a != float(_tick[1]):

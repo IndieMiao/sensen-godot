@@ -90,9 +90,11 @@ func _swipe(page: Control, deg: float) -> void:
 
 ## Cut along the order's guide lines (all, or one fewer: a slice pair short), box it, seal it.
 func _cut_and_box(page: Control, slices_right: bool) -> void:
+	# SEN-C-483: the oven leads straight onto the cutting board; before it, the Slice key did.
 	if page.tools.has("slice"):
 		page._tool_pressed("slice")
 		await _frames(3)
+	if page.step == "cut":
 		var lines: Array = Shop.guide_lines(page.order)
 		if not slices_right: lines = lines.slice(0, lines.size() - 1)
 		for deg in lines: _swipe(page, float(deg))
@@ -203,9 +205,10 @@ func _run() -> void:
 	var fourth := await _serve_one(page, true, false)
 	print("FOURTH order ", page.farm.pizza.get("last"))
 	_check(fourth.get("result") == "served" and int(fourth.score) < int(first.score) and float(Dictionary(fourth.parts).get("slices", 1.0)) < 1.0
-		and fourth.get("tier") != "perfect" and int(fourth.get("tip", -1)) == 0,
-		"made right but a slice pair short: the slices part down and at most Great, no tip (SEN-Q-741) (%s, %s, slices %s)" % [fourth.get("tier"), fourth.get("score"),
-			Dictionary(fourth.get("parts", {})).get("slices")])
+		and fourth.get("tier") != "perfect"
+		and int(fourth.get("tip", -1)) == int(Shop.rules().patience.tips[str(fourth.get("mood", ""))][["perfect", "great", "okay", "bad"].find(str(fourth.tier))]),
+		"made right but a slice pair short: the slices part down and at most Great (SEN-Q-741), the tip by its grade and mood (SEN-Q-768) (%s, %s, slices %s, tip %s)"
+			% [fourth.get("tier"), fourth.get("score"), Dictionary(fourth.get("parts", {})).get("slices"), fourth.get("tip")])
 	_check(await _next_customer(page), "customer #5 at the counter by itself")
 	var before: int = page.energy_now().value
 	await page._let_go()

@@ -623,6 +623,8 @@ func _run() -> void:
 	# L: the hand-over got through but its answer was lost: Retry shows the result, nothing sent twice.
 	await _to_bench(page)
 	_check(page.tool == {"kind": "sauce", "id": "tomato"}, "a new order starts with its first ingredient picked")
+	_check(page._dough.sectors.is_empty() and page._dough.finish == "raw",
+		"the next order's dough is raw: none of the last pizza's browning (C-483#54)")
 	await _quick_to_serve(page)
 	ms += 20000
 	store.lose = "after"

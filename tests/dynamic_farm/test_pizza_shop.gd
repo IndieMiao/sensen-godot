@@ -34,6 +34,31 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL " + label)
 
+## The server's bakeRefusal on a bake record (server/src/parcels/pizza.ts): in min_ms–max_ms, at most max_points,
+## moments rising from 0 within the bake, from [0, 0] no two points faster apart than max_turn_dps (+1°).
+func _turns_ok(ov: Dictionary, rec: Dictionary) -> bool:
+	var dur := int(rec.out_ms) - int(rec.in_ms)
+	if dur < int(ov.min_ms) - 250 or dur > int(ov.max_ms) + 250 or rec.turns.size() > int(ov.max_points): return false
+	var t0 := 0
+	var a0 := 0.0
+	for p in rec.turns:
+		if int(p[0]) <= t0 or int(p[0]) > dur: return false
+		if absf(float(p[1]) - a0) > float(ov.max_turn_dps) * (int(p[0]) - t0) / 1000.0 + 1.0: return false
+		t0 = int(p[0])
+		a0 = float(p[1])
+	return true
+
+## The fastest turning between two points of a record (from [0, 0]), °/s.
+func _fastest(turns: Array) -> float:
+	var most := 0.0
+	var t0 := 0
+	var a0 := 0.0
+	for p in turns:
+		most = maxf(most, absf(float(p[1]) - a0) * 1000.0 / maxi(1, int(p[0]) - t0))
+		t0 = int(p[0])
+		a0 = float(p[1])
+	return most
+
 ## Brushes the whole of one half (or both, h == "") with the stroke kind, in rows.
 func _brush(w: Work, kind: String, code: int, h: String) -> void:
 	var y := -0.95
@@ -317,6 +342,25 @@ func _brick_oven(r: Dictionary) -> void:
 		long.update(at)
 	long.pull(59000)
 	_check(long.record().turns.size() < 300 and long.spacing > 100, "a minute of turning stays under 300 points (%d, every %d ms)" % [long.record().turns.size(), long.spacing])
+	# C-483#54: a long frame while turning (one of 200 ms among 16 ms ones; every frame 265 ms), the finger at 170°/s:
+	# the turning is spread over the frame's ticks, so the record keeps the server's speed and the live bake its model.
+	for case in [{"frames": [16, 200], "label": "one 200 ms frame"}, {"frames": [265], "label": "every frame 265 ms"}]:
+		var lag := Shop.OvenRun.new(ov, oven)
+		lag.push(1000)
+		var lt := 1000
+		var i := 0
+		while lt < 9000:
+			var f: int = case.frames[1] if case.frames.size() > 1 and i == 60 else case.frames[0]
+			i += 1
+			lag.steer(170.0 * f / 1000.0)
+			lt += f
+			lag.update(lt)
+		lag.pull(lt)
+		var lrec := lag.record()
+		_check(_turns_ok(ov, lrec), "%s while turning: a record the server takes (fastest %d°/s, %d points)"
+			% [case.label, roundi(_fastest(lrec.turns)), lrec.turns.size()])
+		_check(absf(float(lag.bake.mean()) - float(Shop.bake_model(ov, oven, lrec.turns, lrec.out_ms - lrec.in_ms).mean)) < 3.0,
+			"%s: the live bake and the record's bake come out close" % case.label)
 	var still_run := Shop.OvenRun.new(ov, oven)
 	still_run.push(1000)
 	still_run.update(9000)
