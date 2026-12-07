@@ -700,8 +700,7 @@ func _clear_extras() -> void:
 func call_customer() -> void:
 	if busy: return
 	if not need_sync and not Shop.order_of(farm).is_empty() and Shop.order_of(farm).get("id") != order.get("id"):
-		_close_result()
-		_new_customer()
+		await _handoff_customer()
 		return
 	busy = true
 	if tools.has("bell"): tools.bell.text = "…"
@@ -734,14 +733,7 @@ func call_customer() -> void:
 	_bell_text()
 	if r.get("ok", false):
 		energy_float(-cost)
-		_close_result()
-		if step == "result":
-			busy = true
-			bubble.visible = false
-			await customer.leave()
-			if not is_inside_tree(): return
-			busy = false
-		await _new_customer()
+		await _handoff_customer()
 		return
 	if lost(r):
 		_call_lost()
@@ -762,6 +754,18 @@ func _call_lost() -> void:
 
 func _bell_text() -> void:
 	if tools.has("bell"): tools.bell.text = LINES.call
+
+## The old guest leaves before the next look is installed. The save, not the animation, decides who's next.
+func _handoff_customer() -> void:
+	busy = true
+	_close_result()
+	bubble.visible = false
+	_drop_talk()
+	set_tools([])
+	await customer.leave()
+	if not is_inside_tree(): return
+	busy = false
+	await _new_customer()
 
 ## A new customer: in through the door, then their order (S01).
 func _new_customer() -> void:
@@ -786,7 +790,8 @@ func _new_customer() -> void:
 	set_tools([])
 	customer.show_look(int(order.get("look_seed", 0)))
 	bubble.visible = false
-	if await customer.walk_in() and is_inside_tree() and step == "order" and not Shop.order_of(farm).is_empty():
+	var arriving_id := int(order.id)
+	if await customer.walk_in() and is_inside_tree() and step == "order" and Shop.order_of(farm).get("id") == arriving_id:
 		_show_order()
 
 func _bubble_wait(on: bool) -> void:
@@ -1849,15 +1854,7 @@ func _let_go() -> void:
 		return
 	paused = false
 	clear_snapshot()
-	busy = true
-	bubble.visible = false
-	_drop_talk()
-	set_tools([])
-	await customer.leave()
-	if not is_inside_tree(): return
-	busy = false
-	if Shop.order_of(farm).is_empty(): _show_counter_empty()
-	else: _new_customer()
+	await _handoff_customer()
 
 ## Leave shop (and Done, Later): the order and this pizza stay (on the server and in the snapshot) for the next visit.
 func leave() -> void:
