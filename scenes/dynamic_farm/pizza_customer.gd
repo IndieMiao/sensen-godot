@@ -28,6 +28,25 @@ const FOV := 30.0
 const CROSSINGS: AnimationLibrary = preload("res://assets/pizzeria/service/animation/guest_crossing.res")
 ## Artist timing, from first contact to the held idle. Does not gate any command by wall clock.
 @export_range(1.0, 5.0, 0.01) var entry_seconds := 1.35
+## C-498 (SEN-C-485#478): on an install's first start (or after its data was cleared) the first customer's walk-in
+## stood still twice (~0.33 s and ~0.26 s on a tablet's Vulkan Mobile): the first draws of a walking figure in this
+## stage build its pipelines (its own world's light and environment, its transparent 2× MSAA picture), which no other
+## place has drawn; a later start reads them from the engine's caches. warm_up() has a stand-in walk in, as every
+## customer does, in a stage of its own made as every customer's, unseen, as the shift page opens: the first customer
+## finds them built. A stand-in only dressed and posed (not walking in) still left the first customer one such frame
+## (lavapipe: 0.3 s, against 0.06–0.09 s for any later customer; tools/dev/dynamic_farm/pizza_customer_warm_probe.gd).
+## The stand-in's look: its parts wear every shader and surface layout the customers' pool puts on a figure (all
+## avatar_toon; skinned parts with and without vertex colours, bone-held ones with and without).
+## tests/dynamic_farm/test_pizza_customer_warm.gd checks the pool against it.
+const WARM_LOOK := {&"body": "body00", &"eyes": "eyes00", &"hairHat": "hairhat0", &"cloth": "cloth0", &"shoes": "shoes2",
+	&"messengerBag": "messengerbag2", &"glass": "glass0"}
+## Frames the stand-in is drawn walking in once dressed (a part put on a frame later still gets drawn).
+const WARM_FRAMES := 3
+## A look that never comes in (a part that cannot load) is waited for no longer than this: the stage is drawn as it is.
+const WARM_TIMEOUT_MS := 8000
+## Done in this process. The pipelines belong to the figure's shaders, kept here so they outlive the stand-in.
+static var warmed := false
+static var _kept: Array[Shader] = []
 
 var viewport: SubViewport
 var rig: Node3D
@@ -98,6 +117,9 @@ func show_look(look_seed: int) -> void:
 	if look_seed == _look and rig != null: return
 	clear_look()
 	_look = look_seed
+	_dress(SeededOutfit.config_for("pizza:%d" % look_seed))
+
+func _dress(config: AvatarConfig) -> void:
 	var avatar := get_node_or_null("/root/Avatar")
 	if avatar == null or not avatar.has_method("create_rig"): return
 	rig = avatar.create_rig()
@@ -110,7 +132,7 @@ func show_look(look_seed: int) -> void:
 	_crossing.add_animation_library(&"", CROSSINGS)
 	_idle()
 	rig.config_applied.connect(_look_applied)
-	rig.apply_config(SeededOutfit.config_for("pizza:%d" % look_seed))
+	rig.apply_config(config)
 
 func _idle() -> void:
 	if rig != null and rig.has_method("play_motion"): rig.play_motion("idle")
@@ -193,6 +215,44 @@ func leave() -> void:
 		_holder.transform = Transform3D.IDENTITY
 		_play_crossing(&"exit")
 	await _move.finished
+
+## C-498: a stand-in drawn unseen under `parent` (the shift page) once per process; null when done already. It goes
+## by itself once drawn, or with `parent` (then the next shift page draws it).
+static func warm_up(parent: Node) -> Control:
+	if warmed or parent == null: return null
+	var stand_in: Control = (load("res://scenes/dynamic_farm/pizza_customer.gd") as GDScript).new()
+	stand_in.name = "CustomerWarmUp"
+	parent.add_child(stand_in)
+	stand_in._warm()
+	return stand_in
+
+func _warm() -> void:
+	# Never shown: the picture is hidden and the stage draws by itself while it is in the tree.
+	visible = false
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var avatar := get_node_or_null("/root/Avatar")
+	if avatar != null and avatar.has_method("create_rig"):
+		var look: AvatarConfig = avatar.slot_table.default_config()
+		for slot in WARM_LOOK: look.slots[slot] = WARM_LOOK[slot]
+		_dress(look)
+		walk_in()   # not waited for: it goes on until the stand-in goes
+		var until := Time.get_ticks_msec() + WARM_TIMEOUT_MS
+		while is_inside_tree() and rig != null and (rig.is_busy() or not rig.visible) and Time.get_ticks_msec() < until:
+			await get_tree().process_frame
+		if not is_inside_tree(): return
+	# Drawn after the frame's processing: the WARM_FRAMES-th wait ends after as many draws.
+	for i in WARM_FRAMES + 1:
+		await get_tree().process_frame
+		if not is_inside_tree(): return
+	if rig != null:
+		for geometry in rig.find_children("*", "MeshInstance3D", true, false):
+			var mi := geometry as MeshInstance3D
+			for s in (mi.mesh.get_surface_count() if mi.mesh != null else 0):
+				var shader := (mi.get_active_material(s) as ShaderMaterial).shader if mi.get_active_material(s) is ShaderMaterial else null
+				if shader != null and not _kept.has(shader): _kept.append(shader)
+	warmed = true
+	clear_look()
+	queue_free()
 
 func clear_look() -> void:
 	_kill()

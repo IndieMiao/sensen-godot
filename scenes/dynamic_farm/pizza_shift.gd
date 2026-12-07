@@ -238,6 +238,8 @@ func _ready() -> void:
 	resized.connect(_layout)
 	_show_station("counter")
 	_layout()
+	# C-498: the customer's stage drawn once unseen while the save is read, so the first walk-in builds nothing.
+	Customer.warm_up(self)
 	_begin.call_deferred()
 
 func _process(_dt: float) -> void:
