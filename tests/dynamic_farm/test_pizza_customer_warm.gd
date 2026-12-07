@@ -7,11 +7,15 @@ extends SceneTree
 ##          dressed in WARM_LOOK and walking in as a customer does; once drawn it goes, the process counts as warmed and
 ##          keeps the figure's shaders (their pipelines outlive it); asked again, nothing;
 ##   left   a page gone before the stand-in was drawn: not warmed, the next page draws it;
-##   page   the shift page starts it as it opens, and it is gone once drawn.
+##   page   the shift page starts it as it opens, and it is gone once drawn;
+##   parts  C-500: a customer is dressed part by part (AvatarAssemblerDirect), each part its own mesh, never merged (the
+##          merge read every part back from the GPU as the next customer came in); the stand-in the same, so it draws
+##          the layouts a customer draws.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_pizza_customer_warm.gd
 ## Loaded once the autoloads are up (its look reads the Avatar service).
 var Customer: GDScript
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
+const DIRECT := "res://modules/avatar/assembly/assembler_direct.gd"
 var checks := 0
 var failures := 0
 
@@ -36,6 +40,7 @@ func _run() -> void:
 		await _warm(avatar)
 		await _left()
 		await _page()
+		await _parts()
 	print("PIZZA_CUSTOMER_WARM checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -95,10 +100,12 @@ func _warm(avatar: Node) -> void:
 	shown.free()
 	var dressed := false
 	var posed := false
+	var stand_assembler := ""
 	var until: int = Time.get_ticks_msec() + Customer.WARM_TIMEOUT_MS + 2000
 	while is_instance_valid(stand_in) and Time.get_ticks_msec() < until:
 		var rig: Node3D = stand_in.rig
 		if rig != null and rig.visible and not rig.is_busy():
+			stand_assembler = rig.assembler.get_script().resource_path
 			var cfg = rig.current_config()
 			dressed = Customer.WARM_LOOK.keys().all(func(s): return str(cfg.slots.get(s, "")) == Customer.WARM_LOOK[s])
 			var crossing := stand_in.get_node("Crossing") as AnimationPlayer
@@ -106,6 +113,7 @@ func _warm(avatar: Node) -> void:
 		await process_frame
 	_check(dressed, "the stand-in wears WARM_LOOK")
 	_check(posed, "it is drawn walking in, as a customer is (the walk-in clip playing)")
+	_check(stand_assembler == DIRECT, "the stand-in is dressed part by part, as a customer is (%s)" % stand_assembler)
 	_check(not is_instance_valid(stand_in) and Customer.warmed, "once drawn it goes and the process counts as warmed")
 	_check(Customer._kept.size() == 1 and Customer._kept[0].resource_path == "res://modules/avatar/shaders/avatar_toon.gdshader",
 		"the figure's shader is kept, so its pipelines outlive the stand-in")
@@ -144,3 +152,22 @@ func _page() -> void:
 	page.queue_free()
 	await _frames(2)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_pizza_customer_warm"))
+
+func _parts() -> void:
+	Customer.warmed = true
+	var c: Control = Customer.new()
+	c.size = Vector2(180, 240)
+	root.add_child(c)
+	var looks := []
+	for look in [2919301147, 77]:
+		c.show_look(look)
+		var until: int = Time.get_ticks_msec() + Customer.WARM_TIMEOUT_MS
+		while (c.rig == null or c.rig.is_busy() or not c.rig.visible) and Time.get_ticks_msec() < until: await process_frame
+		await _frames(2)
+		var meshes: Array = c.rig.skeleton.get_children().filter(func(n): return n is MeshInstance3D)
+		looks.append(c.rig.assembler.get_script().resource_path == DIRECT and meshes.size() >= 3
+			and meshes.all(func(n): return String(n.name).begins_with("mesh_") and n.has_meta("part_id"))
+			and c.rig.skeleton.get_node_or_null(^"merged_mesh") == null)
+	_check(looks == [true, true], "every customer is dressed part by part, each part its own mesh, none merged (%s)" % str(looks))
+	c.queue_free()
+	await _frames(2)
