@@ -1,24 +1,27 @@
 extends RefCounted
-## The cards of the pizza shift (C-439; SEN-C-435 v2): the order card (S01, O-1…O-7), the result card (S07, R-1…R-5),
-## the shift's summary (SEN-C-479), the delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue
-## this order" card (S09b, §8.3) and the small yes / no card (Start over, Let customer go, Clear this step, Close the
-## shop). UI v3 tokens; copy is PM's C-45 final (C-439#15 / #16; C-479#11). Every number shown comes from the save or the
-## rules.
+## The cards of the pizza shift (C-439; SEN-C-435 v2): the customer's speech (SEN-C-480: the order said at the counter, a
+## change of mind, the verdict) and the ticket's words in place of the order card, the result card (S07, R-1…R-5), the
+## shift's summary (SEN-C-479), the delivery failure card (S08), a refusal's one line with OK (§7.4), the "continue this
+## order" card (S09b, §8.3) and the small yes / no card (Start over, Let customer go, Clear this step, Close the shop). UI
+## v3 tokens; copy is PM's C-45 final (C-439#15 / #16; C-479#11; SEN-C-480's words SEN-Q-790). Every number shown comes
+## from the save or the rules; nothing shows the order's answer (no picture of it, no list of its parts, GEN-002 /
+## GEN-008).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
+const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 const Parts = preload("res://scenes/dynamic_farm/pizza_parts.gd")
 
-## Player-visible lines (PM's C-45 final, C-439#15 / #16; the shift's summary C-479#11).
+## Player-visible lines (PM's C-45 final, C-439#15 / #16; the shift's summary C-479#11; Okay! and What? SEN-C-480, as in
+## the reference's 好的 / 什么？).
 const LINES := {
-	"order_tag": "ORDER %s", "left": "LEFT", "right": "RIGHT", "tip": "Tip +%d",
+	"order_tag": "ORDER %s", "tip": "Tip +%d",
 	"shift_done": "Shift done", "no": "#%d", "let_go_row": "Let go", "left_row": "Left",
 	"fail": "Couldn't deliver the order.", "retry": "Retry", "later": "Later", "ok": "OK",
 	"continue": "Continue", "let_go": "Let customer go", "left_shop": "Customer left",
+	"okay": "Okay!", "what": "What?",
 }
 const TIER_COLORS := {"perfect": Color("F0C33C"), "great": Color("94C242"), "okay": Color("E3B341"), "bad": Color("D98A78")}
-const PART_ICONS := {"toppings": "pepperoni", "sauce": "tomato_brush", "cheese": "mozzarella", "bake": "fire_button",
-	"slices": "cutter", "box": "handoff_box"}
 
 ## The order slip: the paper card with its warm foot.
 class Slip extends PanelContainer:
@@ -42,102 +45,153 @@ class Tag extends Control:
 		draw_style_box(UiStyleBox.make(Art.TAG_RED, 5.0), Rect2(Vector2.ZERO, size))
 		draw_string(UiKit.font(&"extrabold"), Vector2(8, 15), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color.WHITE)
 
-## The order card (S01): the small pizza, the order's name, a row per half with its LEFT / RIGHT pill, the bakes chip
-## and, when the rules slice (SEN-C-440), the slices chip; the personality's tag (C-431#19) and, for a hurried customer,
-## the patience bar along its foot (O-7).
-class OrderCard extends Control:
+## The customer speaking (SEN-C-480, the owner's 对话气泡): the NPC card's look (UiNpcCard: the `NpcCard` paper, the name
+## on a tag pill over its top edge, the words in body bold text/secondary) with a tail up to the customer (`tail_x` from
+## its left), and the keys under the words (`key_list`:
+## [{id, text, kind?}], a `link` one as a link under them). `key_pressed(id)`; a press elsewhere on it is `tapped`.
+## Its height is worked out at its width as it enters the tree, so its first frame is already its size (SEN-C-480#6: the
+## old order card stood a column high for a frame, over the customer).
+class TalkCard extends Control:
+	signal key_pressed(id: String)
 	signal tapped
-	var order := {}
-	var patience := -1.0: set = set_patience
-	var _bar: Control
-	func _init(r: Dictionary, order_: Dictionary, width: float) -> void:
-		order = order_
-		name = "OrderCard"
+	const TAIL := 10.0
+	const PAD := Vector4(16, 20, 16, 14)
+	var line := "": set = set_line
+	var tail_x := -1.0: set = set_tail_x
+	var keys := {}
+	var _width := 0.0
+	var _box: PanelContainer
+	var _line: Label
+	var _tag: UiTagPill
+	func _init(who: String, text: String, width: float, key_list := []) -> void:
+		name = "TalkCard"
 		mouse_filter = Control.MOUSE_FILTER_STOP
-		var slip := Slip.new()
-		slip.name = "Slip"
-		slip.custom_minimum_size.x = width
-		add_child(slip)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override(&"separation", 12)
-		slip.add_child(row)
-		var pic := Parts.Preview.new(order, 88.0)
-		pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		row.add_child(pic)
+		_width = width
+		_box = PanelContainer.new()
+		_box.name = "Box"
+		_box.theme_type_variation = UiTokens.PANEL_NPC_CARD
+		_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(_box)
+		var pad := MarginContainer.new()
+		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		for side: Array in [["left", PAD.x], ["top", PAD.y], ["right", PAD.z], ["bottom", PAD.w]]:
+			pad.add_theme_constant_override("margin_" + side[0], int(side[1]))
+		_box.add_child(pad)
 		var col := VBoxContainer.new()
-		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		col.add_theme_constant_override(&"separation", 6)
-		row.add_child(col)
-		var head := HBoxContainer.new()
-		col.add_child(head)
-		var title := UiKit.label(Shop.title(order), UiTokens.STYLE_TYPE_TITLE)
-		title.name = "Title"
-		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		head.add_child(title)
-		var tag := Shop.personality_tag(order)
-		if tag != "":
-			var pill := Art.pill(tag, UiTokens.COLOR_SURFACE_TAG, Color.WHITE)
-			pill.name = "Personality"
-			head.add_child(pill)
-		for line: Dictionary in Shop.half_lines(r, order):
-			var h := HBoxContainer.new()
-			h.add_theme_constant_override(&"separation", 6)
-			col.add_child(h)
-			if line.half != "":
-				var p := Art.pill(LINES.left if line.half == "L" else LINES.right, Art.LEFT_PILL if line.half == "L" else Art.RIGHT_PILL,
-					UiTokens.COLOR_TEXT if line.half == "L" else Color.WHITE)
-				p.name = "Half" + str(line.half)
-				h.add_child(p)
-			var l := UiKit.label(str(line.text), UiTokens.STYLE_TYPE_CAPTION)
-			l.name = "Line" + (str(line.half) if line.half != "" else "")
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_theme_constant_override(&"separation", int(UiTokens.SPACE_S4))
+		pad.add_child(col)
+		_line = UiKit.label(text, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+		_line.name = "Line"
+		_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		col.add_child(_line)
+		line = text
+		var row: HBoxContainer = null
+		for k: Dictionary in key_list:
+			var id := str(k.id)
+			if k.get("link", false):
+				var link := LinkButton.new()
+				link.name = id
+				link.text = str(k.text)
+				link.underline = LinkButton.UNDERLINE_MODE_ALWAYS
+				link.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_MUTED)
+				link.add_theme_font_override(&"font", UiKit.font(&"bold"))
+				link.add_theme_font_size_override(&"font_size", 14)
+				link.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				link.pressed.connect(func(): key_pressed.emit(id))
+				col.add_child(link)
+				keys[id] = link
+				continue
+			if row == null:
+				row = HBoxContainer.new()
+				row.name = "Keys"
+				row.add_theme_constant_override(&"separation", 8)
+				col.add_child(row)
+			var key := UiCommandButton.new(str(k.text), k.get("kind", UiCommandButton.Kind.PRIMARY))
+			key.name = id
+			key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			key.activated.connect(func(): key_pressed.emit(id))
+			row.add_child(key)
+			keys[id] = key
+		_tag = UiTagPill.new(who)
+		_tag.name = "NameTag"
+		_tag.visible = who != ""
+		add_child(_tag)
+	func _ready() -> void: _fit()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_THEME_CHANGED and is_inside_tree(): _fit()
+	func set_line(v: String) -> void:
+		line = v
+		if _line == null: return
+		_line.text = v
+		if is_inside_tree(): _fit()
+	func set_tail_x(v: float) -> void: tail_x = v; queue_redraw()
+	## The words wrapped at the card's width now, the card as tall as they and the keys are (never a frame taller).
+	func _fit() -> void:
+		var inner := _width - PAD.x - PAD.z
+		_line.custom_minimum_size.x = inner
+		_line.size = Vector2(inner, _line.size.y)
+		var h := _box.get_combined_minimum_size().y
+		custom_minimum_size = Vector2(_width, h)
+		size = custom_minimum_size
+		_box.position = Vector2.ZERO
+		_box.size = size
+		_tag.size = _tag.get_combined_minimum_size()
+		_tag.position = Vector2(PAD.x, -_tag.size.y * 0.5)
+		queue_redraw()
+	func _draw() -> void:
+		if tail_x < 0.0: return
+		var x := clampf(tail_x, 24.0, size.x - 24.0)
+		draw_colored_polygon(PackedVector2Array([Vector2(x - TAIL, 0), Vector2(x + TAIL, 0), Vector2(x, -TAIL)]), UiTokens.COLOR_SURFACE_PAPER)
+	func _gui_input(e: InputEvent) -> void:
+		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
+			tapped.emit()
+			accept_event()
+
+## The ticket's words (SEN-C-480, GEN-002 / GEN-008: the order card is only what the customer said): the paper slip with
+## its ORDER tag and the customer's name, each thing they said as they said it (Talk.receipt). A tap closes it.
+class Receipt extends Control:
+	signal tapped
+	var _slip: PanelContainer
+	var _lines: Array[Label] = []
+	var _width := 0.0
+	func _init(who: String, said: Array, number: String, width: float) -> void:
+		name = "Receipt"
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		_width = width
+		_slip = Slip.new()
+		_slip.name = "Slip"
+		_slip.mouse_filter = Control.MOUSE_FILTER_PASS
+		add_child(_slip)
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override(&"separation", 8)
+		_slip.add_child(col)
+		var who_l := UiKit.label(who, UiTokens.STYLE_TYPE_TITLE)
+		who_l.name = "Who"
+		who_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		col.add_child(who_l)
+		for i in said.size():
+			var l := UiKit.label(str(said[i]), UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+			l.name = "Said%d" % i
 			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			h.add_child(l)
-		var chips := HBoxContainer.new()
-		col.add_child(chips)
-		var bakes := Art.pill(Shop.bakes_text(Shop.bakes_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("fire_button"))
-		bakes.name = "Bakes"
-		chips.add_child(bakes)
-		if Shop.slicing(r):
-			var slices := Art.pill(Shop.slices_text(Shop.slices_wanted(order)), UiTokens.COLOR_SURFACE_SUNKEN, UiTokens.COLOR_TEXT, Art.art("cutter"))
-			slices.name = "Slices"
-			chips.add_child(slices)
-		_bar = Control.new()
-		_bar.name = "Patience"
-		_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		_bar.visible = false
-		_bar.draw.connect(func():
-			_bar.draw_rect(Rect2(Vector2.ZERO, _bar.size), UiTokens.COLOR_SURFACE_SUNKEN)
-			_bar.draw_rect(Rect2(Vector2.ZERO, Vector2(_bar.size.x * patience, _bar.size.y)),
-				UiTokens.COLOR_HUD_ENERGY_LOW if patience < 0.3 else UiTokens.COLOR_ACTION_PRIMARY))
-		add_child(_bar)
-		var t := Tag.new(LINES.order_tag % Art.number(order))
+			col.add_child(l)
+			_lines.append(l)
+		var t := Tag.new(LINES.order_tag % number)
 		t.position = Vector2(-6, -12)
 		add_child(t)
-		custom_minimum_size = slip.get_combined_minimum_size()
-		size = custom_minimum_size
-		slip.size = size
-		_fit.call_deferred()
-	## Once its wrapped lines are laid out at the card's width, the card is only as tall as they are.
+	func _ready() -> void: _fit()
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_THEME_CHANGED and is_inside_tree(): _fit()
+	## As TalkCard: wrapped at its width before its first frame.
 	func _fit() -> void:
-		var slip := get_node_or_null(^"Slip") as Control
-		if slip == null: return
-		slip.size.y = 0.0
-		slip.reset_size()
-		slip.size.x = custom_minimum_size.x
-		await get_tree().process_frame
-		if not is_instance_valid(slip): return
-		custom_minimum_size.y = slip.get_combined_minimum_size().y
-		size.y = custom_minimum_size.y
-		slip.size.y = size.y
-		set_patience(patience)
-	func set_patience(v: float) -> void:
-		patience = v
-		if _bar == null: return
-		_bar.visible = v >= 0.0
-		_bar.position = Vector2(14, size.y - 6)
-		_bar.size = Vector2(size.x - 28, 4)
-		_bar.queue_redraw()
+		var inner := _width - 28.0
+		for l in _lines:
+			l.custom_minimum_size.x = inner
+			l.size = Vector2(inner, l.size.y)
+		custom_minimum_size = Vector2(_width, _slip.get_combined_minimum_size().y)
+		size = custom_minimum_size
+		_slip.size = size
+	func said() -> Array: return _lines.map(func(l): return l.text)
 	func _gui_input(e: InputEvent) -> void:
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
 			tapped.emit()
@@ -159,10 +213,10 @@ class Sheet extends PanelContainer:
 		body.add_theme_constant_override(&"separation", 12)
 		add_child(body)
 
-## The result card (S07): the server's grade, the pizza's name (the order's `name`, SEN-C-478; an order from before has
-## none), each part's result (two to a row past four), the coins and the tip apart, and Energy back when the rules give
-## any. No item (SEN-Q-762) and no keys: the shift goes on by itself (SEN-Q-763). Only what the server returned in
-## `pizza.last`.
+## The result card (S07), after the customer's verdict (SEN-C-480: what was off is in their words, not in marks): the
+## server's grade, the pizza's name (the order's `name`, SEN-C-478; an order from before has none), the coins and the tip
+## apart, and Energy back when the rules give any. No item (SEN-Q-762) and no keys: the shift goes on by itself
+## (SEN-Q-763). Only what the server returned in `pizza.last`.
 class ResultCard extends Sheet:
 	var coins_label: Label
 	func _init(width: float, last: Dictionary, dish := "") -> void:
@@ -185,21 +239,8 @@ class ResultCard extends Sheet:
 			dish_l.name = "Dish"
 			dish_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 			dish_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			dish_l.custom_minimum_size.x = width - 46.0
 			top.add_child(dish_l)
-		var parts: Dictionary = last.get("parts", {}) if last.get("parts") is Dictionary else {}
-		var keys_shown: Array = ["toppings", "sauce", "cheese", "bake", "slices", "box"].filter(func(k): return parts.has(k))
-		# More than four parts (with the slices and the box, SEN-C-440) go two to a row, so the card stays the height it
-		# was with four and the customer above it stays in view.
-		var grid := GridContainer.new()
-		grid.name = "Parts"
-		grid.columns = 2 if keys_shown.size() > 4 else 1
-		grid.add_theme_constant_override(&"h_separation", 8)
-		grid.add_theme_constant_override(&"v_separation", 8)
-		body.add_child(grid)
-		for k in keys_shown:
-			var row := _part_row(k, float(parts[k]), grid.columns > 1)
-			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			grid.add_child(row)
 		var sep := HSeparator.new()
 		body.add_child(sep)
 		var gains := HBoxContainer.new()
@@ -220,28 +261,6 @@ class ResultCard extends Sheet:
 			gains.add_child(tip)
 		if int(last.get("energy", 0)) > 0:
 			gains.add_child(_cell(P0Logic.icon("energy"), "+%d" % int(last.energy), "Energy"))
-	## A part's pill: its icon, its name, the server's mark; `half` (two to a row) is narrower: a smaller icon, the name
-	## cut short rather than the pill widening the card.
-	func _part_row(k: String, v: float, half := false) -> PanelContainer:
-		var p := PanelContainer.new()
-		p.name = "Part_" + k
-		p.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_SUNKEN, 22.0)
-			.with_margins(6 if half else 10, 4, 8 if half else 12, 4))
-		var h := HBoxContainer.new()
-		h.add_theme_constant_override(&"separation", 6 if half else 10)
-		p.add_child(h)
-		h.add_child(UiKit.icon(Art.art(PART_ICONS.get(k, "pepperoni")), 26 if half else 32))
-		var l := UiKit.label(Shop.PART_NAMES.get(k, k.capitalize()), UiTokens.STYLE_TYPE_BODY_BOLD)
-		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		if half:
-			l.clip_text = true
-			l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		h.add_child(l)
-		var mark := _Mark.new(v)
-		mark.name = "Mark"
-		h.add_child(mark)
-		return p
 	func _cell(icon: Texture2D, text: String, id: String) -> Control:
 		var h := HBoxContainer.new()
 		h.name = id
@@ -344,27 +363,6 @@ class ShiftCard extends Sheet:
 			h.add_child(paid)
 		return p
 
-## A part's result: a green tick (full), a yellow half (part), an orange cross (none), as the server scored it.
-class _Mark extends Control:
-	var v := 0.0
-	func _init(v_: float) -> void:
-		v = v_
-		custom_minimum_size = Vector2(24, 24)
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-	func _draw() -> void:
-		var c := size * 0.5
-		if v >= 0.999: Art.tick(self, c, 11.0, UiTokens.COLOR_STATUS_READY)
-		elif v >= 0.2:
-			draw_circle(c, 11.0, Color.WHITE)
-			draw_arc(c, 10.0, 0, TAU, 32, UiTokens.COLOR_AMBER, 2.0, true)
-			var pts := PackedVector2Array([c])
-			for k in 17: pts.append(c + Vector2.from_angle(-PI * 0.5 + PI * k / 16.0) * 10.0)
-			draw_colored_polygon(pts, UiTokens.COLOR_AMBER)
-		else:
-			draw_circle(c, 11.0, Art.OFF)
-			draw_line(c + Vector2(-4, -4), c + Vector2(4, 4), Color.WHITE, 2.2, true)
-			draw_line(c + Vector2(4, -4), c + Vector2(-4, 4), Color.WHITE, 2.2, true)
-
 ## The delivery failed (S08): the broken cloud, the one line, Later and Retry.
 class FailCard extends Sheet:
 	signal retry_pressed
@@ -414,8 +412,8 @@ class NoticeCard extends Sheet:
 		ok.activated.connect(func(): ok_pressed.emit())
 		body.add_child(ok)
 
-## Continue this order (S09b): the order in small with the step it was left at, Continue and Let customer go. An order
-## that ran out (the server let the customer go) reads Customer left with OK only.
+## Continue this order (S09b): the customer's name and the step it was left at (SEN-C-480: no picture of the order), Continue
+## and Let customer go. An order that ran out (the server let the customer go) reads Customer left with OK only.
 class ResumeCard extends Control:
 	signal continue_pressed
 	signal let_go_pressed
@@ -429,17 +427,11 @@ class ResumeCard extends Control:
 		var col := VBoxContainer.new()
 		col.add_theme_constant_override(&"separation", 12)
 		slip.add_child(col)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override(&"separation", 14)
-		col.add_child(row)
-		var pic := Parts.Preview.new(order, 88.0)
-		if gone: pic.modulate = Color(0.6, 0.6, 0.6, 0.8)
-		row.add_child(pic)
 		var side := VBoxContainer.new()
 		side.alignment = BoxContainer.ALIGNMENT_CENTER
 		side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(side)
-		var title := UiKit.label(LINES.left_shop if gone else Shop.title(order), UiTokens.STYLE_TYPE_TITLE)
+		col.add_child(side)
+		var title := UiKit.label(LINES.left_shop if gone else Talk.name_of(order), UiTokens.STYLE_TYPE_TITLE)
 		title.name = "Title"
 		side.add_child(title)
 		if not gone:
