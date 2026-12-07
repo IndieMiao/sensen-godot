@@ -327,6 +327,20 @@ static func cut_of(a: Vector2, b: Vector2, guides: Array) -> float:
 static func can_cut(cuts: Array, deg: float) -> bool:
 	return deg >= 0.0 and cuts.size() < MAX_CUTS and not cuts.any(func(c): return line_dist(float(c), deg) <= SAME_CUT_DEG)
 
+## The part of the straight segment `a`–`b` inside the circle of radius `r` about the pizza's centre (dough coordinates):
+## [from, to], or [] when it misses the circle (C-482: a swipe not yet a cut is previewed as this straight line).
+static func clip_to(a: Vector2, b: Vector2, r: float) -> Array:
+	var d := b - a
+	var aa := d.length_squared()
+	if aa < 1e-9: return []
+	var bb := a.dot(d)
+	var disc := bb * bb - aa * (a.length_squared() - r * r)
+	if disc <= 0.0: return []
+	var root := sqrt(disc)
+	var t0 := maxf(0.0, (-bb - root) / aa)
+	var t1 := minf(1.0, (-bb + root) / aa)
+	return [a + d * t0, a + d * t1] if t0 < t1 else []
+
 # ---------------------------------------------------------------- serving
 ## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bakes and the moments, ms after the call;
 ## with the rules `r` slicing and boxing (SEN-C-440), the cuts, the box (every slice in, sealed or not) and when the
