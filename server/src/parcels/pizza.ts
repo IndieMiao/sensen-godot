@@ -7,6 +7,11 @@
  * shift_size（5）位顾客，交单或放走后 arrival_ms 来下一位；放走不退体力、算进 5 位；结算只给金币和小费，不掉物品
  * （energy_back 留着、默认 0）；半边订单不分左右，左右互换都算对；没酱或没芝士的订单只按 bare_chance 出；订单带菜名；
  * 调料和配料一样按颗数计分；订单不再要求烤几次，烤 bake_right（1）次满分；记下每单从顾客到柜台到交单的用时。
+ * SEN-C-483（所有者 SEN-Q-768 选 plan1_recommended，方案 SEN-C-477 attachment-4798 第 2、6 节，docs/plans/C-483.md）：
+ *   砖炉转饼：订单带本单炉况 oven（火在哪一侧、多旺、熟度满分宽度、目标时长、窜火、换边，按段位由服务端种子生成）；
+ *   客户端交 bake = {in_ms, out_ms, turns}，服务端按同一个 8 扇区模型重算熟度 12 分 + 均匀 8 分，仍占 20 分；
+ *   小费按交单时顾客心情（已用时间占耐心 patience_ms 的比例）× 档位查 patience.tips，取代“完美 10% 概率 +10”；
+ *   耐心 = 105 秒 + 每种配料 6 秒 + 半边 10 秒，急性子 × 0.7、小费 × 1.5 向上取整，不再扣总分；时间只影响小费。
  *
  * 命令（都走 POST /v1/parcels/mine/commands，整批原子、base_version 防重放）：
  *   pizza_open               结算体力，扣 open_energy，开一组（pizza.shift），第 1 位顾客写进 pizza.order。
@@ -61,6 +66,7 @@ export const SAME_CUT_DEG = 3;
 /** 形状检查的上限（超过就是 400 SCHEMA，不到它但超过规则上限的是 PIZZA_INPUT too_many）。 */
 const SHAPE_ITEMS = 200;
 const SHAPE_CELLS = 64;
+const SHAPE_TURNS = 4000;
 const MAX_MS = 2 ** 31 - 1;
 
 export interface PersonalityRule {
@@ -70,9 +76,9 @@ export interface PersonalityRule {
   /** 金币倍率（不写为 1）；mult_great_up 只在满意及以上乘（大方 1.4）。 */
   mult?: number;
   mult_great_up?: number;
-  /** 急性子：召唤到交付超过 limit_ms（服务端时钟）总分扣 penalty。 */
-  limit_ms?: number;
-  penalty?: number;
+  /** SEN-Q-768：耐心倍率（急性子 0.7）、小费倍率（急性子 1.5，向上取整）；不写为 1。 */
+  patience_mult?: number;
+  tip_mult?: number;
   /** 从哪一段起出现（不写为一直有）。 */
   band?: string;
   /** 难度分（方案 2.4：急性子、挑剔 +1）。 */
@@ -115,8 +121,10 @@ export interface PizzaRules {
   perfect_cap: number;
   /** SEN-Q-741：切出的块数和订单不一样时，这一单最高只给这一档（分数照算，金币按封顶后的档）；不写这一项就不封顶。 */
   wrong_slices_tier?: TierName;
-  /** SEN-Q-697：完美时 chance 概率多给 coins 金币（小费，不乘倍率）。 */
-  perfect_tip: { chance: number; coins: number };
+  /** SEN-Q-768：顾客耐心和小费（只影响小费，Q-763）。 */
+  patience: PatienceRules;
+  /** SEN-Q-768：砖炉转饼的炉子和判分参数。 */
+  oven: OvenRules;
   /** SEN-Q-697：每交一单 chance 概率恢复 amount 体力（不超过上限）。SEN-C-478 起默认 0（结算只给金币和小费）。 */
   energy_back: { chance: number; amount: number };
   /** 份量 → 每半边颗数区间 [少, 多]。 */
@@ -150,6 +158,80 @@ export interface PizzaRules {
   tutorial_personality: string;
 }
 
+/** 交单时顾客的心情（按已用时间占耐心的比例），定小费。 */
+export const MOODS = ['happy', 'calm', 'impatient', 'angry'] as const;
+export type Mood = typeof MOODS[number];
+export interface PatienceRules {
+  /** 耐心 = base_ms + 每种配料 per_topping_ms + 半边订单 split_ms，再乘性格的 patience_mult。 */
+  base_ms: number;
+  per_topping_ms: number;
+  split_ms: number;
+  /**
+   * 同一组第 2 位起，心情从 order.at 之后这么多毫秒才开始算（SEN-C-483#12：服务端记的到柜台时刻是交单后 arrival_ms，
+   * 客户端还要停结果卡、等上一位离场，下一位实际晚约 3.6 秒进门）；不写为 0。只影响心情和小费，served_ms 照记原值。
+   */
+  grace_ms?: number;
+  /** 开心、平静、不耐烦的上限（已用时间 / 耐心），超过最后一个是生气。 */
+  moods: [number, number, number];
+  /** 心情 → 四档（完美、满意、一般、不满意）的小费金币。 */
+  tips: Record<Mood, [number, number, number, number]>;
+}
+/** 一个段位的炉况（方案 2.2 节）。 */
+export interface OvenBand {
+  /** 炉火偏向强度：靠火一侧的扇区烤得快 (1 + strength × cos) 倍。 */
+  strength: number;
+  /** 熟度满分宽度（平均熟度偏离目标的比例），也是火候条绿区的半宽。 */
+  width: number;
+  /** 不转饼时平均熟度到目标的时长。 */
+  target_ms: number;
+  /** 窜火：flare_chance 的单有 flares[0]～flares[1] 次。 */
+  flare_chance: number;
+  flares: [number, number];
+  /** 换边：shift_chance 的单有 1 次，火转 shift_deg[0]～shift_deg[1] 度。 */
+  shift_chance: number;
+  shift_deg: [number, number];
+}
+export interface OvenRules {
+  /** 在炉时长上下限；判分模型每步多少毫秒、几个扇区。 */
+  min_ms: number;
+  max_ms: number;
+  step_ms: number;
+  sectors: number;
+  /** 客户端手势转饼最快几度/秒（服务端不用）；服务端收的转速上限（度/秒，手势上限加容差）；转动记录最多几个点。 */
+  hand_dps?: number;
+  max_turn_dps: number;
+  max_points: number;
+  /** 熟度分、均匀分（相加四舍五入，占 bake 一项）。 */
+  done_points: number;
+  even_points: number;
+  /** 平均熟度偏离目标到这个比例时熟度分为 0。 */
+  zero_off: number;
+  /** 饼边差异（最熟扇区 − 最生扇区）/ 平均熟度：不超过 even_full 满分，到 even_zero 为 0。 */
+  even_full: number;
+  even_zero: number;
+  /** 窜火每次多长、火那一侧快几倍、最早什么时候起。 */
+  flare_ms: number;
+  flare_mult: number;
+  flare_from_ms: number;
+  /** 段位名 → 炉况。 */
+  bands: Record<string, OvenBand>;
+}
+/** 本单炉况（服务端生成，随订单下发；客户端画火、算火候条也用它）。side、shift 的角度和饼面一样从 +x 逆时针。 */
+export interface Oven {
+  side: number;
+  strength: number;
+  width: number;
+  ms: number;
+  /** 窜火 [起始毫秒, 时长]，从进炉算。 */
+  flares: [number, number][];
+  /** 换边 [起始毫秒, 转几度]。 */
+  shift?: [number, number];
+}
+/** 客户端交的烤：进炉、出炉时刻（顾客到柜台后的毫秒）和转动记录 [进炉后毫秒, 累计角度]。 */
+export interface BakeRecord { in_ms: number; out_ms: number; turns: [number, number][] }
+/** 平均熟度的目标值。 */
+export const OVEN_TARGET = 100;
+
 /** 一位顾客的订单（服务端生成，原样下发给客户端显示）。 */
 export interface PizzaOrder {
   id: number;
@@ -173,12 +255,15 @@ export interface PizzaOrder {
   /** 当天招牌配料。 */
   special: string;
   difficulty: number;
+  /** SEN-C-483：本单炉况、耐心毫秒（SEN-C-483 之前生成的单没有：按次数判烤、耐心按现在的规则算）。 */
+  oven?: Oven;
+  patience_ms?: number;
 }
 export type PizzaParts = Partial<Record<PizzaStep, number>>;
 /** 一单怎么结束的（no 是这一组的第几位；served_ms 是顾客到柜台到交单的用时）。 */
 export type PizzaLast =
   | { order_id: number; no?: number; result: 'served'; at: number; score: number; tier: TierName; parts: PizzaParts; coins: number;
-    tip: number; energy: number; served_ms: number }
+    tip: number; mood: Mood; energy: number; served_ms: number }
   | { order_id: number; no?: number; result: 'dropped' | 'expired'; at: number };
 /** 一组里已经结束的一位：交了（金币含小费）或放走了。 */
 export interface ShiftEntry {
@@ -188,6 +273,7 @@ export interface ShiftEntry {
   tier?: TierName;
   coins?: number;
   tip?: number;
+  mood?: Mood;
   served_ms?: number;
 }
 /** 开着的一组（SEN-C-478）：开店时间、几位、结束了的各位（当前这位是 results.length + 1）。 */
@@ -228,7 +314,9 @@ export interface PizzaSubmission {
   cheese: number[];
   toppings: [string, number, number][];
   season: [string, number, number][];
+  /** SEN-C-483 之前的客户端：每次烤的 [进, 出]；新客户端交 bake。 */
   bakes: [number, number][];
+  bake?: BakeRecord;
   cuts?: number[];
   box?: { slices: number; sealed: boolean };
   t: { topped: number; served: number; sliced?: number; boxed?: number };
@@ -267,7 +355,6 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
       || (i > 0 && t[1] >= p.tiers[i - 1][1]) || (i === TIER_NAMES.length - 1 && t[1] !== 0)) fail(`pizza.tiers[${i}] 不对`);
   });
   if (p.wrong_slices_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.wrong_slices_tier)) fail('pizza.wrong_slices_tier 不对');
-  if (!isMap(p.perfect_tip) || !chance(p.perfect_tip.chance) || !count(p.perfect_tip.coins, 0, 10_000)) fail('pizza.perfect_tip 不对');
   if (!isMap(p.energy_back) || !chance(p.energy_back.chance) || !count(p.energy_back.amount, 0, 1000)) fail('pizza.energy_back 不对');
   if (!isMap(p.amounts) || !AMOUNTS.every(a => Array.isArray(p.amounts[a]) && p.amounts[a].length === 2
     && count(p.amounts[a][0], 1, 60) && count(p.amounts[a][1], p.amounts[a][0], 60))) fail('pizza.amounts 不对');
@@ -280,6 +367,25 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
     bands.add(b[0]);
   });
   const band = (v: unknown) => typeof v === 'string' && bands.has(v);
+  const pt = p.patience;
+  if (!isMap(pt) || !count(pt.base_ms, 1000, 3_600_000) || !count(pt.per_topping_ms, 0, 600_000) || !count(pt.split_ms, 0, 600_000)
+    || (pt.grace_ms !== undefined && !count(pt.grace_ms, 0, 60_000))
+    || !Array.isArray(pt.moods) || pt.moods.length !== 3 || !pt.moods.every((x, i) => real(x, 0.01, 10) && (i === 0 || x > pt.moods[i - 1]))
+    || !isMap(pt.tips) || !MOODS.every(m => Array.isArray(pt.tips[m]) && pt.tips[m].length === TIER_NAMES.length
+      && pt.tips[m].every(x => count(x, 0, 10_000)))) fail('pizza.patience 不对');
+  const ov = p.oven;
+  if (!isMap(ov) || !count(ov.min_ms, 500, 600_000) || !count(ov.max_ms, ov.min_ms, 600_000) || !count(ov.step_ms, 10, 1000)
+    || !count(ov.sectors, 4, 36) || (ov.hand_dps !== undefined && !real(ov.hand_dps, 1, 3600)) || !real(ov.max_turn_dps, 1, 3600) || !count(ov.max_points, 2, 2000) || !count(ov.done_points, 0, 100)
+    || !count(ov.even_points, 0, 100) || ov.done_points + ov.even_points <= 0 || !real(ov.zero_off, 0.01, 10)
+    || !real(ov.even_full, 0, 10) || !real(ov.even_zero, ov.even_full + 0.001, 10) || !count(ov.flare_ms, 0, 60_000)
+    || !real(ov.flare_mult, 1, 10) || !count(ov.flare_from_ms, 0, 600_000) || !isMap(ov.bands)) fail('pizza.oven 不对');
+  for (const [b] of p.bands) {
+    const x = ov.bands[b];
+    if (!isMap(x) || !real(x.strength, 0, 5) || !real(x.width, 0, ov.zero_off - 0.001) || !count(x.target_ms, ov.min_ms, ov.max_ms)
+      || !chance(x.flare_chance) || !Array.isArray(x.flares) || x.flares.length !== 2 || !count(x.flares[0], 0, 5)
+      || !count(x.flares[1], x.flares[0], 5) || !chance(x.shift_chance) || !Array.isArray(x.shift_deg) || x.shift_deg.length !== 2
+      || !real(x.shift_deg[0], 0, 360) || !real(x.shift_deg[1], x.shift_deg[0], 360)) fail(`pizza.oven.bands.${b} 不对`);
+  }
   const ing = p.ingredients;
   if (!isMap(ing) || !isMap(ing.sauces) || !isMap(ing.toppings) || !isMap(ing.seasonings)) fail('pizza.ingredients 不对');
   const names = new Set<string>();
@@ -296,8 +402,8 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   for (const [id, x] of Object.entries(p.personalities))
     if (!isId(id) || !isMap(x) || !count(x.weight, 0, 10_000) || !count(x.shift, -50, 50)
       || (x.mult !== undefined && !real(x.mult, 0, 10)) || (x.mult_great_up !== undefined && !real(x.mult_great_up, 0, 10))
-      || (x.limit_ms !== undefined && !count(x.limit_ms, 1000, 3_600_000))
-      || (x.penalty !== undefined && !count(x.penalty, 0, 100)) || (x.band !== undefined && !band(x.band))
+      || (x.patience_mult !== undefined && !real(x.patience_mult, 0.1, 10)) || (x.tip_mult !== undefined && !real(x.tip_mult, 0, 10))
+      || (x.band !== undefined && !band(x.band))
       || (x.difficulty !== undefined && !count(x.difficulty, 0, 10))) fail(`pizza.personalities.${id} 不对`);
   if (!Object.entries(p.personalities).some(([, x]) => x.weight > 0 && (x.band === undefined || x.band === firstBand)))
     fail('pizza.personalities 第一段没有能出的性格');
@@ -359,6 +465,16 @@ const isLooseHalf = (h: unknown): h is HalfOrder => {
     && Object.entries(x.toppings).every(([id, a]) => isId(id) && (AMOUNTS as readonly string[]).includes(a as string))
     && Array.isArray(x.season) && x.season.every(isId);
 };
+const isPair = (v: unknown, a: (x: unknown) => boolean, b: (x: unknown) => boolean): boolean =>
+  Array.isArray(v) && v.length === 2 && a(v[0]) && b(v[1]);
+/** 存档里订单的炉况（SEN-C-483）：形状对、数在范围里。 */
+export const isOven = (v: unknown): v is Oven => {
+  const x = v as Oven;
+  const ms = (n: unknown) => count(n, 0, 600_000);
+  return isMap(x) && real(x.side, -1e6, 1e6) && real(x.strength, 0, 5) && real(x.width, 0, 10) && count(x.ms, 1, 600_000)
+    && Array.isArray(x.flares) && x.flares.length <= 5 && x.flares.every(f => isPair(f, ms, ms))
+    && (x.shift === undefined || isPair(x.shift, ms, (n: unknown) => real(n, -360, 360)));
+};
 const isOrder = (o: unknown): o is PizzaOrder => {
   const x = o as PizzaOrder;
   return isMap(x) && count(x.id, 1, MAX_MS) && Number.isFinite(x.at) && count(x.look_seed, 0, 0xFFFFFFFF) && isId(x.personality)
@@ -366,6 +482,7 @@ const isOrder = (o: unknown): o is PizzaOrder => {
     && isMap(x.halves) && isLooseHalf(x.halves.L) && isLooseHalf(x.halves.R) && (x.bake === undefined || count(x.bake, 1, MAX_BAKES))
     && count(x.slices, 2, 2 * MAX_CUTS) && isId(x.special) && count(x.difficulty, 0, 100) && (x.no === undefined || count(x.no, 1, 50))
     && (x.name === undefined || (typeof x.name === 'string' && x.name.length <= 200))
+    && (x.oven === undefined || isOven(x.oven)) && (x.patience_ms === undefined || count(x.patience_ms, 1000, 36_000_000))
     && (x.twist === undefined || (isMap(x.twist) && x.twist.after === 'sauce' && (x.twist.half === 'L' || x.twist.half === 'R')
       && isId(x.twist.topping) && (AMOUNTS as readonly string[]).includes(x.twist.amount)));
 };
@@ -500,11 +617,17 @@ export function generateOrder(rules: ParcelRules, ps: PizzaState, level: number,
   const firstSauce = Object.keys(p.ingredients.sauces)[0];
   const look = hash32(`${seed >>> 0}:look`);
   // 教学单（方案 2.6）：固定内容、随和，照常发奖。
+  // SEN-C-483：本单炉况（按段位，用另一串随机数，不改订单内容的抽法）和耐心。
+  const finish = (o: PizzaOrder): PizzaOrder => {
+    o.oven = ovenFor(p, bandIndex(p, ps.served), seed);
+    o.patience_ms = patienceMs(p, o);
+    return o;
+  };
   if (ps.served < p.tutorial.length) {
     const t = p.tutorial[ps.served];
     const base = { split: t.split, halves: { L: cloneHalf(t.halves.L), R: cloneHalf(t.halves.R) }, slices: t.slices,
       personality: p.tutorial_personality, critic: false, vague: false };
-    return { id, at: now, look_seed: look, ...base, asked: false, name: pizzaName(p, base), special, difficulty: orderDifficulty(p, base) };
+    return finish({ id, at: now, look_seed: look, ...base, asked: false, name: pizzaName(p, base), special, difficulty: orderDifficulty(p, base) });
   }
   let best: PizzaOrder | null = null;
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -512,7 +635,37 @@ export function generateOrder(rules: ParcelRules, ps: PizzaState, level: number,
     best = o;
     if (orderSig(o) !== ps.sig) break;
   }
-  return best!;
+  return finish(best!);
+}
+
+/**
+ * 顾客耐心（方案 6.1）：base_ms + 每种配料 per_topping_ms（两半和改主意加的合起来算种数，调料不算）+ 半边订单 split_ms，
+ * 乘性格的 patience_mult（急性子 0.7），四舍五入到毫秒。
+ */
+export function patienceMs(p: PizzaRules, o: Pick<PizzaOrder, 'split' | 'halves' | 'twist' | 'personality'>): number {
+  const kinds = new Set([...Object.keys(o.halves.L.toppings), ...Object.keys(o.halves.R.toppings), ...(o.twist ? [o.twist.topping] : [])]);
+  const t = p.patience.base_ms + kinds.size * p.patience.per_topping_ms + (o.split ? p.patience.split_ms : 0);
+  return Math.round(t * (p.personalities[o.personality]?.patience_mult ?? 1));
+}
+
+/**
+ * 本单炉况（方案 2.2 节，按段位 band）：火在哪一侧（整数度）、偏向强度、熟度满分宽度、目标时长；按段位的概率抽窜火
+ * （flare_from_ms 起到目标时长前 1 秒之间，几次就把这段平分几份、每份里起一次，份够长时不重叠）和换边（2 秒起到目标前 2 秒，
+ * 转 shift_deg 之间的整数度，方向随机）。seed 是订单的种子，派生出单独一串随机数。
+ */
+export function ovenFor(p: PizzaRules, band: number, seed: number): Oven {
+  const ov = p.oven, b = ov.bands[p.bands[band][0]];
+  const r = rng(hash32(`${seed >>> 0}:oven`));
+  const oven: Oven = { side: Math.floor(r() * 360), strength: b.strength, width: b.width, ms: b.target_ms, flares: [] };
+  const n = r() < b.flare_chance ? b.flares[0] + Math.floor(r() * (b.flares[1] - b.flares[0] + 1)) : 0;
+  const from = ov.flare_from_ms, span = Math.max(0, b.target_ms - 1000 - from) / Math.max(1, n);
+  for (let i = 0; i < n; i++) oven.flares.push([Math.round(from + span * i + r() * Math.max(0, span - ov.flare_ms)), ov.flare_ms]);
+  if (r() < b.shift_chance) {
+    const at = Math.round(2000 + r() * Math.max(0, b.target_ms - 4000));
+    const deg = Math.round(b.shift_deg[0] + r() * (b.shift_deg[1] - b.shift_deg[0]));
+    oven.shift = [at, r() < 0.5 ? deg : -deg];
+  }
+  return oven;
 }
 
 function buildOrder(rules: ParcelRules, ps: PizzaState, level: number, now: number, seed: number, id: number, special: string,
@@ -705,10 +858,58 @@ export function sauceScore(p: PizzaRules, o: PizzaOrder, grid: number[]): number
 export function cheeseScore(o: PizzaOrder, grid: number[]): number {
   return (coverHalf(grid, 'L', o.halves.L.cheese ? 1 : null) + coverHalf(grid, 'R', o.halves.R.cheese ? 1 : null)) / 2;
 }
-/** 烤：订单不再要求次数，烤 bake_right 次满分（改版前的单按它的 bake）；差 1 次 0.4，差更多 0。 */
+/** 按次数烤（SEN-C-483 之前生成的单）：订单不再要求次数，烤 bake_right 次满分（改版前的单按它的 bake）；差 1 次 0.4，差更多 0。 */
 export function bakeScore(p: PizzaRules, o: PizzaOrder, bakes: number): number {
   const d = Math.abs(bakes - (o.bake ?? p.bake_right));
   return d === 0 ? 1 : d === 1 ? 0.4 : 0;
+}
+
+/** 砖炉转饼的模型算出来的一次烤（SEN-C-483）：各扇区熟度、平均熟度、饼边差异、熟度和均匀两项（0–1）、火候折成的分。 */
+export interface BakeResult { sectors: number[]; mean: number; spread: number; done: number; even: number; points: number; score: number }
+
+/**
+ * 砖炉转饼（方案 2.1–2.3）：把饼分成 sectors 个扇区（第 k 个在饼面 360k/sectors 度），从进炉起每 step_ms 一步（最后一步不满），
+ * 取这一步中点的饼转角 φ（转动记录前面补 [0, 0]，点之间线性，最后一点之后不动）、火的方向 α（side，换边之后加 shift）。
+ * 扇区离火的夹角余弦 c = max(0, cos(360k/sectors + φ − α))，这一步熟度加 R × (1 + strength × c) × 步长，窜火时再乘
+ * (1 + (flare_mult − 1) × c)（正对火的那一边翻倍、背对的不变）。R 让不转时平均熟度在 ms 毫秒到 OVEN_TARGET。
+ * 熟度分：平均熟度偏离目标不超过 width 满分，到 zero_off 为 0，中间线性；均匀分：饼边差异 (最熟 − 最生) / 平均熟度
+ * 不超过 even_full 满分、到 even_zero 为 0。两项按 done_points、even_points 相加四舍五入，score 是占满分的比例。
+ * 客户端 pizza_shop.gd 的 Bake 用同一套算法画火候条和饼边颜色。
+ */
+export function bakeModel(ov: OvenRules, oven: Oven, turns: [number, number][], dur: number): BakeResult {
+  const n = ov.sectors, rate = OVEN_TARGET / (oven.ms * (1 + oven.strength / Math.PI));
+  const d = new Array<number>(n).fill(0);
+  const pts: [number, number][] = [[0, 0], ...turns];
+  let at = 0;
+  const angle = (t: number): number => {
+    while (at + 1 < pts.length && pts[at + 1][0] <= t) at++;
+    if (at + 1 >= pts.length) return pts[at][1];
+    const [t0, a0] = pts[at], [t1, a1] = pts[at + 1];
+    return t1 > t0 ? a0 + ((a1 - a0) * (t - t0)) / (t1 - t0) : a1;
+  };
+  for (let t0 = 0; t0 < dur; t0 += ov.step_ms) {
+    const dt = Math.min(ov.step_ms, dur - t0), tm = t0 + dt / 2;
+    const phi = angle(tm);
+    const side = oven.side + (oven.shift && tm >= oven.shift[0] ? oven.shift[1] : 0);
+    const flare = oven.flares.some(([s, len]) => tm >= s && tm < s + len);
+    for (let k = 0; k < n; k++) {
+      const c = Math.max(0, Math.cos(((360 * k) / n + phi - side) * Math.PI / 180));
+      d[k] += rate * (1 + oven.strength * c) * (flare ? 1 + (ov.flare_mult - 1) * c : 1) * dt;
+    }
+  }
+  const mean = d.reduce((x, y) => x + y, 0) / n;
+  const spread = mean > 0 ? (Math.max(...d) - Math.min(...d)) / mean : 1;
+  const off = Math.abs(mean - OVEN_TARGET) / OVEN_TARGET;
+  const done = off <= oven.width ? 1 : clamp01(1 - (off - oven.width) / (ov.zero_off - oven.width));
+  const even = 1 - ramp(spread, ov.even_full, ov.even_zero);
+  const points = Math.round(ov.done_points * done + ov.even_points * even);
+  return { sectors: d, mean, spread, done, even, points, score: points / (ov.done_points + ov.even_points) };
+}
+
+/** 烤一项（0–1）：带炉况的单按砖炉转饼重算；SEN-C-483 之前生成的单按烤的次数（交 bake 时算烤了一次）。 */
+export function bakePart(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'bakes' | 'bake'>): number {
+  if (o.oven && pz.bake) return bakeModel(p.oven, o.oven, pz.bake.turns, pz.bake.out_ms - pz.bake.in_ms).score;
+  return bakeScore(p, o, pz.bake ? 1 : pz.bakes.length);
 }
 
 /** 0–180° 上的距离（直线方向）。 */
@@ -752,7 +953,7 @@ export function mirrored(o: PizzaOrder): PizzaOrder {
 }
 
 /**
- * 各项得分和总分（已开放项加权折成 100 分，四舍五入；急性子超时扣分在 settle 里）。半边订单不分左右：按原样和两边对调各判一次，
+ * 各项得分和总分（已开放项加权折成 100 分，四舍五入；用时只影响小费，不扣分，SEN-Q-763、SEN-Q-768）。半边订单不分左右：按原样和两边对调各判一次，
  * 取总分高的那种对应（各项都按同一种对应，不能两边各对一半）。整张订单中途改主意加在“一半”上（SEN-C-480：对白不说左右）也一样。
  */
 export function scorePizza(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts } {
@@ -769,7 +970,7 @@ function scoreAs(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: nu
       case 'toppings': parts.toppings = toppingScore(p, o, pz); break;
       case 'sauce': parts.sauce = sauceScore(p, o, pz.sauce); break;
       case 'cheese': parts.cheese = cheeseScore(o, pz.cheese); break;
-      case 'bake': parts.bake = bakeScore(p, o, pz.bakes.length); break;
+      case 'bake': parts.bake = bakePart(p, o, pz); break;
       case 'slices': parts.slices = sliceScore(o, pz.cuts ?? []); break;
       case 'box': parts.box = boxScore(pz.cuts ?? [], pz.box ?? { slices: -1, sealed: false }); break;
     }
@@ -816,7 +1017,12 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
   const grid = (g: unknown): g is number[] => Array.isArray(g) && g.length <= SHAPE_CELLS && g.every(x => real(x, -1e6, 1e6));
   const points = (g: unknown): g is [string, number, number][] => Array.isArray(g) && g.length <= SHAPE_ITEMS && g.every(isPoint);
   if (!grid(v.sauce) || !grid(v.cheese) || !points(v.toppings) || (v.season !== undefined && !points(v.season))) return null;
-  if (!Array.isArray(v.bakes) || v.bakes.length > 16 || !v.bakes.every(b => Array.isArray(b) && b.length === 2 && isMs(b[0]) && isMs(b[1]))) return null;
+  if (v.bakes !== undefined && !(Array.isArray(v.bakes) && v.bakes.length <= 16
+    && v.bakes.every(b => Array.isArray(b) && b.length === 2 && isMs(b[0]) && isMs(b[1])))) return null;
+  const bake = v.bake;
+  if (bake !== undefined && !(isMap(bake) && isMs(bake.in_ms) && isMs(bake.out_ms) && Array.isArray(bake.turns)
+    && bake.turns.length <= SHAPE_TURNS && bake.turns.every(x => Array.isArray(x) && x.length === 2 && real(x[0], -MAX_MS, MAX_MS)
+      && real(x[1], -1e6, 1e6)))) return null;
   if (v.cuts !== undefined && !(Array.isArray(v.cuts) && v.cuts.length <= 32 && v.cuts.every(x => real(x, -1e6, 1e6)))) return null;
   if (v.box !== undefined && !(isMap(v.box) && count(v.box.slices, -999, 999) && typeof v.box.sealed === 'boolean')) return null;
   const t = v.t;
@@ -825,7 +1031,9 @@ export function parsePizzaSubmission(v: unknown): PizzaSubmission | null {
   return {
     sauce: [...v.sauce], cheese: [...v.cheese], toppings: v.toppings.map(x => [x[0], x[1], x[2]]),
     season: ((v.season as [string, number, number][] | undefined) ?? []).map(x => [x[0], x[1], x[2]]),
-    bakes: (v.bakes as [number, number][]).map(b => [b[0], b[1]]),
+    bakes: ((v.bakes as [number, number][] | undefined) ?? []).map(b => [b[0], b[1]]),
+    ...(isMap(bake) ? { bake: { in_ms: bake.in_ms as number, out_ms: bake.out_ms as number,
+      turns: (bake.turns as [number, number][]).map(x => [x[0], x[1]] as [number, number]) } } : {}),
     ...(v.cuts !== undefined ? { cuts: [...(v.cuts as number[])] } : {}),
     ...(v.box !== undefined ? { box: { slices: (v.box as { slices: number }).slices, sealed: (v.box as { sealed: boolean }).sealed } } : {}),
     t: { topped: t.topped, served: t.served, ...(t.sliced !== undefined ? { sliced: t.sliced } : {}), ...(t.boxed !== undefined ? { boxed: t.boxed } : {}) },
@@ -854,7 +1062,7 @@ export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | nu
 /**
  * 成品描述的内容检查（方案 4.4 的 PIZZA_INPUT reason）；能收返回 null。elapsed 是服务端时钟的“现在 − 顾客到柜台”。
  */
-export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, elapsed: number): string | null {
+export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, elapsed: number, o?: PizzaOrder): string | null {
   const sauces = Object.keys(p.ingredients.sauces).length;
   if (pz.sauce.length !== GRID_CELLS || pz.cheese.length !== GRID_CELLS || !pz.sauce.every(v => count(v, 0, sauces))
     || !pz.cheese.every(v => count(v, 0, 1))) return 'bad_grid';
@@ -862,9 +1070,17 @@ export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, e
   if (!pz.toppings.every(([id]) => toppings.has(id)) || !pz.season.every(([id]) => seasonings.has(id))) return 'bad_topping';
   if (pz.toppings.length > p.max_toppings || pz.season.length > p.max_season) return 'too_many';
   if (![...pz.toppings, ...pz.season].every(([, x, y]) => x * x + y * y <= MAX_R2)) return 'off_pizza';
-  const b = pz.bakes;
-  if (!b.length || b.length > MAX_BAKES || b.some(([s, e]) => e - s < p.bake_ms - TIME_SLACK_MS)
-    || b.some(([s], i) => i > 0 && s < b[i - 1][1]) || b[0][0] < pz.t.topped) return 'bad_bake';
+  // SEN-C-483：带炉况的单要交 bake（一次进出炉和转动记录）；之前的单交 bake 或旧的 bakes 都行。
+  const bake = pz.bake;
+  let b: [number, number][];
+  if (bake) {
+    if (bakeRefusal(p.oven, bake) || bake.in_ms < pz.t.topped) return 'bad_bake';
+    b = [[bake.in_ms, bake.out_ms]];
+  } else {
+    b = pz.bakes;
+    if (o?.oven || !b.length || b.length > MAX_BAKES || b.some(([s, e]) => e - s < p.bake_ms - TIME_SLACK_MS)
+      || b.some(([s], i) => i > 0 && s < b[i - 1][1]) || b[0][0] < pz.t.topped) return 'bad_bake';
+  }
   const slicing = p.steps.includes('slices'), boxing = p.steps.includes('box');
   if (slicing && (!pz.cuts || pz.cuts.length > MAX_CUTS || pz.cuts.some(a => !(a >= 0 && a < 180)))) return 'bad_cut';
   if (boxing && (!pz.box || pz.box.slices < 0)) return 'bad_box';
@@ -875,9 +1091,29 @@ export function inputRefusal(p: PizzaRules, band: number, pz: PizzaSubmission, e
   return null;
 }
 
-/** 服务端时钟的最短用时：min_serve_base_ms + 烤的次数 × bake_ms，开了切块再加 slice_extra_ms。 */
-export const minServeMs = (p: PizzaRules, bakes: number): number =>
-  p.min_serve_base_ms + bakes * p.bake_ms + (p.steps.includes('slices') ? p.slice_extra_ms : 0);
+/**
+ * 转动记录对不对（方案 2.4 节）：在炉 min_ms～max_ms；最多 max_points 个点；时刻在 [0, 在炉时长] 里严格递增；从 [0, 0] 起
+ * 相邻两点的转速不超过 max_turn_dps（多给 1 度容差，取整）。对返回 null。
+ */
+export function bakeRefusal(ov: OvenRules, bake: BakeRecord): string | null {
+  const dur = bake.out_ms - bake.in_ms;
+  if (dur < ov.min_ms - TIME_SLACK_MS || dur > ov.max_ms + TIME_SLACK_MS) return 'bad_bake_time';
+  if (bake.turns.length > ov.max_points) return 'too_many_turns';
+  let [t0, a0] = [0, 0];
+  for (const [t, a] of bake.turns) {
+    if (t < 0 || t > dur || (t <= t0 && !(t === 0 && t0 === 0 && a === 0))) return 'bad_turn_time';
+    if (Math.abs(a - a0) > (ov.max_turn_dps * (t - t0)) / 1000 + 1) return 'too_fast_turn';
+    [t0, a0] = [t, a];
+  }
+  return null;
+}
+
+/**
+ * 服务端时钟的最短用时：min_serve_base_ms + 在炉最短（交 bake 时 oven.min_ms；旧的 bakes 每次 bake_ms），开了切块再加
+ * slice_extra_ms。
+ */
+export const minServeMs = (p: PizzaRules, pz: Pick<PizzaSubmission, 'bakes' | 'bake'>): number =>
+  p.min_serve_base_ms + (pz.bake ? p.oven.min_ms : pz.bakes.length * p.bake_ms) + (p.steps.includes('slices') ? p.slice_extra_ms : 0);
 
 type Fail<R> = (code: string, detail?: Record<string, unknown>) => R;
 
@@ -946,7 +1182,21 @@ export function settlePizza(rules: ParcelRules, s: ParcelFarmState, now: number)
   return true;
 }
 
-/** 交付时掷的数（方案 4.5：结算时才掷，不用订单的种子）。 */
+/** 算心情用的已用时间：同一组第 2 位起扣掉 grace_ms（顾客实际进门比 order.at 晚），不小于 0。 */
+export const patienceElapsed = (p: PizzaRules, o: Pick<PizzaOrder, 'no'>, elapsed: number): number =>
+  Math.max(0, elapsed - ((o.no ?? 1) > 1 ? p.patience.grace_ms ?? 0 : 0));
+/** 交单时的心情：已用时间（服务端时钟，从顾客到柜台，第 2 位起扣宽限）占耐心的比例，按 patience.moods 的分界。 */
+export function moodOf(p: PizzaRules, o: PizzaOrder, elapsed: number): Mood {
+  const share = patienceElapsed(p, o, elapsed) / (o.patience_ms ?? patienceMs(p, o));
+  const at = p.patience.moods.findIndex(line => share <= line);
+  return MOODS[at < 0 ? MOODS.length - 1 : at];
+}
+/** 小费：心情 × 档位查 patience.tips，乘性格的 tip_mult（急性子 1.5）向上取整；不乘金币倍率。tier 是 tiers 的序号。 */
+export function tipOf(p: PizzaRules, o: PizzaOrder, mood: Mood, tier: number): number {
+  return Math.max(0, Math.ceil(p.patience.tips[mood][tier] * (p.personalities[o.personality]?.tip_mult ?? 1) - 1e-9));
+}
+
+/** 交付时掷的数（方案 4.5：结算时才掷，不用订单的种子；tip 一项 SEN-C-483 起不用了，留着不改 energy 的掷法）。 */
 interface Rolls { tip: number; energy: number }
 const rollsOf = (seed: number): Rolls => {
   const r = rng(hash32(`${seed >>> 0}:serve`));
@@ -1002,19 +1252,19 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       break;
     case 'pizza_serve': {
       const elapsed = now - o.at;
-      const need = minServeMs(p, c.pizza.bakes.length);
+      const need = minServeMs(p, c.pizza);
       if (elapsed < need) return fail('TOO_FAST', { min_ms: need, elapsed_ms: elapsed });
       const band = bandIndex(p, ps.served);
-      const reason = inputRefusal(p, band, c.pizza, elapsed);
+      const reason = inputRefusal(p, band, c.pizza, elapsed, o);
       if (reason) return fail('PIZZA_INPUT', { reason });
       const scored = scorePizza(p, o, c.pizza);
-      let score = scored.score;
-      const x = p.personalities[o.personality];
-      if (x?.limit_ms !== undefined && elapsed > x.limit_ms) score = Math.max(0, score - (x.penalty ?? 0));
+      const score = scored.score;
       const tier = tierOf(p, o, score, c.pizza.cuts);
       const perfect = tier === 0;
       const rolls = rollsOf(seed('serve'));
-      const tip = perfect && rolls.tip < p.perfect_tip.chance ? p.perfect_tip.coins : 0;
+      // SEN-Q-768：小费按交单时的心情和档位查表，不再随机；用时只影响小费，档位和基础金币不变（Q-763）。
+      const mood = moodOf(p, o, elapsed);
+      const tip = tipOf(p, o, mood, tier);
       const coins = orderCoins(p, o, tier) + tip;
       if (s.coins + coins > maxCoins) return fail('COINS_CAP', { coins: s.coins, max: maxCoins });
       // 结算只给金币和小费（Q-762，T-04：不掉物品）；energy_back 默认 0。
@@ -1024,8 +1274,9 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       ps.perfect_streak = perfect ? ps.perfect_streak + 1 : 0;
       ps.recent = [...ps.recent, score].slice(-p.adjust.recent);
       const name = p.tiers[tier][0];
-      ps.last = { order_id: o.id, ...no, result: 'served', at: now, score, tier: name, parts: scored.parts, coins, tip, energy, served_ms: elapsed };
-      afterCustomer(rules, ps, level, now, { no: o.no ?? 0, order_id: o.id, result: 'served', tier: name, coins, tip, served_ms: elapsed },
+      ps.last = { order_id: o.id, ...no, result: 'served', at: now, score, tier: name, parts: scored.parts, coins, tip, mood, energy,
+        served_ms: elapsed };
+      afterCustomer(rules, ps, level, now, { no: o.no ?? 0, order_id: o.id, result: 'served', tier: name, coins, tip, mood, served_ms: elapsed },
         () => seed('call'));
       break;
     }

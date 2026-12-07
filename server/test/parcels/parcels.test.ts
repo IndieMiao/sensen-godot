@@ -761,7 +761,8 @@ for (const [name, enabled, makeStores] of makers) {
     it('SEN-C-437 / SEN-C-478 the shop opens once over HTTP for 40 Energy and a pizza is settled once: a resent serve is 409, then ORDER_MISMATCH', async () => {
       // 1 级就开放、小费不出，只看开店扣体力和结算一次。
       const raw = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, 'dynamic_farm.json'), 'utf8'));
-      const shop = parseParcelRules({ ...raw, pizza: { ...raw.pizza, min_level: 1, perfect_tip: { chance: 0, coins: 10 } } });
+      const noTip = { ...raw.pizza.patience, tips: { happy: [0, 0, 0, 0], calm: [0, 0, 0, 0], impatient: [0, 0, 0, 0], angry: [0, 0, 0, 0] } };
+      const shop = parseParcelRules({ ...raw, pizza: { ...raw.pizza, min_level: 1, patience: noTip } });
       await app.close();
       app = await appFor(stores, { rules: shop });
       const ada = await account(app, 'Ada');
@@ -774,18 +775,24 @@ for (const [name, enabled, makeStores] of makers) {
       // 第一单是固定教学单：整张番茄酱加芝士、不加配料，这一组的 #1，不要求烤几次。
       expect(farm.pizza).toMatchObject({ shift: { id: 1, size: 5, results: [] }, order: { id: 1, no: 1, at: T0, split: false, name: 'Margherita', personality: 'easygoing' } });
       expect(farm.pizza.order.bake).toBeUndefined();
+      // SEN-C-483：订单带本单炉况（新手段：偏向 0.4、没有窜火）和顾客耐心。
+      expect(farm.pizza.order.oven).toMatchObject({ strength: 0.4, width: 0.15, ms: 10_000, flares: [] });
+      expect(farm.pizza.order.patience_ms).toBe(105_000);
       expect(farm.energy.value).toBe(energy - 40);
       // 连点：同一版本号再发是 409，新版本号再开是 SHIFT_OPEN，体力只扣一次。
       expect((await command(app, ada, 1, [{ type: 'pizza_open' }])).statusCode).toBe(409);
       expect((await command(app, ada, 2, [{ type: 'pizza_open' }])).json()).toMatchObject({ code: 'SHIFT_OPEN', parcel: { farm: { energy: { value: energy - 40 } } } });
       clock = T0 + 30_000;
-      // 烤一次、切 6 块、装盒封好。
-      const pizza = { sauce: Array(36).fill(1), cheese: Array(36).fill(1), toppings: [], bakes: [[1000, 5000]],
-        cuts: [90, 30, 150], box: { slices: 6, sealed: true }, t: { topped: 1000, sliced: 5050, boxed: 5080, served: 5100 }, score: 100, coins: 999 };
+      // 进炉 10 秒不转（新手段火候 15～16 / 20，看火在哪一侧；95 分上下仍是完美）、切 6 块、装盒封好。
+      const pizza = { sauce: Array(36).fill(1), cheese: Array(36).fill(1), toppings: [], bake: { in_ms: 1000, out_ms: 11_000, turns: [] },
+        cuts: [90, 30, 150], box: { slices: 6, sealed: true }, t: { topped: 1000, sliced: 11_050, boxed: 11_080, served: 11_100 }, score: 100, coins: 999 };
       const served = [{ type: 'pizza_serve', order_id: 1, pizza }];
       const ok = await command(app, ada, 2, served);
       expect(ok.statusCode).toBe(200);
-      expect(ok.json().parcel.farm).toMatchObject({ coins: 26, pizza: { served: 1, last: { order_id: 1, no: 1, tier: 'perfect', coins: 26, served_ms: 30_000 },
+      const bakePart = ok.json().parcel.farm.pizza.last.parts.bake;
+      expect(bakePart === 0.75 || bakePart === 0.8).toBe(true);
+      expect(ok.json().parcel.farm).toMatchObject({ coins: 26, pizza: { served: 1, last: { order_id: 1, no: 1, tier: 'perfect', score: 100 - Math.round(20 * (1 - bakePart)),
+        coins: 26, tip: 0, mood: 'happy', served_ms: 30_000 },
         order: { id: 2, no: 2, at: T0 + 30_000 + 1500 }, shift: { results: [{ no: 1, result: 'served', coins: 26 }] } } });
       const retry = await command(app, ada, 2, served);
       expect(retry.statusCode).toBe(409);

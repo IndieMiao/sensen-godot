@@ -7,7 +7,9 @@ extends SceneTree
 ## lines a cut snaps onto and a swipe read as a cut the way the server counts cuts, the submission's shape and timings,
 ## and reading a settled order back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
 ## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save. SEN-C-479: the
-## shift's summary read from the save (a customer whose order ran out added from `pizza.last`, C-478#24).
+## shift's summary read from the save (a customer whose order ran out added from `pizza.last`, C-478#24). SEN-C-483 (the
+## owner's SEN-Q-768, plan one): the brick oven's model as the server's bakeModel (one shared case), the turn record as
+## the server checks it (also with a long frame while turning), every customer's patience and mood, the submission's bake.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Work = preload("res://modules/dynamic_farm/pizza_work.gd")
 var checks := 0
@@ -33,6 +35,31 @@ func _check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL " + label)
 
+## The server's bakeRefusal on a bake record (server/src/parcels/pizza.ts): in min_ms–max_ms, at most max_points,
+## moments rising from 0 within the bake, from [0, 0] no two points faster apart than max_turn_dps (+1°).
+func _turns_ok(ov: Dictionary, rec: Dictionary) -> bool:
+	var dur := int(rec.out_ms) - int(rec.in_ms)
+	if dur < int(ov.min_ms) - 250 or dur > int(ov.max_ms) + 250 or rec.turns.size() > int(ov.max_points): return false
+	var t0 := 0
+	var a0 := 0.0
+	for p in rec.turns:
+		if int(p[0]) <= t0 or int(p[0]) > dur: return false
+		if absf(float(p[1]) - a0) > float(ov.max_turn_dps) * (int(p[0]) - t0) / 1000.0 + 1.0: return false
+		t0 = int(p[0])
+		a0 = float(p[1])
+	return true
+
+## The fastest turning between two points of a record (from [0, 0]), °/s.
+func _fastest(turns: Array) -> float:
+	var most := 0.0
+	var t0 := 0
+	var a0 := 0.0
+	for p in turns:
+		most = maxf(most, absf(float(p[1]) - a0) * 1000.0 / maxi(1, int(p[0]) - t0))
+		t0 = int(p[0])
+		a0 = float(p[1])
+	return most
+
 ## Brushes the whole of one half (or both, h == "") with the stroke kind, in rows.
 func _brush(w: Work, kind: String, code: int, h: String) -> void:
 	var y := -0.95
@@ -55,8 +82,10 @@ func _run() -> void:
 	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
 	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
 		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
-	_check(Shop.slicing(r) and Shop.boxing(r) and Shop.min_serve_ms(r, 2) == 18000 and Shop.min_serve_ms(r, 1) == 14000,
-		"slicing and boxing on (C-440); the server's shortest serve: 8 s + 4 s a bake + 2 s for slicing")
+	_check(Shop.slicing(r) and Shop.boxing(r) and Shop.min_serve_ms(r, {"bake": {}}) == 13000
+		and Shop.min_serve_ms(r, {"bakes": [[0, 1], [2, 3]]}) == 18000,
+		"slicing and boxing on (C-440); the server's shortest serve: 8 s + 3 s in the oven (SEN-C-483; a kept submission's 4 s a bake) + 2 s for slicing")
+	_brick_oven(r)
 
 	# The 36 cells (docs/plans/C-437.md).
 	_check(Work.cell_at(0.1, 0.05) == 0 and Work.cell_at(-0.5, 0.1) == 12 + 5 and Work.cell_at(0.0, 0.95) == 24 + 3
@@ -110,7 +139,19 @@ func _run() -> void:
 		"the dish's name from the order (SEN-C-478); none on an order from before")
 	var hurry := HALF_HALF.duplicate(true)
 	hurry.personality = "hurry"
-	_check(Shop.patience_ms(r, hurry) == 75000 and Shop.patience_ms(r, HALF_HALF) == 0, "only the hurried customer's patience runs")
+	# SEN-Q-768: every customer: 105 s + 6 s a topping kind + 10 s for half and half; hurried × 0.7; the order's own first.
+	_check(Shop.patience_ms(r, HALF_HALF) == 121000 and Shop.patience_ms(r, hurry) == 84700, "everyone's patience: 105 + 6 + 10 s; hurried × 0.7")
+	var kept := HALF_HALF.duplicate(true)
+	kept.patience_ms = 90000
+	_check(Shop.patience_ms(r, kept) == 90000, "the order's own patience_ms comes first")
+	_check(Shop.mood_of(r, HALF_HALF, 60500) == "happy" and Shop.mood_of(r, HALF_HALF, 60501) == "calm"
+		and Shop.mood_of(r, HALF_HALF, 90750) == "calm" and Shop.mood_of(r, HALF_HALF, 121000) == "impatient"
+		and Shop.mood_of(r, HALF_HALF, 121001) == "angry", "the mood by the share used: ≤ 50% happy, ≤ 75% calm, ≤ 100% impatient, then angry")
+	var second := HALF_HALF.duplicate(true)
+	second.no = 2
+	_check(Shop.patience_elapsed(r, second, 10000) == 6400 and Shop.patience_elapsed(r, HALF_HALF, 10000) == 10000
+		and Shop.patience_elapsed(r, second, 1000) == 0 and Shop.mood_of(r, second, 64100) == "happy" and Shop.mood_of(r, second, 64101) == "calm",
+		"SEN-C-483#12: from the shift's second customer the first 3.6 s do not count (the server's grace_ms)")
 	var twist := HALF_HALF.duplicate(true)
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
@@ -221,24 +262,20 @@ func _run() -> void:
 		and not Shop.can_cut([0, 22, 45, 67, 90, 112, 135, 157], 10.0), "a new cut is a new line, at most 8")
 
 	# The submission and the save.
-	var sub := Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000)
+	var baked := {"in_ms": 5000, "out_ms": 13450, "turns": [[100, 12.5], [200, 30.0]]}
+	var sub := Shop.submission(work, 4200, baked, 15000)
 	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
-		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bakes == [[5000, 9150], [9300, 13450]]
+		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bake == baked and not sub.has("bakes")
 		and sub.t == {"topped": 4200, "served": 15000} and not sub.has("cuts") and not sub.has("box"),
-		"the hand-over's submission without slicing rules: grids, points, bakes and moments; no cuts or box")
-	sub = Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 15000, r, {"cuts": [90.0, 30.04, 179.97], "sliced": 14000, "boxed": 14600, "sealed": true})
+		"the hand-over's submission without slicing rules: grids, points, the bake (SEN-C-483) and moments; no cuts or box")
+	sub = Shop.submission(work, 4200, baked, 15000, r, {"cuts": [90.0, 30.04, 179.97], "sliced": 14000, "boxed": 14600, "sealed": true})
 	_check(sub.cuts == [90.0, 30.0, 0.0] and sub.box == {"slices": 6, "sealed": true} and sub.t == {"topped": 4200, "sliced": 14000, "boxed": 14600, "served": 15000},
 		"with slicing and boxing (C-440): the cuts to 0.1° on [0, 180), every slice in the sealed box, sliced and boxed")
-	sub = Shop.submission(work, 4200, [[5000, 9150], [9300, 13450]], 13000, r, {"cuts": [90.0], "sliced": 12000, "boxed": -1, "sealed": false})
+	sub = Shop.submission(work, 4200, baked, 13000, r, {"cuts": [90.0], "sliced": 12000, "boxed": -1, "sealed": false})
 	_check(sub.box == {"slices": 2, "sealed": false} and sub.t == {"topped": 4200, "sliced": 13450, "boxed": 13450, "served": 13450},
-		"the moments never go back (a clock off by a little keeps the server's order): sliced, boxed and served after the last bake")
-	_check(Shop.doneness(HALF_HALF, 1) == "raw" and Shop.doneness(HALF_HALF, 2) == "right" and Shop.doneness(HALF_HALF, 3) == "over"
-		and Shop.doneness(HALF_HALF, 4) == "burnt", "bakes against an order from before that asks for two: raw, right, over, burnt")
+		"the moments never go back (a clock off by a little keeps the server's order): sliced, boxed and served after the bake out")
 	var fresh := HALF_HALF.duplicate(true)
 	fresh.erase("bake")
-	_check(Shop.bakes_wanted(fresh) == 1 and Shop.bakes_wanted(HALF_HALF) == 2 and Shop.doneness(fresh, 1) == "right"
-		and Shop.doneness(fresh, 2) == "over" and Shop.doneness(fresh, 3) == "burnt",
-		"SEN-C-478: an order asking for no bakes: one is right, two over, three burnt")
 	var shift_farm := {"pizza": {"order": fresh, "shift": {"id": 1, "size": 5, "results": []}}}
 	_check(Shop.shift_of(shift_farm).id == 1 and Shop.shift_of({}).is_empty() and Shop.shift_of({"pizza": {"shift": null}}).is_empty(),
 		"the shift open read from the save")
@@ -267,6 +304,91 @@ func _run() -> void:
 	ran_out.pizza.last_shift.results = rows.duplicate(true)
 	_check(Shop.shift_summary(ran_out).results.size() == 2, "a shop closed by leaving: only those who were served or let go")
 	print("PIZZA_SHOP checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+## SEN-C-483: the brick oven on the client.
+func _brick_oven(r: Dictionary) -> void:
+	var ov: Dictionary = r.oven
+	_check(int(ov.min_ms) == 3000 and int(ov.max_ms) == 60000 and int(ov.sectors) == 8 and int(ov.hand_dps) == 180
+		and int(ov.max_turn_dps) == 270 and int(ov.max_points) == 300 and int(ov.done_points) == 12 and int(ov.even_points) == 8,
+		"the oven's rules as the server reads them (3–60 s, 8 sectors, hand 180°/s, server 270°/s, 300 points, 12 + 8)")
+	# The same case as server/test/parcels/pizza.test.ts: flare, shift and turning; the model must agree.
+	var oven := {"side": 180, "strength": 0.8, "width": 0.1, "ms": 9000, "flares": [[3000, 2000]], "shift": [5000, -120]}
+	var m := Shop.bake_model(ov, oven, [[100, 10], [500, 60], [2000, 200], [4000, 200], [4600, 350]], 9500)
+	_check(absf(float(m.mean) - 115.185709) < 1e-5 and absf(float(m.spread) - 0.281694) < 1e-5 and int(m.points) == 15
+		and absf(float(m.sectors[0]) - 131.8876) < 1e-3 and absf(float(m.sectors[4]) - 100.6992) < 1e-3,
+		"the client's bake model gives the server's numbers for the shared case (mean %.4f, spread %.4f, %d points)" % [m.mean, m.spread, m.points])
+	var still := Shop.bake_model(ov, {"side": 180, "strength": 0.4, "width": 0.15, "ms": 10000, "flares": []}, [], 10000)
+	_check(roundi(float(still.spread) * 100) == 36 and int(still.points) == 15, "a novice pizza not turned for 10 s: 36% apart, 15 of 20")
+	_check(Shop.turn_at([[100, 10.0], [300, 30.0]], 50) == 5.0 and Shop.turn_at([[100, 10.0], [300, 30.0]], 200) == 20.0
+		and Shop.turn_at([[100, 10.0], [300, 30.0]], 900) == 30.0, "the turn record read as the server reads it: from [0, 0], straight between, still after")
+	_check(Shop.look_of(30, 0.1) == "raw" and Shop.look_of(80, 0.1) == "baked" and Shop.look_of(95, 0.1) == "right"
+		and Shop.look_of(120, 0.1) == "over" and Shop.look_of(130, 0.1) == "burnt", "the pizza's finish by its doneness against the green zone")
+	var legacy := Shop.oven_of(r, {"id": 1})
+	_check(float(legacy.strength) == 0.4 and int(legacy.ms) == 10000 and legacy.flares.is_empty(), "an order without an oven bakes on the first band's")
+	# The run on the peel: in at 2000, the finger asks for 360° at once, the pizza follows at 180°/s; the record ticks every
+	# 100 ms while it turns and keeps the server's speed; out at 7000.
+	var run := Shop.OvenRun.new(ov, oven)
+	run.push(2000)
+	run.steer(360.0)
+	var t := 2000
+	while t < 7000:
+		t += 16
+		run.update(t)
+	run.pull(7000)
+	var rec := run.record()
+	var ok: bool = rec.in_ms == 2000 and rec.out_ms == 7000 and not rec.turns.is_empty()
+	var t0 := 0.0
+	var a0 := 0.0
+	for p in rec.turns:
+		ok = ok and float(p[0]) > t0 and float(p[0]) <= 5000.0 and absf(float(p[1]) - a0) <= 270.0 * (float(p[0]) - t0) / 1000.0 + 1.0
+		t0 = float(p[0])
+		a0 = float(p[1])
+	_check(ok and run.turn > 85.0 and run.turn < 95.0, "the finger's 360° is followed at 180°/s, at most 90° behind it: a record the server takes (%d points)" % rec.turns.size())
+	_check(absf(float(run.bake.mean()) - float(Shop.bake_model(ov, oven, rec.turns, 5000).mean)) < 3.0,
+		"the live bake and the record's bake come out close (the record is the live turning at 100 ms ticks)")
+	# Turning the whole 60 s keeps to 300 points: every other one goes and the spacing doubles.
+	var long := Shop.OvenRun.new(ov, oven)
+	long.push(0)
+	var at := 0
+	while at < 59000:
+		at += 50
+		long.steer(20.0)
+		long.update(at)
+	long.pull(59000)
+	_check(long.record().turns.size() < 300 and long.spacing > 100, "a minute of turning stays under 300 points (%d, every %d ms)" % [long.record().turns.size(), long.spacing])
+	# C-483#54: a long frame while turning (one of 200 ms among 16 ms ones; every frame 265 ms), the finger at 170°/s:
+	# the turning is spread over the frame's ticks, so the record keeps the server's speed and the live bake its model.
+	for case in [{"frames": [16, 200], "label": "one 200 ms frame"}, {"frames": [265], "label": "every frame 265 ms"}]:
+		var lag := Shop.OvenRun.new(ov, oven)
+		lag.push(1000)
+		var lt := 1000
+		var i := 0
+		while lt < 9000:
+			var f: int = case.frames[1] if case.frames.size() > 1 and i == 60 else case.frames[0]
+			i += 1
+			lag.steer(170.0 * f / 1000.0)
+			lt += f
+			lag.update(lt)
+		lag.pull(lt)
+		var lrec := lag.record()
+		_check(_turns_ok(ov, lrec), "%s while turning: a record the server takes (fastest %d°/s, %d points)"
+			% [case.label, roundi(_fastest(lrec.turns)), lrec.turns.size()])
+		_check(absf(float(lag.bake.mean()) - float(Shop.bake_model(ov, oven, lrec.turns, lrec.out_ms - lrec.in_ms).mean)) < 3.0,
+			"%s: the live bake and the record's bake come out close" % case.label)
+	# V-1768: the server refuses a bake shorter than min_ms (bad_bake_time, 250 ms slack): 1.3 s is one; 3 s is not.
+	for case in [[1332, false], [int(ov.min_ms), true]]:
+		var short := Shop.OvenRun.new(ov, oven)
+		short.push(2000)
+		short.steer(90.0)
+		short.update(2000 + int(case[0]))
+		short.pull(2000 + int(case[0]))
+		_check(_turns_ok(ov, short.record()) == case[1], "out after %d ms: %s" % [case[0], "taken" if case[1] else "refused by the server's bakeRefusal"])
+	var still_run := Shop.OvenRun.new(ov, oven)
+	still_run.push(1000)
+	still_run.update(9000)
+	still_run.pull(9000)
+	_check(still_run.record() == {"in_ms": 1000, "out_ms": 9000, "turns": []}, "not turned: an empty record")
 	quit(1 if failures else 0)
 
 ## How many of one topping count on half h.

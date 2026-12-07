@@ -4,9 +4,12 @@ extends SceneTree
 ## Energy once for a shift of 5, SHIFT_OPEN, NO_ENERGY, the next customer waiting 1.5 s after a serve or a let go,
 ## pizza_close, NO_ORDER, ORDER_MISMATCH, TOO_FAST with the slicing's 2 s, no Energy back, the settlement in `pizza.last`
 ## and the shift's summary in `pizza.last_shift`) and can lose a request before or after applying it. Its grade is
-## whatever the test sets: the page only shows what comes back. Its orders say their bakes (two), as an order from
-## before SEN-C-478 does, so the oven's second bake stays covered; an order asking for none (one is right) is
-## test_pizza_shop.gd's. Checked: Open shop opens the shop once and the Energy follows the save; no key to call a
+## whatever the test sets: the page only shows what comes back. SEN-C-483 (the owner's SEN-Q-768, plan one): its orders
+## carry their brick oven (the fire on the right, a skilled oven with a flare) and the page's oven is pushed in, turned
+## by circling the pizza, flares, and pulled out once, straight to the cutting board; the record sent is one the server
+## takes, also when a frame runs long while the pizza turns or when the pizza comes out before the oven's shortest time
+## (a pull too soon does nothing, a pause too soon puts it back on the peel unbaked); the next pizza's dough raw again;
+## every customer's patience round their face on the ticket; the tip beside its mood face. Checked: Open shop opens the shop once and the Energy follows the save; no key to call a
 ## customer and no count of the five; after a result or a let go the customer walks out and the shift's next walks in
 ## by itself, the pause counted from their departure, nothing sent and no Energy; the order's number its place in the
 ## shift; SEN-C-480: the customer's words once they stand at the counter (Okay!, What?, Let customer go; no picture or
@@ -14,14 +17,14 @@ extends SceneTree
 ## letting them go from their words, the ticket's words, a change of mind said once the sauce is on (or at Bake), the
 ## verdict before the result card; taking the order; brushing and putting toppings with nothing marked, dimmed or
 ## counted; leaving mid-pizza and continuing it with the same pizza; the app dying mid-pizza and coming back to the
-## same shift and order; two bakes of the rules' time; the cutting board
+## same shift and order; the brick oven; the cutting board
 ## (the slices cut with no target, swipes that are and are not cuts, snapping onto the order's lines without drawing
 ## them, undo; C-482: a zigzag is one straight cut from its two ends, previewed as the line then drawn and counted); the
 ## box (C-482: no Seal the box, the pizza dragged into the box packs it and the lid closes by itself, a drop beside it
 ## goes back, leaving and continuing at the box, on to the counter); the hand-over (C-482: no Hand it over, the box
 ## dragged to the customer, a drop elsewhere goes back, handed over once); its submission (grids, points,
-## bake times, cuts, the box, moments in the server's order, sent once past the shortest time); the result from the
-## save (after the verdict: the pizza's name, a tip its own item beside the coins, no part marks, no item, no Energy
+## the bake record, cuts, the box, moments in the server's order, sent once past the shortest time); the result from the
+## save (after the verdict: the pizza's name, a tip its own item beside the coins with the mood, no part marks, no item, no Energy
 ## back, no keys); letting the customer go (no Energy back, the next customer in); a failed hand-over kept and retried (paid
 ## once even when the first one did get through); the fifth closing the shift, its summary (each customer, the coins,
 ## the tips) and Open shop again; a lost opening read back before opening again (no second charge); Leave shop with a
@@ -29,8 +32,8 @@ extends SceneTree
 ## Later and the hand-over sent on the next visit; an order that ran out while away (Customer left, then the summary
 ## with that customer in it, C-478#24); the Energy card when short; the
 ## system Back through the AppRouter (the pause key); continuing at the oven; on a phone and on wide screens (SEN-C-447)
-## the customer's lines clear of the cards and back by their head when a card goes, the bake stamps clear of the step
-## dots and the step title, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
+## the customer's lines clear of the cards and back by their head when a card goes, the heat gauge on screen and clear
+## of the step dots with the view closed in on the oven, the phone's places as they were; an order asking for more trays than fit across (SEN-C-449): every one there,
 ## the row sliding sideways, the last one's seasoning dragged onto the pizza.
 ## SEN-C-481: the bench starts with a ball of dough in its bowl and nothing in hand, Bake the only key; nothing goes on
 ## before the ball is on the board and rubbed out; the sauce drawn is the samples scored, along the strokes; no dimmed
@@ -46,7 +49,8 @@ const PARCEL := "p-3512001"
 const T0 := 1796385000000
 const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
 	"halves": {"L": {"sauce": "tomato", "cheese": true, "toppings": {"pepperoni": "normal"}, "season": []},
-		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 4,
+		"R": {"sauce": "tomato", "cheese": false, "toppings": {}, "season": []}}, "slices": 6, "special": "corn", "difficulty": 4,
+	"oven": {"side": 0, "strength": 0.8, "width": 0.1, "ms": 9000, "flares": [[3000, 2000]]}, "patience_ms": 121000,
 	"name": "Cheeseless Margherita / Pepperoni"}
 ## SEN-C-480: a vague whole pizza whose customer changes their mind (a server never puts both on one order; the page
 ## does not mind).
@@ -60,7 +64,8 @@ const TWISTED := {"look_seed": 77, "personality": "regular", "critic": false, "v
 const MOST_TRAYS := {"look_seed": 2919301147, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": true,
 	"halves": {"L": {"sauce": "cream", "cheese": true, "toppings": {"pepperoni": "normal", "mushroom": "normal", "corn": "normal"},
 		"season": ["chili", "herbs"]}, "R": {"sauce": "tomato", "cheese": true, "toppings": {"pepper": "normal", "onion": "normal",
-		"olive": "normal"}, "season": []}}, "bake": 2, "slices": 6, "special": "corn", "difficulty": 11}
+		"olive": "normal"}, "season": []}}, "slices": 6, "special": "corn", "difficulty": 11,
+	"oven": {"side": 0, "strength": 0.8, "width": 0.1, "ms": 9000, "flares": []}}
 const TRAY_WELL := 56.0
 var checks := 0
 var failures := 0
@@ -79,6 +84,8 @@ class FakeStore extends RefCounted:
 	var log: Array = []
 	var lose := ""
 	var calls := 0
+	## The next hand-over refused as the server refuses a pizza it does not take (PIZZA_INPUT), once.
+	var refuse := false
 	var served: Array = []
 	func _init(test: Object) -> void:
 		t = test
@@ -125,15 +132,26 @@ class FakeStore extends RefCounted:
 			"pizza_serve":
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
-				if _now() - int(p.order.at) < 8000 + 4000 * Array(c.pizza.bakes).size() + 2000: return "TOO_FAST"
+				var oven_ms := 3000 if c.pizza.get("bake") is Dictionary else 4000 * Array(c.pizza.get("bakes", [])).size()
+				# The server's bakeRefusal: no bake under the oven's min_ms (less its 250 ms slack).
+				var sent_bake = c.pizza.get("bake")
+				if refuse or sent_bake is Dictionary and int(sent_bake.out_ms) - int(sent_bake.in_ms) < 2750:
+					refuse = false
+					return "PIZZA_INPUT"
+				if _now() - int(p.order.at) < 8000 + oven_ms + 2000: return "TOO_FAST"
 				served.append(c.pizza.duplicate(true))
-				var coins: int = {"perfect": 26, "great": 18, "okay": 10, "bad": 4}[t.tier]
+				# The tip by the mood at the hand-over and the grade (SEN-Q-768's table), as the server pays it.
+				var rules := Shop.rules()
+				var mood := Shop.mood_of(rules, p.order, _now() - int(p.order.at))
+				var grade: int = ["perfect", "great", "okay", "bad"].find(t.tier)
+				var tip := int(rules.patience.tips[mood][grade])
+				var coins: int = {"perfect": 26, "great": 18, "okay": 10, "bad": 4}[t.tier] + tip
 				p.last = {"order_id": int(p.order.id), "result": "served", "at": _now(), "score": 95, "tier": t.tier,
-					"parts": {"toppings": 1, "sauce": 1, "cheese": 0.9, "bake": 1, "slices": 1, "box": 1}, "coins": coins, "tip": 0, "energy": 0,
-					"served_ms": _now() - int(p.order.at)}
+					"parts": {"toppings": 1, "sauce": 1, "cheese": 0.9, "bake": 1, "slices": 1, "box": 1}, "coins": coins, "tip": tip, "mood": mood,
+					"energy": 0, "served_ms": _now() - int(p.order.at)}
 				farm.coins = int(farm.coins) + coins
 				p.served = int(p.served) + 1
-				_after("served", coins)
+				_after("served", coins, tip)
 			"pizza_ask":
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
@@ -159,13 +177,13 @@ class FakeStore extends RefCounted:
 		o.at = at
 		p.order = o
 	## One customer done: into the shift, then the next 1.5 s later, or the shift closed after the fifth.
-	func _after(result: String, coins: int) -> void:
+	func _after(result: String, coins: int, tip := 0) -> void:
 		var p: Dictionary = farm.pizza
 		var o: Dictionary = p.order
 		p.order = null
 		if p.shift == null: return
 		var entry := {"no": int(o.get("no", 0)), "order_id": int(o.id), "result": result}
-		if result == "served": entry.merge({"tier": t.tier, "coins": coins, "tip": 0})
+		if result == "served": entry.merge({"tier": t.tier, "coins": coins, "tip": tip})
 		p.shift.results.append(entry)
 		if Array(p.shift.results).size() < int(p.shift.size):
 			_next(_now() + 1500)
@@ -176,7 +194,8 @@ class FakeStore extends RefCounted:
 		var p: Dictionary = farm.pizza
 		var rows: Array = p.shift.results
 		p.last_shift = {"id": p.shift.id, "opened_at": p.shift.opened_at, "closed_at": _now(), "end": end, "size": p.shift.size,
-			"coins": rows.reduce(func(a, r): return a + int(r.get("coins", 0)), 0), "tip": 0, "results": rows}
+			"coins": rows.reduce(func(a, r): return a + int(r.get("coins", 0)), 0),
+			"tip": rows.reduce(func(a, r): return a + int(r.get("tip", 0)), 0), "results": rows}
 		p.shift = null
 
 func _initialize() -> void:
@@ -288,7 +307,7 @@ func _counter_box(page: Control) -> Vector2:
 ## a `label` (a page of a phone's or a tablet's size) the pizza waiting by the box is checked whole on the screen, under
 ## the box, with the arrow from it into the box.
 func _cut_and_box(page: Control, lines: Array, label := "") -> void:
-	page._tool_pressed("slice")
+	if page.step != "cut": page._tool_pressed("slice")
 	await _frames(3)
 	for deg in lines: _swipe(page, float(deg))
 	page._tool_pressed("box_it")
@@ -303,24 +322,54 @@ func _cut_and_box(page: Control, lines: Array, label := "") -> void:
 	await _wait(1.2)
 	await _frames(2)
 
+## A point at `deg` round the pizza in the oven (the dough's way), `r` dough radii out, on the screen: through the peel's
+## socket (squashed for the oven floor), not the turning pizza.
+func _round(page: Control, deg: float, r := 0.8) -> Vector2:
+	var socket: Node2D = page._dough.get_parent()
+	var p: Vector2 = Vector2(cos(deg_to_rad(deg)), -sin(deg_to_rad(deg))) * page._dough.radius * r
+	return socket.get_global_transform_with_canvas() * p
+
+## The finger circling the pizza in the oven by `deg` degrees over `ms_for` ms (anticlockwise for a positive `deg`),
+## the server's clock moving with it.
+func _circle(page: Control, deg: float, ms_for: int) -> void:
+	var steps := maxi(1, ms_for / 50)
+	var a := 0.0
+	page.bench_press(_round(page, a))
+	for i in steps:
+		a += deg / steps
+		ms += 50
+		page.bench_drag(_round(page, a))
+		await process_frame
+	page.bench_release(_round(page, a))
+
+## A swipe down from `from` (a press there, a drag down, the release): Pad reads it as a swipe down the peel.
+func _pull(page: Control, from: Vector2) -> void:
+	page.bench_press(from)
+	page.bench_drag(from + Vector2(0, 80))
+	page._oven_swipe_down(from)
+	page.bench_release(from + Vector2(0, 80))
+
 ## The hand-over (C-482): the box on the counter dragged to the customer.
 func _hand_over(page: Control) -> void:
 	_path(page, [_counter_box(page), page._customer_rect().get_center()])
 	await _frames(1)
 
-## A quick pizza through the oven, the cutting board and the box to the hand-over: one stroke of sauce, `n` bakes of the
-## rules' time, three cuts.
-func _quick_to_serve(page: Control, n: int) -> void:
+## A quick pizza through the oven, the cutting board and the box to the hand-over: one stroke of sauce, a bake left
+## still for 9 s (pulled out), three cuts.
+func _quick_to_serve(page: Control) -> void:
 	page.pick_tool("sauce", "tomato")
 	page.bench_press(_at(page, -0.5, 0.0))
 	page.bench_drag(_at(page, 0.5, 0.0))
 	page.bench_release(_at(page, 0.5, 0.0))
 	page._tool_pressed("bake")
 	await _frames(2)
-	for i in n:
-		page.start_bake()
-		ms += page.bake_time() + 20
-		await _frames(3)
+	page.push_in()
+	await _frames(2)
+	ms += 9000
+	await _frames(2)
+	page.pull_out()
+	await _wait(0.8)
+	await _frames(2)
 	await _cut_and_box(page, [90, 30, 150])
 
 func _run() -> void:
@@ -340,9 +389,10 @@ func _run() -> void:
 	_check(page.step == "order" and page.talk == null, "walking in: nothing said yet (the words wait for the customer to stand)")
 	await _until(func(): return page.step == "order" and page.talk != null)
 	var talk: Control = page.talk
-	_check(page.step == "order" and talk != null and talk.line == Talk.order_line(page.rules, page.order) and talk.line.contains("Bake it twice")
+	_check(page.step == "order" and talk != null and talk.line == Talk.order_line(page.rules, page.order) and not talk.line.contains("Bake it")
 		and str((_find(talk, "NameTag") as UiTagPill).text) == Talk.name_of(page.order) and talk.keys.has("okay") and talk.keys.has("what")
-		and talk.keys.has("let_go") and page.tools.is_empty(), "standing at the counter the customer says the server's order: Okay!, What?, Let customer go")
+		and talk.keys.has("let_go") and page.tools.is_empty(),
+		"standing at the counter the customer says the server's order (no bakes: the brick oven, SEN-C-483): Okay!, What?, Let customer go")
 	_check(_find(page, "Preview") == null and _find(page, "OrderCard") == null and not _label_texts(page).has("Half & Half")
 		and not _label_texts(page).has("Cheese + pepperoni") and page.steps_view.count == 6, "no picture or list of the order (GEN-002); six step dots")
 	var head: Vector2 = page._station_point(Vector2(0, 64 - 200))
@@ -469,18 +519,14 @@ func _run() -> void:
 	await _frames(4)
 	_check(page.step == "top" and page.work.sauce_grid() == grid and page.work.cheese_grid() == cheese and page.work.pieces.size() == 5
 		and store.calls == 1, "Continue: the same pizza on the bench, no second call")
-	# G: the oven.
+	# G: the brick oven (SEN-C-483): no Bake or confirm button; up the peel to push it in.
+	_check(page.ticket.mood == "happy" and page.ticket.patience > 0.0 and page.ticket.patience <= 1.0,
+		"the ticket: the customer's face, happy, the patience ring running (SEN-Q-768)")
 	page._tool_pressed("bake")
 	await _frames(3)
-	_check(page.step == "bake" and page.topped >= 0 and page.tools.has("bake") and not page.tools.has("slice") and not page.tools.has("serve"), "to the oven: Bake")
-	page.start_bake()
-	ms += 2000
-	await _frames(3)
-	_check(page.bakes.is_empty() and page.baking_from >= 0, "a bake under way is not out early")
-	ms += page.bake_time()
-	await _frames(3)
-	_check(page.bakes.size() == 1 and page.tools.bake.recommended and page.tools.has("slice") and not page.tools.slice.recommended
-		and not page.tools.has("serve"), "one bake of two: Bake again recommended, Slice there")
+	_check(page.step == "bake" and page.topped >= 0 and page.tools.is_empty() and not page.in_oven() and page.heat.visible
+		and page.hint.visible and page.hint.kind == "up" and is_equal_approx(page.heat.width, 0.1),
+		"to the oven: the pizza on the peel at the mouth, no buttons, an arrow up the peel, the gauge's green this oven's ±10%")
 	# G2: the system Back is the pause key (V-1580): the router asks the page first and the page stays; Back again resumes.
 	var router := root.get_node(^"AppRouter")
 	router._stack.append(page)
@@ -490,7 +536,7 @@ func _run() -> void:
 	router.handle_back()
 	_check(page.is_inside_tree() and router.top_instance() == page and not page.paused, "Back on the pause layer resumes")
 	router._stack.erase(page)
-	# G3: leaving at the oven, then Continue (V-1580): the pizza back in the oven, its bake kept.
+	# G3: leaving at the oven, then Continue (V-1580): the pizza back at the oven's mouth, not baked yet.
 	page.open_pause()
 	page.leave()
 	await _frames(3)
@@ -499,22 +545,72 @@ func _run() -> void:
 	_check(resume != null and int(page.order.id) == 1, "back at the oven's order: Continue or Let customer go")
 	resume.continue_pressed.emit()
 	await _frames(4)
-	_check(page.step == "bake" and page._dough != null and page._dough.is_inside_tree() and page.bakes.size() == 1
-		and page.tools.has("slice") and page.tools.bake.recommended, "Continue at the oven: the pizza in the oven, one bake kept")
-	page.start_bake()
-	page.open_pause()
-	ms += 60000
+	_check(page.step == "bake" and page._dough != null and page._dough.is_inside_tree() and page.bake.is_empty() and not page.in_oven(),
+		"Continue at the oven: the pizza on the peel, not in yet")
+	var small: float = page._dough.get_global_transform_with_canvas().get_scale().x
+	# V-1768: under the oven's shortest time (3 s) a pull down does nothing, and the pause (or the background) puts the
+	# pizza back on the peel unbaked: the server takes no shorter bake.
+	page.push_in()
+	ms += 1000
 	await _frames(2)
+	_pull(page, _round(page, -90.0, 1.4))
+	_check(page.in_oven() and not page.can_pull() and page.bake.is_empty(), "1 s in: a pull down the peel does nothing, the pizza stays in")
+	page.open_pause()
+	await _wait(0.5)
+	_check(page.step == "bake" and not page.in_oven() and page.bake.is_empty() and page._fire == null and page._dough.finish == "raw"
+		and page._dough.sectors.is_empty() and page._oven_zoom == 1.0 and page.hint.kind == "up",
+		"paused 1 s in: back on the peel at the mouth, unbaked, the view out again, the arrow up")
 	page.resume_play()
 	await _frames(2)
-	_check(page.bakes.size() == 1, "the pause stops the bake")
-	ms += page.bake_time()
-	await _frames(3)
-	_check(page.bakes.size() == 2 and page.tools.slice.recommended and page._dough.finish == "right", "two bakes: Slice recommended, the pizza baked")
-	var bake_out := int(page.bakes[1][1])
+	page.push_in()
+	await _wait(0.5)
+	var fire: Node2D = page._fire
+	_check(page.in_oven() and fire != null and fire.get_parent() == page._dough.get_parent() and is_equal_approx(fire.side, 0.0)
+		and page.hint.kind == "turn" and page._dough.get_global_transform_with_canvas().get_scale().x > small * 1.2,
+		"pushed in: the fire on this oven's side (the right), the view closed in on the oven floor, a circle to turn it")
+	var oven_in: int = page.oven_run.in_ms
+	page.push_in()
+	_check(page.oven_run.in_ms == oven_in and oven_in >= page.topped, "pushing again does nothing; in after the toppings")
+	# Circling the pizza turns it on the peel, at most half a turn a second.
+	await _circle(page, 120.0, 1000)
+	await _frames(2)
+	_check(page.oven_run.turn > 100.0 and page.oven_run.turn <= 181.0 and not page.oven_run.turns.is_empty()
+		and is_equal_approx(page._dough.rotation, -deg_to_rad(page.oven_run.turn)), "a circle round the pizza turns it with the finger")
+	var sectors: Array = page._dough.sectors
+	_check(sectors.size() == 8 and float(sectors.max()) > float(sectors.min()) and page.heat.level > 0.0,
+		"each sector browns by itself (the fire side faster); the gauge is the whole pizza's average")
+	# A flare at 3 s: the fire flares, the screen flashes.
+	await _circle(page, 360.0, 2000)
+	await _frames(2)
+	var since: int = page.oven_run.since(page.now_rel())
+	_check(since >= 3000 and since < 5000 and fire.flare and page._flash.color.a > 0.0, "the oven's flare at 3 s: the fire up, a flash")
+	# A swipe down from the middle of the pizza, or one that turned it, is not a pull.
+	_pull(page, _round(page, 0.0, 0.0))
+	_check(page.in_oven(), "a swipe down from the pizza's middle is not a pull")
+	page.bench_press(_round(page, -60.0, 1.4))
+	page.bench_drag(_round(page, -120.0, 1.4))
+	page._oven_swipe_down(_round(page, -60.0, 1.4))
+	page.bench_release(_round(page, -120.0, 1.4))
+	_check(page.in_oven(), "a press that turned the pizza is not a pull")
+	var guard := 0
+	while page.heat.zone(page.heat.level) == "raw" and guard < 40:
+		await _circle(page, 90.0, 500)
+		guard += 1
+	await _frames(2)
+	_check(page.heat.zone(page.heat.level) == "right" and page.hint.kind == "down", "in the green: an arrow down the peel")
+	_pull(page, _round(page, -90.0, 1.4))
+	_check(not page.in_oven() and page.baked() and page.step == "bake" and page._dough.finish == "right" and page._fire == null,
+		"a pull down from below the pizza: out, the pizza just right")
+	var bake_rec: Dictionary = page.bake.duplicate(true)
+	var mine := Shop.bake_model(page.rules.oven, page.order.oven, bake_rec.turns, int(bake_rec.out_ms) - int(bake_rec.in_ms))
+	_check(int(mine.points) >= 18, "turned all along: the record bakes to %d of 20 by the server's model" % int(mine.points))
+	page.push_in()
+	_check(not page.in_oven() and page.bake == bake_rec, "once out it does not go in again")
+	await _wait(0.8)
+	await _frames(2)
+	_check(page.step == "cut" and page._oven_zoom == 1.0, "straight on to the cutting board")
+	var bake_out := int(page.bake.out_ms)
 	# H0: the cutting board (C-440).
-	page._tool_pressed("slice")
-	await _frames(3)
 	var goal: Control = page.goal
 	_check(page.step == "cut" and page._station_name == "cut" and page._dough.is_inside_tree() and goal != null
 		and str(_find(goal, "Title").text) == "0 slices" and _find(goal, "EachSide") == null and not _label_texts(goal).any(func(t): return t.contains("6"))
@@ -592,8 +688,9 @@ func _run() -> void:
 	resume = _find(page, "ResumeCard")
 	resume.continue_pressed.emit()
 	await _frames(4)
-	_check(page.step == "box" and not page.sealed and page.cuts == [90.0, 30.0, 150.0] and page.bakes.size() == 2 and page._dough.is_inside_tree()
-		and page._dough.position.distance_to(rest) < 0.5, "leaving at the box and Continue: the pizza by the open box, the cuts and bakes kept")
+	_check(page.step == "box" and not page.sealed and page.cuts == [90.0, 30.0, 150.0] and page.bake == bake_rec and page._dough.is_inside_tree()
+		and page._dough.position.distance_to(rest) < 0.5 and page._dough.finish == "right" and page._dough.sectors.size() == 8,
+		"leaving at the box and Continue: the pizza by the open box, the cuts and the bake kept")
 	page.open_pause()
 	page.ask_restart()
 	await _frames(2)
@@ -624,22 +721,30 @@ func _run() -> void:
 	await _wait(0.3)
 	_check(store.served.is_empty() and page.pending.is_empty() and page._box.position.distance_to(box_rest) < 0.5 and page.step == "serve",
 		"dropped off the customer: nothing sent, the box back on the counter")
-	ms += 5000
+	ms += 10000
 	await _finger(page._pad, _counter_box(page), page._customer_rect().get_center())
 	_path(page, [_counter_box(page), page._customer_rect().get_center()])
 	page.hand_over()
 	await _frames(4)
 	_check(store.served.size() == 1, "dragged to the customer: one pizza_serve, a second drag and drop does nothing")
 	var sub: Dictionary = store.served[0] if not store.served.is_empty() else {}
-	var bakes: Array = sub.get("bakes", [])
+	var sent_bake: Dictionary = sub.get("bake", {})
 	_check(sub.get("sauce", []) == grid and sub.get("cheese", []) == cheese and Array(sub.get("toppings", [])).size() == 5
 		and Array(sub.get("toppings", [])).all(func(p): return p[0] == "pepperoni" and float(p[1]) < 0.0),
 		"the submission is the pizza made: the same grids, five pepperoni on the left")
-	_check(bakes.size() == 2 and bakes.all(func(b): return int(b[1]) - int(b[0]) >= 4000 - 250) and int(sub.t.topped) <= int(bakes[0][0])
-		and int(bakes[0][1]) <= int(bakes[1][0]) and int(bakes[1][1]) <= int(sub.t.served), "bakes long enough and in order after topping, before serving")
+	var t0 := 0
+	var a0 := 0.0
+	var takes: bool = not sub.has("bakes") and sent_bake == bake_rec and int(sent_bake.out_ms) - int(sent_bake.in_ms) >= 3000 \
+		and Array(sent_bake.turns).size() <= 300
+	for p in sent_bake.get("turns", []):
+		takes = takes and int(p[0]) > t0 and int(p[0]) <= int(sent_bake.out_ms) - int(sent_bake.in_ms) and absf(float(p[1]) - a0) <= 0.27 * (int(p[0]) - t0) + 1.0
+		t0 = int(p[0])
+		a0 = float(p[1])
+	_check(takes and int(sub.t.topped) <= int(sent_bake.in_ms) and int(sent_bake.out_ms) <= int(sub.t.served),
+		"the bake as the server takes it: in after topping, 3 s or more in, the turns in order and under 270°/s, out before serving")
 	_check(sub.get("cuts", []) == [90.0, 30.0, 150.0] and sub.get("box", {}) == {"slices": 6, "sealed": true}
-		and int(bakes[1][1]) <= int(sub.t.sliced) and int(sub.t.sliced) <= int(sub.t.boxed) and int(sub.t.boxed) <= int(sub.t.served),
-		"the cuts and the sealed box of 6 go too, sliced and boxed in order between the bakes and the serve")
+		and int(sent_bake.out_ms) <= int(sub.t.sliced) and int(sub.t.sliced) <= int(sub.t.boxed) and int(sub.t.boxed) <= int(sub.t.served),
+		"the cuts and the sealed box of 6 go too, sliced and boxed in order between the bake and the serve")
 	# SEN-C-480: the verdict first, then the result card.
 	_check(page.step == "result" and _find(page, "ResultCard") == null and page.talk != null and Talk.LINES.perfect.has(page.talk.line)
 		and page.talk.keys.is_empty(), "handed over: the customer says what they think first, no result card yet")
@@ -649,14 +754,25 @@ func _run() -> void:
 	_check(page.talk != null and (not page.talk.visible or page.talk.get_global_rect().end.y <= float(page._modal.get_meta("sheet_top")) - 4.0),
 		"then the result card, the customer's words over it")
 	_check(page.step == "result" and card != null and str(_find(card, "Tier").text) == "Perfect!"
-		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") == null and _find(card, "Energy") == null,
+		and str(_find(card, "Coins").text) == "+26" and _find(card, "Item") == null and _find(card, "Energy") == null and int(store.farm.coins) == 130,
 		"the result card shows the server's grade and coins; no item, no Energy back (SEN-Q-762)")
 	_check(_find(card, "Dish") != null and str(_find(card, "Dish").text) == "Cheeseless Margherita / Pepperoni",
 		"the result card names the pizza (the order's name)")
 	_check(card.find_children("*", "UiCommandButton", true, false).is_empty() and page.tools.is_empty(),
 		"no Next customer or Done: the shift goes on by itself")
 	_check(_find(card, "Parts") == null, "no part marks: what was off is in the customer's words (SEN-C-480)")
-	_check(_find(card, "Tip") == null, "no tip: no tip item on the result card")
+	var tip_row := _find(card, "Tip")
+	var mood_face := _find(tip_row, "Mood") if tip_row != null else null
+	_check(tip_row != null and _label_texts(tip_row) == ["Tip +4"] and mood_face != null and mood_face.mood == "happy",
+		"SEN-Q-768: happy at the hand-over, perfect: Tip +4 beside the coins with the happy face")
+	var slow: Dictionary = store.farm.pizza.last.duplicate(true)
+	slow.coins = 26
+	slow.tip = 0
+	slow.mood = "angry"
+	var slow_card: Control = page.Cards.ResultCard.new(360.0, slow)
+	_check(_label_texts(_find(slow_card, "Tip")) == ["Tip +0"] and _find(slow_card, "Mood").mood == "angry" and str(_find(slow_card, "Coins").text) == "+26",
+		"too slow: the same coins, Tip +0 with the angry face")
+	slow_card.free()
 	# SEN-Q-741: the server's coins include the tip; the card shows the tip as its own item and the coins without it.
 	var tipped: Dictionary = store.farm.pizza.last.duplicate(true)
 	tipped.coins = 36
@@ -713,8 +829,8 @@ func _run() -> void:
 	for k in 8: _tap(page, -0.5 + 0.07 * (k % 4), -0.4 + 0.07 * (k / 4))
 	page.pick_tool("season", "herbs")
 	for k in 4: _tap(page, 0.45 + 0.05 * k, 0.4)
-	_check(page.work.count("pineapple") == 8 and page.work.count("herbs") == 4 and Shop.submission(page.work, 0, [], 0).toppings.size() == 8
-		and Shop.submission(page.work, 0, [], 0).season.size() == 4, "8 pineapple taps are 8 pineapple, 4 herb pinches 4 herbs, as sent")
+	_check(page.work.count("pineapple") == 8 and page.work.count("herbs") == 4 and Shop.submission(page.work, 0, {}, 0).toppings.size() == 8
+		and Shop.submission(page.work, 0, {}, 0).season.size() == 4, "8 pineapple taps are 8 pineapple, 4 herb pinches 4 herbs, as sent")
 	var first_pine: Dictionary = page.work.pieces.filter(func(p): return p.id == "pineapple")[0]
 	var off_from := _at(page, float(first_pine.x), float(first_pine.y))
 	page.bench_press(off_from)
@@ -749,7 +865,7 @@ func _run() -> void:
 	_check(page.step == "top" and int(page.order.id) == order_id and page.work.dough == "ball" and page.work.pieces.is_empty()
 		and page.work.actions.is_empty() and page.bowl.full and not page.bin.hover and page._dough.position == Vector2.ZERO,
 		"into the bin: the same order on a bare board, a new ball in the bowl")
-	_check(store.log.size() == sends_before and page.energy_now().value == energy_now and page.topped == -1 and page.bakes.is_empty(),
+	_check(store.log.size() == sends_before and page.energy_now().value == energy_now and page.topped == -1 and page.bake.is_empty(),
 		"the bin sends nothing and takes no Energy")
 	_check(page.read_snapshot().get("work", {}).get("dough") == "ball", "the kept pizza is the new ball")
 	_ready_dough(page)
@@ -771,7 +887,7 @@ func _run() -> void:
 	_check(page.step == "top" and page.work.sauce_grid() == made, "Continue: the same pizza")
 	# K: a lost hand-over is kept and retried; the same pizza is paid once.
 	page.pick_tool("topping", "pepperoni")
-	await _quick_to_serve(page, 2)
+	await _quick_to_serve(page)
 	ms += 20000
 	store.lose = "drop"
 	await _hand_over(page)
@@ -787,7 +903,9 @@ func _run() -> void:
 	# L: the hand-over got through but its answer was lost: Retry shows the result, nothing sent twice.
 	await _to_bench(page)
 	_check(page.tool.is_empty() and page.work.dough == "flat", "a new order starts with nothing in hand (the dough rolled out here)")
-	await _quick_to_serve(page, 2)
+	_check(page._dough.sectors.is_empty() and page._dough.finish == "raw",
+		"the next order's dough is raw: none of the last pizza's browning (C-483#54)")
+	await _quick_to_serve(page)
 	ms += 20000
 	store.lose = "after"
 	await page.hand_over()
@@ -801,7 +919,7 @@ func _run() -> void:
 	_check(store.log.count("pizza_serve") == serves and page.step == "result" and _find(page, "ResultCard") != null, "Retry finds it paid in the save: the result, no second hand-over")
 	# M: Later leaves with the pizza kept; the next visit hands it over.
 	await _to_bench(page)
-	await _quick_to_serve(page, 2)
+	await _quick_to_serve(page)
 	ms += 20000
 	store.lose = "drop"
 	await page.hand_over()
@@ -819,9 +937,12 @@ func _run() -> void:
 	var rows: Array = _find(sum, "Rows").get_children() if sum != null else []
 	_check(rows.size() == 5 and str(_find(rows[0], "No").text) == "#1" and str(_find(rows[0], "Result").text) == "Perfect!"
 		and str(_find(rows[0], "Coins").text) == "+26" and str(_find(rows[1], "Result").text) == "Let go" and _find(rows[1], "Coins") == null,
-		"the summary: each customer #1 to #5, the grade and coins, Let go for the one let go")
-	_check(str(_find(sum, "Total").text) == "+104" and _find(sum, "Tip") == null and page.tools.is_empty(),
-		"the summary: the shift's coins (+104), no tips, Open shop not yet")
+		"the summary: each customer #1 to #5, the grade and coins without the tip, Let go for the one let go")
+	# SEN-C-483: the shift's tips (by each customer's mood) beside the coins, the coins +104 without them.
+	var shift_tips: int = Array(store.farm.pizza.last_shift.results).reduce(func(a, r): return a + int(r.get("tip", 0)), 0)
+	var tip_pill := _find(sum, "Tip")
+	_check(str(_find(sum, "Total").text) == "+104" and (tip_pill != null) == (shift_tips > 0) and page.tools.is_empty(),
+		"the summary: the shift's coins (+104), its tips (%d) beside them, Open shop not yet" % shift_tips)
 	_check(not _label_texts(page).any(func(t): return "/5" in t or "/ 5" in t), "no count of the five anywhere")
 	(sum as Node).ok_pressed.emit()
 	await _frames(2)
@@ -832,7 +953,7 @@ func _run() -> void:
 	await _frames(2)
 	page = await _open(store)
 	await _to_bench(page)
-	await _quick_to_serve(page, 2)
+	await _quick_to_serve(page)
 	ms += 20000
 	store.lose = "drop"
 	await page.hand_over()
@@ -891,7 +1012,8 @@ func _run() -> void:
 	_check(resume != null and store.served.size() == served_before and not store.log.slice(-2).has("pizza_serve"), "an old uncut hand-over is not sent: Continue or Let customer go")
 	resume.continue_pressed.emit()
 	await _frames(4)
-	_check(page.step == "cut" and page.pending.is_empty() and page.bakes.size() == 2, "Continue: to the cutting board with its two bakes")
+	_check(page.step == "cut" and page.pending.is_empty() and page.bake == {"in_ms": 2000, "out_ms": 10500, "turns": []},
+		"Continue: to the cutting board, its two bakes kept as one bake (SEN-C-483)")
 	store.farm.pizza.order = null
 	clear_snapshot_file()
 	# O: short of Energy: the Energy card, nothing sent.
@@ -951,8 +1073,9 @@ func _run() -> void:
 	await _frames(2)
 	# P: the layout on a phone (1080 × 2400 is 360 × 800) and on a tablet (1600 × 2560 is 400 × 640; less the system
 	# bars, which the headless page does not have, about 400 × 600: the result card then leaves no room under the dots):
-	# the customer's lines clear of the cards, the bake stamps clear of the step dots and the step title.
+	# the customer's lines clear of the cards, the heat gauge on screen and clear of the step dots in the oven.
 	await _dialogue_cases()
+	await _refusal_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
@@ -1022,7 +1145,31 @@ func _dialogue_cases() -> void:
 	next_order = ORDER
 	_clean()
 
-## One shift on a page of this size: the order, two bakes, the cuts and the box, the hand-over and the result, its layout
+## C-483#104: a pizza the server refuses (PIZZA_INPUT): its notice, OK, and the order back at the counter with no box
+## left standing there.
+func _refusal_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	var page := await _open(store)
+	await _to_bench(page)
+	await _quick_to_serve(page)
+	ms += 20000
+	store.refuse = true
+	await _hand_over(page)
+	await _frames(4)
+	var notice := _find(page, "NoticeCard")
+	_check(notice != null and store.log.has("pizza_serve") and store.served.is_empty(), "a refused pizza: the notice, nothing paid")
+	if notice != null: (notice as Node).ok_pressed.emit()
+	await _until(func(): return page.step == "order" and page.talk != null)
+	await _frames(2)
+	_check(page.step == "order" and int(page.order.id) == 1 and (page._box == null or not is_instance_valid(page._box))
+		and page._station.find_children("Box", "", true, false).filter(func(n): return not n.is_queued_for_deletion()).is_empty(),
+		"OK: the same order back at the counter, the refused box gone from it")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## One shift on a page of this size: the order, the brick oven, the cuts and the box, the hand-over and the result, its layout
 ## checked at each.
 func _layout_case(view: Vector2, label: String) -> void:
 	_clean()
@@ -1059,18 +1206,20 @@ func _layout_case(view: Vector2, label: String) -> void:
 	page.bench_release(_at(page, 0.5, 0.0))
 	page._tool_pressed("bake")
 	await _frames(2)
-	page.start_bake()
-	ms += page.bake_time() + 20
+	page.push_in()
+	await _wait(0.5)
+	ms += 4000
 	await _frames(3)
-	var stamps: Rect2 = page.stamps.get_rect()
-	var oven: float = page._station_point(Vector2(0, -205)).y
-	_check(page._title_bubble.visible and page._title_bubble.text == "One more bake" and not stamps.intersects(page._title_bubble.get_rect())
-		and not stamps.intersects(page.steps_view.get_rect()), label + ": the bake stamps clear of the step dots and One more bake")
-	_check(page.stamps.position.y == oven if phone else page.stamps.position.y >= oven, label + ": the stamps over the oven's mouth"
-		+ (", where they were" if phone else " or under the title"))
-	page.start_bake()
-	ms += page.bake_time() + 20
-	await _frames(3)
+	# The view closed in on the oven floor: the gauge on the screen, under the pizza, clear of the step dots.
+	var gauge: Rect2 = page.heat.get_rect()
+	var centre: Vector2 = page._dough.get_global_transform_with_canvas().origin
+	_check(gauge.end.y <= view.y and gauge.position.y > centre.y and not gauge.intersects(page.steps_view.get_rect())
+		and centre.y > page.steps_view.position.y, label + ": in the oven the gauge on screen under the pizza, clear of the step dots")
+	ms += 5000
+	await _frames(2)
+	page.pull_out()
+	await _wait(0.8)
+	await _frames(2)
 	await _cut_and_box(page, [90, 30, 150], label)
 	ms += 20000
 	_check(page.step == "serve" and page._customer_rect().has_area() and not page._customer_rect().has_point(_counter_box(page)),
@@ -1089,8 +1238,8 @@ func _layout_case(view: Vector2, label: String) -> void:
 	page.close_modal()
 	await _frames(2)
 	_check(page.talk.visible and page.talk.get_global_rect().end.y <= view.y - 16.0 + 0.5, label + ": the card gone, the words back down")
-	print("%s: view %s, sheet top %.0f, words %.0f–%.0f (%s), dots %.0f, stamps %.0f (oven %.0f)" % [label, view, sheet_top, line.position.y,
-		line.end.y, "shown" if page.talk.visible else "hidden", page.steps_view.position.y, stamps.position.y, oven])
+	print("%s: view %s, sheet top %.0f, words %.0f–%.0f (%s), dots %.0f, gauge %.0f (pizza %.0f)" % [label, view, sheet_top, line.position.y,
+		line.end.y, "shown" if page.talk.visible else "hidden", page.steps_view.position.y, gauge.position.y, centre.y])
 	page.queue_free()
 	await _frames(2)
 	_clean()

@@ -254,10 +254,16 @@ class ResultCard extends Sheet:
 		coins_label = UiKit.label("+%d" % (int(last.get("coins", 0)) - tip_coins), UiTokens.STYLE_TYPE_DISPLAY, UiTokens.COLOR_GOLD_INK)
 		coins_label.name = "Coins"
 		gains.add_child(coins_label)
-		if tip_coins > 0:
-			var tip := Art.pill(LINES.tip % tip_coins, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK)
+		# SEN-Q-768: the tip is the customer's mood at the hand-over × the grade; the mood's face beside it (a slow pizza's
+		# Tip +0 says why). A settlement from before it has no mood: the tip only when there was one.
+		var mood := str(last.get("mood", ""))
+		if tip_coins > 0 or mood != "":
+			var tip := HBoxContainer.new()
 			tip.name = "Tip"
+			tip.add_theme_constant_override(&"separation", 4)
 			tip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			if mood != "": tip.add_child(Parts.Mood.new(mood, 26.0))
+			tip.add_child(Art.pill(LINES.tip % tip_coins, UiTokens.COLOR_WARM, UiTokens.COLOR_GOLD_INK))
 			gains.add_child(tip)
 		if int(last.get("energy", 0)) > 0:
 			gains.add_child(_cell(P0Logic.icon("energy"), "+%d" % int(last.energy), "Energy"))

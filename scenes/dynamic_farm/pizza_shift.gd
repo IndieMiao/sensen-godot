@@ -22,8 +22,12 @@ extends Control
 ##      mind (`twist`) says so once the sauce is on. Every piece put down counts, once (T-01). A pizza gone wrong goes
 ##      into the bin (dragged there, or held still on it first when something is in hand): this order starts again from
 ##      a new ball, no Energy. Undo, hold to clear;
-##   03 the oven: a bake is the rules' fixed time (`bake_ms`); the heat gauge says how the bakes stand against the order;
-##      bake again or slice;
+##   03 the brick oven (SEN-C-483, the owner's SEN-Q-768 plan one): the peel pushed up slides the pizza in (the view
+##      closes in on the oven floor); the fire is on one side of this order's oven (the server's), so the finger circles
+##      the pizza to turn it on the peel and bake it even, each sector browning by itself; from the skilled band the fire
+##      flares up for 2 s (a flash and a buzz), for veterans it may shift side; the gauge under it is the whole pizza's
+##      doneness; the peel pulled down brings it out, once, straight on to the cutting board. No Bake or confirm button.
+##      What went in, when it came out and the turning go to the server, which bakes it again by the same model;
 ##   04 the cutting board (SEN-C-440): a swipe from off the pizza across it to off it is a cut through the centre,
 ##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut; undo, hold to clear.
 ##      Only the swipe's two ends count (C-482, GEN-012): while the finger is down one straight line shows, the cut it
@@ -37,16 +41,18 @@ extends Control
 ##      lowest), then the result card shows the grade, the pizza's name, the coins and the tip (no item: SEN-Q-762).
 ## Which steps there are follows the rules' `pizza.steps` (what the server scores): without slicing and boxing the oven
 ## leads straight to the hand-over, as before SEN-C-440.
-## Leaving (C-435 §7–§8, numbers SEN-Q-697; SEN-Q-763): the pause layer (the pause key or Back) stops the bake; Start
-## over clears the pizza (no Energy); Leave shop with a shift open asks first, saying the Energy is not given back, and
-## closes the shop (`pizza_close`: this customer and the rest of the shift are gone, those served stay paid); with none
-## open it just leaves. Let customer go is `pizza_drop` (no Energy back; the customer counts in the shift and the next
-## comes in). Going to the background, losing the network or the app dying is no leaving: the shift and this pizza
-## (kept on the device, SNAPSHOT_DIR) are there on the next visit, the order continued from the S09b card. An opening
-## whose answer was lost reads the save before opening again (an order there is shown, not paid twice); a hand-over that
-## failed stays on the S08 card: Retry reads the save first and sends the same pizza again (the order number is the
-## server's guard against paying twice), Later leaves with the pizza kept to be handed over on the next visit.
-## Everything paid, graded or spent comes from the server's reply; the page never works a grade out.
+## Leaving (C-435 §7–§8, numbers SEN-Q-697; SEN-Q-763): the pause layer (the pause key or Back) brings a baking pizza
+## out (the fire does not stop, SEN-C-483); Start over clears the pizza (no Energy); Leave shop with a shift open asks
+## first, saying the Energy is not given back, and closes the shop (`pizza_close`: this customer and the rest of the
+## shift are gone, those served stay paid); with none open it just leaves. Let customer go is `pizza_drop` (no Energy
+## back; the customer counts in the shift and the next comes in). Going to the background, losing the network or the
+## app dying is no leaving: the shift and this pizza (kept on the device, SNAPSHOT_DIR) are there on the next visit, the
+## order continued from the S09b card. An opening whose answer was lost reads the save before opening again (an order
+## there is shown, not paid twice); a hand-over that failed stays on the S08 card: Retry reads the save first and sends
+## the same pizza again (the order number is the server's guard against paying twice), Later leaves with the pizza kept
+## to be handed over on the next visit.
+## Everything paid, graded or spent comes from the server's reply; the page never works a grade out. The customer's
+## patience (SEN-Q-768: only the tip) runs round their face on the ticket for every customer, on the server's clock.
 signal left
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
@@ -75,8 +81,15 @@ const CUT_SCALE := 280.0 / 260.0
 ## The trays' gap when they fit across, and the margin at the screen's edges when they slide (SEN-C-449).
 const TRAY_GAP := 2.0
 const TRAY_EDGE := 8.0
-## A bake lasts the rules' bake_ms and this much more, so the server's check (bake_ms − 250) always passes.
-const BAKE_MARGIN_MS := 150
+## SEN-C-483: the view closes in on the oven floor this much while the pizza bakes, centred on the mouth (station px).
+const OVEN_ZOOM := 1.55
+const OVEN_MOUTH := Vector2(0, -56)
+## A pull down the peel starts below this share of the pizza's height under its centre, and a press that turned the
+## pizza more than TURN_NOT_PULL degrees is not a pull.
+const PULL_FROM := 0.35
+const TURN_NOT_PULL := 30.0
+## Out this long before the oven's longest, it comes out by itself (the server takes at most max_ms).
+const OVEN_SPARE_MS := 300
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
 const SERVE_MARGIN_MS := 400
 ## The customer's verdict stays this long before the result card comes (a tap brings it sooner; SEN-C-480).
@@ -114,7 +127,7 @@ const HELD_SCALE := 0.6
 ## C-479#11).
 const LINES := {
 	"open": "Open shop", "offline": "Couldn't reach the shop.", "bake": "Bake",
-	"bake_again": "Bake again", "one_more": "One more bake", "burnt": "Burnt!", "empty": "Add toppings first.",
+	"burnt": "Burnt!", "empty": "Add toppings first.",
 	"serve": "Serve", "mine": "That's my pizza!",
 	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
 	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
@@ -137,19 +150,29 @@ var work: Shop.Work
 ## "cut", "box", "serve", "result" (the result card, then the customer walking out), "next" (a customer let go walking
 ## out, the next of the shift on the way), "summary" (the shift's summary), "loading".
 var step := "loading"
-## Moments of this pizza in ms after the customer reached the counter (server clock): when it went to the oven, each bake [in, out], when it
-## went into the box and when the box was sealed.
+## Moments of this pizza in ms after the customer reached the counter (server clock): when it went to the oven, the
+## bake (SEN-C-483: {in_ms, out_ms, turns}, {} before it went in), when it went into the box and when the box was sealed.
 var topped := -1
-var bakes: Array = []
+var bake := {}
 var sliced := -1
 var boxed := -1
 ## The cuts (line angles, the dough's degrees) and the box: the pizza packed in it, the lid closed and sealed (C-482: one
 ## drop does all three).
 var cuts: Array = []
 var sealed := false
-## The bake under way: its start (ms after the call) and its share done when the pause stopped it; -1 none.
-var baking_from := -1
-var baking_paused := -1.0
+## The bake in the oven (SEN-C-483), null when none is: the pizza's turning and the model baking it.
+var oven_run: Shop.OvenRun
+## The oven's fire round the pizza, the gesture hint, the flare's flash; the view's zoom on the oven floor.
+var _fire: Node2D
+var hint: Control
+var _flash: ColorRect
+var _oven_zoom := 1.0: set = _set_oven_zoom
+var _was_flaring := false
+## The push in's tweens (the zoom, the peel into the mouth): stopped when the pizza leaves the oven before they end.
+var _push_tweens: Array[Tween] = []
+## A press on the pizza in the oven: the finger's last angle round the pizza (NAN none) and how far it turned it.
+var _turn_from := NAN
+var _turned := 0.0
 ## A request is out (opening, the hand-over, letting go, closing): further presses wait.
 var busy := false
 ## The last opening or read did not reach the server: the next Open shop reads the save first (C-435 §2.3).
@@ -201,7 +224,6 @@ var undo_key: Control
 var bowl: Parts.DoughBowl
 var bin: Parts.Bin
 var heat: Control
-var stamps: Control
 ## The customer's words on the counter (Cards.TalkCard: the order, What?'s answer, the verdict); null when they say nothing.
 var talk: Control
 ## What? was answered for this order (a vague one's is the server's `asked`); the change of mind has been said.
@@ -310,11 +332,7 @@ func _ready() -> void:
 func _process(_dt: float) -> void:
 	_refresh_energy()
 	_refresh_patience()
-	if step == "bake" and baking_from >= 0 and not paused:
-		var share := clampf(float(now_rel() - baking_from) / float(bake_time()), 0.0, 1.0)
-		heat.level = bakes.size() + share
-		stamps.level = bakes.size() + share * 0.99
-		if share >= 1.0: _bake_done()
+	if step == "bake" and in_oven() and not paused: _oven_tick()
 	# A press held still on the pizza takes it up (for the bin), whatever is in hand (SEN-C-481).
 	if step == "top" and _press != Vector2.INF and _on_pizza and not pizza_up and _press_far < TAP and not paused \
 			and Time.get_ticks_msec() - _press_real >= LIFT_MS:
@@ -351,7 +369,11 @@ func now() -> int: return int(clock.call()) + server_offset
 func now_rel() -> int:
 	return maxi(0, now() - int(order.get("at", now()))) if not order.is_empty() else 0
 
-func bake_time() -> int: return int(rules.get("bake_ms", 4000)) + BAKE_MARGIN_MS
+## The pizza is in the oven now.
+func in_oven() -> bool: return oven_run != null and oven_run.baking()
+
+## The bake is done (in and out of the oven).
+func baked() -> bool: return int(bake.get("out_ms", -1)) >= 0
 
 # ---------------------------------------------------------------- the save
 func _adopt(r: Dictionary) -> void:
@@ -391,7 +413,7 @@ func save_snapshot() -> void:
 	if f == null: return
 	# The order goes too (its words for a result shown on the next visit), and what the customer has said.
 	f.store_string(JSON.stringify({"order_id": int(order.id), "no": int(order.get("no", 0)), "name": str(order.get("name", "")),
-		"step": step if step in MAKING else "serve", "work": work.to_dict() if work != null else {}, "topped": topped, "bakes": bakes, "cuts": cuts, "sliced": sliced,
+		"step": step if step in MAKING else "serve", "work": work.to_dict() if work != null else {}, "topped": topped, "bake": bake, "cuts": cuts, "sliced": sliced,
 		"boxed": boxed, "sealed": sealed, "pending": pending, "order": order, "asked": asked_shown, "twist": twist_said}))
 	f.close()
 
@@ -470,6 +492,10 @@ func _route(entering: bool) -> void:
 	if not order.is_empty():
 		# A hand-over kept from before this shift sliced and boxed carries no cuts: it goes back to be cut, not sent.
 		if Shop.slicing(rules) and snap.get("pending") is Dictionary and not snap.pending.has("cuts"): snap.pending = {}
+		# One kept from before SEN-C-483 (its bakes, no bake record) for an order with an oven is made again from the
+		# pizza kept (its bakes as one bake), not sent as it was.
+		if order.has("oven") and snap.get("pending") is Dictionary and not snap.pending.is_empty() and not snap.pending.has("bake"):
+			snap.pending = {}
 		if snap.get("pending") is Dictionary and not snap.pending.is_empty():
 			_restore(snap)
 			_show_serve(true)
@@ -481,10 +507,22 @@ func _route(entering: bool) -> void:
 	if not sum.is_empty(): show_summary(sum)
 	else: _show_counter_empty()
 
+## The bake kept on the device: a finished one as it was; one kept by a client from before SEN-C-483 (its bakes) as one
+## bake from the first in to the last out; one never brought out (the app gone mid-bake) is not kept: it bakes again.
+static func _kept_bake(snap: Dictionary) -> Dictionary:
+	var b = snap.get("bake")
+	if b is Dictionary and int(b.get("out_ms", -1)) >= int(b.get("in_ms", 0)) and int(b.get("in_ms", -1)) >= 0:
+		# JSON gives every number back as a float: the moments are whole ms again.
+		return {"in_ms": int(b.in_ms), "out_ms": int(b.out_ms), "turns": Array(b.get("turns", [])).filter(func(p): return p is Array and p.size() == 2)
+			.map(func(p): return [int(p[0]), float(p[1])])}
+	var old: Array = Array(snap.get("bakes", [])).filter(func(x): return x is Array and x.size() == 2)
+	if not old.is_empty(): return {"in_ms": int(old[0][0]), "out_ms": int(old[old.size() - 1][1]), "turns": []}
+	return {}
+
 func _restore(snap: Dictionary) -> void:
 	work = Shop.Work.from_dict(snap.get("work"), rules.sauces.size()) as Shop.Work
 	topped = int(snap.get("topped", -1))
-	bakes = Array(snap.get("bakes", [])).filter(func(b): return b is Array and b.size() == 2)
+	bake = _kept_bake(snap)
 	cuts = Array(snap.get("cuts", [])).filter(func(c): return c is float or c is int).map(func(c): return float(c))
 	sliced = int(snap.get("sliced", -1))
 	boxed = int(snap.get("boxed", -1))
@@ -536,8 +574,10 @@ func _layout() -> void:
 	if view.x <= 0.0: return
 	if _station != null:
 		var s := maxf(view.x / STATION.x, view.y / STATION.y)
-		_station.scale = Vector2.ONE * s
-		_station.position = view * 0.5
+		var z := _oven_zoom if _station_name == "bake" else 1.0
+		_station.scale = Vector2.ONE * s * z
+		# Closing in on the oven floor (SEN-C-483): the zoom is about the oven's mouth, which stays where it was.
+		_station.position = view * 0.5 - OVEN_MOUTH * s * (z - 1.0)
 	var top := _safe(true) + 8.0
 	var bottom := view.y - _safe(false) - 16.0
 	if _hud == null: return
@@ -554,11 +594,10 @@ func _layout() -> void:
 	var foot := _tools.position.y + (Parts.Tool.HIT - 4.0) * 0.5 + 2.0
 	bin.position = Vector2(16 + 24 - bin.size.x * 0.5, foot - bin.size.y * 0.5)
 	bowl.position = Vector2(view.x - 50 - bowl.size.x * 0.5, foot - bowl.size.y * 0.5)
-	# The gauge under the pizza on the peel, the stamps over the oven's mouth (C-435 §4.1), never higher than under the
-	# step title's place (a short or wide screen lifts the oven under the dots and the title, SEN-C-447).
-	heat.position = Vector2((view.x - heat.size.x) * 0.5, _station_point(Vector2(0, 150)).y if _station_name == "bake" else 0.0)
-	stamps.position = Vector2((view.x - stamps.size.x) * 0.5, maxf(_station_point(Vector2(0, -205)).y,
-		steps_view.position.y + TITLE_GAP + TITLE_H + 4.0) if _station_name == "bake" else 0.0)
+	# The gauge under the pizza (C-435 §4.1), kept above the foot of the screen when the view closes in (SEN-C-483).
+	heat.position = Vector2((view.x - heat.size.x) * 0.5, minf(_station_point(Vector2(0, 150)).y, bottom - heat.size.y - 24.0)
+		if _station_name == "bake" else 0.0)
+	if is_instance_valid(hint) and hint.visible: _place_hint()
 	if _station_name in ["prep", "cut"]: _lay_trays(view)
 	_place_talk()
 	# The cutting goal top left over the rail (S04); the box's card over the open lid (S05); the pizza waiting by the box
@@ -670,12 +709,15 @@ func _build_hud() -> void:
 	heat.visible = false
 	_hud.add_child(heat)
 	heat.size = heat.custom_minimum_size
-	stamps = Parts.Heat.new()
-	stamps.name = "BakeStamps"
-	stamps.part = "stamps"
-	stamps.visible = false
-	_hud.add_child(stamps)
-	stamps.size = Vector2(heat.size.x, 40)
+	hint = Parts.Gesture.new()
+	hint.visible = false
+	_hud.add_child(hint)
+	_flash = ColorRect.new()
+	_flash.name = "Flash"
+	_flash.color = Color(1, 0.85, 0.55, 0.0)
+	_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud.add_child(_flash)
 	_trail = Parts.Trail.new()
 	_trail.visible = false
 	_hud.add_child(_trail)
@@ -736,10 +778,15 @@ func energy_now() -> Dictionary:
 	var e := ParcelFarm.settle_energy(fr, probe, t)
 	return {"value": int(e.value), "max": ParcelFarm.max_energy(fr, probe), "next_in": ParcelFarm.next_tick_in(fr, probe, t)}
 
+## SEN-Q-768: every customer's patience (from reaching the counter, on the server's clock; it runs on while the page is
+## away), round their face on the ticket with their mood; the order card's bar too. Only the tip depends on it.
 func _refresh_patience() -> void:
 	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
-	var share := clampf(1.0 - float(now_rel()) / limit, 0.0, 1.0) if limit > 0 and (step == "order" or step in MAKING) else -1.0
+	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, order, now_rel())) / limit, 0.0, 1.0) \
+		if limit > 0 and (step == "order" or step in MAKING) else -1.0
+	var mood := Shop.mood_of(rules, order, now_rel()) if share >= 0.0 else ""
 	if ticket.patience != share: ticket.patience = share
+	if ticket.mood != mood: ticket.mood = mood
 
 ## The steps this shift has, in order (P-H4): the cutting board and the box only when the rules score them.
 func step_list() -> Array:
@@ -796,7 +843,8 @@ func _show_counter_empty() -> void:
 	order = {}
 	work = null
 	topped = -1
-	bakes = []
+	bake = {}
+	_leave_oven()
 	_fresh_finish()
 	pending = {}
 	customer.clear_look()
@@ -808,16 +856,19 @@ func _show_counter_empty() -> void:
 	set_tools([{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
 		"recommended": true}])
 
-## The counter with the bench's things put away: the order card, the step's extras, the trays, the gauges, the keys.
-## The customer is left as they are.
+## The counter with the bench's things put away: the customer's words, the step's extras, the last box, the trays, the
+## gauges, the keys. The customer is left as they are.
 func _bare_counter() -> void:
 	_drop_talk()
 	_clear_extras()
+	# The last pizza's box goes too (a refused one stood on the counter as the order came back, C-483#104).
+	if is_instance_valid(_box): _box.queue_free()
+	_box = null
 	_show_station("counter")
 	bubble.visible = false
 	_trays.visible = false
 	heat.visible = false
-	stamps.visible = false
+	hint.visible = false
 	undo_key.visible = false
 	set_tools([])
 
@@ -915,7 +966,8 @@ func _new_customer() -> void:
 	_bare_counter()
 	work = null
 	topped = -1
-	bakes = []
+	bake = {}
+	_leave_oven()
 	_fresh_finish()
 	pending = {}
 	asked_shown = false
@@ -1096,7 +1148,8 @@ func _take_order() -> void:
 	# A new order starts from a ball of dough in its bowl, nothing in hand (SEN-C-481).
 	work = Shop.Work.new(rules.sauces.size())
 	topped = -1
-	bakes = []
+	bake = {}
+	_leave_oven()
 	_fresh_finish()
 	tool = {}
 	_show_top()
@@ -1104,7 +1157,6 @@ func _take_order() -> void:
 # ---------------------------------------------------------------- 02 the bench
 func _show_top() -> void:
 	step = "top"
-	baking_from = -1
 	_set_step_dot()
 	bubble.visible = false
 	_clear_extras()
@@ -1114,13 +1166,15 @@ func _show_top() -> void:
 	_drop_pizza_hold()
 	_dough.position = Vector2.ZERO
 	_dough.scale = Vector2.ONE
+	# Raw again: the last pizza's browning is not this one's (C-483#54).
 	_dough.bake_look("raw")
+	_dough.set_sectors([])
 	_dough.set_cuts([], [])
 	_dough.set_divider(Shop.split(order))
 	_dough.show_work(work)
 	_build_trays()
 	heat.visible = false
-	stamps.visible = false
+	hint.visible = false
 	undo_key.visible = true
 	bin.visible = true
 	bowl.visible = true
@@ -1232,6 +1286,9 @@ func on_board(screen: Vector2) -> bool:
 ## cheese in hand a stroke begins (it may start off the dough, C-435 §1.4); otherwise a piece under the finger is noted
 ## (a drag moves it, a tap puts a new one down). Held still on the pizza it is taken up for the bin (_process).
 func bench_press(at: Vector2) -> void:
+	if step == "bake":
+		_oven_press(at)
+		return
 	if step == "cut":
 		_cut_press(at)
 		return
@@ -1270,6 +1327,9 @@ func bench_press(at: Vector2) -> void:
 		_under = work.piece_at(p.x, p.y)
 
 func bench_drag(at: Vector2) -> void:
+	if step == "bake":
+		_oven_drag(at)
+		return
 	if step == "cut":
 		_cut_drag(at)
 		return
@@ -1497,7 +1557,7 @@ func trash_pizza() -> void:
 	_buzz(30)
 	work = Shop.Work.new(rules.sauces.size())
 	topped = -1
-	bakes = []
+	bake = {}
 	_fresh_finish()
 	_drop_pizza_hold()
 	_dough.show_work(work)
@@ -1610,7 +1670,7 @@ func _tool_pressed(id: String) -> void:
 		"tool": pass
 		"bake":
 			if step == "top" and not _twist_if_due(true): _to_oven()
-			elif step == "bake": start_bake()
+			elif step == "bake": push_in()
 		"slice": _to_cut()
 		"box_it":
 			if next_step(step) == "box": _to_box()
@@ -1621,7 +1681,7 @@ func _tool_refused(id: String) -> void:
 	if id == "bake" and step == "top": _toast_line(LINES.empty)
 	elif id in ["box_it", "serve"] and step == "cut": _toast_line(LINES.slice_first)
 
-# ---------------------------------------------------------------- 03 the oven
+# ---------------------------------------------------------------- 03 the brick oven (SEN-C-483)
 func _to_oven() -> void:
 	if work == null or work.is_empty():
 		_toast_line(LINES.empty)
@@ -1629,12 +1689,17 @@ func _to_oven() -> void:
 	topped = now_rel()
 	_show_bake()
 
+## The pizza on the peel at the oven's mouth, waiting to be pushed in (or, with its bake done, on to the next step).
 func _show_bake() -> void:
+	if baked():
+		_after_bake()
+		return
 	step = "bake"
 	_set_step_dot()
 	_trays.visible = false
 	undo_key.visible = false
 	_clear_extras()
+	_leave_oven()
 	_show_station("bake")
 	_ensure_dough()
 	_dough.set_divider(false)
@@ -1642,32 +1707,114 @@ func _show_bake() -> void:
 	_seat()
 	_dough.position = Vector2.ZERO
 	_dough.scale = Vector2.ONE
+	_dough.rotation = 0.0
 	_dough.show_work(work)
-	_dough.bake_look(_look())
-	for g in [heat, stamps]:
-		g.want = Shop.bakes_wanted(order)
-		g.most = 4
-		g.outs = range(1, bakes.size() + 1)
-		g.level = bakes.size()
-		g.visible = true
+	_dough.bake_look("raw")
+	_dough.set_sectors([])
+	var oven := Shop.oven_of(rules, order)
+	heat.width = float(oven.get("width", 0.15))
+	heat.top = Shop.OVEN_TARGET * (1.0 + float(rules.get("oven", {}).get("zero_off", 0.4)))
+	heat.level = 0.0
+	heat.visible = true
 	_peel_out(true)
-	_bake_tools()
+	set_tools([])
+	_show_hint("up")
 	save_snapshot()
 	_layout()
 
-## The pizza's finishes: raw before the first bake, baked from it (a shade over, then burnt, past the order's bakes).
-func _look() -> String:
-	if bakes.is_empty(): return "raw"
-	var d := Shop.doneness(order, bakes.size())
-	return "baked" if d == "raw" else d
+## Push the peel up (a swipe up from the pizza): the pizza slides in, the view closes in on the oven floor, the fire
+## starts on the order's side. Once per order.
+func push_in() -> void:
+	if step != "bake" or in_oven() or baked() or paused: return
+	oven_run = Shop.OvenRun.new(rules.get("oven", {}), Shop.oven_of(rules, order))
+	oven_run.push(now_rel())
+	_was_flaring = false
+	_buzz(20)
+	_peel_in()
+	_show_hint("turn")
+	var tw := create_tween()
+	tw.tween_property(self, "_oven_zoom", OVEN_ZOOM, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_push_tweens.append(tw)
+	_fire = Parts.Fire.new()
+	_fire.radius = _dough.radius
+	_fire.side = Shop.fire_side(oven_run.oven, 0)
+	var socket := _station.get_node_or_null(^"BladeAssembly/PizzaSocket")
+	if socket != null:
+		socket.add_child(_fire)
+		socket.move_child(_fire, 0)
 
-func _bake_tools() -> void:
-	var want := Shop.bakes_wanted(order)
-	var n := bakes.size()
-	var list: Array = []
-	if n < 4: list.append({"id": "bake", "art": Art.art("fire_button"), "text": LINES.bake if n == 0 else LINES.bake_again, "recommended": n < want})
-	if n > 0: list.append(_next_tool("bake", n >= want))
-	set_tools(list)
+## Each frame in the oven: the pizza follows the finger, the model bakes, the sectors brown, the gauge moves; a flare's
+## flash and buzz as it starts, the fire moving when it shifts; out by itself at the oven's longest.
+func _oven_tick() -> void:
+	var now_ms := now_rel()
+	oven_run.update(now_ms)
+	var t := oven_run.since(now_ms)
+	_dough.rotation = -deg_to_rad(oven_run.turn)
+	_dough.set_sectors(oven_run.bake.sectors)
+	var mean := oven_run.bake.mean()
+	heat.level = mean
+	# The finish only when it changes (it swaps the art and redraws the masks).
+	var look := Shop.look_of(mean, float(oven_run.oven.get("width", 0.15)))
+	if _dough.finish != look: _dough.bake_look(look)
+	if is_instance_valid(_fire):
+		_fire.side = Shop.fire_side(oven_run.oven, t)
+		var flaring := Shop.flaring(oven_run.oven, t)
+		_fire.flare = flaring
+		if flaring and not _was_flaring:
+			_buzz(60)
+			_flash.color.a = 0.45
+			_flash.create_tween().tween_property(_flash, "color:a", 0.0, 0.35)
+		_was_flaring = flaring
+	if hint.visible and hint.kind == "turn" and absf(oven_run.turn) > 45.0: hint.visible = false
+	if heat.zone(mean) == "right" and not (hint.visible and hint.kind == "down"): _show_hint("down")
+	if t >= int(oven_run.ov.get("max_ms", 60000)) - OVEN_SPARE_MS: pull_out()
+
+## In the oven long enough to come out: the server takes no bake shorter than the oven's `min_ms` (bad_bake_time).
+func can_pull() -> bool:
+	return in_oven() and oven_run.since(now_rel()) >= int(oven_run.ov.get("min_ms", 3000))
+
+## Pull the peel down (a swipe down from below the pizza): out of the oven, once; the server bakes it again from the
+## record. Straight on to the cutting board (or the box, or the hand-over) after a moment to see it. Out before the
+## oven's shortest time (the pause, the background; V-1768) it is no bake the server would take: back on the peel at the
+## mouth, unbaked, to be pushed in again.
+func pull_out() -> void:
+	if not in_oven(): return
+	if not can_pull():
+		_show_bake()
+		return
+	oven_run.pull(now_rel())
+	bake = oven_run.record()
+	var r := Shop.bake_model(oven_run.ov, oven_run.oven, bake.turns, int(bake.out_ms) - int(bake.in_ms))
+	_dough.set_sectors(r.sectors)
+	var look := Shop.look_of(float(r.mean), float(oven_run.oven.get("width", 0.15)))
+	_dough.bake_look(look)
+	heat.level = float(r.mean)
+	if look == "burnt":
+		step_title(LINES.burnt)
+		_buzz(40)
+	else: _buzz(20)
+	hint.visible = false
+	_peel_out(false)
+	if is_instance_valid(_fire): _fire.queue_free()
+	_fire = null
+	var tw := create_tween()
+	tw.tween_property(self, "_oven_zoom", 1.0, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	save_snapshot()
+	await get_tree().create_timer(0.7).timeout
+	while is_inside_tree() and paused: await get_tree().process_frame
+	if is_inside_tree() and step == "bake" and baked(): _after_bake()
+
+## The baked pizza as it came out (the record run through the model again): its sectors and its finish.
+func _show_baked() -> void:
+	if _dough == null: return
+	if not baked():
+		_dough.set_sectors([])
+		_dough.bake_look("raw")
+		return
+	var oven := Shop.oven_of(rules, order)
+	var r := Shop.bake_model(rules.get("oven", {}), oven, bake.get("turns", []), int(bake.out_ms) - int(bake.in_ms))
+	_dough.set_sectors(r.sectors)
+	_dough.bake_look(Shop.look_of(float(r.mean), float(oven.get("width", 0.15))))
 
 ## The object that leads on from step `from` (C-435 §4.2, §5): Slice (the cutter) to the cutting board, Box it up (the
 ## open box) to the box, or Serve (the box handed over) straight to the counter.
@@ -1677,29 +1824,78 @@ func _next_tool(from: String, recommended: bool, disabled := false) -> Dictionar
 		"box": return {"id": "box_it", "art": Art.art("box_open_button"), "text": LINES.box_it, "recommended": recommended, "disabled": disabled}
 	return {"id": "serve", "art": Art.art("handoff_button"), "text": LINES.serve, "recommended": recommended, "disabled": disabled}
 
-## Into the oven (the Bake fire, or a swipe up on the peel): a fixed bake (C-434 §1.4), the gauge filling as it goes.
-func start_bake() -> void:
-	if step != "bake" or baking_from >= 0 or paused or bakes.size() >= 4: return
-	baking_from = now_rel()
-	set_tools([])
-	_peel_in()
+## The step after the oven: the cutting board, the box, or the hand-over (the rules' steps).
+func _after_bake() -> void:
+	_leave_oven()
+	match next_step("bake"):
+		"cut": _show_cut()
+		"box": _show_box()
+		_: _show_serve(false)
 
-func _bake_done() -> void:
-	var out := baking_from + bake_time()
-	bakes.append([baking_from, maxi(out, now_rel())])
-	baking_from = -1
-	for g in [heat, stamps]:
-		g.outs = range(1, bakes.size() + 1)
-		g.level = bakes.size()
-	_dough.bake_look(_look())
-	_peel_out(false)
-	var look := _look()
-	if look == "burnt":
-		step_title(LINES.burnt)
-		_buzz(40)
-	elif bakes.size() < Shop.bakes_wanted(order): step_title(LINES.one_more)
-	_bake_tools()
-	save_snapshot()
+## The oven's run, its fire and the zoom gone (a new pizza, another step).
+func _leave_oven() -> void:
+	for tw in _push_tweens: if tw.is_valid(): tw.kill()
+	_push_tweens.clear()
+	oven_run = null
+	if is_instance_valid(_fire): _fire.queue_free()
+	_fire = null
+	_turn_from = NAN
+	if _oven_zoom != 1.0: _oven_zoom = 1.0
+	if _dough != null: _dough.rotation = 0.0
+
+func _set_oven_zoom(v: float) -> void:
+	_oven_zoom = v
+	if is_inside_tree(): _layout()
+
+## The drawn gesture hint: up the peel, round the pizza, down the peel.
+func _show_hint(kind: String) -> void:
+	hint.kind = kind
+	hint.visible = true
+	_place_hint()
+
+func _place_hint() -> void:
+	if _dough == null or not _dough.is_inside_tree(): return
+	var c := _dough.get_global_transform_with_canvas().origin
+	var r: float = _dough.radius * _dough.get_global_transform_with_canvas().get_scale().x
+	match hint.kind:
+		"turn":
+			hint.size = Vector2.ONE * r * 2.3
+			hint.position = c - hint.size * 0.5
+		"up":
+			hint.size = Vector2(60, 140)
+			hint.position = c + Vector2(-30, -hint.size.y * 0.5 - r * 0.2)
+		_:
+			hint.size = Vector2(60, 120)
+			hint.position = c + Vector2(r * 1.05, -hint.size.y * 0.3)
+
+## The pizza's centre on the screen and the finger's angle round it, the dough's way (anticlockwise, y up), from the
+## peel's socket (not turning with the pizza).
+func _oven_angle(at: Vector2) -> float:
+	var socket := _dough.get_parent() as Node2D if _dough != null else null
+	if socket == null: return 0.0
+	var p := socket.get_global_transform_with_canvas().affine_inverse() * at
+	return rad_to_deg(atan2(-p.y, p.x))
+
+## A press in the oven: the finger takes the pizza's edge (a circle round it turns it); a pull down may follow.
+func _oven_press(at: Vector2) -> void:
+	_turned = 0.0
+	_turn_from = _oven_angle(at) if in_oven() else NAN
+
+func _oven_drag(at: Vector2) -> void:
+	if is_nan(_turn_from) or not in_oven() or paused: return
+	var a := _oven_angle(at)
+	var d := wrapf(a - _turn_from, -180.0, 180.0)
+	_turn_from = a
+	oven_run.steer(d)
+	_turned += absf(d)
+
+## A swipe down the peel from below the pizza, not a circle: out of the oven, once it has been in `min_ms`.
+func _oven_swipe_down(from: Vector2) -> void:
+	# Before the oven's shortest time a pull does nothing (V-1768): the pizza stays in.
+	if not can_pull() or _turned > TURN_NOT_PULL: return
+	var c := _dough.get_global_transform_with_canvas().origin
+	var r: float = _dough.radius * absf((_dough.get_parent() as Node2D).get_global_transform_with_canvas().get_scale().y)
+	if from.y >= c.y + r * PULL_FROM: pull_out()
 
 ## The peel up into the mouth and back out (the art's BladeAssembly), the fire's glow and the cheese's blisters.
 func _peel_in() -> void:
@@ -1708,6 +1904,7 @@ func _peel_in() -> void:
 	var tw := blade.create_tween()
 	tw.tween_property(blade, "position:y", -6.0, 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(blade, "scale", Vector2.ONE * 0.82, 0.4)
+	_push_tweens.append(tw)
 	_fx_on(true)
 
 func _peel_out(at_once: bool) -> void:
@@ -1729,10 +1926,10 @@ func _fx_on(on: bool) -> void:
 	var bubbles := _dough.get_node_or_null(^"Blisters") if _dough != null else null
 	if bubbles != null: bubbles.queue_free()
 	if not on: return
-	if bakes.size() + 1 > Shop.bakes_wanted(order) and air != null:
+	if air != null:
 		var smoke: Node2D = (load(SMOKE_FX) as PackedScene).instantiate()
 		var m := (smoke as CanvasItem).material as ShaderMaterial
-		if m != null: m.set_shader_parameter("density", 0.3 if bakes.size() + 1 == Shop.bakes_wanted(order) + 1 else 0.6)
+		if m != null: m.set_shader_parameter("density", 0.2)
 		air.add_child(smoke)
 	if work != null and Shop.cover(work.cheese_grid(), "L", 1) + Shop.cover(work.cheese_grid(), "R", 1) > 0.3:
 		var holder := Node2D.new()
@@ -1752,16 +1949,15 @@ func _fx_on(on: bool) -> void:
 # ---------------------------------------------------------------- 04 the cutting board (SEN-C-440)
 ## Slice (the cutter at the oven): the baked pizza onto the cutting board.
 func _to_cut() -> void:
-	if step != "bake" or baking_from >= 0: return
+	if step != "bake" or not baked(): return
 	_show_cut()
 
 func _show_cut() -> void:
 	step = "cut"
-	baking_from = -1
 	_set_step_dot()
 	_clear_extras()
 	heat.visible = false
-	stamps.visible = false
+	hint.visible = false
 	bubble.visible = false
 	_show_station("cut")
 	_ensure_dough()
@@ -1770,7 +1966,7 @@ func _show_cut() -> void:
 	_dough.scale = Vector2.ONE * CUT_SCALE
 	_dough.set_divider(false)
 	_dough.show_work(work)
-	_dough.bake_look(_look())
+	_show_baked()
 	# The trays stay on the rail (C-435 §5: the same bench, fewer scene changes), quiet: no badges, no picking.
 	_build_trays()
 	_trays.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1891,16 +2087,15 @@ func _to_box() -> void:
 			_toast_line(LINES.slice_first)
 			return
 		sliced = now_rel()
-	elif step != "bake" or baking_from >= 0: return
+	elif step != "bake" or not baked(): return
 	_show_box()
 
 func _show_box() -> void:
 	step = "box"
-	baking_from = -1
 	_set_step_dot()
 	_clear_extras()
 	heat.visible = false
-	stamps.visible = false
+	hint.visible = false
 	_trays.visible = false
 	bubble.visible = false
 	_show_station("pack")
@@ -1909,7 +2104,7 @@ func _show_box() -> void:
 	_dough.set_divider(false)
 	_dough.set_cuts(cuts, [])
 	_dough.show_work(work)
-	_dough.bake_look(_look())
+	_show_baked()
 	var lid := _lid()
 	if lid != null:
 		lid.stop()
@@ -2090,11 +2285,10 @@ func _customer_rect() -> Rect2:
 # ---------------------------------------------------------------- 06 the hand-over
 func _show_serve(submitting: bool) -> void:
 	step = "serve"
-	baking_from = -1
 	_set_step_dot()
 	_clear_extras()
 	heat.visible = false
-	stamps.visible = false
+	hint.visible = false
 	_trays.visible = false
 	undo_key.visible = false
 	_show_station("counter")
@@ -2132,7 +2326,7 @@ func hand_over() -> void:
 		tw.tween_property(_box, "position", Vector2(0, -60), 0.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		tw.parallel().tween_property(_box, "scale", Vector2.ONE * 0.45, 0.4)
 	_bubble_wait(true)
-	pending = Shop.submission(work, maxi(0, topped), bakes, now_rel(), rules,
+	pending = Shop.submission(work, maxi(0, topped), bake, now_rel(), rules,
 		{"cuts": cuts, "sliced": sliced, "boxed": boxed, "sealed": sealed})
 	save_snapshot()
 	_submit()
@@ -2142,7 +2336,7 @@ func hand_over() -> void:
 func _submit() -> void:
 	if busy or pending.is_empty() or order.is_empty(): return
 	busy = true
-	var need := Shop.min_serve_ms(rules, Array(pending.get("bakes", [])).size()) + SERVE_MARGIN_MS
+	var need := Shop.min_serve_ms(rules, pending) + SERVE_MARGIN_MS
 	while now_rel() < need:
 		await get_tree().create_timer(minf(0.5, (need - now_rel()) / 1000.0 + 0.05)).timeout
 		if not is_inside_tree(): return
@@ -2304,7 +2498,9 @@ func open_pause() -> void:
 	_let_go_of_bench()
 	_carry_back()
 	paused = true
-	if baking_from >= 0: baking_paused = clampf(float(now_rel() - baking_from) / bake_time(), 0.0, 1.0)
+	# The fire does not stop for the pause (the server's clock runs on): a baking pizza comes out now (in under the
+	# oven's shortest time, back on the peel unbaked, V-1768).
+	if step == "bake" and in_oven(): pull_out()
 	var panel := UiModalPanel.new(LINES.paused, Art.art("peel_button"))
 	panel.name = "PauseLayer"
 	var keys: Array = []
@@ -2364,9 +2560,6 @@ func _let_go_of_bench() -> void:
 func resume_play() -> void:
 	if not paused: return
 	paused = false
-	if baking_from >= 0 and baking_paused >= 0.0:
-		baking_from = now_rel() - int(baking_paused * bake_time())
-	baking_paused = -1.0
 	close_modal()
 
 ## Start over (C-435 §8.1): this order's pizza from a bare dough on the bench, no Energy.
@@ -2377,11 +2570,10 @@ func ask_restart() -> void:
 			# Cancel goes back to the pause layer it was asked from (not a page left paused with nothing on it).
 			open_pause()
 			return
-		baking_from = -1
-		baking_paused = -1.0
 		work = Shop.Work.new(rules.sauces.size())
 		topped = -1
-		bakes = []
+		bake = {}
+		_leave_oven()
 		_fresh_finish()
 		_show_top(), false)
 
@@ -2417,7 +2609,8 @@ func _let_go() -> void:
 	paused = false
 	clear_snapshot()
 	# Out from the bench to the counter, the customer there, then out of the door.
-	baking_from = -1
+	bake = {}
+	_leave_oven()
 	_bare_counter()
 	step = "next"
 	_set_step_dot()
@@ -2654,8 +2847,9 @@ func resume() -> void:
 	($Front as CanvasLayer).visible = true
 
 ## The bench and the counter under the HUD: strokes and pieces on the dough, cuts across the pizza, a swipe up on the
-## peel (bake), the pizza dragged into the box and the box to the customer (C-482). Everything else (the trays, the
-## objects, the ticket) takes its own presses above it.
+## peel (into the oven), a circle round the pizza in the oven (turn it), a swipe down the peel (out of the oven), the
+## pizza dragged into the box and the box to the customer (C-482). Everything else (the trays, the objects, the ticket)
+## takes its own presses above it.
 class Pad extends Control:
 	var page: Control
 	var _down := Vector2.INF
@@ -2672,7 +2866,8 @@ class Pad extends Control:
 				var swipe: float = _down.y - at.y
 				var fast: float = swipe / maxf(0.001, (Time.get_ticks_msec() - _t) / 1000.0)
 				if _down != Vector2.INF and absf(swipe) > SWIPE and absf(fast) > 300.0 and absf(at.x - _down.x) < absf(swipe):
-					if swipe > 0.0 and page.step == "bake": page.start_bake()
+					if swipe > 0.0 and page.step == "bake": page.push_in()
+					elif swipe < 0.0 and page.step == "bake": page._oven_swipe_down(_down)
 				page.bench_release(at)
 				_down = Vector2.INF
 			accept_event()
