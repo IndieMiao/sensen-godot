@@ -1007,16 +1007,17 @@ func _refresh_top() -> void:
 	undo_key.modulate.a = 0.4 if work.actions.is_empty() else 1.0
 
 ## The change of mind (the server's `twist`, C-434 §2.3: after the sauce) is due: not said yet, and the sauce is on (or the
-## order wants none).
-func _twist_due() -> bool:
+## order wants none); at the Bake peel always (V-1735: it counts whether or not the sauce went on).
+func _twist_due(baking := false) -> bool:
 	if twist_said or step != "top" or work == null or Talk.twist(order).is_empty(): return false
+	if baking: return true
 	var wants_sauce := Shop.HALVES.any(func(h): return Shop.want(order, h).sauce != null)
 	return not wants_sauce or Array(work.sauce_grid()).any(func(v): return int(v) != 0)
 
 ## The customer calls it over from the counter: their words over the bench until Okay! (or a tap), then the ticket holds
 ## them too. True when said now.
-func _twist_if_due() -> bool:
-	if not _twist_due(): return false
+func _twist_if_due(baking := false) -> bool:
+	if not _twist_due(baking): return false
 	twist_said = true
 	save_snapshot()
 	close_modal()
@@ -1212,7 +1213,7 @@ func _tool_pressed(id: String) -> void:
 		"take": _take_order()
 		"tool": pass
 		"bake":
-			if step == "top" and not _twist_if_due(): _to_oven()
+			if step == "top" and not _twist_if_due(true): _to_oven()
 			elif step == "bake": start_bake()
 		"slice": _to_cut()
 		"box_it":

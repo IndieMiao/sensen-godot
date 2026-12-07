@@ -73,7 +73,10 @@ const LINES := {
 	"again_tops": "Half with %s, half with %s.",
 	# the change of mind
 	"twist_whole": "Oh! Actually, could you add %s on one half?",
-	"twist_half": "Oh! Actually, add %s on the half with %s.",
+	"twist_half": "Oh! Actually, add %s on %s.",
+	# which half (SEN-C-480#31, PM by C-45): what is on it, what is not, nothing on it, how much of something
+	"half_with": "the half with %s", "half_without": "the half without %s", "half_plain": "the plain half",
+	"half_more": "the half with more %s",
 	"twist_any": "Oh! Actually, add %s on one half.",
 	# after the hand-over
 	"perfect": ["Perfect! Exactly what I wanted.", "Wow, just how I like it!"],
@@ -156,7 +159,9 @@ static func _base(w: Dictionary) -> String:
 static func _same_base(a: Dictionary, b: Dictionary) -> bool:
 	return a.sauce == b.sauce and a.cheese == b.cheese
 
-static func _slices(order: Dictionary) -> String:
+## The slices, when the rules have a cutting board (SEN-C-440); "" when they do not.
+static func _slices(r: Dictionary, order: Dictionary) -> String:
+	if not Shop.slicing(r): return ""
 	var n := Shop.slices_wanted(order)
 	var line := str(_pick(LINES.slices, order, 2))
 	var word: String = NUMBERS.get(n, str(n))
@@ -185,7 +190,7 @@ static func order_line(r: Dictionary, order: Dictionary) -> String:
 			body = str(_pick(LINES.split_same, order, 3)) % [_cap(_base(l)), _half_tops(r, order, l), _half_tops(r, order, rh)]
 		else:
 			body = str(_pick(LINES.split_apart, order, 3)) % [_half_all(r, order, l), _half_all(r, order, rh)]
-	return _sentences([opener(order), body, _bakes(order), _slices(order)])
+	return _sentences([opener(order), body, _bakes(order), _slices(r, order)])
 
 static func _half_tops(r: Dictionary, order: Dictionary, w: Dictionary) -> String:
 	var tops := _tops(r, order, w)
@@ -203,7 +208,8 @@ static func _riddle(r: Dictionary, order: Dictionary) -> String:
 		body = LINES.riddle_want % [_riddle_base(l), _join(tops)] if not tops.is_empty() else LINES.riddle_bare % _riddle_base(l)
 	else:
 		body = LINES.riddle_split % [_riddle_half(r, l), _riddle_half(r, _half(order, "R"))]
-	return _sentences([opener(order), body, _bakes(order), str(LINES.riddle_slices.get(Shop.slices_wanted(order), _slices(order)))])
+	var slices := str(LINES.riddle_slices.get(Shop.slices_wanted(order), _slices(r, order))) if Shop.slicing(r) else ""
+	return _sentences([opener(order), body, _bakes(order), slices])
 
 static func _riddle_base(w: Dictionary) -> String:
 	var sauce: String = LINES.riddle_dry if w.sauce == null else str(SAUCE_RIDDLES.get(str(w.sauce), _sauce(w)))
@@ -239,8 +245,8 @@ static func repeat_line(r: Dictionary, order: Dictionary) -> String:
 			body = "%s. %s" % [_cap(_join([_sauce(l), _cheese(l)])), LINES.again_tops % [_half_tops(r, order, l), _half_tops(r, order, rh)]]
 		else:
 			body = LINES.again_half % [_join([_sauce(l), _cheese(l)] + _tops(r, order, l)), _join([_sauce(rh), _cheese(rh)] + _tops(r, order, rh))]
-	var n := Shop.slices_wanted(order)
-	return LINES.again % _sentences([body, _bakes(order), "%s." % _cap(Shop.slices_text(n))])
+	var slices := "%s." % _cap(Shop.slices_text(Shop.slices_wanted(order))) if Shop.slicing(r) else ""
+	return LINES.again % _sentences([body, _bakes(order), slices])
 
 # ---------------------------------------------------------------- the change of mind
 static func twist(order: Dictionary) -> Dictionary:
@@ -256,18 +262,36 @@ static func twist_line(r: Dictionary, order: Dictionary) -> String:
 	var tag := half_tag(r, order, h)
 	return LINES.twist_half % [what, tag] if tag != "" else LINES.twist_any % what
 
-## What tells half `h` apart from the other, as said: its first topping the other has not, else its sauce, its cheese or a
-## seasoning; "" when nothing does.
+## Half `h` as told apart from the other (V-1735: the server's twist goes on that half only, so it must be said): the
+## half with a topping only it has, its sauce, its cheese or a seasoning only it has; the plain half (nothing on it, the
+## other has something); the half without a topping or seasoning only the other has; the half with lots of / a few of a
+## topping both have (or more of it); "" when the halves are the same (a server never makes such a half and half).
 static func half_tag(r: Dictionary, order: Dictionary, h: String) -> String:
 	var mine := _half(order, h)
 	var other := _half(order, "R" if h == "L" else "L")
 	for id: String in r.toppings:
-		if mine.toppings.has(id) and not other.toppings.has(id): return TOPPING_WORDS.get(id, id)
-	if mine.sauce != other.sauce: return _sauce(mine)
-	if mine.cheese != other.cheese: return _cheese(mine)
+		if mine.toppings.has(id) and not other.toppings.has(id): return LINES.half_with % TOPPING_WORDS.get(id, id)
+	if mine.sauce != other.sauce: return LINES.half_with % _sauce(mine)
+	if mine.cheese != other.cheese: return LINES.half_with % _cheese(mine)
 	for id: String in r.seasonings:
-		if mine.season.has(id) and not other.season.has(id): return str(SEASON_WORDS.get(id, [id, id])[1]).trim_prefix("some ")
+		if mine.season.has(id) and not other.season.has(id): return LINES.half_with % _season_noun(id)
+	if mine.toppings.is_empty() and mine.season.is_empty(): return LINES.half_plain
+	for id: String in r.toppings:
+		if other.toppings.has(id) and not mine.toppings.has(id): return LINES.half_without % TOPPING_WORDS.get(id, id)
+	for id: String in r.seasonings:
+		if other.season.has(id) and not mine.season.has(id): return LINES.half_without % _season_noun(id)
+	var rank := {"few": 0, "normal": 1, "lots": 2}
+	for id: String in r.toppings:
+		var a := str(mine.toppings.get(id, ""))
+		var b := str(other.toppings.get(id, ""))
+		if a == "" or a == b: continue
+		if a != "normal": return LINES.half_with % topping_words(id, a)
+		# Its amount is the middle one: the other has lots (this one is without them) or a few (this one has more).
+		return LINES.half_without % topping_words(id, "lots") if b == "lots" else LINES.half_more % TOPPING_WORDS.get(id, id)
 	return ""
+
+static func _season_noun(id: String) -> String:
+	return str(SEASON_WORDS.get(id, [id, id])[1]).trim_prefix("some ")
 
 # ---------------------------------------------------------------- after the hand-over
 ## The part the server marked lowest (below full), "" when none is.

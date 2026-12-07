@@ -648,7 +648,7 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 ## SEN-C-480: a vague order's What? tells the server (pizza_ask; unheard, nothing changes) and then says it plainly; a
-## change of mind comes once the sauce is on, when a tool other than the sauce is picked or Bake is pressed (the pizza
+## change of mind comes once the sauce is on when a tool other than the sauce is picked, or at Bake in any case (the pizza
 ## then stays on the bench), once: kept in the ticket and over a leave and Continue.
 func _dialogue_cases() -> void:
 	_clean()
@@ -671,6 +671,7 @@ func _dialogue_cases() -> void:
 	await _frames(3)
 	page.pick_tool("topping", "corn")
 	_check(_find(page, "TwistCard") == null and not page.twist_said, "no sauce on yet: no change of mind")
+	_check(page._twist_due(true) and not page._twist_due(), "but Bake without the sauce would still hear it first (V-1735)")
 	page.pick_tool("sauce", "tomato")
 	_brush(page, "")
 	_check(_find(page, "TwistCard") == null, "brushing the sauce: not yet")

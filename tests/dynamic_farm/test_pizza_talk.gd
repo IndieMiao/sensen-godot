@@ -115,7 +115,42 @@ func _run() -> void:
 		"a change of mind is not in the first words; on a whole pizza: one half")
 	_check(Talk.twist_line(r, all[9][1]) == "Oh! Actually, add a few onions on the half with corn.", "on a half and half: the half told by its corn")
 	var by_sauce := order(20, half("tomato", true), half("cream", true), 6, {"twist": {"after": "sauce", "half": "R", "topping": "corn", "amount": "few"}})
-	_check(Talk.half_tag(r, by_sauce, "R") == "cream sauce" and Talk.half_tag(r, by_sauce, "L") == "tomato sauce", "halves told apart by their sauce")
+	_check(Talk.half_tag(r, by_sauce, "R") == "the half with cream sauce" and Talk.half_tag(r, by_sauce, "L") == "the half with tomato sauce",
+		"halves told apart by their sauce")
+	# V-1735: a half with less on it, or the same toppings in other amounts, is still told apart (SEN-C-480#31's words).
+	var fewer := order(21, half("cream", true, {"onion": "normal"}, ["chili"]), half("cream", true, {}, ["chili"]), 6,
+		{"twist": {"after": "sauce", "half": "R", "topping": "pepper", "amount": "few"}})
+	_check(Talk.twist_line(r, fewer) == "Oh! Actually, add a few peppers on the half without onions.", "the half without onions")
+	var plain := order(22, half("tomato", true, {"pepperoni": "normal"}), half("tomato", true), 6,
+		{"twist": {"after": "sauce", "half": "R", "topping": "corn", "amount": "few"}})
+	_check(Talk.twist_line(r, plain) == "Oh! Actually, add a little corn on the plain half.", "the plain half")
+	var amounts := order(23, half("tomato", true, {"pepper": "normal", "mushroom": "normal"}), half("tomato", true, {"pepper": "normal", "mushroom": "lots"}))
+	_check(Talk.half_tag(r, amounts, "L") == "the half without lots of mushrooms" and Talk.half_tag(r, amounts, "R") == "the half with lots of mushrooms",
+		"only the amount differs: with lots of / without lots of")
+	var few := order(24, half("tomato", true, {"mushroom": "few"}), half("tomato", true, {"mushroom": "normal"}))
+	_check(Talk.half_tag(r, few, "L") == "the half with a few mushrooms" and Talk.half_tag(r, few, "R") == "the half with more mushrooms",
+		"a few against the usual amount: with a few / with more")
+	# Every pair of different halves the generator can make from these is told apart, both ways, differently.
+	var halves: Array = []
+	for tops in [{}, {"pepperoni": "normal"}, {"mushroom": "few"}, {"mushroom": "normal"}, {"mushroom": "lots"}, {"pepperoni": "normal", "mushroom": "lots"}]:
+		for season in [[], ["chili"]]:
+			for cheese in [true, false]: halves.append(half("tomato", cheese, tops, season))
+	var told := true
+	for a_half: Dictionary in halves:
+		for b_half: Dictionary in halves:
+			if a_half == b_half: continue
+			var o := order(25, a_half, b_half)
+			var tl := Talk.half_tag(r, o, "L")
+			var tr := Talk.half_tag(r, o, "R")
+			if tl == "" or tr == "" or tl == tr:
+				told = false
+				push_error("not told apart: %s / %s -> '%s' / '%s'" % [a_half, b_half, tl, tr])
+	_check(told, "every pair of different halves (%d) told apart both ways" % (halves.size() * (halves.size() - 1)))
+	# V-1735: no cutting board in the rules, no slices said.
+	var uncut := r.duplicate(true)
+	uncut.steps = ["toppings", "sauce", "cheese", "bake"]
+	_check(not Talk.order_line(uncut, pep).to_lower().contains("six") and not Talk.repeat_line(uncut, pep).contains("slices")
+		and not Talk.order_line(uncut, vague).contains("slice"), "without slicing in the rules the slices go unsaid")
 	_check(Talk.twist_line(r, pep) == "", "no change of mind, no line")
 	# F: the same order, the same words; another order, maybe others.
 	_check(Talk.order_line(r, pep) == Talk.order_line(r, pep.duplicate(true)) and Talk.name_of(pep) == Talk.name_of(pep.duplicate(true)),
