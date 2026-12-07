@@ -2,9 +2,10 @@ extends SceneTree
 ## C-439 / C-440: the pizza shift's client logic (modules/dynamic_farm/pizza_shop.gd, pizza_work.gd), headless. The
 ## rules as the client reads them (SEN-Q-697's numbers from dynamic_farm.json, slicing and boxing on), the 36 cells as
 ## SEN-C-437 defines them, the paint and pieces adding up to the grids and points the server takes (undo and a snapshot
-## round trip give the same), the trays on the bench (SEN-C-480: every one the player has, not the order's), the lines a
-## cut snaps onto and a swipe read as a cut the way the server counts cuts, the submission's shape and timings, and
-## reading a settled order back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
+## round trip give the same), the trays on the bench (SEN-C-480: every one the player has, not the order's), SEN-C-481's
+## piece counts (every piece once, by its half; T-01), the dough's states and the strokes' ways (GEN-003, GEN-004), the
+## lines a cut snaps onto and a swipe read as a cut the way the server counts cuts, the submission's shape and timings,
+## and reading a settled order back from the save. SEN-C-478: the shop opened for 40 Energy a shift of 5, an order asking for no bakes (one is right),
 ## a seasoning's pinches counted as the toppings' pieces, the shift's next customer waiting in the save. SEN-C-479: the
 ## shift's summary read from the save (a customer whose order ran out added from `pizza.last`, C-478#24). SEN-C-483 (the
 ## owner's SEN-Q-768, plan one): the brick oven's model as the server's bakeModel (one shared case), the turn record as
@@ -176,6 +177,70 @@ func _run() -> void:
 	var early := HALF_HALF.duplicate(true)
 	early.halves.R.sauce = "cream"
 	_check(Shop.bench(r, early, raw, 0).has({"kind": "sauce", "id": "cream"}), "what an order asks for is there even before its band")
+	# SEN-C-481 (T-01, GEN-009): what is on the dough is counted piece by piece, the same for every topping and seasoning,
+	# never held at an amount; taken off, the piece and its half count one fewer.
+	var counted := Work.new(2)
+	for k in 8: counted.place("pineapple", -0.6 + 0.05 * k, 0.2 + 0.03 * k, 0.0)
+	for k in 4: counted.place("herbs", 0.4 + 0.05 * k, -0.3, 0.0, "season")
+	for k in 9: counted.place("mushroom", 0.3, -0.6 + 0.1 * k, 0.0)
+	_check(counted.count("pineapple") == 8 and counted.count("herbs") == 4 and counted.count("mushroom") == 9
+		and counted.points("top").size() == 17 and counted.points("season").size() == 4,
+		"8 pineapple are 8, 4 herbs 4, 9 mushrooms 9 (past any amount), and so they are sent")
+	var on_line := counted.place("herbs", 0.02, 0.6, 0.0, "season")
+	_check(counted.count("herbs") == 5 and counted.count("herbs", "L") == 1 and counted.count("herbs", "R") == 5,
+		"a pinch on the dividing line is one pinch, counted on both halves as the server counts it")
+	counted.remove(on_line)
+	var a_pine: int = counted.pieces.filter(func(p): return p.id == "pineapple")[0].i
+	counted.remove(a_pine)
+	_check(counted.count("pineapple") == 7 and counted.count("pineapple", "L") == 7 and counted.count("herbs") == 4
+		and counted.count("herbs", "L") == 0 and counted.points("top").size() == 16, "taking one off: that topping and its half one fewer")
+	# SEN-C-481 (GEN-003): the dough starts as a ball, is put on the board and rolled out; kept as it is in the snapshot.
+	var ball := Work.new(2)
+	_check(ball.dough == Work.BALL and ball.rolled == 0.0 and not ball.is_flat(), "a new pizza is a ball of dough")
+	ball.dough = Work.BOARD
+	ball.rolled = 0.4
+	var kept_ball := Work.from_dict(JSON.parse_string(JSON.stringify(ball.to_dict())), 2) as Work
+	_check(kept_ball.dough == Work.BOARD and is_equal_approx(kept_ball.rolled, 0.4), "half rolled out on the board, kept as it was")
+	var before_dough := Work.from_dict({"actions": []}, 2) as Work
+	var painted_before := Work.from_dict({"actions": [{"k": "top", "id": "corn", "x": 0.1, "y": 0.1, "r": 0.0}], "dough": "ball"}, 2) as Work
+	_check(before_dough.is_flat() and painted_before.is_flat() and painted_before.count("corn") == 1,
+		"a pizza kept from before the dough is rolled out; one with anything on it is always flat")
+	# SEN-C-481 (GEN-004): the sauce goes where the stroke goes; across, down and round are three different pizzas, each
+	# streaked its own way (round: along the circle, within about 15° where the brush's later stamps overlap); the drawn
+	# way never changes what is painted.
+	var across := Work.new(2)
+	across.begin_stroke("sauce", 1)
+	for k in 17: across.add_point(-0.8 + 0.1 * k, 0.1)
+	across.end_stroke()
+	var down := Work.new(2)
+	down.begin_stroke("sauce", 1)
+	for k in 17: down.add_point(0.1, -0.8 + 0.1 * k)
+	down.end_stroke()
+	var round_and := Work.new(2)
+	round_and.begin_stroke("sauce", 1)
+	for k in 41: round_and.add_point(0.55 * cos(k * TAU / 40.0), 0.55 * sin(k * TAU / 40.0))
+	round_and.end_stroke()
+	var ga := across.sauce_grid()
+	var gd := down.sauce_grid()
+	var gr := round_and.sauce_grid()
+	_check(ga != gd and gd != gr and ga != gr and ga.count(0) > 18 and gd.count(0) > 18 and gr.count(0) > 9,
+		"across, down and round strokes paint three different pizzas, none filled in")
+	var centre := (Work.RASTER / 2) * Work.RASTER + Work.RASTER * 3 / 4
+	var way_of := func(w: Work, x: float, y: float) -> Vector2:
+		var col := int((x + 1.0) / 2.0 * Work.RASTER)
+		var row := int((1.0 - y) / 2.0 * Work.RASTER)
+		return w.sauce_way[row * Work.RASTER + col]
+	_check(way_of.call(across, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01 and way_of.call(down, 0.1, 0.0).distance_to(Vector2(-1, 0)) < 0.01
+		and way_of.call(round_and, 0.0, 0.55).distance_to(Vector2(1, 0)) < 0.5 and way_of.call(round_and, 0.55, 0.0).distance_to(Vector2(-1, 0)) < 0.5
+		and way_of.call(round_and, 0.39, 0.39).distance_to(Vector2(0, -1)) < 0.5 and way_of.call(down, 0.6, -0.6) == Vector2(1, 0)
+		and down.sauce[centre] == 0.0,
+		"each sample's streaks go the way the stroke over it went (across, down, round); unpainted ones lie level")
+	var back_again := Work.new(2)
+	back_again.begin_stroke("sauce", 1)
+	for k in 17: back_again.add_point(0.8 - 0.1 * k, 0.1)
+	back_again.end_stroke()
+	_check(back_again.sauce_grid() == ga and back_again.sauce_raster(1) == across.sauce_raster(1)
+		and way_of.call(back_again, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01, "a stroke the other way along the same line is the same paint, the same streaks")
 	var work := Work.new(2)
 	_brush(work, "sauce", 1, "")
 	_brush(work, "cheese", 0, "L")

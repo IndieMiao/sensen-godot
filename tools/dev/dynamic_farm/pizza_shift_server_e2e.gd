@@ -3,13 +3,14 @@ extends SceneTree
 ## pizza shift page driven headless through the real remote store, so every opening, refusal and grade is SEN-C-437's
 ## code as SEN-C-478 changed it. A new account claims a starter-zone parcel, enters, is put at Lv2 by the QA control
 ## port; Open shop opens the shop for 40 Energy and the shift's five walk in one after another by themselves (SEN-C-479:
-## the server's three teaching orders and two more), each pizza baked, cut and boxed: one made to the order (turned in
-## the brick oven and pulled out in the green, SEN-C-483), one made wrong (no cheese, left in past the green), one half
-## and half made right, one made right but cut a slice pair short; the fifth let go, which closes the shift and shows
-## its summary. Checks the Energy (40 once, nothing back) and coins against the save and the grades and the slices part
-## against each other; the wrong slice count at most Great (SEN-Q-741); the server's bake part, its tip and the
-## customer's mood (SEN-Q-768); the summary's coins are the coins paid. SEN-C-480: each customer says the server's order
-## in their words (printed: SAID) and their verdict before the result card (VERDICT).
+## the server's three teaching orders and two more), each pizza's dough rolled out first (SEN-C-481), baked, cut and
+## boxed: one made to the order (turned in the brick oven and pulled out in the green, SEN-C-483), one made wrong (no
+## cheese, left in past the green), one half and half made right, one made right but cut a slice pair short; the fifth
+## let go, which closes the shift and shows its summary. Checks the Energy (40 once, nothing back) and coins against the
+## save and the grades and the slices part against each other; the wrong slice count at most Great (SEN-Q-741); the
+## server's bake part, its tip and the customer's mood (SEN-Q-768); the summary's coins are the coins paid. SEN-C-480:
+## each customer says the server's order in their words (printed: SAID) and their verdict before the result card
+## (VERDICT).
 ## Desktop, headless, real clocks (a bake takes about the oven's 10 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -51,6 +52,15 @@ func _brush(page: Control, h: String) -> void:
 			x += 0.06
 		page.bench_release(_at(page, x1, y))
 		y += 0.1
+
+## SEN-C-481: the dough out of its bowl onto the board and rubbed out flat before anything goes on.
+func _ready_dough(page: Control) -> void:
+	page.drag_dough(page.bowl.get_global_rect().get_center().lerp(_at(page, 0.0, 0.0), 0.5))
+	page.drop_dough(_at(page, 0.0, 0.0))
+	page.bench_press(_at(page, -0.4, 0.0))
+	for k in 8: page.bench_drag(_at(page, 0.4 if k % 2 == 0 else -0.4, 0.04 * k))
+	page.bench_release(_at(page, 0.0, 0.3))
+	_check(page.work.dough == "flat", "the dough rolled out on the board")
 
 ## The pizza the order asks for (`right`), or one made wrong: no cheese anywhere (and a bake over, see _serve_one).
 func _make(page: Control, right: bool) -> void:
@@ -151,6 +161,7 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 		% int(page.order.get("no", 0)))
 	await page._take_order()
 	await _frames(4)
+	_ready_dough(page)
 	_make(page, right)
 	await _frames(2)
 	page._tool_pressed("bake")
