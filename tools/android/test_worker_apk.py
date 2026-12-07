@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -249,6 +250,80 @@ class WorkerAPK(unittest.TestCase):
         path.write_bytes(b'GDPC' + struct.pack('<5IQQ', 4, 4, 7, 2, 3, 0, 0))
         with self.assertRaisesRegex(ValueError, 'encrypted'):
             farm.check_pack(path)
+
+    def test_ios_preset_is_the_release_package_in_the_existing_app(self):
+        # SEN-C-475: the Android release package's content and the owner's App Store Connect app (SEN-C-474#3).
+        preset = farm.ios_preset(PRESETS, '0.4.10', '2026112904')
+        self.assertEqual(farm.ios_preset(preset, '0.4.10', '2026112904'), preset)
+        self.assertEqual(re.findall(r'^\[preset\.[^\]]+\]$', preset, re.M), ['[preset.0]', '[preset.0.options]'])
+        for line in ('name="iOS"', 'platform="iOS"', 'runnable=false', 'export_path="sensen.ipa"',
+                     'application/bundle_identifier="app.gensen.maps"', 'application/app_store_team_id="XN4Z77ZX73"',
+                     'application/short_version="0.4.10"', 'application/version="2026112904"',
+                     'application/export_project_only=true'):
+            self.assertIn(line, preset.splitlines())
+
+        def filters(text):
+            return [set(re.search(rf'^{key}="([^"\n]*)"$', text, re.M)[1].split(','))
+                    for key in ('include_filter', 'exclude_filter')]
+        android, _ = worker_preset(PRESETS, 'dynamic-farm-release')
+        (include, exclude), (android_include, android_exclude) = filters(preset), filters(android)
+        self.assertEqual(include, android_include)
+        self.assertLessEqual(set(farm.RAW_FILES) | {'mapbox_token.txt'}, include)
+        self.assertLessEqual(android_exclude, exclude)
+        self.assertLessEqual(set(farm.ON_DEMAND) | set(farm.RELEASE_EXCLUDE_FILTER), exclude)
+        self.assertEqual(farm.ios_preset(PRESETS, '0.17.0', '2026112904').count('short_version="0.17.0"'), 1)
+        for version, build in (('0.4', '2026112904'), ('0.4.10', '0'), ('0.4.10', '20261129040'), ('0.4.10', '1.2')):
+            with self.subTest(version=version, build=build), self.assertRaises(ValueError):
+                farm.ios_preset(PRESETS, version, build)
+        with self.assertRaisesRegex(ValueError, 'mapbox_token'):
+            farm.ios_preset(PRESETS.replace('mapbox_token.txt', 'absent.txt'), '0.4.10', '2026112904')
+        with self.assertRaisesRegex(ValueError, 'one iOS preset'):
+            farm.ios_preset(PRESETS.replace('name="iOS"', 'name="iPhone"'), '0.4.10', '2026112904')
+
+    def test_cli_stages_the_ios_preset_with_the_android_version(self):
+        android = re.search(r'(?ms)^name="Android"$.*?^version/code=(\d+)$.*?^version/name="([^"]+)"$', PRESETS)
+        presets = self.tmp / 'export_presets.cfg'
+        script = Path(farm.__file__)
+        for extra, version in (((), android[2]), (('0.17.0',), '0.17.0')):
+            presets.write_text(PRESETS)
+            out = subprocess.run(['python3', '-B', script, 'ios-preset', presets, *extra], capture_output=True, text=True,
+                                 check=True).stdout
+            self.assertEqual(json.loads(out), dict(version=version, build=android[1], android_version=android[2]))
+            self.assertEqual(presets.read_text(), farm.ios_preset(PRESETS, version, android[1]))
+        bad = subprocess.run(['python3', '-B', script, 'ios-preset', presets, '0.17'], capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_ios_game_pack_readback(self):
+        # SEN-C-475: the iOS game pack is read back like a release APK, from the entries' own bytes.
+        def pack(files):
+            data, table = b'', struct.pack('<I', len(files))
+            for name, content in files.items():
+                encoded = name.encode() + b'\0' * (-len(name) % 4)
+                table += struct.pack('<I', len(encoded)) + encoded + struct.pack('<QQ', len(data), len(content)) + b'\0' * 20
+                data += content
+            header = b'GDPC' + struct.pack('<5IQQ', 3, 4, 7, 2, 2, 104, 104 + len(data)) + b'\0' * 64
+            path = self.tmp / 'ios.pck'
+            path.write_bytes(header + data + table)
+            return path
+        kept = {'assets/ponds/art/caustic_web.png.import': b'[remap]\npath="res://.godot/imported/caustic_web.png-1.ctex"\n',
+                '.godot/imported/caustic_web.png-1.ctex': b'texture'}
+        base = {'project.binary': encode_settings(exported_settings('dynamic-farm-release')), 'mapbox_token.txt': b'pk',
+                **{path: b'{}' for path in farm.RAW_FILES}, **{s + '.remap': b'[remap]\n' for s in farm.IOS_SCENES},
+                **kept}
+        record = farm.check_ios_pack(pack(base))
+        self.assertEqual(record['entries'], len(base))
+        self.assertEqual(record['bytes'], sum(map(len, base.values())))
+        self.assertEqual(record['config']['journey_base_url'], farm.RELEASE_TARGET)
+        self.assertEqual(record['release_exclusion']['converted_entries'], 1)
+        for change, message in (({'assets/avatar/packs/skin01/parts/cloth1_2.res': b'x'}, 'on-demand pack'),
+                                ({'assets/rooms/bakery/room.glb.import': b'x'}, 'excluded'),
+                                ({'.godot/imported/orphan.ctex': b'x'}, 'no remaining'),
+                                ({farm.RAW_FILES[0]: None}, 'missing'),
+                                ({farm.IOS_SCENES[0] + '.remap': None}, 'missing'),
+                                ({'project.binary': encode_settings(exported_settings('dynamic-farm'))}, 'release')):
+            files = {k: v for k, v in {**base, **change}.items() if v is not None}
+            with self.subTest(change=list(change)), self.assertRaisesRegex(ValueError, message):
+                farm.check_ios_pack(pack(files))
 
     def test_dynamic_readback_records_and_refuses_unused_permissions(self):
         preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
