@@ -42,7 +42,10 @@ import { partsBoughtOf } from '../parcels/wardrobe.js';
 import type { Analytics } from '../analytics/mixpanel.js';
 import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
 import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
-import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
+import { MemorySafetyStore, ParcelSafety, REPORT_REASONS, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
+import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parcels/chat_filter.js';
+import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
+import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
@@ -117,6 +120,12 @@ export interface AppDeps {
    */
   parcelSafety?: SafetyStore;
   /**
+   * Chat safety (C-521), for private messages and the room channel: the chat blocklist (absent uses server/data/chat_blocklist.txt),
+   * mutes (PgChatMuteStore on the server; absent, an in-memory store), and overrides of CHAT_DEFAULTS. Set up with the rooms.
+   */
+  chat?: { blocklist?: NameBlocklist; mutes?: ChatMuteStore; filter?: Partial<ChatFilterConfig>; limits?: Partial<ChatLimits>;
+    autoMute?: Partial<AutoMuteConfig> };
+  /**
    * Farm visits (C-390): each player's "allow visits" setting, PgVisitStore on the server. Visits need the parcels and the
    * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
    */
@@ -127,6 +136,11 @@ export interface AppDeps {
    */
   parcelFriends?: FriendStore;
   parcelFriendLimits?: Partial<FriendLimits>;
+  /**
+   * The friends switch (SEN-C-551, PARCEL_FRIENDS): off unless true. Off leaves the friend routes out, the rooms read no friends
+   * and the report reason offensive_message is refused (400 SCHEMA); the pier, the Travel Post, visits and emotes are unchanged.
+   */
+  parcelFriendsOn?: boolean;
 }
 
 interface Regions {
@@ -458,17 +472,23 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelSafety: ParcelSafety | null = null;
   // C-390: farm visits, a room per parcel (df-farm:…) and a read-only view; the "allow visits" setting.
   let parcelVisits: ParcelVisits | null = null;
-  // SEN-C-522: friends (a request from the room, the other accepts); a Block ends the friendship.
+  // C-521: what every chat message passes first (mute, length, repeat, rate, filter); C-523 and C-529 send through it.
+  let parcelChat: ChatGuard | null = null;
+  // SEN-C-522: friends (a request from the room, the other accepts); a Block ends the friendship. Only with parcelFriendsOn (SEN-C-551).
   let parcelFriends: ParcelFriends | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
     parcelSafety = new ParcelSafety(deps.parcelSafety ?? new MemorySafetyStore(async id => seen.get(id) ?? null), deps.now);
     parcelSafety.seen = (id, name) => seen.set(id, name);
+    parcelChat = new ChatGuard({ filter: new ChatFilter(deps.chat?.blocklist ?? defaultChatBlocklist(), deps.chat?.filter),
+      mutes: deps.chat?.mutes ?? new MemoryChatMuteStore(async id => seen.get(id) ?? null), limits: deps.chat?.limits, now: deps.now });
+    parcelSafety.autoMute = { mutes: parcelChat.mutes, config: { ...CHAT_DEFAULTS.autoMute, ...deps.chat?.autoMute } };
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     const safetyStore = parcelSafety.store;
-    parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
+    if (!deps.parcelFriendsOn) parcelSafety.reasons = REPORT_REASONS.filter(r => r !== 'offensive_message');
+    else parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
       { safety: parcelSafety, now: deps.now, ...(deps.parcelFriendLimits ? { limits: deps.parcelFriendLimits } : {}) });
     parcelOnline = registerParcelOnline(app, {
       // SEN-C-509: the pack parts a player bought (SEN-C-507's parts_bought) are taken from them in the rooms; others' are not.
@@ -478,10 +498,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
       safety: parcelSafety!,
       ...(parcelVisits ? { visits: parcelVisits } : {}),
-      friends: parcelFriends,
+      ...(parcelFriends ? { friends: parcelFriends } : {}),
     });
     registerParcelSafety(app, parcelSafety, accountAuth);
-    registerParcelFriends(app, parcelFriends, accountAuth);
+    if (parcelFriends) registerParcelFriends(app, parcelFriends, accountAuth);
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });
   }
 
@@ -495,6 +515,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
       await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
+      await parcelChat?.forget(playerId);
       await parcelFriends?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.

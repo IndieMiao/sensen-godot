@@ -169,8 +169,9 @@ marker=$root/pwned
 lc_all=$(cat "$root/lc_all")
 godot_sha256=$(cat "$root/godot_sha256")
 cache_write=$(cat "$root/cache_write")
-# The candidate repository is one empty commit, so its import key lists nothing.
-empty_key=godot_import_key=godot-import-v2-linux-${godot_sha256:0:16}-$(printf '' | sha256sum | cut -c1-64)
+# The candidate repository is one empty commit, so its import key lists only the absent presets.
+empty_key=godot_import_key=godot-import-v2-linux-${godot_sha256:0:16}-$(
+  printf 'export_presets.cfg-without-versions none\n' | sha256sum | cut -c1-64)
 pass=0
 
 # run <expected outputs> <env assignments...>
@@ -329,7 +330,9 @@ git init -q "$krepo"
   cd "$krepo"
   mkdir -p tools/ci addons/gdUnit4 'assets/odd dir' scripts scenes docs server packages/core .github/workflows
   echo '[application]' >project.godot
-  echo '[preset.0]' >export_presets.cfg
+  printf '[preset.0]\nname="Android"\n\n[preset.0.options]\nversion/code=1\nversion/name="0.1.0"\n' >export_presets.cfg
+  printf '[preset.1]\nname="iOS"\n\n[preset.1.options]\napplication/short_version="0.1"\napplication/version="1"\n' \
+    >>export_presets.cfg
   echo 'echo import' >tools/run_tests.sh
   echo 'print()' >tools/godot_keep_adb_settings.py
   echo 'echo timed' >tools/ci/timed.sh
@@ -384,6 +387,14 @@ keycase() {
 }
 keycase moves 'project settings' 'echo x >>project.godot'
 keycase moves 'export presets' 'echo x >>export_presets.cfg'
+keycase moves 'export preset option' "sed -i 's/^name=\"Android\"/name=\"Other\"/' export_presets.cfg"
+keycase moves 'export presets removed' 'git rm -q export_presets.cfg'
+keycase moves 'version-like text in another field' "echo 'xversion/code=2' >>export_presets.cfg"
+# C-517: the version fields reach only the exported manifest / Info.plist, never an import.
+keycase stays 'Android version bump' "sed -i -e 's/^version\/code=1\$/version\/code=2/' -e 's/^version\/name=.*/version\/name=\"0.1.1\"/' export_presets.cfg \
+  && ! git diff --quiet"
+keycase stays 'iOS version bump' "sed -i -e 's/^application\/short_version=.*/application\/short_version=\"0.2\"/' -e 's/^application\/version=.*/application\/version=\"2\"/' export_presets.cfg \
+  && ! git diff --quiet"
 keycase moves 'import driver' 'echo x >>tools/run_tests.sh'
 keycase moves 'editor plugin config' 'echo x >>addons/gdUnit4/plugin.cfg'
 keycase moves 'new addon file' 'echo x >addons/gdUnit4/new.gd'

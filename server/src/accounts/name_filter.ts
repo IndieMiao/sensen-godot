@@ -39,12 +39,18 @@ const fold = (text: string, swap: Record<string, string> | null): string => {
   return [...base].map(c => CONFUSABLES[c] ?? swap?.[c] ?? c).join('');
 };
 
+// 整个词都是数字（455、2026）：keepNumbers 时替写的两遍把它换成这个占位词，不读成字母（455 不是 ass）；
+// 它是两个字母，不和前后的单个字母连成一个词，也不会和词表里的词对上。不替写的那一遍照常按数字比（=1488）。
+const NUMBER_WORD = /(?<![\p{L}\p{N}])\p{N}+(?![\p{L}\p{N}])/gu;
+const NUMBER_STAND_IN = 'ǂǂ';
+
 /** 一个名字折叠后拆出的词，按原来的顺序；数字替写的每种读法各一组。 */
-function spellings(name: string): string[][] {
+function spellings(name: string, keepNumbers = false): string[][] {
   return [null, LEET_I, LEET_L].map(swap => {
     const out: string[] = [];
     let letters = '';
-    for (const word of [...fold(name, swap).split(SEPARATOR), '']) {
+    const text = swap && keepNumbers ? name.replace(NUMBER_WORD, NUMBER_STAND_IN) : name;
+    for (const word of [...fold(text, swap).split(SEPARATOR), '']) {
       if ([...word].length === 1) { letters += word; continue; }
       if (letters) out.push(letters);
       letters = '';
@@ -57,7 +63,12 @@ function spellings(name: string): string[][] {
 // Each letter may repeat: "fuck" also matches "fuuuck". Entries are letters and digits only after folding.
 const pattern = (entry: string) => [...entry].map(c => `${c}+`).join('');
 
-export function parseNameBlocklist(text: string): NameBlocklist {
+/**
+ * 聊天词表（C-521）用同一格式、同一套比对：label 只用在报错里；keepNumbers 让整个是数字的词不按替写读成字母
+ * （聊天里常写数字，455、5318 不该被当成词表词；昵称照旧替写）。
+ */
+export function parseNameBlocklist(text: string, options: { label?: string; keepNumbers?: boolean } = {}): NameBlocklist {
+  const label = options.label ?? 'name blocklist';
   const anywhere: string[] = [];
   const whole: string[] = [];
   const phrases: string[] = [];
@@ -67,7 +78,7 @@ export function parseNameBlocklist(text: string): NameBlocklist {
     if (!line || line.startsWith('#')) return;
     const exact = line.startsWith('=');
     const parts = fold(exact ? line.slice(1) : line, null).split(SEPARATOR).filter(Boolean);
-    if (!parts.length) throw new Error(`name blocklist line ${index + 1}: no letters or digits in "${line}"`);
+    if (!parts.length) throw new Error(`${label} line ${index + 1}: no letters or digits in "${line}"`);
     size++;
     (exact ? whole : anywhere).push(pattern(parts.join('')));
     if (parts.length > 1) phrases.push(parts.map(pattern).join(' '));
@@ -78,7 +89,7 @@ export function parseNameBlocklist(text: string): NameBlocklist {
   return {
     size,
     blocks(name) {
-      return spellings(name).some(words => (together?.test(words.join(' ')) ?? false)
+      return spellings(name, options.keepNumbers).some(words => (together?.test(words.join(' ')) ?? false)
         || words.some(word => (inside?.test(word) ?? false) || (alone?.test(word) ?? false)));
     },
   };

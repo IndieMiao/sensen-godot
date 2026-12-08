@@ -10,6 +10,8 @@ extends P0AccShell
 ## `Born in 2001?`, Yes / Change (the confirm frame, HOME-CHANGE-CONFIRM's, as Block's): Yes says the answer (agreed:
 ## old enough or not; the year is never kept), Change closes the card on the page as it was, the tick kept.
 ## Links say which (link_pressed: "terms" / "privacy"); the host opens them. Nothing here touches the network.
+## C-531 (SEN-C-513, the dynamic farm's first-launch age page): `with_consent` false leaves the consent row and its line
+## out (the dynamic farm asks consent before the first chat, SEN-C-526): the key goes `Pick your birth year` → `Continue`.
 
 signal agreed(age_ok: bool)
 signal link_pressed(which: String)
@@ -32,18 +34,27 @@ var wheel: UiYearWheel
 var consent: UiCheckbox
 var go: UiCommandButton
 var confirm: Control   # Born in …? while it is up
+## The consent row and the zero-tolerance line are on the page (P0's first launch); false: the year alone (C-531).
+var with_consent := true
 ## Laid out at once, no settling (tests, shots).
 var animate := true
 
-func _init(this_year := 0) -> void:
+func _init(this_year := 0, with_consent_ := true) -> void:
 	super()
 	name = "AccAge"
+	with_consent = with_consent_
 	add_title(QUESTION, true)
 	add_gap(GAP)
 	wheel = UiYearWheel.new(this_year)
 	wheel.picked.connect(func(_y: int): _refresh())
 	col.add_child(wheel)
 	add_gap(GAP)
+	if with_consent: _add_consent()
+	go = add_primary(PICK)
+	go.activated.connect(_on_go)
+	_refresh()
+
+func _add_consent() -> void:
 	consent = UiCheckbox.new(AGREE, LINKS)
 	consent.name = "Consent"
 	consent.toggled.connect(func(_on: bool): _refresh())
@@ -55,17 +66,15 @@ func _init(this_year := 0) -> void:
 	rule.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	col.add_child(rule)
 	add_gap(GAP)
-	go = add_primary(PICK)
-	go.activated.connect(_on_go)
-	_refresh()
 
 func _ready() -> void:
 	wheel.animate = animate   # a page laid out at once (tests): the wheel settles at once too
 
 ## The key as the page stands: what is still missing first.
 func _refresh() -> void:
-	go.label = PICK if wheel.year == 0 else (AGREE_FIRST if not consent.checked else CONTINUE)
-	go.disabled = wheel.year == 0 or not consent.checked
+	var agreed_ := consent == null or consent.checked
+	go.label = PICK if wheel.year == 0 else (AGREE_FIRST if not agreed_ else CONTINUE)
+	go.disabled = wheel.year == 0 or not agreed_
 
 func _on_go() -> void:
 	if go.disabled or confirm != null: return
