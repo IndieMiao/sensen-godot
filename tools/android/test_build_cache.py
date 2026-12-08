@@ -338,18 +338,38 @@ class BuildScript(unittest.TestCase):
             (base / 'runtime').mkdir()
             (base / 'runtime/mapbox_token.txt').write_text('pk.a.b\n')
             (base / 'tmp').mkdir()
+            def build(variant, root):
+                env = {**os.environ, 'ANDROID_HOME': str(base / 'sdk'), 'JAVA_HOME': str(java),
+                       'GODOT_TEMPLATES_DIR': str(templates), 'TMPDIR': str(base / 'tmp'),
+                       'CARDIGAN_MAPBOX_PUBLIC_FILE': str(base / 'runtime/mapbox_token.txt'),
+                       cache.CACHE_ENV: str(root), 'ANDROID_ADB_SERVER_PORT': '5201'}
+                result = subprocess.run(['bash', str(ROOT / 'tools/android/build_worker_apk.sh'), variant,
+                                         str(base / 'missing/out')], cwd=base, capture_output=True, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'existing parent directory required', result.stderr)
+                return result.stderr
+
             for variant, created in (('--dynamic-farm', True), ('--dynamic-farm-release', False)):
-                with self.subTest(variant=variant):
+                with self.subTest(variant=variant, cache='new directory'):
                     root = base / f'cache{variant}'
-                    env = {**os.environ, 'ANDROID_HOME': str(base / 'sdk'), 'JAVA_HOME': str(java),
-                           'GODOT_TEMPLATES_DIR': str(templates), 'TMPDIR': str(base / 'tmp'),
-                           'CARDIGAN_MAPBOX_PUBLIC_FILE': str(base / 'runtime/mapbox_token.txt'),
-                           cache.CACHE_ENV: str(root), 'ANDROID_ADB_SERVER_PORT': '5201'}
-                    result = subprocess.run(['bash', str(ROOT / 'tools/android/build_worker_apk.sh'), variant,
-                                             str(base / 'missing/out')], cwd=base, capture_output=True, env=env)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(b'existing parent directory required', result.stderr)
+                    build(variant, root)
                     self.assertEqual(root.exists(), created)
+                with self.subTest(variant=variant, cache='unusable path'):
+                    # Only a build that uses the cache tries to create it (and then builds cold with a warning).
+                    (base / 'a-file').write_text('x')
+                    warned = b'cannot create its directory' in build(variant, base / 'a-file/cache')
+                    self.assertEqual(warned, created)
+            # A cache already holding an entry stays untouched by the release package: nothing added or used.
+            root = base / 'populated'
+            key = 'godot-import-v1-' + 'e' * 64
+            (base / 'src').mkdir()
+            (base / 'src/a.ctex').write_text('A')
+            cache.save(root, key, base / 'src')
+            os.utime(root / 'godot-import' / key, (1000, 1000))
+            before = sorted((p.relative_to(root).as_posix(), p.stat().st_mtime_ns) for p in root.rglob('*'))
+            build('--dynamic-farm-release', root)
+            self.assertEqual(sorted((p.relative_to(root).as_posix(), p.stat().st_mtime_ns) for p in root.rglob('*')),
+                             before)
 
     def test_cache_is_written_only_after_the_readback_and_restored_into_the_fresh_build(self):
         text = (ROOT / 'tools/android/build_worker_apk.sh').read_text()
