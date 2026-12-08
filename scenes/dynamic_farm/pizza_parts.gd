@@ -108,9 +108,6 @@ class Tray extends Control:
 	signal picked
 	signal dragged(at: Vector2)
 	signal dropped(at: Vector2)
-	## SEN-C-449: the row is wider than the screen and this press slides it: `by` is how far the finger has gone across
-	## since it went down (screen x), `began` on the first.
-	signal slid(by: float, began: bool)
 	const WELL := 56.0
 	## The room over the well the lifted ingredient rises into (the row's height is kept as C-439 laid it out).
 	const LIFT_ROOM := 40.0
@@ -119,16 +116,13 @@ class Tray extends Control:
 	const LIFT_S := 0.12
 	var kind := ""
 	var id := ""
+	## The well's side (C-499: smaller when the trays take two rows); the page sizes the tray to it.
+	var well := WELL: set = set_well
 	var picked_now := false: set = set_picked_now
-	## The row slides (set by the page when its trays do not fit across): a press that sets off sideways (within about 27°
-	## of level) slides it; one that sets off downwards, even aslant to the far side of the pizza, still takes from it.
-	var slides := false
 	## 0 resting, 1 lifted (eased between).
 	var lift := 0.0: set = set_lift
 	var _down := Vector2.INF
-	var _down_x := 0.0
 	var _dragging := false
-	var _sliding := false
 	var _tween: Tween
 	func _init(kind_: String, id_: String) -> void:
 		kind = kind_
@@ -136,6 +130,7 @@ class Tray extends Control:
 		name = "Tray_%s" % id_
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		custom_minimum_size = Vector2(WELL, WELL + LIFT_ROOM + 6.0)
+	func set_well(v: float) -> void: well = v; queue_redraw()
 	func set_picked_now(v: bool) -> void:
 		if v == picked_now: return
 		picked_now = v
@@ -147,42 +142,33 @@ class Tray extends Control:
 		_tween.tween_property(self, "lift", 1.0 if v else 0.0, LIFT_S).set_trans(Tween.TRANS_BACK if v else Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	func set_lift(v: float) -> void: lift = v; queue_redraw()
 	func _draw() -> void:
-		var well := Rect2(Vector2((size.x - WELL) * 0.5, size.y - WELL), Vector2(WELL, WELL))
-		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), well.grow(3.0))
+		var rect := Rect2(Vector2((size.x - well) * 0.5, size.y - well), Vector2(well, well))
+		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), rect.grow(3.0))
 		var tex := Art.well_of(kind, id)
-		if tex != null: draw_texture_rect(tex, well, false)
+		if tex != null: draw_texture_rect(tex, rect, false)
 		if lift <= 0.01: return
 		# The ingredient in hand, up out of its well: its shadow on the well, it over it, a little larger.
-		var c := well.get_center()
+		var c := rect.get_center()
 		var held := Art.tool_art(kind, id)
 		if held == null: return
-		var side := WELL * 0.6 * (1.0 + 0.12 * lift)
+		var side := well * 0.6 * (1.0 + 0.12 * lift)
 		draw_set_transform(c + Vector2(2, 8), 0.0, Vector2(1.0, 0.4))
 		draw_circle(Vector2.ZERO, side * 0.36, Color(0, 0, 0, 0.16 * lift))
 		draw_set_transform(Vector2.ZERO)
-		draw_texture_rect(held, Rect2(c - Vector2(side, side) * 0.5 - Vector2(0, LIFT * lift), Vector2(side, side)), false)
+		draw_texture_rect(held, Rect2(c - Vector2(side, side) * 0.5 - Vector2(0, LIFT * lift * well / WELL), Vector2(side, side)), false)
 	func _gui_input(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
-				_down = e.position; _dragging = false; _sliding = false
-				_down_x = (get_global_transform_with_canvas() * e.position).x
+				_down = e.position; _dragging = false
 			else:
 				if _dragging: dropped.emit(get_global_transform_with_canvas() * e.position)
-				elif _down != Vector2.INF and not _sliding: picked.emit()
-				_down = Vector2.INF; _dragging = false; _sliding = false
+				elif _down != Vector2.INF: picked.emit()
+				_down = Vector2.INF; _dragging = false
 			accept_event()
 		elif (e is InputEventMouseMotion or e is InputEventScreenDrag) and _down != Vector2.INF:
-			var at: Vector2 = get_global_transform_with_canvas() * e.position
-			# Touch and its emulated mouse both arrive: the slide follows where the finger is, not the steps it took.
-			if not _dragging and not _sliding and slides and e.position.distance_to(_down) > 10.0 \
-					and absf(e.position.x - _down.x) > 2.0 * absf(e.position.y - _down.y):
-				_sliding = true
-				slid.emit(at.x - _down_x, true)
-			elif _sliding:
-				slid.emit(at.x - _down_x, false)
-			elif _dragging or e.position.distance_to(_down) > 10.0:
+			if _dragging or e.position.distance_to(_down) > 10.0:
 				_dragging = true
-				dragged.emit(at)
+				dragged.emit(get_global_transform_with_canvas() * e.position)
 			accept_event()
 
 ## The dough bowl at the foot of the bench (SEN-C-481, GEN-003): a ball of dough in it while the pizza has not started.

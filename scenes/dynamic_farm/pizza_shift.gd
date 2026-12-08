@@ -20,7 +20,7 @@ extends Control
 ##      order wants: no count, tick, progress, dimmed half or half named (GEN-007, GEN-008, GEN-009); a half and half
 ##      order has the plain divider; the customer's words are the only order (SEN-C-480, T-05), and one who changes their
 ##      mind (`twist`) says so once the sauce is on. Every piece put down counts, once (T-01). A pizza gone wrong goes
-##      into the bin (dragged there, or held still on it first when something is in hand): this order starts again from
+##      into the bin (taken up with nothing in hand, by a drag or held still on it, C-499): this order starts again from
 ##      a new ball, no Energy. Undo, hold to clear;
 ##   03 the brick oven (SEN-C-483, the owner's SEN-Q-768 plan one): the peel pushed up slides the pizza in (the view
 ##      closes in on the oven floor); the fire is on one side of this order's oven (the server's), so the finger circles
@@ -82,16 +82,27 @@ const MAKING := ["top", "bake", "cut", "box", "serve"]
 ## The dough on the bench (C-435: Ø260 on the round board); on the cutting board's larger board it is Ø280 (§5).
 const DOUGH_R := 130.0
 const CUT_SCALE := 280.0 / 260.0
-## The trays' gap when they fit across, and the margin at the screen's edges when they slide (SEN-C-449).
+## The trays' gap when they fit across, and the margin at the screen's edges (SEN-C-449). Too many for one row (C-499:
+## the skilled and veteran benches), they take two rows in the one row's height, the gap at most TRAY_GAP_WIDE.
 const TRAY_GAP := 2.0
 const TRAY_EDGE := 8.0
+const TRAY_GAP_WIDE := 8.0
+const TRAY_ROWS_GAP := 4.0
 ## SEN-C-483: the view closes in on the oven floor this much while the pizza bakes, centred on the mouth (station px).
 const OVEN_ZOOM := 1.55
 const OVEN_MOUTH := Vector2(0, -56)
+## The oven's gesture hints keep this far inside the screen's edges (C-499).
+const HINT_EDGE := 8.0
 ## A pull down the peel starts below this share of the pizza's height under its centre, and a press that turned the
 ## pizza more than TURN_NOT_PULL degrees is not a pull.
 const PULL_FROM := 0.35
 const TURN_NOT_PULL := 30.0
+## A pull before the oven's shortest time (C-499): the pizza shakes this far either way (the peel's px), this many
+## times in this long, with a buzz this long.
+const NOT_YET_PX := 6.0
+const NOT_YET_SHAKES := 4
+const NOT_YET_S := 0.3
+const NOT_YET_BUZZ_MS := 30
 ## Out this long before the oven's longest, it comes out by itself (the server takes at most max_ms).
 const OVEN_SPARE_MS := 300
 ## The hand-over waits until the server's shortest time has passed by this much (TOO_FAST never refuses it).
@@ -120,8 +131,8 @@ const RETURN_S := 0.18
 const TAP := 10.0
 const HOLD_CLEAR_MS := 600
 ## SEN-C-481 (GEN-003): the finger's way over the dough on the board (station px, the pizza's 260 across) that rolls it
-## out, a few rubs; a press held this still this long on the pizza takes it up for the bin; the dough dropped this close
-## to the board's middle (dough radii) lands on it.
+## out, a few rubs; a press with nothing in hand held this still this long on the pizza takes it up for the bin (C-499);
+## the dough dropped this close to the board's middle (dough radii) lands on it.
 const ROLL_PATH := 360.0
 const LIFT_MS := 450
 const BOARD_REACH := 1.15
@@ -195,6 +206,8 @@ var snapshot_dir := SNAPSHOT_DIR
 var next_gap_s := NEXT_GAP_S
 var result_hold_s := RESULT_HOLD_S
 var verdict_s := VERDICT_S
+## The last buzz's length (ms), for the tests (a desktop does not vibrate).
+var last_buzz := 0
 ## The shift's flow (a customer walking in or out, the pause before the next): each turn takes a new number, and one still
 ## waiting stops when a newer one has started.
 var _turn := 0
@@ -221,12 +234,9 @@ var _title_bubble: Control
 var bubble: Control
 var _tools: HBoxContainer
 var tools := {}
-var _trays: HBoxContainer
+## The trays, laid out by _lay_trays (one row, or two).
+var _trays: Control
 var _tray_list: Array = []
-## SEN-C-449: the trays' row clipped to the screen, and how far it has slid left when the trays do not fit across.
-var _tray_rail: Control
-var _tray_shift := 0.0
-var _tray_shift_from := 0.0
 var undo_key: Control
 ## The dough bowl and the bin at the bench's foot (SEN-C-481).
 var bowl: Parts.DoughBowl
@@ -341,9 +351,10 @@ func _process(_dt: float) -> void:
 	_refresh_energy()
 	_refresh_patience()
 	if step == "bake" and in_oven() and not paused: _oven_tick()
-	# A press held still on the pizza takes it up (for the bin), whatever is in hand (SEN-C-481).
-	if step == "top" and _press != Vector2.INF and _on_pizza and not pizza_up and _press_far < TAP and not paused \
-			and Time.get_ticks_msec() - _press_real >= LIFT_MS:
+	# A press held still on the pizza takes it up (for the bin), with nothing in hand (C-499: with something in hand a
+	# slow tap still puts it down; SEN-C-481).
+	if step == "top" and tool.is_empty() and _press != Vector2.INF and _on_pizza and not pizza_up and _press_far < TAP \
+			and not paused and Time.get_ticks_msec() - _press_real >= LIFT_MS:
 		lift_pizza(_last_at)
 
 func _notification(what: int) -> void:
@@ -578,7 +589,7 @@ func _begin() -> void:
 ## the app dying, the same shift and the same order): a kept pizza whose order has gone shows how it ended (paid: its
 ## result, and the shift goes on; run out: Customer left); an order waiting is continued (a kept hand-over goes straight
 ## to the server again; a pizza kept, the S09b card; a shift's customer with nothing made yet walks in again); with no
-## order, the summary of a shift that ended while away, or Open shop.
+## order, the summary of a shift that ended while away (one that ran out, Customer left first), or Open shop.
 func _route(entering: bool) -> void:
 	_next_turn()
 	order = _farm_order()
@@ -614,8 +625,18 @@ func _route(entering: bool) -> void:
 		else: _show_resume(snap)
 		return
 	var sum := summary_due()
-	if not sum.is_empty(): show_summary(sum)
-	else: _show_counter_empty()
+	if sum.is_empty():
+		_show_counter_empty()
+		return
+	# The shift ended by its customer running out while away, nothing kept of theirs here (they had not been started on,
+	# or were the last of the shift): Customer left first, then the summary, as with a pizza kept (C-499).
+	var gone := Shop.last_of(farm)
+	if str(sum.get("end", "")) == "expired" and str(gone.get("result", "")) == "expired" \
+			and Array(sum.results).any(func(e): return int(e.get("order_id", 0)) == int(gone.order_id)):
+		_show_counter_empty()
+		_show_gone({"id": int(gone.order_id), "no": int(gone.get("no", 0))}, int(gone.get("refund", 0)))
+		return
+	show_summary(sum)
 
 ## The bake kept on the device: a finished one as it was; one kept by a client from before SEN-C-483 (its bakes) as one
 ## bake from the first in to the last out; one never brought out (the app gone mid-bake) is not kept: it bakes again.
@@ -667,6 +688,7 @@ func _seat() -> void:
 	_dough_tween = null
 	if customer.get_parent() != null: customer.get_parent().remove_child(customer)
 	if _dough != null and _dough.get_parent() != null: _dough.get_parent().remove_child(_dough)
+	if _dough != null: _dough.z_index = 0
 	if not is_instance_valid(_box): _box = null
 	if _station_name in ["counter", "handoff"]:
 		var socket := _station.get_node_or_null(^"GuestSocket")
@@ -722,43 +744,40 @@ func _layout() -> void:
 	_lay_drag_arrow()
 	_toast.anchor_pill(view.y * 0.42)
 
-## The trays over the well rail. As many as fit across (six on a 360 wide screen) sit centred as C-439 put them; more
-## (SEN-C-449: an order can ask for up to 11) slide sideways, the gaps widened so the screen's edge cuts the last one
-## seen in half: there are more. A sideways press on a tray slides them (pizza_parts.gd Tray), a downward one still
-## lifts a topping.
+## The trays over the well rail. As many as fit across (six on a 360 wide screen) sit centred as C-439 put them, the
+## wells 56 apart by TRAY_GAP. More (an order can ask for up to 11, SEN-C-449; a veteran's bench has 13) take two rows in
+## the same height, the wells smaller, each row centred: every tray whole on the screen, none to slide to (C-499).
 func _lay_trays(view: Vector2) -> void:
 	var rail := _station_point(Vector2(0, -172))
-	var h := _trays.get_combined_minimum_size().y
-	var y := maxf(steps_view.position.y + 24, rail.y - h * 0.62)
-	var n := _trays.get_child_count()
 	var well: float = Parts.Tray.WELL
-	var slides := n * well + (n - 1) * TRAY_GAP > view.x - TRAY_EDGE
-	for tray: Control in _trays.get_children(): tray.slides = slides
-	_trays.alignment = BoxContainer.ALIGNMENT_BEGIN if slides else BoxContainer.ALIGNMENT_CENTER
-	# The rail clips only at the screen's sides: the picked tray's ring stands 3 past its well.
-	_tray_rail.position = Vector2(0, y - TRAY_EDGE)
-	_tray_rail.size = Vector2(view.x, h + TRAY_EDGE * 2)
-	if not slides:
-		_tray_shift = 0.0
-		_trays.add_theme_constant_override(&"separation", int(TRAY_GAP))
-		_trays.size = Vector2(view.x - TRAY_EDGE * 2, h)
-		_trays.position = Vector2(TRAY_EDGE, TRAY_EDGE)
-		return
-	# Whole trays in view, then half of one at the right edge.
-	var room := view.x - TRAY_EDGE - well * 0.5
-	var whole := maxi(1, floori((room + TRAY_GAP) / (well + TRAY_GAP)))
-	var gap := floorf((room - whole * well) / whole)
-	_trays.add_theme_constant_override(&"separation", int(gap))
-	var across := n * well + (n - 1) * gap
-	_tray_shift = clampf(_tray_shift, 0.0, maxf(0.0, TRAY_EDGE * 2 + across - view.x))
-	_trays.size = Vector2(across, h)
-	_trays.position = Vector2(TRAY_EDGE - _tray_shift, TRAY_EDGE)
-
-## A sideways press on a tray: the row follows the finger.
-func _slide_trays(by: float, began: bool) -> void:
-	if began: _tray_shift_from = _tray_shift
-	_tray_shift = _tray_shift_from - by
-	_lay_trays(size)
+	var h := well + Parts.Tray.LIFT_ROOM + 6.0
+	var y := maxf(steps_view.position.y + 24, rail.y - h * 0.62)
+	var list := _trays.get_children()
+	var n := list.size()
+	var room := view.x - TRAY_EDGE
+	var rows: Array = [list]
+	var gap := TRAY_GAP
+	if n * well + (n - 1) * TRAY_GAP > room:
+		var across := ceili(n / 2.0)
+		rows = [list.slice(0, across), list.slice(across)]
+		var row_h := (h - TRAY_ROWS_GAP) * 0.5
+		# A well and the lift over it (a sixth of it) in each row's height, and the row across the screen.
+		well = floorf(minf(row_h / (1.0 + 1.0 / 6.0), (room - (across - 1) * TRAY_GAP) / across))
+		gap = clampf(floorf((room - across * well) / maxf(1.0, across - 1)), TRAY_GAP, TRAY_GAP_WIDE)
+		h = row_h
+	var top := y
+	for row: Array in rows:
+		var width := row.size() * well + (row.size() - 1) * gap
+		var x := (view.x - width) * 0.5
+		for tray: Control in row:
+			tray.well = well
+			tray.custom_minimum_size = Vector2(well, h)
+			tray.size = Vector2(well, h)
+			tray.position = Vector2(x, top) - Vector2(0, y)
+			x += well + gap
+		top += h + TRAY_ROWS_GAP
+	_trays.position = Vector2(0, y)
+	_trays.size = Vector2(view.x, top - TRAY_ROWS_GAP - y)
 
 ## A point of the station (its 360 × 810 art) on the screen.
 func _station_point(p: Vector2) -> Vector2:
@@ -804,17 +823,10 @@ func _build_hud() -> void:
 	bubble = Parts.Bubble.new()
 	bubble.visible = false
 	_hud.add_child(bubble)
-	_tray_rail = Control.new()
-	_tray_rail.name = "TrayRail"
-	_tray_rail.clip_contents = true
-	_tray_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(_tray_rail)
-	_trays = HBoxContainer.new()
+	_trays = Control.new()
 	_trays.name = "Trays"
-	_trays.alignment = BoxContainer.ALIGNMENT_CENTER
-	_trays.add_theme_constant_override(&"separation", int(TRAY_GAP))
 	_trays.visible = false
-	_tray_rail.add_child(_trays)
+	_hud.add_child(_trays)
 	heat = Parts.Heat.new()
 	heat.visible = false
 	_hud.add_child(heat)
@@ -936,6 +948,7 @@ func _toast_line(text: String) -> void:
 	_toast.show_toast(text, ToastLayer.Severity.INFO)
 
 func _buzz(ms: int) -> void:
+	last_buzz = ms
 	if OS.has_feature("mobile"): Input.vibrate_handheld(ms)
 
 ## A float over the Energy capsule (-8 at a call, +4 back): the v3 float colours.
@@ -1315,11 +1328,9 @@ func _build_trays() -> void:
 		tray.picked.connect(func(): _tray_tapped(picked))
 		tray.dragged.connect(func(at: Vector2): _drag_from_tray(picked, at))
 		tray.dropped.connect(func(at: Vector2): _drop_from_tray(picked, at))
-		tray.slid.connect(_slide_trays)
 		_trays.add_child(tray)
 	_trays.mouse_filter = Control.MOUSE_FILTER_PASS
 	_trays.visible = true
-	_tray_shift = 0.0
 	_layout()
 
 ## Takes an ingredient up into the hand (what a tap on its tray or a drag out of it does).
@@ -1397,7 +1408,8 @@ func on_board(screen: Vector2) -> bool:
 
 ## A press on the bench (SEN-C-481). Dough on the board, not rolled out yet: the press rolls it. Rolled out: with sauce or
 ## cheese in hand a stroke begins (it may start off the dough, C-435 §1.4); otherwise a piece under the finger is noted
-## (a drag moves it, a tap puts a new one down). Held still on the pizza it is taken up for the bin (_process).
+## (a drag moves it, a tap puts a new one down). With nothing in hand, held still on the pizza it is taken up for the bin
+## (_process).
 func bench_press(at: Vector2) -> void:
 	if step == "bake":
 		_oven_press(at)
@@ -1970,9 +1982,11 @@ func _place_hint() -> void:
 	if _dough == null or not _dough.is_inside_tree(): return
 	var c := _dough.get_global_transform_with_canvas().origin
 	var r: float = _dough.radius * _dough.get_global_transform_with_canvas().get_scale().x
+	# Whole on the screen (C-499): the ring round the pizza no wider than the screen, the arrow down inside its right edge.
+	var screen := Rect2(Vector2.ZERO, size).grow(-HINT_EDGE)
 	match hint.kind:
 		"turn":
-			hint.size = Vector2.ONE * r * 2.3
+			hint.size = Vector2.ONE * minf(r * 2.3, minf(screen.size.x, screen.size.y))
 			hint.position = c - hint.size * 0.5
 		"up":
 			hint.size = Vector2(60, 140)
@@ -1980,6 +1994,7 @@ func _place_hint() -> void:
 		_:
 			hint.size = Vector2(60, 120)
 			hint.position = c + Vector2(r * 1.05, -hint.size.y * 0.3)
+	hint.position = hint.position.clamp(screen.position, screen.end - hint.size)
 
 ## The pizza's centre on the screen and the finger's angle round it, the dough's way (anticlockwise, y up), from the
 ## peel's socket (not turning with the pizza).
@@ -2004,11 +2019,26 @@ func _oven_drag(at: Vector2) -> void:
 
 ## A swipe down the peel from below the pizza, not a circle: out of the oven, once it has been in `min_ms`.
 func _oven_swipe_down(from: Vector2) -> void:
-	# Before the oven's shortest time a pull does nothing (V-1768): the pizza stays in.
-	if not can_pull() or _turned > TURN_NOT_PULL: return
+	if not in_oven() or _turned > TURN_NOT_PULL: return
 	var c := _dough.get_global_transform_with_canvas().origin
 	var r: float = _dough.radius * absf((_dough.get_parent() as Node2D).get_global_transform_with_canvas().get_scale().y)
-	if from.y >= c.y + r * PULL_FROM: pull_out()
+	if from.y < c.y + r * PULL_FROM: return
+	# Before the oven's shortest time the pizza stays in (V-1768): it gives a little shake and a short buzz, no words
+	# (C-499).
+	if not can_pull():
+		_not_yet()
+		return
+	pull_out()
+
+## The pizza shakes on the peel (a few px side to side) with a short buzz: too soon to come out.
+func _not_yet() -> void:
+	if _dough == null: return
+	_buzz(NOT_YET_BUZZ_MS)
+	var tw := _bench_tween()
+	_dough.position = Vector2.ZERO
+	for k in NOT_YET_SHAKES:
+		tw.tween_property(_dough, "position:x", NOT_YET_PX * (1.0 if k % 2 == 0 else -1.0), NOT_YET_S / (NOT_YET_SHAKES + 1))
+	tw.tween_property(_dough, "position:x", 0.0, NOT_YET_S / (NOT_YET_SHAKES + 1))
 
 ## The peel up into the mouth and back out (the art's BladeAssembly), the fire's glow and the cheese's blisters.
 func _peel_in() -> void:
@@ -2227,6 +2257,8 @@ func _show_box() -> void:
 	if wax != null: wax.visible = sealed
 	_dough.position = Vector2.ZERO if sealed else _pizza_rest()
 	_dough.scale = Vector2.ONE if sealed else Vector2.ONE * PIZZA_REST_SCALE
+	# Over the open lid while it waits and is carried into the box (C-499); under it once packed.
+	_dough.z_index = 0 if sealed else 1
 	box_card = Parts.BoxCard.new(Shop.slices_text(Shop.slices_of(cuts)))
 	_hud.add_child(box_card)
 	_drag_arrow = Parts.DragArrow.new()
@@ -2293,6 +2325,8 @@ func pack_pizza() -> void:
 	tw.parallel().tween_property(_dough, "scale", Vector2.ONE, RETURN_S)
 	var lid := _lid()
 	var wax := _station.get_node_or_null(^"Wax") as Node2D
+	# Settled in the box, the pizza goes under the lid as it folds down over it.
+	tw.tween_callback(func(): _dough.z_index = 0)
 	if lid != null: tw.tween_callback(lid.play.bind(&"close"))
 	if wax != null:
 		var rest := wax.scale
