@@ -54,8 +54,19 @@ python3 "$root/tools/android/check_export_inputs.py" template "$templates/androi
 public_file=${CARDIGAN_MAPBOX_PUBLIC_FILE:-}
 [[ $public_file == /* && -f $public_file && -r $public_file && ! -L $public_file ]] ||
     fail 'missing worker-readable managed file: CARDIGAN_MAPBOX_PUBLIC_FILE (res://mapbox_token.txt)'
+# C-517: the managed import / Gradle cache (build_cache.py; CARDIGAN_APK_BUILD_CACHE=off builds cold).
+cache_tool=(python3 -B "$root/tools/android/build_cache.py")
+cache_root=$("${cache_tool[@]}" root)
+cache_dirs=()
+if [[ $cache_root != off ]] && ! mkdir -p "$cache_root"; then
+    echo 'worker APK: build cache: cannot create its directory; building cold' >&2
+    cache_root=off
+    export CARDIGAN_APK_BUILD_CACHE=off
+fi
+[[ $cache_root == off ]] || cache_dirs=("$cache_root")
 # Reject the checkout (including alternative paths to it) and other Git worktrees.
-for dir in "$(dirname "$public_file")" "${TMPDIR:?private TMPDIR required}" "$(dirname "$1")"; do
+for dir in "$(dirname "$public_file")" "${TMPDIR:?private TMPDIR required}" "$(dirname "$1")" \
+    ${cache_dirs[@]+"${cache_dirs[@]}"}; do
     [[ -d $dir ]] || fail 'existing parent directory required'
     if git -C "$(cd "$dir" && pwd -P)" rev-parse --git-dir >/dev/null 2>&1; then
         fail 'runtime input, staging and output must be outside any repository'
@@ -72,6 +83,15 @@ project_files=(project.godot export_presets.cfg icon.svg icon.svg.import assets 
 git ls-tree -rz --name-only "$rev" -- "${project_files[@]}" | python3 "$root/tools/android/check_export_inputs.py" tracked
 work=$(mktemp -d "${TMPDIR:?private TMPDIR required}/worker-apk.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# Seconds per step, kept next to the APK in build-cache.json (C-517). Bash 3.2 has no EPOCHREALTIME.
+clock() { python3 -c 'import time; print(f"{time.time():.3f}")'; }
+step_started=$(clock) timings=
+step() {
+    local now
+    now=$(clock)
+    timings+="$1 $(python3 -c 'import sys; print(f"{float(sys.argv[2]) - float(sys.argv[1]):.1f}")' "$step_started" "$now")"$'\n'
+    step_started=$now
+}
 p=$work/project; home=$work/home; editor=$work/editor; data=$editor/editor_data
 mkdir -p "$p" "$home" "$data/export_templates" "$work/tmp"
 git archive "$rev" -- "${project_files[@]}" | tar -xf - -C "$p"
@@ -83,6 +103,7 @@ if not re.fullmatch(rb'pk\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', pk):
     sys.exit('worker APK: expected a public Mapbox pk token')
 Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
+step stage
 if [[ $variant == dynamic-farm* ]]; then
     (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" <<'PYPROJECT'
 from pathlib import Path
@@ -109,6 +130,11 @@ else
 fi
 touch "$editor/._sc_"
 ln -s "$templates" "$data/export_templates/4.7.2.stable"
+# The import inputs of exactly this staged project (C-517): another key never restores.
+import_key=$("${cache_tool[@]}" import-key --repo "$root" --rev "$rev" --project "$p" --godot "$portable" \
+    --driver "$root/tools/android/build_worker_apk.sh" --driver "$root/tools/android/build_cache.py" "${project_files[@]}")
+import_cache=$("${cache_tool[@]}" restore "$import_key" "$p/.godot/imported")
+step import_restore
 python3 - "$data/editor_settings-4.7.tres" "$sdk" "$java" <<'PY'
 import json, sys
 from pathlib import Path
@@ -128,9 +154,21 @@ plugins=$(cd "$p/tools/android" && python3 -B dynamic_farm_export.py plugins "$v
 for plugin in $plugins; do
     "${clean[@]}" python3 "$p/tools/android/prepare_${plugin}_plugin.py"
 done
+step android_setup
 # Reuse a host-provided, sha256-verified Gradle wrapper distribution (C-64); otherwise download as before.
 seed_tool=(python3 -B "$p/tools/android/gradle_dist_seed.py")
 "${seed_tool[@]}" seed "$p/android/build/gradle/wrapper/gradle-wrapper.properties" "$home/.gradle" "$work/gradle-seed.json"
+# Dependencies, transforms and build-script caches of an earlier build (C-517); Gradle downloads what is missing.
+gradle_key=$("${cache_tool[@]}" gradle-key "$p/android/build/gradle/wrapper/gradle-wrapper.properties" "$java")
+gradle_cache=$("${cache_tool[@]}" restore "$gradle_key" "$home/.gradle/caches")
+# Only to time the Gradle part of the export: records when each Gradle invocation starts.
+mkdir -p "$home/.gradle/init.d"
+python3 - "$home/.gradle/init.d/worker-apk-timing.gradle" "$work/gradle-started" <<'PY'
+import json, sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(f'new File({json.dumps(sys.argv[2])}) << "${{System.currentTimeMillis()}}\\n"\n')
+PY
+step gradle_restore
 # No raw editor / Gradle logs in receipts or the worktree.
 run_editor() {
     local rc=0 pattern='^SCRIPT ERROR:|^ERROR:'
@@ -153,13 +191,36 @@ run_editor() {
     fi
 }
 run_editor --import
+step import
 run_editor --export-release Android "$work/unaligned.apk"
+step export
 "${seed_tool[@]}" check "$work/gradle-seed.json"
 "${clean[@]}" "${apk_tool[@]}" check-unsigned "$work/unaligned.apk"
 "$bt/zipalign" -P 16 4 "$work/unaligned.apk" "$work/unsigned.apk"
 "${clean[@]}" "${apk_tool[@]}" verify --source-commit "$rev" \
     --build-tools "$bt" "$work/unsigned.apk" > "$work/unsigned.json"
+step verify
+# Only a build whose import, export and readback all passed writes the cache.
+[[ $import_cache == hit ]] || "${cache_tool[@]}" save "$import_key" "$p/.godot/imported"
+"${cache_tool[@]}" save --only-if-new "$gradle_key" "$home/.gradle/caches"
+step cache_save
 mkdir "$1" # Never replace an earlier candidate or receipt.
 mv "$work/unsigned.apk" "$work/unsigned.json" "$1/"
 printf '%s\n' "$rev" > "$1/source-commit.txt"
+python3 - "$1/build-cache.json" "$import_key" "$import_cache" "$gradle_key" "$gradle_cache" "$timings" \
+    "$work/gradle-started" "$p/android/build/build/outputs/apk" <<'PY'
+import json, sys
+from pathlib import Path
+out, import_key, import_cache, gradle_key, gradle_cache, timings, started, outputs = sys.argv[1:]
+steps = {name: float(seconds) for name, seconds in (line.split() for line in timings.splitlines())}
+try:  # First Gradle start to its last APK output: the Gradle part of the export.
+    first = int(Path(started).read_text().split()[0]) / 1000
+    last = max(path.stat().st_mtime for path in Path(outputs).rglob('*.apk'))
+    steps['gradle_in_export'] = round(last - first, 1)
+except (OSError, ValueError, IndexError):
+    pass
+Path(out).write_text(json.dumps({'import_cache': {'key': import_key, 'result': import_cache},
+                                 'gradle_cache': {'key': gradle_key, 'result': gradle_cache},
+                                 'seconds': steps}, indent=2) + '\n')
+PY
 cat "$1/unsigned.json"

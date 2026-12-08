@@ -415,16 +415,42 @@ choose a production signing identity, install an app or authorize publication.
    SHA-256 matches the official value (pinned in `OFFICIAL_SHA256`). A mismatched,
    missing or unverifiable seed is reported on stderr and the wrapper downloads as before;
    with no seed directory nothing changes. After export it reports whether the seeded zip
-   was used. Dependency caches are never shared, and `gradle-wrapper.properties` is unchanged.
+   was used. `gradle-wrapper.properties` is unchanged.
    When the Android template moves to another Gradle version, add that version's official
    digest to `OFFICIAL_SHA256`; until then builds fall back to downloading.
+
+   **Import and Gradle caches (C-517, `build_cache.py`).** The staged project and Gradle home
+   are still fresh for every build, but the script restores two kinds of entries from a managed
+   directory, `$HOME/.local/share/sensen-godot/apk-build-cache` (override with an absolute
+   `CARDIGAN_APK_BUILD_CACHE`; `CARDIGAN_APK_BUILD_CACHE=off` builds cold without reading or
+   writing it; it must be outside any repository):
+   - `godot-import/<key>`: `.godot/imported` of an earlier build. The key is the content of every
+     import input of this commit (as in the merge check: `*.import` files and their sources,
+     resources, shaders, glTF buffers, `addons/`, import scripts), the staged `project.godot` and
+     preset without its version fields, the Godot binary, the staged `tools/android` and this
+     script with `build_cache.py`. Only an exact key restores, so a changed asset, import script,
+     setting or variant imports cold; Godot still compares every source and output MD5.
+   - `gradle/<key>`: the Gradle home's `caches/` (dependencies, transforms, compiled build
+     scripts) without lock files, keyed by the wrapper settings and the JDK. Gradle downloads or
+     transforms whatever the snapshot lacks; after a hit the entry is replaced only when the
+     build downloaded new dependencies (new files under `modules-2/`).
+   Each entry has a manifest of every file's size and SHA-256 (and its directories). A restore
+   copies and hashes every file; any missing, extra, changed or unreadable file discards the copy
+   (and a damaged entry) and the build runs cold. Entries are written only after the import,
+   export and readback passed, into a temporary directory renamed into place; the 4 most recently
+   used import and 2 Gradle entries are kept. Everything here is advisory: a cache problem is
+   reported on stderr and never fails the build. The output directory also gets `build-cache.json`
+   (each cache's key and `hit`/`miss`, seconds per step, and the Gradle part of the export).
+   Any Run of the same machine account can write the managed directory; the readback below still
+   checks every package. Build with `CARDIGAN_APK_BUILD_CACHE=off` when a package must not depend
+   on earlier builds.
 
    Template and APK directory
    entries are screened for keystores and `export_credentials.cfg` before any
    member is opened for extraction or CRC checks. It refuses signing metadata
    **before** alignment as well as afterwards. Success produces `unsigned.apk`,
    `unsigned.json` (manifest identity, size, SHA-256, permissions; for a dynamic farm package also the
-   delivered `filename`) and `source-commit.txt`.
+   delivered `filename`), `source-commit.txt` and `build-cache.json`.
 3. For **C-496 only**, use the configured Card MCP `upload_attachment` large
    artifact flow (`artifact_size`, `sha256`, `kind=artifact`, no inline `file`).
    Stream only the verified APK to the one-use **internal** destination on the
