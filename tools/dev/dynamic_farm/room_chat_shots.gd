@@ -5,7 +5,9 @@ extends SceneTree
 ## device evidence (the Android run is the card's test item): no keyboard on the desktop, so 4C is drawn as the drawer
 ## stands with the keyboard 300 high (its keyboard hook).
 ##   godot --path <project> --resolution 360x780 --rendering-driver opengl3 --script res://tools/dev/dynamic_farm/room_chat_shots.gd -- <empty out dir>
-## Writes c530_4a_bar.png … c530_4e_muted.png and prints ROOM_CHAT_SHOTS lines.
+## Writes c530_4a_bar.png … c530_4e_muted.png and prints ROOM_CHAT_SHOTS lines. SEN-C-568: then c568_join_muted_<form>.png,
+## a muted player coming in (joined's `muted_until`): the pill locked from the start, its end today (when 22:57 is still
+## ahead), tomorrow and later (`Dec 12, 22:57`).
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const PARCEL := "p-3512001"
@@ -135,6 +137,18 @@ func _run() -> void:
 	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "NOT_IN_ROOM"}))
 	await _frames(10)
 	_shot("c530_3e_too_fast.png")
+	pier.chat.drawer.close.pressed.emit()
+	await _frames(10)
+	for form in [["today", 0], ["tomorrow", 1], ["date", 4]]:
+		var at := _local_at(form[1], 22, 57)
+		if at <= _now():
+			print("ROOM_CHAT_SHOTS c568_join_muted_%s skipped: 22:57 has gone by today" % form[0])
+			continue
+		room._message(JSON.stringify({"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12,
+			"rejoined": true, "self": 1, "epoch": 1, "chat": true, "muted_until": at, "spawn": [pier.actor.position.x, pier.actor.position.z]}))
+		await _frames(20)
+		print("ROOM_CHAT_SHOTS c568 %s pill=`%s`" % [form[0], pier.chat.pill_text.text])
+		_shot("c568_join_muted_%s.png" % form[0])
 	pier.queue_free()
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 	DirAccess.remove_absolute(DIR)
@@ -142,6 +156,12 @@ func _run() -> void:
 	quit()
 
 func _now() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+
+## Unix ms of hour:minute in the phone's local time, `days` after today.
+func _local_at(days: int, hour: int, minute: int) -> int:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var today := floori((_now() / 1000.0 + bias) / 86400.0)
+	return ((today + days) * 86400 + hour * 3600 + minute * 60 - bias) * 1000
 
 func _said(id: int, text: String) -> void:
 	msg += 1
