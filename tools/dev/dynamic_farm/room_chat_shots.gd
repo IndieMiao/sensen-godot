@@ -9,6 +9,9 @@ extends SceneTree
 ## standing where her name is nearest the screen's top right corner, under the top bar, and saying a long line (the
 ## bubble kept on the screen under the bar), and c572_bubble_right.png: her name by the right edge lower down (the bubble
 ## in from the edge, its tail still over her).
+## C-577 then c577_stack.png: Mia and two more (Kai, Rosa_Lake) standing where their names are under the top bar,
+## saying lines one after another (their bubbles pushed down under the bar). Not here: a speaker down by the chat bar
+## (the pier's view keeps the deck in the screen's upper half; test_room_chat.gd checks the bubble's floor).
 ## SEN-C-568: then c568_join_muted_<form>.png,
 ## a muted player coming in (joined's `muted_until`): the pill locked from the start, its end today (when 22:57 is still
 ## ahead), tomorrow and later (`Dec 12, 22:57`).
@@ -37,6 +40,8 @@ var tick := 0
 var msg := 100
 ## C-572: Mia's spot when set (else beside the player).
 var mia_at := Vector3.INF
+## C-577: more in the room (peer → spot).
+var others := {}
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -164,6 +169,31 @@ func _run() -> void:
 	print("ROOM_CHAT_SHOTS right tag=%s bubble=%s" % [tag.get_rect() if tag else null, b.get_rect() if b else null])
 	_shot("c572_bubble_right.png")
 	await _frames(10)
+	# C-577: three names under the top bar speaking at once.
+	room._message(JSON.stringify({"t": "roster", "count": 5, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"},
+		{"id": 2, "player": "bbbb0000", "name": "Mia"}, {"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"},
+		{"id": 4, "player": "dddd0000", "name": "Kai"}, {"id": 5, "player": "eeee0000", "name": "Rosa_Lake"}]}))
+	var top: float = pier.chat.top_limit
+	mia_at = _spot_at(Vector2(pier.chat.size.x * 0.40, top - 4.0))
+	others[4] = _spot_at(Vector2(pier.chat.size.x * 0.55, top - 10.0))
+	others[5] = _spot_at(Vector2(pier.chat.size.x * 0.68, top - 2.0))
+	await _frames(40)
+	_said(2, "anyone selling bait? I'll trade carp")
+	await _frames(4)
+	_said(4, "the water looks calm today, good for trout")
+	await _frames(4)
+	_said(5, "morning all")
+	await _frames(20)
+	for id in [2, 4, 5]:
+		var t: Control = pier.player_tags.tag(id)
+		var bb: Control = pier.chat.bubble(id)
+		print("ROOM_CHAT_SHOTS stack %d tag=%s bubble=%s" % [id, t.get_rect() if t else null, bb.get_rect() if bb else null])
+	print("ROOM_CHAT_SHOTS stack top_limit=%s bounds=%s" % [top, pier.chat.bubble_bounds()])
+	_shot("c577_stack.png")
+	others.clear()
+	room._message(JSON.stringify({"t": "roster", "count": 3, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"},
+		{"id": 2, "player": "bbbb0000", "name": "Mia"}, {"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"}]}))
+	await _frames(int(4.5 * 60))
 	for form in [["today", 0], ["tomorrow", 1], ["date", 4]]:
 		var at := _local_at(form[1], 22, 57)
 		if at <= _now():
@@ -199,13 +229,14 @@ func _frames(n: int) -> void:
 		var me: Vector3 = pier.actor.position
 		var mia: Vector3 = mia_at if mia_at.is_finite() else pier.walkable_point(me + Vector3(1.3, 0, -0.6))
 		var sun: Vector3 = pier.walkable_point(me + Vector3(-1.4, 0, -0.9))
+		var list := [[1, me], [2, mia], [3, sun]]
+		for id in others: list.append([id, others[id]])
 		var b := PackedByteArray()
-		b.resize(P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * 3)
+		b.resize(P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * list.size())
 		b.encode_u16(0, 1)
 		b.encode_u32(2, tick)
 		b.encode_u32(6, 1)
-		b.encode_u16(10, 3)
-		var list := [[1, me], [2, mia], [3, sun]]
+		b.encode_u16(10, list.size())
 		for k in list.size():
 			var at := P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * k
 			b.encode_u16(at, int(list[k][0]))
@@ -233,6 +264,21 @@ func _corner_spot(low := 0.0) -> Vector3:
 			var sc := at.x - at.y * 1.5
 			if sc > score:
 				score = sc
+				best = p
+	return best
+
+## C-577: the walkable spot whose name tag (the head, 1.9 up) would sit nearest `target` on the screen.
+func _spot_at(target: Vector2) -> Vector3:
+	var me: Vector3 = pier.actor.position
+	var best := me
+	var score := INF
+	for dx in range(-24, 25):
+		for dz in range(-24, 25):
+			var p: Vector3 = pier.walkable_point(me + Vector3(dx, 0, dz))
+			if pier.cam.is_position_behind(p): continue
+			var d: float = pier.cam.unproject_position(p + Vector3(0, 1.9, 0)).distance_to(target)
+			if d < score:
+				score = d
 				best = p
 	return best
 

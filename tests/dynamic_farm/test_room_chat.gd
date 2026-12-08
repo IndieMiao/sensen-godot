@@ -29,6 +29,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ## C-572 (C-530's V-1988 / V-2011): the latest line's foot 6 over the pill (4A); a bubble kept whole under the top bar
 ##   and in from the sides, its tail under the speaker; the drawer's `Slow down · try again in 10s` on one line at 360
 ##   wide; the bar's lines not rebuilt under the drawer, rebuilt as it closes; a long line cut with … to the bar's width.
+## C-577 (C-572's V-2050 / V-2027 3): bubbles pushed under the top bar stand one under another in the order they came, 4
+##   apart, clear of a bubble over another head, each line whole (a new line from one of them goes to the stack's foot);
+##   a bubble over a head down by the bar keeps its tail tip 4 over the bar's row and, over the bar, over its shown lines.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -47,6 +50,19 @@ class TermsStub extends RefCounted:
 		await Engine.get_main_loop().process_frame
 		return agree
 	func refused() -> void: refusals += 1
+
+## The scene's name tags as the chat layer asks them (C-577): one Control per peer where the test puts it.
+class TagsStub extends Control:
+	var tags := {}
+	func put(peer: int, at: Vector2) -> void:
+		var t: Control = tags.get(peer)
+		if t == null:
+			t = Control.new()
+			t.size = Vector2(60, 18)
+			add_child(t)
+			tags[peer] = t
+		t.position = at - Vector2(30, 0)
+	func tag(peer: int) -> Control: return tags.get(peer)
 
 ## The safety API as the layer asks it: every Block kept, every report noted.
 class ApiStub extends RefCounted:
@@ -173,6 +189,63 @@ func _bubble_checks() -> void:
 		await process_frame
 		_check(b.label.get_visible_line_count() == 2 and b.label.get_line_count() >= 2, "a wrapped line shows two lines (%d of %d)" % [b.label.get_visible_line_count(), b.label.get_line_count()])
 		b.free()
+	await _stack_checks()
+
+## C-577 (V-2050): three name tags under the top bar speak at once: their bubbles, pushed down, stand one under another in
+## the order they came, 4 apart, each whole and none over another or over a bubble standing over a lower head; one of
+## them speaking again goes to the foot; a head down by the bar's row: the bubble (its tail) stays 4 over the row.
+func _stack_checks() -> void:
+	var chat: Control = Chat.new()
+	chat.theme = UiKit.theme()
+	root.add_child(chat)
+	chat.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	chat.size = Vector2(360, 780)
+	chat.top_limit = 92.0
+	var o := P0Online.new()
+	for peer in [2, 3, 4, 5, 6]: o.members[peer] = {"id": peer}
+	chat.online = o
+	var tags := TagsStub.new()
+	chat.add_child(tags)
+	chat.tags = tags
+	tags.put(2, Vector2(150, 96))
+	tags.put(3, Vector2(180, 100))
+	tags.put(4, Vector2(210, 94))
+	tags.put(5, Vector2(180, 215))
+	chat.show_bubble(2, "anyone selling bait?")
+	chat.show_bubble(3, "the water looks calm today, good for trout and carp")
+	chat.show_bubble(4, "morning all")
+	chat.show_bubble(5, "over here")
+	await _frames(3)
+	var bs: Array = [chat.bubble(2), chat.bubble(3), chat.bubble(4)]
+	var low: Control = chat.bubble(5)
+	var rects: Array = bs.map(func(b: Control) -> Rect2: return b.get_rect())
+	_check(bs.all(func(b: Control) -> bool: return b.visible and b.pushed and b.tail_x < 0.0) and not low.pushed and low.tail_x >= 0.0,
+		"three heads under the top bar: their bubbles pushed down, no tails; the lower head's over it with its tail")
+	_check(is_equal_approx(rects[0].position.y, 92.0) and is_equal_approx(rects[1].position.y, rects[0].end.y + 4.0)
+		and rects[2].position.y >= rects[1].end.y + 4.0,
+		"in the order they came, from under the top bar, 4 apart: %s" % [rects])
+	var all: Array = rects + [low.get_rect()]
+	var clear := true
+	for i in all.size():
+		for j in range(i + 1, all.size()):
+			if (all[i] as Rect2).intersects(all[j]): clear = false
+	_check(clear and is_equal_approx(rects[2].position.y, low.get_rect().end.y + 4.0),
+		"none over another, the third clear of the bubble over the lower head (%s)" % [all])
+	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
+		"each line whole (the two-line one: %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
+	chat.show_bubble(2, "found some")
+	await _frames(2)
+	_check(chat.bubble(2).position.y > chat.bubble(4).position.y and is_equal_approx(chat.bubble(3).position.y, 92.0),
+		"one of them again: their new bubble at the stack's foot, the others up (%s / %s / %s)" % [chat.bubble(2).get_rect(), chat.bubble(3).get_rect(), chat.bubble(4).get_rect()])
+	tags.put(6, Vector2(300, 760))
+	chat.show_bubble(6, "down here")
+	await _frames(2)
+	var foot: Control = chat.bubble(6)
+	var row: float = chat.bar_row_top()
+	_check(foot.visible and foot.get_rect().end.y + 6.0 + 4.0 <= row + 0.5 and foot.tail_x >= 0.0,
+		"a head down by the bar: the bubble's tail tip 4 over the bar's row (%s, row %s)" % [foot.get_rect(), row])
+	chat.free()
+	o.free()
 
 ## The safety API: messages go with a report; offensive_message refused as SCHEMA goes again as harassment.
 func _api_checks() -> void:
@@ -274,6 +347,20 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 	var tag: Control = pier.player_tags.tag(3)
 	_check(bubble != null and bubble.visible and tag != null and absf(bubble.position.y + bubble.size.y + 6.0 - (tag.position.y - 6.0)) < 1.5,
 		"the line rises over its speaker's name tag (%s over %s)" % [bubble.get_rect() if bubble else null, tag.get_rect() if tag else null])
+	# C-577 (V-2027 3): a head by the bar, over it in width: the bubble's tail tip 4 over the shown lines; beside it: 4
+	# over the bar's row
+	var zone: Rect2 = chat.bar_lines_zone()
+	var lines_top: float = chat.bar.position.y + chat.bar_lines.position.y
+	var by: Control = Chat.Bubble.new("ok")
+	by.theme = UiKit.theme()
+	root.add_child(by)
+	by.place(Vector2(100, chat.pill_rect().get_center().y), chat.bubble_bounds(), zone)
+	_check(zone.has_area() and by.get_rect().end.y + 6.0 + 4.0 <= lines_top + 0.5 and by.tail_x >= 0.0,
+		"over the bar: the bubble's tail tip 4 over its lines (%s, lines from %s)" % [by.get_rect(), lines_top])
+	by.place(Vector2(chat.size.x - 40.0, chat.pill_rect().get_center().y), chat.bubble_bounds(), zone)
+	_check(by.position.x >= zone.end.x and is_equal_approx(by.get_rect().end.y + 6.0 + 4.0, chat.pill_rect().position.y),
+		"beside the bar: 4 over the pill's row (%s, pill %s)" % [by.get_rect(), chat.pill_rect()])
+	by.free()
 	var bounds: Rect2 = chat.bubble_bounds()
 	_check(is_equal_approx(bounds.position.y, chat.top_limit) and chat.top_limit >= pier._top.get_global_rect().end.y and is_equal_approx(bounds.position.x, 12.0)
 		and is_equal_approx(bounds.end.x, chat.size.x - 12.0) and bounds.encloses(bubble.get_rect()),
