@@ -30,6 +30,8 @@ extends Control
 ## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
 ## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
 ## while the room is on top).
+## SEN-C-557 (C-526): the Friends page opens only once this account has agreed to the chat terms — the first time the
+## terms card shows over the room (ParcelFriends.agree_to_chat); Not now, Back or leaving the room opens nothing.
 
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
@@ -88,6 +90,8 @@ var friends: Node
 var _menu := {}
 ## The Friends page over the room while open.
 var friends_page: Control
+## SEN-C-557: the terms card's holder (under the toast) while the Friends page waits on the chat terms.
+var _terms_layer: Control
 ## C-565 (SEN-C-515 D-1388 2A): the room's name tags (parcel_room_online.gd NameTags, the host's): the card's tail tip
 ## goes over its figure's tag, so the tag shows under the card. null: over where a tag would be.
 var tags: Control
@@ -134,11 +138,14 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 	if is_instance_valid(online): online.connect(&"roster_changed", _refresh)
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
-func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page)
+func is_open() -> bool:
+	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page) \
+		or is_instance_valid(_terms_layer)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
 	close_menu()
+	_drop_terms_layer()
 	_close_friends_page()
 	_close_card()
 	stack.close_all()
@@ -150,6 +157,9 @@ func close() -> void:
 func back() -> bool:
 	if not _menu.is_empty():
 		close_menu()
+		return true
+	if is_instance_valid(_terms_layer):   # the terms card: Not now
+		_drop_terms_layer()
 		return true
 	if is_instance_valid(friends_page):
 		friends_page.call("back")
@@ -396,11 +406,23 @@ func close_menu() -> void:
 	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
 	_menu = {}
 
-## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it.
+## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it. The chat terms first
+## (SEN-C-557): not agreed, their card over the room, and only Continue goes on to the page.
 func open_friends() -> void:
 	_close_card()
 	close_menu()
-	if is_instance_valid(friends_page): return
+	if is_instance_valid(friends_page) or is_instance_valid(_terms_layer) or friends == null: return
+	var layer := Control.new()
+	layer.name = "ChatTerms"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+	move_child(toast, -1)
+	_terms_layer = layer
+	var ok: bool = await friends.agree_to_chat(layer, toast)
+	if not is_instance_valid(layer) or layer.is_queued_for_deletion() or not layer.is_inside_tree(): return   # Back, or the room left
+	_drop_terms_layer()
+	if not ok or is_instance_valid(friends_page): return
 	friends_page = FriendsPage.new(friends, _safe_top(), safe_bottom)
 	friends_page.theme = UiKit.theme()
 	friends_page.connect(&"closed", _close_friends_page)
@@ -409,6 +431,14 @@ func open_friends() -> void:
 func _close_friends_page() -> void:
 	if is_instance_valid(friends_page): friends_page.queue_free()
 	friends_page = null
+
+## Out of the tree at once: a terms card still up answers Not now.
+func _drop_terms_layer() -> void:
+	var layer := _terms_layer
+	_terms_layer = null
+	if not is_instance_valid(layer): return
+	if layer.get_parent() != null: layer.get_parent().remove_child(layer)
+	layer.queue_free()
 
 func _safe_top() -> float:
 	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0
