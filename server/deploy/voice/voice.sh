@@ -3,7 +3,7 @@
 # 每一步单独运行，出错即停。步骤和顺序见 README.md。不打印任何密钥（云助手会保存命令输出）。
 #
 #   voice.sh keys      正式、测试各生成一对新密钥：写 prod.yaml / dev.yaml 和 private/df-prod.env / df-dev.env（都是 0600）；已有的不覆盖
-#   voice.sh check     核对文件、权限、密钥已填且两套不同，docker compose config 和 Caddyfile 能解析
+#   voice.sh check     核对文件、权限、密钥已填且两套不同、两份 .env 的管理地址，docker compose config 和 Caddyfile 能解析
 #   voice.sh health    本机健康检查：容器在跑、LiveKit 回 OK、端口在听、证书和信令转发可用、公网域名上管理接口不通
 #   voice.sh status    容器、资源占用、镜像摘要
 set -euo pipefail
@@ -19,6 +19,15 @@ spec() {
   case "$1" in
     prod) echo "df-voice.prismoworks.com 7880 7881 7882 443 df-prod" ;;
     dev) echo "df-voice-dev.prismoworks.com 17880 17881 17882 3478 df-dev" ;;
+  esac
+}
+
+# 服务端连管理接口的地址：正式服在 US-p0，走内网；测试服在上海、和这台机没有内网（SEN-C-558），
+# 走测试域名的 HTTPS，Caddy 只对它的公网出口转发管理接口（见 Caddyfile）。
+admin_url() {
+  case "$1" in
+    prod) echo "http://$PRIVATE_IP:$3" ;;
+    dev) echo "https://$2" ;;
   esac
 }
 
@@ -46,7 +55,7 @@ do_keys() {
     grep -qx "  $key: $secret" "$tmp" || { rm -f "$tmp"; die "$env.yaml.template 的 keys 下要正好是一行“__API_KEY__: __API_SECRET__”"; }
     chmod 600 "$tmp"; mv "$tmp" "$DIR/$env.yaml"
     tmp=$(mktemp "$DIR/private/.df-$env.env.XXXXXX")
-    printf '%s\n' "DF_LIVEKIT_URL=wss://$host" "DF_LIVEKIT_ADMIN_URL=http://$PRIVATE_IP:$port" \
+    printf '%s\n' "DF_LIVEKIT_URL=wss://$host" "DF_LIVEKIT_ADMIN_URL=$(admin_url "$env" "$host" "$port")" \
       "DF_LIVEKIT_API_KEY=$key" "DF_LIVEKIT_API_SECRET=$secret" "DF_VOICE_NAMESPACE=$ns" > "$tmp"
     chmod 600 "$tmp"; mv "$tmp" "$DIR/private/df-$env.env"
     say "$env：已写 $env.yaml 和 private/df-$env.env（密钥名 $key，密钥不打印）"
@@ -64,6 +73,9 @@ do_check() {
     local key; key=$(key_of "$DIR/$env.yaml")
     [ "$(printf '%s\n' "$key" | grep -c .)" = 1 ] || die "$env.yaml 的 keys 下要正好一对密钥"
     grep -qx "DF_LIVEKIT_API_KEY=$key" "$DIR/private/df-$env.env" || die "private/df-$env.env 的密钥名和 $env.yaml 不一致"
+    local host port admin; read -r host port _ <<< "$(spec "$env")"; admin=$(admin_url "$env" "$host" "$port")
+    grep -qxF "DF_LIVEKIT_ADMIN_URL=$admin" "$DIR/private/df-$env.env" ||
+      die "private/df-$env.env 的 DF_LIVEKIT_ADMIN_URL 要是 $admin（见 README“测试服接语音”）"
     keys="$keys $key"
   done
   # shellcheck disable=SC2086

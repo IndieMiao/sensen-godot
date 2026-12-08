@@ -232,6 +232,7 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 - `ops.sh check`：五项要么都不填，要么都填对（正式的 `wss://` 地址、内网 `http://10.x.x.x:端口` 管理地址、`df-prod`、32 位以上字母数字密钥），每项只写一行，不打印值。`.env` 里出现语音开关 `DF_VOICE`（不论值）就拒绝：开语音要另行批准，到时改 `ops.sh`。
 - `ops.sh voice-check`：用当前镜像起一个一次性 app 容器，拿这五项调一次 US-voice 的管理接口列房间，核对内网连通和密钥。只读，不重启 app。
 - 放好这五项不用重启 app；语音开关没开，服务端不发语音凭证。
+- 测试服（上海隔离测试服 SEN-C-38，部署目录 `/opt/sensen-journey-test`）和 US-voice 没有内网，经 HTTPS 连测试域名上的管理接口，`DF_LIVEKIT_ADMIN_URL` 是 `https://df-voice-dev.prismoworks.com`，US-voice 的 Caddy 只对测试服的公网出口放行。放密钥、连通核对和回滚见 [server/deploy/voice/README.md](../voice/README.md)“测试服接语音”（SEN-C-558）。
 
 ## 冒烟
 
