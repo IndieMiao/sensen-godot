@@ -101,7 +101,7 @@ We may act without warning when someone could get hurt or the law requires it. I
 
 ## 8. What you post
 
-You're responsible for the messages you send and the nickname you choose. You let us store, pass on and show them to other players as needed to run the game, and to keep players safe as described in our Privacy Policy. Messages between friends are kept for 30 days.
+You're responsible for the messages you send and the nickname you choose. You let us store, pass on and show them to other players as needed to run the game, and to keep players safe as described in our Privacy Policy (https://gensen.app/privacy-dynamic-farm). Messages between friends are kept for 30 days.
 
 ## 9. Coins and items
 
@@ -185,7 +185,7 @@ Gensen 是多人在线游戏，我们对不良内容和辱骂、骚扰行为零�
 
 ## 8. 你发的内容
 
-你发的消息和你取的昵称由你负责。你允许我们为运行游戏保存、转发这些内容并展示给其他玩家，也允许我们按隐私政策写的方式用它们保护玩家。好友之间的消息保存 30 天。
+你发的消息和你取的昵称由你负责。你允许我们为运行游戏保存、转发这些内容并展示给其他玩家，也允许我们按隐私政策（https://gensen.app/privacy-dynamic-farm）写的方式用它们保护玩家。好友之间的消息保存 30 天。
 
 ## 9. 金币和物品
 
