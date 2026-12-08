@@ -26,6 +26,10 @@ extends Control
 ## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
 ## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
 ## while the room is on top).
+## C-561: only while the friends show (ParcelFriends.shows(): signed in and the server's switch on, SEN-C-551) — else
+## the card and the rows are as before the friend icon (face, name, `···` with Block / Report), and an open Friends page
+## closes. A block that went through reads the friends again at once (the server drops the friendship and the
+## requests with it), so the Friends page and the dots follow without waiting for the poll (D-1388 figure 5).
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
@@ -159,9 +163,12 @@ func rows() -> Array:
 		var handle := str(members[id].get("player", ""))
 		out.append({"peer": int(id), "name": shown_name(members[id]), "handle": handle,
 			"friend": friends.relation(handle) if friends != null else "none",
-			"busy": friends != null and friends.pending(handle)})
+			"busy": friends != null and friends.pending(handle), "friend_icon": friends_shown()})
 	if members.has(me): out[0]["handle"] = str(members[me].get("player", ""))
 	return out
+
+## C-561: whether the friend icons show (the friends on for this player and this server).
+func friends_shown() -> bool: return friends != null and friends.shows()
 
 ## A member's name as their name tag writes it (OnlineCrowd.tag_text): their nickname, else `Traveller ab12`.
 static func shown_name(member: Dictionary) -> String:
@@ -203,7 +210,10 @@ func _friends_changed() -> void:
 	if is_instance_valid(people) and stack.drawer() == people: people.call("update_friends", rows())
 	if is_instance_valid(card):
 		var r := _row(card_peer)
-		if not r.is_empty(): card.call("set_friend", str(r.friend), bool(r.busy))
+		if not r.is_empty():
+			card.call("set_friend", str(r.friend), bool(r.busy))
+			card.call("set_friend_shown", bool(r.friend_icon))
+	if not friends_shown(): _close_friends_page()
 
 func _on_layer_closed(_layer: int, content: Control) -> void:
 	if content == people: people = null
@@ -258,6 +268,7 @@ func open_card(peer: int) -> void:
 	card = NameCard.new(str(r.name), str(r.get("handle", "")), str(r.get("friend", "none")))
 	card.theme = UiKit.theme()
 	card.call("set_friend", str(r.get("friend", "none")), bool(r.get("busy", false)))
+	card.call("set_friend_shown", bool(r.get("friend_icon", false)))
 	card_peer = peer
 	card.connect(&"friend_pressed", func(): press_friend(peer))
 	card.connect(&"more_pressed", func(): open_menu(peer, card.get("more")))
@@ -312,7 +323,7 @@ func _to_layer(p: Vector2) -> Vector2:
 ## The friend icon of `peer` (the card's or a drawer row's): by the relation the server gave.
 func press_friend(peer: int) -> void:
 	var r := _row(peer)
-	if r.is_empty() or bool(r.get("self", false)) or friends == null or bool(r.get("busy", false)): return
+	if r.is_empty() or bool(r.get("self", false)) or not friends_shown() or bool(r.get("busy", false)): return
 	var handle := str(r.get("handle", ""))
 	match str(r.get("friend", "none")):
 		"none": friends.add(peer, handle, str(r.name))
@@ -366,6 +377,7 @@ func close_menu() -> void:
 
 ## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it.
 func open_friends() -> void:
+	if not friends_shown(): return
 	_close_card()
 	close_menu()
 	if is_instance_valid(friends_page): return
@@ -413,7 +425,9 @@ func _block(peer: int, who: String, c: Control) -> void:
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(c) and stack.card() == c: stack.close_card()
-	if ok: toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+	if ok:
+		toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+		if friends != null: friends.refresh()   # C-561: the friendship and requests went with the block
 	else: toast.show_toast(FAILED, ToastLayer.Severity.ERROR)
 
 # ---------------------------------------------------------------- Report

@@ -23,6 +23,8 @@ extends Control
 ## wraps only past the screen's width less SPACE_PAGE each side), its top edge at a given y and below any of the given
 ## controls showing (the farm's guide bar). Info's disc is white with an ink "i"; the others keep their tone. Only the
 ## layers that ask for it change; durations and rules are the same.
+## C-561 (SEN-C-515 D-1388 5C): anchor_pill_foot() is the same pill with its bottom edge a given distance over the layer's
+## foot (a full-screen page without an input bar: the Friends page), so it covers nothing at the page's top.
 
 signal shown(text: String, severity: Severity)
 ## The toast's action (its text, e.g. "Open bag") was tapped; the toast closes.
@@ -77,6 +79,7 @@ var _anchor: WeakRef
 var _pill := false
 var _pill_top := 0.0
 var _pill_below: Array = []
+var _pill_foot := -1.0   # anchor_pill_foot: the pill's bottom edge this far over the layer's foot; -1: from the top
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _width := WIDTH
 
@@ -215,6 +218,7 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 ## meanwhile pushes it down.
 func anchor_pill(top: float, below: Array = []) -> void:
 	_pill = true
+	_pill_foot = -1.0
 	_pill_top = top
 	_pill_below = below.filter(func(c): return c is Control).map(func(c): return weakref(c))
 	_anchor = null
@@ -222,7 +226,17 @@ func anchor_pill(top: float, below: Array = []) -> void:
 	if _panel != null and _panel.visible: _render_look()
 	_place()
 
-## Whether anchor_pill() set this layer's look.
+## C-561: the pill (anchor_pill's look), centred, its bottom edge `foot` over the layer's bottom edge.
+func anchor_pill_foot(foot: float) -> void:
+	_pill = true
+	_pill_foot = maxf(foot, 0.0)
+	_pill_below = []
+	_anchor = null
+	_bottom_y = -1.0
+	if _panel != null and _panel.visible: _render_look()
+	_place()
+
+## Whether anchor_pill() or anchor_pill_foot() set this layer's look.
 func is_pill() -> bool: return _pill
 
 ## The pill's top edge, layer-local: `_pill_top`, or under the controls given showing there (their laid-out height:
@@ -443,7 +457,7 @@ func _place_pill() -> void:
 		h = maxf(UiTokens.SIZE_TOAST_MIN_H, ceilf(lines.y + pad_y))
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	_panel.size = Vector2(w, h)
-	_panel.position = Vector2(roundf((size.x - w) * 0.5), pill_top())
+	_panel.position = Vector2(roundf((size.x - w) * 0.5), size.y - _pill_foot - h if _pill_foot >= 0.0 else pill_top())
 
 func _on_panel_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:

@@ -18,6 +18,8 @@ extends Control
 ## C-524 (the owner's SEN-Q-835 R2; SEN-C-515 D-1388 figure 1B): signed in (`friends` in the view), one more row under the
 ## name: a white card row `Friends` with the unread capsule (requests received, and SEN-C-525's unread messages; 0 hides
 ## it) and ›, 52 high; a tap opens the Friends page (friends_pressed). Everything else on the page is as it was.
+## C-561: `friends.on` false (the server's friends switch off, SEN-C-551) keeps the row and its gap hidden — the page as
+## before C-524 — until set_friends_shown(true).
 ## Emits back_pressed, settings_pressed, edit_look_pressed, farm_pressed, friends_pressed.
 
 signal back_pressed
@@ -61,6 +63,7 @@ var name_label: Label
 var farm_card: Button
 var friends_row: Button
 var _friends_count: Control
+var _friends_gap: Control
 var edit_look_button: Button
 var toast: UiBarToast
 var _bar_fill: Panel
@@ -288,9 +291,10 @@ func _build_paper() -> PanelContainer:
 		line.name = "HomeLine"
 		col.add_child(line)
 	if view.has("friends"):
-		_gap(col, SECTION_GAP)
+		_friends_gap = _gap(col, SECTION_GAP)
 		friends_row = _friends_row(int(view.friends.get("count", 0)))
 		col.add_child(friends_row)
+		set_friends_shown(bool(view.friends.get("on", true)))
 	var home: Dictionary = view.get("home", {})
 	if not home.is_empty():
 		_section(col, "My farm")
@@ -408,14 +412,20 @@ func _friends_row(count: int) -> Button:
 func set_friends_count(n: int) -> void:
 	if is_instance_valid(_friends_count): _friends_count.set("value", n)
 
+## Whether the `Friends` row shows (C-561: hidden while the server has no friends).
+func set_friends_shown(on: bool) -> void:
+	if is_instance_valid(friends_row): friends_row.visible = on
+	if is_instance_valid(_friends_gap): _friends_gap.visible = on
+
 func friends_count_text() -> String:
 	return _friends_count.call("text") if is_instance_valid(_friends_count) and _friends_count.visible else ""
 
-func _gap(col: Control, h: float) -> void:
+func _gap(col: Control, h: float) -> Control:
 	var g := Control.new()
 	g.custom_minimum_size.y = h
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(g)
+	return g
 
 ## The paper starts at 300 and reaches at least the screen's foot; the content is as tall as both.
 func _layout_content(content: Control) -> void:

@@ -29,6 +29,8 @@ extends Control
 ## C-524 (the owner's SEN-Q-835 R1, R2; SEN-C-515 D-1388 1B–1E): signed in, the profile's `Friends` row (with the number
 ## of requests received, as ParcelFriends has it, kept up to date while the page shows) opens the Friends page
 ## (friends_page.gd) on top; its ‹ and Back come back to the profile. The friends' lines show on these pages' toast.
+## C-561: the row shows only while the friends show (ParcelFriends.shows(): the server's switch on, SEN-C-551); the
+## server saying it has none hides it and closes an open Friends page, quietly.
 ## C-211 (C-185 MS-21): opened with `fade` (over the parcel, from the HUD avatar) the pages fade in over the farm
 ## (`motion/duration/quick`, 160, standard) and fade out again on close (160, exit; `closed` comes at once, the pages go
 ## when faded). The same with 减少动效: MS-21 is a fade already.
@@ -187,7 +189,7 @@ func open_profile(look_saved := false) -> ParcelProfilePage:
 
 ## The Friends page over the profile (C-524, 1C); it reads the lists again as it opens.
 func open_friends() -> Control:
-	if friends == null: return null
+	if friends == null or not friends.shows(): return null
 	var page: Control = FriendsPage.new(friends, _safe_top(), _safe_bottom())
 	page.connect(&"closed", _close_friends.bind(page))
 	_push(page)
@@ -199,8 +201,12 @@ func _close_friends(page: Control) -> void:
 	if not pages.is_empty(): pages.back().show()
 
 func _friends_changed() -> void:
+	var on: bool = friends.shows()
 	for p in pages:
-		if p is ParcelProfilePage: (p as ParcelProfilePage).set_friends_count(friends.unread())
+		if p is ParcelProfilePage:
+			(p as ParcelProfilePage).set_friends_count(friends.unread())
+			(p as ParcelProfilePage).set_friends_shown(on)
+	if not on and top() is FriendsPage: _close_friends(top())
 
 func _go_home() -> void:
 	var go: Callable = home.get("pressed", Callable())
@@ -221,7 +227,7 @@ func profile_view() -> Dictionary:
 	var name := ""
 	if net != null and net.account.signed_in(): name = net.account.display_name
 	var shown := {"profile": {"name": name}}
-	if friends != null: shown["friends"] = {"count": friends.unread()}
+	if friends != null: shown["friends"] = {"count": friends.unread(), "on": friends.shows()}
 	if not home.is_empty():
 		shown["home"] = {"name": str(home.get("name", "")), "status": str(home.get("status", "")), "ready": bool(home.get("ready", false))}
 	return shown
