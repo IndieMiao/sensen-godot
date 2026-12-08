@@ -96,7 +96,8 @@ async function real() {
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config, parcelSafety: safetyStore,
-    chat: { mutes: chatMutes } });
+    // offensive_message 跟好友开关走（SEN-C-551）；关着的情况见 friends.test.ts
+    chat: { mutes: chatMutes }, parcelFriendsOn: true });
   return listen(app);
 }
 let network = 0;
