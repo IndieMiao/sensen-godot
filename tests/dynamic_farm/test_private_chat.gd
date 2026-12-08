@@ -393,7 +393,7 @@ func the_chat(f: Node) -> void:
 	page.send("ok")
 	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "MUTED", "until": until}))
 	await frames()
-	verify(page.strip.visible and not page.field.visible and page.strip_label.text == "You can't chat until %s" % load("res://modules/dynamic_farm/parcel_room_chat.gd").clock_text(until)
+	verify(page.strip.visible and not page.field.visible and page.strip_label.text == "You can't chat until %s" % load("res://modules/dynamic_farm/parcel_room_chat.gd").until_text(until, int(page.now_ms.call()))
 		and not page.send("x"), "MUTED: the grey strip `You can't chat until <time>`, nothing goes (3F)")
 	page.muted_until = -1
 	page._refresh_field()

@@ -414,7 +414,7 @@ func muted() -> bool:
 
 func muted_text() -> String:
 	if muted_until <= 0: return RoomChat.MUTED
-	return RoomChat.MUTED_UNTIL % RoomChat.clock_text(muted_until)
+	return RoomChat.MUTED_UNTIL % RoomChat.until_text(muted_until, int(now_ms.call()))   # SEN-C-568's three forms
 
 ## 3H: the friend is gone (removed or blocked the player, or the server said so): the strip, nothing more to send.
 func no_longer_friends() -> void:
@@ -788,7 +788,7 @@ func _process(_dt: float) -> void:
 	if wait != _wait:
 		_wait = wait
 		_refresh_send()
-	if muted_until != 0 and not muted(): _refresh_field()
+	if muted_until != 0 and not gone and (not muted() or strip_label.text != muted_text()): _refresh_field()   # over, or its day changed
 	var kb := keyboard_height() if field.has_focus() else 0.0
 	_place_bottom(maxf(safe_bottom, kb))
 	if loaded and more and not _loading and scroll.scroll_vertical <= 4 and scroll.get_v_scroll_bar().max_value > scroll.size.y:
