@@ -854,9 +854,14 @@ function coverHalf(grid: number[], half: HalfKey, value: number | null): number 
   const c = mine / HALF_CELLS;
   return c >= 0.8 ? 1 : c < 0.4 ? 0 : (c - 0.4) / 0.4;
 }
-/** 第 i 格的面积（三圈等宽：中心、中间、外圈一格是 1 : 3 : 5）；半边 6 个扇区合计 HALF_AREA。 */
-export const cellArea = (i: number): number => 2 * Math.floor(i / 12) + 1;
-export const HALF_AREA = 54;
+/**
+ * 判分的面团面（SEN-C-505 V-1790）：半径 FACE 以内。面团图浅色的面到半径约 0.95，外面一圈是面团边，客户端交的
+ * sauce_share 只数面上的取样点（pizza_work.gd 的 FACE）。
+ */
+export const FACE = 0.95;
+/** 三圈（等宽，外圈只算到 FACE）各自的面积，第 i 格是它那圈的 1/12。 */
+const RING_AREA = [1 / 9, 3 / 9, FACE * FACE - 4 / 9];
+export const cellArea = (i: number): number => RING_AREA[Math.floor(i / 12)] / 12;
 /** 每种酱各占每格多少：交了 sauce_share 用它（够 FULL_SHARE 算 1），没交按格值算整格。 */
 export function sauceShares(p: PizzaRules, pz: Pick<PizzaSubmission, 'sauce' | 'sauce_share'>): number[][] {
   return Object.keys(p.ingredients.sauces).map((_, k) => {
@@ -865,19 +870,20 @@ export function sauceShares(p: PizzaRules, pz: Pick<PizzaSubmission, 'sauce' | '
   });
 }
 /**
- * 酱一项（SEN-C-505，所有者拍板 SEN-Q-812 选 area_weighted）：每半边按实际面积算，每格按自身面积加权。
+ * 酱一项（SEN-C-505，所有者拍板 SEN-Q-812 选 area_weighted）：每半边按面团面上实际涂到的面积算，每格按自身面积加权。
  * 要这种酱：错的酱占半边 ≥ 0.2 得 0，否则得分就是要的酱占半边的面积；不要酱：涂到的面积 ≤ 0.1 得 1，≥ 0.4 得 0，中间线性。
  */
 function sauceHalf(shares: number[][], half: HalfKey, value: number | null): number {
-  let mine = 0, other = 0;
+  let mine = 0, other = 0, all = 0;
+  for (let i = 0; i < GRID_CELLS; i++) if (leftCell(i) === (half === 'L')) all += cellArea(i);
   shares.forEach((cells, k) => cells.forEach((s, i) => {
     if (leftCell(i) !== (half === 'L')) return;
     if (k + 1 === value) mine += s * cellArea(i);
     else other += s * cellArea(i);
   }));
-  if (value === null) return 1 - ramp(other / HALF_AREA, 0.1, 0.4);
-  if (other / HALF_AREA >= 0.2) return 0;
-  return clamp01(mine / HALF_AREA);
+  if (value === null) return 1 - ramp(other / all, 0.1, 0.4);
+  if (other / all >= 0.2) return 0;
+  return clamp01(mine / all);
 }
 export function sauceScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'sauce' | 'sauce_share'>): number {
   const codes = Object.keys(p.ingredients.sauces);

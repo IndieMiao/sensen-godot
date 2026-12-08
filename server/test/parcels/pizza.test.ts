@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { maxEnergy } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, MAX_COINS, parseFarmCommands, welcome, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
-import { bakeModel, bakeScore, bandIndex, cutDeviation, distinctCuts, emptyPizza, generateOrder, GRID_CELLS, leftCell, mirrored, openOf, orderDifficulty,
+import { bakeModel, bakeScore, bandIndex, cellArea, cutDeviation, distinctCuts, emptyPizza, FACE, generateOrder, GRID_CELLS, leftCell, mirrored, openOf, orderDifficulty,
   orderSig, ovenFor, patienceMs, pizzaName, pizzaOf, scorePizza, sliceScore, tierLines, toppingScore, type BakeRecord, type HalfKey, type HalfOrder,
   type Oven, type PizzaOrder, type PizzaRules, type PizzaState, type PizzaSubmission, type ShiftEntry } from '../../src/parcels/pizza.js';
 import { loadParcelRules, parseParcelRules, RULES_FILE, type ParcelRules } from '../../src/parcels/rules.js';
@@ -627,72 +627,85 @@ describe('scoring rules (plan §1.4, SEN-C-478)', () => {
     const o = order();
     const right = perfect(o);
     const sauceOf = (pz: Partial<PizzaSubmission>, x: PizzaOrder = o) => scorePizza(p, x, { ...right, ...pz }).parts.sauce!;
-    /** 客户端的取样（pizza_work.gd：[-1, 1]² 上 48 × 48 个点、三圈等宽 12 扇区）下，tomato 涂到 painted(x, y) 的点各占每格多少。 */
+    /** 客户端的取样（pizza_work.gd：[-1, 1]² 上 48 × 48 个点、三圈等宽 12 扇区，只数面团面 FACE 以内的点）。 */
+    const SAMPLES: { x: number; y: number; cell: number }[] = [];
+    for (let row = 0; row < 48; row++)
+      for (let col = 0; col < 48; col++) {
+        const x = -1 + ((col + 0.5) * 2) / 48, y = 1 - ((row + 0.5) * 2) / 48, r = Math.hypot(x, y);
+        if (r > FACE) continue;
+        const deg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+        SAMPLES.push({ x, y, cell: Math.min(2, Math.floor(r * 3)) * 12 + Math.min(11, Math.floor(deg / 30)) });
+      }
+    /** sauce `code` 涂在 painted(x, y) 的点上时，客户端交的 sauce_share。 */
     const shares = (painted: (x: number, y: number) => boolean, code = 1): number[][] => {
       const hit = Array<number>(GRID_CELLS).fill(0), all = Array<number>(GRID_CELLS).fill(0);
-      for (let row = 0; row < 48; row++)
-        for (let col = 0; col < 48; col++) {
-          const x = -1 + ((col + 0.5) * 2) / 48, y = 1 - ((row + 0.5) * 2) / 48, r = Math.hypot(x, y);
-          if (r > 1) continue;
-          const deg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
-          const c = Math.min(2, Math.floor(r * 3)) * 12 + Math.min(11, Math.floor(deg / 30));
-          all[c]++;
-          if (painted(x, y)) hit[c]++;
-        }
+      for (const s of SAMPLES) { all[s.cell]++; if (painted(s.x, s.y)) hit[s.cell]++; }
       const mine = hit.map((h, c) => Math.round((h / all[c]) * 1000) / 1000);
       return Object.keys(p.ingredients.sauces).map((_, k) => (k + 1 === code ? mine : Array<number>(GRID_CELLS).fill(0)));
     };
-    const disc = (radius: number) => shares((x, y) => Math.hypot(x, y) < radius);
+    /** 画面上的答案：面团面上涂到的点占两半各自的比例，两半平均。 */
+    const seen = (painted: (x: number, y: number) => boolean): number => {
+      const half = (left: boolean) => {
+        const on = SAMPLES.filter(s => leftCell(s.cell) === left);
+        return on.filter(s => painted(s.x, s.y)).length / on.length;
+      };
+      return (half(true) + half(false)) / 2;
+    };
+    const disc = (radius: number) => (x: number, y: number) => Math.hypot(x, y) < radius;
+    const FACE_AREA = FACE * FACE;
 
-    it('only the centre ring (1/9 of the pizza) is about 1/9, not a third', () => {
-      expect(sauceOf({ sauce_share: disc(1 / 3) })).toBeCloseTo(1 / 9, 1);
-      // 只交格值的客户端：中心一圈 12 格按面积也是 6 / 54。
-      expect(sauceOf({ sauce: right.sauce.map((v, i) => (i < 12 ? v : 0)) })).toBeCloseTo(6 / 54, 3);
+    it('only the centre ring (1/9 of the pizza, about 1/8 of its face) scores what is painted, not a third', () => {
+      expect(sauceOf({ sauce_share: shares(disc(1 / 3)) })).toBeCloseTo(seen(disc(1 / 3)), 1);
+      expect(sauceOf({ sauce_share: shares(disc(1 / 3)) })).toBeCloseTo(1 / 9 / FACE_AREA, 1);
+      // 只交格值的客户端：中心一圈 12 格按面积也是 (1/9) / FACE²。
+      expect(sauceOf({ sauce: right.sauce.map((v, i) => (i < 12 ? v : 0)) })).toBeCloseTo(1 / 9 / FACE_AREA, 3);
     });
 
-    it('about 2/3 of the area painted is about 0.67, wherever it is; all of it is 1', () => {
-      expect(sauceOf({ sauce_share: disc(Math.sqrt(2 / 3)) })).toBeCloseTo(2 / 3, 1);
-      // 外圈空着一圈（半径 0.8，约 64%）：不再因为外圈格子没过半就掉到 0.44。
-      expect(sauceOf({ sauce_share: disc(0.8) })).toBeCloseTo(0.64, 1);
-      // 一边从左往右涂到 2/3 的宽度附近（面积约 2/3）。
-      const band = shares((x) => x < 0.27);
-      const area = 2 / 3;
-      expect(Math.abs(sauceOf({ sauce_share: band }) - area)).toBeLessThan(0.03);
-      expect(sauceOf({ sauce_share: disc(2) })).toBe(1);
+    it('about 2/3 of the face painted is about 0.67, wherever it is; the face painted to its light edge is 1', () => {
+      const twoThirds = disc(Math.sqrt((2 / 3) * FACE_AREA));
+      expect(sauceOf({ sauce_share: shares(twoThirds) })).toBeCloseTo(2 / 3, 1);
+      for (const painted of [twoThirds, disc(0.8), disc(0.5), (x: number) => x < 0.27, (x: number, y: number) => x + y < 0.4])
+        expect(Math.abs(sauceOf({ sauce_share: shares(painted) }) - seen(painted))).toBeLessThan(0.03);
+      // V-1790：涂到浅色面团的边（面团边那一圈不涂）就是满分，刷过面团边也是。
+      expect(sauceOf({ sauce_share: shares(disc(FACE + 0.01)) })).toBe(1);
+      expect(sauceOf({ sauce_share: shares(disc(2)) })).toBe(1);
       expect(sauceOf({})).toBe(1);
       // 每格涂到九成算满：刷子边缘发虚不扣分。
-      expect(sauceOf({ sauce_share: disc(2).map(g => g.map(s => s && 0.9)) })).toBe(1);
-      expect(sauceOf({ sauce_share: disc(2).map(g => g.map(s => s && 0.8)) })).toBeCloseTo(0.8, 3);
+      expect(sauceOf({ sauce_share: shares(disc(2)).map(g => g.map(s => s && 0.9)) })).toBe(1);
+      expect(sauceOf({ sauce_share: shares(disc(2)).map(g => g.map(s => s && 0.8)) })).toBeCloseTo(0.8, 3);
     });
 
-    it('half the pizza is half the score; a whole half and its weights', () => {
+    it('half the pizza is half the score; the cells weigh by their rings\' areas on the face', () => {
       expect(sauceOf({ sauce_share: shares((x) => x < 0) })).toBeCloseTo(0.5, 2);
-      // 每半边 54 份：中心一格 1、中间 3、外圈 5。右半只涂外圈：(1 + 30 / 54) / 2。
+      expect([0, 12, 24].map(cellArea)).toEqual([1 / 9 / 12, 3 / 9 / 12, (FACE_AREA - 4 / 9) / 12]);
+      // 右半只涂外圈：(1 + 外圈 / 面) / 2。
       const ringed = right.sauce.map((v, i) => (leftCell(i) || i >= 24 ? v : 0));
-      expect(sauceOf({ sauce: ringed })).toBeCloseTo((1 + 30 / 54) / 2, 3);
+      expect(sauceOf({ sauce: ringed })).toBeCloseTo((1 + (FACE_AREA - 4 / 9) / FACE_AREA) / 2, 3);
     });
 
     it('the wrong sauce over ≥ 20% of a half is 0 for that half; "no sauce" is 1 up to 10% of the area, 0 from 40%', () => {
-      // 右半外圈 3 格白酱：15 / 54 ≈ 28%。
+      const outer = cellArea(24) / (FACE_AREA / 2);
+      // 右半外圈 3 格白酱（约 25%）：右边 0。
       let k = 0;
       const wrong = right.sauce.map((v, i) => (!leftCell(i) && i >= 24 && k++ < 3 ? 2 : v));
+      expect(3 * outer).toBeGreaterThan(0.2);
       expect(sauceOf({ sauce: wrong })).toBe(0.5);
-      // 右半外圈 2 格白酱：10 / 54 ≈ 19%，右半是 44 / 54。
+      // 右半外圈 2 格白酱（约 17%）：右半是剩下的番茄酱。
       k = 0;
       const some = right.sauce.map((v, i) => (!leftCell(i) && i >= 24 && k++ < 2 ? 2 : v));
-      expect(sauceOf({ sauce: some })).toBeCloseTo((1 + 44 / 54) / 2, 3);
+      expect(sauceOf({ sauce: some })).toBeCloseTo((1 + 1 - 2 * outer) / 2, 3);
       const none = order({ halves: { L: { ...o.halves.L, sauce: null }, R: { ...o.halves.R, sauce: null } } });
-      expect(sauceOf({ sauce_share: disc(0.3) }, none)).toBe(1);
-      expect(sauceOf({ sauce_share: disc(Math.sqrt(0.25)) }, none)).toBeCloseTo(0.5, 1);
-      expect(sauceOf({ sauce_share: disc(0.7) }, none)).toBe(0);
-      // 中心一圈 12 格在格值里只占 1/9 的面积：1 − (1/9 − 0.1) / 0.3（之前按格数是 1/3，0 分）。
-      expect(sauceOf({ sauce: right.sauce.map((v, i) => (i < 12 ? v : 0)) }, none)).toBeCloseTo(1 - (1 / 9 - 0.1) / 0.3, 3);
+      expect(sauceOf({ sauce_share: shares(disc(0.25)) }, none)).toBe(1);
+      expect(sauceOf({ sauce_share: shares(disc(0.5)) }, none)).toBeCloseTo(1 - (seen(disc(0.5)) - 0.1) / 0.3, 1);
+      expect(sauceOf({ sauce_share: shares(disc(0.7)) }, none)).toBe(0);
+      // 中心一圈 12 格在格值里只占面的 (1/9) / FACE²（之前按格数是 1/3，0 分）。
+      expect(sauceOf({ sauce: right.sauce.map((v, i) => (i < 12 ? v : 0)) }, none)).toBeCloseTo(1 - (1 / 9 / FACE_AREA - 0.1) / 0.3, 3);
     });
 
     it('a half and half: each half by its own sauce\'s share', () => {
       const split = order({ split: true, halves: { L: { ...o.halves.L, sauce: 'tomato' }, R: { ...o.halves.R, sauce: 'cream' } } });
       const two = [shares((x, y) => x < 0 && Math.hypot(x, y) < 0.8, 1)[0], shares((x) => x > 0, 2)[1]];
-      expect(scorePizza(p, split, { ...perfect(split), sauce_share: two }).parts.sauce).toBeCloseTo((0.64 + 1) / 2, 1);
+      expect(scorePizza(p, split, { ...perfect(split), sauce_share: two }).parts.sauce).toBeCloseTo((0.64 / FACE_AREA + 1) / 2, 1);
     });
   });
 

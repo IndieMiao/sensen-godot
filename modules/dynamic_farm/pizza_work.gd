@@ -28,6 +28,10 @@ const EDGE_X := 0.06
 ## a cell when at least half its samples are (the server's "一格有一半以上被涂到才算").
 const RASTER := 48
 const PAINTED := 0.5
+## The dough's face, in dough radii: the dough art (pizza_dough.gd) is light up to about 0.95 of its radius, its edge past
+## that. The sauce is scored on the face only (SEN-C-505 V-1790: painted to the light edge is painted all over); the
+## server's FACE.
+const FACE := 0.95
 ## Brush radii in dough radii (the dough is 1): the sauce ladle's spread and the cheese's.
 const SAUCE_BRUSH := 0.17
 const CHEESE_BRUSH := 0.15
@@ -213,7 +217,8 @@ func sauce_grid() -> Array:
 	return out
 
 ## SEN-C-505: what the server scores the sauce by (it weighs each cell by its area): per sauce code (1 …) the share of each
-## cell's samples painted with it, to 0.001; a sample painted with two counts for the stronger only.
+## cell's samples on the dough's face (within FACE) painted with it, to 0.001; a sample painted with two counts for the
+## stronger only.
 func sauce_shares() -> Array:
 	var n := RASTER * RASTER
 	var hit: Array = []
@@ -223,7 +228,7 @@ func sauce_shares() -> Array:
 	var cells := sample_cells()
 	for i in n:
 		var c := cells[i]
-		if c < 0: continue
+		if c < 0 or sample_point(i).length() > FACE: continue
 		all[c] += 1.0
 		var best := -1
 		for k in _sauces:

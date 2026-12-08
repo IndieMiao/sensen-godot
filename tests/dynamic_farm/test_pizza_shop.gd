@@ -75,14 +75,29 @@ func _brush(w: Work, kind: String, code: int, h: String) -> void:
 		y += 0.1
 
 ## SEN-C-505: what the server's sauce part makes of `shares` for half `h` wanting `code`: each cell's share (a share of
-## FULL_SHARE or more counts as the whole cell) weighed by the cell's area (rings 1 : 3 : 5), out of the half's 54.
+## FULL_SHARE or more counts as the whole cell) weighed by the cell's area on the dough's face (its ring's: 1/9, 3/9 and
+## FACE² − 4/9), out of the half's.
 func _area(shares: Array, code: int, h: String) -> float:
+	var ring := [1.0 / 9.0, 3.0 / 9.0, Work.FACE * Work.FACE - 4.0 / 9.0]
 	var sum := 0.0
+	var all := 0.0
 	for i in 36:
 		if Work.left_cell(i) != (h == "L"): continue
 		var s := float(shares[code - 1][i])
-		sum += (1.0 if s >= 0.9 else s) * (2 * (i / 12) + 1)
-	return sum / 54.0
+		sum += (1.0 if s >= 0.9 else s) * ring[i / 12]
+		all += ring[i / 12]
+	return sum / all
+
+## What the picture says: the share of half `h`'s face samples `painted(point)` takes.
+func _seen(painted: Callable, h: String) -> float:
+	var on := 0
+	var hit := 0
+	for i in Work.RASTER * Work.RASTER:
+		var p := Work.sample_point(i)
+		if p.length() > Work.FACE or (p.x < 0.0) != (h == "L"): continue
+		on += 1
+		if painted.call(p): hit += 1
+	return float(hit) / on
 
 ## A dough with tomato on every sample `painted(point)` says, straight into the raster.
 func _painted(painted: Callable) -> Work:
@@ -330,14 +345,37 @@ func _run() -> void:
 func _sauce_shares() -> void:
 	var bare := Work.new(2).sauce_shares()
 	_check(bare.size() == 2 and bare.all(func(g): return g.size() == 36 and g.all(func(v): return v == 0.0)), "a bare dough: no share")
-	var centre := _painted(func(p: Vector2): return p.length() < 1.0 / 3.0).sauce_shares()
-	_check(absf(_area(centre, 1, "L") - 1.0 / 9.0) < 0.02 and absf(_area(centre, 1, "R") - 1.0 / 9.0) < 0.02,
-		"only the centre ring painted: about 1/9 of each half (%.3f, %.3f)" % [_area(centre, 1, "L"), _area(centre, 1, "R")])
-	var most := _painted(func(p: Vector2): return p.length() < sqrt(2.0 / 3.0)).sauce_shares()
-	_check(absf(_area(most, 1, "L") - 2.0 / 3.0) < 0.03 and absf(_area(most, 1, "R") - 2.0 / 3.0) < 0.03,
-		"2/3 of the area painted, the rim bare: about 0.67 (%.3f, %.3f)" % [_area(most, 1, "L"), _area(most, 1, "R")])
-	var side := _painted(func(p: Vector2): return p.x < 0.27).sauce_shares()
-	_check(absf((_area(side, 1, "L") + _area(side, 1, "R")) / 2.0 - 2.0 / 3.0) < 0.03, "2/3 painted from one side: about 0.67 too")
+	var shapes := {"only the centre ring": func(p: Vector2): return p.length() < 1.0 / 3.0,
+		"2/3 of the face, its edge bare": func(p: Vector2): return p.length() < sqrt(2.0 / 3.0) * Work.FACE,
+		"a disc to 0.8": func(p: Vector2): return p.length() < 0.8,
+		"2/3 painted from one side": func(p: Vector2): return p.x < 0.27}
+	for what: String in shapes:
+		var sh := _painted(shapes[what]).sauce_shares()
+		var ok := true
+		for h in ["L", "R"]: ok = ok and absf(_area(sh, 1, h) - _seen(shapes[what], h)) < 0.03
+		_check(ok, "%s: the score is the share of the face painted (%.3f / %.3f, %.3f / %.3f)" % [what, _area(sh, 1, "L"),
+			_seen(shapes[what], "L"), _area(sh, 1, "R"), _seen(shapes[what], "R")])
+	var centre := _painted(shapes["only the centre ring"]).sauce_shares()
+	_check(absf(_area(centre, 1, "L") - 1.0 / 9.0 / (Work.FACE * Work.FACE)) < 0.02, "only the centre ring: about 1/9 of the pizza, not a third")
+	var face := _painted(func(p: Vector2): return p.length() < Work.FACE + 0.01).sauce_shares()
+	_check(_area(face, 1, "L") == 1.0 and _area(face, 1, "R") == 1.0, "V-1790: the face painted to its light edge, the dough's edge bare: the whole score")
+	# V-1790's strokes: rows across inside 0.78 and a ring along 0.83, none over the dough's edge.
+	var ringed := Work.new(2)
+	var y := -0.75
+	while y <= 0.76:
+		ringed.begin_stroke("sauce", 1)
+		var half_w := sqrt(0.78 * 0.78 - y * y)
+		var x := -half_w
+		while x <= half_w:
+			ringed.add_point(x, y); x += 0.05
+		ringed.end_stroke()
+		y += 0.15
+	ringed.begin_stroke("sauce", 1)
+	for k in 73: ringed.add_point(0.83 * cos(TAU * k / 72.0), 0.83 * sin(TAU * k / 72.0))
+	ringed.end_stroke()
+	var rs := ringed.sauce_shares()
+	_check(_area(rs, 1, "L") == 1.0 and _area(rs, 1, "R") == 1.0, "brushed up to the light edge, not over it: the whole score (%.3f, %.3f)"
+		% [_area(rs, 1, "L"), _area(rs, 1, "R")])
 	var w := Work.new(2)
 	_brush(w, "sauce", 1, "")
 	var full := w.sauce_shares()
