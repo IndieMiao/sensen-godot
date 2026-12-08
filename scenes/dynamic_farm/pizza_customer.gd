@@ -119,10 +119,16 @@ func show_look(look_seed: int) -> void:
 	_look = look_seed
 	_dress(SeededOutfit.config_for("pizza:%d" % look_seed))
 
+## C-500 (SEN-C-486 K12): each part drawn as it is (AvatarAssemblerDirect), not merged into one mesh. The merge reads
+## every part's surfaces back from the rendering device, and each read waits for the GPU to finish the frames queued
+## before it: on the tablet the next customer's walk-in, 7.35 s after a hand-over as the result card goes, stood still
+## for one 83–117 ms frame (the frames queued then carry the result card and its full-screen scrim; after a let go,
+## 50 ms at most). One figure in a stage of its own gains nothing from the merge (a draw call per part).
 func _dress(config: AvatarConfig) -> void:
 	var avatar := get_node_or_null("/root/Avatar")
 	if avatar == null or not avatar.has_method("create_rig"): return
 	rig = avatar.create_rig()
+	rig.assembler = AvatarAssemblerDirect.new()
 	for child in rig.get_children():
 		if child is RigActivity:
 			child.reduced_distance = 50.0
