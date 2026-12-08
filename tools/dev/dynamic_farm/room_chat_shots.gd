@@ -5,7 +5,10 @@ extends SceneTree
 ## device evidence (the Android run is the card's test item): no keyboard on the desktop, so 4C is drawn as the drawer
 ## stands with the keyboard 300 high (its keyboard hook).
 ##   godot --path <project> --resolution 360x780 --rendering-driver opengl3 --script res://tools/dev/dynamic_farm/room_chat_shots.gd -- <empty out dir>
-## Writes c530_4a_bar.png … c530_4e_muted.png and prints ROOM_CHAT_SHOTS lines.
+## Writes c530_4a_bar.png … c530_4e_muted.png and prints ROOM_CHAT_SHOTS lines. C-572 adds c572_bubble_edge.png: Mia
+## standing where her name is nearest the screen's top right corner, under the top bar, and saying a long line (the
+## bubble kept on the screen under the bar), and c572_bubble_right.png: her name by the right edge lower down (the bubble
+## in from the edge, its tail still over her).
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const PARCEL := "p-3512001"
@@ -29,6 +32,8 @@ var pier: Node3D
 var room: Room
 var tick := 0
 var msg := 100
+## C-572: Mia's spot when set (else beside the player).
+var mia_at := Vector3.INF
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -135,6 +140,26 @@ func _run() -> void:
 	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "NOT_IN_ROOM"}))
 	await _frames(10)
 	_shot("c530_3e_too_fast.png")
+	pier.chat.drawer.close.pressed.emit()
+	await _frames(20)
+	# C-572: a bubble by the screen's top right corner.
+	mia_at = _corner_spot()
+	await _frames(30)
+	_said(2, "the water looks calm today, good for trout and carp")
+	await _frames(20)
+	var tag: Control = pier.player_tags.tag(2)
+	var b: Control = pier.chat.bubble(2)
+	print("ROOM_CHAT_SHOTS edge tag=%s bubble=%s bounds=%s top_bar=%s" % [tag.get_rect() if tag else null, b.get_rect() if b else null,
+		pier.chat.bubble_bounds() if pier.chat.has_method("bubble_bounds") else "-", pier._top.get_global_rect()])
+	_shot("c572_bubble_edge.png")
+	mia_at = _corner_spot(140.0)
+	await _frames(30)
+	_said(2, "anyone selling bait? I'll trade carp")
+	await _frames(20)
+	tag = pier.player_tags.tag(2)
+	b = pier.chat.bubble(2)
+	print("ROOM_CHAT_SHOTS right tag=%s bubble=%s" % [tag.get_rect() if tag else null, b.get_rect() if b else null])
+	_shot("c572_bubble_right.png")
 	pier.queue_free()
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 	DirAccess.remove_absolute(DIR)
@@ -152,7 +177,7 @@ func _frames(n: int) -> void:
 	for i in n:
 		tick += 1
 		var me: Vector3 = pier.actor.position
-		var mia: Vector3 = pier.walkable_point(me + Vector3(1.3, 0, -0.6))
+		var mia: Vector3 = mia_at if mia_at.is_finite() else pier.walkable_point(me + Vector3(1.3, 0, -0.6))
 		var sun: Vector3 = pier.walkable_point(me + Vector3(-1.4, 0, -0.9))
 		var b := PackedByteArray()
 		b.resize(P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * 3)
@@ -171,6 +196,25 @@ func _frames(n: int) -> void:
 			b.encode_u32(at + 20, tick)
 		room._frame(b)
 		await process_frame
+
+## The walkable spot whose name tag would sit nearest the screen's top right corner (on the screen, its head lower than
+## `low`).
+func _corner_spot(low := 0.0) -> Vector3:
+	var view: Vector2 = pier.chat.size
+	var me: Vector3 = pier.actor.position
+	var best := me
+	var score := -INF
+	for dx in range(-24, 25, 2):
+		for dz in range(-24, 25, 2):
+			var p: Vector3 = pier.walkable_point(me + Vector3(dx, 0, dz))
+			if pier.cam.is_position_behind(p): continue
+			var at: Vector2 = pier.cam.unproject_position(p + Vector3(0, 1.9, 0))
+			if at.x < 0.0 or at.x > view.x - 4.0 or at.y < low or at.y > view.y * 0.5: continue
+			var sc := at.x - at.y * 1.5
+			if sc > score:
+				score = sc
+				best = p
+	return best
 
 func _shot(name: String) -> void:
 	if out == "" or DisplayServer.get_name() == "headless":

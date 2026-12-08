@@ -13,6 +13,7 @@ extends UiDrawer
 ## rises to under the HUD's second row (the chat's top_limit) and its foot to the keyboard's top, the latest lines still
 ## in view. A long press (LONG_PRESS_MS) on another's line outlines it (2 `action/primary`) and opens a small white menu
 ## beside it with `Report` only (4D); a tap off it closes it. Nothing typed is kept when the drawer goes.
+## C-572 (C-530's V-2011, the drawer open in a busy room): refresh() keeps a sent line's row without comparing it again.
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const CLOCK_ICON := preload("res://assets/ui/icons/lucide/clock-3.svg")
@@ -209,11 +210,13 @@ func refresh() -> void:
 	var keys := all.map(func(l): return int(l.key))
 	var at_end := scroll.get_v_scroll_bar().value >= scroll.get_v_scroll_bar().max_value - scroll.size.y - 4.0
 	# Rows are kept while their line is as it was (a busy room adds a line every second or two: only that one is built).
+	# A sent line never changes again, so its row is kept without comparing (C-572: 100 looks a line in a busy room).
 	var kept := {}
 	for l in all:
 		var key := int(l.key)
 		var row: Control = _rows.get(key)
-		if row != null and row.get_meta(&"look", "") == _look(l): kept[key] = row
+		if row == null: continue
+		if (l.state == "sent" and row.get_meta(&"sent", false)) or row.get_meta(&"look", "") == _look(l): kept[key] = row
 	if not menu.is_empty() and not kept.has(int(menu.key)): close_menu()
 	for key in _rows:
 		if not kept.has(key):
@@ -294,6 +297,7 @@ func _line_row(l: Dictionary) -> Control:
 	elif not mine and int(l.msg) > 0:
 		bubble.gui_input.connect(func(e: InputEvent): _press_input(e, key, bubble))
 	row.set_meta(&"look", _look(l))
+	row.set_meta(&"sent", str(l.state) == "sent" and int(l.msg) > 0)
 	return row
 
 ## What a line's row shows (its row is built again when this changes).

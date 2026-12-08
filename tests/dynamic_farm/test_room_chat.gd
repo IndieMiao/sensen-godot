@@ -22,6 +22,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##                  switch off, SCHEMA), sends harassment instead;
 ##   block / layers a Block hides the person's lines; a new layer clears them, a reconnect to the same one keeps them; a
 ##                  dropped connection hides the bar; a page over the pier closes it all.
+## C-572 (C-530's V-1988 / V-2011): the latest line's foot 6 over the pill (4A); a bubble kept whole under the top bar
+##   and in from the sides, its tail under the speaker; the drawer's `Slow down · try again in 10s` on one line at 360
+##   wide; the bar's lines not rebuilt under the drawer, rebuilt as it closes; a long line cut with … to the bar's width.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -65,7 +68,7 @@ func _run() -> void:
 	age_record = OS.get_user_data_dir().path_join("c530_age_%d.json" % OS.get_process_id())
 	AgeGate.record_path = age_record
 	root.size = Vector2i(root.get_visible_rect().size)
-	_unit_checks()
+	await _unit_checks()
 	await _api_checks()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
@@ -111,11 +114,50 @@ func _unit_checks() -> void:
 	_check(not o.say_line("hi", 8), "not joined: nothing said")
 	o.free()
 	_check(Chat.clock_text(0).length() == 5 and Chat.clock_text(0)[2] == ":", "the muted time is the phone's HH:MM: %s" % Chat.clock_text(0))
+	# C-572: a long line cut by halving keeps the longest start that fits with the …
+	var font := UiKit.font(&"bold")
+	var words := "the water looks calm today, good for trout and carp ".repeat(4)
+	var cut: String = Chat._cut(words, font, 12, 150.0)
+	var one_more := words.substr(0, cut.length()).strip_edges(false, true)
+	_check(cut.ends_with("…") and font.get_string_size(cut, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x <= 150.0
+		and words.begins_with(cut.trim_suffix("…"))
+		and font.get_string_size(words.substr(0, one_more.length() + 1) + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > 150.0,
+		"a long line is cut with … to the width, as long as fits: %s" % cut)
+	_check(Chat._cut("short", font, 12, 150.0) == "short" and Chat._cut("abcdef", font, 12, 1.0) == "a…", "a short line whole; nothing fits: one letter and …")
+	await _bubble_checks()
 	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
 	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
 	_check(ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000) == "12:08", "today's line: its time (%s)" % ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000))
 	_check(ReportDrawer.time_text(noon - 86400000, noon) == "Yesterday" and ReportDrawer.time_text(noon - 6 * 86400000, noon) == "Dec 2",
 		"yesterday's: `Yesterday`; older: `Dec 2`")
+
+## C-572 (V-1988 S1): a bubble near the screen's top or right stays whole under the top bar and in from the edges, its tail
+## still under the speaker; pushed down past a head under the top bar, no tail; in the open, as before.
+func _bubble_checks() -> void:
+	var b: Control = Chat.Bubble.new("the water looks calm today")
+	root.add_child(b)
+	var room := Rect2(12, 92, 336, 520)
+	b.place(Vector2(180, 400), room)
+	_check(absf(b.position.x + b.size.x * 0.5 - 180.0) <= 0.5 and is_equal_approx(b.position.y + b.size.y + 6.0, 400.0)
+		and absf(b.tail_x - b.size.x * 0.5) <= 0.5, "in the open: centred over the speaker, the tail in its middle (%s)" % b.get_rect())
+	b.place(Vector2(352, 300), room)
+	_check(room.encloses(b.get_rect()) and is_equal_approx(b.get_rect().end.x, room.end.x) and b.tail_x > b.size.x * 0.5
+		and b.tail_x <= b.size.x - 12.0 - 6.0, "by the right edge: inside, the tail moved toward the speaker (%s, tail %s)" % [b.get_rect(), b.tail_x])
+	b.place(Vector2(40, 110), room)
+	_check(room.encloses(b.get_rect()) and is_equal_approx(b.position.y, 92.0) and b.tail_x < 0.0,
+		"a head under the top bar: the bubble under it, inside, no tail (%s)" % b.get_rect())
+	b.place(Vector2(5, 96 + b.size.y + 6.0), room)
+	_check(room.encloses(b.get_rect()) and is_equal_approx(b.tail_x, 18.0), "by the left edge: the tail clear of the corner (%s)" % b.tail_x)
+	b.free()
+	# a line that wraps shows its two lines (Godot's Label left the second blank at C12B's -1 line spacing), a third cut
+	for t in ["anyone selling bait? I'll trade carp", "the water looks calm today, good for trout and carp and more words again"]:
+		b = Chat.Bubble.new(t)
+		b.theme = UiKit.theme()
+		root.add_child(b)
+		b.place(Vector2(180, 400), room)
+		await process_frame
+		_check(b.label.get_visible_line_count() == 2 and b.label.get_line_count() >= 2, "a wrapped line shows two lines (%d of %d)" % [b.label.get_visible_line_count(), b.label.get_line_count()])
+		b.free()
 
 ## The safety API: messages go with a report; offensive_message refused as SCHEMA goes again as harassment.
 func _api_checks() -> void:
@@ -204,6 +246,10 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 		"each line: the name then the words, never read as markup: %s / %s" % [first, last])
 	_check(shown.all(func(c: Control) -> bool: return c.mouse_filter == Control.MOUSE_FILTER_IGNORE and is_equal_approx(c.get_combined_minimum_size().y, 24.0)),
 		"lines 24 high and take no touch")
+	var foot_3: float = chat.bar.position.y + chat.bar_lines.position.y + (shown[2] as Control).get_rect().end.y
+	var foot_2: float = chat.bar.position.y + chat.bar_lines.position.y + (shown[1] as Control).get_rect().end.y
+	_check(is_equal_approx(chat.pill_rect().position.y - foot_3, 6.0) and is_equal_approx((shown[2] as Control).position.y - (shown[1] as Control).position.y, 28.0),
+		"4A: the latest line's foot 6 over the pill, the lines 28 apart (gap %s, %s)" % [chat.pill_rect().position.y - foot_3, foot_3 - foot_2])
 	await _until(func() -> bool: return chat.bar_lines.modulate.a > 0.99, 1.0)
 	_check(chat.bar_lines.modulate.a > 0.99, "a line in: the lines shown")
 	var bubble: Control = chat.bubble(3)
@@ -211,6 +257,10 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 	var tag: Control = pier.player_tags.tag(3)
 	_check(bubble != null and bubble.visible and tag != null and absf(bubble.position.y + bubble.size.y + 6.0 - (tag.position.y - 6.0)) < 1.5,
 		"the line rises over its speaker's name tag (%s over %s)" % [bubble.get_rect() if bubble else null, tag.get_rect() if tag else null])
+	var bounds: Rect2 = chat.bubble_bounds()
+	_check(is_equal_approx(bounds.position.y, chat.top_limit) and chat.top_limit >= pier._top.get_global_rect().end.y and is_equal_approx(bounds.position.x, 12.0)
+		and is_equal_approx(bounds.end.x, chat.size.x - 12.0) and bounds.encloses(bubble.get_rect()),
+		"bubbles stand under the top bar (%s), 12 in from the sides: %s in %s" % [pier._top.get_global_rect().end.y, bubble.get_rect(), bounds])
 	# 8 s after the last line the lines fade to the pill alone; the bubble goes after 4 s.
 	var real: Callable = chat.ticks_ms
 	var later := Time.get_ticks_msec() + 9000
@@ -295,8 +345,11 @@ func _sending(pier: Node3D, room: RoomStub) -> void:
 	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 500, "text": "is the post busy?", "at": 1})
 	await _frames(2)
 	_check(chat.lines.back().state == "sent" and chat.lines.filter(func(l): return l.mine).size() == 1, "the server's said: sent, one line")
-	var last: Control = chat.bar_lines.get_children().back()
+	_check(chat._bar_stale and (chat.bar_lines.get_children().back().get_node("Text") as RichTextLabel).get_parsed_text() != "You is the post busy?",
+		"under the drawer the bar's lines wait (C-572)")
+	var last: Control = chat._bar_line(chat.lines.back())
 	_check((last.get_node("Text") as RichTextLabel).get_parsed_text() == "You is the post busy?", "the bar names the player `You`")
+	last.free()
 	await _until(func() -> bool: return chat.bubble(-1) != null and chat.bubble(-1).visible, 1.0)
 	_check(chat.bubble(-1) != null and chat.bubble(-1).visible, "the player's own line over their head")
 	# not in the room any more: Not sent, a tap sends it again
@@ -365,6 +418,19 @@ func _refusals(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 		_check(chat.lines.size() == count and d.field.text == "buy gold at example dot com" and chat.toast.current_text() == c[2],
 			"%s: no line, the words kept, `%s` (%s)" % [c[0], c[2], chat.toast.current_text()])
 	_check(chat.waiting_s() == 3 and not d.send_key.armed and d.send_key.wait == 3, "TOO_FAST: the send key counts down 3")
+	# C-572 (V-1988 S5): on a 360 wide phone the sentence keeps one line, the card wider than R1's 232, inside the screen.
+	chat.send_ready_at = 0
+	d.field.text = "buy gold at example dot com"
+	d.field.text_changed.emit(d.field.text)
+	d.send_key.pressed.emit()
+	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TOO_FAST", "retry_after": 10})
+	await _frames(3)
+	var card: Control = chat.toast.label().get_parent().get_parent().get_parent()
+	_check(chat.toast.current_text() == "Slow down · try again in 10s" and chat.toast.label().get_line_count() == 1
+		and card.size.x > ToastLayer.WIDTH and card.get_global_rect().end.x <= chat.size.x - UiTokens.SPACE_PAGE + 0.5,
+		"`Slow down · try again in 10s` on one line at %d wide (%s)" % [int(chat.size.x), card.get_global_rect()])
+	chat.send_ready_at = int(chat.ticks_ms.call()) + 3000
+	await _frames(2)
 	chat.send_ready_at = 0
 	await _frames(2)
 	_check(d.send_key.armed, "the wait over: the key on again")
@@ -429,6 +495,11 @@ func _block_and_layers(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	var chat: Control = pier.chat
 	chat.drawer.close.pressed.emit()
 	await _frames(2)
+	var sent_lines: Array = chat.lines.filter(func(l): return l.state == "sent")
+	var bar_last: Control = chat.bar_lines.get_children().back()
+	_check(not chat._bar_stale and chat.bar_lines.get_child_count() == 3
+		and (bar_last.get_node("Text") as RichTextLabel).get_parsed_text().ends_with(str(sent_lines.back().text)),
+		"the drawer closed: the bar's lines rebuilt with the latest (%s)" % (bar_last.get_node("Text") as RichTextLabel).get_parsed_text())
 	pier.safety.confirm_block(3)
 	await _frames(2)
 	pier.safety._confirm.move_pressed.emit()
