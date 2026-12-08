@@ -41,6 +41,7 @@ import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js
 import { partsBoughtOf } from '../parcels/wardrobe.js';
 import type { Analytics } from '../analytics/mixpanel.js';
 import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
+import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
 import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
@@ -120,6 +121,12 @@ export interface AppDeps {
    * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
    */
   parcelVisits?: VisitStore;
+  /**
+   * Friends in the dynamic farm (SEN-C-522): requests from a room, accepted ones only; PgFriendStore on the server. Absent with
+   * parcelOnline set, an in-memory store keeps them for this process only. Limits default to DEFAULT_FRIEND_LIMITS.
+   */
+  parcelFriends?: FriendStore;
+  parcelFriendLimits?: Partial<FriendLimits>;
 }
 
 interface Regions {
@@ -451,6 +458,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelSafety: ParcelSafety | null = null;
   // C-390: farm visits, a room per parcel (df-farm:…) and a read-only view; the "allow visits" setting.
   let parcelVisits: ParcelVisits | null = null;
+  // SEN-C-522: friends (a request from the room, the other accepts); a Block ends the friendship.
+  let parcelFriends: ParcelFriends | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
@@ -458,6 +467,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     parcelSafety.seen = (id, name) => seen.set(id, name);
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
+    const safetyStore = parcelSafety.store;
+    parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
+      { safety: parcelSafety, now: deps.now, ...(deps.parcelFriendLimits ? { limits: deps.parcelFriendLimits } : {}) });
     parcelOnline = registerParcelOnline(app, {
       // SEN-C-509: the pack parts a player bought (SEN-C-507's parts_bought) are taken from them in the rooms; others' are not.
       config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile, undefined, true),
@@ -466,8 +478,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
       safety: parcelSafety!,
       ...(parcelVisits ? { visits: parcelVisits } : {}),
+      friends: parcelFriends,
     });
     registerParcelSafety(app, parcelSafety, accountAuth);
+    registerParcelFriends(app, parcelFriends, accountAuth);
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });
   }
 
@@ -481,6 +495,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
       await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
+      await parcelFriends?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
     renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },
