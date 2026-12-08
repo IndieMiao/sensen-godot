@@ -3,12 +3,16 @@
  *
  * 申请制：在房间里点别人发申请（`peer` 是房间里的编号，对方要在同一房间而且看得见，同 C-330 的屏蔽），对方同意才算好友。
  * 双方互相申请时，第二个申请直接算同意。好友一对存两行（每个方向一行），在同一个事务里写、删。
- * 申请可以同意、拒绝（拒绝后 FRIEND_LIMITS.decline_ms 内这个人再申请，对方看不到）、撤回；好友可以删。
- * 申请 FRIEND_LIMITS.request_ttl_ms 没处理由服务端定时删除（schedulePurge）。
+ * 申请可以同意、拒绝、撤回；好友可以删。
+ * 拒绝（SEN-C-564，按设计稿 SEN-C-515）：不通知发的人。申请对拒绝的人立即消失，对发的人仍是“已申请”（存成 hidden，
+ * declined_until = 拒绝时刻 + FriendLimits.declineMs，默认 7 天，PARCEL_FRIEND_DECLINED_DAYS 可改），到期后才删掉；
+ * 期间同一人再申请仍回“已发出”、不新建，这条仍计入发出的待处理上限。到期后（定时清理还没跑也一样）可以重新发，对方看得到。
+ * 拒绝记录同样到期：期间发的人撤回再申请，新申请也存成 hidden、同一时刻到期。拒绝的人自己反过来申请时两人直接成好友。
+ * 其它申请 FRIEND_LIMITS.request_ttl_ms 没处理由服务端定时删除（scheduleFriendPurge）。
  *
  * 和屏蔽联动（safety.ts）：任一方屏蔽另一方时，在加屏蔽的同一个事务里删掉两人的好友关系、两个方向的申请和拒绝记录
  * （unlinkFriends）。两人之间有屏蔽时发的申请照样回“已发出”、发的人的“发出的申请”里也有，但存成 hidden：对方永远看不到，
- * 也同意不了，看不出被屏蔽了。7 天内被拒绝过的人再申请也存成 hidden，看不出被拒绝了。解除屏蔽不恢复好友。
+ * 也同意不了，看不出被屏蔽了。被拒绝的申请和拒绝期内再发的申请同样存成 hidden，看不出被拒绝了。解除屏蔽不恢复好友。
  * 上限（可配，FriendLimits）：好友数、发出的待处理申请数、每人每天发出的申请数；超过时回明确的错误码。
  * 删号：好友、申请、拒绝记录和每天的计数随 players 级联删除（内存实现由 forget 删）。
  * 进房选层（OutpostRooms 的 together）：先找有好友、又没满的层。好友表在握手时读进内存（load）。
@@ -23,7 +27,7 @@ import type { ParcelSafety } from './safety.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 默认值（方案 SEN-C-514 第 2.1 节，PM 在 SEN-C-522#12 确认）：前三项用环境变量改（friendLimitsFromEnv）。 */
+/** 默认值（方案 SEN-C-514 第 2.1 节，PM 在 SEN-C-522#12 确认）：前四项用环境变量改（friendLimitsFromEnv）。 */
 export const FRIEND_LIMITS = {
   /** 每人最多几个好友。 */
   max_friends: 200,
@@ -31,7 +35,7 @@ export const FRIEND_LIMITS = {
   max_pending: 50,
   /** 每人每 24 小时最多发几个申请（从这一窗口的第一个申请算起）。 */
   per_day: 20,
-  /** 拒绝后这么久里同一人再申请，对方看不到。 */
+  /** 被拒绝的申请对发的人保留这么久（仍显示已申请），这期间同一人撤回再申请，对方也看不到。 */
   decline_ms: 7 * DAY,
   /** 申请这么久没处理就删掉。 */
   request_ttl_ms: 30 * DAY,
@@ -55,7 +59,7 @@ export interface FriendView {
   friends: { id: string; since: number }[];
   /** 收到的申请（不含 hidden）。 */
   incoming: { id: string; at: number }[];
-  /** 发出的申请（含 hidden：发的人看起来和普通申请一样）。 */
+  /** 发出的申请（含 hidden 和被拒绝、还没到期的：发的人看起来和普通申请一样）。 */
   outgoing: { id: string; at: number }[];
 }
 
@@ -63,16 +67,17 @@ export interface FriendStore {
   request(from: string, to: string, now: number, limits: FriendLimits): Promise<RequestOutcome>;
   /** player 同意 from 的申请。 */
   accept(player: string, from: string, now: number, limits: FriendLimits): Promise<AcceptOutcome>;
-  /** player 拒绝 from 的申请（hidden 的不算）；返回有没有这个申请。 */
+  /** player 拒绝 from 的申请（hidden 的不算）：对 player 消失，对 from 保留到 now + declineMs；返回有没有这个申请。 */
   decline(player: string, from: string, now: number, limits: FriendLimits): Promise<boolean>;
   /** player 撤回发给 to 的申请；返回有没有。 */
   cancel(player: string, to: string): Promise<boolean>;
   /** 删好友（两行一起删）；返回删前是不是好友。 */
   remove(player: string, friend: string): Promise<boolean>;
-  /** 好友、收到的、发出的申请，各按时间先后。 */
-  view(player: string): Promise<FriendView>;
+  /** 好友、收到的、发出的申请，各按时间先后；被拒绝、到 now 已到期的申请不算。 */
+  view(player: string, now: number): Promise<FriendView>;
   friendIds(player: string): Promise<string[]>;
-  /** 删掉过期的申请（created_at 不晚于 now − requestTtlMs）、到期的拒绝记录和用完的每天计数；返回删掉的申请数。 */
+  /** 删掉过期的申请（没被拒绝、created_at 不晚于 now − requestTtlMs；或 declined_until 不晚于 now）、到期的拒绝记录和用完的每天计数；
+   * 返回删掉的申请数。 */
   purge(now: number, limits: FriendLimits): Promise<number>;
   /** 屏蔽时删掉两人之间的好友、申请、拒绝记录（内存实现用；PostgreSQL 在加屏蔽的同一个事务里删，见 unlinkFriends）。 */
   unlinkPair?(a: string, b: string): Promise<void>;
@@ -80,7 +85,10 @@ export interface FriendStore {
   forgetPlayer?(player: string): Promise<void>;
 }
 
-interface MemoryRequest { from: string; to: string; hidden: boolean; created_at: number }
+/** declined_until：被拒绝（或拒绝期内再发）的申请到这一刻删掉；null 按 requestTtlMs。 */
+interface MemoryRequest { from: string; to: string; hidden: boolean; created_at: number; declined_until: number | null }
+/** 被拒绝的申请到期了没有（到期后定时清理还没跑，也当作没有这条申请）。 */
+const lapsed = (declinedUntil: number | null, now: number) => declinedUntil !== null && declinedUntil <= now;
 
 export class MemoryFriendStore implements FriendStore {
   readonly friends = new Map<string, Map<string, number>>();   // player → friend → since
@@ -106,21 +114,24 @@ export class MemoryFriendStore implements FriendStore {
 
   async request(from: string, to: string, now: number, limits: FriendLimits): Promise<RequestOutcome> {
     if (this.isFriend(from, to)) return 'friends';
+    const live = (key: string) => { const r = this.requests.get(key); return !!r && !lapsed(r.declined_until, now); };
+    if (!live(`${from}>${to}`)) this.requests.delete(`${from}>${to}`);   // 被拒绝、已到期（定时清理还没跑）：按没有申请处理
     if (this.requests.has(`${from}>${to}`)) return 'requested';
     const blocked = await this.blocked(from, to);
-    if (!blocked && this.requests.has(`${to}>${from}`)) {
+    if (!blocked && live(`${to}>${from}`)) {
       if (this.count(from) >= limits.maxFriends) return 'limit';
       if (this.count(to) >= limits.maxFriends) return 'peer_limit';
       this.befriend(from, to, now);
       return 'friends';
     }
     if (this.count(from) >= limits.maxFriends) return 'limit';
-    if ([...this.requests.values()].filter(r => r.from === from).length >= limits.maxPending) return 'pending_limit';
+    if ([...this.requests.values()].filter(r => r.from === from && !lapsed(r.declined_until, now)).length >= limits.maxPending) return 'pending_limit';
     const q = this.quota.get(from);
     const window = q && now - q.window_start < DAY ? q : { window_start: now, sent: 0 };
     if (window.sent >= limits.perDay) return 'daily_limit';
-    const declined = (this.declines.get(`${from}>${to}`) ?? 0) > now;
-    this.requests.set(`${from}>${to}`, { from, to, hidden: blocked || declined, created_at: now });
+    const until = this.declines.get(`${from}>${to}`) ?? 0;
+    const declined = until > now;
+    this.requests.set(`${from}>${to}`, { from, to, hidden: blocked || declined, created_at: now, declined_until: declined ? until : null });
     this.quota.set(from, { window_start: window.window_start, sent: window.sent + 1 });
     return 'requested';
   }
@@ -135,8 +146,9 @@ export class MemoryFriendStore implements FriendStore {
   async decline(player: string, from: string, now: number, limits: FriendLimits) {
     const r = this.requests.get(`${from}>${player}`);
     if (!r || r.hidden) return false;
-    this.requests.delete(`${from}>${player}`);
-    this.declines.set(`${from}>${player}`, now + limits.declineMs);
+    const until = now + limits.declineMs;
+    this.requests.set(`${from}>${player}`, { ...r, hidden: true, declined_until: until });
+    this.declines.set(`${from}>${player}`, until);
     return true;
   }
   async cancel(player: string, to: string) { return this.requests.delete(`${player}>${to}`); }
@@ -149,9 +161,9 @@ export class MemoryFriendStore implements FriendStore {
     }
     return had;
   }
-  async view(player: string): Promise<FriendView> {
+  async view(player: string, now: number): Promise<FriendView> {
     const byTime = <T extends { id: string }>(key: (x: T) => number) => (a: T, b: T) => key(a) - key(b) || a.id.localeCompare(b.id);
-    const requests = [...this.requests.values()];
+    const requests = [...this.requests.values()].filter(r => !lapsed(r.declined_until, now));
     return {
       friends: [...this.friends.get(player)?.entries() ?? []].map(([id, since]) => ({ id, since })).sort(byTime(x => x.since)),
       incoming: requests.filter(r => r.to === player && !r.hidden).map(r => ({ id: r.from, at: r.created_at })).sort(byTime(x => x.at)),
@@ -161,7 +173,8 @@ export class MemoryFriendStore implements FriendStore {
   async friendIds(player: string) { return [...this.friends.get(player)?.keys() ?? []]; }
   async purge(now: number, limits: FriendLimits) {
     let n = 0;
-    for (const [key, r] of this.requests) if (r.created_at <= now - limits.requestTtlMs) { this.requests.delete(key); n++; }
+    for (const [key, r] of this.requests)
+      if (r.declined_until === null ? r.created_at <= now - limits.requestTtlMs : r.declined_until <= now) { this.requests.delete(key); n++; }
     for (const [key, until] of this.declines) if (until <= now) this.declines.delete(key);
     for (const [player, q] of this.quota) if (now - q.window_start >= DAY) this.quota.delete(player);
     return n;
@@ -220,23 +233,29 @@ export class PgFriendStore implements FriendStore {
   async request(from: string, to: string, now: number, limits: FriendLimits): Promise<RequestOutcome> {
     return this.tx([from, to], async c => {
       if ((await c.query('SELECT 1 FROM parcel_friends WHERE player_id = $1 AND friend_id = $2', [from, to])).rowCount) return 'friends';
+      // 被拒绝、已到期的申请（定时清理还没跑）：删掉，按没有申请处理
+      await c.query('DELETE FROM parcel_friend_requests WHERE from_id = $1 AND to_id = $2 AND declined_until <= $3', [from, to, now]);
       if ((await c.query('SELECT 1 FROM parcel_friend_requests WHERE from_id = $1 AND to_id = $2', [from, to])).rowCount) return 'requested';
       const blocked = !!(await c.query(
         'SELECT 1 FROM parcel_blocks WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1) LIMIT 1', [from, to])).rowCount;
-      if (!blocked && (await c.query('SELECT 1 FROM parcel_friend_requests WHERE from_id = $1 AND to_id = $2', [to, from])).rowCount) {
+      if (!blocked && (await c.query(`SELECT 1 FROM parcel_friend_requests WHERE from_id = $1 AND to_id = $2
+          AND (declined_until IS NULL OR declined_until > $3)`, [to, from, now])).rowCount) {
         if (await this.count(c, from) >= limits.maxFriends) return 'limit';
         if (await this.count(c, to) >= limits.maxFriends) return 'peer_limit';
         await this.befriend(c, from, to, now);
         return 'friends';
       }
       if (await this.count(c, from) >= limits.maxFriends) return 'limit';
-      const pending = await c.query('SELECT count(*)::int AS n FROM parcel_friend_requests WHERE from_id = $1', [from]);
+      const pending = await c.query(`SELECT count(*)::int AS n FROM parcel_friend_requests WHERE from_id = $1
+        AND (declined_until IS NULL OR declined_until > $2)`, [from, now]);
       if (Number(pending.rows[0].n) >= limits.maxPending) return 'pending_limit';
       const q = (await c.query('SELECT window_start, sent FROM parcel_friend_quota WHERE player_id = $1', [from])).rows[0];
       const window = q && now - Number(q.window_start) < DAY ? { start: Number(q.window_start), sent: Number(q.sent) } : { start: now, sent: 0 };
       if (window.sent >= limits.perDay) return 'daily_limit';
-      const declined = !!(await c.query('SELECT 1 FROM parcel_friend_declines WHERE from_id = $1 AND to_id = $2 AND until > $3', [from, to, now])).rowCount;
-      await c.query('INSERT INTO parcel_friend_requests (from_id, to_id, hidden, created_at) VALUES ($1, $2, $3, $4)', [from, to, blocked || declined, now]);
+      const until = (await c.query('SELECT until FROM parcel_friend_declines WHERE from_id = $1 AND to_id = $2 AND until > $3', [from, to, now])).rows[0]?.until;
+      const declinedUntil = until === undefined ? null : Number(until);
+      await c.query('INSERT INTO parcel_friend_requests (from_id, to_id, hidden, created_at, declined_until) VALUES ($1, $2, $3, $4, $5)',
+        [from, to, blocked || declinedUntil !== null, now, declinedUntil]);
       await c.query(`INSERT INTO parcel_friend_quota (player_id, window_start, sent) VALUES ($1, $2, $3)
         ON CONFLICT (player_id) DO UPDATE SET window_start = EXCLUDED.window_start, sent = EXCLUDED.sent`, [from, window.start, window.sent + 1]);
       return 'requested';
@@ -254,10 +273,12 @@ export class PgFriendStore implements FriendStore {
   }
   async decline(player: string, from: string, now: number, limits: FriendLimits) {
     return this.tx([player, from], async c => {
-      const r = await c.query('DELETE FROM parcel_friend_requests WHERE from_id = $1 AND to_id = $2 AND NOT hidden', [from, player]);
+      const until = now + limits.declineMs;
+      const r = await c.query(`UPDATE parcel_friend_requests SET hidden = true, declined_until = $3
+        WHERE from_id = $1 AND to_id = $2 AND NOT hidden`, [from, player, until]);
       if (!r.rowCount) return false;
       await c.query(`INSERT INTO parcel_friend_declines (from_id, to_id, until) VALUES ($1, $2, $3)
-        ON CONFLICT (from_id, to_id) DO UPDATE SET until = EXCLUDED.until`, [from, player, now + limits.declineMs]);
+        ON CONFLICT (from_id, to_id) DO UPDATE SET until = EXCLUDED.until`, [from, player, until]);
       return true;
     });
   }
@@ -271,11 +292,12 @@ export class PgFriendStore implements FriendStore {
       return (r.rowCount ?? 0) > 0;
     });
   }
-  async view(player: string): Promise<FriendView> {
+  async view(player: string, now: number): Promise<FriendView> {
     const [friends, incoming, outgoing] = await Promise.all([
       this.pool.query('SELECT friend_id AS id, created_at AS at FROM parcel_friends WHERE player_id = $1 ORDER BY created_at, friend_id', [player]),
       this.pool.query('SELECT from_id AS id, created_at AS at FROM parcel_friend_requests WHERE to_id = $1 AND NOT hidden ORDER BY created_at, from_id', [player]),
-      this.pool.query('SELECT to_id AS id, created_at AS at FROM parcel_friend_requests WHERE from_id = $1 ORDER BY created_at, to_id', [player]),
+      this.pool.query(`SELECT to_id AS id, created_at AS at FROM parcel_friend_requests WHERE from_id = $1
+        AND (declined_until IS NULL OR declined_until > $2) ORDER BY created_at, to_id`, [player, now]),
     ]);
     const rows = (r: pg.QueryResult) => r.rows.map(row => ({ id: row.id as string, at: Number(row.at) }));
     return { friends: rows(friends).map(f => ({ id: f.id, since: f.at })), incoming: rows(incoming), outgoing: rows(outgoing) };
@@ -284,7 +306,8 @@ export class PgFriendStore implements FriendStore {
     return (await this.pool.query('SELECT friend_id FROM parcel_friends WHERE player_id = $1', [player])).rows.map(r => r.friend_id as string);
   }
   async purge(now: number, limits: FriendLimits) {
-    const r = await this.pool.query('DELETE FROM parcel_friend_requests WHERE created_at <= $1', [now - limits.requestTtlMs]);
+    const r = await this.pool.query(`DELETE FROM parcel_friend_requests
+      WHERE (declined_until IS NULL AND created_at <= $1) OR declined_until <= $2`, [now - limits.requestTtlMs, now]);
     await this.pool.query('DELETE FROM parcel_friend_declines WHERE until <= $1', [now]);
     await this.pool.query('DELETE FROM parcel_friend_quota WHERE window_start <= $1', [now - DAY]);
     return r.rowCount ?? 0;
@@ -358,7 +381,7 @@ export class ParcelFriends {
 
   /** 句柄 → 这个人自己的列表里的人；找不到为 null。 */
   private async find(player: string, handle: string, from: keyof FriendView): Promise<string | null> {
-    return (await this.store.view(player))[from].find(x => publicPlayer(x.id) === handle)?.id ?? null;
+    return (await this.store.view(player, this.deps.now()))[from].find(x => publicPlayer(x.id) === handle)?.id ?? null;
   }
 
   async accept(player: string, handle: string): Promise<Refusal | ({ ok: true } & FriendList)> {
@@ -392,7 +415,7 @@ export class ParcelFriends {
 
   /** 好友面板：好友、收到的、发出的申请，句柄和对方现在的昵称，各按时间先后。 */
   async list(player: string): Promise<FriendList> {
-    const v = await this.store.view(player);
+    const v = await this.store.view(player, this.deps.now());
     const names = await this.deps.safety.store.names([...new Set([...v.friends, ...v.incoming, ...v.outgoing].map(x => x.id))]);
     const who = (id: string) => ({ handle: publicPlayer(id), name: names.get(id) ?? null });
     return {
@@ -425,7 +448,7 @@ export class ParcelFriends {
   }
 }
 
-/** 到期的申请、拒绝记录定时删除（每小时一次，启动时先跑一次）。 */
+/** 到期的申请（没处理的、被拒绝的）、拒绝记录定时删除（每小时一次，启动时先跑一次）。 */
 export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, now: () => number, log: (line: string) => void,
   intervalMs = FRIEND_LIMITS.purge_interval_ms): () => void {
   let running = false;
@@ -434,7 +457,7 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
     running = true;
     try {
       const n = await store.purge(now(), limits);
-      if (n > 0) log(`parcel friend purge: ${n} request(s) older than ${Math.round(limits.requestTtlMs / DAY)} days deleted`);
+      if (n > 0) log(`parcel friend purge: ${n} expired request(s) deleted (unanswered ${Math.round(limits.requestTtlMs / DAY)} days, declined ${Math.round(limits.declineMs / DAY)} days)`);
     } catch (error) {
       log(`parcel friend purge failed: ${(error as Error).message}`);
     } finally { running = false; }
@@ -456,18 +479,19 @@ export function parcelFriendsFromEnv(env: Record<string, string | undefined>): b
 
 /**
  * PARCEL_FRIENDS_MAX（好友上限，默认 200，1–10000）、PARCEL_FRIEND_PENDING_MAX（发出的待处理申请上限，默认 50，1–1000）、
- * PARCEL_FRIEND_REQUESTS_PER_DAY（每人每天发出的申请，默认 20，1–1000）。不设用默认值；有一项不是范围内的整数时返回那一项的名字，
- * 进程拒绝启动。
+ * PARCEL_FRIEND_REQUESTS_PER_DAY（每人每天发出的申请，默认 20，1–1000）、PARCEL_FRIEND_DECLINED_DAYS（被拒绝的申请对发的人保留几天，
+ * 默认 7，1–365；SEN-C-564）。不设用默认值；有一项不是范围内的整数时返回那一项的名字，进程拒绝启动。
  */
 export function friendLimitsFromEnv(env: Record<string, string | undefined>): FriendLimits | string {
   const out = { ...DEFAULT_FRIEND_LIMITS };
-  const items: [string, 'maxFriends' | 'maxPending' | 'perDay', number][] = [
-    ['PARCEL_FRIENDS_MAX', 'maxFriends', 10_000], ['PARCEL_FRIEND_PENDING_MAX', 'maxPending', 1000], ['PARCEL_FRIEND_REQUESTS_PER_DAY', 'perDay', 1000]];
-  for (const [name, key, max] of items) {
+  const items: [string, 'maxFriends' | 'maxPending' | 'perDay' | 'declineMs', number, number][] = [
+    ['PARCEL_FRIENDS_MAX', 'maxFriends', 10_000, 1], ['PARCEL_FRIEND_PENDING_MAX', 'maxPending', 1000, 1],
+    ['PARCEL_FRIEND_REQUESTS_PER_DAY', 'perDay', 1000, 1], ['PARCEL_FRIEND_DECLINED_DAYS', 'declineMs', 365, DAY]];
+  for (const [name, key, max, unit] of items) {
     const raw = env[name] ?? '';
     if (raw === '') continue;
     if (!/^\d{1,5}$/.test(raw) || Number(raw) < 1 || Number(raw) > max) return `${name} 只能是 1–${max} 的整数`;
-    out[key] = Number(raw);
+    out[key] = Number(raw) * unit;
   }
   return out;
 }
