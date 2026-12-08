@@ -512,6 +512,49 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     expect(run(withOrder({ ...o, patience_ms: 200_000 }), [serve(o, right)], o.at + 100_000, rules).pizza!.last).toMatchObject({ mood: 'happy', tip: 4 });
   });
 
+  it('SEN-C-504 (SEN-Q-811 start_on_talk): the patience runs from when the customer starts ordering (pizza_talk), served or let go before', () => {
+    const o = order(), right = perfect(o);
+    expect(p.patience.talk_max_ms).toBe(12_000);
+    const talk = (oo: PizzaOrder, at_ms: number): FarmCommand => ({ type: 'pizza_talk', order_id: oo.id, at_ms });
+    const after = (results: ShiftEntry[]) => inShift(o, results);
+    const served: ShiftEntry[] = [{ no: 1, order_id: 4, result: 'served', tier: 'perfect', coins: 30, tip: 4 }];
+    const dropped: ShiftEntry[] = [{ no: 1, order_id: 4, result: 'dropped' }];
+    // 交单后、放走后的下一位，开口 8 秒 / 3.5 秒：开心到开口后 55.5 秒，和到柜台后多久开口无关；served_ms 照记从到柜台起。
+    for (const [results, spoke] of [[served, 8_000], [dropped, 3_500], [[], 1_200]] as [ShiftEntry[], number][]) {
+      const s = run(after(results), [talk(o, spoke)], o.at + spoke);
+      expect(current(s).talk_ms).toBe(spoke);
+      const last = (ms: number) => run(s, [serve(o, right)], o.at + spoke + ms, rules).pizza!.last as { mood: string; tip: number; served_ms: number };
+      expect(last(55_500)).toMatchObject({ mood: 'happy', tip: 4, served_ms: spoke + 55_500 });
+      expect(last(55_501)).toMatchObject({ mood: 'calm', tip: 2 });
+    }
+    // 在同一批里先报开口再交单也一样（客户端没发出去的开口和下一条命令一起来）。
+    expect(run(after(served), [talk(o, 8_000), serve(o, right)], o.at + 63_500, rules).pizza!.last).toMatchObject({ mood: 'happy' });
+    expect(run(after(served), [talk(o, 8_000), serve(o, right)], o.at + 63_501, rules).pizza!.last).toMatchObject({ mood: 'calm' });
+    // 只记第一次：后来再报（重进、重发）不改起点。
+    const once = run(after(served), [talk(o, 5_000)], o.at + 5_000);
+    expect(current(run(once, [talk(o, 11_000)], o.at + 20_000)).talk_ms).toBe(5_000);
+    // 拖不出更多耐心：报得比服务端现在晚按现在算，最多 talk_max_ms；早于到柜台按 0。
+    expect(current(run(after(served), [talk(o, 9_000)], o.at + 6_000)).talk_ms).toBe(6_000);
+    expect(current(run(after(served), [talk(o, 40_000)], o.at + 60_000)).talk_ms).toBe(12_000);
+    expect(current(run(after(served), [talk(o, 0)], o.at - 1_000)).talk_ms).toBe(0);
+    // 换了单（已结算、别的单号）是 ORDER_MISMATCH / NO_ORDER；报开口不花体力；规则里没有 talk_max_ms 就不收（NO_TALK）。
+    expect(apply(after(served), [talk({ ...o, id: 4 }, 1000)], o.at + 1000)).toMatchObject({ ok: false, code: 'ORDER_MISMATCH' });
+    expect(apply({ ...level2(), pizza: emptyPizza() }, [talk(o, 1000)], o.at + 1000)).toMatchObject({ ok: false, code: 'NO_ORDER' });
+    const s0 = after(served);
+    expect(run(s0, [talk(o, 1000)], o.at + 1000).energy!.value).toBe(s0.energy?.value ?? maxEnergy(rules, s0));
+    const noTalk = withPizza({ patience: { ...RAW.pizza.patience, talk_max_ms: undefined } });
+    expect(apply(s0, [talk(o, 1000)], o.at + 1000, noTalk)).toMatchObject({ ok: false, code: 'NO_TALK' });
+    // 没报过开口（旧客户端）照旧：第 2 位起扣 grace_ms。
+    expect(run(after(served), [serve(o, right)], o.at + 59_100, rules).pizza!.last).toMatchObject({ mood: 'happy' });
+    // 存档里带着开口时刻的单读得回来；不成形的丢掉整单。
+    expect(pizzaOf({ ...emptyPizza(), seq: 5, order: { ...o, talk_ms: 8000 }, sig: orderSig(o) }).order?.talk_ms).toBe(8000);
+    expect(pizzaOf({ ...emptyPizza(), seq: 5, order: { ...o, talk_ms: -1 }, sig: orderSig(o) }).order).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1200 }])).toEqual([{ type: 'pizza_talk', order_id: 5, at_ms: 1200 }]);
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5 }])).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: -1 }])).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1.5 }])).toBeNull();
+  });
+
   it('no Energy back on the shipped rules; the setting still works when turned on, up to the cap', () => {
     const o = order(), right = perfect(o);
     const low = { ...withOrder(o), energy: { value: 50, at: serveAt(o), rested_on: null } };

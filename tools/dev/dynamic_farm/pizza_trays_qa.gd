@@ -28,22 +28,32 @@ class StandIn extends RefCounted:
 		return _reply(true)
 	func send(base: int, commands: Array) -> Dictionary:
 		if base != version: return _reply(false, "VERSION_CONFLICT")
-		var c: Dictionary = commands[0]
 		var p: Dictionary = farm.pizza
-		match str(c.get("type", "")):
-			"pizza_open":
-				if p.order != null: return _reply(false, "SHIFT_OPEN")
-				farm.energy.value = int(farm.energy.value) - 40
-				p.seq = int(p.seq) + 1
-				var o: Dictionary = MOST_TRAYS.duplicate(true)
-				o.id = p.seq
-				o.at = _now()
-				p.order = o
-			"pizza_drop":
-				if p.order == null: return _reply(false, "NO_ORDER")
-				p.order = null
-			_:
-				return _reply(false, "QA_STAND_IN")
+		var before: Dictionary = farm.duplicate(true)
+		for c: Dictionary in commands:
+			var refused := ""
+			match str(c.get("type", "")):
+				"pizza_open":
+					if p.order != null: refused = "SHIFT_OPEN"
+					else:
+						farm.energy.value = int(farm.energy.value) - 40
+						p.seq = int(p.seq) + 1
+						var o: Dictionary = MOST_TRAYS.duplicate(true)
+						o.id = p.seq
+						o.at = _now()
+						p.order = o
+				"pizza_talk":
+					# SEN-C-504: when the customer started ordering (the page sends it with the next command too).
+					if p.order == null: refused = "NO_ORDER"
+					elif not p.order.has("talk_ms"): p.order.talk_ms = clampi(mini(int(c.at_ms), _now() - int(p.order.at)), 0, 12000)
+				"pizza_drop":
+					if p.order == null: refused = "NO_ORDER"
+					else: p.order = null
+				_:
+					refused = "QA_STAND_IN"
+			if refused != "":
+				farm = before
+				return _reply(false, refused)
 		version += 1
 		return _reply(true)
 

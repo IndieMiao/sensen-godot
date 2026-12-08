@@ -87,6 +87,9 @@ class FakeStore extends RefCounted:
 	## The next hand-over refused as the server refuses a pizza it does not take (PIZZA_INPUT), once.
 	var refuse := false
 	var served: Array = []
+	## Every pizza_talk taken (SEN-C-504); a server from before it refuses any batch with one as SCHEMA (no save).
+	var talks: Array = []
+	var old_server := false
 	func _init(test: Object) -> void:
 		t = test
 		farm = {"v": 1, "level": 2, "coins": 100, "bag": {}, "energy": {"value": 100, "at": int(t.ms), "rested_on": null},
@@ -103,14 +106,20 @@ class FakeStore extends RefCounted:
 			return {"ok": false, "code": "NETWORK", "index": 0}
 		return _reply(true)
 	func send(base: int, commands: Array) -> Dictionary:
-		var c: Dictionary = commands[0]
-		log.append(c.type)
+		for c in commands: log.append(c.type)
+		if old_server and commands.any(func(c): return c.type == "pizza_talk"):
+			return {"ok": false, "code": "SCHEMA", "server_time": _now()}
 		if lose == "drop":
 			lose = ""
 			return {"ok": false, "code": "NETWORK", "index": 0}
 		if base != version: return _reply(false, "VERSION_CONFLICT")
-		var refused := _apply(c)
-		if refused != "": return _reply(false, refused)
+		# The batch is one: a refusal leaves the save as it was (SEN-C-504: the kept pizza_talk first).
+		var before: Dictionary = farm.duplicate(true)
+		for c in commands:
+			var refused := _apply(c)
+			if refused != "":
+				farm = before
+				return _reply(false, refused)
 		version += 1
 		if lose == "after":
 			lose = ""
@@ -152,6 +161,13 @@ class FakeStore extends RefCounted:
 				farm.coins = int(farm.coins) + coins
 				p.served = int(p.served) + 1
 				_after("served", coins, tip)
+			"pizza_talk":
+				# SEN-C-504: the first moment the customer started ordering, never later than now or talk_max_ms.
+				if p.order == null: return "NO_ORDER"
+				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
+				talks.append(c.duplicate())
+				if not p.order.has("talk_ms"):
+					p.order.talk_ms = clampi(mini(int(c.at_ms), _now() - int(p.order.at)), 0, int(Shop.rules().patience.talk_max_ms))
 			"pizza_ask":
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
@@ -791,15 +807,33 @@ func _run() -> void:
 	var gone_at := [0]
 	page.customer.departed.connect(func(): gone_at[0] = Time.get_ticks_msec(), CONNECT_ONE_SHOT)
 	_check(await _until(func(): return gone_at[0] > 0) and page.customer.rig == null, "after the result the customer walks out")
+	# SEN-C-504: on the server's clock #2 reached the counter 1.5 s after the hand-over; the verdict, the result card and
+	# the walk out and in take 8 s more before they say their order (C-486's 7.2–8.1 s).
+	ms += 9500
 	var in_at := [0]
 	await _until(func():
 		if in_at[0] == 0 and int(page.order.get("id", 0)) == 2: in_at[0] = Time.get_ticks_msec()
 		return in_at[0] > 0)
 	_check(in_at[0] - gone_at[0] >= int(page.next_gap_s * 1000) - 20 and _find(page, "ResultCard") == null and page.talk == null,
 		"the next walks in only the pause after the last is out of the door (%d ms), the result card and the verdict gone" % (in_at[0] - gone_at[0]))
+	await _frames(1)
+	_check(page.step == "order" and page.talk == null and page.ticket.patience == 1.0, "SEN-C-504: walking in, their patience full")
 	await _until(func(): return page.step == "order" and page.talk != null)
-	_check(store.log.size() == sends and store.calls == 1 and page.energy_now().value == 60 and int(page.order.no) == 2
-		and page.talk != null and page.talk.keys.has("okay"), "#2 at the counter, saying their order: nothing sent, no Energy")
+	await _frames(1)
+	_check(store.log.slice(sends) == ["pizza_talk"] and store.calls == 1 and page.energy_now().value == 60 and int(page.order.no) == 2
+		and page.talk != null and page.talk.keys.has("okay"), "#2 at the counter, saying their order: only when they started ordering sent, no Energy")
+	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 2, "at_ms": 8000} and int(store.farm.pizza.order.talk_ms) == 8000
+		and int(page.order.talk_ms) == 8000 and page.ticket.patience == 1.0 and page.ticket.mood == "happy"
+		and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
+		"SEN-C-504: #2 starts ordering 8 s after reaching the counter: the server has that moment, their patience full then")
+	ms += 60500
+	await _frames(1)
+	_check(page.ticket.patience == 0.5 and page.ticket.mood == "happy",
+		"60.5 s after they started ordering: half the patience (121 s) gone, still happy, as the server reckons it")
+	ms += 1
+	await _frames(1)
+	_check(page.ticket.mood == "calm" and Shop.mood_of(Shop.rules(), store.farm.pizza.order, ms - int(store.farm.pizza.order.at)) == "calm",
+		"a moment later calm, on the page as on the server")
 	_check(page.ticket.number == "" and page.Art.number(page.order) == "02", "the order's number is its place in the shift: 02")
 	_check(page.Art.number({"id": 41, "no": 3}) == "03" and page.Art.number({"id": 7}) == "07" and page.Art.number({"id": 123}) == "123",
 		"an order from before the shifts keeps its own number")
@@ -818,7 +852,16 @@ func _run() -> void:
 	var energy_before: int = page.energy_now().value
 	await page._let_go()
 	_check(page.step == "next" and page.talk == null and page.tools.is_empty(), "Let customer go: the customer walks out, nothing to press")
+	# SEN-C-504: #3 starts ordering 3.5 s after reaching the counter (walking out and in, C-486's 3.5 s); that moment
+	# is lost on the way to the server: kept on the device, their patience runs from it all the same.
+	ms += 5000
+	store.lose = "drop"
+	var talked_before := store.talks.size()
 	await _until(func(): return page.step == "order" and page.talk != null)
+	await _frames(1)
+	_check(store.talks.size() == talked_before and not store.farm.pizza.order.has("talk_ms") and int(page.order.talk_ms) == 3500
+		and FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")) and page.ticket.patience == 1.0,
+		"SEN-C-504: #3's moment lost on the way: kept on the device, their patience full from then")
 	_check(store.log.has("pizza_drop") and page.energy_now().value == energy_before and page.step == "order" and int(page.order.no) == 3
 		and page.talk != null and not page._asked(), "Let customer go: no Energy back (SEN-Q-763), the shift's #3 walks in and talks")
 	# J1 (SEN-C-481, T-01 / GEN-009): every piece put down counts once, every one taken off once, by its half.
@@ -882,6 +925,9 @@ func _run() -> void:
 	resume = _find(page, "ResumeCard")
 	_check(resume != null and int(page.order.no) == 3 and int(Shop.shift_of(page.farm).id) == 1 and store.calls == 1,
 		"the app died: back, the same shift's #3 with Continue")
+	_check(int(page.order.talk_ms) == 3500 and store.farm.pizza.order.has("talk_ms") and int(store.farm.pizza.order.talk_ms) == 3500
+		and store.talks.back() == {"type": "pizza_talk", "order_id": 3, "at_ms": 3500} and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
+		"SEN-C-504: back, the kept moment goes to the server (not a later one): #3's patience from 3.5 s, as it was")
 	resume.continue_pressed.emit()
 	await _frames(4)
 	_check(page.step == "top" and page.work.sauce_grid() == made, "Continue: the same pizza")
@@ -1076,6 +1122,7 @@ func _run() -> void:
 	# the customer's lines clear of the cards, the heat gauge on screen and clear of the step dots in the oven.
 	await _dialogue_cases()
 	await _refusal_case()
+	await _old_server_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
@@ -1165,6 +1212,26 @@ func _refusal_case() -> void:
 	_check(page.step == "order" and int(page.order.id) == 1 and (page._box == null or not is_instance_valid(page._box))
 		and page._station.find_children("Box", "", true, false).filter(func(n): return not n.is_queued_for_deletion()).is_empty(),
 		"OK: the same order back at the counter, the refused box gone from it")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## SEN-C-504: a server from before pizza_talk (SCHEMA for a batch with it): the moment is forgotten, the hand-over goes
+## again without it and is paid; the patience as that server counts it.
+func _old_server_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	store.old_server = true
+	var page := await _open(store)
+	await _to_bench(page)
+	_check(store.log.has("pizza_talk") and not page.order.has("talk_ms") and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
+		"SEN-C-504, a server without pizza_talk: the moment refused and forgotten, the page counts as that server does")
+	await _quick_to_serve(page)
+	ms += 20000
+	await _hand_over(page)
+	await _frames(4)
+	_check(store.served.size() == 1 and page.step == "result" and store.log.slice(-1) == ["pizza_serve"],
+		"SEN-C-504, a server without pizza_talk: the hand-over goes without it and is paid")
 	page.queue_free()
 	await _frames(2)
 	_clean()

@@ -152,6 +152,16 @@ func _run() -> void:
 	_check(Shop.patience_elapsed(r, second, 10000) == 6400 and Shop.patience_elapsed(r, HALF_HALF, 10000) == 10000
 		and Shop.patience_elapsed(r, second, 1000) == 0 and Shop.mood_of(r, second, 64100) == "happy" and Shop.mood_of(r, second, 64101) == "calm",
 		"SEN-C-483#12: from the shift's second customer the first 3.6 s do not count (the server's grace_ms)")
+	var spoke := second.duplicate(true)
+	spoke.talk_ms = 8000
+	var first_spoke := HALF_HALF.duplicate(true)
+	first_spoke.talk_ms = 1200
+	_check(Shop.patience_elapsed(r, spoke, 10000) == 2000 and Shop.patience_elapsed(r, spoke, 7000) == 0
+		and Shop.patience_elapsed(r, first_spoke, 10000) == 8800 and Shop.mood_of(r, spoke, 68500) == "happy"
+		and Shop.mood_of(r, spoke, 68501) == "calm", "SEN-C-504: from when the customer started ordering (talk_ms), first or not; no grace then")
+	_check(int(r.patience.talk_max_ms) == 12000 and Shop.talk_ms(r, 8000) == 8000 and Shop.talk_ms(r, 30000) == 12000
+		and Shop.talk_ms(r, -5) == 0 and Shop.talk_ms({"patience": {}}, 8000) == -1,
+		"SEN-C-504: the moment reported never later than talk_max_ms (12 s); none without it")
 	var twist := HALF_HALF.duplicate(true)
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")
