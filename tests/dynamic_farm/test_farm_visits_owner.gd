@@ -206,11 +206,11 @@ func _run() -> void:
 	verify(owner.pick(mid) and owner.safety.card_peer == 4 and owner.is_open(), "a tap on Leo: his name card")
 	await frames()
 	var card: Control = owner.safety.card
-	verify(card.name_label.text == "Leo" and card.block.label == "Block" and card.report.label == "Report", "the card: Leo, Block, Report")
+	verify(card.name_label.text == "Leo" and card.friend != null and card.more != null, "the card: Leo, the friend icon and `···` (C-524)")
 	verify(owner.back() and not owner.is_open() and not owner.back(), "Back closes the card; then nothing is open")
 	owner.pick(mid)
 	await frames()
-	owner.safety.card.block.pressed.emit()
+	owner.safety.card.block_pressed.emit()   # C-524: its `···` menu's Block
 	await frames()
 	var confirm: Control = owner.safety.stack.card()
 	verify(confirm != null and (confirm.card.find_child("Title", true, false) as Label).text == "Block Leo?", "Block asks first")
@@ -236,7 +236,7 @@ func _run() -> void:
 	var mia_mid := (cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5
 	verify(notice.current_text() == "Kai is visiting" and owner.pick(mia_mid), "Mia's card, Kai's notice showing")
 	await frames()
-	owner.safety.card.block.pressed.emit()
+	owner.safety.card.block_pressed.emit()   # C-524: its `···` menu's Block
 	await frames()
 	owner.safety.stack.card().move_pressed.emit()
 	await frames()

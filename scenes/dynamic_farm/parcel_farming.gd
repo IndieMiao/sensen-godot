@@ -2201,6 +2201,9 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_toast.name = "Toast"
 	_ui.add_child(_toast)
 	_toast.anchor_above(_bar)
+	# C-524: the friends' lines (a request arriving, one accepted) show here while the farm is on top.
+	var friends: Node = load("res://modules/dynamic_farm/parcel_friends.gd").service()
+	if friends != null: friends.push_sink(_toast)
 	ui_parts.append(["toast", Time.get_ticks_usec()])
 	# Centred under the top bar in a container, which lays the wrapping sentence out at the card's width.
 	_tip_box = CenterContainer.new()

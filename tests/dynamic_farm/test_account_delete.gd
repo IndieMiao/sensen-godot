@@ -59,13 +59,16 @@ func _run() -> void:
 		{"status": 200, "json": {"ok": true, "deleted": true}},
 		{"status": 200, "json": {"ok": true}},
 	])
-	# C-392: Settings reads its `Farm visits` switch as it opens; answered here, apart from the scripted account requests.
+	# C-392: Settings reads its `Farm visits` switch as it opens; answered here, apart from the scripted account requests
+	# (as the friends' list, C-524).
 	var scripted := t.callable()
 	var visits_reads := [0]
 	net.use_transport(func(method: String, url: String, headers: PackedStringArray, body: String) -> ApiClient.Response:
 		if method == "GET" and url.ends_with("/parcels/visits/settings"):
 			visits_reads[0] += 1
 			return ApiClient.Response.new(true, 200, {"ok": true, "allow_visits": true}, "")
+		if method == "GET" and url.ends_with("/parcels/friends"):   # C-524: the friends' list, read as the profile opens
+			return ApiClient.Response.new(true, 200, {"ok": true, "friends": [], "incoming": [], "outgoing": [], "max_friends": 200}, "")
 		return await scripted.call(method, url, headers, body), "https://example.test/v1", "user://test_account_delete.json")
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, true) # a package that needs an account (C-146)
