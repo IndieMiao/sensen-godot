@@ -88,6 +88,7 @@ var _menu := {}
 ## C-525: the chat over the room while open, and one being opened (the terms asked first).
 var chat_page: Control
 var _chat_opening := false
+var _closings := 0   # close() counted: a chat still being opened (the terms asked) when the room is left does not open
 
 func _ready() -> void:
 	name = "RoomSafety"
@@ -133,6 +134,7 @@ func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) o
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
+	_closings += 1
 	close_menu()
 	_close_chat()
 	_close_card()
@@ -379,12 +381,17 @@ func open_chat(peer: int) -> void:
 	_close_card()
 	close_menu()
 	_chat_opening = true
+	var closings := _closings
 	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast)
 	_chat_opening = false
 	if page == null: return
+	if closings != _closings:
+		page.queue_free()
+		return
 	chat_page = page
 	page.connect(&"closed", _close_chat)
-	page.connect(&"blocked", func(handle: String): blocked.emit(peer, handle))
+	# by handle only: the peer id may be someone else's by now
+	page.connect(&"blocked", func(handle: String): blocked.emit(-1, handle))
 
 func _close_chat() -> void:
 	if is_instance_valid(chat_page): chat_page.queue_free()

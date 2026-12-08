@@ -135,6 +135,9 @@ var _bottom := -1.0
 var _press := {}
 var _field_style: StyleBoxFlat
 var _wait := -1
+var _reload := false       # the connection came back while a page was being read: read the latest again after it
+var _older_at := 0         # ticks before which no older page is asked for again (one failed)
+var _attempt := 0
 
 ## Opens the chat with `handle_` over `host` (full rect) and returns it; null when it does not open: not a friend, the
 ## age page holds this phone back (nothing said, as the room's chat bar), or the terms were not agreed (Not now).
@@ -410,6 +413,7 @@ func muted_text() -> String:
 ## 3H: the friend is gone (removed or blocked the player, or the server said so): the strip, nothing more to send.
 func no_longer_friends() -> void:
 	gone = true
+	more = false
 	for m in messages.duplicate():
 		if m.mine and m.state != "sent": messages.erase(m)
 	_render()
@@ -424,6 +428,11 @@ func load_latest() -> void:
 	var r = await api.history(handle)
 	_loading = false
 	if not is_inside_tree(): return
+	if _reload and r != null and r.get("gone") != true:
+		_reload = false   # what this read brought is older than the connection coming back: read again
+		load_latest()
+		return
+	_reload = false
 	if r == null:
 		toast.show_toast(FAILED, ToastLayer.Severity.ERROR)
 		return
@@ -452,11 +461,18 @@ func load_older() -> void:
 		if int(m.id) > 0:
 			first = int(m.id)
 			break
-	if first == 0: return
+	var api: RefCounted = friends.dms_api() if friends != null else null
+	if first == 0 or api == null or int(ticks_ms.call()) < _older_at: return
 	_loading = true
-	var r = await friends.dms_api().history(handle, first)
+	var r = await api.history(handle, first)
 	_loading = false
-	if not is_inside_tree() or r == null or r.get("gone") == true: return
+	if not is_inside_tree(): return
+	if r == null:
+		_older_at = int(ticks_ms.call()) + 5000   # not read: not asked again at once (the list stays at the top)
+		return
+	if r.get("gone") == true:
+		no_longer_friends()
+		return
 	var older: Array = []
 	for m in r.messages:
 		if int(m.id) < first: older.append(_message(int(m.id), bool(m.mine), str(m.text), int(m.at)))
@@ -492,7 +508,7 @@ func _on_dm(m: Dictionary) -> void:
 	var at_end := _at_end()
 	messages.append(_message(int(m.id), false, str(m.text), int(m.at)))
 	_render(at_end)
-	if is_visible_in_tree(): friends.mark_read(handle, int(m.id))
+	if friends.viewing == handle: friends.mark_read(handle, int(m.id))   # not counted unread while this is open
 
 func _at_end() -> bool:
 	var bar := scroll.get_v_scroll_bar()
@@ -681,15 +697,17 @@ func _go(m: Dictionary) -> void:
 		_nonce += 1
 		m.nonce = "c%d_%d" % [int(now_ms.call()), _nonce]
 	m.state = "sending"
+	_attempt += 1
+	m.attempt = _attempt   # a retry keeps the nonce; its wait is its own
 	if friends == null or not friends.send_dm(handle, str(m.text), str(m.nonce)): m.state = "failed"
-	else: _expire(m, str(m.nonce))
+	else: _expire(m, _attempt)
 	_render(true)
 
 ## No answer within SEND_WAIT_S: not sent.
-func _expire(m: Dictionary, nonce: String) -> void:
+func _expire(m: Dictionary, attempt: int) -> void:
 	if not is_inside_tree(): return
 	await get_tree().create_timer(SEND_WAIT_S).timeout
-	if str(m.nonce) == nonce and m.state == "sending" and messages.has(m):
+	if int(m.get("attempt", 0)) == attempt and m.state == "sending" and messages.has(m):
 		m.state = "failed"
 		_render()
 
@@ -697,7 +715,9 @@ func _expire(m: Dictionary, nonce: String) -> void:
 ## the latest page read again, for what came meanwhile.
 func _on_connection(connected: bool) -> void:
 	if connected:
-		if loaded and not _loading and not gone: load_latest()
+		if gone: return
+		if _loading: _reload = true
+		else: load_latest()
 		return
 	var any := false
 	for m in messages:
@@ -929,7 +949,7 @@ func start_report(id := 0) -> void:
 	var lines: Array = []
 	for m in theirs: lines.append({"msg": int(m.id), "text": str(m.text), "at": int(m.at), "on": int(m.id) == id and id > 0})
 	lines.reverse()   # the latest first
-	var d: UiDrawer = ReportDrawer.new(who, lines)
+	var d: UiDrawer = ReportDrawer.new(who, lines, true)
 	d.theme = UiKit.theme()
 	d.safe_bottom = safe_bottom
 	d.close_requested.connect(func(): if not _busy: stack.close_drawer())
@@ -941,9 +961,13 @@ func report_drawer() -> Control: return _reporting if is_instance_valid(_reporti
 
 func _report(reason: String, d: Control) -> void:
 	if _busy or friends == null: return
+	var api: RefCounted = friends.dms_api()
+	if api == null:
+		toast.show_toast(FAILED, ToastLayer.Severity.ERROR)
+		return
 	_busy = true
 	d.call("set_pending", true)
-	var said: String = await friends.dms_api().report(handle, reason, d.call("attached"))
+	var said: String = await api.report(handle, reason, d.call("attached"))
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(d): d.call("set_pending", false)

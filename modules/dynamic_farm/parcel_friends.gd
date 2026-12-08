@@ -374,6 +374,7 @@ func _act(action: String, handle: String, quiet := false) -> bool:
 	var asked := _asked
 	_pending[handle] = action
 	changed.emit()
+	var seen := _seen
 	var r: Dictionary
 	match action:
 		"accept": r = await a.accept(handle)
@@ -381,6 +382,7 @@ func _act(action: String, handle: String, quiet := false) -> bool:
 		"cancel": r = await a.cancel(handle)
 		_: r = await a.remove(handle)
 	_pending.erase(handle)
+	if seen != _seen: return false   # another account meanwhile: its lists are not this answer's
 	_actions += 1
 	if r.ok:
 		if r.get("list") is Dictionary:
@@ -431,7 +433,9 @@ func mark_read(handle: String, id: int) -> void:
 		dm_unread.erase(handle)
 		changed.emit()
 	var a := dms_api()
-	if a != null and id > 0: await a.read(handle, id)
+	if a != null and id > 0:
+		await a.read(handle, id)
+		_marked[handle] = _asked   # a list asked for before the server had the mark has the old count too
 
 ## The chat's HTTP (history, read, report, block) for this sign-in; null signed out.
 func dms_api() -> RefCounted:
