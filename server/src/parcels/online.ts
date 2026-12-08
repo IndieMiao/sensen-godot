@@ -13,6 +13,7 @@
  * （p0/online/hub.ts EMOTES）；0.4.8 的客户端没写，收不到，表情也不进快照帧的动作，所以不会被画成收线。
  * 改昵称成功后（C-396）同房的人马上收到带新昵称的 peer，不用重连。
  * 好友（SEN-C-522，friends.ts）：握手时读入这个人的好友，进房选层时先找有好友、又没满的层。
+ * 社交连接（SEN-C-523，social.ts）：进房、离房时经 moved 告诉它，好友看到的所在地点跟着变。
  * 房间公共频道（SEN-C-529，方案 docs/plans/C-514.md 第 2.3 节）：`{t:'say'}` 先过聊天安全（chat_safety.ts ChatGuard：禁言、
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
  * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
@@ -170,6 +171,8 @@ export interface ParcelOnlineDeps {
    * 要按 owned 建，AppearanceCatalog 第三个参数）；连着时再买的由 bought 补上。读不出来时这次握手回 503，客户端按原节奏重连。不传就当没买过。
    */
   owned?: (player: PlayerRow) => Promise<Iterable<string>>;
+  /** 有人进了或离开了一个房间（SEN-C-523：好友看到的所在地点跟着变，social.ts moved）。 */
+  moved?: (player: string) => void;
   /** 房间公共频道的发言关口（SEN-C-529，C-521 的 ChatGuard）。不传就没有频道，`say` 按不认识的消息断开。 */
   chat?: ChatGuard;
 }
@@ -213,7 +216,8 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
     fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS, ...(chat ? { chat } : {}),
     ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}),
-    ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}) });
+    ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}),
+    ...(deps.moved ? { joined: (o: { player: string }) => deps.moved!(o.player), departed: (o: { player: string }) => deps.moved!(o.player) } : {}) });
   deps.safety?.attach(hub, rooms);
   visits?.attach(hub, rooms);
   friends?.attach(hub);
