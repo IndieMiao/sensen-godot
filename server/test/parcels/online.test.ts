@@ -25,6 +25,9 @@ import type { ParcelSafety } from '../../src/parcels/safety.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
 import { AppearanceCatalog } from '../../src/p0/online/appearance.js';
 import { WardrobeCatalog } from '../../src/parcels/wardrobe.js';
+import { ChatFilter, defaultChatBlocklist } from '../../src/parcels/chat_filter.js';
+import { ChatGuard, MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
+import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
 
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
@@ -80,14 +83,14 @@ const listen = async (a: FastifyInstance) => {
 };
 
 /** 桩身份：token 就是 "tok-<玩家>"，昵称 "Name <玩家>"；revoked 里的 token 失效。 */
-async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety) {
+async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety, chat?: ChatGuard) {
   const revoked = new Set<string>();
   app = Fastify({ logger: false });
   const account = async (raw: string | undefined): Promise<PlayerRow | null> => {
     const token = raw?.startsWith('Bearer ') ? raw.slice(7) : '';
     return token.startsWith('tok-') && !revoked.has(token) ? { id: 'player-' + token.slice(4), install_key_hmac: '', user_id: 'u' } : null;
   };
-  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety,
+  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety, chat,
     nameOf: async p => p.id === 'player-noname' ? null : 'Name ' + p.id.slice(7),
     appearances: new AppearanceCatalog(path.join(ROOT, 'assets', 'avatar')) });
   return { port: await listen(app), revoked, online };
@@ -440,6 +443,140 @@ describe('房间服务（桩身份）', () => {
   });
 });
 
+describe('房间公共频道（SEN-C-529，桩身份）', () => {
+  /** C-521 的发言关口，词表和默认值照正式服。 */
+  const guard = (mutes = new MemoryChatMuteStore()) => new ChatGuard({ filter: new ChatFilter(defaultChatBlocklist()), mutes, now: Date.now });
+  const said = (c: Client) => c.json.filter(m => m.t === 'said');
+  const results = (c: Client) => c.json.filter(m => m.t === 'say_result');
+  const quiet = () => new Promise(r => setTimeout(r, 250));
+  /** 发一句，等回来的 say_result。 */
+  async function say(c: Client, epoch: number, text: unknown, nonce?: string | number) {
+    const from = results(c).length;
+    send(c, { t: 'say', epoch, text, ...(nonce !== undefined ? { nonce } : {}) });
+    return until(() => results(c)[from]);
+  }
+
+  it('房间表：码头、驿站开频道（SEN-Q-835 R5），农场拜访不开；开关不是 true / false 就不启动', () => {
+    expect(config.rooms.map(r => [r.id, r.chat])).toEqual([[PIER, true], [POST, true]]);
+    expect(config.farm?.chat).toBeUndefined();
+    const room = { id: PIER, kind: 'pier', capacity: 12, bounds: [0, 1, 0, 1], seats: [] };
+    expect(parseParcelOnline({ max_connections: 8, rooms: [room] }).rooms[0]!.chat).toBe(false);
+    expect(() => parseParcelOnline({ max_connections: 8, rooms: [{ ...room, chat: 1 }] })).toThrow(/chat/);
+    expect(() => parseParcelOnline({ max_connections: 8, rooms: [room], farm: { visitors: 8, bounds: [0, 1, 0, 1], chat: 'yes' } })).toThrow(/farm\.chat/);
+    expect(parseParcelOnline({ max_connections: 8, rooms: [room], farm: { visitors: 8, bounds: [0, 1, 0, 1], chat: true } }).farm?.chat).toBe(true);
+  });
+
+  it('同一层写了 chat 的人都收到（带各自的 epoch、说话人编号、消息编号），发的人也收到；没写 chat 的旧客户端、别的层、别的房间收不到', async () => {
+    const { port } = await stubServer({ rooms: config.rooms.map(r => ({ ...r, capacity: 3 })) }, undefined, undefined, guard());
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), old = await connect(port, 'tok-old');
+    const d = await connect(port, 'tok-d'), post = await connect(port, 'tok-p');
+    const ja = await join(a, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 });
+    const jo = await join(old, PIER, { emotes: [...EMOTES] });   // 0.4.8 和频道之前的版本：join 里没有 chat
+    const jd = await join(d, PIER, { chat: 1 });
+    await join(post, POST, { chat: 1 });
+    expect([ja.room, jb.room, jo.room, jd.room]).toEqual([1, 1, 1, 2]);
+    expect(ja.chat).toBe(true);
+    expect(jo).not.toHaveProperty('chat');
+    expect(await say(a, ja.epoch, '  hi\n  there ', 'n1')).toEqual({ t: 'say_result', nonce: 'n1', ok: true, msg: expect.any(Number) });
+    const line = await until(() => said(b)[0]);
+    expect(line).toEqual({ t: 'said', epoch: jb.epoch, id: ja.self, msg: results(a)[0]!.msg, text: 'hi there', at: expect.any(Number) });
+    expect(await until(() => said(a)[0])).toEqual({ ...line, epoch: ja.epoch });
+    await quiet();
+    expect(said(old)).toEqual([]);
+    expect(said(d)).toEqual([]);
+    expect(said(post)).toEqual([]);
+    expect(old.closed).toBeUndefined();
+    // 换层或换房间后再说：收的是新的那一层
+    const jd2 = await join(d, PIER, { chat: 1 });
+    expect(jd2.room).toBe(2);
+    expect((await say(d, jd2.epoch, 'layer two', 7)).ok).toBe(true);
+    await until(() => said(d)[0]);
+    await quiet();
+    expect(said(b)).toHaveLength(1);
+    expect(results(d)[0]).toMatchObject({ nonce: 7, ok: true });
+  });
+
+  it('屏蔽了的两个人互相收不到对方的发言（C-330），同层别人照常收到', async () => {
+    const safety = { load: async () => {}, attach: () => {},
+      hides: (x: string, y: string) => [x, y].sort().join() === 'player-a,player-b' } as unknown as ParcelSafety;
+    const { port } = await stubServer({}, undefined, safety, guard());
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), c = await connect(port, 'tok-c');
+    const ja = await join(a, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 });
+    await join(c, PIER, { chat: 1 });
+    expect((await say(a, ja.epoch, 'from a')).ok).toBe(true);
+    expect((await say(b, jb.epoch, 'from b')).ok).toBe(true);
+    await until(() => said(c).length === 2 || undefined);
+    await quiet();
+    expect(said(a).map(m => m.text)).toEqual(['from a']);
+    expect(said(b).map(m => m.text)).toEqual(['from b']);
+  });
+
+  it('过滤、长短、限流、禁言都在发之前拦下，回原因；别人一条也收不到被拦的', async () => {
+    const mutes = new MemoryChatMuteStore();
+    const { port } = await stubServer({}, undefined, undefined, guard(mutes));
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), m = await connect(port, 'tok-m');
+    const ja = await join(a, PIER, { chat: 1 }), jm = await join(m, PIER, { chat: 1 });
+    await join(b, PIER, { chat: 1 });
+    // 词表、链接：整句不发，不说原因
+    expect(await say(a, ja.epoch, 'f u c k you')).toEqual({ t: 'say_result', ok: false, code: 'FILTERED' });
+    expect(await say(a, ja.epoch, 'see www.example.com')).toEqual({ t: 'say_result', ok: false, code: 'FILTERED' });
+    // 空的、太长的不占额度
+    expect(await say(a, ja.epoch, '   ')).toMatchObject({ ok: false, code: 'EMPTY' });
+    expect(await say(a, ja.epoch, 3)).toMatchObject({ ok: false, code: 'EMPTY' });
+    expect(await say(a, ja.epoch, 'x'.repeat(201))).toMatchObject({ ok: false, code: 'TOO_LONG' });
+    // 频道每 2 秒 1 条、最多攒 3 条：拦下的两条也算，第 3 条发出，第 4 条太快
+    expect(await say(a, ja.epoch, 'hello')).toMatchObject({ ok: true });
+    expect(await say(a, ja.epoch, 'hello again')).toEqual({ t: 'say_result', ok: false, code: 'TOO_FAST', retry_after: expect.any(Number) });
+    // 禁言：马上生效，回解除时间
+    const mutedUntil = Date.now() + 3_600_000;
+    await mutes.mute({ player_id: 'player-m', muted_until: mutedUntil, reason: 'test', created_at: Date.now(), created_by: 'qa' });
+    expect(await say(m, jm.epoch, 'can I talk')).toEqual({ t: 'say_result', ok: false, code: 'MUTED', until: mutedUntil });
+    await mutes.unmute('player-m', Date.now());
+    expect(await say(m, jm.epoch, 'can I talk')).toMatchObject({ ok: true });
+    await until(() => said(b).length === 2 || undefined);
+    await quiet();
+    expect(said(b).map(x => x.text)).toEqual(['hello', 'can I talk']);
+    expect(a.closed).toBeUndefined();
+  });
+
+  it('没进房间、旧 epoch：NOT_IN_ROOM；房间没开频道、join 没写 chat：CHAT_CLOSED；格式不对断开 SCHEMA', async () => {
+    const { port } = await stubServer({ rooms: config.rooms.map(r => r.id === POST ? { ...r, chat: false } : r) }, undefined, undefined, guard());
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b'), old = await connect(port, 'tok-old');
+    expect(await say(a, 0, 'hi')).toMatchObject({ ok: false, code: 'NOT_IN_ROOM' });
+    const ja = await join(a, PIER, { chat: 1 });
+    await join(b, PIER, { chat: 1 });
+    expect(await say(a, ja.epoch + 1, 'hi')).toMatchObject({ ok: false, code: 'NOT_IN_ROOM' });
+    const jo = await join(old, PIER);
+    expect(await say(old, jo.epoch, 'hi')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    // chat: 0 关掉；不写 chat 的 join 沿用上一次
+    const jp = await join(a, POST, { chat: 1 });
+    expect(jp.chat).toBe(false);
+    expect(await say(a, jp.epoch, 'hi')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    expect((await join(a, PIER)).chat).toBe(true);
+    const off = await join(a, PIER, { chat: 0 });
+    expect(off).not.toHaveProperty('chat');
+    expect(await say(a, off.epoch, 'hi')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    await quiet();
+    expect(said(b)).toEqual([]);
+    send(b, { t: 'say', epoch: 1, text: 'hi', nonce: { x: 1 } });
+    await until(() => b.closed);
+    expect(b.closed?.reason).toBe('SCHEMA');
+    send(old, { t: 'join', outpost: PIER, chat: 'yes' });
+    await until(() => old.closed);
+    expect(old.closed?.reason).toBe('SCHEMA');
+  });
+
+  it('没接发言关口（如 P0 的房间服务）：join 写了 chat 也不回频道开关，say 按不认识的消息断开', async () => {
+    const { port } = await stubServer();
+    const a = await connect(port, 'tok-a');
+    const ja = await join(a, PIER, { chat: 1 });
+    expect(ja).not.toHaveProperty('chat');
+    send(a, { t: 'say', epoch: ja.epoch, text: 'hi' });
+    await until(() => a.closed);
+    expect(a.closed?.reason).toBe('SCHEMA');
+  });
+});
+
 describe('动态农场服务里的房间（buildApp，真实账号）', () => {
   const content = loadContent(DEFAULT_CONTENT_DIR);
   const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -456,13 +593,14 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
   }
 
   async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist;
-    wardrobe?: WardrobeCatalog; debugCoins?: boolean } = {}) {
+    wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
       parcels: { store: parcels.proxy, rules, reselect: false, ...(over.wardrobe ? { wardrobe: over.wardrobe } : {}), debugCoins: over.debugCoins },
-      parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist });
+      parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist,
+      parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}) });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -554,6 +692,43 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     send(a, { t: 'appearance', appearance: look({ glass: 'glass18', cloth: 'cloth2' }) });
     expect(await until(msg(a, 'appearance_result', from))).toMatchObject({ ok: true });
     expect((await until(msg(b, 'peer', seen, m => m.member.name === 'Mallory'))).member.appearance.slots).toMatchObject({ glass: 'glass18', cloth: 'cloth2' });
+  });
+
+  it('房间公共频道（SEN-C-529）：同层收到；举报从服务端记下的频道原文里取（只附两人的话，不收客户端的文字）；禁言马上生效', async () => {
+    const safety = new MemorySafetyStore(), mutes = new MemoryChatMuteStore();
+    const { port } = await real({ parcelSafety: safety, mutes });
+    const tm = await account('Mallory'), tb = await account('Bob'), tc = await account('Carol');
+    const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
+    const jm = await join(m, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 }), jc = await join(c, PIER, { chat: 1 });
+    expect([jm.chat, jb.chat, jc.chat]).toEqual([true, true, true]);
+    const said = (x: Client) => x.json.filter(e => e.t === 'said');
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    const one = await say(m, jm.epoch, 'first line'), carol = await say(c, jc.epoch, 'carol here'), two = await say(m, jm.epoch, 'second line');
+    expect([one.ok, carol.ok, two.ok]).toEqual([true, true, true]);
+    await until(() => said(b).length === 3 || undefined);
+    expect(said(b).map(e => [e.id, e.msg, e.text])).toEqual([[jm.self, one.msg, 'first line'], [jc.self, carol.msg, 'carol here'], [jm.self, two.msg, 'second line']]);
+    const report = (token: string, payload: object) =>
+      app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${token}` }, payload });
+    // Bob 勾了第一句，还塞了 Carol 的一句和一段自己写的文字：只认被举报人和举报人的
+    expect((await report(tb, { peer: jm.self, reason: 'offensive_message', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
+    // Carol 没勾：附 Mallory 最近说的几句，不带第三个人（Bob）的
+    expect((await report(tc, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
+    expect(safety.reports.map(r => [r.reason, r.context?.map(l => [l.from, l.text])])).toEqual([
+      ['offensive_message', [['target', 'first line']]],
+      ['harassment', [['target', 'first line'], ['target', 'second line']]],
+    ]);
+    // 第 3 个人以骚扰或不当消息举报：自动禁言（C-521，SEN-Q-835 D3），Mallory 下一句就发不出去，同层收不到
+    const td = await account('Dave');
+    const d = await connect(port, td);
+    await join(d, PIER, { chat: 1 });
+    expect((await report(td, { peer: jm.self, reason: 'offensive_message' })).statusCode).toBe(200);
+    expect(await say(m, jm.epoch, 'third line')).toMatchObject({ ok: false, code: 'MUTED', until: expect.any(Number) });
+    await new Promise(r => setTimeout(r, 250));
+    expect(said(b)).toHaveLength(3);
   });
 
   it('游客 token、没有 token：401（只认正式账号）', async () => {
