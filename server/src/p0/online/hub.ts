@@ -72,7 +72,9 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
   /** SEN-C-529: the room channel version this client shows (its join's `chat`); 0: it is sent no channel lines. */
   chat: number;
   /** Its `say`s, one after another (each waits on the chat check), so they go out in the order sent. */
-  saying: Promise<void> }
+  saying: Promise<void>;
+  /** SEN-C-568: counts its joins and leaves; a join that waited on a lookup goes on only if nothing came after it. */
+  turn: number }
 
 /** SEN-C-529 (C-514 §2.3): the room channel. A refusal's extra fields (MUTED's until, TOO_FAST's retry_after) go back as
  * they are. */
@@ -84,6 +86,8 @@ export interface RoomChat {
   check(player: string, at: Occupant, raw: unknown): Promise<SayVerdict>;
   /** A line sent in `at`'s layer, kept for reports: its id goes out with it. */
   keep(at: Occupant, player: string, text: string): { id: number; at: number };
+  /** SEN-C-568: when this player's mute ends (ms), null when not muted; joined tells it to a client in an open channel. */
+  mutedUntil?(player: string): Promise<number | null>;
 }
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
@@ -183,7 +187,7 @@ export class P0OnlineHub {
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
       ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now, owned: new Set(who.owned ?? []),
-      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, saying: Promise.resolve() };
+      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, saying: Promise.resolve(), turn: 0 };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -211,7 +215,7 @@ export class P0OnlineHub {
       switch (b.t) {
         case 'ping': this.send(c, { t: 'pong', at: b.at, time: (this.deps.now ?? Date.now)() }); break;
         case 'join': this.joinFirst(c, b); break;
-        case 'leave': this.depart(c, false); this.send(c, { t: 'departed' }); break;
+        case 'leave': c.turn++; this.depart(c, false); this.send(c, { t: 'departed' }); break;
         case 'input': this.input(c, b); break;
         case 'act': this.act(c, b); break;
         case 'appearance': this.dress(c, b); break;
@@ -231,20 +235,25 @@ export class P0OnlineHub {
   }
 
   /** C-390: a join whose room `admit` looks something up first; once it answers, the join as ever (its `pass`, its room),
-   * unless the session has gone or been replaced meanwhile. A lookup that fails answers ONLINE_UNAVAILABLE. */
+   * unless the session has gone or been replaced meanwhile. A lookup that fails answers ONLINE_UNAVAILABLE.
+   * SEN-C-568: a join to an open channel by a client that shows it looks up the player's mute first (joined's
+   * `muted_until`; a lookup that fails joins without it). A join or leave sent while one waits goes in its place. */
   private joinFirst(c: Conn, b: Record<string, unknown>): void {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
+    const turn = ++c.turn;
     const admitting = this.deps.admit?.(c.player, b.outpost);
-    if (!admitting) { this.join(c, b); return; }
-    const live = () => this.byPlayer.get(c.player) === c && c.ws.readyState === WebSocket.OPEN;
-    admitting.then(code => {
+    const chat = this.deps.chat;
+    const muting = (b.chat ?? c.chat) && chat?.mutedUntil && chat.open(b.outpost) ? chat.mutedUntil(c.player) : undefined;
+    if (!admitting && !muting) { this.join(c, b); return; }
+    const live = () => this.byPlayer.get(c.player) === c && c.ws.readyState === WebSocket.OPEN && c.turn === turn;
+    Promise.all([admitting, muting?.catch(() => null)]).then(([code, until]) => {
       if (!live()) return;
       if (code) { this.send(c, { t: 'error', code }); return; }
-      try { this.join(c, b); } catch (error) { this.failed(c, error); }
+      try { this.join(c, b, until ?? null); } catch (error) { this.failed(c, error); }
     }, () => { if (live()) this.send(c, { t: 'error', code: 'ONLINE_UNAVAILABLE' }); });
   }
 
-  private join(c: Conn, b: Record<string, unknown>): void {
+  private join(c: Conn, b: Record<string, unknown>, mutedUntil: number | null = null): void {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
     const at = Array.isArray(b.at) && b.at.length === 2 && b.at.every(v => typeof v === 'number' && Number.isFinite(v))
       ? b.at as [number, number] : undefined;
@@ -278,10 +287,12 @@ export class P0OnlineHub {
     const placed = this.deps.rooms.join(c.player, b.outpost, at, layout, spawns);
     const me = this.deps.rooms.occupant(c.player)!;
     c.epoch++;
-    // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before
+    // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before.
+    // SEN-C-568: in an open one, a muted player's joined says till when (ms), so the pill is locked from the start.
+    const open = !!c.chat && !!this.deps.chat?.open(placed.outpost);
     this.send(c, { t: 'joined', protocol: 1, outpost: placed.outpost, room: placed.room, capacity: placed.capacity,
       rejoined: placed.rejoined, self: me.id, epoch: c.epoch, spawn: [me.x, me.z], snapshot_hz: 1000 / LIMITS.snapshot_ms,
-      ...(c.chat && this.deps.chat ? { chat: this.deps.chat.open(placed.outpost) } : {}) });
+      ...(c.chat && this.deps.chat ? { chat: open } : {}), ...(open && mutedUntil ? { muted_until: mutedUntil } : {}) });
     const members = this.deps.rooms.members(me.outpost, me.room, me.layout), mine = this.seenBy(c.player, members);
     this.send(c, { t: 'roster', count: mine.length, members: mine.map(m => this.view(m)) });
     for (const m of members) if (m.player !== c.player && this.sees(m.player, c.player))
