@@ -1047,7 +1047,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (refusal) return refusal;
         break;
       }
-      case 'pizza_open': case 'pizza_close': case 'pizza_ask': case 'pizza_serve': case 'pizza_drop': {
+      case 'pizza_open': case 'pizza_close': case 'pizza_ask': case 'pizza_talk': case 'pizza_serve': case 'pizza_drop': {
         // SEN-C-437：在北滩披萨店里（客户端限定，同厨房不查站位）；订单、判分、奖励由服务端定（pizza.ts）。SEN-C-478：开店一组 5 位。
         const refusal = pizzaCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, MAX_COINS, ctx?.pizza_seed);
         if (refusal) return refusal;

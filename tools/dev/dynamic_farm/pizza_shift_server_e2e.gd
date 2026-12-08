@@ -10,7 +10,9 @@ extends SceneTree
 ## save and the grades and the slices part against each other; the wrong slice count at most Great (SEN-Q-741); the
 ## server's bake part, its tip and the customer's mood (SEN-Q-768); the summary's coins are the coins paid. SEN-C-480:
 ## each customer says the server's order in their words (printed: SAID) and their verdict before the result card
-## (VERDICT).
+## (VERDICT). SEN-C-504 (the owner's SEN-Q-811 start_on_talk): each customer's patience runs from when they start
+## ordering: the server keeps the moment the page reports (TALK, never past talk_max_ms) and the mood it pays by is the
+## page's for that moment.
 ## Desktop, headless, real clocks (a bake takes about the oven's 10 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -159,6 +161,13 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	print("SAID ", page.talk.line if page.talk != null else "-")
 	_check(page.talk != null and page.talk.line == Talk.order_line(page.rules, page.order), "#%d says the server's order in their words"
 		% int(page.order.get("no", 0)))
+	var heard := Time.get_ticks_msec() + 5000
+	while not Shop.order_of(page.farm).has("talk_ms") and Time.get_ticks_msec() < heard: await process_frame
+	var kept := Shop.order_of(page.farm)
+	print("TALK #%d talk_ms=%s page=%s" % [int(page.order.get("no", 0)), kept.get("talk_ms"), page.order.get("talk_ms")])
+	_check(kept.has("talk_ms") and int(kept.talk_ms) == int(page.order.get("talk_ms", -1))
+		and int(kept.talk_ms) <= int(page.rules.patience.talk_max_ms) and page.ticket.patience > 0.99,
+		"SEN-C-504: #%d's patience from when they started ordering, the server has the page's moment" % int(page.order.get("no", 0)))
 	await page._take_order()
 	await _frames(4)
 	_ready_dough(page)
@@ -175,7 +184,10 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	print("VERDICT ", page.talk.line if page.talk != null else "-")
 	_check(page.talk != null and page.talk.line == Talk.verdict_line(Shop.last_of(page.farm), page.order) and page._modal == null,
 		"the verdict before the result card")
-	return Shop.last_of(page.farm)
+	var paid := Shop.last_of(page.farm)
+	_check(str(paid.get("mood", "")) == Shop.mood_of(page.rules, page.order, int(paid.get("served_ms", -1))),
+		"SEN-C-504: the server's mood (%s) is the page's for that moment" % paid.get("mood"))
+	return paid
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
