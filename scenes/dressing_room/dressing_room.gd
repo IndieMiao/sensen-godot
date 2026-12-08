@@ -210,15 +210,18 @@ func _build_coins() -> void:
 	coins_pill.resized.connect(_place_coins)
 
 
+## Out of the tree (Done has popped the room; a deferred call or a resize may still come) nothing is placed: the room
+## has no viewport then, and the release build would read through a null one (SEN-C-508 W-1782: SIGSEGV after Done).
 func _place_coins() -> void:
-	if coins_pill == null: return
+	if coins_pill == null or not is_inside_tree(): return
 	var top := _safe_margins.y + UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + COINS_GAP
-	var w := get_viewport().get_visible_rect().size.x
+	var w := _view_size().x
 	coins_pill.size = coins_pill.get_combined_minimum_size()
 	coins_pill.position = Vector2(w - _safe_margins.z - UiTokens.SIZE_SCREEN_EDGE - coins_pill.size.x, top)
 
 
 func _on_shop_changed() -> void:
+	if not is_inside_tree(): return
 	var state: int = shop.state
 	coins_pill.visible = state == WardrobeShop.State.LOADING or shop.has_parcel()
 	if state == WardrobeShop.State.LOADING:
@@ -262,9 +265,9 @@ func _build_buy_bar() -> void:
 
 
 func _place_bar() -> void:
-	if buy_bar == null or drawer == null: return
-	var w := get_viewport().get_visible_rect().size.x
-	var bottom := get_viewport().get_visible_rect().size.y - (sheet_height() + _safe_margins.w) - BAR_GAP
+	if buy_bar == null or drawer == null or not is_inside_tree(): return
+	var w := _view_size().x
+	var bottom := _view_size().y - (sheet_height() + _safe_margins.w) - BAR_GAP
 	buy_bar.size = Vector2(w - UiTokens.SIZE_SCREEN_EDGE * 2.0, BAR_H)
 	buy_bar.position = Vector2(UiTokens.SIZE_SCREEN_EDGE, bottom - BAR_H)
 
@@ -283,7 +286,7 @@ func _on_part_chosen(slot: StringName, part_id: String) -> void:
 
 ## The bar shows while its part is still worn and still on sale; else it goes.
 func _refresh_bar() -> void:
-	if buy_bar == null: return
+	if buy_bar == null or not is_inside_tree(): return
 	if bar_part != "" and (not shop.on_sale(bar_part) or String(rig.desired_part(_bar_slot)) != bar_part):
 		bar_part = ""
 		_bar_slot = &""
@@ -778,7 +781,7 @@ func _track_drag(relative: Vector2) -> void:
 
 ## A tab with its sub-category row stands at SHEET_MAX (SEN-C-502 c).
 func sheet_height() -> float:
-	var vh := get_viewport().get_visible_rect().size.y
+	var vh := _view_size().y
 	if parts_panel != null and parts_panel.wants_tall(): return SHEET_MAX
 	return clampf(vh * SHEET_RATIO, SHEET_MIN, SHEET_MAX)
 
@@ -794,8 +797,15 @@ func _place_drawer() -> void:
 	_place_coins()
 
 
+## The visible size, or the design's 360 × 640 while the room is out of the tree (no viewport then).
+func _view_size() -> Vector2:
+	var vp := get_viewport() if is_inside_tree() else null
+	return vp.get_visible_rect().size if vp != null else Vector2(360, 640)
+
+
 func _reframe(animate := false) -> void:
-	var compact := get_viewport().get_visible_rect().size.y < 720.0
+	if not is_inside_tree(): return
+	var compact := _view_size().y < 720.0
 	parts_panel.set_compact(compact)
 	_place_drawer()
 	# Requests in one frame are merged into the next; if any asks for a tween, it tweens (a slot switch and the safe
@@ -808,15 +818,15 @@ func _reframe(animate := false) -> void:
 	_reframe_queued = false
 	var animated := _reframe_animated
 	_reframe_animated = false
-	if not is_instance_valid(rig) or not is_instance_valid(cam):
+	if not is_instance_valid(rig) or not is_instance_valid(cam) or not is_inside_tree():
 		return
 	# Canvas background stays fixed when category focus moves the 3D camera.
-	room_background.size = get_viewport().get_visible_rect().size
+	room_background.size = _view_size()
 	var header_bottom := _safe_margins.y + UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + 8.0
 	cam.safe_margin_top = header_bottom
 	cam.safe_margin_bottom = 0.0
 	cam.drawer_height = sheet_height() + _safe_margins.w
-	cam.reframe(rig, get_viewport().get_visible_rect().size, animated)
+	cam.reframe(rig, _view_size(), animated)
 
 
 ## A-2's buy bar: a white card (radius 16, e2) over the sheet: the part's thumbnail in a Ø40 circle, its name (14

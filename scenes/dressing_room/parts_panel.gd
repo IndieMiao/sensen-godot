@@ -295,7 +295,7 @@ func set_shop(v: RefCounted) -> void:
 
 ## The shop's answer came (or changed): the open tab drawn again, where the player was in it.
 func _on_shop_changed() -> void:
-	if rig == null or current_tab == &"": return
+	if rig == null or current_tab == &"" or not is_inside_tree(): return
 	var keep := scroll.scroll_vertical
 	_show_tab(current_tab, false, true)
 	scroll.set_deferred(&"scroll_vertical", keep)
