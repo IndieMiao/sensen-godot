@@ -41,6 +41,12 @@ func _call(path: String, body: Dictionary) -> ApiClient.Response:
 	if client == null: return ApiClient.Response.new(false, 0, {}, "offline")
 	return await client.request("POST", path, body)
 
+## SEN-C-552: the farm keeps the account's look; a phone with none of its own saved wears it from here on.
+static func _take_outfit(farm: Variant) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var avatar := tree.root.get_node_or_null("Avatar") if tree != null else null
+	if avatar != null: avatar.take_server_farm(farm)
+
 func _result(r: ApiClient.Response, entering: bool) -> Dictionary:
 	if not r.ok: return {"ok": false, "code": "NETWORK", "index": 0}
 	var out := {"ok": r.is_success(), "code": str(r.json.get("code", "")), "index": int(r.json.get("index", 0))}
@@ -52,6 +58,7 @@ func _result(r: ApiClient.Response, entering: bool) -> Dictionary:
 			return {"ok": false, "code": "OTHER_PARCEL", "index": 0}
 		out.farm = parcel.get("farm")
 		out.farm_version = int(parcel.get("farm_version", -1))
+		_take_outfit(out.farm)
 	elif out.ok:
 		return {"ok": false, "code": "SCHEMA", "index": 0}
 	if entering:

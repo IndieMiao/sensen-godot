@@ -7,7 +7,8 @@ extends SceneTree
 ## - switch on: a saved look's photo is PUT for the signed-in account; a failed upload is sent again on the next
 ##   sync (start / sign-in); another account gets it too; a device with no saved look takes the account's photo (GET),
 ##   and drops it again when another account signs in there;
-## - the PUT body is exactly the PNG on disk, at most upload_max_bytes.
+## - the PUT body is exactly the PNG on disk, at most upload_max_bytes;
+## - SEN-C-552: a look with an on-demand part whose pack is not here is photographed only once the pack is.
 const USER := "c322_photo_test"
 const OTHER_USER := "c322_new_device"
 const DIR := "user://c322_avatar_photo"
@@ -15,6 +16,16 @@ var checks := 0
 var failures := 0
 ## Loaded at run time: the photo service's dependencies use autoloads, which a --script test's own compile precedes.
 var Photo: GDScript
+
+## Packs (SEN-C-552): none mounted until the test says so; a fetch fails (no network) a frame later.
+class PackRepo extends ContentRepo:
+	var mounted := {}
+	var asked: Array[String] = []
+	func is_available(meta) -> bool: return not meta.unreleased or mounted.has(meta.pack)
+	func fetch(pack: String) -> Dictionary:
+		asked.append(pack)
+		await (Engine.get_main_loop() as SceneTree).process_frame
+		return {"ok": false, "code": "NETWORK"}
 
 func _initialize() -> void:
 	create_timer(120.0).timeout.connect(func():
@@ -222,6 +233,37 @@ func _run() -> void:
 	verify(t.requests.size() == 5 and quiet.source() == "default", "switch off on a new device: nothing asked, the default look's photo")
 	quiet.queue_free()
 	await frames(1)
+
+	# —— SEN-C-552: a look whose on-demand pack is not here is photographed only once the pack comes ——
+	var repo_was: ContentRepo = avatar.loader.content_repo
+	var packs := PackRepo.new()
+	avatar.loader.content_repo = packs
+	var pack_part := ""
+	for id in avatar.catalog.all_ids():
+		var meta = avatar.catalog.part(str(id))
+		if meta.unreleased and not meta.npc_only and avatar.slot_table.slot(meta.slot) != null:
+			pack_part = str(id)
+			break
+	verify(not pack_part.is_empty(), "an on-demand pack part to wear")
+	var pack_meta = avatar.catalog.part(pack_part)
+	var pack_look: AvatarConfig = avatar.load_outfit()
+	pack_look.slots[pack_meta.slot] = pack_part
+	var png_before: PackedByteArray = photo.png
+	var key_before := str(photo._meta.get("outfit_key", ""))
+	shown.clear()
+	photo.take(pack_look)
+	await frames(4)
+	await settle(photo)
+	verify(photo.png == png_before and str(photo._meta.get("outfit_key", "")) == key_before and shown.is_empty(),
+		"its pack not here: no photo of the stand-in, the one there is stays")
+	verify(photo.held != null and packs.asked.has(pack_meta.pack), "the look waits for its pack, which is asked for")
+	packs.mounted[pack_meta.pack] = true
+	avatar.loader.pack_ready.emit(pack_meta.pack)
+	await frames(4)
+	await settle(photo)
+	verify(photo.held == null and str(photo._meta.get("outfit_key", "")) == Photo.outfit_key(pack_look) and shown.size() == 1,
+		"the pack came: the look is photographed")
+	avatar.loader.content_repo = repo_was
 
 	# —— a round copy for the round frame keeps the photo square ——
 	var round: Texture2D = Photo.round_texture(photo.texture)
