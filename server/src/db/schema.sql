@@ -275,6 +275,43 @@ CREATE TABLE IF NOT EXISTS parcel_visit_settings (
   updated_at    bigint NOT NULL
 );
 
+-- 动态农场好友（SEN-C-522；方案 docs/plans/C-514.md 第 2.1 节）。只加表，旧版本服务端忽略它们；都随 players 级联删除。
+-- 申请：一行一个方向，同意、拒绝、撤回、屏蔽时删掉；30 天没处理由服务端定时删除。hidden：发的时候两人之间有屏蔽，
+-- 或 7 天内被对方拒绝过——发的人看起来和普通申请一样，对方永远看不到、也同意不了。
+CREATE TABLE IF NOT EXISTS parcel_friend_requests (
+  from_id     uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  to_id       uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  hidden      boolean NOT NULL DEFAULT false,
+  created_at  bigint NOT NULL,
+  PRIMARY KEY (from_id, to_id),
+  CHECK (from_id <> to_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_friend_requests_to ON parcel_friend_requests(to_id);
+CREATE INDEX IF NOT EXISTS parcel_friend_requests_created ON parcel_friend_requests(created_at);
+-- 好友：一对好友两行（每个方向一行），在同一个事务里写、删；屏蔽时在加屏蔽的事务里删。
+CREATE TABLE IF NOT EXISTS parcel_friends (
+  player_id   uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  friend_id   uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  created_at  bigint NOT NULL,
+  PRIMARY KEY (player_id, friend_id),
+  CHECK (player_id <> friend_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_friends_friend ON parcel_friends(friend_id);
+-- 拒绝：from_id 的申请被 to_id 拒绝，until 之前 from_id 再申请存成 hidden。到期由服务端定时删除。
+CREATE TABLE IF NOT EXISTS parcel_friend_declines (
+  from_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  to_id    uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  until    bigint NOT NULL,
+  PRIMARY KEY (from_id, to_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_friend_declines_to ON parcel_friend_declines(to_id);
+-- 每人每天发出的申请数：从这一窗口的第一个申请起 24 小时，过了重新计。
+CREATE TABLE IF NOT EXISTS parcel_friend_quota (
+  player_id     uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  window_start  bigint NOT NULL,
+  sent          int NOT NULL
+);
+
 -- 第一次聊天前同意使用条款（C-526）：每个玩家每个条款版本一行（谁、哪一版、什么时候同意的）。同意过当前版本才能发消息；
 -- 版本升上去以后要再同意一次，旧版本的行留着。只加表，旧版本服务端忽略它。删号随 players 级联删除。
 CREATE TABLE IF NOT EXISTS parcel_chat_terms (

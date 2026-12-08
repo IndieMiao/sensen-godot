@@ -71,8 +71,11 @@ export class OutpostRooms {
   /** Generated outposts (SGODOT-280, `gn-…~market0`) are not in the table: `resolve` gives their spec on first join, and
    * it is dropped again once their last room empties, so only places someone is in are kept (12,490 cities). */
   private fixed = new Set<string>();
+  /** `together(player, other)` (SEN-C-522, the dynamic farm's friends): a join first looks for an instance with a friend in it
+   * and a free place; P0's own service passes none and places as ever. */
   constructor(specs: OutpostSpec[], private now: () => number = Date.now,
-    private resolve?: (outpost: string, layout: string) => OutpostSpec | undefined) {
+    private resolve?: (outpost: string, layout: string) => OutpostSpec | undefined,
+    private together?: (player: string, other: string) => boolean) {
     for (const spec of specs) {
       if (!Number.isInteger(spec.capacity) || spec.capacity < 1) throw new Error('BAD_CAPACITY');
       for (const one of layouts(spec)) {
@@ -100,7 +103,8 @@ export class OutpostRooms {
     return [...(this.rooms.get(groupOf(outpost, layout))?.get(room)?.values() ?? [])];
   }
 
-  /** Lowest-numbered instance with a free place, or the one this player just left. `layout`: the room kit the client
+  /** Lowest-numbered instance with a free place, or the one this player just left; with `together`, before the lowest the
+   * lowest with a free place and a friend in it. `layout`: the room kit the client
    * draws — a newer kit of the outpost's (OutpostSpec.before) puts it in that layout's instances; any other, or none
    * (every client before SGODOT-218), in the instances of the room older clients have, as before. `spawns` (q(311)): the
    * newcomer's places in order, from a client that sends them on its first join of a visit — it stands on the first
@@ -118,6 +122,9 @@ export class OutpostRooms {
     const back = this.recent.get(player);
     let room = back && back.outpost === outpost && back.layout === layout && back.until >= this.now() && free(back.room) ? back.room : 0;
     const rejoined = room > 0;
+    const together = this.together;
+    if (!room && together)
+      room = [...rooms.keys()].sort((a, b) => a - b).find(n => free(n) && [...rooms.get(n)!.keys()].some(p => p !== player && together(player, p))) ?? 0;
     for (let n = 1; !room && n <= Math.min(MAX_ROOMS, spec.max_rooms ?? MAX_ROOMS); n++) if (free(n)) room = n;
     if (!room) throw new Error('SERVER_FULL');
     this.recent.delete(player);

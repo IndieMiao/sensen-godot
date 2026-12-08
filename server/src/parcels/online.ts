@@ -12,6 +12,7 @@
  * 固定表情（C-394）：客户端 join 时在 `emotes` 写它画得出的表情，`{t:'emote'}` 只转发给同层里写了这个表情的人
  * （p0/online/hub.ts EMOTES）；0.4.8 的客户端没写，收不到，表情也不进快照帧的动作，所以不会被画成收线。
  * 改昵称成功后（C-396）同房的人马上收到带新昵称的 peer，不用重连。
+ * 好友（SEN-C-522，friends.ts）：握手时读入这个人的好友，进房选层时先找有好友、又没满的层。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,6 +24,7 @@ import type { AppearanceCatalog } from '../p0/online/appearance.js';
 import { P0OnlineHub } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
 import { RULES_FILE } from './rules.js';
+import type { ParcelFriends } from './friends.js';
 import type { ParcelSafety } from './safety.js';
 import type { ParcelVisits } from './visits.js';
 
@@ -150,6 +152,8 @@ export interface ParcelOnlineDeps {
   safety?: ParcelSafety;
   /** 农场拜访（C-390）：`df-farm:…` 房间的准入（admit / pass）和房间表（spec）。不传就没有农场房间。 */
   visits?: ParcelVisits;
+  /** 好友（SEN-C-522）：握手时读入好友表，进房时先放进有好友的层；屏蔽时解除好友。不传就按原来的“第一个没满的层”。 */
+  friends?: ParcelFriends;
   /**
    * SEN-C-509：这个人用金币买过的装扮部件（地块存档 parts_bought）。握手时读一次，房间只收他本人穿的这些按需包部件（appearances
    * 要按 owned 建，AppearanceCatalog 第三个参数）；连着时再买的由 bought 补上。读不出来时这次握手回 503，客户端按原节奏重连。不传就当没买过。
@@ -165,8 +169,9 @@ export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlay
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
-  const visits = deps.visits;
-  const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now, visits ? (id, layout) => visits.spec(id, layout) : undefined);
+  const visits = deps.visits, friends = deps.friends;
+  const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now, visits ? (id, layout) => visits.spec(id, layout) : undefined,
+    friends ? (a, b) => friends.together(a, b) : undefined);
   const fishing = new Set(deps.config.rooms.filter(r => r.fishing).map(r => r.id));
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;
@@ -177,6 +182,7 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     // 屏蔽关系先读进内存再进房（读不出来时这次握手回 503，客户端按原节奏重连），进房后名单和帧都已滤掉对方
     await deps.safety?.load(p.id);
     deps.safety?.seen?.(p.id, name);
+    await friends?.load(p.id);
     const owned = await deps.owned?.(p);
     return { player: p.id, name, credential, ...(owned ? { owned } : {}),
       // 每 60 秒复查：同一个 token 仍是同一个正式账号（过期、登出、改密、删号后不是）
@@ -188,8 +194,9 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}) });
   deps.safety?.attach(hub, rooms);
   visits?.attach(hub, rooms);
-  // 屏蔽当下两人一个在对方的农场里：送走（C-390）
-  if (deps.safety && visits) deps.safety.blocked = (a, b) => visits.blocked(a, b);
+  friends?.attach(hub);
+  // 屏蔽当下两人一个在对方的农场里：送走（C-390）；两人不再是好友（SEN-C-522）
+  if (deps.safety && (visits || friends)) deps.safety.blocked = async (a, b) => { visits?.blocked(a, b); await friends?.blocked(a, b); };
   app.server.on('upgrade', (req, socket, head) => {
     if (req.url?.split('?')[0] === ONLINE_PATH) hub.upgrade(req, socket, head);
   });
