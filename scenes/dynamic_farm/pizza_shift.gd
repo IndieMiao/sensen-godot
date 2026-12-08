@@ -589,7 +589,8 @@ func _begin() -> void:
 ## the app dying, the same shift and the same order): a kept pizza whose order has gone shows how it ended (paid: its
 ## result, and the shift goes on; run out: Customer left); an order waiting is continued (a kept hand-over goes straight
 ## to the server again; a pizza kept, the S09b card; a shift's customer with nothing made yet walks in again); with no
-## order, the summary of a shift that ended while away (one that ran out, Customer left first), or Open shop.
+## order, the summary of a shift that ended while away (one that ran out, Customer left first when coming in), or Open
+## shop.
 func _route(entering: bool) -> void:
 	_next_turn()
 	order = _farm_order()
@@ -629,9 +630,10 @@ func _route(entering: bool) -> void:
 		_show_counter_empty()
 		return
 	# The shift ended by its customer running out while away, nothing kept of theirs here (they had not been started on,
-	# or were the last of the shift): Customer left first, then the summary, as with a pizza kept (C-499).
+	# or were the last of the shift): coming back in, Customer left first, then the summary, as with a pizza kept (C-499).
+	# Not after a hand-over refused as run out: its notice has said so already (C-506).
 	var gone := Shop.last_of(farm)
-	if str(sum.get("end", "")) == "expired" and str(gone.get("result", "")) == "expired" \
+	if entering and str(sum.get("end", "")) == "expired" and str(gone.get("result", "")) == "expired" \
 			and Array(sum.results).any(func(e): return int(e.get("order_id", 0)) == int(gone.order_id)):
 		_show_counter_empty()
 		_show_gone({"id": int(gone.order_id), "no": int(gone.get("no", 0))}, int(gone.get("refund", 0)))
@@ -2291,8 +2293,10 @@ func _pizza_rest() -> Vector2:
 	return Vector2(0, maxf(y, PACK_REACH * DOUGH_R * 1.4))
 
 ## The drag arrow: from the waiting pizza up into the box (05), from the box on the counter up to the customer (06);
-## hidden while carrying, once packed and once handed over.
+## hidden while carrying, once packed and once handed over. The slices card over the open box steps aside too while the
+## pizza is carried (C-506: the pizza carried over the box's top is not under it), back once it waits again.
 func _lay_drag_arrow() -> void:
+	if is_instance_valid(box_card) and step == "box": box_card.visible = not sealed and _carry != "pizza"
 	if not is_instance_valid(_drag_arrow): return
 	var from := Vector2.INF
 	var to := Vector2.INF
