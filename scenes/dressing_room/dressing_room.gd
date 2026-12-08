@@ -130,10 +130,12 @@ func _ready() -> void:
 	rig.config_applied.connect(_on_config_applied)
 	rig.busy_changed.connect(_on_rig_busy_changed)
 
-	# The thumbnail renderer lives under the scene and goes with it; the catalogue is the rig's.
+	# The thumbnail renderer lives under the scene and goes with it; the catalogue is the rig's, and its parts are posed
+	# as they hang on the rig's bones (SEN-C-571).
 	var thumbnailer := PartThumbnailer.new()
 	thumbnailer.name = "PartThumbnailer"
 	thumbnailer.catalog = Avatar.catalog
+	thumbnailer.skeleton = rig.skeleton
 	add_child(thumbnailer)
 	parts_panel.thumbnailer = thumbnailer
 
