@@ -504,3 +504,14 @@ Without `SENSEN_PACK_SIGNING_KEY` the build stops before exporting; `--unsigned`
 checks only. Design, Godot 4.7.2 measurements (UID cache, `replace_files=false`) and the checks:
 `docs/plans/C-424.md`. Local checks: `python3 -m unittest discover -s tools/android -p test_resource_packs.py -v`.
 Publishing a signed build on the US download host (`/farm/packs/`): `server/deploy/downloads/packs.md` (SEN-C-426).
+
+When only files the export carries as they are (a part's binary `.res`, a pack's `.json`) changed since the published
+batch, `resource_packs.py update` makes the next content version without Godot: it verifies the published (signed)
+batch, carries every unchanged pack as it is (same file name, so players download nothing again) and replaces the
+changed files in the others, byte for byte the published pack otherwise. Anything else is refused (build the batch).
+Reading packs needs Python 3.14 (`compression.zstd`); details and the first use in `docs/plans/C-560.md`.
+
+```sh
+python3 tools/android/resource_packs.py update <published signed batch> \
+  --public-key server/deploy/downloads/pack-signing-public.pem --content-version 6 --source-commit <commit> "$TMPDIR/packs-6"
+```
