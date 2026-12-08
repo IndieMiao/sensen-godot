@@ -60,9 +60,9 @@ func _ready() -> void:
 ## 需要跟着部件尺寸维护的常量，先合并。
 static func region_for_slot(slot: StringName) -> int:
 	match slot:
-		&"hairHat", &"glass":
+		&"hairHat", &"glass", &"mask", &"headset":
 			return Region.HEAD
-		&"cloth", &"messengerBag":
+		&"cloth", &"messengerBag", &"backpack", &"shoulderBag", &"pocketBag":
 			return Region.TORSO
 		&"shoes":
 			return Region.FEET
