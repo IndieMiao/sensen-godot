@@ -6,6 +6,8 @@ extends Control
 ## their face (40), the name as the name tag writes it (14 ExtraBold, cut with `…`), the friend icon (Ø36, its state
 ## from the server: friend_ui.gd FriendIcon) and `···`, each with a 44 hit area. `Block` / `Report` are in the `···`
 ## menu, which the host opens under it (more_pressed). The background, radius, elevation and tail are as before.
+## C-561: without the friends (set_friend_shown(false): signed out, or the server's switch off) the icon is not there and
+## the name takes its place; the card keeps its size.
 
 signal friend_pressed
 signal more_pressed
@@ -75,6 +77,10 @@ func _init(who_: String, handle_ := "", state := "none") -> void:
 	_tail.draw.connect(func(): _tail.draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(TAIL.x, 0), Vector2(TAIL.x * 0.5, TAIL.y)]),
 		UiTokens.COLOR_SURFACE_PAPER))
 	add_child(_tail)
+
+## Whether the friend icon shows (C-561).
+func set_friend_shown(on: bool) -> void:
+	friend.visible = on
 
 ## The friend icon's state ("none", "outgoing", "incoming", "friend") and whether its action is on its way.
 func set_friend(state: String, busy := false) -> void:

@@ -4,7 +4,8 @@ extends "res://scenes/p0/panels/p0_people_drawer.gd"
 ## the friend icon (friend_ui.gd FriendIcon) and `···`, whose menu (`Block` in red, `Report`) the host opens beside it
 ## (more_pressed). The player's own row: the face, the name and a grey `You`. The title, `No one else here`, `Close`,
 ## the fades and the bar are P0PeopleDrawer's, unchanged; P0's own drawer (voice) keeps its rows.
-## Rows are {peer, name, handle, self?, friend: "none" | "outgoing" | "incoming" | "friend", busy?}.
+## Rows are {peer, name, handle, self?, friend: "none" | "outgoing" | "incoming" | "friend", busy?, friend_icon?}.
+## C-561: `friend_icon` false (signed out, or the server's friends switch off) leaves the icon out: face, name, `···`.
 
 signal friend_pressed(peer: int)
 signal more_pressed(peer: int, key: Control)
@@ -33,6 +34,7 @@ func update_friends(rows_: Array) -> void:
 		if icon == null: continue
 		icon.state = str(r.get("friend", "none"))
 		icon.busy = bool(r.get("busy", false))
+		icon.visible = bool(r.get("friend_icon", true))
 
 func row_node(peer: int) -> Control: return list.get_node_or_null("Person_%d" % peer)
 
@@ -42,6 +44,7 @@ func _row(r: Dictionary) -> HBoxContainer:
 	row.name = "Person_%d" % peer
 	var icon: Button = FriendUi.FriendIcon.new(str(r.get("friend", "none")))
 	icon.busy = bool(r.get("busy", false))
+	icon.visible = bool(r.get("friend_icon", true))
 	icon.pressed.connect(func(): friend_pressed.emit(peer))
 	row.add_child(icon)
 	var more: Button = FriendUi.MoreKey.new()

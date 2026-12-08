@@ -2,6 +2,8 @@ extends GdUnitTestSuite
 ## 缩略图取景方向（SEN-C-570）：挂在背后的部件从身后拍，其它部件仍从正面拍。
 ## 哪些槽位挂在背后是逐件穿上量出来的（tools/dev/bag_orientation_sheet.tscn）：Backpack 71 件里 69 件中心在胸骨后方，
 ## 另 2 件是剑和光环；Shoulder 挂在身侧、Waist 在腰前、Sling 大多在胸前，都保持正面取景。
+## SEN-C-571：部件按穿上后的朝向摆上台（骨骼挂点的件不再拍成侧面），身后取景时灯随相机转；蒙皮件按骨架摆出的位置取景，
+## 纯特效件换粒子面片来拍；Sling 的 messengerbag18 系列包身挂在背后，单独从身后拍。
 
 const BOX := AABB(Vector3(-0.2, 0.9, -0.35), Vector3(0.4, 0.5, 0.2))
 
@@ -78,3 +80,214 @@ func test_back_worn_slots_hold_parts_in_the_model_frame() -> void:
 		assert_bool(s.bone_axes).override_failure_message("%s 按骨骼系摆放" % s.slot_name).is_false()
 		assert_vector(s.socket_offset_rot_deg).override_failure_message(String(s.slot_name)).is_equal(Vector3.ZERO)
 	assert_int(flagged).is_equal(1)
+
+
+# --- SEN-C-571：挂在骨骼上的件按穿上后的朝向拍、灯随身后取景转身、按实际位置取景 ---
+
+const BASE_RIG := "res://assets/avatar/base/base_rig.tscn"
+
+
+func _rig_skeleton() -> Skeleton3D:
+	var rig: Node3D = auto_free((load(BASE_RIG) as PackedScene).instantiate())
+	add_child(rig)
+	var skel := rig.get_node("Skeleton3D") as Skeleton3D
+	skel.reset_bone_poses()
+	return skel
+
+
+func test_light_turns_round_with_the_camera_from_behind() -> void:
+	## 换装房看背面是人物转身、灯不动：相机系里看，身后取景的主光和正面取景时一样。
+	var front := PartThumbnailer.light_basis()
+	var back := PartThumbnailer.light_basis(true)
+	assert_vector(front.get_euler()).is_equal_approx(PartThumbnailer.LIGHT_ROT_DEG * (PI / 180.0), Vector3.ONE * 1e-5)
+	var front_cam := PartThumbnailer.camera_transform(BOX).basis
+	var back_cam := PartThumbnailer.camera_transform(BOX, true).basis
+	assert_vector(back_cam.inverse() * -back.z).is_equal_approx(front_cam.inverse() * -front.z, Vector3.ONE * 1e-5)
+	# 主光照向背后取景时朝外的那面（-Z），而不是只照到贴背那面。
+	assert_float((-back.z).z).is_greater(0.0)
+	assert_float((-front.z).z).is_less(0.0)
+
+
+func test_bone_axes_slots_are_posed_as_they_hang_on_the_rig() -> void:
+	## 和换装房里 assembler 的挂法一样：骨骼挂点（BoneAttachment3D）→ socket 帧 → 部件。缩略图台上的朝向要与之相同。
+	var skel := _rig_skeleton()
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	var bone_axes := 0
+	for s in table.slots:
+		if s.attach_bone.is_empty(): continue
+		var bone := skel.find_bone(s.attach_bone)
+		var attach: BoneAttachment3D = auto_free(BoneAttachment3D.new())
+		skel.add_child(attach)
+		attach.bone_name = s.attach_bone
+		var frame := Node3D.new()
+		frame.transform = AvatarAssembler.socket_frame(skel, bone, s)
+		attach.add_child(frame)
+		await get_tree().process_frame
+		var worn := PartThumbnailer.worn_basis(skel, s)
+		assert_bool(worn.is_equal_approx(frame.global_basis.orthonormalized())) \
+			.override_failure_message("%s: %s vs %s" % [s.slot_name, worn, frame.global_basis]).is_true()
+		if s.bone_axes:
+			bone_axes += 1
+			# 骨骼自己的轴向和模型轴不一致，不套这一层就拍成侧面。
+			assert_bool(worn.is_equal_approx(Basis.IDENTITY)).override_failure_message(String(s.slot_name)).is_false()
+		else:
+			# 做了轴向归一化的槽位（背包、帽子、头饰等）不变：缩略图和改前一样。
+			assert_bool(worn.is_equal_approx(Basis.IDENTITY)).override_failure_message(String(s.slot_name)).is_true()
+	assert_int(bone_axes).is_equal(5)   # shoulderBag、messengerBag、pocketBag、handleft、handright
+
+
+func test_socket_parts_stand_on_the_stage_in_their_worn_orientation() -> void:
+	var skel := _rig_skeleton()
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	thumber.skeleton = skel
+	var scene := PackedScene.new()
+	var model := Node3D.new()
+	scene.pack(model)
+	model.free()
+	var def := AvatarPartDef.new()
+	def.attach = "socket"
+	def.scene = scene
+	def.offset_rot_deg = Vector3(0.0, 90.0, 0.0)
+	var pocket: Node3D = auto_free(thumber._build(def, table.slot(&"pocketBag")))
+	var part := pocket.get_child(0) as Node3D
+	assert_bool(pocket.basis.is_equal_approx(PartThumbnailer.worn_basis(skel, table.slot(&"pocketBag")))).is_true()
+	assert_vector(part.rotation_degrees).is_equal_approx(Vector3(0.0, 90.0, 0.0), Vector3.ONE * 1e-3)
+	var pack: Node3D = auto_free(thumber._build(def, table.slot(&"backpack")))
+	assert_bool(pack.basis.is_equal_approx(Basis.IDENTITY)).is_true()
+	# 手持两个槽位也按骨骼系摆放，但 T 姿势下手骨的朝向让风车、火把只剩一条边或一团：保持改前的摆法（SEN-C-571 V-2030）。
+	for hand in [&"handleft", &"handright"]:
+		assert_bool(table.slot(hand).bone_axes).is_true()
+		var held: Node3D = auto_free(thumber._build(def, table.slot(hand)))
+		assert_bool(held.basis.is_equal_approx(Basis.IDENTITY)).override_failure_message(String(hand)).is_true()
+	# 没给骨架：按部件自身坐标摆（改动前的样子）。
+	thumber.skeleton = null
+	var bare: Node3D = auto_free(thumber._build(def, table.slot(&"pocketBag")))
+	assert_bool(bare.basis.is_equal_approx(Basis.IDENTITY)).is_true()
+
+
+## 一根骨头、一个三角形的蒙皮网格：网格建在 y 0..1，骨架静止姿势把骨头放到 y=-1。
+func _skinned_part() -> Node3D:
+	var root: Node3D = auto_free(Node3D.new())
+	var skel := Skeleton3D.new()
+	skel.add_bone("b")
+	skel.set_bone_rest(0, Transform3D(Basis.IDENTITY, Vector3(0.0, -1.0, 0.0)))
+	skel.reset_bone_poses()
+	root.add_child(skel)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)])
+	arrays[Mesh.ARRAY_BONES] = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+	arrays[Mesh.ARRAY_WEIGHTS] = PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var skin := Skin.new()
+	skin.add_named_bind("b", Transform3D.IDENTITY)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.skin = skin
+	mi.skeleton = NodePath("..")
+	skel.add_child(mi)
+	return root
+
+
+func test_skinned_parts_are_framed_where_their_skeleton_puts_them() -> void:
+	## backpack17：网格自身的包围盒比骨架摆出来的位置高了近 0.9 m，按它取景主体就落到画面下方。
+	var part := _skinned_part()
+	add_child(part)
+	assert_float(DressingCamera.merged_aabb(part).position.y).is_equal_approx(0.0, 1e-5)
+	var box := PartThumbnailer.subject_box(part)
+	assert_vector(box.position).is_equal_approx(Vector3(0.0, -1.0, 0.0), Vector3.ONE * 1e-5)
+	assert_vector(box.size).is_equal_approx(Vector3(1.0, 1.0, 0.0), Vector3.ONE * 1e-5)
+
+
+func test_worn_pose_is_switched_on_only_for_the_bag_slots() -> void:
+	## 摆成穿上后朝向的只有本卡要修的 Shoulder、Sling、Waist，由槽位表的数据决定。
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	var on: Array[String] = []
+	for s in table.slots:
+		if s.thumb_worn_pose:
+			on.append(String(s.slot_name))
+	on.sort()
+	assert_array(on).is_equal(["messengerBag", "pocketBag", "shoulderBag"])
+
+
+func test_skinned_parts_that_sit_in_their_own_box_keep_the_old_frame() -> void:
+	## hairhat37、hairhat38 这类自带骨架的帽子，蒙皮后和网格自身的包围盒大致重合：照旧按网格自身的包围盒取景，缩略图不变。
+	var part := _skinned_part()
+	var skel := part.get_child(0) as Skeleton3D
+	skel.set_bone_rest(0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.1, 0.0)))
+	skel.reset_bone_poses()
+	add_child(part)
+	assert_bool(PartThumbnailer.subject_box(part).is_equal_approx(DressingCamera.merged_aabb(part))).is_true()
+
+
+func _particles(material: Material = null) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.process_material = ParticleProcessMaterial.new()
+	var quad := QuadMesh.new()
+	quad.material = material
+	p.draw_pass_1 = quad
+	p.lifetime = 2.0
+	return p
+
+
+func test_effect_only_parts_stand_in_one_particle_quad_per_emitter() -> void:
+	## pocketbag2/3 只有粒子：get_aabb() 为空，原来量出零大小、不出图。每个持续发射的粒子节点换一片它自己的面片来拍。
+	var root: Node3D = auto_free(Node3D.new())
+	var look := StandardMaterial3D.new()
+	var main := _particles(look)
+	main.position = Vector3(0.0, 0.8, 0.0)
+	root.add_child(main)
+	var burst := _particles()   # 子发射器：跟着母粒子炸开，不算
+	burst.name = "Burst"
+	root.add_child(burst)
+	main.sub_emitter = main.get_path_to(burst)
+	var once := _particles()    # 一次性的：加载时炸一下就没了
+	once.one_shot = true
+	root.add_child(once)
+	var idle := _particles()    # 不在发射：画面上没有它
+	idle.emitting = false
+	root.add_child(idle)
+	add_child(root)
+	assert_float(DressingCamera.merged_aabb(root).get_volume()).is_equal(0.0)   # 只量到粒子节点所在的几个点
+	assert_int(PartThumbnailer.stand_in_effects(root)).is_equal(1)
+	for p in [main, burst, once, idle]:
+		assert_bool(p.visible).is_false()
+	var samples := root.find_children("*", "MeshInstance3D", false, false)
+	assert_int(samples.size()).is_equal(1)
+	var sample := samples[0] as MeshInstance3D
+	assert_object(sample.mesh).is_same(main.draw_pass_1)
+	assert_object(sample.mesh.surface_get_material(0)).is_same(look)
+	assert_vector(sample.global_position).is_equal_approx(main.global_position, Vector3.ONE * 1e-5)
+	var box := PartThumbnailer.subject_box(root)
+	assert_vector(box.get_center()).is_equal_approx(Vector3(0.0, 0.8, 0.0), Vector3.ONE * 1e-5)
+	assert_vector(box.size).is_equal_approx(Vector3(1.0, 1.0, 0.0), Vector3.ONE * 1e-5)
+
+
+func test_parts_with_geometry_keep_their_particles() -> void:
+	## 有网格的件（带粒子的背饰、帽子）不换：取景和改前一样，粒子照旧。
+	var root: Node3D = auto_free(Node3D.new())
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	root.add_child(mesh)
+	var p := _particles()
+	p.position = Vector3(0.0, 2.0, 0.0)
+	root.add_child(p)
+	add_child(root)
+	var before := DressingCamera.merged_aabb(root)
+	assert_int(PartThumbnailer.stand_in_effects(root)).is_equal(0)
+	assert_bool(p.visible).is_true()
+	assert_bool(PartThumbnailer.subject_box(root).is_equal_approx(before)).is_true()
+
+
+func test_back_worn_parts_can_be_named_in_a_front_slot() -> void:
+	## Sling 大多挂在胸前，但 messengerbag18 系列包身挂在后腰，从正面只看到一根背带：这几件单独从身后拍。
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	for id in ["messengerbag18", "messengerbag18_1", "messengerbag18_2", "messengerbag18_3"]:
+		assert_bool(thumber.shows_back(&"messengerBag", id)).override_failure_message(id).is_true()
+	assert_bool(thumber.shows_back(&"messengerBag", "messengerbag17")).is_false()
+	assert_bool(thumber.shows_back(&"messengerBag")).is_false()
+	# 别的槽位不受这张名单影响。
+	assert_bool(thumber.shows_back(&"shoulderBag", "messengerbag18")).is_false()
+	assert_bool(thumber.shows_back(&"backpack", "backpack1")).is_true()

@@ -19,6 +19,15 @@ extends Node
 ##   profile row's number; the Requests tab counts the requests, the Friends tab and each friend's row the messages.
 ## Notices go to the toast layer last given to push_sink() that is still in the tree and visible (the page or the room
 ## on top), so one line shows once. Every text is a proposal for PM's final copy (SEN-C-45).
+## C-561 (SEN-C-524 V-1933, V-1943, V-1981):
+## - The server's friends switch (SEN-C-551) off, its friends routes do not exist (404): `enabled` turns false, the lists
+##   empty, and shows() says no — the profile's `Friends` row, the friend icons on the name card and the people rows,
+##   the unread dots and the Friends page all go, with no line. Nothing shows until a read has come back (`enabled` null
+##   at first), so a switched-off server never shows an entry for a moment. While off there is no poll; coming back to
+##   the front or another account reads again (the switch may have been turned on meanwhile). A read failing for any
+##   other reason (no network) leaves `enabled` as it was.
+## - The lines one read brings (several requests arriving at once) show one after another, each for its own time
+##   (ToastLayer.duration_ms), not the last only.
 ## SEN-C-557 (C-526, docs/plans/C-526.md): the chat terms for this account — one ParcelChatTerms per sign-in, built on
 ## first use and dropped when the account changes, shared by every chat place (the Friends page now; SEN-C-525's
 ## messages and SEN-C-530's room chat). agree_to_chat() before the Friends page opens.
@@ -45,6 +54,8 @@ const POLL_SETTING := "sensen/dynamic_farm/friends_poll_seconds"
 const POLL_SECONDS := 60.0
 ## Coming back to the front reads again, but not more often than this (a dialog's focus changes come in pairs).
 const RESUME_GAP_MS := 5000
+## C-561: between one line of a read and the next, after the first is done (its exit, `motion/duration/quick` 160).
+const LINE_GAP_MS := 200
 
 const SENT := "Friend request sent"
 const WANTS := "%s wants to be friends"
@@ -72,6 +83,9 @@ var outgoing: Array = []
 var max_friends := 0
 ## Read at least once for this account (before that the pages show no empty state).
 var read := false
+## C-561: whether the server has the friends (its switch, SEN-C-551): null until a read comes back, true once a list
+## came back, false when the routes are not there (404). The server's, so kept when the account changes.
+var enabled: Variant = null
 ## Tests: the clock (ms).
 var clock := Callable(Time, &"get_ticks_msec")
 ## C-525: the social connection (a child, made in _ready; tests give it a transport).
@@ -101,6 +115,8 @@ var _seen := ""            # the account the lists belong to (_identity())
 var _in_front := true
 var _resume_read := false  # came back to the front: read on the next frame
 var _next_read_ms := 0     # the poll: the next read is due at this clock time (0: the first frame reads)
+var _lines: Array = []     # [text, severity]: one read's lines waiting their turn (C-561)
+var _line_due_ms := 0      # the clock time the line showing now is done
 
 ## The one service, created under the Net autoload on first use (null without Net).
 static func service() -> Node:
@@ -145,6 +161,7 @@ func _notification(what: int) -> void:
 				if social != null: social.stopped_for = ""   # another phone took over before: this one is in front again
 
 func _process(_delta: float) -> void:
+	if not _lines.is_empty() and int(clock.call()) >= _line_due_ms: _next_line()
 	if _look(): return
 	_keep_social()
 	if _seen == "" or not _in_front:
@@ -157,7 +174,7 @@ func _process(_delta: float) -> void:
 			_resumed_ms = now
 			refresh()
 			return
-	if now >= _next_read_ms and not _reading:
+	if now >= _next_read_ms and not _reading and enabled != false:   # off: no poll (C-561)
 		if social_connected(): _next_read_ms = now + int(maxf(5.0, poll_seconds) * 1000.0)   # the pushes keep it up to date
 		else: refresh()
 
@@ -165,7 +182,7 @@ func _process(_delta: float) -> void:
 ## phone or a bad token: not again till the next resume or sign-in).
 func _keep_social() -> void:
 	if social == null: return
-	if _seen == "" or _paused:
+	if _seen == "" or _paused or enabled != true:   # C-561: the friends switch off (or not read yet): no connection
 		if social.running(): social.stop()
 		return
 	if social.running() or social.stopped_for != "": return
@@ -193,6 +210,27 @@ func _identity() -> String:
 func signed_in() -> bool:
 	return _identity() != ""
 
+## C-561: the friends' entries show (signed in, and the server's last answer had the friends).
+func shows() -> bool:
+	return enabled == true and signed_in()
+
+## The server has no friends (its switch off): everything of them goes, quietly.
+func _turn_off() -> void:
+	enabled = false
+	friends = []
+	incoming = []
+	outgoing = []
+	max_friends = 0
+	read = false
+	_pending.clear()
+	_lines.clear()
+	_first = true   # turned on again later: that first read toasts nothing
+	_actions += 1   # a read already on its way may still bring the old lists: dropped
+	presence.clear()   # C-525: no messages either
+	dm_unread.clear()
+	if social != null: social.stop()
+	changed.emit()
+
 ## The account changed (or the service started): what showed belonged to the last one.
 func _reset() -> void:
 	_seen = _identity()
@@ -202,6 +240,7 @@ func _reset() -> void:
 	max_friends = 0
 	read = false
 	_pending.clear()
+	_lines.clear()
 	_first = true
 	_actions += 1
 	_net_api = null   # a new account: a new client
@@ -295,6 +334,18 @@ func say(text: String, severity := ToastLayer.Severity.INFO) -> void:
 			t.show_toast(text, severity)
 			return
 
+## C-561 (V-1981): lines that came together (one read's) show one after another, each for its own time.
+func _say_in_turn(lines: Array) -> void:
+	if lines.is_empty(): return
+	_lines.append_array(lines)
+	if int(clock.call()) >= _line_due_ms: _next_line()
+
+func _next_line() -> void:
+	if _lines.is_empty(): return
+	var l: Array = _lines.pop_front()
+	say(str(l[0]), l[1])
+	_line_due_ms = int(clock.call()) + int(ToastLayer.duration_ms(str(l[0]))) + LINE_GAP_MS
+
 static func shown_name(r: Dictionary) -> String:
 	var chosen := str(r.get("name", "")).strip_edges()
 	return chosen if chosen != "" else L10n.format_text("Traveller %s", str(r.get("handle", "")).substr(0, 4))
@@ -315,19 +366,23 @@ func refresh() -> void:
 	var got = await a.list()
 	_reading = false
 	if not is_inside_tree(): return
-	if got is Dictionary and actions == _actions: _adopt(got, asked)
+	if got is String and got == Api.OFF: _turn_off()
+	elif got is Dictionary and actions == _actions: _adopt(got, asked)
 	if _read_again:
 		_read_again = false
 		refresh()
 
 func _adopt(got: Dictionary, seq := 0) -> void:
+	enabled = true
 	if not _first:
 		var asked := _handles(outgoing)
 		var had := _handles(incoming).merged(_handles(friends))
+		var lines: Array = []
 		for r in got.friends:
-			if asked.has(r.handle): say(NOW_FRIENDS % shown_name(r), ToastLayer.Severity.SUCCESS)
+			if asked.has(r.handle): lines.append([NOW_FRIENDS % shown_name(r), ToastLayer.Severity.SUCCESS])
 		for r in got.incoming:
-			if not had.has(r.handle): say(WANTS % shown_name(r))
+			if not had.has(r.handle): lines.append([WANTS % shown_name(r), ToastLayer.Severity.INFO])
+		_say_in_turn(lines)
 	_first = false
 	friends = got.friends
 	incoming = got.incoming
@@ -363,7 +418,7 @@ static func _handles(rows: Array) -> Dictionary:
 ## The friend icon of someone in this room (peer: the room's id; handle and name as the roster has them): a request.
 func add(peer: int, handle: String, name_: String) -> void:
 	var a := _api()
-	if a == null or handle == "" or pending(handle): return
+	if a == null or not shows() or handle == "" or pending(handle): return
 	_pending[handle] = "request"
 	changed.emit()
 	var r: Dictionary = await a.send_request(peer)
@@ -378,6 +433,9 @@ func add(peer: int, handle: String, name_: String) -> void:
 		else:
 			if relation(handle) == "none": outgoing = outgoing + [who]
 			say(SENT, ToastLayer.Severity.SUCCESS)
+	elif str(r.code) == "OFF":
+		_turn_off()
+		return
 	else: say(_refusal(str(r.code)), ToastLayer.Severity.ERROR)
 	changed.emit()
 	refresh()
@@ -391,7 +449,7 @@ func remove(handle: String, quiet := false) -> bool: return await _act("remove",
 
 func _act(action: String, handle: String, quiet := false) -> bool:
 	var a := _api()
-	if a == null or pending(handle): return false
+	if a == null or not shows() or pending(handle): return false
 	var who := row(handle)
 	_asked += 1
 	var asked := _asked
@@ -422,6 +480,9 @@ func _act(action: String, handle: String, quiet := false) -> bool:
 		changed.emit()
 		if not (r.get("list") is Dictionary): refresh()
 		return true
+	if str(r.code) == "OFF":
+		_turn_off()
+		return false
 	if str(r.code) == "NOT_FOUND":
 		# already gone (withdrawn, handled, expired, or no longer friends): the list as it is now
 		if action != "remove": say(GONE)

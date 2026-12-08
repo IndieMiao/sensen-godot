@@ -187,6 +187,14 @@ func test_no_shop_without_a_server_keeps_the_old_room() -> void:
 	assert_object(room.parts_panel.subs).is_null()   # only Sling shows: no sub-category row
 	assert_bool(room.parts_panel.owned_toggle.visible).is_false()
 
+func test_thumbnails_pose_parts_on_the_rooms_rig() -> void:
+	## SEN-C-571：骨骼挂点的件按这副骨架上的挂法摆好再拍，不然 Shoulder、Waist、Sling 的件拍成侧面。
+	var room := (load(SCENE) as PackedScene).instantiate()
+	add_child(auto_free(room))
+	await _idle(room)
+	assert_object(room.parts_panel.thumbnailer.skeleton).is_same(room.rig.skeleton)
+	assert_object(room.rig.skeleton).is_not_null()
+
 func test_try_on_then_buy_on_the_spot() -> void:
 	var server := FakeServer.new()
 	var room: Node = await _room(server)

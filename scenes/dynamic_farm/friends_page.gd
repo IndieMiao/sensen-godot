@@ -13,6 +13,8 @@ extends Control
 ##   the answer; a row that goes folds away (160).
 ## Everything comes from ParcelFriends (the server's lists, read again as the page opens); its lines show on this page's
 ## toast while it is on top. ‹, Back and leaving close it (`closed`), dropping any chat over it.
+## C-561 (V-1943; D-1388 5C and README §2 “Toast”): the toast is the dark pill at the page's foot, its bottom edge TOAST_FOOT
+## over the safe bottom, so it never covers the `Friends` / `Requests` switch or takes its taps.
 
 signal closed
 
@@ -31,6 +33,8 @@ const FACE := 44.0
 const TAB_H := 40.0
 const _TAB_GAP := 8.0
 const _FOLD_MS := 160
+## The toast pill's foot over the page's safe bottom (5C: 744 of 780, 36 over the foot).
+const TOAST_FOOT := 36.0
 
 var friends: Node
 var safe_top := 0.0
@@ -92,7 +96,7 @@ func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ :=
 	scroll.add_child(list)
 	toast = ToastLayer.new()
 	add_child(toast)
-	toast.anchor_pill(P0SettingsPage.header_bottom(safe_top) + UiTokens.SPACE_S5)
+	toast.anchor_pill_foot(safe_bottom + TOAST_FOOT)
 
 func _ready() -> void:
 	tabs.call("select", tab)

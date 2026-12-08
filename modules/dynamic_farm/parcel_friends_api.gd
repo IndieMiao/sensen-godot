@@ -10,11 +10,16 @@ extends RefCounted
 ## REQUEST_LIMIT, …) or "NETWORK" when nothing came back. `name` is "" for someone with no nickname. A friend's `online`,
 ## `place`, `last_seen` and `unread` (their messages not read yet) are passed on only when the server gives them
 ## (SEN-C-523's social connection; not in C-522's list).
+## C-561: with the server's friends switch off (SEN-C-551, PARCEL_FRIENDS unset) none of these routes exist and every
+## call comes back 404 without the friends' `code`: list() then returns OFF and an action fails with the code "OFF".
+## (The list itself never answers 404; an action's own 404s carry NOT_FOUND / NOT_IN_ROOM.)
 
 const BASE := "/parcels/friends"
+## list()'s answer when the server has no friends (its switch is off).
+const OFF := "off"
 
 var client: ApiClient
-## Tests: (method, path, body) -> {ok: bool (a 2xx), json: Dictionary}; set, it replaces the client.
+## Tests: (method, path, body) -> {ok: bool (a 2xx), json: Dictionary, status?: int}; set, it replaces the client.
 var request := Callable()
 
 func _init(p_client: ApiClient = null) -> void:
@@ -22,6 +27,7 @@ func _init(p_client: ApiClient = null) -> void:
 
 func list() -> Variant:
 	var r := await _call("GET", BASE, null)
+	if int(r.get("status", 0)) == 404: return OFF
 	return read_list(r.json) if r.ok else null
 
 func send_request(peer: int) -> Dictionary:
@@ -44,7 +50,8 @@ func _act(action: String, handle: String) -> Dictionary:
 
 static func _refused(r: Dictionary) -> Dictionary:
 	var code = r.json.get("code") if r.json is Dictionary else null
-	return {"ok": false, "code": str(code) if code is String and code != "" else "NETWORK"}
+	if code is String and code != "": return {"ok": false, "code": str(code)}
+	return {"ok": false, "code": "OFF" if int(r.get("status", 0)) == 404 else "NETWORK"}
 
 ## The server's list, each row checked: a row without a handle is dropped. null when it is not a list.
 static func read_list(json: Variant) -> Variant:
@@ -67,6 +74,6 @@ static func read_list(json: Variant) -> Variant:
 
 func _call(method: String, path: String, body: Variant) -> Dictionary:
 	if request.is_valid(): return await request.call(method, path, body)
-	if client == null: return {"ok": false, "json": {}}
+	if client == null: return {"ok": false, "json": {}, "status": 0}
 	var r: ApiClient.Response = await client.request(method, path, body)
-	return {"ok": r.ok and r.is_success(), "json": r.json if r.json is Dictionary else {}}
+	return {"ok": r.ok and r.is_success(), "json": r.json if r.json is Dictionary else {}, "status": r.status if r.ok else 0}
