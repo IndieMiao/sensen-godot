@@ -3,6 +3,9 @@
  * 数值在 dynamic_farm.json 的 pizza，按所有者 SEN-Q-697 批复：订单留 24 小时、农场 2 级开放、不设每天金币上限；四档基准金币
  * 完美 26 / 满意 18 / 一般 10 / 不满意 4；完美时 10% 多给 10 金币（小费）。分数线、性格和事件倍率照方案第 2、3 节。
  * SEN-Q-741：切出的块数不对的一单最高只给“满意”（wrong_slices_tier，可去掉）。
+ * SEN-Q-810（所有者选 cap_on_mistake，SEN-C-501）：有明显错误的一单不管总分多少最高只给“满意”（mistake_tier，可去掉），
+ *   结算记下是哪一项（last.mistake），客户端评价对白指出它。明显错误：烤焦（砖炉单平均熟度超过目标 × BURNT_OVER，
+ *   和客户端出 “Burnt!” 同一条线）；配料、调料某半边完全没放订单要的一种，或某半边放了 2 颗及以上订单没要的同一种。
  * SEN-C-478 改版（所有者 SEN-Q-762 第 1～3 条、SEN-Q-763，方案 docs/plans/C-478.md）：开店一次扣 open_energy（40）接一组
  * shift_size（5）位顾客，交单或放走后 arrival_ms 来下一位；放走不退体力、算进 5 位；结算只给金币和小费，不掉物品
  * （energy_back 留着、默认 0）；半边订单不分左右，左右互换都算对；没酱或没芝士的订单只按 bare_chance 出；订单带菜名；
@@ -121,6 +124,8 @@ export interface PizzaRules {
   perfect_cap: number;
   /** SEN-Q-741：切出的块数和订单不一样时，这一单最高只给这一档（分数照算，金币按封顶后的档）；不写这一项就不封顶。 */
   wrong_slices_tier?: TierName;
+  /** SEN-Q-810：有明显错误（烤焦、少放或放错一种料，见 PizzaMistake）时这一单最高只给这一档；不写这一项就不封顶。 */
+  mistake_tier?: TierName;
   /** SEN-Q-768：顾客耐心和小费（只影响小费，Q-763）。 */
   patience: PatienceRules;
   /** SEN-Q-768：砖炉转饼的炉子和判分参数。 */
@@ -231,6 +236,8 @@ export interface Oven {
 export interface BakeRecord { in_ms: number; out_ms: number; turns: [number, number][] }
 /** 平均熟度的目标值。 */
 export const OVEN_TARGET = 100;
+/** 平均熟度超过 OVEN_TARGET × 它算烤焦（客户端 pizza_shop.gd look_of 的 burnt，出 “Burnt!”）。 */
+export const BURNT_OVER = 1.25;
 
 /** 一位顾客的订单（服务端生成，原样下发给客户端显示）。 */
 export interface PizzaOrder {
@@ -260,10 +267,12 @@ export interface PizzaOrder {
   patience_ms?: number;
 }
 export type PizzaParts = Partial<Record<PizzaStep, number>>;
+/** SEN-Q-810 的明显错误：burnt 烤焦；toppings 某半边少放（一颗没放）或放错（2 颗及以上）一种配料或调料。都有时记 burnt。 */
+export type PizzaMistake = 'burnt' | 'toppings';
 /** 一单怎么结束的（no 是这一组的第几位；served_ms 是顾客到柜台到交单的用时）。 */
 export type PizzaLast =
   | { order_id: number; no?: number; result: 'served'; at: number; score: number; tier: TierName; parts: PizzaParts; coins: number;
-    tip: number; mood: Mood; energy: number; served_ms: number }
+    tip: number; mood: Mood; energy: number; served_ms: number; mistake?: PizzaMistake }
   | { order_id: number; no?: number; result: 'dropped' | 'expired'; at: number };
 /** 一组里已经结束的一位：交了（金币含小费）或放走了。 */
 export interface ShiftEntry {
@@ -355,6 +364,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
       || (i > 0 && t[1] >= p.tiers[i - 1][1]) || (i === TIER_NAMES.length - 1 && t[1] !== 0)) fail(`pizza.tiers[${i}] 不对`);
   });
   if (p.wrong_slices_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.wrong_slices_tier)) fail('pizza.wrong_slices_tier 不对');
+  if (p.mistake_tier !== undefined && !(TIER_NAMES as readonly string[]).includes(p.mistake_tier)) fail('pizza.mistake_tier 不对');
   if (!isMap(p.energy_back) || !chance(p.energy_back.chance) || !count(p.energy_back.amount, 0, 1000)) fail('pizza.energy_back 不对');
   if (!isMap(p.amounts) || !AMOUNTS.every(a => Array.isArray(p.amounts[a]) && p.amounts[a].length === 2
     && count(p.amounts[a][0], 1, 60) && count(p.amounts[a][1], p.amounts[a][0], 60))) fail('pizza.amounts 不对');
@@ -819,7 +829,11 @@ const legacy = (o: PizzaOrder): boolean => o.bake !== undefined;
  * 配料按订单份量、调料按 season_amount 的颗数区间计分，不封顶也不截掉。
  */
 export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>): number {
-  let total = 0;
+  return toppingCheck(p, o, pz).score;
+}
+/** 配料一项的分，和有没有明显错误（SEN-Q-810）：某半边要的一种一颗没放，或放了 2 颗及以上没要的同一种。 */
+export function toppingCheck(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'toppings' | 'season'>): { score: number; mistake: boolean } {
+  let total = 0, mistake = false;
   for (const half of ['L', 'R'] as HalfKey[]) {
     const want = wanted(o, half);
     const counts = new Map<string, number>();
@@ -828,13 +842,17 @@ export function toppingScore(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmiss
     for (const [id, amount] of Object.entries(want.toppings)) scores.push(countScore(counts.get(id) ?? 0, p.amounts[amount]));
     for (const s of want.season)
       scores.push(legacy(o) ? ((counts.get(s) ?? 0) >= 1 ? 1 : 0) : countScore(counts.get(s) ?? 0, p.amounts[p.season_amount]));
+    if ([...Object.keys(want.toppings), ...want.season].some(id => !counts.get(id))) mistake = true;
     let penalty = 0;
     for (const [id, n] of counts)
-      if (!Object.hasOwn(want.toppings, id) && !want.season.includes(id)) penalty += n >= 2 ? 0.5 : 0.25;
+      if (!Object.hasOwn(want.toppings, id) && !want.season.includes(id)) {
+        penalty += n >= 2 ? 0.5 : 0.25;
+        if (n >= 2) mistake = true;
+      }
     const base = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : 1;
     total += clamp01(base - penalty);
   }
-  return total / 2;
+  return { score: total / 2, mistake };
 }
 
 /** 覆盖一项（酱、芝士）：value 是要的格值，null 是不要；grid 里别的非 0 值是错的。 */
@@ -908,8 +926,15 @@ export function bakeModel(ov: OvenRules, oven: Oven, turns: [number, number][], 
 
 /** 烤一项（0–1）：带炉况的单按砖炉转饼重算；SEN-C-483 之前生成的单按烤的次数（交 bake 时算烤了一次）。 */
 export function bakePart(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'bakes' | 'bake'>): number {
-  if (o.oven && pz.bake) return bakeModel(p.oven, o.oven, pz.bake.turns, pz.bake.out_ms - pz.bake.in_ms).score;
-  return bakeScore(p, o, pz.bake ? 1 : pz.bakes.length);
+  return bakeCheck(p, o, pz).score;
+}
+/** 烤一项的分和烤焦没有（SEN-Q-810：砖炉单平均熟度超过 OVEN_TARGET × BURNT_OVER；按次数烤的旧单不算烤焦）。 */
+export function bakeCheck(p: PizzaRules, o: PizzaOrder, pz: Pick<PizzaSubmission, 'bakes' | 'bake'>): { score: number; burnt: boolean } {
+  if (o.oven && pz.bake) {
+    const r = bakeModel(p.oven, o.oven, pz.bake.turns, pz.bake.out_ms - pz.bake.in_ms);
+    return { score: r.score, burnt: r.mean > OVEN_TARGET * BURNT_OVER };
+  }
+  return { score: bakeScore(p, o, pz.bake ? 1 : pz.bakes.length), burnt: false };
 }
 
 /** 0–180° 上的距离（直线方向）。 */
@@ -956,28 +981,30 @@ export function mirrored(o: PizzaOrder): PizzaOrder {
  * 各项得分和总分（已开放项加权折成 100 分，四舍五入；用时只影响小费，不扣分，SEN-Q-763、SEN-Q-768）。半边订单不分左右：按原样和两边对调各判一次，
  * 取总分高的那种对应（各项都按同一种对应，不能两边各对一半）。整张订单中途改主意加在“一半”上（SEN-C-480：对白不说左右）也一样。
  */
-export function scorePizza(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts } {
+export function scorePizza(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts; mistake?: PizzaMistake } {
   const a = scoreAs(p, o, pz);
   if (!o.split && !o.twist) return a;
   const b = scoreAs(p, mirrored(o), pz);
   return b.exact > a.exact ? b : a;
 }
 
-function scoreAs(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts; exact: number } {
+function scoreAs(p: PizzaRules, o: PizzaOrder, pz: PizzaSubmission): { score: number; parts: PizzaParts; exact: number; mistake?: PizzaMistake } {
   const parts: PizzaParts = {};
+  let burnt = false, wrongToppings = false;
   for (const step of p.steps)
     switch (step) {
-      case 'toppings': parts.toppings = toppingScore(p, o, pz); break;
+      case 'toppings': { const t = toppingCheck(p, o, pz); parts.toppings = t.score; wrongToppings = t.mistake; break; }
       case 'sauce': parts.sauce = sauceScore(p, o, pz.sauce); break;
       case 'cheese': parts.cheese = cheeseScore(o, pz.cheese); break;
-      case 'bake': parts.bake = bakePart(p, o, pz); break;
+      case 'bake': { const b = bakeCheck(p, o, pz); parts.bake = b.score; burnt = b.burnt; break; }
       case 'slices': parts.slices = sliceScore(o, pz.cuts ?? []); break;
       case 'box': parts.box = boxScore(pz.cuts ?? [], pz.box ?? { slices: -1, sealed: false }); break;
     }
   let sum = 0, weight = 0;
   for (const step of p.steps) { sum += p.weights[step] * parts[step]!; weight += p.weights[step]; }
   for (const k of Object.keys(parts) as PizzaStep[]) parts[k] = Math.round(parts[k]! * 1000) / 1000;
-  return { score: Math.round((sum / weight) * 100), parts, exact: sum / weight };
+  const mistake: PizzaMistake | undefined = burnt ? 'burnt' : wrongToppings ? 'toppings' : undefined;
+  return { score: Math.round((sum / weight) * 100), parts, exact: sum / weight, ...(mistake ? { mistake } : {}) };
 }
 
 /** 这位顾客的档位门槛（性格、评论家加减，完美最高 perfect_cap，最后一档 0）。 */
@@ -985,11 +1012,16 @@ export function tierLines(p: PizzaRules, o: PizzaOrder): number[] {
   const shift = (p.personalities[o.personality]?.shift ?? 0) + (o.critic ? p.critic.shift : 0);
   return p.tiers.map(([, line], i) => (i === p.tiers.length - 1 ? 0 : i === 0 ? Math.min(p.perfect_cap, line + shift) : Math.max(1, line + shift)));
 }
-/** 按分数线定档；开了切块、块数又不对时，最高只到 wrong_slices_tier（SEN-Q-741）。 */
-export function tierOf(p: PizzaRules, o: PizzaOrder, score: number, cuts?: number[]): number {
-  const tier = tierLines(p, o).findIndex(line => score >= line);
-  if (p.wrong_slices_tier === undefined || !p.steps.includes('slices') || distinctCuts(cuts ?? []).length * 2 === o.slices) return tier;
-  return Math.max(tier, TIER_NAMES.indexOf(p.wrong_slices_tier));
+/**
+ * 按分数线定档；开了切块、块数又不对时，最高只到 wrong_slices_tier（SEN-Q-741）；有明显错误时最高只到 mistake_tier（SEN-Q-810）。
+ * 封顶只压高不抬低。
+ */
+export function tierOf(p: PizzaRules, o: PizzaOrder, score: number, cuts?: number[], mistake?: PizzaMistake): number {
+  let tier = tierLines(p, o).findIndex(line => score >= line);
+  if (p.wrong_slices_tier !== undefined && p.steps.includes('slices') && distinctCuts(cuts ?? []).length * 2 !== o.slices)
+    tier = Math.max(tier, TIER_NAMES.indexOf(p.wrong_slices_tier));
+  if (p.mistake_tier !== undefined && mistake) tier = Math.max(tier, TIER_NAMES.indexOf(p.mistake_tier));
+  return tier;
 }
 
 /** 基准金币 × 性格倍率 × 含糊倍率，四舍五入，加招牌加成（不含小费）。tier 是 tiers 的序号（0 完美）。 */
@@ -1259,7 +1291,7 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       if (reason) return fail('PIZZA_INPUT', { reason });
       const scored = scorePizza(p, o, c.pizza);
       const score = scored.score;
-      const tier = tierOf(p, o, score, c.pizza.cuts);
+      const tier = tierOf(p, o, score, c.pizza.cuts, scored.mistake);
       const perfect = tier === 0;
       const rolls = rollsOf(seed('serve'));
       // SEN-Q-768：小费按交单时的心情和档位查表，不再随机；用时只影响小费，档位和基础金币不变（Q-763）。
@@ -1275,7 +1307,7 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       ps.recent = [...ps.recent, score].slice(-p.adjust.recent);
       const name = p.tiers[tier][0];
       ps.last = { order_id: o.id, ...no, result: 'served', at: now, score, tier: name, parts: scored.parts, coins, tip, mood, energy,
-        served_ms: elapsed };
+        served_ms: elapsed, ...(scored.mistake ? { mistake: scored.mistake } : {}) };
       afterCustomer(rules, ps, level, now, { no: o.no ?? 0, order_id: o.id, result: 'served', tier: name, coins, tip, mood, served_ms: elapsed },
         () => seed('call'));
       break;

@@ -196,6 +196,17 @@ func _run() -> void:
 	_check(Talk.verdict_line({"tier": "bad", "parts": {"sauce": 0.0}}, pep) == "That's not what I ordered. That's not the sauce I asked for.", "Not quite: the sauce")
 	_check(Talk.LINES.perfect.has(Talk.verdict_line({"tier": "perfect", "parts": parts}, pep)), "Perfect: a happy line")
 	_check(Talk.verdict_line({"tier": "great", "parts": {"toppings": 1.0}}, pep) == "Really good, thanks!", "Great with every part full")
+	# SEN-Q-810: an obvious mistake the server named is what the customer points out, whatever part is lowest.
+	var burnt := {"tier": "great", "parts": {"toppings": 1.0, "bake": 0.65, "slices": 0.6}, "mistake": "burnt"}
+	_check(Talk.verdict_line(burnt, pep) == "Good, but it's burnt.", "Great but burnt: the burn, not the slices")
+	_check(Talk.verdict_line({"tier": "great", "parts": {"toppings": 0.75}, "mistake": "toppings"}, pep)
+		== "Good, but the toppings aren't what I asked for.", "Great with a topping left off: the toppings, even at 0.75")
+	_check(Talk.verdict_line({"tier": "okay", "parts": {"sauce": 0.3}, "mistake": "burnt"}, pep) == "Hmm, it'll do. It's burnt.",
+		"Okay and burnt: the burn")
+	_check(Talk.verdict_line({"tier": "bad", "parts": {"sauce": 0.0}, "mistake": "toppings"}, pep)
+		== "That's not what I ordered. The toppings aren't what I asked for.", "Not quite with a wrong topping: the toppings")
+	_check(Talk.verdict_line({"tier": "great", "parts": parts, "mistake": "glaze"}, pep) == "Really good! The slices are a little off, though.",
+		"a mistake this client does not know: the lowest part as before")
 	# H: the ticket's words.
 	var twisted: Dictionary = all[8][1]
 	_check(Talk.receipt(r, twisted, false, false) == [Talk.order_line(r, twisted)]
