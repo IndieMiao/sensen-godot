@@ -511,6 +511,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       safety: parcelSafety!,
       ...(parcelVisits ? { visits: parcelVisits } : {}),
       ...(parcelFriends ? { friends: parcelFriends } : {}),
+      // SEN-C-529: the room channel, through the same checks as private messages (the room table opens it per room)
+      chat: parcelChat,
     });
     registerParcelSafety(app, parcelSafety, accountAuth);
     if (parcelFriends) registerParcelFriends(app, parcelFriends, accountAuth);

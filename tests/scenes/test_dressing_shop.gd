@@ -470,6 +470,85 @@ func test_save_without_them_puts_back_the_last_saved_parts() -> void:
 	assert_str(String(local.slots[&"glass"])).is_equal(glasses[0].id)
 	assert_str(String(local.slots[&"backpack"])).is_equal(BACKPACK)
 
+## SEN-C-552 (SEN-C-510 R3/R4): a phone with no look of its own saved (a new install, another phone) dresses in the
+## look the server keeps, bought parts and all, and Done saves on top of it, not of the default look.
+func test_a_phone_with_no_look_saved_starts_from_the_servers() -> void:
+	_forget_saved_look()
+	var server := FakeServer.new()
+	server.bought = {GLASSES: 1}
+	var cloth := _builtin(&"cloth")
+	server.outfit = _appearance({&"glass": GLASSES, &"cloth": cloth})
+	var room: Node = await _room(server)
+	await _idle(room)
+	assert_str(room.rig.desired_part(&"glass")).is_equal(GLASSES)
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(cloth)
+	assert_bool(room.has_changes()).is_false()
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(cloth)
+	var hair := _builtin(&"hairHat")
+	await _try_on(room, &"hairHat", hair)
+	room._on_done()
+	await _frames(20)
+	assert_str(str(server.outfit.slots.glass)).is_equal(GLASSES)
+	assert_str(str(server.outfit.slots.cloth)).is_equal(cloth)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hair)
+
+## SEN-C-552: with no look saved here and the shop not read, the server's look is not known: Done saves nothing (here
+## or there). Read again, the figure takes the server's look, keeping the slot changed meanwhile.
+func test_no_look_saved_and_the_shop_unread_saves_nothing() -> void:
+	_forget_saved_look()
+	var server := FakeServer.new()
+	var cloth := _builtin(&"cloth")
+	server.outfit = _appearance({&"cloth": cloth})
+	server.offline = true
+	var room: Node = await _room(server)
+	await _frames(5)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.FAILED)
+	var hair := _builtin(&"hairHat")
+	await _try_on(room, &"hairHat", hair)
+	room._on_done()
+	await _frames(20)
+	assert_array(_toasts(room)).contains(["Couldn't save. Try again."])
+	assert_bool(Avatar.store.has_outfit(Avatar.user_id)).is_false()
+	assert_array(server.commands()).is_empty()
+	assert_bool(room._committing).is_false()
+	server.offline = false
+	room._load_shop()
+	await _frames(10)
+	await _idle(room)
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(cloth)
+	assert_str(room.rig.desired_part(&"hairHat")).is_equal(hair)
+	room._on_done()
+	await _frames(20)
+	assert_str(str(server.outfit.slots.cloth)).is_equal(cloth)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hair)
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(cloth)
+
+## SEN-C-552: a look saved on this phone stays, whatever the server keeps (the room as before).
+func test_a_look_saved_here_stays_over_the_servers() -> void:
+	var server := FakeServer.new()
+	server.outfit = _appearance({&"cloth": _builtin(&"cloth")})
+	var room: Node = await _room(server)
+	var fallback: String = Avatar.slot_table.default_config().slots[&"cloth"]
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(fallback)
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(fallback)
+	assert_bool(room.has_changes()).is_false()
+
+func _forget_saved_look() -> void:
+	DirAccess.remove_absolute(Avatar.store._path_for(Avatar.user_id))
+	assert_bool(Avatar.store.has_outfit(Avatar.user_id)).is_false()
+
+## A builtin part of `slot` other than its default one.
+func _builtin(slot: StringName) -> String:
+	var fallback: String = Avatar.slot_table.default_config().slots.get(slot, "")
+	for meta in Avatar.catalog.parts_for_slot(slot):
+		if not meta.unreleased and meta.id != fallback: return meta.id
+	return ""
+
+func _appearance(parts: Dictionary) -> Dictionary:
+	var cfg := Avatar.slot_table.default_config()
+	for slot in parts: cfg.slots[slot] = parts[slot]
+	return WardrobeShop.appearance(cfg)
+
 ## SEN-C-554 (C-510 on a 1600 × 2560 tablet): shoes on sale tried on were under the buy bar, only their toes showing. While
 ## the bar is up the camera frames the figure above it; the bar gone, it frames down to the sheet again. The tablet's
 ## 400 × 640 and a tall phone's 360 × 800 (UI units), and the design's 360 × 640.
