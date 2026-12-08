@@ -4,7 +4,7 @@
  * 屏蔽：两人互相看不见。C-326 的房间服务（P0OnlineHub）在名单、快照帧和钓鱼广播里都问 `hides(a, b)`，只要有一方屏蔽了
  * 另一方就互相滤掉；屏蔽当下两人同房，各自立刻从对方的名单和画面里消失（hub.seenChanged），解除后再出现。屏蔽存库，
  * 进房前（连接握手时）把这个人相关的屏蔽读进内存，hides 只查内存。
- * 举报：只能选固定理由（REPORT_REASONS），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
+ * 举报：只能选固定理由（REPORT_REASONS，好友开关关着时不含 offensive_message，SEN-C-551），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
  * 每人 24 小时最多 20 次（超过回 429 REPORT_LIMIT）。存库，保留 retention_days 天后自动删除，由运维命令导出
  * （src/ops/parcel_reports.ts），不发邮件。
  * 举报带原文（C-521）：理由是 offensive_message 或 harassment 时，服务端从自己记下的发言里取举报人和被举报人两个人的话
@@ -265,6 +265,8 @@ export class ParcelSafety {
   readonly roomChat = new RecentChat();
   /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
   autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
+  /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着时去掉 offensive_message（SEN-C-551，app.ts）。 */
+  reasons: readonly ReportReason[] = REPORT_REASONS;
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,
     readonly limits = { sameTargetMs: SAFETY_LIMITS.same_target_ms, perReporter: SAFETY_LIMITS.per_reporter, windowMs: SAFETY_LIMITS.per_reporter_ms }) {}
@@ -327,7 +329,7 @@ export class ParcelSafety {
    * 不传时附被举报人最近的几句。只有 CONTEXT_REASONS 附原文。
    */
   async report(player: string, peer: number, reason: string, messages: readonly number[] = []): Promise<Refusal | { ok: true; already: boolean }> {
-    if (!isReportReason(reason)) return refuse('SCHEMA', 400);
+    if (!isReportReason(reason) || !this.reasons.includes(reason)) return refuse('SCHEMA', 400);
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
     const context = CONTEXT_REASONS.includes(reason) ? this.roomChat.pick(roomChatKey(at), player, at.target, messages, this.now()) : null;
@@ -341,6 +343,7 @@ export class ParcelSafety {
    */
   async record(reporter: string, target: string, reason: ReportReason, where: { place: string; layer: number },
     context: ReportLine[] | null = null): Promise<Refusal | { ok: true; already: boolean }> {
+    if (!this.reasons.includes(reason)) return refuse('SCHEMA', 400);
     const now = this.now();
     const outcome = await this.store.report({ reporter_id: reporter, target_id: target, reason, place: where.place, layer: where.layer,
       context: CONTEXT_REASONS.includes(reason) ? context : null, created_at: now }, this.limits);

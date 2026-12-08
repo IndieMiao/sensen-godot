@@ -3,8 +3,8 @@
 The worker build starts every export with an empty GRADLE_USER_HOME, so the wrapper downloads
 the whole Gradle distribution each time. A host may keep the official distribution zip in a
 seed directory with the wrapper's own layout (`<dist name>/<url hash>/<dist>.zip`, like
-~/.gradle/wrapper/dists). Only that zip is copied, after its SHA-256 matches the official value;
-dependency caches are never shared. Without a usable seed nothing is written and the wrapper
+~/.gradle/wrapper/dists). Only that zip is copied, after its SHA-256 matches the official value
+(the dependency caches are build_cache.py's, C-517). Without a usable seed nothing is written and the wrapper
 downloads exactly as before. Messages go to stderr only: stdout of the build is the receipt.
 """
 import argparse
