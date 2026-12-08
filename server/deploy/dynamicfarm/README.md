@@ -49,8 +49,9 @@ handle_path /dynamicfarm/* {
 |---|---|
 | `.env` 必填 | `POSTGRES_PASSWORD`、`TOKEN_PEPPER`、`TRUSTED_PROXIES`、`INVITE_EMAIL_DOMAIN`、`PG_IMAGE`、`AGE_RECIPIENT`、`SMTP_URL`、`MAIL_FROM`（后两项 C-101 起必填，含发信密码，只放 `.env`） |
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
-| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；启动日志最后的 `friends=` 显示当前值；SEN-C-522）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521） |
+| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；启动日志最后的 `friends=` 显示当前值；SEN-C-522）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`DYNAMIC_FARM_DEBUG_COINS`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`、`LIVEKIT_ADMIN_URL`、`LIVEKIT_MODE`、`VOICE_NAMESPACE`（钉成空值，语音关闭）、`NODE_OPTIONS`、`DATABASE_URL` |
+| 不要写 | `DF_VOICE`（语音开关，保持关；`ops.sh check` 见到就拒绝，SEN-C-556） |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
 
 ## 主机资源需求
@@ -222,6 +223,14 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 关停时限（C-205）：app 关停时最后一次发送（含删除请求）最多等 5 秒，超时丢弃剩下的并记 `[analytics] shutdown limit ...`，保证在 `docker stop` 的 10 秒宽限期内退出。
 
 关闭：把两项（和 `MIXPANEL_GDPR_TOKEN`）清空后重启 app。已经发到 Mixpanel 的数据要在 Mixpanel 后台删。
+
+## 动态农场语音（SEN-C-556）
+
+语音服务器是美西专用机 US-voice 上的 LiveKit，部署、密钥生成和回滚见 [server/deploy/voice/README.md](../voice/README.md)。正式服 `.env` 放它生成的 `private/df-prod.env` 五行：`DF_LIVEKIT_URL`（`wss://df-voice.prismoworks.com`）、`DF_LIVEKIT_ADMIN_URL`（内网 `http://10.94.1.6:7880`）、`DF_LIVEKIT_API_KEY`、`DF_LIVEKIT_API_SECRET`、`DF_VOICE_NAMESPACE`（`df-prod`）。
+
+- `ops.sh check`：五项要么都不填，要么都填对（正式的 `wss://` 地址、内网 `http://10.x.x.x:端口` 管理地址、`df-prod`、32 位以上字母数字密钥），每项只写一行，不打印值。`.env` 里出现语音开关 `DF_VOICE`（不论值）就拒绝：开语音要另行批准，到时改 `ops.sh`。
+- `ops.sh voice-check`：用当前镜像起一个一次性 app 容器，拿这五项调一次 US-voice 的管理接口列房间，核对内网连通和密钥。只读，不重启 app。
+- 放好这五项不用重启 app；语音开关没开，服务端不发语音凭证。
 
 ## 冒烟
 

@@ -1,0 +1,21 @@
+# US-voice 的 Caddy（SEN-C-556）：给两个语音域名申请证书，把信令（WebSocket /rtc）转给本机 LiveKit。
+# 不写 log 指令：语音站点不记访问日志，连接地址里带着短期 token。
+{
+	servers {
+		# UDP 443 是正式 LiveKit 的 TURN 端口，Caddy 不开 HTTP/3（它默认会占 UDP 443）。
+		protocols h1 h2
+	}
+}
+
+df-voice.prismoworks.com {
+	# 管理接口只走内网（US-p0 → 10.94.1.6:7880），公网域名上不转发。
+	@admin path /twirp/*
+	respond @admin 404
+	reverse_proxy 127.0.0.1:7880
+}
+
+df-voice-dev.prismoworks.com {
+	@admin path /twirp/*
+	respond @admin 404
+	reverse_proxy 127.0.0.1:17880
+}
