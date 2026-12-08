@@ -425,7 +425,7 @@ export class ParcelSocial implements SocialNotifier {
   private async helloFor(player: string, friends: Set<string>): Promise<object[]> {
     const ids = [...friends];
     const [seen, unread, view] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
-      this.deps.store.unread(player, ids), this.deps.friends.store.view(player)]);
+      this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now())]);
     return [
       { t: 'friends', friends: ids.map(f => ({ handle: publicPlayer(f), ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}) })) },
       { t: 'unread', dms: Object.fromEntries([...unread].map(([f, n]) => [publicPlayer(f), n])), requests: view.incoming.length },
@@ -600,7 +600,7 @@ export class ParcelSocial implements SocialNotifier {
   private async pushRequests(player: string): Promise<void> {
     if (!this.conns.has(player)) return;
     try {
-      const count = (await this.deps.friends.store.view(player)).incoming.length;
+      const count = (await this.deps.friends.store.view(player, this.deps.now())).incoming.length;
       this.notifier.tell(player, { t: 'requests', count });
     } catch (e) { this.deps.log?.(`social requests failed: ${(e as Error).message}`); }
   }
@@ -636,7 +636,7 @@ export class ParcelSocial implements SocialNotifier {
 
   async unread(player: string): Promise<object> {
     const ids = await this.deps.friends.store.friendIds(player);
-    const [unread, view] = await Promise.all([this.deps.store.unread(player, ids), this.deps.friends.store.view(player)]);
+    const [unread, view] = await Promise.all([this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now())]);
     return { ok: true, dms: Object.fromEntries([...unread].map(([f, n]) => [publicPlayer(f), n])), requests: view.incoming.length };
   }
 

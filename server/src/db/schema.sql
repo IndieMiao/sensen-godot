@@ -297,8 +297,10 @@ CREATE TABLE IF NOT EXISTS parcel_visit_settings (
 );
 
 -- 动态农场好友（SEN-C-522；方案 docs/plans/C-514.md 第 2.1 节）。只加表，旧版本服务端忽略它们；都随 players 级联删除。
--- 申请：一行一个方向，同意、拒绝、撤回、屏蔽时删掉；30 天没处理由服务端定时删除。hidden：发的时候两人之间有屏蔽，
--- 或 7 天内被对方拒绝过——发的人看起来和普通申请一样，对方永远看不到、也同意不了。
+-- 申请：一行一个方向，同意、撤回、屏蔽时删掉；30 天没处理由服务端定时删除。hidden：发的时候两人之间有屏蔽，
+-- 或被对方拒绝过——发的人看起来和普通申请一样，对方永远看不到、也同意不了。
+-- declined_until（SEN-C-564）：被拒绝时不删，改成 hidden 并记下这一列（拒绝时刻 + 7 天，可配），发的人到这一刻前仍看到“已申请”，
+-- 到期后当作没有、由服务端定时删除；拒绝期内撤回再发的申请也记同一时刻。NULL 为没被拒绝。
 CREATE TABLE IF NOT EXISTS parcel_friend_requests (
   from_id     uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
   to_id       uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
@@ -307,6 +309,7 @@ CREATE TABLE IF NOT EXISTS parcel_friend_requests (
   PRIMARY KEY (from_id, to_id),
   CHECK (from_id <> to_id)
 );
+ALTER TABLE parcel_friend_requests ADD COLUMN IF NOT EXISTS declined_until bigint;
 CREATE INDEX IF NOT EXISTS parcel_friend_requests_to ON parcel_friend_requests(to_id);
 CREATE INDEX IF NOT EXISTS parcel_friend_requests_created ON parcel_friend_requests(created_at);
 -- 好友：一对好友两行（每个方向一行），在同一个事务里写、删；屏蔽时在加屏蔽的事务里删。
