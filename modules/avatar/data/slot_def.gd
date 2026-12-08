@@ -26,3 +26,8 @@ extends Resource
 ## 槽位整体不从身后取景，但这几件穿上后包身挂在背后（部件 ID）：从正面只看得到一根背带，缩略图拍到的是贴背那面。
 ## 这几件单独从身后取景（SEN-C-571：Sling 的 messengerbag18 系列，逐件核对见 tools/dev/bag_orientation_sheet.tscn）。
 @export var thumb_back_parts: PackedStringArray = []
+
+## 缩略图把部件按穿上后挂在骨骼上的朝向摆好再拍（PartThumbnailer.worn_basis）。只给 Shoulder、Sling、Waist 开
+## （SEN-C-571：这几个按骨骼系摆放的槽位原来拍成侧面）；手持两个槽位同样按骨骼系摆放，但 T 姿势下手骨的朝向
+## 让风车、火把只剩一条边或一团，保持原来按部件自身坐标拍。
+@export var thumb_worn_pose: bool = false

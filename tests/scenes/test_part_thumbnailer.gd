@@ -155,6 +155,11 @@ func test_socket_parts_stand_on_the_stage_in_their_worn_orientation() -> void:
 	assert_vector(part.rotation_degrees).is_equal_approx(Vector3(0.0, 90.0, 0.0), Vector3.ONE * 1e-3)
 	var pack: Node3D = auto_free(thumber._build(def, table.slot(&"backpack")))
 	assert_bool(pack.basis.is_equal_approx(Basis.IDENTITY)).is_true()
+	# 手持两个槽位也按骨骼系摆放，但 T 姿势下手骨的朝向让风车、火把只剩一条边或一团：保持改前的摆法（SEN-C-571 V-2030）。
+	for hand in [&"handleft", &"handright"]:
+		assert_bool(table.slot(hand).bone_axes).is_true()
+		var held: Node3D = auto_free(thumber._build(def, table.slot(hand)))
+		assert_bool(held.basis.is_equal_approx(Basis.IDENTITY)).override_failure_message(String(hand)).is_true()
 	# 没给骨架：按部件自身坐标摆（改动前的样子）。
 	thumber.skeleton = null
 	var bare: Node3D = auto_free(thumber._build(def, table.slot(&"pocketBag")))
@@ -194,6 +199,17 @@ func test_skinned_parts_are_framed_where_their_skeleton_puts_them() -> void:
 	var box := PartThumbnailer.subject_box(part)
 	assert_vector(box.position).is_equal_approx(Vector3(0.0, -1.0, 0.0), Vector3.ONE * 1e-5)
 	assert_vector(box.size).is_equal_approx(Vector3(1.0, 1.0, 0.0), Vector3.ONE * 1e-5)
+
+
+func test_worn_pose_is_switched_on_only_for_the_bag_slots() -> void:
+	## 摆成穿上后朝向的只有本卡要修的 Shoulder、Sling、Waist，由槽位表的数据决定。
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	var on: Array[String] = []
+	for s in table.slots:
+		if s.thumb_worn_pose:
+			on.append(String(s.slot_name))
+	on.sort()
+	assert_array(on).is_equal(["messengerBag", "pocketBag", "shoulderBag"])
 
 
 func test_skinned_parts_that_sit_in_their_own_box_keep_the_old_frame() -> void:

@@ -28,7 +28,7 @@ var catalog: PartCatalog
 ## 槽位表：决定哪些槽位的部件从身后取景（AvatarSlotDef.thumb_from_back）。
 var slot_table: AvatarSlotTable = preload("res://modules/avatar/data/slot_table.tres")
 ## 部件穿在哪副骨架上：socket 部件按挂点骨骼的静止朝向摆成穿上后的样子再拍（worn_basis）。换装房传 rig 的骨架；
-## 为空时部件按自身坐标摆放，bone_axes 槽位（Shoulder、Waist、Sling、手持）的件会拍成侧面。
+## 只对槽位表里开了 thumb_worn_pose 的槽位（Shoulder、Waist、Sling）生效；为空时部件按自身坐标摆放，这几个槽位的件会拍成侧面。
 var skeleton: Skeleton3D
 
 var _viewport: SubViewport
@@ -128,7 +128,8 @@ func _render(part_id: String) -> Texture2D:
 	return texture
 
 
-## socket 类部件是 PackedScene（含 manifest 里的偏移），套一层穿上后的朝向（worn_basis）；mesh 类是裸 Mesh。
+## socket 类部件是 PackedScene（含 manifest 里的偏移），槽位开了 thumb_worn_pose 时套一层穿上后的朝向（worn_basis）；
+## 手持等其它槽位这一层是单位朝向，和改前一样。mesh 类是裸 Mesh。
 ## mesh 类带蒙皮但这里没有 Skeleton3D，会以绑定姿势渲出来——绑定姿势就是模型系，做缩略图足够。
 func _build(def: AvatarPartDef, slot_def: AvatarSlotDef = null) -> Node3D:
 	if def.attach == "socket":
@@ -141,7 +142,8 @@ func _build(def: AvatarPartDef, slot_def: AvatarSlotDef = null) -> Node3D:
 		inst.rotation_degrees = def.offset_rot_deg
 		inst.scale = def.offset_scale
 		var worn := Node3D.new()
-		worn.basis = worn_basis(skeleton, slot_def)
+		if slot_def != null and slot_def.thumb_worn_pose:
+			worn.basis = worn_basis(skeleton, slot_def)
 		worn.add_child(inst)
 		return worn
 	if def.mesh == null:
@@ -246,11 +248,16 @@ static func skinned_box(mi: MeshInstance3D) -> AABB:
 		var per: int = bones.size() / verts.size()
 		for i in verts.size():
 			var p := Vector3.ZERO
+			var total := 0.0
 			for j in per:
 				var w: float = weights[i * per + j]
 				var b: int = bones[i * per + j]
 				if w > 0.0 and b < mats.size():
 					p += (mats[b] * verts[i]) * w
+					total += w
+			if total <= 0.0:
+				continue
+			p /= total   # 跳过的骨骼不把顶点拉向原点
 			if found:
 				out = out.expand(p)
 			else:
