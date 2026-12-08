@@ -37,6 +37,7 @@ import { DEFAULT_CHAT_BLOCKLIST, chatContactsFromEnv, loadChatBlocklist } from '
 import { PgChatMuteStore, autoMuteReportersFromEnv } from './parcels/chat_safety.js';
 import { PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv, scheduleFriendPurge } from './parcels/friends.js';
 import { PgVisitStore } from './parcels/visits.js';
+import { chatTermsFromEnv, PgChatTermsStore } from './parcels/chat_terms.js';
 
 const need = (k: string): string => {
   const v = process.env[k];
@@ -63,6 +64,8 @@ const friendLimits = friendLimitsFromEnv(process.env);
 if (typeof friendLimits === 'string') { console.error(friendLimits); process.exit(1); }
 const parcelFriendsOn = parcelFriendsFromEnv(process.env);
 if (parcelFriendsOn === null) { console.error('PARCEL_FRIENDS 只能是 0 或 1（不设为关）'); process.exit(1); }
+const chatTerms = chatTermsFromEnv(process.env);
+if (chatTerms === null) { console.error('CHAT_TERMS_VERSION 只能是 1–9999 的整数（不设为 1），CHAT_TERMS_URL 只能是空或 https 地址'); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
 if (guestAccountsClosed === null) { console.error('GUEST_ACCOUNTS 只能是 open 或 closed'); process.exit(1); }
 const accountLimits = accountLimitsFromEnv(process.env);
@@ -228,6 +231,9 @@ const app = await buildApp({
   parcelFriends: friendStore,
   parcelFriendLimits: friendLimits,
   parcelFriendsOn,
+  // Chat terms (C-526): who agreed to which version and when, in parcel_chat_terms; CHAT_TERMS_VERSION / CHAT_TERMS_URL.
+  parcelChatTerms: new PgChatTermsStore(pool),
+  chatTerms,
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
 const stopReclaim = scheduleIdleReclaim(parcelStore, parcelIdleDays, () => Date.now(), line => console.log(line));
@@ -263,4 +269,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'}`);
