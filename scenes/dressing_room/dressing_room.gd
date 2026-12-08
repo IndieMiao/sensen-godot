@@ -18,7 +18,8 @@ extends Node3D
 ##             none without a parcel or when the shop could not be read
 ##   bar       trying on a part on sale (free) puts the buy bar over the sheet (y +12 → 0, fades in 200; out 160):
 ##             its thumbnail, name, `✦ Effect`, price, and Buy, which asks first (shop_dialog.gd A-3); short of coins
-##             the dialog's button is grey `Need N more coins` and the coins capsule edges red and shakes (A-4)
+##             the dialog's button is grey `Need N more coins` and the coins capsule edges red and shakes (A-4). While
+##             it shows, the camera frames the figure above it, so shoes tried on are not under it (SEN-C-554)
 ##   bought    the server took the coins: the dialog and the bar go, the coins roll to the server's number (M-07,
 ##             400), the cell's tag turns to a tick, and `<name> is yours` (green); the part is the player's to wear
 ##             and save with Done. A failure: `Couldn't buy. Try again.` (red), the dialog stays to try again
@@ -90,6 +91,8 @@ var buy_bar: Control
 ## The part the bar offers, and its slot ("" while it is away).
 var bar_part := ""
 var _bar_slot: StringName = &""
+## The camera keeps clear of the bar (it is up, or coming): framed above it, not above the sheet.
+var _bar_room := false
 ## The shop's question on screen (shop_dialog.gd), if any.
 var shop_dialog: Control
 var _coins_shown := -1
@@ -295,6 +298,9 @@ func _refresh_bar() -> void:
 	if bar_part != "" and (not shop.on_sale(bar_part) or String(rig.desired_part(_bar_slot)) != bar_part):
 		bar_part = ""
 		_bar_slot = &""
+	if _bar_room != (bar_part != ""):
+		_bar_room = bar_part != ""
+		_reframe(true)
 	var bar := buy_bar as _BuyBar
 	if bar_part == "":
 		bar.hide_bar()
@@ -848,7 +854,7 @@ func _reframe(animate := false) -> void:
 	var header_bottom := _safe_margins.y + UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + 8.0
 	cam.safe_margin_top = header_bottom
 	cam.safe_margin_bottom = 0.0
-	cam.drawer_height = sheet_height() + _safe_margins.w
+	cam.drawer_height = sheet_height() + _safe_margins.w + (BAR_GAP + BAR_H if _bar_room else 0.0)
 	cam.reframe(rig, _view_size(), animated)
 
 
