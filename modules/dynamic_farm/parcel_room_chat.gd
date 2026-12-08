@@ -31,6 +31,11 @@ extends Control
 ##   that person's lines at once. Long-pressing another's line in the drawer reports it (4D): the safety layer's Report
 ##   drawer with that line ticked under `Attach messages`, back to the chat once done.
 ## Copy: SEN-C-515 README §5 (PM settles it under SEN-C-45). Names and players' words are never translated.
+## C-572 (C-530's V-1988 / V-2011 suggestions; docs/plans/C-572.md): a bubble stays whole on the screen, under the top
+## bar (top_limit) and SIZE_SCREEN_EDGE in from the sides, its tail still pointing at the speaker; the latest line's foot
+## is PILL_GAP over the pill (4A); the chat's toasts in the drawer widen to keep their sentence on one line (`Slow down ·
+## try again in 4s` on a 360 wide phone); while the drawer covers the bar, the bar's lines wait to be rebuilt till it
+## closes.
 
 signal drawer_opened
 signal drawer_closed
@@ -61,6 +66,8 @@ const PILL_H := 34.0
 const PILL_ICON := 16.0
 const LINE_H := 24.0
 const LINE_GAP := 4.0
+## The latest line's foot to the pill's top (4A: 12 at 2x; C-572, V-1988 measured 4.5 against the design's ~6.5).
+const PILL_GAP := 6.0
 const LINE_PAD := 8.0
 const LEFT := 10.0
 ## The quick bar's top (UiTokens.SIZE_QUICK_BAR_BOTTOM + SIZE_QUICK_BAR_H over the foot) less this: the pill's bottom.
@@ -118,6 +125,8 @@ var _faded_in := false
 var _last_line_ms := -1
 var _fade: Tween
 var _opening := false
+## The bar's lines changed while the drawer covered them (rebuilt when it closes).
+var _bar_stale := false
 
 func _init() -> void:
 	name = "RoomChat"
@@ -323,7 +332,7 @@ func _ask_terms_again() -> void:
 ## A toast in the chat's place: over the drawer's field while it is open, else the room's own (the safety layer's).
 func say(text: String, severity := ToastLayer.Severity.INFO) -> void:
 	if is_instance_valid(drawer) and toast.is_inside_tree():
-		toast.anchor_above(drawer.call("input_bar"))
+		toast.anchor_above(drawer.call("input_bar"), ToastLayer.WIDTH, true)
 		toast.show_toast(text, severity)
 	elif is_instance_valid(safety) and safety.get("toast") is ToastLayer:
 		(safety.toast as ToastLayer).show_toast(text, severity)
@@ -408,7 +417,7 @@ func _drawer_gone() -> void:
 	if toast.get_parent() != null:
 		toast.dismiss()
 		toast.get_parent().remove_child(toast)
-	_refresh_bar()
+	_refresh_bar(_bar_stale and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms < int(FADE_S * 1000.0))
 	drawer_closed.emit()
 
 func _refresh_drawer() -> void:
@@ -493,6 +502,11 @@ func _refresh_bar(fresh := false) -> void:
 	pill_icon.texture = LOCK_ICON if is_muted else CHAT_ICON
 	pill_text.text = pill_muted_text() if is_muted else PLACEHOLDER
 	pill_text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK if is_muted else Color(1, 1, 1, 0.6))
+	# C-572: under the drawer the lines are not seen; a busy room's lines are built once it closes (V-2011).
+	if is_instance_valid(drawer) and bar.visible:
+		_bar_stale = true
+		return
+	_bar_stale = false
 	var shown := lines.filter(func(l): return l.state == "sent")
 	shown = shown.slice(maxi(0, shown.size() - SHOWN))
 	for c in bar_lines.get_children():
@@ -550,13 +564,17 @@ func _bar_line(l: Dictionary) -> Control:
 static func _escape(s: String) -> String:
 	return s.replace("[", "[lb]")
 
-## `s` cut with … to `w` wide in `font` at `size`.
+## `s` cut with … to `w` wide in `font` at `size`: the longest start that fits with the …, found by halving (C-572: it
+## was measured again for every character cut, a long line's hundreds of times).
 static func _cut(s: String, font: Font, size: int, w: float) -> String:
 	if font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= w: return s
-	var out := s
-	while out.length() > 1 and font.get_string_size(out + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > w:
-		out = out.substr(0, out.length() - 1)
-	return out.strip_edges(false, true) + "…"
+	var lo := 1   # kept even when nothing fits
+	var hi := s.length() - 1
+	while lo < hi:
+		var mid := (lo + hi + 1) / 2
+		if font.get_string_size(s.substr(0, mid) + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= w: lo = mid
+		else: hi = mid - 1
+	return s.substr(0, lo).strip_edges(false, true) + "…"
 
 func _fade_lines(show: bool) -> void:
 	if _fade != null and _fade.is_valid(): _fade.kill()
@@ -571,7 +589,7 @@ func _place_bar() -> void:
 	pill.size = Vector2(BAR_W, PILL_H)
 	pill.position = Vector2(0, -PILL_H)
 	var h := bar_lines.get_combined_minimum_size().y
-	bar_lines.position = Vector2(0, -PILL_H - (LINE_GAP + h if h > 0.0 else 0.0))
+	bar_lines.position = Vector2(0, -PILL_H - (PILL_GAP + h if h > 0.0 else 0.0))
 	bar_lines.size = Vector2(BAR_W, h)
 	bar.position = Vector2(LEFT, bottom)
 	bar.size = Vector2(BAR_W, 0)
@@ -605,6 +623,7 @@ func bubble(peer: int) -> Control:
 	return b if b != null and not b.is_queued_for_deletion() else null
 
 func _step_bubbles(dt: float) -> void:
+	var room := bubble_bounds()
 	for b in bubbles.get_children():
 		if b.is_queued_for_deletion(): continue
 		var peer := int(b.get_meta(&"peer", -1))
@@ -615,7 +634,14 @@ func _step_bubbles(dt: float) -> void:
 		if b.left <= 0.0:
 			b.leave()
 			continue
-		b.place(_tip(peer))
+		b.place(_tip(peer), room)
+
+## Where a bubble may stand (C-572, V-1988 S1): under the top bar (top_limit, the drawer's and the room toasts' top),
+## SIZE_SCREEN_EDGE in from the sides, over the system's bottom inset.
+func bubble_bounds() -> Rect2:
+	var view := size if size.y > 0.0 else get_viewport_rect().size
+	var edge := float(UiTokens.SIZE_SCREEN_EDGE)
+	return Rect2(edge, top_limit, maxf(0.0, view.x - edge * 2.0), maxf(0.0, view.y - safe_bottom - top_limit))
 
 ## Where a bubble's tail points: over the name tag (another) or the head (the player), over an emote bubble showing there.
 func _tip(peer: int) -> Vector2:
@@ -630,18 +656,26 @@ func _tip(peer: int) -> Vector2:
 	return at
 
 ## A line over a head: white, radius 12, 12 Bold, at most BUBBLE_W wide in two lines (then …), a tail 6 down, e1.
+## C-572: kept inside place()'s bounds; moved aside, its tail still under the speaker (clear of the rounded corners);
+## pushed down past the speaker (a head under the top bar), no tail. A line that wraps shows both its lines: Godot's
+## Label counts one line_spacing (-1 in C12B) fewer in its minimum height than it needs to show two lines, so the
+## second was left blank and the first cut with … (C-530's pictures).
 class Bubble extends PanelContainer:
 	const BUBBLE_W := 180.0
 	const TAIL := 6.0
+	const RADIUS := 12.0
 	var left := BUBBLE_S
 	var leaving := false
 	var label: Label
+	## The tail's middle from the bubble's left edge (-1: none).
+	var tail_x := -1.0
+	var _wraps := false   # wider than one line: two lines' height once in the tree
 
 	func _init(text: String) -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = UiTokens.COLOR_WORLD_BUBBLE
-		sb.set_corner_radius_all(12)
+		sb.set_corner_radius_all(int(RADIUS))
 		sb.content_margin_left = 10
 		sb.content_margin_right = 10
 		sb.content_margin_top = 5
@@ -661,12 +695,14 @@ class Bubble extends PanelContainer:
 		var font := UiKit.font(&"bold")
 		var natural := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		label.custom_minimum_size.x = minf(ceilf(natural) + 1.0, BUBBLE_W - 20.0)
+		_wraps = natural + 1.0 > BUBBLE_W - 20.0
 		modulate.a = 0.0
 		var t := create_tween()
 		t.tween_property(self, ^"modulate:a", 1.0, UiKit.secs(FADE_IN_MS))
 
 	func _draw() -> void:
-		var mid := size.x * 0.5
+		if tail_x < 0.0: return
+		var mid := tail_x
 		draw_colored_polygon(PackedVector2Array([Vector2(mid - TAIL, size.y - 1.0), Vector2(mid + TAIL, size.y - 1.0), Vector2(mid, size.y + TAIL)]),
 			UiTokens.COLOR_WORLD_BUBBLE)
 
@@ -677,9 +713,23 @@ class Bubble extends PanelContainer:
 		t.tween_property(self, ^"modulate:a", 0.0, UiKit.secs(FADE_OUT_MS))
 		t.tween_callback(queue_free)
 
-	## Its tail's tip at `tip` (INF: hidden).
-	func place(tip: Vector2) -> void:
+	## Its tail's tip at `tip` (INF: hidden), the bubble kept whole inside `bounds` (an empty one: anywhere).
+	func place(tip: Vector2, bounds := Rect2()) -> void:
 		visible = tip.is_finite()
 		if not visible: return
+		if _wraps and label.custom_minimum_size.y <= 0.0:
+			var f := label.get_theme_font(&"font")
+			var line := f.get_height(label.get_theme_font_size(&"font_size"))
+			label.custom_minimum_size.y = ceilf(line * 2.0 + float(label.get_theme_constant(&"line_spacing")))
 		reset_size()
-		position = Vector2(roundf(tip.x - size.x * 0.5), roundf(tip.y - TAIL - size.y))
+		var at := Vector2(tip.x - size.x * 0.5, tip.y - TAIL - size.y)
+		if bounds.has_area():
+			at.x = clampf(at.x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - size.x))
+			at.y = clampf(at.y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - size.y))
+		position = at.round()
+		var tail := -1.0
+		if tip.y >= position.y + size.y:   # the speaker under it: the tail points down at them
+			tail = clampf(tip.x - position.x, RADIUS + TAIL, maxf(RADIUS + TAIL, size.x - RADIUS - TAIL))
+		if not is_equal_approx(tail, tail_x):
+			tail_x = tail
+			queue_redraw()

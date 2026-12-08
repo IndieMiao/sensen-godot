@@ -27,6 +27,8 @@ extends Control
 ## foot (a full-screen page without an input bar: the Friends page), so it covers nothing at the page's top.
 ## C-565 (SEN-C-515 D-1388 2B): keep_clear_of() names controls the pill makes way for only where it would meet them
 ## (a room's name card): the pill stays in its place over them, and goes just under one that reaches into that place.
+## C-572 (C-530's V-1988): anchor_above(…, fit) lets a card grow past its width to keep its sentence on one line, up to
+## the screen less SPACE_PAGE each side (a room chat drawer's `Slow down · try again in 4s` on a 360 wide phone).
 
 signal shown(text: String, severity: Severity)
 ## The toast's action (its text, e.g. "Open bag") was tapped; the toast closes.
@@ -85,6 +87,7 @@ var _pill_foot := -1.0   # anchor_pill_foot: the pill's bottom edge this far ove
 var _pill_clear: Array = []   # keep_clear_of(): weak refs to the controls the pill moves under only where it meets them
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _width := WIDTH
+var _fit := false   # anchor_above(…, fit): wider than _width when the sentence needs it on one line
 
 var _current := {}
 var _left := 0.0
@@ -200,12 +203,14 @@ static func disc_color(severity: Severity) -> Color:
 ## The R1 glyph textures (kept for callers that draw a tone mark elsewhere; the toast draws its own disc).
 static func glyph(severity: Severity) -> Texture2D: return _GLYPHS[severity]
 
-## Sit above `c` (a drawer's fixed decision area, or a collapsed quick bar handle); null = the quick bar.
-func anchor_above(c: Control) -> void:
+## Sit above `c` (a drawer's fixed decision area, or a collapsed quick bar handle); null = the quick bar. `width` wide,
+## or with `fit` as wide as the sentence on one line when that is wider (C-572).
+func anchor_above(c: Control, width := WIDTH, fit := false) -> void:
 	_pill = false
 	_anchor = weakref(c) if c != null else null
 	_bottom_y = -1.0
-	_width = WIDTH
+	_width = width
+	_fit = fit
 	_place()
 
 ## Sit with the bottom edge at layer-local `y`, `width` wide: the foot of a drawer with no decision area (q(16)).
@@ -214,6 +219,7 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 	_anchor = null
 	_bottom_y = y
 	_width = width
+	_fit = false
 	_place()
 
 ## C-402: the dark glass pill (4D), centred, its top edge at layer-local `top`, or PILL_GAP under the lowest of `below`
@@ -441,12 +447,18 @@ func _place() -> void:
 		_place_pill()
 		return
 	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var w := minf(_width, size.x - UiTokens.SPACE_PAGE * 2.0)
+	var w := minf(maxf(_width, line_width(_label) if _fit else 0.0), size.x - UiTokens.SPACE_PAGE * 2.0)
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	var h := _panel.get_combined_minimum_size().y
 	_panel.size = Vector2(w, h)
 	var bottom := _bottom_y if _bottom_y >= 0.0 else anchor_top() - UiTokens.SPACE_OVERLAY_BODY
 	_panel.position = Vector2(UiTokens.SPACE_PAGE, bottom - h)
+
+## A card's width with `label`'s sentence on one line (the R1 padding, the disc and its gap, the text).
+static func line_width(label: Label) -> float:
+	var f := label.get_theme_font(&"font")
+	var text := f.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size(&"font_size")).x
+	return ceilf(text + UiTokens.SIZE_TOAST_PAD_LEFT + UiTokens.SIZE_TOAST_PAD_RIGHT + UiTokens.SIZE_TOAST_ICON_V3 + _ICON_GAP) + 1.0
 
 ## The pill: one line as wide as its sentence, centred; past the screen's width less SPACE_PAGE each side, that width and
 ## the sentence wraps.
