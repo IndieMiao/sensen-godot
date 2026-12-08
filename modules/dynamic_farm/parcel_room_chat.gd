@@ -14,8 +14,9 @@ extends Control
 ##   join names no channel (P0Online.chat_version 0), so no line ever reaches them.
 ## - The pill opens the channel drawer (4C, room_chat_drawer.gd) in the safety layer's stack, as its people drawer: the
 ##   first time after the Terms of Service (C-526: `await terms.ensure`, Not now opens nothing). Muted (4E, the server's
-##   MUTED, or SEN-C-568 the join's `muted_until` from the start), the pill is a lock and `You can't chat until <time>`
-##   and does not open; <time> is the phone's local `22:57` the same day, `tomorrow 22:57` the next, else `Dec 12, 22:57`.
+##   MUTED, or SEN-C-568 the join's `muted_until` from the start), the pill is a lock and `Muted until <time>` (the short
+##   line: the long one is cut at 246 wide, V-2038; PM C-568#50) and does not open; <time> is the phone's local `22:57`
+##   the same day, `tomorrow 22:57` the next, else `Dec 12, 22:57`.
 ## - Sending (the drawer's): the line shows at once, faded, with a clock (sending); the server's `say_result` keeps it
 ##   (its id) and its `said` brings the line as the server cleaned it, which is what everyone sees, the player too.
 ##   Refused: FILTERED → no line, `Can't send that · try rewording`, the words kept in the field; TOO_FAST → no line,
@@ -49,6 +50,8 @@ const YOU := "You"
 const FILTERED := "Can't send that · try rewording"
 const TOO_FAST := "Slow down · try again in %ds"
 const MUTED_UNTIL := "You can't chat until %s"
+## The locked pill's (SEN-C-568, C-568#50): the drawer's strip and the MUTED answer keep MUTED_UNTIL.
+const PILL_MUTED_UNTIL := "Muted until %s"
 const MUTED := "You can't chat right now"
 const NOT_SENT := "Not sent · tap to retry"
 
@@ -342,6 +345,11 @@ func muted_text() -> String:
 	if muted_until <= 0: return MUTED
 	return MUTED_UNTIL % until_text(muted_until, int(now_ms.call()))
 
+## The locked pill's line: `Muted until 18:30` (until_text), or without an end.
+func pill_muted_text() -> String:
+	if muted_until <= 0: return MUTED
+	return PILL_MUTED_UNTIL % until_text(muted_until, int(now_ms.call()))
+
 ## SEN-C-568: when a mute ends, in the phone's local time (24 h): `22:57` the same day as `now_ms`, `tomorrow 22:57` the
 ## next, `Dec 12, 22:57` later.
 static func until_text(unix_ms: int, now_ms: int) -> String:
@@ -483,7 +491,7 @@ func _refresh_bar(fresh := false) -> void:
 	bar.visible = open and online != null and online.epoch > 0
 	var is_muted := muted()
 	pill_icon.texture = LOCK_ICON if is_muted else CHAT_ICON
-	pill_text.text = muted_text() if is_muted else PLACEHOLDER
+	pill_text.text = pill_muted_text() if is_muted else PLACEHOLDER
 	pill_text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK if is_muted else Color(1, 1, 1, 0.6))
 	var shown := lines.filter(func(l): return l.state == "sent")
 	shown = shown.slice(maxi(0, shown.size() - SHOWN))
@@ -576,7 +584,7 @@ func _process(dt: float) -> void:
 		_place_bar()
 		if _faded_in and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms >= int(FADE_S * 1000.0): _fade_lines(false)
 		# the mute over, or its day changed (`tomorrow 22:57` at midnight: `22:57`)
-		if muted_until != 0 and (not muted() or pill_text.text != muted_text()): _refresh_bar()
+		if muted_until != 0 and (not muted() or pill_text.text != pill_muted_text()): _refresh_bar()
 	_step_bubbles(dt)
 
 # ---------------------------------------------------------------- bubbles over heads
