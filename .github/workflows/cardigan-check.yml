@@ -128,9 +128,11 @@ jobs:
           case ",$skips," in *,e2e,*) skip_e2e=true ;; esac
           # The test step runs the Godot p0 suite, which is not split by workspace
           # package, so scope=affected still runs it in full; e2e is never narrowed.
-          # >>> godot-import-key (C-471, C-472; cases: tools/ci/test-check-inputs.sh)
+          # >>> godot-import-key (C-471, C-472, C-517; cases: tools/ci/test-check-inputs.sh)
           # Content key of the Godot import cache (.godot/imported). It lists the git blob ID
-          # (= content) of every import input: project settings, export presets, editor plugins,
+          # (= content) of every import input: project settings, export presets (without their
+          # version fields, which only the export writes into the manifest / Info.plist, so a
+          # version bump keeps the cache; C-517), editor plugins,
           # each *.import file and its source, resources and glTF buffers an import may load, the
           # scripts that run during import; and everything of the candidate's that runs before the
           # cache is written: the import driver and its helpers, the build wrappers, the background
@@ -140,8 +142,14 @@ jobs:
           [[ $GODOT_SHA256 =~ ^[0-9a-f]{64}$ ]]
           godot_import_key=$(
             set -eo pipefail
+            presets=none
+            if git cat-file -e :export_presets.cfg 2>/dev/null; then
+              presets=$(git show :export_presets.cfg |
+                sed -E '\#^(version/(code|name)|application/(short_version|version))=#d' | sha256sum | cut -c1-64)
+            fi
             {
-              git ls-files -s -- project.godot export_presets.cfg addons \
+              echo "export_presets.cfg-without-versions $presets"
+              git ls-files -s -- project.godot addons \
                 tools/run_tests.sh tools/godot_keep_adb_settings.py \
                 tools/ci/timed.sh tools/ci/test-autoload-gate.sh tools/ci/server_checks.sh \
                 package.json '*/package.json' pnpm-lock.yaml pnpm-workspace.yaml '*.npmrc' '*pnpmfile*' \
