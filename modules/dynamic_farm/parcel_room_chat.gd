@@ -263,12 +263,16 @@ func _expire(line: Dictionary, nonce: int) -> void:
 func _on_answer(r: Dictionary) -> void:
 	var nonce := int(r.get("nonce", -1))
 	var line: Dictionary = {}
+	# a line marked `Not sent` after SEND_WAIT_S is taken back by its nonce when the answer comes late (V-1967 1): it went
 	for l in lines:
-		if l.mine and int(l.nonce) == nonce and l.state == "sending": line = l
+		if l.mine and int(l.nonce) == nonce and int(l.msg) == 0 and l.state in ["sending", "failed"]: line = l
 	if line.is_empty(): return
 	if r.get("ok") == true:
-		line.msg = int(r.get("msg", 0))   # still sending till its `said` comes back
+		line.msg = int(r.get("msg", 0))   # sending again till its `said` comes back (one row, not a second one)
+		line.state = "sending"
+		_refresh_drawer()
 		return
+	if line.state == "failed" and not code_removes(str(r.get("code", ""))): return   # already marked as not sent
 	var code := str(r.get("code", ""))
 	match code:
 		"FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY":
@@ -282,6 +286,10 @@ func _on_answer(r: Dictionary) -> void:
 		_:
 			line.state = "failed"
 	_refresh_drawer()
+
+## A refusal that takes the line away (the words go back to the field or the channel closes) rather than marking it.
+static func code_removes(code: String) -> bool:
+	return code in ["FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY", "CHAT_CLOSED"]
 
 func _refused(code: String, r: Dictionary, text: String) -> void:
 	match code:

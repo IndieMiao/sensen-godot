@@ -328,6 +328,24 @@ func _sending(pier: Node3D, room: RoomStub) -> void:
 	chat.drawer.send_key.pressed.emit()
 	await _until(func() -> bool: return chat.lines.back().state == "failed", real_wait + 2.0)
 	_check(chat.lines.back().state == "failed", "no answer in %ds: not sent" % int(real_wait))
+	# V-1967 1: the answer comes late after all: the same row is taken back by its nonce, no second line
+	var late: Dictionary = room.sent.filter(func(m): return m.t == "say").back()
+	var count: int = chat.lines.size()
+	room.say({"t": "say_result", "nonce": late.nonce, "ok": true, "msg": 502})
+	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 502, "text": "anyone?", "at": 3})
+	await _frames(2)
+	_check(chat.lines.size() == count and chat.lines.back().state == "sent" and chat.lines.back().text == "anyone?"
+		and chat.drawer.row(int(chat.lines.back().key)).find_child("NotSent", true, false) == null,
+		"a late answer takes the `Not sent` line back: one sent line, nothing to retry")
+	# a late refusal of a line already marked `Not sent` leaves it so
+	chat.drawer.field.text = "later?"
+	chat.drawer.field.text_changed.emit("later?")
+	chat.drawer.send_key.pressed.emit()
+	var later_say: Dictionary = room.sent.filter(func(m): return m.t == "say").back()
+	chat.lines.back().state = "failed"
+	room.say({"t": "say_result", "nonce": later_say.nonce, "ok": false, "code": "ONLINE_UNAVAILABLE"})
+	await _frames(2)
+	_check(chat.lines.back().state == "failed" and chat.lines.size() == count + 1, "a late failure keeps it `Not sent`")
 	chat.lines.pop_back()
 	chat._refresh_drawer()
 
