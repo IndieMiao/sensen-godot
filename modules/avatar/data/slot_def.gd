@@ -25,7 +25,9 @@ extends Resource
 
 ## 槽位整体不从身后取景，但这几件穿上后包身挂在背后（部件 ID）：从正面只看得到一根背带，缩略图拍到的是贴背那面。
 ## 这几件单独从身后取景（SEN-C-571：Sling 的 messengerbag18 系列，逐件核对见 tools/dev/bag_orientation_sheet.tscn）。
-@export var thumb_back_parts: PackedStringArray = []
+## 默认值必须写 PackedStringArray()：写成 [] 时脚本记的默认值是普通 Array，导出安卓包重存资源时会把这里的值
+## 当成默认值丢掉，编辑器和测试里却一切正常（tests/data/test_slot_table.gd 的默认值类型检查）。
+@export var thumb_back_parts: PackedStringArray = PackedStringArray()
 
 ## 缩略图把部件按穿上后挂在骨骼上的朝向摆好再拍（PartThumbnailer.worn_basis）。只给 Shoulder、Sling、Waist 开
 ## （SEN-C-571：这几个按骨骼系摆放的槽位原来拍成侧面）；手持两个槽位同样按骨骼系摆放，但 T 姿势下手骨的朝向
