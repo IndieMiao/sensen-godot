@@ -6,15 +6,31 @@ extends SceneTree
 ##   the newest visible toast, refusals mapped to their lines; a later read toasts a new request and a request of the
 ##   player's that became a friendship; the read the first time toasts nothing;
 ## - the name card and the people drawer: the friend icon by relation (Add friend → Requested; Accept; Message opens the
-##   Friends page), `···` holding Block / Report;
+##   chat, C-525), `···` holding Block / Report;
 ## - the Friends page: Friends / Requests with their numbers, `No friends yet` / `No requests`, Accept / Decline /
-##   Cancel, a row folding away, `Remove friend` → `Remove <name>?` → `Removed <name>`;
+##   Cancel, a row folding away, a friend's row opening the chat (C-525; `Remove friend` moved into the chat's `···`,
+##   test_private_chat.gd);
 ## - the profile's `Friends` row and its number; the HUD avatar's unread dot.
 var RoomSafety: GDScript
 var FriendsApi: GDScript
 var Friends: GDScript
 var FriendsPage: GDScript
 var FriendUi: GDScript
+var AgeGate: GDScript
+
+## C-525: the Terms gate as ParcelChatTerms is asked (agreed).
+class TermsStub extends RefCounted:
+	var asked := 0
+	var toast: ToastLayer
+	func ensure(_layer: Control) -> bool:
+		asked += 1
+		return true
+	func refused() -> void: pass
+
+## C-525: the chat's HTTP, an empty history.
+class DmsStub extends RefCounted:
+	func history(_handle: String, _before := 0) -> Variant: return {"messages": [], "more": false, "last_read": 0}
+	func read(_handle: String, _id: int) -> bool: return true
 
 class FakeCrowd extends Node:
 	var actors := {}
@@ -84,6 +100,8 @@ func service() -> Node:
 	var f: Node = Friends.new()
 	f.net = FakeNet.new()
 	f.api = api()
+	f.terms = TermsStub.new()
+	f.dms = DmsStub.new()
 	root.add_child(f)
 	return f
 
@@ -101,6 +119,9 @@ func _run() -> void:
 	Friends = load("res://modules/dynamic_farm/parcel_friends.gd")
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	FriendUi = load("res://scenes/dynamic_farm/friend_ui.gd")
+	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
+	AgeGate.record_path = "user://test_friends_age.json"
+	AgeGate.keep(true)
 
 	# ---- ParcelFriendsApi
 	var a: RefCounted = api()
@@ -234,10 +255,11 @@ func _run() -> void:
 	await frames(4)
 	verify(sent.any(func(x): return x == ["POST", "/parcels/friends/accept", {"handle": "bbbb2222bbbb2222"}]), "Accept names Mia's handle (2C)")
 	verify(layer.toast.current_text() == "You and Mia are friends now", "`You and Mia are friends now`")
-	icons[0].pressed.emit()   # Leo: a friend → the Friends page, until SEN-C-525's chat
+	icons[0].pressed.emit()   # Leo: a friend → the chat (C-525)
 	await frames()
-	verify(is_instance_valid(layer.friends_page) and layer.is_open(), "a friend's icon opens the Friends page over the room (2D, until the chat)")
-	verify(layer.back() and not is_instance_valid(layer.friends_page), "Back closes it")
+	verify(is_instance_valid(layer.chat_page) and layer.is_open() and layer.chat_page.handle == "aaaa1111aaaa1111"
+		and f.terms.asked == 1, "a friend's icon opens the chat with them over the room (2D → 3A), after the terms")
+	verify(layer.back() and not is_instance_valid(layer.chat_page), "Back closes it")
 	await frames()
 	layer.close()
 
@@ -284,43 +306,21 @@ func _run() -> void:
 		and page.list.get_node("e_requests").text == "No requests", "Cancel: none left, `No requests`")
 	await create_timer(0.3).timeout
 	verify(page.list.get_children().size() == 1, "the rows that went are gone once folded")
-	# Remove friend (until SEN-C-525: the row's menu)
+	# a friend's row: the chat (C-525)
 	page.show_tab(0)
 	await frames()
 	page.list.get_node("f_aaaa1111aaaa1111").pressed.emit()
 	await frames()
-	var menu: Control = page.menu_node()
-	verify(menu != null and menu.texts() == ["Remove friend"]
-		and (menu.find_child("Remove", true, false).get_node("Text") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_DANGER,
-		"a friend's row: `Remove friend` in red")
-	menu.press("remove")
+	verify(is_instance_valid(page.chat) and page.chat.handle == "aaaa1111aaaa1111" and not page.has_method("menu_node"),
+		"a friend's row opens the chat with them over the page (C-525; no row menu)")
+	page.back()
 	await frames()
-	var c: Control = page.confirm_card()
-	verify(c != null and (c.card.find_child("Title", true, false) as Label).text == "Remove Leo?" and not c.card.find_child("Body", true, false).visible
-		and c.move.label == "Remove" and c.move.kind == UiCommandButton.Kind.DESTRUCTIVE and c.cancel.label == "Cancel",
-		"`Remove Leo?`, no body, Remove in red and Cancel (5B)")
-	c.cancelled.emit()
-	await frames()
-	verify(page.confirm_card() == null and not sent.any(func(x): return x[1] == "/parcels/friends/remove"), "Cancel sends nothing")
+	verify(not is_instance_valid(page.chat) and page.is_inside_tree(), "Back closes the chat, the page stays")
+	AgeGate.keep(false)
 	page.list.get_node("f_aaaa1111aaaa1111").pressed.emit()
 	await frames()
-	page.menu_node().press("remove")
-	await frames()
-	lists.friends = lists.friends.filter(func(x): return x.handle != "aaaa1111aaaa1111")
-	page.confirm_card().move_pressed.emit()
-	await frames(3)
-	verify(sent.back() == ["POST", "/parcels/friends/remove", {"handle": "aaaa1111aaaa1111"}] and page.toast.current_text() == "Removed Leo"
-		and page.confirm_card() == null and not page.shown().has("f_aaaa1111aaaa1111"), "removed: `Removed Leo`, the row goes (5C)")
-	answers["/parcels/friends/remove"] = {"ok": false, "json": {}}
-	page.list.get_node("f_dddd4444dddd4444").pressed.emit()
-	await frames()
-	page.menu_node().press("remove")
-	await frames()
-	page.confirm_card().move_pressed.emit()
-	await frames(3)
-	verify(page.toast.current_text() == "Didn't go through · try again" and page.shown().has("f_dddd4444dddd4444"),
-		"a failure: the network's line, Kim stays")
-	answers.clear()
+	verify(not is_instance_valid(page.chat), "held back by the age page: no chat, nothing said (as the room's chat bar)")
+	AgeGate.keep(true)
 	var closed := [false]
 	page.closed.connect(func(): closed[0] = true)
 	page.back()

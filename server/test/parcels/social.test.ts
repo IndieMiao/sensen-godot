@@ -418,6 +418,35 @@ describe('删好友、屏蔽：会话对两人隐藏，不能再发', () => {
     expect(await dm(b, ann, 'why?')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
   });
+
+  it('私聊里按句柄屏蔽好友（SEN-C-525）：不要求同房；不再是好友，会话隐藏，发不了；进屏蔽名单，房间里互相看不见；只认好友', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    expect(await dm(b, ann, 'hi')).toMatchObject({ ok: true });
+    expect((await call(undefined, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(401);
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: 'nope' })).statusCode).toBe(400);
+    const notFriend = await call(ann.token, 'POST', DM_PATHS.block, { with: cat.handle });
+    expect([notFriend.statusCode, notFriend.json()]).toEqual([404, { ok: false, code: 'NOT_FOUND' }]);
+    const fromB = b.json.length;
+    const res = await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle });
+    expect([res.statusCode, res.json()]).toEqual([200, { ok: true }]);
+    expect(await until(() => after(b, fromB, 'friend')[0])).toEqual({ t: 'friend', handle: ann.handle, state: 'removed' });
+    expect(await dm(b, ann, 'why?')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
+    expect(await dm(a, ben, 'bye')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).statusCode).toBe(404);
+    expect((await call(ann.token, 'GET', SAFETY_PATHS.blocks)).json().blocked).toEqual([{ handle: ben.handle, name: 'Ben' }]);
+    // 不再是好友：再按句柄屏蔽回 NOT_FOUND；房间里互相看不见
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(404);
+    const ra = await joinRoom(port, ann);
+    const rb = await joinRoom(port, ben);
+    await sleep(100);
+    const names = (c: Client) => c.json.flatMap(m => m.t === 'roster' ? m.members.map((x: { name?: string }) => x.name) : m.t === 'peer' ? [m.member.name] : []);
+    expect(names(ra)).not.toContain('Ben');
+    expect(names(rb)).not.toContain('Ann');
+  });
 });
 
 describe('连接：身份、换连接、登出、删号', () => {
@@ -485,6 +514,7 @@ describe('连接：身份、换连接、登出、删号', () => {
     expect((await call(ann.token, 'POST', DM_PATHS.read, { with: ben.handle, id: 1 })).statusCode).toBe(404);
     expect((await call(ann.token, 'GET', DM_PATHS.unread)).statusCode).toBe(404);
     expect((await call(ann.token, 'POST', DM_PATHS.report, { with: ben.handle, reason: 'harassment' })).statusCode).toBe(404);
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(404);
     const room = await joinRoom(port, ann);
     expect(room.json.some(m => m.t === 'roster')).toBe(true);
     room.ws.close();

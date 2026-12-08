@@ -27,9 +27,9 @@ extends Control
 ## are “face + name + friend icon + `···`”; `Block` / `Report` moved into the `···` menu (Block in red), which opens
 ## under its key and closes with a tap anywhere else, Back, or a pick. The friend icon follows the server's relation
 ## (ParcelFriends): not friends → a request (`Friend request sent`); they asked → accept (`You and <name> are friends
-## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
-## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
-## while the room is on top).
+## now`); asked already → grey, nothing; friends → the chat with them (C-525, chat_page.gd) over the room — after the
+## age page and the terms, nothing when held back; a Block kept there says `blocked` too. While it is on its way the
+## icon turns; its line shows on this layer's toast (the friends' toasts come here while the room is on top).
 
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
@@ -41,7 +41,7 @@ const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
 const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
-const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
+const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
 
 const BLOCK_TITLE := "Block %s?"
@@ -85,8 +85,9 @@ var _reported := {}
 var friends: Node
 ## The `···` menu while open: {holder, menu, key, peer}.
 var _menu := {}
-## The Friends page over the room while open.
-var friends_page: Control
+## C-525: the chat over the room while open, and one being opened (the terms asked first).
+var chat_page: Control
+var _chat_opening := false
 
 func _ready() -> void:
 	name = "RoomSafety"
@@ -128,12 +129,12 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 	if is_instance_valid(online): online.connect(&"roster_changed", _refresh)
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
-func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page)
+func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
 	close_menu()
-	_close_friends_page()
+	_close_chat()
 	_close_card()
 	stack.close_all()
 	_confirm = null
@@ -145,8 +146,8 @@ func back() -> bool:
 	if not _menu.is_empty():
 		close_menu()
 		return true
-	if is_instance_valid(friends_page):
-		friends_page.call("back")
+	if is_instance_valid(chat_page):
+		chat_page.call("back")
 		return true
 	if is_instance_valid(card):
 		_close_card()
@@ -324,7 +325,7 @@ func press_friend(peer: int) -> void:
 	match str(r.get("friend", "none")):
 		"none": friends.add(peer, handle, str(r.name))
 		"incoming": friends.accept(handle)
-		"friend": open_friends()
+		"friend": open_chat(peer)
 	_friends_changed()
 
 ## The `···` menu of `peer` under `key` (its right edges lined up), over everything of this layer; a tap off it closes it.
@@ -371,19 +372,23 @@ func close_menu() -> void:
 	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
 	_menu = {}
 
-## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it.
-func open_friends() -> void:
+## The chat with a friend in this room (their friend icon), over the room; ‹ and Back close it.
+func open_chat(peer: int) -> void:
+	var r := _row(peer)
+	if r.is_empty() or friends == null or _chat_opening or is_instance_valid(chat_page): return
 	_close_card()
 	close_menu()
-	if is_instance_valid(friends_page): return
-	friends_page = FriendsPage.new(friends, _safe_top(), safe_bottom)
-	friends_page.theme = UiKit.theme()
-	friends_page.connect(&"closed", _close_friends_page)
-	add_child(friends_page)
+	_chat_opening = true
+	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast)
+	_chat_opening = false
+	if page == null: return
+	chat_page = page
+	page.connect(&"closed", _close_chat)
+	page.connect(&"blocked", func(handle: String): blocked.emit(peer, handle))
 
-func _close_friends_page() -> void:
-	if is_instance_valid(friends_page): friends_page.queue_free()
-	friends_page = null
+func _close_chat() -> void:
+	if is_instance_valid(chat_page): chat_page.queue_free()
+	chat_page = null
 
 func _safe_top() -> float:
 	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0
