@@ -45,20 +45,26 @@ describe('过滤：词表、链接、邮箱、长串数字整句不发', () => {
       'meet at the pier at 5pm', 'my classic class assignment', 'Scunthorpe', 'Cassandra and Dickens', 'cucumbers and grapes',
       'skill yourself up', 'the method works', 'a therapist', 'e.g. carrots, i.e. veggies', 'see you at 3.5 stars',
       'I live at the farm', 'add me as a friend', '加我好友吧', '我们一起钓鱼吧', '你的农场好漂亮', '一起去码头', '我有三个鸡蛋',
-      'Ольга', 'Μαρία', '👨\u200D👩\u200D👧 family farm', 'thank you 🙏'])
+      'Ольга', 'Μαρία', '👨\u200D👩\u200D👧 family farm', 'thank you 🙏',
+      // C-535：句点后不加空格、后面是和英文词同形的后缀（me、app、gg、info……）不算链接；单词 at 后面不像域名也不算邮箱
+      'hello.me too', 'Hello.Me too', 'see you at the pier.me too', 'the.app crashed again', 'nice game.gg well played',
+      'more.info please', 'ok.ai is cool', 'on.top of that', 'look at this.so cool', 'meet at noon.so tired', 'me at hello.me too'])
       expect(filter.check(text), text).toMatchObject({ ok: true });
   });
 
   it('链接：http、www、常见域名后缀，含 dot、[.]、(.)、全角和句号写法', () => {
     for (const text of ['go to http://x.y', 'https : // example', 'www.example.net', 'visit example.com', 'server.gg/abcd', 't.me/someone',
       'bit.ly/xyz', 'example[.]com', 'example(dot)com', 'example (.) com', 'example dot com', 'example . com', 'ｅｘａｍｐｌｅ．ｃｏｍ',
-      'example。com', 'EXAMPLE.COM', 'site.xyz is cool', 'my-shop.online', '网址 abc点com'])
+      'example。com', 'EXAMPLE.COM', 'site.xyz is cool', 'my-shop.online', '网址 abc点com',
+      // 和英文词同形的后缀：跟 /、:端口、在句末，或用括起来的点写时照样拦；t.me、wa.me 后面跟什么都拦
+      'hello.me', 'visit my-shop.online!', 'farm.gg/abc', 'site.live:8080', 'example [.] me', 'example (dot) shop now',
+      't.me someone', 'wa.me 123', 'go to t.me'])
       expect(reasonOf(text), text).toBe('link');
   });
 
   it('邮箱：@、(at)、at 加域名都拦', () => {
     for (const text of ['me@example.com', 'mail me: A.B+c@Example.Org', 'me (at) example (dot) com', 'me [at] example.com',
-      'me at example dot com', 'me＠example．net'])
+      'me at example dot com', 'me＠example．net', 'me at mail.example.com', 'me at hello.me', 'me@hello.me too'])
       expect(reasonOf(text), text).toBe('email');
   });
 
@@ -456,6 +462,45 @@ describe('多人举报自动禁言（SEN-Q-835 D3 推荐：24 小时内 3 个不
     expect(autoMuteReportersFromEnv({ CHAT_AUTO_MUTE_REPORTERS: '5' })).toBe(5);
     for (const bad of ['-1', 'x', '101', '2.5']) expect(autoMuteReportersFromEnv({ CHAT_AUTO_MUTE_REPORTERS: bad })).toBeNull();
   });
+
+  it('C-535：自动禁言写库出错时举报照常回已记录（不回 500），只记一行日志；举报确实记上了', async () => {
+    const clock = { now: Date.UTC(2026, 11, 8) };
+    const store = new MemorySafetyStore(), mutes = new MemoryChatMuteStore();
+    const broken: ChatMuteStore = { ...bind(mutes), mute: async () => { throw new Error('connection terminated'); } };
+    const safety = new ParcelSafety(store, () => clock.now);
+    safety.autoMute = { mutes: broken, config: CHAT_DEFAULTS.autoMute };
+    const logged: string[] = [];
+    safety.log = line => logged.push(line);
+    const players = ['ann', 'cat', 'dan', 'ben'];
+    const members = players.map((player, i) => ({ player, id: i + 1, outpost: 'df-pier:a', room: 1, layout: '' }));
+    safety.attach({ conns: new Set() } as unknown as P0OnlineHub,
+      { occupant: (p: string) => members.find(m => m.player === p), members: () => members } as unknown as OutpostRooms);
+    const app = Fastify();
+    registerParcelSafety(app, safety, async req => ({ id: String(req.headers['x-player']) }) as PlayerRow);
+    const report = (player: string) =>
+      app.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { 'x-player': player }, payload: { peer: 4, reason: 'harassment' } });
+    for (const who of ['ann', 'cat']) expect((await report(who)).json()).toEqual({ ok: true, already: false });
+    expect(logged).toEqual([]);
+    const third = await report('dan');   // 第 3 个人：该自动禁言了，写禁言表出错
+    expect(third.statusCode).toBe(200);
+    expect(third.json()).toEqual({ ok: true, already: false });
+    expect(store.reports.map(r => r.reporter_id)).toEqual(['ann', 'cat', 'dan']);
+    expect(logged).toEqual(['parcel safety: auto mute of ben failed after report: connection terminated']);
+    expect(await mutes.active('ben', clock.now)).toBeNull();
+    // 再报一次是 already，不再试着禁言
+    expect((await report('dan')).json()).toEqual({ ok: true, already: true });
+    expect(logged).toHaveLength(1);
+    // 直接调 record（私聊 C-523 走这里）也一样不抛
+    expect(await safety.record('eve', 'ben', 'offensive_message', { place: 'dm', layer: 0 }, [])).toEqual({ ok: true, already: false });
+    expect(logged).toHaveLength(2);
+    await app.close();
+  });
+});
+
+/** 把内存禁言表的方法绑到实例上，方便换掉其中一个。 */
+const bind = (m: MemoryChatMuteStore): ChatMuteStore => ({
+  active: m.active.bind(m), mute: m.mute.bind(m), unmute: m.unmute.bind(m), list: m.list.bind(m), resolve: m.resolve.bind(m),
+  purge: m.purge.bind(m), forgetPlayer: m.forgetPlayer.bind(m),
 });
 
 const DSN = process.env.TEST_DATABASE_URL;

@@ -265,6 +265,8 @@ export class ParcelSafety {
   readonly roomChat = new RecentChat();
   /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
   autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
+  /** 服务端日志（自动禁言没写进去时记一行）。 */
+  log: (line: string) => void = line => console.error(line);
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,
     readonly limits = { sameTargetMs: SAFETY_LIMITS.same_target_ms, perReporter: SAFETY_LIMITS.per_reporter, windowMs: SAFETY_LIMITS.per_reporter_ms }) {}
@@ -337,7 +339,7 @@ export class ParcelSafety {
 
   /**
    * 记一条举报（房间里的 report 和私聊 C-523 都走这里）。context 必须是服务端自己记下的原文，不能是客户端传来的文字。
-   * 记上之后按 autoMute 看要不要自动禁言。
+   * 记上之后按 autoMute 看要不要自动禁言；自动禁言出错只记日志，举报照常回已记录。
    */
   async record(reporter: string, target: string, reason: ReportReason, where: { place: string; layer: number },
     context: ReportLine[] | null = null): Promise<Refusal | { ok: true; already: boolean }> {
@@ -345,7 +347,9 @@ export class ParcelSafety {
     const outcome = await this.store.report({ reporter_id: reporter, target_id: target, reason, place: where.place, layer: where.layer,
       context: CONTEXT_REASONS.includes(reason) ? context : null, created_at: now }, this.limits);
     if (outcome.kind === 'limit') return refuse('REPORT_LIMIT', 429);
-    if (outcome.kind === 'recorded') await this.muteIfReported(target, reason, now);
+    // 举报已经记上：自动禁言出错（写禁言表失败等）只记日志，照常回已记录（C-535），不让举报人以为没报上又重报。
+    if (outcome.kind === 'recorded') await this.muteIfReported(target, reason, now).catch((err: unknown) =>
+      this.log(`parcel safety: auto mute of ${target} failed after report: ${err instanceof Error ? err.message : String(err)}`));
     return { ok: true, already: outcome.kind === 'already' };
   }
 
