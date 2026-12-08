@@ -80,7 +80,7 @@ check_env() {
   done
   # Journey 的邀请码组队语音不经过好友、年龄门和禁语音，动态农场正式服关着（SEN-C-536，compose.yml 钉成空值）。
   # 前面带空格或 export、等号前有空格、值为空的写法一样拒绝：出现就说明有人想开语音，先停下来问。
-  for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET; do
+  for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET LIVEKIT_ADMIN_URL LIVEKIT_MODE VOICE_NAMESPACE; do
     ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*=" "$ENV_FILE" ||
       die ".env 里不要写 ${k}：动态农场正式服不开 Journey 的组队语音（SEN-C-536，见 README）"
   done

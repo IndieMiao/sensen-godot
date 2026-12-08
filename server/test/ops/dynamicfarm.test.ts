@@ -4,7 +4,7 @@
  * 模板和 ops.sh 的禁写清单与 compose 一致；开放注册后发信必填。
  * C-146：正式配置关掉游客入口，冒烟核对它关着；ops.sh guests 删游客号前先整库备份、再备份游客数据并核对、加密，才删。
  * C-259：Google 登录按实际配置核对。正式服按所有者 Q-243 把 GOOGLE_CLIENT_IDS 置空，冒烟确认 503 GOOGLE_UNAVAILABLE 即通过；开着时照旧。
- * SEN-C-536：Journey 的邀请码组队语音在正式服关着：compose 把 LIVEKIT_* 三项钉成空值，.env 里写了也不生效，ops.sh check 拒绝。
+ * SEN-C-536：Journey 的邀请码组队语音在正式服关着：compose 把 LIVEKIT_* 和 VOICE_NAMESPACE 六项钉成空值，.env 里写了也不生效，ops.sh check 拒绝。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -191,7 +191,7 @@ describe('dynamic farm deploy files', () => {
   });
 
   // SEN-C-536：Journey 的邀请码组队语音不经过好友、年龄门和禁语音，动态农场正式服关着。
-  const VOICE_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'];
+  const VOICE_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_ADMIN_URL', 'LIVEKIT_MODE', 'VOICE_NAMESPACE'];
   /** compose 里 app 的 environment 块（只认本文件用到的 `KEY: value` 单行写法），值去掉外层引号。 */
   function appEnvironment() {
     const block = /^ {4}environment:\n((?: {6}.*\n| *#.*\n)+)/m.exec(compose.slice(compose.indexOf('  app:')))?.[1] ?? '';
@@ -206,16 +206,17 @@ describe('dynamic farm deploy files', () => {
       expect(envExample).not.toMatch(new RegExp(key));
     }
     expect(/for k in (LIVEKIT_URL[^;]*); do/.exec(ops)?.[1].split(' ').sort()).toEqual([...VOICE_KEYS].sort());
-    expect(appEnvironment()).toMatchObject({ LIVEKIT_URL: '', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '', GUEST_ACCOUNTS: 'closed' });
+    expect(appEnvironment()).toMatchObject({ ...Object.fromEntries(VOICE_KEYS.map(k => [k, ''])), GUEST_ACCOUNTS: 'closed' });
   });
 
   it('leaves Journey party voice off even when .env carries a complete LiveKit configuration', async () => {
     // compose 的 environment 优先于 env_file：容器里的环境 = .env 的值被 environment 同名项覆盖。
     const dotEnv = { LIVEKIT_URL: 'wss://voice.example.org', LIVEKIT_API_KEY: 'api-key', LIVEKIT_API_SECRET: 's'.repeat(32),
-      LIVEKIT_MODE: 'cloud', VOICE_NAMESPACE: 'voice-prod' };
+      LIVEKIT_ADMIN_URL: 'https://voice.example.org', LIVEKIT_MODE: 'cloud', VOICE_NAMESPACE: 'voice-prod' };
     // 对照：只有 .env 时语音会开，说明下面关着是 compose 的空值起的作用。
     expect(voiceConfig(dotEnv)).toBeDefined();
     const container = { ...dotEnv, ...appEnvironment() };
+    for (const key of VOICE_KEYS) expect(container[key as keyof typeof container], key).toBe('');
     const voice = voiceConfig(container);
     expect(voice).toBeUndefined();
     // 服务按这份环境起来后，组队语音接口回 503，在线状态也说语音不可用；组队本身照常。
@@ -346,7 +347,7 @@ cp "$1" "$out"
     expect(good.run.stderr + good.run.stdout).not.toContain('secret-pass');
   });
 
-  // SEN-C-536：.env 里出现 LIVEKIT_* 任一项（含值为空、带 export、等号前有空格）时 check 拒绝，不碰 docker，也不回显值。
+  // SEN-C-536：.env 里出现 LIVEKIT_* 或 VOICE_NAMESPACE 任一项（含值为空、带 export、等号前有空格）时 check 拒绝，不碰 docker，也不回显值。
   it.skipIf(realTools)('check refuses LiveKit settings in .env, before touching docker', () => {
     const plain = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
     const mail = ['SMTP_URL=smtps://user:secret-pass@mail.example.org:465', 'MAIL_FROM=Sensen <no-reply@example.org>'];
@@ -356,6 +357,9 @@ cp "$1" "$out"
       ['LIVEKIT_API_SECRET=', 'LIVEKIT_API_SECRET'],
       ['export LIVEKIT_API_SECRET=secret-value', 'LIVEKIT_API_SECRET'],
       ['  LIVEKIT_URL = wss://voice-secret.example.org', 'LIVEKIT_URL'],
+      ['LIVEKIT_ADMIN_URL=https://admin-secret.example.org', 'LIVEKIT_ADMIN_URL'],
+      ['LIVEKIT_MODE=self-hosted', 'LIVEKIT_MODE'],
+      ['VOICE_NAMESPACE=voice-prod', 'VOICE_NAMESPACE'],
     ];
     for (const [line, key] of cases) {
       const r = stage(plain, 'check', [...mail, line]);
@@ -366,7 +370,7 @@ cp "$1" "$out"
       rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
     }
     // 名字只是相似的其它项不受影响：check 走到了 compose config。
-    const other = stage(plain, 'check', [...mail, 'LIVEKIT_URLS_NOTE=x', 'MY_LIVEKIT_URL=x']);
+    const other = stage(plain, 'check', [...mail, 'LIVEKIT_URLS_NOTE=x', 'MY_LIVEKIT_URL=x', 'P0_VOICE_NAMESPACE=x', 'VOICE_MAX_PARTICIPANTS=8']);
     expect(other.calls).toMatch(/^docker compose .* config -q$/m);
   });
 
