@@ -114,6 +114,8 @@ class Tray extends Control:
 	## How high the ingredient in hand rises, and how long it takes.
 	const LIFT := 14.0
 	const LIFT_S := 0.12
+	## How far the lift's easing (TRANS_BACK, out) overshoots 1.
+	const LIFT_PEAK := 1.1
 	var kind := ""
 	var id := ""
 	## The well's side (C-499: smaller when the trays take two rows); the page sizes the tray to it.
@@ -141,8 +143,19 @@ class Tray extends Control:
 		_tween = create_tween()
 		_tween.tween_property(self, "lift", 1.0 if v else 0.0, LIFT_S).set_trans(Tween.TRANS_BACK if v else Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	func set_lift(v: float) -> void: lift = v; queue_redraw()
+	func _well_rect() -> Rect2: return Rect2(Vector2((size.x - well) * 0.5, size.y - well), Vector2(well, well))
+	## The ingredient in hand at `at` lifted (1 up): its side and its rect in the tray. It rises LIFT (scaled to the well)
+	## but never past the tray's top (C-506: the trays in two rows leave less room over the well, and the lower row's
+	## lifted ingredient stays under the upper row).
+	func held_rect(at: float) -> Rect2:
+		var side := well * 0.6 * (1.0 + 0.12 * at)
+		var c := _well_rect().get_center()
+		var rise := minf(LIFT * well / WELL, maxf(0.0, c.y - side * 0.5)) * at
+		return Rect2(c - Vector2(side, side) * 0.5 - Vector2(0, rise), Vector2(side, side))
+	## The lifted ingredient's top in the tray at its highest (the lift's overshoot included).
+	func held_top() -> float: return held_rect(LIFT_PEAK).position.y
 	func _draw() -> void:
-		var rect := Rect2(Vector2((size.x - well) * 0.5, size.y - well), Vector2(well, well))
+		var rect := _well_rect()
 		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), rect.grow(3.0))
 		var tex := Art.well_of(kind, id)
 		if tex != null: draw_texture_rect(tex, rect, false)
@@ -151,11 +164,11 @@ class Tray extends Control:
 		var c := rect.get_center()
 		var held := Art.tool_art(kind, id)
 		if held == null: return
-		var side := well * 0.6 * (1.0 + 0.12 * lift)
+		var up := held_rect(lift)
 		draw_set_transform(c + Vector2(2, 8), 0.0, Vector2(1.0, 0.4))
-		draw_circle(Vector2.ZERO, side * 0.36, Color(0, 0, 0, 0.16 * lift))
+		draw_circle(Vector2.ZERO, up.size.x * 0.36, Color(0, 0, 0, 0.16 * lift))
 		draw_set_transform(Vector2.ZERO)
-		draw_texture_rect(held, Rect2(c - Vector2(side, side) * 0.5 - Vector2(0, LIFT * lift * well / WELL), Vector2(side, side)), false)
+		draw_texture_rect(held, up, false)
 	func _gui_input(e: InputEvent) -> void:
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:

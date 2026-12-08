@@ -37,6 +37,8 @@ extends SceneTree
 ## asking for more trays than fit across (SEN-C-449): every one there, whole on the screen in two rows (C-499), the last one's
 ## seasoning dragged onto the pizza; a pull too soon shakes the pizza with a buzz, no words; the pizza carried over the open
 ## lid drawn over it; a shift whose last customer ran out with nothing kept: Customer left, then the summary (C-499).
+## C-506: a hand-over the server finds run out says so once, then the summary (no Customer left after it); the lower
+## row's lifted ingredient stays under the upper row; carried over the box's top the pizza is not under the slices card.
 ## SEN-C-481: the bench starts with a ball of dough in its bowl and nothing in hand, Bake the only key; nothing goes on
 ## before the ball is on the board and rubbed out; the sauce drawn is the samples scored, along the strokes; no dimmed
 ## half, badge or count; a tray in hand lifts and a second tap puts it back; every tap is a piece (close together too),
@@ -88,6 +90,8 @@ class FakeStore extends RefCounted:
 	var calls := 0
 	## The next hand-over refused as the server refuses a pizza it does not take (PIZZA_INPUT), once.
 	var refuse := false
+	## The order runs out (the server's settlePizza at the batch's start) just before the next hand-over, once (C-506).
+	var expire := false
 	var served: Array = []
 	## Every pizza_talk taken (SEN-C-504); a server from before it refuses any batch with one as SCHEMA (no save).
 	var talks: Array = []
@@ -115,6 +119,9 @@ class FakeStore extends RefCounted:
 			lose = ""
 			return {"ok": false, "code": "NETWORK", "index": 0}
 		if base != version: return _reply(false, "VERSION_CONFLICT")
+		if expire and commands.any(func(c): return c.type == "pizza_serve") and farm.pizza.order != null:
+			expire = false
+			_expire()
 		# The batch is one: a refusal leaves the save as it was (SEN-C-504: the kept pizza_talk first).
 		var before: Dictionary = farm.duplicate(true)
 		for c in commands:
@@ -207,6 +214,12 @@ class FakeStore extends RefCounted:
 			_next(_now() + 1500)
 			return
 		_close("done")
+	## The open order run out (the server's settlePizza): let go, the shift closed as expired, no Energy back.
+	func _expire() -> void:
+		var p: Dictionary = farm.pizza
+		p.last = {"order_id": int(p.order.id), "no": int(p.order.get("no", 0)), "result": "expired", "at": _now()}
+		p.order = null
+		if p.shift != null: _close("expired")
 	## The shift's summary (coins with the tips), the shift closed.
 	func _close(end: String) -> void:
 		var p: Dictionary = farm.pizza
@@ -735,8 +748,13 @@ func _run() -> void:
 	page.bench_drag(lid_open.get_global_transform_with_canvas().origin)
 	_check(page._carry == "pizza" and page._dough.z_index > lid_open.z_index and page._dough.z_as_relative
 		and page._dough.get_parent().z_index == lid_open.z_index, "carried over the open lid, the pizza is drawn over it")
+	# C-506: up over the box's top where the slices card stands, the card is out of its way; back with the pizza.
+	page.bench_drag(page.box_card.get_global_rect().get_center())
+	_check(page._carry == "pizza" and not page.box_card.visible and not page._drag_arrow.visible,
+		"carried over the box's top: the slices card out of the pizza's way")
 	page.bench_release(page._dough.get_global_transform_with_canvas().origin + Vector2(page.size.x, 0))
 	await _wait(0.3)
+	_check(page._carry == "" and page.box_card.visible and not page.sealed, "let go off the box: the pizza back, the slices card back")
 	await _finger(page._pad, _at(page, 0.0, 0.0), _box_middle(page))
 	_check(page.sealed and page.boxed >= page.sliced and page.tools.is_empty() and not page.undo_key.visible and not page.box_card.visible
 		and not page._drag_arrow.visible, "dragged into the box: packed and sealed, nothing more to do here")
@@ -1156,6 +1174,7 @@ func _run() -> void:
 	# the customer's lines clear of the cards, the heat gauge on screen and clear of the step dots in the oven.
 	await _dialogue_cases()
 	await _refusal_case()
+	await _expired_hand_over_case()
 	await _old_server_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
@@ -1246,6 +1265,32 @@ func _refusal_case() -> void:
 	_check(page.step == "order" and int(page.order.id) == 1 and (page._box == null or not is_instance_valid(page._box))
 		and page._station.find_children("Box", "", true, false).filter(func(n): return not n.is_queued_for_deletion()).is_empty(),
 		"OK: the same order back at the counter, the refused box gone from it")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## C-506: the order ran out just as its pizza was handed over (the server let the customer go and closed the shift):
+## "The customer has left." once; OK goes on to the summary, no Customer left card after it. Coming back in after such an
+## expiry still shows Customer left first (`_expired_last_case`).
+func _expired_hand_over_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	var page := await _open(store)
+	await _to_bench(page)
+	await _quick_to_serve(page)
+	ms += 20000
+	store.expire = true
+	await _hand_over(page)
+	await _frames(4)
+	var notice := _find(page, "NoticeCard")
+	_check(notice != null and _label_texts(notice).has("The customer has left.") and store.served.is_empty()
+		and Shop.shift_summary(store.farm).get("end") == "expired", "handed over after the order ran out: The customer has left., nothing paid")
+	if notice != null: (notice as Node).ok_pressed.emit()
+	await _frames(4)
+	var sum := _find(page, "ShiftCard")
+	var rows: Array = _find(sum, "Rows").get_children() if sum != null else []
+	_check(_find(page, "ResumeCard") == null and page.step == "summary" and rows.size() == 1 and str(_find(rows[0], "Result").text) == "Left",
+		"OK: straight on to the summary (#1 Left), no second Customer left")
 	page.queue_free()
 	await _frames(2)
 	_clean()
@@ -1454,6 +1499,18 @@ func _most_trays(view: Vector2) -> void:
 	_check(absf(span.get_center().x - view.x * 0.5) < 1.0 and span.end.y <= _at(page, 0.0, -1.0).y + 40.0
 		and span.position.y >= page.steps_view.position.y + 24.0 - 0.5, "%s: the rows centred under the step dots, over the pizza" % where)
 	var last: Control = row[row.size() - 1]
+	# C-506: an ingredient of the lower row lifted out of its well (at the lift's overshoot too) stays under the upper row.
+	var upper_bottom: float = row.filter(func(t): return is_equal_approx(t.get_global_rect().position.y, tops.min())) \
+		.map(func(t): return t.get_global_rect().end.y).max()
+	last.picked.emit()
+	await _wait(0.3)
+	var lifted: Rect2 = last.held_rect(last.lift)
+	var peak: float = last.get_global_rect().position.y + last.held_top()
+	_check(last.picked_now and last.lift > 0.99 and lifted.position.y < last.size.y - last.well and peak >= upper_bottom
+		and peak >= last.get_global_rect().position.y,
+		"%s: the lower row's ingredient lifted out of its well, its top (%.1f) under the upper row (%.1f)" % [where, peak, upper_bottom])
+	last.picked.emit()
+	await _frames(2)
 	await _finger(last, last.get_global_rect().get_center(), _at(page, -0.5, 0.2))
 	_check(page.work.pieces.any(func(p): return p.k == "season" and p.id == "herbs"), "%s: the herbs dragged down onto the pizza" % where)
 	var from: Vector2 = row[3].get_global_rect().get_center()
