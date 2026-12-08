@@ -28,6 +28,7 @@ import { WardrobeCatalog } from '../../src/parcels/wardrobe.js';
 import { ChatFilter, defaultChatBlocklist } from '../../src/parcels/chat_filter.js';
 import { ChatGuard, MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
+import { CHAT_TERMS_PATH, ChatTerms, MemoryChatTermsStore, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
 
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
@@ -83,14 +84,14 @@ const listen = async (a: FastifyInstance) => {
 };
 
 /** 桩身份：token 就是 "tok-<玩家>"，昵称 "Name <玩家>"；revoked 里的 token 失效。 */
-async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety, chat?: ChatGuard) {
+async function stubServer(over: Partial<ParcelOnlineConfig> = {}, recheckMs?: number, safety?: ParcelSafety, chat?: ChatGuard, terms?: ChatTerms) {
   const revoked = new Set<string>();
   app = Fastify({ logger: false });
   const account = async (raw: string | undefined): Promise<PlayerRow | null> => {
     const token = raw?.startsWith('Bearer ') ? raw.slice(7) : '';
     return token.startsWith('tok-') && !revoked.has(token) ? { id: 'player-' + token.slice(4), install_key_hmac: '', user_id: 'u' } : null;
   };
-  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety, chat,
+  const online = registerParcelOnline(app, { config: { ...config, ...over }, account, recheckMs, safety, chat, terms,
     nameOf: async p => p.id === 'player-noname' ? null : 'Name ' + p.id.slice(7),
     appearances: new AppearanceCatalog(path.join(ROOT, 'assets', 'avatar')) });
   return { port: await listen(app), revoked, online };
@@ -566,6 +567,96 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     expect(old.closed?.reason).toBe('SCHEMA');
   });
 
+  it('SEN-C-568：被禁言的人进开着频道的房间，joined 带禁言到期时间；没禁言、没写 chat、房间没开频道都不带，解除后再进也不带', async () => {
+    const mutes = new MemoryChatMuteStore();
+    const { port } = await stubServer({ rooms: config.rooms.map(r => r.id === POST ? { ...r, chat: false } : r) }, undefined, undefined, guard(mutes));
+    const m = await connect(port, 'tok-m'), b = await connect(port, 'tok-b');
+    const mutedUntil = Date.now() + 26 * 3_600_000;
+    await mutes.mute({ player_id: 'player-m', muted_until: mutedUntil, reason: 'test', created_at: Date.now(), created_by: 'qa' });
+    const jm = await join(m, PIER, { chat: 1 });
+    expect(jm).toMatchObject({ t: 'joined', chat: true, muted_until: mutedUntil });
+    const jb = await join(b, PIER, { chat: 1 });
+    expect(jb.chat).toBe(true);
+    expect(jb).not.toHaveProperty('muted_until');
+    // 服务端照样拒绝发言
+    send(m, { t: 'say', epoch: jm.epoch, text: 'hi' });
+    expect(await until(() => m.json.find(x => x.t === 'say_result'))).toEqual({ t: 'say_result', ok: false, code: 'MUTED', until: mutedUntil });
+    // 房间没开频道、join 关掉频道：不带
+    const jp = await join(m, POST, { chat: 1 });
+    expect(jp.chat).toBe(false);
+    expect(jp).not.toHaveProperty('muted_until');
+    const off = await join(m, PIER, { chat: 0 });
+    expect(off).not.toHaveProperty('chat');
+    expect(off).not.toHaveProperty('muted_until');
+    // 不写 chat 的 join 沿用上一次（这里是 0）；再写 1 又带上
+    expect(await join(m, PIER, { chat: 1 })).toMatchObject({ muted_until: mutedUntil });
+    await mutes.unmute('player-m', Date.now());
+    const again = await join(m, PIER);
+    expect(again.chat).toBe(true);
+    expect(again).not.toHaveProperty('muted_until');
+  });
+
+  it('SEN-C-568：查禁言出错时照常进房（不带到期时间）；查的时候又发了 leave 或 join，以后发的为准', async () => {
+    const mutes = new MemoryChatMuteStore();
+    let fail = false, hold: Promise<void> | undefined;
+    const active = mutes.active.bind(mutes);
+    mutes.active = async (player, now) => {
+      if (hold) await hold;
+      if (fail) throw new Error('db down');
+      return active(player, now);
+    };
+    const { port, online } = await stubServer({}, undefined, undefined, guard(mutes));
+    const a = await connect(port, 'tok-a');
+    await mutes.mute({ player_id: 'player-a', muted_until: Date.now() + 3_600_000, reason: 'test', created_at: Date.now(), created_by: 'qa' });
+    fail = true;
+    const ja = await join(a, PIER, { chat: 1 });
+    expect(ja).toMatchObject({ t: 'joined', chat: true });
+    expect(ja).not.toHaveProperty('muted_until');
+    fail = false;
+    // 查禁言的时候发了 leave：不再进房
+    let release!: () => void;
+    hold = new Promise(r => { release = r; });
+    const from = a.json.length;
+    send(a, { t: 'join', outpost: POST, chat: 1 });
+    send(a, { t: 'leave' });
+    await until(() => a.json.slice(from).find(x => x.t === 'departed'));
+    release();
+    hold = undefined;
+    await quiet();
+    expect(a.json.slice(from).filter(x => x.t === 'joined')).toEqual([]);
+    expect(online.rooms.occupant('player-a')).toBeUndefined();
+    // 先后两次 join 都在等：只进后一个
+    hold = new Promise(r => { release = r; });
+    const from2 = a.json.length;
+    send(a, { t: 'join', outpost: PIER, chat: 1 });
+    send(a, { t: 'join', outpost: POST, chat: 1 });
+    await quiet();
+    release();
+    hold = undefined;
+    await until(() => a.json.slice(from2).find(x => x.t === 'joined'));
+    await quiet();
+    expect(a.json.slice(from2).filter(x => x.t === 'joined').map(x => x.outpost)).toEqual([POST]);
+    expect(online.rooms.occupant('player-a')?.outpost).toBe(POST);
+  });
+
+  it('没同意聊天条款（C-526，SEN-C-557）：回 TERMS_REQUIRED 和当前版本，别人收不到，也不占限流；同意以后照常发', async () => {
+    const terms = new ChatTerms(new MemoryChatTermsStore(), { version: 2, url: '' });
+    const { port } = await stubServer({}, undefined, undefined, guard(), terms);
+    const a = await connect(port, 'tok-a'), b = await connect(port, 'tok-b');
+    const ja = await join(a, PIER, { chat: 1 });
+    await join(b, PIER, { chat: 1 });
+    await terms.store.agree('player-b', 1, Date.now());   // 同意过旧版本也算没同意
+    // 频道每 2 秒 1 条、最多攒 3 条：被条款拦下的 5 条不算
+    for (let i = 0; i < 5; i++) expect(await say(a, ja.epoch, `hi ${i}`, i)).toEqual({ t: 'say_result', nonce: i, ok: false, code: TERMS_REQUIRED, version: 2 });
+    expect(await say(b, 1, 'me too')).toMatchObject({ ok: false, code: TERMS_REQUIRED, version: 2 });
+    await quiet();
+    expect([...said(a), ...said(b)]).toEqual([]);
+    expect(a.closed).toBeUndefined();
+    await terms.agree('player-a', 2);
+    expect(await say(a, ja.epoch, 'agreed now')).toMatchObject({ ok: true });
+    expect((await until(() => said(b)[0])).text).toBe('agreed now');
+  });
+
   it('没接发言关口（如 P0 的房间服务）：join 写了 chat 也不回频道开关，say 按不认识的消息断开', async () => {
     const { port } = await stubServer();
     const a = await connect(port, 'tok-a');
@@ -694,10 +785,15 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect((await until(msg(b, 'peer', seen, m => m.member.name === 'Mallory'))).member.appearance.slots).toMatchObject({ glass: 'glass18', cloth: 'cloth2' });
   });
 
+  /** 同意聊天条款（C-526）：没同意的发不了言。 */
+  const agree = async (token: string) => expect((await app!.inject({ method: 'POST', url: CHAT_TERMS_PATH,
+    headers: { authorization: `Bearer ${token}` }, payload: { version: 1 } })).statusCode).toBe(200);
+
   it('房间公共频道（SEN-C-529）：同层收到；举报从服务端记下的频道原文里取（只附两人的话，不收客户端的文字）；禁言马上生效', async () => {
     const safety = new MemorySafetyStore(), mutes = new MemoryChatMuteStore();
     const { port } = await real({ parcelSafety: safety, mutes });
     const tm = await account('Mallory'), tb = await account('Bob'), tc = await account('Carol');
+    for (const t of [tm, tb, tc]) await agree(t);
     const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
     const jm = await join(m, PIER, { chat: 1 }), jb = await join(b, PIER, { chat: 1 }), jc = await join(c, PIER, { chat: 1 });
     expect([jm.chat, jb.chat, jc.chat]).toEqual([true, true, true]);
@@ -713,14 +809,13 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(said(b).map(e => [e.id, e.msg, e.text])).toEqual([[jm.self, one.msg, 'first line'], [jc.self, carol.msg, 'carol here'], [jm.self, two.msg, 'second line']]);
     const report = (token: string, payload: object) =>
       app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${token}` }, payload });
-    // 好友开关默认关（SEN-C-551）：不当消息这个理由不收，频道里举报用骚扰，照样带原文
-    expect((await report(tb, { peer: jm.self, reason: 'offensive_message' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
+    // 好友开关默认关（SEN-C-551），但码头开了频道：不当消息这个理由照收（SEN-C-557）
     // Bob 勾了第一句，还塞了 Carol 的一句和一段自己写的文字：只认被举报人和举报人的
-    expect((await report(tb, { peer: jm.self, reason: 'harassment', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
+    expect((await report(tb, { peer: jm.self, reason: 'offensive_message', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
     // Carol 没勾：附 Mallory 最近说的几句，不带第三个人（Bob）的
     expect((await report(tc, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
     expect(safety.reports.map(r => [r.reason, r.context?.map(l => [l.from, l.text])])).toEqual([
-      ['harassment', [['target', 'first line']]],
+      ['offensive_message', [['target', 'first line']]],
       ['harassment', [['target', 'first line'], ['target', 'second line']]],
     ]);
     // 第 3 个人以骚扰举报：自动禁言（C-521，SEN-Q-835 D3），Mallory 下一句就发不出去，同层收不到
@@ -728,9 +823,37 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     const d = await connect(port, td);
     await join(d, PIER, { chat: 1 });
     expect((await report(td, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
-    expect(await say(m, jm.epoch, 'third line')).toMatchObject({ ok: false, code: 'MUTED', until: expect.any(Number) });
+    const muted = await say(m, jm.epoch, 'third line');
+    expect(muted).toMatchObject({ ok: false, code: 'MUTED', until: expect.any(Number) });
     await new Promise(r => setTimeout(r, 250));
     expect(said(b)).toHaveLength(3);
+    // SEN-C-568：再进房，joined 就带着这次禁言的到期时间；别人的不带
+    expect(await join(m, PIER, { chat: 1 })).toMatchObject({ chat: true, muted_until: muted.until });
+    expect(await join(b, PIER, { chat: 1 })).not.toHaveProperty('muted_until');
+  });
+
+  it('房间公共频道没同意聊天条款（SEN-C-557）：回 TERMS_REQUIRED，同层收不到，举报也取不到这句；同意以后照常发', async () => {
+    const safety = new MemorySafetyStore();
+    const { port } = await real({ parcelSafety: safety });
+    const tm = await account('Mallory'), tb = await account('Bob');
+    await agree(tb);
+    const m = await connect(port, tm), b = await connect(port, tb);
+    const jm = await join(m, PIER, { chat: 1 });
+    await join(b, PIER, { chat: 1 });
+    const say = async (x: Client, epoch: number, text: string) => {
+      const from = x.json.filter(e => e.t === 'say_result').length;
+      send(x, { t: 'say', epoch, text });
+      return until(() => x.json.filter(e => e.t === 'say_result')[from]);
+    };
+    expect(await say(m, jm.epoch, 'not yet')).toEqual({ t: 'say_result', ok: false, code: TERMS_REQUIRED, version: 1 });
+    await new Promise(r => setTimeout(r, 250));
+    expect(b.json.filter(e => e.t === 'said')).toEqual([]);
+    await agree(tm);
+    expect(await say(m, jm.epoch, 'now I can')).toMatchObject({ ok: true });
+    expect((await until(() => b.json.find(e => e.t === 'said'))).text).toBe('now I can');
+    expect((await app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${tb}` },
+      payload: { peer: jm.self, reason: 'offensive_message' } })).json()).toEqual({ ok: true, already: false });
+    expect(safety.reports[0]!.context!.map(l => l.text)).toEqual(['now I can']);
   });
 
   it('游客 token、没有 token：401（只认正式账号）', async () => {

@@ -17,7 +17,8 @@
  * 房间公共频道（SEN-C-529，方案 docs/plans/C-514.md 第 2.3 节）：`{t:'say'}` 先过聊天安全（chat_safety.ts ChatGuard：禁言、
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
  * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
- * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。
+ * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
+ * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -175,6 +176,8 @@ export interface ParcelOnlineDeps {
   moved?: (player: string) => void;
   /** 房间公共频道的发言关口（SEN-C-529，C-521 的 ChatGuard）。不传就没有频道，`say` 按不认识的消息断开。 */
   chat?: ChatGuard;
+  /** 聊天条款（C-526 ChatTerms.check，SEN-C-557）：没同意当前版本的不让在频道发言。不传就不查（只有 buildApp 没配 parcels 时）。 */
+  terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
@@ -192,11 +195,17 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const chatRooms = new Set(deps.config.rooms.filter(r => r.chat).map(r => r.id)), farmChat = deps.config.farm?.chat === true;
   // 频道原文记在屏蔽和举报那一层（举报从那里取）；没接屏蔽时只记在这里，没人取
   const recent = deps.safety?.roomChat ?? new RecentChat(), now = deps.now ?? Date.now;
-  const guard = deps.chat;
+  const guard = deps.chat, terms = deps.terms;
   const chat: RoomChat | undefined = guard && {
     open: id => chatRooms.has(id) || (farmChat && !!visits?.isFarmRoom(id)),
-    check: (player, at, raw) => guard.check(player, 'channel', roomChatKey(at), raw),
+    // 条款在 ChatGuard 之前查（SEN-C-557）：没同意时这句不算进限流和重复，回 TERMS_REQUIRED 和当前版本
+    check: async (player, at, raw) => {
+      const refused = await terms?.check(player);
+      if (refused) return { ok: false, code: refused.code, version: refused.version };
+      return guard.check(player, 'channel', roomChatKey(at), raw);
+    },
     keep: (at, player, text) => recent.add(roomChatKey(at), player, text, now()),
+    mutedUntil: player => guard.mutedUntil(player),
   };
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;

@@ -275,6 +275,11 @@ export class ChatGuard {
     return shaped;
   }
 
+  /** 这个人的禁言什么时候解除（毫秒）；没在禁言中为 null。进有频道的房间时随 joined 告诉客户端（SEN-C-568）。 */
+  async mutedUntil(player: string): Promise<number | null> {
+    return (await this.mutes.active(player, this.now()))?.muted_until ?? null;
+  }
+
   /** 删号：内存里的限流记录去掉（禁言由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     this.limiter.forget(player);

@@ -22,6 +22,10 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##                  switch off, SCHEMA), sends harassment instead;
 ##   block / layers a Block hides the person's lines; a new layer clears them, a reconnect to the same one keeps them; a
 ##                  dropped connection hides the bar; a page over the pier closes it all.
+##   muted join     SEN-C-568: joined with `muted_until` locks the pill from the start (`Muted until <time>`, the
+##                  drawer's strip `You can't chat until <time>`; opens nothing); a join without it, or the time over,
+##                  brings `Message` back; <time> is `22:57` the same day, `tomorrow 22:57` the next, `Dec 12, 22:57`
+##                  later (the phone's local time); the pill's line is never cut (its drawn width, V-2038).
 ## C-572 (C-530's V-1988 / V-2011): the latest line's foot 6 over the pill (4A); a bubble kept whole under the top bar
 ##   and in from the sides, its tail under the speaker; the drawer's `Slow down · try again in 10s` on one line at 360
 ##   wide; the bar's lines not rebuilt under the drawer, rebuilt as it closes; a long line cut with … to the bar's width.
@@ -92,6 +96,7 @@ func _run() -> void:
 	await _refusals(pier, room, terms)
 	await _report(pier, room, api)
 	await _block_and_layers(pier, room, api)
+	await _muted_join(pier, room)
 	root.remove_child(pier)
 	router.stack.erase(pier)
 	pier.free()
@@ -130,6 +135,16 @@ func _unit_checks() -> void:
 	_check(ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000) == "12:08", "today's line: its time (%s)" % ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000))
 	_check(ReportDrawer.time_text(noon - 86400000, noon) == "Yesterday" and ReportDrawer.time_text(noon - 6 * 86400000, noon) == "Dec 2",
 		"yesterday's: `Yesterday`; older: `Dec 2`")
+	var late := noon + (10 * 60 + 57) * 60000   # 22:57 local, 2026-12-08
+	_check(Chat.until_text(late, noon) == "22:57" and Chat.until_text(late + 86400000, noon) == "tomorrow 22:57"
+		and Chat.until_text(late + 4 * 86400000, noon) == "Dec 12, 22:57",
+		"a mute's end: `22:57`, `tomorrow 22:57`, `Dec 12, 22:57` (%s / %s / %s)" % [Chat.until_text(late, noon),
+		Chat.until_text(late + 86400000, noon), Chat.until_text(late + 4 * 86400000, noon)])
+	var before_midnight := noon + (11 * 60 + 59) * 60000   # 23:59
+	_check(Chat.until_text(before_midnight + 31 * 60000, before_midnight) == "tomorrow 00:30"
+		and Chat.until_text(noon + 24 * 3600000, noon + 3600000) == "tomorrow 12:00"
+		and Chat.until_text(noon + 2 * 86400000 - 60000, before_midnight) == "Dec 10, 11:59",
+		"by the calendar day, not 24 hours: `tomorrow 00:30`, `tomorrow 12:00`, `Dec 10, 11:59`")
 
 ## C-572 (V-1988 S1): a bubble near the screen's top or right stays whole under the top bar and in from the edges, its tail
 ## still under the speaker; pushed down past a head under the top bar, no tail; in the open, as before.
@@ -196,9 +211,11 @@ func _held_back(router: Router) -> void:
 func _frames(n: int) -> void:
 	for i in n: await process_frame
 
-func _join(pier: Node3D, room: RoomStub, layer := 1, rejoined := false, chat := true) -> void:
-	room.say({"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": layer, "capacity": 12, "rejoined": rejoined,
-		"self": 1, "epoch": 1, "chat": chat, "spawn": [pier.actor.position.x, pier.actor.position.z]})
+func _join(pier: Node3D, room: RoomStub, layer := 1, rejoined := false, chat := true, extra := {}) -> void:
+	var m := {"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": layer, "capacity": 12, "rejoined": rejoined,
+		"self": 1, "epoch": 1, "chat": chat, "spawn": [pier.actor.position.x, pier.actor.position.z]}
+	m.merge(extra)
+	room.say(m)
 	room.say({"t": "roster", "count": 3, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"}, {"id": 2, "player": "bbbb0000", "name": "Mia"},
 		{"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"}]})
 
@@ -443,8 +460,9 @@ func _refusals(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "MUTED", "until": until})
 	await _frames(3)
 	_check(chat.lines.size() == count and d.muted_strip.visible and not d.field.visible and not d.send_key.visible
-		and d.muted_label.text == "You can't chat until %s" % chat.clock_text(until), "MUTED: the field a grey strip, `%s`" % d.muted_label.text)
-	_check((chat.pill_text as Label).text == d.muted_label.text and chat.pill_icon.texture == chat.LOCK_ICON, "the pill locked with the same line")
+		and d.muted_label.text == "You can't chat until %s" % Chat.until_text(until, until - 3600000), "MUTED: the field a grey strip, `%s`" % d.muted_label.text)
+	_check((chat.pill_text as Label).text == "Muted until %s" % Chat.until_text(until, until - 3600000) and chat.pill_icon.texture == chat.LOCK_ICON,
+		"the pill locked with the short line (C-568#50): `%s`" % (chat.pill_text as Label).text)
 	d.close.pressed.emit()
 	await _frames(2)
 	_tap(chat.pill)
@@ -525,3 +543,68 @@ func _block_and_layers(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
 	_join(pier, room, 1, false, false)
 	await _frames(2)
 	_check(not chat.bar.visible, "a room whose channel is closed: no bar")
+
+## SEN-C-568: a muted player comes in (joined's `muted_until`): the pill a lock with its time from the start, opening
+## nothing; a join that no longer says it (lifted meanwhile) unlocks it; the time over, `Message` and it opens again.
+func _muted_join(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	var until := now + 26 * 3600000
+	_join(pier, room, 1, false, true, {"muted_until": until})
+	await _frames(3)
+	var text: String = (chat.pill_text as Label).text
+	_check(chat.bar.visible and chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON and text == "Muted until %s" % Chat.until_text(until, now)
+		and text != "Muted until %s" % Chat.clock_text(until), "muted on the way in: the pill locked at once, `%s`" % text)
+	await _pill_fits(chat)
+	_tap(chat.pill)
+	await _frames(4)
+	_check(chat.drawer == null and not chat.send("hi"), "the locked pill opens nothing, nothing can be sent")
+	_join(pier, room, 1, true, true)
+	await _frames(2)
+	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and chat.pill_icon.texture != chat.LOCK_ICON,
+		"a join without it (lifted meanwhile): `Message` again")
+	_join(pier, room, 1, true, true, {"muted_until": int(Time.get_unix_time_from_system() * 1000.0) + 400})
+	await _frames(2)
+	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON, "muted again till a moment from now")
+	await _until(func() -> bool: return (chat.pill_text as Label).text == "Message", 3.0)
+	_check(not chat.muted() and chat.pill_icon.texture != chat.LOCK_ICON, "the time over: the pill back")
+	_tap(chat.pill)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	_check(chat.drawer != null and chat.drawer.field.visible, "and it opens, the field there to type in")
+	chat.drawer.close.pressed.emit()
+	await _frames(2)
+
+## V-2038: the locked pill shows its whole line, never cut with …: the three forms drawn in the pill as it is (246 wide),
+## and the widest any month, day or time can make, measured in the pill's own font against its text's laid-out width.
+func _pill_fits(chat: Control) -> void:
+	var label: Label = chat.pill_text
+	var font := label.get_theme_font(&"font")
+	var px := label.get_theme_font_size(&"font_size")
+	var width := func(t: String) -> float: return font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
+	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
+	var late := noon + (10 * 60 + 57) * 60000
+	var real_now: Callable = chat.now_ms
+	chat.now_ms = func() -> int: return noon
+	var drawn: Array = []
+	for at in [late, late + 86400000, late + 4 * 86400000]:
+		chat.muted_until = at
+		chat._refresh_bar()
+		await _frames(2)
+		var room_w: float = label.size.x
+		drawn.append("`%s` %.1f/%.1f" % [label.text, width.call(label.text), room_w])
+		_check(width.call(label.text) <= room_w and label.get_global_rect().end.x <= chat.pill.get_global_rect().end.x + 0.5
+			and is_equal_approx(chat.pill.size.x, 246.0), "the pill shows `%s` whole (%.1f of %.1f wide)" % [label.text, width.call(label.text), room_w])
+	chat.now_ms = real_now
+	var widest := ""
+	for h in 24:
+		for m in 60:
+			var t := "Muted until tomorrow %02d:%02d" % [h, m]
+			if width.call(t) > width.call(widest): widest = t
+	var clock := widest.substr(widest.length() - 5)
+	for month in ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]:
+		for day in range(1, 32):
+			var t := "Muted until %s %d, %s" % [month, day, clock]
+			if width.call(t) > width.call(widest): widest = t
+	print("ROOM_CHAT pill widths: %s; widest `%s` %.1f of %.1f" % [", ".join(drawn), widest, width.call(widest), label.size.x])
+	_check(width.call(widest) <= label.size.x, "the widest end any day can bring fits: `%s` %.1f of %.1f" % [widest, width.call(widest), label.size.x])
