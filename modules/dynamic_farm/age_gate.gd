@@ -6,15 +6,16 @@ extends RefCounted
 ## answer is kept, on this phone (RECORD: {age_ok: true} or {age_ok: false}); the year never is, nothing is sent, and
 ## once answered it is not asked again. A no keeps the game open but not chat or voice: the chat and voice entries
 ## (SEN-C-525, SEN-C-530, SEN-C-520) open only when chat_allowed() / voice_allowed() say so.
-## Off by default (owner SEN-Q-835 D4, C-531#11): the first batch (friends and private messages) ships without the page;
-## the second batch's cards (SEN-C-529, SEN-C-530) set `sensen/dynamic_farm/age_gate` true before public room chat and
-## voice. While it is off nobody is asked and chat_allowed() / voice_allowed() do not restrict; once on, a phone that
-## never answered is asked at its next launch and is restricted until it passes.
+## Off at first (owner SEN-Q-835 D4, C-531#11): the first batch (friends and private messages) shipped without the page.
+## On by default since SEN-C-530 (the second batch's room channel, C-531#30): the channel and the page go out together.
+## A package may still set `sensen/dynamic_farm/age_gate` false; while it is off nobody is asked and chat_allowed() /
+## voice_allowed() do not restrict; on, a phone that never answered is asked at its next launch and is restricted until
+## it passes (the room channel's bar is not shown and its join names no channel: parcel_room_chat.gd).
 
 const RECORD := "user://dynamic_farm_age.json"
 const SETTING := "sensen/dynamic_farm/age_gate"
-## The setting's default: off until the second batch (SEN-Q-835 D4).
-const DEFAULT_ON := false
+## The setting's default: on since the second batch's room channel (SEN-Q-835 D4, SEN-C-530).
+const DEFAULT_ON := true
 ## Loaded when used, not preloaded: the page's UI kit names the Localization autoload, which a script compiled before
 ## the autoloads (the map's headless tests) cannot see.
 const AGE_CARD := "res://scenes/p0/panels/p0_age_card.gd"

@@ -137,6 +137,10 @@ func _run() -> void:
 		{"id": 1, "player": "me00aa", "name": "Mia", "seat": ""}, {"id": 2, "player": "leo0bb", "name": "Leo", "seat": ""}]}))
 	_check(pill.visible and str(room.find_child("Count", true, false).text) == "2", "joined: the pill counts the layer, the player included")
 	_check(room._toasts.current_text() == "", "layer 1: no notice")
+	# C-530: the room channel's bar (parcel_room_chat.gd, its own test test_room_chat.gd) is on the square's room too: its
+	# drawer titled as the people drawer; no bar while the room names no channel.
+	_check(room.chat != null and room.chat.online == o and room.chat.title() == "Washington Square · Layer 1" and not room.chat.bar.visible,
+		"C-530: the chat on the square's room (%s), no bar without a channel" % [room.chat.title() if room.chat else ""])
 	# Leo walks in: his frames move him, his rig wears his name.
 	var tick := 1
 	for i in 40:

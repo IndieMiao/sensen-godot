@@ -1,0 +1,438 @@
+extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
+## C-530: the room channel's chat bar (parcel_room_chat.gd, room_chat_drawer.gd; SEN-C-515 D-1388 图 4; SEN-Q-835 R5 / D4;
+## the server SEN-C-529), at the pier, headless on the local stand-in for the parcel save and the pier online test's
+## RoomStub (the server's messages handed in, what the pier sends kept). Checked:
+##   the join       with the age page passed (or switched off) the join names channel 1; held back by it (a kept no) the
+##                  join names none and no bar ever shows; the line goes as `{t:'say', epoch, text, nonce}`, its words as
+##                  they are (no \u escapes: 200 Chinese characters stay under the room's 1 KB);
+##   the bar        shown once joined to a room with a channel (`joined.chat`), the player alone too; none without one;
+##                  the pill 246 × 34, 10 from the left, its foot 8 over where the quick bar's top would be; over it the
+##                  latest 3 lines (24 high, the name then the words, `You` for the player's own), fading out 8 s after
+##                  the last and back in with the next; the lines take no touch; the HUD's top bar keeps its keys;
+##   bubbles        a line said rises over its speaker's name tag (the player's: over the head) and goes after 4 s;
+##   the drawer     the pill opens the Terms first (Not now: nothing opens), then the drawer in the safety layer's stack,
+##                  titled `Aquatic Park · Layer 1`; the bait chip steps aside meanwhile; Close / Back closes it;
+##   sending        the line at once, faded with a clock; `say_result` ok then `said` keeps the server's words; FILTERED,
+##                  TOO_FAST (the send key's count), MUTED (the grey strip, the locked pill that opens nothing) and
+##                  TERMS_REQUIRED keep the words in the field and add no line; NOT_IN_ROOM or no answer: `Not sent · tap
+##                  to retry`, a tap sends it again; CHAT_CLOSED takes the channel away;
+##   report         a long press on another's line: the outline and a `Report` menu; Report opens the safety layer's Report
+##                  drawer with `Offensive chat` and `Attach messages` (the pressed line ticked, latest first); sent with
+##                  its id; the chat comes back after; the API sends `messages` and, refused offensive_message (the friends
+##                  switch off, SCHEMA), sends harassment instead;
+##   block / layers a Block hides the person's lines; a new layer clears them, a reconnect to the same one keeps them; a
+##                  dropped connection hides the bar; a page over the pier closes it all.
+##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
+var Chat: GDScript
+var AgeGate: GDScript
+var SafetyApi: GDScript
+var ReportDrawer: GDScript
+var age_record := ""
+
+## The Terms gate as ParcelChatTerms is asked: ensure(layer) answers `agree` and counts; refused() noted.
+class TermsStub extends RefCounted:
+	var asked := 0
+	var refusals := 0
+	var agree := true
+	var toast: ToastLayer
+	func ensure(_layer: Control) -> bool:
+		asked += 1
+		await Engine.get_main_loop().process_frame
+		return agree
+	func refused() -> void: refusals += 1
+
+## The safety API as the layer asks it: every Block kept, every report noted.
+class ApiStub extends RefCounted:
+	var reports: Array = []
+	var blocks: Array = []
+	func block(peer: int) -> bool:
+		blocks.append(peer)
+		return true
+	func report(peer: int, reason: String, messages: Array = []) -> String:
+		reports.append({"peer": peer, "reason": reason, "messages": messages})
+		return "sent"
+
+func _run() -> void:
+	summary = "ROOM_CHAT"
+	_clean()
+	_start = Time.get_ticks_msec()
+	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
+	RoomOnline = load("res://modules/dynamic_farm/parcel_room_online.gd")
+	Chat = load("res://modules/dynamic_farm/parcel_room_chat.gd")
+	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
+	SafetyApi = load("res://modules/dynamic_farm/parcel_safety_api.gd")
+	ReportDrawer = load("res://scenes/dynamic_farm/report_drawer.gd")
+	age_record = OS.get_user_data_dir().path_join("c530_age_%d.json" % OS.get_process_id())
+	AgeGate.record_path = age_record
+	root.size = Vector2i(root.get_visible_rect().size)
+	_unit_checks()
+	await _api_checks()
+	var router := Router.new()
+	var real_router := RouterFixture.install(root, router)
+	await _held_back(router)
+	AgeGate.keep(true)
+	var store := _flaky("chat")
+	var pier := _open_pier(store)
+	router.stack.append(pier)
+	await _until_read(pier)
+	_check(pier.chat != null and not pier.chat.bar.visible, "no room (the local stand-in): no chat bar")
+	var room := RoomStub.new()
+	var terms := TermsStub.new()
+	pier.chat.terms = terms
+	pier.attach_online(room)
+	var api := ApiStub.new()
+	pier.safety.api = api
+	_check(room.chat_version == 1 and room.join_message().get("chat") == 1, "age page passed: the join names channel 1: %s" % [room.join_message()])
+	await _bar(pier, room)
+	await _drawer(pier, room, terms)
+	await _sending(pier, room)
+	await _refusals(pier, room, terms)
+	await _report(pier, room, api)
+	await _block_and_layers(pier, room, api)
+	root.remove_child(pier)
+	router.stack.erase(pier)
+	pier.free()
+	DirAccess.remove_absolute(age_record)
+	_finish(router, real_router)
+
+func _unit_checks() -> void:
+	var o := P0Online.new()
+	o.epoch = 3
+	var sent: Array = []
+	o.transport = func(m: Dictionary) -> void: sent.append(m)
+	_check(not o.join_message().has("chat") and not o.say_line("hi", 1) and sent.is_empty(), "no channel named: none in the join, nothing said")
+	o.chat_version = 1
+	_check(o.join_message().get("chat") == 1, "the join names the channel's version")
+	_check(o.say_line("hi there", 7) and sent == [{"t": "say", "epoch": 3, "text": "hi there", "nonce": 7}], "a line goes as say: %s" % [sent])
+	var long := "频".repeat(200)
+	var wire := JSON.stringify({"t": "say", "epoch": 3, "text": long, "nonce": 99})
+	_check(not wire.contains("\\u") and wire.to_utf8_buffer().size() < 1024, "200 Chinese characters go unescaped, under 1 KB (%d bytes)" % wire.to_utf8_buffer().size())
+	o.epoch = 0
+	_check(not o.say_line("hi", 8), "not joined: nothing said")
+	o.free()
+	_check(Chat.clock_text(0).length() == 5 and Chat.clock_text(0)[2] == ":", "the muted time is the phone's HH:MM: %s" % Chat.clock_text(0))
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
+	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
+	_check(ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000) == "12:08", "today's line: its time (%s)" % ReportDrawer.time_text(noon + 8 * 60000, noon + 3600000))
+	_check(ReportDrawer.time_text(noon - 86400000, noon) == "Yesterday" and ReportDrawer.time_text(noon - 6 * 86400000, noon) == "Dec 2",
+		"yesterday's: `Yesterday`; older: `Dec 2`")
+
+## The safety API: messages go with a report; offensive_message refused as SCHEMA goes again as harassment.
+func _api_checks() -> void:
+	var a: RefCounted = SafetyApi.new()
+	var calls: Array = []
+	a.request = func(method: String, path: String, body) -> Dictionary:
+		calls.append([method, path, body])
+		if body is Dictionary and body.get("reason") == "offensive_message": return {"ok": false, "json": {"ok": false, "code": "SCHEMA"}}
+		return {"ok": true, "json": {"ok": true, "already": false}}
+	_check(await a.report(4, "harassment", [11, 12]) == "sent" and calls[0] == ["POST", "/parcels/online/report", {"peer": 4, "reason": "harassment", "messages": [11, 12]}],
+		"a chat report carries the lines' ids: %s" % [calls])
+	calls.clear()
+	_check(await a.report(4, "offensive_message", [11]) == "sent" and calls.size() == 2 and calls[1][2] == {"peer": 4, "reason": "harassment", "messages": [11]},
+		"Offensive chat refused (the friends switch off): sent again as harassment with the lines: %s" % [calls])
+	calls.clear()
+	_check(await a.report(4, "other") == "sent" and calls[0][2] == {"peer": 4, "reason": "other"}, "a report without lines is as before")
+
+## A phone that kept a no on the age page: no channel named, no bar, even in a room that has one.
+func _held_back(router: Router) -> void:
+	AgeGate.keep(false)
+	var store := _flaky("held")
+	var pier := _open_pier(store)
+	router.stack.append(pier)
+	await _until_read(pier)
+	var room := RoomStub.new()
+	pier.attach_online(room)
+	_check(room.chat_version == 0 and not room.join_message().has("chat"), "held back by the age page: the join names no channel")
+	room.say({"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12, "rejoined": false, "self": 1, "epoch": 1})
+	room.say({"t": "roster", "count": 1, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"}]})
+	await _frames(3)
+	_check(not pier.chat.bar.visible, "held back: no chat bar")
+	root.remove_child(pier)
+	router.stack.erase(pier)
+	pier.free()
+
+func _frames(n: int) -> void:
+	for i in n: await process_frame
+
+func _join(pier: Node3D, room: RoomStub, layer := 1, rejoined := false, chat := true) -> void:
+	room.say({"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": layer, "capacity": 12, "rejoined": rejoined,
+		"self": 1, "epoch": 1, "chat": chat, "spawn": [pier.actor.position.x, pier.actor.position.z]})
+	room.say({"t": "roster", "count": 3, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"}, {"id": 2, "player": "bbbb0000", "name": "Mia"},
+		{"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"}]})
+
+var _msg := 100
+func _said(room: RoomStub, id: int, text: String) -> int:
+	_msg += 1
+	room.say({"t": "said", "epoch": 1, "id": id, "msg": _msg, "text": text, "at": int(Time.get_unix_time_from_system() * 1000.0)})
+	return _msg
+
+func _bar(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	_join(pier, room, 1, false, false)
+	await _frames(3)
+	_check(not chat.bar.visible, "a room without a channel (joined.chat false): no bar")
+	_join(pier, room)
+	var mia := _deck(pier, 1.4)
+	var leo := _deck(pier, -1.4)
+	var frame := func() -> void: room._frame(_frame(1, [{"id": 1, "x": pier.actor.position.x, "z": pier.actor.position.z}, {"id": 2, "x": mia.x, "z": mia.z}, {"id": 3, "x": leo.x, "z": leo.z}]))
+	await _until(func() -> bool: return _tag_of(pier, 2) == "Mia", 3.0, frame)
+	_check(chat.bar.visible and chat.lines.is_empty(), "joined to a room with a channel: the bar, no lines yet")
+	var view: Vector2 = chat.size
+	var pill: Rect2 = chat.pill_rect()
+	var foot: float = view.y - chat.safe_bottom - UiTokens.SIZE_QUICK_BAR_BOTTOM - UiTokens.SIZE_QUICK_BAR_H - 8
+	_check(is_equal_approx(pill.size.x, 246.0) and is_equal_approx(pill.size.y, 34.0) and is_equal_approx(pill.position.x, 10.0)
+		and is_equal_approx(pill.end.y, foot), "the pill 246 × 34, 10 from the left, its foot 8 over the quick bar's top: %s (foot %s)" % [pill, foot])
+	_check((chat.pill_text as Label).text == "Message", "the pill says Message")
+	pier.farm["bag"] = {"bait_worm": 2}
+	pier._refresh_bait()
+	await _frames(2)
+	var bait: Rect2 = pier._bait_key.get_global_rect()
+	_check(pier._bait_key.visible and not bait.intersects(pill) and is_equal_approx(bait.get_center().y, pill.get_center().y) and bait.position.x >= pill.end.x,
+		"the bait chip on the pill's row, right of it: %s / %s" % [bait, pill])
+	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
+		"no key added to the top bar: %s" % [pier._top.get_children().map(func(c): return String(c.name))])
+	_said(room, 2, "anyone selling bait?")
+	_said(room, 3, "jasmine has some at the post")
+	_said(room, 2, "morning all")
+	_said(room, 3, "[b]bold?[/b] fine")
+	await _frames(3)
+	var shown: Array = chat.bar_lines.get_children()
+	_check(shown.size() == 3, "the bar shows the latest 3 lines (%d)" % shown.size())
+	var first: String = (shown[0].get_node("Text") as RichTextLabel).get_parsed_text()
+	var last: String = (shown[2].get_node("Text") as RichTextLabel).get_parsed_text()
+	_check(first.begins_with("Sunflower_Fisher_2026 jasmine") and last == "Sunflower_Fisher_2026 [b]bold?[/b] fine",
+		"each line: the name then the words, never read as markup: %s / %s" % [first, last])
+	_check(shown.all(func(c: Control) -> bool: return c.mouse_filter == Control.MOUSE_FILTER_IGNORE and is_equal_approx(c.get_combined_minimum_size().y, 24.0)),
+		"lines 24 high and take no touch")
+	await _until(func() -> bool: return chat.bar_lines.modulate.a > 0.99, 1.0)
+	_check(chat.bar_lines.modulate.a > 0.99, "a line in: the lines shown")
+	var bubble: Control = chat.bubble(3)
+	await _until(func() -> bool: return bubble != null and bubble.visible, 1.0, frame)
+	var tag: Control = pier.player_tags.tag(3)
+	_check(bubble != null and bubble.visible and tag != null and absf(bubble.position.y + bubble.size.y + 6.0 - (tag.position.y - 6.0)) < 1.5,
+		"the line rises over its speaker's name tag (%s over %s)" % [bubble.get_rect() if bubble else null, tag.get_rect() if tag else null])
+	# 8 s after the last line the lines fade to the pill alone; the bubble goes after 4 s.
+	var real: Callable = chat.ticks_ms
+	var later := Time.get_ticks_msec() + 9000
+	chat.ticks_ms = func() -> int: return later
+	await _until(func() -> bool: return chat.bar_lines.modulate.a < 0.01, 1.0)
+	_check(chat.bar_lines.modulate.a < 0.01 and chat.pill.is_visible_in_tree(), "8 s after the last line: only the pill")
+	chat.ticks_ms = real
+	await _until(func() -> bool: return chat.bubble(3) == null, 5.0, frame)
+	_check(chat.bubble(3) == null, "the bubble goes after 4 s")
+	_said(room, 2, "back again")
+	await _until(func() -> bool: return chat.bar_lines.modulate.a > 0.99, 1.0)
+	_check(chat.bar_lines.modulate.a > 0.99, "a new line: the lines fade back in")
+	# A press on a line is the scene's (the joystick): nothing of the bar takes it but the pill.
+	_check(chat.mouse_filter == Control.MOUSE_FILTER_IGNORE and chat.bar.mouse_filter == Control.MOUSE_FILTER_IGNORE
+		and chat.bar_lines.mouse_filter == Control.MOUSE_FILTER_IGNORE and chat.pill.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"the lines take no touch, the pill does")
+
+func _tap(c: Control) -> void:
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	c.gui_input.emit(down)
+	if c.has_method("_gui_input"): c._gui_input(down)
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = false
+	c.gui_input.emit(up)
+	if c.has_method("_gui_input"): c._gui_input(up)
+
+func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
+	var chat: Control = pier.chat
+	terms.agree = false
+	_tap(chat.pill)
+	await _frames(4)
+	_check(terms.asked == 1 and chat.drawer == null, "the pill asks the Terms first; Not now: nothing opens")
+	terms.agree = true
+	_tap(chat.pill)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	var d: Control = chat.drawer
+	_check(d != null and pier.safety.stack.drawer() == d and terms.asked == 2, "agreed: the channel drawer in the safety layer's stack")
+	_check(d != null and d.title.text == "Aquatic Park · Layer 1" and d.close.label == "Close", "titled Aquatic Park · Layer 1, Close at its right: %s" % [d.title.text if d else ""])
+	_check(d.list.get_child_count() == chat.lines.size(), "every line kept is in the drawer (%d)" % d.list.get_child_count())
+	var row: Control = d.row(int(chat.lines[0].key))
+	_check(row != null and (row.find_child("Name", true, false) as Label).text == "Mia", "another's line has their name over it")
+	var rows_before: int = d.list.get_child_count()
+	_said(room, 3, "a line while the drawer is open")
+	await _frames(2)
+	_check(d.row(int(chat.lines[0].key)) == row and is_instance_valid(row) and d.list.get_child_count() == rows_before + 1
+		and d.list.get_child(d.list.get_child_count() - 1) == d.row(int(chat.lines.back().key)),
+		"a new line adds its row at the foot; the others are kept, not built again")
+	_check(not pier._bait_key.visible, "the bait chip steps aside under the drawer")
+	await _frames(1)
+	_check(pier.is_back_navigation_locked() and chat.drawer == null and pier.safety.stack.is_empty(), "Back closes the drawer, the pier stays")
+	await _frames(1)
+	_check(pier._bait_key.visible, "the drawer gone: the bait chip back")
+	_tap(chat.pill)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	_check(terms.asked == 3, "every open asks the gate (agreed: at once)")
+	chat.drawer.close.pressed.emit()
+	await _frames(2)
+	_check(chat.drawer == null and pier.safety.stack.is_empty(), "Close closes it")
+	_tap(chat.pill)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+
+func _sending(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	var d: Control = chat.drawer
+	room.sent.clear()
+	d.field.text = "  is the post busy?  "
+	d.field.text_changed.emit(d.field.text)
+	_check(d.send_key.armed, "words in the field: the send key on")
+	d.send_key.pressed.emit()
+	var says := room.sent.filter(func(m): return m.t == "say")
+	_check(says.size() == 1 and says[0].text == "is the post busy?" and says[0].epoch == 1, "the line goes to the room, trimmed: %s" % [says])
+	_check(d.field.text == "" and not d.send_key.armed, "the field empties, the key off")
+	await _frames(2)
+	var mine: Dictionary = chat.lines.back()
+	var row: Control = d.row(int(mine.key))
+	_check(mine.state == "sending" and row != null and is_equal_approx((row.find_child("Bubble", true, false) as Control).modulate.a, 0.6)
+		and row.find_child("Sending", true, false) != null, "sending: the line faded, with a clock")
+	room.say({"t": "say_result", "nonce": says[0].nonce, "ok": true, "msg": 500})
+	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 500, "text": "is the post busy?", "at": 1})
+	await _frames(2)
+	_check(chat.lines.back().state == "sent" and chat.lines.filter(func(l): return l.mine).size() == 1, "the server's said: sent, one line")
+	var last: Control = chat.bar_lines.get_children().back()
+	_check((last.get_node("Text") as RichTextLabel).get_parsed_text() == "You is the post busy?", "the bar names the player `You`")
+	await _until(func() -> bool: return chat.bubble(-1) != null and chat.bubble(-1).visible, 1.0)
+	_check(chat.bubble(-1) != null and chat.bubble(-1).visible, "the player's own line over their head")
+	# not in the room any more: Not sent, a tap sends it again
+	d = chat.drawer
+	d.field.text = "hello?"
+	d.field.text_changed.emit(d.field.text)
+	d.send_key.pressed.emit()
+	var say: Dictionary = room.sent.back()
+	room.say({"t": "say_result", "nonce": say.nonce, "ok": false, "code": "NOT_IN_ROOM"})
+	await _frames(2)
+	var failed: Dictionary = chat.lines.back()
+	row = chat.drawer.row(int(failed.key))
+	_check(failed.state == "failed" and row.find_child("NotSent", true, false) != null and (row.find_child("NotSent", true, false) as Label).text == "Not sent · tap to retry"
+		and row.find_child("NotSentDot", true, false) != null, "refused (NOT_IN_ROOM): `Not sent · tap to retry` and the red !")
+	room.sent.clear()
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	(row.find_child("Bubble", true, false) as Control).gui_input.emit(tap)
+	await _frames(2)
+	_check(room.sent.size() == 1 and room.sent[0].t == "say" and room.sent[0].text == "hello?" and chat.lines.back().state == "sending", "a tap sends it again")
+	room.say({"t": "say_result", "nonce": room.sent[0].nonce, "ok": true, "msg": 501})
+	room.say({"t": "said", "epoch": 1, "id": 1, "msg": 501, "text": "hello?", "at": 2})
+	await _frames(2)
+	# no answer at all: not sent after the wait
+	chat.drawer.field.text = "anyone?"
+	chat.drawer.field.text_changed.emit("anyone?")
+	var real_wait: float = chat.SEND_WAIT_S
+	chat.drawer.send_key.pressed.emit()
+	await _until(func() -> bool: return chat.lines.back().state == "failed", real_wait + 2.0)
+	_check(chat.lines.back().state == "failed", "no answer in %ds: not sent" % int(real_wait))
+	chat.lines.pop_back()
+	chat._refresh_drawer()
+
+func _refusals(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
+	var chat: Control = pier.chat
+	var d: Control = chat.drawer
+	var count: int = chat.lines.size()
+	for c in [["FILTERED", {}, "Can't send that · try rewording"], ["TOO_FAST", {"retry_after": 3}, "Slow down · try again in 3s"]]:
+		d.field.text = "buy gold at example dot com"
+		d.field.text_changed.emit(d.field.text)
+		d.send_key.pressed.emit()
+		var say: Dictionary = room.sent.back()
+		var r := {"t": "say_result", "nonce": say.nonce, "ok": false, "code": c[0]}
+		r.merge(c[1])
+		room.say(r)
+		await _frames(3)
+		_check(chat.lines.size() == count and d.field.text == "buy gold at example dot com" and chat.toast.current_text() == c[2],
+			"%s: no line, the words kept, `%s` (%s)" % [c[0], c[2], chat.toast.current_text()])
+	_check(chat.waiting_s() == 3 and not d.send_key.armed and d.send_key.wait == 3, "TOO_FAST: the send key counts down 3")
+	chat.send_ready_at = 0
+	await _frames(2)
+	_check(d.send_key.armed, "the wait over: the key on again")
+	d.send_key.pressed.emit()
+	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TERMS_REQUIRED"})
+	await _frames(3)
+	_check(terms.refusals == 1 and terms.asked >= 4 and chat.lines.size() == count and d.field.text != "", "TERMS_REQUIRED: the terms again, the words kept, no line")
+	d.send_key.pressed.emit()
+	var until := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
+	room.say({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "MUTED", "until": until})
+	await _frames(3)
+	_check(chat.lines.size() == count and d.muted_strip.visible and not d.field.visible and not d.send_key.visible
+		and d.muted_label.text == "You can't chat until %s" % chat.clock_text(until), "MUTED: the field a grey strip, `%s`" % d.muted_label.text)
+	_check((chat.pill_text as Label).text == d.muted_label.text and chat.pill_icon.texture == chat.LOCK_ICON, "the pill locked with the same line")
+	d.close.pressed.emit()
+	await _frames(2)
+	_tap(chat.pill)
+	await _frames(4)
+	_check(chat.drawer == null, "muted: the pill opens nothing")
+	chat.muted_until = int(Time.get_unix_time_from_system() * 1000.0) - 1
+	await _frames(2)
+	_check((chat.pill_text as Label).text == "Message" and chat.pill_icon.texture != chat.LOCK_ICON, "the mute over: the pill back")
+	_tap(chat.pill)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	_check(chat.drawer != null and chat.drawer.field.visible and chat.drawer.field.text == "", "it opens again, the field empty (nothing typed is kept)")
+
+func _report(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
+	var chat: Control = pier.chat
+	var d: Control = chat.drawer
+	var theirs: Array = chat.lines.filter(func(l): return int(l.peer) == 2)
+	var pressed: Dictionary = theirs[0]
+	var bubble: Control = d.row(int(pressed.key)).find_child("Bubble", true, false)
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.pressed = true
+	down.position = Vector2(10, 10)
+	bubble.gui_input.emit(down)
+	await _until(func() -> bool: return d.menu_node() != null, 1.0)
+	_check(d.menu_node() != null and (d.menu_node().find_child("Report", true, false) as Label).text == "Report"
+		and (bubble.get_theme_stylebox(&"panel") as StyleBoxFlat).border_width_left == 2, "a long press: the line outlined and a menu with Report only")
+	var up := InputEventMouseButton.new()
+	up.button_index = MOUSE_BUTTON_LEFT
+	up.pressed = true
+	(d.menu_node().find_child("Report", true, false) as Control).gui_input.emit(up)
+	await _frames(3)
+	var rd: Control = pier.safety.stack.drawer()
+	_check(rd != null and rd.name == "ReportDrawer" and chat.drawer == null, "Report: the Report drawer in the chat's place")
+	var reasons: Array = rd.rows.keys()
+	_check(reasons == ["harassment", "offensive_message", "cheating", "offensive_name", "other"]
+		and (rd.rows.offensive_message.find_child("Text", true, false) as Label).text == "Offensive chat", "the chat's reasons, Offensive chat among them: %s" % [reasons])
+	_check(rd.lines.size() == theirs.size() and int(rd.lines[0].msg) == int(theirs.back().msg) and rd.attached() == [int(pressed.msg)],
+		"Attach messages: Mia's lines, latest first, the pressed one ticked: %s" % [rd.attached()])
+	_check((rd.find_child("Attach", true, false).find_child("Title", false, false) as Label).text == "Attach messages", "titled Attach messages")
+	rd.choose("offensive_message")
+	rd.submit.activated.emit()
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	_check(api.reports.size() == 1 and api.reports[0] == {"peer": 2, "reason": "offensive_message", "messages": [int(pressed.msg)]},
+		"sent with the line's id: %s" % [api.reports])
+	_check(chat.drawer != null and pier.safety.stack.drawer() == chat.drawer and pier.safety.toast.current_text() == "Report sent", "then back to the chat, `Report sent`")
+
+func _block_and_layers(pier: Node3D, room: RoomStub, api: ApiStub) -> void:
+	var chat: Control = pier.chat
+	chat.drawer.close.pressed.emit()
+	await _frames(2)
+	pier.safety.confirm_block(3)
+	await _frames(2)
+	pier.safety._confirm.move_pressed.emit()
+	await _frames(4)
+	_check(api.blocks == [3] and not chat.lines.any(func(l): return int(l.peer) == 3), "Block: their lines go at once")
+	var kept: int = chat.lines.size()
+	room.connection_changed.emit(false)
+	await _frames(2)
+	_check(not chat.bar.visible, "a dropped connection: the bar goes")
+	_join(pier, room, 1, true)
+	await _frames(3)
+	_check(chat.bar.visible and chat.lines.size() == kept, "back into the same layer: the bar and the lines")
+	_join(pier, room, 2, false)
+	await _frames(3)
+	_check(chat.bar.visible and chat.lines.is_empty(), "a new layer: the lines cleared")
+	_said(room, 2, "hi from layer 2")
+	await _frames(2)
+	room.say({"t": "say_result", "nonce": 0, "ok": false, "code": "CHAT_CLOSED"})
+	pier.suspend()
+	await _frames(2)
+	_check(not chat.bar.visible and chat.lines.is_empty() and chat.drawer == null, "a page over the pier: the chat closes, nothing kept")
+	pier.resume()
+	_join(pier, room, 1, false, false)
+	await _frames(2)
+	_check(not chat.bar.visible, "a room whose channel is closed: no bar")
