@@ -312,6 +312,7 @@ func _build_field() -> void:
 	field.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	field.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	field.select_all_on_focus = false
+	field.keep_editing_on_text_submit = true   # return sends and the keyboard stays for the next message (V-2055)
 	field.add_theme_font_override(&"font", UiKit.font(&"bold"))
 	field.add_theme_font_size_override(&"font_size", 14)
 	field.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
@@ -806,7 +807,7 @@ func _place_bottom(bottom: float) -> void:
 func keyboard_height() -> float:
 	if keyboard.is_valid(): return float(keyboard.call())
 	if not is_inside_tree() or not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): return 0.0
-	var px := DisplayServer.virtual_keyboard_get_height()
+	var px := ChatDrawer.keyboard_px()   # Godot's figure, or the window's own inset when that reads 0 (V-2055)
 	if px <= 0: return 0.0
 	return float(px) * get_viewport_rect().size.y / maxf(1.0, float(DisplayServer.window_get_size().y))
 

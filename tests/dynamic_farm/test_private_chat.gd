@@ -314,11 +314,11 @@ func the_chat(f: Node) -> void:
 	verify(page.send_key.armed, "words in the field: the send key green")
 	var ime: Array = []   # V-2035: what the system keyboard was told
 	var Drawer: GDScript = load("res://scenes/dynamic_farm/room_chat_drawer.gd")
-	Drawer.ime_sync = func(text: String, caret: int): ime.append([text, caret])
+	Drawer.ime_sync = func(args: Array): ime.append([args[0], args[4], args.size()])
 	page.field.grab_focus()
 	page._send_field()
 	await frames()
-	verify(ime == [["", 0]], "sent while typing: the keyboard told the field is empty again, no old suggestion carries over (V-2035)")
+	verify(ime == [["", 0, 5]], "sent while typing: the keyboard told the field is empty again, the caret alone, no selection end (V-2035, V-2055)")
 	var m: Dictionary = page.messages.back()
 	verify(page.field.text == "" and m.state == "sending" and wire.back().t == "dm" and wire.back().to == LEO and wire.back().text == "On my way"
 		and str(wire.back().nonce).length() > 0, "sent at once over the connection: {t:dm, to, text, nonce}")
@@ -331,7 +331,7 @@ func the_chat(f: Node) -> void:
 	page.send("you are such an idiot lol")
 	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "FILTERED"}))
 	await frames()
-	verify(ime.back() == ["you are such an idiot lol", 25], "the words handed back: the keyboard told them too")
+	verify(ime.back() == ["you are such an idiot lol", 25, 5], "the words handed back: the keyboard told them too")
 	Drawer.ime_sync = Callable()
 	page.field.release_focus()
 	verify(page.messages.back().id == 20 and page.toast.current_text() == "Can't send that · try rewording" and page.field.text == "you are such an idiot lol",
@@ -410,6 +410,16 @@ func the_chat(f: Node) -> void:
 	await frames(2)
 	verify(is_equal_approx(page.field_bar.offset_bottom, 0.0), "down: back at the foot")
 	page.keyboard = Callable()
+	# V-2055 2: Godot's own height reading 0 with the keyboard up (after a sign-in): the window's inset instead
+	Drawer.ime_inset = func() -> int: return 840
+	Drawer._ime_read_ms = -100000
+	verify(Drawer.keyboard_px() == 840, "Godot's keyboard height 0: the window's own keyboard inset is read (V-2055)")
+	Drawer.ime_inset = func() -> int: return 0
+	verify(Drawer.keyboard_px() == 840, "read at most every %d ms" % Drawer.IME_READ_MS)
+	Drawer._ime_read_ms = -100000
+	verify(Drawer.keyboard_px() == 0, "the keyboard down: 0")
+	Drawer.ime_inset = Callable()
+	verify(page.field.keep_editing_on_text_submit, "return sends and keeps the keyboard (V-2055)")
 	# `···` (3G)
 	page.open_more()
 	var menu: Control = page.menu_node()

@@ -119,6 +119,7 @@ func _build_field() -> void:
 	field.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	field.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	field.select_all_on_focus = false
+	field.keep_editing_on_text_submit = true   # return sends and the keyboard stays for the next line (V-2055)
 	field.add_theme_font_override(&"font", UiKit.font(&"bold"))
 	field.add_theme_font_size_override(&"font_size", 14)
 	field.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
@@ -191,21 +192,64 @@ func _send() -> void:
 		sync_ime(field)
 		_refresh_send()
 
-## Tests: (text, caret) -> void, called in place of telling the system keyboard.
+## Tests: (args: Array) -> void, given what DisplayServer.virtual_keyboard_show would be called with, in its place.
 static var ime_sync := Callable()
 
 ## SEN-C-525 (V-2035): the field's words changed under the system keyboard (cleared after a send, handed back after a
 ## refusal). Android's keyboard keeps its own copy of what is being typed (the word half typed, its suggestions): not
 ## told, it went on from the old words, and a suggestion tapped wrote them into the next message. While the field is
-## typed in, the keyboard is given the field's words and caret again, as when the field took the focus.
+## typed in, the keyboard is given the field's words and caret again, exactly as LineEdit does when it takes the focus:
+## the caret only, no selection end (V-2055: with an end given, Godot's GodotTextInputWrapper took the next change for
+## a selection being replaced and sent one backspace for a whole word, `hiyo` → `hi you` read `hiy you`).
 static func sync_ime(f: LineEdit) -> void:
-	if not f.has_focus(): return
+	if not f.has_focus() or not f.is_inside_tree(): return
+	var args := [f.text, f.get_global_rect(), f.virtual_keyboard_type as DisplayServer.VirtualKeyboardType, f.max_length, f.caret_column]
 	if ime_sync.is_valid():
-		ime_sync.call(f.text, f.caret_column)
+		ime_sync.call(args)
 		return
-	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) or not f.is_inside_tree(): return
-	DisplayServer.virtual_keyboard_show(f.text, f.get_global_rect(), f.virtual_keyboard_type as DisplayServer.VirtualKeyboardType,
-		f.max_length, f.caret_column, f.caret_column)
+	if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): DisplayServer.callv(&"virtual_keyboard_show", args)
+
+## SEN-C-525 (V-2055): the system keyboard's height in px. Godot's own figure (virtual_keyboard_get_height) moves only
+## while Android animates the keyboard (Godot.kt's WindowInsetsAnimation callback on the decor view); after a sign-in in
+## the same run it stayed 0 with the keyboard up, till the app was started again. Reading 0, the window's own keyboard
+## inset is read instead through Godot's AndroidRuntime: the decor view's root insets, less its bottom padding (the
+## system bars Godot already keeps clear, as Godot.kt counts it), at most every IME_READ_MS.
+const IME_READ_MS := 200
+## Tests: () -> int, in place of the window's inset.
+static var ime_inset := Callable()
+static var _ime_read_ms := -100000
+static var _ime_px := 0
+
+static func keyboard_px() -> int:
+	var px := DisplayServer.virtual_keyboard_get_height() if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) else 0
+	if px > 0: return px
+	if not ime_inset.is_valid() and not Engine.has_singleton("AndroidRuntime"): return 0
+	var now := Time.get_ticks_msec()
+	if now - _ime_read_ms >= IME_READ_MS:
+		_ime_read_ms = now
+		var was := _ime_px
+		_ime_px = maxi(0, int(ime_inset.call()) if ime_inset.is_valid() else _window_ime_inset())
+		# for logcat (V-2055): Godot said 0, the window said otherwise
+		if _ime_px != was: print("CHAT_IME godot=0 window=%d" % _ime_px)
+	return _ime_px
+
+static func _window_ime_inset() -> int:
+	if int(OS.get_version().split(".")[0]) < 11: return 0   # WindowInsets.Type is Android 11 (API 30) on
+	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
+	var window = activity.getWindow() if activity != null else null
+	var decor = window.getDecorView() if window != null else null
+	var insets = decor.getRootWindowInsets() if decor != null else null
+	if insets == null: return 0
+	var ime = JavaClassWrapper.wrap("android.view.WindowInsets$Type").ime()
+	if ime == null or not bool(insets.isVisible(ime)): return 0
+	var box = insets.getInsets(ime)
+	if box == null: return 0
+	# android.graphics.Insets has public fields only: read `bottom` through reflection (getInt, not Godot's own get)
+	var field = box.getClass().getField("bottom")
+	var bottom = field.getInt(box) if field != null else null
+	var padding = decor.getPaddingBottom()
+	if not (bottom is int) or not (padding is int): return 0
+	return bottom - padding
 
 func _refresh_send() -> void:
 	var wait := int(chat.call("waiting_s"))
@@ -436,7 +480,7 @@ var keyboard := Callable()
 func keyboard_height() -> float:
 	if keyboard.is_valid(): return float(keyboard.call())
 	if not is_inside_tree() or not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): return 0.0
-	var px := DisplayServer.virtual_keyboard_get_height()
+	var px := keyboard_px()
 	if px <= 0: return 0.0
 	return float(px) * get_viewport_rect().size.y / maxf(1.0, float(DisplayServer.window_get_size().y))
 
