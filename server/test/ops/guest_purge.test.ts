@@ -25,7 +25,7 @@ import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { DAY_MS, reclaimIdleParcels } from '../../src/parcels/reclaim.js';
 import { createInvites } from '../../src/accounts/invites.js';
 import {
-  BACKUP_FORMAT, BACKUP_FORMAT_V1, BACKUP_FORMAT_V2, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
+  BACKUP_FORMAT, BACKUP_FORMAT_V1, BACKUP_FORMAT_V2, BACKUP_FORMAT_V3, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
   runGuestPurgeCli, type GuestPurgeIo,
 } from '../../src/ops/guest_purge.js';
 
@@ -165,10 +165,13 @@ for (const [name, enabled, makeStores] of makers) {
   });
 }
 
+const mute = (player: string) => pool!.query(
+  `INSERT INTO parcel_chat_mutes (player_id, muted_until, reason, created_at, created_by) VALUES ($1, $2, 'test', $3, 'ops')`, [player, clock + DAY_MS, clock]);
+
 /** Every row of every table, for "nothing else changed". */
 const ALL_TABLES = ['players', 'tokens', 'farms', 'farm_creations', 'commands', 'farm_snapshots', 'online_rooms', 'online_parties',
   'online_players', 'users', 'user_identities', 'email_codes', 'account_deletions', 'user_avatars', 'parcel_claims', 'parcel_reclaims',
-  'parcel_blocks', 'parcel_reports', 'parcel_visit_settings'];
+  'parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_chat_mutes'];
 async function dump(db: pg.Pool, except?: { players: string[]; farms: string[] }): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const table of ALL_TABLES) {
@@ -211,6 +214,8 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
     expect(login.statusCode).toBe(200);
     await claim(app, login.json().token, D);
     await pool!.query(`INSERT INTO players (id, install_key_hmac, created_at, last_seen_at) VALUES ('00000000-0000-5000-8000-000000000001', 'preset:demo', 0, 0)`);
+    // C-521: a chat mute on the account stays
+    await mute(ada.player);
     guests = { players: [g1.player, g2.player, g3.player].sort(), farms: [g2farm] };
     accounts = { ada: ada.player, invite: login.json().player_id };
   });
@@ -220,18 +225,19 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
     const before = await dump(pool!);
     const plan = await planGuestPurge(pool!);
     expect(plan.counts).toEqual({ players: 3, farms: 1, farm_creations: 1, commands: 1, farm_snapshots: 1, tokens: 4,
-      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0, parcel_visit_settings: 0 });
+      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0, parcel_visit_settings: 0, parcel_chat_mutes: 0 });
     expect(plan.totals.players).toBe(6);
     expect(plan.kept).toEqual({ account_players: 2, other_players: 1 });
     expect(await dump(pool!)).toEqual(before);
   });
 
   it('backs up, deletes only the guests and their data, and restores them exactly', async () => {
+    await mute(guests.players[0]!);   // C-521: written directly (guests cannot chat), backed up and deleted with the guest
     const before = await dump(pool!);
     const others = await dump(pool!, guests);
     const text = await backupGuests(pool!, clock);
     const backup = parseGuestBackup(text);
-    expect(backup.header).toMatchObject({ format: BACKUP_FORMAT, counts: { players: 3, tokens: 4, parcel_claims: 1, parcel_reclaims: 2 } });
+    expect(backup.header).toMatchObject({ format: BACKUP_FORMAT, counts: { players: 3, tokens: 4, parcel_claims: 1, parcel_reclaims: 2, parcel_chat_mutes: 1 } });
     expect(JSON.parse(backup.rows.get('players')!).map((p: { id: string }) => p.id)).toEqual(guests.players);
     const database = (await pool!.query('SELECT current_database() AS db')).rows[0].db as string;
 
@@ -258,8 +264,9 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
   };
 
   for (const [format, missing, made] of [
-    [BACKUP_FORMAT_V1, ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings'], 'C-330 (format 1, without parcel_blocks / parcel_reports)'],
-    [BACKUP_FORMAT_V2, ['parcel_visit_settings'], 'C-390 (format 2, without parcel_visit_settings)'],
+    [BACKUP_FORMAT_V1, ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_chat_mutes'], 'C-330 (format 1, without parcel_blocks / parcel_reports)'],
+    [BACKUP_FORMAT_V2, ['parcel_visit_settings', 'parcel_chat_mutes'], 'C-390 (format 2, without parcel_visit_settings)'],
+    [BACKUP_FORMAT_V3, ['parcel_chat_mutes'], 'C-521 (format 3, without parcel_chat_mutes)'],
   ] as const) it(`a backup made before ${made} still deletes and restores`, async () => {
     const before = await dump(pool!);
     const current = await backupGuests(pool!, clock);

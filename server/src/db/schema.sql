@@ -266,6 +266,27 @@ CREATE TABLE IF NOT EXISTS parcel_reports (
 CREATE INDEX IF NOT EXISTS parcel_reports_reporter ON parcel_reports(reporter_id, created_at);
 CREATE INDEX IF NOT EXISTS parcel_reports_target ON parcel_reports(target_id);
 CREATE INDEX IF NOT EXISTS parcel_reports_created ON parcel_reports(created_at);
+-- 举报带原文（C-521）：理由加 offensive_message；context 是服务端自己记下的原文 [{from: target|reporter, text, at}]，最多 5 条，
+-- 只有举报人和被举报人两个人的话，没有为 NULL。旧版本服务端忽略新列；理由的约束换成带新理由的一条（可重复执行）。
+ALTER TABLE parcel_reports ADD COLUMN IF NOT EXISTS context jsonb CHECK (context IS NULL OR jsonb_typeof(context) = 'array');
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND conname = 'parcel_reports_reason_v2') THEN
+    ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_check;
+    ALTER TABLE parcel_reports ADD CONSTRAINT parcel_reports_reason_v2
+      CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other', 'offensive_message'));
+  END IF;
+END $$;
+-- 聊天禁言（C-521）：每人一行，muted_until 之前私聊和频道都发不了。运维命令（src/ops/chat_mutes.ts）和多人举报自动禁言
+-- （created_by = 'auto'）写这里；到期的行留到举报保留期（PARCEL_REPORT_RETENTION_DAYS）过了再删。只加表，旧版本服务端忽略它。
+-- 删号随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_chat_mutes (
+  player_id    uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  muted_until  bigint NOT NULL,
+  reason       text NOT NULL CHECK (length(reason) BETWEEN 1 AND 200),
+  created_at   bigint NOT NULL,
+  created_by   text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 32)
+);
 
 -- 动态农场拜访（C-390）：每个玩家一个“允许拜访”开关。没有这一行就是默认的允许（开）；关掉或再打开都存一行。
 -- 只加表，旧版本服务端忽略它。删号随 players 级联删除。

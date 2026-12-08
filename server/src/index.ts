@@ -32,7 +32,9 @@ import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js'
 import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
 import { packPartsFromEnv } from './p0/online/appearance.js';
 import { AppearanceCatalog } from './realtime/appearance.js';
-import { PgSafetyStore, reportRetentionFromEnv, scheduleReportPurge } from './parcels/safety.js';
+import { PgSafetyStore, reportRetentionFromEnv, schedulePurge, scheduleReportPurge } from './parcels/safety.js';
+import { DEFAULT_CHAT_BLOCKLIST, chatContactsFromEnv, loadChatBlocklist } from './parcels/chat_filter.js';
+import { PgChatMuteStore, autoMuteReportersFromEnv } from './parcels/chat_safety.js';
 import { PgVisitStore } from './parcels/visits.js';
 
 const need = (k: string): string => {
@@ -69,6 +71,16 @@ const nameBlocklistFile = process.env.NAME_BLOCKLIST_FILE || DEFAULT_NAME_BLOCKL
 let nameBlocklist;
 try { nameBlocklist = loadNameBlocklist(nameBlocklistFile); }
 catch (error) { console.error(`昵称词表读取失败 ${nameBlocklistFile}：${(error as Error).message}`); process.exit(1); }
+// Chat (C-521): CHAT_BLOCKLIST_FILE replaces server/data/chat_blocklist.txt, an unreadable file stops the start; CHAT_BLOCK_CONTACTS=0
+// lets links, email addresses and long digit runs through; CHAT_AUTO_MUTE_REPORTERS (default 3, 0 = off) mutes after that many reporters.
+const chatBlocklistFile = process.env.CHAT_BLOCKLIST_FILE || DEFAULT_CHAT_BLOCKLIST;
+let chatBlocklist;
+try { chatBlocklist = loadChatBlocklist(chatBlocklistFile); }
+catch (error) { console.error(`聊天词表读取失败 ${chatBlocklistFile}：${(error as Error).message}`); process.exit(1); }
+const chatContacts = chatContactsFromEnv(process.env);
+if (chatContacts === null) { console.error('CHAT_BLOCK_CONTACTS 只能是 0 或 1（不设为 1）'); process.exit(1); }
+const chatAutoMuteReporters = autoMuteReportersFromEnv(process.env);
+if (chatAutoMuteReporters === null) { console.error('CHAT_AUTO_MUTE_REPORTERS 只能是 0–100 的整数（不设为 3，0 = 不自动禁言）'); process.exit(1); }
 
 const ROOT = process.env.ASSET_ROOT ?? path.resolve(process.cwd(), '..');
 const CONTENT_DIR = path.join(ROOT, 'assets', 'farm', 'data');
@@ -158,6 +170,7 @@ function googleConfig() {
 
 const parcelStore = new PgParcelStore(pool);
 const safetyStore = new PgSafetyStore(pool);
+const chatMutes = new PgChatMuteStore(pool);
 const analytics = createAnalytics(mixpanel);
 const app = await buildApp({
   store, content, contentVersion: cv,
@@ -200,6 +213,8 @@ const app = await buildApp({
   parcelOnline,
   // Blocks and reports in those rooms (C-330): kept in parcel_blocks / parcel_reports.
   parcelSafety: safetyStore,
+  // Chat safety (C-521): mutes in parcel_chat_mutes; defaults in CHAT_DEFAULTS (parcels/chat_safety.ts).
+  chat: { blocklist: chatBlocklist, mutes: chatMutes, filter: { contacts: chatContacts }, autoMute: { reporters: chatAutoMuteReporters } },
   // Farm visits (C-390): each player's "allow visits" setting in parcel_visit_settings (default on).
   parcelVisits: new PgVisitStore(pool),
 });
@@ -209,6 +224,10 @@ app.addHook('onClose', async () => { stopReclaim(); });
 // Room reports older than PARCEL_REPORT_RETENTION_DAYS (default 365, 0 = never) are deleted (C-330).
 const stopReportPurge = scheduleReportPurge(safetyStore, reportRetentionDays, () => Date.now(), line => console.log(line));
 app.addHook('onClose', async () => { stopReportPurge(); });
+// Chat mutes that ended over the same retention ago are deleted with them (C-521).
+const stopMutePurge = schedulePurge('chat mute purge', 'ended mute(s)', before => chatMutes.purge(before), reportRetentionDays, () => Date.now(),
+  line => console.log(line));
+app.addHook('onClose', async () => { stopMutePurge(); });
 // Events still queued are sent on shutdown within SHUTDOWN_MS (5 s, C-205); what is left after that is dropped and logged.
 app.addHook('onClose', async () => { await analytics.close(); });
 
@@ -230,4 +249,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'}`);

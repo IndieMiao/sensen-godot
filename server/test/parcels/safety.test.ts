@@ -21,6 +21,7 @@ import { loadParcelOnline, ONLINE_PATH } from '../../src/parcels/online.js';
 import { DAY_MS, MemorySafetyStore, PgSafetyStore, REPORT_REASONS, SAFETY_LIMITS, SAFETY_PATHS, reportRetentionFromEnv,
   scheduleReportPurge, type SafetyStore } from '../../src/parcels/safety.js';
 import { runParcelReportsCli } from '../../src/ops/parcel_reports.js';
+import { MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { FRAME_HEADER, FRAME_MEMBER } from '../../src/p0/online/frame.js';
 import { publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -34,6 +35,7 @@ const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 
 let app: FastifyInstance | undefined;
 let safetyStore: MemorySafetyStore;
+let chatMutes: MemoryChatMuteStore;
 const sockets: WebSocket[] = [];
 let clock = Date.now();
 afterEach(async () => {
@@ -90,9 +92,11 @@ async function real() {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
+  chatMutes = new MemoryChatMuteStore();
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
-    parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config, parcelSafety: safetyStore });
+    parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config, parcelSafety: safetyStore,
+    chat: { mutes: chatMutes } });
   return listen(app);
 }
 let network = 0;
@@ -192,14 +196,14 @@ describe('屏蔽：两人在任何房间都互相看不见，能解除', () => {
 });
 
 describe('举报：固定理由、频率限制、导出、保留期', () => {
-  it('只收 4 个固定理由，自由文字不存；同一对象 24 小时内第二次回 already；过了 24 小时可以再报', async () => {
+  it('只收固定理由（C-521 起 5 个），自由文字不存；同一对象 24 小时内第二次回 already；过了 24 小时可以再报', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben');
     const a = await connect(port, ann.token), b = await connect(port, ben.token);
     await join(a, PIER, [1, 2]); await join(b, PIER, [2, 2]);
     await until(() => names(a).length === 2 || undefined);
     const ben1 = peerOf(a, 'Ben');
-    expect(REPORT_REASONS).toEqual(['offensive_name', 'harassment', 'cheating', 'other']);
+    expect(REPORT_REASONS).toEqual(['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message']);
     expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1, reason: 'he is rude' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
     expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1 })).statusCode).toBe(400);
     const first = await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1, reason: 'offensive_name', text: 'free text is ignored' });
@@ -257,7 +261,8 @@ describe('举报：固定理由、频率限制、导出、保留期', () => {
     const lines = all.out.trim().split('\n').map(l => JSON.parse(l));
     expect(lines).toHaveLength(2);   // 默认最近 365 天
     expect(lines[0]).toEqual({ id: '2', at: new Date(now - 2 * DAY_MS).toISOString(), reason: 'harassment', place: POST, layer: 1,
-      reporter_player: 'p1', reporter_user: 'user-p1', target_player: 'p2', target_user: 'user-p2', target_name_then: 'Ben', target_name_now: 'Ben' });
+      reporter_player: 'p1', reporter_user: 'user-p1', target_player: 'p2', target_user: 'user-p2', target_name_then: 'Ben', target_name_now: 'Ben',
+      context: null });
     expect((await run(['export', '--days', '500'])).out.trim().split('\n')).toHaveLength(3);
     expect((await run(['export', '--since', '2026-12-01'])).out.trim().split('\n')).toHaveLength(1);
     expect(JSON.parse((await run(['count'])).out)).toEqual({ since: new Date(now - 365 * DAY_MS).toISOString(), total: 2, by_reason: { harassment: 2 } });
@@ -286,6 +291,35 @@ describe('举报：固定理由、频率限制、导出、保留期', () => {
   });
 });
 
+describe('多人举报自动禁言（C-521）', () => {
+  it('同房 3 个人以骚扰或不当消息举报同一人：自动禁言 24 小时；被举报的人看不出来', async () => {
+    const port = await real();
+    const people = await Promise.all(['Ann', 'Ben', 'Cat', 'Dan'].map(account));
+    const [ann, ben, cat, dan] = people as [typeof people[0], typeof people[0], typeof people[0], typeof people[0]];
+    const clients = await Promise.all(people.map(p => connect(port, p.token)));
+    for (const [i, c] of clients.entries()) await join(c, PIER, [i, 3]);
+    await until(() => clients.every(c => names(c).length === 4) || undefined);
+    const report = (who: number, reason: string) =>
+      call(people[who]!.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(clients[who]!, 'Ben'), reason });
+    expect((await report(0, 'offensive_message')).json()).toEqual({ ok: true, already: false });
+    expect((await report(2, 'cheating')).json()).toEqual({ ok: true, already: false });
+    expect(await chatMutes.active(ben.player, clock)).toBeNull();
+    expect((await call(dan.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(clients[3]!, 'Ben'), reason: 'harassment' })).json())
+      .toEqual({ ok: true, already: false });
+    expect(await chatMutes.active(ben.player, clock)).toBeNull();   // Cat 报的是作弊，不算
+    clock += 1000;
+    const eve = await account('Eve');
+    const e = await connect(port, eve.token);
+    await join(e, PIER, [5, 3]);
+    await until(() => names(e).length === 5 || undefined);
+    expect((await call(eve.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(e, 'Ben'), reason: 'harassment' })).json()).toEqual({ ok: true, already: false });
+    expect(await chatMutes.active(ben.player, clock)).toMatchObject({ muted_until: clock + DAY_MS, created_by: 'auto' });
+    expect(await chatMutes.active(ann.player, clock)).toBeNull();
+    expect(await chatMutes.active(cat.player, clock)).toBeNull();
+    expect(clients[1]!.json.some(m => /report|mute/i.test(JSON.stringify(m)))).toBe(false);
+  });
+});
+
 describe('删号：屏蔽和举报记录一并删除', () => {
   it('删掉的账号屏蔽的、屏蔽它的、它提交的和针对它的举报都没了；别人之间的记录留着', async () => {
     const port = await real();
@@ -300,10 +334,14 @@ describe('删号：屏蔽和举报记录一并删除', () => {
     expect((await call(ann.token, 'POST', SAFETY_PATHS.block, { peer: cPeerForAnn })).statusCode).toBe(200);
     expect((await call(cat.token, 'POST', SAFETY_PATHS.block, { peer: bPeerForCat })).statusCode).toBe(200);
     expect(safetyStore.reports).toHaveLength(3);
+    // C-521：禁言也一并删除
+    await chatMutes.mute({ player_id: ann.player, muted_until: clock + DAY_MS, reason: 'spam', created_at: clock, created_by: 'sj' });
+    await chatMutes.mute({ player_id: cat.player, muted_until: clock + DAY_MS, reason: 'spam', created_at: clock, created_by: 'sj' });
 
     const del = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'ann@example.com', password: 'correct horse' } });
     expect(del.json()).toMatchObject({ ok: true, deleted: true });
     expect(safetyStore.reports.map(r => [r.reporter_id, r.target_id])).toEqual([[cat.player, ben.player]]);
+    expect([...chatMutes.rows.keys()]).toEqual([cat.player]);
     expect(await safetyStore.hiddenWith(ann.player)).toEqual([]);
     expect(await safetyStore.hiddenWith(cat.player)).toEqual([ben.player]);
     expect((await call(cat.token, 'GET', SAFETY_PATHS.blocks)).json().blocked).toEqual([{ handle: publicPlayer(ben.player), name: 'Ben' }]);

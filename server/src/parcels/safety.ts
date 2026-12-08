@@ -7,8 +7,12 @@
  * 举报：只能选固定理由（REPORT_REASONS），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
  * 每人 24 小时最多 20 次（超过回 429 REPORT_LIMIT）。存库，保留 retention_days 天后自动删除，由运维命令导出
  * （src/ops/parcel_reports.ts），不发邮件。
+ * 举报带原文（C-521）：理由是 offensive_message 或 harassment 时，服务端从自己记下的发言里取举报人和被举报人两个人的话
+ * （最多 5 条），存进 context 列；客户端只能传想附带的消息编号（messages），不能传文字。房间里的从 roomChat（每层最近
+ * 10 分钟）取，私聊（C-523）由调用方从私聊记录里取好再交给 record。
+ * 自动禁言（C-521，SEN-Q-835 D3）：24 小时内有 3 个不同的人以这两个理由举报同一人，禁言 24 小时（chat_safety.ts）。
  * 删号：这个账号的屏蔽（它屏蔽的、屏蔽它的）、它提交的举报和针对它的举报一并删除（PostgreSQL 随 players 级联，
- * 内存实现由 forgetPlayer 删）。
+ * 内存实现由 forgetPlayer 删）；内存里记下的它的发言也去掉。
  * 对外只用房间里的编号（peer，快照帧和名单的 id）和单向句柄（handle，名单的 `player`），不暴露账号编号。
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -16,10 +20,18 @@ import type pg from 'pg';
 import type { PlayerRow } from '../http/store.js';
 import { publicPlayer, type P0OnlineHub } from '../p0/online/hub.js';
 import type { OutpostRooms } from '../p0/online/rooms.js';
+import { RecentChat, roomChatKey, type AutoMuteConfig, type ChatMuteStore, type ReportLine } from './chat_safety.js';
 
-/** 举报理由：P0 q(315) 的列表去掉语音一项，`Offensive name or bio` 改成 `Offensive name`（C-327#33 定稿）。 */
-export const REPORT_REASONS = ['offensive_name', 'harassment', 'cheating', 'other'] as const;
+/**
+ * 举报理由：P0 q(315) 的列表去掉语音一项，`Offensive name or bio` 改成 `Offensive name`（C-327#33 定稿）；
+ * C-521 加 `Offensive message`（聊天内容，附原文）。
+ */
+export const REPORT_REASONS = ['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message'] as const;
 export type ReportReason = typeof REPORT_REASONS[number];
+/** 这些理由附原文（C-521）。 */
+export const CONTEXT_REASONS: readonly ReportReason[] = ['offensive_message', 'harassment'];
+/** 客户端最多传几个想附带的消息编号（多的不看）。 */
+const MAX_MESSAGE_IDS = 20;
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const SAFETY_LIMITS = {
@@ -44,12 +56,16 @@ export interface ReportRow {
   layer: number;
   /** 举报时对方的昵称（“Offensive name” 要看当时的名字；之后改名不影响这条）。 */
   target_name: string | null;
+  /** 服务端记下的原文（C-521）；没有为 null。 */
+  context: ReportLine[] | null;
   created_at: number;
 }
 /** 运维导出的一行：加上双方的账号编号（users.id）和对方现在的昵称，方便“重置昵称”“停用账号”。 */
 export interface ReportExport extends ReportRow { reporter_user_id: string | null; target_user_id: string | null; target_name_now: string | null }
 
 export type ReportOutcome = { kind: 'recorded' | 'already' } | { kind: 'limit' };
+/** 记一条举报时交给存储的：编号和对方昵称由存储填，原文可以不给。 */
+export type ReportInput = Omit<ReportRow, 'id' | 'target_name' | 'context'> & { context?: ReportLine[] | null };
 
 export interface SafetyStore {
   /** a 屏蔽了的人。 */
@@ -63,7 +79,9 @@ export interface SafetyStore {
   /** 这些人现在的昵称（没设的不在结果里）。 */
   names(players: string[]): Promise<Map<string, string>>;
   /** 按频率限制记一条举报：同一对象 sameTargetMs 内已有回 already，reporter 在 windowMs 内已满 perReporter 条回 limit。 */
-  report(row: Omit<ReportRow, 'id' | 'target_name'>, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome>;
+  report(row: ReportInput, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome>;
+  /** since 之后（不含）以 reasons 里的理由举报过 target 的不同的人数（自动禁言用，C-521）。 */
+  reportersOf(target: string, since: number, reasons: readonly string[]): Promise<number>;
   /** created_at 早于 before 的举报删掉，返回删了几条。 */
   purgeReports(before: number): Promise<number>;
   /** created_at 不早于 since 的举报，按时间先后。 */
@@ -102,12 +120,15 @@ export class MemorySafetyStore implements SafetyStore {
     for (const p of players) { const n = await this.nameOf(p); if (n) out.set(p, n); }
     return out;
   }
-  async report(row: Omit<ReportRow, 'id' | 'target_name'>, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome> {
+  async report(row: ReportInput, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome> {
     const mine = this.reports.filter(r => r.reporter_id === row.reporter_id);
     if (mine.some(r => r.target_id === row.target_id && r.created_at > row.created_at - limits.sameTargetMs)) return { kind: 'already' };
     if (mine.filter(r => r.created_at > row.created_at - limits.windowMs).length >= limits.perReporter) return { kind: 'limit' };
-    this.reports.push({ ...row, id: String(++this.seq), target_name: await this.nameOf(row.target_id) });
+    this.reports.push({ ...row, context: row.context?.length ? row.context : null, id: String(++this.seq), target_name: await this.nameOf(row.target_id) });
     return { kind: 'recorded' };
+  }
+  async reportersOf(target: string, since: number, reasons: readonly string[]) {
+    return new Set(this.reports.filter(r => r.target_id === target && r.created_at > since && reasons.includes(r.reason)).map(r => r.reporter_id)).size;
   }
   async purgeReports(before: number) {
     const keep = this.reports.filter(r => r.created_at >= before);
@@ -157,7 +178,7 @@ export class PgSafetyStore implements SafetyStore {
     for (const row of r.rows) out.set(row.id as string, row.display_name as string);
     return out;
   }
-  async report(row: Omit<ReportRow, 'id' | 'target_name'>, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome> {
+  async report(row: ReportInput, limits: { sameTargetMs: number; perReporter: number; windowMs: number }): Promise<ReportOutcome> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -170,15 +191,21 @@ export class PgSafetyStore implements SafetyStore {
         [row.reporter_id, row.created_at - limits.windowMs]);
       if (Number(count.rows[0].n) >= limits.perReporter) { await client.query('ROLLBACK'); return { kind: 'limit' }; }
       await client.query(
-        `INSERT INTO parcel_reports (reporter_id, target_id, reason, place, layer, target_name, created_at)
-         SELECT $1, $2, $3, $4, $5, (SELECT u.display_name FROM players p JOIN users u ON u.id = p.user_id WHERE p.id = $2), $6`,
-        [row.reporter_id, row.target_id, row.reason, row.place, row.layer, row.created_at]);
+        `INSERT INTO parcel_reports (reporter_id, target_id, reason, place, layer, target_name, context, created_at)
+         SELECT $1, $2, $3, $4, $5, (SELECT u.display_name FROM players p JOIN users u ON u.id = p.user_id WHERE p.id = $2), $6::jsonb, $7`,
+        [row.reporter_id, row.target_id, row.reason, row.place, row.layer, row.context?.length ? JSON.stringify(row.context) : null, row.created_at]);
       await client.query('COMMIT');
       return { kind: 'recorded' };
     } catch (e) {
       await client.query('ROLLBACK');
       throw e;
     } finally { client.release(); }
+  }
+  async reportersOf(target: string, since: number, reasons: readonly string[]) {
+    const r = await this.pool.query(
+      'SELECT count(DISTINCT reporter_id)::int AS n FROM parcel_reports WHERE target_id = $1 AND created_at > $2 AND reason = ANY($3::text[])',
+      [target, since, [...reasons]]);
+    return Number(r.rows[0].n);
   }
   async purgeReports(before: number) {
     const r = await this.pool.query('DELETE FROM parcel_reports WHERE created_at < $1', [before]);
@@ -193,7 +220,8 @@ export class PgSafetyStore implements SafetyStore {
        WHERE r.created_at >= $1 ORDER BY r.created_at, r.id`, [since]);
     return r.rows.map(row => ({
       id: String(row.id), reporter_id: row.reporter_id as string, target_id: row.target_id as string, reason: row.reason as ReportReason,
-      place: row.place as string, layer: Number(row.layer), target_name: (row.target_name ?? null) as string | null, created_at: Number(row.created_at),
+      place: row.place as string, layer: Number(row.layer), target_name: (row.target_name ?? null) as string | null,
+      context: (row.context ?? null) as ReportLine[] | null, created_at: Number(row.created_at),
       reporter_user_id: (row.reporter_user_id ?? null) as string | null, target_user_id: (row.target_user_id ?? null) as string | null,
       target_name_now: (row.target_name_now ?? null) as string | null,
     }));
@@ -221,6 +249,10 @@ export class ParcelSafety {
   seen?: (player: string, name: string | null) => void;
   /** 加了一条屏蔽之后（C-390：两人一个在对方的农场里时送走）。 */
   blocked?: (blocker: string, target: string) => void;
+  /** 每层频道最近的发言（C-521）：房间频道（C-529）发言时 add，举报时从这里取原文。 */
+  readonly roomChat = new RecentChat();
+  /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
+  autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,
     readonly limits = { sameTargetMs: SAFETY_LIMITS.same_target_ms, perReporter: SAFETY_LIMITS.per_reporter, windowMs: SAFETY_LIMITS.per_reporter_ms }) {}
@@ -242,11 +274,11 @@ export class ParcelSafety {
   hides(a: string, b: string): boolean { return !!this.hidden.get(a)?.has(b) || !!this.hidden.get(b)?.has(a); }
 
   /** 同房间里编号为 peer 的人（不是自己）；不在房间或找不到为 null。 */
-  private peer(player: string, peer: number): { target: string; outpost: string; room: number } | null {
+  private peer(player: string, peer: number): { target: string; outpost: string; room: number; layout: string } | null {
     const me = this.rooms?.occupant(player);
     if (!me) return null;
     const m = this.rooms!.members(me.outpost, me.room, me.layout).find(o => o.id === peer && o.player !== player);
-    return m && !this.hides(player, m.player) ? { target: m.player, outpost: me.outpost, room: me.room } : null;
+    return m && !this.hides(player, m.player) ? { target: m.player, outpost: me.outpost, room: me.room, layout: me.layout } : null;
   }
 
   async block(player: string, peer: number): Promise<Refusal | { ok: true }> {
@@ -278,19 +310,46 @@ export class ParcelSafety {
     return ids.map(p => ({ handle: publicPlayer(p), name: names.get(p) ?? null }));
   }
 
-  async report(player: string, peer: number, reason: string): Promise<Refusal | { ok: true; already: boolean }> {
-    if (!(REPORT_REASONS as readonly string[]).includes(reason)) return refuse('SCHEMA', 400);
+  /**
+   * 房间里举报同房的 peer。messages：想附带的消息编号（RecentChat 的 id），只认这一层、这两个人的，其余忽略；
+   * 不传时附被举报人最近的几句。只有 CONTEXT_REASONS 附原文。
+   */
+  async report(player: string, peer: number, reason: string, messages: readonly number[] = []): Promise<Refusal | { ok: true; already: boolean }> {
+    if (!isReportReason(reason)) return refuse('SCHEMA', 400);
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
+    const context = CONTEXT_REASONS.includes(reason) ? this.roomChat.pick(roomChatKey(at), player, at.target, messages, this.now()) : null;
     // place 最长 64（parcel_reports）：农场的访客房间编号带地块编号，超长的截断
-    const outcome = await this.store.report({ reporter_id: player, target_id: at.target, reason: reason as ReportReason, place: at.outpost.slice(0, 64),
-      layer: at.room, created_at: this.now() }, this.limits);
+    return this.record(player, at.target, reason, { place: at.outpost.slice(0, 64), layer: at.room }, context);
+  }
+
+  /**
+   * 记一条举报（房间里的 report 和私聊 C-523 都走这里）。context 必须是服务端自己记下的原文，不能是客户端传来的文字。
+   * 记上之后按 autoMute 看要不要自动禁言。
+   */
+  async record(reporter: string, target: string, reason: ReportReason, where: { place: string; layer: number },
+    context: ReportLine[] | null = null): Promise<Refusal | { ok: true; already: boolean }> {
+    const now = this.now();
+    const outcome = await this.store.report({ reporter_id: reporter, target_id: target, reason, place: where.place, layer: where.layer,
+      context: CONTEXT_REASONS.includes(reason) ? context : null, created_at: now }, this.limits);
     if (outcome.kind === 'limit') return refuse('REPORT_LIMIT', 429);
+    if (outcome.kind === 'recorded') await this.muteIfReported(target, reason, now);
     return { ok: true, already: outcome.kind === 'already' };
+  }
+
+  /** 自动禁言：window_ms 内 reporters 个不同的人以 reasons 里的理由举报了 target，禁言 duration_ms（已有更长的不缩短）。 */
+  private async muteIfReported(target: string, reason: ReportReason, now: number): Promise<void> {
+    const auto = this.autoMute;
+    if (!auto || auto.config.reporters <= 0 || !auto.config.reasons.includes(reason)) return;
+    const n = await this.store.reportersOf(target, now - auto.config.window_ms, auto.config.reasons);
+    if (n < auto.config.reporters) return;
+    await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
+      created_at: now, created_by: 'auto' }, true);
   }
 
   /** 删号：内存里的关系一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
+    this.roomChat.forget(player);
     this.hidden.delete(player);
     this.loadedAt.delete(player);
     for (const set of this.hidden.values()) set.delete(player);
@@ -308,16 +367,22 @@ export class ParcelSafety {
 /** 到期举报定时删除（每小时一次，启动时先跑一次）。days <= 0 不删。 */
 export function scheduleReportPurge(store: SafetyStore, days: number, now: () => number, log: (line: string) => void,
   intervalMs = SAFETY_LIMITS.purge_interval_ms): () => void {
+  return schedulePurge('parcel report purge', 'report(s)', before => store.purgeReports(before), days, now, log, intervalMs);
+}
+
+/** 定时删掉 days 天前的记录（每小时一次，启动时先跑一次）；days <= 0 不删。举报和到期的禁言（C-521）共用。 */
+export function schedulePurge(label: string, what: string, purge: (before: number) => Promise<number>, days: number, now: () => number,
+  log: (line: string) => void, intervalMs = SAFETY_LIMITS.purge_interval_ms): () => void {
   if (days <= 0) return () => undefined;
   let running = false;
   const tick = async () => {
     if (running) return;
     running = true;
     try {
-      const n = await store.purgeReports(now() - days * DAY_MS);
-      if (n > 0) log(`parcel report purge: ${n} report(s) older than ${days} days deleted`);
+      const n = await purge(now() - days * DAY_MS);
+      if (n > 0) log(`${label}: ${n} ${what} older than ${days} days deleted`);
     } catch (error) {
-      log(`parcel report purge failed: ${(error as Error).message}`);
+      log(`${label} failed: ${(error as Error).message}`);
     } finally { running = false; }
   };
   void tick();
@@ -340,8 +405,11 @@ export const SAFETY_PATHS = {
   report: '/v1/parcels/online/report',
 };
 
+const isReportReason = (r: string): r is ReportReason => (REPORT_REASONS as readonly string[]).includes(r);
+
 /**
- * POST block {peer} / unblock {handle} / report {peer, reason}，GET blocks。只认正式账号（游客和没登录回 401）。
+ * POST block {peer} / unblock {handle} / report {peer, reason, messages?}，GET blocks。messages 是想附带的消息编号（C-521），
+ * 不是数组时当没传，数组里不是编号的忽略。只认正式账号（游客和没登录回 401）。
  * 拒绝时回 HTTP 错误码和 {ok: false, code}：NOT_IN_ROOM 404（对方不在同一房间）、NOT_BLOCKED 404、REPORT_LIMIT 429、SCHEMA 400。
  */
 export function registerParcelSafety(app: FastifyInstance, safety: ParcelSafety, account: (req: FastifyRequest) => Promise<PlayerRow | null>): void {
@@ -374,6 +442,7 @@ export function registerParcelSafety(app: FastifyInstance, safety: ParcelSafety,
     if (!p) return answer(reply, refuse('UNAUTHENTICATED', 401));
     const b = body(req.body), peer = peerOf(b.peer);
     if (peer === null || typeof b.reason !== 'string') return answer(reply, refuse('SCHEMA', 400));
-    return answer(reply, await safety.report(p.id, peer, b.reason));
+    const messages = Array.isArray(b.messages) ? b.messages.slice(0, MAX_MESSAGE_IDS).filter((m): m is number => Number.isSafeInteger(m) && m > 0) : [];
+    return answer(reply, await safety.report(p.id, peer, b.reason, messages));
   });
 }
