@@ -181,6 +181,8 @@ func setup(world: Node3D, hud: Node, names_at: int, toast_bottom: float, client:
 	_toast_top = toast_bottom - UiTokens.SIZE_TOAST_MIN_H
 	var s: Control = RoomSafety.new()
 	s.toast_bottom = toast_bottom
+	s.tags = tags   # C-565: the name card's tail over the name tag; the visit notice makes way for the card too
+	if notices != null: s.other_toasts = [notices]
 	hud.add_child(s)
 	s.safe_bottom = RoomOnline.safe_bottom(s.get_viewport().get_visible_rect().size.y) if s.is_inside_tree() else 0.0
 	safety = s
