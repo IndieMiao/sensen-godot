@@ -74,6 +74,7 @@ curl localhost:3000/v1/healthz
 进入时客户端带上这次打开农场用的数据集，旧数据集上的认领会换到新数据集（C-136，所有者拍板 Q-168），见 [docs/plans/C-136.md](../docs/plans/C-136.md)。
 “放弃并重选”只在设置 `DYNAMIC_FARM_RESELECT=1` 的内部测试服可用，正式配置不设，调用返回 403。
 测试包的“加金币”调试按钮（地块命令 `debug_coins`，SEN-C-509）同样只在设置 `DYNAMIC_FARM_DEBUG_COINS=1` 的内部测试服可用，正式服写死为 0，调用返回 403 `DEBUG_COINS_DISABLED`。
+好友（SEN-C-522，`/v1/parcels/friends` 和举报理由 `offensive_message`）只在设置 `PARCEL_FRIENDS=1` 时开（SEN-C-551）：不设为关，不挂好友接口（404）、进房不读好友表、`offensive_message` 回 400 `SCHEMA`，启动日志是 `friends=off`。内部测试服设 1 给好友客户端联调，正式服不设；本机 QA 服务端（`tools/dynamicfarm_qa_server.ts`）用 `QA_PARCEL_ONLINE=1 QA_PARCEL_FRIENDS=1` 打开。
 接口、表结构和选型理由见 [docs/plans/C-31.md](../docs/plans/C-31.md)。
 正式服（C-96）只用邀请账号：`ACCOUNT_SIGNUP=closed` 时邮箱注册和 Apple / Google 首登建号都回 403 `SIGNUP_CLOSED`，
 账号由 `tools/invite_accounts.ts` 直接写库。部署包、建库、备份恢复和回滚见 [deploy/dynamicfarm/README.md](deploy/dynamicfarm/README.md)。

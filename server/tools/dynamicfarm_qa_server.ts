@@ -24,6 +24,8 @@
  * it, the last claimant's), so two players' fish and Energy can be read apart. A second player at the pier that fishes on
  * its own save: tools/parcel_pier_peer.ts.
  * SEN-C-509: the debug coins command (the internal test package's button) is on here, as on the internal test server.
+ * SEN-C-551: friends (SEN-C-522, /v1/parcels/friends and the report reason offensive_message) are off unless QA_PARCEL_FRIENDS=1,
+ * as the real server's PARCEL_FRIENDS; they need QA_PARCEL_ONLINE=1 too. The line `QA_PARCEL_FRIENDS on` says they are on.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -71,6 +73,7 @@ function googleConfig() {
 }
 
 const parcelOnline = process.env.QA_PARCEL_ONLINE === '1' ? loadParcelOnline(CONTENT_DIR) : undefined;
+const parcelFriendsOn = process.env.QA_PARCEL_FRIENDS === '1';
 // C-37: like the real server, claims, buildings, tilling and outer gathering are checked against the hosted datasets'
 // parcel geometry (fetched from the pinned addresses, so this machine must reach them). PARCEL_GEOMETRY=0 turns it off.
 const parcelRules = loadParcelRules(CONTENT_DIR);
@@ -83,7 +86,7 @@ const yardRecipe = geometry ? loadYardRecipe(CONTENT_DIR) : undefined;
 
 const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
-  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline,
+  pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline, parcelFriendsOn,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
   parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe,
     // SEN-C-507: owned parts and outfit saving, as on the real server.
@@ -149,5 +152,6 @@ if (process.env.QA_CONTROL_PORT) {
   }).listen(Number(process.env.QA_CONTROL_PORT), '127.0.0.1');
 }
 if (parcelOnline) console.log(`QA_PARCEL_ONLINE ${parcelOnline.rooms.map(r => r.id).join(',')}`);
+if (parcelOnline && parcelFriendsOn) console.log('QA_PARCEL_FRIENDS on');
 console.log('QA_SERVER_READY');
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { void app.close().then(() => process.exit(0)); });
