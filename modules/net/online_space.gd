@@ -71,6 +71,10 @@ var _resume_ticket := ""
 var _appearance_supported := false
 var _appearance_dirty := false
 var _appearance_at := 0.0
+## SEN-C-574: the token this connection authenticated with and whose saved look it then sent (Avatar.user_id): while
+## another account is signed in, that account's look is not sent to this room (_same_account).
+var _auth_token := ""
+var _auth_user := ""
 
 static func attach(host: Node3D, farm_session: FarmSession, space_kind: String, args: Dictionary,
 		get_mover: Callable, get_animation: Callable, can_input := Callable()) -> OnlineSpace:
@@ -267,9 +271,7 @@ func _process(delta: float) -> void:
 	if socket.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		if now - _last_received > 10: _disconnected("ONLINE_UNAVAILABLE")
 		return
-	if not _auth_sent:
-		_auth_sent = true
-		_send({"t": "auth", "token": session.client.token})
+	if not _auth_sent: _send_auth()
 	var packets := 0
 	while socket and socket.get_available_packet_count() > 0 and packets < 128:
 		packets += 1
@@ -289,7 +291,7 @@ func _process(delta: float) -> void:
 	if joined and now - _sent_at >= .05:
 		_sent_at = now
 		_send_input()
-	if joined and _appearance_supported and _appearance_dirty and now >= _appearance_at:
+	if _appearance_due(now):
 		_appearance_at = now + 1
 		_appearance_dirty = false
 		_send({"t": "appearance", "appearance": OnlineAppearance.payload(Avatar.load_outfit())})
@@ -343,6 +345,35 @@ func _send_input() -> void:
 func _outfit_saved(_config: AvatarConfig) -> void:
 	_appearance_dirty = true
 
+func _send_auth() -> void:
+	_auth_sent = true
+	_auth_token = session.client.token
+	_auth_user = str(Avatar.user_id)
+	_send({"t": "auth", "token": _auth_token})
+
+## The join after `authenticated`: with the saved look when the room takes appearances and the account is still the one
+## authenticated (SEN-C-574: _same_account).
+func _join_request() -> Dictionary:
+	var request := join_args.duplicate()
+	request.merge({"t": "join", "kind": kind}, true)
+	if _appearance_supported and _same_account():
+		request.appearance = OnlineAppearance.payload(Avatar.load_outfit())
+		_appearance_dirty = false
+	if kind == "mine" and not _resume_ticket.is_empty(): request.resume = _resume_ticket
+	return request
+
+## Whether the saved look is sent to the room now: changed since it was last sent, at most once a second, and not for
+## another account than the one this connection authenticated as (SEN-C-574: _same_account).
+func _appearance_due(now: float) -> bool:
+	return joined and _appearance_supported and _appearance_dirty and now >= _appearance_at and _same_account()
+
+## SEN-C-574: whether the account signed in now is the one this connection authenticated as. An account switch (Net
+## sign-in, sign-out: Avatar.use_account tells outfit_saved) leaves the room joined with the previous token until it is
+## left; the new account's look waits (still dirty) and is not sent to it.
+func _same_account() -> bool:
+	return session != null and session.client != null and session.client.token == _auth_token \
+			and str(Avatar.user_id) == _auth_user
+
 func act(action: String, node := "") -> bool:
 	if not joined: return false
 	_command_seq += 1
@@ -368,13 +399,7 @@ func _message(message: Dictionary) -> void:
 	match str(message.get("t", "")):
 		"authenticated":
 			_appearance_supported = int(message.get("appearance_version", 0)) == 1
-			var request := join_args.duplicate()
-			request.merge({"t": "join", "kind": kind}, true)
-			if _appearance_supported:
-				request.appearance = OnlineAppearance.payload(Avatar.load_outfit())
-				_appearance_dirty = false
-			if kind == "mine" and not _resume_ticket.is_empty(): request.resume = _resume_ticket
-			_send(request)
+			_send(_join_request())
 		"joined":
 			joined = true
 			_attempt = 0
