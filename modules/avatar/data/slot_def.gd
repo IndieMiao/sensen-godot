@@ -18,3 +18,7 @@ extends Resource
 ## 自身的偏移是在原始骨骼系里写的。为 true 时 assembler 不做轴向归一化（SEN-C-429：不然 messengerBag17
 ## 这种挂点斜挎包会横着戳出去）。
 @export var bone_axes: bool = false
+
+## 部件挂在角色背后、朝外的一面冲着 -Z（角色零旋转时面朝 +Z）。缩略图据此从身后取景，
+## 看到的和试穿后把人物转到背面时一致；从正面拍只能拍到贴背的背带面，左右也是反的。
+@export var thumb_from_back: bool = false

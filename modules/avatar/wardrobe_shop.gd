@@ -9,7 +9,8 @@ extends RefCounted
 ## A command answers {ok, code, detail}: code "" when it went through; the server's code when refused (NOT_ENOUGH_COINS
 ## with detail {coins, need}, PART_NOT_OWNED with detail {parts}, NOT_FOR_SALE, PART_OWNED …), "NETWORK" when no
 ## answer came. A refusal brings the farm as it is now, so coins and owned are fresh after one too. A stale base version
-## (VERSION_CONFLICT: the farm changed elsewhere) is sent again once at the version the server gave.
+## (VERSION_CONFLICT: the farm changed elsewhere) is sent again once at the version the server gave. An answer that came
+## after another account signed in is not taken (SEN-C-574): a read fails, a command answers ACCOUNT_CHANGED.
 ## Only with a parcel: without one (farm_version null) the server keeps no coins nor outfit, and nothing is on sale here.
 
 signal changed
@@ -18,6 +19,8 @@ enum State { NONE, LOADING, READY, FAILED }
 
 const WARDROBE := "/parcels/mine/wardrobe"
 const COMMANDS := "/parcels/mine/commands"
+## SEN-C-574: a command's answer came after another account signed in (_send).
+const ACCOUNT_CHANGED := "ACCOUNT_CHANGED"
 
 var client: ApiClient
 ## Tests: (method, path, body) -> {ok: bool (a 2xx), status: int, transport: bool, json: Dictionary}; set, it replaces
@@ -68,8 +71,11 @@ func fetch() -> bool:
 		return false
 	state = State.LOADING
 	changed.emit()
+	var user := str(Avatar.user_id)
 	var r := await _call("GET", WARDROBE, null)
-	if not r.ok:
+	# SEN-C-574: another account signed in while this was read: the answer is the previous account's, not taken (its
+	# outfit and parts would go into the new account's saves); read again as when it failed.
+	if not r.ok or not Avatar.is_current_user(user):
 		state = State.FAILED
 		changed.emit()
 		return false
@@ -79,11 +85,11 @@ func fetch() -> bool:
 		for row in j.shop:
 			if row is Dictionary and row.get("part") is String and (row.get("price") is float or row.get("price") is int):
 				prices[row.part] = int(row.price)
-	_take_bought(j.get("bought"))
+	_take_bought(j.get("bought"), user)
 	coins = int(j.coins) if j.get("coins") is float or j.get("coins") is int else -1
 	farm_version = int(j.farm_version) if j.get("farm_version") is float or j.get("farm_version") is int else -1
 	# SEN-C-552: the outfit the server keeps, worn from now on by a phone with none of its own saved.
-	Avatar.take_server_outfit(j.get("outfit"))
+	Avatar.take_server_outfit(j.get("outfit"), user)
 	state = State.READY
 	changed.emit()
 	return true
@@ -110,12 +116,18 @@ func _send(commands: Array) -> Dictionary:
 	if not has_parcel(): return {"ok": false, "code": "NO_PARCEL", "detail": {}}
 	busy = true
 	var out := {}
+	var user := str(Avatar.user_id)
 	for attempt in 2:
 		var r := await _call("POST", COMMANDS, {"base_version": farm_version, "commands": commands})
 		if not r.transport:
 			out = {"ok": false, "code": "NETWORK", "detail": {}}
 			break
-		_take_parcel(r.json.get("parcel"))
+		# SEN-C-574: another account signed in meanwhile: the answer is the previous account's farm, not taken (nor sent
+		# again with the new account's token); the caller saves nothing here for the new account.
+		if not Avatar.is_current_user(user):
+			out = {"ok": false, "code": ACCOUNT_CHANGED, "detail": {}}
+			break
+		_take_parcel(r.json.get("parcel"), user)
 		if r.ok:
 			out = {"ok": true, "code": "", "detail": {}}
 			break
@@ -128,19 +140,20 @@ func _send(commands: Array) -> Dictionary:
 	return out
 
 ## A command's answer brings the farm (applied or refused): its coins, version and bought parts.
-func _take_parcel(parcel: Variant) -> void:
+func _take_parcel(parcel: Variant, user: String) -> void:
 	if not parcel is Dictionary: return
 	if parcel.get("farm_version") is float or parcel.get("farm_version") is int: farm_version = int(parcel.farm_version)
 	var farm = parcel.get("farm")
 	if not farm is Dictionary: return
 	if farm.get("coins") is float or farm.get("coins") is int: coins = int(farm.coins)
-	_take_bought(farm.get("parts_bought", {}))
+	_take_bought(farm.get("parts_bought", {}), user)
 
-func _take_bought(raw: Variant) -> void:
+## `user`: whose answer it is (Avatar.user_id when it was asked for, SEN-C-574).
+func _take_bought(raw: Variant, user: String) -> void:
 	if not raw is Dictionary: return
 	bought.clear()
 	for id in raw: bought[str(id)] = true
-	Avatar.set_owned_parts(bought.keys())
+	Avatar.set_owned_parts(bought.keys(), user)
 
 func _call(method: String, path: String, body: Variant) -> Dictionary:
 	if request.is_valid():

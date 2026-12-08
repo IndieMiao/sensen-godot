@@ -89,6 +89,7 @@ func start() -> void:
 	var epoch := _epoch
 	_reading_mine = true
 	read_zone() # After _reading_mine: a zone answered at once must not let the map frame before the home is known.
+	var user := _user()
 	var r: Dictionary = await api.mine()
 	if epoch != _epoch: return
 	_reading_mine = false
@@ -97,14 +98,20 @@ func start() -> void:
 		mine = r.parcel; mine_known = true
 		if has_home():
 			_set_owner(str(mine.parcel_id), "mine", "")
-			_take_outfit(mine.get("farm"))
+			_take_outfit(mine.get("farm"), user)
 		revision += 1
 	_sync(); changed.emit()
 
 ## SEN-C-552: the home's farm keeps the account's look; a phone with none of its own saved wears it from here on.
-func _take_outfit(farm: Variant) -> void:
+## `user`: the account the home was read for (SEN-C-574: another signed in since, its look is not taken for it).
+func _take_outfit(farm: Variant, user: String) -> void:
 	var avatar := get_node_or_null("/root/Avatar") if is_inside_tree() else null
-	if avatar != null: avatar.take_server_farm(farm)
+	if avatar != null: avatar.take_server_farm(farm, user)
+
+## SEN-C-574: whose saves are used as the home is asked for (Avatar.user_id).
+func _user() -> String:
+	var avatar := get_node_or_null("/root/Avatar") if is_inside_tree() else null
+	return str(avatar.user_id) if avatar != null else ""
 
 ## Selection or source generation changed. A new generation has no native state, so everything is resent.
 func attach(generation: int, selected_id: String) -> void:

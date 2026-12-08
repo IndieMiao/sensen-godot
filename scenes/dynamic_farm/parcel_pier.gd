@@ -1486,6 +1486,7 @@ func _attach_safety(o: P0Online) -> void:
 	_hud_root.add_child(s)   # over the scene, the names, the top bar and the keys
 	s.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)   # C-380: its drawers over the gesture bar, as the square's
 	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
+	s.tags = player_tags   # C-565: the name card's tail over the name tag
 	s.setup(o, SafetyApi.new(online_client), Entry.PIER.short)
 	safety = s
 	people_pressed.connect(_open_people)

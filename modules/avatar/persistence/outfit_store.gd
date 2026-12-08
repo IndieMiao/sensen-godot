@@ -79,6 +79,24 @@ func hand_over(from: String, to: String) -> void:
 		var f := FileAccess.open(_unconfirmed_path(to), FileAccess.WRITE)
 		if f != null: f.close()
 
+## SEN-C-574: hand_over only the first time an account is signed in on this phone after the saves became per account:
+## the look saved before then goes to that account; a look saved later while signed out stays the signed-out one's,
+## and a later account starts from its own, its server's or the default look. Marked done even with nothing to hand.
+func hand_over_once(from: String, to: String) -> void:
+	if FileAccess.file_exists(_handed_over_path()): return
+	hand_over(from, to)
+	var err := DirAccess.make_dir_recursive_absolute(base_dir)
+	if err != OK and err != ERR_ALREADY_EXISTS: return
+	var f := FileAccess.open(_handed_over_path(), FileAccess.WRITE)
+	if f != null: f.close()
+
+## Whether hand_over_once has been done on this phone.
+func handed_over() -> bool:
+	return FileAccess.file_exists(_handed_over_path())
+
+func _handed_over_path() -> String:
+	return base_dir.path_join("signed_out_handed_over")
+
 static func _move(from: String, to: String) -> void:
 	_remove(to)
 	if DirAccess.rename_absolute(ProjectSettings.globalize_path(from), ProjectSettings.globalize_path(to)) != OK:
