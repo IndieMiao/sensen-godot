@@ -281,7 +281,12 @@ func _on_part_chosen(slot: StringName, part_id: String) -> void:
 		bar_part = ""
 		_bar_slot = &""
 	_refresh_bar()
-	if slot in BACK_SLOTS and part_id != "": _turn_to(BACK_TURN_DEG)
+	if slot in BACK_SLOTS and part_id != "":
+		_turn_to(BACK_TURN_DEG)
+		# A-2 shows the whole figure wearing the bag (V-1819 ②): the close torso framing would let it fill the preview.
+		if cam.focus_region != DressingCamera.Region.FULL:
+			cam.focus_region = DressingCamera.Region.FULL
+			_reframe(true)
 
 
 ## The bar shows while its part is still worn and still on sale; else it goes.
@@ -452,7 +457,8 @@ func _buy_and_save(buys: Array, unowned: Array) -> void:
 	if is_instance_valid(d): d.set_busy(false)
 
 
-## Save without them: each slot worn with a part not owned goes back to its default part (or empty), then Done's save.
+## Save without them: each slot worn with a part not owned goes back to the part last saved there (SEN-C-502 A-7 ⑭;
+## V-1819), then Done's save.
 func _save_without(unowned: Array) -> void:
 	if _committing: return
 	_close_dialog()
@@ -462,12 +468,22 @@ func _save_without(unowned: Array) -> void:
 
 
 func _take_off(parts: Array) -> void:
+	var saved := Avatar.load_outfit()
 	for p in parts:
-		var def := Avatar.slot_table.slot(p.slot)
-		if def != null and def.required and def.default_part != "": rig.equip(p.slot, def.default_part)
-		else: rig.unequip(p.slot)
+		var back := saved_part_for(saved, p.slot)
+		if back.is_empty(): rig.unequip(p.slot)
+		else: rig.equip(p.slot, back)
 	parts_panel.refresh()
 	await _wait_idle()
+
+
+## What a slot goes back to when its part not owned comes off: the part last saved there, if the player owns it (a
+## saved part always is, but a tester's outfit is worn over the save); else the slot's default part, or empty.
+func saved_part_for(saved: AvatarConfig, slot: StringName) -> String:
+	var id := String(saved.slots.get(slot, ""))
+	if not id.is_empty() and shop.owns(id): return id
+	var def := Avatar.slot_table.slot(slot)
+	return def.default_part if def != null and def.required else ""
 
 
 func _wait_idle() -> void:

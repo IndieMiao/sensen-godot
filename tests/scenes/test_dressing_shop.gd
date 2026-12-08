@@ -10,6 +10,7 @@ const PartsPanel = preload("res://scenes/dressing_room/parts_panel.gd")
 const BACKPACK := "backpack1"   # an effect part (tier 1)
 const GLASSES := "glass10"
 const MASK := "mask10"
+const HAIR := "hairhat21"
 
 var _saved_base_dir: String
 var _saved_user_id: String
@@ -23,7 +24,7 @@ class FakeServer:
 	var bought := {}
 	var version := 3
 	var outfit = null
-	var prices := {BACKPACK: 650, GLASSES: 120, MASK: 90}
+	var prices := {BACKPACK: 650, GLASSES: 120, MASK: 90, HAIR: 60}
 	var offline := false
 	var conflict_once := false
 	var log: Array = []
@@ -434,3 +435,36 @@ func test_buy_and_save_already_bought_saves_without_buying_again() -> void:
 	assert_int(server.coins).is_equal(880)
 	assert_str(str(server.outfit.slots.glass)).is_equal(GLASSES)
 	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"glass"]).is_equal(GLASSES)
+
+## V-1819 (SEN-C-502 A-7 ⑭): Save without them puts back what was saved in those slots — the saved hair (not the
+## default one), the saved builtin glasses, an owned saved backpack — and empties a slot only where nothing was saved.
+func test_save_without_them_puts_back_the_last_saved_parts() -> void:
+	var server := FakeServer.new()
+	server.bought[BACKPACK] = 1
+	var hairs: Array = Avatar.catalog.parts_for_slot(&"hairHat")
+	var glasses: Array = Avatar.catalog.parts_for_slot(&"glass")
+	var saved := Avatar.slot_table.default_config()
+	saved.slots[&"hairHat"] = hairs[1].id
+	saved.slots[&"glass"] = glasses[0].id
+	saved.slots[&"backpack"] = BACKPACK
+	Avatar.set_owned_parts([BACKPACK])
+	assert_int(Avatar.save_outfit(saved)).is_equal(OK)
+	var room: Node = await _room(server)
+	assert_str(room.rig.desired_part(&"backpack")).is_equal(BACKPACK)
+	await _try_on(room, &"hairHat", HAIR)
+	await _try_on(room, &"glass", GLASSES)
+	await _try_on(room, &"mask", MASK)
+	room._on_done()
+	await _frames(10)
+	assert_array(room.shop_dialog.row_parts()).contains_exactly_in_any_order([HAIR, GLASSES, MASK])
+	room.shop_dialog.secondary.emit()
+	await _frames(40)
+	assert_int(server.coins).is_equal(1000)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hairs[1].id)
+	assert_str(str(server.outfit.slots.glass)).is_equal(glasses[0].id)
+	assert_str(str(server.outfit.slots.backpack)).is_equal(BACKPACK)
+	assert_str(str(server.outfit.slots.mask)).is_equal("")
+	var local := Avatar.store.load_outfit(Avatar.user_id)
+	assert_str(String(local.slots[&"hairHat"])).is_equal(hairs[1].id)
+	assert_str(String(local.slots[&"glass"])).is_equal(glasses[0].id)
+	assert_str(String(local.slots[&"backpack"])).is_equal(BACKPACK)
