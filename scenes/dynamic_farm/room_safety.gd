@@ -19,6 +19,10 @@ extends Control
 ##   try again`).
 ## Leaving the room (close()) drops the drawers, the cards and any reason chosen but not sent. Every text is C-327#33's
 ## final copy (C-45).
+## C-530 (SEN-C-515 D-1388 4D / 5A): the room's chat drawer opens in this layer's stack too. A long press on another's
+## line there reports them with that line: start_report(peer, lines, back) puts the person's latest lines under
+## `Attach messages` (the pressed one ticked) and `Offensive chat` among the reasons, and goes `back` to the chat once the
+## report is sent or closed. A Block kept says `blocked` (the chat hides that person's lines).
 ## C-524 (the owner's SEN-Q-834, C-515#42; SEN-C-515 D-1388 figure 2; SEN-Q-835 R4): the name card and the drawer's rows
 ## are “face + name + friend icon + `···`”; `Block` / `Report` moved into the `···` menu (Block in red), which opens
 ## under its key and closes with a tap anywhere else, Back, or a pick. The friend icon follows the server's relation
@@ -26,6 +30,9 @@ extends Control
 ## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
 ## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
 ## while the room is on top).
+
+## C-530: a Block the server kept (the chat hides the person's lines at once).
+signal blocked(peer: int, handle: String)
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
@@ -432,38 +439,49 @@ func confirm_block(peer: int) -> void:
 
 func _block(peer: int, who: String, c: Control) -> void:
 	if _busy: return
+	var handle := str(_row(peer).get("handle", ""))
 	_busy = true
 	c.move.phase = CommandLifecycle.State.PENDING
 	var ok: bool = await api.block(peer)
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(c) and stack.card() == c: stack.close_card()
-	if ok: toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+	if ok:
+		toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+		blocked.emit(peer, handle)
 	else: toast.show_toast(FAILED, ToastLayer.Severity.ERROR)
 
 # ---------------------------------------------------------------- Report
-func start_report(peer: int) -> void:
+## `lines` (C-530, from the chat): the person's latest channel lines, [{msg, text, at, on}], latest first; `back` runs
+## instead of closing once the report is sent or closed (the chat opens again).
+func start_report(peer: int, lines: Array = [], back := Callable()) -> void:
 	var r := _row(peer)
-	if r.is_empty() or _busy: return
+	if r.is_empty() or _busy:
+		if back.is_valid(): back.call()
+		return
 	var handle := str(r.get("handle", ""))
 	_close_card()
 	if _reported.has(handle) and _now_ms() - int(_reported[handle]) < _REPORTED_MS:
+		if back.is_valid(): back.call()
 		toast.show_toast(REPORT_ALREADY)
 		return
 	var from_people := is_instance_valid(people) and stack.drawer() == people
-	var d: UiDrawer = ReportDrawer.new(str(r.name))
+	var d: UiDrawer = ReportDrawer.new(str(r.name), lines)
 	d.theme = UiKit.theme()
 	d.safe_bottom = safe_bottom
-	d.close_requested.connect(func(): if not _busy: _after_report(from_people))
-	d.connect(&"submitted", func(reason: String): _report(peer, handle, reason, d, from_people))
+	d.close_requested.connect(func(): if not _busy: _after_report(from_people, back))
+	d.connect(&"submitted", func(reason: String): _report(peer, handle, reason, d, from_people, back))
 	stack.open_drawer(d)
 	_reporting = d
 
-func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people: bool) -> void:
+func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people: bool, back := Callable()) -> void:
 	if _busy: return
 	_busy = true
 	d.call("set_pending", true)
-	var said: String = await api.report(peer, reason)
+	var attached: Array = d.call("attached")
+	var said: String
+	if attached.is_empty(): said = await api.report(peer, reason)
+	else: said = await api.report(peer, reason, attached)
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(d): d.call("set_pending", false)
@@ -471,16 +489,19 @@ func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people
 		toast.show_toast(FAILED, ToastLayer.Severity.ERROR)   # the drawer stays, its reason chosen (2D)
 		return
 	if said == "limit":   # trying again today won't help: back to where it was asked, nothing recorded
-		if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)
+		if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people, back)
 		toast.show_toast(REPORT_LIMIT, ToastLayer.Severity.ERROR)
 		return
 	_reported[handle] = _now_ms()
-	if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)
+	if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people, back)
 	toast.show_toast(REPORT_SENT if said == "sent" else REPORT_ALREADY, ToastLayer.Severity.SUCCESS if said == "sent" else ToastLayer.Severity.INFO)
 
-## The reason drawer goes: back to the people drawer when it came from there, else nothing open.
-func _after_report(from_people: bool) -> void:
+## The reason drawer goes: back to the people drawer when it came from there, to the chat (`back`), else nothing open.
+func _after_report(from_people: bool, back := Callable()) -> void:
 	if from_people: open_people()
+	elif back.is_valid():
+		stack.close_drawer()
+		back.call()
 	else: stack.close_drawer()
 
 func _now_ms() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
