@@ -31,6 +31,8 @@ extends Control
 ## (friends_page.gd) on top; its ‹ and Back come back to the profile. The friends' lines show on these pages' toast.
 ## C-561: the row shows only while the friends show (ParcelFriends.shows(): the server's switch on, SEN-C-551); the
 ## server saying it has none hides it and closes an open Friends page, quietly.
+## SEN-C-557 (C-526): only once this account has agreed to the chat terms — the first time the terms card shows over the
+## profile (ParcelFriends.agree_to_chat); Not now or Back stays on the profile.
 ## C-211 (C-185 MS-21): opened with `fade` (over the parcel, from the HUD avatar) the pages fade in over the farm
 ## (`motion/duration/quick`, 160, standard) and fade out again on close (160, exit; `closed` comes at once, the pages go
 ## when faded). The same with 减少动效: MS-21 is a fade already.
@@ -93,6 +95,8 @@ var _visits_sending := false
 var _visits_toggle: UiSettingRow
 ## C-524: the friends (ParcelFriends.service(); tests set their own before _ready).
 var friends: Node
+## SEN-C-557: the terms card's holder (under the toast) while the Friends page waits on the chat terms.
+var _terms_layer: Control
 
 static func open(parent: Node, map_view_ := Vector3.ZERO, home_ := {}, fade_ := false) -> Control:
 	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
@@ -143,6 +147,9 @@ func back() -> void:
 	if is_instance_valid(_sign_out_card):
 		_cancel_sign_out()
 		return
+	if is_instance_valid(_terms_layer):   # the terms card: Not now
+		_drop_terms_layer()
+		return
 	if top() is FriendsPage:
 		top().back()   # its menu or question first; then it closes (_close_friends)
 		return
@@ -187,13 +194,33 @@ func open_profile(look_saved := false) -> ParcelProfilePage:
 	_time_figure(page)
 	return page
 
-## The Friends page over the profile (C-524, 1C); it reads the lists again as it opens.
+## The Friends page over the profile (C-524, 1C); it reads the lists again as it opens. The chat terms first
+## (SEN-C-557): not agreed, their card over the profile, and only Continue goes on to the page (null otherwise).
 func open_friends() -> Control:
-	if friends == null or not friends.shows(): return null
+	if friends == null or not friends.shows() or is_instance_valid(_terms_layer) or top() is FriendsPage: return null
+	var layer := Control.new()
+	layer.name = "ChatTerms"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+	var toast_ := toast()   # over the card: a failed read or post shows
+	_terms_layer = layer
+	var ok: bool = await friends.agree_to_chat(layer, toast_)
+	if not is_instance_valid(layer) or layer.is_queued_for_deletion() or not layer.is_inside_tree(): return null   # Back, or closed
+	_drop_terms_layer()
+	if not ok or is_closing() or not friends.shows() or not (top() is ParcelProfilePage): return null
 	var page: Control = FriendsPage.new(friends, _safe_top(), _safe_bottom())
 	page.connect(&"closed", _close_friends.bind(page))
 	_push(page)
 	return page
+
+## Out of the tree at once: a terms card still up answers Not now.
+func _drop_terms_layer() -> void:
+	var layer := _terms_layer
+	_terms_layer = null
+	if not is_instance_valid(layer): return
+	remove_child(layer)
+	layer.queue_free()
 
 func _close_friends(page: Control) -> void:
 	if top() != page: return
@@ -206,6 +233,7 @@ func _friends_changed() -> void:
 		if p is ParcelProfilePage:
 			(p as ParcelProfilePage).set_friends_count(friends.unread())
 			(p as ParcelProfilePage).set_friends_shown(on)
+	if not on and is_instance_valid(_terms_layer): _drop_terms_layer()   # the terms card over the profile goes too
 	if not on and top() is FriendsPage: _close_friends(top())
 
 func _go_home() -> void:
