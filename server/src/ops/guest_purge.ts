@@ -8,7 +8,8 @@
  * online_players、parcel_claims（地块和地块存档）、parcel_reclaims，以及房间里的屏蔽和举报 parcel_blocks、parcel_reports
  * （C-330；任一方是游客的行）、“允许拜访”开关 parcel_visit_settings（C-390），好友、申请、拒绝记录和每天的计数
  * parcel_friend_requests、parcel_friends、parcel_friend_declines、parcel_friend_quota（SEN-C-522；游客没有好友，按任一方是游客的行
- * 备份和删除）、聊天条款同意 parcel_chat_terms（C-526；游客不能同意，正常为 0 行，照样备份）。库里出现别的表引用这些表时工具拒绝运行，
+ * 备份和删除）、聊天禁言 parcel_chat_mutes（C-521；游客不能聊天，一般是空的）、聊天条款同意 parcel_chat_terms（C-526；游客不能同意，
+ * 正常为 0 行，照样备份）。库里出现别的表引用这些表时工具拒绝运行，
  * 免得新表的数据没备份就被级联删掉。online_rooms / online_parties 的状态里不存游客（游客进不了联机）。
  *
  * 备份文件（UTF-8 文本）：第一行是 JSON 头（格式、库名、规则、各表条数、正文的 SHA-256），之后每张表一行
@@ -24,21 +25,23 @@ import { parseArgs } from 'node:util';
 import type pg from 'pg';
 import { insideGitWorkTree } from '../accounts/invite_cli.js';
 
-export const BACKUP_FORMAT = 'sensen-guest-backup/5';
+export const BACKUP_FORMAT = 'sensen-guest-backup/6';
 /** 第 1 版（C-146）的备份没有 C-330 的 parcel_blocks、parcel_reports，第 1、2 版都没有 C-390 的 parcel_visit_settings，
- * 第 1–3 版都没有 SEN-C-522 的好友四张表，第 1–4 版都没有 C-526 的 parcel_chat_terms：读回时这些表按空补齐，照常能核对、
- * 删除和恢复。 */
+ * 第 1–3 版都没有 SEN-C-522 的好友四张表，第 1–4 版都没有 C-521 的 parcel_chat_mutes，第 1–5 版都没有 C-526 的 parcel_chat_terms：
+ * 读回时这些表按空补齐，照常能核对、删除和恢复。 */
 export const BACKUP_FORMAT_V1 = 'sensen-guest-backup/1';
 export const BACKUP_FORMAT_V2 = 'sensen-guest-backup/2';
 export const BACKUP_FORMAT_V3 = 'sensen-guest-backup/3';
 export const BACKUP_FORMAT_V4 = 'sensen-guest-backup/4';
+export const BACKUP_FORMAT_V5 = 'sensen-guest-backup/5';
 const FRIEND_TABLES = ['parcel_friend_requests', 'parcel_friends', 'parcel_friend_declines', 'parcel_friend_quota'];
 /** 旧格式的备份当时还没有的表。 */
 const MISSING_IN: Record<string, readonly string[]> = {
-  [BACKUP_FORMAT_V1]: ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_terms'],
-  [BACKUP_FORMAT_V2]: ['parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_terms'],
-  [BACKUP_FORMAT_V3]: [...FRIEND_TABLES, 'parcel_chat_terms'],
-  [BACKUP_FORMAT_V4]: ['parcel_chat_terms'],
+  [BACKUP_FORMAT_V1]: ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_mutes', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V2]: ['parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_mutes', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V3]: [...FRIEND_TABLES, 'parcel_chat_mutes', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V4]: ['parcel_chat_mutes', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V5]: ['parcel_chat_terms'],
 };
 /** 游客号的判定，写进备份头；改它要同时改格式版本。 */
 export const GUEST_RULE = "user_id IS NULL AND install_key_hmac ~ '^[0-9a-f]{64}$'";
@@ -62,6 +65,7 @@ export const GUEST_TABLES: readonly GuestTable[] = [
   { name: 'parcel_friends', where: 'player_id = ANY(:players) OR friend_id = ANY(:players)', order: 'player_id, friend_id' },
   { name: 'parcel_friend_declines', where: 'from_id = ANY(:players) OR to_id = ANY(:players)', order: 'from_id, to_id' },
   { name: 'parcel_friend_quota', where: 'player_id = ANY(:players)', order: 'player_id' },
+  { name: 'parcel_chat_mutes', where: 'player_id = ANY(:players)', order: 'player_id' },
   { name: 'parcel_chat_terms', where: 'player_id = ANY(:players)', order: 'player_id, version' },
 ];
 const TABLE_NAMES = GUEST_TABLES.map(t => t.name);
@@ -84,7 +88,8 @@ export const KNOWN_REFERENCES: readonly string[] = [
   'parcel_visit_settings.player_id>players',
   'parcel_friend_requests.from_id>players', 'parcel_friend_requests.to_id>players', 'parcel_friends.player_id>players',
   'parcel_friends.friend_id>players', 'parcel_friend_declines.from_id>players', 'parcel_friend_declines.to_id>players',
-  'parcel_friend_quota.player_id>players', 'parcel_chat_terms.player_id>players',
+  'parcel_friend_quota.player_id>players',
+  'parcel_chat_mutes.player_id>players', 'parcel_chat_terms.player_id>players',
 ];
 
 export type Counts = Record<string, number>;

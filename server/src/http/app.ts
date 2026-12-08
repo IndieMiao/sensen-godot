@@ -43,6 +43,9 @@ import type { Analytics } from '../analytics/mixpanel.js';
 import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
 import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
 import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
+import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parcels/chat_filter.js';
+import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
+import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { ChatTerms, DEFAULT_CHAT_TERMS, MemoryChatTermsStore, registerChatTerms, type ChatTermsConfig, type ChatTermsStore } from '../parcels/chat_terms.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
@@ -117,6 +120,12 @@ export interface AppDeps {
    * in-memory store (tests, local runs) keeps them for this process only.
    */
   parcelSafety?: SafetyStore;
+  /**
+   * Chat safety (C-521), for private messages and the room channel: the chat blocklist (absent uses server/data/chat_blocklist.txt),
+   * mutes (PgChatMuteStore on the server; absent, an in-memory store), and overrides of CHAT_DEFAULTS. Set up with the rooms.
+   */
+  chat?: { blocklist?: NameBlocklist; mutes?: ChatMuteStore; filter?: Partial<ChatFilterConfig>; limits?: Partial<ChatLimits>;
+    autoMute?: Partial<AutoMuteConfig> };
   /**
    * Farm visits (C-390): each player's "allow visits" setting, PgVisitStore on the server. Visits need the parcels and the
    * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
@@ -470,6 +479,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelSafety: ParcelSafety | null = null;
   // C-390: farm visits, a room per parcel (df-farm:…) and a read-only view; the "allow visits" setting.
   let parcelVisits: ParcelVisits | null = null;
+  // C-521: what every chat message passes first (mute, length, repeat, rate, filter); C-523 and C-529 send through it.
+  let parcelChat: ChatGuard | null = null;
   // SEN-C-522: friends (a request from the room, the other accepts); a Block ends the friendship.
   let parcelFriends: ParcelFriends | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
@@ -477,6 +488,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const seen = new Map<string, string | null>();
     parcelSafety = new ParcelSafety(deps.parcelSafety ?? new MemorySafetyStore(async id => seen.get(id) ?? null), deps.now);
     parcelSafety.seen = (id, name) => seen.set(id, name);
+    parcelChat = new ChatGuard({ filter: new ChatFilter(deps.chat?.blocklist ?? defaultChatBlocklist(), deps.chat?.filter),
+      mutes: deps.chat?.mutes ?? new MemoryChatMuteStore(async id => seen.get(id) ?? null), limits: deps.chat?.limits, now: deps.now });
+    parcelSafety.autoMute = { mutes: parcelChat.mutes, config: { ...CHAT_DEFAULTS.autoMute, ...deps.chat?.autoMute } };
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     const safetyStore = parcelSafety.store;
@@ -507,6 +521,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
       await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
+      await parcelChat?.forget(playerId);
       await parcelFriends?.forget(playerId);
       await chatTerms?.forget(playerId);
     },
