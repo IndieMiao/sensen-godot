@@ -1,0 +1,24 @@
+# 动态农场测试语音（df-voice-dev.prismoworks.com）的 LiveKit 配置模板（SEN-C-556）。
+# 不要手抄：在部署目录运行 ./voice.sh keys，它生成一对新密钥，换掉 keys 下的占位符后写成 dev.yaml（0600）。
+# 端口和 US-voice 安全组一一对应，改端口要同时改安全组和 README 的端口表。正式、测试的端口和中继段互不重叠。
+port: 17880
+# 信令和管理接口（/twirp）只听回环（给本机 Caddy）和内网 10.94.1.6；安全组只对 US-p0 内网放行 17880。
+bind_addresses:
+  - 127.0.0.1
+  - 10.94.1.6
+rtc:
+  tcp_port: 17881
+  udp_port: 17882
+  use_external_ip: false
+  node_ip: 43.110.161.102
+turn:
+  enabled: true
+  domain: df-voice-dev.prismoworks.com
+  udp_port: 3478
+  tls_port: 0
+  relay_range_start: 30300
+  relay_range_end: 30399
+keys:
+  __API_KEY__: __API_SECRET__
+logging:
+  level: info
