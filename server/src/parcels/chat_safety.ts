@@ -15,7 +15,7 @@
  *
  * 举报取原文（RecentChat）：频道发言不存库，服务端在内存里留每层最近 keep_ms 的发言（最多 max 条），举报时从这里取，
  * 不收客户端传来的文字。只取举报人和被举报人两个人的话（见 ParcelSafety.report）。
- * 多人举报自动禁言（SEN-Q-835 D3，未答前按推荐）：window_ms 内有 reporters 个不同的人以 reasons 里的理由举报同一人，
+ * 多人举报自动禁言（SEN-Q-835 D3，所有者选推荐，C-515#70）：window_ms 内有 reporters 个不同的人以 reasons 里的理由举报同一人，
  * 禁言 duration_ms，等人看（见 ParcelSafety.record）。
  */
 import type pg from 'pg';

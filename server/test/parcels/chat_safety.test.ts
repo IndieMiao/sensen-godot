@@ -35,12 +35,12 @@ describe('过滤：词表、链接、邮箱、长串数字整句不发', () => {
       'you piece of shit', 'f\u200Buck', 'ｆｕｃｋ', 'kill yourself', 'KillYourself now', 'k y s', 'go die', 'send nudes',
       'add me on discord', 'add me on d1sc0rd', 'my WhatsApp', 'w h a t s a p p', 'snap me on snapchat', 'pay me with paypal',
       'are you alone right now', 'dont tell your parents', "don't tell your parents", 'where do you live',
-      'a55', 'a$$', '1488', '傻逼', '傻 逼', '加我微信', '微 信', '我的qq', '去死吧', '约炮吗', '转账给我'])
+      'a55', 'a$$', '1488', 'you cocksucker', '傻逼', '傻 逼', '加我微信', '微 信', '我的qq', '去死吧', '约炮吗', '转账给我'])
       expect(reasonOf(text), text).toBe('word');
   });
 
   it('平常的话照常发', () => {
-    for (const text of ['Nice farm!', 'want to go fishing at the pier?', 'the rooster is loud today', 'I need to weed the garden',
+    for (const text of ['Nice farm!', 'want to go fishing at the pier?', 'the rooster is loud today', 'the cock-a-doodle-doo wakes me up', 'I need to weed the garden',
       'see you tomorrow :)', 'lol', 'Hello. Me too', 'ok.so what now', 'I have 1,000,000 coins', 'level 25 already',
       'meet at the pier at 5pm', 'my classic class assignment', 'Scunthorpe', 'Cassandra and Dickens', 'cucumbers and grapes',
       'skill yourself up', 'the method works', 'a therapist', 'e.g. carrots, i.e. veggies', 'see you at 3.5 stars',

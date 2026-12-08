@@ -1,4 +1,4 @@
-# Chat blocklist (C-521), draft by the author for the PM to finalize. Read once at server start; restart to apply.
+# Chat blocklist (C-521), drafted by the author and finalized by the PM (C-521#9). Read once at server start; restart to apply.
 # CHAT_BLOCKLIST_FILE points the server at a different file.
 #
 # Same format and matching as the nickname list (name_blocklist.txt):
@@ -43,8 +43,6 @@ pussy
 =dick
 =dicks
 dickhead
-=cock
-=cocks
 cocksucker
 =penis
 =penises
