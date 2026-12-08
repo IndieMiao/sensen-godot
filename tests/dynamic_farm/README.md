@@ -365,6 +365,10 @@ a new generation, a second account, the one-home rule, give-up only with the int
 setting, and the real map card's buttons. Fake data proves client logic only; it is
 not evidence of a real claim, a save or device rendering.
 
+The farm reads `sensen/dynamic_farm/debug_coins` (SEN-C-509, internal test packages only): on one's own parcel a `+1000`
+button under the place chip sends the `debug_coins` command, which only the internal test server takes
+(`DYNAMIC_FARM_DEBUG_COINS=1`); `test_debug_coins.gd` checks the button, its command and a refusal.
+
 Settings read by the map: `sensen/dynamic_farm/reselect` (internal test packages only;
 shows "Give up and choose again"), `sensen/dynamic_farm/own_farm` (internal test packages only;
 "Enter my farm" opens the own parcel with `own_parcel=true` for farming, C-34 Q-72; otherwise it

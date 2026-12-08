@@ -41,6 +41,35 @@ describe('on-demand pack parts on the wire (SEN-C-427)', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+  it('with `owned` (the dynamic farm rooms, SEN-C-509) are taken only from a player who owns them, in their own slot', () => {
+    const catalog = new AppearanceCatalog(regions, false, true);
+    const mine = new Set([cloth]);
+    const owns = (id: string) => mine.has(id);
+    expect(catalog.parse(look({ cloth }), owns)).toEqual(look({ cloth }));
+    expect(() => catalog.parse(look({ cloth }))).toThrow('APPEARANCE_INVALID');                  // no owner check: refused
+    expect(() => catalog.parse(look({ cloth }), () => false)).toThrow('APPEARANCE_INVALID');     // not owned: refused
+    expect(() => catalog.parse(look({ hairHat: cloth }), owns)).toThrow('APPEARANCE_INVALID');  // owned, wrong slot
+    expect(catalog.parse(look({ cloth: 'cloth1' }), () => false)).toEqual(look({ cloth: 'cloth1' }));   // builtin parts as before
+    // an owner check cannot let in what is no part at all, nor a pack part on a catalog without `owned` (Journey, P0)
+    expect(() => catalog.parse(look({ cloth: 'nosuchpart' }), () => true)).toThrow('APPEARANCE_INVALID');
+    expect(() => new AppearanceCatalog(regions, false).parse(look({ cloth }), () => true)).toThrow('APPEARANCE_INVALID');
+    // APPEARANCE_PACK_PARTS=1 (QA servers) still takes every pack part from anyone
+    expect(new AppearanceCatalog(regions, true, true).parse(look({ cloth }), () => false)).toEqual(look({ cloth }));
+  });
+  it('with `owned` keep to the demo denylist and the NPC-only list (SEN-C-509)', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'appearance-'));
+    try {
+      const [hidden, npc] = [index.find(p => p.slot === 'cloth')!, index.find(p => p.slot === 'hairHat')!];
+      for (const name of ['parts_manifest.json', 'pack_parts.json']) copyFileSync(path.join(repo, 'assets/avatar', name), path.join(root, name));
+      writeFileSync(path.join(root, 'demo_denylist.json'), JSON.stringify({ version: 1, hidden: [hidden.id] }));
+      writeFileSync(path.join(root, 'npc_only.json'), JSON.stringify({ version: 1, npc_only: [npc.id] }));
+      const catalog = new AvatarCatalog(root, false, true);
+      expect(() => catalog.parse(look({ cloth: hidden.id }), () => true)).toThrow('APPEARANCE_INVALID');
+      expect(() => catalog.parse(look({ hairHat: npc.id }), () => true)).toThrow('APPEARANCE_INVALID');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it('APPEARANCE_PACK_PARTS is 0, 1 or unset', () => {
     expect(packPartsFromEnv({})).toBe(false);
     expect(packPartsFromEnv({ APPEARANCE_PACK_PARTS: '0' })).toBe(false);

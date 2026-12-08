@@ -150,11 +150,18 @@ export interface ParcelOnlineDeps {
   safety?: ParcelSafety;
   /** 农场拜访（C-390）：`df-farm:…` 房间的准入（admit / pass）和房间表（spec）。不传就没有农场房间。 */
   visits?: ParcelVisits;
+  /**
+   * SEN-C-509：这个人用金币买过的装扮部件（地块存档 parts_bought）。握手时读一次，房间只收他本人穿的这些按需包部件（appearances
+   * 要按 owned 建，AppearanceCatalog 第三个参数）；连着时再买的由 bought 补上。读不出来时这次握手回 503，客户端按原节奏重连。不传就当没买过。
+   */
+  owned?: (player: PlayerRow) => Promise<Iterable<string>>;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
   /** 改昵称成功后（C-396）：同房的人马上收到新名牌，不用重连。 */
-  renamed: (playerId: string, name: string | null) => void }
+  renamed: (playerId: string, name: string | null) => void;
+  /** SEN-C-509：买到装扮部件后（地块命令 buy 成功）：连着房间的这个人马上能穿给别人看，不用重连。 */
+  bought: (playerId: string, parts: string[]) => void }
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
@@ -170,7 +177,8 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     // 屏蔽关系先读进内存再进房（读不出来时这次握手回 503，客户端按原节奏重连），进房后名单和帧都已滤掉对方
     await deps.safety?.load(p.id);
     deps.safety?.seen?.(p.id, name);
-    return { player: p.id, name, credential,
+    const owned = await deps.owned?.(p);
+    return { player: p.id, name, credential, ...(owned ? { owned } : {}),
       // 每 60 秒复查：同一个 token 仍是同一个正式账号（过期、登出、改密、删号后不是）
       still: async () => (await deps.account(raw))?.id === p.id };
   };
@@ -208,5 +216,6 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
       if (![...hub.conns].some(c => c.player === playerId)) return;
       deps.safety?.seen?.(playerId, name);
       hub.rename(playerId, name);
-    } };
+    },
+    bought: (playerId, parts) => hub.own(playerId, parts) };
 }

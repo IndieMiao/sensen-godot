@@ -18,7 +18,7 @@ import { googleClientIdsFromEnv, googleIdJwksFetcher } from './accounts/google_t
 import { CachedJwks } from './accounts/firebase_token.js';
 import { PgParcelStore } from './parcels/pg_store.js';
 import { loadParcelRules } from './parcels/rules.js';
-import { parcelGuestWritesFromEnv, parcelReselectFromEnv } from './parcels/routes.js';
+import { parcelDebugCoinsFromEnv, parcelGuestWritesFromEnv, parcelReselectFromEnv } from './parcels/routes.js';
 import { parcelIdleDaysFromEnv, scheduleIdleReclaim } from './parcels/reclaim.js';
 import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zone.js';
 import { loadParcelDatasets, ParcelGeometrySource } from './parcels/geometry.js';
@@ -190,7 +190,10 @@ const app = await buildApp({
   // DYNAMIC_FARM_RESELECT=1 is set there; production never sets it.
   // Install-and-play (C-100): PARCEL_GUEST_WRITES=1 lets guests claim, enter and save their own parcel only. Off unless set.
   // Starter zone (C-130): while on, players without a parcel may only claim inside it; PARCEL_STARTER_ZONE=0/1 overrides the file.
-  parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), guestWrites: parcelGuestWrites,
+  // Debug coins (SEN-C-509, the internal test package's button): off unless DYNAMIC_FARM_DEBUG_COINS=1 on the internal test
+  // server; production pins it to 0 (deploy/dynamicfarm/compose.yml), so the command is refused there with 403.
+  parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), debugCoins: parcelDebugCoinsFromEnv(process.env),
+    guestWrites: parcelGuestWrites,
     starterZones, geometry: parcelGeometry, yardRecipe: parcelYardRecipe, wardrobe: parcelWardrobe },
   analytics,
   // Dynamic farm rooms (C-326): the pier and the Travel Post on /v1/parcels/online; PARCEL_ONLINE=0 leaves them out.
@@ -227,4 +230,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays}`);

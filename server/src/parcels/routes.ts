@@ -21,7 +21,7 @@ import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, type ParcelRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelStore } from './store.js';
-import { partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
+import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
 
 export interface ParcelRouteDeps {
   store: ParcelStore;
@@ -54,6 +54,15 @@ export interface ParcelRouteDeps {
    * 规则里的在售清单（不对就抛错）。不传时查询接口 404 WARDROBE_UNAVAILABLE、save_outfit 命令被拒；买部件只看规则，照常。
    */
   wardrobe?: WardrobeCatalog;
+  /**
+   * SEN-C-509：调试加金币（地块命令 debug_coins）只在内部测试服打开（DYNAMIC_FARM_DEBUG_COINS=1）；正式配置不设，
+   * 带这条命令的请求整批 403 DEBUG_COINS_DISABLED，存档不动。
+   */
+  debugCoins?: boolean;
+  /**
+   * SEN-C-509：买到装扮部件之后（整批成功）：联机房间马上接受这几件（ParcelOnline.bought），别的玩家能看到。不传就不管。
+   */
+  partsBought?: (playerId: string, parts: string[]) => void;
 }
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
@@ -66,6 +75,9 @@ interface Auth {
 
 /** 只有显式 DYNAMIC_FARM_RESELECT=1 才打开“放弃并重选”；没设、设成别的值都按正式配置关闭。 */
 export const parcelReselectFromEnv = (env: Record<string, string | undefined>): boolean => env.DYNAMIC_FARM_RESELECT === '1';
+
+/** SEN-C-509：只有显式 DYNAMIC_FARM_DEBUG_COINS=1 才打开调试加金币；没设、设成别的值都按正式配置关闭。 */
+export const parcelDebugCoinsFromEnv = (env: Record<string, string | undefined>): boolean => env.DYNAMIC_FARM_DEBUG_COINS === '1';
 
 /** PARCEL_GUEST_WRITES：不设、空或 0 为关，1 为开；其它值返回 null，进程拒绝启动，免得拼错后悄悄开放。 */
 export function parcelGuestWritesFromEnv(env: Record<string, string | undefined>): boolean | null {
@@ -355,6 +367,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
     const b = req.body as { base_version?: unknown; commands?: unknown } | undefined;
     const commands = parseFarmCommands(b?.commands);
     if (!Number.isInteger(b?.base_version) || !commands) return reply.code(400).send({ code: 'SCHEMA', server_time: now() });
+    if (!deps.debugCoins && commands.some(c => c.type === 'debug_coins'))
+      return reply.code(403).send({ code: 'DEBUG_COINS_DISABLED', server_time: now() });
     const at = now();
     const geo = deps.geometry && commands.some(c => SPATIAL_COMMANDS.includes(c.type)) ? deps.geometry : undefined;
     let geometry: ParcelGeometry | undefined;
@@ -377,10 +391,14 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
       return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, claimed_at: parcel.claimed_at,
         geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
-        ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}) });
+        ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}), debug_coins: deps.debugCoins === true });
     }, at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
+    if (out.kind === 'applied' && deps.partsBought) {
+      const parts = commands.flatMap(c => c.type === 'buy' && partPrice(deps.rules.wardrobe, c.item) !== undefined ? [c.item] : []);
+      if (parts.length) deps.partsBought(p.id, parts);
+    }
     switch (out.kind) {
       case 'applied': return reply.send({ parcel: parcelView(out.parcel), server_time: at });
       case 'rejected': return reply.code(422).send({ code: out.code, index: out.index, ...(out.detail ? { detail: out.detail } : {}),

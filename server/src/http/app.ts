@@ -38,6 +38,7 @@ import { registerAccounts, type AccountRouteDeps } from '../accounts/routes.js';
 import { createLogMailer, type Mailer } from '../accounts/mailer.js';
 import type { PlayerRow } from './store.js';
 import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js';
+import { partsBoughtOf } from '../parcels/wardrobe.js';
 import type { Analytics } from '../analytics/mixpanel.js';
 import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
 import { MemorySafetyStore, ParcelSafety, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
@@ -441,7 +442,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // C-397: abandoning a parcel sends its visitors away at once (parcelVisits is set below, before any request arrives);
   // C-399: the former owner too, if it stands in that farm room.
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics,
-    abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel) }, { auth, writer });
+    abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel),
+    // SEN-C-509: parts bought while in a room may be worn there at once (parcelOnline is set below, before any request).
+    partsBought: (playerId, parts) => parcelOnline?.bought(playerId, parts) }, { auth, writer });
   // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
   let parcelOnline: ParcelOnline | null = null;
   // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
@@ -456,7 +459,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     parcelOnline = registerParcelOnline(app, {
-      config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile),
+      // SEN-C-509: the pack parts a player bought (SEN-C-507's parts_bought) are taken from them in the rooms; others' are not.
+      config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile, undefined, true),
+      ...(deps.parcels ? { owned: async (p: PlayerRow) => Object.keys(partsBoughtOf((await deps.parcels!.store.mine(p.id))?.farm.parts_bought)) } : {}),
       account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
       nameOf: async p => p.user_id ? (await deps.store.userById(p.user_id))?.display_name ?? null : null,
       safety: parcelSafety!,

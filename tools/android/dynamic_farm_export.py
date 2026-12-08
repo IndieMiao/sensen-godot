@@ -70,8 +70,10 @@ APPROVED_TARGETS = ('https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1',)
 # exactly this address; it is not a build argument.
 RELEASE_TARGET = 'https://farm.sensenjoy.cn/dynamicfarm/v1'
 # Read by the map (C-32; own_farm: C-34 Q-72); only the internal package may set all of them. account_restore also makes
-# the map require an account (C-146).
-INTERNAL_SETTINGS = ('dynamic_farm/reselect', 'dynamic_farm/account_restore', 'dynamic_farm/own_farm')
+# the map require an account (C-146). debug_coins (SEN-C-509, owner's C-497#4 question 6): the farm's "+1000" debug
+# button for trying the wardrobe shop; the internal test server takes it (DYNAMIC_FARM_DEBUG_COINS=1), production refuses.
+DEBUG_COINS = 'dynamic_farm/debug_coins'
+INTERNAL_SETTINGS = ('dynamic_farm/reselect', 'dynamic_farm/account_restore', 'dynamic_farm/own_farm', DEBUG_COINS)
 # C-100's install-and-play switch (signing in anonymously when no account was restored). Removed with the guest entry
 # (C-146); refused in every package so an old project setting cannot bring it back.
 GUEST_PLAY = 'dynamic_farm/guest_play'
@@ -530,6 +532,8 @@ def exported_config(settings, variant):
             raise ValueError('release package must keep Net from signing in anonymously and enable its settings')
         if 'dynamic_farm/reselect' in s:
             raise ValueError('reselect in the release package')
+        if DEBUG_COINS in s:
+            raise ValueError('debug coins in the release package')
         if urls != [RELEASE_TARGET, RELEASE_TARGET]:
             raise ValueError('release package must point only at the production service')
         if [settings.get(key) for key in USER_DIR_KEYS] != [True, PREVIEW_USER_DIR]:
