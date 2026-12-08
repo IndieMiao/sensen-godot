@@ -3,7 +3,8 @@
  * 入口 tools/parcel_reports.ts，正式服由 server/deploy/dynamicfarm/ops.sh reports export 调用。只读，不改数据。
  *
  * 每行一条 JSON（按举报时间先后）：编号、举报时间（ISO）、理由、房间和层号、举报人和被举报人的玩家编号与账号编号、
- * 举报时对方的昵称和现在的昵称。处理（重置昵称、停用账号）由所有者另外执行，本工具不做。
+ * 举报时对方的昵称和现在的昵称，以及服务端记下的原文 context（C-521：Offensive message、Harassment 才有，
+ * [{from: target|reporter, text, at}]，没有为 null）。处理（重置昵称、停用账号）由所有者另外执行；禁言用 chat_mutes.ts。
  * 保留期到了的举报由服务端定时删除（PARCEL_REPORT_RETENTION_DAYS，默认 365 天），这里导不出来。
  */
 import { parseArgs } from 'node:util';
@@ -48,6 +49,7 @@ export async function runParcelReportsCli(argv: string[], io: ParcelReportsIo): 
     id: r.id, at: new Date(r.created_at).toISOString(), reason: r.reason, place: r.place, layer: r.layer,
     reporter_player: r.reporter_id, reporter_user: r.reporter_user_id,
     target_player: r.target_id, target_user: r.target_user_id, target_name_then: r.target_name, target_name_now: r.target_name_now,
+    context: r.context?.map(l => ({ from: l.from, at: new Date(l.at).toISOString(), text: l.text })) ?? null,
   }) + '\n');
   io.stderr(`${rows.length} 条（${new Date(since).toISOString()} 起）\n`);
   return 0;

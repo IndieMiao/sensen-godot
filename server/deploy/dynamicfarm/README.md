@@ -48,7 +48,7 @@ handle_path /dynamicfarm/* {
 |---|---|
 | `.env` 必填 | `POSTGRES_PASSWORD`、`TOKEN_PEPPER`、`TRUSTED_PROXIES`、`INVITE_EMAIL_DOMAIN`、`PG_IMAGE`、`AGE_RECIPIENT`、`SMTP_URL`、`MAIL_FROM`（后两项 C-101 起必填，含发信密码，只放 `.env`） |
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
-| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；启动日志最后的 `friends=` 显示当前值；SEN-C-522） |
+| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；启动日志最后的 `friends=` 显示当前值；SEN-C-522）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`DYNAMIC_FARM_DEBUG_COINS`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`NODE_OPTIONS`、`DATABASE_URL` |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
 
@@ -148,7 +148,7 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 
 ## 删除游客号
 
-所有者在 Q-265 选了删除所有游客号和它们的地块、进度（C-146）。游客号是 `players` 里没有账号（`user_id` 为空）、`install_key_hmac` 是安装密钥 HMAC（64 位十六进制）的行；邮箱账号、邀请账号和预置农场的系统玩家都不会被选中。一并删除的是这些玩家的登录令牌、Journey 农场（含建农场记录、命令记录、访客快照）、联机座位、地块和地块存档、收回地块的存档，以及涉及他们的房间屏蔽和举报（C-330；房间只认账号，正式服上应为 0 条）、拜访开关（C-390）和好友四张表（SEN-C-522；好友只认账号，应为 0 条，备份格式 `sensen-guest-backup/4`）。C-330 之前做的备份（格式 `sensen-guest-backup/1`）照常能核对、删除和恢复，缺的两张表按空处理。库里出现别的表引用这些表时，工具拒绝运行。
+所有者在 Q-265 选了删除所有游客号和它们的地块、进度（C-146）。游客号是 `players` 里没有账号（`user_id` 为空）、`install_key_hmac` 是安装密钥 HMAC（64 位十六进制）的行；邮箱账号、邀请账号和预置农场的系统玩家都不会被选中。一并删除的是这些玩家的登录令牌、Journey 农场（含建农场记录、命令记录、访客快照）、联机座位、地块和地块存档、收回地块的存档，以及涉及他们的房间屏蔽和举报（C-330；房间只认账号，正式服上应为 0 条）、拜访开关（C-390）、好友四张表（SEN-C-522；好友只认账号，应为 0 条，备份格式 `sensen-guest-backup/4`）和聊天禁言（C-521；游客不能聊天，应为 0 条，备份格式 `sensen-guest-backup/5`）。C-330 之前做的备份（格式 `sensen-guest-backup/1`）照常能核对、删除和恢复，缺的两张表按空处理。库里出现别的表引用这些表时，工具拒绝运行。
 
 | 步骤 | 命令（在主机部署目录） |
 |---|---|
@@ -170,7 +170,7 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 
 ## 房间里的举报（C-330）
 
-玩家在码头、驿站房间里举报别人时，服务端存一行到 `parcel_reports`：举报人、被举报人、理由（`offensive_name` / `harassment` / `cheating` / `other`，不收自由文字）、房间编号和层号、举报时对方的昵称、时间。同一人对同一对象 24 小时只记一次，每人 24 小时最多 20 次。不发邮件，由人定期导出来看；处理先只有“重置昵称”和“停用账号”两种，由所有者执行（C-299#9 第 2 题）。
+玩家在码头、驿站房间里举报别人时，服务端存一行到 `parcel_reports`：举报人、被举报人、理由（`offensive_name` / `harassment` / `cheating` / `other`，C-521 加 `offensive_message`；不收自由文字，这两种附服务端记下的原文，见“聊天禁言”）、房间编号和层号、举报时对方的昵称、时间。同一人对同一对象 24 小时只记一次，每人 24 小时最多 20 次。不发邮件，由人定期导出来看；处理先只有“重置昵称”和“停用账号”两种，由所有者执行（C-299#9 第 2 题）。
 
 | 用途 | 命令（在主机部署目录） |
 |---|---|
@@ -189,6 +189,22 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 - 多久内删：处理完（看完、需要的重置昵称或停用账号做完）就删，最长不超过导出后 7 天。不把导出内容抄到别处留存。下次要看时重新导出，不留旧导出做对比。
 - 删号后：服务端已删掉这个账号的举报，但删号前做的导出里还有。知道有人删号（例如处理删号请求）时，手上的导出立即删掉，需要时重新导出；其余情况旧导出最晚在导出后 7 天随上一条规则删掉。
 - `ops.sh` 不在主机上留导出文件（导出只写到标准输出），所以没有自动清理；主机上不要把导出重定向到文件。
+
+## 聊天禁言（C-521）
+
+私聊和房间频道发言前，服务端按顺序核对：禁言 → 长短（1–200 字）→ 30 秒内重复 → 限流 → 词表和联系方式。禁言存在 `parcel_chat_mutes`（每人一行），服务端每条发言都查这张表，所以下面的命令马上生效，不用重启。被禁言的人私聊和频道都发不了，好友申请、表情、走动不受影响。
+
+| 用途 | 命令（在主机部署目录） |
+|---|---|
+| 禁言 | `./ops.sh chat mute <玩家或账号编号> <小时数> <原因…> --by <操作人缩写>`（1–8760 小时；已在禁言中的改成这次的时长和原因） |
+| 解除 | `./ops.sh chat unmute <玩家或账号编号>` |
+| 列出（每行一条 JSON） | `ssh <主机> '/opt/dynamicfarm/ops.sh chat list [--all]' > <受控目录>/mutes.jsonl` |
+
+- 编号用举报导出里的 `target_player` 或 `target_user`。`--by` 写人名缩写，不写凭据。
+- 自动禁言：24 小时内有 3 个不同的人以 `harassment` 或 `offensive_message` 举报同一人，自动禁言 24 小时（`created_by` 是 `auto`），等人看；已有更长的禁言不缩短。人数由 `CHAT_AUTO_MUTE_REPORTERS` 定。`unmute` 可以提前解除。
+- 列表含账号编号和昵称，同举报导出，只能重定向到受控存储，按上面“导出文件的删除规则”删。
+- 到期的禁言行留到举报保留期（`PARCEL_REPORT_RETENTION_DAYS`）过了再删；删号时随账号一起删除。
+- 举报理由 `offensive_message`（Offensive message）和 `harassment` 附原文：服务端从自己记下的发言里取举报人和被举报人两个人的话，最多 5 条，存进 `parcel_reports.context`，`reports export` 多一列 `context`。不收客户端传来的文字。
 
 ## 产品分析（Mixpanel）
 

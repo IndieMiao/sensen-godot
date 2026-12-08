@@ -1,0 +1,241 @@
+# Chat blocklist (C-521), drafted by the author and finalized by the PM (C-521#9). Read once at server start; restart to apply.
+# CHAT_BLOCKLIST_FILE points the server at a different file.
+#
+# Same format and matching as the nickname list (name_blocklist.txt):
+#   word    blocked anywhere in a word, also inside other words
+#   =word   blocked only as a word of its own (for words hidden in ordinary ones: class, Dickens, method)
+#   two words   a phrase: blocked when the words follow each other, or written as one word (KillYourself)
+# A message is split into words at spaces and punctuation; a word spelled out letter by letter (f u c k, a.s.s)
+# counts as one word. Case, accents, look-alike letters, number swaps (0 o, 1 i/l, 3 e, 4 a, 5 s, $ s) and repeated
+# letters are ignored, so list each word once in lowercase. Chinese has no spaces: a whole sentence is one word, so
+# Chinese entries are always "anywhere" entries.
+# A hit drops the whole message. Links, email addresses and long digit runs are blocked by code, not by this list.
+# Check a new anywhere-entry against the ordinary sentences in server/test/parcels/chat_safety.test.ts.
+
+# Profanity
+fuck
+=fuk
+fck
+=fcking
+=shit
+=shits
+=shitty
+shithead
+bullshit
+bitch
+biatch
+asshole
+=ass
+=asses
+arsehole
+bastard
+=stfu
+pissoff
+=twat
+=wank
+wanker
+=prick
+
+# Sexual
+=cunt
+=cunts
+pussy
+=dick
+=dicks
+dickhead
+cocksucker
+=penis
+=penises
+vagina
+=boob
+boobs
+=tits
+=titty
+titties
+=cum
+cumshot
+jizz
+=sex
+=sexy
+sexslave
+=sext
+sexting
+porn
+=xxx
+=nude
+=nudes
+=naked
+=horny
+=anal
+=anus
+=orgy
+blowjob
+handjob
+dildo
+=milf
+slut
+whore
+=hooker
+=rape
+=raped
+=raping
+=rapist
+molest
+=pedo
+=paedo
+pedophile
+paedophile
+=incest
+=bdsm
+=fetish
+=hentai
+=boner
+erection
+masturbat
+=jerkoff
+=thot
+onlyfans
+
+# Slurs and hate
+nigger
+nigga
+faggot
+=fag
+=fags
+retard
+=tranny
+trannies
+=kike
+=chink
+=spic
+=gook
+=wetback
+=coon
+=raghead
+=towelhead
+=paki
+=dyke
+=homo
+=nazi
+=nazis
+hitler
+sieg heil
+=kkk
+ku klux klan
+white power
+=1488
+gas chamber
+kill jews
+kill the jews
+kill all blacks
+=terrorist
+
+# Self-harm and threats
+kill yourself
+=kys
+go die
+kill myself
+cut yourself
+cut myself
+hang yourself
+neck yourself
+end your life
+=suicide
+
+# Grooming: moving a child into private or real-life contact
+are you alone
+where do you live
+what school do you go to
+your address
+dont tell your parents
+don t tell your parents
+dont tell anyone
+don t tell anyone
+our little secret
+send pics
+send me pics
+send a pic
+send me a pic
+
+# Off-platform contact (scams, grooming)
+=discord
+=telegram
+whatsapp
+snapchat
+=kik
+=wechat
+=skype
+instagram
+=insta
+=tiktok
+facebook
+gmail
+hotmail
+
+# Money and trading (trading is not allowed)
+paypal
+venmo
+cashapp
+cash app
+gift card
+giftcard
+free robux
+=bitcoin
+
+# Drugs
+=cocaine
+=heroin
+=meth
+
+# Chinese: abuse
+傻逼
+傻b
+傻屄
+煞笔
+操你妈
+草你妈
+肏
+艹你妈
+草泥马
+妈逼
+日你妈
+鸡巴
+屌
+婊子
+妓女
+贱人
+去死
+# Chinese: sexual
+强奸
+约炮
+裸聊
+裸照
+色情
+黄网
+做爱
+开房
+援交
+卖淫
+嫖娼
+# Chinese: self-harm
+自杀
+割腕
+# Chinese: off-platform contact and money
+微信
+威信
+薇信
+加v
+vx
+qq
+扣扣
+电报
+抖音号
+快手号
+支付宝
+转账
+# Chinese: drugs and gambling
+毒品
+冰毒
+大麻
+赌博
+博彩
