@@ -140,7 +140,8 @@ export interface AppDeps {
   parcelFriendLimits?: Partial<FriendLimits>;
   /**
    * The friends switch (SEN-C-551, PARCEL_FRIENDS): off unless true. Off leaves the friend routes out, the rooms read no friends
-   * and the report reason offensive_message is refused (400 SCHEMA); the pier, the Travel Post, visits and emotes are unchanged.
+   * and, unless some room has a channel (SEN-C-557), the report reason offensive_message is refused (400 SCHEMA); the pier,
+   * the Travel Post, visits and emotes are unchanged.
    * The social connection (SEN-C-523) carries messages between friends only, so it follows the same switch.
    */
   parcelFriendsOn?: boolean;
@@ -511,8 +512,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     const safetyStore = parcelSafety.store;
-    if (!deps.parcelFriendsOn) parcelSafety.reasons = REPORT_REASONS.filter(r => r !== 'offensive_message');
-    else parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
+    // offensive_message: with friends on (messages), or any room with a channel (SEN-C-557); neither, refused (SEN-C-551)
+    const channels = deps.parcelOnline.rooms.some(r => r.chat) || deps.parcelOnline.farm?.chat === true;
+    if (!deps.parcelFriendsOn && !channels) parcelSafety.reasons = REPORT_REASONS.filter(r => r !== 'offensive_message');
+    if (deps.parcelFriendsOn) parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
       { safety: parcelSafety, now: deps.now, ...(deps.parcelFriendLimits ? { limits: deps.parcelFriendLimits } : {}) });
     // SEN-C-523: messages are between friends only, so the social connection exists only with friends on (SEN-C-551).
     if (parcelFriends) {
@@ -538,6 +541,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ...(social ? { moved: (player: string) => social.moved(player) } : {}),
       // SEN-C-529: the room channel, through the same checks as private messages (the room table opens it per room)
       chat: parcelChat,
+      // SEN-C-557: and the chat terms first, as private messages (C-526)
+      ...(chatTerms ? { terms: chatTerms } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
     registerParcelSafety(app, parcelSafety, accountAuth);

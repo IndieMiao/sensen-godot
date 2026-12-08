@@ -24,6 +24,7 @@ import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, parseParcelOnline, PRESENCE_PATH } from '../../src/parcels/online.js';
 import { MemorySafetyStore, SAFETY_PATHS } from '../../src/parcels/safety.js';
+import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
 import { farmRoomId, MemoryVisitStore, parseFarmRoom, PgVisitStore, VISIT_FARM_FIELDS, VISIT_PATHS } from '../../src/parcels/visits.js';
 import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -427,9 +428,11 @@ describe('房间公共频道（SEN-C-529）：农场拜访这一期不开', () =
     send(c, { t: 'join', outpost: ROOM_A, at: [5, -5], chat: 1 });
     return until(() => c.json.slice(from).find(m => m.t === 'joined' || m.t === 'error'));
   }
+  /** 发一句，等这一句的 say_result。 */
   async function say(c: Client, epoch: number, text: string) {
+    const from = c.json.filter(m => m.t === 'say_result').length;
     send(c, { t: 'say', epoch, text });
-    return until(() => c.json.find(m => m.t === 'say_result'));
+    return until(() => c.json.filter(m => m.t === 'say_result')[from]);
   }
 
   it('正式房间表：农场主和访客 join 写了 chat 也回 chat: false，发言回 CHAT_CLOSED，谁都收不到', async () => {
@@ -452,6 +455,9 @@ describe('房间公共频道（SEN-C-529）：农场拜访这一期不开', () =
     const a = await connect(ann.token), b = await connect(ben.token);
     const ja = await joinChat(a), jb = await joinChat(b);
     expect([ja.chat, jb.chat]).toEqual([true, true]);
+    // 没同意聊天条款（C-526，SEN-C-557）发不出；同意以后照常
+    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: false, code: TERMS_REQUIRED });
+    expect((await call(ben.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
     expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: true });
     expect(await until(() => a.json.find(m => m.t === 'said'))).toMatchObject({ epoch: ja.epoch, id: jb.self, text: 'nice farm' });
   });
