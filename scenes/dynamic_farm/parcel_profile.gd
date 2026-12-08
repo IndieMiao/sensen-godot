@@ -174,7 +174,7 @@ func is_closing() -> bool: return _closing or is_queued_for_deletion()
 ## The profile: the signed-in account's name (`You` without one), the home's card, `Look saved` back from the dressing
 ## room's Done. The farm card goes home: the caller's `pressed` once these pages have closed.
 func open_profile(look_saved := false) -> ParcelProfilePage:
-	var page := ParcelProfilePage.new(profile_view(), _safe_top())
+	var page := ParcelProfilePage.new(profile_view(), _safe_top(), _safe_bottom())
 	page.back_pressed.connect(back)
 	page.settings_pressed.connect(open_settings)
 	page.edit_look_pressed.connect(edit_look)
