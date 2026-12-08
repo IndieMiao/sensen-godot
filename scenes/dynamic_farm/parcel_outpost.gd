@@ -30,6 +30,10 @@ extends "res://scenes/p0/p0_outpost.gd"
 ## they stand (not walking, not seated, no greeting up) opens the ring of four over the head; a key puts its bubble over
 ## the head for 2 s (Wave its clip, the others a hop) and tells the room, whose other players show it over this player's
 ## name. No HUD key is added; alone (no account) only the player sees it.
+## C-530 (SEN-Q-835 R5; SEN-C-515 D-1388 图 4): the room channel's chat bar over the bottom left (parcel_room_chat.gd), as
+## at the pier: the latest lines over a `Message` pill that opens the channel drawer (`Washington Square · Layer n`) in
+## the safety layer's stack; a line said rises over its speaker's head. With the room only, and only for a player the age
+## page lets through.
 
 signal people_pressed
 
@@ -39,6 +43,7 @@ const Entry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
+const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -90,6 +95,8 @@ var _people: RoomOnline.PeoplePill   # the people pill (C-328)
 var _player_tags: RoomOnline.NameTags
 ## C-394: the emote ring and bubbles, over the other players' names.
 var emotes: Emotes.Layer
+## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd).
+var chat: RoomChat
 var _toasts: ToastLayer
 
 func setup(args: Dictionary) -> void:
@@ -154,6 +161,7 @@ func attach_room(o: P0Online) -> void:
 	o.connection_changed.connect(func(_c): _show_people.call_deferred())   # said before the connection clears its roster
 	if emotes != null: emotes.attach(o)
 	_attach_safety(o)
+	_attach_chat(o)
 
 ## SEN-C-330: Block and Report over this room (room_safety.gd): the pill opens its people drawer, a tap on another
 ## player's figure its name card (tap_scene asks it first), Android Back closes its top layer, leaving closes it all.
@@ -171,6 +179,13 @@ func _attach_safety(o: P0Online) -> void:
 ## under the top bar (back, people pill, place chip), as the farm's under its HUD; it stays under the bar if that grows.
 func safety_toast_top() -> float:
 	return _top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5
+
+## C-530: the chat bar on this room, its drawer in the safety layer's stack, up to under the top bar with the keyboard up.
+func _attach_chat(o: P0Online) -> void:
+	if chat == null or safety == null: return
+	chat.safe_bottom = _safe_bottom()
+	chat.top_limit = safety_toast_top()
+	chat.attach(o, safety, ROOM_PLACE, online_client)
 
 func _open_people() -> void:
 	if safety != null and safety.has_method("open_people") and not is_instance_valid(town): safety.call("open_people")
@@ -258,6 +273,7 @@ func _town_closed(t: Control) -> void:
 ## The door, Back or the top bar's back: the room pops itself and the map comes back (AppRouter).
 func leave() -> void:
 	if _leaving: return
+	if chat != null: chat.close()
 	_close_safety()
 	if emotes != null: emotes.close()
 	super.leave()
@@ -267,6 +283,7 @@ func leave() -> void:
 
 ## The room is gone however it went (the door, Back, the map taking over): SEN-C-330's layer closes once.
 func _exit_tree() -> void:
+	if chat != null: chat.close()
 	_close_safety()
 	super._exit_tree()
 
@@ -295,6 +312,7 @@ func suspend() -> void:
 	super.suspend()
 	if _hud: _hud.hide()
 	if emotes != null: emotes.close()
+	if chat != null: chat.close()
 
 func resume() -> void:
 	super.resume()
@@ -333,6 +351,11 @@ func _build_hud() -> void:
 	emotes.self_rig = actor.rig if actor != null else null
 	emotes.emoted.connect(_on_emote)
 	root.add_child(emotes)
+	# C-530: the chat bar and the line bubbles, over the names and emotes, under the bar, greetings and safety layer.
+	chat = RoomChat.new()
+	chat.tags = _player_tags
+	chat.emotes = emotes
+	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
 	_town_root = Control.new()
@@ -408,6 +431,9 @@ func _room_frame(view: Dictionary, dt: float) -> void:
 		if emotes.ring_open and not can_emote(): emotes.close_ring()
 		emotes.visible = not is_instance_valid(town)   # under a greeting, as the names
 		emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
+	if chat != null:
+		chat.visible = not is_instance_valid(town)   # under a greeting, as the names
+		chat.self_head = Emotes.head_of(actor.screen_box(cam))
 
 ## The other players' names over their heads (parcel_room_online.gd NameTags); down under a greeting, as the prompts.
 func player_tag(id: int) -> Control: return _player_tags.tag(id) if _player_tags != null else null

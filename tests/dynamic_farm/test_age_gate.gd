@@ -50,8 +50,10 @@ func _run() -> void:
 	AgeGate.record_path = record
 	_fresh()
 	verify(AgeGate.RECORD == "user://dynamic_farm_age.json", "kept in its own file on this phone")
-	# Off by default (the first batch): nobody is asked, chat and voice are not held back, the map goes straight on.
-	verify(not AgeGate.DEFAULT_ON and not AgeGate.enabled(), "off by default (sensen/dynamic_farm/age_gate)")
+	# On by default since the room channel (C-530, SEN-Q-835 D4: the second batch switches it on with the channel).
+	verify(AgeGate.DEFAULT_ON and AgeGate.enabled(), "on by default (sensen/dynamic_farm/age_gate, C-530)")
+	# Off (a package that sets it false): nobody is asked, chat and voice are not held back, the map goes straight on.
+	ProjectSettings.set_setting(AgeGate.SETTING, false)
 	verify(not AgeGate.needs_asking() and not AgeGate.answered(), "off: a new install is not asked")
 	verify(AgeGate.chat_allowed() and AgeGate.voice_allowed(), "off: chat and voice open")
 	var off_page := MapPage.new(); root.add_child(off_page); await process_frame
@@ -158,7 +160,7 @@ func _run() -> void:
 	ProjectSettings.set_setting(AgeGate.SETTING, false)
 	verify(not AgeGate.needs_asking(), "switched off: not asked")
 	ProjectSettings.set_setting(AgeGate.SETTING, null)
-	verify(not AgeGate.needs_asking() and AgeGate.chat_allowed(), "the setting cleared: off again (the default)")
+	verify(AgeGate.enabled(), "the setting cleared: on again (the default since C-530)")
 	# A record that cannot be read is no answer: asked again once on.
 	ProjectSettings.set_setting(AgeGate.SETTING, true)
 	f = FileAccess.open(record, FileAccess.WRITE); f.store_string("{\"age_ok\": \"yes\"}"); f = null

@@ -5,8 +5,9 @@ extends RefCounted
 ##   block(peer)          → true when the server keeps the Block (the two then leave each other's room view)
 ##   unblock(handle)      → true when lifted
 ##   blocked_list()       → [{handle, name}] in the server's order (name "" when the person has none), null when unread
-##   report(peer, reason) → "sent" | "already" (this person within 24 h) | "limit" (the day's reports are used up, the
-##                          server's 429 REPORT_LIMIT) | "failed" (network, refused)
+##   report(peer, reason, messages?) → "sent" | "already" (this person within 24 h) | "limit" (the day's reports are used
+##                          up, the server's 429 REPORT_LIMIT) | "failed" (network, refused). `messages` (C-530): the
+##                          channel lines' ids (`said.msg`) to attach; the server takes only this layer's, the two's.
 
 ## The fixed reasons (C-327#33; P0 q(315) without voice, `Offensive name` for `Offensive name or bio`): the server's ids
 ## and the drawer's lines, in the drawer's order. No free text is ever sent.
@@ -14,6 +15,17 @@ const REASONS := [
 	{"id": "offensive_name", "text": "Offensive name"},
 	{"id": "harassment", "text": "Harassment"},
 	{"id": "cheating", "text": "Cheating or bots"},
+	{"id": "other", "text": "Something else"},
+]
+## C-530 (SEN-C-515 D-1388 5A): a report from the chat has one more reason, `Offensive chat` (the server's
+## offensive_message, C-521), in the figure's order. With the server's friends switch off (PARCEL_FRIENDS, SEN-C-551) it
+## does not take offensive_message (400 SCHEMA): the report goes again as harassment, which carries the lines too
+## (docs/plans/C-529.md).
+const CHAT_REASONS := [
+	{"id": "harassment", "text": "Harassment"},
+	{"id": "offensive_message", "text": "Offensive chat"},
+	{"id": "cheating", "text": "Cheating or bots"},
+	{"id": "offensive_name", "text": "Offensive name"},
 	{"id": "other", "text": "Something else"},
 ]
 const BASE := "/parcels/online"
@@ -40,9 +52,14 @@ func blocked_list() -> Variant:
 		out.append({"handle": str(row.handle), "name": str(row.name) if row.get("name") is String else ""})
 	return out
 
-func report(peer: int, reason: String) -> String:
-	if not REASONS.any(func(r): return r.id == reason): return "failed"
-	var r := await _call("POST", BASE + "/report", {"peer": peer, "reason": reason})
+func report(peer: int, reason: String, messages: Array = []) -> String:
+	if not CHAT_REASONS.any(func(r): return r.id == reason): return "failed"
+	var body := {"peer": peer, "reason": reason}
+	if not messages.is_empty(): body["messages"] = messages.duplicate()
+	var r := await _call("POST", BASE + "/report", body)
+	if not r.ok and reason == "offensive_message" and r.json.get("code") == "SCHEMA":
+		body["reason"] = "harassment"
+		r = await _call("POST", BASE + "/report", body)
 	if not r.ok: return "limit" if r.json.get("code") == "REPORT_LIMIT" else "failed"
 	return "already" if r.json.get("already") == true else "sent"
 
