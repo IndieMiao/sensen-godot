@@ -23,6 +23,7 @@ import { parcelIdleDaysFromEnv, scheduleIdleReclaim } from './parcels/reclaim.js
 import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zone.js';
 import { loadParcelDatasets, ParcelGeometrySource } from './parcels/geometry.js';
 import { loadYardRecipe } from './parcels/yard.js';
+import { WardrobeCatalog } from './parcels/wardrobe.js';
 import { signupClosedFromEnv } from './accounts/routes.js';
 import { anonymousSignupLimitsFromEnv, guestAccountsClosedFromEnv } from './http/signup_limits.js';
 import { accountLimitsFromEnv } from './accounts/limits.js';
@@ -84,6 +85,11 @@ parcelGeometry.warm();
 // C-354: the server lays out each yard's own props from that geometry (dynamic_farm_yard.json: the client's recipe and
 // model sizes); the file must parse, or the server does not start.
 const parcelYardRecipe = loadYardRecipe(CONTENT_DIR);
+// SEN-C-507: the parts a player may wear (assets/avatar) and the parts on sale (dynamic_farm.json wardrobe.prices): each part
+// on sale must be a wearable pack part (the builtin ones are free), or the server does not start.
+const parcelWardrobe = WardrobeCatalog.load(path.join(ROOT, 'assets', 'avatar'));
+parcelWardrobe.check(parcelRules.wardrobe);
+console.log(`wardrobe builtin=${parcelWardrobe.builtin.size} on_sale=${Object.keys(parcelRules.wardrobe?.prices ?? {}).length}`);
 
 // C-326: the dynamic farm rooms' table (dynamic_farm.json `online`) must parse, or the server does not start.
 const parcelOnline = parcelOnlineOn ? loadParcelOnline(CONTENT_DIR) : undefined;
@@ -185,7 +191,7 @@ const app = await buildApp({
   // Install-and-play (C-100): PARCEL_GUEST_WRITES=1 lets guests claim, enter and save their own parcel only. Off unless set.
   // Starter zone (C-130): while on, players without a parcel may only claim inside it; PARCEL_STARTER_ZONE=0/1 overrides the file.
   parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), guestWrites: parcelGuestWrites,
-    starterZones, geometry: parcelGeometry, yardRecipe: parcelYardRecipe },
+    starterZones, geometry: parcelGeometry, yardRecipe: parcelYardRecipe, wardrobe: parcelWardrobe },
   analytics,
   // Dynamic farm rooms (C-326): the pier and the Travel Post on /v1/parcels/online; PARCEL_ONLINE=0 leaves them out.
   parcelOnline,

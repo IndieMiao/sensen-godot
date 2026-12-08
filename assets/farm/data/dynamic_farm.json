@@ -502,6 +502,9 @@
     }
   },
   "seed_aid": { "item": "seed_carrot", "amount": 3 },
+  "wardrobe": {
+    "prices": {}
+  },
   "requests": {
     "slots": 2,
     "done_refill_seconds": 0,

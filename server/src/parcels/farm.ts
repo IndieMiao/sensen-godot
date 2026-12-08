@@ -92,6 +92,10 @@
  * （idle 记每格从什么时候空着：开垦、收获时记下，播种时去掉）。clear_wild 清掉一格刷出来的东西，体力和掉落按它的清理类别
  * （C-290 的 economy.clear_drops），不占 cleared_drops 的次数。建筑、开垦不能压刷出来的东西（CELL_OCCUPIED）。
  * yard、wild、regrow、idle 都是在 v1 上追加的可选字段：旧存档没有时按没刷过读；换数据集时 yard、wild、idle 清空。
+ *
+ * 装扮部件（SEN-C-507，规则 SEN-C-497#4，见 wardrobe.ts）：buy 的 item 是 wardrobe.prices 里的部件时按部件买（一次一件，
+ * 记进 parts_bought，不进背包）；save_outfit 存穿搭（outfit），每件都要已拥有（内置的默认拥有）。都不花体力。
+ * parts_bought、outfit 是在 v1 上追加的可选字段：没买过、没存过的存档没有；换数据集不动。
  */
 import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -102,6 +106,8 @@ import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaComman
 import { buildingMax, clearDropOf, gatherSourceOf, HOME_BUILDING, MAX_BUILDINGS, nextFarmLevel, ownCells, seedLevel, type Cutout, type ParcelRules } from './rules.js';
 import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildClearOf, type RegrowState, type WildState, type YardMap } from './regrow.js';
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
+import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
+import type { Appearance } from '../p0/online/appearance.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -205,6 +211,10 @@ export interface ParcelFarmState {
   regrow?: RegrowState;
   /** C-307：空着的耕地从什么时候空着（服务端时间）。 */
   idle?: Record<string, number>;
+  /** SEN-C-507：用金币买过的装扮部件 → 买的服务端时间；内置部件默认拥有，不记在这里。没买过的存档没有这一项。 */
+  parts_bought?: Record<string, number>;
+  /** SEN-C-507：服务端存的穿搭（联机同一种格式），保存时每件都已拥有；没存过的存档没有这一项。 */
+  outfit?: Appearance;
 }
 
 export type FarmCommand =
@@ -247,6 +257,8 @@ export type FarmCommand =
   | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
   /** C-229：把编号为 building 的建筑收回成蓝图。 */
   | { type: 'store_building'; building: number }
+  /** SEN-C-507：保存穿搭；每件都要认得、已拥有（wardrobe.ts outfitRefusal）。 */
+  | { type: 'save_outfit'; appearance: Appearance }
   /** C-224：小屋厨房的开锅、上报小游戏输入、出锅、吃菜（kitchen.ts）。 */
   | KitchenCommand
   /** C-232：码头钓鱼（fishing.ts）。 */
@@ -278,6 +290,11 @@ export interface FarmContext {
    * 杂物（SPATIAL_COMMANDS）一律 DATASET_RETIRED，其它命令照旧，存档不动。当前客户端进农场时已按 Q-168 换到新数据集。
    */
   retired?: boolean;
+  /**
+   * SEN-C-507：玩家能穿的部件（wardrobe.ts，assets/avatar）。save_outfit 按它核部件和拥有；没有（没接部件目录的测试）时
+   * save_outfit 一律 WARDROBE_UNAVAILABLE。买部件只看规则 wardrobe.prices，不用它。
+   */
+  wardrobe?: WardrobeCatalog;
 }
 
 /** 需要地块几何的命令（C-37；C-354 加清院子杂物）：路由只为这些命令去取几何。 */
@@ -331,6 +348,13 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   }
   // C-307：有就按 regrow.ts 的形状读，不成形的丢掉；没有就不补。
   regrowFieldsOf(s);
+  // SEN-C-507：有就按 wardrobe.ts 的形状读，不成形的条目、穿搭丢掉；没有就不补。
+  if (s.parts_bought !== undefined) s.parts_bought = partsBoughtOf(s.parts_bought);
+  if (s.outfit !== undefined) {
+    const outfit = parseOutfit(s.outfit);
+    if (outfit) s.outfit = outfit;
+    else delete s.outfit;
+  }
   return s;
 }
 
@@ -566,6 +590,12 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (!Number.isInteger(c.request) || (c.request as number) < 1 || (c.request as number) > MAX_ID) return null;
         out.push({ type: c.type, request: c.request as number });
         break;
+      case 'save_outfit': {
+        const appearance = parseOutfit(c.appearance);
+        if (!appearance) return null;
+        out.push({ type: 'save_outfit', appearance });
+        break;
+      }
       default: {
         // C-224：厨房命令；C-232：钓鱼命令；SEN-C-437：披萨店命令（形状检查在 kitchen.ts / fishing.ts / pizza.ts）。
         const k = parseKitchenCommand(c) ?? parseFishingCommand(c) ?? parsePizzaCommand(c);
@@ -894,6 +924,16 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'buy': {
+        // SEN-C-507：在售的装扮部件（wardrobe.prices）。一次一件；已拥有的（含内置）不能再买；金币按配置单价扣，记进 parts_bought。
+        const partCost = partPrice(rules.wardrobe, c.item);
+        if (partCost !== undefined) {
+          if (c.count !== 1) return fail('BAD_COUNT', { item: c.item, max: 1 });
+          if (ctx?.wardrobe?.builtin.has(c.item) || Object.hasOwn(s.parts_bought ?? {}, c.item)) return fail('PART_OWNED', { item: c.item });
+          if (s.coins < partCost) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: partCost });
+          s.coins -= partCost;
+          s.parts_bought = { ...s.parts_bought, [c.item]: now };
+          break;
+        }
         // 单价只看服务端配置；请求里的价格在 parseFarmCommands 已丢掉。
         const price = Object.hasOwn(eco.buy_prices, c.item) ? eco.buy_prices[c.item] : undefined;
         if (price === undefined) return fail('NOT_FOR_SALE', { item: c.item });
@@ -1051,6 +1091,14 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // SEN-C-437：在北滩披萨店里（客户端限定，同厨房不查站位）；订单、判分、奖励由服务端定（pizza.ts）。SEN-C-478：开店一组 5 位。
         const refusal = pizzaCommand(rules, s, c, now, ctx?.parcel_id ?? '', fail, MAX_COINS, ctx?.pizza_seed);
         if (refusal) return refusal;
+        break;
+      }
+      case 'save_outfit': {
+        // SEN-C-507：每件都要认得、已拥有（同一批前面刚买的也算）。
+        if (!ctx?.wardrobe) return fail('WARDROBE_UNAVAILABLE');
+        const refusal = outfitRefusal(ctx.wardrobe, s.parts_bought, c.appearance);
+        if (refusal) return fail(refusal.code, refusal.detail);
+        s.outfit = structuredClone(c.appearance);
         break;
       }
       case 'claim_seed_aid': {
