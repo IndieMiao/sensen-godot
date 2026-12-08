@@ -10,6 +10,33 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 农场拜访（SEN-C-390 服务端，SEN-C-391 访客一侧、SEN-C-392 农场主一侧）和固定表情（SEN-C-394）的改动由 SEN-C-395 写入：“Your farm／你的农场”加拜访设置一条，“In shared places／在共享场景里”加农场房间、表情和不记拜访，以及其他玩家能看到、怎么用、保留多久、删除账号四处。拜访对外上线前，要先按本文件重新发布页面。
 
+好友、私聊和房间聊天（需求 SEN-C-513，方案 `docs/plans/C-514.md` 第 4.1 节）的改动由 SEN-C-527 写入：新加“Friends and private messages／好友和私聊”“Room chat／房间聊天”“Keeping chat safe／聊天安全”三段；“Your account／你的账号”加同意条款一条；“Blocking and reporting／屏蔽和举报”改举报带原文；以及其他玩家能看到、怎么用、保留多久、删除账号、儿童五处。同时新写了使用条款 `docs/legal/dynamic-farm-terms.md`。
+
+- 依据：服务端卡 SEN-C-521（聊天安全）、SEN-C-522（好友）、SEN-C-523（社交连接和私聊）、SEN-C-529（房间频道），客户端卡 SEN-C-526（同意条款）、SEN-C-531（年龄页），写本文件时都还没合并，正文按 C-514 方案和各卡卡面写。各卡合并后按下面对照表逐行核对，有出入就改本文件。
+- 保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写（D1～D4）。**写本文件时 SEN-Q-835 还没答**；结论和推荐不同时改的句子见下面“随 SEN-Q-835 改的句子”。
+- 分两批上线（C-514 第六节）：第一批好友和私聊，第二批房间聊天和年龄页。正文按两批都上线后的样子写。第一批上线时重新发布的页面，删去下面“第二批才有的句子”；第二批上线前再按全文发布一次。两批一起上线就不用删。好友、私聊上线前，要先按本文件重新发布页面。
+
+### 随 SEN-Q-835 改的句子
+
+| 拍板点 | 推荐（本文件按这个写） | 选了退路时怎么改 |
+|---|---|---|
+| D1 好友看到你在哪 | 好友看得到在不在线、所在地点（码头、Washington Square、自己的农场、在拜访）、最后在线时间；陌生人看不到；没有开关 | “What other players see”第二段的 “and, while you're online, where you are in the game: …” 删掉，只写在不在线和最后在线时间；“Friends and private messages” 第四条的 “and where you are in the game” 同删；中文对应两处同改 |
+| D2 私聊保留期 | 30 天 | 改 “Friends and private messages” 和 “How long we keep it” 里的 30（中文两处同改），使用条款第 8 节同改 |
+| D3 自动禁言 | 24 小时内 3 个不同的人举报，自动禁言 24 小时，之后有人复核 | 删 “Keeping chat safe” 的 “If several different players report someone …” 一条（中文“24 小时内有几位不同的玩家……”一条），使用条款第 7 节同删 |
+| D4 年龄 | 第一批不加年龄门，维持“不适合 13 岁以下”；第二批上线前加首次打开年龄页，满 14 岁才能聊天 | 第一批就加年龄页时，“Children”第二段改成第一批就发布（从“第二批才有的句子”里拿掉）；所有者定别的年龄时改 14 |
+
+### 第二批才有的句子
+
+第一批上线时发布的页面删去下面这些（英文、中文同删），其余照发：
+
+| 位置 | 英文 | 中文 |
+|---|---|---|
+| What we collect › Room chat | 整段（小标题和两条） | 我们收集什么 › 房间聊天：整段（小标题和两条） |
+| What we collect › Keeping chat safe 第一条 | “ or room chat message” | “和房间聊天” |
+| What other players see 第三段末 | “ They see what you say in room chat.” | “，还有你在房间聊天里说的话” |
+| How we use it | “To pass on what you say in room chat” 一条 | “转发你在房间聊天里说的话” 一条 |
+| Children 第二段 | 整段 | 整段 |
+
 ## 页面托管方案
 
 - 地址：`https://gensen.app/privacy-dynamic-farm`。和 P0 的 Gensen App 两份政策（`/privacy`、`/privacy-android`）放在同一个站点，同一个开发者名下；Play Console 的“隐私权政策网址”也填这个地址。
@@ -33,6 +60,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - Your email address and password, if you sign up with email. We store your password only in a form that can't be turned back into it.
 - If you sign in with Google: your Google account ID, your email address, and your first name as your starting nickname.
 - Your nickname, and your gender and birthday if you add them. We don't save a birthday if you're under 13.
+- When you agreed to our Terms of Service, and to which version.
 
 **Your farm**
 
@@ -57,10 +85,30 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - We don't keep a record of whose farms you visit or who visits yours.
 - Where you are in these places means your character's position in the game, not your phone's location.
 
+**Friends and private messages**
+
+- Your friends, the friend requests you send and receive, and when. After a player declines your request, we keep a note of it for 7 days, so you can't ask them again during that time.
+- The private messages you send and receive: who sent each one, who it was to, what it says and when. We keep each message for 30 days, then delete it.
+- Which messages you've read, so we can show you what's new.
+- Whether you're online, and where you are in the game. We keep this only in memory while you're connected, and store when you were last online.
+
+**Room chat**
+
+- When you chat at the pier or at Washington Square, we pass what you write to the players in the same room and layer who can see you.
+- We don't store room chat. We keep the last 10 minutes of each layer's chat in memory, only so it can be added to a report. It's gone when everyone leaves or our server restarts.
+
+**Keeping chat safe**
+
+- Before a private message or room chat message is sent, we check it automatically. A message with words on our block list, a link, an email address or a long number isn't sent, and we don't store it.
+- We count how fast you send messages, in memory only, to stop spam.
+- If you're muted, we store that you're muted, until when and why.
+- If several different players report someone for harassment or offensive messages within 24 hours, that player is muted for 24 hours, and a person reviews the reports.
+
 **Blocking and reporting**
 
 - When you block a player, we store who you blocked and when.
 - When you report a player, we store who made the report, who it's about, the reason you picked, the place and when, and that player's nickname at the time. You pick the reason from a list; you can't write a message.
+- When you report a player for something they wrote, we also store up to 5 recent messages written by you or that player, taken from our own records. We don't store other players' messages with the report.
 
 Your outfit itself is saved only on your phone. In shared places it's passed to other players but not stored. The game doesn't use your phone's location.
 
@@ -68,13 +116,15 @@ Your outfit itself is saved only on your phone. In shared places it's passed to 
 
 Other players see your nickname on the plot you claimed. When you play with other players, they also see your profile picture.
 
-In shared places, players in the same room see your character in your outfit with your nickname over it. They see it walk, sit and fish, including what you catch, and see the emotes you use.
+Your friends see whether you're online and, while you're online, where you are in the game: at the pier, at Washington Square, on your farm, or visiting a farm (but not whose). When you're offline, they see when you were last online. Players who aren't your friends don't see any of this. Only your friends can send you private messages.
+
+In shared places, players in the same room see your character in your outfit with your nickname over it. They see it walk, sit and fish, including what you catch, and see the emotes you use. They see what you say in room chat.
 
 Other players can visit your farm. Visitors see your farm as it is now: your buildings and animals, fields and crops, items lying on the ground, your yard, your farm level and your nickname. They can walk around and look, but can't change anything on your farm. They can't see your bag, coins, energy, requests, kitchen or fishing.
 
 Farm visits is on unless you turn it off. To turn it off, go to Settings › Privacy and switch off Farm visits. Anyone visiting your farm is then sent back to the map, and no one can visit until you turn it back on.
 
-If you block a player, or they block you, neither of you sees the other in any room, and neither of you can visit the other's farm. A visit going on at the time ends. They aren't told. Reports are private: the player you report isn't told who reported them.
+If you block a player, or they block you, neither of you sees the other in any room, and neither of you can visit the other's farm. A visit going on at the time ends. You stop being friends, and your private messages with each other are hidden from both of you. They aren't told. Reports are private: the player you report isn't told who reported them.
 
 ## How we use it
 
@@ -84,7 +134,9 @@ If you block a player, or they block you, neither of you sees the other in any r
 - To show your profile picture on your phones and to players you play with
 - To show you to other players in shared places, and hide you from players you've blocked
 - To let other players visit your farm while Farm visits is on
-- To review reports and protect players from abuse
+- To let you add friends, show your friends whether you're online, and deliver your private messages
+- To pass on what you say in room chat
+- To review reports, check messages, stop spam and mute players who break the rules, to protect players from abuse
 - For product analytics, described below
 
 We don't sell your data or use it for ads.
@@ -117,17 +169,21 @@ When you delete your account, we ask Mixpanel to delete this data. Mixpanel comp
 
 We keep your account, farm and Farm visits setting until you delete your account. We keep only your latest profile picture, and delete it when you delete your account. Email codes stop working after 10 minutes.
 
-We keep a block until you unblock the player or one of you deletes their account. We keep each report for 365 days, then delete it.
+We keep a block until you unblock the player or one of you deletes their account. We keep each report, with any messages stored with it, for 365 days, then delete it.
+
+We keep each private message for 30 days, then delete it, even if you've removed that friend or blocked the player before then. We keep a friendship until one of you removes or blocks the other, or deletes their account. We keep a friend request until it's accepted, declined or cancelled, or for 30 days. We keep a mute until it ends. We keep your agreement to our Terms of Service until you delete your account.
 
 Our encrypted backups can keep deleted data until those backups are deleted. After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.
 
 ## Delete your account
 
-Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you.
+Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you. It also deletes your friends and friend requests, all private messages between you and other players, any mute, and your agreement to our Terms of Service.
 
 ## Children
 
 Gensen isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
+
+When you first open Gensen, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year.
 
 ## Contact us
 
@@ -152,6 +208,7 @@ When we change this policy, we update it here and change the date above.
 - 用邮箱注册时：你的邮箱地址和密码。密码只以无法还原的形式保存。
 - 用 Google 登录时：你的 Google 账号编号、邮箱地址，以及作为初始昵称的名字。
 - 你的昵称，以及你选填的性别和生日。未满 13 岁的生日不保存。
+- 你同意使用条款的时间，以及同意的是哪一版。
 
 **你的农场**
 
@@ -176,10 +233,30 @@ When we change this policy, we update it here and change the date above.
 - 我们不记录你拜访过谁的农场，也不记录谁拜访过你的农场。
 - 这里的位置是游戏里角色的位置，不是你手机的位置。
 
+**好友和私聊**
+
+- 你的好友、你发出和收到的好友申请，以及时间。对方拒绝你的申请后，我们记下这件事，保留 7 天，这 7 天里你不能再向对方申请。
+- 你发出和收到的私聊：每条是谁发的、发给谁、内容和时间。每条消息保留 30 天，到期删除。
+- 你读到了哪一条，用来告诉你有哪些新消息。
+- 你在不在线、在游戏里的哪个地方。这些只在你连着时放在内存里；我们保存你最后在线的时间。
+
+**房间聊天**
+
+- 你在码头或驿站（Washington Square）聊天时，我们把你写的话转给同一房间、同一层里看得见你的玩家。
+- 我们不保存房间聊天。每一层最近 10 分钟的聊天只放在内存里，只用来附进举报；所有人离开或服务器重启后就没了。
+
+**聊天安全**
+
+- 私聊和房间聊天的消息发出前，我们会自动检查。含屏蔽词、链接、邮箱地址或长串数字的消息不会发出，我们也不保存它。
+- 我们只在内存里统计你发消息的速度，用来防止刷屏。
+- 你被禁言时，我们保存你被禁言、到什么时候、原因。
+- 24 小时内有几位不同的玩家以骚扰或不当消息举报同一位玩家，这位玩家会被禁言 24 小时，并由人复核这些举报。
+
 **屏蔽和举报**
 
 - 你屏蔽一位玩家时，我们保存你屏蔽了谁、什么时候屏蔽的。
 - 你举报一位玩家时，我们保存举报人、被举报人、你选的理由、地点和时间，以及对方当时的昵称。理由只能从列表里选，不能写留言。
+- 因为对方写的内容举报时，我们还会从自己的记录里取出你和对方最近写的最多 5 条消息，和举报一起保存。其他玩家的消息不会存进举报。
 
 装扮本身只存在你的手机上。在共享场景里，装扮会转给其他玩家，但不保存。游戏不使用你手机的位置。
 
@@ -187,13 +264,15 @@ When we change this policy, we update it here and change the date above.
 
 其他玩家能在你认领的地块上看到你的昵称。你和其他玩家一起玩时，他们也能看到你的头像。
 
-在共享场景里，同一房间的玩家能看到你穿着装扮的角色和头顶的昵称，看到它走动、坐下和钓鱼，包括你钓到了什么，也能看到你发的表情。
+你的好友能看到你在不在线；在线时还能看到你在游戏里的哪个地方：码头、Washington Square、自己的农场，或在拜访别人的农场（不显示是谁的）。你离线时，他们能看到你最后在线的时间。不是好友的玩家什么都看不到。只有好友能给你发私聊。
+
+在共享场景里，同一房间的玩家能看到你穿着装扮的角色和头顶的昵称，看到它走动、坐下和钓鱼，包括你钓到了什么，也能看到你发的表情，还有你在房间聊天里说的话。
 
 其他玩家可以来拜访你的农场。访客看到的是你农场现在的样子：建筑和动物、田和作物、地上的物品、院子、农场等级和你的昵称。访客只能走动和观看，不能改动你农场里的任何东西，也看不到你的背包、金币、体力、委托、厨房和钓鱼。
 
 “Farm visits”默认打开，除非你关掉。要关掉，到设置 › Privacy 关掉“Farm visits”。关掉后，正在拜访的人会被送回地图，在你重新打开之前，谁都不能来拜访。
 
-你屏蔽了一位玩家，或对方屏蔽了你，你们在任何房间里都互相看不见，也不能拜访对方的农场，正在进行的拜访会结束。对方不会收到通知。举报是保密的：被举报的玩家不会知道是谁举报的。
+你屏蔽了一位玩家，或对方屏蔽了你，你们在任何房间里都互相看不见，也不能拜访对方的农场，正在进行的拜访会结束。你们不再是好友，你们之间的私聊对两人都不再显示。对方不会收到通知。举报是保密的：被举报的玩家不会知道是谁举报的。
 
 ## 我们怎么用
 
@@ -203,7 +282,9 @@ When we change this policy, we update it here and change the date above.
 - 在你的手机上和一起玩的玩家那里显示你的头像
 - 在共享场景里让其他玩家看到你，并对你屏蔽的玩家隐藏你
 - 在“Farm visits”打开时让其他玩家拜访你的农场
-- 查看举报，保护玩家不受骚扰和滥用
+- 让你加好友，告诉好友你在不在线，传送你的私聊
+- 转发你在房间聊天里说的话
+- 查看举报、检查消息、防止刷屏、禁言违反规则的玩家，保护玩家不受骚扰和滥用
 - 产品分析，见下文
 
 我们不出售你的数据，也不用于广告。
@@ -236,17 +317,21 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 你的账号、农场和“Farm visits”设置保留到你删除账号为止。头像只保留最新的一张，删除账号时一起删掉。邮件验证码 10 分钟后失效。
 
-屏蔽记录保留到你解除屏蔽，或你们其中一人删除账号为止。每条举报保留 365 天，到期删除。
+屏蔽记录保留到你解除屏蔽，或你们其中一人删除账号为止。每条举报（连同和它一起保存的消息）保留 365 天，到期删除。
+
+每条私聊保留 30 天，到期删除；在这之前删了好友或屏蔽了对方，也一样保留到 30 天。好友关系保留到你们其中一人删除或屏蔽对方，或删除账号为止。好友申请保留到被同意、拒绝或撤回，最长 30 天。禁言记录保留到禁言结束。你同意使用条款的记录保留到你删除账号为止。
 
 加密备份里可能留有已删除的数据，直到这些备份被删除。你删除账号后，我们保留一条删除记录：账号内部编号、邮箱地址的编码形式和删除时间。
 
 ## 删除账号
 
-在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。
+在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。你的好友和好友申请、你和其他玩家之间的全部私聊、禁言记录，以及你同意使用条款的记录也一并删掉。
 
 ## 儿童
 
 Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
+
+你第一次打开 Gensen 时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。
 
 ## 联系我们
 
@@ -295,6 +380,15 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | 删除账号 | 网页 `GET/POST /v1/account/delete`（邮箱验证码确认）；删除 `users` 行，级联删除 `user_identities`、`login_networks`、`players`→`tokens`、`parcel_claims`、`parcel_reclaims`、联机行，再删 `email_codes`，最后请求 Mixpanel 删除（`routes.ts` 的 `deleteUserEverywhere`、`pg_store.ts` 的 `deleteUser`）。头像随删号删除由 SEN-C-322 实现，合入后补出处。屏蔽和举报（SEN-C-330）：`parcel_blocks` 两列、`parcel_reports` 的 `reporter_id`、`target_id` 都 `REFERENCES players(id) ON DELETE CASCADE`，删号时它屏蔽的、屏蔽它的、它提交的和针对它的举报一并删除；删号同时断开它所有的房间连接（`docs/plans/C-326.md`）。拜访开关（SEN-C-390）：`parcel_visit_settings.player_id` 同样 `ON DELETE CASCADE`；删号时它农场里的访客被送走（`visits.ts` 的 `forget`，`docs/plans/C-390.md`“删号”） |
 | 13 岁以下 | 生日不足 13 岁拒绝保存（`profile.ts`）；生日选填，不做年龄验证 |
 | 联系邮箱 | `P0Legal.SUPPORT_EMAIL`（所有者 11-12 指定的地址） |
+| 同意使用条款：时间和版本 | SEN-C-527 起下面这些行写的是方案和待合并的卡，合并后逐行核对。SEN-C-526：第一次打开好友面板、私聊或频道输入框时同意，服务端记同意时间和条款版本（版本号见 `docs/legal/dynamic-farm-terms.md`“条款版本”），随账号级联删除；表名、列名 C-526 合入后补 |
+| 好友、申请、被拒后 7 天、申请最长 30 天 | SEN-C-522：按 C-514 第 2.1 节，`parcel_friend_requests`（`from_id`、`to_id`、`created_at`，30 天没处理自动删）、`parcel_friends`（`player_id`、`friend_id`、`created_at`，一对好友存两行）、`parcel_friend_declines`（`from_id`、`to_id`、`until`，7 天），都 `REFERENCES players(id) ON DELETE CASCADE`；屏蔽时同一事务删掉两人的好友、申请和拒绝记录，被屏蔽的人发来的申请不存。7 天、30 天是可配默认值，C-522 合入后按实际默认值核对 |
+| 私聊：谁发、发给谁、内容、时间，30 天；读到哪一条；删好友或屏蔽后隐藏但保留到期 | SEN-C-523：按 C-514 第 2.2 节，`parcel_dms`（`id`、`from_id`、`to_id`、`body`、`created_at`）、`parcel_dm_reads`（`player_id`、`peer_id`、`last_read_id`、`hidden_before_id`）；`PARCEL_DM_RETENTION_DAYS` 默认 30（SEN-Q-835 D2），每小时清一次；删好友、屏蔽后按 `hidden_before_id` 对两人隐藏，行留到到期，供查后来的举报；任一方删号，两人之间的消息级联删除 |
+| 在线和所在地点只在内存，保存最后在线时间；只有好友看得到 | SEN-C-523：社交连接 `/v1/parcels/social` 连着就算在线；地点从房间服务查（码头、驿站、自家农场；在别人农场里只写在拜访，不写是谁的），只推给好友（SEN-Q-835 D1）；最后在线时间 C-514 推荐在 `players` 加一列，C-523 合入后补列名 |
+| 房间聊天：同房同层看得见你的人收到；不存库；每层内存 10 分钟 | SEN-C-529：房间连接上的 `say` / `said`，复用 `seenBy`（屏蔽的人收不到），只发给 join 时声明 `chat` 的客户端；每层在内存里留最近 10 分钟、最多 100 条，只供举报取原文。农场拜访房间这一期不开频道（PM 在 SEN-C-515#14 定），所以正文只写码头和驿站 |
+| 消息发出前自动检查，被拦的不保存；限流只在内存 | SEN-C-521：`server/src/parcels/chat_filter.ts` 加聊天词表，命中整句不发；链接、邮箱、连续 7 位以上数字也拦（可配，默认开；关掉时删正文里这几个词）。**C-521 要做到被拦的消息不写库、不写日志**，做不到就改正文“we don't store it”。限流计数在进程内存 |
+| 禁言：被禁言、到什么时候、原因；保留到结束；自动禁言 | SEN-C-521：`parcel_chat_mutes`（`player_id`、`until`、`reason`、`created_at`、`created_by`），运维命令 `ops.sh chat mute` / `unmute` / `list`；自动禁言按 SEN-Q-835 D3。正文写“保留到禁言结束”，C-521 要在到期后删行；不删的话改正文 |
+| 举报带原文：最多 5 条，只有举报人和被举报人写的 | SEN-C-521：`parcel_reports` 加理由“不当消息”和 `context jsonb`，原文由服务端从自己的记录取，不收客户端传来的文字：私聊取这一会话最近 5 条（两边的）；房间聊天取这一层内存里被举报人最近 10 分钟的发言，最多 5 条；不附同层其他人的话。随举报 365 天删除，随删号级联删除 |
+| 首次打开问出生年，未满 14 岁不能聊天，只存是否达到 | SEN-C-531（第二批前提，SEN-Q-835 D4）：照 P0 `scenes/p0/account/p0_acc_age.gd`，只存过或没过，不存年份。存在手机上还是服务端，C-531 合入后核；存在服务端的话，“What we collect › Your account”加一条 |
 
 ## 核对时发现的问题（不在本卡改）
 
@@ -314,3 +408,8 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 - 拜访和表情（SEN-C-395）：“We don't keep a record of whose farms you visit”说的是拜访本身不留记录。在农场房间里举报时，举报记录的地点是这个农场的房间编号（含地块编号），这已在“Blocking and reporting”的“the place”里写明，不另写。
 - 拜访和表情（SEN-C-395）：Play 审核说明（`docs/legal/play-review-access.md`）还是单人流程，审核员要看拜访得有两个账号，按 SEN-C-305 第 4.4 节在拜访上线那一版的审核说明里一起改，不在本卡。
 - 多人（SEN-C-331）：举报怎么处理（重置昵称、停用账号）还没有工具，由所有者执行（SEN-C-299#9 第 2 题），政策只写“查看举报，保护玩家”，不承诺具体处理方式。
+- 好友和聊天（SEN-C-527）：保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写，写本文件时还没答；结论不同就按开头“随 SEN-Q-835 改的句子”改，使用条款同步改。
+- 好友和聊天（SEN-C-527）：自动禁言写了“a person reviews the reports”。现在举报没有人值班，靠所有者导出看（C-330“没做的”）；上线后举报多了，要另定谁来复核。
+- 好友和聊天（SEN-C-527）：同一人对同一对象 24 小时只能举报一次（SEN-C-330）。同一个人先在房间聊天、再在私聊里骚扰时，第二次举报存不下新的原文（C-514 审核建议 2，交给 SEN-C-521）。正文只写“最多 5 条”，不受影响。
+- 好友和聊天（SEN-C-527）：删好友后私聊对两人都隐藏、保留到 30 天，写在“How long we keep it”；“What other players see”只写了屏蔽后隐藏，删好友在对方看来和屏蔽一样（设计稿 SEN-C-515 图 5），不另写。
+- 好友和聊天（SEN-C-527）：Play 数据安全表单的改法在 `docs/legal/dynamic-farm-play-data-safety.md` 第 8 节；分级问卷（IARC）的现行回答仓库里没有记录，改答按 C-514 第 4.3 节，合并后另开待办，所有者本人确认后提交。
