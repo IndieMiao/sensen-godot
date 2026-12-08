@@ -1,3 +1,9 @@
+# 美西语音专用机 US-voice（SEN-C-556）：LiveKit 正式、测试两套，加 Caddy 管证书和信令转发。说明见 README.md。
+# 部署目录 /opt/sensen-voice，由同目录的 voice.sh 生成密钥、核对和健康检查。
+# 三个容器都用主机网络：LiveKit 的 UDP/TCP 媒体端口要原样对外，端口和安全组一一对应（见 README“端口”）。
+# 资源按 2 核 2G 分：三项合计 1.85 核、1.2 GiB，留约 0.6 GiB 给系统、dockerd 和云助手。
+name: sensen-voice
+
 services:
   livekit-prod:
     image: livekit/livekit-server:v1.13.7
@@ -5,15 +11,28 @@ services:
     network_mode: host
     command: ["--config", "/etc/livekit.yaml"]
     volumes: ["./prod.yaml:/etc/livekit.yaml:ro"]
-    mem_limit: 512m
-    cpus: 0.8
+    mem_limit: 768m
+    cpus: 1.2
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
   livekit-dev:
     image: livekit/livekit-server:v1.13.7
     restart: unless-stopped
     network_mode: host
     command: ["--config", "/etc/livekit.yaml"]
     volumes: ["./dev.yaml:/etc/livekit.yaml:ro"]
-    mem_limit: 384m
+    mem_limit: 320m
     cpus: 0.4
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    mem_limit: 128m
+    cpus: 0.25
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
