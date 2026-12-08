@@ -274,3 +274,12 @@ CREATE TABLE IF NOT EXISTS parcel_visit_settings (
   allow_visits  boolean NOT NULL,
   updated_at    bigint NOT NULL
 );
+
+-- 第一次聊天前同意使用条款（C-526）：每个玩家每个条款版本一行（谁、哪一版、什么时候同意的）。同意过当前版本才能发消息；
+-- 版本升上去以后要再同意一次，旧版本的行留着。只加表，旧版本服务端忽略它。删号随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_chat_terms (
+  player_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  version    int  NOT NULL CHECK (version > 0),
+  agreed_at  bigint NOT NULL,
+  PRIMARY KEY (player_id, version)
+);

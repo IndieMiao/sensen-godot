@@ -6,7 +6,8 @@
  * 的玩家 user_id 非空；预置农场的系统玩家 install_key_hmac 是 `preset:…`，都不会被选中。
  * 一并备份和删除的是会随这些玩家级联删除的全部行：tokens、farms（及 farm_creations、commands、farm_snapshots）、
  * online_players、parcel_claims（地块和地块存档）、parcel_reclaims，以及房间里的屏蔽和举报 parcel_blocks、parcel_reports
- * （C-330；任一方是游客的行）、“允许拜访”开关 parcel_visit_settings（C-390）。库里出现别的表引用这些表时工具拒绝运行，
+ * （C-330；任一方是游客的行）、“允许拜访”开关 parcel_visit_settings（C-390）、聊天条款同意 parcel_chat_terms（C-526；
+ * 游客不能同意，正常为 0 行，照样备份）。库里出现别的表引用这些表时工具拒绝运行，
  * 免得新表的数据没备份就被级联删掉。online_rooms / online_parties 的状态里不存游客（游客进不了联机）。
  *
  * 备份文件（UTF-8 文本）：第一行是 JSON 头（格式、库名、规则、各表条数、正文的 SHA-256），之后每张表一行
@@ -22,15 +23,17 @@ import { parseArgs } from 'node:util';
 import type pg from 'pg';
 import { insideGitWorkTree } from '../accounts/invite_cli.js';
 
-export const BACKUP_FORMAT = 'sensen-guest-backup/3';
-/** 第 1 版（C-146）的备份没有 C-330 的 parcel_blocks、parcel_reports，第 1、2 版都没有 C-390 的 parcel_visit_settings：
- * 读回时这些表按空补齐，照常能核对、删除和恢复。 */
+export const BACKUP_FORMAT = 'sensen-guest-backup/4';
+/** 第 1 版（C-146）的备份没有 C-330 的 parcel_blocks、parcel_reports，第 1、2 版都没有 C-390 的 parcel_visit_settings，
+ * 第 1–3 版都没有 C-526 的 parcel_chat_terms：读回时这些表按空补齐，照常能核对、删除和恢复。 */
 export const BACKUP_FORMAT_V1 = 'sensen-guest-backup/1';
 export const BACKUP_FORMAT_V2 = 'sensen-guest-backup/2';
+export const BACKUP_FORMAT_V3 = 'sensen-guest-backup/3';
 /** 旧格式的备份当时还没有的表。 */
 const MISSING_IN: Record<string, readonly string[]> = {
-  [BACKUP_FORMAT_V1]: ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings'],
-  [BACKUP_FORMAT_V2]: ['parcel_visit_settings'],
+  [BACKUP_FORMAT_V1]: ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V2]: ['parcel_visit_settings', 'parcel_chat_terms'],
+  [BACKUP_FORMAT_V3]: ['parcel_chat_terms'],
 };
 /** 游客号的判定，写进备份头；改它要同时改格式版本。 */
 export const GUEST_RULE = "user_id IS NULL AND install_key_hmac ~ '^[0-9a-f]{64}$'";
@@ -50,6 +53,7 @@ export const GUEST_TABLES: readonly GuestTable[] = [
   { name: 'parcel_blocks', where: 'blocker_id = ANY(:players) OR blocked_id = ANY(:players)', order: 'blocker_id, blocked_id' },
   { name: 'parcel_reports', where: 'reporter_id = ANY(:players) OR target_id = ANY(:players)', order: 'id' },
   { name: 'parcel_visit_settings', where: 'player_id = ANY(:players)', order: 'player_id' },
+  { name: 'parcel_chat_terms', where: 'player_id = ANY(:players)', order: 'player_id, version' },
 ];
 const TABLE_NAMES = GUEST_TABLES.map(t => t.name);
 
@@ -68,7 +72,7 @@ export const KNOWN_REFERENCES: readonly string[] = [
   'commands.farm_id>farms', 'farm_snapshots.farm_id>farms', 'online_players.player_id>players',
   'parcel_claims.player_id>players', 'parcel_reclaims.player_id>players',
   'parcel_blocks.blocker_id>players', 'parcel_blocks.blocked_id>players', 'parcel_reports.reporter_id>players', 'parcel_reports.target_id>players',
-  'parcel_visit_settings.player_id>players',
+  'parcel_visit_settings.player_id>players', 'parcel_chat_terms.player_id>players',
 ];
 
 export type Counts = Record<string, number>;
