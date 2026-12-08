@@ -2,6 +2,7 @@
  * SEN-C-556：美西语音专用机 US-voice 的部署包（server/deploy/voice）。只描述 US-voice 和 df-voice / df-voice-dev 两个域名；
  * LiveKit 监听的端口和安全组一一对应，管理接口只听回环和内网；资源上限放得进 2 核 2G；Caddy 不记访问日志、不占 UDP 443、
  * 公网域名上不转发管理接口；voice.sh 生成密钥不打印、不覆盖，核对和健康检查按这些约定判断。
+ * SEN-C-558：上海隔离测试服和 US-voice 没有内网，测试域名只对它的公网出口经 HTTPS 转发测试实例的管理接口，正式域名不变。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -16,9 +17,11 @@ const read = (f: string) => readFileSync(path.join(VOICE, f), 'utf8');
 
 // US-voice 的安全组（SEN-C-539#54）。
 const SG = { publicTcp: [80, 443, 7881, 17881], publicUdp: [7882, 17882, 443, 3478], relay: [30000, 30399], privateTcp: [7880, 17880] };
+// 上海隔离测试服（SEN-C-38）的公网出口，SEN-C-556#9。
+const TEST_SERVER_IP = '106.15.155.120';
 const ENVS = {
-  prod: { domain: 'df-voice.prismoworks.com', namespace: 'df-prod' },
-  dev: { domain: 'df-voice-dev.prismoworks.com', namespace: 'df-dev' },
+  prod: { domain: 'df-voice.prismoworks.com', namespace: 'df-prod', admin: 'http://10.94.1.6:7880' },
+  dev: { domain: 'df-voice-dev.prismoworks.com', namespace: 'df-dev', admin: 'https://df-voice-dev.prismoworks.com' },
 } as const;
 type Env = keyof typeof ENVS;
 
@@ -109,16 +112,23 @@ describe('US-voice deploy package', () => {
     for (const p of SG.privateTcp) expect(SG.publicTcp).not.toContain(p);
   });
 
-  it('proxies each domain to its own LiveKit without access logs, HTTP/3 or the admin API', () => {
+  it('proxies each domain to its own LiveKit without access logs, HTTP/3 or the admin API, except test admin for the test server', () => {
     const caddy = read('Caddyfile');
     expect(caddy).not.toMatch(/^\s*log\b/m);
     expect(caddy).toMatch(/^\s*protocols h1 h2$/m);
+    const site = (env: Env) => new RegExp(`^${ENVS[env].domain.replace(/\./g, '\\.')} \\{\\n([\\s\\S]*?)^\\}`, 'm').exec(caddy)?.[1] ?? '';
     for (const env of Object.keys(ENVS) as Env[]) {
-      const site = new RegExp(`^${ENVS[env].domain.replace(/\./g, '\\.')} \\{\\n([\\s\\S]*?)^\\}`, 'm').exec(caddy)?.[1] ?? '';
-      expect(site, env).toMatch(/@admin path \/twirp\/\*\n\s*respond @admin 404/);
-      expect(site.match(/reverse_proxy (.+)/)?.[1]).toBe(`127.0.0.1:${template(env).port}`);
-      expect(site.indexOf('respond @admin')).toBeLessThan(site.indexOf('reverse_proxy'));
+      const s = site(env);
+      expect(s.match(/reverse_proxy (.+)/)?.[1]).toBe(`127.0.0.1:${template(env).port}`);
+      expect(s, env).toMatch(/^\s*respond @admin 404$/m);
+      expect(s.indexOf('respond @admin')).toBeLessThan(s.indexOf('reverse_proxy'));
+      expect(s.match(/^\s*@admin\b/gm), env).toHaveLength(1);
     }
+    // 正式：管理路径对所有来源回 404。
+    expect(site('prod')).toMatch(/^\s*@admin path \/twirp\/\*$/m);
+    // 测试：管理路径只对测试服的公网出口不回 404，按连接来源判断（remote_ip，不是看请求头的 client_ip）。
+    expect(site('dev')).toMatch(new RegExp(`^\\s*@admin \\{\\n\\s*path /twirp/\\*\\n\\s*not remote_ip ${TEST_SERVER_IP.replace(/\./g, '\\.')}\\n\\s*\\}$`, 'm'));
+    expect(caddy.match(/remote_ip|client_ip|trusted_proxies/g)).toEqual(['remote_ip']);
     expect(caddy.match(/reverse_proxy/g)).toHaveLength(2);
   });
 
@@ -128,7 +138,7 @@ describe('US-voice deploy package', () => {
     for (const env of Object.keys(ENVS) as Env[]) {
       const t = template(env);
       expect(sh).toContain(`${env}) echo "${ENVS[env].domain} ${t.port} ${t.tcp} ${t.udp} ${t.turnUdp} ${ENVS[env].namespace}" ;;`);
-      expect(readme).toContain(`\`http://10.94.1.6:${t.port}\``);
+      expect(readme).toContain(`\`${ENVS[env].admin}\``);
       expect(readme).toContain(`\`${ENVS[env].namespace}\``);
     }
     expect(readme).toMatch(/\| 信令和管理接口（TCP，只听回环和内网） \| 7880 \| 17880 \|/);
@@ -140,6 +150,23 @@ describe('US-voice deploy package', () => {
     // 语音开关保持关：README 不教人写开关。
     expect(readme).not.toMatch(/DF_VOICE=on/);
     expect(sh).toMatch(/PRIVATE_IP=10\.94\.1\.6$/m);
+  });
+
+  it('documents the test server hookup with the same address, check script and rollback', () => {
+    const readme = read('README.md');
+    const section = readme.slice(readme.indexOf('## 测试服接语音'), readme.indexOf('## 日常检查'));
+    for (const s of [TEST_SERVER_IP, '/opt/sensen-journey-test', 'i-uf64jim5ggag71liivo2', '安全组不用改', `DF_LIVEKIT_ADMIN_URL=${ENVS.dev.admin}`,
+      'docker compose up -d --force-recreate caddy', './voice.sh health', '.env.bak-', 'Caddyfile.bak-', '回 401', '回 404', '回 308'])
+      expect(section).toContain(s);
+    // 测试服核对密钥用的是正式服 ops.sh voice-check 的同一段脚本（列表里的代码块缩进 3 格）。
+    const js = /^VOICE_CHECK_JS="([\s\S]*?)"$/m.exec(readFileSync(path.join(ROOT, 'server', 'deploy', 'dynamicfarm', 'ops.sh'), 'utf8'))?.[1] ?? '';
+    expect(js).toContain('RoomServiceClient');
+    expect(section).toContain(`js="${js.split('\n').join('\n   ')}"`);
+    // 升级和回滚时改的那一行，前后正好是 voice.sh 新旧两版写的测试管理地址。
+    expect(section).toContain("sed -i 's#^DF_LIVEKIT_ADMIN_URL=http://10\\.94\\.1\\.6:17880$#DF_LIVEKIT_ADMIN_URL=https://df-voice-dev.prismoworks.com#' private/df-dev.env");
+    expect(section).toContain("sed -i 's#^DF_LIVEKIT_ADMIN_URL=https://df-voice-dev\\.prismoworks\\.com$#DF_LIVEKIT_ADMIN_URL=http://10.94.1.6:17880#' private/df-dev.env");
+    // 不教人写语音开关。
+    expect(section).not.toMatch(/DF_VOICE=/);
   });
 });
 
@@ -196,7 +223,7 @@ echo "LISTEN 0 4096 0.0.0.0:x 0.0.0.0:*"
     const prod = env('prod'), dev = env('dev');
     expect(prod).toEqual({ DF_LIVEKIT_URL: 'wss://df-voice.prismoworks.com', DF_LIVEKIT_ADMIN_URL: 'http://10.94.1.6:7880',
       DF_LIVEKIT_API_KEY: expect.stringMatching(/^APIdfprod[0-9a-f]{12}$/), DF_LIVEKIT_API_SECRET: expect.stringMatching(/^[0-9a-f]{64}$/), DF_VOICE_NAMESPACE: 'df-prod' });
-    expect(dev).toEqual({ DF_LIVEKIT_URL: 'wss://df-voice-dev.prismoworks.com', DF_LIVEKIT_ADMIN_URL: 'http://10.94.1.6:17880',
+    expect(dev).toEqual({ DF_LIVEKIT_URL: 'wss://df-voice-dev.prismoworks.com', DF_LIVEKIT_ADMIN_URL: 'https://df-voice-dev.prismoworks.com',
       DF_LIVEKIT_API_KEY: expect.stringMatching(/^APIdfdev[0-9a-f]{12}$/), DF_LIVEKIT_API_SECRET: expect.stringMatching(/^[0-9a-f]{64}$/), DF_VOICE_NAMESPACE: 'df-dev' });
     expect(prod.DF_LIVEKIT_API_SECRET).not.toBe(dev.DF_LIVEKIT_API_SECRET);
     for (const [e, v] of [['prod', prod], ['dev', dev]] as const) {
@@ -236,6 +263,16 @@ echo "LISTEN 0 4096 0.0.0.0:x 0.0.0.0:*"
     expect(ok.calls).toMatch(/^docker compose -f \S+\/compose\.yml config -q$/m);
     expect(ok.calls).toMatch(/^docker compose -f \S+\/compose\.yml run --rm --no-deps -T caddy caddy validate --config \/etc\/caddy\/Caddyfile --adapter caddyfile$/m);
 
+    // C-556 那版 voice.sh 写的测试管理地址（内网）：check 要求改成 HTTPS。
+    const devEnv = path.join(dir, 'private', 'df-dev.env'), devEnvText = readFileSync(devEnv, 'utf8');
+    writeFileSync(devEnv, devEnvText.replace('DF_LIVEKIT_ADMIN_URL=https://df-voice-dev.prismoworks.com', 'DF_LIVEKIT_ADMIN_URL=http://10.94.1.6:17880'));
+    const oldAdmin = run('check');
+    expect(oldAdmin.status).not.toBe(0);
+    expect(oldAdmin.stderr).toContain('private/df-dev.env 的 DF_LIVEKIT_ADMIN_URL 要是 https://df-voice-dev.prismoworks.com');
+    expect(oldAdmin.calls).toBe('');
+    writeFileSync(devEnv, devEnvText);
+    expect(run('check').status).toBe(0);
+
     const prod = path.join(dir, 'prod.yaml'), dev = path.join(dir, 'dev.yaml');
     const original = readFileSync(prod, 'utf8');
     writeFileSync(prod, original, { mode: 0o644 }); spawnSync('chmod', ['644', prod]);
@@ -247,7 +284,8 @@ echo "LISTEN 0 4096 0.0.0.0:x 0.0.0.0:*"
     const devYaml = readFileSync(dev, 'utf8');
     const devKey = /^keys:\n {2}(.+)$/m.exec(devYaml)![1];
     writeFileSync(prod, original.replace(/^keys:\n {2}.+$/m, `keys:\n  ${devKey}`));
-    writeFileSync(path.join(dir, 'private', 'df-prod.env'), readFileSync(path.join(dir, 'private', 'df-dev.env')));
+    const prodEnv = path.join(dir, 'private', 'df-prod.env');
+    writeFileSync(prodEnv, readFileSync(prodEnv, 'utf8').replace(/^DF_LIVEKIT_API_KEY=.*$/m, `DF_LIVEKIT_API_KEY=${devKey.split(':')[0]}`));
     const shared = run('check');
     expect(shared.status).not.toBe(0);
     expect(shared.stderr).toContain('正式和测试用了同一对密钥');
