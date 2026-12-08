@@ -144,7 +144,8 @@ describe('申请、同意、拒绝、撤回、删好友', () => {
 
     clock += 1000;
     const accepted = await call(ben.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle });
-    expect(accepted.json()).toEqual({ ok: true, friends: [{ handle: ann.handle, name: 'Ann', since: clock }], incoming: [], outgoing: [],
+    // SEN-C-523：好友行还带在线状态和未读数（Ann 没连社交连接，不在线；从没连过，没有最后在线时间）
+    expect(accepted.json()).toEqual({ ok: true, friends: [{ handle: ann.handle, name: 'Ann', since: clock, online: false, unread: 0 }], incoming: [], outgoing: [],
       max_friends: FRIEND_LIMITS.max_friends });
     expect(await list(ann.token)).toMatchObject({ friends: [{ handle: ben.handle, name: 'Ben', since: clock }], incoming: [], outgoing: [] });
     // 已经是好友：再申请回 friends，不新建申请

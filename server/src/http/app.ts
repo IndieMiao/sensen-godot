@@ -47,6 +47,7 @@ import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parc
 import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
+import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
 export interface AppDeps {
@@ -136,6 +137,13 @@ export interface AppDeps {
    */
   parcelFriends?: FriendStore;
   parcelFriendLimits?: Partial<FriendLimits>;
+  /**
+   * The social connection and private messages (SEN-C-523): WebSocket /v1/parcels/social beside the rooms, friends' presence,
+   * messages between friends and their unread counts. PgSocialStore on the server; absent with parcelOnline set, an in-memory
+   * store keeps them for this process only. maxConnections defaults to SOCIAL_DEFAULTS.max_connections; timing is for tests.
+   */
+  parcelSocial?: SocialStore;
+  parcelSocialOptions?: { maxConnections?: number; timing?: ConstructorParameters<typeof ParcelSocial>[0]['timing'] };
 }
 
 interface Regions {
@@ -471,6 +479,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelChat: ChatGuard | null = null;
   // SEN-C-522: friends (a request from the room, the other accepts); a Block ends the friendship.
   let parcelFriends: ParcelFriends | null = null;
+  // SEN-C-523: the social connection (presence, private messages between friends, unread counts).
+  let parcelSocial: ParcelSocial | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
@@ -484,6 +494,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const safetyStore = parcelSafety.store;
     parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
       { safety: parcelSafety, now: deps.now, ...(deps.parcelFriendLimits ? { limits: deps.parcelFriendLimits } : {}) });
+    const friendStore = parcelFriends.store;
+    const social = parcelSocial = new ParcelSocial({
+      store: deps.parcelSocial ?? new MemorySocialStore(async (a, b) => (await friendStore.friendIds(a)).includes(b)),
+      friends: parcelFriends, safety: parcelSafety, chat: parcelChat, now: deps.now,
+      account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
+      ...deps.parcelSocialOptions, log: line => app.log.warn(line) });
+    social.watch(parcelFriends);
     parcelOnline = registerParcelOnline(app, {
       // SEN-C-509: the pack parts a player bought (SEN-C-507's parts_bought) are taken from them in the rooms; others' are not.
       config: deps.parcelOnline, appearances: new AppearanceCatalog(deps.regionsFile, undefined, true),
@@ -493,10 +510,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       safety: parcelSafety!,
       ...(parcelVisits ? { visits: parcelVisits } : {}),
       friends: parcelFriends,
+      moved: player => social.moved(player),
     });
+    social.attach(parcelOnline.rooms, parcelVisits ?? undefined);
     registerParcelSafety(app, parcelSafety, accountAuth);
     registerParcelFriends(app, parcelFriends, accountAuth);
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });
+    registerParcelSocial(app, social, accountAuth);
   }
 
   registerAccounts(app, {
@@ -504,13 +524,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
     nameBlocklist: deps.nameBlocklist,
-    closeSessions: async playerId => { online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); },
+    closeSessions: async playerId => { online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
       await deps.parcels?.store.forgetPlayer?.(playerId); await parcelSafety?.forget(playerId); await parcelVisits?.forget(playerId);
       await parcelChat?.forget(playerId);
       await parcelFriends?.forget(playerId);
+      await parcelSocial?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
     renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },
@@ -554,7 +575,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   });
 
   // Upgrades nobody serves (C-326: the Journey gateway answers its own path only, the dynamic farm rooms theirs).
-  const upgradePaths = new Set([...(online ? ['/v1/online'] : []), ...(parcelOnline ? [PARCEL_ONLINE_PATH] : [])]);
+  const upgradePaths = new Set([...(online ? ['/v1/online'] : []), ...(parcelOnline ? [PARCEL_ONLINE_PATH, SOCIAL_PATH] : [])]);
   app.server.on('upgrade', (req, socket) => {
     if (!upgradePaths.has(req.url?.split('?')[0] ?? '')) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
   });

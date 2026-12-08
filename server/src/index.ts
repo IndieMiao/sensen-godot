@@ -36,6 +36,7 @@ import { PgSafetyStore, reportRetentionFromEnv, schedulePurge, scheduleReportPur
 import { DEFAULT_CHAT_BLOCKLIST, chatContactsFromEnv, loadChatBlocklist } from './parcels/chat_filter.js';
 import { PgChatMuteStore, autoMuteReportersFromEnv } from './parcels/chat_safety.js';
 import { PgFriendStore, friendLimitsFromEnv, scheduleFriendPurge } from './parcels/friends.js';
+import { PgSocialStore, scheduleDmPurge, socialFromEnv } from './parcels/social.js';
 import { PgVisitStore } from './parcels/visits.js';
 
 const need = (k: string): string => {
@@ -61,6 +62,8 @@ const reportRetentionDays = reportRetentionFromEnv(process.env);
 if (reportRetentionDays === null) { console.error('PARCEL_REPORT_RETENTION_DAYS 只能是 0–3650 的整数（不设为 365，0 = 不删）'); process.exit(1); }
 const friendLimits = friendLimitsFromEnv(process.env);
 if (typeof friendLimits === 'string') { console.error(friendLimits); process.exit(1); }
+const social = socialFromEnv(process.env);
+if (typeof social === 'string') { console.error(social); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
 if (guestAccountsClosed === null) { console.error('GUEST_ACCOUNTS 只能是 open 或 closed'); process.exit(1); }
 const accountLimits = accountLimitsFromEnv(process.env);
@@ -175,6 +178,7 @@ const parcelStore = new PgParcelStore(pool);
 const safetyStore = new PgSafetyStore(pool);
 const chatMutes = new PgChatMuteStore(pool);
 const friendStore = new PgFriendStore(pool);
+const socialStore = new PgSocialStore(pool);
 const analytics = createAnalytics(mixpanel);
 const app = await buildApp({
   store, content, contentVersion: cv,
@@ -224,6 +228,9 @@ const app = await buildApp({
   // Friends (SEN-C-522): parcel_friends and the requests; limits from PARCEL_FRIENDS_MAX / _PENDING_MAX / _REQUESTS_PER_DAY.
   parcelFriends: friendStore,
   parcelFriendLimits: friendLimits,
+  // Private messages and presence (SEN-C-523): parcel_dms, parcel_dm_reads, parcel_social_seen; PARCEL_SOCIAL_MAX_CONNECTIONS (default 2000).
+  parcelSocial: socialStore,
+  parcelSocialOptions: { maxConnections: social.maxConnections },
 });
 // Guests' parcels idle over PARCEL_IDLE_RECLAIM_DAYS (default 30, 0 = never) return to the map (C-100).
 const stopReclaim = scheduleIdleReclaim(parcelStore, parcelIdleDays, () => Date.now(), line => console.log(line));
@@ -238,6 +245,9 @@ app.addHook('onClose', async () => { stopMutePurge(); });
 // Friend requests left 30 days and expired decline cool-downs are deleted (SEN-C-522).
 const stopFriendPurge = scheduleFriendPurge(friendStore, friendLimits, () => Date.now(), line => console.log(line));
 app.addHook('onClose', async () => { stopFriendPurge(); });
+// Private messages older than PARCEL_DM_RETENTION_DAYS (default 30, SEN-Q-835 D2) are deleted (SEN-C-523).
+const stopDmPurge = scheduleDmPurge(socialStore, social.retentionDays, () => Date.now(), line => console.log(line));
+app.addHook('onClose', async () => { stopDmPurge(); });
 // Events still queued are sent on shutdown within SHUTDOWN_MS (5 s, C-205); what is left after that is dropped and logged.
 app.addHook('onClose', async () => { await analytics.close(); });
 
@@ -259,4 +269,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay} dm_retention_days=${social.retentionDays} social_max=${social.maxConnections} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'}`);

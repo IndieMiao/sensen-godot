@@ -13,6 +13,7 @@
  * （p0/online/hub.ts EMOTES）；0.4.8 的客户端没写，收不到，表情也不进快照帧的动作，所以不会被画成收线。
  * 改昵称成功后（C-396）同房的人马上收到带新昵称的 peer，不用重连。
  * 好友（SEN-C-522，friends.ts）：握手时读入这个人的好友，进房选层时先找有好友、又没满的层。
+ * 社交连接（SEN-C-523，social.ts）：进房、离房时经 moved 告诉它，好友看到的所在地点跟着变。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -159,6 +160,8 @@ export interface ParcelOnlineDeps {
    * 要按 owned 建，AppearanceCatalog 第三个参数）；连着时再买的由 bought 补上。读不出来时这次握手回 503，客户端按原节奏重连。不传就当没买过。
    */
   owned?: (player: PlayerRow) => Promise<Iterable<string>>;
+  /** 有人进了或离开了一个房间（SEN-C-523：好友看到的所在地点跟着变，social.ts moved）。 */
+  moved?: (player: string) => void;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
@@ -191,7 +194,8 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
     fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS,
     ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}),
-    ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}) });
+    ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}),
+    ...(deps.moved ? { joined: (o: { player: string }) => deps.moved!(o.player), departed: (o: { player: string }) => deps.moved!(o.player) } : {}) });
   deps.safety?.attach(hub, rooms);
   visits?.attach(hub, rooms);
   friends?.attach(hub);

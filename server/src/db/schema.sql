@@ -332,3 +332,35 @@ CREATE TABLE IF NOT EXISTS parcel_friend_quota (
   window_start  bigint NOT NULL,
   sent          int NOT NULL
 );
+
+-- 动态农场私聊和在线状态（SEN-C-523；方案 docs/plans/C-514.md 第 2.2 节）。只加表，旧版本服务端忽略它们；都随 players 级联删除：
+-- 任一方删号，两人之间的消息全部删掉。
+-- 私聊：一条一行，只在好友之间（写的时候在好友锁里核对）；保留 PARCEL_DM_RETENTION_DAYS 天（默认 30，SEN-Q-835 D2）后由服务端定时删除。
+-- nonce：客户端给的一次性编号，同一人同一个 nonce 重发不重复写。
+CREATE TABLE IF NOT EXISTS parcel_dms (
+  id          bigserial PRIMARY KEY,
+  from_id     uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  to_id       uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  body        text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 200),
+  nonce       text CHECK (nonce IS NULL OR length(nonce) <= 64),
+  created_at  bigint NOT NULL,
+  CHECK (from_id <> to_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_dms_pair ON parcel_dms(to_id, from_id, id);
+CREATE INDEX IF NOT EXISTS parcel_dms_created ON parcel_dms(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS parcel_dms_nonce ON parcel_dms(from_id, nonce) WHERE nonce IS NOT NULL;
+-- 每人每个会话一行：读到哪一条（last_read_id），以及删好友、屏蔽时的最后一条（hidden_before_id，这之前的对这个人不再显示）。
+CREATE TABLE IF NOT EXISTS parcel_dm_reads (
+  player_id         uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  peer_id           uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  last_read_id      bigint NOT NULL DEFAULT 0,
+  hidden_before_id  bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (player_id, peer_id),
+  CHECK (player_id <> peer_id)
+);
+CREATE INDEX IF NOT EXISTS parcel_dm_reads_peer ON parcel_dm_reads(peer_id);
+-- 最后在线：社交连接断开的时间，只给好友看（“Last seen …”）。
+CREATE TABLE IF NOT EXISTS parcel_social_seen (
+  player_id     uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  last_seen_at  bigint NOT NULL
+);
