@@ -22,6 +22,8 @@
  * 保留期 PARCEL_DM_RETENTION_DAYS 天（默认 30，SEN-Q-835 D2），服务端每小时删一次到期的。删号时两人之间的消息全部删掉（级联）。
  * 举报：私聊窗口里按句柄举报好友，原文由服务端从这个会话里取（两个人的话，最多 5 条，或客户端勾选的消息编号里属于这个会话的），
  * 经 ParcelSafety.record 记下（place 写 dm），自动禁言照旧。
+ * 屏蔽（SEN-C-525）：私聊窗口里按句柄屏蔽好友，不要求两人同房；和房间里的屏蔽同一个 ParcelSafety.blockPlayer（同一张表、同样的钩子：
+ * 不再是好友、会话隐藏、两人在房间里互相看不见），解除照旧在设置页的屏蔽名单里。
  *
  * 推送都经过 SocialNotifier：第一版就在这个进程的内存里按玩家找连接；以后社交连接拆成多个进程时换成 PostgreSQL LISTEN / NOTIFY
  * 转发（方案第 3.3 节），调用方不用改。
@@ -50,6 +52,8 @@ export const DM_PATHS = {
   unread: '/v1/parcels/dms/unread',
   /** POST {with, reason, messages?}：在私聊里举报这个好友。 */
   report: '/v1/parcels/dms/report',
+  /** POST {with}：在私聊里屏蔽这个好友（SEN-C-525，设计稿 SEN-C-515 图 3G）。 */
+  block: '/v1/parcels/dms/block',
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -655,6 +659,13 @@ export class ParcelSocial implements SocialNotifier {
     return this.deps.safety.record(player, target, reason as ReportReason, { place: 'dm', layer: 0 }, context);
   }
 
+  /** 私聊里屏蔽好友（SEN-C-525）：只认自己现在的好友，屏蔽之后照房间里的屏蔽处理。 */
+  async block(player: string, handle: string): Promise<Refusal | object> {
+    const target = await this.friendBy(player, handle);
+    if (!target) return refuse('NOT_FOUND', 404);
+    return this.deps.safety.blockPlayer(player, target);
+  }
+
   /** 删号：内存里的一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     const c = this.conns.get(player);
@@ -742,6 +753,13 @@ export function registerParcelSocial(app: FastifyInstance, social: ParcelSocial,
     if (typeof b.with !== 'string' || !HANDLE_RE.test(b.with) || typeof b.reason !== 'string') return answer(reply, refuse('SCHEMA', 400));
     const messages = Array.isArray(b.messages) ? b.messages.slice(0, 20).filter((m): m is number => idOf(m) !== null) : [];
     return answer(reply, await social.report(p.id, b.with, b.reason, messages));
+  });
+  app.post(DM_PATHS.block, { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await account(req);
+    if (!p) return answer(reply, refuse('UNAUTHENTICATED', 401));
+    const b = body(req.body);
+    if (typeof b.with !== 'string' || !HANDLE_RE.test(b.with)) return answer(reply, refuse('SCHEMA', 400));
+    return answer(reply, await social.block(p.id, b.with));
   });
   // 登出（本 token / 全部 token）：响应成功后立刻断开对应的社交连接，不等 60 秒复查（同 online.ts）。
   const signOuts = new WeakMap<FastifyRequest, string>();

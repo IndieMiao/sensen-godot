@@ -15,8 +15,8 @@ extends Node
 ##   declined within 7 days, comes back `requested` like any other (C-522): it shows the same.
 ## - Read after the first read this launch: a request that was not there before shows `<name> wants to be friends`, and
 ##   one of the player's own requests that became a friendship shows `You and <name> are friends now` (README 1A, 1D).
-## - unread(): the incoming requests now (SEN-C-525 adds the unread messages): the HUD avatar's dot, the profile row's
-##   and the Requests tab's numbers.
+## - unread(): the incoming requests now and the friends' messages not read yet (C-525): the HUD avatar's dot and the
+##   profile row's number; the Requests tab counts the requests, the Friends tab and each friend's row the messages.
 ## Notices go to the toast layer last given to push_sink() that is still in the tree and visible (the page or the room
 ## on top), so one line shows once. Every text is a proposal for PM's final copy (SEN-C-45).
 ## C-561 (SEN-C-524 V-1933, V-1943, V-1981):
@@ -31,11 +31,25 @@ extends Node
 ## SEN-C-557 (C-526, docs/plans/C-526.md): the chat terms for this account — one ParcelChatTerms per sign-in, built on
 ## first use and dropped when the account changes, shared by every chat place (the Friends page now; SEN-C-525's
 ## messages and SEN-C-530's room chat). agree_to_chat() before the Friends page opens.
+## C-525 (SEN-C-523's server; SEN-C-515 D-1388 figure 3): the social connection (ParcelSocialLink, a child) is open while
+## signed in with the app in front and closed in the background (APPLICATION_PAUSED; back in front it opens again).
+## While it is open the server pushes what changes — a friend's presence (online, their place, last seen), a friend
+## added or removed, the requests' count, a message, a send's answer — so the poll is not needed and waits; the lists
+## themselves are read again on a push that changes them. The unread messages are the server's counts (the list's
+## `unread`, the connection's `unread`), one more for each message that comes while its chat is not the one being
+## read (`viewing`, set by the chat page); the chat page marks them read. Private messages, the Terms of Service gate
+## (one a sign-in, chat_terms()) and the chat's HTTP (ParcelDmsApi) are handed out from here.
 
 signal changed
+## C-525: a friend's message came over the social connection ({from, id, text, at}).
+signal dm_received(m: Dictionary)
+## C-525: the server's answer to a message sent ({nonce, ok, id?, at?, text?, code?, until?, retry_after?}).
+signal dm_answered(m: Dictionary)
 
 const NODE_NAME := "Friends"
 const Api := preload("res://modules/dynamic_farm/parcel_friends_api.gd")
+const Link := preload("res://modules/dynamic_farm/parcel_social_link.gd")
+const DmsApi := preload("res://modules/dynamic_farm/parcel_dms_api.gd")
 const POLL_SETTING := "sensen/dynamic_farm/friends_poll_seconds"
 const POLL_SECONDS := 60.0
 ## Coming back to the front reads again, but not more often than this (a dialog's focus changes come in pairs).
@@ -74,6 +88,21 @@ var read := false
 var enabled: Variant = null
 ## Tests: the clock (ms).
 var clock := Callable(Time, &"get_ticks_msec")
+## C-525: the social connection (a child, made in _ready; tests give it a transport).
+var social: Node
+## C-525: a friend's presence as last pushed or read: handle → {online, place?, last_seen?}.
+var presence := {}
+## C-525: a friend's messages not read yet: handle → count (none: not there).
+var dm_unread := {}
+## C-525: the friend whose chat is open on top (the chat page sets it while it shows); "" none.
+var viewing := ""
+## Tests: a scripted ParcelDmsApi and a ParcelChatTerms of their own; null builds them for this sign-in.
+var dms: RefCounted
+var terms: RefCounted
+var _net_dms: RefCounted
+var _paused := false
+var _asked := 0            # lists asked for so far (reads and actions)
+var _marked := {}          # handle → _asked when its chat was marked read: a list asked for before then has old counts
 
 var _pending := {}         # handle → the action on its way
 var _reading := false
@@ -106,6 +135,12 @@ static func service() -> Node:
 ## (SEN-C-524 V-1969). account_changed only makes the look happen at once.
 func _ready() -> void:
 	if net == null: net = get_node_or_null("/root/Net")
+	if social == null:
+		social = Link.new()
+		social.name = "Social"
+	if social.get_parent() == null: add_child(social)
+	social.message.connect(_on_social)
+	social.connection_changed.connect(func(_on): changed.emit())
 	if net != null and net.has_signal("account_changed"): net.account_changed.connect(func(_on): _look())
 	_seen = _identity()   # signed in already: the first frame reads (_next_read_ms 0), unless a page read first
 
@@ -115,13 +150,20 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
 			_in_front = false
+			if what == NOTIFICATION_APPLICATION_PAUSED:   # the background: the social connection closes (C-525)
+				_paused = true
+				if social != null: social.stop()
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
 			_in_front = true
 			_resume_read = true
+			if what == NOTIFICATION_APPLICATION_RESUMED:
+				_paused = false
+				if social != null: social.stopped_for = ""   # another phone took over before: this one is in front again
 
 func _process(_delta: float) -> void:
 	if not _lines.is_empty() and int(clock.call()) >= _line_due_ms: _next_line()
 	if _look(): return
+	_keep_social()
 	if _seen == "" or not _in_front:
 		_resume_read = false
 		return
@@ -132,7 +174,23 @@ func _process(_delta: float) -> void:
 			_resumed_ms = now
 			refresh()
 			return
-	if now >= _next_read_ms and not _reading and enabled != false: refresh()   # off: no poll (C-561)
+	if now >= _next_read_ms and not _reading and enabled != false:   # off: no poll (C-561)
+		if social_connected(): _next_read_ms = now + int(maxf(5.0, poll_seconds) * 1000.0)   # the pushes keep it up to date
+		else: refresh()
+
+## C-525: the social connection open while signed in and not in the background (stopped by the server for another
+## phone or a bad token: not again till the next resume or sign-in).
+func _keep_social() -> void:
+	if social == null: return
+	if _seen == "" or _paused or enabled != true:   # C-561: the friends switch off (or not read yet): no connection
+		if social.running(): social.stop()
+		return
+	if social.running() or social.stopped_for != "": return
+	var client = net.client if net != null else null
+	if client is ApiClient: social.start(Link.url_for(client), client.token)
+	elif social.transport.is_valid(): social.start("test://social", "test")
+
+func social_connected() -> bool: return social != null and social.connected
 
 ## Starts over when the account is not the one the lists belong to. True if it did.
 func _look() -> bool:
@@ -168,6 +226,9 @@ func _turn_off() -> void:
 	_lines.clear()
 	_first = true   # turned on again later: that first read toasts nothing
 	_actions += 1   # a read already on its way may still bring the old lists: dropped
+	presence.clear()   # C-525: no messages either
+	dm_unread.clear()
+	if social != null: social.stop()
 	changed.emit()
 
 ## The account changed (or the service started): what showed belonged to the last one.
@@ -183,6 +244,14 @@ func _reset() -> void:
 	_first = true
 	_actions += 1
 	_net_api = null   # a new account: a new client
+	_net_dms = null
+	presence.clear()
+	dm_unread.clear()
+	_marked.clear()
+	viewing = ""
+	if social != null:
+		social.stop()
+		social.stopped_for = ""
 	_terms = null     # and its own agreement to the chat terms
 	changed.emit()
 	if _seen != "": refresh()
@@ -193,8 +262,9 @@ func _api() -> RefCounted:
 	if _net_api == null: _net_api = Api.new(net.client)
 	return _net_api
 
-## This account's ParcelChatTerms (SEN-C-557); null signed out.
+## This account's ParcelChatTerms (SEN-C-557); null signed out. Tests may hand in their own (`terms`).
 func chat_terms() -> RefCounted:
+	if terms != null: return terms
 	if not signed_in(): return null
 	if _terms == null:
 		var terms_api_: RefCounted = terms_api if terms_api != null else load("res://modules/dynamic_farm/parcel_chat_terms_api.gd").new(net.client)
@@ -209,7 +279,7 @@ func agree_to_chat(layer: Control, toast: ToastLayer = null) -> bool:
 	if gate == null: return false
 	gate.toast = toast
 	var ok: bool = await gate.ensure(layer)
-	return ok and gate == _terms
+	return ok and gate == chat_terms()
 
 # ---------------------------------------------------------------- what shows
 ## "friend", "incoming" (they asked), "outgoing" (the player asked) or "none".
@@ -222,8 +292,23 @@ func relation(handle: String) -> String:
 ## An action for `handle` is on its way.
 func pending(handle: String) -> bool: return _pending.has(handle)
 
-## The incoming requests now; SEN-C-525 adds the unread messages.
-func unread() -> int: return incoming.size()
+## What the HUD avatar's dot and the profile row count: the incoming requests and the friends' unread messages.
+func unread() -> int: return incoming.size() + messages_unread()
+
+## C-525: the friends' messages not read yet, all of them (the Friends tab), or one friend's (their row).
+func messages_unread() -> int:
+	var n := 0
+	for h in dm_unread: if relation(str(h)) == "friend": n += int(dm_unread[h])
+	return n
+
+func unread_of(handle: String) -> int: return int(dm_unread.get(handle, 0))
+
+## C-525: a friend online (true / false) as last pushed or read; null when the server has said nothing.
+func online_of(handle: String) -> Variant:
+	var p: Dictionary = presence.get(handle, {})
+	if p.get("online") is bool: return p.online
+	var r := row(handle)
+	return r.get("online") if r.get("online") is bool else null
 
 ## A row of a list by handle, {} when not there.
 func row(handle: String) -> Dictionary:
@@ -276,16 +361,18 @@ func refresh() -> void:
 	_next_read_ms = int(clock.call()) + int(maxf(5.0, poll_seconds) * 1000.0)   # any read puts the poll's off
 	_reading = true
 	var actions := _actions
+	_asked += 1
+	var asked := _asked
 	var got = await a.list()
 	_reading = false
 	if not is_inside_tree(): return
 	if got is String and got == Api.OFF: _turn_off()
-	elif got is Dictionary and actions == _actions: _adopt(got)
+	elif got is Dictionary and actions == _actions: _adopt(got, asked)
 	if _read_again:
 		_read_again = false
 		refresh()
 
-func _adopt(got: Dictionary) -> void:
+func _adopt(got: Dictionary, seq := 0) -> void:
 	enabled = true
 	if not _first:
 		var asked := _handles(outgoing)
@@ -302,7 +389,25 @@ func _adopt(got: Dictionary) -> void:
 	outgoing = got.outgoing
 	max_friends = int(got.get("max_friends", 0))
 	read = true
+	_take_rows(friends, seq)
 	changed.emit()
+
+## C-525: the friends' presence and unread counts as the list has them (the server's, when it gives them); a friend no
+## longer listed is forgotten. A chat marked read after the list was asked for (`seq`) keeps its count here.
+func _take_rows(rows: Array, seq := 0) -> void:
+	var listed := _handles(rows)
+	for h in presence.keys(): if not listed.has(h): presence.erase(h)
+	for h in dm_unread.keys(): if not listed.has(h): dm_unread.erase(h)
+	for r in rows:
+		var h := str(r.handle)
+		if r.get("online") is bool:
+			var p := {"online": r.online}
+			if r.has("place"): p["place"] = r.place
+			if r.has("last_seen"): p["last_seen"] = r.last_seen
+			presence[h] = p
+		if r.has("unread") and int(_marked.get(h, -1)) < seq:
+			if int(r.unread) > 0 and h != viewing: dm_unread[h] = int(r.unread)
+			else: dm_unread.erase(h)
 
 static func _handles(rows: Array) -> Dictionary:
 	var out := {}
@@ -338,14 +443,19 @@ func add(peer: int, handle: String, name_: String) -> void:
 func accept(handle: String) -> void: await _act("accept", handle)
 func decline(handle: String) -> void: await _act("decline", handle)
 func cancel(handle: String) -> void: await _act("cancel", handle)
-func remove(handle: String) -> void: await _act("remove", handle)
+## Removes a friend: true when the server did (or they were no longer one). `quiet` (the chat's `Remove friend`, which
+## closes the chat and says it itself) shows no line.
+func remove(handle: String, quiet := false) -> bool: return await _act("remove", handle, quiet)
 
-func _act(action: String, handle: String) -> void:
+func _act(action: String, handle: String, quiet := false) -> bool:
 	var a := _api()
-	if a == null or not shows() or pending(handle): return
+	if a == null or not shows() or pending(handle): return false
 	var who := row(handle)
+	_asked += 1
+	var asked := _asked
 	_pending[handle] = action
 	changed.emit()
+	var seen := _seen
 	var r: Dictionary
 	match action:
 		"accept": r = await a.accept(handle)
@@ -353,6 +463,7 @@ func _act(action: String, handle: String) -> void:
 		"cancel": r = await a.cancel(handle)
 		_: r = await a.remove(handle)
 	_pending.erase(handle)
+	if seen != _seen: return false   # another account meanwhile: its lists are not this answer's
 	_actions += 1
 	if r.ok:
 		if r.get("list") is Dictionary:
@@ -363,20 +474,106 @@ func _act(action: String, handle: String) -> void:
 			outgoing = l.outgoing
 			max_friends = int(l.get("max_friends", max_friends))
 			read = true
+			_take_rows(friends, asked)
 		if action == "accept": say(NOW_FRIENDS % shown_name(who), ToastLayer.Severity.SUCCESS)
-		elif action == "remove": say(REMOVED % shown_name(who), ToastLayer.Severity.SUCCESS)
+		elif action == "remove" and not quiet: say(REMOVED % shown_name(who), ToastLayer.Severity.SUCCESS)
 		changed.emit()
 		if not (r.get("list") is Dictionary): refresh()
-		return
+		return true
 	if str(r.code) == "OFF":
 		_turn_off()
-		return
+		return false
 	if str(r.code) == "NOT_FOUND":
 		# already gone (withdrawn, handled, expired, or no longer friends): the list as it is now
 		if action != "remove": say(GONE)
-	else: say(_refusal(str(r.code)), ToastLayer.Severity.ERROR)
+		changed.emit()
+		refresh()
+		return action == "remove"
+	if not quiet: say(_refusal(str(r.code)), ToastLayer.Severity.ERROR)
 	changed.emit()
 	refresh()
+	return false
+
+## C-525: a friend is no longer one (blocked from their chat, or the server said so): gone from the list at once, the
+## next read has the rest.
+func drop(handle: String) -> void:
+	friends = friends.filter(func(x): return str(x.handle) != handle)
+	presence.erase(handle)
+	dm_unread.erase(handle)
+	_actions += 1
+	changed.emit()
+	refresh()
+
+# ---------------------------------------------------------------- C-525: private messages
+## A message to a friend over the social connection; false while it is not open (nothing is queued).
+func send_dm(handle: String, text: String, nonce: String) -> bool:
+	if social == null: return false
+	return social.send({"t": "dm", "to": handle, "text": text, "nonce": nonce})
+
+## The friend's messages are read up to `id`: none unread here at once, the server told.
+func mark_read(handle: String, id: int) -> void:
+	_marked[handle] = _asked
+	if dm_unread.has(handle):
+		dm_unread.erase(handle)
+		changed.emit()
+	var a := dms_api()
+	if a != null and id > 0:
+		await a.read(handle, id)
+		_marked[handle] = _asked   # a list asked for before the server had the mark has the old count too
+
+## The chat's HTTP (history, read, report, block) for this sign-in; null signed out.
+func dms_api() -> RefCounted:
+	if not signed_in(): return null
+	if dms != null: return dms
+	if _net_dms == null: _net_dms = DmsApi.new(net.client)
+	return _net_dms
+
+func _on_social(m: Dictionary) -> void:
+	match str(m.get("t", "")):
+		"friends":
+			for f in m.get("friends", []): _presence(f)
+			changed.emit()
+		"presence":
+			_presence(m)
+			changed.emit()
+		"unread":
+			dm_unread.clear()
+			var counts = m.get("dms")
+			if counts is Dictionary:
+				for h in counts:
+					var n = counts[h]
+					if (n is float or n is int) and int(n) > 0 and str(h) != viewing: dm_unread[str(h)] = int(n)
+			changed.emit()
+			var asked = m.get("requests")
+			if (asked is float or asked is int) and int(asked) != incoming.size(): refresh()
+		"friend":
+			var h := str(m.get("handle", ""))
+			if h == "": return
+			if m.get("state") == "removed":
+				drop(h)
+				return
+			_presence(m)
+			refresh()
+		"requests":
+			var n = m.get("count")
+			if not (n is float or n is int) or int(n) != incoming.size(): refresh()
+		"dm":
+			var from := str(m.get("from", ""))
+			if from == "" or not (m.get("text") is String): return
+			var got := {"from": from, "id": int(m.get("id", 0)), "text": str(m.text), "at": int(m.get("at", 0))}
+			if from != viewing:
+				dm_unread[from] = int(dm_unread.get(from, 0)) + 1
+				changed.emit()
+			dm_received.emit(got)
+		"dm_result":
+			dm_answered.emit(m)
+
+func _presence(f) -> void:
+	if not (f is Dictionary) or not (f.get("handle") is String) or not (f.get("online") is bool): return
+	var p := {"online": bool(f.online)}
+	if f.get("place") is String: p["place"] = str(f.place)
+	if f.get("last_seen") is float or f.get("last_seen") is int: p["last_seen"] = int(f.last_seen)
+	presence[str(f.handle)] = p
 
 static func _refusal(code: String) -> String:
 	match code:

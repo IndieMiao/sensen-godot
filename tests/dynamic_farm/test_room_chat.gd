@@ -346,13 +346,24 @@ func _sending(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat
 	var d: Control = chat.drawer
 	room.sent.clear()
+	var ime: Array = []   # C-525 (V-2035): what the system keyboard was told
+	d.get_script().ime_sync = func(args: Array): ime.append([args[0], args[4], args.size()])
 	d.field.text = "  is the post busy?  "
 	d.field.text_changed.emit(d.field.text)
+	d.field.grab_focus()
 	_check(d.send_key.armed, "words in the field: the send key on")
 	d.send_key.pressed.emit()
 	var says := room.sent.filter(func(m): return m.t == "say")
 	_check(says.size() == 1 and says[0].text == "is the post busy?" and says[0].epoch == 1, "the line goes to the room, trimmed: %s" % [says])
 	_check(d.field.text == "" and not d.send_key.armed, "the field empties, the key off")
+	_check(ime == [["", 0, 5]], "the keyboard is told the field is empty again, the caret alone and no selection end (V-2055) (%s)" % [ime])
+	d.keep_text("try again")
+	_check(ime.back() == ["try again", 9, 5], "words handed back: the keyboard told them too")
+	d.field.release_focus()
+	d.keep_text("")
+	_check(ime.size() == 2, "the field not typed in: the keyboard is not touched")
+	d.get_script().ime_sync = Callable()
+	_check(d.field.keep_editing_on_text_submit, "return sends and keeps the keyboard for the next line (V-2055)")
 	await _frames(2)
 	var mine: Dictionary = chat.lines.back()
 	var row: Control = d.row(int(mine.key))

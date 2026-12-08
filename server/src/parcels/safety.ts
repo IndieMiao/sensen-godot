@@ -300,10 +300,15 @@ export class ParcelSafety {
   async block(player: string, peer: number): Promise<Refusal | { ok: true }> {
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
-    await this.store.block(player, at.target, this.now());
-    this.link(player, at.target, true);
-    this.hub?.seenChanged(player, at.target);
-    await this.blocked?.(player, at.target);
+    return this.blockPlayer(player, at.target);
+  }
+
+  /** 屏蔽 target（已经核对过是谁）：房间里的 block 和私聊里按句柄屏蔽好友（SEN-C-525，social.ts）共用。 */
+  async blockPlayer(player: string, target: string): Promise<{ ok: true }> {
+    await this.store.block(player, target, this.now());
+    this.link(player, target, true);
+    this.hub?.seenChanged(player, target);
+    await this.blocked?.(player, target);
     return { ok: true };
   }
 

@@ -36,10 +36,11 @@ var rows := {}   # reason id → its row
 var lines: Array = []
 var ticks := {}
 
-func _init(who_: String, lines_: Array = []) -> void:
+## `chat` (C-525, a private chat): the chat's reasons even with no lines of theirs to attach.
+func _init(who_: String, lines_: Array = [], chat := false) -> void:
 	lines = lines_.duplicate(true)
-	var reasons: Array = Api.CHAT_REASONS if not lines.is_empty() else Api.REASONS
-	super(HEIGHT if lines.is_empty() else HEIGHT + ROW_H + 28.0 + ATTACH_ROW_H * lines.size())
+	var reasons: Array = Api.CHAT_REASONS if chat or not lines.is_empty() else Api.REASONS
+	super(HEIGHT + (ROW_H if chat or not lines.is_empty() else 0.0) + (28.0 + ATTACH_ROW_H * lines.size() if not lines.is_empty() else 0.0))
 	who = who_
 	name = "ReportDrawer"
 	pad = UiTokens.SPACE_PAGE

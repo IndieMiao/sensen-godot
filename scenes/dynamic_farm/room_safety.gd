@@ -27,15 +27,15 @@ extends Control
 ## are “face + name + friend icon + `···`”; `Block` / `Report` moved into the `···` menu (Block in red), which opens
 ## under its key and closes with a tap anywhere else, Back, or a pick. The friend icon follows the server's relation
 ## (ParcelFriends): not friends → a request (`Friend request sent`); they asked → accept (`You and <name> are friends
-## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
-## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
-## while the room is on top).
+## now`); asked already → grey, nothing; friends → the chat with them (C-525, chat_page.gd) over the room — after the
+## age page and the terms, nothing when held back; a Block kept there says `blocked` too. While it is on its way the
+## icon turns; its line shows on this layer's toast (the friends' toasts come here while the room is on top).
+## SEN-C-557 (C-526): the terms card shows over the room in its own holder (_terms_layer, under the toast); Not now, Back
+## or leaving the room opens nothing.
 ## C-561: only while the friends show (ParcelFriends.shows(): signed in and the server's switch on, SEN-C-551) — else
-## the card and the rows are as before the friend icon (face, name, `···` with Block / Report), and an open Friends page
+## the card and the rows are as before the friend icon (face, name, `···` with Block / Report), and an open chat
 ## closes. A block that went through reads the friends again at once (the server drops the friendship and the
 ## requests with it), so the Friends page and the dots follow without waiting for the poll (D-1388 figure 5).
-## SEN-C-557 (C-526): the Friends page opens only once this account has agreed to the chat terms — the first time the
-## terms card shows over the room (ParcelFriends.agree_to_chat); Not now, Back or leaving the room opens nothing.
 
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
@@ -47,7 +47,7 @@ const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
 const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
-const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
+const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 
@@ -92,9 +92,11 @@ var _reported := {}
 var friends: Node
 ## The `···` menu while open: {holder, menu, key, peer}.
 var _menu := {}
-## The Friends page over the room while open.
-var friends_page: Control
-## SEN-C-557: the terms card's holder (under the toast) while the Friends page waits on the chat terms.
+## C-525: the chat over the room while open, and one being opened (the terms asked first).
+var chat_page: Control
+var _chat_opening := false
+var _closings := 0   # close() counted: a chat still being opened (the terms asked) when the room is left does not open
+## SEN-C-557: the terms card's holder (under the toast) while the chat waits on the chat terms.
 var _terms_layer: Control
 ## C-565 (SEN-C-515 D-1388 2A): the room's name tags (parcel_room_online.gd NameTags, the host's): the card's tail tip
 ## goes over its figure's tag, so the tag shows under the card. null: over where a tag would be.
@@ -143,14 +145,15 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
 func is_open() -> bool:
-	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page) \
+	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page) \
 		or is_instance_valid(_terms_layer)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
+	_closings += 1
 	close_menu()
 	_drop_terms_layer()
-	_close_friends_page()
+	_close_chat()
 	_close_card()
 	stack.close_all()
 	_confirm = null
@@ -165,8 +168,8 @@ func back() -> bool:
 	if is_instance_valid(_terms_layer):   # the terms card: Not now
 		_drop_terms_layer()
 		return true
-	if is_instance_valid(friends_page):
-		friends_page.call("back")
+	if is_instance_valid(chat_page):
+		chat_page.call("back")
 		return true
 	if is_instance_valid(card):
 		_close_card()
@@ -238,7 +241,7 @@ func _friends_changed() -> void:
 			card.call("set_friend_shown", bool(r.friend_icon))
 	if not friends_shown():
 		_drop_terms_layer()   # the terms card over the room goes too
-		_close_friends_page()
+		_close_chat()
 
 func _on_layer_closed(_layer: int, content: Control) -> void:
 	if content == people: people = null
@@ -372,7 +375,7 @@ func press_friend(peer: int) -> void:
 	match str(r.get("friend", "none")):
 		"none": friends.add(peer, handle, str(r.name))
 		"incoming": friends.accept(handle)
-		"friend": open_friends()
+		"friend": open_chat(peer)
 	_friends_changed()
 
 ## The `···` menu of `peer` under `key` (its right edges lined up), over everything of this layer; a tap off it closes it.
@@ -419,13 +422,13 @@ func close_menu() -> void:
 	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
 	_menu = {}
 
-## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it. The chat terms first
-## (SEN-C-557): not agreed, their card over the room, and only Continue goes on to the page.
-func open_friends() -> void:
-	if not friends_shown(): return
+## The chat with a friend in this room (their friend icon), over the room; ‹ and Back close it. The terms card, when
+## asked, shows in its own holder under the toast (SEN-C-557): Back drops it (Not now).
+func open_chat(peer: int) -> void:
+	var r := _row(peer)
+	if not friends_shown() or r.is_empty() or friends == null or _chat_opening or is_instance_valid(chat_page) or is_instance_valid(_terms_layer): return
 	_close_card()
 	close_menu()
-	if is_instance_valid(friends_page) or is_instance_valid(_terms_layer) or friends == null: return
 	var layer := Control.new()
 	layer.name = "ChatTerms"
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -433,18 +436,26 @@ func open_friends() -> void:
 	add_child(layer)
 	move_child(toast, -1)
 	_terms_layer = layer
-	var ok: bool = await friends.agree_to_chat(layer, toast)
-	if not is_instance_valid(layer) or layer.is_queued_for_deletion() or not layer.is_inside_tree(): return   # Back, or the room left
-	_drop_terms_layer()
-	if not ok or is_instance_valid(friends_page) or not friends_shown(): return
-	friends_page = FriendsPage.new(friends, _safe_top(), safe_bottom)
-	friends_page.theme = UiKit.theme()
-	friends_page.connect(&"closed", _close_friends_page)
-	add_child(friends_page)
+	_chat_opening = true
+	var closings := _closings
+	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast, layer)
+	_chat_opening = false
+	if layer == _terms_layer: _drop_terms_layer()
+	if page == null: return
+	if not friends_shown():
+		page.queue_free()
+		return
+	if closings != _closings:
+		page.queue_free()
+		return
+	chat_page = page
+	page.connect(&"closed", _close_chat)
+	# by handle only: the peer id may be someone else's by now
+	page.connect(&"blocked", func(handle: String): blocked.emit(-1, handle))
 
-func _close_friends_page() -> void:
-	if is_instance_valid(friends_page): friends_page.queue_free()
-	friends_page = null
+func _close_chat() -> void:
+	if is_instance_valid(chat_page): chat_page.queue_free()
+	chat_page = null
 
 ## Out of the tree at once: a terms card still up answers Not now.
 func _drop_terms_layer() -> void:
