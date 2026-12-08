@@ -13,7 +13,8 @@ extends Control
 ## page and its floor line ROOM_FLOOR just above the figure's feet (FLOOR_Y), so the figure stands in the same room.
 ## Motion (① 动效): the paper rises 40 and fades in over 260 (cubic out) while the figure eases from ×1.04 to ×1 over 320;
 ## scrolling moves the figure at half the speed (parallax) and, past 200, puts the strong glass behind the top bar
-## (fades in over 120). `Look saved` (back from the dressing room's Done) is a toast under the top bar (UiBarToast).
+## (fades in over 120). `Look saved` (back from the dressing room's Done) is a toast at the page's foot (UiBarToast):
+## under the top bar it lay over the figure's head (SEN-C-554).
 ## Emits back_pressed, settings_pressed, edit_look_pressed, farm_pressed.
 
 signal back_pressed
@@ -32,7 +33,7 @@ const SECTION_GAP := 18.0          # .h3: 18 above a section title, 8 under it
 const SECTION_TITLE_GAP := 8.0
 const BAR_FILL_AFTER := 200.0
 const PARALLAX := 0.5
-const TOAST_TOP := 84.0
+const TOAST_BOTTOM := 24.0        # the toast's foot over the safe bottom
 const LOOK_SAVED_HOLD_S := 2.5
 const FARM_THUMB := preload("res://assets/ui/v3/hero/hero_home.png")
 const SHIRT := preload("res://assets/ui/icons/lucide/shirt.svg")
@@ -47,6 +48,7 @@ const FLOOR_Y := FIGURE_BOTTOM - 24.0
 ## {profile: {name, home_line?}, home: {name, status?, ready?}}; a missing block is left out.
 var view := {}
 var safe_top := 0.0
+var safe_bottom := 0.0
 var preview: BagCharacterPreview
 var spin: P0ProfilePage._Spin
 var scroll: ScrollContainer
@@ -60,9 +62,10 @@ var _paper: PanelContainer
 var _figure_box: Control
 var _bar_filled := false
 
-func _init(view_: Dictionary = {}, safe_top_ := 0.0) -> void:
+func _init(view_: Dictionary = {}, safe_top_ := 0.0, safe_bottom_ := 0.0) -> void:
 	view = view_
 	safe_top = safe_top_
+	safe_bottom = safe_bottom_
 	name = "ParcelProfilePage"
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
@@ -100,11 +103,12 @@ func _ready() -> void:
 	_bar_fill.offset_bottom = top_bar.offset_bottom + UiTokens.SPACE_S2
 	_enter_motion()
 
-## Back from the dressing room with Done (KEEP-P0-2): `Look saved` under the top bar for 2.5 s.
+## Back from the dressing room with Done (KEEP-P0-2): `Look saved` at the foot for 2.5 s, clear of the figure.
 func show_look_saved() -> UiBarToast:
 	if is_instance_valid(toast): toast.queue_free()
 	toast = UiBarToast.new("Look saved", UiBarToast.Kind.SUCCESS)
-	return toast.pop(self, TOAST_TOP + safe_top, LOOK_SAVED_HOLD_S)
+	var h := size.y if size.y > 0.0 else get_viewport_rect().size.y
+	return toast.pop_above(self, h - safe_bottom - TOAST_BOTTOM, LOOK_SAVED_HOLD_S)
 
 func _top_bar() -> HBoxContainer:
 	top_bar = HBoxContainer.new()

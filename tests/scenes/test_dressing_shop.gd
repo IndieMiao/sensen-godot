@@ -11,6 +11,7 @@ const BACKPACK := "backpack1"   # an effect part (tier 1)
 const GLASSES := "glass10"
 const MASK := "mask10"
 const HAIR := "hairhat21"
+const SHOES := "shoes39"
 
 var _saved_base_dir: String
 var _saved_user_id: String
@@ -92,9 +93,9 @@ func after_test() -> void:
 	Avatar.owned_parts = _saved_owned
 	AppRouter._navigation_pending = _saved_navigation_pending
 
-func _room(server: FakeServer) -> Node:
+func _room(server: FakeServer, size := Vector2i(360, 640)) -> Node:
 	var viewport := SubViewport.new()
-	viewport.size = Vector2i(360, 640)
+	viewport.size = size
 	viewport.handle_input_locally = true
 	add_child(auto_free(viewport))
 	var room := (load(SCENE) as PackedScene).instantiate()
@@ -102,7 +103,7 @@ func _room(server: FakeServer) -> Node:
 	shop.request = server.request
 	room.shop = shop
 	viewport.add_child(room)
-	room.safe_area.apply_margins(Rect2i(), Vector2i(360, 640), Vector2(360, 640))
+	room.safe_area.apply_margins(Rect2i(), size, Vector2(size))
 	await _idle(room)
 	for i in 120:
 		if shop.state != WardrobeShop.State.LOADING: break
@@ -547,3 +548,31 @@ func _appearance(parts: Dictionary) -> Dictionary:
 	var cfg := Avatar.slot_table.default_config()
 	for slot in parts: cfg.slots[slot] = parts[slot]
 	return WardrobeShop.appearance(cfg)
+
+## SEN-C-554 (C-510 on a 1600 × 2560 tablet): shoes on sale tried on were under the buy bar, only their toes showing. While
+## the bar is up the camera frames the figure above it; the bar gone, it frames down to the sheet again. The tablet's
+## 400 × 640 and a tall phone's 360 × 800 (UI units), and the design's 360 × 640.
+func test_shoes_tried_on_stand_clear_of_the_buy_bar() -> void:
+	var shoe := SHOES
+	assert_bool(Avatar.catalog.is_unreleased(shoe)).is_true()
+	var owned_shoe: String = Avatar.catalog.parts_for_slot(&"shoes").filter(func(m): return not Avatar.catalog.is_unreleased(m.id))[1].id
+	for size in [Vector2i(400, 640), Vector2i(360, 800), Vector2i(360, 640)]:
+		var server := FakeServer.new()
+		server.prices[shoe] = 80
+		var room: Node = await _room(server, size)
+		await _try_on(room, &"shoes", shoe)
+		await get_tree().create_timer(0.5).timeout   # the push-in (0.35)
+		assert_str(room.bar_part).is_equal(shoe)
+		var bar_top: float = room.buy_bar.get_global_rect().position.y
+		var sheet_top: float = (room.drawer as Control).get_global_rect().position.y
+		assert_float(bar_top).is_less(sheet_top)
+		var feet: Vector2 = room.cam.unproject_position(Vector3.ZERO)
+		assert_float(feet.y).override_failure_message("%s: the feet at %.1f, the bar from %.1f" % [size, feet.y, bar_top]).is_less_equal(bar_top)
+		# an owned pair: the bar goes and the framing comes back down to the sheet
+		room.parts_panel._select_part(&"shoes", owned_shoe)
+		await _idle(room)
+		await get_tree().create_timer(0.5).timeout
+		assert_str(room.bar_part).is_equal("")
+		var down: Vector2 = room.cam.unproject_position(Vector3.ZERO)
+		assert_float(down.y).is_greater(bar_top)
+		assert_float(down.y).is_less_equal(sheet_top)
