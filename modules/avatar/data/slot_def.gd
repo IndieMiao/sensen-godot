@@ -29,6 +29,11 @@ extends Resource
 ## 当成默认值丢掉，编辑器和测试里却一切正常（tests/data/test_slot_table.gd 的默认值类型检查）。
 @export var thumb_back_parts: PackedStringArray = PackedStringArray()
 
+## 反过来：槽位整体从身后取景，但这几件朝前挂（部件 ID），从身后拍不出东西，单独从正面取景，并且只按网格取景。
+## SEN-C-583：Backpack 的 backpack42 光环挂在头后、正面朝前，是一片单面网格，从背后看被剔掉，缩略图空白；它的粒子
+## 散到人物腰下，按粒子所在的点量主体，光环会偏到画面上方。Backpack 71 件里只有这一件从背后看不到任何网格面。
+@export var thumb_front_parts: PackedStringArray = PackedStringArray()
+
 ## 缩略图把部件按穿上后挂在骨骼上的朝向摆好再拍（PartThumbnailer.worn_basis）。只给 Shoulder、Sling、Waist 开
 ## （SEN-C-571：这几个按骨骼系摆放的槽位原来拍成侧面）；手持两个槽位同样按骨骼系摆放，但 T 姿势下手骨的朝向
 ## 让风车、火把只剩一条边或一团，保持原来按部件自身坐标拍。
