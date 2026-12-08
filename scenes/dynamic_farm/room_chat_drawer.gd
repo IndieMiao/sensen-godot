@@ -458,7 +458,8 @@ func _process(_dt: float) -> void:
 	if wait != _wait:
 		_wait = wait
 		_refresh_send()
-	if bool(chat.call("muted")) != muted_strip.visible: refresh()
+	var muted := bool(chat.call("muted"))
+	if muted != muted_strip.visible or (muted and muted_label.text != str(chat.call("muted_text"))): refresh()
 	_fit_keyboard()
 
 ## With the keyboard up (and the field focused) the drawer stands on it and reaches up to the chat's top_limit.
