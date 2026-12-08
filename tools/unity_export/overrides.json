@@ -657,6 +657,13 @@
       "z": 0.125
     }
   },
+  "backpack48": {
+    "postion": {
+      "x": 0.059,
+      "y": -0.11,
+      "z": -0.054
+    }
+  },
   "hairhat81": {
     "double_sided": true
   },

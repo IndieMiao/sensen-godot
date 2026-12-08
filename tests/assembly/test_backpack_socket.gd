@@ -47,3 +47,38 @@ func _chest_rest() -> Transform3D:
 	var t := skel.get_bone_global_rest(skel.find_bone("Chest_M"))
 	rig.free()
 	return t
+
+## SEN-C-553：backpack48（煎锅，skin76）照 Unity ap_backpack48.asset 的偏移 y=0.665，在背饰挂点帧里整件
+## 抬到头顶上方（网格中心离挂点帧约 +0.75m），别的在售背包中心都在帧下方 0～0.3m。overrides.json 用 "postion"
+## 改写成贴背的位置；这里查部件资源、两份清单三处一致，且网格中心落在其它背包同一范围里。
+const BACKPACK48_RES := "res://assets/avatar/packs/skin76/parts/backpack48.res"
+
+func test_backpack48_sits_on_the_back() -> void:
+	var def: AvatarPartDef = load(BACKPACK48_RES)
+	var inst: Node3D = def.scene.instantiate()
+	var box := _mesh_box(inst, Transform3D.IDENTITY)
+	inst.free()
+	var center := def.offset_pos + box.get_center()
+	assert_float(center.y).is_between(-0.3, 0.0)
+	# 锅柄斜向左上伸出，包围盒中心比锅身偏 -x 约 6cm；锅身本身居中（看过正背侧四向渲染）。
+	assert_float(absf(center.x)).is_less(0.15)
+	assert_float(center.z).is_between(-0.1, 0.0)
+	# 原来整件最高处在挂点帧上方 1.07m（头顶以上）；现在只有锅柄尖到肩上方。
+	assert_float(def.offset_pos.y + box.end.y).is_less(0.35)
+	for manifest in ["res://assets/avatar/pack_parts.json", "res://assets/avatar/packs/skin76/parts_manifest.json"]:
+		var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(manifest))
+		var entry: Dictionary = data.parts.filter(func(p): return p.id == "backpack48")[0]
+		var pos: Array = entry.offset.pos
+		assert_vector(Vector3(pos[0], pos[1], pos[2])).override_failure_message(manifest).is_equal_approx(def.offset_pos, Vector3.ONE * 0.0005)
+
+func _mesh_box(node: Node, xf: Transform3D) -> AABB:
+	var box := AABB()
+	var local: Transform3D = (node as Node3D).transform if node is Node3D else Transform3D.IDENTITY
+	var here: Transform3D = xf * local
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		box = here * (node as MeshInstance3D).mesh.get_aabb()
+	for c in node.get_children():
+		var sub := _mesh_box(c, here)
+		if sub.size != Vector3.ZERO:
+			box = sub if box.size == Vector3.ZERO else box.merge(sub)
+	return box
