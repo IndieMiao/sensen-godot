@@ -22,10 +22,10 @@ import type { ParcelSafety } from './safety.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 默认值（SEN-C-522 卡上知会，PM 可改）：前三项用环境变量改（friendLimitsFromEnv）。 */
+/** 默认值（PM 定，SEN-C-522#5：好友上限 100 和设计稿 SEN-C-515 一致，每天 20 个）：前三项用环境变量改（friendLimitsFromEnv）。 */
 export const FRIEND_LIMITS = {
   /** 每人最多几个好友。 */
-  max_friends: 200,
+  max_friends: 100,
   /** 每人发出的、还没处理的申请最多几个。 */
   max_pending: 50,
   /** 每人每 24 小时最多发几个申请（从这一窗口的第一个申请算起）。 */
@@ -445,7 +445,7 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
 }
 
 /**
- * PARCEL_FRIENDS_MAX（好友上限，默认 200，1–10000）、PARCEL_FRIEND_PENDING_MAX（发出的待处理申请上限，默认 50，1–1000）、
+ * PARCEL_FRIENDS_MAX（好友上限，默认 100，1–10000）、PARCEL_FRIEND_PENDING_MAX（发出的待处理申请上限，默认 50，1–1000）、
  * PARCEL_FRIEND_REQUESTS_PER_DAY（每人每天发出的申请，默认 20，1–1000）。不设用默认值；有一项不是范围内的整数时返回那一项的名字，
  * 进程拒绝启动。
  */
