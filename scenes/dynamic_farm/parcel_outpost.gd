@@ -163,6 +163,7 @@ func _attach_safety(o: P0Online) -> void:
 	_hud_root.add_child(s)   # over the touchpad, the prompts and the top bar
 	s.safe_bottom = _safe_bottom()
 	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
+	s.tags = _player_tags   # C-565: the name card's tail over the name tag
 	s.setup(o, SafetyApi.new(online_client), ROOM_PLACE)
 	safety = s
 	people_pressed.connect(_open_people)

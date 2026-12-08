@@ -21,6 +21,11 @@ class FakeCrowd extends Node:
 	var actors := {}
 	func roster(_members: Dictionary) -> void: pass
 
+## C-565: the room's name tags as NameTags hands them out (tag(id)), placed by the test.
+class FakeTags extends Control:
+	var at := {}
+	func tag(id: int) -> Control: return at.get(id)
+
 var checks := 0
 var failures := 0
 
@@ -294,6 +299,52 @@ func _run() -> void:
 	verify(early.toast.is_pill() and is_equal_approx(early.toast.pill_top(), 70.0), "placed before ready: the pill from the start")
 	early.queue_free()
 	bar.queue_free()
+
+	# ---- C-565 (SEN-C-515 D-1388 2A / 2B): the card's tail tip over the figure's name tag, the tag showing under it; the
+	# toasts stay in their place over the card, and make way only for a card reaching up into that place.
+	await frames()
+	var kim_head: Vector2 = layer._to_layer(cam.unproject_position(Vector3(4, 1.8, 0)))
+	var name_tags := FakeTags.new()
+	name_tags.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	name_tags.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	view.add_child(name_tags)
+	var kim_tag := Control.new()
+	kim_tag.size = Vector2(60, 22)
+	kim_tag.position = Vector2(kim_head.x - 30.0, kim_head.y - 6.0 - 22.0)   # as NameTags places it
+	name_tags.add_child(kim_tag)
+	name_tags.at[9] = kim_tag
+	layer.tags = name_tags
+	verify(layer.pick((cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5)
+		and layer.card_peer == 9, "a tap on Kim opens his card")
+	await frames()
+	c = layer.card
+	var tail: Control = c.find_child("Tail", true, false)
+	var tip := Vector2(c.position.x + tail.position.x + tail.size.x * 0.5, c.position.y + c.size.y)
+	verify(tip.distance_to(Vector2(kim_tag.position.x + 30.0, kim_tag.position.y - 6.0)) < 1.0
+		and not Rect2(c.position, c.size).intersects(kim_tag.get_rect()),
+		"2A: the tail tip 6 over his name tag, the tag showing whole under the card (tip %s, tag %s)" % [tip, kim_tag.get_rect()])
+	layer.toast.show_toast(RoomSafety.FAILED, ToastLayer.Severity.ERROR)
+	await frames()
+	p = layer.toast._panel
+	verify(is_equal_approx(p.position.y, 64.0) and p.get_rect().end.y <= c.position.y,
+		"2B: the toast in its place over the card (toast %s, card %s)" % [p.get_rect(), c.get_rect()])
+	kim_tag.position.y = 60.0   # Kim near the top bar: his card is held at the top of the layer, in the toasts' place
+	await frames(3)
+	verify(is_equal_approx(c.position.y, 0.0) and is_equal_approx(p.position.y, c.position.y + c.size.y + ToastLayer.PILL_GAP)
+		and not p.get_rect().intersects(Rect2(c.position, c.panel.size)),
+		"near the top bar: the toast goes under the card, not over its name and friend icon (toast %s, card %s)" % [p.get_rect(), c.get_rect()])
+	layer.pick(cam.unproject_position(Vector3(0, 0, 3)))   # off the card: it closes
+	await frames(3)
+	verify(not is_instance_valid(layer.card) and is_equal_approx(p.position.y, 64.0), "the card closed: the toast back in its place")
+	layer.toast.dismiss()
+	layer.tags = null
+	layer.pick((cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5)
+	await frames()
+	c = layer.card
+	verify(is_equal_approx(c.position.y + c.size.y, kim_head.y - 6.0 - 22.0 - 6.0),
+		"no name tag to hand: the tail as high as a tag would reach over his head (%s, head %s)" % [c.get_rect(), kim_head])
+	layer.close()
+	name_tags.queue_free()
 
 	# ---- ParcelSafetyApi
 	sent.clear()

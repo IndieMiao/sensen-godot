@@ -23,6 +23,8 @@ extends Control
 ## wraps only past the screen's width less SPACE_PAGE each side), its top edge at a given y and below any of the given
 ## controls showing (the farm's guide bar). Info's disc is white with an ink "i"; the others keep their tone. Only the
 ## layers that ask for it change; durations and rules are the same.
+## C-565 (SEN-C-515 D-1388 2B): keep_clear_of() names controls the pill makes way for only where it would meet them
+## (a room's name card): the pill stays in its place over them, and goes just under one that reaches into that place.
 
 signal shown(text: String, severity: Severity)
 ## The toast's action (its text, e.g. "Open bag") was tapped; the toast closes.
@@ -77,6 +79,7 @@ var _anchor: WeakRef
 var _pill := false
 var _pill_top := 0.0
 var _pill_below: Array = []
+var _pill_clear: Array = []   # keep_clear_of(): weak refs to the controls the pill moves under only where it meets them
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _width := WIDTH
 
@@ -222,6 +225,13 @@ func anchor_pill(top: float, below: Array = []) -> void:
 	if _panel != null and _panel.visible: _render_look()
 	_place()
 
+## C-565: the pill's place, but under any of `controls` (showing) that its rect there would meet: a name card reaching
+## up into the toasts' place under the top bar pushes the pill under it; one lower on the screen leaves the pill above
+## it (2B). Looked at again each frame while the pill is up; [] lets it go back. Before or after anchor_pill().
+func keep_clear_of(controls: Array) -> void:
+	_pill_clear = controls.filter(func(c): return c is Control).map(func(c): return weakref(c))
+	_place()
+
 ## Whether anchor_pill() set this layer's look.
 func is_pill() -> bool: return _pill
 
@@ -312,7 +322,8 @@ func advance(delta: float) -> void:
 	if _left <= 0.0:
 		dismiss()
 		return
-	if _pill and not _pill_below.is_empty() and _panel != null and not is_equal_approx(_panel.position.y, pill_top()): _place()
+	if _pill and (not _pill_below.is_empty() or not _pill_clear.is_empty()) and _panel != null \
+			and not is_equal_approx(_panel.position.y, _pill_y(_panel.size)): _place()
 
 func _render() -> void:
 	if _panel == null: return
@@ -443,7 +454,24 @@ func _place_pill() -> void:
 		h = maxf(UiTokens.SIZE_TOAST_MIN_H, ceilf(lines.y + pad_y))
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	_panel.size = Vector2(w, h)
-	_panel.position = Vector2(roundf((size.x - w) * 0.5), pill_top())
+	_panel.position = Vector2(roundf((size.x - w) * 0.5), _pill_y(Vector2(w, h)))
+
+## The pill's top edge for a pill of `pill` size: pill_top(), then PILL_GAP under each keep_clear_of() control its rect
+## would meet there (layer-local), lowest last.
+func _pill_y(pill: Vector2) -> float:
+	var top := pill_top()
+	if _pill_clear.is_empty(): return top
+	var inv := get_global_transform().affine_inverse()
+	var rects: Array[Rect2] = []
+	for ref in _pill_clear:
+		var c := (ref as WeakRef).get_ref() as Control
+		if c == null or not c.is_visible_in_tree() or c.size.y <= 0.0: continue
+		rects.append(inv * c.get_global_rect())
+	rects.sort_custom(func(a: Rect2, b: Rect2): return a.position.y < b.position.y)
+	var x := roundf((size.x - pill.x) * 0.5)
+	for r in rects:
+		if Rect2(x, top, pill.x, pill.y).intersects(r): top = r.end.y + PILL_GAP
+	return top
 
 func _on_panel_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed:
