@@ -25,7 +25,7 @@ import { PgParcelStore } from '../../src/parcels/pg_store.js';
 import { DAY_MS, reclaimIdleParcels } from '../../src/parcels/reclaim.js';
 import { createInvites } from '../../src/accounts/invites.js';
 import {
-  BACKUP_FORMAT, BACKUP_FORMAT_V1, BACKUP_FORMAT_V2, BACKUP_FORMAT_V3, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
+  BACKUP_FORMAT, BACKUP_FORMAT_V1, BACKUP_FORMAT_V2, BACKUP_FORMAT_V3, BACKUP_FORMAT_V4, GUEST_TABLES, GuestPurgeError, guestWhere, backupGuests, parseGuestBackup, planGuestPurge, purgeGuests, restoreGuests,
   runGuestPurgeCli, type GuestPurgeIo,
 } from '../../src/ops/guest_purge.js';
 
@@ -171,7 +171,9 @@ const mute = (player: string) => pool!.query(
 /** Every row of every table, for "nothing else changed". */
 const ALL_TABLES = ['players', 'tokens', 'farms', 'farm_creations', 'commands', 'farm_snapshots', 'online_rooms', 'online_parties',
   'online_players', 'users', 'user_identities', 'email_codes', 'account_deletions', 'user_avatars', 'parcel_claims', 'parcel_reclaims',
-  'parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_chat_mutes'];
+  'parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_friend_requests', 'parcel_friends', 'parcel_friend_declines', 'parcel_friend_quota',
+  'parcel_chat_mutes'];
+const FRIEND_TABLES = ['parcel_friend_requests', 'parcel_friends', 'parcel_friend_declines', 'parcel_friend_quota'];
 async function dump(db: pg.Pool, except?: { players: string[]; farms: string[] }): Promise<Record<string, string[]>> {
   const out: Record<string, string[]> = {};
   for (const table of ALL_TABLES) {
@@ -216,6 +218,8 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
     await pool!.query(`INSERT INTO players (id, install_key_hmac, created_at, last_seen_at) VALUES ('00000000-0000-5000-8000-000000000001', 'preset:demo', 0, 0)`);
     // C-521: a chat mute on the account stays
     await mute(ada.player);
+    // SEN-C-522: guests cannot befriend anyone; a row written straight into the table still goes with the guest
+    await pool!.query('INSERT INTO parcel_friend_requests (from_id, to_id, created_at) VALUES ($1, $2, $3)', [g3.player, ada.player, clock]);
     guests = { players: [g1.player, g2.player, g3.player].sort(), farms: [g2farm] };
     accounts = { ada: ada.player, invite: login.json().player_id };
   });
@@ -225,7 +229,8 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
     const before = await dump(pool!);
     const plan = await planGuestPurge(pool!);
     expect(plan.counts).toEqual({ players: 3, farms: 1, farm_creations: 1, commands: 1, farm_snapshots: 1, tokens: 4,
-      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0, parcel_visit_settings: 0, parcel_chat_mutes: 0 });
+      online_players: 1, parcel_claims: 1, parcel_reclaims: 2, parcel_blocks: 0, parcel_reports: 0, parcel_visit_settings: 0,
+      parcel_friend_requests: 1, parcel_friends: 0, parcel_friend_declines: 0, parcel_friend_quota: 0, parcel_chat_mutes: 0 });
     expect(plan.totals.players).toBe(6);
     expect(plan.kept).toEqual({ account_players: 2, other_players: 1 });
     expect(await dump(pool!)).toEqual(before);
@@ -264,10 +269,13 @@ describe.skipIf(!DSN)('guest purge tool (PostgreSQL)', () => {
   };
 
   for (const [format, missing, made] of [
-    [BACKUP_FORMAT_V1, ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', 'parcel_chat_mutes'], 'C-330 (format 1, without parcel_blocks / parcel_reports)'],
-    [BACKUP_FORMAT_V2, ['parcel_visit_settings', 'parcel_chat_mutes'], 'C-390 (format 2, without parcel_visit_settings)'],
-    [BACKUP_FORMAT_V3, ['parcel_chat_mutes'], 'C-521 (format 3, without parcel_chat_mutes)'],
+    [BACKUP_FORMAT_V1, ['parcel_blocks', 'parcel_reports', 'parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_mutes'], 'C-330 (format 1, without parcel_blocks / parcel_reports)'],
+    [BACKUP_FORMAT_V2, ['parcel_visit_settings', ...FRIEND_TABLES, 'parcel_chat_mutes'], 'C-390 (format 2, without parcel_visit_settings)'],
+    [BACKUP_FORMAT_V3, [...FRIEND_TABLES, 'parcel_chat_mutes'], 'SEN-C-522 (format 3, without the friend tables)'],
+    [BACKUP_FORMAT_V4, ['parcel_chat_mutes'], 'C-521 (format 4, without parcel_chat_mutes)'],
   ] as const) it(`a backup made before ${made} still deletes and restores`, async () => {
+    // the older format had no friend tables, so the guests had no rows there
+    await pool!.query('DELETE FROM parcel_friend_requests');
     const before = await dump(pool!);
     const current = await backupGuests(pool!, clock);
     const old = older(current, format, [...missing]);

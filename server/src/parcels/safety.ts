@@ -20,6 +20,7 @@ import type pg from 'pg';
 import type { PlayerRow } from '../http/store.js';
 import { publicPlayer, type P0OnlineHub } from '../p0/online/hub.js';
 import type { OutpostRooms } from '../p0/online/rooms.js';
+import { lockFriendPlayers, unlinkFriends } from './friends.js';
 import { RecentChat, roomChatKey, type AutoMuteConfig, type ChatMuteStore, type ReportLine } from './chat_safety.js';
 
 /**
@@ -72,7 +73,7 @@ export interface SafetyStore {
   blockedBy(player: string): Promise<string[]>;
   /** 和这个人有屏蔽关系的人（它屏蔽的、屏蔽它的），进房时读进内存。 */
   hiddenWith(player: string): Promise<string[]>;
-  /** 加一条屏蔽；已有就不变。 */
+  /** 加一条屏蔽；已有就不变。PostgreSQL 在同一个事务里删掉两人的好友、申请和拒绝记录（SEN-C-522，friends.ts）。 */
   block(blocker: string, blocked: string, now: number): Promise<void>;
   /** 删一条屏蔽；返回删前有没有。 */
   unblock(blocker: string, blocked: string): Promise<boolean>;
@@ -163,8 +164,19 @@ export class PgSafetyStore implements SafetyStore {
     return r.rows.map(row => row.id as string);
   }
   async block(blocker: string, blocked: string, now: number) {
-    await this.pool.query('INSERT INTO parcel_blocks (blocker_id, blocked_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-      [blocker, blocked, now]);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // 和发申请、同意同一把锁：屏蔽和同意不会交错成“屏蔽了还是好友”
+      await lockFriendPlayers(client, [blocker, blocked]);
+      await client.query('INSERT INTO parcel_blocks (blocker_id, blocked_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+        [blocker, blocked, now]);
+      await unlinkFriends(client, blocker, blocked);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally { client.release(); }
   }
   async unblock(blocker: string, blocked: string) {
     const r = await this.pool.query('DELETE FROM parcel_blocks WHERE blocker_id = $1 AND blocked_id = $2', [blocker, blocked]);
@@ -247,8 +259,8 @@ export class ParcelSafety {
   private rooms?: OutpostRooms;
   /** 握手时看到的昵称（没有 PostgreSQL 时，内存实现的屏蔽名单从这里取名字）。 */
   seen?: (player: string, name: string | null) => void;
-  /** 加了一条屏蔽之后（C-390：两人一个在对方的农场里时送走）。 */
-  blocked?: (blocker: string, target: string) => void;
+  /** 加了一条屏蔽之后（C-390：两人一个在对方的农场里时送走；SEN-C-522：不再是好友）。 */
+  blocked?: (blocker: string, target: string) => void | Promise<void>;
   /** 每层频道最近的发言（C-521）：房间频道（C-529）发言时 add，举报时从这里取原文。 */
   readonly roomChat = new RecentChat();
   /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
@@ -273,8 +285,8 @@ export class ParcelSafety {
   /** hub 的钩子：a、b 之间有屏蔽（任一方向）就互相看不见。 */
   hides(a: string, b: string): boolean { return !!this.hidden.get(a)?.has(b) || !!this.hidden.get(b)?.has(a); }
 
-  /** 同房间里编号为 peer 的人（不是自己）；不在房间或找不到为 null。 */
-  private peer(player: string, peer: number): { target: string; outpost: string; room: number; layout: string } | null {
+  /** 同房间里编号为 peer 的人（不是自己、看得见）；不在房间或找不到为 null。好友申请（friends.ts）也用它。 */
+  peer(player: string, peer: number): { target: string; outpost: string; room: number; layout: string } | null {
     const me = this.rooms?.occupant(player);
     if (!me) return null;
     const m = this.rooms!.members(me.outpost, me.room, me.layout).find(o => o.id === peer && o.player !== player);
@@ -287,7 +299,7 @@ export class ParcelSafety {
     await this.store.block(player, at.target, this.now());
     this.link(player, at.target, true);
     this.hub?.seenChanged(player, at.target);
-    this.blocked?.(player, at.target);
+    await this.blocked?.(player, at.target);
     return { ok: true };
   }
 

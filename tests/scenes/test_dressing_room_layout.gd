@@ -172,7 +172,8 @@ func test_slot_tabs_are_five_chips_on_the_band() -> void:
 		assert_float(rect.position.x).is_greater_equal(96.0 - 0.5)
 		assert_float(rect.end.x).is_less_equal(360.0 - 12.0 + 0.5)
 		assert_float(rect.get_center().y - s.drawer.get_global_rect().position.y).is_equal_approx(26.0, 0.5)
-	assert_array(names).contains_exactly(["Hair", "Outfits", "Shoes", "Bags", "Glasses"])
+	# SEN-C-508 (SEN-C-502 c): Glasses became Accessories, with Glasses / Masks / Headsets / Handheld under it.
+	assert_array(names).contains_exactly(["Hair", "Outfits", "Shoes", "Bags", "Accessories"])
 	assert_bool(names.has("body")).is_false()
 	var chips := tabs.get_children()
 	assert_bool(chips[0].selected).is_true()
