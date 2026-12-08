@@ -52,9 +52,10 @@ extends Control
 ## ended`) or refused at its door, the map says so once (parcel_visit.gd notice).
 ## C-432: any other failure (a 404, a timeout, no network) stays on the map and says `Couldn't visit. Try again.`; the
 ## card keeps Visit farm for another tap.
-## C-531 (SEN-C-513, SEN-Q-835 D4): the first time the map opens on a phone (a new install or an older one updated), the
-## age page (age_gate.gd, P0's AGE without consent) stands over everything before the sign-in panel; only its yes / no
-## is kept. Back closes its Born in …? card, else leaves the app as on the sign-in panel.
+## C-531 (SEN-C-513, SEN-Q-835 D4): with `sensen/dynamic_farm/age_gate` on (off by default until the second batch), the
+## first time the map opens on a phone (a new install or an older one updated) the age page (age_gate.gd, P0's AGE
+## without consent) stands over everything before the sign-in panel; only its yes / no is kept. Back closes its
+## Born in …? card, else leaves the app as on the sign-in panel.
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")

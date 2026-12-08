@@ -19,6 +19,7 @@ func _shot(out: String, name: String) -> void:
 func _run() -> void:
 	var out := OS.get_cmdline_user_args()[0] if not OS.get_cmdline_user_args().is_empty() else ""
 	if out.is_empty(): push_error("usage: -- <out dir>"); quit(2); return
+	ProjectSettings.set_setting(AgeGate.SETTING, true)   # off by default (SEN-Q-835 D4): on for the pictures
 	AgeGate.record_path = OS.get_user_data_dir().path_join("c531_age_shots_%d.json" % OS.get_process_id())
 	var page := MapPage.new(); root.add_child(page)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

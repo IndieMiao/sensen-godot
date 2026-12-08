@@ -6,10 +6,15 @@ extends RefCounted
 ## answer is kept, on this phone (RECORD: {age_ok: true} or {age_ok: false}); the year never is, nothing is sent, and
 ## once answered it is not asked again. A no keeps the game open but not chat or voice: the chat and voice entries
 ## (SEN-C-525, SEN-C-530, SEN-C-520) open only when chat_allowed() / voice_allowed() say so.
-## The page is on unless `sensen/dynamic_farm/age_gate` is false (on by default).
+## Off by default (owner SEN-Q-835 D4, C-531#11): the first batch (friends and private messages) ships without the page;
+## the second batch's cards (SEN-C-529, SEN-C-530) set `sensen/dynamic_farm/age_gate` true before public room chat and
+## voice. While it is off nobody is asked and chat_allowed() / voice_allowed() do not restrict; once on, a phone that
+## never answered is asked at its next launch and is restricted until it passes.
 
 const RECORD := "user://dynamic_farm_age.json"
 const SETTING := "sensen/dynamic_farm/age_gate"
+## The setting's default: off until the second batch (SEN-Q-835 D4).
+const DEFAULT_ON := false
 ## Loaded when used, not preloaded: the page's UI kit names the Localization autoload, which a script compiled before
 ## the autoloads (the map's headless tests) cannot see.
 const AGE_CARD := "res://scenes/p0/panels/p0_age_card.gd"
@@ -20,7 +25,7 @@ static var record_path := RECORD
 
 ## The page shows on first launch in this package.
 static func enabled() -> bool:
-	return bool(ProjectSettings.get_setting(SETTING, true))
+	return bool(ProjectSettings.get_setting(SETTING, DEFAULT_ON))
 
 ## The page is still to be answered on this phone.
 static func needs_asking() -> bool:
@@ -35,8 +40,9 @@ static func passed() -> bool:
 	var ok = kept().get("age_ok")
 	return ok is bool and ok
 
-static func chat_allowed() -> bool: return passed()
-static func voice_allowed() -> bool: return passed()
+## Chat and voice may open: the page is off (no age asked, SEN-Q-835 D4's first batch), or this phone passed it.
+static func chat_allowed() -> bool: return not enabled() or passed()
+static func voice_allowed() -> bool: return not enabled() or passed()
 
 ## Old enough by the year alone (P0's rule: 14 by the year, so everyone let through is 13 or more).
 static func ok_for(born: int, now: int) -> bool:

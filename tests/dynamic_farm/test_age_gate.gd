@@ -1,7 +1,8 @@
 extends SceneTree
 ## C-531: the dynamic farm's first-launch age page (age_gate.gd, the map's age_first()). It shows when this phone kept no
 ## answer (a new install and an older one updated alike), 14 by the year passes, only yes / no is kept (never the year),
-## a no closes chat and voice, an answered phone is not asked again, Back closes Born in …? first.
+## a no closes chat and voice, an answered phone is not asked again, Back closes Born in …? first. Off by default
+## (SEN-Q-835 D4: the second batch turns it on): off, nobody is asked and chat / voice are not restricted.
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const Android := preload("res://scenes/map_poc/map_bridge_android.gd")
 class JavaWrapper extends Node:
@@ -49,8 +50,22 @@ func _run() -> void:
 	AgeGate.record_path = record
 	_fresh()
 	verify(AgeGate.RECORD == "user://dynamic_farm_age.json", "kept in its own file on this phone")
-	verify(AgeGate.enabled(), "on by default (sensen/dynamic_farm/age_gate)")
-	verify(AgeGate.needs_asking() and not AgeGate.answered(), "nothing kept: asked (a new install)")
+	# Off by default (the first batch): nobody is asked, chat and voice are not held back, the map goes straight on.
+	verify(not AgeGate.DEFAULT_ON and not AgeGate.enabled(), "off by default (sensen/dynamic_farm/age_gate)")
+	verify(not AgeGate.needs_asking() and not AgeGate.answered(), "off: a new install is not asked")
+	verify(AgeGate.chat_allowed() and AgeGate.voice_allowed(), "off: chat and voice open")
+	var off_page := MapPage.new(); root.add_child(off_page); await process_frame
+	var off_done := []
+	(func(): off_done.append(await off_page.age_first())).call()
+	await process_frame
+	verify(off_done == [true] and off_page._age_page == null and off_page.get_node_or_null("AgeLayer") == null and off_page._hud.visible,
+		"off: the map opens with no age page")
+	verify(_raw() == "", "off: nothing kept")
+	off_page.queue_free(); await process_frame
+	# On (the second batch's cards switch it on): everything below.
+	ProjectSettings.set_setting(AgeGate.SETTING, true)
+	verify(AgeGate.enabled(), "switched on")
+	verify(AgeGate.needs_asking() and not AgeGate.answered(), "on, nothing kept: asked (a new install)")
 	verify(not AgeGate.chat_allowed() and not AgeGate.voice_allowed(), "not answered: no chat, no voice")
 	# An older install updated: its own files are there, this one is not. It is asked the same way.
 	var old_save := OS.get_user_data_dir().path_join("c531_old_install_%d.json" % OS.get_process_id())
@@ -138,15 +153,20 @@ func _run() -> void:
 	page.is_back_navigation_locked()
 	verify(page.quits == 1, "no bridge: Back quits")
 	verify(_raw() == "", "nothing kept by Back")
-	# Switched off (sensen/dynamic_farm/age_gate false): not asked.
+	# Switched off again: not asked.
 	page.queue_free(); await process_frame
 	ProjectSettings.set_setting(AgeGate.SETTING, false)
 	verify(not AgeGate.needs_asking(), "switched off: not asked")
 	ProjectSettings.set_setting(AgeGate.SETTING, null)
-	verify(AgeGate.needs_asking(), "the setting cleared: asked again (on by default)")
-	# A record that cannot be read is no answer: asked again.
+	verify(not AgeGate.needs_asking() and AgeGate.chat_allowed(), "the setting cleared: off again (the default)")
+	# A record that cannot be read is no answer: asked again once on.
+	ProjectSettings.set_setting(AgeGate.SETTING, true)
 	f = FileAccess.open(record, FileAccess.WRITE); f.store_string("{\"age_ok\": \"yes\"}"); f = null
 	verify(AgeGate.needs_asking() and not AgeGate.chat_allowed(), "an unreadable answer is no answer")
+	# On, a phone that kept a no is held back.
+	AgeGate.keep(false)
+	verify(not AgeGate.needs_asking() and not AgeGate.chat_allowed() and not AgeGate.voice_allowed(), "on, a kept no: no chat, no voice")
+	ProjectSettings.set_setting(AgeGate.SETTING, null)
 	wrapper.queue_free()
 	_fresh()
 	await process_frame
