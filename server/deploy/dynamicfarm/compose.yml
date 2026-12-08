@@ -28,6 +28,11 @@ services:
       DYNAMIC_FARM_RESELECT: "0"
       # 测试包的调试加金币（SEN-C-509）：正式服关，带 debug_coins 的命令一律 403 DEBUG_COINS_DISABLED。
       DYNAMIC_FARM_DEBUG_COINS: "0"
+      # Journey 的邀请码组队语音（/v1/online/voice）在这里关（SEN-C-536）：它不经过好友、年龄门和禁语音，
+      # 三项全空时服务端不开语音，接口回 503 VOICE_UNAVAILABLE。.env 里写了也被这里的空值盖掉，ops.sh check 会拒绝。
+      LIVEKIT_URL: ""
+      LIVEKIT_API_KEY: ""
+      LIVEKIT_API_SECRET: ""
       GOOGLE_CLIENT_IDS: 870347303349-bkbtvblhsj7epud9cm2ma2ia9r0blj5i.apps.googleusercontent.com
       APPLE_BUNDLE_IDS: ""
       QA_EMAIL_DOMAIN: ""

@@ -78,6 +78,12 @@ check_env() {
   for k in ACCOUNT_SIGNUP GUEST_ACCOUNTS GUEST_WRITES PARCEL_GUEST_WRITES DYNAMIC_FARM_RESELECT DYNAMIC_FARM_DEBUG_COINS QA_EMAIL_DOMAIN QA_EMAIL_CODE QA_PLAYER_IDS GOOGLE_CLIENT_IDS APPLE_BUNDLE_IDS; do
     ! grep -qE "^$k=" "$ENV_FILE" || die ".env 里不要写 ${k}：正式配置写死在 compose.yml"
   done
+  # Journey 的邀请码组队语音不经过好友、年龄门和禁语音，动态农场正式服关着（SEN-C-536，compose.yml 钉成空值）。
+  # 前面带空格或 export、等号前有空格、值为空的写法一样拒绝：出现就说明有人想开语音，先停下来问。
+  for k in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET; do
+    ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*=" "$ENV_FILE" ||
+      die ".env 里不要写 ${k}：动态农场正式服不开 Journey 的组队语音（SEN-C-536，见 README）"
+  done
 }
 # 开放注册（C-101）后，验证邮箱、找回密码和站外删号的验证码都要真的发出去。只在 check 和 deploy 时核对：
 # 备份（cron）、回滚和恢复不因为缺发信配置而停。SMTP_URL 里有发信密码，只核对格式，不打印。
