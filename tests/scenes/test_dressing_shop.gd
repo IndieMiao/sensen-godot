@@ -396,3 +396,41 @@ func test_a_stale_version_is_sent_again_once() -> void:
 	assert_int(server.commands().size()).is_equal(2)
 	assert_int(shop.coins).is_equal(880)
 	assert_int(shop.farm_version).is_equal(server.version)
+
+## W-1782 (V-1816): Done's save popped the room inside the server's answer, and the shop's `changed` had queued a
+## placement that ran once the room was out of the tree — with no viewport, the release build crashed (SIGSEGV). Out
+## of the tree, nothing the shop or a resize sets off may reach for the viewport.
+func test_nothing_reaches_for_the_viewport_once_the_room_is_out_of_the_tree() -> void:
+	var server := FakeServer.new()
+	var room: Node = await _room(server)
+	var parent := room.get_parent()
+	room._on_shop_changed()   # queues a deferred placement, as the save's answer does
+	parent.remove_child(room)   # AppRouter.pop_instance: out of the tree at once, freed at the frame's end
+	room.shop.changed.emit()
+	room._place_coins()
+	room._place_bar()
+	room._reframe(true)
+	room.parts_panel._on_shop_changed()
+	assert_float(room.sheet_height()).is_greater(0.0)
+	await _frames(5)
+	assert_bool(room.is_inside_tree()).is_false()
+	room.free()
+
+## V-1815 ①: a Buy & save that went through on the server but whose answer was lost: sent again, the server refuses
+## the buy (PART_OWNED); the room takes the server's list and saves without buying again.
+func test_buy_and_save_already_bought_saves_without_buying_again() -> void:
+	var server := FakeServer.new()
+	var room: Node = await _room(server)
+	await _try_on(room, &"glass", GLASSES)
+	room._on_done()
+	await _frames(10)
+	server.bought[GLASSES] = 1   # the first try went through, its answer never came
+	server.coins = 880
+	room.shop_dialog.primary.emit()
+	await _frames(40)
+	var batches := server.commands()
+	assert_int(batches.size()).is_equal(2)
+	assert_array(batches[1].map(func(c): return c.type)).contains_exactly(["save_outfit"])
+	assert_int(server.coins).is_equal(880)
+	assert_str(str(server.outfit.slots.glass)).is_equal(GLASSES)
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"glass"]).is_equal(GLASSES)

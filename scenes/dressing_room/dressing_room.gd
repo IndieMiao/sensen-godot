@@ -678,8 +678,15 @@ func _commit(buying: bool, buys: Array) -> bool:
 			_committing = false
 			_refresh_completion_state()
 			if buying: _roll_coins(shop.coins)
-			if r.code == "PART_NOT_OWNED":
-				_ask_buy_and_save(unowned_parts(config))
+			var unowned := unowned_parts(config)
+			if r.code == "PART_NOT_OWNED" and not unowned.is_empty():
+				_ask_buy_and_save(unowned)
+			elif r.code == "PART_OWNED":
+				# A Buy & save whose answer was lost had gone through: the server's list (taken from this refusal) has
+				# the parts now; save with what is still not owned asked about again, or straight away.
+				_close_dialog()
+				if unowned.is_empty(): return await _commit(false, [])
+				_ask_buy_and_save(unowned)
 			elif r.code == "NOT_ENOUGH_COINS" and is_instance_valid(shop_dialog):
 				var plan := _purchase_of(unowned_parts(config))
 				shop_dialog.set_short(_need(r, plan.total))
