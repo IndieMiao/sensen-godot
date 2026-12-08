@@ -387,6 +387,68 @@ func test_shop_that_cannot_load_says_so_and_retries() -> void:
 	assert_int(room.shop.state).is_equal(WardrobeShop.State.READY)
 	assert_bool(room.coins_pill.visible).is_true()
 
+## SEN-C-567 (V-1963): offline when the room opened, Done saved here alone and the server's outfit stayed as it was.
+## Now Done reads the shop again first; still no answer, it saves nothing, as when the save itself gets none.
+func test_done_with_the_shop_unread_saves_nothing_until_the_server_has() -> void:
+	var server := FakeServer.new()
+	server.offline = true
+	var room: Node = await _room(server)
+	await _frames(5)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.FAILED)
+	var before := String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])
+	var target := ""
+	for meta in Avatar.catalog.parts_for_slot(&"cloth"):
+		if meta.id != before and Avatar.owns_part(meta.id):
+			target = meta.id
+			break
+	assert_str(target).is_not_empty()
+	room.rig.equip(&"cloth", target)
+	await _idle(room)
+	room._on_done()
+	await _frames(20)
+	assert_array(_toasts(room)).contains(["Couldn't save. Try again."])
+	assert_array(_toasts(room)).contains(["Couldn't load the shop."])
+	assert_int(server.log.filter(func(e): return e[0] == "GET").size()).is_equal(2)   # read again on Done
+	assert_array(server.commands()).is_empty()
+	assert_object(server.outfit).is_null()
+	assert_str(String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])).is_equal(before)
+	assert_bool(room._committing).is_false()
+	assert_str(room.done_button.text).is_equal("Done")
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(target)   # the draft stays to try again
+	# back online: Done reads the shop, saves on the server, then here; the `Couldn't load` line goes
+	server.offline = false
+	room._on_done()
+	await _frames(30)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.READY)
+	assert_array(_toasts(room)).not_contains(["Couldn't load the shop."])
+	assert_str(str(server.outfit.slots.cloth)).is_equal(target)
+	assert_str(String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])).is_equal(target)
+
+## SEN-C-567 with SEN-C-552: no look saved here and the shop unread; back online, Done's own reading brings the server's
+## look (the slot changed meanwhile kept) and saves that.
+func test_done_reading_the_shop_again_takes_the_servers_look_to_a_phone_with_none() -> void:
+	_forget_saved_look()
+	var server := FakeServer.new()
+	var cloth := _builtin(&"cloth")
+	server.outfit = _appearance({&"cloth": cloth})
+	server.offline = true
+	var room: Node = await _room(server)
+	await _frames(5)
+	var hair := _builtin(&"hairHat")
+	await _try_on(room, &"hairHat", hair)
+	room._on_done()
+	await _frames(20)
+	assert_array(_toasts(room)).contains(["Couldn't save. Try again."])
+	assert_bool(Avatar.store.has_outfit(Avatar.user_id)).is_false()
+	server.offline = false
+	room._on_done()
+	await _frames(40)
+	assert_str(str(server.outfit.slots.cloth)).is_equal(cloth)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hair)
+	var saved := Avatar.store.load_outfit(Avatar.user_id)
+	assert_str(String(saved.slots[&"cloth"])).is_equal(cloth)
+	assert_str(String(saved.slots[&"hairHat"])).is_equal(hair)
+
 func test_a_stale_version_is_sent_again_once() -> void:
 	var server := FakeServer.new()
 	var shop := WardrobeShop.new()
@@ -469,6 +531,85 @@ func test_save_without_them_puts_back_the_last_saved_parts() -> void:
 	assert_str(String(local.slots[&"hairHat"])).is_equal(hairs[1].id)
 	assert_str(String(local.slots[&"glass"])).is_equal(glasses[0].id)
 	assert_str(String(local.slots[&"backpack"])).is_equal(BACKPACK)
+
+## SEN-C-552 (SEN-C-510 R3/R4): a phone with no look of its own saved (a new install, another phone) dresses in the
+## look the server keeps, bought parts and all, and Done saves on top of it, not of the default look.
+func test_a_phone_with_no_look_saved_starts_from_the_servers() -> void:
+	_forget_saved_look()
+	var server := FakeServer.new()
+	server.bought = {GLASSES: 1}
+	var cloth := _builtin(&"cloth")
+	server.outfit = _appearance({&"glass": GLASSES, &"cloth": cloth})
+	var room: Node = await _room(server)
+	await _idle(room)
+	assert_str(room.rig.desired_part(&"glass")).is_equal(GLASSES)
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(cloth)
+	assert_bool(room.has_changes()).is_false()
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(cloth)
+	var hair := _builtin(&"hairHat")
+	await _try_on(room, &"hairHat", hair)
+	room._on_done()
+	await _frames(20)
+	assert_str(str(server.outfit.slots.glass)).is_equal(GLASSES)
+	assert_str(str(server.outfit.slots.cloth)).is_equal(cloth)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hair)
+
+## SEN-C-552: with no look saved here and the shop not read, the server's look is not known: Done saves nothing (here
+## or there). Read again, the figure takes the server's look, keeping the slot changed meanwhile.
+func test_no_look_saved_and_the_shop_unread_saves_nothing() -> void:
+	_forget_saved_look()
+	var server := FakeServer.new()
+	var cloth := _builtin(&"cloth")
+	server.outfit = _appearance({&"cloth": cloth})
+	server.offline = true
+	var room: Node = await _room(server)
+	await _frames(5)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.FAILED)
+	var hair := _builtin(&"hairHat")
+	await _try_on(room, &"hairHat", hair)
+	room._on_done()
+	await _frames(20)
+	assert_array(_toasts(room)).contains(["Couldn't save. Try again."])
+	assert_bool(Avatar.store.has_outfit(Avatar.user_id)).is_false()
+	assert_array(server.commands()).is_empty()
+	assert_bool(room._committing).is_false()
+	server.offline = false
+	room._load_shop()
+	await _frames(10)
+	await _idle(room)
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(cloth)
+	assert_str(room.rig.desired_part(&"hairHat")).is_equal(hair)
+	room._on_done()
+	await _frames(20)
+	assert_str(str(server.outfit.slots.cloth)).is_equal(cloth)
+	assert_str(str(server.outfit.slots.hairHat)).is_equal(hair)
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(cloth)
+
+## SEN-C-552: a look saved on this phone stays, whatever the server keeps (the room as before).
+func test_a_look_saved_here_stays_over_the_servers() -> void:
+	var server := FakeServer.new()
+	server.outfit = _appearance({&"cloth": _builtin(&"cloth")})
+	var room: Node = await _room(server)
+	var fallback: String = Avatar.slot_table.default_config().slots[&"cloth"]
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(fallback)
+	assert_str(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"]).is_equal(fallback)
+	assert_bool(room.has_changes()).is_false()
+
+func _forget_saved_look() -> void:
+	DirAccess.remove_absolute(Avatar.store._path_for(Avatar.user_id))
+	assert_bool(Avatar.store.has_outfit(Avatar.user_id)).is_false()
+
+## A builtin part of `slot` other than its default one.
+func _builtin(slot: StringName) -> String:
+	var fallback: String = Avatar.slot_table.default_config().slots.get(slot, "")
+	for meta in Avatar.catalog.parts_for_slot(slot):
+		if not meta.unreleased and meta.id != fallback: return meta.id
+	return ""
+
+func _appearance(parts: Dictionary) -> Dictionary:
+	var cfg := Avatar.slot_table.default_config()
+	for slot in parts: cfg.slots[slot] = parts[slot]
+	return WardrobeShop.appearance(cfg)
 
 ## SEN-C-554 (C-510 on a 1600 × 2560 tablet): shoes on sale tried on were under the buy bar, only their toes showing. While
 ## the bar is up the camera frames the figure above it; the bar gone, it frames down to the sheet again. The tablet's

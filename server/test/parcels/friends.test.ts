@@ -1,7 +1,8 @@
 /**
  * 动态农场的好友（SEN-C-522；方案 docs/plans/C-514.md 第 2.1 节）。
  * - 在房间里发申请，对方同意才算好友；能拒绝、撤回、删好友；互相申请直接成好友；列表只给句柄和昵称。
- * - 屏蔽：解除好友、清掉两个方向的申请；屏蔽着发的申请看起来发出去了，对方永远收不到；被拒绝后 7 天内再申请同样收不到。
+ * - 屏蔽：解除好友、清掉两个方向的申请；屏蔽着发的申请看起来发出去了，对方永远收不到。
+ * - 拒绝（SEN-C-564）：对拒绝的人立即消失，对发的人 7 天（可配）内仍是“已申请”、不能重发、计入待处理上限，到期后清掉能重发。
  * - 上限（可配）：好友数、发出的待处理申请、每天发出的申请，超过回明确的错误码。
  * - 删号：好友、申请、拒绝记录一并删除。
  * - 进房选层：先放进有好友、又没满的层。
@@ -162,30 +163,79 @@ describe('申请、同意、拒绝、撤回、删好友', () => {
     expect((await call(ben.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
   });
 
-  it('拒绝后对方的申请消失；7 天内再申请发的人看起来发出去了，对方看不到也同意不了；撤回后过了 7 天能再申请', async () => {
+  it('拒绝后申请对拒绝的人立即消失，发的人仍看到已申请、没有任何被拒提示；到期前重发不新建，7 天后清掉、能重发', async () => {
     const port = await real();
     const ann = await account('Ann'), cat = await account('Cat');
     const [a] = await inPier(port, ann, cat);
     const catPeer = peerOf(a!, 'Cat');
     expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).statusCode).toBe(200);
-    const declined = await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle });
-    expect(declined.json()).toMatchObject({ ok: true, incoming: [] });
-    expect((await list(ann.token)).outgoing).toEqual([]);
-    expect((await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
+    const sent = clock;
+    const before = await list(ann.token);
+    expect(before.outgoing).toEqual([{ handle: cat.handle, name: 'Cat', at: sent }]);
+    const annMessages = a!.json.length;
 
+    clock += 1000;
+    const declined = await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle });
+    expect(declined.json()).toMatchObject({ ok: true, incoming: [], outgoing: [] });
+    expect((await list(cat.token)).incoming).toEqual([]);
+    // 发的人：列表和拒绝前一模一样（仍是“已申请”），房间里也没收到任何消息
+    expect(await list(ann.token)).toEqual(before);
+    await new Promise(r => setTimeout(r, 50));
+    expect(JSON.stringify(a!.json.slice(annMessages))).not.toMatch(/friend|declin/i);
+    expect((await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
+    expect((await call(cat.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
+
+    // 到期前重发：照样回“已发出”，不新建（时间不变），对方仍看不到
+    clock = sent + 1000 + 7 * DAY - 1;
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).json()).toEqual({ ok: true, state: 'requested' });
+    expect((await list(ann.token)).outgoing).toEqual([{ handle: cat.handle, name: 'Cat', at: sent }]);
+    expect((await list(cat.token)).incoming).toEqual([]);
+    expect(friendStore.requests.size).toBe(1);
+
+    // 到期（拒绝后 7 天）：定时清理还没跑，发的人的列表里也没了；再发对方看得到，能同意
+    clock = sent + 1000 + 7 * DAY;
+    expect((await list(ann.token)).outgoing).toEqual([]);
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).json()).toEqual({ ok: true, state: 'requested' });
+    expect((await list(ann.token)).outgoing).toEqual([{ handle: cat.handle, name: 'Cat', at: clock }]);
+    expect((await list(cat.token)).incoming).toEqual([{ handle: ann.handle, name: 'Ann', at: clock }]);
+    expect((await call(cat.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle })).json()).toMatchObject({ ok: true, friends: [{ handle: ann.handle }] });
+  });
+
+  it('拒绝期内撤回再发：对方看不到也同意不了，和被拒绝的申请同一时刻到期', async () => {
+    const port = await real();
+    const ann = await account('Ann'), cat = await account('Cat');
+    const [a] = await inPier(port, ann, cat);
+    const catPeer = peerOf(a!, 'Cat');
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).statusCode).toBe(200);
+    const declinedAt = clock;
+    expect((await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle })).statusCode).toBe(200);
     clock += DAY;
+    const cancelled = await call(ann.token, 'POST', FRIEND_PATHS.cancel, { handle: cat.handle });
+    expect(cancelled.json()).toMatchObject({ ok: true, outgoing: [] });
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.cancel, { handle: cat.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
     expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).json()).toEqual({ ok: true, state: 'requested' });
     expect(handles((await list(ann.token)).outgoing)).toEqual([cat.handle]);
     expect((await list(cat.token)).incoming).toEqual([]);
     expect((await call(cat.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
-
-    const cancelled = await call(ann.token, 'POST', FRIEND_PATHS.cancel, { handle: cat.handle });
-    expect(cancelled.json()).toMatchObject({ ok: true, outgoing: [] });
-    expect((await call(ann.token, 'POST', FRIEND_PATHS.cancel, { handle: cat.handle })).json()).toEqual({ ok: false, code: 'NOT_FOUND' });
-    clock += 6 * DAY + 1;
+    clock = declinedAt + 7 * DAY;
+    expect((await list(ann.token)).outgoing).toEqual([]);
     expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: catPeer })).json()).toEqual({ ok: true, state: 'requested' });
     expect(handles((await list(cat.token)).incoming)).toEqual([ann.handle]);
-    expect((await call(cat.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle })).json()).toMatchObject({ ok: true, friends: [{ handle: ann.handle }] });
+  });
+
+  it('被拒绝、还没到期的申请计入发出的待处理上限，到期后不再计入', async () => {
+    const port = await real({ limits: { maxPending: 1 } });
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    const [a] = await inPier(port, ann, ben, cat);
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(a!, 'Cat') })).statusCode).toBe(200);
+    const declinedAt = clock;
+    expect((await call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle })).statusCode).toBe(200);
+    const full = await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(a!, 'Ben') });
+    expect(full.statusCode).toBe(409);
+    expect(full.json()).toEqual({ ok: false, code: 'PENDING_LIMIT' });
+    clock = declinedAt + 7 * DAY;
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(a!, 'Ben') })).json()).toEqual({ ok: true, state: 'requested' });
+    expect(handles((await list(ben.token)).incoming)).toEqual([ann.handle]);
   });
 
   it('互相申请直接成好友；删好友两边都没了，删第二次回 NOT_FOUND', async () => {
@@ -298,13 +348,15 @@ describe('上限', () => {
     expect(handles((await list(cat.token)).incoming)).toEqual([ben.handle]);   // 申请还在
   });
 
-  it('环境变量改上限：不设为 200 / 50 / 20；不是范围内的整数时进程拒绝启动', () => {
+  it('环境变量改上限：不设为 200 / 50 / 20、被拒绝的申请保留 7 天；不是范围内的整数时进程拒绝启动', () => {
     expect(friendLimitsFromEnv({})).toEqual(DEFAULT_FRIEND_LIMITS);
     expect(DEFAULT_FRIEND_LIMITS).toMatchObject({ maxFriends: 200, maxPending: 50, perDay: 20, declineMs: 7 * DAY, requestTtlMs: 30 * DAY });
-    expect(friendLimitsFromEnv({ PARCEL_FRIENDS_MAX: '500', PARCEL_FRIEND_PENDING_MAX: '10', PARCEL_FRIEND_REQUESTS_PER_DAY: '5' }))
-      .toMatchObject({ maxFriends: 500, maxPending: 10, perDay: 5 });
+    expect(friendLimitsFromEnv({ PARCEL_FRIENDS_MAX: '500', PARCEL_FRIEND_PENDING_MAX: '10', PARCEL_FRIEND_REQUESTS_PER_DAY: '5',
+      PARCEL_FRIEND_DECLINED_DAYS: '3' })).toEqual({ ...DEFAULT_FRIEND_LIMITS, maxFriends: 500, maxPending: 10, perDay: 5, declineMs: 3 * DAY });
+    expect(friendLimitsFromEnv({ PARCEL_FRIEND_DECLINED_DAYS: '365' })).toMatchObject({ declineMs: 365 * DAY });
     for (const [name, bad] of [['PARCEL_FRIENDS_MAX', '0'], ['PARCEL_FRIENDS_MAX', '10001'], ['PARCEL_FRIEND_PENDING_MAX', 'x'],
-      ['PARCEL_FRIEND_REQUESTS_PER_DAY', '1.5'], ['PARCEL_FRIEND_REQUESTS_PER_DAY', '-1']])
+      ['PARCEL_FRIEND_REQUESTS_PER_DAY', '1.5'], ['PARCEL_FRIEND_REQUESTS_PER_DAY', '-1'], ['PARCEL_FRIEND_DECLINED_DAYS', '0'],
+      ['PARCEL_FRIEND_DECLINED_DAYS', '366'], ['PARCEL_FRIEND_DECLINED_DAYS', '7d']])
       expect(friendLimitsFromEnv({ [name!]: bad })).toMatch(new RegExp(name!));
   });
 });
@@ -372,20 +424,18 @@ describe('删号', () => {
   it('删掉的账号的好友、它发的和收到的申请、拒绝记录都没了；别人之间的留着', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
-    const [a, b, c] = await inPier(port, ann, ben, cat);
+    const [a, b] = await inPier(port, ann, ben, cat);
     const ask = (from: { token: string }, cl: Client, name: string) => call(from.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(cl, name) });
     const ok = async (r: Promise<{ statusCode: number }>) => expect((await r).statusCode).toBe(200);
     await ok(ask(ann, a!, 'Ben')); await ok(call(ben.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle }));
     await ok(ask(ann, a!, 'Cat')); await ok(call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ann.handle }));
-    await ok(ask(cat, c!, 'Ann'));
     await ok(ask(ben, b!, 'Cat')); await ok(call(cat.token, 'POST', FRIEND_PATHS.decline, { handle: ben.handle }));
-    await ok(ask(cat, c!, 'Ben'));
-    expect(JSON.stringify([...friendStore.declines.keys()])).toContain(ann.player);
+    expect(JSON.stringify([...friendStore.declines.keys(), ...friendStore.requests.keys()])).toContain(ann.player);
 
     const del = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'ann@example.com', password: 'correct horse' } });
     expect(del.json()).toMatchObject({ ok: true, deleted: true });
-    expect(await list(ben.token)).toMatchObject({ friends: [], incoming: [{ handle: cat.handle }], outgoing: [] });
-    expect(await list(cat.token)).toMatchObject({ friends: [], incoming: [], outgoing: [{ handle: ben.handle }] });
+    expect(await list(ben.token)).toMatchObject({ friends: [], incoming: [], outgoing: [{ handle: cat.handle }] });   // 被拒绝的仍显示已申请
+    expect(await list(cat.token)).toMatchObject({ friends: [], incoming: [], outgoing: [] });
     const left = JSON.stringify([[...friendStore.friends], [...friendStore.requests], [...friendStore.declines], [...friendStore.quota]]);
     expect(left).not.toContain(ann.player);
     expect([...friendStore.declines.keys()]).toEqual([`${ben.player}>${cat.player}`]);
@@ -442,7 +492,7 @@ describe('进房选层：先放进有好友、又没满的层', () => {
 });
 
 describe('到期清理', () => {
-  it('30 天没处理的申请、到期的拒绝记录和每天的计数定时删除', async () => {
+  it('30 天没处理的申请、拒绝后 7 天的申请、到期的拒绝记录和每天的计数定时删除', async () => {
     const store = new MemoryFriendStore();
     const t0 = 1_000_000_000_000;
     expect(await store.request('a', 'b', t0, DEFAULT_FRIEND_LIMITS)).toBe('requested');
@@ -453,8 +503,9 @@ describe('到期清理', () => {
     const stop = scheduleFriendPurge(store, DEFAULT_FRIEND_LIMITS, () => t0 + 30 * DAY, l => lines.push(l));
     await until(() => lines.length > 0 || undefined);
     stop();
-    expect(lines[0]).toMatch(/1 request\(s\) older than 30 days/);
-    // 拒绝在第 1 天、7 天后（第 8 天）到期，第 30 天清理时已删；每天的计数早过了 24 小时，也删了
+    expect(lines[0]).toBe('parcel friend purge: 2 expired request(s) deleted (unanswered 30 days, declined 7 days)');
+    expect(store.requests.size).toBe(0);
+    // 拒绝在第 1 天、7 天后（第 8 天）到期，第 30 天清理时被拒绝的申请和拒绝记录都已删；每天的计数早过了 24 小时，也删了
     expect(store.declines.size).toBe(0);
     expect(store.quota.size).toBe(0);
   });
@@ -472,29 +523,30 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       const [a, b, c, d] = await people(4);
       expect(await s.request(a!, b!, 10, L)).toBe('requested');
       expect(await s.request(a!, b!, 11, L)).toBe('requested');
-      expect(await s.view(b!)).toEqual({ friends: [], incoming: [{ id: a, at: 10 }], outgoing: [] });
-      expect(await s.view(a!)).toEqual({ friends: [], incoming: [], outgoing: [{ id: b, at: 10 }] });
+      expect(await s.view(b!, 0)).toEqual({ friends: [], incoming: [{ id: a, at: 10 }], outgoing: [] });
+      expect(await s.view(a!, 0)).toEqual({ friends: [], incoming: [], outgoing: [{ id: b, at: 10 }] });
       expect(await s.accept(a!, b!, 12, L)).toBe('none');   // 反了方向
       expect(await s.accept(b!, a!, 12, L)).toBe('friends');
-      expect(await s.view(a!)).toEqual({ friends: [{ id: b, since: 12 }], incoming: [], outgoing: [] });
+      expect(await s.view(a!, 0)).toEqual({ friends: [{ id: b, since: 12 }], incoming: [], outgoing: [] });
       expect(await s.friendIds(b!)).toEqual([a]);
       expect(await s.request(b!, a!, 13, L)).toBe('friends');
 
       expect(await s.request(c!, a!, 14, L)).toBe('requested');
       expect(await s.decline(a!, c!, 15, L)).toBe(true);
       expect(await s.decline(a!, c!, 15, L)).toBe(false);
-      expect(await s.request(c!, a!, 16, L)).toBe('requested');   // 7 天内：hidden
-      expect((await s.view(a!)).incoming).toEqual([]);
-      expect((await s.view(c!)).outgoing).toEqual([{ id: a, at: 16 }]);
+      expect((await s.view(a!, 15)).incoming).toEqual([]);   // 对拒绝的人立即消失
+      expect((await s.view(c!, 15)).outgoing).toEqual([{ id: a, at: 14 }]);   // 发的人仍是已申请
+      expect(await s.request(c!, a!, 16, L)).toBe('requested');   // 到期前重发：不新建
+      expect((await s.view(c!, 16)).outgoing).toEqual([{ id: a, at: 14 }]);
       expect(await s.accept(a!, c!, 17, L)).toBe('none');
       expect(await s.decline(a!, c!, 17, L)).toBe(false);
-      // a 自己申请 c：c 的申请还在（hidden），两人都愿意，直接成好友；拒绝记录一并删掉
+      // a 自己申请 c：c 被拒绝的申请还在（hidden），两人都愿意，直接成好友；拒绝记录一并删掉
       expect(await s.request(a!, c!, 18, L)).toBe('friends');
-      expect((await s.view(a!)).friends.map(f => f.id).sort()).toEqual([b, c].sort());
+      expect((await s.view(a!, 0)).friends.map(f => f.id).sort()).toEqual([b, c].sort());
       expect(await s.remove(c!, a!)).toBe(true);
       expect(await s.remove(c!, a!)).toBe(false);
       expect(await s.request(c!, a!, 19, L)).toBe('requested');
-      expect((await s.view(a!)).incoming).toEqual([{ id: c, at: 19 }]);   // 拒绝记录已随好友删掉：不再 hidden
+      expect((await s.view(a!, 0)).incoming).toEqual([{ id: c, at: 19 }]);   // 拒绝记录已随好友删掉：不再 hidden
       expect(await s.cancel(c!, a!)).toBe(true);
       expect(await s.cancel(c!, a!)).toBe(false);
       expect(await s.request(d!, c!, 20, L)).toBe('requested');
@@ -518,7 +570,7 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       expect(await s.request(f!, a!, DAY + 3, L)).toBe('requested');   // 别人照样能申请 a，不透露 a 满了
       expect(await s.accept(a!, f!, DAY + 4, L)).toBe('limit');
       expect(await s.request(a!, f!, DAY + 4, L)).toBe('limit');   // 互相申请也先看自己的好友数
-      expect((await s.view(a!)).incoming).toEqual([{ id: f, at: DAY + 3 }]);
+      expect((await s.view(a!, 0)).incoming).toEqual([{ id: f, at: DAY + 3 }]);
     });
 
     it('同意时申请人的好友满了：回 peer_limit，申请留着', async () => {
@@ -529,7 +581,7 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       expect(await s.request(c!, a!, 1, L)).toBe('requested');
       expect(await s.accept(a!, c!, 1, L)).toBe('friends');   // a 满了
       expect(await s.accept(d!, a!, 2, L)).toBe('peer_limit');
-      expect((await s.view(d!)).incoming).toEqual([{ id: a, at: 1 }]);
+      expect((await s.view(d!, 0)).incoming).toEqual([{ id: a, at: 1 }]);
       expect(await s.request(d!, a!, 3, L)).toBe('peer_limit');   // 互相申请：对方满了
     });
 
@@ -539,20 +591,56 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       expect(await s.accept(b!, a!, 2, L)).toBe('friends');
       expect(await s.request(c!, a!, 3, L)).toBe('requested');
       expect(await s.decline(a!, c!, 3, L)).toBe(true);
-      expect(await s.request(a!, c!, 4, L)).toBe('requested');
+      expect((await s.view(c!, 3)).outgoing).toEqual([{ id: a, at: 3 }]);   // 被拒绝的申请对 c 仍在
       await block(b!, a!);
       await block(c!, a!);
-      expect(await s.view(a!)).toEqual({ friends: [], incoming: [], outgoing: [] });
-      expect(await s.view(b!)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      expect(await s.view(a!, 0)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      expect(await s.view(b!, 0)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      expect(await s.view(c!, 0)).toEqual({ friends: [], incoming: [], outgoing: [] });
       expect(await s.request(a!, b!, 5, L)).toBe('requested');
-      expect(await s.view(a!)).toMatchObject({ outgoing: [{ id: b, at: 5 }] });
-      expect((await s.view(b!)).incoming).toEqual([]);
+      expect(await s.view(a!, 0)).toMatchObject({ outgoing: [{ id: b, at: 5 }] });
+      expect((await s.view(b!, 0)).incoming).toEqual([]);
       expect(await s.accept(b!, a!, 6, L)).toBe('none');
       expect(await s.request(b!, a!, 6, L)).toBe('requested');
       expect(await s.friendIds(a!)).toEqual([]);
       // c 屏蔽着 a：c 发的申请 a 也看不到（屏蔽人自己发的同样不送达）
       expect(await s.request(c!, a!, 7, L)).toBe('requested');
-      expect((await s.view(a!)).incoming).toEqual([]);
+      expect((await s.view(a!, 0)).incoming).toEqual([]);
+    });
+
+    it('被拒绝的申请：发的人到期前仍看到、不能重发、计入待处理上限；到期后看不到、不计入、能重发（没清也一样），定时清理删掉', async () => {
+      const [a, b, c, d] = await people(4);
+      const D: FriendLimits = { ...L, declineMs: 100, requestTtlMs: 1000 };
+      expect(await s.request(a!, b!, 10, D)).toBe('requested');
+      expect(await s.request(a!, c!, 11, D)).toBe('requested');
+      expect(await s.decline(b!, a!, 20, D)).toBe(true);
+      expect(await s.view(b!, 20)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      expect((await s.view(a!, 119)).outgoing).toEqual([{ id: b, at: 10 }, { id: c, at: 11 }]);
+      expect(await s.request(a!, b!, 119, D)).toBe('requested');
+      expect(await s.request(a!, d!, 119, D)).toBe('pending_limit');   // 被拒绝的仍算一条
+      expect(await s.purge(119, D)).toBe(0);
+      expect((await s.view(a!, 119)).outgoing).toEqual([{ id: b, at: 10 }, { id: c, at: 11 }]);
+      // 到期：没清也不算了
+      expect((await s.view(a!, 120)).outgoing).toEqual([{ id: c, at: 11 }]);
+      expect(await s.request(a!, d!, 120, D)).toBe('requested');
+      expect(await s.cancel(a!, d!)).toBe(true);
+      expect(await s.request(b!, a!, 120, D)).toBe('requested');   // 到期后拒绝的人反过来申请：不会因旧申请直接成好友
+      expect((await s.view(a!, 120)).incoming).toEqual([{ id: b, at: 120 }]);
+      expect(await s.cancel(b!, a!)).toBe(true);
+      expect(await s.purge(120, D)).toBe(1);
+      expect((await s.view(a!, 120)).outgoing).toEqual([{ id: c, at: 11 }]);
+      expect(await s.request(a!, b!, 121, D)).toBe('daily_limit');   // L.perDay = 3：今天已经发了 3 个
+      expect(await s.request(a!, b!, 10 + DAY, D)).toBe('requested');
+      expect((await s.view(b!, 10 + DAY)).incoming).toEqual([{ id: a, at: 10 + DAY }]);
+      expect(await s.accept(b!, a!, 10 + DAY, D)).toBe('friends');
+    });
+
+    it('拒绝后、到期前，拒绝的人反过来申请：两人直接成好友', async () => {
+      const [a, b] = await people(2);
+      expect(await s.request(a!, b!, 1, L)).toBe('requested');
+      expect(await s.decline(b!, a!, 2, L)).toBe(true);
+      expect(await s.request(b!, a!, 3, L)).toBe('friends');
+      expect(await s.view(a!, 3)).toEqual({ friends: [{ id: b, since: 3 }], incoming: [], outgoing: [] });
     });
 
     it('删号时一并删除（forgetPlayer 或级联）', async () => {
@@ -563,10 +651,12 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       expect(await s.request(b!, c!, 1, L)).toBe('requested');
       expect(await s.decline(c!, b!, 1, L)).toBe(true);
       await forget(s, a!);
-      expect(await s.view(b!)).toEqual({ friends: [], incoming: [], outgoing: [] });
-      expect(await s.view(c!)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      // b 和 c 之间被拒绝的申请和拒绝记录留着：b 仍看到已申请，c 看不到
+      expect(await s.view(b!, 0)).toEqual({ friends: [], incoming: [], outgoing: [{ id: c, at: 1 }] });
+      expect(await s.view(c!, 0)).toEqual({ friends: [], incoming: [], outgoing: [] });
+      expect(await s.cancel(b!, c!)).toBe(true);
       expect(await s.request(b!, c!, 2, L)).toBe('requested');
-      expect((await s.view(c!)).incoming).toEqual([]);   // b 和 c 之间的拒绝记录留着
+      expect((await s.view(c!, 0)).incoming).toEqual([]);
     });
 
     it('到期清理：申请满 30 天删掉；拒绝记录到期前再申请对方看不到、到期后看得到', async () => {
@@ -574,15 +664,16 @@ function storeContract(name: string, setup: () => Promise<{ store: FriendStore; 
       expect(await s.request(a!, b!, 1, L)).toBe('requested');
       expect(await s.request(c!, b!, 2, L)).toBe('requested');
       expect(await s.decline(b!, c!, 2, L)).toBe(true);
-      expect(await s.request(c!, b!, 2 + L.declineMs - 1, L)).toBe('requested');
-      expect((await s.view(b!)).incoming).toEqual([{ id: a, at: 1 }]);
+      expect(await s.cancel(c!, b!)).toBe(true);
+      expect(await s.request(c!, b!, 2 + L.declineMs - 1, L)).toBe('requested');   // 拒绝期内撤回再发：hidden
+      expect((await s.view(b!, 0)).incoming).toEqual([{ id: a, at: 1 }]);
       expect(await s.cancel(c!, b!)).toBe(true);
       expect(await s.request(c!, b!, 2 + L.declineMs, L)).toBe('requested');   // 到期了，还没清也按 until 判
-      expect((await s.view(b!)).incoming).toEqual([{ id: a, at: 1 }, { id: c, at: 2 + L.declineMs }]);
+      expect((await s.view(b!, 0)).incoming).toEqual([{ id: a, at: 1 }, { id: c, at: 2 + L.declineMs }]);
       expect(await s.purge(1 + L.requestTtlMs - 1, L)).toBe(0);
       expect(await s.purge(1 + L.requestTtlMs, L)).toBe(1);
-      expect((await s.view(a!)).outgoing).toEqual([]);
-      expect((await s.view(b!)).incoming).toEqual([{ id: c, at: 2 + L.declineMs }]);
+      expect((await s.view(a!, 0)).outgoing).toEqual([]);
+      expect((await s.view(b!, 0)).incoming).toEqual([{ id: c, at: 2 + L.declineMs }]);
     });
   });
 }
@@ -647,13 +738,13 @@ describe.skipIf(!DSN)('PostgreSQL', () => {
   it('删号随 players 级联：好友两行、申请、拒绝记录、每天的计数', async () => {
     await truncateAll(pool);
     const store = new PgFriendStore(pool);
-    const [a, b, c] = await pgPeople(3);
+    const [a, b, c, d] = await pgPeople(4);
     await store.request(a!, b!, 1, DEFAULT_FRIEND_LIMITS); await store.accept(b!, a!, 1, DEFAULT_FRIEND_LIMITS);
-    await store.request(a!, c!, 1, DEFAULT_FRIEND_LIMITS); await store.decline(c!, a!, 1, DEFAULT_FRIEND_LIMITS);
-    await store.request(c!, a!, 1, DEFAULT_FRIEND_LIMITS);
+    await store.request(a!, c!, 1, DEFAULT_FRIEND_LIMITS); await store.decline(c!, a!, 1, DEFAULT_FRIEND_LIMITS);   // 被拒绝的申请留着
+    expect(await store.request(d!, a!, 1, DEFAULT_FRIEND_LIMITS)).toBe('requested');
     await deleteAccount(a!);
     for (const table of ['parcel_friends', 'parcel_friend_requests', 'parcel_friend_declines'])
       expect((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0);
-    expect((await pool.query('SELECT player_id FROM parcel_friend_quota')).rows.map(r => r.player_id)).toEqual([c]);
+    expect((await pool.query('SELECT player_id FROM parcel_friend_quota')).rows.map(r => r.player_id)).toEqual([d]);
   });
 });

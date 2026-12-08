@@ -23,6 +23,13 @@ extends Control
 ## line there reports them with that line: start_report(peer, lines, back) puts the person's latest lines under
 ## `Attach messages` (the pressed one ticked) and `Offensive chat` among the reasons, and goes `back` to the chat once the
 ## report is sent or closed. A Block kept says `blocked` (the chat hides that person's lines).
+## C-524 (the owner's SEN-Q-834, C-515#42; SEN-C-515 D-1388 figure 2; SEN-Q-835 R4): the name card and the drawer's rows
+## are “face + name + friend icon + `···`”; `Block` / `Report` moved into the `···` menu (Block in red), which opens
+## under its key and closes with a tap anywhere else, Back, or a pick. The friend icon follows the server's relation
+## (ParcelFriends): not friends → a request (`Friend request sent`); they asked → accept (`You and <name> are friends
+## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
+## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
+## while the room is on top).
 
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
@@ -31,6 +38,10 @@ const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
 const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
 const NameCard := preload("res://scenes/dynamic_farm/name_card.gd")
+const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.gd")
+const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
+const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
+const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
 
 const BLOCK_TITLE := "Block %s?"
@@ -70,6 +81,12 @@ var _reporting: Control
 var _busy := false
 ## handle → when it was reported this launch (device ms): a second Report within 24 h says so without the drawer.
 var _reported := {}
+## C-524: the friends (ParcelFriends.service(); tests set their own before _ready). null: no friend icons' actions.
+var friends: Node
+## The `···` menu while open: {holder, menu, key, peer}.
+var _menu := {}
+## The Friends page over the room while open.
+var friends_page: Control
 
 func _ready() -> void:
 	name = "RoomSafety"
@@ -84,6 +101,14 @@ func _ready() -> void:
 	add_child(toast)
 	if _pill_top >= 0.0: toast.anchor_pill(_pill_top, _pill_below)
 	else: toast.anchor_bottom(toast_bottom)
+	if friends == null: friends = Friends.service()
+	if friends != null:
+		friends.changed.connect(_friends_changed)
+		friends.push_sink(toast)
+		friends.refresh()
+
+func _exit_tree() -> void:
+	if friends != null: friends.pop_sink(toast)
 
 ## C-410 (D-819 figure 2, README §2): the toasts (`Blocked Leo`, `Report sent`…) are the dark glass pill (C-402's
 ## ToastLayer.anchor_pill), centred, the top edge at layer-local `top`, or under `below` (e.g. the room's top bar) while
@@ -103,10 +128,12 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 	if is_instance_valid(online): online.connect(&"roster_changed", _refresh)
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
-func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card)
+func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
+	close_menu()
+	_close_friends_page()
 	_close_card()
 	stack.close_all()
 	_confirm = null
@@ -115,6 +142,12 @@ func close() -> void:
 
 ## Android Back: the top layer closes; false when nothing was open.
 func back() -> bool:
+	if not _menu.is_empty():
+		close_menu()
+		return true
+	if is_instance_valid(friends_page):
+		friends_page.call("back")
+		return true
 	if is_instance_valid(card):
 		_close_card()
 		return true
@@ -130,7 +163,11 @@ func rows() -> Array:
 	if members.has(me): out.append({"peer": me, "name": shown_name(members[me]), "self": true})
 	for id in members:
 		if int(id) == me: continue
-		out.append({"peer": int(id), "name": shown_name(members[id]), "handle": str(members[id].get("player", ""))})
+		var handle := str(members[id].get("player", ""))
+		out.append({"peer": int(id), "name": shown_name(members[id]), "handle": handle,
+			"friend": friends.relation(handle) if friends != null else "none",
+			"busy": friends != null and friends.pending(handle)})
+	if members.has(me): out[0]["handle"] = str(members[me].get("player", ""))
 	return out
 
 ## A member's name as their name tag writes it (OnlineCrowd.tag_text): their nickname, else `Traveller ab12`.
@@ -151,20 +188,29 @@ func _title() -> String:
 func open_people() -> void:
 	if not is_instance_valid(online): return
 	_close_card()
-	var d: UiDrawer = PeopleDrawer.new(_title(), rows(), false)   # no voice here: Block and Report only (R1)
+	var d: UiDrawer = RoomPeopleDrawer.new(_title(), rows())   # no voice here; Block and Report in `···` (R1, C-524)
 	d.theme = UiKit.theme()
 	d.safe_bottom = safe_bottom
 	d.close_requested.connect(func(): stack.close_drawer())
-	d.connect(&"block_pressed", func(peer: int, on: bool): if on: confirm_block(peer))
-	d.connect(&"report_pressed", func(peer: int): start_report(peer))
+	d.connect(&"friend_pressed", func(peer: int): press_friend(peer))
+	d.connect(&"more_pressed", func(peer: int, key: Control): open_menu(peer, key))
 	stack.open_drawer(d)
 	people = d
 
 func _refresh() -> void:
 	if is_instance_valid(people) and stack.drawer() == people:
+		if not _menu.is_empty() and is_instance_valid(_menu.key) and people.is_ancestor_of(_menu.key): close_menu()
 		people.call("refresh", rows())
 	# the person on the card left (or was taken out of view): the card goes
 	if is_instance_valid(card) and _row(card_peer).is_empty(): _close_card()
+	if not _menu.is_empty() and _row(int(_menu.peer)).is_empty(): close_menu()
+
+## The friends' lists changed (an answer, a read): the icons follow, nothing is rebuilt.
+func _friends_changed() -> void:
+	if is_instance_valid(people) and stack.drawer() == people: people.call("update_friends", rows())
+	if is_instance_valid(card):
+		var r := _row(card_peer)
+		if not r.is_empty(): card.call("set_friend", str(r.friend), bool(r.busy))
 
 func _on_layer_closed(_layer: int, content: Control) -> void:
 	if content == people: people = null
@@ -216,16 +262,20 @@ func open_card(peer: int) -> void:
 	var r := _row(peer)
 	if r.is_empty() or bool(r.get("self", false)): return
 	_close_card()
-	card = NameCard.new(str(r.name))
+	card = NameCard.new(str(r.name), str(r.get("handle", "")), str(r.get("friend", "none")))
 	card.theme = UiKit.theme()
+	card.call("set_friend", str(r.get("friend", "none")), bool(r.get("busy", false)))
 	card_peer = peer
-	card.connect(&"block_pressed", func(): confirm_block(peer))
+	card.connect(&"friend_pressed", func(): press_friend(peer))
+	card.connect(&"more_pressed", func(): open_menu(peer, card.get("more")))
+	card.connect(&"block_pressed", func(): confirm_block(peer))   # the `···` menu's rows, as picked
 	card.connect(&"report_pressed", func(): start_report(peer))
 	add_child(card)
 	move_child(card, stack.get_index())   # under the drawers and cards it opens
 	_place_card()
 
 func _close_card() -> void:
+	if not _menu.is_empty() and is_instance_valid(card) and is_instance_valid(_menu.key) and card.is_ancestor_of(_menu.key): close_menu()
 	if is_instance_valid(card): card.queue_free()
 	card = null
 	card_peer = -1
@@ -264,6 +314,81 @@ func _camera() -> Camera3D:
 ## A viewport point in this layer's coordinates (the HUD is scaled to 360 wide).
 func _to_layer(p: Vector2) -> Vector2:
 	return get_global_transform_with_canvas().affine_inverse() * p
+
+# ---------------------------------------------------------------- the friend icon and `···` (C-524)
+## The friend icon of `peer` (the card's or a drawer row's): by the relation the server gave.
+func press_friend(peer: int) -> void:
+	var r := _row(peer)
+	if r.is_empty() or bool(r.get("self", false)) or friends == null or bool(r.get("busy", false)): return
+	var handle := str(r.get("handle", ""))
+	match str(r.get("friend", "none")):
+		"none": friends.add(peer, handle, str(r.name))
+		"incoming": friends.accept(handle)
+		"friend": open_friends()
+	_friends_changed()
+
+## The `···` menu of `peer` under `key` (its right edges lined up), over everything of this layer; a tap off it closes it.
+func open_menu(peer: int, key: Control) -> void:
+	close_menu()
+	if _row(peer).is_empty() or not is_instance_valid(key): return
+	var holder := Control.new()
+	holder.name = "MenuHolder"
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_STOP
+	holder.gui_input.connect(func(e: InputEvent): if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed: close_menu())
+	add_child(holder)
+	var menu: Control = FriendUi.Menu.new([{"id": "block", "text": "Block"}, {"id": "report", "text": "Report"}])
+	menu.theme = UiKit.theme()
+	holder.add_child(menu)
+	menu.connect(&"picked", func(id: String):
+		close_menu()
+		if id == "block": confirm_block(peer)
+		else: start_report(peer))
+	_menu = {"holder": holder, "menu": menu, "key": key, "peer": peer}
+	if key.has_method("set_open"): key.set("open", true)
+	_place_menu.call_deferred()
+
+func _place_menu() -> void:
+	if _menu.is_empty() or not is_instance_valid(_menu.key): return
+	var menu: Control = _menu.menu
+	var s := menu.get_combined_minimum_size()
+	var at := _to_layer(_menu.key.get_global_transform_with_canvas() * Vector2.ZERO)
+	var key_size: Vector2 = _menu.key.size
+	# a drawer row's: beside the key, to its left, from its top (2G); the card's: under it (2E)
+	var beside: bool = is_instance_valid(people) and people.is_ancestor_of(_menu.key)
+	var x := clampf(at.x - s.x if beside else at.x + key_size.x - s.x, UiTokens.SPACE_PAGE, maxf(UiTokens.SPACE_PAGE, size.x - UiTokens.SPACE_PAGE - s.x))
+	var y := at.y if beside else at.y + key_size.y
+	if y + s.y > size.y - safe_bottom - UiTokens.SPACE_PAGE: y = at.y + key_size.y - s.y if beside else at.y - s.y   # no room under it
+	menu.position = Vector2(x, y)
+	menu.size = s
+
+func menu_open() -> bool: return not _menu.is_empty()
+func menu_node() -> Control: return _menu.get("menu") if not _menu.is_empty() else null
+
+func close_menu() -> void:
+	if _menu.is_empty(): return
+	if is_instance_valid(_menu.key) and _menu.key.has_method("set_open"): _menu.key.set("open", false)
+	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
+	_menu = {}
+
+## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it.
+func open_friends() -> void:
+	_close_card()
+	close_menu()
+	if is_instance_valid(friends_page): return
+	friends_page = FriendsPage.new(friends, _safe_top(), safe_bottom)
+	friends_page.theme = UiKit.theme()
+	friends_page.connect(&"closed", _close_friends_page)
+	add_child(friends_page)
+
+func _close_friends_page() -> void:
+	if is_instance_valid(friends_page): friends_page.queue_free()
+	friends_page = null
+
+func _safe_top() -> float:
+	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0
+	return UIMetrics.safe_margins(DisplayServer.get_display_safe_area(), DisplayServer.window_get_size(),
+		get_viewport().get_visible_rect().size, 0.0).y
 
 # ---------------------------------------------------------------- Block
 func confirm_block(peer: int) -> void:

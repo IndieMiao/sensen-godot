@@ -2,7 +2,8 @@ extends RefCounted
 ## SEN-C-508: the dressing room's shop (SEN-C-502 scheme A, the owner's Q-816) over the server's wardrobe (SEN-C-507,
 ## docs/plans/C-507.md). The server is the authority for the coins and what the player owns: read once when the room
 ## opens (fetch) and taken again from every command's answer; nothing is counted down here.
-##   fetch()                     GET /parcels/mine/wardrobe: owned, on sale (price), coins, the farm's version
+##   fetch()                     GET /parcels/mine/wardrobe: owned, on sale (price), coins, the farm's version, and the
+##                               outfit kept there (Avatar.take_server_outfit: for a phone with no look saved, SEN-C-552)
 ##   buy(part)                   one `buy` command: the coins go and the part is the player's, or nothing changes
 ##   save(config, buys)          `buy`s (Buy & save) then `save_outfit` in one batch: all or nothing
 ## A command answers {ok, code, detail}: code "" when it went through; the server's code when refused (NOT_ENOUGH_COINS
@@ -81,6 +82,8 @@ func fetch() -> bool:
 	_take_bought(j.get("bought"))
 	coins = int(j.coins) if j.get("coins") is float or j.get("coins") is int else -1
 	farm_version = int(j.farm_version) if j.get("farm_version") is float or j.get("farm_version") is int else -1
+	# SEN-C-552: the outfit the server keeps, worn from now on by a phone with none of its own saved.
+	Avatar.take_server_outfit(j.get("outfit"))
 	state = State.READY
 	changed.emit()
 	return true

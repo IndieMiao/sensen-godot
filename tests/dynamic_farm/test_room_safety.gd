@@ -66,6 +66,28 @@ func api() -> RefCounted:
 func drawer_rows(d: Control) -> Array:
 	return d.find_child("People", true, false).get_children().filter(func(c): return c is HBoxContainer)
 
+## C-524: a friends service on a scripted server with no friends; signed in by a stand-in Net.
+class FakeAccount extends RefCounted:
+	func signed_in() -> bool: return true
+class FakeNet extends Node:
+	var account := FakeAccount.new()
+	var client = null
+func quiet_friends() -> Node:
+	var f: Node = load("res://modules/dynamic_farm/parcel_friends.gd").new()
+	f.net = FakeNet.new()
+	f.api = load("res://modules/dynamic_farm/parcel_friends_api.gd").new()
+	f.api.request = func(_m, _p, _b): return {"ok": true, "json": {"ok": true, "friends": [], "incoming": [], "outgoing": [], "max_friends": 200}}
+	root.add_child(f)
+	return f
+
+## C-524: Block and Report are in a row's (or the card's) `···` menu: open it and pick.
+var layer_ref: Control
+func pick_more(owner: Control, id: String) -> void:
+	owner.find_child("More", true, false).pressed.emit()
+	await frames()
+	layer_ref.menu_node().press(id)
+	await frames()
+
 func _run() -> void:
 	RoomSafety = load("res://scenes/dynamic_farm/room_safety.gd")
 	SafetyApi = load("res://modules/dynamic_farm/parcel_safety_api.gd")
@@ -76,6 +98,8 @@ func _run() -> void:
 	root.add_child(view)
 	var online := room()
 	var layer: Control = RoomSafety.new()
+	layer.friends = quiet_friends()
+	layer_ref = layer
 	view.add_child(layer)
 	layer.setup(online, api(), "Aquatic Park")
 	await frames()
@@ -95,12 +119,19 @@ func _run() -> void:
 	var rows := drawer_rows(d)
 	verify(rows.size() == 4 and rows[0].name == "Self" and rows[0].find_child("You", true, false) != null
 		and rows[0].find_child("Block", true, false) == null, "the player's own row: `You`, no keys")
-	verify(rows[1].find_child("Block", true, false).label == "Block" and rows[1].find_child("Report", true, false).label == "Report"
-		and rows[1].find_child("Block", true, false).visible, "the others: Block and Report")
+	verify(rows[1].find_child("FriendIcon", true, false) != null and rows[1].find_child("More", true, false) != null
+		and rows[1].find_child("Block", true, false) == null and is_equal_approx(rows[1].custom_minimum_size.y, 52.0),
+		"the others (C-524, D-1388 2F): face, name, friend icon and `···`, 52 high; no Block key on the row")
+	rows[1].find_child("More", true, false).pressed.emit()
+	await frames()
+	var m: Control = layer.menu_node()
+	verify(m != null and m.texts() == ["Block", "Report"] and rows[1].find_child("More", true, false).open
+		and (m.find_child("Block", true, false).get_node("Text") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_DANGER,
+		"`···` opens its menu: Block (red) and Report (2G)")
+	verify(layer.back() and not layer.menu_open() and layer.stack.drawer() == d, "Back closes the menu first")
 
 	# ---- Block: Cancel goes back; a failure changes nothing; kept, the row goes with the room's `left`
-	rows[1].find_child("Block", true, false).pressed.emit()
-	await frames()
+	await pick_more(rows[1], "block")
 	var confirm: Control = layer.stack.card()
 	verify(confirm != null and confirm.name == "BlockConfirm", "Block asks first")
 	verify((confirm.card.find_child("Title", true, false) as Label).text == "Block Leo?"
@@ -111,8 +142,7 @@ func _run() -> void:
 	await frames()
 	verify(layer.stack.card() == null and layer.stack.drawer() == d and sent.is_empty(), "Cancel: back to the drawer, nothing sent")
 	answers["/parcels/online/block"] = {"ok": false, "json": {"ok": false, "code": "NOT_IN_ROOM"}}
-	rows[1].find_child("Block", true, false).pressed.emit()
-	await frames()
+	await pick_more(drawer_rows(layer.people)[1], "block")
 	layer.stack.card().move_pressed.emit()
 	await frames()
 	verify(sent.size() == 1 and sent[0] == ["POST", "/parcels/online/block", {"peer": 4}], "Block sends Leo's peer id")
@@ -120,8 +150,7 @@ func _run() -> void:
 		"refused: the network's line, the row stays")
 	answers.erase("/parcels/online/block")
 	rows = drawer_rows(layer.people)
-	rows[1].find_child("Block", true, false).pressed.emit()
-	await frames()
+	await pick_more(rows[1], "block")
 	layer.stack.card().move_pressed.emit()
 	await frames()
 	verify(layer.toast.current_text() == "Blocked Leo" and layer.toast.current_severity() == ToastLayer.Severity.SUCCESS, "kept: `Blocked Leo`")
@@ -134,8 +163,7 @@ func _run() -> void:
 	# ---- Report
 	sent.clear()
 	rows = drawer_rows(layer.people)
-	rows[1].find_child("Report", true, false).pressed.emit()   # Mia
-	await frames()
+	await pick_more(rows[1], "report")   # Mia
 	var rd: Control = layer.stack.drawer()
 	verify(rd != null and rd.get_script() == ReportDrawer, "Report opens the reason drawer")
 	verify(rd.title.text == "Report Mia" and rd.find_child("Private", true, false).text == "Reports are private. Mia won't know it was you.",
@@ -162,12 +190,10 @@ func _run() -> void:
 	verify(layer.toast.current_text() == "Report sent" and layer.stack.drawer() == layer.people and layer.people != rd,
 		"sent: `Report sent`, back to the people drawer")
 	sent.clear()
-	drawer_rows(layer.people)[1].find_child("Report", true, false).pressed.emit()
-	await frames()
+	await pick_more(drawer_rows(layer.people)[1], "report")
 	verify(sent.is_empty() and layer.stack.drawer() == layer.people and layer.toast.current_text() == "You already reported this",
 		"Mia again: `You already reported this`, no drawer")
-	drawer_rows(layer.people)[2].find_child("Report", true, false).pressed.emit()   # the one with no name
-	await frames()
+	await pick_more(drawer_rows(layer.people)[2], "report")   # the one with no name
 	rd = layer.stack.drawer()
 	verify(rd.title.text == "Report Traveller 77aa", "a player with no name: `Report Traveller 77aa`")
 	answers["/parcels/online/report"] = {"ok": true, "json": {"ok": true, "already": true}}
@@ -179,9 +205,8 @@ func _run() -> void:
 	await frames()
 	var ray := -1
 	for i in drawer_rows(layer.people).size():
-		if drawer_rows(layer.people)[i].find_child("Report", true, false) != null and str(layer.rows()[i].name) == "Ray": ray = i
-	drawer_rows(layer.people)[ray].find_child("Report", true, false).pressed.emit()
-	await frames()
+		if drawer_rows(layer.people)[i].find_child("More", true, false) != null and str(layer.rows()[i].name) == "Ray": ray = i
+	await pick_more(drawer_rows(layer.people)[ray], "report")
 	rd = layer.stack.drawer()
 	answers["/parcels/online/report"] = {"ok": false, "json": {"ok": false, "code": "REPORT_LIMIT"}}
 	rd.choose("harassment"); rd.submit.activated.emit()
@@ -215,15 +240,15 @@ func _run() -> void:
 	verify(layer.pick(mid) and is_instance_valid(layer.card) and layer.card_peer == 5, "a tap on Mia opens her name card")
 	await frames()
 	var c: Control = layer.card
-	verify(c.name_label.text == "Mia" and c.block.label == "Block" and c.report.label == "Report", "the card: her name, Block and Report")
+	verify(c.name_label.text == "Mia" and c.face != null and c.friend.state == "none" and c.more != null
+		and c.find_child("Block", true, false) == null, "the card (C-524, D-1388 2A): face, her name, the friend icon and `···`")
 	var head: Vector2 = layer._to_layer(cam.unproject_position(Vector3(0, 1.8, 0)))
-	verify(c.position.y + c.size.y <= head.y and absf(c.position.x + c.size.x * 0.5 - head.x) < 2.0 and is_equal_approx(c.panel.size.x, 192.0),
-		"192 wide, over her head, the tail on it")
+	verify(c.position.y + c.size.y <= head.y and absf(c.position.x + c.size.x * 0.5 - head.x) < 2.0 and is_equal_approx(c.panel.size.x, 232.0)
+		and is_equal_approx(c.panel.size.y, 60.0), "232 × 60, over her head, the tail on it")
 	verify(layer.pick(cam.unproject_position(Vector3(0, 0, 3))) and not is_instance_valid(layer.card), "a tap off it closes it")
 	layer.pick(mid)
 	await frames()
-	layer.card.block.pressed.emit()
-	await frames()
+	await pick_more(layer.card, "block")
 	verify(not is_instance_valid(layer.card) and layer.stack.card() != null
 		and (layer.stack.card().card.find_child("Title", true, false) as Label).text == "Block Mia?", "its Block asks first")
 	layer.stack.card().move_pressed.emit()
@@ -237,8 +262,7 @@ func _run() -> void:
 	sent.clear()
 	layer.pick((cam.unproject_position(Vector3(4, 0, 0)) + cam.unproject_position(Vector3(4, 1.8, 0))) * 0.5)
 	await frames()
-	layer.card.report.pressed.emit()
-	await frames()
+	await pick_more(layer.card, "report")
 	rd = layer.stack.drawer()
 	verify(rd != null and rd.get_script() == ReportDrawer and layer.people == null, "the card's Report: the reason drawer")
 	rd.close_requested.emit()
@@ -298,6 +322,7 @@ func _run() -> void:
 	net.account.token = "c330"; net.account.user_id = "u-c330"
 	var host: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
 	host.safety = api()
+	host.friends = quiet_friends()   # C-524: a scripted friends service (nothing reaches a server)
 	answers["/parcels/online/blocks"] = {"ok": true, "json": {"ok": true, "blocked": [{"handle": "aaaa1111aaaa1111", "name": "Leo"},
 		{"handle": "bbbb2222bbbb2222", "name": null}]}}
 	view.add_child(host)

@@ -208,7 +208,7 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	# C-410 (D-819 figure 2): Block on her card, kept: `Blocked Mia` is the dark glass pill under the top bar.
 	var answers := SafetyAnswers.new()
 	layer.api = answers
-	layer.card.block.pressed.emit()
+	layer.card.block_pressed.emit()   # C-524: its `···` menu's Block
 	await process_frame
 	layer.stack.card().move_pressed.emit()
 	await process_frame

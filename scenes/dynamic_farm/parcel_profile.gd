@@ -26,6 +26,9 @@ extends Control
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
+## C-524 (the owner's SEN-Q-835 R1, R2; SEN-C-515 D-1388 1B–1E): signed in, the profile's `Friends` row (with the number
+## of requests received, as ParcelFriends has it, kept up to date while the page shows) opens the Friends page
+## (friends_page.gd) on top; its ‹ and Back come back to the profile. The friends' lines show on these pages' toast.
 ## C-211 (C-185 MS-21): opened with `fade` (over the parcel, from the HUD avatar) the pages fade in over the farm
 ## (`motion/duration/quick`, 160, standard) and fade out again on close (160, exit; `closed` comes at once, the pages go
 ## when faded). The same with 减少动效: MS-21 is a fade already.
@@ -44,6 +47,8 @@ const VisitsApi := preload("res://modules/dynamic_farm/parcel_visits_api.gd")
 ## C-392 (SEN-C-327 D-819 5A / 5B; C-327#33): the Privacy group's first row, signed in.
 const FARM_VISITS := "Farm visits"
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
+const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
+const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
 ## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
 const SIGN_OUT_ASK := "Sign out on this phone?"
 ## C-242: the dynamic farm's own Privacy Policy (docs/legal/dynamic-farm-privacy.md), not the Gensen app's (P0Legal). Legal's
@@ -84,6 +89,8 @@ var _allow_visits := true
 var _visits_read := false
 var _visits_sending := false
 var _visits_toggle: UiSettingRow
+## C-524: the friends (ParcelFriends.service(); tests set their own before _ready).
+var friends: Node
 
 static func open(parent: Node, map_view_ := Vector3.ZERO, home_ := {}, fade_ := false) -> Control:
 	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
@@ -100,6 +107,11 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_locale = TranslationServer.get_locale()
 	TranslationServer.set_locale("en")
+	if friends == null and signed_in(): friends = Friends.service()
+	if friends != null:
+		friends.changed.connect(_friends_changed)
+		toast()   # the friends' lines show over these pages
+		friends.refresh()
 	open_profile()
 	if fade:
 		modulate.a = 0.0
@@ -107,6 +119,7 @@ func _ready() -> void:
 			UiMotion.secs(UiTokens.MOTION_DURATION_QUICK_MS))
 
 func _exit_tree() -> void:
+	if friends != null and is_instance_valid(_toast): friends.pop_sink(_toast)
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
 	_locale = ""
 
@@ -117,6 +130,7 @@ func _push(page: Control) -> void:
 	if not pages.is_empty(): pages.back().hide()
 	pages.append(page)
 	add_child(page)
+	if is_instance_valid(_toast): move_child(_toast, -1)
 
 ## The page on top goes and the one under it shows again; the profile going closes everything. The delete step over
 ## Settings goes first (as its ✕: nothing is deleted), unless a delete is in flight.
@@ -126,6 +140,9 @@ func back() -> void:
 		return
 	if is_instance_valid(_sign_out_card):
 		_cancel_sign_out()
+		return
+	if top() is FriendsPage:
+		top().back()   # its menu or question first; then it closes (_close_friends)
 		return
 	if pages.is_empty(): return
 	_drop(pages.pop_back())
@@ -162,10 +179,28 @@ func open_profile(look_saved := false) -> ParcelProfilePage:
 	page.settings_pressed.connect(open_settings)
 	page.edit_look_pressed.connect(edit_look)
 	page.farm_pressed.connect(_go_home)
+	page.friends_pressed.connect(open_friends)
 	_push(page)
 	if look_saved: page.show_look_saved()
 	_time_figure(page)
 	return page
+
+## The Friends page over the profile (C-524, 1C); it reads the lists again as it opens.
+func open_friends() -> Control:
+	if friends == null: return null
+	var page: Control = FriendsPage.new(friends, _safe_top(), _safe_bottom())
+	page.connect(&"closed", _close_friends.bind(page))
+	_push(page)
+	return page
+
+func _close_friends(page: Control) -> void:
+	if top() != page: return
+	_drop(pages.pop_back())
+	if not pages.is_empty(): pages.back().show()
+
+func _friends_changed() -> void:
+	for p in pages:
+		if p is ParcelProfilePage: (p as ParcelProfilePage).set_friends_count(friends.unread())
 
 func _go_home() -> void:
 	var go: Callable = home.get("pressed", Callable())
@@ -186,6 +221,7 @@ func profile_view() -> Dictionary:
 	var name := ""
 	if net != null and net.account.signed_in(): name = net.account.display_name
 	var shown := {"profile": {"name": name}}
+	if friends != null: shown["friends"] = {"count": friends.unread()}
 	if not home.is_empty():
 		shown["home"] = {"name": str(home.get("name", "")), "status": str(home.get("status", "")), "ready": bool(home.get("ready", false))}
 	return shown
@@ -329,6 +365,7 @@ func toast() -> ToastLayer:
 		_toast = ToastLayer.new()
 		add_child(_toast)
 		_toast.anchor_pill(P0SettingsPage.header_bottom(_safe_top()) + UiTokens.SPACE_S5)
+		if friends != null: friends.push_sink(_toast)
 	move_child(_toast, -1)
 	return _toast
 
@@ -423,7 +460,8 @@ func edit_look() -> Node:
 	if room == null: return null
 	hide()
 	var saved := [false]
-	var on_saved := func(_config): saved[0] = true
+	# The server's look taken in the room (SEN-C-552) was not saved by the player: no `Look saved` for it.
+	var on_saved := func(_config): if not avatar.restoring: saved[0] = true
 	avatar.outfit_saved.connect(on_saved)
 	room.tree_exited.connect(func():
 		avatar.outfit_saved.disconnect(on_saved)
