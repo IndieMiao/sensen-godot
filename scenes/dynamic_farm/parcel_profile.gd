@@ -29,6 +29,8 @@ extends Control
 ## C-524 (the owner's SEN-Q-835 R1, R2; SEN-C-515 D-1388 1B–1E): signed in, the profile's `Friends` row (with the number
 ## of requests received, as ParcelFriends has it, kept up to date while the page shows) opens the Friends page
 ## (friends_page.gd) on top; its ‹ and Back come back to the profile. The friends' lines show on these pages' toast.
+## C-561: the row shows only while the friends show (ParcelFriends.shows(): the server's switch on, SEN-C-551); the
+## server saying it has none hides it and closes an open Friends page, quietly.
 ## SEN-C-557 (C-526): only once this account has agreed to the chat terms — the first time the terms card shows over the
 ## profile (ParcelFriends.agree_to_chat); Not now or Back stays on the profile.
 ## C-211 (C-185 MS-21): opened with `fade` (over the parcel, from the HUD avatar) the pages fade in over the farm
@@ -195,7 +197,7 @@ func open_profile(look_saved := false) -> ParcelProfilePage:
 ## The Friends page over the profile (C-524, 1C); it reads the lists again as it opens. The chat terms first
 ## (SEN-C-557): not agreed, their card over the profile, and only Continue goes on to the page (null otherwise).
 func open_friends() -> Control:
-	if friends == null or is_instance_valid(_terms_layer) or top() is FriendsPage: return null
+	if friends == null or not friends.shows() or is_instance_valid(_terms_layer) or top() is FriendsPage: return null
 	var layer := Control.new()
 	layer.name = "ChatTerms"
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -206,7 +208,7 @@ func open_friends() -> Control:
 	var ok: bool = await friends.agree_to_chat(layer, toast_)
 	if not is_instance_valid(layer) or layer.is_queued_for_deletion() or not layer.is_inside_tree(): return null   # Back, or closed
 	_drop_terms_layer()
-	if not ok or is_closing() or not (top() is ParcelProfilePage): return null
+	if not ok or is_closing() or not friends.shows() or not (top() is ParcelProfilePage): return null
 	var page: Control = FriendsPage.new(friends, _safe_top(), _safe_bottom())
 	page.connect(&"closed", _close_friends.bind(page))
 	_push(page)
@@ -226,8 +228,13 @@ func _close_friends(page: Control) -> void:
 	if not pages.is_empty(): pages.back().show()
 
 func _friends_changed() -> void:
+	var on: bool = friends.shows()
 	for p in pages:
-		if p is ParcelProfilePage: (p as ParcelProfilePage).set_friends_count(friends.unread())
+		if p is ParcelProfilePage:
+			(p as ParcelProfilePage).set_friends_count(friends.unread())
+			(p as ParcelProfilePage).set_friends_shown(on)
+	if not on and is_instance_valid(_terms_layer): _drop_terms_layer()   # the terms card over the profile goes too
+	if not on and top() is FriendsPage: _close_friends(top())
 
 func _go_home() -> void:
 	var go: Callable = home.get("pressed", Callable())
@@ -248,7 +255,7 @@ func profile_view() -> Dictionary:
 	var name := ""
 	if net != null and net.account.signed_in(): name = net.account.display_name
 	var shown := {"profile": {"name": name}}
-	if friends != null: shown["friends"] = {"count": friends.unread()}
+	if friends != null: shown["friends"] = {"count": friends.unread(), "on": friends.shows()}
 	if not home.is_empty():
 		shown["home"] = {"name": str(home.get("name", "")), "status": str(home.get("status", "")), "ready": bool(home.get("ready", false))}
 	return shown
