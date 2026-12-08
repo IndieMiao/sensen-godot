@@ -112,14 +112,31 @@ func source() -> String: return str(_meta.get("source", ""))
 
 ## Start: a photo missing or of another look than the saved one is taken again; then the server copy is synced.
 func _refresh() -> void:
-	if _user != str(_avatar().user_id): load_saved()
+	if _user != str(_avatar().user_id): follow_user()
 	var config: AvatarConfig = _avatar().load_outfit()
 	if texture == null or str(_meta.get("outfit_key", "")) != outfit_key(config): await take(config)
 	sync()
 
 func _on_outfit_saved(config: AvatarConfig) -> void:
-	await take(config)
+	# SEN-C-562: another account signed in (Avatar.use_account): its own photo, not the previous account's.
+	if _user != str(_avatar().user_id): follow_user()
+	# A look taken from the server or another account's that this photo already shows is not taken again.
+	if not (_avatar().restoring and texture != null and str(_meta.get("outfit_key", "")) == outfit_key(config)
+			and source() == _source_for_saved()):
+		await take(config)
 	sync()
+
+## SEN-C-562: Avatar.user_id changed: that user's photo from disk (or none: the places show their stand-in until it is
+## taken); a look of the previous user waiting for its packs is dropped.
+func follow_user() -> void:
+	held = null
+	load_saved()
+	changed.emit(texture)
+
+## A photo of the saved look: "saved" for the account's own look, "default" for the default or an unconfirmed one
+## (Avatar.has_own_outfit), which is not sent (upload_due) and gives way to the account's server picture (sync).
+func _source_for_saved() -> String:
+	return "saved" if _avatar().has_own_outfit() else "default"
 
 func _on_account_changed(signed_in: bool) -> void:
 	if signed_in: sync()
@@ -140,10 +157,12 @@ func take(config: AvatarConfig) -> void:
 		if not missing.is_empty():
 			_hold(wanted, missing)
 			continue
+		var user := _user
 		var image: Image = await _capture(wanted)
-		if image == null or image.is_empty(): continue
+		# SEN-C-562: taken for the previous user while another signed in: not this one's photo.
+		if image == null or image.is_empty() or user != _user: continue
 		image.convert(Image.FORMAT_RGBA8)
-		_store(image, outfit_key(wanted), "saved" if _avatar().store.has_outfit(str(_avatar().user_id)) else "default")
+		_store(image, outfit_key(wanted), _source_for_saved())
 	_capturing = false
 
 func capturing() -> bool: return _capturing

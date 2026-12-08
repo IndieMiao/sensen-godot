@@ -138,6 +138,9 @@ export class ParcelVisits {
 
   isFarmRoom(id: string): boolean { return id.startsWith(FARM_ROOM_PREFIX); }
 
+  /** 访客房间的农场主（进房时读到的；没读过为 undefined）。好友的在线状态（SEN-C-523）分“在家”和“在拜访”用。 */
+  ownerOf(id: string): string | undefined { return this.farms.get(id)?.owner; }
+
   /** 房间服务的 resolve：读过农场主的访客房间，一层，访客数加农场主一位。 */
   spec(outpost: string, layout: string): OutpostSpec | undefined {
     if (layout || !this.farms.has(outpost)) return undefined;

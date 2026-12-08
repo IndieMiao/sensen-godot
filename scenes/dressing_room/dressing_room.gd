@@ -198,7 +198,7 @@ func _follow_saved() -> void:
 ## SEN-C-552: a phone with no look saved whose shop could not be read does not know the look the server keeps; a save
 ## here would put a look started from the default one over it at the next save to the server.
 func server_look_unknown() -> bool:
-	return shop.can_reach() and shop.state != WardrobeShop.State.READY and not Avatar.store.has_outfit(str(Avatar.user_id))
+	return shop.can_reach() and shop.state != WardrobeShop.State.READY and not Avatar.has_own_outfit()
 
 
 func _show_load_failed() -> void:

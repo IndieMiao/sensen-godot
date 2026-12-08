@@ -26,7 +26,10 @@ var catalog: PartCatalog
 var cache := PartCache.new()
 var store := LocalOutfitStore.new()
 var loader: PartLoader
+## Whose saves are read and written: the signed-in account (use_account, which Net calls on every sign-in, restore and
+## sign-out: SEN-C-562), else SIGNED_OUT ("local"; also the one id before saves were kept per account).
 var user_id := "local"
+const SIGNED_OUT := "local"
 ## slot -> pack part id: the QA outfit (QA_OUTFIT_SETTING), empty unless a QA package or debug run sets one.
 var qa_outfit: Dictionary = {}
 ## SEN-C-508: the on-demand pack parts the player owns, as the server last said (GET /v1/parcels/mine/wardrobe, a buy):
@@ -156,7 +159,9 @@ func owns_part(id: String) -> bool:
 	return owned_parts.has(id)
 
 ## SEN-C-508: the pack parts the server says the player owns now (a fetch or a buy): kept here and on this phone.
-func set_owned_parts(ids: Array) -> void:
+## `for_user`: whose answer it is (SEN-C-574: is_current_user).
+func set_owned_parts(ids: Array, for_user := "") -> void:
+	if not is_current_user(for_user): return
 	_owned_read = true
 	_owned_user = user_id
 	owned_parts.clear()
@@ -172,12 +177,40 @@ func save_outfit(config: AvatarConfig) -> Error:
 	if error == OK: outfit_saved.emit(config.duplicate_config())
 	return error
 
+## SEN-C-562: the saves (look, owned parts, photo) are the signed-in account's: another account signed in on this phone
+## neither wears nor saves the previous one's look, and starts from its own, else from its server's (take_server_farm),
+## else from the default look. Everything wearing the saved look is told (outfit_saved, as for a look taken from the
+## server: `restoring`). A look saved before the saves were per account (under SIGNED_OUT) goes to the first account
+## signed in, unconfirmed (LocalOutfitStore.hand_over): that account's server look replaces it when it comes. Only the
+## first account signed in after the update gets it (SEN-C-574: LocalOutfitStore.hand_over_once); a look saved later
+## while signed out stays the signed-out one's. `account_id` "" (signed out): SIGNED_OUT.
+func use_account(account_id: String) -> void:
+	var next := account_id if not account_id.is_empty() else SIGNED_OUT
+	if next != SIGNED_OUT: store.hand_over_once(SIGNED_OUT, next)
+	if next == user_id: return
+	user_id = next
+	restoring = true
+	outfit_saved.emit(load_outfit())
+	restoring = false
+
+## Whether this account's look was saved here by the player or taken from its server (not the default look, nor an
+## unconfirmed one: LocalOutfitStore.is_unconfirmed).
+func has_own_outfit() -> bool:
+	return store.has_outfit(user_id) and not store.is_unconfirmed(user_id)
+
+## SEN-C-574: whether a server's answer asked for `for_user` (user_id when the request went out) is still for the
+## account whose saves are used: an answer for the account signed in before a switch is dropped, never written into the
+## next one's saves. "" : no request behind it (a test, a caller that asks nothing), taken as the current account's.
+func is_current_user(for_user: String) -> bool:
+	return for_user.is_empty() or for_user == user_id
+
 ## SEN-C-552: the look the server keeps for the account (the parcel farm's `outfit`, {version: 1, slots}), taken when
 ## this phone has no look of its own saved (a new install, another phone, its data cleared): saved here as Done would
 ## save it, so everything following the saved look (outfit_saved) wears it, and the dressing room starts from it, not
-## from the default look. A look saved on this phone stays as it is. Whether it was taken.
-func take_server_outfit(raw: Variant) -> bool:
-	if store.has_outfit(user_id) or not raw is Dictionary or raw.get("version") != 1 or not raw.get("slots") is Dictionary:
+## from the default look. A look saved on this phone stays as it is (an unconfirmed one does not: SEN-C-562). Whether it
+## was taken. `for_user`: whose answer it is (SEN-C-574: is_current_user).
+func take_server_outfit(raw: Variant, for_user := "") -> bool:
+	if not is_current_user(for_user) or has_own_outfit() or not raw is Dictionary or raw.get("version") != 1 or not raw.get("slots") is Dictionary:
 		return false
 	var cfg := slot_table.default_config()
 	for slot in slot_table.slot_names():
@@ -191,11 +224,13 @@ func take_server_outfit(raw: Variant) -> bool:
 
 ## SEN-C-552: the parcel farm as the server sent it (GET /parcels/mine, an entry, a command's answer), for a phone with
 ## no look saved: the pack parts it says the player bought (so the look keeps them), then its outfit
-## (take_server_outfit). With a look saved here, or a farm without an outfit, nothing changes.
-func take_server_farm(farm: Variant) -> bool:
-	if store.has_outfit(user_id) or not farm is Dictionary or not farm.get("outfit") is Dictionary: return false
-	if farm.get("parts_bought") is Dictionary: set_owned_parts(farm.parts_bought.keys())
-	return take_server_outfit(farm.get("outfit"))
+## (take_server_outfit). With a look saved here, or a farm without an outfit, nothing changes; nor with an answer asked
+## for another account than the one signed in now (`for_user`, SEN-C-574: is_current_user).
+func take_server_farm(farm: Variant, for_user := "") -> bool:
+	if not is_current_user(for_user) or has_own_outfit() or not farm is Dictionary or not farm.get("outfit") is Dictionary:
+		return false
+	if farm.get("parts_bought") is Dictionary: set_owned_parts(farm.parts_bought.keys(), for_user)
+	return take_server_outfit(farm.get("outfit"), for_user)
 
 ## What save_outfit writes: `config` with each QA outfit slot as the save has it, whatever is worn there (the QA part,
 ## or the stand-in while its pack downloads). load_outfit wears the QA outfit in those slots again anyway.

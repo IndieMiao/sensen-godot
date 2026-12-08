@@ -31,6 +31,9 @@ var online_available := false
 var restore_error := ""
 ## 上一次失去账号是因为在本机应用内删号（delete_account 成功）；登录、登出时清掉。动态农场从地块回到地图时据此说明（C-243）。
 var deleted_here := false
+## SEN-C-562: Avatar's saves follow the signed-in account (Avatar.use_account) on every sign-in, restore and sign-out.
+## A test's injected transport (use_transport) turns it off, so a test's account leaves Avatar.user_id as the test set it.
+var avatar_follows_account := true
 
 func _ready() -> void:
 	client = ApiClient.new(base_url(), ApiClient.make_http_transport(self))
@@ -70,6 +73,7 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	session = FarmSession.new(client)
 	account = AccountSession.new()
 	account_path = p_account_path
+	avatar_follows_account = false
 	booted_once = false
 	restore_error = ""
 
@@ -107,6 +111,7 @@ func is_guest() -> bool:
 ## 出错都保留本机账号先按账号进入，原因记在 restore_error 供界面提示（C-110）。
 func _resume_account() -> bool:
 	await session.adopt_account(account.token, account.player_id, account.user_id)
+	_follow_account()
 	var me := await AccountSession.me(client)
 	if me.ok:
 		restore_error = ""
@@ -118,6 +123,7 @@ func _resume_account() -> bool:
 	restore_error = ""
 	account.clear(account_path)
 	await session.forget_identity()
+	_follow_account()
 	return false
 
 ## 只读回本机已保存的账号 token（C-32）：给跳过 boot() 的隔离测试包用，不做匿名登录、不取农场、
@@ -158,6 +164,7 @@ func sign_in_with(body: Dictionary) -> bool:
 	restore_error = ""
 	deleted_here = false
 	await session.adopt_account(account.token, account.player_id, account.user_id)
+	_follow_account()
 	await session.refresh()
 	if session.has_farm(): await ensure_city(session.region_id)
 	await _probe_online()
@@ -172,6 +179,7 @@ func sign_out(guest_login := true) -> void:
 	restore_error = ""
 	deleted_here = false
 	await session.forget_identity()
+	_follow_account()
 	if guest_login: await session.login()
 	online_available = false
 	account_changed.emit(false)
@@ -183,10 +191,21 @@ func delete_account(password: String, guest_login := true) -> Dictionary:
 		account.clear(account_path)
 		deleted_here = true
 		await session.forget_identity()
+		_follow_account()
 		if guest_login: await session.login()
 		online_available = false
 		account_changed.emit(false)
 	return result
+
+## SEN-C-562: the account's own saved look (Avatar.use_account), not the previous account's; signed out: the signed-out one.
+## SEN-C-574: called once the session has switched (adopt_account / forget_identity): a request sent before still goes
+## with the previous account's token and is asked for the previous account (its answer is dropped: Avatar.is_current_user),
+## and the room joined with the previous token is not sent the next account's look meanwhile (OnlineSpace).
+func _follow_account() -> void:
+	if not avatar_follows_account: return
+	var avatar := get_node_or_null("/root/Avatar")
+	if avatar != null and avatar.has_method("use_account"):
+		avatar.use_account(str(account.user_id) if account.signed_in() else "")
 
 ## 同城可访问的农场列表。返回 {ok, count, entries, error}。
 func nearby(region_id: String) -> Dictionary:
