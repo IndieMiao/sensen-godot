@@ -22,6 +22,8 @@ const FRAME_PADDING := 1.18
 const FOV_DEG := 28.0
 
 var catalog: PartCatalog
+## 槽位表：决定哪些槽位的部件从身后取景（AvatarSlotDef.thumb_from_back）。
+var slot_table: AvatarSlotTable = preload("res://modules/avatar/data/slot_table.tres")
 
 var _viewport: SubViewport
 var _cam: Camera3D
@@ -103,7 +105,7 @@ func _render(part_id: String) -> Texture2D:
 	if is_inside_tree():
 		var box := DressingCamera.merged_aabb(_stage)
 		if box.size.length() > 0.0:
-			_aim_at(box)
+			_cam.transform = camera_transform(box, shows_back(meta.slot))
 			_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 			await RenderingServer.frame_post_draw
 			var image := _viewport.get_texture().get_image()
@@ -136,13 +138,20 @@ func _build(def: AvatarPartDef) -> Node3D:
 	return mi
 
 
-## 正面平视取景。角色零旋转时面朝 +Z（与换装房相机同侧），所以相机放在 +Z。
-func _aim_at(box: AABB) -> void:
+## 该槽位的部件是否从身后取景。按槽位表里的挂点设定判断，不按部件名。
+func shows_back(slot: StringName) -> bool:
+	var slot_def := slot_table.slot(slot) if slot_table else null
+	return slot_def != null and slot_def.thumb_from_back
+
+
+## 平视取景。角色零旋转时面朝 +Z（与换装房相机同侧），所以默认相机放在 +Z 朝 -Z 拍；
+## from_back 时放到 -Z 并绕 Y 转半圈朝 +Z 拍，等同于把人物转到背面再看。
+static func camera_transform(box: AABB, from_back := false) -> Transform3D:
 	var center := box.position + box.size * 0.5
 	var half_tan := tan(deg_to_rad(FOV_DEG) * 0.5)
-	if half_tan <= 0.0:
-		return
 	# 视口是正方形，取长边当约束，宽高都不会被裁。
 	var radius := maxf(box.size.x, box.size.y) * 0.5 * FRAME_PADDING
-	_cam.rotation = Vector3.ZERO
-	_cam.position = Vector3(center.x, center.y, center.z + maxf(radius / half_tan, 0.05))
+	var distance := maxf(radius / half_tan, 0.05)
+	if from_back:
+		return Transform3D(Basis(Vector3.UP, PI), Vector3(center.x, center.y, center.z - distance))
+	return Transform3D(Basis.IDENTITY, Vector3(center.x, center.y, center.z + distance))
