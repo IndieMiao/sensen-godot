@@ -1,0 +1,661 @@
+extends Control
+## C-530: the room channel's chat bar at the pier and Washington Square (SEN-C-513's second batch; the server is SEN-C-529,
+## docs/plans/C-529.md; the design SEN-C-515 D-1388 图 4, 4A–4E; the owner's SEN-Q-835 R5, which adds it to the HUD
+## under LOCK-06 / LOCK-30, and D4: the age page goes on with it). One layer in a room's HUD, over the other players'
+## names and emote bubbles, under its top bar and its safety layer (whose drawers and cards cover it with their scrim):
+##
+## - The bar (4A / 4B): over the bottom left, where the quick bar's top would be less 8 (10 in from the left, 246 wide, the
+##   action key's side kept clear): the input pill (34 high, `glass/fill`, a chat icon 16 and `Message` 13 ExtraBold at
+##   60% white), and over it at most SHOWN of the latest lines (24 high, `glass/fillStrong`, white caption; the name
+##   ExtraBold, another's in `action/selected`, the player's own `You` in light green). FADE_S after the last line the
+##   lines fade out (M-05) to the pill alone; a new one fades them back in (M-14). The lines take no touch (a press there
+##   is the scene's: the joystick); only the pill does. Shown while the room is joined and has a channel, the player
+##   alone too; hidden while it reconnects, and not at all for a player the age page holds back (age_gate.gd), whose
+##   join names no channel (P0Online.chat_version 0), so no line ever reaches them.
+## - The pill opens the channel drawer (4C, room_chat_drawer.gd) in the safety layer's stack, as its people drawer: the
+##   first time after the Terms of Service (C-526: `await terms.ensure`, Not now opens nothing). Muted (4E, the server's
+##   MUTED), the pill is a lock and `You can't chat until <time>` and does not open.
+## - Sending (the drawer's): the line shows at once, faded, with a clock (sending); the server's `say_result` keeps it
+##   (its id) and its `said` brings the line as the server cleaned it, which is what everyone sees, the player too.
+##   Refused: FILTERED → no line, `Can't send that · try rewording`, the words kept in the field; TOO_FAST → no line,
+##   `Slow down · try again in <n>s` and the send key counts down; MUTED → no line, the field a grey strip (lock +
+##   `You can't chat until <time>`); TERMS_REQUIRED (the terms moved on) → no line, the words kept, the terms card again;
+##   CHAT_CLOSED → the channel is gone (bar and drawer); anything else, or no answer within SEND_WAIT_S, or a send while
+##   the room is away → the line stays marked `Not sent · tap to retry` (a tap sends it again). The server decides all of
+##   them; the client never guesses (a line past MAX_CHARS cannot be typed).
+## - A line said (`said`) also rises over its speaker's head (their name tag; the player's own head) for BUBBLE_S.
+## - Kept: the latest KEEP lines of this layer, in memory only (nothing saved, no history from before one came in). A new
+##   layer (not a reconnect to the same one) or leaving the room clears them; Block (the safety layer's `blocked`) hides
+##   that person's lines at once. Long-pressing another's line in the drawer reports it (4D): the safety layer's Report
+##   drawer with that line ticked under `Attach messages`, back to the chat once done.
+## Copy: SEN-C-515 README §5 (PM settles it under SEN-C-45). Names and players' words are never translated.
+
+signal drawer_opened
+signal drawer_closed
+
+const Drawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
+const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+const Terms := preload("res://modules/dynamic_farm/parcel_chat_terms.gd")
+const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
+const CHAT_ICON := preload("res://assets/ui/icons/lucide/message-circle.svg")
+const LOCK_ICON := preload("res://assets/ui/icons/lucide/lock-keyhole.svg")
+
+## The channel version this build shows (the join's `chat`, SEN-C-529).
+const VERSION := 1
+
+const PLACEHOLDER := "Message"
+const YOU := "You"
+const FILTERED := "Can't send that · try rewording"
+const TOO_FAST := "Slow down · try again in %ds"
+const MUTED_UNTIL := "You can't chat until %s"
+const MUTED := "You can't chat right now"
+const NOT_SENT := "Not sent · tap to retry"
+
+## Sizes (D-1388 README §2, 4A).
+const BAR_W := 246.0
+const PILL_H := 34.0
+const PILL_ICON := 16.0
+const LINE_H := 24.0
+const LINE_GAP := 4.0
+const LINE_PAD := 8.0
+const LEFT := 10.0
+## The quick bar's top (UiTokens.SIZE_QUICK_BAR_BOTTOM + SIZE_QUICK_BAR_H over the foot) less this: the pill's bottom.
+const OVER_QUICK_BAR := 8.0
+const SHOWN := 3
+const FADE_S := 8.0
+## M-14 in, M-05 out.
+const FADE_IN_MS := 200
+const FADE_OUT_MS := 200
+const KEEP := 100
+const MAX_CHARS := 200
+const SEND_WAIT_S := 10.0
+const BUBBLE_S := 4.0
+const SELF_COLOR := Color("C9E59A")
+## A name takes at most this share of a line (a longer one is cut with …).
+const NAME_SHARE := 0.7
+
+## The room (null before attach), the safety layer whose stack the drawer opens in and whose Report it uses, the terms
+## gate (one a sign-in), the place for the drawer's title (`Aquatic Park`), and the scene's name tags and emotes (where
+## the bubbles go).
+var online: P0Online
+var safety: Control
+var terms: RefCounted
+var place := ""
+var tags: Control
+var emotes: Control
+## The player's own head on the screen (INF: off it); the scene sets it a frame.
+var self_head := Vector2.INF
+## The system's bottom inset (a gesture bar) and the top bar's bottom edge (the drawer stays under it).
+var safe_bottom := 0.0
+var top_limit := 120.0
+## Every line kept, oldest first: {key, msg, peer, handle, name, text, at, mine, state ("sent" | "sending" | "failed"), nonce}.
+var lines: Array = []
+## The room has a channel and this client takes part (joined with `chat` and the room said yes).
+var open := false
+## Muted till then (device unix ms; 0 not muted; -1 muted with no end given).
+var muted_until := 0
+## The send key waits till then (device ticks ms; 0 ready).
+var send_ready_at := 0
+var drawer: Control
+## Device clock (unix ms) and ticks (ms); tests set their own.
+var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+var ticks_ms := func() -> int: return Time.get_ticks_msec()
+
+var bar: Control
+var pill: PanelContainer
+var pill_icon: TextureRect
+var pill_text: Label
+var bar_lines: VBoxContainer
+var bubbles: Control
+var toast: ToastLayer
+var _key := 0
+var _nonce := 0
+var _faded_in := false
+var _last_line_ms := -1
+var _fade: Tween
+var _opening := false
+
+func _init() -> void:
+	name = "RoomChat"
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bubbles = Control.new()
+	bubbles.name = "ChatBubbles"
+	bubbles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bubbles.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(bubbles)
+	_build_bar()
+	toast = ToastLayer.new()
+	toast.name = "ChatToasts"
+
+# ---------------------------------------------------------------- wiring
+## The room's connection: its join names the channel only for a player the age page lets through (SEN-Q-835 D4); the
+## safety layer (room_safety.gd) holds the drawer, the Report drawer and the Block; `client` is the sign-in whose terms
+## the first open asks (ParcelChatTerms.for_client; tests hand in their own `terms` first).
+func attach(o: P0Online, safety_: Control, place_: String, client: ApiClient = null) -> void:
+	online = o
+	safety = safety_
+	place = place_
+	if terms == null and client != null: terms = Terms.for_client(client)
+	if o == null: return
+	o.chat_version = VERSION if AgeGate.chat_allowed() else 0
+	o.joined.connect(_on_joined)
+	o.connection_changed.connect(_on_connection)
+	o.said.connect(_on_said)
+	o.say_answered.connect(_on_answer)
+	o.roster_changed.connect(_on_roster)
+	if safety != null and safety.has_signal(&"blocked"): safety.connect(&"blocked", hide_person)
+	if safety != null and safety.get("stack") is ModalStack: (safety.stack as ModalStack).closed.connect(_on_stack_closed)
+
+func _on_joined(info: Dictionary) -> void:
+	var was_open := open
+	open = online != null and online.chat_version > 0 and info.get("chat") == true
+	if not bool(info.get("rejoined", false)) or not was_open: _clear()
+	if not open: _close_drawer()
+	_refresh_bar()
+	_refresh_drawer()
+
+## The connection dropped: the bar goes till the room is back; lines on their way are not sent.
+func _on_connection(connected: bool) -> void:
+	if connected: return
+	for l in lines:
+		if l.state == "sending": l.state = "failed"
+	bar.visible = false
+	_refresh_drawer()
+
+func _on_roster() -> void:
+	_refresh_drawer()
+
+## Leaving the room or a page over it: the drawer and the bubbles go, the lines with them (nothing is kept).
+func close() -> void:
+	_close_drawer()
+	_clear()
+	open = false
+	bar.visible = false
+
+# ---------------------------------------------------------------- lines in
+func _on_said(m: Dictionary) -> void:
+	if online == null or not open: return
+	var peer := int(m.get("id", -1))
+	var member: Dictionary = online.members.get(peer, {})
+	var mine := peer == online.self_id
+	if member.is_empty() and not mine: return   # not in the roster (yet): the server only sends those one sees
+	var msg := int(m.get("msg", 0))
+	var line: Dictionary = {}
+	if mine:
+		for l in lines:
+			if l.mine and int(l.msg) == msg and msg > 0: line = l
+	if line.is_empty():
+		line = _line(peer, str(member.get("player", "")), RoomOnline.NameTags.tag_text(member), mine)
+		lines.append(line)
+	line.msg = msg
+	line.text = str(m.text)
+	line.at = int(m.get("at", now_ms.call()))
+	line.state = "sent"
+	_trim()
+	_last_line_ms = int(ticks_ms.call())
+	_refresh_bar(true)
+	_refresh_drawer()
+	show_bubble(-1 if mine else peer, str(m.text))
+
+func _line(peer: int, handle: String, who: String, mine: bool) -> Dictionary:
+	_key += 1
+	return {"key": _key, "msg": 0, "peer": peer, "handle": handle, "name": YOU if mine else who, "text": "", "at": 0,
+		"mine": mine, "state": "sent", "nonce": 0}
+
+func _trim() -> void:
+	while lines.size() > KEEP: lines.pop_front()
+
+func _clear() -> void:
+	lines.clear()
+	for b in bubbles.get_children(): b.queue_free()
+	_last_line_ms = -1
+	_refresh_bar()
+	_refresh_drawer()
+
+## Block (the safety layer's): their lines go from the bar and the drawer, and their bubble.
+func hide_person(peer: int, handle: String) -> void:
+	lines = lines.filter(func(l): return not (int(l.peer) == peer or (handle != "" and str(l.handle) == handle)))
+	var b := bubbles.get_node_or_null("Bubble_%d" % peer)
+	if b != null: b.queue_free()
+	_refresh_bar()
+	_refresh_drawer()
+
+# ---------------------------------------------------------------- sending
+## A line from the drawer's field: shown at once as sending; false when it could not go (the words stay in the field).
+func send(text: String) -> bool:
+	var t := text.strip_edges()
+	if t == "" or online == null or not open or muted() or waiting_s() > 0: return false
+	var line := _line(online.self_id, "", YOU, true)
+	line.text = t
+	line.at = now_ms.call()
+	lines.append(line)
+	_trim()
+	_go(line)
+	return true
+
+## A line marked `Not sent` sent again (a tap on it).
+func retry(key: int) -> void:
+	for l in lines:
+		if int(l.key) == key and l.state == "failed":
+			lines.erase(l)
+			lines.append(l)
+			_go(l)
+			return
+
+func _go(line: Dictionary) -> void:
+	_nonce += 1
+	line.nonce = _nonce
+	line.state = "sending"
+	line.msg = 0
+	if online == null or not online.say_line(str(line.text), _nonce): line.state = "failed"
+	else: _expire(line, _nonce)
+	_refresh_drawer()
+
+## No answer in SEND_WAIT_S: not sent.
+func _expire(line: Dictionary, nonce: int) -> void:
+	if not is_inside_tree(): return
+	await get_tree().create_timer(SEND_WAIT_S).timeout
+	if int(line.nonce) == nonce and line.state == "sending" and int(line.msg) == 0:
+		line.state = "failed"
+		_refresh_drawer()
+
+func _on_answer(r: Dictionary) -> void:
+	var nonce := int(r.get("nonce", -1))
+	var line: Dictionary = {}
+	# a line marked `Not sent` after SEND_WAIT_S is taken back by its nonce when the answer comes late (V-1967 1): it went
+	for l in lines:
+		if l.mine and int(l.nonce) == nonce and int(l.msg) == 0 and l.state in ["sending", "failed"]: line = l
+	if line.is_empty(): return
+	if r.get("ok") == true:
+		line.msg = int(r.get("msg", 0))   # sending again till its `said` comes back (one row, not a second one)
+		line.state = "sending"
+		_refresh_drawer()
+		return
+	if line.state == "failed" and not code_removes(str(r.get("code", ""))): return   # already marked as not sent
+	var code := str(r.get("code", ""))
+	match code:
+		"FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY":
+			lines.erase(line)
+			_refused(code, r, str(line.text))
+		"CHAT_CLOSED":
+			lines.erase(line)
+			open = false
+			_close_drawer()
+			_refresh_bar()
+		_:
+			line.state = "failed"
+	_refresh_drawer()
+
+## A refusal that takes the line away (the words go back to the field or the channel closes) rather than marking it.
+static func code_removes(code: String) -> bool:
+	return code in ["FILTERED", "TOO_FAST", "MUTED", "TERMS_REQUIRED", "EMPTY", "CHAT_CLOSED"]
+
+func _refused(code: String, r: Dictionary, text: String) -> void:
+	match code:
+		"FILTERED", "EMPTY":
+			say(FILTERED, ToastLayer.Severity.REFUSED)
+		"TOO_FAST":
+			var s := maxi(1, ceili(float(r.get("retry_after", 1))))
+			send_ready_at = int(ticks_ms.call()) + s * 1000
+			say(TOO_FAST % s, ToastLayer.Severity.REFUSED)
+		"MUTED":
+			var until = r.get("until")
+			muted_until = int(until) if (until is int or until is float) and float(until) > 0 else -1
+			_refresh_bar()
+		"TERMS_REQUIRED":
+			if terms != null: terms.call("refused")
+			_ask_terms_again()
+	if is_instance_valid(drawer) and code != "MUTED": drawer.call("keep_text", text)
+
+func _ask_terms_again() -> void:
+	if terms == null or not is_instance_valid(safety): return
+	if safety.get("toast") is ToastLayer: terms.set("toast", safety.toast)
+	await terms.call("ensure", safety)
+
+## A toast in the chat's place: over the drawer's field while it is open, else the room's own (the safety layer's).
+func say(text: String, severity := ToastLayer.Severity.INFO) -> void:
+	if is_instance_valid(drawer) and toast.is_inside_tree():
+		toast.anchor_above(drawer.call("input_bar"))
+		toast.show_toast(text, severity)
+	elif is_instance_valid(safety) and safety.get("toast") is ToastLayer:
+		(safety.toast as ToastLayer).show_toast(text, severity)
+
+## Seconds the send key still waits (TOO_FAST), 0 ready.
+func waiting_s() -> int:
+	return maxi(0, ceili((send_ready_at - int(ticks_ms.call())) / 1000.0))
+
+## Muted now (the server's MUTED, till its time).
+func muted() -> bool:
+	if muted_until == 0: return false
+	if muted_until > 0 and int(now_ms.call()) >= muted_until:
+		muted_until = 0
+		return false
+	return true
+
+## The muted line: `You can't chat until 18:30` (the phone's local time, 24 h), or without an end.
+func muted_text() -> String:
+	if muted_until <= 0: return MUTED
+	return MUTED_UNTIL % clock_text(muted_until)
+
+## Unix ms as the phone's local HH:MM.
+static func clock_text(unix_ms: int) -> String:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0))
+	var t := Time.get_datetime_dict_from_unix_time(floori(unix_ms / 1000.0) + bias * 60)
+	return "%02d:%02d" % [int(t.hour), int(t.minute)]
+
+# ---------------------------------------------------------------- the drawer
+## The pill: the terms first (the first time), then the drawer in the safety layer's stack. Muted, nothing.
+func open_drawer() -> void:
+	if not open or muted() or _opening or is_instance_valid(drawer) or not is_instance_valid(safety): return
+	if is_instance_valid(emotes) and emotes.has_method("close_ring"): emotes.call("close_ring")
+	_opening = true
+	var ok := true
+	if terms != null:
+		if safety.get("toast") is ToastLayer: terms.set("toast", safety.toast)   # a status it cannot read says so here
+		ok = await terms.call("ensure", safety)
+	_opening = false
+	if not ok or not open or not is_inside_tree() or not is_instance_valid(safety): return
+	_show_drawer()
+
+func _show_drawer() -> void:
+	var stack: ModalStack = safety.get("stack")
+	if stack == null: return
+	var d: Control = Drawer.new(self)
+	d.theme = UiKit.theme()
+	stack.open_drawer(d)
+	drawer = d
+	if toast.get_parent() != null: toast.get_parent().remove_child(toast)
+	safety.add_child(toast)   # over the stack: the toasts sit over the drawer's field
+	_refresh_bar()
+	drawer_opened.emit()
+
+func _close_drawer() -> void:
+	if is_instance_valid(drawer) and is_instance_valid(safety):
+		var stack: ModalStack = safety.get("stack")
+		if stack != null and stack.drawer() == drawer: stack.close_drawer()
+	_drawer_gone()
+
+func _on_stack_closed(_layer: int, content: Control) -> void:
+	if content == drawer: _drawer_gone()
+
+func _drawer_gone() -> void:
+	if drawer == null: return
+	drawer = null
+	if toast.get_parent() != null:
+		toast.dismiss()
+		toast.get_parent().remove_child(toast)
+	_refresh_bar()
+	drawer_closed.emit()
+
+func _refresh_drawer() -> void:
+	if is_instance_valid(drawer): drawer.call("refresh")
+
+## The drawer's title: `Aquatic Park · Layer 1` (the people drawer's).
+func title() -> String:
+	var layer := maxi(1, online.room) if online != null else 1
+	return "%s · Layer %d" % [place, layer] if place != "" else "Layer %d" % layer
+
+## A line's long press (4D): the safety layer's Report with that line ticked among the person's latest; the chat opens
+## again once the report is done or closed.
+func report(key: int) -> void:
+	var line: Dictionary = {}
+	for l in lines: if int(l.key) == key: line = l
+	if line.is_empty() or bool(line.mine) or not is_instance_valid(safety) or not safety.has_method("start_report"): return
+	var theirs := lines.filter(func(l): return int(l.peer) == int(line.peer) and not l.mine and int(l.msg) > 0)
+	theirs = theirs.slice(maxi(0, theirs.size() - 5))
+	var attach: Array = []
+	for l in theirs:
+		attach.append({"msg": int(l.msg), "text": str(l.text), "at": int(l.at), "on": int(l.key) == key})
+	attach.reverse()   # the latest first
+	drawer = null   # the Report drawer takes the stack's place; the chat comes back after
+	if toast.get_parent() != null: toast.get_parent().remove_child(toast)
+	safety.call("start_report", int(line.peer), attach, func(): if open: _show_drawer())
+	drawer_closed.emit()
+
+# ---------------------------------------------------------------- the bar
+func _build_bar() -> void:
+	bar = Control.new()
+	bar.name = "ChatBar"
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.visible = false
+	add_child(bar)
+	bar_lines = VBoxContainer.new()
+	bar_lines.name = "Lines"
+	bar_lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_lines.add_theme_constant_override(&"separation", int(LINE_GAP))
+	bar_lines.modulate.a = 0.0
+	bar.add_child(bar_lines)
+	pill = PanelContainer.new()
+	pill.name = "Pill"
+	pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	pill.custom_minimum_size = Vector2(BAR_W, PILL_H)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTokens.COLOR_GLASS_FILL
+	sb.set_corner_radius_all(int(PILL_H * 0.5))
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.anti_aliasing = true
+	pill.add_theme_stylebox_override(&"panel", sb)
+	pill.gui_input.connect(_pill_input)
+	bar.add_child(pill)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override(&"separation", 8)
+	pill.add_child(row)
+	pill_icon = UiKit.icon(CHAT_ICON, PILL_ICON)
+	pill_icon.name = "Icon"
+	pill_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(pill_icon)
+	pill_text = UiKit.label(PLACEHOLDER, UiTokens.STYLE_C13_XB, UiTokens.COLOR_TEXT_ON_DARK)
+	pill_text.name = "Text"
+	pill_text.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	pill_text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pill_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pill_text.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	row.add_child(pill_text)
+
+func _pill_input(e: InputEvent) -> void:
+	var up: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed) or (e is InputEventScreenTouch and not e.pressed)
+	if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.get("pressed") == true: pill.accept_event()
+	if up:
+		pill.accept_event()
+		open_drawer()
+
+## The bar's state: shown with the channel, the pill (muted or not), the latest lines (`fresh`: one just came in).
+func _refresh_bar(fresh := false) -> void:
+	if bar == null: return
+	bar.visible = open and online != null and online.epoch > 0
+	var is_muted := muted()
+	pill_icon.texture = LOCK_ICON if is_muted else CHAT_ICON
+	pill_text.text = muted_text() if is_muted else PLACEHOLDER
+	pill_text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK if is_muted else Color(1, 1, 1, 0.6))
+	var shown := lines.filter(func(l): return l.state == "sent")
+	shown = shown.slice(maxi(0, shown.size() - SHOWN))
+	for c in bar_lines.get_children():
+		bar_lines.remove_child(c)
+		c.queue_free()
+	for l in shown: bar_lines.add_child(_bar_line(l))
+	if fresh: _fade_lines(true)
+	elif shown.is_empty(): bar_lines.modulate.a = 0.0
+	_place_bar()
+
+func _bar_line(l: Dictionary) -> Control:
+	var p := PanelContainer.new()
+	p.name = "Line_%d" % int(l.key)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = UiTokens.COLOR_GLASS_FILL_STRONG
+	sb.set_corner_radius_all(int(LINE_H * 0.5))
+	sb.content_margin_left = LINE_PAD
+	sb.content_margin_right = LINE_PAD
+	sb.anti_aliasing = true
+	p.add_theme_stylebox_override(&"panel", sb)
+	var rt := RichTextLabel.new()
+	rt.name = "Text"
+	rt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rt.bbcode_enabled = true
+	rt.fit_content = true
+	rt.scroll_active = false
+	rt.autowrap_mode = TextServer.AUTOWRAP_OFF
+	rt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	rt.text_direction = Control.TEXT_DIRECTION_LTR
+	var size_px := 12
+	rt.add_theme_font_override(&"normal_font", UiKit.font(&"bold"))
+	rt.add_theme_font_override(&"bold_font", UiKit.font(&"extrabold"))
+	rt.add_theme_font_size_override(&"normal_font_size", size_px)
+	rt.add_theme_font_size_override(&"bold_font_size", size_px)
+	rt.add_theme_color_override(&"default_color", UiTokens.COLOR_TEXT_ON_DARK)
+	var who := str(l.name)
+	var text := str(l.text)
+	var name_color := SELF_COLOR if bool(l.mine) else UiTokens.COLOR_ACTION_SELECTED
+	# one line, cut with … to the bar's width (the name kept whole up to NAME_SHARE of it)
+	var room_w := BAR_W - LINE_PAD * 2.0
+	var bold := UiKit.font(&"extrabold")
+	var plain := UiKit.font(&"bold")
+	who = _cut(who, bold, size_px, room_w * NAME_SHARE)
+	var who_w := bold.get_string_size(who + " ", HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
+	text = _cut(text.replace("\n", " "), plain, size_px, room_w - who_w)
+	rt.text = "[b][color=#%s]%s[/color][/b] %s" % [name_color.to_html(false), _escape(who), _escape(text)]
+	rt.custom_minimum_size.y = LINE_H
+	rt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	p.add_child(rt)
+	p.custom_minimum_size.y = LINE_H
+	return p
+
+static func _escape(s: String) -> String:
+	return s.replace("[", "[lb]")
+
+## `s` cut with … to `w` wide in `font` at `size`.
+static func _cut(s: String, font: Font, size: int, w: float) -> String:
+	if font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= w: return s
+	var out := s
+	while out.length() > 1 and font.get_string_size(out + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > w:
+		out = out.substr(0, out.length() - 1)
+	return out.strip_edges(false, true) + "…"
+
+func _fade_lines(show: bool) -> void:
+	if _fade != null and _fade.is_valid(): _fade.kill()
+	_faded_in = show
+	_fade = create_tween()
+	_fade.tween_property(bar_lines, ^"modulate:a", 1.0 if show else 0.0, UiKit.secs(FADE_IN_MS if show else FADE_OUT_MS)) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if show else Tween.EASE_IN)
+
+func _place_bar() -> void:
+	var view := size if size.y > 0.0 else get_viewport_rect().size
+	var bottom := view.y - safe_bottom - float(UiTokens.SIZE_QUICK_BAR_BOTTOM + UiTokens.SIZE_QUICK_BAR_H) - OVER_QUICK_BAR
+	pill.size = Vector2(BAR_W, PILL_H)
+	pill.position = Vector2(0, -PILL_H)
+	var h := bar_lines.get_combined_minimum_size().y
+	bar_lines.position = Vector2(0, -PILL_H - (LINE_GAP + h if h > 0.0 else 0.0))
+	bar_lines.size = Vector2(BAR_W, h)
+	bar.position = Vector2(LEFT, bottom)
+	bar.size = Vector2(BAR_W, 0)
+
+## The pill's rect in this layer (tests, shots).
+func pill_rect() -> Rect2: return Rect2(bar.position + pill.position, pill.size)
+
+func _process(dt: float) -> void:
+	if bar.visible:
+		_place_bar()
+		if _faded_in and _last_line_ms >= 0 and int(ticks_ms.call()) - _last_line_ms >= int(FADE_S * 1000.0): _fade_lines(false)
+		if muted_until != 0 and not muted(): _refresh_bar()
+	_step_bubbles(dt)
+
+# ---------------------------------------------------------------- bubbles over heads
+## The line `text` over `peer`'s name tag (-1: over the player's head) for BUBBLE_S, in place of one already there.
+func show_bubble(peer: int, text: String) -> void:
+	var old := bubbles.get_node_or_null("Bubble_%d" % peer)
+	if old != null:
+		bubbles.remove_child(old)
+		old.queue_free()
+	var b := Bubble.new(text)
+	b.name = "Bubble_%d" % peer
+	b.set_meta(&"peer", peer)
+	b.visible = false
+	bubbles.add_child(b)
+
+func bubble(peer: int) -> Control:
+	var b := bubbles.get_node_or_null("Bubble_%d" % peer)
+	return b if b != null and not b.is_queued_for_deletion() else null
+
+func _step_bubbles(dt: float) -> void:
+	for b in bubbles.get_children():
+		if b.is_queued_for_deletion(): continue
+		var peer := int(b.get_meta(&"peer", -1))
+		if peer >= 0 and (online == null or not online.members.has(peer)):
+			b.queue_free()
+			continue
+		b.left -= dt
+		if b.left <= 0.0:
+			b.leave()
+			continue
+		b.place(_tip(peer))
+
+## Where a bubble's tail points: over the name tag (another) or the head (the player), over an emote bubble showing there.
+func _tip(peer: int) -> Vector2:
+	var at := Vector2.INF
+	if peer < 0: at = self_head - Vector2(0, 6) if self_head.is_finite() else Vector2.INF
+	else:
+		var tag: Control = tags.call("tag", peer) if is_instance_valid(tags) and tags.has_method("tag") else null
+		if tag != null and tag.visible: at = Vector2(tag.position.x + tag.size.x * 0.5, tag.position.y - 6.0)
+	if not at.is_finite(): return at
+	var emote: Control = emotes.call("bubble", peer) if is_instance_valid(emotes) and emotes.has_method("bubble") else null
+	if emote != null and emote.visible: at.y = minf(at.y, emote.position.y - 4.0)
+	return at
+
+## A line over a head: white, radius 12, 12 Bold, at most BUBBLE_W wide in two lines (then …), a tail 6 down, e1.
+class Bubble extends PanelContainer:
+	const BUBBLE_W := 180.0
+	const TAIL := 6.0
+	var left := BUBBLE_S
+	var leaving := false
+	var label: Label
+
+	func _init(text: String) -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = UiTokens.COLOR_WORLD_BUBBLE
+		sb.set_corner_radius_all(12)
+		sb.content_margin_left = 10
+		sb.content_margin_right = 10
+		sb.content_margin_top = 5
+		sb.content_margin_bottom = 5
+		sb.shadow_color = UiTokens.ELEVATION_E1_COLOR
+		sb.shadow_size = int(UiTokens.ELEVATION_E1_BLUR * 0.5)
+		sb.shadow_offset = Vector2(0, UiTokens.ELEVATION_E1_OFFSET_Y)
+		sb.anti_aliasing = true
+		add_theme_stylebox_override(&"panel", sb)
+		label = UiKit.label(text.replace("\n", " "), UiTokens.STYLE_C12_B)
+		label.name = "Text"
+		label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.max_lines_visible = 2
+		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		add_child(label)
+		var font := UiKit.font(&"bold")
+		var natural := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		label.custom_minimum_size.x = minf(ceilf(natural) + 1.0, BUBBLE_W - 20.0)
+		modulate.a = 0.0
+		var t := create_tween()
+		t.tween_property(self, ^"modulate:a", 1.0, UiKit.secs(FADE_IN_MS))
+
+	func _draw() -> void:
+		var mid := size.x * 0.5
+		draw_colored_polygon(PackedVector2Array([Vector2(mid - TAIL, size.y - 1.0), Vector2(mid + TAIL, size.y - 1.0), Vector2(mid, size.y + TAIL)]),
+			UiTokens.COLOR_WORLD_BUBBLE)
+
+	func leave() -> void:
+		if leaving: return
+		leaving = true
+		var t := create_tween()
+		t.tween_property(self, ^"modulate:a", 0.0, UiKit.secs(FADE_OUT_MS))
+		t.tween_callback(queue_free)
+
+	## Its tail's tip at `tip` (INF: hidden).
+	func place(tip: Vector2) -> void:
+		visible = tip.is_finite()
+		if not visible: return
+		reset_size()
+		position = Vector2(roundf(tip.x - size.x * 0.5), roundf(tip.y - TAIL - size.y))
