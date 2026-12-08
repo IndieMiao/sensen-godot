@@ -11,7 +11,8 @@ extends Node3D
 ##             (red bar; Done shakes ±4 three times in 200, M-02) and `Couldn't load %s. Previous look kept.`
 ##             (amber bar), the second under the first; a new choice clears them
 ## Saving: only Done writes (Avatar.save_outfit), the outfit save's format is untouched; with a parcel, the server keeps
-## it too (SEN-C-507 `save_outfit`) and Done saves here only once the server has.
+## it too (SEN-C-507 `save_outfit`) and Done saves here only once the server has. A phone with no look saved starts
+## from the one the server keeps once the shop is read, and saves nothing while it could not be read (SEN-C-552).
 ## The shop (SEN-C-508; SEN-C-502 scheme A, the owner's Q-816; wardrobe_shop.gd): the coins and what the player owns
 ## come from the server when the room opens and from every answer after; nothing is counted here.
 ##   coins     a glass coins capsule (the HUD's) under Done, 12 from the right: `• • •` until the server answers;
@@ -93,6 +94,9 @@ var _bar_slot: StringName = &""
 ## The shop's question on screen (shop_dialog.gd), if any.
 var shop_dialog: Control
 var _coins_shown := -1
+## SEN-C-552: the saved look the figure was dressed from (it changes once, when the shop brings the server's look to a
+## phone with none saved).
+var _base: AvatarConfig
 var _turn_tween: Tween
 var _safe_margins := Vector4(16.0, 16.0, 16.0, 16.0)
 ## The open slot's framing; after a tap back to the whole figure, the next tap returns to it.
@@ -145,7 +149,8 @@ func _ready() -> void:
 	safe_area.margins_applied.connect(_on_safe_margins_applied)
 	get_viewport().size_changed.connect(_reframe)
 
-	rig.apply_config(Avatar.load_outfit())
+	_base = Avatar.load_outfit()
+	rig.apply_config(_base.duplicate_config())
 	# SafeArea's first signal comes before this _ready(): refresh, so the camera keeps clear of the real safe area.
 	safe_area.refresh()
 	_place_drawer()
@@ -165,7 +170,30 @@ func _net_client() -> ApiClient:
 func _load_shop() -> void:
 	if not shop.can_reach(): return
 	var ok: bool = await shop.fetch()
-	if not ok and is_inside_tree(): _show_load_failed()
+	if not is_inside_tree(): return
+	if ok: _follow_saved()
+	else: _show_load_failed()
+
+
+## SEN-C-552: the shop's answer brought the look the server keeps to a phone with none saved (Avatar.take_server_outfit):
+## the figure takes it, keeping the slots the player changed meanwhile.
+func _follow_saved() -> void:
+	var saved := Avatar.load_outfit()
+	if rig == null or saved.changed_slots(_base).is_empty(): return
+	var draft := rig.desired_config()
+	var look := saved.duplicate_config()
+	for slot in draft.changed_slots(_base): look.slots[slot] = draft.slots.get(slot, "")
+	_base = saved
+	rig.apply_config(look)
+	parts_panel.refresh()
+	_refresh_completion_state()
+	_refresh_bar()
+
+
+## SEN-C-552: a phone with no look saved whose shop could not be read does not know the look the server keeps; a save
+## here would put a look started from the default one over it at the next save to the server.
+func server_look_unknown() -> bool:
+	return shop.can_reach() and shop.state != WardrobeShop.State.READY and not Avatar.store.has_outfit(str(Avatar.user_id))
 
 
 func _show_load_failed() -> void:
@@ -711,6 +739,12 @@ func _commit(buying: bool, buys: Array) -> bool:
 				_show_feedback(L10n.text(BUY_FAILED if buying else SAVE_FAILED), UiBarToast.Kind.ERROR)
 				if not is_instance_valid(shop_dialog): _shake(done_button)
 			return false
+	elif server_look_unknown():
+		_committing = false
+		_show_feedback(L10n.text(SAVE_FAILED), UiBarToast.Kind.ERROR)
+		_shake(done_button)
+		_refresh_completion_state()
+		return false
 	var error := Avatar.save_outfit(config)
 	if error != OK:
 		_committing = false

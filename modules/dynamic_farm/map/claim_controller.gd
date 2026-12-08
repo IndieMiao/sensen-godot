@@ -95,9 +95,16 @@ func start() -> void:
 	signed_out = r.code in SIGNED_OUT
 	if r.ok:
 		mine = r.parcel; mine_known = true
-		if has_home(): _set_owner(str(mine.parcel_id), "mine", "")
+		if has_home():
+			_set_owner(str(mine.parcel_id), "mine", "")
+			_take_outfit(mine.get("farm"))
 		revision += 1
 	_sync(); changed.emit()
+
+## SEN-C-552: the home's farm keeps the account's look; a phone with none of its own saved wears it from here on.
+func _take_outfit(farm: Variant) -> void:
+	var avatar := get_node_or_null("/root/Avatar") if is_inside_tree() else null
+	if avatar != null: avatar.take_server_farm(farm)
 
 ## Selection or source generation changed. A new generation has no native state, so everything is resent.
 func attach(generation: int, selected_id: String) -> void:
