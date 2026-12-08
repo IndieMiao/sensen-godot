@@ -57,6 +57,8 @@ interface Fishing { sequence: number; phase: typeof FISH_PHASES[number]; at: num
 
 interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appearance; tokens: number; tokenAt: number; lastSeen: number; dressedAt: number;
   fishing?: Fishing; casts: number;
+  /** SEN-C-509: the pack parts this player owns (Identity.owned, then `own`). */
+  owned: Set<string>;
   /** The name the others' tags show (an identify hook's; none on P0, whose tags read the handle). */
   name?: string;
   /** The identify hook's credential and recheck (Identity); checkedAt: when it last passed. */
@@ -70,7 +72,10 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
  * name the others' tags show, an opaque credential (closePlayer) and a recheck — false ends the session. */
-export interface Identity { player: string; name?: string | null; credential?: string; still?: () => Promise<boolean> }
+export interface Identity { player: string; name?: string | null; credential?: string; still?: () => Promise<boolean>;
+  /** SEN-C-509: the on-demand pack parts this player owns (bought in the dynamic farm's wardrobe shop), which the catalog
+   * takes from them alone (AppearanceCatalog.parse's `owns`); more come with `own` while connected. None on P0. */
+  owned?: Iterable<string> }
 /** keys: the demo access keys (P0_ACCESS_KEYS, SGODOT-232 D1). The upgrade is not a Fastify request, so the
  * guard's onRequest hook never sees it: the hub checks x-p0-key itself. Empty or absent = no key (local playtests). */
 /** pass: v5 (SGODOT-278) — may this player join this outpost? An error code (PASS_REQUIRED / TRIP_EXPIRED) when not. */
@@ -159,7 +164,7 @@ export class P0OnlineHub {
     const old = this.byPlayer.get(player);
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
-      ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now,
+      ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now, owned: new Set(who.owned ?? []),
       known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY };
     this.conns.add(c);
     this.byPlayer.set(player, c);
@@ -224,7 +229,7 @@ export class P0OnlineHub {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
     const at = Array.isArray(b.at) && b.at.length === 2 && b.at.every(v => typeof v === 'number' && Number.isFinite(v))
       ? b.at as [number, number] : undefined;
-    if (b.appearance !== undefined) c.appearance = this.parseAppearance(b.appearance);
+    if (b.appearance !== undefined) c.appearance = this.parseAppearance(c, b.appearance);
     // C-305 §2.4: a client names how many actions it draws (the table its build has); one that names none keeps the base.
     if (b.actions !== undefined) {
       if (!Number.isSafeInteger(b.actions) || Number(b.actions) < 1) throw new Error('SCHEMA');
@@ -305,7 +310,7 @@ export class P0OnlineHub {
     const now = Date.now();
     if (now - c.dressedAt < LIMITS.appearance_ms) { this.send(c, { t: 'appearance_result', ok: false, code: 'APPEARANCE_RATE_LIMIT' }); return; }
     c.dressedAt = now;
-    c.appearance = this.parseAppearance(b.appearance);
+    c.appearance = this.parseAppearance(c, b.appearance);
     this.send(c, { t: 'appearance_result', ok: true });
     this.reannounce(c.player);
   }
@@ -328,6 +333,14 @@ export class P0OnlineHub {
       if (name) c.name = name; else delete c.name;
     }
     if (changed && this.byPlayer.has(player)) this.reannounce(player);
+  }
+
+  /** SEN-C-509: a player bought pack parts (the dynamic farm's wardrobe shop): every session of theirs takes them from now on,
+   * so the look they put on next reaches the others in the room. Nothing is sent; a player not connected reads them at the next
+   * handshake (Identity.owned). */
+  own(player: string, parts: Iterable<string>): void {
+    const list = [...parts];
+    for (const c of this.conns) if (c.player === player) for (const id of list) c.owned.add(id);
   }
 
   /** A pond room's line (`{t:'fish', epoch, phase, target?, held?, fish?, outcome?, fish_id?}`), sent by the client as its
@@ -386,8 +399,8 @@ export class P0OnlineHub {
   /** Whether a room's lines are shown: the P0 ponds', or the hook's (the dynamic farm's pier, C-326). */
   private fishingRoom(outpost: string): boolean { return this.deps.fishingRoom ? this.deps.fishingRoom(outpost) : !!pondOfRoom(outpost); }
 
-  private parseAppearance(raw: unknown): Appearance {
-    if (this.deps.appearances) return this.deps.appearances.parse(raw);
+  private parseAppearance(c: Conn, raw: unknown): Appearance {
+    if (this.deps.appearances) return this.deps.appearances.parse(raw, id => c.owned.has(id));
     if (!raw || typeof raw !== 'object' || JSON.stringify(raw).length > 900) throw new Error('APPEARANCE_INVALID');
     return raw as Appearance;
   }

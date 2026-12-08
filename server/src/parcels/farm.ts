@@ -122,6 +122,8 @@ export const MAX_SELL_COUNT = 999;
 export const MAX_ID = 2 ** 31 - 1;
 /** 一条买入命令最多买的个数（C-149）。 */
 export const MAX_BUY_COUNT = 999;
+/** SEN-C-509：测试服调试加金币一次最多加的数（测试包的按钮一次加 1000）。 */
+export const MAX_DEBUG_COINS = 10_000;
 /** 采集记录最多条数（外围物件总数远低于此）；过了刷新时间的记录在下次采集时清掉。 */
 export const MAX_GATHERED = 4096;
 
@@ -259,6 +261,11 @@ export type FarmCommand =
   | { type: 'store_building'; building: number }
   /** SEN-C-507：保存穿搭；每件都要认得、已拥有（wardrobe.ts outfitRefusal）。 */
   | { type: 'save_outfit'; appearance: Appearance }
+  /**
+   * SEN-C-509：调试加金币，方便所有者在测试包里快速试买部件（C-497#4 第 6 题）。只有开了 DYNAMIC_FARM_DEBUG_COINS=1 的
+   * 内部测试服接受（FarmContext.debug_coins）；正式服一律拒绝，路由先回 403 DEBUG_COINS_DISABLED。
+   */
+  | { type: 'debug_coins'; amount: number }
   /** C-224：小屋厨房的开锅、上报小游戏输入、出锅、吃菜（kitchen.ts）。 */
   | KitchenCommand
   /** C-232：码头钓鱼（fishing.ts）。 */
@@ -295,6 +302,8 @@ export interface FarmContext {
    * save_outfit 一律 WARDROBE_UNAVAILABLE。买部件只看规则 wardrobe.prices，不用它。
    */
   wardrobe?: WardrobeCatalog;
+  /** SEN-C-509：内部测试服（DYNAMIC_FARM_DEBUG_COINS=1）才为 true；不是 true 时 debug_coins 一律 DEBUG_COINS_DISABLED。 */
+  debug_coins?: boolean;
 }
 
 /** 需要地块几何的命令（C-37；C-354 加清院子杂物）：路由只为这些命令去取几何。 */
@@ -596,6 +605,10 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         out.push({ type: 'save_outfit', appearance });
         break;
       }
+      case 'debug_coins':
+        if (!Number.isInteger(c.amount) || (c.amount as number) < 1 || (c.amount as number) > MAX_DEBUG_COINS) return null;
+        out.push({ type: 'debug_coins', amount: c.amount as number });
+        break;
       default: {
         // C-224：厨房命令；C-232：钓鱼命令；SEN-C-437：披萨店命令（形状检查在 kitchen.ts / fishing.ts / pizza.ts）。
         const k = parseKitchenCommand(c) ?? parseFishingCommand(c) ?? parsePizzaCommand(c);
@@ -1099,6 +1112,13 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const refusal = outfitRefusal(ctx.wardrobe, s.parts_bought, c.appearance);
         if (refusal) return fail(refusal.code, refusal.detail);
         s.outfit = structuredClone(c.appearance);
+        break;
+      }
+      case 'debug_coins': {
+        // SEN-C-509：只在内部测试服；加完不超过金币上限（同出售）。
+        if (ctx?.debug_coins !== true) return fail('DEBUG_COINS_DISABLED');
+        if (s.coins + c.amount > MAX_COINS) return fail('COINS_CAP', { coins: s.coins, max: MAX_COINS });
+        s.coins += c.amount;
         break;
       }
       case 'claim_seed_aid': {

@@ -7,7 +7,7 @@ export { DEFAULT_SLOTS, defaultAppearance, type Appearance } from '../p0/online/
 
 /** Cosmetic IDs only: no paths, transforms, ownership grants or combat attributes. */
 export class AppearanceCatalog extends AvatarCatalog {
-  constructor(regionsFile: string, packParts?: boolean | null) {
-    super(path.resolve(path.dirname(regionsFile), '../../avatar'), packParts);
+  constructor(regionsFile: string, packParts?: boolean | null, owned = false) {
+    super(path.resolve(path.dirname(regionsFile), '../../avatar'), packParts, owned);
   }
 }

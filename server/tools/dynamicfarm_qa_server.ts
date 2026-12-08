@@ -23,6 +23,7 @@
  * C-329: `GET /qa/farm?name=<nickname>` on the control port reads the save of the claimant with that nickname (without
  * it, the last claimant's), so two players' fish and Energy can be read apart. A second player at the pier that fishes on
  * its own save: tools/parcel_pier_peer.ts.
+ * SEN-C-509: the debug coins command (the internal test package's button) is on here, as on the internal test server.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -86,7 +87,9 @@ const app = await buildApp({
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
   parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe,
     // SEN-C-507: owned parts and outfit saving, as on the real server.
-    wardrobe: WardrobeCatalog.load(path.resolve(CONTENT_DIR, '../../avatar')) },
+    wardrobe: WardrobeCatalog.load(path.resolve(CONTENT_DIR, '../../avatar')),
+    // SEN-C-509: the internal test package's debug coins button works here (a local QA server, never production).
+    debugCoins: true },
 });
 app.addHook('onResponse', async (req, reply) => { console.log(`QA_REQ ${req.method} ${req.url.split('?')[0]} ${reply.statusCode}`); });
 await app.listen({ port: Number(process.env.PORT ?? 3975), host: '127.0.0.1' });

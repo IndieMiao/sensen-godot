@@ -210,6 +210,10 @@ var _clip := ""
 var _summary := {}
 var _hint: Label
 var _farming: Node3D
+## SEN-C-509: the internal test package's debug coins button (_add_debug_coins); null everywhere else.
+const DEBUG_COINS_SETTING := "sensen/dynamic_farm/debug_coins"
+const DEBUG_COINS := 1000
+var _debug_coins: Button
 var _door: Control          # C-224: the cottage's door button
 var _in_cottage := false    # the cottage is pushed over the farm; reread the save on the way back
 var _cottage_opening := false
@@ -398,6 +402,7 @@ func _ready() -> void:
 		_hint.hide()
 		_farming.state_changed.connect(_on_farm_changed)
 		_build_visits(store)
+		_add_debug_coins()
 	if _farming != null and not visiting():
 		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
 		_door = CottageDoor.new(self)
@@ -1941,6 +1946,38 @@ func screen_point(world: Vector3, lift := 0.0) -> Vector2:
 
 func player_position() -> Vector3:
 	return _actor.position if _actor != null else Vector3.ZERO
+
+## SEN-C-509 (owner's C-497#4 question 6): the internal test package's debug coins button (DEBUG_COINS_SETTING, set only in
+## that package by tools/android/dynamic_farm_export.py; the release package refuses it at staging and readback). On one's
+## own parcel, under the place chip: a press adds DEBUG_COINS through the farm's own command, so the wardrobe shop can be
+## tried at once. Only the internal test server takes the command (DYNAMIC_FARM_DEBUG_COINS=1); production answers 403.
+func _add_debug_coins() -> void:
+	if not bool(ProjectSettings.get_setting(DEBUG_COINS_SETTING, false)) or _farming == null or visiting(): return
+	_debug_coins = Button.new()
+	_debug_coins.name = "DebugCoins"
+	_debug_coins.text = "+%d" % DEBUG_COINS
+	_debug_coins.theme = UiKit.theme()
+	_debug_coins.focus_mode = Control.FOCUS_NONE
+	var face := UiClay.padded(UiClay.face(UiTokens.SIZE_HUD_CLAY_RADIUS), UiTokens.SPACE_S4, 0.0)
+	for state: StringName in [&"normal", &"hover", &"focus", &"disabled"]: _debug_coins.add_theme_stylebox_override(state, face)
+	_debug_coins.add_theme_stylebox_override(&"pressed", UiClay.padded(UiClay.face_pressed(UiTokens.SIZE_HUD_CLAY_RADIUS), UiTokens.SPACE_S4, 0.0))
+	for state: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color"]:
+		_debug_coins.add_theme_color_override(state, UiTokens.COLOR_HUD_CLAY_INK)
+	_debug_coins.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_debug_coins.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_debug_coins.offset_top = _place_chip.offset_bottom + UiTokens.SPACE_S2
+	_debug_coins.offset_bottom = _debug_coins.offset_top + UiTokens.SIZE_TOUCH_MIN
+	_debug_coins.offset_right = -UiTokens.SIZE_SCREEN_EDGE
+	_debug_coins.pressed.connect(add_debug_coins)
+	_canvas.add_child(_debug_coins)
+
+## The debug coins button's press (SEN-C-509): one `debug_coins` command; the reply's coins roll in the capsule as any
+## save's. Off while a command is on its way; a refusal shows the farm's usual toast.
+func add_debug_coins() -> void:
+	if _farming == null or _farming.busy or _debug_coins == null or _debug_coins.disabled: return
+	_debug_coins.disabled = true
+	await _farming.send({"type": "debug_coins", "amount": DEBUG_COINS})
+	if is_instance_valid(_debug_coins): _debug_coins.disabled = false
 
 ## C-391: another player's farm, visited (setup's `visit`, never with `own_parcel`).
 func visiting() -> bool:

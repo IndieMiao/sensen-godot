@@ -73,6 +73,7 @@ curl localhost:3000/v1/healthz
 数值在 `assets/farm/data/dynamic_farm.json`（所有者拍板 Q-39、Q-40）。
 进入时客户端带上这次打开农场用的数据集，旧数据集上的认领会换到新数据集（C-136，所有者拍板 Q-168），见 [docs/plans/C-136.md](../docs/plans/C-136.md)。
 “放弃并重选”只在设置 `DYNAMIC_FARM_RESELECT=1` 的内部测试服可用，正式配置不设，调用返回 403。
+测试包的“加金币”调试按钮（地块命令 `debug_coins`，SEN-C-509）同样只在设置 `DYNAMIC_FARM_DEBUG_COINS=1` 的内部测试服可用，正式服写死为 0，调用返回 403 `DEBUG_COINS_DISABLED`。
 接口、表结构和选型理由见 [docs/plans/C-31.md](../docs/plans/C-31.md)。
 正式服（C-96）只用邀请账号：`ACCOUNT_SIGNUP=closed` 时邮箱注册和 Apple / Google 首登建号都回 403 `SIGNUP_CLOSED`，
 账号由 `tools/invite_accounts.ts` 直接写库。部署包、建库、备份恢复和回滚见 [deploy/dynamicfarm/README.md](deploy/dynamicfarm/README.md)。

@@ -15,8 +15,9 @@ import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/doma
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore, type ParcelStore } from '../../src/parcels/store.js';
 import { PgParcelStore } from '../../src/parcels/pg_store.js';
-import { applyFarmCommands, emptyFarm, parseFarmCommands, withEconomy } from '../../src/parcels/farm.js';
-import { parseOutfit, WardrobeCatalog } from '../../src/parcels/wardrobe.js';
+import { applyFarmCommands, emptyFarm, MAX_COINS, MAX_DEBUG_COINS, parseFarmCommands, withEconomy } from '../../src/parcels/farm.js';
+import { parseOutfit, WardrobeCatalog, wardrobeView } from '../../src/parcels/wardrobe.js';
+import { parcelDebugCoinsFromEnv } from '../../src/parcels/routes.js';
 import { DEFAULT_SLOTS, type Appearance } from '../../src/p0/online/appearance.js';
 
 const DSN = process.env.TEST_DATABASE_URL;
@@ -67,11 +68,72 @@ describe('部件目录和在售配置', () => {
     expect(() => withPrices({ 'Bad Id': 10 })).toThrow(/wardrobe.prices/);
     expect(() => withPrices({ seed_carrot: 10 })).toThrow(/重名/);
     expect(() => parseParcelRules({ ...structuredClone(base), wardrobe: { prices: [] } })).toThrow(/wardrobe.prices/);
-    expect(base.wardrobe).toEqual({ prices: {} });
+    expect(Object.keys(base.wardrobe!.prices)).toHaveLength(42);   // 测试批（SEN-C-509），逐件核对见下
   });
 
   it('注册路由时也按部件目录核对在售清单', async () => {
     await expect(appFor(stores(), withPrices({ cloth0: 100 }))).rejects.toThrow(/内置部件/);
+  });
+});
+
+/**
+ * SEN-C-509 测试批上架：SEN-C-503 所有者确认的清单和价格（Q-818 approve，D-1352 表格 attachment-5092 C-503-parts.csv，
+ * sha256 ac3d6242…a82a8a0fc），按表格编号 01–42 的顺序：部件、槽位、单价。改价、增删件要先有所有者确认，再改这里和配置。
+ */
+const APPROVED: [string, string, number][] = [
+  ['hairhat44', 'hairHat', 120], ['hairhat58', 'hairHat', 120], ['hairhat13', 'hairHat', 180],
+  ['hairhat72', 'hairHat', 180], ['hairhat107', 'hairHat', 180], ['hairhat116', 'hairHat', 180],
+  ['hairhat26', 'hairHat', 250], ['hairhat46', 'hairHat', 250], ['cloth2', 'cloth', 150],
+  ['cloth59', 'cloth', 150], ['cloth20', 'cloth', 220], ['cloth57', 'cloth', 220],
+  ['cloth22', 'cloth', 300], ['cloth35', 'cloth', 300], ['cloth25', 'cloth', 300],
+  ['shoes39', 'shoes', 80], ['shoes43', 'shoes', 80], ['shoes100', 'shoes', 110],
+  ['shoes32', 'shoes', 110], ['shoes41', 'shoes', 150], ['shoes86', 'shoes', 150],
+  ['messengerbag22', 'messengerBag', 150], ['messengerbag20', 'messengerBag', 150], ['messengerbag10', 'messengerBag', 200],
+  ['shouderbag14', 'shoulderBag', 200], ['shouderbag16', 'shoulderBag', 250], ['backpack33', 'backpack', 300],
+  ['backpack28', 'backpack', 350], ['backpack48', 'backpack', 400], ['glass18', 'glass', 60],
+  ['mask22', 'mask', 60], ['glass40', 'glass', 90], ['headset23', 'headset', 90],
+  ['mask37', 'mask', 90], ['glass9', 'glass', 120], ['headset4', 'headset', 120],
+  ['headset6', 'headset', 120], ['pocketbag24', 'pocketBag', 500], ['backpack3', 'backpack', 800],
+  ['backpack24', 'backpack', 800], ['backpack5', 'backpack', 1200], ['backpack1', 'backpack', 1200],
+];
+
+describe('测试批上架（SEN-C-509）', () => {
+  it('在售清单和价格与 SEN-C-503 定稿逐件一致（42 件，顺序同表格编号）', () => {
+    expect(Object.entries(base.wardrobe!.prices)).toEqual(APPROVED.map(([id, , price]) => [id, price]));
+    for (const [id, slot] of APPROVED) expect(catalog.packs.get(id)).toBe(slot);
+    expect(() => catalog.check(base.wardrobe)).not.toThrow();
+  });
+
+  it('不在清单里的迁移件不在售：查询的商店只列这 42 件，别的按需包部件买不到', () => {
+    const shop = wardrobeView(catalog, base.wardrobe, {}).shop;
+    expect(shop.map(s => [s.part, s.slot, s.price])).toEqual(APPROVED);
+    const others = [...catalog.packs.keys()].filter(id => !Object.hasOwn(base.wardrobe!.prices, id));
+    expect(others.length).toBe(catalog.packs.size - 42);
+    for (const item of others.slice(0, 50))
+      expect(applyFarmCommands(base, { ...emptyFarm(), coins: 100_000 }, [{ type: 'buy', item, count: 1 }], T0, { parcel_id: A.parcel_id, wardrobe: catalog }))
+        .toMatchObject({ ok: false, code: 'NOT_FOR_SALE' });
+  });
+
+  it('调试加金币的命令：形状 1–10000 的整数；只在测试服（ctx.debug_coins）加，不超过金币上限', () => {
+    expect(parseFarmCommands([{ type: 'debug_coins', amount: 1000 }])).toEqual([{ type: 'debug_coins', amount: 1000 }]);
+    for (const amount of [0, -5, 1.5, MAX_DEBUG_COINS + 1, '1000', undefined])
+      expect(parseFarmCommands([{ type: 'debug_coins', amount }])).toBeNull();
+    const ctx = { parcel_id: A.parcel_id, wardrobe: catalog };
+    for (const off of [ctx, { ...ctx, debug_coins: false }, undefined])
+      expect(applyFarmCommands(base, emptyFarm(), [{ type: 'debug_coins', amount: 1000 }], T0, off))
+        .toEqual({ ok: false, index: 0, code: 'DEBUG_COINS_DISABLED' });
+    const on = { ...ctx, debug_coins: true };
+    expect(applyFarmCommands(base, { ...emptyFarm(), coins: 30 }, [{ type: 'debug_coins', amount: 1000 }], T0, on))
+      .toMatchObject({ ok: true, state: { coins: 1030 } });
+    expect(applyFarmCommands(base, { ...emptyFarm(), coins: MAX_COINS - 10 }, [{ type: 'debug_coins', amount: 11 }], T0, on))
+      .toEqual({ ok: false, index: 0, code: 'COINS_CAP', detail: { coins: MAX_COINS - 10, max: MAX_COINS } });
+  });
+
+  it('DYNAMIC_FARM_DEBUG_COINS 只有 1 才开，正式配置（不设、0、别的值）都关', () => {
+    expect(parcelDebugCoinsFromEnv({})).toBe(false);
+    expect(parcelDebugCoinsFromEnv({ DYNAMIC_FARM_DEBUG_COINS: '0' })).toBe(false);
+    expect(parcelDebugCoinsFromEnv({ DYNAMIC_FARM_DEBUG_COINS: 'true' })).toBe(false);
+    expect(parcelDebugCoinsFromEnv({ DYNAMIC_FARM_DEBUG_COINS: '1' })).toBe(true);
   });
 });
 
@@ -137,10 +199,10 @@ const stores = (): Stores => useDb
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: CV });
     return { store, parcels: new MemoryParcelStore(id => store.displayNameOf(id)) };
   })();
-const appFor = (s: Stores, r: ParcelRules = rules, wardrobe: WardrobeCatalog | null = catalog) => buildApp({
+const appFor = (s: Stores, r: ParcelRules = rules, wardrobe: WardrobeCatalog | null = catalog, debugCoins?: boolean) => buildApp({
   store: s.store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
   regionsFile: REGIONS, pepper: 'test-pepper', now: () => clock, realtimeEnabled: false,
-  parcels: { store: s.parcels, rules: r, reselect: false, ...(wardrobe ? { wardrobe } : {}) },
+  parcels: { store: s.parcels, rules: r, reselect: false, ...(wardrobe ? { wardrobe } : {}), ...(debugCoins === undefined ? {} : { debugCoins }) },
 });
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
@@ -272,6 +334,35 @@ for (const [name, enabled] of runs) {
       expect(bought.json().parcel.farm).toMatchObject({ coins: 880, outfit: look({ glass: GLASS }) });
       expect((await wardrobe(app, ada)).json()).toMatchObject({ outfit: look({ glass: GLASS }), farm_version: v + 1 });
       await app.close();
+    });
+
+    it('调试加金币（SEN-C-509）：正式配置整批 403、金币和版本不变；测试服加完马上能按定稿价买测试批的件', async () => {
+      const s = stores();
+      const prod = await appFor(s, base);
+      const ada = await signIn(prod, 'Ada');
+      const v = await farmWith(prod, s, ada, 40);
+      for (const batch of [[{ type: 'debug_coins', amount: 1000 }], [{ type: 'buy', item: 'glass18', count: 1 }, { type: 'debug_coins', amount: 1000 }]]) {
+        const refused = await command(prod, ada, v, batch);
+        expect(refused.statusCode).toBe(403);
+        expect(refused.json()).toMatchObject({ code: 'DEBUG_COINS_DISABLED' });
+      }
+      expect((await wardrobe(prod, ada)).json()).toMatchObject({ coins: 40, bought: {}, farm_version: v });
+      await prod.close();
+
+      const internal = await appFor(s, base, catalog, true);
+      const again = await signIn(internal, 'Ada');
+      const added = await command(internal, again, v, [{ type: 'debug_coins', amount: 1000 }]);
+      expect(added.statusCode).toBe(200);
+      expect(added.json().parcel).toMatchObject({ farm_version: v + 1, farm: { coins: 1040 } });
+      // 特效件 backpack5（1200）加一次还不够，再加一次就能买
+      expect((await command(internal, again, v + 1, [{ type: 'buy', item: 'backpack5', count: 1 }])).json())
+        .toMatchObject({ code: 'NOT_ENOUGH_COINS', detail: { coins: 1040, need: 1200 } });
+      const bought = await command(internal, again, v + 1, [{ type: 'debug_coins', amount: 1000 }, { type: 'buy', item: 'backpack5', count: 1 }]);
+      expect(bought.statusCode).toBe(200);
+      expect(bought.json().parcel.farm).toMatchObject({ coins: 840, parts_bought: { backpack5: T0 } });
+      expect((await wardrobe(internal, again)).json().shop.find((x: { part: string }) => x.part === 'backpack5')).toEqual(
+        { part: 'backpack5', slot: 'backpack', price: 1200, owned: true });
+      await internal.close();
     });
 
     it('价格和在售清单只改配置就生效：同一存档换一份配置，单价和能买的件跟着变', async () => {

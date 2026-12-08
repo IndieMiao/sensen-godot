@@ -306,8 +306,10 @@ choose a production signing identity, install an app or authorize publication.
    **Internal test package (C-39).** Only when explicitly selected,
    `--dynamic-farm-internal TARGET` builds `com.gensen.mapfarm.internal` from the same
    staging, but points both Journey URLs at `TARGET` and sets
-   `sensen/dynamic_farm/reselect`, `sensen/dynamic_farm/account_restore` (C-32) and
-   `sensen/dynamic_farm/own_farm` (C-34: "Enter my farm" opens the farmable own parcel). `TARGET`
+   `sensen/dynamic_farm/reselect`, `sensen/dynamic_farm/account_restore` (C-32),
+   `sensen/dynamic_farm/own_farm` (C-34: "Enter my farm" opens the farmable own parcel) and
+   `sensen/dynamic_farm/debug_coins` (SEN-C-509: the farm's `+1000` debug coins button for trying the wardrobe
+   shop; the readback refuses it in every other package, the release package included). `TARGET`
    must exactly equal an entry of `APPROVED_TARGETS` in `dynamic_farm_export.py`: today only
    the isolated C-38 test service `https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1`
    (tailnet only). Production, devserver, P0 and any other address are refused before staging.
