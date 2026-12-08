@@ -26,28 +26,40 @@ func _init(p_client: ApiClient, parcel_block_id: String, dataset_version: String
 func enter() -> Dictionary:
 	var body := {"dataset_version": dataset}
 	if not yard.is_empty(): body.yard = yard
-	return _result(await _call("/parcels/mine/enter", body), true)
+	var user := _user()
+	return _result(await _call("/parcels/mine/enter", body), true, user)
 
 ## The farm without entering it (C-31 `GET /parcels/mine`): no welcome gift. The market and the
 ## carpenter on the map read it this way (C-59).
 func read() -> Dictionary:
-	if client == null: return _result(ApiClient.Response.new(false, 0, {}, "offline"), false)
-	return _result(await client.request("GET", "/parcels/mine"), false)
+	if client == null: return _result(ApiClient.Response.new(false, 0, {}, "offline"), false, "")
+	var user := _user()
+	return _result(await client.request("GET", "/parcels/mine"), false, user)
 
 func send(base_version: int, commands: Array) -> Dictionary:
-	return _result(await _call("/parcels/mine/commands", {"base_version": base_version, "commands": commands}), false)
+	var user := _user()
+	return _result(await _call("/parcels/mine/commands", {"base_version": base_version, "commands": commands}), false, user)
 
 func _call(path: String, body: Dictionary) -> ApiClient.Response:
 	if client == null: return ApiClient.Response.new(false, 0, {}, "offline")
 	return await client.request("POST", path, body)
 
-## SEN-C-552: the farm keeps the account's look; a phone with none of its own saved wears it from here on.
-static func _take_outfit(farm: Variant) -> void:
-	var tree := Engine.get_main_loop() as SceneTree
-	var avatar := tree.root.get_node_or_null("Avatar") if tree != null else null
-	if avatar != null: avatar.take_server_farm(farm)
+## SEN-C-552: the farm keeps the account's look; a phone with none of its own saved wears it from here on. `user`: the
+## account the farm was asked for (SEN-C-574: another signed in since, the farm's look is not taken for it).
+static func _take_outfit(farm: Variant, user: String) -> void:
+	var avatar := _avatar()
+	if avatar != null: avatar.take_server_farm(farm, user)
 
-func _result(r: ApiClient.Response, entering: bool) -> Dictionary:
+static func _avatar() -> Node:
+	var tree := Engine.get_main_loop() as SceneTree
+	return tree.root.get_node_or_null("Avatar") if tree != null else null
+
+## SEN-C-574: whose saves are used as a request goes out (Avatar.user_id).
+static func _user() -> String:
+	var avatar := _avatar()
+	return str(avatar.user_id) if avatar != null else ""
+
+func _result(r: ApiClient.Response, entering: bool, user := "") -> Dictionary:
 	if not r.ok: return {"ok": false, "code": "NETWORK", "index": 0}
 	var out := {"ok": r.is_success(), "code": str(r.json.get("code", "")), "index": int(r.json.get("index", 0))}
 	if r.json.get("server_time") is float or r.json.get("server_time") is int: out.server_time = int(r.json.server_time)
@@ -58,7 +70,7 @@ func _result(r: ApiClient.Response, entering: bool) -> Dictionary:
 			return {"ok": false, "code": "OTHER_PARCEL", "index": 0}
 		out.farm = parcel.get("farm")
 		out.farm_version = int(parcel.get("farm_version", -1))
-		_take_outfit(out.farm)
+		_take_outfit(out.farm, user)
 	elif out.ok:
 		return {"ok": false, "code": "SCHEMA", "index": 0}
 	if entering:
