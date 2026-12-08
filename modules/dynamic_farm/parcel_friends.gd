@@ -19,6 +19,9 @@ extends Node
 ##   profile row's number; the Requests tab counts the requests, the Friends tab and each friend's row the messages.
 ## Notices go to the toast layer last given to push_sink() that is still in the tree and visible (the page or the room
 ## on top), so one line shows once. Every text is a proposal for PM's final copy (SEN-C-45).
+## SEN-C-557 (C-526, docs/plans/C-526.md): the chat terms for this account — one ParcelChatTerms per sign-in, built on
+## first use and dropped when the account changes, shared by every chat place (the Friends page now; SEN-C-525's
+## messages and SEN-C-530's room chat). agree_to_chat() before the Friends page opens.
 ## C-525 (SEN-C-523's server; SEN-C-515 D-1388 figure 3): the social connection (ParcelSocialLink, a child) is open while
 ## signed in with the app in front and closed in the background (APPLICATION_PAUSED; back in front it opens again).
 ## While it is open the server pushes what changes — a friend's presence (online, their place, last seen), a friend
@@ -26,7 +29,7 @@ extends Node
 ## themselves are read again on a push that changes them. The unread messages are the server's counts (the list's
 ## `unread`, the connection's `unread`), one more for each message that comes while its chat is not the one being
 ## read (`viewing`, set by the chat page); the chat page marks them read. Private messages, the Terms of Service gate
-## (one a sign-in, ParcelChatTerms.for_client) and the chat's HTTP (ParcelDmsApi) are handed out from here.
+## (one a sign-in, chat_terms()) and the chat's HTTP (ParcelDmsApi) are handed out from here.
 
 signal changed
 ## C-525: a friend's message came over the social connection ({from, id, text, at}).
@@ -38,9 +41,6 @@ const NODE_NAME := "Friends"
 const Api := preload("res://modules/dynamic_farm/parcel_friends_api.gd")
 const Link := preload("res://modules/dynamic_farm/parcel_social_link.gd")
 const DmsApi := preload("res://modules/dynamic_farm/parcel_dms_api.gd")
-## Loaded when used, not preloaded: its card's UI kit (P0Ui) names the Localization autoload, which a script compiled
-## before the autoloads (the map's headless tests) cannot see (as age_gate.gd's page).
-const TERMS := "res://modules/dynamic_farm/parcel_chat_terms.gd"
 const POLL_SETTING := "sensen/dynamic_farm/friends_poll_seconds"
 const POLL_SECONDS := 60.0
 ## Coming back to the front reads again, but not more often than this (a dialog's focus changes come in pairs).
@@ -61,6 +61,9 @@ var api: RefCounted
 var _net_api: RefCounted
 ## Tests: the Net autoload (or a stand-in with `account` and `client`); found at run time otherwise.
 var net: Node
+## Tests: a scripted ParcelChatTermsApi (its `request` set); null builds one on Net's client.
+var terms_api: RefCounted
+var _terms: RefCounted
 var poll_seconds := float(ProjectSettings.get_setting(POLL_SETTING, POLL_SECONDS))
 ## As last read: [{handle, name, at, online?}] in the server's order.
 var friends: Array = []
@@ -79,7 +82,7 @@ var presence := {}
 var dm_unread := {}
 ## C-525: the friend whose chat is open on top (the chat page sets it while it shows); "" none.
 var viewing := ""
-## Tests: a scripted ParcelDmsApi and a ParcelChatTerms of their own; null builds them on Net's client.
+## Tests: a scripted ParcelDmsApi and a ParcelChatTerms of their own; null builds them for this sign-in.
 var dms: RefCounted
 var terms: RefCounted
 var _net_dms: RefCounted
@@ -210,6 +213,7 @@ func _reset() -> void:
 	if social != null:
 		social.stop()
 		social.stopped_for = ""
+	_terms = null     # and its own agreement to the chat terms
 	changed.emit()
 	if _seen != "": refresh()
 
@@ -218,6 +222,25 @@ func _api() -> RefCounted:
 	if api != null: return api
 	if _net_api == null: _net_api = Api.new(net.client)
 	return _net_api
+
+## This account's ParcelChatTerms (SEN-C-557); null signed out. Tests may hand in their own (`terms`).
+func chat_terms() -> RefCounted:
+	if terms != null: return terms
+	if not signed_in(): return null
+	if _terms == null:
+		var terms_api_: RefCounted = terms_api if terms_api != null else load("res://modules/dynamic_farm/parcel_chat_terms_api.gd").new(net.client)
+		_terms = load("res://modules/dynamic_farm/parcel_chat_terms.gd").new(terms_api_)
+	return _terms
+
+## Before a chat place opens (SEN-C-557): true once this account has agreed to the current terms — asked over `layer`
+## the first time (the card; Not now is false), `toast` showing a failed read or post. Signed out, or the account
+## changed meanwhile: false.
+func agree_to_chat(layer: Control, toast: ToastLayer = null) -> bool:
+	var gate := chat_terms()
+	if gate == null: return false
+	gate.toast = toast
+	var ok: bool = await gate.ensure(layer)
+	return ok and gate == chat_terms()
 
 # ---------------------------------------------------------------- what shows
 ## "friend", "incoming" (they asked), "outgoing" (the player asked) or "none".
@@ -443,12 +466,6 @@ func dms_api() -> RefCounted:
 	if dms != null: return dms
 	if _net_dms == null: _net_dms = DmsApi.new(net.client)
 	return _net_dms
-
-## The Terms of Service gate of this sign-in (C-526, one shared by every chat place); null signed out.
-func chat_terms() -> RefCounted:
-	if terms != null: return terms
-	if not signed_in() or net == null or not (net.client is ApiClient): return null
-	return load(TERMS).for_client(net.client)
 
 func _on_social(m: Dictionary) -> void:
 	match str(m.get("t", "")):

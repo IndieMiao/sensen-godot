@@ -312,8 +312,13 @@ func the_chat(f: Node) -> void:
 	page.field.text = "On my way"
 	page.field.text_changed.emit(page.field.text)
 	verify(page.send_key.armed, "words in the field: the send key green")
+	var ime: Array = []   # V-2035: what the system keyboard was told
+	var Drawer: GDScript = load("res://scenes/dynamic_farm/room_chat_drawer.gd")
+	Drawer.ime_sync = func(text: String, caret: int): ime.append([text, caret])
+	page.field.grab_focus()
 	page._send_field()
 	await frames()
+	verify(ime == [["", 0]], "sent while typing: the keyboard told the field is empty again, no old suggestion carries over (V-2035)")
 	var m: Dictionary = page.messages.back()
 	verify(page.field.text == "" and m.state == "sending" and wire.back().t == "dm" and wire.back().to == LEO and wire.back().text == "On my way"
 		and str(wire.back().nonce).length() > 0, "sent at once over the connection: {t:dm, to, text, nonce}")
@@ -326,6 +331,9 @@ func the_chat(f: Node) -> void:
 	page.send("you are such an idiot lol")
 	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "FILTERED"}))
 	await frames()
+	verify(ime.back() == ["you are such an idiot lol", 25], "the words handed back: the keyboard told them too")
+	Drawer.ime_sync = Callable()
+	page.field.release_focus()
 	verify(page.messages.back().id == 20 and page.toast.current_text() == "Can't send that · try rewording" and page.field.text == "you are such an idiot lol",
 		"FILTERED: no message, `Can't send that · try rewording`, the words back (3D)")
 	page.field.text = ""

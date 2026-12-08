@@ -30,6 +30,8 @@ extends Control
 ## now`); asked already → grey, nothing; friends → the chat with them (C-525, chat_page.gd) over the room — after the
 ## age page and the terms, nothing when held back; a Block kept there says `blocked` too. While it is on its way the
 ## icon turns; its line shows on this layer's toast (the friends' toasts come here while the room is on top).
+## SEN-C-557 (C-526): the terms card shows over the room in its own holder (_terms_layer, under the toast); Not now, Back
+## or leaving the room opens nothing.
 
 ## C-530: a Block the server kept (the chat hides the person's lines at once).
 signal blocked(peer: int, handle: String)
@@ -90,6 +92,8 @@ var _menu := {}
 var chat_page: Control
 var _chat_opening := false
 var _closings := 0   # close() counted: a chat still being opened (the terms asked) when the room is left does not open
+## SEN-C-557: the terms card's holder (under the toast) while the chat waits on the chat terms.
+var _terms_layer: Control
 ## C-565 (SEN-C-515 D-1388 2A): the room's name tags (parcel_room_online.gd NameTags, the host's): the card's tail tip
 ## goes over its figure's tag, so the tag shows under the card. null: over where a tag would be.
 var tags: Control
@@ -136,12 +140,15 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 	if is_instance_valid(online): online.connect(&"roster_changed", _refresh)
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
-func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page)
+func is_open() -> bool:
+	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page) \
+		or is_instance_valid(_terms_layer)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
 	_closings += 1
 	close_menu()
+	_drop_terms_layer()
 	_close_chat()
 	_close_card()
 	stack.close_all()
@@ -153,6 +160,9 @@ func close() -> void:
 func back() -> bool:
 	if not _menu.is_empty():
 		close_menu()
+		return true
+	if is_instance_valid(_terms_layer):   # the terms card: Not now
+		_drop_terms_layer()
 		return true
 	if is_instance_valid(chat_page):
 		chat_page.call("back")
@@ -399,16 +409,25 @@ func close_menu() -> void:
 	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
 	_menu = {}
 
-## The chat with a friend in this room (their friend icon), over the room; ‹ and Back close it.
+## The chat with a friend in this room (their friend icon), over the room; ‹ and Back close it. The terms card, when
+## asked, shows in its own holder under the toast (SEN-C-557): Back drops it (Not now).
 func open_chat(peer: int) -> void:
 	var r := _row(peer)
-	if r.is_empty() or friends == null or _chat_opening or is_instance_valid(chat_page): return
+	if r.is_empty() or friends == null or _chat_opening or is_instance_valid(chat_page) or is_instance_valid(_terms_layer): return
 	_close_card()
 	close_menu()
+	var layer := Control.new()
+	layer.name = "ChatTerms"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+	move_child(toast, -1)
+	_terms_layer = layer
 	_chat_opening = true
 	var closings := _closings
-	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast)
+	var page: Control = await ChatPage.open_over(self, friends, str(r.get("handle", "")), _safe_top(), safe_bottom, toast, layer)
 	_chat_opening = false
+	if layer == _terms_layer: _drop_terms_layer()
 	if page == null: return
 	if closings != _closings:
 		page.queue_free()
@@ -421,6 +440,14 @@ func open_chat(peer: int) -> void:
 func _close_chat() -> void:
 	if is_instance_valid(chat_page): chat_page.queue_free()
 	chat_page = null
+
+## Out of the tree at once: a terms card still up answers Not now.
+func _drop_terms_layer() -> void:
+	var layer := _terms_layer
+	_terms_layer = null
+	if not is_instance_valid(layer): return
+	if layer.get_parent() != null: layer.get_parent().remove_child(layer)
+	layer.queue_free()
 
 func _safe_top() -> float:
 	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0

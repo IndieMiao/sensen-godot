@@ -181,13 +181,31 @@ func input_bar() -> Control: return field_bar
 func keep_text(text: String) -> void:
 	field.text = text
 	field.caret_column = text.length()
+	sync_ime(field)
 	_refresh_send()
 
 func _send() -> void:
 	if not send_key.get("armed"): return
 	if bool(chat.call("send", field.text)):
 		field.text = ""
+		sync_ime(field)
 		_refresh_send()
+
+## Tests: (text, caret) -> void, called in place of telling the system keyboard.
+static var ime_sync := Callable()
+
+## SEN-C-525 (V-2035): the field's words changed under the system keyboard (cleared after a send, handed back after a
+## refusal). Android's keyboard keeps its own copy of what is being typed (the word half typed, its suggestions): not
+## told, it went on from the old words, and a suggestion tapped wrote them into the next message. While the field is
+## typed in, the keyboard is given the field's words and caret again, as when the field took the focus.
+static func sync_ime(f: LineEdit) -> void:
+	if not f.has_focus(): return
+	if ime_sync.is_valid():
+		ime_sync.call(f.text, f.caret_column)
+		return
+	if not DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) or not f.is_inside_tree(): return
+	DisplayServer.virtual_keyboard_show(f.text, f.get_global_rect(), f.virtual_keyboard_type as DisplayServer.VirtualKeyboardType,
+		f.max_length, f.caret_column, f.caret_column)
 
 func _refresh_send() -> void:
 	var wait := int(chat.call("waiting_s"))

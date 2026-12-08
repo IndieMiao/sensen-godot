@@ -4,7 +4,7 @@
  * 屏蔽：两人互相看不见。C-326 的房间服务（P0OnlineHub）在名单、快照帧和钓鱼广播里都问 `hides(a, b)`，只要有一方屏蔽了
  * 另一方就互相滤掉；屏蔽当下两人同房，各自立刻从对方的名单和画面里消失（hub.seenChanged），解除后再出现。屏蔽存库，
  * 进房前（连接握手时）把这个人相关的屏蔽读进内存，hides 只查内存。
- * 举报：只能选固定理由（REPORT_REASONS，好友开关关着时不含 offensive_message，SEN-C-551），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
+ * 举报：只能选固定理由（REPORT_REASONS，好友开关关着、也没有房间开频道时不含 offensive_message，SEN-C-551、SEN-C-557），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
  * 每人 24 小时最多 20 次（超过回 429 REPORT_LIMIT）。存库，保留 retention_days 天后自动删除，由运维命令导出
  * （src/ops/parcel_reports.ts），不发邮件。
  * 举报带原文（C-521）：理由是 offensive_message 或 harassment 时，服务端从自己记下的发言里取举报人和被举报人两个人的话
@@ -267,7 +267,7 @@ export class ParcelSafety {
   autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
   /** 服务端日志（自动禁言没写进去时记一行）。 */
   log: (line: string) => void = line => console.error(line);
-  /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着时去掉 offensive_message（SEN-C-551，app.ts）。 */
+  /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着、也没有房间开频道时去掉 offensive_message（SEN-C-551、SEN-C-557，app.ts）。 */
   reasons: readonly ReportReason[] = REPORT_REASONS;
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,

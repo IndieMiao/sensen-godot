@@ -141,16 +141,19 @@ var _attempt := 0
 
 ## Opens the chat with `handle_` over `host` (full rect) and returns it; null when it does not open: not a friend, the
 ## age page holds this phone back (nothing said, as the room's chat bar), or the terms were not agreed (Not now).
-## `toast` shows the terms' failed read.
+## `toast` shows the terms' failed read; `terms_host` holds the terms card (default `host`): taken away, the card answers
+## Not now.
 static func open_over(host: Control, friends_: Node, handle_: String, safe_top_ := 0.0, safe_bottom_ := 0.0,
-		toast_: ToastLayer = null) -> Control:
+		toast_: ToastLayer = null, terms_host: Control = null) -> Control:
 	if friends_ == null or not is_instance_valid(host) or friends_.relation(handle_) != "friend": return null
 	if not AgeGate.chat_allowed(): return null
 	var terms: RefCounted = friends_.chat_terms()
 	if terms != null:
 		if toast_ != null: terms.set("toast", toast_)
-		var ok: bool = await terms.call("ensure", host)
-		if not ok or not is_instance_valid(host) or not host.is_inside_tree() or friends_.relation(handle_) != "friend": return null
+		var holder := terms_host if terms_host != null else host
+		var ok: bool = await terms.call("ensure", holder)
+		if not ok or (terms_host != null and (not is_instance_valid(terms_host) or not terms_host.is_inside_tree())) \
+				or not is_instance_valid(host) or not host.is_inside_tree() or friends_.relation(handle_) != "friend": return null
 	var page: Control = (load("res://scenes/dynamic_farm/chat_page.gd") as GDScript).new(friends_, handle_, safe_top_, safe_bottom_)
 	host.add_child(page)
 	return page
@@ -385,6 +388,7 @@ func _send_field() -> void:
 	if not bool(send_key.get("armed")): return
 	if send(field.text):
 		field.text = ""
+		ChatDrawer.sync_ime(field)   # the keyboard's own copy follows (V-2035)
 		_refresh_send()
 
 ## Words a refusal hands back (FILTERED, TOO_FAST, TERMS_REQUIRED): in the field again, unless it has new ones.
@@ -393,6 +397,7 @@ func keep_text(text: String) -> void:
 	field.text = text
 	field.caret_column = text.length()
 	_fit_font(field, text)
+	ChatDrawer.sync_ime(field)
 	_refresh_send()
 
 ## Seconds the send key still waits (TOO_FAST), 0 ready.

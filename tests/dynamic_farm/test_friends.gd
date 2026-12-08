@@ -10,22 +10,16 @@ extends SceneTree
 ## - the Friends page: Friends / Requests with their numbers, `No friends yet` / `No requests`, Accept / Decline /
 ##   Cancel, a row folding away, a friend's row opening the chat (C-525; `Remove friend` moved into the chat's `···`,
 ##   test_private_chat.gd);
-## - the profile's `Friends` row and its number; the HUD avatar's unread dot.
+## - the profile's `Friends` row and its number; the HUD avatar's unread dot;
+## - SEN-C-557: the chat (from a friend's icon in the room) and the Friends page (from the profile's row) open only once
+##   the account agreed to the chat terms (C-526): the terms card first, Not now / Back / leaving open nothing, Continue
+##   goes on; agreed (now or on another phone), straight in.
 var RoomSafety: GDScript
 var FriendsApi: GDScript
 var Friends: GDScript
 var FriendsPage: GDScript
 var FriendUi: GDScript
 var AgeGate: GDScript
-
-## C-525: the Terms gate as ParcelChatTerms is asked (agreed).
-class TermsStub extends RefCounted:
-	var asked := 0
-	var toast: ToastLayer
-	func ensure(_layer: Control) -> bool:
-		asked += 1
-		return true
-	func refused() -> void: pass
 
 ## C-525: the chat's HTTP, an empty history.
 class DmsStub extends RefCounted:
@@ -100,10 +94,22 @@ func service() -> Node:
 	var f: Node = Friends.new()
 	f.net = FakeNet.new()
 	f.api = api()
-	f.terms = TermsStub.new()
+	f.terms_api = terms_api()
 	f.dms = DmsStub.new()
 	root.add_child(f)
 	return f
+
+## The chat terms' scripted server (C-526's ParcelChatTermsApi): agreed or not as `terms_agreed`; a POST agrees.
+var terms_sent: Array = []
+var terms_agreed := true
+func terms_api() -> RefCounted:
+	var a: RefCounted = load("res://modules/dynamic_farm/parcel_chat_terms_api.gd").new()
+	a.request = func(method: String, path: String, body) -> Dictionary:
+		terms_sent.append([method, path, body])
+		if method == "POST": terms_agreed = true
+		return {"ok": true, "json": {"ok": true, "version": 1, "url": "", "agreed": terms_agreed, "agreed_version": 1 if terms_agreed else null, "agreed_at": null}}
+	return a
+func terms_posts() -> Array: return terms_sent.filter(func(x): return x[0] == "POST")
 
 func toast() -> ToastLayer:
 	var t := ToastLayer.new()
@@ -258,7 +264,7 @@ func _run() -> void:
 	icons[0].pressed.emit()   # Leo: a friend → the chat (C-525)
 	await frames()
 	verify(is_instance_valid(layer.chat_page) and layer.is_open() and layer.chat_page.handle == "aaaa1111aaaa1111"
-		and f.terms.asked == 1, "a friend's icon opens the chat with them over the room (2D → 3A), after the terms")
+		, "a friend's icon opens the chat with them over the room (2D → 3A; the terms agreed already)")
 	verify(layer.back() and not is_instance_valid(layer.chat_page), "Back closes it")
 	await frames()
 	layer.close()
@@ -364,6 +370,7 @@ func _run() -> void:
 	await frames()
 	verify(not dot.visible, "none waiting: no dot")
 
+	await chat_terms_first(view)
 	await when_it_reads()
 
 	print("FRIENDS checks=%d failures=%d" % [checks, failures])
@@ -439,3 +446,89 @@ func when_it_reads() -> void:
 	verify(net.gets.size() == 4, "signed out: no poll")
 	net.queue_free()
 	t.get_parent().queue_free()
+
+## SEN-C-557: the chat terms before the chat from the room (C-525) and the Friends page from the profile (C-526's
+## ParcelChatTerms, one per sign-in).
+func chat_terms_first(view: Control) -> void:
+	lists.friends = [{"handle": "aaaa1111aaaa1111", "name": "Leo", "since": 1}]
+	lists.incoming = []
+	lists.outgoing = []
+	answers.clear()
+	terms_agreed = false
+	terms_sent.clear()
+	var f := service()
+	await frames()
+	var online: Node = load("res://modules/p0/p0_online.gd").new()
+	online.transport = func(_m): pass
+	view.add_child(online)
+	online._message(JSON.stringify({"t": "joined", "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12, "rejoined": false, "self": 1, "epoch": 1}))
+	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [{"id": 1, "player": "me00me00me00me00", "name": "Sen"},
+		{"id": 4, "player": "aaaa1111aaaa1111", "name": "Leo"}]}))
+	var room: Control = RoomSafety.new()
+	room.friends = f
+	view.add_child(room)
+	room.setup(online, load("res://modules/dynamic_farm/parcel_safety_api.gd").new(), "Aquatic Park")
+	await frames()
+	room.open_chat(4)
+	await frames()
+	var card: Control = f.chat_terms().card
+	verify(is_instance_valid(card) and card.is_inside_tree() and room.is_ancestor_of(card) and room.is_open()
+		and not is_instance_valid(room.chat_page), "not agreed: the terms card over the room first, no chat")
+	verify(room.get_child(room.get_child_count() - 1) == room.toast, "the room's toast stays over the card")
+	card.cancel.pressed.emit()
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not room.is_open() and terms_posts().is_empty(), "Not now: no chat, nothing agreed")
+	room.open_chat(4)
+	await frames()
+	card = f.chat_terms().card
+	verify(room.back() and not room.is_open(), "Back over the card: Not now")
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not (is_instance_valid(card) and card.is_inside_tree()), "Back: the card gone, no chat")
+	room.open_chat(4)
+	await frames()
+	room.close()
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not room.is_open(), "leaving the room with the card up: no chat")
+	room.open_chat(4)
+	await frames()
+	card = f.chat_terms().card
+	card.consent.checked = true
+	card.consent.toggled.emit(true)
+	card.go.pressed.emit()
+	await frames(3)
+	verify(terms_posts() == [["POST", "/parcels/chat/terms", {"version": 1}]] and is_instance_valid(room.chat_page),
+		"ticked and Continue: agreed, then the chat")
+	room.back()
+	await frames()
+	terms_sent.clear()
+	room.open_chat(4)
+	await frames()
+	verify(is_instance_valid(room.chat_page) and terms_sent.is_empty(), "agreed this session: straight to the chat, nothing asked")
+	room.close()
+	room.queue_free()
+	online.queue_free()
+
+	# the profile's `Friends` row, a new sign-in (its own ParcelChatTerms)
+	terms_agreed = false
+	terms_sent.clear()
+	var g := service()
+	await frames()
+	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
+	profile.friends = g
+	view.add_child(profile)
+	await frames()
+	profile.top().friends_row.pressed.emit()
+	await frames()
+	card = g.chat_terms().card
+	verify(is_instance_valid(card) and card.is_inside_tree() and profile.is_ancestor_of(card) and profile.top().name == "ParcelProfilePage",
+		"the profile's Friends row, not agreed: the terms card over the profile")
+	profile.back()
+	await frames()
+	verify(profile.top().name == "ParcelProfilePage" and not (is_instance_valid(card) and card.is_inside_tree()) and terms_posts().is_empty(),
+		"Back: Not now, still on the profile")
+	terms_agreed = true   # agreed on another phone
+	profile.top().friends_row.pressed.emit()
+	await frames()
+	verify(profile.top().get_script() == FriendsPage and g.chat_terms().card == null, "agreed (another phone): no card, straight to the Friends page")
+	profile.close()
+	await frames()

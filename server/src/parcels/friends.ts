@@ -491,7 +491,7 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
 
 /**
  * PARCEL_FRIENDS（SEN-C-551）：好友开关，不设、空或 0 关，1 开；其它值返回 null，进程拒绝启动。关着时不挂好友接口，
- * 进房不读好友表，举报理由 offensive_message 也不收（app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
+ * 进房不读好友表，没有房间开频道时举报理由 offensive_message 也不收（SEN-C-557，app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
  */
 export function parcelFriendsFromEnv(env: Record<string, string | undefined>): boolean | null {
   const raw = env.PARCEL_FRIENDS ?? '';
