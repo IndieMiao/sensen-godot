@@ -18,6 +18,8 @@ signal _task_done
 signal _stage_drawn
 
 const Data = preload("res://modules/dynamic_farm/farm_data.gd")
+const FriendUi = preload("res://scenes/dynamic_farm/friend_ui.gd")
+const FriendsService = preload("res://modules/dynamic_farm/parcel_friends.gd")
 const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
 const Fieldkit = preload("res://modules/dynamic_farm/parcel_fieldkit.gd")
 const GroundPaint = preload("res://modules/dynamic_farm/parcel_ground_paint.gd")
@@ -1752,6 +1754,8 @@ func _build_ui() -> void:
 	_avatar.clay = true   # C-186: the cream clay rounded square, no empty ring (F-02)
 	_avatar.pressed.connect(open_profile)
 	_header.add_child(_avatar)
+	# C-524 (SEN-Q-835 R3, D-1388 1A): the friends' unread dot at the avatar's top right; no key is added.
+	FriendUi.Dot.new(FriendsService.service()).pin_to(_avatar)
 	var spacer := Control.new()
 	spacer.name = "Spacer"
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE

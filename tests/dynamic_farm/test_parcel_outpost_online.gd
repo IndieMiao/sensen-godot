@@ -174,7 +174,7 @@ func _run() -> void:
 		# C-410 (D-819 figure 2): Block on his card, kept: `Blocked Leo` is the dark glass pill under the top bar.
 		var answers := SafetyAnswers.new()
 		real_safety.set("api", answers)
-		real_safety.card.block.pressed.emit()
+		real_safety.card.block_pressed.emit()   # C-524: its `···` menu's Block
 		await _steps(room, 1)
 		real_safety.stack.card().move_pressed.emit()
 		await _steps(room, 2)

@@ -1,0 +1,7 @@
+<!-- @license lucide-static v1.41.0 - ISC (user-round-plus's person and clock-3, composed for C-524) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M2 21a8 8 0 0 1 11.873-7" />
+  <circle cx="10" cy="8" r="5" />
+  <circle cx="18" cy="18" r="4" />
+  <path d="M18 16.5V18l1 .8" />
+</svg>

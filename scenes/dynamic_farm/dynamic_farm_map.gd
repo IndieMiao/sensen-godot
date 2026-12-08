@@ -91,6 +91,8 @@ const PIZZERIA := "pizzeria"
 const PIZZERIA_MIN_LEVEL := 2
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+const FriendUi = preload("res://scenes/dynamic_farm/friend_ui.gd")
+const FriendsService = preload("res://modules/dynamic_farm/parcel_friends.gd")
 const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
@@ -218,6 +220,8 @@ var _account_styled := false
 ## The QUIT_ASK dialog (C-293).
 var _quit_confirm: Control
 var _account_toast: PanelContainer
+## C-524: the friends' unread dot on the account chip's avatar.
+var _unread_dot: Control
 var _account_note: Label
 var _home: Button
 var _locate: Button
@@ -463,6 +467,11 @@ func _build_ui() -> void:
 	_avatar = MapUi.avatar(photo.texture if photo != null and photo.texture != null else load(AVATAR_IMAGE)); _avatar.name = "Avatar"
 	if photo != null: photo.changed.connect(_show_photo)
 	_avatar.position = Vector2(ACCOUNT_AVATAR_LEFT, (UiTokens.SIZE_TOUCH_MIN - MapUi.AVATAR) * 0.5); _account_button.add_child(_avatar)
+	# C-524 (SEN-Q-835 R3, D-1388 1A): the friends' unread dot at the avatar's top right while it shows; no key is added.
+	var dot: Control = FriendUi.Dot.new(FriendsService.service(), func(): return _avatar.visible and _account_signed_in())
+	dot.position = _avatar.position + Vector2(MapUi.AVATAR - dot.size.x * 0.5 - 2.0, -dot.size.y * 0.5 + 2.0)
+	_account_button.add_child(dot)
+	_unread_dot = dot
 	# The saved account was kept although the server could not confirm it (C-110): an amber toast with Retry.
 	_account_toast = PanelContainer.new(); _account_toast.name = "AccountKept"; _account_toast.hide()
 	_account_toast.add_theme_stylebox_override("panel", MapUi.toast_box(UiTokens.COLOR_AMBER)); _top.add_child(_account_toast)
@@ -556,6 +565,8 @@ func _build_ui() -> void:
 	# C-391: the visit's answers (full, can't visit, ended). C-402 (SEN-C-327 D-819 4B, 4F; C-391#58): the dark glass pill
 	# under the top bar and its lines, one line, clear of the bottom card and its flag.
 	_toasts = ToastLayer.new(); _toasts.name = "Toasts"; _toasts.theme = UiKit.theme(); _hud.add_child(_toasts)
+	var friends := FriendsService.service()   # C-524: the friends' lines show here while the map is on top
+	if friends != null: friends.push_sink(_toasts)
 	_toasts.anchor_pill(_top.offset_top, [_top])
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
@@ -923,7 +934,12 @@ func _render_account() -> void:
 	_account_button.disabled = waiting or _opening or (_claims != null and _claims.busy) or _traveling() or (signed_in and profile_held)
 	_account_toast.visible = signed_in and not _restoring and not str(net.restore_error).is_empty()
 
+func _account_signed_in() -> bool:
+	var net := get_node_or_null("/root/Net")
+	return net != null and net.account.signed_in()
+
 func _style_account(with_avatar: bool, text: String) -> void:
+	if is_instance_valid(_unread_dot): _unread_dot.call_deferred("sync")
 	if _account_button.text == text and _avatar.visible == with_avatar and _account_styled: return
 	_account_styled = true
 	_account_button.text = text
