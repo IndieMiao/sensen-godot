@@ -52,6 +52,9 @@ extends Control
 ## ended`) or refused at its door, the map says so once (parcel_visit.gd notice).
 ## C-432: any other failure (a 404, a timeout, no network) stays on the map and says `Couldn't visit. Try again.`; the
 ## card keeps Visit farm for another tap.
+## C-531 (SEN-C-513, SEN-Q-835 D4): the first time the map opens on a phone (a new install or an older one updated), the
+## age page (age_gate.gd, P0's AGE without consent) stands over everything before the sign-in panel; only its yes / no
+## is kept. Back closes its Born in …? card, else leaves the app as on the sign-in panel.
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
@@ -93,6 +96,9 @@ const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
+const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+## C-531: the age page's layer, over the sign-in panel's (account_panel.gd, 70).
+const AGE_LAYER := 71
 ## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
 const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
@@ -274,6 +280,8 @@ var _marker: Control
 var _welcome: Control
 var _welcomed := false
 var _celebration: Control
+## C-531: the age page (P0AccAge) while it is up, else null.
+var _age_page: Control
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -291,7 +299,9 @@ func _ready() -> void:
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
-	# C-146: no account, no map. Nothing of the map (native view, parcels, claims) is created before the player is signed in.
+	# C-531: the first launch's age page first (before sign-in); then C-146: no account, no map. Nothing of the map
+	# (native view, parcels, claims) is created before the player is signed in.
+	if not await age_first(): return
 	if not await signed_in_first(): return
 	_camera = CameraInput.new(); add_child(_camera); move_child(_camera, 0)
 	_camera.user_moved.connect(func(): _player_moved = true)
@@ -346,6 +356,26 @@ func _account_restore() -> bool:
 ## C-146: a package that signs in (account_restore, with Net and the real server) needs an account for the map.
 func account_required() -> bool:
 	return get_node_or_null("/root/Net") != null and not _fake_claims() and _account_restore()
+
+## C-531: the age page until it is answered, the first time on this phone (AgeGate.needs_asking); the map's own keys
+## are hidden meanwhile. Only the yes / no is kept. True once answered (or not asked); false if the map left meanwhile.
+func age_first() -> bool:
+	if not AgeGate.needs_asking(): return true
+	_hud.hide()
+	var layer := CanvasLayer.new()
+	layer.name = "AgeLayer"
+	layer.layer = AGE_LAYER
+	var page := AgeGate.page()
+	_age_page = page
+	layer.add_child(page)
+	add_child(layer)
+	var ok: bool = await page.agreed
+	AgeGate.keep(ok)
+	_age_page = null
+	layer.queue_free()
+	if not is_inside_tree(): return false
+	_hud.show()
+	return true
 
 ## Entry (C-146): the saved account, else the sign-in panel until the player signs in or signs up. True once signed in
 ## (or when the package needs no account); false if the map left meanwhile.
@@ -1604,6 +1634,10 @@ func _quit_preview() -> void:
 	get_tree().quit()
 
 func is_back_navigation_locked() -> bool:
+	if is_instance_valid(_age_page): # C-531: Back closes Born in …?, else leaves the app as on the sign-in panel
+		if _age_page.get("confirm") != null: _age_page.call("_change")
+		elif _bridge == null or not _bridge.move_task_to_back(): _quit_preview()
+		return true
 	if _gated: # Back on the sign-in panel leaves the app (C-146); the map behind it never opened.
 		if _bridge == null or not _bridge.move_task_to_back(): _quit_preview()
 		return true
