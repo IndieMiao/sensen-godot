@@ -36,6 +36,8 @@ var owned_parts: Dictionary = {}
 ## Whose owned_parts these are (user_id when read or set; a test or an account switch changes user_id).
 var _owned_user := ""
 var _owned_read := false
+## SEN-C-552: true while outfit_saved tells of a look taken from the server (take_server_outfit), not one the player saved.
+var restoring := false
 ## The parts warm_saved_outfit last asked for.
 var _warming: Array[String] = []
 ## The rig scene (its skeleton and animations), read once in _ready and kept for every rig (C-371).
@@ -169,6 +171,31 @@ func save_outfit(config: AvatarConfig) -> Error:
 	var error := store.save_outfit(user_id, _without_qa_outfit(config))
 	if error == OK: outfit_saved.emit(config.duplicate_config())
 	return error
+
+## SEN-C-552: the look the server keeps for the account (the parcel farm's `outfit`, {version: 1, slots}), taken when
+## this phone has no look of its own saved (a new install, another phone, its data cleared): saved here as Done would
+## save it, so everything following the saved look (outfit_saved) wears it, and the dressing room starts from it, not
+## from the default look. A look saved on this phone stays as it is. Whether it was taken.
+func take_server_outfit(raw: Variant) -> bool:
+	if store.has_outfit(user_id) or not raw is Dictionary or raw.get("version") != 1 or not raw.get("slots") is Dictionary:
+		return false
+	var cfg := slot_table.default_config()
+	for slot in slot_table.slot_names():
+		var id = raw.slots.get(String(slot))
+		if id is String: cfg.slots[slot] = id
+	if store.save_outfit(user_id, cfg) != OK: return false
+	restoring = true
+	outfit_saved.emit(load_outfit())
+	restoring = false
+	return true
+
+## SEN-C-552: the parcel farm as the server sent it (GET /parcels/mine, an entry, a command's answer), for a phone with
+## no look saved: the pack parts it says the player bought (so the look keeps them), then its outfit
+## (take_server_outfit). With a look saved here, or a farm without an outfit, nothing changes.
+func take_server_farm(farm: Variant) -> bool:
+	if store.has_outfit(user_id) or not farm is Dictionary or not farm.get("outfit") is Dictionary: return false
+	if farm.get("parts_bought") is Dictionary: set_owned_parts(farm.parts_bought.keys())
+	return take_server_outfit(farm.get("outfit"))
 
 ## What save_outfit writes: `config` with each QA outfit slot as the save has it, whatever is worn there (the QA part,
 ## or the stand-in while its pack downloads). load_outfit wears the QA outfit in those slots again anyway.

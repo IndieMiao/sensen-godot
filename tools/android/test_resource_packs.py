@@ -652,6 +652,150 @@ class PrivateSigningTest(unittest.TestCase):
         self.assertFalse((out / packs.SIGNATURE).exists())
 
 
+@unittest.skipUnless(shutil.which('openssl') and shutil.which('git'), 'openssl and git required')
+class UpdateTest(unittest.TestCase):
+    """SEN-C-560: the next content version of a published batch, from the repository, without exporting anything."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = self.tmp / 'repo'
+        self.repo.mkdir()
+        self.git('init', '-q')
+        for directory in (PACK, OTHER):
+            # The sources the export carries as they are, and an imported texture (the pack has its .import).
+            for name in (f'{directory}/parts/cloth.res', f'{directory}/parts_manifest.json'):
+                self.write(name, art_pack(directory)[name])
+            self.write(f'{directory}/source/T_D.png', b'PNG ' + directory.encode())
+        self.old = self.commit('batch 5')
+        self.key = self.tmp / 'key.pem'
+        subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:3072', '-out',
+                        self.key], check=True, capture_output=True)
+        self.public = subprocess.run(['openssl', 'pkey', '-in', self.key, '-pubout'], check=True,
+                                     capture_output=True).stdout
+        self.previous = self.tmp / 'batch-5'
+        self.previous.mkdir()
+        packs.write_packs(self.previous, {'skin01': art_pack(PACK), 'skin02': art_pack(OTHER)},
+                          {'skin01': {}, 'skin02': {}}, [PACK, OTHER], self.old, 5)
+        (self.previous / 'build.json').write_text(json.dumps({'signed': False, 'private_files': []}))
+        self.sign(self.previous)
+
+    def git(self, *args):
+        identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+        return subprocess.run(['git', '-C', self.repo, *identity, *args], check=True,
+                              capture_output=True).stdout.decode().strip()
+
+    def write(self, name, data):
+        (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / name).write_bytes(data)
+
+    def commit(self, message):
+        self.git('add', '-A')
+        self.git('commit', '-qm', message, '--allow-empty')
+        return self.git('rev-parse', 'HEAD')
+
+    def sign(self, out):
+        with patch.dict(os.environ, {packs.SIGNING_KEY: str(self.key)}):
+            packs.sign(out)
+
+    def update(self, version=6, commit='HEAD'):
+        return packs.update(self.previous, self.public, self.repo, commit, version)
+
+    def test_unchanged_packs_are_carried_and_changed_files_replaced(self):
+        res, listing = f'{PACK}/parts/cloth.res', f'{PACK}/parts_manifest.json'
+        fixed = resource('Resource', [('Script', PART_DEF)], ['ArrayMesh'], 'AvatarPartDef', compress=1, data=b'moved')
+        self.assertNotEqual(fixed, art_pack(PACK)[res])
+        self.write(res, fixed)
+        self.write(listing, b'{"pack": "skin01", "fixed": true}')
+        new = self.commit('fix skin01')
+        manifest, blobs, receipt = self.update()
+        old = json.loads((self.previous / 'manifest.json').read_text())
+        self.assertEqual((manifest['content_version'], manifest['source_commit']), (6, new))
+        self.assertEqual(manifest['packs'][1], old['packs'][1])   # skin02: same entry, same file
+        self.assertEqual(blobs[old['packs'][1]['file']], (self.previous / old['packs'][1]['file']).read_bytes())
+        entry = manifest['packs'][0]
+        self.assertNotEqual(entry['file'], old['packs'][0]['file'])
+        self.assertEqual(entry['uids'], old['packs'][0]['uids'])
+        files = packs.pck_files(self.previous / old['packs'][0]['file'])
+        expected = {**files, res: fixed, listing: b'{"pack": "skin01", "fixed": true}'}
+        self.assertEqual(blobs[entry['file']], packs.pck_bytes(expected))
+        self.assertEqual(receipt['carried'], 1)
+        (updated,) = receipt['updated']
+        self.assertEqual((updated['id'], updated['previous_file'], updated['file']),
+                         ('skin01', old['packs'][0]['file'], entry['file']))
+        self.assertEqual([(r['path'], r['sha256'], r['previous_sha256']) for r in updated['replaced']],
+                         [(res, hashlib.sha256(fixed).hexdigest(), hashlib.sha256(art_pack(PACK)[res]).hexdigest()),
+                          (listing, hashlib.sha256(expected[listing]).hexdigest(),
+                           hashlib.sha256(art_pack(PACK)[listing]).hexdigest())])
+        self.assertEqual(receipt['previous']['source_commit'], self.old)
+        self.assertEqual(receipt['previous']['manifest_sha256'],
+                         hashlib.sha256((self.previous / 'manifest.json').read_bytes()).hexdigest())
+        # Signed as any batch, and a client's checks pass.
+        out = self.tmp / 'batch-6'
+        packs.write_update(out, manifest, blobs, receipt)
+        self.sign(out)
+        self.assertEqual(packs.verify(out, self.public), manifest)
+
+    def test_nothing_changed_carries_every_pack(self):
+        # As a rollback: the published packs again under a higher content version.
+        self.commit('unrelated')
+        manifest, blobs, receipt = self.update(7, self.old)
+        old = json.loads((self.previous / 'manifest.json').read_text())
+        self.assertEqual(manifest, {**old, 'content_version': 7})
+        self.assertEqual(sorted(blobs), sorted(p['file'] for p in old['packs']))
+        self.assertEqual((receipt['carried'], receipt['updated']), (2, []))
+
+    def test_refusals(self):
+        with self.assertRaisesRegex(ValueError, "above the previous batch's 5"):
+            self.update(5)
+        self.write(f'{PACK}/source/T_D.png', b'PNG changed')
+        self.write(f'{PACK}/parts/new.res', art_pack(PACK)[f'{PACK}/parts/cloth.res'])
+        self.write('assets/avatar/packs/skin03/parts_manifest.json', b'{}')
+        (self.repo / f'{OTHER}/parts_manifest.json').unlink()
+        self.commit('not carried as they are')
+        with self.assertRaises(ValueError) as caught:
+            self.update()
+        message = str(caught.exception)
+        self.assertIn('assets/avatar/packs/skin03: a pack directory the previous batch does not have', message)
+        self.assertIn(f'{PACK}/source/T_D.png: changed, and the published pack does not carry it as it is', message)
+        self.assertIn(f'{PACK}/parts/new.res: added', message)
+        self.assertIn(f'{OTHER}/parts_manifest.json: removed', message)
+        self.assertIn('build the batch with build_resource_packs.sh', message)
+        with self.assertRaisesRegex(ValueError, 'git rev-parse'):
+            self.update(commit='no-such-commit')
+
+    def test_the_previous_batch_must_verify(self):
+        old = json.loads((self.previous / 'manifest.json').read_text())
+        blob = (self.previous / old['packs'][1]['file']).read_bytes()
+        (self.previous / old['packs'][1]['file']).write_bytes(blob[:-1] + b'\1')
+        with self.assertRaisesRegex(ValueError, 'size or hash differs'):
+            self.update()
+        other = subprocess.run(['openssl', 'genpkey', '-algorithm', 'RSA', '-pkeyopt', 'rsa_keygen_bits:3072'],
+                               check=True, capture_output=True).stdout
+        public = subprocess.run(['openssl', 'pkey', '-pubout'], input=other, check=True, capture_output=True).stdout
+        with self.assertRaisesRegex(ValueError, 'does not verify'):
+            packs.update(self.previous, public, self.repo, 'HEAD', 6)
+
+    def test_command(self):
+        self.write(f'{PACK}/parts_manifest.json', b'{"pack": "skin01", "fixed": true}')
+        new = self.commit('fix skin01')
+        pem = self.tmp / 'public.pem'
+        pem.write_bytes(self.public)
+        out = self.tmp / 'batch-6'
+        tool = ['python3', '-B', ROOT / 'tools/android/resource_packs.py', 'update', self.previous, '--public-key', pem,
+                '--content-version', '6', '--repo', self.repo, out]
+        p = subprocess.run(tool, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout), dict(carried=1, content_version=6, packs=2, source_commit=new,
+                                                    updated=['skin01']))
+        listed = [e['file'] for e in json.loads((out / 'manifest.json').read_text())['packs']]
+        self.assertEqual(sorted(x.name for x in out.iterdir()), sorted(['build.json', 'manifest.json', *listed]))
+        self.assertIs(json.loads((out / 'build.json').read_text())['signed'], False)
+        p = subprocess.run(tool, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('exists; give a new directory', p.stderr)
+
+
 class ScriptTest(unittest.TestCase):
     def test_build_stops_before_exporting_without_a_key(self):
         env = {k: v for k, v in os.environ.items() if k != packs.SIGNING_KEY}

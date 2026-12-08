@@ -4308,8 +4308,8 @@ func edit_look() -> void:
 	var room := AppRouter.push_instance(AppRouter.DRESS)
 	if room == null: return
 	visible = false
-	var saved := [false]   # Done saves the outfit; Back drops the draft
-	var on_saved := func(_config): saved[0] = true
+	var saved := [false]   # Done saves the outfit; Back drops the draft (the server's look taken meanwhile: SEN-C-552)
+	var on_saved := func(_config): if not Avatar.restoring: saved[0] = true
 	Avatar.outfit_saved.connect(on_saved)
 	room.tree_exited.connect(func():
 		Avatar.outfit_saved.disconnect(on_saved)

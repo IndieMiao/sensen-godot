@@ -8,6 +8,7 @@
  * - 屏蔽当下访客被送走；农场主放弃地块时访客被送走（C-397），农场主本人也被移出、之后要进别人认领的这块地得过正常拜访判定
  *   （C-399）；读地块途中撞上放弃，进房和视图都不会凭旧农场主放人（C-399，用能卡住的读来排时序）；访客房间不进公开的在线人数。
  * - 固定表情（C-398）：农场房间沿用 C-394 的转发，农场主和访客互相收到；没写 emotes 的旧客户端（0.4.8）收不到；屏蔽了的互相收不到。
+ * - 房间公共频道（SEN-C-529）：农场拜访这一期不开（SEN-Q-835 R5），房间表 online.farm.chat 打开才有。
  * 走 buildApp 的真实账号（内存存储）；最后一段在 PostgreSQL 上核对 PgVisitStore 和级联删除（没有 TEST_DATABASE_URL 时跳过）。
  */
 import type { FastifyInstance } from 'fastify';
@@ -417,6 +418,42 @@ describe('“允许拜访”开关', () => {
     const gone = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'ben@example.com', password: 'correct horse' } });
     expect(gone.json()).toMatchObject({ ok: true, deleted: true });
     expect(visitStore.settings.size).toBe(0);
+  });
+});
+
+describe('房间公共频道（SEN-C-529）：农场拜访这一期不开', () => {
+  async function joinChat(c: Client) {
+    const from = c.json.length;
+    send(c, { t: 'join', outpost: ROOM_A, at: [5, -5], chat: 1 });
+    return until(() => c.json.slice(from).find(m => m.t === 'joined' || m.t === 'error'));
+  }
+  async function say(c: Client, epoch: number, text: string) {
+    send(c, { t: 'say', epoch, text });
+    return until(() => c.json.find(m => m.t === 'say_result'));
+  }
+
+  it('正式房间表：农场主和访客 join 写了 chat 也回 chat: false，发言回 CHAT_CLOSED，谁都收不到', async () => {
+    await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinChat(a), jb = await joinChat(b);
+    expect([ja.chat, jb.chat]).toEqual([false, false]);
+    expect(await say(a, ja.epoch, 'hello')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    expect(await say(b, jb.epoch, 'hello')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    await new Promise(r => setTimeout(r, 250));
+    expect([...a.json, ...b.json].filter(m => m.t === 'said')).toEqual([]);
+  });
+
+  it('房间表 online.farm.chat 打开：农场主和访客互相收到', async () => {
+    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } } });
+    const ann = await account('Ann'), ben = await account('Ben');
+    await ownerFarm(ann.token);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinChat(a), jb = await joinChat(b);
+    expect([ja.chat, jb.chat]).toEqual([true, true]);
+    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: true });
+    expect(await until(() => a.json.find(m => m.t === 'said'))).toMatchObject({ epoch: ja.epoch, id: jb.self, text: 'nice farm' });
   });
 });
 

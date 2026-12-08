@@ -68,7 +68,23 @@ interface Conn { ws: WebSocket; player: string; epoch: number; appearance: Appea
   /** C-394: the emotes this client draws (its join's `emotes`); none: it is sent none. */
   emotes: Set<string>;
   /** When this player's last emote counted (LIMITS.emote_ms). */
-  emotedAt: number }
+  emotedAt: number;
+  /** SEN-C-529: the room channel version this client shows (its join's `chat`); 0: it is sent no channel lines. */
+  chat: number;
+  /** Its `say`s, one after another (each waits on the chat check), so they go out in the order sent. */
+  saying: Promise<void> }
+
+/** SEN-C-529 (C-514 §2.3): the room channel. A refusal's extra fields (MUTED's until, TOO_FAST's retry_after) go back as
+ * they are. */
+export type SayVerdict = { ok: true; text: string } | ({ ok: false; code: string } & Record<string, unknown>);
+export interface RoomChat {
+  /** Whether a room's channel is open (the room table's switch). */
+  open(outpost: string): boolean;
+  /** Everything a line passes before it is sent (mute, length, repeat, rate, filter): the text to send, or why not. */
+  check(player: string, at: Occupant, raw: unknown): Promise<SayVerdict>;
+  /** A line sent in `at`'s layer, kept for reports: its id goes out with it. */
+  keep(at: Occupant, player: string, text: string): { id: number; at: number };
+}
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
  * name the others' tags show, an opaque credential (closePlayer) and a recheck — false ends the session. */
@@ -100,7 +116,9 @@ export interface P0OnlineDeps { rooms: OutpostRooms; appearances?: AppearanceCat
   /** C-390 (farm visits): a join of a room that needs something looked up first (the parcel's owner, their visit setting)
    * gets a promise here — an error code refuses the join, null lets it go on to `pass` and the room as ever. undefined
    * (every other room): the join goes on at once, as before. */
-  admit?: (player: string, outpost: string) => Promise<string | null> | undefined }
+  admit?: (player: string, outpost: string) => Promise<string | null> | undefined;
+  /** SEN-C-529: the room channel (`say` / `said`). Absent (P0): a `say` is an unknown message, as before. */
+  chat?: RoomChat }
 
 export class P0OnlineHub {
   readonly conns = new Set<Conn>();
@@ -165,7 +183,7 @@ export class P0OnlineHub {
     if (old) { this.depart(old, true); old.ws.close(4001, 'SESSION_REPLACED'); }
     const c: Conn = { ws, player, epoch: 0, appearance: defaultAppearance(), tokens: LIMITS.burst, tokenAt: now, lastSeen: now, dressedAt: 0, casts: 0,
       ...(who.name ? { name: who.name } : {}), credential: who.credential, still: who.still, checkedAt: now, owned: new Set(who.owned ?? []),
-      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY };
+      known: this.deps.baseActions ?? P0_ACTIONS.length, emotes: new Set(), emotedAt: Number.NEGATIVE_INFINITY, chat: 0, saying: Promise.resolve() };
     this.conns.add(c);
     this.byPlayer.set(player, c);
     ws.on('error', () => {});
@@ -199,6 +217,7 @@ export class P0OnlineHub {
         case 'appearance': this.dress(c, b); break;
         case 'fish': this.fish(c, b); break;
         case 'emote': this.emote(c, b); break;
+        case 'say': if (!this.deps.chat) throw new Error('SCHEMA'); this.say(c, b, this.deps.chat); break;
         default: throw new Error('SCHEMA');
       }
     } catch (error) { this.failed(c, error); }
@@ -241,6 +260,11 @@ export class P0OnlineHub {
         throw new Error('SCHEMA');
       c.emotes = new Set((b.emotes as string[]).filter(e => (EMOTES as readonly string[]).includes(e)));
     }
+    // SEN-C-529: the channel version it shows (0: none; a join without the field keeps the last)
+    if (b.chat !== undefined) {
+      if (!Number.isSafeInteger(b.chat) || Number(b.chat) < 0 || Number(b.chat) > 0xffff) throw new Error('SCHEMA');
+      c.chat = Number(b.chat);
+    }
     // A rejoin of the room the player is already in is never refused (a pass running out does not kick, §11.5.1).
     const refused = this.deps.rooms.occupant(c.player)?.outpost === b.outpost ? null : this.deps.pass?.(c.player, b.outpost);
     if (refused) throw new Error(refused);
@@ -254,8 +278,10 @@ export class P0OnlineHub {
     const placed = this.deps.rooms.join(c.player, b.outpost, at, layout, spawns);
     const me = this.deps.rooms.occupant(c.player)!;
     c.epoch++;
+    // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before
     this.send(c, { t: 'joined', protocol: 1, outpost: placed.outpost, room: placed.room, capacity: placed.capacity,
-      rejoined: placed.rejoined, self: me.id, epoch: c.epoch, spawn: [me.x, me.z], snapshot_hz: 1000 / LIMITS.snapshot_ms });
+      rejoined: placed.rejoined, self: me.id, epoch: c.epoch, spawn: [me.x, me.z], snapshot_hz: 1000 / LIMITS.snapshot_ms,
+      ...(c.chat && this.deps.chat ? { chat: this.deps.chat.open(placed.outpost) } : {}) });
     const members = this.deps.rooms.members(me.outpost, me.room, me.layout), mine = this.seenBy(c.player, members);
     this.send(c, { t: 'roster', count: mine.length, members: mine.map(m => this.view(m)) });
     for (const m of members) if (m.player !== c.player && this.sees(m.player, c.player))
@@ -387,6 +413,38 @@ export class P0OnlineHub {
       const to = this.byPlayer.get(m.player);
       if (to?.emotes.has(b.emote)) this.send(to, { t: 'emote', epoch: to.epoch, id: me.id, emote: b.emote });
     }
+  }
+
+  /**
+   * SEN-C-529 (C-514 §2.3): a channel line (`{t:'say', epoch, text, nonce?}`). The sender always gets
+   * `{t:'say_result', nonce?, ok, msg?}` — a refusal's `code` NOT_IN_ROOM (not in a room, a stale epoch, gone from it while
+   * checked), CHAT_CLOSED (this room has no channel, or this client named no `chat`), or the chat check's (MUTED with
+   * until, TOO_FAST with retry_after, EMPTY, TOO_LONG, FILTERED). A line that passes is kept for reports (`msg` is its id)
+   * and goes as `{t:'said', epoch, id, msg, text, at}` to everyone in the layer who sees the sender and named `chat`, the
+   * sender too (its client shows the line as sent once this comes back); a Block either way, or a client without
+   * `chat` (0.4.8 and every build before the channel), gets nothing.
+   */
+  private say(c: Conn, b: Record<string, unknown>, chat: RoomChat): void {
+    const nonce = b.nonce;
+    if (nonce !== undefined && !(typeof nonce === 'string' && nonce.length <= 40) && !(Number.isSafeInteger(nonce) && Number(nonce) >= 0))
+      throw new Error('SCHEMA');
+    const reply = (r: object) => this.send(c, { t: 'say_result', ...(nonce !== undefined ? { nonce } : {}), ...r });
+    const me = this.deps.rooms.occupant(c.player);
+    if (!me || b.epoch !== c.epoch) { reply({ ok: false, code: 'NOT_IN_ROOM' }); return; }
+    if (!c.chat || !chat.open(me.outpost)) { reply({ ok: false, code: 'CHAT_CLOSED' }); return; }
+    const epoch = c.epoch;
+    c.saying = c.saying.then(() => chat.check(c.player, me, b.text)).then(verdict => {
+      if (this.byPlayer.get(c.player) !== c) return;
+      if (c.epoch !== epoch || this.deps.rooms.occupant(c.player) !== me) { reply({ ok: false, code: 'NOT_IN_ROOM' }); return; }
+      if (!verdict.ok) { reply(verdict); return; }
+      const line = chat.keep(me, c.player, verdict.text);
+      reply({ ok: true, msg: line.id });
+      for (const m of this.deps.rooms.members(me.outpost, me.room, me.layout)) {
+        if (!this.sees(m.player, c.player)) continue;
+        const to = this.byPlayer.get(m.player);
+        if (to?.chat) this.send(to, { t: 'said', epoch: to.epoch, id: me.id, msg: line.id, text: verdict.text, at: line.at });
+      }
+    }, () => { if (this.byPlayer.get(c.player) === c) reply({ ok: false, code: 'ONLINE_UNAVAILABLE' }); }).catch(() => undefined);
   }
 
   /** One line as the others draw it: ages in seconds from its phase's and its cast's start. */
