@@ -38,6 +38,7 @@ const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
+const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 
 const BLOCK_TITLE := "Block %s?"
 const BLOCK_BODY := "You won't see each other.\nThey won't be told."
@@ -49,8 +50,8 @@ const REPORT_LIMIT := "Report limit reached · try tomorrow"   # C-330#29 (C-45)
 const _BLOCK_TITLE_W := 294.0   # the confirm card's 328 less its 16 + 1 each side (as P0Ui's)
 ## A figure under a tap: within this far of its body's line on screen (px), from a little over its head to its feet.
 const PICK_HALF_W := 28.0
-const HEAD_Y := 1.8       # metres over the feet where the name card's tail points
-const _HEAD_GAP := 6.0    # over the head's top on screen (C-W6's 6)
+const HEAD_Y := 1.8       # metres over the feet: the head, where the name card's tail points over the name tag
+const _HEAD_GAP := 6.0    # the tail tip over the name tag's top on screen (C-W6's 6)
 const _REPORTED_MS := 24 * 60 * 60 * 1000
 
 ## The room: P0Online (members, self_id, room, roster_changed, crowd).
@@ -84,6 +85,11 @@ var _menu := {}
 var friends_page: Control
 ## SEN-C-557: the terms card's holder (under the toast) while the Friends page waits on the chat terms.
 var _terms_layer: Control
+## C-565 (SEN-C-515 D-1388 2A): the room's name tags (parcel_room_online.gd NameTags, the host's): the card's tail tip
+## goes over its figure's tag, so the tag shows under the card. null: over where a tag would be.
+var tags: Control
+## C-565 (2B): the host's other toasts in the same place (the farm's visit notice): they too make way for the card.
+var other_toasts: Array = []
 
 func _ready() -> void:
 	name = "RoomSafety"
@@ -276,10 +282,19 @@ func open_card(peer: int) -> void:
 	add_child(card)
 	move_child(card, stack.get_index())   # under the drawers and cards it opens
 	_place_card()
+	_toasts_clear_of([card])
+
+## C-565 (D-1388 2B): the room's toasts stay in their place under the top bar, over the card; only a card reaching up
+## into that place (its figure near the top bar) pushes them under it, so they never cover its name or friend icon.
+func _toasts_clear_of(controls: Array) -> void:
+	for t in [toast] + other_toasts:
+		if is_instance_valid(t) and t.has_method(&"keep_clear_of"): t.call("keep_clear_of", controls)
 
 func _close_card() -> void:
 	if not _menu.is_empty() and is_instance_valid(card) and is_instance_valid(_menu.key) and card.is_ancestor_of(_menu.key): close_menu()
-	if is_instance_valid(card): card.queue_free()
+	if is_instance_valid(card):
+		card.queue_free()
+		_toasts_clear_of([])
 	card = null
 	card_peer = -1
 
@@ -293,8 +308,18 @@ func _place_card() -> void:
 	if cam == null or actor.is_empty() or cam.is_position_behind(_feet(crowd, card_peer, actor)):
 		_close_card()
 		return
-	var head := _to_layer(cam.unproject_position(_head(crowd, card_peer, actor))) - Vector2(0, _HEAD_GAP)
-	card.call("point_at", head, Rect2(Vector2(UiTokens.SPACE_PAGE, 0), size - Vector2(UiTokens.SPACE_PAGE * 2, 0)))
+	card.call("point_at", card_tip(_to_layer(cam.unproject_position(_head(crowd, card_peer, actor)))),
+		Rect2(Vector2(UiTokens.SPACE_PAGE, 0), size - Vector2(UiTokens.SPACE_PAGE * 2, 0)))
+
+## C-565 (SEN-C-515 D-1388 2A): where the card's tail tip goes for the figure whose head is at `head` (this layer's
+## coordinates): _HEAD_GAP over the top of its name tag, centred on the tag, so the name shows between the tail and the
+## head; with no tag of it showing, as high over the head as a tag would reach.
+func card_tip(head: Vector2) -> Vector2:
+	var tag: Control = tags.call("tag", card_peer) if is_instance_valid(tags) else null
+	if tag != null and tag.is_visible_in_tree() and tag.size.y > 0.0:
+		var r := get_global_transform().affine_inverse() * tag.get_global_rect()
+		return Vector2(r.get_center().x, r.position.y - _HEAD_GAP)
+	return head - Vector2(0, RoomOnline.NameTags.ABOVE + RoomOnline.NameTags.TAG_H + _HEAD_GAP)
 
 ## Where a figure stands in the world: the crowd keeps its actors in its own (the room's) metres, on the floor or seat
 ## its height_of gives, as its rigs and the name tags (parcel_room_online.gd NameTags) place them (V-1320).
