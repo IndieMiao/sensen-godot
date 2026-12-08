@@ -391,6 +391,8 @@ BEGIN
     ALTER TABLE parcel_reports ADD CONSTRAINT parcel_reports_reason_v3
       CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other', 'offensive_message', 'offensive_voice'));
   END IF;
+  -- 回滚到旧版本服务端时，它的 schema.sql 会在已有 v3 的表上加回 v2；再升级回来时在这里去掉，否则 offensive_voice 写不进去。
+  ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_v2;
 END $$;
 -- 禁语音：每人一行，muted_until 之前拿不到语音证、不能邀请或进队。结构和 parcel_chat_mutes 一样，两张表分开记、分开解
 -- （文字禁言不挡语音，禁语音不挡文字）。运维命令（src/ops/chat_mutes.ts 的 voice 用法）和多人举报自动禁语音（created_by = 'auto'）

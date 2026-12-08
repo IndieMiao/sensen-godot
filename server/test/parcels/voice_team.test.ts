@@ -19,12 +19,12 @@ import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/doma
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { loadParcelOnline } from '../../src/parcels/online.js';
-import { MemorySafetyStore } from '../../src/parcels/safety.js';
+import { MemorySafetyStore, ParcelSafety, PgSafetyStore, type SafetyStore } from '../../src/parcels/safety.js';
 import { DEFAULT_FRIEND_LIMITS, MemoryFriendStore } from '../../src/parcels/friends.js';
 import { MemoryChatMuteStore, PgChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { DM_PATHS, SOCIAL_PATH } from '../../src/parcels/social.js';
 import { CHAT_TERMS_PATH } from '../../src/parcels/chat_terms.js';
-import { dfVoiceFromEnv, MemoryAgeStore, PgAgeStore, VOICE_PATHS, type DfVoiceConfig } from '../../src/parcels/voice_team.js';
+import { dfVoiceFromEnv, MemoryAgeStore, PgAgeStore, VOICE_PATHS, VOICE_TEAM_DEFAULTS, type DfVoiceConfig } from '../../src/parcels/voice_team.js';
 import { runChatMutesCli } from '../../src/ops/chat_mutes.js';
 import type { VoiceMedia } from '../../src/realtime/voice.js';
 import { publicPlayer } from '../../src/p0/online/hub.js';
@@ -402,6 +402,9 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toEqual({ status: 200, ok: true, already: false });
     expect(safetyStore.reports[0]).toMatchObject({ reporter_id: ben.player, target_id: ann.player, reason: 'offensive_voice', place: `df-voice:${id}`,
       layer: 90, context: null });
+    // 同一个人 24 小时内再报（换理由也一样）：回 already，不算第二个举报人
+    expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: 'harassment' })).toEqual({ status: 200, ok: true, already: true });
+    expect(safetyStore.reports).toHaveLength(1);
     expect(await post(cat, VOICE_PATHS.report, { handle: ann.handle, reason: 'harassment' })).toMatchObject({ ok: true });
     expect(await bans.active(ann.player, clock)).toBeNull();
     expect(await post(dan, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toMatchObject({ ok: true });
@@ -471,6 +474,36 @@ describe('后台、登出、删号', () => {
   });
 });
 
+/**
+ * 自动禁语音按不同的举报人计：同一个人多次举报（同一理由或换理由，记成了多行）只算一个人。
+ * 同一对象的 24 小时去重放宽到 1 秒，好让同一个人真的记下多行。
+ */
+async function autoBanCountsDistinctReporters(store: SafetyStore, [ann, ben, cat, dan]: string[]) {
+  let now = 10 * DAY;
+  const safety = new ParcelSafety(store, () => now, { sameTargetMs: 1000, perReporter: 20, windowMs: DAY });
+  const bansNow = new MemoryChatMuteStore(), banned: string[] = [];
+  safety.autoVoiceBan = { bans: bansNow, config: VOICE_TEAM_DEFAULTS.auto_ban, banned: p => { banned.push(p); } };
+  const report = async (from: string, reason: 'offensive_voice' | 'harassment' | 'other') => {
+    now += 2000;
+    expect(await safety.record(from, ann!, reason, { place: 'df-voice:0123456789abcdef', layer: 1 })).toEqual({ ok: true, already: false });
+  };
+  for (const reason of ['offensive_voice', 'harassment', 'offensive_voice', 'harassment'] as const) await report(ben!, reason);
+  await report(cat!, 'other');   // 不算的理由
+  expect(await bansNow.active(ann!, now)).toBeNull();
+  await report(cat!, 'offensive_voice');
+  expect(await bansNow.active(ann!, now)).toBeNull();
+  expect(banned).toEqual([]);
+  await report(dan!, 'harassment');
+  expect(await bansNow.active(ann!, now)).toMatchObject({ created_by: 'auto', reason: 'auto: reported by 3 players' });
+  expect(banned).toEqual([ann]);
+}
+
+describe('自动禁语音只按不同的举报人计', () => {
+  it('同一个人重复举报、换理由再报都只算一个人；第三个不同的人才触发（内存）', async () => {
+    await autoBanCountsDistinctReporters(new MemorySafetyStore(), ['ann', 'ben', 'cat', 'dan']);
+  });
+});
+
 /** 等定时清理跑过几轮（sweepMs 很短时）。 */
 const sweep = () => new Promise(r => setTimeout(r, 150));
 
@@ -509,5 +542,24 @@ describe.skipIf(!DSN)('PostgreSQL：禁语音表、年龄答案、举报理由�
     await pool.query('DELETE FROM users WHERE id = $1', [ben.user]);
     for (const t of ['parcel_voice_bans', 'parcel_age_answers', 'parcel_reports'])
       expect((await pool.query(`SELECT count(*)::int AS n FROM ${t}`)).rows[0].n, t).toBe(0);
+  });
+
+  it('回滚到旧版本（它的 schema 加回 v2 约束）再升级回来：v2 被去掉，offensive_voice 照常写入', async () => {
+    await truncateAll(pool);
+    await pool.query(`ALTER TABLE parcel_reports ADD CONSTRAINT parcel_reports_reason_v2
+      CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other', 'offensive_message'))`);
+    await migrate(pool);
+    const checks = await pool.query(
+      "SELECT conname FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%reason%' ORDER BY conname");
+    expect(checks.rows.map(r => r.conname)).toEqual(['parcel_reports_reason_v3']);
+    const ann = await person('Ann'), ben = await person('Ben');
+    await pool.query(`INSERT INTO parcel_reports (reporter_id, target_id, reason, place, layer, created_at) VALUES ($1, $2, 'offensive_voice', 'df-voice:x', 0, 1)`,
+      [ann.player, ben.player]);
+  });
+
+  it('自动禁语音按不同的举报人计（PostgreSQL 的 reportersOf）', async () => {
+    await truncateAll(pool);
+    const ids = [await person('Ann'), await person('Ben'), await person('Cat'), await person('Dan')].map(p => p.player);
+    await autoBanCountsDistinctReporters(new PgSafetyStore(pool), ids);
   });
 });
