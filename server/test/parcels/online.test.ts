@@ -24,6 +24,7 @@ import { EMOTES, LIMITS, publicPlayer } from '../../src/p0/online/hub.js';
 import type { ParcelSafety } from '../../src/parcels/safety.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
 import { AppearanceCatalog } from '../../src/p0/online/appearance.js';
+import { WardrobeCatalog } from '../../src/parcels/wardrobe.js';
 
 const ROOT = path.resolve(DEFAULT_CONTENT_DIR, '..', '..', '..');
 const PIER = 'df-pier:aquatic_park', POST = 'df-post:washington_square';
@@ -454,12 +455,14 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     return { proxy, writes };
   }
 
-  async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist } = {}) {
+  async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist;
+    wardrobe?: WardrobeCatalog; debugCoins?: boolean } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
-      parcels: { store: parcels.proxy, rules, reselect: false }, parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist });
+      parcels: { store: parcels.proxy, rules, reselect: false, ...(over.wardrobe ? { wardrobe: over.wardrobe } : {}), debugCoins: over.debugCoins },
+      parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -510,6 +513,47 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(a.json.slice(from).filter(m => m.t === 'peer').map(m => m.member.name)).toEqual(['Robert']);
     expect(b.closed).toBeUndefined();
     expect(JSON.stringify(a.json)).not.toContain(tb);
+  });
+
+  it('买过的装扮部件（SEN-C-509）：本人在房间里穿得上，同房的人看到；没买的人穿同一件被拒；连着房间时刚买的不用重连', async () => {
+    const { port } = await real({ wardrobe: WardrobeCatalog.load(path.join(ROOT, 'assets', 'avatar')), debugCoins: true });
+    const ta = await account('Mallory'), tb = await account('Bob');
+    const auth = { authorization: `Bearer ${ta}` };
+    // 测试批里的两件（dynamic_farm.json wardrobe.prices，SEN-C-503 定稿）：眼镜 glass18（60）、衣服 cloth2（150）
+    expect(rules.wardrobe?.prices).toMatchObject({ glass18: 60, cloth2: 150 });
+    expect((await app!.inject({ method: 'POST', url: '/v1/parcels/claim', headers: auth,
+      payload: { dataset_version: 'sf-dynamic-farm-20261118-r4', parcel_id: 'p-3512001', center: [-122.4194, 37.7749] } })).statusCode).toBe(201);
+    let version = (await app!.inject({ method: 'POST', url: '/v1/parcels/mine/enter', headers: auth })).json().parcel.farm_version;
+    const commands = async (list: object[]) => {
+      const res = await app!.inject({ method: 'POST', url: '/v1/parcels/mine/commands', headers: auth, payload: { base_version: version, commands: list } });
+      expect(res.statusCode).toBe(200);
+      version = res.json().parcel.farm_version;
+    };
+    await commands([{ type: 'debug_coins', amount: 1000 }, { type: 'buy', item: 'glass18', count: 1 }]);
+    const look = (slots: Record<string, string>) => ({ version: 1, slots: { body: 'body00', eyes: 'eyes00', hairHat: 'hairhat0', cloth: 'cloth0', shoes: 'shoes0', ...slots } });
+    // 握手时读到的已拥有：带着买过的眼镜进房
+    const a = await connect(port, ta), b = await connect(port, tb);
+    expect(await join(a, PIER, { at: [5, 2], appearance: look({ glass: 'glass18' }) })).toMatchObject({ t: 'joined' });
+    await join(b, PIER, { at: [6, 2] });
+    expect((await until(msg(b, 'roster'))).members.find((m: { name?: string }) => m.name === 'Mallory').appearance.slots.glass).toBe('glass18');
+    // 没买的人：同一件进房、换装都被拒
+    const c = await connect(port, await account('Carol'));
+    expect(await join(c, POST, { appearance: look({ glass: 'glass18' }) })).toMatchObject({ t: 'error', code: 'APPEARANCE_INVALID' });
+    expect(await join(c, POST)).toMatchObject({ t: 'joined' });
+    let from = c.json.length;
+    send(c, { t: 'appearance', appearance: look({ glass: 'glass18' }) });
+    expect(await until(msg(c, 'error', from))).toMatchObject({ code: 'APPEARANCE_INVALID' });
+    // 还没买的衣服：本人也穿不上；连着房间买下后马上能穿，同房的 Bob 收到新外观
+    from = a.json.length;
+    send(a, { t: 'appearance', appearance: look({ glass: 'glass18', cloth: 'cloth2' }) });
+    expect(await until(msg(a, 'error', from))).toMatchObject({ code: 'APPEARANCE_INVALID' });
+    await commands([{ type: 'buy', item: 'cloth2', count: 1 }]);
+    await new Promise(r => setTimeout(r, LIMITS.appearance_ms));
+    const seen = b.json.length;
+    from = a.json.length;
+    send(a, { t: 'appearance', appearance: look({ glass: 'glass18', cloth: 'cloth2' }) });
+    expect(await until(msg(a, 'appearance_result', from))).toMatchObject({ ok: true });
+    expect((await until(msg(b, 'peer', seen, m => m.member.name === 'Mallory'))).member.appearance.slots).toMatchObject({ glass: 'glass18', cloth: 'cloth2' });
   });
 
   it('游客 token、没有 token：401（只认正式账号）', async () => {

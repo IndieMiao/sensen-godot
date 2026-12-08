@@ -74,6 +74,38 @@ func _brush(w: Work, kind: String, code: int, h: String) -> void:
 		w.end_stroke()
 		y += 0.1
 
+## SEN-C-505: what the server's sauce part makes of `shares` for half `h` wanting `code`: each cell's share (a share of
+## FULL_SHARE or more counts as the whole cell) weighed by the cell's area on the dough's face (its ring's: 1/9, 3/9 and
+## FACE² − 4/9), out of the half's.
+func _area(shares: Array, code: int, h: String) -> float:
+	var ring := [1.0 / 9.0, 3.0 / 9.0, Work.FACE * Work.FACE - 4.0 / 9.0]
+	var sum := 0.0
+	var all := 0.0
+	for i in 36:
+		if Work.left_cell(i) != (h == "L"): continue
+		var s := float(shares[code - 1][i])
+		sum += (1.0 if s >= 0.9 else s) * ring[i / 12]
+		all += ring[i / 12]
+	return sum / all
+
+## What the picture says: the share of half `h`'s face samples `painted(point)` takes.
+func _seen(painted: Callable, h: String) -> float:
+	var on := 0
+	var hit := 0
+	for i in Work.RASTER * Work.RASTER:
+		var p := Work.sample_point(i)
+		if p.length() > Work.FACE or (p.x < 0.0) != (h == "L"): continue
+		on += 1
+		if painted.call(p): hit += 1
+	return float(hit) / on
+
+## A dough with tomato on every sample `painted(point)` says, straight into the raster.
+func _painted(painted: Callable) -> Work:
+	var w := Work.new(2)
+	for i in Work.RASTER * Work.RASTER:
+		if painted.call(Work.sample_point(i)): w.sauce[i] = 1.0
+	return w
+
 func _run() -> void:
 	var r := Shop.rules()
 	_check(r.open_energy == 40 and r.shift_size == 5 and r.order_ttl_ms == 86400000 and r.bake_ms == 4000 and r.min_level == 2
@@ -132,6 +164,7 @@ func _run() -> void:
 		"the snapshot's actions give the same pizza back")
 	w.clear()
 	_check(w.is_empty() and w.actions.is_empty(), "Clear empties the step")
+	_sauce_shares()
 
 	# The order (SEN-C-480: the customer says it, pizza_talk.gd; test_pizza_talk.gd).
 	_check(Shop.slices_text(Shop.slices_wanted(HALF_HALF)) == "6 slices" and Shop.slices_text(1) == "1 slice", "the slices said as a count")
@@ -276,8 +309,9 @@ func _run() -> void:
 	var sub := Shop.submission(work, 4200, baked, 15000)
 	_check(sub.sauce.size() == 36 and sub.cheese.size() == 36 and sub.toppings.size() == 4 and sub.toppings[0][0] == "pepperoni"
 		and sub.toppings.all(func(t): return t[1] < 0.0) and sub.season == [] and sub.bake == baked and not sub.has("bakes")
-		and sub.t == {"topped": 4200, "served": 15000} and not sub.has("cuts") and not sub.has("box"),
-		"the hand-over's submission without slicing rules: grids, points, the bake (SEN-C-483) and moments; no cuts or box")
+		and sub.t == {"topped": 4200, "served": 15000} and not sub.has("cuts") and not sub.has("box")
+		and sub.sauce_share == work.sauce_shares() and sub.sauce_share.size() == r.sauces.size(),
+		"the hand-over's submission without slicing rules: grids and each sauce's shares (SEN-C-505), points, the bake (SEN-C-483) and moments; no cuts or box")
 	sub = Shop.submission(work, 4200, baked, 15000, r, {"cuts": [90.0, 30.04, 179.97], "sliced": 14000, "boxed": 14600, "sealed": true})
 	_check(sub.cuts == [90.0, 30.0, 0.0] and sub.box == {"slices": 6, "sealed": true} and sub.t == {"topped": 4200, "sliced": 14000, "boxed": 14600, "served": 15000},
 		"with slicing and boxing (C-440): the cuts to 0.1° on [0, 180), every slice in the sealed box, sliced and boxed")
@@ -317,6 +351,56 @@ func _run() -> void:
 	quit(1 if failures else 0)
 
 ## SEN-C-483: the brick oven on the client.
+## SEN-C-505 (the owner's SEN-Q-812, area_weighted): each sauce's share of every cell, which the server weighs by area.
+func _sauce_shares() -> void:
+	var bare := Work.new(2).sauce_shares()
+	_check(bare.size() == 2 and bare.all(func(g): return g.size() == 36 and g.all(func(v): return v == 0.0)), "a bare dough: no share")
+	var shapes := {"only the centre ring": func(p: Vector2): return p.length() < 1.0 / 3.0,
+		"2/3 of the face, its edge bare": func(p: Vector2): return p.length() < sqrt(2.0 / 3.0) * Work.FACE,
+		"a disc to 0.8": func(p: Vector2): return p.length() < 0.8,
+		"2/3 painted from one side": func(p: Vector2): return p.x < 0.27}
+	for what: String in shapes:
+		var sh := _painted(shapes[what]).sauce_shares()
+		var ok := true
+		for h in ["L", "R"]: ok = ok and absf(_area(sh, 1, h) - _seen(shapes[what], h)) < 0.03
+		_check(ok, "%s: the score is the share of the face painted (%.3f / %.3f, %.3f / %.3f)" % [what, _area(sh, 1, "L"),
+			_seen(shapes[what], "L"), _area(sh, 1, "R"), _seen(shapes[what], "R")])
+	var centre := _painted(shapes["only the centre ring"]).sauce_shares()
+	_check(absf(_area(centre, 1, "L") - 1.0 / 9.0 / (Work.FACE * Work.FACE)) < 0.02, "only the centre ring: about 1/9 of the pizza, not a third")
+	var face := _painted(func(p: Vector2): return p.length() < Work.FACE + 0.01).sauce_shares()
+	_check(_area(face, 1, "L") == 1.0 and _area(face, 1, "R") == 1.0, "V-1790: the face painted to its light edge, the dough's edge bare: the whole score")
+	# V-1790's strokes: rows across inside 0.78 and a ring along 0.83, none over the dough's edge.
+	var ringed := Work.new(2)
+	var y := -0.75
+	while y <= 0.76:
+		ringed.begin_stroke("sauce", 1)
+		var half_w := sqrt(0.78 * 0.78 - y * y)
+		var x := -half_w
+		while x <= half_w:
+			ringed.add_point(x, y); x += 0.05
+		ringed.end_stroke()
+		y += 0.15
+	ringed.begin_stroke("sauce", 1)
+	for k in 73: ringed.add_point(0.83 * cos(TAU * k / 72.0), 0.83 * sin(TAU * k / 72.0))
+	ringed.end_stroke()
+	var rs := ringed.sauce_shares()
+	_check(_area(rs, 1, "L") == 1.0 and _area(rs, 1, "R") == 1.0, "brushed up to the light edge, not over it: the whole score (%.3f, %.3f)"
+		% [_area(rs, 1, "L"), _area(rs, 1, "R")])
+	var w := Work.new(2)
+	_brush(w, "sauce", 1, "")
+	var full := w.sauce_shares()
+	_check(_area(full, 1, "L") == 1.0 and _area(full, 1, "R") == 1.0 and full[1].all(func(v): return v == 0.0),
+		"brushed all over: every cell full, the whole score")
+	w.begin_stroke("sauce", 2)
+	for k in 20: w.add_point(-0.9 + k * 0.09, 0.0)
+	w.end_stroke()
+	var both := w.sauce_shares()
+	var most_one := true
+	for i in 36: most_one = most_one and float(both[0][i]) + float(both[1][i]) <= 1.001
+	_check(most_one and both[1].any(func(v): return v > 0.0) and _area(both, 1, "L") < 1.0,
+		"cream over tomato: a sample counts for one sauce only, the tomato under it gives way")
+	_check(Work.from_dict(JSON.parse_string(JSON.stringify(w.to_dict())), 2).sauce_shares() == both, "the snapshot's actions give the same shares")
+
 func _brick_oven(r: Dictionary) -> void:
 	var ov: Dictionary = r.oven
 	_check(int(ov.min_ms) == 3000 and int(ov.max_ms) == 60000 and int(ov.sectors) == 8 and int(ov.hand_dps) == 180

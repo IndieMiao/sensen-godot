@@ -370,7 +370,8 @@ class WorkerAPK(unittest.TestCase):
         self.assertIs(internal['sensen/network/online_qa'], True)  # Net never boots; the map reloads only a saved account.
         self.assertIs(isolated['sensen/network/online_qa'], True)
         self.assertNotIn('sensen/network/online_qa', release)
-        for key in ('sensen/dynamic_farm/reselect', 'sensen/dynamic_farm/account_restore', 'sensen/dynamic_farm/own_farm'):
+        for key in ('sensen/dynamic_farm/reselect', 'sensen/dynamic_farm/account_restore', 'sensen/dynamic_farm/own_farm',
+                    'sensen/dynamic_farm/debug_coins'):
             self.assertIs(internal[key], True)
             self.assertNotIn(key, isolated)
             self.assertNotIn(key, release)
@@ -403,7 +404,7 @@ class WorkerAPK(unittest.TestCase):
         self.assertEqual([key for key in release if key.startswith('sensen/account/')], [])
         # No guest entry (C-146): install-and-play (C-100) is gone.
         for key in ('sensen/dynamic_farm/reselect', 'sensen/dynamic_farm/fake_claims', 'sensen/dynamic_farm/local_farm_save',
-                    'sensen/dynamic_farm/guest_play'):
+                    'sensen/dynamic_farm/guest_play', 'sensen/dynamic_farm/debug_coins'):
             self.assertNotIn(key, release)
         # The 0.4.1 preview's user directory, which this package replaces in place.
         self.assertEqual(release['application/config/custom_user_dir_name'],
@@ -598,6 +599,7 @@ class WorkerAPK(unittest.TestCase):
                 self.assertEqual(config['variant'], variant)
                 internal, release = variant == 'dynamic-farm-internal', variant == 'dynamic-farm-release'
                 self.assertEqual(config['reselect'], internal)
+                self.assertEqual(config['debug_coins'], internal)   # SEN-C-509: the debug coins button, internal only
                 self.assertNotIn('guest_play', config)
                 self.assertEqual((config['account_restore'], config['own_farm']), (internal or release,) * 2)
                 self.assertEqual(config['fixed_server'], release)
@@ -638,6 +640,12 @@ class WorkerAPK(unittest.TestCase):
                ('dynamic-farm-internal', release), ('android', release),
                ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/reselect': False})),
                ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/reselect': True})),
+               # SEN-C-509: the debug coins button is in the internal package only, never the release one.
+               ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/debug_coins': True})),
+               ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/debug_coins': False})),
+               ('dynamic-farm', dict(exported_settings('dynamic-farm'), **{'sensen/dynamic_farm/debug_coins': True})),
+               ('android', dict(exported_settings('android'), **{'sensen/dynamic_farm/debug_coins': True})),
+               ('dynamic-farm-internal', dict(internal, **{'sensen/dynamic_farm/debug_coins': False})),
                ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/guest_play': True})),
                ('dynamic-farm-release', dict(release, **{'sensen/dynamic_farm/guest_play': False})),
                ('dynamic-farm-release', dict(release, **{'sensen/network/fixed_server': False})),

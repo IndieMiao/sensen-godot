@@ -147,6 +147,7 @@ describe('dynamic farm deploy files', () => {
   const ops = readFileSync(path.join(DEPLOY, 'ops.sh'), 'utf8');
   const FORCED: Record<string, string> = {
     ACCOUNT_SIGNUP: 'open', GUEST_ACCOUNTS: 'closed', GUEST_WRITES: '"0"', PARCEL_GUEST_WRITES: '"0"', DYNAMIC_FARM_RESELECT: '"0"',
+    DYNAMIC_FARM_DEBUG_COINS: '"0"',
     GOOGLE_CLIENT_IDS: '870347303349-bkbtvblhsj7epud9cm2ma2ia9r0blj5i\\.apps\\.googleusercontent\\.com', APPLE_BUNDLE_IDS: '""',
     QA_EMAIL_DOMAIN: '""', QA_EMAIL_CODE: '""', QA_PLAYER_IDS: '""', EMAIL_LOG_CODES: '"0"',
   };

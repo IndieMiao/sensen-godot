@@ -338,13 +338,14 @@ static func clip_to(a: Vector2, b: Vector2, r: float) -> Array:
 	return [a + d * t0, a + d * t1] if t0 < t1 else []
 
 # ---------------------------------------------------------------- serving
-## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids, points, the bake (SEN-C-483: in, out and the turn record)
-## and the moments, ms after the call;
+## The submission `pizza_serve` takes (SEN-C-437 §4.4): grids (SEN-C-505: and each sauce's share of every cell), points,
+## the bake (SEN-C-483: in, out and the turn record) and the moments, ms after the call;
 ## with the rules `r` slicing and boxing (SEN-C-440), the cuts, the box (every slice in, sealed or not) and when the
 ## pizza went into the box and was sealed (`cut`: {cuts, sliced, boxed, sealed}). The moments go in the server's order
 ## (topped, the bake, sliced, boxed, served): a later one is never put before an earlier one.
 static func submission(work: Work, topped: int, bake: Dictionary, served: int, r := {}, cut := {}) -> Dictionary:
-	var out := {"sauce": work.sauce_grid(), "cheese": work.cheese_grid(), "toppings": work.points("top"), "season": work.points("season"),
+	var out := {"sauce": work.sauce_grid(), "sauce_share": work.sauce_shares(), "cheese": work.cheese_grid(),
+		"toppings": work.points("top"), "season": work.points("season"),
 		"bake": {"in_ms": int(bake.get("in_ms", topped)), "out_ms": int(bake.get("out_ms", topped)),
 			"turns": Array(bake.get("turns", [])).map(func(p): return [int(p[0]), float(p[1])])}, "t": {"topped": topped}}
 	var at := maxi(topped, int(out.bake.out_ms))
