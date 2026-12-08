@@ -4,6 +4,7 @@
  * 模板和 ops.sh 的禁写清单与 compose 一致；开放注册后发信必填。
  * C-146：正式配置关掉游客入口，冒烟核对它关着；ops.sh guests 删游客号前先整库备份、再备份游客数据并核对、加密，才删。
  * C-259：Google 登录按实际配置核对。正式服按所有者 Q-243 把 GOOGLE_CLIENT_IDS 置空，冒烟确认 503 GOOGLE_UNAVAILABLE 即通过；开着时照旧。
+ * SEN-C-536：Journey 的邀请码组队语音在正式服关着：compose 把 LIVEKIT_* 和 VOICE_NAMESPACE 六项钉成空值，.env 里写了也不生效，ops.sh check 拒绝。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -22,6 +23,8 @@ import { firstInvite, runSmoke } from '../../src/ops/dynamicfarm_smoke.js';
 import { makeKeys, signToken } from '../fixtures/firebase_tokens.js';
 import { sha256Hex } from '../../src/accounts/apple_token.js';
 import { DEFAULT_GOOGLE_CLIENT_IDS, googleClientIdsFromEnv, verifyGoogleIdToken } from '../../src/accounts/google_token.js';
+import { voiceConfig } from '../../src/realtime/voice.js';
+import { memory, seed } from '../realtime/helpers.js';
 
 const content = loadContent(DEFAULT_CONTENT_DIR);
 const CV = contentVersion(DEFAULT_CONTENT_DIR);
@@ -142,6 +145,8 @@ describe('dynamic farm smoke', () => {
 });
 
 describe('dynamic farm deploy files', () => {
+  let app: FastifyInstance | undefined;
+  afterEach(async () => { await app?.close(); app = undefined; });
   const compose = readFileSync(path.join(DEPLOY, 'compose.yml'), 'utf8');
   const envExample = readFileSync(path.join(DEPLOY, 'env.example'), 'utf8');
   const ops = readFileSync(path.join(DEPLOY, 'ops.sh'), 'utf8');
@@ -183,6 +188,52 @@ describe('dynamic farm deploy files', () => {
     expect(compose).toContain('POSTGRES_DB: sensen_dynamicfarm');
     expect(compose).toMatch(/^name: dynamicfarm$/m);
     expect(compose).not.toMatch(/external:|farm_default|p0data|pgdata_farm/);
+  });
+
+  // SEN-C-536：Journey 的邀请码组队语音不经过好友、年龄门和禁语音，动态农场正式服关着。
+  const VOICE_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_ADMIN_URL', 'LIVEKIT_MODE', 'VOICE_NAMESPACE'];
+  /** compose 里 app 的 environment 块（只认本文件用到的 `KEY: value` 单行写法），值去掉外层引号。 */
+  function appEnvironment() {
+    const block = /^ {4}environment:\n((?: {6}.*\n| *#.*\n)+)/m.exec(compose.slice(compose.indexOf('  app:')))?.[1] ?? '';
+    const env: Record<string, string> = {};
+    for (const m of block.matchAll(/^ {6}([A-Z0-9_]+): (.*)$/gm)) env[m[1]] = m[2].replace(/^"(.*)"$/, '$1');
+    return env;
+  }
+
+  it('pins Journey party voice off in compose, keeps it out of the template, and check refuses it in .env', () => {
+    for (const key of VOICE_KEYS) {
+      expect(compose).toMatch(new RegExp(`^ {6}${key}: ""$`, 'm'));
+      expect(envExample).not.toMatch(new RegExp(key));
+    }
+    expect(/for k in (LIVEKIT_URL[^;]*); do/.exec(ops)?.[1].split(' ').sort()).toEqual([...VOICE_KEYS].sort());
+    expect(appEnvironment()).toMatchObject({ ...Object.fromEntries(VOICE_KEYS.map(k => [k, ''])), GUEST_ACCOUNTS: 'closed' });
+  });
+
+  it('leaves Journey party voice off even when .env carries a complete LiveKit configuration', async () => {
+    // compose 的 environment 优先于 env_file：容器里的环境 = .env 的值被 environment 同名项覆盖。
+    const dotEnv = { LIVEKIT_URL: 'wss://voice.example.org', LIVEKIT_API_KEY: 'api-key', LIVEKIT_API_SECRET: 's'.repeat(32),
+      LIVEKIT_ADMIN_URL: 'https://voice.example.org', LIVEKIT_MODE: 'cloud', VOICE_NAMESPACE: 'voice-prod' };
+    // 对照：只有 .env 时语音会开，说明下面关着是 compose 的空值起的作用。
+    expect(voiceConfig(dotEnv)).toBeDefined();
+    const container = { ...dotEnv, ...appEnvironment() };
+    for (const key of VOICE_KEYS) expect(container[key as keyof typeof container], key).toBe('');
+    const voice = voiceConfig(container);
+    expect(voice).toBeUndefined();
+    // 服务按这份环境起来后，组队语音接口回 503，在线状态也说语音不可用；组队本身照常。
+    const store = memory(), player = await seed(store);
+    app = await buildApp({ store, content, contentVersion: CV, blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
+      regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: true, voice });
+    const headers = { authorization: 'Bearer ' + player.token };
+    const party = await app.inject({ method: 'POST', url: '/v1/online/party', headers, payload: { action: 'create' } });
+    expect(party.statusCode, party.body).toBe(200);
+    for (const action of ['join', 'heartbeat', 'leave']) {
+      const payload = action === 'join' ? { request_id: 'request_0' } : { lease_id: 'lease_000' };
+      const res = await app.inject({ method: 'POST', url: '/v1/online/voice/' + action, headers, payload });
+      expect(res.statusCode).toBe(503);
+      expect(res.json()).toEqual({ code: 'VOICE_UNAVAILABLE' });
+    }
+    const status = await app.inject({ method: 'GET', url: '/v1/online/status', headers });
+    expect(status.json().voice.available).toBe(false);
   });
 
   it('lists every required setting in the .env template', () => {
@@ -294,6 +345,33 @@ cp "$1" "$out"
     // Mail passes; the docker stand-in then refuses `compose config`, which proves check got past the mail step.
     expect(good.calls).toMatch(/^docker compose .* config -q$/m);
     expect(good.run.stderr + good.run.stdout).not.toContain('secret-pass');
+  });
+
+  // SEN-C-536：.env 里出现 LIVEKIT_* 或 VOICE_NAMESPACE 任一项（含值为空、带 export、等号前有空格）时 check 拒绝，不碰 docker，也不回显值。
+  it.skipIf(realTools)('check refuses LiveKit settings in .env, before touching docker', () => {
+    const plain = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
+    const mail = ['SMTP_URL=smtps://user:secret-pass@mail.example.org:465', 'MAIL_FROM=Sensen <no-reply@example.org>'];
+    const cases: [string, string][] = [
+      ['LIVEKIT_URL=wss://voice-secret.example.org', 'LIVEKIT_URL'],
+      ['LIVEKIT_API_KEY=key-secret-value', 'LIVEKIT_API_KEY'],
+      ['LIVEKIT_API_SECRET=', 'LIVEKIT_API_SECRET'],
+      ['export LIVEKIT_API_SECRET=secret-value', 'LIVEKIT_API_SECRET'],
+      ['  LIVEKIT_URL = wss://voice-secret.example.org', 'LIVEKIT_URL'],
+      ['LIVEKIT_ADMIN_URL=https://admin-secret.example.org', 'LIVEKIT_ADMIN_URL'],
+      ['LIVEKIT_MODE=self-hosted', 'LIVEKIT_MODE'],
+      ['VOICE_NAMESPACE=voice-prod', 'VOICE_NAMESPACE'],
+    ];
+    for (const [line, key] of cases) {
+      const r = stage(plain, 'check', [...mail, line]);
+      expect(r.run.status, line).not.toBe(0);
+      expect(r.run.stderr).toContain(`.env 里不要写 ${key}：动态农场正式服不开 Journey 的组队语音`);
+      expect(r.run.stderr + r.run.stdout).not.toMatch(/secret/);
+      expect(r.calls).toBe('');
+      rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    }
+    // 名字只是相似的其它项不受影响：check 走到了 compose config。
+    const other = stage(plain, 'check', [...mail, 'LIVEKIT_URLS_NOTE=x', 'MY_LIVEKIT_URL=x', 'P0_VOICE_NAMESPACE=x', 'VOICE_MAX_PARTICIPANTS=8']);
+    expect(other.calls).toMatch(/^docker compose .* config -q$/m);
   });
 
   // C-146：删游客号之前先整库备份，再在主机上落盘、核对、加密游客备份，最后把同一份备份交给工具删；任何一步失败都不删。

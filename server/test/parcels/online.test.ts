@@ -713,19 +713,21 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(said(b).map(e => [e.id, e.msg, e.text])).toEqual([[jm.self, one.msg, 'first line'], [jc.self, carol.msg, 'carol here'], [jm.self, two.msg, 'second line']]);
     const report = (token: string, payload: object) =>
       app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${token}` }, payload });
+    // 好友开关默认关（SEN-C-551）：不当消息这个理由不收，频道里举报用骚扰，照样带原文
+    expect((await report(tb, { peer: jm.self, reason: 'offensive_message' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
     // Bob 勾了第一句，还塞了 Carol 的一句和一段自己写的文字：只认被举报人和举报人的
-    expect((await report(tb, { peer: jm.self, reason: 'offensive_message', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
+    expect((await report(tb, { peer: jm.self, reason: 'harassment', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
     // Carol 没勾：附 Mallory 最近说的几句，不带第三个人（Bob）的
     expect((await report(tc, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
     expect(safety.reports.map(r => [r.reason, r.context?.map(l => [l.from, l.text])])).toEqual([
-      ['offensive_message', [['target', 'first line']]],
+      ['harassment', [['target', 'first line']]],
       ['harassment', [['target', 'first line'], ['target', 'second line']]],
     ]);
-    // 第 3 个人以骚扰或不当消息举报：自动禁言（C-521，SEN-Q-835 D3），Mallory 下一句就发不出去，同层收不到
+    // 第 3 个人以骚扰举报：自动禁言（C-521，SEN-Q-835 D3），Mallory 下一句就发不出去，同层收不到
     const td = await account('Dave');
     const d = await connect(port, td);
     await join(d, PIER, { chat: 1 });
-    expect((await report(td, { peer: jm.self, reason: 'offensive_message' })).statusCode).toBe(200);
+    expect((await report(td, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
     expect(await say(m, jm.epoch, 'third line')).toMatchObject({ ok: false, code: 'MUTED', until: expect.any(Number) });
     await new Promise(r => setTimeout(r, 250));
     expect(said(b)).toHaveLength(3);
