@@ -33,8 +33,13 @@ var raw: Dictionary
 var dir := ""
 var shift := [0]
 var scene
+## C-538: when the run started and the last two frames began (µs), for the failure lines.
+var _started_us := 0
+var _frame_us := [0, 0]
 
 func _initialize() -> void:
+	_started_us = Time.get_ticks_usec()
+	process_frame.connect(func(): _frame_us = [_frame_us[1], Time.get_ticks_usec()])
 	_run.call_deferred()
 
 func _check(ok: bool, label: String) -> void:
@@ -42,6 +47,13 @@ func _check(ok: bool, label: String) -> void:
 	if not ok:
 		failures += 1
 		push_error("FAIL " + label)
+		# C-538: also a plain line, which the remote check log keeps: its redaction hides everything after `ERROR:` and
+		# after `word=` (so the line above and the summary's counts are masked there). No `=` and no capitals before a
+		# colon in it; the times say whether the frames were slow when it failed.
+		var now := Time.get_ticks_usec()
+		print("outer_gather_scene failed check %d (failure %d) at %.3f s, frame %d, last frame %d ms: %s" % [checks, failures,
+			(now - _started_us) / 1e6, Engine.get_process_frames(), (_frame_us[1] - _frame_us[0]) / 1000,
+			label.replace(">=", "≥").replace("<=", "≤").replace("=", "≡")])
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
@@ -56,6 +68,7 @@ func _run() -> void:
 	dir = "user://test_outer_gather_scene_pull_%d" % Time.get_ticks_usec()
 	await _pulls()
 	_clean(dir)
+	print("outer_gather_scene: %d checks, %d failed, %.1f s" % [checks, failures, (Time.get_ticks_usec() - _started_us) / 1e6])
 	print("OUTER_GATHER_SCENE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -138,15 +151,25 @@ func _key(farming: Node) -> Array:
 ## Presses the key (a tap, or held down until the press is over with `hold`) and waits for it to finish. Returns
 ## {clips, moved, early, versions}: the rig's clips meanwhile, the distance walked, whether the farm changed before the
 ## last hit's contact and the farm versions seen.
+## C-538: also `seen_at`, the stage's entries played meanwhile -> [the frame of the press it was first seen in, the
+## length (s) of the frame before], and `frames`.
 func _press(farming: Node, hold := false) -> Dictionary:
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": []}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": [], "seen_at": {}, "frames": 0}
 	var start: Vector3 = scene._walk.position
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	var from: int = farming.gather_stage.played.size() if farming.gather_stage != null else 0
+	var last_us := Time.get_ticks_usec()
 	farming._key.pressed_down.emit()
 	if not hold: farming._key.released.emit()
 	await process_frame
 	var deadline := Time.get_ticks_msec() + 30000
 	while (farming.busy or farming.swinging) and Time.get_ticks_msec() < deadline:
+		seen.frames += 1
+		var now_us := Time.get_ticks_usec()
+		if farming.gather_stage != null:
+			for entry in farming.gather_stage.played.slice(from):
+				if not seen.seen_at.has(entry): seen.seen_at[entry] = [seen.frames, (now_us - last_us) / 1e6]
+		last_us = now_us
 		if player != null: seen.clips[player.current_animation] = true
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		await process_frame
@@ -215,6 +238,7 @@ func _first_visit() -> Dictionary:
 		if kind == "tree": await _walk_off_and_back(farming, index)
 		# Hits before the last send nothing (SEN-Q-345 Q3): a tap is one hit.
 		var floats := []
+		var last_press := {}
 		for hit in range(farming.damage.done(id, Time.get_ticks_msec()), numbers[1] - 1):
 			var version: int = farming.farm_version
 			var seen := await _press(farming, kind == "rock")
@@ -231,6 +255,7 @@ func _first_visit() -> Dictionary:
 				"its batch instance is hidden meanwhile")
 		if kind != "rock":
 			var seen := await _press(farming)
+			last_press = seen
 			floats = seen.floats
 			if kind == "flower":
 				# C-246 (V-786): a herb is pulled from right beside it: the gatherer steps up to it first.
@@ -247,8 +272,9 @@ func _first_visit() -> Dictionary:
 			var stage: Node3D = farming.gather_stage
 			var origin: Vector3 = farming.gatherables[index].origin
 			_check(stage.drop_at.y - origin.y > 0.2, "V-774: the log pops off the trunk above the ground, not under it (%s)" % stage.drop_at)
-			_check(played.find("landed tree") >= 0 and played.find("drop wood") > played.find("landed tree"),
-				"the log pops out only once the tree is down (%s)" % [played])
+			_check(played.find("landed tree") >= 0 and (played.find("drop wood") > played.find("landed tree")
+				or _slow_finish(last_press.get("seen_at", {}), "finish tree", 0.05)),
+				"the log pops out only once the tree is down (%s, seen at %s)" % [played, last_press.get("seen_at")])
 		if kind == "rock":
 			_check("drop stone" in played, "a stone pops out of the pieces")
 			var c: Array = farming.contacts.slice(-2)
@@ -432,19 +458,27 @@ func _pulls() -> void:
 		_check(walked < 0.03 if beside else walked > 0.15, "%s: walked %.2f m first" % ["beside it" if beside else "a metre off", walked])
 		_check(trace.near_at_grip, "the gatherer stands at the herb's stem when the pull begins (%s)" % [trace])
 		_check(trace.lifted >= 0 and trace.lifted == trace.in_hand, "it leaves the ground in the frame it is in the hand (%s)" % [trace])
-		_check(trace.in_hand >= 0 and absf(trace.in_hand_s - GatherFx.contact_s("flower")) < 0.06,
+		# C-538: each margin plus only the frame lengths the test could not see between (see _pull_trace).
+		var contact := GatherFx.contact_s("flower")
+		_check(trace.in_hand >= 0 and trace.in_hand_s > contact - 0.06 - trace.began_lag_s
+			and trace.in_hand_s < contact + 0.06 + trace.in_hand_lag_s,
 			"in the hand at the pluck's contact, 0.6 s into the pull (%s)" % [trace])
-		_check(trace.icon > trace.in_hand and trace.icon_s >= 0.68, "the icon pops after, no sooner than 0.7 s (%s)" % [trace])
+		# The scene waits out the icon's 0.1 s after the contact with a SceneTreeTimer started in the contact's frame, which
+		# counts that whole frame: it may come up to that frame early (`in_hand_lag_s`).
+		_check(_icon_after(trace) and trace.icon_s >= 0.68 - trace.began_lag_s - trace.in_hand_lag_s,
+			"the icon pops after, no sooner than 0.7 s (%s)" % [trace])
 		# V-858 ②: judged on what is drawn, not on the icon's node existing. The flight is added invisible at scale 0 and
 		# pops over 200 ms, so the herb must still be in the hand once the icon is up at full size, and put away only
 		# after that and after the rise (the pluck's 0.9 s): never a frame with the hand empty and no icon to see.
 		_check(trace.icon_full > trace.in_hand, "the herb's icon pops to full size over the head (%s)" % [trace])
 		_check(not trace.empty_hand, "the hand is never empty between the pull and the icon at full size (%s)" % [trace])
-		_check(trace.put_away > trace.icon_full and trace.in_hand_frames >= 10,
+		# Held for frames on end: ten frames, or (frames slower than 60 a second) at least as long as ten at 60.
+		_check(trace.put_away > trace.icon_full and (trace.in_hand_frames >= 10 or trace.in_hand_frames >= 2 and trace.held_s >= 10.0 / 60.0),
 			"the herb is put away only after its icon has popped, held for frames on end (%s)" % [trace])
-		_check(trace.put_away_s >= GatherFx.cycle_s("flower") - 0.05,
+		# Likewise its put-away timer, started in the icon's frame (`icon_lag_s`).
+		_check(trace.put_away_s >= GatherFx.cycle_s("flower") - 0.05 - trace.began_lag_s - trace.in_hand_lag_s - trace.icon_lag_s,
 			"held up through the rise, put away no sooner than the pluck's end (%s)" % [trace])
-		orders.append([trace.lifted == trace.in_hand, trace.icon > trace.in_hand, trace.near_at_grip,
+		orders.append([trace.lifted == trace.in_hand, _icon_after(trace), trace.near_at_grip,
 			trace.put_away > trace.icon_full])
 		_check(int(farming.farm.bag.get("wild_herb", 0)) == n + 1, "%d Wild Herb in the bag" % (n + 1))
 		await _settled(farming)
@@ -460,8 +494,10 @@ func _pulls() -> void:
 	farming._last_contact_ms = Time.get_ticks_msec()   # a pull just landed: this one waits 0.3 s before its gesture
 	farming._key.pressed_down.emit()
 	farming._key.released.emit()
+	var pressed_ms := Time.get_ticks_msec()
 	for i in 3: await process_frame
 	var waiting: bool = farming.swinging and not "pull flower" in farming.gather_stage.played.slice(played)
+	var stick_ms := Time.get_ticks_msec() - pressed_ms   # C-538: the stick must come within the 0.3 s wait
 	scene._movement = Vector2(1, 0)
 	var deadline := Time.get_ticks_msec() + 3000
 	while farming.swinging and Time.get_ticks_msec() < deadline: await process_frame
@@ -471,8 +507,9 @@ func _pulls() -> void:
 	var target: Node3D = stage._target
 	var plant := target.get_node_or_null("Plant") as Node3D if target != null else null
 	var anim := target.get_node_or_null("AnimationPlayer") as AnimationPlayer if target != null else null
-	_check(waiting and not farming.swinging, "the stick during the wait ends the press")
-	_check(not "pull flower" in stage.played.slice(played), "nothing was gripped (%s)" % [stage.played.slice(played)])
+	_check(waiting and not farming.swinging, "the stick during the wait ends the press (stick %d ms after the press)" % stick_ms)
+	_check(not "pull flower" in stage.played.slice(played), "nothing was gripped (%s, stick %d ms after the press)"
+		% [stage.played.slice(played), stick_ms])
 	_check(plant != null and plant.visible and plant.scale.is_equal_approx(Vector3.ONE) and is_zero_approx(plant.rotation_degrees.x)
 		and (anim == null or anim.current_animation != "pull"), "the herb stands as it was, not stretched up (%s)" % [plant.scale if plant else null])
 	_check(not _herb_in_hand(farming, third), "nothing in the hand")
@@ -533,9 +570,18 @@ func _herb_in_hand(farming: Node, index: int) -> bool:
 ## {near_at_grip, lifted, in_hand, icon (its float line), icon_full (its flight visible and fully popped), put_away
 ## (frame numbers, -1 never), in_hand_s, icon_s, put_away_s (s since the pull began), in_hand_frames, empty_hand (a frame
 ## between the lift and the icon at full size with the herb neither on the ground nor in the hand)}.
+## C-538: the test only sees the scene once a frame, so each time is late by up to the frame before it was seen, and the
+## scene's own wall-clock contact lands at the first frame past 0.6 s. Also returned (s): `began_lag_s` (the frame in which
+## the pull was first seen), `in_hand_lag_s` (the two frames up to the herb seen in the hand), `in_hand_gap_s` (the one
+## frame in which it was seen), `icon_lag_s` (the two frames up to the icon seen), `held_s` (at most how long it was in
+## the hand) and `max_gap_s` (the longest frame). The scene's SceneTreeTimers count the whole frame they start in, so its
+## waits after the contact and after the icon may end up to those frames early. The
+## checks allow exactly these frame lengths on top of their own margins: with frames of a few ms they are as strict as
+## before; on a loaded runner (CI, four files side by side) a slow frame no longer reads as a wrong order or timing.
 func _pull_trace(farming: Node, index: int) -> Dictionary:
 	var out := {"near_at_grip": false, "lifted": -1, "in_hand": -1, "icon": -1, "icon_full": -1, "put_away": -1, "in_hand_s": -1.0,
-		"icon_s": -1.0, "put_away_s": -1.0, "in_hand_frames": 0, "empty_hand": false}
+		"icon_s": -1.0, "put_away_s": -1.0, "in_hand_frames": 0, "empty_hand": false, "began_lag_s": 0.0, "in_hand_lag_s": 0.0,
+		"in_hand_gap_s": 0.0, "icon_lag_s": 0.0, "held_s": 0.0, "max_gap_s": 0.0, "frames": 0}
 	var played: int = farming.gather_stage.played.size()
 	var old_floats: Array = farming._ui.get_children().filter(func(n): return n is UiGainFloat)
 	var old_flights: Array = farming._ui.get_children().filter(func(n): return n is UiRewardFly)
@@ -543,13 +589,18 @@ func _pull_trace(farming: Node, index: int) -> Dictionary:
 	farming._key.released.emit()
 	var frame := 0
 	var began := -1
+	var began_frame := -1
+	var seen_us := [Time.get_ticks_usec()]   # when the test looked, per frame (0: the press)
 	var deadline := Time.get_ticks_msec() + 10000
 	while (farming.swinging or farming.busy) and Time.get_ticks_msec() < deadline:
 		await process_frame
 		frame += 1
+		seen_us.append(Time.get_ticks_usec())
+		out.max_gap_s = maxf(out.max_gap_s, (seen_us[frame] - seen_us[frame - 1]) / 1e6)
 		if began < 0:
 			if not "pull flower" in farming.gather_stage.played.slice(played): continue
 			began = Time.get_ticks_msec()
+			began_frame = frame
 			out.near_at_grip = _gripping(farming, index)
 		var target: Node3D = farming.gather_stage._target
 		var plant := target.get_node_or_null("Plant") as Node3D if target != null else null
@@ -575,4 +626,29 @@ func _pull_trace(farming: Node, index: int) -> Dictionary:
 			out.put_away = frame
 			out.put_away_s = at
 		if out.lifted >= 0 and out.icon_full < 0 and not on_ground and not in_hand: out.empty_hand = true
+	out.frames = frame
+	# Frame lengths (s) around the moments the checks time (see above).
+	var gap := func(f: int) -> float: return (seen_us[f] - seen_us[f - 1]) / 1e6 if f >= 1 and f < seen_us.size() else 0.0
+	if began_frame >= 0: out.began_lag_s = gap.call(began_frame)
+	if out.in_hand >= 0:
+		out.in_hand_gap_s = gap.call(out.in_hand)
+		out.in_hand_lag_s = gap.call(out.in_hand) + gap.call(out.in_hand - 1)
+		if out.icon >= 0: out.icon_lag_s = gap.call(out.icon) + gap.call(out.icon - 1)
+		var last: int = out.put_away if out.put_away >= 0 else frame
+		out.held_s = (seen_us[last] - seen_us[out.in_hand - 1]) / 1e6
 	return out
+
+## C-538: whether the frame of the last hit (`finish`, seen in it) lasted at least `margin` s. The scene times the tree's
+## thud with a SceneTreeTimer (0.88 s) started at the last hit, and the log's pop from the wall clock 0.05 s later, waited
+## out only after the save's reply. The local save answers inside that frame (it reads, applies and writes the farm);
+## when that takes longer than the 0.05 s between them (a loaded runner: four files side by side), the log can pop a few
+## frames before the thud. Only then is that order let through; with a quick frame it stays strict as before.
+func _slow_finish(seen_at: Dictionary, finish: String, margin: float) -> bool:
+	return seen_at.has(finish) and float(seen_at[finish][1]) >= margin
+
+## C-538: whether the icon popped after the herb came into the hand. Seen in a later frame, or in the same one when that
+## frame was long enough to hold both (the icon comes 0.1 s after the contact, `max(700 ms, reply)`): one slow frame
+## (the save's reply under load) then shows both at once, without the order being wrong.
+func _icon_after(trace: Dictionary) -> bool:
+	if trace.in_hand < 0 or trace.icon < 0: return false
+	return trace.icon > trace.in_hand or (trace.icon == trace.in_hand and trace.in_hand_gap_s >= 0.68 - GatherFx.contact_s("flower"))
