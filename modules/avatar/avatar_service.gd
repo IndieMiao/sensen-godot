@@ -29,6 +29,13 @@ var loader: PartLoader
 var user_id := "local"
 ## slot -> pack part id: the QA outfit (QA_OUTFIT_SETTING), empty unless a QA package or debug run sets one.
 var qa_outfit: Dictionary = {}
+## SEN-C-508: the on-demand pack parts the player owns, as the server last said (GET /v1/parcels/mine/wardrobe, a buy):
+## id -> true. Kept on this phone (LocalOutfitStore.save_owned) so a saved look with a bought part keeps it on the next
+## start, before the dressing room asks the server again. The builtin parts are owned by everyone and not listed.
+var owned_parts: Dictionary = {}
+## Whose owned_parts these are (user_id when read or set; a test or an account switch changes user_id).
+var _owned_user := ""
+var _owned_read := false
 ## The parts warm_saved_outfit last asked for.
 var _warming: Array[String] = []
 ## The rig scene (its skeleton and animations), read once in _ready and kept for every rig (C-371).
@@ -125,12 +132,38 @@ func _saved_outfit() -> AvatarConfig:
 func _drop_missing_parts(cfg: AvatarConfig) -> void:
 	for slot_def in slot_table.slots:
 		var id := String(cfg.slots.get(slot_def.slot_name, ""))
-		if id.is_empty() or (catalog.has_part(id) and not catalog.is_npc_only(id) and not catalog.is_unreleased(id)):
+		if id.is_empty() or (catalog.has_part(id) and not catalog.is_npc_only(id) and (not catalog.is_unreleased(id)
+				or owns_part(id))):
 			continue
 		var replacement := slot_def.default_part if slot_def.required else ""
 		cfg.slots[slot_def.slot_name] = replacement
 		push_warning("AvatarService: 存档里的 %s 已不存在，%s 回落为 '%s'"
 			% [id, slot_def.slot_name, replacement])
+
+## SEN-C-508: whether the player owns the part: every builtin part a player may wear, and the pack parts bought with
+## coins (owned_parts, as the server last said). Unknown, NPC-only: no.
+func owns_part(id: String) -> bool:
+	var meta: PartCatalog.AvatarPartMeta = catalog.part(id) if catalog != null else null
+	if meta == null or meta.npc_only: return false
+	if not meta.unreleased: return true
+	if not _owned_read or _owned_user != user_id:
+		_owned_read = true
+		_owned_user = user_id
+		owned_parts.clear()
+		for part in store.load_owned(user_id): owned_parts[part] = true
+	return owned_parts.has(id)
+
+## SEN-C-508: the pack parts the server says the player owns now (a fetch or a buy): kept here and on this phone.
+func set_owned_parts(ids: Array) -> void:
+	_owned_read = true
+	_owned_user = user_id
+	owned_parts.clear()
+	for id in ids:
+		var meta: PartCatalog.AvatarPartMeta = catalog.part(str(id)) if catalog != null else null
+		if meta != null and meta.unreleased: owned_parts[meta.id] = true
+	var list: Array = owned_parts.keys()
+	list.sort()
+	store.save_owned(user_id, list)
 
 func save_outfit(config: AvatarConfig) -> Error:
 	var error := store.save_outfit(user_id, _without_qa_outfit(config))
