@@ -12,6 +12,7 @@ func save_outfit(user_id: String, config: AvatarConfig) -> Error:
 		return FileAccess.get_open_error()
 	f.store_string(config.to_json_text())
 	f.close()
+	_remove(_unconfirmed_path(user_id))
 	return OK
 
 func load_outfit(user_id: String) -> AvatarConfig:
@@ -56,6 +57,38 @@ func load_owned(user_id: String) -> Array[String]:
 	for id in data.owned:
 		if id is String: out.append(id)
 	return out
+
+## SEN-C-562: a look saved here before the saves were kept per account (under the signed-out id) whose account is not
+## known: handed to the first account signed in on this phone (hand_over), it is worn until that account's server look
+## comes (Avatar.has_own_outfit is false for it); a save by the player, or the server's look taken, confirms it.
+func is_unconfirmed(user_id: String) -> bool:
+	return FileAccess.file_exists(_unconfirmed_path(user_id))
+
+## SEN-C-562: `from`'s saved look and owned parts become `to`'s, unconfirmed (is_unconfirmed); where `to` already has
+## its own, `from`'s are put aside (`.unclaimed`, never read) instead. Either way `from` has none after, so no other
+## account gets them.
+func hand_over(from: String, to: String) -> void:
+	if from == to or not has_outfit(from): return
+	var keep := not has_outfit(to)
+	_move(_path_for(from), _path_for(to) if keep else _path_for(from) + ".unclaimed")
+	var owned := _owned_path(from)
+	if FileAccess.file_exists(owned):
+		_move(owned, _owned_path(to) if keep and not FileAccess.file_exists(_owned_path(to)) else owned + ".unclaimed")
+	_remove(_unconfirmed_path(from))
+	if keep and has_outfit(to):
+		var f := FileAccess.open(_unconfirmed_path(to), FileAccess.WRITE)
+		if f != null: f.close()
+
+static func _move(from: String, to: String) -> void:
+	_remove(to)
+	if DirAccess.rename_absolute(ProjectSettings.globalize_path(from), ProjectSettings.globalize_path(to)) != OK:
+		push_warning("OutfitStore: could not move %s to %s" % [from, to])
+
+static func _remove(path: String) -> void:
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+func _unconfirmed_path(user_id: String) -> String:
+	return _path_for(user_id).get_basename() + ".unconfirmed"
 
 func _owned_path(user_id: String) -> String:
 	return _path_for(user_id).get_base_dir().path_join("owned_%s" % _path_for(user_id).get_file().trim_prefix("outfit_"))
