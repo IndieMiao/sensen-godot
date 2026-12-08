@@ -22,6 +22,9 @@ here fails a build; every problem is reported on stderr and the build continues 
 
 Set CARDIGAN_APK_BUILD_CACHE to an absolute directory to move the cache, or to `off` to build cold without
 reading or writing it. Default: $HOME/.local/share/sensen-godot/apk-build-cache.
+
+Trust: every Run of the build account can write the directory and the manifests are the writer's own, so an entry
+proves integrity, not origin. build_worker_apk.sh never uses it for the release package (C-517 V-1860).
 """
 import argparse
 import fnmatch

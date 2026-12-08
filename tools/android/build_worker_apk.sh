@@ -55,6 +55,12 @@ public_file=${CARDIGAN_MAPBOX_PUBLIC_FILE:-}
 [[ $public_file == /* && -f $public_file && -r $public_file && ! -L $public_file ]] ||
     fail 'missing worker-readable managed file: CARDIGAN_MAPBOX_PUBLIC_FILE (res://mapbox_token.txt)'
 # C-517: the managed import / Gradle cache (build_cache.py; CARDIGAN_APK_BUILD_CACHE=off builds cold).
+# Every Run of the build account can write that directory and its manifests are written by the writer, so an entry
+# proves integrity, not origin; the readback does not check dex or imported content (C-517 V-1860). The release
+# package, signed and delivered to players, therefore never reads or writes it: always a cold build, no override.
+if [[ $variant == dynamic-farm-release ]]; then
+    export CARDIGAN_APK_BUILD_CACHE=off
+fi
 cache_tool=(python3 -B "$root/tools/android/build_cache.py")
 cache_root=$("${cache_tool[@]}" root)
 cache_dirs=()
@@ -134,6 +140,7 @@ ln -s "$templates" "$data/export_templates/4.7.2.stable"
 import_key=$("${cache_tool[@]}" import-key --repo "$root" --rev "$rev" --project "$p" --godot "$portable" \
     --driver "$root/tools/android/build_worker_apk.sh" --driver "$root/tools/android/build_cache.py" "${project_files[@]}")
 import_cache=$("${cache_tool[@]}" restore "$import_key" "$p/.godot/imported")
+[[ $cache_root != off ]] || import_cache=off
 step import_restore
 python3 - "$data/editor_settings-4.7.tres" "$sdk" "$java" <<'PY'
 import json, sys
@@ -161,6 +168,7 @@ seed_tool=(python3 -B "$p/tools/android/gradle_dist_seed.py")
 # Dependencies, transforms and build-script caches of an earlier build (C-517); Gradle downloads what is missing.
 gradle_key=$("${cache_tool[@]}" gradle-key "$p/android/build/gradle/wrapper/gradle-wrapper.properties" "$java")
 gradle_cache=$("${cache_tool[@]}" restore "$gradle_key" "$home/.gradle/caches")
+[[ $cache_root != off ]] || gradle_cache=off
 # Only to time the Gradle part of the export: records when each Gradle invocation starts.
 mkdir -p "$home/.gradle/init.d"
 python3 - "$home/.gradle/init.d/worker-apk-timing.gradle" "$work/gradle-started" <<'PY'
@@ -201,8 +209,10 @@ step export
     --build-tools "$bt" "$work/unsigned.apk" > "$work/unsigned.json"
 step verify
 # Only a build whose import, export and readback all passed writes the cache.
-[[ $import_cache == hit ]] || "${cache_tool[@]}" save "$import_key" "$p/.godot/imported"
-"${cache_tool[@]}" save --only-if-new "$gradle_key" "$home/.gradle/caches"
+if [[ $cache_root != off ]]; then
+    [[ $import_cache == hit ]] || "${cache_tool[@]}" save "$import_key" "$p/.godot/imported"
+    "${cache_tool[@]}" save --only-if-new "$gradle_key" "$home/.gradle/caches"
+fi
 step cache_save
 mkdir "$1" # Never replace an earlier candidate or receipt.
 mv "$work/unsigned.apk" "$work/unsigned.json" "$1/"

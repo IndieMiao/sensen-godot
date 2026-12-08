@@ -321,6 +321,36 @@ class CommandLine(unittest.TestCase):
 
 
 class BuildScript(unittest.TestCase):
+    def test_release_package_never_uses_the_cache(self):
+        # V-1860: the cache is writable by every Run of the build account and its manifests prove integrity, not
+        # origin, so the release package (signed for players) builds cold. Run the real script with stub tools up to
+        # the output-directory check, just after the cache decision: only the preview creates the cache directory.
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            bt, java, templates = base / 'sdk/build-tools/36.1.0', base / 'jdk', base / 'templates'
+            for tool in (bt / 'zipalign', bt / 'aapt', java / 'bin/java'):
+                tool.parent.mkdir(parents=True, exist_ok=True)
+                tool.write_text('#!/bin/sh\nexit 0\n')
+                tool.chmod(0o755)
+            templates.mkdir()
+            import zipfile
+            zipfile.ZipFile(templates / 'android_source.zip', 'w').close()
+            (base / 'runtime').mkdir()
+            (base / 'runtime/mapbox_token.txt').write_text('pk.a.b\n')
+            (base / 'tmp').mkdir()
+            for variant, created in (('--dynamic-farm', True), ('--dynamic-farm-release', False)):
+                with self.subTest(variant=variant):
+                    root = base / f'cache{variant}'
+                    env = {**os.environ, 'ANDROID_HOME': str(base / 'sdk'), 'JAVA_HOME': str(java),
+                           'GODOT_TEMPLATES_DIR': str(templates), 'TMPDIR': str(base / 'tmp'),
+                           'CARDIGAN_MAPBOX_PUBLIC_FILE': str(base / 'runtime/mapbox_token.txt'),
+                           cache.CACHE_ENV: str(root), 'ANDROID_ADB_SERVER_PORT': '5201'}
+                    result = subprocess.run(['bash', str(ROOT / 'tools/android/build_worker_apk.sh'), variant,
+                                             str(base / 'missing/out')], cwd=base, capture_output=True, env=env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b'existing parent directory required', result.stderr)
+                    self.assertEqual(root.exists(), created)
+
     def test_cache_is_written_only_after_the_readback_and_restored_into_the_fresh_build(self):
         text = (ROOT / 'tools/android/build_worker_apk.sh').read_text()
         verify = text.index('"${apk_tool[@]}" verify')

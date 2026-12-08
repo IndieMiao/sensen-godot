@@ -440,10 +440,17 @@ choose a production signing identity, install an app or authorize publication.
    export and readback passed, into a temporary directory renamed into place; the 4 most recently
    used import and 2 Gradle entries are kept. Everything here is advisory: a cache problem is
    reported on stderr and never fails the build. The output directory also gets `build-cache.json`
-   (each cache's key and `hit`/`miss`, seconds per step, and the Gradle part of the export).
-   Any Run of the same machine account can write the managed directory; the readback below still
-   checks every package. Build with `CARDIGAN_APK_BUILD_CACHE=off` when a package must not depend
-   on earlier builds.
+   (each cache's key and `hit`/`miss`/`off`, seconds per step, and the Gradle part of the export).
+
+   **Not for the release package.** Every Run of the build account (including Runs of unreviewed
+   branches) can write the managed directory, the keys come from public inputs, and a manifest is
+   written by whoever wrote the entry: it detects damage, not tampering. The readback does not check
+   `classes.dex` or imported content, so a planted dependency, transform or import would pass it.
+   The other build inputs (templates, SDK, Godot, JDK) are not writable by that account, and the
+   Gradle distribution seed is pinned to the official SHA-256. `--dynamic-farm-release` therefore
+   always builds cold and neither reads nor writes the cache, whatever `CARDIGAN_APK_BUILD_CACHE`
+   says (C-517 V-1860). The preview and internal test packages use it. A release cache would need a
+   location only a trusted writer can write (for example written by the host, read-only for Runs).
 
    Template and APK directory
    entries are screened for keystores and `export_credentials.cfg` before any
