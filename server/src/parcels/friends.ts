@@ -12,6 +12,7 @@
  * 上限（可配，FriendLimits）：好友数、发出的待处理申请数、每人每天发出的申请数；超过时回明确的错误码。
  * 删号：好友、申请、拒绝记录和每天的计数随 players 级联删除（内存实现由 forget 删）。
  * 进房选层（OutpostRooms 的 together）：先找有好友、又没满的层。好友表在握手时读进内存（load）。
+ * 开关（SEN-C-551，parcelFriendsFromEnv）：PARCEL_FRIENDS 不设为关，关着时以上都不挂。
  * 对外只用房间里的编号和单向句柄（handle，publicPlayer），不暴露账号编号。
  * 社交连接（SEN-C-523，social.ts）：好友关系或收到的申请变了时经 changed / requests 通知它（推给连着的人，删好友、屏蔽时把私聊
  * 会话对两人隐藏）；好友面板每个好友多给的在线、地点、最后在线和未读数由它的 describe 填。
@@ -463,6 +464,15 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
   const timer = setInterval(() => { void tick(); }, intervalMs);
   timer.unref();
   return () => clearInterval(timer);
+}
+
+/**
+ * PARCEL_FRIENDS（SEN-C-551）：好友开关，不设、空或 0 关，1 开；其它值返回 null，进程拒绝启动。关着时不挂好友接口，
+ * 进房不读好友表，举报理由 offensive_message 也不收（app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
+ */
+export function parcelFriendsFromEnv(env: Record<string, string | undefined>): boolean | null {
+  const raw = env.PARCEL_FRIENDS ?? '';
+  return raw === '1' ? true : raw === '' || raw === '0' ? false : null;
 }
 
 /**

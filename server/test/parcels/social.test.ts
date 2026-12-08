@@ -87,7 +87,7 @@ async function real(opts: { presence_ms?: number } = {}) {
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
-    parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes },
+    parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes }, parcelFriendsOn: true,
     parcelSocialOptions: { timing: { presence_ms: opts.presence_ms ?? 200 } } });
   return listen(app);
 }
@@ -441,11 +441,38 @@ describe('连接：身份、换连接、登出、删号', () => {
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
       parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
-      parcelSocialOptions: { maxConnections: 1 } });
+      parcelFriendsOn: true, parcelSocialOptions: { maxConnections: 1 } });
     const port = await listen(app);
     const ann = await account('Ann'), ben = await account('Ben');
     await social(port, ann.token);
     await expect(open(port, SOCIAL_PATH, ben.token)).rejects.toThrow('HTTP 503');
+  });
+
+  it('好友开关（SEN-C-551）关着：社交连接和私聊接口都是 404，不碰私聊存储；码头照常进', async () => {
+    clock = Date.now();
+    const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
+    const calls: string[] = [];
+    const inner = new MemorySocialStore(async () => true);
+    const watched = new Proxy(inner, { get: (t, k, r) => {
+      const v = Reflect.get(t, k, r);
+      return typeof v === 'function' ? (...args: unknown[]) => { calls.push(String(k)); return v.apply(t, args); } : v;
+    } });
+    app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
+      regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
+      parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
+      parcelSocial: watched });
+    const port = await listen(app);
+    const ann = await account('Ann'), ben = await account('Ben');
+    await expect(open(port, SOCIAL_PATH, ann.token)).rejects.toThrow('HTTP 404');
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).statusCode).toBe(404);
+    expect((await call(ann.token, 'POST', DM_PATHS.read, { with: ben.handle, id: 1 })).statusCode).toBe(404);
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).statusCode).toBe(404);
+    expect((await call(ann.token, 'POST', DM_PATHS.report, { with: ben.handle, reason: 'harassment' })).statusCode).toBe(404);
+    const room = await joinRoom(port, ann);
+    expect(room.json.some(m => m.t === 'roster')).toBe(true);
+    room.ws.close();
+    await until(() => room.closed);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -592,10 +619,17 @@ describe.skipIf(!DSN)('PostgreSQL', () => {
     await expect(pool.query('INSERT INTO parcel_dms (from_id, to_id, body, created_at) VALUES ($1, $2, $3, 0)', [a, b, 'x'.repeat(201)])).rejects.toThrow();
     await friends.request(a!, b!, 0, DEFAULT_FRIEND_LIMITS); await friends.accept(b!, a!, 0, DEFAULT_FRIEND_LIMITS);
     await store.send(a!, b!, 'hi', 1, 'n'); await store.read(b!, a!, 1_000_000); await store.seen(a!, 5);
+    // 前面几轮里先写进去的 'race' 消息属于别的玩家，按设计只隐藏、留到保留期，所以只数和 a 有关的行（V-1889）。
+    const others = (await pool.query("SELECT count(*)::int AS n FROM parcel_dms WHERE body = 'race'")).rows[0].n;
+    const aRows = async () => ({
+      parcel_dms: (await pool.query('SELECT count(*)::int AS n FROM parcel_dms WHERE from_id = $1 OR to_id = $1', [a])).rows[0].n,
+      parcel_dm_reads: (await pool.query('SELECT count(*)::int AS n FROM parcel_dm_reads WHERE player_id = $1 OR peer_id = $1', [a])).rows[0].n,
+      parcel_social_seen: (await pool.query('SELECT count(*)::int AS n FROM parcel_social_seen WHERE player_id = $1', [a])).rows[0].n });
+    expect(await aRows()).toEqual({ parcel_dms: 1, parcel_dm_reads: 1, parcel_social_seen: 1 });
     await deleteAccount(a!);
-    for (const table of ['parcel_dms', 'parcel_dm_reads', 'parcel_social_seen'])
-      expect((await pool.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0].n, table).toBe(0);
+    expect(await aRows()).toEqual({ parcel_dms: 0, parcel_dm_reads: 0, parcel_social_seen: 0 });
+    expect((await pool.query("SELECT count(*)::int AS n FROM parcel_dms WHERE body = 'race'")).rows[0].n).toBe(others);
     await store.seen(a!, 6);   // 删号之后断开连接时再记：没有这个玩家就不写，不报错
-    expect((await pool.query('SELECT count(*)::int AS n FROM parcel_social_seen')).rows[0].n).toBe(0);
+    expect((await aRows()).parcel_social_seen).toBe(0);
   });
 });

@@ -21,10 +21,11 @@ import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
 import { loadParcelOnline, ONLINE_PATH, type ParcelOnlineConfig } from '../../src/parcels/online.js';
 import { MemorySafetyStore, PgSafetyStore, SAFETY_PATHS, type SafetyStore } from '../../src/parcels/safety.js';
-import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, friendLimitsFromEnv, scheduleFriendPurge,
-  type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
+import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv,
+  scheduleFriendPurge, type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
+import { VISIT_PATHS } from '../../src/parcels/visits.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
-import { publicPlayer } from '../../src/p0/online/hub.js';
+import { EMOTES, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 import { newInstallKey } from '../../src/http/auth.js';
 
@@ -38,6 +39,8 @@ const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 let app: FastifyInstance | undefined;
 let safetyStore: MemorySafetyStore;
 let friendStore: MemoryFriendStore;
+/** 房间和接口对好友存储的每一次调用（SEN-C-551：开关关着时一次都不该有）。 */
+let friendCalls: string[] = [];
 const sockets: WebSocket[] = [];
 let clock = Date.now();
 afterEach(async () => {
@@ -94,15 +97,20 @@ const peerOf = (c: Client, name: string): number => {
 };
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { limits?: Partial<FriendLimits>; online?: ParcelOnlineConfig } = {}) {
+async function real(opts: { limits?: Partial<FriendLimits>; online?: ParcelOnlineConfig; friendsOn?: boolean } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
   friendStore = new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b));
+  friendCalls = [];
+  const watched = new Proxy(friendStore, { get(target, key, recv) {
+    const v = Reflect.get(target, key, recv);
+    return typeof v === 'function' ? (...args: unknown[]) => { friendCalls.push(String(key)); return v.apply(target, args); } : v;
+  } });
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: opts.online ?? config,
-    parcelSafety: safetyStore, parcelFriends: friendStore, ...(opts.limits ? { parcelFriendLimits: opts.limits } : {}) });
+    parcelSafety: safetyStore, parcelFriends: watched, parcelFriendsOn: opts.friendsOn ?? true, ...(opts.limits ? { parcelFriendLimits: opts.limits } : {}) });
   return listen(app);
 }
 let network = 0;
@@ -299,6 +307,65 @@ describe('上限', () => {
     for (const [name, bad] of [['PARCEL_FRIENDS_MAX', '0'], ['PARCEL_FRIENDS_MAX', '10001'], ['PARCEL_FRIEND_PENDING_MAX', 'x'],
       ['PARCEL_FRIEND_REQUESTS_PER_DAY', '1.5'], ['PARCEL_FRIEND_REQUESTS_PER_DAY', '-1']])
       expect(friendLimitsFromEnv({ [name!]: bad })).toMatch(new RegExp(name!));
+  });
+});
+
+describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
+  it('不设、空或 0 为关，1 为开；其它值进程拒绝启动', () => {
+    expect(parcelFriendsFromEnv({})).toBe(false);
+    expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: '' })).toBe(false);
+    expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: '0' })).toBe(false);
+    expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: '1' })).toBe(true);
+    for (const bad of ['on', 'true', 'yes', '2', ' 1', '1 ', '01']) expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: bad })).toBeNull();
+  });
+
+  it('关着：6 个好友接口都是 404，进房不读好友表，不收 offensive_message；码头、驿站、拜访、表情、屏蔽和其它举报照常', async () => {
+    const port = await real({ friendsOn: false });
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(404);
+    for (const action of ['request', 'accept', 'decline', 'cancel', 'remove'] as const)
+      expect((await call(ann.token, 'POST', FRIEND_PATHS[action], action === 'request' ? { peer: 1 } : { handle: ben.handle })).statusCode).toBe(404);
+
+    const [a, b] = await inPier(port, ann, ben);
+    const p = await connect(port, cat.token);
+    expect((await join(p, POST)).room).toBe(1);
+    // 表情（C-394）：Ben 收到 Ann 的 heart
+    const send = (c: Client, msg: object) => c.ws.send(JSON.stringify(msg));
+    const joinWithEmotes = async (c: Client) => {
+      const from = c.json.length;
+      send(c, { t: 'join', outpost: PIER, at: [0, 0], emotes: [...EMOTES] });
+      return until(() => c.json.slice(from).find(m => m.t === 'joined'));
+    };
+    const ja = await joinWithEmotes(a!);
+    await joinWithEmotes(b!);
+    await until(() => names(a!).length === 2 || undefined);
+    send(a!, { t: 'emote', epoch: ja.epoch, emote: 'heart' });
+    expect(await until(() => b!.json.find(m => m.t === 'emote'))).toMatchObject({ emote: 'heart' });
+    // 拜访开关接口还在
+    expect((await call(ann.token, 'GET', VISIT_PATHS.settings)).statusCode).toBe(200);
+
+    const benPeer = peerOf(a!, 'Ben');
+    const offensive = await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: benPeer, reason: 'offensive_message' });
+    expect(offensive.statusCode).toBe(400);
+    expect(offensive.json()).toEqual({ ok: false, code: 'SCHEMA' });
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: benPeer, reason: 'harassment' })).json()).toEqual({ ok: true, already: false });
+    expect(safetyStore.reports.map(r => r.reason)).toEqual(['harassment']);
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.block, { peer: benPeer })).json()).toEqual({ ok: true });
+    // 删号也不碰好友存储
+    const del = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'cat@example.com', password: 'correct horse' } });
+    expect(del.json()).toMatchObject({ ok: true, deleted: true });
+    expect(friendCalls).toEqual([]);
+  });
+
+  it('开着：好友接口、进房读好友表和 offensive_message 与原来一样', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    const [a] = await inPier(port, ann, ben);
+    expect(friendCalls).toContain('friendIds');
+    expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(200);
+    expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(a!, 'Ben') })).json()).toEqual({ ok: true, state: 'requested' });
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
+      .toEqual({ ok: true, already: false });
   });
 });
 
