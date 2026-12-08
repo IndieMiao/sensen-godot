@@ -69,6 +69,7 @@ attach_bone = "Chest_M"
 required = false
 default_part = ""
 socket_offset_pos = Vector3(-0.001, 0.0692, -0.2677)
+thumb_from_back = true
 
 [sub_resource type="Resource" id="s10"]
 script = ExtResource("2")
