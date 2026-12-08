@@ -110,9 +110,10 @@ func _render(part_id: String) -> Texture2D:
 	await get_tree().process_frame
 	var texture: Texture2D = null
 	if is_inside_tree():
+		stand_in_effects(node)
 		var box := subject_box(_stage)
 		if box.size.length() > 0.0:
-			var from_back := shows_back(meta.slot)
+			var from_back := shows_back(meta.slot, part_id)
 			_cam.transform = camera_transform(box, from_back)
 			_light.basis = light_basis(from_back)
 			_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -162,38 +163,63 @@ static func worn_basis(rig_skeleton: Skeleton3D, slot_def: AvatarSlotDef) -> Bas
 	return (rest * AvatarAssembler.socket_frame(rig_skeleton, bone, slot_def).basis).orthonormalized()
 
 
-## 取景用的包围盒：合并可见几何，同 DressingCamera.merged_aabb，另外两类按实际位置量（SEN-C-571）：
-## - 带蒙皮、自带骨架的网格（backpack17 这类会动的挂件）按骨架当前姿势蒙皮后量。网格自身的包围盒是建模时的位置，
-##   和骨架摆出来的位置能差近 0.9 m，按它取景，主体就落到画面下方。
-## - 粒子：GPUParticles3D 的 get_aabb() 是空的，纯特效的件（pocketbag2、pocketbag3）因此量出零大小、不出图。
-##   按 particle_box 估；不在发射的、给别的粒子当子发射器的（跟着母粒子走）不计。
+## 取景用的包围盒：合并可见几何，同 DressingCamera.merged_aabb（粒子节点 get_aabb() 为空，照旧只记它所在的点，
+## 带粒子的背饰、帽子取景和改前一样）；只有带蒙皮、自带骨架的网格，骨架摆出来的位置连中心都不在网格自身包围盒里时，
+## 改按蒙皮后的位置量（SEN-C-571：backpack17 网格自身的包围盒是建模时的位置，比骨架摆出来的高近 0.9 m，按它取景
+## 主体就落到画面下方）。两者大致重合的（hairhat37、hairhat38 等）仍用网格自身的包围盒，缩略图和改前一样。
 static func subject_box(root: Node3D) -> AABB:
 	var out := AABB()
 	var found := false
-	var visuals := root.find_children("*", "GeometryInstance3D", true, false)
-	var sub_emitters := {}
-	for node in visuals:
-		if node is GPUParticles3D and not (node as GPUParticles3D).sub_emitter.is_empty():
-			sub_emitters[node.get_node_or_null((node as GPUParticles3D).sub_emitter)] = true
-	for node in visuals:
+	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		var vi := node as GeometryInstance3D
-		if not vi.is_visible_in_tree() or sub_emitters.has(vi):
+		if not vi.is_visible_in_tree():
 			continue
-		if vi is GPUParticles3D and not (vi as GPUParticles3D).emitting:
-			continue
-		var box := AABB()
+		var box := vi.get_global_transform() * vi.get_aabb()
 		if vi is MeshInstance3D and (vi as MeshInstance3D).skin != null:
-			box = skinned_box(vi as MeshInstance3D)
-		elif vi is GPUParticles3D:
-			box = vi.get_global_transform() * particle_box(vi as GPUParticles3D)
-		else:
-			box = vi.get_global_transform() * vi.get_aabb()
+			var posed := skinned_box(vi as MeshInstance3D)
+			if not box.has_point(posed.get_center()):
+				box = posed
 		if found:
 			out = out.merge(box)
 		else:
 			out = box
 			found = true
 	return out
+
+
+## 纯特效的件（pocketbag2、pocketbag3 只有粒子，没有网格）：量不出大小，原来不出图；真按粒子拍，几颗 1～3 cm 的
+## 小粒子散在半米多的范围里，缩成 52 单位也只剩几个点，而且每次随机。这里给每个持续发射的粒子节点放一片它自己
+## 的粒子面片（同一网格、同一材质，单位大小）代替，缩略图拍的就是那个特效图案（小狮子头、泡泡），稳定、居中。
+## 子发射器（跟着母粒子炸开）和一次性的不算；有网格的件不动，返回放了几片。
+static func stand_in_effects(root: Node3D) -> int:
+	var visuals := root.find_children("*", "GeometryInstance3D", true, false)
+	var emitters: Array[GPUParticles3D] = []
+	var sub_emitters := {}
+	for node in visuals:
+		var vi := node as GeometryInstance3D
+		if not vi.is_visible_in_tree():
+			continue
+		if not (vi is GPUParticles3D):
+			return 0
+		var p := vi as GPUParticles3D
+		emitters.append(p)
+		if not p.sub_emitter.is_empty():
+			sub_emitters[p.get_node_or_null(p.sub_emitter)] = true
+	var placed := 0
+	for p in emitters:
+		if sub_emitters.has(p) or p.one_shot or not p.emitting or p.draw_pass_1 == null:
+			continue
+		var sample := MeshInstance3D.new()
+		sample.mesh = p.draw_pass_1
+		sample.material_override = p.material_override
+		sample.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(sample)
+		sample.global_position = p.global_position
+		placed += 1
+	for p in emitters:
+		if placed > 0:
+			p.visible = false
+	return placed
 
 
 ## 蒙皮网格按所绑骨架当前姿势蒙皮后的包围盒（全局坐标）；没有骨架或拿不到顶点时退回网格自身的包围盒。
@@ -233,53 +259,13 @@ static func skinned_box(mi: MeshInstance3D) -> AABB:
 	return out if found else fallback
 
 
-## 粒子可能飞到的范围（粒子节点自身坐标）：发射形状，沿发射方向飞满一个生命周期，加重力位移和粒子大小。
-## 认不出发射形状时退回 visibility_aabb。
-static func particle_box(p: GPUParticles3D) -> AABB:
-	var mat := p.process_material as ParticleProcessMaterial
-	if mat == null:
-		return p.visibility_aabb
-	var box := AABB()
-	match mat.emission_shape:
-		ParticleProcessMaterial.EMISSION_SHAPE_POINT:
-			box = AABB()
-		ParticleProcessMaterial.EMISSION_SHAPE_SPHERE, ParticleProcessMaterial.EMISSION_SHAPE_SPHERE_SURFACE:
-			var r := mat.emission_sphere_radius
-			box = AABB(-Vector3.ONE * r, Vector3.ONE * r * 2.0)
-		ParticleProcessMaterial.EMISSION_SHAPE_BOX:
-			box = AABB(-mat.emission_box_extents, mat.emission_box_extents * 2.0)
-		ParticleProcessMaterial.EMISSION_SHAPE_RING:
-			var axis := mat.emission_ring_axis.normalized()
-			var half := Vector3.ZERO
-			for k in 3:
-				var c := absf(axis[k])
-				half[k] = mat.emission_ring_radius * sqrt(maxf(0.0, 1.0 - c * c)) + mat.emission_ring_height * 0.5 * c
-			box = AABB(-half, half * 2.0)
-		_:
-			return p.visibility_aabb
-	box = AABB(box.position * mat.emission_shape_scale + mat.emission_shape_offset, box.size * mat.emission_shape_scale)
-	var t := p.lifetime
-	var reach := mat.initial_velocity_max * t
-	var dir := mat.direction.normalized() if mat.direction.length() > 0.0 else Vector3.ZERO
-	var travelled := box
-	if reach > 0.0:
-		if mat.spread >= 90.0 or dir == Vector3.ZERO:
-			travelled = travelled.grow(reach)
-		else:
-			var tip := AABB(box.position + dir * reach, box.size)
-			travelled = travelled.merge(tip.grow(reach * sin(deg_to_rad(mat.spread))))
-	var fall := mat.gravity * (0.5 * t * t)
-	if fall.length() > 0.0:
-		travelled = travelled.merge(AABB(travelled.position + fall, travelled.size))
-	var quad := p.draw_pass_1 as QuadMesh
-	var size := maxf(quad.size.x, quad.size.y) if quad else 1.0
-	return travelled.grow(size * mat.scale_max * 0.5)
-
-
-## 该槽位的部件是否从身后取景。按槽位表里的挂点设定判断，不按部件名。
-func shows_back(slot: StringName) -> bool:
+## 该部件是否从身后取景。按槽位表判断：整个槽位挂在背后（thumb_from_back），或槽位里点名的个别件包身挂在背后
+## （thumb_back_parts，SEN-C-571：Sling 的 messengerbag18 系列）。
+func shows_back(slot: StringName, part_id := "") -> bool:
 	var slot_def := slot_table.slot(slot) if slot_table else null
-	return slot_def != null and slot_def.thumb_from_back
+	if slot_def == null:
+		return false
+	return slot_def.thumb_from_back or (not part_id.is_empty() and slot_def.thumb_back_parts.has(part_id))
 
 
 ## 平视取景。角色零旋转时面朝 +Z（与换装房相机同侧），所以默认相机放在 +Z 朝 -Z 拍；

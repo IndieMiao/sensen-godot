@@ -22,3 +22,7 @@ extends Resource
 ## 部件挂在角色背后、朝外的一面冲着 -Z（角色零旋转时面朝 +Z）。缩略图据此从身后取景，
 ## 看到的和试穿后把人物转到背面时一致；从正面拍只能拍到贴背的背带面，左右也是反的。
 @export var thumb_from_back: bool = false
+
+## 槽位整体不从身后取景，但这几件穿上后包身挂在背后（部件 ID）：从正面只看得到一根背带，缩略图拍到的是贴背那面。
+## 这几件单独从身后取景（SEN-C-571：Sling 的 messengerbag18 系列，逐件核对见 tools/dev/bag_orientation_sheet.tscn）。
+@export var thumb_back_parts: PackedStringArray = []

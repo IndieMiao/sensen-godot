@@ -53,6 +53,7 @@ attach_bone = "Chest_M"
 required = false
 default_part = ""
 bone_axes = true
+thumb_back_parts = PackedStringArray("messengerbag18", "messengerbag18_1", "messengerbag18_2", "messengerbag18_3")
 
 [sub_resource type="Resource" id="s08"]
 script = ExtResource("2")

@@ -2,7 +2,8 @@ extends GdUnitTestSuite
 ## 缩略图取景方向（SEN-C-570）：挂在背后的部件从身后拍，其它部件仍从正面拍。
 ## 哪些槽位挂在背后是逐件穿上量出来的（tools/dev/bag_orientation_sheet.tscn）：Backpack 71 件里 69 件中心在胸骨后方，
 ## 另 2 件是剑和光环；Shoulder 挂在身侧、Waist 在腰前、Sling 大多在胸前，都保持正面取景。
-## SEN-C-571：部件按穿上后的朝向摆上台（骨骼挂点的件不再拍成侧面），身后取景时灯随相机转，取景按蒙皮和粒子的实际位置。
+## SEN-C-571：部件按穿上后的朝向摆上台（骨骼挂点的件不再拍成侧面），身后取景时灯随相机转；蒙皮件按骨架摆出的位置取景，
+## 纯特效件换粒子面片来拍；Sling 的 messengerbag18 系列包身挂在背后，单独从身后拍。
 
 const BOX := AABB(Vector3(-0.2, 0.9, -0.35), Vector3(0.4, 0.5, 0.2))
 
@@ -195,42 +196,82 @@ func test_skinned_parts_are_framed_where_their_skeleton_puts_them() -> void:
 	assert_vector(box.size).is_equal_approx(Vector3(1.0, 1.0, 0.0), Vector3.ONE * 1e-5)
 
 
-func _particles(radius: float, speed: float) -> GPUParticles3D:
+func test_skinned_parts_that_sit_in_their_own_box_keep_the_old_frame() -> void:
+	## hairhat37、hairhat38 这类自带骨架的帽子，蒙皮后和网格自身的包围盒大致重合：照旧按网格自身的包围盒取景，缩略图不变。
+	var part := _skinned_part()
+	var skel := part.get_child(0) as Skeleton3D
+	skel.set_bone_rest(0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.1, 0.0)))
+	skel.reset_bone_poses()
+	add_child(part)
+	assert_bool(PartThumbnailer.subject_box(part).is_equal_approx(DressingCamera.merged_aabb(part))).is_true()
+
+
+func _particles(material: Material = null) -> GPUParticles3D:
 	var p := GPUParticles3D.new()
-	var mat := ParticleProcessMaterial.new()
-	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
-	mat.emission_ring_axis = Vector3(0, 0, 1)
-	mat.emission_ring_radius = radius
-	mat.emission_ring_inner_radius = radius
-	mat.emission_ring_height = 0.0
-	mat.direction = Vector3(0, 0, 1)
-	mat.spread = 0.0
-	mat.initial_velocity_min = speed
-	mat.initial_velocity_max = speed
-	mat.gravity = Vector3.ZERO
-	mat.scale_min = 0.02
-	mat.scale_max = 0.02
-	p.process_material = mat
-	p.draw_pass_1 = QuadMesh.new()
+	p.process_material = ParticleProcessMaterial.new()
+	var quad := QuadMesh.new()
+	quad.material = material
+	p.draw_pass_1 = quad
 	p.lifetime = 2.0
 	return p
 
 
-func test_effect_only_parts_get_a_frame_from_their_emitters() -> void:
-	## pocketbag2/3 只有粒子：get_aabb() 为空，原来量出零大小、不出图。按发射环和飞行距离估。
+func test_effect_only_parts_stand_in_one_particle_quad_per_emitter() -> void:
+	## pocketbag2/3 只有粒子：get_aabb() 为空，原来量出零大小、不出图。每个持续发射的粒子节点换一片它自己的面片来拍。
 	var root: Node3D = auto_free(Node3D.new())
-	var main := _particles(0.35, 0.5)
+	var look := StandardMaterial3D.new()
+	var main := _particles(look)
+	main.position = Vector3(0.0, 0.8, 0.0)
 	root.add_child(main)
-	var burst := _particles(5.0, 5.0)   # 子发射器：跟着母粒子走，不计
+	var burst := _particles()   # 子发射器：跟着母粒子炸开，不算
 	burst.name = "Burst"
 	root.add_child(burst)
 	main.sub_emitter = main.get_path_to(burst)
-	var idle := _particles(5.0, 5.0)    # 不在发射：画面上没有它
+	var once := _particles()    # 一次性的：加载时炸一下就没了
+	once.one_shot = true
+	root.add_child(once)
+	var idle := _particles()    # 不在发射：画面上没有它
 	idle.emitting = false
 	root.add_child(idle)
 	add_child(root)
-	assert_float(DressingCamera.merged_aabb(root).size.length()).is_equal(0.0)
+	assert_float(DressingCamera.merged_aabb(root).get_volume()).is_equal(0.0)   # 只量到粒子节点所在的几个点
+	assert_int(PartThumbnailer.stand_in_effects(root)).is_equal(1)
+	for p in [main, burst, once, idle]:
+		assert_bool(p.visible).is_false()
+	var samples := root.find_children("*", "MeshInstance3D", false, false)
+	assert_int(samples.size()).is_equal(1)
+	var sample := samples[0] as MeshInstance3D
+	assert_object(sample.mesh).is_same(main.draw_pass_1)
+	assert_object(sample.mesh.surface_get_material(0)).is_same(look)
+	assert_vector(sample.global_position).is_equal_approx(main.global_position, Vector3.ONE * 1e-5)
 	var box := PartThumbnailer.subject_box(root)
-	var grow := 0.01
-	assert_vector(box.position).is_equal_approx(Vector3(-0.35 - grow, -0.35 - grow, -grow), Vector3.ONE * 1e-4)
-	assert_vector(box.size).is_equal_approx(Vector3(0.7 + 2 * grow, 0.7 + 2 * grow, 1.0 + 2 * grow), Vector3.ONE * 1e-4)
+	assert_vector(box.get_center()).is_equal_approx(Vector3(0.0, 0.8, 0.0), Vector3.ONE * 1e-5)
+	assert_vector(box.size).is_equal_approx(Vector3(1.0, 1.0, 0.0), Vector3.ONE * 1e-5)
+
+
+func test_parts_with_geometry_keep_their_particles() -> void:
+	## 有网格的件（带粒子的背饰、帽子）不换：取景和改前一样，粒子照旧。
+	var root: Node3D = auto_free(Node3D.new())
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	root.add_child(mesh)
+	var p := _particles()
+	p.position = Vector3(0.0, 2.0, 0.0)
+	root.add_child(p)
+	add_child(root)
+	var before := DressingCamera.merged_aabb(root)
+	assert_int(PartThumbnailer.stand_in_effects(root)).is_equal(0)
+	assert_bool(p.visible).is_true()
+	assert_bool(PartThumbnailer.subject_box(root).is_equal_approx(before)).is_true()
+
+
+func test_back_worn_parts_can_be_named_in_a_front_slot() -> void:
+	## Sling 大多挂在胸前，但 messengerbag18 系列包身挂在后腰，从正面只看到一根背带：这几件单独从身后拍。
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	for id in ["messengerbag18", "messengerbag18_1", "messengerbag18_2", "messengerbag18_3"]:
+		assert_bool(thumber.shows_back(&"messengerBag", id)).override_failure_message(id).is_true()
+	assert_bool(thumber.shows_back(&"messengerBag", "messengerbag17")).is_false()
+	assert_bool(thumber.shows_back(&"messengerBag")).is_false()
+	# 别的槽位不受这张名单影响。
+	assert_bool(thumber.shows_back(&"shoulderBag", "messengerbag18")).is_false()
+	assert_bool(thumber.shows_back(&"backpack", "backpack1")).is_true()

@@ -124,7 +124,7 @@ func _run() -> void:
 				var dz := center.z - chest_z
 				side = "middle" if absf(dz) < MIDDLE_DZ else ("back" if dz < 0.0 else "front")
 			counts[side] += 1
-			var thumb_side := "back" if thumber.shows_back(StringName(slot)) else "front"
+			var thumb_side := "back" if thumber.shows_back(StringName(slot), id) else "front"
 			csv.append("%s,%s,%s,%s,%.3f,%.3f,%.3f,%.3f,%s,%s" % [slot, id, meta.attach, meta.pack,
 				center.x, center.y, center.z, center.z - chest_z, side, thumb_side])
 			var views: Array[Image] = []
