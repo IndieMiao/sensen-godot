@@ -36,6 +36,7 @@ import { loadStarterZones } from '../src/parcels/starter_zone.js';
 import { loadParcelOnline } from '../src/parcels/online.js';
 import { loadParcelDatasets, ParcelGeometrySource } from '../src/parcels/geometry.js';
 import { loadYardRecipe } from '../src/parcels/yard.js';
+import { WardrobeCatalog } from '../src/parcels/wardrobe.js';
 import { googleIdJwksFetcher } from '../src/accounts/google_token.js';
 import { CachedJwks } from '../src/accounts/firebase_token.js';
 import type { Mailer } from '../src/accounts/mailer.js';
@@ -83,7 +84,9 @@ const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
   pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
-  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe },
+  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe,
+    // SEN-C-507: owned parts and outfit saving, as on the real server.
+    wardrobe: WardrobeCatalog.load(path.resolve(CONTENT_DIR, '../../avatar')) },
 });
 app.addHook('onResponse', async (req, reply) => { console.log(`QA_REQ ${req.method} ${req.url.split('?')[0]} ${reply.statusCode}`); });
 await app.listen({ port: Number(process.env.PORT ?? 3975), host: '127.0.0.1' });

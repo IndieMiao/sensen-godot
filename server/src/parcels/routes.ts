@@ -21,6 +21,7 @@ import { settleBoard } from './requests.js';
 import { communityOf, isNewerDataset, type ParcelRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelStore } from './store.js';
+import { partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
 
 export interface ParcelRouteDeps {
   store: ParcelStore;
@@ -48,6 +49,11 @@ export interface ParcelRouteDeps {
    * 院子杂物，进农场时存进存档、放建筑、开垦和清杂物按它；客户端报的 yard 只核格式、不再采用。
    */
   yardRecipe?: YardRecipe;
+  /**
+   * SEN-C-507：玩家能穿的部件（wardrobe.ts，assets/avatar）。正式服务（index.ts）总是传：查询拥有、保存穿搭要它，注册时按它核对
+   * 规则里的在售清单（不对就抛错）。不传时查询接口 404 WARDROBE_UNAVAILABLE、save_outfit 命令被拒；买部件只看规则，照常。
+   */
+  wardrobe?: WardrobeCatalog;
 }
 
 /** 投竿种子的默认来源（C-241）：node:crypto 的随机整数，0 到 2^32-1。 */
@@ -113,6 +119,7 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
   const analytics = deps.analytics ?? NO_ANALYTICS;
   const castSeed = deps.castSeed ?? randomCastSeed;
   if (deps.geometry && !deps.yardRecipe) throw new Error('parcel routes: geometry needs yardRecipe (C-354)');
+  deps.wardrobe?.check(deps.rules.wardrobe);
   const parcelView = (p: OwnedParcel) => ({
     community_id: p.community_id, layer: p.layer, parcel_id: p.parcel_id, dataset_version: p.dataset_version,
     center: [p.center.lng, p.center.lat], claimed_at: p.claimed_at, farm_version: p.farm_version, farm: farmView(deps.rules, p, now()),
@@ -369,7 +376,8 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       if (geo && (geometry ? parcel.dataset_version !== geometry.dataset_version || parcel.parcel_id !== geometry.parcel_id
         : geo.covers(parcel.dataset_version))) return { ok: false, index: 0, code: 'PARCEL_CHANGED' };
       return applyFarmCommands(deps.rules, farm, commands, at, { parcel_id: parcel.parcel_id, cast_seed: castSeed, pizza_seed: castSeed, claimed_at: parcel.claimed_at,
-        geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false });
+        geometry, ...(geometry ? { yard: planYard(geometry, deps.yardRecipe!) } : {}), retired: geo?.retired(parcel.dataset_version) ?? false,
+        ...(deps.wardrobe ? { wardrobe: deps.wardrobe } : {}) });
     }, at);
     if (out.kind !== 'no_parcel')
       for (const e of farmCommandEvents(deps.rules, commands, out, out.parcel.community_id)) analytics.track(e.event, p.user_id, e.props, { time: at });
@@ -380,6 +388,20 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       case 'version_conflict': return reply.code(409).send({ code: 'VERSION_CONFLICT', parcel: parcelView(out.parcel), server_time: at });
       default: return reply.code(404).send({ code: 'NO_PARCEL', server_time: at });
     }
+  });
+
+  /**
+   * SEN-C-507 装扮部件：拥有哪些（内置的默认拥有，加上用金币买过的）、在售清单（单价、是否已拥有）、地块金币余额和服务端存的穿搭。
+   * 没有地块的玩家只拥有内置部件，coins、outfit、farm_version 为 null。购买和保存穿搭走地块命令（buy / save_outfit）。
+   */
+  app.get('/v1/parcels/mine/wardrobe', { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await auth(req);
+    if (!p) return reply.code(401).send({ code: 'UNAUTHENTICATED' });
+    if (!deps.wardrobe) return reply.code(404).send({ code: 'WARDROBE_UNAVAILABLE', server_time: now() });
+    const mine = await deps.store.mine(p.id);
+    const farm = mine ? withEconomy(mine.farm) : null;
+    return reply.send({ ...wardrobeView(deps.wardrobe, deps.rules.wardrobe, partsBoughtOf(farm?.parts_bought)),
+      coins: farm?.coins ?? null, outfit: farm?.outfit ?? null, farm_version: mine?.farm_version ?? null, server_time: now() });
   });
 
   /** 放弃并重选：只在测试配置开放；正式配置一律 403，地块不动。 */

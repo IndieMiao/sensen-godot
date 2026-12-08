@@ -17,6 +17,7 @@
  * 北滩披萨店（SEN-C-437，方案 docs/plans/C-434.md，数值按所有者 SEN-Q-697）：召唤体力、订单生成、判分、档位和奖励（见 pizza.ts）。
  * 资源自动刷新（C-307，数值照 SEN-C-306，所有者 SEN-Q-468）：每 8 小时刷杂草、草丛、树苗、石头和树枝，树分段长大、撒种，
  * 草丛蔓延，空耕地 72 小时退回（见 regrow.ts）。
+ * 装扮部件（SEN-C-507，规则 SEN-C-497#4）：在售部件和单价（wardrobe.prices，见 wardrobe.ts）。
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
@@ -30,6 +31,7 @@ import { parseFishingRules, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
 import { parseRegrowRules, type RegrowRules } from './regrow.js';
 import { parsePizzaRules, type PizzaRules } from './pizza.js';
+import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -184,6 +186,8 @@ export interface ParcelRules {
   regrow?: RegrowRules;
   /** SEN-C-437 北滩披萨店（见 pizza.ts）；没有这一项等于没有披萨店。 */
   pizza?: PizzaRules;
+  /** SEN-C-507 装扮部件在售清单和单价（见 wardrobe.ts）；没有这一项等于什么都不卖，内置部件照样默认拥有。 */
+  wardrobe?: WardrobeRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -255,6 +259,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseMapMini(r, fail);
   parseRegrowRules(r, fail);
   parsePizzaRules(r, fail);
+  parseWardrobeRules(r, fail);
   return r;
 }
 
