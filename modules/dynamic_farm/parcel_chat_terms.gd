@@ -32,7 +32,8 @@ func _init(p_api: RefCounted = null, p_toast: ToastLayer = null) -> void:
 func ensure(layer: Control) -> bool:
 	if agreed_version > 0: return true
 	if _waiting:   # already asking (a second tap on the entry): the first answer is this one's too
-		while _waiting: await layer.get_tree().process_frame
+		var tree := Engine.get_main_loop() as SceneTree   # the layer may have left the tree meanwhile
+		while _waiting: await tree.process_frame
 		return agreed_version > 0
 	_waiting = true
 	var ok := await _ask(layer)
@@ -63,6 +64,7 @@ func _ask(layer: Control) -> bool:
 		var r: Dictionary = await api.agree(version)
 		if not is_instance_valid(card): return false
 		card.busy = false
+		if not card.is_inside_tree() and str(r.result) != "agreed": break   # taken away meanwhile: nobody can answer it again
 		match str(r.result):
 			"agreed":
 				agreed_version = version

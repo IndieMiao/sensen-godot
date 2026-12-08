@@ -8,7 +8,9 @@ extends Control
 ## `Continue` — and `Not now`. A tap on the scrim is `Not now`.
 ## answered(true) on Continue, answered(false) on Not now / the scrim; link_pressed on the link. It sends nothing itself:
 ## ParcelChatTerms posts the agreement and keeps the card up (busy) till the server answers.
-## Player-facing copy is a draft until PM settles it (SEN-C-45).
+## Copy settled by PM (SEN-C-45, C-526#15). English whatever the game's language, as the dynamic farm's other pages:
+## the card and all under it never auto-translate, and the consent row's own tr() is off too (the zh_CN table has
+## `Continue`, which showed `继续` on the key; C-526 V-1856).
 
 signal answered(agreed: bool)
 signal link_pressed
@@ -40,6 +42,7 @@ var _closed := false
 func _init(updated := false, has_link := false) -> void:
 	name = "ChatTermsCard"
 	theme = UiKit.theme()
+	auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED   # inherited by every label and key below
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var scrim := ColorRect.new()
@@ -75,6 +78,8 @@ func _init(updated := false, has_link := false) -> void:
 	col.add_child(rule)
 	consent = UiCheckbox.new(AGREE, [LINK] if has_link else [])
 	consent.name = "Consent"
+	consent.set_message_translation(false)   # UiCheckbox writes its line through tr(): written again untranslated
+	consent._write()
 	consent.toggled.connect(func(_on: bool): _refresh())
 	consent.link_pressed.connect(func(_i: int): if not busy: link_pressed.emit())
 	col.add_child(consent)

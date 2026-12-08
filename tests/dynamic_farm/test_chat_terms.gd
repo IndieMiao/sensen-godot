@@ -9,11 +9,13 @@ extends SceneTree
 ##   TERMS_OUTDATED keeps the card, retitled and unticked, and the next Continue posts the new version;
 ## - a failed post keeps the card and its tick with `Didn't go through · try again`; an unread status shows the same and
 ##   opens nothing; refused() (a send refused with TERMS_REQUIRED) makes the next ensure ask the server again;
+## - under the game's Chinese every word on the card stays English (V-1856: the key had shown `继续`);
 ## - the link: shown only with an https page, opening that page; the card taken away while up answers Not now;
 ## - ParcelChatTermsApi's requests and its reading of the answers.
 ## Loaded at run time: they use autoloads (Localization), which a preload here would compile before.
 var Terms: GDScript
 var Api: GDScript
+var Card: GDScript
 
 var checks := 0
 var failures := 0
@@ -62,6 +64,7 @@ func start(gate: RefCounted, layer: Control) -> Array:
 func _run() -> void:
 	Terms = load("res://modules/dynamic_farm/parcel_chat_terms.gd")
 	Api = load("res://modules/dynamic_farm/parcel_chat_terms_api.gd")
+	Card = load("res://scenes/dynamic_farm/chat_terms_card.gd")
 	var layer := Control.new()
 	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(layer)
@@ -204,6 +207,60 @@ func _run() -> void:
 	verify(gate.card.consent.links.is_empty() and gate.page == "", "no https page: no link")
 	gate.card.cancel.pressed.emit()
 	await frames(3)
+
+	# ---- taken away while posting, and the post fails: ensure answers false, and the next ensure asks again (V-1849 ①)
+	sent.clear()
+	status_answer = status(1, false)
+	agree_answers = [{"ok": false, "json": {}}]
+	gate = Terms.new(api(), toast)
+	r = start(gate, layer)
+	await frames(4)
+	card = gate.card
+	card.consent.checked = true
+	card.consent.toggled.emit(true)
+	card.go.pressed.emit()
+	layer.remove_child(card)   # the layer's page closed while the post was on its way
+	await frames(4)
+	verify(r == [false], "taken away while posting and the post failed: false, not stuck")
+	r = start(gate, layer)
+	await frames(4)
+	verify(gate.card != null and gate.card.get_parent() == layer, "the next ensure asks again (not stuck behind the first)")
+	gate.card.cancel.pressed.emit()
+	await frames(3)
+
+	# ---- English under the game's Chinese (C-526 V-1856: the zh_CN table has `Continue`, the key showed `继续`)
+	var zh := Translation.new()
+	zh.locale = "zh_CN"
+	for src in ["Before you chat", "We've updated our terms", "Continue", "Agree to continue", "Not now", "Terms of Service",
+			"I agree to the Terms of Service", Card.RULE]:
+		zh.add_message(src, "中文" + str(src.length()))
+	TranslationServer.add_translation(zh)
+	var was_locale := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	await frames(1)
+	var outside := Button.new()
+	outside.text = "Continue"
+	root.add_child(outside)
+	verify(String(outside.atr(outside.text)) != "Continue", "zh_CN: an ordinary key elsewhere is translated (the check is live)")
+	for updated in [false, true]:
+		card = Card.new(updated, true)
+		layer.add_child(card)
+		card.consent.checked = true
+		card.consent.toggled.emit(true)
+		await frames(1)
+		var shown := {}
+		for n in card.find_children("*", "", true, false):
+			if (n is Label or n is Button) and str(n.text) != "": shown[str(n.atr(n.text))] = str(n.text)
+		verify(shown.keys().all(func(k): return k == shown[k]), "zh_CN: every label and key draws its English text: " + JSON.stringify(shown))
+		verify(card.go.text == "Continue" and shown.has("Continue"), "zh_CN: the ticked key reads Continue")
+		verify(shown.has("Before you chat" if not updated else "We've updated our terms") and shown.has("Not now"), "zh_CN: title and Not now in English")
+		verify(card.consent.line.get_parsed_text() == "I agree to the Terms of Service", "zh_CN: the consent row in English, its link found")
+		verify(shown.has(Card.RULE), "zh_CN: the rule line in English")
+		card.queue_free()
+		await frames(1)
+	outside.queue_free()
+	TranslationServer.set_locale(was_locale)
+	TranslationServer.remove_translation(zh)
 
 	# ---- the API's reading of answers
 	var a: RefCounted = Api.new()
