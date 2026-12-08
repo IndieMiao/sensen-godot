@@ -13,7 +13,7 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 好友、私聊和房间聊天（需求 SEN-C-513，方案 `docs/plans/C-514.md` 第 4.1 节）的改动由 SEN-C-527 写入：新加“Friends and private messages／好友和私聊”“Room chat／房间聊天”“Keeping chat safe／聊天安全”三段；“Your account／你的账号”加同意条款一条；“Blocking and reporting／屏蔽和举报”改举报带原文；以及其他玩家能看到、怎么用、保留多久、删除账号、儿童五处。同时新写了使用条款 `docs/legal/dynamic-farm-terms.md`。
 
 - 依据：服务端卡 SEN-C-521（聊天安全）、SEN-C-522（好友）、SEN-C-523（社交连接和私聊）、SEN-C-529（房间频道），客户端卡 SEN-C-526（同意条款）、SEN-C-531（年龄页），写本文件时都还没合并，正文按 C-514 方案和各卡卡面写。各卡合并后按下面对照表逐行核对，有出入就改本文件。
-- 保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写（D1～D4）。**写本文件时 SEN-Q-835 还没答**；结论和推荐不同时改的句子见下面“随 SEN-Q-835 改的句子”。
+- 保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写（D1～D4）。所有者已在 SEN-Q-835 选“9 条都按推荐”（SEN-C-515#70），没有选退路；下表留作以后改口径时的索引。
 - 分两批上线（C-514 第六节）：第一批好友和私聊，第二批房间聊天和年龄页。正文按两批都上线后的样子写。第一批上线时重新发布的页面，删去下面“第二批才有的句子”；第二批上线前再按全文发布一次。两批一起上线就不用删。好友、私聊上线前，要先按本文件重新发布页面。
 
 ### 随 SEN-Q-835 改的句子
@@ -22,7 +22,7 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 |---|---|---|
 | D1 好友看到你在哪 | 好友看得到在不在线、所在地点（码头、Washington Square、自己的农场、在拜访）、最后在线时间；陌生人看不到；没有开关 | “What other players see”第二段的 “and, while you're online, where you are in the game: …” 删掉，只写在不在线和最后在线时间；“Friends and private messages” 第四条的 “and where you are in the game” 同删；中文对应两处同改 |
 | D2 私聊保留期 | 30 天 | 改 “Friends and private messages” 和 “How long we keep it” 里的 30（中文两处同改），使用条款第 8 节同改 |
-| D3 自动禁言 | 24 小时内 3 个不同的人举报，自动禁言 24 小时，之后有人复核 | 删 “Keeping chat safe” 的 “If several different players report someone …” 一条（中文“24 小时内有几位不同的玩家……”一条），使用条款第 7 节同删 |
+| D3 自动禁言 | 24 小时内 3 个不同的人举报，自动禁言 24 小时，之后有人复核 | 删 “Keeping chat safe” 的 “If 3 different players report someone …” 一条（中文“24 小时内有 3 位不同的玩家……”一条），使用条款第 7 节同删 |
 | D4 年龄 | 第一批不加年龄门，维持“不适合 13 岁以下”；第二批上线前加首次打开年龄页，满 14 岁才能聊天 | 第一批就加年龄页时，“Children”第二段改成第一批就发布（从“第二批才有的句子”里拿掉）；所有者定别的年龄时改 14 |
 
 ### 第二批才有的句子
@@ -102,7 +102,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - Before a private message or room chat message is sent, we check it automatically. A message with words on our block list, a link, an email address or a long number isn't sent, and we don't store it.
 - We count how fast you send messages, in memory only, to stop spam.
 - If you're muted, we store that you're muted, until when and why.
-- If several different players report someone for harassment or offensive messages within 24 hours, that player is muted for 24 hours, and a person reviews the reports.
+- If 3 different players report someone for harassment or inappropriate messages within 24 hours, that player is automatically muted for 24 hours, and we then review it.
 
 **Blocking and reporting**
 
@@ -183,7 +183,7 @@ Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. 
 
 Gensen isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
 
-When you first open Gensen, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year.
+When you first open Gensen, or first open it after an update, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year.
 
 ## Contact us
 
@@ -250,7 +250,7 @@ When we change this policy, we update it here and change the date above.
 - 私聊和房间聊天的消息发出前，我们会自动检查。含屏蔽词、链接、邮箱地址或长串数字的消息不会发出，我们也不保存它。
 - 我们只在内存里统计你发消息的速度，用来防止刷屏。
 - 你被禁言时，我们保存你被禁言、到什么时候、原因。
-- 24 小时内有几位不同的玩家以骚扰或不当消息举报同一位玩家，这位玩家会被禁言 24 小时，并由人复核这些举报。
+- 24 小时内有 3 位不同的玩家因骚扰或不当消息举报同一位玩家，该玩家会被自动禁言 24 小时，之后由我们复核。
 
 **屏蔽和举报**
 
@@ -331,7 +331,7 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
 
-你第一次打开 Gensen 时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。
+你第一次打开 Gensen，或更新后第一次打开时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。
 
 ## 联系我们
 
@@ -408,8 +408,8 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 - 拜访和表情（SEN-C-395）：“We don't keep a record of whose farms you visit”说的是拜访本身不留记录。在农场房间里举报时，举报记录的地点是这个农场的房间编号（含地块编号），这已在“Blocking and reporting”的“the place”里写明，不另写。
 - 拜访和表情（SEN-C-395）：Play 审核说明（`docs/legal/play-review-access.md`）还是单人流程，审核员要看拜访得有两个账号，按 SEN-C-305 第 4.4 节在拜访上线那一版的审核说明里一起改，不在本卡。
 - 多人（SEN-C-331）：举报怎么处理（重置昵称、停用账号）还没有工具，由所有者执行（SEN-C-299#9 第 2 题），政策只写“查看举报，保护玩家”，不承诺具体处理方式。
-- 好友和聊天（SEN-C-527）：保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写，写本文件时还没答；结论不同就按开头“随 SEN-Q-835 改的句子”改，使用条款同步改。
-- 好友和聊天（SEN-C-527）：自动禁言写了“a person reviews the reports”。现在举报没有人值班，靠所有者导出看（C-330“没做的”）；上线后举报多了，要另定谁来复核。
+- 好友和聊天（SEN-C-527）：保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写，所有者已选“9 条都按推荐”（SEN-C-515#70）。自动禁言、条款第 1 节、年龄页三处措辞按 PM 定稿（SEN-C-527#13）改过。以后改口径时按开头“随 SEN-Q-835 改的句子”改，使用条款同步改。
+- 好友和聊天（SEN-C-527）：自动禁言写了“we then review it”。现在举报没有人值班，靠所有者导出看（C-330“没做的”）；上线后举报多了，要另定谁来复核。
 - 好友和聊天（SEN-C-527）：同一人对同一对象 24 小时只能举报一次（SEN-C-330）。同一个人先在房间聊天、再在私聊里骚扰时，第二次举报存不下新的原文（C-514 审核建议 2，交给 SEN-C-521）。正文只写“最多 5 条”，不受影响。
 - 好友和聊天（SEN-C-527）：删好友后私聊对两人都隐藏、保留到 30 天，写在“How long we keep it”；“What other players see”只写了屏蔽后隐藏，删好友在对方看来和屏蔽一样（设计稿 SEN-C-515 图 5），不另写。
 - 好友和聊天（SEN-C-527）：Play 数据安全表单的改法在 `docs/legal/dynamic-farm-play-data-safety.md` 第 8 节；分级问卷（IARC）的现行回答仓库里没有记录，改答按 C-514 第 4.3 节，合并后另开待办，所有者本人确认后提交。

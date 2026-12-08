@@ -8,7 +8,7 @@ SEN-C-527。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 - 参照 P0 主农场包：首次打开的同意行 `I agree to the Terms of Service and Privacy Policy` 和零容忍那一句 `Gensen is an online game with other players. We have zero tolerance for objectionable content or abusive behavior.`（`scenes/p0/account/p0_acc_age.gd`）。下面第 4 节第一句沿用这句话。P0 的条款页 `https://gensen.app/terms` 的正文不在仓库里（`modules/p0/p0_legal.gd` 只有地址，`TERMS_LIVE = false`），本卡没有看到，所以这份是新写的，没有逐句照搬。
 - 规则和处理办法按方案 C-514 第 2.4 节（过滤、限流、举报带原文、禁言）和拆卡 SEN-C-521（聊天安全底座）。
-- 自动禁言、年龄、在线状态按 SEN-Q-835 的推荐写（D3、D4、D1）。**写本文件时 SEN-Q-835 还没答**；结论和推荐不同时，按下面“随 SEN-Q-835 改的句子”改。
+- 自动禁言、年龄、在线状态按 SEN-Q-835 的推荐写（D3、D4、D1）。所有者已在 SEN-Q-835 选“9 条都按推荐”（SEN-C-515#70）；下面“随 SEN-Q-835 改的句子”留作以后改口径时的索引。第 1 节、第 7 节自动禁言的措辞按 PM 定稿（SEN-C-527#13）。
 - 不能交易：所有者 SEN-C-513 第 1 题（C-513#3 按默认）“只放开文字聊天，交易仍不做”。
 
 ## 页面托管方案
@@ -30,7 +30,7 @@ SEN-C-527。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 | 拍板点 | 推荐（本文件按这个写） | 选了退路时怎么改 |
 |---|---|---|
-| D3 自动禁言 | 24 小时内 3 个不同的人以骚扰或不当消息举报同一个人，自动禁言 24 小时，之后有人复核 | 删掉第 7 节 “If several different players report you …” 那一句（中文“24 小时内有几位不同的玩家……”那一句） |
+| D3 自动禁言 | 24 小时内 3 个不同的人以骚扰或不当消息举报同一个人，自动禁言 24 小时，之后有人复核 | 删掉第 7 节 “If 3 different players report someone …” 那一句（中文“24 小时内有 3 位不同的玩家……”那一句） |
 | D4 年龄 | 第一批不加年龄门，维持 13 岁以上；第二批公共频道上线前加首次打开年龄页，满 14 岁才能聊天 | 第一批就加年龄页时，第 2 节不用改（写的是“应用会告诉你”）；如果所有者改成别的年龄，改第 2 节的 13 和隐私政策“Children” |
 | D2 私聊保留期 | 30 天 | 改第 8 节末句的 30（中文同改），和隐私政策一起改 |
 | D1 在线状态 | 好友能看到在不在线和所在地点 | 条款不涉及；只改隐私政策 |
@@ -45,7 +45,7 @@ These terms cover the Gensen app and its game service. "We" means Gensen, its ma
 
 ## 1. Agreeing to these terms
 
-By using Gensen, you agree to these terms and to our Privacy Policy (https://gensen.app/privacy-dynamic-farm). Before you first add friends or chat, we ask you to agree to these terms in the app. If you don't agree, don't use chat or friends.
+By using chat or friends in Gensen, you agree to these terms. Before you first add friends or chat, we ask you to agree to these terms in the app.
 
 ## 2. Who can use Gensen
 
@@ -95,7 +95,7 @@ Depending on what happened, we may:
 - change your nickname
 - suspend or close your account
 
-If several different players report you for harassment or offensive messages within 24 hours, you may be muted automatically for 24 hours. A person then reviews the reports.
+If 3 different players report someone for harassment or inappropriate messages within 24 hours, that player is automatically muted for 24 hours, and we then review it.
 
 We may act without warning when someone could get hurt or the law requires it. If you think we got it wrong, email us (see "Contact us").
 
@@ -129,7 +129,7 @@ To ask about these terms or a decision we made about your account, email shaojie
 
 ## 1. 同意本条款
 
-使用 Gensen，即表示你同意本条款和我们的隐私政策（https://gensen.app/privacy-dynamic-farm）。你第一次加好友或聊天前，我们会在 App 里请你同意本条款。不同意的话，请不要使用聊天和好友功能。
+在 Gensen 里使用聊天或好友功能，即表示你同意本条款。你第一次加好友或聊天前，我们会在 App 里请你同意本条款。
 
 ## 2. 谁可以使用
 
@@ -179,7 +179,7 @@ Gensen 是多人在线游戏，我们对不良内容和辱骂、骚扰行为零�
 - 改掉你的昵称
 - 暂停或关闭你的账号
 
-24 小时内有几位不同的玩家以骚扰或不当消息举报你，你可能会被自动禁言 24 小时，之后由人复核这些举报。
+24 小时内有 3 位不同的玩家因骚扰或不当消息举报同一位玩家，该玩家会被自动禁言 24 小时，之后由我们复核。
 
 可能有人受到伤害，或法律要求时，我们可能不经提醒直接处理。你觉得我们处理错了，请发邮件给我们（见“联系我们”）。
 
