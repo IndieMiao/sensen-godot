@@ -230,8 +230,10 @@ func _run() -> void:
 	var saved_toast = again.toast
 	verify(saved_toast is UiBarToast and saved_toast.text == "Look saved" and saved_toast.kind == UiBarToast.Kind.SUCCESS, "with Look saved, a toast (①-D)")
 	await create_timer(0.3).timeout
-	verify(is_equal_approx(saved_toast.position.y, 84.0) and is_equal_approx(saved_toast.modulate.a, 1.0)
-		and absf(saved_toast.position.x * 2.0 + saved_toast.size.x - again.size.x) <= 1.0, "centred under the top bar at 84 %s %s %s" % [saved_toast.position, saved_toast.size, again.size])
+	verify(is_equal_approx(saved_toast.position.y + saved_toast.size.y, again.size.y - ProfilePage.TOAST_BOTTOM) and is_equal_approx(saved_toast.modulate.a, 1.0)
+		and absf(saved_toast.position.x * 2.0 + saved_toast.size.x - again.size.x) <= 1.0, "centred, its foot 24 over the bottom %s %s %s" % [saved_toast.position, saved_toast.size, again.size])
+	# SEN-C-554: under the top bar it lay over the figure's head; now clear of the whole figure.
+	verify(not saved_toast.get_global_rect().intersects(again.preview.get_global_rect()), "clear of the figure %s %s" % [saved_toast.get_global_rect(), again.preview.get_global_rect()])
 	await create_timer(2.6).timeout
 	verify(not is_instance_valid(saved_toast), "gone after 2.5 s")
 	verify(not map._hud.visible, "the map's panels stay hidden while the profile is up")
