@@ -18,6 +18,8 @@
  * 进房选层（OutpostRooms 的 together）：先找有好友、又没满的层。好友表在握手时读进内存（load）。
  * 开关（SEN-C-551，parcelFriendsFromEnv）：PARCEL_FRIENDS 不设为关，关着时以上都不挂。
  * 对外只用房间里的编号和单向句柄（handle，publicPlayer），不暴露账号编号。
+ * 社交连接（SEN-C-523，social.ts）：好友关系或收到的申请变了时经 changed / requests 通知它（推给连着的人，删好友、屏蔽时把私聊
+ * 会话对两人隐藏）；好友面板每个好友多给的在线、地点、最后在线和未读数由它的 describe 填。
  */
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type pg from 'pg';
@@ -327,7 +329,8 @@ const LIMIT_CODES: Record<string, Refusal> = {
 const PRUNE_AFTER_MS = 60_000;
 
 export interface FriendList {
-  friends: { handle: string; name: string | null; since: number }[];
+  /** 社交连接接上时（SEN-C-523）每行还有 online、place?、last_seen?、unread（见 social.ts FriendPresence）。 */
+  friends: ({ handle: string; name: string | null; since: number } & Record<string, unknown>)[];
   incoming: { handle: string; name: string | null; at: number }[];
   outgoing: { handle: string; name: string | null; at: number }[];
   max_friends: number;
@@ -349,6 +352,12 @@ export class ParcelFriends {
   private loadedAt = new Map<string, number>();
   private hub?: P0OnlineHub;
   readonly limits: FriendLimits;
+  /** 两人成了好友（friends true）或不再是好友（删好友、屏蔽）之后（SEN-C-523 社交连接）。 */
+  changed?: (a: string, b: string, friends: boolean) => void | Promise<void>;
+  /** 这些人收到的申请可能变了之后（SEN-C-523：推新的待处理申请数）。 */
+  requests?: (players: string[]) => void;
+  /** 好友面板每个好友多给的字段（SEN-C-523：在线、地点、最后在线、未读数），按好友的玩家编号。 */
+  describe?: (viewer: string, friends: string[]) => Promise<Map<string, Record<string, unknown>>>;
 
   constructor(readonly store: FriendStore, private deps: ParcelFriendsDeps) {
     this.limits = { ...DEFAULT_FRIEND_LIMITS, ...deps.limits };
@@ -375,7 +384,8 @@ export class ParcelFriends {
     if (!at) return refuse('NOT_IN_ROOM', 404);
     const out = await this.store.request(player, at.target, this.deps.now(), this.limits);
     if (out !== 'requested' && out !== 'friends') return LIMIT_CODES[out]!;
-    if (out === 'friends') this.link(player, at.target, true);
+    if (out === 'friends') await this.became(player, at.target, true);
+    this.requests?.(out === 'friends' ? [player, at.target] : [at.target]);
     return { ok: true, state: out };
   }
 
@@ -390,26 +400,29 @@ export class ParcelFriends {
     const out = await this.store.accept(player, from, this.deps.now(), this.limits);
     if (out === 'none') return refuse('NOT_FOUND', 404);
     if (out !== 'friends') return LIMIT_CODES[out]!;
-    this.link(player, from, true);
+    await this.became(player, from, true);
+    this.requests?.([player, from]);
     return { ok: true, ...await this.list(player) };
   }
 
   async decline(player: string, handle: string): Promise<Refusal | ({ ok: true } & FriendList)> {
     const from = await this.find(player, handle, 'incoming');
     if (!from || !await this.store.decline(player, from, this.deps.now(), this.limits)) return refuse('NOT_FOUND', 404);
+    this.requests?.([player]);
     return { ok: true, ...await this.list(player) };
   }
 
   async cancel(player: string, handle: string): Promise<Refusal | ({ ok: true } & FriendList)> {
     const to = await this.find(player, handle, 'outgoing');
     if (!to || !await this.store.cancel(player, to)) return refuse('NOT_FOUND', 404);
+    this.requests?.([to]);
     return { ok: true, ...await this.list(player) };
   }
 
   async remove(player: string, handle: string): Promise<Refusal | ({ ok: true } & FriendList)> {
     const friend = await this.find(player, handle, 'friends');
     if (!friend || !await this.store.remove(player, friend)) return refuse('NOT_FOUND', 404);
-    this.link(player, friend, false);
+    await this.became(player, friend, false);
     return { ok: true, ...await this.list(player) };
   }
 
@@ -418,8 +431,9 @@ export class ParcelFriends {
     const v = await this.store.view(player, this.deps.now());
     const names = await this.deps.safety.store.names([...new Set([...v.friends, ...v.incoming, ...v.outgoing].map(x => x.id))]);
     const who = (id: string) => ({ handle: publicPlayer(id), name: names.get(id) ?? null });
+    const more = await this.describe?.(player, v.friends.map(f => f.id));
     return {
-      friends: v.friends.map(f => ({ ...who(f.id), since: f.since })),
+      friends: v.friends.map(f => ({ ...who(f.id), since: f.since, ...more?.get(f.id) })),
       incoming: v.incoming.map(r => ({ ...who(r.id), at: r.at })),
       outgoing: v.outgoing.map(r => ({ ...who(r.id), at: r.at })),
       max_friends: this.limits.maxFriends,
@@ -428,8 +442,15 @@ export class ParcelFriends {
 
   /** 屏蔽（ParcelSafety.blocked）：两人不再是好友，申请和拒绝记录删掉（存库的已在加屏蔽的事务里删）。 */
   async blocked(a: string, b: string): Promise<void> {
-    this.link(a, b, false);
     await this.store.unlinkPair?.(a, b);
+    await this.became(a, b, false);
+    this.requests?.([a, b]);
+  }
+
+  /** 两人成了好友或不再是好友：内存里的好友表跟着改，再告诉社交连接。 */
+  private async became(a: string, b: string, friends: boolean): Promise<void> {
+    this.link(a, b, friends);
+    await this.changed?.(a, b, friends);
   }
 
   /** 删号：内存里的好友表一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
@@ -470,7 +491,7 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
 
 /**
  * PARCEL_FRIENDS（SEN-C-551）：好友开关，不设、空或 0 关，1 开；其它值返回 null，进程拒绝启动。关着时不挂好友接口，
- * 进房不读好友表，举报理由 offensive_message 也不收（app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
+ * 进房不读好友表，没有房间开频道时举报理由 offensive_message 也不收（SEN-C-557，app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
  */
 export function parcelFriendsFromEnv(env: Record<string, string | undefined>): boolean | null {
   const raw = env.PARCEL_FRIENDS ?? '';

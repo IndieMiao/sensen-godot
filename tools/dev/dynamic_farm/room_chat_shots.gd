@@ -1,0 +1,181 @@
+extends SceneTree
+## C-530 desktop pictures of the room channel at the pier (SEN-C-515 D-1388 图 4: 4A the bar, 4B quiet, 4C the drawer,
+## 4D the long press, 4E muted), on the local stand-in for the parcel save and a room connection that never opens a
+## socket: two others (Mia, Sunflower_Fisher_2026) and their lines are handed in as the server would send them. Not
+## device evidence (the Android run is the card's test item): no keyboard on the desktop, so 4C is drawn as the drawer
+## stands with the keyboard 300 high (its keyboard hook).
+##   godot --path <project> --resolution 360x780 --rendering-driver opengl3 --script res://tools/dev/dynamic_farm/room_chat_shots.gd -- <empty out dir>
+## Writes c530_4a_bar.png … c530_4e_muted.png and prints ROOM_CHAT_SHOTS lines.
+const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const PARCEL := "p-3512001"
+const DIR := "user://c530_room_chat_shots"
+
+class Room extends P0Online:
+	var sent: Array = []
+	func _init() -> void:
+		transport = func(m: Dictionary) -> void: sent.append(m.duplicate(true))
+	func _connect() -> void: _reset()
+	func _process(dt: float) -> void:
+		if not _stopped and epoch != 0: _tick(dt)
+
+class Terms extends RefCounted:
+	var toast: ToastLayer
+	func ensure(_layer: Control) -> bool: return true
+	func refused() -> void: pass
+
+var out := ""
+var pier: Node3D
+var room: Room
+var tick := 0
+var msg := 100
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	out = args[0] if not args.is_empty() else ""
+	if DisplayServer.get_name() != "headless": root.size = Vector2i(DisplayServer.window_get_size())
+	DirAccess.make_dir_recursive_absolute(DIR)
+	var age: GDScript = load("res://modules/dynamic_farm/age_gate.gd")
+	age.record_path = DIR.path_join("age.json")
+	age.keep(true)
+	var store := LocalStore.new(PARCEL, DIR)
+	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"bait_worm": 3},
+		"welcomed_at": int(Time.get_unix_time_from_system() * 1000) - 86400000, "coins": 40}), 3)
+	pier = (load("res://scenes/dynamic_farm/parcel_pier.tscn") as PackedScene).instantiate()
+	pier.setup({"store": store, "parcel_id": PARCEL})
+	root.add_child(pier)
+	for i in 600:
+		if not pier.farm.is_empty() and not pier.busy: break
+		await process_frame
+	pier.toast.dismiss()
+	room = Room.new()
+	pier.chat.terms = Terms.new()
+	pier.attach_online(room)
+	room._message(JSON.stringify({"t": "joined", "protocol": 1, "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12,
+		"rejoined": false, "self": 1, "epoch": 1, "chat": true, "spawn": [pier.actor.position.x, pier.actor.position.z]}))
+	room._message(JSON.stringify({"t": "roster", "count": 3, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"},
+		{"id": 2, "player": "bbbb0000", "name": "Mia"}, {"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"}]}))
+	await _frames(120)
+	print("ROOM_CHAT_SHOTS join chat=%s" % [room.join_message().get("chat")])
+	_said(2, "morning all")
+	await _frames(10)
+	_said(2, "anyone selling bait?")
+	await _frames(10)
+	_said(3, "jasmine has some at the post")
+	await _frames(10)
+	pier.chat.send("thx!")
+	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": true, "msg": 900}))
+	room._message(JSON.stringify({"t": "said", "epoch": 1, "id": 1, "msg": 900, "text": "thx!", "at": _now()}))
+	await _frames(20)
+	var pill: Rect2 = pier.chat.pill_rect()
+	print("ROOM_CHAT_SHOTS pill=%s lines=%d view=%s" % [pill, pier.chat.bar_lines.get_child_count(), pier.chat.size])
+	_shot("c530_4a_bar.png")
+	# 4B: 8 s later only the pill.
+	var later := Time.get_ticks_msec() + 9000
+	pier.chat.ticks_ms = func() -> int: return later
+	await _frames(30)
+	pier.chat.ticks_ms = func() -> int: return Time.get_ticks_msec()
+	_shot("c530_4b_quiet.png")
+	# 4C: the drawer, the keyboard up (300 high), a line typed.
+	pier.chat.open_drawer()
+	await _frames(20)
+	var d: Control = pier.chat.drawer
+	d.keyboard = func() -> float: return 300.0
+	d.field.grab_focus()
+	d.field.text = "is the post busy?"
+	d.field.text_changed.emit(d.field.text)
+	await _frames(30)
+	print("ROOM_CHAT_SHOTS drawer=%s field=%s" % [d.get_global_rect(), d.field_bar.get_global_rect()])
+	_shot("c530_4c_drawer.png")
+	# 4D: no keyboard, a long press on Sunflower's line.
+	d.field.release_focus()
+	d.keyboard = func() -> float: return 0.0
+	await _frames(20)
+	var key := int(pier.chat.lines.filter(func(l): return int(l.peer) == 3)[0].key)
+	d.open_menu(key, d.row(key).find_child("Bubble", true, false))
+	await _frames(10)
+	_shot("c530_4d_report.png")
+	d.close_menu()
+	# 5A from the chat: the Report drawer with the line attached.
+	pier.chat.report(key)
+	await _frames(30)
+	_shot("c530_5a_report_attach.png")
+	pier.safety.stack.close_drawer()
+	await _frames(10)
+	# 4E: muted.
+	pier.chat.open_drawer()
+	await _frames(10)
+	pier.chat.drawer.field.text = "hello"
+	pier.chat.drawer.field.text_changed.emit("hello")
+	pier.chat.drawer.send_key.pressed.emit()
+	var until := _now() + 3 * 3600 * 1000
+	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "MUTED", "until": until}))
+	await _frames(10)
+	_shot("c530_4e_muted_drawer.png")
+	pier.chat.drawer.close.pressed.emit()
+	await _frames(20)
+	_said(2, "anyone selling bait?")
+	await _frames(20)
+	_shot("c530_4e_muted.png")
+	# Too fast: the send key's count.
+	pier.chat.muted_until = 0
+	await _frames(5)
+	pier.chat.open_drawer()
+	await _frames(10)
+	pier.chat.drawer.field.text = "hi again"
+	pier.chat.drawer.field.text_changed.emit("hi again")
+	pier.chat.drawer.send_key.pressed.emit()
+	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "TOO_FAST", "retry_after": 4}))
+	pier.chat.drawer.field.text = "hi again?"
+	pier.chat.drawer.field.text_changed.emit("hi again?")
+	pier.chat.send("not sent line")
+	room._message(JSON.stringify({"t": "say_result", "nonce": room.sent.back().nonce, "ok": false, "code": "NOT_IN_ROOM"}))
+	await _frames(10)
+	_shot("c530_3e_too_fast.png")
+	pier.queue_free()
+	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+	DirAccess.remove_absolute(DIR)
+	await process_frame
+	quit()
+
+func _now() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
+
+func _said(id: int, text: String) -> void:
+	msg += 1
+	room._message(JSON.stringify({"t": "said", "epoch": 1, "id": id, "msg": msg, "text": text, "at": _now()}))
+
+## Frames go by with the others standing near the player (Mia right, Sunflower left).
+func _frames(n: int) -> void:
+	for i in n:
+		tick += 1
+		var me: Vector3 = pier.actor.position
+		var mia: Vector3 = pier.walkable_point(me + Vector3(1.3, 0, -0.6))
+		var sun: Vector3 = pier.walkable_point(me + Vector3(-1.4, 0, -0.9))
+		var b := PackedByteArray()
+		b.resize(P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * 3)
+		b.encode_u16(0, 1)
+		b.encode_u32(2, tick)
+		b.encode_u32(6, 1)
+		b.encode_u16(10, 3)
+		var list := [[1, me], [2, mia], [3, sun]]
+		for k in list.size():
+			var at := P0Online.FRAME_HEADER + P0Online.FRAME_MEMBER * k
+			b.encode_u16(at, int(list[k][0]))
+			b.encode_float(at + 2, (list[k][1] as Vector3).x)
+			b.encode_float(at + 6, (list[k][1] as Vector3).z)
+			b.encode_float(at + 10, PI)
+			b[at + 18] = 0
+			b.encode_u32(at + 20, tick)
+		room._frame(b)
+		await process_frame
+
+func _shot(name: String) -> void:
+	if out == "" or DisplayServer.get_name() == "headless":
+		print("ROOM_CHAT_SHOTS %s (no display: not saved)" % name)
+		return
+	var image := root.get_texture().get_image()
+	image.save_png(out.path_join(name))
+	print("ROOM_CHAT_SHOTS saved %s %dx%d" % [out.path_join(name), image.get_width(), image.get_height()])

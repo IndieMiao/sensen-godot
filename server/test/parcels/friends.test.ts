@@ -20,7 +20,7 @@ import { MemoryStore } from '../../src/http/memory_store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
-import { loadParcelOnline, ONLINE_PATH, type ParcelOnlineConfig } from '../../src/parcels/online.js';
+import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, type ParcelOnlineConfig } from '../../src/parcels/online.js';
 import { MemorySafetyStore, PgSafetyStore, SAFETY_PATHS, type SafetyStore } from '../../src/parcels/safety.js';
 import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv,
   scheduleFriendPurge, type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
@@ -153,7 +153,8 @@ describe('申请、同意、拒绝、撤回、删好友', () => {
 
     clock += 1000;
     const accepted = await call(ben.token, 'POST', FRIEND_PATHS.accept, { handle: ann.handle });
-    expect(accepted.json()).toEqual({ ok: true, friends: [{ handle: ann.handle, name: 'Ann', since: clock }], incoming: [], outgoing: [],
+    // SEN-C-523：好友行还带在线状态和未读数（Ann 没连社交连接，不在线；从没连过，没有最后在线时间）
+    expect(accepted.json()).toEqual({ ok: true, friends: [{ handle: ann.handle, name: 'Ann', since: clock, online: false, unread: 0 }], incoming: [], outgoing: [],
       max_friends: FRIEND_LIMITS.max_friends });
     expect(await list(ann.token)).toMatchObject({ friends: [{ handle: ben.handle, name: 'Ben', since: clock }], incoming: [], outgoing: [] });
     // 已经是好友：再申请回 friends，不新建申请
@@ -370,8 +371,8 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
     for (const bad of ['on', 'true', 'yes', '2', ' 1', '1 ', '01']) expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: bad })).toBeNull();
   });
 
-  it('关着：6 个好友接口都是 404，进房不读好友表，不收 offensive_message；码头、驿站、拜访、表情、屏蔽和其它举报照常', async () => {
-    const port = await real({ friendsOn: false });
+  it('关着、房间都没开频道：6 个好友接口都是 404，进房不读好友表，不收 offensive_message；码头、驿站、拜访、表情、屏蔽和其它举报照常', async () => {
+    const port = await real({ friendsOn: false, online: { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) } });
     const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
     expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(404);
     for (const action of ['request', 'accept', 'decline', 'cancel', 'remove'] as const)
@@ -406,6 +407,26 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
     const del = await app!.inject({ method: 'POST', url: '/v1/account/delete', payload: { email: 'cat@example.com', password: 'correct horse' } });
     expect(del.json()).toMatchObject({ ok: true, deleted: true });
     expect(friendCalls).toEqual([]);
+  });
+
+  it('关着但有房间开了频道（正式房间表的码头、驿站，SEN-C-557）：频道举报收 offensive_message，好友接口仍是 404', async () => {
+    const port = await real({ friendsOn: false });
+    expect(config.rooms.some(r => r.chat)).toBe(true);
+    const ann = await account('Ann'), ben = await account('Ben');
+    expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(404);
+    const [a] = await inPier(port, ann, ben);
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
+      .toEqual({ ok: true, already: false });
+    expect(safetyStore.reports.map(r => r.reason)).toEqual(['offensive_message']);
+    expect(friendCalls).toEqual([]);
+  });
+
+  it('关着、只有农场拜访开了频道（online.farm.chat）：也收 offensive_message', async () => {
+    const port = await real({ friendsOn: false, online: { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...DEFAULT_FARM_ROOM, chat: true } } });
+    const ann = await account('Ann'), ben = await account('Ben');
+    const [a] = await inPier(port, ann, ben);
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
+      .toEqual({ ok: true, already: false });
   });
 
   it('开着：好友接口、进房读好友表和 offensive_message 与原来一样', async () => {

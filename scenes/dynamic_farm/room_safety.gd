@@ -19,6 +19,10 @@ extends Control
 ##   try again`).
 ## Leaving the room (close()) drops the drawers, the cards and any reason chosen but not sent. Every text is C-327#33's
 ## final copy (C-45).
+## C-530 (SEN-C-515 D-1388 4D / 5A): the room's chat drawer opens in this layer's stack too. A long press on another's
+## line there reports them with that line: start_report(peer, lines, back) puts the person's latest lines under
+## `Attach messages` (the pressed one ticked) and `Offensive chat` among the reasons, and goes `back` to the chat once the
+## report is sent or closed. A Block kept says `blocked` (the chat hides that person's lines).
 ## C-524 (the owner's SEN-Q-834, C-515#42; SEN-C-515 D-1388 figure 2; SEN-Q-835 R4): the name card and the drawer's rows
 ## are “face + name + friend icon + `···`”; `Block` / `Report` moved into the `···` menu (Block in red), which opens
 ## under its key and closes with a tap anywhere else, Back, or a pick. The friend icon follows the server's relation
@@ -26,6 +30,11 @@ extends Control
 ## now`); asked already → grey, nothing; friends → the Friends page (friends_page.gd) over the room until SEN-C-525's
 ## chat. While it is on its way the icon turns; its line shows on this layer's toast (the friends' toasts come here
 ## while the room is on top).
+## SEN-C-557 (C-526): the Friends page opens only once this account has agreed to the chat terms — the first time the
+## terms card shows over the room (ParcelFriends.agree_to_chat); Not now, Back or leaving the room opens nothing.
+
+## C-530: a Block the server kept (the chat hides the person's lines at once).
+signal blocked(peer: int, handle: String)
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
 const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
@@ -36,6 +45,7 @@ const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
+const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 
 const BLOCK_TITLE := "Block %s?"
 const BLOCK_BODY := "You won't see each other.\nThey won't be told."
@@ -47,8 +57,8 @@ const REPORT_LIMIT := "Report limit reached · try tomorrow"   # C-330#29 (C-45)
 const _BLOCK_TITLE_W := 294.0   # the confirm card's 328 less its 16 + 1 each side (as P0Ui's)
 ## A figure under a tap: within this far of its body's line on screen (px), from a little over its head to its feet.
 const PICK_HALF_W := 28.0
-const HEAD_Y := 1.8       # metres over the feet where the name card's tail points
-const _HEAD_GAP := 6.0    # over the head's top on screen (C-W6's 6)
+const HEAD_Y := 1.8       # metres over the feet: the head, where the name card's tail points over the name tag
+const _HEAD_GAP := 6.0    # the tail tip over the name tag's top on screen (C-W6's 6)
 const _REPORTED_MS := 24 * 60 * 60 * 1000
 
 ## The room: P0Online (members, self_id, room, roster_changed, crowd).
@@ -80,6 +90,13 @@ var friends: Node
 var _menu := {}
 ## The Friends page over the room while open.
 var friends_page: Control
+## SEN-C-557: the terms card's holder (under the toast) while the Friends page waits on the chat terms.
+var _terms_layer: Control
+## C-565 (SEN-C-515 D-1388 2A): the room's name tags (parcel_room_online.gd NameTags, the host's): the card's tail tip
+## goes over its figure's tag, so the tag shows under the card. null: over where a tag would be.
+var tags: Control
+## C-565 (2B): the host's other toasts in the same place (the farm's visit notice): they too make way for the card.
+var other_toasts: Array = []
 
 func _ready() -> void:
 	name = "RoomSafety"
@@ -121,11 +138,14 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 	if is_instance_valid(online): online.connect(&"roster_changed", _refresh)
 
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
-func is_open() -> bool: return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page)
+func is_open() -> bool:
+	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(friends_page) \
+		or is_instance_valid(_terms_layer)
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:
 	close_menu()
+	_drop_terms_layer()
 	_close_friends_page()
 	_close_card()
 	stack.close_all()
@@ -137,6 +157,9 @@ func close() -> void:
 func back() -> bool:
 	if not _menu.is_empty():
 		close_menu()
+		return true
+	if is_instance_valid(_terms_layer):   # the terms card: Not now
+		_drop_terms_layer()
 		return true
 	if is_instance_valid(friends_page):
 		friends_page.call("back")
@@ -266,10 +289,19 @@ func open_card(peer: int) -> void:
 	add_child(card)
 	move_child(card, stack.get_index())   # under the drawers and cards it opens
 	_place_card()
+	_toasts_clear_of([card])
+
+## C-565 (D-1388 2B): the room's toasts stay in their place under the top bar, over the card; only a card reaching up
+## into that place (its figure near the top bar) pushes them under it, so they never cover its name or friend icon.
+func _toasts_clear_of(controls: Array) -> void:
+	for t in [toast] + other_toasts:
+		if is_instance_valid(t) and t.has_method(&"keep_clear_of"): t.call("keep_clear_of", controls)
 
 func _close_card() -> void:
 	if not _menu.is_empty() and is_instance_valid(card) and is_instance_valid(_menu.key) and card.is_ancestor_of(_menu.key): close_menu()
-	if is_instance_valid(card): card.queue_free()
+	if is_instance_valid(card):
+		card.queue_free()
+		_toasts_clear_of([])
 	card = null
 	card_peer = -1
 
@@ -283,8 +315,18 @@ func _place_card() -> void:
 	if cam == null or actor.is_empty() or cam.is_position_behind(_feet(crowd, card_peer, actor)):
 		_close_card()
 		return
-	var head := _to_layer(cam.unproject_position(_head(crowd, card_peer, actor))) - Vector2(0, _HEAD_GAP)
-	card.call("point_at", head, Rect2(Vector2(UiTokens.SPACE_PAGE, 0), size - Vector2(UiTokens.SPACE_PAGE * 2, 0)))
+	card.call("point_at", card_tip(_to_layer(cam.unproject_position(_head(crowd, card_peer, actor)))),
+		Rect2(Vector2(UiTokens.SPACE_PAGE, 0), size - Vector2(UiTokens.SPACE_PAGE * 2, 0)))
+
+## C-565 (SEN-C-515 D-1388 2A): where the card's tail tip goes for the figure whose head is at `head` (this layer's
+## coordinates): _HEAD_GAP over the top of its name tag, centred on the tag, so the name shows between the tail and the
+## head; with no tag of it showing, as high over the head as a tag would reach.
+func card_tip(head: Vector2) -> Vector2:
+	var tag: Control = tags.call("tag", card_peer) if is_instance_valid(tags) else null
+	if tag != null and tag.is_visible_in_tree() and tag.size.y > 0.0:
+		var r := get_global_transform().affine_inverse() * tag.get_global_rect()
+		return Vector2(r.get_center().x, r.position.y - _HEAD_GAP)
+	return head - Vector2(0, RoomOnline.NameTags.ABOVE + RoomOnline.NameTags.TAG_H + _HEAD_GAP)
 
 ## Where a figure stands in the world: the crowd keeps its actors in its own (the room's) metres, on the floor or seat
 ## its height_of gives, as its rigs and the name tags (parcel_room_online.gd NameTags) place them (V-1320).
@@ -364,11 +406,23 @@ func close_menu() -> void:
 	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
 	_menu = {}
 
-## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it.
+## The Friends page over the room (a friend's icon, until SEN-C-525's chat); ‹ and Back close it. The chat terms first
+## (SEN-C-557): not agreed, their card over the room, and only Continue goes on to the page.
 func open_friends() -> void:
 	_close_card()
 	close_menu()
-	if is_instance_valid(friends_page): return
+	if is_instance_valid(friends_page) or is_instance_valid(_terms_layer) or friends == null: return
+	var layer := Control.new()
+	layer.name = "ChatTerms"
+	layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(layer)
+	move_child(toast, -1)
+	_terms_layer = layer
+	var ok: bool = await friends.agree_to_chat(layer, toast)
+	if not is_instance_valid(layer) or layer.is_queued_for_deletion() or not layer.is_inside_tree(): return   # Back, or the room left
+	_drop_terms_layer()
+	if not ok or is_instance_valid(friends_page): return
 	friends_page = FriendsPage.new(friends, _safe_top(), safe_bottom)
 	friends_page.theme = UiKit.theme()
 	friends_page.connect(&"closed", _close_friends_page)
@@ -377,6 +431,14 @@ func open_friends() -> void:
 func _close_friends_page() -> void:
 	if is_instance_valid(friends_page): friends_page.queue_free()
 	friends_page = null
+
+## Out of the tree at once: a terms card still up answers Not now.
+func _drop_terms_layer() -> void:
+	var layer := _terms_layer
+	_terms_layer = null
+	if not is_instance_valid(layer): return
+	if layer.get_parent() != null: layer.get_parent().remove_child(layer)
+	layer.queue_free()
 
 func _safe_top() -> float:
 	if not is_inside_tree() or not (OS.has_feature("android") or OS.has_feature("ios")): return 0.0
@@ -407,38 +469,49 @@ func confirm_block(peer: int) -> void:
 
 func _block(peer: int, who: String, c: Control) -> void:
 	if _busy: return
+	var handle := str(_row(peer).get("handle", ""))
 	_busy = true
 	c.move.phase = CommandLifecycle.State.PENDING
 	var ok: bool = await api.block(peer)
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(c) and stack.card() == c: stack.close_card()
-	if ok: toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+	if ok:
+		toast.show_toast(BLOCKED % who, ToastLayer.Severity.SUCCESS)
+		blocked.emit(peer, handle)
 	else: toast.show_toast(FAILED, ToastLayer.Severity.ERROR)
 
 # ---------------------------------------------------------------- Report
-func start_report(peer: int) -> void:
+## `lines` (C-530, from the chat): the person's latest channel lines, [{msg, text, at, on}], latest first; `back` runs
+## instead of closing once the report is sent or closed (the chat opens again).
+func start_report(peer: int, lines: Array = [], back := Callable()) -> void:
 	var r := _row(peer)
-	if r.is_empty() or _busy: return
+	if r.is_empty() or _busy:
+		if back.is_valid(): back.call()
+		return
 	var handle := str(r.get("handle", ""))
 	_close_card()
 	if _reported.has(handle) and _now_ms() - int(_reported[handle]) < _REPORTED_MS:
+		if back.is_valid(): back.call()
 		toast.show_toast(REPORT_ALREADY)
 		return
 	var from_people := is_instance_valid(people) and stack.drawer() == people
-	var d: UiDrawer = ReportDrawer.new(str(r.name))
+	var d: UiDrawer = ReportDrawer.new(str(r.name), lines)
 	d.theme = UiKit.theme()
 	d.safe_bottom = safe_bottom
-	d.close_requested.connect(func(): if not _busy: _after_report(from_people))
-	d.connect(&"submitted", func(reason: String): _report(peer, handle, reason, d, from_people))
+	d.close_requested.connect(func(): if not _busy: _after_report(from_people, back))
+	d.connect(&"submitted", func(reason: String): _report(peer, handle, reason, d, from_people, back))
 	stack.open_drawer(d)
 	_reporting = d
 
-func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people: bool) -> void:
+func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people: bool, back := Callable()) -> void:
 	if _busy: return
 	_busy = true
 	d.call("set_pending", true)
-	var said: String = await api.report(peer, reason)
+	var attached: Array = d.call("attached")
+	var said: String
+	if attached.is_empty(): said = await api.report(peer, reason)
+	else: said = await api.report(peer, reason, attached)
 	_busy = false
 	if not is_inside_tree(): return
 	if is_instance_valid(d): d.call("set_pending", false)
@@ -446,16 +519,19 @@ func _report(peer: int, handle: String, reason: String, d: UiDrawer, from_people
 		toast.show_toast(FAILED, ToastLayer.Severity.ERROR)   # the drawer stays, its reason chosen (2D)
 		return
 	if said == "limit":   # trying again today won't help: back to where it was asked, nothing recorded
-		if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)
+		if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people, back)
 		toast.show_toast(REPORT_LIMIT, ToastLayer.Severity.ERROR)
 		return
 	_reported[handle] = _now_ms()
-	if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people)
+	if is_instance_valid(d) and stack.drawer() == d: _after_report(from_people, back)
 	toast.show_toast(REPORT_SENT if said == "sent" else REPORT_ALREADY, ToastLayer.Severity.SUCCESS if said == "sent" else ToastLayer.Severity.INFO)
 
-## The reason drawer goes: back to the people drawer when it came from there, else nothing open.
-func _after_report(from_people: bool) -> void:
+## The reason drawer goes: back to the people drawer when it came from there, to the chat (`back`), else nothing open.
+func _after_report(from_people: bool, back := Callable()) -> void:
 	if from_people: open_people()
+	elif back.is_valid():
+		stack.close_drawer()
+		back.call()
 	else: stack.close_drawer()
 
 func _now_ms() -> int: return int(Time.get_unix_time_from_system() * 1000.0)

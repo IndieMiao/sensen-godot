@@ -19,6 +19,9 @@ extends Node
 ##   and the Requests tab's numbers.
 ## Notices go to the toast layer last given to push_sink() that is still in the tree and visible (the page or the room
 ## on top), so one line shows once. Every text is a proposal for PM's final copy (SEN-C-45).
+## SEN-C-557 (C-526, docs/plans/C-526.md): the chat terms for this account — one ParcelChatTerms per sign-in, built on
+## first use and dropped when the account changes, shared by every chat place (the Friends page now; SEN-C-525's
+## messages and SEN-C-530's room chat). agree_to_chat() before the Friends page opens.
 
 signal changed
 
@@ -44,6 +47,9 @@ var api: RefCounted
 var _net_api: RefCounted
 ## Tests: the Net autoload (or a stand-in with `account` and `client`); found at run time otherwise.
 var net: Node
+## Tests: a scripted ParcelChatTermsApi (its `request` set); null builds one on Net's client.
+var terms_api: RefCounted
+var _terms: RefCounted
 var poll_seconds := float(ProjectSettings.get_setting(POLL_SETTING, POLL_SECONDS))
 ## As last read: [{handle, name, at, online?}] in the server's order.
 var friends: Array = []
@@ -141,6 +147,7 @@ func _reset() -> void:
 	_first = true
 	_actions += 1
 	_net_api = null   # a new account: a new client
+	_terms = null     # and its own agreement to the chat terms
 	changed.emit()
 	if _seen != "": refresh()
 
@@ -149,6 +156,24 @@ func _api() -> RefCounted:
 	if api != null: return api
 	if _net_api == null: _net_api = Api.new(net.client)
 	return _net_api
+
+## This account's ParcelChatTerms (SEN-C-557); null signed out.
+func chat_terms() -> RefCounted:
+	if not signed_in(): return null
+	if _terms == null:
+		var terms_api_: RefCounted = terms_api if terms_api != null else load("res://modules/dynamic_farm/parcel_chat_terms_api.gd").new(net.client)
+		_terms = load("res://modules/dynamic_farm/parcel_chat_terms.gd").new(terms_api_)
+	return _terms
+
+## Before a chat place opens (SEN-C-557): true once this account has agreed to the current terms — asked over `layer`
+## the first time (the card; Not now is false), `toast` showing a failed read or post. Signed out, or the account
+## changed meanwhile: false.
+func agree_to_chat(layer: Control, toast: ToastLayer = null) -> bool:
+	var gate := chat_terms()
+	if gate == null: return false
+	gate.toast = toast
+	var ok: bool = await gate.ensure(layer)
+	return ok and gate == _terms
 
 # ---------------------------------------------------------------- what shows
 ## "friend", "incoming" (they asked), "outgoing" (the player asked) or "none".

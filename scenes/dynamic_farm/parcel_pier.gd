@@ -66,6 +66,10 @@ extends Node3D
 ## C-394: the fixed emotes (parcel_emotes.gd, SEN-C-327 图 3 3A): a tap on the player's own figure while they stand (not
 ## walking, not fishing) opens the ring of four over the head; a key puts its bubble over the head for 2 s (Wave its clip,
 ## the others a hop) and tells the room, whose other players show it over this player's name. No HUD key is added.
+## C-530 (SEN-Q-835 R5; SEN-C-515 D-1388 图 4): the room channel's chat bar over the bottom left (parcel_room_chat.gd):
+## the latest lines over a `Message` pill, which opens the channel drawer in the safety layer's stack; a line said rises
+## over its speaker's head. With the room only, and only for a player the age page lets through. While the drawer is up the
+## bait chip steps aside (the keys go under an open drawer, v3 C-L4).
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -80,6 +84,7 @@ const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
+const RoomChat = preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -311,6 +316,8 @@ var safety: Object
 ## C-394: the fixed emotes (parcel_emotes.gd): the ring over the head and the bubbles over heads; over the other players'
 ## names, under the bar.
 var emotes: Emotes.Layer
+## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd), under the bar and the keys.
+var chat: RoomChat
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
@@ -880,6 +887,8 @@ func _process(dt: float) -> void:
 	player_tags.step(crowd, cam, Callable())
 	if emotes.ring_open and not can_emote(): emotes.close_ring()
 	emotes.step(dt, Emotes.head_of(actor.screen_box(cam)))
+	if chat: chat.self_head = Emotes.head_of(actor.screen_box(cam))
+	_place_bait()
 	if online: online.spawn_at = Vector2(actor.position.x, actor.position.z)   # a rejoin (reconnect, resume) puts us where we are
 	_tell_line(dt)
 	if not plan.is_empty() and not actor.mover.is_moving():
@@ -1381,11 +1390,26 @@ func cycle_bait() -> void:
 		bait = have[at + 1] if at + 1 < have.size() else ""
 	_refresh_bait()
 
+## C-530: with the chat bar up, the bait chip sits on the pill's row, 8 right of it (the bar takes its corner); without
+## it, where it always stood.
+func _place_bait() -> void:
+	if _bait_key == null: return
+	var at := Vector2(UiTokens.SIZE_SCREEN_EDGE, -UiTokens.SIZE_SCREEN_EDGE - 120)
+	if chat != null and chat.bar.visible:
+		var pill: Rect2 = chat.pill_rect()
+		var lift := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
+		at = Vector2(pill.end.x + 8.0 - lift, pill.get_center().y - UiTokens.SIZE_TOUCH_MIN * 0.5 - chat.size.y)
+	if _bait_key.offset_left == at.x and _bait_key.offset_top == at.y: return
+	_bait_key.offset_left = at.x
+	_bait_key.offset_top = at.y
+	_bait_key.offset_right = at.x + UiTokens.SIZE_TOUCH_MIN
+	_bait_key.offset_bottom = at.y + UiTokens.SIZE_TOUCH_MIN
+
 func _refresh_bait() -> void:
 	if _bait_key == null: return
 	var have := baits_in_bag()
 	if bait != "" and not have.has(bait): bait = ""
-	_bait_key.visible = not have.is_empty() and not is_instance_valid(view)
+	_bait_key.visible = not have.is_empty() and not is_instance_valid(view) and not (chat != null and is_instance_valid(chat.drawer))
 	_bait_key.icon = ParcelItems.icon_of(bait) if bait != "" else P0Logic.icon("hook")
 	_bait_key.tooltip_text = ParcelItems.name_of(bait) if bait != "" else "No bait"
 	_bait_count.text = "×%d" % int(farm.get("bag", {}).get(bait, 0)) if bait != "" else ""
@@ -1439,6 +1463,7 @@ func attach_online(o: P0Online) -> void:
 	o.joined.connect(_on_joined)
 	emotes.attach(o)
 	_attach_safety(o)
+	_attach_chat(o)
 	o.start(ROOM_ID, Vector2(actor.position.x, actor.position.z))
 
 ## Layer 2 and later say so once (P0's toast); a new join (a reconnect too) has no line of ours yet: the one out goes again.
@@ -1461,6 +1486,7 @@ func _attach_safety(o: P0Online) -> void:
 	_hud_root.add_child(s)   # over the scene, the names, the top bar and the keys
 	s.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)   # C-380: its drawers over the gesture bar, as the square's
 	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
+	s.tags = player_tags   # C-565: the name card's tail over the name tag
 	s.setup(o, SafetyApi.new(online_client), Entry.PIER.short)
 	safety = s
 	people_pressed.connect(_open_people)
@@ -1472,6 +1498,16 @@ func safety_toast_top() -> float:
 
 func _open_people() -> void:
 	if safety != null and safety.has_method("open_people"): safety.call("open_people")
+
+## C-530: the chat bar on this room, its drawer in the safety layer's stack (the place in its title as the people
+## drawer's), up to under the top bar with the keyboard up.
+func _attach_chat(o: P0Online) -> void:
+	if chat == null or safety == null: return
+	chat.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)
+	chat.top_limit = safety_toast_top()
+	chat.attach(o, safety, Entry.PIER.short, online_client)
+	chat.drawer_opened.connect(_refresh_bait)
+	chat.drawer_closed.connect(_refresh_bait)
 
 func _close_safety() -> void:
 	var s := safety
@@ -1526,6 +1562,7 @@ func leave() -> void:
 	if is_instance_valid(view) and panel.visible:
 		await panel.close()
 	_leaving = true
+	if chat: chat.close()
 	_close_safety()
 	if emotes: emotes.close()
 	var router := get_node_or_null("/root/AppRouter")
@@ -1548,6 +1585,7 @@ func suspend() -> void:
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
 	if online: online.hold()
+	if chat: chat.close()   # C-530: its drawer, lines and bubbles (the room is left meanwhile)
 	if safety != null: safety.call("close")   # its drawers and card; the layer stays for the return
 	if emotes: emotes.close()
 
@@ -1590,6 +1628,11 @@ func _build_hud() -> void:
 	emotes.self_rig = actor.rig if actor != null else null
 	emotes.emoted.connect(_on_emote)
 	root.add_child(emotes)
+	# C-530: the chat bar and the line bubbles, over the names and emotes, under the bar, the keys and the safety layer.
+	chat = RoomChat.new()
+	chat.tags = player_tags
+	chat.emotes = emotes
+	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))

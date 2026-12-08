@@ -36,6 +36,7 @@ import { PgSafetyStore, reportRetentionFromEnv, schedulePurge, scheduleReportPur
 import { DEFAULT_CHAT_BLOCKLIST, chatContactsFromEnv, loadChatBlocklist } from './parcels/chat_filter.js';
 import { PgChatMuteStore, autoMuteReportersFromEnv } from './parcels/chat_safety.js';
 import { PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv, scheduleFriendPurge } from './parcels/friends.js';
+import { PgSocialStore, scheduleDmPurge, socialFromEnv } from './parcels/social.js';
 import { PgVisitStore } from './parcels/visits.js';
 import { chatTermsFromEnv, PgChatTermsStore } from './parcels/chat_terms.js';
 
@@ -64,6 +65,8 @@ const friendLimits = friendLimitsFromEnv(process.env);
 if (typeof friendLimits === 'string') { console.error(friendLimits); process.exit(1); }
 const parcelFriendsOn = parcelFriendsFromEnv(process.env);
 if (parcelFriendsOn === null) { console.error('PARCEL_FRIENDS 只能是 0 或 1（不设为关）'); process.exit(1); }
+const social = socialFromEnv(process.env);
+if (typeof social === 'string') { console.error(social); process.exit(1); }
 const chatTerms = chatTermsFromEnv(process.env);
 if (chatTerms === null) { console.error('CHAT_TERMS_VERSION 只能是 1–9999 的整数（不设为 1），CHAT_TERMS_URL 只能是空或 https 地址'); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
@@ -180,6 +183,7 @@ const parcelStore = new PgParcelStore(pool);
 const safetyStore = new PgSafetyStore(pool);
 const chatMutes = new PgChatMuteStore(pool);
 const friendStore = new PgFriendStore(pool);
+const socialStore = new PgSocialStore(pool);
 const analytics = createAnalytics(mixpanel);
 const app = await buildApp({
   store, content, contentVersion: cv,
@@ -231,6 +235,10 @@ const app = await buildApp({
   parcelFriends: friendStore,
   parcelFriendLimits: friendLimits,
   parcelFriendsOn,
+  // Private messages and presence (SEN-C-523): parcel_dms, parcel_dm_reads, parcel_social_seen; PARCEL_SOCIAL_MAX_CONNECTIONS (default 2000).
+  // The social connection follows PARCEL_FRIENDS: off leaves /v1/parcels/social out (messages are between friends only).
+  parcelSocial: socialStore,
+  parcelSocialOptions: { maxConnections: social.maxConnections },
   // Chat terms (C-526): who agreed to which version and when, in parcel_chat_terms; CHAT_TERMS_VERSION / CHAT_TERMS_URL.
   parcelChatTerms: new PgChatTermsStore(pool),
   chatTerms,
@@ -248,6 +256,9 @@ app.addHook('onClose', async () => { stopMutePurge(); });
 // Friend requests left 30 days and expired decline cool-downs are deleted (SEN-C-522).
 const stopFriendPurge = scheduleFriendPurge(friendStore, friendLimits, () => Date.now(), line => console.log(line));
 app.addHook('onClose', async () => { stopFriendPurge(); });
+// Private messages older than PARCEL_DM_RETENTION_DAYS (default 30, SEN-Q-835 D2) are deleted (SEN-C-523).
+const stopDmPurge = scheduleDmPurge(socialStore, social.retentionDays, () => Date.now(), line => console.log(line));
+app.addHook('onClose', async () => { stopDmPurge(); });
 // Events still queued are sent on shutdown within SHUTDOWN_MS (5 s, C-205); what is left after that is dropped and logged.
 app.addHook('onClose', async () => { await analytics.close(); });
 
@@ -269,4 +280,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'}`);

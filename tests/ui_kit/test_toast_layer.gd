@@ -217,3 +217,27 @@ func test_the_pill_stays_under_the_guide_bar() -> void:
 	guide.visible = false
 	toasts.advance(0.016)
 	assert_float(toasts._panel.position.y).is_equal(110.0)
+
+## C-565 (SEN-C-515 D-1388 2B): keep_clear_of() — the pill stays in its place over a name card lower on the screen, goes
+## just under one reaching into its place (also one that moves there while the pill is up), and back up when it goes.
+func test_the_pill_makes_way_only_for_a_card_in_its_place() -> void:
+	var card := Control.new()
+	toasts.add_child(card)
+	card.position = Vector2(64, 200)
+	card.size = Vector2(232, 68)
+	toasts.anchor_pill(110.0)
+	toasts.keep_clear_of([card, null])
+	toasts.show_toast("Friend request sent", ToastLayer.Severity.SUCCESS)
+	assert_float(toasts._panel.position.y).is_equal(110.0)   # 2B: the toast in its place, over the card
+	assert_bool(toasts._panel.get_rect().intersects(card.get_rect())).is_false()
+	card.position.y = 60.0   # its figure near the top bar: the card reaches into the toast's place
+	toasts.advance(0.016)
+	assert_float(toasts._panel.position.y).is_equal(128.0 + ToastLayer.PILL_GAP)
+	assert_bool(toasts._panel.get_rect().intersects(card.get_rect())).is_false()
+	card.visible = false
+	toasts.advance(0.016)
+	assert_float(toasts._panel.position.y).is_equal(110.0)
+	card.visible = true
+	toasts.keep_clear_of([])
+	toasts.advance(0.016)
+	assert_float(toasts._panel.position.y).is_equal(110.0)   # let go: back in its place, whatever the card
