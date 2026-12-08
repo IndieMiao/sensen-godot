@@ -203,7 +203,8 @@ describe('dynamic farm deploy files', () => {
   it('pins Journey party voice off in compose, keeps it out of the template, and check refuses it in .env', () => {
     for (const key of VOICE_KEYS) {
       expect(compose).toMatch(new RegExp(`^ {6}${key}: ""$`, 'm'));
-      expect(envExample).not.toMatch(new RegExp(key));
+      // 模板里只有带 DF_ 前缀的动态农场语音项（SEN-C-556），没有这几项本身。
+      expect(envExample).not.toMatch(new RegExp(`^\\s*(export\\s+)?${key}\\s*=`, 'm'));
     }
     expect(/for k in (LIVEKIT_URL[^;]*); do/.exec(ops)?.[1].split(' ').sort()).toEqual([...VOICE_KEYS].sort());
     expect(appEnvironment()).toMatchObject({ ...Object.fromEntries(VOICE_KEYS.map(k => [k, ''])), GUEST_ACCOUNTS: 'closed' });
@@ -283,6 +284,7 @@ while [ $# -gt 0 ]; do case "$1" in -f|--env-file) shift 2 ;; *) break ;; esac; 
 sub=$1; shift
 case "$sub" in
   up) ;;
+  run) [ -z "\${FAIL_RUN:-}" ] || exit 1 ;;
   exec) [ "$1" = -T ] && shift; shift
     case "$1" in
       pg_isready) ;;
@@ -374,6 +376,91 @@ cp "$1" "$out"
     expect(other.calls).toMatch(/^docker compose .* config -q$/m);
   });
 
+  // SEN-C-556：动态农场自己的语音（US-voice）五项要么都不填，要么都填对；语音开关 DF_VOICE 不论值都拒绝。不回显值，不碰 docker。
+  const DF_SECRET = 'f00d'.repeat(16);
+  const DF_VOICE: Record<string, string> = {
+    DF_LIVEKIT_URL: 'wss://df-voice.prismoworks.com', DF_LIVEKIT_ADMIN_URL: 'http://10.94.1.6:7880',
+    DF_LIVEKIT_API_KEY: 'APIdfprod0a1b2c3d4e5f', DF_LIVEKIT_API_SECRET: DF_SECRET, DF_VOICE_NAMESPACE: 'df-prod',
+  };
+  const dfLines = (over: Record<string, string | undefined> = {}) =>
+    Object.entries({ ...DF_VOICE, ...over }).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`);
+  const MAIL = ['SMTP_URL=smtps://user:secret-pass@mail.example.org:465', 'MAIL_FROM=Sensen <no-reply@example.org>'];
+  const RELEASE = [`GIT_SHA=${'c'.repeat(40)}`, `APP_IMAGE=dynamicfarm-server:${'c'.repeat(40)}`, `APP_IMAGE_ID=sha256:${'d'.repeat(64)}`];
+  const plainOps = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
+  const withInspect = (root: string) => plainOps(root).replace('docker image inspect --format \'{{.Id}}\' "$(envget APP_IMAGE)"', `echo sha256:${'d'.repeat(64)}`);
+
+  it.skipIf(realTools)('check takes the DF voice settings only all together and well-formed, and refuses the DF_VOICE switch', () => {
+    const refused: [string[], string][] = [
+      [[...dfLines(), 'DF_VOICE=on'], '.env 里先不要写 DF_VOICE'],
+      [['DF_VOICE='], '.env 里先不要写 DF_VOICE'],
+      [[...dfLines(), 'export DF_VOICE=on'], '.env 里先不要写 DF_VOICE'],
+      [dfLines({ DF_LIVEKIT_API_SECRET: undefined }), '要么都填，要么都不填'],
+      [dfLines({ DF_LIVEKIT_API_SECRET: '' }), '要么都填，要么都不填'],
+      [dfLines({ DF_LIVEKIT_URL: 'wss://df-voice-dev.prismoworks.com' }), 'DF_LIVEKIT_URL 要是正式语音'],
+      [dfLines({ DF_LIVEKIT_URL: 'https://df-voice.prismoworks.com' }), 'DF_LIVEKIT_URL 要是正式语音'],
+      [dfLines({ DF_LIVEKIT_ADMIN_URL: 'https://df-voice.prismoworks.com' }), 'DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址'],
+      [dfLines({ DF_LIVEKIT_ADMIN_URL: 'http://43.110.161.102:7880' }), 'DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址'],
+      [dfLines({ DF_VOICE_NAMESPACE: 'df-dev' }), 'DF_VOICE_NAMESPACE 要是 df-prod'],
+      [dfLines({ DF_LIVEKIT_API_SECRET: 'f00d'.repeat(4) }), 'DF_LIVEKIT_API_SECRET 要 32 位以上字母数字'],
+      [dfLines({ DF_LIVEKIT_API_KEY: 'key with space' }), 'DF_LIVEKIT_API_KEY 只能是字母数字'],
+      [[...dfLines({ DF_LIVEKIT_API_KEY: undefined }), `export DF_LIVEKIT_API_KEY=${DF_VOICE.DF_LIVEKIT_API_KEY}`], '要写成 DF_LIVEKIT_API_KEY=值'],
+      [['DF_VOICE_NAMESPACE=', ...dfLines()], 'DF_VOICE_NAMESPACE 写了不止一行'],
+    ];
+    for (const [lines, message] of refused) {
+      const r = stage(plainOps, 'check', [...MAIL, ...lines]);
+      expect(r.run.status, lines.join(' ')).not.toBe(0);
+      expect(r.run.stderr, lines.join(' ')).toContain(message);
+      expect(r.run.stderr + r.run.stdout).not.toContain('f00df00d');
+      expect(r.calls).toBe('');
+      rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    }
+    // 都填对，或照 env.example 都留空：check 走到了 compose config。
+    for (const lines of [dfLines(), Object.keys(DF_VOICE).map(k => `${k}=`)]) {
+      const r = stage(plainOps, 'check', [...MAIL, ...lines]);
+      expect(r.calls, lines.join(' ')).toMatch(/^docker compose .* config -q$/m);
+      expect(r.run.stderr + r.run.stdout).not.toContain('f00df00d');
+      rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    }
+    // 同发信配置：定时备份不因为语音配置不对而停。
+    const backup = stage(plainOps, 'backup', ['DF_VOICE=on', ...dfLines({ DF_VOICE_NAMESPACE: 'df-dev' })]);
+    expect(backup.run.status, backup.run.stderr).toBe(0);
+    expect(backup.calls).toMatch(/pg_dump/);
+  }, 60_000);
+
+  it.skipIf(realTools)('takes the five lines voice.sh keys writes for production as they are, and refuses the test ones', () => {
+    const voiceDir = mkdtempSync(path.join(os.tmpdir(), 'df-voice-keys-'));
+    try {
+      for (const f of ['voice.sh', 'prod.yaml.template', 'dev.yaml.template'])
+        writeFileSync(path.join(voiceDir, f), readFileSync(path.join(ROOT, 'server', 'deploy', 'voice', f)), { mode: 0o700 });
+      const keys = spawnSync('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', path.join(voiceDir, 'voice.sh'), 'keys'], { encoding: 'utf8' });
+      expect(keys.status, keys.stderr).toBe(0);
+      const lines = (env: string) => readFileSync(path.join(voiceDir, 'private', `df-${env}.env`), 'utf8').trim().split('\n');
+      const prod = stage(plainOps, 'check', [...MAIL, ...lines('prod')]);
+      expect(prod.calls).toMatch(/^docker compose .* config -q$/m);
+      rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+      const dev = stage(plainOps, 'check', [...MAIL, ...lines('dev')]);
+      expect(dev.run.status).not.toBe(0);
+      expect(dev.run.stderr).toContain('DF_LIVEKIT_URL 要是正式语音');
+      expect(dev.calls).toBe('');
+    } finally { rmSync(voiceDir, { recursive: true, force: true }); }
+  }, 30_000);
+
+  it.skipIf(realTools)('voice-check calls the admin API from a one-off app container with the .env, and needs the DF voice settings', () => {
+    const none = stage(withInspect, 'voice-check', [...MAIL, ...RELEASE]);
+    expect(none.run.status).not.toBe(0);
+    expect(none.run.stderr).toContain('.env 里还没有 DF_LIVEKIT_*');
+    expect(none.calls).toBe('');
+    rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    const ok = stage(withInspect, 'voice-check', [...MAIL, ...RELEASE, ...dfLines()]);
+    expect(ok.run.status, ok.run.stderr).toBe(0);
+    expect(ok.calls).toMatch(/^docker compose .* run --rm --no-deps -T app node --input-type=module -e import \{ RoomServiceClient \} from 'livekit-server-sdk';$/m);
+    expect(ok.calls).not.toContain('f00df00d');
+    expect(ok.calls).not.toMatch(/ up | restart /);
+    rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    const failed = stage(withInspect, 'voice-check', [...MAIL, ...RELEASE, ...dfLines()], ['FAIL_RUN=1']);
+    expect(failed.run.status).not.toBe(0);
+  }, 30_000);
+
   // C-146：删游客号之前先整库备份，再在主机上落盘、核对、加密游客备份，最后把同一份备份交给工具删；任何一步失败都不删。
   it.skipIf(realTools)('guests purge backs up the database and the guests, verifies and encrypts, then deletes with that backup', () => {
     const plain = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
@@ -427,5 +514,44 @@ cp "$1" "$out"
     expect(run.status).not.toBe(0);
     expect(run.stderr).toMatch(/docker: (command )?not found/);
     expect(calls).toBe('');
+  });
+});
+
+/** SEN-C-556：ops.sh voice-check 在 app 容器里跑的那段脚本，对着一个假的 LiveKit 管理接口真跑一遍。 */
+describe('dynamic farm voice-check script', () => {
+  const js = /^VOICE_CHECK_JS="([\s\S]*?)"$/m.exec(readFileSync(path.join(DEPLOY, 'ops.sh'), 'utf8'))?.[1] ?? '';
+  const run = promisify(execFile);
+  let server: import('node:http').Server | undefined;
+  afterEach(() => { server?.close(); server = undefined; });
+
+  async function admin(handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void) {
+    const http = await import('node:http');
+    server = http.createServer(handler);
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', resolve));
+    return `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+  }
+  const env = (url: string) => ({ PATH: process.env.PATH, DF_LIVEKIT_ADMIN_URL: url, DF_LIVEKIT_API_KEY: 'APIdfprodtest',
+    DF_LIVEKIT_API_SECRET: 'f00d'.repeat(16), DF_VOICE_NAMESPACE: 'df-prod' });
+
+  it('lists rooms with the key and counts only its own namespace, without printing the secret', async () => {
+    let auth = '', url = '';
+    const base = await admin((req, res) => {
+      auth = req.headers.authorization ?? ''; url = req.url ?? '';
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ rooms: [{ name: 'df-prod-p1-a' }, { name: 'df-prod-p2-b' }, { name: 'df-dev-p3-c' }] }));
+    });
+    const { stdout, stderr } = await run(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(ROOT, 'server'), env: env(base) });
+    expect(url).toBe('/twirp/livekit.RoomService/ListRooms');
+    expect(auth).toMatch(/^Bearer /);
+    expect(stdout).toContain(`语音管理接口和密钥可用：${base}，df-prod 下 2 个房间`);
+    expect(stdout + stderr).not.toContain('f00df00d');
+  });
+
+  it('fails when the admin API refuses the key', async () => {
+    const base = await admin((_req, res) => { res.statusCode = 401; res.setHeader('content-type', 'application/json'); res.end('{"code":"unauthenticated","msg":"invalid token"}'); });
+    const err = await run(process.execPath, ['--input-type=module', '-e', js], { cwd: path.join(ROOT, 'server'), env: env(base) }).catch(e => e);
+    expect(err.code).toBe(1);
+    expect(err.stderr).toContain('语音管理接口不可用');
+    expect(err.stdout + err.stderr).not.toContain('f00df00d');
   });
 });

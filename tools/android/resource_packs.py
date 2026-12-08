@@ -7,6 +7,8 @@ a pack that carries anything but art, writes the manifest (every file's SHA-256)
 (docs/plans/C-424.md §2): a pack is mounted with ProjectSettings.load_resource_pack(path, false), so it can add files
 but never replace one of the base package's; with false the pack's own .godot/uid_cache.bin is not read, so the
 manifest carries the pack's UIDs (`uids`) for the client to register with ResourceUID.add_id.
+`update` makes the next content version of a published batch when only files the export carries as they are changed
+(SEN-C-560): unchanged packs keep their files, so clients download nothing again.
 
 Signing: RSA (3072 bits or more), PKCS#1 v1.5 over SHA-256, the scheme Godot's Crypto.verify checks (it cannot load
 Ed25519 keys). The private key is a managed file outside any repository named by SENSEN_PACK_SIGNING_KEY; only openssl
@@ -641,6 +643,114 @@ def verify(out, public_pem):
     return manifest
 
 
+# --- a new content version from a published batch (SEN-C-560) --------------------------------------------------------
+
+def git(repo, *args):
+    p = subprocess.run(['git', '-C', str(repo), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(p.returncode == 0, f'git {args[0]} {" ".join(args[1:3])}: ' + p.stderr.decode(errors='replace').strip())
+    return p.stdout
+
+
+def source_changes(repo, old, new):
+    """{path: git status letter} of every file under the on-demand directories that differs between two commits."""
+    roots = [pattern.removesuffix('*').rstrip('/') for pattern in farm.ON_DEMAND]
+    items = git(repo, 'diff', '--no-renames', '--name-status', '-z', old, new, '--', *roots).decode().split('\0')[:-1]
+    return {items[i + 1]: items[i] for i in range(0, len(items), 2)}
+
+
+def pack_directories(repo, commit):
+    """The pack directories a commit carries under the on-demand directories."""
+    found = []
+    for pattern in farm.ON_DEMAND:
+        root = pattern.removesuffix('*').rstrip('/')
+        found += git(repo, 'ls-tree', '-dz', '--name-only', commit, root + '/').decode().split('\0')[:-1]
+    return set(found)
+
+
+def update(previous, public_pem, repo, source_commit, content_version, max_bytes=MAX_PACK_BYTES):
+    """The next content version of a published batch, without exporting anything: every pack whose directory is the
+    same at source_commit as at the batch's source commit is carried as it is (same file, so clients keep what they
+    downloaded and the download host stores nothing new), and a pack whose changed files the export carries as they
+    are (a binary .res, a .json) gets them replaced, everything else in it byte for byte the published one. Anything
+    else (an imported or remapped file, a file added or removed, a pack added or removed) is refused: build the batch
+    with build_resource_packs.sh instead. The previous batch is verified first (verify: signature, every pack).
+    Returns (manifest, {file: bytes}, receipt)."""
+    previous = Path(previous)
+    old_manifest = verify(previous, public_pem)
+    require(isinstance(content_version, int) and content_version > old_manifest['content_version'],
+            f'content version must be above the previous batch\'s {old_manifest["content_version"]}')
+    old = old_manifest['source_commit']
+    new = git(repo, 'rev-parse', '--verify', '--end-of-options', source_commit + '^{commit}').decode().strip()
+    git(repo, 'cat-file', '-e', old + '^{commit}')
+    listed = {pack['directory'] for pack in old_manifest['packs']}
+    now = pack_directories(repo, new)
+    problems = [f'{d}: a pack directory the previous batch does not have' for d in sorted(now - listed)]
+    problems += [f'{d}: in the previous batch, gone at {new[:12]}' for d in sorted(listed - now)]
+    by_pack = {}
+    for path, status in sorted(source_changes(repo, old, new).items()):
+        owner = on_demand_root(path)
+        if owner in listed:
+            by_pack.setdefault(owner, {})[path] = status
+        else:
+            problems.append(f'{path}: changed outside every pack of the previous batch')
+    entries, blobs, updated = [], {}, []
+    for pack in old_manifest['packs']:
+        changes = by_pack.get(pack['directory'])
+        if not changes:
+            entries.append(pack)
+            blobs[pack['file']] = (previous / pack['file']).read_bytes()
+            continue
+        files = pck_files(previous / pack['file'])
+        replaced = []
+        for path, status in changes.items():
+            before = git(repo, 'show', f'{old}:{path}') if status == 'M' else None
+            if before is None or files.get(path) != before:
+                what = {'A': 'added', 'D': 'removed'}.get(status, 'changed')
+                problems.append(f'{path}: {what}, and the published pack does not carry it as it is (an imported or '
+                                'remapped file, or a file added or removed); build the batch with '
+                                'build_resource_packs.sh')
+                continue
+            after = git(repo, 'show', f'{new}:{path}')
+            files[path] = after
+            replaced.append(dict(path=path, bytes=len(after), sha256=sha256(after), previous_bytes=len(before),
+                                 previous_sha256=sha256(before)))
+        problems += check_pack(pack['directory'], files, uid_paths=pack['uids'])
+        blob = pck_bytes(files)
+        if len(blob) > max_bytes:
+            problems.append(f'{pack["directory"]}: {len(blob)} bytes, over the {max_bytes}-byte pack limit')
+        digest = sha256(blob)
+        entry = dict(pack, file=f'{pack["id"]}-{digest[:12]}.pck', bytes=len(blob), sha256=digest,
+                     files=[dict(path=name, bytes=len(data), sha256=sha256(data))
+                            for name, data in sorted(files.items())])
+        entries.append(entry)
+        blobs[entry['file']] = blob
+        updated.append(dict(id=pack['id'], previous_file=pack['file'], file=entry['file'], bytes=entry['bytes'],
+                            sha256=digest, replaced=replaced))
+    if problems:
+        raise ValueError('refusing to update the batch:\n  ' + '\n  '.join(problems))
+    manifest = dict(old_manifest, content_version=content_version, source_commit=new, packs=entries)
+    # No licensed original is staged here: a pack keeps its published bytes but for the replaced files, which are
+    # never imported ones, so private_files (SEN-C-462) has nothing to count.
+    receipt = dict(signed=False, content_version=content_version, source_commit=new, max_pack_bytes=max_bytes,
+                   previous=dict(content_version=old_manifest['content_version'], source_commit=old,
+                                 manifest_sha256=sha256((previous / MANIFEST).read_bytes()),
+                                 signature_sha256=sha256((previous / SIGNATURE).read_bytes())),
+                   carried=len(entries) - len(updated), updated=updated,
+                   packs=[dict(id=p['id'], file=p['file'], bytes=p['bytes'], sha256=p['sha256'], files=len(p['files']),
+                               uids=len(p['uids'])) for p in entries],
+                   private_files=[])
+    return manifest, blobs, receipt
+
+
+def write_update(out, manifest, blobs, receipt):
+    """Write an update's packs, unsigned manifest and build.json into a new directory, for `sign`."""
+    Path(out).mkdir()
+    for name, blob in blobs.items():
+        (Path(out) / name).write_bytes(blob)
+    (Path(out) / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
+    (Path(out) / RECEIPT).write_text(json.dumps(receipt, indent=1, sort_keys=True) + '\n')
+
+
 # --- files that stay out of the public repository (SEN-C-460) --------------------------------------------------------
 
 PRIVATE_MANIFEST = 'tools/android/private_files.json'  # outside the on-demand directories, where every file belongs to a pack
@@ -736,6 +846,14 @@ def main():
     check = cmd.add_parser('verify', help='verify a signed pack directory against a public key')
     check.add_argument('out', type=Path)
     check.add_argument('--public-key', type=Path, required=True)
+    upd = cmd.add_parser('update', help='the next content version of a published batch: unchanged packs carried as '
+                                        'they are, changed files the export carries as they are replaced (SEN-C-560)')
+    upd.add_argument('previous', type=Path, help='the signed batch of the published content version')
+    upd.add_argument('--public-key', type=Path, required=True)
+    upd.add_argument('--content-version', type=int, required=True)
+    upd.add_argument('--source-commit', default='HEAD')
+    upd.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[2])
+    upd.add_argument('out', type=Path, help='a new directory')
     a = parser.parse_args()
     if a.cmd == 'presets':
         directories = [pack_directory(d) for d in a.directories]
@@ -764,6 +882,14 @@ def main():
         public_key(signing_key())
     elif a.cmd == 'sign':
         sign(a.out)
+    elif a.cmd == 'update':
+        require(not a.out.exists(), f'{a.out} exists; give a new directory')
+        manifest, blobs, receipt = update(a.previous, a.public_key.read_bytes(), a.repo, a.source_commit,
+                                          a.content_version)
+        write_update(a.out, manifest, blobs, receipt)
+        print(json.dumps(dict(content_version=manifest['content_version'], source_commit=manifest['source_commit'],
+                              packs=len(manifest['packs']), carried=receipt['carried'],
+                              updated=[u['id'] for u in receipt['updated']]), sort_keys=True))
     else:
         manifest = verify(a.out, a.public_key.read_bytes())
         print(json.dumps(dict(packs=len(manifest['packs']), content_version=manifest['content_version']), sort_keys=True))

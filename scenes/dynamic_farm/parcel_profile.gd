@@ -423,7 +423,8 @@ func edit_look() -> Node:
 	if room == null: return null
 	hide()
 	var saved := [false]
-	var on_saved := func(_config): saved[0] = true
+	# The server's look taken in the room (SEN-C-552) was not saved by the player: no `Look saved` for it.
+	var on_saved := func(_config): if not avatar.restoring: saved[0] = true
 	avatar.outfit_saved.connect(on_saved)
 	room.tree_exited.connect(func():
 		avatar.outfit_saved.disconnect(on_saved)

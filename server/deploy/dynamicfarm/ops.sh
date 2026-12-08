@@ -17,6 +17,7 @@
 #   ops.sh chat mute <玩家或账号编号> <小时数> <原因…> --by <缩写>  聊天禁言，马上生效（C-521）；chat unmute <编号> 解除
 #   ops.sh chat list [--all]                  还在禁言中的人；输出含账号编号和昵称，必须重定向到受控存储
 #   ops.sh smoke [--invite] [<入口地址>]        冒烟（只读，不建号、不认领地块）；带 --invite 时从标准输入读一行 email,password 核对登录
+#   ops.sh voice-check                        用 .env 的 DF_LIVEKIT_* 调一次 US-voice 的管理接口，核对内网和密钥（SEN-C-556，只读）
 #   ops.sh status                             容器、健康检查、最近的发布和备份
 set -euo pipefail
 umask 077
@@ -86,6 +87,32 @@ check_env() {
     ! grep -qE "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*=" "$ENV_FILE" ||
       die ".env 里不要写 ${k}：动态农场正式服不开 Journey 的组队语音（SEN-C-536，见 README）"
   done
+}
+# 动态农场自己的语音（SEN-C-556）：US-voice 上的正式 LiveKit。五项要么都不填，要么都填对；值不打印。
+# 开关 DF_VOICE 保持关：开语音要另行批准，到时改这里，不靠往 .env 里加一行。
+# 同发信配置，只在 check、deploy 和 voice-check 时核对：备份（cron）、回滚和恢复不因为语音配置而停。
+DF_VOICE_KEYS="DF_LIVEKIT_URL DF_LIVEKIT_ADMIN_URL DF_LIVEKIT_API_KEY DF_LIVEKIT_API_SECRET DF_VOICE_NAMESPACE"
+check_df_voice() {
+  ! grep -qE "^[[:space:]]*(export[[:space:]]+)?DF_VOICE[[:space:]]*=" "$ENV_FILE" ||
+    die ".env 里先不要写 DF_VOICE：动态农场语音保持关，开语音要另行批准（SEN-C-556，见 README）"
+  local k n=0
+  for k in $DF_VOICE_KEYS; do
+    if grep -qE "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*=" "$ENV_FILE" && ! grep -qE "^$k=" "$ENV_FILE"; then
+      die ".env 的 $k 要写成 $k=值（行首不加空格或 export，等号两边不加空格）"
+    fi
+    [ "$(grep -cE "^$k=" "$ENV_FILE" || true)" -le 1 ] || die ".env 的 $k 写了不止一行：留一行"
+    [ -z "$(envget "$k")" ] || n=$((n + 1))
+  done
+  [ "$n" != 0 ] || return 0
+  [ "$n" = 5 ] || die "语音配置 $DF_VOICE_KEYS 要么都填，要么都不填"
+  [[ "$(envget DF_LIVEKIT_URL)" =~ ^wss://[a-z0-9.-]+$ && "$(envget DF_LIVEKIT_URL)" != *-dev.* ]] ||
+    die "DF_LIVEKIT_URL 要是正式语音的 wss://<域名>（如 wss://df-voice.prismoworks.com），不能是测试的"
+  [[ "$(envget DF_LIVEKIT_ADMIN_URL)" =~ ^http://10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{2,5}$ ]] ||
+    die "DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址（如 http://10.94.1.6:7880），不走公网"
+  [ "$(envget DF_VOICE_NAMESPACE)" = df-prod ] || die "正式服的 DF_VOICE_NAMESPACE 要是 df-prod"
+  [[ "$(envget DF_LIVEKIT_API_KEY)" =~ ^[A-Za-z0-9]{3,64}$ ]] || die "DF_LIVEKIT_API_KEY 只能是字母数字"
+  local secret; secret=$(envget DF_LIVEKIT_API_SECRET)
+  [[ "$secret" =~ ^[A-Za-z0-9]{32,}$ ]] || die "DF_LIVEKIT_API_SECRET 要 32 位以上字母数字"
 }
 # 开放注册（C-101）后，验证邮箱、找回密码和站外删号的验证码都要真的发出去。只在 check 和 deploy 时核对：
 # 备份（cron）、回滚和恢复不因为缺发信配置而停。SMTP_URL 里有发信密码，只核对格式，不打印。
@@ -215,7 +242,7 @@ do_deploy() {
   local sha="${1:-}" id="${2:-}"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "用法：ops.sh deploy <完整提交号> <镜像ID sha256:...>"
   [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || die "镜像 ID 要写完整的 sha256:<64 位>"
-  check_env; check_mail
+  check_env; check_mail; check_df_voice
   local got; got=$(docker image inspect --format '{{.Id}}' "$IMAGE_REPO:$sha" 2>/dev/null) || die "主机上没有 $IMAGE_REPO:${sha}（先 ops.sh load）"
   [ "$got" = "$id" ] || die "镜像 ID 不符：主机上是 ${got}，要部署的是 $id"
   wait_pg
@@ -360,6 +387,20 @@ do_smoke() {
   dc exec -T app ./node_modules/.bin/tsx tools/dynamicfarm_smoke.ts "${args[@]}"
 }
 
+# 语音密钥核对（SEN-C-556）：用当前镜像起一个一次性 app 容器（读同一份 .env），拿 DF_LIVEKIT_* 调一次管理接口列房间。
+# 只读，不改 app、不重启；不打印密钥。
+VOICE_CHECK_JS="import { RoomServiceClient } from 'livekit-server-sdk';
+const e = process.env;
+try {
+  const rooms = await new RoomServiceClient(e.DF_LIVEKIT_ADMIN_URL, e.DF_LIVEKIT_API_KEY, e.DF_LIVEKIT_API_SECRET, { requestTimeout: 5 }).listRooms();
+  console.log('语音管理接口和密钥可用：' + e.DF_LIVEKIT_ADMIN_URL + '，' + e.DF_VOICE_NAMESPACE + ' 下 ' + rooms.filter(r => r.name.startsWith(e.DF_VOICE_NAMESPACE + '-')).length + ' 个房间');
+} catch (err) { console.error('语音管理接口不可用：' + (err && err.message)); process.exit(1); }"
+do_voice_check() {
+  check_env; check_df_voice; check_release_env
+  [ -n "$(envget DF_LIVEKIT_URL)" ] || die ".env 里还没有 DF_LIVEKIT_*（见 README“动态农场语音”）"
+  dc run --rm --no-deps -T app node --input-type=module -e "$VOICE_CHECK_JS"
+}
+
 do_status() {
   dc ps
   curl --noproxy '*' -fsS "http://127.0.0.1:$(port)/v1/healthz" || echo "健康检查不通" >&2
@@ -369,7 +410,7 @@ do_status() {
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 case "$cmd" in
-  check) check_env; check_mail; dc config -q; say ".env 和 compose 配置通过" ;;
+  check) check_env; check_mail; check_df_voice; dc config -q; say ".env 和 compose 配置通过" ;;
   load) lock; do_load "$@" ;;
   deploy) lock; do_deploy "$@" ;;
   init-db) lock; do_init_db ;;
@@ -381,6 +422,7 @@ case "$cmd" in
   reports) do_reports "$@" ;;
   chat) do_chat "$@" ;;
   smoke) do_smoke "$@" ;;
+  voice-check) do_voice_check ;;
   status) do_status ;;
-  *) sed -n '2,21p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac
