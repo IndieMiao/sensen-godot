@@ -8,9 +8,12 @@ extends SceneTree
 ##   sync (start / sign-in); another account gets it too; a device with no saved look takes the account's photo (GET),
 ##   and drops it again when another account signs in there;
 ## - the PUT body is exactly the PNG on disk, at most upload_max_bytes;
-## - SEN-C-552: a look with an on-demand part whose pack is not here is photographed only once the pack is.
+## - SEN-C-552: a look with an on-demand part whose pack is not here is photographed only once the pack is;
+## - SEN-C-562: another account signed in on this phone (Avatar.use_account): its own photo, never the previous
+##   account's (a photo being taken for that one is not kept for it); back to the first: its photo from disk.
 const USER := "c322_photo_test"
 const OTHER_USER := "c322_new_device"
+const SWITCH_USER := "c562_other_account"
 const DIR := "user://c322_avatar_photo"
 var checks := 0
 var failures := 0
@@ -54,7 +57,7 @@ func fake_capture(config: AvatarConfig) -> Image:
 	return image
 
 func wipe() -> void:
-	for user in [USER, OTHER_USER]:
+	for user in [USER, OTHER_USER, SWITCH_USER]:
 		var outfit := "user://avatar/outfit_%s.json" % user
 		if FileAccess.file_exists(outfit): DirAccess.remove_absolute(outfit)
 		for ext in ["png", "json"]:
@@ -264,6 +267,49 @@ func _run() -> void:
 	verify(photo.held == null and str(photo._meta.get("outfit_key", "")) == Photo.outfit_key(pack_look) and shown.size() == 1,
 		"the pack came: the look is photographed")
 	avatar.loader.content_repo = repo_was
+
+	# —— SEN-C-562: another account signed in on this phone: its own photo, never the previous account's ——
+	Photo.upload_override = false
+	var store_was: String = avatar.store.base_dir
+	avatar.store.base_dir = DIR.path_join("outfits")
+	var slow := [false]
+	var plain_capture: Callable = photo.capture_override
+	# A photo still being taken for the first account when the other one signs in.
+	photo.capture_override = func(config: AvatarConfig) -> Image:
+		if slow[0]: await frames(6)
+		return fake_capture(config)
+	var other_look: AvatarConfig = avatar.slot_table.default_config()
+	other_look.slots[&"cloth"] = ""
+	for meta in avatar.catalog.parts_for_slot(&"cloth"):
+		if not meta.unreleased and meta.id != str(avatar.slot_table.default_config().slots[&"cloth"]):
+			other_look.slots[&"cloth"] = meta.id
+			break
+	slow[0] = true
+	photo.take(other_look)
+	await frames(1)
+	shown.clear()
+	var kept_keys: Array[String] = []
+	var keep_key := func(_texture: Texture2D): kept_keys.append(str(photo._meta.get("outfit_key", "")))
+	photo.changed.connect(keep_key)
+	avatar.use_account(SWITCH_USER)
+	await frames(10)
+	await settle(photo)
+	slow[0] = false
+	photo.changed.disconnect(keep_key)
+	var switched_key: String = Photo.outfit_key(avatar.load_outfit())
+	verify(photo._user == SWITCH_USER and str(photo._meta.get("outfit_key", "")) == switched_key and photo.source() == "default",
+		"another account: a photo of its own look (the default one here)")
+	verify(shown.size() >= 2 and shown[0] == null, "the previous account's photo goes at once")
+	verify(not kept_keys.has(Photo.outfit_key(other_look)) and kept_keys.has(switched_key),
+		"the first account's photo being taken is not kept for the other")
+	avatar.use_account(USER)
+	await frames(4)
+	await settle(photo)
+	verify(photo._user == USER and str(photo._meta.get("outfit_key", "")) == Photo.outfit_key(avatar.load_outfit()),
+		"back to the first account: a photo of its look again")
+	photo.capture_override = plain_capture
+	avatar.store.base_dir = store_was
+	avatar.user_id = USER
 
 	# —— a round copy for the round frame keeps the photo square ——
 	var round: Texture2D = Photo.round_texture(photo.texture)

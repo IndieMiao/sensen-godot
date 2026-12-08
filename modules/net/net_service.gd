@@ -31,6 +31,9 @@ var online_available := false
 var restore_error := ""
 ## 上一次失去账号是因为在本机应用内删号（delete_account 成功）；登录、登出时清掉。动态农场从地块回到地图时据此说明（C-243）。
 var deleted_here := false
+## SEN-C-562: Avatar's saves follow the signed-in account (Avatar.use_account) on every sign-in, restore and sign-out.
+## A test's injected transport (use_transport) turns it off, so a test's account leaves Avatar.user_id as the test set it.
+var avatar_follows_account := true
 
 func _ready() -> void:
 	client = ApiClient.new(base_url(), ApiClient.make_http_transport(self))
@@ -70,6 +73,7 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	session = FarmSession.new(client)
 	account = AccountSession.new()
 	account_path = p_account_path
+	avatar_follows_account = false
 	booted_once = false
 	restore_error = ""
 
@@ -106,6 +110,7 @@ func is_guest() -> bool:
 ## 启动时恢复已保存的账号会话。只有服务器明确回 401（token 失效）才清掉回游客；断网、限流、服务器
 ## 出错都保留本机账号先按账号进入，原因记在 restore_error 供界面提示（C-110）。
 func _resume_account() -> bool:
+	_follow_account()
 	await session.adopt_account(account.token, account.player_id, account.user_id)
 	var me := await AccountSession.me(client)
 	if me.ok:
@@ -117,6 +122,7 @@ func _resume_account() -> bool:
 		return true
 	restore_error = ""
 	account.clear(account_path)
+	_follow_account()
 	await session.forget_identity()
 	return false
 
@@ -155,6 +161,7 @@ func ensure_city(city_id: String) -> Dictionary:
 func sign_in_with(body: Dictionary) -> bool:
 	if str(body.get("token", "")).is_empty() or str(body.get("user_id", "")).is_empty(): return false
 	account.adopt(body, account_path)
+	_follow_account()
 	restore_error = ""
 	deleted_here = false
 	await session.adopt_account(account.token, account.player_id, account.user_id)
@@ -169,6 +176,7 @@ func sign_out(guest_login := true) -> void:
 	if account.signed_in():
 		await client.request("DELETE", "/auth/token")
 	account.clear(account_path)
+	_follow_account()
 	restore_error = ""
 	deleted_here = false
 	await session.forget_identity()
@@ -181,12 +189,20 @@ func delete_account(password: String, guest_login := true) -> Dictionary:
 	var result := await AccountSession.delete_account(client, password)
 	if result.ok:
 		account.clear(account_path)
+		_follow_account()
 		deleted_here = true
 		await session.forget_identity()
 		if guest_login: await session.login()
 		online_available = false
 		account_changed.emit(false)
 	return result
+
+## SEN-C-562: the account's own saved look (Avatar.use_account), not the previous account's; signed out: the signed-out one.
+func _follow_account() -> void:
+	if not avatar_follows_account: return
+	var avatar := get_node_or_null("/root/Avatar")
+	if avatar != null and avatar.has_method("use_account"):
+		avatar.use_account(str(account.user_id) if account.signed_in() else "")
 
 ## 同城可访问的农场列表。返回 {ok, count, entries, error}。
 func nearby(region_id: String) -> Dictionary:
