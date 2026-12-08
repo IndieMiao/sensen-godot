@@ -5,8 +5,9 @@ extends Node
 ## `Friends` row and the unread dot on the HUD avatar.
 ## - The server decides everything (ParcelFriendsApi, C-522): what shows is the list as last read. It is read when
 ##   the service starts or the account changes, when the app comes back to the front, when a page that shows it opens
-##   (refresh()), after every action, and every `poll_seconds` (60, sensen/dynamic_farm/friends_poll_seconds) while
-##   signed in and in front. Nothing is kept on the device; signed out, the lists are empty.
+##   (refresh()), after every action, and `poll_seconds` (60, sensen/dynamic_farm/friends_poll_seconds) after the last
+##   read while signed in and in front. "The account changed" is looked at every frame, so the saved account restored
+##   at launch (which emits nothing) starts the reads too. Nothing is kept on the device; signed out, the lists are empty.
 ## - Every action sends at once, no Save (README §4): the key shows it is on its way (pending()), the list changes only
 ##   with the server's answer. Kept: `Friend request sent`, `You and <name> are friends now` (accepting, or a request
 ##   that met theirs), `Removed <name>`; refused: the line for the server's reason (FULL, PEER_FULL, TOO_MANY_TODAY,
@@ -59,9 +60,12 @@ var _reading := false
 var _read_again := false
 var _actions := 0          # bumped by each answer: a read begun before it may hold the old list and is dropped
 var _sinks: Array = []     # ToastLayers, the newest last
-var _timer: Timer
 var _resumed_ms := -RESUME_GAP_MS
 var _first := true         # the first read this launch / account: nothing toasts
+var _seen := ""            # the account the lists belong to (_identity())
+var _in_front := true
+var _resume_read := false  # came back to the front: read on the next frame
+var _next_read_ms := 0     # the poll: the next read is due at this clock time (0: the first frame reads)
 
 ## The one service, created under the Net autoload on first use (null without Net).
 static func service() -> Node:
@@ -75,33 +79,59 @@ static func service() -> Node:
 	host.add_child(s)
 	return s
 
+## The account is looked at every frame (cheap): restoring the saved account at launch says nothing (Net's
+## restore_saved_account() does not emit account_changed), so the service may well start before it is signed in
+## (SEN-C-524 V-1969). account_changed only makes the look happen at once.
 func _ready() -> void:
 	if net == null: net = get_node_or_null("/root/Net")
-	if net != null and net.has_signal("account_changed"): net.account_changed.connect(func(_on): _reset())
-	_timer = Timer.new()
-	_timer.name = "Poll"
-	_timer.wait_time = maxf(5.0, poll_seconds)
-	_timer.timeout.connect(refresh)
-	add_child(_timer)
-	_reset()
+	if net != null and net.has_signal("account_changed"): net.account_changed.connect(func(_on): _look())
+	_seen = _identity()   # signed in already: the first frame reads (_next_read_ms 0), unless a page read first
 
+## Nothing reads here: a notification reaches every node while their parents are busy with it, so a read's HTTP node
+## could not be added under Net (`Parent node is busy setting up children`, V-1969). The next frame reads (_process).
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
-			if _timer != null: _timer.stop()
+			_in_front = false
 		NOTIFICATION_APPLICATION_RESUMED, NOTIFICATION_APPLICATION_FOCUS_IN:
-			if not is_inside_tree() or not signed_in(): return
-			if _timer != null and _timer.is_stopped(): _timer.start()
-			var now := int(clock.call())
-			if now - _resumed_ms < RESUME_GAP_MS: return
+			_in_front = true
+			_resume_read = true
+
+func _process(_delta: float) -> void:
+	if _look(): return
+	if _seen == "" or not _in_front:
+		_resume_read = false
+		return
+	var now := int(clock.call())
+	if _resume_read:
+		_resume_read = false
+		if now - _resumed_ms >= RESUME_GAP_MS:
 			_resumed_ms = now
 			refresh()
+			return
+	if now >= _next_read_ms and not _reading: refresh()
+
+## Starts over when the account is not the one the lists belong to. True if it did.
+func _look() -> bool:
+	if _identity() == _seen: return false
+	_reset()
+	return true
+
+## Who is signed in: "" when nobody is, or while the saved account is still being taken up (Net's client does not
+## carry its token yet).
+func _identity() -> String:
+	if net == null or net.account == null or not net.account.signed_in(): return ""
+	var who := "%s|%s" % [net.account.get("user_id"), net.account.get("token")]
+	if api != null: return who
+	if net.client == null or str(net.client.get("token")) != str(net.account.get("token")): return ""
+	return who
 
 func signed_in() -> bool:
-	return net != null and net.account.signed_in() and (net.client != null or api != null)
+	return _identity() != ""
 
 ## The account changed (or the service started): what showed belonged to the last one.
 func _reset() -> void:
+	_seen = _identity()
 	friends = []
 	incoming = []
 	outgoing = []
@@ -112,11 +142,7 @@ func _reset() -> void:
 	_actions += 1
 	_net_api = null   # a new account: a new client
 	changed.emit()
-	if not signed_in():
-		if _timer != null: _timer.stop()
-		return
-	if _timer != null and _timer.is_inside_tree(): _timer.start()
-	refresh()
+	if _seen != "": refresh()
 
 func _api() -> RefCounted:
 	if not signed_in(): return null
@@ -174,6 +200,7 @@ func refresh() -> void:
 		return
 	var a := _api()
 	if a == null: return
+	_next_read_ms = int(clock.call()) + int(maxf(5.0, poll_seconds) * 1000.0)   # any read puts the poll's off
 	_reading = true
 	var actions := _actions
 	var got = await a.list()

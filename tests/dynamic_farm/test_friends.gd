@@ -27,6 +27,24 @@ class FakeNet extends Node:
 	var account := FakeAccount.new()
 	var client = null
 
+## V-1969: a stand-in Net in the tree with the real AccountSession and ApiClient; its transport adds a node under Net the
+## way the real one adds its HTTPRequest, and notes whether that node made it into the tree.
+class TreeNet extends Node:
+	signal account_changed(signed_in: bool)
+	var account := AccountSession.new()
+	var client: ApiClient
+	var gets: Array = []          # [path, the request's node was in the tree]
+	var lists := {"friends": [], "incoming": [], "outgoing": [], "max_friends": 200}
+	func _init() -> void:
+		client = ApiClient.new("https://example.test/v1", func(method: String, url: String, _h, _b) -> ApiClient.Response:
+			var req := Node.new()
+			add_child(req)
+			var in_tree := req.is_inside_tree()
+			gets.append([method + " " + url.trim_prefix("https://example.test/v1"), in_tree])
+			req.free()
+			if not in_tree: return ApiClient.Response.new(false, 0, {}, "request failed: 33")
+			return ApiClient.Response.new(true, 200, lists.duplicate(true).merged({"ok": true}), ""))
+
 var checks := 0
 var failures := 0
 
@@ -346,5 +364,78 @@ func _run() -> void:
 	await frames()
 	verify(not dot.visible, "none waiting: no dot")
 
+	await when_it_reads()
+
 	print("FRIENDS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+## V-1969: the service under Net reads by itself: once the saved account is taken up at launch (no account_changed),
+## every poll_seconds while in front, and the frame after coming back to the front (never inside the notification).
+func when_it_reads() -> void:
+	var net := TreeNet.new()
+	root.add_child(net)
+	var f: Node = Friends.new()
+	f.name = "Friends"
+	f.net = net   # (the real Net autoload is there too, signed out)
+	var now := [1_000_000]
+	f.clock = func() -> int: return now[0]
+	net.add_child(f)
+	var t := toast()
+	f.push_sink(t)
+	await frames(3)
+	verify(net.gets.is_empty() and not f.signed_in() and not f.read, "nobody signed in: nothing read")
+	# Net.restore_saved_account(): the saved account is read back, then its token taken up by the client; no signal
+	net.account.token = "tok-a"
+	net.account.user_id = "u-a"
+	await frames(3)
+	verify(net.gets.is_empty() and not f.signed_in(), "the saved account read but not taken up yet: nothing read")
+	net.lists.incoming = [{"handle": "aaaa1111aaaa1111", "name": "Ava", "at": 1}, {"handle": "bbbb2222bbbb2222", "name": "Bo", "at": 2}]
+	net.client.token = "tok-a"
+	await frames(3)
+	verify(net.gets == [["GET /parcels/friends", true]] and f.read and f.unread() == 2,
+		"taken up (no account_changed): read at once, 2 waiting (%s)" % [net.gets])
+	verify(t.current_text() == "", "the first read toasts nothing")
+	# the poll
+	now[0] += int(f.poll_seconds * 1000.0) - 1000
+	await frames(3)
+	verify(net.gets.size() == 1, "before poll_seconds: no read")
+	net.lists.incoming.append({"handle": "cccc3333cccc3333", "name": "Eli", "at": 3})
+	now[0] += 1001
+	await frames(3)
+	verify(net.gets.size() == 2 and f.unread() == 3 and t.current_text() == "Eli wants to be friends",
+		"poll_seconds after the last read: read again, `Eli wants to be friends` (%s, %s)" % [net.gets.size(), t.current_text()])
+	await frames(3)
+	verify(net.gets.size() == 2, "one read per poll")
+	# away and back: the notification reaches Net (busy with it) first; the read waits for the next frame
+	net.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	net.propagate_notification(NOTIFICATION_APPLICATION_PAUSED)
+	now[0] += int(f.poll_seconds * 1000.0) * 3
+	await frames(3)
+	verify(net.gets.size() == 2, "in the background: no poll")
+	net.lists.outgoing = []
+	net.lists.friends = [{"handle": "dddd4444dddd4444", "name": "Bram", "since": 4}]
+	f.outgoing = [{"handle": "dddd4444dddd4444", "name": "Bram", "at": 4}]   # as if the player had asked Bram
+	net.propagate_notification(NOTIFICATION_APPLICATION_RESUMED)
+	net.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+	verify(net.gets.size() == 2, "nothing sent from inside the notification")
+	await frames(3)
+	verify(net.gets.size() == 3 and net.gets.back() == ["GET /parcels/friends", true] and f.relation("dddd4444dddd4444") == "friend"
+		and t.current_text() == "You and Bram are friends now",
+		"back in front: read on the next frame, its request in the tree; `You and Bram are friends now` (%s)" % [net.gets])
+	net.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	net.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+	await frames(3)
+	verify(net.gets.size() == 3, "a focus pair within %d ms: no second read" % f.RESUME_GAP_MS)
+	# another account (sign in on the panel emits account_changed; the frame's look catches it either way)
+	net.lists = {"friends": [], "incoming": [], "outgoing": [], "max_friends": 200}
+	net.account.token = "tok-b"; net.account.user_id = "u-b"; net.client.token = "tok-b"
+	await frames(3)
+	verify(net.gets.size() == 4 and f.unread() == 0 and f.relation("dddd4444dddd4444") == "none", "another account: its own lists read")
+	net.account.token = ""; net.account.user_id = ""; net.client.token = ""
+	net.account_changed.emit(false)
+	verify(not f.read and f.friends.is_empty() and f.unread() == 0, "signed out: the lists are empty at once")
+	now[0] += int(f.poll_seconds * 1000.0) * 2
+	await frames(3)
+	verify(net.gets.size() == 4, "signed out: no poll")
+	net.queue_free()
+	t.get_parent().queue_free()
