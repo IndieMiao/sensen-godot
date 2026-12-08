@@ -37,7 +37,7 @@ import { publicPlayer } from '../p0/online/hub.js';
 import type { OutpostRooms } from '../p0/online/rooms.js';
 import type { ChatGuard, ReportLine } from './chat_safety.js';
 import { lockFriendPlayers, type ParcelFriends } from './friends.js';
-import { CONTEXT_REASONS, REPORT_REASONS, type ParcelSafety, type ReportReason } from './safety.js';
+import { CONTEXT_REASONS, REPORT_REASONS, VOICE_ONLY_REASONS, type ParcelSafety, type ReportReason } from './safety.js';
 import type { ParcelVisits } from './visits.js';
 
 export const SOCIAL_PATH = '/v1/parcels/social';
@@ -342,6 +342,8 @@ export class ParcelSocial implements SocialNotifier {
   private readonly timing: Pick<typeof SOCIAL_DEFAULTS, 'presence_ms' | 'idle_ms' | 'recheck_ms'>;
   /** 推送出口：默认就是自己（本进程内存）。 */
   notifier: SocialNotifier = this;
+  /** 这个人的社交连接连上（true，含顶替旧连接）或断开（false）之后（SEN-C-541 组队语音：后台离队的宽限、连上时推队伍）。 */
+  onlineChanged?: (player: string, online: boolean) => void;
 
   constructor(readonly deps: ParcelSocialDeps) {
     this.timing = { presence_ms: SOCIAL_DEFAULTS.presence_ms, idle_ms: SOCIAL_DEFAULTS.idle_ms, recheck_ms: SOCIAL_DEFAULTS.recheck_ms, ...deps.timing };
@@ -445,6 +447,7 @@ export class ParcelSocial implements SocialNotifier {
     this.send(c, { t: 'hello', protocol: 1 });
     for (const m of who.hello) this.send(c, m);
     if (!old) this.schedulePresence(player);
+    this.onlineChanged?.(player, true);
   }
 
   /** 这个人的社交连接没了（断开、被踢、登出）：记最后在线时间，告诉好友下线了。 */
@@ -457,6 +460,7 @@ export class ParcelSocial implements SocialNotifier {
     this.pushed.delete(player);
     const t = this.timers.get(player);
     if (t) { clearTimeout(t); this.timers.delete(player); }
+    this.onlineChanged?.(player, false);
   }
 
   private message(c: SocialConn, raw: Buffer, binary: boolean): void {
@@ -642,7 +646,7 @@ export class ParcelSocial implements SocialNotifier {
 
   /** 私聊里举报好友：原文只从这个会话里取（两个人的话），客户端只能传想附带的消息编号。 */
   async report(player: string, handle: string, reason: string, messages: readonly number[]): Promise<Refusal | object> {
-    if (!(REPORT_REASONS as readonly string[]).includes(reason)) return refuse('SCHEMA', 400);
+    if (!(REPORT_REASONS as readonly string[]).includes(reason) || VOICE_ONLY_REASONS.includes(reason as ReportReason)) return refuse('SCHEMA', 400);
     const target = await this.friendBy(player, handle);
     if (!target) return refuse('NOT_FOUND', 404);
     let context: ReportLine[] | null = null;

@@ -525,7 +525,8 @@ describe.skipIf(!DSN)('PostgreSQL：禁言表、举报原文和新理由、级�
     await migrate(pool);
     const checks = await pool.query(
       "SELECT conname FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%reason%' ORDER BY conname");
-    expect(checks.rows.map(r => r.conname)).toEqual(['parcel_reports_reason_v2']);
+    // SEN-C-541 把它换成了带 offensive_voice 的 v3（同样只换一次）。
+    expect(checks.rows.map(r => r.conname)).toEqual(['parcel_reports_reason_v3']);
   });
 
   it('禁言表：同一套核对；账号编号能找到玩家；删号随 players 级联删除', async () => {
