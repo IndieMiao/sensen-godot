@@ -290,9 +290,9 @@ describe('上限', () => {
     expect(handles((await list(cat.token)).incoming)).toEqual([ben.handle]);   // 申请还在
   });
 
-  it('环境变量改上限：不设为 100 / 50 / 20；不是范围内的整数时进程拒绝启动', () => {
+  it('环境变量改上限：不设为 200 / 50 / 20；不是范围内的整数时进程拒绝启动', () => {
     expect(friendLimitsFromEnv({})).toEqual(DEFAULT_FRIEND_LIMITS);
-    expect(DEFAULT_FRIEND_LIMITS).toMatchObject({ maxFriends: 100, maxPending: 50, perDay: 20, declineMs: 7 * DAY, requestTtlMs: 30 * DAY });
+    expect(DEFAULT_FRIEND_LIMITS).toMatchObject({ maxFriends: 200, maxPending: 50, perDay: 20, declineMs: 7 * DAY, requestTtlMs: 30 * DAY });
     expect(friendLimitsFromEnv({ PARCEL_FRIENDS_MAX: '500', PARCEL_FRIEND_PENDING_MAX: '10', PARCEL_FRIEND_REQUESTS_PER_DAY: '5' }))
       .toMatchObject({ maxFriends: 500, maxPending: 10, perDay: 5 });
     for (const [name, bad] of [['PARCEL_FRIENDS_MAX', '0'], ['PARCEL_FRIENDS_MAX', '10001'], ['PARCEL_FRIEND_PENDING_MAX', 'x'],
