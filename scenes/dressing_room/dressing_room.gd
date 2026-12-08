@@ -11,7 +11,8 @@ extends Node3D
 ##             (red bar; Done shakes ±4 three times in 200, M-02) and `Couldn't load %s. Previous look kept.`
 ##             (amber bar), the second under the first; a new choice clears them
 ## Saving: only Done writes (Avatar.save_outfit), the outfit save's format is untouched; with a parcel, the server keeps
-## it too (SEN-C-507 `save_outfit`) and Done saves here only once the server has.
+## it too (SEN-C-507 `save_outfit`) and Done saves here only once the server has. The shop unread (offline when the room
+## opened), Done reads it again first; still unread, nothing is saved and `Couldn't save. Try again.` (SEN-C-567).
 ## The shop (SEN-C-508; SEN-C-502 scheme A, the owner's Q-816; wardrobe_shop.gd): the coins and what the player owns
 ## come from the server when the room opens and from every answer after; nothing is counted here.
 ##   coins     a glass coins capsule (the HUD's) under Done, 12 from the right: `• • •` until the server answers;
@@ -191,6 +192,13 @@ func _show_load_failed() -> void:
 		if not is_instance_valid(toast): return
 		toast.reset_size()
 		toast.position.x = roundf((toast_layer.size.x - toast.size.x) * 0.5)).call_deferred()
+
+
+## The shop was read after all (Done read it again): its `Couldn't load` line goes.
+func _dismiss_load_failed() -> void:
+	if not is_inside_tree(): return
+	for t in feedback_toasts():
+		if t.has_meta(&"_sticky"): (t as UiBarToast).dismiss()
 
 
 ## The coins capsule (the HUD's glass one) under Done, and the red edge it flashes when the coins fall short.
@@ -667,6 +675,11 @@ func _on_done() -> void:
 	while shop.state == WardrobeShop.State.LOADING:
 		await shop.changed
 		if not is_inside_tree(): return
+	# The shop could not be read (offline when the room opened, SEN-C-567): read again, it says whether the server keeps
+	# the outfit; still unread, _commit saves nothing.
+	if shop.state == WardrobeShop.State.FAILED:
+		if await shop.fetch(): _dismiss_load_failed()
+		if not is_inside_tree(): return
 	var unowned := unowned_parts(outfit_to_save())
 	if not unowned.is_empty():
 		_committing = false
@@ -693,6 +706,14 @@ func _commit(buying: bool, buys: Array) -> bool:
 	await _wait_idle()
 	if not is_inside_tree(): return false
 	var config := outfit_to_save()
+	# With the shop unread the server may keep the outfit: saved here alone, the two would differ (SEN-C-567). Nothing
+	# is saved, as when the server's save gets no answer.
+	if shop.state == WardrobeShop.State.FAILED:
+		_committing = false
+		_refresh_completion_state()
+		_show_feedback(L10n.text(SAVE_FAILED), UiBarToast.Kind.ERROR)
+		_shake(done_button)
+		return false
 	if shop.has_parcel():
 		var r: Dictionary = await shop.save(config, buys)
 		if not is_inside_tree(): return false

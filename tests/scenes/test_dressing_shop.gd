@@ -387,6 +387,43 @@ func test_shop_that_cannot_load_says_so_and_retries() -> void:
 	assert_int(room.shop.state).is_equal(WardrobeShop.State.READY)
 	assert_bool(room.coins_pill.visible).is_true()
 
+## SEN-C-567 (V-1963): offline when the room opened, Done saved here alone and the server's outfit stayed as it was.
+## Now Done reads the shop again first; still no answer, it saves nothing, as when the save itself gets none.
+func test_done_with_the_shop_unread_saves_nothing_until_the_server_has() -> void:
+	var server := FakeServer.new()
+	server.offline = true
+	var room: Node = await _room(server)
+	await _frames(5)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.FAILED)
+	var before := String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])
+	var target := ""
+	for meta in Avatar.catalog.parts_for_slot(&"cloth"):
+		if meta.id != before and Avatar.owns_part(meta.id):
+			target = meta.id
+			break
+	assert_str(target).is_not_empty()
+	room.rig.equip(&"cloth", target)
+	await _idle(room)
+	room._on_done()
+	await _frames(20)
+	assert_array(_toasts(room)).contains(["Couldn't save. Try again."])
+	assert_array(_toasts(room)).contains(["Couldn't load the shop."])
+	assert_int(server.log.filter(func(e): return e[0] == "GET").size()).is_equal(2)   # read again on Done
+	assert_array(server.commands()).is_empty()
+	assert_object(server.outfit).is_null()
+	assert_str(String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])).is_equal(before)
+	assert_bool(room._committing).is_false()
+	assert_str(room.done_button.text).is_equal("Done")
+	assert_str(room.rig.desired_part(&"cloth")).is_equal(target)   # the draft stays to try again
+	# back online: Done reads the shop, saves on the server, then here; the `Couldn't load` line goes
+	server.offline = false
+	room._on_done()
+	await _frames(30)
+	assert_int(room.shop.state).is_equal(WardrobeShop.State.READY)
+	assert_array(_toasts(room)).not_contains(["Couldn't load the shop."])
+	assert_str(str(server.outfit.slots.cloth)).is_equal(target)
+	assert_str(String(Avatar.store.load_outfit(Avatar.user_id).slots[&"cloth"])).is_equal(target)
+
 func test_a_stale_version_is_sent_again_once() -> void:
 	var server := FakeServer.new()
 	var shop := WardrobeShop.new()
