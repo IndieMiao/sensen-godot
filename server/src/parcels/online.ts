@@ -14,6 +14,10 @@
  * 改昵称成功后（C-396）同房的人马上收到带新昵称的 peer，不用重连。
  * 好友（SEN-C-522，friends.ts）：握手时读入这个人的好友，进房选层时先找有好友、又没满的层。
  * 社交连接（SEN-C-523，social.ts）：进房、离房时经 moved 告诉它，好友看到的所在地点跟着变。
+ * 房间公共频道（SEN-C-529，方案 docs/plans/C-514.md 第 2.3 节）：`{t:'say'}` 先过聊天安全（chat_safety.ts ChatGuard：禁言、
+ * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
+ * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
+ * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,9 +26,10 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { tokenHash } from '../http/auth.js';
 import type { PlayerRow } from '../http/store.js';
 import type { AppearanceCatalog } from '../p0/online/appearance.js';
-import { P0OnlineHub } from '../p0/online/hub.js';
+import { P0OnlineHub, type RoomChat } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
 import { RULES_FILE } from './rules.js';
+import { RecentChat, roomChatKey, type ChatGuard } from './chat_safety.js';
 import type { ParcelFriends } from './friends.js';
 import type { ParcelSafety } from './safety.js';
 import type { ParcelVisits } from './visits.js';
@@ -56,6 +61,8 @@ export interface ParcelRoom {
   seats: string[];
   /** 有没有钓鱼动作广播（码头有）。 */
   fishing: boolean;
+  /** 有没有房间公共频道（SEN-C-529）；不写为没有。 */
+  chat: boolean;
 }
 
 /** 农场拜访的房间（C-390，visits.ts）：每块地一个，`df-farm:<社区>:<地块>`，只有一层。 */
@@ -64,6 +71,8 @@ export interface FarmRoomConfig {
   visitors: number;
   /** 可走范围的外接框 [min_x, max_x, min_z, max_z]（农场场景米数：x 向东、z 向南为负），越界的位置收回框内。 */
   bounds: [number, number, number, number];
+  /** 农场拜访房间有没有公共频道（SEN-C-529）；不写为没有，这一期不开（SEN-Q-835 R5）。 */
+  chat?: boolean;
 }
 
 export interface ParcelOnlineConfig {
@@ -109,8 +118,9 @@ export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
     if (!Array.isArray(seats) || seats.some(s => typeof s !== 'string' || !SEAT_RE.test(s)) || new Set(seats).size !== seats.length)
       fail(`${at}.seats 不对`);
     if (room.fishing !== undefined && typeof room.fishing !== 'boolean') fail(`${at}.fishing 要是 true / false`);
+    if (room.chat !== undefined && typeof room.chat !== 'boolean') fail(`${at}.chat 要是 true / false`);
     return { id: id as string, kind: room.kind as RoomKind, capacity: room.capacity as number, bounds: [...b as number[]] as ParcelRoom['bounds'],
-      seats: [...seats as string[]], fishing: room.fishing === true };
+      seats: [...seats as string[]], fishing: room.fishing === true, chat: room.chat === true };
   });
   let farm = DEFAULT_FARM_ROOM;
   if (o.farm !== undefined) {
@@ -121,7 +131,8 @@ export function parseParcelOnline(raw: unknown): ParcelOnlineConfig {
     const b = f.bounds;
     if (!Array.isArray(b) || b.length !== 4 || !b.every(v => typeof v === 'number' && Number.isFinite(v)) || !(b[0] < b[1] && b[2] < b[3]))
       fail('farm.bounds 要是 [min_x, max_x, min_z, max_z]');
-    farm = { visitors: f.visitors as number, bounds: [...b as number[]] as FarmRoomConfig['bounds'] };
+    if (f.chat !== undefined && typeof f.chat !== 'boolean') fail('farm.chat 要是 true / false');
+    farm = { visitors: f.visitors as number, bounds: [...b as number[]] as FarmRoomConfig['bounds'], ...(f.chat === true ? { chat: true } : {}) };
   }
   return { max_connections: o.max_connections as number, rooms, farm };
 }
@@ -162,6 +173,8 @@ export interface ParcelOnlineDeps {
   owned?: (player: PlayerRow) => Promise<Iterable<string>>;
   /** 有人进了或离开了一个房间（SEN-C-523：好友看到的所在地点跟着变，social.ts moved）。 */
   moved?: (player: string) => void;
+  /** 房间公共频道的发言关口（SEN-C-529，C-521 的 ChatGuard）。不传就没有频道，`say` 按不认识的消息断开。 */
+  chat?: ChatGuard;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
@@ -176,6 +189,15 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
   const rooms = new OutpostRooms(deps.config.rooms.map(roomSpec), deps.now ?? Date.now, visits ? (id, layout) => visits.spec(id, layout) : undefined,
     friends ? (a, b) => friends.together(a, b) : undefined);
   const fishing = new Set(deps.config.rooms.filter(r => r.fishing).map(r => r.id));
+  const chatRooms = new Set(deps.config.rooms.filter(r => r.chat).map(r => r.id)), farmChat = deps.config.farm?.chat === true;
+  // 频道原文记在屏蔽和举报那一层（举报从那里取）；没接屏蔽时只记在这里，没人取
+  const recent = deps.safety?.roomChat ?? new RecentChat(), now = deps.now ?? Date.now;
+  const guard = deps.chat;
+  const chat: RoomChat | undefined = guard && {
+    open: id => chatRooms.has(id) || (farmChat && !!visits?.isFarmRoom(id)),
+    check: (player, at, raw) => guard.check(player, 'channel', roomChatKey(at), raw),
+    keep: (at, player, text) => recent.add(roomChatKey(at), player, text, now()),
+  };
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;
     const p = await deps.account(raw);
@@ -192,7 +214,7 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
       still: async () => (await deps.account(raw))?.id === p.id };
   };
   const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
-    fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS,
+    fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS, ...(chat ? { chat } : {}),
     ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}),
     ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}),
     ...(deps.moved ? { joined: (o: { player: string }) => deps.moved!(o.player), departed: (o: { player: string }) => deps.moved!(o.player) } : {}) });

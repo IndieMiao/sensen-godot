@@ -6,7 +6,8 @@
  * - 词表：和昵称词表同一格式、同一套折叠和比对（accounts/name_filter.ts：大小写、重音、同形字母、数字替写、拆开拼写、
  *   字母重复；只有整个是数字的词不按替写读，455 不算 ass），另配一份文件，默认 server/data/chat_blocklist.txt，环境变量 CHAT_BLOCKLIST_FILE 可换；启动时读一次。
  *   中文这类不用空格的文字整句算一个词，只能按“包含”拦，`=` 开头的整词规则对它不起作用。
- * - 联系方式（contacts，可关）：链接（http://、www.、常见域名后缀，含 “dot com”“[.]com” 这类写法）、邮箱（含 (at)）、
+ * - 联系方式（contacts，可关）：链接（http://、www.、常见域名后缀，含 “dot com”“[.]com” 这类写法；me、shop 这类和英文词同形的后缀
+ *   只在后面跟 / 或在句末时算，见 WORD_TLDS）、邮箱（含 (at)）、
  *   连续 digit_run 位以上的数字（中间夹空格、横线、点、括号也算；全角、圈号、中文数字一样算），防诈骗和把人拉到游戏外面。
  * - 命中就整句不发（FILTERED），不打星号。拦下的原因（reason）只给服务端日志和测试，不发给客户端，免得有人照着试。
  * 词表拦不住所有说法：举报（带原文）和禁言是兜底。
@@ -53,23 +54,39 @@ const DIGIT_GAP = String.raw`[\s\-_.·・/\\()\[\]+~*#|]*`;
 const digitRun = (n: number) => new RegExp(String.raw`\d(?:${DIGIT_GAP}\d){${n - 1},}`, 'u');
 
 // 域名后缀：常见的通用后缀和国家后缀。去掉了和英文短词同形、打字时容易连着句点写出来的（so、to、in、it、is、at、am、us、do、be、no、my）。
-const TLDS = ['com', 'net', 'org', 'io', 'gg', 'me', 'co', 'app', 'xyz', 'top', 'cn', 'ru', 'tk', 'ly', 'link', 'info', 'biz', 'cc', 'tv',
-  'club', 'site', 'online', 'shop', 'vip', 'live', 'icu', 'uk', 'de', 'jp', 'kr', 'dev', 'ai', 'gl', 'gd', 'ws', 'fm', 'su', 'hk', 'tw'];
+const TLDS = ['com', 'net', 'org', 'io', 'co', 'xyz', 'cn', 'ru', 'tk', 'ly', 'biz', 'cc', 'tv',
+  'icu', 'uk', 'de', 'jp', 'kr', 'dev', 'gl', 'gd', 'ws', 'fm', 'su', 'hk', 'tw'];
+// 和常用英文词同形的后缀（C-535：“hello.me too” 这类句点后不加空格的普通英文不算链接）：只有后面跟着 / 或 :端口、
+// 或者在整句末尾（后面只剩空白和标点）时才算；用 [.] (dot) 这类括起来的点写的照样算。
+const WORD_TLDS = ['me', 'gg', 'app', 'top', 'link', 'info', 'club', 'site', 'online', 'shop', 'vip', 'live', 'ai'];
 // 点的写法：. 。 ｡（NFKC 后是 . 和 。）、两边都有空格的 .、[.] (.) {.}、(dot) [dot]、两边有空格的 dot、点。
 // 只有一边有空格的句点不算（Hello. Me too）。
-const DOT = String.raw`(?:\.|。|\s+\.\s+|\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*|\s+dot\s+|\s*点\s*)`;
+const BRACKET_DOT = String.raw`\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*`;
+const DOT = String.raw`(?:\.|。|\s+\.\s+|${BRACKET_DOT}|\s+dot\s+|\s*点\s*)`;
+const HOST = String.raw`[a-z0-9](?:[a-z0-9-]{0,62})`;
+const URL_TAIL = String.raw`(?=\/|:\d|[\s.,!?。，！？~)]*$)`;
+// 点加域名后缀：普通后缀哪里都算；和英文词同形的后缀要么跟 / 或在句末，要么用括起来的点写。
+const DOMAIN_END = String.raw`(?:${DOT}(?:${TLDS.join('|')})(?![a-z0-9])|${DOT}(?:${WORD_TLDS.join('|')})(?![a-z0-9])${URL_TAIL}`
+  + String.raw`|${BRACKET_DOT}(?:${WORD_TLDS.join('|')})(?![a-z0-9]))`;
 const LINK = [
   /(?:https?|ftp)\s*:\s*\/\//u,
   /(?:^|[^a-z0-9])www\s*(?:\.|。|[\[({]\s*\.\s*[\])}])/u,
-  new RegExp(String.raw`[a-z0-9](?:[a-z0-9-]{0,62})${DOT}(?:${TLDS.join('|')})(?![a-z0-9])`, 'u'),
+  new RegExp(HOST + DOMAIN_END, 'u'),
+  // Telegram、WhatsApp 的短链接，后面跟什么都算
+  new RegExp(String.raw`(?:^|[^a-z0-9])(?:t|wa)${DOT}me(?![a-z0-9])`, 'u'),
 ];
-const AT = String.raw`(?:@|\s*[\[({]\s*at\s*[\])}]\s*|\s+at\s+(?=[a-z0-9-]+${DOT}[a-z]{2,}))`;
-const EMAIL = new RegExp(String.raw`[a-z0-9._%+-]+\s*${AT}\s*[a-z0-9-]+(?:${DOT}[a-z0-9-]+)*${DOT}[a-z]{2,}(?![a-z])`, 'u');
+// 邮箱：@ 和 (at) [at] 后面接任何两个字母以上的后缀都算；
+// 写成单词 at 的（me at example dot com）后缀要像链接一样认得出，免得 “look at this.so cool” 被当成邮箱。
+const AT = String.raw`(?:@|\s*[\[({]\s*at\s*[\])}]\s*)`;
+const EMAIL = [
+  new RegExp(String.raw`[a-z0-9._%+-]+\s*${AT}\s*[a-z0-9-]+(?:${DOT}[a-z0-9-]+)*${DOT}[a-z]{2,}(?![a-z])`, 'u'),
+  new RegExp(String.raw`[a-z0-9._%+-]+\s+at\s+(?:${HOST}${DOT})*${HOST}${DOMAIN_END}`, 'u'),
+];
 
 /** 这句话里有没有联系方式；有就回是哪一类。 */
 export function contactIn(text: string, digitRunLength = CHAT_FILTER_DEFAULTS.digit_run): Exclude<ChatFilterReason, 'word'> | null {
   const lower = tidyChat(text).replace(ZWJ, '').toLowerCase();
-  if (EMAIL.test(lower)) return 'email';
+  if (EMAIL.some(re => re.test(lower))) return 'email';
   if (LINK.some(re => re.test(lower))) return 'link';
   if (digitRunLength > 0) {
     const digits = [...lower.normalize('NFD').replace(/\p{M}/gu, '')].map(c => CJK_DIGITS[c] ?? c).join('');

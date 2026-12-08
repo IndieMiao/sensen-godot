@@ -40,6 +40,8 @@ var capture_override := Callable()
 ## Tests: the Net autoload (or a stand-in with `account` and `client`).
 var net: Node
 var captures := 0
+## SEN-C-552: the look waiting for its packs before it is photographed (take), or null.
+var held: AvatarConfig
 
 var _meta := {}
 var _user := ""
@@ -123,6 +125,9 @@ func _on_account_changed(signed_in: bool) -> void:
 	if signed_in: sync()
 
 ## Photographs `config` and keeps it. A save while a photo is being taken is photographed right after.
+## SEN-C-552: a look with an on-demand part whose pack is not here yet is not photographed (its slot would show the
+## stand-in, and the server's picture would be replaced by it): the photo waits for the pack (held), the one there is
+## stays meanwhile, and the look is taken once its packs are all here.
 func take(config: AvatarConfig) -> void:
 	_wanted = config.duplicate_config()
 	if _capturing: return
@@ -130,6 +135,11 @@ func take(config: AvatarConfig) -> void:
 	while _wanted != null:
 		var wanted := _wanted
 		_wanted = null
+		held = null
+		var missing := missing_parts(wanted)
+		if not missing.is_empty():
+			_hold(wanted, missing)
+			continue
 		var image: Image = await _capture(wanted)
 		if image == null or image.is_empty(): continue
 		image.convert(Image.FORMAT_RGBA8)
@@ -137,6 +147,31 @@ func take(config: AvatarConfig) -> void:
 	_capturing = false
 
 func capturing() -> bool: return _capturing
+
+## The look's on-demand parts whose packs are not mounted (PartLoader.is_available), by id.
+func missing_parts(config: AvatarConfig) -> Array[String]:
+	var missing: Array[String] = []
+	var loader = _avatar().loader
+	if loader == null: return missing
+	for slot in config.slots:
+		var id := String(config.slots[slot])
+		if id != "" and not missing.has(id) and not loader.is_available(id): missing.append(id)
+	return missing
+
+## Waits for the packs of `config`'s missing parts (asked for here too; the loader asks once however many ask).
+func _hold(config: AvatarConfig, missing: Array[String]) -> void:
+	held = config
+	var loader = _avatar().loader
+	if not loader.pack_ready.is_connected(_on_pack_ready): loader.pack_ready.connect(_on_pack_ready)
+	for id in missing: loader.fetch(id)
+
+## A pack came: the held look is photographed once all its parts are here (then the server copy is synced).
+func _on_pack_ready(_pack: String) -> void:
+	if held == null or not missing_parts(held).is_empty(): return
+	var config := held
+	held = null
+	await take(config)
+	sync()
 
 func _capture(config: AvatarConfig) -> Image:
 	if capture_override.is_valid(): return await capture_override.call(config)

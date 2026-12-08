@@ -6,8 +6,8 @@ extends PanelContainer
 ##   SUCCESS  primary bar, circle-check   `Look saved`
 ##   ERROR    danger bar, circle-alert    `Couldn't save. Try again.`
 ##   WARNING  notify (amber) bar, circle-alert   `Couldn't load %s. Previous look kept.`
-## pop() shows it: y −12 → 0 and fades in over 200 (cubic out), holds, then fades out over 160 and frees itself
-## (`gone`). A tap takes it away at once. Never holds anything else's input.
+## pop() shows it: y −12 → 0 and fades in over 200 (cubic out; pop_above() rises, y +12 → 0), holds, then fades out
+## over 160 and frees itself (`gone`). A tap takes it away at once. Never holds anything else's input.
 
 signal gone
 
@@ -75,8 +75,17 @@ func _init(text_ := "", kind_: Kind = Kind.SUCCESS) -> void:
 
 ## Centred in `parent` (a full-width overlay) with its top at `top`, then shows itself for `hold_s` seconds.
 func pop(parent: Control, top: float, hold_s: float) -> UiBarToast:
+	_fit(parent)
+	return _show(top, -DROP, hold_s)
+
+## The same with its foot at `bottom`, rising into place (y +12 → 0): for a page whose top is taken (SEN-C-554).
+func pop_above(parent: Control, bottom: float, hold_s: float) -> UiBarToast:
+	_fit(parent)
+	return _show(bottom - size.y, DROP, hold_s)
+
+func _fit(parent: Control) -> void:
 	parent.add_child(self)
-	var width := parent.size.x if parent.size.x > 0.0 else get_viewport().get_visible_rect().size.x
+	var width := _parent_width(parent)
 	var font := label.get_theme_font(&"font")
 	var text_w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size(&"font_size")).x
 	var w := minf(MAX_W, minf(width - UiTokens.SIZE_SCREEN_EDGE * 2.0, ceilf(text_w) + ICON + UiTokens.SPACE_S4 + PAD_X * 2.0 + BAR + 1.0))
@@ -88,8 +97,10 @@ func pop(parent: Control, top: float, hold_s: float) -> UiBarToast:
 	size = Vector2(w, 0.0)
 	reset_size()
 	(func(): if is_instance_valid(self): reset_size()).call_deferred()
+
+func _show(top: float, from: float, hold_s: float) -> UiBarToast:
 	_rest_y = top
-	position = Vector2(roundf((width - size.x) * 0.5), top - DROP)
+	position = Vector2(roundf((_parent_width(get_parent()) - size.x) * 0.5), top + from)
 	modulate.a = 0.0
 	_tween = UiMotion.tween(self, UiTokens.MOTION_EASING_STANDARD)
 	_tween.tween_property(self, "position:y", top, UiMotion.secs(IN_MS))
@@ -97,6 +108,9 @@ func pop(parent: Control, top: float, hold_s: float) -> UiBarToast:
 	_tween.tween_interval(hold_s)
 	_tween.tween_callback(dismiss)
 	return self
+
+func _parent_width(parent: Control) -> float:
+	return parent.size.x if parent.size.x > 0.0 else get_viewport().get_visible_rect().size.x
 
 ## Where it rests once dropped in (its top), whatever the entry motion has reached.
 func rest_y() -> float: return _rest_y

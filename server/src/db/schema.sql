@@ -333,6 +333,15 @@ CREATE TABLE IF NOT EXISTS parcel_friend_quota (
   sent          int NOT NULL
 );
 
+-- 第一次聊天前同意使用条款（C-526）：每个玩家每个条款版本一行（谁、哪一版、什么时候同意的）。同意过当前版本才能发消息；
+-- 版本升上去以后要再同意一次，旧版本的行留着。只加表，旧版本服务端忽略它。删号随 players 级联删除。
+CREATE TABLE IF NOT EXISTS parcel_chat_terms (
+  player_id  uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+  version    int  NOT NULL CHECK (version > 0),
+  agreed_at  bigint NOT NULL,
+  PRIMARY KEY (player_id, version)
+);
+
 -- 动态农场私聊和在线状态（SEN-C-523；方案 docs/plans/C-514.md 第 2.2 节）。只加表，旧版本服务端忽略它们；都随 players 级联删除：
 -- 任一方删号，两人之间的消息全部删掉。
 -- 私聊：一条一行，只在好友之间（写的时候在好友锁里核对）；保留 PARCEL_DM_RETENTION_DAYS 天（默认 30，SEN-Q-835 D2）后由服务端定时删除。

@@ -15,7 +15,7 @@ export async function truncateAll(pool: pg.Pool): Promise<void> {
   // teardown. A deadlocked TRUNCATE rolls back completely and is safe to retry.
   for (let attempt = 0; ; attempt++) {
     try {
-      await pool.query('TRUNCATE tokens, players, farms, farm_creations, commands, farm_snapshots, users, user_identities, email_codes, id_token_nonces, login_networks, account_deletions, user_avatars, parcel_claims, parcel_reclaims, parcel_blocks, parcel_reports, parcel_visit_settings, parcel_friend_requests, parcel_friends, parcel_friend_declines, parcel_friend_quota, parcel_chat_mutes, parcel_dms, parcel_dm_reads, parcel_social_seen CASCADE');
+      await pool.query('TRUNCATE tokens, players, farms, farm_creations, commands, farm_snapshots, users, user_identities, email_codes, id_token_nonces, login_networks, account_deletions, user_avatars, parcel_claims, parcel_reclaims, parcel_blocks, parcel_reports, parcel_visit_settings, parcel_friend_requests, parcel_friends, parcel_friend_declines, parcel_friend_quota, parcel_chat_mutes, parcel_chat_terms, parcel_dms, parcel_dm_reads, parcel_social_seen CASCADE');
       return;
     } catch (error) {
       if ((error as { code?: string }).code !== '40P01' || attempt >= 2) throw error;

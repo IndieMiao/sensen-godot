@@ -48,6 +48,7 @@ import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, typ
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
+import { ChatTerms, DEFAULT_CHAT_TERMS, MemoryChatTermsStore, registerChatTerms, type ChatTermsConfig, type ChatTermsStore } from '../parcels/chat_terms.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
 export interface AppDeps {
@@ -151,6 +152,12 @@ export interface AppDeps {
    */
   parcelSocial?: SocialStore;
   parcelSocialOptions?: { maxConnections?: number; timing?: ConstructorParameters<typeof ParcelSocial>[0]['timing'] };
+  /**
+   * Agreeing to the Terms of Service before the first chat (C-526): PgChatTermsStore on the server; absent with parcels set,
+   * an in-memory store keeps the agreements for this process only. chatTerms: the current version and page (default 1, none).
+   */
+  parcelChatTerms?: ChatTermsStore;
+  chatTerms?: ChatTermsConfig;
 }
 
 interface Regions {
@@ -476,6 +483,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel),
     // SEN-C-509: parts bought while in a room may be worn there at once (parcelOnline is set below, before any request).
     partsBought: (playerId, parts) => parcelOnline?.bought(playerId, parts) }, { auth, writer });
+  // C-526: the chat terms a player agreed to (time and version), kept per player so a new device does not ask again. Every
+  // path that sends a chat message (C-523's direct messages, C-529's room channel) asks chatTerms.check first and refuses
+  // with 403 TERMS_REQUIRED without the current version agreed. Accounts only, as chat itself.
+  const chatTerms = deps.parcels ? new ChatTerms(deps.parcelChatTerms ?? new MemoryChatTermsStore(), deps.chatTerms ?? DEFAULT_CHAT_TERMS, deps.now) : null;
+  if (chatTerms) registerChatTerms(app, chatTerms, accountAuth);
   // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
   let parcelOnline: ParcelOnline | null = null;
   // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
@@ -508,7 +520,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const friendStore = friends.store;
       parcelSocial = new ParcelSocial({
         store: deps.parcelSocial ?? new MemorySocialStore(async (a, b) => (await friendStore.friendIds(a)).includes(b)),
-        friends, safety: parcelSafety, chat: parcelChat, now: deps.now,
+        friends, safety: parcelSafety, chat: parcelChat, ...(chatTerms ? { terms: chatTerms } : {}), now: deps.now,
         account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
         ...deps.parcelSocialOptions, log: line => app.log.warn(line) });
       parcelSocial.watch(friends);
@@ -524,6 +536,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ...(parcelVisits ? { visits: parcelVisits } : {}),
       ...(parcelFriends ? { friends: parcelFriends } : {}),
       ...(social ? { moved: (player: string) => social.moved(player) } : {}),
+      // SEN-C-529: the room channel, through the same checks as private messages (the room table opens it per room)
+      chat: parcelChat,
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
     registerParcelSafety(app, parcelSafety, accountAuth);
@@ -545,6 +559,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await parcelChat?.forget(playerId);
       await parcelFriends?.forget(playerId);
       await parcelSocial?.forget(playerId);
+      await chatTerms?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
     renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },

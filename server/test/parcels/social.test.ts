@@ -23,6 +23,7 @@ import { DEFAULT_FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, 
 import { MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { DM_PATHS, MemorySocialStore, ParcelSocial, PgSocialStore, SOCIAL_DEFAULTS, SOCIAL_PATH, scheduleDmPurge, socialFromEnv,
   type SocialStore } from '../../src/parcels/social.js';
+import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
 import { publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 
@@ -93,10 +94,13 @@ async function real(opts: { presence_ms?: number } = {}) {
 }
 let network = 0;
 interface Who { token: string; player: string; handle: string }
-async function account(name: string): Promise<Who> {
+/** 注册一个邮箱账号；agree 为 true 时顺带同意当前版本的聊天条款（C-526，发私聊要先同意）。 */
+async function account(name: string, agree = true): Promise<Who> {
   const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `198.51.100.${++network % 250}`,
     payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
   expect(res.statusCode).toBe(201);
+  if (agree) expect((await app!.inject({ method: 'POST', url: CHAT_TERMS_PATH, payload: { version: 1 },
+    headers: { authorization: `Bearer ${res.json().token}` } })).statusCode).toBe(200);
   return { token: res.json().token, player: res.json().player_id, handle: publicPlayer(res.json().player_id) };
 }
 /** 直接在存储里加好友（不经过房间，连社交连接之前用）。 */
@@ -278,6 +282,19 @@ describe('私聊：只在好友之间，在线实时收到，离线上线后拿�
 });
 
 describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () => {
+  it('没同意聊天条款（C-526）：回 TERMS_REQUIRED 和当前版本，消息不存不发，也不占限流；同意以后照常发', async () => {
+    const port = await real();
+    const ann = await account('Ann', false), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    for (let i = 0; i < 8; i++) expect(await dm(a, ben, `hello ${i}`)).toEqual({ t: 'dm_result', nonce: expect.any(String), ok: false, code: TERMS_REQUIRED, version: 1 });
+    expect(socialStore.dms).toHaveLength(0);
+    expect(after(b, 0, 'dm')).toEqual([]);
+    expect((await call(ann.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
+    expect(await dm(a, ben, 'hello')).toMatchObject({ ok: true, text: 'hello' });
+    expect(await until(() => after(b, 0, 'dm')[0])).toMatchObject({ from: ann.handle, text: 'hello' });
+  });
+
   it('词表和联系方式整句不发；超过限流回 TOO_FAST；30 秒内重复不发；被禁言回 MUTED 和解除时间', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben');

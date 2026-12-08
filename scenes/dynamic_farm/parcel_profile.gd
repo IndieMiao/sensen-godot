@@ -157,7 +157,7 @@ func is_closing() -> bool: return _closing or is_queued_for_deletion()
 ## The profile: the signed-in account's name (`You` without one), the home's card, `Look saved` back from the dressing
 ## room's Done. The farm card goes home: the caller's `pressed` once these pages have closed.
 func open_profile(look_saved := false) -> ParcelProfilePage:
-	var page := ParcelProfilePage.new(profile_view(), _safe_top())
+	var page := ParcelProfilePage.new(profile_view(), _safe_top(), _safe_bottom())
 	page.back_pressed.connect(back)
 	page.settings_pressed.connect(open_settings)
 	page.edit_look_pressed.connect(edit_look)
@@ -423,7 +423,8 @@ func edit_look() -> Node:
 	if room == null: return null
 	hide()
 	var saved := [false]
-	var on_saved := func(_config): saved[0] = true
+	# The server's look taken in the room (SEN-C-552) was not saved by the player: no `Look saved` for it.
+	var on_saved := func(_config): if not avatar.restoring: saved[0] = true
 	avatar.outfit_saved.connect(on_saved)
 	room.tree_exited.connect(func():
 		avatar.outfit_saved.disconnect(on_saved)
