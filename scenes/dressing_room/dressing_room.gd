@@ -10,10 +10,29 @@ extends Node3D
 ##   failures  a toast under the top bar (UiBarToast, ②-D), 4 s, a tap takes it away: `Couldn't save. Try again.`
 ##             (red bar; Done shakes ±4 three times in 200, M-02) and `Couldn't load %s. Previous look kept.`
 ##             (amber bar), the second under the first; a new choice clears them
-## Saving is unchanged: only Done writes (Avatar.save_outfit), the outfit save's format is untouched.
+## Saving: only Done writes (Avatar.save_outfit), the outfit save's format is untouched; with a parcel, the server keeps
+## it too (SEN-C-507 `save_outfit`) and Done saves here only once the server has.
+## The shop (SEN-C-508; SEN-C-502 scheme A, the owner's Q-816; wardrobe_shop.gd): the coins and what the player owns
+## come from the server when the room opens and from every answer after; nothing is counted here.
+##   coins     a glass coins capsule (the HUD's) under Done, 12 from the right: `• • •` until the server answers;
+##             none without a parcel or when the shop could not be read
+##   bar       trying on a part on sale (free) puts the buy bar over the sheet (y +12 → 0, fades in 200; out 160):
+##             its thumbnail, name, `✦ Effect`, price, and Buy, which asks first (shop_dialog.gd A-3); short of coins
+##             the dialog's button is grey `Need N more coins` and the coins capsule edges red and shakes (A-4)
+##   bought    the server took the coins: the dialog and the bar go, the coins roll to the server's number (M-07,
+##             400), the cell's tag turns to a tick, and `<name> is yours` (green); the part is the player's to wear
+##             and save with Done. A failure: `Couldn't buy. Try again.` (red), the dialog stays to try again
+##   Done      worn parts not owned: `Buy and save?` (A-7): Buy & save buys them and saves in one batch; Save without
+##             them takes them off (each slot back to its default) and saves. The server refusing a part not owned
+##             (PART_NOT_OWNED) asks the same. Nothing is saved half: here only after the server's yes
+##   leaving   with parts not bought worn, the leave question lists them: Buy & save · price / Discard (A-8); Discard
+##             goes back to the last saved look (the room's figure is a draft)
+##   no shop   `Couldn't load the shop.` (amber) with Retry, until tapped; dressing goes on with the parts owned
 
 const PartsPanel = preload("res://scenes/dressing_room/parts_panel.gd")
 const LeaveConfirm = preload("res://scenes/dressing_room/leave_confirm.gd")
+const ShopDialog = preload("res://scenes/dressing_room/shop_dialog.gd")
+const WardrobeShop = preload("res://modules/avatar/wardrobe_shop.gd")
 const RESET_ICON := preload("res://assets/ui/icons/lucide/rotate-ccw.svg")
 
 @onready var anchor: Node3D = $RigAnchor
@@ -34,6 +53,19 @@ const SHAKE_PX := 4.0
 const SHEET_RATIO := 0.41
 const SHEET_MIN := 240.0
 const SHEET_MAX := 300.0
+## SEN-C-502 A-1 ①: the coins capsule 6 under the top bar.
+const COINS_GAP := 6.0
+## A-2 ⑤: the buy bar 10 over the sheet, 12 from the sides, 60 high.
+const BAR_GAP := 10.0
+const BAR_H := 60.0
+## A back accessory tried on: the figure turns to show its back (SEN-C-502 README §8 ④: 200°, 320, cubic out).
+const BACK_TURN_DEG := 200.0
+const BACK_SLOTS: Array[StringName] = [&"backpack"]
+## The player-facing lines (English; PM finalises them under SEN-C-45).
+const BOUGHT := "%s is yours"
+const BUY_FAILED := "Couldn't buy. Try again."
+const SAVE_FAILED := "Couldn't save. Try again."
+const LOAD_FAILED := "Couldn't load the shop."
 
 var rig: AvatarRig
 var parts_panel: Control
@@ -50,6 +82,18 @@ var _reframe_queued := false
 var _reframe_animated := false
 var _initial_ready := false
 var _committing := false
+## SEN-C-508: the shop (set before the room enters the tree to give it another server, as tests do).
+var shop: RefCounted
+var coins_pill: UiGlassCapsule
+var _coins_flash: Panel
+var buy_bar: Control
+## The part the bar offers, and its slot ("" while it is away).
+var bar_part := ""
+var _bar_slot: StringName = &""
+## The shop's question on screen (shop_dialog.gd), if any.
+var shop_dialog: Control
+var _coins_shown := -1
+var _turn_tween: Tween
 var _safe_margins := Vector4(16.0, 16.0, 16.0, 16.0)
 ## The open slot's framing; after a tap back to the whole figure, the next tap returns to it.
 var _slot_region: int = DressingCamera.Region.FULL
@@ -84,7 +128,14 @@ func _ready() -> void:
 	add_child(thumbnailer)
 	parts_panel.thumbnailer = thumbnailer
 
+	if shop == null: shop = WardrobeShop.new(_net_client())
+	parts_panel.shop = shop
 	parts_panel.setup(rig)
+	_build_coins()
+	_build_buy_bar()
+	shop.changed.connect(_on_shop_changed)
+	parts_panel.part_chosen.connect(_on_part_chosen)
+	parts_panel.layout_changed.connect(_reframe)
 	parts_panel.selection_started.connect(_hide_feedback)
 	parts_panel.selection_failed.connect(_show_feedback.bind(UiBarToast.Kind.WARNING))
 	parts_panel.slot_changed.connect(_on_slot_changed)
@@ -100,6 +151,327 @@ func _ready() -> void:
 	_place_drawer()
 	_refresh_completion_state()
 	parts_panel.play_enter()
+	_load_shop()
+
+
+## The signed-in client (Net), or null: no shop then.
+func _net_client() -> ApiClient:
+	var net := get_node_or_null("/root/Net")
+	if net == null or not (net.get("client") is ApiClient): return null
+	return net.client
+
+
+## Reads the shop; failed, the amber line with Retry stays until tapped.
+func _load_shop() -> void:
+	if not shop.can_reach(): return
+	var ok: bool = await shop.fetch()
+	if not ok and is_inside_tree(): _show_load_failed()
+
+
+func _show_load_failed() -> void:
+	var toast := _show_feedback(L10n.text(LOAD_FAILED), UiBarToast.Kind.WARNING, 3600.0)
+	toast.name = "ShopLoadFailed"
+	toast.set_meta(&"_sticky", true)
+	var retry := Button.new()
+	retry.name = "Retry"
+	retry.text = L10n.text("Retry")
+	retry.focus_mode = Control.FOCUS_NONE
+	retry.theme_type_variation = UiTokens.BUTTON_CMD_SECONDARY
+	retry.custom_minimum_size = Vector2(64, 32)
+	retry.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	retry.pressed.connect(func():
+		toast.dismiss()
+		_load_shop())
+	toast.label.get_parent().add_child(retry)
+	toast.label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	(func():
+		if not is_instance_valid(toast): return
+		toast.reset_size()
+		toast.position.x = roundf((toast_layer.size.x - toast.size.x) * 0.5)).call_deferred()
+
+
+## The coins capsule (the HUD's glass one) under Done, and the red edge it flashes when the coins fall short.
+func _build_coins() -> void:
+	coins_pill = UiGlassCapsule.coins(UiArt.COIN)
+	coins_pill.name = "Coins"
+	coins_pill.visible = false
+	$UI/Root.add_child(coins_pill)
+	_coins_flash = Panel.new()
+	_coins_flash.name = "Flash"
+	_coins_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_coins_flash.add_theme_stylebox_override(&"panel", UiStyleBox.make(Color.TRANSPARENT, 14.0, UiTokens.COLOR_ACTION_DANGER, 2.0))
+	_coins_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_coins_flash.offset_left = -2.0
+	_coins_flash.offset_top = -2.0
+	_coins_flash.offset_right = 2.0
+	_coins_flash.offset_bottom = 2.0
+	_coins_flash.modulate.a = 0.0
+	coins_pill.add_child(_coins_flash)
+	coins_pill.resized.connect(_place_coins)
+
+
+func _place_coins() -> void:
+	if coins_pill == null: return
+	var top := _safe_margins.y + UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + COINS_GAP
+	var w := get_viewport().get_visible_rect().size.x
+	coins_pill.size = coins_pill.get_combined_minimum_size()
+	coins_pill.position = Vector2(w - _safe_margins.z - UiTokens.SIZE_SCREEN_EDGE - coins_pill.size.x, top)
+
+
+func _on_shop_changed() -> void:
+	var state: int = shop.state
+	coins_pill.visible = state == WardrobeShop.State.LOADING or shop.has_parcel()
+	if state == WardrobeShop.State.LOADING:
+		coins_pill.text = BUSY_TEXT
+	elif shop.has_parcel() and shop.coins != _coins_shown:
+		if _coins_shown < 0 or coins_pill.text == BUSY_TEXT: _coins_shown = shop.coins
+		_roll_coins(shop.coins)
+	_place_coins.call_deferred()
+	_refresh_bar()
+
+
+## M-07: the coins roll from what they showed to the server's number (400).
+func _roll_coins(to: int) -> void:
+	var from := _coins_shown if _coins_shown >= 0 else to
+	_coins_shown = to
+	if UiMotion.reduced or from == to:
+		coins_pill.text = str(to)
+		return
+	var tw := UiMotion.tween(coins_pill, UiTokens.MOTION_EASING_STANDARD)
+	tw.tween_method(func(v: float): coins_pill.text = str(roundi(v)), float(from), float(to), UiMotion.secs(UiTokens.MOTION_DURATION_SLOW_MS))
+
+
+## A-4 ⑨: short of coins: the capsule edges red and shakes once; the edge fades after 600.
+func _flash_coins() -> void:
+	if coins_pill == null or not coins_pill.visible: return
+	_coins_flash.modulate.a = 1.0
+	var tw := UiMotion.tween(_coins_flash, UiTokens.MOTION_EASING_EXIT)
+	tw.tween_interval(0.6)
+	tw.tween_property(_coins_flash, "modulate:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_QUICK_MS))
+	_shake(coins_pill)
+
+
+## A-2: the buy bar over the sheet, the part's thumbnail, name, `✦ Effect`, price and Buy.
+func _build_buy_bar() -> void:
+	buy_bar = _BuyBar.new()
+	buy_bar.name = "BuyBar"
+	buy_bar.visible = false
+	(buy_bar as _BuyBar).buy_button.pressed.connect(func(): if bar_part != "": _ask_buy(bar_part))
+	$UI/Root.add_child(buy_bar)
+	$UI/Root.move_child(buy_bar, drawer.get_index())   # under the sheet: the hanger stands over the bar
+
+
+func _place_bar() -> void:
+	if buy_bar == null or drawer == null: return
+	var w := get_viewport().get_visible_rect().size.x
+	var bottom := get_viewport().get_visible_rect().size.y - (sheet_height() + _safe_margins.w) - BAR_GAP
+	buy_bar.size = Vector2(w - UiTokens.SIZE_SCREEN_EDGE * 2.0, BAR_H)
+	buy_bar.position = Vector2(UiTokens.SIZE_SCREEN_EDGE, bottom - BAR_H)
+
+
+## A part was tapped: one on sale and not owned brings the bar (the figure turns for a back accessory, free to try).
+func _on_part_chosen(slot: StringName, part_id: String) -> void:
+	if part_id != "" and shop.on_sale(part_id):
+		bar_part = part_id
+		_bar_slot = slot
+	elif slot == _bar_slot or (part_id == "" and bar_part != "" and String(rig.desired_part(_bar_slot)) != bar_part):
+		bar_part = ""
+		_bar_slot = &""
+	_refresh_bar()
+	if slot in BACK_SLOTS and part_id != "": _turn_to(BACK_TURN_DEG)
+
+
+## The bar shows while its part is still worn and still on sale; else it goes.
+func _refresh_bar() -> void:
+	if buy_bar == null: return
+	if bar_part != "" and (not shop.on_sale(bar_part) or String(rig.desired_part(_bar_slot)) != bar_part):
+		bar_part = ""
+		_bar_slot = &""
+	var bar := buy_bar as _BuyBar
+	if bar_part == "":
+		bar.hide_bar()
+		return
+	var price: int = shop.price(bar_part)
+	bar.show_part(PartsPanel.part_label(_bar_slot, bar_part), price, WardrobeShop.is_effect(bar_part),
+		shop.coins >= 0 and shop.coins < price)
+	_place_bar()
+	var part := bar_part
+	var tex: Texture2D = await parts_panel.thumbnailer.thumbnail(part) if parts_panel.thumbnailer != null and Avatar.loader.is_available(part) else null
+	if is_instance_valid(bar) and bar_part == part and tex != null: bar.set_thumb(tex)
+
+
+func _turn_to(deg: float) -> void:
+	if _turn_tween != null and _turn_tween.is_valid(): _turn_tween.kill()
+	var target := anchor.rotation.y + wrapf(deg_to_rad(deg) - anchor.rotation.y, -PI, PI)
+	if UiMotion.reduced:
+		anchor.rotation.y = target
+		return
+	_turn_tween = UiMotion.tween(anchor, UiTokens.MOTION_EASING_STANDARD)
+	_turn_tween.tween_property(anchor, "rotation:y", target, UiMotion.secs(UiTokens.MOTION_DURATION_EMPHASIS_MS))
+
+
+## A-3 / A-4: buy one part.
+func _ask_buy(part: String) -> void:
+	if _committing or is_instance_valid(shop_dialog) or not shop.on_sale(part): return
+	var price: int = shop.price(part)
+	var name_ := PartsPanel.part_label(Avatar.catalog.part(part).slot, part)
+	var d := _open_dialog({title = L10n.format_text("Buy %s?", name_), thumb = true, effect = WardrobeShop.is_effect(part),
+		balance = [shop.coins, shop.coins - price], primary = L10n.format_text("Buy · %d", price), primary_coin = true})
+	if shop.coins < price:
+		d.set_short(price - shop.coins)
+		_flash_coins()
+	d.primary.connect(_buy.bind(part))
+	d.stay.connect(_close_dialog)
+	if parts_panel.thumbnailer != null and Avatar.loader.is_available(part):
+		var tex: Texture2D = await parts_panel.thumbnailer.thumbnail(part)
+		if is_instance_valid(d): d.set_thumb(tex)
+
+
+func _buy(part: String) -> void:
+	var d := shop_dialog
+	if not is_instance_valid(d) or shop.busy: return
+	var name_ := PartsPanel.part_label(Avatar.catalog.part(part).slot, part)
+	d.set_busy(true)
+	parts_panel.set_interaction_enabled(false)
+	var r: Dictionary = await shop.buy(part)
+	if not is_inside_tree(): return
+	parts_panel.set_interaction_enabled(not _committing)
+	if buy_bar != null: (buy_bar as _BuyBar).buy_button.disabled = _committing
+	if is_instance_valid(d): d.set_busy(false)
+	if r.ok or r.code == "PART_OWNED":
+		_close_dialog()
+		_hide_feedback()
+		_roll_coins(shop.coins)
+		parts_panel.mark_bought(part)
+		_refresh_bar()
+		_show_feedback(L10n.format_text(BOUGHT, name_), UiBarToast.Kind.SUCCESS)
+		return
+	_roll_coins(shop.coins)
+	if r.code == "NOT_ENOUGH_COINS":
+		if is_instance_valid(d): d.set_short(_need(r, shop.price(part)))
+		_flash_coins()
+		return
+	_show_feedback(L10n.text(BUY_FAILED), UiBarToast.Kind.ERROR)
+	if r.code == "NOT_FOR_SALE":
+		_close_dialog()
+		shop.fetch()
+
+
+## How many more coins a refusal says are needed (detail {coins, need}), else from the price.
+func _need(r: Dictionary, price: int) -> int:
+	var detail: Dictionary = r.get("detail", {})
+	if (detail.get("need") is float or detail.get("need") is int) and (detail.get("coins") is float or detail.get("coins") is int):
+		return maxi(1, int(detail.need) - int(detail.coins))
+	return maxi(1, price - maxi(shop.coins, 0))
+
+
+func _open_dialog(spec: Dictionary) -> Control:
+	_close_dialog()
+	shop_dialog = ShopDialog.new(spec)
+	shop_dialog.theme = UiKit.theme()
+	$UI/Root.add_child(shop_dialog)
+	$UI/Root.move_child(shop_dialog, toast_layer.get_index())   # toasts stay over it
+	shop_dialog.open()
+	return shop_dialog
+
+
+func _close_dialog() -> void:
+	if is_instance_valid(shop_dialog): shop_dialog.close()
+	shop_dialog = null
+
+
+## The worn parts the player does not own ([{slot, id}]): a part on sale tried on, a tester's part.
+func unowned_parts(config: AvatarConfig) -> Array:
+	var out: Array = []
+	for slot in Avatar.slot_table.slot_names():
+		var id := String(config.slots.get(slot, ""))
+		if id != "" and not shop.owns(id): out.append({slot = slot, id = id})
+	return out
+
+
+## Rows, total and the parts to buy for the A-7 / A-8 questions.
+func _purchase_of(unowned: Array) -> Dictionary:
+	var rows: Array = []
+	var buys: Array = []
+	var total := 0
+	for p in unowned:
+		var price: int = shop.price(p.id) if shop.on_sale(p.id) else 0
+		if price > 0:
+			buys.append(p.id)
+			total += price
+		rows.append({name = PartsPanel.part_label(p.slot, p.id), price = price, effect = WardrobeShop.is_effect(p.id), part = p.id})
+	return {rows = rows, buys = buys, total = total}
+
+
+## A-7 (Done) or A-8 (leaving): buy the parts worn and not owned and save, or (A-7) save without them / (A-8) discard.
+func _ask_buy_and_save(unowned: Array, leaving := false) -> void:
+	var plan := _purchase_of(unowned)
+	var spec := {title = L10n.text("Save your new look?" if leaving else "Buy and save?"), rows = plan.rows}
+	if plan.buys.is_empty():
+		spec.primary = L10n.text("Save without them")
+	else:
+		spec.balance = [shop.coins, shop.coins - plan.total]
+		spec.primary = L10n.format_text("Buy & save · %d", plan.total)
+		spec.primary_coin = true
+		spec.secondary = L10n.text("Discard") if leaving else L10n.text("Save without them")
+		spec.secondary_danger = leaving
+	var d := _open_dialog(spec)
+	if not plan.buys.is_empty() and shop.coins < plan.total:
+		d.set_short(plan.total - shop.coins)
+		_flash_coins()
+	d.stay.connect(_close_dialog)
+	if plan.buys.is_empty():
+		d.primary.connect(_save_without.bind(unowned))
+	else:
+		d.primary.connect(_buy_and_save.bind(plan.buys, unowned))
+		if leaving:
+			d.secondary.connect(func():
+				_close_dialog()
+				AppRouter.pop_instance())
+		else:
+			d.secondary.connect(_save_without.bind(unowned))
+	for p in unowned:
+		if parts_panel.thumbnailer == null or not Avatar.loader.is_available(p.id): continue
+		var tex: Texture2D = await parts_panel.thumbnailer.thumbnail(p.id)
+		if is_instance_valid(d): d.set_row_thumb(p.id, tex)
+
+
+## Buy & save: the parts not on sale (a tester's) come off first; then one batch buys and saves.
+func _buy_and_save(buys: Array, unowned: Array) -> void:
+	var d := shop_dialog
+	if _committing or shop.busy: return
+	if is_instance_valid(d): d.set_busy(true)
+	var off := unowned.filter(func(p): return not p.id in buys)
+	await _take_off(off)
+	if not is_inside_tree(): return
+	var ok := await _commit(true, buys)
+	if ok or not is_inside_tree(): return
+	if is_instance_valid(d): d.set_busy(false)
+
+
+## Save without them: each slot worn with a part not owned goes back to its default part (or empty), then Done's save.
+func _save_without(unowned: Array) -> void:
+	if _committing: return
+	_close_dialog()
+	await _take_off(unowned)
+	if not is_inside_tree(): return
+	await _commit(false, [])
+
+
+func _take_off(parts: Array) -> void:
+	for p in parts:
+		var def := Avatar.slot_table.slot(p.slot)
+		if def != null and def.required and def.default_part != "": rig.equip(p.slot, def.default_part)
+		else: rig.unequip(p.slot)
+	parts_panel.refresh()
+	await _wait_idle()
+
+
+func _wait_idle() -> void:
+	await get_tree().process_frame
+	while is_instance_valid(rig) and rig.is_busy():
+		await rig.busy_changed
+		if not is_inside_tree(): return
 
 
 ## A full-screen root under the UI layer for the sheet and the toasts (themed with the v3 kit).
@@ -156,6 +528,7 @@ func _on_config_applied(_config: AvatarConfig) -> void:
 ## the outfit, so a tall hairdo does not push it back. Layout changes (safe area, sheet, viewport) still reframe; a slot
 ## switch zooms on its part. Zooming out: entering (FULL), a tap on the figure, the same tab again.
 func _on_slot_changed(slot: StringName) -> void:
+	if not slot in BACK_SLOTS and absf(wrapf(anchor.rotation.y, -PI, PI)) > 0.01 and _turn_tween != null: _turn_to(0.0)
 	_slot_region = DressingCamera.region_for_slot(slot)
 	cam.focus_region = _slot_region
 	_reframe(true)
@@ -191,7 +564,7 @@ func has_changes() -> bool:
 func _on_back() -> void:
 	if _committing:
 		return
-	if is_instance_valid(leave_confirm):
+	if is_instance_valid(leave_confirm) or is_instance_valid(shop_dialog):
 		return
 	if has_changes():
 		_ask_before_leaving()
@@ -207,6 +580,9 @@ func is_back_navigation_locked() -> bool:
 	if is_instance_valid(leave_confirm) and not leave_confirm.closing:
 		_close_confirm()
 		return true
+	if is_instance_valid(shop_dialog):
+		if not shop_dialog.busy: _close_dialog()
+		return true
 	if has_changes():
 		_ask_before_leaving()
 		return true
@@ -215,6 +591,12 @@ func is_back_navigation_locked() -> bool:
 
 func _ask_before_leaving() -> void:
 	if is_instance_valid(leave_confirm) and not leave_confirm.closing: return
+	if is_instance_valid(shop_dialog): return
+	# A-8: parts on sale tried on and not bought: the question lists them, Buy & save · price / Discard.
+	var unowned := unowned_parts(rig.desired_config())
+	if unowned.any(func(p): return shop.on_sale(p.id)):
+		_ask_buy_and_save(unowned, true)
+		return
 	leave_confirm = LeaveConfirm.new()
 	leave_confirm.theme = UiKit.theme()
 	$UI/Root.add_child(leave_confirm)
@@ -240,6 +622,7 @@ func _on_restore() -> void:
 	rig.apply_config(Avatar.slot_table.default_config())
 	parts_panel.refresh()
 	_refresh_completion_state()
+	_refresh_bar()
 
 
 func _on_done() -> void:
@@ -255,15 +638,64 @@ func _on_done() -> void:
 	await get_tree().process_frame
 	if not is_inside_tree() or not is_instance_valid(rig):
 		return
-	var error := Avatar.save_outfit(rig.current_config())
+	# The shop still being read: its answer says whether the server keeps the outfit and what the player owns.
+	while shop.state == WardrobeShop.State.LOADING:
+		await shop.changed
+		if not is_inside_tree(): return
+	var unowned := unowned_parts(outfit_to_save())
+	if not unowned.is_empty():
+		_committing = false
+		_refresh_completion_state()
+		_ask_buy_and_save(unowned)
+		return
+	await _commit(false, [])
+
+
+## What Done saves: the outfit on the figure, with a part still waiting for its pack (SEN-C-427: its slot wears the
+## stand-in meanwhile) saved as itself — the player chose it, and it goes on once the pack comes.
+func outfit_to_save() -> AvatarConfig:
+	var config := rig.current_config()
+	var waiting := rig.waiting_parts()
+	for slot in waiting: config.slots[slot] = waiting[slot]
+	return config
+
+
+## The save: with a parcel the server first (buying `buys` in the same batch), here only after its yes; without one,
+## here only, as before. True when saved (the room is leaving).
+func _commit(buying: bool, buys: Array) -> bool:
+	_committing = true
+	_refresh_completion_state()
+	await _wait_idle()
+	if not is_inside_tree(): return false
+	var config := outfit_to_save()
+	if shop.has_parcel():
+		var r: Dictionary = await shop.save(config, buys)
+		if not is_inside_tree(): return false
+		if not r.ok:
+			_committing = false
+			_refresh_completion_state()
+			if buying: _roll_coins(shop.coins)
+			if r.code == "PART_NOT_OWNED":
+				_ask_buy_and_save(unowned_parts(config))
+			elif r.code == "NOT_ENOUGH_COINS" and is_instance_valid(shop_dialog):
+				var plan := _purchase_of(unowned_parts(config))
+				shop_dialog.set_short(_need(r, plan.total))
+				_flash_coins()
+			else:
+				_show_feedback(L10n.text(BUY_FAILED if buying else SAVE_FAILED), UiBarToast.Kind.ERROR)
+				if not is_instance_valid(shop_dialog): _shake(done_button)
+			return false
+	var error := Avatar.save_outfit(config)
 	if error != OK:
 		_committing = false
 		push_warning("DressingRoom: save failed with error %d" % error)
-		_show_feedback(L10n.text("Couldn't save. Try again."), UiBarToast.Kind.ERROR)
+		_show_feedback(L10n.text(SAVE_FAILED), UiBarToast.Kind.ERROR)
 		_shake(done_button)
 		_refresh_completion_state()
-		return
+		return false
+	_close_dialog()
 	AppRouter.pop_instance()
+	return true
 
 
 func _refresh_completion_state() -> void:
@@ -274,26 +706,32 @@ func _refresh_completion_state() -> void:
 	back_button.disabled = _committing
 	restore_button.disabled = _committing
 	parts_panel.set_interaction_enabled(not _committing)
+	if buy_bar != null: (buy_bar as _BuyBar).buy_button.disabled = _committing
 	# Busy (loading, trying a part on, saving): three dots at the same width (②-B).
 	done_button.text = BUSY_TEXT if _committing or busy else L10n.text("Done")
 
 
 ## A toast under the top bar; one already up stays and the new one goes under it.
-func _show_feedback(message: String, kind := UiBarToast.Kind.ERROR) -> UiBarToast:
+func _show_feedback(message: String, kind := UiBarToast.Kind.ERROR, hold_s := TOAST_HOLD_S) -> UiBarToast:
 	var top := _safe_margins.y + UiTokens.SIZE_SCREEN_SAFE_INSET + UiTokens.SIZE_TOUCH_MIN + TOAST_GAP
+	# Under the coins capsule when it shows (SEN-C-502 A-5 / A-6).
+	if coins_pill != null and coins_pill.visible:
+		top = maxf(top, coins_pill.position.y + coins_pill.size.y + UiTokens.SPACE_S4)
 	for t in toast_layer.get_children():
 		if t is UiBarToast and not t.has_meta(&"_leaving"):
 			top = maxf(top, (t as UiBarToast).rest_y() + t.size.y + UiTokens.SPACE_S4)
 	var toast := UiBarToast.new(message, kind)
-	return toast.pop(toast_layer, top, TOAST_HOLD_S)
+	return toast.pop(toast_layer, top, hold_s)
 
 
 func feedback_toasts() -> Array:
 	return toast_layer.get_children().filter(func(t): return t is UiBarToast and not t.has_meta(&"_leaving"))
 
 
+## A new choice clears them, but not the shop's `Couldn't load` line (it stays until tapped or retried).
 func _hide_feedback() -> void:
-	for t in feedback_toasts(): (t as UiBarToast).dismiss()
+	for t in feedback_toasts():
+		if not t.has_meta(&"_sticky"): (t as UiBarToast).dismiss()
 
 
 ## M-02: ±4 along x three times over 200 (linear).
@@ -338,8 +776,10 @@ func _track_drag(relative: Vector2) -> void:
 	_drag_distance += relative.length()
 
 
+## A tab with its sub-category row stands at SHEET_MAX (SEN-C-502 c).
 func sheet_height() -> float:
 	var vh := get_viewport().get_visible_rect().size.y
+	if parts_panel != null and parts_panel.wants_tall(): return SHEET_MAX
 	return clampf(vh * SHEET_RATIO, SHEET_MIN, SHEET_MAX)
 
 
@@ -350,6 +790,8 @@ func _place_drawer() -> void:
 	drawer.offset_bottom = 0.0
 	drawer.offset_left = 0.0
 	drawer.offset_right = 0.0
+	_place_bar()
+	_place_coins()
 
 
 func _reframe(animate := false) -> void:
@@ -375,3 +817,111 @@ func _reframe(animate := false) -> void:
 	cam.safe_margin_bottom = 0.0
 	cam.drawer_height = sheet_height() + _safe_margins.w
 	cam.reframe(rig, get_viewport().get_visible_rect().size, animated)
+
+
+## A-2's buy bar: a white card (radius 16, e2) over the sheet: the part's thumbnail in a Ø40 circle, its name (14
+## ExtraBold) with `✦ Effect`, the coin and price under it (deep orange when short), and Buy (the primary pill, 88 by
+## 44) at the right. In: y +12 → 0 and fades in over 200 (ease out); out: fades over 160.
+class _BuyBar extends PanelContainer:
+	var thumb: Control
+	var name_label: Label
+	var price_label: Label
+	var effect_tag: Control
+	var buy_button: Button
+	var _shown := false
+	var _tween: Tween
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color.WHITE
+		box.set_corner_radius_all(16)
+		box.shadow_color = UiTokens.ELEVATION_E2_COLOR
+		box.shadow_size = 12
+		box.shadow_offset = Vector2(0, 6)
+		box.content_margin_left = 10
+		box.content_margin_right = 8
+		box.content_margin_top = 8
+		box.content_margin_bottom = 8
+		box.anti_aliasing = true
+		add_theme_stylebox_override(&"panel", box)
+		var h := HBoxContainer.new()
+		h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		h.add_theme_constant_override(&"separation", UiTokens.SPACE_S5)
+		add_child(h)
+		thumb = ShopDialog._Circle.new(40.0)
+		thumb.name = "Thumb"
+		thumb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		h.add_child(thumb)
+		var col := VBoxContainer.new()
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override(&"separation", 0)
+		h.add_child(col)
+		var top := HBoxContainer.new()
+		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top.add_theme_constant_override(&"separation", UiTokens.SPACE_S3)
+		col.add_child(top)
+		name_label = UiKit.label("", UiTokens.STYLE_C14_XB, UiTokens.COLOR_TEXT_PRIMARY)
+		name_label.name = "Name"
+		top.add_child(name_label)
+		effect_tag = ShopDialog.effect_pill()
+		effect_tag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top.add_child(effect_tag)
+		var price_row := HBoxContainer.new()
+		price_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		price_row.add_theme_constant_override(&"separation", UiTokens.SPACE_S2)
+		col.add_child(price_row)
+		var coin := UiKit.icon(UiArt.COIN, 14.0)
+		coin.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		price_row.add_child(coin)
+		price_label = UiKit.label("", UiTokens.STYLE_C13_XB, UiTokens.COLOR_TEXT_PRIMARY)
+		price_label.name = "Price"
+		price_row.add_child(price_label)
+		buy_button = Button.new()
+		buy_button.name = "Buy"
+		buy_button.text = L10n.text("Buy")
+		buy_button.focus_mode = Control.FOCUS_NONE
+		buy_button.theme_type_variation = UiTokens.BUTTON_CMD_PRIMARY
+		buy_button.custom_minimum_size = Vector2(88, UiTokens.SIZE_TOUCH_MIN)
+		buy_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		UiMotion.press_feedback(buy_button)
+		h.add_child(buy_button)
+
+	func show_part(name_: String, price: int, effect: bool, short: bool) -> void:
+		var changed := name_label.text != name_
+		name_label.text = name_
+		price_label.text = str(price)
+		price_label.add_theme_color_override(&"font_color", PartsPanel.SHORT_INK if short else (UiTokens.COLOR_GOLD_INK if effect else UiTokens.COLOR_TEXT_PRIMARY))
+		effect_tag.visible = effect
+		if changed: (thumb as ShopDialog._Circle).texture = null
+		if _shown: return
+		_shown = true
+		visible = true
+		if _tween != null and _tween.is_valid(): _tween.kill()
+		if UiMotion.reduced or not is_inside_tree():
+			modulate.a = 1.0
+			return
+		modulate.a = 0.0
+		var rest := position.y
+		position.y = rest + 12.0
+		_tween = UiMotion.tween(self, UiTokens.MOTION_EASING_STANDARD)
+		_tween.tween_property(self, "position:y", rest, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
+		_tween.parallel().tween_property(self, "modulate:a", 1.0, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
+
+	func set_thumb(tex: Texture2D) -> void:
+		(thumb as ShopDialog._Circle).texture = tex
+
+	func shown() -> bool: return _shown
+
+	func hide_bar() -> void:
+		if not _shown: return
+		_shown = false
+		if _tween != null and _tween.is_valid(): _tween.kill()
+		if UiMotion.reduced or not is_inside_tree():
+			visible = false
+			return
+		_tween = UiMotion.tween(self, UiTokens.MOTION_EASING_EXIT)
+		_tween.tween_property(self, "modulate:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_QUICK_MS))
+		_tween.tween_callback(func(): if not _shown: visible = false)
