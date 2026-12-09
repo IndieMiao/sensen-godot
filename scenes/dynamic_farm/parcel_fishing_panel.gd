@@ -116,6 +116,9 @@ func _ready() -> void:
 
 func _fit() -> void:
 	super._fit()
+	# C-645: the Stop key (X) at the top row's right end, the pier's bar ending short of it (host.stop_key_at), not over
+	# its Energy capsule.
+	if host != null and host.has_method("stop_key_at"): _close_button.global_position = host.stop_key_at(_close_button.size)
 	if _toast_dock == null: return
 	_toast_dock.position = Vector2(0, _guide.position.y)
 	_toast_dock.size = Vector2(_root.size.x, 1)

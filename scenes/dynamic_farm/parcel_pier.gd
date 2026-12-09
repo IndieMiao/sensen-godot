@@ -356,6 +356,7 @@ func _ready() -> void:
 	panel.gauge_right = PhoneKey.COLUMN_W   # SEN-C-598: the reel gauge's right edge at most the screen's less 60
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
+	panel.visibility_changed.connect(_fit_stop_room)   # C-645: the Stop key's room at the top row's end
 	panel.stowed.connect(_float_result)
 	panel.cast_started.connect(func(): _tell_line(0.0))   # C-329: the cast goes to the room as it starts, its reply or not
 	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
@@ -1446,6 +1447,7 @@ func _refresh_energy() -> void:
 	if energy_chip == null: return
 	var e := energy_now()
 	energy_chip.visible = not e.is_empty()
+	energy_chip.get_parent().visible = energy_chip.visible   # C-645: its slot (the gap before it) with it
 	if e.is_empty(): return
 	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
 	energy_chip.show_energy(int(e.value), int(e.max), regen, int(ParcelFarm.rules().fishing.cast_energy))
@@ -1743,15 +1745,38 @@ func _top_bar() -> HBoxContainer:
 	chip.label().theme_type_variation = UiTokens.STYLE_TYPE_LABEL_ON_DARK
 	chip.detail_label().name = "City"
 	bar.add_child(chip)
-	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule.
+	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule. C-645: in a slot whose
+	# left margin makes the gap the links' reach, so they meet the place's edge instead of running 2 under it.
+	var energy_slot := MarginContainer.new()
+	energy_slot.name = "EnergySlot"
+	energy_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	energy_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	energy_slot.add_theme_constant_override(&"margin_left", ceili(UiEnergyChip.LINK_REACH) - UiTokens.SPACE_S3)
+	energy_slot.visible = false
+	bar.add_child(energy_slot)
 	energy_chip = UiEnergyChip.new(true)
 	energy_chip.name = "Energy"
 	energy_chip.theme = UiKit.theme()
 	energy_chip.visible = false
 	energy_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.add_child(energy_chip)
+	energy_slot.add_child(energy_chip)
 	bar.pre_sort_children.connect(_fit_top)
 	return bar
+
+## C-645: while the fishing panel is open its Stop key (X) takes the top row's right end (stop_key_at), so the bar ends
+## STOP_SLOT short of the screen's edge: the Energy capsule moves left beside it and the place cuts with … (_fit_top).
+## Closed, the bar reaches the edge again.
+const STOP_SLOT := UiTokens.SIZE_TOUCH_MIN + UiTokens.SPACE_S3
+func _fit_stop_room() -> void:
+	if _top == null: return
+	_top.offset_right = -UiTokens.SIZE_SCREEN_EDGE - (STOP_SLOT if panel != null and panel.visible else 0)
+	_top.queue_sort()   # held at its keys' width (wider than the room) the bar is not resized, so _fit_top would not run
+
+## Where the fishing panel puts its Stop key of `size` (global): at the top row's right end, SIZE_SCREEN_EDGE from the
+## screen's side, centred on the row.
+func stop_key_at(size: Vector2) -> Vector2:
+	var view_w := get_viewport().get_visible_rect().size.x
+	return Vector2(view_w - UiTokens.SIZE_SCREEN_EDGE - size.x, _top.offset_top + (_top.get_combined_minimum_size().y - size.y) * 0.5)
 
 ## C-633 (SEN-C-622 §4 item 1): the place capsule's two lines take only the room the row leaves them. In the room the
 ## people pill joins Back, the place and the Energy capsule, 25 wider than a 360 screen together, so a line too long for
@@ -1776,7 +1801,8 @@ func _fit_top() -> void:
 	for l: Label in [chip.label(), chip.detail_label()]:
 		var whole := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
 			l.get_theme_font_size(&"font_size")).x
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		# C-645: FORCE, as plain TRIM_ELLIPSIS leaves the … off a cut under 6 letters (fishing at 360 with the pill: `Aqua`).
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 		l.custom_minimum_size.x = ceilf(minf(whole, room))
 
 func _safe_top() -> float:

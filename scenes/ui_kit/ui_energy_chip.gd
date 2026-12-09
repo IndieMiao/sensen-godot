@@ -11,6 +11,9 @@ const ICON_ENERGY := preload("res://assets/p0/icons/energy.svg")
 const _PAD := Vector2(8, 2)   # Figma 8 / 3 with 2 px gaps; Godot line boxes are taller, so 2 / 1 keeps 42
 const _GAP := 1
 const _ICON := 12
+## The clay capsule's two links reach this far left of its box (C-645: a row keeps at least this gap before it, so the
+## links meet the key on their left instead of running under it).
+const LINK_REACH := UiTokens.SPACE_S2 + 4.0
 
 var energy := 0
 var energy_max := 200
@@ -133,7 +136,7 @@ func _build_clay() -> void:
 		link.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		link.add_theme_stylebox_override(&"panel", UiClay.face(2.0))
 		link.size = Vector2(UiTokens.SPACE_S2 + 8.0, 6.0)
-		link.position = Vector2(-UiTokens.SPACE_S2 - 4.0, margin_y() + 9.0 + 16.0 * k)
+		link.position = Vector2(-LINK_REACH, margin_y() + 9.0 + 16.0 * k)
 		add_child(link)
 	var bg := Panel.new()
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
