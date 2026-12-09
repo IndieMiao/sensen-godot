@@ -25,6 +25,7 @@ var Link: GDScript
 var ChatPage: GDScript
 var FriendsPage: GDScript
 var AgeGate: GDScript
+var ReportDrawer: GDScript
 
 class FakeAccount extends RefCounted:
 	var on := true
@@ -104,6 +105,25 @@ func service() -> Node:
 	root.add_child(f)
 	return f
 
+const PHONE_W := 360.0
+## SEN-C-582: the chat's toast is the dark pill, its sentence on one line, within the 360 page, its foot over the field.
+func toast_on_one_line(page: Control) -> bool:
+	var t: ToastLayer = page.toast
+	var panel: Control = t.label().get_parent()
+	while panel != null and not (panel is PanelContainer): panel = panel.get_parent()
+	if panel == null: return false
+	var r := Rect2(panel.position, panel.size)
+	var bar_top: float = page.size.y + page.field_bar.offset_top
+	return t.is_pill() and t.label().autowrap_mode == TextServer.AUTOWRAP_OFF and t.label().get_line_count() == 1 \
+		and r.position.x >= UiTokens.SPACE_PAGE - 0.5 and r.end.x <= page.size.x - UiTokens.SPACE_PAGE + 0.5 \
+		and is_equal_approx(r.end.y, bar_top - ChatPage.TOAST_GAP) \
+		and r.size.x <= PHONE_W - UiTokens.SPACE_PAGE * 2.0   # the pill is as wide as its line: one line on a 360 wide phone too
+
+func toast_box(page: Control) -> String:
+	var panel: Control = page.toast.label().get_parent()
+	while panel != null and not (panel is PanelContainer): panel = panel.get_parent()
+	return "page %s, bar top %.0f, pill %s" % [page.size, page.size.y + page.field_bar.offset_top, Rect2(panel.position, panel.size) if panel else null]
+
 func host() -> Control:
 	var h := Control.new()
 	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -122,12 +142,14 @@ func _run() -> void:
 	ChatPage = load("res://scenes/dynamic_farm/chat_page.gd")
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
+	ReportDrawer = load("res://scenes/dynamic_farm/report_drawer.gd")
 	AgeGate.record_path = "user://test_private_chat_age.json"
 	AgeGate.keep(true)
 	await the_api()
 	await the_link()
 	var f := await the_service()
 	await the_chat(f)
+	await friend_rows(f)
 	await leaving(f)
 	await refused_handshake()
 	await sent_once()
@@ -287,6 +309,7 @@ func sent_once() -> void:
 	await frames()
 	verify(page.messages.filter(func(x): return int(x.id) == 41).size() == 1 and m.state == "sent" and page.messages.back() == m
 		and page.field.text == "" and page.waiting_s() == 0, "then its ok: back as sent, once; the words out of the field, the countdown off")
+	verify(int(f.last_of(LEO).get("id", 0)) == 41 and f.last_of(LEO).get("mine") == true, "and it is the Friends row's latest message (SEN-C-582's last_dm)")
 	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": m.nonce, "ok": true, "id": 41, "at": now, "text": "this one will stall"}))
 	await frames()
 	verify(page.messages.filter(func(x): return int(x.id) == 41).size() == 1, "the same ok again: still one")
@@ -464,12 +487,16 @@ func the_chat(f: Node) -> void:
 	page.field.release_focus()
 	verify(page.messages.back().id == 20 and page.toast.current_text() == "Can't send that · try rewording" and page.field.text == "you are such an idiot lol",
 		"FILTERED: no message, `Can't send that · try rewording`, the words back (3D)")
+	await frames()
+	verify(toast_on_one_line(page), "SEN-C-582: `Can't send that · try rewording` on one line in the dark pill, over the field (%s)" % toast_box(page))
 	page.field.text = ""
 	page.send("hurry")
 	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "TOO_FAST", "retry_after": 4}))
 	await frames()
 	verify(page.toast.current_text() == "Slow down · try again in 4s" and page.field.text == "hurry" and page.waiting_s() == 4
 		and page.send_key.wait == 4 and not page.send_key.armed and not page.send("again"), "TOO_FAST: `Slow down · try again in 4s`, the key counting down (3E)")
+	await frames()
+	verify(toast_on_one_line(page), "SEN-C-582: `Slow down · try again in 4s` on one line in the dark pill, over the field (%s)" % toast_box(page))
 	page.send_ready_at = 0
 	page.field.text = ""
 	page.send("wait for me")
@@ -537,6 +564,10 @@ func the_chat(f: Node) -> void:
 	await frames(2)
 	verify(is_equal_approx(page.field_bar.offset_bottom, -300.0) and is_equal_approx(page.scroll.offset_bottom, -(300.0 + ChatPage.BAR_H)),
 		"the keyboard up: the field stands on it, the messages end over it (3B)")
+	page.toast.show_toast("Slow down · try again in 9s", ToastLayer.Severity.REFUSED)
+	await frames()
+	verify(toast_on_one_line(page), "SEN-C-582: with the keyboard up the pill goes up with the field (%s)" % toast_box(page))
+	page.toast.dismiss()
 	page.field.release_focus()
 	await frames(2)
 	verify(is_equal_approx(page.field_bar.offset_bottom, 0.0), "down: back at the foot")
@@ -549,6 +580,23 @@ func the_chat(f: Node) -> void:
 	verify(Drawer.keyboard_px() == 840, "read at most every %d ms" % Drawer.IME_READ_MS)
 	Drawer._ime_read_ms = -100000
 	verify(Drawer.keyboard_px() == 0, "the keyboard down: 0")
+	# SEN-C-582 (V-2061 ②): the field's focus changing reads afresh; Godot's own figure drops the window's kept one
+	var reads := [0]
+	Drawer.ime_inset = func() -> int:
+		reads[0] += 1
+		return 700
+	verify(Drawer.keyboard_px() == 0 and reads[0] == 0, "within the %d ms: the kept figure, no read" % Drawer.IME_READ_MS)
+	page.field.grab_focus()
+	verify(Drawer.keyboard_px() == 700 and reads[0] == 1, "the field taking the focus: read afresh at once (SEN-C-582)")
+	Drawer.ime_inset = func() -> int:
+		reads[0] += 1
+		return 0
+	page.field.release_focus()
+	verify(Drawer.keyboard_px() == 0 and reads[0] == 2, "the field losing it: read afresh at once, the bar comes down without waiting")
+	Drawer._ime_px = 650
+	Drawer.godot_px = func() -> int: return 610
+	verify(Drawer.keyboard_px() == 610 and Drawer._ime_px == 0, "Godot's own figure back: taken, the window's kept one dropped")
+	Drawer.godot_px = Callable()
 	Drawer.ime_inset = Callable()
 	verify(page.field.keep_editing_on_text_submit, "return sends and keeps the keyboard (V-2055)")
 	# `···` (3G)
@@ -559,6 +607,16 @@ func the_chat(f: Node) -> void:
 		and (menu.find_child("Block", true, false).get_node("Text") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_DANGER
 		and (menu.find_child("Report", true, false).get_node("Text") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_TEXT,
 		"`···`: Remove friend and Block in red, Report (3G)")
+	var scrim := menu.get_parent() as ColorRect
+	verify(scrim != null and scrim.color == UiTokens.COLOR_SCRIM_DRAWER and scrim.size == page.size and scrim.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"SEN-C-582: `···` dims the page under it (`scrim/drawer`, the whole page)")
+	var tap := InputEventMouseButton.new()
+	tap.button_index = MOUSE_BUTTON_LEFT
+	tap.pressed = true
+	scrim.gui_input.emit(tap)
+	await frames()
+	verify(page.menu_node() == null and not page.more_key.open, "a tap on the scrim closes the menu")
+	page.open_more()
 	page.back()
 	verify(page.menu_node() == null, "Back closes the menu")
 	# Report (5A)
@@ -578,6 +636,7 @@ func the_chat(f: Node) -> void:
 	var theirs: Dictionary = page.messages.filter(func(x): return x.id == 14)[0]
 	page.open_line_menu(theirs.key)
 	verify(page.menu_node() != null and page.menu_node().texts() == ["Report"], "a long press on theirs: `Report` only beside it")
+	verify((page.menu_node().get_parent() as ColorRect).color.a == 0.0, "the long press's menu leaves the bubble undimmed (no scrim)")
 	page.menu_node().press("report")
 	await frames()
 	d = page.report_drawer()
@@ -657,12 +716,95 @@ func the_chat(f: Node) -> void:
 	await frames()
 	verify(page.gone and page.strip_label.text == "You're no longer friends" and page.messages.back().text != "still there?",
 		"NOT_FRIEND: no message, `You're no longer friends`")
+	verify(not page.status_label.visible and page.face.online == null, "SEN-C-582: no longer friends, no `Online` / `Offline` and no dot in the top bar (3H)")
+	page.queue_free()
+	await frames()
+	# the history saying they are gone (404), with the presence still there: the top bar shows no status either
+	lists.friends = [{"handle": MIA, "name": "Mia", "since": 6, "online": true}]
+	f.refresh()
+	await frames(3)
+	answers["/parcels/dms?with=" + MIA] = {"ok": false, "json": {"ok": false, "code": "NOT_FOUND"}, "status": 404}
+	page = await ChatPage.open_over(h, f, MIA)
+	await frames(4)
+	verify(page.gone and f.online_of(MIA) == true and not page.status_label.visible and page.face.online == null,
+		"SEN-C-582: gone by the history's answer, presence still known: still no status in the top bar")
+	answers.erase("/parcels/dms?with=" + MIA)
 	page.queue_free()
 	f.pop_sink(t)
 	h.queue_free()
 	await frames()
 
 ## The Friends page: the friends' unread on their rows and tab; the chat over it; signed out nothing is kept.
+# ---------------------------------------------------------------- SEN-C-582: the Friends row's latest message (1C)
+const KAI := "cccc3333cccc3333"
+const ANA := "eeee5555eeee5555"
+func friend_rows(f: Node) -> void:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	# a fixed clock for the rows' times: today 15:00 local
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
+	var today0 := floori((now + bias) / float(DAY)) * DAY - bias
+	var at := func(day: int, h: int, m: int) -> int: return today0 + day * DAY + (h * 60 + m) * 60000
+	lists = {"friends": [
+		{"handle": KAI, "name": "Kai", "since": 1, "online": false, "unread": 0},
+		{"handle": ANA, "name": "Ana", "since": 2, "online": false, "unread": 0, "last": {"id": 3, "mine": false, "text": "night!", "at": at.call(-6, 22, 10)}},
+		{"handle": LEO, "name": "Leo", "since": 3, "online": true, "unread": 2, "last": {"id": 40, "mine": false, "text": "See you at the pier!", "at": at.call(0, 14, 2)}},
+		{"handle": MIA, "name": "Mia", "since": 4, "online": true, "unread": 0, "last": {"id": 9, "mine": true, "text": "Thanks for the tomatoes", "at": at.call(-1, 18, 30)}},
+	], "incoming": [], "outgoing": []}
+	f.refresh()
+	await frames(3)
+	verify(f.last_of(LEO) == {"id": 40, "mine": false, "text": "See you at the pier!", "at": at.call(0, 14, 2)} and f.last_of(KAI).is_empty(),
+		"the list's `last` kept per friend; never chatted: none")
+	var h := host()
+	var page: Control = FriendsPage.new(f)
+	page.now_ms = func() -> int: return at.call(0, 15, 0)
+	h.add_child(page)
+	await frames(4)
+	verify(page.shown() == ["f_" + LEO, "f_" + MIA, "f_" + ANA, "f_" + KAI], "the latest chat first, never chatted last (1C): %s" % [page.shown()])
+	var leo: Control = page.list.get_node("f_" + LEO)
+	var last_l := leo.find_child("Last", true, false) as Label
+	verify(last_l != null and last_l.text == "See you at the pier!" and last_l.get_theme_color(&"font_color") == UiTokens.COLOR_TEXT_PRIMARY
+		and (leo.find_child("Time", true, false) as Label).text == "14:02" and leo.find_child("Unread", true, false).text() == "2"
+		and leo.size.y == FriendsPage.ROW_H, "Leo: his latest under his name, `text/primary` while unread; `14:02` over his 2 (1C)")
+	var mia: Control = page.list.get_node("f_" + MIA)
+	verify((mia.find_child("Last", true, false) as Label).text == "Thanks for the tomatoes"
+		and (mia.find_child("Last", true, false) as Label).get_theme_color(&"font_color") == UiTokens.COLOR_TEXT_MUTED
+		and (mia.find_child("Time", true, false) as Label).text == "Yesterday" and not mia.find_child("Unread", true, false).visible,
+		"Mia (the player's own words last): muted, `Yesterday`, no count")
+	var ana: Control = page.list.get_node("f_" + ANA)
+	var kai: Control = page.list.get_node("f_" + KAI)
+	verify((ana.find_child("Time", true, false) as Label).text == ReportDrawer.time_text(at.call(-6, 22, 10), at.call(0, 15, 0))
+		and (ana.find_child("Time", true, false) as Label).text.contains(" ") and kai.find_child("Last", true, false) == null
+		and kai.find_child("Time", true, false) == null, "older: `Dec 3`-style; Kai, never chatted: his name alone")
+	# a message comes from Kai: his row first, his words and time, one unread
+	f.social.receive(JSON.stringify({"t": "dm", "from": KAI, "id": 41, "text": "hi there 你好", "at": at.call(0, 14, 55)}))
+	await frames(2)
+	kai = page.list.get_node("f_" + KAI)
+	verify(page.shown()[0] == "f_" + KAI and (kai.find_child("Last", true, false) as Label).text == "hi there 你好"
+		and (kai.find_child("Time", true, false) as Label).text == "14:55" and kai.find_child("Unread", true, false).text() == "1",
+		"a message coming: that friend first, the words and the time, one unread")
+	# the player sends Mia a message: once the server takes it, hers is first with the player's words
+	f.send_dm(MIA, "see you!", "n582")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": "n582", "ok": true, "id": 42, "at": at.call(0, 14, 58), "text": "see you!"}))
+	await frames(2)
+	verify(page.shown()[0] == "f_" + MIA and f.last_of(MIA).mine and (page.list.get_node("f_" + MIA).find_child("Last", true, false) as Label).text == "see you!"
+		and (page.list.get_node("f_" + MIA).find_child("Time", true, false) as Label).text == "14:58", "a message the server took: that row first, the player's words")
+	f.send_dm(LEO, "nope", "n583")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": "n583", "ok": false, "code": "FILTERED"}))
+	await frames(2)
+	verify(f.last_of(LEO).id == 40, "a message refused: not the latest")
+	# an older list (asked before the push) keeps the newer message; a list saying they never chatted (hidden) clears it
+	lists.friends[2] = {"handle": LEO, "name": "Leo", "since": 3, "online": true, "unread": 2, "last": {"id": 38, "mine": false, "text": "old", "at": at.call(0, 13, 0)}}
+	lists.friends[3] = {"handle": MIA, "name": "Mia", "since": 4, "online": true, "unread": 0}
+	f.refresh()
+	await frames(3)
+	verify(f.last_of(LEO).id == 40 and f.last_of(MIA).is_empty() and page.shown().back() in ["f_" + MIA],
+		"an older `last` never replaces a newer one; none from the server (hidden after a block): gone, Mia back with the others")
+	f.drop(KAI)
+	await frames(2)
+	verify(f.last_of(KAI).is_empty(), "a friend dropped: their latest forgotten")
+	h.queue_free()
+	await frames()
+
 func leaving(f: Node) -> void:
 	lists = {"friends": [{"handle": LEO, "name": "Leo", "since": 5, "online": true, "unread": 3}], "incoming": [], "outgoing": []}
 	f.refresh()

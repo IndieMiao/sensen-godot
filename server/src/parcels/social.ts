@@ -101,6 +101,8 @@ export interface SocialStore {
   lastRead(player: string, peer: string): Promise<number>;
   /** peers 发给 player 的未读条数（读到的位置和隐藏位置之后的）；没有未读的不在结果里。 */
   unread(player: string, peers: string[]): Promise<Map<string, number>>;
+  /** player 和每个 peer 的会话里 player 看得到的（隐藏位置之后的）最新一条，任一方向；没有的不在结果里（SEN-C-582：好友行第二行）。 */
+  latest(player: string, peers: string[]): Promise<Map<string, DmRow>>;
   /** 两人之间到现在为止的消息对两人都隐藏（删好友、屏蔽）。 */
   hide(a: string, b: string): Promise<void>;
   /** 举报原文：reporter 看得到的、两人之间的消息；ids 非空时只要这些编号里的，否则取最新的；最多 limit 条，按 id 从旧到新。 */
@@ -159,6 +161,16 @@ export class MemorySocialStore implements SocialStore {
       const m = this.mark(player, peer), from = Math.max(m.last_read_id, m.hidden_before_id);
       const n = this.dms.filter(d => d.from_id === peer && d.to_id === player && d.id > from).length;
       if (n) out.set(peer, n);
+    }
+    return out;
+  }
+  async latest(player: string, peers: string[]) {
+    const out = new Map<string, DmRow>();
+    for (const peer of peers) {
+      const hidden = this.mark(player, peer).hidden_before_id;
+      let top: DmRow | null = null;
+      for (const d of this.dms) if (pairOf(d, player, peer) && d.id > hidden && (!top || d.id > top.id)) top = d;
+      if (top) out.set(peer, this.plain(top));
     }
     return out;
   }
@@ -259,6 +271,21 @@ export class PgSocialStore implements SocialStore {
        WHERE d.to_id = $1 AND d.from_id = ANY($2::uuid[]) AND d.id > GREATEST(COALESCE(m.last_read_id, 0), COALESCE(m.hidden_before_id, 0))
        GROUP BY d.from_id`, [player, peers]);
     for (const row of r.rows) out.set(row.from_id as string, Number(row.n));
+    return out;
+  }
+  async latest(player: string, peers: string[]) {
+    const out = new Map<string, DmRow>();
+    if (!peers.length) return out;
+    // 每个会话取一条：两个方向各按 parcel_dms_pair 倒着取隐藏位置（player 看 peer 的）之后的最新一条，再取较新的
+    const r = await this.pool.query(
+      `SELECT d.* FROM unnest($2::uuid[]) AS p(peer)
+       CROSS JOIN LATERAL (SELECT COALESCE((SELECT hidden_before_id FROM parcel_dm_reads WHERE player_id = $1 AND peer_id = p.peer), 0) AS h) m
+       CROSS JOIN LATERAL (SELECT * FROM (
+         (SELECT * FROM parcel_dms WHERE to_id = p.peer AND from_id = $1 AND id > m.h ORDER BY id DESC LIMIT 1)
+         UNION ALL
+         (SELECT * FROM parcel_dms WHERE to_id = $1 AND from_id = p.peer AND id > m.h ORDER BY id DESC LIMIT 1)) x
+         ORDER BY id DESC LIMIT 1) d`, [player, peers]);
+    for (const row of r.rows) { const m = dmRow(row); out.set(m.from_id === player ? m.to_id : m.from_id, m); }
     return out;
   }
   async hide(a: string, b: string) {
@@ -626,11 +653,15 @@ export class ParcelSocial implements SocialNotifier {
     } catch (e) { this.deps.log?.(`social requests failed: ${(e as Error).message}`); }
   }
 
-  /** 好友面板每行多给的：在线、地点、最后在线、未读数。 */
+  /** 好友面板每行多给的：在线、地点、最后在线、未读数，和两人最近一条消息 last {id, mine, text, at}（SEN-C-582；没聊过不带）。 */
   async describe(viewer: string, ids: string[]): Promise<Map<string, Record<string, unknown>>> {
-    const [seen, unread] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))), this.deps.store.unread(viewer, ids)]);
-    return new Map(ids.map(f => [f, { ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}),
-      unread: unread.get(f) ?? 0 }]));
+    const [seen, unread, latest] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
+      this.deps.store.unread(viewer, ids), this.deps.store.latest(viewer, ids)]);
+    return new Map(ids.map(f => {
+      const last = latest.get(f);
+      return [f, { ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}),
+        unread: unread.get(f) ?? 0, ...(last ? { last: { id: last.id, mine: last.from_id === viewer, text: last.body, at: last.created_at } } : {}) }];
+    }));
   }
 
   // ———— HTTP ————

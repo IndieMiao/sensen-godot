@@ -190,6 +190,16 @@ describe('dynamic farm deploy files', () => {
     expect(compose).not.toMatch(/external:|farm_default|p0data|pgdata_farm/);
   });
 
+  // SEN-C-586：正式服主机按所有者 Q-243 关 Google 登录，主机上的 compose.yml 是 compose.production.yml：
+  // 和本目录的 compose.yml 只差 GOOGLE_CLIENT_IDS 为空这一行。改 compose.yml 时要同步改它。
+  it('keeps the production host compose identical to compose.yml except for an empty GOOGLE_CLIENT_IDS', () => {
+    const production = readFileSync(path.join(DEPLOY, 'compose.production.yml'), 'utf8');
+    const googleLine = /^ {6}GOOGLE_CLIENT_IDS: .+$/m;
+    expect(compose.match(new RegExp(googleLine.source, 'gm'))).toHaveLength(1);
+    expect(production).toBe(compose.replace(googleLine, '      GOOGLE_CLIENT_IDS: ""'));
+    expect(production).not.toBe(compose);
+  });
+
   // SEN-C-536：Journey 的邀请码组队语音不经过好友、年龄门和禁语音，动态农场正式服关着。
   const VOICE_KEYS = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET', 'LIVEKIT_ADMIN_URL', 'LIVEKIT_MODE', 'VOICE_NAMESPACE'];
   /** compose 里 app 的 environment 块（只认本文件用到的 `KEY: value` 单行写法），值去掉外层引号。 */

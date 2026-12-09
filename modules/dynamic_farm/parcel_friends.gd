@@ -48,6 +48,8 @@ extends Node
 ## - This sign-in's chat mute (muted_until, as the chats keep theirs: device unix ms, -1 with no end, 0 not muted), shared
 ##   by the chat page and the room's chat bar: either one told it (a MUTED answer, a room's join, the server's
 ##   `chat_mute` push on either connection) says `muted`, so the other locks or unlocks at once.
+## SEN-C-582 (D-1388 1C): each friend's latest message (`last_dm`, either way) for the Friends row's second line and time:
+## the list's `last` (the server's, hidden messages left out), then each message that comes or that the server takes.
 
 signal changed
 ## C-525: a friend's message came over the social connection ({from, id, text, at}).
@@ -112,6 +114,8 @@ var dm_unread := {}
 var viewing := ""
 ## SEN-C-581: this sign-in's chat mute as last told (device unix ms; -1 with no end given; 0 not muted).
 var muted_until := 0
+## SEN-C-582: a friend's latest message, either way: handle → {id, mine, text, at (unix ms)}; never chatted: not there.
+var last_dm := {}
 ## Tests: a scripted ParcelDmsApi and a ParcelChatTerms of their own; null builds them for this sign-in.
 var dms: RefCounted
 var terms: RefCounted
@@ -119,6 +123,8 @@ var _net_dms: RefCounted
 var _paused := false
 var _asked := 0            # lists asked for so far (reads and actions)
 var _marked := {}          # handle → _asked when its chat was marked read: a list asked for before then has old counts
+var _last_asked := {}      # SEN-C-582: handle → _asked when its last_dm came by a push: a list asked for before then may lack it
+var _sent_to := {}         # SEN-C-582: nonce → the friend a message went to, till the server answers
 
 var _pending := {}         # handle → the action on its way
 var _reading := false
@@ -256,6 +262,7 @@ func _turn_off() -> void:
 	_actions += 1   # a read already on its way may still bring the old lists: dropped
 	presence.clear()   # C-525: no messages either
 	dm_unread.clear()
+	_forget_last()
 	if social != null: social.stop()
 	changed.emit()
 
@@ -276,6 +283,7 @@ func _reset() -> void:
 	presence.clear()
 	dm_unread.clear()
 	_marked.clear()
+	_forget_last()
 	viewing = ""
 	if social != null:
 		social.stop()
@@ -429,8 +437,13 @@ func _take_rows(rows: Array, seq := 0) -> void:
 	var listed := _handles(rows)
 	for h in presence.keys(): if not listed.has(h): presence.erase(h)
 	for h in dm_unread.keys(): if not listed.has(h): dm_unread.erase(h)
+	for h in last_dm.keys(): if not listed.has(h): last_dm.erase(h)
 	for r in rows:
 		var h := str(r.handle)
+		if r.get("last") is Dictionary:
+			if int(r.last.id) >= int(last_dm.get(h, {}).get("id", 0)): last_dm[h] = r.last
+		elif r.has("unread") and int(_last_asked.get(h, -1)) < seq:
+			last_dm.erase(h)   # the server's list says they have not chatted (or it is hidden now)
 		if r.get("online") is bool:
 			var p := {"online": r.online}
 			if r.has("place"): p["place"] = r.place
@@ -531,6 +544,7 @@ func drop(handle: String) -> void:
 	friends = friends.filter(func(x): return str(x.handle) != handle)
 	presence.erase(handle)
 	dm_unread.erase(handle)
+	last_dm.erase(handle)
 	_actions += 1
 	changed.emit()
 	refresh()
@@ -539,7 +553,9 @@ func drop(handle: String) -> void:
 ## A message to a friend over the social connection; false while it is not open (nothing is queued).
 func send_dm(handle: String, text: String, nonce: String) -> bool:
 	if social == null: return false
-	return social.send({"t": "dm", "to": handle, "text": text, "nonce": nonce})
+	var went: bool = social.send({"t": "dm", "to": handle, "text": text, "nonce": nonce})
+	if went: _sent_to[nonce] = handle
+	return went
 
 ## The friend's messages are read up to `id`: none unread here at once, the server told.
 func mark_read(handle: String, id: int) -> void:
@@ -592,11 +608,17 @@ func _on_social(m: Dictionary) -> void:
 			var from := str(m.get("from", ""))
 			if from == "" or not (m.get("text") is String): return
 			var got := {"from": from, "id": int(m.get("id", 0)), "text": str(m.text), "at": int(m.get("at", 0))}
-			if from != viewing:
-				dm_unread[from] = int(dm_unread.get(from, 0)) + 1
-				changed.emit()
+			if from != viewing: dm_unread[from] = int(dm_unread.get(from, 0)) + 1
+			_take_last(from, got.id, false, got.text, got.at)
+			changed.emit()
 			dm_received.emit(got)
 		"dm_result":
+			var to = _sent_to.get(str(m.get("nonce", "")))
+			# kept after a refusal: a re-send's refusal may come before the first send's ok (SEN-C-581)
+			if m.get("ok") == true: _sent_to.erase(str(m.get("nonce", "")))
+			if to != null and m.get("ok") == true and m.get("text") is String:
+				_take_last(str(to), int(m.get("id", 0)), true, str(m.text), int(m.get("at", 0)))
+				changed.emit()
 			dm_answered.emit(m)
 		"chat_mute":   # SEN-C-581: muted or let off mid-session (until 0)
 			var until = m.get("until")
@@ -607,6 +629,20 @@ func note_muted(until: int) -> void:
 	if until == muted_until: return
 	muted_until = until
 	muted.emit(until)
+
+## SEN-C-582: a message that came or went is the latest with that friend (unless the list already has a newer one).
+func _take_last(handle: String, id: int, mine: bool, text: String, at: int) -> void:
+	if id < int(last_dm.get(handle, {}).get("id", 0)): return
+	last_dm[handle] = {"id": id, "mine": mine, "text": text, "at": at}
+	_last_asked[handle] = _asked
+
+func _forget_last() -> void:
+	last_dm.clear()
+	_last_asked.clear()
+	_sent_to.clear()
+
+## SEN-C-582: a friend's latest message ({id, mine, text, at}), {} when they have not chatted.
+func last_of(handle: String) -> Dictionary: return last_dm.get(handle, {})
 
 func _presence(f) -> void:
 	if not (f is Dictionary) or not (f.get("handle") is String) or not (f.get("online") is bool): return

@@ -22,7 +22,8 @@ extends Control
 ##   `You're no longer friends` (3H, as when the friend removes or blocks the player while it is open); anything else,
 ##   no answer within SEND_WAIT_S or the social connection away → `Not sent · tap to retry` under it with the red "!"
 ##   (a tap sends it again, the same nonce: never twice on the server). A message not sent goes with the page.
-## - `···` (3G): `Remove friend` and `Block` (red), `Report`. Remove asks `Remove <name>?` (5B) and Block the room's
+## - `···` (3G): `Remove friend` and `Block` (red), `Report`; the page under it dimmed (`scrim/drawer`, SEN-C-582), a tap
+##   there closes it. Remove asks `Remove <name>?` (5B) and Block the room's
 ##   `Block <name>?` card (5D); kept, the page closes and `Removed <name>` / `Blocked <name>` shows where it was opened
 ##   (5C); refused, `Didn't go through · try again` here. Report opens the report drawer with their latest messages under
 ##   `Attach messages` (5A, none ticked); a long press on one of theirs opens a small `Report` menu beside it, that one
@@ -77,6 +78,9 @@ const REPORT_LIMIT := "Report limit reached · try tomorrow"
 const TOP_H := 56.0
 const FACE := 36.0
 const BAR_H := 64.0
+## SEN-C-582 (V-2068 ①; D-1388 3D / 3E, README §2 “Toast”): the toasts are the dark pill (the Friends page's, C-561), one
+## line as wide as its sentence, its bottom edge this far over the field bar (and with it over the keyboard).
+const TOAST_GAP := float(UiTokens.SPACE_OVERLAY_BODY)
 const FIELD_H := 44.0
 const BAR_SIDE := 12.0
 const BUBBLE_W := 236.0
@@ -208,7 +212,6 @@ func _init(friends_: Node = null, handle_ := "", safe_top_ := 0.0, safe_bottom_ 
 	add_child(stack)
 	toast = ToastLayer.new()
 	add_child(toast)
-	toast.anchor_above(field_bar)
 	_place_bottom(safe_bottom)
 
 func _ready() -> void:
@@ -287,10 +290,11 @@ func _build_top() -> void:
 	more_key.pressed.connect(open_more)
 	row.add_child(more_key)
 
-## The face's dot and the line under the name follow the friend's presence.
+## The face's dot and the line under the name follow the friend's presence; no longer friends (3H), neither shows
+## (SEN-C-582: the design note's sentence, on every way the chat learns it).
 func _friends_changed() -> void:
 	if friends == null: return
-	var online = friends.online_of(handle)
+	var online = friends.online_of(handle) if not gone else null
 	face.set("online", online)
 	status_label.text = (ONLINE if online else OFFLINE) if online is bool else ""
 	status_label.visible = online is bool
@@ -338,6 +342,8 @@ func _build_field() -> void:
 	for s in [&"normal", &"focus", &"read_only"]: field.add_theme_stylebox_override(s, _field_style)
 	field.focus_entered.connect(_restyle_field)
 	field.focus_exited.connect(_restyle_field)
+	field.focus_entered.connect(ChatDrawer.forget_ime)   # SEN-C-582: a fresh read of the keyboard as it comes up / goes down
+	field.focus_exited.connect(ChatDrawer.forget_ime)
 	field.text_changed.connect(func(_t):
 		_fit_font(field, field.text)
 		_refresh_send())
@@ -441,6 +447,7 @@ func no_longer_friends() -> void:
 		if m.mine and m.state != "sent": messages.erase(m)
 	_render()
 	_refresh_field()
+	_friends_changed()
 
 # ---------------------------------------------------------------- the messages
 ## The latest page; the player's own still on their way stay at the end.
@@ -854,6 +861,7 @@ func _place_bottom(bottom: float) -> void:
 	field_bar.offset_top = -(BAR_H + bottom)
 	field_bar.offset_bottom = -bottom
 	scroll.offset_bottom = -(BAR_H + bottom)
+	toast.anchor_pill_foot(BAR_H + bottom + TOAST_GAP)   # SEN-C-582: the dark pill, on its line, over the field
 	if at_end: _to_end.call_deferred()
 
 func keyboard_height() -> float:
@@ -866,7 +874,7 @@ func keyboard_height() -> float:
 # ---------------------------------------------------------------- `···` (3G) and the long press (3G / 5A)
 func open_more() -> void:
 	_open_menu([{"id": "remove", "text": REMOVE_FRIEND}, {"id": "block", "text": BLOCK}, {"id": "report", "text": REPORT}],
-		more_key, _more_picked)
+		more_key, _more_picked, false, true)
 	more_key.set("open", true)
 
 func _more_picked(id: String) -> void:
@@ -901,10 +909,12 @@ func open_line_menu(key: int) -> void:
 	bubble.add_theme_stylebox_override(&"panel", bubble_style(false, true))
 	_menu["bubble"] = bubble
 
-func _open_menu(rows: Array, at: Control, picked: Callable, beside := false) -> void:
+## `scrim` (SEN-C-582, `···`): the page under the menu dimmed (`scrim/drawer`); a tap there closes it, as without.
+func _open_menu(rows: Array, at: Control, picked: Callable, beside := false, scrim := false) -> void:
 	close_menu()
-	var holder := Control.new()
+	var holder := ColorRect.new()
 	holder.name = "MenuHolder"
+	holder.color = UiTokens.COLOR_SCRIM_DRAWER if scrim else Color.TRANSPARENT
 	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	holder.mouse_filter = Control.MOUSE_FILTER_STOP
 	holder.gui_input.connect(func(e: InputEvent): if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed: close_menu())
