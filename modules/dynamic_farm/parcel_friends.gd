@@ -48,6 +48,9 @@ extends Node
 ## - This sign-in's chat mute (muted_until, as the chats keep theirs: device unix ms, -1 with no end, 0 not muted), shared
 ##   by the chat page and the room's chat bar: either one told it (a MUTED answer, a room's join, the server's
 ##   `chat_mute` push on either connection) says `muted`, so the other locks or unlocks at once.
+## SEN-C-614 (SEN-C-609, one device per account): the social connection stopped by the server (4001, 4003) and a read
+## answered 401 tell Net (session_lost: the signed-in-on-another-device card, once). From then until the next sign-in
+## (Net's `replaced`) the connection stays closed, coming back to the front included, and nothing is read.
 ## SEN-C-582 (D-1388 1C): each friend's latest message (`last_dm`, either way) for the Friends row's second line and time:
 ## the list's `last` (the server's, hidden messages left out), then each message that comes or that the server takes.
 
@@ -165,7 +168,9 @@ func _ready() -> void:
 	social.message.connect(_on_social)
 	social.connection_changed.connect(func(_on): changed.emit())
 	social.refused.connect(_on_refused)
+	social.stopped.connect(func(why: String): _session_lost(why, social.bearer))
 	if net != null and net.has_signal("account_changed"): net.account_changed.connect(func(_on): _look())
+	if net != null and net.has_signal("session_replaced"): net.session_replaced.connect(_on_session_replaced)
 	_seen = _identity()   # signed in already: the first frame reads (_next_read_ms 0), unless a page read first
 
 ## Nothing reads here: a notification reaches every node while their parents are busy with it, so a read's HTTP node
@@ -188,7 +193,7 @@ func _process(_delta: float) -> void:
 	if not _lines.is_empty() and int(clock.call()) >= _line_due_ms: _next_line()
 	if _look(): return
 	_keep_social()
-	if _seen == "" or not _in_front:
+	if _seen == "" or not _in_front or replaced():
 		_resume_read = false
 		return
 	var now := int(clock.call())
@@ -206,7 +211,7 @@ func _process(_delta: float) -> void:
 ## phone or a bad token: not again till the next resume or sign-in).
 func _keep_social() -> void:
 	if social == null: return
-	if _seen == "" or _paused or enabled != true:   # C-561: the friends switch off (or not read yet): no connection
+	if _seen == "" or _paused or enabled != true or replaced():   # C-561: the friends switch off (or not read yet): no connection
 		if social.running(): social.stop()
 		return
 	if social.running() or social.stopped_for != "": return
@@ -222,6 +227,18 @@ func _on_refused() -> void:
 	if now - _refused_ms < REFUSED_READ_MS: return
 	_refused_ms = now
 	refresh()
+
+## SEN-C-614: this sign-in was taken over (Net's `replaced`, until the next sign-in).
+func replaced() -> bool: return net != null and net.get("replaced") == true
+
+## SEN-C-614: the server stopped the connection or refused a read: Net puts up its card (once a sign-in).
+## `token`: the one the connection or read carried (one from before a new sign-in, e.g. a password changed here, is not).
+func _session_lost(why: String, token: String) -> void:
+	if net != null and net.has_method("session_lost"): net.session_lost(why, token)
+
+## SEN-C-614: the sign-in was taken over (by any connection or request): the social connection closes for good.
+func _on_session_replaced() -> void:
+	if social != null and social.running(): social.stop_for("SESSION_REPLACED")
 
 ## SEN-C-581: the server said this sign-in's token is no longer good (4003 on the connection, 401 to a read).
 func token_refused() -> bool: return social != null and social.stopped_for == "UNAUTHENTICATED"
@@ -400,12 +417,14 @@ func refresh() -> void:
 	var actions := _actions
 	_asked += 1
 	var asked := _asked
+	var who := _seen
 	var got = await a.list()
 	_reading = false
 	if not is_inside_tree(): return
 	if got is String and got == Api.OFF: _turn_off()
 	elif got is String and got == Api.UNAUTHENTICATED:
 		if social != null and social.stopped_for == "": social.stop_for("UNAUTHENTICATED")   # no reconnect (SEN-C-581)
+		_session_lost("UNAUTHENTICATED", who.get_slice("|", 1))   # SEN-C-614: the token this read went with
 	elif got is Dictionary and actions == _actions: _adopt(got, asked)
 	if _read_again:
 		_read_again = false

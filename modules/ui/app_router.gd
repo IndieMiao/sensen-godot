@@ -270,6 +270,25 @@ func pop_instance() -> void:
 	_resume(top_instance() if not _stack.is_empty() else get_tree().current_scene)
 
 
+## SEN-C-614 (signed in on another device: NetService.confirm_replaced): every instance over the first page taken off at
+## once, top first, none of the ones between resumed on the way; then the first page is resumed (the dynamic farm's map
+## puts up its sign-in page there). A scene still loading is let in first, so it does not open over the sign-in page; a
+## load that failed (its overlay waiting for its close key) is cleared.
+func pop_to_root() -> void:
+	while _navigation_pending:
+		if is_instance_valid(_loading) and _loading.get(&"close_button") is Control and _loading.close_button.visible:
+			_clear_transition()
+			break
+		await get_tree().process_frame
+	if _stack.is_empty(): return
+	while not _stack.is_empty():
+		var top: Node = _stack.pop_back()
+		var parent := top.get_parent()
+		if parent: parent.remove_child(top)
+		top.queue_free()
+	_resume(get_tree().current_scene)
+
+
 func instance_depth() -> int:
 	return _stack.size()
 
@@ -303,6 +322,9 @@ func _resume(node: Node) -> void:
 
 
 func handle_back() -> void:
+	# SEN-C-614: the signed-in-on-another-device card stands over everything: Back is its OK.
+	var net := get_node_or_null(^"/root/Net")
+	if net != null and net.has_method(&"take_back") and net.take_back(): return
 	if _navigation_pending:
 		if _loading and _loading.close_button.visible: _clear_transition()
 		return
