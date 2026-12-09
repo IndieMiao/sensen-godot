@@ -12,6 +12,11 @@ extends SceneTree
 ##   TERMS_REQUIRED / a failure / no answer / the connection dropping; a tap re-sending with the same nonce; a message
 ##   coming in and read; `···` with Remove friend / Block / Report; Remove and Block closing it with their line where it
 ##   was opened; Report with `Offensive chat` and `Attach messages`; the long press; the keyboard; older messages.
+## - SEN-C-581: a close before the connection opened says `refused`; the service then reads its list — 401 stops the
+##   connection and the poll till the next resume (no reconnect every 30 s), 404 turns the friends off — at most every
+##   REFUSED_READ_MS; a re-send refused (TOO_FAST) before the first send's `ok` comes back as sent, once, its words out of
+##   the field and the countdown off; a message whose answer was lost while away shows once when the latest page has it
+##   (its nonce), a late `ok` for it adds nothing; the sign-in's mute shared (told elsewhere: the strip at once).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_private_chat.gd
 var Friends: GDScript
 var FriendsApi: GDScript
@@ -124,6 +129,8 @@ func _run() -> void:
 	var f := await the_service()
 	await the_chat(f)
 	await leaving(f)
+	await refused_handshake()
+	await sent_once()
 	print("PRIVATE_CHAT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -197,6 +204,127 @@ func the_link() -> void:
 	l.closed_now(4003)
 	verify(not l.running() and l.stopped_for == "UNAUTHENTICATED", "4003 (the token): stopped")
 	l.queue_free()
+
+# ---------------------------------------------------------------- SEN-C-581
+## The handshake refused (a close before it opened): `refused`; the service reads its list and the answer says why.
+func refused_handshake() -> void:
+	var l: Node = Link.new()
+	l.transport = func(_m: Dictionary): pass
+	root.add_child(l)
+	var refusals := [0]
+	l.refused.connect(func(): refusals[0] += 1)
+	l.start("test://social", "tok")
+	l.closed_now(-1)
+	verify(refusals[0] == 1 and l.running() and l.stopped_for == "", "closed before it ever opened (refused at the handshake): `refused`, tried again")
+	l.open_now()
+	l.closed_now(1006)
+	verify(refusals[0] == 1 and l.running(), "dropped after it opened: not refused, tried again")
+	l.stop_for("UNAUTHENTICATED")
+	verify(not l.running() and l.stopped_for == "UNAUTHENTICATED", "stop_for: stopped, its reason kept")
+	l.queue_free()
+
+	answers.clear()
+	lists = {"friends": [{"handle": LEO, "name": "Leo", "since": 5}], "incoming": [], "outgoing": []}
+	var f := service()
+	var now := [5_000_000]
+	f.clock = func() -> int: return now[0]
+	await frames(3)
+	verify(f.social.running() and f.shows(), "signed in, the list read: the connection opening")
+	var reads := func() -> int: return sent.filter(func(x): return x[1] == "/parcels/friends").size()
+	var before: int = reads.call()
+	answers["/parcels/friends"] = {"ok": false, "status": 401, "json": {"ok": false, "code": "UNAUTHENTICATED"}}
+	f.social.closed_now(-1)
+	await frames(3)
+	verify(reads.call() == before + 1 and f.token_refused() and not f.social.running(),
+		"refused, the list read answers 401: the connection stopped as for 4003, not tried again (V-2026)")
+	f.social._process(0.0)
+	now[0] += int(f.poll_seconds * 1000.0) * 2
+	await frames(3)
+	verify(reads.call() == before + 1 and not f.social.running(), "the token no longer good: no reconnect, no poll")
+	answers.clear()
+	f.propagate_notification(NOTIFICATION_APPLICATION_PAUSED)
+	f.propagate_notification(NOTIFICATION_APPLICATION_RESUMED)
+	await frames(3)
+	verify(f.social.running() and not f.token_refused(), "back in front: tried again (a new sign-in or token may be there)")
+	before = reads.call()
+	f.social.closed_now(-1)
+	await frames(3)
+	f.social.closed_now(-1)
+	await frames(3)
+	verify(reads.call() == before + 1 and f.social.running(), "refused (the list reads fine: tried again), then again within %d ms: one read" % f.REFUSED_READ_MS)
+	now[0] += f.REFUSED_READ_MS
+	answers["/parcels/friends"] = {"ok": false, "status": 404, "json": {"message": "Route GET:/v1/parcels/friends not found"}}
+	f.social.closed_now(-1)
+	await frames(3)
+	verify(reads.call() == before + 2 and f.enabled == false and not f.shows() and not f.social.running(),
+		"refused with the friends switch turned off (404): the friends go at once, not at the next poll (V-2075)")
+	answers.clear()
+	f.queue_free()
+	await frames()
+
+## A message sent again shows once (V-2035 2); the mute shared with the room.
+func sent_once() -> void:
+	var now := int(Time.get_unix_time_from_system() * 1000.0)
+	lists = {"friends": [{"handle": LEO, "name": "Leo", "since": 5}], "incoming": [], "outgoing": []}
+	history[LEO] = [{"id": 40, "mine": false, "text": "hey", "at": now - 1000}]
+	page_size = 10
+	var f := service()
+	await frames(3)
+	f.social.open_now()
+	var h := host()
+	var page: Control = await ChatPage.open_over(h, f, LEO)
+	await frames(4)
+	page.send("this one will stall")
+	var m: Dictionary = page.messages.back()
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": m.nonce, "ok": false, "code": "UNAVAILABLE"}))
+	await frames()
+	page.retry(m.key)
+	# the re-send answered first (before C-581's server fix: its repeat rule), then the first send's ok
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": m.nonce, "ok": false, "code": "TOO_FAST", "retry_after": 28}))
+	await frames()
+	verify(not page.messages.has(m) and page.field.text == "this one will stall" and page.waiting_s() > 0, "the re-send refused: taken away, the words back, counting down")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": m.nonce, "ok": true, "id": 41, "at": now, "text": "this one will stall"}))
+	await frames()
+	verify(page.messages.filter(func(x): return int(x.id) == 41).size() == 1 and m.state == "sent" and page.messages.back() == m
+		and page.field.text == "" and page.waiting_s() == 0, "then its ok: back as sent, once; the words out of the field, the countdown off")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": m.nonce, "ok": true, "id": 41, "at": now, "text": "this one will stall"}))
+	await frames()
+	verify(page.messages.filter(func(x): return int(x.id) == 41).size() == 1, "the same ok again: still one")
+	# sent, the answer lost while away: the latest page has it (with its nonce) — one message, sent
+	page.send("lost answer")
+	var n: Dictionary = page.messages.back()
+	f.social.closed_now(1006)
+	await frames()
+	verify(n.state == "failed", "the connection dropped: `Not sent`")
+	history[LEO] = [{"id": 40, "mine": false, "text": "hey", "at": now - 1000}, {"id": 41, "mine": true, "text": "this one will stall", "at": now, "nonce": m.nonce},
+		{"id": 42, "mine": true, "text": "lost answer", "at": now, "nonce": n.nonce}]
+	f.social.open_now()
+	await frames(4)
+	var lost: Array = page.messages.filter(func(x): return x.text == "lost answer")
+	verify(lost.size() == 1 and lost[0].id == 42 and lost[0].state == "sent" and page.messages.filter(func(x): return int(x.id) == 41).size() == 1,
+		"back: the latest page has it, shown once and sent (%s)" % [page.messages.map(func(x): return [x.id, x.state])])
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": n.nonce, "ok": true, "id": 42, "at": now, "text": "lost answer"}))
+	await frames()
+	verify(page.messages.filter(func(x): return x.text == "lost answer").size() == 1, "its late ok: nothing added")
+	# an ok naming an id the page already shows (read meanwhile): the one on its way goes
+	page.send("raced")
+	var r: Dictionary = page.messages.back()
+	page.messages.insert(page.messages.size() - 1, page._message(43, true, "raced", now))
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": r.nonce, "ok": true, "id": 43, "at": now, "text": "raced"}))
+	await frames()
+	verify(page.messages.filter(func(x): return int(x.id) == 43).size() == 1 and not page.messages.has(r), "an ok naming one already shown: one message")
+	# the mute shared with the room's chat bar
+	var until := now + 3600000
+	f.note_muted(until)
+	await frames()
+	verify(page.muted_until == until and page.strip.visible and not page.field.visible, "muted in the room (told to the service): the strip at once")
+	f.note_muted(0)
+	await frames()
+	verify(page.field.visible and not page.strip.visible, "let off: the field back")
+	page.queue_free()
+	h.queue_free()
+	f.queue_free()
+	await frames()
 
 # ---------------------------------------------------------------- ParcelFriends with the connection
 func the_service() -> Node:
@@ -395,11 +523,14 @@ func the_chat(f: Node) -> void:
 	await frames()
 	verify(page.strip.visible and not page.field.visible and page.strip_label.text == "You can't chat until %s" % load("res://modules/dynamic_farm/parcel_room_chat.gd").until_text(until, int(page.now_ms.call()))
 		and not page.send("x"), "MUTED: the grey strip `You can't chat until <time>`, nothing goes (3F)")
+	verify(f.muted_until == until, "MUTED here: the sign-in's mute told (the room's chat bar locks too, SEN-C-581)")
 	page.muted_until = -1
 	page._refresh_field()
 	verify(page.strip_label.text == "You can't chat right now", "muted with no end: `You can't chat right now`")
-	page.muted_until = 0
-	page._refresh_field()
+	f.social.receive(JSON.stringify({"t": "chat_mute", "until": 0}))
+	await frames()
+	verify(page.muted_until == 0 and f.muted_until == 0 and page.field.visible and not page.strip.visible,
+		"let off early (the server's chat_mute, until 0): the field back at once (SEN-C-581)")
 	# the keyboard
 	page.keyboard = func() -> float: return 300.0
 	page.field.grab_focus()

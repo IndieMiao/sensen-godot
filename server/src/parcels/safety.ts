@@ -265,6 +265,8 @@ export class ParcelSafety {
   readonly roomChat = new RecentChat();
   /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
   autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
+  /** 自动禁言写进去之后（SEN-C-581：连着的客户端马上锁聊天条，MuteWatch.muted）。 */
+  muted?: (player: string, until: number) => void;
   /** 服务端日志（自动禁言没写进去时记一行）。 */
   log: (line: string) => void = line => console.error(line);
   /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着、也没有房间开频道时去掉 offensive_message（SEN-C-551、SEN-C-557，app.ts）。 */
@@ -367,8 +369,9 @@ export class ParcelSafety {
     if (!auto || auto.config.reporters <= 0 || !auto.config.reasons.includes(reason)) return;
     const n = await this.store.reportersOf(target, now - auto.config.window_ms, auto.config.reasons);
     if (n < auto.config.reporters) return;
-    await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
+    const row = await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
       created_at: now, created_by: 'auto' }, true);
+    this.muted?.(target, row.muted_until);
   }
 
   /** 删号：内存里的关系一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */

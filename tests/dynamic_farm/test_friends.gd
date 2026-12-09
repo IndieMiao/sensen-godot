@@ -392,6 +392,11 @@ func when_it_reads() -> void:
 	var f: Node = Friends.new()
 	f.name = "Friends"
 	f.net = net   # (the real Net autoload is there too, signed out)
+	# a scripted social connection: a real one to example.test is refused, and each refusal reads the list (SEN-C-581,
+	# checked in test_private_chat.gd); here only the service's own reads are counted
+	f.social = load("res://modules/dynamic_farm/parcel_social_link.gd").new()
+	f.social.name = "Social"
+	f.social.transport = func(_m: Dictionary) -> void: pass
 	var now := [1_000_000]
 	f.clock = func() -> int: return now[0]
 	net.add_child(f)

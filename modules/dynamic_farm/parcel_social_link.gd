@@ -8,9 +8,15 @@ extends Node
 ##   4001 (another phone took over) and 4003 (the token is no longer good) stop it till the next start() — coming back
 ##   to the front, or another sign-in.
 ## - `message(m)` hands on every JSON object the server sends; send(m) → false while not connected (nothing is queued).
+## SEN-C-581 (C-525's V-2026): a token no longer good is refused at the handshake with HTTP 401, which a WebSocketPeer cannot
+## tell from a lost network (closed, never open). Such a close says `refused` and is tried again as ever; ParcelFriends
+## then reads its list (the server's answer tells: 401, the token is no longer good → stop_for("UNAUTHENTICATED"), as
+## 4003; 404, the friends switch is off) instead of reconnecting every 30 s till the account changes.
 
 signal message(m: Dictionary)
 signal connection_changed(connected: bool)
+## SEN-C-581: it closed before it ever opened (the handshake refused, or nothing there); tried again all the same.
+signal refused
 
 const PATH := "/parcels/social"
 const PING_S := 15.0
@@ -32,6 +38,7 @@ var _stopped := true
 var _attempt := 0
 var _retry_at := -1
 var _ping_at := -1
+var _opened := false   # this attempt's socket opened
 
 ## The social connection's address for an ApiClient's base (`https://…/v1` → `wss://…/v1/parcels/social`).
 static func url_for(client: ApiClient) -> String:
@@ -58,6 +65,11 @@ func stop() -> void:
 
 func running() -> bool: return not _stopped
 
+## SEN-C-581: stops till the next start() as 4001 / 4003 do (`why`: SESSION_REPLACED, UNAUTHENTICATED).
+func stop_for(why: String) -> void:
+	stop()
+	stopped_for = why
+
 func send(m: Dictionary) -> bool:
 	if not connected: return false
 	if transport.is_valid():
@@ -69,6 +81,7 @@ func send(m: Dictionary) -> bool:
 func _connect() -> void:
 	_retry_at = -1
 	_ping_at = -1
+	_opened = false
 	if transport.is_valid(): return   # a test says when it opens (open_now)
 	socket = WebSocketPeer.new()
 	socket.handshake_headers = PackedStringArray(["authorization: Bearer " + bearer])
@@ -106,6 +119,7 @@ func _process(_dt: float) -> void:
 ## The socket opened (tests call it themselves).
 func open_now() -> void:
 	_attempt = 0
+	_opened = true
 	_ping_at = _now() + int(PING_S * 1000.0)
 	_set_connected(true)
 
@@ -118,6 +132,7 @@ func closed_now(code: int) -> void:
 		_set_connected(false)
 		return
 	_retry()
+	if not _opened: refused.emit()
 
 ## One text message from the server.
 func receive(text: String) -> void:
