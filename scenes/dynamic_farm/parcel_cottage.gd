@@ -551,6 +551,8 @@ func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	_bag = UiModalPanel.new("Bag", BAG_HERO)
 	_bag.name = "BagPanel"
 	_bag.close_requested.connect(close_bag)
+	# SEN-C-665: as the farm's, the panel stays under the top bar (its Energy) when the Eat key makes it taller.
+	if _top != null: _bag.clear_top = _top.offset_top + _top.get_combined_minimum_size().y
 	_tabs = UiPanelTabs.new(TAB_TITLES)
 	_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
 	_bag.set_tabs(_tabs)

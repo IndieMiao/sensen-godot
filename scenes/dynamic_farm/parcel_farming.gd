@@ -324,6 +324,9 @@ var tip_top := -1.0
 ## Where the scene's top bar ends, in canvas units (the safe top included): the drop-down's rows start 10 under it.
 ## Negative: the one-row bar under the status bar.
 var bar_bottom := -1.0
+## SEN-C-665: where the scene's first top row (back, avatar, Energy, coins) ends, in canvas units (the safe top
+## included): the bag's panel stays under it (UiModalPanel.clear_top). Negative: no row to keep clear.
+var hud_bottom := -1.0
 ## The step on the card, and the step the player closed with a tap (it comes back only at another step).
 var tip_step := ""
 var _tip_closed := ""
@@ -1953,6 +1956,7 @@ func open_bag(focus := "", tab := "", page := "") -> void:
 	_bag = UiModalPanel.new("Bag", BAG_HERO)
 	_bag.name = "BagPanel"
 	_bag.close_requested.connect(close_bag)
+	_bag.clear_top = maxf(hud_bottom, 0.0)   # SEN-C-665: the Eat key's taller panel off the Energy on a 640 high screen
 	if _has_blueprint_page():
 		_tabs = UiPanelTabs.new([TAB_ITEMS_TITLE, TAB_BLUEPRINTS_TITLE])
 		_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
