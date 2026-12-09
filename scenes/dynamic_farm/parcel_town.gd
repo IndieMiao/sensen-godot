@@ -482,7 +482,8 @@ func animal_picture(kind: String) -> Texture2D:
 
 ## SEN-C-601: `buy_animal` for house `building` at the rules' price (the server's own; none is sent). Every Buy is still
 ## until the answer (SEN-C-599#45 ①), which redraws the sheet. Bought: `Chicken added` with its picture. Refused because
-## the save changed: no toast, the save read back so the row's grey key says why (②). Else `Couldn't buy. Try again.`.
+## the save changed (the server's refusal, or a version conflict whose save now refuses the row): no toast, the save read
+## back so the row's grey key says why (②). Else `Couldn't buy. Try again.`.
 func buy_animal(building: int) -> Dictionary:
 	if busy: return {}
 	var entry := {}
@@ -508,9 +509,19 @@ func buy_animal(building: int) -> Dictionary:
 			if int(b.id) == building and not (b.get("animals", []) as Array).is_empty(): kind = str(b.animals[-1])
 		toast.show_toast(AnimalsSheet.COPY.added % str(entry.get("name", "")), ToastLayer.Severity.SUCCESS, "", 0.0,
 			animal_picture(kind) if kind != "" else null)
-	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES:
+	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":
+		# Only when the row could still be bought (a lost connection, a server error, or a save that moved on with
+		# nothing this row needs changed). A save read back that now refuses it (409 VERSION_CONFLICT carries the
+		# current save: coins spent elsewhere) only shows its grey key (SEN-C-599#45 ②; V-2274).
 		toast.show_toast(AnimalsSheet.COPY.failed, ToastLayer.Severity.REFUSED)
 	return result
+
+## SEN-C-601: why house `building` cannot be bought on the farm as now held (its refusal code, "" when it can be).
+func _animal_refusal(building: int) -> String:
+	var b := {}
+	for x: Dictionary in ParcelFarm.buildings_of(farm):
+		if int(x.id) == building: b = x
+	return str(ParcelFarm.buy_animal_refusal(ParcelFarm.rules(), farm, b, building).code)
 
 ## MS-14: a drawer replacing the greeting rises in `motion/delay/handoff` (80) after the card starts leaving (M-05).
 func _hand_over(drawer: UiDrawer) -> void:

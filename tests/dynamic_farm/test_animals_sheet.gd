@@ -307,6 +307,27 @@ func _refusals() -> void:
 		and store.read().farm.coins == 640, "a version conflict: try again, nothing taken")
 	town.close()
 	await process_frame
+	# A version conflict because the coins went elsewhere (V-2274): the answer carries the new save, which refuses
+	# the row, so only its grey key — no `Couldn't buy. Try again.`.
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = await _open_sheet(store)
+	sheet = town.animals_sheet
+	_check(sheet.keys.coop.reason == "", "the hen can be bought")
+	var stale := int(store.read().farm_version)
+	var poorer: Dictionary = store.read().farm
+	poorer.coins = 50
+	store._save(ParcelFarm.normalize(poorer), stale + 1)
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	sheet = town.animals_sheet
+	_check(not r.ok and r.code == "VERSION_CONFLICT" and town.toast.current_text() != "Couldn't buy. Try again.",
+		"a version conflict whose save refuses the row: no `Couldn't buy` toast (SEN-C-599#45 ②, V-2274)")
+	_check(sheet.keys.coop.reason == "Need 10 more coins" and store.read().farm.coins == 50
+		and store.read().farm.buildings[0].animals == ["hen_white"] and not sheet.keys.coop.is_busy(),
+		"the grey key says `Need 10 more coins`, nothing taken")
+	town.close()
+	await process_frame
 
 # ---------------------------------------------------------------- the farm
 func _farm_draws_it() -> void:
