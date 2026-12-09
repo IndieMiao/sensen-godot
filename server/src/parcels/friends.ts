@@ -329,7 +329,7 @@ const LIMIT_CODES: Record<string, Refusal> = {
 const PRUNE_AFTER_MS = 60_000;
 
 export interface FriendList {
-  /** 社交连接接上时（SEN-C-523）每行还有 online、place?、last_seen?、unread（见 social.ts FriendPresence）。 */
+  /** 社交连接接上时（SEN-C-523）每行还有 online、place?、last_seen?、unread（见 social.ts FriendPresence），聊过的还有 last（SEN-C-582）。 */
   friends: ({ handle: string; name: string | null; since: number } & Record<string, unknown>)[];
   incoming: { handle: string; name: string | null; at: number }[];
   outgoing: { handle: string; name: string | null; at: number }[];
@@ -356,7 +356,7 @@ export class ParcelFriends {
   changed?: (a: string, b: string, friends: boolean) => void | Promise<void>;
   /** 这些人收到的申请可能变了之后（SEN-C-523：推新的待处理申请数）。 */
   requests?: (players: string[]) => void;
-  /** 好友面板每个好友多给的字段（SEN-C-523：在线、地点、最后在线、未读数），按好友的玩家编号。 */
+  /** 好友面板每个好友多给的字段（SEN-C-523：在线、地点、最后在线、未读数；SEN-C-582：最近一条消息），按好友的玩家编号。 */
   describe?: (viewer: string, friends: string[]) => Promise<Map<string, Record<string, unknown>>>;
 
   constructor(readonly store: FriendStore, private deps: ParcelFriendsDeps) {
