@@ -262,3 +262,77 @@ func test_bar_fit_falls_back_to_the_whole_figure_when_the_strip_is_too_short() -
 	full.reframe(root, size)
 	assert_vector(cam.position).is_equal_approx(full.position, Vector3(0.0001, 0.0001, 0.0001))
 	assert_float(cam.v_offset).is_equal_approx(full.v_offset, 0.0001)
+
+## SEN-C-634 (C-615#54: Outfit 1's shorts under the buy bar): the top framing's box reaches down to the hem of an
+## outfit hanging below the torso box, and is the torso box for none or a shorter one.
+func test_outfit_box_lowers_the_torso_box_to_the_hem() -> void:
+	var torso := DressingCamera.region_box(DressingCamera.Region.TORSO)
+	assert_bool(DressingCamera.outfit_box(INF).is_equal_approx(torso)).is_true()
+	assert_bool(DressingCamera.outfit_box(torso.position.y).is_equal_approx(torso)).is_true()
+	assert_bool(DressingCamera.outfit_box(0.645).is_equal_approx(torso)).is_true()   # Outfit 73, the qipao, ends above it
+	var shorts := DressingCamera.outfit_box(0.545)                   # Outfit 1's shorts
+	assert_float(shorts.position.y).is_equal_approx(0.545, 0.0001)
+	assert_float(shorts.end.y).is_equal_approx(torso.end.y, 0.0001)
+	assert_float(shorts.size.x).is_equal_approx(torso.size.x, 0.0001)
+	assert_float(shorts.size.z).is_equal_approx(torso.size.z, 0.0001)
+	assert_float(DressingCamera.outfit_box(-0.004).position.y).is_equal(0.0)   # no lower than the ground
+
+func test_bar_fit_holds_the_whole_outfit_between_the_bars() -> void:
+	var root := Node3D.new(); add_child(auto_free(root))
+	root.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	for size in [Vector2(360, 640), Vector2(360, 800), Vector2(400, 640), Vector2(360, 780)]:
+		for hem in [0.545, 0.458, 0.092]:   # shorts, a short skirt, trousers to the ankle
+			var cam := _bar_cam(size)
+			cam.focus_region = DressingCamera.Region.TORSO
+			cam.outfit_floor = hem
+			cam.reframe(root, size)
+			var what := "%s hem %.3f" % [size, hem]
+			var top: float = cam.safe_margin_top + DressingCamera.BAR_FIT_MARGIN
+			var bottom: float = size.y - cam.drawer_height - DressingCamera.BAR_FIT_MARGIN
+			var box := DressingCamera.outfit_box(hem)
+			for i in 8:
+				var p := cam.unproject_position(box.get_endpoint(i))
+				assert_float(p.y).override_failure_message("%s: corner %d at %.1f" % [what, i, p.y]).is_between(top - 0.5, bottom + 0.5)
+				assert_float(p.x).is_between(DressingCamera.BAR_FIT_SIDE - 0.5, size.x - DressingCamera.BAR_FIT_SIDE + 0.5)
+			# pulled back from the top's own framing, as far as the outfit needs
+			var short := _bar_cam(size)
+			short.focus_region = DressingCamera.Region.TORSO
+			short.reframe(root, size)
+			assert_float(cam.position.z).override_failure_message(what).is_greater(short.position.z)
+			assert_vector(cam.rotation).is_equal_approx(Vector3.ZERO, Vector3(0.001, 0.001, 0.001))
+
+func test_outfit_floor_leaves_tops_other_framings_and_the_bar_gone_as_they_were() -> void:
+	var root := Node3D.new(); add_child(auto_free(root))
+	root.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	var size := Vector2(360, 800)
+	var cases := [[DressingCamera.Region.TORSO, true, 0.645], [DressingCamera.Region.TORSO, false, 0.545],
+		[DressingCamera.Region.HEAD, true, 0.545], [DressingCamera.Region.FEET, true, 0.545],
+		[DressingCamera.Region.FULL, true, 0.545], [DressingCamera.Region.FULL, false, 0.545]]
+	for c in cases:
+		var a := _bar_cam(size); a.focus_region = c[0]; a.clear_of_bar = c[1]; a.reframe(root, size)
+		var b := _bar_cam(size); b.focus_region = c[0]; b.clear_of_bar = c[1]; b.outfit_floor = c[2]; b.reframe(root, size)
+		assert_vector(b.position).override_failure_message(str(c)).is_equal_approx(a.position, Vector3(0.0001, 0.0001, 0.0001))
+		assert_float(b.v_offset).override_failure_message(str(c)).is_equal_approx(a.v_offset, 0.0001)
+
+func test_outfit_floor_of_reads_the_drawn_part_only() -> void:
+	## The hem of the part the rig draws in the slot (its mesh's lowest point in the world), INF for another part
+	## (a stand-in while the outfit loads), none, or no rig.
+	assert_float(DressingCamera.outfit_floor_of(null, &"cloth", "cloth1_2")).is_equal(INF)
+	if not FileAccess.file_exists("res://assets/avatar/parts_manifest.json"):
+		push_warning("转换产物缺失，跳过")
+		return
+	var rig: AvatarRig = Avatar.create_rig()
+	add_child(auto_free(rig))
+	rig.apply_config(Avatar.slot_table.default_config())
+	for i in 900:
+		if not rig.is_busy(): break
+		await get_tree().process_frame
+	var worn: AvatarPartDef = rig.worn_part(&"cloth")
+	assert_object(worn).is_not_null()
+	var hem := DressingCamera.outfit_floor_of(rig, &"cloth", worn.id)
+	assert_float(hem).is_equal_approx(worn.mesh.get_aabb().position.y, 0.0001)
+	assert_float(hem).is_between(0.0, DressingCamera.REF_HEIGHT)
+	assert_float(DressingCamera.outfit_floor_of(rig, &"cloth", "cloth_not_worn")).is_equal(INF)
+	assert_float(DressingCamera.outfit_floor_of(rig, &"cloth", "")).is_equal(INF)
+	rig.position.y = 0.5   # the world's height, not the mesh's own
+	assert_float(DressingCamera.outfit_floor_of(rig, &"cloth", worn.id)).is_equal_approx(hem + 0.5, 0.0001)

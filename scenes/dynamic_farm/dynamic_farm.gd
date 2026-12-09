@@ -75,6 +75,7 @@ const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
@@ -169,6 +170,11 @@ const PLACE_ROW_H := float(UiTokens.SIZE_HUD_PLACE_H)
 ## C-186: ‹ and the task button take 40 wide in the clay row (Ø36 discs, 44 high), so the row keeps in 360.
 const HUD_BUTTON_W := 40.0
 const PIN_ICON := preload("res://assets/ui/icons/lucide/map-pin.svg")
+## C-619 (V-2196): a tap on the farm at most this long (ms) after the last one and this near it (the double tap's
+## recentre distance, dynamic_controls) is on what that one was on. Tapping twice in one place while walking, the camera
+## following the walk (and that recentre) moves the ground under the finger between the two.
+const RETAP_MS := 700
+const RETAP_PX := 28.0
 
 var _args := {}
 var _data := {}
@@ -208,6 +214,8 @@ var _coins: Label
 var _coins_icon: TextureRect
 var _movement := Vector2.ZERO
 var _focus := Vector3.ZERO
+## C-619: the last tap that went to the farm: {at, ms, cell, from, dir} (RETAP_MS), else empty.
+var _last_tap := {}
 var _zoom := 1.0
 var _normal_size := 7.2
 ## C-288: the core cells' corners along the camera's right and up axes: Rect2 (x: right, y: up), computed once.
@@ -258,6 +266,9 @@ var _buildings := {}
 ## where its list was scrolled when it closed for a placement (opened again there on Cancel, D5).
 var _book: Control: get = _get_book
 var _book_scroll := 0
+## SEN-C-648 (C-640 §4, last row): the bag's Items page (BagPages.PAGES) in the opening a Place closed, given back to the
+## bag Cancel opens again, so Items is still on that page; "" outside a placement from the book.
+var _book_page := ""
 var _thumbs: Node
 ## The dark glass chip under the avatar naming the blueprint being placed (SEN-C-227 README §4 item 2).
 var _placing_chip: PanelContainer
@@ -426,7 +437,7 @@ func _ready() -> void:
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
 		# C-632: the pail's and a watered cell's looks drawn unseen in front of the camera (no labour on another's farm).
-		if not visiting(): _place(PailWarm.make(PAIL_GESTURE), _camera)
+		if not visiting(): _place(PailWarm.make([PAIL_GESTURE, GATHER_GRIP]), _camera)
 		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
 		await _next_stage()
 		if _failed: return
@@ -464,6 +475,7 @@ func _ready() -> void:
 		UiClay.round_button(_farming.task_button, HUD_BUTTON_W)
 		_farming.tip_top = top_bar_bottom() + UiTokens.SPACE_S5
 		_farming.bar_bottom = top_bar_bottom()
+		_farming.hud_bottom = _header.offset_bottom   # SEN-C-665: the bag keeps the Energy row in view
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
@@ -583,7 +595,8 @@ static func _looks(part: Node3D) -> Array[String]:
 	if part is GeometryInstance3D: drawn.append(part)
 	for geometry: GeometryInstance3D in drawn:
 		var mesh: Mesh = geometry.multimesh.mesh if geometry is MultiMeshInstance3D and geometry.multimesh != null \
-			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D else null
+			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D \
+			else geometry.draw_pass_1 if geometry is GPUParticles3D else null
 		var materials: Array = [geometry.material_override]
 		if materials[0] == null and mesh != null:
 			materials = range(mesh.get_surface_count()).map(func(i: int): return geometry.get_active_material(i) \
@@ -732,10 +745,11 @@ func _get_book() -> Control:
 	return _farming.blueprint_page if _farming != null and _farming.bag_open() else null
 
 ## Opens the bag on its Blueprints page (C-302; before, the blueprint book's own panel). Null when it cannot open now.
-func open_book() -> Control:
+## `page`: the Items page this opening keeps (SEN-C-648: a Cancel's, the page the Place left); "" decides as open_bag.
+func open_book(page := "") -> Control:
 	if _farming == null or _farming.farm.is_empty() or _placement != null or _arrange != null or _back_sent: return null
 	if _farming.bag_open(): _farming.show_bag_tab(Farming.TAB_BLUEPRINTS)
-	else: _farming.open_bag("", Farming.TAB_BLUEPRINTS)
+	else: _farming.open_bag("", Farming.TAB_BLUEPRINTS, page)
 	return _book
 
 ## Closes the bag when it shows the Blueprints page (`into_placement`: the 120 fade into a placement, D5); false when it
@@ -746,13 +760,17 @@ func close_book(into_placement := false) -> bool:
 
 func book_open() -> bool: return _book != null
 
-## A card's Place: the bag fades (120) and that type's placement starts; its list's scroll is kept for Cancel.
+## A card's Place: the bag fades (120) and that type's placement starts; its list's scroll and (SEN-C-648) the Items
+## page of this opening are kept for Cancel.
 func place_from_book(type: String) -> void:
 	var page := _book
 	if page == null: return
 	var at: int = page.scroll.scroll_vertical if page.scroll != null else 0
+	var items_page: String = _farming.bag_page
 	close_book(true)
-	if begin_placement(type): _book_scroll = at
+	if begin_placement(type):
+		_book_scroll = at
+		_book_page = items_page
 
 ## The book's picture of a type (BlueprintThumbs), made on first use.
 func _thumb(type: String) -> Texture2D:
@@ -815,14 +833,16 @@ func begin_placement(type := "") -> bool:
 	return true
 
 ## Cancel or Android Back in the preview (C-228, SEN-C-227 README §4 item 5): the preview ends and the book opens again
-## where it was scrolled; C-302 (SEN-C-294 D5): the bag on its Blueprints page.
+## where it was scrolled; C-302 (SEN-C-294 D5): the bag on its Blueprints page. SEN-C-648 (C-640 §4): its Items page is
+## the one the Place left in that opening (Fish stays Fish), not All.
 func cancel_placement() -> void:
 	if _placement == null or _sending: return
 	var moving := _moving != 0
 	var at := _book_scroll
+	var items_page := _book_page
 	end_placement()
 	_book_scroll = at
-	if not moving: open_book()
+	if not moving: open_book(items_page)
 
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
 ## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
@@ -848,6 +868,7 @@ func end_placement() -> void:
 	_placement.queue_free()
 	_placement = null
 	_book_scroll = 0
+	_book_page = ""
 	_show_moved(true)
 	_moving = 0
 	_placing_chip.visible = false
@@ -1449,6 +1470,13 @@ func open_cottage() -> void:
 		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
 
+## SEN-C-629: the Energy card's Coffee tile, `Show on map` (LOCK-08): the farm leaves for the map, which opens on
+## Washington Square's pin (Jasmine's Travel Post). The player is not moved and nothing is entered.
+func show_on_map() -> void:
+	if _back_sent: return
+	TownEntry.request_focus()
+	_request_back()
+
 func show_house() -> void:
 	var home := ParcelFarm.home_building(_farming.farm) if _farming != null else {}
 	var node = _buildings.get(int(home.get("id", -1)), {}).get("node")
@@ -1462,13 +1490,14 @@ func show_house() -> void:
 ## cells, along a route around everything the walker collides with (C-73). Returns "ok" there,
 ## "unreachable" when no route exists or the walk stalls, "cancelled" when the stick or a pause
 ## ends it first. Already within reach, it only turns. `stands` ({cell: extra cost}, C-202: the barn
-## trough's filling spot) replaces the cells beside them as where to stand.
-func approach(cells: Array, stands := {}) -> String:
+## trough's filling spot) replaces the cells beside them as where to stand. C-619: `only_stands`, the player counts as
+## there only on one of `stands` (an outer object's reach is its own, not the cells' beside it).
+func approach(cells: Array, stands := {}, only_stands := false) -> String:
 	if _walk == null or cells.is_empty(): return "unreachable"
 	if not _route.is_empty(): _end_route("cancelled")
 	_paths.forget()
 	var goals: Dictionary = stands if not stands.is_empty() else _paths.stand_cells(cells)
-	if goals.has(_walk.cell_at(_walk.position)) or _within_reach(cells):
+	if goals.has(_walk.cell_at(_walk.position)) or (not only_stands and _within_reach(cells)):
 		_face_cells(cells)
 		return "ok"
 	var route: Array[Vector3] = _paths.route(_walk.position, goals)
@@ -1478,6 +1507,10 @@ func approach(cells: Array, stands := {}) -> String:
 	var result: String = await approach_finished
 	if result == "ok": _face_cells(cells)
 	return result
+
+## C-619: a second tap elsewhere stops the walk under way (its approach returns "cancelled", as the stick's does).
+func stop_walk() -> void:
+	if not _route.is_empty(): _end_route("cancelled")
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
@@ -2132,9 +2165,10 @@ func keys_reach_farm() -> bool:
 	return visits == null or not visits.is_open()
 
 ## C-604: ... and the world (the walk, the main key, the quick bar): no bag, phone or Energy card over it either, as their
-## scrims stop a finger.
+## scrims stop a finger; visiting, the visitor's own phone neither (SEN-C-643).
 func keys_reach_world() -> bool:
 	if not keys_reach_farm(): return false
+	if phone_key != null and phone_key.phone_open(): return false
 	return _farming == null or not (_farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "")
 
 ## C-398: the player's own emote went (the ring's key): Wave plays the rig's clip (the others hop, farm_room.gd's layer).
@@ -2196,9 +2230,16 @@ func _visit_ended(line: String) -> void:
 	Visit.leave_notice(line)
 	_request_back()
 
-## A tap picks an outer object under it (C-60), else the ground cell, for the main key.
+## A tap picks an outer object under it (C-60), else the ground cell, for the main key; C-619: a tap on the one already
+## picked does it (ParcelFarming.tap); a quick second tap in the same place is on what the first one was on (RETAP_MS).
 func _on_tapped(at: Vector2) -> void:
 	if _farming == null or not _ready_sent or _camera == null or not _farming.loaded(): return
+	var now := Time.get_ticks_msec()
+	if not _last_tap.is_empty() and now - int(_last_tap.ms) <= RETAP_MS and at.distance_to(_last_tap.at) < RETAP_PX:
+		_last_tap.ms = now
+		_farming.tap(_last_tap.cell, _last_tap.from, _last_tap.dir)
+		return
+	_last_tap = {}
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
@@ -2206,7 +2247,9 @@ func _on_tapped(at: Vector2) -> void:
 	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
-	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
+	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
+	_last_tap = {"at": at, "ms": now, "cell": cell, "from": from, "dir": dir}
+	_farming.tap(cell, from, dir)
 
 func _request_back() -> void:
 	if _back_sent: return

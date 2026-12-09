@@ -11,8 +11,8 @@ extends SceneTree
 ## server's bake part, its tip and the customer's mood (SEN-Q-768); the summary's coins are the coins paid. SEN-C-480:
 ## each customer says the server's order in their words (printed: SAID) and their verdict before the result card
 ## (VERDICT). SEN-C-504 (the owner's SEN-Q-811 start_on_talk): each customer's patience runs from when they start
-## ordering: the server keeps the moment the page reports (TALK, never past talk_max_ms) and the mood it pays by is the
-## page's for that moment.
+## ordering: the server keeps the moment the page reports (TALK, never past talk_max_ms after the first line, SEN-C-647:
+## the walk in not counted) and the mood it pays by is the page's for that moment.
 ## Desktop, headless, real clocks (a bake takes about the oven's 10 s); not device evidence.
 ##   cd server && PORT=3975 QA_CONTROL_PORT=3976 PARCEL_GEOMETRY=0 GOOGLE_CLIENT_IDS= pnpm exec tsx tools/dynamicfarm_qa_server.ts
 ##   godot --headless --path . --script res://tools/dev/dynamic_farm/pizza_shift_server_e2e.gd -- http://127.0.0.1:3975/v1 http://127.0.0.1:3976
@@ -168,9 +168,10 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	var heard := Time.get_ticks_msec() + 5000
 	while not Shop.order_of(page.farm).has("talk_ms") and Time.get_ticks_msec() < heard: await process_frame
 	var kept := Shop.order_of(page.farm)
-	print("TALK #%d talk_ms=%s page=%s" % [int(page.order.get("no", 0)), kept.get("talk_ms"), page.order.get("talk_ms")])
+	var first: int = Shop.first_ms(page.rules, page._first_at)
+	print("TALK #%d first_ms=%d talk_ms=%s page=%s" % [int(page.order.get("no", 0)), first, kept.get("talk_ms"), page.order.get("talk_ms")])
 	_check(kept.has("talk_ms") and int(kept.talk_ms) == int(page.order.get("talk_ms", -1))
-		and int(kept.talk_ms) <= int(page.rules.patience.talk_max_ms) and page.ticket.patience > 0.99,
+		and int(kept.talk_ms) <= first + int(page.rules.patience.talk_max_ms) and page.ticket.patience > 0.99,
 		"SEN-C-504 / SEN-C-637: #%d's patience from their last line, the server has the page's moment" % int(page.order.get("no", 0)))
 	await page._take_order()
 	await _frames(4)

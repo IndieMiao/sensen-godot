@@ -459,9 +459,23 @@ func _map() -> void:
 	_check(not router.opened[1][1].has(LoadingLayer.BACKDROP), "C-289: the farm loads on the map picture, not the iris colour")
 	await process_frame
 	await process_frame
+	# SEN-C-629 (V-2237): the farm's Energy card asked for Jasmine (`Show on map`) as it left.
+	TownEntry.request_focus()
+	page._camera.center = PackedFloat64Array([-122.4300, 37.7800]) # the map left looking elsewhere: the pin off screen
+	var before_back: int = page._camera.flights.size()
 	router.back()
+	await process_frame
+	_check(t.phase == MapTravel.Phase.OPEN and not page._entry.is_open() and TownEntry.focus_asked(),
+		"SEN-C-629: back from the farm the iris opens first; Washington Square's card waits, the ask kept")
 	_step(t, 600)
 	_check(MapTravel.at == MapTravel.HOME and t.phase == MapTravel.Phase.IDLE, "back from the farm, at home")
+	await process_frame
+	_check(page._entry.is_open() and not TownEntry.focus_asked(), "SEN-C-629: the iris open, Washington Square's card opens; the ask taken")
+	_check(page._camera.flights.size() > before_back and page._camera.flights.back() == [TownEntry.LON, TownEntry.LAT, page._camera.zoom],
+		"SEN-C-629: …the map flies to its pin (%s)" % [page._camera.flights.slice(before_back)])
+	_check(MapTravel.at == MapTravel.HOME and router.opened.size() == 2, "SEN-C-629: nothing walks or opens")
+	page._entry.close_card()
+	await process_frame
 	# Back while walking.
 	page._entry.open_card(); page._open_town()
 	var flights: int = page._camera.flights.size()

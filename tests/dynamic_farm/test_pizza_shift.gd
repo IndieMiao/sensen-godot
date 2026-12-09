@@ -174,12 +174,16 @@ class FakeStore extends RefCounted:
 				p.served = int(p.served) + 1
 				_after("served", coins, tip)
 			"pizza_talk":
-				# SEN-C-504: the first moment the customer started ordering, never later than now or talk_max_ms.
+				# SEN-C-504: the first moment the customer had said their order, never later than now or talk_max_ms after
+				# their first line (SEN-C-647: first_ms, at most walk_max_ms, never later than that moment or now).
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
 				talks.append(c.duplicate())
 				if not p.order.has("talk_ms"):
-					p.order.talk_ms = clampi(mini(int(c.at_ms), _now() - int(p.order.at)), 0, int(Shop.rules().patience.talk_max_ms))
+					var pt: Dictionary = Shop.rules().patience
+					var spoke := maxi(0, mini(int(c.at_ms), _now() - int(p.order.at)))
+					var first := mini(mini(int(c.get("first_ms", 0)), int(pt.get("walk_max_ms", 0))), spoke)
+					p.order.talk_ms = mini(spoke, first + int(pt.talk_max_ms))
 			"pizza_ask":
 				if p.order == null: return "NO_ORDER"
 				if int(c.order_id) != int(p.order.id): return "ORDER_MISMATCH"
@@ -940,7 +944,7 @@ func _run() -> void:
 	await _frames(1)
 	_check(store.log.slice(sends) == ["pizza_talk"] and store.calls == 1 and page.energy_now().value == 60 and int(page.order.no) == 2
 		and page.talk != null and page.talk.keys.has("okay"), "#2 at the counter, saying their order: only when they started ordering sent, no Energy")
-	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 2, "at_ms": 8000} and int(store.farm.pizza.order.talk_ms) == 8000
+	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 2, "at_ms": 8000, "first_ms": 8000} and int(store.farm.pizza.order.talk_ms) == 8000
 		and int(page.order.talk_ms) == 8000 and page.ticket.patience == 1.0 and page.ticket.mood == "happy"
 		and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
 		"SEN-C-504: #2 starts ordering 8 s after reaching the counter: the server has that moment, their patience full then")
@@ -1061,7 +1065,8 @@ func _run() -> void:
 	_check(resume != null and int(page.order.no) == 3 and int(Shop.shift_of(page.farm).id) == 1 and store.calls == 1,
 		"the app died: back, the same shift's #3 with Continue")
 	_check(int(page.order.talk_ms) == 3500 and store.farm.pizza.order.has("talk_ms") and int(store.farm.pizza.order.talk_ms) == 3500
-		and store.talks.back() == {"type": "pizza_talk", "order_id": 3, "at_ms": 3500} and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
+		and store.talks.back() == {"type": "pizza_talk", "order_id": 3, "at_ms": 3500, "first_ms": 3500}
+		and not FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")),
 		"SEN-C-504: back, the kept moment goes to the server (not a later one): #3's patience from 3.5 s, as it was")
 	resume.continue_pressed.emit()
 	await _frames(4)
@@ -1260,6 +1265,7 @@ func _run() -> void:
 	await _refusal_case()
 	await _expired_hand_over_case()
 	await _old_server_case()
+	await _walk_case()
 	await _layout_case(Vector2(360, 800), "a phone")
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
@@ -1403,6 +1409,57 @@ func _old_server_case() -> void:
 	await _frames(4)
 	_check(store.served.size() == 1 and page.step == "result" and store.log.slice(-1) == ["pizza_serve"],
 		"SEN-C-504, a server without pizza_talk: the hand-over goes without it and is paid")
+	page.queue_free()
+	await _frames(2)
+	_clean()
+
+## SEN-C-647: the rules' talk_max_ms (12 s) counts from the customer's first line at the counter, not from when the server
+## has them reach it (the walk in, C-637#29's 10 s): a long walk leaves the whole 12 s to read; past them the patience runs
+## all the same; the first line's moment goes with pizza_talk, at most the rules' walk_max_ms.
+func _walk_case() -> void:
+	_clean()
+	var store := FakeStore.new(self)
+	var page := await _open(store)
+	var rules: Dictionary = Shop.rules()
+	_check(int(rules.patience.talk_max_ms) == 12000 and int(rules.patience.walk_max_ms) == 20000, "SEN-C-647: 12 s to read, a first line by 20 s")
+	# #1 walks in for 10.3 s, then reads 3 s: their patience from 13.3 s (before: 12 s, 1.7 s to read).
+	await page.open_shop()
+	ms += 10300
+	await _until(func(): return page.step == "order" and page.talk != null)
+	await _frames(1)
+	ms += 3000
+	await _frames(1)
+	_check(page.ticket.patience == 1.0 and not store.log.has("pizza_talk"), "SEN-C-647: 13.3 s after reaching the counter, 3 s into talking: patience full")
+	await _hear(page)
+	await _frames(2)
+	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 1, "at_ms": 13300, "first_ms": 10300}
+		and int(store.farm.pizza.order.talk_ms) == 13300 and int(page.order.talk_ms) == 13300 and page.ticket.patience == 1.0,
+		"SEN-C-647: a 10.3 s walk in, 3 s of reading: the server has 13.3 s, the first line's moment with it")
+	# #2 walks in for 10.3 s and is not read on: full until 12 s after their first line, then the patience runs.
+	await page._let_go()
+	ms += 1500 + 10300
+	await _until(func(): return page.step == "order" and int(page.order.get("no", 0)) == 2 and page.talk != null)
+	await _frames(1)
+	ms += 12000
+	await _frames(2)
+	_check(page.ticket.patience == 1.0, "SEN-C-647: 12 s after the first line, still talking: patience full")
+	ms += 1000
+	await _frames(2)
+	_check(page.ticket.patience < 1.0 and page.ticket.patience > 0.99, "a second more: their patience runs, as the server starts it anyway")
+	await _hear(page)
+	await _frames(2)
+	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 2, "at_ms": 22300, "first_ms": 10300}
+		and int(store.farm.pizza.order.talk_ms) == 22300 and int(page.order.talk_ms) == 22300,
+		"SEN-C-647: said at 23.3 s: the moment at most 12 s after the first line (22.3 s)")
+	# #3 held up for 30 s (a pause): the first line counts at most 20 s after reaching the counter.
+	await page._let_go()
+	ms += 1500 + 30000
+	await _until(func(): return page.step == "order" and int(page.order.get("no", 0)) == 3 and page.talk != null)
+	await _hear(page)
+	await _frames(2)
+	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 3, "at_ms": 30000, "first_ms": 20000}
+		and int(store.farm.pizza.order.talk_ms) == 30000,
+		"SEN-C-647: a first line 30 s after reaching the counter goes as 20 s (walk_max_ms); 30 s within its 12 s")
 	page.queue_free()
 	await _frames(2)
 	_clean()

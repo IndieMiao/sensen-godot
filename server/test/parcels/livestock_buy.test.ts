@@ -3,6 +3,8 @@
  * 到上限就拒；上限、价格和地上产物上限按所有者批的 Q-957 表（C-600#26）；老存档部署时删到每栋 1 只（livestock_trim.ts），只跑一次。
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
@@ -328,4 +330,21 @@ describe.skipIf(!DSN)('SEN-C-600 PostgreSQL: trimLivestockOnce runs once on depl
     expect((await pool.query('SELECT 1 FROM data_migrations WHERE id = $1', [LIVESTOCK_TRIM_ID])).rowCount).toBe(0);
     expect((await trimLivestockOnce(pool, T0)).applied).toBe(true);
   });
+});
+
+/**
+ * SEN-C-601：客户端和服务端同一套买动物规则。tests/dynamic_farm/fixtures/animal_buy_cases.json 的每个用例在这里按服务端跑，
+ * 在 tests/dynamic_farm/test_animals_sheet.gd 里按客户端 parcel_farm.gd 跑，两边结果都要等于文件里记的结果
+ * （文件由 tools/dev/dynamic_farm/animal_buy_cases.ts 按服务端生成）。
+ */
+describe('SEN-C-601 the client runs the same buy_animal cases (shared fixture)', () => {
+  const shared = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures', 'animal_buy_cases.json'), 'utf8'));
+  it('has the cases', () => expect(shared.cases.length).toBeGreaterThanOrEqual(15));
+  for (const c of shared.cases) {
+    it(c.name, () => {
+      const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now);
+      expect(r.ok ? { ok: true, buildings: r.state.buildings, drops: r.state.drops, drop_seq: r.state.drop_seq, bag: r.state.bag, energy: r.state.energy,
+        coins: r.state.coins } : { ok: false, index: r.index, code: r.code, detail: r.detail ?? {} }).toEqual(c.expect);
+    });
+  }
 });

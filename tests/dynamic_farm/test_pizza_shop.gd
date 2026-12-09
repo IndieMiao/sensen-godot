@@ -195,6 +195,11 @@ func _run() -> void:
 	_check(int(r.patience.talk_max_ms) == 12000 and Shop.talk_ms(r, 8000) == 8000 and Shop.talk_ms(r, 30000) == 12000
 		and Shop.talk_ms(r, -5) == 0 and Shop.talk_ms({"patience": {}}, 8000) == -1,
 		"SEN-C-504: the moment reported never later than talk_max_ms (12 s); none without it")
+	var no_walk := {"patience": {"talk_max_ms": 12000}}
+	_check(int(r.patience.walk_max_ms) == 20000 and Shop.talk_ms(r, 13300, 10300) == 13300 and Shop.talk_ms(r, 40000, 10300) == 22300
+		and Shop.talk_ms(r, 59000, 45000) == 32000 and Shop.first_ms(r, 45000) == 20000 and Shop.first_ms(r, -5) == 0
+		and Shop.first_ms(no_walk, 9000) == 0 and Shop.talk_ms(no_walk, 21000, 10000) == 12000,
+		"SEN-C-647: talk_max_ms after the first line (the walk in not counted), the first line at most walk_max_ms (20 s); none: from the counter")
 	var twist := HALF_HALF.duplicate(true)
 	twist.twist = {"after": "sauce", "half": "R", "topping": "mushroom", "amount": "few"}
 	_check(Shop.want(twist, "R").toppings == {"mushroom": "few"}, "a changed mind counts in that half's wants (server `wanted`)")

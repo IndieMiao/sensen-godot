@@ -10,7 +10,8 @@ extends SceneTree
 ##    player walks, with the stick and (C-604) the arrow keys, whose other keys find nothing to press. Its room: the people pill left of the place chip counts the room, the owner's tag has the house, the
 ##    drawer is `Mia's farm`, positions go out from the grid's corner; the room refusing (full, can't visit) or ending
 ##    the visit goes back to the map with the line to say. SEN-C-598: the visitor's own phone button, at the farm's place,
-##    on their own save (their tasks, not the owner's); Back closes its phone first.
+##    on their own save (their tasks, not the owner's); Back closes its phone first; open, the arrow keys walk no one
+##    (SEN-C-643).
 ## 3. The map: another player's card offers Visit farm (signed in, in a package that enters one's own farm), its key
 ##    shows • • • while the server answers; full and can't visit stay on the map and say so (can't visit: Preview in 3D
 ##    for a while); let in, the farm is read from its owner's release and opens as a visit; back on the map the line a
@@ -240,6 +241,20 @@ func _scene() -> void:
 	await process_frame
 	_check(keyed > 0.2 and scene._movement == Vector2.ZERO and not farming.bag_open() and not farming.phone_open()
 		and not farming._key.is_held(), "the arrow keys walk the visitor (%.2f m); Space, 1, B and Tab do nothing here" % keyed)
+	# SEN-C-643: the visitor's own phone open, the arrow keys walk no one under it; closed, they walk again (above).
+	phone_key.open_phone()
+	await process_frame
+	from = scene.player_position()
+	Keys.push(root, KEY_UP, true)
+	for i in 12: await process_frame
+	var held_walking: bool = scene.keys.walking()
+	Keys.push(root, KEY_UP, false)
+	await process_frame
+	_check(phone_key.phone_open() and not scene.keys_reach_world() and not held_walking and scene._movement == Vector2.ZERO
+		and scene.player_position().distance_to(from) < 0.01,
+		"the visitor's phone open: Up walks no one (%.2f m)" % scene.player_position().distance_to(from))
+	_check(scene.close_modal() and not phone_key.phone_open() and scene.keys_reach_world(), "closed: the keys reach the farm again")
+	DirAccess.remove_absolute(PhoneKey.record_path)
 
 	# The room, its socket a recorder.
 	var o := P0Online.new()

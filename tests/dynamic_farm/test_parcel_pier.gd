@@ -42,6 +42,7 @@ const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
+const TopRow = preload("res://tests/dynamic_farm/pier_top_row_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
 ## C-361: this run's saves, a directory per process (and one per _flaky tag beside it): runs of these files side by side on
@@ -334,8 +335,9 @@ func _run() -> void:
 	# C-250: the Energy chip (LOCK-06) in the top bar, right of the place capsule, as the farm's top bar has it.
 	var chip: UiEnergyChip = pier.energy_chip
 	var full: int = ParcelFarm.max_energy(ParcelFarm.rules(), pier.farm)
-	_check(chip != null and chip.visible and chip.clay and chip.get_parent() == pier._top and chip.get_index() == pier._top.get_node("Place").get_index() + 1,
-		"the farm's clay Energy chip sits in the top bar right after the place")
+	_check(chip != null and chip.visible and chip.clay and chip.get_parent().get_parent() == pier._top
+		and chip.get_parent().get_index() == pier._top.get_node("Place").get_index() + 1,
+		"the farm's clay Energy chip sits in the top bar right after the place (C-645: in its slot)")
 	_check(chip.energy == full and chip.energy_max == full and chip.value_label.text == "%d/%d" % [full, full] and chip.regen_text() == "Full"
 		and chip.state() == UiHud.Energy.FULL, "it shows the save's Energy: %s, %s" % [chip.value_label.text, chip.regen_text()])
 	var place: Rect2 = pier._top.get_node("Place").get_global_rect()
@@ -677,13 +679,24 @@ func _island_front() -> void:
 		var before: Vector3 = pier.actor.position
 		_check(not pier._on_bay(land, pier.ground_at(land, pier.water_y)) and not pier.tap_scene(land) and pier.plan.is_empty()
 			and pier.actor.position == before, "island front: a tap on the island's land %s is nothing" % at)
+	# C-645: on the 360 phone, out of the room (no people pill), before the cast.
+	for c: Array in TopRow.checks(pier, "360, no pill, not fishing"): _check(c[0], c[1])
 	_check(pier.tap_scene(screen), "island front: the tap is taken")
 	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
 	var cast = Fishing.fishing_of(pier.farm.fishing).cast
 	_check(pier.panel.phase == "waiting" and cast is Dictionary and ok and cast.get("spot") == want.spot,
 		"island front: walked there and cast, the save took the spot (%s, %s)" % [pier.panel.phase, cast.get("spot") if cast is Dictionary else null])
+	# C-645 (C-598#98): cast, the Stop key X took the row's right end; it covered half the Energy capsule's `195/200`.
+	await process_frame
+	await process_frame
+	for c: Array in TopRow.checks(pier, "360, no pill, cast"): _check(c[0], c[1])
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
+	await process_frame
+	await process_frame
+	_check(is_equal_approx(pier._top.offset_right, -UiTokens.SIZE_SCREEN_EDGE) and not pier.panel.visible,
+		"C-645: fishing stopped, the bar reaches the screen's edge again (%.0f)" % pier._top.offset_right)
+	for c: Array in TopRow.checks(pier, "360, no pill, stopped"): _check(c[0], c[1])
 	await _drop(pier)
 	root.size = size
 

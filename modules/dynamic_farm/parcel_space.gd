@@ -20,10 +20,8 @@ const HOUSE := "house"
 const NO_TOOL := "no_tool"
 const NO_SEED := "no_seed"
 const NOT_RIPE := "not_ripe"
-## Rest at the cottage (C-148): once a player day, nothing to gain when full. SEN-C-628: the door no longer offers Rest
-## (the command is gone; Jasmine's Coffee replaces it), the cells along the door say HOUSE as the rest of the cottage.
-const RESTED := "rested"
-const FULL := "full"
+## SEN-C-628 / SEN-C-629: the door no longer offers Rest (the command is gone; Jasmine's Coffee replaces it), the cells
+## along the door say HOUSE as the rest of the cottage.
 ## The pail (C-151): none in the bag, nothing left in it to water with, or already full at the well.
 const NO_PAIL := "no_pail"
 const PAIL_EMPTY := "pail_empty"
