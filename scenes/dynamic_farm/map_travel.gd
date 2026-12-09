@@ -8,14 +8,16 @@ extends Control
 ## (LOCK-24) are not changed.
 ##   depart(to)     the card leaves (card_exit_ms), the camera flies to frame both ends in the safe area and holds
 ##                  (frame_hold_ms; C-605: every trip, as far out as fit_zoom), the dashed route draws, the avatar pops,
-##                  hops along the arc, the pin pops with a ripple, then the iris closes on the pin in the map's occlusion
+##                  slides along the arc, the pin pops with a ripple, then the iris closes on the pin in the map's occlusion
 ##                  colour and `closed` asks the map to open the scene.
 ##   skip()         a tap while walking: the avatar reaches the end in skip_ms.
 ##   cancel()       Back while walking: the avatar goes back to where it left (cancel_ms); `cancelled`.
 ##   come_back()    back on the map: the iris opens from the pin, the top fades in and the avatar lands.
 ##   reset()        the app went to the background before the iris closed: the trip is off, as with cancel(false).
-## UiMotion.reduced (the 减少动效 switch): no route, walk, pops or idle float; the camera jumps to the framed view (no
+## UiMotion.reduced (the 减少动效 switch): no route, walk or pops; the camera jumps to the framed view (no
 ## flight) and holds reduced_frame_hold_ms (C-605), then the iris is a 120 ms fade.
+## C-624 (the owner on SEN-C-621: "头像移除上下浮动的动画 包括在移动的过程中"): the avatar never floats up and down, standing
+## (the former idle float) or walking (the former hop); the destination pin's own float (T-07, dest_bob) stays.
 ## Every number is in CONFIG (motion spec table 4 and the PM's anchors).
 signal closed(place: String)
 signal cancelled(place: String)
@@ -65,7 +67,6 @@ var _wk0 := 0.0
 var _still := false
 var _card: CanvasItem
 var _card_tween: Tween
-var _clock := 0.0
 var _route_left := false
 
 func _init() -> void:
@@ -177,7 +178,6 @@ func _go(next: Phase) -> void:
 	if next == Phase.SKIP: _pose_pin(_to, 0.0, 1.0)
 
 func _process(dt: float) -> void:
-	_clock += dt * 1000.0
 	if not enabled(): return
 	# A long frame (the scene switch, a slow phone) slows the trip down instead of skipping its steps.
 	var ms := minf(dt * 1000.0, float(cfg.max_step_ms))
@@ -292,8 +292,6 @@ func _place() -> void:
 	match phase:
 		Phase.IDLE:
 			center = _token_center(at)
-			if not UiMotion.reduced and camera != null and not camera.moving():
-				center.y += sin(TAU * _clock / float(cfg.token_idle_ms)) * float(cfg.token_idle_px)
 		Phase.EXIT, Phase.FRAME:
 			center = _token_center(_from)
 		Phase.WALK, Phase.SKIP, Phase.CANCEL:
@@ -301,10 +299,8 @@ func _place() -> void:
 			var pop := pop_curve(clampf(_t / float(cfg.token_pop_ms), 0.0, 1.0)) if phase == Phase.WALK else 1.0
 			var lift := float(cfg.token_lift_px) * pop
 			scale_now = 1.0 + (float(cfg.token_pop_scale) - 1.0) * pop
-			var walk := _t - float(cfg.token_pop_ms)
-			var hop := absf(sin(PI * float(cfg.hop_hz) * walk / 1000.0)) * float(cfg.hop_px) if phase == Phase.WALK and walk > 0.0 else 0.0
 			var tip := _point_on_route(_wk)
-			center = tip - Vector2(0, _tip_drop() + lift + hop)
+			center = tip - Vector2(0, _tip_drop() + lift)
 		Phase.ARRIVE, Phase.OPEN:
 			center = _token_center(_to if phase == Phase.ARRIVE else at)
 			if phase == Phase.OPEN:

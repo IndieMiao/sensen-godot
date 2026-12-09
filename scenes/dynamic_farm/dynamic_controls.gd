@@ -77,10 +77,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		last_pinch_ratio = 1.0 / maxf(event.factor, .01)
 		pinch_updates += 1
 		zoom_changed.emit(last_pinch_ratio)
+	elif event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		# C-604: on a touch screen too (an Android emulator passes a computer's wheel on; no finger makes one).
+		if event.pressed: zoom_changed.emit(0.92 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.08)
 	elif event is InputEventMouseButton and event.device != InputEvent.DEVICE_ID_EMULATION and not DisplayServer.is_touchscreen_available():
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed: zoom_changed.emit(0.92)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed: zoom_changed.emit(1.08)
-		elif event.button_index == MOUSE_BUTTON_LEFT:
+		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed and event.position.y > top_exclusion_y: _press(999, event.position)
 			elif not event.pressed and finger == 999: _lift()
 	elif event is InputEventMouseMotion and event.device != InputEvent.DEVICE_ID_EMULATION and finger == 999:

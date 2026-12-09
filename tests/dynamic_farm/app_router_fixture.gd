@@ -4,11 +4,15 @@ extends RefCounted
 ## the router by that path, so detach the singleton while the fake is installed, then put it back.
 ## Isolated QA projects have no autoloads; there `real` is null and nothing is detached.
 
-## Installs `fake` as /root/AppRouter and returns the detached real router (or null).
+## Installs `fake` as /root/AppRouter and returns the detached real router (or null). The fake takes the autoload's
+## place among root's children, so a notification sent down the tree (Android Back, C-604's Esc) reaches it before the
+## scenes, as it reaches the real one.
 static func install(root: Window, fake: Node) -> Node:
 	var real := root.get_node_or_null("AppRouter")
+	var at := real.get_index() if real else -1
 	if real: root.remove_child(real)
 	fake.name = "AppRouter"; root.add_child(fake)
+	if at >= 0: root.move_child(fake, at)
 	return real
 
 ## Removes and frees `fake`, then reattaches the real router returned by install().

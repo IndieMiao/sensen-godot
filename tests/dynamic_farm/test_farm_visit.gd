@@ -7,7 +7,7 @@ extends SceneTree
 ##    parcel's; the lines each says; the read-only store.
 ## 2. The farm, visited: drawn as its owner sees it (the cottage, the field and its carrot) with none of the farm's
 ##    controls (no key, quick bar, bag, Energy, coins, tasks, cottage door); a tap picks nothing; nothing is sent; the
-##    player walks. Its room: the people pill left of the place chip counts the room, the owner's tag has the house, the
+##    player walks, with the stick and (C-604) the arrow keys, whose other keys find nothing to press. Its room: the people pill left of the place chip counts the room, the owner's tag has the house, the
 ##    drawer is `Mia's farm`, positions go out from the grid's corner; the room refusing (full, can't visit) or ending
 ##    the visit goes back to the map with the line to say. SEN-C-598: the visitor's own phone button, at the farm's place,
 ##    on their own save (their tasks, not the owner's); Back closes its phone first.
@@ -22,6 +22,7 @@ const FarmData = preload("res://modules/dynamic_farm/farm_data.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const Claims := preload("res://modules/dynamic_farm/map/claim_controller.gd")
 const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 const FakeServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
@@ -210,6 +211,17 @@ func _scene() -> void:
 	for i in 12: await process_frame
 	scene._movement = Vector2.ZERO
 	_check(scene.player_position().distance_to(from) > 0.2, "the visitor walks (%.2f m)" % scene.player_position().distance_to(from))
+	# C-604: the keyboard walks the visitor too; the farm's own keys find nothing to press here.
+	from = scene.player_position()
+	Keys.push(root, KEY_UP, true)
+	for i in 12: await process_frame
+	Keys.push(root, KEY_UP, false)
+	await process_frame
+	var keyed: float = scene.player_position().distance_to(from)
+	for code in [KEY_SPACE, KEY_1, KEY_B, KEY_TAB]: Keys.tap(root, code)
+	await process_frame
+	_check(keyed > 0.2 and scene._movement == Vector2.ZERO and not farming.bag_open() and not farming.phone_open()
+		and not farming._key.is_held(), "the arrow keys walk the visitor (%.2f m); Space, 1, B and Tab do nothing here" % keyed)
 
 	# The room, its socket a recorder.
 	var o := P0Online.new()

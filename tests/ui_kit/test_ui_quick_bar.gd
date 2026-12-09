@@ -509,6 +509,29 @@ func _farm_bar() -> UiQuickBar:
 		{id = "c", icon = T, title = "C", quantity = 3}]
 	return farm
 
+## C-604: the keyboard's 1–5 tap the tiles from the left: on the farm bar the Seeds end, then the slots (an empty one as a
+## ghost); past the last, nothing; collapsed, hidden or bag-only, nothing. The plain bar's 1–5 are its five slots.
+func test_keys_tap_the_tiles_from_the_left() -> void:
+	var farm := _farm_bar()
+	var seen := []
+	farm.seeds_pressed.connect(func(): seen.append("seeds"))
+	farm.slot_tapped.connect(func(id: String): seen.append(id))
+	farm.ghost_tapped.connect(func(i: int): seen.append(i))
+	await await_idle_frame()
+	for i in 6: farm.key_tile(i)
+	assert_array(seen).contains_exactly(["seeds", "a", "b", "c", 3])
+	seen.clear()
+	for flag in ["collapsed", "bag_only"]:
+		farm.set(flag, true)
+		farm.key_tile(1)
+		farm.set(flag, false)
+	farm.visible = false
+	farm.key_tile(1)
+	assert_array(seen).is_empty()
+	bar.key_tile(0)
+	bar.key_tile(4)
+	assert_array(events).contains_exactly([["slot_tapped", "seed_radish", null], ["ghost_tapped", 4, null]])
+
 ## An item used up: its icon fades where it was (120), the items after it slide left into the gap (300) and the slot
 ## left empty shows its frame once they are past; a new item pops in 0.6 → 1 (200).
 func test_farm_bar_refills_used_up_slots_and_pops_new_items() -> void:

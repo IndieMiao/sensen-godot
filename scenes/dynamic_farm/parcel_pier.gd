@@ -325,6 +325,8 @@ var safety: Object
 var emotes: Emotes.Layer
 ## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd), under the bar and the keys.
 var chat: RoomChat
+## C-604: a computer's keyboard (an Android emulator's): the keys walk, press the thumb button, open the chat.
+var keys: PlayKeys
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
@@ -1583,6 +1585,15 @@ func leave() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.top_instance() == self: router.pop_instance()
 
+## C-604: whether the keyboard's walk reaches the deck: in front, not leaving, no layer of the room's open (a drawer, a
+## card), not fishing (a drag moves the view then, the stick walks no one).
+func keys_reach_world() -> bool:
+	return keys_reach_pier() and not _opening and not (is_instance_valid(view) and panel.visible)
+
+## C-604: ... the fishing panel's thumb button (Space / E) and the chat (Enter): in front, no layer of the room's open.
+func keys_reach_pier() -> bool:
+	return not _suspended and not _leaving and not (safety != null and bool(safety.call(&"is_open")))
+
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first (over the panel too)
@@ -1631,6 +1642,13 @@ func _build_hud() -> void:
 	_pad.set("pier", self)
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_pad)
+	keys = PlayKeys.new()
+	keys.name = "PlayKeys"
+	keys.world = keys_reach_world
+	keys.moved.connect(p0_joystick)
+	keys.action.connect(func(down: bool): if panel != null and (not down or keys_reach_pier()): panel.key_press(down))
+	keys.chat.connect(func(): if chat != null and keys_reach_pier(): chat.open_typing())
+	add_child(keys)
 	# C-329: the world hints over the scene (the read's spinner, the catch's line over the head), then the other players'
 	# names over them (C-328's NameTags: a name is never under a hint), then the bar, the keys and the toasts.
 	world_hints = Control.new()
@@ -1723,9 +1741,7 @@ func _top_bar() -> HBoxContainer:
 	chip.detail = CITY
 	chip.label().name = "Title"
 	chip.label().theme_type_variation = UiTokens.STYLE_TYPE_LABEL_ON_DARK
-	chip.label().text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	chip.detail_label().name = "City"
-	chip.detail_label().text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	bar.add_child(chip)
 	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule.
 	energy_chip = UiEnergyChip.new(true)
@@ -1734,7 +1750,34 @@ func _top_bar() -> HBoxContainer:
 	energy_chip.visible = false
 	energy_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	bar.add_child(energy_chip)
+	bar.pre_sort_children.connect(_fit_top)
 	return bar
+
+## C-633 (SEN-C-622 §4 item 1): the place capsule's two lines take only the room the row leaves them. In the room the
+## people pill joins Back, the place and the Energy capsule, 25 wider than a 360 screen together, so a line too long for
+## the rest (`Aquatic Park Pier`) cuts with … and the Energy capsule stays whole on the screen; with room both lines show
+## whole, as before. Run before each layout of the bar (the pill or the Energy shown or hidden, the count's width, the
+## screen's width).
+func _fit_top() -> void:
+	var chip := _top.get_node_or_null(^"Place") as UiGlassCapsule if _top != null else null
+	if chip == null or not chip.is_inside_tree(): return
+	var others := 0.0
+	var shown := 0
+	for child in _top.get_children():
+		var c := child as Control
+		if c == null or not c.visible: continue
+		shown += 1
+		if c != chip: others += c.get_combined_minimum_size().x
+	var box := chip.get_theme_stylebox(&"panel")
+	var sides := box.get_margin(SIDE_LEFT) + box.get_margin(SIDE_RIGHT) if box != null else 0.0
+	# The bar's room between its anchors, not its size, which grows to whatever its keys ask.
+	var width := _top.get_parent_area_size().x * (_top.anchor_right - _top.anchor_left) - _top.offset_left + _top.offset_right
+	var room := maxf(0.0, width - others - _top.get_theme_constant(&"separation") * (shown - 1) - sides)
+	for l: Label in [chip.label(), chip.detail_label()]:
+		var whole := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			l.get_theme_font_size(&"font_size")).x
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		l.custom_minimum_size.x = ceilf(minf(whole, room))
 
 func _safe_top() -> float:
 	if not (OS.has_feature("android") or OS.has_feature("ios")) or not is_inside_tree(): return 0.0
