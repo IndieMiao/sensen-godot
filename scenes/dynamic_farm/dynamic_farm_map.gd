@@ -1221,6 +1221,24 @@ func _render_entry() -> void:
 			and (e != _pizza or pizzeria_open())
 		e.home_center = center if Geo.valid_point(center) else []
 		if not e.visible: e.close_card()
+	# SEN-C-629: the farm's Energy card asked for Jasmine (`Show on map`): Washington Square's card, once its pin shows
+	# and the map is still. Back from the farm the iris opens first (a trip's way back, _traveling()); the ask waits for
+	# it and is taken only when the card opens (V-2237: taken earlier, it was lost to the iris).
+	if _focus_ready() and TownEntry.focus_asked(): _focus_town.call_deferred()
+
+func _focus_ready() -> bool:
+	return _entry != null and _entry.visible and not _suspended and not _leaving and not _traveling()
+
+## SEN-C-629 (LOCK-08): opens Washington Square's place card and flies the map to its pin when it is off screen or
+## under the card, as a tap on the pin does. Nothing walks or travels; Go stays the player's. The farm's ask is taken
+## here, once; while the map is not ready it stays for the next render (the trip's `settled` renders again).
+func _focus_town() -> void:
+	if not _focus_ready() or not TownEntry.take_focus(): return
+	for other: Control in _places(): if other != _entry: other.close_card()
+	_entry.open_card()
+	var at: Vector2 = _entry.screen_point()
+	if at == Vector2.INF or not Rect2(Vector2.ZERO, _camera.size).has_point(at) or at.y > _camera.size.y * PIN_CLEAR_OF_CARD:
+		_camera.fly_to(TownEntry.LON, TownEntry.LAT, _camera.zoom)
 
 ## The map's place pins that exist (Washington Square's, the pier's, the pizzeria's).
 func _places() -> Array[Control]:
