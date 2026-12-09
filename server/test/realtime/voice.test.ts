@@ -3,9 +3,10 @@ import { TokenVerifier, TrackSource } from 'livekit-server-sdk';
 import { PartyVoice, VOICE_LEASE_MS, voiceConfig, type VoiceConfig, type VoiceMedia } from '../../src/realtime/voice.js';
 import { tokenHash } from '../../src/http/auth.js';
 import { buildApp } from '../../src/http/app.js';
-import { content, cv, blueprintDir, memory, seed } from './helpers.js';
+import { Client, content, cv, blueprintDir, memory, seed } from './helpers.js';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import { hashPassword } from '../../src/accounts/password.js';
 
 const config: VoiceConfig = { url: 'ws://127.0.0.1:7880', apiKey: 'test-api', apiSecret: 'test-secret-at-least-32-characters',
   namespace: 'voice-test', mode: 'self-hosted', maxParticipants: 8 };
@@ -156,5 +157,32 @@ describe('party voice grants and membership', () => {
     const voice = joined.json();
     await app.inject({ method: 'POST', url: '/v1/online/party', headers: { authorization: 'Bearer ' + f.accounts[0].token }, payload: { action: 'disband' } });
     expect(f.media.deleted).toContain(voice.room);
+  });
+  // SEN-C-613: one device per account — signing in on another device ends this device's voice at once, not at the sweep.
+  it('a sign-in on another device ends the account\'s party voice and online connection at once', async () => {
+    const f = await fixture(2);
+    app = await buildApp({ guestWrites: true, store: f.store, content, contentVersion: cv, blueprintDir,
+      regionsFile: path.join(path.dirname(blueprintDir), 'farm/data/regions.json'), pepper: 'test', now: Date.now, voice: config, voiceMedia: f.media });
+    const made = await f.store.createEmailUser('wes@example.com', await hashPassword('correct horse'), Date.now());
+    if (made.kind !== 'created') throw new Error(made.kind);
+    const wes = await seed(f.store, {}, await f.store.authUser(made.user.id, Date.now()));
+    await f.store.realtimeDirectory(wes.player, 'join', f.party.code);
+    const joined = await app.inject({ method: 'POST', url: '/v1/online/voice/join', headers: { authorization: 'Bearer ' + wes.token },
+      payload: { request_id: 'request_wes' } });
+    expect(joined.statusCode).toBe(200);
+    const room = joined.json().room as string;
+    const url = (await app.listen({ port: 0, host: '127.0.0.1' })).replace('http:', 'ws:') + '/v1/online';
+    const online = new Client(url);
+    try {
+      await online.connect(wes.token);
+      await online.join('street');
+      const closed = new Promise<number>(resolve => online.ws.once('close', resolve));
+      const login = await app.inject({ method: 'POST', url: '/v1/auth/email/login', payload: { email: 'wes@example.com', password: 'correct horse' } });
+      expect(login.statusCode).toBe(200);
+      expect(f.media.deleted).toContain(room);
+      expect(await closed).toBe(4003);
+      expect((await app.inject({ method: 'POST', url: '/v1/online/voice/join', headers: { authorization: 'Bearer ' + wes.token },
+        payload: { request_id: 'request_wes_2' } })).statusCode).toBe(401);
+    } finally { online.close(); }
   });
 });

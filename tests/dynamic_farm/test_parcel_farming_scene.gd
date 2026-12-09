@@ -24,6 +24,9 @@ extends SceneTree
 ## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
 ## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
 ## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
+## C-604: a computer's keyboard on one's own farm: D walks and its release stops; 1 taps the Seeds end (the bag opens);
+## with the bag open W walks no one; B closes and opens the bag, Esc closes it as Android Back and the farm stays; Tab
+## opens the phone and closes it; Space presses the main key and lets go; Esc with nothing open leaves the farm.
 ## C-407 (V-1458): the owner's room joined on this farm (a scripted connection): the visit notice and Block / Report's
 ## toast sit under the real guide bar (guide_card()), one at a time.
 ## Run in the private preview project (README), optionally
@@ -33,6 +36,8 @@ const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const DEFAULT_FARM := "res://tests/dynamic_farm/fixtures/r4/p-3139010.json"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
+const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
@@ -45,6 +50,9 @@ const FarmArt = preload("res://modules/farm/farm_art.gd")
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
 ## 24 px slide (UiMotion.BAR_HIDE_Y) the assertion has to catch.
 const BAR_REST_TOLERANCE_PX := 0.1
+## C-606: the drawn right hand never moves faster than this (m/s, in the rig's space): the run swings it up to about 4,
+## a crossfade from one clip to the next up to about 3; a cut moves it 0.15 to 0.35 m in a frame (tens of m/s headless).
+const HAND_SPEED_MAX := 8.0
 var checks := 0
 var failures := 0
 var raw: Dictionary
@@ -94,6 +102,13 @@ class OldClaimServer extends RefCounted:
 		return ApiClient.Response.new(true, 200, {"granted": false, "server_time": int(Time.get_unix_time_from_system() * 1000.0),
 			"parcel": {"parcel_id": block_id, "dataset_version": dataset, "farm_version": 5, "farm": farm}})
 
+## C-604: the router as the map uses it, for Esc: the farm on top, and Android Back asks it to close a layer or leave.
+class BackRouter extends Node:
+	var top: Node
+	func top_instance() -> Node: return top
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_WM_GO_BACK_REQUEST and top != null: top.is_back_navigation_locked()
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -121,6 +136,7 @@ func _run() -> void:
 	await _older_dataset_claim()
 	await _release_named_on_enter()
 	await _regrowth()
+	await _keyboard()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("PARCEL_FARMING_SCENE checks=%d failures=%d" % [checks, failures])
@@ -178,6 +194,69 @@ func _regrowth() -> void:
 	shift[0] += 8 * 3600000
 	farming = await _open(store)
 	_check(farming.farm.get("wild", {}) == local, "regrowth: the entry's settlement is the device's")
+	scene.queue_free()
+	await process_frame
+	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
+	DirAccess.remove_absolute(own_dir)
+
+func _keyboard() -> void:
+	var own_dir := dir + "_keys"
+	var store := LocalStore.new(raw.block_id, own_dir)
+	var farming := await _open(store)
+	var router := BackRouter.new()
+	router.top = scene
+	var real_router := RouterFixture.install(root, router)
+	var deadline := Time.get_ticks_msec() + 10000
+	while not (farming.loaded() and farming._bar.is_visible_in_tree()) and Time.get_ticks_msec() < deadline: await process_frame
+	farming._tip.tapped.emit()
+	var from: Vector3 = scene._walk.position
+	Keys.push(root, KEY_D, true)
+	for _i in 12: await process_frame
+	var walked: float = scene._walk.position.distance_to(from)
+	Keys.push(root, KEY_D, false)
+	await process_frame
+	from = scene._walk.position
+	for _i in 3: await process_frame
+	_check(walked > 0.2 and scene._movement == Vector2.ZERO and scene._walk.position.distance_to(from) < 0.01,
+		"keys: D walks the player (%.2f m) and its release stops them" % walked)
+	Keys.tap(root, KEY_1)
+	await process_frame
+	_check(farming.bag_open(), "keys: 1 taps the Seeds end, the bag opens")
+	from = scene._walk.position
+	Keys.push(root, KEY_W, true)
+	for _i in 6: await process_frame
+	Keys.push(root, KEY_W, false)
+	_check(scene._walk.position.distance_to(from) < 0.01, "keys: with the bag open W walks no one")
+	Keys.tap(root, KEY_B)
+	await process_frame
+	var closed: bool = not farming.bag_open()
+	Keys.tap(root, KEY_B)
+	await process_frame
+	_check(closed and farming.bag_open(), "keys: B closes the bag and opens it again")
+	Keys.tap(root, KEY_ESCAPE)
+	await process_frame
+	_check(not farming.bag_open() and not scene._back_sent, "keys: Esc closes the bag as Android Back; the farm stays")
+	Keys.tap(root, KEY_TAB)
+	await process_frame
+	var phoned: bool = farming.phone_open()
+	Keys.tap(root, KEY_TAB)
+	await process_frame
+	_check(phoned and not farming.phone_open(), "keys: Tab opens the phone, again closes it")
+	var presses := []
+	farming._key.pressed_down.connect(func(): presses.append("down"))
+	farming._key.released.connect(func(): presses.append("up"))
+	Keys.push(root, KEY_SPACE, true)
+	var held: bool = farming._key.is_held()
+	Keys.push(root, KEY_SPACE, false)
+	_check(held and presses == ["down", "up"] and not farming._key.is_held(), "keys: Space presses the main key and lets go (%s)" % [presses])
+	deadline = Time.get_ticks_msec() + 15000
+	while (farming.busy or farming.swinging) and Time.get_ticks_msec() < deadline: await process_frame
+	var backs := [0]
+	scene.back_requested.connect(func(): backs[0] += 1)
+	Keys.tap(root, KEY_ESCAPE)
+	await process_frame
+	_check(backs[0] == 1, "keys: Esc with nothing open leaves the farm")
+	RouterFixture.restore(root, router, real_router)
 	scene.queue_free()
 	await process_frame
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
@@ -248,15 +327,21 @@ func _open(store: RefCounted = null, farm: Dictionary = {}, net_store := false) 
 
 ## Presses the key on `cell` and waits for the press to finish (walk, labour clip, result).
 ## Returns what was seen: {clips, moved, early}: the rig's animations while busy, the distance
-## from the start, and whether the farm changed while the labour clip was still playing.
+## from the start, and whether the farm changed while the labour clip was still playing. C-606: also {speed, spin}: the
+## fastest the drawn right hand moved (m/s, in the rig's space) and the most the figure turned in a frame beyond its
+## turn speed (degrees; 0 when it never turned faster).
 func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	farming.pick(cell)
 	await process_frame
 	await process_frame
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false,
+		"speed": 0.0, "spin": 0.0}
 	var start: Vector3 = scene._walk.position
 	var version: int = farming.farm_version
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	var hand := _hand_mark()
+	var last_hand: Vector3 = scene._rig.to_local(hand.global_position)
+	var last_yaw: float = scene._rig.global_rotation.y
 	farming._key.pressed_down.emit()
 	var deadline := Time.get_ticks_msec() + 30000
 	# C-236: a yard obstacle takes its hits with the key held (busy only while walking and while the clear is out).
@@ -268,7 +353,16 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		if farming.swinging: seen.verbs[farming._key.verb] = true
 		seen.trace.append(_key_look(farming))
+		var dt: float = scene.get_process_delta_time()   # the frame's: what the scene turns and the clips play by
 		await process_frame
+		var at: Vector3 = scene._rig.to_local(hand.global_position)
+		var yaw: float = scene._rig.global_rotation.y
+		if dt > 0.0:
+			seen.speed = maxf(seen.speed, at.distance_to(last_hand) / dt)
+			# How much more the figure turned than the scene's turn speed allows in that frame (dt as it clamps it).
+			seen.spin = maxf(seen.spin, rad_to_deg(absf(angle_difference(last_yaw, yaw)) - scene.TURN_SPEED * minf(dt, 0.1)))
+		last_hand = at
+		last_yaw = yaw
 	_check(not farming.busy and not farming.swinging, "a press finishes")
 	farming._key.released.emit()
 	await process_frame
@@ -283,6 +377,25 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		await process_frame
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
+
+## C-606: the rig's right wrist as drawn (after the skeleton's modifiers, which its own bone poses leave out).
+func _hand_mark() -> Node3D:
+	var mark := scene._rig.get_node_or_null("HandMark") as Node3D
+	if mark != null: return mark
+	var attach := BoneAttachment3D.new()
+	attach.name = "HandMark"
+	attach.bone_name = "Wrist_R"
+	attach.use_external_skeleton = true
+	attach.external_skeleton = NodePath("../Skeleton3D")
+	scene._rig.add_child(attach)
+	return attach
+
+## C-606: headless the rig is never on screen and RigActivity stops its clips (SLEEP); kept playing, as on screen.
+func _wake_rig() -> void:
+	for child in scene._rig.get_children():
+		if child.has_method("apply_level"):
+			child.set_process(false)
+			child.apply_level(0)
 
 ## C-246: what the key shows this frame: [verb, state, badge path] (the badge's file, "" for none).
 func _key_look(farming: Node) -> Array:
@@ -862,7 +975,7 @@ func _kitchen_bag(farming: Node) -> void:
 	await process_frame
 
 ## C-148: a save short of Energy: the chip, the amber key that opens P0's Energy card instead of sending, its tiles,
-## Rest at the cottage's door (+60 once a player day) and the chip's panel.
+## and the chip's panel. SEN-C-628: the cottage's door offers no Rest; a Coffee from Jasmine (+60) brings Energy back.
 func _energy_short_and_rest() -> void:
 	var data: Dictionary = scene_data()
 	var house_at := _free_block(data)
@@ -908,15 +1021,19 @@ func _energy_short_and_rest() -> void:
 	var home_node = scene._buildings.get(1, {}).get("node")
 	_check(farming.energy_modal == "" and scene._showing_house and home_node is Node3D
 		and scene._focus.is_equal_approx(home_node.position), "the Rest tile only turns the camera to the cottage")
-	# Rest at the cottage's door.
+	# SEN-C-628: no Rest at the cottage's door any more: the key there is the cottage's own refusal and sends nothing.
 	var door = load("res://modules/dynamic_farm/parcel_space.gd").door_cell(farming.farm)
-	_check(await _key(farming, door) == ["Rest", "+60 Energy", UiSceneAction.State.DEFAULT], "at the cottage's door: Rest +60 Energy")
-	var seen := await _press(farming, door)
-	_check(farming.energy_value() == 61 and farming.farm.energy.rested_on != null, "one press rests: 1 -> 61")
-	_check("+60 Energy" in _floats(farming), "the Energy it gave floats up")
-	_check(seen.moved > 0.0 or _beside([door]), "the player stands at the door")
-	_check(await _key(farming, door) == ["Rest", "Rested today", UiSceneAction.State.UNAVAILABLE], "once a player day")
+	var at_door := await _key(farming, door)
+	_check(at_door[0] != "Rest" and at_door[1] == "House here", "at the cottage's door: no Rest (%s)" % [at_door])
+	version = farming.farm_version
+	await _press(farming, door)
+	_check(farming.farm_version == version and farming.energy_value() == 1, "a press at the door sends nothing")
+	# Jasmine's Coffee (the greeting and the bag send these, SEN-C-629): one cup, drunk for +60.
+	_check((await farming.send({"type": "claim_coffee"}, 0.0, false)).get("ok", false), "Jasmine's Coffee is claimed")
+	_check((await farming.send({"type": "drink_coffee"}, 0.0, false)).get("ok", false) and farming.energy_value() == 61
+		and not farming.farm.bag.has("drink_coffee"), "the Coffee drunk: 1 -> 61")
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "with Energy again the key works")
+	await create_timer(0.5).timeout   # SEN-C-628: the refused door press's toast and key settle before the bar's place is read
 	var bar_rest: float = farming._bar.position.y
 	chip.pressed.emit()
 	await process_frame
@@ -1337,6 +1454,7 @@ func _watering_loop() -> void:
 	await process_frame
 	shift[0] += 10 * 60000
 	farming = await _open(store)
+	_wake_rig()
 	_check(farming.last_gains.is_empty(), "the grant comes once")
 	_check(farming._crop_art.counts().soil == {"dry": 4, "wet": 0} and farming._crop_art.counts().stages == [0, 4, 0, 0, 0, 0, 0],
 		"ten minutes on, the four dry carrots are still at sowing: %s" % [farming._crop_art.counts()])
@@ -1365,12 +1483,15 @@ func _watering_loop() -> void:
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == energy - 2 and "−2 Energy" in _floats(farming),
 		"Fill: beside the well, a full pail of 3, 2 Energy")
 	_check(seen.clips.has("pail/draw") and seen.pail, "Fill plays C-153's draw with the pail in hand")
+	_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0,
+		"C-606: walking up and drawing, no clip cuts in and the figure turns, never snaps round (hand %.2f m/s, turned %.1f° over)" % [seen.speed, seen.spin])
 	var settle := Time.get_ticks_msec() + 5000   # the labour clip runs on frame time, the press on the clock
 	while scene._labour_left > 0.0 and Time.get_ticks_msec() < settle: await process_frame
 	await process_frame
 	var hand: Node3D = scene._rig.get_node_or_null("BucketGesture")
-	_check(hand != null and not hand.visible and (hand.get_node("Hand") as BoneAttachment3D).get_skeleton() == scene._rig.skeleton,
-		"the pail hangs from the rig's right wrist, put away once the action ends")
+	_check(hand != null and hand.visible and scene._carrying and scene._clip == "pail/carry"
+		and (hand.get_node("Hand") as BoneAttachment3D).get_skeleton() == scene._rig.skeleton,
+		"C-606: the pail hangs from the rig's right wrist and stays in hand once filled, the player in its carry pose (%s)" % scene._clip)
 	var player := scene._rig.get_node("AnimationPlayer") as AnimationPlayer
 	var resolved := true
 	for motion in ["pail/draw", "pail/pour"]:
@@ -1390,6 +1511,17 @@ func _watering_loop() -> void:
 		seen = await _press(farming, cells[i])
 		_check(_beside([cells[i]]) and seen.clips.has("pail/pour") and seen.pail and farming.farm.pail_water == 2 - i,
 			"watering carrot %d: the pail's pour, the pail at %d" % [i + 1, 2 - i])
+		_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0 and not seen.clips.has("idle"),
+			"C-606: carrot %d: no cut, no snap, the pail kept in hand from the last cell (hand %.2f m/s, turned %.1f° over, %s)"
+			% [i + 1, seen.speed, seen.spin, seen.clips.keys()])
+		var poured := Time.get_ticks_msec() + 5000
+		while scene._labour_left > 0.0 and Time.get_ticks_msec() < poured: await process_frame
+		await process_frame
+		if i < 2:
+			_check(hand.visible and scene._carrying and scene._clip == "pail/carry", "C-606: water left: the pail stays in hand (%s)" % scene._clip)
+	await create_timer(scene.PAIL_SHOW_S + 0.2).timeout
+	_check(not hand.visible and not scene._carrying and scene._clip == "idle" and (hand.get_node("Hand/Grip") as Node3D).scale == Vector3.ONE,
+		"C-606: the Water that empties the pail puts it away, the player idle again (%s)" % scene._clip)
 	_check(farming.energy_value() == energy - 2, "watering costs no Energy")
 	_check(farming._crop_art.counts().soil == {"dry": 1, "wet": 3}, "three wet cells, one still dry: %s" % [farming._crop_art.counts()])
 	_check(await _key(farming, cells[3]) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE], "the fourth: the pail is empty")

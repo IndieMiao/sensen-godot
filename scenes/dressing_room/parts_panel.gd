@@ -3,7 +3,8 @@ extends Control
 ## with the shop in it since SEN-C-508 (SEN-C-502 scheme A, the owner's Q-816): the parts the player owns and those on
 ## sale share one grid. Part ids are internal values and never reach the screen.
 ##   sheet   `surface/paper` to the screen's foot, radius 20 at the top, a soft shadow upwards
-##   band    the `surface/header` band, 52 high: the hero object (72, C-86's hanger) out over its top edge at the left;
+##   band    the `surface/header` band, 60 high (SEN-C-615: the chips 8 clear of its top and foot, as Buy in the buy bar;
+##           52 before): the hero object (72, C-86's hanger) out over its top edge at the left;
 ##           five tabs from x 96 to 12 from the right, Ø44 chips (white 55 %; the open one white with a 3 lime ring),
 ##           each a C-86 tab icon 22 (the open one in colour, the others desaturated and darker, C-I4). Hair, Outfits,
 ##           Shoes; Bags with Sling / Backpack / Shoulder / Waist; Accessories (Glasses until SEN-C-508; its icon the
@@ -36,7 +37,6 @@ signal layout_changed
 
 const WardrobeShop = preload("res://modules/avatar/wardrobe_shop.gd")
 
-const BAND_H := 52.0
 const HERO := 72.0
 const HERO_LEFT := 12.0
 const HERO_OVER := 34.0
@@ -45,6 +45,10 @@ const TABS_RIGHT := 12.0
 const CHIP := 44.0
 const CHIP_RING := 3.0
 const CHIP_ICON := 22.0
+## SEN-C-615 (the owner's C-611#4): the tab chips stand 8 clear of the band's top and foot, like Buy (44) in the buy
+## bar (60, 8 over and under it); the band grows to hold them. The sheet keeps its height, so its grid starts 8 lower.
+const TAB_PAD := 8.0
+const BAND_H := CHIP + TAB_PAD * 2.0
 const TITLE_TOP := 6.0          # under the band
 const GRID_TOP := 34.0          # under the band
 const SUBS_H := 34.0            # the sub-category row (UiSegmentTab's track)

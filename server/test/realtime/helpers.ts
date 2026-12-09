@@ -18,8 +18,10 @@ export const sets = plotFor(content);
 export const memory = () => new MemoryStore({ content, contentVersion: cv, plot: sets, timezone: 'Asia/Shanghai', now: Date.now });
 export const appFor = (store: Store) => buildApp({ guestWrites: true, store, content, contentVersion: cv, blueprintDir,
   regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'isolated-online-test', now: Date.now });
-export async function seed(store: Store, location: { region?: string; layout?: string } = {}) {
-  const auth = await store.authAnonymous(randomUUID());
+/** A player with a farm: a guest, or `signedIn` (an account session, store.authUser). */
+export async function seed(store: Store, location: { region?: string; layout?: string } = {},
+  signedIn?: { player: { id: string }; token: string }) {
+  const auth = signedIn ?? await store.authAnonymous(randomUUID());
   const region = location.region ?? 'shanghai', layout = location.layout ?? 'sh_a';
   const constraints = plotFor(content);
   const state = startJourney(initialFarmState(content, constraints, region === 'shanghai' ? 'Asia/Shanghai' : 'America/Los_Angeles', Date.now()), content);
