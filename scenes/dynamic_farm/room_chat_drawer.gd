@@ -265,15 +265,15 @@ static func keyboard_px() -> int:
 static func forget_ime() -> void:
 	_ime_read_ms = -100000
 
-## SEN-C-582: for logcat, once a run — the first time a keyboard is up, whether Godot has its height (`godot=<px>`, a
-## healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom padding, and what
-## reflection reads of the decor view's WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback;
-## AndroidX's ProxyCallback holds Godot's `Godot$onInitRenderView$2`). Each step that gives nothing says which:
-## `view=?<last class>` (the View class not reached), `field=?mListenerInfo` (the field not given),
-## `callback=none(no-info)` (mListenerInfo read as null), `callback=none` (no insets-animation callback),
-## `field=?mWindowInsetsAnimationCallback`. A diagnostic only, not proof: V-2101 read `callback=none(no-info)` in both a
-## healthy and a failing run, so this read does not tell them apart (the callback may sit elsewhere, or Field.get through
-## Godot's JNI bridge may not return the real value).
+## SEN-C-582 / C-589: for logcat, once a run — the first time a keyboard is up, whether Godot has its height
+## (`godot=<px>`, a healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom
+## padding, a control read of the decor view's own fields, and every view in the window that holds a
+## WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds
+## Godot's `Godot$onInitRenderView$2` in mCompat, whose startBottom / endBottom are the figures its last animation took).
+## C-589: the C-582 probe read fields with `Field.get(view)`, which from GDScript is Godot's own Object.get (C-128), not
+## Java's: it gave null for any field, so its `callback=none(no-info)` said nothing. `get(mContext)` keeps that read on a
+## field never null, as the control; the fields are read through a getter handle (_java_field) instead. Each step that
+## gives nothing says which: `view=?<last class>` (the View class not reached), `field=?<name>` (the field not given).
 static func ime_report() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
 	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
@@ -282,27 +282,67 @@ static func ime_report() -> String:
 	if decor == null: return "no-decor"
 	var out := "activity=%s decor=%s pad=%s" % [str(activity.hashCode()), str(decor.hashCode()), str(decor.getPaddingBottom())]
 	var view = decor.getClass()
+	var group = null
 	var seen := "none"
 	while view != null and str(view.getName()) != "android.view.View":
 		seen = str(view.getName())
+		if seen == "android.view.ViewGroup": group = view
 		view = view.getSuperclass()
-	if view == null: return out + " view=?" + seen
-	var f = view.getDeclaredField("mListenerInfo")
-	if f == null: return out + " field=?mListenerInfo"
-	f.setAccessible(true)
-	var info = f.get(decor)
-	if info == null: return out + " callback=none(no-info)"
-	var g = info.getClass().getDeclaredField("mWindowInsetsAnimationCallback")
-	if g == null: return out + " field=?mWindowInsetsAnimationCallback"
-	g.setAccessible(true)
-	var cb = g.get(info)
-	if cb == null: return out + " callback=none"
-	out += " callback=" + str(cb.getClass().getName())
-	var h = cb.getClass().getDeclaredField("mCompat")   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
-	if h == null: return out
-	h.setAccessible(true)
-	var inner = h.get(cb)
-	return out + ("/" + str(inner.getClass().getName()) if inner != null else "")
+	if view == null or group == null: return out + " view=?" + seen
+	var context_field = view.getDeclaredField("mContext")
+	if context_field == null: return out + " field=?mContext"
+	context_field.setAccessible(true)
+	out += " get(mContext)=" + _java_name(context_field.get(decor))   # the C-582 read: Godot's Object.get
+	var context = _java_field(view, "mContext", decor)
+	if not context[0]: return out + " field=?mContext(handle)"
+	out += " mContext=" + _java_name(context[1]) + " mAttachInfo=" + _java_name(_java_field(view, "mAttachInfo", decor)[1])
+	# every view of the window, the decor view first; at most IME_REPORT_VIEWS
+	var found := []
+	var queue := [decor]
+	var walked := 0
+	while not queue.is_empty() and walked < IME_REPORT_VIEWS:
+		var v = queue.pop_front()
+		walked += 1
+		var cb := _insets_callback(view, v)
+		if cb.begins_with("field=?"): return out + " " + cb
+		if cb != "": found.append("%s#%s:%s" % [str(v.getClass().getName()), str(v.hashCode()), cb])
+		if bool(group.isInstance(v)):
+			for i in int(v.getChildCount()): queue.append(v.getChildAt(i))
+	return out + " views=%d callbacks=[%s]" % [walked, ", ".join(found)]
+
+const IME_REPORT_VIEWS := 400
+
+## One view's WindowInsetsAnimation callback for ime_report: "" (none), its class, and AndroidX's wrapped callback
+## behind it with Godot's startBottom / endBottom when it is Godot's.
+static func _insets_callback(view_class, v) -> String:
+	var info = _java_field(view_class, "mListenerInfo", v)
+	if not info[0]: return "field=?mListenerInfo"
+	if info[1] == null: return ""
+	var cb = _java_field(info[1].getClass(), "mWindowInsetsAnimationCallback", info[1])
+	if not cb[0]: return "field=?mWindowInsetsAnimationCallback"
+	if cb[1] == null: return ""
+	var out := str(cb[1].getClass().getName())
+	var inner = _java_field(cb[1].getClass(), "mCompat", cb[1])   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
+	if not inner[0] or inner[1] == null: return out
+	out += "/" + str(inner[1].getClass().getName())
+	if str(inner[1].getClass().getName()) == "org.godotengine.godot.Godot$onInitRenderView$2":
+		out += "(start=%s end=%s)" % [str(inner[1].getStartBottom()), str(inner[1].getEndBottom())]
+	return out
+
+## A declared field of `owner` (a java.lang.Class) read on `object`: [false, null] when the field is not given, else
+## [true, value]. Field.get is Godot's own Object.get from GDScript (C-128), so through a getter handle.
+static func _java_field(owner, name: String, object) -> Array:
+	var field = owner.getDeclaredField(name) if owner != null else null
+	if field == null: return [false, null]
+	field.setAccessible(true)
+	var getter = JavaClassWrapper.wrap("java.lang.invoke.MethodHandles").publicLookup().unreflectGetter(field)
+	if getter == null: return [false, null]
+	return [true, getter.invokeWithArguments(JavaClassWrapper.wrap("java.util.Collections").singletonList(object))]
+
+static func _java_name(value) -> String:
+	if value == null: return "null"
+	if value is Object: return str(value.getClass().getName())
+	return type_string(typeof(value))
 
 static func _window_ime_inset() -> int:
 	if int(OS.get_version().split(".")[0]) < 11: return 0   # WindowInsets.Type is Android 11 (API 30) on
