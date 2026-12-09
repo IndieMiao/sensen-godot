@@ -154,6 +154,16 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   /** 签发会话的地方都调：这个网络从此算该账号登录过的网络。 */
   const trustNetwork = (userId: string, req: FastifyRequest) => deps.store.trustLoginNetwork(userId, networkHash(req), deps.now());
   /**
+   * SEN-C-613 (one device per account, the owner on SEN-C-609: 后登陆的会顶掉其他设备): a sign-in issues the account's one token
+   * (Store.authUser ends the others), so whatever the other devices still have open — online rooms, chat, voice — ends now
+   * instead of at the next recheck. Restoring a saved token on start is not a sign-in and never comes here.
+   */
+  const signIn = async (userId: string) => {
+    const session = await deps.store.authUser(userId, deps.now());
+    await deps.closeSessions?.(session.player.id);
+    return session;
+  };
+  /**
    * 扣一封验证信的额度（请求体里的收件邮箱 + 全局）。超限返回需等待的秒数，否则 null。
    * QA 域名不发信，不扣。
    */
@@ -205,7 +215,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
       const parsed = parseProfile({ display_name: nickname }, deps.now(), { blocklist });
       if (parsed.ok) { await deps.store.updateUserProfile(created.user.id, parsed.profile); created.user.display_name = parsed.profile.display_name; }
     }
-    const session = await deps.store.authUser(created.user.id, deps.now());
+    const session = await signIn(created.user.id);
     await trustNetwork(created.user.id, req);
     trackSignIn(created.user, 'email', true);
     // Over the mail limit the account still exists; the code can be asked for again later.
@@ -225,7 +235,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     if (await accountLimited(user, req, reply)) return;
     if (!user) { await burnPasswordCheck(body.password); return reply.code(401).send({ code: 'INVALID_CREDENTIALS', server_time: deps.now() }); }
     if (!await verifyPassword(body.password, user.password_hash)) return reply.code(401).send({ code: 'INVALID_CREDENTIALS', server_time: deps.now() });
-    const session = await deps.store.authUser(user.id, deps.now());
+    const session = await signIn(user.id);
     await trustNetwork(user.id, req);
     trackSignIn(user, 'email', false);
     return reply.send({ token: session.token, ...userView(user, session.player, deps.now()), server_time: deps.now() });
@@ -285,7 +295,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     const resolved = await resolveIdentityUser('google', identity.sub, identity.emailVerified ? identity.email : undefined, identity.givenName);
     if (resolved === 'closed') return reply.code(403).send({ code: 'SIGNUP_CLOSED', server_time: deps.now() });
     if (!resolved) return reply.code(409).send({ code: 'EMAIL_IN_USE', server_time: deps.now() });
-    const session = await deps.store.authUser(resolved.user.id, deps.now());
+    const session = await signIn(resolved.user.id);
     await trustNetwork(resolved.user.id, req);
     trackSignIn(resolved.user, 'google', resolved.created);
     return reply.code(resolved.created ? 201 : 200).send({ token: session.token, ...userView(resolved.user, session.player, deps.now()),
@@ -321,7 +331,7 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
         else log('[apple] authorization code exchange returned no refresh token');
       } catch (error) { log(`[apple] code exchange failed: ${(error as Error).message}`); }
     }
-    const session = await deps.store.authUser(user.id, deps.now());
+    const session = await signIn(user.id);
     await trustNetwork(user.id, req);
     trackSignIn(user, 'apple', created);
     return reply.code(created ? 201 : 200).send({ token: session.token, ...userView(user, session.player, deps.now()),
@@ -371,9 +381,8 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
     // A reset code proves mailbox ownership, which is the same proof verification asks for.
     if (!user.email_verified) await deps.store.markEmailVerified(user.id);
     await deps.store.revokeUserTokens(user.id);
-    const session = await deps.store.authUser(user.id, deps.now());
+    const session = await signIn(user.id);
     await trustNetwork(user.id, req);
-    await deps.closeSessions?.(session.player.id);
     // A successful reset signs the player in with a new session (C-205).
     trackSignIn(user, 'password_reset', false);
     return reply.send({ token: session.token, ...userView({ ...user, email_verified: true }, session.player, deps.now()), server_time: deps.now() });

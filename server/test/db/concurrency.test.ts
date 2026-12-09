@@ -5,7 +5,7 @@ import { PgStore } from '../../src/db/pg_store.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 import { assertResettable, ResetRefused } from '../../src/db/reset.js';
 import { loadBlueprint, plotFor } from '../../src/http/app.js';
-import { installKeyHmac, newInstallKey } from '../../src/http/auth.js';
+import { installKeyHmac, newInstallKey, tokenHash } from '../../src/http/auth.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { createInitialState } from '../../src/domain/state.js';
 import { at, SH } from '../domain/helpers.js';
@@ -199,6 +199,20 @@ describe.skipIf(!DSN)('PostgreSQL 单写者与幂等', () => {
     await Promise.all(Array.from({ length: 12 }, () => store.authAnonymous(hmac)));
     const r = await pool.query('SELECT count(*)::int AS n FROM tokens');
     expect(r.rows[0].n).toBeLessThanOrEqual(5);
+  });
+
+  // SEN-C-613: one device per account. Concurrent sign-ins wait on the account player's row, so exactly one token survives
+  // and it is one of the tokens handed out (the later sign-in wins).
+  it('并发的账号登录只留下一个有效 token，就是其中一次签发的', async () => {
+    const made = await store.createEmailUser('race@example.com', 'scrypt$x', 1);
+    if (made.kind !== 'created') throw new Error(made.kind);
+    await store.authUser(made.user.id, 1);
+    const sessions = await Promise.all(Array.from({ length: 8 }, () => store.authUser(made.user.id, 2)));
+    expect(new Set(sessions.map(s => s.player.id)).size).toBe(1);
+    const r = await pool.query('SELECT token_hash FROM tokens WHERE player_id = $1', [sessions[0].player.id]);
+    expect(r.rows).toHaveLength(1);
+    const alive = await Promise.all(sessions.map(s => store.playerByToken(tokenHash(s.token), 3)));
+    expect(alive.filter(Boolean)).toHaveLength(1);
   });
 });
 

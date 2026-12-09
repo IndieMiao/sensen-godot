@@ -89,7 +89,7 @@ export interface Store extends RealtimePersistence {
   setUserPassword(userId: string, passwordHash: string): Promise<void>;
   markEmailVerified(userId: string): Promise<void>;
   updateUserProfile(userId: string, profile: { display_name: string | null; gender: string | null; gender_custom: string | null; birth_date: string | null }): Promise<void>;
-  /** 找或建账号玩家并签发 token（同 authAnonymous 的上限与淘汰规则）。 */
+  /** 找或建账号玩家并签发 token；同时作废该账号其它全部 token（SEN-C-613：一个账号只在一台设备上登录）。 */
   authUser(userId: string, now: number): Promise<{ player: PlayerRow; token: string }>;
   /** 账号玩家的全部 token 撤销（改密、删号后用）。 */
   revokeUserTokens(userId: string): Promise<void>;
