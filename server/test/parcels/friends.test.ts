@@ -11,6 +11,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -20,7 +21,7 @@ import { MemoryStore } from '../../src/http/memory_store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
-import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, type ParcelOnlineConfig } from '../../src/parcels/online.js';
+import { DEFAULT_FARM_ROOM, loadParcelOnline, ONLINE_PATH, roomChannels, roomChatLog, type ParcelOnlineConfig } from '../../src/parcels/online.js';
 import { MemorySafetyStore, PgSafetyStore, SAFETY_PATHS, type SafetyStore } from '../../src/parcels/safety.js';
 import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv,
   scheduleFriendPurge, type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
@@ -385,6 +386,26 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
     expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: '0' })).toBe(false);
     expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: '1' })).toBe(true);
     for (const bad of ['on', 'true', 'yes', '2', ' 1', '1 ', '01']) expect(parcelFriendsFromEnv({ PARCEL_FRIENDS: bad })).toBeNull();
+  });
+
+  it('启动日志的 room_chat（SEN-C-654）：好友开关关着为 off；开着且房间表有频道为 on；房间不开或不是房间写入方为 off', () => {
+    const noChat: ParcelOnlineConfig = { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })) };
+    expect(roomChatLog(config, false, true)).toBe('off');
+    expect(roomChatLog(config, true, true)).toBe('on');
+    expect(roomChatLog(noChat, true, true)).toBe('off');
+    expect(roomChatLog({ ...noChat, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, true, true)).toBe('on');
+    expect(roomChatLog({ ...noChat, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, false, true)).toBe('off');
+    expect(roomChatLog(undefined, true, true)).toBe('off');
+    expect(roomChatLog(config, true, false)).toBe('off');
+    // 关着时房间表副本的频道全关，原房间表不动；开着时原样返回
+    const off = roomChannels({ ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, false);
+    expect(off.rooms.map(r => r.chat)).toEqual(config.rooms.map(() => false));
+    expect(off.farm?.chat).toBe(false);
+    expect(config.rooms.filter(r => r.chat).map(r => r.id).sort()).toEqual([PIER, POST].sort());
+    expect(roomChannels(config, true)).toBe(config);
+    // 正式服务端的启动日志那一行带着这一项（server/src/index.ts）
+    const listening = readFileSync(path.join(ROOT, 'server', 'src', 'index.ts'), 'utf8').split('\n').find(l => l.includes('farm-server listening'));
+    expect(listening).toContain("room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')}");
   });
 
   it('关着、房间都没开频道：6 个好友接口都是 404，进房不读好友表，不收 offensive_message；码头、驿站、拜访、表情、屏蔽和其它举报照常', async () => {

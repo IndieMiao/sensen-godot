@@ -40,7 +40,7 @@ import type { PlayerRow } from './store.js';
 import { registerParcelRoutes, type ParcelRouteDeps } from '../parcels/routes.js';
 import { partsBoughtOf } from '../parcels/wardrobe.js';
 import type { Analytics } from '../analytics/mixpanel.js';
-import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
+import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnline, roomChannels, type ParcelOnline, type ParcelOnlineConfig } from '../parcels/online.js';
 import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
 import { MemorySafetyStore, ParcelSafety, REPORT_REASONS, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
 import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parcels/chat_filter.js';
@@ -523,9 +523,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     // SEN-C-654: the room channels follow the friends switch too. Off, every room (the pier, the Travel Post, farm visits) is
     // treated as having no channel, whatever the room table says: joined does not carry chat: true, say answers CHAT_CLOSED
     // and the report reason offensive_message is refused (below). The chat terms routes stay. On, the room table decides.
-    const online: ParcelOnlineConfig = deps.parcelFriendsOn ? deps.parcelOnline : { ...deps.parcelOnline,
-      rooms: deps.parcelOnline.rooms.map(r => ({ ...r, chat: false })),
-      ...(deps.parcelOnline.farm ? { farm: { ...deps.parcelOnline.farm, chat: false } } : {}) };
+    const online = roomChannels(deps.parcelOnline, deps.parcelFriendsOn === true);
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
     parcelSafety = new ParcelSafety(deps.parcelSafety ?? new MemorySafetyStore(async id => seen.get(id) ?? null), deps.now);

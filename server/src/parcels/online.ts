@@ -149,6 +149,25 @@ export function parcelOnlineFromEnv(env: Record<string, string | undefined>): bo
   return raw === '' || raw === '1' ? true : raw === '0' ? false : null;
 }
 
+/**
+ * 房间公共频道跟好友开关 PARCEL_FRIENDS 走（SEN-C-654）：关着时房间表里码头、驿站、农场拜访的 `chat` 全当关（不改文件），
+ * 开着时原样返回。buildApp 把它的结果交给房间服务和农场拜访，启动日志的 room_chat 也按它算。
+ */
+export function roomChannels(config: ParcelOnlineConfig, friendsOn: boolean): ParcelOnlineConfig {
+  if (friendsOn) return config;
+  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), ...(config.farm ? { farm: { ...config.farm, chat: false } } : {}) };
+}
+
+/**
+ * 启动日志 farm-server listening 里的 room_chat（SEN-C-654）：房间开着（PARCEL_ONLINE、这个进程是房间写入方）、好友开关开着、
+ * 房间表里至少一处开了频道时为 on，否则 off。部署后看这一项就能确认房间聊天关着，不用登录进房。
+ */
+export function roomChatLog(config: ParcelOnlineConfig | undefined, friendsOn: boolean, realtime: boolean): 'on' | 'off' {
+  if (!config || !realtime) return 'off';
+  const c = roomChannels(config, friendsOn);
+  return c.rooms.some(r => r.chat) || c.farm?.chat === true ? 'on' : 'off';
+}
+
 /** 房间表 → P0 房间服务的 spec（驿站用 P0 室内据点的 role，码头是自己的 pier）。 */
 export const roomSpec = (r: ParcelRoom): OutpostSpec =>
   ({ id: r.id, role: (r.kind === 'post' ? 'post' : 'pier') as OutpostRole, capacity: r.capacity, bounds: r.bounds, seats: r.seats });
