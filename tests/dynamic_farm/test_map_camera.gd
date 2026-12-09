@@ -155,6 +155,21 @@ func _pinch() -> void:
 	for i in 600: c._step_fling(1.0 / 60.0)
 	check(c._zoom_vel == 0.0 and c.zoom <= c.MAX_ZOOM, "and it stops, within the zoom range")
 	c.queue_free()
+	# C-605: a trip frames both ends as far out as 12, under MIN_ZOOM; a pinch from there zooms in smoothly, never jumps
+	# to MIN_ZOOM, and does not zoom out further.
+	c = camera()
+	c.frame_center(-122.43, 37.77, 12.0)
+	check(c.zoom == 12.0, "a trip's framing may stand under MIN_ZOOM (12)")
+	c.change_zoom(0.1)
+	check(is_equal_approx(c.zoom, 12.1), "a pinch in from 12 goes on from there (%.2f)" % c.zoom)
+	c.change_zoom(-0.5)
+	check(is_equal_approx(c.zoom, 12.1), "and no further out than it stood")
+	c._zoom_vel = 2.0
+	c._step_fling(1.0 / 60.0)
+	check(c.zoom > 12.1 and c._zoom_vel > 0.0, "zoom inertia inwards from under MIN_ZOOM keeps going")
+	c.zoom = 14.0; c.change_zoom(-3.0)
+	check(c.zoom == c.MIN_ZOOM, "from inside the range a pinch still stops at MIN_ZOOM")
+	c.queue_free()
 
 func _tilt() -> void:
 	var c := camera()
