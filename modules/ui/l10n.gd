@@ -26,5 +26,13 @@ static func material_name(id: String) -> String:
 static func dish_name(id: String) -> String:
 	return text({"salad": "Vegetable salad", "tea": "Chamomile tea", "vegetable_soup": "Rock-salt vegetable soup"}.get(id, id.capitalize()))
 
+## A word or template one screen says its own way (SEN-C-655): the Journey table's `"<source>@<context>"` when it has one,
+## else `source` translated as any label would be. Short words such as `Buy`, `Coins` and `Cow` stay as they are on every
+## other screen: only callers naming the context read these entries, and a label never shows such a key.
+static func scoped(source: String, context: String) -> String:
+	var key := "%s@%s" % [source, context]
+	var translated := text(key)
+	return text(source) if translated == key else translated
+
 static func count_text(singular: String, plural: String, count: int) -> String:
 	return format_text(singular if count == 1 else plural, count)
