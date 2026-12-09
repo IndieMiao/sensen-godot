@@ -45,6 +45,9 @@ const FarmArt = preload("res://modules/farm/farm_art.gd")
 ## y 600), so a tween's last sub-0.006 px step leaves get_global_rect() one frame behind, for good. Far below the
 ## 24 px slide (UiMotion.BAR_HIDE_Y) the assertion has to catch.
 const BAR_REST_TOLERANCE_PX := 0.1
+## C-606: the drawn right hand never moves faster than this (m/s, in the rig's space): the run swings it up to about 4,
+## a crossfade from one clip to the next up to about 3; a cut moves it 0.15 to 0.35 m in a frame (tens of m/s headless).
+const HAND_SPEED_MAX := 8.0
 var checks := 0
 var failures := 0
 var raw: Dictionary
@@ -248,15 +251,21 @@ func _open(store: RefCounted = null, farm: Dictionary = {}, net_store := false) 
 
 ## Presses the key on `cell` and waits for the press to finish (walk, labour clip, result).
 ## Returns what was seen: {clips, moved, early}: the rig's animations while busy, the distance
-## from the start, and whether the farm changed while the labour clip was still playing.
+## from the start, and whether the farm changed while the labour clip was still playing. C-606: also {speed, spin}: the
+## fastest the drawn right hand moved (m/s, in the rig's space) and the most the figure turned in a frame beyond its
+## turn speed (degrees; 0 when it never turned faster).
 func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	farming.pick(cell)
 	await process_frame
 	await process_frame
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false,
+		"speed": 0.0, "spin": 0.0}
 	var start: Vector3 = scene._walk.position
 	var version: int = farming.farm_version
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
+	var hand := _hand_mark()
+	var last_hand: Vector3 = scene._rig.to_local(hand.global_position)
+	var last_yaw: float = scene._rig.global_rotation.y
 	farming._key.pressed_down.emit()
 	var deadline := Time.get_ticks_msec() + 30000
 	# C-236: a yard obstacle takes its hits with the key held (busy only while walking and while the clear is out).
@@ -268,7 +277,16 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		if farming.swinging: seen.verbs[farming._key.verb] = true
 		seen.trace.append(_key_look(farming))
+		var dt: float = scene.get_process_delta_time()   # the frame's: what the scene turns and the clips play by
 		await process_frame
+		var at: Vector3 = scene._rig.to_local(hand.global_position)
+		var yaw: float = scene._rig.global_rotation.y
+		if dt > 0.0:
+			seen.speed = maxf(seen.speed, at.distance_to(last_hand) / dt)
+			# How much more the figure turned than the scene's turn speed allows in that frame (dt as it clamps it).
+			seen.spin = maxf(seen.spin, rad_to_deg(absf(angle_difference(last_yaw, yaw)) - scene.TURN_SPEED * minf(dt, 0.1)))
+		last_hand = at
+		last_yaw = yaw
 	_check(not farming.busy and not farming.swinging, "a press finishes")
 	farming._key.released.emit()
 	await process_frame
@@ -283,6 +301,25 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		await process_frame
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
+
+## C-606: the rig's right wrist as drawn (after the skeleton's modifiers, which its own bone poses leave out).
+func _hand_mark() -> Node3D:
+	var mark := scene._rig.get_node_or_null("HandMark") as Node3D
+	if mark != null: return mark
+	var attach := BoneAttachment3D.new()
+	attach.name = "HandMark"
+	attach.bone_name = "Wrist_R"
+	attach.use_external_skeleton = true
+	attach.external_skeleton = NodePath("../Skeleton3D")
+	scene._rig.add_child(attach)
+	return attach
+
+## C-606: headless the rig is never on screen and RigActivity stops its clips (SLEEP); kept playing, as on screen.
+func _wake_rig() -> void:
+	for child in scene._rig.get_children():
+		if child.has_method("apply_level"):
+			child.set_process(false)
+			child.apply_level(0)
 
 ## C-246: what the key shows this frame: [verb, state, badge path] (the badge's file, "" for none).
 func _key_look(farming: Node) -> Array:
@@ -1397,6 +1434,7 @@ func _watering_loop() -> void:
 	await process_frame
 	shift[0] += 10 * 60000
 	farming = await _open(store)
+	_wake_rig()
 	_check(farming.last_gains.is_empty(), "the grant comes once")
 	_check(farming._crop_art.counts().soil == {"dry": 4, "wet": 0} and farming._crop_art.counts().stages == [0, 4, 0, 0, 0, 0, 0],
 		"ten minutes on, the four dry carrots are still at sowing: %s" % [farming._crop_art.counts()])
@@ -1425,12 +1463,15 @@ func _watering_loop() -> void:
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == energy - 2 and "−2 Energy" in _floats(farming),
 		"Fill: beside the well, a full pail of 3, 2 Energy")
 	_check(seen.clips.has("pail/draw") and seen.pail, "Fill plays C-153's draw with the pail in hand")
+	_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0,
+		"C-606: walking up and drawing, no clip cuts in and the figure turns, never snaps round (hand %.2f m/s, turned %.1f° over)" % [seen.speed, seen.spin])
 	var settle := Time.get_ticks_msec() + 5000   # the labour clip runs on frame time, the press on the clock
 	while scene._labour_left > 0.0 and Time.get_ticks_msec() < settle: await process_frame
 	await process_frame
 	var hand: Node3D = scene._rig.get_node_or_null("BucketGesture")
-	_check(hand != null and not hand.visible and (hand.get_node("Hand") as BoneAttachment3D).get_skeleton() == scene._rig.skeleton,
-		"the pail hangs from the rig's right wrist, put away once the action ends")
+	_check(hand != null and hand.visible and scene._carrying and scene._clip == "pail/carry"
+		and (hand.get_node("Hand") as BoneAttachment3D).get_skeleton() == scene._rig.skeleton,
+		"C-606: the pail hangs from the rig's right wrist and stays in hand once filled, the player in its carry pose (%s)" % scene._clip)
 	var player := scene._rig.get_node("AnimationPlayer") as AnimationPlayer
 	var resolved := true
 	for motion in ["pail/draw", "pail/pour"]:
@@ -1450,6 +1491,17 @@ func _watering_loop() -> void:
 		seen = await _press(farming, cells[i])
 		_check(_beside([cells[i]]) and seen.clips.has("pail/pour") and seen.pail and farming.farm.pail_water == 2 - i,
 			"watering carrot %d: the pail's pour, the pail at %d" % [i + 1, 2 - i])
+		_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0 and not seen.clips.has("idle"),
+			"C-606: carrot %d: no cut, no snap, the pail kept in hand from the last cell (hand %.2f m/s, turned %.1f° over, %s)"
+			% [i + 1, seen.speed, seen.spin, seen.clips.keys()])
+		var poured := Time.get_ticks_msec() + 5000
+		while scene._labour_left > 0.0 and Time.get_ticks_msec() < poured: await process_frame
+		await process_frame
+		if i < 2:
+			_check(hand.visible and scene._carrying and scene._clip == "pail/carry", "C-606: water left: the pail stays in hand (%s)" % scene._clip)
+	await create_timer(scene.PAIL_SHOW_S + 0.2).timeout
+	_check(not hand.visible and not scene._carrying and scene._clip == "idle" and (hand.get_node("Hand/Grip") as Node3D).scale == Vector3.ONE,
+		"C-606: the Water that empties the pail puts it away, the player idle again (%s)" % scene._clip)
 	_check(farming.energy_value() == energy - 2, "watering costs no Energy")
 	_check(farming._crop_art.counts().soil == {"dry": 1, "wet": 3}, "three wet cells, one still dry: %s" % [farming._crop_art.counts()])
 	_check(await _key(farming, cells[3]) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE], "the fourth: the pail is empty")

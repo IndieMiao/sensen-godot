@@ -1,6 +1,9 @@
 class_name AvatarRig
 extends Node3D
 
+const PoseFade = preload("res://modules/avatar/assembly/pose_fade.gd")
+const BoneHold = preload("res://modules/avatar/assembly/bone_hold.gd")
+
 signal config_applied(config: AvatarConfig)
 signal slot_applied(slot: StringName, part_id: String)
 signal part_load_failed(slot: StringName, part_id: String, err: int)
@@ -30,15 +33,42 @@ func _ready() -> void:
 	if skeleton == null:
 		skeleton = _find_skeleton(self)
 
-func play_motion(id: String) -> void:
+## `blend` (s, SEN-C-606): what is drawn eases from the pose drawn now to the new clip over that time (PoseFade) instead
+## of jumping to its first frame; 0 cuts as before.
+func play_motion(id: String, blend := 0.0) -> void:
 	var player := get_node_or_null("AnimationPlayer") as AnimationPlayer
 	if player == null or not player.has_animation(id): return
 	if player.current_animation == id and player.is_playing(): return
+	if blend > 0.0: _fade(blend)
 	# Locomotion clips omit tracks written by full-body labour clips.
 	player.stop()
 	if skeleton: skeleton.reset_bone_poses()
 	player.play(id)
 	player.advance(0)
+
+## SEN-C-606: holds the named bones in these local rotations over any clip ({} lets go), easing in or out over `blend` s.
+func hold_bones(rotations: Dictionary, blend := 0.0) -> void:
+	if skeleton == null: return
+	var hold := skeleton.get_node_or_null("BoneHold") as BoneHold
+	if hold == null:
+		if rotations.is_empty(): return
+		hold = BoneHold.new()
+		hold.name = "BoneHold"
+		skeleton.add_child(hold)
+		var fade := skeleton.get_node_or_null("PoseFade")
+		if fade != null: skeleton.move_child(hold, fade.get_index())   # held first, the fade over it
+	if rotations.is_empty() and not hold.holding(): return
+	if blend > 0.0: _fade(blend)
+	hold.hold(rotations)
+
+func _fade(seconds: float) -> void:
+	if skeleton == null: return
+	var fade := skeleton.get_node_or_null("PoseFade") as PoseFade
+	if fade == null:
+		fade = PoseFade.new()
+		fade.name = "PoseFade"
+		skeleton.add_child(fade)
+	fade.fade(seconds)
 
 func setup(p_loader: PartLoader) -> void:
 	loader = p_loader
