@@ -135,6 +135,8 @@ func _build_field() -> void:
 	for s in [&"normal", &"focus", &"read_only"]: field.add_theme_stylebox_override(s, _field_style)
 	field.focus_entered.connect(_restyle_field)
 	field.focus_exited.connect(_restyle_field)
+	field.focus_entered.connect(forget_ime)   # SEN-C-582: a fresh read of the keyboard as it comes up / goes down
+	field.focus_exited.connect(forget_ime)
 	field.text_changed.connect(func(_t): _refresh_send())
 	field.text_submitted.connect(func(_t): _send())
 	row.add_child(field)
@@ -215,15 +217,31 @@ static func sync_ime(f: LineEdit) -> void:
 ## the same run it stayed 0 with the keyboard up, till the app was started again. Reading 0, the window's own keyboard
 ## inset is read instead through Godot's AndroidRuntime: the decor view's root insets, less its bottom padding (the
 ## system bars Godot already keeps clear, as Godot.kt counts it), at most every IME_READ_MS.
+## SEN-C-582 (V-2061 ②): the window's figure is kept only while Godot reads 0 (a positive figure from Godot drops it), and
+## a field taking or losing the focus reads it afresh (forget_ime), so the bar does not wait out the last read's
+## IME_READ_MS to stand on a keyboard coming up or to come down with the field's focus. Callers read only while their
+## field has the focus (V-2061 ①: the room drawer too), so nothing goes through JNI while no one types.
+## Why Godot reads 0 (Godot 4.7.2's godot-lib, from its bytecode): GodotLib.setVirtualKeyboardHeight is called only from
+## the WindowInsetsAnimationCompat callback Godot.onInitRenderView sets once on the activity's decor view (onProgress,
+## start/end bottoms less the decor's bottom padding); nothing else in the engine sets it on Android 11+. A process where
+## it stays 0 with the keyboard up therefore either has no IME animation dispatched to that decor view, or that callback
+## is no longer the decor view's. The first fallback read logs `CHAT_IME_DIAG` (ime_report) to tell which on a device.
 const IME_READ_MS := 200
 ## Tests: () -> int, in place of the window's inset.
 static var ime_inset := Callable()
+## Tests: () -> int, in place of Godot's own figure (DisplayServer.virtual_keyboard_get_height).
+static var godot_px := Callable()
 static var _ime_read_ms := -100000
 static var _ime_px := 0
+static var _ime_reported := false
 
 static func keyboard_px() -> int:
-	var px := DisplayServer.virtual_keyboard_get_height() if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD) else 0
-	if px > 0: return px
+	var px := 0
+	if godot_px.is_valid(): px = int(godot_px.call())
+	elif DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): px = DisplayServer.virtual_keyboard_get_height()
+	if px > 0:
+		_ime_px = 0   # Godot has it again: no old window figure kept for when it reads 0 next
+		return px
 	if not ime_inset.is_valid() and not Engine.has_singleton("AndroidRuntime"): return 0
 	var now := Time.get_ticks_msec()
 	if now - _ime_read_ms >= IME_READ_MS:
@@ -232,7 +250,43 @@ static func keyboard_px() -> int:
 		_ime_px = maxi(0, int(ime_inset.call()) if ime_inset.is_valid() else _window_ime_inset())
 		# for logcat (V-2055): Godot said 0, the window said otherwise
 		if _ime_px != was: print("CHAT_IME godot=0 window=%d" % _ime_px)
+		if _ime_px > 0 and not _ime_reported and not ime_inset.is_valid():
+			_ime_reported = true
+			print("CHAT_IME_DIAG " + ime_report())
 	return _ime_px
+
+## A field took or lost the focus: the next read is a fresh one.
+static func forget_ime() -> void:
+	_ime_read_ms = -100000
+
+## SEN-C-582: for logcat, once a run (the first time the window has a keyboard Godot does not): the decor view's
+## WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds
+## Godot's `Godot$onInitRenderView$2`), the activity and decor view, and the decor's bottom padding. Godot's callback
+## there: the system sent no animation; another or none: Godot's was replaced. A field that cannot be read shows `?`.
+static func ime_report() -> String:
+	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
+	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
+	var window = activity.getWindow() if activity != null else null
+	var decor = window.getDecorView() if window != null else null
+	if decor == null: return "no-decor"
+	var out := "activity=%s decor=%s pad=%s" % [str(activity.hashCode()), str(decor.hashCode()), str(decor.getPaddingBottom())]
+	var view = decor.getClass()
+	while view != null and str(view.getName()) != "android.view.View": view = view.getSuperclass()
+	var info = _field_of(view, "mListenerInfo", decor)
+	if info == null: return out + " callback=?"
+	var cb = _field_of(info.getClass(), "mWindowInsetsAnimationCallback", info)
+	if cb == null: return out + " callback=none"
+	out += " callback=" + str(cb.getClass().getName())
+	var inner = _field_of(cb.getClass(), "mCompat", cb)   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
+	return out + ("/" + str(inner.getClass().getName()) if inner != null else "")
+
+## `of`'s field `field` (declared on `cls`, private too), or null.
+static func _field_of(cls, field: String, of):
+	if cls == null or of == null: return null
+	var f = cls.getDeclaredField(field)
+	if f == null: return null
+	f.setAccessible(true)
+	return f.get(of)
 
 static func _window_ime_inset() -> int:
 	if int(OS.get_version().split(".")[0]) < 11: return 0   # WindowInsets.Type is Android 11 (API 30) on
@@ -468,7 +522,7 @@ func _process(_dt: float) -> void:
 
 ## With the keyboard up (and the field focused) the drawer stands on it and reaches up to the chat's top_limit.
 func _fit_keyboard() -> void:
-	var kb := keyboard_height()
+	var kb := keyboard_height() if field.has_focus() else 0.0   # SEN-C-582 (V-2061 ①): read only while typed in
 	var view_h := get_viewport_rect().size.y
 	var base := float(chat.get("safe_bottom"))
 	if kb > 0.0 and field.has_focus():
