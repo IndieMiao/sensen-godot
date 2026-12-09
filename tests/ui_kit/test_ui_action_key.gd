@@ -111,6 +111,28 @@ func test_hiding_the_key_mid_hold_releases_it() -> void:
 	assert_bool(k.is_held()).is_false()
 	assert_int(ups[0]).is_equal(1)
 
+## C-604: Space / E as a finger: down presses (held, drawn pressed), up lets go; a finger on it is not let go by a key-up,
+## a hidden key takes no key.
+func test_a_keyboard_key_presses_and_lets_go_as_a_finger() -> void:
+	var k := _host(UiSceneAction.new()) as UiSceneAction
+	var log := []
+	k.pressed_down.connect(func(): log.append("down"))
+	k.released.connect(func(): log.append("up"))
+	k.key_press(true)
+	assert_bool(k.is_held()).is_true()
+	assert_int(k.drawn_state()).is_equal(S.PRESSED)
+	k.key_press(true)
+	k.key_press(false)
+	assert_array(log).contains_exactly(["down", "up"])
+	k._gui_input(_mouse(Vector2(44, 44), true))
+	k.key_press(false)
+	assert_bool(k.is_held()).is_true()
+	k._gui_input(_mouse(Vector2(44, 44), false))
+	k.visible = false
+	k.key_press(true)
+	assert_bool(k.is_held()).is_false()
+	assert_array(log).contains_exactly(["down", "up", "down", "up"])
+
 func test_states_and_their_ink() -> void:
 	var k := _host(UiSceneAction.new()) as UiSceneAction
 	k.verb = "Sow ×1"

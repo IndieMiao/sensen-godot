@@ -165,12 +165,31 @@ func _press_second(farming: Node, cell: Vector2i) -> void:
 	farming._second.pressed.emit()
 	await _settle(farming)
 
+## C-608: the grip tools seen in the hand during the last _settle (a press's walk and labour clip).
+var tools_seen := {}
+
 func _settle(farming: Node) -> void:
+	tools_seen = {}
 	await process_frame
 	var deadline := Time.get_ticks_msec() + 30000
-	while farming.busy and Time.get_ticks_msec() < deadline: await process_frame
+	while farming.busy and Time.get_ticks_msec() < deadline:
+		for tool in _held_tools(): tools_seen[tool] = true
+		await process_frame
 	_check(not farming.busy, "a press finishes")
 	for _i in 3: await process_frame
+
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+func _held_tools() -> Array:
+	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
+	if grip == null: return []
+	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+
+## C-608: once the labour clip is over (the player free again), whether every grip tool is put away.
+func _tools_away() -> bool:
+	var deadline := Time.get_ticks_msec() + 5000
+	while scene.labour_left() > 0.0 and Time.get_ticks_msec() < deadline: await process_frame
+	await process_frame
+	return scene.labour_left() == 0.0 and _held_tools().is_empty()
 
 func _card(farming: Node) -> Control:
 	return farming._ui.find_child("FlattenCard", true, false) as Control
@@ -251,6 +270,8 @@ func _scene() -> void:
 	# An empty cell flattens on the capsule's press: walk up, the hoe's clip, the soil gone, nothing spent.
 	await _press_second(farming, empty)
 	_check(_card(farming) == null, "empty soil asks nothing")
+	_check(tools_seen.keys() == ["Hoe"], "C-608: flattening holds the hoe (%s)" % [tools_seen])
+	_check(await _tools_away(), "C-608: the flatten clip done, the hoe is put away (%s)" % [_held_tools()])
 	_check(not ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy, "flattened, no Energy spent or given back")
 	_check(farming._crop_art.counts().soil.dry + farming._crop_art.counts().soil.wet == 2, "its soil block is gone (2 left)")
 	_check(await _key(farming, empty) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "",
@@ -286,6 +307,7 @@ func _scene() -> void:
 	await _settle(farming)
 	_check(not farming.farm.crops.has(ParcelFarm.key(dry)) and not ParcelFarm.key(dry) in farming.farm.tilled,
 		"Flatten: the dry carrot and its soil are gone")
+	_check(tools_seen.keys() == ["Hoe"], "C-608: flattening a sown cell holds the hoe too (%s)" % [tools_seen])
 	_check(int(farming.farm.bag.get("seed_carrot", 0)) == seeds and not farming.farm.bag.has("crop_carrot") and farming.energy_value() == energy,
 		"no seed back, nothing harvested, no Energy")
 	_check(farming._crop_art.counts().stages[1] == 0, "the seedling is no longer drawn")
@@ -300,6 +322,7 @@ func _scene() -> void:
 	# Tilled again (2 Energy): the main key sows there, the capsule offers Flatten again.
 	await _press(farming, empty)
 	_check(ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy - 2, "the flattened ground tills again for 2 Energy")
+	_check(tools_seen.keys() == ["Hoe"] and await _tools_away(), "C-608: tilling holds the hoe, put away after (%s)" % [tools_seen])
 	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "Flatten",
 		"tilled again: Sow, Flatten beside it")
 	# Held (a placement): no capsule.

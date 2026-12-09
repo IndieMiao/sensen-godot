@@ -3,10 +3,12 @@ extends SceneTree
 ## P0 runtime, with Jasmine (Market) and Scott (Carpenter). Headless, on the local stand-in for the parcel save: the
 ## cast and prompts, a tap walks to the keeper and opens her greeting, a sale and the coop blueprint go through the
 ## save, the Request Board opens its drawer (C-191), the door returns to the map (AppRouter pops the room), and no P0
-## runtime, session or online room starts.
+## runtime, session or online room starts. C-604: D walks the player and its release stops them; Enter with no room
+## joined opens nothing; with a greeting open W walks no one; Esc closes the board as Android Back.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const T0 := 1795392000000
 const DIR := "user://test_parcel_outpost"
@@ -24,6 +26,9 @@ class Router extends Node:
 		var top: Node = stack.pop_back()
 		if top.get_parent(): top.get_parent().remove_child(top)
 		top.queue_free()
+	## C-604: Esc is Android Back: the top room closes a layer first (AppRouter.handle_back).
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_WM_GO_BACK_REQUEST and top_instance() != null: top_instance().is_back_navigation_locked()
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -66,6 +71,19 @@ func _run() -> void:
 	_check(names == ["Jasmine", "Scott"], "the two names ride over their heads (%s)" % [names])
 	_check(hud.find_child("Icon_exit", true, false) != null or hud.find_child("Strip_exit", true, false) != null, "the door has its Map prompt")
 	_check(room._marker("exit", {}).name == "Map", "the door leads to the Map")
+	# C-604: the keyboard.
+	var from: Vector3 = room.actor.position
+	Keys.push(root, KEY_D, true)
+	for i in 12: await process_frame
+	Keys.push(root, KEY_D, false)
+	var walked: float = room.actor.position.distance_to(from)
+	await process_frame
+	from = room.actor.position
+	for i in 3: await process_frame
+	_check(walked > 0.2 and room.actor.position.distance_to(from) < 0.01, "D walks the player (%.2f m) and its release stops them" % walked)
+	Keys.tap(root, KEY_ENTER)
+	await process_frame
+	_check(room.safety == null and not is_instance_valid(room.town), "Enter with no room joined opens nothing")
 	# A tap on Jasmine: the player walks to the counter and her greeting opens.
 	var at: Vector2 = room.cam.unproject_position(room.anchor("npc_keeper").global_position + Vector3(0, 1.0, 0))
 	_check(room.tap_scene(at), "a tap on Jasmine is taken")
@@ -78,6 +96,11 @@ func _run() -> void:
 		_check(room.town.card.title == "Market · Jasmine" and room.town.keys.has("trade"), "her greeting has Trade")
 		_check(not room.tap_scene(room.cam.unproject_position(room.anchor("npc_sam").global_position)), "taps wait while she talks")
 		_check(tags.all(func(t): return not t.visible), "the prompts step aside under the greeting")
+		from = room.actor.position
+		Keys.push(root, KEY_W, true)
+		for i in 6: await process_frame
+		Keys.push(root, KEY_W, false)
+		_check(room.actor.position.distance_to(from) < 0.01, "with her greeting open W walks no one")
 		var sold: Dictionary = await room.town.sell("crop_carrot", 1)
 		_check(sold.get("ok", false) and store.read().farm.coins == 12 and store.read().farm.sales == 1, "a sale goes through the parcel save")
 		room.is_back_navigation_locked()   # Back closes the greeting, not the room
@@ -107,9 +130,9 @@ func _run() -> void:
 		while room.town.busy and Time.get_ticks_msec() < deadline: await process_frame
 		_check(room.town.card == null and room.town.board != null and room.town.board.cards.size() == 2,
 			"the board drawer lists its two requests, no greeting")
-		room.is_back_navigation_locked()
+		Keys.tap(root, KEY_ESCAPE)
 		await process_frame
-		_check(not is_instance_valid(room.town) and room.is_inside_tree(), "Back closes the board; the room stays")
+		_check(not is_instance_valid(room.town) and room.is_inside_tree() and router.pops == 0, "Back (Esc) closes the board; the room stays")
 	_check(_no_p0_runtime(), "no P0 runtime, session or online room was started")
 	# The door: walking out pops the room.
 	var left := [false]

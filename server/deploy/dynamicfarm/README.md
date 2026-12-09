@@ -152,7 +152,7 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 
 ## 删除游客号
 
-所有者在 Q-265 选了删除所有游客号和它们的地块、进度（C-146）。游客号是 `players` 里没有账号（`user_id` 为空）、`install_key_hmac` 是安装密钥 HMAC（64 位十六进制）的行；邮箱账号、邀请账号和预置农场的系统玩家都不会被选中。一并删除的是这些玩家的登录令牌、Journey 农场（含建农场记录、命令记录、访客快照）、联机座位、地块和地块存档、收回地块的存档，以及涉及他们的房间屏蔽和举报（C-330；房间只认账号，正式服上应为 0 条）、拜访开关（C-390）、好友四张表（SEN-C-522；好友只认账号，应为 0 条，备份格式 `sensen-guest-backup/4`）、聊天禁言（C-521；游客不能聊天，应为 0 条，备份格式 `sensen-guest-backup/5`）、聊天条款同意记录（C-526；只有账号能同意，应为 0 条，备份格式 `sensen-guest-backup/6`）和私聊三张表（SEN-C-523；私聊只在账号好友之间，应为 0 条，备份格式升到 `sensen-guest-backup/7`）。C-330 之前做的备份（格式 `sensen-guest-backup/1`）照常能核对、删除和恢复，缺的两张表按空处理。库里出现别的表引用这些表时，工具拒绝运行。
+所有者在 Q-265 选了删除所有游客号和它们的地块、进度（C-146）。游客号是 `players` 里没有账号（`user_id` 为空）、`install_key_hmac` 是安装密钥 HMAC（64 位十六进制）的行；邮箱账号、邀请账号和预置农场的系统玩家都不会被选中。一并删除的是这些玩家的登录令牌、Journey 农场（含建农场记录、命令记录、访客快照）、联机座位、地块和地块存档、收回地块的存档，以及涉及他们的房间屏蔽和举报（C-330；房间只认账号，正式服上应为 0 条）、拜访开关（C-390）、好友四张表（SEN-C-522；好友只认账号，应为 0 条，备份格式 `sensen-guest-backup/4`）、聊天禁言（C-521；游客不能聊天，应为 0 条，备份格式 `sensen-guest-backup/5`）、聊天条款同意记录（C-526；只有账号能同意，应为 0 条，备份格式 `sensen-guest-backup/6`）、私聊三张表（SEN-C-523；私聊只在账号好友之间，应为 0 条，备份格式 `sensen-guest-backup/7`）和禁语音、年龄答案两张表（SEN-C-541；语音只认账号，应为 0 条，备份格式升到 `sensen-guest-backup/8`）。C-330 之前做的备份（格式 `sensen-guest-backup/1`）照常能核对、删除和恢复，缺的两张表按空处理。库里出现别的表引用这些表时，工具拒绝运行。
 
 | 步骤 | 命令（在主机部署目录） |
 |---|---|
@@ -235,6 +235,25 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 - `ops.sh voice-check`：用当前镜像起一个一次性 app 容器，拿这五项调一次 US-voice 的管理接口列房间，核对内网连通和密钥。只读，不重启 app。
 - 放好这五项不用重启 app；语音开关没开，服务端不发语音凭证。
 - 测试服（上海隔离测试服 SEN-C-38，部署目录 `/opt/sensen-journey-test`）和 US-voice 没有内网，经 HTTPS 连测试域名上的管理接口，`DF_LIVEKIT_ADMIN_URL` 是 `https://df-voice-dev.prismoworks.com`，US-voice 的 Caddy 只对测试服的公网出口放行。放密钥、连通核对和回滚见 [server/deploy/voice/README.md](../voice/README.md)“测试服接语音”（SEN-C-558）。
+
+### 好友组队语音（SEN-C-541）
+
+服务端代码已在镜像里，开关是 `DF_VOICE`（`1` 开；不写、空、`0` 为关）。**正式服现在不开**：`ops.sh check` 照旧拒绝 `.env` 里的 `DF_VOICE`，开语音要所有者另行批准、真机测试通过后改 `ops.sh`。关着时 `/v1/parcels/voice/*` 一律回 503 `VOICE_UNAVAILABLE`，举报理由 `offensive_voice` 回 400，客户端不显示入口；Journey 的 `/v1/online/voice` 仍按 SEN-C-536 钉空，和这里无关。开着时还要 `PARCEL_FRIENDS=1` 和房间（`PARCEL_ONLINE` 不为 0），否则 app 拒绝启动。
+
+- 选填（不写用默认值）：`DF_VOICE_TEAM_MAX`（每队人数，2–8，默认 8，LOCK-30）、`DF_VOICE_MAX_TOTAL`（全局语音席位，默认 32，满了回 `VOICE_BUSY`，流量费因此封顶）、`DF_VOICE_AGE_GATE`（年龄门，默认 1；开着时没在年龄页答“满 14 岁”的拿不到语音证）、`DF_VOICE_AUTO_BAN_REPORTERS`（自动禁语音人数，默认 3，0 为不自动）。启动日志最后的 `df_voice=` 显示 `命名空间/每队人数/全局席位/age_gate=…/auto_ban=…`，关着时是 `off`。
+- 队伍只在内存里，app 重启后队伍没了，大家的语音也会断，客户端重新组队。邀请 60 秒有效，每人每分钟最多邀请 10 次、同一个人 60 秒内一次；社交连接断开后队里的位置保留 3 分钟（这几个数在 `VOICE_TEAM_DEFAULTS`，`server/src/parcels/voice_team.ts`）。
+- 规则（所有者 Q-871 结案前按 C-534 第 5.3 节推荐）：只能邀请队长自己的好友，队员之间不要求互为好友；屏蔽队友时，屏蔽的人是队长就把对方移出，不是就自己退出；举报队友可选 `offensive_voice`，不录音、没有原文，`reports export` 里 `place` 是 `df-voice:<队伍编号>`、`layer` 是举报时对方在队里待了多少秒。
+- 年龄答案在 `parcel_age_answers`（每人一行，只记过或没过，不记出生年份；答过“没过”的改不成“过”）；禁语音在 `parcel_voice_bans`。两张表启动时自动建，只加表；删号随账号一起删除，删游客工具（备份格式 `sensen-guest-backup/8`）一并备份和删除。到期的禁语音行留到举报保留期过了再删。
+
+| 用途 | 命令（在主机部署目录） |
+|---|---|
+| 禁语音 | `./ops.sh voice ban <玩家或账号编号> <小时数> <原因…> --by <操作人缩写>`（1–8760 小时；已在禁语音中的改成这次的时长和原因） |
+| 解除 | `./ops.sh voice unban <玩家或账号编号>` |
+| 列出（每行一条 JSON） | `ssh <主机> '/opt/dynamicfarm/ops.sh voice list [--all]' > <受控目录>/voice-bans.jsonl` |
+
+- 禁语音直接写库：服务端发证、邀请、进队都查这张表，不用重启。被禁语音的人还在队里时能听不能说（SEN-C-638，设计稿“能听不能说”）：已发的语音证在下一次心跳（5 秒一次）时收回，重新拿到的是只收听的证（不能发麦克风，回包 `can_speak: false`）；邀请、进队回 `VOICE_BANNED`。禁语音到期或 `unban` 后，下一次心跳同样换证，恢复能说。禁语音不挡文字聊天，文字禁言也不挡语音。
+- 自动禁语音：24 小时内有 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，自动禁语音 24 小时（`created_by` 是 `auto`），马上换成只收听的证；已有更长的不缩短。队伍举报里选 `Offensive chat`（`offensive_message`）的照原理由记下，不计入自动禁语音（SEN-C-638）；和别处的 `offensive_message` 一样算进文字聊天的自动禁言。`harassment` 同时也算进自动禁言。`unban` 可以提前解除。
+- 列表含账号编号和昵称，同举报导出，只能重定向到受控存储，按上面“导出文件的删除规则”删。
 
 ## 冒烟
 

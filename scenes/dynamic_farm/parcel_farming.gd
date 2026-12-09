@@ -2696,6 +2696,25 @@ func close_phone() -> bool:
 
 func phone_open() -> bool: return phone != null
 
+# ---------------------------------------------------------------- C-604: the keyboard (PlayKeys), as taps on the controls
+## Space / E: the main key pressed and let go as a finger does (hidden, it takes no press).
+func key_press(down: bool) -> void:
+	if _key != null: _key.key_press(down)
+
+## 1–5: the quick bar's tile `index` from the left (the Seeds end, then the slots), as tapped.
+func key_slot(index: int) -> void:
+	if _bar != null: _bar.key_tile(index)
+
+## B: the Bag end as tapped (the bar slides away under the bag): again, the bag closes.
+func key_bag() -> void:
+	if close_bag(): return
+	if _bar != null and _bar.is_visible_in_tree(): _bar.end_button().pressed.emit()
+
+## Tab: the phone button as tapped; again, the phone closes.
+func key_phone() -> void:
+	if close_phone(): return
+	if phone_button != null and phone_button.is_visible_in_tree(): open_phone()
+
 ## C-L5: right 14, its bottom 8 above the phone button; on a short screen it may cover the top bar (under its scrim),
 ## never past the safe top.
 func _place_phone() -> void:

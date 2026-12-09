@@ -146,16 +146,25 @@ static func _text(name_: String, text: String, style: StringName, color: Color) 
 	return l
 
 ## SettingRow's Group: the rows in one card, radius 16, 1 apart on the border colour, the rows' corners clipped to it.
+## The card is the kit's white card with its 1 stroke on the border colour (as the other pages' cards, e.g. the
+## kitchen's upgrades); the rows sit in an inner clip 1 in, radius 15, so they end where the stroke begins. SEN-C-630:
+## the rows used to be clipped to the card's outer curve, which painted them over the stroke at all four corners.
 static func group(rows: Array) -> PanelContainer:
 	var card := PanelContainer.new()
 	card.name = "Group"
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
-	card.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_BORDER, _GROUP_RADIUS).with_margins(
+	card.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, _GROUP_RADIUS,
+		UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT).with_margins(
 		UiTokens.STROKE_DEFAULT, UiTokens.STROKE_DEFAULT, UiTokens.STROKE_DEFAULT, UiTokens.STROKE_DEFAULT))
+	var clip := PanelContainer.new()
+	clip.name = "Clip"
+	clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	clip.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_BORDER, _GROUP_RADIUS - UiTokens.STROKE_DEFAULT))
+	card.add_child(clip)
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_theme_constant_override(&"separation", _GROUP_GAP)
-	card.add_child(col)
+	clip.add_child(col)
 	for r in rows: col.add_child(r)
 	return card

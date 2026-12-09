@@ -25,12 +25,15 @@ import { RecentChat, roomChatKey, type AutoMuteConfig, type ChatMuteStore, type 
 
 /**
  * 举报理由：P0 q(315) 的列表去掉语音一项，`Offensive name or bio` 改成 `Offensive name`（C-327#33 定稿）；
- * C-521 加 `Offensive message`（聊天内容，附原文）。
+ * C-521 加 `Offensive message`（聊天内容，附原文）；SEN-C-541 加 `Offensive voice chat`（只在组队语音里按队员举报，不录音、
+ * 没有原文；语音关着时不收，app.ts）。
  */
-export const REPORT_REASONS = ['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message'] as const;
+export const REPORT_REASONS = ['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message', 'offensive_voice'] as const;
 export type ReportReason = typeof REPORT_REASONS[number];
 /** 这些理由附原文（C-521）。 */
 export const CONTEXT_REASONS: readonly ReportReason[] = ['offensive_message', 'harassment'];
+/** 只在组队语音里举报（SEN-C-541）：房间和私聊的举报不收。 */
+export const VOICE_ONLY_REASONS: readonly ReportReason[] = ['offensive_voice'];
 /** 客户端最多传几个想附带的消息编号（多的不看）。 */
 const MAX_MESSAGE_IDS = 20;
 
@@ -265,6 +268,11 @@ export class ParcelSafety {
   readonly roomChat = new RecentChat();
   /** 多人举报自动禁言（C-521）；不设为不自动禁言。 */
   autoMute?: { mutes: ChatMuteStore; config: AutoMuteConfig };
+  /**
+   * 多人举报自动禁语音（SEN-C-541，照 SEN-Q-835 D3 的口径）：禁语音表和规则；banned 在写上之后调用（收回语音证）。
+   * 不设为不自动禁语音（语音关着时）。
+   */
+  autoVoiceBan?: { bans: ChatMuteStore; config: AutoMuteConfig; banned?: (player: string) => void | Promise<void> };
   /** 自动禁言写进去之后（SEN-C-581：连着的客户端马上锁聊天条，MuteWatch.muted）。 */
   muted?: (player: string, until: number) => void;
   /** 服务端日志（自动禁言没写进去时记一行）。 */
@@ -305,7 +313,7 @@ export class ParcelSafety {
     return this.blockPlayer(player, at.target);
   }
 
-  /** 屏蔽 target（已经核对过是谁）：房间里的 block 和私聊里按句柄屏蔽好友（SEN-C-525，social.ts）共用。 */
+  /** 屏蔽 target（已经核对过是谁）：房间里的 block、私聊里按句柄屏蔽好友（SEN-C-525，social.ts）和组队语音里的队员（SEN-C-541）共用。 */
   async blockPlayer(player: string, target: string): Promise<{ ok: true }> {
     await this.store.block(player, target, this.now());
     this.link(player, target, true);
@@ -338,7 +346,7 @@ export class ParcelSafety {
    * 不传时附被举报人最近的几句。只有 CONTEXT_REASONS 附原文。
    */
   async report(player: string, peer: number, reason: string, messages: readonly number[] = []): Promise<Refusal | { ok: true; already: boolean }> {
-    if (!isReportReason(reason) || !this.reasons.includes(reason)) return refuse('SCHEMA', 400);
+    if (!isReportReason(reason) || !this.reasons.includes(reason) || VOICE_ONLY_REASONS.includes(reason)) return refuse('SCHEMA', 400);
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
     const context = CONTEXT_REASONS.includes(reason) ? this.roomChat.pick(roomChatKey(at), player, at.target, messages, this.now()) : null;
@@ -360,6 +368,8 @@ export class ParcelSafety {
     // 举报已经记上：自动禁言出错（写禁言表失败等）只记日志，照常回已记录（C-535），不让举报人以为没报上又重报。
     if (outcome.kind === 'recorded') await this.muteIfReported(target, reason, now).catch((err: unknown) =>
       this.log(`parcel safety: auto mute of ${target} failed after report: ${err instanceof Error ? err.message : String(err)}`));
+    if (outcome.kind === 'recorded') await this.voiceBanIfReported(target, reason, now).catch((err: unknown) =>
+      this.log(`parcel safety: auto voice ban of ${target} failed after report: ${err instanceof Error ? err.message : String(err)}`));
     return { ok: true, already: outcome.kind === 'already' };
   }
 
@@ -372,6 +382,20 @@ export class ParcelSafety {
     const row = await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
       created_at: now, created_by: 'auto' }, true);
     this.muted?.(target, row.muted_until);
+  }
+
+  /**
+   * 自动禁语音（SEN-C-541）：window_ms 内 reporters 个不同的人以 reasons 里的理由（默认 offensive_voice、harassment）举报了 target，
+   * 禁语音 duration_ms（已有更长的不缩短），再收回他的语音证。和自动禁言分开记：harassment 两边都会触发。
+   */
+  private async voiceBanIfReported(target: string, reason: ReportReason, now: number): Promise<void> {
+    const auto = this.autoVoiceBan;
+    if (!auto || auto.config.reporters <= 0 || !auto.config.reasons.includes(reason)) return;
+    const n = await this.store.reportersOf(target, now - auto.config.window_ms, auto.config.reasons);
+    if (n < auto.config.reporters) return;
+    await auto.bans.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
+      created_at: now, created_by: 'auto' }, true);
+    await auto.banned?.(target);
   }
 
   /** 删号：内存里的关系一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */

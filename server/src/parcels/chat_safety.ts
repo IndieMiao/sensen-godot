@@ -203,39 +203,42 @@ const muteRow = (row: Record<string, unknown>): MuteRow => ({
   created_at: Number(row.created_at), created_by: row.created_by as string,
 });
 
-/** 表结构见 db/schema.sql 的 parcel_chat_mutes（随 players 级联删除）。 */
+/**
+ * 表结构见 db/schema.sql 的 parcel_chat_mutes（随 players 级联删除）。禁语音（SEN-C-541）是同样结构的另一张表 parcel_voice_bans，
+ * 用 table 换表，其余照旧（行的 muted_until 在那张表里就是禁语音到什么时候）。
+ */
 export class PgChatMuteStore implements ChatMuteStore {
-  constructor(private pool: pg.Pool) {}
+  constructor(private pool: pg.Pool, private table: 'parcel_chat_mutes' | 'parcel_voice_bans' = 'parcel_chat_mutes') {}
 
   async active(player: string, now: number) {
-    const r = await this.pool.query('SELECT * FROM parcel_chat_mutes WHERE player_id = $1 AND muted_until > $2', [player, now]);
+    const r = await this.pool.query(`SELECT * FROM ${this.table} WHERE player_id = $1 AND muted_until > $2`, [player, now]);
     return r.rows[0] ? muteRow(r.rows[0]) : null;
   }
   async activeFor(players: readonly string[], now: number) {
     const out = new Map<string, number>();
     if (!players.length) return out;
-    const r = await this.pool.query('SELECT player_id, muted_until FROM parcel_chat_mutes WHERE player_id = ANY($1::uuid[]) AND muted_until > $2',
+    const r = await this.pool.query(`SELECT player_id, muted_until FROM ${this.table} WHERE player_id = ANY($1::uuid[]) AND muted_until > $2`,
       [[...players], now]);
     for (const row of r.rows) out.set(row.player_id as string, Number(row.muted_until));
     return out;
   }
   async mute(row: MuteRow, longerOnly = false) {
     const r = await this.pool.query(
-      `INSERT INTO parcel_chat_mutes (player_id, muted_until, reason, created_at, created_by) VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO ${this.table} (player_id, muted_until, reason, created_at, created_by) VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (player_id) DO UPDATE SET muted_until = EXCLUDED.muted_until, reason = EXCLUDED.reason,
          created_at = EXCLUDED.created_at, created_by = EXCLUDED.created_by
-       ${longerOnly ? 'WHERE parcel_chat_mutes.muted_until < EXCLUDED.muted_until' : ''}
+       ${longerOnly ? `WHERE ${this.table}.muted_until < EXCLUDED.muted_until` : ''}
        RETURNING *`, [row.player_id, row.muted_until, row.reason, row.created_at, row.created_by]);
     if (r.rows[0]) return muteRow(r.rows[0]);
-    return muteRow((await this.pool.query('SELECT * FROM parcel_chat_mutes WHERE player_id = $1', [row.player_id])).rows[0]);
+    return muteRow((await this.pool.query(`SELECT * FROM ${this.table} WHERE player_id = $1`, [row.player_id])).rows[0]);
   }
   async unmute(player: string, now: number) {
-    const r = await this.pool.query('DELETE FROM parcel_chat_mutes WHERE player_id = $1 RETURNING muted_until', [player]);
+    const r = await this.pool.query(`DELETE FROM ${this.table} WHERE player_id = $1 RETURNING muted_until`, [player]);
     return r.rows.some(row => Number(row.muted_until) > now);
   }
   async list(now: number, all = false): Promise<MuteExport[]> {
     const r = await this.pool.query(
-      `SELECT m.*, p.user_id, u.display_name FROM parcel_chat_mutes m
+      `SELECT m.*, p.user_id, u.display_name FROM ${this.table} m
        JOIN players p ON p.id = m.player_id LEFT JOIN users u ON u.id = p.user_id
        WHERE $1 OR m.muted_until > $2 ORDER BY m.muted_until, m.player_id`, [all, now]);
     return r.rows.map(row => ({ ...muteRow(row), user_id: (row.user_id ?? null) as string | null, name: (row.display_name ?? null) as string | null }));
@@ -246,7 +249,7 @@ export class PgChatMuteStore implements ChatMuteStore {
     return (r.rows[0]?.id ?? null) as string | null;
   }
   async purge(before: number) {
-    const r = await this.pool.query('DELETE FROM parcel_chat_mutes WHERE muted_until < $1', [before]);
+    const r = await this.pool.query(`DELETE FROM ${this.table} WHERE muted_until < $1`, [before]);
     return r.rowCount ?? 0;
   }
 }

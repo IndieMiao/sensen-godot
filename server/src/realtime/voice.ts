@@ -13,7 +13,36 @@ export interface VoiceMedia {
   createRoom(options: { name: string; maxParticipants: number; emptyTimeout: number; departureTimeout: number }): Promise<unknown>;
   deleteRoom(name: string): Promise<void>;
 }
-interface Lease { id: string; request: string; player: string; tokenHash: string; expires: number }
+/**
+ * Who may hold a voice grant, and how they appear in the media room. Journey's party voice reads its invite-code parties
+ * (store.realtimeDirectory) and uses the player id; the dynamic farm (SEN-C-541) passes its friend teams and a one-way handle.
+ */
+export interface VoiceParties {
+  /** The party this player is in now, with its members; null when none (or no longer allowed, e.g. a voice ban). */
+  partyOf(player: string): Promise<{ id: string; members: string[] } | null>;
+  /** The sign-in token (its hash) still authenticates this player. */
+  authorized(player: string, hash: string): Promise<boolean>;
+  /** LiveKit identity and display name, and the id listed in participants. Default: the player id. */
+  identity?(player: string): Promise<{ identity: string; name: string }>;
+  publicId?(player: string): string;
+  /**
+   * May this member publish the microphone now? Absent: always (Journey). False (the dynamic farm's voice ban, SEN-C-638):
+   * a listen-only grant (canPublish false, no sources). A lease granted under the other answer is dropped at the next
+   * reconcile (heartbeat / sweep / membership change) and the room rotates, so the member rejoins with the current one.
+   */
+  canSpeak?(player: string): Promise<boolean>;
+}
+/** Journey: invite-code parties from the realtime directory; any live token counts (unchanged since 0.11.0). */
+export function journeyParties(store: Store, now: () => number): VoiceParties {
+  return {
+    async partyOf(player) {
+      const party = (await store.realtimeDirectory(player)).party;
+      return party ? { id: party.id, members: party.members } : null;
+    },
+    async authorized(_player, hash) { return !!await store.playerByToken(hash, now()); },
+  };
+}
+interface Lease { id: string; request: string; player: string; tokenHash: string; expires: number; speak: boolean }
 interface VoiceRoom { party: string; name: string; ready: boolean; leases: Map<string, Lease>; retiring: Set<string> }
 export const VOICE_LEASE_MS = 20000;
 
@@ -53,8 +82,10 @@ export class PartyVoice {
   private pending: Promise<unknown> = Promise.resolve();
   private closed = false;
   readonly media: VoiceMedia;
-  constructor(readonly config: VoiceConfig, private store: Store, private now: () => number,
-    private notify: (players: string[]) => void, media?: VoiceMedia) {
+  private parties: VoiceParties;
+  constructor(readonly config: VoiceConfig, store: Store, private now: () => number,
+    private notify: (players: string[]) => void, media?: VoiceMedia, parties?: VoiceParties) {
+    this.parties = parties ?? journeyParties(store, now);
     this.media = media ?? new RoomServiceClient(config.adminUrl ?? config.url.replace(/^ws/, 'http'), config.apiKey, config.apiSecret,
       { requestTimeout: 2, failover: false });
   }
@@ -83,13 +114,17 @@ export class PartyVoice {
     this.notify(affected);
     await this.retire(room);
   }
+  private speaks(player: string): Promise<boolean> {
+    return this.parties.canSpeak ? this.parties.canSpeak(player) : Promise.resolve(true);
+  }
   private async reconcile(room: VoiceRoom) {
     const invalid: string[] = [];
     for (const lease of room.leases.values()) {
-      const directory = await this.store.realtimeDirectory(lease.player);
-      const auth = await this.store.playerByToken(lease.tokenHash, this.now());
-      if (lease.expires <= this.now() || !auth || directory.party?.id !== room.party ||
-        !directory.party.members.includes(lease.player)) invalid.push(lease.player);
+      const party = await this.parties.partyOf(lease.player);
+      const auth = await this.parties.authorized(lease.player, lease.tokenHash);
+      // A publish right that changed (voice ban started or ended): the old token must not stay usable, the member rejoins.
+      if (lease.expires <= this.now() || !auth || party?.id !== room.party ||
+        !party.members.includes(lease.player) || lease.speak !== await this.speaks(lease.player)) invalid.push(lease.player);
     }
     if (invalid.length) await this.rotate(room, invalid);
     await this.retire(room);
@@ -114,46 +149,49 @@ export class PartyVoice {
   join(player: string, hash: string, request: string) {
     return this.serial(async () => {
       if (this.closed) throw new Error('VOICE_UNAVAILABLE');
-      const directory = await this.store.realtimeDirectory(player);
-      if (!directory.party?.members.includes(player)) throw new Error('VOICE_NO_PARTY');
-      const existing = this.rooms.get(directory.party.id)?.leases.has(player);
+      const party = await this.parties.partyOf(player);
+      if (!party?.members.includes(player)) throw new Error('VOICE_NO_PARTY');
+      const existing = this.rooms.get(party.id)?.leases.has(player);
       const total = [...this.rooms.values()].reduce((sum, r) => sum + r.leases.size, 0);
       if (!existing && total >= (this.config.maxTotalParticipants ?? 32)) throw new Error('VOICE_BUSY');
-      const room = await this.roomFor(directory.party.id);
+      const room = await this.roomFor(party.id);
       const before = room.leases.get(player);
       if (before && (before.request !== request || before.tokenHash !== hash)) await this.rotate(room, [player]);
       if (!room.leases.has(player) && room.leases.size >= this.config.maxParticipants) throw new Error('VOICE_FULL');
       // Membership/auth may change while an external create/delete request is in flight.
-      const fresh = await this.store.realtimeDirectory(player);
-      const auth = await this.store.playerByToken(hash, this.now());
-      if (!auth || fresh.party?.id !== directory.party.id || !fresh.party.members.includes(player)) throw new Error('VOICE_NO_PARTY');
+      const fresh = await this.parties.partyOf(player);
+      const auth = await this.parties.authorized(player, hash);
+      if (!auth || fresh?.id !== party.id || !fresh.members.includes(player)) throw new Error('VOICE_NO_PARTY');
       if (!room.ready) {
         await this.media.createRoom({ name: room.name, maxParticipants: this.config.maxParticipants, emptyTimeout: 30, departureTimeout: 10 });
         room.ready = true;
-        const latest = await this.store.realtimeDirectory(player);
-        if (latest.party?.id !== room.party || !latest.party.members.includes(player) ||
-          !await this.store.playerByToken(hash, this.now())) throw new Error('VOICE_NO_PARTY');
+        const latest = await this.parties.partyOf(player);
+        if (latest?.id !== room.party || !latest.members.includes(player) ||
+          !await this.parties.authorized(player, hash)) throw new Error('VOICE_NO_PARTY');
       }
-      const lease: Lease = room.leases.get(player) ?? { id: randomUUID(), request, player, tokenHash: hash, expires: 0 };
+      const speak = await this.speaks(player);
+      // Reconciled above, so a kept lease was granted under this same answer.
+      const lease: Lease = room.leases.get(player) ?? { id: randomUUID(), request, player, tokenHash: hash, expires: 0, speak };
       lease.expires = this.now() + VOICE_LEASE_MS;
       room.leases.set(player, lease);
-      const token = new AccessToken(this.config.apiKey, this.config.apiSecret, { identity: player, ttl: 60, name: player.slice(0, 8) });
-      token.addGrant({ roomJoin: true, room: room.name, canPublish: true, canPublishSources: [TrackSource.MICROPHONE],
+      const who = await this.parties.identity?.(player) ?? { identity: player, name: player.slice(0, 8) };
+      const token = new AccessToken(this.config.apiKey, this.config.apiSecret, { identity: who.identity, ttl: 60, name: who.name });
+      token.addGrant({ roomJoin: true, room: room.name, canPublish: lease.speak, canPublishSources: lease.speak ? [TrackSource.MICROPHONE] : [],
         canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false });
       return { ...this.view(room, player), url: this.config.url, token: await token.toJwt(), lease_id: lease.id,
-        lease_ms: VOICE_LEASE_MS, heartbeat_ms: 5000 };
+        lease_ms: VOICE_LEASE_MS, heartbeat_ms: 5000, ...this.speech(lease) };
     });
   }
   heartbeat(player: string, hash: string, id: string) {
     return this.serial(async () => {
-      const directory = await this.store.realtimeDirectory(player);
-      const room = directory.party && this.rooms.get(directory.party.id);
+      const party = await this.parties.partyOf(player);
+      const room = party && this.rooms.get(party.id);
       if (!room) throw new Error('VOICE_EXPIRED');
       await this.reconcile(room);
       const lease = room.leases.get(player);
       if (!lease || lease.id !== id || lease.tokenHash !== hash) throw new Error('VOICE_EXPIRED');
       lease.expires = this.now() + VOICE_LEASE_MS;
-      return { ...this.view(room, player), lease_id: lease.id, lease_ms: VOICE_LEASE_MS };
+      return { ...this.view(room, player), lease_id: lease.id, lease_ms: VOICE_LEASE_MS, ...this.speech(lease) };
     });
   }
   leave(player: string, id: string) {
@@ -187,9 +225,13 @@ export class PartyVoice {
       } catch { /* New grants remain blocked until retirement succeeds. */ }
     }
   }); }
+  /** `can_speak` only where the parties decide it (the dynamic farm); Journey's responses are unchanged. */
+  private speech(lease: Lease): { can_speak?: boolean } {
+    return this.parties.canSpeak ? { can_speak: lease.speak } : {};
+  }
   private view(room: VoiceRoom, player: string) {
     return { available: true, party_id: room.party, room: room.name, capacity: this.config.maxParticipants,
-      participants: [...room.leases.keys()], joined: room.leases.has(player) };
+      participants: [...room.leases.keys()].map(p => this.parties.publicId?.(p) ?? p), joined: room.leases.has(player) };
   }
   async close() {
     this.closed = true;
