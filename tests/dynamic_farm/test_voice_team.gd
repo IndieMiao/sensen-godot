@@ -314,6 +314,17 @@ func _run() -> void:
 	await frames()
 	verify(v.named("invalidate").size() == 1, "voice_changed: a fresh grant")
 
+	# V-2217: someone muted before who joins while the room is already up is muted on it too
+	t.set_muted(MIA, true)
+	var mia_mutes: int = v.named("muted").filter(func(c): return c[1] == MIA).size()
+	f.social.message.emit({"t": "team", "id": "0123456789abcdef", "leader": me(), "members": [{"handle": me(), "name": "Me"}, {"handle": LEO, "name": "Leo"}, {"handle": MIA, "name": "Mia"}], "max": 8})
+	await frames()
+	verify(v.active() and v.named("muted").filter(func(c): return c[1] == MIA).size() > mia_mutes and v.named("muted").back() in [["muted", MIA, true], ["muted", LEO, true]],
+		"a muted friend joining a team whose room is up: muted on the room at once")
+	t.set_muted(MIA, false)
+	f.social.message.emit({"t": "team", "id": "0123456789abcdef", "leader": me(), "members": [{"handle": me(), "name": "Me"}, {"handle": LEO, "name": "Leo"}], "max": 8})
+	await frames()
+
 	# ---- background (1F)
 	t._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	v.leave()   # the session leaves itself in the background

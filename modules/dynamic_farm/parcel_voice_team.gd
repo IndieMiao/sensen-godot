@@ -140,6 +140,9 @@ func _process(_dt: float) -> void:
 	if invites.size() != before: gone = true
 	if banned_until > 0 and unix >= banned_until:
 		banned_until = 0
+		_gave_up = ""   # the ban over: the room may be joined again (V-2217 suggestion 2)
+		_follow_voice()
+		_apply_mutes()
 		gone = true
 	if is_instance_valid(_card) and not _card_invite.is_empty() and not invites.any(func(i): return i.team == _card_invite.team):
 		close_card()
@@ -290,7 +293,14 @@ func _adopt_team(t: Dictionary) -> void:
 	for h in _invited.keys(): if is_member(h): _invited.erase(h)
 	if in_team() and not had: paused = false
 	_follow_voice()
+	_apply_mutes()
 	changed.emit()
+
+## This phone's Mutes onto the voice room for everyone in the team now (V-2217: one muted before who joins while the room
+## is already up is muted too, not only those there at the join).
+func _apply_mutes() -> void:
+	if voice == null or not voice.active() or voice.get("listen_first") != true: return
+	for m in members(): if mutes.has(m.handle): voice.set_muted(m.handle, true)
 
 ## Joined while in a team (not paused, not banned, the app in front); left otherwise.
 func _follow_voice() -> void:
@@ -300,7 +310,6 @@ func _follow_voice() -> void:
 		var a := _api()
 		if a == null: return
 		voice.join_team(func(action: String, body: Dictionary) -> Dictionary: return await a.voice(action, body))
-		for m in members(): if mutes.has(m.handle): voice.set_muted(m.handle, true)
 	elif not want and voice.active() and voice.get("listen_first") == true:
 		voice.leave()
 
@@ -520,6 +529,7 @@ func reconnect() -> void:
 	paused = false
 	_gave_up = ""
 	_follow_voice()
+	_apply_mutes()
 	changed.emit()
 
 func open_app_settings() -> void:
