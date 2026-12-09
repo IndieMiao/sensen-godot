@@ -111,7 +111,7 @@ func _render(part_id: String) -> Texture2D:
 	var texture: Texture2D = null
 	if is_inside_tree():
 		stand_in_effects(node)
-		var box := subject_box(_stage)
+		var box := subject_box(_stage, faces_front(meta.slot, part_id))
 		if box.size.length() > 0.0:
 			var from_back := shows_back(meta.slot, part_id)
 			_cam.transform = camera_transform(box, from_back)
@@ -169,12 +169,15 @@ static func worn_basis(rig_skeleton: Skeleton3D, slot_def: AvatarSlotDef) -> Bas
 ## 带粒子的背饰、帽子取景和改前一样）；只有带蒙皮、自带骨架的网格，骨架摆出来的位置连中心都不在网格自身包围盒里时，
 ## 改按蒙皮后的位置量（SEN-C-571：backpack17 网格自身的包围盒是建模时的位置，比骨架摆出来的高近 0.9 m，按它取景
 ## 主体就落到画面下方）。两者大致重合的（hairhat37、hairhat38 等）仍用网格自身的包围盒，缩略图和改前一样。
-static func subject_box(root: Node3D) -> AABB:
+## meshes_only：不记粒子节点所在的点，只按网格取景（槽位表 thumb_front_parts 点名的件，SEN-C-583）。
+static func subject_box(root: Node3D, meshes_only := false) -> AABB:
 	var out := AABB()
 	var found := false
 	for node in root.find_children("*", "GeometryInstance3D", true, false):
 		var vi := node as GeometryInstance3D
 		if not vi.is_visible_in_tree():
+			continue
+		if meshes_only and (vi is GPUParticles3D or vi is CPUParticles3D):
 			continue
 		var box := vi.get_global_transform() * vi.get_aabb()
 		if vi is MeshInstance3D and (vi as MeshInstance3D).skin != null:
@@ -267,12 +270,20 @@ static func skinned_box(mi: MeshInstance3D) -> AABB:
 
 
 ## 该部件是否从身后取景。按槽位表判断：整个槽位挂在背后（thumb_from_back），或槽位里点名的个别件包身挂在背后
-## （thumb_back_parts，SEN-C-571：Sling 的 messengerbag18 系列）。
+## （thumb_back_parts，SEN-C-571：Sling 的 messengerbag18 系列）；整个槽位挂在背后、但点名朝前挂的件除外（faces_front）。
 func shows_back(slot: StringName, part_id := "") -> bool:
 	var slot_def := slot_table.slot(slot) if slot_table else null
 	if slot_def == null:
 		return false
-	return slot_def.thumb_from_back or (not part_id.is_empty() and slot_def.thumb_back_parts.has(part_id))
+	if slot_def.thumb_from_back:
+		return not faces_front(slot, part_id)
+	return not part_id.is_empty() and slot_def.thumb_back_parts.has(part_id)
+
+
+## 挂在背后的槽位里朝前挂的个别件（thumb_front_parts，SEN-C-583：Backpack 的 backpack42 光环）：从正面拍，只按网格取景。
+func faces_front(slot: StringName, part_id := "") -> bool:
+	var slot_def := slot_table.slot(slot) if slot_table else null
+	return slot_def != null and not part_id.is_empty() and slot_def.thumb_front_parts.has(part_id)
 
 
 ## 平视取景。角色零旋转时面朝 +Z（与换装房相机同侧），所以默认相机放在 +Z 朝 -Z 拍；

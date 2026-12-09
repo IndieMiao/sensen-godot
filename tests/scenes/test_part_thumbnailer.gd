@@ -4,6 +4,7 @@ extends GdUnitTestSuite
 ## 另 2 件是剑和光环；Shoulder 挂在身侧、Waist 在腰前、Sling 大多在胸前，都保持正面取景。
 ## SEN-C-571：部件按穿上后的朝向摆上台（骨骼挂点的件不再拍成侧面），身后取景时灯随相机转；蒙皮件按骨架摆出的位置取景，
 ## 纯特效件换粒子面片来拍；Sling 的 messengerbag18 系列包身挂在背后，单独从身后拍。
+## SEN-C-583：Backpack 的 backpack42 光环挂在头后、正面朝前，单独从正面拍，只按网格取景。
 
 const BOX := AABB(Vector3(-0.2, 0.9, -0.35), Vector3(0.4, 0.5, 0.2))
 
@@ -291,3 +292,100 @@ func test_back_worn_parts_can_be_named_in_a_front_slot() -> void:
 	# 别的槽位不受这张名单影响。
 	assert_bool(thumber.shows_back(&"shoulderBag", "messengerbag18")).is_false()
 	assert_bool(thumber.shows_back(&"backpack", "backpack1")).is_true()
+
+
+# --- SEN-C-583：backpack42 光环挂在头后、正面朝前，从身后拍是空白：单独从正面拍，只按网格取景 ---
+
+const HALO := "backpack42"
+
+
+func _catalog() -> PartCatalog:
+	var cat := PartCatalog.load_from_file("res://assets/avatar/parts_manifest.json")
+	cat.add_pack(PartCatalog.PACK_PARTS)
+	return cat
+
+
+func test_front_facing_parts_can_be_named_in_a_back_slot() -> void:
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	assert_bool(thumber.shows_back(&"backpack", HALO)).is_false()
+	assert_bool(thumber.faces_front(&"backpack", HALO)).is_true()
+	# 槽位本身仍从身后取景；名单只管点名的件，也不影响别的槽位。
+	assert_bool(thumber.shows_back(&"backpack")).is_true()
+	assert_bool(thumber.faces_front(&"backpack")).is_false()
+	assert_bool(thumber.faces_front(&"hairHat", HALO)).is_false()
+	assert_bool(thumber.shows_back(&"messengerBag", HALO)).is_false()
+	# Backpack 其它件（含同一资源包里的件）照旧从身后拍，取景也不改。
+	var cat := _catalog()
+	var others := 0
+	for id in cat.all_ids():
+		var meta: PartCatalog.AvatarPartMeta = cat.part(id)
+		if meta.slot != &"backpack" or id == HALO: continue
+		others += 1
+		assert_bool(thumber.shows_back(&"backpack", id)).override_failure_message(id).is_true()
+		assert_bool(thumber.faces_front(&"backpack", id)).override_failure_message(id).is_false()
+	assert_int(others).is_greater(60)
+
+
+func test_only_the_halo_is_named_front_facing() -> void:
+	var table: AvatarSlotTable = load("res://modules/avatar/data/slot_table.tres")
+	var named: Array[String] = []
+	for s in table.slots:
+		for id in s.thumb_front_parts:
+			named.append("%s/%s" % [s.slot_name, id])
+	assert_array(named).is_equal(["backpack/" + HALO])
+
+
+func test_meshes_only_frame_leaves_particle_points_out() -> void:
+	var root: Node3D = auto_free(Node3D.new())
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	root.add_child(mesh)
+	var p := _particles()
+	p.position = Vector3(0.0, -2.0, 0.0)
+	root.add_child(p)
+	add_child(root)
+	assert_float(PartThumbnailer.subject_box(root).position.y).is_equal_approx(-2.0, 1e-5)
+	assert_bool(PartThumbnailer.subject_box(root, true).is_equal_approx(mesh.get_aabb())).is_true()
+
+
+## 在相机里看得到的网格面投影面积（单面材质只算朝相机的面；Godot 以顺时针为正面）。
+func _seen_area(root: Node3D, cam: Transform3D) -> float:
+	var area := 0.0
+	var forward := -cam.basis.z
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		var xf := mi.global_transform
+		for s in mi.mesh.get_surface_count():
+			var shader := (mi.mesh.surface_get_material(s) as ShaderMaterial).shader.code
+			assert_bool(shader.contains("cull_back")).is_true()
+			var arrays := mi.mesh.surface_get_arrays(s)
+			var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			for t in range(0, idx.size(), 3):
+				var a := xf * v[idx[t]]
+				var normal := (xf * v[idx[t + 2]] - a).cross(xf * v[idx[t + 1]] - a)
+				area += maxf(-normal.dot(forward), 0.0) * 0.5
+	return area
+
+
+func test_halo_thumbnail_sees_the_halo_whole_and_centred() -> void:
+	## 光环是一片单面网格，正面朝 +Z（穿上后朝前）：身后取景时一个面都看不到，缩略图空白；正面取景整片都在。
+	var cat := _catalog()
+	var meta: PartCatalog.AvatarPartMeta = cat.part(HALO)
+	var def := load(meta.res_path) as AvatarPartDef
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	var part: Node3D = auto_free(thumber._build(def, thumber.slot_table.slot(meta.slot)))
+	add_child(part)
+	await get_tree().process_frame
+	var box := PartThumbnailer.subject_box(part, thumber.faces_front(meta.slot, HALO))
+	var cam := PartThumbnailer.camera_transform(box, thumber.shows_back(meta.slot, HALO))
+	var behind := PartThumbnailer.camera_transform(box, true)
+	assert_float(_seen_area(part, behind)).is_equal(0.0)
+	assert_float(_seen_area(part, cam)).is_greater(0.8)
+	# 只按光环本身取景：画面中心就是光环中心，粒子散到腰下的点不再把它挤到画面上方。
+	var halo := part.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
+	var halo_box := halo.global_transform * halo.get_aabb()
+	assert_bool(box.is_equal_approx(halo_box)).override_failure_message("%s vs %s" % [box, halo_box]).is_true()
+	assert_float(PartThumbnailer.subject_box(part).size.y).is_greater(halo_box.size.y * 1.4)
+	# 主光照在朝相机的那一面上。
+	assert_float((-PartThumbnailer.light_basis(false).z).z).is_less(0.0)
