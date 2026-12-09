@@ -217,7 +217,7 @@ export class PgChatMuteStore implements ChatMuteStore {
   async activeFor(players: readonly string[], now: number) {
     const out = new Map<string, number>();
     if (!players.length) return out;
-    const r = await this.pool.query('SELECT player_id, muted_until FROM parcel_chat_mutes WHERE player_id = ANY($1::uuid[]) AND muted_until > $2',
+    const r = await this.pool.query(`SELECT player_id, muted_until FROM ${this.table} WHERE player_id = ANY($1::uuid[]) AND muted_until > $2`,
       [[...players], now]);
     for (const row of r.rows) out.set(row.player_id as string, Number(row.muted_until));
     return out;
