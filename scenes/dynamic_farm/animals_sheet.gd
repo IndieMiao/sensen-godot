@@ -21,10 +21,14 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
-## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45).
+## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
 const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "%s full",
 	"short": "Need %d more %s", "coins": "Need %d more coins", "coins_tile": "Coins", "added": "%s added",
 	"failed": "Couldn't buy. Try again."}
+## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
+## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Need %d more
+## Carrot`, `Chicken added`): Chinese orders its words its own way. English: every line exactly as COPY makes it.
+const CONTEXT := "animals"
 ## Refusals that say the save is not what the sheet showed (SEN-C-599#45 ②): no toast, the row's grey key says it.
 const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]
 const HEIGHT := 560.0
@@ -57,7 +61,7 @@ func _init(farm_: Dictionary, pictures_ := Callable()) -> void:
 	pad = 16.0
 	name = "AnimalsSheet"
 	pictures = pictures_
-	title = UiKit.label(COPY.title, UiTokens.STYLE_C14_XB)
+	title = UiKit.label(say(COPY.title), UiTokens.STYLE_C14_XB)
 	title.name = "Title"
 	body.add_child(title)
 	_gap(body, 4.0)
@@ -80,9 +84,10 @@ func _init(farm_: Dictionary, pictures_ := Callable()) -> void:
 
 func action_area() -> Control: return close_button if close_button != null and close_button.is_visible_in_tree() else null
 
-## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name, house, building (id, 0 when not
-## built), animal (the kind its picture shows), built, count, max, tiles: [{id, name, have, need}] (the feed, then
-## Coins; none when not built or full), reason} — `reason` the key's gap in the server's order, "" when it can be bought.
+## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name (the game's language), en (the
+## English name, ROWS), house (English), building (id, 0 when not built), animal (the kind its picture shows), built,
+## count, max, tiles: [{id, name, have, need}] (the feed, then Coins; none when not built or full), reason} — `reason`
+## the key's gap in the server's order, "" when it can be bought. Names, tiles and reasons in the game's language.
 static func model(rules: Dictionary, farm_: Dictionary) -> Array:
 	var out: Array = []
 	var bag: Dictionary = farm_.get("bag", {})
@@ -97,7 +102,7 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Array:
 				b = x
 				break
 		var looks: Array = rule.animals
-		var entry := {"type": type, "name": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
+		var entry := {"type": type, "name": say(str(row.name)), "en": str(row.name), "house": house, "building": int(b.get("id", 0)), "animal": str(looks[0]),
 			"built": not b.is_empty(), "count": 0, "max": int(rule.get("buy", {}).get("max", looks.size())), "tiles": [], "reason": ""}
 		var refusal := ParcelFarm.buy_animal_refusal(rules, farm_, b)
 		if not b.is_empty():
@@ -107,23 +112,39 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Array:
 			var next := ParcelFarm.next_animal(rule, herd.size())
 			if not next.is_empty():
 				var feed := str(rule.feed)
-				entry.tiles = [{"id": feed, "name": ParcelItems.name_of(feed), "have": int(bag.get(feed, 0)), "need": int(next.feed)},
-					{"id": "coins", "name": COPY.coins_tile, "have": int(farm_.get("coins", 0)), "need": int(next.coins)}]
+				entry.tiles = [{"id": feed, "name": say(ParcelItems.name_of(feed)), "have": int(bag.get(feed, 0)), "need": int(next.feed)},
+					{"id": "coins", "name": say(COPY.coins_tile), "have": int(farm_.get("coins", 0)), "need": int(next.coins)}]
 		entry.reason = reason_of(refusal, house)
 		out.append(entry)
 	return out
 
 ## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`, `Need 3 more Carrot`,
-## `Need 120 more coins`; "" when there is none.
+## `Need 120 more coins`; "" when there is none. `house` is the building's English name (the table's lines hold it).
 static func reason_of(refusal: Dictionary, house: String) -> String:
 	var d: Dictionary = refusal.get("detail", {})
 	match str(refusal.get("code", "")):
 		"": return ""
-		"ANIMAL_LIMIT": return COPY.full % house
-		"NOT_ENOUGH": return COPY.short % [int(d.need) - int(d.have), ParcelItems.name_of(str(d.item))]
-		"NOT_ENOUGH_COINS": return COPY.coins % (int(d.need) - int(d.coins))
+		"ANIMAL_LIMIT": return say(COPY.full % house)
+		"NOT_ENOUGH": return short_of(ParcelItems.name_of(str(d.item)), int(d.need) - int(d.have))
+		"NOT_ENOUGH_COINS": return say(COPY.coins) % (int(d.need) - int(d.coins))
 	# NO_BUILDING, and a house this client cannot sell for (NOT_LIVESTOCK / NOT_FOR_SALE): it cannot be bought here.
-	return COPY.needed % house
+	return say(COPY.needed % house)
+
+## SEN-C-655: this sheet's words in the game's language (L10n.scoped with CONTEXT); English as it is.
+static func say(source: String) -> String:
+	return L10n.scoped(source, CONTEXT)
+
+## `Need 3 more Carrot`: the feed's own line when the table has one (`Need %d more Carrot`), else the shared template
+## with the feed's name in the game's language.
+static func short_of(item: String, count: int) -> String:
+	var line := COPY.short.replace("%s", item)
+	var said := say(line)
+	if said != line: return said % count
+	return say(COPY.short) % [count, say(item)]
+
+## `Chicken added` for row name `english` (ROWS), in the game's language.
+static func added(english: String) -> String:
+	return say(COPY.added % english)
 
 ## New farm from the store: the cards follow it (and any hold is over).
 func refresh(farm_: Dictionary) -> void:
@@ -204,7 +225,7 @@ func _card(entry: Dictionary) -> Control:
 		needs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		for t in tiles: needs.add_child(t)
 		row.add_child(needs)
-	var key := UiCommandButton.new(COPY.buy, UiCommandButton.Kind.PRIMARY, true)
+	var key := UiCommandButton.new(say(COPY.buy), UiCommandButton.Kind.PRIMARY, true)
 	key.name = "Buy"
 	key.custom_minimum_size.y = KEY_H
 	key.sends = true

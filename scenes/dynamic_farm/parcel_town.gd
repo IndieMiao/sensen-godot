@@ -399,7 +399,7 @@ func _greet_carpenter() -> void:
 		keys.kitchen = kitchen_key
 	# SEN-C-601: the animals, one secondary key last, always there (houses not built show as grey rows in the sheet).
 	if AnimalsSheet.model(ParcelFarm.rules(), farm).is_empty(): return
-	var animals_key := UiCommandButton.new(AnimalsSheet.COPY.key, UiCommandButton.Kind.SECONDARY)
+	var animals_key := UiCommandButton.new(AnimalsSheet.say(AnimalsSheet.COPY.key), UiCommandButton.Kind.SECONDARY)
 	animals_key.name = "Animals"
 	animals_key.activated.connect(open_animals)
 	card.content.add_child(animals_key)
@@ -507,13 +507,13 @@ func buy_animal(building: int) -> Dictionary:
 		var kind := ""
 		for b: Dictionary in ParcelFarm.buildings_of(farm):
 			if int(b.id) == building and not (b.get("animals", []) as Array).is_empty(): kind = str(b.animals[-1])
-		toast.show_toast(AnimalsSheet.COPY.added % str(entry.get("name", "")), ToastLayer.Severity.SUCCESS, "", 0.0,
+		toast.show_toast(AnimalsSheet.added(str(entry.get("en", ""))), ToastLayer.Severity.SUCCESS, "", 0.0,
 			animal_picture(kind) if kind != "" else null)
 	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":
 		# Only when the row could still be bought (a lost connection, a server error, or a save that moved on with
 		# nothing this row needs changed). A save read back that now refuses it (409 VERSION_CONFLICT carries the
 		# current save: coins spent elsewhere) only shows its grey key (SEN-C-599#45 ②; V-2274).
-		toast.show_toast(AnimalsSheet.COPY.failed, ToastLayer.Severity.REFUSED)
+		toast.show_toast(AnimalsSheet.say(AnimalsSheet.COPY.failed), ToastLayer.Severity.REFUSED)
 	return result
 
 ## SEN-C-601: why house `building` cannot be bought on the farm as now held (its refusal code, "" when it can be).
