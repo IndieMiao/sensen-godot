@@ -548,7 +548,7 @@ func _first_visit() -> void:
 	_check(farming.last_gains == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1},
 		"the gift is announced item by item, the blueprints and the pail too: %s" % [farming.last_gains])
 	# Floats stack at most four lines; a fifth kind joins the newest line (C-185 MS-06); every item still flies (at most five).
-	_check(_floats(farming) == ["+1 Starter Hoe", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
+	_check(_floats(farming) == ["+1 Starter Spade", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
 		"one float per gift item, the fifth merged into the fourth: %s" % [_floats(farming)])
 	_check(_flights(farming) == 5, "each gift item flies to the quick bar")
 	_check(not farming._toast.current_text().begins_with("Received"), "no gift toast")
@@ -569,8 +569,12 @@ func _first_visit() -> void:
 	_check(farming._bar.slots.map(func(slot): return slot.id) == ["hoe_starter", "pail"],
 		"the tools first, the pail beside the hoe (C-151)")
 	_check(farming._bar.seeds_item.get("id") == "seed_carrot" and farming._bar.seeds_end().visible, "the Seeds end shows the carrot seeds")
-	_check(farming._bar.slots[0].icon == UiArt.item("row_tool") and farming._bar.seeds_item.icon == UiArt.item("seed_carrot"),
-		"the hoe and the seeds show C-86's v3 item art (C-105)")
+	_check(farming._bar.slots[0].icon == UiArt.item("spade") and farming._bar.slots[0].icon != null
+		and farming._bar.seeds_item.icon == UiArt.item("seed_carrot"),
+		"the till tool shows the spade (C-649), the seeds C-86's v3 item art (C-105)")
+	# C-649: the till tool is named and drawn as the spade the player digs with (C-635, owner SEN-Q-990); the save's id stays.
+	_check(farming.item_name("hoe_starter") == "Starter Spade" and farming._bar.slots[0].icon != UiArt.item("row_tool"),
+		"the till tool reads Starter Spade, no longer the hoe's name or art")
 	_check(farming._bar.slots[1].icon == load("res://modules/dynamic_farm/parcel_items.gd").icon_of("pail") and farming._bar.slots[1].icon != null,
 		"the pail has its icon (C-151)")
 	_check(farming._bar.bag_icon == UiArt.bag_end() and farming._bar.bag_icon != UiArt.SYS_BAG and scene._coins_icon.texture == UiArt.COIN,
@@ -840,14 +844,14 @@ func _reopen() -> void:
 	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} and int(farming.farm.bag.get("wood", 0)) == (2 if stone == 1 else 4)
 		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save (%s, Stone %d)" % [_bar_counts(farming), stone])
 	var names: Array = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
-	_check(names == ["Starter Hoe", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
+	_check(names == ["Starter Spade", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
 	scene.suspend()
 	_check(TranslationServer.get_locale() == "zh_CN", "suspended, the locale is unchanged")
 	scene.resume()
 	await process_frame
 	_check(TranslationServer.get_locale() == "zh_CN", "resumed, the locale is still unchanged")
 	names = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
-	_check(names == ["Starter Hoe", "Pail", "Carrot"], "resumed, quick bar names stay English: %s" % [names])
+	_check(names == ["Starter Spade", "Pail", "Carrot"], "resumed, quick bar names stay English: %s" % [names])
 	_check(farming.farm.cleared.size() == 1 and _obstacle_instances(farming) == farming._core_plan.layout.size() - 1, "the cleared obstacle stays gone")
 	_check(farming._crop_art.counts().soil == {"dry": 0, "wet": 1}, "tilled soil is still drawn, wet where watered")
 	var key: Array

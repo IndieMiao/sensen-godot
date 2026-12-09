@@ -125,9 +125,9 @@ const FLATTEN_CARD_W := 320.0
 ## C-236: kinds whose one hit is a pull (the herb, the yard's weed): the plant comes up into the hand.
 const PULLED := ["flower", "weed"]
 ## C-148: Rested today / Energy full are P0's Rest copy (P0Logic.energy_card, rest_state).
-## C-151: the pail's refusals in the hoe's form (`Need a hoe`): Need a pail / Pail empty / Pail full.
+## C-151: the pail's refusals in the till tool's form (`Need a spade`, C-649; was `Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
-	Space.NO_TOOL: "Need a hoe", Space.NO_SEED: "No seeds", Space.RESTED: "Rested today", Space.FULL: "Energy full",
+	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds", Space.RESTED: "Rested today", Space.FULL: "Energy full",
 	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full"}
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}

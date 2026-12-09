@@ -305,6 +305,8 @@ func _scene() -> void:
 		"empty soil: the key sows, the capsule beside it offers Flatten")
 	_check(farming._second.glyph == farming.item_icon(HOE) and farming._keys.tool_icon == farming.item_icon("seed_carrot")
 		and bar.in_use_target() == bar.seeds_end(), "the capsule shows the hoe; Sow's badge is the seed and the Seeds end is framed in gold")
+	_check(farming._second.glyph == UiArt.item("spade") and farming._second.glyph != null,
+		"C-649: Flatten's capsule shows the spade, the till tool's icon")
 	_check(await _key(farming, dry) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE] and _second(farming) == "Flatten"
 		and farming._keys.tool_icon == null and bar.in_use_target() == null, "a dry carrot: Water (the pail empty: no badge, no frame), Flatten beside")
 	_check((await _key(farming, ripe))[0] == "Harvest" and _second(farming) == "Flatten" and farming._keys.tool_icon == null and bar.in_use_target() == null,
