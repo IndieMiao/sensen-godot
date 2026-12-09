@@ -360,7 +360,7 @@ func _run() -> void:
 	_check(pier.phone_key != null and pier.phone_key.button.is_visible_in_tree() and coins.is_visible_in_tree()
 		and not pier.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
 		% [coin_rect, pier.phone_key.button.get_global_rect() if pier.phone_key != null else Rect2()])
-	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
+	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
 		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.
 	for line: Label in [pier._top.get_node("Place").label(), pier._top.get_node("Place").detail_label()]:
@@ -690,6 +690,11 @@ func _island_front() -> void:
 	await process_frame
 	await process_frame
 	for c: Array in TopRow.checks(pier, "360, no pill, cast"): _check(c[0], c[1])
+	# SEN-C-623 × C-645: the coins capsule under the bar stays clear of the Stop key X at the row's end.
+	var stop_rect: Rect2 = pier.panel._close_button.get_global_rect()
+	var coins_rect: Rect2 = pier.coins.get_global_rect() if pier.coins != null else Rect2()
+	_check(pier.coins != null and pier.panel._close_button.is_visible_in_tree() and not stop_rect.intersects(coins_rect),
+		"SEN-C-623 × C-645: cast, the coins capsule clear of the Stop key (coins %s, Stop %s)" % [coins_rect, stop_rect])
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
 	await process_frame
