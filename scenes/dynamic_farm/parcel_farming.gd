@@ -51,6 +51,7 @@ const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
 const Scenery = preload("res://modules/dynamic_farm/farm_scenery.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
+const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
@@ -256,12 +257,19 @@ var _second: UiSecondAction
 ## Blueprints page while shown (the scene's blueprint_page(), the blueprint book), else null.
 var _tabs: UiPanelTabs
 var bag_tab := ""
+## SEN-C-641 (C-640 v3, owner SEN-Q-992): the Items page's second row `All · Seeds · Materials · Fish` (BagPages), the
+## page it shows (BagPages.ALL … , "" while closed) and the rules' sorting (BagPages.categories, read at load).
+var _sub_tabs: UiSubTabs
+var bag_page := ""
+var _bag_cats := {}
 var blueprint_page: Control
 ## C-302 (D2): blueprints that can be placed now (the scene's count), on the Bag end's disc and the Blueprints tab's dot.
 var blueprints_ready := 0
 ## C-302 (D3): feed item -> when it was last fed (ticks ms, this visit): a bar too full for every feed keeps the latest.
 var _fed_at := {}
 var _picked_name: Label
+## SEN-C-641: the page shown has no items (its empty line, BagPages.EMPTY, on the name line).
+var _page_empty := false
 var _eat: UiCommandButton   # C-224: a selected dish's Eat key
 ## Items announced by the last gain (floats and flights): id -> count.
 var last_gains := {}
@@ -391,6 +399,7 @@ func setup(data: Dictionary, walk: RefCounted, core: Dictionary, farm_store: Ref
 		var version := str(recipe.get("outer_groves", {}).get("version", "")) if recipe is Dictionary else ""
 		gatherables = Gather.objects(_outer_layout, walk, data.block_id, _gather, version)
 	_names = _item_names()
+	_bag_cats = BagPages.categories(rules, _gather)
 	# C-338: the toasts' motion shader compiled here, on a cold entry, not with the controls (a frame later for the host).
 	ToastLayer.prepare()
 	_wild_root = Node3D.new()
@@ -1758,11 +1767,15 @@ func _key_badge() -> Texture2D:
 	return item_icon(item) if not item.is_empty() else null
 
 ## The bag panel's slots follow the save: one per item in the bag's order, then empty ones to fill the rows. C-302 (R2):
-## blueprints are on the Blueprints page, not in the slots.
+## blueprints are on the Blueprints page, not in the slots. SEN-C-641 (C-640 §2.1, §3): the slots show the page
+## `bag_page` picks (All: the tools first, then as before; a category: its own items), and there are always as many rows
+## as All needs, so changing pages moves neither the panel nor the rows above the slots.
 func _draw_bag_slots(ids: Array) -> void:
 	var blueprints := blueprint_items()
 	ids = ids.filter(func(id: String) -> bool: return not blueprints.has(id))
-	var count := maxi(BAG_MIN_SLOTS, ceili(float(ids.size()) / BAG_COLUMNS) * BAG_COLUMNS)
+	var count := BagPages.slot_count(ids.size(), BAG_COLUMNS, BAG_MIN_SLOTS)
+	ids = BagPages.page_ids(_bag_cats, ids, bag_page if not bag_page.is_empty() else BagPages.ALL)
+	_page_empty = ids.is_empty()
 	while _slots.get_child_count() < count:
 		var slot := UiBagSlot.new()
 		slot.tapped.connect(_on_bag_slot)
@@ -1784,6 +1797,8 @@ func _draw_bag_slots(ids: Array) -> void:
 			slot.name = "Slot_%d" % i
 			slot.item = {}
 			slot.is_new = false
+			# C-640 §8 ⑥ (V-2230): the ring follows the item; a slot left empty (another page, an item used up) drops it.
+			slot.state = UiBagSlot.State.EMPTY
 	if not _bag_slots.has(bag_selected): bag_selected = ""
 	_show_selected()
 
@@ -1810,6 +1825,8 @@ func _show_selected() -> void:
 		var line := Meals.dish_line(bag_selected, name)
 		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [line if line != "" else name,
 			int(farm.get("bag", {}).get(bag_selected, 0))]
+		# SEN-C-641 (C-640 §5): an empty category page says so on the name line (`No fish`); an empty All says nothing.
+		if bag_selected == "" and _page_empty: _picked_name.text = str(BagPages.EMPTY.get(bag_page, ""))
 	_show_eat()
 
 ## An item's icon: the parcel's adapter (ParcelItems, C-59: blueprints show the recipe card), else the main farm's.
@@ -1913,8 +1930,9 @@ func _cell_screen(cell: Vector2i) -> Vector2:
 ## in round slots, three to a row (blueprints not among them); a tap on a slot selects it and names it under the slots.
 ## Blueprints: the blueprint book (the scene's blueprint_page). `tab` "items" / "blueprints" opens that page; "" decides:
 ## `focus` (the Seeds end, a quick bar slot) opens Items on it, the Bag end opens Blueprints while blueprints that can be
-## placed are new to this device's Blueprints page (blueprints_fresh), else Items.
-func open_bag(focus := "", tab := "") -> void:
+## placed are new to this device's Blueprints page (blueprints_fresh), else Items. SEN-C-641: the Items page opens on
+## `page` (BagPages.PAGES), "" decides: Seeds when `focus` is a seed (the Seeds end), else All (C-640 §4).
+func open_bag(focus := "", tab := "", page := "") -> void:
 	if _bag != null or farm.is_empty(): return
 	_bar.cancel_drag()
 	# G-02 (C-185 §3.5): one overlay at a time; the task drop-down folds first.
@@ -1930,6 +1948,13 @@ func open_bag(focus := "", tab := "") -> void:
 		_tabs = UiPanelTabs.new([TAB_ITEMS_TITLE, TAB_BLUEPRINTS_TITLE])
 		_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
 		_bag.set_tabs(_tabs)
+	# SEN-C-641 (C-640 §2, §4): the Items page's second row on top of its body, outside the scrolling slots (on a short
+	# screen it stays with the band); the Seeds end opens it on Seeds, anything else on All.
+	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus)
+	_sub_tabs = UiSubTabs.new(BagPages.PAGES)
+	_sub_tabs.selected = BagPages.PAGES.find(bag_page)
+	_sub_tabs.tab_selected.connect(func(i: int): show_bag_page(BagPages.PAGES[i]))
+	_bag.body.add_child(_sub_tabs)
 	_slots = GridContainer.new()
 	_slots.name = "BagSlots"
 	_slots.columns = BAG_COLUMNS
@@ -1967,7 +1992,8 @@ func show_bag_tab(tab: String) -> void:
 	bag_tab = tab
 	var items := tab == TAB_ITEMS
 	if _tabs != null: _tabs.selected = 0 if items else 1
-	for part: Control in [_bag.scroll_box(), _picked_name]: part.visible = items   # the slots' scroll box and the name line
+	# the second-row tabs (SEN-C-641), the slots' scroll box and the name line
+	for part: Control in [_sub_tabs, _bag.scroll_box(), _picked_name]: part.visible = items
 	if not items:
 		bag_selected = ""
 		_show_selected()
@@ -1980,6 +2006,18 @@ func show_bag_tab(tab: String) -> void:
 		_bag.body.add_child(blueprint_page)
 		_mark_blueprints_seen()
 	_refresh_tip()
+
+## SEN-C-641 (C-640 §2.1, §4): shows the Items page's `page` (BagPages.PAGES) in this opening: only the slots change
+## (All's rows, so the panel, the band and the row stay put), back at their top, fading in as on opening (M-06). The item
+## picked stays picked while the page shows it, else it is let go (its name line and Eat key with it).
+func show_bag_page(page: String) -> void:
+	if _bag == null or _slots == null or not BagPages.PAGES.has(page): return
+	bag_page = page
+	if _sub_tabs != null: _sub_tabs.selected = BagPages.PAGES.find(page)
+	_draw_bag_slots(bag_ids())
+	_bag.scroll_to_top()
+	if bag_selected != "": _bag.reveal(_bag_slots[bag_selected])
+	_bag.stagger_items(_slots.get_children())
 
 func _has_blueprint_page() -> bool:
 	return _body != null and _body.has_method("blueprint_page")
@@ -2002,6 +2040,9 @@ func close_bag(fade := false) -> bool:
 		bag.close()
 	_bag = null
 	_tabs = null
+	_sub_tabs = null
+	bag_page = ""
+	_page_empty = false
 	blueprint_page = null
 	bag_tab = ""
 	_slots = null
@@ -2060,6 +2101,14 @@ func _item_names() -> Dictionary:
 	for id: String in BAG_ORDER + rules.get("welcome_gift", {}).keys() + gathered_items:
 		if names.has(id) and not str(names[id]).is_empty(): wanted[id] = names[id]
 	for id: String in ParcelItems.NAMES: wanted[id] = ParcelItems.NAMES[id]
+	# SEN-C-641 (C-640 §8 ①): the pier's fish, rods and baits and Jasmine's Coffee, which the bag left out for want of a
+	# name, by the names the game already gives them (ParcelItems.name_of: P0's content; copy per SEN-C-45).
+	var fishing: Dictionary = rules.get("fishing", {})
+	var more: Array = fishing.get("fish", {}).keys() + fishing.get("baits", {}).keys()
+	for rod in fishing.get("rods", []): if rod is Dictionary: more.append(rod.get("id", ""))
+	more.append(rules.get("coffee", {}).get("item", ""))
+	for id in more:
+		if id is String and not wanted.has(id) and not ParcelItems.name_of(id).is_empty(): wanted[id] = ParcelItems.name_of(id)
 	# C-224: the kitchen's dishes, each quality its own bag item (P0's ids: dish_x, dish_x@good, dish_x@perfect).
 	for recipe: String in rules.get("kitchen", {}).get("recipes", {}):
 		for q in 3: wanted[Kitchen.dish_id(recipe, q)] = KitchenCopy.dish_name(recipe)
@@ -2150,7 +2199,10 @@ func _build_ui(canvas: CanvasLayer) -> void:
 	_bar.ghost_tapped.connect(func(_i: int): open_bag())
 	_bar.bag_requested.connect(func(): open_bag())
 	_bar.close_requested.connect(close_bag)
-	_bar.seeds_pressed.connect(func(): open_bag(str(_bar.seeds_item.get("id", ""))))
+	# SEN-C-641 (C-640 §4): the Seeds end opens Items on Seeds (its seed picked); with no seed, on Seeds all the same.
+	_bar.seeds_pressed.connect(func():
+		var seed := str(_bar.seeds_item.get("id", ""))
+		open_bag(seed, TAB_ITEMS if seed.is_empty() else "", BagPages.SEEDS))
 	# The bar follows the bag's order and the parcel save keeps no bar layout, so the main farm's long-press drag
 	# (swap, Pin, Remove) has nothing to change here: the cells' drag gestures are not passed to the bar (C-74#39).
 	# Taps still select, and a swipe up still opens the bag.
