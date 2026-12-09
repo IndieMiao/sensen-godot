@@ -20,6 +20,22 @@ export const onlineGateways = new WeakMap<FastifyInstance, OnlineGateway>();
 /** How long closePlayer's caller waits for the party voice revoke (SEN-C-618); AppDeps.voiceRevokeWaitMs overrides it. */
 export const VOICE_REVOKE_WAIT_MS = 1000;
 
+/** Waits for a voice revoke at most `wait` ms; past that it finishes in the background. Either way the log says how it
+ * ended (late or failed). Never rejects. */
+export async function waitForRevoke(work: Promise<unknown>, wait: number, what: string, log: (line: string) => void) {
+  let late = false;
+  const done = work.then(
+    () => { if (late) log(`[voice] ${what} finished in the background`); },
+    error => log(`[voice] ${what} failed: ${(error as Error).message}`));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), wait); });
+  if (await Promise.race([done, timeout]) === 'timeout') {
+    late = true;
+    log(`[voice] ${what} still running after ${wait} ms; continuing in the background`);
+  }
+  clearTimeout(timer);
+}
+
 export class OnlineGateway {
   readonly rooms = new Map<string, Room>();
   readonly connections = new Set<Connection>();
@@ -329,18 +345,8 @@ export class OnlineGateway {
       c.ws.close(4003, 'UNAUTHENTICATED');
     }
     if (!this.voice) return;
-    const wait = this.deps.voiceRevokeWaitMs ?? VOICE_REVOKE_WAIT_MS;
-    let late = false;
-    const revoked = this.voice.revoke(player).then(
-      () => { if (late) this.app.log.warn(`[voice] revoke for ${player} finished in the background`); },
-      error => this.app.log.warn(`[voice] revoke for ${player} failed: ${(error as Error).message}`));
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), wait); });
-    if (await Promise.race([revoked, timeout]) === 'timeout') {
-      late = true;
-      this.app.log.warn(`[voice] revoke for ${player} still running after ${wait} ms; continuing in the background`);
-    }
-    clearTimeout(timer);
+    await waitForRevoke(this.voice.revoke(player), this.deps.voiceRevokeWaitMs ?? VOICE_REVOKE_WAIT_MS,
+      `revoke for ${player}`, line => this.app.log.warn(line));
   }
 
   /** Account deletion: drop voice grants and party membership before the rows cascade away. */

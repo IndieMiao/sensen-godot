@@ -22,7 +22,8 @@
  * house 字段保留为 buildings 里那栋 cottage 的镜像，0.4.4 及更早的客户端照常读出小屋。版本号不变。
  *
  * 体力（C-148，照搬 P0，见 energy.ts）：清障碍、开垦、播种、外围采集花体力，收获、出售、领蓝图、放建筑免费；
- * 不够时整批拒绝（NO_ENERGY），存档不变。有小屋（buildings 里的 cottage）时每个玩家日可以休息一次（rest）。
+ * 不够时整批拒绝（NO_ENERGY），存档不变。农舍门口的休息（rest）SEN-C-628 起去掉，旧客户端发来按认不出的命令拒绝（SCHEMA）；
+ * 改成在 Jasmine 那里领 Coffee（claim_coffee）、在背包里喝（drink_coffee），见 coffee.ts。
  * 体力存在 energy 字段，同样是在 v1 上追加的可选字段：没有它的存档按满体力算。
  *
  * 养殖和掉落物（C-154，0.4.5 鸡场）：规则里带 livestock 的建筑类型（鸡场 coop）放下时记下它的动物。在里面喂一次（feed）扣 1 个
@@ -62,6 +63,9 @@
  * 种子兜底（C-197，见 seed_aid.ts）：没钱、没种子、没作物时，在 Jasmine 那里 claim_seed_aid，每个玩家日送一次种子；
  * seed_aid_day 记最近一次送的玩家日，也是 v1 上追加的字段：旧存档没有时按没送过读。换数据集不动它。
  *
+ * Coffee（SEN-C-628，见 coffee.ts）：claim_coffee 在 Jasmine 那里免费领 1 杯（冷却、背包上限按规则 coffee），drink_coffee 喝 1 杯回体力。
+ * coffee_at 记上次领取的服务端时间，是在 v1 上追加的可选字段：没领过的存档没有。换数据集不动它。
+ *
  * 新作物（C-231，0.4.7，数值照 SEN-C-223 报告，所有者 SEN-Q-342）：小麦、土豆、卷心菜、玉米、南瓜照胡萝卜种、浇、收、卖。买种子时
  * 农场不到作物的 min_level（卷心菜、玉米 2 级，南瓜 4 级）报 CONDITION_NOT_MET {level, min_level}，金币和背包都不动。牛棚改喂 5 根玉米，
  * 不再收胡萝卜（规则 livestock.feed 换了，代码不分作物）；喂过还没下的奶照原来的 ready_at 下。已有牛棚的老存档在 0.4.7 第一次进农场时
@@ -97,9 +101,10 @@
  * 记进 parts_bought，不进背包）；save_outfit 存穿搭（outfit），每件都要已拥有（内置的默认拥有）。都不花体力。
  * parts_bought、outfit 是在 v1 上追加的可选字段：没买过、没存过的存档没有；换数据集不动。
  */
-import { dayKey, energyCost, maxEnergy, nextRollover, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
+import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
 import { claimSeedAid } from './seed_aid.js';
+import { claimCoffee, drinkCoffee, isCoffeeAt } from './coffee.js';
 import { emptyKitchen, kitchenCommand, kitchenOf, parseKitchenCommand, sellPrice, type KitchenCommand, type KitchenState } from './kitchen.js';
 import { fishingCommand, fishingOf, goodsRefusal, parseFishingCommand, type FishingCommand, type FishingState } from './fishing.js';
 import { parsePizzaCommand, pizzaCommand, pizzaOf, settlePizza, type PizzaCommand, type PizzaState } from './pizza.js';
@@ -197,6 +202,8 @@ export interface ParcelFarmState {
   requests_done: number;
   /** C-197：最近一次领种子兜底的玩家日（YYYY-MM-DD）；没领过为 null。 */
   seed_aid_day: string | null;
+  /** SEN-C-628：上次在 Jasmine 那里领 Coffee 的服务端时间；没领过的存档没有这一项。 */
+  coffee_at?: number;
   /** C-224：小屋厨房的锅、厨房升级、开锅序号和当天吃菜的记录（kitchen.ts）。 */
   kitchen: KitchenState;
   /** C-232：码头钓鱼（fishing.ts）；没钓过、没到过码头的存档没有这一项。 */
@@ -240,7 +247,6 @@ export type FarmCommand =
   /** C-37：at 是采的时候玩家站的位置，网格本地格坐标 [x, y]（可带小数，格 (x, y) 的中心是 x + 0.5, y + 0.5）；旧客户端不带。 */
   | { type: 'gather'; object: string; at?: [number, number] }
   | { type: 'claim_blueprint'; blueprint: string }
-  | { type: 'rest' }
   /** C-154：在养殖建筑 building（建筑 id）里喂一次。 */
   | { type: 'feed'; building: number }
   /** C-154：捡起地上的掉落物 drop（掉落物 id）。 */
@@ -255,6 +261,8 @@ export type FarmCommand =
   | { type: 'accept_request' | 'deliver_request' | 'drop_request'; request: number }
   /** C-197：在 Jasmine 那里领今天的种子兜底。 */
   | { type: 'claim_seed_aid' }
+  /** SEN-C-628：在 Jasmine 那里领 1 杯 Coffee；在背包里喝 1 杯回体力。 */
+  | { type: 'claim_coffee' | 'drink_coffee' }
   /** C-229：把编号为 building 的建筑挪到 x,y（新占地 x、y 最小的格）、转 rotation 个 90°。 */
   | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
   /** C-229：把编号为 building 的建筑收回成蓝图。 */
@@ -345,6 +353,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   s.board = boardOf(s.board);
   s.requests_done = count(s.requests_done);
   s.seed_aid_day = typeof s.seed_aid_day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.seed_aid_day) ? s.seed_aid_day : null;
+  // SEN-C-628：没有就不补；不成形的丢掉（按没领过读）。
+  if (s.coffee_at !== undefined && !isCoffeeAt(s.coffee_at)) delete s.coffee_at;
   s.kitchen = kitchenOf(s.kitchen);
   // C-232：没有就不补（旧存档原样），有就按 fishingOf 读，不成形的部分丢掉。
   if (s.fishing !== undefined) s.fishing = fishingOf(s.fishing);
@@ -572,9 +582,6 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (typeof c.blueprint !== 'string' || c.blueprint.length > 64) return null;
         out.push({ type: 'claim_blueprint', blueprint: c.blueprint });
         break;
-      case 'rest':
-        out.push({ type: 'rest' });
-        break;
       case 'feed':
         if (!Number.isInteger(c.building) || (c.building as number) < 1 || (c.building as number) > MAX_ID) return null;
         out.push({ type: 'feed', building: c.building as number });
@@ -583,7 +590,7 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (!Number.isInteger(c.drop) || (c.drop as number) < 1 || (c.drop as number) > MAX_ID) return null;
         out.push({ type: 'pick_up', drop: c.drop as number });
         break;
-      case 'upgrade_farm': case 'claim_seed_aid':
+      case 'upgrade_farm': case 'claim_seed_aid': case 'claim_coffee': case 'drink_coffee':
         out.push({ type: c.type });
         break;
       case 'move_building':
@@ -1021,18 +1028,6 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         s.bag[rule.item] = (s.bag[rule.item] ?? 0) + rule.amount;
         break;
       }
-      case 'rest': {
-        // 在自家小屋门口休息（C-137#16）：服务端不知道人站在哪，能核实的是建筑里已经有一栋小屋（cottage）；每个玩家日一次，不超过上限。
-        if (!s.buildings.some(b => b.type === HOME_BUILDING)) return fail('NO_HOUSE');
-        const e = s.energy!, today = dayKey(rules, now);
-        if (e.rested_on === today) return fail('RESTED_TODAY', { resets_at: nextRollover(rules, now) });
-        const max = maxEnergy(rules, s);
-        if (e.value >= max) return fail('ENERGY_FULL');
-        e.value += Math.min(rules.energy.rest_amount, max - e.value);
-        e.rested_on = today;
-        if (e.value >= max) e.at = now;
-        break;
-      }
       case 'feed': {
         // 服务端不知道人站在哪：在食盆前喂由客户端限定；这里核实建筑在、是养殖建筑、有饲料、有动物空着、地上没满。
         const b = s.buildings.find(x => x.id === c.building);
@@ -1124,6 +1119,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
       case 'claim_seed_aid': {
         // 在 Jasmine 跟前（C-197）：服务端不知道人站在哪，“在 Jasmine 那里”由客户端限定。三条都满足、今天没领过才送。
         const refusal = claimSeedAid(rules, s, now);
+        if (refusal) return fail(refusal.code, refusal.detail);
+        break;
+      }
+      case 'claim_coffee': case 'drink_coffee': {
+        // SEN-C-628：领在 Jasmine 跟前（客户端限定），喝在哪里都行；冷却、背包上限和回多少体力按规则 coffee。
+        const refusal = c.type === 'claim_coffee' ? claimCoffee(rules, s, now) : drinkCoffee(rules, s, now);
         if (refusal) return fail(refusal.code, refusal.detail);
         break;
       }

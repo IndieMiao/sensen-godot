@@ -271,7 +271,9 @@ CREATE INDEX IF NOT EXISTS parcel_reports_created ON parcel_reports(created_at);
 ALTER TABLE parcel_reports ADD COLUMN IF NOT EXISTS context jsonb CHECK (context IS NULL OR jsonb_typeof(context) = 'array');
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND conname = 'parcel_reports_reason_v2') THEN
+  -- v3（SEN-C-541，下面）已换上时不再加回 v2。
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass
+                 AND conname IN ('parcel_reports_reason_v2', 'parcel_reports_reason_v3')) THEN
     ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_check;
     ALTER TABLE parcel_reports ADD CONSTRAINT parcel_reports_reason_v2
       CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other', 'offensive_message'));
@@ -375,4 +377,37 @@ CREATE INDEX IF NOT EXISTS parcel_dm_reads_peer ON parcel_dm_reads(peer_id);
 CREATE TABLE IF NOT EXISTS parcel_social_seen (
   player_id     uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
   last_seen_at  bigint NOT NULL
+);
+
+-- 动态农场好友组队语音（SEN-C-541；方案 docs/plans/C-534.md 第二节）。队伍只在服务端内存里，不存库。只加表、换一条约束，
+-- 旧版本服务端忽略它们；都随 players 级联删除。
+-- 举报理由加 offensive_voice（Offensive voice chat）：不录音，所以没有原文；place 是 df-voice:<队伍编号>，layer 是举报时对方
+-- 在这个队里待了多少秒。约束换成带新理由的一条（可重复执行）。
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND conname = 'parcel_reports_reason_v3') THEN
+    ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_check;
+    ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_v2;
+    ALTER TABLE parcel_reports ADD CONSTRAINT parcel_reports_reason_v3
+      CHECK (reason IN ('offensive_name', 'harassment', 'cheating', 'other', 'offensive_message', 'offensive_voice'));
+  END IF;
+  -- 回滚到旧版本服务端时，它的 schema.sql 会在已有 v3 的表上加回 v2；再升级回来时在这里去掉，否则 offensive_voice 写不进去。
+  ALTER TABLE parcel_reports DROP CONSTRAINT IF EXISTS parcel_reports_reason_v2;
+END $$;
+-- 禁语音：每人一行，muted_until 之前拿不到语音证、不能邀请或进队。结构和 parcel_chat_mutes 一样，两张表分开记、分开解
+-- （文字禁言不挡语音，禁语音不挡文字）。运维命令（src/ops/chat_mutes.ts 的 voice 用法）和多人举报自动禁语音（created_by = 'auto'）
+-- 写这里；到期的行留到举报保留期过了再删。
+CREATE TABLE IF NOT EXISTS parcel_voice_bans (
+  player_id    uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  muted_until  bigint NOT NULL,
+  reason       text NOT NULL CHECK (length(reason) BETWEEN 1 AND 200),
+  created_at   bigint NOT NULL,
+  created_by   text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 32)
+);
+-- 年龄页的答案（满 14 岁过了 / 没过，不记出生年份）：客户端答完年龄页后报上来，换设备不用再问。没答过没有这一行；
+-- 答过“没过”的不能再改成“过”。年龄门开着时，没有“过”的拿不到语音证、不能邀请或进队。
+CREATE TABLE IF NOT EXISTS parcel_age_answers (
+  player_id    uuid PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  age_ok       boolean NOT NULL,
+  answered_at  bigint NOT NULL
 );
