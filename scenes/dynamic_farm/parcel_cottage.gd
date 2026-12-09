@@ -26,6 +26,7 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const KitchenUi = preload("res://scenes/dynamic_farm/cottage_kitchen_ui.gd")
 const CabinetSheet = preload("res://scenes/dynamic_farm/cabinet_sheet.gd")
@@ -641,22 +642,31 @@ func pick_bag_item(id: String) -> void:
 	var name := KitchenCopy.item_name(_bag_picked)
 	var line := Meals.dish_line(_bag_picked, name)
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
-	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now()) if _bag_picked != "" else {}
+	var eat := _eat_state(_bag_picked)
 	_eat.visible = not eat.is_empty() and bag_tab != TAB_BLUEPRINTS
 	if not eat.is_empty():
 		_eat.label = str(eat.text)
 		_eat.reason = str(eat.reason)
 
+## What the bag's Eat key does for `id`: a dish's Eat (C-224), the Coffee's Drink (SEN-C-629, as the farm's bag), else {}.
+func _eat_state(id: String) -> Dictionary:
+	if id == "": return {}
+	var drink := Coffee.drink_state(rules, farm, id, server_now())
+	return drink if not drink.is_empty() else Meals.eat_state(rules, farm, id, server_now())
+
 func _on_eat() -> void:
-	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now())
+	var eat := _eat_state(_bag_picked)
 	if eat.is_empty() or str(eat.reason) != "" or busy: return
+	var drinking := str(eat.command.type) == "drink_coffee"
 	var before := energy_now()
 	var result := await send(eat.command)
 	if result.get("ok", false):
 		var gain := energy_now() - before
 		toast("+%d Energy" % gain if gain > 0 else "Eaten")
-	else:
-		toast("Energy full" if str(result.get("code", "")) == "ENERGY_FULL" else "That didn't work.")
+	elif str(result.get("code", "")) == "ENERGY_FULL": toast(Coffee.FULL)
+	elif drinking:
+		if str(result.get("code", "")) != "NO_COFFEE": toast(Coffee.DRINK_FAILED)   # gone meanwhile: the bag redraws
+	else: toast("That didn't work.")
 
 # ---------------------------------------------------------------- the warming cabinet (SEN-C-225)
 ## The cabinet's sheet over the room (P0's COOK-P0-6): its dishes, Eat and Take one; the bottom controls step aside.

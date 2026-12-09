@@ -36,7 +36,7 @@ extends Node3D
 ## small clay capsule left of the main key (UiSecondAction: the hoe and `Flatten`) while the bag holds the hoe; the main key
 ## keeps Sow / Water / Harvest there. Picking the hoe in the bag no longer puts it "in hand".
 ## C-302 (SEN-C-294 figure 2, R3 / R4): the key's badge is the thing the press uses (Till the hoe, Sow the seed, Water and
-## Fill the pail, Feed the feed, gathering its tool; nothing for Harvest, Rest or a refusal) and the quick bar frames that
+## Fill the pail, Feed the feed, gathering its tool; nothing for Harvest or a refusal) and the quick bar frames that
 ## same thing in gold (`key_item`). The bar's middle slots hold only the tools and the feeds (`bar_items`); the bag's
 ## Blueprints tab holds the blueprint book (the scene's `blueprint_page`), the Bag end's blue disc counts what can be placed.
 signal state_changed(farm: Dictionary)
@@ -70,6 +70,7 @@ const Tasks = preload("res://modules/dynamic_farm/parcel_tasks.gd")
 const Phone = preload("res://scenes/dynamic_farm/parcel_phone.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
@@ -112,7 +113,7 @@ const BAG_ORDER := ParcelItems.BAG_LEAD
 ## Parcel items the main farm's content table does not name (C-74#33, copy per C-45). The icon is a placeholder from
 ## the existing set (the HUD's home), no new art.
 ## C-151: `Water` is P0's key (P0Logic, the plot's Water); `Fill` draws the pail at the well (打水, SEN-C-151).
-const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harvest", "rest": "Rest", "gather": "Gather",
+const VERBS := {"clear": "Clear", "till": "Till", "sow": "Sow", "harvest": "Harvest", "gather": "Gather",
 	"feed": "Feed", "fill": "Fill", "water": "Water", "flatten": "Flatten"}
 ## C-292 (SEN-C-277#9): Flatten on a sown cell asks first, the crop being lost with no seed back (copy per C-45).
 const FLATTEN_ASK := "Flatten this plot?"
@@ -122,10 +123,9 @@ const FLATTEN_CANCEL := "Cancel"
 const FLATTEN_CARD_W := 320.0
 ## C-236: kinds whose one hit is a pull (the herb, the yard's weed): the plant comes up into the hand.
 const PULLED := ["flower", "weed"]
-## C-148: Rested today / Energy full are P0's Rest copy (P0Logic.energy_card, rest_state).
 ## C-151: the pail's refusals in the hoe's form (`Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
-	Space.NO_TOOL: "Need a hoe", Space.NO_SEED: "No seeds", Space.RESTED: "Rested today", Space.FULL: "Energy full",
+	Space.NO_TOOL: "Need a hoe", Space.NO_SEED: "No seeds",
 	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full"}
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}
@@ -719,9 +719,6 @@ func _refresh_key() -> void:
 		_key.verb = "Regrowing" if current.refusal == REGROWING else verb_label(current)
 		_key.cost = P0Logic.key_ready(float(current.ready_in_ms)) if current.refusal == REGROWING \
 			else "Move closer" if current.refusal == TOO_FAR else _price()
-	elif current.verb == "rest":
-		_key.verb = VERBS.rest
-		_key.cost = REFUSALS.get(current.refusal, "+%d Energy" % int(current.get("gain", 0)))
 	elif current.verb == "feed":
 		_key.verb = VERBS.feed
 		_key.cost = str(current.key_text) if refused else _price()
@@ -1151,9 +1148,6 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 ## The cells one press works: the whole block of an obstacle (a tree covers four), else the cell.
 func work_cells(cell: Vector2i, action: Dictionary) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
-	# Rest (C-148): the middle of the cottage's door row, so the player stands at the door.
-	var door = Space.door_cell(farm) if action.get("verb") == "rest" else null
-	if door != null: cells.append(door)
 	# Fill (C-151): the well's own cells, so the player walks up beside the well.
 	if action.get("verb") == "fill":
 		var wells := Space.well_cells(rules, farm)
@@ -1188,7 +1182,7 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		if not announce: return result
 		if command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]: announce_gains(gains, _gain_screen(command))
 		var cost := ParcelFarm.energy_cost(rules, command)
-		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["rest", "eat"] else 0, _gain_screen(command))
+		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0, _gain_screen(command))
 	elif result.get("code") == "NO_ENERGY":
 		# The server's clock disagreed with the key's: the same card as a short key (LOCK-09).
 		var detail: Dictionary = result.get("detail", {})
@@ -1198,8 +1192,11 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		_toast.show_toast("Your farm was updated. Try again.", ToastLayer.Severity.INFO)
 	elif result.get("code") == "NOT_RESPAWNED":
 		_toast.show_toast("Not ready yet", ToastLayer.Severity.REFUSED)
-	elif result.get("code") == "ENERGY_FULL" and command.type == "eat":
-		_toast.show_toast("Energy full", ToastLayer.Severity.REFUSED)
+	elif result.get("code") == "ENERGY_FULL" and command.type in ["eat", "drink_coffee"]:
+		_toast.show_toast(Coffee.FULL, ToastLayer.Severity.REFUSED)
+	elif command.type == "drink_coffee":
+		# SEN-C-629: the Coffee gone from the bag meanwhile (NO_COFFEE) redraws from the answered save; else say so once.
+		if result.get("code") != "NO_COFFEE": _toast.show_toast(Coffee.DRINK_FAILED, ToastLayer.Severity.REFUSED)
 	elif result.get("code") in POUR_REFUSALS:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
 	else:
@@ -1215,23 +1212,21 @@ func energy_now() -> Dictionary:
 	var now := server_now()
 	var e := ParcelFarm.settle_energy(rules, probe, now)
 	return {"value": int(e.value), "max": ParcelFarm.max_energy(rules, probe), "next_in": ParcelFarm.next_tick_in(rules, probe, now),
-		"regen_ms": ParcelFarm.regen_ms(rules, probe, now), "blessing_left": ParcelFarm.blessing_left(rules, probe, now),
-		"rested": ParcelFarm.rested_today(rules, probe, now), "resets_in": ParcelFarm.next_rollover(rules, now) - now}
+		"regen_ms": ParcelFarm.regen_ms(rules, probe, now), "blessing_left": ParcelFarm.blessing_left(rules, probe, now)}
 
 func energy_value() -> int:
 	return int(energy_now().get("value", 0))
 
 ## The facts P0's Energy views read (P0Logic.energy_card / energy_panel / hud_state), from the parcel's own save:
-## its Energy, the day's one Rest, the Newcomer time; no dishes, fish or tea here (those tiles stay greyed, as P0's).
+## its Energy, the dishes and the day's meals, the Newcomer time; no fish or tea here (those tiles stay greyed, as P0's).
+## SEN-C-629: no Rest (SEN-C-628 took it out); the card's Coffee tile is read from the save (ParcelCoffee.energy_tile).
 func energy_view() -> Dictionary:
 	var e := energy_now()
 	# C-224: the dishes in the bag (the Eat tile) and the day's meals against their cap (the Meals tile).
 	var dishes: Array = []
 	for id: String in farm.get("bag", {}): if Kitchen.parse_dish(id).size() > 0: dishes.append({"id": id, "qty": int(farm.bag[id])})
 	var view := {"energy": {"value": e.get("value", 0), "max": e.get("max", 200), "next_in": e.get("next_in"),
-		"regen_ms": e.get("regen_ms", 240000)}, "bag": {"slots": dishes}, "coins": int(farm.get("coins", 0)),
-		"rest": {"used": 1 if e.get("rested", false) else 0, "limit": 1, "resets_in": e.get("resets_in", 0),
-			"amount": int(rules.get("energy", {}).get("rest_amount", 60))}}
+		"regen_ms": e.get("regen_ms", 240000)}, "bag": {"slots": dishes}, "coins": int(farm.get("coins", 0))}
 	if int(e.get("blessing_left", 0)) > 0:
 		view.blessing = {"left": e.blessing_left, "regen_mult": float(rules.energy.blessing.regen_mult)}
 	if not rules.get("kitchen", {}).is_empty():
@@ -1250,23 +1245,22 @@ func _refresh_energy() -> void:
 	energy_chip.show_energy(_held_energy if _held_energy >= 0 else int(e.value), int(e.max), regen, key_cost if key_short else 0)
 
 ## P0's Energy card (LOCK-09) for an action short of Energy: facts, the RECOVER tiles that only guide, and the one
-## button `Free to do now` that closes it. Only Rest is on the parcel today; away from a cottage it reads `At home`.
-## Its guide `Show home` (q(30) before a bench) turns the camera to the cottage.
+## button `Free to do now` that closes it. SEN-C-629 (LOCK-09 复议, SEN-Q-976): the fourth tile, Rest's before, is
+## Jasmine's Coffee (ParcelCoffee.energy_tile): `Open bag` opens the bag on the Coffee; `Show on map` leaves for the map,
+## which opens on Washington Square's pin (the farm's `show_on_map`); it never moves the player or takes the Coffee.
 func open_energy_card(need: int, verb: String) -> void:
 	close_energy()
 	var facts := P0Logic.energy_card(energy_view(), need, verb, ParcelFarm.has_home(farm))
-	for t: Dictionary in facts.tiles:
-		t.icon = P0Logic.icon(str(t.icon))
-		if t.go == "bench":
-			t.guide = "Show home"
-			t.go = "home"
+	for t: Dictionary in facts.tiles: t.icon = P0Logic.icon(str(t.icon))
+	Coffee.with_coffee_tile(facts, rules, farm, server_now(), ParcelItems.icon_of(Coffee.item(rules)))
 	var card := UiEnergyCard.card(facts)
 	card.name = "EnergyCard"
 	card.free_pressed.connect(close_energy)
 	card.tile_pressed.connect(func(go: String):
 		close_energy()
-		if go == "home" and _body != null and _body.has_method("show_house"): _body.show_house()
-		elif go == "bag": open_bag())
+		if go == "bag": open_bag()
+		elif go == Coffee.GO_BAG: open_bag(Coffee.item(rules))
+		elif go == Coffee.GO_JASMINE and _body != null and _body.has_method("show_on_map"): _body.show_on_map())
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1275,12 +1269,13 @@ func open_energy_card(need: int, verb: String) -> void:
 	energy_modal = "card"
 
 ## Tapping the Energy chip: P0's Energy panel under it (LOCK-09): the pool, the day's meals (C-224: with cooking, eaten
-## against the day's cap), the day's Rest, the Newcomer Blessing.
+## against the day's cap), the Newcomer Blessing. SEN-C-629: no Rest count (Rest is gone; the Coffee has no daily count).
 func open_energy_panel() -> void:
 	if farm.is_empty(): return
 	close_energy()
 	var facts := P0Logic.energy_panel(energy_view())
-	if not energy_view().has("meals"): facts.uses = facts.uses.filter(func(u: Dictionary): return u.name != "Meals")
+	var meals := energy_view().has("meals")
+	facts.uses = facts.uses.filter(func(u: Dictionary): return u.name != "Rest" and (meals or u.name != "Meals"))
 	for u: Dictionary in facts.uses: u.icon = P0Logic.icon(str(u.icon))
 	if not facts.blessing.is_empty():
 		facts.blessing.detail = "Energy returns %s× faster" % str(snappedf(float(rules.energy.blessing.regen_mult), 0.1))
@@ -1405,7 +1400,7 @@ func announce_energy(delta: int, from: Vector2) -> void:
 
 ## The key's verb for a command (the Energy card's `Sow needs 3 Energy`).
 static func _verb_of(command: Dictionary) -> String:
-	return {"clear_obstacle": "clear", "clear_wild": "clear", "till": "till", "sow": "sow", "gather": "gather", "rest": "rest", "feed": "feed",
+	return {"clear_obstacle": "clear", "clear_wild": "clear", "till": "till", "sow": "sow", "gather": "gather", "feed": "feed",
 		"draw_water": "fill", "water": "water", "flatten": "flatten"}.get(command.get("type", ""), "")
 
 func _adopt(result: Dictionary) -> void:
@@ -1736,7 +1731,7 @@ func _hoe_id() -> String:
 	return str(rules.get("till_tool", ""))
 
 ## C-302 (SEN-C-294 figure 2's table, owner SEN-Q-462 R4): the bag item the key's press uses or uses up, "" for none:
-## Till the hoe, Sow the seed it sows, Water and Fill the pail, Feed the feed; Harvest, Rest, gathering (its tool is
+## Till the hoe, Sow the seed it sows, Water and Fill the pail, Feed the feed; Harvest, gathering (its tool is
 ## no item) and a refused key use none. The quick bar frames the same item in gold.
 func key_item() -> String:
 	if current.is_empty() or farm.is_empty() or not str(current.get("refusal", "")).is_empty(): return ""
@@ -1750,7 +1745,7 @@ func key_item() -> String:
 	return ""
 
 ## The key's badge (LOCK-02's top-left disc) is the thing the press uses (C-302: key_item's icon); C-236: the axe at a
-## tree or bush, the pick at a rock, the hand at a herb or weed; nothing for Harvest, Rest or a refused key.
+## tree or bush, the pick at a rock, the hand at a herb or weed; nothing for Harvest or a refused key.
 func _key_badge() -> Texture2D:
 	if current.has("kind") and current.get("verb") in ["gather", "clear"]:
 		return GatherFx.tool_icon(str(current.kind)) if str(current.get("refusal", "")).is_empty() or swinging else null
@@ -2020,18 +2015,25 @@ func close_bag(fade := false) -> bool:
 
 func bag_open() -> bool: return _bag != null
 
-## C-224: the selected dish's Eat key (Meals.eat_state): hidden for anything else.
+## C-224: the selected dish's Eat key (Meals.eat_state); SEN-C-629: the Coffee's Drink key in its place
+## (ParcelCoffee.drink_state); hidden for anything else.
 func _show_eat() -> void:
 	if _eat == null: return
-	var eat := Meals.eat_state(rules, farm, bag_selected, server_now()) if bag_selected != "" else {}
+	var eat := _eat_state(bag_selected)
 	_eat.visible = not eat.is_empty()
 	if eat.is_empty(): return
 	_eat.label = str(eat.text)
 	_eat.reason = str(eat.reason)
 
-## Eats the selected dish (C-224); its Energy floats up as Rest's does.
+## What the bag's Eat key does for `id`: a dish's Eat (C-224), the Coffee's Drink (SEN-C-629), else {}.
+func _eat_state(id: String) -> Dictionary:
+	if id == "": return {}
+	var drink := Coffee.drink_state(rules, farm, id, server_now())
+	return drink if not drink.is_empty() else Meals.eat_state(rules, farm, id, server_now())
+
+## Eats the selected dish (C-224), or drinks the Coffee (SEN-C-629); the Energy it gives floats up.
 func eat_selected() -> void:
-	var eat := Meals.eat_state(rules, farm, bag_selected, server_now()) if bag_selected != "" else {}
+	var eat := _eat_state(bag_selected)
 	if eat.is_empty() or str(eat.reason) != "" or busy: return
 	await send(eat.command)
 	_show_selected()

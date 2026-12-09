@@ -797,7 +797,9 @@ func _seed_aid() -> void:
 	_check(town.toast.current_text() == "Received Carrot Seeds ×3", "the toast names the seeds (%s)" % town.toast.current_text())
 	_check(town.toast.label().get_global_rect().end.y <= town.card_top() - 4.0 and town.card_top() <= town.card.line_label().get_global_rect().position.y,
 		"C-186#9: the toast sits over the greeting card, clear of her line, portrait and name (q(16), C-185 §3.5)")
-	_check(town.keys.size() == 1 and town.keys.has("trade") and town.keys.trade.text == "Trade", "Trade is still her one key (LOCK-16) (%s)" % [town.keys.keys()])
+	# SEN-C-629 (LOCK-16 复议, SEN-Q-976): the Coffee's secondary key under it is the one other key.
+	_check(town.keys.size() == 2 and town.keys.has("trade") and town.keys.has("coffee") and town.keys.trade.text == "Trade" and town.keys.trade.kind == UiCommandButton.Kind.PRIMARY
+		and town.keys.coffee.kind == UiCommandButton.Kind.SECONDARY, "Trade is still her one primary key (LOCK-16), the Coffee under it (%s)" % [town.keys.keys()])
 	town.close()
 	await process_frame
 	# Seeds sown and broke again the same player day: nothing more, her usual greeting.

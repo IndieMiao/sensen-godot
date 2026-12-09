@@ -67,6 +67,8 @@ const Dough = preload("res://scenes/dynamic_farm/pizza_dough.gd")
 const Customer = preload("res://scenes/dynamic_farm/pizza_customer.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
+const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const STATIONS := {"counter": "res://assets/pizzeria/service/stations/counter.tscn",
 	"prep": "res://assets/pizzeria/service/stations/prep.tscn", "bake": "res://assets/pizzeria/service/stations/bake.tscn",
 	"cut": "res://assets/pizzeria/service/stations/cut.tscn", "pack": "res://assets/pizzeria/service/stations/pack.tscn",
@@ -2960,12 +2962,14 @@ func _ask(question: String, detail: String, yes: String, no: String, done: Calla
 	UiMotion.panel_in(card, veil)
 
 ## The Energy card (LOCK-09, as SEN-C-148 opens it on the farm) for a call short of Energy: facts and `Free to do now`.
+## SEN-C-629: the fourth tile is Jasmine's Coffee (ParcelCoffee.energy_tile), as on the farm; here a tile only closes it.
 func open_energy_card(need: int) -> void:
-	var view := {"energy": energy_now(), "bag": {"slots": []}, "coins": int(farm.get("coins", 0)),
-		"rest": {"used": 0, "limit": 1, "resets_in": 0, "amount": int(ParcelFarm.rules().get("energy", {}).get("rest_amount", 60))}}
-	view.energy.regen_ms = int(ParcelFarm.rules().get("energy", {}).get("regen_ms", 240000))
+	var fr := ParcelFarm.rules()
+	var view := {"energy": energy_now(), "bag": {"slots": []}, "coins": int(farm.get("coins", 0))}
+	view.energy.regen_ms = int(fr.get("energy", {}).get("regen_ms", 240000))
 	var facts := P0Logic.energy_card(view, need, LINES.open, false)
 	for t: Dictionary in facts.tiles: t.icon = P0Logic.icon(str(t.icon))
+	Coffee.with_coffee_tile(facts, fr, farm, now(), ParcelItems.icon_of(Coffee.item(fr)))
 	var card := UiEnergyCard.card(facts)
 	card.name = "EnergyCard"
 	card.free_pressed.connect(close_modal)

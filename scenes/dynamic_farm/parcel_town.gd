@@ -29,6 +29,11 @@ extends Control
 ##   crops, the town sends `claim_seed_aid` once (ParcelFarm.seed_aid_refusal decides whether to ask; the server decides);
 ##   given, her greeting line says so and the existing `Received … ×N` toast names the seeds. Nothing else on the card
 ##   changes (LOCK-16: Trade stays the one key). A refusal is silent: the greeting stays as it was.
+## - SEN-C-629 (LOCK-16 复议, the owner's SEN-Q-976 on the SEN-C-627 design): Jasmine gives a free Coffee. Under Trade, still
+##   her one primary key, one secondary key (ParcelCoffee.greet_state): `Take Coffee` sends `claim_coffee`; the cooldown not
+##   over greys it `Next Coffee in 3h 12m` (counted down while the card is open), a cup already in the bag `Coffee in bag`.
+##   Given: the existing `Received Coffee ×1` toast and the key greys with the new cooldown. A refusal for a save moved on
+##   redraws the key from the save answered, without a toast; anything else says `Couldn't take it. Try again.`.
 ## C-186 (C-185 §3.3–3.4, MS-13–17): a read done within `motion/delay/loadingGrace` (300) opens the greeting with its
 ## line; a slower one opens it at 300 with the portrait and name and three dots looping, then the line fades in and the
 ## keys follow. Greeting → counter / sheet hands over (the card leaves by M-05, the drawer rises 80 later); drawers leave
@@ -47,6 +52,7 @@ const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
 const Board = preload("res://scenes/dynamic_farm/parcel_board.gd")
 const KitchenUpgrades = preload("res://scenes/dynamic_farm/kitchen_upgrades.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const MARKET := "market"
 const CARPENTER := "carpenter"
@@ -109,6 +115,8 @@ var _dots: Tween
 var level_card: UiRewardMoment
 var _level_layer: Control
 var _handing_in := false   # MS-17: the needs are going in; a second tap does nothing
+## SEN-C-629: redraws the Coffee key's countdown each second while Jasmine's greeting is open (its text turns by the minute).
+var _coffee_clock: Timer
 
 ## who: MARKET, CARPENTER or BOARD; store answers read() and send(); parcel_id names the player's parcel (the met record).
 static func open(parent: Node, who_: String, store_: RefCounted, parcel_id_: String, met_path := MET_PATH) -> Control:
@@ -141,6 +149,13 @@ func _ready() -> void:
 	add_child(toast)
 	toast.shown.connect(func(_t: String, _s: int): _place_toast())
 	stack.opened.connect(func(_l: int, c: Control): _follow(c))
+	if who == MARKET:
+		_coffee_clock = Timer.new()
+		_coffee_clock.name = "CoffeeClock"
+		_coffee_clock.wait_time = 1.0
+		_coffee_clock.timeout.connect(refresh_coffee)
+		add_child(_coffee_clock)
+		_coffee_clock.start()
 	await reload()
 
 ## Reads the parcel save and greets again; a failed read says so and offers Retry.
@@ -340,6 +355,46 @@ func _greet_market() -> void:
 	trade.activated.connect(open_counter)
 	card.content.add_child(trade)
 	keys.trade = trade
+	# SEN-C-629: the Coffee, one secondary key under Trade (none in rules without Coffee).
+	var coffee := Coffee.greet_state(ParcelFarm.rules(), farm, server_now())
+	if coffee.is_empty(): return
+	var coffee_key := UiCommandButton.new(str(coffee.text), UiCommandButton.Kind.SECONDARY)
+	coffee_key.name = "Coffee"
+	coffee_key.sends = true
+	coffee_key.reason = str(coffee.reason)
+	coffee_key.activated.connect(claim_coffee)
+	coffee_key.unavailable_pressed.connect(func(reason: String): refused(coffee_key, reason))
+	card.content.add_child(coffee_key)
+	keys.coffee = coffee_key
+
+## SEN-C-629: the Coffee key's grey line follows the server's clock while the greeting is open; when the cooldown ends it
+## reads what comes next (`Coffee in bag` or `Take Coffee`). Nothing is sent.
+func refresh_coffee() -> void:
+	if busy or farm.is_empty() or not keys.has("coffee") or not is_instance_valid(keys.coffee): return
+	var coffee := Coffee.greet_state(ParcelFarm.rules(), farm, server_now())
+	var key: UiCommandButton = keys.coffee
+	var reason := str(coffee.get("reason", ""))
+	if key.reason != reason: key.reason = reason
+
+## SEN-C-629: takes Jasmine's free Coffee (`claim_coffee`). Given: `Received Coffee ×1` with its icon, and the greeting
+## redraws (the key greys with the cooldown). Refused because the save moved on (the cooldown, a cup held): the key redraws
+## from the save the server answered, no toast. Anything else (no reply, a conflict): `Couldn't take it. Try again.`
+func claim_coffee() -> Dictionary:
+	if busy or farm.is_empty(): return {}
+	var rules := ParcelFarm.rules()
+	var id := Coffee.item(rules)
+	if id.is_empty(): return {}
+	busy = true
+	var result: Dictionary = await store.send(farm_version, [{"type": "claim_coffee"}])
+	busy = false
+	if not is_inside_tree(): return result
+	_adopt(result)
+	if result.get("ok", false):
+		toast.show_toast(Coffee.RECEIVED % [ParcelItems.name_of(id), 1], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
+	elif not str(result.get("code", "")) in Coffee.CLAIM_REFUSALS:
+		toast.show_toast(Coffee.TAKE_FAILED, ToastLayer.Severity.REFUSED)
+	if card != null and is_instance_valid(card) and not _switching: _greet()
+	return result
 
 func _greet_carpenter() -> void:
 	var rule: Dictionary = ParcelFarm.rules().get("economy", {}).get("blueprints", {}).get(BLUEPRINT, {})
