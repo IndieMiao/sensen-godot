@@ -251,8 +251,8 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 | 解除 | `./ops.sh voice unban <玩家或账号编号>` |
 | 列出（每行一条 JSON） | `ssh <主机> '/opt/dynamicfarm/ops.sh voice list [--all]' > <受控目录>/voice-bans.jsonl` |
 
-- 禁语音直接写库：服务端发证、邀请、进队都查这张表，已发的语音证在下一次心跳（5 秒一次）时收回，不用重启。禁语音不挡文字聊天，文字禁言也不挡语音。
-- 自动禁语音：24 小时内有 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，自动禁语音 24 小时（`created_by` 是 `auto`），马上收回语音证；已有更长的不缩短。`harassment` 同时也算进自动禁言。`unban` 可以提前解除。
+- 禁语音直接写库：服务端发证、邀请、进队都查这张表，不用重启。被禁语音的人还在队里时能听不能说（SEN-C-638，设计稿“能听不能说”）：已发的语音证在下一次心跳（5 秒一次）时收回，重新拿到的是只收听的证（不能发麦克风，回包 `can_speak: false`）；邀请、进队回 `VOICE_BANNED`。禁语音到期或 `unban` 后，下一次心跳同样换证，恢复能说。禁语音不挡文字聊天，文字禁言也不挡语音。
+- 自动禁语音：24 小时内有 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，自动禁语音 24 小时（`created_by` 是 `auto`），马上换成只收听的证；已有更长的不缩短。队伍举报里选 `Offensive chat`（`offensive_message`）的记成 `offensive_voice`（SEN-C-638）。`harassment` 同时也算进自动禁言。`unban` 可以提前解除。
 - 列表含账号编号和昵称，同举报导出，只能重定向到受控存储，按上面“导出文件的删除规则”删。
 
 ## 冒烟

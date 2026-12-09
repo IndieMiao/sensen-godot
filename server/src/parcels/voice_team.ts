@@ -16,12 +16,14 @@
  * - 登出、改密、删号：立刻离队，收回语音证。
  * - 屏蔽（房间里的，或队里按句柄屏蔽队员）：两人同队时，屏蔽的人是队长就把对方移出，不是就自己退出（玩法方案 §12.1.6）；
  *   被屏蔽的人只看到 ended，看不出被屏蔽。
- * - 举报：按句柄举报队友，理由 offensive_voice 等（不录音，没有原文）。place 写 `df-voice:<队伍编号>`，layer 写对方这次在队里
+ * - 举报：按句柄举报队友，理由 offensive_voice 等（不录音，没有原文；Offensive chat 记成 offensive_voice）。place 写 `df-voice:<队伍编号>`，layer 写对方这次在队里
  *   待了多少秒。多人举报自动禁语音（Q-871 第 5 点推荐：24 小时内 3 个不同的人以 offensive_voice 或 harassment 举报，禁 24 小时），
  *   见 safety.ts。
  *
  * 语音证：改造后的 PartyVoice（realtime/voice.ts），队伍来源换成这里（partyOf），LiveKit 身份是单向句柄（publicPlayer），显示名是
- * 昵称。成员一变就换房间代际，离队、被移出的人手里的旧 token 进不了新房间。禁语音的人 partyOf 为空，下一次心跳（5 秒内）就收回。
+ * 昵称。成员一变就换房间代际，离队、被移出的人手里的旧 token 进不了新房间。禁语音的队员只拿得到收听的证（canSpeak 为 false，
+ * 证里 canPublish 为 false，回包 can_speak: false，SEN-C-638）：禁语音开始或到期后，下一次心跳（5 秒内）旧证作废、房间换代际，
+ * 他重新拿证。
  * 禁语音表 parcel_voice_bans（运维命令 ops.sh voice）、年龄答案 parcel_age_answers 随 players 级联删除。
  * 对外只用单向句柄（handle）和队伍编号，不暴露账号编号。
  */
@@ -81,8 +83,12 @@ export const VOICE_TEAM_DEFAULTS = {
   /** 自动禁语音（Q-871 第 5 点推荐，照 SEN-Q-835 D3）。 */
   auto_ban: { reporters: 3, window_ms: DAY_MS, duration_ms: DAY_MS, reasons: ['offensive_voice', 'harassment'] } satisfies AutoMuteConfig as AutoMuteConfig,
 };
-/** 队员能用的举报理由：消息类的（要附原文）不在这里。 */
-const TEAM_REPORT_REASONS: readonly ReportReason[] = ['offensive_voice', 'harassment', 'offensive_name', 'cheating', 'other'];
+/**
+ * 队员能用的举报理由。举报抽屉的 `Offensive chat`（offensive_message）在队里也收：队里没有文字，说的就是语音，记成
+ * offensive_voice（计入自动禁语音，不计入文字聊天的自动禁言，也不附原文），SEN-C-638。
+ */
+const TEAM_REPORT_REASONS: readonly string[] = ['offensive_voice', 'offensive_message', 'harassment', 'offensive_name', 'cheating', 'other'];
+const TEAM_REPORT_AS: Readonly<Record<string, ReportReason>> = { offensive_message: 'offensive_voice' };
 
 export interface DfVoiceConfig {
   voice: VoiceConfig;
@@ -220,9 +226,10 @@ export class VoiceTeams {
     const parties: VoiceParties = {
       partyOf: async player => {
         const team = this.teamFor(player);
-        if (!team || await deps.bans.active(player, deps.now())) return null;
-        return { id: team.id, members: [...team.members.keys()] };
+        return team ? { id: team.id, members: [...team.members.keys()] } : null;
       },
+      // 被禁语音的队员只发收听的证（设计稿 SEN-C-540 第 2 版图 5“能听不能说”，SEN-C-638）
+      canSpeak: async player => !await deps.bans.active(player, deps.now()),
       authorized: async (player, hash) => (await deps.store.playerByToken(hash, deps.now()))?.id === player,
       identity: async player => ({ identity: publicPlayer(player), name: (await deps.safety.store.names([player])).get(player) ?? '' }),
       publicId: publicPlayer,
@@ -265,9 +272,12 @@ export class VoiceTeams {
     return id ? this.teams.get(id) ?? null : null;
   }
 
-  /** 这个人现在能不能用语音（邀请、进队、拿语音证都先过这一关）：禁语音、年龄门、聊天条款。 */
-  async eligible(player: string): Promise<Refusal | null> {
-    const ban = await this.deps.bans.active(player, this.deps.now());
+  /**
+   * 这个人现在能不能用语音（邀请、进队、拿语音证都先过这一关）：禁语音、年龄门、聊天条款。
+   * listen：拿语音证时不看禁语音（被禁语音的队员拿只收听的证，SEN-C-638）；邀请、进队仍回 VOICE_BANNED。
+   */
+  async eligible(player: string, listen = false): Promise<Refusal | null> {
+    const ban = listen ? null : await this.deps.bans.active(player, this.deps.now());
     if (ban) return refuse('VOICE_BANNED', 403, { until: ban.muted_until });
     if (this.deps.config.ageGate && (await this.deps.ages.get(player)) !== true) return refuse('AGE_GATE', 403);
     const terms = await this.deps.terms?.check(player);
@@ -457,13 +467,14 @@ export class VoiceTeams {
   }
 
   /** 按句柄举报一个队员：不录音，place 写队伍编号，layer 写对方这次在队里待了多少秒。 */
-  async report(player: string, handle: string, reason: string): Promise<Refusal | object> {
-    if (!TEAM_REPORT_REASONS.includes(reason as ReportReason) || !this.deps.safety.reasons.includes(reason as ReportReason)) return refuse('SCHEMA', 400);
+  async report(player: string, handle: string, chosen: string): Promise<Refusal | object> {
+    const reason = TEAM_REPORT_AS[chosen] ?? chosen as ReportReason;
+    if (!TEAM_REPORT_REASONS.includes(chosen) || !this.deps.safety.reasons.includes(reason)) return refuse('SCHEMA', 400);
     const team = this.teamFor(player);
     const target = team && this.memberBy(team, handle);
     if (!team || !target || target === player) return refuse('NOT_FOUND', 404);
     const seconds = Math.min(2 ** 31 - 1, Math.max(0, Math.floor((this.deps.now() - team.members.get(target)!) / 1000)));
-    return this.deps.safety.record(player, target, reason as ReportReason, { place: `df-voice:${team.id}`, layer: seconds }, null);
+    return this.deps.safety.record(player, target, reason, { place: `df-voice:${team.id}`, layer: seconds }, null);
   }
 
   /** 年龄页的答案：存下，回存着的（答过“没过”的改不成“过”）。改成没过时离队、收回语音证。 */
@@ -477,7 +488,7 @@ export class VoiceTeams {
 
   async join(player: string, hash: string, request: string): Promise<Refusal | object> {
     await this.ready;
-    const no = await this.eligible(player);
+    const no = await this.eligible(player, true);
     if (no) return no;
     return this.voice.join(player, hash, request);
   }
@@ -510,7 +521,7 @@ export class VoiceTeams {
     });
   }
 
-  /** 被禁语音（自动禁语音写上之后）：马上收回语音证。队里的位置保留，之后拿不到新证。 */
+  /** 被禁语音（自动禁语音写上之后）：马上收回语音证（房间换代际）。队里的位置保留，重新拿到的是只收听的证。 */
   async banned(player: string): Promise<void> {
     await this.voice.revoke(player).catch(() => {});
     this.deps.social.notifier.tell(player, { t: 'voice_changed' });
