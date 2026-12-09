@@ -1,9 +1,10 @@
 [gd_scene format=3]
 
+[ext_resource type="ArrayMesh" path="res://assets/dynamic_farm/gathering/turned_earth.res" id="loam"]
 [ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Axe.glb" id="axe"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Mattock.glb" id="pick"]
-[ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Hoe.glb" id="hoe"]
+[ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Spade.glb" id="spade"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_flower_20.glb" id="flower_20"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_flower_23.glb" id="flower_23"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_grass_24.glb" id="grass_24"]
@@ -58,6 +59,24 @@ tracks/3/keys = {"times": PackedFloat32Array(0), "transitions": PackedFloat32Arr
 _data = {&"refuse": SubResource("refuse"), &"reset": SubResource("reset")}
 [node name="GatherGrip" type="Node3D"]
 
+[node name="TurnedEarth" type="Node3D" parent="."]
+visible = false
+
+[node name="Clod" type="MeshInstance3D" parent="TurnedEarth"]
+position = Vector3(0, -1, 0)
+cast_shadow = 0
+mesh = ExtResource("loam")
+
+[node name="CrumbA" type="MeshInstance3D" parent="TurnedEarth"]
+position = Vector3(0, -1, 0)
+cast_shadow = 0
+mesh = ExtResource("loam")
+
+[node name="CrumbB" type="MeshInstance3D" parent="TurnedEarth"]
+position = Vector3(0, -1, 0)
+cast_shadow = 0
+mesh = ExtResource("loam")
+
 [node name="Hand" type="BoneAttachment3D" parent="."]
 bone_name = "Wrist_R"
 use_external_skeleton = true
@@ -73,7 +92,7 @@ visible = false
 [node name="Pickaxe" parent="Hand/Grip" instance=ExtResource("pick")]
 visible = false
 
-[node name="Hoe" parent="Hand/Grip" instance=ExtResource("hoe")]
+[node name="Spade" parent="Hand/Grip" instance=ExtResource("spade")]
 visible = false
 
 [node name="Flower20" parent="Hand/Grip" instance=ExtResource("flower_20")]

@@ -379,11 +379,11 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
 
-## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Spade shown), [] for none.
 func _held_tools() -> Array:
 	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
 	if grip == null: return []
-	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+	return ["Axe", "Pickaxe", "Spade"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
 
 ## C-608: once the labour clip is over (the player free again), whether every grip tool is put away.
 func _tools_away() -> bool:
@@ -654,9 +654,9 @@ func _first_visit() -> void:
 	var cell := _free_cell(data, farming)
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")
 	seen = await _press(farming, cell)
-	_check(_beside([cell]) and seen.clips.has("labour_till") and not seen.early, "till: beside the cell, facing it, the till clip")
-	_check(seen.tools.keys() == ["Hoe"], "C-608: tilling holds the hoe, no other tool (%s)" % [seen.tools])
-	_check(await _tools_away(), "C-608: the till clip done, the hoe is put away (%s)" % [_held_tools()])
+	_check(_beside([cell]) and seen.clips.has("spade/till") and not seen.early, "till: beside the cell, facing it, the till clip")
+	_check(seen.tools.keys() == ["Spade"], "C-608: tilling holds the spade, no other tool (%s)" % [seen.tools])
+	_check(await _tools_away(), "C-608: the till clip done, the spade is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
