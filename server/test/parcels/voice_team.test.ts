@@ -85,7 +85,7 @@ async function until<T>(fn: () => T | undefined, ms = 3000): Promise<T> {
 const last = (c: Client, t: string) => [...c.json].reverse().find(m => m.t === t);
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; sweepMs?: number; rooms?: string[] } = {}) {
+async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; sweepMs?: number; rooms?: string[]; voiceRevokeWaitMs?: number } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -100,7 +100,8 @@ async function real(opts: { voice?: DfVoiceConfig | null; media?: Media | null; 
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
     parcelSafety: safetyStore, parcelFriends: friendStore, parcelFriendsOn: true, chat: { mutes: new MemoryChatMuteStore() },
     ...(voice ? { dfVoice: voice } : {}), ...(opts.media === null ? {} : { dfVoiceMedia: media }),
-    parcelVoiceBans: bans, parcelAges: ages, dfVoiceLimits: { sweep_ms: opts.sweepMs ?? 600_000 } });
+    parcelVoiceBans: bans, parcelAges: ages, dfVoiceLimits: { sweep_ms: opts.sweepMs ?? 600_000 },
+    ...(opts.voiceRevokeWaitMs === undefined ? {} : { voiceRevokeWaitMs: opts.voiceRevokeWaitMs }) });
   return listen(app);
 }
 let network = 0;
@@ -490,6 +491,36 @@ describe('后台、登出、删号', () => {
     expect(media.deleted).toContain(ga.room);
     expect(await post(now, VOICE_PATHS.heartbeat, { lease_id: gb.lease_id })).toMatchObject({ status: 409, code: 'VOICE_EXPIRED' });
     expect((await call(now, 'GET', VOICE_PATHS.team)).json().team).toBeNull();
+  });
+
+  // SEN-C-618: a stuck SFU no longer holds the sign-in's reply; the team and the grant end in the background.
+  it('在另一台设备登录时语音服务卡住：登录照常回复、旧 token 401，语音服务恢复后离队、收回语音证', async () => {
+    const port = await real({ voiceRevokeWaitMs: 50 });
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    await social(port, ben.token);
+    await team(ann, [ben]);
+    const ga = await join(ann);
+    expect((await join(ben)).status).toBe(200);
+    let release!: () => void;
+    const stuck = new Promise<void>(resolve => release = resolve);
+    const deleteRoom = media.deleteRoom.bind(media);
+    media.deleteRoom = async name => { await stuck; return deleteRoom(name); };
+    const warn = vi.spyOn(app!.log, 'warn');
+    try {
+      const started = Date.now();
+      const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: `198.51.100.${++network % 250}`,
+        payload: { email: 'ben@example.com', password: 'correct horse' } });
+      expect(res.statusCode).toBe(200);
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect((await call(ben, 'GET', VOICE_PATHS.team)).statusCode).toBe(401);
+      expect(media.deleted).not.toContain(ga.room);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`voice team sign-out for ${ben.player} still running after 50 ms`));
+      release();
+      await vi.waitFor(() => expect(media.deleted).toContain(ga.room));
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('finished in the background')));
+      expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team).toBeNull();
+    } finally { release(); warn.mockRestore(); }
   });
 });
 
