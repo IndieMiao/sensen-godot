@@ -11,7 +11,8 @@ extends SceneTree
 ## C-262: after collecting, Cookbook is back on the dish last cooked (also a row below the fold, scrolled into view); the
 ## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
 ## C-280: on a 1600×2560 tablet (400×640) a bag of five rows with a dish picked keeps Bag, ✕ and the Eat key on the
-## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before.
+## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before
+## (SEN-C-665: or under the top bar when the centre would cover it).
 ## C-353 (SEN-C-294 R2 as C-302's farm bag): the bag has the farm's hero and `Items · Blueprints` tabs; Items holds no
 ## blueprints; Blueprints is the farm's blueprint book page where nothing is placed (a card that could be placed says
 ## `Place outdoors`, greyed; no Arrange); the Bag end opens Items; the quick bar stays the Bag end alone (LOCK-07).
@@ -322,7 +323,8 @@ func _cabinet_camera(router: Node, store: RefCounted) -> void:
 ## C-280 (SEN-C-238 V-963 ②): with five rows of items, picking a dish (its name and Eat key under the slots) made the
 ## centred panel taller than a 1600×2560 tablet (400×640) and pushed Bag and ✕ off its top. Now the panel stays on the
 ## screen: Bag, ✕ and the Eat key in view, the slots scrolling inside the panel with the dish shown, ✕ closes it. On a
-## 1080×2400 phone (360×800) it fits: C-L4's centre (4 % above the middle), the slots not scrolling, as before.
+## 1080×2400 phone (360×800) it fits: C-L4's centre (4 % above the middle), the slots not scrolling, as before; SEN-C-665:
+## five rows centred would cover the top bar's Energy, so the panel sits CLEAR_GAP under the bar instead.
 func _bag_fits(router: Node, store: RefCounted) -> void:
 	var was := root.size
 	var read: Dictionary = store.read()
@@ -362,9 +364,11 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 		var head_ok := func() -> bool: return whole.call(bag.tabs()) and whole.call(bag.close_button()) and whole.call(bag.hero_rect())
 		_check(head_ok.call() and whole.call(bag.frame), "nothing picked: Bag, ✕ and the panel on the %s screen (panel %s)" % [view, bag.frame.get_global_rect()])
 		if not tablet:
-			var centre: float = bag.frame.get_global_rect().get_center().y
-			_check(absf(centre - view.y * 0.46) < 1.0 and is_equal_approx(bag.scroll_part().size.y, grid.size.y),
-				"the phone: the panel at C-L4's centre (%.0f, 4 %% above the middle), all its rows shown" % centre)
+			# SEN-C-665: at C-L4's centre unless that puts it over the top bar (its Energy); five rows do, so it sits under it.
+			var panel: Rect2 = bag.frame.get_global_rect()
+			var top := maxf(view.y * 0.46 - panel.size.y * 0.5, room._top.get_global_rect().end.y + UiModalPanel.CLEAR_GAP)
+			_check(absf(panel.position.y - top) < 1.0 and is_equal_approx(bag.scroll_part().size.y, grid.size.y),
+				"the phone: the panel at C-L4's centre or under the top bar (top %.0f, %.0f), all its rows shown" % [panel.position.y, top])
 		room.pick_bag_item(dish)
 		for i in 4: await process_frame
 		var eat: UiCommandButton = room._eat
