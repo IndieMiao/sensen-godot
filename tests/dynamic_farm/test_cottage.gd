@@ -114,9 +114,13 @@ func _run() -> void:
 	_check(hud.find_child("Energy", true, false) is UiEnergyChip and hud.find_child("QuickBar", true, false) != null, "Energy chip and the Bag")
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
-	# A tap on the stove: the player walks to it and the kitchen opens, pushed in.
+	# A tap on the stove: the player walks to it and the kitchen opens, pushed in. C-666: the tap goes through the room's
+	# touchpad (the outpost's), which must reach tap_scene although the cottage has no emote ring (no emote_tap).
 	var at: Vector2 = room.cam.unproject_position(room.anchor("use_stove").global_position)
-	_check(room.tap_scene(at), "a tap on the stove's button is taken")
+	var pad: Control = hud.find_child("TouchPad", true, false)
+	_check(pad != null and not room.has_method("emote_tap"), "the cottage's touchpad, a room without the emote ring")
+	_pad_tap(pad, pad.get_global_transform().affine_inverse() * at)
+	_check(room.actor.mover.is_moving() or room.kitchen.is_open(), "a touchpad tap on the stove's button walks there")
 	_check(await _wait_for(func(): return room.kitchen.is_open()), "walking up to the stove opens the kitchen")
 	var k: Node = room.kitchen
 	_check(room.is_focused() and not room.actor.visible, "the camera pushes in, the player steps out of the shot")
@@ -664,6 +668,14 @@ func _to_top(scroll: ScrollContainer) -> void:
 		last = scroll.scroll_vertical
 	scroll.scroll_vertical = 0
 	for i in 2: await process_frame
+
+## A short tap on the room's touchpad at `local` (its own coordinates): a finger down and up, as a phone sends it.
+func _pad_tap(pad: Control, local: Vector2) -> void:
+	for down in [true, false]:
+		var touch := InputEventScreenTouch.new()
+		touch.position = local
+		touch.pressed = down
+		pad._gui_input(touch)
 
 func _touch(at: Vector2, down: bool) -> void:
 	var press := InputEventMouseButton.new()
