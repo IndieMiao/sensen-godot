@@ -364,20 +364,69 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     const ann = await account('Ann'), ben = await account('Ben');
     await befriend(ann, ben);
     const a = await social(port, ann.token), b = await social(port, ben.token);
+    // SEN-C-590：见面消息带自己的禁言（没禁言为 0）
+    expect(after(a, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: 0 }]);
     const room = await joinRoom(port, ann, PIER, { chat: 1 });
     const plain = await joinRoom(port, ben);   // 没写 chat 的房间连接：不推
+    const [fa, fb, fr] = [a.json.length, b.json.length, room.json.length];
     const end = clock + DAY;
     await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
-    expect(await until(() => after(a, 0, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
-    expect(await until(() => after(room, 0, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
+    expect(await until(() => after(a, fa, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
+    expect(await until(() => after(room, fr, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
     await mutes.unmute(ann.player, clock);
-    expect(await until(() => after(a, 0, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
-    expect(await until(() => after(room, 0, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
+    expect(await until(() => after(a, fa, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
+    expect(await until(() => after(room, fr, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
     await sleep(250);
-    expect(after(a, 0, 'chat_mute')).toHaveLength(2);
-    expect(after(room, 0, 'chat_mute')).toHaveLength(2);
-    expect(after(b, 0, 'chat_mute')).toEqual([]);
+    expect(after(a, fa, 'chat_mute')).toHaveLength(2);
+    expect(after(room, fr, 'chat_mute')).toHaveLength(2);
+    expect(after(b, fb, 'chat_mute')).toEqual([]);
     expect(after(plain, 0, 'chat_mute')).toEqual([]);
+  });
+
+  it('SEN-C-590（V-2126）：禁言后同一个查询周期里又解除，玩家只从私聊的 MUTED 得知，解除也推到社交连接和房间连接', async () => {
+    const port = await real({ watchMs: 50 });
+    // 禁言到解除之间定时查不跑（同一个查询周期里禁言又解除）
+    const read = mutes.activeFor.bind(mutes);
+    let paused = false;
+    mutes.activeFor = async (players, now) => { if (paused) throw new Error('paused'); return read(players, now); };
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token);
+    const room = await joinRoom(port, ann, PIER, { chat: 1 });
+    const [fa, fr] = [a.json.length, room.json.length];
+    const end = clock + DAY;
+    paused = true;
+    await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
+    expect(await dm(a, ben, 'hi')).toMatchObject({ ok: false, code: 'MUTED', until: end });
+    await mutes.unmute(ann.player, clock);
+    paused = false;
+    expect(await until(() => after(a, fa, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: 0 });
+    expect(await until(() => after(room, fr, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: 0 });
+    await sleep(250);
+    expect(after(a, fa, 'chat_mute')).toHaveLength(1);
+    expect(after(room, fr, 'chat_mute')).toHaveLength(1);
+  });
+
+  it('SEN-C-590（V-2087）：被禁言着断开，断开期间提前解除，重连后社交连接的见面消息和房间的 joined 都说没禁言', async () => {
+    const port = await real({ watchMs: 50 });
+    const ann = await account('Ann');
+    const end = clock + DAY;
+    await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
+    const a = await social(port, ann.token);
+    expect(after(a, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: end }]);
+    const room = await joinRoom(port, ann, PIER, { chat: 1 });
+    expect(after(room, 0, 'joined')[0]).toMatchObject({ chat: true, muted_until: end });
+    a.ws.close(); room.ws.close();
+    await until(() => (a.closed && room.closed) || undefined);
+    await mutes.unmute(ann.player, clock);
+    const a2 = await social(port, ann.token);
+    expect(after(a2, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: 0 }]);
+    const room2 = await joinRoom(port, ann, PIER, { chat: 1 });
+    expect(after(room2, 0, 'joined')[0]).toMatchObject({ chat: true, muted_until: 0 });
+    // 两处都告诉过了：定时查不重复推
+    await sleep(250);
+    expect(after(a2, 0, 'chat_mute')).toHaveLength(1);
+    expect(after(room2, 0, 'chat_mute')).toEqual([]);
   });
 
   it('私聊举报：原文从服务端存的会话里取，两个人的话、最多 5 条；能指定消息编号，别的会话的编号不认；只能举报好友', async () => {
@@ -537,6 +586,22 @@ describe('连接：身份、换连接、登出、删号', () => {
     expect(socialStore.dms).toEqual([]);
     expect(socialStore.seenAt.has(ann.player)).toBe(false);
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+  });
+
+  // SEN-C-613: one device per account — a sign-in elsewhere ends this device's chat connection and its token.
+  it('同账号在另一台设备登录：旧设备的社交连接立刻断开（4003），旧 token 再连回 401；新设备照常连', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token);
+    const login = await app!.inject({ method: 'POST', url: '/v1/auth/email/login', payload: { email: 'ann@example.com', password: 'correct horse' } });
+    expect(login.statusCode).toBe(200);
+    await until(() => a.closed);
+    expect(a.closed).toEqual({ code: 4003, reason: 'UNAUTHENTICATED' });
+    await expect(open(port, SOCIAL_PATH, ann.token)).rejects.toThrow('HTTP 401');
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).statusCode).toBe(401);
+    const b = await social(port, login.json().token);
+    expect(await dm(b, ben, 'hi from the new phone')).toMatchObject({ ok: true });
   });
 
   it('连接数到上限回 503', async () => {

@@ -6,6 +6,7 @@
  * 农场等级（C-152）：在 Scott 处升到下一级花的金币和材料、升到这一级后各类建筑最多几栋、升级时送的物品；
  * 驿站委托板（C-191）：单子格、补位和换单时间、每天上限、地板价和完成奖、出哪些单（见 requests.ts）；
  * 种子兜底（C-197）：没钱、没种子、没作物时 Jasmine 每天送的种子（见 seed_aid.ts）；
+ * Coffee（SEN-C-628）：Jasmine 免费给的 Coffee 的冷却、背包里最多几杯、喝一杯回多少体力（见 coffee.ts）；
  * 0.4.7 新作物（C-231，数值照 SEN-C-223 报告，所有者 SEN-Q-342 采纳）：小麦、土豆、卷心菜、玉米、南瓜，种子在 Jasmine 处买，
  * 卷心菜和玉米 2 级、南瓜 4 级起才卖（crops.<作物>.min_level）；牛棚改喂 5 根玉米，已有牛棚的老存档进农场时送一次 10 根玉米
  * （building_grants）；
@@ -26,6 +27,7 @@ import path from 'node:path';
 import { parseEnergyRules, type EnergyRules } from './energy.js';
 import { parseRequestRules, type RequestRules } from './requests.js';
 import { parseSeedAidRules, type SeedAidRules } from './seed_aid.js';
+import { parseCoffeeRules, type CoffeeRules } from './coffee.js';
 import { parseKitchenRules, type KitchenRules } from './kitchen.js';
 import { parseFishingRules, type FishingRules } from './fishing.js';
 import { parseMapMini, type MapMiniRules } from './map_mini.js';
@@ -174,7 +176,7 @@ export interface ParcelRules {
    */
   buildings: Record<string, BuildingRule>;
   crops: Record<string, CropRule>;
-  /** C-148 体力：上限、恢复、新手期、休息、玩家日和各动作的价（见 energy.ts）。 */
+  /** C-148 体力：上限、恢复、新手期、玩家日和各动作的价（见 energy.ts）。 */
   energy: EnergyRules;
   /** C-151 浇水。 */
   watering: WateringRules;
@@ -192,6 +194,8 @@ export interface ParcelRules {
   requests?: RequestRules;
   /** C-197 种子兜底；没有这一项等于不送。 */
   seed_aid?: SeedAidRules;
+  /** SEN-C-628 Jasmine 的 Coffee（替代农舍门口的休息）；没有这一项等于不给、也不能喝。 */
+  coffee?: CoffeeRules;
   /** C-224 小屋室内厨房：灶、菜谱、烹饪小游戏登记表、吃菜回体力（见 kitchen.ts）；没有这一项等于没有厨房。 */
   kitchen?: KitchenRules;
   /** C-232 码头钓鱼（见 fishing.ts）；没有这一项等于不能钓鱼。 */
@@ -270,6 +274,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseEconomy(r.economy, fail);
   parseRequestRules(r, fail);
   parseSeedAidRules(r, fail);
+  parseCoffeeRules(r, fail);
   parseKitchenRules(r, fail);
   parseFishingRules(r, fail);
   parseMapMini(r, fail);

@@ -41,7 +41,7 @@ import { publicPlayer } from '../p0/online/hub.js';
 import type { OutpostRooms } from '../p0/online/rooms.js';
 import type { ChatGuard, ReportLine } from './chat_safety.js';
 import { lockFriendPlayers, type ParcelFriends } from './friends.js';
-import { CONTEXT_REASONS, REPORT_REASONS, type ParcelSafety, type ReportReason } from './safety.js';
+import { CONTEXT_REASONS, REPORT_REASONS, VOICE_ONLY_REASONS, type ParcelSafety, type ReportReason } from './safety.js';
 import type { ParcelVisits } from './visits.js';
 
 export const SOCIAL_PATH = '/v1/parcels/social';
@@ -348,6 +348,8 @@ export interface ParcelSocialDeps {
   log?: (line: string) => void;
 }
 
+/** 握手认出的人和连上时要发的（helloFor）；muted：见面消息里告诉的禁言，null 为查不出来、没告诉。 */
+interface Hello { player: string; credential: string; still: () => Promise<boolean>; hello: object[]; muted: number | null }
 type Refusal = { status: number; code: string };
 const refuse = (code: string, status: number): Refusal => ({ code, status });
 const isRefusal = (r: unknown): r is Refusal => !!r && typeof r === 'object' && 'status' in r && 'code' in r;
@@ -377,6 +379,8 @@ export class ParcelSocial implements SocialNotifier {
   private readonly timing: Pick<typeof SOCIAL_DEFAULTS, 'presence_ms' | 'idle_ms' | 'recheck_ms'>;
   /** 推送出口：默认就是自己（本进程内存）。 */
   notifier: SocialNotifier = this;
+  /** 这个人的社交连接连上（true，含顶替旧连接）或断开（false）之后（SEN-C-541 组队语音：后台离队的宽限、连上时推队伍）。 */
+  onlineChanged?: (player: string, online: boolean) => void;
 
   constructor(readonly deps: ParcelSocialDeps) {
     this.timing = { presence_ms: SOCIAL_DEFAULTS.presence_ms, idle_ms: SOCIAL_DEFAULTS.idle_ms, recheck_ms: SOCIAL_DEFAULTS.recheck_ms, ...deps.timing };
@@ -429,7 +433,7 @@ export class ParcelSocial implements SocialNotifier {
 
   private async identified(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     this.pending++;
-    let who: { player: string; credential: string; still: () => Promise<boolean>; hello: object[] } | null;
+    let who: Hello | null;
     let loading: string | null = null;
     try {
       const raw = req.headers.authorization;
@@ -440,8 +444,8 @@ export class ParcelSocial implements SocialNotifier {
         loading = p.id;
         const friends = new Set(await this.deps.friends.store.friendIds(p.id));
         this.friendsOf.set(p.id, friends);
-        const hello = await this.helloFor(p.id, friends);
-        who = { player: p.id, credential: tokenHash(String(raw).slice(7)), hello,
+        const { hello, muted } = await this.helloFor(p.id, friends);
+        who = { player: p.id, credential: tokenHash(String(raw).slice(7)), hello, muted,
           still: async () => (await this.deps.account(raw))?.id === p.id };
       }
     } catch {
@@ -459,18 +463,23 @@ export class ParcelSocial implements SocialNotifier {
     this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, identity));
   }
 
-  /** 连上时发的：好友的在线状态、各会话的未读数和待处理申请数。 */
-  private async helloFor(player: string, friends: Set<string>): Promise<object[]> {
+  /**
+   * 连上时发的：好友的在线状态、自己的禁言（SEN-C-590：`{t:'chat_mute', until}`，0 没禁言，断线期间解除的客户端也清掉；查不出来不发）、
+   * 各会话的未读数和待处理申请数。
+   */
+  private async helloFor(player: string, friends: Set<string>): Promise<{ hello: object[]; muted: number | null }> {
     const ids = [...friends];
-    const [seen, unread, view] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
-      this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now())]);
-    return [
+    const [seen, unread, view, muted] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
+      this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now()),
+      this.deps.chat.mutedUntil(player).then(until => until ?? 0, () => null)]);
+    return { muted, hello: [
       { t: 'friends', friends: ids.map(f => ({ handle: publicPlayer(f), ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}) })) },
+      ...(muted !== null ? [{ t: 'chat_mute', until: muted }] : []),
       { t: 'unread', dms: Object.fromEntries([...unread].map(([f, n]) => [publicPlayer(f), n])), requests: view.incoming.length },
-    ];
+    ] };
   }
 
-  private accept(ws: WebSocket, who: { player: string; credential: string; still: () => Promise<boolean>; hello: object[] }): void {
+  private accept(ws: WebSocket, who: Hello): void {
     const now = Date.now(), player = who.player;
     const old = this.conns.get(player);
     const c: SocialConn = { ws, player, credential: who.credential, still: who.still, checkedAt: now, lastSeen: now,
@@ -482,7 +491,9 @@ export class ParcelSocial implements SocialNotifier {
     ws.on('message', (raw, binary) => this.message(c, raw as Buffer, binary));
     this.send(c, { t: 'hello', protocol: 1 });
     for (const m of who.hello) this.send(c, m);
+    this.deps.chat.told(player, who.muted);
     if (!old) this.schedulePresence(player);
+    this.onlineChanged?.(player, true);
   }
 
   /** 这个人的社交连接没了（断开、被踢、登出）：记最后在线时间，告诉好友下线了。 */
@@ -495,6 +506,7 @@ export class ParcelSocial implements SocialNotifier {
     this.pushed.delete(player);
     const t = this.timers.get(player);
     if (t) { clearTimeout(t); this.timers.delete(player); }
+    this.onlineChanged?.(player, false);
   }
 
   private message(c: SocialConn, raw: Buffer, binary: boolean): void {
@@ -695,7 +707,7 @@ export class ParcelSocial implements SocialNotifier {
 
   /** 私聊里举报好友：原文只从这个会话里取（两个人的话），客户端只能传想附带的消息编号。 */
   async report(player: string, handle: string, reason: string, messages: readonly number[]): Promise<Refusal | object> {
-    if (!(REPORT_REASONS as readonly string[]).includes(reason)) return refuse('SCHEMA', 400);
+    if (!(REPORT_REASONS as readonly string[]).includes(reason) || VOICE_ONLY_REASONS.includes(reason as ReportReason)) return refuse('SCHEMA', 400);
     const target = await this.friendBy(player, handle);
     if (!target) return refuse('NOT_FOUND', 404);
     let context: ReportLine[] | null = null;

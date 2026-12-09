@@ -140,7 +140,6 @@
     "max_base": 200,
     "per_level": 10,
     "regen_ms": 240000,
-    "rest_amount": 60,
     "blessing": {
       "days": 7,
       "regen_mult": 1.5
@@ -533,6 +532,7 @@
     }
   },
   "seed_aid": { "item": "seed_carrot", "amount": 3 },
+  "coffee": { "item": "drink_coffee", "cooldown_seconds": 14400, "max_held": 1, "energy": 60 },
   "wardrobe": {
     "prices": {
       "hairhat44": 120,

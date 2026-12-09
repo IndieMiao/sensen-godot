@@ -43,6 +43,10 @@ extends Control
 ## C-579 (C-577's V-2079 / V-2078 / V-2077; docs/plans/C-579.md): bubbles lifted up to that floor (their speakers low on
 ## the screen) stand one over another the same way, BUBBLE_GAP apart, the newest line's on the floor; a bubble the stacking
 ## moves (up or down) has no tail.
+## C-588 (C-579's V-2090 / V-2094; docs/plans/C-588.md): bubbles over heads in the open (neither pushed nor lifted) stand
+## clear of one another the same way, BUBBLE_GAP apart: the newest where place() put it, with its tail, the earlier ones
+## up from it in turn (with no room up there, down under it instead); moved, no tail. V-2120: a bubble with a tail takes
+## the tail too, another keeps BUBBLE_GAP from its tip (in all three stackings).
 ## SEN-C-581 (C-525's follow-ups; SEN-C-568's known gap):
 ## - Muted mid-session, the pill locks at once (and unlocks when let off early): the server's `chat_mute` on this room
 ##   (P0Online.chat_muted, a mute placed by reports or by the ops command), and this sign-in's mute shared with the chat
@@ -94,7 +98,7 @@ const KEEP := 100
 const MAX_CHARS := 200
 const SEND_WAIT_S := 10.0
 const BUBBLE_S := 4.0
-## Between two bubbles stacked under the top bar, and from a bubble's tail tip to the chat bar (C-577).
+## Between two stacked bubbles (C-577, C-579, C-588), and from a bubble's tail tip to the chat bar (C-577).
 const BUBBLE_GAP := 4.0
 const SELF_COLOR := Color("C9E59A")
 ## A name takes at most this share of a line (a longer one is cut with …).
@@ -211,8 +215,11 @@ func _on_joined(info: Dictionary) -> void:
 	if not bool(info.get("rejoined", false)) or not was_open: _clear()
 	# SEN-C-568: a muted player's join says till when; none: not muted (lifted meanwhile, or never)
 	var until = info.get("muted_until")
-	muted_until = int(until) if open and (until is int or until is float) and float(until) > 0 else 0
-	if muted_until > 0: _tell_mute()   # SEN-C-581: a join without it may only mean the look-up failed: not told
+	var told := open and (until is int or until is float)
+	muted_until = int(until) if told and float(until) > 0 else 0
+	# SEN-C-581: a join without it may only mean the look-up failed: not told. SEN-C-590: 0 says not muted (lifted
+	# while away), so the chat page's strip goes too.
+	if told: _tell_mute()
 	if not open: _close_drawer()
 	_refresh_bar()
 	_refresh_drawer()
@@ -676,6 +683,7 @@ func _step_bubbles(dt: float) -> void:
 	var room := bubble_bounds()
 	var lines_zone := bar_lines_zone()
 	var taken: Array[Rect2] = []
+	var over: Array = []
 	var pushed: Array = []
 	var lifted: Array = []
 	for b in bubbles.get_children():
@@ -692,52 +700,90 @@ func _step_bubbles(dt: float) -> void:
 		if not b.visible: continue
 		if b.pushed: pushed.append(b)
 		elif b.lifted: lifted.append(b)
-		else: taken.append(b.get_rect())
+		else: over.append(b)
+	# C-588: the ones over their speakers' heads, newest first (it keeps its place and tail), each in the first place
+	# up from where place() put it clear of those already standing; with no room up there, the first one down
+	for i in range(over.size() - 1, -1, -1):
+		_stack_over(over[i], taken, room, lines_zone)
+		taken.append(_taken_by(over[i]))
 	# C-577: the ones pushed under the top bar, in the order they came (a new line's bubble is the last child), each in
 	# the first place down from there clear of those already standing
 	for b in pushed:
 		_stack(b, taken, room, lines_zone)
-		taken.append(b.get_rect())
+		taken.append(_taken_by(b))
 	# C-579: the ones lifted up to the floor, newest first (it keeps the floor), each in the first place up from there
 	# clear of those already standing
 	for i in range(lifted.size() - 1, -1, -1):
 		_stack_up(lifted[i], taken, room)
-		taken.append(lifted[i].get_rect())
+		taken.append(_taken_by(lifted[i]))
 
 ## `b` (pushed down under the top bar) moved down till it is BUBBLE_GAP clear of every rect in `taken`; no further down
 ## than its floor (room's bottom; the lines' top over the bar): with no room left there it stays on the floor.
 func _stack(b: Control, taken: Array[Rect2], room: Rect2, lines_zone: Rect2) -> void:
+	_moved_to(b, Vector2(b.position.x, minf(_down_from(b, taken), _floor_y(b, room, lines_zone))).round())
+
+## `b` (lifted up to its floor, C-579) moved up till it is BUBBLE_GAP clear of every rect in `taken`; no further up than
+## room's top: with no room left there it stays at the top.
+func _stack_up(b: Control, taken: Array[Rect2], room: Rect2) -> void:
+	_moved_to(b, Vector2(b.position.x, maxf(_up_from(b, taken), room.position.y)).round())
+
+## `b` (over its speaker's head, C-588) moved up till it is BUBBLE_GAP clear of every rect in `taken`; when that would
+## take it over room's top, down till clear instead, no further than its floor; with no room either way, at the top.
+func _stack_over(b: Control, taken: Array[Rect2], room: Rect2, lines_zone: Rect2) -> void:
+	var y := _up_from(b, taken)
+	if y < room.position.y:
+		var down := _down_from(b, taken)
+		y = down if down <= _floor_y(b, room, lines_zone) else room.position.y
+	_moved_to(b, Vector2(b.position.x, y).round())
+
+## What `b` takes as it stands: its rect and, with a tail, the tail down to its tip (C-588 V-2120: as C-577 keeps the
+## tail tip BUBBLE_GAP over the chat bar, another bubble keeps BUBBLE_GAP from it).
+func _taken_by(b: Control) -> Rect2:
+	var r: Rect2 = b.get_rect()
+	if b.tail_x >= 0.0: r.size.y += Bubble.TAIL
+	return r
+
+## `b`'s height where it stands at `at`: with its tail (only where place() put it; moved, it has none).
+func _height_at(b: Control, at: Vector2) -> float:
+	return b.size.y + (Bubble.TAIL if b.tail_x >= 0.0 and at.is_equal_approx(b.position) else 0.0)
+
+## The lowest y for `b`'s top in `room`: its foot on its floor (room's bottom; the lines' top over the bar).
+func _floor_y(b: Control, room: Rect2, lines_zone: Rect2) -> float:
+	return maxf(room.position.y, b.floor_in(room, lines_zone) - b.size.y)
+
+## The first y down from where `b` stands at which it (its tail included while it has one) is BUBBLE_GAP clear of every
+## rect in `taken` (their tails included).
+func _down_from(b: Control, taken: Array[Rect2]) -> float:
 	var at := b.position
 	var moved := true
 	var guard := taken.size() + 1
 	while moved and guard > 0:
 		moved = false
 		guard -= 1
-		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		var mine := Rect2(at, Vector2(b.size.x, _height_at(b, at))).grow(BUBBLE_GAP * 0.5)
 		for r in taken:
 			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.end.y + BUBBLE_GAP > at.y:
 				at.y = r.end.y + BUBBLE_GAP
 				moved = true
 				break
-	var floor_y: float = b.floor_in(room, lines_zone) - b.size.y
-	_moved_to(b, Vector2(at.x, minf(at.y, maxf(room.position.y, floor_y))).round())
+	return at.y
 
-## `b` (lifted up to its floor, C-579) moved up till it is BUBBLE_GAP clear of every rect in `taken`; no further up than
-## room's top: with no room left there it stays at the top.
-func _stack_up(b: Control, taken: Array[Rect2], room: Rect2) -> void:
+## The first y up from where `b` stands at which it (its tail included while it has one) is BUBBLE_GAP clear of every
+## rect in `taken` (their tails included).
+func _up_from(b: Control, taken: Array[Rect2]) -> float:
 	var at := b.position
 	var moved := true
 	var guard := taken.size() + 1
 	while moved and guard > 0:
 		moved = false
 		guard -= 1
-		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		var mine := Rect2(at, Vector2(b.size.x, _height_at(b, at))).grow(BUBBLE_GAP * 0.5)
 		for r in taken:
-			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.position.y - BUBBLE_GAP < at.y + b.size.y:
+			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.position.y - BUBBLE_GAP < at.y + mine.size.y - BUBBLE_GAP:
 				at.y = r.position.y - BUBBLE_GAP - b.size.y
 				moved = true
 				break
-	_moved_to(b, Vector2(at.x, maxf(at.y, room.position.y)).round())
+	return at.y
 
 ## `b` at `at`; moved off where place() put it, its tail would point at nothing there: none (C-577's V-2077).
 func _moved_to(b: Control, at: Vector2) -> void:
@@ -783,7 +829,8 @@ func _tip(peer: int) -> Vector2:
 ## A line over a head: white, radius 12, 12 Bold, at most BUBBLE_W wide in two lines (then …), a tail 6 down, e1.
 ## C-572: kept inside place()'s bounds; moved aside, its tail still under the speaker (clear of the rounded corners);
 ## pushed down past the speaker (a head under the top bar), no tail (C-577: `pushed`, stacked by the layer; C-579:
-## `lifted` up to the floor, stacked up by the layer; moved by the stacking, no tail). A line that wraps shows both its lines: Godot's
+## `lifted` up to the floor, stacked up by the layer; C-588: the others stacked up clear of one another, the newest in
+## place; moved by the stacking, no tail). A line that wraps shows both its lines: Godot's
 ## Label counts one line_spacing (-1 in C12B) fewer in its minimum height than it needs to show two lines, so the
 ## second was left blank and the first cut with … (C-530's pictures).
 class Bubble extends PanelContainer:

@@ -502,7 +502,7 @@ describe('多人举报自动禁言（SEN-Q-835 D3 推荐：24 小时内 3 个不
 });
 
 describe('SEN-C-581 MuteWatch：连着的人中途被禁言、提前解除时告诉客户端', () => {
-  it('本进程的禁言马上告诉连着的人；定时查一批，变了才告诉；断开的人忘掉，再连上重新算；查库出错只记日志', async () => {
+  it('本进程的禁言马上告诉连着的人；定时查一批，变了才告诉；第一次看到的人告诉当前状态（含 0，SEN-C-590）；断开的人忘掉，再连上重新算；查库出错只记日志', async () => {
     const mutes = new MemoryChatMuteStore();
     let now = 1000;
     const online = new Set(['ann', 'ben']), told: [string, number][] = [], logged: string[] = [];
@@ -513,24 +513,94 @@ describe('SEN-C-581 MuteWatch：连着的人中途被禁言、提前解除时告
       await mute('ann', 5000);
       watch.muted('ann', 5000);
       expect(told).toEqual([['ann', 5000]]);
-      await watch.sweep();   // 和告诉过的一样：不再告诉
-      expect(told).toHaveLength(1);
+      await watch.sweep();   // Ann 和告诉过的一样：不再告诉；Ben 第一次看到：告诉当前状态，没禁言也告诉
+      expect(told.slice(1)).toEqual([['ben', 0]]);
+      await watch.sweep();
+      expect(told).toHaveLength(2);
       await mute('ben', 9000);   // 运维命令直接写库
       await watch.sweep();
-      expect(told.slice(1)).toEqual([['ben', 9000]]);
+      expect(told.slice(2)).toEqual([['ben', 9000]]);
       now = 6000;   // Ann 到期
       await watch.sweep();
-      expect(told.slice(2)).toEqual([['ann', 0]]);
+      expect(told.slice(3)).toEqual([['ann', 0]]);
       online.delete('ben');
       await watch.sweep();
-      expect(told).toHaveLength(3);
-      online.add('ben');   // 再连上：按没禁言起算，还在禁言中就再告诉一次
+      expect(told).toHaveLength(4);
+      online.add('ben');   // 再连上：重新算，还在禁言中就再告诉一次
       await watch.sweep();
-      expect(told.slice(3)).toEqual([['ben', 9000]]);
+      expect(told.slice(4)).toEqual([['ben', 9000]]);
       mutes.activeFor = async () => { throw new Error('db down'); };
       await watch.sweep();
       expect(logged).toEqual(['chat mute watch failed: db down']);
     } finally { watch.close(); }
+  });
+
+  it('SEN-C-590：别处告诉过的记下（noted）；同一个查询周期里禁言又解除、断线期间解除，下一次查都告诉 0；查不出来的下一次照告诉', async () => {
+    const mutes = new MemoryChatMuteStore();
+    let now = 1000;
+    const online = new Set(['ann']), told: [string, number][] = [];
+    const watch = new MuteWatch(mutes, () => now, () => online, (p, until) => told.push([p, until]), () => undefined, 60_000);
+    try {
+      watch.noted('ann', 0);   // 见面消息、joined 告诉了没禁言：不再推
+      await watch.sweep();
+      expect(told).toEqual([]);
+      // V-2126：运维禁言，客户端只从 MUTED 得知（noted），同一个周期里又解除：下一次查告诉 0
+      await mutes.mute({ player_id: 'ann', muted_until: 90_000, reason: 'x', created_at: now, created_by: 'sj' });
+      watch.noted('ann', 90_000);
+      await mutes.unmute('ann', now);
+      await watch.sweep();
+      expect(told).toEqual([['ann', 0]]);
+      // V-2087：被禁言着断开，断开期间解除；再连上没人记下（不经过见面消息时）：下一次查照告诉 0
+      await mutes.mute({ player_id: 'ann', muted_until: 90_000, reason: 'x', created_at: now, created_by: 'sj' });
+      await watch.sweep();
+      expect(told.slice(1)).toEqual([['ann', 90_000]]);
+      online.delete('ann');
+      await watch.sweep();
+      await mutes.unmute('ann', now);
+      online.add('ann');
+      await watch.sweep();
+      expect(told.slice(2)).toEqual([['ann', 0]]);
+      // 查不出来（joined 没带、见面消息没发）：下一次照告诉当前状态
+      watch.noted('ann', null);
+      await watch.sweep();
+      expect(told.slice(3)).toEqual([['ann', 0]]);
+      await watch.sweep();
+      expect(told).toHaveLength(4);
+    } finally { watch.close(); }
+  });
+
+  it('SEN-C-590：查库的时候别处刚告诉过（本进程禁言），以那次为准，不拿查之前的结果改回去', async () => {
+    const mutes = new MemoryChatMuteStore();
+    const told: [string, number][] = [];
+    const watch = new MuteWatch(mutes, () => 1000, () => ['ann'], (p, until) => told.push([p, until]), () => undefined, 60_000);
+    try {
+      watch.noted('ann', 0);
+      let release!: () => void;
+      const gate = new Promise<void>(r => { release = r; });
+      const read = mutes.activeFor.bind(mutes);
+      mutes.activeFor = async (players, now) => { const r = await read(players, now); await gate; return r; };
+      const sweeping = watch.sweep();   // 读到的是禁言之前
+      await mutes.mute({ player_id: 'ann', muted_until: 90_000, reason: 'auto', created_at: 1000, created_by: 'auto' });
+      watch.muted('ann', 90_000);
+      release();
+      await sweeping;
+      expect(told).toEqual([['ann', 90_000]]);
+      await watch.sweep();
+      expect(told).toHaveLength(1);
+    } finally { watch.close(); }
+  });
+
+  it('SEN-C-590：ChatGuard 回 MUTED、告诉了禁言状态时通知 onTold', async () => {
+    const { clock, mutes, guard } = guardAt();
+    const told: [string, number | null][] = [];
+    guard.onTold = (p, until) => told.push([p, until]);
+    const until = clock.now + 3_600_000;
+    await mutes.mute({ player_id: 'ann', muted_until: until, reason: 'spam', created_at: clock.now, created_by: 'sj' });
+    expect(await guard.check('ann', 'direct', 'x', 'hello')).toEqual({ ok: false, code: 'MUTED', until });
+    expect((await guard.check('ben', 'direct', 'x', 'hello')).ok).toBe(true);
+    guard.told('ben', 0);
+    guard.told('cat', null);
+    expect(told).toEqual([['ann', until], ['ben', 0], ['cat', null]]);
   });
 });
 
@@ -562,7 +632,8 @@ describe.skipIf(!DSN)('PostgreSQL：禁言表、举报原文和新理由、级�
     await migrate(pool);
     const checks = await pool.query(
       "SELECT conname FROM pg_constraint WHERE conrelid = 'parcel_reports'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%reason%' ORDER BY conname");
-    expect(checks.rows.map(r => r.conname)).toEqual(['parcel_reports_reason_v2']);
+    // SEN-C-541 把它换成了带 offensive_voice 的 v3（同样只换一次）。
+    expect(checks.rows.map(r => r.conname)).toEqual(['parcel_reports_reason_v3']);
   });
 
   it('禁言表：同一套核对；账号编号能找到玩家；删号随 players 级联删除', async () => {

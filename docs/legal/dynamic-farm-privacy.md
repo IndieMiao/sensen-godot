@@ -37,6 +37,38 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 | How we use it | “To pass on what you say in room chat” 一条 | “转发你在房间聊天里说的话” 一条 |
 | Children 第二段 | 整段 | 整段 |
 
+好友组队语音（需求 SEN-C-520，方案 `docs/plans/C-534.md` 第 4.1 节，设计稿 SEN-C-540 第 2 版）的改动由 SEN-C-543 写入：新加“Voice chat／语音聊天”一段；“Your account／你的账号”加年龄记录一条；“Blocking and reporting／屏蔽和举报”加语音举报一条；以及其他玩家能看到、怎么用、服务器所在地、保留多久、删除账号、儿童六处。
+
+- 依据：服务端卡 SEN-C-541（组队、发证、禁语音、年龄记录）、客户端卡 SEN-C-542、语音服务器部署 SEN-C-539，写本文件时都还没合并或没开工，正文按 C-534 方案、设计稿 SEN-C-540 和各卡卡面写。各卡合并后按下面对照表逐行核对，有出入就改本文件。
+- 语音服务器所在地按 SEN-Q-854（所有者选“美西新买一台小机器自建”）写成美国，不按 C-534 方案原写的香港（C-534#55 更正，C-543#3）。
+- 谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写（C-534 第 5.3 节第 4～6 点）。写本文件时 SEN-Q-871 还没结案；所有者选了退路时按下面“随 SEN-Q-871 改的句子”改，使用条款不受影响。
+- 语音和第二批不一定同时上线。语音上线前发布的页面，删去下面“语音上线才有的句子”；语音上线前再按全文发布一次。
+
+### 随 SEN-Q-871 改的句子
+
+| 拍板点 | 推荐（本文件按这个写） | 选了退路时怎么改 |
+|---|---|---|
+| 第 4 点 谁能被邀请 | 只有队长能邀请，只能邀请队长自己的好友；队员之间不要求互为好友 | “Voice chat”第一条改成 “You can start a voice team of up to 8 players. You can only invite a player who's friends with everyone already in the team.”；中文改成“你可以和好友组一个语音队，最多 8 人。被邀请的人必须和队里每个人都是好友。” |
+| 第 5 点 自动禁语音 | 24 小时内 3 个不同的人以骚扰或不当语音举报，自动禁语音 24 小时，之后有人复核 | 删 “Voice chat” 的 “If 3 different players report someone …” 一条（中文“24 小时内有 3 位不同的玩家……”一条） |
+| 第 6 点 服务端记年龄 | 服务端随账号记“是否达到聊天年龄”，换手机不用再答 | 删 “Your account” 的 “Whether you're old enough …” 一条（中文“你是否达到……”一条）；“Children”第二段删 “Once you're signed in, we also store this answer with your account, so you aren't asked again on another phone.”（中文“登录后我们也把这个答案存在你的账号下，换手机不用再答。”）；“Delete your account”的 “and whether you're old enough to chat” 删掉（中文“和你是否达到聊天年龄的记录”） |
+
+### 语音上线才有的句子
+
+语音上线前发布的页面删去下面这些（英文、中文同删），其余照发：
+
+| 位置 | 英文 | 中文 |
+|---|---|---|
+| What we collect › Your account | “Whether you're old enough …” 一条 | “你是否达到聊天和语音聊天的年龄……” 一条 |
+| What we collect › Voice chat | 整段（小标题和各条） | 我们收集什么 › 语音聊天：整段（小标题和各条） |
+| What we collect › Blocking and reporting | “When you report a player for voice chat …” 一条 | “因为语音举报时……” 一条 |
+| What other players see | 语音队一段（“In a voice team, …”） | 语音队一段（“在语音队里，……”） |
+| What other players see 屏蔽一段 | “If you block a player who's in your voice team, …” 一句 | “如果你屏蔽的玩家和你在同一个语音队里……” 一句 |
+| How we use it | “To run voice teams …” 一条；“ or ban them from voice chat” 几个词 | “组语音队……” 一条；“或禁语音” 几个字 |
+| Services we use 末句 | 恢复成 “Our servers are in the United States.” | 恢复成“我们的服务器在美国。” |
+| How long we keep it | “ We keep a voice chat ban until it ends.” 一句 | “禁语音记录保留到禁语音结束。” 一句 |
+| Delete your account | “, any voice chat ban and whether you're old enough to chat” 和末句 “If you're in a voice team, …” | “、禁语音记录和你是否达到聊天年龄的记录” 和末句“如果你在语音队里，……” |
+| Children 第二段 | “you can't send private messages, use room chat or use voice chat” 恢复成 “you can't send private messages or use room chat”；删 “Once you're signed in, …” 一句 | “和语音聊天”几个字；删“登录后……”一句 |
+
 ## 页面托管方案
 
 - 地址：`https://gensen.app/privacy-dynamic-farm`。和 P0 的 Gensen App 两份政策（`/privacy`、`/privacy-android`）放在同一个站点，同一个开发者名下；Play Console 的“隐私权政策网址”也填这个地址。
@@ -61,6 +93,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - If you sign in with Google: your Google account ID, your email address, and your first name as your starting nickname.
 - Your nickname, and your gender and birthday if you add them. We don't save a birthday if you're under 13.
 - When you agreed to our Terms of Service, and to which version.
+- Whether you're old enough to use chat and voice chat: only yes or no, not your birth year.
 
 **Your farm**
 
@@ -104,11 +137,22 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - If you're muted, we store that you're muted, until when and why.
 - If 3 different players report someone for harassment or inappropriate messages within 24 hours, that player is automatically muted for 24 hours, and we then review it.
 
+**Voice chat**
+
+- You can start a voice team with your friends, up to 8 players. Only the team leader can invite players, and only their own friends.
+- Your microphone is off when you join a team. Only while you're in a team and your microphone is on do we pass what you say, as you say it, to the other players in your team.
+- Voice chat goes through our own voice server in the United States. We don't record voice chat, and we don't store what anyone says.
+- We keep who's in each team only in memory, while the team lasts. When you leave the app, voice chat disconnects and your microphone turns off.
+- The app asks for access to your microphone only the first time you turn your microphone on. If you don't allow it, you can still hear your team.
+- If you're banned from voice chat, we store that you're banned, until when and why.
+- If 3 different players report someone for harassment or offensive voice chat within 24 hours, that player is automatically banned from voice chat for 24 hours, and we then review it.
+
 **Blocking and reporting**
 
 - When you block a player, we store who you blocked and when.
 - When you report a player, we store who made the report, who it's about, the reason you picked, the place and when, and that player's nickname at the time. You pick the reason from a list; you can't write a message.
 - When you report a player for something they wrote, we also store up to 5 recent messages written by you or that player, taken from our own records. We don't store other players' messages with the report.
+- When you report a player for voice chat, there's no recording to store. We store whether you were both in the same voice team, which team it was, and how long that player had been in it.
 
 Your outfit itself is saved only on your phone. In shared places it's passed to other players but not stored. The game doesn't use your phone's location.
 
@@ -120,11 +164,13 @@ Your friends see whether you're online and, while you're online, where you are i
 
 In shared places, players in the same room see your character in your outfit with your nickname over it. They see it walk, sit and fish, including what you catch, and see the emotes you use. They see what you say in room chat.
 
+In a voice team, the other players in your team see your nickname, see when you're talking, and hear you while your microphone is on. A friend you invite sees who's already in the team before joining.
+
 Other players can visit your farm. Visitors see your farm as it is now: your buildings and animals, fields and crops, items lying on the ground, your yard, your farm level and your nickname. They can walk around and look, but can't change anything on your farm. They can't see your bag, coins, energy, requests, kitchen or fishing.
 
 Farm visits is on unless you turn it off. To turn it off, go to Settings › Privacy and switch off Farm visits. Anyone visiting your farm is then sent back to the map, and no one can visit until you turn it back on.
 
-If you block a player, or they block you, neither of you sees the other in any room, and neither of you can visit the other's farm. A visit going on at the time ends. You stop being friends, and your private messages with each other are hidden from both of you. They aren't told. Reports are private: the player you report isn't told who reported them.
+If you block a player, or they block you, neither of you sees the other in any room, and neither of you can visit the other's farm. A visit going on at the time ends. You stop being friends, and your private messages with each other are hidden from both of you. If you block a player who's in your voice team, they're removed from the team if you lead it; otherwise you leave the team. They aren't told. Reports are private: the player you report isn't told who reported them.
 
 ## How we use it
 
@@ -136,7 +182,8 @@ If you block a player, or they block you, neither of you sees the other in any r
 - To let other players visit your farm while Farm visits is on
 - To let you add friends, show your friends whether you're online, and deliver your private messages
 - To pass on what you say in room chat
-- To review reports, check messages, stop spam and mute players who break the rules, to protect players from abuse
+- To run voice teams, and pass what you say to your team while your microphone is on
+- To review reports, check messages, stop spam, and mute players who break the rules or ban them from voice chat, to protect players from abuse
 - For product analytics, described below
 
 We don't sell your data or use it for ads.
@@ -148,7 +195,7 @@ We don't sell your data or use it for ads.
 - Google: Google sign-in, if you use it.
 - An email service that delivers our emails.
 
-Our servers are in the United States.
+Our servers, including our voice chat server, are in the United States.
 
 ### Product analytics
 
@@ -171,19 +218,19 @@ We keep your account, farm and Farm visits setting until you delete your account
 
 We keep a block until you unblock the player or one of you deletes their account. We keep each report, with any messages stored with it, for 365 days, then delete it.
 
-We keep each private message for 30 days, then delete it, even if you've removed that friend or blocked the player before then. We keep a friendship until one of you removes or blocks the other, or deletes their account. We keep a friend request until it's accepted, declined or cancelled, or for 30 days. We keep a mute until it ends. We keep your agreement to our Terms of Service until you delete your account.
+We keep each private message for 30 days, then delete it, even if you've removed that friend or blocked the player before then. We keep a friendship until one of you removes or blocks the other, or deletes their account. We keep a friend request until it's accepted, declined or cancelled, or for 30 days. We keep a mute until it ends. We keep a voice chat ban until it ends. We keep your agreement to our Terms of Service until you delete your account.
 
 Our encrypted backups can keep deleted data until those backups are deleted. After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.
 
 ## Delete your account
 
-Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you. It also deletes your friends and friend requests, all private messages between you and other players, any mute, and your agreement to our Terms of Service.
+Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you. It also deletes your friends and friend requests, all private messages between you and other players, any mute, any voice chat ban and whether you're old enough to chat, and your agreement to our Terms of Service. If you're in a voice team, you leave it and voice chat disconnects right away.
 
 ## Children
 
 Gensen isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
 
-When you first open Gensen, or first open it after an update, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year.
+When you first open Gensen, or first open it after an update, it asks your birth year. If you're under 14, you can't send private messages, use room chat or use voice chat. We keep only whether you're old enough to chat, not your birth year. Once you're signed in, we also store this answer with your account, so you aren't asked again on another phone.
 
 ## Contact us
 
@@ -209,6 +256,7 @@ When we change this policy, we update it here and change the date above.
 - 用 Google 登录时：你的 Google 账号编号、邮箱地址，以及作为初始昵称的名字。
 - 你的昵称，以及你选填的性别和生日。未满 13 岁的生日不保存。
 - 你同意使用条款的时间，以及同意的是哪一版。
+- 你是否达到聊天和语音聊天的年龄：只记是或否，不记出生年份。
 
 **你的农场**
 
@@ -252,11 +300,22 @@ When we change this policy, we update it here and change the date above.
 - 你被禁言时，我们保存你被禁言、到什么时候、原因。
 - 24 小时内有 3 位不同的玩家因骚扰或不当消息举报同一位玩家，该玩家会被自动禁言 24 小时，之后由我们复核。
 
+**语音聊天**
+
+- 你可以和好友组一个语音队，最多 8 人。只有队长能邀请，而且只能邀请队长自己的好友。
+- 进队时你的麦克风是关的。只有你在队里、而且麦克风开着时，我们才把你说的话实时转给同队的其他玩家。
+- 语音经我们自己在美国的语音服务器转发。我们不录音，也不保存任何人说的话。
+- 每个队里有谁，只在队伍存在期间放在内存里。你离开 App 时，语音会断开，麦克风会关掉。
+- App 只在你第一次打开麦克风时请求麦克风权限。不允许也能听到队友说话。
+- 你被禁语音时，我们保存你被禁语音、到什么时候、原因。
+- 24 小时内有 3 位不同的玩家因骚扰或不当语音举报同一位玩家，该玩家会被自动禁语音 24 小时，之后由我们复核。
+
 **屏蔽和举报**
 
 - 你屏蔽一位玩家时，我们保存你屏蔽了谁、什么时候屏蔽的。
 - 你举报一位玩家时，我们保存举报人、被举报人、你选的理由、地点和时间，以及对方当时的昵称。理由只能从列表里选，不能写留言。
 - 因为对方写的内容举报时，我们还会从自己的记录里取出你和对方最近写的最多 5 条消息，和举报一起保存。其他玩家的消息不会存进举报。
+- 因为语音举报时，没有录音可存。我们保存你们当时是否在同一个语音队、是哪个队，以及对方在队里待了多久。
 
 装扮本身只存在你的手机上。在共享场景里，装扮会转给其他玩家，但不保存。游戏不使用你手机的位置。
 
@@ -268,11 +327,13 @@ When we change this policy, we update it here and change the date above.
 
 在共享场景里，同一房间的玩家能看到你穿着装扮的角色和头顶的昵称，看到它走动、坐下和钓鱼，包括你钓到了什么，也能看到你发的表情，还有你在房间聊天里说的话。
 
+在语音队里，同队的其他玩家能看到你的昵称、看到你什么时候在说话，在你开着麦克风时听到你说话。你邀请的好友在加入前能看到队里已经有谁。
+
 其他玩家可以来拜访你的农场。访客看到的是你农场现在的样子：建筑和动物、田和作物、地上的物品、院子、农场等级和你的昵称。访客只能走动和观看，不能改动你农场里的任何东西，也看不到你的背包、金币、体力、委托、厨房和钓鱼。
 
 “Farm visits”默认打开，除非你关掉。要关掉，到设置 › Privacy 关掉“Farm visits”。关掉后，正在拜访的人会被送回地图，在你重新打开之前，谁都不能来拜访。
 
-你屏蔽了一位玩家，或对方屏蔽了你，你们在任何房间里都互相看不见，也不能拜访对方的农场，正在进行的拜访会结束。你们不再是好友，你们之间的私聊对两人都不再显示。对方不会收到通知。举报是保密的：被举报的玩家不会知道是谁举报的。
+你屏蔽了一位玩家，或对方屏蔽了你，你们在任何房间里都互相看不见，也不能拜访对方的农场，正在进行的拜访会结束。你们不再是好友，你们之间的私聊对两人都不再显示。如果你屏蔽的玩家和你在同一个语音队里：你是队长，就把对方移出队伍；不是，就由你退出。对方不会收到通知。举报是保密的：被举报的玩家不会知道是谁举报的。
 
 ## 我们怎么用
 
@@ -284,7 +345,8 @@ When we change this policy, we update it here and change the date above.
 - 在“Farm visits”打开时让其他玩家拜访你的农场
 - 让你加好友，告诉好友你在不在线，传送你的私聊
 - 转发你在房间聊天里说的话
-- 查看举报、检查消息、防止刷屏、禁言违反规则的玩家，保护玩家不受骚扰和滥用
+- 组语音队，在你开着麦克风时把你说的话转给同队的人
+- 查看举报、检查消息、防止刷屏、禁言或禁语音违反规则的玩家，保护玩家不受骚扰和滥用
 - 产品分析，见下文
 
 我们不出售你的数据，也不用于广告。
@@ -296,7 +358,7 @@ When we change this policy, we update it here and change the date above.
 - Google：Google 登录，如果你使用。
 - 替我们发送邮件的邮件服务。
 
-我们的服务器在美国。
+我们的服务器（包括语音服务器）在美国。
 
 ### 产品分析
 
@@ -319,19 +381,19 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 屏蔽记录保留到你解除屏蔽，或你们其中一人删除账号为止。每条举报（连同和它一起保存的消息）保留 365 天，到期删除。
 
-每条私聊保留 30 天，到期删除；在这之前删了好友或屏蔽了对方，也一样保留到 30 天。好友关系保留到你们其中一人删除或屏蔽对方，或删除账号为止。好友申请保留到被同意、拒绝或撤回，最长 30 天。禁言记录保留到禁言结束。你同意使用条款的记录保留到你删除账号为止。
+每条私聊保留 30 天，到期删除；在这之前删了好友或屏蔽了对方，也一样保留到 30 天。好友关系保留到你们其中一人删除或屏蔽对方，或删除账号为止。好友申请保留到被同意、拒绝或撤回，最长 30 天。禁言记录保留到禁言结束。禁语音记录保留到禁语音结束。你同意使用条款的记录保留到你删除账号为止。
 
 加密备份里可能留有已删除的数据，直到这些备份被删除。你删除账号后，我们保留一条删除记录：账号内部编号、邮箱地址的编码形式和删除时间。
 
 ## 删除账号
 
-在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。你的好友和好友申请、你和其他玩家之间的全部私聊、禁言记录，以及你同意使用条款的记录也一并删掉。
+在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。你的好友和好友申请、你和其他玩家之间的全部私聊、禁言记录、禁语音记录和你是否达到聊天年龄的记录，以及你同意使用条款的记录也一并删掉。如果你在语音队里，会离开队伍，语音立即断开。
 
 ## 儿童
 
 Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
 
-你第一次打开 Gensen，或更新后第一次打开时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。
+你第一次打开 Gensen，或更新后第一次打开时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天和语音聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。登录后我们也把这个答案存在你的账号下，换手机不用再答。
 
 ## 联系我们
 
@@ -373,7 +435,7 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | Mixpanel 产品分析 | 见 `docs/legal/dynamic-farm-privacy-analytics.md`（SEN-C-204） |
 | Mapbox 地图和匿名使用数据开关 | 手机直接从 Mapbox 加载地图；`Share anonymous map usage` 是 Mapbox SDK 自己的遥测开关，默认开（`scenes/map_poc/map_usage.gd`，设置 › Licenses › Mapbox › Map data） |
 | Google 登录 | Android Credential Manager 在手机上取 Google ID token，服务端校验（`server/src/accounts/google_token.ts`） |
-| 服务器在美国 | 正式服在美西（`tools/android/dynamic_farm_export.py` 的 `RELEASE_TARGET`，`server/deploy/dynamicfarm/README.md`） |
+| 服务器在美国（包括语音服务器） | 正式服在美西（`tools/android/dynamic_farm_export.py` 的 `RELEASE_TARGET`，`server/deploy/dynamicfarm/README.md`）。语音服务器按 SEN-Q-854 在美西新买一台机器自建 LiveKit（SEN-C-539 部署，C-534#55 更正了方案里的香港）；SEN-C-539 部署后在这里补机器所在地域和地址。香港那台自建 LiveKit 已释放（C-539#16），动态农场不用它 |
 | 保留到删除账号 | 账号和农场没有按时间自动删除；闲置回收只针对游客（`PARCEL_IDLE_RECLAIM_DAYS`），正式服没有游客（`GUEST_ACCOUNTS=closed`） |
 | 加密备份 | `ops.sh backup`：每天一次，`age` 加密；定时备份本机留最近 14 份（`DF_BACKUP_KEEP`），部署前等带标签的备份不轮换、要手工删，异地副本归主机备份方案（`server/deploy/dynamicfarm/README.md`“备份与恢复”） |
 | 删除记录 | `account_deletions`：`user_id`、`provider_uid`（邮箱账号是邮箱的 HMAC `email:<emailKey>`）、`requested_at`、`source`、`apple_revocation`；不带外键、不存邮箱原文 |
@@ -388,7 +450,18 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | 消息发出前自动检查，被拦的不保存；限流只在内存 | SEN-C-521：`server/src/parcels/chat_filter.ts` 加聊天词表，命中整句不发；链接、邮箱、连续 7 位以上数字也拦（可配，默认开；关掉时删正文里这几个词）。**C-521 要做到被拦的消息不写库、不写日志**，做不到就改正文“we don't store it”。限流计数在进程内存 |
 | 禁言：被禁言、到什么时候、原因；保留到结束；自动禁言 | SEN-C-521：`parcel_chat_mutes`（`player_id`、`until`、`reason`、`created_at`、`created_by`），运维命令 `ops.sh chat mute` / `unmute` / `list`；自动禁言按 SEN-Q-835 D3。正文写“保留到禁言结束”，C-521 要在到期后删行；不删的话改正文 |
 | 举报带原文：最多 5 条，只有举报人和被举报人写的 | SEN-C-521：`parcel_reports` 加理由“不当消息”和 `context jsonb`，原文由服务端从自己的记录取，不收客户端传来的文字：私聊取这一会话最近 5 条（两边的）；房间聊天取这一层内存里被举报人最近 10 分钟的发言，最多 5 条；不附同层其他人的话。随举报 365 天删除，随删号级联删除 |
-| 首次打开问出生年，未满 14 岁不能聊天，只存是否达到 | SEN-C-531（第二批前提，SEN-Q-835 D4）：照 P0 `scenes/p0/account/p0_acc_age.gd`，只存过或没过，不存年份。存在手机上还是服务端，C-531 合入后核；存在服务端的话，“What we collect › Your account”加一条 |
+| 首次打开问出生年，未满 14 岁不能聊天，只存是否达到 | SEN-C-531（第二批前提，SEN-Q-835 D4，已合入）：`modules/dynamic_farm/age_gate.gd` 照 P0 `scenes/p0/account/p0_acc_age.gd`，答案只存在手机上（`user://dynamic_farm_age.json` 的 `age_ok`），不存年份；开关 `sensen/dynamic_farm/age_gate` 默认关，第二批和语音上线前打开。`voice_allowed()` 也看它，所以“Children”写了语音 |
+| 服务端随账号记是否达到聊天年龄，换手机不用再答；删号时删 | SEN-C-541（SEN-Q-871 第 6 点推荐，C-534 第 2.5 节）：登录后客户端报 `POST /v1/parcels/age {ok}`，`players` 加一列 `age_ok boolean`（空 = 没答），“没过”之后不能改成“过”；年龄门打开时发证、邀请、接受都要求 `age_ok = true`。在 `players` 行上，删号随账号删除。列名和接口以 C-541 合入为准；所有者选退路（只存手机）时按开头“随 SEN-Q-871 改的句子”删 |
+| 语音队：最多 8 人，只有队长能邀请，只能邀请队长的好友；队伍只在内存 | SEN-C-541（C-534 第 2.1、2.2 节；SEN-Q-871 第 4 点推荐；LOCK-30 每队 ≤ 8 人）：队伍只放在服务端内存里，不存库，进程重启就没了；邀请要求对方是邀请人的好友（SEN-C-522）、在线、队没满、双方过了年龄门和条款同意、没被禁语音；邀请 60 秒有效，每人每分钟 10 次。队员变了就换语音房间的代际，离队的人旧 token 进不了新房间 |
+| 进队麦克风关；开着麦克风才转给同队的人 | SEN-C-542 客户端用现有 `PartyVoiceSession`（自动加载 `Voice`）：每次进队、重连都是麦克风关；语音房只有同队的人（发证接口 `POST /v1/parcels/voice/{join,heartbeat,leave}` 只给队里的人发证，SEN-C-541） |
+| 经我们自己在美国的语音服务器转发；不录音、不存声音 | 自建 LiveKit（开源），SEN-C-539 部署在美西新机器（SEN-Q-854）。LiveKit 只做实时转发（SFU），不开录制（Egress）；SEN-C-539 部署时要确认没有启用 Egress / 录制，也不把音频写盘。动态农场用自己的一组密钥 `DF_LIVEKIT_*`（C-534 第 2.6 节），Journey 的邀请码语音在动态农场正式服钉死关闭（SEN-C-536） |
+| 离开 App 时语音断开、麦克风关 | 现有行为：`Voice` 退到后台断开，麦克风重置为关（LOCK-30“退到后台或换账号时断开，同旧版”）；队伍里的位置保留 3 分钟，超时自动离队；回前台不自动开麦、不自动重连（C-534 第 2.3 节） |
+| 第一次开麦才要麦克风权限，不给也能听 | SEN-C-542：安卓 `RECORD_AUDIO`（运行时）、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH_CONNECT`（安卓 12 起运行时），第一次点麦克风才弹系统框；不给时只能听（插件小改，C-534 第 1.2、4.4 节）。动态农场包现在没有语音插件和麦克风权限（C-272，`tools/android/dynamic_farm_export.py` 的读回会拒绝），C-542 放开 |
+| 禁语音：被禁、到什么时候、原因；保留到结束；自动禁语音 | SEN-C-541：新表 `parcel_voice_bans`（`player_id`、`until`、`reason`、`created_at`、`created_by`，随账号级联删除），运维命令 `ops.sh voice ban` / `unban` / `list`；生效时立刻收回语音证。正文写“保留到禁语音结束”，C-541 要在到期后删行（照 C-521 禁言）；不删的话改正文。自动禁语音按 SEN-Q-871 第 5 点推荐：24 小时内 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，禁语音 24 小时（照 SEN-Q-835 D3）；`harassment` 同时触发文字禁言，两条正文都写了“harassment” |
+| 语音举报：没有录音，只存是否同队、队伍、对方在队里待了多久 | SEN-C-541：`parcel_reports` 加理由 `offensive_voice`（界面 `Offensive voice chat`，设计稿 SEN-C-540 5E/5F，不预选）；`context` 存服务端知道的上下文：举报时两人是否在同一个队、队伍编号、对方这次在队里待了多久；不收客户端传来的文字或音频。随举报 365 天删除，随删号级联删除 |
+| 同队的人看到昵称、谁在说话，开麦时听到；被邀请的人加入前看到队里有谁 | SEN-C-541：LiveKit 身份用单向句柄，显示名用昵称（`users.display_name`）；队伍推送 `{t:'team', id, leader, members}` 和邀请推送 `{t:'team_invite', from, team, expires}` 走社交连接（SEN-C-523）。设计稿 SEN-C-540：组队区头像、说话亮环（1B、1C），邀请卡显示队里已有的人（2B）。好友行不加“在语音里”的标记（设计稿 README 第六节），所以正文不写好友能看到你在语音里 |
+| 屏蔽时同队：队长移出对方，不是队长就自己退出；对方不知道 | SEN-C-541（C-534 第 2.4 节，玩法方案 §12.1.6）：加屏蔽时在同一个队，屏蔽的一方是队长就移出对方，不是就自己退出；被屏蔽的人只看到有人离队。屏蔽同时解除好友（SEN-C-522），以后邀请不到 |
+| 删号时离队、语音断开，删禁语音记录 | SEN-C-541：删号、换账号、登出时离队并收回语音证（`PartyVoice.revoke`）；`parcel_voice_bans` 随账号级联删除；`players.age_ok` 随 `players` 行删除 |
 
 ## 核对时发现的问题（不在本卡改）
 
@@ -413,3 +486,9 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 - 好友和聊天（SEN-C-527）：同一人对同一对象 24 小时只能举报一次（SEN-C-330）。同一个人先在房间聊天、再在私聊里骚扰时，第二次举报存不下新的原文（C-514 审核建议 2，交给 SEN-C-521）。正文只写“最多 5 条”，不受影响。
 - 好友和聊天（SEN-C-527）：删好友后私聊对两人都隐藏、保留到 30 天，写在“How long we keep it”；“What other players see”只写了屏蔽后隐藏，删好友在对方看来和屏蔽一样（设计稿 SEN-C-515 图 5），不另写。
 - 好友和聊天（SEN-C-527）：Play 数据安全表单的改法在 `docs/legal/dynamic-farm-play-data-safety.md` 第 8 节；分级问卷（IARC）的现行回答仓库里没有记录，改答按 C-514 第 4.3 节，合并后另开待办，所有者本人确认后提交。
+- 语音（SEN-C-543）：正文按 C-534 方案、设计稿 SEN-C-540 第 2 版和 SEN-C-541、SEN-C-542、SEN-C-539 的卡面写，写的时候三张都还没合并。合并后按对照表的语音几行逐行核对，有出入就改本文件。
+- 语音（SEN-C-543）：谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写，写的时候 SEN-Q-871 还没结案。结案后按开头“随 SEN-Q-871 改的句子”核一遍；三条都按推荐就不用改。
+- 语音（SEN-C-543）：服务器所在地按 SEN-Q-854 写成美国（C-534#55）。C-534 方案第 4.1 节原写“语音服务器在香港”，已不适用。语音服务器的 IP 地址：LiveKit 连接时会看到玩家的 IP 地址（WebRTC 建连需要），正文没有写语音服务器记不记 IP。SEN-C-539 部署时要确认 LiveKit 日志不长期保存 IP 地址；做不到就在“Voice chat”补一句保存了什么、多久。
+- 语音（SEN-C-543）：使用条款 `docs/legal/dynamic-farm-terms.md` 本卡没改（卡面只列隐私政策、数据安全表单、分级和审核说明）。条款第 4 节“In chat, your nickname and anywhere else in the game”已包含语音里说的话；第 5 节只写了禁言，没写禁语音。要不要给条款补禁语音一条（实质改动，条款版本要从 1 加到 2，玩家下次聊天前要再同意一次），交 PM 另定。
+- 语音（SEN-C-543）：“Voice chat”写的是“你离开 App 时语音断开”，没写“3 分钟内回来仍在队里”。队伍位置只在内存里，属于玩法细节，不涉及收集数据，正文不写。
+- 语音（SEN-C-543）：网页删号页（`GET /v1/account/delete`，测试 `server/test/http/accounts.test.ts` 核对的那几句）列了删号时删什么。语音上线时，删号页要补上禁语音记录和年龄记录，由服务端卡 SEN-C-541 照本文件“Delete your account”改，本卡只改 docs/legal。

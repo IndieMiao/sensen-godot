@@ -1,4 +1,5 @@
-/** 地块体力（C-148，所有者 C-137#15 第 3 题“照搬p0”）：数值照 P0、每个动作的价、不够时拒绝不改存档、按服务端时间恢复、休息、老存档满体力。 */
+/** 地块体力（C-148，所有者 C-137#15 第 3 题“照搬p0”）：数值照 P0、每个动作的价、不够时拒绝不改存档、按服务端时间恢复、老存档满体力。
+ * 农舍门口的休息 SEN-C-628 起去掉（Coffee 见 coffee.test.ts）。 */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -32,13 +33,14 @@ const withEnergy = (s: ParcelFarmState, value: number, at = T0, rested_on: strin
 const energy = (s: ParcelFarmState) => s.energy!.value;
 
 describe('C-148 numbers are P0’s (assets/p0/p0_content.json, server/src/p0/rules.ts)', () => {
-  it('pool 200 (+10 a farm level, level 1 here), +1 every 4 min, Newcomer 7 days ×1.5, Rest +60; carrot sow 3', () => {
+  it('pool 200 (+10 a farm level, level 1 here), +1 every 4 min, Newcomer 7 days ×1.5, a Coffee +60 (P0 Rest’s); carrot sow 3', () => {
     expect(rules.energy.max_base).toBe(p0.energy.max_base);
     expect(rules.energy.max_base).toBe(200);
     expect(rules.energy.per_level).toBe(10);
     expect(rules.energy.regen_ms).toBe(p0.energy.regen_ms);
     expect(rules.energy.regen_ms).toBe(240_000);
-    expect(rules.energy.rest_amount).toBe(p0.energy.rest_amount);
+    // SEN-C-628: the 60 a Rest gave now comes from Jasmine's Coffee (rules.coffee.energy).
+    expect(rules.coffee!.energy).toBe(p0.energy.rest_amount);
     expect(rules.energy.blessing).toEqual({ days: p0.blessing.days, regen_mult: p0.blessing.regen_mult });
     expect(rules.energy.day.rollover_hour).toBe(p0.day.rollover_hour);
     const carrot = p0.crops.find((c: { id: string }) => c.id === 'crop_carrot');
@@ -59,8 +61,9 @@ describe('C-148 numbers are P0’s (assets/p0/p0_content.json, server/src/p0/rul
     expect(() => parseParcelRules({ ...rules, crops: { crop_carrot: { seed: 'seed_carrot', grow_seconds: 60, yield: 1 } } })).toThrow();
   });
 
-  it('rest is a command with no fields', () => {
-    expect(parseFarmCommands([{ type: 'rest' }])).toEqual([{ type: 'rest' }]);
+  it('SEN-C-628: rest is no longer a command (an old client’s Rest is refused as SCHEMA by the route)', () => {
+    expect(parseFarmCommands([{ type: 'rest' }])).toBeNull();
+    expect(parseFarmCommands([{ type: 'till', cell: '1,1' }, { type: 'rest' }])).toBeNull();
   });
 });
 
@@ -173,41 +176,11 @@ describe('C-148 Energy comes back by server time, offline too', () => {
   });
 });
 
-describe('C-148 Rest at the cottage: +60 once a player day', () => {
-  const housed = (value: number) => withEnergy(run(veteran(), [{ type: 'place_house', x: 10, y: 10 }]), value);
-
-  it('needs the cottage, gives up to 60 and only once a day', () => {
-    expect(applyFarmCommands(rules, withEnergy(veteran(), 50), [{ type: 'rest' }], T0, ctx)).toMatchObject({ ok: false, code: 'NO_HOUSE' });
-    const rested = run(housed(50), [{ type: 'rest' }]);
-    expect(rested.energy).toEqual({ value: 110, at: T0, rested_on: '2026-11-23' });
-    const again = applyFarmCommands(rules, rested, [{ type: 'rest' }], T0 + MIN, ctx);
-    expect(again).toEqual({ ok: false, index: 0, code: 'RESTED_TODAY', detail: { resets_at: Date.UTC(2026, 10, 24, 12) } });
-    // Near the top it gives only what fits, and a full pool cannot rest (the day's rest is kept).
-    expect(run(housed(180), [{ type: 'rest' }]).energy).toEqual({ value: 200, at: T0, rested_on: '2026-11-23' });
-    expect(applyFarmCommands(rules, housed(200), [{ type: 'rest' }], T0, ctx)).toMatchObject({ ok: false, code: 'ENERGY_FULL' });
-  });
-
-  it('finds the cottage in the building list (C-150), placed either way or carried over from an old house-only save', () => {
-    const built = withEnergy(run(veteran(), [{ type: 'place_building', building: 'cottage', x: 10, y: 10, rotation: 1 }]), 50);
-    expect(run(built, [{ type: 'rest' }]).energy).toEqual({ value: 110, at: T0, rested_on: '2026-11-23' });
-    // A save from before C-150: only house, no buildings. It reads as building 1, a cottage, so Rest works.
-    const old = housed(50) as Partial<ParcelFarmState> & ParcelFarmState;
-    delete (old as Partial<ParcelFarmState>).buildings;
-    expect(run(old, [{ type: 'rest' }]).energy).toEqual({ value: 110, at: T0, rested_on: '2026-11-23' });
-    // The building list decides, not the old house mirror: buildings without a cottage cannot rest.
-    const stale = { ...withEnergy(veteran(), 50), buildings: [], house: housed(50).house };
-    expect(applyFarmCommands(rules, stale, [{ type: 'rest' }], T0, ctx)).toMatchObject({ ok: false, code: 'NO_HOUSE' });
-  });
-
-  it('the player day turns at 04:00 San Francisco time (12:00 UTC); the next day rests again', () => {
+describe('C-148 the player day', () => {
+  it('turns at 04:00 San Francisco time (12:00 UTC)', () => {
     expect(dayKey(rules, Date.UTC(2026, 10, 24, 11, 59))).toBe('2026-11-23');
     expect(dayKey(rules, Date.UTC(2026, 10, 24, 12))).toBe('2026-11-24');
     expect(nextRollover(rules, T0)).toBe(Date.UTC(2026, 10, 24, 12));
-    const rested = withEnergy(run(housed(50), [{ type: 'rest' }]), 50, T0, '2026-11-23');
-    expect(applyFarmCommands(rules, rested, [{ type: 'rest' }], Date.UTC(2026, 10, 24, 11, 59), ctx)).toMatchObject({ code: 'RESTED_TODAY' });
-    const next = Date.UTC(2026, 10, 24, 12);
-    const out = run(withEnergy(rested, 50, next, '2026-11-23'), [{ type: 'rest' }], next);
-    expect(out.energy).toEqual({ value: 110, at: next, rested_on: '2026-11-24' });
   });
 });
 
@@ -235,7 +208,7 @@ describe('C-148 old saves read at full Energy', () => {
     expect(settle(odd).energy).toEqual({ value: 200, at: T0, rested_on: null });
   });
 
-  it('moving to a newer dataset keeps Energy and the day’s rest (they are not cell progress)', () => {
+  it('moving to a newer dataset keeps Energy and an old save’s rested day (they are not cell progress)', () => {
     const s = withEnergy(legacy(), 42, T0, '2026-11-23');
     expect(rebaseFarm(rules, s, T0).energy).toEqual({ value: 42, at: T0, rested_on: '2026-11-23' });
   });

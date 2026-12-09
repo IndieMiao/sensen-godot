@@ -12,6 +12,8 @@ extends SceneTree
 ## C-577 then c577_stack.png: Mia and two more (Kai, Rosa_Lake) standing where their names are under the top bar,
 ## saying lines one after another (their bubbles pushed down under the bar). Not here: a speaker down by the chat bar
 ## (the pier's view keeps the deck in the screen's upper half; test_room_chat.gd checks the bubble's floor).
+## C-588 then c588_over.png: the same three standing close together mid-screen (their names in the open, neither under
+## the top bar nor down by the chat bar), saying lines one after another (the bubbles over their heads stand clear).
 ## SEN-C-568: then c568_join_muted_<form>.png,
 ## a muted player coming in (joined's `muted_until`): the pill locked from the start, its end today (when 22:57 is still
 ## ahead), tomorrow and later (`Dec 12, 22:57`).
@@ -190,6 +192,24 @@ func _run() -> void:
 		print("ROOM_CHAT_SHOTS stack %d tag=%s bubble=%s" % [id, t.get_rect() if t else null, bb.get_rect() if bb else null])
 	print("ROOM_CHAT_SHOTS stack top_limit=%s bounds=%s" % [top, pier.chat.bubble_bounds()])
 	_shot("c577_stack.png")
+	# C-588: the same three close together mid-screen, speaking one after another.
+	await _frames(int(4.5 * 60))
+	var mid: float = pier.chat.size.y * 0.42
+	mia_at = _spot_at(Vector2(pier.chat.size.x * 0.42, mid))
+	others[4] = _spot_at(Vector2(pier.chat.size.x * 0.50, mid + 12.0))
+	others[5] = _spot_at(Vector2(pier.chat.size.x * 0.58, mid + 4.0))
+	await _frames(40)
+	_said(2, "anyone selling bait? I'll trade carp")
+	await _frames(4)
+	_said(4, "the water looks calm today, good for trout")
+	await _frames(4)
+	_said(5, "morning all")
+	await _frames(20)
+	for id in [2, 4, 5]:
+		var t: Control = pier.player_tags.tag(id)
+		var bb: Control = pier.chat.bubble(id)
+		print("ROOM_CHAT_SHOTS over %d tag=%s bubble=%s tail=%s" % [id, t.get_rect() if t else null, bb.get_rect() if bb else null, bb.tail_x if bb else null])
+	_shot("c588_over.png")
 	others.clear()
 	room._message(JSON.stringify({"t": "roster", "count": 3, "members": [{"id": 1, "player": "aaaa0000", "name": "Me"},
 		{"id": 2, "player": "bbbb0000", "name": "Mia"}, {"id": 3, "player": "cccc0000", "name": "Sunflower_Fisher_2026"}]}))

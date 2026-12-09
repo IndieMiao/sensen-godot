@@ -3,6 +3,7 @@
 [ext_resource type="Shader" path="res://assets/dynamic_farm/gathering/gather_surface.gdshader" id="paint"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Axe.glb" id="axe"]
 [ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Mattock.glb" id="pick"]
+[ext_resource type="PackedScene" path="res://assets/dynamic_farm/gathering/Hoe.glb" id="hoe"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_flower_20.glb" id="flower_20"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_flower_23.glb" id="flower_23"]
 [ext_resource type="PackedScene" path="res://assets/farm/art/wild_pz_grass_24.glb" id="grass_24"]
@@ -70,6 +71,9 @@ rotation = Vector3(0,1.57079633,0)
 visible = false
 
 [node name="Pickaxe" parent="Hand/Grip" instance=ExtResource("pick")]
+visible = false
+
+[node name="Hoe" parent="Hand/Grip" instance=ExtResource("hoe")]
 visible = false
 
 [node name="Flower20" parent="Hand/Grip" instance=ExtResource("flower_20")]
