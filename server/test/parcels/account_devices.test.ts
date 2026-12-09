@@ -113,9 +113,14 @@ for (const [name, enabled, makeStores] of makers) {
       return 2;
     }
 
-    /** Device two reads the same home and progress, writes, and device one sees that write. */
-    async function sameHomeOnBothDevices(first: string, second: string) {
-      const there = await mine(first);
+    const status = async (token: string) => (await app.inject({ method: 'GET', url: '/v1/parcels/mine', headers: bearer(token) })).statusCode;
+
+    /**
+     * Device two signs in (SEN-C-613: device one is signed out — one device per account), reads the same home and progress
+     * device one saw, and writes; device one signs in again and sees that write.
+     */
+    async function sameHomeAfterSwitch(there: unknown, first: string, second: string, signInAgain: () => Promise<string>) {
+      expect(await status(first)).toBe(401);
       const here = await mine(second);
       expect(here).toEqual(there);
       expect(here).toMatchObject({ parcel_id: A.parcel_id, farm_version: 2, farm: { house: { model: 'cottage' }, cleared: ['2,2'],
@@ -125,10 +130,12 @@ for (const [name, enabled, makeStores] of makers) {
       expect(await ownerOf(second, A.parcel_id)).toBe('mine');
       clock = T0 + 60_000;
       expect((await command(second, 2, [{ type: 'harvest', cell: '1,1' }])).statusCode).toBe(200);
-      expect(await mine(first)).toMatchObject({ farm_version: 3, farm: { bag: { crop_carrot: 1 } } });
+      const back = await signInAgain();
+      expect(await status(second)).toBe(401);
+      expect(await mine(back)).toMatchObject({ farm_version: 3, farm: { bag: { crop_carrot: 1 } } });
       // A second claim from either device keeps the one home.
-      expect((await claim(second, B)).json()).toMatchObject({ code: 'ALREADY_CLAIMED', parcel: { parcel_id: A.parcel_id } });
-      expect(await mine(second)).toMatchObject({ parcel_id: A.parcel_id });
+      expect((await claim(back, B)).json()).toMatchObject({ code: 'ALREADY_CLAIMED', parcel: { parcel_id: A.parcel_id } });
+      expect(await mine(back)).toMatchObject({ parcel_id: A.parcel_id });
     }
 
     it('an email account made on one phone signs in on another and finds the same home and progress', async () => {
@@ -136,19 +143,21 @@ for (const [name, enabled, makeStores] of makers) {
       expect(made.statusCode).toBe(201);
       expect(mail).toEqual([expect.objectContaining({ email: 'ada@example.com', purpose: 'verify' })]);
       await playOn(made.json().token);
+      const there = await mine(made.json().token);
       const other = await login('ada@example.com');
       expect(other.json()).toMatchObject({ user_id: made.json().user_id, player_id: made.json().player_id });
       expect(other.json().token).not.toBe(made.json().token);
-      await sameHomeOnBothDevices(made.json().token, other.json().token);
+      await sameHomeAfterSwitch(there, made.json().token, other.json().token, async () => (await login('ada@example.com')).json().token);
     });
 
     it('a Google account signs in on another phone and finds the same home and progress', async () => {
       const first = await google('g-ada', { email: 'ada@gmail.com', given_name: 'Ada' });
       expect(first.statusCode).toBe(201);
       await playOn(first.json().token);
+      const there = await mine(first.json().token);
       const second = await google('g-ada', { email: 'ada@gmail.com' });
       expect(second.json()).toMatchObject({ created: false, user_id: first.json().user_id, player_id: first.json().player_id });
-      await sameHomeOnBothDevices(first.json().token, second.json().token);
+      await sameHomeAfterSwitch(there, first.json().token, second.json().token, async () => (await google('g-ada')).json().token);
       // A different Google account is someone else: no home, and this one shows as taken.
       const stranger = await google('g-eve', { email: 'eve@gmail.com' });
       expect(await mine(stranger.json().token)).toBeNull();
@@ -156,13 +165,15 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await claim(stranger.json().token, A)).json().code).toBe('PARCEL_TAKEN');
     });
 
-    it('signing out on one phone leaves the other signed in', async () => {
+    it('signing in on another phone signs the first one out; signing out there and in again keeps the home', async () => {
       const made = await register('ada@example.com');
       await playOn(made.json().token);
       const other = (await login('ada@example.com')).json().token as string;
-      expect((await app.inject({ method: 'DELETE', url: '/v1/auth/token', headers: bearer(made.json().token) })).statusCode).toBe(200);
-      expect((await app.inject({ method: 'GET', url: '/v1/parcels/mine', headers: bearer(made.json().token) })).statusCode).toBe(401);
+      expect(await status(made.json().token)).toBe(401);
       expect(await mine(other)).toMatchObject({ parcel_id: A.parcel_id, farm_version: 2 });
+      expect((await app.inject({ method: 'DELETE', url: '/v1/auth/token', headers: bearer(other) })).statusCode).toBe(200);
+      expect(await status(other)).toBe(401);
+      expect(await mine((await login('ada@example.com')).json().token)).toMatchObject({ parcel_id: A.parcel_id, farm_version: 2 });
     });
 
     it('a guest who signs in on the same phone keeps the guest home apart; the account starts its own', async () => {
@@ -212,8 +223,9 @@ for (const [name, enabled, makeStores] of makers) {
       const first = (await login('qa-abcdefgh@invite.example', 'k3mq-7hxa-pt2d-wz9e')).json();
       expect(first).toMatchObject({ user_id: made.user.id, email_verified: true });
       await playOn(first.token);
-      const second = (await login('qa-abcdefgh@invite.example', 'k3mq-7hxa-pt2d-wz9e')).json();
-      await sameHomeOnBothDevices(first.token, second.token);
+      const there = await mine(first.token);
+      const again = async () => (await login('qa-abcdefgh@invite.example', 'k3mq-7hxa-pt2d-wz9e')).json().token as string;
+      await sameHomeAfterSwitch(there, first.token, await again(), again);
       expect((await register('qa-abcdefgh@invite.example')).json().code).toBe('EMAIL_TAKEN');
     });
   });

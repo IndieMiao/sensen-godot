@@ -868,12 +868,9 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     await expect(connect(port)).rejects.toThrow('HTTP 401');
   });
 
-  it('登出这个 token：房间连接立刻断开 4003；同账号别的 token 的连接留着', async () => {
+  it('登出这个 token：房间连接立刻断开 4003；再登录才能进', async () => {
     const { port } = await real();
     const t1 = await account('Carol');
-    const t2 = (await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: '203.0.113.200',
-      payload: { email: 'carol@example.com', password: 'correct horse' } })).json().token;
-    expect(typeof t2).toBe('string');
     const other = await connect(port, await account('Dave'));
     await join(other, POST);
     const c1 = await connect(port, t1);
@@ -884,8 +881,30 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(c1.closed?.code).toBe(4003);
     expect((await until(msg(other, 'left'))).count).toBe(1);
     await expect(connect(port, t1)).rejects.toThrow('HTTP 401');
+    const t2 = (await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: '203.0.113.200',
+      payload: { email: 'carol@example.com', password: 'correct horse' } })).json().token;
     const c2 = await connect(port, t2);
     expect((await join(c2, POST)).t).toBe('joined');
+  });
+
+  // SEN-C-613: one device per account — the later sign-in wins, the earlier device's room connection ends at once.
+  it('同账号在另一台设备登录：旧设备的房间连接立刻断开 4003，旧 token 再握手回 401；新设备进得去', async () => {
+    const { port } = await real();
+    const tA = await account('Erin');
+    const other = await connect(port, await account('Frank'));
+    await join(other, POST);
+    const a = await connect(port, tA);
+    await join(a, POST);
+    const tB = (await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: '203.0.113.201',
+      payload: { email: 'erin@example.com', password: 'correct horse' } })).json().token;
+    expect(typeof tB).toBe('string');
+    await until(() => a.closed);
+    expect(a.closed?.code).toBe(4003);
+    expect((await until(msg(other, 'left'))).count).toBe(1);
+    await expect(connect(port, tA)).rejects.toThrow('HTTP 401');
+    expect((await app!.inject({ method: 'GET', url: '/v1/users/me', headers: { authorization: `Bearer ${tA}` } })).statusCode).toBe(401);
+    const b = await connect(port, tB);
+    expect((await join(b, POST)).t).toBe('joined');
   });
 
   it('同一个服务上 Journey 的 /v1/online 照常升级；没人管的地址回 404', async () => {
