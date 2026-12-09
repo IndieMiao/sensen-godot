@@ -23,6 +23,7 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 const T0 := 1795392000000
@@ -92,7 +93,9 @@ func _run() -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.bag = {"crop_carrot": 4, "wild_herb": 3, "crop_cabbage": 1, "crop_potato": 1}
 	farm.energy = {"value": 120, "at": T0, "rested_on": null}
+	farm.coins = 75
 	store._save(farm, 5)
+	ParcelCoins.forget()
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
 	room.setup({"store": store, "parcel_id": PARCEL, "farm": farm, "farm_version": 5, "clock_offset": T0 - int(Time.get_unix_time_from_system() * 1000.0)})
 	router.stack.append(room)
@@ -111,6 +114,15 @@ func _run() -> void:
 	_check(room._marker("exit", {}).name == "Farm", "the door leads to the Farm")
 	var hud: Node = room.get_node("RoomHud")
 	_check(hud.find_child("Energy", true, false) is UiEnergyChip and hud.find_child("QuickBar", true, false) != null, "Energy chip and the Bag")
+	# SEN-C-623 (design SEN-C-622 图 5, owner SEN-Q-971): the farm's coins capsule under the top bar at the right.
+	var top: Control = room._top
+	var coin_rect: Rect2 = room.coins.get_global_rect()
+	var screen_w: float = room.get_viewport().get_visible_rect().size.x
+	_check(room.coins.visible and room.coins.label.text == "75" and room.coins.get_parent() != top
+		and is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, top.get_global_rect().end.y + 4.0),
+		"the save's 75 coins under the top bar at the right (%s, bar %s)" % [coin_rect, top.get_global_rect()])
+	var bar_keys: Array = top.get_children().filter(func(c): return not str(c.name).begins_with("@")).map(func(c): return str(c.name))
+	_check(bar_keys == ["Back", "Place", "Energy"], "the bar keeps its keys and order (%s)" % [bar_keys])
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
 	# A tap on the stove: the player walks to it and the kitchen opens, pushed in.
@@ -122,6 +134,7 @@ func _run() -> void:
 	_check(is_instance_valid(k.drawer) and k.drawer.find_child("Tabs", true, false).tabs().size() == 2 and k.drawer.cook_button.label == "Cook",
 		"the drawer: two tabs, one Cook key (LOCK-20)")
 	_check(k.get("_stove_chip") == null, "one burner: no ‹ › and no Stove chip")
+	_check(room.coins.is_visible_in_tree() and room.coins.label.text == "75", "at the stove (the kitchen) the coins stay (SEN-C-623, design 图 6)")
 	await _cookbook_drag(k.drawer)
 	var chinese := _cjk(_shown(room.get_node("RoomHud")))
 	_check(chinese.is_empty() and _shown(room.get_node("RoomHud")).has("Cook"), "the kitchen stays English under a Chinese locale %s" % [chinese])

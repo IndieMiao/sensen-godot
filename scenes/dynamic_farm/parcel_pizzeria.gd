@@ -46,6 +46,9 @@ func setup(args: Dictionary) -> void:
 ## No seats file of its own (the post's stool is not here).
 func seat_anchors() -> String: return ""
 
+## SEN-C-623: no coins capsule here (SEN-Q-971 names six spaces; the pizzeria is not one of them).
+func shows_coins() -> bool: return false
+
 ## The art's signed look: its ambience under Godot's linear tone mapping, with the art's background round the room, and
 ## no reflections off it (north_beach_pizzeria_view.tscn's Environment); P0Room's sun from the layout's review values.
 func _build_environment() -> void:

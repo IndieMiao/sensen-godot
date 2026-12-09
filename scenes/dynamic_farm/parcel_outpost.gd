@@ -44,6 +44,7 @@ const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -98,6 +99,10 @@ var emotes: Emotes.Layer
 ## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd).
 var chat: RoomChat
 var _toasts: ToastLayer
+## SEN-C-623 (design SEN-C-622 图 3, owner SEN-Q-971, LOCK-06): the farm's coins capsule under the top bar at the right,
+## following the save's replies (parcel_coins.gd): a sale or a buy at the counter shows at once. Null where the room
+## shows none (shows_coins).
+var coins: ParcelCoins.Capsule
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -359,6 +364,11 @@ func _build_hud() -> void:
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
+	if shows_coins():
+		coins = ParcelCoins.Capsule.new(true)
+		root.add_child(coins)
+		coins.hang_under(_top)
+		_read_coins()
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
 	_town_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -370,6 +380,16 @@ func _build_hud() -> void:
 	root.add_child(_toasts)
 	if crowd != null: crowd.download_failed.connect(_download_failed)
 
+## SEN-C-623: the Travel Post shows the coins capsule (the six spaces of SEN-Q-971; the pizzeria, built on this room,
+## does not).
+func shows_coins() -> bool: return true
+
+## SEN-C-623: the save read once on the way in (a GET; no gift), so the capsule shows the server's coins before the first
+## greeting reads it. The store hands the reply to the capsule (parcel_coins.gd); a failed read leaves what it showed.
+func _read_coins() -> void:
+	if store == null or not store.has_method("read"): return
+	await store.read()
+
 ## SEN-C-427: a part another player wears could not be downloaded (OnlineCrowd.download_failed); they keep its slot's
 ## default part and the player stays where they are.
 func _download_failed(text: String) -> void:
@@ -378,8 +398,8 @@ func _download_failed(text: String) -> void:
 	_toasts.show_toast(text, ToastLayer.Severity.REFUSED)
 
 ## The dynamic farm's top bar (as on the parcel, C-74; C-186 / C-185 §3.3A: the farm's v3 glass): a Ø36 glass back in
-## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. No coins capsule (coins
-## are only spent at the counter and the sheets).
+## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. SEN-C-623: the coins
+## capsule hangs under it at the right (_build_hud).
 func _top_bar() -> HBoxContainer:
 	var bar := HBoxContainer.new()
 	bar.name = "TopBar"

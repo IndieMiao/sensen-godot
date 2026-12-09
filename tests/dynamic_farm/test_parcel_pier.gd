@@ -35,6 +35,7 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 ## The pier scene's script, for its read constants; loaded at run time (it uses autoloads a preload here would compile before).
 var Pier: GDScript
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 ## C-296: the compass rose's centre in the pier model's own coordinates (muni_pier.glb's "Dock fittings", SEN-C-233).
 const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
@@ -293,6 +294,7 @@ func _slow_frames() -> void:
 
 func _run() -> void:
 	_clean()
+	ParcelCoins.forget()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
 	_slow_frames()
@@ -335,6 +337,17 @@ func _run() -> void:
 	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
 	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
 		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
+	# SEN-C-623 (design SEN-C-622 图 2, owner SEN-Q-971): the farm's coins capsule under the top bar at the right (the first
+	# row is full), its right edge 8 from the screen's, its top 4 under the bar's lowest key, showing the save's coins.
+	var coins: Control = pier.coins
+	var coin_rect: Rect2 = coins.get_global_rect() if coins != null else Rect2()
+	var bar_rect: Rect2 = pier._top.get_global_rect()
+	_check(coins != null and coins.visible and coins.label.text == "40" and coins.get_parent() != pier._top,
+		"the coins capsule shows the save's 40 coins, off the bar's row")
+	_check(is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, bar_rect.end.y + 4.0),
+		"… under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
+	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
+		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).
 	var P = pier.panel
 	_check(P.gains({"bait_worm": 2, "fish_crucian": 1}, {"bait_worm": 1, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1]],

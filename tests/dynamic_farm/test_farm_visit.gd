@@ -26,6 +26,7 @@ const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 const FakeServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
 const OWNER := "h-mia-0001"
 var Visit: GDScript
@@ -156,6 +157,7 @@ func _scene() -> void:
 	var view := view_of(raw.block_id, raw.dataset_version, farm)
 	var net: Node = root.get_node("Net")
 	net.client.token = ""
+	ParcelCoins.forget()
 	var scene: Node = (load(SCENE_PATH) as PackedScene).instantiate()
 	scene.setup({"farm": raw, "dataset": raw.dataset_version, "block_id": raw.block_id, "visit": view})
 	var state := {"ready": false, "back": 0}
@@ -174,7 +176,19 @@ func _scene() -> void:
 	_check(farming.energy_chip.get_parent() != scene._header and not farming.energy_chip.is_visible_in_tree()
 		and farming.task_button.get_parent() != scene._header and not farming.task_button.is_visible_in_tree(),
 		"no Energy or task button in the top bar")
-	_check(not scene._coins_capsule.visible, "no coins")
+	_check(not scene._coins_capsule.visible, "no coins before the visitor's own save was read (the owner's are never shown)")
+	# SEN-C-623 (design SEN-C-622 图 4, owner SEN-Q-971): the visitor's own coins, from their own save's last reply, in the
+	# farm's coins slot (the top bar's last key, right edge 8 from the screen's); they follow the next reply.
+	ParcelCoins.publish(345, ParcelCoins.current_user(), "p-visitor-own", 7)
+	await process_frame
+	await process_frame
+	var slot: Rect2 = scene._coins_capsule.get_global_rect()
+	var screen_w: float = scene.get_viewport().get_visible_rect().size.x
+	_check(scene._coins_capsule.visible and scene._coins.text == "345" and scene._coins_capsule.get_parent() == scene._header
+		and scene._coins_capsule.get_index() == scene._header.get_child_count() - 1 and is_equal_approx(slot.end.x, screen_w - 8.0),
+		"visiting, the farm's coins slot shows the visitor's own coins (%s at %s)" % [scene._coins.text, slot])
+	ParcelCoins.publish(300, ParcelCoins.current_user(), "p-visitor-own", 8)
+	_check(await _wait_for(func(): return scene._coins.text == "300", 3.0), "… and follows their own save's next reply")
 	_check(scene._door == null, "no cottage door")
 	_check(not farming._marker_shown, "no target cell is marked")
 	farming.pick(crop_cell)

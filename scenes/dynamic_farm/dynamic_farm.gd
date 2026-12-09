@@ -66,6 +66,7 @@ const Farming = preload("res://scenes/dynamic_farm/parcel_farming.gd")
 const FarmPath = preload("res://modules/dynamic_farm/farm_path.gd")
 const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 ## C-224: the cottage's door on the farm and the interior it opens.
@@ -164,7 +165,7 @@ var _controls: Control
 var _header: HBoxContainer
 var _title: Label
 var _status: Label
-var _coins_capsule: PanelContainer
+var _coins_capsule: ParcelCoins.Capsule
 ## The top bar's second row: the parcel's name over its status (C-108).
 var _place_chip: PanelContainer
 ## The HUD avatar (C-H1): the profile (C-108).
@@ -558,14 +559,8 @@ func _on_farm_changed(farm: Dictionary) -> void:
 		_sync_buildings(farm)
 		_ground_paint.update(farm)
 		return
-	var coins := int(farm.get("coins", 0))
 	# MS-03: the number rolls to the new value (rising pops the coin, falling flashes) once the capsule has shown one.
-	if _coins_capsule.visible and _coins.text.is_valid_int() and int(_coins.text) != coins:
-		if not (UiMotion.rolling(_coins) and int(_coins.get_meta(&"_roll_to", coins)) == coins):
-			_coins.set_meta(&"_roll_to", coins)
-			UiMotion.roll(_coins, int(_coins.text), coins, "%d", _coins_icon)
-	elif not UiMotion.rolling(_coins): _coins.text = str(coins)
-	_coins_capsule.visible = true
+	_coins_capsule.show_coins(int(farm.get("coins", 0)))
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
 	_refresh_build()
@@ -1762,32 +1757,11 @@ func _build_ui() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header.add_child(spacer)
 	# One's own parcel: its coins (C-59, apart from the main farm's), since C-186 a cream clay capsule with the big coin
-	# pressed on its left end (C-185 §3.1 A, attachment-1820), at the right.
-	_coins_capsule = PanelContainer.new()
-	_coins_capsule.name = "Coins"
-	_coins_capsule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_coins_capsule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var coin_box := UiClay.face(UiTokens.SIZE_HUD_CLAY_RADIUS)
-	coin_box.content_margin_left = 2.0
-	coin_box.content_margin_right = 10.0
-	coin_box.content_margin_top = 2.0
-	coin_box.content_margin_bottom = 2.0
-	_coins_capsule.add_theme_stylebox_override(&"panel", coin_box)
-	_coins_capsule.custom_minimum_size = Vector2(56, 32)
-	_coins_capsule.visible = false
-	var coin_row := HBoxContainer.new()
-	coin_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	coin_row.add_theme_constant_override(&"separation", UiTokens.SPACE_S2)
-	_coins_capsule.add_child(coin_row)
-	_coins_icon = UiKit.icon(UiArt.COIN, 26.0)
-	_coins_icon.name = "Coin"
-	_coins_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	coin_row.add_child(_coins_icon)
-	_coins = UiKit.label("0", UiTokens.STYLE_C14_XB, UiTokens.COLOR_HUD_CLAY_INK)
-	_coins.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_coins.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_coins.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	coin_row.add_child(_coins)
+	# pressed on its left end (C-185 §3.1 A, attachment-1820), at the right. SEN-C-623: the shared capsule
+	# (parcel_coins.gd); visiting, the same slot shows the visitor's own coins (design SEN-C-622 §3.4, owner SEN-Q-971).
+	_coins_capsule = ParcelCoins.Capsule.new(visiting())
+	_coins = _coins_capsule.label
+	_coins_icon = _coins_capsule.icon
 	_header.add_child(_coins_capsule)
 	# Row 2 (C-186, C-185 §3.1 B): the address on one line in dark glass with the red pin, under the coins at the right;
 	# no › (tapping it does nothing).

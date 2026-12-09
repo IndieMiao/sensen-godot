@@ -85,6 +85,7 @@ const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat = preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -234,6 +235,9 @@ var _settled := false
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
+## SEN-C-623 (design SEN-C-622 图 2, owner SEN-Q-971, LOCK-06): the farm's coins capsule, under the top bar at the right
+## (its first row is full), following the save's replies (parcel_coins.gd).
+var coins: ParcelCoins.Capsule
 ## The bait for the next cast ("" none), picked on the bait chip from what the bag holds.
 var bait := ""
 ## A tap on the water waiting for the player to reach its edge point: {origin, target}.
@@ -1635,6 +1639,9 @@ func _build_hud() -> void:
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
+	coins = ParcelCoins.Capsule.new(true)
+	root.add_child(coins)
+	coins.hang_under(_top)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
 	_bait_key.name = "Bait"
 	_bait_key.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)

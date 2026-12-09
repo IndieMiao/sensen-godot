@@ -22,6 +22,7 @@ extends P0Room
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -69,6 +70,9 @@ var _ui: Control
 var _pad: Control
 var _markers_root: Control
 var _top: HBoxContainer
+## SEN-C-623 (design SEN-C-622 图 5 / 图 6, owner SEN-Q-971, LOCK-06): the farm's coins capsule under the top bar at the
+## right, in the room and at the stove (the kitchen keeps the room's top bar), following the save's replies.
+var coins: ParcelCoins.Capsule
 var _energy: UiEnergyChip
 var _bar: UiQuickBar
 var _toast: ToastLayer
@@ -333,6 +337,13 @@ func _build_hud() -> void:
 	_ui.add_child(_markers_root)
 	_top = _top_bar()
 	_ui.add_child(_top)
+	coins = ParcelCoins.Capsule.new(true)
+	_ui.add_child(coins)
+	coins.hang_under(_top)
+	# The farm handed in is the save as the parcel last had it (its reply already reached the capsule); the local
+	# stand-in or a test may hand one in that no reply carried.
+	if ParcelCoins.coins_now() < 0 and not farm.is_empty():
+		ParcelCoins.publish(int(farm.get("coins", 0)), ParcelCoins.current_user(), parcel_id, farm_version)
 	_bar = UiQuickBar.new(true)
 	_bar.name = "QuickBar"
 	_bar.bag_icon = UiArt.bag_end()
