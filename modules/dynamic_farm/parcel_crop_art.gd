@@ -401,8 +401,10 @@ func dust(cell: Vector2i) -> void:
 	p.emitting = true
 	get_tree().create_timer(1.0).timeout.connect(p.queue_free)
 
-## A small unshaded ball for particles.
+## A small unshaded ball for particles. C-644: one per colour, shared by every puff and splash: a new sphere and
+## material for each watered cell were built (and uploaded) in the frame its reply lands.
 static func _ball(color: Color) -> SphereMesh:
+	if _balls.has(color): return _balls[color]
 	var mesh := SphereMesh.new()
 	mesh.radius = 0.5
 	mesh.height = 1.0
@@ -411,7 +413,9 @@ static func _ball(color: Color) -> SphereMesh:
 	mat.albedo_color = color
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mesh.material = mat
+	_balls[color] = mesh
 	return mesh
+static var _balls := {}
 
 ## MS-07 (C-211): a watered cell's soil turns from dry to wet over `motion/duration/wetFade` (300, standard), and
 ## `motion/limit/waterDrops` drops splash off it. Reduced: the soil is simply wet (nothing fades or splashes).
