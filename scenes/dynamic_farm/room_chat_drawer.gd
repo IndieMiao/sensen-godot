@@ -181,6 +181,12 @@ func _restyle_field() -> void:
 ## The field (the toasts sit over it).
 func input_bar() -> Control: return field_bar
 
+## C-604: Enter opened the drawer from the keyboard: the field takes the focus and the typing.
+func type_in() -> void:
+	if not field.is_visible_in_tree() or not field.editable: return
+	field.grab_focus()
+	field.edit()
+
 ## Words a refusal hands back (FILTERED, TOO_FAST, TERMS_REQUIRED): in the field again to change and send.
 func keep_text(text: String) -> void:
 	field.text = text

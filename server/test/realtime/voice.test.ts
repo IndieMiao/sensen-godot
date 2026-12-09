@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TokenVerifier, TrackSource } from 'livekit-server-sdk';
 import { PartyVoice, VOICE_LEASE_MS, voiceConfig, type VoiceConfig, type VoiceMedia } from '../../src/realtime/voice.js';
 import { tokenHash } from '../../src/http/auth.js';
@@ -158,11 +158,11 @@ describe('party voice grants and membership', () => {
     await app.inject({ method: 'POST', url: '/v1/online/party', headers: { authorization: 'Bearer ' + f.accounts[0].token }, payload: { action: 'disband' } });
     expect(f.media.deleted).toContain(voice.room);
   });
-  // SEN-C-613: one device per account — signing in on another device ends this device's voice at once, not at the sweep.
-  it('a sign-in on another device ends the account\'s party voice and online connection at once', async () => {
-    const f = await fixture(2);
+  /** Wes: an email account in f's party, holding a voice grant and an online connection on the street. */
+  async function signedInWithVoice(f: Awaited<ReturnType<typeof fixture>>, voiceRevokeWaitMs?: number) {
     app = await buildApp({ guestWrites: true, store: f.store, content, contentVersion: cv, blueprintDir,
-      regionsFile: path.join(path.dirname(blueprintDir), 'farm/data/regions.json'), pepper: 'test', now: Date.now, voice: config, voiceMedia: f.media });
+      regionsFile: path.join(path.dirname(blueprintDir), 'farm/data/regions.json'), pepper: 'test', now: Date.now, voice: config, voiceMedia: f.media,
+      voiceRevokeWaitMs });
     const made = await f.store.createEmailUser('wes@example.com', await hashPassword('correct horse'), Date.now());
     if (made.kind !== 'created') throw new Error(made.kind);
     const wes = await seed(f.store, {}, await f.store.authUser(made.user.id, Date.now()));
@@ -170,19 +170,59 @@ describe('party voice grants and membership', () => {
     const joined = await app.inject({ method: 'POST', url: '/v1/online/voice/join', headers: { authorization: 'Bearer ' + wes.token },
       payload: { request_id: 'request_wes' } });
     expect(joined.statusCode).toBe(200);
-    const room = joined.json().room as string;
     const url = (await app.listen({ port: 0, host: '127.0.0.1' })).replace('http:', 'ws:') + '/v1/online';
     const online = new Client(url);
+    await online.connect(wes.token);
+    await online.join('street');
+    const closed = new Promise<number>(resolve => online.ws.once('close', resolve));
+    const login = () => app!.inject({ method: 'POST', url: '/v1/auth/email/login', payload: { email: 'wes@example.com', password: 'correct horse' } });
+    const oldTokenJoin = async () => (await app!.inject({ method: 'POST', url: '/v1/online/voice/join', headers: { authorization: 'Bearer ' + wes.token },
+      payload: { request_id: 'request_wes_2' } })).statusCode;
+    return { room: joined.json().room as string, online, closed, login, oldTokenJoin };
+  }
+  // SEN-C-613: one device per account — signing in on another device ends this device's voice at once, not at the sweep.
+  it('a sign-in on another device ends the account\'s party voice and online connection at once', async () => {
+    const f = await fixture(2);
+    const wes = await signedInWithVoice(f);
     try {
-      await online.connect(wes.token);
-      await online.join('street');
-      const closed = new Promise<number>(resolve => online.ws.once('close', resolve));
-      const login = await app.inject({ method: 'POST', url: '/v1/auth/email/login', payload: { email: 'wes@example.com', password: 'correct horse' } });
-      expect(login.statusCode).toBe(200);
-      expect(f.media.deleted).toContain(room);
-      expect(await closed).toBe(4003);
-      expect((await app.inject({ method: 'POST', url: '/v1/online/voice/join', headers: { authorization: 'Bearer ' + wes.token },
-        payload: { request_id: 'request_wes_2' } })).statusCode).toBe(401);
-    } finally { online.close(); }
+      expect((await wes.login()).statusCode).toBe(200);
+      expect(f.media.deleted).toContain(wes.room);
+      expect(await wes.closed).toBe(4003);
+      expect(await wes.oldTokenJoin()).toBe(401);
+    } finally { wes.online.close(); }
+  });
+  // SEN-C-618: a stuck SFU no longer holds the sign-in's reply; the old device still ends at once and the grant goes later.
+  it('a sign-in elsewhere replies without waiting for a stuck voice service, which revokes the grant in the background', async () => {
+    const f = await fixture(2);
+    let release!: () => void;
+    const stuck = new Promise<void>(resolve => release = resolve);
+    const deleteRoom = f.media.deleteRoom.bind(f.media);
+    const wes = await signedInWithVoice(f, 50);
+    f.media.deleteRoom = async name => { await stuck; return deleteRoom(name); };
+    const warn = vi.spyOn(app!.log, 'warn');
+    try {
+      const started = Date.now();
+      expect((await wes.login()).statusCode).toBe(200);
+      expect(Date.now() - started).toBeLessThan(1000);
+      expect(f.media.deleted).not.toContain(wes.room);
+      expect(await wes.closed).toBe(4003);
+      expect(await wes.oldTokenJoin()).toBe(401);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('still running after 50 ms'));
+      release();
+      await vi.waitFor(() => expect(f.media.deleted).toContain(wes.room));
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining('finished in the background')));
+    } finally { release(); warn.mockRestore(); wes.online.close(); }
+  });
+  it('a sign-in elsewhere still succeeds when the voice revoke fails, and the failure is logged', async () => {
+    const f = await fixture(2);
+    const wes = await signedInWithVoice(f);
+    f.media.fail = true;
+    const warn = vi.spyOn(app!.log, 'warn');
+    try {
+      expect((await wes.login()).statusCode).toBe(200);
+      expect(await wes.closed).toBe(4003);
+      expect(await wes.oldTokenJoin()).toBe(401);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed: VOICE_UNAVAILABLE'));
+    } finally { f.media.fail = false; warn.mockRestore(); wes.online.close(); }
   });
 });

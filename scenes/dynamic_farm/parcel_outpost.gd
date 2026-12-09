@@ -97,6 +97,8 @@ var _player_tags: RoomOnline.NameTags
 var emotes: Emotes.Layer
 ## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd).
 var chat: RoomChat
+## C-604: a computer's keyboard (an Android emulator's): the keys walk and open the chat.
+var keys: PlayKeys
 var _toasts: ToastLayer
 
 func setup(args: Dictionary) -> void:
@@ -297,6 +299,11 @@ func _pop() -> void:
 	var router := get_node_or_null("/root/AppRouter")
 	if router != null and router.top_instance() == self: router.pop_instance()
 
+## C-604: whether the keyboard reaches the room (the walk, Enter's chat): not leaving, no greeting or counter open, no
+## layer of the room's (a drawer, a card).
+func keys_reach_room() -> bool:
+	return not _leaving and not is_instance_valid(town) and not (safety != null and bool(safety.call(&"is_open")))
+
 ## Android Back: an open greeting or counter closes a layer first (as on the map); otherwise farm-dev's rule, the
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
@@ -336,6 +343,12 @@ func _build_hud() -> void:
 	_pad.set("room", self)
 	_pad.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.add_child(_pad)
+	keys = PlayKeys.new()
+	keys.name = "PlayKeys"
+	keys.world = keys_reach_room
+	keys.moved.connect(p0_joystick)
+	keys.chat.connect(func(): if chat != null and keys_reach_room(): chat.open_typing())
+	add_child(keys)
 	_markers_root = Control.new()
 	_markers_root.name = "Prompts"
 	_markers_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

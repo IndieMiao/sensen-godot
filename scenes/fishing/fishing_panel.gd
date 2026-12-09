@@ -32,6 +32,7 @@ var _root: Control
 var _safe: SafeAreaMargin
 var _message_card: PanelContainer
 var _world_anchor := Vector2.ZERO
+var _key_down := false   # C-604: Space / E holds the thumb button (key_press)
 
 func _ready() -> void:
 	layer = 30
@@ -116,6 +117,19 @@ func _ready() -> void:
 	_root.resized.connect(_fit)
 	_fit.call_deferred()
 	hide()
+
+## C-604: a key on the keyboard (Space / E) as a finger on the thumb button: down presses it (held while reeling), up
+## lets go and, as a release on it, clicks it. Hidden or disabled, it takes no press.
+func key_press(down: bool) -> void:
+	if _primary == null: return
+	if down:
+		if _key_down or not visible or not _primary.is_visible_in_tree() or _primary.disabled: return
+		_key_down = true
+		_primary.button_down.emit()
+	elif _key_down:
+		_key_down = false
+		if visible and not _primary.disabled: _primary.pressed.emit()
+		_primary.button_up.emit()
 
 func _fit() -> void:
 	if _root == null: return
