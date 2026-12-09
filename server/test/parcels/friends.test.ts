@@ -25,6 +25,7 @@ import { MemorySafetyStore, PgSafetyStore, SAFETY_PATHS, type SafetyStore } from
 import { DEFAULT_FRIEND_LIMITS, FRIEND_LIMITS, FRIEND_PATHS, MemoryFriendStore, PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv,
   scheduleFriendPurge, type FriendLimits, type FriendStore } from '../../src/parcels/friends.js';
 import { VISIT_PATHS } from '../../src/parcels/visits.js';
+import { CHAT_TERMS_PATH } from '../../src/parcels/chat_terms.js';
 import { OutpostRooms } from '../../src/p0/online/rooms.js';
 import { EMOTES, publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
@@ -132,6 +133,21 @@ async function inPier(port: number, ...people: { token: string }[]): Promise<Cli
   for (const p of people) { const c = await connect(port, p.token); await join(c, PIER); clients.push(c); }
   await until(() => clients.every(c => names(c).length === people.length) || undefined);
   return clients;
+}
+
+/** 写了 chat 进房（客户端有聊天条，SEN-C-529）。 */
+async function joinChat(c: Client, outpost: string) {
+  const from = c.json.length;
+  c.ws.send(JSON.stringify({ t: 'join', outpost, at: [0, 0], chat: 1 }));
+  const joined = await until(() => c.json.slice(from).find(m => m.t === 'joined'));
+  await until(() => c.json.slice(from).find(m => m.t === 'roster'));
+  return joined;
+}
+/** 在房间公共频道说一句，等 say_result。 */
+async function say(c: Client, epoch: number, text: string) {
+  const from = c.json.filter(m => m.t === 'say_result').length;
+  c.ws.send(JSON.stringify({ t: 'say', epoch, text }));
+  return until(() => c.json.filter(m => m.t === 'say_result')[from]);
 }
 
 describe('申请、同意、拒绝、撤回、删好友', () => {
@@ -409,34 +425,58 @@ describe('好友开关 PARCEL_FRIENDS（SEN-C-551）', () => {
     expect(friendCalls).toEqual([]);
   });
 
-  it('关着但有房间开了频道（正式房间表的码头、驿站，SEN-C-557）：频道举报收 offensive_message，好友接口仍是 404', async () => {
+  it('关着、正式房间表的码头和驿站写了频道（SEN-C-654）：频道当作全关——joined 不带 chat: true，发言 CHAT_CLOSED，不收 offensive_message；条款接口照旧', async () => {
     const port = await real({ friendsOn: false });
-    expect(config.rooms.some(r => r.chat)).toBe(true);
+    expect(config.rooms.filter(r => r.chat).map(r => r.id).sort()).toEqual([PIER, POST].sort());
     const ann = await account('Ann'), ben = await account('Ben');
     expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(404);
-    const [a] = await inPier(port, ann, ben);
-    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
-      .toEqual({ ok: true, already: false });
-    expect(safetyStore.reports.map(r => r.reason)).toEqual(['offensive_message']);
+    // 条款同意接口照旧可用，同意了也开不了频道
+    for (const p of [ann, ben]) expect((await call(p.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
+    expect((await call(ann.token, 'GET', CHAT_TERMS_PATH)).json()).toMatchObject({ ok: true, agreed: true });
+    const a = await connect(port, ann.token), b = await connect(port, ben.token);
+    for (const room of [PIER, POST]) {
+      const ja = await joinChat(a, room), jb = await joinChat(b, room);
+      expect(ja.chat).not.toBe(true);
+      expect(jb.chat).not.toBe(true);
+      expect(ja).not.toHaveProperty('muted_until');
+      expect(await say(a, ja.epoch, 'hello')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    }
+    await new Promise(r => setTimeout(r, 100));
+    expect(b.json.filter(m => m.t === 'said')).toEqual([]);
+    const offensive = await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a, 'Ben'), reason: 'offensive_message' });
+    expect(offensive.statusCode).toBe(400);
+    expect(offensive.json()).toEqual({ ok: false, code: 'SCHEMA' });
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a, 'Ben'), reason: 'harassment' })).json()).toEqual({ ok: true, already: false });
+    expect(safetyStore.reports.map(r => r.reason)).toEqual(['harassment']);
     expect(friendCalls).toEqual([]);
   });
 
-  it('关着、只有农场拜访开了频道（online.farm.chat）：也收 offensive_message', async () => {
+  it('关着、只有农场拜访开了频道（online.farm.chat）：同样不收 offensive_message（SEN-C-654）', async () => {
     const port = await real({ friendsOn: false, online: { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), farm: { ...DEFAULT_FARM_ROOM, chat: true } } });
     const ann = await account('Ann'), ben = await account('Ben');
     const [a] = await inPier(port, ann, ben);
-    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
-      .toEqual({ ok: true, already: false });
+    const offensive = await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' });
+    expect(offensive.statusCode).toBe(400);
+    expect(offensive.json()).toEqual({ ok: false, code: 'SCHEMA' });
   });
 
-  it('开着：好友接口、进房读好友表和 offensive_message 与原来一样', async () => {
+  it('开着：好友接口、进房读好友表、码头和驿站的频道（joined 带 chat: true、同层收到）和 offensive_message 与原来一样', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben');
     const [a] = await inPier(port, ann, ben);
     expect(friendCalls).toContain('friendIds');
     expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).statusCode).toBe(200);
     expect((await call(ann.token, 'POST', FRIEND_PATHS.request, { peer: peerOf(a!, 'Ben') })).json()).toEqual({ ok: true, state: 'requested' });
-    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(a!, 'Ben'), reason: 'offensive_message' })).json())
+    for (const p of [ann, ben]) expect((await call(p.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
+    const ca = await connect(port, ann.token), cb = await connect(port, ben.token);
+    for (const room of [PIER, POST]) {
+      const ja = await joinChat(ca, room), jb = await joinChat(cb, room);
+      expect(ja).toMatchObject({ chat: true, muted_until: 0 });
+      expect(jb).toMatchObject({ chat: true, muted_until: 0 });
+      expect(await say(ca, ja.epoch, `hi ${room}`)).toMatchObject({ ok: true });
+      expect((await until(() => cb.json.find(m => m.t === 'said' && m.text === `hi ${room}`)))).toMatchObject({ id: ja.self });
+    }
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: peerOf(ca, 'Ben'), reason: 'offensive_message' })).json())
       .toEqual({ ok: true, already: false });
   });
 });

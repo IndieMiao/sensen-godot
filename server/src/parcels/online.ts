@@ -18,7 +18,8 @@
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
  * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
  * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
- * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。
+ * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。好友开关 PARCEL_FRIENDS 关着时（SEN-C-654），buildApp 把房间表的频道
+ * 全当关传进来，这里按没有频道处理。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
