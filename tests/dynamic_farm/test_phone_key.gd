@@ -8,11 +8,13 @@ extends SceneTree
 ##    Cottage before the first visit, V-2206); hiding it or Back closes the phone; the map's save handed to a space
 ##    (save_arg / show_arg) keeps the server's clock.
 ## 2. Washington Square: the key at the farm's place on the save the map handed in, under a greeting, on the greeting's
-##    save after it, Back closing the phone first. The pizzeria has none (SEN-C-591#4).
+##    save after it, Back closing the phone first; the phone open, D walks no one and Enter's chat stays shut, closed
+##    the walk again (SEN-C-643). The pizzeria has none (SEN-C-591#4).
 ## 3. The pier: the key over the fishing panel's layer, right of and above the Hook key; with a line out the phone opens
 ##    and its scrim takes a tap on the Hook key (V-2141 ①); Back closes the phone, the line still out; the reel gauge's
-##    right edge stays at most the screen's less 60 with the float by the right edge (V-2141 ②); the safety layer's
-##    drawers and a page over the pier take it away.
+##    right edge stays at most the screen's less 60 with the float by the right edge (V-2141 ②); the phone open, Space
+##    and E press no Hook, Enter's chat stays shut and WASD walks no one, closed they reach the pier again (SEN-C-643);
+##    the safety layer's drawers and a page over the pier take it away.
 ## 4. The cottage: the key at the farm's place over the Bag, 8 over the kitchen's drawer while it is up and back at the
 ##    farm's height once the kitchen closes (V-2141 ③); opened with the drawer up, the phone over the drawer and the dish
 ##    card, its tabs taking the taps (V-2206); the bag covers it.
@@ -26,6 +28,7 @@ const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
 const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const T0 := 1795392000000
 var DIR := "user://test_phone_key_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
@@ -238,8 +241,25 @@ func _square(router: Router) -> void:
 	await process_frame
 	_check(key.is_visible_in_tree() and key.farm.get("coins") == coins and not key.farm.is_empty(), "closed: back, on the greeting's save")
 	key.open_phone()
+	# SEN-C-643: the phone open, the keyboard stops at it as a finger at its scrim: WASD walks no one, Enter opens no chat.
+	var from: Vector3 = room.actor.position
+	Keys.push(root, KEY_D, true)
+	for i in 12: await process_frame
+	var held_walking: bool = room.keys.walking()
+	Keys.push(root, KEY_D, false)
+	Keys.tap(root, KEY_ENTER)
+	await process_frame
+	_check(key.phone_open() and not room.keys_reach_room() and not held_walking and room.actor.position.distance_to(from) < 0.01,
+		"the phone open: D walks no one (%.2f m), Enter's chat stays shut" % room.actor.position.distance_to(from))
 	_check(room.is_back_navigation_locked() and not key.phone_open() and room.is_inside_tree() and router.pops == 0,
 		"Back closes the phone first, the room stays")
+	from = room.actor.position
+	Keys.push(root, KEY_D, true)
+	for i in 12: await process_frame
+	Keys.push(root, KEY_D, false)
+	await process_frame
+	_check(room.keys_reach_room() and room.actor.position.distance_to(from) > 0.2,
+		"closed: D walks the player again (%.2f m)" % room.actor.position.distance_to(from))
 	room.leave()
 	await _until(func() -> bool: return router.pops > 0, 20.0)
 	# The pizzeria: no key (the owner's answer on SEN-C-591#4 left it out), whatever it is handed.
@@ -301,8 +321,19 @@ func _pier(router: Router) -> void:
 	_check(not key.phone_open(), "the phone's scrim took it: the phone closes")
 	key.open_phone()
 	await process_frame
+	# SEN-C-643: the phone open, Space and E press nothing (no hook), Enter opens no chat.
+	for code in [KEY_SPACE, KEY_E]:
+		Keys.push(root, code, true)
+		var held: bool = pier.panel._key_down
+		Keys.push(root, code, false)
+		await process_frame
+		_check(not held and presses[0] == 0 and pier.panel.phase == "hook" and key.phone_open(),
+			"the phone open: %s does not press the Hook key" % OS.get_keycode_string(code))
+	Keys.tap(root, KEY_ENTER)
+	_check(not pier.keys_reach_pier() and key.phone_open(), "the phone open: Enter's chat stays shut")
 	_check(pier.is_back_navigation_locked() and not key.phone_open() and pier.panel.visible and pier.panel.phase == "hook" and presses[0] == 0,
 		"Back closes the phone first; the line stays out, the fish on")
+	_check(pier.keys_reach_pier(), "closed: Space, E and Enter reach the pier again")
 	await process_frame
 	await _tap(hook.get_global_rect().get_center())
 	_check(presses[0] == 1, "with the phone closed the same tap hooks")
@@ -318,6 +349,28 @@ func _pier(router: Router) -> void:
 	_check(gauge.get_global_rect().end.x <= width - 60.0 + 0.5, "the float mid-screen: the gauge by it as before")
 	pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.visible, 10.0)
+	# SEN-C-643: the line in, the phone open: the walk keys walk no one; closed, they walk again.
+	for open in [true, false]:
+		if open: key.open_phone()
+		await process_frame
+		var walking := false
+		var moved := 0.0
+		for code in [KEY_W, KEY_A, KEY_S, KEY_D]:
+			var from: Vector3 = pier.actor.position
+			Keys.push(root, code, true)
+			for i in 8: await process_frame
+			walking = walking or pier.keys.walking()
+			Keys.push(root, code, false)
+			await process_frame
+			moved += pier.actor.position.distance_to(from)
+		if open:
+			_check(key.phone_open() and not pier.keys_reach_world() and not walking and moved < 0.01,
+				"the phone open: WASD walks no one (%.2f m)" % moved)
+			var pops := router.pops
+			_check(pier.is_back_navigation_locked() and not key.phone_open() and router.pops == pops and pier.is_inside_tree(),
+				"Back closes the phone, the pier stays")
+		else:
+			_check(pier.keys_reach_world() and walking and moved > 0.05, "closed: WASD walks the player again (%.2f m)" % moved)
 	# The safety layer's drawers and cards, and a page over the pier, take it away.
 	pier.safety = OpenSafety.new()
 	pier._refresh_phone()

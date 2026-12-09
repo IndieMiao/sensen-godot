@@ -7,6 +7,8 @@ extends SceneTree
 ## joined opens nothing; with a greeting open W walks no one; Esc closes the board as Android Back.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_outpost.tscn"
@@ -41,6 +43,7 @@ func _check(ok: bool, label: String) -> void:
 
 func _run() -> void:
 	_clean()
+	ParcelCoins.forget()
 	var router := Router.new()
 	var real_router := RouterFixture.install(root, router)
 	var store := LocalStore.new(PARCEL, DIR)
@@ -48,7 +51,9 @@ func _run() -> void:
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {},
 		"bag": {"crop_carrot": 2}, "welcomed_at": T0}), 3)
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
-	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json")})
+	# The save the map hands in for the phone button (SEN-C-598), as on the way in from the map.
+	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json"),
+		PhoneKey.ARG: PhoneKey.save_arg(PARCEL, store.read().farm, T0)})
 	router.stack.append(room)
 	root.add_child(room)
 	for i in 6: await process_frame
@@ -65,6 +70,25 @@ func _run() -> void:
 	_check(board_mark.kind == "facility" and board_mark.name == "Request Board", "the board is a facility named Request Board (LOCK-07 v2)")
 	var hud: Node = room.get_node_or_null("RoomHud")
 	_check(hud != null and hud.find_child("TopBar", true, false) != null, "the room has its own top bar")
+	# SEN-C-623 (design SEN-C-622 图 3, owner SEN-Q-971): the farm's coins capsule hangs under the top bar at the right, its
+	# right edge 8 from the screen's, its top 4 under the bar's lowest key; the bar's keys and their order are as they were.
+	var top: Control = hud.find_child("TopBar", true, false)
+	_check(await _wait_for(func(): return room.coins != null and room.coins.visible), "the coins capsule shows on the way in")
+	if room.coins != null:
+		var coin_rect: Rect2 = room.coins.get_global_rect()
+		var bar_rect: Rect2 = top.get_global_rect()
+		var screen_w: float = room.get_viewport().get_visible_rect().size.x
+		_check(room.coins.label.text == "0" and room.coins.get_parent() != top, "it reads the save's coins (0), off the bar's row (%s)" % room.coins.label.text)
+		_check(is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, bar_rect.end.y + 4.0)
+			and is_equal_approx(coin_rect.size.y, 32.0), "under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
+		_check(is_equal_approx(coin_rect.size.x, room.coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+			"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
+		# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+		_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
+			and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+			% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
+		_check(top.get_children().map(func(c): return str(c.name)) == ["Back", "PlaceRow"], "the bar keeps its keys and order (%s)"
+			% [top.get_children().map(func(c): return str(c.name))])
 	var tags: Array = hud.find_children("Tag_*", "", true, false)
 	var names := tags.map(func(t): return t.text)
 	names.sort()
@@ -107,6 +131,8 @@ func _run() -> void:
 		await process_frame
 		_check(not is_instance_valid(room.town) and room.is_inside_tree() and room.farm.get("coins") == 12,
 			"Back closes the greeting; the room keeps the save it saw")
+		_check(room.coins != null and await _wait_for(func(): return room.coins.label.text == "12"),
+			"the sale's coins show in the capsule at once (SEN-C-623)")
 	# Scott, after that sale: the coop blueprint.
 	room.walk_to("npc_sam")
 	deadline = Time.get_ticks_msec() + 20000
@@ -146,6 +172,13 @@ func _run() -> void:
 	_clean()
 	print("PARCEL_OUTPOST checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+func _wait_for(cond: Callable, secs := 5.0) -> bool:
+	var deadline := Time.get_ticks_msec() + int(secs * 1000.0)
+	while not cond.call():
+		if Time.get_ticks_msec() > deadline: return false
+		await process_frame
+	return true
 
 func _no_p0_runtime() -> bool:
 	for n in root.find_children("*", "", true, false):

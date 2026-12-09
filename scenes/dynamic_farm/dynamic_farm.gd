@@ -69,11 +69,13 @@ const Farming = preload("res://scenes/dynamic_farm/parcel_farming.gd")
 const FarmPath = preload("res://modules/dynamic_farm/farm_path.gd")
 const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
@@ -168,6 +170,11 @@ const PLACE_ROW_H := float(UiTokens.SIZE_HUD_PLACE_H)
 ## C-186: ‹ and the task button take 40 wide in the clay row (Ø36 discs, 44 high), so the row keeps in 360.
 const HUD_BUTTON_W := 40.0
 const PIN_ICON := preload("res://assets/ui/icons/lucide/map-pin.svg")
+## C-619 (V-2196): a tap on the farm at most this long (ms) after the last one and this near it (the double tap's
+## recentre distance, dynamic_controls) is on what that one was on. Tapping twice in one place while walking, the camera
+## following the walk (and that recentre) moves the ground under the finger between the two.
+const RETAP_MS := 700
+const RETAP_PX := 28.0
 
 var _args := {}
 var _data := {}
@@ -193,7 +200,7 @@ var keys: PlayKeys
 var _header: HBoxContainer
 var _title: Label
 var _status: Label
-var _coins_capsule: PanelContainer
+var _coins_capsule: ParcelCoins.Capsule
 ## The top bar's second row: the parcel's name over its status (C-108).
 var _place_chip: PanelContainer
 ## The HUD avatar (C-H1): the profile (C-108).
@@ -207,6 +214,8 @@ var _coins: Label
 var _coins_icon: TextureRect
 var _movement := Vector2.ZERO
 var _focus := Vector3.ZERO
+## C-619: the last tap that went to the farm: {at, ms, cell, from, dir} (RETAP_MS), else empty.
+var _last_tap := {}
 var _zoom := 1.0
 var _normal_size := 7.2
 ## C-288: the core cells' corners along the camera's right and up axes: Rect2 (x: right, y: up), computed once.
@@ -428,7 +437,7 @@ func _ready() -> void:
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
 		# C-632: the pail's and a watered cell's looks drawn unseen in front of the camera (no labour on another's farm).
-		if not visiting(): _place(PailWarm.make(PAIL_GESTURE), _camera)
+		if not visiting(): _place(PailWarm.make([PAIL_GESTURE, GATHER_GRIP]), _camera)
 		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
 		await _next_stage()
 		if _failed: return
@@ -466,6 +475,7 @@ func _ready() -> void:
 		UiClay.round_button(_farming.task_button, HUD_BUTTON_W)
 		_farming.tip_top = top_bar_bottom() + UiTokens.SPACE_S5
 		_farming.bar_bottom = top_bar_bottom()
+		_farming.hud_bottom = _header.offset_bottom   # SEN-C-665: the bag keeps the Energy row in view
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
@@ -585,7 +595,8 @@ static func _looks(part: Node3D) -> Array[String]:
 	if part is GeometryInstance3D: drawn.append(part)
 	for geometry: GeometryInstance3D in drawn:
 		var mesh: Mesh = geometry.multimesh.mesh if geometry is MultiMeshInstance3D and geometry.multimesh != null \
-			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D else null
+			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D \
+			else geometry.draw_pass_1 if geometry is GPUParticles3D else null
 		var materials: Array = [geometry.material_override]
 		if materials[0] == null and mesh != null:
 			materials = range(mesh.get_surface_count()).map(func(i: int): return geometry.get_active_material(i) \
@@ -654,12 +665,6 @@ func _refit_coins() -> void:
 	var text := coins_text(int(_coins.get_meta(&"_coins_shown")))
 	if _coins.text != text: _coins.text = text
 
-## The capsule shows `n` (coins_text), and keeps the whole number a roll starts from (`_coins_shown`).
-func _show_coins(n: int) -> String:
-	_coins.set_meta(&"_coins_shown", n)
-	_coins.text = coins_text(n)
-	return _coins.text
-
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
 	if _failed: return
@@ -667,16 +672,10 @@ func _on_farm_changed(farm: Dictionary) -> void:
 		_sync_buildings(farm)
 		_ground_paint.update(farm)
 		return
-	var coins := int(farm.get("coins", 0))
 	# MS-03: the number rolls to the new value (rising pops the coin, falling flashes) once the capsule has shown one.
-	# C-633: the number it shows is kept apart from its text, which is short (`12.8k`, coins_text) when the whole does not fit.
-	var shown := int(_coins.get_meta(&"_coins_shown", coins))
-	if _coins_capsule.visible and shown != coins:
-		if not (UiMotion.rolling(_coins) and int(_coins.get_meta(&"_roll_to", coins)) == coins):
-			_coins.set_meta(&"_roll_to", coins)
-			UiMotion.roll(_coins, shown, coins, _show_coins, _coins_icon)
-	elif not UiMotion.rolling(_coins): _show_coins(coins)
-	_coins_capsule.visible = true
+	# C-633: the number it shows is kept apart from its text, which is short (`12.8k`, coins_text) when the whole does not
+	# fit; SEN-C-623: the shared capsule (parcel_coins.gd) does both, with this bar's coins_text.
+	_coins_capsule.show_coins(int(farm.get("coins", 0)))
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
 	# C-644: the blueprint count reads only the bag, the buildings and the level; a reply changing none of them (a
@@ -1471,6 +1470,13 @@ func open_cottage() -> void:
 		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
 
+## SEN-C-629: the Energy card's Coffee tile, `Show on map` (LOCK-08): the farm leaves for the map, which opens on
+## Washington Square's pin (Jasmine's Travel Post). The player is not moved and nothing is entered.
+func show_on_map() -> void:
+	if _back_sent: return
+	TownEntry.request_focus()
+	_request_back()
+
 func show_house() -> void:
 	var home := ParcelFarm.home_building(_farming.farm) if _farming != null else {}
 	var node = _buildings.get(int(home.get("id", -1)), {}).get("node")
@@ -1484,13 +1490,14 @@ func show_house() -> void:
 ## cells, along a route around everything the walker collides with (C-73). Returns "ok" there,
 ## "unreachable" when no route exists or the walk stalls, "cancelled" when the stick or a pause
 ## ends it first. Already within reach, it only turns. `stands` ({cell: extra cost}, C-202: the barn
-## trough's filling spot) replaces the cells beside them as where to stand.
-func approach(cells: Array, stands := {}) -> String:
+## trough's filling spot) replaces the cells beside them as where to stand. C-619: `only_stands`, the player counts as
+## there only on one of `stands` (an outer object's reach is its own, not the cells' beside it).
+func approach(cells: Array, stands := {}, only_stands := false) -> String:
 	if _walk == null or cells.is_empty(): return "unreachable"
 	if not _route.is_empty(): _end_route("cancelled")
 	_paths.forget()
 	var goals: Dictionary = stands if not stands.is_empty() else _paths.stand_cells(cells)
-	if goals.has(_walk.cell_at(_walk.position)) or _within_reach(cells):
+	if goals.has(_walk.cell_at(_walk.position)) or (not only_stands and _within_reach(cells)):
 		_face_cells(cells)
 		return "ok"
 	var route: Array[Vector3] = _paths.route(_walk.position, goals)
@@ -1500,6 +1507,10 @@ func approach(cells: Array, stands := {}) -> String:
 	var result: String = await approach_finished
 	if result == "ok": _face_cells(cells)
 	return result
+
+## C-619: a second tap elsewhere stops the walk under way (its approach returns "cancelled", as the stick's does).
+func stop_walk() -> void:
+	if not _route.is_empty(): _end_route("cancelled")
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
@@ -1986,32 +1997,12 @@ func _build_ui() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_header.add_child(spacer)
 	# One's own parcel: its coins (C-59, apart from the main farm's), since C-186 a cream clay capsule with the big coin
-	# pressed on its left end (C-185 §3.1 A, attachment-1820), at the right.
-	_coins_capsule = PanelContainer.new()
-	_coins_capsule.name = "Coins"
-	_coins_capsule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_coins_capsule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	var coin_box := UiClay.face(UiTokens.SIZE_HUD_CLAY_RADIUS)
-	coin_box.content_margin_left = 2.0
-	coin_box.content_margin_right = 10.0
-	coin_box.content_margin_top = 2.0
-	coin_box.content_margin_bottom = 2.0
-	_coins_capsule.add_theme_stylebox_override(&"panel", coin_box)
-	_coins_capsule.custom_minimum_size = Vector2(56, 32)
-	_coins_capsule.visible = false
-	var coin_row := HBoxContainer.new()
-	coin_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	coin_row.add_theme_constant_override(&"separation", UiTokens.SPACE_S2)
-	_coins_capsule.add_child(coin_row)
-	_coins_icon = UiKit.icon(UiArt.COIN, 26.0)
-	_coins_icon.name = "Coin"
-	_coins_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	coin_row.add_child(_coins_icon)
-	_coins = UiKit.label("0", UiTokens.STYLE_C14_XB, UiTokens.COLOR_HUD_CLAY_INK)
-	_coins.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_coins.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_coins.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	coin_row.add_child(_coins)
+	# pressed on its left end (C-185 §3.1 A, attachment-1820), at the right. SEN-C-623: the shared capsule
+	# (parcel_coins.gd); visiting, the same slot shows the visitor's own coins (design SEN-C-622 §3.4, owner SEN-Q-971).
+	_coins_capsule = ParcelCoins.Capsule.new(visiting())
+	_coins_capsule.text_of = coins_text   # C-633: the most exact text that fits the row
+	_coins = _coins_capsule.label
+	_coins_icon = _coins_capsule.icon
 	_header.add_child(_coins_capsule)
 	# Row 2 (C-186, C-185 §3.1 B): the address on one line in dark glass with the red pin, under the coins at the right;
 	# no › (tapping it does nothing).
@@ -2174,9 +2165,10 @@ func keys_reach_farm() -> bool:
 	return visits == null or not visits.is_open()
 
 ## C-604: ... and the world (the walk, the main key, the quick bar): no bag, phone or Energy card over it either, as their
-## scrims stop a finger.
+## scrims stop a finger; visiting, the visitor's own phone neither (SEN-C-643).
 func keys_reach_world() -> bool:
 	if not keys_reach_farm(): return false
+	if phone_key != null and phone_key.phone_open(): return false
 	return _farming == null or not (_farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "")
 
 ## C-398: the player's own emote went (the ring's key): Wave plays the rig's clip (the others hop, farm_room.gd's layer).
@@ -2238,9 +2230,16 @@ func _visit_ended(line: String) -> void:
 	Visit.leave_notice(line)
 	_request_back()
 
-## A tap picks an outer object under it (C-60), else the ground cell, for the main key.
+## A tap picks an outer object under it (C-60), else the ground cell, for the main key; C-619: a tap on the one already
+## picked does it (ParcelFarming.tap); a quick second tap in the same place is on what the first one was on (RETAP_MS).
 func _on_tapped(at: Vector2) -> void:
 	if _farming == null or not _ready_sent or _camera == null or not _farming.loaded(): return
+	var now := Time.get_ticks_msec()
+	if not _last_tap.is_empty() and now - int(_last_tap.ms) <= RETAP_MS and at.distance_to(_last_tap.at) < RETAP_PX:
+		_last_tap.ms = now
+		_farming.tap(_last_tap.cell, _last_tap.from, _last_tap.dir)
+		return
+	_last_tap = {}
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
@@ -2248,7 +2247,9 @@ func _on_tapped(at: Vector2) -> void:
 	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
-	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
+	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
+	_last_tap = {"at": at, "ms": now, "cell": cell, "from": from, "dir": dir}
+	_farming.tap(cell, from, dir)
 
 func _request_back() -> void:
 	if _back_sent: return

@@ -11,7 +11,7 @@ extends Control
 ## C-280: on a short screen the panel stays inside it — its top (the hero's over the band) under the safe area's top,
 ## its foot over the safe area's bottom, SCREEN_GAP from each while there is room — moving off the 4 % only when it
 ## must; taller than that, the part the caller gave scrolling() (the bag's slots) scrolls inside the panel and the band,
-## ✕ and the rest stay put.
+## ✕ and the rest stay put. SEN-C-665: `clear_top` (a HUD row the caller keeps in view) raises that top bound too.
 ## A scrim tap or ✕ emits `close_requested`; the caller calls close(), which plays M-05 and frees the node (input is
 ## released at once). open() plays M-04 (scrim 200 linear, panel ×0.88 → 1 in 260, back out, from its centre).
 
@@ -35,6 +35,9 @@ const SCROLL_MIN_H := 108.0
 const SCREEN_GAP := float(UiTokens.SPACE_S4)
 ## C-280: how far the scrolling part's clip reaches past its sides (to the panel's edges), so the last column's counts show.
 const SCROLL_BLEED := float(UiTokens.SIZE_PANEL_PAD)
+## SEN-C-665: the room between clear_top's row and the panel's top (the hero, 32 over the band, then ends under the
+## row's text: the Energy's value stays whole).
+const CLEAR_GAP := float(UiTokens.SPACE_S5)
 
 var title := "": set = set_title
 var hero: Texture2D: set = set_hero
@@ -44,6 +47,9 @@ var scrim: ColorRect
 ## Panel frame (scaled by the motion); hero, tag and close sit on it.
 var frame: Control
 var closing := false
+## SEN-C-665: where the caller's top HUD row ends (safe top included; 0 none): the panel's top stays CLEAR_GAP under
+## it, moving off the 4 % like a short screen's (the farm's Energy on a 640 high screen once the Eat key shows).
+var clear_top := 0.0: set = set_clear_top
 
 var _box: PanelContainer
 var _header: PanelContainer
@@ -128,6 +134,10 @@ func set_hero(v: Texture2D) -> void:
 		_hero.texture = v
 		_hero.visible = v != null
 		_place_parts()
+
+func set_clear_top(v: float) -> void:
+	clear_top = v
+	_fit()
 
 func close_button() -> Button: return _close
 func tag() -> UiTagPill: return _tag
@@ -269,8 +279,10 @@ func _fit() -> void:
 	_place_parts()
 
 ## C-280: the least the panel's top sits under the screen's: the safe area's top, SCREEN_GAP and the hero's 32 over the band.
+## SEN-C-665: and CLEAR_GAP under clear_top (the hero may reach over that row's lower part, as it does at the 4 %).
 func over_top() -> float:
-	return _safe_inset(true) + SCREEN_GAP + (_HERO_OVER if _hero != null and _hero.visible else 0.0)
+	return maxf(_safe_inset(true) + SCREEN_GAP + (_HERO_OVER if _hero != null and _hero.visible else 0.0),
+		clear_top + CLEAR_GAP if clear_top > 0.0 else 0.0)
 
 ## C-280: the least the panel's foot sits over the screen's: the safe area's bottom and SCREEN_GAP.
 func over_bottom() -> float:

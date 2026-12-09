@@ -14,6 +14,9 @@ extends Control
 ## SEN-C-436's glyph; Go opens parcel_pizzeria.tscn), the sixth outpost. Its map hides it below the rules' farm level
 ## (`pizza.min_level`), and where its pin and Washington Square's would overlap on screen it gives way (`yields_to`,
 ## C-431#19: the Travel Post shows first).
+## SEN-C-629: the farm's Energy card guides to Jasmine's Coffee with `Show on map` (LOCK-08): the farm asks here
+## (request_focus) and leaves; the map, shown again, opens Washington Square's card, flying to its pin (take_focus).
+## Nothing moves the player and nothing enters the room.
 signal go_requested
 signal card_changed(open: bool)
 
@@ -44,6 +47,9 @@ const NAME_MAX_W := 160.0
 const FOCUS_SCALE := 1.6
 const FOCUS_IN_S := 0.28
 const FOCUS_OUT_S := 0.14
+
+## SEN-C-629: Washington Square's pin is to be opened the next time the map shows (request_focus / take_focus).
+static var _focus_asked := false
 
 ## This entry's place and copy (Washington Square's unless made by pier()).
 var lat := LAT
@@ -92,6 +98,20 @@ static func of(spec: Dictionary) -> Control:
 	e.subtitle = str(spec.subtitle)
 	e.node_name = str(spec.node)
 	return e
+
+## SEN-C-629: asks the map to open on Washington Square's pin once it shows again.
+static func request_focus() -> void:
+	_focus_asked = true
+
+## SEN-C-629: whether the map was asked to open on Washington Square's pin; the ask is taken (answered once).
+static func take_focus() -> bool:
+	var asked := _focus_asked
+	_focus_asked = false
+	return asked
+
+## Whether the ask is still waiting for the map (the map reads it without taking it until its card opens).
+static func focus_asked() -> bool:
+	return _focus_asked
 
 func _ready() -> void:
 	name = str(ENTRY_NAMES.get(node_name, node_name + "Entry"))
