@@ -78,7 +78,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const after = (c: Client, from: number, t: string) => c.json.slice(from).filter(m => m.t === t);
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { presence_ms?: number } = {}) {
+async function real(opts: { presence_ms?: number; watchMs?: number } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -88,7 +88,8 @@ async function real(opts: { presence_ms?: number } = {}) {
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
-    parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes }, parcelFriendsOn: true,
+    parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes, ...(opts.watchMs ? { watchMs: opts.watchMs } : {}) },
+    parcelFriendsOn: true,
     parcelSocialOptions: { timing: { presence_ms: opts.presence_ms ?? 200 } } });
   return listen(app);
 }
@@ -117,10 +118,10 @@ async function dm(c: Client, to: Who, text: string, nonce = `n${++nonces}`): Pro
   c.ws.send(JSON.stringify({ t: 'dm', to: to.handle, text, nonce }));
   return until(() => c.json.slice(from).find(m => m.t === 'dm_result' && m.nonce === nonce));
 }
-async function joinRoom(port: number, who: Who, outpost = PIER): Promise<Client> {
+async function joinRoom(port: number, who: Who, outpost = PIER, extra: object = {}): Promise<Client> {
   const c = await open(port, ONLINE_PATH, who.token);
   const from = c.json.length;
-  c.ws.send(JSON.stringify({ t: 'join', outpost, at: [0, 0] }));
+  c.ws.send(JSON.stringify({ t: 'join', outpost, at: [0, 0], ...extra }));
   await until(() => c.json.slice(from).find(m => m.t === 'roster'));
   return c;
 }
@@ -235,6 +236,37 @@ describe('私聊：只在好友之间，在线实时收到，离线上线后拿�
     expect(await until(() => a.json.find(m => m.t === 'pong'))).toEqual({ t: 'pong', at: 7, time: clock });
   });
 
+  it('SEN-C-581：首发卡住时到的重发（同一个 nonce）等首发答完，两次都回同一条，只写一条、只推一次（取证 V-2035 第 2 条）', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    // 写库卡住（取证里是 kill -STOP 服务端）：首发已过 ChatGuard，重发以前会撞上它的重复规则回 TOO_FAST
+    let release!: () => void;
+    const gate = new Promise<void>(r => { release = r; });
+    const send = socialStore.send.bind(socialStore);
+    socialStore.send = async (...args) => { await gate; return send(...args); };
+    const from = a.json.length;
+    const frame = JSON.stringify({ t: 'dm', to: ben.handle, text: 'this one will stall', nonce: 'r1' });
+    a.ws.send(frame);
+    await sleep(100);
+    a.ws.send(frame);
+    await sleep(100);
+    expect(after(a, from, 'dm_result')).toEqual([]);
+    release();
+    const results = await until(() => { const r = after(a, from, 'dm_result'); return r.length === 2 ? r : undefined; });
+    expect(results[0]).toEqual({ t: 'dm_result', nonce: 'r1', ok: true, id: expect.any(Number), at: clock, text: 'this one will stall' });
+    expect(results[1]).toEqual(results[0]);
+    await sleep(100);
+    expect(after(b, 0, 'dm')).toHaveLength(1);
+    expect(socialStore.dms).toHaveLength(1);
+    // 历史里自己发的带 nonce（客户端据此认出重连前没收到回执的那条已经发出），对方看到的不带
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).json().messages)
+      .toEqual([{ id: results[0].id, mine: true, text: 'this one will stall', at: clock, nonce: 'r1' }]);
+    expect((await call(ben.token, 'GET', `${DM_PATHS.list}?with=${ann.handle}`)).json().messages)
+      .toEqual([{ id: results[0].id, mine: false, text: 'this one will stall', at: clock }]);
+  });
+
   it('对方离线时只记未读；上线时拿到未读数；历史一页一页往前翻；标已读后未读清零', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben');
@@ -245,7 +277,10 @@ describe('私聊：只在好友之间，在线实时收到，离线上线后拿�
     const b = await social(port, ben.token);
     expect(b.json.find(m => m.t === 'unread')).toEqual({ t: 'unread', dms: { [ann.handle]: 3 }, requests: 0 });
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: { [ann.handle]: 3 }, requests: 0 });
-    expect((await call(ben.token, 'GET', FRIEND_PATHS.list)).json().friends).toEqual([expect.objectContaining({ handle: ann.handle, unread: 3 })]);
+    expect((await call(ben.token, 'GET', FRIEND_PATHS.list)).json().friends).toEqual([expect.objectContaining({ handle: ann.handle, unread: 3,
+      last: { id: ids[2], mine: false, text: 'message 2', at: clock } })]);
+    expect((await call(ann.token, 'GET', FRIEND_PATHS.list)).json().friends).toEqual([expect.objectContaining({ handle: ben.handle, unread: 0,
+      last: { id: ids[2], mine: true, text: 'message 2', at: clock } })]);
 
     const page = (await call(ben.token, 'GET', `${DM_PATHS.list}?with=${ann.handle}`)).json();
     expect(page).toEqual({ ok: true, more: false, last_read: 0,
@@ -324,6 +359,76 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     expect(await dm(a, ben, 'back again')).toMatchObject({ ok: true });
   });
 
+  it('SEN-C-581：中途被禁言、提前解除（运维命令直接写库），社交连接和开着频道的房间连接都收到 chat_mute；没变不再推，别人收不到', async () => {
+    const port = await real({ watchMs: 50 });
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    // SEN-C-590：见面消息带自己的禁言（没禁言为 0）
+    expect(after(a, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: 0 }]);
+    const room = await joinRoom(port, ann, PIER, { chat: 1 });
+    const plain = await joinRoom(port, ben);   // 没写 chat 的房间连接：不推
+    const [fa, fb, fr] = [a.json.length, b.json.length, room.json.length];
+    const end = clock + DAY;
+    await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
+    expect(await until(() => after(a, fa, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
+    expect(await until(() => after(room, fr, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: end });
+    await mutes.unmute(ann.player, clock);
+    expect(await until(() => after(a, fa, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
+    expect(await until(() => after(room, fr, 'chat_mute')[1])).toEqual({ t: 'chat_mute', until: 0 });
+    await sleep(250);
+    expect(after(a, fa, 'chat_mute')).toHaveLength(2);
+    expect(after(room, fr, 'chat_mute')).toHaveLength(2);
+    expect(after(b, fb, 'chat_mute')).toEqual([]);
+    expect(after(plain, 0, 'chat_mute')).toEqual([]);
+  });
+
+  it('SEN-C-590（V-2126）：禁言后同一个查询周期里又解除，玩家只从私聊的 MUTED 得知，解除也推到社交连接和房间连接', async () => {
+    const port = await real({ watchMs: 50 });
+    // 禁言到解除之间定时查不跑（同一个查询周期里禁言又解除）
+    const read = mutes.activeFor.bind(mutes);
+    let paused = false;
+    mutes.activeFor = async (players, now) => { if (paused) throw new Error('paused'); return read(players, now); };
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token);
+    const room = await joinRoom(port, ann, PIER, { chat: 1 });
+    const [fa, fr] = [a.json.length, room.json.length];
+    const end = clock + DAY;
+    paused = true;
+    await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
+    expect(await dm(a, ben, 'hi')).toMatchObject({ ok: false, code: 'MUTED', until: end });
+    await mutes.unmute(ann.player, clock);
+    paused = false;
+    expect(await until(() => after(a, fa, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: 0 });
+    expect(await until(() => after(room, fr, 'chat_mute')[0])).toEqual({ t: 'chat_mute', until: 0 });
+    await sleep(250);
+    expect(after(a, fa, 'chat_mute')).toHaveLength(1);
+    expect(after(room, fr, 'chat_mute')).toHaveLength(1);
+  });
+
+  it('SEN-C-590（V-2087）：被禁言着断开，断开期间提前解除，重连后社交连接的见面消息和房间的 joined 都说没禁言', async () => {
+    const port = await real({ watchMs: 50 });
+    const ann = await account('Ann');
+    const end = clock + DAY;
+    await mutes.mute({ player_id: ann.player, muted_until: end, reason: 'ops', created_at: clock, created_by: 'sj' });
+    const a = await social(port, ann.token);
+    expect(after(a, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: end }]);
+    const room = await joinRoom(port, ann, PIER, { chat: 1 });
+    expect(after(room, 0, 'joined')[0]).toMatchObject({ chat: true, muted_until: end });
+    a.ws.close(); room.ws.close();
+    await until(() => (a.closed && room.closed) || undefined);
+    await mutes.unmute(ann.player, clock);
+    const a2 = await social(port, ann.token);
+    expect(after(a2, 0, 'chat_mute')).toEqual([{ t: 'chat_mute', until: 0 }]);
+    const room2 = await joinRoom(port, ann, PIER, { chat: 1 });
+    expect(after(room2, 0, 'joined')[0]).toMatchObject({ chat: true, muted_until: 0 });
+    // 两处都告诉过了：定时查不重复推
+    await sleep(250);
+    expect(after(a2, 0, 'chat_mute')).toHaveLength(1);
+    expect(after(room2, 0, 'chat_mute')).toEqual([]);
+  });
+
   it('私聊举报：原文从服务端存的会话里取，两个人的话、最多 5 条；能指定消息编号，别的会话的编号不认；只能举报好友', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
@@ -394,7 +499,9 @@ describe('删好友、屏蔽：会话对两人隐藏，不能再发', () => {
     expect(a2.json.find(m => m.t === 'unread')).toEqual({ t: 'unread', dms: {}, requests: 0 });
     expect((await call(ben.token, 'GET', `${DM_PATHS.list}?with=${ann.handle}`)).json().messages).toEqual([]);
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json().dms).toEqual({});
+    expect((await call(ben.token, 'GET', FRIEND_PATHS.list)).json().friends[0]).not.toHaveProperty('last');   // 以前的不再是最近一条
     expect(await dm(a2, ben, 'again')).toMatchObject({ ok: true });
+    expect((await call(ben.token, 'GET', FRIEND_PATHS.list)).json().friends[0].last).toMatchObject({ mine: false, text: 'again' });
     expect((await call(ben.token, 'GET', `${DM_PATHS.list}?with=${ann.handle}`)).json().messages.map((m: { text: string }) => m.text)).toEqual(['again']);
     // 行留到保留期到了再删（供运维查后来的举报）
     expect(socialStore.dms.map(d => d.body)).toEqual(['before', 'again']);
@@ -417,6 +524,35 @@ describe('删好友、屏蔽：会话对两人隐藏，不能再发', () => {
     expect(await until(() => after(b, fromB, 'friend')[0])).toEqual({ t: 'friend', handle: ann.handle, state: 'removed' });
     expect(await dm(b, ann, 'why?')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+  });
+
+  it('私聊里按句柄屏蔽好友（SEN-C-525）：不要求同房；不再是好友，会话隐藏，发不了；进屏蔽名单，房间里互相看不见；只认好友', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token);
+    expect(await dm(b, ann, 'hi')).toMatchObject({ ok: true });
+    expect((await call(undefined, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(401);
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: 'nope' })).statusCode).toBe(400);
+    const notFriend = await call(ann.token, 'POST', DM_PATHS.block, { with: cat.handle });
+    expect([notFriend.statusCode, notFriend.json()]).toEqual([404, { ok: false, code: 'NOT_FOUND' }]);
+    const fromB = b.json.length;
+    const res = await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle });
+    expect([res.statusCode, res.json()]).toEqual([200, { ok: true }]);
+    expect(await until(() => after(b, fromB, 'friend')[0])).toEqual({ t: 'friend', handle: ann.handle, state: 'removed' });
+    expect(await dm(b, ann, 'why?')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
+    expect(await dm(a, ben, 'bye')).toMatchObject({ ok: false, code: 'NOT_FRIEND' });
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+    expect((await call(ann.token, 'GET', `${DM_PATHS.list}?with=${ben.handle}`)).statusCode).toBe(404);
+    expect((await call(ann.token, 'GET', SAFETY_PATHS.blocks)).json().blocked).toEqual([{ handle: ben.handle, name: 'Ben' }]);
+    // 不再是好友：再按句柄屏蔽回 NOT_FOUND；房间里互相看不见
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(404);
+    const ra = await joinRoom(port, ann);
+    const rb = await joinRoom(port, ben);
+    await sleep(100);
+    const names = (c: Client) => c.json.flatMap(m => m.t === 'roster' ? m.members.map((x: { name?: string }) => x.name) : m.t === 'peer' ? [m.member.name] : []);
+    expect(names(ra)).not.toContain('Ben');
+    expect(names(rb)).not.toContain('Ann');
   });
 });
 
@@ -485,6 +621,7 @@ describe('连接：身份、换连接、登出、删号', () => {
     expect((await call(ann.token, 'POST', DM_PATHS.read, { with: ben.handle, id: 1 })).statusCode).toBe(404);
     expect((await call(ann.token, 'GET', DM_PATHS.unread)).statusCode).toBe(404);
     expect((await call(ann.token, 'POST', DM_PATHS.report, { with: ben.handle, reason: 'harassment' })).statusCode).toBe(404);
+    expect((await call(ann.token, 'POST', DM_PATHS.block, { with: ben.handle })).statusCode).toBe(404);
     const room = await joinRoom(port, ann);
     expect(room.json.some(m => m.t === 'roster')).toBe(true);
     room.ws.close();
@@ -530,7 +667,7 @@ function storeContract(name: string, setup: () => Promise<{ store: SocialStore; 
       expect(await s.send(a!, b!, 'no', 1, null)).toEqual({ kind: 'not_friends' });
       await befriend(a!, b!);
       const m1 = await s.send(a!, b!, 'one', 10, 'x');
-      expect(m1).toEqual({ kind: 'sent', row: { id: expect.any(Number), from_id: a, to_id: b, body: 'one', created_at: 10 } });
+      expect(m1).toEqual({ kind: 'sent', row: { id: expect.any(Number), from_id: a, to_id: b, body: 'one', created_at: 10, nonce: 'x' } });
       if (m1.kind === 'not_friends') throw new Error();
       expect(await s.send(a!, b!, 'one again', 11, 'x')).toEqual({ kind: 'dup', row: m1.row });
       expect(await s.byNonce(a!, 'x')).toEqual(m1.row);
@@ -542,6 +679,10 @@ function storeContract(name: string, setup: () => Promise<{ store: SocialStore; 
       expect((await s.page(b!, a!, m3.row.id, 1)).map(r => r.body)).toEqual(['two']);
       expect(await s.unread(b!, [a!, c!])).toEqual(new Map([[a, 2]]));
       expect(await s.unread(a!, [b!])).toEqual(new Map([[b, 1]]));
+      // 最近一条：任一方向，没聊过的不在结果里（SEN-C-582）
+      expect(await s.latest(b!, [a!, c!])).toEqual(new Map([[a, m3.row]]));
+      expect(await s.latest(a!, [b!])).toEqual(new Map([[b, m3.row]]));
+      expect(await s.latest(a!, [])).toEqual(new Map());
       expect(await s.read(b!, a!, m1.row.id)).toBe(m1.row.id);
       expect(await s.read(b!, a!, 1)).toBe(m1.row.id);
       expect(await s.lastRead(b!, a!)).toBe(m1.row.id);
@@ -560,9 +701,13 @@ function storeContract(name: string, setup: () => Promise<{ store: SocialStore; 
       expect(await s.page(b!, a!, null, 10)).toEqual([]);
       expect(await s.unread(a!, [b!])).toEqual(new Map());
       expect(await s.context(b!, a!, [], 5)).toEqual([]);
+      expect(await s.latest(a!, [b!])).toEqual(new Map());
+      expect(await s.latest(b!, [a!])).toEqual(new Map());
       await befriend(a!, b!);
-      await s.send(b!, a!, 'later', 21, null);
+      const m4 = await s.send(b!, a!, 'later', 21, null);
+      if (m4.kind === 'not_friends') throw new Error();
       expect((await s.page(a!, b!, null, 10)).map(r => r.body)).toEqual(['later']);
+      expect(await s.latest(a!, [b!])).toEqual(new Map([[b, m4.row]]));
       expect(await s.unread(a!, [b!])).toEqual(new Map([[b, 1]]));
       await s.hide(a!, c!);   // 没有消息：什么都不变
       expect(await s.lastRead(a!, c!)).toBe(0);

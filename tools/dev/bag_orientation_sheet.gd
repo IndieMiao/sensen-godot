@@ -4,6 +4,7 @@ extends Node
 ## 每个部件一格、四张图：① 缩略图（PartThumbnailer 按槽位表取景，即换装页看到的）② 缩略图强制正面
 ## ③ 缩略图强制身后 ④ 穿在默认人物上从正面看 ⑤ 从背后看。另写一份 CSV：部件穿上后（静止姿势）包围盒中心相对
 ## Chest_M 的前后位置 dz（角色面朝 +Z，负数在身后），据此分出 front / back / middle。
+## SEN-C-571 起三种缩略图都把部件按人物骨架上的挂法摆好再拍（PartThumbnailer.skeleton）；改前改后对照在两个提交上各跑一遍。
 ## 部件含资源包里未上架的件（换装页商店卖的就是它们），NPC 专用件和 denylist 不在目录里。
 ##
 ## 当主场景跑（--script 模式下脚本先于 autoload 编译，AvatarRig 引用的 AppRouter 还不存在）。
@@ -86,6 +87,8 @@ func _run() -> void:
 	rig.assembler = AvatarAssemblerDirect.new()   # 每个槽位单独一个节点，能单独量穿上后的位置
 	vp.add_child(rig)
 	await get_tree().process_frame
+	for t in [thumber, front, back]:
+		t.skeleton = rig.skeleton
 	var chest_z := rig.skeleton.get_bone_global_rest(rig.skeleton.find_bone("Chest_M")).origin.z
 
 	var csv := PackedStringArray(["slot,id,attach,pack,center_x,center_y,center_z,dz,side,thumb_side"])
@@ -121,7 +124,7 @@ func _run() -> void:
 				var dz := center.z - chest_z
 				side = "middle" if absf(dz) < MIDDLE_DZ else ("back" if dz < 0.0 else "front")
 			counts[side] += 1
-			var thumb_side := "back" if thumber.shows_back(StringName(slot)) else "front"
+			var thumb_side := "back" if thumber.shows_back(StringName(slot), id) else "front"
 			csv.append("%s,%s,%s,%s,%.3f,%.3f,%.3f,%.3f,%s,%s" % [slot, id, meta.attach, meta.pack,
 				center.x, center.y, center.z, center.z - chest_z, side, thumb_side])
 			var views: Array[Image] = []

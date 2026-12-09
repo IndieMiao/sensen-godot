@@ -44,7 +44,7 @@ import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnl
 import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
 import { MemorySafetyStore, ParcelSafety, REPORT_REASONS, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
 import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parcels/chat_filter.js';
-import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
+import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, MuteWatch, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
@@ -125,9 +125,10 @@ export interface AppDeps {
   /**
    * Chat safety (C-521), for private messages and the room channel: the chat blocklist (absent uses server/data/chat_blocklist.txt),
    * mutes (PgChatMuteStore on the server; absent, an in-memory store), and overrides of CHAT_DEFAULTS. Set up with the rooms.
+   * watchMs: how often the connected players' mutes are read again (SEN-C-581 MuteWatch; default MUTE_WATCH_MS).
    */
   chat?: { blocklist?: NameBlocklist; mutes?: ChatMuteStore; filter?: Partial<ChatFilterConfig>; limits?: Partial<ChatLimits>;
-    autoMute?: Partial<AutoMuteConfig> };
+    autoMute?: Partial<AutoMuteConfig>; watchMs?: number };
   /**
    * Farm visits (C-390): each player's "allow visits" setting, PgVisitStore on the server. Visits need the parcels and the
    * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
@@ -141,7 +142,8 @@ export interface AppDeps {
   parcelFriendLimits?: Partial<FriendLimits>;
   /**
    * The friends switch (SEN-C-551, PARCEL_FRIENDS): off unless true. Off leaves the friend routes out, the rooms read no friends
-   * and the report reason offensive_message is refused (400 SCHEMA); the pier, the Travel Post, visits and emotes are unchanged.
+   * and, unless some room has a channel (SEN-C-557), the report reason offensive_message is refused (400 SCHEMA); the pier,
+   * the Travel Post, visits and emotes are unchanged.
    * The social connection (SEN-C-523) carries messages between friends only, so it follows the same switch.
    */
   parcelFriendsOn?: boolean;
@@ -525,8 +527,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (deps.parcels) parcelVisits = new ParcelVisits({ parcels: deps.parcels.store, store: deps.parcelVisits ?? new MemoryVisitStore(),
       rules: deps.parcels.rules, config: deps.parcelOnline.farm ?? DEFAULT_FARM_ROOM, safety: parcelSafety, now: deps.now });
     const safetyStore = parcelSafety.store;
-    if (!deps.parcelFriendsOn) parcelSafety.reasons = REPORT_REASONS.filter(r => r !== 'offensive_message');
-    else parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
+    // offensive_message: with friends on (messages), or any room with a channel (SEN-C-557); neither, refused (SEN-C-551)
+    const channels = deps.parcelOnline.rooms.some(r => r.chat) || deps.parcelOnline.farm?.chat === true;
+    if (!deps.parcelFriendsOn && !channels) parcelSafety.reasons = REPORT_REASONS.filter(r => r !== 'offensive_message');
+    if (deps.parcelFriendsOn) parcelFriends = new ParcelFriends(deps.parcelFriends ?? new MemoryFriendStore(async (a, b) => (await safetyStore.hiddenWith(a)).includes(b)),
       { safety: parcelSafety, now: deps.now, ...(deps.parcelFriendLimits ? { limits: deps.parcelFriendLimits } : {}) });
     // SEN-C-523: messages are between friends only, so the social connection exists only with friends on (SEN-C-551).
     if (parcelFriends) {
@@ -552,6 +556,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ...(social ? { moved: (player: string) => social.moved(player) } : {}),
       // SEN-C-529: the room channel, through the same checks as private messages (the room table opens it per room)
       chat: parcelChat,
+      // SEN-C-557: and the chat terms first, as private messages (C-526)
+      ...(chatTerms ? { terms: chatTerms } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
     if (social && parcelFriends && deps.dfVoice) {
@@ -570,6 +576,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       voiceTeams = teams;
     }
     if (!voiceTeams) parcelSafety.reasons = parcelSafety.reasons.filter(r => r !== 'offensive_voice');
+    // SEN-C-581: a mute placed or lifted mid-session reaches the connected clients (the room channel's pill, the chat's field)
+    const hub = parcelOnline.hub;
+    const muteWatch = new MuteWatch(parcelChat.mutes, deps.now, () => [...hub.chatPlayers(), ...(social?.players() ?? [])],
+      (player, until) => { hub.chatMute(player, until); social?.tell(player, { t: 'chat_mute', until }); }, line => app.log.warn(line),
+      deps.chat?.watchMs);
+    parcelSafety.muted = (player, until) => muteWatch.muted(player, until);
+    // SEN-C-590: and what the clients were told elsewhere (MUTED, joined, the social hello), so lifting it is told too
+    parcelChat.onTold = (player, until) => muteWatch.noted(player, until);
+    app.addHook('onClose', async () => muteWatch.close());
     registerParcelSafety(app, parcelSafety, accountAuth);
     if (parcelFriends) registerParcelFriends(app, parcelFriends, accountAuth);
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });

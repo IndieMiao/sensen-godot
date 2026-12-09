@@ -25,6 +25,19 @@ var card: Control
 var page := ""
 var _waiting := false
 
+## C-530: one gate a sign-in, shared by every chat place (C-526's plan: the Friends panel, a thread, the room's chat):
+## the gate for this token, made the first time it is asked for; another token (a new sign-in, another account) gets a
+## new one and the old is dropped.
+static var _shared: RefCounted
+static var _shared_token := ""
+
+static func for_client(client: ApiClient) -> RefCounted:
+	if client == null: return null
+	if _shared == null or _shared_token != client.token:
+		_shared = (load("res://modules/dynamic_farm/parcel_chat_terms.gd") as GDScript).new(Api.new(client))
+		_shared_token = client.token
+	return _shared
+
 func _init(p_api: RefCounted = null, p_toast: ToastLayer = null) -> void:
 	api = p_api if p_api != null else Api.new()
 	toast = p_toast

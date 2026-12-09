@@ -23,8 +23,12 @@ extends Control
 ## wraps only past the screen's width less SPACE_PAGE each side), its top edge at a given y and below any of the given
 ## controls showing (the farm's guide bar). Info's disc is white with an ink "i"; the others keep their tone. Only the
 ## layers that ask for it change; durations and rules are the same.
+## C-561 (SEN-C-515 D-1388 5C): anchor_pill_foot() is the same pill with its bottom edge a given distance over the layer's
+## foot (a full-screen page without an input bar: the Friends page), so it covers nothing at the page's top.
 ## C-565 (SEN-C-515 D-1388 2B): keep_clear_of() names controls the pill makes way for only where it would meet them
 ## (a room's name card): the pill stays in its place over them, and goes just under one that reaches into that place.
+## C-572 (C-530's V-1988): anchor_above(…, fit) lets a card grow past its width to keep its sentence on one line, up to
+## the screen less SPACE_PAGE each side (a room chat drawer's `Slow down · try again in 4s` on a 360 wide phone).
 
 signal shown(text: String, severity: Severity)
 ## The toast's action (its text, e.g. "Open bag") was tapped; the toast closes.
@@ -79,9 +83,11 @@ var _anchor: WeakRef
 var _pill := false
 var _pill_top := 0.0
 var _pill_below: Array = []
+var _pill_foot := -1.0   # anchor_pill_foot: the pill's bottom edge this far over the layer's foot; -1: from the top
 var _pill_clear: Array = []   # keep_clear_of(): weak refs to the controls the pill moves under only where it meets them
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _width := WIDTH
+var _fit := false   # anchor_above(…, fit): wider than _width when the sentence needs it on one line
 
 var _current := {}
 var _left := 0.0
@@ -197,12 +203,14 @@ static func disc_color(severity: Severity) -> Color:
 ## The R1 glyph textures (kept for callers that draw a tone mark elsewhere; the toast draws its own disc).
 static func glyph(severity: Severity) -> Texture2D: return _GLYPHS[severity]
 
-## Sit above `c` (a drawer's fixed decision area, or a collapsed quick bar handle); null = the quick bar.
-func anchor_above(c: Control) -> void:
+## Sit above `c` (a drawer's fixed decision area, or a collapsed quick bar handle); null = the quick bar. `width` wide,
+## or with `fit` as wide as the sentence on one line when that is wider (C-572).
+func anchor_above(c: Control, width := WIDTH, fit := false) -> void:
 	_pill = false
 	_anchor = weakref(c) if c != null else null
 	_bottom_y = -1.0
-	_width = WIDTH
+	_width = width
+	_fit = fit
 	_place()
 
 ## Sit with the bottom edge at layer-local `y`, `width` wide: the foot of a drawer with no decision area (q(16)).
@@ -211,6 +219,7 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 	_anchor = null
 	_bottom_y = y
 	_width = width
+	_fit = false
 	_place()
 
 ## C-402: the dark glass pill (4D), centred, its top edge at layer-local `top`, or PILL_GAP under the lowest of `below`
@@ -218,8 +227,19 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 ## meanwhile pushes it down.
 func anchor_pill(top: float, below: Array = []) -> void:
 	_pill = true
+	_pill_foot = -1.0
 	_pill_top = top
 	_pill_below = below.filter(func(c): return c is Control).map(func(c): return weakref(c))
+	_anchor = null
+	_bottom_y = -1.0
+	if _panel != null and _panel.visible: _render_look()
+	_place()
+
+## C-561: the pill (anchor_pill's look), centred, its bottom edge `foot` over the layer's bottom edge.
+func anchor_pill_foot(foot: float) -> void:
+	_pill = true
+	_pill_foot = maxf(foot, 0.0)
+	_pill_below = []
 	_anchor = null
 	_bottom_y = -1.0
 	if _panel != null and _panel.visible: _render_look()
@@ -232,7 +252,7 @@ func keep_clear_of(controls: Array) -> void:
 	_pill_clear = controls.filter(func(c): return c is Control).map(func(c): return weakref(c))
 	_place()
 
-## Whether anchor_pill() set this layer's look.
+## Whether anchor_pill() or anchor_pill_foot() set this layer's look.
 func is_pill() -> bool: return _pill
 
 ## The pill's top edge, layer-local: `_pill_top`, or under the controls given showing there (their laid-out height:
@@ -427,12 +447,18 @@ func _place() -> void:
 		_place_pill()
 		return
 	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	var w := minf(_width, size.x - UiTokens.SPACE_PAGE * 2.0)
+	var w := minf(maxf(_width, line_width(_label) if _fit else 0.0), size.x - UiTokens.SPACE_PAGE * 2.0)
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	var h := _panel.get_combined_minimum_size().y
 	_panel.size = Vector2(w, h)
 	var bottom := _bottom_y if _bottom_y >= 0.0 else anchor_top() - UiTokens.SPACE_OVERLAY_BODY
 	_panel.position = Vector2(UiTokens.SPACE_PAGE, bottom - h)
+
+## A card's width with `label`'s sentence on one line (the R1 padding, the disc and its gap, the text).
+static func line_width(label: Label) -> float:
+	var f := label.get_theme_font(&"font")
+	var text := f.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size(&"font_size")).x
+	return ceilf(text + UiTokens.SIZE_TOAST_PAD_LEFT + UiTokens.SIZE_TOAST_PAD_RIGHT + UiTokens.SIZE_TOAST_ICON_V3 + _ICON_GAP) + 1.0
 
 ## The pill: one line as wide as its sentence, centred; past the screen's width less SPACE_PAGE each side, that width and
 ## the sentence wraps.
@@ -458,7 +484,9 @@ func _place_pill() -> void:
 
 ## The pill's top edge for a pill of `pill` size: pill_top(), then PILL_GAP under each keep_clear_of() control its rect
 ## would meet there (layer-local), lowest last.
+## anchor_pill_foot(): its bottom edge `_pill_foot` over the layer's foot instead.
 func _pill_y(pill: Vector2) -> float:
+	if _pill_foot >= 0.0: return size.y - _pill_foot - pill.y
 	var top := pill_top()
 	if _pill_clear.is_empty(): return top
 	var inv := get_global_transform().affine_inverse()

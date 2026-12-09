@@ -3,7 +3,8 @@
  *
  * 依次核对，第一项不过就拒绝，消息不发：
  * 1. 禁言（MUTED，附解除时间 until）：parcel_chat_mutes 里还没到期的一行。运维命令（src/ops/chat_mutes.ts）直接写库，
- *    这里每条发言都查库，不缓存，所以禁言和解除马上生效。好友申请、表情、走动不受禁言影响。
+ *    这里每条发言都查库，不缓存，所以禁言和解除马上生效。好友申请、表情、走动不受禁言影响。连着的客户端由 MuteWatch
+ *    告诉（SEN-C-581：自动禁言马上推，运维命令写的每 MUTE_WATCH_MS 查一次），聊天条不等下一句被拒就锁上。
  * 2. 长短（EMPTY / TOO_LONG）：见 chat_filter.ts 的 shape。
  * 3. 重复（TOO_FAST，附 retry_after 秒）：repeat_ms 内和自己在同一处（scope：同一层频道、同一个私聊对象）上一条一样的不发。
  * 4. 限流（TOO_FAST，附 retry_after 秒）：按账号、按种类（频道 channel / 私聊 direct）的令牌桶，外加时间窗里的条数上限。
@@ -141,6 +142,8 @@ export interface MuteExport extends MuteRow { user_id: string | null; name: stri
 export interface ChatMuteStore {
   /** 这个人还没到期的禁言；没有为 null。 */
   active(player: string, now: number): Promise<MuteRow | null>;
+  /** 这些人里还在禁言中的 → 解除时间（毫秒）；没禁言的不在结果里（SEN-C-581 MuteWatch 一次查一批）。 */
+  activeFor(players: readonly string[], now: number): Promise<Map<string, number>>;
   /** 禁言（已有一行就改写）。longerOnly：已有的比这次晚解除时不改（自动禁言用，不缩短运维定的）。返回改完后的那一行。 */
   mute(row: MuteRow, longerOnly?: boolean): Promise<MuteRow>;
   /** 解除：删掉这一行；返回删前是不是还在禁言中。 */
@@ -166,6 +169,11 @@ export class MemoryChatMuteStore implements ChatMuteStore {
   async active(player: string, now: number) {
     const row = this.rows.get(player);
     return row && row.muted_until > now ? { ...row } : null;
+  }
+  async activeFor(players: readonly string[], now: number) {
+    const out = new Map<string, number>();
+    for (const p of players) { const row = this.rows.get(p); if (row && row.muted_until > now) out.set(p, row.muted_until); }
+    return out;
   }
   async mute(row: MuteRow, longerOnly = false) {
     const had = this.rows.get(row.player_id);
@@ -205,6 +213,14 @@ export class PgChatMuteStore implements ChatMuteStore {
   async active(player: string, now: number) {
     const r = await this.pool.query(`SELECT * FROM ${this.table} WHERE player_id = $1 AND muted_until > $2`, [player, now]);
     return r.rows[0] ? muteRow(r.rows[0]) : null;
+  }
+  async activeFor(players: readonly string[], now: number) {
+    const out = new Map<string, number>();
+    if (!players.length) return out;
+    const r = await this.pool.query('SELECT player_id, muted_until FROM parcel_chat_mutes WHERE player_id = ANY($1::uuid[]) AND muted_until > $2',
+      [[...players], now]);
+    for (const row of r.rows) out.set(row.player_id as string, Number(row.muted_until));
+    return out;
   }
   async mute(row: MuteRow, longerOnly = false) {
     const r = await this.pool.query(
@@ -251,6 +267,8 @@ export class ChatGuard {
   readonly limiter: ChatRateLimiter;
   readonly filter: ChatFilter;
   readonly mutes: ChatMuteStore;
+  /** SEN-C-590：告诉了客户端 player 的禁言（解除时间，0 没禁言；null 查不出来、没告诉）。buildApp 接到 MuteWatch.noted。 */
+  onTold?: (player: string, until: number | null) => void;
   private now: () => number;
   constructor(deps: ChatGuardDeps) {
     this.filter = deps.filter;
@@ -266,7 +284,10 @@ export class ChatGuard {
   async check(player: string, kind: ChatKind, scope: string, raw: unknown): Promise<ChatVerdict> {
     const now = this.now();
     const muted = await this.mutes.active(player, now);
-    if (muted) return { ok: false, code: 'MUTED', until: muted.muted_until };
+    if (muted) {
+      this.told(player, muted.muted_until);   // 回给客户端的 MUTED 带着解除时间
+      return { ok: false, code: 'MUTED', until: muted.muted_until };
+    }
     const shaped = this.filter.shape(raw);
     if (!shaped.ok) return shaped;
     const again = this.limiter.repeatWait(player, kind, scope, shaped.text, now);
@@ -278,11 +299,84 @@ export class ChatGuard {
     return shaped;
   }
 
+  /** 这个人的禁言什么时候解除（毫秒）；没在禁言中为 null。进有频道的房间时随 joined 告诉客户端（SEN-C-568）。 */
+  async mutedUntil(player: string): Promise<number | null> {
+    return (await this.mutes.active(player, this.now()))?.muted_until ?? null;
+  }
+
+  /** SEN-C-590：房间的 joined、社交连接的见面消息告诉了客户端禁言状态（until，0 没禁言；null 查不出来、没告诉）。 */
+  told(player: string, until: number | null): void { this.onTold?.(player, until); }
+
   /** 删号：内存里的限流记录去掉（禁言由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     this.limiter.forget(player);
     await this.mutes.forgetPlayer?.(player);
   }
+}
+
+// ———— 中途禁言的推送 ————
+
+/** MuteWatch 多久查一次连着的人的禁言（运维命令直接写库，本进程不知道）。 */
+export const MUTE_WATCH_MS = 30_000;
+/** MuteWatch 不知道客户端以为怎样（查不出来的时候）：和哪个解除时间都不同，下一次查时一定告诉。 */
+const UNKNOWN = -1;
+
+/**
+ * SEN-C-581（SEN-C-568 的已知缺口）：连着的人中途被禁言、提前解除时告诉客户端，聊天条不用等下一句被拒或重新进房才换。
+ * - 本进程里的禁言（多人举报自动禁言，ParcelSafety.muted）马上告诉：muted(player, until)。
+ * - 运维命令（src/ops/chat_mutes.ts）直接写库：每 intervalMs 一次查一批连着的人（who()）的禁言，和上次告诉的比，变了就告诉。
+ * tell(player, until)：until 为解除时间（毫秒），0 为没在禁言（解除了、到期了）。
+ * SEN-C-590：别处告诉了客户端的也记下（noted：私聊、频道回的 MUTED，房间 joined 的 muted_until，社交连接见面时的 chat_mute），
+ * 同一个查询周期里禁言又解除、客户端只从 MUTED 得知的，下一次查到没禁言也会告诉。第一次看到的人（之前没记下的，或查不出来的）
+ * 下一次查时照告诉当前状态（含 0），断线期间解除的重连后也能清掉。
+ */
+export class MuteWatch {
+  /** 连着的人 → 上次告诉他的解除时间（0 没禁言；UNKNOWN 不知道客户端以为怎样）。 */
+  private told = new Map<string, number>();
+  private timer: ReturnType<typeof setInterval>;
+  private sweeping = false;
+
+  constructor(private mutes: ChatMuteStore, private now: () => number, private who: () => Iterable<string>,
+    private tell: (player: string, until: number) => void, private log: (line: string) => void = () => undefined, intervalMs = MUTE_WATCH_MS) {
+    this.timer = setInterval(() => { void this.sweep(); }, intervalMs);
+    this.timer.unref();
+  }
+
+  /** 本进程里刚禁言了 player（解除时间 until）：连着的话马上告诉。 */
+  muted(player: string, until: number): void {
+    if (![...this.who()].includes(player)) return;
+    this.told.set(player, until);
+    this.tell(player, until);
+  }
+
+  /** SEN-C-590：别处已经告诉了 player 的客户端（until；null 查不出来，下一次查时照告诉）：记下，不再推。 */
+  noted(player: string, until: number | null): void {
+    this.told.set(player, until ?? UNKNOWN);
+  }
+
+  /** 查一遍连着的人（定时器调用，测试直接调）。 */
+  async sweep(): Promise<void> {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const players = [...new Set(this.who())];
+      for (const p of [...this.told.keys()]) if (!players.includes(p)) this.told.delete(p);
+      if (!players.length) return;
+      const before = new Map(players.map(p => [p, this.told.get(p)]));
+      const now = this.now(), active = await this.mutes.activeFor(players, now);
+      for (const p of players) {
+        const until = active.get(p) ?? 0, last = this.told.get(p);
+        // 查的时候别处刚告诉过（muted、noted）：以那次为准，下一次再比
+        if (last !== before.get(p) || until === last) continue;
+        this.told.set(p, until);
+        this.tell(p, until);
+      }
+    } catch (e) {
+      this.log(`chat mute watch failed: ${(e as Error).message}`);
+    } finally { this.sweeping = false; }
+  }
+
+  close(): void { clearInterval(this.timer); }
 }
 
 // ———— 举报取原文 ————

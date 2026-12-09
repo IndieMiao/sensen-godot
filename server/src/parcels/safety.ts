@@ -4,7 +4,7 @@
  * 屏蔽：两人互相看不见。C-326 的房间服务（P0OnlineHub）在名单、快照帧和钓鱼广播里都问 `hides(a, b)`，只要有一方屏蔽了
  * 另一方就互相滤掉；屏蔽当下两人同房，各自立刻从对方的名单和画面里消失（hub.seenChanged），解除后再出现。屏蔽存库，
  * 进房前（连接握手时）把这个人相关的屏蔽读进内存，hides 只查内存。
- * 举报：只能选固定理由（REPORT_REASONS，好友开关关着时不含 offensive_message，SEN-C-551），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
+ * 举报：只能选固定理由（REPORT_REASONS，好友开关关着、也没有房间开频道时不含 offensive_message，SEN-C-551、SEN-C-557），不收自由文字。同一人对同一对象 24 小时一次（再报回 already，不再记一行），
  * 每人 24 小时最多 20 次（超过回 429 REPORT_LIMIT）。存库，保留 retention_days 天后自动删除，由运维命令导出
  * （src/ops/parcel_reports.ts），不发邮件。
  * 举报带原文（C-521）：理由是 offensive_message 或 harassment 时，服务端从自己记下的发言里取举报人和被举报人两个人的话
@@ -273,9 +273,11 @@ export class ParcelSafety {
    * 不设为不自动禁语音（语音关着时）。
    */
   autoVoiceBan?: { bans: ChatMuteStore; config: AutoMuteConfig; banned?: (player: string) => void | Promise<void> };
+  /** 自动禁言写进去之后（SEN-C-581：连着的客户端马上锁聊天条，MuteWatch.muted）。 */
+  muted?: (player: string, until: number) => void;
   /** 服务端日志（自动禁言没写进去时记一行）。 */
   log: (line: string) => void = line => console.error(line);
-  /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着时去掉 offensive_message（SEN-C-551，app.ts）。 */
+  /** 收哪些举报理由；不在这里的回 400 SCHEMA。好友开关关着、也没有房间开频道时去掉 offensive_message（SEN-C-551、SEN-C-557，app.ts）。 */
   reasons: readonly ReportReason[] = REPORT_REASONS;
 
   constructor(readonly store: SafetyStore, private now: () => number = Date.now,
@@ -308,16 +310,16 @@ export class ParcelSafety {
   async block(player: string, peer: number): Promise<Refusal | { ok: true }> {
     const at = this.peer(player, peer);
     if (!at) return refuse('NOT_IN_ROOM', 404);
-    await this.blockPlayer(player, at.target);
-    return { ok: true };
+    return this.blockPlayer(player, at.target);
   }
 
-  /** 屏蔽一个已经核对过的人（房间里按编号找到的，或组队语音里的队员，SEN-C-541）：存库，房间里互相滤掉，再调 blocked 钩子。 */
-  async blockPlayer(player: string, target: string): Promise<void> {
+  /** 屏蔽 target（已经核对过是谁）：房间里的 block、私聊里按句柄屏蔽好友（SEN-C-525，social.ts）和组队语音里的队员（SEN-C-541）共用。 */
+  async blockPlayer(player: string, target: string): Promise<{ ok: true }> {
     await this.store.block(player, target, this.now());
     this.link(player, target, true);
     this.hub?.seenChanged(player, target);
     await this.blocked?.(player, target);
+    return { ok: true };
   }
 
   /** 解除屏蔽按句柄（屏蔽名单里的 handle），不要求两人同房。对方也屏蔽了自己时，两人仍然互相看不见。 */
@@ -377,8 +379,9 @@ export class ParcelSafety {
     if (!auto || auto.config.reporters <= 0 || !auto.config.reasons.includes(reason)) return;
     const n = await this.store.reportersOf(target, now - auto.config.window_ms, auto.config.reasons);
     if (n < auto.config.reporters) return;
-    await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
+    const row = await auto.mutes.mute({ player_id: target, muted_until: now + auto.config.duration_ms, reason: `auto: reported by ${n} players`,
       created_at: now, created_by: 'auto' }, true);
+    this.muted?.(target, row.muted_until);
   }
 
   /**

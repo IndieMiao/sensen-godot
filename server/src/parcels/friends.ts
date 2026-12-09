@@ -329,7 +329,7 @@ const LIMIT_CODES: Record<string, Refusal> = {
 const PRUNE_AFTER_MS = 60_000;
 
 export interface FriendList {
-  /** 社交连接接上时（SEN-C-523）每行还有 online、place?、last_seen?、unread（见 social.ts FriendPresence）。 */
+  /** 社交连接接上时（SEN-C-523）每行还有 online、place?、last_seen?、unread（见 social.ts FriendPresence），聊过的还有 last（SEN-C-582）。 */
   friends: ({ handle: string; name: string | null; since: number } & Record<string, unknown>)[];
   incoming: { handle: string; name: string | null; at: number }[];
   outgoing: { handle: string; name: string | null; at: number }[];
@@ -356,7 +356,7 @@ export class ParcelFriends {
   changed?: (a: string, b: string, friends: boolean) => void | Promise<void>;
   /** 这些人收到的申请可能变了之后（SEN-C-523：推新的待处理申请数）。 */
   requests?: (players: string[]) => void;
-  /** 好友面板每个好友多给的字段（SEN-C-523：在线、地点、最后在线、未读数），按好友的玩家编号。 */
+  /** 好友面板每个好友多给的字段（SEN-C-523：在线、地点、最后在线、未读数；SEN-C-582：最近一条消息），按好友的玩家编号。 */
   describe?: (viewer: string, friends: string[]) => Promise<Map<string, Record<string, unknown>>>;
 
   constructor(readonly store: FriendStore, private deps: ParcelFriendsDeps) {
@@ -491,7 +491,7 @@ export function scheduleFriendPurge(store: FriendStore, limits: FriendLimits, no
 
 /**
  * PARCEL_FRIENDS（SEN-C-551）：好友开关，不设、空或 0 关，1 开；其它值返回 null，进程拒绝启动。关着时不挂好友接口，
- * 进房不读好友表，举报理由 offensive_message 也不收（app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
+ * 进房不读好友表，没有房间开频道时举报理由 offensive_message 也不收（SEN-C-557，app.ts）。正式服在客户端入口和隐私政策的好友段落就绪前不设。
  */
 export function parcelFriendsFromEnv(env: Record<string, string | undefined>): boolean | null {
   const raw = env.PARCEL_FRIENDS ?? '';

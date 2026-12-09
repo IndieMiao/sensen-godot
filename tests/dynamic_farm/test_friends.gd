@@ -6,15 +6,29 @@ extends SceneTree
 ##   the newest visible toast, refusals mapped to their lines; a later read toasts a new request and a request of the
 ##   player's that became a friendship; the read the first time toasts nothing;
 ## - the name card and the people drawer: the friend icon by relation (Add friend → Requested; Accept; Message opens the
-##   Friends page), `···` holding Block / Report;
+##   chat, C-525), `···` holding Block / Report;
 ## - the Friends page: Friends / Requests with their numbers, `No friends yet` / `No requests`, Accept / Decline /
-##   Cancel, a row folding away, `Remove friend` → `Remove <name>?` → `Removed <name>`;
-## - the profile's `Friends` row and its number; the HUD avatar's unread dot.
+##   Cancel, a row folding away, a friend's row opening the chat (C-525; `Remove friend` moved into the chat's `···`,
+##   test_private_chat.gd);
+## - the profile's `Friends` row and its number; the HUD avatar's unread dot;
+## C-561: the server's friends switch off (404, no friends routes): nothing of the friends shows, nothing is said, no
+## poll; on again, everything comes back. A block reads the friends again at once. The Friends page's toast sits at its
+## foot (D-1388 5C), clear of the tabs. One read's lines show one after another.
+## - the profile's `Friends` row and its number; the HUD avatar's unread dot;
+## - SEN-C-557: the chat (from a friend's icon in the room) and the Friends page (from the profile's row) open only once
+##   the account agreed to the chat terms (C-526): the terms card first, Not now / Back / leaving open nothing, Continue
+##   goes on; agreed (now or on another phone), straight in.
 var RoomSafety: GDScript
 var FriendsApi: GDScript
 var Friends: GDScript
 var FriendsPage: GDScript
 var FriendUi: GDScript
+var AgeGate: GDScript
+
+## C-525: the chat's HTTP, an empty history.
+class DmsStub extends RefCounted:
+	func history(_handle: String, _before := 0) -> Variant: return {"messages": [], "more": false, "last_read": 0}
+	func read(_handle: String, _id: int) -> bool: return true
 
 class FakeCrowd extends Node:
 	var actors := {}
@@ -84,8 +98,22 @@ func service() -> Node:
 	var f: Node = Friends.new()
 	f.net = FakeNet.new()
 	f.api = api()
+	f.terms_api = terms_api()
+	f.dms = DmsStub.new()
 	root.add_child(f)
 	return f
+
+## The chat terms' scripted server (C-526's ParcelChatTermsApi): agreed or not as `terms_agreed`; a POST agrees.
+var terms_sent: Array = []
+var terms_agreed := true
+func terms_api() -> RefCounted:
+	var a: RefCounted = load("res://modules/dynamic_farm/parcel_chat_terms_api.gd").new()
+	a.request = func(method: String, path: String, body) -> Dictionary:
+		terms_sent.append([method, path, body])
+		if method == "POST": terms_agreed = true
+		return {"ok": true, "json": {"ok": true, "version": 1, "url": "", "agreed": terms_agreed, "agreed_version": 1 if terms_agreed else null, "agreed_at": null}}
+	return a
+func terms_posts() -> Array: return terms_sent.filter(func(x): return x[0] == "POST")
 
 func toast() -> ToastLayer:
 	var t := ToastLayer.new()
@@ -101,6 +129,9 @@ func _run() -> void:
 	Friends = load("res://modules/dynamic_farm/parcel_friends.gd")
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	FriendUi = load("res://scenes/dynamic_farm/friend_ui.gd")
+	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
+	AgeGate.record_path = "user://test_friends_age.json"
+	AgeGate.keep(true)
 
 	# ---- ParcelFriendsApi
 	var a: RefCounted = api()
@@ -175,6 +206,7 @@ func _run() -> void:
 	await frames()
 	verify(t1.current_text() == "You and Kim are friends now", "a request of the player's became a friendship: `You and Kim are friends now`")
 	lists.incoming = lists.incoming + [{"handle": "ffff6666ffff6666", "name": null, "at": 12}]
+	f._line_due_ms = 0   # (C-561: a later read's line waits for the one showing; here Kim's has had its time)
 	f.refresh()
 	await frames()
 	verify(t1.current_text() == "Traveller ffff wants to be friends" and f.unread() == 2, "a new request: `<name> wants to be friends` (%s)" % t1.current_text())
@@ -234,10 +266,11 @@ func _run() -> void:
 	await frames(4)
 	verify(sent.any(func(x): return x == ["POST", "/parcels/friends/accept", {"handle": "bbbb2222bbbb2222"}]), "Accept names Mia's handle (2C)")
 	verify(layer.toast.current_text() == "You and Mia are friends now", "`You and Mia are friends now`")
-	icons[0].pressed.emit()   # Leo: a friend → the Friends page, until SEN-C-525's chat
+	icons[0].pressed.emit()   # Leo: a friend → the chat (C-525)
 	await frames()
-	verify(is_instance_valid(layer.friends_page) and layer.is_open(), "a friend's icon opens the Friends page over the room (2D, until the chat)")
-	verify(layer.back() and not is_instance_valid(layer.friends_page), "Back closes it")
+	verify(is_instance_valid(layer.chat_page) and layer.is_open() and layer.chat_page.handle == "aaaa1111aaaa1111"
+		, "a friend's icon opens the chat with them over the room (2D → 3A; the terms agreed already)")
+	verify(layer.back() and not is_instance_valid(layer.chat_page), "Back closes it")
 	await frames()
 	layer.close()
 
@@ -284,43 +317,21 @@ func _run() -> void:
 		and page.list.get_node("e_requests").text == "No requests", "Cancel: none left, `No requests`")
 	await create_timer(0.3).timeout
 	verify(page.list.get_children().size() == 1, "the rows that went are gone once folded")
-	# Remove friend (until SEN-C-525: the row's menu)
+	# a friend's row: the chat (C-525)
 	page.show_tab(0)
 	await frames()
 	page.list.get_node("f_aaaa1111aaaa1111").pressed.emit()
 	await frames()
-	var menu: Control = page.menu_node()
-	verify(menu != null and menu.texts() == ["Remove friend"]
-		and (menu.find_child("Remove", true, false).get_node("Text") as Label).get_theme_color(&"font_color") == UiTokens.COLOR_DANGER,
-		"a friend's row: `Remove friend` in red")
-	menu.press("remove")
+	verify(is_instance_valid(page.chat) and page.chat.handle == "aaaa1111aaaa1111" and not page.has_method("menu_node"),
+		"a friend's row opens the chat with them over the page (C-525; no row menu)")
+	page.back()
 	await frames()
-	var c: Control = page.confirm_card()
-	verify(c != null and (c.card.find_child("Title", true, false) as Label).text == "Remove Leo?" and not c.card.find_child("Body", true, false).visible
-		and c.move.label == "Remove" and c.move.kind == UiCommandButton.Kind.DESTRUCTIVE and c.cancel.label == "Cancel",
-		"`Remove Leo?`, no body, Remove in red and Cancel (5B)")
-	c.cancelled.emit()
-	await frames()
-	verify(page.confirm_card() == null and not sent.any(func(x): return x[1] == "/parcels/friends/remove"), "Cancel sends nothing")
+	verify(not is_instance_valid(page.chat) and page.is_inside_tree(), "Back closes the chat, the page stays")
+	AgeGate.keep(false)
 	page.list.get_node("f_aaaa1111aaaa1111").pressed.emit()
 	await frames()
-	page.menu_node().press("remove")
-	await frames()
-	lists.friends = lists.friends.filter(func(x): return x.handle != "aaaa1111aaaa1111")
-	page.confirm_card().move_pressed.emit()
-	await frames(3)
-	verify(sent.back() == ["POST", "/parcels/friends/remove", {"handle": "aaaa1111aaaa1111"}] and page.toast.current_text() == "Removed Leo"
-		and page.confirm_card() == null and not page.shown().has("f_aaaa1111aaaa1111"), "removed: `Removed Leo`, the row goes (5C)")
-	answers["/parcels/friends/remove"] = {"ok": false, "json": {}}
-	page.list.get_node("f_dddd4444dddd4444").pressed.emit()
-	await frames()
-	page.menu_node().press("remove")
-	await frames()
-	page.confirm_card().move_pressed.emit()
-	await frames(3)
-	verify(page.toast.current_text() == "Didn't go through · try again" and page.shown().has("f_dddd4444dddd4444"),
-		"a failure: the network's line, Kim stays")
-	answers.clear()
+	verify(not is_instance_valid(page.chat), "held back by the age page: no chat, nothing said (as the room's chat bar)")
+	AgeGate.keep(true)
 	var closed := [false]
 	page.closed.connect(func(): closed[0] = true)
 	page.back()
@@ -364,7 +375,11 @@ func _run() -> void:
 	await frames()
 	verify(not dot.visible, "none waiting: no dot")
 
+	await chat_terms_first(view)
 	await when_it_reads()
+	await switched_off()
+	await in_turn()
+	await block_reads()
 
 	print("FRIENDS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
@@ -377,6 +392,11 @@ func when_it_reads() -> void:
 	var f: Node = Friends.new()
 	f.name = "Friends"
 	f.net = net   # (the real Net autoload is there too, signed out)
+	# a scripted social connection: a real one to example.test is refused, and each refusal reads the list (SEN-C-581,
+	# checked in test_private_chat.gd); here only the service's own reads are counted
+	f.social = load("res://modules/dynamic_farm/parcel_social_link.gd").new()
+	f.social.name = "Social"
+	f.social.transport = func(_m: Dictionary) -> void: pass
 	var now := [1_000_000]
 	f.clock = func() -> int: return now[0]
 	net.add_child(f)
@@ -439,3 +459,325 @@ func when_it_reads() -> void:
 	verify(net.gets.size() == 4, "signed out: no poll")
 	net.queue_free()
 	t.get_parent().queue_free()
+
+## C-561: a service on a server whose friends switch is `on[0]` (off: every friends route answers Fastify's bare 404).
+func switch_service(on: Array, now: Array) -> Node:
+	var f: Node = Friends.new()
+	f.net = FakeNet.new()
+	f.clock = func() -> int: return now[0]
+	f.terms_api = terms_api()   # (SEN-C-557's chat terms: agreed, as terms_agreed)
+	f.dms = DmsStub.new()
+	f.api = FriendsApi.new()
+	f.api.request = func(method: String, path: String, body) -> Dictionary:
+		sent.append([method, path, body])
+		if not on[0]: return {"ok": false, "status": 404, "json": {"message": "Route %s:/v1%s not found" % [method, path], "error": "Not Found", "statusCode": 404}}
+		if path.ends_with("/request"): return {"ok": true, "status": 200, "json": {"ok": true, "state": "requested"}}
+		return {"ok": true, "status": 200, "json": {"ok": true, "friends": lists.friends, "incoming": lists.incoming, "outgoing": lists.outgoing, "max_friends": 200}}
+	root.add_child(f)
+	return f
+
+func switched_off() -> void:
+	# ---- the API: a bare 404 is the switch off; the friends' own 404s keep their code
+	sent.clear()
+	var a: RefCounted = api()
+	answers["/parcels/friends"] = {"ok": false, "status": 404, "json": {"message": "Route GET:/v1/parcels/friends not found", "error": "Not Found", "statusCode": 404}}
+	verify(await a.list() == FriendsApi.OFF, "the list's 404: OFF (the switch off)")
+	answers["/parcels/friends"] = {"ok": false, "status": 0, "json": {}}
+	verify(await a.list() == null, "nothing back: still null (unread), not OFF")
+	answers["/parcels/friends/accept"] = {"ok": false, "status": 404, "json": {"error": "Not Found", "statusCode": 404}}
+	verify(await a.accept("x") == {"ok": false, "code": "OFF"}, "an action's bare 404: OFF")
+	answers["/parcels/friends/accept"] = {"ok": false, "status": 404, "json": {"ok": false, "code": "NOT_FOUND"}}
+	verify(await a.accept("x") == {"ok": false, "code": "NOT_FOUND"}, "the friends' own 404 keeps NOT_FOUND")
+	answers.clear()
+
+	# ---- the service, off: nothing shows, nothing is said, no poll
+	sent.clear()
+	lists = {"friends": [{"handle": "aaaa1111aaaa1111", "name": "Leo", "since": 5}], "incoming": [{"handle": "bbbb2222bbbb2222", "name": "Mia", "at": 7}], "outgoing": []}
+	var on := [false]
+	var now := [5_000_000]
+	var f: Node = switch_service(on, now)
+	var t := toast()
+	f.push_sink(t)
+	verify(f.enabled == null and not f.shows(), "before any answer: nothing shows (no entry for a moment on an off server)")
+	await frames(3)
+	verify(f.enabled == false and not f.shows() and not f.read and f.unread() == 0 and t.current_text() == "",
+		"off (404): nothing shows, no unread, no line")
+	var gets := sent.size()
+	now[0] += int(f.poll_seconds * 1000.0) * 3
+	await frames(3)
+	verify(sent.size() == gets, "off: no poll")
+	f.add(9, "dddd4444dddd4444", "Kim")
+	f.accept("bbbb2222bbbb2222")
+	await frames()
+	verify(sent.size() == gets and t.current_text() == "", "off: the actions send nothing and say nothing")
+
+	# the room: the card and the rows without the friend icon; `···` stays
+	var view := Control.new()
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(view)
+	var online: Node = load("res://modules/p0/p0_online.gd").new()
+	online.transport = func(_m): pass
+	root.add_child(online)
+	online.crowd = FakeCrowd.new()
+	root.add_child(online.crowd)
+	online._message(JSON.stringify({"t": "joined", "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12, "rejoined": false, "self": 1, "epoch": 1}))
+	online._message(JSON.stringify({"t": "roster", "count": 3, "members": [{"id": 1, "player": "me00me00me00me00", "name": "Sen"},
+		{"id": 4, "player": "aaaa1111aaaa1111", "name": "Leo"}, {"id": 6, "player": "9999000099990000", "name": "Ana"}]}))
+	var layer: Control = RoomSafety.new()
+	layer.friends = f
+	view.add_child(layer)
+	layer.setup(online, load("res://modules/dynamic_farm/parcel_safety_api.gd").new(), "Aquatic Park")
+	await frames(3)
+	gets = sent.size()   # (the room read once as it opened)
+	verify(not layer.friends_shown() and layer.rows().slice(1).all(func(r): return r.friend_icon == false), "off: the rows carry no friend icon")
+	layer.open_people()
+	await frames()
+	var rows: Array = layer.people.find_child("People", true, false).get_children().filter(func(c): return c is HBoxContainer)
+	verify(rows.slice(1).all(func(r): return not r.find_child("FriendIcon", true, false).visible and r.find_child("More", true, false).visible),
+		"off: the people rows are face, name and `···` (Block / Report), no friend icon")
+	layer.press_friend(6)
+	await frames()
+	verify(sent.size() == gets and not is_instance_valid(layer.chat_page), "off: the friend icon's action does nothing")
+	layer.stack.close_drawer()
+	await frames()
+	var world := Node3D.new()
+	root.add_child(world)
+	var cam := Camera3D.new()
+	world.add_child(cam)
+	cam.position = Vector3(0, 6, 10)
+	cam.look_at(Vector3.ZERO)
+	cam.current = true
+	online.crowd.actors = {4: {"ready": true, "position": Vector3(0, 0, 0)}}
+	await frames()
+	layer.open_card(4)
+	await frames()
+	verify(is_instance_valid(layer.card) and not layer.card.friend.visible and layer.card.more.visible and is_equal_approx(layer.card.panel.custom_minimum_size.x, 232.0),
+		"off: the name card has no friend icon; `···` and its size stay")
+	layer.open_chat(4)
+	verify(not is_instance_valid(layer.chat_page), "off: no chat")
+
+	# the profile's row and the HUD dot
+	var ProfilePage: GDScript = load("res://scenes/dynamic_farm/parcel_profile_page.gd")
+	var profile: Control = ProfilePage.new({"profile": {"name": "Sen"}, "friends": {"count": f.unread(), "on": f.shows()}})
+	view.add_child(profile)
+	await frames()
+	verify(profile.friends_row != null and not profile.friends_row.visible and not profile._friends_gap.visible,
+		"off: the profile has no `Friends` row (nor its gap): the page as before")
+	var avatar := Control.new()
+	avatar.custom_minimum_size = Vector2(52, 52)
+	view.add_child(avatar)
+	var dot: Control = FriendUi.Dot.new(f)
+	dot.pin_to(avatar)
+	await frames()
+	verify(not dot.visible, "off: no unread dot")
+
+	# on again (the switch turned on, the app back in front): everything comes back, the first read says nothing
+	on[0] = true
+	f.propagate_notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+	now[0] += Friends.RESUME_GAP_MS
+	await frames(3)
+	verify(f.enabled == true and f.shows() and f.unread() == 1 and dot.visible and t.current_text() == "",
+		"on again (read on coming back): the entries and the dot come back, no line")
+	verify(layer.card.friend.visible and layer.card.friend.state == "friend", "on: the name card's friend icon is back")
+	profile.set_friends_shown(f.shows())
+	verify(profile.friends_row.visible and profile._friends_gap.visible, "on: the profile's row shows")
+	layer.open_chat(4)
+	await frames()
+	verify(is_instance_valid(layer.chat_page), "on: the chat with Leo opens")
+	# off while it is open: it closes, quietly; the icon goes
+	on[0] = false
+	f.refresh()
+	await frames(3)
+	verify(not is_instance_valid(layer.chat_page) and (not is_instance_valid(layer.card) or not layer.card.friend.visible),
+		"turned off meanwhile: the chat closes, the icon goes")
+	verify(t.current_text() == "" and layer.toast.current_text() == "" and not dot.visible, "turned off: no line, no dot")
+	# off while the chat terms card (SEN-C-557) is up: the card goes, no Friends page, nothing agreed
+	on[0] = true
+	f.refresh()
+	await frames(3)
+	terms_agreed = false
+	terms_sent.clear()
+	f._terms = null
+	layer.open_chat(4)
+	await frames()
+	var terms_card: Control = f.chat_terms().card
+	verify(is_instance_valid(terms_card) and terms_card.is_inside_tree() and not is_instance_valid(layer.chat_page), "on, not agreed: the terms card first")
+	on[0] = false
+	f.refresh()
+	await frames(3)
+	verify(not (is_instance_valid(terms_card) and terms_card.is_inside_tree()) and not is_instance_valid(layer.chat_page) and terms_posts().is_empty(),
+		"turned off with the terms card up: the card goes, no chat, nothing agreed")
+	terms_agreed = true
+	layer.close()
+	view.queue_free()
+	world.queue_free()
+	online.crowd.queue_free()
+	online.queue_free()
+	t.get_parent().queue_free()
+	f.queue_free()
+	await frames()
+
+## C-561 (V-1981): one read with two new requests: Cara, then Dana, each for its own time; the Friends page's toast at
+## its foot, clear of the tabs (V-1943, D-1388 5C).
+func in_turn() -> void:
+	var on := [true]
+	var now := [9_000_000]
+	lists = {"friends": [], "incoming": [], "outgoing": []}
+	var f: Node = switch_service(on, now)
+	await frames(3)
+	var view := Control.new()
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(view)
+	var page: Control = FriendsPage.new(f, 24.0, 20.0)
+	view.add_child(page)
+	await frames(3)
+	lists.incoming = [{"handle": "cccc3333cccc3333", "name": "Cara", "at": 1}, {"handle": "dddd4444dddd4444", "name": "Dana", "at": 2}]
+	f.refresh()
+	await frames(2)
+	verify(page.toast.current_text() == "Cara wants to be friends", "one read, two requests: Cara first (%s)" % page.toast.current_text())
+	var first_ms := int(ToastLayer.duration_ms("Cara wants to be friends"))
+	now[0] += first_ms - 100
+	await frames(2)
+	verify(page.toast.current_text() == "Cara wants to be friends", "Cara keeps her time")
+	now[0] += 100 + Friends.LINE_GAP_MS
+	await frames(2)
+	verify(page.toast.current_text() == "Dana wants to be friends", "then Dana (%s)" % page.toast.current_text())
+	verify(f.unread() == 2, "the dot and the numbers as before: 2")
+	# the toast at the page's foot, clear of the tabs
+	var panel: Control = page.toast._panel
+	var r := panel.get_global_rect()
+	var foot: float = page.get_global_rect().end.y - 20.0 - FriendsPage.TOAST_FOOT
+	verify(page.toast.is_pill() and is_equal_approx(r.end.y, foot) and absf(r.get_center().x - page.get_global_rect().get_center().x) <= 1.0,
+		"the pill centred, its foot %d over the safe bottom (5C) (%s, %s)" % [FriendsPage.TOAST_FOOT, r, foot])
+	verify(not r.intersects(page.tabs.get_global_rect()) and not r.intersects(page.header.get_global_rect()), "it covers neither the tabs nor the header")
+	var tab_point: Vector2 = page.tabs.half(1).get_global_rect().get_center()
+	verify(not page.toast.covers(tab_point), "a tap on `Requests` reaches the tab while the toast shows")
+	view.queue_free()
+	f.queue_free()
+	await frames()
+
+## C-561 (V-1933 2): a block that went through reads the friends again at once.
+func block_reads() -> void:
+	sent.clear()
+	var on := [true]
+	var now := [12_000_000]
+	lists = {"friends": [{"handle": "aaaa1111aaaa1111", "name": "Leo", "since": 5}], "incoming": [], "outgoing": []}
+	var f: Node = switch_service(on, now)
+	await frames(3)
+	var view := Control.new()
+	view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(view)
+	var online: Node = load("res://modules/p0/p0_online.gd").new()
+	online.transport = func(_m): pass
+	root.add_child(online)
+	online.crowd = FakeCrowd.new()
+	root.add_child(online.crowd)
+	online._message(JSON.stringify({"t": "joined", "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12, "rejoined": false, "self": 1, "epoch": 1}))
+	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [{"id": 1, "player": "me00me00me00me00", "name": "Sen"},
+		{"id": 4, "player": "aaaa1111aaaa1111", "name": "Leo"}]}))
+	var safety: RefCounted = load("res://modules/dynamic_farm/parcel_safety_api.gd").new()
+	safety.request = func(_m, _p, _b): return {"ok": true, "json": {"ok": true}}
+	var layer: Control = RoomSafety.new()
+	layer.friends = f
+	view.add_child(layer)
+	layer.setup(online, safety, "Aquatic Park")
+	await frames(3)
+	verify(f.relation("aaaa1111aaaa1111") == "friend", "Leo is a friend")
+	layer.confirm_block(4)
+	await frames()
+	lists.friends = []   # the server unlinks them with the block
+	var before := sent.size()
+	layer._block(4, "Leo", layer._confirm)
+	await frames(3)
+	verify(layer.toast.current_text() == "Blocked Leo" and sent.size() > before and sent.back()[1] == "/parcels/friends"
+		and f.relation("aaaa1111aaaa1111") == "none", "blocked: the friends read again at once, Leo is gone (no poll waited for)")
+	layer.close()
+	view.queue_free()
+	online.crowd.queue_free()
+	online.queue_free()
+	f.queue_free()
+## SEN-C-557: the chat terms before the chat from the room (C-525) and the Friends page from the profile (C-526's
+## ParcelChatTerms, one per sign-in).
+func chat_terms_first(view: Control) -> void:
+	lists.friends = [{"handle": "aaaa1111aaaa1111", "name": "Leo", "since": 1}]
+	lists.incoming = []
+	lists.outgoing = []
+	answers.clear()
+	terms_agreed = false
+	terms_sent.clear()
+	var f := service()
+	await frames()
+	var online: Node = load("res://modules/p0/p0_online.gd").new()
+	online.transport = func(_m): pass
+	view.add_child(online)
+	online._message(JSON.stringify({"t": "joined", "outpost": "df-pier:aquatic_park", "room": 1, "capacity": 12, "rejoined": false, "self": 1, "epoch": 1}))
+	online._message(JSON.stringify({"t": "roster", "count": 2, "members": [{"id": 1, "player": "me00me00me00me00", "name": "Sen"},
+		{"id": 4, "player": "aaaa1111aaaa1111", "name": "Leo"}]}))
+	var room: Control = RoomSafety.new()
+	room.friends = f
+	view.add_child(room)
+	room.setup(online, load("res://modules/dynamic_farm/parcel_safety_api.gd").new(), "Aquatic Park")
+	await frames()
+	room.open_chat(4)
+	await frames()
+	var card: Control = f.chat_terms().card
+	verify(is_instance_valid(card) and card.is_inside_tree() and room.is_ancestor_of(card) and room.is_open()
+		and not is_instance_valid(room.chat_page), "not agreed: the terms card over the room first, no chat")
+	verify(room.get_child(room.get_child_count() - 1) == room.toast, "the room's toast stays over the card")
+	card.cancel.pressed.emit()
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not room.is_open() and terms_posts().is_empty(), "Not now: no chat, nothing agreed")
+	room.open_chat(4)
+	await frames()
+	card = f.chat_terms().card
+	verify(room.back() and not room.is_open(), "Back over the card: Not now")
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not (is_instance_valid(card) and card.is_inside_tree()), "Back: the card gone, no chat")
+	room.open_chat(4)
+	await frames()
+	room.close()
+	await frames()
+	verify(not is_instance_valid(room.chat_page) and not room.is_open(), "leaving the room with the card up: no chat")
+	room.open_chat(4)
+	await frames()
+	card = f.chat_terms().card
+	card.consent.checked = true
+	card.consent.toggled.emit(true)
+	card.go.pressed.emit()
+	await frames(3)
+	verify(terms_posts() == [["POST", "/parcels/chat/terms", {"version": 1}]] and is_instance_valid(room.chat_page),
+		"ticked and Continue: agreed, then the chat")
+	room.back()
+	await frames()
+	terms_sent.clear()
+	room.open_chat(4)
+	await frames()
+	verify(is_instance_valid(room.chat_page) and terms_sent.is_empty(), "agreed this session: straight to the chat, nothing asked")
+	room.close()
+	room.queue_free()
+	online.queue_free()
+
+	# the profile's `Friends` row, a new sign-in (its own ParcelChatTerms)
+	terms_agreed = false
+	terms_sent.clear()
+	var g := service()
+	await frames()
+	var profile: Control = load("res://scenes/dynamic_farm/parcel_profile.gd").new()
+	profile.friends = g
+	view.add_child(profile)
+	await frames()
+	profile.top().friends_row.pressed.emit()
+	await frames()
+	card = g.chat_terms().card
+	verify(is_instance_valid(card) and card.is_inside_tree() and profile.is_ancestor_of(card) and profile.top().name == "ParcelProfilePage",
+		"the profile's Friends row, not agreed: the terms card over the profile")
+	profile.back()
+	await frames()
+	verify(profile.top().name == "ParcelProfilePage" and not (is_instance_valid(card) and card.is_inside_tree()) and terms_posts().is_empty(),
+		"Back: Not now, still on the profile")
+	terms_agreed = true   # agreed on another phone
+	profile.top().friends_row.pressed.emit()
+	await frames()
+	verify(profile.top().get_script() == FriendsPage and g.chat_terms().card == null, "agreed (another phone): no card, straight to the Friends page")
+	profile.close()
+	await frames()

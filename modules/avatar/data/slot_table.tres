@@ -45,6 +45,7 @@ attach_bone = "Neck_M"
 required = false
 default_part = ""
 bone_axes = true
+thumb_worn_pose = true
 
 [sub_resource type="Resource" id="s07"]
 script = ExtResource("2")
@@ -53,6 +54,8 @@ attach_bone = "Chest_M"
 required = false
 default_part = ""
 bone_axes = true
+thumb_worn_pose = true
+thumb_back_parts = PackedStringArray("messengerbag18", "messengerbag18_1", "messengerbag18_2", "messengerbag18_3")
 
 [sub_resource type="Resource" id="s08"]
 script = ExtResource("2")
@@ -61,6 +64,7 @@ attach_bone = "RootPart1_M"
 required = false
 default_part = ""
 bone_axes = true
+thumb_worn_pose = true
 
 [sub_resource type="Resource" id="s09"]
 script = ExtResource("2")
@@ -70,6 +74,7 @@ required = false
 default_part = ""
 socket_offset_pos = Vector3(-0.001, 0.0692, -0.2677)
 thumb_from_back = true
+thumb_front_parts = PackedStringArray("backpack42")
 
 [sub_resource type="Resource" id="s10"]
 script = ExtResource("2")

@@ -250,3 +250,33 @@ func test_remote_fishing_ends_on_roster_removal_and_pool_reuse() -> void:
 	assert_int(online.crowd.rigs.size()).is_equal(1)
 	assert_bool(is_instance_valid(entry.get("fishing_view"))).is_false()
 	assert_bool(entry.rig.get_node("AnimationPlayer").is_playing()).is_true()
+
+
+## SEN-C-574: an account switch (Avatar.use_account tells outfit_saved) leaves the room joined with the previous token;
+## the new account's look is not sent to it, neither as an appearance nor with a join on that connection.
+func test_the_room_joined_with_the_previous_account_is_not_sent_the_next_ones_look() -> void:
+	var saved_user := str(Avatar.user_id)
+	var online := _online("farm")
+	online.set_process(false)
+	online.session = FarmSession.new(ApiClient.new("https://example.test/v1"))
+	online.session.client.token = "tok-a"
+	Avatar.user_id = "c574_a"
+	online._send_auth()
+	online._appearance_supported = true
+	assert_bool(online._join_request().has("appearance")).is_true()
+	online.joined = true
+	Avatar.outfit_saved.emit(Avatar.load_outfit())
+	assert_bool(online._appearance_due(1e9)).is_true()
+	# another account signed in: the session's token first, then the saves (Net._follow_account)
+	online.session.client.token = "tok-b"
+	assert_bool(online._appearance_due(1e9)).is_false()
+	Avatar.user_id = "c574_b"
+	Avatar.outfit_saved.emit(Avatar.load_outfit())
+	assert_bool(online._appearance_due(1e9)).is_false()
+	assert_bool(online._appearance_dirty).is_true()
+	assert_bool(online._join_request().has("appearance")).is_false()
+	# a connection authenticated with the new account sends its look
+	online._send_auth()
+	assert_bool(online._appearance_due(1e9)).is_true()
+	assert_bool(online._join_request().has("appearance")).is_true()
+	Avatar.user_id = saved_user

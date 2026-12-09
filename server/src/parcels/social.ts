@@ -15,13 +15,17 @@
  * 私聊：只在好友之间。社交连接上发 `{t:'dm', to: handle, text, nonce}`，服务端依次查：是好友、同意过当前版本的聊天条款（C-526，
  * 没同意回 `code: 'TERMS_REQUIRED', version`，消息不存不发）、ChatGuard（禁言、长短、重复、限流、过滤，C-521）、写库（在好友锁里再核对一次是好友，删好友、屏蔽和发消息不会交错）；回 `{t:'dm_result', nonce, ok, id, at, text}`
  * 或 `{t:'dm_result', nonce, ok: false, code, until? | retry_after?}`。对方连着就推 `{t:'dm', from: handle, id, text, at}`，没连着
- * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果。
+ * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果；首发还没答完时到的重发（首发卡住、客户端 10 秒后标没发出、玩家点了重发）
+ * 等首发答完再按 nonce 查到它，不会走到 ChatGuard 的重复规则回 TOO_FAST（SEN-C-581，取证 V-2035 第 2 条）。历史里自己的消息带
+ * 发送时的 nonce，客户端据此认出重连前没收到回执的那条已经发出去了。
  * 未读按会话记“读到哪一条”（parcel_dm_reads.last_read_id）。社交连接一连上就发 `{t:'unread', dms: {handle: n}, requests: n}`；
  * 之后每来一条消息推那条 dm，收到的申请数变了推 `{t:'requests', count}`。离线只记未读，不做手机系统推送（C-513 第 4 题）。
  * 删好友、屏蔽之后会话对两人都隐藏（hidden_before_id），不能再发；行留到保留期到了再删，供运维查后来的举报。
  * 保留期 PARCEL_DM_RETENTION_DAYS 天（默认 30，SEN-Q-835 D2），服务端每小时删一次到期的。删号时两人之间的消息全部删掉（级联）。
  * 举报：私聊窗口里按句柄举报好友，原文由服务端从这个会话里取（两个人的话，最多 5 条，或客户端勾选的消息编号里属于这个会话的），
  * 经 ParcelSafety.record 记下（place 写 dm），自动禁言照旧。
+ * 屏蔽（SEN-C-525）：私聊窗口里按句柄屏蔽好友，不要求两人同房；和房间里的屏蔽同一个 ParcelSafety.blockPlayer（同一张表、同样的钩子：
+ * 不再是好友、会话隐藏、两人在房间里互相看不见），解除照旧在设置页的屏蔽名单里。
  *
  * 推送都经过 SocialNotifier：第一版就在这个进程的内存里按玩家找连接；以后社交连接拆成多个进程时换成 PostgreSQL LISTEN / NOTIFY
  * 转发（方案第 3.3 节），调用方不用改。
@@ -50,6 +54,8 @@ export const DM_PATHS = {
   unread: '/v1/parcels/dms/unread',
   /** POST {with, reason, messages?}：在私聊里举报这个好友。 */
   report: '/v1/parcels/dms/report',
+  /** POST {with}：在私聊里屏蔽这个好友（SEN-C-525，设计稿 SEN-C-515 图 3G）。 */
+  block: '/v1/parcels/dms/block',
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -78,7 +84,7 @@ export const SOCIAL_DEFAULTS = {
   report_context: 5,
 };
 
-export interface DmRow { id: number; from_id: string; to_id: string; body: string; created_at: number }
+export interface DmRow { id: number; from_id: string; to_id: string; body: string; created_at: number; nonce?: string | null }
 export type SendOutcome = { kind: 'sent' | 'dup'; row: DmRow } | { kind: 'not_friends' };
 
 /** 私聊、读到哪一条和最后在线时间的存储。 */
@@ -95,6 +101,8 @@ export interface SocialStore {
   lastRead(player: string, peer: string): Promise<number>;
   /** peers 发给 player 的未读条数（读到的位置和隐藏位置之后的）；没有未读的不在结果里。 */
   unread(player: string, peers: string[]): Promise<Map<string, number>>;
+  /** player 和每个 peer 的会话里 player 看得到的（隐藏位置之后的）最新一条，任一方向；没有的不在结果里（SEN-C-582：好友行第二行）。 */
+  latest(player: string, peers: string[]): Promise<Map<string, DmRow>>;
   /** 两人之间到现在为止的消息对两人都隐藏（删好友、屏蔽）。 */
   hide(a: string, b: string): Promise<void>;
   /** 举报原文：reporter 看得到的、两人之间的消息；ids 非空时只要这些编号里的，否则取最新的；最多 limit 条，按 id 从旧到新。 */
@@ -120,7 +128,7 @@ export class MemorySocialStore implements SocialStore {
   constructor(private isFriend: (a: string, b: string) => Promise<boolean>) {}
 
   private mark(player: string, peer: string) { return this.reads.get(`${player}>${peer}`) ?? { last_read_id: 0, hidden_before_id: 0 }; }
-  private plain(r: DmRow): DmRow { return { id: r.id, from_id: r.from_id, to_id: r.to_id, body: r.body, created_at: r.created_at }; }
+  private plain(r: DmRow): DmRow { return { id: r.id, from_id: r.from_id, to_id: r.to_id, body: r.body, created_at: r.created_at, nonce: r.nonce ?? null }; }
 
   async byNonce(from: string, nonce: string) {
     const r = this.dms.find(d => d.from_id === from && d.nonce === nonce);
@@ -153,6 +161,16 @@ export class MemorySocialStore implements SocialStore {
       const m = this.mark(player, peer), from = Math.max(m.last_read_id, m.hidden_before_id);
       const n = this.dms.filter(d => d.from_id === peer && d.to_id === player && d.id > from).length;
       if (n) out.set(peer, n);
+    }
+    return out;
+  }
+  async latest(player: string, peers: string[]) {
+    const out = new Map<string, DmRow>();
+    for (const peer of peers) {
+      const hidden = this.mark(player, peer).hidden_before_id;
+      let top: DmRow | null = null;
+      for (const d of this.dms) if (pairOf(d, player, peer) && d.id > hidden && (!top || d.id > top.id)) top = d;
+      if (top) out.set(peer, this.plain(top));
     }
     return out;
   }
@@ -189,7 +207,7 @@ export class MemorySocialStore implements SocialStore {
 }
 
 const dmRow = (row: Record<string, unknown>): DmRow => ({ id: Number(row.id), from_id: row.from_id as string, to_id: row.to_id as string,
-  body: row.body as string, created_at: Number(row.created_at) });
+  body: row.body as string, created_at: Number(row.created_at), nonce: (row.nonce ?? null) as string | null });
 /** 两人之间的消息（任一方向）。 */
 const PAIR = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
 /** $1 看 $2 的会话时隐藏位置之前的不算。 */
@@ -255,6 +273,21 @@ export class PgSocialStore implements SocialStore {
     for (const row of r.rows) out.set(row.from_id as string, Number(row.n));
     return out;
   }
+  async latest(player: string, peers: string[]) {
+    const out = new Map<string, DmRow>();
+    if (!peers.length) return out;
+    // 每个会话取一条：两个方向各按 parcel_dms_pair 倒着取隐藏位置（player 看 peer 的）之后的最新一条，再取较新的
+    const r = await this.pool.query(
+      `SELECT d.* FROM unnest($2::uuid[]) AS p(peer)
+       CROSS JOIN LATERAL (SELECT COALESCE((SELECT hidden_before_id FROM parcel_dm_reads WHERE player_id = $1 AND peer_id = p.peer), 0) AS h) m
+       CROSS JOIN LATERAL (SELECT * FROM (
+         (SELECT * FROM parcel_dms WHERE to_id = p.peer AND from_id = $1 AND id > m.h ORDER BY id DESC LIMIT 1)
+         UNION ALL
+         (SELECT * FROM parcel_dms WHERE to_id = $1 AND from_id = p.peer AND id > m.h ORDER BY id DESC LIMIT 1)) x
+         ORDER BY id DESC LIMIT 1) d`, [player, peers]);
+    for (const row of r.rows) { const m = dmRow(row); out.set(m.from_id === player ? m.to_id : m.from_id, m); }
+    return out;
+  }
   async hide(a: string, b: string) {
     await this.pool.query(
       `INSERT INTO parcel_dm_reads (player_id, peer_id, last_read_id, hidden_before_id)
@@ -315,6 +348,8 @@ export interface ParcelSocialDeps {
   log?: (line: string) => void;
 }
 
+/** 握手认出的人和连上时要发的（helloFor）；muted：见面消息里告诉的禁言，null 为查不出来、没告诉。 */
+interface Hello { player: string; credential: string; still: () => Promise<boolean>; hello: object[]; muted: number | null }
 type Refusal = { status: number; code: string };
 const refuse = (code: string, status: number): Refusal => ({ code, status });
 const isRefusal = (r: unknown): r is Refusal => !!r && typeof r === 'object' && 'status' in r && 'code' in r;
@@ -335,6 +370,8 @@ export class ParcelSocial implements SocialNotifier {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private pending = 0;
   private closed = false;
+  /** 玩家|nonce → 这个 nonce 正在处理的那一次：同一个 nonce 的重发排在它后面（SEN-C-581）。 */
+  private sending = new Map<string, Promise<void>>();
   private wss = new WebSocketServer({ noServer: true, maxPayload: SOCIAL_DEFAULTS.payload, perMessageDeflate: false });
   private timer: ReturnType<typeof setInterval>;
   private rooms?: OutpostRooms;
@@ -362,6 +399,9 @@ export class ParcelSocial implements SocialNotifier {
   }
 
   online(player: string): boolean { return this.conns.has(player); }
+
+  /** 连着社交连接的人（SEN-C-581 MuteWatch 查他们的禁言）。 */
+  players(): string[] { return [...this.conns.keys()]; }
 
   /** 好友看到的 player 的在线状态（不含最后在线时间）。 */
   presenceOf(player: string): FriendPresence {
@@ -393,7 +433,7 @@ export class ParcelSocial implements SocialNotifier {
 
   private async identified(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     this.pending++;
-    let who: { player: string; credential: string; still: () => Promise<boolean>; hello: object[] } | null;
+    let who: Hello | null;
     let loading: string | null = null;
     try {
       const raw = req.headers.authorization;
@@ -404,8 +444,8 @@ export class ParcelSocial implements SocialNotifier {
         loading = p.id;
         const friends = new Set(await this.deps.friends.store.friendIds(p.id));
         this.friendsOf.set(p.id, friends);
-        const hello = await this.helloFor(p.id, friends);
-        who = { player: p.id, credential: tokenHash(String(raw).slice(7)), hello,
+        const { hello, muted } = await this.helloFor(p.id, friends);
+        who = { player: p.id, credential: tokenHash(String(raw).slice(7)), hello, muted,
           still: async () => (await this.deps.account(raw))?.id === p.id };
       }
     } catch {
@@ -423,18 +463,23 @@ export class ParcelSocial implements SocialNotifier {
     this.wss.handleUpgrade(req, socket, head, ws => this.accept(ws, identity));
   }
 
-  /** 连上时发的：好友的在线状态、各会话的未读数和待处理申请数。 */
-  private async helloFor(player: string, friends: Set<string>): Promise<object[]> {
+  /**
+   * 连上时发的：好友的在线状态、自己的禁言（SEN-C-590：`{t:'chat_mute', until}`，0 没禁言，断线期间解除的客户端也清掉；查不出来不发）、
+   * 各会话的未读数和待处理申请数。
+   */
+  private async helloFor(player: string, friends: Set<string>): Promise<{ hello: object[]; muted: number | null }> {
     const ids = [...friends];
-    const [seen, unread, view] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
-      this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now())]);
-    return [
+    const [seen, unread, view, muted] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
+      this.deps.store.unread(player, ids), this.deps.friends.store.view(player, this.deps.now()),
+      this.deps.chat.mutedUntil(player).then(until => until ?? 0, () => null)]);
+    return { muted, hello: [
       { t: 'friends', friends: ids.map(f => ({ handle: publicPlayer(f), ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}) })) },
+      ...(muted !== null ? [{ t: 'chat_mute', until: muted }] : []),
       { t: 'unread', dms: Object.fromEntries([...unread].map(([f, n]) => [publicPlayer(f), n])), requests: view.incoming.length },
-    ];
+    ] };
   }
 
-  private accept(ws: WebSocket, who: { player: string; credential: string; still: () => Promise<boolean>; hello: object[] }): void {
+  private accept(ws: WebSocket, who: Hello): void {
     const now = Date.now(), player = who.player;
     const old = this.conns.get(player);
     const c: SocialConn = { ws, player, credential: who.credential, still: who.still, checkedAt: now, lastSeen: now,
@@ -446,6 +491,7 @@ export class ParcelSocial implements SocialNotifier {
     ws.on('message', (raw, binary) => this.message(c, raw as Buffer, binary));
     this.send(c, { t: 'hello', protocol: 1 });
     for (const m of who.hello) this.send(c, m);
+    this.deps.chat.told(player, who.muted);
     if (!old) this.schedulePresence(player);
     this.onlineChanged?.(player, true);
   }
@@ -480,8 +526,18 @@ export class ParcelSocial implements SocialNotifier {
     // 别的类型（以后的客户端加的）不认，也不断开
   }
 
-  /** 发一条私聊（见文件头）。 */
-  private async dm(c: SocialConn, b: Record<string, unknown>): Promise<void> {
+  /** 发一条私聊（见文件头）：同一个 nonce 的一次答完才处理下一次。 */
+  private dm(c: SocialConn, b: Record<string, unknown>): Promise<void> {
+    if (typeof b.nonce !== 'string' || !NONCE_RE.test(b.nonce)) return this.dmOnce(c, b);
+    const key = `${c.player}|${b.nonce}`;
+    const run = (this.sending.get(key) ?? Promise.resolve()).then(() => this.dmOnce(c, b))
+      .catch(e => this.deps.log?.(`social dm failed: ${(e as Error).message}`));
+    this.sending.set(key, run);
+    void run.finally(() => { if (this.sending.get(key) === run) this.sending.delete(key); });
+    return run;
+  }
+
+  private async dmOnce(c: SocialConn, b: Record<string, unknown>): Promise<void> {
     const nonce = typeof b.nonce === 'string' && NONCE_RE.test(b.nonce) ? b.nonce : null;
     const answer = (r: object) => this.send(c, { t: 'dm_result', nonce, ...r });
     if ((b.nonce !== undefined && nonce === null) || typeof b.to !== 'string' || !HANDLE_RE.test(b.to)) return answer({ ok: false, code: 'SCHEMA' });
@@ -609,11 +665,15 @@ export class ParcelSocial implements SocialNotifier {
     } catch (e) { this.deps.log?.(`social requests failed: ${(e as Error).message}`); }
   }
 
-  /** 好友面板每行多给的：在线、地点、最后在线、未读数。 */
+  /** 好友面板每行多给的：在线、地点、最后在线、未读数，和两人最近一条消息 last {id, mine, text, at}（SEN-C-582；没聊过不带）。 */
   async describe(viewer: string, ids: string[]): Promise<Map<string, Record<string, unknown>>> {
-    const [seen, unread] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))), this.deps.store.unread(viewer, ids)]);
-    return new Map(ids.map(f => [f, { ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}),
-      unread: unread.get(f) ?? 0 }]));
+    const [seen, unread, latest] = await Promise.all([this.deps.store.lastSeen(ids.filter(f => !this.conns.has(f))),
+      this.deps.store.unread(viewer, ids), this.deps.store.latest(viewer, ids)]);
+    return new Map(ids.map(f => {
+      const last = latest.get(f);
+      return [f, { ...this.presenceOf(f), ...(seen.has(f) && !this.conns.has(f) ? { last_seen: seen.get(f) } : {}),
+        unread: unread.get(f) ?? 0, ...(last ? { last: { id: last.id, mine: last.from_id === viewer, text: last.body, at: last.created_at } } : {}) }];
+    }));
   }
 
   // ———— HTTP ————
@@ -628,7 +688,8 @@ export class ParcelSocial implements SocialNotifier {
     if (!peer) return refuse('NOT_FOUND', 404);
     const limit = SOCIAL_DEFAULTS.page;
     const [rows, read] = await Promise.all([this.deps.store.page(player, peer, before, limit + 1), this.deps.store.lastRead(player, peer)]);
-    return { ok: true, messages: rows.slice(0, limit).reverse().map(r => ({ id: r.id, mine: r.from_id === player, text: r.body, at: r.created_at })),
+    return { ok: true, messages: rows.slice(0, limit).reverse().map(r => ({ id: r.id, mine: r.from_id === player, text: r.body, at: r.created_at,
+      ...(r.from_id === player && r.nonce ? { nonce: r.nonce } : {}) })),
       more: rows.length > limit, last_read: read };
   }
 
@@ -657,6 +718,13 @@ export class ParcelSocial implements SocialNotifier {
       context = rows.map(r => ({ from: r.from_id === target ? 'target' : 'reporter', text: r.body, at: r.created_at }));
     }
     return this.deps.safety.record(player, target, reason as ReportReason, { place: 'dm', layer: 0 }, context);
+  }
+
+  /** 私聊里屏蔽好友（SEN-C-525）：只认自己现在的好友，屏蔽之后照房间里的屏蔽处理。 */
+  async block(player: string, handle: string): Promise<Refusal | object> {
+    const target = await this.friendBy(player, handle);
+    if (!target) return refuse('NOT_FOUND', 404);
+    return this.deps.safety.blockPlayer(player, target);
   }
 
   /** 删号：内存里的一并去掉（存库的由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
@@ -746,6 +814,13 @@ export function registerParcelSocial(app: FastifyInstance, social: ParcelSocial,
     if (typeof b.with !== 'string' || !HANDLE_RE.test(b.with) || typeof b.reason !== 'string') return answer(reply, refuse('SCHEMA', 400));
     const messages = Array.isArray(b.messages) ? b.messages.slice(0, 20).filter((m): m is number => idOf(m) !== null) : [];
     return answer(reply, await social.report(p.id, b.with, b.reason, messages));
+  });
+  app.post(DM_PATHS.block, { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const p = await account(req);
+    if (!p) return answer(reply, refuse('UNAUTHENTICATED', 401));
+    const b = body(req.body);
+    if (typeof b.with !== 'string' || !HANDLE_RE.test(b.with)) return answer(reply, refuse('SCHEMA', 400));
+    return answer(reply, await social.block(p.id, b.with));
   });
   // 登出（本 token / 全部 token）：响应成功后立刻断开对应的社交连接，不等 60 秒复查（同 online.ts）。
   const signOuts = new WeakMap<FastifyRequest, string>();

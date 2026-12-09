@@ -17,6 +17,12 @@ signal voice_blocks(peers: Array)        # the server's blocked peers, either wa
 ## owner turned visits off, a block came between the two or the owner's account went). No reconnect: it would be refused.
 signal departed(code: String)
 signal emoted(id: int, kind: String)     # C-394: another player in this room sent a fixed emote this client draws
+## C-530 (the room channel, SEN-C-529): a line said in this layer (`{t:"said", epoch, id, msg, text, at}`, this client's
+## own too) and the answer to one of ours (`{t:"say_result", nonce?, ok, msg?, code?, until?, retry_after?}`).
+signal said(line: Dictionary)
+signal say_answered(answer: Dictionary)
+## SEN-C-581: this player was muted or let off mid-session in an open channel (`{t:"chat_mute", until}`; until ms, 0: off).
+signal chat_muted(until: int)
 
 const PROTOCOL := 1
 const SEND_S := 0.1
@@ -47,6 +53,10 @@ var appearance: Dictionary = {}
 ## C-394: the fixed emotes this client draws, named in the join (`emotes`): the server sends an emote only to a client that
 ## named it. Empty (P0's rooms, 0.4.8): none named, none sent.
 var emotes: Array = []
+## C-530: the room channel's version this client shows, named in the join (`chat`, SEN-C-529): the server sends a
+## channel line only to a client that named one, and its `joined` then says whether the room has a channel. 0 (P0's
+## rooms, 0.4.8 and every build before the channel; a player the age page holds back): none named, none sent.
+var chat_version := 0
 ## () -> {position: Vector3, yaw: float, action: String}; read at the send rate.
 var source := Callable()
 ## An OnlineCrowd (or anything with roster / sample / step) that draws the other players.
@@ -127,6 +137,7 @@ func join_message() -> Dictionary:
 	if not appearance.is_empty(): join.appearance = appearance
 	if layout != "": join.layout = layout
 	if not emotes.is_empty(): join.emotes = emotes.duplicate()
+	if chat_version > 0: join.chat = chat_version
 	return join
 
 ## Leaves the room on purpose (no reconnect, no seat kept); the socket keeps polling until the close completes.
@@ -180,6 +191,13 @@ func fish(state: Dictionary) -> void:
 func emote(kind: String) -> bool:
 	if epoch == 0: return false
 	_send({"t": "emote", "epoch": epoch, "emote": kind})
+	return true
+
+## C-530: a line to the room's channel (`{t:"say", epoch, text, nonce}`); the server answers say_answered with the same
+## nonce, and a line it passes comes back to everyone in the layer, this client too, as said. false while not joined.
+func say_line(text: String, nonce: int) -> bool:
+	if epoch == 0 or chat_version <= 0: return false
+	_send({"t": "say", "epoch": epoch, "text": text, "nonce": nonce})
 	return true
 
 func seat_of(id: int) -> String:
@@ -334,6 +352,14 @@ func _message(text: String) -> void:
 			var id := int(m.get("id", -1))
 			if int(m.get("epoch", -1)) != epoch or id == self_id or not members.has(id): return
 			emoted.emit(id, str(m.get("emote", "")))
+		"said":
+			if int(m.get("epoch", -1)) != epoch or not (m.get("text") is String): return
+			said.emit(m)
+		"say_result":
+			say_answered.emit(m)
+		"chat_mute":
+			var until = m.get("until")
+			chat_muted.emit(int(until) if (until is int or until is float) and float(until) > 0 else 0)
 		"fishing":
 			if int(m.get("epoch", -1)) != epoch: return
 			var states: Array = m.get("members", []) if m.get("members", []) is Array else []

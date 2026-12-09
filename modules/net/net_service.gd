@@ -110,8 +110,8 @@ func is_guest() -> bool:
 ## 启动时恢复已保存的账号会话。只有服务器明确回 401（token 失效）才清掉回游客；断网、限流、服务器
 ## 出错都保留本机账号先按账号进入，原因记在 restore_error 供界面提示（C-110）。
 func _resume_account() -> bool:
-	_follow_account()
 	await session.adopt_account(account.token, account.player_id, account.user_id)
+	_follow_account()
 	var me := await AccountSession.me(client)
 	if me.ok:
 		restore_error = ""
@@ -122,8 +122,8 @@ func _resume_account() -> bool:
 		return true
 	restore_error = ""
 	account.clear(account_path)
-	_follow_account()
 	await session.forget_identity()
+	_follow_account()
 	return false
 
 ## 只读回本机已保存的账号 token（C-32）：给跳过 boot() 的隔离测试包用，不做匿名登录、不取农场、
@@ -161,10 +161,10 @@ func ensure_city(city_id: String) -> Dictionary:
 func sign_in_with(body: Dictionary) -> bool:
 	if str(body.get("token", "")).is_empty() or str(body.get("user_id", "")).is_empty(): return false
 	account.adopt(body, account_path)
-	_follow_account()
 	restore_error = ""
 	deleted_here = false
 	await session.adopt_account(account.token, account.player_id, account.user_id)
+	_follow_account()
 	await session.refresh()
 	if session.has_farm(): await ensure_city(session.region_id)
 	await _probe_online()
@@ -176,10 +176,10 @@ func sign_out(guest_login := true) -> void:
 	if account.signed_in():
 		await client.request("DELETE", "/auth/token")
 	account.clear(account_path)
-	_follow_account()
 	restore_error = ""
 	deleted_here = false
 	await session.forget_identity()
+	_follow_account()
 	if guest_login: await session.login()
 	online_available = false
 	account_changed.emit(false)
@@ -189,15 +189,18 @@ func delete_account(password: String, guest_login := true) -> Dictionary:
 	var result := await AccountSession.delete_account(client, password)
 	if result.ok:
 		account.clear(account_path)
-		_follow_account()
 		deleted_here = true
 		await session.forget_identity()
+		_follow_account()
 		if guest_login: await session.login()
 		online_available = false
 		account_changed.emit(false)
 	return result
 
 ## SEN-C-562: the account's own saved look (Avatar.use_account), not the previous account's; signed out: the signed-out one.
+## SEN-C-574: called once the session has switched (adopt_account / forget_identity): a request sent before still goes
+## with the previous account's token and is asked for the previous account (its answer is dropped: Avatar.is_current_user),
+## and the room joined with the previous token is not sent the next account's look meanwhile (OnlineSpace).
 func _follow_account() -> void:
 	if not avatar_follows_account: return
 	var avatar := get_node_or_null("/root/Avatar")

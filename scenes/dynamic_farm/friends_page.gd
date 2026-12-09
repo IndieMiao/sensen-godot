@@ -4,21 +4,26 @@ extends Control
 ## two-way switch `Friends` / `Requests` (40 high on `surface/sunken`, the chosen one white with `elevation/e1`; each
 ## with its unread capsule — Requests the requests received, Friends the unread messages SEN-C-525 brings), then the
 ## list under it:
-## - Friends: a 64 high row each in the server's order — the face (44; the online dot only when the server says, SEN-C-523),
-##   the name (14 ExtraBold). A tap opens the row's menu, `Remove friend` (red) → `Remove <name>?` (`Remove` in red,
-##   `Cancel`; no body) → sent at once, `Removed <name>` and the row folds away (160) — SEN-C-525 turns the tap into the
-##   chat and moves `Remove friend` into its `···` (3G). None: `No friends yet`.
+## - Friends: a 64 high row each — the face (44; the online dot only when the server says, SEN-C-523), the name (14
+##   ExtraBold) and under it the latest message either way (SEN-C-582, 1C: 12 Bold `text/muted`, `text/primary` while
+##   unread; one line, cut with …), at the right its time (`type/micro`: `14:02` today, `Yesterday`, else `Dec 3`, as the
+##   report drawer's) over their unread messages' capsule (C-525). The latest chat first; friends never chatted with
+##   after, in the server's order. A tap opens the chat with them
+##   (chat_page.gd, over this page; C-525 moved `Remove friend` into the chat's `···`, 3G); a friend removed or blocked
+##   folds away (160). None: `No friends yet`.
 ## - Requests: `Received` (each `Accept` — compact primary — and `Decline`), then `Sent` (a grey `Requested` and
 ##   `Cancel`); a group with nobody is left out, both empty: `No requests`. A key sends at once and shows `…` until
 ##   the answer; a row that goes folds away (160).
 ## Everything comes from ParcelFriends (the server's lists, read again as the page opens); its lines show on this page's
-## toast while it is on top. ‹, Back and leaving close it (`closed`), dropping any menu or question.
+## toast while it is on top. ‹, Back and leaving close it (`closed`), dropping any chat over it.
+## C-561 (V-1943; D-1388 5C and README §2 “Toast”): the toast is the dark pill at the page's foot, its bottom edge TOAST_FOOT
+## over the safe bottom, so it never covers the `Friends` / `Requests` switch or takes its taps.
 
 signal closed
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
-const Confirm := preload("res://scenes/p0/panels/p0_home_move_confirm.gd")
-const P0Names := preload("res://modules/p0/p0_names.gd")
+const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
+const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
 
 const TITLE := "Friends"
 const TABS := ["Friends", "Requests"]
@@ -27,15 +32,13 @@ const SENT := "Sent"
 const REQUESTED := "Requested"
 const NO_FRIENDS := "No friends yet"
 const NO_REQUESTS := "No requests"
-const REMOVE_FRIEND := "Remove friend"
-const REMOVE_TITLE := "Remove %s?"
-const REMOVE := "Remove"
 const ROW_H := 64.0
 const FACE := 44.0
 const TAB_H := 40.0
 const _TAB_GAP := 8.0
 const _FOLD_MS := 160
-const _CONFIRM_TITLE_W := 294.0
+## The toast pill's foot over the page's safe bottom (5C: 744 of 780, 36 over the foot).
+const TOAST_FOOT := 36.0
 
 var friends: Node
 var safe_top := 0.0
@@ -44,13 +47,15 @@ var header: UiPageHeader
 var tabs: Control
 var list: VBoxContainer
 var scroll: TouchScrollContainer
-var stack: ModalStack
 var toast: ToastLayer
 var tab := 0
 var _rows := {}        # key ("f:", "i:", "o:" + handle; "h:…", "e:…") → its node, as shown
-var _pressed := {}     # handle → the key pressed ("accept", "decline", "cancel", "remove")
-var _menu := {}        # {holder, menu, handle}
-var _confirm: Control
+var _pressed := {}     # handle → the key pressed ("accept", "decline", "cancel")
+## C-525: the chat open over this page (chat_page.gd), and a chat being opened (the terms asked first).
+var chat: Control
+var _opening := false
+## SEN-C-582: the device clock (unix ms) the rows' times are told by; tests set their own.
+var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 
 func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ := 0) -> void:
 	friends = friends_
@@ -95,12 +100,9 @@ func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ :=
 	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list.add_theme_constant_override(&"separation", 0)
 	scroll.add_child(list)
-	stack = ModalStack.new()
-	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(stack)
 	toast = ToastLayer.new()
 	add_child(toast)
-	toast.anchor_pill(P0SettingsPage.header_bottom(safe_top) + UiTokens.SPACE_S5)
+	toast.anchor_pill_foot(safe_bottom + TOAST_FOOT)
 
 func _ready() -> void:
 	tabs.call("select", tab)
@@ -113,14 +115,10 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if friends != null: friends.pop_sink(toast)
 
-## ‹ / Android Back: the menu, then the question, then the page.
+## ‹ / Android Back: the chat over it first (its own menu, drawer or card first), then the page.
 func back() -> void:
-	if not _menu.is_empty():
-		close_menu()
-		return
-	if is_instance_valid(_confirm):
-		if not _removing(): stack.close_card()
-		_confirm = null
+	if is_instance_valid(chat):
+		chat.call("back")
 		return
 	closed.emit()
 
@@ -128,7 +126,6 @@ func show_tab(i: int) -> void:
 	if i == tab and list.get_child_count() > 0: return
 	tab = clampi(i, 0, TABS.size() - 1)
 	tabs.call("select", tab)
-	close_menu()
 	for k in _rows: if is_instance_valid(_rows[k]): _rows[k].queue_free()
 	_rows.clear()
 	for c in list.get_children():
@@ -141,11 +138,15 @@ func show_tab(i: int) -> void:
 func _render() -> void:
 	if friends == null: return
 	tabs.call("set_count", 1, friends.incoming.size())
-	tabs.call("set_count", 0, 0)   # unread messages: SEN-C-525
+	tabs.call("set_count", 0, friends.messages_unread())
 	var want: Array = []   # [key, make: Callable, signature]
 	if tab == 0:
-		for r in friends.friends:
-			want.append(["f:" + r.handle, _friend_row.bind(r), [r.name, r.get("online"), friends.pending(r.handle)]])
+		var now := int(now_ms.call())
+		for r in by_latest(friends.friends):
+			var last: Dictionary = friends.last_of(r.handle)
+			var when := ReportDrawer.time_text(int(last.at), now) if not last.is_empty() else ""
+			want.append(["f:" + r.handle, _friend_row.bind(r, when),
+				[r.name, friends.online_of(r.handle), friends.unread_of(r.handle), last.get("id", 0), when]])
 		if want.is_empty() and friends.read: want.append(["e:friends", _empty.bind(NO_FRIENDS), []])
 	else:
 		if not friends.incoming.is_empty(): want.append(["h:received", _group.bind(RECEIVED), []])
@@ -206,7 +207,7 @@ func _base_row(r: Dictionary) -> HBoxContainer:
 	row.custom_minimum_size.y = ROW_H
 	row.add_theme_constant_override(&"separation", UiTokens.SPACE_S5)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var face: Control = FriendUi.Face.new(FACE, str(r.handle), r.get("online"))
+	var face: Control = FriendUi.Face.new(FACE, str(r.handle), friends.online_of(str(r.handle)))
 	row.add_child(face)
 	var name_l := UiKit.label(friends.shown_name(r), UiTokens.STYLE_BODY_XB14)
 	name_l.name = "Name"
@@ -229,10 +230,63 @@ func _framed(content: Control, tappable := false) -> Control:
 	box.add_child(content)
 	return box
 
-func _friend_row(r: Dictionary) -> Control:
-	var box: Control = _framed(_base_row(r), true)
+## SEN-C-582: the friends, the latest chat first (by its time, then its id); those never chatted with after, as listed.
+func by_latest(rows: Array) -> Array:
+	var talked: Array = []
+	var others: Array = []
+	for r in rows: (talked if not friends.last_of(str(r.handle)).is_empty() else others).append(r)
+	talked.sort_custom(func(a, b):
+		var x: Dictionary = friends.last_of(str(a.handle))
+		var y: Dictionary = friends.last_of(str(b.handle))
+		return int(x.at) > int(y.at) if int(x.at) != int(y.at) else int(x.id) > int(y.id))
+	return talked + others
+
+func _friend_row(r: Dictionary, when := "") -> Control:
+	var row := _base_row(r)
 	var handle := str(r.handle)
-	box.connect(&"pressed", func(): open_menu(handle, box))
+	var unread_n: int = friends.unread_of(handle)
+	var last: Dictionary = friends.last_of(handle)
+	if not last.is_empty():
+		# the name over the latest message (1C): both in the middle column, the row's height unchanged
+		var name_l: Label = row.get_node(^"Name")
+		var col := VBoxContainer.new()
+		col.name = "Middle"
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override(&"separation", 2)
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.remove_child(name_l)
+		col.add_child(name_l)
+		var said := str(last.text).replace("\n", " ")
+		var line := UiKit.label(said, UiTokens.STYLE_CAPTION_B12)
+		line.name = "Last"
+		# set either way: UiKit.label leaves `text/primary` (the same value as COLOR_TEXT) to the theme's own colour
+		line.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_PRIMARY if unread_n > 0 else UiTokens.COLOR_TEXT_MUTED)
+		line.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		line.clip_text = true
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ChatPage._fit_font(line, said)   # a friend's Chinese words: Nunito with Noto Sans SC behind it (C-525)
+		col.add_child(line)
+		row.add_child(col)
+		row.move_child(col, 1)
+	var side := VBoxContainer.new()
+	side.name = "Side"
+	side.alignment = BoxContainer.ALIGNMENT_CENTER
+	side.add_theme_constant_override(&"separation", 4)
+	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if when != "":
+		var time_l := UiKit.label(when, UiTokens.STYLE_TYPE_MICRO, UiTokens.COLOR_TEXT_MUTED)
+		time_l.name = "Time"
+		time_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		time_l.size_flags_horizontal = Control.SIZE_SHRINK_END
+		side.add_child(time_l)
+	var unread: Control = FriendUi.Count.new(unread_n)
+	unread.name = "Unread"
+	unread.size_flags_horizontal = Control.SIZE_SHRINK_END
+	side.add_child(unread)
+	row.add_child(side)
+	var box: Control = _framed(row, true)
+	box.connect(&"pressed", func(): open_chat(handle))
 	return box
 
 func _incoming_row(r: Dictionary) -> Control:
@@ -304,68 +358,21 @@ func _do(action: String, handle: String) -> void:
 		"cancel": friends.cancel(handle)
 	_render()
 
-# ---------------------------------------------------------------- Remove friend
-## A friend row's menu under the row's right side: `Remove friend`.
-func open_menu(handle: String, row: Control) -> void:
-	close_menu()
-	if friends == null or friends.relation(handle) != "friend": return
-	var holder := Control.new()
-	holder.name = "MenuHolder"
-	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	holder.mouse_filter = Control.MOUSE_FILTER_STOP
-	holder.gui_input.connect(func(e: InputEvent): if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed: close_menu())
-	add_child(holder)
-	var menu: Control = FriendUi.Menu.new([{"id": "remove", "text": REMOVE_FRIEND}])
-	holder.add_child(menu)
-	menu.connect(&"picked", func(_id: String):
-		close_menu()
-		confirm_remove(handle))
-	_menu = {"holder": holder, "menu": menu, "handle": handle}
-	var s := menu.get_combined_minimum_size()
-	var at := get_global_transform_with_canvas().affine_inverse() * row.get_global_transform_with_canvas() * Vector2.ZERO
-	var y := at.y + row.size.y - 8.0
-	if y + s.y > size.y - safe_bottom - UiTokens.SPACE_PAGE: y = at.y - s.y + 8.0
-	menu.position = Vector2(size.x - UiTokens.SPACE_PAGE - s.x, y)
-	menu.size = s
-
-func menu_node() -> Control: return _menu.get("menu") if not _menu.is_empty() else null
-
-func close_menu() -> void:
-	if _menu.is_empty(): return
-	if is_instance_valid(_menu.holder): _menu.holder.queue_free()
-	_menu = {}
-
-## `Remove <name>?` with `Remove` (red) and `Cancel`; the scrim is Cancel.
-func confirm_remove(handle: String) -> void:
-	var who: String = friends.shown_name(friends.row(handle))
-	var c: Control = Confirm.new()
-	c.name = "RemoveConfirm"
-	c.theme = UiKit.theme()
-	c.card.find_child("Body", true, false).hide()
-	c.move.label = REMOVE
-	c.move.kind = UiCommandButton.Kind.DESTRUCTIVE
-	c.move.sends = true
-	c.cancelled.connect(func(): if not _removing(): stack.close_card())
-	c.move_pressed.connect(func(): _remove(handle, c))
-	stack.open_card(c, {"scrim": 0.0, "scrim_closes": false})
-	_confirm = c
-	var title := c.card.find_child("Title", true, false) as Label
-	title.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	title.autowrap_mode = TextServer.AUTOWRAP_OFF
-	title.text = P0Names.title(REMOVE_TITLE, who, title.get_theme_font(&"font"), title.get_theme_font_size(&"font_size"), _CONFIRM_TITLE_W)
-
-func confirm_card() -> Control: return _confirm if is_instance_valid(_confirm) else null
-
-func _removing() -> bool: return is_instance_valid(_confirm) and _confirm.move.phase == CommandLifecycle.State.PENDING
-
-func _remove(handle: String, c: Control) -> void:
-	if _removing() or friends == null: return
-	c.move.phase = CommandLifecycle.State.PENDING
-	_pressed[handle] = "remove"
-	await friends.remove(handle)
-	if not is_inside_tree(): return
-	if is_instance_valid(c) and stack.card() == c: stack.close_card()
-	if _confirm == c: _confirm = null
+# ---------------------------------------------------------------- the chat (C-525)
+## The chat with a friend over this page: after the age page and the terms (ChatPage.open_over; nothing when held back).
+func open_chat(handle: String) -> void:
+	if friends == null or _opening or is_instance_valid(chat): return
+	_opening = true
+	var page: Control = await ChatPage.open_over(self, friends, handle, safe_top, safe_bottom, toast)
+	_opening = false
+	if page == null: return
+	if not is_inside_tree():
+		page.queue_free()
+		return
+	chat = page
+	page.connect(&"closed", func():
+		if chat == page: chat = null
+		page.queue_free())
 
 # ---------------------------------------------------------------- pieces
 ## A row with a 1 px line along its foot.
