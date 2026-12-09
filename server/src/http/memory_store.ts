@@ -113,8 +113,10 @@ export class MemoryStore implements Store {
     return { guest: !player.user_id, last_active_at: Math.max(this.seen.get(playerId) ?? 0, ...used) };
   }
 
-  private issue(playerId: string): string {
+  /** `only`: an account sign-in ends every other token of the player (SEN-C-613, one device per account). */
+  private issue(playerId: string, only = false): string {
     const token = newToken();
+    if (only) this.dropTokens(t => t.player_id === playerId);
     this.tokens.push({
       id: randomUUID(), player_id: playerId, token_hash: tokenHash(token), last_used_at: this.deps.now(),
     });
@@ -193,7 +195,7 @@ export class MemoryStore implements Store {
       this.players.set(player.id, player);
     }
     this.seen.set(player.id, now);
-    return { player: structuredClone(player), token: this.issue(player.id) };
+    return { player: structuredClone(player), token: this.issue(player.id, true) };
   }
   async revokeUserTokens(userId: string) {
     const ids = new Set([...this.players.values()].filter(p => p.user_id === userId).map(p => p.id));

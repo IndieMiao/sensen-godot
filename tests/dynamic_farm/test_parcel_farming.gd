@@ -5,7 +5,9 @@ extends SceneTree
 ## C-141: crop sway on the stage layers: the sway material, ripe sway on the mature stage only, shakes kept across redraws.
 ## C-208: the soil and plant layers drawn in chunks the camera can cull, every instance where one batch drew it.
 ## C-265: a redraw rewrites only the chunks whose cells changed; when the next carrot changes stage.
-## C-148: Energy, P0's numbers, the same cases as the server (fixtures/energy_cases.json), the key's price and Rest.
+## C-148: Energy, P0's numbers, the same cases as the server (fixtures/energy_cases.json), the key's price.
+## SEN-C-628: Rest at the cottage's door is gone; Jasmine's Coffee (claim_coffee, drink_coffee), the same cases as the
+## server (fixtures/coffee_cases.json).
 ## C-151: watering, the same cases as the server (fixtures/watering_cases.json), the keys at the well and on dry crops.
 ## C-152: farm levels, the same cases as the server (fixtures/level_cases.json), Scott's upgrade sheet and the Build key.
 ## C-290: clearing a yard obstacle gives its role's drop, the same cases as the server (fixtures/clear_drop_cases.json).
@@ -44,6 +46,8 @@ func _run() -> void:
 	_crop_redraws()
 	_energy()
 	_energy_cases()
+	_coffee()
+	_coffee_cases()
 	_clear_drops()
 	_clear_drop_cases()
 	_energy_space()
@@ -959,7 +963,8 @@ func _energy() -> void:
 	var p0 = JSON.parse_string(FileAccess.get_file_as_string("res://assets/p0/p0_content.json"))
 	var e: Dictionary = rules.energy
 	_check(e.max_base == int(p0.energy.max_base) and e.max_base == 200 and e.per_level == 10, "energy: pool 200, +10 a farm level (P0)")
-	_check(e.regen_ms == int(p0.energy.regen_ms) and e.rest_amount == int(p0.energy.rest_amount), "energy: +1 per 4 min, Rest +60 (P0)")
+	_check(e.regen_ms == int(p0.energy.regen_ms) and not e.has("rest_amount") and rules.coffee.energy == int(p0.energy.rest_amount),
+		"energy: +1 per 4 min (P0); SEN-C-628: P0 Rest's +60 is a Coffee's, Rest is gone")
 	_check(e.blessing.days == int(p0.blessing.days) and is_equal_approx(e.blessing.regen_mult, float(p0.blessing.regen_mult)), "energy: Newcomer 7 days ×1.5 (P0)")
 	_check(e.costs == {"clear_obstacle": 2, "till": 2, "gather": 2, "feed": 1, "draw_water": 2},
 		"energy: clear 2, till 2, gather 2, feed an animal 1 (P0), draw water 2 (C-151)")
@@ -993,6 +998,79 @@ func _energy_cases() -> void:
 		# JSON numbers read as floats: compare through JSON text.
 		var want := JSON.stringify(_ints(c.expect), "", true)
 		_check(JSON.stringify(_ints(got), "", true) == want, "energy case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
+
+## SEN-C-628: Jasmine's Coffee rules as the server's (4 hours, 1 held, +60, P0's Coffee item), malformed rules refused,
+## the save's claim time read as the server reads it, the refusals' order and details, and the local stand-in's save.
+func _coffee() -> void:
+	var rules := ParcelFarm.rules()
+	_check(rules.coffee == {"item": "drink_coffee", "cooldown_seconds": 14400, "max_held": 1, "energy": 60},
+		"coffee: 4 hours apart, 1 held, +60 Energy, P0's Coffee")
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	for broken: Dictionary in [{"cooldown_seconds": 0}, {"cooldown_seconds": 8 * 86400}, {"max_held": 0}, {"energy": 0},
+			{"energy": 1.5}, {"item": "Coffee!"}, {"item": "seed_carrot"}, {"item": "crop_carrot"}]:
+		var bad := raw.duplicate(true)
+		bad.coffee.merge(broken, true)
+		_check(ParcelFarm.parse_rules(bad).is_empty(), "coffee: %s is refused as the server" % JSON.stringify(broken))
+	var none := raw.duplicate(true)
+	none.erase("coffee")
+	var without := ParcelFarm.parse_rules(none)
+	_check(not without.is_empty() and without.coffee.is_empty(), "coffee: rules without it still read (no Coffee)")
+	var bare := ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0 - 8 * 86400000) as Dictionary
+	bare.energy = {"value": 50, "at": T0, "rested_on": null}
+	_check(ParcelFarm.apply(without, bare, [{"type": "claim_coffee"}], T0).code == "NO_COFFEE_RULES"
+		and ParcelFarm.apply(without, bare, [{"type": "drink_coffee"}], T0).code == "NO_COFFEE_RULES", "coffee: none in the rules, none given or drunk")
+	# The save's claim time: kept when whole, dropped (never claimed) when not, as the server's withEconomy.
+	_check(not ParcelFarm.normalize(bare).has("coffee_at"), "coffee: an old save has no claim time")
+	_check(ParcelFarm.normalize(bare.merged({"coffee_at": T0})).coffee_at == T0, "coffee: a claim time is kept")
+	_check(not ParcelFarm.normalize(bare.merged({"coffee_at": "x"})).has("coffee_at")
+		and not ParcelFarm.normalize(bare.merged({"coffee_at": 1.5})).has("coffee_at"), "coffee: a malformed claim time reads as never")
+	var trip := ParcelFarm.normalize(JSON.parse_string(JSON.stringify(bare.merged({"coffee_at": T0}))))
+	_check(trip.coffee_at == T0 and trip.coffee_at is int, "coffee: a JSON round trip keeps the claim time whole")
+	# The refusals the greeting and the bag will show (C-629): when the next cup is ready, and how long.
+	var held := bare.merged({"coffee_at": T0 - 3600000}, true)
+	held.bag = held.bag.merged({"drink_coffee": 1})
+	_check(ParcelFarm.coffee_refusal(rules, held, T0) == {"code": "COFFEE_COOLDOWN",
+		"detail": {"ready_at": T0 + 3 * 3600000, "ready_in": 3 * 3600000, "have": 1, "max": 1}}, "coffee: cooling down, how long")
+	_check(ParcelFarm.coffee_refusal(rules, held, T0 + 3 * 3600000).code == "COFFEE_HELD", "coffee: the cooldown over, a cup held")
+	_check(ParcelFarm.coffee_refusal(rules, bare, T0).code == "", "coffee: never claimed, none held: Jasmine gives")
+	_check(ParcelFarm.drink_refusal(rules, held, T0).code == "", "coffee: a cup and room: it can be drunk")
+	_check(ParcelFarm.drink_refusal(rules, bare, T0) == {"code": "NO_COFFEE", "detail": {"item": "drink_coffee"}}, "coffee: none to drink")
+	# Full by regen at `now`, though the save says 50 at an old time: drink_refusal settles a copy, the save is unchanged.
+	var regen := held.duplicate(true)
+	regen.energy = {"value": 50, "at": T0 - 86400000, "rested_on": null}
+	_check(ParcelFarm.drink_refusal(rules, regen, T0) == {"code": "ENERGY_FULL", "detail": {"value": 200, "max": 200}}
+		and regen.energy.value == 50, "coffee: full once settled to now; the save itself untouched")
+	# The local stand-in (the scene's offline store) applies both and keeps the save.
+	var dir := "user://test_parcel_coffee_%d" % Time.get_ticks_usec()
+	var store := LocalStore.new("p-C", dir)
+	store.now_ms = func() -> int: return T0
+	var first := store.enter()
+	var low: Dictionary = first.farm.duplicate(true)
+	low.energy = {"value": 20, "at": T0, "rested_on": null}
+	store._save(low, first.farm_version)
+	var got := store.send(first.farm_version, [{"type": "claim_coffee"}])
+	_check(got.ok and int(got.farm.bag.get("drink_coffee", 0)) == 1 and got.farm.coffee_at == T0, "store: Jasmine's cup is in the bag")
+	var again := store.send(got.farm_version, [{"type": "claim_coffee"}])
+	_check(not again.ok and again.code == "COFFEE_COOLDOWN" and again.farm_version == got.farm_version, "store: a second cup waits")
+	var drunk := store.send(got.farm_version, [{"type": "drink_coffee"}])
+	_check(drunk.ok and not drunk.farm.bag.has("drink_coffee") and drunk.farm.energy.value == 80, "store: drunk, 20 -> 80")
+	var reread: Dictionary = store.read()
+	_check(reread.farm.energy.value == 80 and reread.farm.coffee_at == T0, "store: the save keeps it")
+	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	DirAccess.remove_absolute(dir)
+
+## SEN-C-628: the shared Coffee cases: the client's apply gives the server's bag, Energy and claim time for every one.
+func _coffee_cases() -> void:
+	var rules := ParcelFarm.rules()
+	var shared = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/coffee_cases.json"))
+	_check(shared is Dictionary and shared.cases.size() >= 12, "coffee cases: the shared fixture reads")
+	for c: Dictionary in shared.cases:
+		var farm := ParcelFarm.normalize(c.farm)
+		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now), shared.parcel_id)
+		var got := {"ok": true, "bag": r.state.bag, "energy": r.state.energy, "coffee_at": r.state.get("coffee_at")} if r.ok \
+			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
+		var want := JSON.stringify(_ints(c.expect), "", true)
+		_check(JSON.stringify(_ints(got), "", true) == want, "coffee case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
 
 ## C-290: the rules' drops for each yard obstacle role, the key's price per role, and a save that keeps the counts.
 func _clear_drops() -> void:
@@ -1042,49 +1120,41 @@ func _ints(v: Variant) -> Variant:
 	if v is Array: return v.map(_ints)
 	return v
 
-## The key's Rest at the cottage's door: the door row turns with the cottage; rested today or full refuses.
+## The cottage's door row turns with the cottage (the way in). SEN-C-628: the door offers no Rest any more, and the
+## client refuses `rest` as the server does (an unknown command).
 func _energy_space() -> void:
 	var rules := ParcelFarm.rules()
 	var data := Data.decode(Fixture.farm())
 	var path := Space.protected_path(data)
 	var state := ParcelFarm.welcome(rules, ParcelFarm.empty_state(), T0) as Dictionary
-	_check(Space.door_row(state).is_empty() and Space.door_cell(state) == null, "rest: no cottage, no door")
+	_check(Space.door_row(state).is_empty() and Space.door_cell(state) == null, "door: no cottage, no door")
 	# C-150: the cottage is found in the building list, whatever else stands there and whatever `house` says.
 	var cottage := {"model": "cottage", "x": 8, "y": 6, "width": 3, "depth": 3, "rotation": 0, "built_at": T0}
 	var other := {"id": 1, "type": "shed", "model": "shed", "x": 2, "y": 2, "width": 2, "depth": 2, "rotation": 0, "built_at": T0}
 	state.buildings = [other, cottage.merged({"id": 2, "type": "cottage"})]
 	state.house = null
-	_check(ParcelFarm.has_home(state) and ParcelFarm.home_building(state).id == 2, "rest: the cottage is building 2 of the list")
+	_check(ParcelFarm.has_home(state) and ParcelFarm.home_building(state).id == 2, "door: the cottage is building 2 of the list")
 	_check(Space.door_row(state).keys().size() == 3 and Space.door_row(state).has(Vector2i(9, 6)) and Space.door_cell(state) == Vector2i(9, 6),
-		"rest: rotation 0 opens to −y, the door in the middle")
+		"door: rotation 0 opens to −y, the door in the middle")
 	var turned := state.duplicate(true)
 	for turn in [[1, Vector2i(10, 7)], [2, Vector2i(9, 8)], [3, Vector2i(8, 7)]]:
 		turned.buildings[1].rotation = turn[0]
-		_check(Space.door_cell(turned) == turn[1], "rest: rotation %d's door at %s" % [turn[0], turn[1]])
+		_check(Space.door_cell(turned) == turn[1], "door: rotation %d's door at %s" % [turn[0], turn[1]])
 	var no_cottage := state.duplicate(true)
 	no_cottage.buildings = [other]
 	no_cottage.house = cottage
-	_check(not ParcelFarm.has_home(no_cottage) and Space.door_cell(no_cottage) == null, "rest: buildings without a cottage, no door")
-	_check(ParcelFarm.apply(rules, no_cottage.merged({"energy": {"value": 50, "at": T0, "rested_on": null}}, true), [{"type": "rest"}], T0).code
-		== "NO_HOUSE", "rest: the client refuses it without a cottage in the list, as the server")
+	_check(not ParcelFarm.has_home(no_cottage) and Space.door_cell(no_cottage) == null, "door: buildings without a cottage, no door")
 	var old_save := state.duplicate(true)
 	old_save.erase("buildings")
 	old_save.house = cottage
-	_check(ParcelFarm.has_home(old_save) and Space.door_cell(old_save) == Vector2i(9, 6), "rest: an old house-only save reads its cottage")
+	_check(ParcelFarm.has_home(old_save) and Space.door_cell(old_save) == Vector2i(9, 6), "door: an old house-only save reads its cottage")
 	state.energy = {"value": 50, "at": T0, "rested_on": null}
-	var rest := Space.action(rules, data, path, {}, state, Vector2i(8, 6), T0)
-	_check(rest.verb == "rest" and rest.refusal == "" and rest.command == {"type": "rest"} and rest.gain == 60, "rest: the door row offers Rest +60")
-	_check(Space.action(rules, data, path, {}, state, Vector2i(9, 7), T0).refusal == Space.HOUSE, "rest: the rest of the cottage still says House here")
-	state.energy.value = 170
-	_check(Space.action(rules, data, path, {}, state, Vector2i(9, 6), T0).gain == 30, "rest: near the top it gives what fits")
-	var rested: Dictionary = ParcelFarm.apply(rules, state, [{"type": "rest"}], T0).state
-	_check(rested.energy.value == 200 and rested.energy.rested_on == "2026-11-22", "rest: the client applies it as the server")
-	rested.energy.value = 100
-	_check(Space.action(rules, data, path, {}, rested, Vector2i(9, 6), T0 + 60000).refusal == Space.RESTED, "rest: once a player day")
-	rested.energy.at = T0 + 12 * 3600000
-	_check(Space.action(rules, data, path, {}, rested, Vector2i(9, 6), T0 + 12 * 3600000).refusal == "", "rest: again after 04:00")
-	state.energy.value = 200
-	_check(Space.action(rules, data, path, {}, state, Vector2i(9, 6), T0).refusal == Space.FULL, "rest: nothing to gain when full")
+	for at: Vector2i in [Vector2i(8, 6), Vector2i(9, 6), Vector2i(9, 7)]:
+		var key := Space.action(rules, data, path, {}, state, at, T0)
+		_check(key.verb != "rest" and key.refusal == Space.HOUSE and key.command.is_empty(),
+			"SEN-C-628: %s of the cottage (door row or not) says House here, no Rest" % at)
+	var no_rest := ParcelFarm.apply(rules, state, [{"type": "rest"}], T0)
+	_check(not no_rest.ok and no_rest.code == "SCHEMA" and no_rest.index == 0, "SEN-C-628: the client refuses rest as the server (SCHEMA)")
 	# The local stand-in refuses a short command and keeps its save.
 	var dir := "user://test_parcel_energy_%d" % Time.get_ticks_usec()
 	var store := LocalStore.new("p-E", dir)

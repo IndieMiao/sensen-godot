@@ -9,6 +9,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
+/** 游客（install_key）同时有效的 token 上限；账号登录只留最新一个（SEN-C-613，Store.authUser）。 */
 export const MAX_ACTIVE_TOKENS = 5;
 export const TOKEN_IDLE_MS = 90 * 24 * 3600_000;
 export const INSTALL_KEY_BYTES = 16;
