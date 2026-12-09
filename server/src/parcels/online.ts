@@ -18,7 +18,8 @@
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
  * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
  * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
- * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。
+ * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。好友开关 PARCEL_FRIENDS 关着时（SEN-C-654），buildApp 把房间表的频道
+ * 全当关传进来，这里按没有频道处理。
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -146,6 +147,25 @@ export function loadParcelOnline(contentDir: string): ParcelOnlineConfig {
 export function parcelOnlineFromEnv(env: Record<string, string | undefined>): boolean | null {
   const raw = env.PARCEL_ONLINE ?? '';
   return raw === '' || raw === '1' ? true : raw === '0' ? false : null;
+}
+
+/**
+ * 房间公共频道跟好友开关 PARCEL_FRIENDS 走（SEN-C-654）：关着时房间表里码头、驿站、农场拜访的 `chat` 全当关（不改文件），
+ * 开着时原样返回。buildApp 把它的结果交给房间服务和农场拜访，启动日志的 room_chat 也按它算。
+ */
+export function roomChannels(config: ParcelOnlineConfig, friendsOn: boolean): ParcelOnlineConfig {
+  if (friendsOn) return config;
+  return { ...config, rooms: config.rooms.map(r => ({ ...r, chat: false })), ...(config.farm ? { farm: { ...config.farm, chat: false } } : {}) };
+}
+
+/**
+ * 启动日志 farm-server listening 里的 room_chat（SEN-C-654）：房间开着（PARCEL_ONLINE、这个进程是房间写入方）、好友开关开着、
+ * 房间表里至少一处开了频道时为 on，否则 off。部署后看这一项就能确认房间聊天关着，不用登录进房。
+ */
+export function roomChatLog(config: ParcelOnlineConfig | undefined, friendsOn: boolean, realtime: boolean): 'on' | 'off' {
+  if (!config || !realtime) return 'off';
+  const c = roomChannels(config, friendsOn);
+  return c.rooms.some(r => r.chat) || c.farm?.chat === true ? 'on' : 'off';
 }
 
 /** 房间表 → P0 房间服务的 spec（驿站用 P0 室内据点的 role，码头是自己的 pier）。 */

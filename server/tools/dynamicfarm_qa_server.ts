@@ -24,7 +24,7 @@
  * it, the last claimant's), so two players' fish and Energy can be read apart. A second player at the pier that fishes on
  * its own save: tools/parcel_pier_peer.ts.
  * SEN-C-509: the debug coins command (the internal test package's button) is on here, as on the internal test server.
- * SEN-C-551: friends (SEN-C-522, /v1/parcels/friends and the report reason offensive_message) are off unless QA_PARCEL_FRIENDS=1,
+ * SEN-C-551: friends (SEN-C-522, /v1/parcels/friends, the room channels (SEN-C-654) and the report reason offensive_message) are off unless QA_PARCEL_FRIENDS=1,
  * as the real server's PARCEL_FRIENDS; they need QA_PARCEL_ONLINE=1 too. The line `QA_PARCEL_FRIENDS on` says they are on.
  */
 import { createServer } from 'node:http';
