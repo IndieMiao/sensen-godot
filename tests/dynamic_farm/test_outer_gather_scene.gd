@@ -155,8 +155,11 @@ func _key(farming: Node) -> Array:
 ## last hit's contact and the farm versions seen.
 ## C-538: also `seen_at`, the stage's entries played meanwhile -> [the frame of the press it was first seen in, the
 ## length (s) of the frame before], and `frames`.
+## C-659: also `rebuilt`, whether the outer layer's batches were built again while an object was presented.
 func _press(farming: Node, hold := false) -> Dictionary:
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": [], "seen_at": {}, "frames": 0, "tools": {}}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": [], "seen_at": {}, "frames": 0, "tools": {},
+		"rebuilt": false}
+	var batches: Array = farming._outer_root.get_children()
 	var start: Vector3 = scene._walk.position
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	var from: int = farming.gather_stage.played.size() if farming.gather_stage != null else 0
@@ -175,6 +178,7 @@ func _press(farming: Node, hold := false) -> Dictionary:
 		if player != null: seen.clips[player.current_animation] = true
 		for tool in _held_tools(): seen.tools[tool] = true   # C-608
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
+		if not farming._presenting.is_empty() and farming._outer_root.get_children() != batches: seen.rebuilt = true
 		await process_frame
 	if hold: farming._key.released.emit()
 	_check(not farming.busy and not farming.swinging, "a press finishes")
@@ -253,7 +257,9 @@ func _first_visit() -> Dictionary:
 			var seen := await _press(farming, kind == "rock")
 			floats = seen.floats
 			_check(seen.tools.keys() == TOOL_HELD[kind], "C-608: a %s's hit holds %s, never the hoe (%s)" % [kind, TOOL_HELD[kind], seen.tools])
-			if kind == "rock": break   # held down: the rock's two hits in one press
+			if kind == "rock":
+				last_press = seen
+				break   # held down: the rock's two hits in one press
 			_check(farming.farm_version == version and farming.energy_value() == energy_had and int(farming.farm.bag.get(ITEMS[kind][0], 0)) == had,
 				"hit %d of the %s sends nothing" % [hit + 1, kind])
 			_check(farming.damage.done(id, Time.get_ticks_msec()) == hit + 1, "the %s has taken %d hits" % [kind, hit + 1])
@@ -273,6 +279,8 @@ func _first_visit() -> Dictionary:
 				_check(seen.clips.has(GatherFx.clip(kind)) and _gripping(farming, index), "the herb is pulled from beside it (%s)" % [seen])
 			else:
 				_check(seen.clips.has(GatherFx.clip(kind)) and seen.moved < 0.01, "the last hit on the %s plays its clip (%s)" % [kind, seen])
+		# C-659: the reply turning the presented object spent does not build the outer layer again (only once it is let go).
+		_check(not last_press.get("rebuilt", true), "C-659: the %s's reply leaves the outer batches as they are" % kind)
 		var played: Array = farming.gather_stage.played
 		_check("finish %s" % GatherFx.OUTER[kind] in played, "the %s's last hit plays its end (%s)" % [kind, played.slice(-6)])
 		_check(int(farming.farm.bag.get(ITEMS[kind][0], 0)) == had + numbers[3], "%d %s in the bag" % [numbers[3], ITEMS[kind][0]])

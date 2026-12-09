@@ -418,7 +418,7 @@ func _ready() -> void:
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
 		# C-632: the pail's and a watered cell's looks drawn unseen in front of the camera (no labour on another's farm).
-		if not visiting(): _place(PailWarm.make(PAIL_GESTURE), _camera)
+		if not visiting(): _place(PailWarm.make([PAIL_GESTURE, GATHER_GRIP]), _camera)
 		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
 		await _next_stage()
 		if _failed: return
@@ -574,7 +574,8 @@ static func _looks(part: Node3D) -> Array[String]:
 	if part is GeometryInstance3D: drawn.append(part)
 	for geometry: GeometryInstance3D in drawn:
 		var mesh: Mesh = geometry.multimesh.mesh if geometry is MultiMeshInstance3D and geometry.multimesh != null \
-			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D else null
+			else geometry.mesh if geometry is MeshInstance3D or geometry is CPUParticles3D \
+			else geometry.draw_pass_1 if geometry is GPUParticles3D else null
 		var materials: Array = [geometry.material_override]
 		if materials[0] == null and mesh != null:
 			materials = range(mesh.get_surface_count()).map(func(i: int): return geometry.get_active_material(i) \
