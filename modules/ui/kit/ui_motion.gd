@@ -122,20 +122,24 @@ static func bar_shown(c: Control, shown: bool, rest_y: float) -> Tween:
 	return tw
 
 ## MS-03 (C-185 §4): a number rolls from `from` to `to` over 400 (standard); `fmt` formats each step ("%d",
-## "%d/200"). Rising, `bump` (default: the label) pops 1 → 1.15 → 1 in 200; falling, the number flashes
-## `hud/energyLow` for 120 and nothing pops. Reduced: the number is set at once. Returns the roll's tween or null.
-static func roll(l: Label, from: float, to: float, fmt := "%d", bump: Control = null) -> Tween:
+## "%d/200", or a Callable taking the whole number and returning its text, C-633: the farm's `12.8k` coins). Rising,
+## `bump` (default: the label) pops 1 → 1.15 → 1 in 200; falling, the number flashes `hud/energyLow` for 120 and nothing
+## pops. Reduced: the number is set at once. Returns the roll's tween or null.
+static func roll(l: Label, from: float, to: float, fmt: Variant = "%d", bump: Control = null) -> Tween:
 	if l == null: return null
 	_kill(l, &"_ui_roll")
 	if reduced or not l.is_inside_tree() or is_equal_approx(from, to):
-		l.text = fmt % roundi(to)
+		l.text = _roll_text(fmt, roundi(to))
 		return null
 	var tw := tween(l, UiTokens.MOTION_EASING_STANDARD)
-	tw.tween_method(func(v: float): l.text = fmt % roundi(v), from, to, secs(UiTokens.MOTION_DURATION_SLOW_MS))
+	tw.tween_method(func(v: float): l.text = _roll_text(fmt, roundi(v)), from, to, secs(UiTokens.MOTION_DURATION_SLOW_MS))
 	l.set_meta(&"_ui_roll", tw)
 	if to > from: land(bump if bump != null else l)
 	else: flash(l, UiTokens.COLOR_HUD_ENERGY_LOW)
 	return tw
+
+static func _roll_text(fmt: Variant, n: int) -> String:
+	return str((fmt as Callable).call(n)) if fmt is Callable else str(fmt) % n
 
 ## Whether a roll() is still counting on `l`.
 static func rolling(l: Object) -> bool:

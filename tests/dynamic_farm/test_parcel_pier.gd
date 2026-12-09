@@ -341,6 +341,11 @@ func _run() -> void:
 	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
 	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
 		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
+	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.
+	for line: Label in [pier._top.get_node("Place").label(), pier._top.get_node("Place").detail_label()]:
+		var whole: float = line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			line.get_theme_font_size(&"font_size")).x
+		_check(line.size.x >= whole - 0.5, "C-633: no people pill, `%s` shows whole (%.0f for %.0f)" % [line.text, line.size.x, whole])
 	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).
 	var P = pier.panel
 	_check(P.gains({"bait_worm": 2, "fish_crucian": 1}, {"bait_worm": 1, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1]],

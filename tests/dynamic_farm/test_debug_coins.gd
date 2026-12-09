@@ -95,7 +95,7 @@ func _run() -> void:
 		button.pressed.emit()
 		_check(await _wait_for(func(): return int(farming.farm.get("coins", 0)) == after), "a press adds 1000 coins (%d → %s)" % [before, farming.farm.get("coins")])
 		_check(store.sent.back() == [{"type": "debug_coins", "amount": 1000}], "it sends one debug_coins command (%s)" % [store.sent.back()])
-		_check(await _wait_for(func(): return scene._coins.text == str(after), 5.0), "the coins capsule reads %d (%s)" % [after, scene._coins.text])
+		_check(await _wait_for(func(): return scene._coins.text == scene.coins_text(after), 5.0), "the coins capsule reads %d (%s)" % [after, scene._coins.text])
 		_check(await _wait_for(func(): return not button.disabled, 5.0), "the button is pressable again")
 		# Production's answer: 403 DEBUG_COINS_DISABLED; nothing changes.
 		store.refuse = true
