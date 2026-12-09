@@ -646,3 +646,53 @@ func test_shoes_tried_on_stand_clear_of_the_buy_bar() -> void:
 		var down: Vector2 = room.cam.unproject_position(Vector3.ZERO)
 		assert_float(down.y).is_greater(bar_top)
 		assert_float(down.y).is_less_equal(sheet_top)
+
+## SEN-C-615 (the owner's C-611, attachment-6283: Outfits zoomed in, the outfit's lower half under the buy bar and the
+## head up against the top bar): with the bar up, each close framing shows its whole part, every corner of its box
+## between the top bar's foot and the bar's top, BAR_FIT_MARGIN clear, and inside the screen's sides. The bar gone, the
+## close framing is the one it was before the part was tried on (the plain framing, unchanged by SEN-C-615).
+func test_close_framings_fit_the_whole_part_between_the_top_bar_and_the_buy_bar() -> void:
+	var cloths: Array = PartsPanel.pack_parts(&"cloth")   # the outfits on sale (attachment-6283's Outfit 73 is one)
+	assert_array(cloths).is_not_empty()
+	var cloth: String = cloths[0].id
+	var cases := [[&"hairHat", HAIR, DressingCamera.Region.HEAD], [&"cloth", cloth, DressingCamera.Region.TORSO],
+		[&"shoes", SHOES, DressingCamera.Region.FEET]]
+	for size in [Vector2i(360, 640), Vector2i(360, 800), Vector2i(400, 640), Vector2i(360, 780)]:
+		for c in cases:
+			var server := FakeServer.new()
+			server.prices[c[1]] = 80
+			var room: Node = await _room(server, size)
+			room.parts_panel._show_slot(c[0])
+			room._on_slot_changed(c[0])
+			await get_tree().create_timer(0.5).timeout   # the push-in (0.35)
+			var plain_z: float = room.cam.position.z
+			var plain_eye: float = room.cam.position.y + room.cam.v_offset
+			await _try_on(room, c[0], c[1])
+			await get_tree().create_timer(0.5).timeout
+			var what := "%s %s" % [size, c[0]]
+			assert_str(room.bar_part).override_failure_message(what).is_equal(c[1])
+			assert_int(room.cam.focus_region).override_failure_message(what).is_equal(c[2])
+			var top_bar := room.get_node("UI/SafeArea/VBox/TopBar") as Control
+			var top: float = top_bar.get_global_rect().end.y
+			var bar_top: float = room.buy_bar.get_global_rect().position.y
+			var box := DressingCamera.region_box(c[2])
+			for i in 8:
+				var p: Vector2 = room.cam.unproject_position(box.get_endpoint(i))
+				assert_float(p.y).override_failure_message("%s: corner %d at %.1f, the top bar to %.1f" % [what, i, p.y, top]) \
+					.is_greater_equal(top + DressingCamera.BAR_FIT_MARGIN - 0.5)
+				assert_float(p.y).override_failure_message("%s: corner %d at %.1f, the bar from %.1f" % [what, i, p.y, bar_top]) \
+					.is_less_equal(bar_top - DressingCamera.BAR_FIT_MARGIN + 0.5)
+				assert_float(p.x).override_failure_message("%s: corner %d at x %.1f" % [what, i, p.x]).is_between(0.0, float(size.x))
+			# the part is still close: nearer than the whole figure's framing over the bar
+			var full_z: float = room.cam.position.z
+			room.cam.focus_region = DressingCamera.Region.FULL
+			room.cam.reframe(room.rig, Vector2(size))
+			assert_float(full_z).override_failure_message(what).is_less(room.cam.position.z)
+			room.cam.focus_region = c[2]
+			# the bar gone (the slot's default put back): the plain close framing again
+			room.parts_panel._select_part(c[0], String(Avatar.slot_table.default_config().slots.get(c[0], "")))
+			await _idle(room)
+			await get_tree().create_timer(0.5).timeout
+			assert_str(room.bar_part).override_failure_message(what).is_equal("")
+			assert_float(room.cam.position.z).override_failure_message(what).is_equal_approx(plain_z, 0.0001)
+			assert_float(room.cam.position.y + room.cam.v_offset).override_failure_message(what).is_equal_approx(plain_eye, 0.0001)
