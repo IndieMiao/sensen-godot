@@ -457,6 +457,20 @@ func _run() -> void:
 	_check(talk.at == 1 and talk.line == said_lines[1] and keys_hidden and not store.log.has("pizza_talk") and page.ticket.patience == 1.0,
 		"a tap on the words: the next line; 3 s of reading, the patience still full")
 	var bottom: float = talk.position.y + talk.size.y
+	# A tap on the screen above the words (the bench pad's own input, as a finger's): the next line; a drag does not.
+	var pad: Control = page._pad
+	var spot: Vector2 = pad.get_global_transform_with_canvas().affine_inverse() * Vector2(page.size.x * 0.5, 200.0)
+	for to: Vector2 in [spot + Vector2(0, 120), spot]:
+		var down := InputEventScreenTouch.new()
+		down.pressed = true
+		down.position = spot
+		pad._gui_input(down)
+		var lift := InputEventScreenTouch.new()
+		lift.position = to
+		pad._gui_input(lift)
+		await _frames(1)
+		if to != spot: _check(talk.at == 1, "a drag on the screen leaves the line")
+	_check(talk.at == 2 and talk.line == said_lines[2], "a tap on the screen brings the next")
 	await _hear(page)
 	_check(talk.is_last() and talk.line == said_lines.back() and not _find(talk, "More").visible
 		and talk.keys.values().all(func(k): return k.is_visible_in_tree()) and is_equal_approx(talk.position.y + talk.size.y, bottom),

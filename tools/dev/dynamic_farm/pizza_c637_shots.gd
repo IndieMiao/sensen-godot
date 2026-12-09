@@ -80,7 +80,20 @@ func _lines(page: Control, card: Control, prefix: String) -> void:
 		await _shot("%s_%02d" % [prefix, card.at + 1])
 		if card.is_last(): return
 		ms += 1500
-		card.tap()
+		var was: int = card.at
+		if prefix == "01_order":
+			# A real click on the screen above the words, through the window's input (the order's lines).
+			for pressed in [true, false]:
+				var e := InputEventMouseButton.new()
+				e.button_index = MOUSE_BUTTON_LEFT
+				e.pressed = pressed
+				e.position = Vector2(root.get_visible_rect().size.x * 0.5, 300.0)
+				e.global_position = e.position
+				Input.parse_input_event(e)
+				await process_frame
+			await _wait(0.2)
+			print("C637_CLICK %d -> %d" % [was, card.at])
+		if card.at == was: card.tap()
 
 func _run() -> void:
 	out = OS.get_cmdline_user_args()[0]
