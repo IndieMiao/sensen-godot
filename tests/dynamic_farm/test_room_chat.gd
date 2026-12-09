@@ -32,6 +32,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ## C-577 (C-572's V-2050 / V-2027 3): bubbles pushed under the top bar stand one under another in the order they came, 4
 ##   apart, clear of a bubble over another head, each line whole (a new line from one of them goes to the stack's foot);
 ##   a bubble over a head down by the bar keeps its tail tip 4 over the bar's row and, over the bar, over its shown lines.
+## C-579 (C-577's V-2079 / V-2078 / V-2077): bubbles lifted up to that floor (heads low on the screen) stand one over
+##   another, 4 apart, the newest on the floor, each line whole (a new line from one of them goes to the floor); a bubble
+##   the stacking moves (up, or down from just under the top bar where it still had a tail) has no tail.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -244,6 +247,68 @@ func _stack_checks() -> void:
 	var row: float = chat.bar_row_top()
 	_check(foot.visible and foot.get_rect().end.y + 6.0 + 4.0 <= row + 0.5 and foot.tail_x >= 0.0,
 		"a head down by the bar: the bubble's tail tip 4 over the bar's row (%s, row %s)" % [foot.get_rect(), row])
+	chat.free()
+	o.free()
+	await _lift_checks()
+
+## C-579 (V-2079 / V-2078): three heads low on the screen speak at once: their bubbles, lifted up to the floor, stand one
+## over another, the newest on the floor, 4 apart, each whole, none over another; only the newest (where place() put it)
+## keeps its tail; one of them speaking again goes to the floor. V-2077: a bubble pushed less than its tail's height (so
+## with a tail) and moved down by the stacking loses its tail.
+func _lift_checks() -> void:
+	var chat: Control = Chat.new()
+	chat.theme = UiKit.theme()
+	root.add_child(chat)
+	chat.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	chat.size = Vector2(360, 780)
+	chat.top_limit = 92.0
+	var o := P0Online.new()
+	for peer in [2, 3, 4, 5, 6]: o.members[peer] = {"id": peer}
+	chat.online = o
+	var tags := TagsStub.new()
+	chat.add_child(tags)
+	chat.tags = tags
+	tags.put(2, Vector2(190, 740))
+	tags.put(3, Vector2(215, 770))
+	tags.put(4, Vector2(240, 755))
+	chat.show_bubble(2, "brb getting snacks")
+	chat.show_bubble(3, "the water looks calm today, good for trout and carp")
+	chat.show_bubble(4, "nice catch")
+	await _frames(3)
+	var bs: Array = [chat.bubble(2), chat.bubble(3), chat.bubble(4)]
+	var rects: Array = bs.map(func(b: Control) -> Rect2: return b.get_rect())
+	var floor_y: float = bs[2].floor_in(chat.bubble_bounds(), chat.bar_lines_zone())
+	_check(bs.all(func(b: Control) -> bool: return b.visible and b.lifted and not b.pushed),
+		"three heads low on the screen: their bubbles lifted up to the floor")
+	_check(is_equal_approx(rects[2].end.y, floor_y) and is_equal_approx(rects[1].end.y + 4.0, rects[2].position.y)
+		and is_equal_approx(rects[0].end.y + 4.0, rects[1].position.y),
+		"newest on the floor (%s), the earlier ones up from it in turn, 4 apart: %s" % [floor_y, rects])
+	var clear := true
+	for i in rects.size():
+		for j in range(i + 1, rects.size()):
+			if (rects[i] as Rect2).intersects(rects[j]): clear = false
+	_check(clear and bs[2].tail_x >= 0.0 and bs[1].tail_x < 0.0 and bs[0].tail_x < 0.0,
+		"none over another; the newest keeps its tail, the two moved up have none (%s / %s / %s)" % [bs[0].tail_x, bs[1].tail_x, bs[2].tail_x])
+	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs[0].label.get_visible_line_count() == 1
+		and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
+		"each line whole (`brb getting snacks` one line, the long one %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
+	chat.show_bubble(2, "back")
+	await _frames(2)
+	var again: Control = chat.bubble(2)
+	_check(is_equal_approx(again.get_rect().end.y, again.floor_in(chat.bubble_bounds(), chat.bar_lines_zone())) and again.tail_x >= 0.0
+		and chat.bubble(4).get_rect().end.y + 4.0 <= again.position.y + 0.5 and chat.bubble(3).get_rect().end.y + 4.0 <= chat.bubble(4).position.y + 0.5,
+		"one of them again: their new bubble on the floor with its tail, the others up (%s / %s / %s)" % [chat.bubble(3).get_rect(), chat.bubble(4).get_rect(), again.get_rect()])
+	# V-2077: under the top bar, one bubble at the top; another speaker whose bubble is pushed down less than the tail
+	tags.put(5, Vector2(180, 96))
+	chat.show_bubble(5, "hello")
+	await _frames(2)
+	var h: float = chat.bubble(5).size.y
+	tags.put(6, Vector2(185, 92.0 + h + Chat.Bubble.TAIL + 3.0))
+	chat.show_bubble(6, "hi")
+	await _frames(2)
+	var nudged: Control = chat.bubble(6)
+	_check(nudged.pushed and is_equal_approx(nudged.position.y, chat.bubble(5).get_rect().end.y + 4.0) and nudged.tail_x < 0.0,
+		"pushed by less than its tail and moved down by the stacking: no tail (%s, tail %s)" % [nudged.get_rect(), nudged.tail_x])
 	chat.free()
 	o.free()
 
