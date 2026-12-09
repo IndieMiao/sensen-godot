@@ -138,7 +138,7 @@ func _config() -> void:
 	for key in spec: _check(is_equal_approx(float(c.get(key, -1)), float(spec[key])), "config %s = %s (D-437)" % [key, spec[key]])
 	_check(Color(str(c.iris_color)) == Color("E7F0DF"), "the iris is the map's occlusion colour #E7F0DF")
 	_check(Color(str(c.route_color)) == Color("7DAA32") and absf(Color(str(c.route_under_color)).a - 0.9) < 0.01, "route: #7DAA32 over 90 % white")
-	_check(c.fit_padding == {"top": 140.0, "bottom": 160.0, "left": 48.0, "right": 48.0} and c.fit_zoom == [12.0, 18.0], "framing: 140/160/48 padding, zoom 12–18 (C-605)")
+	_check(c.fit_padding == {"top": 140.0, "bottom": 160.0, "left": 48.0, "right": 48.0} and c.fit_zoom == [11.0, 18.0], "framing: 140/160/48 padding, zoom 11–18 (C-605, Q-961)")
 	_check(float(c.get("frame_hold_ms", -1)) == 400.0 and float(c.get("reduced_frame_hold_ms", -1)) == 300.0, "C-605: framed, a 400 ms hold (300 ms with reduced motion)")
 	for key in ["token_offset_pin", "token_offset_home", "iris_center_pin"]: _check(c.get(key) is Array and c[key].size() == 2, "anchor %s is configurable" % key)
 	var source := FileAccess.get_file_as_string("res://scenes/dynamic_farm/map_travel.gd")
@@ -172,16 +172,18 @@ func _geometry() -> void:
 	_check(MapTravel.frame_view(c, screen, 17.0, scale, ga, ga, Vector2.ZERO, Vector2.ZERO).zoom == 18.0, "one point: as close as fit_zoom allows (18)")
 	_check(MapTravel.frame_view(c, screen, 20.0, 512.0 * pow(2.0, 20.0), ga, [-122.4102, 37.8001], Vector2.ZERO, Vector2.ZERO).zoom == 18.0,
 		"close ends seen from 20: framed at 18 at most")
-	_check(MapTravel.frame_view(c, screen, 17.0, scale, [-122.53, 37.70], [-122.34, 37.84], Vector2.ZERO, Vector2.ZERO).zoom == 12.0,
-		"ends across the whole city: out to fit_zoom's floor, 12")
+	_check(MapTravel.frame_view(c, screen, 17.0, scale, [-122.53, 37.70], [-122.34, 37.84], Vector2.ZERO, Vector2.ZERO).zoom == 11.0,
+		"ends across the camera's whole box: out to fit_zoom's floor, 11")
 	# The avatars (ends plus their pixel offsets) inside the safe area, their middle at its centre, near and far.
 	var oa := Vector2(12, -35); var ob := Vector2(16, -52)
-	for pair in [[[-122.4085, 37.7990], [-122.4103, 37.8008]], [[-122.4180, 37.7600], [-122.4103, 37.8008]], [[-122.4103, 37.8008], [-122.4085, 37.7990]]]:
+	# Q-961: the farthest homes (Ocean Beach, the south-west corner, the Outer Richmond) to the pier fit at 11.
+	for pair in [[[-122.4085, 37.7990], [-122.4103, 37.8008]], [[-122.4180, 37.7600], [-122.4103, 37.8008]], [[-122.4103, 37.8008], [-122.4085, 37.7990]],
+			[[-122.5050, 37.7550], [-122.4242, 37.8066]], [[-122.5050, 37.7100], [-122.4242, 37.8066]], [[-122.4242, 37.8066], [-122.5050, 37.7780]]]:
 		var v := MapTravel.frame_view(c, screen, 17.0, scale, pair[0], pair[1], oa, ob)
 		var s := 512.0 * pow(2.0, float(v.zoom))
 		var a: Vector2 = Geo.project(pair[0][0], pair[0][1], [v.lon, v.lat], screen, s) + oa
 		var b: Vector2 = Geo.project(pair[1][0], pair[1][1], [v.lon, v.lat], screen, s) + ob
-		_check(safe.grow(0.5).has_point(a) and safe.grow(0.5).has_point(b) and ((a + b) * 0.5).distance_to(safe.get_center()) < 0.5 and v.zoom >= 12.0 and v.zoom <= 18.0,
+		_check(safe.grow(0.5).has_point(a) and safe.grow(0.5).has_point(b) and ((a + b) * 0.5).distance_to(safe.get_center()) < 0.5 and v.zoom >= 11.0 and v.zoom <= 18.0,
 			"framed: both avatars in the safe area, centred (zoom %.2f, %s, %s)" % [v.zoom, a, b])
 	_check(is_equal_approx(MapTravel.arc(0.5), 0.5) and MapTravel.pop_curve(0.5) > 1.0 and is_equal_approx(MapTravel.standard(1.0), 1.0), "the v3 curves")
 
@@ -233,7 +235,7 @@ func _timeline() -> void:
 	_step(t, 70)
 	_check(log == [["card"]] and t.phase == MapTravel.Phase.FRAME and camera.flights.size() == 1, "C-605: then frames both ends, though both were on screen")
 	var safe := MapTravel.safe_rect(t.cfg, camera.size).grow(0.5)
-	_check(safe.has_point(t._token_center("home")) and safe.has_point(t._token_center("town")) and camera.zoom >= 12.0 and camera.zoom <= 18.0,
+	_check(safe.has_point(t._token_center("home")) and safe.has_point(t._token_center("town")) and camera.zoom >= 11.0 and camera.zoom <= 18.0,
 		"both ends' avatars in the safe area (zoom %.2f)" % camera.zoom)
 	_check(t.token.visible and t.token.position.is_equal_approx(t._token_center("home") - Vector2(17, 17)), "the avatar waits at home meanwhile")
 	_step(t, 380)
@@ -321,7 +323,7 @@ func _timeline() -> void:
 	camera.center = PackedFloat64Array([TownEntry.LON + 0.02, TownEntry.LAT]); camera.zoom = 18.0
 	camera.flights.clear(); camera.airborne = true
 	t.depart("town"); _step(t, 170)
-	_check(camera.flights.size() == 1 and camera.flights[0][2] >= 12.0 and camera.flights[0][2] <= 18.0, "an end off screen: fly_to frames both (%s)" % [camera.flights])
+	_check(camera.flights.size() == 1 and camera.flights[0][2] >= 11.0 and camera.flights[0][2] <= 18.0, "an end off screen: fly_to frames both (%s)" % [camera.flights])
 	_step(t, 1500)
 	_check(t.phase == MapTravel.Phase.FRAME and t.token.position.is_equal_approx(t._token_center("home") - Vector2(17, 17)), "the avatar waits at home while the camera flies")
 	camera.airborne = false
@@ -337,7 +339,7 @@ func _timeline() -> void:
 	camera.center = PackedFloat64Array([-122.4094, 37.7999]); camera.zoom = 17.0; camera.flights.clear()
 	MapTravel.at = "far"
 	t.depart("town"); _step(t, 170)
-	_check(camera.flights.size() == 1 and camera.zoom < 15.0 and camera.zoom >= 12.0, "far: the camera zooms out past the old floor of 15 (%.2f)" % camera.zoom)
+	_check(camera.flights.size() == 1 and camera.zoom < 15.0 and camera.zoom >= 11.0, "far: the camera zooms out past the old floor of 15 (%.2f)" % camera.zoom)
 	_check(safe.has_point(t._token_center("far")) and safe.has_point(t._token_center("town")), "far: both avatars in the safe area")
 	_step(t, 400)
 	for i in 60:
