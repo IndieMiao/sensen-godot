@@ -25,6 +25,12 @@ export interface VoiceParties {
   /** LiveKit identity and display name, and the id listed in participants. Default: the player id. */
   identity?(player: string): Promise<{ identity: string; name: string }>;
   publicId?(player: string): string;
+  /**
+   * May this member publish the microphone now? Absent: always (Journey). False (the dynamic farm's voice ban, SEN-C-638):
+   * a listen-only grant (canPublish false, no sources). A lease granted under the other answer is dropped at the next
+   * reconcile (heartbeat / sweep / membership change) and the room rotates, so the member rejoins with the current one.
+   */
+  canSpeak?(player: string): Promise<boolean>;
 }
 /** Journey: invite-code parties from the realtime directory; any live token counts (unchanged since 0.11.0). */
 export function journeyParties(store: Store, now: () => number): VoiceParties {
@@ -36,7 +42,7 @@ export function journeyParties(store: Store, now: () => number): VoiceParties {
     async authorized(_player, hash) { return !!await store.playerByToken(hash, now()); },
   };
 }
-interface Lease { id: string; request: string; player: string; tokenHash: string; expires: number }
+interface Lease { id: string; request: string; player: string; tokenHash: string; expires: number; speak: boolean }
 interface VoiceRoom { party: string; name: string; ready: boolean; leases: Map<string, Lease>; retiring: Set<string> }
 export const VOICE_LEASE_MS = 20000;
 
@@ -108,13 +114,17 @@ export class PartyVoice {
     this.notify(affected);
     await this.retire(room);
   }
+  private speaks(player: string): Promise<boolean> {
+    return this.parties.canSpeak ? this.parties.canSpeak(player) : Promise.resolve(true);
+  }
   private async reconcile(room: VoiceRoom) {
     const invalid: string[] = [];
     for (const lease of room.leases.values()) {
       const party = await this.parties.partyOf(lease.player);
       const auth = await this.parties.authorized(lease.player, lease.tokenHash);
+      // A publish right that changed (voice ban started or ended): the old token must not stay usable, the member rejoins.
       if (lease.expires <= this.now() || !auth || party?.id !== room.party ||
-        !party.members.includes(lease.player)) invalid.push(lease.player);
+        !party.members.includes(lease.player) || lease.speak !== await this.speaks(lease.player)) invalid.push(lease.player);
     }
     if (invalid.length) await this.rotate(room, invalid);
     await this.retire(room);
@@ -159,15 +169,17 @@ export class PartyVoice {
         if (latest?.id !== room.party || !latest.members.includes(player) ||
           !await this.parties.authorized(player, hash)) throw new Error('VOICE_NO_PARTY');
       }
-      const lease: Lease = room.leases.get(player) ?? { id: randomUUID(), request, player, tokenHash: hash, expires: 0 };
+      const speak = await this.speaks(player);
+      // Reconciled above, so a kept lease was granted under this same answer.
+      const lease: Lease = room.leases.get(player) ?? { id: randomUUID(), request, player, tokenHash: hash, expires: 0, speak };
       lease.expires = this.now() + VOICE_LEASE_MS;
       room.leases.set(player, lease);
       const who = await this.parties.identity?.(player) ?? { identity: player, name: player.slice(0, 8) };
       const token = new AccessToken(this.config.apiKey, this.config.apiSecret, { identity: who.identity, ttl: 60, name: who.name });
-      token.addGrant({ roomJoin: true, room: room.name, canPublish: true, canPublishSources: [TrackSource.MICROPHONE],
+      token.addGrant({ roomJoin: true, room: room.name, canPublish: lease.speak, canPublishSources: lease.speak ? [TrackSource.MICROPHONE] : [],
         canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: false });
       return { ...this.view(room, player), url: this.config.url, token: await token.toJwt(), lease_id: lease.id,
-        lease_ms: VOICE_LEASE_MS, heartbeat_ms: 5000 };
+        lease_ms: VOICE_LEASE_MS, heartbeat_ms: 5000, ...this.speech(lease) };
     });
   }
   heartbeat(player: string, hash: string, id: string) {
@@ -179,7 +191,7 @@ export class PartyVoice {
       const lease = room.leases.get(player);
       if (!lease || lease.id !== id || lease.tokenHash !== hash) throw new Error('VOICE_EXPIRED');
       lease.expires = this.now() + VOICE_LEASE_MS;
-      return { ...this.view(room, player), lease_id: lease.id, lease_ms: VOICE_LEASE_MS };
+      return { ...this.view(room, player), lease_id: lease.id, lease_ms: VOICE_LEASE_MS, ...this.speech(lease) };
     });
   }
   leave(player: string, id: string) {
@@ -213,6 +225,10 @@ export class PartyVoice {
       } catch { /* New grants remain blocked until retirement succeeds. */ }
     }
   }); }
+  /** `can_speak` only where the parties decide it (the dynamic farm); Journey's responses are unchanged. */
+  private speech(lease: Lease): { can_speak?: boolean } {
+    return this.parties.canSpeak ? { can_speak: lease.speak } : {};
+  }
   private view(room: VoiceRoom, player: string) {
     return { available: true, party_id: room.party, room: room.name, capacity: this.config.maxParticipants,
       participants: [...room.leases.keys()].map(p => this.parties.publicId?.(p) ?? p), joined: room.leases.has(player) };

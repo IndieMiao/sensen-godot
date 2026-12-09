@@ -356,6 +356,11 @@ func _run() -> void:
 		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
 	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
 		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
+	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.
+	for line: Label in [pier._top.get_node("Place").label(), pier._top.get_node("Place").detail_label()]:
+		var whole: float = line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			line.get_theme_font_size(&"font_size")).x
+		_check(line.size.x >= whole - 0.5, "C-633: no people pill, `%s` shows whole (%.0f for %.0f)" % [line.text, line.size.x, whole])
 	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).
 	var P = pier.panel
 	_check(P.gains({"bait_worm": 2, "fish_crucian": 1}, {"bait_worm": 1, "fish_crucian": 2}, "fish_crucian") == [["fish_crucian", 1]],

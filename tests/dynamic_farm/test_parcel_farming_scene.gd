@@ -335,7 +335,7 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	await process_frame
 	await process_frame
 	var seen := {"clips": {}, "moved": 0.0, "early": false, "pail": false, "floats": [], "verbs": {}, "trace": [], "till_while_fading": false,
-		"speed": 0.0, "spin": 0.0}
+		"speed": 0.0, "spin": 0.0, "tools": {}}
 	var start: Vector3 = scene._walk.position
 	var version: int = farming.farm_version
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
@@ -349,6 +349,7 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		if player != null: seen.clips[player.current_animation] = true
 		var pail = scene._rig.get_node_or_null("BucketGesture")
 		if pail != null and pail.visible and scene._labour_left > 0.0: seen.pail = true
+		for tool in _held_tools(): seen.tools[tool] = true   # C-608
 		if scene._labour_left > 0.0 and farming.farm_version != version: seen.early = true
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		if farming.swinging: seen.verbs[farming._key.verb] = true
@@ -377,6 +378,19 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 		await process_frame
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
+
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+func _held_tools() -> Array:
+	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
+	if grip == null: return []
+	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+
+## C-608: once the labour clip is over (the player free again), whether every grip tool is put away.
+func _tools_away() -> bool:
+	var deadline := Time.get_ticks_msec() + 5000
+	while scene.labour_left() > 0.0 and Time.get_ticks_msec() < deadline: await process_frame
+	await process_frame
+	return scene.labour_left() == 0.0 and _held_tools().is_empty()
 
 ## C-606: the rig's right wrist as drawn (after the skeleton's modifiers, which its own bone poses leave out).
 func _hand_mark() -> Node3D:
@@ -611,6 +625,7 @@ func _first_visit() -> void:
 	_check(seen.moved > data.cell_m and _beside(block), "the player walks beside the tree and faces it")
 	# The last chop sends at its contact, before its follow-through ends (SEN-C-234 §3), so the farm changes mid-clip.
 	_check(seen.clips.has("gather/labour_chop"), "the chop clip plays, the tree goes with the last chop (%s)" % [seen])
+	_check(seen.tools.keys() == ["Axe"], "C-608: chopping holds the axe, never the hoe (%s)" % [seen.tools])
 	_check(seen.verbs.keys() == ["Chop"], "V-774: the key reads Chop until the tree is gone, never Till under the falling tree (%s)" % [seen.verbs])
 	# C-246 (C-236#71): the tool badge, the verb and the key's state change together. Past the walk (busy: Pending), the
 	# key reads Chop with the axe for the hits, the fall and the fade, then Till with the hoe, in one frame, once the
@@ -640,6 +655,8 @@ func _first_visit() -> void:
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("labour_till") and not seen.early, "till: beside the cell, facing it, the till clip")
+	_check(seen.tools.keys() == ["Hoe"], "C-608: tilling holds the hoe, no other tool (%s)" % [seen.tools])
+	_check(await _tools_away(), "C-608: the till clip done, the hoe is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
@@ -649,6 +666,7 @@ func _first_visit() -> void:
 		% [farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
+	_check(seen.tools.is_empty(), "C-608: sowing holds no tool (%s)" % [seen.tools])
 	var crop: Dictionary = farming.farm.crops.get(ParcelFarm.key(cell), {})
 	_check(ParcelFarm.is_dry(crop) and crop.get("ripe_at") == ParcelFarm.NEVER and farming.farm.bag.seed_carrot == 2, "sown: dry, not counting time (C-151), one seed used")
 	await create_timer(0.5).timeout   # C-186 MS-03: the chip's number rolls
@@ -677,6 +695,7 @@ func _first_visit() -> void:
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "at the well: Fill for 2 Energy")
 	seen = await _press(farming, well_cell)
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 190, "fill: beside the well, the pail full, 2 Energy")
+	_check(seen.pail and seen.tools.is_empty(), "C-608: filling holds the pail, no hoe (%s)" % [seen.tools])
 	# C-302 (C-343's points): on the guide's Water step the key waters, the Flatten capsule beside it.
 	key = await _key(farming, cell)
 	_check(key[0] == "Water" and key[2] == UiSceneAction.State.DEFAULT and farming.tip_step == "water_pail" and _second_verb(farming) == "Flatten",
@@ -684,6 +703,7 @@ func _first_visit() -> void:
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("pail/pour") and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)])
 		and farming.farm.pail_water == 2, "water: beside the cell, the pail's pour (C-153), one of the pail's 3 used")
+	_check(seen.pail and seen.tools.is_empty(), "C-608: watering holds the pail, no hoe (%s)" % [seen.tools])
 	_check(farming._crop_art.counts().soil == {"dry": 0, "wet": 1}, "C-151: the watered cell's soil turns wet")
 	key = await _key(farming, cell)
 	_check(key[0] == "Growing" and key[1] in ["Ready in 1:00", "Ready in 0:59", "Ready in 0:58"] and key[2] == UiSceneAction.State.UNAVAILABLE, "growing counts down from the watering")
@@ -942,12 +962,93 @@ func _full_bag(farming: Node) -> void:
 	_check(screen.encloses(farming._bar.get_global_rect()), "the quick bar stays on screen: %s in %s" % [farming._bar.get_global_rect(), screen])
 	await create_timer(0.5).timeout   # MS-03: the coins roll up to 1234
 	_check(screen.encloses(scene._header.get_global_rect()) and scene._coins.text == "1234", "the top bar with 1234 coins stays on screen: %s" % scene._header.get_global_rect())
+	await _coins_fit(farming, screen)
 	farming.open_bag("", "items")
 	await process_frame
 	var items: Array = ids.filter(func(id): return not str(id).begins_with("blueprint_"))
 	_check(farming._bag_slots.keys() == items and items.size() < ids.size() and farming._slots.get_child_count() == 9,
 		"the Bag's Items page lists all 9 but the blueprints (C-302 R2): %s" % [farming._bag_slots.keys()])
 	farming.close_bag()
+
+## C-633 (SEN-C-622 §4 item 2): 5 and more digits no longer push the coins capsule into the 8 px margin (12850 reached
+## about 358, 6 digits 367 on a 360 screen): the number is the most exact that fits (whole, then `12.8k`, then `12k`;
+## cut down, never rounded up); the capsule's right edge stays 8 from the side, clear of the task button, and the row's
+## keys and their order are as they were. A rise rolls through the short numbers to the new one.
+func _coins_fit(farming: Node, _wide: Rect2) -> void:
+	var F = scene.get_script()
+	var was := root.size
+	root.size = Vector2i(360, 780)   # the game's 360-wide view (C-622: 12850 reached about 358 there)
+	await process_frame
+	await process_frame
+	var screen: Rect2 = farming._ui.get_global_rect()
+	_check(is_equal_approx(screen.size.x, 360.0), "C-633: the farm on a 360 screen (%s)" % screen)
+	for case in [[999, true, "999"], [10000, true, "10k"], [12850, true, "12.8k"], [12850, false, "12k"], [99999, true, "99.9k"],
+			[99999, false, "99k"], [100000, true, "100k"], [128500, true, "128k"], [999999, true, "999k"], [1_000_000, true, "1M"],
+			[1_250_000, true, "1.2M"], [1_250_000, false, "1M"], [99_999_999, true, "99.9M"], [1_500_000_000, true, "1.5B"]]:
+		_check(F.short_number(case[0], case[1]) == case[2], "C-633: %d short%s reads %s (%s)"
+			% [case[0], "" if case[1] else " and whole", case[2], F.short_number(case[0], case[1])])
+	var keys: Array = scene._header.get_children().map(func(n: Node) -> String: return str(n.name))
+	for case in [[9999, ["9999"]], [12850, ["12.8k", "12k"]], [99999, ["99.9k", "99k"]], [128500, ["128k"]], [999999, ["999k"]],
+			[99_999_999, ["99.9M", "99M"]]]:
+		var coins: int = case[0]
+		var save: Dictionary = farming.farm.duplicate(true)
+		save.coins = coins
+		farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
+		await create_timer(0.5).timeout   # MS-03: the roll ends on the new number
+		var cap: Rect2 = scene._coins_capsule.get_global_rect()
+		var task: Rect2 = farming.task_button.get_global_rect()
+		_check(scene._coins.text in case[1] and int(scene._coins.get_meta(&"_coins_shown")) == coins,
+			"C-633: %d coins show %s (one of %s)" % [coins, scene._coins.text, case[1]])
+		_check(cap.end.x <= screen.end.x - UiTokens.SPACE_S4 + 0.5 and cap.position.x >= task.end.x + UiTokens.SPACE_S2 - 0.5
+			and is_equal_approx(cap.size.y, 32.0),
+			"C-633: with %d coins the capsule keeps 8 from the side and clear of the task button (%s, task %s)" % [coins, cap, task])
+	_check(scene._header.get_children().map(func(n: Node) -> String: return str(n.name)) == keys,
+		"C-633: the top bar keeps its keys and their order: %s" % [keys])
+	root.size = Vector2i(480, 780)   # with more room the number shows whole
+	await process_frame
+	await process_frame
+	_check(scene.coins_text(128500) == "128500", "C-633: where it fits, 128500 shows whole (%s)" % scene.coins_text(128500))
+	var big: Dictionary = farming.farm.duplicate(true)
+	big.coins = 128500
+	farming._adopt({"ok": true, "farm": big, "farm_version": farming.farm_version})
+	await create_timer(0.5).timeout
+	_check(scene._coins.text == "128500", "C-633: … and the capsule says so on the wider screen (%s)" % scene._coins.text)
+	root.size = Vector2i(360, 780)
+	await process_frame
+	await process_frame
+	var narrowed: Rect2 = scene._coins_capsule.get_global_rect()
+	_check(scene._coins.text == "128k" and narrowed.end.x <= screen.end.x - UiTokens.SPACE_S4 + 0.5,
+		"C-633 (V-2185): back on 360 the capsule picks 128k again and keeps 8 from the side (%s, %s)" % [scene._coins.text, narrowed])
+	# V-2185: the first save of an entry comes before Energy is shown (energy_now() was {} on the empty farm): the text
+	# picked then is picked again once Energy shows, so the capsule never stays past the margin.
+	scene._coins_capsule.visible = false
+	farming.energy_chip.visible = false
+	big.coins = 12850
+	farming._adopt({"ok": true, "farm": big, "farm_version": farming.farm_version})
+	var first: String = scene._coins.text
+	for i in 3: await process_frame
+	var entered: Rect2 = scene._coins_capsule.get_global_rect()
+	var task_at: Rect2 = farming.task_button.get_global_rect()
+	_check(farming.energy_chip.visible and scene._coins.text in ["12.8k", "12k"] and entered.end.x <= screen.end.x - UiTokens.SPACE_S4 + 0.5
+		and entered.position.x >= task_at.end.x + UiTokens.SPACE_S2 - 0.5,
+		"C-633 (V-2185): entered with 12850 before Energy showed (`%s` then), it reads %s and keeps 8 from the side (%s)" % [first, scene._coins.text, entered])
+	var save: Dictionary = farming.farm.duplicate(true)
+	save.coins = 12850
+	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
+	await create_timer(0.5).timeout
+	save.coins = 15000
+	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
+	await process_frame
+	_check(UiMotion.rolling(scene._coins) and float(scene._coins.text.trim_suffix("k")) >= 12.0,
+		"C-633: a rise from 12.8k rolls through the short numbers (MS-03): %s" % scene._coins.text)
+	await create_timer(0.5).timeout
+	_check(scene._coins.text == "15k", "C-633: … to 15k (%s)" % scene._coins.text)
+	save.coins = 1234
+	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
+	await create_timer(0.5).timeout
+	_check(scene._coins.text == "1234", "C-633: back under 10000 the number is whole again (%s)" % scene._coins.text)
+	root.size = was
+	await process_frame
 
 ## C-262 (V-836, V-823): the kitchen QA save's eight kinds — the hoe, the pail, carrots, wild herbs, cabbage, potato and
 ## two dishes — all show in the farm's bag (before C-231 named them, cabbage and potato were left out); eating one dish

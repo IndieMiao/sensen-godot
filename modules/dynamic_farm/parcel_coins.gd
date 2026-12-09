@@ -82,6 +82,8 @@ class Capsule extends PanelContainer:
 	var label: Label
 	var icon: TextureRect
 	var follow := false
+	## The number's text (int → String); unset, the whole number. The farm's own bar sets C-633's coins_text (`12.8k`).
+	var text_of: Callable
 	var allowed := true: set = set_allowed
 	var _bar: Control
 
@@ -120,13 +122,21 @@ class Capsule extends PanelContainer:
 			refresh()
 
 	## Shows `coins`: rolls to it (rising pops the coin, falling flashes) once the capsule has shown a number, else sets it.
+	## The whole number shown is kept apart from its text (`_coins_shown`), which `text_of` may shorten (C-633, the farm).
 	func show_coins(coins: int) -> void:
-		if visible and label.text.is_valid_int() and int(label.text) != coins:
+		var shown := int(label.get_meta(&"_coins_shown", coins))
+		if visible and shown != coins:
 			if not (UiMotion.rolling(label) and int(label.get_meta(&"_roll_to", coins)) == coins):
 				label.set_meta(&"_roll_to", coins)
-				UiMotion.roll(label, int(label.text), coins, "%d", icon)
-		elif not UiMotion.rolling(label): label.text = str(coins)
+				UiMotion.roll(label, shown, coins, show_text, icon)
+		elif not UiMotion.rolling(label): show_text(coins)
 		visible = allowed
+
+	## The label reads `n` (text_of, else the whole number) and keeps it as the number shown; returns the text.
+	func show_text(n: int) -> String:
+		label.set_meta(&"_coins_shown", n)
+		label.text = str(text_of.call(n)) if text_of.is_valid() else str(n)
+		return label.text
 
 	## A following capsule: the bus's coins for the account signed in now, hidden without them.
 	func refresh() -> void:
