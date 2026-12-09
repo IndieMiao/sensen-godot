@@ -1353,13 +1353,14 @@ func show_house() -> void:
 ## cells, along a route around everything the walker collides with (C-73). Returns "ok" there,
 ## "unreachable" when no route exists or the walk stalls, "cancelled" when the stick or a pause
 ## ends it first. Already within reach, it only turns. `stands` ({cell: extra cost}, C-202: the barn
-## trough's filling spot) replaces the cells beside them as where to stand.
-func approach(cells: Array, stands := {}) -> String:
+## trough's filling spot) replaces the cells beside them as where to stand. C-619: `only_stands`, the player counts as
+## there only on one of `stands` (an outer object's reach is its own, not the cells' beside it).
+func approach(cells: Array, stands := {}, only_stands := false) -> String:
 	if _walk == null or cells.is_empty(): return "unreachable"
 	if not _route.is_empty(): _end_route("cancelled")
 	_paths.forget()
 	var goals: Dictionary = stands if not stands.is_empty() else _paths.stand_cells(cells)
-	if goals.has(_walk.cell_at(_walk.position)) or _within_reach(cells):
+	if goals.has(_walk.cell_at(_walk.position)) or (not only_stands and _within_reach(cells)):
 		_face_cells(cells)
 		return "ok"
 	var route: Array[Vector3] = _paths.route(_walk.position, goals)
@@ -1369,6 +1370,10 @@ func approach(cells: Array, stands := {}) -> String:
 	var result: String = await approach_finished
 	if result == "ok": _face_cells(cells)
 	return result
+
+## C-619: a second tap elsewhere stops the walk under way (its approach returns "cancelled", as the stick's does).
+func stop_walk() -> void:
+	if not _route.is_empty(): _end_route("cancelled")
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
@@ -1991,7 +1996,8 @@ func _visit_ended(line: String) -> void:
 	Visit.leave_notice(line)
 	_request_back()
 
-## A tap picks an outer object under it (C-60), else the ground cell, for the main key.
+## A tap picks an outer object under it (C-60), else the ground cell, for the main key; C-619: a tap on the one already
+## picked does it (ParcelFarming.tap).
 func _on_tapped(at: Vector2) -> void:
 	if _farming == null or not _ready_sent or _camera == null or not _farming.loaded(): return
 	var from := _camera.project_ray_origin(at)
@@ -2001,7 +2007,7 @@ func _on_tapped(at: Vector2) -> void:
 	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
-	_farming.pick(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
+	_farming.tap(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
 
 func _request_back() -> void:
 	if _back_sent: return

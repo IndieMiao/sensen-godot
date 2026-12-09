@@ -39,6 +39,10 @@ extends Node3D
 ## Fill the pail, Feed the feed, gathering its tool; nothing for Harvest, Rest or a refusal) and the quick bar frames that
 ## same thing in gold (`key_item`). The bar's middle slots hold only the tools and the feeds (`bar_items`); the bag's
 ## Blueprints tab holds the blueprint book (the scene's `blueprint_page`), the Bag end's blue disc counts what can be placed.
+## C-619 (LOCK-02 复议: owner SEN-C-610, C-610#4, the confirmed plan C-610#5): a tap selects (`tap`); a tap on the thing
+## already selected walks up to it and does it whole (`go`): a tree chopped down, a rock broken, a cell's step done, a
+## feeder's animals fed; then the player stops. While something is being done a tap elsewhere only moves the selection
+## box; a second tap there stops what is being done and does that instead. The main key works as before.
 signal state_changed(farm: Dictionary)
 ## prefetch_enter's reply has come (C-289).
 signal _early_replied
@@ -133,9 +137,14 @@ const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_
 const REDRAW_S := 0.25
 ## How close (m, ground plane) the player must be to an outer object's bounds to gather it.
 const GATHER_REACH_M := 1.2
+## C-619: a second tap walks the player to a cell whose middle is within this share of GATHER_REACH_M (a margin for where
+## the walk ends in the cell).
+const STAND_REACH := 0.8
 ## Gather refusals: grows back later, or tapped from too far away.
 const REGROWING := "regrowing"
 const TOO_FAR := "too_far"
+## C-619: refusals that say there is nothing to do on the cell (not an interaction point): a second tap there does nothing.
+const NOTHING_THERE := [Space.OUTSIDE, Space.PATH, Space.HOUSE]
 ## How long one press's labour clip plays; the command's result is shown when it ends.
 const LABOUR_S := 1.2
 const UNREACHABLE := "Can't reach it"
@@ -200,6 +209,16 @@ var held := false:
 		if not value and _bar != null: _draw_bag()
 ## The cell a press is walking to or working; the key keeps it while the press runs.
 var job = null
+## C-619: what a second tap is doing ({} none): {cell (Vector2i or null), object (index into `gatherables`, -1)}. The key
+## shows it while it runs; the selection (`picked`, `picked_object`) may move on meanwhile.
+var doing := {}
+## C-619: bumped by each second tap (the one running stops when it sees a later one); a doing is running; a stop is asked
+## for (the walk is cut, the hits stop as the stick stops them; a command already out finishes); the hits go on as a
+## held key's do.
+var _doing_run := 0
+var _running := false
+var _cut := false
+var _auto := false
 
 var _data: Dictionary
 var _walk: RefCounted
@@ -516,7 +535,8 @@ func update(delta: float, facing_cell: Vector2i, steering: bool, player = null, 
 	if damage != null and not swinging:
 		var gone: Array = damage.expire(Time.get_ticks_msec())
 		if gather_stage != null and gather_stage.key() in gone: gather_stage.release()
-	target = job if job != null else (picked if picked != null else facing_cell)
+	var chosen = doing.get("cell") if not doing.is_empty() else picked
+	target = job if job != null else (chosen if chosen != null else facing_cell)
 	_placed = player is Vector3
 	if _placed:
 		_player = player
@@ -559,10 +579,152 @@ func _update_visit(delta: float, player) -> void:
 ## object's bounds stand in front of it on the slanted view (V-127).
 func pick(cell: Vector2i, from := Vector3.ZERO, dir := Vector3.ZERO) -> void:
 	if visiting: return
-	var on_core: bool = _data.by_cell.has(cell) and _data.by_cell[cell].zone == "core"
-	picked_object = _object_on_ray(from, dir) if not on_core and not dir.is_zero_approx() else -1
+	picked_object = _tapped_object(cell, from, dir)
 	if picked_object >= 0: picked = null
 	elif _data.by_cell.has(cell): picked = cell
+
+## The outer object a tap on `cell` along the ray (`from`, `dir`) picks, or -1 (pick's rule).
+func _tapped_object(cell: Vector2i, from: Vector3, dir: Vector3) -> int:
+	var on_core: bool = _data.by_cell.has(cell) and _data.by_cell[cell].zone == "core"
+	return _object_on_ray(from, dir) if not on_core and not dir.is_zero_approx() else -1
+
+## C-619 (LOCK-02 复议, owner SEN-C-610 / C-610#4): a tap on the farm. The first tap on a thing selects it (`pick`); a
+## tap on the thing already selected (no matter how much later) does it (`go`). While something is being done, a tap on
+## another thing only moves the selection; a second tap on that one stops what is being done and does it instead.
+func tap(cell: Vector2i, from := Vector3.ZERO, dir := Vector3.ZERO) -> void:
+	if visiting: return
+	var object := _tapped_object(cell, from, dir)
+	var again: bool = object == picked_object if object >= 0 \
+		else picked_object < 0 and picked != null and _data.by_cell.has(cell) and same_thing(cell, picked)
+	if again: go()
+	else: pick(cell, from, dir)
+
+## C-619: two tapped cells are one thing to do: the same cell, one yard obstacle (a tree covers a block) or one building
+## (a coop's floor and its feeder, a well).
+func same_thing(a: Vector2i, b: Vector2i) -> bool:
+	if a == b: return true
+	if _obstacles.has(a) and _obstacles.get(a) == _obstacles.get(b): return true
+	var building := _building_at(a)
+	return building >= 0 and building == _building_at(b)
+
+func _building_at(cell: Vector2i) -> int:
+	for b: Dictionary in ParcelFarm.buildings_of(farm):
+		if cell in ParcelFarm.building_footprint(b): return int(b.id)
+	return -1
+
+## C-619 (LOCK-02 复议: owner SEN-C-610, C-610#4; the confirmed plan C-610#5): does the selected thing whole. Whatever is
+## being done stops first: a walk at once, the hits before the next one lands (nothing is spent before the last); a
+## command already out finishes as it would, priced once. What cannot be done now (growing back, not ripe, the pail empty)
+## is not walked to and the walk under way stops, as at the pond's gathering points: a toast says why in the key's words
+## (`Regrowing · 3h 12m`). Where there is nothing to do (`NOTHING_THERE`) a second tap does nothing. Otherwise the player walks up and does it: a tree chopped down and a rock broken hit after
+## hit, a cell's one step, a feeder's animals fed until none is waiting; then stops. Short of Energy the player walks up
+## and does nothing, the key saying why (no Energy card). The stick stops it all.
+func go() -> void:
+	if visiting or held or unavailable or farm.is_empty() or (picked == null and picked_object < 0): return
+	var thing := {"cell": picked, "object": picked_object}
+	if _running and _is_doing(thing): return
+	var at: Vector2i = picked if picked != null else target
+	var action := resolve(at, picked, picked_object)
+	if action.is_empty() or str(action.refusal) in NOTHING_THERE: return
+	_doing_run += 1
+	var run := _doing_run
+	await _interrupt()
+	if run != _doing_run or not is_inside_tree(): return
+	var refusal := str(action.refusal)
+	if not refusal.is_empty() and refusal != TOO_FAR:
+		_toast.show_toast(refusal_line(action), ToastLayer.Severity.REFUSED)
+		return
+	_running = true
+	doing = thing
+	await _do(run)
+	doing = {}
+	_auto = false
+	_running = false
+
+## Whether `thing` ({cell, object}) is what is being done.
+func _is_doing(thing: Dictionary) -> bool:
+	if doing.is_empty(): return false
+	if int(thing.object) >= 0 or int(doing.get("object", -1)) >= 0: return int(thing.object) == int(doing.get("object", -1))
+	return thing.cell != null and doing.get("cell") != null and same_thing(thing.cell, doing.cell)
+
+## C-619: asks what is being done (a second tap's or a press of the key) to stop, and waits until it has.
+func _interrupt() -> void:
+	if not (_running or busy or swinging): return
+	_cut = true
+	if _body != null and _body.has_method("stop_walk"): _body.stop_walk()
+	while is_inside_tree() and (_running or busy or swinging): await get_tree().process_frame
+	_cut = false
+
+## C-619: the doing's steps: walk up once, then do it (the gathering's hits go on as with the key held); a feeder again
+## until it refuses. Stops on the stick, a later second tap, a mode taking the screen, or what the key then refuses.
+func _do(run: int) -> void:
+	var walked := _body == null
+	while is_inside_tree() and run == _doing_run and not _cut and not held and not _steering_now and not farm.is_empty():
+		if doing.get("cell") != null: target = doing.cell
+		_refresh_key()
+		var action := current
+		if action.is_empty(): return
+		if not walked:
+			walked = true
+			if not await _walk_up(action): return
+			continue
+		# Walked up and it cannot be done (short of Energy): the key says why.
+		if not str(action.refusal).is_empty() or key_short: return
+		_auto = true
+		var result: Dictionary
+		if action.verb == "gather": result = await gather(action)
+		elif action.verb == "feed": result = await feed(action)
+		else: result = await work(target, action)
+		_auto = false
+		if action.verb != "feed" or not result.get("ok", false): return
+
+## C-619: walks up to where `action` is done from: beside the cell or the obstacle's block, the feeder's side, a spot
+## within reach of an outer object (`gather_stands`). False when the stick, a later second tap or no way there stopped it.
+func _walk_up(action: Dictionary) -> bool:
+	var cells: Array[Vector2i] = []
+	var stands := {}
+	var only_stands := false
+	if action.has("object"):
+		if gap(int(action.object)) <= GATHER_REACH_M: return true
+		cells.append(_walk.cell_at(gatherables[action.object].origin))
+		stands = gather_stands(int(action.object))
+		only_stands = true
+	elif action.has("feeder"):
+		cells.append(_walk.cell_at(action.feeder))
+		var stand = action.get("stand")
+		if stand is Vector3: stands = {_walk.cell_at(stand): 0.0}
+	else: cells = work_cells(target, action)
+	busy = true
+	var reached: String = await _body.approach(cells, stands, only_stands)
+	busy = false
+	if not is_inside_tree(): return false
+	if reached == "unreachable": _toast.show_toast(UNREACHABLE, ToastLayer.Severity.REFUSED)
+	return reached == "ok"
+
+## C-619: the cells whose middle is within reach of outer object `index` (STAND_REACH of GATHER_REACH_M from its bounds on
+## the ground): where a second tap walks the player to gather it. {cell: 0.0}, the approach's goals.
+func gather_stands(index: int) -> Dictionary:
+	var box: AABB = gatherables[index].box
+	var reach := GATHER_REACH_M * STAND_REACH
+	var lo := Vector2i(1 << 30, 1 << 30)
+	var hi := -lo
+	for corner: Vector3 in [box.position - Vector3(reach, 0, reach), box.end + Vector3(reach, 0, reach),
+			Vector3(box.position.x - reach, 0, box.end.z + reach), Vector3(box.end.x + reach, 0, box.position.z - reach)]:
+		var cell: Vector2i = _walk.cell_at(corner)
+		lo = Vector2i(mini(lo.x, cell.x), mini(lo.y, cell.y))
+		hi = Vector2i(maxi(hi.x, cell.x), maxi(hi.y, cell.y))
+	var stands := {}
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			if _gap_at(box, _walk.point(Vector2i(x, y))) <= reach: stands[Vector2i(x, y)] = 0.0
+	return stands
+
+## What a second tap on a thing that cannot be done says (its toast), in the key's own words: `Regrowing · 3h 12m`,
+## `Growing · Ready in 4h`, else the sentence a press of the key there shows.
+func refusal_line(action: Dictionary) -> String:
+	if action.refusal == REGROWING: return "%s · %s" % ["Regrowing", P0Logic.key_ready(float(action.ready_in_ms))]
+	if action.refusal == Space.NOT_RIPE: return "%s · %s" % ["Growing", P0Logic.key_ready(float(action.ripe_in_ms))]
+	return str(action.get("refusal_text", REFUSALS.get(action.refusal, "That didn't work.")))
 
 ## The gatherable whose bounds the ray meets first, or -1.
 func _object_on_ray(from: Vector3, dir: Vector3) -> int:
@@ -577,14 +739,20 @@ func _object_on_ray(from: Vector3, dir: Vector3) -> int:
 
 ## Ground-plane distance from the player to an object's bounds.
 func gap(index: int) -> float:
-	var box: AABB = gatherables[index].box
-	var dx := maxf(maxf(box.position.x - _player.x, _player.x - box.end.x), 0.0)
-	var dz := maxf(maxf(box.position.z - _player.z, _player.z - box.end.z), 0.0)
+	return _gap_at(gatherables[index].box, _player)
+
+static func _gap_at(box: AABB, at: Vector3) -> float:
+	var dx := maxf(maxf(box.position.x - at.x, at.x - box.end.x), 0.0)
+	var dz := maxf(maxf(box.position.z - at.z, at.z - box.end.z), 0.0)
 	return Vector2(dx, dz).length()
 
 ## The tapped object, else the one in reach the player faces most; ready ones before regrowing ones.
 func gather_target() -> int:
-	if picked_object >= 0: return picked_object
+	return _gather_target(picked_object)
+
+## gather_target with `chosen` the tapped object (-1 none).
+func _gather_target(chosen: int) -> int:
+	if chosen >= 0: return chosen
 	if not _placed: return -1
 	var best := -1
 	var best_score := INF
@@ -655,40 +823,21 @@ func _refresh_key() -> void:
 	# C-246 (C-236#71): its verb, its tool on the badge and its state stay together for that whole time (the reply's
 	# redrawn bag does not swap the badge to the hoe meanwhile); they all change in one frame once the object is gone.
 	if swinging and not current.is_empty() and not farm.is_empty():
-		_marker.visible = true
+		if not _mark_selection():
+			_marker.visible = true
+			_place_marker(_marker_spot(current, target), false)
 		_key.verb = verb_label(current)
 		var held_badge := _key_badge()
 		if _keys.tool_icon != held_badge: _keys.tool_icon = held_badge
 		_key.state = UiSceneAction.State.DEFAULT
 		_show_second({})
 		return
-	current = {} if farm.is_empty() else Space.action(rules, _data, _path, _obstacles, farm, target, server_now(), sow_seed)
-	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
-	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
-	if not farm.is_empty() and livestock != null:
-		var on_coop := livestock.covers(target)
-		if on_coop: current = {}
-		var feeder := livestock.feeder_near(_player, FEED_REACH_M) if _placed else {}
-		# C-175: a tapped coop floor cell offers the feeder nearest to it, walked up to on the press.
-		if feeder.is_empty() and on_coop and picked != null and _placed:
-			feeder = livestock.feeder_near(_walk.point(target), FEED_TAP_M)
-			if not feeder.is_empty(): feeder.approach = true
-		if not feeder.is_empty() and (picked == null or current.is_empty() or not str(current.refusal).is_empty()):
-			current = _feed_action(feeder)
-	# A tapped object wins; a nearby one only when no cell was tapped and the cell in front has no step to do.
-	var object := -1 if farm.is_empty() else gather_target()
-	if object >= 0 and (picked_object >= 0 or (picked == null and (current.is_empty() or not str(current.refusal).is_empty()))):
-		current = _gather_action(object)
-	if current.get("verb") == "clear":
-		var kind := core_kind(target)
-		# C-307: a refreshed thing is chopped, broken or pulled as the yard obstacle of its clearing role.
-		if current.command.get("type") == "clear_wild": kind = str(GatherFx.core(wild_role(str(current.command.kind))).get("kind", ""))
-		if not kind.is_empty(): current.kind = kind
-		# C-290: the role rides on the command (its Energy on the key, its drop from the server) when the rules give one.
-		var role := core_role(target)
-		if not ParcelFarm.clear_drop(rules, role).is_empty(): current.command.role = role
-	_marker.visible = not current.is_empty()
-	_keys.set_shown(_marker.visible or farm.is_empty())   # MS-23
+	# C-619: while a second tap's doing runs, the key shows it, not the selection that may have moved on.
+	if doing.is_empty(): current = resolve(target, picked, picked_object)
+	else: current = resolve(target, doing.get("cell"), int(doing.get("object", -1)))
+	var marked := _mark_selection()
+	if not marked: _marker.visible = not current.is_empty()
+	_keys.set_shown(not current.is_empty() or farm.is_empty())   # MS-23
 	# C-302: the cell's second action (Flatten on tilled soil) while the main key works that cell, not an object or feeder.
 	_show_second(Space.second_action(rules, _data, _obstacles, farm, target) if not farm.is_empty() and not unavailable \
 		and str(current.get("verb", "")) in ["sow", "water", "harvest"] and not current.has("object") and not current.has("feeder") else {})
@@ -702,13 +851,13 @@ func _refresh_key() -> void:
 		return
 	if farm.is_empty() or busy:
 		_key.state = UiSceneAction.State.PENDING
+		# C-619: the frame stays on what a second tap is walking up to (not red for being out of reach).
+		if not marked and not doing.is_empty() and not current.is_empty():
+			_place_marker(_marker_spot(current, target), not str(current.refusal) in ["", TOO_FAR])
 		return
 	if current.is_empty(): return
-	var spot: Vector3 = _walk.point(target)
-	if current.has("object"): spot = _walk.point(_walk.cell_at(gatherables[current.object].origin))
-	if current.has("feeder"): spot = current.feeder
 	var refused := not str(current.refusal).is_empty()
-	_place_marker(spot + Vector3(0, marker_lift(_walk.cell_at(spot)) if not current.has("feeder") else MARKER_LIFT, 0), refused)
+	if not marked: _place_marker(_marker_spot(current, target), refused)
 	# C-148: the price of what the key does (P0's key: `Sow` over `3 Energy`; free actions carry no price, LOCK-02).
 	if not refused: key_cost = ParcelFarm.energy_cost(rules, current.command)
 	key_short = key_cost > 0 and energy_value() < key_cost
@@ -732,6 +881,54 @@ func _refresh_key() -> void:
 	if _keys.tool_icon != badge: _keys.tool_icon = badge
 	_key.state = UiSceneAction.State.UNAVAILABLE if refused else UiSceneAction.State.INSUFFICIENT if key_short \
 		else UiSceneAction.State.DEFAULT
+
+## What the key does on cell `at` with `cell` tapped (null none) and `chosen` the tapped outer object (-1 none); {} nothing.
+func resolve(at: Vector2i, cell, chosen: int) -> Dictionary:
+	if farm.is_empty(): return {}
+	var action := Space.action(rules, _data, _path, _obstacles, farm, at, server_now(), sow_seed)
+	# C-154: a coop's floor is never farmed (no key there); at its feeder the key feeds.
+	# C-171: a tapped cell with a step to do (Fill at a well, Till) wins over the feeder, as a tapped object does.
+	if livestock != null:
+		var on_coop := livestock.covers(at)
+		if on_coop: action = {}
+		var feeder := livestock.feeder_near(_player, FEED_REACH_M) if _placed else {}
+		# C-175: a tapped coop floor cell offers the feeder nearest to it, walked up to on the press.
+		if feeder.is_empty() and on_coop and cell != null and _placed:
+			feeder = livestock.feeder_near(_walk.point(at), FEED_TAP_M)
+			if not feeder.is_empty(): feeder.approach = true
+		if not feeder.is_empty() and (cell == null or action.is_empty() or not str(action.refusal).is_empty()):
+			action = _feed_action(feeder)
+	# A tapped object wins; a nearby one only when no cell was tapped and the cell in front has no step to do.
+	var object := _gather_target(chosen)
+	if object >= 0 and (chosen >= 0 or (cell == null and (action.is_empty() or not str(action.refusal).is_empty()))):
+		action = _gather_action(object)
+	if action.get("verb") == "clear":
+		var kind := core_kind(at)
+		# C-307: a refreshed thing is chopped, broken or pulled as the yard obstacle of its clearing role.
+		if action.command.get("type") == "clear_wild": kind = str(GatherFx.core(wild_role(str(action.command.kind))).get("kind", ""))
+		if not kind.is_empty(): action.kind = kind
+		# C-290: the role rides on the command (its Energy on the key, its drop from the server) when the rules give one.
+		var role := core_role(at)
+		if not ParcelFarm.clear_drop(rules, role).is_empty(): action.command.role = role
+	return action
+
+## Where the target frame stands for `action` on cell `at`: the cell, an outer object's cell, a feeder.
+func _marker_spot(action: Dictionary, at: Vector2i) -> Vector3:
+	var spot: Vector3 = _walk.point(at)
+	if action.has("object"): spot = _walk.point(_walk.cell_at(gatherables[action.object].origin))
+	if action.has("feeder"): spot = action.feeder
+	return spot + Vector3(0, marker_lift(_walk.cell_at(spot)) if not action.has("feeder") else MARKER_LIFT, 0)
+
+## C-619 (C-610#4): while something is being done, a tap on another thing moves the target frame there (red when it
+## cannot be done); the key goes on showing what is being done. True when it placed the frame.
+func _mark_selection() -> bool:
+	if doing.is_empty() or farm.is_empty() or (picked == null and picked_object < 0): return false
+	if _is_doing({"cell": picked, "object": picked_object}): return false
+	var at: Vector2i = picked if picked != null else target
+	var chosen := resolve(at, picked, picked_object)
+	_marker.visible = not chosen.is_empty()
+	if _marker.visible: _place_marker(_marker_spot(chosen, at), not str(chosen.refusal).is_empty())
+	return true
 
 ## C-302: shows the second action `action` ({} hides it) on its capsule: the hoe and `Flatten` (C-292's verb).
 func _show_second(action: Dictionary) -> void:
@@ -845,19 +1042,21 @@ func strike_down(t: Dictionary, command: Dictionary) -> Dictionary:
 		if not await _hold(length - contact): _body.cut_labour()
 		if not is_inside_tree(): break
 		result = {"ok": true, "code": "HIT", "done": done, "hits": hits}
-		if not (_key_held or _queued) or _steering_now: break
+		# C-619: a second tap's doing goes on as the held key does, until a stop is asked for.
+		if not (_key_held or _queued or _auto) or _steering_now or _cut: break
 		# The key held down: the next hit, as long as the object is still the key's and nothing else holds the screen.
 		if held or current.is_empty() or str(current.get("refusal", "")) != "" or key_short: break
 	swinging = false
 	return result
 
-## Waits `seconds` of the hit; false when the stick moved meanwhile (the caller cuts the hit short).
+## Waits `seconds` of the hit; false when the stick moved meanwhile (the caller cuts the hit short). C-619: as false
+## when a second tap elsewhere asks for a stop.
 func _hold(seconds: float) -> bool:
 	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
 	while Time.get_ticks_msec() < until:
 		await get_tree().process_frame
 		if not is_inside_tree(): return false
-		if _steering_now: return false
+		if _steering_now or _cut: return false
 	return true
 
 ## The approved 40 ms hit-stop on contact (not under reduced motion): the gatherer's clip holds for a beat.
