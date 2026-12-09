@@ -823,8 +823,12 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     const d = await connect(port, td);
     await join(d, PIER, { chat: 1 });
     expect((await report(td, { peer: jm.self, reason: 'harassment' })).statusCode).toBe(200);
+    // SEN-C-581：自动禁言写进去马上告诉她开着频道的房间连接（聊天条不等下一句被拒就锁上），别人收不到
+    const pushed = await until(() => m.json.find(x => x.t === 'chat_mute'));
+    expect(pushed).toEqual({ t: 'chat_mute', until: expect.any(Number) });
     const muted = await say(m, jm.epoch, 'third line');
-    expect(muted).toMatchObject({ ok: false, code: 'MUTED', until: expect.any(Number) });
+    expect(muted).toMatchObject({ ok: false, code: 'MUTED', until: pushed.until });
+    expect([b, c, d].flatMap(x => x.json.filter(e => e.t === 'chat_mute'))).toEqual([]);
     await new Promise(r => setTimeout(r, 250));
     expect(said(b)).toHaveLength(3);
     // SEN-C-568：再进房，joined 就带着这次禁言的到期时间；别人的不带

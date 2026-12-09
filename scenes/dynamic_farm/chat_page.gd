@@ -34,6 +34,13 @@ extends Control
 ##   other lines keep Nunito alone (a fallback adds its height to every line). Emoji are the system's colour emoji font.
 ## Copy: SEN-C-515 README §5 and the room chat's (C-530, settled under SEN-C-45); names and players' words are never
 ## translated, and nothing on the page is (the dynamic farm draws English).
+## SEN-C-581 (C-525's follow-ups):
+## - A message sent again is one message (V-2035 2): the server answers a re-send that came while the first was still on
+##   its way with the first's result, and here a refusal followed by an `ok` for the same nonce puts the message back as
+##   sent (its words out of the field, its countdown off); a message the latest page already holds — the server's own
+##   rows carry the nonce they were sent with — or an `ok` naming an id already shown is not shown twice.
+## - This sign-in's chat mute is shared (ParcelFriends.muted_until / `muted`): muted in the room or by the server's push
+##   while this is open, the field is the grey strip at once; a MUTED here tells the room's chat bar.
 
 signal closed
 ## A Block kept from here (the room's chat hides that person's lines, as after the room's own Block).
@@ -142,6 +149,7 @@ var _wait := -1
 var _reload := false       # the connection came back while a page was being read: read the latest again after it
 var _older_at := 0         # ticks before which no older page is asked for again (one failed)
 var _attempt := 0
+var _taken := {}           # SEN-C-581: nonce → {m, ready_at}: a message a refusal took away (an `ok` after it brings it back)
 
 ## Opens the chat with `handle_` over `host` (full rect) and returns it; null when it does not open: not a friend, the
 ## age page holds this phone back (nothing said, as the room's chat bar), or the terms were not agreed (Not now).
@@ -212,6 +220,9 @@ func _ready() -> void:
 		friends.dm_received.connect(_on_dm)
 		friends.dm_answered.connect(_on_answer)
 		if friends.get("social") != null: friends.social.connection_changed.connect(_on_connection)
+		if friends.has_signal(&"muted"):
+			friends.muted.connect(_on_muted)
+			muted_until = int(friends.muted_until)
 		friends.push_sink(toast)
 		friends.viewing = handle
 	_friends_changed()
@@ -418,6 +429,12 @@ func muted() -> bool:
 		return false
 	return true
 
+## SEN-C-581: muted or let off elsewhere (the room, the server's push).
+func _on_muted(until: int) -> void:
+	if until == muted_until: return
+	muted_until = until
+	_refresh_field()
+
 func muted_text() -> String:
 	if muted_until <= 0: return RoomChat.MUTED
 	return RoomChat.MUTED_UNTIL % RoomChat.until_text(muted_until, int(now_ms.call()))   # SEN-C-568's three forms
@@ -452,7 +469,9 @@ func load_latest() -> void:
 	if r.get("gone") == true:
 		no_longer_friends()
 		return
-	var mine_on_way := messages.filter(func(m): return m.state != "sent" or int(m.id) == 0)
+	var kept := {}   # the nonces of the player's own the server has (SEN-C-581: sent, its answer missed while away)
+	for m in r.messages: if bool(m.mine) and str(m.get("nonce", "")) != "": kept[str(m.nonce)] = true
+	var mine_on_way := messages.filter(func(m): return (m.state != "sent" or int(m.id) == 0) and not kept.has(str(m.nonce)))
 	var got: Array = []
 	for m in r.messages: got.append(_message(int(m.id), bool(m.mine), str(m.text), int(m.at)))
 	var seen := {}
@@ -744,12 +763,12 @@ func _on_answer(r: Dictionary) -> void:
 	var m: Dictionary = {}
 	for x in messages:   # a message marked `Not sent` after SEND_WAIT_S is taken back when the answer comes late
 		if x.mine and str(x.nonce) == nonce and nonce != "" and int(x.id) == 0: m = x
-	if m.is_empty(): return
+	if m.is_empty():
+		if r.get("ok") == true and _taken.has(nonce): _bring_back(_taken[nonce], r)
+		return
 	if r.get("ok") == true:
-		m.id = int(r.get("id", 0))
-		if r.get("text") is String: m.text = str(r.text)
-		if r.get("at") is float or r.get("at") is int: m.at = int(r.at)
-		m.state = "sent"
+		_keep_sent(m, r)
+		if _shown(int(m.id), m): messages.erase(m)   # the latest page read meanwhile has it already
 		_render(_at_end())
 		return
 	var code := str(r.get("code", ""))
@@ -768,6 +787,7 @@ func _on_answer(r: Dictionary) -> void:
 			messages.erase(m)
 			var until = r.get("until")
 			muted_until = int(until) if (until is int or until is float) and float(until) > 0 else -1
+			if friends != null and friends.has_method(&"note_muted"): friends.note_muted(muted_until)   # the room's bar too
 			_refresh_field()
 		"TERMS_REQUIRED":
 			messages.erase(m)
@@ -779,7 +799,39 @@ func _on_answer(r: Dictionary) -> void:
 			no_longer_friends()
 		_:
 			m.state = "failed"
+	if not messages.has(m) and nonce != "": _taken[nonce] = {"m": m, "ready_at": send_ready_at}
 	_render()
+
+## The server kept `m` (its answer `r`): its id, its words as the server cleaned them, its time.
+static func _keep_sent(m: Dictionary, r: Dictionary) -> void:
+	m.id = int(r.get("id", 0))
+	if r.get("text") is String: m.text = str(r.text)
+	if r.get("at") is float or r.get("at") is int: m.at = int(r.at)
+	m.state = "sent"
+
+## A message other than `except` shown with this server id.
+func _shown(id: int, except: Dictionary = {}) -> bool:
+	if id <= 0: return false
+	for x in messages: if not is_same(x, except) and int(x.id) == id: return true
+	return false
+
+## SEN-C-581: an `ok` after a refusal took the message away (`t`: {m, ready_at}): it was sent after all — back in its place
+## as sent, its words out of the field (unless others were typed), the countdown that refusal started off.
+func _bring_back(t: Dictionary, r: Dictionary) -> void:
+	var m: Dictionary = t.m
+	var typed := str(m.text)   # as the refusal put it back in the field
+	_taken.erase(str(m.nonce))
+	_keep_sent(m, r)
+	if not _shown(int(m.id)):
+		var at := messages.size()
+		while at > 0 and (int(messages[at - 1].id) == 0 or int(messages[at - 1].id) > int(m.id)): at -= 1
+		messages.insert(at, m)
+	if field.text != "" and field.text.strip_edges() == typed.strip_edges():
+		field.text = ""
+		ChatDrawer.sync_ime(field)
+	if send_ready_at == int(t.ready_at): send_ready_at = 0
+	_refresh_send()
+	_render(_at_end())
 
 ## TERMS_REQUIRED (the terms moved on): the card again over this page (C-526).
 func _ask_terms_again() -> void:

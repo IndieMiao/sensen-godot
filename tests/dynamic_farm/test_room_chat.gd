@@ -39,6 +39,9 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##   apart: the newest where place() put it with its tail, the earlier ones up from it, no tail once moved (a new line from
 ##   one of them takes its place again); bubbles not over one another stay put with their tails; one with no room up
 ##   there goes down under the newer one instead.
+## SEN-C-581: a Block from the private chat (peer -1, the handle) takes that person's bubble, not the player's own; the
+##   server's `chat_mute` locks the pill mid-session and unlocks it (until 0), told to the friends service; the mute told
+##   by the chat page (the service's `muted`) locks the pill at once, its words as ever.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -120,6 +123,7 @@ func _run() -> void:
 	await _report(pier, room, api)
 	await _block_and_layers(pier, room, api)
 	await _muted_join(pier, room)
+	await _follow_ups(pier, room)
 	root.remove_child(pier)
 	router.stack.erase(pier)
 	pier.free()
@@ -900,3 +904,34 @@ func _pill_fits(chat: Control) -> void:
 			if width.call(t) > width.call(widest): widest = t
 	print("ROOM_CHAT pill widths: %s; widest `%s` %.1f of %.1f" % [", ".join(drawn), widest, width.call(widest), label.size.x])
 	_check(width.call(widest) <= label.size.x, "the widest end any day can bring fits: `%s` %.1f of %.1f" % [widest, width.call(widest), label.size.x])
+
+## SEN-C-581: the private chat's Block takes the bubble by handle; muted mid-session (the server's push, or the chat page)
+## the pill locks at once and unlocks when let off.
+func _follow_ups(pier: Node3D, room: RoomStub) -> void:
+	var chat: Control = pier.chat
+	_join(pier, room)
+	await _frames(3)
+	_said(room, 2, "hi from Mia")
+	_said(room, 1, "hi Mia")
+	await _frames(2)
+	_check(chat.bubble(2) != null and chat.bubble(-1) != null, "Mia's bubble and the player's own over their heads")
+	pier.safety.blocked.emit(-1, "bbbb0000")   # as room_safety says a Block kept in the private chat
+	await _frames(2)
+	_check(chat.bubble(2) == null and chat.bubble(-1) != null and not chat.lines.any(func(l): return int(l.peer) == 2),
+		"blocked from the private chat (by handle): her lines and her bubble go, the player's own stays (V-2026)")
+	var friends: Node = pier.safety.friends
+	_check(friends != null and chat.friends == friends, "the chat bar shares the sign-in's mute with the friends service")
+	var until := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
+	room.say({"t": "chat_mute", "until": until})
+	await _frames(2)
+	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON and (chat.pill_text as Label).text == "Muted until %s" % Chat.until_text(until, int(chat.now_ms.call()))
+		and friends.muted_until == until, "the server's chat_mute: the pill locked at once with its line, the friends service told")
+	room.say({"t": "chat_mute", "until": 0})
+	await _frames(2)
+	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and friends.muted_until == 0, "let off early (until 0): `Message` again")
+	friends.note_muted(until)   # as the chat page's MUTED
+	await _frames(2)
+	_check(chat.muted() and chat.pill_icon.texture == chat.LOCK_ICON, "muted in the private chat: back in the room the pill is already locked (C-525#145)")
+	friends.note_muted(0)
+	await _frames(2)
+	_check(not chat.muted(), "let off there: unlocked here")

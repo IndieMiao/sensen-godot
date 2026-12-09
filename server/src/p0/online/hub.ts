@@ -498,6 +498,23 @@ export class P0OnlineHub {
     }
   }
 
+  /** SEN-C-581: the players in an open channel with a client that shows it (whose mutes the dynamic farm's MuteWatch reads). */
+  chatPlayers(): string[] {
+    return [...this.byPlayer.values()].filter(c => this.inChat(c)).map(c => c.player);
+  }
+
+  /** SEN-C-581: a player's mute changed mid-session (`until` ms, 0: lifted or over): told to their client in an open channel
+   * (`{t:'chat_mute', until}`), so its pill locks or unlocks without a refused line or another join. */
+  chatMute(player: string, until: number): void {
+    const c = this.byPlayer.get(player);
+    if (c && this.inChat(c)) this.send(c, { t: 'chat_mute', until });
+  }
+
+  private inChat(c: Conn): boolean {
+    const at = c.chat && this.deps.chat ? this.deps.rooms.occupant(c.player) : null;
+    return !!at && !!this.deps.chat?.open(at.outpost);
+  }
+
   private view(m: Occupant) {
     const c = this.byPlayer.get(m.player);
     return { id: m.id, player: publicPlayer(m.player), ...(c?.name ? { name: c.name } : {}), seat: m.seat, appearance: c?.appearance ?? defaultAppearance() };

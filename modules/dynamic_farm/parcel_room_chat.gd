@@ -47,6 +47,12 @@ extends Control
 ## clear of one another the same way, BUBBLE_GAP apart: the newest where place() put it, with its tail, the earlier ones
 ## up from it in turn (with no room up there, down under it instead); moved, no tail. V-2120: a bubble with a tail takes
 ## the tail too, another keeps BUBBLE_GAP from its tip (in all three stackings).
+## SEN-C-581 (C-525's follow-ups; SEN-C-568's known gap):
+## - Muted mid-session, the pill locks at once (and unlocks when let off early): the server's `chat_mute` on this room
+##   (P0Online.chat_muted, a mute placed by reports or by the ops command), and this sign-in's mute shared with the chat
+##   page (ParcelFriends.muted: muted in a private chat, back in the room it is already locked). Its words stay as ever.
+## - A Block from the private chat (the safety layer's `blocked` with peer -1) takes that person's bubble too, found by
+##   their handle (V-2026); the player's own bubble stays.
 
 signal drawer_opened
 signal drawer_closed
@@ -121,6 +127,8 @@ var muted_until := 0
 ## The send key waits till then (device ticks ms; 0 ready).
 var send_ready_at := 0
 var drawer: Control
+## SEN-C-581: the friends service whose chat mute this sign-in shares (the safety layer's `friends`; tests set their own).
+var friends: Node
 ## Device clock (unix ms) and ticks (ms); tests set their own.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 var ticks_ms := func() -> int: return Time.get_ticks_msec()
@@ -170,8 +178,36 @@ func attach(o: P0Online, safety_: Control, place_: String, client: ApiClient = n
 	o.said.connect(_on_said)
 	o.say_answered.connect(_on_answer)
 	o.roster_changed.connect(_on_roster)
+	o.chat_muted.connect(_on_chat_muted)
 	if safety != null and safety.has_signal(&"blocked"): safety.connect(&"blocked", hide_person)
 	if safety != null and safety.get("stack") is ModalStack: (safety.stack as ModalStack).closed.connect(_on_stack_closed)
+	if friends == null and safety != null:   # its friends are found in its _ready (room_safety.gd)
+		if safety.is_node_ready(): share_mute(safety.get("friends"))
+		else: safety.ready.connect(func(): share_mute(safety.get("friends")), CONNECT_ONE_SHOT)
+	elif friends != null: share_mute(friends)
+
+## SEN-C-581: the sign-in's chat mute shared with the chat page through `f` (a ParcelFriends; null: none).
+func share_mute(f: Node) -> void:
+	if f == null or not f.has_signal(&"muted"): return
+	friends = f
+	if not f.is_connected(&"muted", _on_shared_mute): f.connect(&"muted", _on_shared_mute)
+
+## Told elsewhere (the chat page's MUTED, the social connection's push): the pill and the drawer follow.
+func _on_shared_mute(until: int) -> void:
+	if until == muted_until: return
+	muted_until = until
+	_refresh_bar()
+	_refresh_drawer()
+
+## The server's push on this room: muted till `until`, or let off (0).
+func _on_chat_muted(until: int) -> void:
+	muted_until = until
+	_tell_mute()
+	_refresh_bar()
+	_refresh_drawer()
+
+func _tell_mute() -> void:
+	if is_instance_valid(friends) and friends.has_method(&"note_muted"): friends.call("note_muted", muted_until)
 
 func _on_joined(info: Dictionary) -> void:
 	var was_open := open
@@ -180,6 +216,7 @@ func _on_joined(info: Dictionary) -> void:
 	# SEN-C-568: a muted player's join says till when; none: not muted (lifted meanwhile, or never)
 	var until = info.get("muted_until")
 	muted_until = int(until) if open and (until is int or until is float) and float(until) > 0 else 0
+	if muted_until > 0: _tell_mute()   # SEN-C-581: a join without it may only mean the look-up failed: not told
 	if not open: _close_drawer()
 	_refresh_bar()
 	_refresh_drawer()
@@ -242,11 +279,13 @@ func _clear() -> void:
 	_refresh_bar()
 	_refresh_drawer()
 
-## Block (the safety layer's): their lines go from the bar and the drawer, and their bubble.
+## Block (the safety layer's): their lines go from the bar and the drawer, and their bubble — by its peer, or by the handle
+## when the Block came from the private chat (peer -1, SEN-C-581); never the player's own.
 func hide_person(peer: int, handle: String) -> void:
 	lines = lines.filter(func(l): return not (int(l.peer) == peer or (handle != "" and str(l.handle) == handle)))
-	var b := bubbles.get_node_or_null("Bubble_%d" % peer)
-	if b != null: b.queue_free()
+	for b in bubbles.get_children():
+		var p := int(b.get_meta(&"peer", -1))
+		if p >= 0 and (p == peer or (handle != "" and str(b.get_meta(&"handle", "")) == handle)): b.queue_free()
 	_refresh_bar()
 	_refresh_drawer()
 
@@ -331,6 +370,7 @@ func _refused(code: String, r: Dictionary, text: String) -> void:
 		"MUTED":
 			var until = r.get("until")
 			muted_until = int(until) if (until is int or until is float) and float(until) > 0 else -1
+			_tell_mute()
 			_refresh_bar()
 		"TERMS_REQUIRED":
 			if terms != null: terms.call("refused")
@@ -628,6 +668,7 @@ func show_bubble(peer: int, text: String) -> void:
 	var b := Bubble.new(text)
 	b.name = "Bubble_%d" % peer
 	b.set_meta(&"peer", peer)
+	if peer >= 0 and online != null: b.set_meta(&"handle", str(online.members.get(peer, {}).get("player", "")))
 	b.visible = false
 	bubbles.add_child(b)
 
