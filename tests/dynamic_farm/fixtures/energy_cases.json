@@ -1,5 +1,5 @@
 {
- "_note": "C-148: the same Energy cases for server/test/parcels/energy.test.ts and tests/dynamic_farm/test_parcel_farming.gd; parcel p-3512001. Regenerate only from the server rules.",
+ "_note": "C-148: the same Energy cases for server/test/parcels/energy.test.ts and tests/dynamic_farm/test_parcel_farming.gd; parcel p-3512001. SEN-C-628: Rest is gone; its cases are Coffee drinking. Regenerate only from the server rules.",
  "parcel_id": "p-3512001",
  "cases": [
   {
@@ -573,288 +573,6 @@
    }
   },
   {
-   "name": "rest +60 at the cottage",
-   "farm": {
-    "v": 1,
-    "house": {
-     "model": "cottage",
-     "x": 10,
-     "y": 10,
-     "width": 3,
-     "depth": 3,
-     "rotation": 0,
-     "built_at": 1795377600000
-    },
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 50,
-     "at": 1795464000000,
-     "rested_on": null
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795464000000,
-   "expect": {
-    "ok": true,
-    "energy": {
-     "value": 110,
-     "at": 1795464000000,
-     "rested_on": "2026-11-23"
-    }
-   }
-  },
-  {
-   "name": "rest gives only what fits",
-   "farm": {
-    "v": 1,
-    "house": {
-     "model": "cottage",
-     "x": 10,
-     "y": 10,
-     "width": 3,
-     "depth": 3,
-     "rotation": 0,
-     "built_at": 1795377600000
-    },
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 180,
-     "at": 1795464000000,
-     "rested_on": null
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795464000000,
-   "expect": {
-    "ok": true,
-    "energy": {
-     "value": 200,
-     "at": 1795464000000,
-     "rested_on": "2026-11-23"
-    }
-   }
-  },
-  {
-   "name": "rest needs the cottage",
-   "farm": {
-    "v": 1,
-    "house": null,
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 50,
-     "at": 1795464000000,
-     "rested_on": null
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795464000000,
-   "expect": {
-    "ok": false,
-    "index": 0,
-    "code": "NO_HOUSE",
-    "detail": {}
-   }
-  },
-  {
-   "name": "rest once a player day",
-   "farm": {
-    "v": 1,
-    "house": {
-     "model": "cottage",
-     "x": 10,
-     "y": 10,
-     "width": 3,
-     "depth": 3,
-     "rotation": 0,
-     "built_at": 1795377600000
-    },
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 50,
-     "at": 1795464000000,
-     "rested_on": "2026-11-23"
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795521540000,
-   "expect": {
-    "ok": false,
-    "index": 0,
-    "code": "RESTED_TODAY",
-    "detail": {
-     "resets_at": 1795521600000
-    }
-   }
-  },
-  {
-   "name": "the day turns at 04:00 San Francisco time",
-   "farm": {
-    "v": 1,
-    "house": {
-     "model": "cottage",
-     "x": 10,
-     "y": 10,
-     "width": 3,
-     "depth": 3,
-     "rotation": 0,
-     "built_at": 1795377600000
-    },
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 50,
-     "at": 1795521600000,
-     "rested_on": "2026-11-23"
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795521600000,
-   "expect": {
-    "ok": true,
-    "energy": {
-     "value": 110,
-     "at": 1795521600000,
-     "rested_on": "2026-11-24"
-    }
-   }
-  },
-  {
-   "name": "nothing to gain when full",
-   "farm": {
-    "v": 1,
-    "house": {
-     "model": "cottage",
-     "x": 10,
-     "y": 10,
-     "width": 3,
-     "depth": 3,
-     "rotation": 0,
-     "built_at": 1795377600000
-    },
-    "cleared": [],
-    "tilled": [
-     "1,1"
-    ],
-    "crops": {},
-    "bag": {
-     "hoe_starter": 1,
-     "seed_carrot": 3,
-     "blueprint_cottage": 1
-    },
-    "welcomed_at": 1794772800000,
-    "coins": 0,
-    "sales": 0,
-    "gathered": {},
-    "blueprints_claimed": {},
-    "energy": {
-     "value": 200,
-     "at": 1795464000000,
-     "rested_on": null
-    }
-   },
-   "commands": [
-    {
-     "type": "rest"
-    }
-   ],
-   "now": 1795464000000,
-   "expect": {
-    "ok": false,
-    "index": 0,
-    "code": "ENERGY_FULL",
-    "detail": {}
-   }
-  },
-  {
    "name": "a save from before Energy is full",
    "farm": {
     "v": 1,
@@ -886,6 +604,348 @@
     "ok": true,
     "energy": {
      "value": 198,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "a Coffee gives +60",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 50,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 110,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "a Coffee gives only what fits",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 180,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 200,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "no Coffee in the bag: NO_COFFEE",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 50,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "NO_COFFEE",
+    "detail": {
+     "item": "drink_coffee"
+    }
+   }
+  },
+  {
+   "name": "a full pool does not drink: ENERGY_FULL, the cup stays",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 200,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": false,
+    "index": 0,
+    "code": "ENERGY_FULL",
+    "detail": {
+     "value": 200,
+     "max": 200
+    }
+   }
+  },
+  {
+   "name": "below the top the +1 timer keeps its place",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 50,
+     "at": 1795463820000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 110,
+     "at": 1795463820000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "regen first, then the cup: 2 back, then +60",
+   "farm": {
+    "v": 1,
+    "house": {
+     "model": "cottage",
+     "x": 10,
+     "y": 10,
+     "width": 3,
+     "depth": 3,
+     "rotation": 0,
+     "built_at": 1795377600000
+    },
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 50,
+     "at": 1795463460000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 112,
+     "at": 1795463940000,
+     "rested_on": null
+    }
+   }
+  },
+  {
+   "name": "no cottage needed: Coffee is drunk anywhere",
+   "farm": {
+    "v": 1,
+    "house": null,
+    "cleared": [],
+    "tilled": [
+     "1,1"
+    ],
+    "crops": {},
+    "bag": {
+     "hoe_starter": 1,
+     "seed_carrot": 3,
+     "blueprint_cottage": 1,
+     "drink_coffee": 1
+    },
+    "welcomed_at": 1794772800000,
+    "coins": 0,
+    "sales": 0,
+    "gathered": {},
+    "blueprints_claimed": {},
+    "energy": {
+     "value": 50,
+     "at": 1795464000000,
+     "rested_on": null
+    }
+   },
+   "now": 1795464000000,
+   "commands": [
+    {
+     "type": "drink_coffee"
+    }
+   ],
+   "expect": {
+    "ok": true,
+    "energy": {
+     "value": 110,
      "at": 1795464000000,
      "rested_on": null
     }

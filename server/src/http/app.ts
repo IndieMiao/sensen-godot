@@ -48,6 +48,7 @@ import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, MuteWatch, type AutoMute
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
+import { MemoryAgeStore, registerVoiceTeams, VOICE_TEAM_DEFAULTS, VoiceTeams, type AgeStore, type DfVoiceConfig, type VoiceTeamDeps } from '../parcels/voice_team.js';
 import { ChatTerms, DEFAULT_CHAT_TERMS, MemoryChatTermsStore, registerChatTerms, type ChatTermsConfig, type ChatTermsStore } from '../parcels/chat_terms.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
@@ -160,6 +161,17 @@ export interface AppDeps {
    */
   parcelChatTerms?: ChatTermsStore;
   chatTerms?: ChatTermsConfig;
+  /**
+   * Friend-team voice in the dynamic farm (SEN-C-541): DF_VOICE and the DF_LIVEKIT_* settings (dfVoiceFromEnv), separate from
+   * Journey's LIVEKIT_*. Needs the social connection (parcelFriendsOn). Absent, /v1/parcels/voice/* answer 503 VOICE_UNAVAILABLE
+   * and the report reason offensive_voice is refused. Voice bans (PgChatMuteStore on parcel_voice_bans) and age answers
+   * (PgAgeStore) on the server; absent, in-memory stores. dfVoiceMedia and dfVoiceLimits are for tests.
+   */
+  dfVoice?: DfVoiceConfig;
+  dfVoiceMedia?: VoiceMedia;
+  dfVoiceLimits?: VoiceTeamDeps['limits'];
+  parcelVoiceBans?: ChatMuteStore;
+  parcelAges?: AgeStore;
 }
 
 interface Regions {
@@ -502,6 +514,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   let parcelFriends: ParcelFriends | null = null;
   // SEN-C-523: the social connection (presence, private messages between friends, unread counts).
   let parcelSocial: ParcelSocial | null = null;
+  // SEN-C-541: friend teams and their voice grants (only with DF_VOICE and the social connection).
+  let voiceTeams: VoiceTeams | null = null;
   if (deps.parcelOnline && deps.realtimeEnabled !== false) {
     // Without PostgreSQL the names come from the sign-ins this process saw (a Block needs the two in one room).
     const seen = new Map<string, string | null>();
@@ -546,6 +560,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ...(chatTerms ? { terms: chatTerms } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
+    if (social && parcelFriends && deps.dfVoice) {
+      const bans = deps.parcelVoiceBans ?? new MemoryChatMuteStore(async id => seen.get(id) ?? null);
+      const teams = new VoiceTeams({ friends: parcelFriends, safety: parcelSafety, social, bans, ages: deps.parcelAges ?? new MemoryAgeStore(),
+        ...(chatTerms ? { terms: chatTerms } : {}), store: deps.store, config: deps.dfVoice, now: deps.now,
+        ...(deps.dfVoiceMedia ? { media: deps.dfVoiceMedia } : {}), ...(deps.dfVoiceLimits ? { limits: deps.dfVoiceLimits } : {}),
+        log: line => app.log.warn(line) });
+      social.onlineChanged = (player, on) => teams.onlineChanged(player, on);
+      // A Block between two teammates splits them (after the rooms' own hook: visits, friends).
+      const roomBlocked = parcelSafety.blocked;
+      parcelSafety.blocked = async (a, b) => { await roomBlocked?.(a, b); await teams.blocked(a, b); };
+      if (deps.dfVoice.autoBanReporters > 0) parcelSafety.autoVoiceBan = { bans,
+        config: { ...VOICE_TEAM_DEFAULTS.auto_ban, reporters: deps.dfVoice.autoBanReporters }, banned: player => teams.banned(player) };
+      teams.start();
+      voiceTeams = teams;
+    }
+    if (!voiceTeams) parcelSafety.reasons = parcelSafety.reasons.filter(r => r !== 'offensive_voice');
     // SEN-C-581: a mute placed or lifted mid-session reaches the connected clients (the room channel's pill, the chat's field)
     const hub = parcelOnline.hub;
     const muteWatch = new MuteWatch(parcelChat.mutes, deps.now, () => [...hub.chatPlayers(), ...(social?.players() ?? [])],
@@ -560,13 +590,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });
     if (social) registerParcelSocial(app, social, accountAuth);
   }
+  // SEN-C-541: without DF_VOICE every /v1/parcels/voice/* answers 503 VOICE_UNAVAILABLE.
+  if (deps.parcels) registerVoiceTeams(app, voiceTeams, accountAuth);
 
   registerAccounts(app, {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
     nameBlocklist: deps.nameBlocklist,
-    closeSessions: async playerId => { await online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId); },
+    closeSessions: async playerId => { await online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId);
+      await voiceTeams?.signedOut(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
@@ -574,6 +607,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await parcelChat?.forget(playerId);
       await parcelFriends?.forget(playerId);
       await parcelSocial?.forget(playerId);
+      await voiceTeams?.forget(playerId);
       await chatTerms?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.

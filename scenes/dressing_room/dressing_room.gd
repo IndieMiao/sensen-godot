@@ -22,7 +22,8 @@ extends Node3D
 ##   bar       trying on a part on sale (free) puts the buy bar over the sheet (y +12 → 0, fades in 200; out 160):
 ##             its thumbnail, name, `✦ Effect`, price, and Buy, which asks first (shop_dialog.gd A-3); short of coins
 ##             the dialog's button is grey `Need N more coins` and the coins capsule edges red and shakes (A-4). While
-##             it shows, the camera frames the figure above it, so shoes tried on are not under it (SEN-C-554)
+##             it shows, the camera frames the figure above it, so shoes tried on are not under it (SEN-C-554); a part's
+##             close framing (head, top, shoes) fits the whole part between the top bar and the bar (SEN-C-615)
 ##   bought    the server took the coins: the dialog and the bar go, the coins roll to the server's number (M-07,
 ##             400), the cell's tag turns to a tick, and `<name> is yours` (green); the part is the player's to wear
 ##             and save with Done. A failure: `Couldn't buy. Try again.` (red), the dialog stays to try again
@@ -918,6 +919,7 @@ func _reframe(animate := false) -> void:
 	cam.safe_margin_top = header_bottom
 	cam.safe_margin_bottom = 0.0
 	cam.drawer_height = sheet_height() + _safe_margins.w + (BAR_GAP + BAR_H if _bar_room else 0.0)
+	cam.clear_of_bar = _bar_room
 	cam.reframe(rig, _view_size(), animated)
 
 

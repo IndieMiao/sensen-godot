@@ -197,15 +197,17 @@ describe('屏蔽：两人在任何房间都互相看不见，能解除', () => {
 });
 
 describe('举报：固定理由、频率限制、导出、保留期', () => {
-  it('只收固定理由（C-521 起 5 个），自由文字不存；同一对象 24 小时内第二次回 already；过了 24 小时可以再报', async () => {
+  it('只收固定理由（C-521 起 5 个，SEN-C-541 的语音理由房间里不收），自由文字不存；同一对象 24 小时内第二次回 already；过了 24 小时可以再报', async () => {
     const port = await real();
     const ann = await account('Ann'), ben = await account('Ben');
     const a = await connect(port, ann.token), b = await connect(port, ben.token);
     await join(a, PIER, [1, 2]); await join(b, PIER, [2, 2]);
     await until(() => names(a).length === 2 || undefined);
     const ben1 = peerOf(a, 'Ben');
-    expect(REPORT_REASONS).toEqual(['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message']);
+    // SEN-C-541 加了 offensive_voice：只在组队语音里按队员举报，房间里不收
+    expect(REPORT_REASONS).toEqual(['offensive_name', 'harassment', 'cheating', 'other', 'offensive_message', 'offensive_voice']);
     expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1, reason: 'he is rude' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
+    expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1, reason: 'offensive_voice' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
     expect((await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1 })).statusCode).toBe(400);
     const first = await call(ann.token, 'POST', SAFETY_PATHS.report, { peer: ben1, reason: 'offensive_name', text: 'free text is ignored' });
     expect(first.json()).toEqual({ ok: true, already: false });

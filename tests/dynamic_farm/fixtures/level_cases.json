@@ -1915,7 +1915,7 @@
    }
   },
   {
-   "name": "rest at Lv5 fills up to 240",
+   "name": "a Coffee at Lv5 fills up to 240",
    "farm": {
     "v": 1,
     "buildings": [
@@ -1947,7 +1947,8 @@
      "hoe_starter": 1,
      "seed_carrot": 3,
      "blueprint_well": 1,
-     "pail": 1
+     "pail": 1,
+     "drink_coffee": 1
     },
     "welcomed_at": 1795665600000,
     "coins": 0,
@@ -1967,7 +1968,7 @@
    },
    "commands": [
     {
-     "type": "rest"
+     "type": "drink_coffee"
     }
    ],
    "now": 1795665600000,
@@ -1987,7 +1988,7 @@
     "energy": {
      "value": 240,
      "at": 1795665600000,
-     "rested_on": "2026-11-25"
+     "rested_on": null
     }
    }
   }

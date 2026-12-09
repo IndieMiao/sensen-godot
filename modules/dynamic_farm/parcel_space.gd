@@ -20,7 +20,8 @@ const HOUSE := "house"
 const NO_TOOL := "no_tool"
 const NO_SEED := "no_seed"
 const NOT_RIPE := "not_ripe"
-## Rest at the cottage (C-148): once a player day, nothing to gain when full.
+## Rest at the cottage (C-148): once a player day, nothing to gain when full. SEN-C-628: the door no longer offers Rest
+## (the command is gone; Jasmine's Coffee replaces it), the cells along the door say HOUSE as the rest of the cottage.
 const RESTED := "rested"
 const FULL := "full"
 ## The pail (C-151): none in the bag, nothing left in it to water with, or already full at the well.
@@ -81,7 +82,6 @@ static func till_refusal(data: Dictionary, path: Dictionary, state: Dictionary, 
 static func action(rules: Dictionary, data: Dictionary, path: Dictionary, obstacles: Dictionary,
 		state: Dictionary, cell: Vector2i, now: int, seed := "") -> Dictionary:
 	if not data.by_cell.has(cell): return {}
-	if door_row(state).has(cell): return rest_action(rules, state, now)
 	var well = well_cells(rules, state).get(cell)
 	if well != null: return fill_action(rules, state, well)
 	var key := ParcelFarm.key(cell)
@@ -120,9 +120,9 @@ static func sow_crop(rules: Dictionary, state: Dictionary, seed: String) -> Stri
 		if str(rules.crops[crop_id].get("seed", "")) == seed: return crop_id
 	return ""
 
-## The cottage's cells along its door (C-148: Rest is at the door). The cottage is the first of the save's buildings
-## of type ParcelFarm.HOME_BUILDING (C-150). The model's +Z, the door, turns a quarter per rotation step
-## (FarmBuilding.transform): rotation 0 faces −y on the grid, 1 +x, 2 +y, 3 −x. {} without a cottage.
+## The cottage's cells along its door (C-148; SEN-C-224: the player walks to its middle to go in). The cottage is the
+## first of the save's buildings of type ParcelFarm.HOME_BUILDING (C-150). The model's +Z, the door, turns a quarter per
+## rotation step (FarmBuilding.transform): rotation 0 faces −y on the grid, 1 +x, 2 +y, 3 −x. {} without a cottage.
 static func door_row(state: Dictionary) -> Dictionary:
 	var row := {}
 	var home := ParcelFarm.home_building(state)
@@ -138,20 +138,12 @@ static func door_row(state: Dictionary) -> Dictionary:
 			row[cell] = true
 	return row
 
-## The middle of the door row: where a Rest press walks the player to (they stand just outside it).
+## The middle of the door row: where the player walks to go in (they stand just outside it).
 static func door_cell(state: Dictionary) -> Variant:
 	var row := door_row(state).keys()
 	if row.is_empty(): return null
 	row.sort()
 	return row[row.size() / 2]
-
-## The key at the cottage's door: Rest with what it gives now (`gain`), refused once rested today or when full.
-static func rest_action(rules: Dictionary, state: Dictionary, now: int) -> Dictionary:
-	var probe := state.duplicate()
-	var energy := ParcelFarm.settle_energy(rules, probe, now)
-	var gain := mini(int(rules.energy.rest_amount), ParcelFarm.max_energy(rules, probe) - int(energy.value))
-	var refusal := RESTED if ParcelFarm.rested_today(rules, probe, now) else FULL if gain <= 0 else ""
-	return {"verb": "rest", "refusal": refusal, "command": {"type": "rest"} if refusal.is_empty() else {}, "gain": maxi(0, gain)}
 
 ## The cells under the wells (C-151), as {Vector2i: the well's building id}.
 static func well_cells(rules: Dictionary, state: Dictionary) -> Dictionary:
