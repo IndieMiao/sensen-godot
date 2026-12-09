@@ -280,12 +280,12 @@ export class PgStore implements Store {
            ON CONFLICT (user_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at RETURNING id, install_key_hmac`,
         [randomUUID(), 'account:' + userId, now, userId]);
       const id = upsert.rows[0].id as string;
-      const token = newToken();
+      const token = newToken(), hash = tokenHash(token);
       await client.query('INSERT INTO tokens (id, player_id, token_hash, created_at, last_used_at) VALUES ($1,$2,$3,$4,$4)',
-        [randomUUID(), id, tokenHash(token), now]);
-      await client.query(
-        `DELETE FROM tokens WHERE player_id = $1 AND id NOT IN (
-           SELECT id FROM tokens WHERE player_id = $1 ORDER BY last_used_at DESC, id DESC LIMIT $2)`, [id, MAX_ACTIVE_TOKENS]);
+        [randomUUID(), id, hash, now]);
+      // SEN-C-613: one device per account — this sign-in ends every other token of the account. The upsert above holds
+      // the player row, so a concurrent sign-in waits and its own DELETE then sees (and ends) this one: one survives.
+      await client.query(deleteTokensSql('player_id = $1 AND token_hash <> $2'), [id, hash]);
       await client.query('COMMIT');
       return { player: { id, install_key_hmac: upsert.rows[0].install_key_hmac as string, user_id: userId }, token };
     } catch (e) {

@@ -109,12 +109,27 @@ const PULL_ROUTE_TRIES := 4
 const PULL_ROUTE_MAX_M := 3.0
 ## The pail (C-153's art; C-151 wires it in): the pail in the right hand (BucketGesture, a child of the rig beside its
 ## Skeleton3D) and its actions, added to the rig's AnimationPlayer as the `pail` library. Fill draws at the well,
-## Water pours on one cell; the pail shows only while one of them plays.
+## Water pours on one cell. C-606 (SEN-C-603): from a Fill on, the pail stays in hand while it holds water (standing in
+## the actions' own carry pose, the arm held so over the run), and is put away once a Water empties it or another labour
+## or gesture starts; it grows into the hand and shrinks out of it (PAIL_SHOW_S) instead of popping.
 const PAIL_GESTURE = preload("res://assets/dynamic_farm/watering/bucket_gesture.tscn")
 const PAIL_ACTIONS = preload("res://assets/dynamic_farm/watering/bucket_actions.tres")
 const PAIL_LIBRARY := &"pail"
 ## Labour verbs played with the pail -> their action in PAIL_ACTIONS.
 const PAIL_MOTIONS := {"fill": "draw", "water": "pour"}
+## C-606: standing with the pail: the carry pose its actions start and end in (C-153), in place of idle.
+const PAIL_CARRY := "pail/carry"
+## C-606: the bones the carry pose holds over the run (the right arm; its fingers too, CARRY_FINGERS).
+const CARRY_ARM := ["Shoulder_R", "Elbow_R", "Wrist_R"]
+const CARRY_FINGERS := ["MiddleFinger", "ThumbFinger", "IndexFinger", "RingFinger"]
+## C-606: over the run the shoulder turns this much (rad, about its own Y) further out from the body: in the carry pose
+## the running knee comes within 0.11 m of the pail's middle (inside its rim); turned out, 0.20 m, as standing (0.21 m).
+const CARRY_RUN_OUT := -PI / 18.0
+const PAIL_SHOW_S := 0.2
+## C-606 (SEN-C-603): the player's clips crossfade over this long (s, AvatarRig.play_motion's blend) instead of cutting,
+## and the figure turns at most this fast (rad/s) toward where the player faces instead of snapping round.
+const MOTION_BLEND_S := 0.2
+const TURN_SPEED := TAU * 2.0
 ## C-236: C-235's gathering grip (the axe, the pick and a pulled-up herb in the right hand; a child of the rig beside
 ## its Skeleton3D, like the pail) and its three actions, the rig's `gather` library: labour_chop / labour_break /
 ## labour_pluck (0.56 / 0.64 / 0.90 s). One plays per hit; the tool shows only while it does.
@@ -251,8 +266,16 @@ var _route_stuck_s := 0.0
 var _labour_left := 0.0
 ## The Energy card's `Show home` (C-148) holds the camera on the cottage until the player moves.
 var _showing_house := false
-## The pail in the hand (PAIL_GESTURE), made the first time Fill or Water plays; hidden between them.
+## The pail in the hand (PAIL_GESTURE), made with the player (C-606: not at the first Fill, a stall then), hidden until
+## a Fill or Water; `_carrying` while it is in hand (PAIL_CARRY), `_pail_tween` while it grows in or shrinks away,
+## `_carry_arm` the carry pose's arm held over the run ({bone: rotation}, CARRY_ARM, CARRY_RUN_OUT).
 var _pail: Node3D
+var _carrying := false
+var _pail_tween: Tween
+var _carry_arm := {}
+## C-606: how far (rad) the figure still lags the way the player faces (TURN_SPEED), and the actor's yaw last frame.
+var _turn_lag := 0.0
+var _turned_yaw = null
 ## C-236: the gathering grip on the rig (null until the first hit) and the camera's shake: metres, seconds left of it.
 var _grip: Node3D
 var _shake_m := 0.0
@@ -1212,6 +1235,7 @@ func _on_avatar_ready(_config) -> void:
 	_avatar_loaded = true
 	_mark("avatar")
 	_play("idle")
+	_make_pail()
 
 func _process(delta: float) -> void:
 	if _task >= 0:
@@ -1268,8 +1292,8 @@ func _process(delta: float) -> void:
 		# The labour clip holds the player still, stick or not (the main farm's labour beat).
 		_labour_left -= dt
 		if _labour_left <= 0.0:
-			_play("idle")
-			_put_pail_away()
+			_play("idle")   # the carry pose while the pail is kept in hand (C-606)
+			if not _carrying: _put_pail_away()
 			_put_tools_away()
 	else:
 		if steering and not _route.is_empty(): _end_route("cancelled")
@@ -1296,6 +1320,7 @@ func _process(delta: float) -> void:
 	if _farming != null:
 		_farming.update(dt, _walk.cell_at(_actor.position + _facing * _walk.cell_m * 0.8), steering,
 			_actor.position, _facing)
+	_ease_turn(dt)
 	if _door != null:
 		_door.refresh(_actor.position, _farming.loaded() and not _farming.held and _placement == null and _arrange == null
 			and not book_open() and not profile_open() and not _farming.bag_open() and not _farming.phone_open()
@@ -1396,20 +1421,70 @@ func labour_seconds(verb: String, default: float) -> float:
 	var motion = PAIL_MOTIONS.get(verb)
 	return PAIL_ACTIONS.get_animation(motion).length if motion != null and PAIL_ACTIONS.has_animation(motion) else default
 
-## The pail in the right hand with its actions on the rig's player; false without a rig (nothing to hold it).
+## The pail in the right hand with its actions on the rig's player, kept there (C-606) until put away; false without a
+## rig (nothing to hold it).
 func _take_pail() -> bool:
+	if not _make_pail(): return false
+	_carrying = true
+	_show_pail(true)
+	return true
+
+## The pail on the rig, hidden, and its actions on the rig's player; false without a rig.
+func _make_pail() -> bool:
 	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
 	if player == null or _rig.get_node_or_null("Skeleton3D") == null: return false
 	if not player.has_animation_library(PAIL_LIBRARY): player.add_animation_library(PAIL_LIBRARY, PAIL_ACTIONS)
 	if _pail == null:
 		_pail = PAIL_GESTURE.instantiate() as Node3D
 		_pail.name = "BucketGesture"   # the actions' tracks name it
+		_pail.visible = false
 		_rig.add_child(_pail)
-	_pail.visible = true
+		var carry := PAIL_ACTIONS.get_animation(PAIL_CARRY.get_file())
+		for t in carry.get_track_count():
+			var bone := String(carry.track_get_path(t).get_concatenated_subnames())
+			if carry.track_get_type(t) == Animation.TYPE_ROTATION_3D and (bone in CARRY_ARM
+					or (bone.ends_with("_R") and CARRY_FINGERS.any(func(f): return bone.begins_with(f)))):
+				_carry_arm[bone] = carry.rotation_track_interpolate(t, 0.0)
+		_carry_arm["Shoulder_R"] = (_carry_arm["Shoulder_R"] as Quaternion) * Quaternion(Vector3.UP, CARRY_RUN_OUT)
 	return true
 
-func _put_pail_away() -> void:
-	if _pail != null: _pail.visible = false
+## The pail out of the hand: it shrinks away (C-606), or goes at once (`at_once`: the scene suspended).
+func _put_pail_away(at_once := false) -> void:
+	if _rig != null: _rig.hold_bones({}, 0.0 if at_once else MOTION_BLEND_S)
+	_carrying = false
+	_show_pail(false, at_once)
+
+## C-606: the pail grows into the hand (`shown`) or shrinks out of it over PAIL_SHOW_S; `at_once` shows or hides it now.
+func _show_pail(shown: bool, at_once := false) -> void:
+	if _pail == null: return
+	var grip := _pail.get_node("Hand/Grip") as Node3D
+	if _pail_tween != null:
+		_pail_tween.kill()
+		_pail_tween = null
+	if at_once or (not shown and not _pail.visible):
+		_pail.visible = shown
+		grip.scale = Vector3.ONE
+		return
+	if not _pail.visible:
+		grip.scale = Vector3.ONE * 0.01   # not 0: a zero scale has no basis to place the pail with
+		_pail.visible = true
+	_pail_tween = create_tween()
+	_pail_tween.tween_property(grip, "scale", Vector3.ONE if shown else Vector3.ONE * 0.01, PAIL_SHOW_S) \
+		.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if shown else Tween.EASE_IN)
+	if not shown:
+		_pail_tween.tween_callback(func():
+			_pail.visible = false
+			grip.scale = Vector3.ONE)
+
+## C-606: a Fill's or a Water's reply is in: the pail stays in hand while it holds water (`kept`), else it is put away,
+## now or, while its action still plays, as the action ends.
+func keep_pail(kept: bool) -> void:
+	if kept or not _carrying: return
+	if _labour_left > 0.0:
+		_carrying = false   # put away as the action ends (_process)
+		return
+	_put_pail_away()
+	if _clip == PAIL_CARRY: _play("idle")
 
 ## C-236: one gathering hit of `kind` (tree, rock, flower, bush, weed) facing `cells`: its clip from the start (each
 ## press re-arms it), the axe or the pick in hand (none for a pull), the player held still for the clip. Returns the
@@ -1431,7 +1506,7 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	_show_tool(str(GatherFx.GRIP.get(GatherFx.tool_of(kind), "")))
 	_clip = ""   # the same clip again starts again
 	player.stop()
-	_play(clip)
+	_play(clip, 0.0)   # the hit from its first frame, as C-236 timed it (no crossfade, C-606)
 	var length := player.get_animation(clip).length
 	_labour_left = length
 	return length
@@ -1719,10 +1794,24 @@ func set_review_overview(enabled: bool) -> void:
 		_focus = _actor.position
 		_place_camera()
 
-func _play(clip: String) -> void:
+## Plays `clip`, crossfading over `blend` s (C-606). With the pail in hand idle is its carry pose, and the run holds the
+## arm in that pose.
+func _play(clip: String, blend := MOTION_BLEND_S) -> void:
+	if _carrying and clip == "idle": clip = PAIL_CARRY
 	if _rig == null or clip == _clip: return
 	_clip = clip
-	_rig.play_motion(clip)
+	_rig.hold_bones(_carry_arm if _carrying and clip == "run" else {})
+	_rig.play_motion(clip, blend)
+
+## C-606: the figure turns toward where the player faces at TURN_SPEED: the actor (what the walk, the key and the room
+## read) still turns at once, the rig under it lags and catches up.
+func _ease_turn(dt: float) -> void:
+	if _rig == null: return
+	var yaw := _actor.rotation.y
+	if _turned_yaw != null: _turn_lag = wrapf(_turn_lag + angle_difference(yaw, _turned_yaw), -PI, PI)
+	_turned_yaw = yaw
+	_turn_lag = move_toward(_turn_lag, 0.0, TURN_SPEED * dt)
+	_rig.rotation.y = PI + _turn_lag
 
 func _build_ui() -> void:
 	_canvas = CanvasLayer.new()
@@ -1948,6 +2037,7 @@ func can_emote() -> bool:
 func _on_emote(kind: String) -> void:
 	if kind != "wave": return
 	_wave_left = OnlineCrowd.EMOTE_WAVE_S
+	_put_pail_away()   # C-606: waved with an empty hand
 	_play("emote_wave")
 
 ## Where the player is (scene metres; farm_room.gd turns them into the room's) and what they do, as the others see it.
@@ -2131,7 +2221,7 @@ func suspend() -> void:
 	close_book()
 	if not _route.is_empty(): _end_route("cancelled")
 	_labour_left = 0.0
-	_put_pail_away()
+	_put_pail_away(true)
 	_put_tools_away()
 	_movement = Vector2.ZERO
 	_controls.reset()

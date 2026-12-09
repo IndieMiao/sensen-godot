@@ -1134,6 +1134,9 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 	_body.labour(clip, cells, seconds)
 	var result := await send(action.command, seconds)
 	job = null
+	# C-606: the pail stays in hand while it holds water, to the next cell; the Water that empties it puts it away.
+	if action.verb in ["fill", "water"] and is_inside_tree() and _body.has_method("keep_pail"):
+		_body.keep_pail(int(farm.get("pail_water", 0)) > 0)
 	# MS-07 (C-185 §3.2): the reply's new soil springs up with a puff of dust, a sown seedling grows from its root, a
 	# watered cell's soil darkens to wet as drops splash off it (C-211).
 	if bool(result.get("ok", false)) and _crop_art != null:
