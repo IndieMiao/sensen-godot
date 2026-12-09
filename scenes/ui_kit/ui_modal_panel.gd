@@ -182,6 +182,11 @@ func scrolling(part: Control) -> ScrollContainer:
 	_fit()
 	return _scroll
 
+## SEN-C-641 (C-640 §2.1): the scrolling() part back at its top, nothing kept in view (a page of it changed).
+func scroll_to_top() -> void:
+	_reveal = null
+	if _scroll != null: _scroll.scroll_vertical = 0
+
 ## C-280: scrolls the scrolling() part so `c` (inside it) is in view, now and whenever the part's height changes after
 ## (the Eat key showing under the slots), until the player drags it.
 func reveal(c: Control) -> void:
@@ -196,8 +201,15 @@ func open() -> void:
 ## M-06, with open(): the hero, the tag and `items` (the body's slots) fade in one after another (STAGGER_*). Reduced:
 ## they are simply there. Container children keep their layout; only their opacity moves.
 func stagger(items: Array = []) -> void:
+	_stagger(items, [[_hero, STAGGER_HERO_MS], [_tabs if _tabs != null else _tag, STAGGER_TAG_MS]])
+
+## SEN-C-641 (C-640 §2): M-06 for `items` alone, as on opening — a page of the body changed (the bag's second-row tabs),
+## the hero and the band staying as they are.
+func stagger_items(items: Array) -> void:
+	_stagger(items, [])
+
+func _stagger(items: Array, parts: Array) -> void:
 	if not is_inside_tree() or UiMotion.reduced: return
-	var parts: Array = [[_hero, STAGGER_HERO_MS], [_tabs if _tabs != null else _tag, STAGGER_TAG_MS]]
 	for i in items.size():
 		parts.append([items[i], minf(STAGGER_ITEMS_FROM_MS + UiTokens.MOTION_STAGGER_MS_GRID * i, STAGGER_LAST_MS)])
 	for part in parts:

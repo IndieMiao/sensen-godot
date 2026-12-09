@@ -5,7 +5,10 @@ extends SceneTree
 ## bakes); a vague order in a roundabout way with the same parts; What? said plainly with the sauce first, then the
 ## cheese, then the toppings and halves (T-03), for every order; the change of mind telling its half apart by what is on
 ## it; the same order always in the same words; the verdict by tier and the lowest part; the ticket's words. With
-## SAMPLES=1 it prints a line set for a spread of orders (the samples for PM and the owner).
+## SAMPLES=1 it prints a line set for a spread of orders (the samples for PM and the owner). SEN-C-637: everything in
+## short lines (each at most MAX_CHARS for a broad spread of orders, `every_line`; the shift's test lays them out), the
+## order, What?, the change of mind and the verdict each over several; now and then a lead (So, / Hmm, let's see…), never
+## for a customer in a hurry; the same order the same lines.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 
@@ -70,7 +73,7 @@ func _run() -> void:
 	_check(line.contains("cream sauce and cheese") and line.contains("a few mushrooms") and line.contains("lots of corn")
 		and line.contains("a little chili") and _says_slices(line, 8), "cream, a few mushrooms, lots of corn, a little chili, eight slices said")
 	var bare: Dictionary = all[5][1]
-	line = Talk.order_line(r, bare)
+	line = Talk.order_line(r, bare).to_lower()
 	_check(line.contains("no sauce and no cheese") and line.contains("lots of olives") and _says_slices(line, 4), "no sauce, no cheese, lots of olives, four")
 	var marg: Dictionary = all[0][1]
 	line = Talk.order_line(r, marg)
@@ -81,8 +84,9 @@ func _run() -> void:
 		var said := Talk.order_line(r, o) + " " + Talk.repeat_line(r, o) + " " + Talk.twist_line(r, o)
 		_check(not said.to_lower().contains("left") and not said.to_lower().contains("right"), "%s: no side named" % all[k][0])
 	line = Talk.order_line(r, all[3][1])
-	_check(line.contains("Tomato sauce and cheese all over") and line.contains("pepperoni") and line.contains("a few mushrooms"),
-		"half and half on one base: the base once, each half's toppings")
+	_check(Talk.order_lines(r, all[3][1]).slice(1) == ["Hmm, let's see… could you make it half and half?",
+		"Tomato sauce and cheese on the whole thing.", "Half with pepperoni, the other half with a few mushrooms.", "Six slices, please."],
+		"half and half on one base: asked for, the base once, both halves in one line, the slices")
 	line = Talk.order_line(r, all[4][1])
 	_check(line.contains("half with tomato sauce, cheese and pepperoni") and line.contains("tomato sauce and no cheese"), "the bases differ: each half its own")
 	# C: vague orders: roundabout, the same parts.
@@ -92,38 +96,47 @@ func _run() -> void:
 		and line.contains("a little garden green") and line.contains("four of us") and not line.contains("onion"),
 		"vague: the red base, melty, a touch of onions said around, herbs, four of us; the word onion not said")
 	line = Talk.order_line(r, all[7][1])
-	_check(line.contains("Half of it: the white base, melty on top, with a taste of the tropics.")
-		and line.contains("The other half: the red base, nothing melty, with heaps of sweet little kernels.")
-		and line.contains("Eight hungry"), "vague half and half: both halves around, eight")
+	_check(Talk.order_lines(r, all[7][1]) == ["Hi!", "Hmm, let's see… half and half, please.", "Half of it: the white base, melty on top.",
+		"With a taste of the tropics.", "The other half: the red base, nothing melty.", "With heaps of sweet little kernels.",
+		"Eight hungry friends, one slice each."], "vague half and half: both halves around, each its own lines, eight")
 	# D: What?: sauce, cheese, toppings and halves, slices; every sample.
 	for s: Array in all:
 		var again := Talk.repeat_line(r, s[1])
 		var sauce_at := _first(again, ["tomato sauce", "cream sauce", "no sauce"])
 		var cheese_at := _first(again, ["no cheese", "cheese"])
-		_check(again.begins_with("Again: ") and sauce_at >= 0 and cheese_at > sauce_at, "%s: What? says the sauce, then the cheese" % s[0])
-	_check(Talk.repeat_line(r, cream) == "Again: Cream sauce, cheese, a few mushrooms, lots of corn and a little chili. 8 slices.",
-		"What? for one pizza: Cream sauce, cheese, toppings, slices")
-	_check(Talk.repeat_line(r, all[3][1]) == "Again: Tomato sauce and cheese. Half with pepperoni, half with a few mushrooms. 6 slices.",
-		"What? for half and half on one base")
-	_check(Talk.repeat_line(r, all[4][1]) == "Again: Half: tomato sauce, cheese and pepperoni. Other half: tomato sauce and no cheese. 6 slices.",
-		"What? for halves on different bases: each half sauce first")
-	_check(Talk.repeat_line(r, vague) == "Again: Tomato sauce, cheese, a few onions and a few herbs. 4 slices.", "What? for a vague order: plainly")
+		_check(Talk.LINES.again.any(func(w): return again.begins_with(w + " ")) and sauce_at >= 0 and cheese_at > sauce_at,
+			"%s: What? says the sauce, then the cheese" % s[0])
+	_check(Talk.repeat_lines(r, cream) == ["Sure. Cream sauce and cheese.", "Topped with a few mushrooms, lots of corn and a little chili.", "8 slices."],
+		"What? for one pizza: the sauce and cheese, the toppings, the slices, a line each")
+	_check(Talk.repeat_lines(r, all[3][1]) == ["Sure. Tomato sauce and cheese.", "Half with pepperoni.", "The other half with a few mushrooms.",
+		"6 slices."], "What? for half and half on one base: a line a half")
+	_check(Talk.repeat_lines(r, all[4][1]) == ["Sure thing. One half: tomato sauce, cheese and pepperoni.", "Other half: tomato sauce and no cheese.",
+		"6 slices."], "What? for halves on different bases: each half sauce first")
+	_check(Talk.repeat_lines(r, vague) == ["Sure thing. Tomato sauce and cheese.", "Topped with a few onions and a few herbs.", "4 slices."],
+		"What? for a vague order: plainly")
+	_check(Talk.repeat_lines(r, marg) == ["Sure. Tomato sauce and cheese.", "Nothing on top.", "6 slices."], "What? for a margherita")
 	_check(Talk.repeat_line(r, all[11][1]).contains("Bake it twice."), "an order from before says its bakes")
 	_check(not Talk.order_line(r, pep).contains("Bake") and not Talk.repeat_line(r, pep).contains("Bake"), "a new order says no bakes")
 	# E: the change of mind.
-	_check(Talk.order_line(r, all[8][1]).find("mushroom") < 0 and Talk.twist_line(r, all[8][1]) == "Oh! Actually, could you add a few mushrooms on one half?",
-		"a change of mind is not in the first words; on a whole pizza: one half")
-	_check(Talk.twist_line(r, all[9][1]) == "Oh! Actually, add a few onions on the half with corn.", "on a half and half: the half told by its corn")
+	_check(Talk.order_line(r, all[8][1]).find("mushroom") < 0
+		and Talk.twist_lines(r, all[8][1]) == ["Sorry, change of plans!", "Could you add a few mushrooms on one half?"],
+		"a change of mind is not in the first words; on a whole pizza: one half, after a line of its own")
+	_check(Talk.twist_lines(r, all[9][1]) == ["Sorry, change of plans!", "Could you add a few onions on the half with corn?"],
+		"on a half and half: the half told by its corn")
 	var by_sauce := order(20, half("tomato", true), half("cream", true), 6, {"twist": {"after": "sauce", "half": "R", "topping": "corn", "amount": "few"}})
 	_check(Talk.half_tag(r, by_sauce, "R") == "the half with cream sauce" and Talk.half_tag(r, by_sauce, "L") == "the half with tomato sauce",
 		"halves told apart by their sauce")
 	# V-1735: a half with less on it, or the same toppings in other amounts, is still told apart (SEN-C-480#31's words).
 	var fewer := order(21, half("cream", true, {"onion": "normal"}, ["chili"]), half("cream", true, {}, ["chili"]), 6,
 		{"twist": {"after": "sauce", "half": "R", "topping": "pepper", "amount": "few"}})
-	_check(Talk.twist_line(r, fewer) == "Oh! Actually, add a few peppers on the half without onions.", "the half without onions")
+	_check(Talk.twist_lines(r, fewer).back() == "Could you add a few peppers on the half without onions?", "the half without onions")
 	var plain := order(22, half("tomato", true, {"pepperoni": "normal"}), half("tomato", true), 6,
 		{"twist": {"after": "sauce", "half": "R", "topping": "corn", "amount": "few"}})
-	_check(Talk.twist_line(r, plain) == "Oh! Actually, add a little corn on the plain half.", "the plain half")
+	_check(Talk.twist_lines(r, plain).back() == "Could you add a little corn on the plain half?", "the plain half")
+	var far := order(30, half("tomato", true, {"pepper": "normal", "mushroom": "normal"}), half("tomato", true, {"pepper": "normal", "mushroom": "lots"}),
+		6, {"twist": {"after": "sauce", "half": "L", "topping": "tomato_slice", "amount": "few"}})
+	_check(Talk.twist_lines(r, far).slice(1) == ["Could you add a few tomato slices?", "On the half without lots of mushrooms."],
+		"a change of mind too long for one bubble: what, then which half")
 	var amounts := order(23, half("tomato", true, {"pepper": "normal", "mushroom": "normal"}), half("tomato", true, {"pepper": "normal", "mushroom": "lots"}))
 	_check(Talk.half_tag(r, amounts, "L") == "the half without lots of mushrooms" and Talk.half_tag(r, amounts, "R") == "the half with lots of mushrooms",
 		"only the amount differs: with lots of / without lots of")
@@ -149,14 +162,14 @@ func _run() -> void:
 	# V-1741: an amount never runs on over the toppings after it: the usual amounts first, then a few / lots of, then the
 	# seasonings (the server's orders from the device's run).
 	var lots := order(26, half("cream", true, {"pepperoni": "lots", "pepper": "normal", "onion": "normal"}), null, 8)
-	_check(Talk.repeat_line(r, lots) == "Again: Cream sauce, cheese, peppers, onions and lots of pepperoni. 8 slices."
+	_check(Talk.repeat_lines(r, lots)[1] == "Topped with peppers, onions and lots of pepperoni."
 		and Talk.order_line(r, lots).contains("peppers, onions and lots of pepperoni"), "lots of pepperoni said after the peppers and onions")
 	var mixed := order(27, half("tomato", true, {"pepperoni": "few", "pineapple": "lots", "tomato_slice": "normal"}, ["herbs"]))
-	_check(Talk.repeat_line(r, mixed) == "Again: Tomato sauce, cheese, tomato slices, a little pepperoni, lots of pineapple and a few herbs. 6 slices.",
-		"the usual amount first, then each amount said with its own topping, the seasonings last")
+	_check(Talk.repeat_lines(r, mixed).slice(1, 3) == ["Topped with tomato slices and a little pepperoni.", "Plus lots of pineapple and a few herbs."],
+		"the usual amount first, then each amount said with its own topping, the seasonings last; too long a list goes on in a Plus line")
 	var riddle := order(28, half("tomato", true, {"mushroom": "lots", "olive": "normal"}), null, 6, {"vague": true})
-	_check(Talk.order_line(r, riddle).contains("salty little rings and heaps of something from the forest floor"),
-		"a vague order the same way round")
+	_check(Talk.order_line(r, riddle).contains("salty little rings") and Talk.order_line(r, riddle).find("salty little rings")
+		< Talk.order_line(r, riddle).find("heaps of something from the forest floor"), "a vague order the same way round")
 	# Every mix of amounts: no topping without an amount is said after one with an amount.
 	var ordered := true
 	for a in ["few", "normal", "lots"]:
@@ -173,12 +186,27 @@ func _run() -> void:
 	# V-1735: no cutting board in the rules, no slices said.
 	var uncut := r.duplicate(true)
 	uncut.steps = ["toppings", "sauce", "cheese", "bake"]
-	_check(not Talk.order_line(uncut, pep).to_lower().contains("six") and not Talk.repeat_line(uncut, pep).contains("slices")
+	_check(not Talk.order_line(uncut, pep).to_lower().contains("six") and not Talk.repeat_line(uncut, pep).contains(" slices.")
 		and not Talk.order_line(uncut, vague).contains("slice"), "without slicing in the rules the slices go unsaid")
-	_check(Talk.twist_line(r, pep) == "", "no change of mind, no line")
+	_check(Talk.twist_line(r, pep) == "" and Talk.twist_lines(r, pep).is_empty(), "no change of mind, no line")
 	# F: the same order, the same words; another order, maybe others.
-	_check(Talk.order_line(r, pep) == Talk.order_line(r, pep.duplicate(true)) and Talk.name_of(pep) == Talk.name_of(pep.duplicate(true)),
-		"the same order reads the same, the same name")
+	var same := true
+	for s: Array in all:
+		var o: Dictionary = s[1]
+		var again: Dictionary = o.duplicate(true)
+		same = same and Talk.order_lines(r, o) == Talk.order_lines(r, again) and Talk.repeat_lines(r, o) == Talk.repeat_lines(r, again) \
+			and Talk.twist_lines(r, o) == Talk.twist_lines(r, again) and Talk.name_of(o) == Talk.name_of(again) \
+			and Talk.verdict_lines({"tier": "great", "parts": {"bake": 0.6}}, o) == Talk.verdict_lines({"tier": "great", "parts": {"bake": 0.6}}, again)
+	_check(same, "the same order reads the same, line for line, the same name (every sample)")
+	var leads := {}
+	for i in 40: leads[Talk.order_lines(r, order(200 + i, half("tomato", true, {"corn": "normal"})))[1].get_slice(" ", 0)] = true
+	_check(leads.has("So,") and leads.has("Hmm,") and leads.has("Okay,") and leads.size() >= 5,
+		"now and then a customer starts with a So, / Hmm, let's see… / Okay, so (%s)" % ", ".join(leads.keys()))
+	var hurried := true
+	for i in 30:
+		var line1: String = Talk.order_lines(r, order(300 + i, half("tomato", true, {"corn": "normal"}), null, 6, {"personality": "hurry"}))[1]
+		hurried = hurried and not (line1.begins_with("So,") or line1.begins_with("Hmm,") or line1.begins_with("Okay,"))
+	_check(hurried, "a customer in a hurry gets straight to it")
 	var openers := {}
 	for i in 30: openers[Talk.opener(order(100 + i, half("tomato", true), null, 6, {"personality": "easygoing"}))] = true
 	_check(openers.size() == Talk.OPENERS.easygoing.size(), "customers of one personality use all its openers")
@@ -186,27 +214,45 @@ func _run() -> void:
 	# G: the verdict.
 	var parts := {"toppings": 1.0, "sauce": 1.0, "cheese": 0.9, "bake": 1.0, "slices": 0.6, "box": 1.0}
 	_check(Talk.worst_part(parts) == "slices" and Talk.worst_part({"toppings": 1.0}) == "", "the lowest part, none when all are full")
-	_check(Talk.verdict_line({"tier": "great", "parts": parts}, pep) == "Really good! The slices are a little off, though.", "Great: the slices a little off")
-	_check(Talk.verdict_line({"tier": "great", "parts": {"cheese": 0.0, "bake": 0.4}}, pep) == "Good, but the cheese isn't how I asked.",
-		"Great with a part wrong (below half marks): Good, but … (SEN-Q-790)")
-	_check(Talk.verdict_line({"tier": "great", "parts": {"sauce": 0.2}}, pep) == "Good, but that's not the sauce I asked for.",
-		"Good, but … with the sentence's first letter lower case")
-	_check(Talk.verdict_line({"tier": "okay", "parts": {"toppings": 0.3, "sauce": 0.3}}, pep) == "Hmm, it'll do. The toppings aren't what I asked for.",
+	var good: String = Talk.verdict_lines({"tier": "great", "parts": parts}, pep)[0]
+	_check(Talk.LINES.great.has(good) and Talk.verdict_lines({"tier": "great", "parts": parts}, pep) == [good, "The slices are a little off, though."],
+		"Great: how they find it, then the slices a little off, a line each")
+	_check(Talk.verdict_lines({"tier": "great", "parts": {"cheese": 0.0, "bake": 0.4}}, pep) == ["Good, but…", "The cheese isn't how I asked."],
+		"Great with a part wrong (below half marks): Good, but… (SEN-Q-790)")
+	_check(Talk.verdict_lines({"tier": "great", "parts": {"sauce": 0.2}}, pep) == ["Good, but…", "That's not the sauce I asked for."],
+		"Good, but… then the sauce")
+	_check(Talk.verdict_lines({"tier": "okay", "parts": {"toppings": 0.3, "sauce": 0.3}}, pep) == ["Hmm, it'll do.", "The toppings aren't what I asked for."],
 		"Okay: the earlier of two equally low parts")
-	_check(Talk.verdict_line({"tier": "bad", "parts": {"sauce": 0.0}}, pep) == "That's not what I ordered. That's not the sauce I asked for.", "Not quite: the sauce")
-	_check(Talk.LINES.perfect.has(Talk.verdict_line({"tier": "perfect", "parts": parts}, pep)), "Perfect: a happy line")
-	_check(Talk.verdict_line({"tier": "great", "parts": {"toppings": 1.0}}, pep) == "Really good, thanks!", "Great with every part full")
+	_check(Talk.verdict_lines({"tier": "bad", "parts": {"sauce": 0.0}}, pep) == ["That's not what I ordered.", "That's not the sauce I asked for."],
+		"Not quite: the sauce")
+	_check(Talk.LINES.perfect.has(Talk.verdict_lines({"tier": "perfect", "parts": parts}, pep)), "Perfect: a happy pair of lines")
+	_check(Talk.LINES.great_all.has(Talk.verdict_line({"tier": "great", "parts": {"toppings": 1.0}}, pep))
+		and Talk.verdict_lines({"tier": "great", "parts": {"toppings": 1.0}}, pep).size() == 1, "Great with every part full: one line")
 	# SEN-Q-810: an obvious mistake the server named is what the customer points out, whatever part is lowest.
 	var burnt := {"tier": "great", "parts": {"toppings": 1.0, "bake": 0.65, "slices": 0.6}, "mistake": "burnt"}
-	_check(Talk.verdict_line(burnt, pep) == "Good, but it's burnt.", "Great but burnt: the burn, not the slices")
-	_check(Talk.verdict_line({"tier": "great", "parts": {"toppings": 0.75}, "mistake": "toppings"}, pep)
-		== "Good, but the toppings aren't what I asked for.", "Great with a topping left off: the toppings, even at 0.75")
-	_check(Talk.verdict_line({"tier": "okay", "parts": {"sauce": 0.3}, "mistake": "burnt"}, pep) == "Hmm, it'll do. It's burnt.",
+	_check(Talk.verdict_lines(burnt, pep) == ["Good, but…", "It's burnt."], "Great but burnt: the burn, not the slices")
+	_check(Talk.verdict_lines({"tier": "great", "parts": {"toppings": 0.75}, "mistake": "toppings"}, pep)
+		== ["Good, but…", "The toppings aren't what I asked for."], "Great with a topping left off: the toppings, even at 0.75")
+	_check(Talk.verdict_lines({"tier": "okay", "parts": {"sauce": 0.3}, "mistake": "burnt"}, pep) == ["Hmm, it'll do.", "It's burnt."],
 		"Okay and burnt: the burn")
-	_check(Talk.verdict_line({"tier": "bad", "parts": {"sauce": 0.0}, "mistake": "toppings"}, pep)
-		== "That's not what I ordered. The toppings aren't what I asked for.", "Not quite with a wrong topping: the toppings")
-	_check(Talk.verdict_line({"tier": "great", "parts": parts, "mistake": "glaze"}, pep) == "Really good! The slices are a little off, though.",
+	_check(Talk.verdict_lines({"tier": "bad", "parts": {"sauce": 0.0}, "mistake": "toppings"}, pep)
+		== ["That's not what I ordered.", "The toppings aren't what I asked for."], "Not quite with a wrong topping: the toppings")
+	_check(Talk.verdict_lines({"tier": "great", "parts": parts, "mistake": "glaze"}, pep) == [good, "The slices are a little off, though."],
 		"a mistake this client does not know: the lowest part as before")
+	_check(Talk.verdict_line({"tier": "okay", "parts": {"sauce": 0.3}}, pep) == "Hmm, it'll do. That's not the sauce I asked for.",
+		"the verdict as one text: its lines one after another")
+	# SEN-C-637: every line the generator can make is short enough for one bubble (two lines at the narrowest card; the
+	# shift's test lays them out), and every order is said in more than one line.
+	var every := every_line(r)
+	var longest := ""
+	for l: String in every:
+		if l.length() > longest.length(): longest = l
+	_check(not every.is_empty() and longest.length() <= Talk.MAX_CHARS,
+		"every one of %d lines at most %d characters (the longest %d: %s)" % [every.size(), Talk.MAX_CHARS, longest.length(), longest])
+	_check(every.all(func(l): return l != "" and l == l.strip_edges() and l[0] == l[0].to_upper()), "no empty line, every line starts in capitals")
+	var several := true
+	for s: Array in all: several = several and Talk.order_lines(r, s[1]).size() >= 3 and Talk.repeat_lines(r, s[1]).size() >= 2
+	_check(several, "every order is said over several lines, What? too")
 	# H: the ticket's words.
 	var twisted: Dictionary = all[8][1]
 	_check(Talk.receipt(r, twisted, false, false) == [Talk.order_line(r, twisted)]
@@ -214,6 +260,51 @@ func _run() -> void:
 		"the ticket: the words said, What?'s and the change of mind once said")
 	print("PIZZA_TALK checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## Every line said for a broad spread of orders (SEN-C-637): every base, up to three of the longest-worded toppings in
+## every amount with every seasoning, whole and (a fixed sample of) half and half, plain and vague, every personality,
+## the changes of mind and the verdicts. A dictionary's keys, so each line once.
+static func every_line(r: Dictionary) -> Array:
+	var out := {}
+	var bases := [["tomato", true], ["cream", true], ["tomato", false], ["cream", false], [null, true], [null, false]]
+	var long_tops := ["tomato_slice", "pineapple", "mushroom", "pepperoni", "pepper"]
+	var top_sets: Array = [{}]
+	for i in long_tops.size():
+		for a in ["few", "normal", "lots"]:
+			top_sets.append({long_tops[i]: a})
+			for j in range(i + 1, long_tops.size()):
+				for b in ["few", "normal", "lots"]:
+					top_sets.append({long_tops[i]: a, long_tops[j]: b})
+					for k in range(j + 1, long_tops.size()):
+						for c in ["few", "lots"]: top_sets.append({long_tops[i]: a, long_tops[j]: b, long_tops[k]: c})
+	var halves: Array = []
+	for b: Array in bases:
+		for tops: Dictionary in top_sets:
+			for season in [[], ["chili"], ["chili", "herbs"]]: halves.append(half(b[0], b[1], tops, season))
+	var personalities := ["easygoing", "regular", "picky", "generous", "hurry"]
+	var n := 0
+	for h: Dictionary in halves:
+		n += 1
+		for vague in [false, true]:
+			var o := order(n, h, null, [4, 6, 8][n % 3], {"vague": vague, "personality": personalities[n % 5], "critic": n % 97 == 0})
+			for l in Talk.order_lines(r, o) + Talk.repeat_lines(r, o): out[l] = true
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 637
+	for i in 4000:
+		var a: Dictionary = halves[rng.randi() % halves.size()]
+		var b: Dictionary = halves[rng.randi() % halves.size()]
+		if a == b: continue
+		var o := order(5000 + i, a, b, [4, 6, 8][i % 3], {"vague": i % 4 == 0, "personality": personalities[i % 5],
+			"twist": {"after": "sauce", "half": "L" if i % 2 else "R", "topping": ["tomato_slice", "olive", "corn"][i % 3], "amount": "few"}})
+		for l in Talk.order_lines(r, o) + Talk.repeat_lines(r, o) + Talk.twist_lines(r, o): out[l] = true
+	for p in personalities + ["critic"]:
+		for l in Talk.OPENERS[p]: out[l] = true
+	for t in ["perfect", "great", "okay", "bad"]:
+		for k: String in Talk.PARTS:
+			for v in [0.0, 0.6]:
+				for m in ["", "burnt", "toppings"]:
+					for i in 6: for l in Talk.verdict_lines({"tier": t, "parts": {k: v}, "mistake": m}, order(i, half("tomato", true))): out[l] = true
+	return out.keys()
 
 static func _says_slices(line: String, n: int) -> bool:
 	var word: String = Talk.NUMBERS[n]
@@ -231,14 +322,15 @@ func _print_samples(r: Dictionary, all: Array) -> void:
 	for s: Array in all:
 		var o: Dictionary = s[1]
 		print("### %s (%s)" % [s[0], Talk.name_of(o)])
-		print("- " + Talk.order_line(r, o))
-		print("- What? " + Talk.repeat_line(r, o))
-		if Talk.twist_line(r, o) != "": print("- " + Talk.twist_line(r, o))
+		for l in Talk.order_lines(r, o): print("- " + l)
+		print("- What?")
+		for l in Talk.repeat_lines(r, o): print("  - " + l)
+		for l in Talk.twist_lines(r, o): print("- (change of mind) " + l)
 	var parts := {"toppings": 1.0, "sauce": 1.0, "cheese": 1.0, "bake": 1.0, "slices": 1.0, "box": 1.0}
 	print("### verdicts")
 	for t in ["perfect", "great", "okay", "bad"]:
 		for k: String in Talk.PARTS:
 			var p := parts.duplicate()
 			p[k] = 0.6 if t == "great" else 0.1
-			print("- %s / %s: %s" % [t, k, Talk.verdict_line({"tier": t, "parts": p}, all[1][1])])
+			print("- %s / %s: %s" % [t, k, " | ".join(Talk.verdict_lines({"tier": t, "parts": p}, all[1][1]))])
 			if t == "perfect": break
