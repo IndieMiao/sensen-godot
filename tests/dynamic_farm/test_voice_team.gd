@@ -510,6 +510,9 @@ func _run() -> void:
 	row.size = Vector2(360, 780)
 	await frames(2)
 	verify(not (row.get("box") as Control).visible, "not in a team: no pill, no key on the scene")
+	verify(row.call("card_top_under") < 0.0 and not row.call("holds_card"), "not in a team: nothing for the guide to go under")
+	var shown := [0]
+	row.connect(&"shown_changed", func(): shown[0] += 1)
 	f.social.message.emit({"t": "team", "id": "0123456789abcdef", "leader": me(), "members": [{"handle": me(), "name": "Me"}, {"handle": LEO, "name": "Leo"}, {"handle": MIA, "name": "Mia"}], "max": 8})
 	await frames(2)
 	var box: Control = row.get("box")
@@ -527,13 +530,22 @@ func _run() -> void:
 	(row.get("pill") as Control).emit_signal("pressed")
 	verify(tapped[0], "the pill opens the team zone")
 	verify(row.call("toast_below") == box and row.call("card_top") > box.position.y + box.size.y, "the toast and the invite card go under the row (3C, y 188)")
+	verify(shown[0] == 1 and is_equal_approx(row.call("card_top_under"), row.call("card_top")),
+		"joining: the row says it came up once; the farm's guide bar goes where the invite card would (V-2255)")
+	f.social.message.emit({"t": "team_invite", "team": "fedcba9876543210", "from": MIA, "name": "Mia", "members": [{"handle": MIA, "name": "Mia"}],
+		"expires": int(Time.get_unix_time_from_system() * 1000.0) + 60000})
+	await frames()
+	verify(t.invite_card() != null and row.call("holds_card"), "the invite card up in this scene: the row holds it (the guide steps aside)")
+	t.close_card()
+	await frames()
+	verify(not row.call("holds_card"), "the card gone: the row holds none")
 	t.banned_until = int(Time.get_unix_time_from_system() * 1000.0) + 3600000
 	await frames()
 	verify((row.get("key") as Control).get("look") == "banned", "banned: the key's lock (5B)")
 	t.banned_until = 0
 	await t.leave()
 	await frames()
-	verify(not box.visible, "out of the team: the row goes")
+	verify(not box.visible and shown[0] == 2, "out of the team: the row goes and says so")
 	canvas.queue_free()
 	await teardown(p)
 

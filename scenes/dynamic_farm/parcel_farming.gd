@@ -312,6 +312,9 @@ var _tip_box: CenterContainer
 ## Where the guide's card starts, in canvas units (the safe top included); the scene sets it under its own top bar
 ## (two rows since C-108). Negative: TIP_TOP under the status bar.
 var tip_top := -1.0
+## SEN-C-542 (V-2255): the scene holds another card where the guide's sits (a voice team's invite card): the guide
+## steps aside until it goes, as for the bag or the phone.
+var tip_yield := false
 ## Where the scene's top bar ends, in canvas units (the safe top included): the drop-down's rows start 10 under it.
 ## Negative: the one-row bar under the status bar.
 var bar_bottom := -1.0
@@ -2282,6 +2285,9 @@ func _place_bar() -> void:
 ## The guide's card (the dark glass guide bar), or null before build_ui: what the visit notice stays under (C-402).
 func guide_card() -> Control: return _tip
 
+## SEN-C-542: the scene moved `tip_top` or changed `tip_yield`; the guide's card follows.
+func place_tip() -> void: _refresh_tip()
+
 func _refresh_tip() -> void:
 	if _tip == null or visiting: return
 	# C-190: past every task row on this device, the sheep's feeding is not taught again once their wool was sold.
@@ -2300,7 +2306,7 @@ func _refresh_tip() -> void:
 	# follow the key (walk up to it, then press).
 	elif not step.is_empty() and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
-		and not (drop_down != null and drop_down.showing) and _energy_layer == null
+		and not (drop_down != null and drop_down.showing) and _energy_layer == null and not tip_yield
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
 	# MS-19: a new step slides in from 8 above (160); the bar fades back in (120) when an overlay closes.

@@ -24,6 +24,8 @@ extends Node
 signal changed
 ## The microphone was refused before and Mic on was pressed again: the host explains (5D).
 signal explain_microphone
+## The invite card came up or went away (its host's scene keeps its own top cards clear of it).
+signal card_changed
 
 const NODE_NAME := "VoiceTeam"
 const Api := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
@@ -583,6 +585,8 @@ func _offer_card(i: Dictionary = {}) -> void:
 	card.offset_bottom = card.offset_top
 	_card = card
 	_card_invite = showing
+	card.tree_exited.connect(func(): card_changed.emit())
+	card_changed.emit()
 
 func close_card() -> void:
 	if is_instance_valid(_card): _card.queue_free()

@@ -455,6 +455,12 @@ func _ready() -> void:
 		UiClay.round_button(_farming.task_button, HUD_BUTTON_W)
 		_farming.tip_top = top_bar_bottom() + UiTokens.SPACE_S5
 		_farming.bar_bottom = top_bar_bottom()
+		# SEN-C-542 (V-2255): the guide bar under the team row while in a team, aside while the invite card is up.
+		if _voice_row != null:
+			_voice_row.connect(&"shown_changed", _place_guide)
+			var team: Node = _voice_row.get("team")
+			if team != null: team.connect(&"card_changed", _place_guide)
+			_place_guide()
 	# C-186 (C-185 §3.1 B, 6 item 1 by the owner's attachment-1820): the address alone; the cell counts were for us.
 	_title.text = _data.address if not _data.address.is_empty() else _data.name
 	_fit_place_chip()
@@ -2065,6 +2071,17 @@ func _fit_place_chip() -> void:
 	var room := get_viewport().get_visible_rect().size.x - UiTokens.SIZE_SCREEN_EDGE * 2.0 - sides
 	_title.custom_minimum_size.x = ceilf(minf(widest, maxf(0.0, room)))
 	_place_chip.offset_left = _place_chip.offset_right - _place_chip.get_combined_minimum_size().x
+
+## SEN-C-542 (V-2255): the top of the farm from the place chip down: the team pill and mic key (in a team), then the
+## guide bar under them (the visit notice under both, place_notice); the invite card takes the guide's place while it
+## is up, and the guide comes back when it goes.
+func _place_guide() -> void:
+	if _farming == null or visiting() or not is_instance_valid(_voice_row): return
+	var top := top_bar_bottom() + UiTokens.SPACE_S5
+	var under: float = _voice_row.call("card_top_under")
+	_farming.tip_top = maxf(top, under)
+	_farming.tip_yield = bool(_voice_row.call("holds_card"))
+	_farming.place_tip()
 
 ## Where the top bar ends (its second row's bottom, a 34 two-line capsule), in canvas units: the world's touches start
 ## under it and the farming tip sits under it.

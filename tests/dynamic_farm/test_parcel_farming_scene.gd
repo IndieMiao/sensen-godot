@@ -559,6 +559,7 @@ func _first_visit() -> void:
 	_check(tip_rect.position.y >= scene._place_chip.get_global_rect().end.y and tip_rect.end.y < farming._bar.get_global_rect().position.y,
 		"the card sits under the top bar's two rows, above the quick bar: %s / %s / %s" % [tip_rect, scene._place_chip.get_global_rect(), farming._bar.get_global_rect()])
 	await _room_toasts_under_guide(farming)
+	await _guide_under_team_row(farming)
 	await _profile_from_avatar(farming)
 	farming._tip.tapped.emit()
 	_check(_tip(farming) == "", "a tap closes the card")
@@ -894,6 +895,75 @@ func _room_toasts_under_guide(farming: Node) -> void:
 	room.stop()
 	for n in [room.tags, room.notices, room.safety, room.crowd, room]: (n as Node).queue_free()
 	scene.visits = null
+	await process_frame
+
+## SEN-C-542 (V-2255): the voice team's stand-in as the scene row reads it, in a team of two, its invite card `card`.
+class TeamStandIn extends Node:
+	signal changed
+	signal card_changed
+	var card: Control
+	var inside := true
+	func shows() -> bool: return true
+	func in_team() -> bool: return inside
+	func members() -> Array: return [{"handle": "me"}, {"handle": "leo"}]
+	func anyone_speaking() -> bool: return false
+	func banned() -> bool: return false
+	func microphone_on() -> bool: return false
+	func microphone_refused() -> bool: return false
+	func speaking(_h: String) -> bool: return false
+	func self_handle() -> String: return "me"
+	func invite_card() -> Control: return card if is_instance_valid(card) else null
+
+## SEN-C-542 (V-2255): on one's own farm with the guide bar up, in a voice team the team pill and mic key stay under the
+## place chip and the guide bar moves under them (none covers another, the pill takes its own tap); the visit notice
+## goes under both; the invite card up in the scene puts the guide aside, and it comes back where it was when it goes.
+func _guide_under_team_row(farming: Node) -> void:
+	var row: Control = scene._voice_row
+	var guide: Control = farming.guide_card()
+	var real_team: Node = row.get("team")
+	var stand_in := TeamStandIn.new()
+	root.add_child(stand_in)
+	var alone: float = farming._tip_box.offset_top
+	row.set("team", stand_in)
+	row.call("sync")
+	await process_frame
+	await process_frame
+	var box: Control = row.get("box")
+	var keys := box.get_global_rect()
+	var bar := guide.get_global_rect()
+	_check(box.visible and guide.is_visible_in_tree() and bar.position.y >= keys.end.y and not bar.intersects(keys),
+		"in a team the guide bar goes under the pill and mic key: %s / %s" % [bar, keys])
+	_check(bar.position.y > scene._place_chip.get_global_rect().end.y, "both under the place chip")
+	var pill: Control = row.get("pill")
+	_check(not guide.get_global_rect().has_point(pill.get_global_rect().get_center()), "the pill's own tap is clear of the guide")
+	var o := P0Online.new()
+	o.transport = func(_m: Dictionary): pass
+	scene._build_visits(null, o)
+	var room: Node = scene.visits
+	o._message(JSON.stringify({"t": "joined", "rejoined": false, "self": 1, "room": 1, "capacity": 9, "epoch": 1}))
+	o._message(JSON.stringify({"t": "peer", "count": 2, "member": {"id": 4, "player": "ab12ab12ab12ab12", "name": "Leo"}}))
+	await process_frame
+	var notice: Rect2 = room.notices._panel.get_global_rect()
+	_check(room.notices.current_text() == "Leo is visiting" and not notice.intersects(guide.get_global_rect()) and not notice.intersects(keys),
+		"the visit notice clear of the guide bar and the team row: %s" % notice)
+	room.stop()
+	for n in [room.tags, room.notices, room.safety, room.crowd, room]: (n as Node).queue_free()
+	scene.visits = null
+	var card := Control.new()
+	row.add_child(card)
+	stand_in.card = card
+	scene._place_guide()
+	_check(not guide.visible, "the invite card up in the scene: the guide bar steps aside")
+	card.queue_free()
+	await process_frame
+	scene._place_guide()
+	_check(guide.visible and guide.get_global_rect().position.y >= keys.end.y, "the card gone: the guide bar back under the row")
+	stand_in.inside = false
+	row.call("sync")
+	await process_frame
+	_check(not box.visible and is_equal_approx(farming._tip_box.offset_top, alone), "out of the team: the guide bar back up (%s)" % alone)
+	row.set("team", real_team)
+	stand_in.queue_free()
 	await process_frame
 
 ## C-61 (C-59#242): seven and more kinds of items with coins stay on screen. The bar shows the first five, the Bag

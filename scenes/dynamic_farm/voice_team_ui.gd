@@ -460,6 +460,8 @@ class MicKey extends Button:
 class SceneRow extends Control:
 	const GAP := 6.0
 	signal team_pressed
+	## The pill and key came up (in a team) or went away: the scene's guide bar moves under them or back.
+	signal shown_changed
 	var team: Node
 	var below: Control
 	var box: HBoxContainer
@@ -559,10 +561,12 @@ class SceneRow extends Control:
 		return "refused" if team.microphone_refused() else "off"
 	func sync() -> void:
 		if team == null: return
+		var was := box.visible
 		box.visible = team.shows() and team.in_team()
 		pill.set_count(team.members().size())
 		key.look = _look()
 		_place()
+		if box.visible != was: shown_changed.emit()
 	## Under `below` (its laid-out rect), the right edge 12 in.
 	func _place() -> void:
 		var top := 0.0
@@ -576,13 +580,22 @@ class SceneRow extends Control:
 	## The invite card's top edge here: under the HUD (140), under this row while in a team (188; 2B).
 	func card_top() -> float:
 		_place()
-		if box.visible: return box.position.y + box.size.y - 2.0 + 12.0
+		if box.visible: return card_top_under()
 		var top := 0.0
 		if is_instance_valid(below) and below.is_inside_tree():
 			top = (get_global_transform().affine_inverse() * Vector2(0, below.get_global_rect().end.y)).y
 		return top + 10.0
 	## Where the scene's toast pill goes while this row shows: under it (3C).
 	func toast_below() -> Control: return box
+	## Where a card under this row starts (as the invite card, 12 under the 40 disc), or -1 while it is hidden.
+	func card_top_under() -> float:
+		if not box.visible: return -1.0
+		_place()
+		return box.position.y + box.size.y - 2.0 + 12.0
+	## SEN-C-542 (V-2255): the invite card is up in this scene (not on a page over it).
+	func holds_card() -> bool:
+		var c: Control = team.invite_card() if team != null else null
+		return c != null and c.is_inside_tree() and is_ancestor_of(c)
 
 # ---------------------------------------------------------------- the invite card (2B, 2F)
 class InviteCard extends PanelContainer:
