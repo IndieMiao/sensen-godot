@@ -221,14 +221,15 @@ static func sync_ime(f: LineEdit) -> void:
 ## a field taking or losing the focus reads it afresh (forget_ime), so the bar does not wait out the last read's
 ## IME_READ_MS to stand on a keyboard coming up or to come down with the field's focus. Callers read only while their
 ## field has the focus (V-2061 ①: the room drawer too), so nothing goes through JNI while no one types.
-## Why Godot reads 0 — not found (SEN-C-582, docs/plans/C-582.md §2). Known: in Godot 4.7.2's godot-lib only a
-## WindowInsetsAnimationCompat callback set in Godot.onInitRenderView calls GodotLib.setVirtualKeyboardHeight. On the
-## emulator (V-2097, V-2101) a run that signed in reads 0 every time, even after signing out and in again; a run started
-## already signed in reads the height; in the failing run the system does run the keyboard's insets animation
-## (FrameTracker `CUJ=IME_INSETS_SHOW_ANIMATION`). Which view that callback actually sits on, and why it gets nothing
-## after a sign-in, is not known: the probe below read `callback=none(no-info)` in the healthy run too, so either the
-## callback is not on getWindow().getDecorView() or the probe's read does not work. Left to a follow-up card; the
-## window's own inset (this fallback) keeps the input bars over the keyboard meanwhile.
+## Why Godot reads 0 (SEN-C-589, docs/plans/C-589.md): Godot 4.7.2 writes the height only from onProgress of its
+## WindowInsetsAnimation callback on the activity's decor view, and the callback stays there. The Android 17 emulator's
+## ViewRootImpl hands onProgress to the views only while its count of started insets animations is above 0: +1 when an
+## animation's onStart goes out, -1 when its onEnd does. Moving the focus from one LineEdit to another with the keyboard
+## up makes Godot hide and show the keyboard a few ms apart, before the next frame: the hide's animation is cancelled
+## before its onStart and InsetsController still sends its onEnd, so the count drops to -1 and never comes back. For the
+## rest of that window's life onPrepare / onStart / onEnd arrive but no onProgress, and Godot's figure stays where it was
+## (mostly 0: a sign-in form has two fields, so a run that signed in has done it; a run started signed in has not). Not
+## ours to repair; the window's own inset (this fallback) keeps the input bars over the keyboard.
 const IME_READ_MS := 200
 ## Tests: () -> int, in place of the window's inset.
 static var ime_inset := Callable()
@@ -267,12 +268,14 @@ static func forget_ime() -> void:
 
 ## SEN-C-582 / C-589: for logcat, once a run — the first time a keyboard is up, whether Godot has its height
 ## (`godot=<px>`, a healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom
-## padding, a control read of the decor view's own fields, and every view in the window that holds a
-## WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds
-## Godot's `Godot$onInitRenderView$2` in mCompat, whose startBottom / endBottom are the figures its last animation took).
-## C-589: the C-582 probe read fields with `Field.get(view)`, which from GDScript is Godot's own Object.get (C-128), not
-## Java's: it gave null for any field, so its `callback=none(no-info)` said nothing. `get(mContext)` keeps that read on a
-## field never null, as the control; the fields are read through a getter handle (_java_field) instead. Each step that
+## padding, a control read, and every view in the window that holds a WindowInsetsAnimation callback
+## (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds Godot's `Godot$onInitRenderView$2`
+## in mCompat, its startBottom / endBottom the figures the last animation's onPrepare / onStart took, and in mAnimations /
+## mTmpRunningAnimations what onPrepare..onEnd hold and what the last onProgress was given, as <typeMask>@<fraction>).
+## C-589: C-582's probe read fields with `Field.get(view)`, which from GDScript is Godot's own Object.get (C-128), not
+## Java's, and gave null for any field: `get(mContext)` keeps that read on a field never null, as the control, beside
+## the same field read through a getter handle (_java_field). Release Android refuses reflection on
+## mWindowInsetsAnimationCallback (hidden API, blocked): there a view's entry is `listener-info` only. Each step that
 ## gives nothing says which: `view=?<last class>` (the View class not reached), `field=?<name>` (the field not given).
 static func ime_report() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
@@ -295,7 +298,7 @@ static func ime_report() -> String:
 	out += " get(mContext)=" + _java_name(context_field.get(decor))   # the C-582 read: Godot's Object.get
 	var context = _java_field(view, "mContext", decor)
 	if not context[0]: return out + " field=?mContext(handle)"
-	out += " mContext=" + _java_name(context[1]) + " mAttachInfo=" + _java_name(_java_field(view, "mAttachInfo", decor)[1])
+	out += " mContext=" + _java_name(context[1])
 	# every view of the window, the decor view first; at most IME_REPORT_VIEWS
 	var found := []
 	var queue := [decor]
@@ -313,13 +316,13 @@ static func ime_report() -> String:
 const IME_REPORT_VIEWS := 400
 
 ## One view's WindowInsetsAnimation callback for ime_report: "" (none), its class, and AndroidX's wrapped callback
-## behind it with Godot's startBottom / endBottom when it is Godot's.
+## behind it with Godot's startBottom / endBottom when it is Godot's; `listener-info` where the callback cannot be read.
 static func _insets_callback(view_class, v) -> String:
 	var info = _java_field(view_class, "mListenerInfo", v)
 	if not info[0]: return "field=?mListenerInfo"
 	if info[1] == null: return ""
 	var cb = _java_field(info[1].getClass(), "mWindowInsetsAnimationCallback", info[1])
-	if not cb[0]: return "field=?mWindowInsetsAnimationCallback"
+	if not cb[0]: return "listener-info"
 	if cb[1] == null: return ""
 	var out := str(cb[1].getClass().getName())
 	var inner = _java_field(cb[1].getClass(), "mCompat", cb[1])   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
