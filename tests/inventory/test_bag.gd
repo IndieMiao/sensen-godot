@@ -431,17 +431,28 @@ func test_character_preview_renders_at_physical_density_without_changing_logical
 	assert_vector(preview.size).is_equal(Vector2(224, 392))
 	assert_object(preview.rig).is_null()
 
-## C-616: the viewport's edge colour is already scaled by its coverage (blended against the clear black); drawn with the
+## C-616: the viewport's edge colour is already scaled by its coverage (resolved against the clear black); drawn with the
 ## usual alpha blend it darkens again into a rim. The preview draws it premultiplied, its modulate premultiplied too.
+## Anti-aliased 4x as the dressing room (2x fell back to none on Mali phones). Where 3D resolves in linear light (Mobile,
+## Forward+) the viewport renders HDR and the shader encodes the colour sRGB × coverage; Compatibility's is already that.
 func test_character_preview_draws_its_transparent_render_premultiplied() -> void:
 	var preview := auto_free(BagCharacterPreview.new()) as BagCharacterPreview
 	add_child(preview)
 	assert_bool(preview.viewport.transparent_bg).is_true()
+	assert_int(preview.viewport.msaa_3d).is_equal(Viewport.MSAA_4X)
+	var linear := RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	assert_bool(BagCharacterPreview.linear_render()).is_equal(linear)
+	assert_bool(preview.viewport.use_hdr_2d).is_equal(linear)
 	var blend := preview.material as ShaderMaterial
 	assert_object(blend).is_not_null()
+	assert_bool(blend.get_shader_parameter("linear_render")).is_equal(linear)
 	assert_str(blend.shader.code).contains("render_mode blend_premul_alpha;")
-	assert_str(blend.shader.code).contains("COLOR.rgb *= COLOR.a;")
-	assert_bool(blend.shader.code.contains("void fragment")).is_false()
+	assert_str(blend.shader.code).contains("tint = vec4(COLOR.rgb * COLOR.a, COLOR.a);")
+	assert_str(blend.shader.code).contains("render.rgb = to_srgb(render.rgb / render.a) * render.a;")
+	assert_str(blend.shader.code).contains("COLOR = render * tint;")
+	# Compatibility's sRGB render goes on as it is; Mobile's linear one is encoded.
+	assert_bool(BagCharacterPreview.edge_blend(false).get_shader_parameter("linear_render")).is_false()
+	assert_bool(BagCharacterPreview.edge_blend(true).get_shader_parameter("linear_render")).is_true()
 	# One shader for every preview (the bag, both profiles).
 	var other := auto_free(BagCharacterPreview.new()) as BagCharacterPreview
 	add_child(other)

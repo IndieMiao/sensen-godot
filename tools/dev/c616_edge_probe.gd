@@ -44,8 +44,8 @@ func _run() -> void:
 	for i in 60: await process_frame
 	await RenderingServer.frame_post_draw
 	var raw: Image = (preview.get("viewport") as SubViewport).get_texture().get_image()
+	raw.save_png(out.path_join("raw.png"))   # saved before the float conversion, which save_png would store without alpha
 	raw.convert(Image.FORMAT_RGBAF)
-	raw.save_png(out.path_join("raw.png"))
 	var screen := root.get_texture().get_image()
 	screen.convert(Image.FORMAT_RGBAF)
 	screen.save_png(out.path_join("screen.png"))
@@ -59,8 +59,20 @@ func _run() -> void:
 	keys.sort()
 	print("RAW alpha values: %s" % [keys.map(func(k): return "%s:%d" % [k, alphas[k]])])
 	_report_raw(raw)
-	_report_rim(raw, screen)
+	# An HDR (linear) render: the rim check compares the screen with the colours the preview's shader puts on, sRGB.
+	_report_rim(_as_shown(raw) if (preview.get("viewport") as SubViewport).use_hdr_2d else raw, screen)
 	quit()
+
+## The linear, premultiplied render as the preview draws it: colour taken back out, encoded sRGB, times coverage.
+func _as_shown(raw: Image) -> Image:
+	var shown := raw.duplicate() as Image
+	for y in shown.get_height():
+		for x in shown.get_width():
+			var c := shown.get_pixel(x, y)
+			if c.a <= 0.0: continue
+			var straight := Color(c.r / c.a, c.g / c.a, c.b / c.a).clamp().linear_to_srgb()
+			shown.set_pixel(x, y, Color(straight.r * c.a, straight.g * c.a, straight.b * c.a, c.a))
+	return shown
 
 func _lum(c: Color) -> float: return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
@@ -76,10 +88,23 @@ func _solid_neighbour(img: Image, x: int, y: int) -> float:
 			if c.a >= 0.999: best = maxf(best, _lum(c))
 	return best
 
+## The brightest solid neighbour's colour (as _solid_neighbour).
+func _solid_neighbour_colour(img: Image, x: int, y: int) -> Color:
+	var best := Color(0, 0, 0, 0)
+	for dy in range(-2, 3):
+		for dx in range(-2, 3):
+			var px := x + dx
+			var py := y + dy
+			if px < 0 or py < 0 or px >= img.get_width() or py >= img.get_height(): continue
+			var c := img.get_pixel(px, py)
+			if c.a >= 0.999 and _lum(c) > _lum(best): best = c
+	return best
+
 func _report_raw(raw: Image) -> void:
 	var n := 0
 	var straight_ratio := 0.0   # (colour / alpha) / figure: 1 when the colour is straight, 1/alpha-ish when premultiplied
 	var colour_ratio := 0.0     # colour / figure: ≈ alpha when the colour is already premultiplied
+	var linear_ratio := 0.0     # the same read in linear light: 1 when the colour is linear × alpha, then encoded sRGB
 	var alpha_sum := 0.0
 	for y in raw.get_height():
 		for x in raw.get_width():
@@ -91,10 +116,12 @@ func _report_raw(raw: Image) -> void:
 			alpha_sum += c.a
 			colour_ratio += _lum(c) / fig
 			straight_ratio += (_lum(c) / c.a) / fig
+			linear_ratio += (_lum(c.srgb_to_linear()) / c.a) / _lum(_solid_neighbour_colour(raw, x, y).srgb_to_linear())
 	if n == 0:
 		print("RAW edge pixels: 0")
 		return
-	print("RAW edge pixels: %d  mean alpha %.3f  colour/figure %.3f  (colour/alpha)/figure %.3f" % [n, alpha_sum / n, colour_ratio / n, straight_ratio / n])
+	print("RAW edge pixels: %d  mean alpha %.3f  colour/figure %.3f  (colour/alpha)/figure %.3f  linear (colour/alpha)/figure %.3f"
+		% [n, alpha_sum / n, colour_ratio / n, straight_ratio / n, linear_ratio / n])
 
 func _report_rim(raw: Image, screen: Image) -> void:
 	# The preview sits at the window's corner and renders at the screen's density: one raw pixel is one screen pixel.
@@ -102,6 +129,8 @@ func _report_rim(raw: Image, screen: Image) -> void:
 	var n := 0
 	var dark := 0
 	var worst := 0.0
+	var light := 0
+	var worst_light := 0.0
 	for y in raw.get_height():
 		for x in raw.get_width():
 			var a := raw.get_pixel(x, y).a
@@ -117,4 +146,9 @@ func _report_rim(raw: Image, screen: Image) -> void:
 			if l < floor_l - 0.03:
 				dark += 1
 				worst = maxf(worst, floor_l - l)
+			var ceiling := maxf(back, fig)
+			if l > ceiling + 0.03:
+				light += 1
+				worst_light = maxf(worst_light, l - ceiling)
 	print("RIM edge pixels: %d  darker than both backdrop and figure: %d (%.1f%%)  worst %.3f" % [n, dark, 100.0 * dark / maxf(1, n), worst])
+	print("HALO edge pixels lighter than both backdrop and figure: %d (%.1f%%)  worst %.3f" % [light, 100.0 * light / maxf(1, n), worst_light])

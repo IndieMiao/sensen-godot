@@ -116,6 +116,7 @@ func _run() -> void:
 	# C-616: the figure's transparent render is drawn premultiplied over the room, so its edge leaves no dark rim.
 	var blend := profile.preview.material as ShaderMaterial
 	verify(blend != null and blend.shader.code.contains("blend_premul_alpha"), "the figure lands on the room premultiplied")
+	verify(profile.preview.viewport.msaa_3d == Viewport.MSAA_4X, "the figure is anti-aliased 4x, as the dressing room")
 	# ①-A/D: glass ‹, the Profile tag, a glass gear; the hero 330 high, the paper from 300; Edit look a 32 white pill.
 	var bar: HBoxContainer = profile.top_bar
 	verify(bar.get_child(0) is UiGlassButton and bar.get_child(1) is UiTagPill and (bar.get_child(1) as UiTagPill).text == "Profile"
