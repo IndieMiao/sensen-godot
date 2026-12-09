@@ -44,6 +44,7 @@ const _COST_H := 16.0
 const _SPIN_TURN_S := 1.0          # one spinner turn per second (engineering default, WP7-B F-08)
 const _SPIN_SWEEP := PI * 0.5      # Pending spinner arc: -90° to 0° in the main
 const _MIN_FONT := 10              # smallest step for copy that does not fit (engineering default)
+const _KEY_FINGER := -2            # C-604: the press of a keyboard key (key_press), no finger's index
 ## A verb alone wider than this breaks at a space onto two lines (Light Torch is 80 at 15 ExtraBold).
 const VERB_ALONE_MAX := 72.0
 ## Clay: the pill's text padding each side, and the room a verb has inside the lump (10 from each side).
@@ -269,6 +270,11 @@ func _gui_input(e: InputEvent) -> void:
 		if e.pressed and not _held: _press(0)
 		elif not e.pressed and _held: _release()
 		accept_event()
+
+## C-604: a key on the keyboard (Space / E) as a finger on the key: down presses it, up lets go; hidden, no press.
+func key_press(down: bool) -> void:
+	if down and not _held and is_visible_in_tree(): _press(_KEY_FINGER)
+	elif not down and _held and _touch == _KEY_FINGER: _release()
 
 func _press(index: int) -> void:
 	_held = true

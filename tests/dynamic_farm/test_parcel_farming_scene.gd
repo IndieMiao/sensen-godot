@@ -24,6 +24,9 @@ extends SceneTree
 ## layer, the solid ones blocking the walk and building spots; the key clears one (`clear_wild`) for its role's drop;
 ## a refresh due while the farm is open is settled on the device as the next entry settles it. C-345: saplings, young
 ## trees and fallen branches are SEN-C-308's models in vertex colours; a cell keeps one species as its tree grows.
+## C-604: a computer's keyboard on one's own farm: D walks and its release stops; 1 taps the Seeds end (the bag opens);
+## with the bag open W walks no one; B closes and opens the bag, Esc closes it as Android Back and the farm stays; Tab
+## opens the phone and closes it; Space presses the main key and lets go; Esc with nothing open leaves the farm.
 ## C-407 (V-1458): the owner's room joined on this farm (a scripted connection): the visit notice and Block / Report's
 ## toast sit under the real guide bar (guide_card()), one at a time.
 ## Run in the private preview project (README), optionally
@@ -33,6 +36,8 @@ const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const DEFAULT_FARM := "res://tests/dynamic_farm/fixtures/r4/p-3139010.json"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
+const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
@@ -97,6 +102,13 @@ class OldClaimServer extends RefCounted:
 		return ApiClient.Response.new(true, 200, {"granted": false, "server_time": int(Time.get_unix_time_from_system() * 1000.0),
 			"parcel": {"parcel_id": block_id, "dataset_version": dataset, "farm_version": 5, "farm": farm}})
 
+## C-604: the router as the map uses it, for Esc: the farm on top, and Android Back asks it to close a layer or leave.
+class BackRouter extends Node:
+	var top: Node
+	func top_instance() -> Node: return top
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_WM_GO_BACK_REQUEST and top != null: top.is_back_navigation_locked()
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -124,6 +136,7 @@ func _run() -> void:
 	await _older_dataset_claim()
 	await _release_named_on_enter()
 	await _regrowth()
+	await _keyboard()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	DirAccess.remove_absolute(dir)
 	print("PARCEL_FARMING_SCENE checks=%d failures=%d" % [checks, failures])
@@ -181,6 +194,69 @@ func _regrowth() -> void:
 	shift[0] += 8 * 3600000
 	farming = await _open(store)
 	_check(farming.farm.get("wild", {}) == local, "regrowth: the entry's settlement is the device's")
+	scene.queue_free()
+	await process_frame
+	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))
+	DirAccess.remove_absolute(own_dir)
+
+func _keyboard() -> void:
+	var own_dir := dir + "_keys"
+	var store := LocalStore.new(raw.block_id, own_dir)
+	var farming := await _open(store)
+	var router := BackRouter.new()
+	router.top = scene
+	var real_router := RouterFixture.install(root, router)
+	var deadline := Time.get_ticks_msec() + 10000
+	while not (farming.loaded() and farming._bar.is_visible_in_tree()) and Time.get_ticks_msec() < deadline: await process_frame
+	farming._tip.tapped.emit()
+	var from: Vector3 = scene._walk.position
+	Keys.push(root, KEY_D, true)
+	for _i in 12: await process_frame
+	var walked: float = scene._walk.position.distance_to(from)
+	Keys.push(root, KEY_D, false)
+	await process_frame
+	from = scene._walk.position
+	for _i in 3: await process_frame
+	_check(walked > 0.2 and scene._movement == Vector2.ZERO and scene._walk.position.distance_to(from) < 0.01,
+		"keys: D walks the player (%.2f m) and its release stops them" % walked)
+	Keys.tap(root, KEY_1)
+	await process_frame
+	_check(farming.bag_open(), "keys: 1 taps the Seeds end, the bag opens")
+	from = scene._walk.position
+	Keys.push(root, KEY_W, true)
+	for _i in 6: await process_frame
+	Keys.push(root, KEY_W, false)
+	_check(scene._walk.position.distance_to(from) < 0.01, "keys: with the bag open W walks no one")
+	Keys.tap(root, KEY_B)
+	await process_frame
+	var closed: bool = not farming.bag_open()
+	Keys.tap(root, KEY_B)
+	await process_frame
+	_check(closed and farming.bag_open(), "keys: B closes the bag and opens it again")
+	Keys.tap(root, KEY_ESCAPE)
+	await process_frame
+	_check(not farming.bag_open() and not scene._back_sent, "keys: Esc closes the bag as Android Back; the farm stays")
+	Keys.tap(root, KEY_TAB)
+	await process_frame
+	var phoned: bool = farming.phone_open()
+	Keys.tap(root, KEY_TAB)
+	await process_frame
+	_check(phoned and not farming.phone_open(), "keys: Tab opens the phone, again closes it")
+	var presses := []
+	farming._key.pressed_down.connect(func(): presses.append("down"))
+	farming._key.released.connect(func(): presses.append("up"))
+	Keys.push(root, KEY_SPACE, true)
+	var held: bool = farming._key.is_held()
+	Keys.push(root, KEY_SPACE, false)
+	_check(held and presses == ["down", "up"] and not farming._key.is_held(), "keys: Space presses the main key and lets go (%s)" % [presses])
+	deadline = Time.get_ticks_msec() + 15000
+	while (farming.busy or farming.swinging) and Time.get_ticks_msec() < deadline: await process_frame
+	var backs := [0]
+	scene.back_requested.connect(func(): backs[0] += 1)
+	Keys.tap(root, KEY_ESCAPE)
+	await process_frame
+	_check(backs[0] == 1, "keys: Esc with nothing open leaves the farm")
+	RouterFixture.restore(root, router, real_router)
 	scene.queue_free()
 	await process_frame
 	for name in DirAccess.get_files_at(own_dir): DirAccess.remove_absolute(own_dir.path_join(name))

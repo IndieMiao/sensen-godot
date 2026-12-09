@@ -69,3 +69,31 @@ Room chat: use two phones, one per account. On both, tap the "Aquatic Park" pin 
 - 审核员删了好友或屏蔽了另一个账号，两个账号就不再是好友，审核员也看不出原因。看到审核员这样操作过（或审核被拒说看不到好友），请主机操作员解除屏蔽、重新让两个账号互加好友，再在 Play 里回复审核。
 - 审核员如果举报了另一个审核账号，或两个账号被禁言，同样请主机操作员处理（解除禁言用 `ops.sh chat unmute`，SEN-C-521）。
 - 第二个账号删号、改密码时，处理办法同上面第一组的备注。
+
+## 好友组队语音（SEN-C-543）
+
+审核员要听到语音，得有两台手机、各登一个审核账号，同时在线（`docs/plans/C-534.md` 第 4.4 节）。沿用上面“好友和私聊”的两个审核账号，不另建账号：
+
+- **放在哪**：语音上线时，在第二组 Sign in details 的 **Any other information** 里，把下面方框原样接在“第二批”方框后面（空一行）。两段合计约 995 个字符；Play 这一栏的字数上限本卡没有核，提交时如果被截断或拒收，就把语音这段改放到第一组的说明末尾。
+- **前提**：两个账号互为好友（上面已做）；语音上线的包年龄页开关已打开（C-534 第 4.5 节），所以第一次打开会先问出生年份；正式服已配好语音服务器（SEN-C-539）并打开动态农场语音（`DF_VOICE`，SEN-C-541）。
+- 本节按 C-534 方案、设计稿 SEN-C-540 第 2 版的推荐写：邀请图标在 Friends 页好友行最右（图 1、图 2），在队里时场景右上出麦克风键（图 3 的 3A～3C）。写的时候 SEN-Q-871 还没结案，客户端 SEN-C-542 还没做；合入后按实际界面核对按钮名和位置。
+
+### 语音（粘贴到 Play，共 511 个字符，含换行）
+
+```text
+Voice chat: use two phones, one per review account (already friends). Keep the app open on both.
+
+1. On both phones, sign in as in steps 1-3 of the other instructions. If asked your birth year, pick one making you 14 or older.
+2. Phone A: tap your profile picture, then "Friends". Agree to the Terms of Service if asked. Tap the headset icon next to the other account.
+3. Phone B: tap "Join" on the invite.
+4. Tap the microphone button at the top right, allow the microphone and talk. The other phone hears you.
+```
+
+### 给所有者的备注（不用粘贴）
+
+- SEN-Q-871 复议 V2 选了退路（场景上不加麦克风键）时，第 4 步改成 `On either phone, open "Friends" again, tap "Mic off" in the voice team at the top, allow the microphone and talk. The other phone hears you.`。
+- 复议 V1 选了退路（Friends 面板不动，从私聊页邀请）时，第 2 步改成 `Phone A: tap your profile picture, then "Friends". Agree to the Terms of Service if asked. Open the other account, tap "···", then "Invite to voice".`。
+- 第 4 点（谁能被邀请）不影响步骤：两个审核账号互为好友，推荐和退路下都能邀请。
+- 审核员如果拒绝了麦克风权限，仍能听到对方，但说不了话；要说话得在系统设置里给这个应用打开麦克风（App 里会提示 `Open Settings`）。
+- 审核员如果举报了另一个审核账号，或账号被禁语音，请主机操作员解除（`ops.sh voice unban`，SEN-C-541），再在 Play 里回复审核。审核员在同队时屏蔽了另一个账号，两个账号就不再是好友，按上面“好友和私聊”的备注处理。
+- 只有一台手机时听不到语音（声音是实时的，不保存）。审核被拒说“看不到语音”时，可以在回复里附一段两台手机通话的录屏；录屏只拍本应用的画面，不拍手机桌面、通知和其它应用。

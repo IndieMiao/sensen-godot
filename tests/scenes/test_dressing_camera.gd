@@ -181,3 +181,84 @@ func test_reframe_is_noop_when_drawer_fills_screen() -> void:
 	root.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.6, 0.4)))
 	cam.reframe(root, Vector2(360, 800))
 	assert_vector(cam.position).is_equal_approx(Vector3(1.0, 2.0, 3.0), Vector3(0.001, 0.001, 0.001))
+
+## SEN-C-615: with the buy bar up (clear_of_bar), a close framing fits every corner of its part's box between the
+## top margin and the drawer (which then reaches to the bar's top), BAR_FIT_MARGIN clear, and inside the screen's sides.
+func _bar_cam(size: Vector2) -> DressingCamera:
+	var vp := SubViewport.new()
+	vp.size = Vector2i(size)
+	add_child(auto_free(vp))
+	var c := DressingCamera.new()
+	vp.add_child(c)
+	c.make_current()
+	c.safe_margin_top = 68.0
+	c.safe_margin_bottom = 0.0
+	c.drawer_height = 262.0 + 70.0
+	c.clear_of_bar = true
+	return c
+
+func test_bar_fit_puts_every_corner_of_the_part_between_the_bars() -> void:
+	var root := Node3D.new(); add_child(auto_free(root))
+	root.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	for size in [Vector2(360, 640), Vector2(360, 800), Vector2(400, 640)]:
+		for region in [DressingCamera.Region.HEAD, DressingCamera.Region.TORSO, DressingCamera.Region.FEET]:
+			var cam := _bar_cam(size)
+			cam.focus_region = region
+			cam.reframe(root, size)
+			var top: float = cam.safe_margin_top + DressingCamera.BAR_FIT_MARGIN
+			var bottom: float = size.y - cam.drawer_height - DressingCamera.BAR_FIT_MARGIN
+			var box := DressingCamera.region_box(region)
+			var lo := INF
+			var hi := -INF
+			for i in 8:
+				var p := cam.unproject_position(box.get_endpoint(i))
+				lo = minf(lo, p.y)
+				hi = maxf(hi, p.y)
+				assert_float(p.x).is_between(DressingCamera.BAR_FIT_SIDE - 0.5, size.x - DressingCamera.BAR_FIT_SIDE + 0.5)
+			assert_float(lo).override_failure_message("%s %d: top %.1f" % [size, region, lo]).is_greater_equal(top - 0.5)
+			assert_float(hi).override_failure_message("%s %d: foot %.1f" % [size, region, hi]).is_less_equal(bottom + 0.5)
+			# centred in the strip, and no nearer than the plain framing
+			assert_float((lo + hi) * 0.5).is_equal_approx((top + bottom) * 0.5, 1.0)
+			var plain := _bar_cam(size)
+			plain.clear_of_bar = false
+			plain.focus_region = region
+			plain.reframe(root, size)
+			assert_float(cam.position.z).is_greater_equal(plain.position.z - 0.0001)
+			assert_vector(cam.rotation).is_equal_approx(Vector3.ZERO, Vector3(0.001, 0.001, 0.001))
+
+func test_bar_fit_keeps_scale_constant_and_leaves_the_whole_figure_alone() -> void:
+	var plain := Node3D.new(); add_child(auto_free(plain))
+	plain.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	var hatted := Node3D.new(); add_child(auto_free(hatted))
+	hatted.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	hatted.add_child(_box(Vector3(-0.5, 1.7, -0.5), Vector3(1.0, 0.27, 1.0)))
+	var size := Vector2(360, 800)
+	for region in [DressingCamera.Region.FULL, DressingCamera.Region.HEAD,
+			DressingCamera.Region.TORSO, DressingCamera.Region.FEET]:
+		var a := _bar_cam(size); a.focus_region = region; a.reframe(plain, size)
+		var b := _bar_cam(size); b.focus_region = region; b.reframe(hatted, size)
+		assert_float(b.position.z).is_equal_approx(a.position.z, 0.0001)
+		assert_float(b.v_offset).is_equal_approx(a.v_offset, 0.0001)
+	# the whole figure: the same framing with or without the exact fit
+	var fit := _bar_cam(size); fit.reframe(plain, size)
+	var old := _bar_cam(size); old.clear_of_bar = false; old.reframe(plain, size)
+	assert_vector(fit.position).is_equal_approx(old.position, Vector3(0.0001, 0.0001, 0.0001))
+	assert_float(fit.v_offset).is_equal_approx(old.v_offset, 0.0001)
+
+func test_bar_fit_falls_back_to_the_whole_figure_when_the_strip_is_too_short() -> void:
+	## A part that would need the camera farther than the whole figure's framing shows the whole figure instead.
+	var root := Node3D.new(); add_child(auto_free(root))
+	root.add_child(_box(Vector3(-0.2, 0.0, -0.2), Vector3(0.4, 1.7, 0.4)))
+	var size := Vector2(360, 640)
+	var box := DressingCamera.region_box(DressingCamera.Region.TORSO)
+	assert_vector(DressingCamera.fit_between(box, size, 300.0, 301.0, 8.0, 0.0, 5.0)).is_equal(Vector2.ZERO)
+	assert_float(DressingCamera.fit_between(box, size, 100.0, 300.0, 8.0, 0.0, 5.0).x).is_greater(0.0)
+	var cam := _bar_cam(size)
+	cam.drawer_height = 540.0   # 32 px left over the drawer: 8 between the margins
+	cam.focus_region = DressingCamera.Region.TORSO
+	cam.reframe(root, size)
+	var full := _bar_cam(size)
+	full.drawer_height = 540.0
+	full.reframe(root, size)
+	assert_vector(cam.position).is_equal_approx(full.position, Vector3(0.0001, 0.0001, 0.0001))
+	assert_float(cam.v_offset).is_equal_approx(full.v_offset, 0.0001)

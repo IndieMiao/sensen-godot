@@ -43,12 +43,27 @@ enum Region { FULL, HEAD, TORSO, FEET }
 const FOCUS_TWEEN_S := 0.35
 const HEAD_DEPTH_MARGIN := 0.25
 
+## SEN-C-615 (the owner's C-611): with the buy bar up, a part's framing (HEAD / TORSO / FEET) fits its whole box
+## between the top bar and the buy bar. The box's eight corners are projected as they are (the near face of a deep box
+## stands out further than its middle plane, which the plain framing above does not count), and the camera stands
+## where the box fills that strip less BAR_FIT_MARGIN at its top and foot, no nearer than the plain framing
+## would. The camera is lowered (not tilted) to put the part over the bar, so the figure stands higher on the screen.
+## BAR_FIT_MARGIN: the gap kept clear above and below the part's box, in viewport units.
+const BAR_FIT_MARGIN := 16.0
+## BAR_FIT_SIDE: the gap kept clear at the screen's sides.
+const BAR_FIT_SIDE := 8.0
+## BAR_FIT_MAX_PULL: the farthest a part's framing may pull back, as a share of the whole figure's distance (the
+## figure framed above the bar). A part that needs more is shown as the whole figure.
+const BAR_FIT_MAX_PULL := 1.0
+
 ## 当前取景分区；改完要调 reframe() 才生效。
 var focus_region: int = Region.FULL
 
 var drawer_height: float = 312.0
 var safe_margin_top: float = 16.0
 var safe_margin_bottom: float = 16.0
+## The buy bar is up and drawer_height reaches to its top: a part's framing fits its box exactly (BAR_FIT_*).
+var clear_of_bar := false
 
 var _tween: Tween
 
@@ -152,6 +167,21 @@ func reframe(subject_root: Node3D, viewport_size: Vector2, animate := false) -> 
 	var target_position := Vector3(center.x, center.y, center.z + dist)
 	var projected_height := 2.0 * dist * tan(deg_to_rad(FOV_DEG) * 0.5)
 	var target_v_offset := -projected_height * (0.5 - ratios.y - lift)
+	if clear_of_bar and focus_region != Region.FULL:
+		var full := region_box(Region.FULL)
+		var full_dist := UIMetrics.frame_distance(
+			full, viewport_size.x / viewport_size.y, usable, FOV_DEG, PADDING)
+		var full_center := full.position + full.size * 0.5
+		var fit := fit_between(subject, viewport_size, safe_margin_top + BAR_FIT_MARGIN,
+			viewport_size.y - safe_margin_bottom - drawer_height - BAR_FIT_MARGIN, BAR_FIT_SIDE,
+			maxf(dist, 0.0), full_center.z + full_dist * BAR_FIT_MAX_PULL - subject.position.z - subject.size.z)
+		if fit.x > 0.0:
+			target_position = Vector3(center.x, center.y, fit.x)
+			target_v_offset = fit.y - center.y
+		else:
+			# Even pulled back to the whole figure the part does not fit: show the whole figure over the bar.
+			target_position = Vector3(full_center.x, full_center.y, full_center.z + full_dist)
+			target_v_offset = -2.0 * full_dist * tan(deg_to_rad(FOV_DEG) * 0.5) * (0.5 - ratios.y - lift)
 	fov = FOV_DEG
 	rotation = Vector3.ZERO
 	if _tween and _tween.is_valid():
@@ -164,3 +194,51 @@ func reframe(subject_root: Node3D, viewport_size: Vector2, animate := false) -> 
 	_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_tween.tween_property(self, "position", target_position, FOCUS_TWEEN_S)
 	_tween.tween_property(self, "v_offset", target_v_offset, FOCUS_TWEEN_S)
+
+
+## SEN-C-615: the camera (looking down -Z, no tilt, FOV_DEG high) that shows every corner of `box` between screen rows
+## `top` and `bottom` and `side` in from the screen's edges, as near as it can be but no nearer than `min_dist` from the
+## box's middle plane and its near face no farther than `max_gap` away. Returns (camera z, camera eye height), or
+## (0, 0) when no such camera exists. The eye height is camera y + v_offset (the two are one freedom, see EYE_LIFT).
+##
+## A corner (y, z) seen from eye height e at distance g = camera z - z lands on row
+##   H/2 + (e - y) * k / g,   k = (H/2) / tan(FOV/2),
+## linear in e: each corner bounds e to an interval, and the camera fits where the intervals meet. Nearer, the
+## intervals narrow, so the nearest fitting distance is found by bisection.
+static func fit_between(box: AABB, viewport_size: Vector2, top: float, bottom: float, side: float,
+		min_dist: float, max_gap: float) -> Vector2:
+	var h := viewport_size.y
+	if h <= 0.0 or bottom <= top: return Vector2.ZERO
+	var k := h * 0.5 / tan(deg_to_rad(FOV_DEG) * 0.5)
+	var near_z := box.position.z + box.size.z
+	# The sides: the widest corner on the near face, inside the screen less `side` (the box is centred on x).
+	var half_w := viewport_size.x * 0.5 - side
+	if half_w <= 0.0: return Vector2.ZERO
+	var lo := maxf(maxf(min_dist - box.size.z * 0.5, box.size.x * 0.5 * k / half_w), 0.01)
+	var hi := max_gap
+	if lo > hi: return Vector2.ZERO
+	var far := _eye_range(box, k, h, top, bottom, hi)
+	if far.x > far.y: return Vector2.ZERO
+	var r := _eye_range(box, k, h, top, bottom, lo)
+	if r.x > r.y:
+		for i in 40:
+			var mid := (lo + hi) * 0.5
+			var m := _eye_range(box, k, h, top, bottom, mid)
+			if m.x <= m.y: hi = mid
+			else: lo = mid
+		lo = hi
+		r = _eye_range(box, k, h, top, bottom, lo)
+	return Vector2(near_z + lo, (r.x + r.y) * 0.5)
+
+## The eye heights that keep every corner of `box` between rows `top` and `bottom` with the near face `gap` from the
+## camera: (lowest, highest), empty when lowest > highest.
+static func _eye_range(box: AABB, k: float, h: float, top: float, bottom: float, gap: float) -> Vector2:
+	var lo := -INF
+	var hi := INF
+	var near_z := box.position.z + box.size.z
+	for i in 8:
+		var p := box.get_endpoint(i)
+		var g := gap + near_z - p.z
+		lo = maxf(lo, p.y + (top - h * 0.5) * g / k)
+		hi = minf(hi, p.y + (bottom - h * 0.5) * g / k)
+	return Vector2(lo, hi)
