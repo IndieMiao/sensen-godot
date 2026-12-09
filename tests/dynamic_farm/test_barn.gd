@@ -63,8 +63,8 @@ func _rules() -> void:
 		and barn.materials == {"wood": 20, "stone": 10}, "barn: 11×6 less the rear-left 2×2, one per parcel, its blueprint and 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
 	_check(l.animals == ["cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
-		and l.produce_seconds == 900 and l.max_ground == 2 and l.spots.size() >= 2,
-		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 2 on the ground (SEN-Q-282)")
+		and l.produce_seconds == 900 and l.max_ground == 4 and l.spots.size() >= 4,
+		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 4 on the ground (Q-957)")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600}
 		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 1,
@@ -477,14 +477,14 @@ func _keys() -> void:
 	_check(key_copy.call("Pick up milk first", "Pick up milk") == "Pick up milk first", "feed key: `Pick up milk first` fits as it is")
 	var state := ParcelFarm.empty_state()
 	state.bag = {"crop_corn": 4, "crop_carrot": 20}
-	var b := {"id": 1, "type": "barn", "animals": ["cow", "cow"]}
+	var b := {"id": 1, "type": "barn", "animals": ["cow", "cow", "cow", "cow"]}
 	state.buildings = [b]
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "NO_FEED", "feed key: four corn is not enough, carrots do not count (C-231)")
 	state.bag.crop_corn = 5
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "", "feed key: five corn feed")
-	# C-186#8: two milks on the ground and no carrots: the ground comes first (pick up), as on the server.
-	state.drops = [{"id": 1, "item": "milk", "amount": 1, "building": 1, "animal": 0, "spot": 0, "ready_at": T0 - 1},
-		{"id": 2, "item": "milk", "amount": 1, "building": 1, "animal": 1, "spot": 1, "ready_at": T0 - 1}]
+	# C-186#8: the ground full (four milks since Q-957) and no corn: the ground comes first (pick up), as on the server.
+	state.drops = []
+	for i in 4: state.drops.append({"id": i + 1, "item": "milk", "amount": 1, "building": 1, "animal": i, "spot": i, "ready_at": T0 - 1})
 	state.bag.crop_corn = 0
 	_check(ParcelFarm.feed_refusal(rules, state, b, T0) == "GROUND_FULL", "feed key: a full ground before the missing corn")
 	state.drops = []

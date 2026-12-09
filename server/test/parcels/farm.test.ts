@@ -913,12 +913,12 @@ describe('barn, milk and the bought blueprint (C-181)', () => {
   };
   const withBarn = (rotation = 0) => run(rich(), [buy, barnAt(20, 20, rotation)]);
 
-  it('ships the owner\'s numbers (SEN-Q-282): 600 coins from farm level 2, 20 Timber + 10 Stone, 1 cow (SEN-C-600), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 2 on the ground, 45 coins', () => {
+  it('ships the owner\'s numbers (SEN-Q-282): 600 coins from farm level 2, 20 Timber + 10 Stone, 1 cow (SEN-C-600), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 4 on the ground (Q-957), 45 coins', () => {
     const { livestock, ...barn } = rules.buildings.barn;
     // C-202: SEN-C-179's yard, 11×6 less its rear-left 2×2 (owner SEN-Q-300).
     expect(barn).toEqual({ model: 'cow_barn', blueprint: 'blueprint_barn', width: 11, depth: 6, cutouts: [[0, 0, 2, 2]], max: 1, materials: { wood: 20, stone: 10 } });
     expect(livestock).toMatchObject({ animals: ['cow'], feed: 'crop_corn', feed_amount: 5, product: 'milk', amount: 1,
-      produce_seconds: 900, max_ground: 2, buy: { max: 4 } });
+      produce_seconds: 900, max_ground: 4, buy: { max: 4 } });
     expect(livestock!.spots.length).toBeGreaterThanOrEqual(livestock!.max_ground);
     expect(rules.economy.blueprints.barn).toEqual({ item: 'blueprint_barn', amount: 1, min_sales: 0, min_level: 2, coins: 600 });
     expect(rules.economy.sell_prices.milk).toBe(45);
@@ -1043,28 +1043,28 @@ describe('barn, milk and the bought blueprint (C-181)', () => {
     expect(run(picked, [{ type: 'sell', item: 'milk', count: 1 }])).toMatchObject({ coins: 50 + 45 });
   });
 
-  it('each cow waits for one milk; at two on the ground no more feeding until one is picked up; the milk survives a JSON round trip', () => {
-    // One cow bought at Scott's (SEN-C-600): two as the barn had before.
-    let s = buyAnimals(withBarn(), 1, 1);
-    expect(s.buildings[0].animals).toEqual(['cow', 'cow']);
+  it('each cow waits for one milk; at four on the ground no more feeding until one is picked up; the milk survives a JSON round trip', () => {
+    // Three cows bought at Scott's (SEN-C-600): the barn full at 4, as many as the ground holds (Q-957).
+    let s = buyAnimals(withBarn(), 1, 3);
+    expect(s.buildings[0].animals).toEqual(['cow', 'cow', 'cow', 'cow']);
     s.bag.crop_corn = 50;
-    s = run(s, [feed(), feed()]);
-    expect(s.drops.map(d => d.animal)).toEqual([0, 1]);
-    expect(new Set(s.drops.map(d => d.spot)).size).toBe(2);
-    // C-192（SEN-Q-282）：地上最多 2 份（含没下的），两头牛都喂过就满了，下好之后也要先捡。
-    expect(tryIt(s, [feed()])).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 2 } });
-    expect(tryIt(s, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 2 } });
-    expect(s.bag.crop_corn).toBe(40);
+    s = run(s, [feed(), feed(), feed(), feed()]);
+    expect(s.drops.map(d => d.animal)).toEqual([0, 1, 2, 3]);
+    expect(new Set(s.drops.map(d => d.spot)).size).toBe(4);
+    // Q-957（C-192 起是 2 份）：地上最多 4 份（含没下的），四头牛都喂过就满了，下好之后也要先捡。
+    expect(tryIt(s, [feed()])).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 4 } });
+    expect(tryIt(s, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 4 } });
+    expect(s.bag.crop_corn).toBe(30);
     const reread = withEconomy(JSON.parse(JSON.stringify(s)));
     expect(reread).toEqual(s);
     const one = run(reread, [pick(1)], T0 + LAY);
     expect(one.bag.milk).toBe(1);
     const again = run(one, [feed()], T0 + LAY);
-    expect(again.drops.map(d => [d.id, d.animal])).toEqual([[2, 1], [3, 0]]);
+    expect(again.drops.map(d => [d.id, d.animal])).toEqual([[2, 1], [3, 2], [4, 3], [5, 0]]);
     expect(tryIt(again, [feed()], T0 + LAY)).toMatchObject({ ok: false, code: 'GROUND_FULL' });
     // C-186#8: with the ground full and no corn in hand the refusal is the ground, not the feed (pick up first).
     const empty = { ...s, bag: { ...s.bag, crop_corn: 0 } };
-    expect(tryIt(empty, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 2 } });
+    expect(tryIt(empty, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 4 } });
   });
 
   it('an older save (coop, eggs, claimed coop blueprint) reads and plays as before; Scott sells it the barn blueprint once at level 2', () => {
@@ -1118,12 +1118,12 @@ describe('sheep pen, wool and its unlock (C-182)', () => {
   };
   const withPen = (rotation = 0) => run(rich(), [buy, penAt(20, 20, rotation)]);
 
-  it('ships the owner\'s numbers (SEN-Q-282): 15 requests and farm level 3, 1,200 coins, 15 Timber + 15 Stone, 4 sheep, 3 Wild Herbs give a wool in 30 min, 4 on the ground, 30 coins', () => {
+  it('ships the owner\'s numbers (SEN-Q-282): 15 requests and farm level 3, 1,200 coins, 15 Timber + 15 Stone, 1 sheep (SEN-C-600), 3 Wild Herbs give a wool in 30 min, 8 on the ground (Q-957), 30 coins', () => {
     const { livestock, ...pen } = rules.buildings.sheep_pen;
     // SEN-C-180's 6×6 fold (owner SEN-C-180#99), no cutout.
     expect(pen).toEqual({ model: 'sheep_pen', blueprint: 'blueprint_sheep_pen', width: 6, depth: 6, max: 1, materials: { wood: 15, stone: 15 } });
     expect(livestock).toMatchObject({ animals: ['sheep'], buy: { max: 8 }, feed: 'wild_herb', feed_amount: 3, product: 'wool', amount: 1,
-      produce_seconds: 1800, max_ground: 4 });
+      produce_seconds: 1800, max_ground: 8 });
     expect(livestock!.spots.length).toBeGreaterThanOrEqual(livestock!.max_ground);
     expect(rules.economy.blueprints.sheep_pen).toEqual({ item: 'blueprint_sheep_pen', amount: 1, min_sales: 0, min_requests: 15, min_level: 3, coins: 1200 });
     expect(rules.economy.sell_prices.wool).toBe(30);
@@ -1240,25 +1240,25 @@ describe('sheep pen, wool and its unlock (C-182)', () => {
     expect(run(picked, [{ type: 'sell', item: 'wool', count: 1 }])).toMatchObject({ coins: 50 + 30 });
   });
 
-  it('each sheep waits for one wool; at four on the ground no more feeding until one is picked up; the wool survives a JSON round trip', () => {
-    // Three sheep bought at Scott's (SEN-C-600): four as the pen had before.
-    let s = buyAnimals(withPen(), 1, 3);
-    expect(s.buildings[0].animals).toEqual(['sheep', 'sheep', 'sheep', 'sheep']);
-    s.bag.wild_herb = 20;
-    s = run(s, [feed(), feed(), feed(), feed()]);
-    expect(s.drops.map(d => d.animal)).toEqual([0, 1, 2, 3]);
-    expect(new Set(s.drops.map(d => d.spot)).size).toBe(4);
-    expect(s.bag.wild_herb).toBe(8);
-    // SEN-Q-282：地上最多 4 份（含没下的），四只羊都喂过就满了，下好之后也要先捡。
-    expect(tryIt(s, [feed()])).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 4 } });
-    expect(tryIt(s, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 4 } });
+  it('each sheep waits for one wool; at eight on the ground no more feeding until one is picked up; the wool survives a JSON round trip', () => {
+    // Seven sheep bought at Scott's (SEN-C-600): the pen full at 8, as many as the ground holds (Q-957).
+    let s = buyAnimals(withPen(), 1, 7);
+    expect(s.buildings[0].animals).toEqual(Array(8).fill('sheep'));
+    s.bag.wild_herb = 30;
+    s = run(s, Array.from({ length: 8 }, () => feed()));
+    expect(s.drops.map(d => d.animal)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(new Set(s.drops.map(d => d.spot)).size).toBe(8);
+    expect(s.bag.wild_herb).toBe(6);
+    // Q-957（SEN-Q-282 起是 4 份）：地上最多 8 份（含没下的），八只羊都喂过就满了，下好之后也要先捡。
+    expect(tryIt(s, [feed()])).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 8 } });
+    expect(tryIt(s, [feed()], T0 + 3 * LAY)).toEqual({ ok: false, index: 0, code: 'GROUND_FULL', detail: { max: 8 } });
     const reread = withEconomy(JSON.parse(JSON.stringify(s)));
     expect(reread).toEqual(s);
     const one = run(reread, [pick(2)], T0 + LAY);
     expect(one.bag.wool).toBe(1);
     // Every wool is given by now, so no sheep is waiting: the first one eats again.
     const again = run(one, [feed()], T0 + LAY);
-    expect(again.drops.map(d => [d.id, d.animal])).toEqual([[1, 0], [3, 2], [4, 3], [5, 0]]);
+    expect(again.drops.map(d => [d.id, d.animal])).toEqual([[1, 0], [3, 2], [4, 3], [5, 4], [6, 5], [7, 6], [8, 7], [9, 0]]);
     expect(tryIt(again, [feed()], T0 + LAY)).toMatchObject({ ok: false, code: 'GROUND_FULL' });
   });
 

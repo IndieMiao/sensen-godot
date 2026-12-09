@@ -105,7 +105,8 @@ export interface LivestockRule {
  * max 是这栋最多几只（不超过 MAX_ANIMALS，不少于放下时带的只数）；prices[i] 是棚里已有 i + 1 只时买下一只的价，
  * coins 金币加 feed 个 livestock.feed，个数正好 max − 1 项（从 1 只买到 max 只）。animals 是买来的动物的样子，
  * 第 n 只（从第 2 只起）取 animals[(n − 2) % 长度]，不写按 livestock.animals 轮；样子只管外观。
- * 现在的数值是占位，正式数值等所有者批的表（PM 另发拍板）。
+ * 数值按所有者批的 Q-957 表（C-600#26）：鸡 6 只、牛 4 头、羊 8 只，第 2 只起鸡 60–140 金币加 5 根胡萝卜、牛 200–400 金币加 10 根玉米、
+ * 羊 100–280 金币加 6 株野草药；同表把牛棚、羊圈的地上产物上限 max_ground 提到 4、8（和上限一样，多买的动物不会因地上满了喂不进去）。
  */
 export interface AnimalBuyRule {
   max: number;

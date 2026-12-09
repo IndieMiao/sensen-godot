@@ -1,6 +1,6 @@
 /**
  * SEN-C-600（所有者 SEN-C-592#3）：新建的鸡棚、牛棚、羊圈只带 1 只；在 Scott 处花金币和这种动物的饲料买更多（buy_animal），
- * 到上限就拒；老存档部署时删到每栋 1 只（livestock_trim.ts），只跑一次。
+ * 到上限就拒；上限、价格和地上产物上限按所有者批的 Q-957 表（C-600#26）；老存档部署时删到每栋 1 只（livestock_trim.ts），只跑一次。
  */
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -43,25 +43,26 @@ const refused = (state: ParcelFarmState, commands: FarmCommand[], expected: Reco
 };
 
 describe('SEN-C-600 rules: one animal per new pen, the buy rule from the config', () => {
-  it('the coop, barn and sheep pen each come with one animal; caps 6 / 4 / 8 with a price per animal (placeholders)', () => {
+  it('the coop, barn and sheep pen each come with one animal; caps, prices and the ground cap are the owner\'s Q-957 table', () => {
     expect(rules.buildings.coop.livestock!.animals).toEqual(['hen_white']);
     expect(rules.buildings.barn.livestock!.animals).toEqual(['cow']);
     expect(rules.buildings.sheep_pen.livestock!.animals).toEqual(['sheep']);
-    for (const [type, max] of [['coop', 6], ['barn', 4], ['sheep_pen', 8]] as const) {
-      const buy = rules.buildings[type].livestock!.buy!;
-      expect(buy.max).toBe(max);
-      expect(buy.max).toBeLessThanOrEqual(MAX_ANIMALS);
-      expect(buy.prices).toHaveLength(max - 1);
-      // Each one dearer than the one before (SEN-C-592#2 question 4).
-      for (let i = 1; i < buy.prices.length; i++) {
-        expect(buy.prices[i].coins).toBeGreaterThan(buy.prices[i - 1].coins);
-        expect(buy.prices[i].feed).toBeGreaterThanOrEqual(buy.prices[i - 1].feed);
-      }
+    // Q-957 (C-600#26): from the 2nd animal on, coins each plus the animal's own feed (SEN-C-592#2 question 3).
+    const table = {
+      coop: { max: 6, coins: [60, 80, 100, 120, 140], feed: 5, item: 'crop_carrot', ground: 6 },
+      barn: { max: 4, coins: [200, 300, 400], feed: 10, item: 'crop_corn', ground: 4 },
+      sheep_pen: { max: 8, coins: [100, 130, 160, 190, 220, 250, 280], feed: 6, item: 'wild_herb', ground: 8 },
+    } as const;
+    for (const [type, want] of Object.entries(table)) {
+      const l = rules.buildings[type].livestock!;
+      expect(l.buy!.max).toBe(want.max);
+      expect(l.buy!.max).toBeLessThanOrEqual(MAX_ANIMALS);
+      expect(l.buy!.prices).toEqual(want.coins.map(coins => ({ coins, feed: want.feed })));
+      expect(l.feed).toBe(want.item);
+      // The ground holds as many as the pen (Q-957), with a spot for each.
+      expect(l.max_ground).toBe(want.ground);
+      expect(l.spots.length).toBeGreaterThanOrEqual(want.ground);
     }
-    // The feed is the animal's own (SEN-C-592#2 question 3).
-    expect(rules.buildings.coop.livestock!.feed).toBe('crop_carrot');
-    expect(rules.buildings.barn.livestock!.feed).toBe('crop_corn');
-    expect(rules.buildings.sheep_pen.livestock!.feed).toBe('wild_herb');
   });
 
   it('the bought hens alternate brown and white; cows and sheep look like the first', () => {

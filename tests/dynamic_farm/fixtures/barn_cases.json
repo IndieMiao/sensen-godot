@@ -1947,7 +1947,7 @@
    }
   },
   {
-   "name": "both cows fed: two on the ground, no third feeding",
+   "name": "both cows fed: each waits for its milk, no third feeding (SEN-C-600: the ground holds 4)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2033,9 +2033,9 @@
    "expect": {
     "ok": false,
     "index": 0,
-    "code": "GROUND_FULL",
+    "code": "ANIMALS_FED",
     "detail": {
-     "max": 2
+     "next_at": 1795407300000
     }
    }
   },
@@ -2181,7 +2181,7 @@
    }
   },
   {
-   "name": "two given on the ground: pick them up first",
+   "name": "four given on the ground: pick them up first (SEN-C-600: four cows, the ground holds 4)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2196,6 +2196,8 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
+       "cow",
+       "cow",
        "cow",
        "cow"
       ],
@@ -2250,6 +2252,24 @@
       "animal": 1,
       "spot": 5,
       "ready_at": 1795407300000
+     },
+     {
+      "id": 3,
+      "item": "milk",
+      "amount": 1,
+      "building": 1,
+      "animal": 2,
+      "spot": 0,
+      "ready_at": 1795407300000
+     },
+     {
+      "id": 4,
+      "item": "milk",
+      "amount": 1,
+      "building": 1,
+      "animal": 3,
+      "spot": 2,
+      "ready_at": 1795407300000
      }
     ],
     "drop_seq": 4,
@@ -2269,7 +2289,7 @@
     "index": 0,
     "code": "GROUND_FULL",
     "detail": {
-     "max": 2
+     "max": 4
     }
    }
   },
