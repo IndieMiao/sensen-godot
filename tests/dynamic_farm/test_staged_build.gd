@@ -147,10 +147,25 @@ func _run() -> void:
 	root.add_child(own)
 	var without_ui := 0
 	var own_frames := 0
+	# C-632: the pail's specks under the camera (checked as first seen) and the frames all of them were shown.
+	var warm: Node3D = null
+	var warm_seen := false
+	var warm_shown := 0
 	while own.loading() and own_frames < 3000:
 		if own._farming != null and own._farming.store != null and own._farming._ui == null: without_ui += 1
+		var found: Node3D = own._camera.get_node_or_null("PailWarm") if own._camera != null else null
+		if found != null and not warm_seen:
+			warm = found
+			warm_seen = true
+			_test_pail_warm(warm)
+		if found != null and found.get_children().all(func(speck): return speck.visible): warm_shown += 1
 		await process_frame
 		own_frames += 1
+	_check(warm_seen, "C-632: one's own farm draws the pail's specks while it loads")
+	_check(warm_shown >= 1, "C-632: all of them are shown while it loads (%d frames)" % warm_shown)
+	for _i in 5: await process_frame
+	_check(not is_instance_valid(warm) and own._camera.get_node_or_null("PailWarm") == null,
+		"C-632: the pail's specks go once drawn")
 	_check(store.enters == 1 and store.first_frame >= 0 and store.first_frame < up_frame[0],
 		"its save is asked for once, before it is up (%d enters, frame %d, up %d)" % [store.enters, store.first_frame, up_frame[0]])
 	_check(own._ready_sent and not own._failed and own._farming.loaded(), "one's own farm comes up with its save read")
@@ -396,6 +411,30 @@ func _test_slow_frames(raw: Dictionary, whole: Node3D, shown: Callable) -> void:
 		"C-301: frames slow, laid out ahead, the same parcel comes up")
 	taker.queue_free()
 	await process_frame
+
+## C-632: one's own farm, staged, draws the pail gesture's every mesh while it loads, unseen: a speck of each, as the
+## gesture draws it (its mesh, materials and shadow), in front of the camera, placed hidden and shown a look a frame.
+func _test_pail_warm(warm: Node3D) -> void:
+	_check(warm.position == load("res://modules/dynamic_farm/pail_warm.gd").AT and warm.position.z < 0.0,
+		"C-632: in front of the camera (%s)" % str(warm.position))
+	var first: Array = warm.get_children().map(func(speck): return speck.visible)
+	_check(not first.is_empty() and first.all(func(visible): return not visible), "C-632: they come in hidden (%s)" % str(first))
+	var gesture: Node = _farm.PAIL_GESTURE.instantiate()
+	var pieces: Array = gesture.find_children("*", "MeshInstance3D", true, false)
+	var specks: Array = warm.get_children()
+	var same := pieces.size() == specks.size() and pieces.size() == 4
+	for i in mini(pieces.size(), specks.size()):
+		var piece: MeshInstance3D = pieces[i]
+		var speck: MeshInstance3D = specks[i]
+		same = same and speck.mesh == piece.mesh and speck.cast_shadow == piece.cast_shadow \
+			and speck.global_basis.get_scale().length() < 0.001
+		for s in piece.mesh.get_surface_count():
+			var a := piece.get_active_material(s)
+			var b := speck.get_active_material(s)
+			# the pour's material is the scene's own (local to it): the same shader
+			same = same and (a == b or a is ShaderMaterial and b is ShaderMaterial and a.shader == b.shader)
+	_check(same, "C-632: a speck of each of the gesture's meshes (the pail's two, its water, the pour), drawn as it")
+	gesture.free()
 
 ## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
 ## new ones; a piece hidden of itself is left hidden.

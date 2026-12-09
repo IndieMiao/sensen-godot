@@ -111,6 +111,8 @@ const PULL_ROUTE_MAX_M := 3.0
 ## Skeleton3D) and its actions, added to the rig's AnimationPlayer as the `pail` library. Fill draws at the well,
 ## Water pours on one cell; the pail shows only while one of them plays.
 const PAIL_GESTURE = preload("res://assets/dynamic_farm/watering/bucket_gesture.tscn")
+## C-632: the pail's looks drawn unseen while one's own parcel loads (the first Fill and Water stood still otherwise).
+const PailWarm = preload("res://modules/dynamic_farm/pail_warm.gd")
 const PAIL_ACTIONS = preload("res://assets/dynamic_farm/watering/bucket_actions.tres")
 const PAIL_LIBRARY := &"pail"
 ## Labour verbs played with the pail -> their action in PAIL_ACTIONS.
@@ -385,6 +387,8 @@ func _ready() -> void:
 			if bool(ProjectSettings.get_setting(LOCAL_SAVE_SETTING, false)): store = LocalFarmStore.new(_data.block_id)
 			else: store = RemoteFarmStore.new(net.client if net != null else null, _data.block_id, _data.dataset_version)
 		_paths = FarmPath.new(_walk)
+		# C-632: the pail's looks drawn with the player, unseen in front of the camera (no labour on another's farm).
+		if not visiting(): _place(PailWarm.make(PAIL_GESTURE), _camera)
 		# The player's first draw, then the farm's own set-up (its models read on a first entry) in a frame each.
 		await _next_stage()
 		if _failed: return
@@ -506,9 +510,9 @@ func _next_stage() -> void:
 ## stage a few a frame (_show_placed). The first draw of a material is the costly one: while the pipeline cache has
 ## not got it yet (an install's first entry), 0.15–0.35 s of a tablet's main thread for each, so a frame brings in at
 ## most one new one. Else (C-301: also while the host's frames are slow) shown at once. Parts hidden of themselves stay
-## hidden.
-func _place(node: Node3D) -> void:
-	add_child(node)
+## hidden. Under `parent` when given (C-632: the camera), else this scene.
+func _place(node: Node3D, parent: Node = null) -> void:
+	(parent if parent != null else self).add_child(node)
 	if not _staged() or _frames_slow(): return
 	for part in node.get_children():
 		if part is Node3D and part.visible:
