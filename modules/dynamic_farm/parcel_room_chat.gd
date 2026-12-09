@@ -36,6 +36,13 @@ extends Control
 ## is PILL_GAP over the pill (4A); the chat's toasts in the drawer widen to keep their sentence on one line (`Slow down ·
 ## try again in 4s` on a 360 wide phone); while the drawer covers the bar, the bar's lines wait to be rebuilt till it
 ## closes.
+## C-577 (C-572's V-2050 / V-2027 suggestions; docs/plans/C-577.md): bubbles pushed down under the top bar (their speakers'
+## name tags up there) stand one under another in the order they came, BUBBLE_GAP apart and clear of the bubbles over
+## other heads, each line whole; no bubble (its tail included) comes down onto the chat bar's row (the pill, the bait chip
+## beside it and the quick bar's place under it) nor, over the bar, onto its shown lines.
+## C-579 (C-577's V-2079 / V-2078 / V-2077; docs/plans/C-579.md): bubbles lifted up to that floor (their speakers low on
+## the screen) stand one over another the same way, BUBBLE_GAP apart, the newest line's on the floor; a bubble the stacking
+## moves (up or down) has no tail.
 ## SEN-C-581 (C-525's follow-ups; SEN-C-568's known gap):
 ## - Muted mid-session, the pill locks at once (and unlocks when let off early): the server's `chat_mute` on this room
 ##   (P0Online.chat_muted, a mute placed by reports or by the ops command), and this sign-in's mute shared with the chat
@@ -87,6 +94,8 @@ const KEEP := 100
 const MAX_CHARS := 200
 const SEND_WAIT_S := 10.0
 const BUBBLE_S := 4.0
+## Between two bubbles stacked under the top bar, and from a bubble's tail tip to the chat bar (C-577).
+const BUBBLE_GAP := 4.0
 const SELF_COLOR := Color("C9E59A")
 ## A name takes at most this share of a line (a longer one is cut with …).
 const NAME_SHARE := 0.7
@@ -665,6 +674,10 @@ func bubble(peer: int) -> Control:
 
 func _step_bubbles(dt: float) -> void:
 	var room := bubble_bounds()
+	var lines_zone := bar_lines_zone()
+	var taken: Array[Rect2] = []
+	var pushed: Array = []
+	var lifted: Array = []
 	for b in bubbles.get_children():
 		if b.is_queued_for_deletion(): continue
 		var peer := int(b.get_meta(&"peer", -1))
@@ -675,14 +688,85 @@ func _step_bubbles(dt: float) -> void:
 		if b.left <= 0.0:
 			b.leave()
 			continue
-		b.place(_tip(peer), room)
+		b.place(_tip(peer), room, lines_zone)
+		if not b.visible: continue
+		if b.pushed: pushed.append(b)
+		elif b.lifted: lifted.append(b)
+		else: taken.append(b.get_rect())
+	# C-577: the ones pushed under the top bar, in the order they came (a new line's bubble is the last child), each in
+	# the first place down from there clear of those already standing
+	for b in pushed:
+		_stack(b, taken, room, lines_zone)
+		taken.append(b.get_rect())
+	# C-579: the ones lifted up to the floor, newest first (it keeps the floor), each in the first place up from there
+	# clear of those already standing
+	for i in range(lifted.size() - 1, -1, -1):
+		_stack_up(lifted[i], taken, room)
+		taken.append(lifted[i].get_rect())
+
+## `b` (pushed down under the top bar) moved down till it is BUBBLE_GAP clear of every rect in `taken`; no further down
+## than its floor (room's bottom; the lines' top over the bar): with no room left there it stays on the floor.
+func _stack(b: Control, taken: Array[Rect2], room: Rect2, lines_zone: Rect2) -> void:
+	var at := b.position
+	var moved := true
+	var guard := taken.size() + 1
+	while moved and guard > 0:
+		moved = false
+		guard -= 1
+		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		for r in taken:
+			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.end.y + BUBBLE_GAP > at.y:
+				at.y = r.end.y + BUBBLE_GAP
+				moved = true
+				break
+	var floor_y: float = b.floor_in(room, lines_zone) - b.size.y
+	_moved_to(b, Vector2(at.x, minf(at.y, maxf(room.position.y, floor_y))).round())
+
+## `b` (lifted up to its floor, C-579) moved up till it is BUBBLE_GAP clear of every rect in `taken`; no further up than
+## room's top: with no room left there it stays at the top.
+func _stack_up(b: Control, taken: Array[Rect2], room: Rect2) -> void:
+	var at := b.position
+	var moved := true
+	var guard := taken.size() + 1
+	while moved and guard > 0:
+		moved = false
+		guard -= 1
+		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		for r in taken:
+			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.position.y - BUBBLE_GAP < at.y + b.size.y:
+				at.y = r.position.y - BUBBLE_GAP - b.size.y
+				moved = true
+				break
+	_moved_to(b, Vector2(at.x, maxf(at.y, room.position.y)).round())
+
+## `b` at `at`; moved off where place() put it, its tail would point at nothing there: none (C-577's V-2077).
+func _moved_to(b: Control, at: Vector2) -> void:
+	if at.is_equal_approx(b.position): return
+	b.position = at
+	b.tail_x = -1.0
 
 ## Where a bubble may stand (C-572, V-1988 S1): under the top bar (top_limit, the drawer's and the room toasts' top),
-## SIZE_SCREEN_EDGE in from the sides, over the system's bottom inset.
+## SIZE_SCREEN_EDGE in from the sides; C-577 (V-2027 3): its tail tip BUBBLE_GAP over the chat bar's row (the pill's top
+## where the bar stands, hidden or not: the bait chip beside it, the quick bar's place under it), so it never sits on it.
 func bubble_bounds() -> Rect2:
 	var view := size if size.y > 0.0 else get_viewport_rect().size
 	var edge := float(UiTokens.SIZE_SCREEN_EDGE)
-	return Rect2(edge, top_limit, maxf(0.0, view.x - edge * 2.0), maxf(0.0, view.y - safe_bottom - top_limit))
+	var bottom := bar_row_top(view) - Bubble.TAIL - BUBBLE_GAP
+	return Rect2(edge, top_limit, maxf(0.0, view.x - edge * 2.0), maxf(0.0, bottom - top_limit))
+
+## The pill's top in this layer (where _place_bar puts it).
+func bar_row_top(view := Vector2.ZERO) -> float:
+	if view == Vector2.ZERO: view = size if size.y > 0.0 else get_viewport_rect().size
+	return view.y - safe_bottom - float(UiTokens.SIZE_QUICK_BAR_BOTTOM + UiTokens.SIZE_QUICK_BAR_H) - OVER_QUICK_BAR - PILL_H
+
+## The bar's shown lines (C-577), the bar's width from their top to the pill, made for Bubble.place: a bubble over it in
+## width keeps its tail tip BUBBLE_GAP over it. Empty while the bar is hidden or its lines faded out.
+func bar_lines_zone() -> Rect2:
+	if not bar.visible or bar_lines.get_child_count() == 0 or (not _faded_in and bar_lines.modulate.a <= 0.0): return Rect2()
+	var top := bar.position.y + bar_lines.position.y
+	var bottom := bar.position.y + pill.position.y
+	if bottom - top <= 0.0: return Rect2()
+	return Rect2(LEFT, top - Bubble.TAIL - BUBBLE_GAP, BAR_W, bottom - top + Bubble.TAIL + BUBBLE_GAP)
 
 ## Where a bubble's tail points: over the name tag (another) or the head (the player), over an emote bubble showing there.
 func _tip(peer: int) -> Vector2:
@@ -698,7 +782,8 @@ func _tip(peer: int) -> Vector2:
 
 ## A line over a head: white, radius 12, 12 Bold, at most BUBBLE_W wide in two lines (then …), a tail 6 down, e1.
 ## C-572: kept inside place()'s bounds; moved aside, its tail still under the speaker (clear of the rounded corners);
-## pushed down past the speaker (a head under the top bar), no tail. A line that wraps shows both its lines: Godot's
+## pushed down past the speaker (a head under the top bar), no tail (C-577: `pushed`, stacked by the layer; C-579:
+## `lifted` up to the floor, stacked up by the layer; moved by the stacking, no tail). A line that wraps shows both its lines: Godot's
 ## Label counts one line_spacing (-1 in C12B) fewer in its minimum height than it needs to show two lines, so the
 ## second was left blank and the first cut with … (C-530's pictures).
 class Bubble extends PanelContainer:
@@ -710,6 +795,11 @@ class Bubble extends PanelContainer:
 	var label: Label
 	## The tail's middle from the bubble's left edge (-1: none).
 	var tail_x := -1.0
+	## Pushed down under the top bar (its speaker's head up there) at the last place().
+	var pushed := false
+	## Lifted up to its floor (its speaker low on the screen, by the chat bar) at the last place() (C-579).
+	var lifted := false
+	var _drawn_tail := -1.0   # tail_x as last drawn
 	var _wraps := false   # wider than one line: two lines' height once in the tree
 
 	func _init(text: String) -> void:
@@ -741,7 +831,12 @@ class Bubble extends PanelContainer:
 		var t := create_tween()
 		t.tween_property(self, ^"modulate:a", 1.0, UiKit.secs(FADE_IN_MS))
 
+	## tail_x as it stands once the layer has placed (and maybe stacked) it this frame (the layer's _process runs first).
+	func _process(_dt: float) -> void:
+		if not is_equal_approx(tail_x, _drawn_tail): queue_redraw()
+
 	func _draw() -> void:
+		_drawn_tail = tail_x
 		if tail_x < 0.0: return
 		var mid := tail_x
 		draw_colored_polygon(PackedVector2Array([Vector2(mid - TAIL, size.y - 1.0), Vector2(mid + TAIL, size.y - 1.0), Vector2(mid, size.y + TAIL)]),
@@ -754,9 +849,19 @@ class Bubble extends PanelContainer:
 		t.tween_property(self, ^"modulate:a", 0.0, UiKit.secs(FADE_OUT_MS))
 		t.tween_callback(queue_free)
 
-	## Its tail's tip at `tip` (INF: hidden), the bubble kept whole inside `bounds` (an empty one: anywhere).
-	func place(tip: Vector2, bounds := Rect2()) -> void:
+	## Its foot's lowest line in `bounds`: the bounds' bottom, or over `keep_off` when it stands over it in width.
+	func floor_in(bounds: Rect2, keep_off := Rect2()) -> float:
+		var y := bounds.end.y
+		if keep_off.has_area() and position.x < keep_off.end.x and position.x + size.x > keep_off.position.x:
+			y = minf(y, keep_off.position.y)
+		return y
+
+	## Its tail's tip at `tip` (INF: hidden), the bubble kept whole inside `bounds` (an empty one: anywhere) and, where
+	## it stands over `keep_off` in width, above it (C-577).
+	func place(tip: Vector2, bounds := Rect2(), keep_off := Rect2()) -> void:
 		visible = tip.is_finite()
+		pushed = false
+		lifted = false
 		if not visible: return
 		if _wraps and label.custom_minimum_size.y <= 0.0:
 			var f := label.get_theme_font(&"font")
@@ -765,12 +870,13 @@ class Bubble extends PanelContainer:
 		reset_size()
 		var at := Vector2(tip.x - size.x * 0.5, tip.y - TAIL - size.y)
 		if bounds.has_area():
+			pushed = at.y < bounds.position.y
 			at.x = clampf(at.x, bounds.position.x, maxf(bounds.position.x, bounds.end.x - size.x))
-			at.y = clampf(at.y, bounds.position.y, maxf(bounds.position.y, bounds.end.y - size.y))
+			position.x = roundf(at.x)
+			var lowest := maxf(bounds.position.y, floor_in(bounds, keep_off) - size.y)
+			lifted = not pushed and at.y > lowest
+			at.y = clampf(at.y, bounds.position.y, lowest)
 		position = at.round()
-		var tail := -1.0
+		tail_x = -1.0
 		if tip.y >= position.y + size.y:   # the speaker under it: the tail points down at them
-			tail = clampf(tip.x - position.x, RADIUS + TAIL, maxf(RADIUS + TAIL, size.x - RADIUS - TAIL))
-		if not is_equal_approx(tail, tail_x):
-			tail_x = tail
-			queue_redraw()
+			tail_x = clampf(tip.x - position.x, RADIUS + TAIL, maxf(RADIUS + TAIL, size.x - RADIUS - TAIL))
