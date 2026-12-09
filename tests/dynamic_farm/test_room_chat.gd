@@ -36,9 +36,14 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ## C-579 (C-577's V-2079 / V-2078 / V-2077): bubbles lifted up to that floor (heads low on the screen) stand one over
 ##   another, 4 apart, the newest on the floor, each line whole (a new line from one of them goes to the floor); a bubble
 ##   the stacking moves (up, or down from just under the top bar where it still had a tail) has no tail.
+## C-588 (C-579's V-2090 / V-2094): bubbles over heads in the open stand clear of one another in the order they came, 4
+##   apart: the newest where place() put it with its tail, the earlier ones up from it, no tail once moved (a new line from
+##   one of them takes its place again); bubbles not over one another stay put with their tails; one with no room up
+##   there goes down under the newer one instead.
 ## SEN-C-581: a Block from the private chat (peer -1, the handle) takes that person's bubble, not the player's own; the
 ##   server's `chat_mute` locks the pill mid-session and unlocks it (until 0), told to the friends service; the mute told
 ##   by the chat page (the service's `muted`) locks the pill at once, its words as ever.
+## SEN-C-590: a join with `muted_until` 0 (lifted while away) lets the friends service off too; one without it keeps it.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -237,8 +242,8 @@ func _stack_checks() -> void:
 	for i in all.size():
 		for j in range(i + 1, all.size()):
 			if (all[i] as Rect2).intersects(all[j]): clear = false
-	_check(clear and is_equal_approx(rects[2].position.y, low.get_rect().end.y + 4.0),
-		"none over another, the third clear of the bubble over the lower head (%s)" % [all])
+	_check(clear and is_equal_approx(rects[2].position.y, low.get_rect().end.y + 6.0 + 4.0),
+		"none over another, the third 4 under the tail tip of the bubble over the lower head (%s)" % [all])
 	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
 		"each line whole (the two-line one: %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
 	chat.show_bubble(2, "found some")
@@ -316,6 +321,131 @@ func _lift_checks() -> void:
 		"pushed by less than its tail and moved down by the stacking: no tail (%s, tail %s)" % [nudged.get_rect(), nudged.tail_x])
 	chat.free()
 	o.free()
+	await _over_checks()
+
+## C-588 (C-579's V-2090 / V-2094): three name tags close together in the open speak at once: their bubbles stand one over
+## another, the newest where place() put it with its tail, the earlier ones up from it in turn, 4 apart, each whole, none
+## over another, no tail once moved; one of them speaking again takes the place over their head; bubbles over heads apart
+## from them stay put with their tails; under the top bar with no room up, an earlier one goes down under the newer one.
+func _over_checks() -> void:
+	var chat: Control = Chat.new()
+	chat.theme = UiKit.theme()
+	root.add_child(chat)
+	chat.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	chat.size = Vector2(360, 780)
+	chat.top_limit = 92.0
+	var o := P0Online.new()
+	for peer in [2, 3, 4, 5, 6, 7, 8]: o.members[peer] = {"id": peer}
+	chat.online = o
+	var tags := TagsStub.new()
+	chat.add_child(tags)
+	chat.tags = tags
+	tags.put(2, Vector2(170, 400))
+	tags.put(3, Vector2(190, 412))
+	tags.put(4, Vector2(210, 405))
+	tags.put(5, Vector2(70, 600))
+	tags.put(6, Vector2(290, 600))
+	chat.show_bubble(2, "anyone selling bait?")
+	chat.show_bubble(3, "the water looks calm today, good for trout and carp")
+	chat.show_bubble(4, "nice catch")
+	chat.show_bubble(5, "hey")
+	chat.show_bubble(6, "over here")
+	await _frames(3)
+	var bs: Array = [chat.bubble(2), chat.bubble(3), chat.bubble(4)]
+	var rects: Array = bs.map(func(b: Control) -> Rect2: return b.get_rect())
+	_check(bs.all(func(b: Control) -> bool: return b.visible and not b.pushed and not b.lifted),
+		"three name tags close together in the open: their bubbles neither pushed nor lifted")
+	_check(is_equal_approx(rects[2].end.y + 6.0, 405.0 - 6.0) and absf(rects[2].get_center().x - 210.0) <= 0.5 and bs[2].tail_x >= 0.0,
+		"the newest where place() put it, over its speaker, with its tail (%s, tail %s)" % [rects[2], bs[2].tail_x])
+	_check(is_equal_approx(rects[1].end.y + 4.0, rects[2].position.y) and is_equal_approx(rects[0].end.y + 4.0, rects[1].position.y),
+		"the earlier ones up from it in turn, 4 apart: %s" % [rects])
+	var all: Array = rects + [chat.bubble(5).get_rect(), chat.bubble(6).get_rect()]
+	var clear := true
+	for i in all.size():
+		for j in range(i + 1, all.size()):
+			if (all[i] as Rect2).intersects(all[j]): clear = false
+	_check(clear and bs[1].tail_x < 0.0 and bs[0].tail_x < 0.0 and _tails_clear(bs + [chat.bubble(5), chat.bubble(6)]),
+		"none over another, 4 clear with the tails; the two moved up have no tail (%s / %s)" % [bs[0].tail_x, bs[1].tail_x])
+	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs[0].label.get_visible_line_count() == 1
+		and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
+		"each line whole (the long one %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
+	var apart: Array = [chat.bubble(5), chat.bubble(6)]
+	_check(apart.all(func(b: Control) -> bool: return is_equal_approx(b.get_rect().end.y + 6.0, 600.0 - 6.0) and b.tail_x >= 0.0),
+		"bubbles over heads apart from the others stay put with their tails (%s / %s)" % [apart[0].get_rect(), apart[1].get_rect()])
+	chat.show_bubble(2, "back")
+	await _frames(2)
+	var again: Control = chat.bubble(2)
+	_check(is_equal_approx(again.get_rect().end.y + 6.0, 400.0 - 6.0) and again.tail_x >= 0.0
+		and chat.bubble(4).get_rect().end.y + 4.0 <= again.position.y + 0.5 and chat.bubble(3).get_rect().end.y + 4.0 <= chat.bubble(4).position.y + 0.5
+		and chat.bubble(4).tail_x < 0.0,
+		"one of them again: their new bubble over their head with its tail, the others up (%s / %s / %s)" % [chat.bubble(3).get_rect(), chat.bubble(4).get_rect(), again.get_rect()])
+	# no room up under the top bar: the earlier one goes down under the newer one
+	tags.put(7, Vector2(180, 134))
+	chat.show_bubble(7, "hello")
+	await _frames(2)
+	var h: float = chat.bubble(7).size.y
+	var top7 := 134.0 - 12.0 - h
+	tags.put(8, Vector2(185, 142))
+	chat.show_bubble(8, "hi")
+	await _frames(2)
+	var early: Control = chat.bubble(7)
+	var late: Control = chat.bubble(8)
+	_check(top7 >= 92.0 and not early.pushed and not late.pushed and is_equal_approx(late.get_rect().end.y + 6.0, 142.0 - 6.0) and late.tail_x >= 0.0
+		and is_equal_approx(early.position.y, late.get_rect().end.y + 6.0 + 4.0) and early.tail_x < 0.0,
+		"no room up under the top bar: the newer one in place with its tail, the earlier one down under it, 4 under the tail's tip, no tail (%s / %s)" % [early.get_rect(), late.get_rect()])
+	chat.free()
+	o.free()
+	await _tail_checks()
+
+## C-588 V-2120 (V-2118, attachment-6153): the newest bubble in place with its tail, an earlier one standing just under it,
+## its rect 5 below the newest's (clear of the rect, not of the 6 high tail): the earlier one goes up over the newest, no
+## tail; every tail's tip at least 4 over any bubble under it.
+func _tail_checks() -> void:
+	var chat: Control = Chat.new()
+	chat.theme = UiKit.theme()
+	root.add_child(chat)
+	chat.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	chat.size = Vector2(360, 780)
+	chat.top_limit = 92.0
+	var o := P0Online.new()
+	for peer in [2, 3, 4]: o.members[peer] = {"id": peer}
+	chat.online = o
+	var tags := TagsStub.new()
+	chat.add_child(tags)
+	chat.tags = tags
+	tags.put(2, Vector2(180, 600))
+	chat.show_bubble(2, "see you at the square later")
+	await _frames(2)
+	var h: float = chat.bubble(2).size.y
+	# the newest's foot at 300 - 12 = 288, its tail's tip at 294; the earlier one's top at 288 + 5 = 293
+	tags.put(2, Vector2(175, 288.0 + 5.0 + 12.0 + h))
+	tags.put(3, Vector2(185, 300))
+	chat.show_bubble(3, "hi everyone! anyone fishing at the pier today?")
+	await _frames(3)
+	var early: Control = chat.bubble(2)
+	var late: Control = chat.bubble(3)
+	_check(late.tail_x >= 0.0 and is_equal_approx(late.get_rect().end.y, 288.0) and early.tail_x < 0.0
+		and is_equal_approx(early.get_rect().end.y + 4.0, late.position.y),
+		"rects 5 apart but the newest's tail over the earlier one: the earlier one goes up over the newest, no tail (%s / %s)" % [early.get_rect(), late.get_rect()])
+	tags.put(4, Vector2(190, 288.0 + 6.0 + 4.0 + 12.0 + h))
+	chat.show_bubble(4, "ok")
+	await _frames(2)
+	_check(_tails_clear([chat.bubble(2), chat.bubble(3), chat.bubble(4)]),
+		"every bubble 4 clear of the others, their tails to the tip included (%s / %s / %s)" % [chat.bubble(2).get_rect(), chat.bubble(3).get_rect(), chat.bubble(4).get_rect()])
+	chat.free()
+	o.free()
+
+## No two of `bs` (their tails to the tip included) closer than 4.
+func _tails_clear(bs: Array) -> bool:
+	var rs: Array = []
+	for b in bs:
+		var r: Rect2 = (b as Control).get_rect()
+		if b.tail_x >= 0.0: r.size.y += Chat.Bubble.TAIL
+		rs.append(r.grow(2.0))
+	for i in rs.size():
+		for j in range(i + 1, rs.size()):
+			if (rs[i] as Rect2).intersects(rs[j]): return false
+	return true
 
 ## The safety API: messages go with a report; offensive_message refused as SCHEMA goes again as harassment.
 func _api_checks() -> void:
@@ -819,3 +949,13 @@ func _follow_ups(pier: Node3D, room: RoomStub) -> void:
 	friends.note_muted(0)
 	await _frames(2)
 	_check(not chat.muted(), "let off there: unlocked here")
+	# SEN-C-590: let off while away (V-2087): a join whose look-up failed (no muted_until) leaves the shared mute; one that
+	# found none (muted_until 0) lets the chat page off too
+	friends.note_muted(until)
+	_join(pier, room, 1, true, true)
+	await _frames(2)
+	_check(not chat.muted() and friends.muted_until == until, "a join without muted_until (the look-up failed): the shared mute kept")
+	_join(pier, room, 1, true, true, {"muted_until": 0})
+	await _frames(2)
+	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and friends.muted_until == 0,
+		"a join with muted_until 0 (lifted while away): the shared mute let off too")

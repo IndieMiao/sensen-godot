@@ -552,6 +552,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       (player, until) => { hub.chatMute(player, until); social?.tell(player, { t: 'chat_mute', until }); }, line => app.log.warn(line),
       deps.chat?.watchMs);
     parcelSafety.muted = (player, until) => muteWatch.muted(player, until);
+    // SEN-C-590: and what the clients were told elsewhere (MUTED, joined, the social hello), so lifting it is told too
+    parcelChat.onTold = (player, until) => muteWatch.noted(player, until);
     app.addHook('onClose', async () => muteWatch.close());
     registerParcelSafety(app, parcelSafety, accountAuth);
     if (parcelFriends) registerParcelFriends(app, parcelFriends, accountAuth);

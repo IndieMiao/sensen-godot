@@ -567,7 +567,7 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     expect(old.closed?.reason).toBe('SCHEMA');
   });
 
-  it('SEN-C-568：被禁言的人进开着频道的房间，joined 带禁言到期时间；没禁言、没写 chat、房间没开频道都不带，解除后再进也不带', async () => {
+  it('SEN-C-568：被禁言的人进开着频道的房间，joined 带禁言到期时间；没写 chat、房间没开频道都不带；没禁言、解除后再进带 0（SEN-C-590）', async () => {
     const mutes = new MemoryChatMuteStore();
     const { port } = await stubServer({ rooms: config.rooms.map(r => r.id === POST ? { ...r, chat: false } : r) }, undefined, undefined, guard(mutes));
     const m = await connect(port, 'tok-m'), b = await connect(port, 'tok-b');
@@ -577,7 +577,7 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     expect(jm).toMatchObject({ t: 'joined', chat: true, muted_until: mutedUntil });
     const jb = await join(b, PIER, { chat: 1 });
     expect(jb.chat).toBe(true);
-    expect(jb).not.toHaveProperty('muted_until');
+    expect(jb.muted_until).toBe(0);   // SEN-C-590：查过、没禁言，说 0（断线期间解除的客户端也清掉）
     // 服务端照样拒绝发言
     send(m, { t: 'say', epoch: jm.epoch, text: 'hi' });
     expect(await until(() => m.json.find(x => x.t === 'say_result'))).toEqual({ t: 'say_result', ok: false, code: 'MUTED', until: mutedUntil });
@@ -593,7 +593,7 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     await mutes.unmute('player-m', Date.now());
     const again = await join(m, PIER);
     expect(again.chat).toBe(true);
-    expect(again).not.toHaveProperty('muted_until');
+    expect(again.muted_until).toBe(0);
   });
 
   it('SEN-C-568：查禁言出错时照常进房（不带到期时间）；查的时候又发了 leave 或 join，以后发的为准', async () => {
@@ -831,9 +831,9 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect([b, c, d].flatMap(x => x.json.filter(e => e.t === 'chat_mute'))).toEqual([]);
     await new Promise(r => setTimeout(r, 250));
     expect(said(b)).toHaveLength(3);
-    // SEN-C-568：再进房，joined 就带着这次禁言的到期时间；别人的不带
+    // SEN-C-568：再进房，joined 就带着这次禁言的到期时间；别人的带 0（SEN-C-590）
     expect(await join(m, PIER, { chat: 1 })).toMatchObject({ chat: true, muted_until: muted.until });
-    expect(await join(b, PIER, { chat: 1 })).not.toHaveProperty('muted_until');
+    expect(await join(b, PIER, { chat: 1 })).toMatchObject({ chat: true, muted_until: 0 });
   });
 
   it('房间公共频道没同意聊天条款（SEN-C-557）：回 TERMS_REQUIRED，同层收不到，举报也取不到这句；同意以后照常发', async () => {

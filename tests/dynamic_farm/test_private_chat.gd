@@ -558,6 +558,15 @@ func the_chat(f: Node) -> void:
 	await frames()
 	verify(page.muted_until == 0 and f.muted_until == 0 and page.field.visible and not page.strip.visible,
 		"let off early (the server's chat_mute, until 0): the field back at once (SEN-C-581)")
+	# SEN-C-590 (V-2087): muted with no end, let off while the connection was down: the hello's chat_mute 0 lets it off
+	f.note_muted(-1)
+	await frames()
+	verify(page.muted_until == -1 and page.strip.visible and not page.field.visible, "muted with no end told to the service: the strip here too")
+	f.social.receive(JSON.stringify({"t": "hello", "protocol": 1}))
+	f.social.receive(JSON.stringify({"t": "chat_mute", "until": 0}))
+	await frames()
+	verify(page.muted_until == 0 and f.muted_until == 0 and page.field.visible and not page.strip.visible,
+		"reconnected after being let off: the hello's chat_mute 0, the field back (SEN-C-590)")
 	# the keyboard
 	page.keyboard = func() -> float: return 300.0
 	page.field.grab_focus()
