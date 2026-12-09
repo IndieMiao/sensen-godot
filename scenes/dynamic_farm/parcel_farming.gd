@@ -2337,8 +2337,10 @@ func _place_bar() -> void:
 ## The guide's card (the dark glass guide bar), or null before build_ui: what the visit notice stays under (C-402).
 func guide_card() -> Control: return _tip
 
-## SEN-C-542: the scene moved `tip_top` or changed `tip_yield`; the guide's card follows.
-func place_tip() -> void: _refresh_tip()
+## SEN-C-542: the scene moved `tip_top` or changed `tip_yield`; the guide's card follows. Before the farm is read the
+## first refresh picks them up (refreshing earlier would read the device's seen task before its path is set).
+func place_tip() -> void:
+	if loaded(): _refresh_tip()
 
 func _refresh_tip() -> void:
 	if _tip == null or visiting: return
