@@ -55,8 +55,9 @@ var replaced_reason := ""
 ## The card while it is up, else null.
 var replaced_card: CanvasLayer
 var _replaced_done := false   # OK taken (once)
-## Changing the password or deleting the account here: the server drops every token of the account and closes its
-## connections itself, this phone's included — not another device's sign-in (session_lost does nothing meanwhile).
+## Signing out, changing the password or deleting the account here: the server drops this phone's token (every token of
+## the account for the last two) and closes its connections itself — not another device's sign-in (session_lost does
+## nothing meanwhile).
 var _own_change := 0
 
 func _ready() -> void:
@@ -201,9 +202,14 @@ func sign_in_with(body: Dictionary) -> bool:
 
 ## 登出：撤销本设备 token，回到游客身份。guest_login=false 时不做匿名登录（动态农场包不用游客身份）。
 func sign_out(guest_login := true) -> void:
+	# SEN-C-614 (V-2170): the server drops this token and closes this phone's connections (4003) while the DELETE is
+	# answered; requests still on their way with it come back 401. Signing out here is not another device: no card while
+	# it is answered, and once the account is cleared nothing counts (session_lost needs a signed-in account).
+	_own_change += 1
 	if account.signed_in():
 		await client.request("DELETE", "/auth/token")
 	account.clear(account_path)
+	_own_change -= 1
 	restore_error = ""
 	deleted_here = false
 	await session.forget_identity()
@@ -216,9 +222,10 @@ func sign_out(guest_login := true) -> void:
 func delete_account(password: String, guest_login := true) -> Dictionary:
 	_own_change += 1
 	var result := await AccountSession.delete_account(client, password)
-	_own_change -= 1
 	if result.ok:
 		account.clear(account_path)
+	_own_change -= 1
+	if result.ok:
 		deleted_here = true
 		await session.forget_identity()
 		_follow_account()

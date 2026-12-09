@@ -6,7 +6,7 @@ extends SceneTree
 ## - Net.session_lost: the first time for a signed-in account the card (`Signed in on another device.`, one `OK`), the
 ##   saved account file gone at once (a restart asks for a sign-in even without OK), session_replaced once; every later
 ##   connection or 401 adds nothing; a 401 to a token from before a switch of account and a guest's 401 do nothing;
-##   changing the password or deleting the account on this phone (the server closes this phone's connections too) is
+##   signing out, changing the password or deleting the account on this phone (the server closes this phone's connections too) is
 ##   not another device, neither while its answer is awaited nor for the old token's closes after it;
 ## - OK: the account cleared, account_changed(false), the scenes over the first page taken off (pop_to_root), then
 ##   replaced_confirmed; restoring finds no account; the next sign-in starts afresh. Android Back is OK (AppRouter);
@@ -196,6 +196,24 @@ func session_lost() -> void:
 	n.client.transport = transport
 	verify(deleted.ok and not lost_during[0] and not n.replaced and card() == null and not n.account.signed_in(), "account deleted here: no card")
 	status.erase("/users/me")
+	# Signing out here (V-2170): the server drops this token and closes this phone's connections (4003) while the DELETE is
+	# answered, and reads still on their way with it come back 401 — before and after it. Not another device.
+	n = await signed_in()
+	status["/parcels/mine"] = [401, {"code": "UNAUTHENTICATED"}]
+	n.client.transport = func(m: String, u: String, h: PackedStringArray, b: String) -> ApiClient.Response:
+		if m == "DELETE" and u.ends_with("/auth/token"):
+			lost_during[0] = n.session_lost("UNAUTHENTICATED", "tok-a")
+			n.client.request("GET", "/parcels/mine")   # a read answered 401 meanwhile
+		return transport(m, u, h, b)
+	await n.sign_out(false)
+	await n.client.request("GET", "/parcels/mine")   # its token gone: sent without one
+	n.client.token = "tok-a"
+	await n.client.request("GET", "/parcels/mine")   # a read sent before, answered after
+	n.client.token = ""
+	n.client.transport = transport
+	verify(not lost_during[0] and not n.replaced and card() == null and not n.account.signed_in(),
+		"signed out here: its own 4003 and 401s, during and after it, are not another device (no card)")
+	status.erase("/parcels/mine")
 	# No account (a guest, P0): nothing.
 	n = fresh_net()
 	n.client.token = "guest"
