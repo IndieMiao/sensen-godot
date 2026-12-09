@@ -202,8 +202,8 @@ static func patience_ms(r: Dictionary, order: Dictionary) -> int:
 	return roundi(t * (float(x.get("patience_mult", 1.0)) if x is Dictionary else 1.0))
 
 ## The time that counts against the patience `elapsed` ms after the order's `at` (the server's patienceElapsed): from
-## when the customer started ordering (the order's `talk_ms`, `pizza_talk`; SEN-C-504, the owner's SEN-Q-811
-## start_on_talk); an order never said to have been spoken: from the shift's second customer on, less the rules'
+## when the customer had said their order (the order's `talk_ms`, `pizza_talk`; SEN-C-504, the owner's SEN-Q-811
+## start_on_talk, from their last line since SEN-C-637); an order never said to have been spoken: from the shift's second customer on, less the rules'
 ## grace_ms (SEN-C-483#12).
 static func patience_elapsed(r: Dictionary, order: Dictionary, elapsed: int) -> int:
 	if order.has("talk_ms"): return maxi(0, elapsed - int(order.talk_ms))

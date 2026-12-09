@@ -244,7 +244,10 @@ func _arrange() -> void:
 	var saved: Dictionary = store._load()
 	var coop_id := 0
 	for b: Dictionary in saved.farm.buildings:
-		if b.type == "coop": coop_id = int(b.id)
+		if b.type == "coop":
+			coop_id = int(b.id)
+			# SEN-C-600: placed with one hen; two more as if bought at Scott's.
+			b.animals = ["hen_white", "hen_brown", "hen_white"]
 	saved.farm.drops = [{"id": 1, "item": "egg", "amount": 1, "building": coop_id, "animal": 0, "spot": 1, "ready_at": now - 60000},
 		{"id": 2, "item": "egg", "amount": 1, "building": coop_id, "animal": 1, "spot": 4, "ready_at": now + 600000}]
 	saved.farm.drop_seq = 2

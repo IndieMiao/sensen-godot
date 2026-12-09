@@ -917,6 +917,23 @@ func _crop_sway_late(art: CropArt, soil: Dictionary, crops: Dictionary) -> void:
 
 ## C-211 MS-07: a watered cell's soil turns from dry to wet (300) on its own block while the wet batch leaves it out,
 ## three drops splash off it; tilled soil puffs four grains of dust. Reduced: the soil is simply wet, nothing flies.
+## C-632: `a` and `b` draw with the same pipelines: the same kind of node, mesh format, shadow, and materials alike in
+## everything a StandardMaterial3D's shader is made from (its values aside).
+func _drawn_alike(a: GeometryInstance3D, b: GeometryInstance3D) -> bool:
+	if a.get_class() != b.get_class() or a.cast_shadow != b.cast_shadow: return false
+	var mesh_a: Mesh = a.get("mesh")
+	var mesh_b: Mesh = b.get("mesh")
+	if mesh_a.get_class() != mesh_b.get_class() or mesh_a.get_surface_count() != mesh_b.get_surface_count(): return false
+	for s in mesh_a.get_surface_count():
+		if RenderingServer.mesh_get_surface(mesh_a.get_rid(), s).get("format") \
+				!= RenderingServer.mesh_get_surface(mesh_b.get_rid(), s).get("format"): return false
+		var m_a: Material = a.material_override if a.material_override != null else mesh_a.surface_get_material(s)
+		var m_b: Material = b.material_override if b.material_override != null else mesh_b.surface_get_material(s)
+		if m_a.get_class() != m_b.get_class(): return false
+		for property in ["shading_mode", "transparency", "cull_mode", "albedo_texture", "normal_enabled", "vertex_color_use_as_albedo"]:
+			if m_a.get(property) != m_b.get(property): return false
+	return true
+
 func _crop_art_motion() -> void:
 	for reduced in [false, true]:
 		UiMotion.reduced = reduced
@@ -940,6 +957,11 @@ func _crop_art_motion() -> void:
 			_check(block != null and drops != null and drops.amount == UiTokens.MOTION_LIMIT_WATER_DROPS and art.wetting() == [cell],
 				"full: the watered cell fades on its own block, three drops splash")
 			_check(block != null and block.lod_bias == CropArt.LOD_BIAS, "full: C-267: the fade's block draws the full soil mesh like the chunks")
+			# C-632: what the parcel's loading drew ahead (PailWarm) is what the first watering draws.
+			var looks := CropArt.water_looks()
+			_check(block != null and drops != null and _drawn_alike(block, looks[0]) and _drawn_alike(drops, looks[1]),
+				"full: C-632: the fade and the drops are drawn as water_looks")
+			for look in looks: look.free()
 			var m := block.material_override as StandardMaterial3D
 			_check(m.albedo_color.is_equal_approx(art._dry_material.albedo_color), "full: it starts dry")
 			await create_timer(0.15).timeout
