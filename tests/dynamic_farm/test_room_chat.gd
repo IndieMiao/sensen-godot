@@ -236,8 +236,8 @@ func _stack_checks() -> void:
 	for i in all.size():
 		for j in range(i + 1, all.size()):
 			if (all[i] as Rect2).intersects(all[j]): clear = false
-	_check(clear and is_equal_approx(rects[2].position.y, low.get_rect().end.y + 4.0),
-		"none over another, the third clear of the bubble over the lower head (%s)" % [all])
+	_check(clear and is_equal_approx(rects[2].position.y, low.get_rect().end.y + 6.0 + 4.0),
+		"none over another, the third 4 under the tail tip of the bubble over the lower head (%s)" % [all])
 	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
 		"each line whole (the two-line one: %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
 	chat.show_bubble(2, "found some")
@@ -358,8 +358,8 @@ func _over_checks() -> void:
 	for i in all.size():
 		for j in range(i + 1, all.size()):
 			if (all[i] as Rect2).intersects(all[j]): clear = false
-	_check(clear and bs[1].tail_x < 0.0 and bs[0].tail_x < 0.0,
-		"none over another; the two moved up have no tail (%s / %s)" % [bs[0].tail_x, bs[1].tail_x])
+	_check(clear and bs[1].tail_x < 0.0 and bs[0].tail_x < 0.0 and _tails_clear(bs + [chat.bubble(5), chat.bubble(6)]),
+		"none over another, 4 clear with the tails; the two moved up have no tail (%s / %s)" % [bs[0].tail_x, bs[1].tail_x])
 	_check(bs[1].label.get_visible_line_count() == 2 and bs[1].label.get_line_count() == 2 and bs[0].label.get_visible_line_count() == 1
 		and bs.all(func(b: Control) -> bool: return chat.bubble_bounds().encloses(b.get_rect())),
 		"each line whole (the long one %d of %d), all inside the bounds" % [bs[1].label.get_visible_line_count(), bs[1].label.get_line_count()])
@@ -385,10 +385,61 @@ func _over_checks() -> void:
 	var early: Control = chat.bubble(7)
 	var late: Control = chat.bubble(8)
 	_check(top7 >= 92.0 and not early.pushed and not late.pushed and is_equal_approx(late.get_rect().end.y + 6.0, 142.0 - 6.0) and late.tail_x >= 0.0
-		and is_equal_approx(early.position.y, late.get_rect().end.y + 4.0) and early.tail_x < 0.0,
-		"no room up under the top bar: the newer one in place with its tail, the earlier one down under it, no tail (%s / %s)" % [early.get_rect(), late.get_rect()])
+		and is_equal_approx(early.position.y, late.get_rect().end.y + 6.0 + 4.0) and early.tail_x < 0.0,
+		"no room up under the top bar: the newer one in place with its tail, the earlier one down under it, 4 under the tail's tip, no tail (%s / %s)" % [early.get_rect(), late.get_rect()])
 	chat.free()
 	o.free()
+	await _tail_checks()
+
+## C-588 V-2120 (V-2118, attachment-6153): the newest bubble in place with its tail, an earlier one standing just under it,
+## its rect 5 below the newest's (clear of the rect, not of the 6 high tail): the earlier one goes up over the newest, no
+## tail; every tail's tip at least 4 over any bubble under it.
+func _tail_checks() -> void:
+	var chat: Control = Chat.new()
+	chat.theme = UiKit.theme()
+	root.add_child(chat)
+	chat.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	chat.size = Vector2(360, 780)
+	chat.top_limit = 92.0
+	var o := P0Online.new()
+	for peer in [2, 3, 4]: o.members[peer] = {"id": peer}
+	chat.online = o
+	var tags := TagsStub.new()
+	chat.add_child(tags)
+	chat.tags = tags
+	tags.put(2, Vector2(180, 600))
+	chat.show_bubble(2, "see you at the square later")
+	await _frames(2)
+	var h: float = chat.bubble(2).size.y
+	# the newest's foot at 300 - 12 = 288, its tail's tip at 294; the earlier one's top at 288 + 5 = 293
+	tags.put(2, Vector2(175, 288.0 + 5.0 + 12.0 + h))
+	tags.put(3, Vector2(185, 300))
+	chat.show_bubble(3, "hi everyone! anyone fishing at the pier today?")
+	await _frames(3)
+	var early: Control = chat.bubble(2)
+	var late: Control = chat.bubble(3)
+	_check(late.tail_x >= 0.0 and is_equal_approx(late.get_rect().end.y, 288.0) and early.tail_x < 0.0
+		and is_equal_approx(early.get_rect().end.y + 4.0, late.position.y),
+		"rects 5 apart but the newest's tail over the earlier one: the earlier one goes up over the newest, no tail (%s / %s)" % [early.get_rect(), late.get_rect()])
+	tags.put(4, Vector2(190, 288.0 + 6.0 + 4.0 + 12.0 + h))
+	chat.show_bubble(4, "ok")
+	await _frames(2)
+	_check(_tails_clear([chat.bubble(2), chat.bubble(3), chat.bubble(4)]),
+		"every bubble 4 clear of the others, their tails to the tip included (%s / %s / %s)" % [chat.bubble(2).get_rect(), chat.bubble(3).get_rect(), chat.bubble(4).get_rect()])
+	chat.free()
+	o.free()
+
+## No two of `bs` (their tails to the tip included) closer than 4.
+func _tails_clear(bs: Array) -> bool:
+	var rs: Array = []
+	for b in bs:
+		var r: Rect2 = (b as Control).get_rect()
+		if b.tail_x >= 0.0: r.size.y += Chat.Bubble.TAIL
+		rs.append(r.grow(2.0))
+	for i in rs.size():
+		for j in range(i + 1, rs.size()):
+			if (rs[i] as Rect2).intersects(rs[j]): return false
+	return true
 
 ## The safety API: messages go with a report; offensive_message refused as SCHEMA goes again as harassment.
 func _api_checks() -> void:

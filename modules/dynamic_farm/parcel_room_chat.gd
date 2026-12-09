@@ -45,7 +45,8 @@ extends Control
 ## moves (up or down) has no tail.
 ## C-588 (C-579's V-2090 / V-2094; docs/plans/C-588.md): bubbles over heads in the open (neither pushed nor lifted) stand
 ## clear of one another the same way, BUBBLE_GAP apart: the newest where place() put it, with its tail, the earlier ones
-## up from it in turn (with no room up there, down under it instead); moved, no tail.
+## up from it in turn (with no room up there, down under it instead); moved, no tail. V-2120: a bubble with a tail takes
+## the tail too, another keeps BUBBLE_GAP from its tip (in all three stackings).
 
 signal drawer_opened
 signal drawer_closed
@@ -660,17 +661,17 @@ func _step_bubbles(dt: float) -> void:
 	# up from where place() put it clear of those already standing; with no room up there, the first one down
 	for i in range(over.size() - 1, -1, -1):
 		_stack_over(over[i], taken, room, lines_zone)
-		taken.append(over[i].get_rect())
+		taken.append(_taken_by(over[i]))
 	# C-577: the ones pushed under the top bar, in the order they came (a new line's bubble is the last child), each in
 	# the first place down from there clear of those already standing
 	for b in pushed:
 		_stack(b, taken, room, lines_zone)
-		taken.append(b.get_rect())
+		taken.append(_taken_by(b))
 	# C-579: the ones lifted up to the floor, newest first (it keeps the floor), each in the first place up from there
 	# clear of those already standing
 	for i in range(lifted.size() - 1, -1, -1):
 		_stack_up(lifted[i], taken, room)
-		taken.append(lifted[i].get_rect())
+		taken.append(_taken_by(lifted[i]))
 
 ## `b` (pushed down under the top bar) moved down till it is BUBBLE_GAP clear of every rect in `taken`; no further down
 ## than its floor (room's bottom; the lines' top over the bar): with no room left there it stays on the floor.
@@ -691,11 +692,23 @@ func _stack_over(b: Control, taken: Array[Rect2], room: Rect2, lines_zone: Rect2
 		y = down if down <= _floor_y(b, room, lines_zone) else room.position.y
 	_moved_to(b, Vector2(b.position.x, y).round())
 
+## What `b` takes as it stands: its rect and, with a tail, the tail down to its tip (C-588 V-2120: as C-577 keeps the
+## tail tip BUBBLE_GAP over the chat bar, another bubble keeps BUBBLE_GAP from it).
+func _taken_by(b: Control) -> Rect2:
+	var r: Rect2 = b.get_rect()
+	if b.tail_x >= 0.0: r.size.y += Bubble.TAIL
+	return r
+
+## `b`'s height where it stands at `at`: with its tail (only where place() put it; moved, it has none).
+func _height_at(b: Control, at: Vector2) -> float:
+	return b.size.y + (Bubble.TAIL if b.tail_x >= 0.0 and at.is_equal_approx(b.position) else 0.0)
+
 ## The lowest y for `b`'s top in `room`: its foot on its floor (room's bottom; the lines' top over the bar).
 func _floor_y(b: Control, room: Rect2, lines_zone: Rect2) -> float:
 	return maxf(room.position.y, b.floor_in(room, lines_zone) - b.size.y)
 
-## The first y down from where `b` stands at which it is BUBBLE_GAP clear of every rect in `taken`.
+## The first y down from where `b` stands at which it (its tail included while it has one) is BUBBLE_GAP clear of every
+## rect in `taken` (their tails included).
 func _down_from(b: Control, taken: Array[Rect2]) -> float:
 	var at := b.position
 	var moved := true
@@ -703,7 +716,7 @@ func _down_from(b: Control, taken: Array[Rect2]) -> float:
 	while moved and guard > 0:
 		moved = false
 		guard -= 1
-		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		var mine := Rect2(at, Vector2(b.size.x, _height_at(b, at))).grow(BUBBLE_GAP * 0.5)
 		for r in taken:
 			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.end.y + BUBBLE_GAP > at.y:
 				at.y = r.end.y + BUBBLE_GAP
@@ -711,7 +724,8 @@ func _down_from(b: Control, taken: Array[Rect2]) -> float:
 				break
 	return at.y
 
-## The first y up from where `b` stands at which it is BUBBLE_GAP clear of every rect in `taken`.
+## The first y up from where `b` stands at which it (its tail included while it has one) is BUBBLE_GAP clear of every
+## rect in `taken` (their tails included).
 func _up_from(b: Control, taken: Array[Rect2]) -> float:
 	var at := b.position
 	var moved := true
@@ -719,9 +733,9 @@ func _up_from(b: Control, taken: Array[Rect2]) -> float:
 	while moved and guard > 0:
 		moved = false
 		guard -= 1
-		var mine := Rect2(at, b.size).grow(BUBBLE_GAP * 0.5)
+		var mine := Rect2(at, Vector2(b.size.x, _height_at(b, at))).grow(BUBBLE_GAP * 0.5)
 		for r in taken:
-			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.position.y - BUBBLE_GAP < at.y + b.size.y:
+			if mine.intersects(r.grow(BUBBLE_GAP * 0.5)) and r.position.y - BUBBLE_GAP < at.y + mine.size.y - BUBBLE_GAP:
 				at.y = r.position.y - BUBBLE_GAP - b.size.y
 				moved = true
 				break
