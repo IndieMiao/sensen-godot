@@ -227,10 +227,18 @@ func _hoe_pose() -> void:
 		var lead := handle.affine_inverse() * (bones.get_bone_global_pose(bones.find_bone("Wrist_L")) * Vector3(-0.09, 0.006, 0.014))
 		_check(Vector2(lead.x, lead.z).length() < 0.035 and lead.y > 0.10 and lead.y < 0.30,
 			"C-635: forward hand stays on the shaft above the rear grip at %.2fs (%s)" % [t, lead])
-		var edge := handle * Vector3(0, 0.42, 0.212)
+		var hoe := grip.get_node("Hoe") as Node3D
+		var edge := handle * hoe.transform * Vector3(0, 0.42, 0.212)
 		if t == 0.48: _check(edge.y > 1.25, "C-635: blade raised above shoulders")
 		if t == 0.80: _check(absf(edge.x) < 0.16 and edge.z > 0.55 and edge.y <= 0.01,
 			"C-635: blade enters the ground ahead, not beside the boots (%s)" % edge)
+		if t == 0.80:
+			var hip := bones.get_bone_global_pose(bones.find_bone("Root_M")).origin
+			var neck := bones.get_bone_global_pose(bones.find_bone("Neck_M")).origin
+			var knee := minf(bones.get_bone_global_pose(bones.find_bone("Knee_R")).origin.y,
+				bones.get_bone_global_pose(bones.find_bone("Knee_L")).origin.y)
+			_check(hip.y > 0.59 and knee > 0.29 and (neck - hip).angle_to(Vector3.UP) < deg_to_rad(49),
+				"C-635: deliver the cut from standing, not kneeling over the plot")
 	player.playback_active = was_active
 
 ## A seeded save: a cottage, three free cells tilled, a dry carrot on the second and a ripe one on the third.
