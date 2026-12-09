@@ -568,7 +568,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
     nameBlocklist: deps.nameBlocklist,
-    closeSessions: async playerId => { await online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId); },
+    // The parcel rooms and chat close first: online.closePlayer may wait up to voiceRevokeWaitMs for the voice revoke (SEN-C-618).
+    closeSessions: async playerId => { parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId); await online?.closePlayer(playerId); },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {
