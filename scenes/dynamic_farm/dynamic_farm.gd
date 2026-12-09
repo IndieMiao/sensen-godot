@@ -668,7 +668,9 @@ func _on_farm_changed(farm: Dictionary) -> void:
 	_coins_capsule.visible = true
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
-	_refresh_build()
+	# C-644: the blueprint count reads only the bag, the buildings and the level; a reply changing none of them (a
+	# Water, a Fill) does not count it again (book_entries and the bar's redraw took about 1 ms on a desktop).
+	if _build_key != _build_inputs(farm): _refresh_build()
 	if _arrange != null and _placement == null: _arrange.refresh()
 
 ## The saved buildings (ParcelFarm.buildings_of), or [] without the owner's farm.
@@ -709,7 +711,14 @@ func placeable_count() -> int:
 
 ## C-302: the Bag end's disc follows the save (the Blueprints key of C-228 is gone, R1); a Build pops it as it lands.
 func _refresh_build() -> void:
-	if _farming != null: _farming.set_blueprints_ready(placeable_count())
+	if _farming == null: return
+	_build_key = _build_inputs(_farming.farm)
+	_farming.set_blueprints_ready(placeable_count())
+
+## C-644: what placeable_count reads from a save (besides the rules), as last counted in `_build_key`.
+var _build_key = null
+static func _build_inputs(farm: Dictionary) -> Array:
+	return [farm.get("bag", {}), ParcelFarm.buildings_of(farm), ParcelFarm.farm_level(farm)].duplicate(true)
 
 ## C-302: the blueprint book as the bag's Blueprints page (ParcelFarming.show_bag_tab asks for it each time it shows):
 ## today's cards, Place starts that type's placement, Arrange the arrange mode; back from a Cancel its list is scrolled
