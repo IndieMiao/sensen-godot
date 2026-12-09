@@ -5,6 +5,7 @@ extends GdUnitTestSuite
 ## SEN-C-571：部件按穿上后的朝向摆上台（骨骼挂点的件不再拍成侧面），身后取景时灯随相机转；蒙皮件按骨架摆出的位置取景，
 ## 纯特效件换粒子面片来拍；Sling 的 messengerbag18 系列包身挂在背后，单独从身后拍。
 ## SEN-C-583：Backpack 的 backpack42 光环挂在头后、正面朝前，单独从正面拍，只按网格取景。
+## SEN-C-587：粒子点把取景框撑到网格长边 1.2 倍以上的件（backpack41、hairhat101、backpack42）只按网格取景，其它件不变。
 
 const BOX := AABB(Vector3(-0.2, 0.9, -0.35), Vector3(0.4, 0.5, 0.2))
 
@@ -389,3 +390,92 @@ func test_halo_thumbnail_sees_the_halo_whole_and_centred() -> void:
 	assert_float(PartThumbnailer.subject_box(part).size.y).is_greater(halo_box.size.y * 1.4)
 	# 主光照在朝相机的那一面上。
 	assert_float((-PartThumbnailer.light_basis(false).z).z).is_less(0.0)
+
+
+# --- SEN-C-587：粒子点把取景框撑大的件只按网格取景，主体完整居中；其它件取景不变 ---
+
+## 全部带粒子的件（tools/dev/thumb_frame_audit.tscn 逐件量出，stand_in_effects 之后仍有可见粒子的 8 件）。
+const STRETCHED := ["backpack41", "backpack42", "hairhat101"]
+const KEPT := ["backpack14", "backpack15", "hairhat37", "hairhat38", "headset27"]
+
+
+func _mesh_with_particle_at(y: float) -> Node3D:
+	var root: Node3D = auto_free(Node3D.new())
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()   # 1 m 见方，中心在原点
+	root.add_child(mesh)
+	var p := _particles()
+	p.position = Vector3(0.0, y, 0.0)
+	root.add_child(p)
+	add_child(root)
+	return root
+
+
+func test_frame_drops_particle_points_that_stretch_it() -> void:
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	# 粒子点在网格下方 1.5 m：长边从 1 撑到 2，只按网格取景，画面中心回到网格中心。
+	var far := _mesh_with_particle_at(-2.0)
+	var box := thumber.frame_box(far, &"backpack", "any")
+	assert_bool(box.is_equal_approx(AABB(Vector3(-0.5, -0.5, -0.5), Vector3.ONE))).override_failure_message(str(box)).is_true()
+	var cam := PartThumbnailer.camera_transform(box, true)
+	assert_vector(Vector3(cam.origin.x, cam.origin.y, 0.0)).is_equal_approx(Vector3.ZERO, Vector3.ONE * 1e-5)
+
+
+func test_frame_keeps_particle_points_within_the_limit() -> void:
+	## 粒子点只把长边撑大不到 1.2 倍：和改前一样连粒子点一起量。
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	var near := _mesh_with_particle_at(-0.65)   # 长边 1.15
+	assert_bool(thumber.frame_box(near, &"backpack", "any").is_equal_approx(PartThumbnailer.subject_box(near))).is_true()
+	assert_float(PartThumbnailer.subject_box(near).size.y).is_equal_approx(1.15, 1e-5)
+	# 粒子点落在网格里面：两种量法本来就一样。
+	var inside := _mesh_with_particle_at(0.2)
+	assert_bool(thumber.frame_box(inside, &"hairHat", "any").is_equal_approx(PartThumbnailer.subject_box(inside))).is_true()
+
+
+func test_stretch_is_judged_on_the_long_side_the_camera_frames() -> void:
+	var mesh := AABB(Vector3.ZERO, Vector3(1.0, 0.4, 0.3))
+	# 粒子点往高处撑，只要没超过网格长边（x）的 1.2 倍，取景距离就几乎不变：不算撑大。
+	assert_bool(PartThumbnailer.particles_stretch(AABB(Vector3.ZERO, Vector3(1.0, 1.15, 0.3)), mesh)).is_false()
+	assert_bool(PartThumbnailer.particles_stretch(AABB(Vector3.ZERO, Vector3(1.0, 1.25, 0.3)), mesh)).is_true()
+	# 深度（z）方向不影响画面大小。
+	assert_bool(PartThumbnailer.particles_stretch(AABB(Vector3.ZERO, Vector3(1.0, 0.4, 3.0)), mesh)).is_false()
+	# 量不出网格的（纯粒子、没换上面片）照旧按粒子点取景。
+	assert_bool(PartThumbnailer.particles_stretch(AABB(Vector3.ZERO, Vector3.ONE), AABB())).is_false()
+
+
+func _staged(thumber: PartThumbnailer, cat: PartCatalog, id: String) -> Node3D:
+	var meta: PartCatalog.AvatarPartMeta = cat.part(id)
+	var def := load(meta.res_path) as AvatarPartDef
+	var part: Node3D = auto_free(thumber._build(def, thumber.slot_table.slot(meta.slot)))
+	add_child(part)
+	return part
+
+
+func test_particle_stretched_parts_are_framed_on_their_mesh_whole_and_centred() -> void:
+	var cat := _catalog()
+	var thumber: PartThumbnailer = auto_free(PartThumbnailer.new())
+	var parts := {}
+	for id in STRETCHED + KEPT:
+		parts[id] = _staged(thumber, cat, id)
+	await get_tree().process_frame
+	for id in STRETCHED + KEPT:
+		var part: Node3D = parts[id]
+		PartThumbnailer.stand_in_effects(part)
+		var slot := cat.part(id).slot
+		var full := PartThumbnailer.subject_box(part)
+		var mesh := PartThumbnailer.subject_box(part, true)
+		var box := thumber.frame_box(part, slot, id)
+		var particles := part.find_children("*", "GPUParticles3D", true, false).filter(
+			func(p): return (p as Node3D).is_visible_in_tree())
+		assert_int(particles.size()).override_failure_message(id).is_greater(0)
+		if id in STRETCHED:
+			# 只按网格取景：主体（网格）整个在框里、画面中心就是网格中心。
+			assert_bool(box.is_equal_approx(mesh)).override_failure_message("%s %s vs %s" % [id, box, mesh]).is_true()
+			assert_float(maxf(full.size.x, full.size.y)).override_failure_message(id) \
+				.is_greater(maxf(mesh.size.x, mesh.size.y) * PartThumbnailer.PARTICLE_STRETCH_LIMIT)
+			var cam := PartThumbnailer.camera_transform(box, thumber.shows_back(slot, id))
+			assert_vector(Vector3(cam.origin.x, cam.origin.y, 0.0)).override_failure_message(id) \
+				.is_equal_approx(Vector3(mesh.get_center().x, mesh.get_center().y, 0.0), Vector3.ONE * 1e-4)
+		else:
+			# 其它带粒子的件取景和改前完全一样。
+			assert_bool(box.is_equal_approx(full)).override_failure_message("%s %s vs %s" % [id, box, full]).is_true()
