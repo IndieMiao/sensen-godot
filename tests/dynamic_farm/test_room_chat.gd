@@ -38,6 +38,7 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ## SEN-C-581: a Block from the private chat (peer -1, the handle) takes that person's bubble, not the player's own; the
 ##   server's `chat_mute` locks the pill mid-session and unlocks it (until 0), told to the friends service; the mute told
 ##   by the chat page (the service's `muted`) locks the pill at once, its words as ever.
+## SEN-C-590: a join with `muted_until` 0 (lifted while away) lets the friends service off too; one without it keeps it.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -806,3 +807,13 @@ func _follow_ups(pier: Node3D, room: RoomStub) -> void:
 	friends.note_muted(0)
 	await _frames(2)
 	_check(not chat.muted(), "let off there: unlocked here")
+	# SEN-C-590: let off while away (V-2087): a join whose look-up failed (no muted_until) leaves the shared mute; one that
+	# found none (muted_until 0) lets the chat page off too
+	friends.note_muted(until)
+	_join(pier, room, 1, true, true)
+	await _frames(2)
+	_check(not chat.muted() and friends.muted_until == until, "a join without muted_until (the look-up failed): the shared mute kept")
+	_join(pier, room, 1, true, true, {"muted_until": 0})
+	await _frames(2)
+	_check(not chat.muted() and (chat.pill_text as Label).text == "Message" and friends.muted_until == 0,
+		"a join with muted_until 0 (lifted while away): the shared mute let off too")

@@ -206,6 +206,7 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     },
     keep: (at, player, text) => recent.add(roomChatKey(at), player, text, now()),
     mutedUntil: player => guard.mutedUntil(player),
+    told: (player, until) => guard.told(player, until),
   };
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;
