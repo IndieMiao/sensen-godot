@@ -3,7 +3,7 @@
  * - 只能邀请符合规则的人进队（自己的好友、在线、过了年龄门、同意过条款、没被禁语音），队伍变化经社交连接推送。
  * - 只有队里的人能拿到语音证，全局席位满时拒发；LiveKit 身份是单向句柄。
  * - 屏蔽拆队；禁语音（运维和多人举报自动）收回语音证，之后只发收听的证（能听不能说，SEN-C-638），到期或解除后换回能说的证；
- *   举报理由 offensive_voice（Offensive chat 记成 offensive_voice，计入自动禁语音）；登出、删号离队，相关记录一并删除。
+ *   举报理由 offensive_voice（Offensive chat 照收，不计入自动禁语音）；登出、删号离队，相关记录一并删除。
  * - 不设 DF_VOICE 时 /v1/parcels/voice/* 回 503；管理地址是 https://（测试服）和内网 http://（正式服）时都能发证。
  * 前面走 buildApp 的真实账号（内存存储）；存储的约定在 PostgreSQL 上另跑一遍（没有 TEST_DATABASE_URL 时跳过）。
  */
@@ -427,32 +427,35 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(await join(ben)).toMatchObject({ status: 200, can_speak: true });
   });
 
-  it('举报队友：offensive_voice 记下队伍和在队时长，不带原文；Offensive chat 记成 offensive_voice；第 2 个人不禁、第 3 个不同的人禁语音 24 小时并换成只收听的证；文字聊天不受影响', async () => {
+  it('举报队友：offensive_voice 记下队伍和在队时长，不带原文；Offensive chat 照收但不计数；第 2 个计数的人不禁、第 3 个禁语音 24 小时并换成只收听的证', async () => {
     const port = await real();
-    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan');
-    for (const x of [ben, cat, dan]) await befriend(ann, x);
+    const ann = await account('Ann'), ben = await account('Ben'), cat = await account('Cat'), dan = await account('Dan'), eve = await account('Eve');
+    const others = [ben, cat, dan, eve];
+    for (const x of others) await befriend(ann, x);
     const a = await social(port, ann.token);
-    for (const x of [ben, cat, dan]) await social(port, x.token);
-    const id = await team(ann, [ben, cat, dan]);
+    for (const x of others) await social(port, x.token);
+    const id = await team(ann, others);
     const ga = await join(ann);
     clock += 90_000;
     for (const bad of ['spam', 'offensive_messages', ''])
       expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: bad })).toMatchObject({ status: 400, code: 'SCHEMA' });
-    // 举报抽屉的 Offensive chat（offensive_message）：队里没有文字，记成 offensive_voice，不附原文
+    // 举报抽屉的 Offensive chat（offensive_message）：照原理由记下，不附原文，不计入自动禁语音（SEN-Q-871 只算不当语音和骚扰）
     expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_message' })).toEqual({ status: 200, ok: true, already: false });
-    expect(safetyStore.reports[0]).toMatchObject({ reporter_id: ben.player, target_id: ann.player, reason: 'offensive_voice', place: `df-voice:${id}`,
+    expect(safetyStore.reports[0]).toMatchObject({ reporter_id: ben.player, target_id: ann.player, reason: 'offensive_message', place: `df-voice:${id}`,
       layer: 90, context: null });
-    // 同一个人 24 小时内再报（换理由也一样）：回 already，不算第二个举报人
-    expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: 'harassment' })).toEqual({ status: 200, ok: true, already: true });
+    // 同一个人 24 小时内再报（换理由也一样）：回 already，不另记一行
+    expect(await post(ben, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toEqual({ status: 200, ok: true, already: true });
     expect(safetyStore.reports).toHaveLength(1);
-    // 第 2 个不同的人：不禁
+    // 第 1 个计数的人（Offensive voice chat）
     expect(await post(cat, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toMatchObject({ ok: true, already: false });
+    // 第 2 个计数的人（骚扰）：已有 3 个不同的人举报，但 Ben 的 Offensive chat 不算，不禁
+    expect(await post(dan, VOICE_PATHS.report, { handle: ann.handle, reason: 'harassment' })).toMatchObject({ ok: true, already: false });
     expect(await bans.active(ann.player, clock)).toBeNull();
     const speaking = await join(ann);
     expect(speaking).toMatchObject({ status: 200, can_speak: true });
-    // 第 3 个不同的人：禁语音 24 小时，马上换证
-    expect(await post(dan, VOICE_PATHS.report, { handle: ann.handle, reason: 'harassment' })).toMatchObject({ ok: true, already: false });
-    expect(await bans.active(ann.player, clock)).toMatchObject({ muted_until: clock + DAY, created_by: 'auto' });
+    // 第 3 个计数的人：禁语音 24 小时，马上换证
+    expect(await post(eve, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toMatchObject({ ok: true, already: false });
+    expect(await bans.active(ann.player, clock)).toMatchObject({ muted_until: clock + DAY, created_by: 'auto', reason: 'auto: reported by 3 players' });
     await until(() => last(a, 'voice_changed'));
     for (const g of [ga, speaking])
       expect(await post(ann, VOICE_PATHS.heartbeat, { lease_id: g.lease_id })).toMatchObject({ status: 409, code: 'VOICE_EXPIRED' });
@@ -460,12 +463,12 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(listen).toMatchObject({ status: 200, party_id: id, can_speak: false });
     expect((await new TokenVerifier('APIdfdev', SECRET).verify(listen.token)).video).toMatchObject({ canPublish: false, canSubscribe: true });
     expect(await post(ann, VOICE_PATHS.invite, { handle: ben.handle })).toMatchObject({ status: 403, code: 'VOICE_BANNED', until: clock + DAY });
-    // 文字聊天不受影响：没有记成 offensive_message，也就不计入文字聊天的自动禁言
-    expect(safetyStore.reports.map(r => r.reason)).toEqual(['offensive_voice', 'offensive_voice', 'harassment']);
+    expect(safetyStore.reports.map(r => r.reason)).toEqual(['offensive_message', 'offensive_voice', 'harassment', 'offensive_voice']);
+    // 文字聊天的自动禁言（offensive_message、harassment）只有 2 个人，不触发
     expect(await chatMutes.active(ann.player, clock)).toBeNull();
     // 不在同一个队的人举报不了；队员不能举报自己
-    const eve = await account('Eve');
-    expect(await post(eve, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toMatchObject({ status: 404 });
+    const fay = await account('Fay');
+    expect(await post(fay, VOICE_PATHS.report, { handle: ann.handle, reason: 'offensive_voice' })).toMatchObject({ status: 404 });
     expect(await post(ann, VOICE_PATHS.report, { handle: ann.handle, reason: 'other' })).toMatchObject({ status: 404 });
   });
 

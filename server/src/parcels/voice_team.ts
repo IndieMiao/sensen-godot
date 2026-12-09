@@ -16,7 +16,7 @@
  * - 登出、改密、删号：立刻离队，收回语音证。
  * - 屏蔽（房间里的，或队里按句柄屏蔽队员）：两人同队时，屏蔽的人是队长就把对方移出，不是就自己退出（玩法方案 §12.1.6）；
  *   被屏蔽的人只看到 ended，看不出被屏蔽。
- * - 举报：按句柄举报队友，理由 offensive_voice 等（不录音，没有原文；Offensive chat 记成 offensive_voice）。place 写 `df-voice:<队伍编号>`，layer 写对方这次在队里
+ * - 举报：按句柄举报队友，理由 offensive_voice 等（不录音，没有原文；Offensive chat 照收，不计入自动禁语音）。place 写 `df-voice:<队伍编号>`，layer 写对方这次在队里
  *   待了多少秒。多人举报自动禁语音（Q-871 第 5 点推荐：24 小时内 3 个不同的人以 offensive_voice 或 harassment 举报，禁 24 小时），
  *   见 safety.ts。
  *
@@ -84,11 +84,10 @@ export const VOICE_TEAM_DEFAULTS = {
   auto_ban: { reporters: 3, window_ms: DAY_MS, duration_ms: DAY_MS, reasons: ['offensive_voice', 'harassment'] } satisfies AutoMuteConfig as AutoMuteConfig,
 };
 /**
- * 队员能用的举报理由。举报抽屉的 `Offensive chat`（offensive_message）在队里也收：队里没有文字，说的就是语音，记成
- * offensive_voice（计入自动禁语音，不计入文字聊天的自动禁言，也不附原文），SEN-C-638。
+ * 队员能用的举报理由。举报抽屉的 `Offensive chat`（offensive_message）在队里也收、照原理由记（不附原文），但不计入自动禁语音：
+ * 所有者 SEN-Q-871 批的是以“不当语音”（offensive_voice）或“骚扰”举报才计（SEN-C-638 合并边界确认）。
  */
-const TEAM_REPORT_REASONS: readonly string[] = ['offensive_voice', 'offensive_message', 'harassment', 'offensive_name', 'cheating', 'other'];
-const TEAM_REPORT_AS: Readonly<Record<string, ReportReason>> = { offensive_message: 'offensive_voice' };
+const TEAM_REPORT_REASONS: readonly ReportReason[] = ['offensive_voice', 'offensive_message', 'harassment', 'offensive_name', 'cheating', 'other'];
 
 export interface DfVoiceConfig {
   voice: VoiceConfig;
@@ -468,8 +467,8 @@ export class VoiceTeams {
 
   /** 按句柄举报一个队员：不录音，place 写队伍编号，layer 写对方这次在队里待了多少秒。 */
   async report(player: string, handle: string, chosen: string): Promise<Refusal | object> {
-    const reason = TEAM_REPORT_AS[chosen] ?? chosen as ReportReason;
-    if (!TEAM_REPORT_REASONS.includes(chosen) || !this.deps.safety.reasons.includes(reason)) return refuse('SCHEMA', 400);
+    const reason = chosen as ReportReason;
+    if (!TEAM_REPORT_REASONS.includes(reason) || !this.deps.safety.reasons.includes(reason)) return refuse('SCHEMA', 400);
     const team = this.teamFor(player);
     const target = team && this.memberBy(team, handle);
     if (!team || !target || target === player) return refuse('NOT_FOUND', 404);
