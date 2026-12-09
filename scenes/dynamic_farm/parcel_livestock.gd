@@ -68,14 +68,15 @@ func setup(walk: RefCounted) -> void:
 	_cell_m = float(walk.cell_m)
 	name = "ParcelLivestock"
 
-## Follows the save: yards for livestock buildings (rebuilt when moved), their animals, and drops laid by `now`.
+## Follows the save: yards for livestock buildings (rebuilt when moved or their animals change), their animals, and drops laid by `now`.
 func sync(farm: Dictionary, rules: Dictionary, now: int) -> void:
 	var wanted := {}
 	for b: Dictionary in ParcelFarm.buildings_of(farm):
 		var rule := ParcelFarm.livestock_of(rules, b)
 		if not rule.is_empty() and not Livestock.building_art(str(b.type)).is_empty(): wanted[int(b.id)] = {"state": b, "rule": rule}
 	for id: int in _yards.keys():
-		if wanted.has(id) and _same_spot(wanted[id].state, _yards[id].state): continue
+		# SEN-C-601: a herd that grew (an animal bought at Scott's) is drawn again with the new one in it.
+		if wanted.has(id) and _same_spot(wanted[id].state, _yards[id].state) and _same_herd(wanted[id].state, _yards[id].state): continue
 		(_yards[id].root as Node3D).queue_free()
 		_yards.erase(id)
 	for id: int in wanted:
@@ -112,6 +113,10 @@ func show_yard(id: int, shown: bool) -> void:
 static func _same_spot(a: Dictionary, b: Dictionary) -> bool:
 	return str(a.type) == str(b.type) and int(a.x) == int(b.x) and int(a.y) == int(b.y) and int(a.rotation) == int(b.rotation) \
 		and int(a.width) == int(b.width) and int(a.depth) == int(b.depth)
+
+## SEN-C-601: the same animals, in order (a building saved without them draws its rule's).
+static func _same_herd(a: Dictionary, b: Dictionary) -> bool:
+	return JSON.stringify(a.get("animals", [])) == JSON.stringify(b.get("animals", []))
 
 func _build_yard(b: Dictionary, rule: Dictionary) -> void:
 	var type := str(b.type)

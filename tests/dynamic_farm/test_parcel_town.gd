@@ -642,7 +642,7 @@ func _kitchen_upgrades() -> void:
 	for c in town.card.content.get_children():
 		if c is UiCommandButton and not c.is_queued_for_deletion(): names.append(str(c.name))
 	_check(town.keys.has("kitchen") and town.keys.kitchen.label == "Kitchen" and town.keys.kitchen.kind == UiCommandButton.Kind.SECONDARY \
-		and names.back() == "Kitchen", "Scott's greeting ends with one secondary key, Kitchen (%s)" % [names])
+		and names[-2] == "Kitchen" and names.back() == "Animals", "Scott's greeting ends with the secondary Kitchen, then Animals (SEN-C-601) (%s)" % [names])
 	var primaries: Array = town.keys.keys().filter(func(n): return town.keys[n].kind == UiCommandButton.Kind.PRIMARY)
 	_check(primaries == ["buy_barn"], "the primary key stays the one his other keys choose, the barn's here (%s)" % [primaries])
 	town.keys.kitchen.activated.emit()
