@@ -628,6 +628,17 @@ func _roll_qty(cell: UiItemCell, from: int, to: int) -> void:
 	cell._qty.text = "×%d" % from
 	UiMotion.roll(cell._qty, from, to, "×%d", cell._surface)
 
+## C-604: the keyboard's 1–5: tile `index` from the left as tapped, the Seeds end first (farm style), then the slots.
+## None while the bar is hidden, collapsed or bag-only.
+func key_tile(index: int) -> void:
+	if index < 0 or not is_visible_in_tree() or collapsed or bag_only: return
+	if _seeds != null and _seeds.visible:
+		if index == 0:
+			_seeds.pressed.emit()
+			return
+		index -= 1
+	if index < slot_count: _on_tapped(index)
+
 func _on_tapped(i: int) -> void:
 	var id := str(slot(i).get("id", ""))
 	if id == "": ghost_tapped.emit(i)

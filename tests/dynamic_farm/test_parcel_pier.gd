@@ -26,6 +26,8 @@ extends SceneTree
 ## floats over their head (the catch's "Got Pond Crucian ×1" with the fish, a missed bite's or a lost reel's failure line);
 ## a tap on the water right then casts nothing, one after RECAST_GUARD_MS casts again. A Stop closes without a line.
 ## C-382: a tap on the water before the spots are worked out is held, frames going on, and casts once they are in.
+## C-604: a computer's keyboard: Space is the thumb button (pressed in the hook phase, let go it hooks the first sure
+## bite), the arrow keys walk on the deck and stop when let go, Esc is Back to the map.
 ## The late, early-refused and lost answers (C-275, C-278, C-279) are in test_parcel_pier_retries.gd, on this file's helpers.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_parcel_pier.gd
 ## A loaded machine's slow frames, reproduced without loading the CPU (each frame sleeps this many ms; C-261):
@@ -39,6 +41,7 @@ const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 ## C-296: the compass rose's centre in the pier model's own coordinates (muni_pier.glb's "Dock fittings", SEN-C-233).
 const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
+const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pier.tscn"
 const T0 := 1795392000000
 ## C-361: this run's saves, a directory per process (and one per _flaky tag beside it): runs of these files side by side on
@@ -116,6 +119,9 @@ class Router extends Node:
 		var top: Node = stack.pop_back()
 		if top.get_parent(): top.get_parent().remove_child(top)
 		top.queue_free()
+	## C-604: Esc is Android Back: the top scene closes a layer first (AppRouter.handle_back).
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_WM_GO_BACK_REQUEST and top_instance() != null: top_instance().is_back_navigation_locked()
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -420,6 +426,12 @@ func _run() -> void:
 			_check(pier.panel._sure, "tap 1: the first bite of a new account is a sure one")
 			await _until(func() -> bool: return pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local + 1500, REEL_S, watch)
 			_check(pier.panel.phase == "hook" and pier.panel._now() > pier.panel._hook_local, "tap 1: past the hook window it still waits for the Hook")
+			# C-604: Space is the thumb button: held down it is pressed in this phase, let go it hooks.
+			Keys.push(root, KEY_SPACE, true)
+			var pressed_in: String = pier.panel._pressed_in
+			Keys.push(root, KEY_SPACE, false)
+			await _until(func() -> bool: return pier.panel.phase != "hook", REPLY_S)
+			_check(pressed_in == "hook" and pier.panel.phase != "hook", "tap 1: Space hooks the sure bite (%s → %s)" % [pressed_in, pier.panel.phase])
 			pier.panel.auto_play = true
 		await _until(func() -> bool: return pier.panel.phase == "result", REEL_S, watch)
 		print("tap %d: reel over in %.1f s wall" % [i + 1, (Time.get_ticks_msec() - t0) / 1000.0])
@@ -456,8 +468,18 @@ func _run() -> void:
 	_check(pier.selected_bait() == "bait_worm" and pier._bait_count.text == "×2", "a tap picks the Worm Bait (×2)")
 	pier.cycle_bait()
 	_check(pier.selected_bait() == null, "another tap: no bait")
-	# Back: to the map.
-	pier.leave()
+	# C-604: the arrow keys walk the player on the deck; let go, they stop.
+	var from: Vector3 = pier.actor.position
+	Keys.push(root, KEY_LEFT, true)
+	for i in 12: await process_frame
+	Keys.push(root, KEY_LEFT, false)
+	var walked: float = pier.actor.position.distance_to(from)
+	await process_frame
+	from = pier.actor.position
+	for i in 3: await process_frame
+	_check(walked > 0.2 and pier.actor.position.distance_to(from) < 0.01, "Left walks the player (%.2f m) and its release stops them" % walked)
+	# Back (C-604: Esc, as Android's): to the map.
+	Keys.tap(root, KEY_ESCAPE)
 	for i in 3: await process_frame
 	_check(router.pops == 1, "Back pops the pier")
 	_check(TranslationServer.get_locale() == "zh_CN", "leaving the pier gives the device its locale back (%s)" % TranslationServer.get_locale())

@@ -206,6 +206,34 @@ func test_the_gear_opens_settings_and_back_goes_one_page_at_a_time() -> void:
 	ui.close_modal()
 	assert_float(ui.modal_top()).is_equal(INF)
 
+## SEN-C-630: a group card draws its own 1 stroke on the border colour all round, radius 16, white; the rows sit in an
+## inner clip 1 in, radius 15, so no row paints over the stroke at a corner (they were clipped to the outer curve).
+func test_a_group_card_keeps_its_stroke_at_every_corner() -> void:
+	var visits := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, "Farm visits")
+	var page: P0SettingsPage = auto_free(P0SettingsPage.settings("", 0, 0, {}, "", 0, false, "", "https://x", "", "",
+		"", false, [visits]))
+	page.add_account_foot()
+	add_child(page)
+	await await_idle_frame()
+	var clips: Array = page.find_children("Clip", "PanelContainer", true, false)
+	assert_int(clips.size()).is_equal(3)   # Privacy, Legal, Delete account
+	for clip: PanelContainer in clips:
+		var card := clip.get_parent() as PanelContainer
+		assert_int(card.clip_children).is_equal(CanvasItem.CLIP_CHILDREN_DISABLED)
+		var box := card.get_theme_stylebox(&"panel") as UiStyleBox
+		assert_object(box.bg_color).is_equal(UiTokens.COLOR_SURFACE_RAISED)
+		assert_object(box.border_color).is_equal(UiTokens.COLOR_BORDER)
+		assert_float(box.border_width).is_equal(float(UiTokens.STROKE_DEFAULT))
+		assert_object(box.corner_radius).is_equal(Vector4.ONE * UiTokens.RADIUS_CARD)
+		assert_int(clip.clip_children).is_equal(CanvasItem.CLIP_CHILDREN_AND_DRAW)
+		var inner := clip.get_theme_stylebox(&"panel") as UiStyleBox
+		assert_object(inner.corner_radius).is_equal(Vector4.ONE * (UiTokens.RADIUS_CARD - UiTokens.STROKE_DEFAULT))
+		assert_object(inner.bg_color).is_equal(UiTokens.COLOR_BORDER)   # the 1 between rows
+		assert_object(clip.get_rect()).is_equal(Rect2(Vector2.ONE, card.size - Vector2(2, 2)))   # 1 in on every side
+	assert_array(_labels(page.body)).is_equal(["Privacy", "Farm visits", "Blocked players", "0", "›", "Legal",
+		"Privacy Policy", "›", "Licenses", "›", "Delete account", "›"])
+	assert_str((page.find_child("SignOut", true, false) as Button).text).is_equal("Sign out")
+
 ## q(133) v3 (Q133-V3-MAPDATA 2425:129113): `Credits` — © Mapbox ›, © OpenStreetMap contributors › — then an untitled
 ## group 24 under it: Improve this map › and the switch Share anonymous map usage, its line under it; a tap anywhere on
 ## the row flips the switch.

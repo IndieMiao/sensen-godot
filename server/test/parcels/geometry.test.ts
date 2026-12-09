@@ -488,7 +488,7 @@ describe('routes with the parcel geometry (C-37)', () => {
     version = ok.json().parcel.farm_version;
     const farCalls = h.calls.length;
     h.setDown(true);
-    expect((await send([{ type: 'rest' }])).json().code).not.toBe('GEOMETRY_UNAVAILABLE');
+    expect((await send([{ type: 'claim_coffee' }])).json().code).not.toBe('GEOMETRY_UNAVAILABLE');
     expect(h.calls.length).toBe(farCalls);
     await app.close();
   });
