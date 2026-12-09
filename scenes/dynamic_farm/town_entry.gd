@@ -48,10 +48,10 @@ const FOCUS_SCALE := 1.6
 const FOCUS_IN_S := 0.28
 const FOCUS_OUT_S := 0.14
 
-## This entry's place and copy (Washington Square's unless made by pier()).
 ## SEN-C-629: Washington Square's pin is to be opened the next time the map shows (request_focus / take_focus).
 static var _focus_asked := false
 
+## This entry's place and copy (Washington Square's unless made by pier()).
 var lat := LAT
 var lon := LON
 var icon_path := ICON
@@ -109,7 +109,7 @@ static func take_focus() -> bool:
 	_focus_asked = false
 	return asked
 
-## Whether the ask is still waiting for the map (tests and the map's resume read it without taking it).
+## Whether the ask is still waiting for the map (the map reads it without taking it until its card opens).
 static func focus_asked() -> bool:
 	return _focus_asked
 

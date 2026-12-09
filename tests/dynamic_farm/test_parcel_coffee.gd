@@ -257,7 +257,20 @@ func _map_focus() -> void:
 	map._camera = camera
 	map._entry.visible = true
 	map._focus_town()
-	_check(map._entry.is_open(), "the map opens Washington Square's card (its Go stays the player's)")
+	_check(not map._entry.is_open() and camera.flights.is_empty(), "nothing asked: no card, no flight")
+	# V-2237: back from the farm the iris opens first (the trip's way back); the ask waits for it, not lost.
+	TownEntry.request_focus()
+	map._travel.phase = map._travel.Phase.OPEN
+	map._focus_town()
+	_check(not map._entry.is_open() and camera.flights.is_empty() and TownEntry.focus_asked(),
+		"while the iris opens: no card yet, the ask kept")
+	map._suspended = true
+	map._travel.phase = map._travel.Phase.IDLE
+	map._focus_town()
+	_check(not map._entry.is_open() and TownEntry.focus_asked(), "while the farm still covers the map: the ask kept")
+	map._suspended = false
+	map._focus_town()
+	_check(map._entry.is_open() and not TownEntry.focus_asked(), "the map still: the card opens, the ask taken")
 	_check(not camera.flights.is_empty() and camera.flights.back() == [TownEntry.LON, TownEntry.LAT, 14.0],
 		"…flying to its pin, the zoom kept (%s)" % [camera.flights])
 	_check(not map._opening and map.find_children("*", "ParcelTown", true, false).is_empty(), "nothing is entered")
