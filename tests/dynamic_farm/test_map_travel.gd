@@ -123,11 +123,13 @@ func _config() -> void:
 	_check(not c.is_empty(), "the trip's config reads (%s)" % MapTravel.CONFIG)
 	var spec := {"card_exit_ms": 160, "route_draw_ms": 360, "route_bulge": 0.18, "route_dash_px": 9, "route_gap_px": 6,
 		"route_under_px": 7, "route_px": 3, "walk_base_s": 0.9, "walk_per_km_s": 0.8, "walk_min_s": 1.2, "walk_max_s": 2.4,
-		"hop_hz": 3, "hop_px": 4, "arrive_scale": 1.18, "arrive_pop_ms": 220, "ripple_ms": 420, "ripple_scale": 1.8,
-		"iris_close_ms": 380, "iris_open_ms": 320, "token_idle_ms": 1600, "token_idle_px": 2, "token_pop_ms": 160,
+		"arrive_scale": 1.18, "arrive_pop_ms": 220, "ripple_ms": 420, "ripple_scale": 1.8,
+		"iris_close_ms": 380, "iris_open_ms": 320, "token_pop_ms": 160,
 		"token_pop_scale": 1.1, "token_lift_px": 6, "dest_bob_ms": 800, "dest_bob_px": 2, "iris_delay_ms": 120,
 		"top_fade_ms": 120, "land_pop_ms": 160, "land_from_scale": 0.6, "skip_ms": 120, "cancel_ms": 200, "reduced_fade_ms": 120}
 	for key in spec: _check(is_equal_approx(float(c.get(key, -1)), float(spec[key])), "config %s = %s (D-437)" % [key, spec[key]])
+	# C-624 (owner on SEN-C-621): the avatar does not float, standing or walking; the destination pin's float stays.
+	for key in ["hop_hz", "hop_px", "token_idle_ms", "token_idle_px"]: _check(not c.has(key), "no avatar float or hop: %s is gone (C-624)" % key)
 	_check(Color(str(c.iris_color)) == Color("E7F0DF"), "the iris is the map's occlusion colour #E7F0DF")
 	_check(Color(str(c.route_color)) == Color("7DAA32") and absf(Color(str(c.route_under_color)).a - 0.9) < 0.01, "route: #7DAA32 over 90 % white")
 	_check(c.fit_padding == {"top": 140.0, "bottom": 160.0, "left": 48.0, "right": 48.0} and c.fit_zoom == [15.0, 18.0], "framing: 140/160/48 padding, zoom 15–18")
@@ -188,10 +190,14 @@ func _timeline() -> void:
 	t.card_gone.connect(func(): log.append(["card"]))
 	_step(t, 50)
 	var home_tip: Vector2 = camera.geo_screen(HOME_GEO[0], HOME_GEO[1]) + Vector2(12, -35)
-	_check(t.token.visible and t.token.position.distance_to(home_tip - Vector2(17, 17)) <= 2.01, "the avatar stands at the top right of home (±2 idle float)")
+	var still := true
+	for i in 20:
+		_step(t, 100)
+		still = still and t.token.position.is_equal_approx(home_tip - Vector2(17, 17))
+	_check(t.token.visible and still, "the avatar stands still at the top right of home: no idle float over 2 s (C-624)")
 	camera.moves = true
 	_step(t, 400)
-	_check(t.token.position.is_equal_approx(home_tip - Vector2(17, 17)), "the idle float holds still while the map moves")
+	_check(t.token.position.is_equal_approx(home_tip - Vector2(17, 17)), "it holds still while the map moves")
 	camera.moves = false
 	var card := Control.new(); root.add_child(card)
 	for i in 3: await process_frame # past the first frames, whose tweens do not advance yet
@@ -204,7 +210,14 @@ func _timeline() -> void:
 	_check(log == [["card"]] and t.phase == MapTravel.Phase.WALK and camera.flights.is_empty(), "then walks; both ends on screen: no flight")
 	_step(t, 120)
 	_check(t.token.scale.x > 1.05, "the avatar pops to 1.1 before it walks")
-	_step(t, 600)
+	# C-624: past the pop, the avatar rides the route itself, token_lift_px above it, without a hop (sampled each 50 ms).
+	var no_hop := true
+	for i in 12:
+		_step(t, 50)
+		var lift := 6.0 * MapTravel.pop_curve(clampf(t._t / 160.0, 0.0, 1.0))
+		var on_route: Vector2 = t._point_on_route(t._wk) - Vector2(0, 17.0 + 6.0 + lift)
+		no_hop = no_hop and t.phase == MapTravel.Phase.WALK and (t.token.position + Vector2(17, 17)).distance_to(on_route) < 0.01
+	_check(no_hop, "walking: the avatar does not hop, it stays token_lift_px over the route (C-624)")
 	var at_mid: Vector2 = t.token.position
 	var start := home_tip - Vector2(17, 17)
 	var pin_at: Vector2 = camera.geo_screen(TownEntry.LON, TownEntry.LAT)
