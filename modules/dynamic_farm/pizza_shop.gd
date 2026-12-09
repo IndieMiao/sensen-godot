@@ -210,12 +210,19 @@ static func patience_elapsed(r: Dictionary, order: Dictionary, elapsed: int) -> 
 	var grace := int(r.get("patience", {}).get("grace_ms", 0)) if int(order.get("no", 1)) > 1 else 0
 	return maxi(0, elapsed - grace)
 
-## When the customer starts ordering `elapsed` ms after the order's `at`, the moment `pizza_talk` reports (SEN-C-504):
-## never later than the rules' talk_max_ms, as the server takes it; -1 when the rules have none (no `pizza_talk`).
-static func talk_ms(r: Dictionary, elapsed: int) -> int:
+## When the customer has said their order `elapsed` ms after the order's `at`, the moment `pizza_talk` reports (SEN-C-504):
+## never later than the rules' talk_max_ms after their first line `first` ms after the `at` (SEN-C-647: the walk in not
+## counted; the first line itself at most the rules' walk_max_ms), as the server takes it; -1 when the rules have none
+## (no `pizza_talk`).
+static func talk_ms(r: Dictionary, elapsed: int, first := 0) -> int:
 	var most = r.get("patience", {}).get("talk_max_ms")
 	if not (most is float or most is int): return -1
-	return clampi(elapsed, 0, int(most))
+	return clampi(elapsed, 0, first_ms(r, first) + int(most))
+
+## The first line's moment `pizza_talk` reports (SEN-C-647), `first` ms after the order's `at`: at most the rules'
+## walk_max_ms, as the server takes it (0 without it: talk_max_ms from reaching the counter).
+static func first_ms(r: Dictionary, first: int) -> int:
+	return clampi(first, 0, int(r.get("patience", {}).get("walk_max_ms", 0)))
 
 ## The customer's mood `elapsed` ms after reaching the counter (the server's moodOf): happy, calm, impatient, angry.
 static func mood_of(r: Dictionary, order: Dictionary, elapsed: int) -> String:

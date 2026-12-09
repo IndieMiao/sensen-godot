@@ -472,9 +472,13 @@ class SceneRow extends Control:
 	var page: Control
 	var _layer: CanvasLayer
 	var _opening := false
-	func _init(team_: Node = null, below_: Control = null) -> void:
+	## SEN-C-542 × SEN-C-623: `below` and the controls here, the lowest one showing sets the row's top (the pier, the
+	## Travel Post and the cottage: the coins capsule hung under their top bar at the right, the row under it).
+	var also_below: Array = []
+	func _init(team_: Node = null, below_: Control = null, also_below_: Array = []) -> void:
 		team = team_
 		below = below_
+		also_below = also_below_
 		name = "VoiceTeamRow"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -569,11 +573,8 @@ class SceneRow extends Control:
 		if box.visible != was: shown_changed.emit()
 	## Under `below` (its laid-out rect), the right edge 12 in.
 	func _place() -> void:
-		var top := 0.0
-		if is_instance_valid(below) and below.is_inside_tree():
-			var inv := get_global_transform().affine_inverse()
-			var r := below.get_global_rect()
-			top = (inv * Vector2(0, r.end.y)).y + GAP
+		var top := _below_bottom()
+		top = top + GAP if top > -INF else 0.0
 		var s := box.get_combined_minimum_size()
 		box.size = s
 		box.position = Vector2(size.x - UiTokens.SIZE_SCREEN_EDGE - s.x + 2.0, top - (s.y - MicKey.SIDE) * 0.5)
@@ -581,10 +582,18 @@ class SceneRow extends Control:
 	func card_top() -> float:
 		_place()
 		if box.visible: return card_top_under()
-		var top := 0.0
+		var top := _below_bottom()
+		return (top if top > -INF else 0.0) + 10.0
+	## The lowest bottom edge here of `below` (in the tree) and of `also_below` (showing); -INF with none.
+	func _below_bottom() -> float:
+		var bottom := -INF
+		var inv := get_global_transform().affine_inverse()
 		if is_instance_valid(below) and below.is_inside_tree():
-			top = (get_global_transform().affine_inverse() * Vector2(0, below.get_global_rect().end.y)).y
-		return top + 10.0
+			bottom = (inv * Vector2(0, below.get_global_rect().end.y)).y
+		for c in also_below:
+			if c is Control and is_instance_valid(c) and (c as Control).is_visible_in_tree():
+				bottom = maxf(bottom, (inv * Vector2(0, (c as Control).get_global_rect().end.y)).y)
+		return bottom
 	## Where the scene's toast pill goes while this row shows: under it (3C).
 	func toast_below() -> Control: return box
 	## Where a card under this row starts (as the invite card, 12 under the 40 disc), or -1 while it is hidden.

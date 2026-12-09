@@ -121,6 +121,11 @@ func retry_downloads() -> void:
 	for slot in _waiting.keys():
 		loader.fetch(_waiting[slot])
 
+## The part drawn in `slot` (applied, not just asked for), null for none. SEN-C-634: the dressing room frames an outfit
+## tried on under the buy bar down to its hem.
+func worn_part(slot: StringName) -> AvatarPartDef:
+	return _loaded_defs.get(slot)
+
 func is_slot_busy(slot: StringName) -> bool:
 	return _slot_request.has(slot) or _pending_defs.has(slot)
 

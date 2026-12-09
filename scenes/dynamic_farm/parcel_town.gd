@@ -22,6 +22,13 @@ extends Control
 ##   kitchen upgrades sheet (kitchen_upgrades.gd), whose Buy sends `buy_kitchen_upgrade`; the main/secondary rules for his
 ##   other keys stay (LOCK-16 scope, SEN-C-225#9; the owner's word on the key is SEN-Q-419). A bought one says
 ##   `Spice Rack added`.
+## - SEN-C-601 (design SEN-C-599 D-1624, owner SEN-Q-959; LOCK-16 reconsidered there): one more secondary key, `Animals`,
+##   last (after Kitchen, also when the rules have no kitchen upgrades), opens the Animals sheet (animals_sheet.gd): the
+##   chicken, cow and sheep rows, each Buy sending `buy_animal` for its house (the server's SEN-C-600, at the rules'
+##   price, SEN-Q-957). While it is out no Buy can be pressed; the answer redraws the sheet. Bought: `Chicken added`
+##   with the animal's picture, and the farm shows it in its house when next drawn. Refused because the save changed
+##   (no house, full, short of feed or coins): no toast, the row's grey key says it (SEN-C-599#45). Any other failure:
+##   `Couldn't buy. Try again.`, nothing taken.
 ## - Since C-191 the room's Request Board opens here too (who = BOARD): no keeper and no greeting, the board drawer
 ##   (parcel_board.gd) straight away; its keys send `accept_request` / `deliver_request` / `drop_request`, and closing
 ##   it leaves.
@@ -29,6 +36,11 @@ extends Control
 ##   crops, the town sends `claim_seed_aid` once (ParcelFarm.seed_aid_refusal decides whether to ask; the server decides);
 ##   given, her greeting line says so and the existing `Received … ×N` toast names the seeds. Nothing else on the card
 ##   changes (LOCK-16: Trade stays the one key). A refusal is silent: the greeting stays as it was.
+## - SEN-C-629 (LOCK-16 复议, the owner's SEN-Q-976 on the SEN-C-627 design): Jasmine gives a free Coffee. Under Trade, still
+##   her one primary key, one secondary key (ParcelCoffee.greet_state): `Take Coffee` sends `claim_coffee`; the cooldown not
+##   over greys it `Next Coffee in 3h 12m` (counted down while the card is open), a cup already in the bag `Coffee in bag`.
+##   Given: the existing `Received Coffee ×1` toast and the key greys with the new cooldown. A refusal for a save moved on
+##   redraws the key from the save answered, without a toast; anything else says `Couldn't take it. Try again.`.
 ## C-186 (C-185 §3.3–3.4, MS-13–17): a read done within `motion/delay/loadingGrace` (300) opens the greeting with its
 ## line; a slower one opens it at 300 with the portrait and name and three dots looping, then the line fades in and the
 ## keys follow. Greeting → counter / sheet hands over (the card leaves by M-05, the drawer rises 80 later); drawers leave
@@ -47,6 +59,9 @@ const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
 const Board = preload("res://scenes/dynamic_farm/parcel_board.gd")
 const KitchenUpgrades = preload("res://scenes/dynamic_farm/kitchen_upgrades.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
+const AnimalsSheet = preload("res://scenes/dynamic_farm/animals_sheet.gd")
+const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const MARKET := "market"
 const CARPENTER := "carpenter"
@@ -92,6 +107,9 @@ var card: UiNpcCard
 var counter: Counter
 var upgrade_sheet: Upgrade
 var kitchen_sheet: KitchenUpgrades
+var animals_sheet: AnimalsSheet
+## SEN-C-601: the animals' pictures, drawn once each while the town is up.
+var _thumbs: Node
 var board: Board
 ## Server time minus this device's clock at the last answer (the board's countdowns and day run on the server's clock).
 var server_offset := 0
@@ -109,6 +127,8 @@ var _dots: Tween
 var level_card: UiRewardMoment
 var _level_layer: Control
 var _handing_in := false   # MS-17: the needs are going in; a second tap does nothing
+## SEN-C-629: redraws the Coffee key's countdown each second while Jasmine's greeting is open (its text turns by the minute).
+var _coffee_clock: Timer
 
 ## who: MARKET, CARPENTER or BOARD; store answers read() and send(); parcel_id names the player's parcel (the met record).
 static func open(parent: Node, who_: String, store_: RefCounted, parcel_id_: String, met_path := MET_PATH) -> Control:
@@ -141,6 +161,13 @@ func _ready() -> void:
 	add_child(toast)
 	toast.shown.connect(func(_t: String, _s: int): _place_toast())
 	stack.opened.connect(func(_l: int, c: Control): _follow(c))
+	if who == MARKET:
+		_coffee_clock = Timer.new()
+		_coffee_clock.name = "CoffeeClock"
+		_coffee_clock.wait_time = 1.0
+		_coffee_clock.timeout.connect(refresh_coffee)
+		add_child(_coffee_clock)
+		_coffee_clock.start()
 	await reload()
 
 ## Reads the parcel save and greets again; a failed read says so and offers Retry.
@@ -178,6 +205,7 @@ func _adopt(result: Dictionary) -> bool:
 	if counter != null and is_instance_valid(counter): counter.refresh(farm)
 	if upgrade_sheet != null and is_instance_valid(upgrade_sheet): upgrade_sheet.refresh(farm)
 	if kitchen_sheet != null and is_instance_valid(kitchen_sheet): kitchen_sheet.refresh(farm)
+	if animals_sheet != null and is_instance_valid(animals_sheet): animals_sheet.refresh(farm)
 	if board != null and is_instance_valid(board): board.refresh(farm)
 	return true
 
@@ -340,6 +368,46 @@ func _greet_market() -> void:
 	trade.activated.connect(open_counter)
 	card.content.add_child(trade)
 	keys.trade = trade
+	# SEN-C-629: the Coffee, one secondary key under Trade (none in rules without Coffee).
+	var coffee := Coffee.greet_state(ParcelFarm.rules(), farm, server_now())
+	if coffee.is_empty(): return
+	var coffee_key := UiCommandButton.new(str(coffee.text), UiCommandButton.Kind.SECONDARY)
+	coffee_key.name = "Coffee"
+	coffee_key.sends = true
+	coffee_key.reason = str(coffee.reason)
+	coffee_key.activated.connect(claim_coffee)
+	coffee_key.unavailable_pressed.connect(func(reason: String): refused(coffee_key, reason))
+	card.content.add_child(coffee_key)
+	keys.coffee = coffee_key
+
+## SEN-C-629: the Coffee key's grey line follows the server's clock while the greeting is open; when the cooldown ends it
+## reads what comes next (`Coffee in bag` or `Take Coffee`). Nothing is sent.
+func refresh_coffee() -> void:
+	if busy or farm.is_empty() or not keys.has("coffee") or not is_instance_valid(keys.coffee): return
+	var coffee := Coffee.greet_state(ParcelFarm.rules(), farm, server_now())
+	var key: UiCommandButton = keys.coffee
+	var reason := str(coffee.get("reason", ""))
+	if key.reason != reason: key.reason = reason
+
+## SEN-C-629: takes Jasmine's free Coffee (`claim_coffee`). Given: `Received Coffee ×1` with its icon, and the greeting
+## redraws (the key greys with the cooldown). Refused because the save moved on (the cooldown, a cup held): the key redraws
+## from the save the server answered, no toast. Anything else (no reply, a conflict): `Couldn't take it. Try again.`
+func claim_coffee() -> Dictionary:
+	if busy or farm.is_empty(): return {}
+	var rules := ParcelFarm.rules()
+	var id := Coffee.item(rules)
+	if id.is_empty(): return {}
+	busy = true
+	var result: Dictionary = await store.send(farm_version, [{"type": "claim_coffee"}])
+	busy = false
+	if not is_inside_tree(): return result
+	_adopt(result)
+	if result.get("ok", false):
+		toast.show_toast(Coffee.RECEIVED % [ParcelItems.name_of(id), 1], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(id))
+	elif not str(result.get("code", "")) in Coffee.CLAIM_REFUSALS:
+		toast.show_toast(Coffee.TAKE_FAILED, ToastLayer.Severity.REFUSED)
+	if card != null and is_instance_valid(card) and not _switching: _greet()
+	return result
 
 func _greet_carpenter() -> void:
 	var rule: Dictionary = ParcelFarm.rules().get("economy", {}).get("blueprints", {}).get(BLUEPRINT, {})
@@ -377,13 +445,20 @@ func _greet_carpenter() -> void:
 		up.activated.connect(open_upgrade)
 		card.content.add_child(up)
 		keys.upgrade = up
-	# SEN-C-225: the kitchen upgrades, one secondary key last (none in rules without them).
-	if ParcelFarm.rules().get("kitchen", {}).get("upgrades", {}).is_empty(): return
-	var kitchen_key := UiCommandButton.new(KitchenCopy.KITCHEN_KEY, UiCommandButton.Kind.SECONDARY)
-	kitchen_key.name = "Kitchen"
-	kitchen_key.activated.connect(open_kitchen)
-	card.content.add_child(kitchen_key)
-	keys.kitchen = kitchen_key
+	# SEN-C-225: the kitchen upgrades, one secondary key (none in rules without them).
+	if not ParcelFarm.rules().get("kitchen", {}).get("upgrades", {}).is_empty():
+		var kitchen_key := UiCommandButton.new(KitchenCopy.KITCHEN_KEY, UiCommandButton.Kind.SECONDARY)
+		kitchen_key.name = "Kitchen"
+		kitchen_key.activated.connect(open_kitchen)
+		card.content.add_child(kitchen_key)
+		keys.kitchen = kitchen_key
+	# SEN-C-601: the animals, one secondary key last, always there (houses not built show as grey rows in the sheet).
+	if AnimalsSheet.model(ParcelFarm.rules(), farm).is_empty(): return
+	var animals_key := UiCommandButton.new(AnimalsSheet.say(AnimalsSheet.COPY.key, can_auto_translate()), UiCommandButton.Kind.SECONDARY)
+	animals_key.name = "Animals"
+	animals_key.activated.connect(open_animals)
+	card.content.add_child(animals_key)
+	keys.animals = animals_key
 
 func open_counter() -> void:
 	if farm.is_empty(): return
@@ -439,6 +514,75 @@ func buy_upgrade(upgrade: String) -> Dictionary:
 		toast.show_toast(KitchenCopy.ADDED % str(KitchenCopy.UPGRADES.get(upgrade, upgrade)), ToastLayer.Severity.SUCCESS, "", 0.0,
 			load(str(KitchenUpgrades.ICONS.get(upgrade, KitchenUpgrades.ICONS.extension))))
 	return result
+
+## SEN-C-655: the Animals key follows the town's auto-translation, as Scott's other keys do (English under the dynamic
+## farm's root, C-144): a changed locale or auto_translate_mode re-reads it.
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_TRANSLATION_CHANGED or not is_instance_valid(keys.get("animals")): return
+	(keys.animals as UiCommandButton).label = AnimalsSheet.say(AnimalsSheet.COPY.key, can_auto_translate())
+
+## SEN-C-601: Scott's Animals sheet over the greeting, as his kitchen upgrades sheet opens.
+func open_animals() -> void:
+	if farm.is_empty(): return
+	animals_sheet = AnimalsSheet.new(farm, animal_picture)
+	animals_sheet.close_requested.connect(func(): stack.close_drawer())
+	animals_sheet.buy_requested.connect(buy_animal)
+	_hand_over(animals_sheet)
+	_switching = true
+	stack.open_drawer(animals_sheet, {"animate_out": true})
+	_switching = false
+	_place_toast()
+
+## SEN-C-601: an animal's picture (its model drawn once, BlueprintThumbs).
+func animal_picture(kind: String) -> Texture2D:
+	if _thumbs == null:
+		_thumbs = Thumbs.new()
+		_thumbs.name = "AnimalThumbs"
+		add_child(_thumbs)
+	return _thumbs.animal(kind, 1.0)   # framed to its bounds: the scale does not show
+
+## SEN-C-601: `buy_animal` for house `building` at the rules' price (the server's own; none is sent). Every Buy is still
+## until the answer (SEN-C-599#45 ①), which redraws the sheet. Bought: `Chicken added` with its picture. Refused because
+## the save changed (the server's refusal, or a version conflict whose save now refuses the row): no toast, the save read
+## back so the row's grey key says why (②). Else `Couldn't buy. Try again.`.
+func buy_animal(building: int) -> Dictionary:
+	if busy: return {}
+	var entry := {}
+	for e: Dictionary in AnimalsSheet.model(ParcelFarm.rules(), farm):
+		if int(e.building) == building and building > 0: entry = e
+	var sheet := animals_sheet if animals_sheet != null and is_instance_valid(animals_sheet) else null
+	if sheet != null: sheet.hold(building)
+	busy = true
+	var result: Dictionary = await store.send(farm_version, [{"type": "buy_animal", "building": building}])
+	busy = false
+	if not is_inside_tree(): return result
+	var adopted := _adopt(result)
+	var ok: bool = result.get("ok", false)
+	if not ok and str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and not adopted:
+		busy = true
+		adopted = _adopt(await store.read())
+		busy = false
+		if not is_inside_tree(): return result
+	if not adopted and sheet != null and is_instance_valid(sheet): sheet.refresh(farm)
+	if ok:
+		var kind := ""
+		for b: Dictionary in ParcelFarm.buildings_of(farm):
+			if int(b.id) == building and not (b.get("animals", []) as Array).is_empty(): kind = str(b.animals[-1])
+		toast.show_toast(AnimalsSheet.added(str(entry.get("en", "")), can_auto_translate()), ToastLayer.Severity.SUCCESS, "", 0.0,
+			animal_picture(kind) if kind != "" else null)
+	elif not str(result.get("code", "")) in AnimalsSheet.CONDITION_CODES and _animal_refusal(building) == "":
+		# Only when the row could still be bought (a lost connection, a server error, or a save that moved on with
+		# nothing this row needs changed). A save read back that now refuses it (409 VERSION_CONFLICT carries the
+		# current save: coins spent elsewhere) only shows its grey key (SEN-C-599#45 ②; V-2274).
+		toast.show_toast(AnimalsSheet.say(AnimalsSheet.COPY.failed, can_auto_translate()), ToastLayer.Severity.REFUSED)
+	return result
+
+## SEN-C-601: why house `building` cannot be bought on the farm as now held (its refusal code, "" when it can be).
+func _animal_refusal(building: int) -> String:
+	var b := {}
+	for x: Dictionary in ParcelFarm.buildings_of(farm):
+		if int(x.id) == building: b = x
+	return str(ParcelFarm.buy_animal_refusal(ParcelFarm.rules(), farm, b, building).code)
 
 ## MS-14: a drawer replacing the greeting rises in `motion/delay/handoff` (80) after the card starts leaving (M-05).
 func _hand_over(drawer: UiDrawer) -> void:
@@ -685,6 +829,7 @@ func _on_layer_closed(layer: int, _content: Control) -> void:
 		counter = null
 		upgrade_sheet = null
 		kitchen_sheet = null
+		animals_sheet = null
 		board = null
 		if who == BOARD: close()
 		elif is_inside_tree(): _greet_again.call_deferred()

@@ -33,6 +33,10 @@ var base_url := DEFAULT_BASE
 var token := ""
 ## transport.call(method, url, headers, body_text) -> Response
 var transport: Callable
+## SEN-C-614: called with the token a request carried when the server answers it 401 UNAUTHENTICATED: that token is no
+## longer good (the account signed in on another device). Requests without a token and the /auth/ routes (Sign out sends
+## this phone's own token to be revoked) are left out. Net decides what it means (NetService.session_lost).
+var unauthenticated := Callable()
 
 func _init(p_base_url := DEFAULT_BASE, p_transport := Callable()) -> void:
 	base_url = p_base_url
@@ -66,8 +70,13 @@ func request(method: String, path: String, body: Variant = null) -> Response:
 	var text := "" if body == null else JSON.stringify(body, "", true, true)
 	if not transport.is_valid():
 		return Response.new(false, 0, {}, "no transport")
+	var sent := token
 	var r = await transport.call(method, base_url + path, headers, text)
-	return r if r is Response else Response.new(false, 0, {}, "bad transport result")
+	var response: Response = r if r is Response else Response.new(false, 0, {}, "bad transport result")
+	if response.ok and response.status == 401 and str(response.json.get("code", "")) == "UNAUTHENTICATED" \
+			and not sent.is_empty() and not path.begins_with("/auth/") and unauthenticated.is_valid():
+		unauthenticated.call(sent)
+	return response
 
 const DEBUG_LOG := "user://net_debug.log"
 

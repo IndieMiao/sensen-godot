@@ -518,6 +518,26 @@ func _run() -> void:
 	var box: Control = row.get("box")
 	verify(box.visible and (row.get("pill") as Control).get("count_label").text == "3", "in a team: the pill with the team's count, the key (3A)")
 	verify(box.position.y >= 130.0 - 2.0 and is_equal_approx(box.position.x + box.size.x, 360.0 - 12.0 + 2.0), "under the place chip, 12 in from the right")
+	# SEN-C-623's coins capsule hung under the top bar at the right (the pier, the Travel Post, the cottage): the row
+	# under it while it shows, back under the bar while it is hidden (no number known yet).
+	var row_y := box.position.y
+	var coins := Control.new()
+	coins.position = Vector2(292, 134)
+	coins.size = Vector2(56, 32)
+	coins.visible = false
+	canvas.add_child(coins)
+	row.set("also_below", [coins])
+	await frames()
+	verify(is_equal_approx(box.position.y, row_y), "the coins capsule hidden: the row stays where it was")
+	coins.visible = true
+	await frames()
+	verify(box.position.y >= 166.0 - 2.0 and is_equal_approx(box.position.x + box.size.x, 360.0 - 12.0 + 2.0),
+		"the coins capsule showing: the row under it, not over it (SEN-C-623)")
+	coins.visible = false
+	await frames()
+	verify(is_equal_approx(box.position.y, row_y), "the coins capsule hidden again: the row back up")
+	coins.queue_free()
+	row.set("also_below", [])
 	verify((row.get("key") as Control).get("look") == "off", "the key: off at first")
 	(row.get("key") as Button).pressed.emit()
 	await frames()

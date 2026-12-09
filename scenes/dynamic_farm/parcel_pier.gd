@@ -70,6 +70,10 @@ extends Node3D
 ## the latest lines over a `Message` pill, which opens the channel drawer in the safety layer's stack; a line said rises
 ## over its speaker's head. With the room only, and only for a player the age page lets through. While the drawer is up the
 ## bait chip steps aside (the keys go under an open drawer, v3 C-L4).
+## SEN-C-598 (design SEN-C-597 D-1630 frames 3, 4; owner SEN-Q-964): the farm's phone button at the right, at the farm's
+## height, the Hook key (centred at the foot) left where it is. It stands on its own layer (PHONE_LAYER) over the fishing
+## panel's input shield, so it opens the phone while a line is out; the phone's scrim then takes every touch, the thumb
+## key's too, and the cast goes on under it. Like the bait chip it steps aside under the safety layer's drawers and cards.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -88,6 +92,10 @@ const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat = preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
+## SEN-C-598: the phone button's layer, over the fishing panel's (FishingPanel: 30).
+const PHONE_LAYER := 31
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -237,6 +245,9 @@ var _settled := false
 var toast: ToastLayer
 ## C-250: the farm top bar's Energy chip (LOCK-06, the C-186 clay capsule) as is; display only here (no LOCK-09 panel).
 var energy_chip: UiEnergyChip
+## SEN-C-623 (design SEN-C-622 图 2, owner SEN-Q-971, LOCK-06): the farm's coins capsule, under the top bar at the right
+## (its first row is full), following the save's replies (parcel_coins.gd).
+var coins: ParcelCoins.Capsule
 ## The bait for the next cast ("" none), picked on the bait chip from what the bag holds.
 var bait := ""
 ## A tap on the water waiting for the player to reach its edge point: {origin, target}.
@@ -327,10 +338,15 @@ var keys: PlayKeys
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
+## SEN-C-598: the phone button, its layer and the home's save the map handed in (until the pier's own read).
+var phone_key: Control
+var phone_layer: CanvasLayer
+var phone_arg := {}
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
+	phone_arg = args.get(PhoneKey.ARG, {})
 	var client = args.get("client", store.get("client") if store != null and "client" in store else null)
 	online_client = client as ApiClient if client is ApiClient else null
 
@@ -345,8 +361,10 @@ func _ready() -> void:
 	_build_hud()
 	panel = PierPanel.new()
 	panel.name = "PierFishing"
+	panel.gauge_right = PhoneKey.COLUMN_W   # SEN-C-598: the reel gauge's right edge at most the screen's less 60
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
+	panel.visibility_changed.connect(_fit_stop_room)   # C-645: the Stop key's room at the top row's end
 	panel.stowed.connect(_float_result)
 	panel.cast_started.connect(func(): _tell_line(0.0))   # C-329: the cast goes to the room as it starts, its reply or not
 	# C-268: while the panel is open the toasts sit above its thumb key (after the panel's own deferred fit), and a tap
@@ -879,6 +897,7 @@ func _process(dt: float) -> void:
 	elif _next_view_in == 0 and not is_instance_valid(view) and not is_instance_valid(next_view) and not _leaving and not _opening:
 		_next_view_in = -1
 		_prebuild_view()
+	_refresh_phone()
 	if _suspended or actor == null: return
 	if not tap_waiting.is_empty() and _spots_ready and not busy:
 		var tap := tap_waiting
@@ -1331,6 +1350,7 @@ func _adopt(result: Dictionary) -> void:
 		if not next.is_empty():
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
+			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())
 	if is_inside_tree():
 		_refresh_bait()
 		_refresh_energy()
@@ -1435,6 +1455,7 @@ func _refresh_energy() -> void:
 	if energy_chip == null: return
 	var e := energy_now()
 	energy_chip.visible = not e.is_empty()
+	energy_chip.get_parent().visible = energy_chip.visible   # C-645: its slot (the gap before it) with it
 	if e.is_empty(): return
 	var regen := "Full" if e.next_in == null else "+1 in " + P0Logic.duration(float(e.next_in))
 	energy_chip.show_energy(int(e.value), int(e.max), regen, int(ParcelFarm.rules().fishing.cast_energy))
@@ -1579,13 +1600,16 @@ func leave() -> void:
 func keys_reach_world() -> bool:
 	return keys_reach_pier() and not _opening and not (is_instance_valid(view) and panel.visible)
 
-## C-604: ... the fishing panel's thumb button (Space / E) and the chat (Enter): in front, no layer of the room's open.
+## C-604: ... the fishing panel's thumb button (Space / E) and the chat (Enter): in front, no layer of the room's open,
+## no phone over the pier (SEN-C-643: its scrim stops a finger, so it stops the keys too).
 func keys_reach_pier() -> bool:
+	if phone_key != null and phone_key.phone_open(): return false
 	return not _suspended and not _leaving and not (safety != null and bool(safety.call(&"is_open")))
 
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
 	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first (over the panel too)
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
 		emotes.close_ring()
@@ -1600,6 +1624,7 @@ func suspend() -> void:
 	_suspended = true
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
+	_refresh_phone()
 	if online: online.hold()
 	if chat: chat.close()   # C-530: its drawer, lines and bubbles (the room is left meanwhile)
 	if safety != null: safety.call("close")   # its drawers and card; the layer stays for the return
@@ -1608,6 +1633,7 @@ func suspend() -> void:
 func resume() -> void:
 	_suspended = false
 	if _hud: _hud.show()
+	_refresh_phone()
 	cam.make_current()
 	if online: online.release()
 
@@ -1658,9 +1684,12 @@ func _build_hud() -> void:
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
-	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right, on the
-	# scene's layer; the pill opens the Friends page over the room (with its team zone).
-	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top)
+	coins = ParcelCoins.Capsule.new(true)
+	root.add_child(coins)
+	coins.hang_under(_top)
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
 	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
 	root.add_child(_voice_row)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
@@ -1681,6 +1710,22 @@ func _build_hud() -> void:
 	toast = ToastLayer.new()
 	toast.name = "Toasts"
 	root.add_child(toast)
+	# SEN-C-598: the phone button on its own layer over the fishing panel's; its tip under the top bar, as the room's pill.
+	phone_layer = CanvasLayer.new()
+	phone_layer.name = "PhoneLayer"
+	phone_layer.layer = PHONE_LAYER
+	add_child(phone_layer)
+	phone_key = PhoneKey.new()
+	phone_layer.add_child(phone_key)
+	phone_key.place_tip(safety_toast_top(), [_top, _voice_row.call("toast_below")])   # SEN-C-542 (3C): under the team row
+	phone_key.show_arg(phone_arg)
+
+## SEN-C-598: the phone button shows with the pier's HUD and steps aside under the safety layer's drawers and cards (the
+## chat drawer among them; SEN-C-656: the chat's terms card too), as the keys under an open drawer.
+func _refresh_phone() -> void:
+	if phone_layer == null: return
+	phone_layer.visible = _hud.visible
+	phone_key.visible = not (safety != null and bool(safety.call("is_open")))
 
 ## The room's top bar (parcel_outpost.gd): a Ø36 glass back and a glass capsule with the place over the city.
 func _top_bar() -> HBoxContainer:
@@ -1719,15 +1764,38 @@ func _top_bar() -> HBoxContainer:
 	chip.label().theme_type_variation = UiTokens.STYLE_TYPE_LABEL_ON_DARK
 	chip.detail_label().name = "City"
 	bar.add_child(chip)
-	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule.
+	# C-250: the farm's clay Energy capsule (LOCK-06), its links reaching back to the place capsule. C-645: in a slot whose
+	# left margin makes the gap the links' reach, so they meet the place's edge instead of running 2 under it.
+	var energy_slot := MarginContainer.new()
+	energy_slot.name = "EnergySlot"
+	energy_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	energy_slot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	energy_slot.add_theme_constant_override(&"margin_left", ceili(UiEnergyChip.LINK_REACH) - UiTokens.SPACE_S3)
+	energy_slot.visible = false
+	bar.add_child(energy_slot)
 	energy_chip = UiEnergyChip.new(true)
 	energy_chip.name = "Energy"
 	energy_chip.theme = UiKit.theme()
 	energy_chip.visible = false
 	energy_chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	bar.add_child(energy_chip)
+	energy_slot.add_child(energy_chip)
 	bar.pre_sort_children.connect(_fit_top)
 	return bar
+
+## C-645: while the fishing panel is open its Stop key (X) takes the top row's right end (stop_key_at), so the bar ends
+## STOP_SLOT short of the screen's edge: the Energy capsule moves left beside it and the place cuts with … (_fit_top).
+## Closed, the bar reaches the edge again.
+const STOP_SLOT := UiTokens.SIZE_TOUCH_MIN + UiTokens.SPACE_S3
+func _fit_stop_room() -> void:
+	if _top == null: return
+	_top.offset_right = -UiTokens.SIZE_SCREEN_EDGE - (STOP_SLOT if panel != null and panel.visible else 0)
+	_top.queue_sort()   # held at its keys' width (wider than the room) the bar is not resized, so _fit_top would not run
+
+## Where the fishing panel puts its Stop key of `size` (global): at the top row's right end, SIZE_SCREEN_EDGE from the
+## screen's side, centred on the row.
+func stop_key_at(size: Vector2) -> Vector2:
+	var view_w := get_viewport().get_visible_rect().size.x
+	return Vector2(view_w - UiTokens.SIZE_SCREEN_EDGE - size.x, _top.offset_top + (_top.get_combined_minimum_size().y - size.y) * 0.5)
 
 ## C-633 (SEN-C-622 §4 item 1): the place capsule's two lines take only the room the row leaves them. In the room the
 ## people pill joins Back, the place and the Energy capsule, 25 wider than a 360 screen together, so a line too long for
@@ -1752,7 +1820,8 @@ func _fit_top() -> void:
 	for l: Label in [chip.label(), chip.detail_label()]:
 		var whole := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
 			l.get_theme_font_size(&"font_size")).x
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		# C-645: FORCE, as plain TRIM_ELLIPSIS leaves the … off a cut under 6 letters (fishing at 360 with the pill: `Aqua`).
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 		l.custom_minimum_size.x = ceilf(minf(whole, room))
 
 func _safe_top() -> float:

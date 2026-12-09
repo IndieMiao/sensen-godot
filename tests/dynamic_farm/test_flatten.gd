@@ -3,7 +3,7 @@ extends SceneTree
 ## rules against the server on the shared cases (fixtures/flatten_cases.json, also run by server/test/parcels/farm.test.ts),
 ## the second action's choice (Space.second_action), and the real scene on the local save. C-302 (SEN-C-294 R4, owner
 ## SEN-Q-462): Flatten is the second action's capsule left of the main key (the hoe and `Flatten`), shown on tilled soil
-## while the bag holds the hoe, the main key keeping Sow / Water / Harvest; picking the hoe in the bag changes nothing.
+## while the bag holds the spade, the main key keeping Sow / Water / Harvest; picking the hoe in the bag changes nothing.
 ## The key's badge and the quick bar's gold frame name the same thing (the seed for Sow, the pail for Water, the hoe for
 ## Till, nothing for Harvest). An empty cell flattens on the capsule's press; a sown cell asks first (Cancel keeps it and
 ## sends nothing, Flatten takes the crop, no seed back); the ground can be tilled again; reopening keeps the flattened
@@ -178,11 +178,11 @@ func _settle(farming: Node) -> void:
 	_check(not farming.busy, "a press finishes")
 	for _i in 3: await process_frame
 
-## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Spade shown), [] for none.
 func _held_tools() -> Array:
 	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
 	if grip == null: return []
-	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+	return ["Axe", "Pickaxe", "Spade"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
 
 ## C-608: once the labour clip is over (the player free again), whether every grip tool is put away.
 func _tools_away() -> bool:
@@ -193,6 +193,56 @@ func _tools_away() -> bool:
 
 func _card(farming: Node) -> Control:
 	return farming._ui.find_child("FlattenCard", true, false) as Control
+
+## Sample the actual handoff, including a cut during the shrink. Step its own tween so these
+## checks cover the overlap even on a runner that draws less than once every 0.2 seconds.
+func _spade_handoff(cell: Vector2i) -> void:
+	for interrupted in [false, true]:
+		_check(scene._take_pail(), "C-635: the filled pail can be carried")
+		scene._show_pail(true, true)
+		scene.labour("till", [cell], 1.2)
+		var tween: Tween = scene._pail_tween
+		tween.pause()
+		tween.custom_step(scene.PAIL_SHOW_S * 0.5)
+		_check(scene._pail.visible and _held_tools().is_empty(), "C-635: only the shrinking pail is in hand")
+		if interrupted: scene.cut_labour()
+		tween.custom_step(scene.PAIL_SHOW_S)
+		_check(not scene._pail.visible and _held_tools() == ([] if interrupted else ["Spade"]),
+			"C-635: pail hidden before spade appears; cutting the stroke cancels the handoff")
+		if not interrupted:
+			_spade_pose()
+			scene.cut_labour()
+		_check(not scene._grip.get_node("TurnedEarth").visible, "C-635: cutting a dig hides every soil fragment")
+
+## Rig space (+Z is forward): sample the spade tip, shoulder, both palms and tossed clod.
+## A held tool alone used to pass even with the old bare-handed scrape beside the ankle.
+func _spade_pose() -> void:
+	var player: AnimationPlayer = scene._rig.get_node("AnimationPlayer")
+	var bones: Skeleton3D = scene._rig.skeleton
+	var grip: Node3D = scene._grip.get_node("Hand/Grip")
+	var was_active: bool = player.playback_active
+	player.playback_active = true   # RigActivity puts the off-screen (headless) rig to sleep.
+	var clod: Node3D = scene._grip.get_node("TurnedEarth/Clod")
+	var lifted := Vector3.ZERO
+	for t in [0.20, 0.44, 0.66, 0.86, 1.02, 1.16]:
+		player.seek(t, true)
+		var handle := bones.get_bone_global_pose(bones.find_bone("Wrist_R")) * grip.transform
+		var lead := handle.affine_inverse() * (bones.get_bone_global_pose(bones.find_bone("Wrist_L")) * Vector3(-0.09, 0.006, 0.014))
+		_check(Vector2(lead.x, lead.z).length() < 0.025 and lead.y > 0.17 and lead.y < 0.24,
+			"C-635: separated palms on the spade shaft at %.2fs (%s)" % [t, lead])
+		var tip := handle * Vector3(0, 0.985, -0.034)
+		var tread := handle * Vector3(0, 0.724, 0.031)
+		if t == 0.44:
+			_check(absf(tip.x) < 0.18 and tip.z > 0.56 and tip.y < 0.01 and tread.y > 0.12,
+				"C-635: tip in front soil, steel shoulder still above it (%s, %s)" % [tip, tread])
+		if t == 0.86:
+			lifted = clod.position
+			_check(clod.scale.x > 0.20 and lifted.distance_to(handle * Vector3(0, 0.856, -0.052)) < 0.025 and lifted.y > 0.38,
+				"C-635: the raised blade carries a slice of soil")
+		if t == 1.16:
+			_check(clod.position.x > lifted.x + 0.28 and clod.position.y < 0.06,
+				"C-635: earth leaves the spade and falls to one side")
+	player.playback_active = was_active
 
 ## A seeded save: a cottage, three free cells tilled, a dry carrot on the second and a ripe one on the third.
 func _seed_save() -> void:
@@ -244,6 +294,7 @@ func _scene() -> void:
 	_check(cells.size() == 3, "three free cells to till")
 	if cells.size() < 3: return
 	var farming := await _open()
+	_spade_handoff(cells[0])
 	# Obstacles over a chosen cell would hide the soil's own key: those cells are left out of the checks.
 	for at: Vector2i in cells: _check(not farming.obstacle_cells().has(at), "cell %s is clear of the yard's obstacles" % [at])
 	var empty := cells[0]
@@ -254,6 +305,8 @@ func _scene() -> void:
 		"empty soil: the key sows, the capsule beside it offers Flatten")
 	_check(farming._second.glyph == farming.item_icon(HOE) and farming._keys.tool_icon == farming.item_icon("seed_carrot")
 		and bar.in_use_target() == bar.seeds_end(), "the capsule shows the hoe; Sow's badge is the seed and the Seeds end is framed in gold")
+	_check(farming._second.glyph == UiArt.item("spade") and farming._second.glyph != null,
+		"C-649: Flatten's capsule shows the spade, the till tool's icon")
 	_check(await _key(farming, dry) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE] and _second(farming) == "Flatten"
 		and farming._keys.tool_icon == null and bar.in_use_target() == null, "a dry carrot: Water (the pail empty: no badge, no frame), Flatten beside")
 	_check((await _key(farming, ripe))[0] == "Harvest" and _second(farming) == "Flatten" and farming._keys.tool_icon == null and bar.in_use_target() == null,
@@ -270,8 +323,8 @@ func _scene() -> void:
 	# An empty cell flattens on the capsule's press: walk up, the hoe's clip, the soil gone, nothing spent.
 	await _press_second(farming, empty)
 	_check(_card(farming) == null, "empty soil asks nothing")
-	_check(tools_seen.keys() == ["Hoe"], "C-608: flattening holds the hoe (%s)" % [tools_seen])
-	_check(await _tools_away(), "C-608: the flatten clip done, the hoe is put away (%s)" % [_held_tools()])
+	_check(tools_seen.keys() == ["Spade"], "C-608: flattening holds the spade (%s)" % [tools_seen])
+	_check(await _tools_away(), "C-608: the flatten clip done, the spade is put away (%s)" % [_held_tools()])
 	_check(not ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy, "flattened, no Energy spent or given back")
 	_check(farming._crop_art.counts().soil.dry + farming._crop_art.counts().soil.wet == 2, "its soil block is gone (2 left)")
 	_check(await _key(farming, empty) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "",
@@ -307,7 +360,7 @@ func _scene() -> void:
 	await _settle(farming)
 	_check(not farming.farm.crops.has(ParcelFarm.key(dry)) and not ParcelFarm.key(dry) in farming.farm.tilled,
 		"Flatten: the dry carrot and its soil are gone")
-	_check(tools_seen.keys() == ["Hoe"], "C-608: flattening a sown cell holds the hoe too (%s)" % [tools_seen])
+	_check(tools_seen.keys() == ["Spade"], "C-608: flattening a sown cell holds the spade too (%s)" % [tools_seen])
 	_check(int(farming.farm.bag.get("seed_carrot", 0)) == seeds and not farming.farm.bag.has("crop_carrot") and farming.energy_value() == energy,
 		"no seed back, nothing harvested, no Energy")
 	_check(farming._crop_art.counts().stages[1] == 0, "the seedling is no longer drawn")
@@ -322,7 +375,7 @@ func _scene() -> void:
 	# Tilled again (2 Energy): the main key sows there, the capsule offers Flatten again.
 	await _press(farming, empty)
 	_check(ParcelFarm.key(empty) in farming.farm.tilled and farming.energy_value() == energy - 2, "the flattened ground tills again for 2 Energy")
-	_check(tools_seen.keys() == ["Hoe"] and await _tools_away(), "C-608: tilling holds the hoe, put away after (%s)" % [tools_seen])
+	_check(tools_seen.keys() == ["Spade"] and await _tools_away(), "C-608: tilling holds the spade, put away after (%s)" % [tools_seen])
 	_check(await _key(farming, empty) == ["Sow", "3 Energy", UiSceneAction.State.DEFAULT] and _second(farming) == "Flatten",
 		"tilled again: Sow, Flatten beside it")
 	# Held (a placement): no capsule.

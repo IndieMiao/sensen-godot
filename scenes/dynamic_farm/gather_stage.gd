@@ -392,6 +392,19 @@ func _play(clip: String) -> void:
 	_anim.play(clip)
 	_anim.advance(0)
 
+## C-659: the bank's emitters as BURSTS makes them (each with its own process material and card), for PailWarm to draw
+## once while one's own parcel loads. Nothing on the parcel draws GPU particles before the first gathering, whose burst
+## would otherwise build their pipelines (and compile their cards' shader) in the frame it fires.
+static func mote_looks() -> Array[GeometryInstance3D]:
+	var bank := BURSTS.instantiate()
+	var out: Array[GeometryInstance3D] = []
+	for emitter in bank.get_children():
+		if not emitter is GPUParticles3D: continue
+		bank.remove_child(emitter)
+		out.append(emitter)
+	bank.free()
+	return out
+
 ## Moves one of the bank's emitters there and fires `count` (C-235: one bank for the whole presentation).
 func _burst(emitter: String, at: Vector3, count: int) -> void:
 	var node := _bursts.get_node_or_null(emitter) as GPUParticles3D if _bursts != null else null

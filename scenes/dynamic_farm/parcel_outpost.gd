@@ -47,6 +47,8 @@ const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -104,9 +106,21 @@ var chat: RoomChat
 ## C-604: a computer's keyboard (an Android emulator's): the keys walk and open the chat.
 var keys: PlayKeys
 var _toasts: ToastLayer
+## SEN-C-623 (design SEN-C-622 图 3, owner SEN-Q-971, LOCK-06): the farm's coins capsule under the top bar at the right,
+## following the save's replies (parcel_coins.gd): a sale or a buy at the counter shows at once. Null where the room
+## shows none (shows_coins).
+var coins: ParcelCoins.Capsule
+## SEN-C-598 (D-1630 frame 5): the farm's phone button at the right, at the farm's height, on the home's save the map
+## handed in (PhoneKey.ARG) and then each greeting's; under the greetings and the room's layers. Not in the pizzeria
+## (`with_phone` off): the owner's answer on SEN-C-591#4 left it out. SEN-C-656: under the safety layer's drawers, cards
+## and the chat's terms card too, as the pier's.
+var phone_key: Control
+var phone_arg := {}
+var with_phone := true
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
+	phone_arg = args.get(PhoneKey.ARG, {})
 	super.setup({"outpost_id": OUTPOST_ID})
 	outpost = outpost.duplicate(true)
 	outpost["name"] = Entry.TITLE
@@ -273,7 +287,9 @@ func open_town(who: String) -> void:
 	town.closed.connect(_town_closed.bind(town))
 
 func _town_closed(t: Control) -> void:
-	if not t.farm.is_empty(): farm = t.farm.duplicate(true)
+	if not t.farm.is_empty():
+		farm = t.farm.duplicate(true)
+		if phone_key != null and t.has_method("server_now"): phone_key.show_save(parcel_id, farm, t.server_now())
 	if town == t: town = null
 
 # ---------------------------------------------------------------- leaving
@@ -304,14 +320,16 @@ func _pop() -> void:
 	if router != null and router.top_instance() == self: router.pop_instance()
 
 ## C-604: whether the keyboard reaches the room (the walk, Enter's chat): not leaving, no greeting or counter open, no
-## layer of the room's (a drawer, a card).
+## layer of the room's (a drawer, a card), no phone over the room (SEN-C-643: its scrim stops a finger).
 func keys_reach_room() -> bool:
+	if phone_key != null and phone_key.phone_open(): return false
 	return not _leaving and not is_instance_valid(town) and not (safety != null and bool(safety.call(&"is_open")))
 
 ## Android Back: an open greeting or counter closes a layer first (as on the map); otherwise farm-dev's rule, the
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
 	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
 		emotes.close_ring()
@@ -377,11 +395,21 @@ func _build_hud() -> void:
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
-	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right, on the
-	# scene's layer; the pill opens the Friends page over the room (with its team zone).
-	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top)
+	if shows_coins():
+		coins = ParcelCoins.Capsule.new(true)
+		root.add_child(coins)
+		coins.hang_under(_top)
+		_read_coins()
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
 	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
 	root.add_child(_voice_row)
+	if with_phone:
+		phone_key = PhoneKey.new()
+		root.add_child(phone_key)
+		phone_key.place_tip(safety_toast_top(), [_top, _voice_row.call("toast_below")])   # SEN-C-542 (3C): under the team row
+		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
 	_town_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -393,6 +421,16 @@ func _build_hud() -> void:
 	root.add_child(_toasts)
 	if crowd != null: crowd.download_failed.connect(_download_failed)
 
+## SEN-C-623: the Travel Post shows the coins capsule (the six spaces of SEN-Q-971; the pizzeria, built on this room,
+## does not).
+func shows_coins() -> bool: return true
+
+## SEN-C-623: the save read once on the way in (a GET; no gift), so the capsule shows the server's coins before the first
+## greeting reads it. The store hands the reply to the capsule (parcel_coins.gd); a failed read leaves what it showed.
+func _read_coins() -> void:
+	if store == null or not store.has_method("read"): return
+	await store.read()
+
 ## SEN-C-427: a part another player wears could not be downloaded (OnlineCrowd.download_failed); they keep its slot's
 ## default part and the player stays where they are.
 func _download_failed(text: String) -> void:
@@ -401,8 +439,8 @@ func _download_failed(text: String) -> void:
 	_toasts.show_toast(text, ToastLayer.Severity.REFUSED)
 
 ## The dynamic farm's top bar (as on the parcel, C-74; C-186 / C-185 §3.3A: the farm's v3 glass): a Ø36 glass back in
-## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. No coins capsule (coins
-## are only spent at the counter and the sheets).
+## its 44 hit area and a glass capsule with the place's name over the city, at the HUD's place. SEN-C-623: the coins
+## capsule hangs under it at the right (_build_hud).
 func _top_bar() -> HBoxContainer:
 	var bar := HBoxContainer.new()
 	bar.name = "TopBar"
@@ -449,6 +487,8 @@ func _people_pill() -> Control:
 
 func _room_frame(view: Dictionary, dt: float) -> void:
 	super._room_frame(view, dt)
+	# under a greeting, as the prompts; SEN-C-656: under the room's layers (the chat's terms card and drawer), as the pier's
+	if phone_key != null: phone_key.visible = not is_instance_valid(town) and not (safety != null and bool(safety.call(&"is_open")))
 	if _markers_root != null: _markers_frame()
 	if _player_tags != null: _player_tags.step(crowd, cam, _crowd_height, is_instance_valid(town))
 	if emotes != null:
@@ -603,8 +643,9 @@ class TouchPad extends Control:
 					queue_redraw()
 				&"tap":
 					var at: Vector2 = get_global_transform() * o.pos
-					# C-394: a tap on the player's own figure opens the emote ring (walking or seated it does not)
-					if room.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
+					# C-394: a tap on the player's own figure opens the emote ring (walking or seated it does not); C-666: a room
+					# without the ring (the cottage, C-398: no emotes indoors) sends every tap to tap_scene
+					if room.has_method("emote_tap") and room.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
 					elif room.tap_scene(at, bool(o.double)): arb.consume_tap()
 				&"pinch": room.p0_zoom(o.factor, get_global_transform_with_canvas() * o.center)
 				&"pinch_end": room.p0_zoom_end()

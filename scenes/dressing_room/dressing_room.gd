@@ -23,7 +23,8 @@ extends Node3D
 ##             its thumbnail, name, `✦ Effect`, price, and Buy, which asks first (shop_dialog.gd A-3); short of coins
 ##             the dialog's button is grey `Need N more coins` and the coins capsule edges red and shakes (A-4). While
 ##             it shows, the camera frames the figure above it, so shoes tried on are not under it (SEN-C-554); a part's
-##             close framing (head, top, shoes) fits the whole part between the top bar and the bar (SEN-C-615)
+##             close framing (head, top, shoes) fits the whole part between the top bar and the bar (SEN-C-615), the
+##             top's the whole outfit tried on down to its hem, pulled back as far as that needs (SEN-C-634)
 ##   bought    the server took the coins: the dialog and the bar go, the coins roll to the server's number (M-07,
 ##             400), the cell's tag turns to a tick, and `<name> is yours` (green); the part is the player's to wear
 ##             and save with Done. A failure: `Couldn't buy. Try again.` (red), the dialog stays to try again
@@ -130,6 +131,7 @@ func _ready() -> void:
 	anchor.add_child(rig)
 	rig.config_applied.connect(_on_config_applied)
 	rig.busy_changed.connect(_on_rig_busy_changed)
+	rig.slot_applied.connect(_on_rig_slot_applied)
 
 	# The thumbnail renderer lives under the scene and goes with it; the catalogue is the rig's, and its parts are posed
 	# as they hang on the rig's bones (SEN-C-571).
@@ -590,7 +592,8 @@ func _on_config_applied(_config: AvatarConfig) -> void:
 
 
 ## Changing clothes never reframes: the camera frames DressingCamera.reference_box(), a box that does not depend on
-## the outfit, so a tall hairdo does not push it back. Layout changes (safe area, sheet, viewport) still reframe; a slot
+## the outfit, so a tall hairdo does not push it back (save an outfit on sale under the buy bar, whose hem the top
+## framing reaches down to, SEN-C-634). Layout changes (safe area, sheet, viewport) still reframe; a slot
 ## switch zooms on its part. Zooming out: entering (FULL), a tap on the figure, the same tab again.
 func _on_slot_changed(slot: StringName) -> void:
 	if not slot in BACK_SLOTS and absf(wrapf(anchor.rotation.y, -PI, PI)) > 0.01 and _turn_tween != null: _turn_to(0.0)
@@ -603,6 +606,12 @@ func _toggle_focus() -> void:
 	var full: int = DressingCamera.Region.FULL
 	cam.focus_region = full if cam.focus_region != full else _slot_region
 	_reframe(true)
+
+
+## SEN-C-634: the outfit under the bar arrives after the bar (it loads, or another outfit on sale replaces it with the
+## bar still up): the top framing follows its hem. Other changes of clothes leave the camera alone.
+func _on_rig_slot_applied(slot: StringName, _part_id: String) -> void:
+	if slot == &"cloth" and is_instance_valid(cam) and _outfit_floor() != cam.outfit_floor: _reframe(true)
 
 
 func _on_rig_busy_changed(_busy: bool) -> void:
@@ -920,7 +929,14 @@ func _reframe(animate := false) -> void:
 	cam.safe_margin_bottom = 0.0
 	cam.drawer_height = sheet_height() + _safe_margins.w + (BAR_GAP + BAR_H if _bar_room else 0.0)
 	cam.clear_of_bar = _bar_room
+	cam.outfit_floor = _outfit_floor()
 	cam.reframe(rig, _view_size(), animated)
+
+
+## SEN-C-634: the hem of the outfit under the buy bar, once the rig draws it (DressingCamera.outfit_floor); INF for none.
+func _outfit_floor() -> float:
+	if not _bar_room or _bar_slot != &"cloth": return INF
+	return DressingCamera.outfit_floor_of(rig, &"cloth", bar_part)
 
 
 ## A-2's buy bar: a white card (radius 16, e2) over the sheet: the part's thumbnail in a Ø40 circle, its name (14

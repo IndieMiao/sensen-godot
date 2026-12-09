@@ -768,7 +768,7 @@
     "wrong_slices_tier": "great",
     "mistake_tier": "great",
     "patience": {
-      "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000, "grace_ms": 3600, "talk_max_ms": 12000,
+      "base_ms": 105000, "per_topping_ms": 6000, "split_ms": 10000, "grace_ms": 3600, "talk_max_ms": 12000, "walk_max_ms": 20000,
       "moods": [0.5, 0.75, 1.0],
       "tips": { "happy": [4, 3, 1, 0], "calm": [2, 2, 1, 0], "impatient": [1, 1, 0, 0], "angry": [0, 0, 0, 0] }
     },

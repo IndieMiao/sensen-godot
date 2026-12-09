@@ -20,13 +20,19 @@ extends P0Room
 ## SEN-C-271: with a cabinet the opening shot takes it in with the player (and the door's button when it fits), and its
 ## sheet pushes the camera in on it above the sheet; the button itself, its copy and the view's angles are unchanged.
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
+## SEN-C-598 (design SEN-C-597 D-1630 frames 7, 8; owner SEN-Q-964): the farm's phone button at the right, at the farm's
+## height over the Bag; with the kitchen's drawer up it stands 8 over the drawer, back at the farm's height once it folds.
+## The bag covers it as it covers the room's controls; the cabinet's sheet takes it away while open.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
+const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const KitchenUi = preload("res://scenes/dynamic_farm/cottage_kitchen_ui.gd")
 const CabinetSheet = preload("res://scenes/dynamic_farm/cabinet_sheet.gd")
@@ -74,6 +80,9 @@ var _top: HBoxContainer
 var _voice_row: Control
 const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
 const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
+## SEN-C-623 (design SEN-C-622 图 5 / 图 6, owner SEN-Q-971, LOCK-06): the farm's coins capsule under the top bar at the
+## right, in the room and at the stove (the kitchen keeps the room's top bar), following the save's replies.
+var coins: ParcelCoins.Capsule
 var _energy: UiEnergyChip
 var _bar: UiQuickBar
 var _toast: ToastLayer
@@ -87,6 +96,8 @@ var _bag_line: Label
 var _eat: UiCommandButton
 var _pending_pop := false
 var _cabinet: CabinetSheet
+## SEN-C-598: the phone button (phone_key.gd).
+var phone_key: Control
 ## C-353: the bag's page tabs, the page shown (TAB_ITEMS / TAB_BLUEPRINTS, "" while closed), the Blueprints page while
 ## shown, and the blueprint pictures (drawn here, at the farm's cell size `cell_m`).
 var _tabs: UiPanelTabs
@@ -228,6 +239,7 @@ func _room_ready() -> void:
 func _process(dt: float) -> void:
 	p0_frame({}, dt)
 	if _energy != null: _refresh_energy()
+	if phone_key != null: phone_key.visible = _cabinet == null
 
 func _on_facility(n: String) -> void:
 	if n == STOVE: kitchen.open()
@@ -344,9 +356,16 @@ func _build_hud() -> void:
 	_ui.add_child(_markers_root)
 	_top = _top_bar()
 	_ui.add_child(_top)
-	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right, on the
-	# scene's layer; the pill opens the Friends page over the room (with its team zone).
-	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top)
+	coins = ParcelCoins.Capsule.new(true)
+	_ui.add_child(coins)
+	coins.hang_under(_top)
+	# The farm handed in is the save as the parcel last had it (its reply already reached the capsule); the local
+	# stand-in or a test may hand one in that no reply carried.
+	if ParcelCoins.coins_now() < 0 and not farm.is_empty():
+		ParcelCoins.publish(int(farm.get("coins", 0)), ParcelCoins.current_user(), parcel_id, farm_version)
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
 	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
 	_ui.add_child(_voice_row)
 	_bar = UiQuickBar.new(true)
@@ -357,6 +376,14 @@ func _build_hud() -> void:
 	_bar.close_requested.connect(close_bag)
 	_ui.add_child(_bar)
 	_place_bar()
+	phone_key = PhoneKey.new()
+	phone_key.yield_top = drawer_top
+	phone_key.home_tip = "" # the cottage stands on the farm: no line to send the player there
+	_ui.add_child(phone_key)
+	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5,
+		[_top, _voice_row.call("toast_below")])   # SEN-C-542 (3C): under the team row
+	phone_key.show_save(parcel_id, farm, server_now())
+	farm_updated.connect(func(f: Dictionary, _v: int): phone_key.show_save(parcel_id, f, server_now()))
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
 	_ui.add_child(_toast)
@@ -364,6 +391,13 @@ func _build_hud() -> void:
 
 ## The overlay layer the kitchen draws on (under the toast).
 func ui_layer() -> Control: return _ui
+
+## SEN-C-598 (D-1630 §1.4): the kitchen drawer's top edge while it is up (as the pot card reads it), which the phone button
+## stays 8 over; INF without it.
+func drawer_top() -> float:
+	var d = kitchen.drawer if kitchen != null else null
+	if not is_instance_valid(d): return INF
+	return _ui.size.y - float(d.height) - float(d.safe_bottom)
 
 func toast(text: String) -> void:
 	if _toast: _toast.show_toast(text, ToastLayer.Severity.INFO)
@@ -538,6 +572,8 @@ func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	_bag = UiModalPanel.new("Bag", BAG_HERO)
 	_bag.name = "BagPanel"
 	_bag.close_requested.connect(close_bag)
+	# SEN-C-665: as the farm's, the panel stays under the top bar (its Energy) when the Eat key makes it taller.
+	if _top != null: _bag.clear_top = _top.offset_top + _top.get_combined_minimum_size().y
 	_tabs = UiPanelTabs.new(TAB_TITLES)
 	_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
 	_bag.set_tabs(_tabs)
@@ -686,22 +722,31 @@ func pick_bag_item(id: String) -> void:
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
 	# SEN-C-641 (C-640 §5): an empty category page says so (`No fish`); an empty All says nothing.
 	if _bag_picked == "" and _page_empty: _bag_line.text = str(BagPages.EMPTY.get(bag_page, ""))
-	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now()) if _bag_picked != "" else {}
+	var eat := _eat_state(_bag_picked)
 	_eat.visible = not eat.is_empty() and bag_tab != TAB_BLUEPRINTS
 	if not eat.is_empty():
 		_eat.label = str(eat.text)
 		_eat.reason = str(eat.reason)
 
+## What the bag's Eat key does for `id`: a dish's Eat (C-224), the Coffee's Drink (SEN-C-629, as the farm's bag), else {}.
+func _eat_state(id: String) -> Dictionary:
+	if id == "": return {}
+	var drink := Coffee.drink_state(rules, farm, id, server_now())
+	return drink if not drink.is_empty() else Meals.eat_state(rules, farm, id, server_now())
+
 func _on_eat() -> void:
-	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now())
+	var eat := _eat_state(_bag_picked)
 	if eat.is_empty() or str(eat.reason) != "" or busy: return
+	var drinking := str(eat.command.type) == "drink_coffee"
 	var before := energy_now()
 	var result := await send(eat.command)
 	if result.get("ok", false):
 		var gain := energy_now() - before
 		toast("+%d Energy" % gain if gain > 0 else "Eaten")
-	else:
-		toast("Energy full" if str(result.get("code", "")) == "ENERGY_FULL" else "That didn't work.")
+	elif str(result.get("code", "")) == "ENERGY_FULL": toast(Coffee.FULL)
+	elif drinking:
+		if str(result.get("code", "")) != "NO_COFFEE": toast(Coffee.DRINK_FAILED)   # gone meanwhile: the bag redraws
+	else: toast("That didn't work.")
 
 # ---------------------------------------------------------------- the warming cabinet (SEN-C-225)
 ## The cabinet's sheet over the room (P0's COOK-P0-6): its dishes, Eat and Take one; the bottom controls step aside.
@@ -769,6 +814,7 @@ func _pop() -> void:
 ## walks out through the door (P0Room).
 func is_back_navigation_locked() -> bool:
 	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if kitchen != null and kitchen.back(): return true
 	if close_bag(): return true
 	if close_cabinet(): return true

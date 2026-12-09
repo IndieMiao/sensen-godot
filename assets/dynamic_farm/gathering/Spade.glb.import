@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://dhe7yx6gcxvk"
-path="res://.godot/imported/Hoe.glb-58460192540bd961c5d6ab736212d469.scn"
+uid="uid://dttw2oqv45651"
+path="res://.godot/imported/Spade.glb-95201ef92c32685b1d1e1d3b84bb955d.scn"
 
 [deps]
 
-source_file="res://assets/dynamic_farm/gathering/Hoe.glb"
-dest_files=["res://.godot/imported/Hoe.glb-58460192540bd961c5d6ab736212d469.scn"]
+source_file="res://assets/dynamic_farm/gathering/Spade.glb"
+dest_files=["res://.godot/imported/Spade.glb-95201ef92c32685b1d1e1d3b84bb955d.scn"]
 
 [params]
 
@@ -41,7 +41,7 @@ materials/extract_format=0
 materials/extract_path=""
 _subresources={
 "materials": {
-"ParcelPigment": {
+"Painted ash and tempered steel": {
 "use_external/enabled": true,
 "use_external/fallback_path": "res://assets/dynamic_farm/gathering/parcel_pigment.tres",
 "use_external/path": "res://assets/dynamic_farm/gathering/parcel_pigment.tres"

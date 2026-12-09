@@ -8,6 +8,7 @@ extends RefCounted
 ##   {ok:false, code, index, detail?, farm, farm_version, server_time}.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const DIR := "user://dynamic_farm_local"
 
 var block_id: String
@@ -21,7 +22,10 @@ func _init(parcel_block_id: String, directory := DIR) -> void:
 	block_id = parcel_block_id
 	_path = directory.path_join(block_id.validate_filename() + ".json")
 
-func enter() -> Dictionary:
+## SEN-C-623: every answer's coins go to the coins capsules (parcel_coins.gd), as the remote store's do.
+func enter() -> Dictionary: return ParcelCoins.seen(_enter(), block_id)
+
+func _enter() -> Dictionary:
 	var rules := ParcelFarm.rules()
 	if rules.is_empty(): return _failure("RULES", 0, {}, ParcelFarm.empty_state(), 0)
 	var saved := _load()
@@ -52,13 +56,17 @@ func enter() -> Dictionary:
 		"server_time": now}
 
 ## The farm as saved, without entering it (no welcome gift), like the server's `GET /parcels/mine`.
-func read() -> Dictionary:
+func read() -> Dictionary: return ParcelCoins.seen(_read(), block_id)
+
+func _read() -> Dictionary:
 	if ParcelFarm.rules().is_empty(): return _failure("RULES", 0, {}, ParcelFarm.empty_state(), 0)
 	var saved := _load()
 	var now: int = now_ms.call()
 	return {"ok": true, "farm": ParcelFarm.view(ParcelFarm.rules(), saved.farm, now, block_id), "farm_version": saved.version, "server_time": now}
 
-func send(base_version: int, commands: Array) -> Dictionary:
+func send(base_version: int, commands: Array) -> Dictionary: return ParcelCoins.seen(_send(base_version, commands), block_id)
+
+func _send(base_version: int, commands: Array) -> Dictionary:
 	var saved := _load()
 	var now: int = now_ms.call()
 	if base_version != saved.version:
