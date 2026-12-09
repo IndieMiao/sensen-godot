@@ -317,12 +317,14 @@ export class OnlineGateway {
     this.loading.set(key, loading);
     try { return await loading; } finally { this.loading.delete(key); }
   }
-  /** Password reset or account deletion: every device session of this player ends now. */
-  closePlayer(player: string) {
+  /** Password reset, account deletion or a sign-in on another device (SEN-C-613): every device session of this player
+   * ends now, its party voice grant with it (as signing out does). */
+  async closePlayer(player: string) {
     for (const c of this.connections) if (c.player === player) {
       if (c.member) c.room?.leave(c.member);
       c.ws.close(4003, 'UNAUTHENTICATED');
     }
+    await this.voice?.revoke(player).catch(() => undefined);
   }
 
   /** Account deletion: drop voice grants and party membership before the rows cascade away. */

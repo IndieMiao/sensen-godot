@@ -588,6 +588,22 @@ describe('连接：身份、换连接、登出、删号', () => {
     expect((await call(ben.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
   });
 
+  // SEN-C-613: one device per account — a sign-in elsewhere ends this device's chat connection and its token.
+  it('同账号在另一台设备登录：旧设备的社交连接立刻断开（4003），旧 token 再连回 401；新设备照常连', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    const a = await social(port, ann.token);
+    const login = await app!.inject({ method: 'POST', url: '/v1/auth/email/login', payload: { email: 'ann@example.com', password: 'correct horse' } });
+    expect(login.statusCode).toBe(200);
+    await until(() => a.closed);
+    expect(a.closed).toEqual({ code: 4003, reason: 'UNAUTHENTICATED' });
+    await expect(open(port, SOCIAL_PATH, ann.token)).rejects.toThrow('HTTP 401');
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).statusCode).toBe(401);
+    const b = await social(port, login.json().token);
+    expect(await dm(b, ben, 'hi from the new phone')).toMatchObject({ ok: true });
+  });
+
   it('连接数到上限回 503', async () => {
     clock = Date.now();
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
