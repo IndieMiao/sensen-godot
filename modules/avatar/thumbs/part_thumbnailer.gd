@@ -23,6 +23,10 @@ const FRAME_PADDING := 1.18
 const FOV_DEG := 28.0
 ## 主光朝向（正面取景时）。
 const LIGHT_ROT_DEG := Vector3(-35.0, 35.0, 0.0)
+## 粒子节点所在的点把取景框的长边撑到网格长边的这么多倍以上，就只按网格取景（frame_box，SEN-C-587）。
+## 量过全部带粒子的件（tools/dev/thumb_frame_audit.tscn）：backpack41 2.20、hairhat101 1.68、backpack42 1.53，
+## 其余 5 件不超过 1.04，取景不变。
+const PARTICLE_STRETCH_LIMIT := 1.2
 
 var catalog: PartCatalog
 ## 槽位表：决定哪些槽位的部件从身后取景（AvatarSlotDef.thumb_from_back）。
@@ -111,7 +115,7 @@ func _render(part_id: String) -> Texture2D:
 	var texture: Texture2D = null
 	if is_inside_tree():
 		stand_in_effects(node)
-		var box := subject_box(_stage, faces_front(meta.slot, part_id))
+		var box := frame_box(_stage, meta.slot, part_id)
 		if box.size.length() > 0.0:
 			var from_back := shows_back(meta.slot, part_id)
 			_cam.transform = camera_transform(box, from_back)
@@ -169,7 +173,7 @@ static func worn_basis(rig_skeleton: Skeleton3D, slot_def: AvatarSlotDef) -> Bas
 ## 带粒子的背饰、帽子取景和改前一样）；只有带蒙皮、自带骨架的网格，骨架摆出来的位置连中心都不在网格自身包围盒里时，
 ## 改按蒙皮后的位置量（SEN-C-571：backpack17 网格自身的包围盒是建模时的位置，比骨架摆出来的高近 0.9 m，按它取景
 ## 主体就落到画面下方）。两者大致重合的（hairhat37、hairhat38 等）仍用网格自身的包围盒，缩略图和改前一样。
-## meshes_only：不记粒子节点所在的点，只按网格取景（槽位表 thumb_front_parts 点名的件，SEN-C-583）。
+## meshes_only：不记粒子节点所在的点，只按网格取景（frame_box 判定被粒子撑大的件、槽位表 thumb_front_parts 点名的件）。
 static func subject_box(root: Node3D, meshes_only := false) -> AABB:
 	var out := AABB()
 	var found := false
@@ -190,6 +194,24 @@ static func subject_box(root: Node3D, meshes_only := false) -> AABB:
 			out = box
 			found = true
 	return out
+
+
+## 缩略图实际取景的包围盒。默认同 subject_box（连粒子节点所在的点一起量）；粒子把长边撑到网格的
+## PARTICLE_STRETCH_LIMIT 倍以上时只按网格取景，主体完整居中（SEN-C-587：backpack41 水晶球坐垫、hairhat101 的粒子
+## 点散在主体外，主体缩成一小块、偏在格子一边）。槽位表 thumb_front_parts 点名的件一律只按网格（SEN-C-583）。
+## 纯特效的件已换成粒子面片（stand_in_effects），网格包围盒就是面片，取景不变；量不出网格的件也照旧。
+func frame_box(root: Node3D, slot: StringName, part_id := "") -> AABB:
+	var mesh := subject_box(root, true)
+	if faces_front(slot, part_id):
+		return mesh
+	var full := subject_box(root)
+	return mesh if particles_stretch(full, mesh) else full
+
+
+## full（含粒子点）的长边是否超过 mesh（只算网格）长边的 PARTICLE_STRETCH_LIMIT 倍。取景只看 x/y 的长边（camera_transform）。
+static func particles_stretch(full: AABB, mesh: AABB) -> bool:
+	var mesh_long := maxf(mesh.size.x, mesh.size.y)
+	return mesh_long > 0.0 and maxf(full.size.x, full.size.y) > mesh_long * PARTICLE_STRETCH_LIMIT
 
 
 ## 纯特效的件（pocketbag2、pocketbag3 只有粒子，没有网格）：量不出大小，原来不出图；真按粒子拍，几颗 1～3 cm 的
