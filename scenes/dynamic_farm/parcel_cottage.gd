@@ -28,6 +28,7 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
+const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Meals = preload("res://modules/dynamic_farm/parcel_meals.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
@@ -92,6 +93,12 @@ var phone_key: Control
 ## shown, and the blueprint pictures (drawn here, at the farm's cell size `cell_m`).
 var _tabs: UiPanelTabs
 var bag_tab := ""
+## SEN-C-641 (C-640 v3, owner SEN-Q-992; as the farm's bag): the Items page's second row `All · Seeds · Materials · Fish`,
+## the page it shows ("" while closed), the rules' sorting (BagPages.categories) and whether the page shown is empty.
+var _sub_tabs: UiSubTabs
+var bag_page := ""
+var _bag_cats := {}
+var _page_empty := false
 var blueprint_page: Control
 var _thumbs: Node
 var cell_m := CELL_M
@@ -538,7 +545,7 @@ func tap_scene(screen: Vector2, double := false) -> bool:
 ## parcel's items (not the blueprints) in the farm's three-column grid, a dish's line naming its quality and its Eat key
 ## (`Eat · +N Energy`; greyed `Energy full`). Blueprints: the blueprint book's page with nothing to place here
 ## (show_bag_tab). The Bag end opens Items (no blueprint can be placed indoors); `tab` opens that page.
-func open_bag(focus := "", tab := TAB_ITEMS) -> void:
+func open_bag(focus := "", tab := TAB_ITEMS, page := "") -> void:
 	if _bag != null or _cabinet != null or farm.is_empty() or kitchen.is_open(): return
 	_bag = UiModalPanel.new("Bag", BAG_HERO)
 	_bag.name = "BagPanel"
@@ -546,6 +553,13 @@ func open_bag(focus := "", tab := TAB_ITEMS) -> void:
 	_tabs = UiPanelTabs.new(TAB_TITLES)
 	_tabs.tab_selected.connect(func(i: int): show_bag_tab(TAB_ITEMS if i == 0 else TAB_BLUEPRINTS))
 	_bag.set_tabs(_tabs)
+	# SEN-C-641: the farm's second row on top of the Items page, outside the scrolling slots; All unless asked (a seed: Seeds).
+	if _bag_cats.is_empty(): _bag_cats = BagPages.categories(rules)
+	bag_page = page if BagPages.PAGES.has(page) else BagPages.page_for(_bag_cats, focus)
+	_sub_tabs = UiSubTabs.new(BagPages.PAGES)
+	_sub_tabs.selected = BagPages.PAGES.find(bag_page)
+	_sub_tabs.tab_selected.connect(func(i: int): show_bag_page(BagPages.PAGES[i]))
+	_bag.body.add_child(_sub_tabs)
 	var grid := GridContainer.new()
 	grid.name = "BagSlots"
 	grid.columns = BAG_COLUMNS
@@ -580,7 +594,8 @@ func show_bag_tab(tab: String) -> void:
 	bag_tab = TAB_BLUEPRINTS if tab == TAB_BLUEPRINTS else TAB_ITEMS
 	var items := bag_tab == TAB_ITEMS
 	_tabs.selected = 0 if items else 1
-	for part: Control in [_bag.scroll_box(), _bag_line]: part.visible = items   # the slots' scroll box and the name line
+	# the second-row tabs (SEN-C-641), the slots' scroll box and the name line
+	for part: Control in [_sub_tabs, _bag.scroll_box(), _bag_line]: part.visible = items
 	if not items: pick_bag_item("")
 	if blueprint_page != null:
 		blueprint_page.queue_free()
@@ -588,6 +603,17 @@ func show_bag_tab(tab: String) -> void:
 	if not items:
 		blueprint_page = make_blueprint_page()
 		_bag.body.add_child(blueprint_page)
+
+## SEN-C-641 (C-640 §2.1, as the farm's ParcelFarming.show_bag_page): the Items page's `page` in this opening; only the
+## slots change (All's rows), back at their top, fading in; the item picked stays picked while the page shows it.
+func show_bag_page(page: String) -> void:
+	if _bag == null or not BagPages.PAGES.has(page): return
+	bag_page = page
+	if _sub_tabs != null: _sub_tabs.selected = BagPages.PAGES.find(page)
+	_draw_bag()
+	_bag.scroll_to_top()
+	if _bag_picked != "": _bag.reveal(_bag_slots[_bag_picked])
+	_bag.stagger_items(_bag.scroll_part().get_node("BagSlots").get_children())
 
 ## C-353: the farm's blueprint book page for the save as it is now (Book.entries_for, the farm's cards and order) as the
 ## cottage shows it: a card that could be placed on the farm has the grey `Place outdoors` key (Book.indoors), so no
@@ -613,6 +639,9 @@ func close_bag() -> bool:
 	_bag.close()
 	_bag = null
 	_tabs = null
+	_sub_tabs = null
+	bag_page = ""
+	_page_empty = false
 	blueprint_page = null
 	bag_tab = ""
 	_bag_slots = {}
@@ -629,8 +658,13 @@ func _draw_bag() -> void:
 	var blueprints := blueprint_items()
 	var ids: Array = ParcelItems.bag_order(farm.get("bag", {})).filter(func(id: String) -> bool:
 		return KitchenCopy.item_name(id) != "" and not blueprints.has(id))
-	var count := maxi(BAG_MIN_SLOTS, ceili(float(ids.size()) / BAG_COLUMNS) * BAG_COLUMNS)
-	for c in grid.get_children(): c.queue_free()
+	# SEN-C-641 (C-640 §2.1, §3): All's rows always; the page's items (All: the tools first) from the top.
+	var count := BagPages.slot_count(ids.size(), BAG_COLUMNS, BAG_MIN_SLOTS)
+	ids = BagPages.page_ids(_bag_cats, ids, bag_page if not bag_page.is_empty() else BagPages.ALL)
+	_page_empty = ids.is_empty()
+	for c in grid.get_children():
+		grid.remove_child(c)   # gone at once: a page's M-06 fades only the new slots
+		c.queue_free()
 	_bag_slots = {}
 	for i in count:
 		var slot := UiBagSlot.new()
@@ -662,6 +696,8 @@ func pick_bag_item(id: String) -> void:
 	var name := KitchenCopy.item_name(_bag_picked)
 	var line := Meals.dish_line(_bag_picked, name)
 	_bag_line.text = "" if _bag_picked == "" else "%s ×%d" % [line if line != "" else name, int(farm.bag.get(_bag_picked, 0))]
+	# SEN-C-641 (C-640 §5): an empty category page says so (`No fish`); an empty All says nothing.
+	if _bag_picked == "" and _page_empty: _bag_line.text = str(BagPages.EMPTY.get(bag_page, ""))
 	var eat := Meals.eat_state(rules, farm, _bag_picked, server_now()) if _bag_picked != "" else {}
 	_eat.visible = not eat.is_empty() and bag_tab != TAB_BLUEPRINTS
 	if not eat.is_empty():

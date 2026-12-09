@@ -518,7 +518,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 0° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 0° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -576,9 +576,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -604,7 +601,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 90° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 90° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -662,9 +659,6 @@
       "rotation": 1,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -690,7 +684,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 180° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 180° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -748,9 +742,6 @@
       "rotation": 2,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -776,7 +767,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 270° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 270° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -834,9 +825,6 @@
       "rotation": 3,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -1267,9 +1255,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -1775,7 +1760,7 @@
       "amount": 1,
       "building": 1,
       "animal": 0,
-      "spot": 1,
+      "spot": 7,
       "ready_at": 1795408201000
      }
     ],
@@ -1894,7 +1879,7 @@
       "amount": 1,
       "building": 1,
       "animal": 0,
-      "spot": 1,
+      "spot": 7,
       "ready_at": 1795408200000
      },
      {
@@ -1903,7 +1888,7 @@
       "amount": 1,
       "building": 1,
       "animal": 1,
-      "spot": 5,
+      "spot": 0,
       "ready_at": 1795408200000
      },
      {
@@ -1912,7 +1897,7 @@
       "amount": 1,
       "building": 1,
       "animal": 2,
-      "spot": 2,
+      "spot": 4,
       "ready_at": 1795408200000
      },
      {
@@ -1921,7 +1906,7 @@
       "amount": 1,
       "building": 1,
       "animal": 3,
-      "spot": 3,
+      "spot": 5,
       "ready_at": 1795408200000
      }
     ],
@@ -1940,7 +1925,7 @@
    }
   },
   {
-   "name": "all four fed: four on the ground, no fifth feeding",
+   "name": "all four fed: each waits for its wool, no fifth feeding (SEN-C-600: the ground holds 8)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2014,9 +1999,9 @@
    "expect": {
     "ok": false,
     "index": 4,
-    "code": "GROUND_FULL",
+    "code": "ANIMALS_FED",
     "detail": {
-     "max": 4
+     "next_at": 1795408200000
     }
    }
   },
@@ -2162,7 +2147,7 @@
       "amount": 1,
       "building": 1,
       "animal": 0,
-      "spot": 5,
+      "spot": 2,
       "ready_at": 1795410000000
      }
     ],
@@ -2186,7 +2171,7 @@
    }
   },
   {
-   "name": "four given on the ground: pick them up first",
+   "name": "eight given on the ground: pick them up first (SEN-C-600: eight sheep, the ground holds 8)",
    "farm": {
     "v": 1,
     "buildings": [
@@ -2201,6 +2186,10 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
+       "sheep",
+       "sheep",
+       "sheep",
+       "sheep",
        "sheep",
        "sheep",
        "sheep",
@@ -2237,7 +2226,7 @@
       "amount": 1,
       "building": 1,
       "animal": 0,
-      "spot": 1,
+      "spot": 0,
       "ready_at": 1795408200000
      },
      {
@@ -2246,7 +2235,7 @@
       "amount": 1,
       "building": 1,
       "animal": 1,
-      "spot": 5,
+      "spot": 1,
       "ready_at": 1795408200000
      },
      {
@@ -2255,7 +2244,7 @@
       "amount": 1,
       "building": 1,
       "animal": 2,
-      "spot": 4,
+      "spot": 2,
       "ready_at": 1795408200000
      },
      {
@@ -2264,11 +2253,47 @@
       "amount": 1,
       "building": 1,
       "animal": 3,
-      "spot": 0,
+      "spot": 3,
+      "ready_at": 1795408200000
+     },
+     {
+      "id": 5,
+      "item": "wool",
+      "amount": 1,
+      "building": 1,
+      "animal": 4,
+      "spot": 4,
+      "ready_at": 1795408200000
+     },
+     {
+      "id": 6,
+      "item": "wool",
+      "amount": 1,
+      "building": 1,
+      "animal": 5,
+      "spot": 5,
+      "ready_at": 1795408200000
+     },
+     {
+      "id": 7,
+      "item": "wool",
+      "amount": 1,
+      "building": 1,
+      "animal": 6,
+      "spot": 6,
+      "ready_at": 1795408200000
+     },
+     {
+      "id": 8,
+      "item": "wool",
+      "amount": 1,
+      "building": 1,
+      "animal": 7,
+      "spot": 7,
       "ready_at": 1795408200000
      }
     ],
-    "drop_seq": 4,
+    "drop_seq": 8,
     "pail_water": 0,
     "grants": {},
     "level": 3,
@@ -2286,7 +2311,7 @@
     "index": 0,
     "code": "GROUND_FULL",
     "detail": {
-     "max": 4
+     "max": 8
     }
    }
   },
