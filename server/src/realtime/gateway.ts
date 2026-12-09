@@ -17,6 +17,8 @@ interface Connection { ws: WebSocket; player: string; hash: string; room?: Room;
   space?: Pick<SpacePresence, 'home' | 'channel' | 'region' | 'layout' | 'revision' | 'terrain'>;
   lastSeen: number; lastAuth: number; tokens: number; tokenAt: number; busy: boolean; dressedAt?: number }
 export const onlineGateways = new WeakMap<FastifyInstance, OnlineGateway>();
+/** How long closePlayer's caller waits for the party voice revoke (SEN-C-618); AppDeps.voiceRevokeWaitMs overrides it. */
+export const VOICE_REVOKE_WAIT_MS = 1000;
 
 export class OnlineGateway {
   readonly rooms = new Map<string, Room>();
@@ -318,13 +320,27 @@ export class OnlineGateway {
     try { return await loading; } finally { this.loading.delete(key); }
   }
   /** Password reset, account deletion or a sign-in on another device (SEN-C-613): every device session of this player
-   * ends now, its party voice grant with it (as signing out does). */
+   * ends now, its party voice grant with it (as signing out does). SEN-C-618: the voice revoke waits behind PartyVoice's
+   * queue and the SFU, so the caller (a sign-in's reply) waits for it at most voiceRevokeWaitMs; past that it finishes in
+   * the background and the log says so. The sockets above have closed and the token is already gone either way. */
   async closePlayer(player: string) {
     for (const c of this.connections) if (c.player === player) {
       if (c.member) c.room?.leave(c.member);
       c.ws.close(4003, 'UNAUTHENTICATED');
     }
-    await this.voice?.revoke(player).catch(() => undefined);
+    if (!this.voice) return;
+    const wait = this.deps.voiceRevokeWaitMs ?? VOICE_REVOKE_WAIT_MS;
+    let late = false;
+    const revoked = this.voice.revoke(player).then(
+      () => { if (late) this.app.log.warn(`[voice] revoke for ${player} finished in the background`); },
+      error => this.app.log.warn(`[voice] revoke for ${player} failed: ${(error as Error).message}`));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), wait); });
+    if (await Promise.race([revoked, timeout]) === 'timeout') {
+      late = true;
+      this.app.log.warn(`[voice] revoke for ${player} still running after ${wait} ms; continuing in the background`);
+    }
+    clearTimeout(timer);
   }
 
   /** Account deletion: drop voice grants and party membership before the rows cascade away. */

@@ -71,6 +71,8 @@ export interface AppDeps {
   pondCatalog?: PondCatalog;
   voice?: VoiceConfig;
   voiceMedia?: VoiceMedia;
+  /** Longest a sign-in (or other closeSessions) waits for the party voice revoke before replying; default VOICE_REVOKE_WAIT_MS (SEN-C-618). */
+  voiceRevokeWaitMs?: number;
   /** 覆写农场地面布局；默认读 content.farm_plot 的 default_layout。 */
   plot?: PlotLayout;
   /** Global city directory; defaults to data/cities.tsv plus the curated regions file. */
