@@ -1674,10 +1674,13 @@ func _draw_bag() -> void:
 	# blueprints stay in the bag (C-228: blueprints on the bag's Blueprints page).
 	for id: String in bar_items():
 		slots.append({"id": id, "icon": item_icon(id), "title": _names.get(id, id), "quantity": int(shown_bag()[id])})
-	_bar.slots = slots
+	# C-644: the bar is redrawn only when what it shows changes. Each setter redraws the whole bar (about 1 ms on a
+	# desktop, some 10 on a phone), and most replies (a Water, a Fill) leave the bar as it was.
+	if slots != _bar.slots: _bar.slots = slots
 	# C-287 (G10): the seed's name and count; without one, the seed last picked (else the carrot's) dimmed, at ×0.
-	_bar.seeds_item = {"icon": item_icon(sow_seed if not sow_seed.is_empty() else Guide.SEED)} if seed.is_empty() \
+	var seeds_item := {"icon": item_icon(sow_seed if not sow_seed.is_empty() else Guide.SEED)} if seed.is_empty() \
 		else {"id": seed, "icon": item_icon(seed), "title": item_name(seed), "quantity": int(shown_bag()[seed])}
+	if seeds_item != _bar.seeds_item: _bar.seeds_item = seeds_item
 	if _bag == null and phone == null and _energy_layer == null: _bar.visible = not farm.is_empty() and not held
 	# C-246: while an object is being gathered the key keeps its tool (`_refresh_key`); a reply does not swap it.
 	if not swinging: _keys.tool_icon = _key_badge()

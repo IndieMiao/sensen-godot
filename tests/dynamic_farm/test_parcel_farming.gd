@@ -961,6 +961,10 @@ func _crop_art_motion() -> void:
 			var looks := CropArt.water_looks()
 			_check(block != null and drops != null and _drawn_alike(block, looks[0]) and _drawn_alike(drops, looks[1]),
 				"full: C-632: the fade and the drops are drawn as water_looks")
+			# C-644: every splash (and the warm-up's) draws the one drop ball; none is built in the frame a reply lands.
+			_check(drops != null and is_same(drops.mesh, (looks[1] as CPUParticles3D).mesh) and is_same(drops.mesh, CropArt._ball(CropArt.DROP_COLOR))
+				and is_same(dust.mesh, CropArt._ball(CropArt.DUST_COLOR)) and not is_same(dust.mesh, drops.mesh),
+				"full: C-644: the drops and the dust each share one ball mesh")
 			for look in looks: look.free()
 			var m := block.material_override as StandardMaterial3D
 			_check(m.albedo_color.is_equal_approx(art._dry_material.albedo_color), "full: it starts dry")
