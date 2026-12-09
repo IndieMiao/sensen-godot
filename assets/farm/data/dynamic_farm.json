@@ -28,7 +28,18 @@
       "max": 1,
       "materials": {},
       "livestock": {
-        "animals": ["hen_white", "hen_brown", "hen_white"],
+        "animals": ["hen_white"],
+        "buy": {
+          "max": 6,
+          "animals": ["hen_brown", "hen_white"],
+          "prices": [
+            { "coins": 60, "feed": 5 },
+            { "coins": 80, "feed": 5 },
+            { "coins": 100, "feed": 5 },
+            { "coins": 120, "feed": 5 },
+            { "coins": 140, "feed": 5 }
+          ]
+        },
         "feed": "crop_carrot",
         "product": "egg",
         "amount": 1,
@@ -49,13 +60,21 @@
         "stone": 10
       },
       "livestock": {
-        "animals": ["cow", "cow"],
+        "animals": ["cow"],
+        "buy": {
+          "max": 4,
+          "prices": [
+            { "coins": 200, "feed": 10 },
+            { "coins": 300, "feed": 10 },
+            { "coins": 400, "feed": 10 }
+          ]
+        },
         "feed": "crop_corn",
         "feed_amount": 5,
         "product": "milk",
         "amount": 1,
         "produce_seconds": 900,
-        "max_ground": 2,
+        "max_ground": 4,
         "spots": [[3.6, 3.2], [5.0, 1.6], [4.6, 4.0], [6.6, 3.6], [8.4, 3.4], [3.2, 2.0]]
       }
     },
@@ -70,14 +89,26 @@
         "stone": 15
       },
       "livestock": {
-        "animals": ["sheep", "sheep", "sheep", "sheep"],
+        "animals": ["sheep"],
+        "buy": {
+          "max": 8,
+          "prices": [
+            { "coins": 100, "feed": 6 },
+            { "coins": 130, "feed": 6 },
+            { "coins": 160, "feed": 6 },
+            { "coins": 190, "feed": 6 },
+            { "coins": 220, "feed": 6 },
+            { "coins": 250, "feed": 6 },
+            { "coins": 280, "feed": 6 }
+          ]
+        },
         "feed": "wild_herb",
         "feed_amount": 3,
         "product": "wool",
         "amount": 1,
         "produce_seconds": 1800,
-        "max_ground": 4,
-        "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5]]
+        "max_ground": 8,
+        "spots": [[2.5, 3.9], [3.7, 3.3], [4.6, 4.4], [1.9, 1.2], [3.3, 4.9], [5.3, 3.5], [2.8, 2.4], [5.2, 4.9]]
       }
     },
     "well": {

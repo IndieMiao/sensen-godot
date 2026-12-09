@@ -171,6 +171,36 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	_check(c.size.y >= 30.0 and c.size.y <= 32.0 and c.size.x >= 52.0, "… 30 high, at least 52 wide (%s)" % c.size)
 	var bar: Array = pier._top.get_children().map(func(n: Node) -> String: return str(n.name))
 	_check(bar == ["Back", "PeopleSlot", "Place", "Energy"], "no key is added to the top bar: the pill between Back and the place: %s" % [bar])
+	# C-633 (SEN-C-622 §4 item 1): on a 360 phone the pill made the row 25 wider than the screen and the Energy capsule ran
+	# 13 off it; the place and the city now cut with … and the capsule keeps whole on the screen, clear of the place.
+	# Wide again, they show whole.
+	var was := root.size
+	root.size = Vector2i(360, 780)
+	await process_frame
+	await process_frame
+	var energy: UiEnergyChip = pier.energy_chip
+	var face: Rect2 = energy.visual_rect()
+	var place_at: Rect2 = place.get_global_rect()
+	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
+	_check(screen_w == 360.0 and energy.is_visible_in_tree() and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5
+		and face.position.x >= place_at.end.x and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
+		"C-633: in the room the Energy capsule stays whole on the %d px screen, right of the place (%s, place %s)" % [screen_w, face, place_at])
+	var capsule: Variant = place
+	var lines: Array[Label] = [capsule.label(), capsule.detail_label()]
+	var whole := func(line: Label) -> float:
+		return line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, line.get_theme_font_size(&"font_size")).x
+	var title: Label = lines[0]
+	_check(title.text == "Aquatic Park Pier" and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+		and title.size.x < whole.call(title) - 1.0 and title.size.x > whole.call(title) * 0.5,
+		"C-633: … the place `%s` cuts with … in what is left (%.0f of %.0f)" % [title.text, title.size.x, whole.call(title)])
+	_check(lines[1].text == "San Francisco" and lines[1].size.x >= whole.call(lines[1]) - 0.5,
+		"C-633: … the city, shorter, shows whole (%.0f of %.0f)" % [lines[1].size.x, whole.call(lines[1])])
+	_check(pier._top.get_children().map(func(n: Node) -> String: return str(n.name)) == bar, "C-633: … the bar's keys and order as they were")
+	root.size = was
+	await process_frame
+	await process_frame
+	for line in lines:
+		_check(line.size.x >= whole.call(line) - 0.5, "C-633: on a wider screen `%s` shows whole again (%.0f)" % [line.text, line.size.x])
 	var pressed := [0]
 	pier.people_pressed.connect(func(): pressed[0] += 1)
 	var up := InputEventMouseButton.new()
