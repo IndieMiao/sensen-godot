@@ -177,7 +177,7 @@ func _tap(pier: Node3D) -> void:
 	_check(pier.emotes.get_index() == pier.player_tags.get_index() + 1 and pier.emotes.get_index() < pier._top.get_index(),
 		"the emote layer is over the names and under the top bar: %s" % [names])
 	var bar: Array = pier._top.get_children().map(func(n: Node) -> String: return str(n.name))
-	_check(bar == ["Back", "PeopleSlot", "Place", "Energy"], "no HUD key is added for the emotes: %s" % [bar])
+	_check(bar == ["Back", "PeopleSlot", "Place", "EnergySlot"], "no HUD key is added for the emotes: %s" % [bar])
 	_check(not pier.emotes.ring_open and pier.emotes.mouse_filter == Control.MOUSE_FILTER_IGNORE, "closed, the layer takes no input")
 	var box: Rect2 = pier.actor.screen_box(pier.cam)
 	await _press(pier, Vector2(box.end.x + 12.0, box.get_center().y))
