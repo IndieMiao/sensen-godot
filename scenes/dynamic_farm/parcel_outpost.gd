@@ -103,7 +103,8 @@ var keys: PlayKeys
 var _toasts: ToastLayer
 ## SEN-C-598 (D-1630 frame 5): the farm's phone button at the right, at the farm's height, on the home's save the map
 ## handed in (PhoneKey.ARG) and then each greeting's; under the greetings and the room's layers. Not in the pizzeria
-## (`with_phone` off): the owner's answer on SEN-C-591#4 left it out.
+## (`with_phone` off): the owner's answer on SEN-C-591#4 left it out. SEN-C-656: under the safety layer's drawers, cards
+## and the chat's terms card too, as the pier's.
 var phone_key: Control
 var phone_arg := {}
 var with_phone := true
@@ -455,7 +456,8 @@ func _people_pill() -> Control:
 
 func _room_frame(view: Dictionary, dt: float) -> void:
 	super._room_frame(view, dt)
-	if phone_key != null: phone_key.visible = not is_instance_valid(town)   # under a greeting, as the prompts
+	# under a greeting, as the prompts; SEN-C-656: under the room's layers (the chat's terms card and drawer), as the pier's
+	if phone_key != null: phone_key.visible = not is_instance_valid(town) and not (safety != null and bool(safety.call(&"is_open")))
 	if _markers_root != null: _markers_frame()
 	if _player_tags != null: _player_tags.step(crowd, cam, _crowd_height, is_instance_valid(town))
 	if emotes != null:

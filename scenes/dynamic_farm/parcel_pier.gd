@@ -1700,7 +1700,7 @@ func _build_hud() -> void:
 	phone_key.show_arg(phone_arg)
 
 ## SEN-C-598: the phone button shows with the pier's HUD and steps aside under the safety layer's drawers and cards (the
-## chat drawer among them), as the keys under an open drawer.
+## chat drawer among them; SEN-C-656: the chat's terms card too), as the keys under an open drawer.
 func _refresh_phone() -> void:
 	if phone_layer == null: return
 	phone_layer.visible = _hud.visible
