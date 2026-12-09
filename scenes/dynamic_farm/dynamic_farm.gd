@@ -551,6 +551,63 @@ static func _looks(part: Node3D) -> Array[String]:
 			looks.append("%s %d %d" % [geometry.get_class(), id, geometry.cast_shadow])
 	return looks
 
+## C-633 (SEN-C-622 §4 item 2): the coins capsule's number, the most exact that fits the room its row leaves (Back, the
+## avatar, Energy and the task button keep their places; the capsule's right edge stays 8 from the side): the whole
+## number (`1234`, no comma, as before), else short with one decimal (`12.8k`), else short and whole (`12k`, `128k`).
+## On a 360 screen one's own parcel fits 4 digits whole; 12850 reached about 358 before. Before the bar is on the
+## screen: the whole number up to 9999, one decimal from 10000.
+func coins_text(n: int) -> String:
+	var options: Array[String] = [str(n)]
+	if n >= 1000: options.append_array([short_number(n, true), short_number(n, false)])
+	var room := _coins_room()
+	if room < 0.0: return options[0] if n < 10000 else options[1]
+	var font := _coins.get_theme_font(&"font")
+	var font_size := _coins.get_theme_font_size(&"font_size")
+	for text in options:
+		if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= room: return text
+	return options.back()
+
+## `n` short with k / M / B (n ≥ 1000): one decimal below 100 of the unit when `tenth` (`12.8k`, `12k` for 12000), whole
+## from 100 (`128k`); always cut down, never rounded up (99999 is `99.9k` or `99k`, never `100k`).
+@warning_ignore("integer_division")
+static func short_number(n: int, tenth := true) -> String:
+	if n < 1000: return str(n)
+	var unit := 1000
+	var suffix := "k"
+	if n >= 1_000_000_000:
+		unit = 1_000_000_000
+		suffix = "B"
+	elif n >= 1_000_000:
+		unit = 1_000_000
+		suffix = "M"
+	var tenths := n / (unit / 10)
+	if not tenth or tenths >= 1000 or tenths % 10 == 0: return "%d%s" % [tenths / 10, suffix]
+	return "%d.%d%s" % [tenths / 10, tenths % 10, suffix]
+
+## The width the coins' number may take: the top bar's room between its anchors, less its other shown keys, the gaps
+## and the capsule's coin and sides; -1 before the bar is laid out on the screen.
+func _coins_room() -> float:
+	if _header == null or not _header.is_inside_tree(): return -1.0
+	var width := _header.get_parent_area_size().x * (_header.anchor_right - _header.anchor_left) - _header.offset_left \
+		+ _header.offset_right
+	var shown := 0
+	for child in _header.get_children():
+		var c := child as Control
+		if c == null or not c.visible and c != _coins_capsule: continue
+		shown += 1
+		if c != _coins_capsule: width -= c.get_combined_minimum_size().x
+	width -= _header.get_theme_constant(&"separation") * (shown - 1)
+	var box := _coins_capsule.get_theme_stylebox(&"panel")
+	width -= box.get_margin(SIDE_LEFT) + box.get_margin(SIDE_RIGHT) if box != null else 0.0
+	var row := _coins_icon.get_parent() as HBoxContainer
+	return width - _coins_icon.get_combined_minimum_size().x - row.get_theme_constant(&"separation")
+
+## The capsule shows `n` (coins_text), and keeps the whole number a roll starts from (`_coins_shown`).
+func _show_coins(n: int) -> String:
+	_coins.set_meta(&"_coins_shown", n)
+	_coins.text = coins_text(n)
+	return _coins.text
+
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
 	if _failed: return
@@ -560,11 +617,13 @@ func _on_farm_changed(farm: Dictionary) -> void:
 		return
 	var coins := int(farm.get("coins", 0))
 	# MS-03: the number rolls to the new value (rising pops the coin, falling flashes) once the capsule has shown one.
-	if _coins_capsule.visible and _coins.text.is_valid_int() and int(_coins.text) != coins:
+	# C-633: the number it shows is kept apart from its text, which is short (`12.8k`, coins_text) when the whole does not fit.
+	var shown := int(_coins.get_meta(&"_coins_shown", coins))
+	if _coins_capsule.visible and shown != coins:
 		if not (UiMotion.rolling(_coins) and int(_coins.get_meta(&"_roll_to", coins)) == coins):
 			_coins.set_meta(&"_roll_to", coins)
-			UiMotion.roll(_coins, int(_coins.text), coins, "%d", _coins_icon)
-	elif not UiMotion.rolling(_coins): _coins.text = str(coins)
+			UiMotion.roll(_coins, shown, coins, _show_coins, _coins_icon)
+	elif not UiMotion.rolling(_coins): _show_coins(coins)
 	_coins_capsule.visible = true
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
