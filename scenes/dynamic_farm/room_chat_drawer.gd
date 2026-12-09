@@ -213,7 +213,7 @@ static func sync_ime(f: LineEdit) -> void:
 	if DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): DisplayServer.callv(&"virtual_keyboard_show", args)
 
 ## SEN-C-525 (V-2055): the system keyboard's height in px. Godot's own figure (virtual_keyboard_get_height) moves only
-## while Android animates the keyboard (Godot.kt's WindowInsetsAnimation callback on the decor view); after a sign-in in
+## while Android animates the keyboard (Godot.kt's WindowInsetsAnimation callback); after a sign-in in
 ## the same run it stayed 0 with the keyboard up, till the app was started again. Reading 0, the window's own keyboard
 ## inset is read instead through Godot's AndroidRuntime: the decor view's root insets, less its bottom padding (the
 ## system bars Godot already keeps clear, as Godot.kt counts it), at most every IME_READ_MS.
@@ -221,15 +221,14 @@ static func sync_ime(f: LineEdit) -> void:
 ## a field taking or losing the focus reads it afresh (forget_ime), so the bar does not wait out the last read's
 ## IME_READ_MS to stand on a keyboard coming up or to come down with the field's focus. Callers read only while their
 ## field has the focus (V-2061 ①: the room drawer too), so nothing goes through JNI while no one types.
-## Why Godot reads 0 (Godot 4.7.2's godot-lib, from its bytecode): GodotLib.setVirtualKeyboardHeight is called only from
-## the WindowInsetsAnimationCompat callback Godot.onInitRenderView sets once on the activity's decor view (onProgress,
-## start/end bottoms less the decor's bottom padding); nothing else in the engine sets it on Android 11+. A process where
-## it stays 0 with the keyboard up therefore either has no IME animation dispatched to that decor view, or that callback
-## is no longer the decor view's. The first keyboard of a run logs `CHAT_IME_DIAG` (ime_report) to tell which on a device.
-## Found so far (V-2097, emulator): a run that signed in reads 0 every time, even after signing out and in again; a run
-## started already signed in never does. The system did run the keyboard's insets animation for the window in the
-## failing run (FrameTracker `CUJ=IME_INSETS_SHOW_ANIMATION`), so the animation exists but Godot's callback did not
-## take it; the first probe could not read the decor's callback (`callback=?`). The fallback covers both cases.
+## Why Godot reads 0 — not found (SEN-C-582, docs/plans/C-582.md §2). Known: in Godot 4.7.2's godot-lib only a
+## WindowInsetsAnimationCompat callback set in Godot.onInitRenderView calls GodotLib.setVirtualKeyboardHeight. On the
+## emulator (V-2097, V-2101) a run that signed in reads 0 every time, even after signing out and in again; a run started
+## already signed in reads the height; in the failing run the system does run the keyboard's insets animation
+## (FrameTracker `CUJ=IME_INSETS_SHOW_ANIMATION`). Which view that callback actually sits on, and why it gets nothing
+## after a sign-in, is not known: the probe below read `callback=none(no-info)` in the healthy run too, so either the
+## callback is not on getWindow().getDecorView() or the probe's read does not work. Left to a follow-up card; the
+## window's own inset (this fallback) keeps the input bars over the keyboard meanwhile.
 const IME_READ_MS := 200
 ## Tests: () -> int, in place of the window's inset.
 static var ime_inset := Callable()
@@ -267,12 +266,14 @@ static func forget_ime() -> void:
 	_ime_read_ms = -100000
 
 ## SEN-C-582: for logcat, once a run — the first time a keyboard is up, whether Godot has its height (`godot=<px>`, a
-## healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom padding, and the
-## decor view's WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's
-## ProxyCallback holds Godot's `Godot$onInitRenderView$2`). Each step that gives nothing says which (V-2086's note on
-## V-2097's `callback=?`): `view=?<last class>` (the View class not reached), `field=?mListenerInfo` (the field not
-## given, e.g. hidden-API refused), `callback=none(no-info)` (no listeners were ever set on the decor view),
-## `callback=none` (listeners, but no insets-animation callback), `field=?mWindowInsetsAnimationCallback`.
+## healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom padding, and what
+## reflection reads of the decor view's WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback;
+## AndroidX's ProxyCallback holds Godot's `Godot$onInitRenderView$2`). Each step that gives nothing says which:
+## `view=?<last class>` (the View class not reached), `field=?mListenerInfo` (the field not given),
+## `callback=none(no-info)` (mListenerInfo read as null), `callback=none` (no insets-animation callback),
+## `field=?mWindowInsetsAnimationCallback`. A diagnostic only, not proof: V-2101 read `callback=none(no-info)` in both a
+## healthy and a failing run, so this read does not tell them apart (the callback may sit elsewhere, or Field.get through
+## Godot's JNI bridge may not return the real value).
 static func ime_report() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
 	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
