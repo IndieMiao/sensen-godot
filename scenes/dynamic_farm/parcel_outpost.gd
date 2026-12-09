@@ -99,10 +99,12 @@ var emotes: Emotes.Layer
 ## C-530: the room channel's chat bar and the bubbles over heads (parcel_room_chat.gd).
 var chat: RoomChat
 var _toasts: ToastLayer
-## SEN-C-598 (D-1630 frames 5, 9): the farm's phone button at the right, at the farm's height, on the home's save the map
-## handed in (PhoneKey.ARG) and then each greeting's; under the greetings and the room's layers.
+## SEN-C-598 (D-1630 frame 5): the farm's phone button at the right, at the farm's height, on the home's save the map
+## handed in (PhoneKey.ARG) and then each greeting's; under the greetings and the room's layers. Not in the pizzeria
+## (`with_phone` off): the owner's answer on SEN-C-591#4 left it out.
 var phone_key: Control
 var phone_arg := {}
+var with_phone := true
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -368,10 +370,11 @@ func _build_hud() -> void:
 	root.add_child(chat)
 	_top = _top_bar()
 	root.add_child(_top)
-	phone_key = PhoneKey.new()
-	root.add_child(phone_key)
-	phone_key.place_tip(safety_toast_top(), [_top])
-	phone_key.show_arg(phone_arg)
+	if with_phone:
+		phone_key = PhoneKey.new()
+		root.add_child(phone_key)
+		phone_key.place_tip(safety_toast_top(), [_top])
+		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
 	_town_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)

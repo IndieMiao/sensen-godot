@@ -6,8 +6,8 @@ extends SceneTree
 ##    the dot from the record the farm keeps, cleared by opening and shared with every other key; the current row closes
 ##    the phone and shows the step's tip under the top bar (nothing else); hiding it or Back closes the phone; the map's
 ##    save handed to a space (save_arg / show_arg) keeps the server's clock.
-## 2. Washington Square and the pizzeria: the key at the farm's place on the save the map handed in, under a greeting,
-##    on the greeting's save after it, Back closing the phone first; the shift page over the pizzeria takes it away.
+## 2. Washington Square: the key at the farm's place on the save the map handed in, under a greeting, on the greeting's
+##    save after it, Back closing the phone first. The pizzeria has none (SEN-C-591#4).
 ## 3. The pier: the key over the fishing panel's layer, right of and above the Hook key; with a line out the phone opens
 ##    and its scrim takes a tap on the Hook key (V-2141 ①); Back closes the phone, the line still out; the reel gauge's
 ##    right edge stays at most the screen's less 60 with the float by the right edge (V-2141 ②); the safety layer's
@@ -222,19 +222,13 @@ func _square(router: Router) -> void:
 		"Back closes the phone first, the room stays")
 	room.leave()
 	await _until(func() -> bool: return router.pops > 0, 20.0)
-	# The pizzeria (D-1630 frame 9): as Washington Square; the shift page over it (suspend) takes the key away.
+	# The pizzeria: no key (the owner's answer on SEN-C-591#4 left it out), whatever it is handed.
 	var pizzeria: Node3D = (load("res://scenes/dynamic_farm/parcel_pizzeria.tscn") as PackedScene).instantiate()
 	pizzeria.setup({"store": store, "parcel_id": PARCEL, PhoneKey.ARG: PhoneKey.save_arg(PARCEL, farm, T0)})
 	router.stack.append(pizzeria)
 	root.add_child(pizzeria)
 	for i in 6: await process_frame
-	key = pizzeria.phone_key
-	_check(key != null and key.button.visible and key.button.get_global_rect().is_equal_approx(_farm_rect(key.size)),
-		"the pizzeria: the key at the farm's place")
-	pizzeria.suspend()
-	_check(not key.button.is_visible_in_tree(), "the shift page over it (a full-screen page): no key")
-	pizzeria.resume()
-	_check(key.button.is_visible_in_tree(), "back from the shift: the key again")
+	_check(pizzeria.phone_key == null and pizzeria.find_children("PhoneKey", "", true, false).is_empty(), "the pizzeria: no phone button")
 	router.stack.erase(pizzeria)
 	pizzeria.queue_free()
 	await process_frame

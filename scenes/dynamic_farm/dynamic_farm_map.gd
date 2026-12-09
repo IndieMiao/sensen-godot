@@ -1289,12 +1289,14 @@ func _open_pizzeria() -> void:
 	await _enter_place(PIZZERIA_ROOM)
 
 ## One of the map's 3D spaces (the Washington Square room, the pier, the pizzeria) over the map, trading through the home's save.
+## SEN-C-598: the room and the pier get the home's save for their phone button; the pizzeria has none (SEN-C-591#4).
 func _enter_place(path: String) -> void:
 	if _claims == null or not _claims.has_home(): _travel_back(); return
 	var home: Dictionary = _claims.mine
-	await _open_scene(path, {"store": _farm_store(str(home.parcel_id), str(home.get("dataset_version", ""))),
-		"parcel_id": str(home.parcel_id), "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom},
-		PhoneKey.ARG: _phone_save()})
+	var args := {"store": _farm_store(str(home.parcel_id), str(home.get("dataset_version", ""))),
+		"parcel_id": str(home.parcel_id), "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}}
+	if path != PIZZERIA_ROOM: args[PhoneKey.ARG] = _phone_save()
+	await _open_scene(path, args)
 
 func _traveling() -> bool:
 	return _travel != null and _travel.busy()

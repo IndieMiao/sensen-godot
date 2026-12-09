@@ -553,9 +553,9 @@ func _map() -> void:
 	await process_frame
 	await process_frame
 	_check(page._inside == page.PIZZERIA and MapTravel.at == page.PIZZERIA, "the avatar is at the pizzeria")
-	var handed: Dictionary = router.opened.back()[1].get(PhoneKey.ARG, {})
-	_check(handed.get("block_id") == "p-home" and handed.get("farm") == page.home_farm,
-		"SEN-C-598: the pizzeria is handed the home's save for its phone button")
+	var pier_args: Array = router.opened.filter(func(o: Array) -> bool: return o[0] == page.PIER_ROOM)
+	_check(not pier_args.is_empty() and pier_args.back()[1].has(PhoneKey.ARG) and not router.opened.back()[1].has(PhoneKey.ARG),
+		"SEN-C-598: the pier is handed the home's save for its phone button, the pizzeria is not (SEN-C-591#4)")
 	router.back()
 	_step(t, 600)
 	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == page.PIZZERIA, "back from the pizzeria, the avatar stays there")

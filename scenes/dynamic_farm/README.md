@@ -407,8 +407,8 @@ for every parcel size. A join refused at the door (full, can't visit) or the ser
 The owner on SEN-C-591 ("手机icon快捷入口应当在map和其他3D空间也常驻"), as SEN-C-597's design D-1630 draws it (owner
 SEN-Q-964, which also settles the locked-component reconsideration: LOCK-06 in `docs/governance/locked-components.md`).
 `phone_key.gd` is the farm's phone button (the Ø36 glass in a 44 hit area, the white phone, `badge/notify`) for the map,
-Washington Square, the pier, the pizzeria, another player's farm and the cottage with its kitchen; one's own farm keeps
-its own (ParcelFarming). It stands where the farm's does: the glass 12 from the right, the hit area 258 over the safe
+Washington Square, the pier, another player's farm and the cottage with its kitchen; one's own farm keeps its own
+(ParcelFarming), and the pizzeria has none (the owner's answer on SEN-C-591#4 left it out: `with_phone` off). It stands where the farm's does: the glass 12 from the right, the hit area 258 over the safe
 bottom (`FARM_BOTTOM`, the farm's height over its action key). Where a control at the right reaches higher the glass
 stands 8 over it and comes back once it is gone: the map's My home / locate column under a raised card, the kitchen's
 drawer. The pier keeps it on its own layer (31) over the fishing panel's input shield (30), so the phone opens with a
@@ -419,6 +419,6 @@ is the farm's rule on the farm's record (`parcel_phone_seen.gd`, `user://dynamic
 in one place is seen in all (the farm reads it again back from the cottage). The current row closes the phone and shows
 that step's tip again in a pill under the top bar (the map's line for it on the map); nothing takes the player back to
 the farm. The host's panels cover it (a greeting, the safety layer's drawers and cards, the bag; the cabinet's sheet
-takes it away), Back closes the phone first, and the full-screen pages (the pizza shift, the dressing room, the profile,
+takes it away), Back closes the phone first, and the full-screen pages (the dressing room, the profile,
 sign-in, the loading layer) leave it out with the host's HUD. Tests: `tests/dynamic_farm/test_phone_key.gd`, the map's in
 `test_map_travel.gd`, the visit's in `test_farm_visit.gd`, the farm's place and record in `test_parcel_phone.gd`.

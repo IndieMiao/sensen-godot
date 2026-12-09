@@ -1,7 +1,8 @@
 extends Control
 ## SEN-C-598 (the owner on SEN-C-591: "手机icon快捷入口应当在map和其他3D空间也常驻"; design SEN-C-597 D-1630, accepted
 ## with its locked-component reconsideration in SEN-Q-964): the farm's phone button away from the farm — on the map, the
-## pier, Washington Square, the pizzeria, another player's farm and the cottage with its kitchen. The same control as the
+## pier, Washington Square, another player's farm and the cottage with its kitchen (the pizzeria has none: the owner's
+## answer on SEN-C-591#4 left it out). The same control as the
 ## farm's PhoneButton (ParcelFarming: the Ø36 glass in a 44 hit area, the white phone, `badge/notify`) in the same place:
 ## the glass 12 from the right edge, the hit area FARM_BOTTOM over the safe bottom (the farm's height over its action key).
 ## Where a control at the right reaches higher (the map's side keys under a raised card, the kitchen's drawer: the host's
