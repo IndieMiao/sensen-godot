@@ -17,6 +17,24 @@ interface Connection { ws: WebSocket; player: string; hash: string; room?: Room;
   space?: Pick<SpacePresence, 'home' | 'channel' | 'region' | 'layout' | 'revision' | 'terrain'>;
   lastSeen: number; lastAuth: number; tokens: number; tokenAt: number; busy: boolean; dressedAt?: number }
 export const onlineGateways = new WeakMap<FastifyInstance, OnlineGateway>();
+/** How long closePlayer's caller waits for the party voice revoke (SEN-C-618); AppDeps.voiceRevokeWaitMs overrides it. */
+export const VOICE_REVOKE_WAIT_MS = 1000;
+
+/** Waits for a voice revoke at most `wait` ms; past that it finishes in the background. Either way the log says how it
+ * ended (late or failed). Never rejects. */
+export async function waitForRevoke(work: Promise<unknown>, wait: number, what: string, log: (line: string) => void) {
+  let late = false;
+  const done = work.then(
+    () => { if (late) log(`[voice] ${what} finished in the background`); },
+    error => log(`[voice] ${what} failed: ${(error as Error).message}`));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), wait); });
+  if (await Promise.race([done, timeout]) === 'timeout') {
+    late = true;
+    log(`[voice] ${what} still running after ${wait} ms; continuing in the background`);
+  }
+  clearTimeout(timer);
+}
 
 export class OnlineGateway {
   readonly rooms = new Map<string, Room>();
@@ -318,13 +336,17 @@ export class OnlineGateway {
     try { return await loading; } finally { this.loading.delete(key); }
   }
   /** Password reset, account deletion or a sign-in on another device (SEN-C-613): every device session of this player
-   * ends now, its party voice grant with it (as signing out does). */
+   * ends now, its party voice grant with it (as signing out does). SEN-C-618: the voice revoke waits behind PartyVoice's
+   * queue and the SFU, so the caller (a sign-in's reply) waits for it at most voiceRevokeWaitMs; past that it finishes in
+   * the background and the log says so. The sockets above have closed and the token is already gone either way. */
   async closePlayer(player: string) {
     for (const c of this.connections) if (c.player === player) {
       if (c.member) c.room?.leave(c.member);
       c.ws.close(4003, 'UNAUTHENTICATED');
     }
-    await this.voice?.revoke(player).catch(() => undefined);
+    if (!this.voice) return;
+    await waitForRevoke(this.voice.revoke(player), this.deps.voiceRevokeWaitMs ?? VOICE_REVOKE_WAIT_MS,
+      `revoke for ${player}`, line => this.app.log.warn(line));
   }
 
   /** Account deletion: drop voice grants and party membership before the rows cascade away. */
