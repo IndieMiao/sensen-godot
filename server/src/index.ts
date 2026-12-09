@@ -5,6 +5,7 @@ import pg from 'pg';
 import { buildApp, loadBlueprint, plotFor } from './http/app.js';
 import { PgStore } from './db/pg_store.js';
 import { migrate } from './db/migrate.js';
+import { trimLivestockOnce } from './parcels/livestock_trim.js';
 import { contentVersion, loadContent } from './domain/content.js';
 import type { Ctx } from './domain/reducer.js';
 import { PRESET_SPECS, buildPresetFarm, presetHmac } from './domain/presets.js';
@@ -152,6 +153,12 @@ if (process.env.IP_CITY_DB) {
 
 const pool = new pg.Pool({ connectionString: need('DATABASE_URL'), max: 10 });
 await migrate(pool);
+// SEN-C-600：老存档每栋养殖建筑只留一只动物；只跑一次（data_migrations），listen 之前做完。
+{
+  const trimmed = await trimLivestockOnce(pool, Date.now());
+  if (trimmed.applied) console.log(`livestock trim (SEN-C-600): ${trimmed.parcels} parcel(s), ${trimmed.buildings} building(s), `
+    + `${trimmed.animals} animal(s) and ${trimmed.drops} pending product(s) removed`);
+}
 
 const store = new PgStore({
   pool, content, contentVersion: cv,
