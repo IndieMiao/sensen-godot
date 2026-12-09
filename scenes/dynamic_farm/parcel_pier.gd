@@ -70,6 +70,10 @@ extends Node3D
 ## the latest lines over a `Message` pill, which opens the channel drawer in the safety layer's stack; a line said rises
 ## over its speaker's head. With the room only, and only for a player the age page lets through. While the drawer is up the
 ## bait chip steps aside (the keys go under an open drawer, v3 C-L4).
+## SEN-C-598 (design SEN-C-597 D-1630 frames 3, 4; owner SEN-Q-964): the farm's phone button at the right, at the farm's
+## height, the Hook key (centred at the foot) left where it is. It stands on its own layer (PHONE_LAYER) over the fishing
+## panel's input shield, so it opens the phone while a line is out; the phone's scrim then takes every touch, the thumb
+## key's too, and the cast goes on under it. Like the bait chip it steps aside under the safety layer's drawers and cards.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
@@ -85,6 +89,9 @@ const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat = preload("res://modules/dynamic_farm/parcel_room_chat.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
+## SEN-C-598: the phone button's layer, over the fishing panel's (FishingPanel: 30).
+const PHONE_LAYER := 31
 const PIER_SCENE := "res://scenes/aquatic_park/aquatic_park_pier.tscn"
 const CITY := "San Francisco"
 ## The walk's cell (FarmBlueprint): fine enough for a 2.4 m deck.
@@ -321,10 +328,15 @@ var chat: RoomChat
 ## C-329: the last line told the room (none yet), and the time left before the reel's hold and fish go again.
 var _line_sent := {"phase": "none"}
 var _line_left := 0.0
+## SEN-C-598: the phone button, its layer and the home's save the map handed in (until the pier's own read).
+var phone_key: Control
+var phone_layer: CanvasLayer
+var phone_arg := {}
 
 func setup(args: Dictionary) -> void:
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
+	phone_arg = args.get(PhoneKey.ARG, {})
 	var client = args.get("client", store.get("client") if store != null and "client" in store else null)
 	online_client = client as ApiClient if client is ApiClient else null
 
@@ -339,6 +351,7 @@ func _ready() -> void:
 	_build_hud()
 	panel = PierPanel.new()
 	panel.name = "PierFishing"
+	panel.gauge_right = PhoneKey.COLUMN_W   # SEN-C-598: the reel gauge's right edge at most the screen's less 60
 	add_child(panel)
 	panel.closed.connect(_end_fishing)
 	panel.stowed.connect(_float_result)
@@ -873,6 +886,7 @@ func _process(dt: float) -> void:
 	elif _next_view_in == 0 and not is_instance_valid(view) and not is_instance_valid(next_view) and not _leaving and not _opening:
 		_next_view_in = -1
 		_prebuild_view()
+	_refresh_phone()
 	if _suspended or actor == null: return
 	if not tap_waiting.is_empty() and _spots_ready and not busy:
 		var tap := tap_waiting
@@ -1325,6 +1339,7 @@ func _adopt(result: Dictionary) -> void:
 		if not next.is_empty():
 			farm = next
 			farm_version = int(result.get("farm_version", farm_version))
+			if phone_key != null: phone_key.show_save(parcel_id, farm, server_now())
 	if is_inside_tree():
 		_refresh_bait()
 		_refresh_energy()
@@ -1570,6 +1585,7 @@ func leave() -> void:
 
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first (over the panel too)
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
 		emotes.close_ring()
@@ -1584,6 +1600,7 @@ func suspend() -> void:
 	_suspended = true
 	if panel and panel.visible: panel.interrupt()
 	if _hud: _hud.hide()
+	_refresh_phone()
 	if online: online.hold()
 	if chat: chat.close()   # C-530: its drawer, lines and bubbles (the room is left meanwhile)
 	if safety != null: safety.call("close")   # its drawers and card; the layer stays for the return
@@ -1592,6 +1609,7 @@ func suspend() -> void:
 func resume() -> void:
 	_suspended = false
 	if _hud: _hud.show()
+	_refresh_phone()
 	cam.make_current()
 	if online: online.release()
 
@@ -1653,6 +1671,22 @@ func _build_hud() -> void:
 	toast = ToastLayer.new()
 	toast.name = "Toasts"
 	root.add_child(toast)
+	# SEN-C-598: the phone button on its own layer over the fishing panel's; its tip under the top bar, as the room's pill.
+	phone_layer = CanvasLayer.new()
+	phone_layer.name = "PhoneLayer"
+	phone_layer.layer = PHONE_LAYER
+	add_child(phone_layer)
+	phone_key = PhoneKey.new()
+	phone_layer.add_child(phone_key)
+	phone_key.place_tip(safety_toast_top(), [_top])
+	phone_key.show_arg(phone_arg)
+
+## SEN-C-598: the phone button shows with the pier's HUD and steps aside under the safety layer's drawers and cards (the
+## chat drawer among them), as the keys under an open drawer.
+func _refresh_phone() -> void:
+	if phone_layer == null: return
+	phone_layer.visible = _hud.visible
+	phone_key.visible = not (safety != null and bool(safety.call("is_open")))
 
 ## The room's top bar (parcel_outpost.gd): a Ø36 glass back and a glass capsule with the place over the city.
 func _top_bar() -> HBoxContainer:

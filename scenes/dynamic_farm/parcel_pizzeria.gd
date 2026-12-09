@@ -38,6 +38,7 @@ func setup(args: Dictionary) -> void:
 	anchors_path = ANCHORS
 	backdrop = {}
 	exit_to = "Map"
+	phone_arg = args.get(PhoneKey.ARG, {})   # SEN-C-598 (D-1630 frame 9): the phone button as in Washington Square
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
 	var client = args.get("client", store.get("client") if store != null and "client" in store else null)

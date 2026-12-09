@@ -20,8 +20,12 @@ extends P0Room
 ## SEN-C-271: with a cabinet the opening shot takes it in with the player (and the door's button when it fits), and its
 ## sheet pushes the camera in on it above the sheet; the button itself, its copy and the view's angles are unchanged.
 ## Every command goes through the player's own parcel save (`store`), as the farm's.
+## SEN-C-598 (design SEN-C-597 D-1630 frames 7, 8; owner SEN-Q-964): the farm's phone button at the right, at the farm's
+## height over the Bag; with the kitchen's drawer up it stands 8 over the drawer, back at the farm's height once it folds.
+## The bag covers it as it covers the room's controls; the cabinet's sheet takes it away while open.
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const BagSeen = preload("res://modules/dynamic_farm/parcel_bag_seen.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
@@ -82,6 +86,8 @@ var _bag_line: Label
 var _eat: UiCommandButton
 var _pending_pop := false
 var _cabinet: CabinetSheet
+## SEN-C-598: the phone button (phone_key.gd).
+var phone_key: Control
 ## C-353: the bag's page tabs, the page shown (TAB_ITEMS / TAB_BLUEPRINTS, "" while closed), the Blueprints page while
 ## shown, and the blueprint pictures (drawn here, at the farm's cell size `cell_m`).
 var _tabs: UiPanelTabs
@@ -217,6 +223,7 @@ func _room_ready() -> void:
 func _process(dt: float) -> void:
 	p0_frame({}, dt)
 	if _energy != null: _refresh_energy()
+	if phone_key != null: phone_key.visible = _cabinet == null
 
 func _on_facility(n: String) -> void:
 	if n == STOVE: kitchen.open()
@@ -341,6 +348,12 @@ func _build_hud() -> void:
 	_bar.close_requested.connect(close_bag)
 	_ui.add_child(_bar)
 	_place_bar()
+	phone_key = PhoneKey.new()
+	phone_key.yield_top = drawer_top
+	_ui.add_child(phone_key)
+	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5, [_top])
+	phone_key.show_save(parcel_id, farm, server_now())
+	farm_updated.connect(func(f: Dictionary, _v: int): phone_key.show_save(parcel_id, f, server_now()))
 	_toast = ToastLayer.new()
 	_toast.name = "Toast"
 	_ui.add_child(_toast)
@@ -348,6 +361,13 @@ func _build_hud() -> void:
 
 ## The overlay layer the kitchen draws on (under the toast).
 func ui_layer() -> Control: return _ui
+
+## SEN-C-598 (D-1630 §1.4): the kitchen drawer's top edge while it is up (as the pot card reads it), which the phone button
+## stays 8 over; INF without it.
+func drawer_top() -> float:
+	var d = kitchen.drawer if kitchen != null else null
+	if not is_instance_valid(d): return INF
+	return _ui.size.y - float(d.height) - float(d.safe_bottom)
 
 func toast(text: String) -> void:
 	if _toast: _toast.show_toast(text, ToastLayer.Severity.INFO)
@@ -723,6 +743,7 @@ func _pop() -> void:
 ## Android Back: the kitchen first (a minigame asks `Stop cooking?`, LOCK-20 增补), then the bag; otherwise the player
 ## walks out through the door (P0Room).
 func is_back_navigation_locked() -> bool:
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if kitchen != null and kitchen.back(): return true
 	if close_bag(): return true
 	if close_cabinet(): return true

@@ -75,8 +75,9 @@ const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
 const WildArt = preload("res://modules/dynamic_farm/parcel_wild_art.gd")
 const Proxy = preload("res://modules/dynamic_farm/farm_prop_proxy.gd")
 ## Which task the player last saw in the drop-down or the phone, per parcel on this device: a newer one marks the task
-## and phone buttons (`badge/notify`) until it is seen.
-const PHONE_SEEN_PATH := "user://dynamic_farm_local/phone.json"
+## and phone buttons (`badge/notify`) until it is seen. SEN-C-598: the phone button away from the farm keeps it too.
+const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
+const PHONE_SEEN_PATH := PhoneSeen.PATH
 ## The phone's bottom sits this far above its button (C-L5), its right edge this far in from the screen's (C-L5), and the
 ## phone button this far above the action key (C-L3's column spacing).
 const PHONE_ABOVE_BUTTON := UiTokens.SPACE_S4
@@ -2033,9 +2034,11 @@ func eat_selected() -> void:
 	await send(eat.command)
 	_show_selected()
 
-## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it.
+## Reads the save again (C-224: back from the cottage, whose commands moved the save on) and applies it. SEN-C-598: the
+## phone's record too, which the cottage's phone button may have moved on.
 func reload() -> void:
 	if store == null: return
+	_seen_read = false
 	while busy and is_inside_tree(): await get_tree().process_frame
 	busy = true
 	var result: Dictionary = await store.read()
@@ -2554,13 +2557,9 @@ func _reached() -> int:
 func _read_local() -> void:
 	if _seen_read: return
 	_seen_read = true
-	var raw = JSON.parse_string(FileAccess.get_file_as_string(phone_seen_path)) if FileAccess.file_exists(phone_seen_path) else null
-	var entry = raw.get(str(_data.get("block_id", ""))) if raw is Dictionary else null
-	if entry is Dictionary:
-		seen_task = str(entry.get("seen", ""))
-		tasks_reached = int(entry.get("reached", 0))
-	elif entry is String:
-		seen_task = entry
+	var local := PhoneSeen.read(phone_seen_path, str(_data.get("block_id", "")))
+	seen_task = local.seen
+	tasks_reached = local.reached
 
 ## The current task has been seen (the drop-down or the phone opened on it): the buttons' dots go.
 func _mark_seen() -> void:
@@ -2572,14 +2571,7 @@ func _mark_seen() -> void:
 	phone_button.badge = false
 
 func _keep_local() -> void:
-	var raw = JSON.parse_string(FileAccess.get_file_as_string(phone_seen_path)) if FileAccess.file_exists(phone_seen_path) else null
-	var all: Dictionary = raw if raw is Dictionary else {}
-	all[str(_data.get("block_id", ""))] = {"seen": seen_task, "reached": tasks_reached}
-	DirAccess.make_dir_recursive_absolute(phone_seen_path.get_base_dir())
-	var file := FileAccess.open(phone_seen_path, FileAccess.WRITE)
-	if file != null:
-		file.store_string(JSON.stringify(all))
-		file.close()
+	PhoneSeen.write(phone_seen_path, str(_data.get("block_id", "")), seen_task, tasks_reached)
 
 ## Places a scene button (the house's Build Cottage, C-33) at the left on the action key's baseline, so it never
 ## covers the quick bar or the key; it keeps its own `custom_minimum_size`.

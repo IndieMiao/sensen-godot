@@ -4,12 +4,14 @@ extends SceneTree
 ## the farm wait and reduced motion; then the map's wiring: Go walks to Washington Square before the room opens, the
 ## room's loading layer stands on the iris colour, the way back opens the iris from the pin, a room that fails sends the
 ## avatar home, Back while walking calls the trip off, a tap skips it, Enter my farm walks home and opens the farm.
+## SEN-C-598: the map's phone button (its column, its yielding, Back) and the home's save handed to the spaces it opens.
 ## Time is stepped by hand (the layer's own _process is off), so every phase is checked at a known moment.
 const MapTravel := preload("res://scenes/dynamic_farm/map_travel.gd")
 const TownEntry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const Android := preload("res://scenes/map_poc/map_bridge_android.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const LoadingLayer := preload("res://modules/ui/loading_overlay.gd")
+const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
 const FAKE_CLAIMS := "sensen/dynamic_farm/fake_claims"
 ## Home about 0.25 km south-east of the Washington Square pin.
@@ -454,15 +456,52 @@ func _map() -> void:
 	await process_frame
 	await process_frame
 	_check(page._inside == page.PIZZERIA and MapTravel.at == page.PIZZERIA, "the avatar is at the pizzeria")
+	var handed: Dictionary = router.opened.back()[1].get(PhoneKey.ARG, {})
+	_check(handed.get("block_id") == "p-home" and handed.get("farm") == page.home_farm,
+		"SEN-C-598: the pizzeria is handed the home's save for its phone button")
 	router.back()
 	_step(t, 600)
 	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == page.PIZZERIA, "back from the pizzeria, the avatar stays there")
+	await _phone(page)
 	page.queue_free(); plugin.queue_free()
 	await process_frame
 	for path in router.adopted: ResourceLoader.load_threaded_get(path)
 	RouterFixture.restore(root, router, real_router)
 	ProjectSettings.set_setting(OWN_FARM, null)
 	ProjectSettings.set_setting(FAKE_CLAIMS, null)
+
+## SEN-C-598 (design SEN-C-597 D-1630 frames 1, 2): the phone button on the home's save as last read, in the side keys'
+## column at the farm's height, 8 over My home when a raised card lifts it higher; under a place card as the side keys;
+## Back closes its phone first.
+func _phone(page: Control) -> void:
+	var key: Control = page.phone_key
+	page._render_phone()   # this file's map renders only the pin and the avatar
+	_check(key.get_parent() == page._hud and key.visible, "the phone button shows with the home's save")
+	page._pizza.open_card()
+	_check(not key.visible, "a place card open: no phone button, as no side keys")
+	page._pizza.close_card()
+	_check(key.visible, "the card closed: back")
+	page._farm_parcel = "p-other"; page._render_phone()
+	_check(not key.visible and page._phone_save().is_empty(), "another parcel's save (or none): no phone button, nothing handed on")
+	page._farm_parcel = "p-home"; page._render_phone()
+	key.seen_path = "user://test_map_travel_phone_%d.json" % OS.get_process_id()
+	key.show_save("p-home", page.home_farm, page.farm_now())
+	await process_frame
+	var size: Vector2 = key.size
+	page._home.show()
+	page._home.position = Vector2(size.x - 52.0, 150.0)
+	key._place()
+	var glass: Rect2 = key.button.get_global_rect().grow(-PhoneKey.INSET)
+	_check(absf(page.side_keys_top() - 154.0) < 0.1 and absf(glass.end.y - 146.0) < 0.5 and key.button.get_global_rect().end.y == 150.0,
+		"My home lifted by a raised card: the glass 8 over its glass, the hit areas stacked (D-1630 frame 2)")
+	page._home.position = Vector2(size.x - 52.0, size.y - 120.0)
+	key._place()
+	_check(key.button.get_global_rect().is_equal_approx(Rect2(size.x - 52.0, size.y - PhoneKey.FARM_BOTTOM - 44.0, 44.0, 44.0)),
+		"the side keys low: the farm's height, in their column (D-1630 frame 1)")
+	key.open_phone()
+	_check(key.phone_open() and page.is_back_navigation_locked() and not key.phone_open() and not page._quit_confirm.visible,
+		"Back closes the phone first, not the quit question")
+	DirAccess.remove_absolute(key.seen_path)
 
 ## The room's loading layer after a trip (AppRouter's default one, given the backdrop): Loading on the iris colour, no
 ## paper or map picture; without it the layer is as it was.
