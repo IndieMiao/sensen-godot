@@ -6,6 +6,8 @@ extends Node3D
 ## their name card. The room refusing the visitor or ending the visit goes back to the map, which says why.
 ## C-398: in the farm's room (both sides), a tap on the player's own figure while they stand opens C-394's emote ring
 ## (farm_room.gd step_emotes / emote_tap; can_emote here); Wave plays the rig's clip for its time, a step ends it.
+## SEN-C-598 (design SEN-C-597 D-1630 frame 6; owner SEN-Q-964): visiting, the visitor's own phone button (phone_key.gd) at
+## the right, at their farm's height, on their own save as the map last read it; the farm's controls stay hidden.
 ## The host owns selection, network, identity, claims and return routing.
 signal preview_ready(summary: Dictionary)
 signal preview_error(message: String)
@@ -43,6 +45,7 @@ const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Arrange = preload("res://scenes/dynamic_farm/building_arrange.gd")
 ## C-392: the owner's side of farm visits (the visitors on the farm, the visit notice, the name card) and the room's id.
 const FarmRoom = preload("res://scenes/dynamic_farm/farm_room.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes = preload("res://modules/dynamic_farm/parcel_emotes.gd")
@@ -141,9 +144,11 @@ const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn
 const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## The grip's tools (GatherGrip's Hand/Grip children), all put away together when a clip ends.
-const GRIP_TOOLS := ["Axe", "Pickaxe", "Hoe"]
-## C-608 (SEN-C-594): labour verbs played with the hoe in the grip (C-607's Hoe); Flatten reaches labour() as `till`.
-const HOE_LABOURS := ["till"]
+const GRIP_TOOLS := ["Axe", "Pickaxe", "Spade"]
+## C-635: a two-handed dig for the parcel only. Flatten reaches labour() as `till`.
+const SPADE_ACTIONS = preload("res://assets/dynamic_farm/gathering/spade_actions.tres")
+const SPADE_LIBRARY := &"spade"
+const SPADE_CLIP := "spade/till"
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -290,6 +295,8 @@ var _shake_s := 0.0
 ## The farm's room (farm_room.gd) while signed in: C-392 the owner's own visitor room on one's own parcel, C-391 the
 ## visited farm's room while visiting; null otherwise.
 var visits: Node
+## SEN-C-598: visiting, the visitor's own phone button (phone_key.gd); null otherwise.
+var phone_key: Control
 ## C-398: Wave's clip still playing (seconds); a step or a labour clip ends it.
 var _wave_left := 0.0
 
@@ -440,6 +447,7 @@ func _ready() -> void:
 		_farming.state_changed.connect(_on_farm_changed)
 		_build_visits(store)
 		_add_debug_coins()
+		if visiting(): _build_phone_key()
 	if _farming != null and not visiting():
 		# C-224: the cottage's door (its button and `Cottage` strip) under the farm's own controls.
 		_door = CottageDoor.new(self)
@@ -657,7 +665,9 @@ func _on_farm_changed(farm: Dictionary) -> void:
 	_coins_capsule.show_coins(int(farm.get("coins", 0)))
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
-	_refresh_build()
+	# C-644: the blueprint count reads only the bag, the buildings and the level; a reply changing none of them (a
+	# Water, a Fill) does not count it again (book_entries and the bar's redraw took about 1 ms on a desktop).
+	if _build_key != _build_inputs(farm): _refresh_build()
 	if _arrange != null and _placement == null: _arrange.refresh()
 
 ## The saved buildings (ParcelFarm.buildings_of), or [] without the owner's farm.
@@ -698,7 +708,14 @@ func placeable_count() -> int:
 
 ## C-302: the Bag end's disc follows the save (the Blueprints key of C-228 is gone, R1); a Build pops it as it lands.
 func _refresh_build() -> void:
-	if _farming != null: _farming.set_blueprints_ready(placeable_count())
+	if _farming == null: return
+	_build_key = _build_inputs(_farming.farm)
+	_farming.set_blueprints_ready(placeable_count())
+
+## C-644: what placeable_count reads from a save (besides the rules), as last counted in `_build_key`.
+var _build_key = null
+static func _build_inputs(farm: Dictionary) -> Array:
+	return [farm.get("bag", {}), ParcelFarm.buildings_of(farm), ParcelFarm.farm_level(farm)].duplicate(true)
 
 ## C-302: the blueprint book as the bag's Blueprints page (ParcelFarming.show_bag_tab asks for it each time it shows):
 ## today's cards, Place starts that type's placement, Arrange the arrange mode; back from a Cancel its list is scrolled
@@ -1337,6 +1354,7 @@ func _process(delta: float) -> void:
 		visits.step(dt, _actor.position, _camera, profile_open())
 		visits.place_pill(_place_chip)   # C-391: the visitor's people pill left of the place chip (none on one's own farm)
 		visits.step_emotes(dt, self_box(), can_emote(), profile_open())   # C-398
+	if phone_key != null: phone_key.visible = not (visits != null and visits.is_open())   # SEN-C-598: under its cards
 	_wave_left = maxf(0.0, _wave_left - dt)
 	if _placement != null:
 		# C-247: a placement or Move preview holds the player and the camera, but the farm's clock goes on as in the
@@ -1463,18 +1481,24 @@ func approach(cells: Array, stands := {}) -> String:
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
-## C-151: Fill and Water play the pail's own actions with the pail in hand (PAIL_MOTIONS).
-func labour(verb: String, cells: Array, seconds: float) -> void:
+## Fill and Water use the pail actions; Till and Flatten use the spade unless this is a bare-handed gather fallback.
+func labour(verb: String, cells: Array, seconds: float, with_spade := true) -> void:
 	_face_cells(cells)
 	_labour_left = seconds
 	if PAIL_MOTIONS.has(verb) and _take_pail():
 		_clip = ""   # the same action twice in a row (watering cell after cell) starts again
-		_put_tools_away()   # C-608: no hoe (nor axe) beside the pail
+		_put_tools_away()   # C-608: no spade (nor axe) beside the pail
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
 	_put_tools_away()
-	if HOE_LABOURS.has(verb): _show_tool("Hoe")
+	if verb == "till" and with_spade and _take_grip() != null:
+		var player := _rig.get_node("AnimationPlayer") as AnimationPlayer
+		if not player.has_animation_library(SPADE_LIBRARY): player.add_animation_library(SPADE_LIBRARY, SPADE_ACTIONS)
+		_play(SPADE_CLIP)
+		# If the pail is shrinking, its final callback hands over the grip instead.
+		if _pail == null or not _pail.visible: _show_tool("Spade")
+		return
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1536,7 +1560,8 @@ func _show_pail(shown: bool, at_once := false) -> void:
 	if not shown:
 		_pail_tween.tween_callback(func():
 			_pail.visible = false
-			grip.scale = Vector3.ONE)
+			grip.scale = Vector3.ONE
+			if _clip == SPADE_CLIP and _labour_left > 0.0: _show_tool("Spade"))
 
 ## C-606: a Fill's or a Water's reply is in: the pail stays in hand while it holds water (`kept`), else it is put away,
 ## now or, while its action still plays, as the action ends.
@@ -1560,8 +1585,7 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
 		var seconds := GatherFx.cycle_s(kind)
-		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
-		_put_tools_away()   # C-608: a rock's fallback is the till clip, but not with the hoe
+		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds, false)
 		return seconds
 	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
 	_put_pail_away()
@@ -1684,6 +1708,7 @@ func _take_grip() -> Node3D:
 
 func _put_tools_away() -> void:
 	if _grip == null: return
+	_grip.get_node("TurnedEarth").visible = false
 	for name: String in GRIP_TOOLS:
 		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = false
@@ -1692,6 +1717,7 @@ func _put_tools_away() -> void:
 func _show_tool(tool: String) -> void:
 	var grip := _take_grip()
 	if grip == null: return
+	grip.get_node("TurnedEarth").visible = tool == "Spade"
 	for name: String in GRIP_TOOLS:
 		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = name == tool
@@ -2075,6 +2101,14 @@ func _build_visits(store: Variant, o: P0Online = null) -> void:
 	if visiting(): v.ended.connect(_visit_ended)
 	visits = v
 
+## SEN-C-598: the visitor's own phone button over the farm's room (its names, emotes and notices), its tip where the guide
+## bar would start; it steps aside under the room's name card and drawers (_process).
+func _build_phone_key() -> void:
+	phone_key = PhoneKey.new()
+	_canvas.add_child(phone_key)
+	phone_key.place_tip(top_bar_bottom() + UiTokens.SPACE_S5)
+	phone_key.show_arg(_args.get(PhoneKey.ARG))
+
 ## C-398: the player's own figure on the screen (the emote ring's self tap and where it opens).
 func self_box() -> Rect2:
 	if _actor == null or _camera == null: return Rect2()
@@ -2087,6 +2121,7 @@ func can_emote() -> bool:
 	if visits == null or _failed or _suspended or _back_sent or not _ready_sent or _farming == null or not _farming.loaded(): return false
 	if _in_cottage or _cottage_opening or _placement != null or _arrange != null or book_open() or profile_open(): return false
 	if _farming.held or _farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "" or visits.is_open(): return false
+	if phone_key != null and phone_key.phone_open(): return false
 	return _movement.is_zero_approx() and _route.is_empty() and _labour_left <= 0.0 and _clip != "run"
 
 ## C-604: whether the keyboard reaches the farm's own controls (B, Tab): the farm up, in front, nothing of the scene's
@@ -2194,6 +2229,7 @@ func close_modal() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the visitor's phone
 	if visits != null and visits.back(): return true   # C-392 / C-391: a name card, the people drawer or Block / Report
 	if visits != null and visits.fold_emotes(): return true   # C-398: the emote ring folds first
 	# C-228: Back in a placement goes back to the book (as Cancel), Back in the book closes it (C-302: the bag).
@@ -2223,6 +2259,7 @@ func open_profile() -> Control:
 		_farming.close_bag()
 		_farming.close_phone()
 		if _farming.drop_down != null: _farming.drop_down.fold()
+	if phone_key != null: phone_key.close_phone()
 	if visits != null: visits.close()
 	_profile_layer = CanvasLayer.new()
 	_profile_layer.name = "ProfileLayer"

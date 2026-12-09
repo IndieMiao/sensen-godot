@@ -45,6 +45,7 @@ const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -105,9 +106,16 @@ var _toasts: ToastLayer
 ## following the save's replies (parcel_coins.gd): a sale or a buy at the counter shows at once. Null where the room
 ## shows none (shows_coins).
 var coins: ParcelCoins.Capsule
+## SEN-C-598 (D-1630 frame 5): the farm's phone button at the right, at the farm's height, on the home's save the map
+## handed in (PhoneKey.ARG) and then each greeting's; under the greetings and the room's layers. Not in the pizzeria
+## (`with_phone` off): the owner's answer on SEN-C-591#4 left it out.
+var phone_key: Control
+var phone_arg := {}
+var with_phone := true
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
+	phone_arg = args.get(PhoneKey.ARG, {})
 	super.setup({"outpost_id": OUTPOST_ID})
 	outpost = outpost.duplicate(true)
 	outpost["name"] = Entry.TITLE
@@ -274,7 +282,9 @@ func open_town(who: String) -> void:
 	town.closed.connect(_town_closed.bind(town))
 
 func _town_closed(t: Control) -> void:
-	if not t.farm.is_empty(): farm = t.farm.duplicate(true)
+	if not t.farm.is_empty():
+		farm = t.farm.duplicate(true)
+		if phone_key != null and t.has_method("server_now"): phone_key.show_save(parcel_id, farm, t.server_now())
 	if town == t: town = null
 
 # ---------------------------------------------------------------- leaving
@@ -312,6 +322,7 @@ func keys_reach_room() -> bool:
 ## Android Back: an open greeting or counter closes a layer first (as on the map); otherwise farm-dev's rule, the
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
+	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
 		emotes.close_ring()
@@ -382,6 +393,11 @@ func _build_hud() -> void:
 		root.add_child(coins)
 		coins.hang_under(_top)
 		_read_coins()
+	if with_phone:
+		phone_key = PhoneKey.new()
+		root.add_child(phone_key)
+		phone_key.place_tip(safety_toast_top(), [_top])
+		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
 	_town_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -459,6 +475,7 @@ func _people_pill() -> Control:
 
 func _room_frame(view: Dictionary, dt: float) -> void:
 	super._room_frame(view, dt)
+	if phone_key != null: phone_key.visible = not is_instance_valid(town)   # under a greeting, as the prompts
 	if _markers_root != null: _markers_frame()
 	if _player_tags != null: _player_tags.step(crowd, cam, _crowd_height, is_instance_valid(town))
 	if emotes != null:

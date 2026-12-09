@@ -125,6 +125,10 @@ func _run() -> void:
 		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
 	var bar_keys: Array = top.get_children().filter(func(c): return not str(c.name).begins_with("@")).map(func(c): return str(c.name))
 	_check(bar_keys == ["Back", "Place", "Energy"], "the bar keeps its keys and order (%s)" % [bar_keys])
+	# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+	_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
+		and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+		% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
 	# A tap on the stove: the player walks to it and the kitchen opens, pushed in.

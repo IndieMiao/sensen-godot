@@ -354,6 +354,10 @@ func _run() -> void:
 		"… under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
 	_check(coins != null and is_equal_approx(coin_rect.size.x, coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
 		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
+	# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+	_check(pier.phone_key != null and pier.phone_key.button.is_visible_in_tree() and coins.is_visible_in_tree()
+		and not pier.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+		% [coin_rect, pier.phone_key.button.get_global_rect() if pier.phone_key != null else Rect2()])
 	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
 		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.

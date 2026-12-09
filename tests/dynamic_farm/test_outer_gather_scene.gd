@@ -182,11 +182,11 @@ func _press(farming: Node, hold := false) -> Dictionary:
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
 
-## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Spade shown), [] for none.
 func _held_tools() -> Array:
 	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
 	if grip == null: return []
-	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+	return ["Axe", "Pickaxe", "Spade"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
 
 ## Waits until the stage has let the object go (its last clip played out), at most a few seconds.
 func _settled(farming: Node) -> void:

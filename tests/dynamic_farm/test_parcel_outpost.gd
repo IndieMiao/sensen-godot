@@ -8,6 +8,7 @@ extends SceneTree
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_outpost.tscn"
@@ -50,7 +51,9 @@ func _run() -> void:
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {},
 		"bag": {"crop_carrot": 2}, "welcomed_at": T0}), 3)
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
-	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json")})
+	# The save the map hands in for the phone button (SEN-C-598), as on the way in from the map.
+	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json"),
+		PhoneKey.ARG: PhoneKey.save_arg(PARCEL, store.read().farm, T0)})
 	router.stack.append(room)
 	root.add_child(room)
 	for i in 6: await process_frame
@@ -80,6 +83,10 @@ func _run() -> void:
 			and is_equal_approx(coin_rect.size.y, 32.0), "under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
 		_check(is_equal_approx(coin_rect.size.x, room.coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
 			"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
+		# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+		_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
+			and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+			% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
 		_check(top.get_children().map(func(c): return str(c.name)) == ["Back", "PlaceRow"], "the bar keeps its keys and order (%s)"
 			% [top.get_children().map(func(c): return str(c.name))])
 	var tags: Array = hud.find_children("Tag_*", "", true, false)
