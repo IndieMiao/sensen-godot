@@ -20,6 +20,7 @@ func _ready() -> void:
 	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	stretch_mode = TextureRect.STRETCH_SCALE
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	material = edge_blend()
 	custom_minimum_size = Vector2(112, 196)
 	viewport = SubViewport.new()
 	viewport.name = "CharacterViewport"
@@ -57,6 +58,29 @@ func _ready() -> void:
 	Avatar.outfit_saved.connect(_outfit_changed)
 	resized.connect(_resize_viewport)
 	_sync_visibility()
+
+## C-616: how the figure's texture lands on the page. The figure renders alone into a transparent viewport, so on its
+## anti-aliased edge the colour is already scaled by how much of the pixel the figure covers (blended against the
+## viewport's clear black, alpha 0). Drawn with the usual alpha blend, that edge is darkened a second time and leaves a
+## dark rim against the page (the profile's room). Premultiplied blending adds the edge colour as it is and lets the
+## page show through by the rest, as the dressing room gets by drawing its 3D straight over its canvas background.
+## The modulate (a page fading in) is premultiplied too, so a fade still fades the figure instead of washing it out.
+const EDGE_BLEND_CODE := """shader_type canvas_item;
+render_mode blend_premul_alpha;
+
+void vertex() {
+	COLOR.rgb *= COLOR.a;
+}
+"""
+static var _edge_shader: Shader
+
+static func edge_blend() -> ShaderMaterial:
+	if _edge_shader == null:
+		_edge_shader = Shader.new()
+		_edge_shader.code = EDGE_BLEND_CODE
+	var blend := ShaderMaterial.new()
+	blend.shader = _edge_shader
+	return blend
 
 func set_active(value: bool) -> void:
 	_active = value

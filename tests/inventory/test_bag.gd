@@ -431,6 +431,22 @@ func test_character_preview_renders_at_physical_density_without_changing_logical
 	assert_vector(preview.size).is_equal(Vector2(224, 392))
 	assert_object(preview.rig).is_null()
 
+## C-616: the viewport's edge colour is already scaled by its coverage (blended against the clear black); drawn with the
+## usual alpha blend it darkens again into a rim. The preview draws it premultiplied, its modulate premultiplied too.
+func test_character_preview_draws_its_transparent_render_premultiplied() -> void:
+	var preview := auto_free(BagCharacterPreview.new()) as BagCharacterPreview
+	add_child(preview)
+	assert_bool(preview.viewport.transparent_bg).is_true()
+	var blend := preview.material as ShaderMaterial
+	assert_object(blend).is_not_null()
+	assert_str(blend.shader.code).contains("render_mode blend_premul_alpha;")
+	assert_str(blend.shader.code).contains("COLOR.rgb *= COLOR.a;")
+	assert_bool(blend.shader.code.contains("void fragment")).is_false()
+	# One shader for every preview (the bag, both profiles).
+	var other := auto_free(BagCharacterPreview.new()) as BagCharacterPreview
+	add_child(other)
+	assert_object((other.material as ShaderMaterial).shader).is_same(blend.shader)
+
 func test_character_preview_keeps_saved_outfit_world_camera_and_hidden_rendering_state() -> void:
 	var saved := Avatar.load_outfit().to_json_text()
 	var camera := get_viewport().get_camera_3d()
