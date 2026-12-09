@@ -121,6 +121,10 @@ const PAIL_MOTIONS := {"fill": "draw", "water": "pour"}
 const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn")
 const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
+## The grip's tools (GatherGrip's Hand/Grip children), all put away together when a clip ends.
+const GRIP_TOOLS := ["Axe", "Pickaxe", "Hoe"]
+## C-608 (SEN-C-594): labour verbs played with the hoe in the grip (C-607's Hoe); Flatten reaches labour() as `till`.
+const HOE_LABOURS := ["till"]
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -1378,10 +1382,12 @@ func labour(verb: String, cells: Array, seconds: float) -> void:
 	_labour_left = seconds
 	if PAIL_MOTIONS.has(verb) and _take_pail():
 		_clip = ""   # the same action twice in a row (watering cell after cell) starts again
+		_put_tools_away()   # C-608: no hoe (nor axe) beside the pail
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
 	_put_tools_away()
+	if HOE_LABOURS.has(verb): _show_tool("Hoe")
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1418,14 +1424,11 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
 		var seconds := GatherFx.cycle_s(kind)
 		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
+		_put_tools_away()   # C-608: a rock's fallback is the till clip, but not with the hoe
 		return seconds
 	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
 	_put_pail_away()
-	var grip := _take_grip()
-	var tool := str(GatherFx.GRIP.get(GatherFx.tool_of(kind), ""))
-	for name in ["Axe", "Pickaxe"]:
-		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
-		if node != null: node.visible = name == tool
+	_show_tool(str(GatherFx.GRIP.get(GatherFx.tool_of(kind), "")))
 	_clip = ""   # the same clip again starts again
 	player.stop()
 	_play(clip)
@@ -1544,9 +1547,17 @@ func _take_grip() -> Node3D:
 
 func _put_tools_away() -> void:
 	if _grip == null: return
-	for name in ["Axe", "Pickaxe"]:
+	for name: String in GRIP_TOOLS:
 		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = false
+
+## `tool` (one of GRIP_TOOLS, "" for a bare hand) in the right hand, the grip's other tools put away; nothing without a rig.
+func _show_tool(tool: String) -> void:
+	var grip := _take_grip()
+	if grip == null: return
+	for name: String in GRIP_TOOLS:
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = name == tool
 
 ## C-236: the gatherer's clip holds still for `ms` on contact (the approved hit-stop).
 func hitstop(ms: int) -> void:
