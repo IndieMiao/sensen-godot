@@ -2,8 +2,8 @@ extends SceneTree
 ## C-604 (SEN-C-595): PlayKeys, a computer's keyboard in the places one walks. WASD and the arrows walk as the stick
 ## (x right, y down, one length; two keys a diagonal; let go, zero); Space and E press and let go of the main key; 1–5
 ## are tiles 0–4, B the bag, Tab the phone, Enter (either) the chat; Esc is Android Back for every node. The keys are
-## taken (Tab moves no focus, Enter presses no focused button); others pass. A focused text field keeps every key and
-## the walk and main key let go; Ctrl / Alt / Meta with a key do nothing; a covered world stops the walk and a held
+## taken (Tab moves no focus, Enter presses no focused button); others pass. A focused text field keeps every key but
+## Esc, which is still Back (V-2154), and the walk and main key let go; Ctrl / Alt / Meta with a key do nothing; a covered world stops the walk and a held
 ## key walks on once it is clear; only the scene on top of the router listens; the app going away lets go.
 const Keys = preload("res://tests/dynamic_farm/keys_fixture.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
@@ -144,10 +144,15 @@ func _run() -> void:
 	for code in [KEY_A, KEY_S, KEY_D, KEY_E, KEY_1, KEY_B, KEY_SPACE]: Keys.tap(root, code)
 	Keys.tap(root, KEY_TAB)
 	Keys.tap(root, KEY_ENTER)
-	Keys.tap(root, KEY_ESCAPE)
 	_check(heard.take().is_empty() and router.backs == 1, "in the field no key walks, presses or opens anything")
 	_check(field.text == "wasde1b ", "the field took the typing (%s)" % field.text)
-	field.release_focus()
+	field.grab_focus()
+	field.edit()
+	Keys.push(root, KEY_ESCAPE, true)
+	Keys.push(root, KEY_ESCAPE, true, true)
+	Keys.push(root, KEY_ESCAPE, false)
+	_check(router.backs == 2 and not field.has_focus() and heard.take().is_empty(),
+		"Esc in the field is still Back, once, and the field lets go (V-2154) (%d)" % router.backs)
 	await process_frame
 	Keys.push(root, KEY_D, true)
 	_check(heard.take() == [["moved", Vector2.RIGHT]], "the field let go: D walks again")
@@ -182,7 +187,7 @@ func _run() -> void:
 	_check(heard.take() == [["moved", Vector2.ZERO]], "a scene pushed over: the player stops")
 	Keys.tap(root, KEY_B)
 	Keys.tap(root, KEY_ESCAPE)
-	_check(heard.take().is_empty() and router.backs == 1, "under another scene no key is heard, Esc included")
+	_check(heard.take().is_empty() and router.backs == 2, "under another scene no key is heard, Esc included")
 	router.top = scene
 	await process_frame
 	Keys.push(root, KEY_W, false)

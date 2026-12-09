@@ -1,5 +1,6 @@
 extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
-## C-604: Enter on a computer's keyboard opens the drawer as the pill does, its field typed in (W types, walks no one).
+## C-604: Enter on a computer's keyboard opens the drawer as the pill does, its field typed in (W types, walks no one);
+## Esc in the field is Back, the drawer closes and the pier stays (V-2154).
 ## C-530: the room channel's chat bar (parcel_room_chat.gd, room_chat_drawer.gd; SEN-C-515 D-1388 图 4; SEN-Q-835 R5 / D4;
 ## the server SEN-C-529), at the pier, headless on the local stand-in for the parcel save and the pier online test's
 ## RoomStub (the server's messages handed in, what the pier sends kept). Checked:
@@ -637,9 +638,15 @@ func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	Keys.push(root, KEY_W, false)
 	_check(field != null and field.text == "w" and pier.actor.position.is_equal_approx(at) and chat.drawer != null,
 		"W in the field types `w` and walks no one (%s)" % [field.text if field != null else ""])
-	if field != null:
-		field.text = ""
-		field.release_focus()
+	if field != null: field.text = ""
+	# V-2154: Esc in the field is still Android Back: the drawer closes (one layer), the pier stays.
+	Keys.tap(root, KEY_ESCAPE)
+	await _frames(2)
+	_check(chat.drawer == null and pier.safety.stack.is_empty() and pier.is_inside_tree() and not pier._leaving
+		and (field == null or not is_instance_valid(field) or not field.has_focus()), "Esc in the field closes the drawer, the pier stays")
+	Keys.tap(root, KEY_ENTER)
+	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	if chat.drawer != null: chat.drawer.field.release_focus()
 
 func _sending(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat

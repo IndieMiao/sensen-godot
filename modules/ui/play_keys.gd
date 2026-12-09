@@ -4,8 +4,8 @@ extends Node
 ## outpost), as an Android emulator passes it on. The keys are fixed and nothing on the screen names them (C-595#4):
 ## WASD or the arrows walk as the floating stick, Space or E is the main key, 1–5 the quick bar's tiles, B the bag,
 ## Tab the phone, Enter the room's chat, Esc is Android Back. The scene connects what it has; a key it has no use for
-## does nothing. A focused text field keeps every key (the walk and a held main key let go), and only the scene on top
-## of AppRouter's stack listens.
+## does nothing. A focused text field keeps every key but Esc, still Back (V-2154: the chat drawer closes as with
+## Android's Back); the walk and a held main key let go. Only the scene on top of AppRouter's stack listens.
 
 signal moved(vector: Vector2)   ## The stick's value: x right, y down on the screen; length 1, or zero when let go.
 signal action(down: bool)       ## Space / E pressed (true) and let go (false), as a finger on the main key.
@@ -32,10 +32,17 @@ func _ready() -> void:
 func _input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k == null: return
+	var code := key_of(k)
 	if not listening():
 		let_go()
+		# Esc stays Back in a field too (the chat drawer closes as with Android's Back): the field lets go first.
+		var field := _typing()
+		if field != null and code == KEY_ESCAPE and on_top():
+			get_viewport().set_input_as_handled()
+			if k.pressed and not k.echo and not _modified(k):
+				field.release_focus()
+				back()
 		return
-	var code := key_of(k)
 	if WALK.has(code):
 		if k.pressed and not _modified(k): _held[code] = WALK[code]
 		elif not k.pressed: _held.erase(code)
@@ -79,9 +86,17 @@ static func _modified(k: InputEventKey) -> bool:
 
 ## Keys reach this scene: it is on top and no text field has the focus.
 func listening() -> bool:
-	if not is_inside_tree(): return false
+	return on_top() and _typing() == null
+
+## The text field typed in (it keeps the keys, Esc aside), else null.
+func _typing() -> Control:
+	if not is_inside_tree(): return null
 	var focus := get_viewport().gui_get_focus_owner()
-	if focus is LineEdit or focus is TextEdit: return false
+	return focus if focus is LineEdit or focus is TextEdit else null
+
+## This scene is AppRouter's top one (or nothing is stacked).
+func on_top() -> bool:
+	if not is_inside_tree(): return false
 	var router := get_node_or_null(^"/root/AppRouter")
 	var top: Node = router.call(&"top_instance") if router != null and router.has_method(&"top_instance") else null
 	if top == null: top = get_tree().current_scene
