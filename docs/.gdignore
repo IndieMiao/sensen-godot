@@ -1,0 +1,1 @@
+# C-580: keep Godot from importing docs/ (CSV would become .translation, images .import, scripts .uid).
