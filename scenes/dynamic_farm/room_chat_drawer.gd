@@ -221,14 +221,15 @@ static func sync_ime(f: LineEdit) -> void:
 ## a field taking or losing the focus reads it afresh (forget_ime), so the bar does not wait out the last read's
 ## IME_READ_MS to stand on a keyboard coming up or to come down with the field's focus. Callers read only while their
 ## field has the focus (V-2061 ①: the room drawer too), so nothing goes through JNI while no one types.
-## Why Godot reads 0 — not found (SEN-C-582, docs/plans/C-582.md §2). Known: in Godot 4.7.2's godot-lib only a
-## WindowInsetsAnimationCompat callback set in Godot.onInitRenderView calls GodotLib.setVirtualKeyboardHeight. On the
-## emulator (V-2097, V-2101) a run that signed in reads 0 every time, even after signing out and in again; a run started
-## already signed in reads the height; in the failing run the system does run the keyboard's insets animation
-## (FrameTracker `CUJ=IME_INSETS_SHOW_ANIMATION`). Which view that callback actually sits on, and why it gets nothing
-## after a sign-in, is not known: the probe below read `callback=none(no-info)` in the healthy run too, so either the
-## callback is not on getWindow().getDecorView() or the probe's read does not work. Left to a follow-up card; the
-## window's own inset (this fallback) keeps the input bars over the keyboard meanwhile.
+## Why Godot reads 0 (SEN-C-589, docs/plans/C-589.md): Godot 4.7.2 writes the height only from onProgress of its
+## WindowInsetsAnimation callback on the activity's decor view, and the callback stays there. The Android 17 emulator's
+## ViewRootImpl hands onProgress to the views only while its count of started insets animations is above 0: +1 when an
+## animation's onStart goes out, -1 when its onEnd does. Moving the focus from one LineEdit to another with the keyboard
+## up makes Godot hide and show the keyboard a few ms apart, before the next frame: the hide's animation is cancelled
+## before its onStart and InsetsController still sends its onEnd, so the count drops to -1 and never comes back. For the
+## rest of that window's life onPrepare / onStart / onEnd arrive but no onProgress, and Godot's figure stays where it was
+## (mostly 0: a sign-in form has two fields, so a run that signed in has done it; a run started signed in has not). Not
+## ours to repair; the window's own inset (this fallback) keeps the input bars over the keyboard.
 const IME_READ_MS := 200
 ## Tests: () -> int, in place of the window's inset.
 static var ime_inset := Callable()
@@ -265,15 +266,17 @@ static func keyboard_px() -> int:
 static func forget_ime() -> void:
 	_ime_read_ms = -100000
 
-## SEN-C-582: for logcat, once a run — the first time a keyboard is up, whether Godot has its height (`godot=<px>`, a
-## healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom padding, and what
-## reflection reads of the decor view's WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback;
-## AndroidX's ProxyCallback holds Godot's `Godot$onInitRenderView$2`). Each step that gives nothing says which:
-## `view=?<last class>` (the View class not reached), `field=?mListenerInfo` (the field not given),
-## `callback=none(no-info)` (mListenerInfo read as null), `callback=none` (no insets-animation callback),
-## `field=?mWindowInsetsAnimationCallback`. A diagnostic only, not proof: V-2101 read `callback=none(no-info)` in both a
-## healthy and a failing run, so this read does not tell them apart (the callback may sit elsewhere, or Field.get through
-## Godot's JNI bridge may not return the real value).
+## SEN-C-582 / C-589: for logcat, once a run — the first time a keyboard is up, whether Godot has its height
+## (`godot=<px>`, a healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom
+## padding, a control read, and every view in the window that holds a WindowInsetsAnimation callback
+## (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds Godot's `Godot$onInitRenderView$2`
+## in mCompat, its startBottom / endBottom the figures the last animation's onPrepare / onStart took, and in mAnimations /
+## mTmpRunningAnimations what onPrepare..onEnd hold and what the last onProgress was given, as <typeMask>@<fraction>).
+## C-589: C-582's probe read fields with `Field.get(view)`, which from GDScript is Godot's own Object.get (C-128), not
+## Java's, and gave null for any field: `get(mContext)` keeps that read on a field never null, as the control, beside
+## the same field read through a getter handle (_java_field). Release Android refuses reflection on
+## mWindowInsetsAnimationCallback (hidden API, blocked): there a view's entry is `listener-info` only. Each step that
+## gives nothing says which: `view=?<last class>` (the View class not reached), `field=?<name>` (the field not given).
 static func ime_report() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
 	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
@@ -282,27 +285,80 @@ static func ime_report() -> String:
 	if decor == null: return "no-decor"
 	var out := "activity=%s decor=%s pad=%s" % [str(activity.hashCode()), str(decor.hashCode()), str(decor.getPaddingBottom())]
 	var view = decor.getClass()
+	var group = null
 	var seen := "none"
 	while view != null and str(view.getName()) != "android.view.View":
 		seen = str(view.getName())
+		if seen == "android.view.ViewGroup": group = view
 		view = view.getSuperclass()
-	if view == null: return out + " view=?" + seen
-	var f = view.getDeclaredField("mListenerInfo")
-	if f == null: return out + " field=?mListenerInfo"
-	f.setAccessible(true)
-	var info = f.get(decor)
-	if info == null: return out + " callback=none(no-info)"
-	var g = info.getClass().getDeclaredField("mWindowInsetsAnimationCallback")
-	if g == null: return out + " field=?mWindowInsetsAnimationCallback"
-	g.setAccessible(true)
-	var cb = g.get(info)
-	if cb == null: return out + " callback=none"
-	out += " callback=" + str(cb.getClass().getName())
-	var h = cb.getClass().getDeclaredField("mCompat")   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
-	if h == null: return out
-	h.setAccessible(true)
-	var inner = h.get(cb)
-	return out + ("/" + str(inner.getClass().getName()) if inner != null else "")
+	if view == null or group == null: return out + " view=?" + seen
+	var context_field = view.getDeclaredField("mContext")
+	if context_field == null: return out + " field=?mContext"
+	context_field.setAccessible(true)
+	out += " get(mContext)=" + _java_name(context_field.get(decor))   # the C-582 read: Godot's Object.get
+	var context = _java_field(view, "mContext", decor)
+	if not context[0]: return out + " field=?mContext(handle)"
+	out += " mContext=" + _java_name(context[1])
+	# every view of the window, the decor view first; at most IME_REPORT_VIEWS
+	var found := []
+	var queue := [decor]
+	var walked := 0
+	while not queue.is_empty() and walked < IME_REPORT_VIEWS:
+		var v = queue.pop_front()
+		walked += 1
+		var cb := _insets_callback(view, v)
+		if cb.begins_with("field=?"): return out + " " + cb
+		if cb != "": found.append("%s#%s:%s" % [str(v.getClass().getName()), str(v.hashCode()), cb])
+		if bool(group.isInstance(v)):
+			for i in int(v.getChildCount()): queue.append(v.getChildAt(i))
+	return out + " views=%d callbacks=[%s]" % [walked, ", ".join(found)]
+
+const IME_REPORT_VIEWS := 400
+
+## One view's WindowInsetsAnimation callback for ime_report: "" (none), its class, and AndroidX's wrapped callback
+## behind it with Godot's startBottom / endBottom when it is Godot's; `listener-info` where the callback cannot be read.
+static func _insets_callback(view_class, v) -> String:
+	var info = _java_field(view_class, "mListenerInfo", v)
+	if not info[0]: return "field=?mListenerInfo"
+	if info[1] == null: return ""
+	var cb = _java_field(info[1].getClass(), "mWindowInsetsAnimationCallback", info[1])
+	if not cb[0]: return "listener-info"
+	if cb[1] == null: return ""
+	var out := str(cb[1].getClass().getName())
+	var inner = _java_field(cb[1].getClass(), "mCompat", cb[1])   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
+	if not inner[0] or inner[1] == null: return out
+	out += "/" + str(inner[1].getClass().getName())
+	if str(inner[1].getClass().getName()) == "org.godotengine.godot.Godot$onInitRenderView$2":
+		out += "(start=%s end=%s)" % [str(inner[1].getStartBottom()), str(inner[1].getEndBottom())]
+	# ProxyCallback's own record: mAnimations (onPrepare adds, onEnd removes) and mTmpRunningAnimations (what the last
+	# onProgress was given), each animation as <typeMask>@<fraction>
+	for name in ["mAnimations", "mTmpRunningAnimations"]:
+		var held = _java_field(cb[1].getClass(), name, cb[1])
+		if not held[0]: out += " %s=?" % name
+		elif held[1] == null: out += " %s=null" % name
+		else:
+			var parts := []
+			var it = (held[1].values() if name == "mAnimations" else held[1]).iterator()
+			while it != null and bool(it.hasNext()):
+				var a = it.next()
+				parts.append("%s@%s" % [str(a.getTypeMask()), str(a.getFraction())] if a != null else "null")
+			out += " %s=[%s]" % [name, ",".join(parts)]
+	return out
+
+## A declared field of `owner` (a java.lang.Class) read on `object`: [false, null] when the field is not given, else
+## [true, value]. Field.get is Godot's own Object.get from GDScript (C-128), so through a getter handle.
+static func _java_field(owner, name: String, object) -> Array:
+	var field = owner.getDeclaredField(name) if owner != null else null
+	if field == null: return [false, null]
+	field.setAccessible(true)
+	var getter = JavaClassWrapper.wrap("java.lang.invoke.MethodHandles").publicLookup().unreflectGetter(field)
+	if getter == null: return [false, null]
+	return [true, getter.invokeWithArguments(JavaClassWrapper.wrap("java.util.Collections").singletonList(object))]
+
+static func _java_name(value) -> String:
+	if value == null: return "null"
+	if value is Object: return str(value.getClass().getName())
+	return type_string(typeof(value))
 
 static func _window_ime_inset() -> int:
 	if int(OS.get_version().split(".")[0]) < 11: return 0   # WindowInsets.Type is Android 11 (API 30) on
