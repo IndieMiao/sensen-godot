@@ -54,8 +54,9 @@ func _rules() -> void:
 	_check(coop.width == 7 and coop.depth == 5 and coop.max == 1 and coop.blueprint == "blueprint_coop" and coop.materials == {},
 		"coop: 7×5, one per parcel, the coop blueprint only")
 	var l: Dictionary = coop.livestock
-	_check(l.animals == ["hen_white", "hen_brown", "hen_white"] and l.feed == "crop_carrot" and l.product == "egg" and l.amount == 1 \
-		and l.produce_seconds == 120 and l.max_ground == 6 and l.spots.size() >= 6, "coop: three hens, a carrot gives an egg in 120 s, 6 on the ground")
+	_check(l.animals == ["hen_white"] and l.feed == "crop_carrot" and l.product == "egg" and l.amount == 1 \
+		and l.produce_seconds == 120 and l.max_ground == 6 and l.spots.size() >= 6,
+		"coop: one hen (SEN-C-600, more bought at Scott's), a carrot gives an egg in 120 s, 6 on the ground")
 	_check(rules.energy.costs.feed == 1 and rules.economy.sell_prices.egg == 20, "feeding 1 Energy (P0); an egg sells for 20")
 	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
 	var bad := func(change: Callable) -> bool:

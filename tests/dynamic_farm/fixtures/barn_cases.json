@@ -368,7 +368,7 @@
    }
   },
   {
-   "name": "the barn goes down turned 0° with its two cows for the blueprint, 20 Timber and 10 Stone",
+   "name": "the barn goes down turned 0° with its one cow (SEN-C-600) for the blueprint, 20 Timber and 10 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -426,7 +426,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -460,7 +459,7 @@
    }
   },
   {
-   "name": "the barn goes down turned 90° with its two cows for the blueprint, 20 Timber and 10 Stone",
+   "name": "the barn goes down turned 90° with its one cow (SEN-C-600) for the blueprint, 20 Timber and 10 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -518,7 +517,6 @@
       "rotation": 1,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -552,7 +550,7 @@
    }
   },
   {
-   "name": "the barn goes down turned 180° with its two cows for the blueprint, 20 Timber and 10 Stone",
+   "name": "the barn goes down turned 180° with its one cow (SEN-C-600) for the blueprint, 20 Timber and 10 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -610,7 +608,6 @@
       "rotation": 2,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -644,7 +641,7 @@
    }
   },
   {
-   "name": "the barn goes down turned 270° with its two cows for the blueprint, 20 Timber and 10 Stone",
+   "name": "the barn goes down turned 270° with its one cow (SEN-C-600) for the blueprint, 20 Timber and 10 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -702,7 +699,6 @@
       "rotation": 3,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -1151,7 +1147,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -3226,7 +3221,6 @@
       "rotation": 1,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -3400,7 +3394,6 @@
       "rotation": 2,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -3608,7 +3601,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [
@@ -3753,7 +3745,6 @@
       "rotation": 1,
       "built_at": 1795406400000,
       "animals": [
-       "cow",
        "cow"
       ],
       "cutouts": [

@@ -59,9 +59,9 @@ func _rules() -> void:
 	_check(pen.width == 6 and pen.depth == 6 and pen.get("cutouts", []) == [] and pen.max == 1 and pen.blueprint == "blueprint_sheep_pen"
 		and pen.materials == {"wood": 15, "stone": 15}, "pen: 6×6, one per parcel, its blueprint and 15 Timber + 15 Stone")
 	var l: Dictionary = pen.livestock
-	_check(l.animals == ["sheep", "sheep", "sheep", "sheep"] and l.feed == "wild_herb" and l.feed_amount == 3 and l.product == "wool"
+	_check(l.animals == ["sheep"] and l.feed == "wild_herb" and l.feed_amount == 3 and l.product == "wool"
 		and l.amount == 1 and l.produce_seconds == 1800 and l.max_ground == 4 and l.spots.size() >= 4,
-		"pen: four sheep, 3 Wild Herbs give a wool in 30 min, 4 on the ground (SEN-Q-282)")
+		"pen: one sheep (SEN-C-600, more bought at Scott's), 3 Wild Herbs give a wool in 30 min, 4 on the ground (SEN-Q-282)")
 	_check(rules.economy.blueprints.sheep_pen == {"item": "blueprint_sheep_pen", "amount": 1, "min_sales": 0, "min_level": 3, "min_requests": 15,
 		"coins": 1200}, "Scott: the sheep pen blueprint 1,200 coins after 15 delivered requests at farm level 3 (SEN-Q-282)")
 	_check(rules.economy.blueprints.barn.min_requests == 0 and rules.economy.blueprints.coop.min_requests == 0,

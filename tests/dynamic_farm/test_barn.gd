@@ -62,9 +62,9 @@ func _rules() -> void:
 	_check(barn.width == 11 and barn.depth == 6 and barn.cutouts == CUT and barn.max == 1 and barn.blueprint == "blueprint_barn"
 		and barn.materials == {"wood": 20, "stone": 10}, "barn: 11×6 less the rear-left 2×2, one per parcel, its blueprint and 20 Timber + 10 Stone")
 	var l: Dictionary = barn.livestock
-	_check(l.animals == ["cow", "cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
+	_check(l.animals == ["cow"] and l.feed == "crop_corn" and l.feed_amount == 5 and l.product == "milk" and l.amount == 1 \
 		and l.produce_seconds == 900 and l.max_ground == 2 and l.spots.size() >= 2,
-		"barn: two cows, 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 2 on the ground (SEN-Q-282)")
+		"barn: one cow (SEN-C-600, more bought at Scott's), 5 corn (C-231, SEN-Q-342) give a milk in 15 min, 2 on the ground (SEN-Q-282)")
 	_check(rules.buildings.coop.livestock.feed_amount == 1, "coop: a hen still eats one carrot (feed_amount defaults to 1)")
 	_check(rules.economy.blueprints.barn == {"item": "blueprint_barn", "amount": 1, "min_sales": 0, "min_level": 2, "min_requests": 0, "coins": 600}
 		and rules.economy.blueprints.coop.coins == 0 and rules.economy.blueprints.coop.min_level == 1,
@@ -176,10 +176,10 @@ func _draft_barn() -> void:
 	var placed := ParcelFarm.apply(rules, with_corn, [{"type": "place_building", "building": "barn", "x": 20, "y": 20, "rotation": 0},
 		{"type": "feed", "building": 4}], T0)
 	_check(placed.ok and placed.state.buildings[2].width == 11 and placed.state.buildings[2].cutouts == CUT
-		and placed.state.buildings[2].animals == ["cow", "cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
+		and placed.state.buildings[2].animals == ["cow"] and placed.state.bag.get("wood") == 4 and placed.state.bag.get("stone") == 2
 		and placed.state.bag.get("milk") == 2 and placed.state.bag.get("crop_carrot") == 2 and not placed.state.bag.has("crop_corn")
 		and placed.state.drops.size() == 2 and placed.state.drops[1].building == 4,
-		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back, and its cows eat")
+		"draft barn: the 11×6 goes down where it stood with the Timber and Stone given back, and its cow eats (one, SEN-C-600)")
 	var gone := ParcelFarm.apply(rules, read, [{"type": "pick_up", "drop": 4}], T0)
 	_check(not gone.ok and gone.code == "NO_DROP", "draft barn: its milk is in the bag, not on the ground")
 	var cut := read.duplicate(true)

@@ -86,9 +86,12 @@ export const MAX_CUTOUTS = 8;
  * spots 是落点，按建筑未转向的自身坐标（[x, z]，单位为格，原点在占地后左角，x 向右，z 向入口），服务端只用它的个数，
  * 位置给客户端画；落点数不少于 max_ground。牛奶、羊毛等以后的产物同样按这份配置，换物品不改代码。
  * feed_amount（C-181 牛棚，可选，默认 1）：喂一次扣几个 feed（牛：5 根玉米，C-231），体力仍是 energy.costs.feed，一次仍只产一份。
+ * SEN-C-600（所有者 SEN-C-592#3）：新建的鸡棚、牛棚、羊圈各只带 1 只；buy 是在 Scott 处给已建的这栋加动物的规则（见 AnimalBuyRule），
+ * 没有这一项等于不能买。
  */
 export interface LivestockRule {
   animals: string[];
+  buy?: AnimalBuyRule;
   feed: string;
   feed_amount?: number;
   product: string;
@@ -96,6 +99,18 @@ export interface LivestockRule {
   produce_seconds: number;
   max_ground: number;
   spots: [number, number][];
+}
+/**
+ * 买动物（SEN-C-600，所有者 SEN-C-592#3 按推荐：金币 + 这种动物的饲料，每多一只比上一只贵一点，上限约是原来默认数的 2 倍）：
+ * max 是这栋最多几只（不超过 MAX_ANIMALS，不少于放下时带的只数）；prices[i] 是棚里已有 i + 1 只时买下一只的价，
+ * coins 金币加 feed 个 livestock.feed，个数正好 max − 1 项（从 1 只买到 max 只）。animals 是买来的动物的样子，
+ * 第 n 只（从第 2 只起）取 animals[(n − 2) % 长度]，不写按 livestock.animals 轮；样子只管外观。
+ * 现在的数值是占位，正式数值等所有者批的表（PM 另发拍板）。
+ */
+export interface AnimalBuyRule {
+  max: number;
+  prices: { coins: number; feed: number }[];
+  animals?: string[];
 }
 /**
  * 浇水（C-151，所有者 SEN-C-137#6、#15）：在 well 类建筑旁打水，水桶（背包里的 pail）装满 pail_uses 次，每浇一格用一次。
@@ -283,12 +298,23 @@ export function seedLevel(rules: ParcelRules, item: string): number {
   return level;
 }
 
-/** 养殖规则的边界：1–16 只动物，喂一次 1–99 个饲料（不写为 1），产出 1–99 个、1 秒–7 天，地上 1–64 个，落点不少于地上上限、都在未转向的占地里。 */
+/**
+ * 养殖规则的边界：1–16 只动物，喂一次 1–99 个饲料（不写为 1），产出 1–99 个、1 秒–7 天，地上 1–64 个，落点不少于地上上限、都在未转向的占地里；
+ * 买动物（SEN-C-600）：上限在放下时的只数到 16 之间，价格正好 max − 1 项，每项金币 0–100000、饲料 0–999，样子是编号。
+ */
 function parseLivestock(l: LivestockRule, b: BuildingRule, fail: (what: string) => never, at: string): void {
   if (!l || typeof l !== 'object' || !Array.isArray(l.animals) || l.animals.length < 1 || l.animals.length > MAX_ANIMALS
     || !l.animals.every(isId) || !isId(l.feed) || !isId(l.product) || !count(l.amount, 1, 99)
     || !count(l.produce_seconds, 1, 7 * 24 * 3600) || !count(l.max_ground, 1, MAX_GROUND_DROPS)
     || (l.feed_amount !== undefined && !count(l.feed_amount, 1, 99))) fail(`${at} 不对`);
+  if (l.buy !== undefined) {
+    const buy = l.buy;
+    if (!buy || typeof buy !== 'object' || Array.isArray(buy) || !count(buy.max, l.animals.length, MAX_ANIMALS)
+      || !Array.isArray(buy.prices) || buy.prices.length !== buy.max - 1
+      || !buy.prices.every(p => p && typeof p === 'object' && count(p.coins, 0, 100_000) && count(p.feed, 0, 999))
+      || (buy.animals !== undefined && (!Array.isArray(buy.animals) || !buy.animals.length || buy.animals.length > MAX_ANIMALS
+        || !buy.animals.every(isId)))) fail(`${at}.buy 不对`);
+  }
   if (!Array.isArray(l.spots) || l.spots.length < l.max_ground || l.spots.length > MAX_GROUND_DROPS * 4) fail(`${at}.spots 个数不对`);
   for (const p of l.spots)
     if (!Array.isArray(p) || p.length !== 2 || !p.every(v => typeof v === 'number' && Number.isFinite(v))
@@ -381,6 +407,16 @@ function parseEconomy(e: EconomyRules | undefined, fail: (what: string) => never
       || (b.coins !== undefined && !count(b.coins, 0, 100_000))
       || (b.min_level !== undefined && !count(b.min_level, 1, MAX_FARM_LEVEL))
       || (b.min_requests !== undefined && !count(b.min_requests, 0, 100_000))) fail(`economy.blueprints.${id} 不对`);
+}
+
+/**
+ * 一栋养殖建筑现在有 have 只时买下一只（SEN-C-600）：价格和新动物的样子；规则不让买（没有 buy）、已到上限时为 null。
+ */
+export function nextAnimal(l: LivestockRule, have: number): { coins: number; feed: number; animal: string } | null {
+  const buy = l.buy;
+  if (!buy || have < 1 || have >= buy.max) return null;
+  const looks = buy.animals ?? l.animals;
+  return { ...buy.prices[have - 1], animal: looks[(have - 1) % looks.length] };
 }
 
 /** 从 level 级升到下一级的规则；已经是配置里最高一级时为 null。 */

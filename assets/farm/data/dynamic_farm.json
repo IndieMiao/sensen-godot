@@ -28,7 +28,18 @@
       "max": 1,
       "materials": {},
       "livestock": {
-        "animals": ["hen_white", "hen_brown", "hen_white"],
+        "animals": ["hen_white"],
+        "buy": {
+          "max": 6,
+          "animals": ["hen_brown", "hen_white"],
+          "prices": [
+            { "coins": 100, "feed": 5 },
+            { "coins": 150, "feed": 6 },
+            { "coins": 200, "feed": 7 },
+            { "coins": 250, "feed": 8 },
+            { "coins": 300, "feed": 9 }
+          ]
+        },
         "feed": "crop_carrot",
         "product": "egg",
         "amount": 1,
@@ -49,7 +60,15 @@
         "stone": 10
       },
       "livestock": {
-        "animals": ["cow", "cow"],
+        "animals": ["cow"],
+        "buy": {
+          "max": 4,
+          "prices": [
+            { "coins": 300, "feed": 10 },
+            { "coins": 450, "feed": 12 },
+            { "coins": 600, "feed": 14 }
+          ]
+        },
         "feed": "crop_corn",
         "feed_amount": 5,
         "product": "milk",
@@ -70,7 +89,19 @@
         "stone": 15
       },
       "livestock": {
-        "animals": ["sheep", "sheep", "sheep", "sheep"],
+        "animals": ["sheep"],
+        "buy": {
+          "max": 8,
+          "prices": [
+            { "coins": 400, "feed": 6 },
+            { "coins": 500, "feed": 7 },
+            { "coins": 600, "feed": 8 },
+            { "coins": 700, "feed": 9 },
+            { "coins": 800, "feed": 10 },
+            { "coins": 900, "feed": 11 },
+            { "coins": 1000, "feed": 12 }
+          ]
+        },
         "feed": "wild_herb",
         "feed_amount": 3,
         "product": "wool",

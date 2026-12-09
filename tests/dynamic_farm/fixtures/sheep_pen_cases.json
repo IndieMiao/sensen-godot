@@ -518,7 +518,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 0° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 0° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -576,9 +576,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -604,7 +601,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 90° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 90° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -662,9 +659,6 @@
       "rotation": 1,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -690,7 +684,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 180° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 180° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -748,9 +742,6 @@
       "rotation": 2,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -776,7 +767,7 @@
    }
   },
   {
-   "name": "the pen goes down turned 270° with its four sheep for the blueprint, 15 Timber and 15 Stone",
+   "name": "the pen goes down turned 270° with its one sheep (SEN-C-600) for the blueprint, 15 Timber and 15 Stone",
    "farm": {
     "v": 1,
     "buildings": [],
@@ -834,9 +825,6 @@
       "rotation": 3,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }
@@ -1267,9 +1255,6 @@
       "rotation": 0,
       "built_at": 1795406400000,
       "animals": [
-       "sheep",
-       "sheep",
-       "sheep",
        "sheep"
       ]
      }

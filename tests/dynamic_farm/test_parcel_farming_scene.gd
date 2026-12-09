@@ -1508,6 +1508,14 @@ func _feeder_yields_to_tapped_cell() -> void:
 	if await _place_from_book("well"):
 		scene._placement._bar.confirmed.emit()
 		for _j in 3: await process_frame
+	# SEN-C-600: a new coop has one hen; two more as if bought at Scott's, so a second feeding finds a hen free.
+	var bought: Dictionary = store._load()
+	for b: Dictionary in bought.farm.buildings:
+		if b.type == "coop": b.animals = ["hen_white", "hen_brown", "hen_white"]
+	store._save(bought.farm, int(bought.version) + 1)
+	scene.queue_free()
+	await process_frame
+	farming = await _open(store)
 	var wells: Array = ParcelFarm.wells(farming.rules, farming.farm)
 	var coops: Array = scene.buildings_state().filter(func(b): return b.type == "coop")
 	_check(wells.size() == 1 and coops.size() == 1, "the well and the coop stand: %s" % [scene.buildings_state()])
