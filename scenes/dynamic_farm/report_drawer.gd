@@ -25,6 +25,16 @@ const PRIVATE := "Reports are private. %s won't know it was you."
 const CHOOSE := "Choose a reason"
 const SUBMIT := "Submit report"
 const _TITLE_W := 280.0   # the title row less the ✕
+## SEN-C-542 (D-1453 5E): a teammate's reasons. `offensive_message` is not one the team's report takes: it goes as `other`
+## (ParcelVoiceTeamApi.report).
+const VOICE_REASONS := [
+	{"id": "harassment", "text": "Harassment"},
+	{"id": "offensive_voice", "text": "Offensive voice chat"},
+	{"id": "offensive_message", "text": "Offensive chat"},
+	{"id": "cheating", "text": "Cheating or bots"},
+	{"id": "offensive_name", "text": "Offensive name"},
+	{"id": "other", "text": "Something else"},
+]
 
 var who := ""
 var reason := ""
@@ -37,10 +47,12 @@ var lines: Array = []
 var ticks := {}
 
 ## `chat` (C-525, a private chat): the chat's reasons even with no lines of theirs to attach.
-func _init(who_: String, lines_: Array = [], chat := false) -> void:
+## `voice` (SEN-C-542, a teammate from the voice team zone, D-1453 5E): VOICE_REASONS, `Offensive voice chat` second, none
+## chosen (it counts toward the automatic voice ban, so it is never picked for the player).
+func _init(who_: String, lines_: Array = [], chat := false, voice := false) -> void:
 	lines = lines_.duplicate(true)
-	var reasons: Array = Api.CHAT_REASONS if chat or not lines.is_empty() else Api.REASONS
-	super(HEIGHT + (ROW_H if chat or not lines.is_empty() else 0.0) + (28.0 + ATTACH_ROW_H * lines.size() if not lines.is_empty() else 0.0))
+	var reasons: Array = VOICE_REASONS if voice else Api.CHAT_REASONS if chat or not lines.is_empty() else Api.REASONS
+	super(HEIGHT + ROW_H * (reasons.size() - Api.REASONS.size()) + (28.0 + ATTACH_ROW_H * lines.size() if not lines.is_empty() else 0.0))
 	who = who_
 	name = "ReportDrawer"
 	pad = UiTokens.SPACE_PAGE

@@ -69,6 +69,10 @@ var _ui: Control
 var _pad: Control
 var _markers_root: Control
 var _top: HBoxContainer
+## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
+var _voice_row: Control
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 var _energy: UiEnergyChip
 var _bar: UiQuickBar
 var _toast: ToastLayer
@@ -333,6 +337,11 @@ func _build_hud() -> void:
 	_ui.add_child(_markers_root)
 	_top = _top_bar()
 	_ui.add_child(_top)
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right, on the
+	# scene's layer; the pill opens the Friends page over the room (with its team zone).
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top)
+	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	_ui.add_child(_voice_row)
 	_bar = UiQuickBar.new(true)
 	_bar.name = "QuickBar"
 	_bar.bag_icon = UiArt.bag_end()
@@ -723,6 +732,7 @@ func _pop() -> void:
 ## Android Back: the kitchen first (a minigame asks `Stop cooking?`, LOCK-20 增补), then the bag; otherwise the player
 ## walks out through the door (P0Room).
 func is_back_navigation_locked() -> bool:
+	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if kitchen != null and kitchen.back(): return true
 	if close_bag(): return true
 	if close_cabinet(): return true

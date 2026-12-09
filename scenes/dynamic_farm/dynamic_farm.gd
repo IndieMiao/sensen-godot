@@ -68,6 +68,9 @@ const LocalFarmStore = preload("res://modules/dynamic_farm/parcel_farm_local_sto
 const RemoteFarmStore = preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
+## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
@@ -186,6 +189,8 @@ var _place_chip: PanelContainer
 var _avatar: UiHudAvatar
 ## The profile and the pages opened from it, over the parcel (parcel_profile.gd), else null.
 var _profile: Control
+## SEN-C-542: the voice team's row under the place chip (voice_team_ui.gd SceneRow), shown only in a team.
+var _voice_row: Control
 var _profile_layer: CanvasLayer
 ## The profile closed but still fading out (MS-21), else null.
 var _profile_leaving: Control
@@ -1911,6 +1916,11 @@ func _build_ui() -> void:
 	place_row.add_child(_title)
 	_status = _title   # one line since C-186 (no separate status line)
 	_fit_place_chip()
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the place chip at the right, on
+	# the scene's layer, not in the HUD rows; its tap on the pill opens Friends' team zone.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _place_chip)
+	_voice_row.connect(&"team_pressed", open_team)
+	_canvas.add_child(_voice_row)
 	_controls.top_exclusion_y = top_bar_bottom()
 	_hint = UiKit.label("Art preview · Walk and explore", UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_SECONDARY)
 	_hint.theme = UiKit.theme()
@@ -2000,7 +2010,8 @@ func _build_visits(store: Variant, o: P0Online = null) -> void:
 	v.setup(self, _canvas, _controls.get_index() + 1, top_bar_bottom() + UiTokens.SPACE_S5 + UiTokens.SIZE_TOAST_MIN_H,
 		client if o == null else null, room, FarmRoom.corner(_walk), _args.visit if visiting() else {})
 	# C-402 (4D, V-1436): the visit notice, a pill where the guide bar starts, and under the bar while it shows.
-	v.place_notice(top_bar_bottom() + UiTokens.SPACE_S5, [_farming.guide_card()] if _farming != null else [])
+	v.place_notice(top_bar_bottom() + UiTokens.SPACE_S5, ([_farming.guide_card()] if _farming != null else [])
+		+ ([_voice_row.call("toast_below")] if _voice_row != null else []))   # SEN-C-542 (3C): under the team row
 	v.source = _visit_state
 	v.emotes.self_rig = _rig   # C-398: the hop of the player's own emotes
 	v.emotes.emoted.connect(_on_emote)
@@ -2162,6 +2173,11 @@ func open_profile() -> Control:
 	return _profile
 
 func profile_open() -> bool: return is_instance_valid(_profile) and not _profile.is_closing()
+
+## SEN-C-542 (3A): the team pill: the profile, and Friends with its team zone over it.
+func open_team() -> void:
+	var p := open_profile()
+	if p != null: p.call("open_friends")
 
 func _profile_closed() -> void:
 	_profile_leaving = _profile

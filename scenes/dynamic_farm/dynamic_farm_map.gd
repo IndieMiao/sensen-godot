@@ -568,6 +568,17 @@ func _build_ui() -> void:
 	var friends := FriendsService.service()   # C-524: the friends' lines show here while the map is on top
 	if friends != null: friends.push_sink(_toasts)
 	_toasts.anchor_pill(_top.offset_top, [_top])
+	# SEN-C-542 (D-1453 2F): a voice team invitation's card under the map's top bar (the scene row is not on the map).
+	var team: Node = load("res://modules/dynamic_farm/parcel_voice_team.gd").service()
+	if team != null:
+		var invites := Control.new()
+		invites.name = "VoiceInvites"
+		invites.theme = UiKit.theme()
+		invites.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		invites.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_hud.add_child(invites)
+		var top_bar := _top
+		team.push_host(invites, func() -> float: return top_bar.get_rect().end.y + UiTokens.SPACE_S4 if is_instance_valid(top_bar) else 88.0)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
