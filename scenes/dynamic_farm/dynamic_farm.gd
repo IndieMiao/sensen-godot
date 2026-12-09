@@ -161,6 +161,8 @@ var _cloud_drift := 0.0
 var _saved_environment: Environment
 var _canvas: CanvasLayer
 var _controls: Control
+## C-604: a computer's keyboard (an Android emulator's), beside the stick.
+var keys: PlayKeys
 var _header: HBoxContainer
 var _title: Label
 var _status: Label
@@ -1727,6 +1729,17 @@ func _build_ui() -> void:
 			_focus = _actor.position
 			_overview = false
 			_place_camera())
+	# C-604: the keys walk as the stick; on one's own farm they press the main key, tap the quick bar's tiles, the Bag end
+	# and the phone button (a visited farm shows none of them).
+	keys = PlayKeys.new()
+	keys.name = "PlayKeys"
+	keys.world = keys_reach_world
+	keys.moved.connect(func(value: Vector2): _movement = value)
+	keys.action.connect(func(down: bool): if _farming != null and (not down or keys_reach_world()): _farming.key_press(down))
+	keys.slot.connect(func(index: int): if _farming != null and keys_reach_world(): _farming.key_slot(index))
+	keys.bag.connect(func(): if _farming != null and keys_reach_farm(): _farming.key_bag())
+	keys.phone.connect(func(): if _farming != null and keys_reach_farm(): _farming.key_phone())
+	add_child(keys)
 	# Top bar (C-74; UI v3 since C-105, docs/design/ui-v3-2026-11-24 §4.1 / C-L2): over the scene, in glass (S-2), two
 	# rows as the main HUD's (LOCK-06: the HUD row, the location chip under it). Row 1: a Ø36 glass Back in its 44 hit
 	# area, the HUD avatar (C-H1, C-108: it opens the profile), and on one's own parcel its Energy (C-148) and coins
@@ -1932,6 +1945,19 @@ func can_emote() -> bool:
 	if _in_cottage or _cottage_opening or _placement != null or _arrange != null or book_open() or profile_open(): return false
 	if _farming.held or _farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "" or visits.is_open(): return false
 	return _movement.is_zero_approx() and _route.is_empty() and _labour_left <= 0.0 and _clip != "run"
+
+## C-604: whether the keyboard reaches the farm's own controls (B, Tab): the farm up, in front, nothing of the scene's
+## over it (a placement, the arrange mode, the book, the profile, a name card or its drawers), not leaving or in the cottage.
+func keys_reach_farm() -> bool:
+	if _failed or _suspended or _back_sent or not _ready_sent or not _focused: return false
+	if _in_cottage or _cottage_opening or _placement != null or _arrange != null or book_open() or profile_open(): return false
+	return visits == null or not visits.is_open()
+
+## C-604: ... and the world (the walk, the main key, the quick bar): no bag, phone or Energy card over it either, as their
+## scrims stop a finger.
+func keys_reach_world() -> bool:
+	if not keys_reach_farm(): return false
+	return _farming == null or not (_farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "")
 
 ## C-398: the player's own emote went (the ring's key): Wave plays the rig's clip (the others hop, farm_room.gd's layer).
 func _on_emote(kind: String) -> void:

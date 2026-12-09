@@ -426,8 +426,14 @@ static func clock_text(unix_ms: int) -> String:
 	return "%02d:%02d" % [int(t.hour), int(t.minute)]
 
 # ---------------------------------------------------------------- the drawer
-## The pill: the terms first (the first time), then the drawer in the safety layer's stack. Muted, nothing.
-func open_drawer() -> void:
+## C-604: Enter on the keyboard: the pill as tapped (while the bar shows), and the drawer's field then takes the typing.
+func open_typing() -> void:
+	if bar == null or not bar.is_visible_in_tree(): return
+	open_drawer(true)
+
+## The pill: the terms first (the first time), then the drawer in the safety layer's stack. Muted, nothing. `typing`
+## (C-604): the field has the focus once the drawer is up.
+func open_drawer(typing := false) -> void:
 	if not open or muted() or _opening or is_instance_valid(drawer) or not is_instance_valid(safety): return
 	if is_instance_valid(emotes) and emotes.has_method("close_ring"): emotes.call("close_ring")
 	_opening = true
@@ -438,6 +444,7 @@ func open_drawer() -> void:
 	_opening = false
 	if not ok or not open or not is_inside_tree() or not is_instance_valid(safety): return
 	_show_drawer()
+	if typing and is_instance_valid(drawer): drawer.call(&"type_in")
 
 func _show_drawer() -> void:
 	var stack: ModalStack = safety.get("stack")

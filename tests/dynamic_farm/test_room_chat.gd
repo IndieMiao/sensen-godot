@@ -1,4 +1,5 @@
 extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
+## C-604: Enter on a computer's keyboard opens the drawer as the pill does, its field typed in (W types, walks no one).
 ## C-530: the room channel's chat bar (parcel_room_chat.gd, room_chat_drawer.gd; SEN-C-515 D-1388 图 4; SEN-Q-835 R5 / D4;
 ## the server SEN-C-529), at the pier, headless on the local stand-in for the parcel save and the pier online test's
 ## RoomStub (the server's messages handed in, what the pier sends kept). Checked:
@@ -495,8 +496,20 @@ func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	chat.drawer.close.pressed.emit()
 	await _frames(2)
 	_check(chat.drawer == null and pier.safety.stack.is_empty(), "Close closes it")
-	_tap(chat.pill)
+	# C-604: Enter on a computer's keyboard opens it as the pill does, its field taking the typing: W types, walks no one.
+	Keys.tap(root, KEY_ENTER)
 	await _until(func() -> bool: return chat.drawer != null, 1.0)
+	var field: LineEdit = chat.drawer.field if chat.drawer != null else null
+	_check(terms.asked == 4 and field != null and field.has_focus() and field.is_editing(), "Enter opens the drawer, its field typed in")
+	var at: Vector3 = pier.actor.position
+	Keys.push(root, KEY_W, true)
+	await _frames(6)
+	Keys.push(root, KEY_W, false)
+	_check(field != null and field.text == "w" and pier.actor.position.is_equal_approx(at) and chat.drawer != null,
+		"W in the field types `w` and walks no one (%s)" % [field.text if field != null else ""])
+	if field != null:
+		field.text = ""
+		field.release_focus()
 
 func _sending(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat
