@@ -2,14 +2,15 @@ extends RefCounted
 ## C-524: the dynamic farm's friends on the server (C-522, server/src/parcels/friends.ts; docs/plans/C-522.md). Accounts
 ## only; a person is named by the room's peer id (a request, from a room) or by the one-way handle (the roster's
 ## `player`, the same as the Blocked list's), never by an account id. Over the signed-in ApiClient whose base ends in /v1.
-##   list()            → {friends: [{handle, name, at, online?, place?, last_seen?, unread?}], incoming: [{handle, name, at}],
+##   list()            → {friends: [{handle, name, at, online?, place?, last_seen?, unread?, last?}], incoming: [{handle, name, at}],
 ##                        outgoing: [{handle, name, at}], max_friends} in the server's order, null when unread
 ##   send_request(peer) → {ok: true, state: "requested" | "friends"} or {ok: false, code}
 ##   accept / decline / cancel / remove(handle) → {ok: true, list: (as list())} or {ok: false, code}
 ## A failure's code is the server's (NOT_IN_ROOM, NOT_FOUND, FRIEND_LIMIT, PEER_FRIEND_LIMIT, PENDING_LIMIT,
 ## REQUEST_LIMIT, …) or "NETWORK" when nothing came back. `name` is "" for someone with no nickname. A friend's `online`,
 ## `place`, `last_seen` and `unread` (their messages not read yet) are passed on only when the server gives them
-## (SEN-C-523's social connection; not in C-522's list).
+## (SEN-C-523's social connection; not in C-522's list). SEN-C-582: `last`, the latest message between the two
+## ({id, mine, text, at}, either way), only when they have chatted.
 ## C-561: with the server's friends switch off (SEN-C-551, PARCEL_FRIENDS unset) none of these routes exist and every
 ## call comes back 404 without the friends' `code`: list() then returns OFF and an action fails with the code "OFF".
 ## (The list itself never answers 404; an action's own 404s carry NOT_FOUND / NOT_IN_ROOM.)
@@ -69,6 +70,10 @@ static func read_list(json: Variant) -> Variant:
 			if row.get("place") is String: r["place"] = str(row.place)
 			if row.get("last_seen") is float or row.get("last_seen") is int: r["last_seen"] = int(row.last_seen)
 			if row.get("unread") is float or row.get("unread") is int: r["unread"] = maxi(0, int(row.unread))
+			var last = row.get("last")
+			if last is Dictionary and last.get("text") is String and (last.get("id") is float or last.get("id") is int) \
+					and (last.get("at") is float or last.get("at") is int):
+				r["last"] = {"id": int(last.id), "mine": last.get("mine") == true, "text": str(last.text), "at": int(last.at)}
 			out[key].append(r)
 	return out
 
