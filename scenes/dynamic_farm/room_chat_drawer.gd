@@ -327,6 +327,19 @@ static func _insets_callback(view_class, v) -> String:
 	out += "/" + str(inner[1].getClass().getName())
 	if str(inner[1].getClass().getName()) == "org.godotengine.godot.Godot$onInitRenderView$2":
 		out += "(start=%s end=%s)" % [str(inner[1].getStartBottom()), str(inner[1].getEndBottom())]
+	# ProxyCallback's own record: mAnimations (onPrepare adds, onEnd removes) and mTmpRunningAnimations (what the last
+	# onProgress was given), each animation as <typeMask>@<fraction>
+	for name in ["mAnimations", "mTmpRunningAnimations"]:
+		var held = _java_field(cb[1].getClass(), name, cb[1])
+		if not held[0]: out += " %s=?" % name
+		elif held[1] == null: out += " %s=null" % name
+		else:
+			var parts := []
+			var it = (held[1].values() if name == "mAnimations" else held[1]).iterator()
+			while it != null and bool(it.hasNext()):
+				var a = it.next()
+				parts.append("%s@%s" % [str(a.getTypeMask()), str(a.getFraction())] if a != null else "null")
+			out += " %s=[%s]" % [name, ",".join(parts)]
 	return out
 
 ## A declared field of `owner` (a java.lang.Class) read on `object`: [false, null] when the field is not given, else
