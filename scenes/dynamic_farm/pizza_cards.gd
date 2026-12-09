@@ -49,23 +49,40 @@ class Tag extends Control:
 ## on a tag pill over its top edge, the words in body bold text/secondary) with a tail up to the customer (`tail_x` from
 ## its left), and the keys under the words (`key_list`:
 ## [{id, text, kind?}], a `link` one as a link under them). `key_pressed(id)`; a press elsewhere on it is `tapped`.
-## Its height is worked out at its width as it enters the tree, so its first frame is already its size (SEN-C-480#6: the
-## old order card stood a column high for a frame, over the customer).
+## SEN-C-637 (the owner's SEN-C-636): what they say comes a line at a time (`said`: the lines, or one text); a tap on the
+## card (or `tap()`, the page's tap elsewhere) brings the next line (`line_shown`, and `finished` with the last); until the
+## last a small triangle sits in its bottom right corner (no words) and the keys wait: they come with the last line, where
+## a tap is `tapped` again.
+## Its height is worked out at its width as it enters the tree (and again with each line), so its first frame is already
+## its size (SEN-C-480#6: the old order card stood a column high for a frame, over the customer).
 class TalkCard extends Control:
 	signal key_pressed(id: String)
 	signal tapped
+	signal line_shown(at: int)
+	signal finished
 	const TAIL := 10.0
 	const PAD := Vector4(16, 20, 16, 14)
+	## The "more to come" triangle (pointing down): its width, its height, its inset from the right and from the bottom; its
+	## bob (px, period s).
+	const MORE := Vector4(10, 6, 14, 6)
+	const BOB := Vector2(2.0, 0.9)
 	var line := "": set = set_line
+	var lines: Array = []
+	var at := 0
 	var tail_x := -1.0: set = set_tail_x
 	var keys := {}
 	var _width := 0.0
 	var _box: PanelContainer
 	var _line: Label
 	var _tag: UiTagPill
-	func _init(who: String, text: String, width: float, key_list := []) -> void:
+	var _key_nodes: Array[Control] = []
+	var _more: Control
+	var _t := 0.0
+	func _init(who: String, said: Variant, width: float, key_list := []) -> void:
 		name = "TalkCard"
 		mouse_filter = Control.MOUSE_FILTER_STOP
+		lines = (said as Array).map(func(l): return str(l)) if said is Array else [str(said)]
+		if lines.is_empty(): lines = [""]
 		_width = width
 		_box = PanelContainer.new()
 		_box.name = "Box"
@@ -81,11 +98,11 @@ class TalkCard extends Control:
 		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_theme_constant_override(&"separation", int(UiTokens.SPACE_S4))
 		pad.add_child(col)
-		_line = UiKit.label(text, UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
+		_line = UiKit.label(lines[0], UiTokens.STYLE_TYPE_BODY_BOLD, UiTokens.COLOR_TEXT_SECONDARY)
 		_line.name = "Line"
 		_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		col.add_child(_line)
-		line = text
+		line = lines[0]
 		var row: HBoxContainer = null
 		for k: Dictionary in key_list:
 			var id := str(k.id)
@@ -101,22 +118,33 @@ class TalkCard extends Control:
 				link.pressed.connect(func(): key_pressed.emit(id))
 				col.add_child(link)
 				keys[id] = link
+				_key_nodes.append(link)
 				continue
 			if row == null:
 				row = HBoxContainer.new()
 				row.name = "Keys"
 				row.add_theme_constant_override(&"separation", 8)
 				col.add_child(row)
+				_key_nodes.append(row)
 			var key := UiCommandButton.new(str(k.text), k.get("kind", UiCommandButton.Kind.PRIMARY))
 			key.name = id
 			key.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			key.activated.connect(func(): key_pressed.emit(id))
 			row.add_child(key)
 			keys[id] = key
+		_more = Control.new()
+		_more.name = "More"
+		_more.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_more.size = Vector2(MORE.x, MORE.y)
+		_more.draw.connect(func():
+			_more.draw_colored_polygon(PackedVector2Array([Vector2.ZERO, Vector2(MORE.x, 0), Vector2(MORE.x * 0.5, MORE.y)]),
+				UiTokens.COLOR_TEXT_MUTED))
+		add_child(_more)
 		_tag = UiTagPill.new(who)
 		_tag.name = "NameTag"
 		_tag.visible = who != ""
 		add_child(_tag)
+		_show_keys()
 	func _ready() -> void: _fit()
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_THEME_CHANGED and is_inside_tree(): _fit()
@@ -126,6 +154,31 @@ class TalkCard extends Control:
 		_line.text = v
 		if is_inside_tree(): _fit()
 	func set_tail_x(v: float) -> void: tail_x = v; queue_redraw()
+	## The last line is up (the keys are there; a tap is `tapped`).
+	func is_last() -> bool: return at >= lines.size() - 1
+	## The next line, true when there was one.
+	func advance() -> bool:
+		if is_last(): return false
+		at += 1
+		_show_keys()
+		line = lines[at]
+		line_shown.emit(at)
+		if is_last(): finished.emit()
+		return true
+	## A tap on it (or on the page around it): the next line, or with the last up `tapped`.
+	func tap() -> void:
+		if not advance(): tapped.emit()
+	## The keys and the triangle: the keys with the last line, the triangle before it.
+	func _show_keys() -> void:
+		for k in _key_nodes: k.visible = is_last()
+		_more.visible = not is_last()
+		set_process(not is_last())
+	func _process(dt: float) -> void:
+		_t += dt
+		_place_more()
+	## Bottom right inside the card, bobbing a little.
+	func _place_more() -> void:
+		_more.position = Vector2(size.x - MORE.z - MORE.x, size.y - MORE.w - MORE.y + sin(_t * TAU / BOB.y) * BOB.x)
 	## The words wrapped at the card's width now, the card as tall as they and the keys are (never a frame taller).
 	func _fit() -> void:
 		var inner := _width - PAD.x - PAD.z
@@ -138,14 +191,17 @@ class TalkCard extends Control:
 		_box.size = size
 		_tag.size = _tag.get_combined_minimum_size()
 		_tag.position = Vector2(PAD.x, -_tag.size.y * 0.5)
+		_place_more()
 		queue_redraw()
+	## The words' wrapped lines now (SEN-C-637: never more than two).
+	func line_count() -> int: return _line.get_line_count()
 	func _draw() -> void:
 		if tail_x < 0.0: return
 		var x := clampf(tail_x, 24.0, size.x - 24.0)
 		draw_colored_polygon(PackedVector2Array([Vector2(x - TAIL, 0), Vector2(x + TAIL, 0), Vector2(x, -TAIL)]), UiTokens.COLOR_SURFACE_PAPER)
 	func _gui_input(e: InputEvent) -> void:
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
-			tapped.emit()
+			tap()
 			accept_event()
 
 ## The ticket's words (SEN-C-480, GEN-002 / GEN-008: the order card is only what the customer said): the paper slip with

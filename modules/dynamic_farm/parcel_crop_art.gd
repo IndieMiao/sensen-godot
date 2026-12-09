@@ -200,12 +200,9 @@ func _init(point: Callable, cell_m: float) -> void:
 	var earth := (library.get_node("Tilled") as MeshInstance3D).mesh
 	_soil[DRY] = _layer(earth)
 	_soil[WET] = _layer(earth)
-	var wet := earth.surface_get_material(0).duplicate() as StandardMaterial3D
+	var wet := _wet_soil(earth)
 	_earth = earth
 	_dry_material = earth.surface_get_material(0) as StandardMaterial3D
-	wet.albedo_color = SOIL_COLORS[WET]
-	wet.roughness = 0.36
-	wet.metallic_specular = 0.48
 	_soil[WET].material_override = wet
 	_wet_material = wet
 	library.free()
@@ -421,13 +418,8 @@ static func _ball(color: Color) -> SphereMesh:
 func wet_in(cell: Vector2i) -> void:
 	if UiMotion.reduced or not is_inside_tree() or not _soil_at.has(cell) or _soil_at[cell][3] != _soil[WET]: return
 	_end_wet(cell)
-	var block := MeshInstance3D.new()
-	block.name = "WetFade"
-	block.mesh = _earth
-	block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	block.lod_bias = LOD_BIAS
 	var material := _wet_material.duplicate() as StandardMaterial3D
-	block.material_override = material
+	var block := _fade_block(_earth, material)
 	add_child(block)
 	_wets[cell] = {"t": 0.0, "node": block, "material": material}
 	_apply_wet(cell)
@@ -437,7 +429,36 @@ func wet_in(cell: Vector2i) -> void:
 ## The cells still turning wet (tests).
 func wetting() -> Array: return _wets.keys()
 
-func _splash(cell: Vector2i) -> void:
+## C-632: what a cell's first watering draws that nothing on the parcel has drawn before: its soil block fading to wet
+## on its own (one mesh, where the soil's chunks are MultiMeshes) and the drops splashing off it (CPUParticles3D:
+## instanced with colours and custom data, unshaded, alpha-blended). Made as wet_in makes them, for PailWarm to draw
+## once while one's own parcel loads.
+static func water_looks() -> Array[GeometryInstance3D]:
+	var library := GARDEN.instantiate()
+	var earth := (library.get_node("Tilled") as MeshInstance3D).mesh
+	library.free()
+	return [_fade_block(earth, _wet_soil(earth)), _drops(1.0)]
+
+## The wet soil's material: the dry earth's, darker (SOIL_COLORS) and glossier.
+static func _wet_soil(earth: Mesh) -> StandardMaterial3D:
+	var wet := earth.surface_get_material(0).duplicate() as StandardMaterial3D
+	wet.albedo_color = SOIL_COLORS[WET]
+	wet.roughness = 0.36
+	wet.metallic_specular = 0.48
+	return wet
+
+## A watered cell's own soil block for its fade, drawn with `material`.
+static func _fade_block(earth: Mesh, material: StandardMaterial3D) -> MeshInstance3D:
+	var block := MeshInstance3D.new()
+	block.name = "WetFade"
+	block.mesh = earth
+	block.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	block.lod_bias = LOD_BIAS
+	block.material_override = material
+	return block
+
+## One splash of drops off a cell `cell_m` wide, not emitting yet.
+static func _drops(cell_m: float) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.name = "WaterDrops"
 	p.one_shot = true
@@ -446,12 +467,16 @@ func _splash(cell: Vector2i) -> void:
 	p.explosiveness = 1.0
 	p.direction = Vector3.UP
 	p.spread = 35.0
-	p.initial_velocity_min = 1.1 * _cell_m
-	p.initial_velocity_max = 1.5 * _cell_m
+	p.initial_velocity_min = 1.1 * cell_m
+	p.initial_velocity_max = 1.5 * cell_m
 	p.gravity = Vector3(0, -7.0, 0)
-	p.scale_amount_min = 0.05 * _cell_m
-	p.scale_amount_max = 0.08 * _cell_m
+	p.scale_amount_min = 0.05 * cell_m
+	p.scale_amount_max = 0.08 * cell_m
 	p.mesh = _ball(DROP_COLOR)
+	return p
+
+func _splash(cell: Vector2i) -> void:
+	var p := _drops(_cell_m)
 	p.position = _point.call(cell) + Vector3(0, 0.08 * _cell_m, 0)
 	add_child(p)
 	p.emitting = true
