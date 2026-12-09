@@ -1,34 +1,44 @@
 extends RefCounted
 ## What the pizza customer says (SEN-C-480; the owner's SEN-C-473#16: "需要添加顾客的对话气泡及对白交互", "对话的需求藏在对白
 ## 里面, 顾客需要看起来更像真人的顾客, 而不是直接提需求", "结束之后,同样的需要添加对话和评价,然后再出结果"; the play test's
-## GEN-002, GEN-008, T-03, T-05). Every line is put together from the order the server generated, so its meaning is the
-## order's and nothing else (C-434 §1.2: the wording is the client's, the order is the server's):
-##   - order_line: the customer's own words when they reach the counter: a few words of their own (by personality), then
-##     what they want said the way people say it; a vague order (the server's `vague`) says it in a roundabout way;
-##   - repeat_line: What? (换一种说法): the order said again plainly, always sauce first, then cheese, then the toppings
+## GEN-002, GEN-008, T-03, T-05). SEN-C-637 (the owner's SEN-C-636: "把长句拆成多轮对白, 点击进入到下一句", "npc需要更像人的
+## 自然对话"): everything is said in short lines, one bubble each (none over two lines, MAX_CHARS), in spoken words. Every
+## line is put together from the order the server generated, so its meaning is the order's and nothing else (C-434 §1.2:
+## the wording is the client's, the order is the server's):
+##   - order_lines: the customer's own words when they reach the counter: a few words of their own (by personality), then
+##     what they want the way people say it (now and then a "So, " or "Hmm, let's see… "), the base, what goes on top or
+##     each half, the slices; a vague order (the server's `vague`) says it in a roundabout way;
+##   - repeat_lines: What? (换一种说法): the order said again plainly, always sauce first, then cheese, then the toppings
 ##     and the halves (T-03), then the slices;
-##   - twist_line: the change of mind the server put in `twist` (C-434 §2.3: after the sauce, a topping on one half);
-##   - verdict_line: after the hand-over, a line for the server's tier and the part it marked lowest (a little off at half
-##     marks or more, wrong below); an obvious mistake the server named (`mistake`: burnt, a topping left off or a wrong
-##     one; SEN-Q-810 caps such a pizza below perfect) is what the customer points out instead.
+##   - twist_lines: the change of mind the server put in `twist` (C-434 §2.3: after the sauce, a topping on one half);
+##   - verdict_lines: after the hand-over, how they find it by the server's tier, then the part it marked lowest (a little
+##     off at half marks or more, wrong below); an obvious mistake the server named (`mistake`: burnt, a topping left off
+##     or a wrong one; SEN-Q-810 caps such a pizza below perfect) is what the customer points out instead.
+## Each has its `…_line` too: the lines as one text (the ticket keeps what was said so).
 ## Half and half orders never name a side (SEN-Q-762 third: either way round is right); a half is told apart by what is on
 ## it. Which of a few wordings a customer uses follows the order (its id and look), so the same order always reads the
-## same. The words are PM's final (SEN-Q-790 by C-45: the author's draft, a great tier with a part wrong as "Good, but …").
+## same. The words are the author's draft for PM's C-45 final (SEN-C-637; before it SEN-Q-790).
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 
 ## A customer's first name, by their look (a regular look keeps its name).
 const NAMES := ["Maya", "Leo", "Nora", "Sam", "Ivy", "Theo", "Ruby", "Max", "Lila", "Ben", "Zoe", "Finn", "Ada", "Oscar", "June",
 	"Eli", "Rosa", "Kai", "Mia", "Hugo"]
-## A few words of their own before the order, by personality (the server's; a critic is one of its own).
+## A few words of their own before the order, by personality (the server's; a critic is one of its own): the first bubble.
 const OPENERS := {
-	"easygoing": ["Hi there! Lovely day, isn't it?", "Hey! Something smells great in here.", "Hello! Busy in here today."],
-	"regular": ["Hi!", "Evening! Long day at the farm.", "Hello again!"],
-	"picky": ["Hello. I'm quite particular, so listen closely.", "Hi. Please get this exactly right."],
-	"generous": ["Hi! Make it good and I'll tip well.", "Hello! I'm in a generous mood today."],
-	"hurry": ["Hi! Quick, I'm on my lunch break.", "Hey, I'm in a bit of a hurry!"],
+	"easygoing": ["Hi there! Lovely day, isn't it?", "Hey! Something smells great in here.", "Hello! Busy in here today, huh?",
+		"Oh, hi! I've been looking forward to this."],
+	"regular": ["Hi!", "Evening! Long day at the farm.", "Hello again!", "Hey! Back for more."],
+	"picky": ["Hello. I'm quite particular, so listen closely.", "Hi. Please get this exactly right.",
+		"Hello. I know exactly what I want."],
+	"generous": ["Hi! Make it good and I'll tip well.", "Hello! I'm in a generous mood today.",
+		"Hey there! Treat me well and I'll treat you well."],
+	"hurry": ["Hi! Quick, I'm on my lunch break.", "Hey, I'm in a bit of a hurry!", "Hi! Sorry, I'm short on time."],
 	"critic": ["Good evening. I review pizza for the local paper."],
 }
+## How they start on the order itself, now and then (a customer in a hurry or a critic gets straight to it): put before
+## the first line of the order, which goes on in lower case.
+const LEADS := {"": ["", "", "So, ", "Hmm, let's see… ", "Okay, so "], "hurry": [""], "critic": [""]}
 ## Toppings as said: counted ones in the plural (a few mushrooms), the rest as they are (a little corn).
 const TOPPING_WORDS := {"pepperoni": "pepperoni", "mushroom": "mushrooms", "corn": "corn", "pepper": "peppers", "onion": "onions",
 	"pineapple": "pineapple", "olive": "olives", "tomato_slice": "tomato slices"}
@@ -44,45 +54,56 @@ const SEASON_RIDDLES := {"chili": "a little heat", "herbs": "a little garden gre
 const SAUCE_WORDS := {"tomato": "tomato sauce", "cream": "cream sauce"}
 const SAUCE_RIDDLES := {"tomato": "the red base", "cream": "the white base"}
 const NUMBERS := {2: "two", 3: "three", 4: "four", 6: "six", 8: "eight"}
+## One bubble holds one line (SEN-C-637, the owner's SEN-C-636: long speech split into turns); none longer than this many
+## characters, so at the narrowest card (a 360 wide screen) it is never more than two lines of the body bold text (the
+## tests lay out every line the generator can make). A list too long for one line goes on in the next (`plus`).
+const MAX_CHARS := 64
 const LINES := {
 	"no_sauce": "no sauce", "cheese": "cheese", "no_cheese": "no cheese", "and": " and ", "few": "a few %s", "little": "a little %s",
 	"lots": "lots of %s",
-	# whole pizza, with toppings / without
-	"want": ["Could I get one with {base}, topped with {tops}?", "I'm craving {tops} today, on {base}.",
-		"I'll have {tops} on {base}."],
-	# a base without its sauce or cheese reads oddly after "on"
-	"want_without": ["Could I get one with {base}, topped with {tops}?", "I'd like {tops}, with {base}."],
-	"bare": ["Just {base} for me, nothing on top.", "Keep it simple: {base}, nothing else."],
 	"base": "%s and %s", "base_but": "%s but %s",
-	# half and half
-	"split_same": ["Can we do half and half? %s all over. Half with %s, the other half with %s.",
-		"Let's split it. %s all over, half with %s and half with %s."],
-	"split_apart": ["Can we do half and half? One half with %s, the other with %s.", "Let's split it: half with %s, half with %s."],
-	"nothing_on_top": "nothing on top",
+	# whole pizza: the base, then what goes on top (a list too long for one bubble goes on with `plus`)
+	"want_base": ["I'd like {base}.", "{base}, please.", "Can I get one with {base}?"],
+	"want_tops": ["Topped with {list}.", "With {list} on top.", "And {list} on top, please."],
+	"plus": "Plus {list}.",
+	"bare": ["Just {base} for me, nothing on top.", "Keep it simple: {base}, nothing else."],
+	# half and half: the ask, the base they share, then each half (in one line when it fits)
+	"split": ["Can we do half and half?", "Half and half, please.", "Could you make it half and half?"],
+	"all_over": ["{base} all over.", "{base} on the whole thing."],
+	"halves": "Half {a}, the other half {b}.",
+	"with_list": "with %s", "plain": "plain",
+	"half_one": "Half with {list}.", "half_other": "The other half with {list}.",
+	"half_one_plain": "Half of it plain.", "half_other_plain": "The other half plain.",
+	# half and half on different bases: each half its sauce, its cheese and its toppings
+	"one_half": "One half with {list}.", "other_half": "The other half with {list}.",
 	"slices": ["Cut it into %s, please.", "%s slices, please.", "Slice it %s ways."],
 	"bakes": {2: "Bake it twice.", 3: "Bake it three times."},
 	# roundabout (vague)
 	"riddle_melty": "melty on top", "riddle_not_melty": "nothing melty", "riddle_dry": "nothing spread underneath",
 	"riddle_few": "just a touch of %s", "riddle_lots": "heaps of %s",
-	"riddle_want": "I want %s, with %s.", "riddle_bare": "I want %s, and that's all.",
-	"riddle_split": "Half of it: %s. The other half: %s.", "riddle_half": "%s, with %s", "riddle_half_bare": "%s",
+	"riddle_want": "I want %s.", "riddle_tops": "With {list}.", "riddle_bare": "I want %s, and that's all.",
+	"riddle_half": "Half of it: %s.", "riddle_other": "The other half: %s.",
 	"riddle_slices": {4: "There are four of us, one slice each.", 6: "Six of us tonight, one slice each.",
 		8: "Eight hungry friends, one slice each."},
-	# What? said again, plainly
-	"again": "Again: %s",
-	"again_half": "Half: %s. Other half: %s.",
-	"again_tops": "Half with %s, half with %s.",
-	# the change of mind
-	"twist_whole": "Oh! Actually, could you add %s on one half?",
-	"twist_half": "Oh! Actually, add %s on %s.",
+	# What? said again, plainly: sauce first, then cheese, the toppings, the halves, the slices
+	"again": ["Sure.", "Oh, sorry.", "Sure thing."],
+	"again_tops": "Topped with {list}.", "again_bare": "Nothing on top.",
+	"again_one": "Half with {list}.", "again_other": "The other half with {list}.",
+	"again_one_plain": "Half plain.", "again_other_plain": "The other half plain.",
+	"again_half": "One half: {list}.", "again_half_other": "Other half: {list}.",
+	# the change of mind: a first line, then what (on which half; the half on its own line when both do not fit)
+	"twist_start": ["Oh, wait!", "Oh! One more thing.", "Sorry, change of plans!"],
+	"twist_whole": "Could you add %s on one half?",
+	"twist_half": "Could you add %s on %s?",
+	"twist_what": "Could you add %s?", "twist_where": "On %s.",
 	# which half (SEN-C-480#31, PM by C-45): what is on it, what is not, nothing on it, how much of something
 	"half_with": "the half with %s", "half_without": "the half without %s", "half_plain": "the plain half",
 	"half_more": "the half with more %s",
-	"twist_any": "Oh! Actually, add %s on one half.",
-	# after the hand-over
-	"perfect": ["Perfect! Exactly what I wanted.", "Wow, just how I like it!"],
-	"great": "Really good! %s", "great_all": "Really good, thanks!", "great_but": "Good, but %s",
-	"okay": "Hmm, it'll do. %s", "bad": "That's not what I ordered. %s",
+	# after the hand-over: how they find it, then (a line of its own) what was off
+	"perfect": [["Perfect!", "Exactly what I wanted."], ["Wow!", "Just how I like it."], ["Mmm, this looks amazing.", "Thank you!"]],
+	"great": ["Really good!", "Ooh, nice!"], "great_all": ["Really good, thanks!", "Mmm, really good. Thanks!"],
+	"great_but": "Good, but…",
+	"okay": "Hmm, it'll do.", "bad": "That's not what I ordered.",
 	"minor": {"toppings": "The toppings are a little off, though.", "sauce": "The sauce is a little off, though.",
 		"cheese": "The cheese is a little off, though.", "bake": "The bake is a little off, though.",
 		"slices": "The slices are a little off, though.", "box": "The box could be neater, though."},
@@ -181,45 +202,111 @@ static func _slices(r: Dictionary, order: Dictionary) -> String:
 static func _bakes(order: Dictionary) -> String:
 	return str(LINES.bakes.get(int(order.get("bake", 1)), "")) if order.has("bake") else ""
 
+## Lines said one after another as the one text the ticket keeps.
 static func _sentences(parts: Array) -> String:
 	return " ".join(parts.filter(func(p): return str(p) != ""))
 
+static func _lines(parts: Array) -> Array:
+	return parts.filter(func(p): return str(p) != "")
+
+## `s` going on after something before it: its first letter in lower case (not a lone I: I'd, I want).
+static func _on(s: String) -> String:
+	if s.begins_with("I ") or s.begins_with("I'"): return s
+	return s.substr(0, 1).to_lower() + s.substr(1)
+
+## `before` and `s` in one line when they fit in one bubble, else `s` alone; `s` goes on in lower case after a lead
+## ("So, tomato sauce…"), not after a sentence of its own ("Sure. Tomato sauce…").
+static func _with(before: String, s: String) -> String:
+	if before == "": return s
+	var both := before + (s if before.strip_edges().ends_with(".") else _on(s))
+	return both if both.length() <= MAX_CHARS else s
+
+## A list in as few lines as it fits in: the first in `template` ({list}), the rest each in a `plus` line, never an item
+## cut in two; the order of the list kept (an amount never runs on over the words after it, V-1741).
+static func _list(items: Array, template: String) -> Array:
+	var out: Array = []
+	var t := template
+	var chunk: Array = []
+	for w in items:
+		if not chunk.is_empty() and _cap(t.format({"list": _join(chunk + [w])})).length() > MAX_CHARS:
+			out.append(_cap(t.format({"list": _join(chunk)})))
+			chunk = []
+			t = LINES.plus
+		chunk.append(w)
+	if not chunk.is_empty(): out.append(_cap(t.format({"list": _join(chunk)})))
+	return out
+
+## How this customer starts on the order itself: now and then a "So, " or a "Hmm, let's see… " (by personality).
+static func _lead(order: Dictionary) -> String:
+	var who := "critic" if order.get("critic") == true else str(order.get("personality", ""))
+	return str(_pick(LEADS.get(who, LEADS[""]), order, 6))
+
 # ---------------------------------------------------------------- the order, as the customer says it
-static func order_line(r: Dictionary, order: Dictionary) -> String:
-	if order.get("vague") == true: return _riddle(r, order)
-	var body := ""
+## What the customer says at the counter, one bubble a line (SEN-C-637): a few words of their own, then the order in
+## short spoken lines (the base, what goes on top or each half, the slices); a vague order in a roundabout way.
+static func order_lines(r: Dictionary, order: Dictionary) -> Array:
+	if order.get("vague") == true: return _riddle_lines(r, order)
+	var out: Array = [opener(order)]
 	var l := _half(order, "L")
+	var lead := _lead(order)
 	if not Shop.split(order):
 		var tops := _tops(r, order, l)
-		var whole: bool = l.sauce != null and l.cheese
-		var line := str(_pick((LINES.want if whole else LINES.want_without) if not tops.is_empty() else LINES.bare, order, 3))
-		body = line.format({"base": _base(l), "tops": _join(tops)})
+		if tops.is_empty():
+			out.append(_with(lead, _cap(str(_pick(LINES.bare, order, 3)).format({"base": _base(l)}))))
+		else:
+			out.append(_with(lead, _cap(str(_pick(LINES.want_base, order, 3)).format({"base": _base(l)}))))
+			out.append_array(_list(tops, str(_pick(LINES.want_tops, order, 5))))
 	else:
+		out.append(_with(lead, str(_pick(LINES.split, order, 3))))
 		var rh := _half(order, "R")
 		if _same_base(l, rh):
-			body = str(_pick(LINES.split_same, order, 3)) % [_cap(_base(l)), _half_tops(r, order, l), _half_tops(r, order, rh)]
+			out.append(_cap(str(_pick(LINES.all_over, order, 5)).format({"base": _base(l)})))
+			out.append_array(_halves(_tops(r, order, l), _tops(r, order, rh), LINES.half_one, LINES.half_other,
+				LINES.half_one_plain, LINES.half_other_plain, true))
 		else:
-			body = str(_pick(LINES.split_apart, order, 3)) % [_half_all(r, order, l), _half_all(r, order, rh)]
-	return _sentences([opener(order), body, _bakes(order), _slices(r, order)])
+			out.append_array(_list([_sauce(l), _cheese(l)] + _tops(r, order, l), LINES.one_half))
+			out.append_array(_list([_sauce(rh), _cheese(rh)] + _tops(r, order, rh), LINES.other_half))
+	out.append(_bakes(order))
+	out.append(_slices(r, order))
+	return _lines(out)
 
-static func _half_tops(r: Dictionary, order: Dictionary, w: Dictionary) -> String:
-	var tops := _tops(r, order, w)
-	return _join(tops) if not tops.is_empty() else LINES.nothing_on_top
+## The whole order as one text (the ticket keeps it so).
+static func order_line(r: Dictionary, order: Dictionary) -> String:
+	return _sentences(order_lines(r, order))
 
-static func _half_all(r: Dictionary, order: Dictionary, w: Dictionary) -> String:
-	return _join([_sauce(w), _cheese(w)] + _tops(r, order, w))
+## Two halves on one base: in one line when it fits (`together`), else each half its own line(s); a half with nothing on
+## top is plain.
+static func _halves(a: Array, b: Array, one: String, other: String, one_plain: String, other_plain: String,
+		together: bool) -> Array:
+	if together:
+		var said := LINES.halves.format({"a": LINES.with_list % _join(a) if not a.is_empty() else LINES.plain,
+			"b": LINES.with_list % _join(b) if not b.is_empty() else LINES.plain})
+		if said.length() <= MAX_CHARS: return [said]
+	var out: Array = [one_plain] if a.is_empty() else _list(a, one)
+	out.append_array([other_plain] if b.is_empty() else _list(b, other))
+	return out
 
-## A vague order (C-434 §2.3): the same order in a roundabout way.
-static func _riddle(r: Dictionary, order: Dictionary) -> String:
+## A vague order (C-434 §2.3): the same order in a roundabout way, in the same short lines.
+static func _riddle_lines(r: Dictionary, order: Dictionary) -> Array:
+	var out: Array = [opener(order)]
 	var l := _half(order, "L")
-	var body := ""
+	var lead := _lead(order)
 	if not Shop.split(order):
 		var tops := _riddle_tops(r, l)
-		body = LINES.riddle_want % [_riddle_base(l), _join(tops)] if not tops.is_empty() else LINES.riddle_bare % _riddle_base(l)
+		if tops.is_empty(): out.append(_with(lead, LINES.riddle_bare % _riddle_base(l)))
+		else:
+			out.append(_with(lead, LINES.riddle_want % _riddle_base(l)))
+			out.append_array(_list(tops, LINES.riddle_tops))
 	else:
-		body = LINES.riddle_split % [_riddle_half(r, l), _riddle_half(r, _half(order, "R"))]
-	var slices := str(LINES.riddle_slices.get(Shop.slices_wanted(order), _slices(r, order))) if Shop.slicing(r) else ""
-	return _sentences([opener(order), body, _bakes(order), slices])
+		out.append(_with(lead, str(_pick(LINES.split, order, 3))))
+		for h: Array in [["L", LINES.riddle_half], ["R", LINES.riddle_other]]:
+			var w := _half(order, h[0])
+			out.append(str(h[1]) % _riddle_base(w))
+			var tops := _riddle_tops(r, w)
+			if not tops.is_empty(): out.append_array(_list(tops, LINES.riddle_tops))
+	out.append(_bakes(order))
+	out.append(str(LINES.riddle_slices.get(Shop.slices_wanted(order), _slices(r, order))) if Shop.slicing(r) else "")
+	return _lines(out)
 
 static func _riddle_base(w: Dictionary) -> String:
 	var sauce: String = LINES.riddle_dry if w.sauce == null else str(SAUCE_RIDDLES.get(str(w.sauce), _sauce(w)))
@@ -237,39 +324,55 @@ static func _riddle_tops(r: Dictionary, w: Dictionary) -> Array:
 		if w.season.has(id): out.append(SEASON_RIDDLES.get(id, id))
 	return out
 
-static func _riddle_half(r: Dictionary, w: Dictionary) -> String:
-	var tops := _riddle_tops(r, w)
-	return LINES.riddle_half % [_riddle_base(w), _join(tops)] if not tops.is_empty() else LINES.riddle_half_bare % _riddle_base(w)
-
 # ---------------------------------------------------------------- What? (T-03: sauce, cheese, toppings and halves)
-static func repeat_line(r: Dictionary, order: Dictionary) -> String:
+## The order said again plainly, in short lines: a "Sure." and the sauce and cheese, then the toppings (or each half),
+## then the slices (T-03: always sauce first, then cheese).
+static func repeat_lines(r: Dictionary, order: Dictionary) -> Array:
+	var sure := str(_pick(LINES.again, order, 7)) + " "
 	var l := _half(order, "L")
-	var body := ""
+	var out: Array = []
 	if not Shop.split(order):
-		body = _join([_sauce(l), _cheese(l)] + _tops(r, order, l))
-		body = _cap(body) + "."
+		out.append(_with(sure, _cap(_join([_sauce(l), _cheese(l)])) + "."))
+		var tops := _tops(r, order, l)
+		out.append_array([LINES.again_bare] if tops.is_empty() else _list(tops, LINES.again_tops))
 	else:
 		var rh := _half(order, "R")
 		if _same_base(l, rh):
-			body = "%s. %s" % [_cap(_join([_sauce(l), _cheese(l)])), LINES.again_tops % [_half_tops(r, order, l), _half_tops(r, order, rh)]]
+			out.append(_with(sure, _cap(_join([_sauce(l), _cheese(l)])) + "."))
+			out.append_array(_halves(_tops(r, order, l), _tops(r, order, rh), LINES.again_one, LINES.again_other,
+				LINES.again_one_plain, LINES.again_other_plain, false))
 		else:
-			body = LINES.again_half % [_join([_sauce(l), _cheese(l)] + _tops(r, order, l)), _join([_sauce(rh), _cheese(rh)] + _tops(r, order, rh))]
-	var slices := "%s." % _cap(Shop.slices_text(Shop.slices_wanted(order))) if Shop.slicing(r) else ""
-	return LINES.again % _sentences([body, _bakes(order), slices])
+			var first := _list([_sauce(l), _cheese(l)] + _tops(r, order, l), LINES.again_half)
+			first[0] = _with(sure, str(first[0]))
+			if not str(first[0]).begins_with(sure): out.append(sure.strip_edges())
+			out.append_array(first)
+			out.append_array(_list([_sauce(rh), _cheese(rh)] + _tops(r, order, rh), LINES.again_half_other))
+	out.append(_bakes(order))
+	out.append("%s." % _cap(Shop.slices_text(Shop.slices_wanted(order))) if Shop.slicing(r) else "")
+	return _lines(out)
+
+static func repeat_line(r: Dictionary, order: Dictionary) -> String:
+	return _sentences(repeat_lines(r, order))
 
 # ---------------------------------------------------------------- the change of mind
 static func twist(order: Dictionary) -> Dictionary:
 	var t = order.get("twist")
 	return t if t is Dictionary and str(t.get("topping", "")) != "" else {}
 
-static func twist_line(r: Dictionary, order: Dictionary) -> String:
+## The change of mind in short lines: "Oh, wait!", then what to add and (a half and half) on which half.
+static func twist_lines(r: Dictionary, order: Dictionary) -> Array:
 	var t := twist(order)
-	if t.is_empty(): return ""
+	if t.is_empty(): return []
 	var what := topping_words(str(t.topping), str(t.get("amount", "few")))
-	if not Shop.split(order): return LINES.twist_whole % what
-	var h := str(t.get("half", "L"))
-	var tag := half_tag(r, order, h)
-	return LINES.twist_half % [what, tag] if tag != "" else LINES.twist_any % what
+	var out: Array = [str(_pick(LINES.twist_start, order, 8))]
+	var tag := half_tag(r, order, str(t.get("half", "L"))) if Shop.split(order) else ""
+	if tag == "": out.append(LINES.twist_whole % what)
+	elif (LINES.twist_half % [what, tag]).length() <= MAX_CHARS: out.append(LINES.twist_half % [what, tag])
+	else: out.append_array([LINES.twist_what % what, LINES.twist_where % tag])
+	return out
+
+static func twist_line(r: Dictionary, order: Dictionary) -> String:
+	return _sentences(twist_lines(r, order))
 
 ## Half `h` as told apart from the other (V-1735: the server's twist goes on that half only, so it must be said): the
 ## half with a topping only it has, its sauce, its cheese or a seasoning only it has; the plain half (nothing on it, the
@@ -313,18 +416,25 @@ static func worst_part(parts: Dictionary) -> String:
 			worst = k
 	return worst
 
-static func verdict_line(last: Dictionary, order: Dictionary) -> String:
+## What the customer says after the hand-over, in short lines: how they find it (by the server's tier), then what was off
+## (an obvious mistake the server named, else the part it marked lowest: a little off at half marks or more, wrong
+## below; a great pizza with a part wrong is "Good, but…", SEN-Q-790).
+static func verdict_lines(last: Dictionary, order: Dictionary) -> Array:
 	var tier := str(last.get("tier", "okay"))
 	var parts: Dictionary = last.get("parts", {}) if last.get("parts") is Dictionary else {}
 	var worst := worst_part(parts)
-	if tier == "perfect": return str(_pick(LINES.perfect, order, 4))
+	if tier == "perfect": return (_pick(LINES.perfect, order, 4) as Array).duplicate()
 	var said := mistake_line(str(last.get("mistake", "")))
-	if said != "": return LINES.great_but % (said.substr(0, 1).to_lower() + said.substr(1)) if tier == "great" else LINES.get(tier, LINES.okay) % said
-	if tier == "great" and worst == "": return LINES.great_all
-	var why: String = LINES.major_all if worst == "" else LINES.minor[worst] if float(parts[worst]) >= MINOR else LINES.major[worst]
-	# Great with a part wrong: not "Really good!" and then what was wrong (SEN-Q-790).
-	if tier == "great" and worst != "" and float(parts[worst]) < MINOR: return LINES.great_but % (why.substr(0, 1).to_lower() + why.substr(1))
-	return LINES.get(tier, LINES.okay) % why
+	if said == "" and tier == "great" and worst == "": return [str(_pick(LINES.great_all, order, 9))]
+	var why: String = said if said != "" else LINES.major_all if worst == "" \
+		else LINES.minor[worst] if float(parts[worst]) >= MINOR else LINES.major[worst]
+	var first: String = str(LINES.get(tier, LINES.okay)) if tier != "great" else str(_pick(LINES.great, order, 9))
+	# Great with a part wrong (or an obvious mistake): not "Really good!" and then what was wrong (SEN-Q-790).
+	if tier == "great" and (said != "" or float(parts[worst]) < MINOR): first = LINES.great_but
+	return [first, why]
+
+static func verdict_line(last: Dictionary, order: Dictionary) -> String:
+	return _sentences(verdict_lines(last, order))
 
 ## The words for an obvious mistake the server named (SEN-Q-810), "" for none or one this client does not know.
 static func mistake_line(mistake: String) -> String:
