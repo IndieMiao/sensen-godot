@@ -100,6 +100,7 @@ const LayoutJob := preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const LocalFarmStore := preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RemoteFarmStore := preload("res://modules/dynamic_farm/parcel_farm_remote_store.gd")
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
@@ -222,6 +223,11 @@ var _reselect: Button
 var _account_button: Button # The account chip: the name, "Sign in", or • • • while checking
 var _avatar: Control
 var _account_styled := false
+## The account chip's width for its text (at most ACCOUNT_MAX_W), before the coins take their room (SEN-C-623).
+var _account_w := 0.0
+## SEN-C-623 (design SEN-C-622 图 1, owner SEN-Q-971, LOCK-06): the farm's coins capsule on the top row between the city
+## chip and the account chip, with a home only (none before the first one is claimed), following the save's replies.
+var _coins: ParcelCoins.Capsule
 ## The QUIT_ASK dialog (C-293).
 var _quit_confirm: Control
 var _account_toast: PanelContainer
@@ -469,8 +475,12 @@ func _build_ui() -> void:
 	row.add_child(_city)
 	var spacer := Control.new(); spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE; row.add_child(spacer)
+	_coins = ParcelCoins.Capsule.new(true); _coins.allowed = false; row.add_child(_coins)
+	_coins.visibility_changed.connect(_fit_account); _coins.resized.connect(_fit_account); _hud.resized.connect(_fit_account)
 	_account_button = MapUi.glass_pill("Sign in"); _account_button.name = "Account"
-	_account_button.clip_text = true; _account_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	# SEN-C-623: the … always shows on a cut name (plain TRIM_ELLIPSIS adds it only with 6 letters left before it, and
+	# beside the coins on a 360 screen a long name keeps about 5).
+	_account_button.clip_text = true; _account_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 	_account_button.pressed.connect(_account_action); row.add_child(_account_button)
 	var photo := AvatarPhoto.service()
 	_avatar = MapUi.avatar(photo.texture if photo != null and photo.texture != null else load(AVATAR_IMAGE)); _avatar.name = "Avatar"
@@ -960,6 +970,8 @@ func _render_account() -> void:
 	var net := get_node_or_null("/root/Net")
 	var shown := net != null and not _fake_claims()
 	_account_button.visible = shown
+	if _coins != null: _coins.allowed = _claims != null and _claims.has_home() and _own_farm_entry()
+	_fit_account()
 	if not shown:
 		_account_toast.hide(); return
 	var signed_in: bool = net.account.signed_in()
@@ -992,7 +1004,31 @@ func _style_account(with_avatar: bool, text: String) -> void:
 	var font := _account_button.get_theme_font("font")
 	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, _account_button.get_theme_font_size("font_size")).x
 	width += (ACCOUNT_AVATAR_LEFT + MapUi.AVATAR + UiTokens.SPACE_S3 if with_avatar else UiTokens.SPACE_S5 + 16 + UiTokens.SPACE_S3) + UiTokens.SPACE_S5
-	_account_button.custom_minimum_size.x = minf(ceilf(width) + 1.0, ACCOUNT_MAX_W)
+	_account_w = minf(ceilf(width) + 1.0, ACCOUNT_MAX_W)
+	_fit_account()
+
+## The account chip's width: its text's (at most ACCOUNT_MAX_W), and no more than the row leaves it beside the city chip
+## and the coins (SEN-C-623, design SEN-C-622 §3.3: neither of them shrinks; a long name cuts with … as before, the
+## avatar stays). A short name is as wide as it was.
+func _fit_account() -> void:
+	if _account_button == null or _account_w <= 0.0: return
+	var row := _account_button.get_parent() as HBoxContainer
+	var room := INF
+	# The row's width as its anchors give it (a row whose keys ask for more grows past it, so not row.size).
+	var width := _top.get_parent_area_size().x * (_top.anchor_right - _top.anchor_left) + _top.offset_right - _top.offset_left \
+		if _top != null and _top.is_inside_tree() else 0.0
+	if row != null and width > 0.0:
+		var gap := float(row.get_theme_constant("separation"))
+		var taken := 0.0
+		var shown := 0
+		for child in row.get_children():
+			var c := child as Control
+			if c == null or not c.visible: continue
+			shown += 1
+			if c != _account_button: taken += c.get_combined_minimum_size().x
+		room = width - taken - gap * maxf(shown - 1, 0)
+	var w := minf(_account_w, floorf(room))
+	if not is_equal_approx(_account_button.custom_minimum_size.x, w): _account_button.custom_minimum_size.x = w
 
 ## The chip's name: the account's display name, else its email, else "Signed in".
 static func _account_name(account: AccountSession) -> String:
@@ -1524,7 +1560,10 @@ func _farm_store(block_id: String, dataset: String) -> RefCounted:
 	return RemoteFarmStore.new(net.client if net != null else null, block_id, dataset)
 
 func _abandon() -> void:
-	if _claims != null: _claims.abandon()
+	if _claims == null: return
+	await _claims.abandon()
+	# SEN-C-623: given up, the home's coins go; a new claim's save starts its versions again.
+	if _claims != null and not _claims.has_home(): ParcelCoins.forget()
 
 func _refresh_area() -> void:
 	if _selector == null or _suspended or not _selector.map_ready or _selector.manifest.is_empty(): return

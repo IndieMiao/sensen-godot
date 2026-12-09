@@ -37,6 +37,7 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 ## The pier scene's script, for its read constants; loaded at run time (it uses autoloads a preload here would compile before).
 var Pier: GDScript
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 ## C-296: the compass rose's centre in the pier model's own coordinates (muni_pier.glb's "Dock fittings", SEN-C-233).
 const COMPASS_AT := Vector3(15.2825, 0.0, 0.0159)
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
@@ -300,6 +301,7 @@ func _slow_frames() -> void:
 
 func _run() -> void:
 	_clean()
+	ParcelCoins.forget()
 	_start = Time.get_ticks_msec()
 	Pier = load("res://scenes/dynamic_farm/parcel_pier.gd")
 	_slow_frames()
@@ -343,6 +345,23 @@ func _run() -> void:
 	var screen_w: float = pier.get_viewport().get_visible_rect().size.x
 	_check(face.position.x >= place.end.x and face.end.x <= screen_w - UiTokens.SIZE_SCREEN_EDGE + 0.5 and is_equal_approx(face.size.x, UiTokens.SIZE_HUD_CLAY_ENERGY_W),
 		"its %d px capsule fits beside the place on a %d px screen (%.0f–%.0f)" % [UiTokens.SIZE_HUD_CLAY_ENERGY_W, screen_w, face.position.x, face.end.x])
+	# SEN-C-623 (design SEN-C-622 图 2, owner SEN-Q-971): the farm's coins capsule under the top bar at the right (the first
+	# row is full), its right edge 8 from the screen's, its top 4 under the bar's lowest key, showing the save's coins.
+	var coins: Control = pier.coins
+	var coin_rect: Rect2 = coins.get_global_rect() if coins != null else Rect2()
+	var bar_rect: Rect2 = pier._top.get_global_rect()
+	_check(coins != null and coins.visible and coins.label.text == "40" and coins.get_parent() != pier._top,
+		"the coins capsule shows the save's 40 coins, off the bar's row")
+	_check(is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, bar_rect.end.y + 4.0),
+		"… under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
+	_check(coins != null and is_equal_approx(coin_rect.size.x, coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
+	# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+	_check(pier.phone_key != null and pier.phone_key.button.is_visible_in_tree() and coins.is_visible_in_tree()
+		and not pier.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+		% [coin_rect, pier.phone_key.button.get_global_rect() if pier.phone_key != null else Rect2()])
+	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
+		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.
 	for line: Label in [pier._top.get_node("Place").label(), pier._top.get_node("Place").detail_label()]:
 		var whole: float = line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
@@ -671,6 +690,11 @@ func _island_front() -> void:
 	await process_frame
 	await process_frame
 	for c: Array in TopRow.checks(pier, "360, no pill, cast"): _check(c[0], c[1])
+	# SEN-C-623 × C-645: the coins capsule under the bar stays clear of the Stop key X at the row's end.
+	var stop_rect: Rect2 = pier.panel._close_button.get_global_rect()
+	var coins_rect: Rect2 = pier.coins.get_global_rect() if pier.coins != null else Rect2()
+	_check(pier.coins != null and pier.panel._close_button.is_visible_in_tree() and not stop_rect.intersects(coins_rect),
+		"SEN-C-623 × C-645: cast, the coins capsule clear of the Stop key (coins %s, Stop %s)" % [coins_rect, stop_rect])
 	await pier.panel.close()
 	await _until(func() -> bool: return not pier.panel.busy, REPLY_S)
 	await process_frame

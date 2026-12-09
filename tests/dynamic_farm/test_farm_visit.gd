@@ -29,6 +29,7 @@ const ClaimApi := preload("res://modules/dynamic_farm/map/claim_api.gd")
 const FakeServer := preload("res://modules/dynamic_farm/map/fake_parcel_server.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 const Tasks := preload("res://modules/dynamic_farm/parcel_tasks.gd")
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
@@ -161,6 +162,7 @@ func _scene() -> void:
 	var view := view_of(raw.block_id, raw.dataset_version, farm)
 	var net: Node = root.get_node("Net")
 	net.client.token = ""
+	ParcelCoins.forget()
 	var scene: Node = (load(SCENE_PATH) as PackedScene).instantiate()
 	# SEN-C-598: the visitor's own save (a first visit's, Build Cottage current) for their phone button, as the map hands it.
 	var own := ParcelFarm.normalize(ParcelFarm.empty_state().merged({"welcomed_at": now, "bag": {"blueprint_cottage": 1}}, true))
@@ -183,7 +185,19 @@ func _scene() -> void:
 	_check(farming.energy_chip.get_parent() != scene._header and not farming.energy_chip.is_visible_in_tree()
 		and farming.task_button.get_parent() != scene._header and not farming.task_button.is_visible_in_tree(),
 		"no Energy or task button in the top bar")
-	_check(not scene._coins_capsule.visible, "no coins")
+	_check(not scene._coins_capsule.visible, "no coins before the visitor's own save was read (the owner's are never shown)")
+	# SEN-C-623 (design SEN-C-622 图 4, owner SEN-Q-971): the visitor's own coins, from their own save's last reply, in the
+	# farm's coins slot (the top bar's last key, right edge 8 from the screen's); they follow the next reply.
+	ParcelCoins.publish(345, ParcelCoins.current_user(), "p-visitor-own", 7)
+	await process_frame
+	await process_frame
+	var slot: Rect2 = scene._coins_capsule.get_global_rect()
+	var screen_w: float = scene.get_viewport().get_visible_rect().size.x
+	_check(scene._coins_capsule.visible and scene._coins.text == "345" and scene._coins_capsule.get_parent() == scene._header
+		and scene._coins_capsule.get_index() == scene._header.get_child_count() - 1 and is_equal_approx(slot.end.x, screen_w - 8.0),
+		"visiting, the farm's coins slot shows the visitor's own coins (%s at %s)" % [scene._coins.text, slot])
+	ParcelCoins.publish(300, ParcelCoins.current_user(), "p-visitor-own", 8)
+	_check(await _wait_for(func(): return scene._coins.text == "300", 3.0), "… and follows their own save's next reply")
 	_check(scene._door == null, "no cottage door")
 	# SEN-C-598 (D-1630 frame 6): the visitor's own phone button, at the farm's place, on their own save.
 	var phone_key: Control = scene.phone_key
@@ -193,6 +207,10 @@ func _scene() -> void:
 			screen_size.y - PhoneKey.FARM_BOTTOM - UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN)),
 		"the visitor's own phone button, at the farm's place")
 	_check(phone_key.block_id == "p-visitor-home" and phone_key.farm == own and phone_key.button.badge, "on the visitor's own save, its dot")
+	# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+	_check(phone_key != null and phone_key.button.is_visible_in_tree() and scene._coins_capsule.is_visible_in_tree()
+		and not phone_key.button.get_global_rect().intersects(slot), "the coins and the phone button both show, apart (coins %s, phone %s)"
+		% [slot, phone_key.button.get_global_rect() if phone_key != null else Rect2()])
 	phone_key.open_phone()
 	await create_timer(0.3).timeout
 	_check(phone_key.phone_open() and phone_key.phone.tasks == Tasks.rows(own, phone_key.server_now())

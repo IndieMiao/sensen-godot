@@ -7,6 +7,7 @@ extends RefCounted
 ## The server answers for the player's own parcel; a reply about another parcel is refused,
 ## so the scene never shows one parcel's farm on another.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 
 var client: ApiClient
 var block_id: String
@@ -80,4 +81,5 @@ func _result(r: ApiClient.Response, entering: bool, user := "") -> Dictionary:
 			out.gift = {}
 			for id in r.json.gift:
 				if id is String and ParcelFarm.whole_in(r.json.gift[id], 1, 999): out.gift[id] = int(r.json.gift[id])
-	return out
+	# SEN-C-623: the reply's coins for every coins capsule up (parcel_coins.gd), for the account it was asked for.
+	return ParcelCoins.seen(out, block_id, user)
