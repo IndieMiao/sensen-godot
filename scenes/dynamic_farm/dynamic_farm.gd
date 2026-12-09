@@ -138,8 +138,10 @@ const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actio
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## The grip's tools (GatherGrip's Hand/Grip children), all put away together when a clip ends.
 const GRIP_TOOLS := ["Axe", "Pickaxe", "Hoe"]
-## C-608 (SEN-C-594): labour verbs played with the hoe in the grip (C-607's Hoe); Flatten reaches labour() as `till`.
-const HOE_LABOURS := ["till"]
+## C-635: a two-handed stroke for the parcel only. Flatten reaches labour() as `till`.
+const HOE_ACTIONS = preload("res://assets/dynamic_farm/gathering/hoe_actions.tres")
+const HOE_LIBRARY := &"hoe"
+const HOE_CLIP := "hoe/till"
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -1403,8 +1405,8 @@ func approach(cells: Array, stands := {}) -> String:
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
-## C-151: Fill and Water play the pail's own actions with the pail in hand (PAIL_MOTIONS).
-func labour(verb: String, cells: Array, seconds: float) -> void:
+## Fill and Water use the pail actions; Till and Flatten use the hoe unless this is a bare-handed gather fallback.
+func labour(verb: String, cells: Array, seconds: float, with_hoe := true) -> void:
 	_face_cells(cells)
 	_labour_left = seconds
 	if PAIL_MOTIONS.has(verb) and _take_pail():
@@ -1414,7 +1416,13 @@ func labour(verb: String, cells: Array, seconds: float) -> void:
 		return
 	_put_pail_away()
 	_put_tools_away()
-	if HOE_LABOURS.has(verb): _show_tool("Hoe")
+	if verb == "till" and with_hoe and _take_grip() != null:
+		var player := _rig.get_node("AnimationPlayer") as AnimationPlayer
+		if not player.has_animation_library(HOE_LIBRARY): player.add_animation_library(HOE_LIBRARY, HOE_ACTIONS)
+		_play(HOE_CLIP)
+		# If the pail is shrinking, its final callback hands over the grip instead.
+		if _pail == null or not _pail.visible: _show_tool("Hoe")
+		return
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1476,7 +1484,8 @@ func _show_pail(shown: bool, at_once := false) -> void:
 	if not shown:
 		_pail_tween.tween_callback(func():
 			_pail.visible = false
-			grip.scale = Vector3.ONE)
+			grip.scale = Vector3.ONE
+			if _clip == HOE_CLIP and _labour_left > 0.0: _show_tool("Hoe"))
 
 ## C-606: a Fill's or a Water's reply is in: the pail stays in hand while it holds water (`kept`), else it is put away,
 ## now or, while its action still plays, as the action ends.
@@ -1500,8 +1509,7 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
 		var seconds := GatherFx.cycle_s(kind)
-		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
-		_put_tools_away()   # C-608: a rock's fallback is the till clip, but not with the hoe
+		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds, false)
 		return seconds
 	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
 	_put_pail_away()

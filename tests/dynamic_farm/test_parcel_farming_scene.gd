@@ -654,7 +654,7 @@ func _first_visit() -> void:
 	var cell := _free_cell(data, farming)
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")
 	seen = await _press(farming, cell)
-	_check(_beside([cell]) and seen.clips.has("labour_till") and not seen.early, "till: beside the cell, facing it, the till clip")
+	_check(_beside([cell]) and seen.clips.has("hoe/till") and not seen.early, "till: beside the cell, facing it, the till clip")
 	_check(seen.tools.keys() == ["Hoe"], "C-608: tilling holds the hoe, no other tool (%s)" % [seen.tools])
 	_check(await _tools_away(), "C-608: the till clip done, the hoe is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")

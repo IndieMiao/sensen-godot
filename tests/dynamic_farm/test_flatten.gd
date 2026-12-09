@@ -194,6 +194,45 @@ func _tools_away() -> bool:
 func _card(farming: Node) -> Control:
 	return farming._ui.find_child("FlattenCard", true, false) as Control
 
+## Sample the actual handoff, including a cut during the shrink. Step its own tween so these
+## checks cover the overlap even on a runner that draws less than once every 0.2 seconds.
+func _hoe_handoff(cell: Vector2i) -> void:
+	for interrupted in [false, true]:
+		_check(scene._take_pail(), "C-635: the filled pail can be carried")
+		scene._show_pail(true, true)
+		scene.labour("till", [cell], 1.2)
+		var tween: Tween = scene._pail_tween
+		tween.pause()
+		tween.custom_step(scene.PAIL_SHOW_S * 0.5)
+		_check(scene._pail.visible and _held_tools().is_empty(), "C-635: only the shrinking pail is in hand")
+		if interrupted: scene.cut_labour()
+		tween.custom_step(scene.PAIL_SHOW_S)
+		_check(not scene._pail.visible and _held_tools() == ([] if interrupted else ["Hoe"]),
+			"C-635: pail hidden before hoe appears; cutting the stroke cancels the handoff")
+		if not interrupted:
+			_hoe_pose()
+			scene.cut_labour()
+
+## Rig space (+Z is forward): use the existing model's cutting edge and both palm centres.
+## A held tool alone used to pass even with the old bare-handed scrape beside the ankle.
+func _hoe_pose() -> void:
+	var player: AnimationPlayer = scene._rig.get_node("AnimationPlayer")
+	var bones: Skeleton3D = scene._rig.skeleton
+	var grip: Node3D = scene._grip.get_node("Hand/Grip")
+	var was_active: bool = player.playback_active
+	player.playback_active = true   # RigActivity puts the off-screen (headless) rig to sleep.
+	for t in [0.48, 0.62, 0.80, 1.0]:
+		player.seek(t, true)
+		var handle := bones.get_bone_global_pose(bones.find_bone("Wrist_R")) * grip.transform
+		var lead := handle.affine_inverse() * (bones.get_bone_global_pose(bones.find_bone("Wrist_L")) * Vector3(-0.09, 0.006, 0.014))
+		_check(Vector2(lead.x, lead.z).length() < 0.035 and lead.y > 0.10 and lead.y < 0.30,
+			"C-635: forward hand stays on the shaft above the rear grip at %.2fs (%s)" % [t, lead])
+		var edge := handle * Vector3(0, 0.42, 0.212)
+		if t == 0.48: _check(edge.y > 1.25, "C-635: blade raised above shoulders")
+		if t == 0.80: _check(absf(edge.x) < 0.16 and edge.z > 0.55 and edge.y <= 0.01,
+			"C-635: blade enters the ground ahead, not beside the boots (%s)" % edge)
+	player.playback_active = was_active
+
 ## A seeded save: a cottage, three free cells tilled, a dry carrot on the second and a ripe one on the third.
 func _seed_save() -> void:
 	var data := Data.decode(raw)
@@ -244,6 +283,7 @@ func _scene() -> void:
 	_check(cells.size() == 3, "three free cells to till")
 	if cells.size() < 3: return
 	var farming := await _open()
+	_hoe_handoff(cells[0])
 	# Obstacles over a chosen cell would hide the soil's own key: those cells are left out of the checks.
 	for at: Vector2i in cells: _check(not farming.obstacle_cells().has(at), "cell %s is clear of the yard's obstacles" % [at])
 	var empty := cells[0]
