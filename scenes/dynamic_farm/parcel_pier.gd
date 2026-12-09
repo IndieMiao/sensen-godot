@@ -1590,8 +1590,10 @@ func leave() -> void:
 func keys_reach_world() -> bool:
 	return keys_reach_pier() and not _opening and not (is_instance_valid(view) and panel.visible)
 
-## C-604: ... the fishing panel's thumb button (Space / E) and the chat (Enter): in front, no layer of the room's open.
+## C-604: ... the fishing panel's thumb button (Space / E) and the chat (Enter): in front, no layer of the room's open,
+## no phone over the pier (SEN-C-643: its scrim stops a finger, so it stops the keys too).
 func keys_reach_pier() -> bool:
+	if phone_key != null and phone_key.phone_open(): return false
 	return not _suspended and not _leaving and not (safety != null and bool(safety.call(&"is_open")))
 
 ## Android Back: fishing stops first; otherwise back to the map.
