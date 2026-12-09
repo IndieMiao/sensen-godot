@@ -225,7 +225,11 @@ static func sync_ime(f: LineEdit) -> void:
 ## the WindowInsetsAnimationCompat callback Godot.onInitRenderView sets once on the activity's decor view (onProgress,
 ## start/end bottoms less the decor's bottom padding); nothing else in the engine sets it on Android 11+. A process where
 ## it stays 0 with the keyboard up therefore either has no IME animation dispatched to that decor view, or that callback
-## is no longer the decor view's. The first fallback read logs `CHAT_IME_DIAG` (ime_report) to tell which on a device.
+## is no longer the decor view's. The first keyboard of a run logs `CHAT_IME_DIAG` (ime_report) to tell which on a device.
+## Found so far (V-2097, emulator): a run that signed in reads 0 every time, even after signing out and in again; a run
+## started already signed in never does. The system did run the keyboard's insets animation for the window in the
+## failing run (FrameTracker `CUJ=IME_INSETS_SHOW_ANIMATION`), so the animation exists but Godot's callback did not
+## take it; the first probe could not read the decor's callback (`callback=?`). The fallback covers both cases.
 const IME_READ_MS := 200
 ## Tests: () -> int, in place of the window's inset.
 static var ime_inset := Callable()
@@ -241,6 +245,9 @@ static func keyboard_px() -> int:
 	elif DisplayServer.has_feature(DisplayServer.FEATURE_VIRTUAL_KEYBOARD): px = DisplayServer.virtual_keyboard_get_height()
 	if px > 0:
 		_ime_px = 0   # Godot has it again: no old window figure kept for when it reads 0 next
+		if not _ime_reported and not godot_px.is_valid() and Engine.has_singleton("AndroidRuntime"):
+			_ime_reported = true   # the healthy run's line, to set beside a failing run's (V-2097, V-2086's note)
+			print("CHAT_IME_DIAG godot=%d %s" % [px, ime_report()])
 		return px
 	if not ime_inset.is_valid() and not Engine.has_singleton("AndroidRuntime"): return 0
 	var now := Time.get_ticks_msec()
@@ -252,17 +259,20 @@ static func keyboard_px() -> int:
 		if _ime_px != was: print("CHAT_IME godot=0 window=%d" % _ime_px)
 		if _ime_px > 0 and not _ime_reported and not ime_inset.is_valid():
 			_ime_reported = true
-			print("CHAT_IME_DIAG " + ime_report())
+			print("CHAT_IME_DIAG godot=0 " + ime_report())
 	return _ime_px
 
 ## A field took or lost the focus: the next read is a fresh one.
 static func forget_ime() -> void:
 	_ime_read_ms = -100000
 
-## SEN-C-582: for logcat, once a run (the first time the window has a keyboard Godot does not): the decor view's
-## WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's ProxyCallback holds
-## Godot's `Godot$onInitRenderView$2`), the activity and decor view, and the decor's bottom padding. Godot's callback
-## there: the system sent no animation; another or none: Godot's was replaced. A field that cannot be read shows `?`.
+## SEN-C-582: for logcat, once a run — the first time a keyboard is up, whether Godot has its height (`godot=<px>`, a
+## healthy run) or only the window does (`godot=0`): the activity and decor view, the decor's bottom padding, and the
+## decor view's WindowInsetsAnimation callback (View.mListenerInfo.mWindowInsetsAnimationCallback; AndroidX's
+## ProxyCallback holds Godot's `Godot$onInitRenderView$2`). Each step that gives nothing says which (V-2086's note on
+## V-2097's `callback=?`): `view=?<last class>` (the View class not reached), `field=?mListenerInfo` (the field not
+## given, e.g. hidden-API refused), `callback=none(no-info)` (no listeners were ever set on the decor view),
+## `callback=none` (listeners, but no insets-animation callback), `field=?mWindowInsetsAnimationCallback`.
 static func ime_report() -> String:
 	if not Engine.has_singleton("AndroidRuntime"): return "no-android"
 	var activity = Engine.get_singleton("AndroidRuntime").getActivity()
@@ -271,22 +281,27 @@ static func ime_report() -> String:
 	if decor == null: return "no-decor"
 	var out := "activity=%s decor=%s pad=%s" % [str(activity.hashCode()), str(decor.hashCode()), str(decor.getPaddingBottom())]
 	var view = decor.getClass()
-	while view != null and str(view.getName()) != "android.view.View": view = view.getSuperclass()
-	var info = _field_of(view, "mListenerInfo", decor)
-	if info == null: return out + " callback=?"
-	var cb = _field_of(info.getClass(), "mWindowInsetsAnimationCallback", info)
+	var seen := "none"
+	while view != null and str(view.getName()) != "android.view.View":
+		seen = str(view.getName())
+		view = view.getSuperclass()
+	if view == null: return out + " view=?" + seen
+	var f = view.getDeclaredField("mListenerInfo")
+	if f == null: return out + " field=?mListenerInfo"
+	f.setAccessible(true)
+	var info = f.get(decor)
+	if info == null: return out + " callback=none(no-info)"
+	var g = info.getClass().getDeclaredField("mWindowInsetsAnimationCallback")
+	if g == null: return out + " field=?mWindowInsetsAnimationCallback"
+	g.setAccessible(true)
+	var cb = g.get(info)
 	if cb == null: return out + " callback=none"
 	out += " callback=" + str(cb.getClass().getName())
-	var inner = _field_of(cb.getClass(), "mCompat", cb)   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
+	var h = cb.getClass().getDeclaredField("mCompat")   # AndroidX WindowInsetsAnimationCompat.Impl30.ProxyCallback
+	if h == null: return out
+	h.setAccessible(true)
+	var inner = h.get(cb)
 	return out + ("/" + str(inner.getClass().getName()) if inner != null else "")
-
-## `of`'s field `field` (declared on `cls`, private too), or null.
-static func _field_of(cls, field: String, of):
-	if cls == null or of == null: return null
-	var f = cls.getDeclaredField(field)
-	if f == null: return null
-	f.setAccessible(true)
-	return f.get(of)
 
 static func _window_ime_inset() -> int:
 	if int(OS.get_version().split(".")[0]) < 11: return 0   # WindowInsets.Type is Android 11 (API 30) on
