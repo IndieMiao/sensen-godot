@@ -684,14 +684,14 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
   }
 
   async function real(over: { guestWrites?: boolean; parcelOnline?: ParcelOnlineConfig | undefined; nameBlocklist?: NameBlocklist;
-    wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore } = {}) {
+    wardrobe?: WardrobeCatalog; debugCoins?: boolean; parcelSafety?: MemorySafetyStore; mutes?: MemoryChatMuteStore; friendsOn?: boolean } = {}) {
     const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: Date.now, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
     const parcels = watched(new MemoryParcelStore(id => store.displayNameOf(id)));
     app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
       regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: Date.now, guestWrites: over.guestWrites,
       parcels: { store: parcels.proxy, rules, reselect: false, ...(over.wardrobe ? { wardrobe: over.wardrobe } : {}), debugCoins: over.debugCoins },
       parcelOnline: 'parcelOnline' in over ? over.parcelOnline : config, nameBlocklist: over.nameBlocklist,
-      parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}) });
+      parcelSafety: over.parcelSafety, ...(over.mutes ? { chat: { mutes: over.mutes } } : {}), parcelFriendsOn: over.friendsOn });
     const port = await listen(app);
     return { port, writes: parcels.writes };
   }
@@ -791,7 +791,8 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
 
   it('房间公共频道（SEN-C-529）：同层收到；举报从服务端记下的频道原文里取（只附两人的话，不收客户端的文字）；禁言马上生效', async () => {
     const safety = new MemorySafetyStore(), mutes = new MemoryChatMuteStore();
-    const { port } = await real({ parcelSafety: safety, mutes });
+    // 房间频道跟好友开关走（SEN-C-654），开关关着的情况见 friends.test.ts
+    const { port } = await real({ parcelSafety: safety, mutes, friendsOn: true });
     const tm = await account('Mallory'), tb = await account('Bob'), tc = await account('Carol');
     for (const t of [tm, tb, tc]) await agree(t);
     const m = await connect(port, tm), b = await connect(port, tb), c = await connect(port, tc);
@@ -809,7 +810,6 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
     expect(said(b).map(e => [e.id, e.msg, e.text])).toEqual([[jm.self, one.msg, 'first line'], [jc.self, carol.msg, 'carol here'], [jm.self, two.msg, 'second line']]);
     const report = (token: string, payload: object) =>
       app!.inject({ method: 'POST', url: SAFETY_PATHS.report, headers: { authorization: `Bearer ${token}` }, payload });
-    // 好友开关默认关（SEN-C-551），但码头开了频道：不当消息这个理由照收（SEN-C-557）
     // Bob 勾了第一句，还塞了 Carol 的一句和一段自己写的文字：只认被举报人和举报人的
     expect((await report(tb, { peer: jm.self, reason: 'offensive_message', messages: [one.msg, carol.msg], text: 'made up' })).json()).toEqual({ ok: true, already: false });
     // Carol 没勾：附 Mallory 最近说的几句，不带第三个人（Bob）的
@@ -838,7 +838,7 @@ describe('动态农场服务里的房间（buildApp，真实账号）', () => {
 
   it('房间公共频道没同意聊天条款（SEN-C-557）：回 TERMS_REQUIRED，同层收不到，举报也取不到这句；同意以后照常发', async () => {
     const safety = new MemorySafetyStore();
-    const { port } = await real({ parcelSafety: safety });
+    const { port } = await real({ parcelSafety: safety, friendsOn: true });
     const tm = await account('Mallory'), tb = await account('Bob');
     await agree(tb);
     const m = await connect(port, tm), b = await connect(port, tb);
