@@ -613,8 +613,9 @@ class TouchPad extends Control:
 					queue_redraw()
 				&"tap":
 					var at: Vector2 = get_global_transform() * o.pos
-					# C-394: a tap on the player's own figure opens the emote ring (walking or seated it does not)
-					if room.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
+					# C-394: a tap on the player's own figure opens the emote ring (walking or seated it does not); C-666: a room
+					# without the ring (the cottage, C-398: no emotes indoors) sends every tap to tap_scene
+					if room.has_method("emote_tap") and room.emote_tap(get_global_transform() * o.start, at, int(o.held)): arb.consume_tap()
 					elif room.tap_scene(at, bool(o.double)): arb.consume_tap()
 				&"pinch": room.p0_zoom(o.factor, get_global_transform_with_canvas() * o.center)
 				&"pinch_end": room.p0_zoom_end()
