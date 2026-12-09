@@ -472,6 +472,25 @@ describe('后台、登出、删号', () => {
     expect(ages.rows.has(cat.player)).toBe(false);
     expect(ages.rows.has(ann.player)).toBe(true);
   });
+
+  it('在另一台设备登录（SEN-C-613 一个账号只留一台设备）：旧设备的会话结束，和登出一样离队、收回语音证', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    await befriend(ann, ben);
+    await social(port, ben.token);
+    await team(ann, [ben]);
+    const ga = await join(ann), gb = await join(ben);
+    expect(gb.status).toBe(200);
+    const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/login', remoteAddress: `198.51.100.${++network % 250}`,
+      payload: { email: 'ben@example.com', password: 'correct horse' } });
+    expect(res.statusCode).toBe(200);
+    const now = { ...ben, token: res.json().token as string };
+    expect((await call(ben, 'GET', VOICE_PATHS.team)).statusCode).toBe(401);
+    expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team).toBeNull();
+    expect(media.deleted).toContain(ga.room);
+    expect(await post(now, VOICE_PATHS.heartbeat, { lease_id: gb.lease_id })).toMatchObject({ status: 409, code: 'VOICE_EXPIRED' });
+    expect((await call(now, 'GET', VOICE_PATHS.team)).json().team).toBeNull();
+  });
 });
 
 /**
