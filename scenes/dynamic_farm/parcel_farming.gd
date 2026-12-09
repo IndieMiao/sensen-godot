@@ -1529,7 +1529,7 @@ func _draw_gathered() -> void:
 	var spent := {}
 	for object: Dictionary in gatherables:
 		if Gather.ready_at(_gather, farm, object.id, now) > 0: spent[object.index] = true
-	if spent == _spent and not _redraw_gathered: return
+	if not _redraw_gathered and _drawn_alike(spent): return
 	var fresh := []
 	var fresh_at := []
 	var pieces := {}   # model -> [transforms, tints]
@@ -1574,6 +1574,16 @@ func _draw_gathered() -> void:
 		batch.material_override = piece.material
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_outer_root.add_child(batch)
+
+## C-659: whether gathered objects `spent` draw as the batches do now (`_spent`): the same but for objects GatherStage is
+## presenting (each drawn by the stage, its instance in the batch hidden meanwhile). A reply settling the one being
+## gathered so does not build the outer layer again in its frame (a phone's debug build: 25–47 ms); it is built once its
+## clip has played (`_redraw_gathered`), as before.
+func _drawn_alike(spent: Dictionary) -> bool:
+	if spent == _spent: return true
+	for i: int in spent: if not _spent.has(i) and not _presenting.has(i): return false
+	for i: int in _spent: if not spent.has(i) and not _presenting.has(i): return false
+	return true
 
 ## The colour an outer object was drawn in while it grew (the autumn trees), for its stump.
 var _spent_tints := {}
