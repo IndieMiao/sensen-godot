@@ -43,6 +43,9 @@ var features := ""     # P0Session.features(), sent as x-p0-features: without sa
 ## The dynamic farm's rooms (C-326 / C-328, `/v1/parcels/online`): its sign-in token, sent as `authorization: Bearer`
 ## in place of the P0 headers. The server closes 4003 UNAUTHENTICATED when the token is no longer good (signed out,
 ## password changed, account deleted): that stops here as SESSION_REPLACED does — a reconnect would only be refused.
+## SEN-C-614: with a bearer, 4001 and 4003 also tell Net (session_lost: the signed-in-on-another-device card, once), and
+## once Net says the sign-in was taken over (its `replaced`, session_replaced) the room is left and start() / release()
+## open nothing until the next sign-in. P0's rooms (no bearer) are as before.
 var bearer := ""
 var outpost := ""
 ## The room kit this client draws there (the outpost's `art`), sent on join (SGODOT-218): the server puts a client that
@@ -123,10 +126,29 @@ static func decode_frame(data: PackedByteArray, for_epoch: int) -> Array:
 static func frame_tick(data: PackedByteArray) -> int:
 	return int(data.decode_u32(2)) if data.size() >= FRAME_HEADER else -1
 
+func _ready() -> void:
+	var net := _net()
+	if net != null and net.has_signal(&"session_replaced"): net.session_replaced.connect(_on_session_replaced)
+
+## SEN-C-614: the Net autoload (null where there is none).
+func _net() -> Node:
+	return get_node_or_null(^"/root/Net") if is_inside_tree() else null
+
+## SEN-C-614: this sign-in was taken over: a dynamic farm room (bearer) is left and opens nothing until the next sign-in.
+func replaced() -> bool:
+	var net := _net()
+	return bearer != "" and net != null and net.get(&"replaced") == true
+
+func _on_session_replaced() -> void:
+	if bearer == "": return
+	_held = false
+	if not _stopped: stop()
+
 ## Opens the socket and joins this outpost at our door position (room metres, x / z).
 func start(outpost_id: String, at: Vector2) -> void:
 	outpost = outpost_id
 	spawn_at = at
+	if replaced(): return   # SEN-C-614
 	_stopped = false
 	_attempt = 0
 	_connect()
@@ -270,12 +292,22 @@ func _process(dt: float) -> void:
 			if not connected and _attempt == 0:   # the handshake failed: a wrong demo key (401) looks like this too
 				push_warning("P0Online: %s refused the connection or is unreachable (a demo server needs the right x-p0-key)" % url)
 			socket = null
-			if code == 4001: failed.emit("SESSION_REPLACED")   # another device took over: no reconnect
-			if code == 4003: failed.emit("UNAUTHENTICATED")    # the dynamic farm's token is no longer good: no reconnect
-			if code == 4001 or code == 4002 or code == 4003:
-				_stopped = true
-				_reset()
-			else: _retry()
+			closed_now(code)
+
+## The socket closed with `code` (tests call it themselves): 4001 / 4002 / 4003 stop it, anything else is tried again.
+func closed_now(code: int) -> void:
+	if code == 4001: failed.emit("SESSION_REPLACED")   # another device took over: no reconnect
+	if code == 4003: failed.emit("UNAUTHENTICATED")    # the dynamic farm's token is no longer good: no reconnect
+	if code == 4001 or code == 4002 or code == 4003:
+		_stopped = true
+		_reset()
+		if bearer != "" and code != 4002: _session_lost("SESSION_REPLACED" if code == 4001 else "UNAUTHENTICATED")
+	else: _retry()
+
+## SEN-C-614: a dynamic farm room closed 4001 / 4003: Net puts up its card (once a sign-in).
+func _session_lost(why: String) -> void:
+	var net := _net()
+	if net != null and net.has_method(&"session_lost"): net.session_lost(why, bearer)
 
 func _tick(dt: float) -> void:
 	var now_ms := _now_ms()

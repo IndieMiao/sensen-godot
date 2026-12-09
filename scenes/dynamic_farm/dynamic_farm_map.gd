@@ -56,6 +56,9 @@ extends Control
 ## first time the map opens on a phone (a new install or an older one updated) the age page (age_gate.gd, P0's AGE
 ## without consent) stands over everything before the sign-in panel; only its yes / no is kept. Back closes its
 ## Born in …? card, else leaves the app as on the sign-in panel.
+## SEN-C-614 (SEN-C-609: one device per account): signed in on another device, Net's card (NetService.session_lost) stands
+## over everything; its OK clears the account and takes the scenes over the map away (AppRouter.pop_to_root): the map
+## then closes the profile, its dialogs, place cards and a trip under way and puts up the sign-in panel, as after Sign out.
 const Api := preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Selection := preload("res://modules/dynamic_farm/map/selection_controller.gd")
 const CameraInput := preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
@@ -292,6 +295,8 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
 	_warm_outfit()
+	var net := get_node_or_null("/root/Net")
+	if net != null and net.has_signal("replaced_confirmed"): net.replaced_confirmed.connect(_on_replaced)
 	# The isolated build must set this BEFORE Net's autoload _ready, not from this scene.
 	if not bool(ProjectSettings.get_setting("sensen/network/online_qa", false)):
 		_set_hint("Use the isolated Dynamic Farm preview build."); return
@@ -975,7 +980,22 @@ func _account_action() -> void:
 ## someone signs in, then the map loads again for that account.
 func _signed_out(notice := "") -> void:
 	_account_changed()
-	if account_gone(): await _gate_map(notice)
+	if account_gone():
+		_drop_over_map()   # SEN-C-614
+		await _gate_map(notice)
+
+## SEN-C-614: OK on Net's signed-in-on-another-device card with the map on top (under a scene, resume() does this).
+func _on_replaced() -> void:
+	if not is_inside_tree() or _gated or _suspended or _leaving or not account_gone(): return
+	_signed_out()
+
+## SEN-C-614: what stands over the map for the signed-in account goes before the sign-in panel: the profile (back from
+## the dressing room it opens again), an open dialog, a trip under way.
+func _drop_over_map() -> void:
+	if is_instance_valid(_profile): _profile.close()
+	for dialog in [_quit_confirm, _confirm, _celebration, _welcome]:
+		if dialog != null: dialog.hide()
+	if _traveling(): _travel.cancel()
 
 ## A package that needs an account has none (signed out, or deleted on the parcel's profile: C-243).
 func account_gone() -> bool:
@@ -1440,7 +1460,7 @@ func _profile_home() -> Dictionary:
 
 func _profile_closed() -> void:
 	_profile = null
-	if _suspended or _leaving: return
+	if _suspended or _leaving or _gated: return   # the sign-in panel shows the keys again once someone signs in
 	_hud.show(); _render()
 
 ## The same save the parcel scene uses: the server, or the device stand-in with the development setting.
