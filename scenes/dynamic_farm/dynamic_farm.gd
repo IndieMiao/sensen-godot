@@ -2174,9 +2174,10 @@ func keys_reach_farm() -> bool:
 	return visits == null or not visits.is_open()
 
 ## C-604: ... and the world (the walk, the main key, the quick bar): no bag, phone or Energy card over it either, as their
-## scrims stop a finger.
+## scrims stop a finger; visiting, the visitor's own phone neither (SEN-C-643).
 func keys_reach_world() -> bool:
 	if not keys_reach_farm(): return false
+	if phone_key != null and phone_key.phone_open(): return false
 	return _farming == null or not (_farming.bag_open() or _farming.phone_open() or _farming.energy_modal != "")
 
 ## C-398: the player's own emote went (the ring's key): Wave plays the rig's clip (the others hop, farm_room.gd's layer).
