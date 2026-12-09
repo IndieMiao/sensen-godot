@@ -4,8 +4,11 @@ extends Control
 ## two-way switch `Friends` / `Requests` (40 high on `surface/sunken`, the chosen one white with `elevation/e1`; each
 ## with its unread capsule — Requests the requests received, Friends the unread messages SEN-C-525 brings), then the
 ## list under it:
-## - Friends: a 64 high row each in the server's order — the face (44; the online dot only when the server says, SEN-C-523),
-##   the name (14 ExtraBold), at the right their unread messages' capsule (C-525). A tap opens the chat with them
+## - Friends: a 64 high row each — the face (44; the online dot only when the server says, SEN-C-523), the name (14
+##   ExtraBold) and under it the latest message either way (SEN-C-582, 1C: 12 Bold `text/muted`, `text/primary` while
+##   unread; one line, cut with …), at the right its time (`type/micro`: `14:02` today, `Yesterday`, else `Dec 3`, as the
+##   report drawer's) over their unread messages' capsule (C-525). The latest chat first; friends never chatted with
+##   after, in the server's order. A tap opens the chat with them
 ##   (chat_page.gd, over this page; C-525 moved `Remove friend` into the chat's `···`, 3G); a friend removed or blocked
 ##   folds away (160). None: `No friends yet`.
 ## - Requests: `Received` (each `Accept` — compact primary — and `Decline`), then `Sent` (a grey `Requested` and
@@ -20,6 +23,7 @@ signal closed
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
+const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
 
 const TITLE := "Friends"
 const TABS := ["Friends", "Requests"]
@@ -50,6 +54,8 @@ var _pressed := {}     # handle → the key pressed ("accept", "decline", "cance
 ## C-525: the chat open over this page (chat_page.gd), and a chat being opened (the terms asked first).
 var chat: Control
 var _opening := false
+## SEN-C-582: the device clock (unix ms) the rows' times are told by; tests set their own.
+var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 
 func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ := 0) -> void:
 	friends = friends_
@@ -135,8 +141,12 @@ func _render() -> void:
 	tabs.call("set_count", 0, friends.messages_unread())
 	var want: Array = []   # [key, make: Callable, signature]
 	if tab == 0:
-		for r in friends.friends:
-			want.append(["f:" + r.handle, _friend_row.bind(r), [r.name, friends.online_of(r.handle), friends.unread_of(r.handle)]])
+		var now := int(now_ms.call())
+		for r in by_latest(friends.friends):
+			var last: Dictionary = friends.last_of(r.handle)
+			var when := ReportDrawer.time_text(int(last.at), now) if not last.is_empty() else ""
+			want.append(["f:" + r.handle, _friend_row.bind(r, when),
+				[r.name, friends.online_of(r.handle), friends.unread_of(r.handle), last.get("id", 0), when]])
 		if want.is_empty() and friends.read: want.append(["e:friends", _empty.bind(NO_FRIENDS), []])
 	else:
 		if not friends.incoming.is_empty(): want.append(["h:received", _group.bind(RECEIVED), []])
@@ -220,13 +230,62 @@ func _framed(content: Control, tappable := false) -> Control:
 	box.add_child(content)
 	return box
 
-func _friend_row(r: Dictionary) -> Control:
+## SEN-C-582: the friends, the latest chat first (by its time, then its id); those never chatted with after, as listed.
+func by_latest(rows: Array) -> Array:
+	var talked: Array = []
+	var others: Array = []
+	for r in rows: (talked if not friends.last_of(str(r.handle)).is_empty() else others).append(r)
+	talked.sort_custom(func(a, b):
+		var x: Dictionary = friends.last_of(str(a.handle))
+		var y: Dictionary = friends.last_of(str(b.handle))
+		return int(x.at) > int(y.at) if int(x.at) != int(y.at) else int(x.id) > int(y.id))
+	return talked + others
+
+func _friend_row(r: Dictionary, when := "") -> Control:
 	var row := _base_row(r)
-	var unread: Control = FriendUi.Count.new(friends.unread_of(str(r.handle)))
-	unread.name = "Unread"
-	row.add_child(unread)
-	var box: Control = _framed(row, true)
 	var handle := str(r.handle)
+	var unread_n: int = friends.unread_of(handle)
+	var last: Dictionary = friends.last_of(handle)
+	if not last.is_empty():
+		# the name over the latest message (1C): both in the middle column, the row's height unchanged
+		var name_l: Label = row.get_node(^"Name")
+		var col := VBoxContainer.new()
+		col.name = "Middle"
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.alignment = BoxContainer.ALIGNMENT_CENTER
+		col.add_theme_constant_override(&"separation", 2)
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.remove_child(name_l)
+		col.add_child(name_l)
+		var said := str(last.text).replace("\n", " ")
+		var line := UiKit.label(said, UiTokens.STYLE_CAPTION_B12)
+		line.name = "Last"
+		# set either way: UiKit.label leaves `text/primary` (the same value as COLOR_TEXT) to the theme's own colour
+		line.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_PRIMARY if unread_n > 0 else UiTokens.COLOR_TEXT_MUTED)
+		line.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		line.clip_text = true
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ChatPage._fit_font(line, said)   # a friend's Chinese words: Nunito with Noto Sans SC behind it (C-525)
+		col.add_child(line)
+		row.add_child(col)
+		row.move_child(col, 1)
+	var side := VBoxContainer.new()
+	side.name = "Side"
+	side.alignment = BoxContainer.ALIGNMENT_CENTER
+	side.add_theme_constant_override(&"separation", 4)
+	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if when != "":
+		var time_l := UiKit.label(when, UiTokens.STYLE_TYPE_MICRO, UiTokens.COLOR_TEXT_MUTED)
+		time_l.name = "Time"
+		time_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		time_l.size_flags_horizontal = Control.SIZE_SHRINK_END
+		side.add_child(time_l)
+	var unread: Control = FriendUi.Count.new(unread_n)
+	unread.name = "Unread"
+	unread.size_flags_horizontal = Control.SIZE_SHRINK_END
+	side.add_child(unread)
+	row.add_child(side)
+	var box: Control = _framed(row, true)
 	box.connect(&"pressed", func(): open_chat(handle))
 	return box
 

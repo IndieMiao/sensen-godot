@@ -1,6 +1,6 @@
 extends SceneTree
 ## C-525 desktop pictures of the private chat (SEN-C-515 D-1388 figure 3: 3A–3H; figure 5: 5A, 5B, 5D; 1C's unread and
-## online dot), on a scripted friends service: the server's lists, history and answers handed in, the social connection
+## online dot; SEN-C-582: each row's latest message and time, the `···` scrim, the one-line toasts), on a scripted friends service: the server's lists, history and answers handed in, the social connection
 ## a stand-in that never opens a socket. Not device evidence (the card's emulator item is): no keyboard on the desktop,
 ## so 3B is drawn as the page stands with the keyboard 300 high (its keyboard hook).
 ##   godot --path <project> --resolution 720x1560 --rendering-driver opengl3 --script res://tools/dev/dynamic_farm/chat_shots.gd -- <empty out dir>
@@ -37,9 +37,12 @@ func _initialize() -> void:
 func _request(method: String, path: String, _body) -> Dictionary:
 	if path == "/parcels/friends":
 		return {"ok": true, "json": {"ok": true, "max_friends": 100, "incoming": [{"handle": "eeee5555eeee5555", "name": "Leo", "at": 1}], "outgoing": [],
-			"friends": [{"handle": MIA, "name": "Mia", "since": 1, "online": true, "unread": 2},
-				{"handle": "bbbb2222bbbb2222", "name": "Sunflower_Fisher_2026", "since": 2, "online": false, "unread": 0},
-				{"handle": "cccc3333cccc3333", "name": "Ana", "since": 3, "online": false, "unread": 0},
+			"friends": [{"handle": MIA, "name": "Mia", "since": 1, "online": true, "unread": 2,
+					"last": {"id": 4, "mine": false, "text": "See you at the pier!", "at": _now() - 50000}},
+				{"handle": "bbbb2222bbbb2222", "name": "Sunflower_Fisher_2026", "since": 2, "online": false, "unread": 0,
+					"last": {"id": 3, "mine": true, "text": "Thanks for the tomatoes", "at": _now() - 86400000}},
+				{"handle": "cccc3333cccc3333", "name": "Ana", "since": 3, "online": false, "unread": 0,
+					"last": {"id": 2, "mine": false, "text": "night!", "at": _now() - 6 * 86400000}},
 				{"handle": "dddd4444dddd4444", "name": "Kai", "since": 4, "online": false}]}}
 	if path.begins_with("/parcels/dms?"): return {"ok": true, "json": {"ok": true, "messages": history, "more": false, "last_read": 0}}
 	return {"ok": method == "POST", "json": {"ok": true}}
