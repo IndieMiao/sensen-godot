@@ -44,7 +44,7 @@ import { DEFAULT_FARM_ROOM, ONLINE_PATH as PARCEL_ONLINE_PATH, registerParcelOnl
 import { MemoryFriendStore, ParcelFriends, registerParcelFriends, type FriendLimits, type FriendStore } from '../parcels/friends.js';
 import { MemorySafetyStore, ParcelSafety, REPORT_REASONS, registerParcelSafety, type SafetyStore } from '../parcels/safety.js';
 import { ChatFilter, defaultChatBlocklist, type ChatFilterConfig } from '../parcels/chat_filter.js';
-import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
+import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, MuteWatch, type AutoMuteConfig, type ChatLimits, type ChatMuteStore } from '../parcels/chat_safety.js';
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
@@ -124,9 +124,10 @@ export interface AppDeps {
   /**
    * Chat safety (C-521), for private messages and the room channel: the chat blocklist (absent uses server/data/chat_blocklist.txt),
    * mutes (PgChatMuteStore on the server; absent, an in-memory store), and overrides of CHAT_DEFAULTS. Set up with the rooms.
+   * watchMs: how often the connected players' mutes are read again (SEN-C-581 MuteWatch; default MUTE_WATCH_MS).
    */
   chat?: { blocklist?: NameBlocklist; mutes?: ChatMuteStore; filter?: Partial<ChatFilterConfig>; limits?: Partial<ChatLimits>;
-    autoMute?: Partial<AutoMuteConfig> };
+    autoMute?: Partial<AutoMuteConfig>; watchMs?: number };
   /**
    * Farm visits (C-390): each player's "allow visits" setting, PgVisitStore on the server. Visits need the parcels and the
    * rooms (parcelOnline); absent with both set, an in-memory store keeps the settings for this process only.
@@ -545,6 +546,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       ...(chatTerms ? { terms: chatTerms } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
+    // SEN-C-581: a mute placed or lifted mid-session reaches the connected clients (the room channel's pill, the chat's field)
+    const hub = parcelOnline.hub;
+    const muteWatch = new MuteWatch(parcelChat.mutes, deps.now, () => [...hub.chatPlayers(), ...(social?.players() ?? [])],
+      (player, until) => { hub.chatMute(player, until); social?.tell(player, { t: 'chat_mute', until }); }, line => app.log.warn(line),
+      deps.chat?.watchMs);
+    parcelSafety.muted = (player, until) => muteWatch.muted(player, until);
+    app.addHook('onClose', async () => muteWatch.close());
     registerParcelSafety(app, parcelSafety, accountAuth);
     if (parcelFriends) registerParcelFriends(app, parcelFriends, accountAuth);
     if (parcelVisits) registerParcelVisits(app, parcelVisits, { account: accountAuth, player: auth });

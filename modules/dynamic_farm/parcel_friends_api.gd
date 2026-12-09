@@ -14,10 +14,13 @@ extends RefCounted
 ## C-561: with the server's friends switch off (SEN-C-551, PARCEL_FRIENDS unset) none of these routes exist and every
 ## call comes back 404 without the friends' `code`: list() then returns OFF and an action fails with the code "OFF".
 ## (The list itself never answers 404; an action's own 404s carry NOT_FOUND / NOT_IN_ROOM.)
+## SEN-C-581: list() returns UNAUTHENTICATED when the server answers 401 (the sign-in token is no longer good).
 
 const BASE := "/parcels/friends"
 ## list()'s answer when the server has no friends (its switch is off).
 const OFF := "off"
+## list()'s answer when the token is no longer good (401).
+const UNAUTHENTICATED := "unauthenticated"
 
 var client: ApiClient
 ## Tests: (method, path, body) -> {ok: bool (a 2xx), json: Dictionary, status?: int}; set, it replaces the client.
@@ -29,6 +32,7 @@ func _init(p_client: ApiClient = null) -> void:
 func list() -> Variant:
 	var r := await _call("GET", BASE, null)
 	if int(r.get("status", 0)) == 404: return OFF
+	if int(r.get("status", 0)) == 401: return UNAUTHENTICATED
 	return read_list(r.json) if r.ok else null
 
 func send_request(peer: int) -> Dictionary:

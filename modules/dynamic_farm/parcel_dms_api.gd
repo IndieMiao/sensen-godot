@@ -2,8 +2,9 @@ extends RefCounted
 ## C-525: private messages over HTTP (the server's src/parcels/social.ts, SEN-C-523; docs/plans/C-523.md). Sending goes
 ## over the social connection (ParcelSocialLink); the history, the read mark, a report and a block come here. A friend
 ## is named by the one-way handle. Over the signed-in ApiClient whose base ends in /v1.
-##   history(handle, before = 0) → {messages: [{id, mine, text, at}] oldest first, more, last_read}, {gone: true} when
-##                                 they are not a friend (404), null when unread
+##   history(handle, before = 0) → {messages: [{id, mine, text, at, nonce?}] oldest first, more, last_read}, {gone: true}
+##                                 when they are not a friend (404), null when unread; `nonce`: one of the player's own
+##                                 sent with one (SEN-C-581: the chat knows a message it saw no answer for went)
 ##   read(handle, id)            → true when the server moved the read mark
 ##   report(handle, reason, messages = []) → "sent" | "already" | "limit" | "gone" (not a friend) | "failed"
 ##   block(handle)               → "blocked" | "gone" (not a friend) | "failed"
@@ -26,7 +27,9 @@ func history(handle: String, before := 0) -> Variant:
 	var out: Array = []
 	for m in r.json.messages:
 		if not (m is Dictionary) or not _id(m.get("id")) or not (m.get("text") is String): continue
-		out.append({"id": int(m.id), "mine": m.get("mine") == true, "text": str(m.text), "at": int(m.at) if _number(m.get("at")) else 0})
+		var row := {"id": int(m.id), "mine": m.get("mine") == true, "text": str(m.text), "at": int(m.at) if _number(m.get("at")) else 0}
+		if row.mine and m.get("nonce") is String and str(m.nonce) != "": row["nonce"] = str(m.nonce)
+		out.append(row)
 	return {"messages": out, "more": r.json.get("more") == true,
 		"last_read": int(r.json.last_read) if _number(r.json.get("last_read")) else 0}
 

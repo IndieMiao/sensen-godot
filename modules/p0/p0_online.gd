@@ -21,6 +21,8 @@ signal emoted(id: int, kind: String)     # C-394: another player in this room se
 ## own too) and the answer to one of ours (`{t:"say_result", nonce?, ok, msg?, code?, until?, retry_after?}`).
 signal said(line: Dictionary)
 signal say_answered(answer: Dictionary)
+## SEN-C-581: this player was muted or let off mid-session in an open channel (`{t:"chat_mute", until}`; until ms, 0: off).
+signal chat_muted(until: int)
 
 const PROTOCOL := 1
 const SEND_S := 0.1
@@ -355,6 +357,9 @@ func _message(text: String) -> void:
 			said.emit(m)
 		"say_result":
 			say_answered.emit(m)
+		"chat_mute":
+			var until = m.get("until")
+			chat_muted.emit(int(until) if (until is int or until is float) and float(until) > 0 else 0)
 		"fishing":
 			if int(m.get("epoch", -1)) != epoch: return
 			var states: Array = m.get("members", []) if m.get("members", []) is Array else []

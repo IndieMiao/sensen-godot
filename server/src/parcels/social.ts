@@ -15,7 +15,9 @@
  * 私聊：只在好友之间。社交连接上发 `{t:'dm', to: handle, text, nonce}`，服务端依次查：是好友、同意过当前版本的聊天条款（C-526，
  * 没同意回 `code: 'TERMS_REQUIRED', version`，消息不存不发）、ChatGuard（禁言、长短、重复、限流、过滤，C-521）、写库（在好友锁里再核对一次是好友，删好友、屏蔽和发消息不会交错）；回 `{t:'dm_result', nonce, ok, id, at, text}`
  * 或 `{t:'dm_result', nonce, ok: false, code, until? | retry_after?}`。对方连着就推 `{t:'dm', from: handle, id, text, at}`，没连着
- * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果。
+ * 只记在库里。同一个 nonce 重发不会重复写，回第一次的结果；首发还没答完时到的重发（首发卡住、客户端 10 秒后标没发出、玩家点了重发）
+ * 等首发答完再按 nonce 查到它，不会走到 ChatGuard 的重复规则回 TOO_FAST（SEN-C-581，取证 V-2035 第 2 条）。历史里自己的消息带
+ * 发送时的 nonce，客户端据此认出重连前没收到回执的那条已经发出去了。
  * 未读按会话记“读到哪一条”（parcel_dm_reads.last_read_id）。社交连接一连上就发 `{t:'unread', dms: {handle: n}, requests: n}`；
  * 之后每来一条消息推那条 dm，收到的申请数变了推 `{t:'requests', count}`。离线只记未读，不做手机系统推送（C-513 第 4 题）。
  * 删好友、屏蔽之后会话对两人都隐藏（hidden_before_id），不能再发；行留到保留期到了再删，供运维查后来的举报。
@@ -82,7 +84,7 @@ export const SOCIAL_DEFAULTS = {
   report_context: 5,
 };
 
-export interface DmRow { id: number; from_id: string; to_id: string; body: string; created_at: number }
+export interface DmRow { id: number; from_id: string; to_id: string; body: string; created_at: number; nonce?: string | null }
 export type SendOutcome = { kind: 'sent' | 'dup'; row: DmRow } | { kind: 'not_friends' };
 
 /** 私聊、读到哪一条和最后在线时间的存储。 */
@@ -126,7 +128,7 @@ export class MemorySocialStore implements SocialStore {
   constructor(private isFriend: (a: string, b: string) => Promise<boolean>) {}
 
   private mark(player: string, peer: string) { return this.reads.get(`${player}>${peer}`) ?? { last_read_id: 0, hidden_before_id: 0 }; }
-  private plain(r: DmRow): DmRow { return { id: r.id, from_id: r.from_id, to_id: r.to_id, body: r.body, created_at: r.created_at }; }
+  private plain(r: DmRow): DmRow { return { id: r.id, from_id: r.from_id, to_id: r.to_id, body: r.body, created_at: r.created_at, nonce: r.nonce ?? null }; }
 
   async byNonce(from: string, nonce: string) {
     const r = this.dms.find(d => d.from_id === from && d.nonce === nonce);
@@ -205,7 +207,7 @@ export class MemorySocialStore implements SocialStore {
 }
 
 const dmRow = (row: Record<string, unknown>): DmRow => ({ id: Number(row.id), from_id: row.from_id as string, to_id: row.to_id as string,
-  body: row.body as string, created_at: Number(row.created_at) });
+  body: row.body as string, created_at: Number(row.created_at), nonce: (row.nonce ?? null) as string | null });
 /** 两人之间的消息（任一方向）。 */
 const PAIR = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
 /** $1 看 $2 的会话时隐藏位置之前的不算。 */
@@ -366,6 +368,8 @@ export class ParcelSocial implements SocialNotifier {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private pending = 0;
   private closed = false;
+  /** 玩家|nonce → 这个 nonce 正在处理的那一次：同一个 nonce 的重发排在它后面（SEN-C-581）。 */
+  private sending = new Map<string, Promise<void>>();
   private wss = new WebSocketServer({ noServer: true, maxPayload: SOCIAL_DEFAULTS.payload, perMessageDeflate: false });
   private timer: ReturnType<typeof setInterval>;
   private rooms?: OutpostRooms;
@@ -391,6 +395,9 @@ export class ParcelSocial implements SocialNotifier {
   }
 
   online(player: string): boolean { return this.conns.has(player); }
+
+  /** 连着社交连接的人（SEN-C-581 MuteWatch 查他们的禁言）。 */
+  players(): string[] { return [...this.conns.keys()]; }
 
   /** 好友看到的 player 的在线状态（不含最后在线时间）。 */
   presenceOf(player: string): FriendPresence {
@@ -507,8 +514,18 @@ export class ParcelSocial implements SocialNotifier {
     // 别的类型（以后的客户端加的）不认，也不断开
   }
 
-  /** 发一条私聊（见文件头）。 */
-  private async dm(c: SocialConn, b: Record<string, unknown>): Promise<void> {
+  /** 发一条私聊（见文件头）：同一个 nonce 的一次答完才处理下一次。 */
+  private dm(c: SocialConn, b: Record<string, unknown>): Promise<void> {
+    if (typeof b.nonce !== 'string' || !NONCE_RE.test(b.nonce)) return this.dmOnce(c, b);
+    const key = `${c.player}|${b.nonce}`;
+    const run = (this.sending.get(key) ?? Promise.resolve()).then(() => this.dmOnce(c, b))
+      .catch(e => this.deps.log?.(`social dm failed: ${(e as Error).message}`));
+    this.sending.set(key, run);
+    void run.finally(() => { if (this.sending.get(key) === run) this.sending.delete(key); });
+    return run;
+  }
+
+  private async dmOnce(c: SocialConn, b: Record<string, unknown>): Promise<void> {
     const nonce = typeof b.nonce === 'string' && NONCE_RE.test(b.nonce) ? b.nonce : null;
     const answer = (r: object) => this.send(c, { t: 'dm_result', nonce, ...r });
     if ((b.nonce !== undefined && nonce === null) || typeof b.to !== 'string' || !HANDLE_RE.test(b.to)) return answer({ ok: false, code: 'SCHEMA' });
@@ -659,7 +676,8 @@ export class ParcelSocial implements SocialNotifier {
     if (!peer) return refuse('NOT_FOUND', 404);
     const limit = SOCIAL_DEFAULTS.page;
     const [rows, read] = await Promise.all([this.deps.store.page(player, peer, before, limit + 1), this.deps.store.lastRead(player, peer)]);
-    return { ok: true, messages: rows.slice(0, limit).reverse().map(r => ({ id: r.id, mine: r.from_id === player, text: r.body, at: r.created_at })),
+    return { ok: true, messages: rows.slice(0, limit).reverse().map(r => ({ id: r.id, mine: r.from_id === player, text: r.body, at: r.created_at,
+      ...(r.from_id === player && r.nonce ? { nonce: r.nonce } : {}) })),
       more: rows.length > limit, last_read: read };
   }
 

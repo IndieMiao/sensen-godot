@@ -39,6 +39,15 @@ extends Node
 ## `unread`, the connection's `unread`), one more for each message that comes while its chat is not the one being
 ## read (`viewing`, set by the chat page); the chat page marks them read. Private messages, the Terms of Service gate
 ## (one a sign-in, chat_terms()) and the chat's HTTP (ParcelDmsApi) are handed out from here.
+## SEN-C-581 (C-525's follow-ups):
+## - The social connection refused at its handshake (`refused`: a token no longer good gets HTTP 401 there, the friends
+##   switch turned off gets 404) reads the list at once: 401 (UNAUTHENTICATED) stops the connection as its 4003 does and
+##   the poll with it, till the next resume or sign-in; 404 turns the friends off (C-561), which closes an open chat in
+##   a second or two rather than at the next poll (the switch only changes with a server restart, which drops the
+##   connection first).
+## - This sign-in's chat mute (muted_until, as the chats keep theirs: device unix ms, -1 with no end, 0 not muted), shared
+##   by the chat page and the room's chat bar: either one told it (a MUTED answer, a room's join, the server's
+##   `chat_mute` push on either connection) says `muted`, so the other locks or unlocks at once.
 ## SEN-C-582 (D-1388 1C): each friend's latest message (`last_dm`, either way) for the Friends row's second line and time:
 ## the list's `last` (the server's, hidden messages left out), then each message that comes or that the server takes.
 
@@ -47,6 +56,8 @@ signal changed
 signal dm_received(m: Dictionary)
 ## C-525: the server's answer to a message sent ({nonce, ok, id?, at?, text?, code?, until?, retry_after?}).
 signal dm_answered(m: Dictionary)
+## SEN-C-581: this sign-in's chat mute changed (muted_until's value).
+signal muted(until: int)
 
 const NODE_NAME := "Friends"
 const Api := preload("res://modules/dynamic_farm/parcel_friends_api.gd")
@@ -58,6 +69,9 @@ const POLL_SECONDS := 60.0
 const RESUME_GAP_MS := 5000
 ## C-561: between one line of a read and the next, after the first is done (its exit, `motion/duration/quick` 160).
 const LINE_GAP_MS := 200
+## SEN-C-581: a social connection refused at its handshake reads the list, not more often than this (offline it keeps
+## being refused, every 30 s at most).
+const REFUSED_READ_MS := 10000
 
 const SENT := "Friend request sent"
 const WANTS := "%s wants to be friends"
@@ -98,6 +112,8 @@ var presence := {}
 var dm_unread := {}
 ## C-525: the friend whose chat is open on top (the chat page sets it while it shows); "" none.
 var viewing := ""
+## SEN-C-581: this sign-in's chat mute as last told (device unix ms; -1 with no end given; 0 not muted).
+var muted_until := 0
 ## SEN-C-582: a friend's latest message, either way: handle → {id, mine, text, at (unix ms)}; never chatted: not there.
 var last_dm := {}
 ## Tests: a scripted ParcelDmsApi and a ParcelChatTerms of their own; null builds them for this sign-in.
@@ -123,6 +139,7 @@ var _resume_read := false  # came back to the front: read on the next frame
 var _next_read_ms := 0     # the poll: the next read is due at this clock time (0: the first frame reads)
 var _lines: Array = []     # [text, severity]: one read's lines waiting their turn (C-561)
 var _line_due_ms := 0      # the clock time the line showing now is done
+var _refused_ms := -REFUSED_READ_MS   # the clock time a refusal last read the list
 
 ## The one service, created under the Net autoload on first use (null without Net).
 static func service() -> Node:
@@ -147,6 +164,7 @@ func _ready() -> void:
 	if social.get_parent() == null: add_child(social)
 	social.message.connect(_on_social)
 	social.connection_changed.connect(func(_on): changed.emit())
+	social.refused.connect(_on_refused)
 	if net != null and net.has_signal("account_changed"): net.account_changed.connect(func(_on): _look())
 	_seen = _identity()   # signed in already: the first frame reads (_next_read_ms 0), unless a page read first
 
@@ -181,7 +199,7 @@ func _process(_delta: float) -> void:
 			refresh()
 			return
 	if now >= _next_read_ms and not _reading and enabled != false:   # off: no poll (C-561)
-		if social_connected(): _next_read_ms = now + int(maxf(5.0, poll_seconds) * 1000.0)   # the pushes keep it up to date
+		if social_connected() or token_refused(): _next_read_ms = now + int(maxf(5.0, poll_seconds) * 1000.0)   # pushed, or only refused
 		else: refresh()
 
 ## C-525: the social connection open while signed in and not in the background (stopped by the server for another
@@ -197,6 +215,16 @@ func _keep_social() -> void:
 	elif social.transport.is_valid(): social.start("test://social", "test")
 
 func social_connected() -> bool: return social != null and social.connected
+
+## SEN-C-581: the social connection refused at its handshake: the list's answer says why (401, 404; see refresh()).
+func _on_refused() -> void:
+	var now := int(clock.call())
+	if now - _refused_ms < REFUSED_READ_MS: return
+	_refused_ms = now
+	refresh()
+
+## SEN-C-581: the server said this sign-in's token is no longer good (4003 on the connection, 401 to a read).
+func token_refused() -> bool: return social != null and social.stopped_for == "UNAUTHENTICATED"
 
 ## Starts over when the account is not the one the lists belong to. True if it did.
 func _look() -> bool:
@@ -261,6 +289,7 @@ func _reset() -> void:
 		social.stop()
 		social.stopped_for = ""
 	_terms = null     # and its own agreement to the chat terms
+	muted_until = 0
 	changed.emit()
 	if _seen != "": refresh()
 
@@ -375,6 +404,8 @@ func refresh() -> void:
 	_reading = false
 	if not is_inside_tree(): return
 	if got is String and got == Api.OFF: _turn_off()
+	elif got is String and got == Api.UNAUTHENTICATED:
+		if social != null and social.stopped_for == "": social.stop_for("UNAUTHENTICATED")   # no reconnect (SEN-C-581)
 	elif got is Dictionary and actions == _actions: _adopt(got, asked)
 	if _read_again:
 		_read_again = false
@@ -583,11 +614,21 @@ func _on_social(m: Dictionary) -> void:
 			dm_received.emit(got)
 		"dm_result":
 			var to = _sent_to.get(str(m.get("nonce", "")))
-			_sent_to.erase(str(m.get("nonce", "")))
+			# kept after a refusal: a re-send's refusal may come before the first send's ok (SEN-C-581)
+			if m.get("ok") == true: _sent_to.erase(str(m.get("nonce", "")))
 			if to != null and m.get("ok") == true and m.get("text") is String:
 				_take_last(str(to), int(m.get("id", 0)), true, str(m.text), int(m.get("at", 0)))
 				changed.emit()
 			dm_answered.emit(m)
+		"chat_mute":   # SEN-C-581: muted or let off mid-session (until 0)
+			var until = m.get("until")
+			note_muted(int(until) if (until is int or until is float) and float(until) > 0 else 0)
+
+## SEN-C-581: this sign-in's chat mute as a chat learnt it (`until` as muted_until); `muted` when it changed.
+func note_muted(until: int) -> void:
+	if until == muted_until: return
+	muted_until = until
+	muted.emit(until)
 
 ## SEN-C-582: a message that came or went is the latest with that friend (unless the list already has a newer one).
 func _take_last(handle: String, id: int, mine: bool, text: String, at: int) -> void:
