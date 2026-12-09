@@ -104,6 +104,8 @@ const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const AGE_LAYER := 71
 ## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
 const PierKitWarmup := preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
+## SEN-C-598: the farm's phone button, here and in the spaces the map opens (its save handed under PhoneKey.ARG).
+const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
 const LOCAL_SAVE_SETTING := "sensen/dynamic_farm/local_farm_save"
 const OCCLUSION_COLOR := "#E7F0DF" # Existing scene BG_COLOR(.906, .941, .875), opaque RGB.
 const AREA_REFRESH_SECONDS := 0.8
@@ -225,6 +227,8 @@ var _unread_dot: Control
 var _account_note: Label
 var _home: Button
 var _locate: Button
+## SEN-C-598: the phone button (phone_key.gd) on the home's save as last read.
+var phone_key: Control
 var _bottom: VBoxContainer
 var _entry: Control # The Washington Square pin and its place card (TownEntry).
 var _pier: Control # C-232: the Aquatic Park pier's pin and card (TownEntry.pier()).
@@ -535,6 +539,11 @@ func _build_ui() -> void:
 	_locate.disabled = true; _locate.pressed.connect(_locate_player); _hud.add_child(_locate)
 	_home = UiGlassButton.new(UiArt.sys("home")); _home.name = "MyHome"; _home.tooltip_text = MY_HOME
 	_home.hide(); _home.pressed.connect(_go_home); _hud.add_child(_home)
+	# SEN-C-598 (design SEN-C-597 D-1630 frames 1, 2): the farm's phone button at the farm's height, in the side keys'
+	# column, 8 over them when a raised card lifts them higher; its tip under the top row, as the toasts.
+	phone_key = PhoneKey.new(); phone_key.map_tips = true; phone_key.yield_top = side_keys_top; phone_key.hide()
+	_hud.add_child(phone_key)
+	phone_key.place_tip(_top.offset_top, [_top])
 	_entry = TownEntry.new(); _entry.visible = false; _hud.add_child(_entry); _hud.move_child(_entry, 0)
 	_entry.go_requested.connect(_open_town)
 	_entry.card_changed.connect(func(open: bool): _on_entry_card(open, _entry))
@@ -687,8 +696,30 @@ func _place_locate() -> void:
 	_locate.position = Vector2(right - _locate.size.x, y)
 	if _home.visible: _home.position = Vector2(right - _home.size.x, y - _home.size.y)
 
+## SEN-C-598 (D-1630 §1.4): the top of the side keys' glass (My home's, else locate's) the phone button stays 8 over;
+## INF with neither showing.
+func side_keys_top() -> float:
+	var nudge := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
+	for key: Control in [_home, _locate]:
+		if key != null and key.visible: return key.position.y + nudge
+	return INF
+
+## SEN-C-598: the phone button with the home's save as last read (another parcel's, or none: hidden), under the place
+## cards as the side keys are.
+func _render_phone() -> void:
+	if phone_key == null: return
+	phone_key.visible = not _phone_save().is_empty() and not _place_card_open()
+
+## SEN-C-598: the home's save as last read, for the phone button here and in the space opened over the map (PhoneKey.ARG);
+## {} without one.
+func _phone_save() -> Dictionary:
+	if not _own_farm_entry() or home_farm.is_empty() or _claims == null or not _claims.has_home(): return {}
+	if str(_claims.mine.get("parcel_id", "")) != _farm_parcel: return {}
+	return PhoneKey.save_arg(_farm_parcel, home_farm, farm_now())
+
 func _render() -> void:
 	_render_account()
+	_render_phone()
 	if _selector == null or _suspended or _leaving: return
 	_frame_on_entry()
 	_retry.disabled = _selector.busy or _opening
@@ -1048,6 +1079,7 @@ func _read_farm() -> void:
 	if read.is_empty(): return
 	home_farm = read; _farm_parcel = parcel
 	if result.get("server_time") is int: _farm_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
+	phone_key.show_save(parcel, home_farm, farm_now())
 	_render()
 
 ## Overlapping parcels (up to six) as a one-pick list in the card (C-85 ⑤ "多个地块重叠"); a row picks that parcel.
@@ -1215,6 +1247,7 @@ func _on_entry_card(open: bool, entry: Control = null) -> void:
 	open = _place_card_open()
 	_bottom.visible = not open; _locate.visible = not open
 	_home.visible = not open and _claims != null and _claims.has_home()
+	_render_phone()
 	if not open or not entry.is_open(): return
 	_camera.stop()
 	var at: Vector2 = entry.screen_point()
@@ -1256,11 +1289,14 @@ func _open_pizzeria() -> void:
 	await _enter_place(PIZZERIA_ROOM)
 
 ## One of the map's 3D spaces (the Washington Square room, the pier, the pizzeria) over the map, trading through the home's save.
+## SEN-C-598: the room and the pier get the home's save for their phone button; the pizzeria has none (SEN-C-591#4).
 func _enter_place(path: String) -> void:
 	if _claims == null or not _claims.has_home(): _travel_back(); return
 	var home: Dictionary = _claims.mine
-	await _open_scene(path, {"store": _farm_store(str(home.parcel_id), str(home.get("dataset_version", ""))),
-		"parcel_id": str(home.parcel_id), "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}})
+	var args := {"store": _farm_store(str(home.parcel_id), str(home.get("dataset_version", ""))),
+		"parcel_id": str(home.parcel_id), "return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}}
+	if path != PIZZERIA_ROOM: args[PhoneKey.ARG] = _phone_save()
+	await _open_scene(path, args)
 
 func _traveling() -> bool:
 	return _travel != null and _travel.busy()
@@ -1489,7 +1525,9 @@ func _open_farm_scene(farm: Dictionary) -> void:
 	var args := {"farm": farm, "dataset": farm.dataset_version, "block_id": farm.block_id,
 		"return_context": {"center": Array(_camera.center), "zoom": _camera.zoom}}
 	if own: args.own_parcel = true
-	elif not visit.is_empty(): args.visit = visit
+	elif not visit.is_empty():
+		args.visit = visit
+		args[PhoneKey.ARG] = _phone_save() # SEN-C-598: the visitor's own phone on another player's farm
 	else: args.preview_only = true
 	await _open_scene(HOST, args)
 	_settle_farm_view(_suspended) # the host is up with its own request now (held), or it never opened (let go)
@@ -1661,6 +1699,7 @@ func is_back_navigation_locked() -> bool:
 	if is_instance_valid(_profile):
 		_profile.back()
 		return true
+	if phone_key != null and phone_key.close_phone(): return true # SEN-C-598: the phone closes first, as on the farm
 	if _traveling(): # Back while walking calls the trip off (C-188); past the arrival it waits for the scene
 		_travel.cancel(); return true
 	for e: Control in _places():

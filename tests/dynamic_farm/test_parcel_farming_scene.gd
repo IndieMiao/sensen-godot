@@ -1607,11 +1607,19 @@ func _watering_loop() -> void:
 	_check(is_equal_approx(scene.labour_seconds("fill", 1.2), 2.22) and is_equal_approx(scene.labour_seconds("water", 1.2), 2.28)
 		and is_equal_approx(scene.labour_seconds("till", 1.2), 1.2), "the pail's actions play for their own lengths")
 	_check(await _key(farming, well_cell) == ["Fill", "Pail full", UiSceneAction.State.UNAVAILABLE], "a full pail is not filled again")
+	# C-644: a Water reply changes nothing the quick bar shows nor what the blueprint count reads; the frame it lands in
+	# neither redraws the bar nor counts the blueprints again.
+	var bar_slots: Array = farming._bar.slots
+	var bar_seeds: Dictionary = farming._bar.seeds_item
+	var build_key = scene._build_key
 	for i in 3:
 		_check(await _key(farming, cells[i]) == ["Water", "", UiSceneAction.State.DEFAULT], "a dry carrot: Water, free (LOCK-02)")
 		seen = await _press(farming, cells[i])
 		_check(_beside([cells[i]]) and seen.clips.has("pail/pour") and seen.pail and farming.farm.pail_water == 2 - i,
 			"watering carrot %d: the pail's pour, the pail at %d" % [i + 1, 2 - i])
+		_check(is_same(farming._bar.slots, bar_slots) and is_same(farming._bar.seeds_item, bar_seeds) and build_key != null
+			and is_same(scene._build_key, build_key) and farming._bar.blueprints == 0,
+			"C-644: carrot %d: the reply leaves the quick bar and the blueprint count as they were" % [i + 1])
 		_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0 and not seen.clips.has("idle"),
 			"C-606: carrot %d: no cut, no snap, the pail kept in hand from the last cell (hand %.2f m/s, turned %.1f° over, %s)"
 			% [i + 1, seen.speed, seen.spin, seen.clips.keys()])
