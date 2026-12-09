@@ -4,6 +4,10 @@ extends TextureRect
 
 const MAX_RENDER_SCALE := 4.0
 const MAX_RENDER_EDGE := 1024
+## C-616: the figure's anti-aliasing, the dressing room's (the project's msaa_3d, 4x). Vulkan guarantees only 1x and 4x
+## samples; 2x, which this used to ask for, is missing on Mali phones (vivo S10) and lavapipe, where the renderer falls
+## back to none and the figure's edge came out as hard steps beside the dressing room's smooth one.
+const EDGE_MSAA := Viewport.MSAA_4X
 
 var viewport: SubViewport
 var rig: AvatarRig
@@ -20,12 +24,15 @@ func _ready() -> void:
 	expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	stretch_mode = TextureRect.STRETCH_SCALE
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	var linear := linear_render()
+	material = edge_blend(linear)
 	custom_minimum_size = Vector2(112, 196)
 	viewport = SubViewport.new()
 	viewport.name = "CharacterViewport"
 	viewport.size = Vector2i(112, 196)
 	viewport.transparent_bg = true
-	viewport.msaa_3d = Viewport.MSAA_2X
+	viewport.msaa_3d = EDGE_MSAA
+	viewport.use_hdr_2d = linear
 	viewport.own_world_3d = true
 	viewport.handle_input_locally = false
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -57,6 +64,54 @@ func _ready() -> void:
 	Avatar.outfit_saved.connect(_outfit_changed)
 	resized.connect(_resize_viewport)
 	_sync_visibility()
+
+## C-616: how the figure's texture lands on the page. The figure renders alone into a transparent viewport, so on its
+## anti-aliased edge the colour is already scaled by how much of the pixel the figure covers (resolved against the
+## viewport's clear black, alpha 0). Drawn with the usual alpha blend, that edge is darkened a second time and leaves a
+## dark rim against the page (the profile's room). Premultiplied blending adds the edge colour as it is and lets the
+## page show through by the rest, as the dressing room gets by drawing its 3D straight over its canvas background.
+## Compatibility (GL) resolves the samples in sRGB: its texture is sRGB × coverage and goes on as it is.
+## Mobile and Forward+ resolve them in linear light; their usual 8-bit sRGB output holds sRGB(linear × coverage), lighter
+## than sRGB × coverage (a pale halo), with the alpha from a 2-bit buffer (1/3, 2/3 for 4x). There the viewport renders
+## HDR (16-bit float, linear, exact coverage) and the shader takes the colour back out and encodes it sRGB × coverage.
+## The modulate (a page fading in) is premultiplied too, so a fade still fades the figure instead of washing it out.
+const EDGE_BLEND_CODE := """shader_type canvas_item;
+render_mode blend_premul_alpha;
+
+uniform bool linear_render = false;
+varying vec4 tint;
+
+void vertex() {
+	tint = vec4(COLOR.rgb * COLOR.a, COLOR.a);
+}
+
+vec3 to_srgb(vec3 c) {
+	c = clamp(c, 0.0, 1.0);
+	return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, 12.92 * c, lessThan(c, vec3(0.0031308)));
+}
+
+void fragment() {
+	vec4 render = texture(TEXTURE, UV);
+	if (linear_render && render.a > 0.0) {
+		render.rgb = to_srgb(render.rgb / render.a) * render.a;
+	}
+	COLOR = render * tint;
+}
+"""
+static var _edge_shader: Shader
+
+## Whether this renderer resolves 3D in linear light (Mobile, Forward+), not in sRGB (Compatibility).
+static func linear_render() -> bool:
+	return RenderingServer.get_current_rendering_method() != "gl_compatibility"
+
+static func edge_blend(linear: bool) -> ShaderMaterial:
+	if _edge_shader == null:
+		_edge_shader = Shader.new()
+		_edge_shader.code = EDGE_BLEND_CODE
+	var blend := ShaderMaterial.new()
+	blend.shader = _edge_shader
+	blend.set_shader_parameter("linear_render", linear)
+	return blend
 
 func set_active(value: bool) -> void:
 	_active = value

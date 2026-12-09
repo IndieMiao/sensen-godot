@@ -264,6 +264,8 @@ func _process(delta: float) -> void:
 			error = reason
 			if reason in ["SESSION_REPLACED", "UNAUTHENTICATED"]: Voice.leave()
 			stop()
+			# SEN-C-614: an account signed in on another device: Net's card, once (nothing for a guest).
+			if reason in ["SESSION_REPLACED", "UNAUTHENTICATED"]: Net.session_lost(reason, _auth_token)
 			if reason == "ACCESS_REVOKED": _access_revoked.call_deferred()
 			return
 		_disconnected(reason)
@@ -988,7 +990,7 @@ static func error_text(code: String) -> String:
 		"NOT_LEADER": "Only the party leader can do that.", "PARTY_NOT_FOUND": "Party not found. Check the invite code.",
 		"ALREADY_IN_PARTY": "Leave your current party first.", "INSTANCE_OCCUPIED": "Everyone must leave the mine before resetting.",
 		"INSTANCE_NOT_EXHAUSTED": "Unclaimed mine resources remain.", "OUT_OF_RANGE": "Move closer first.",
-		"SESSION_REPLACED": "This account connected on another device.", "PARTY_FULL": "This party has 300 members.",
+		"SESSION_REPLACED": "Signed in on another device.", "PARTY_FULL": "This party has 300 members.",
 		"UNAUTHENTICATED": "Please reconnect your account.", "NOT_FOUND": "This farm is not open to visitors."}
 	messages["RESUME_EXPIRED"] = "Recovery expired. Re-enter the mine to continue."
 	messages["POND_UPDATE_REQUIRED"] = "This pond needs an app update."

@@ -36,6 +36,9 @@ const GAUGE_CLEAR := 8.0
 ## SEN-C-351: a screen rect (viewport px) the gauge keeps off as well as the player's box: the dynamic farm's pier puts its
 ## reel splash's rings here. None (no area) elsewhere: the gauge goes as before.
 var gauge_avoid := Rect2()
+## SEN-C-598: a column this wide at the screen's right the gauge keeps GAUGE_EDGE clear of (the dynamic farm's pier: its
+## phone button). 0 elsewhere: the gauge goes as before.
+var gauge_right := 0.0
 
 func _ready() -> void:
 	super._ready()
@@ -87,12 +90,19 @@ func _place_gauge() -> void:
 	if not _gauge or not _root: return
 	if not player_rect.has_area() or _world_anchor.is_zero_approx():
 		super._place_gauge()
+		if gauge_right > 0.0: _gauge.position.x = minf(_gauge.position.x, _gauge_x(INF, _gauge.size, _gauge_width()))
 		return
 	var origin := _root.global_position
 	var anchor := _world_anchor - origin
 	var body := Rect2(player_rect.position - origin, player_rect.size).grow(GAUGE_CLEAR)
 	var avoid := Rect2(gauge_avoid.position - origin, gauge_avoid.size) if gauge_avoid.has_area() else Rect2()
-	_gauge.position = gauge_spot(anchor, body, _gauge.size, _root.size.x, _gauge_rows(), avoid)
+	_gauge.position = gauge_spot(anchor, body, _gauge.size, _gauge_width(), _gauge_rows(), avoid)
+
+## The width the gauge keeps inside (panel coordinates): the panel's, less the screen's gauge_right column.
+func _gauge_width() -> float:
+	if gauge_right <= 0.0: return _root.size.x
+	var screen := get_viewport().get_visible_rect().size.x if is_inside_tree() else _root.size.x
+	return minf(_root.size.x, screen - gauge_right - _root.global_position.x)
 
 ## Where the gauge goes (panel coordinates): beside the float on its preferred side, then beside it on the other, and
 ## only then above or below the player's box — so it doesn't jump when the bite notice folds away mid-reel and frees

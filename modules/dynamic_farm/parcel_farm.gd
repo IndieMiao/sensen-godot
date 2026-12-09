@@ -563,6 +563,17 @@ static func normalize(raw: Variant) -> Dictionary:
 			if role is String and whole_in(raw.cleared_drops[role], 0, 1 << 30): state.cleared_drops[role] = int(raw.cleared_drops[role])
 	# C-307: the yard map, what refreshed, the refresh's progress and empty tilled soil's start, as the server reads them.
 	Regrow.fields_of(raw, state)
+	# SEN-C-600: a taken-down livestock building's bought animals, per type, for its next placement (the server's
+	# stored_animals), kept only when the save has them; malformed herds are dropped, an empty result is left out.
+	if raw.get("stored_animals") is Dictionary:
+		var kept := {}
+		for type in raw.stored_animals:
+			var herds := []
+			if type is String and raw.stored_animals[type] is Array:
+				for herd in raw.stored_animals[type]:
+					if herd is Array and not herd.is_empty() and herd.all(func(a): return a is String): herds.append(herd.duplicate())
+			if not herds.is_empty(): kept[type] = herds
+		if not kept.is_empty(): state.stored_animals = kept
 	return state
 
 ## The save's request board read as the server reads it (requests.ts boardOf): malformed slots and requests left out,
@@ -1672,7 +1683,10 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 	if spot.code != "": return spot
 	_take(next.bag, rule.blueprint)
 	for item: String in rule.get("materials", {}): _take(next.bag, item, int(rule.materials[item]))
-	if rule.has("livestock"): building.animals = (rule.livestock.animals as Array).duplicate()
+	if rule.has("livestock"):
+		# SEN-C-600: a type taken down with bought animals gets them back (the server's unstashAnimals).
+		var kept = _unstash_animals(next, type)
+		building.animals = kept if kept != null else (rule.livestock.animals as Array).duplicate()
 	next.buildings.append(building)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
@@ -1757,16 +1771,38 @@ static func store_returns(rule_set: Dictionary, state: Dictionary, id: int) -> D
 	return {}
 
 ## C-229 `store_building` on `next`, changed only on success: the blueprint, materials and laid drops into the bag,
-## the building and its drops gone (its animals with it). {code, detail}, code "" when stored.
+## the building and its drops gone (its animals with it; SEN-C-600: more than one kept in `stored_animals` for the
+## type's next placement). {code, detail}, code "" when stored.
 static func _store(rule_set: Dictionary, next: Dictionary, id: int, now: int) -> Dictionary:
 	var refusal := store_refusal(rule_set, next, id, now)
 	if refusal.code != "": return refusal
 	var back := store_returns(rule_set, next, id)
 	for item: String in back: next.bag[item] = int(next.bag.get(item, 0)) + int(back[item])
+	for b: Dictionary in next.buildings:
+		if int(b.id) == id: _stash_animals(next, b)
 	next.drops = next.get("drops", []).filter(func(d: Dictionary): return int(d.building) != id)
 	next.buildings = next.buildings.filter(func(b: Dictionary): return int(b.id) != id)
 	next.house = home_of(next.buildings)
 	return {"code": "", "detail": {}}
+
+## SEN-C-600: a taken-down livestock building's animals, when more than one, kept for its type (the server's stashAnimals).
+static func _stash_animals(next: Dictionary, building: Dictionary) -> void:
+	if not building.get("animals") is Array or (building.animals as Array).size() <= 1: return
+	var stored: Dictionary = next.get("stored_animals", {})
+	var herds: Array = stored.get(building.type, [])
+	herds.append((building.animals as Array).duplicate())
+	stored[building.type] = herds
+	next.stored_animals = stored
+
+## SEN-C-600: the first herd kept for `type`, taken out of `stored_animals`; null when none (the server's unstashAnimals).
+static func _unstash_animals(next: Dictionary, type: String) -> Variant:
+	var stored: Dictionary = next.get("stored_animals", {})
+	var herds: Array = stored.get(type, [])
+	if herds.is_empty(): return null
+	var first = herds.pop_front()
+	if herds.is_empty(): stored.erase(type)
+	if stored.is_empty(): next.erase("stored_animals")
+	return first
 
 ## C-307: tilled cell `cell` counts as empty from `now` (the server's markIdle).
 static func _mark_idle(state: Dictionary, cell: String, now: int) -> void:

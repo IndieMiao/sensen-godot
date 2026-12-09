@@ -5,6 +5,7 @@ import pg from 'pg';
 import { buildApp, loadBlueprint, plotFor } from './http/app.js';
 import { PgStore } from './db/pg_store.js';
 import { migrate } from './db/migrate.js';
+import { trimLivestockOnce } from './parcels/livestock_trim.js';
 import { contentVersion, loadContent } from './domain/content.js';
 import type { Ctx } from './domain/reducer.js';
 import { PRESET_SPECS, buildPresetFarm, presetHmac } from './domain/presets.js';
@@ -29,7 +30,7 @@ import { anonymousSignupLimitsFromEnv, guestAccountsClosedFromEnv } from './http
 import { accountLimitsFromEnv } from './accounts/limits.js';
 import { DEFAULT_NAME_BLOCKLIST, loadNameBlocklist } from './accounts/name_filter.js';
 import { createAnalytics, mixpanelConfigFromEnv } from './analytics/mixpanel.js';
-import { loadParcelOnline, parcelOnlineFromEnv } from './parcels/online.js';
+import { loadParcelOnline, parcelOnlineFromEnv, roomChatLog } from './parcels/online.js';
 import { packPartsFromEnv } from './p0/online/appearance.js';
 import { AppearanceCatalog } from './realtime/appearance.js';
 import { PgSafetyStore, reportRetentionFromEnv, schedulePurge, scheduleReportPurge } from './parcels/safety.js';
@@ -152,6 +153,12 @@ if (process.env.IP_CITY_DB) {
 
 const pool = new pg.Pool({ connectionString: need('DATABASE_URL'), max: 10 });
 await migrate(pool);
+// SEN-C-600：老存档每栋养殖建筑只留一只动物；只跑一次（data_migrations），listen 之前做完。
+{
+  const trimmed = await trimLivestockOnce(pool, Date.now());
+  if (trimmed.applied) console.log(`livestock trim (SEN-C-600): ${trimmed.parcels} parcel(s), ${trimmed.buildings} building(s), `
+    + `${trimmed.animals} animal(s) and ${trimmed.drops} pending product(s) removed`);
+}
 
 const store = new PgStore({
   pool, content, contentVersion: cv,
@@ -295,4 +302,4 @@ if (process.env.REALTIME_ENABLED !== '0') {
 
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: '0.0.0.0' });
-console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);
+console.log(`farm-server listening on ${port} content=${cv} cities=${cities.size} ip_city=${ipLocator ? 'on' : 'off'} guest_writes=${process.env.GUEST_WRITES === '1'} parcel_reselect=${parcelReselectFromEnv(process.env)} parcel_debug_coins=${parcelDebugCoinsFromEnv(process.env)} parcel_guest_writes=${parcelGuestWrites} parcel_idle_days=${parcelIdleDays} anonymous_signups=${anonymousSignupLimits.perNetwork}/${anonymousSignupLimits.perBlock}/${anonymousSignupLimits.total} starter_zone=${starterZones.enabled ? starterZones.zones.map(z => z.id).join(',') || 'none' : 'off'} signup=${signupClosed ? 'closed' : 'open'} guest_accounts=${guestAccountsClosed ? 'closed' : 'open'} analytics=${mixpanel ? new URL(mixpanel.host).host : 'off'} analytics_delete=${mixpanel?.gdprToken ? 'on' : 'off'} name_blocklist=${nameBlocklist.size} parcel_online=${parcelOnline && process.env.REALTIME_ENABLED !== '0' ? parcelOnline.rooms.map(r => `${r.id}/${r.capacity}`).join(',') : 'off'} room_chat=${roomChatLog(parcelOnline, parcelFriendsOn, process.env.REALTIME_ENABLED !== '0')} report_retention_days=${reportRetentionDays} friends=${parcelFriendsOn ? `${friendLimits.maxFriends}/${friendLimits.maxPending}/${friendLimits.perDay}/${friendLimits.declineMs / 86_400_000}d` : 'off'} dm_retention_days=${social.retentionDays} social_max=${parcelFriendsOn ? social.maxConnections : 'off'} chat_blocklist=${chatBlocklist.size} chat_contacts=${chatContacts ? 'on' : 'off'} chat_auto_mute=${chatAutoMuteReporters || 'off'} chat_terms=v${chatTerms.version}${chatTerms.url ? '' : '/no-url'} df_voice=${dfVoice ? `${dfVoice.voice.namespace}/${dfVoice.voice.maxParticipants}/${dfVoice.voice.maxTotalParticipants}/age_gate=${dfVoice.ageGate ? 'on' : 'off'}/auto_ban=${dfVoice.autoBanReporters || 'off'}` : 'off'}`);

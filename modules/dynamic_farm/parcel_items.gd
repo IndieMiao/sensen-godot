@@ -186,6 +186,10 @@ static func _content_names() -> Dictionary:
 	for rod: Dictionary in content.get("fishing", {}).get("rods", []): names[str(rod.get("id", ""))] = str(rod.get("name", ""))
 	for id: String in content.get("goods", {}):
 		if id.begins_with("bait_"): names[id] = str(content.goods[id].get("name", ""))
+	# SEN-C-641 (C-640 §8 ①): the drinks keep their P0 names too (Jasmine's `drink_coffee`: `Coffee`).
+	var drinks = content.get("drinks", {}).get("items", {})
+	if drinks is Dictionary:
+		for id: String in drinks: names[id] = str(drinks[id].get("name", ""))
 	for crop: Dictionary in content.get("crops", []):
 		names[str(crop.get("id", ""))] = str(crop.get("name", ""))
 		names[str(crop.get("seed", ""))] = str(crop.get("seed_name", ""))
