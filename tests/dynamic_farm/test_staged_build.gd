@@ -422,7 +422,7 @@ func _test_pail_warm(warm: Node3D) -> void:
 	var gesture: Node = _farm.PAIL_GESTURE.instantiate()
 	var pieces: Array = gesture.find_children("*", "MeshInstance3D", true, false)
 	var specks: Array = warm.get_children()
-	var same := pieces.size() == specks.size() and pieces.size() == 4
+	var same := pieces.size() + 2 == specks.size() and pieces.size() == 4
 	for i in mini(pieces.size(), specks.size()):
 		var piece: MeshInstance3D = pieces[i]
 		var speck: MeshInstance3D = specks[i]
@@ -435,6 +435,17 @@ func _test_pail_warm(warm: Node3D) -> void:
 			same = same and (a == b or a is ShaderMaterial and b is ShaderMaterial and a.shader == b.shader)
 	_check(same, "C-632: a speck of each of the gesture's meshes (the pail's two, its water, the pour), drawn as it")
 	gesture.free()
+	# V-2221: then a watered cell's looks (ParcelCropArt.water_looks), its fading soil block and its drops splashing on
+	var looks := load("res://modules/dynamic_farm/parcel_crop_art.gd").water_looks() as Array
+	var water := specks.slice(pieces.size())
+	var alike := water.size() == looks.size() and looks.size() == 2
+	for i in mini(water.size(), looks.size()):
+		alike = alike and water[i].get_class() == looks[i].get_class() and water[i].cast_shadow == looks[i].cast_shadow \
+			and water[i].global_basis.get_scale().length() < 0.001
+	var drops = water[1] if water.size() == 2 else null
+	_check(alike and water[0].mesh == looks[0].mesh and drops is CPUParticles3D and drops.emitting and not drops.one_shot
+		and drops.local_coords, "C-632: and a speck of a watered cell's fading soil and its drops (%s)" % str(water))
+	for look: Node in looks: look.free()
 
 ## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
 ## new ones; a piece hidden of itself is left hidden.
