@@ -143,9 +143,11 @@ const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn
 const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## The grip's tools (GatherGrip's Hand/Grip children), all put away together when a clip ends.
-const GRIP_TOOLS := ["Axe", "Pickaxe", "Hoe"]
-## C-608 (SEN-C-594): labour verbs played with the hoe in the grip (C-607's Hoe); Flatten reaches labour() as `till`.
-const HOE_LABOURS := ["till"]
+const GRIP_TOOLS := ["Axe", "Pickaxe", "Spade"]
+## C-635: a two-handed dig for the parcel only. Flatten reaches labour() as `till`.
+const SPADE_ACTIONS = preload("res://assets/dynamic_farm/gathering/spade_actions.tres")
+const SPADE_LIBRARY := &"spade"
+const SPADE_CLIP := "spade/till"
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -255,6 +257,9 @@ var _buildings := {}
 ## where its list was scrolled when it closed for a placement (opened again there on Cancel, D5).
 var _book: Control: get = _get_book
 var _book_scroll := 0
+## SEN-C-648 (C-640 §4, last row): the bag's Items page (BagPages.PAGES) in the opening a Place closed, given back to the
+## bag Cancel opens again, so Items is still on that page; "" outside a placement from the book.
+var _book_page := ""
 var _thumbs: Node
 ## The dark glass chip under the avatar naming the blueprint being placed (SEN-C-227 README §4 item 2).
 var _placing_chip: PanelContainer
@@ -741,10 +746,11 @@ func _get_book() -> Control:
 	return _farming.blueprint_page if _farming != null and _farming.bag_open() else null
 
 ## Opens the bag on its Blueprints page (C-302; before, the blueprint book's own panel). Null when it cannot open now.
-func open_book() -> Control:
+## `page`: the Items page this opening keeps (SEN-C-648: a Cancel's, the page the Place left); "" decides as open_bag.
+func open_book(page := "") -> Control:
 	if _farming == null or _farming.farm.is_empty() or _placement != null or _arrange != null or _back_sent: return null
 	if _farming.bag_open(): _farming.show_bag_tab(Farming.TAB_BLUEPRINTS)
-	else: _farming.open_bag("", Farming.TAB_BLUEPRINTS)
+	else: _farming.open_bag("", Farming.TAB_BLUEPRINTS, page)
 	return _book
 
 ## Closes the bag when it shows the Blueprints page (`into_placement`: the 120 fade into a placement, D5); false when it
@@ -755,13 +761,17 @@ func close_book(into_placement := false) -> bool:
 
 func book_open() -> bool: return _book != null
 
-## A card's Place: the bag fades (120) and that type's placement starts; its list's scroll is kept for Cancel.
+## A card's Place: the bag fades (120) and that type's placement starts; its list's scroll and (SEN-C-648) the Items
+## page of this opening are kept for Cancel.
 func place_from_book(type: String) -> void:
 	var page := _book
 	if page == null: return
 	var at: int = page.scroll.scroll_vertical if page.scroll != null else 0
+	var items_page: String = _farming.bag_page
 	close_book(true)
-	if begin_placement(type): _book_scroll = at
+	if begin_placement(type):
+		_book_scroll = at
+		_book_page = items_page
 
 ## The book's picture of a type (BlueprintThumbs), made on first use.
 func _thumb(type: String) -> Texture2D:
@@ -824,14 +834,16 @@ func begin_placement(type := "") -> bool:
 	return true
 
 ## Cancel or Android Back in the preview (C-228, SEN-C-227 README §4 item 5): the preview ends and the book opens again
-## where it was scrolled; C-302 (SEN-C-294 D5): the bag on its Blueprints page.
+## where it was scrolled; C-302 (SEN-C-294 D5): the bag on its Blueprints page. SEN-C-648 (C-640 §4): its Items page is
+## the one the Place left in that opening (Fish stays Fish), not All.
 func cancel_placement() -> void:
 	if _placement == null or _sending: return
 	var moving := _moving != 0
 	var at := _book_scroll
+	var items_page := _book_page
 	end_placement()
 	_book_scroll = at
-	if not moving: open_book()
+	if not moving: open_book(items_page)
 
 ## Cells walking cannot use besides a new footprint: solid core obstacles, the buildings standing and reserved cells.
 ## `farm`: the save to read the buildings from ({} the current one; C-229 a move's, without the building moved).
@@ -857,6 +869,7 @@ func end_placement() -> void:
 	_placement.queue_free()
 	_placement = null
 	_book_scroll = 0
+	_book_page = ""
 	_show_moved(true)
 	_moving = 0
 	_placing_chip.visible = false
@@ -1490,18 +1503,24 @@ func approach(cells: Array, stands := {}) -> String:
 
 ## Plays the main farm's labour clip for `verb` (AnimPlaceholders.clip_for) facing `cells`,
 ## holding the player still for `seconds`. Presentation only: commands are the caller's.
-## C-151: Fill and Water play the pail's own actions with the pail in hand (PAIL_MOTIONS).
-func labour(verb: String, cells: Array, seconds: float) -> void:
+## Fill and Water use the pail actions; Till and Flatten use the spade unless this is a bare-handed gather fallback.
+func labour(verb: String, cells: Array, seconds: float, with_spade := true) -> void:
 	_face_cells(cells)
 	_labour_left = seconds
 	if PAIL_MOTIONS.has(verb) and _take_pail():
 		_clip = ""   # the same action twice in a row (watering cell after cell) starts again
-		_put_tools_away()   # C-608: no hoe (nor axe) beside the pail
+		_put_tools_away()   # C-608: no spade (nor axe) beside the pail
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
 	_put_tools_away()
-	if HOE_LABOURS.has(verb): _show_tool("Hoe")
+	if verb == "till" and with_spade and _take_grip() != null:
+		var player := _rig.get_node("AnimationPlayer") as AnimationPlayer
+		if not player.has_animation_library(SPADE_LIBRARY): player.add_animation_library(SPADE_LIBRARY, SPADE_ACTIONS)
+		_play(SPADE_CLIP)
+		# If the pail is shrinking, its final callback hands over the grip instead.
+		if _pail == null or not _pail.visible: _show_tool("Spade")
+		return
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1563,7 +1582,8 @@ func _show_pail(shown: bool, at_once := false) -> void:
 	if not shown:
 		_pail_tween.tween_callback(func():
 			_pail.visible = false
-			grip.scale = Vector3.ONE)
+			grip.scale = Vector3.ONE
+			if _clip == SPADE_CLIP and _labour_left > 0.0: _show_tool("Spade"))
 
 ## C-606: a Fill's or a Water's reply is in: the pail stays in hand while it holds water (`kept`), else it is put away,
 ## now or, while its action still plays, as the action ends.
@@ -1587,8 +1607,7 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	var player := _rig.get_node_or_null("AnimationPlayer") as AnimationPlayer if _rig != null else null
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
 		var seconds := GatherFx.cycle_s(kind)
-		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
-		_put_tools_away()   # C-608: a rock's fallback is the till clip, but not with the hoe
+		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds, false)
 		return seconds
 	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
 	_put_pail_away()
@@ -1711,6 +1730,7 @@ func _take_grip() -> Node3D:
 
 func _put_tools_away() -> void:
 	if _grip == null: return
+	_grip.get_node("TurnedEarth").visible = false
 	for name: String in GRIP_TOOLS:
 		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = false
@@ -1719,6 +1739,7 @@ func _put_tools_away() -> void:
 func _show_tool(tool: String) -> void:
 	var grip := _take_grip()
 	if grip == null: return
+	grip.get_node("TurnedEarth").visible = tool == "Spade"
 	for name: String in GRIP_TOOLS:
 		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = name == tool

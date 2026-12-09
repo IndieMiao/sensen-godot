@@ -522,7 +522,7 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 	var bait: Rect2 = pier._bait_key.get_global_rect()
 	_check(pier._bait_key.visible and not bait.intersects(pill) and is_equal_approx(bait.get_center().y, pill.get_center().y) and bait.position.x >= pill.end.x,
 		"the bait chip on the pill's row, right of it: %s / %s" % [bait, pill])
-	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
+	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
 		"no key added to the top bar: %s" % [pier._top.get_children().map(func(c): return String(c.name))])
 	_said(room, 2, "anyone selling bait?")
 	_said(room, 3, "jasmine has some at the post")

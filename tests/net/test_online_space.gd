@@ -280,3 +280,11 @@ func test_the_room_joined_with_the_previous_account_is_not_sent_the_next_ones_lo
 	assert_bool(online._appearance_due(1e9)).is_true()
 	assert_bool(online._join_request().has("appearance")).is_true()
 	Avatar.user_id = saved_user
+
+## SEN-C-614: 4001 (another device signed in) reads as the dynamic farm's card does, in English and in Chinese.
+func test_session_replaced_line_matches_the_signed_in_elsewhere_card() -> void:
+	assert_str(OnlineSpace.error_text("SESSION_REPLACED")).is_equal("Signed in on another device.")
+	var locale := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	assert_str(OnlineSpace.error_text("SESSION_REPLACED")).is_equal("已在另一台设备上登录。")
+	TranslationServer.set_locale(locale)

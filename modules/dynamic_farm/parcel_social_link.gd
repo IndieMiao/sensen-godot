@@ -17,6 +17,8 @@ signal message(m: Dictionary)
 signal connection_changed(connected: bool)
 ## SEN-C-581: it closed before it ever opened (the handshake refused, or nothing there); tried again all the same.
 signal refused
+## SEN-C-614: the server stopped it (4001 another device signed in: SESSION_REPLACED; 4003: UNAUTHENTICATED).
+signal stopped(why: String)
 
 const PATH := "/parcels/social"
 const PING_S := 15.0
@@ -130,6 +132,7 @@ func closed_now(code: int) -> void:
 		stopped_for = "SESSION_REPLACED" if code == 4001 else "UNAUTHENTICATED"
 		_stopped = true
 		_set_connected(false)
+		stopped.emit(stopped_for)
 		return
 	_retry()
 	if not _opened: refused.emit()
