@@ -360,6 +360,16 @@ func _run() -> void:
 	_check(pier.phone_key != null and pier.phone_key.button.is_visible_in_tree() and coins.is_visible_in_tree()
 		and not pier.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
 		% [coin_rect, pier.phone_key.button.get_global_rect() if pier.phone_key != null else Rect2()])
+	# SEN-C-661: the phone key's tip (a task row's line) is a pill under the coins capsule, not over it on the second row.
+	if pier.phone_key != null and coins != null:
+		var tip: ToastLayer = pier.phone_key.tip_layer()
+		tip.show_toast("Head back to the map and tap Washington Square for a coop blueprint.", ToastLayer.Severity.INFO)
+		var tip_pill: Control = tip._panel
+		for i in 4: await process_frame
+		_check(tip_pill.is_visible_in_tree() and is_equal_approx(tip_pill.get_global_rect().position.y, coin_rect.end.y + ToastLayer.PILL_GAP)
+			and not tip_pill.get_global_rect().intersects(coin_rect) and not tip_pill.get_global_rect().intersects(bar_rect),
+			"SEN-C-661: the phone tip's pill %s under the coins capsule %s and the bar" % [tip_pill.get_global_rect(), coin_rect])
+		tip.dismiss()
 	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
 		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-633: out of the room (no people pill) the place and the city have the room for their whole lines.

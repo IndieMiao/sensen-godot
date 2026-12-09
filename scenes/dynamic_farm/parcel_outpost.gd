@@ -398,7 +398,7 @@ func _build_hud() -> void:
 	if with_phone:
 		phone_key = PhoneKey.new()
 		root.add_child(phone_key)
-		phone_key.place_tip(safety_toast_top(), [_top])
+		phone_key.place_tip(safety_toast_top(), [_top, coins])   # SEN-C-661: under the coins capsule too (null where none)
 		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
