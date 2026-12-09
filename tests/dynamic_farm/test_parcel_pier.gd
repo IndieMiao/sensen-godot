@@ -352,6 +352,8 @@ func _run() -> void:
 		"the coins capsule shows the save's 40 coins, off the bar's row")
 	_check(is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, bar_rect.end.y + 4.0),
 		"… under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
+	_check(coins != null and is_equal_approx(coin_rect.size.x, coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
 	_check(pier._top.get_children().map(func(c): return str(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
 		"the bar keeps its keys and order (%s)" % [pier._top.get_children().map(func(c): return str(c.name))])
 	# C-296: a catch's line is what the bag gained (a spent bait is not one; the fish first, anything else after it).

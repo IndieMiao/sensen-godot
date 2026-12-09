@@ -148,8 +148,12 @@ class Capsule extends PanelContainer:
 	## 4 under the bar's lowest key; it grows to the left. Add it to the bar's parent.
 	func hang_under(bar: Control) -> void:
 		_bar = bar
+		# Both offsets set after the anchors: inside the tree, set_anchors_preset keeps the rect where it was by moving
+		# offset_left to minus the parent's width, which stretched the capsule across the whole row (SEN-C-623 V-2213).
+		# Equal left and right offsets leave it its minimum size, grown leftwards from the right edge.
 		set_anchors_preset(Control.PRESET_TOP_RIGHT)
 		grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		offset_left = -UiTokens.SPACE_S4
 		offset_right = -UiTokens.SPACE_S4
 		bar.resized.connect(place)
 		bar.item_rect_changed.connect(place)

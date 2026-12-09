@@ -78,6 +78,8 @@ func _run() -> void:
 		_check(room.coins.label.text == "0" and room.coins.get_parent() != top, "it reads the save's coins (0), off the bar's row (%s)" % room.coins.label.text)
 		_check(is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, bar_rect.end.y + 4.0)
 			and is_equal_approx(coin_rect.size.y, 32.0), "under the bar at the right: %s (bar %s)" % [coin_rect, bar_rect])
+		_check(is_equal_approx(coin_rect.size.x, room.coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+			"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
 		_check(top.get_children().map(func(c): return str(c.name)) == ["Back", "PlaceRow"], "the bar keeps its keys and order (%s)"
 			% [top.get_children().map(func(c): return str(c.name))])
 	var tags: Array = hud.find_children("Tag_*", "", true, false)

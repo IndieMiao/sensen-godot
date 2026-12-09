@@ -121,6 +121,8 @@ func _run() -> void:
 	_check(room.coins.visible and room.coins.label.text == "75" and room.coins.get_parent() != top
 		and is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, top.get_global_rect().end.y + 4.0),
 		"the save's 75 coins under the top bar at the right (%s, bar %s)" % [coin_rect, top.get_global_rect()])
+	_check(is_equal_approx(coin_rect.size.x, room.coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
 	var bar_keys: Array = top.get_children().filter(func(c): return not str(c.name).begins_with("@")).map(func(c): return str(c.name))
 	_check(bar_keys == ["Back", "Place", "Energy"], "the bar keeps its keys and order (%s)" % [bar_keys])
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
@@ -135,6 +137,7 @@ func _run() -> void:
 		"the drawer: two tabs, one Cook key (LOCK-20)")
 	_check(k.get("_stove_chip") == null, "one burner: no ‹ › and no Stove chip")
 	_check(room.coins.is_visible_in_tree() and room.coins.label.text == "75", "at the stove (the kitchen) the coins stay (SEN-C-623, design 图 6)")
+	_check(room.coins.get_global_rect().is_equal_approx(coin_rect), "… where they were, as small (%s)" % room.coins.get_global_rect())
 	await _cookbook_drag(k.drawer)
 	var chinese := _cjk(_shown(room.get_node("RoomHud")))
 	_check(chinese.is_empty() and _shown(room.get_node("RoomHud")).has("Cook"), "the kitchen stays English under a Chinese locale %s" % [chinese])
