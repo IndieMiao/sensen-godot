@@ -10,6 +10,12 @@ extends Node
 signal booted(logged_in: bool)
 ## 账号登录 / 登出后发出（SGODOT-135）。signed_in=false 表示回到游客只读身份。
 signal account_changed(signed_in: bool)
+## SEN-C-614: this sign-in was taken over (session_lost): everything online stops now — the social connection, the rooms,
+## voice — and nothing reconnects. Once a sign-in.
+signal session_replaced
+## SEN-C-614: OK on the card: the account is gone from this phone and the scenes over the first page are taken off; the
+## dynamic farm's map puts up its sign-in page.
+signal replaced_confirmed
 
 const DEFAULT_BASE := "https://farm.sensenjoy.cn/v1"
 const MOBILE_BASE := "https://farm.sensenjoy.cn/preview/journey/v1"
@@ -34,9 +40,29 @@ var deleted_here := false
 ## SEN-C-562: Avatar's saves follow the signed-in account (Avatar.use_account) on every sign-in, restore and sign-out.
 ## A test's injected transport (use_transport) turns it off, so a test's account leaves Avatar.user_id as the test set it.
 var avatar_follows_account := true
+## SEN-C-614 (the owner's SEN-C-609: one device per account, the last sign-in wins): the account signed in on another
+## device — a realtime connection closed 4001 SESSION_REPLACED or 4003, or the server answered 401 UNAUTHENTICATED to this
+## sign-in's token (ApiClient.unauthenticated; at launch too). session_lost() stops everything online once, removes the
+## saved account file (a restart asks for a sign-in even if OK is never tapped) and puts up one card, REPLACED_LINE with
+## REPLACED_OK; OK (or Android Back) clears the account and goes back to the sign-in page. `replaced` stays true until
+## the next sign-in. Copy: PM's final words (SEN-C-45).
+const REPLACED_LINE := "Signed in on another device."
+const REPLACED_OK := "OK"
+const REPLACED_CARD := "res://scenes/dynamic_farm/session_replaced_card.gd"
+var replaced := false
+## Why it was (SESSION_REPLACED, UNAUTHENTICATED), for the log; "" while not replaced.
+var replaced_reason := ""
+## The card while it is up, else null.
+var replaced_card: CanvasLayer
+var _replaced_done := false   # OK taken (once)
+## Signing out, changing the password or deleting the account here: the server drops this phone's token (every token of
+## the account for the last two) and closes its connections itself — not another device's sign-in (session_lost does
+## nothing meanwhile).
+var _own_change := 0
 
 func _ready() -> void:
 	client = ApiClient.new(base_url(), ApiClient.make_http_transport(self))
+	client.unauthenticated = _on_unauthenticated
 	session = FarmSession.new(client)
 	# The P0 demo build (feature p0, SGODOT-232 D2) is a separate game on the P0 server: never sign in to Journey.
 	if not is_test_process() and not OS.has_feature("p0"):
@@ -70,12 +96,14 @@ static func base_url() -> String:
 func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_path := "user://test_account.json") -> void:
 	online_available = false
 	client = ApiClient.new(p_base, t)
+	client.unauthenticated = _on_unauthenticated
 	session = FarmSession.new(client)
 	account = AccountSession.new()
 	account_path = p_account_path
 	avatar_follows_account = false
 	booted_once = false
 	restore_error = ""
+	_drop_replaced()
 
 ## 登录 + 取回已有农场（404 是正常的：新玩家还没建场）。返回是否登录成功。
 func boot() -> bool:
@@ -160,6 +188,7 @@ func ensure_city(city_id: String) -> Dictionary:
 ## 注册 / 登录 / 重置成功后调用：换成账号身份并取回该账号的农场。
 func sign_in_with(body: Dictionary) -> bool:
 	if str(body.get("token", "")).is_empty() or str(body.get("user_id", "")).is_empty(): return false
+	_drop_replaced()
 	account.adopt(body, account_path)
 	restore_error = ""
 	deleted_here = false
@@ -173,9 +202,14 @@ func sign_in_with(body: Dictionary) -> bool:
 
 ## 登出：撤销本设备 token，回到游客身份。guest_login=false 时不做匿名登录（动态农场包不用游客身份）。
 func sign_out(guest_login := true) -> void:
+	# SEN-C-614 (V-2170): the server drops this token and closes this phone's connections (4003) while the DELETE is
+	# answered; requests still on their way with it come back 401. Signing out here is not another device: no card while
+	# it is answered, and once the account is cleared nothing counts (session_lost needs a signed-in account).
+	_own_change += 1
 	if account.signed_in():
 		await client.request("DELETE", "/auth/token")
 	account.clear(account_path)
+	_own_change -= 1
 	restore_error = ""
 	deleted_here = false
 	await session.forget_identity()
@@ -186,9 +220,12 @@ func sign_out(guest_login := true) -> void:
 
 ## 删号成功后与登出同样回到游客；返回服务端结果供界面提示。guest_login=false 时不做匿名登录（动态农场包，C-243）。
 func delete_account(password: String, guest_login := true) -> Dictionary:
+	_own_change += 1
 	var result := await AccountSession.delete_account(client, password)
 	if result.ok:
 		account.clear(account_path)
+	_own_change -= 1
+	if result.ok:
 		deleted_here = true
 		await session.forget_identity()
 		_follow_account()
@@ -196,6 +233,80 @@ func delete_account(password: String, guest_login := true) -> Dictionary:
 		online_available = false
 		account_changed.emit(false)
 	return result
+
+## SEN-C-614: the server said this sign-in is over (`why`: SESSION_REPLACED for 4001, UNAUTHENTICATED for 4003 or a 401).
+## The first time for a signed-in account: everything online stops (session_replaced), the saved account file goes and
+## the card comes up; true then. Later calls (every connection that drops with it, every request still answered 401) and
+## calls with no account signed in do nothing.
+## `token`: the one the connection or request carried ("" unknown); one from before a switch of account is not this
+## sign-in's (changing the password here hands out a new one).
+func session_lost(why := "SESSION_REPLACED", token := "") -> bool:
+	if replaced or _own_change > 0 or not account.signed_in(): return false
+	if not token.is_empty() and token != account.token: return false
+	replaced = true
+	replaced_reason = why
+	print("SESSION_REPLACED ", JSON.stringify({"why": why}))
+	AccountSession.new().clear(account_path)   # the file only: this account stays in memory until OK
+	online_available = false
+	var voice := get_node_or_null(^"/root/Voice")
+	if voice != null and voice.has_method(&"leave"): voice.leave()
+	session_replaced.emit()
+	_show_replaced()
+	return true
+
+## A 401 UNAUTHENTICATED to a request: only one sent with this sign-in's token counts (a request sent before a switch
+## of account carries the previous one).
+func _on_unauthenticated(sent: String) -> void:
+	if account.signed_in() and sent == account.token: session_lost("UNAUTHENTICATED", sent)
+
+## Settings › Change password: the server's answer carries a new token (sign_in_with). Returns {ok, code, status, body}.
+func change_password(current: String, next: String) -> Dictionary:
+	_own_change += 1
+	var result := await AccountSession.change_password(client, current, next)
+	if result.ok: result.ok = await sign_in_with(result.body)
+	_own_change -= 1
+	return result
+
+func _show_replaced() -> void:
+	if is_instance_valid(replaced_card) or not is_inside_tree(): return
+	replaced_card = load(REPLACED_CARD).new()
+	replaced_card.confirmed.connect(confirm_replaced, CONNECT_ONE_SHOT)
+	add_child(replaced_card)
+
+## OK on the card: this phone is signed out (nothing is sent: the server already dropped the token), the scenes over
+## the first page go (AppRouter.pop_to_root) and `replaced_confirmed` comes, for the map's sign-in page.
+func confirm_replaced() -> void:
+	if not replaced or _replaced_done: return
+	_replaced_done = true
+	if is_instance_valid(replaced_card): replaced_card.queue_free()
+	replaced_card = null
+	var was := account.token
+	account.clear(account_path)
+	restore_error = ""
+	deleted_here = false
+	# At launch the refused account was already let go (and Journey signed in as its guest meanwhile): only drop the
+	# session while it still carries this account's token.
+	if not was.is_empty() and client.token == was: await session.forget_identity()
+	_follow_account()
+	online_available = false
+	account_changed.emit(false)
+	var router := get_node_or_null(^"/root/AppRouter")
+	if router != null and router.has_method(&"pop_to_root"): await router.pop_to_root()
+	replaced_confirmed.emit()
+
+## Android Back while the card is up: the same as its OK (AppRouter.handle_back asks first). False with no card.
+func take_back() -> bool:
+	if not is_instance_valid(replaced_card): return false
+	replaced_card.confirm()
+	return true
+
+## A new sign-in (or a test's fresh transport): the previous one's card and state go.
+func _drop_replaced() -> void:
+	replaced = false
+	replaced_reason = ""
+	_replaced_done = false
+	if is_instance_valid(replaced_card): replaced_card.queue_free()
+	replaced_card = null
 
 ## SEN-C-562: the account's own saved look (Avatar.use_account), not the previous account's; signed out: the signed-out one.
 ## SEN-C-574: called once the session has switched (adopt_account / forget_identity): a request sent before still goes

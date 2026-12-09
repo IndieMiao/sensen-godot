@@ -403,3 +403,26 @@ on the wire are metres from the parcel grid's corner (x east, z south negative),
 for every parcel size. A join refused at the door (full, can't visit) or the server ending the visit
 (`{t:"departed"}`, P0Online `departed`) goes back to the map, which says the line once (`The visit has ended`).
 `tests/dynamic_farm/test_farm_visit.gd`; desktop captures `tools/dev/dynamic_farm/visit_shots.gd`.
+
+## The phone button everywhere (SEN-C-598)
+
+The owner on SEN-C-591 ("手机icon快捷入口应当在map和其他3D空间也常驻"), as SEN-C-597's design D-1630 draws it (owner
+SEN-Q-964, which also settles the locked-component reconsideration: LOCK-06 in `docs/governance/locked-components.md`).
+`phone_key.gd` is the farm's phone button (the Ø36 glass in a 44 hit area, the white phone, `badge/notify`) for the map,
+Washington Square, the pier, another player's farm and the cottage with its kitchen; one's own farm keeps its own
+(ParcelFarming), and the pizzeria has none (the owner's answer on SEN-C-591#4 left it out: `with_phone` off). It stands where the farm's does: the glass 12 from the right, the hit area 258 over the safe
+bottom (`FARM_BOTTOM`, the farm's height over its action key). Where a control at the right reaches higher the glass
+stands 8 over it and comes back once it is gone: the map's My home / locate column under a raised card, the kitchen's
+drawer. The pier keeps it on its own layer (31) over the fishing panel's input shield (30), so the phone opens with a
+line out and its scrim takes every touch, the Hook key's too; the reel gauge keeps its right edge at most the screen's
+less 60 (`P0FishingPanel.gauge_right`). A tap opens the same phone (ParcelPhone) on the player's own save as last read:
+the map's, handed to the spaces it opens under `phone_save` (`PhoneKey.save_arg`), then each space's own reads. The dot
+is the farm's rule on the farm's record (`parcel_phone_seen.gd`, `user://dynamic_farm_local/phone.json`), so a task seen
+in one place is seen in all (the farm reads it again back from the cottage). The current row closes the phone and shows
+that step's tip again in a pill under the top bar (the map's line for it on the map; with no guide line, as Build Cottage
+before the first visit hands out the blueprint, the map's `Tap your green parcel, then Enter my farm.`, except in the
+cottage); nothing takes the player back to the farm. The host's panels cover it (a greeting, the safety layer's drawers
+and cards, the bag; the cabinet's sheet takes it away), but the open phone goes over everything its host drew after the
+key (the kitchen's drawer and dish card) until it has closed (V-2206). Back closes the phone first, and the full-screen pages (the dressing room, the profile,
+sign-in, the loading layer) leave it out with the host's HUD. Tests: `tests/dynamic_farm/test_phone_key.gd`, the map's in
+`test_map_travel.gd`, the visit's in `test_farm_visit.gd`, the farm's place and record in `test_parcel_phone.gd`.

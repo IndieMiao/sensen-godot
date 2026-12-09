@@ -10,13 +10,18 @@ extends SceneTree
 ##   empty Parcels / Updates, collection cards opening their grid (silhouettes for what is not got) and ‹ back;
 ## - the real scene on the local save: the task button in the top bar with its new-task dot, the drop-down (three rows,
 ##   More… opening the phone), the phone (quick bar away, three tabs, the current task's tip on a tap, Back closes it),
-##   a step finished while the drop-down is up moving the rows on, and the seen task and rows done kept after reopening.
+##   a step finished while the drop-down is up moving the rows on, and the seen task and rows done kept after reopening;
+## - SEN-C-598: the farm's phone button stands where phone_key.gd puts it elsewhere, and the two keep one record (a task
+##   seen by a key away from the farm clears the farm's dots once it reads the save again).
 ## Run in the private preview project (README), optionally with `-- <farm.json>`.
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Tasks = preload("res://modules/dynamic_farm/parcel_tasks.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
+## SEN-C-598: the phone button away from the farm, on the same record.
+const PhoneKey = preload("res://scenes/dynamic_farm/phone_key.gd")
+const PhoneSeen = preload("res://modules/dynamic_farm/parcel_phone_seen.gd")
 const NOW := 1_800_000_000_000
 var checks := 0
 var failures := 0
@@ -349,6 +354,10 @@ func _scene() -> void:
 	var key_rect: Rect2 = farming._keys.get_global_rect()
 	_check(phone_rect.end.y <= key_rect.position.y and phone_rect.end.x <= farming._ui.size.x and phone_rect.end.y < bar_rect.position.y,
 		"the phone button sits at the right above the action key")
+	# SEN-C-598: where the phone button stands everywhere else (phone_key.gd) is this one's place: 8 in, 258 up (safe 0).
+	var ui_size: Vector2 = farming._ui.size
+	_check(phone_rect.is_equal_approx(Rect2(ui_size.x - PhoneKey.COLUMN_W, ui_size.y - PhoneKey.FARM_BOTTOM - UiTokens.SIZE_TOUCH_MIN,
+		UiTokens.SIZE_TOUCH_MIN, UiTokens.SIZE_TOUCH_MIN)), "PhoneKey.FARM_BOTTOM is the farm's own height (%s)" % [phone_rect])
 	# The drop-down.
 	button.pressed.emit()
 	await process_frame
@@ -437,7 +446,34 @@ func _scene() -> void:
 	farming._refresh_tasks()
 	_check(farming._reached() == 1 and int(JSON.parse_string(FileAccess.get_file_as_string(farming.phone_seen_path))[raw.block_id].reached) == 1,
 		"a lower count from the save replaces the rows kept on the device")
+	# SEN-C-598: the phone button away from the farm keeps the same record: it shows no dot for the task seen here, and a
+	# task it marks seen (the cottage over the farm) clears the farm's dot once the farm reads the save again on return.
+	var key: Control = PhoneKey.new()
+	key.seen_path = farming.phone_seen_path
+	root.add_child(key)
+	key.show_save(raw.block_id, farming.farm, farming.server_now())
+	_check(key.button.visible and not key.button.badge and key.seen_task == "till" and key.tasks_reached == 1,
+		"a key elsewhere reads the farm's record: Till seen, no dot")
+	PhoneSeen.write(farming.phone_seen_path, raw.block_id, "", 1)
+	farming.reload()
+	await _until(func() -> bool: return farming.task_button.badge, 5.0)
+	_check(farming.phone_button.badge and farming.task_button.badge, "back from the cottage the farm reads the record again (not seen: dots)")
+	key.show_save(raw.block_id, farming.farm, farming.server_now())
+	_check(key.button.badge, "the key shows the same dot")
+	key.open_phone()
+	await create_timer(0.3).timeout
+	_check(key.phone_open() and not key.button.badge, "opening its phone sees the task")
+	key.close_phone()
+	farming.reload()
+	await _until(func() -> bool: return not farming.task_button.badge, 5.0)
+	_check(not farming.phone_button.badge and not farming.task_button.badge, "seen there, the farm's dots go too")
+	key.queue_free()
 	await _close()
+
+## Waits until `done` holds, at most `seconds`.
+func _until(done: Callable, seconds: float) -> void:
+	var deadline := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while not done.call() and Time.get_ticks_msec() < deadline: await process_frame
 
 ## A 3×3 core block away from the path and the arrival, for the stand-in house (as test_parcel_farming_scene).
 func _free_block(data: Dictionary) -> Vector2i:

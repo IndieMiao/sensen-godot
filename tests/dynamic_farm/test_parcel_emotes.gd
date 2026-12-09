@@ -130,14 +130,16 @@ func _device_tap(at: Vector2) -> void:
 		root.push_input(t)
 		await process_frame
 
-## A point on the screen over water the pier casts toward, clear of the ring (INF: none).
+## A point on the screen over water the pier casts toward, clear of the ring and of the phone button (SEN-C-598: a tap on
+## it opens the phone) (INF: none).
 func _water_point(pier: Node3D) -> Vector2:
 	var view: Vector2 = pier.get_viewport().get_visible_rect().size
 	var ring := Rect2(_head(pier) - Vector2(140, 140), Vector2(280, 160))
+	var phone: Rect2 = pier.phone_key.button.get_global_rect().grow(8.0) if pier.phone_key != null else Rect2()
 	for y in range(int(view.y) - 40, 100, -20):
 		for x in range(20, int(view.x) - 20, 20):
 			var at := Vector2(x, y)
-			if ring.has_point(at): continue
+			if ring.has_point(at) or phone.has_point(at): continue
 			var deck: Vector3 = pier.ground_at(at, 0.0)
 			if deck.is_finite() and Geometry2D.is_point_in_polygon(Vector2(deck.x, deck.z), pier.walk_polygon): continue
 			var w: Vector3 = pier.ground_at(at, pier.water_y)
