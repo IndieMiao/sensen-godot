@@ -5,7 +5,8 @@ extends Control
 ##   01 the counter: Open shop (`pizza_open`: the server takes the Energy once for a shift of five customers and makes
 ##      the first order; SEN-C-478, SEN-Q-763; short of it, the Energy card). The customer walks in (their look from the
 ##      order's look_seed) and once they stand at the counter says what they want in their own words (SEN-C-480,
-##      pizza_talk.gd): Okay! takes the order (the words fly into the ticket, where a tap reads them again), What? has it
+##      pizza_talk.gd), a short line at a time, a tap on them or the screen for the next (SEN-C-637); with the last line
+##      come the keys: Okay! takes the order (the words fly into the ticket, where a tap reads them again), What? has it
 ##      said again plainly (a vague order's `pizza_ask`), or the customer is let go. The shift then runs by itself
 ##      (SEN-C-479): after a customer is served (their verdict, then the result card) or let go, they walk out, and
 ##      NEXT_GAP_S after they are out of the door (C-485#25) the next of the shift walks in; there is no key to call them
@@ -53,8 +54,9 @@ extends Control
 ## to be handed over on the next visit.
 ## Everything paid, graded or spent comes from the server's reply; the page never works a grade out. The customer's
 ## patience (SEN-Q-768: only the tip) runs round their face on the ticket for every customer, on the server's clock,
-## from when they start ordering (SEN-C-504, the owner's SEN-Q-811 start_on_talk: their words up for the first time,
-## not while the one before is graded, leaves or they walk in): that moment goes to the server at once (`pizza_talk`,
+## from when they have said their order (SEN-C-504; SEN-C-637, the owner's SEN-C-636 plan in place of SEN-Q-811's first
+## words: their last line up for the first time, not while they are still talking, the one before is graded, leaves or
+## they walk in): that moment goes to the server at once (`pizza_talk`,
 ## never later than the rules' talk_max_ms); one not heard is kept on the device and goes with the next command, so the
 ## background, a lost network or the app dying neither gives nor takes patience.
 signal left
@@ -200,6 +202,8 @@ var paused := false
 ## started ordering on this page.
 var _talking := false
 var _spoken_id := 0
+## Where a press on the page began while the customer talks (a tap there brings their next line, SEN-C-637); INF none.
+var _talk_press := Vector2.INF
 ## Tests replace the clock (ms), the snapshot directory and the shift's pauses.
 var clock := func() -> int: return Time.get_ticks_msec()
 var snapshot_dir := SNAPSHOT_DIR
@@ -480,9 +484,9 @@ func _heard_talk() -> void:
 		order = order.duplicate(true)
 		order.talk_ms = int(o.talk_ms)
 
-## The customer starts ordering now (their words up for the first time; What? and a walk in again after the app came back
-## keep the first moment): their patience runs from here (never later than the rules' talk_max_ms after reaching the
-## counter, as the server takes it), and the moment goes to the server at once.
+## The customer has said their order now (their last line up for the first time, SEN-C-637; What? and a walk in again
+## after the app came back keep the first moment): their patience runs from here (never later than the rules'
+## talk_max_ms after reaching the counter, as the server takes it), and the moment goes to the server at once.
 func _start_talk() -> void:
 	if order.is_empty(): return
 	_spoken_id = int(order.id)
@@ -908,9 +912,18 @@ func energy_now() -> Dictionary:
 func _refresh_patience() -> void:
 	var limit := Shop.patience_ms(rules, order) if not order.is_empty() else 0
 	var elapsed := now_rel() if order.has("talk_ms") or step != "order" or _spoken_id == int(order.get("id", 0)) else 0
-	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, order, elapsed)) / limit, 0.0, 1.0) \
+	var o := order
+	# Still talking (SEN-C-637: the patience runs from their last line): full, unless they have been at it longer than the
+	# rules' talk_max_ms, where the server starts it anyway.
+	if elapsed == 0 and step == "order" and is_instance_valid(talk) and not order.is_empty():
+		var t := Shop.talk_ms(rules, now_rel())
+		if t >= 0:
+			o = order.duplicate()
+			o.talk_ms = t
+			elapsed = now_rel()
+	var share := clampf(1.0 - float(Shop.patience_elapsed(rules, o, elapsed)) / limit, 0.0, 1.0) \
 		if limit > 0 and (step == "order" or step in MAKING) else -1.0
-	var mood := Shop.mood_of(rules, order, elapsed) if share >= 0.0 else ""
+	var mood := Shop.mood_of(rules, o, elapsed) if share >= 0.0 else ""
 	if ticket.patience != share: ticket.patience = share
 	if ticket.mood != mood: ticket.mood = mood
 
@@ -1162,10 +1175,10 @@ func _place_bubble() -> void:
 	steps_view.visible = (step in step_list() or step == "result") and not bubble.get_rect().intersects(steps_view.get_rect())
 
 ## The customer at the counter says what they want (SEN-C-480): their words under them, Okay! to take the order, What?
-## to have it said again plainly (once; then the plain words are what they say), Let customer go.
+## to have it said again plainly (once; then the plain words are what they say), Let customer go. SEN-C-637: a line at a
+## time, a tap for the next; the keys come with the last line, and the patience runs from when it is up (`_start_talk`).
 func _show_order() -> void:
 	step = "order"
-	_start_talk()
 	_set_step_dot()
 	customer.stand()
 	bubble.visible = false
@@ -1174,18 +1187,22 @@ func _show_order() -> void:
 	var keys: Array = [{"id": "okay", "text": Cards.LINES.okay}]
 	if not asked: keys.append({"id": "what", "text": Cards.LINES.what, "kind": UiCommandButton.Kind.SECONDARY})
 	keys.append({"id": "let_go", "text": Cards.LINES.let_go, "link": true})
-	_open_talk(Talk.repeat_line(rules, order) if asked else Talk.order_line(rules, order), keys)
+	_open_talk(Talk.repeat_lines(rules, order) if asked else Talk.order_lines(rules, order), keys)
+	if talk.is_last(): _start_talk()
+	else: talk.finished.connect(_start_talk)
 
 ## What? was answered for this order: here, or (a vague order) by the server.
 func _asked() -> bool:
 	return asked_shown or order.get("asked") == true
 
 ## The customer's words under them on the counter (M-04 from their tail), over the foot of the counter, the tail up to
-## their head; a sheet's words (the verdict over the result card) above the sheet.
-func _open_talk(text: String, keys: Array) -> void:
+## their head; a sheet's words (the verdict over the result card) above the sheet. `said`: their lines, one at a time
+## (SEN-C-637); each line keeps the card's foot where it was.
+func _open_talk(said: Array, keys: Array) -> void:
 	_drop_talk()
-	talk = Cards.TalkCard.new(Talk.name_of(order), text, size.x - 24.0, keys)
+	talk = Cards.TalkCard.new(Talk.name_of(order), said, size.x - 24.0, keys)
 	talk.key_pressed.connect(_talk_key)
+	talk.line_shown.connect(func(_at): _place_talk())
 	_hud.add_child(talk)
 	_place_talk()
 	talk.pivot_offset = Vector2(talk.tail_x, 0)
@@ -1245,7 +1262,7 @@ func show_receipt() -> void:
 
 ## Okay!: the stamp lands on the words, they fly into the ticket, the bench comes (S01 → S02).
 func _take_order() -> void:
-	if step != "order" or busy or not is_instance_valid(talk): return
+	if step != "order" or busy or not is_instance_valid(talk) or not talk.is_last(): return
 	busy = true
 	set_tools([])
 	var card := talk
@@ -1376,7 +1393,7 @@ func _twist_if_due(baking := false) -> bool:
 	save_snapshot()
 	close_modal()
 	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
-	var card := Cards.TalkCard.new(Talk.name_of(order), Talk.twist_line(rules, order), size.x - 24.0,
+	var card := Cards.TalkCard.new(Talk.name_of(order), Talk.twist_lines(rules, order), size.x - 24.0,
 		[{"id": "okay", "text": Cards.LINES.okay}])
 	card.name = "TwistCard"
 	var heard := func():
@@ -1384,6 +1401,11 @@ func _twist_if_due(baking := false) -> bool:
 		UiMotion.land(ticket)
 	card.key_pressed.connect(func(_id): heard.call())
 	card.tapped.connect(heard)
+	# A tap round the card is a tap on it (SEN-C-637: the next line, the last one heard).
+	veil.gui_input.connect(func(e: InputEvent):
+		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed \
+				and is_instance_valid(card):
+			card.tap())
 	veil.add_child(card)
 	card.position = Vector2(12, ticket.position.y + ticket.size.y + 14.0)
 	card.tail_x = ticket.position.x + ticket.size.x * 0.5 - 12.0
@@ -1413,6 +1435,7 @@ func on_board(screen: Vector2) -> bool:
 ## (a drag moves it, a tap puts a new one down). With nothing in hand, held still on the pizza it is taken up for the bin
 ## (_process).
 func bench_press(at: Vector2) -> void:
+	_talk_press = at if step in ["order", "result"] else Vector2.INF
 	if step == "bake":
 		_oven_press(at)
 		return
@@ -1486,6 +1509,11 @@ func bench_drag(at: Vector2) -> void:
 	if tool.is_empty() and _on_pizza and _press_far >= TAP: lift_pizza(at)
 
 func bench_release(at: Vector2) -> void:
+	# The customer talking (SEN-C-637): a tap anywhere (not a drag) is a tap on their words, the next line.
+	if step in ["order", "result"] and is_instance_valid(talk) and talk.visible and not paused:
+		if _talk_press != Vector2.INF and at.distance_to(_talk_press) < TAP: talk.tap()
+		_talk_press = Vector2.INF
+		return
 	if step == "cut":
 		_cut_release(at)
 		return
@@ -2595,11 +2623,18 @@ func show_result(last: Dictionary, dish := "") -> void:
 	ticket.visible = false
 	verdict = last
 	verdict_dish = dish
-	_open_talk(Talk.verdict_line(last, order), [])
-	talk.tapped.connect(show_result_card)
+	_open_talk(Talk.verdict_lines(last, order), [])
+	var said: Control = talk
+	said.tapped.connect(show_result_card)
+	# A line at a time (SEN-C-637), each for verdict_s unless a tap brings the next sooner; the result card after the last.
 	var turn := _next_turn()
-	await get_tree().create_timer(verdict_s).timeout
-	if await _unpaused(turn): show_result_card()
+	while true:
+		var shown: int = said.at
+		await get_tree().create_timer(verdict_s).timeout
+		if not await _unpaused(turn) or not is_instance_valid(said) or said != talk: return
+		if said.at != shown: continue
+		if not said.advance(): break
+	show_result_card()
 
 ## The result card under the customer's words (once), then the shift goes on (`_advance`).
 func show_result_card() -> void:

@@ -415,7 +415,8 @@ for (const [name, enabled, makeStores] of makers) {
       // one-off grant there), then by the shipped 0.4.7 ones.
       const { crop_carrot } = rules.crops;
       const c046 = { ...rules, crops: { crop_carrot }, building_grants: undefined,
-        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, livestock: { ...rules.buildings.barn.livestock!, feed: 'crop_carrot', feed_amount: 2 } } },
+        // 0.4.6 barns came with two cows (before SEN-C-600).
+        buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, livestock: { ...rules.buildings.barn.livestock!, animals: ['cow', 'cow'], feed: 'crop_carrot', feed_amount: 2 } } },
         grants: { ...rules.grants, c046: { blueprint_barn: 1, wood: 20, stone: 10, crop_carrot: 3 } } };
       const old = await appFor(stores, { rules: c046 });
       const ada = await account(old, 'Ada');
@@ -859,7 +860,7 @@ for (const [name, enabled, makeStores] of makers) {
       expect(built.statusCode).toBe(200);
       const laidAt = T0 + 60_000 + 120_000;
       expect(built.json().parcel.farm).toMatchObject({ bag: { hoe_starter: 1, pail: 1 }, drop_seq: 1,
-        buildings: [{ type: 'well' }, { id: 2, type: 'coop', width: 7, depth: 5, rotation: 1, animals: ['hen_white', 'hen_brown', 'hen_white'] }],
+        buildings: [{ type: 'well' }, { id: 2, type: 'coop', width: 7, depth: 5, rotation: 1, animals: ['hen_white'] }],
         drops: [{ id: 1, item: 'egg', amount: 1, building: 2, animal: 0, ready_at: laidAt }] });
       v += 1;
       // No carrot left: refused, save and version unchanged.
@@ -877,6 +878,35 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await command(app, ada, after.farm_version, [{ type: 'pick_up', drop: 1 }])).json()).toMatchObject({ code: 'NO_DROP' });
       const sold = await command(app, ada, after.farm_version, [{ type: 'sell', item: 'egg', count: 1 }]);
       expect(sold.json().parcel.farm).toMatchObject({ coins: 32, sales: 2 });
+    });
+
+    it('SEN-C-600 buy_animal over HTTP: a hen for the config\'s price joins the coop; refusals change nothing; one buy even sent many times at once', async () => {
+      // The shipped prices are farm.test.ts's / livestock_buy.test.ts's; here the first hen costs what a fresh farm has over HTTP (one carrot).
+      const cheap = structuredClone(rules);
+      cheap.buildings.coop.livestock!.buy!.prices[0] = { coins: 0, feed: 1 };
+      const coopApp = await appFor(stores, { rules: cheap });
+      try {
+        const ada = await account(coopApp, 'Ada');
+        let v = await withCarrots(coopApp, ada, A);
+        // No coop yet: building 2 does not exist.
+        expect((await command(coopApp, ada, v, [{ type: 'buy_animal', building: 2 }])).json()).toMatchObject({ code: 'NO_BUILDING', parcel: { farm_version: v } });
+        const built = await command(coopApp, ada, v, [{ type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' },
+          { type: 'place_building', building: 'coop', x: 22, y: 22, rotation: 1 }]);
+        expect(built.statusCode).toBe(200);
+        v += 1;
+        expect(built.json().parcel.farm.bag.crop_carrot).toBe(1);
+        const results = await Promise.all(Array.from({ length: 5 }, () => command(coopApp, ada, v, [{ type: 'buy_animal', building: 2 }])));
+        expect(results.filter(r => r.statusCode === 200)).toHaveLength(1);
+        const after = await mine(coopApp, ada);
+        expect(after.farm.buildings[1].animals).toEqual(['hen_white', 'hen_brown']);
+        expect(after.farm.bag.crop_carrot).toBeUndefined();
+        // The second hen is the shipped price: short of carrots, refused, nothing changes.
+        const [, second] = rules.buildings.coop.livestock!.buy!.prices;
+        const short = await command(coopApp, ada, after.farm_version, [{ type: 'buy_animal', building: 2 }]);
+        expect(short.statusCode).toBe(422);
+        expect(short.json()).toMatchObject({ code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: second.feed }, parcel: { farm_version: after.farm_version } });
+        expect(await mine(coopApp, ada)).toEqual(after);
+      } finally { await coopApp.close(); }
     });
 
     it('C-181 barn over HTTP: the blueprint bought with coins, built with materials, two carrots give one milk that stays through re-entry and is picked once', async () => {
@@ -903,7 +933,7 @@ for (const [name, enabled, makeStores] of makers) {
         expect(built.statusCode).toBe(200);
         const givenAt = T0 + 60_000 + 900_000;
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { barn: T0 + 60_000 }, drop_seq: 1,
-          buildings: [{ type: 'well' }, { id: 2, type: 'barn', width: 11, depth: 6, rotation: 1, animals: ['cow', 'cow'], cutouts: [[0, 0, 2, 2]] }],
+          buildings: [{ type: 'well' }, { id: 2, type: 'barn', width: 11, depth: 6, rotation: 1, animals: ['cow'], cutouts: [[0, 0, 2, 2]] }],
           drops: [{ id: 1, item: 'milk', amount: 1, building: 2, animal: 0, ready_at: givenAt }] });
         expect(built.json().parcel.farm.bag).toEqual({ hoe_starter: 1, seed_carrot: 1, blueprint_cottage: 1, pail: 1 });
         v += 1;
@@ -948,7 +978,7 @@ for (const [name, enabled, makeStores] of makers) {
         expect(built.statusCode).toBe(200);
         const givenAt = T0 + 60_000 + 1_800_000;
         expect(built.json().parcel.farm).toMatchObject({ coins: 0, blueprints_claimed: { sheep_pen: T0 + 60_000 }, drop_seq: 1,
-          buildings: [{ type: 'well' }, { id: 2, type: 'sheep_pen', width: 6, depth: 6, rotation: 1, animals: ['sheep', 'sheep', 'sheep', 'sheep'] }],
+          buildings: [{ type: 'well' }, { id: 2, type: 'sheep_pen', width: 6, depth: 6, rotation: 1, animals: ['sheep'] }],
           drops: [{ id: 1, item: 'wool', amount: 1, building: 2, animal: 0, ready_at: givenAt }] });
         expect(built.json().parcel.farm.bag.wild_herb).toBeUndefined();
         v += 1;

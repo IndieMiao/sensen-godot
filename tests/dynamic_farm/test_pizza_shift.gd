@@ -15,7 +15,9 @@ extends SceneTree
 ## shift; SEN-C-480: the customer's words once they stand at the counter (Okay!, What?, Let customer go; no picture or
 ## list of the order; the card its own height from its first frame), What? said plainly (a vague order's pizza_ask),
 ## letting them go from their words, the ticket's words, a change of mind said once the sauce is on (or at Bake), the
-## verdict before the result card; taking the order; brushing and putting toppings with nothing marked, dimmed or
+## verdict before the result card; SEN-C-637: all of it a line at a time (a tap on the words, round them or on the screen
+## for the next; the keys and Okay! only with the last line, a small triangle before it; every line the customer can say
+## in two lines at most on the narrowest card; the patience and pizza_talk from the last line); taking the order; brushing and putting toppings with nothing marked, dimmed or
 ## counted; leaving mid-pizza and continuing it with the same pizza; the app dying mid-pizza and coming back to the
 ## same shift and order; the brick oven; the cutting board
 ## (the slices cut with no target, swipes that are and are not cuts, snapping onto the order's lines without drawing
@@ -47,6 +49,7 @@ extends SceneTree
 ## bowl at the foot on every screen.
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
+const TalkTest = preload("res://tests/dynamic_farm/test_pizza_talk.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
 const DIR := "user://test_pizza_shift"
 const PARCEL := "p-3512001"
@@ -292,9 +295,28 @@ func _tap(page: Control, x: float, y: float) -> void:
 func _to_bench(page: Control) -> void:
 	if page.step == "counter" and page.tools.has("open"): await page.open_shop()
 	await _until(func(): return page.step == "order" and page.talk != null)
+	await _hear(page)
 	await page._take_order()
 	await _frames(3)
 	_ready_dough(page)
+
+## SEN-C-637: the customer's lines tapped through (a tap on the screen away from them, each line checked to wrap in two
+## lines at most) until the last is up, with its keys.
+func _hear(page: Control) -> void:
+	for guard in 20:
+		if not is_instance_valid(page.talk): return
+		_check(page.talk.line_count() <= 2, "a line in two lines at most: " + page.talk.line)
+		if page.talk.is_last(): break
+		page.bench_press(Vector2(page.size.x * 0.5, 140))
+		page.bench_release(Vector2(page.size.x * 0.5, 140))
+		await _frames(1)
+
+## A released left click, as a tap's end.
+static func _up() -> InputEventMouseButton:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = false
+	return e
 
 ## The dough out of its bowl onto the board, then rubbed out flat (SEN-C-481).
 func _ready_dough(page: Control) -> void:
@@ -420,7 +442,43 @@ func _run() -> void:
 	_check(page.step == "order" and page.talk == null, "walking in: nothing said yet (the words wait for the customer to stand)")
 	await _until(func(): return page.step == "order" and page.talk != null)
 	var talk: Control = page.talk
-	_check(page.step == "order" and talk != null and talk.line == Talk.order_line(page.rules, page.order) and not talk.line.contains("Bake it")
+	var said_lines: Array = Talk.order_lines(page.rules, page.order)
+	# SEN-C-637: a line at a time; the keys wait for the last; the patience waits for it too.
+	await _frames(1)
+	var keys_hidden: bool = talk.keys.values().all(func(k): return not k.is_visible_in_tree())
+	_check(said_lines.size() >= 3 and talk.lines == said_lines and talk.line == said_lines[0] and talk.at == 0 and keys_hidden
+		and _find(talk, "More").visible and talk.line_count() <= 2 and page.tools.is_empty(),
+		"SEN-C-637: the customer's first line only (%d to come), a small triangle, no keys yet" % said_lines.size())
+	_check(not store.log.has("pizza_talk") and not page.order.has("talk_ms") and page.ticket.patience == 1.0,
+		"still talking: nothing sent, their patience not running")
+	ms += 3000
+	talk.tap()
+	await _frames(1)
+	_check(talk.at == 1 and talk.line == said_lines[1] and keys_hidden and not store.log.has("pizza_talk") and page.ticket.patience == 1.0,
+		"a tap on the words: the next line; 3 s of reading, the patience still full")
+	var bottom: float = talk.position.y + talk.size.y
+	# A tap on the screen above the words (the bench pad's own input, as a finger's): the next line; a drag does not.
+	var pad: Control = page._pad
+	var spot: Vector2 = pad.get_global_transform_with_canvas().affine_inverse() * Vector2(page.size.x * 0.5, 200.0)
+	for to: Vector2 in [spot + Vector2(0, 120), spot]:
+		var down := InputEventScreenTouch.new()
+		down.pressed = true
+		down.position = spot
+		pad._gui_input(down)
+		var lift := InputEventScreenTouch.new()
+		lift.position = to
+		pad._gui_input(lift)
+		await _frames(1)
+		if to != spot: _check(talk.at == 1, "a drag on the screen leaves the line")
+	_check(talk.at == 2 and talk.line == said_lines[2], "a tap on the screen brings the next")
+	await _hear(page)
+	_check(talk.is_last() and talk.line == said_lines.back() and not _find(talk, "More").visible
+		and talk.keys.values().all(func(k): return k.is_visible_in_tree()) and is_equal_approx(talk.position.y + talk.size.y, bottom),
+		"taps on the screen through to the last line: the keys with it, the triangle gone, the card's foot where it was")
+	await _frames(2)
+	_check(store.talks.size() == 1 and int(store.talks[0].at_ms) >= 3000 and int(page.order.talk_ms) == int(store.talks[0].at_ms),
+		"SEN-C-637: the patience runs from the last line: that moment (%d ms after reaching the counter) to the server" % int(store.talks[0].at_ms))
+	_check(page.step == "order" and talk != null and " ".join(talk.lines) == Talk.order_line(page.rules, page.order) and not " ".join(talk.lines).contains("Bake it")
 		and str((_find(talk, "NameTag") as UiTagPill).text) == Talk.name_of(page.order) and talk.keys.has("okay") and talk.keys.has("what")
 		and talk.keys.has("let_go") and page.tools.is_empty(),
 		"standing at the counter the customer says the server's order (no bakes: the brick oven, SEN-C-483): Okay!, What?, Let customer go")
@@ -438,12 +496,30 @@ func _run() -> void:
 	_check(first_h > 80.0 and first_h < 300.0 and is_equal_approx(first_h, probe.size.y) and is_equal_approx(probe.get_node("Box").size.y, first_h),
 		"the words' card is its fitted height on its first frame (%.0f, then %.0f)" % [first_h, probe.size.y])
 	probe.free()
+	# SEN-C-637: every line the customer can say (test_pizza_talk's spread of orders) wraps in two lines at most on the
+	# narrowest card (a 360 wide screen: 336).
+	var every: Array = TalkTest.every_line(page.rules)
+	var wrap: Control = page.Cards.TalkCard.new("Ivy", "", 336.0, [])
+	page._hud.add_child(wrap)
+	var over: Array = []
+	var most := 0
+	for l: String in every:
+		wrap.line = l
+		most = maxi(most, wrap.line_count())
+		if wrap.line_count() > 2: over.append(l)
+	wrap.free()
+	_check(every.size() > 1000 and over.is_empty() and most == 2,
+		"SEN-C-637: each of %d lines in two lines at most on the narrowest card (over: %s)" % [every.size(), over.slice(0, 3)])
 	# What?: said again plainly, sauce first (T-03); not a vague order: nothing sent.
 	var sent_before := store.log.size()
 	await page.ask_again()
 	talk = page.talk
-	_check(talk.line == Talk.repeat_line(page.rules, page.order) and talk.line.begins_with("Again: Half: tomato sauce, cheese and pepperoni.")
-		and not talk.keys.has("what") and store.log.size() == sent_before, "What?: the order again, sauce first; asked once; nothing sent")
+	_check(talk.lines == Talk.repeat_lines(page.rules, page.order) and talk.at == 0 and talk.line.ends_with("One half: tomato sauce, cheese and pepperoni.")
+		and not talk.keys.has("what") and store.log.size() == sent_before, "What?: the order again a line at a time, sauce first; asked once; nothing sent")
+	await page._take_order()
+	_check(page.step == "order" and page.talk == talk and not talk.is_last(), "Okay! waits for the last line")
+	await _hear(page)
+	_check(talk.is_last() and talk.keys.okay.is_visible_in_tree() and store.talks.size() == 1, "What?'s last line: the keys; the patience kept from before")
 	# Let customer go from their words: asked; Cancel leaves them talking.
 	page._talk_key("let_go")
 	await _frames(2)
@@ -798,8 +874,11 @@ func _run() -> void:
 		and int(sent_bake.out_ms) <= int(sub.t.sliced) and int(sub.t.sliced) <= int(sub.t.boxed) and int(sub.t.boxed) <= int(sub.t.served),
 		"the cuts and the sealed box of 6 go too, sliced and boxed in order between the bake and the serve")
 	# SEN-C-480: the verdict first, then the result card.
-	_check(page.step == "result" and _find(page, "ResultCard") == null and page.talk != null and Talk.LINES.perfect.has(page.talk.line)
-		and page.talk.keys.is_empty(), "handed over: the customer says what they think first, no result card yet")
+	_check(page.step == "result" and _find(page, "ResultCard") == null and page.talk != null and Talk.LINES.perfect.has(page.talk.lines)
+		and page.talk.line == page.talk.lines[0] and page.talk.keys.is_empty(), "handed over: the customer says what they think first, a line at a time, no result card yet")
+	page.talk.tap()
+	await _frames(1)
+	_check(page.talk.is_last() and _find(page, "ResultCard") == null, "a tap: their next line, still no result card")
 	await _until(func(): return _find(page, "ResultCard") != null)
 	await _frames(2)
 	card = _find(page, "ResultCard") as Control
@@ -856,6 +935,9 @@ func _run() -> void:
 	_check(page.step == "order" and page.talk == null and page.ticket.patience == 1.0, "SEN-C-504: walking in, their patience full")
 	await _until(func(): return page.step == "order" and page.talk != null)
 	await _frames(1)
+	_check(store.log.slice(sends).is_empty() and page.ticket.patience == 1.0, "SEN-C-637: #2 talking: nothing sent yet, patience full")
+	await _hear(page)
+	await _frames(1)
 	_check(store.log.slice(sends) == ["pizza_talk"] and store.calls == 1 and page.energy_now().value == 60 and int(page.order.no) == 2
 		and page.talk != null and page.talk.keys.has("okay"), "#2 at the counter, saying their order: only when they started ordering sent, no Energy")
 	_check(store.talks.back() == {"type": "pizza_talk", "order_id": 2, "at_ms": 8000} and int(store.farm.pizza.order.talk_ms) == 8000
@@ -894,6 +976,7 @@ func _run() -> void:
 	store.lose = "drop"
 	var talked_before := store.talks.size()
 	await _until(func(): return page.step == "order" and page.talk != null)
+	await _hear(page)
 	await _frames(1)
 	_check(store.talks.size() == talked_before and not store.farm.pizza.order.has("talk_ms") and int(page.order.talk_ms) == 3500
 		and FileAccess.file_exists(DIR.path_join(PARCEL + ".talk.json")) and page.ticket.patience == 1.0,
@@ -1134,6 +1217,7 @@ func _run() -> void:
 	_check(store.calls == 3 and page.need_sync and page.offline, "the opening's answer lost: the server has opened, the page does not know")
 	await page.open_shop()
 	await _until(func(): return page.step == "order" and page.talk != null)
+	await _hear(page)
 	_check(store.calls == 3 and int(page.order.no) == 1 and int(store.farm.energy.value) == 60,
 		"the next Open shop reads the save first: the shift's #1 walks in, no second Energy")
 	# R: Leave shop with the shift open asks first, saying the Energy is not given back; Cancel; then the shop closed.
@@ -1193,16 +1277,19 @@ func _dialogue_cases() -> void:
 	var page := await _open(store)
 	await page.open_shop()
 	await _until(func(): return page.step == "order" and page.talk != null)
-	var line: String = page.talk.line
+	await _hear(page)
+	var line: String = " ".join(page.talk.lines)
 	_check(line == Talk.order_line(page.rules, page.order) and line.contains("sweet little kernels") and not line.contains("corn")
 		and not line.contains("mushroom"), "a vague order said in a roundabout way; the change of mind not yet")
 	store.lose = "drop"
 	await page.ask_again()
-	_check(not page._asked() and page.talk.keys.has("what") and page.talk.line == line, "What? unheard: nothing changes")
+	_check(not page._asked() and page.talk.keys.has("what") and " ".join(page.talk.lines) == line and page.talk.is_last(),
+		"What? unheard: nothing changes")
 	await page.ask_again()
 	_check(store.log.count("pizza_ask") == 2 and store.farm.pizza.order.asked and page._asked()
-		and page.talk.line == Talk.repeat_line(page.rules, page.order) and page.talk.line.contains("corn") and not page.talk.keys.has("what"),
+		and page.talk.lines == Talk.repeat_lines(page.rules, page.order) and " ".join(page.talk.lines).contains("corn") and not page.talk.keys.has("what"),
 		"What? on a vague order: pizza_ask, then the order plainly")
+	await _hear(page)
 	await page._take_order()
 	await _frames(3)
 	_ready_dough(page)
@@ -1216,9 +1303,13 @@ func _dialogue_cases() -> void:
 	await _frames(2)
 	var twist := _find(page, "TwistCard")
 	var changed := Talk.twist_line(page.rules, page.order)
-	_check(twist != null and page.step == "top" and page.twist_said and twist.line == changed
-		and changed == "Oh! Actually, could you add a few mushrooms on one half?",
-		"Bake with the sauce on: the customer changes their mind first (one half, no side), the pizza stays on the bench")
+	_check(twist != null and page.step == "top" and page.twist_said and twist.lines == Talk.twist_lines(page.rules, page.order)
+		and twist.lines.back() == "Could you add a few mushrooms on one half?" and twist.at == 0 and not twist.keys.okay.is_visible_in_tree(),
+		"Bake with the sauce on: the customer changes their mind first (one half, no side), a line at a time, the pizza stays on the bench")
+	page._modal.gui_input.emit(_up())
+	await _frames(1)
+	_check(is_instance_valid(twist) and twist.is_last() and twist.keys.okay.is_visible_in_tree() and page._modal != null,
+		"a tap round it: the next line, with Okay!")
 	twist.key_pressed.emit("okay")
 	await _frames(2)
 	_check(_find(page, "TwistCard") == null and page._modal == null, "Okay!: back to the bench")
@@ -1261,6 +1352,7 @@ func _refusal_case() -> void:
 	_check(notice != null and store.log.has("pizza_serve") and store.served.is_empty(), "a refused pizza: the notice, nothing paid")
 	if notice != null: (notice as Node).ok_pressed.emit()
 	await _until(func(): return page.step == "order" and page.talk != null)
+	await _hear(page)
 	await _frames(2)
 	_check(page.step == "order" and int(page.order.id) == 1 and (page._box == null or not is_instance_valid(page._box))
 		and page._station.find_children("Box", "", true, false).filter(func(n): return not n.is_queued_for_deletion()).is_empty(),
@@ -1331,9 +1423,15 @@ func _layout_case(view: Vector2, label: String) -> void:
 	await page.open_shop()
 	await _until(func(): return page.step == "order" and page.talk != null)
 	await _frames(3)
-	var said: Rect2 = page.talk.get_global_rect()
-	_check(page.step == "order" and said.position.y > head.y + 40.0 and said.end.y <= view.y - 16.0 + 0.5 and said.position.x >= 12.0
-		and said.end.x <= view.x - 12.0 + 0.5, label + ": the customer's words under their head, on the screen")
+	var on_screen := true
+	for guard in 20:
+		var said: Rect2 = page.talk.get_global_rect()
+		on_screen = on_screen and said.position.y > head.y + 40.0 and said.end.y <= view.y - 16.0 + 0.5 and said.position.x >= 12.0 \
+			and said.end.x <= view.x - 12.0 + 0.5 and page.talk.line_count() <= 2
+		if page.talk.is_last(): break
+		page.talk.tap()
+		await _frames(1)
+	_check(page.step == "order" and on_screen, label + ": each of the customer's lines under their head, on the screen, two lines at most")
 	await page._take_order()
 	await _frames(3)
 	# SEN-C-481: the bin, the dough bowl, Undo and Bake at the bench's foot: all on screen, none over another or the board.

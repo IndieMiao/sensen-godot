@@ -411,3 +411,11 @@ CREATE TABLE IF NOT EXISTS parcel_age_answers (
   age_ok       boolean NOT NULL,
   answered_at  bigint NOT NULL
 );
+
+-- 一次性数据迁移的执行记录（SEN-C-600 起）：每项一行，和改数据在同一个事务里写入；已有这一行的迁移不再执行。
+-- detail 记执行时改了多少（例如老存档动物只留一只：改了几块地、几栋、删了几只、删了几份还没下的产物）。只加表，旧版本忽略它。
+CREATE TABLE IF NOT EXISTS data_migrations (
+  id          text PRIMARY KEY,
+  applied_at  bigint NOT NULL,
+  detail      jsonb NOT NULL DEFAULT '{}'::jsonb
+);
