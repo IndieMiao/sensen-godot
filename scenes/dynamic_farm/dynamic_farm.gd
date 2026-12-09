@@ -74,6 +74,7 @@ const PROFILE := "res://scenes/dynamic_farm/parcel_profile.gd"
 ## C-224: the cottage's door on the farm and the interior it opens.
 const CottageDoor = preload("res://scenes/dynamic_farm/cottage_door.gd")
 const Space = preload("res://modules/dynamic_farm/parcel_space.gd")
+const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const Visit = preload("res://modules/dynamic_farm/parcel_visit.gd")
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 ## Over the parcel's own HUD (20) and under the host's loading panel (30, hidden once the parcel is up).
@@ -1478,6 +1479,13 @@ func open_cottage() -> void:
 		"farm_version": _farming.farm_version, "clock_offset": _farming.server_now() - int(Time.get_unix_time_from_system() * 1000.0),
 		"cell_m": _walk.cell_m, "item_names": _farming.item_names()})
 	_in_cottage = room != null
+
+## SEN-C-629: the Energy card's Coffee tile, `Show on map` (LOCK-08): the farm leaves for the map, which opens on
+## Washington Square's pin (Jasmine's Travel Post). The player is not moved and nothing is entered.
+func show_on_map() -> void:
+	if _back_sent: return
+	TownEntry.request_focus()
+	_request_back()
 
 func show_house() -> void:
 	var home := ParcelFarm.home_building(_farming.farm) if _farming != null else {}

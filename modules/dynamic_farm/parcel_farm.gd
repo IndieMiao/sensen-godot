@@ -859,10 +859,6 @@ static func day_key(rule_set: Dictionary, now: int) -> String:
 static func next_rollover(rule_set: Dictionary, now: int) -> int:
 	return Time.get_unix_time_from_datetime_string(day_key(rule_set, now) + "T00:00:00") * 1000 + DAY_MS - _day_shift(rule_set)
 
-## Whether an old save's Rest (gone since SEN-C-628, `rested_on` is no longer written) fell on this player day.
-static func rested_today(rule_set: Dictionary, state: Dictionary, now: int) -> bool:
-	return energy_of(rule_set, state, now).rested_on == day_key(rule_set, now)
-
 static func _day_shift(rule_set: Dictionary) -> int:
 	var d: Dictionary = rule_set.energy.day
 	return (int(d.utc_offset_hours) - int(d.rollover_hour)) * 3600000
