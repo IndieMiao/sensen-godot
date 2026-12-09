@@ -10,7 +10,9 @@ extends SceneTree
 ##   order (needed → full → feed → coins), the price as NEED-TILEs;
 ## - Buy: every key still while it is out, the answer redraws the sheet, `Chicken added`; a refusal from a changed save says
 ##   nothing and shows the grey key; a failed send says `Couldn't buy. Try again.` and takes nothing;
-## - the farm draws a bought animal in its house (ParcelLivestock redraws a yard whose herd grew).
+## - the farm draws a bought animal in its house (ParcelLivestock redraws a yard whose herd grew);
+## - SEN-C-655: in 简体中文 under a UI that translates, the key, the sheet and its toasts read PM's final copy (the short
+##   words stay English elsewhere); under the dynamic farm's root, which does not translate, they stay English.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_animals_sheet.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -47,6 +49,7 @@ func _run() -> void:
 	await _sheet_rows()
 	await _buy()
 	await _refusals()
+	await _chinese()
 	_farm_draws_it()
 	_clean()
 	print("ANIMALS_SHEET checks=%d failures=%d" % [checks, failures])
@@ -328,6 +331,110 @@ func _refusals() -> void:
 		"the grey key says `Need 10 more coins`, nothing taken")
 	town.close()
 	await process_frame
+
+# ---------------------------------------------------------------- 简体中文 (SEN-C-655)
+## The words follow the UI's own auto-translation (C-655#39; LOCK-23's English default, C-144). Translating in 简体中文:
+## the key, the sheet and its toasts read PM's final copy (C-655#7, C-45) word for word, and the same short words
+## (`Buy`, `Coins`, `Cow` …) stay English on every other screen. Under a root that does not translate (the dynamic
+## farm's, dynamic_farm_map.tscn) everything stays English in 简体中文 too, like the page's Close and Scott's other keys.
+func _chinese() -> void:
+	var device := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	_check(TranslationServer.translate("Close") == "关闭", "the Journey table is in (Close → %s)" % TranslationServer.translate("Close"))
+	var leaks: Array = ["Animals", "Buy", "Coins", "Chicken", "Cow", "Sheep", "Corn", "Wild Herb", "Coop", "Barn", "Sheep Pen",
+		"Need %d more coins", "Need %d more %s"].filter(func(w: String) -> bool: return TranslationServer.translate(w) != w)
+	_check(leaks.is_empty(), "the sheet's words stay English on other screens (translated: %s)" % [leaks])
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/localization/zh_CN.json"))
+	_check(not raw.has("Need %d more %s@animals"), "no shared `Need %d more %s` line (not in C-655#7; C-655#39)")
+	var rules := ParcelFarm.rules()
+	var english: Array = Sheet.model(rules, _farm([], {}, 640))
+	_check(english.map(func(e): return e.name) == ["Chicken", "Cow", "Sheep"] and english[0].reason == "Coop needed",
+		"not translating (the default): English in 简体中文 too")
+	var bare: Array = Sheet.model(rules, _farm([], {}, 640), true)
+	_check(bare.map(func(e): return e.name) == ["鸡", "奶牛", "羊"] and bare.map(func(e): return e.en) == ["Chicken", "Cow", "Sheep"],
+		"rows: 鸡, 奶牛, 羊 (%s)" % [bare.map(func(e): return e.name)])
+	_check(bare.map(func(e): return e.reason) == ["需要鸡舍", "需要牛棚", "需要羊圈"], "no house: 需要鸡舍 / 需要牛棚 / 需要羊圈 (%s)" % [bare.map(func(e): return e.reason)])
+	var rows: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep", "sheep"])],
+		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640), true)
+	var tile_names: Array = rows.map(func(e): return e.tiles.map(func(t): return t.name))
+	_check(tile_names == [["胡萝卜", "金币"], ["玉米", "金币"], ["野香草", "金币"]], "tiles: 胡萝卜 / 玉米 / 野香草, 金币 (%s)" % [tile_names])
+	_check(rows.map(func(e): return e.reason) == ["", "玉米还差 1", ""], "玉米还差 1 (%s)" % [rows.map(func(e): return e.reason)])
+	var short: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"]), _barn(["cow"]), _pen(["sheep"])],
+		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180), true)
+	_check(short.map(func(e): return e.reason) == ["胡萝卜还差 3", "还差 20 金币", "野香草还差 3"], "short: %s" % [short.map(func(e): return e.reason)])
+	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
+	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
+		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
+	_check(full.map(func(e): return e.reason) == ["鸡舍已满", "牛棚已满", "羊圈已满"], "full: %s" % [full.map(func(e): return e.reason)])
+	_check(Sheet.short_of("Pumpkin", 2, true) == "Need 2 more Pumpkin", "a feed with no line of its own stays English, not half translated")
+	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡", "买到一头奶牛", "买到一只羊"], "bought toasts")
+	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
+	_clean()
+	var store := _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	var town := await _open(store)
+	_check(town.can_auto_translate() and town.keys.animals.label == "动物", "translating: Scott's key 动物 (%s)" % town.keys.animals.label)
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	var sheet: Node = town.animals_sheet
+	_check(sheet.translating and sheet.title.text == "动物" and sheet.keys.coop.label == "购买" and sheet.keys.barn.reason == "需要牛棚",
+		"the sheet: 动物, 购买, 需要牛棚")
+	_check((sheet.cards.coop.find_child("Name", true, false) as Label).text == "鸡", "the card: 鸡")
+	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
+	_check(tiles == ["胡萝卜", "金币"], "its NEED-TILEs: 胡萝卜, 金币 (%s)" % [tiles])
+	var r: Dictionary = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(r.ok and town.toast.current_text() == "买到一只鸡", "bought: 买到一只鸡 (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = await _open_sheet(DownStore.new(store))
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(not r.ok and town.toast.current_text() == "购买失败，请重试。", "a failed send: 购买失败，请重试。 (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	# Under the dynamic farm's root (auto-translation off): English in 简体中文, as the rest of the page.
+	var holder := Control.new()
+	holder.name = "NoTranslate"
+	holder.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(holder)
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = Town.open(holder, Town.CARPENTER, store, PARCEL, DIR.path_join("met.json"))
+	for i in 4: await process_frame
+	_check(not town.can_auto_translate() and town.keys.animals.label == "Animals", "not translating: Scott's key Animals (%s)" % town.keys.animals.label)
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	sheet = town.animals_sheet
+	var names: Array = sheet.cards.values().map(func(c: Control): return (c.find_child("Name", true, false) as Label).text)
+	tiles = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
+	_check(not sheet.translating and sheet.title.text == "Animals" and names == ["Chicken", "Cow", "Sheep"] and sheet.keys.coop.label == "Buy"
+		and sheet.keys.barn.reason == "Barn needed" and tiles == ["Carrot", "Coins"],
+		"the sheet in English: Animals, Chicken/Cow/Sheep, Buy, Barn needed, Carrot/Coins (%s, %s)" % [names, tiles])
+	_check(not sheet.close_button.can_auto_translate(), "its Close is not translated either (English like the page)")
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(r.ok and town.toast.current_text() == "Chicken added", "bought: Chicken added (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = Town.open(holder, Town.CARPENTER, DownStore.new(store), PARCEL, DIR.path_join("met.json"))
+	for i in 4: await process_frame
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(not r.ok and town.toast.current_text() == "Couldn't buy. Try again.", "a failed send: Couldn't buy. Try again. (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	holder.queue_free()
+	TranslationServer.set_locale("en")
+	var back: Array = Sheet.model(rules, _farm([], {}, 640), true)
+	_check(back.map(func(e): return e.name) == ["Chicken", "Cow", "Sheep"] and back[0].reason == "Coop needed", "English locale: Chicken, Coop needed")
+	TranslationServer.set_locale(device)
 
 # ---------------------------------------------------------------- the farm
 func _farm_draws_it() -> void:
