@@ -78,6 +78,10 @@ func _run() -> void:
 	await _wait(0.8)
 	await page.open_shop()
 	while not (page.step == "order" and page.talk != null): await process_frame
+	# SEN-C-637: the customer's lines tapped through to the last (Okay! comes with it).
+	while not page.talk.is_last():
+		page.talk.tap()
+		await process_frame
 	await page._take_order()
 	await _wait(0.6)
 	page.drag_dough(page.bowl.get_global_rect().get_center().lerp(_at(page, 0.0, 0.0), 0.5))

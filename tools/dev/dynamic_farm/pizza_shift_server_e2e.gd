@@ -158,16 +158,20 @@ func _next_customer(page: Control) -> bool:
 
 func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	_check(await _next_customer(page), "customer #%d at the counter" % int(page.order.get("no", 0)))
-	print("SAID ", page.talk.line if page.talk != null else "-")
-	_check(page.talk != null and page.talk.line == Talk.order_line(page.rules, page.order), "#%d says the server's order in their words"
+	print("SAID ", " | ".join(page.talk.lines) if page.talk != null else "-")
+	_check(page.talk != null and page.talk.lines == Talk.order_lines(page.rules, page.order), "#%d says the server's order in their words"
 		% int(page.order.get("no", 0)))
+	# SEN-C-637: a line at a time; the patience runs from the last.
+	while page.talk != null and not page.talk.is_last():
+		page.talk.tap()
+		await process_frame
 	var heard := Time.get_ticks_msec() + 5000
 	while not Shop.order_of(page.farm).has("talk_ms") and Time.get_ticks_msec() < heard: await process_frame
 	var kept := Shop.order_of(page.farm)
 	print("TALK #%d talk_ms=%s page=%s" % [int(page.order.get("no", 0)), kept.get("talk_ms"), page.order.get("talk_ms")])
 	_check(kept.has("talk_ms") and int(kept.talk_ms) == int(page.order.get("talk_ms", -1))
 		and int(kept.talk_ms) <= int(page.rules.patience.talk_max_ms) and page.ticket.patience > 0.99,
-		"SEN-C-504: #%d's patience from when they started ordering, the server has the page's moment" % int(page.order.get("no", 0)))
+		"SEN-C-504 / SEN-C-637: #%d's patience from their last line, the server has the page's moment" % int(page.order.get("no", 0)))
 	await page._take_order()
 	await _frames(4)
 	_ready_dough(page)
@@ -181,8 +185,8 @@ func _serve_one(page: Control, right: bool, slices_right := true) -> Dictionary:
 	_drag(page, page._box.get_global_transform_with_canvas().origin, page._customer_rect().get_center())
 	var until := Time.get_ticks_msec() + 30000
 	while page.step != "result" and Time.get_ticks_msec() < until: await process_frame
-	print("VERDICT ", page.talk.line if page.talk != null else "-")
-	_check(page.talk != null and page.talk.line == Talk.verdict_line(Shop.last_of(page.farm), page.order) and page._modal == null,
+	print("VERDICT ", " | ".join(page.talk.lines) if page.talk != null else "-")
+	_check(page.talk != null and page.talk.lines == Talk.verdict_lines(Shop.last_of(page.farm), page.order) and page._modal == null,
 		"the verdict before the result card")
 	var paid := Shop.last_of(page.farm)
 	_check(str(paid.get("mood", "")) == Shop.mood_of(page.rules, page.order, int(paid.get("served_ms", -1))),
