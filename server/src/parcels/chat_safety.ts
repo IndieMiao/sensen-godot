@@ -264,6 +264,8 @@ export class ChatGuard {
   readonly limiter: ChatRateLimiter;
   readonly filter: ChatFilter;
   readonly mutes: ChatMuteStore;
+  /** SEN-C-590：告诉了客户端 player 的禁言（解除时间，0 没禁言；null 查不出来、没告诉）。buildApp 接到 MuteWatch.noted。 */
+  onTold?: (player: string, until: number | null) => void;
   private now: () => number;
   constructor(deps: ChatGuardDeps) {
     this.filter = deps.filter;
@@ -279,7 +281,10 @@ export class ChatGuard {
   async check(player: string, kind: ChatKind, scope: string, raw: unknown): Promise<ChatVerdict> {
     const now = this.now();
     const muted = await this.mutes.active(player, now);
-    if (muted) return { ok: false, code: 'MUTED', until: muted.muted_until };
+    if (muted) {
+      this.told(player, muted.muted_until);   // 回给客户端的 MUTED 带着解除时间
+      return { ok: false, code: 'MUTED', until: muted.muted_until };
+    }
     const shaped = this.filter.shape(raw);
     if (!shaped.ok) return shaped;
     const again = this.limiter.repeatWait(player, kind, scope, shaped.text, now);
@@ -296,6 +301,9 @@ export class ChatGuard {
     return (await this.mutes.active(player, this.now()))?.muted_until ?? null;
   }
 
+  /** SEN-C-590：房间的 joined、社交连接的见面消息告诉了客户端禁言状态（until，0 没禁言；null 查不出来、没告诉）。 */
+  told(player: string, until: number | null): void { this.onTold?.(player, until); }
+
   /** 删号：内存里的限流记录去掉（禁言由 PostgreSQL 级联或 store.forgetPlayer 删）。 */
   async forget(player: string): Promise<void> {
     this.limiter.forget(player);
@@ -307,16 +315,20 @@ export class ChatGuard {
 
 /** MuteWatch 多久查一次连着的人的禁言（运维命令直接写库，本进程不知道）。 */
 export const MUTE_WATCH_MS = 30_000;
+/** MuteWatch 不知道客户端以为怎样（查不出来的时候）：和哪个解除时间都不同，下一次查时一定告诉。 */
+const UNKNOWN = -1;
 
 /**
  * SEN-C-581（SEN-C-568 的已知缺口）：连着的人中途被禁言、提前解除时告诉客户端，聊天条不用等下一句被拒或重新进房才换。
  * - 本进程里的禁言（多人举报自动禁言，ParcelSafety.muted）马上告诉：muted(player, until)。
  * - 运维命令（src/ops/chat_mutes.ts）直接写库：每 intervalMs 一次查一批连着的人（who()）的禁言，和上次告诉的比，变了就告诉。
- * tell(player, until)：until 为解除时间（毫秒），0 为没在禁言（解除了、到期了）。第一次看到的人按“没禁言”算，所以进房时已在
- * 禁言中的人会再收到一次同样的时间，客户端照设一遍。
+ * tell(player, until)：until 为解除时间（毫秒），0 为没在禁言（解除了、到期了）。
+ * SEN-C-590：别处告诉了客户端的也记下（noted：私聊、频道回的 MUTED，房间 joined 的 muted_until，社交连接见面时的 chat_mute），
+ * 同一个查询周期里禁言又解除、客户端只从 MUTED 得知的，下一次查到没禁言也会告诉。第一次看到的人（之前没记下的，或查不出来的）
+ * 下一次查时照告诉当前状态（含 0），断线期间解除的重连后也能清掉。
  */
 export class MuteWatch {
-  /** 连着的人 → 上次告诉他的解除时间（0 没禁言）。 */
+  /** 连着的人 → 上次告诉他的解除时间（0 没禁言；UNKNOWN 不知道客户端以为怎样）。 */
   private told = new Map<string, number>();
   private timer: ReturnType<typeof setInterval>;
   private sweeping = false;
@@ -334,6 +346,11 @@ export class MuteWatch {
     this.tell(player, until);
   }
 
+  /** SEN-C-590：别处已经告诉了 player 的客户端（until；null 查不出来，下一次查时照告诉）：记下，不再推。 */
+  noted(player: string, until: number | null): void {
+    this.told.set(player, until ?? UNKNOWN);
+  }
+
   /** 查一遍连着的人（定时器调用，测试直接调）。 */
   async sweep(): Promise<void> {
     if (this.sweeping) return;
@@ -342,10 +359,12 @@ export class MuteWatch {
       const players = [...new Set(this.who())];
       for (const p of [...this.told.keys()]) if (!players.includes(p)) this.told.delete(p);
       if (!players.length) return;
+      const before = new Map(players.map(p => [p, this.told.get(p)]));
       const now = this.now(), active = await this.mutes.activeFor(players, now);
       for (const p of players) {
-        const until = active.get(p) ?? 0;
-        if (until === (this.told.get(p) ?? 0)) continue;
+        const until = active.get(p) ?? 0, last = this.told.get(p);
+        // 查的时候别处刚告诉过（muted、noted）：以那次为准，下一次再比
+        if (last !== before.get(p) || until === last) continue;
         this.told.set(p, until);
         this.tell(p, until);
       }

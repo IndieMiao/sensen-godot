@@ -211,8 +211,11 @@ func _on_joined(info: Dictionary) -> void:
 	if not bool(info.get("rejoined", false)) or not was_open: _clear()
 	# SEN-C-568: a muted player's join says till when; none: not muted (lifted meanwhile, or never)
 	var until = info.get("muted_until")
-	muted_until = int(until) if open and (until is int or until is float) and float(until) > 0 else 0
-	if muted_until > 0: _tell_mute()   # SEN-C-581: a join without it may only mean the look-up failed: not told
+	var told := open and (until is int or until is float)
+	muted_until = int(until) if told and float(until) > 0 else 0
+	# SEN-C-581: a join without it may only mean the look-up failed: not told. SEN-C-590: 0 says not muted (lifted
+	# while away), so the chat page's strip goes too.
+	if told: _tell_mute()
 	if not open: _close_drawer()
 	_refresh_bar()
 	_refresh_drawer()

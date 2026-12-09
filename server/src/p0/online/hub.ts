@@ -88,6 +88,8 @@ export interface RoomChat {
   keep(at: Occupant, player: string, text: string): { id: number; at: number };
   /** SEN-C-568: when this player's mute ends (ms), null when not muted; joined tells it to a client in an open channel. */
   mutedUntil?(player: string): Promise<number | null>;
+  /** SEN-C-590: what that joined told (`until` ms, 0: not muted; null: the lookup failed, nothing told). */
+  told?(player: string, until: number | null): void;
 }
 
 /** Who an upgrade is (an identify hook's answer, the dynamic farm's sign-in token, C-326): the player key rooms use, the
@@ -237,7 +239,8 @@ export class P0OnlineHub {
   /** C-390: a join whose room `admit` looks something up first; once it answers, the join as ever (its `pass`, its room),
    * unless the session has gone or been replaced meanwhile. A lookup that fails answers ONLINE_UNAVAILABLE.
    * SEN-C-568: a join to an open channel by a client that shows it looks up the player's mute first (joined's
-   * `muted_until`; a lookup that fails joins without it). A join or leave sent while one waits goes in its place. */
+   * `muted_until`; a lookup that fails joins without it). A join or leave sent while one waits goes in its place.
+   * SEN-C-590: a lookup that finds no mute says `muted_until: 0`, so a mute lifted while the client was away is let off. */
   private joinFirst(c: Conn, b: Record<string, unknown>): void {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
     const turn = ++c.turn;
@@ -246,14 +249,15 @@ export class P0OnlineHub {
     const muting = (b.chat ?? c.chat) && chat?.mutedUntil && chat.open(b.outpost) ? chat.mutedUntil(c.player) : undefined;
     if (!admitting && !muting) { this.join(c, b); return; }
     const live = () => this.byPlayer.get(c.player) === c && c.ws.readyState === WebSocket.OPEN && c.turn === turn;
-    Promise.all([admitting, muting?.catch(() => null)]).then(([code, until]) => {
+    Promise.all([admitting, muting?.then(until => until ?? 0, () => null)]).then(([code, until]) => {
       if (!live()) return;
       if (code) { this.send(c, { t: 'error', code }); return; }
-      try { this.join(c, b, until ?? null); } catch (error) { this.failed(c, error); }
+      try { this.join(c, b, until); } catch (error) { this.failed(c, error); }
     }, () => { if (live()) this.send(c, { t: 'error', code: 'ONLINE_UNAVAILABLE' }); });
   }
 
-  private join(c: Conn, b: Record<string, unknown>, mutedUntil: number | null = null): void {
+  /** `mutedUntil`: the player's mute as looked up (0: none; null: the lookup failed; undefined: not looked up). */
+  private join(c: Conn, b: Record<string, unknown>, mutedUntil?: number | null): void {
     if (typeof b.outpost !== 'string') throw new Error('SCHEMA');
     const at = Array.isArray(b.at) && b.at.length === 2 && b.at.every(v => typeof v === 'number' && Number.isFinite(v))
       ? b.at as [number, number] : undefined;
@@ -288,11 +292,14 @@ export class P0OnlineHub {
     const me = this.deps.rooms.occupant(c.player)!;
     c.epoch++;
     // SEN-C-529: a client that shows the channel is told whether this room has one open; the others' joined is as before.
-    // SEN-C-568: in an open one, a muted player's joined says till when (ms), so the pill is locked from the start.
+    // SEN-C-568: in an open one, a muted player's joined says till when (ms), so the pill is locked from the start;
+    // SEN-C-590: one not muted says 0 (a failed lookup says nothing), and the mute watch is told what was said.
     const open = !!c.chat && !!this.deps.chat?.open(placed.outpost);
+    const told = open && mutedUntil !== undefined;
     this.send(c, { t: 'joined', protocol: 1, outpost: placed.outpost, room: placed.room, capacity: placed.capacity,
       rejoined: placed.rejoined, self: me.id, epoch: c.epoch, spawn: [me.x, me.z], snapshot_hz: 1000 / LIMITS.snapshot_ms,
-      ...(c.chat && this.deps.chat ? { chat: open } : {}), ...(open && mutedUntil ? { muted_until: mutedUntil } : {}) });
+      ...(c.chat && this.deps.chat ? { chat: open } : {}), ...(told && mutedUntil !== null ? { muted_until: mutedUntil } : {}) });
+    if (told) this.deps.chat?.told?.(c.player, mutedUntil);
     const members = this.deps.rooms.members(me.outpost, me.room, me.layout), mine = this.seenBy(c.player, members);
     this.send(c, { t: 'roster', count: mine.length, members: mine.map(m => this.view(m)) });
     for (const m of members) if (m.player !== c.player && this.sees(m.player, c.player))
