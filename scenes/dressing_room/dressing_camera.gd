@@ -119,13 +119,19 @@ static func outfit_box(floor_y: float) -> AABB:
 	return _span(maxf(floor_y, 0.0), box.end.y, box.size.x)
 
 ## SEN-C-634: the hem of `part_id` as `rig` draws it in `slot` (world y of its mesh's lowest point), INF while the rig
-## draws another part there (a stand-in, still loading) or a part without a mesh.
-static func outfit_floor_of(rig: AvatarRig, slot: StringName, part_id: String) -> float:
-	if rig == null or part_id == "" or rig.skeleton == null or not rig.skeleton.is_inside_tree(): return INF
-	var def := rig.worn_part(slot)
-	if def == null or def.id != part_id or def.mesh == null: return INF
+## draws another part there (a stand-in, still loading) or a part without a mesh. `rig` is an AvatarRig, typed Node3D
+## like merged_aabb's: naming AvatarRig here would make every script using DressingCamera (p0_actor, p0_pond and the map
+## through them) compile the avatar loader, whose AppRouter autoload a headless --script run does not have.
+static func outfit_floor_of(rig: Node3D, slot: StringName, part_id: String) -> float:
+	if rig == null or part_id == "" or not rig.has_method(&"worn_part"): return INF
+	var skeleton := rig.get(&"skeleton") as Skeleton3D
+	if skeleton == null or not skeleton.is_inside_tree(): return INF
+	var def: Resource = rig.call(&"worn_part", slot)
+	if def == null or def.get(&"id") != part_id: return INF
+	var mesh := def.get(&"mesh") as Mesh
+	if mesh == null: return INF
 	# The parts' mesh instances sit on the skeleton untransformed (AvatarAssembler*), as merged_aabb reads them.
-	return (rig.skeleton.global_transform * def.mesh.get_aabb()).position.y
+	return (skeleton.global_transform * mesh.get_aabb()).position.y
 
 static func _span(y0: float, y1: float, w: float) -> AABB:
 	return AABB(Vector3(-w * 0.5, y0, -w * 0.5), Vector3(w, maxf(y1 - y0, 0.001), w))
