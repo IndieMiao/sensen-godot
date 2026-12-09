@@ -85,7 +85,8 @@ func test_sheet_sits_at_the_foot_with_the_designed_height() -> void:
 		assert_float(rect.position.x).is_equal_approx(0.0, 0.5)
 		assert_float(rect.size.x).is_equal_approx(360.0, 0.5)
 		var band := drawer.get_node("Band") as Control
-		assert_float(band.size.y).is_equal(52.0)
+		# SEN-C-615: 60 high (52 before), the Ø44 chips 8 clear of its top and foot like Buy in the buy bar
+		assert_float(band.size.y).is_equal(60.0)
 		var sb := band.get_theme_stylebox("panel") as StyleBoxFlat
 		assert_bool(sb.bg_color.is_equal_approx(UiTokens.COLOR_SURFACE_HEADER)).is_true()
 		var hero := drawer.get_node("Hero") as TextureRect
@@ -154,8 +155,8 @@ func test_parts_are_round_cells_four_to_a_row() -> void:
 	assert_float(second.position.x - first.end.x).is_equal_approx(12.0, 0.5)
 	var fifth := (cells[4] as Control).get_global_rect()
 	assert_float(fifth.position.y - first.position.y).is_equal_approx(first.size.y + 14.0, 0.5)
-	# the grid starts 34 under the band
-	assert_float(first.position.y - s.drawer.get_global_rect().position.y).is_equal_approx(52.0 + 34.0, 0.5)
+	# the grid starts 34 under the band (60 high since SEN-C-615)
+	assert_float(first.position.y - s.drawer.get_global_rect().position.y).is_equal_approx(60.0 + 34.0, 0.5)
 	var title: Label = s.parts_panel.title
 	assert_str(title.text).is_equal("Hair")
 	assert_float(title.position.x).is_equal(20.0)
@@ -171,7 +172,13 @@ func test_slot_tabs_are_five_chips_on_the_band() -> void:
 		assert_bool(rect.size.is_equal_approx(Vector2(44, 44))).is_true()
 		assert_float(rect.position.x).is_greater_equal(96.0 - 0.5)
 		assert_float(rect.end.x).is_less_equal(360.0 - 12.0 + 0.5)
-		assert_float(rect.get_center().y - s.drawer.get_global_rect().position.y).is_equal_approx(26.0, 0.5)
+		# SEN-C-615 (the owner's C-611#4): 8 clear of the band's top and foot (Buy's 8 in the 60 buy bar), not touching it
+		var band: Rect2 = s.drawer.get_node("Band").get_global_rect()
+		assert_float(rect.get_center().y - band.position.y).is_equal_approx(30.0, 0.5)
+		assert_float(rect.position.y - band.position.y).is_equal_approx(8.0, 0.5)
+		assert_float(band.end.y - rect.end.y).is_equal_approx(8.0, 0.5)
+		# the open chip's ring (3 round it) still clear of the edges
+		assert_float(rect.position.y - band.position.y).is_greater(3.0)
 	# SEN-C-508 (SEN-C-502 c): Glasses became Accessories, with Glasses / Masks / Headsets / Handheld under it.
 	assert_array(names).contains_exactly(["Hair", "Outfits", "Shoes", "Bags", "Accessories"])
 	assert_bool(names.has("body")).is_false()
