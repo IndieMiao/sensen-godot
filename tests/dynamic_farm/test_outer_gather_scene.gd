@@ -15,6 +15,8 @@ const DAY_MS := 86_400_000
 const ITEMS := {"tree": ["wood", "Timber"], "flower": ["wild_herb", "Wild Herb"], "rock": ["stone", "Stone"]}
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 ## Per kind (SEN-Q-342): [key verb, hits, Energy, amount].
+## C-608: the grip tool each kind's hits show in the hand (the herb's pull none).
+const TOOL_HELD := {"tree": ["Axe"], "rock": ["Pickaxe"], "flower": []}
 const NUMBERS := {"tree": ["Chop", 3, 3, 2], "rock": ["Break", 2, 2, 1], "flower": ["Pick", 1, 2, 1]}
 
 ## Answers every command with a refusal (the store's own reply stands for a server that disagreed).
@@ -154,7 +156,7 @@ func _key(farming: Node) -> Array:
 ## C-538: also `seen_at`, the stage's entries played meanwhile -> [the frame of the press it was first seen in, the
 ## length (s) of the frame before], and `frames`.
 func _press(farming: Node, hold := false) -> Dictionary:
-	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": [], "seen_at": {}, "frames": 0}
+	var seen := {"clips": {}, "moved": 0.0, "early": false, "floats": [], "seen_at": {}, "frames": 0, "tools": {}}
 	var start: Vector3 = scene._walk.position
 	var player := scene._rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	var from: int = farming.gather_stage.played.size() if farming.gather_stage != null else 0
@@ -171,6 +173,7 @@ func _press(farming: Node, hold := false) -> Dictionary:
 				if not seen.seen_at.has(entry): seen.seen_at[entry] = [seen.frames, (now_us - last_us) / 1e6]
 		last_us = now_us
 		if player != null: seen.clips[player.current_animation] = true
+		for tool in _held_tools(): seen.tools[tool] = true   # C-608
 		for text in _floats(farming): if not text in seen.floats: seen.floats.append(text)
 		await process_frame
 	if hold: farming._key.released.emit()
@@ -178,6 +181,12 @@ func _press(farming: Node, hold := false) -> Dictionary:
 	for i in 2: await process_frame
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
+
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+func _held_tools() -> Array:
+	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
+	if grip == null: return []
+	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
 
 ## Waits until the stage has let the object go (its last clip played out), at most a few seconds.
 func _settled(farming: Node) -> void:
@@ -243,6 +252,7 @@ func _first_visit() -> Dictionary:
 			var version: int = farming.farm_version
 			var seen := await _press(farming, kind == "rock")
 			floats = seen.floats
+			_check(seen.tools.keys() == TOOL_HELD[kind], "C-608: a %s's hit holds %s, never the hoe (%s)" % [kind, TOOL_HELD[kind], seen.tools])
 			if kind == "rock": break   # held down: the rock's two hits in one press
 			_check(farming.farm_version == version and farming.energy_value() == energy_had and int(farming.farm.bag.get(ITEMS[kind][0], 0)) == had,
 				"hit %d of the %s sends nothing" % [hit + 1, kind])
@@ -257,6 +267,7 @@ func _first_visit() -> Dictionary:
 			var seen := await _press(farming)
 			last_press = seen
 			floats = seen.floats
+			_check(seen.tools.keys() == TOOL_HELD[kind], "C-608: a %s's last hit holds %s, never the hoe (%s)" % [kind, TOOL_HELD[kind], seen.tools])
 			if kind == "flower":
 				# C-246 (V-786): a herb is pulled from right beside it: the gatherer steps up to it first.
 				_check(seen.clips.has(GatherFx.clip(kind)) and _gripping(farming, index), "the herb is pulled from beside it (%s)" % [seen])

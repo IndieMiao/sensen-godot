@@ -30,7 +30,7 @@ import { startJourney } from '../domain/journey.js';
 import { payloadHash } from './hash.js';
 import type { Store } from './store.js';
 import { isFarmLocation, withinPlacementBounds, type FarmLocation, type PlacementBounds } from './farm_location.js';
-import { registerOnline } from '../realtime/gateway.js';
+import { registerOnline, VOICE_REVOKE_WAIT_MS, waitForRevoke } from '../realtime/gateway.js';
 import type { VoiceConfig, VoiceMedia } from '../realtime/voice.js';
 import { CityCatalog, cityView } from '../geography/cities.js';
 import type { IpLocator } from '../geography/ip_locator.js';
@@ -72,6 +72,8 @@ export interface AppDeps {
   pondCatalog?: PondCatalog;
   voice?: VoiceConfig;
   voiceMedia?: VoiceMedia;
+  /** Longest a sign-in (or other closeSessions) waits for the party voice revoke before replying; default VOICE_REVOKE_WAIT_MS (SEN-C-618). */
+  voiceRevokeWaitMs?: number;
   /** 覆写农场地面布局；默认读 content.farm_plot 的 default_layout。 */
   plot?: PlotLayout;
   /** Global city directory; defaults to data/cities.tsv plus the curated regions file. */
@@ -598,8 +600,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
     nameBlocklist: deps.nameBlocklist,
-    closeSessions: async playerId => { await online?.closePlayer(playerId); parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId);
-      await voiceTeams?.signedOut(playerId); },
+    // The parcel rooms and chat close first; the party and team voice revokes then run side by side, each waited for at
+    // most voiceRevokeWaitMs before the reply, the rest in the background (SEN-C-618).
+    closeSessions: async playerId => {
+      parcelOnline?.closePlayer(playerId); parcelSocial?.closePlayer(playerId);
+      await Promise.all([online?.closePlayer(playerId), voiceTeams && waitForRevoke(voiceTeams.signedOut(playerId),
+        deps.voiceRevokeWaitMs ?? VOICE_REVOKE_WAIT_MS, `voice team sign-out for ${playerId}`, line => app.log.warn(line))]);
+    },
     beforeDelete: async playerId => { await online?.forgetPlayer(playerId); },
     // C-342: the memory parcel store has no foreign key to cascade from, so it forgets the claim here (PostgreSQL already did).
     afterDelete: async playerId => {

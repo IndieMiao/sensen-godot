@@ -139,6 +139,10 @@ const TURN_SPEED := TAU * 2.0
 const GATHER_GRIP = preload("res://assets/dynamic_farm/gathering/GatherGrip.tscn")
 const GATHER_ACTIONS = preload("res://assets/dynamic_farm/gathering/gather_actions.tres")
 const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
+## The grip's tools (GatherGrip's Hand/Grip children), all put away together when a clip ends.
+const GRIP_TOOLS := ["Axe", "Pickaxe", "Hoe"]
+## C-608 (SEN-C-594): labour verbs played with the hoe in the grip (C-607's Hoe); Flatten reaches labour() as `till`.
+const HOE_LABOURS := ["till"]
 ## The scene gives up loading (its shade masks and the player's look) after this much time in drawn frames (C-168).
 ## Time with no frames does not count: building the scene in _ready (about 19 s under an emulator's software renderer),
 ## a lost Android render surface, the app in the background. Counted wall time from _ready, a slow build alone spent it,
@@ -581,6 +585,70 @@ static func _looks(part: Node3D) -> Array[String]:
 			looks.append("%s %d %d" % [geometry.get_class(), id, geometry.cast_shadow])
 	return looks
 
+## C-633 (SEN-C-622 §4 item 2): the coins capsule's number, the most exact that fits the room its row leaves (Back, the
+## avatar, Energy and the task button keep their places; the capsule's right edge stays 8 from the side): the whole
+## number (`1234`, no comma, as before), else short with one decimal (`12.8k`), else short and whole (`12k`, `128k`).
+## On a 360 screen one's own parcel fits 4 digits whole; 12850 reached about 358 before. Before the bar is on the
+## screen: the whole number up to 9999, one decimal from 10000.
+func coins_text(n: int) -> String:
+	var options: Array[String] = [str(n)]
+	if n >= 1000: options.append_array([short_number(n, true), short_number(n, false)])
+	var room := _coins_room()
+	if room < 0.0: return options[0] if n < 10000 else options[1]
+	var font := _coins.get_theme_font(&"font")
+	var font_size := _coins.get_theme_font_size(&"font_size")
+	for text in options:
+		if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= room: return text
+	return options.back()
+
+## `n` short with k / M / B (n ≥ 1000): one decimal below 100 of the unit when `tenth` (`12.8k`, `12k` for 12000), whole
+## from 100 (`128k`); always cut down, never rounded up (99999 is `99.9k` or `99k`, never `100k`).
+@warning_ignore("integer_division")
+static func short_number(n: int, tenth := true) -> String:
+	if n < 1000: return str(n)
+	var unit := 1000
+	var suffix := "k"
+	if n >= 1_000_000_000:
+		unit = 1_000_000_000
+		suffix = "B"
+	elif n >= 1_000_000:
+		unit = 1_000_000
+		suffix = "M"
+	var tenths := n / (unit / 10)
+	if not tenth or tenths >= 1000 or tenths % 10 == 0: return "%d%s" % [tenths / 10, suffix]
+	return "%d.%d%s" % [tenths / 10, tenths % 10, suffix]
+
+## The width the coins' number may take: the top bar's room between its anchors, less its other shown keys, the gaps
+## and the capsule's coin and sides; -1 before the bar is laid out on the screen.
+func _coins_room() -> float:
+	if _header == null or not _header.is_inside_tree(): return -1.0
+	var width := _header.get_parent_area_size().x * (_header.anchor_right - _header.anchor_left) - _header.offset_left \
+		+ _header.offset_right
+	var shown := 0
+	for child in _header.get_children():
+		var c := child as Control
+		if c == null or not c.visible and c != _coins_capsule: continue
+		shown += 1
+		if c != _coins_capsule: width -= c.get_combined_minimum_size().x
+	width -= _header.get_theme_constant(&"separation") * (shown - 1)
+	var box := _coins_capsule.get_theme_stylebox(&"panel")
+	width -= box.get_margin(SIDE_LEFT) + box.get_margin(SIDE_RIGHT) if box != null else 0.0
+	var row := _coins_icon.get_parent() as HBoxContainer
+	return width - _coins_icon.get_combined_minimum_size().x - row.get_theme_constant(&"separation")
+
+## Before the top bar lays out (C-633, V-2185): the shown number's text again for the row as it is now; a roll picks its
+## own text on each step.
+func _refit_coins() -> void:
+	if _coins == null or not _coins.has_meta(&"_coins_shown") or UiMotion.rolling(_coins): return
+	var text := coins_text(int(_coins.get_meta(&"_coins_shown")))
+	if _coins.text != text: _coins.text = text
+
+## The capsule shows `n` (coins_text), and keeps the whole number a roll starts from (`_coins_shown`).
+func _show_coins(n: int) -> String:
+	_coins.set_meta(&"_coins_shown", n)
+	_coins.text = coins_text(n)
+	return _coins.text
+
 ## Every save reply (ParcelFarming): the buildings as they stand, the Build key while a blueprint waits.
 func _on_farm_changed(farm: Dictionary) -> void:
 	if _failed: return
@@ -590,11 +658,13 @@ func _on_farm_changed(farm: Dictionary) -> void:
 		return
 	var coins := int(farm.get("coins", 0))
 	# MS-03: the number rolls to the new value (rising pops the coin, falling flashes) once the capsule has shown one.
-	if _coins_capsule.visible and _coins.text.is_valid_int() and int(_coins.text) != coins:
+	# C-633: the number it shows is kept apart from its text, which is short (`12.8k`, coins_text) when the whole does not fit.
+	var shown := int(_coins.get_meta(&"_coins_shown", coins))
+	if _coins_capsule.visible and shown != coins:
 		if not (UiMotion.rolling(_coins) and int(_coins.get_meta(&"_roll_to", coins)) == coins):
 			_coins.set_meta(&"_roll_to", coins)
-			UiMotion.roll(_coins, int(_coins.text), coins, "%d", _coins_icon)
-	elif not UiMotion.rolling(_coins): _coins.text = str(coins)
+			UiMotion.roll(_coins, shown, coins, _show_coins, _coins_icon)
+	elif not UiMotion.rolling(_coins): _show_coins(coins)
 	_coins_capsule.visible = true
 	_sync_buildings(farm)
 	_ground_paint.update(farm)
@@ -1410,10 +1480,12 @@ func labour(verb: String, cells: Array, seconds: float) -> void:
 	_labour_left = seconds
 	if PAIL_MOTIONS.has(verb) and _take_pail():
 		_clip = ""   # the same action twice in a row (watering cell after cell) starts again
+		_put_tools_away()   # C-608: no hoe (nor axe) beside the pail
 		_play("%s/%s" % [PAIL_LIBRARY, PAIL_MOTIONS[verb]])
 		return
 	_put_pail_away()
 	_put_tools_away()
+	if HOE_LABOURS.has(verb): _show_tool("Hoe")
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
 
@@ -1500,14 +1572,11 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	if clip.is_empty() or player == null or _rig.get_node_or_null("Skeleton3D") == null:
 		var seconds := GatherFx.cycle_s(kind)
 		labour(str(GatherFx.kind(kind).get("clip_fallback", "labour_harvest")).trim_prefix("labour_"), cells, seconds)
+		_put_tools_away()   # C-608: a rock's fallback is the till clip, but not with the hoe
 		return seconds
 	if not player.has_animation_library(GatherFx.LIBRARY): player.add_animation_library(GatherFx.LIBRARY, GATHER_ACTIONS)
 	_put_pail_away()
-	var grip := _take_grip()
-	var tool := str(GatherFx.GRIP.get(GatherFx.tool_of(kind), ""))
-	for name in ["Axe", "Pickaxe"]:
-		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
-		if node != null: node.visible = name == tool
+	_show_tool(str(GatherFx.GRIP.get(GatherFx.tool_of(kind), "")))
 	_clip = ""   # the same clip again starts again
 	player.stop()
 	_play(clip, 0.0)   # the hit from its first frame, as C-236 timed it (no crossfade, C-606)
@@ -1626,9 +1695,17 @@ func _take_grip() -> Node3D:
 
 func _put_tools_away() -> void:
 	if _grip == null: return
-	for name in ["Axe", "Pickaxe"]:
+	for name: String in GRIP_TOOLS:
 		var node := _grip.get_node_or_null("Hand/Grip/" + name) as Node3D
 		if node != null: node.visible = false
+
+## `tool` (one of GRIP_TOOLS, "" for a bare hand) in the right hand, the grip's other tools put away; nothing without a rig.
+func _show_tool(tool: String) -> void:
+	var grip := _take_grip()
+	if grip == null: return
+	for name: String in GRIP_TOOLS:
+		var node := grip.get_node_or_null("Hand/Grip/" + name) as Node3D
+		if node != null: node.visible = name == tool
 
 ## C-236: the gatherer's clip holds still for `ms` on contact (the approved hit-stop).
 func hitstop(ms: int) -> void:
@@ -1850,6 +1927,9 @@ func _build_ui() -> void:
 	_header.offset_top = UiTokens.SIZE_SCREEN_SAFE_INSET + _safe_top()
 	_header.offset_bottom = _header.offset_top + UiTokens.SIZE_HUD_AVATAR_V3
 	_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# C-633 (V-2185): the coins' text is picked again before each layout of the row (Energy or the task button shown
+	# after the first save, the screen's width changed), so it always fits what the row leaves it.
+	_header.pre_sort_children.connect(_refit_coins)
 	_canvas.add_child(_header)
 	var back := UiGlassButton.new(null, UiGlassButton.Glyph.BACK)
 	back.name = "Back"
