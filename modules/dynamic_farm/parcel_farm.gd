@@ -12,7 +12,10 @@ extends RefCounted
 ## cottage's mirror for 0.4.4 and older clients. `place_house` is those clients' cottage, as on the server.
 ## Energy (C-148, P0's numbers per the owner's C-137#15 q3) mirrors server/src/parcels/energy.ts: `energy` in the
 ## rules; the save's `energy` {value, at, rested_on} (absent on saves before it: full). Clearing, tilling, sowing
-## and outer gathering cost Energy, the rest is free; `rest` at the cottage gives +60 once a player day.
+## and outer gathering cost Energy, the rest is free. SEN-C-628: `rest` at the cottage is gone (an unknown command, SCHEMA,
+## as the server); Jasmine's Coffee replaces it (server coffee.ts): `claim_coffee` gives one cup (`coffee.item`) once
+## `coffee.cooldown_seconds` have passed since the last claim (the save's `coffee_at`, absent: never) and the bag holds
+## fewer than `coffee.max_held`; `drink_coffee` takes one cup for `coffee.energy`, up to the top, refused when full.
 ## Livestock and drops (C-154, the coop): a building type with `livestock` keeps its animals. `feed` takes one feed item
 ## (a carrot) and `energy.costs.feed`; `produce_seconds` later that animal's product (an egg) lies on the ground: a
 ## `drops` entry, written at feeding with its spot, animal and `ready_at`. `pick_up` takes a laid one into the bag once;
@@ -82,9 +85,9 @@ const MAX_COORD := 1024
 const MAX_CELLS := 8192
 const MAX_BATCH := 50
 const COMMANDS := ["place_house", "place_building", "clear_obstacle", "till", "flatten", "sow", "harvest", "sell", "buy", "claim_blueprint",
-	"gather", "rest", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
+	"gather", "feed", "pick_up", "draw_water", "water", "upgrade_farm", "accept_request", "deliver_request", "drop_request",
 	"claim_seed_aid", "move_building", "store_building", "cook", "cook_inputs", "collect_dish", "eat", "buy_kitchen_upgrade",
-	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild"]
+	"cabinet_take", "visit_pier", "cast_line", "reel_line", "cancel_line", "clear_wild", "claim_coffee", "drink_coffee"]
 ## C-191 request commands: the request id is their one field.
 const REQUEST_COMMANDS := ["accept_request", "deliver_request", "drop_request"]
 ## Most request board slots (server requests.ts MAX_SLOTS).
@@ -98,6 +101,8 @@ const PRICED := ["clear_obstacle", "till", "gather", "draw_water", "feed"]
 const MAX_ANIMALS := 16
 const MAX_GROUND_DROPS := 64
 const MAX_ID := 2147483647
+## Largest whole server time a save field may hold (JavaScript's Number.MAX_SAFE_INTEGER).
+const MAX_SAFE_MS := 9007199254740991
 ## A dry crop's `ripe_at` (C-151): the latest time a JS Date holds, never reached (server farm.ts NEVER).
 const NEVER := 8640000000000000
 const DAY_MS := 86400000
@@ -207,6 +212,11 @@ static func parse_rules(raw: Variant) -> Dictionary:
 	if raw.has("seed_aid"):
 		parsed.seed_aid = _parse_seed_aid(raw.seed_aid, parsed)
 		if parsed.seed_aid.is_empty(): return {}
+	# SEN-C-628: no `coffee`, no Coffee ({}); out of the server's bounds (coffee.ts parseCoffeeRules), the rules are refused.
+	parsed["coffee"] = {}
+	if raw.has("coffee"):
+		parsed.coffee = _parse_coffee(raw.coffee, parsed)
+		if parsed.coffee.is_empty(): return {}
 	# C-224: no `kitchen`, no kitchen ({}); out of the server's bounds (kitchen.ts parseKitchenRules), the rules are refused.
 	parsed["kitchen"] = {}
 	if raw.has("kitchen"):
@@ -237,6 +247,16 @@ static func _parse_seed_aid(raw: Variant, parsed: Dictionary) -> Dictionary:
 	if not parsed.crops.values().any(func(c): return c.seed == raw.item): return {}
 	if not parsed.economy.buy_prices.has(raw.item): return {}
 	return {"item": raw.item, "amount": int(raw.amount)}
+
+## SEN-C-628 `coffee` with the server's bounds: an item id that is no crop or crop seed, a cooldown of a minute to 7 days,
+## 1–99 held, 1–10000 Energy a cup; {} when out of them.
+static func _parse_coffee(raw: Variant, parsed: Dictionary) -> Dictionary:
+	if not raw is Dictionary or not raw.get("item") is String or not _is_id(raw.item) \
+			or not whole_in(raw.get("cooldown_seconds"), 60, 7 * 86400) or not whole_in(raw.get("max_held"), 1, 99) \
+			or not whole_in(raw.get("energy"), 1, 10000):
+		return {}
+	if parsed.crops.has(raw.item) or parsed.crops.values().any(func(c): return c.seed == raw.item): return {}
+	return {"item": raw.item, "cooldown_seconds": int(raw.cooldown_seconds), "max_held": int(raw.max_held), "energy": int(raw.energy)}
 
 ## C-191 `requests` with the server's bounds (requests.ts parseRequestRules), whole numbers made ints; {} when out of them.
 ## Templates keep the file's order (the draw indexes them in it).
@@ -416,7 +436,7 @@ static func _parse_economy(raw: Variant) -> Dictionary:
 ## C-148 `energy` with the server's bounds (energy.ts parseEnergyRules), integers made ints; {} when out of them.
 static func _parse_energy(raw: Variant) -> Dictionary:
 	if not raw is Dictionary or not whole_in(raw.get("max_base"), 1, 10000) or not whole_in(raw.get("per_level"), 0, 1000) \
-			or not whole_in(raw.get("regen_ms"), 1000, DAY_MS) or not whole_in(raw.get("rest_amount"), 1, 10000):
+			or not whole_in(raw.get("regen_ms"), 1000, DAY_MS):
 		return {}
 	var b = raw.get("blessing")
 	var d = raw.get("day")
@@ -431,7 +451,7 @@ static func _parse_energy(raw: Variant) -> Dictionary:
 		if type not in PRICED or not whole_in(raw.costs[type], 0, 1000): return {}
 		costs[type] = int(raw.costs[type])
 	return {"max_base": int(raw.max_base), "per_level": int(raw.per_level), "regen_ms": int(raw.regen_ms),
-		"rest_amount": int(raw.rest_amount), "blessing": {"days": int(b.days), "regen_mult": float(b.regen_mult)},
+		"blessing": {"days": int(b.days), "regen_mult": float(b.regen_mult)},
 		"day": {"utc_offset_hours": int(d.utc_offset_hours), "rollover_hour": int(d.rollover_hour)}, "costs": costs}
 
 static func empty_state() -> Dictionary:
@@ -525,6 +545,8 @@ static func normalize(raw: Variant) -> Dictionary:
 	state.requests_done = int(raw.requests_done) if whole_in(raw.get("requests_done"), 0, 1 << 30) else 0
 	# C-197: the player day of the last seed aid; absent or unreadable (as the server reads it) is never.
 	state.seed_aid_day = raw.seed_aid_day if _is_day(raw.get("seed_aid_day")) else null
+	# SEN-C-628: the last Coffee claim (server ms), kept only when the save has a whole one (as the server's isCoffeeAt).
+	if whole_in(raw.get("coffee_at"), 0, MAX_SAFE_MS): state.coffee_at = int(raw.coffee_at)
 	# C-224: the kitchen; a save from before it (or malformed parts, as the server reads them) is an empty kitchen.
 	state.kitchen = Kitchen.kitchen_of(raw.get("kitchen"))
 	# C-148 Energy: kept when well formed; without it (or malformed, as the server reads it) the farm is at full Energy.
@@ -775,6 +797,7 @@ static func day_key(rule_set: Dictionary, now: int) -> String:
 static func next_rollover(rule_set: Dictionary, now: int) -> int:
 	return Time.get_unix_time_from_datetime_string(day_key(rule_set, now) + "T00:00:00") * 1000 + DAY_MS - _day_shift(rule_set)
 
+## Whether an old save's Rest (gone since SEN-C-628, `rested_on` is no longer written) fell on this player day.
 static func rested_today(rule_set: Dictionary, state: Dictionary, now: int) -> bool:
 	return energy_of(rule_set, state, now).rested_on == day_key(rule_set, now)
 
@@ -1032,6 +1055,35 @@ static func seed_aid_refusal(rule_set: Dictionary, state: Dictionary, now: int) 
 		return {"code": "CONDITION_NOT_MET", "detail": {"reason": "crops", "cell": cell}}
 	return {"code": "", "detail": {}}
 
+# ------------------------------------------------------------------ Coffee (SEN-C-628, server coffee.ts)
+
+## Whether Jasmine can give a Coffee now: {code: "", detail: {}} when she can, else the server's refusal in its order —
+## no Coffee in the rules, the cooldown since the last claim not over (COFFEE_COOLDOWN), the bag already at its most
+## (COFFEE_HELD). Both refusals carry {ready_at (null: never claimed), ready_in (ms, 0 when over), have, max}.
+static func coffee_refusal(rule_set: Dictionary, state: Dictionary, now: int) -> Dictionary:
+	var c: Dictionary = rule_set.get("coffee", {})
+	if c.is_empty(): return {"code": "NO_COFFEE_RULES", "detail": {}}
+	var last = state.get("coffee_at")
+	var ready_at = null if not whole_in(last, 0, MAX_SAFE_MS) else int(last) + int(c.cooldown_seconds) * 1000
+	var have := int(state.get("bag", {}).get(c.item, 0))
+	var detail := {"ready_at": ready_at, "ready_in": 0 if ready_at == null else maxi(0, int(ready_at) - now), "have": have,
+		"max": int(c.max_held)}
+	if ready_at != null and now < int(ready_at): return {"code": "COFFEE_COOLDOWN", "detail": detail}
+	if have >= int(c.max_held): return {"code": "COFFEE_HELD", "detail": detail}
+	return {"code": "", "detail": {}}
+
+## Whether a Coffee can be drunk at `now` (Energy settled to then on a copy; `state` is not changed): no Coffee in the
+## rules, none in the bag (NO_COFFEE {item}), Energy full (ENERGY_FULL {value, max}); {code: "", detail: {}} when it can.
+static func drink_refusal(rule_set: Dictionary, state: Dictionary, now: int) -> Dictionary:
+	var c: Dictionary = rule_set.get("coffee", {})
+	if c.is_empty(): return {"code": "NO_COFFEE_RULES", "detail": {}}
+	if int(state.get("bag", {}).get(c.item, 0)) < 1: return {"code": "NO_COFFEE", "detail": {"item": c.item}}
+	var probe := state.duplicate()
+	var value := int(settle_energy(rule_set, probe, now).value)
+	var top := max_energy(rule_set, probe)
+	if value >= top: return {"code": "ENERGY_FULL", "detail": {"value": value, "max": top}}
+	return {"code": "", "detail": {}}
+
 static func key(cell: Vector2i) -> String:
 	return "%d,%d" % [cell.x, cell.y]
 
@@ -1214,7 +1266,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 		elif command.type == "gather":
 			if not command.get("object") is String or str(command.object).length() > Gather.MAX_OBJECT_LENGTH:
 				return {"ok": false, "index": index, "code": "SCHEMA"}
-		elif command.type == "rest" or command.type == "upgrade_farm" or command.type == "claim_seed_aid":
+		elif command.type in ["upgrade_farm", "claim_seed_aid", "claim_coffee", "drink_coffee"]:
 			pass
 		elif command.type == "feed" or command.type == "pick_up":
 			if not whole_in(command.get("building" if command.type == "feed" else "drop"), 1, MAX_ID):
@@ -1472,20 +1524,6 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				failure = outcome.code
 				detail = outcome.detail
 				if failure.is_empty(): _spend(rule_set, next, now, cost)
-			"rest":
-				# At the cottage's door (the scene keeps the key there); the server can check a cottage is among the buildings.
-				var e: Dictionary = next.energy
-				var today := day_key(rule_set, now)
-				var top := max_energy(rule_set, next)
-				if not has_home(next): failure = "NO_HOUSE"
-				elif e.rested_on == today:
-					failure = "RESTED_TODAY"
-					detail = {"resets_at": next_rollover(rule_set, now)}
-				elif int(e.value) >= top: failure = "ENERGY_FULL"
-				else:
-					e.value = int(e.value) + mini(int(rule_set.energy.rest_amount), top - int(e.value))
-					e.rested_on = today
-					if int(e.value) >= top: e.at = now
 			"feed":
 				var b := {}
 				for x: Dictionary in next.buildings:
@@ -1577,6 +1615,28 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					var aid: Dictionary = rule_set.seed_aid
 					next.bag[aid.item] = int(next.bag.get(aid.item, 0)) + int(aid.amount)
 					next.seed_aid_day = day_key(rule_set, now)
+			"claim_coffee":
+				# At Jasmine's (her greeting sends it); the server cannot tell where the player is.
+				var refusal := coffee_refusal(rule_set, next, now)
+				failure = refusal.code
+				detail = refusal.detail
+				if failure.is_empty():
+					var item: String = rule_set.coffee.item
+					next.bag[item] = int(next.bag.get(item, 0)) + 1
+					next.coffee_at = now
+			"drink_coffee":
+				# From the bag, anywhere.
+				var refusal := drink_refusal(rule_set, next, now)
+				failure = refusal.code
+				detail = refusal.detail
+				if failure.is_empty():
+					var c: Dictionary = rule_set.coffee
+					var e: Dictionary = next.energy
+					var top := max_energy(rule_set, next)
+					next.bag[c.item] = int(next.bag[c.item]) - 1
+					if int(next.bag[c.item]) <= 0: next.bag.erase(c.item)
+					e.value = int(e.value) + mini(int(c.energy), top - int(e.value))
+					if int(e.value) >= top: e.at = now
 		if failure == "NO_ENERGY" and cost > 0:   # a cast prices itself (fishing.cast_energy) and says so
 			detail = {"need": cost, "have": int(next.energy.value), "next_in": next_tick_in(rule_set, next, now)}
 		if not failure.is_empty():

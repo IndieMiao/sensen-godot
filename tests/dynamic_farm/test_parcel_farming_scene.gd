@@ -862,7 +862,7 @@ func _kitchen_bag(farming: Node) -> void:
 	await process_frame
 
 ## C-148: a save short of Energy: the chip, the amber key that opens P0's Energy card instead of sending, its tiles,
-## Rest at the cottage's door (+60 once a player day) and the chip's panel.
+## and the chip's panel. SEN-C-628: the cottage's door offers no Rest; a Coffee from Jasmine (+60) brings Energy back.
 func _energy_short_and_rest() -> void:
 	var data: Dictionary = scene_data()
 	var house_at := _free_block(data)
@@ -908,15 +908,19 @@ func _energy_short_and_rest() -> void:
 	var home_node = scene._buildings.get(1, {}).get("node")
 	_check(farming.energy_modal == "" and scene._showing_house and home_node is Node3D
 		and scene._focus.is_equal_approx(home_node.position), "the Rest tile only turns the camera to the cottage")
-	# Rest at the cottage's door.
+	# SEN-C-628: no Rest at the cottage's door any more: the key there is the cottage's own refusal and sends nothing.
 	var door = load("res://modules/dynamic_farm/parcel_space.gd").door_cell(farming.farm)
-	_check(await _key(farming, door) == ["Rest", "+60 Energy", UiSceneAction.State.DEFAULT], "at the cottage's door: Rest +60 Energy")
-	var seen := await _press(farming, door)
-	_check(farming.energy_value() == 61 and farming.farm.energy.rested_on != null, "one press rests: 1 -> 61")
-	_check("+60 Energy" in _floats(farming), "the Energy it gave floats up")
-	_check(seen.moved > 0.0 or _beside([door]), "the player stands at the door")
-	_check(await _key(farming, door) == ["Rest", "Rested today", UiSceneAction.State.UNAVAILABLE], "once a player day")
+	var at_door := await _key(farming, door)
+	_check(at_door[0] != "Rest" and at_door[1] == "House here", "at the cottage's door: no Rest (%s)" % [at_door])
+	version = farming.farm_version
+	await _press(farming, door)
+	_check(farming.farm_version == version and farming.energy_value() == 1, "a press at the door sends nothing")
+	# Jasmine's Coffee (the greeting and the bag send these, SEN-C-629): one cup, drunk for +60.
+	_check((await farming.send({"type": "claim_coffee"}, 0.0, false)).get("ok", false), "Jasmine's Coffee is claimed")
+	_check((await farming.send({"type": "drink_coffee"}, 0.0, false)).get("ok", false) and farming.energy_value() == 61
+		and not farming.farm.bag.has("drink_coffee"), "the Coffee drunk: 1 -> 61")
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "with Energy again the key works")
+	await create_timer(0.5).timeout   # SEN-C-628: the refused door press's toast and key settle before the bar's place is read
 	var bar_rest: float = farming._bar.position.y
 	chip.pressed.emit()
 	await process_frame
