@@ -350,6 +350,7 @@ func _build_hud() -> void:
 	_place_bar()
 	phone_key = PhoneKey.new()
 	phone_key.yield_top = drawer_top
+	phone_key.home_tip = "" # the cottage stands on the farm: no line to send the player there
 	_ui.add_child(phone_key)
 	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5, [_top])
 	phone_key.show_save(parcel_id, farm, server_now())

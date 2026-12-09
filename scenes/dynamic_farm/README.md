@@ -417,8 +417,10 @@ less 60 (`P0FishingPanel.gauge_right`). A tap opens the same phone (ParcelPhone)
 the map's, handed to the spaces it opens under `phone_save` (`PhoneKey.save_arg`), then each space's own reads. The dot
 is the farm's rule on the farm's record (`parcel_phone_seen.gd`, `user://dynamic_farm_local/phone.json`), so a task seen
 in one place is seen in all (the farm reads it again back from the cottage). The current row closes the phone and shows
-that step's tip again in a pill under the top bar (the map's line for it on the map); nothing takes the player back to
-the farm. The host's panels cover it (a greeting, the safety layer's drawers and cards, the bag; the cabinet's sheet
-takes it away), Back closes the phone first, and the full-screen pages (the dressing room, the profile,
+that step's tip again in a pill under the top bar (the map's line for it on the map; with no guide line, as Build Cottage
+before the first visit hands out the blueprint, the map's `Tap your green parcel, then Enter my farm.`, except in the
+cottage); nothing takes the player back to the farm. The host's panels cover it (a greeting, the safety layer's drawers
+and cards, the bag; the cabinet's sheet takes it away), but the open phone goes over everything its host drew after the
+key (the kitchen's drawer and dish card) until it has closed (V-2206). Back closes the phone first, and the full-screen pages (the dressing room, the profile,
 sign-in, the loading layer) leave it out with the host's HUD. Tests: `tests/dynamic_farm/test_phone_key.gd`, the map's in
 `test_map_travel.gd`, the visit's in `test_farm_visit.gd`, the farm's place and record in `test_parcel_phone.gd`.

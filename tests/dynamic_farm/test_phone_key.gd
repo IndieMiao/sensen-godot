@@ -4,8 +4,9 @@ extends SceneTree
 ## 1. The key: hidden with no save; at the farm's place (8 in, 258 over the safe bottom); 8 over a higher control at the
 ##    right and back once it is gone; the same phone (ParcelPhone, three tabs, the save's rows), placed as the farm's;
 ##    the dot from the record the farm keeps, cleared by opening and shared with every other key; the current row closes
-##    the phone and shows the step's tip under the top bar (nothing else); hiding it or Back closes the phone; the map's
-##    save handed to a space (save_arg / show_arg) keeps the server's clock.
+##    the phone and shows the step's tip under the top bar (nothing else), the map's line when the guide has none (Build
+##    Cottage before the first visit, V-2206); hiding it or Back closes the phone; the map's save handed to a space
+##    (save_arg / show_arg) keeps the server's clock.
 ## 2. Washington Square: the key at the farm's place on the save the map handed in, under a greeting, on the greeting's
 ##    save after it, Back closing the phone first. The pizzeria has none (SEN-C-591#4).
 ## 3. The pier: the key over the fishing panel's layer, right of and above the Hook key; with a line out the phone opens
@@ -13,7 +14,8 @@ extends SceneTree
 ##    right edge stays at most the screen's less 60 with the float by the right edge (V-2141 ②); the safety layer's
 ##    drawers and a page over the pier take it away.
 ## 4. The cottage: the key at the farm's place over the Bag, 8 over the kitchen's drawer while it is up and back at the
-##    farm's height once the kitchen closes (V-2141 ③); the bag covers it.
+##    farm's height once the kitchen closes (V-2141 ③); opened with the drawer up, the phone over the drawer and the dish
+##    card, its tabs taking the taps (V-2206); the bag covers it.
 ## The map's side keys and handing the save on are in test_map_travel.gd, the visit in test_farm_visit.gd, the farm's own
 ## place and record in test_parcel_phone.gd.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_phone_key.gd
@@ -160,6 +162,24 @@ func _key() -> void:
 	var map_line := Guide.map_text(Guide.map_step(farm, key.server_now()))
 	_check(key.tip_line() == (map_line if not map_line.is_empty() else Guide.text("build")), "on the map the map's line for the step when it has one")
 	key.map_tips = false
+	# V-2206: Build Cottage before the first visit to the farm (no blueprint yet): the guide has no line, the map's stands in.
+	var unvisited := ParcelFarm.normalize(ParcelFarm.empty_state())
+	var bare: Control = PhoneKey.new()
+	root.add_child(bare)
+	bare.show_save(PARCEL, unvisited, now)
+	_check(Tasks.current(unvisited, now) == "build" and Guide.step(unvisited, now).is_empty(), "no blueprint yet: Build Cottage, no guide line")
+	_check(PhoneKey.HOME_TIP == (load("res://scenes/dynamic_farm/dynamic_farm_map.gd") as GDScript).get_script_constant_map().PICK_HOME,
+		"the stand-in is the map's own line")
+	for on_map in [true, false]:
+		bare.map_tips = on_map
+		_check(bare.tip_line() == PhoneKey.HOME_TIP, "%s: the map's line stands in" % ("on the map" if on_map else "in a space"))
+	bare.open_phone()
+	bare.phone.task_pressed.emit("build")
+	await process_frame
+	_check(not bare.phone_open() and bare.tip_layer().current_text() == PhoneKey.HOME_TIP, "the current row: the phone closes, the map's line shows")
+	bare.home_tip = ""
+	_check(bare.tip_line().is_empty(), "with no stand-in (the cottage, on the farm's ground) no line")
+	bare.queue_free()
 	key.place_tip(120.0)
 	key.show_tip()
 	await create_timer(0.3).timeout
@@ -363,6 +383,27 @@ func _cottage(router: Router) -> void:
 	_check(is_instance_valid(drawer) and key.button.is_visible_in_tree() and absf(glass.end.y - (drawer_top - 8.0)) < 0.5,
 		"the kitchen's drawer up: the glass 8 over its top (D-1630 frame 8; %.0f over %.0f)" % [glass.end.y, drawer_top])
 	_check(not glass.intersects(room.kitchen.card.get_global_rect()), "clear of the pot card")
+	# V-2206: the phone opened over the drawer and the dish card, its tabs taking the taps; closed, the key under them again.
+	var picks := [0]
+	drawer.selection_changed.connect(func(): picks[0] += 1)
+	var kitchen_layer: Control = drawer.get_parent()
+	var home_index := key.get_index()
+	_check(home_index < kitchen_layer.get_index(), "the kitchen's layer over the key")
+	await _tap(key.button.get_global_rect().get_center())
+	await create_timer(0.5).timeout
+	var phone: Control = key.phone
+	_check(phone != null and key.get_index() > kitchen_layer.get_index() and key.get_index() < room._toast.get_index(),
+		"the drawer up, a tap on the key: the phone over the drawer and the dish card, under the toast")
+	for tab in [2, 1, 0]:
+		var tab_rect: Rect2 = phone.tab(tab).get_global_rect()
+		await _tap(tab_rect.get_center())
+		await create_timer(0.2).timeout
+		_check(key.phone_open() and phone.selected == tab and picks[0] == 0,
+			"tab %d tapped over the drawer: the phone on it, still open, nothing picked in the drawer" % tab)
+	await _tap(Vector2(size.x * 0.25, size.y - 60.0))
+	await create_timer(0.5).timeout
+	_check(not key.phone_open() and picks[0] == 0, "a tap on the drawer under the scrim closes the phone, nothing picked")
+	_check(key.get_index() == home_index and key.get_index() < kitchen_layer.get_index(), "closed: the key back under the kitchen's layer")
 	room.kitchen.close()
 	for i in 2: await process_frame
 	_check(key.button.get_global_rect().is_equal_approx(_farm_rect(size)), "the drawer folded away: back at the farm's height (V-2141 ③)")

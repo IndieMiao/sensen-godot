@@ -36,6 +36,9 @@ const REFRESH_S := 1.0
 const INSET := (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
 ## The column the hit area takes at the screen's right (52): what the pier's reel gauge keeps clear of (D-1630 §3).
 const COLUMN_W := UiTokens.SIZE_SCREEN_EDGE - INSET + UiTokens.SIZE_TOUCH_MIN
+## The tip while the guide has no line for the step (Build Cottage before the first visit to the farm, which hands out the
+## blueprint; V-2206): the map's own line for it (DynamicFarmMap.PICK_HOME).
+const HOME_TIP := "Tap your green parcel, then Enter my farm."
 
 var button: UiGlassButton
 ## The open phone (ParcelPhone), null when closed; one closing plays out on its own.
@@ -55,11 +58,15 @@ var seen_path := record_path
 var yield_top := Callable()
 ## The map: the tip names the map's line for the step when it has one (ParcelGuide.map_text), as the map's own hint does.
 var map_tips := false
+## The tip while the guide has no line for the step (HOME_TIP; "" on the farm's own ground, as the farm's card).
+var home_tip := HOME_TIP
 ## Tests: the safe bottom (UI units) in place of the device's.
 var safe_bottom := -1.0
 var _tip: ToastLayer
 var _refresh_left := REFRESH_S
 var _phone_at := Vector2.INF
+## The key's index among its host's controls while the open phone holds it at the front (_raise), -1 otherwise.
+var _home_index := -1
 
 func _init() -> void:
 	name = "PhoneKey"
@@ -172,8 +179,10 @@ func open_phone(tab := TASKS_TAB) -> void:
 	phone = (load(PHONE) as GDScript).new()
 	phone.close_requested.connect(close_phone)
 	phone.task_pressed.connect(_on_task_pressed)
+	phone.closed.connect(_lower)
 	add_child(phone)
 	move_child(_tip, -1)
+	_raise()
 	phone.refresh(Tasks.rows(farm, server_now(), tasks_reached), {}, [])
 	_place()
 	_place_phone()
@@ -191,19 +200,39 @@ func close_phone() -> bool:
 
 func phone_open() -> bool: return phone != null
 
+## The open phone over everything its host drew after the key (the kitchen's drawer and dish card, V-2206): the key goes
+## to the front of its host's layer, under the host's toast; its scrim takes every tap meanwhile.
+func _raise() -> void:
+	var host := get_parent()
+	if host == null or _home_index >= 0: return
+	_home_index = get_index()
+	var front := host.get_child_count() - 1
+	var toast := host.get_node_or_null(^"Toast")
+	if toast != null and toast.get_index() > _home_index: front = toast.get_index() - 1
+	host.move_child(self, front)
+
+## Back to its place among the host's controls once the closed phone has played out, so they cover it again.
+func _lower() -> void:
+	if phone != null or _home_index < 0: return
+	var host := get_parent()
+	if host != null: host.move_child(self, mini(_home_index, host.get_child_count() - 1))
+	_home_index = -1
+
 ## The current row tapped: the phone closes and the step's tip shows again; nothing else (C-85 ⑧-B, SEN-C-591#3 q4).
 func _on_task_pressed(key: String) -> void:
 	close_phone()
 	if key == Tasks.current(farm, server_now(), tasks_reached): show_tip()
 
-## The guide's line for the step now (the farm's card's), or on the map the map's line for it when it has one.
+## The guide's line for the step now (the farm's card's), or on the map the map's line for it when it has one; HOME_TIP
+## home_tip when the guide has none.
 func tip_line() -> String:
 	var now := server_now()
 	if map_tips:
-		var line := Guide.map_text(Guide.map_step(farm, now))
-		if not line.is_empty(): return line
+		var map_line := Guide.map_text(Guide.map_step(farm, now))
+		if not map_line.is_empty(): return map_line
 	var finished := Tasks.done_count(farm, now, tasks_reached) >= Tasks.TASKS.size()
-	return Guide.text_for(Guide.step(farm, now, finished), farm, now)
+	var line := Guide.text_for(Guide.step(farm, now, finished), farm, now)
+	return home_tip if line.is_empty() else line
 
 func show_tip() -> void:
 	var line := tip_line()
