@@ -191,7 +191,7 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	var whole := func(line: Label) -> float:
 		return line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, line.get_theme_font_size(&"font_size")).x
 	var title: Label = lines[0]
-	_check(title.text == "Aquatic Park Pier" and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+	_check(title.text == "Aquatic Park Pier" and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 		and title.size.x < whole.call(title) - 1.0 and title.size.x > whole.call(title) * 0.5,
 		"C-633: … the place `%s` cuts with … in what is left (%.0f of %.0f)" % [title.text, title.size.x, whole.call(title)])
 	_check(lines[1].text == "San Francisco" and lines[1].size.x >= whole.call(lines[1]) - 0.5,
@@ -211,7 +211,7 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 		await process_frame
 		for row: Array in TopRow.checks(pier, "%d, pill, fishing" % screen.x): _check(row[0], row[1])
 		if screen.x == 360:
-			_check(title.size.x < whole.call(title) - 1.0 and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS,
+			_check(title.size.x < whole.call(title) - 1.0 and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE,
 				"C-645: 360, fishing: the place cuts with … in what the Stop key leaves (%.0f of %.0f)" % [title.size.x, whole.call(title)])
 		pier.panel.hide()
 		pier.panel.host = null

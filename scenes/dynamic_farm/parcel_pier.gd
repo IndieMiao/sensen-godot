@@ -1767,7 +1767,8 @@ func _fit_top() -> void:
 	for l: Label in [chip.label(), chip.detail_label()]:
 		var whole := l.get_theme_font(&"font").get_string_size(l.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
 			l.get_theme_font_size(&"font_size")).x
-		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		# C-645: FORCE, as plain TRIM_ELLIPSIS leaves the … off a cut under 6 letters (fishing at 360 with the pill: `Aqua`).
+		l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 		l.custom_minimum_size.x = ceilf(minf(whole, room))
 
 func _safe_top() -> float:
