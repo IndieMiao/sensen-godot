@@ -301,16 +301,15 @@ for (const [name, enabled, makeStore] of makers) {
       expect(body.display_name).toBeNull();
     });
 
-    it('changes the password while signed in and ends other sessions', async () => {
-      const first = (await register('ned@example.com')).json();
-      const other = (await login('ned@example.com', 'correct horse')).json();
+    it('changes the password while signed in and ends the old session', async () => {
+      const first = (await login((await register('ned@example.com')).json().email, 'correct horse')).json();
       const change = (payload: object) => app.inject({ method: 'POST', url: '/v1/auth/email/password', headers: bearer(first.token), payload });
       expect((await change({ current_password: 'wrong one', new_password: 'another pass' })).json().code).toBe('INVALID_CREDENTIALS');
       expect((await change({ current_password: 'correct horse', new_password: 'short' })).json().code).toBe('WEAK_PASSWORD');
       expect((await change({ current_password: 'correct horse', new_password: 'correct horse' })).json().code).toBe('SAME_PASSWORD');
       const changed = await change({ current_password: 'correct horse', new_password: 'another pass' });
       expect(changed.statusCode).toBe(200);
-      expect((await app.inject({ method: 'GET', url: '/v1/users/me', headers: bearer(other.token) })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: '/v1/users/me', headers: bearer(first.token) })).statusCode).toBe(401);
       expect((await app.inject({ method: 'GET', url: '/v1/users/me', headers: bearer(changed.json().token) })).statusCode).toBe(200);
       expect((await login('ned@example.com', 'another pass')).statusCode).toBe(200);
     });
@@ -473,6 +472,43 @@ for (const [name, enabled, makeStore] of makers) {
       // A blocklisted Google name is not taken as the nickname (C-332).
       const rude = await google(googleToken('g-4', { email: 'rude@gmail.com', given_name: 'Bitch' }));
       expect(rude.json()).toMatchObject({ created: true, display_name: null, profile_complete: false });
+    });
+
+    // SEN-C-613 (the owner on SEN-C-609: one device per account, the later sign-in pushes the others out).
+    it('one device per account: a sign-in anywhere ends every other token of the account, the later one always wins', async () => {
+      const me = (token: string) => app.inject({ method: 'GET', url: '/v1/users/me', headers: bearer(token) });
+      const farm = (token: string) => app.inject({ method: 'GET', url: '/v1/farms/me', headers: bearer(token) });
+      const a = (await register('una@example.com')).json().token as string;
+      const bystander = (await register('val@example.com')).json().token as string;
+      const visitor = await guest();
+      // Device B signs in: device A's token answers 401 on any request.
+      const b = (await login('una@example.com', 'correct horse')).json().token as string;
+      expect((await me(a)).statusCode).toBe(401);
+      expect((await me(a)).json().code).toBe('UNAUTHENTICATED');
+      expect((await farm(a)).statusCode).toBe(401);
+      expect((await me(b)).statusCode).toBe(200);
+      // Device A signs in again: now B is the one out.
+      const a2 = (await login('una@example.com', 'correct horse')).json().token as string;
+      expect((await me(b)).statusCode).toBe(401);
+      expect((await farm(b)).statusCode).toBe(401);
+      expect((await me(a2)).statusCode).toBe(200);
+      // Google and Apple sign-ins of the same account push the device out the same way.
+      await app.inject({ method: 'POST', url: '/v1/auth/email/code', payload: { email: 'una@example.com', purpose: 'reset' } });
+      const code = mail.find(m => m.email === 'una@example.com' && m.purpose === 'reset')!.code;
+      await app.inject({ method: 'POST', url: '/v1/auth/email/reset', payload: { email: 'una@example.com', code, password: 'correct horse' } });
+      const g = (await google(googleToken('g-una', { email: 'una@example.com' }))).json();
+      expect(g.created).toBe(false);
+      expect((await me(a2)).statusCode).toBe(401);
+      expect((await me(g.token)).statusCode).toBe(200);
+      const ap = (await apple(appleToken('apple.una', { email: 'una@example.com', email_verified: 'true' }))).json();
+      expect(ap).toMatchObject({ created: false, user_id: g.user_id });
+      expect((await me(g.token)).statusCode).toBe(401);
+      // Restoring a saved session is no sign-in: using the token again and again keeps it and ends nothing.
+      for (let i = 0; i < 3; i++) expect((await me(ap.token)).statusCode).toBe(200);
+      expect((await farm(ap.token)).statusCode).not.toBe(401);
+      // Other accounts and guests are untouched.
+      expect((await me(bystander)).statusCode).toBe(200);
+      expect((await farm(visitor)).statusCode).not.toBe(401);
     });
 
     it('invite-only (C-96): no self sign-up by email or Google, existing accounts still sign in', async () => {

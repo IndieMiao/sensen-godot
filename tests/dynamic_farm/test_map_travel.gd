@@ -10,6 +10,7 @@ const TownEntry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const Android := preload("res://scenes/map_poc/map_bridge_android.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const LoadingLayer := preload("res://modules/ui/loading_overlay.gd")
+const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const OWN_FARM := "sensen/dynamic_farm/own_farm"
 const FAKE_CLAIMS := "sensen/dynamic_farm/fake_claims"
 ## Home about 0.25 km south-east of the Washington Square pin.
@@ -18,16 +19,23 @@ const STEP := 0.01
 ## C-289: the longest wait for the farm scene's threaded load (or for it to leave the cache).
 const VIEW_LOAD_WAIT_MS := 60000
 
-## A flat camera: 100 000 px a degree round its centre.
+## A flat Web Mercator camera (512 px tiles, as the desktop map). A flight lands at once, or stays in the air while
+## `airborne` is on; a jump (frame_center) is recorded apart.
 class FakeCamera extends Control:
 	var center := PackedFloat64Array([-122.4094, 37.7999])
 	var zoom := 17.0
 	var flights: Array = []
+	var jumps: Array = []
+	var airborne := false
 	var moves := false
+	func scale_pixels() -> float: return 512.0 * pow(2.0, zoom)
 	func geo_screen(lon: float, lat: float) -> Vector2:
-		return size * 0.5 + Vector2((lon - center[0]) * 100000.0, -(lat - center[1]) * 100000.0)
-	func fly_to(lon: float, lat: float, level: float) -> void: flights.append([lon, lat, level])
-	func flying() -> bool: return false
+		return Geo.project(lon, lat, center, size, scale_pixels())
+	func fly_to(lon: float, lat: float, level: float) -> void:
+		flights.append([lon, lat, level]); center = PackedFloat64Array([lon, lat]); zoom = level
+	func frame_center(lon: float, lat: float, level: float) -> void:
+		jumps.append([lon, lat, level]); center = PackedFloat64Array([lon, lat]); zoom = level
+	func flying() -> bool: return airborne
 	func moving() -> bool: return moves
 	func stop() -> void: pass
 	func _changed() -> void: pass
@@ -132,7 +140,8 @@ func _config() -> void:
 	for key in ["hop_hz", "hop_px", "token_idle_ms", "token_idle_px"]: _check(not c.has(key), "no avatar float or hop: %s is gone (C-624)" % key)
 	_check(Color(str(c.iris_color)) == Color("E7F0DF"), "the iris is the map's occlusion colour #E7F0DF")
 	_check(Color(str(c.route_color)) == Color("7DAA32") and absf(Color(str(c.route_under_color)).a - 0.9) < 0.01, "route: #7DAA32 over 90 % white")
-	_check(c.fit_padding == {"top": 140.0, "bottom": 160.0, "left": 48.0, "right": 48.0} and c.fit_zoom == [15.0, 18.0], "framing: 140/160/48 padding, zoom 15–18")
+	_check(c.fit_padding == {"top": 140.0, "bottom": 160.0, "left": 48.0, "right": 48.0} and c.fit_zoom == [11.0, 18.0], "framing: 140/160/48 padding, zoom 11–18 (C-605, Q-961)")
+	_check(float(c.get("frame_hold_ms", -1)) == 400.0 and float(c.get("reduced_frame_hold_ms", -1)) == 300.0, "C-605: framed, a 400 ms hold (300 ms with reduced motion)")
 	for key in ["token_offset_pin", "token_offset_home", "iris_center_pin"]: _check(c.get(key) is Array and c[key].size() == 2, "anchor %s is configurable" % key)
 	var source := FileAccess.get_file_as_string("res://scenes/dynamic_farm/map_travel.gd")
 	var used := RegEx.create_from_string("cfg\\.([a-z_]+)|_ms\\(\"([a-z_]+)\"\\)|_vec\\(\"([a-z_]+)\"\\)")
@@ -157,14 +166,37 @@ func _geometry() -> void:
 	var screen := Vector2(400, 800)
 	var safe := MapTravel.safe_rect(c, screen)
 	_check(safe == Rect2(48, 140, 304, 500), "the safe area leaves the top bar and the card")
-	_check(is_equal_approx(MapTravel.fit_zoom(c, screen, 17.0, Vector2(0, 0), Vector2(608, 0)), 16.0), "two ends 2 × the safe width apart: one zoom level out")
-	_check(MapTravel.fit_zoom(c, screen, 17.0, Vector2(0, 0), Vector2(1, 1)) == 17.0 and MapTravel.fit_zoom(c, screen, 13.0, Vector2.ZERO, Vector2(10000, 0)) == 15.0,
-		"framing keeps the zoom for one point and stays within 15–18")
+	# C-605: frame_view. Two ends 2 × the safe width apart (seen at zoom 17), no avatar offsets: one zoom level out.
+	var scale := 512.0 * pow(2.0, 17.0)
+	var ga := [-122.41, 37.80]; var gb := [-122.41 + 608.0 / scale * 360.0, 37.80]
+	var view := MapTravel.frame_view(c, screen, 17.0, scale, ga, gb, Vector2.ZERO, Vector2.ZERO)
+	_check(is_equal_approx(view.zoom, 16.0), "two ends 2 × the safe width apart: one zoom level out (%s)" % view.zoom)
+	_check(MapTravel.frame_view(c, screen, 17.0, scale, ga, ga, Vector2.ZERO, Vector2.ZERO).zoom == 18.0, "one point: as close as fit_zoom allows (18)")
+	_check(MapTravel.frame_view(c, screen, 20.0, 512.0 * pow(2.0, 20.0), ga, [-122.4102, 37.8001], Vector2.ZERO, Vector2.ZERO).zoom == 18.0,
+		"close ends seen from 20: framed at 18 at most")
+	_check(MapTravel.frame_view(c, screen, 17.0, scale, [-122.53, 37.70], [-122.34, 37.84], Vector2.ZERO, Vector2.ZERO).zoom == 11.0,
+		"ends across the camera's whole box: out to fit_zoom's floor, 11")
+	# The avatars (ends plus their pixel offsets) inside the safe area, their middle at its centre, near and far.
+	var oa := Vector2(12, -35); var ob := Vector2(16, -52)
+	# Q-961: the farthest homes (Ocean Beach, the south-west corner, the Outer Richmond) to the pier fit at 11.
+	for pair in [[[-122.4085, 37.7990], [-122.4103, 37.8008]], [[-122.4180, 37.7600], [-122.4103, 37.8008]], [[-122.4103, 37.8008], [-122.4085, 37.7990]],
+			[[-122.5050, 37.7550], [-122.4242, 37.8066]], [[-122.5050, 37.7100], [-122.4242, 37.8066]], [[-122.4242, 37.8066], [-122.5050, 37.7780]]]:
+		var v := MapTravel.frame_view(c, screen, 17.0, scale, pair[0], pair[1], oa, ob)
+		var s := 512.0 * pow(2.0, float(v.zoom))
+		var a: Vector2 = Geo.project(pair[0][0], pair[0][1], [v.lon, v.lat], screen, s) + oa
+		var b: Vector2 = Geo.project(pair[1][0], pair[1][1], [v.lon, v.lat], screen, s) + ob
+		_check(safe.grow(0.5).has_point(a) and safe.grow(0.5).has_point(b) and ((a + b) * 0.5).distance_to(safe.get_center()) < 0.5 and v.zoom >= 11.0 and v.zoom <= 18.0,
+			"framed: both avatars in the safe area, centred (zoom %.2f, %s, %s)" % [v.zoom, a, b])
 	_check(is_equal_approx(MapTravel.arc(0.5), 0.5) and MapTravel.pop_curve(0.5) > 1.0 and is_equal_approx(MapTravel.standard(1.0), 1.0), "the v3 curves")
 
 func _step(t: Control, ms: float) -> void:
 	var n := ceili(ms / (STEP * 1000.0))
 	for i in n: t._process(STEP)
+
+## Steps the trip until it reaches `phase` (at most `limit_ms`).
+func _until(t: Control, phase: int, limit_ms: float) -> void:
+	var left := limit_ms
+	while t.phase != phase and left > 0.0: _step(t, STEP * 1000.0); left -= STEP * 1000.0
 
 func _travel_on(camera: Control, town: Node) -> Control:
 	var t := MapTravel.new()
@@ -189,15 +221,15 @@ func _timeline() -> void:
 	t.cancelled.connect(func(p): log.append(["cancelled", p]))
 	t.card_gone.connect(func(): log.append(["card"]))
 	_step(t, 50)
-	var home_tip: Vector2 = camera.geo_screen(HOME_GEO[0], HOME_GEO[1]) + Vector2(12, -35)
+	var idle_tip: Vector2 = camera.geo_screen(HOME_GEO[0], HOME_GEO[1]) + Vector2(12, -35)
 	var still := true
 	for i in 20:
 		_step(t, 100)
-		still = still and t.token.position.is_equal_approx(home_tip - Vector2(17, 17))
+		still = still and t.token.position.is_equal_approx(idle_tip - Vector2(17, 17))
 	_check(t.token.visible and still, "the avatar stands still at the top right of home: no idle float over 2 s (C-624)")
 	camera.moves = true
 	_step(t, 400)
-	_check(t.token.position.is_equal_approx(home_tip - Vector2(17, 17)), "it holds still while the map moves")
+	_check(t.token.position.is_equal_approx(idle_tip - Vector2(17, 17)), "it holds still while the map moves")
 	camera.moves = false
 	var card := Control.new(); root.add_child(card)
 	for i in 3: await process_frame # past the first frames, whose tweens do not advance yet
@@ -207,7 +239,16 @@ func _timeline() -> void:
 	await create_timer(0.12).timeout
 	_check(card.modulate.a < 1.0 and log.is_empty(), "the card fades out first (card_exit_ms)")
 	_step(t, 70)
-	_check(log == [["card"]] and t.phase == MapTravel.Phase.WALK and camera.flights.is_empty(), "then walks; both ends on screen: no flight")
+	_check(log == [["card"]] and t.phase == MapTravel.Phase.FRAME and camera.flights.size() == 1, "C-605: then frames both ends, though both were on screen")
+	var safe := MapTravel.safe_rect(t.cfg, camera.size).grow(0.5)
+	_check(safe.has_point(t._token_center("home")) and safe.has_point(t._token_center("town")) and camera.zoom >= 11.0 and camera.zoom <= 18.0,
+		"both ends' avatars in the safe area (zoom %.2f)" % camera.zoom)
+	_check(t.token.visible and t.token.position.is_equal_approx(t._token_center("home") - Vector2(17, 17)), "the avatar waits at home meanwhile")
+	_step(t, 380)
+	_check(t.phase == MapTravel.Phase.FRAME, "and holds the framed view (frame_hold_ms)")
+	_step(t, 20)
+	_check(t.phase == MapTravel.Phase.WALK and camera.flights.size() == 1, "400 ms later it walks")
+	var home_tip: Vector2 = t._token_center("home")
 	_step(t, 120)
 	_check(t.token.scale.x > 1.05, "the avatar pops to 1.1 before it walks")
 	# C-624: past the pop, the avatar rides the route itself, token_lift_px above it, without a hop (sampled each 50 ms).
@@ -269,7 +310,7 @@ func _timeline() -> void:
 	_step(t, 600)
 	# Back while walking: back where it left.
 	_check(t.depart("town"), "out again")
-	_step(t, 900)
+	_step(t, 1300)
 	_check(t.cancel(), "Back while walking calls it off")
 	_check(t.phase == MapTravel.Phase.CANCEL, "the avatar walks back")
 	_step(t, 210)
@@ -290,18 +331,59 @@ func _timeline() -> void:
 	t.depart("home"); t.hold = true
 	_step(t, 3000)
 	_check(t.phase == MapTravel.Phase.ARRIVE and t.cancel() and MapTravel.at == "town", "Back while the farm loads: back where it left")
-	# Framing: an end outside the safe area flies the camera first.
+	# Framing (C-605): an end far off screen; the hold waits for the flight to land.
 	MapTravel.at = "home"
-	camera.center = PackedFloat64Array([TownEntry.LON + 0.002, TownEntry.LAT])
+	camera.center = PackedFloat64Array([TownEntry.LON + 0.02, TownEntry.LAT]); camera.zoom = 18.0
+	camera.flights.clear(); camera.airborne = true
 	t.depart("town"); _step(t, 170)
-	_check(camera.flights.size() == 1 and camera.flights[0][2] >= 15.0 and camera.flights[0][2] <= 18.0, "an end off the safe area: fly_to frames both (%s)" % [camera.flights])
+	_check(camera.flights.size() == 1 and camera.flights[0][2] >= 11.0 and camera.flights[0][2] <= 18.0, "an end off screen: fly_to frames both (%s)" % [camera.flights])
+	_step(t, 1500)
+	_check(t.phase == MapTravel.Phase.FRAME and t.token.position.is_equal_approx(t._token_center("home") - Vector2(17, 17)), "the avatar waits at home while the camera flies")
+	camera.airborne = false
+	_step(t, 390)
+	_check(t.phase == MapTravel.Phase.FRAME, "the hold counts from the landing")
+	_step(t, 20)
+	_check(t.phase == MapTravel.Phase.WALK, "then it walks")
 	t.cancel(false)
 	_check(MapTravel.at == "home" and t.phase == MapTravel.Phase.IDLE, "a cancel without its walk back")
-	camera.center = PackedFloat64Array([-122.4094, 37.7999])
-	# Reduced motion: no route, no walk, a 120 ms fade.
-	UiMotion.reduced = true
+	# A far destination (the Mission to Washington Square, about 4.5 km): framed whole, zoomed out under 15.
+	var far := {"geo": [-122.4180, 37.7600], "pin": null}
+	t.places["far"] = far
+	camera.center = PackedFloat64Array([-122.4094, 37.7999]); camera.zoom = 17.0; camera.flights.clear()
+	MapTravel.at = "far"
 	t.depart("town"); _step(t, 170)
-	_check(t.phase == MapTravel.Phase.ARRIVE, "reduced: straight to the end, no route or walk")
+	_check(camera.flights.size() == 1 and camera.zoom < 15.0 and camera.zoom >= 11.0, "far: the camera zooms out past the old floor of 15 (%.2f)" % camera.zoom)
+	_check(safe.has_point(t._token_center("far")) and safe.has_point(t._token_center("town")), "far: both avatars in the safe area")
+	_step(t, 400)
+	for i in 60:
+		_step(t, 50)
+		var on_screen := Rect2(Vector2.ZERO, t.size).has_point(t.token.position + Vector2(17, 17))
+		if t.phase == MapTravel.Phase.WALK and not on_screen: _check(false, "far: the avatar left the screen mid-walk at %s" % t.token.position); break
+	_check(t.phase in [MapTravel.Phase.ARRIVE, MapTravel.Phase.CLOSED], "far: the whole walk stayed on screen and arrived")
+	_step(t, 600)
+	t.come_back("town", "town"); _step(t, 600)
+	t.places.erase("far")
+	# A tap while framing skips; Back while framing calls it off.
+	MapTravel.at = "town"
+	t.depart("home"); _step(t, 300)
+	_check(t.phase == MapTravel.Phase.FRAME, "framing")
+	t.skip()
+	_check(t.phase == MapTravel.Phase.SKIP, "a tap while framing skips to the end")
+	_step(t, 1000)
+	t.come_back("home", "home"); _step(t, 600)
+	t.depart("town"); _step(t, 300)
+	_check(t.phase == MapTravel.Phase.FRAME and t.cancel() and t.phase == MapTravel.Phase.IDLE and MapTravel.at == "home", "Back while framing: called off, at home")
+	camera.center = PackedFloat64Array([-122.4094, 37.7999]); camera.zoom = 17.0
+	# Reduced motion (C-605): the camera jumps to the framed view (no flight), holds 300 ms, then a 120 ms fade.
+	UiMotion.reduced = true
+	camera.flights.clear(); camera.jumps.clear()
+	t.depart("town"); _step(t, 170)
+	_check(t.phase == MapTravel.Phase.FRAME and camera.flights.is_empty() and camera.jumps.size() == 1, "reduced: a jump to the framed view, no flight")
+	_check(safe.has_point(t._token_center("home")) and safe.has_point(t._token_center("town")), "reduced: both avatars in the safe area")
+	_step(t, 280)
+	_check(t.phase == MapTravel.Phase.FRAME and not t._route_left, "reduced: held (reduced_frame_hold_ms), no route")
+	_step(t, 20)
+	_check(t.phase == MapTravel.Phase.ARRIVE, "reduced: then straight to the end, no walk")
 	_step(t, 60)
 	_check(t.iris.visible and t.iris.modulate.a > 0.2 and t.iris.modulate.a < 0.8, "reduced: the cover fades in")
 	_step(t, 80)
@@ -310,6 +392,14 @@ func _timeline() -> void:
 	_check(t.iris.modulate.a < 0.8 and top.modulate.a == 1.0, "reduced: the cover fades out, the top bar is there")
 	_step(t, 100)
 	_check(t.phase == MapTravel.Phase.IDLE and t.token.visible and t.token.scale.x == 1.0, "reduced: the avatar is simply there")
+	# Reduced: a tap while held goes to the fade; Back calls it off.
+	t.depart("home"); _step(t, 250)
+	t.skip()
+	_check(t.phase == MapTravel.Phase.ARRIVE, "reduced: a tap while held: straight to the fade")
+	_step(t, 200)
+	t.come_back("home", "home"); _step(t, 200)
+	t.depart("town"); _step(t, 250)
+	_check(t.phase == MapTravel.Phase.FRAME and t.cancel() and MapTravel.at == "home" and t.phase == MapTravel.Phase.IDLE, "reduced: Back while held calls it off")
 	UiMotion.reduced = false
 	t.shown = false; _step(t, 20)
 	_check(not t.token.visible, "no home (or no own farm): no avatar")
@@ -372,7 +462,14 @@ func _map() -> void:
 	_check(MapTravel.at == MapTravel.HOME and t.phase == MapTravel.Phase.IDLE, "back from the farm, at home")
 	# Back while walking.
 	page._entry.open_card(); page._open_town()
-	_step(t, 600)
+	var flights: int = page._camera.flights.size()
+	_until(t, MapTravel.Phase.FRAME, 1000)
+	_check(page._camera.flights.size() == flights + 1, "C-605: Go on the card: the map's camera flies to frame both ends")
+	_until(t, MapTravel.Phase.WALK, 3000)
+	var framed := MapTravel.safe_rect(t.cfg, page._camera.size).grow(1.0)
+	_check(framed.has_point(t._token_center(MapTravel.HOME)) and framed.has_point(t._token_center(page.TOWN)),
+		"C-605: landed, both ends' avatars in the safe area before the walk (zoom %.2f)" % page._camera.zoom)
+	_step(t, 300)
 	_check(page.is_back_navigation_locked() and t.phase == MapTravel.Phase.CANCEL, "Back while walking calls the trip off")
 	_step(t, 250)
 	_check(MapTravel.at == MapTravel.HOME and router.opened.size() == 2 and page._preloading.is_empty(), "nothing opened, the avatar is home")
@@ -407,7 +504,7 @@ func _map() -> void:
 	_check(walk_back == [MapTravel.Phase.IDLE, MapTravel.HOME, false, true, false, opened], "back from the background: home, nothing opened (%s)" % [walk_back])
 	# C-207: the same between the arrival and the iris closed (ARRIVE).
 	page._entry.open_card(); page._open_town()
-	_step(t, 1700)
+	_until(t, MapTravel.Phase.ARRIVE, 5000); _step(t, 200)
 	_check(t.phase == MapTravel.Phase.ARRIVE and t.iris.visible, "at the pin, the iris closing")
 	page._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	_check(t.phase == MapTravel.Phase.IDLE and MapTravel.at == MapTravel.HOME and not t.iris.visible, "an arrival left for the background is called off")

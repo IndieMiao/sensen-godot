@@ -110,7 +110,7 @@ func _fly_step(t:float,flight:RefCounted,lon:float,lat:float,level:float) -> voi
 	center=PackedFloat64Array([lon,lat] if t>=1.0 else [p.y,p.x]);zoom=level if t>=1.0 else p.z;_changed()
 func flying() -> bool:
 	return _motion!=null and _motion.is_running()
-## A finger on the map, its inertia, or a zoom or flight under way (C-188: the avatar's idle float holds still meanwhile).
+## A finger on the map, its inertia, or a zoom or flight under way (C-188).
 func moving() -> bool:
 	return not _touches.is_empty() or _fling!=Vector2.ZERO or _zoom_vel!=0.0 or flying()
 ## Ends a gesture, its inertia and any zoom or flight in progress (a new touch, leaving the map).
@@ -130,7 +130,8 @@ func _draw() -> void:
 	if _desktop:draw_rect(Rect2(Vector2.ZERO,size),Color("E8EEE6"))
 func change_zoom(delta:float,anchor:=Vector2(-1,-1)) -> void:
 	var at:=size*.5 if anchor.x<0 else anchor;var before:=screen_geo(at)
-	zoom=clampf(zoom+delta,MIN_ZOOM,MAX_ZOOM)
+	# C-605: a trip may frame both ends further out than MIN_ZOOM; a pinch from there zooms in smoothly, never jumps to it.
+	zoom=clampf(zoom+delta,minf(MIN_ZOOM,zoom),MAX_ZOOM)
 	var after:=screen_geo(at);center[0]+=before[0]-after[0];center[1]+=before[1]-after[1];_changed()
 ## Moves the ground by `delta` ground pixels (a drag's or the inertia's step).
 func _shift(delta:Vector2) -> void:
@@ -148,7 +149,7 @@ func _step_fling(dt:float) -> void:
 		_shift((_fling*dt).limit_length(EYE_HEIGHTS*size.y));_fling*=exp(-FLING_DECAY*dt)
 	if _zoom_vel!=0.0:
 		change_zoom(_zoom_vel*dt,_zoom_anchor);_zoom_vel*=exp(-FLING_DECAY*dt)
-		if zoom<=MIN_ZOOM or zoom>=MAX_ZOOM:_zoom_vel=0.0
+		if (zoom<=MIN_ZOOM and _zoom_vel<0.0) or (zoom>=MAX_ZOOM and _zoom_vel>0.0):_zoom_vel=0.0
 func _is_double_tap(now_ms:int,pos:Vector2) -> bool:
 	return _last_tap_ms>0 and now_ms-_last_tap_ms<=int(DOUBLE_TAP_S*1000.0) and pos.distance_to(_last_tap_pos)<=DOUBLE_TAP_MAX_PX
 func _zoom_in() -> void:

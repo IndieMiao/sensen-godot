@@ -6,14 +6,16 @@ extends Control
 ## PM on C-188#13 (C-187#71): only real trips (home → a place with a 3D space, and back home through Enter my farm); the
 ## avatar sits at the top right of the existing round pin or of the home's point (offsets in the config); the pins
 ## (LOCK-24) are not changed.
-##   depart(to)     the card leaves (card_exit_ms), the camera frames both ends when one is outside the safe area (fly_to),
-##                  the dashed route draws, the avatar pops, slides along the arc, the pin pops with a ripple, then the iris
-##                  closes on the pin in the map's occlusion colour and `closed` asks the map to open the scene.
+##   depart(to)     the card leaves (card_exit_ms), the camera flies to frame both ends in the safe area and holds
+##                  (frame_hold_ms; C-605: every trip, as far out as fit_zoom), the dashed route draws, the avatar pops,
+##                  slides along the arc, the pin pops with a ripple, then the iris closes on the pin in the map's occlusion
+##                  colour and `closed` asks the map to open the scene.
 ##   skip()         a tap while walking: the avatar reaches the end in skip_ms.
 ##   cancel()       Back while walking: the avatar goes back to where it left (cancel_ms); `cancelled`.
 ##   come_back()    back on the map: the iris opens from the pin, the top fades in and the avatar lands.
 ##   reset()        the app went to the background before the iris closed: the trip is off, as with cancel(false).
-## UiMotion.reduced (the 减少动效 switch): no route, walk, pops or framing; the iris becomes a 120 ms fade.
+## UiMotion.reduced (the 减少动效 switch): no route, walk or pops; the camera jumps to the framed view (no
+## flight) and holds reduced_frame_hold_ms (C-605), then the iris is a 120 ms fade.
 ## C-624 (the owner on SEN-C-621: "头像移除上下浮动的动画 包括在移动的过程中"): the avatar never floats up and down, standing
 ## (the former idle float) or walking (the former hop); the destination pin's own float (T-07, dest_bob) stays.
 ## Every number is in CONFIG (motion spec table 4 and the PM's anchors).
@@ -26,6 +28,7 @@ signal settled
 
 const CONFIG := "res://assets/map/map_travel.json"
 const TownEntry := preload("res://scenes/dynamic_farm/town_entry.gd")
+const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const HOME := "home"
 const AVATAR_IMAGE := "res://assets/ui/kit_images/player_portrait.png"
 ## Where the avatar stands, in this run only (nothing is saved): home after a cold start; with it the home it belongs to.
@@ -36,7 +39,7 @@ enum Phase { IDLE, EXIT, FRAME, WALK, SKIP, ARRIVE, CLOSED, CANCEL, OPEN }
 
 ## The config (CONFIG); empty when it could not be read, and then nothing travels (the map's old hard cuts).
 var cfg := {}
-## geo_screen, size, zoom, fly_to, flying, moving (geo_native_camera.gd).
+## geo_screen, size, zoom, scale_pixels, frame_center, fly_to, flying, moving (geo_native_camera.gd).
 var camera: Control
 ## The map's places: key → {"geo": [lon, lat], "pin": the place's node (TownEntry, with pin and set_travel_pose) or null}.
 ## Home is a point with no pin.
@@ -186,10 +189,14 @@ func _process(dt: float) -> void:
 		Phase.EXIT:
 			if _t >= float(cfg.card_exit_ms):
 				_card_done()
-				if _still or UiMotion.reduced: _arrive()
+				if _still: _arrive()
 				else: _go(Phase.FRAME)
 		Phase.FRAME:
-			if camera == null or not camera.flying(): _go(Phase.WALK)
+			# C-605: the hold counts from the moment the camera has framed both ends (a flight, or the reduced jump).
+			if camera != null and camera.flying(): _t = 0.0
+			elif _t >= float(cfg.reduced_frame_hold_ms if UiMotion.reduced else cfg.frame_hold_ms):
+				if UiMotion.reduced: _arrive()
+				else: _go(Phase.WALK)
 		Phase.WALK:
 			var walk := _t - float(cfg.token_pop_ms)
 			_wk = arc(clampf(walk / _walk_ms, 0.0, 1.0))
@@ -267,15 +274,15 @@ func _card_done() -> void:
 	_card = null
 	card_gone.emit()
 
-## T-03: when an end is outside the safe area (fit_padding), the camera flies to frame both (fit_zoom), the rest after it.
+## T-03, C-605 (the owner on SEN-C-596: "起点和终点先在画面中, 然后再位置在流转"): every trip first frames the avatar at
+## both ends in the safe area (fit_padding), zoomed out as far as fit_zoom allows; the camera flies there, or jumps with
+## reduced motion. The walk starts after the hold (frame_hold_ms, reduced_frame_hold_ms).
 func _frame() -> void:
 	if camera == null or not (places.has(_from) and places.has(_to)): return
-	var a := _token_center(_from); var b := _token_center(_to)
-	var safe := safe_rect(cfg, camera.size)
-	if safe.has_point(a) and safe.has_point(b): return
-	var ga: Array = places[_from].geo; var gb: Array = places[_to].geo
-	var view := fit_zoom(cfg, camera.size, camera.zoom, a, b)
-	camera.fly_to((float(ga[0]) + float(gb[0])) * 0.5, (float(ga[1]) + float(gb[1])) * 0.5, view)
+	var view := frame_view(cfg, camera.size, camera.zoom, camera.scale_pixels(), places[_from].geo, places[_to].geo,
+		_token_offset(_from), _token_offset(_to))
+	if UiMotion.reduced: camera.frame_center(view.lon, view.lat, view.zoom)
+	else: camera.fly_to(view.lon, view.lat, view.zoom)
 
 ## The avatar, the route and the destination's pin for this frame (they follow the map when it is dragged or zoomed).
 func _place() -> void:
@@ -374,11 +381,14 @@ func _anchor(place: String) -> Vector2:
 ## home's point (token_offset_home).
 func _token_center(place: String) -> Vector2:
 	var anchor := _anchor(place)
-	if anchor.x == INF: return anchor
+	return anchor if anchor.x == INF else anchor + _token_offset(place)
+
+## The avatar's centre off its place's anchor, in screen pixels.
+func _token_offset(place: String) -> Vector2:
 	var pin := _pin_of(place)
-	if pin == null: return anchor + _vec("token_offset_home")
+	if pin == null: return _vec("token_offset_home")
 	var grow: float = pin.pin.focus if "pin" in pin and pin.pin != null else 1.0
-	return anchor + _vec("token_offset_pin") * grow
+	return _vec("token_offset_pin") * grow
 
 ## The avatar's tail tip at a place: the route's ends.
 func _tip(place: String) -> Vector2:
@@ -495,15 +505,28 @@ static func safe_rect(c: Dictionary, screen: Vector2) -> Rect2:
 	var pad: Dictionary = c.fit_padding
 	return Rect2(float(pad.left), float(pad.top), screen.x - float(pad.left) - float(pad.right), screen.y - float(pad.top) - float(pad.bottom))
 
-## The zoom that frames screen points a and b (seen at `zoom`) in the safe area, within fit_zoom.
-static func fit_zoom(c: Dictionary, screen: Vector2, zoom: float, a: Vector2, b: Vector2) -> float:
+## C-605: the view that frames the avatar at both ends in the safe area: {"lon", "lat", "zoom"}. `ga`, `gb` are the
+## places' [lon, lat], `oa`, `ob` the avatar's pixel offsets off them (they do not scale with the map), `scale` the
+## camera's world pixels at `zoom` (a flat map; a tilted one is framed as if flat). The zoom is the closest that fits,
+## within fit_zoom; the two avatars' middle sits at the safe area's centre (also when even fit_zoom's floor is too close).
+static func frame_view(c: Dictionary, screen: Vector2, zoom: float, scale: float, ga: Array, gb: Array, oa: Vector2, ob: Vector2) -> Dictionary:
 	var safe := safe_rect(c, screen)
-	var d := (b - a).abs()
-	var factor := INF
-	if d.x > 1.0: factor = minf(factor, safe.size.x / d.x)
-	if d.y > 1.0: factor = minf(factor, safe.size.y / d.y)
-	var level := zoom if factor == INF else zoom + log(factor) / log(2.0)
-	return clampf(level, float(c.fit_zoom[0]), float(c.fit_zoom[1]))
+	# Mercator world units (0..1), in float64: Vector2 is float32, too coarse for a street at zoom 18.
+	var ax := float(ga[0]) / 360.0; var ay := Geo.mercator_y(float(ga[1]))
+	var bx := float(gb[0]) / 360.0; var by := Geo.mercator_y(float(gb[1]))
+	var dx := absf(bx - ax); var dy := absf(by - ay)
+	# The widest world scale at which both avatars (ends plus their offsets) fit the safe area.
+	var fit := INF
+	if dx > 0.0: fit = minf(fit, maxf(safe.size.x - absf(ob.x - oa.x), 1.0) / dx)
+	if dy > 0.0: fit = minf(fit, maxf(safe.size.y - absf(ob.y - oa.y), 1.0) / dy)
+	var level := float(c.fit_zoom[1]) if fit == INF or scale <= 0.0 else zoom + log(fit / scale) / log(2.0)
+	level = clampf(level, float(c.fit_zoom[0]), float(c.fit_zoom[1]))
+	var s := scale * pow(2.0, level - zoom) if scale > 0.0 else 512.0 * pow(2.0, level)
+	# The centre that puts the avatars' middle at the safe area's centre.
+	var shift := safe.get_center() - screen * 0.5 - (oa + ob) * 0.5
+	var cx := (ax + bx) * 0.5 - float(shift.x) / s
+	var cy := (ay + by) * 0.5 - float(shift.y) / s
+	return {"lon": cx * 360.0, "lat": Geo.latitude(cy), "zoom": level}
 
 ## The motion spec's curves (UI v3, SEN-C-84 图 14): standard cubic out, exit cubic in, pop back out, arc quad in-out.
 static func standard(t: float) -> float: return 1.0 - pow(1.0 - t, 3.0)
