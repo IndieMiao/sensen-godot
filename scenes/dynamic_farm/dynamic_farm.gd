@@ -625,6 +625,13 @@ func _coins_room() -> float:
 	var row := _coins_icon.get_parent() as HBoxContainer
 	return width - _coins_icon.get_combined_minimum_size().x - row.get_theme_constant(&"separation")
 
+## Before the top bar lays out (C-633, V-2185): the shown number's text again for the row as it is now; a roll picks its
+## own text on each step.
+func _refit_coins() -> void:
+	if _coins == null or not _coins.has_meta(&"_coins_shown") or UiMotion.rolling(_coins): return
+	var text := coins_text(int(_coins.get_meta(&"_coins_shown")))
+	if _coins.text != text: _coins.text = text
+
 ## The capsule shows `n` (coins_text), and keeps the whole number a roll starts from (`_coins_shown`).
 func _show_coins(n: int) -> String:
 	_coins.set_meta(&"_coins_shown", n)
@@ -1891,6 +1898,9 @@ func _build_ui() -> void:
 	_header.offset_top = UiTokens.SIZE_SCREEN_SAFE_INSET + _safe_top()
 	_header.offset_bottom = _header.offset_top + UiTokens.SIZE_HUD_AVATAR_V3
 	_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# C-633 (V-2185): the coins' text is picked again before each layout of the row (Energy or the task button shown
+	# after the first save, the screen's width changed), so it always fits what the row leaves it.
+	_header.pre_sort_children.connect(_refit_coins)
 	_canvas.add_child(_header)
 	var back := UiGlassButton.new(null, UiGlassButton.Glyph.BACK)
 	back.name = "Back"

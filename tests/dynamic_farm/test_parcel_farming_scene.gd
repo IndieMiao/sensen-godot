@@ -912,9 +912,30 @@ func _coins_fit(farming: Node, _wide: Rect2) -> void:
 	await process_frame
 	await process_frame
 	_check(scene.coins_text(128500) == "128500", "C-633: where it fits, 128500 shows whole (%s)" % scene.coins_text(128500))
+	var big: Dictionary = farming.farm.duplicate(true)
+	big.coins = 128500
+	farming._adopt({"ok": true, "farm": big, "farm_version": farming.farm_version})
+	await create_timer(0.5).timeout
+	_check(scene._coins.text == "128500", "C-633: … and the capsule says so on the wider screen (%s)" % scene._coins.text)
 	root.size = Vector2i(360, 780)
 	await process_frame
 	await process_frame
+	var narrowed: Rect2 = scene._coins_capsule.get_global_rect()
+	_check(scene._coins.text == "128k" and narrowed.end.x <= screen.end.x - UiTokens.SPACE_S4 + 0.5,
+		"C-633 (V-2185): back on 360 the capsule picks 128k again and keeps 8 from the side (%s, %s)" % [scene._coins.text, narrowed])
+	# V-2185: the first save of an entry comes before Energy is shown (energy_now() was {} on the empty farm): the text
+	# picked then is picked again once Energy shows, so the capsule never stays past the margin.
+	scene._coins_capsule.visible = false
+	farming.energy_chip.visible = false
+	big.coins = 12850
+	farming._adopt({"ok": true, "farm": big, "farm_version": farming.farm_version})
+	var first: String = scene._coins.text
+	for i in 3: await process_frame
+	var entered: Rect2 = scene._coins_capsule.get_global_rect()
+	var task_at: Rect2 = farming.task_button.get_global_rect()
+	_check(farming.energy_chip.visible and scene._coins.text in ["12.8k", "12k"] and entered.end.x <= screen.end.x - UiTokens.SPACE_S4 + 0.5
+		and entered.position.x >= task_at.end.x + UiTokens.SPACE_S2 - 0.5,
+		"C-633 (V-2185): entered with 12850 before Energy showed (`%s` then), it reads %s and keeps 8 from the side (%s)" % [first, scene._coins.text, entered])
 	var save: Dictionary = farming.farm.duplicate(true)
 	save.coins = 12850
 	farming._adopt({"ok": true, "farm": save, "farm_version": farming.farm_version})
