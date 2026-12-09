@@ -4,7 +4,8 @@ extends SceneTree
 ## stops: a free cell tilled (then sown by the next second tap), an outer tree chopped down (its three hits, one `gather`,
 ## its 3 Energy once), a yard tree cleared from either cell of its block, a coop's hens fed one by one until all are fed.
 ## While a second tap's walk is under way a tap elsewhere only moves the target frame there; a second tap there stops the
-## walk and does that one instead. Stopped between two hits, the tree sends nothing and spends nothing; stopped while a
+## walk and does that one instead, also with a finger's two quick taps on the screen while the camera moves (V-2196).
+## Stopped between two hits, the tree sends nothing and spends nothing; stopped while a
 ## till is out, that till lands once and the new one after it: Energy goes for each command once. What cannot be done is not
 ## walked to (a regrowing tree: `Regrowing · …`; a dry carrot with the pail empty: `Pail empty`). Short of Energy the player
 ## walks up and does nothing, the key reading `Need 2 Energy`, no Energy card. The stick stops a walk, nothing sent.
@@ -226,6 +227,7 @@ func _cells() -> void:
 			and farming.farm_version == version and farming._toast.current_text() == said, "a second tap on the path does nothing")
 	await _move_selection(farming, till)
 	await _stop_the_walk(farming, till)
+	await _stop_the_walk_by_finger(farming, till)
 	await _stop_while_out(farming, till)
 	await _stick(farming)
 	await _short(farming, till)
@@ -271,6 +273,68 @@ func _stop_the_walk(farming: Node, till: int) -> void:
 	_check(not ParcelFarm.key(d) in farming.farm.tilled and ParcelFarm.key(e) in farming.farm.tilled,
 		"a second tap elsewhere stops the walk and tills that cell instead")
 	_check(farming.farm_version == version + 1 and farming.energy_value() == energy - till, "Energy once, for the cell tilled")
+
+## The same with a finger on the screen (V-2196): two quick taps at a cell's screen point while the player walks. The
+## camera follows the walk and the second press recentres it, so the ground under the finger moves between the two; the
+## second is still on the cell the first selected and does it. A tap there later picks what is under the finger then.
+func _stop_the_walk_by_finger(farming: Node, till: int) -> void:
+	var d := _far_cell(farming, 7.0, 14.0)
+	_check(d.x >= 0, "a free cell well away")
+	if d.x < 0: return
+	var start: Vector3 = scene._walk.position
+	await _tap(farming, d)
+	await _tap(farming, d)
+	_check(await _until(func(): return not scene._route.is_empty() and start.distance_to(scene._walk.position) > 2.5),
+		"walking to it, well under way")
+	var e := Vector2i(-1, -1)
+	var p := Vector2.ZERO
+	var except := [d]
+	for _i in 12:
+		e = _far_cell(farming, 2.0, 7.0, except)
+		if e.x < 0: break
+		p = (scene._camera as Camera3D).unproject_position(_flat3(scene._walk.point(e)))
+		if scene.get_viewport().get_visible_rect().grow(-40.0).has_point(p) and _under(p) == e: break
+		except.append(e)
+		e = Vector2i(-1, -1)
+	_check(e.x >= 0, "a free cell on the screen")
+	if e.x < 0:
+		await _done(farming)
+		return
+	var energy: int = farming.energy_value()
+	var version: int = farming.farm_version
+	await _finger(p)
+	_check(farming.picked == e and farming.doing.get("cell") == d and not scene._route.is_empty(),
+		"a finger's tap on it selects it, the walk goes on")
+	await _finger(p)
+	_check(_under(p) != e, "the ground under the finger moved between the two taps (%s → %s)" % [e, _under(p)])
+	await _done(farming)
+	_check(not ParcelFarm.key(d) in farming.farm.tilled and ParcelFarm.key(e) in farming.farm.tilled,
+		"the quick second tap in the same place stops the walk and tills the cell the first selected")
+	_check(farming.farm_version == version + 1 and farming.energy_value() == energy - till, "Energy once, for the cell tilled")
+	# Past RETAP_MS the tap is on what is under the finger now.
+	await create_timer(scene.RETAP_MS / 1000.0 + 0.2).timeout
+	var now := _under(p)
+	if now != e and data.by_cell.has(now) and data.by_cell[now].zone == "core":
+		version = farming.farm_version
+		await _finger(p)
+		_check(farming.picked == now and farming.farm_version == version and farming.doing.is_empty(),
+			"a tap later in the same place selects what is under it now (%s, %s)" % [now, farming.picked])
+
+## A tap on the screen at `p` through the joystick layer (press, a frame, lift), as a finger makes it, two frames on.
+func _finger(p: Vector2) -> void:
+	scene._controls._press(0, p)
+	await process_frame
+	scene._controls._lift()
+	await process_frame
+	await process_frame
+
+## The ground cell under screen point `p` now.
+func _under(p: Vector2) -> Vector2i:
+	var camera: Camera3D = scene._camera
+	var hit = Plane(Vector3.UP, 0.0).intersects_ray(camera.project_ray_origin(p), camera.project_ray_normal(p))
+	return scene._walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
+
+func _flat3(v: Vector3) -> Vector3: return Vector3(v.x, 0.0, v.z)
 
 ## Stopped while a till is out (its labour clip playing): that till lands once, then the new one; each priced once.
 func _stop_while_out(farming: Node, till: int) -> void:

@@ -156,6 +156,11 @@ const PLACE_ROW_H := float(UiTokens.SIZE_HUD_PLACE_H)
 ## C-186: ‹ and the task button take 40 wide in the clay row (Ø36 discs, 44 high), so the row keeps in 360.
 const HUD_BUTTON_W := 40.0
 const PIN_ICON := preload("res://assets/ui/icons/lucide/map-pin.svg")
+## C-619 (V-2196): a tap on the farm at most this long (ms) after the last one and this near it (the double tap's
+## recentre distance, dynamic_controls) is on what that one was on. Tapping twice in one place while walking, the camera
+## following the walk (and that recentre) moves the ground under the finger between the two.
+const RETAP_MS := 700
+const RETAP_PX := 28.0
 
 var _args := {}
 var _data := {}
@@ -193,6 +198,8 @@ var _coins: Label
 var _coins_icon: TextureRect
 var _movement := Vector2.ZERO
 var _focus := Vector3.ZERO
+## C-619: the last tap that went to the farm: {at, ms, cell, from, dir} (RETAP_MS), else empty.
+var _last_tap := {}
 var _zoom := 1.0
 var _normal_size := 7.2
 ## C-288: the core cells' corners along the camera's right and up axes: Rect2 (x: right, y: up), computed once.
@@ -2087,9 +2094,15 @@ func _visit_ended(line: String) -> void:
 	_request_back()
 
 ## A tap picks an outer object under it (C-60), else the ground cell, for the main key; C-619: a tap on the one already
-## picked does it (ParcelFarming.tap).
+## picked does it (ParcelFarming.tap); a quick second tap in the same place is on what the first one was on (RETAP_MS).
 func _on_tapped(at: Vector2) -> void:
 	if _farming == null or not _ready_sent or _camera == null or not _farming.loaded(): return
+	var now := Time.get_ticks_msec()
+	if not _last_tap.is_empty() and now - int(_last_tap.ms) <= RETAP_MS and at.distance_to(_last_tap.at) < RETAP_PX:
+		_last_tap.ms = now
+		_farming.tap(_last_tap.cell, _last_tap.from, _last_tap.dir)
+		return
+	_last_tap = {}
 	var from := _camera.project_ray_origin(at)
 	var dir := _camera.project_ray_normal(at)
 	var hit = Plane(Vector3.UP, 0.0).intersects_ray(from, dir)
@@ -2097,7 +2110,9 @@ func _on_tapped(at: Vector2) -> void:
 	if visits != null and can_emote() and visits.emote_tap(self_box(), at, _controls.tap_end, _controls.tap_held_ms): return
 	if visits != null and visits.pick(at): return   # C-392 / C-391: another player's name card took the tap (R5)
 	if _door != null and _door.tap(at, from, dir): return
-	_farming.tap(_walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1), from, dir)
+	var cell: Vector2i = _walk.cell_at(hit) if hit is Vector3 else Vector2i(-1, -1)
+	_last_tap = {"at": at, "ms": now, "cell": cell, "from": from, "dir": dir}
+	_farming.tap(cell, from, dir)
 
 func _request_back() -> void:
 	if _back_sent: return
