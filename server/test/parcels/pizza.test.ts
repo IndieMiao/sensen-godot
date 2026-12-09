@@ -555,6 +555,41 @@ describe('pizza_serve: tiers and rewards (SEN-Q-697, SEN-Q-762)', () => {
     expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1.5 }])).toBeNull();
   });
 
+  it('SEN-C-647: talk_max_ms counts from the first line (first_ms), the walk in not counted; the first line at most walk_max_ms', () => {
+    const o = order(), right = perfect(o);
+    expect(p.patience.talk_max_ms).toBe(12_000);
+    expect(p.patience.walk_max_ms).toBe(20_000);
+    const talk = (at_ms: number, first_ms?: number): FarmCommand =>
+      ({ type: 'pizza_talk', order_id: o.id, at_ms, ...(first_ms === undefined ? {} : { first_ms }) });
+    const s0 = inShift(o, [{ no: 1, order_id: 4, result: 'served', tier: 'perfect', coins: 30, tip: 4 }]);
+    const kept = (cmd: FarmCommand, now: number, r: ParcelRules = rules) => current(run(s0, [cmd], o.at + now, r)).talk_ms;
+    // C-637#29 的情形：走过来、开口 10.3 秒，读了 3 秒：说完在 13.3 秒，照记（改前封顶 12 秒）；耐心从这里起算。
+    expect(kept(talk(13_300, 10_300), 13_300)).toBe(13_300);
+    const s = run(s0, [talk(13_300, 10_300)], o.at + 13_300);
+    const last = (ms: number) => run(s, [serve(o, right)], o.at + 13_300 + ms, rules).pizza!.last as { mood: string; served_ms: number };
+    expect(last(55_500)).toMatchObject({ mood: 'happy', served_ms: 68_800 });
+    expect(last(55_501)).toMatchObject({ mood: 'calm' });
+    // 开口以后仍有完整的 12 秒：读太久按第一句 + 12 秒算，12 秒这个数不变。
+    expect(kept(talk(40_000, 10_300), 40_000)).toBe(22_300);
+    // 乱报第一句拖不出更多：第一句最多 walk_max_ms，也不晚于说完和服务端现在。
+    expect(kept(talk(59_000, 45_000), 59_000)).toBe(32_000);
+    expect(kept(talk(5_000, 9_000), 5_000)).toBe(5_000);
+    expect(kept(talk(30_000, 15_000), 8_000)).toBe(8_000);
+    expect(kept(talk(30_000, 15_000), 20_000)).toBe(20_000);
+    // 不带 first_ms 的旧客户端、规则没有 walk_max_ms：还是从到柜台算。
+    expect(kept(talk(21_000), 21_000)).toBe(12_000);
+    expect(kept(talk(21_000, 10_000), 21_000, withPizza({ patience: { ...RAW.pizza.patience, walk_max_ms: undefined } }))).toBe(12_000);
+    // 只记第一次。
+    expect(current(run(s, [talk(25_000, 20_000)], o.at + 25_000)).talk_ms).toBe(13_300);
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1200, first_ms: 900 }]))
+      .toEqual([{ type: 'pizza_talk', order_id: 5, at_ms: 1200, first_ms: 900 }]);
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1200, first_ms: -1 }])).toBeNull();
+    expect(parseFarmCommands([{ type: 'pizza_talk', order_id: 5, at_ms: 1200, first_ms: 0.5 }])).toBeNull();
+    // 加起来超过存档里 talk_ms 的上限（60 秒）的配置不收。
+    expect(() => withPizza({ patience: { ...RAW.pizza.patience, walk_max_ms: 50_000 } })).toThrow(/patience/);
+    expect(() => withPizza({ patience: { ...RAW.pizza.patience, walk_max_ms: -1 } })).toThrow(/patience/);
+  });
+
   it('no Energy back on the shipped rules; the setting still works when turned on, up to the cap', () => {
     const o = order(), right = perfect(o);
     const low = { ...withOrder(o), energy: { value: 50, at: serveAt(o), rested_on: null } };

@@ -696,3 +696,63 @@ func test_close_framings_fit_the_whole_part_between_the_top_bar_and_the_buy_bar(
 			assert_str(room.bar_part).override_failure_message(what).is_equal("")
 			assert_float(room.cam.position.z).override_failure_message(what).is_equal_approx(plain_z, 0.0001)
 			assert_float(room.cam.position.y + room.cam.v_offset).override_failure_message(what).is_equal_approx(plain_eye, 0.0001)
+
+## SEN-C-634 (C-615#54, attachment-6380: Outfit 1's white shorts cut by the buy bar on 1080x2400): with the bar up, the
+## top framing shows the whole outfit tried on, every corner of its box down to the hem between the top bar's foot and
+## the bar's top, BAR_FIT_MARGIN clear. An outfit ending above the torso box (Outfit 73, the qipao) keeps SEN-C-615's
+## framing; trying one outfit after another with the bar up follows each hem.
+func test_top_framing_holds_the_whole_outfit_tried_on_between_the_bars() -> void:
+	var cloths: Array = PartsPanel.pack_parts(&"cloth")
+	var shorts: String = cloths[0].id    # Outfit 1, shirt and shorts
+	var qipao: String = cloths[72].id    # Outfit 73
+	var trousers := "cloth4"             # to the ankle
+	assert_str(PartsPanel.part_label(&"cloth", shorts)).is_equal("Outfit 1")
+	assert_str(PartsPanel.part_label(&"cloth", qipao)).is_equal("Outfit 73")
+	var torso := DressingCamera.region_box(DressingCamera.Region.TORSO)
+	for size in [Vector2i(360, 800), Vector2i(360, 640)]:
+		var server := FakeServer.new()
+		for p in [shorts, qipao, trousers]: server.prices[p] = 80
+		var room: Node = await _room(server, size)
+		room.parts_panel._show_slot(&"cloth")
+		room._on_slot_changed(&"cloth")
+		await get_tree().create_timer(0.5).timeout
+		var top_bar := room.get_node("UI/SafeArea/VBox/TopBar") as Control
+		var top: float = top_bar.get_global_rect().end.y
+		# one after another, the bar staying up: the camera follows each hem
+		for part in [qipao, shorts, trousers, qipao]:
+			room.parts_panel._select_part(&"cloth", part)
+			await _idle(room)
+			await get_tree().create_timer(0.5).timeout
+			var what := "%s %s" % [size, part]
+			assert_str(room.bar_part).override_failure_message(what).is_equal(part)
+			assert_str(room.rig.worn_part(&"cloth").id).override_failure_message(what).is_equal(part)
+			var hem: float = DressingCamera.outfit_floor_of(room.rig, &"cloth", part)
+			assert_float(room.cam.outfit_floor).override_failure_message(what).is_equal_approx(hem, 0.0001)
+			var bar_top: float = room.buy_bar.get_global_rect().position.y
+			var box := DressingCamera.outfit_box(hem)
+			for i in 8:
+				var p: Vector2 = room.cam.unproject_position(box.get_endpoint(i))
+				assert_float(p.y).override_failure_message("%s: corner %d at %.1f, the top bar to %.1f" % [what, i, p.y, top]) \
+					.is_greater_equal(top + DressingCamera.BAR_FIT_MARGIN - 0.5)
+				assert_float(p.y).override_failure_message("%s: corner %d at %.1f, the bar from %.1f" % [what, i, p.y, bar_top]) \
+					.is_less_equal(bar_top - DressingCamera.BAR_FIT_MARGIN + 0.5)
+			var z: float = room.cam.position.z
+			var eye: float = room.cam.position.y + room.cam.v_offset
+			# SEN-C-615's framing, the top's box alone
+			room.cam.outfit_floor = INF
+			room.cam.reframe(room.rig, Vector2(size))
+			if part == qipao:
+				assert_float(hem).override_failure_message(what).is_greater_equal(torso.position.y)
+				assert_float(z).override_failure_message(what).is_equal_approx(room.cam.position.z, 0.0001)
+				assert_float(eye).override_failure_message(what).is_equal_approx(room.cam.position.y + room.cam.v_offset, 0.0001)
+			else:
+				assert_float(hem).override_failure_message(what).is_less(torso.position.y)
+				assert_float(z).override_failure_message(what).is_greater(room.cam.position.z)
+			room.cam.outfit_floor = hem
+			room.cam.reframe(room.rig, Vector2(size))
+		# the bar gone (the default outfit back): the plain close framing, no hem
+		room.parts_panel._select_part(&"cloth", String(Avatar.slot_table.default_config().slots.get(&"cloth", "")))
+		await _idle(room)
+		await get_tree().create_timer(0.5).timeout
+		assert_str(room.bar_part).is_equal("")
+		assert_float(room.cam.outfit_floor).is_equal(INF)

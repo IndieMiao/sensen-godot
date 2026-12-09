@@ -57,7 +57,8 @@ extends Control
 ## from when they have said their order (SEN-C-504; SEN-C-637, the owner's SEN-C-636 plan in place of SEN-Q-811's first
 ## words: their last line up for the first time, not while they are still talking, the one before is graded, leaves or
 ## they walk in): that moment goes to the server at once (`pizza_talk`,
-## never later than the rules' talk_max_ms); one not heard is kept on the device and goes with the next command, so the
+## never later than the rules' talk_max_ms after their first line, SEN-C-647: the walk in not counted, with that first
+## line's moment); one not heard is kept on the device and goes with the next command, so the
 ## background, a lost network or the app dying neither gives nor takes patience.
 signal left
 
@@ -204,6 +205,10 @@ var paused := false
 ## started ordering on this page.
 var _talking := false
 var _spoken_id := 0
+## SEN-C-647: the order whose customer said their first line on this page, and when (ms after their `at`): the rules'
+## talk_max_ms counts from there, not from reaching the counter (the walk in).
+var _first_id := 0
+var _first_at := 0
 ## Where a press on the page began while the customer talks (a tap there brings their next line, SEN-C-637); INF none.
 var _talk_press := Vector2.INF
 ## Tests replace the clock (ms), the snapshot directory and the shift's pauses.
@@ -443,14 +448,14 @@ func _talk_path() -> String:
 
 func _owed_talk() -> Dictionary:
 	var raw = JSON.parse_string(FileAccess.get_file_as_string(_talk_path())) if FileAccess.file_exists(_talk_path()) else null
-	return {"order_id": int(raw.order_id), "at_ms": int(raw.at_ms)} \
+	return {"order_id": int(raw.order_id), "at_ms": int(raw.at_ms), "first_ms": maxi(0, int(raw.get("first_ms", 0)))} \
 		if raw is Dictionary and int(raw.get("order_id", 0)) >= 1 and int(raw.get("at_ms", -1)) >= 0 else {}
 
-func _owe_talk(id: int, at_ms: int) -> void:
+func _owe_talk(id: int, at_ms: int, first_ms: int) -> void:
 	DirAccess.make_dir_recursive_absolute(snapshot_dir)
 	var f := FileAccess.open(_talk_path(), FileAccess.WRITE)
 	if f == null: return
-	f.store_string(JSON.stringify({"order_id": id, "at_ms": at_ms}))
+	f.store_string(JSON.stringify({"order_id": id, "at_ms": at_ms, "first_ms": first_ms}))
 	f.close()
 
 func _forget_talk() -> void:
@@ -470,7 +475,7 @@ func _talk_first(commands: Array) -> Array:
 	var owed := _owed_talk()
 	var o := Shop.order_of(farm)
 	if owed.is_empty() or o.is_empty() or o.has("talk_ms") or int(o.id) != int(owed.order_id): return commands
-	return [{"type": "pizza_talk", "order_id": int(owed.order_id), "at_ms": int(owed.at_ms)}] + commands
+	return [{"type": "pizza_talk", "order_id": int(owed.order_id), "at_ms": int(owed.at_ms), "first_ms": int(owed.first_ms)}] + commands
 
 ## A save read: the kept moment goes once the server has it (its own moment shown from then on) or the customer has gone.
 func _heard_talk() -> void:
@@ -488,17 +493,27 @@ func _heard_talk() -> void:
 
 ## The customer has said their order now (their last line up for the first time, SEN-C-637; What? and a walk in again
 ## after the app came back keep the first moment): their patience runs from here (never later than the rules'
-## talk_max_ms after reaching the counter, as the server takes it), and the moment goes to the server at once.
+## talk_max_ms after their first line, SEN-C-647, as the server takes it), and the moment goes to the server at once,
+## with their first line's.
 func _start_talk() -> void:
 	if order.is_empty(): return
 	_spoken_id = int(order.id)
 	if not order.has("talk_ms"):
-		var t := Shop.talk_ms(rules, now_rel())
+		var first := _first_line()
+		var t := Shop.talk_ms(rules, now_rel(), first)
 		if t < 0: return
 		order = order.duplicate(true)
 		order.talk_ms = t
-		_owe_talk(int(order.id), t)
+		_owe_talk(int(order.id), t, first)
 	_tell_talk()
+
+## SEN-C-647: when this customer said their first line (ms after their `at`, at most the rules' walk_max_ms); the
+## first time asked for them, now (they stand at the counter and start talking). What? keeps it.
+func _first_line() -> int:
+	if _first_id != int(order.get("id", 0)):
+		_first_id = int(order.get("id", 0))
+		_first_at = now_rel()
+	return Shop.first_ms(rules, _first_at)
 
 ## The kept moment to the server by itself (`pizza_talk`); not heard, it stays kept for the next command.
 func _tell_talk() -> void:
@@ -918,7 +933,7 @@ func _refresh_patience() -> void:
 	# Still talking (SEN-C-637: the patience runs from their last line): full, unless they have been at it longer than the
 	# rules' talk_max_ms, where the server starts it anyway.
 	if elapsed == 0 and step == "order" and is_instance_valid(talk) and not order.is_empty():
-		var t := Shop.talk_ms(rules, now_rel())
+		var t := Shop.talk_ms(rules, now_rel(), _first_line())
 		if t >= 0:
 			o = order.duplicate()
 			o.talk_ms = t
@@ -1189,6 +1204,7 @@ func _show_order() -> void:
 	var keys: Array = [{"id": "okay", "text": Cards.LINES.okay}]
 	if not asked: keys.append({"id": "what", "text": Cards.LINES.what, "kind": UiCommandButton.Kind.SECONDARY})
 	keys.append({"id": "let_go", "text": Cards.LINES.let_go, "link": true})
+	_first_line()
 	_open_talk(Talk.repeat_lines(rules, order) if asked else Talk.order_lines(rules, order), keys)
 	if talk.is_last(): _start_talk()
 	else: talk.finished.connect(_start_talk)

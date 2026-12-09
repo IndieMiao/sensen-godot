@@ -12,7 +12,9 @@ extends RefCounted
 ## C-346: their produce and seeds show C-333's v3 item art (icon_item_<crop> / icon_item_seed_<crop>, owner SEN-Q-493).
 ## SEN-C-629: Jasmine's Coffee (`drink_coffee`, SEN-C-628) is named `Coffee` (P0's name, PM's final SEN-C-627#42) and shows
 ## SEN-C-627's new v3 item art (icon_item_coffee), not P0's alias to the fruit tea.
-const NAMES := {"blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
+## C-649: the till tool (`hoe_starter`, the id kept for saves) is the spade the player digs with since C-635 (owner
+## SEN-Q-990): named `Starter Spade` here (PM, SEN-C-45), over P0's `Starter Hoe`, and drawn from C-635's Spade.glb.
+const NAMES := {"hoe_starter": "Starter Spade", "blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coop Blueprint", "blueprint_well": "Well Blueprint",
 	"blueprint_barn": "Barn Blueprint", "blueprint_sheep_pen": "Sheep Pen Blueprint", "pail": "Pail", "egg": "Egg", "milk": "Milk",
 	"wool": "Wool", "crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
 	"crop_cabbage": "Cabbage", "seed_cabbage": "Cabbage Seeds", "crop_corn": "Corn", "seed_corn": "Corn Seeds",
@@ -21,9 +23,10 @@ const NAMES := {"blueprint_cottage": "Cottage Blueprint", "blueprint_coop": "Coo
 	"seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon", "seed_melon": "Melon Seeds", "drink_coffee": "Coffee"}
 const ICONS := {"blueprint_cottage": "recipe_card", "blueprint_coop": "recipe_card", "blueprint_well": "recipe_card",
 	"blueprint_barn": "recipe_card", "blueprint_sheep_pen": "recipe_card", "pail": "water"}
-## Parcel item → UiArt item art. The hoe is the v3 row tool; the wild herb (picked from the flowers) is the chamomile.
+## Parcel item → UiArt item art. The till tool is the spade (C-649: icon_item_spade, rendered from Spade.glb by
+## tools/ui/render_item_icon.gd); the wild herb (picked from the flowers) is the chamomile.
 const ART := {"crop_carrot": "carrot", "seed_carrot": "seed_carrot", "wood": "wood", "stone": "stone",
-	"wild_herb": "chamomile", "hoe_starter": "row_tool", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
+	"wild_herb": "chamomile", "hoe_starter": "spade", "crop_wheat": "wheat", "crop_potato": "potato", "crop_cabbage": "cabbage",
 	"crop_corn": "corn", "crop_pumpkin": "pumpkin", "seed_wheat": "wheat", "seed_cabbage": "cabbage", "seed_corn": "corn",
 	"crop_pineapple": "pineapple", "crop_sweet_potato": "sweet_potato", "crop_strawberry": "strawberry", "crop_melon": "melon",
 	"seed_pineapple": "seed_pineapple", "seed_sweet_potato": "seed_sweet_potato", "seed_strawberry": "seed_strawberry",

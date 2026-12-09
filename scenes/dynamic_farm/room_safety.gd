@@ -31,7 +31,8 @@ extends Control
 ## age page and the terms, nothing when held back; a Block kept there says `blocked` too. While it is on its way the
 ## icon turns; its line shows on this layer's toast (the friends' toasts come here while the room is on top).
 ## SEN-C-557 (C-526): the terms card shows over the room in its own holder (_terms_layer, under the toast); Not now, Back
-## or leaving the room opens nothing.
+## or leaving the room opens nothing. SEN-C-656: the room chat's terms card (parcel_room_chat.gd asks its gate over this
+## layer itself) counts as open too, so the phone button and the keys step aside under it as under the drawers.
 ## C-561: only while the friends show (ParcelFriends.shows(): signed in and the server's switch on, SEN-C-551) — else
 ## the card and the rows are as before the friend icon (face, name, `···` with Block / Report), and an open chat
 ## closes. A block that went through reads the friends again at once (the server drops the friendship and the
@@ -48,6 +49,7 @@ const RoomPeopleDrawer := preload("res://scenes/dynamic_farm/room_people_drawer.
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
+const TermsCard := preload("res://scenes/dynamic_farm/chat_terms_card.gd")
 const P0Names := preload("res://modules/p0/p0_names.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 
@@ -146,7 +148,13 @@ func setup(online_: Node, api_: RefCounted, place_: String) -> void:
 ## Anything of this layer open (a drawer, a card): the scene leaves its own taps alone meanwhile.
 func is_open() -> bool:
 	return not stack.is_empty() or is_instance_valid(card) or not _menu.is_empty() or is_instance_valid(chat_page) \
-		or is_instance_valid(_terms_layer)
+		or is_instance_valid(_terms_layer) or terms_card_open()
+
+## SEN-C-656: the room chat's terms card up over this layer (ParcelChatTerms.ensure(self) puts it here, not in _terms_layer).
+func terms_card_open() -> bool:
+	for c in get_children():
+		if c is TermsCard and not c.is_queued_for_deletion(): return true
+	return false
 
 ## Leaving the room: everything closes, nothing chosen is kept.
 func close() -> void:

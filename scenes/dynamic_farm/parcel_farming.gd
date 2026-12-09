@@ -4,7 +4,7 @@ extends Node3D
 ## Energy (C-148, P0's numbers): clearing, tilling, sowing and gathering cost it, harvesting is free;
 ## the key shows the price (`3 Energy`), short of it it turns amber (`Need 3 Energy`, LOCK-10) and a press
 ## opens P0's Energy card (LOCK-09) instead of sending. The top bar shows P0's Energy chip (LOCK-06);
-## at the cottage's door the key rests (+60 once a player day). The store (server or local stand-in) is authoritative; this node
+## at the cottage's door the key tills like any farmland (SEN-C-629: no Rest; Jasmine's Coffee restores). The store (server or local stand-in) is authoritative; this node
 ## only checks the spatial rules the server cannot (ParcelSpace) and draws the result.
 ## Soil and carrots are drawn by ParcelCropArt (C-138: 1×1 dry or wet soil blocks, seven
 ## carrot stages). Watering (C-151): a sown carrot sits on dry soil and does not grow; at the well the key
@@ -125,9 +125,9 @@ const FLATTEN_CANCEL := "Cancel"
 const FLATTEN_CARD_W := 320.0
 ## C-236: kinds whose one hit is a pull (the herb, the yard's weed): the plant comes up into the hand.
 const PULLED := ["flower", "weed"]
-## C-151: the pail's refusals in the hoe's form (`Need a hoe`): Need a pail / Pail empty / Pail full.
+## C-151: the pail's refusals in the till tool's form (`Need a spade`, C-649; was `Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
-	Space.NO_TOOL: "Need a hoe", Space.NO_SEED: "No seeds",
+	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds",
 	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full"}
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}
@@ -1524,7 +1524,7 @@ func _draw_gathered() -> void:
 	var spent := {}
 	for object: Dictionary in gatherables:
 		if Gather.ready_at(_gather, farm, object.id, now) > 0: spent[object.index] = true
-	if spent == _spent and not _redraw_gathered: return
+	if not _redraw_gathered and _drawn_alike(spent): return
 	var fresh := []
 	var fresh_at := []
 	var pieces := {}   # model -> [transforms, tints]
@@ -1569,6 +1569,16 @@ func _draw_gathered() -> void:
 		batch.material_override = piece.material
 		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_outer_root.add_child(batch)
+
+## C-659: whether gathered objects `spent` draw as the batches do now (`_spent`): the same but for objects GatherStage is
+## presenting (each drawn by the stage, its instance in the batch hidden meanwhile). A reply settling the one being
+## gathered so does not build the outer layer again in its frame (a phone's debug build: 25–47 ms); it is built once its
+## clip has played (`_redraw_gathered`), as before.
+func _drawn_alike(spent: Dictionary) -> bool:
+	if spent == _spent: return true
+	for i: int in spent: if not _spent.has(i) and not _presenting.has(i): return false
+	for i: int in _spent: if not spent.has(i) and not _presenting.has(i): return false
+	return true
 
 ## The colour an outer object was drawn in while it grew (the autumn trees), for its stump.
 var _spent_tints := {}

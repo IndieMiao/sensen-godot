@@ -21,9 +21,12 @@
  *                            已开着一组（SHIFT_OPEN）、还有改版前的单（ORDER_OPEN）都不能再开。
  *   pizza_close {shift_id}   确认退出：当前单和剩下的顾客作废，体力不退，已交的单照常；写收店汇总 pizza.last_shift。
  *   pizza_ask   {order_id}   含糊订单点了 What?：记 asked，之后不再有含糊倍率。不花体力。
- *   pizza_talk  {order_id, at_ms}  顾客开口点单（SEN-C-504，所有者 SEN-Q-811 选 start_on_talk）：客户端报出点单对白的时刻
- *                            （顾客到柜台后的毫秒），服务端记 order.talk_ms = min(at_ms, 现在 − 到柜台, patience.talk_max_ms)，
- *                            每单只记第一次。耐心从这一刻起算；没报过的单按 grace_ms 的旧规则。不花体力。
+ *   pizza_talk  {order_id, at_ms, first_ms?}  顾客说完点单（SEN-C-504，所有者 SEN-Q-811 选 start_on_talk；SEN-C-637 起是
+ *                            最后一句出现）：客户端报出这一刻和顾客走到柜台、说出第一句的时刻（都是到柜台后的毫秒）。
+ *                            SEN-C-647：talk_max_ms 从第一句算，不含走路；第一句最多算到 patience.walk_max_ms。服务端记
+ *                            order.talk_ms = min(at_ms, 现在 − 到柜台, 第一句 + talk_max_ms)，第一句 = min(first_ms, walk_max_ms,
+ *                            at_ms, 现在 − 到柜台)（不带 first_ms 的旧客户端按 0，即从到柜台算），每单只记第一次。耐心从这一刻起算；
+ *                            没报过的单按 grace_ms 的旧规则。不花体力。
  *   pizza_serve {order_id, pizza}  校验成品描述（PIZZA_INPUT）、服务端时钟最短用时（TOO_FAST），判分、定档、发金币，写 pizza.last，
  *                            然后来下一位；第 shift_size 位交完收店。
  *   pizza_drop  {order_id}   放走：不退体力、没有金币、算进这一组，然后来下一位（同上）。
@@ -182,10 +185,16 @@ export interface PatienceRules {
    */
   grace_ms?: number;
   /**
-   * SEN-C-504（SEN-Q-811 start_on_talk）：pizza_talk 报的开口时刻最多算到顾客到柜台后这么多毫秒（防客户端拖延起点）；
-   * 不写这一项就不收 pizza_talk（NO_TALK），耐心照 grace_ms 的旧规则。
+   * SEN-C-504（SEN-Q-811 start_on_talk）：pizza_talk 报的说完时刻最多算到顾客说出第一句后这么多毫秒（防客户端拖延起点；
+   * SEN-C-647 起从第一句算，之前从到柜台算）；不写这一项就不收 pizza_talk（NO_TALK），耐心照 grace_ms 的旧规则。
    */
   talk_max_ms?: number;
+  /**
+   * SEN-C-647：pizza_talk 报的第一句时刻（顾客走到柜台、开口）最多算到 order.at 之后这么多毫秒：服务端的到柜台是交单或放走后
+   * arrival_ms，客户端还要停评价和结果卡、等上一位走出去、下一位走进来；不写为 0（talk_max_ms 从到柜台算）。
+   * 只是校验上限，不是耐心数值：客户端乱报第一句最多多出这么多耐心。和 talk_max_ms 加起来不超过 60 秒（存档里 talk_ms 的上限）。
+   */
+  walk_max_ms?: number;
   /** 开心、平静、不耐烦的上限（已用时间 / 耐心），超过最后一个是生气。 */
   moods: [number, number, number];
   /** 心情 → 四档（完美、满意、一般、不满意）的小费金币。 */
@@ -275,7 +284,7 @@ export interface PizzaOrder {
   /** SEN-C-483：本单炉况、耐心毫秒（SEN-C-483 之前生成的单没有：按次数判烤、耐心按现在的规则算）。 */
   oven?: Oven;
   patience_ms?: number;
-  /** SEN-C-504：顾客开口点单的时刻（到柜台后的毫秒，pizza_talk 记下，不超过 talk_max_ms）；耐心从 at + talk_ms 起算。 */
+  /** SEN-C-504：顾客说完点单的时刻（到柜台后的毫秒，pizza_talk 记下，不超过第一句 + talk_max_ms）；耐心从 at + talk_ms 起算。 */
   talk_ms?: number;
 }
 export type PizzaParts = Partial<Record<PizzaStep, number>>;
@@ -348,7 +357,7 @@ export type PizzaCommand =
   | { type: 'pizza_open' }
   | { type: 'pizza_close'; shift_id: number }
   | { type: 'pizza_ask' | 'pizza_drop'; order_id: number }
-  | { type: 'pizza_talk'; order_id: number; at_ms: number }
+  | { type: 'pizza_talk'; order_id: number; at_ms: number; first_ms?: number }
   | { type: 'pizza_serve'; order_id: number; pizza: PizzaSubmission };
 export const PIZZA_COMMANDS = ['pizza_open', 'pizza_close', 'pizza_ask', 'pizza_talk', 'pizza_serve', 'pizza_drop'] as const;
 
@@ -395,6 +404,7 @@ export function parsePizzaRules(r: ParcelRules, fail: (what: string) => never): 
   const pt = p.patience;
   if (!isMap(pt) || !count(pt.base_ms, 1000, 3_600_000) || !count(pt.per_topping_ms, 0, 600_000) || !count(pt.split_ms, 0, 600_000)
     || (pt.grace_ms !== undefined && !count(pt.grace_ms, 0, 60_000)) || (pt.talk_max_ms !== undefined && !count(pt.talk_max_ms, 0, 60_000))
+    || (pt.walk_max_ms !== undefined && (!count(pt.walk_max_ms, 0, 60_000) || pt.walk_max_ms + (pt.talk_max_ms ?? 0) > 60_000))
     || !Array.isArray(pt.moods) || pt.moods.length !== 3 || !pt.moods.every((x, i) => real(x, 0.01, 10) && (i === 0 || x > pt.moods[i - 1]))
     || !isMap(pt.tips) || !MOODS.every(m => Array.isArray(pt.tips[m]) && pt.tips[m].length === TIER_NAMES.length
       && pt.tips[m].every(x => count(x, 0, 10_000)))) fail('pizza.patience 不对');
@@ -1132,7 +1142,9 @@ export function parsePizzaCommand(c: Record<string, unknown>): PizzaCommand | nu
     case 'pizza_ask': case 'pizza_drop':
       return count(c.order_id, 1, MAX_MS) ? { type: c.type, order_id: c.order_id } : null;
     case 'pizza_talk':
-      return count(c.order_id, 1, MAX_MS) && count(c.at_ms, 0, MAX_MS) ? { type: 'pizza_talk', order_id: c.order_id, at_ms: c.at_ms } : null;
+      if (!count(c.order_id, 1, MAX_MS) || !count(c.at_ms, 0, MAX_MS)) return null;
+      if (c.first_ms === undefined) return { type: 'pizza_talk', order_id: c.order_id, at_ms: c.at_ms };
+      return count(c.first_ms, 0, MAX_MS) ? { type: 'pizza_talk', order_id: c.order_id, at_ms: c.at_ms, first_ms: c.first_ms } : null;
     case 'pizza_serve': {
       if (!count(c.order_id, 1, MAX_MS)) return null;
       const pizza = parsePizzaSubmission(c.pizza);
@@ -1335,10 +1347,15 @@ export function pizzaCommand<R>(rules: ParcelRules, s: ParcelFarmState, c: Pizza
       o.asked = true;
       break;
     case 'pizza_talk': {
-      // SEN-C-504：开口时刻只记第一次；不晚于服务端现在，最多 talk_max_ms（客户端拖不出更多耐心）。
+      // SEN-C-504：说完的时刻只记第一次；不晚于服务端现在，最多第一句后 talk_max_ms（SEN-C-647：不含走路）。第一句也不晚于
+      // 说完和服务端现在，最多 walk_max_ms（客户端拖不出更多耐心）。
       const max = p.patience.talk_max_ms;
       if (max === undefined) return fail('NO_TALK');
-      if (o.talk_ms === undefined) o.talk_ms = Math.max(0, Math.min(c.at_ms, now - o.at, max));
+      if (o.talk_ms === undefined) {
+        const spoke = Math.max(0, Math.min(c.at_ms, now - o.at));
+        const first = Math.min(c.first_ms ?? 0, p.patience.walk_max_ms ?? 0, spoke);
+        o.talk_ms = Math.min(spoke, first + max);
+      }
       break;
     }
     case 'pizza_drop':
