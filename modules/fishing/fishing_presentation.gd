@@ -49,7 +49,8 @@ var ring_material: StandardMaterial3D
 var kit: Dictionary = {}
 ## The water's own height under the splash (SEN-C-349's handoff: the splash sits at the actual water line); INF: water_y.
 var splash_water_y := INF
-## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent).
+## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent); "reel": the reel's
+## loop (C-692 P5), heard while the REEL splash plays, full while held and 60 % let go as the splash, faded out with it.
 var splash_sounds: Dictionary = {}
 var sfx_volume_db := -6.0
 var sfx_pitch_jitter := 0.0
@@ -57,6 +58,8 @@ var sfx_pitch_jitter := 0.0
 var fx_log: Array = []
 ## The log keeps this many latest entries (a long session fishes on).
 const FX_LOG_MAX := 64
+## C-692 (SEN-C-690 P5): the reel's loop let go, of its level held (-10 / -14 dB, as the REEL splash's 100 % / 60 %).
+const REEL_LET_GO := 0.6
 ## How far the reel's float strays from where the line landed (the fish's sideways pull, ±0.375 m, and the pull back,
 ## 0.2 m), so the gauge (anchored where the line landed) is kept clear of the rings wherever the float is.
 const FX_SWAY_M := 0.43
@@ -128,6 +131,8 @@ var _fx_at := Vector3.INF
 ## This cast was reeled (playing), so its settling still fights; a missed bite's settling does not.
 var _fx_fought := false
 var _voices: Array[AudioStreamPlayer] = []
+var _reel_sound: SfxLoop   # C-692: the reel's loop (local player, with a "reel" sound)
+var _reel_heard := false
 var _built := false
 
 func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Camera3D, obscuring_ui: Array) -> void:
@@ -257,6 +262,9 @@ func _build() -> void:
 				var voice := SfxBus.player("SplashVoice%d" % i)   # on the SFX bus (C-689)
 				add_child(voice)
 				_voices.append(voice)
+			var reel := splash_sounds.get("reel") as AudioStream
+			if reel != null:
+				_reel_sound = SfxLoop.make(self, "reel", reel)
 
 ## C-359: the white ring's material (a new one each cast unless the host hands one in: `ring_material`).
 static func landing_ring_material() -> StandardMaterial3D:
@@ -610,6 +618,12 @@ func _step_fx(dt: float, changed: bool, held: bool, on_water: Vector3, afloat: b
 			_fx_effect = loop
 			_log("splash " + str(FX_NAMES[loop]))
 	if _fx_effect == Splash.Effect.REEL: _fx.call("set_held", held)
+	if _reel_sound != null:
+		var reeling := _fx_effect == Splash.Effect.REEL
+		_reel_sound.set_level((1.0 if held else REEL_LET_GO) if reeling else 0.0)
+		if reeling != _reel_heard:
+			_reel_heard = reeling
+			_log("sound reel" if reeling else "sound reel off")
 	if _fx_at.is_finite():
 		_fx.global_position = _fx_at
 		# LIFT and BREACH throw toward +X: toward the rod, where the line and the fish go.

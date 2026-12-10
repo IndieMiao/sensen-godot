@@ -581,8 +581,11 @@ func _landed() -> void:
 	await _until(func() -> bool: return pier.cam.get_node_or_null("FishingWarm") == null, 0.5)
 	_check(pier.cam.get_node_or_null("FishingWarm") == null, "landed: the warming emitter and ring go once drawn")
 	for moment: String in pier.SPLASH_SOUNDS:
-		_check(load("res://modules/dynamic_farm/gather_fx.gd").sound(str(pier.SPLASH_SOUNDS[moment])) != null,
-			"the %s sound is one of the game's own files (%s)" % [moment, pier.SPLASH_SOUNDS[moment]])
+		_check(Sfx.stream(str(pier.SPLASH_SOUNDS[moment])) != null,
+			"the %s sound is one of the game's own files (%s, C-692)" % [moment, pier.SPLASH_SOUNDS[moment]])
+	_check(pier.SPLASH_SOUNDS.keys() == ["bite", "lift", "breach", "escape", "reel"]
+		and (Sfx.stream(str(pier.SPLASH_SOUNDS.reel)) as AudioStreamWAV).loop_mode == AudioStreamWAV.LOOP_FORWARD,
+		"C-692: each of the four moments has its own sound, and the reel a loop")
 	# A phone's portrait; the tap on the bay below the island, a third of the way across (test_parcel_pier's island front),
 	# so the float lands where the gauge has room beside it.
 	for i in 2: await physics_frame
@@ -591,7 +594,8 @@ func _landed() -> void:
 	await _until(func() -> bool: return pier.panel.visible, WALK_S)
 	var P = pier.panel
 	var seen := {"wait_on_float": 0, "wait_off": 0, "held": 0, "let_go": 0, "power_wrong": 0, "gauge_clear": 0, "gauge_over": 0,
-		"lift_toward_rod": false, "avoid": 0, "not_held": 0, "kit_frames": 0, "kit_not_held": 0}
+		"lift_toward_rod": false, "avoid": 0, "not_held": 0, "kit_frames": 0, "kit_not_held": 0, "reel_held": 0, "reel_let_go": 0,
+		"reel_wrong": 0}
 	var watch := func() -> void:
 		var view: Node3D = pier.view
 		if not is_instance_valid(view) or view._fx == null: return
@@ -610,6 +614,10 @@ func _landed() -> void:
 			if is_equal_approx(fx._target_power, 1.0 if P.held else 0.6):
 				seen["held" if P.held else "let_go"] += 1
 			else: seen.power_wrong += 1
+			# C-692: the reel's loop follows the splash, 100 % held and 60 % let go.
+			if view._reel_sound != null and is_equal_approx(view._reel_sound.level, 1.0 if P.held else view.REEL_LET_GO):
+				seen["reel_held" if P.held else "reel_let_go"] += 1
+			else: seen.reel_wrong += 1
 		if P._gauge.visible and P.phase == "playing":
 			# The rings as drawn round the float now: their reach on the water line, on screen.
 			var c := Vector3(view.bobber_position.x, pier.water_y, view.bobber_position.z)
@@ -627,8 +635,13 @@ func _landed() -> void:
 	var log: Array = pier.fishing_fx_log
 	var fs := Fishing.fishing_of(pier.farm.fishing)
 	_check(fs.last is Dictionary and str(fs.last.result) == "landed", "landed: the sure bite lands (%s)" % [fs.last])
-	_check(_in_order(log, ["splash wait", "splash bite", "sound bite", "splash lift", "sound lift", "splash reel", "splash breach", "sound breach"]),
-		"landed: wait → bite → lift → reel → breach, each one-off with its sound (%s)" % [log])
+	_check(_in_order(log, ["splash wait", "splash bite", "sound bite", "splash lift", "sound lift", "splash reel", "sound reel",
+		"splash breach", "sound breach", "sound reel off"]),
+		"landed: wait → bite → lift → reel → breach, each one-off with its sound, the reel's loop from the reel to the breach (%s)" % [log])
+	_check(seen.reel_held > 0 and seen.reel_let_go > 0 and seen.reel_wrong == 0,
+		"landed: the reel's loop is full held, 60 %% let go (%d held, %d let go, %d wrong)" % [seen.reel_held, seen.reel_let_go, seen.reel_wrong])
+	_check(is_instance_valid(pier.view) and pier.view._reel_sound != null and pier.view._reel_sound.level == 0.0,
+		"landed: the reel's loop fades out with the result")
 	_check(not "splash escape" in log, "landed: no escape splash")
 	_check(seen.wait_on_float > 0 and seen.wait_off == 0, "landed: the waiting rings sit at the float on the water line (%d, off %d)" % [seen.wait_on_float, seen.wait_off])
 	_check(seen.lift_toward_rod, "landed: the lift throws toward the rod")

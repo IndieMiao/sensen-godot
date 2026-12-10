@@ -15,6 +15,11 @@ static func fx() -> Dictionary:
 		_fx = raw if raw is Dictionary else {}
 	return _fx
 
+## C-692: the sound for one of the minigames' moments (cook_minigame_fx.json `sfx`: `flare` → `sfx_cook_whoosh`), the
+## name Sfx plays (tools/audio/play_sfx.py made each one); "" for a moment with none.
+static func sound(key: String) -> String:
+	return str(fx().get("sfx", {}).get(key, ""))
+
 static func color(key: String, fallback := Color.WHITE) -> Color:
 	var hex = fx().get("colors", {}).get(key)
 	return Color(str(hex)) if hex is String else fallback

@@ -20,6 +20,12 @@ var _auto_skill := -1.0
 var _auto_next := 0
 var _auto_rng := RandomNumberGenerator.new()
 var _flames := 0.0           # drawn flame size (eases to the heat's)
+## C-692 (SEN-C-690 K6, K7): the gas flame's loop at the heat in effect (Off 0, Low 40 %, Med 70 %, High 100 %, easing over
+## heat.flame_ease_ms as the flames), and the sizzle's while the pot is in this stage's band; both through the round only.
+const FLAME_LEVELS := [0.0, 0.4, 0.7, 1.0]
+var flame_loop: SfxLoop
+var sizzle_loop: SfxLoop
+var _warned := {}            # flare ticks whose warning crackle has sounded
 
 func _init(plan_: Dictionary) -> void:
 	super(plan_)
@@ -27,6 +33,8 @@ func _init(plan_: Dictionary) -> void:
 	for st in plan.stages: _in.append([0, 0])
 
 func _ready() -> void:
+	flame_loop = SfxLoop.make(self, Glyphs.sound("flame_loop"))
+	sizzle_loop = SfxLoop.make(self, Glyphs.sound("sizzle_loop"))
 	_build_strip()
 	_build_keys()
 	_layout()
@@ -79,6 +87,7 @@ func set_heat(h: int) -> void:
 	_pending.append([CookGames.tdiv(t, int(plan.tick_ms)) + 1, h])
 	heat = h
 	_refresh_keys()
+	sfx("knob")
 	played.emit("heat")
 	buzz(int(Glyphs.fx().get("heat", {}).get("haptic_shift_ms", 10)))
 
@@ -89,6 +98,7 @@ func stage_at(tick: int) -> int: return CookGames.heat_stage(plan, tick)
 var _effective := 0
 
 func _step(t: int) -> void:
+	var live := running and not done   # not the rest of a stopped round stepped through at once (_ended): no sounds
 	var want := CookGames.tdiv(t, int(plan.tick_ms))
 	while _tick < mini(want, int(plan.ticks)):
 		_tick += 1
@@ -100,22 +110,40 @@ func _step(t: int) -> void:
 			_in[k][1] += 1
 			if temp >= int(plan.stages[k].lo) and temp <= int(plan.stages[k].hi): _in[k][0] += 1
 		if (plan.flares as Array).has(_tick):
+			if live: sfx("flare")
 			pop("!", Glyphs.color("too_hot"), pot_point + Vector2(0, -50), true)
 			buzz(int(Glyphs.fx().get("heat", {}).get("haptic_flare_ms", 30)))
 		if _auto_skill >= 0.0: _autostep(_tick)
+	# The flare's crackle as its sparks show (heat.flare_warn_ms before it).
+	for f in plan.flares:
+		var to_ms := int(f) * int(plan.tick_ms) - t
+		if live and to_ms > 0 and to_ms <= int(Glyphs.fx().get("heat", {}).get("flare_warn_ms", 500)) and not _warned.has(f):
+			_warned[f] = true
+			sfx("flare_warn")
 	var now := stage_at(_tick)
 	if now != _shown_stage:
 		_shown_stage = now
+		if live: sfx("broth")   # the next stage's broth poured in
 		pop(KitchenCopy.stage_name(str(plan.stages[now].name)), Glyphs.color("ui_primary"), pot_point + Vector2(0, 40), true)
 	for i in _strip.get_child_count():
 		var l := _strip.get_child(i) as Label
 		l.add_theme_color_override(&"font_color", Glyphs.color("ui_primary") if i == now else UiTokens.COLOR_TEXT_SECONDARY)
 	var target := float(Glyphs.fx().get("heat", {}).get("flame_scale", [0, 0.6, 0.85, 1.1])[_effective])
 	_flames = lerpf(_flames, target, 0.2)
+	_loops()
+
+## The flame's and the sizzle's levels now (silent once the round is over).
+func _loops() -> void:
+	if flame_loop == null: return   # never shown
+	var on := running and not done
+	var st: Dictionary = plan.stages[stage_at(maxi(_tick, 1))]
+	flame_loop.set_level(float(FLAME_LEVELS[_effective]) if on else 0.0, float(Glyphs.fx().get("heat", {}).get("flame_ease_ms", 200)))
+	sizzle_loop.set_level(1.0 if on and temp >= int(st.lo) and temp <= int(st.hi) else 0.0)
 
 ## Stopped early (Stop cooking?, leaving): the pot goes Off from here (`[t, 0]`, the rest of the round counts as missed,
 ## SEN-C-222 §1), and the rest of the round is stepped as the judge will step it, so Done! says what the server will.
 func _ended() -> void:
+	_loops()   # the round is over: the flame and the sizzle fade out
 	var t := stopped_at
 	if t >= int(plan.duration_ms): return
 	if heat != 0 and inputs.size() < int(plan.max_inputs):

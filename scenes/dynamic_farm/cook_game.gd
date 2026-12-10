@@ -111,7 +111,8 @@ func shake(node: CanvasItem, px: float, ms: float) -> void:
 
 ## An ingredient's icon flying in an arc from `from` into the pot's mouth (the locked line: ingredients go into the pot,
 ## visibly; their timing by game per SEN-Q-350 / Q-360).
-func fly_in(icon: Texture2D, from: Vector2, delay := 0.0) -> void:
+## C-692: `plop` its K2 sound as it lands in the pot (not for a decoy: its own sound is at the tap).
+func fly_in(icon: Texture2D, from: Vector2, delay := 0.0, plop := true) -> void:
 	var fx: Dictionary = Glyphs.fx().get("order", {})
 	var t := TextureRect.new()
 	t.texture = icon
@@ -133,7 +134,13 @@ func fly_in(icon: Texture2D, from: Vector2, delay := 0.0) -> void:
 		var p := from.lerp(to, k) + Vector2(0, -arc * 4.0 * k * (1.0 - k))
 		t.position = p - t.size * 0.5
 		t.scale = Vector2.ONE * lerpf(1.0, 0.6, k), 0.0, 1.0, secs).set_ease(Tween.EASE_OUT)
+	if plop: tw.tween_callback(sfx.bind("drop_in_pot"))
 	tw.tween_callback(t.queue_free)
+
+## C-692: the moment's sound (cook_minigame_fx.json `sfx`, SEN-C-690 §2.5), played on the SFX bus; `pitch` > 0 instead
+## of the sound's jitter.
+func sfx(key: String, pitch := 0.0) -> void:
+	Sfx.play(self, Glyphs.sound(key), pitch)
 
 ## A short buzz on phones (SEN-C-222's haptics).
 func buzz(ms: int) -> void:

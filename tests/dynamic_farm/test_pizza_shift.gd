@@ -426,6 +426,7 @@ func _quick_to_serve(page: Control) -> void:
 	await _cut_and_box(page, [90, 30, 150])
 
 func _run() -> void:
+	Sfx.reset()
 	_clean()
 	var store := FakeStore.new(self)
 	# A: entering reads the save; the empty counter with the bell and its price; the Energy capsule.
@@ -1268,6 +1269,7 @@ func _run() -> void:
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
 	await _tray_cases()
+	_sounds()
 	_clean()
 	DirAccess.remove_absolute(DIR)
 	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
@@ -1759,3 +1761,16 @@ func _device_tap(at: Vector2) -> void:
 func _clean() -> void:
 	if not DirAccess.dir_exists_absolute(DIR): return
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+
+## C-692 (SEN-C-690 §2.6): over the whole run, the pizzeria's moments each made their sound (Sfx.counts).
+## Not reached here: a fire that shifts side (Z11), a burnt pizza (Z13), a Great or Okay grade (K16, K15).
+func _sounds() -> void:
+	var c: Dictionary = Sfx.counts
+	var missing: Array = []
+	for name in ["sfx_pizza_bell", "sfx_pizza_dough", "sfx_pizza_cheese", "sfx_pizza_topping", "sfx_pizza_trash", "sfx_pizza_oven_in",
+			"sfx_pizza_flare", "sfx_pizza_oven_out", "sfx_pizza_slice", "sfx_pizza_box", "sfx_pizza_serve", "sfx_cook_fanfare",
+			"sfx_coin", "sfx_pizza_leave", "sfx_pizza_close"]:
+		if int(c.get(name, 0)) == 0: missing.append(name)
+	_check(missing.is_empty(), "C-692: every pizzeria moment the run reaches made its sound (none: %s; heard %s)" % [missing, c])
+	_check(int(c.get("sfx_pizza_oven_out", 0)) <= int(c.get("sfx_pizza_oven_in", 0)) and int(c.get("sfx_pizza_box", 0)) <= int(c.get("sfx_pizza_slice", 0)),
+		"C-692: out of the oven only after in, a box shut only after slicing (%d in, %d out)" % [int(c.get("sfx_pizza_oven_in", 0)), int(c.get("sfx_pizza_oven_out", 0))])
