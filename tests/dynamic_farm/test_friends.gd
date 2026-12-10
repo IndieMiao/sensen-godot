@@ -130,7 +130,9 @@ func _run() -> void:
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	FriendUi = load("res://scenes/dynamic_farm/friend_ui.gd")
 	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
-	AgeGate.record_path = "user://test_friends_age.json"
+	# C-672: the age answer's file, one per process (the project's checkouts on a machine share user://; another run's
+	# keep(false) turned this run's answer); removed when the run ends.
+	AgeGate.record_path = "user://test_friends_age_%d.json" % OS.get_process_id()
 	AgeGate.keep(true)
 
 	# ---- ParcelFriendsApi
@@ -381,6 +383,7 @@ func _run() -> void:
 	await in_turn()
 	await block_reads()
 
+	DirAccess.remove_absolute(AgeGate.record_path)
 	print("FRIENDS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 

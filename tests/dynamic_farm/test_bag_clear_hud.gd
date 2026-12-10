@@ -11,7 +11,10 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
-const DIR := "user://test_bag_clear_hud"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_bag_clear_hud_%d" % OS.get_process_id()
 const DISH := "dish_carrot_cake@good"
 const BAG := {"hoe_starter": 1, "pail": 1, "seed_carrot": 3, "crop_carrot": 5, "wood": 4, DISH: 1}
 const SCREENS := [Vector2i(1600, 2560), Vector2i(1080, 1920), Vector2i(1080, 2400)]
@@ -53,6 +56,8 @@ func _run() -> void:
 	await _farm()
 	await _cottage(router)
 	root.size = was
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.remove_absolute(DIR)
 	print("BAG_CLEAR_HUD checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

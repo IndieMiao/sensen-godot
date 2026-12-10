@@ -24,7 +24,10 @@ const Card := preload("res://scenes/dynamic_farm/session_replaced_card.gd")
 const Link := preload("res://modules/dynamic_farm/parcel_social_link.gd")
 const FriendsApi := preload("res://modules/dynamic_farm/parcel_friends_api.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
-const ACCOUNT := "user://test_session_replaced_account.json"
+## C-672 (as C-671's test_cottage): the saved account's file, one per process. Every checkout of the project on a
+## machine shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-run.
+## Cleared again when the run ends.
+var ACCOUNT := "user://test_session_replaced_account_%d.json" % OS.get_process_id()
 const LINE := "Signed in on another device."
 
 var checks := 0

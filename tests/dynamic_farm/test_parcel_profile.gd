@@ -52,7 +52,9 @@ func _run() -> void:
 	var avatar: Node = root.get_node("Avatar")
 	var saved_store: String = avatar.store.base_dir
 	var saved_user: String = avatar.user_id
-	avatar.store.base_dir = "user://test_parcel_profile"
+	# C-672: the outfits' folder, one per process (the project's checkouts on a machine share user://); removed at the end.
+	var outfits := "user://test_parcel_profile_%d" % OS.get_process_id()
+	avatar.store.base_dir = outfits
 	avatar.user_id = "c128"
 	var telemetry: bool = MapUsage.saved()
 	var telemetry_file := FileAccess.file_exists(str(MapUsage.PREFS))
@@ -301,8 +303,8 @@ func _run() -> void:
 	current_scene = null
 	MapUsage.set_enabled(telemetry)
 	if not telemetry_file: DirAccess.remove_absolute(str(MapUsage.PREFS))
-	for file in DirAccess.get_files_at("user://test_parcel_profile"): DirAccess.remove_absolute("user://test_parcel_profile/" + file)
-	DirAccess.remove_absolute("user://test_parcel_profile")
+	for file in DirAccess.get_files_at(outfits): DirAccess.remove_absolute(outfits.path_join(file))
+	DirAccess.remove_absolute(outfits)
 	avatar.store.base_dir = saved_store
 	avatar.user_id = saved_user
 	net.account.token = token_was; net.account.user_id = user_was

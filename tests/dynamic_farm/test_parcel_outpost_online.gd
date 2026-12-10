@@ -16,7 +16,10 @@ const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const ROOM_ID := "df-post:washington_square"   # parcel_outpost.gd ROOM_ID (not preloaded: it needs the autoloads)
 const SCENE := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_outpost_online"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_outpost_online_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 const STOOL := "seat_stool_1"
 var checks := 0
@@ -323,6 +326,7 @@ func _run() -> void:
 	_check(safety.closed == 1, "leaving the room closes the safety layer once (%d)" % safety.closed)
 	RouterFixture.restore(root, router, real_router)
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_OUTPOST_ONLINE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
