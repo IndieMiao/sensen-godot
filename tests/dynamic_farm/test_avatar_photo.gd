@@ -14,7 +14,11 @@ extends SceneTree
 const USER := "c322_photo_test"
 const OTHER_USER := "c322_new_device"
 const SWITCH_USER := "c562_other_account"
-const DIR := "user://c322_avatar_photo"
+## C-672 (as C-671's test_cottage): the photos' folder and, under it, the looks' (looks/, Avatar's outfit store for the
+## run), one per process. Every checkout of the project on a machine shares one user:// (app_userdata/SensenAvatar), so
+## fixed ones (and the shared user://avatar) let another run wipe or overwrite this run's photo and looks mid-run.
+## Removed again when the run ends.
+var DIR := "user://c322_avatar_photo_%d" % OS.get_process_id()
 var checks := 0
 var failures := 0
 ## Loaded at run time: the photo service's dependencies use autoloads, which a --script test's own compile precedes.
@@ -58,11 +62,17 @@ func fake_capture(config: AvatarConfig) -> Image:
 
 func wipe() -> void:
 	for user in [USER, OTHER_USER, SWITCH_USER]:
-		var outfit := "user://avatar/outfit_%s.json" % user
+		var outfit := DIR.path_join("looks").path_join("outfit_%s.json" % user)
 		if FileAccess.file_exists(outfit): DirAccess.remove_absolute(outfit)
 		for ext in ["png", "json"]:
 			var path := DIR.path_join("photo_%s.%s" % [user, ext])
 			if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
+
+## A folder with what is in it.
+func _remove_tree(dir: String) -> void:
+	for sub in DirAccess.get_directories_at(dir): _remove_tree(dir.path_join(sub))
+	for file in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(file))
+	DirAccess.remove_absolute(dir)
 
 func sign_in(net: Node, user_id: String) -> void:
 	net.account.token = "tok-" + user_id
@@ -87,6 +97,8 @@ func _run() -> void:
 	var avatar: Node = root.get_node("Avatar")
 	Photo = load("res://modules/avatar/avatar_photo.gd")
 	var user_was: String = avatar.user_id
+	var looks_was: String = avatar.store.base_dir
+	avatar.store.base_dir = DIR.path_join("looks")
 	avatar.user_id = USER
 	wipe()
 	var net: Node = root.get_node("Net")
@@ -321,6 +333,8 @@ func _run() -> void:
 	avatar.user_id = USER
 	wipe()
 	avatar.user_id = user_was
+	avatar.store.base_dir = looks_was
+	_remove_tree(DIR)
 	await frames()
 	print("AVATAR_PHOTO checks=%d failures=%d" % [checks, failures])
 	quit(0 if failures == 0 else 1)
