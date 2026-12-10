@@ -136,7 +136,8 @@ func _run() -> void:
 		_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the %s was placed, the rest goes too" % waiting_for)
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
 	# One's own farm: set up, then its controls a frame later; it comes up with them and its save read.
-	var dir := OS.get_user_data_dir().path_join("c289_staged_build")
+	# C-672: a folder per process (the project's checkouts on a machine share the user dir), removed at the end.
+	var dir := OS.get_user_data_dir().path_join("c289_staged_build_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(dir)
 	var own: Node3D = _packed.instantiate()
 	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))

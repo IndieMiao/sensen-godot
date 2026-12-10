@@ -143,7 +143,9 @@ func _run() -> void:
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
 	ReportDrawer = load("res://scenes/dynamic_farm/report_drawer.gd")
-	AgeGate.record_path = "user://test_private_chat_age.json"
+	# C-672: the age answer's file, one per process (the project's checkouts on a machine share user://; another run's
+	# keep(false) turned this run's answer); removed when the run ends.
+	AgeGate.record_path = "user://test_private_chat_age_%d.json" % OS.get_process_id()
 	AgeGate.keep(true)
 	await the_api()
 	await the_link()
@@ -153,6 +155,7 @@ func _run() -> void:
 	await leaving(f)
 	await refused_handshake()
 	await sent_once()
+	DirAccess.remove_absolute(AgeGate.record_path)
 	print("PRIVATE_CHAT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 

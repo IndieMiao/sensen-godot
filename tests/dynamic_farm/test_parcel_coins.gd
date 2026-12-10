@@ -7,7 +7,10 @@ extends SceneTree
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
-const DIR := "user://test_parcel_coins"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_coins_%d" % OS.get_process_id()
 const PARCEL := "p-coins-1"
 const T0 := 1795392000000
 var checks := 0
@@ -89,6 +92,7 @@ func _run() -> void:
 	own.queue_free()
 	await process_frame
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_COINS checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

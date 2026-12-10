@@ -22,7 +22,10 @@ const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
-const DIR := "user://test_bag_pages"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_bag_pages_%d" % OS.get_process_id()
 ## Every kind the farm's bag can hold, with a blueprint (Blueprints page only), as C-640's frames.
 const BAG := {"hoe_starter": 1, "pail": 1, "rod_starter": 1, "bait_worm": 8, "seed_carrot": 3, "seed_potato": 4,
 	"seed_corn": 6, "crop_carrot": 5, "crop_corn": 7, "egg": 3, "milk": 1, "wool": 2, "wood": 15, "stone": 9,
@@ -71,6 +74,8 @@ func _run() -> void:
 	await _farm()
 	_forget_order()
 	await _cottage(router)
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.remove_absolute(DIR)
 	print("BAG_PAGES checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

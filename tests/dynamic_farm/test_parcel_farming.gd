@@ -1335,7 +1335,8 @@ func _levels() -> void:
 	top.level = 7
 	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
 	# The local stand-in saves the level and reads it back.
-	var dir := "user://parcel_levels_test"
+	# C-672: a folder per process (the project's checkouts on a machine share user://), removed at the end.
+	var dir := "user://parcel_levels_test_%d" % OS.get_process_id()
 	var store := LocalStore.new("block-levels", dir)
 	store.now_ms = func() -> int: return T0
 	store.enter()
@@ -1343,6 +1344,7 @@ func _levels() -> void:
 	_check(store.send(int(saved.farm_version), [{"type": "upgrade_farm"}]).code == "NOT_ENOUGH", "levels: the local store refuses a short upgrade")
 	_check(store.read().farm.level == 1, "levels: the local store keeps Lv1 after it")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join("block-levels.json")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
 
 ## The same level cases as the server (fixtures/level_cases.json): both sides must give the file's results.
 func _level_cases() -> void:

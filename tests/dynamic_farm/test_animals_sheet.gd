@@ -24,7 +24,10 @@ const LivestockScene = preload("res://scenes/dynamic_farm/parcel_livestock.gd")
 var Town: GDScript
 var Sheet: GDScript
 const T0 := 1795406400000
-const DIR := "user://test_animals_sheet"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_animals_sheet_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 var checks := 0
 var failures := 0
@@ -52,6 +55,7 @@ func _run() -> void:
 	await _chinese()
 	_farm_draws_it()
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("ANIMALS_SHEET checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

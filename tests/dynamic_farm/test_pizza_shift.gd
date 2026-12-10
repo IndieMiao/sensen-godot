@@ -51,7 +51,10 @@ const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const TalkTest = preload("res://tests/dynamic_farm/test_pizza_talk.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
-const DIR := "user://test_pizza_shift"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_pizza_shift_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 const T0 := 1796385000000
 const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
@@ -1270,6 +1273,8 @@ func _run() -> void:
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
 	await _tray_cases()
+	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
