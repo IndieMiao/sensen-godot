@@ -28,8 +28,11 @@ const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_cottage"
 const PARCEL := "p-3512001"
+## The save's folder, one per process: every checkout of the project on a machine shares one user:// (app_userdata/
+## SensenAvatar), so a fixed folder let a second run (another worktree or session) empty or overwrite this run's save
+## mid-round (C-670/C-671: the pot gone, its round never reaching the wait). Removed again when the run ends.
+var save_dir := "user://test_parcel_cottage_%d" % OS.get_process_id()
 var checks := 0
 var failures := 0
 var clock := [T0]
@@ -80,11 +83,11 @@ func _run() -> void:
 		zh.add_message(pair[0], pair[1])
 	TranslationServer.add_translation(zh)
 	TranslationServer.set_locale("zh_CN")
-	DirAccess.make_dir_recursive_absolute(DIR)
-	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.make_dir_recursive_absolute(save_dir)
+	_clear_save_dir()
 	var router := Router.new()
 	RouterFixture.install(root, router)
-	var store := LocalStore.new(PARCEL, DIR)
+	var store := LocalStore.new(PARCEL, save_dir)
 	# The save's clock runs with real time (a round's inputs are taken up to how long the pot has cooked), plus jumps.
 	var started := Time.get_ticks_msec()
 	store.now_ms = func() -> int: return clock[0] + Time.get_ticks_msec() - started
@@ -228,7 +231,14 @@ func _run() -> void:
 	_reveal_tiers()
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
+	_clear_save_dir()
+	DirAccess.remove_absolute(save_dir)
 	quit(1 if failures else 0)
+
+
+func _clear_save_dir() -> void:
+	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
+
 
 ## SEN-C-225: a cottage with all three kitchen upgrades. The range stands for the hearth (two burners, `Stove · 2/2 free`),
 ## the spice rack with its four jars, the warming cabinet as a facility (`Warming Cabinet` · `2/6`) showing two plates;
@@ -434,7 +444,7 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	# C-358: the farm's name table (a name the server's content gives Timber that KitchenCopy does not know) and a seen
 	# record where Stone grew (10 → 12) and the carrot came since.
 	var names := {"wood": "Oak Timber"}
-	var seen_path := DIR.path_join("bag_seen.json")
+	var seen_path := save_dir.path_join("bag_seen.json")
 	var seen_file := FileAccess.open(seen_path, FileAccess.WRITE)
 	seen_file.store_string(JSON.stringify({PARCEL: {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 10}}))
 	seen_file.close()
