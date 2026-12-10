@@ -1,12 +1,16 @@
-extends UiDrawer
+extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## Scott's kitchen upgrades (SEN-C-225, 0.4.7): the three the owner's table prices (SEN-C-223 §4.3, SEN-Q-342) and SEN-C-220
 ## drew (D-552 §4, SEN-Q-343), opened from his greeting's `Kitchen` key. Built from the kit's pieces as his farm upgrade
 ## sheet (parcel_upgrade.gd): `Kitchen Upgrades` over one card per upgrade in the rules' order — its P0 icon, name, effect
 ## line, its materials and coins as NEED-TILE S (LOCK-10) and one key, `Buy` or the first gap on it in the server's order
 ## (`Cottage needed`, `Farm Lv3 needed`, `Need 4 more Timber`, `Need 120 more coins`); a bought one reads `Built` and has
 ## no key. A grey key shakes and the first short tile flashes (C-185 M-02's exception: no toast for the key's own words).
-## Close at the foot. Numbers are the rules' (`kitchen.upgrades`); the key only reports (`buy_requested`), the town sends
+## Numbers are the rules' (`kitchen.upgrades`); the key only reports (`buy_requested`), the town sends
 ## `buy_kitchen_upgrade`. Copy as PM finalised it on SEN-C-225#11 (C-45).
+## SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079; LOCK-16 reconsidered, dynamic farm only): no longer a bottom
+## drawer but the 336-wide modal panel (shop_panel.gd), as Scott's Animals: `Kitchen Upgrades` is its name tag, ✕ takes
+## the foot's Close, `hero_home` stands in for its own hero; the cards as they were, scrolling in the panel when they do
+## not fit; the toasts under the panel's foot.
 
 signal buy_requested(upgrade: String)
 
@@ -15,7 +19,6 @@ const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const KitchenCopy = preload("res://modules/dynamic_farm/kitchen_copy.gd")
 const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
-const HEIGHT := 560.0
 const ICONS := {"spice_rack": "res://assets/p0/icons/spice_rack.svg", "warming_cabinet": "res://assets/p0/icons/cabinet.svg",
 	"extension": "res://assets/p0/icons/stove.svg"}
 const ICON := 40.0
@@ -25,35 +28,21 @@ const CARD_RADIUS := 16.0
 const CARD_PAD := 10.0
 
 var farm := {}
-var title: Label
-var scroll: TouchScrollContainer
+## The cards' scroll (the panel's scrolling part).
+var scroll: ScrollContainer
 ## Each card by upgrade, and the key of each one not yet built (tests read them).
 var cards := {}
 var keys := {}
 var _list: VBoxContainer
 
 func _init(farm_: Dictionary) -> void:
-	super(HEIGHT)
-	pad = 16.0
+	super(KitchenCopy.UPGRADES_TITLE, UiArt.hero("home"))
 	name = "KitchenUpgrades"
-	title = UiKit.label(KitchenCopy.UPGRADES_TITLE, UiTokens.STYLE_C14_XB)
-	title.name = "Title"
-	body.add_child(title)
-	_gap(body, 4.0)
-	scroll = TouchScrollContainer.new()
-	scroll.name = "Cards"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(scroll)
 	_list = VBoxContainer.new()
+	_list.name = "Cards"
 	_list.add_theme_constant_override(&"separation", CARD_GAP)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_list)
-	_gap(body, 6.0)
-	var close := UiDismissButton.new(Upgrade.COPY.close)
-	close.name = "Close"
-	close.pressed.connect(func(): close_requested.emit())
-	body.add_child(close)
+	scroll = scrolling(_list)
 	refresh(farm_)
 
 ## What the sheet shows for a farm (pure; tests read it): one entry per upgrade in the rules' order, {id, name, effect,
@@ -87,6 +76,9 @@ static func reason_of(refusal: Dictionary, tiles: Array) -> String:
 			return Upgrade.COPY.short % [int(d.need) - int(d.have), ParcelItems.name_of(item)]
 		"NOT_ENOUGH_COINS": return Upgrade.COPY.coins % (int(d.need) - int(d.coins))
 	return ""
+
+## M-06 on opening: the cards.
+func entering() -> Array: return cards.values()
 
 ## New farm from the store: the cards follow it.
 func refresh(farm_: Dictionary) -> void:
@@ -158,9 +150,3 @@ func _refused(key: Control, tiles: Array) -> void:
 		if tile != null and tile.state() == UiNeedTile.State.SHORT:
 			UiMotion.flash(tile, UiTokens.COLOR_AMBER)
 			return
-
-func _gap(parent: Control, h: float) -> void:
-	var c := Control.new()
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.custom_minimum_size.y = h
-	parent.add_child(c)

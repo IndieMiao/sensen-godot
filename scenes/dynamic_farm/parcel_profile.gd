@@ -26,7 +26,7 @@ extends Control
 ## C-677 (C-85 ③, the owner's SEN-Q-124): Settings and the pages under it (Blocked players, Licenses, a licence's text,
 ## Map data) in the v3 page type (P0SettingsPage `paper`): cream paper, the profile's top bar (white back disc and the
 ## name tag), white radius-16 lists of 48 rows; the same rows, words, order and actions as before.
-## C-689 (SEN-C-675 ③): Settings opens with a `General` group, its one row the `Sound` slider (sound_row).
+## C-689 (SEN-C-675 ③): General's second row, after `Reduce motion`, is the `Sound` slider (sound_row).
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -267,12 +267,13 @@ func profile_view() -> Dictionary:
 
 ## `Blocked players` carries its count once the list has been read this launch (the Blocked page reads it), `›` alone
 ## before (P0's BP1 unread state): opening Settings does not ask for the list. C-392: signed in, Privacy starts with the
-## `Farm visits` switch (visits_row), read the first time Settings opens.
+## `Farm visits` switch (visits_row), read the first time Settings opens. C-678: a `General` group with `Reduce motion`
+## (reduce_motion_row), signed in or not.
 func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [sound_row()])
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [reduce_motion_row(), sound_row()])
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -303,6 +304,17 @@ func open_blocked_players(read := true) -> P0SettingsPage:
 	_push(page)
 	if read: _read_blocked(func(_list_changed: bool): _redraw(page, open_blocked_players.bind(false)))
 	return page
+
+## Settings › General › `Reduce motion` (C-678; C-85 ③, the owner's SEN-Q-124; C-84 §5): this device's 减少动效, off
+## by default. A tap takes effect at once — every motion started from then on is its 120 ms fade — and is kept for the
+## next start (UiMotion.set_reduced); no Save, no note.
+const REDUCE_MOTION := "Reduce motion"
+func reduce_motion_row() -> UiSettingRow:
+	var row := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, REDUCE_MOTION)
+	row.name = "ReduceMotion"
+	row.on = UiMotion.reduced
+	row.toggled.connect(func(on: bool): UiMotion.set_reduced(on))
+	return row
 
 # ---------------------------------------------------------------- Sound (C-689)
 ## Settings › General › `Sound` (SEN-C-675 ③): the SFX bus's volume, 80 by default, signed in or not. A drag

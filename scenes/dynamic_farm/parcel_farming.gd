@@ -2367,12 +2367,13 @@ func _item_names() -> Dictionary:
 	return wanted
 
 ## MS-09 (C-185 §3.2, C-W4): the target cell is a white dashed outline (0.92, its inside white 0.10), the danger red
-## when the key refuses; a new target's frame fades in over 120 while the old one fades out.
+## when the key refuses; a new target's frame fades in over 120 while the old one fades out. Reduced motion keeps this
+## cross-fade (C-678: it is the 120 fade already).
 func _place_marker(at: Vector3, refused: bool) -> void:
 	var tint := UiTokens.COLOR_ACTION_DANGER if refused else Color.WHITE
 	var moved := not _marker.position.is_equal_approx(at)
 	var alpha := float(_marker_material.get_shader_parameter("alpha"))
-	if moved and _marker.visible and _marker_shown and not UiMotion.reduced and is_inside_tree():
+	if moved and _marker.visible and _marker_shown and is_inside_tree():
 		var old := _marker.duplicate() as MeshInstance3D
 		old.name = "TargetCellOld"
 		var old_material := _marker_material.duplicate() as ShaderMaterial
@@ -2710,10 +2711,12 @@ func _place_pointer() -> void:
 	pointer.point_at(at_screen, Rect2(0.0, top, _ui.size.x, maxf(0.0, bottom - top)))
 
 ## MS-19: the guide bar comes in — a new step from y −8 (160, after the old one's 120 fade), or a 120 fade back.
+## Reduced (C-678): a new step too is just the 120 fade, where the bar stands.
 func _tip_in(new_step: bool) -> void:
-	if UiMotion.reduced or not _tip.is_inside_tree():
+	if not _tip.is_inside_tree():
 		_tip.modulate.a = 1.0
 		return
+	if UiMotion.reduced: new_step = false
 	if _tip.has_meta(&"_tip_tw"):
 		var old = _tip.get_meta(&"_tip_tw")
 		if old is Tween and (old as Tween).is_valid(): (old as Tween).kill()
