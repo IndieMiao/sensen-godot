@@ -254,6 +254,14 @@ func _c692_play() -> void:
 	host.queue_free()
 	await _wait(0.1)
 	verify(Sfx.counts.sfx_coin == 1, "later: a scene gone by then, nothing")
+	var page := Control.new()
+	root.add_child(page)
+	now[0] += 100
+	Sfx.later(page, &"sfx_coin", 0.05)
+	page.hide()   # another page over it (the router's suspend)
+	await _wait(0.1)
+	verify(Sfx.counts.sfx_coin == 1, "later: a page hidden by then, nothing")
+	page.queue_free()
 	# The fade-out: down over 150 ms and stopped, its voice free again.
 	Sfx.reset()
 	Sfx.play(&"sfx_pizza_flare")

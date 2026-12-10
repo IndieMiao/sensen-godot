@@ -641,6 +641,7 @@ func _log(entry: String) -> void:
 	if fx_log.size() > FX_LOG_MAX: fx_log.remove_at(0)
 
 func _fx_stop() -> void:
+	_quiet_reel()
 	if _fx_effect == Splash.Effect.OFF and _fx_shot_s <= 0.0: return
 	_fx.call("stop")
 	_fx_effect = Splash.Effect.OFF
@@ -845,6 +846,14 @@ func _keep_splash(keep: bool) -> void:
 	_fx = null
 	fx.reparent(parent)
 	fx.get_tree().create_timer(_fx_shot_s + 0.1).timeout.connect(fx.queue_free)
+
+## C-692: the reel's loop let down to silence (its level is set each frame in _step_fx; a view that stops stepping,
+## its splash stopped or itself hidden, must not keep it sounding at the last level).
+func _quiet_reel() -> void:
+	if _reel_sound != null: _reel_sound.set_level(0.0)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree(): _quiet_reel()
 
 func _exit_tree() -> void:
 	if not _finished: finish(false)

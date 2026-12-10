@@ -78,14 +78,17 @@ static func play(sound: StringName, pitch := 0.0) -> bool:
 	else: pool._start.call_deferred(sound, stream, float(row.get("volume_db", 0.0)), pitch, now)
 	return true
 
-## Plays `sound` `delay` seconds from now if `host` is still in the tree then (a scene's moment that comes later, as a
-## pizza's tip coins after its result card; gone with the scene, nothing plays).
+## Plays `sound` `delay` seconds from now if `host` is still in the tree and shown then (a scene's moment that comes
+## later, as a pizza's tip coins after its result card; gone with the scene, or hidden under another page, nothing plays).
 static func later(host: Node, sound: StringName, delay: float) -> void:
 	if host == null or not host.is_inside_tree(): return
 	var id := host.get_instance_id()   # not the node itself: it may be freed by then
 	var then := func() -> void:
 		var still := instance_from_id(id) as Node
-		if still != null and still.is_inside_tree(): play(sound)
+		if still == null or not still.is_inside_tree(): return
+		if still is CanvasItem and not (still as CanvasItem).is_visible_in_tree(): return
+		if still is Node3D and not (still as Node3D).is_visible_in_tree(): return
+		play(sound)
 	host.get_tree().create_timer(delay).timeout.connect(then)
 
 ## Fades out over `ms` whatever of `sound` is playing (§1.3: nothing cut dead), its voice free again at the end.
