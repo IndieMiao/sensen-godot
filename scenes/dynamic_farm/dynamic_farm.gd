@@ -2267,8 +2267,12 @@ func player_position() -> Vector3:
 
 ## SEN-C-509 (owner's C-497#4 question 6): the internal test package's debug coins button (DEBUG_COINS_SETTING, set only in
 ## that package by tools/android/dynamic_farm_export.py; the release package refuses it at staging and readback). On one's
-## own parcel, under the place chip: a press adds DEBUG_COINS through the farm's own command, so the wardrobe shop can be
-## tried at once. Only the internal test server takes the command (DYNAMIC_FARM_DEBUG_COINS=1); production answers 403.
+## own parcel: a press adds DEBUG_COINS through the farm's own command, so the wardrobe shop can be tried at once. Only the
+## internal test server takes the command (DYNAMIC_FARM_DEBUG_COINS=1); production answers 403.
+## SEN-C-722 (SEN-C-544#81): it sat under the place chip, on the team row's mic key. Now on the phone button's row, just
+## left of it (_place_debug_coins): far under the top bar, the team row and the guide bar, over the action keys. It is the
+## canvas's lowest control over the world's touches, so every game control and card (the invite card, the phone, the bag,
+## the drop-down) draws over it and takes its taps first.
 func _add_debug_coins() -> void:
 	if not bool(ProjectSettings.get_setting(DEBUG_COINS_SETTING, false)) or _farming == null or visiting(): return
 	_debug_coins = Button.new()
@@ -2281,13 +2285,26 @@ func _add_debug_coins() -> void:
 	_debug_coins.add_theme_stylebox_override(&"pressed", UiClay.padded(UiClay.face_pressed(UiTokens.SIZE_HUD_CLAY_RADIUS), UiTokens.SPACE_S4, 0.0))
 	for state: StringName in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color"]:
 		_debug_coins.add_theme_color_override(state, UiTokens.COLOR_HUD_CLAY_INK)
-	_debug_coins.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_debug_coins.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_debug_coins.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_debug_coins.offset_top = _place_chip.offset_bottom + UiTokens.SPACE_S2
-	_debug_coins.offset_bottom = _debug_coins.offset_top + UiTokens.SIZE_TOUCH_MIN
-	_debug_coins.offset_right = -UiTokens.SIZE_SCREEN_EDGE
+	_debug_coins.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_debug_coins.pressed.connect(add_debug_coins)
 	_canvas.add_child(_debug_coins)
+	_canvas.move_child(_debug_coins, _controls.get_index() + 1)
+	# It follows the phone button wherever the farm's _place_bar puts it: its first, deferred layout (V-2622: a phone opens
+	# the farm at its final size and never resizes, so following only the screen's size left the button where the
+	# phone button was before that layout, on the quick bar) and every later one (screen size, safe area).
+	if _farming.phone_button != null: _farming.phone_button.item_rect_changed.connect(_place_debug_coins)
+	_place_debug_coins()
+
+## The debug coins button on the phone button's row, SPACE_S2 left of its 44 hit area (both anchored bottom right).
+func _place_debug_coins() -> void:
+	if not is_instance_valid(_debug_coins) or _farming == null or _farming.phone_button == null: return
+	var phone: Control = _farming.phone_button
+	_debug_coins.offset_right = phone.offset_left - UiTokens.SPACE_S2
+	_debug_coins.offset_left = _debug_coins.offset_right - _debug_coins.get_combined_minimum_size().x
+	_debug_coins.offset_bottom = phone.offset_bottom
+	_debug_coins.offset_top = phone.offset_bottom - maxf(UiTokens.SIZE_TOUCH_MIN, phone.offset_bottom - phone.offset_top)
 
 ## The debug coins button's press (SEN-C-509): one `debug_coins` command; the reply's coins roll in the capsule as any
 ## save's. Off while a command is on its way; a refusal shows the farm's usual toast.
