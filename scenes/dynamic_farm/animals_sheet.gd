@@ -22,6 +22,7 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## right end). Short of feed or coins the key is a grey `Buy` with no gap written (the amber tile shows it); `Coop needed`
 ## and `Coop full` stay on the key, gates before gaps as the server refuses. Panel, the three rows, pictures, counts and
 ## the three dots unchanged.
+## C-707: a card is 144 high with its tiles, the kitchen card's height (CARD_PAD_Y).
 
 signal buy_requested(building: int)
 
@@ -32,11 +33,12 @@ const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
 const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/%d", "needed": "%s needed", "full": "%s full",
-	"short": "Need %d more %s", "coins": "Need %d more coins", "coins_tile": "Coins", "added": "%s added",
+	"coins_tile": "Coins", "added": "%s added",
 	"failed": "Couldn't buy. Try again."}
 ## SEN-C-655: the Journey table's (assets/localization/zh_CN.json) entries for this sheet carry `@animals`, so `Buy`,
-## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Need %d more
-## Carrot`, `Chicken added`): Chinese orders its words its own way. They follow the sheet's own auto-translation, as
+## `Coins`, `Cow` … read in Chinese here and nowhere else. A whole line is one entry (`Coop needed`, `Chicken added`):
+## Chinese orders its words its own way. The gap lines (`Need %d more Carrot`, `Need %d more coins`) went with C-704's
+## grey `Buy` (C-707). They follow the sheet's own auto-translation, as
 ## every other label on it does (C-655#39; LOCK-23's English default, C-144): the dynamic farm's root switches it off,
 ## so there the sheet is English like the rest of the page (its Close, Scott's other keys); only a UI that really
 ## translates reads PM's final Chinese (C-655#7). English: every line exactly as COPY makes it.
@@ -47,6 +49,9 @@ const ICON := 40.0
 const CARD_GAP := 10
 const CARD_RADIUS := 12.0
 const CARD_PAD := 12.0
+## The card's top and bottom padding (C-707, SEN-C-701 design v2's row heights): the Kitchen Upgrades card's 10, so a
+## card with its tiles is 144 high as the kitchen's is.
+const CARD_PAD_Y := 10.0
 ## A row whose house is not built: its picture greyed and faded (the design's 55 %).
 const DIM_ALPHA := 0.55
 const _GREY := "shader_type canvas_item;\nvoid fragment() {\n\tvec4 c = texture(TEXTURE, UV) * COLOR;\n\tc.rgb = vec3(dot(c.rgb, vec3(0.299, 0.587, 0.114)));\n\tCOLOR = c;\n}\n"
@@ -140,12 +145,6 @@ static func reason_of(refusal: Dictionary, house: String, translate := false) ->
 static func say(source: String, translate: bool) -> String:
 	return L10n.scoped(source, CONTEXT) if translate else source
 
-## `Need 3 more Carrot`: with `translate`, the feed's own line (`Need %d more Carrot`); a feed with none (no rule has
-## one) stays wholly English, never half translated.
-static func short_of(item: String, count: int, translate := false) -> String:
-	var line := COPY.short.replace("%s", item)
-	return say(line, translate) % count
-
 ## `Chicken added` for row name `english` (ROWS); with `translate` in the game's language.
 static func added(english: String, translate := false) -> String:
 	return say(COPY.added % english, translate)
@@ -186,7 +185,7 @@ func _card(entry: Dictionary) -> Control:
 	var card := PanelContainer.new()
 	card.name = "Card_%s" % entry.type
 	var box := UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, CARD_RADIUS, UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT)
-	card.add_theme_stylebox_override(&"panel", box.with_margins(CARD_PAD - 2.0, CARD_PAD, CARD_PAD, CARD_PAD))
+	card.add_theme_stylebox_override(&"panel", box.with_margins(CARD_PAD - 2.0, CARD_PAD_Y, CARD_PAD, CARD_PAD_Y))
 	var row := UiHandInRow.new()
 	card.add_child(row)
 	var art: Texture2D = pictures.call(str(entry.animal)) if pictures.is_valid() else null

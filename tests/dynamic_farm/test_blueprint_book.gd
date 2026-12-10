@@ -25,6 +25,21 @@ var scene
 func _initialize() -> void:
 	_run.call_deferred()
 
+## C-707 (C-704 V-2558): a width a hair under a whole number of columns, as scaling leaves it (the Blueprints card's 124
+## laid out as 123.99), still takes them; a width really short of one takes one fewer.
+func _fractional_widths() -> void:
+	var grid := UiNeedGrid.new()
+	grid.min_column = UiNeedGrid.MIN_COLUMN
+	var counts := {}
+	for w: float in [124.0, 123.99, 123.95, 123.91, 123.8, 61.99, 248.0, 247.97, 186.0, 185.99, 185.5, 400.0, 30.0]:
+		grid.size.x = w
+		counts[str(w)] = grid.column_count()
+	_check(counts == {"124.0": 2, "123.99": 2, "123.95": 2, "123.91": 2, "123.8": 1, "61.99": 1, "248.0": 4, "247.97": 4,
+		"186.0": 3, "185.99": 3, "185.5": 2, "400.0": 4, "30.0": 1}, "columns by width, a fraction under a whole one keeps it (%s)" % [counts])
+	grid.size.x = 123.99
+	_check(absf(grid.column_width() - 61.995) < 0.001, "123.99: two columns of 61.995 (%s)" % grid.column_width())
+	grid.free()
+
 func _check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok:
@@ -36,6 +51,7 @@ func _run() -> void:
 	raw = JSON.parse_string(FileAccess.get_file_as_string(args[0])) if not args.is_empty() else Fixture.farm()
 	dir = "user://test_blueprint_book_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir)
+	_fractional_widths()
 	await _any_order()
 	await _older_save()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))

@@ -252,6 +252,11 @@ func _sheet_rows() -> void:
 		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/6, above the tiles (key %s card %s)" % [kr, cr])
 	_check(grid.column_count() == 4 and gr.size.x >= cr.size.x - 25.0 and centred and is_equal_approx(ts[0].position.y, ts[1].position.y),
 		"its Carrot and Coins tiles in four equal columns across the card, centred (%s)" % [gr])
+	# C-707 (SEN-C-701 design v2's row heights): with its tiles the card is 144 high, the Kitchen Upgrades card's height
+	# (10 above and under the row, as the kitchen's).
+	var hand_in := coop.find_child("HandIn", true, false) as Control
+	_check(is_equal_approx(cr.size.y, 144.0) and is_equal_approx(hand_in.position.y, 10.0) and is_equal_approx(cr.size.y - hand_in.get_rect().end.y, 10.0),
+		"the hen's card is 144 high, 10 above and under its row (card %s row %s)" % [cr, hand_in.get_rect()])
 	var pen_key := (sheet.keys.sheep_pen as Control).get_global_rect()
 	var pen_name := (sheet.cards.sheep_pen.find_child("Name", true, false) as Control).get_global_rect()
 	_check(absf(pen_key.get_center().y - pen_name.get_center().y) < 1.5 and pen_key.position.x > pen_name.end.x,
@@ -450,7 +455,10 @@ func _chinese() -> void:
 	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
 		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
 	_check(full.map(func(e): return e.reason) == ["鸡舍已满", "牛棚已满", "羊圈已满"], "full: %s" % [full.map(func(e): return e.reason)])
-	_check(Sheet.short_of("Pumpkin", 2, true) == "Need 2 more Pumpkin", "a feed with no line of its own stays English, not half translated")
+	# C-707: the gap lines went with C-704's grey `Buy` (the amber tile shows the gap): no `Need N more Carrot` here.
+	_check(Sheet.get_script_method_list().all(func(m: Dictionary) -> bool: return m.name != "short_of") and not Sheet.COPY.has("short") and not Sheet.COPY.has("coins")
+		and raw.keys().filter(func(k: String) -> bool: return k.begins_with("Need ") and k.ends_with("@animals")).is_empty(),
+		"no gap lines: short_of, its copy and the table's `Need %d more …@animals` are gone")
 	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡", "买到一头奶牛", "买到一只羊"], "bought toasts")
 	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
 	_clean()
