@@ -23,6 +23,7 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## and `Coop full` stay on the key, gates before gaps as the server refuses. Panel, the three rows, pictures, counts and
 ## the three dots unchanged.
 ## C-707: a card is 144 high with its tiles, the kitchen card's height (CARD_PAD_Y).
+## C-711: its corners 16, the kitchen card's (SEN-C-701 design v2's white rows, radius 16).
 
 signal buy_requested(building: int)
 
@@ -47,7 +48,7 @@ const CONTEXT := "animals"
 const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]
 const ICON := 40.0
 const CARD_GAP := 10
-const CARD_RADIUS := 12.0
+const CARD_RADIUS := 16.0
 const CARD_PAD := 12.0
 ## The card's top and bottom padding (C-707, SEN-C-701 design v2's row heights): the Kitchen Upgrades card's 10, so a
 ## card with its tiles is 144 high as the kitchen's is.
