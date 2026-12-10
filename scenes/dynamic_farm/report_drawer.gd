@@ -25,8 +25,8 @@ const PRIVATE := "Reports are private. %s won't know it was you."
 const CHOOSE := "Choose a reason"
 const SUBMIT := "Submit report"
 const _TITLE_W := 280.0   # the title row less the ✕
-## SEN-C-542 (D-1453 5E): a teammate's reasons. `offensive_message` is not one the team's report takes: it goes as `other`
-## (ParcelVoiceTeamApi.report).
+## SEN-C-542 (D-1453 5E): a teammate's reasons. `Offensive chat` goes as offensive_message (SEN-C-642,
+## ParcelVoiceTeamApi.report): counted for the text chat's automatic mute, not the voice ban (C-638#33).
 const VOICE_REASONS := [
 	{"id": "harassment", "text": "Harassment"},
 	{"id": "offensive_voice", "text": "Offensive voice chat"},
