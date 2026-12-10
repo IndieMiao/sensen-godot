@@ -1,10 +1,10 @@
 extends SceneTree
 ## SEN-C-481 review pictures on a desktop (not device evidence): the pizza bench (pizza_shift.tscn) on a stand-in for the
-## server's pizza commands, driven through the page's own bench input — the bare board with the dough in its bowl and the
-## bin; the ball dragged out and on the board; rolled out part way and flat; sauce in hand (lifted out of its tray) and one
-## stroke across; strokes across, down and round on three pizzas (each binned before the next); a whole half and half
-## pizza (both halves as bright, the divider only); the pizza held over the bin; the new ball after it; cream stroked
-## round over tomato. The stand-in never
+## server's pizza commands, driven through the page's own bench input — the bare board with the dough in its bowl; the
+## ball dragged out and on the board; rolled out part way and flat; sauce in hand (lifted out of its tray) and one stroke
+## across; strokes across, down and round on three pizzas (each started over before the next; SEN-C-694: the pause
+## layer's Start over, there is no bin); a whole half and half pizza (both halves as bright, the divider only); cream
+## stroked round over tomato. The stand-in never
 ## grades anything. Run in a window (headless draws nothing), e.g. under Xvfb:
 ##   xvfb-run -a -s "-screen 0 720x1600x24" godot --path <project> --rendering-driver opengl3 --resolution 720x1600 \
 ##     --script res://tools/dev/dynamic_farm/pizza_bench_shots.gd -- <new empty dir>
@@ -84,14 +84,13 @@ func _ready_dough(page: Control) -> void:
 	page.drop_dough(_at(page, 0.0, 0.0))
 	_rub(page, 8)
 
-## The pizza dragged into the bin (nothing in hand).
-func _bin(page: Control) -> void:
+## The pizza started over from the pause layer (Start over, yes): a new ball in the bowl, the same thing in hand.
+func _start_over(page: Control) -> void:
 	var keep: Dictionary = page.tool
-	page.tool = {}
-	page.bench_press(_at(page, 0.2, -0.2))
-	page.bench_drag(_at(page, 0.2, -0.2) + Vector2(0, 20))
-	page.bench_drag(page.bin.center())
-	page.bench_release(page.bin.center())
+	page.open_pause()
+	page.ask_restart()
+	await process_frame
+	page.find_child("AskCard", true, false).answered.emit(true)
 	await _wait(0.4)
 	page.pick_tool(str(keep.get("kind", "sauce")), str(keep.get("id", "tomato")))
 
@@ -129,20 +128,20 @@ func _run() -> void:
 	_stroke(page, _line(Vector2(-0.85, 0.25), Vector2(0.85, 0.25)))
 	await _shot("06_sauce_in_hand_one_stroke_across")
 	# Across, down and round, each on its own pizza.
-	await _bin(page)
+	await _start_over(page)
 	_ready_dough(page)
 	for row in [-0.45, -0.15, 0.15, 0.45]: _stroke(page, _line(Vector2(-0.85, row), Vector2(0.85, row)))
 	await _shot("07_strokes_across")
-	await _bin(page)
+	await _start_over(page)
 	_ready_dough(page)
 	for x in [-0.45, -0.15, 0.15, 0.45]: _stroke(page, _line(Vector2(x, -0.85), Vector2(x, 0.85)))
 	await _shot("08_strokes_down")
-	await _bin(page)
+	await _start_over(page)
 	_ready_dough(page)
 	for r in [0.25, 0.5, 0.75]: _stroke(page, range(49).map(func(k): return Vector2.from_angle(k * TAU / 48.0) * r))
 	await _shot("09_strokes_round")
 	# A whole half and half pizza: sauce over it all, cheese and pepperoni on one half, mushrooms on the other.
-	await _bin(page)
+	await _start_over(page)
 	_ready_dough(page)
 	var y := -0.85
 	while y <= 0.86:
@@ -157,15 +156,8 @@ func _run() -> void:
 	await _wait(0.3)
 	for k in 3: page.bench_press(_at(page, 0.5, -0.4 + 0.4 * k)); page.bench_release(_at(page, 0.5, -0.4 + 0.4 * k))
 	await _shot("10_half_and_half_both_halves_alike")
-	page.tool = {}
-	page._refresh_top()
-	page.bench_press(_at(page, 0.2, -0.2))
-	page.bench_drag(_at(page, 0.2, -0.2) + Vector2(0, 20))
-	page.bench_drag(page.bin.center() + Vector2(10, -16))
-	await _shot("11_pizza_over_the_bin")
-	page.bench_release(page.bin.center() + Vector2(10, -16))
-	await _wait(0.5)
-	await _shot("12_binned_new_ball")
+	await _start_over(page)
+	await _shot("12_started_over_new_ball")
 	# The cream over the tomato where it went (a later stroke covers), each its own colour.
 	_ready_dough(page)
 	page.pick_tool("sauce", "tomato")
