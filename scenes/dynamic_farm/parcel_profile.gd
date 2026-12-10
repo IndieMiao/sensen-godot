@@ -23,6 +23,9 @@ extends Control
 ##   Settings (P0's ACC-SIGNOUT card, with the map's former question SIGN_OUT_ASK and no second line; Cancel, the scrim
 ##   and Back keep the account), then revokes this phone's token; signed out, the pages close and `signed_out` comes:
 ##   the host shows the sign-in panel. Sign in stays on the map's account chip.
+## C-677 (C-85 ③, the owner's SEN-Q-124): Settings and the pages under it (Blocked players, Licenses, a licence's text,
+## Map data) in the v3 page type (P0SettingsPage `paper`): cream paper, the profile's top bar (white back disc and the
+## name tag), white radius-16 lists of 48 rows; the same rows, words, order and actions as before.
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -267,7 +270,7 @@ func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [])
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true)
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -284,7 +287,7 @@ func open_settings() -> P0SettingsPage:
 func open_blocked_players(read := true) -> P0SettingsPage:
 	var page := P0SettingsPage.blocked_players(_blocked.map(func(r): return {"handle": r.handle,
 		"name": RoomSafety.shown_name({"name": r.name, "player": r.handle})}), _safe_top(), _safe_bottom(),
-		"ok" if _blocked_read else ("failed" if _blocked_failed else "reading"))
+		"ok" if _blocked_read else ("failed" if _blocked_failed else "reading"), true)
 	page.back_pressed.connect(func():
 		back()
 		var under := top()
@@ -453,7 +456,7 @@ func _sign_out() -> void:
 	signed_out.emit()
 
 func open_licenses() -> P0SettingsPage:
-	var page := P0SettingsPage.licenses(P0Legal.groups(), _safe_top(), _safe_bottom())
+	var page := P0SettingsPage.licenses(P0Legal.groups(), _safe_top(), _safe_bottom(), true)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(id: String):
 		if str(P0Legal.row(id).get("page", "")) == "map_data": open_map_data()
@@ -464,7 +467,7 @@ func open_licenses() -> P0SettingsPage:
 func open_license_text(id: String) -> P0SettingsPage:
 	var r := P0Legal.row(id)
 	var link: Dictionary = r.get("link", {}) if r.get("link") is Dictionary else {}
-	var page := P0SettingsPage.text(str(r.get("title", "")), P0Legal.full_text(r), _safe_top(), _safe_bottom(), link)
+	var page := P0SettingsPage.text(str(r.get("title", "")), P0Legal.full_text(r), _safe_top(), _safe_bottom(), link, true)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String): if what == "link" and str(link.get("url", "")) != "": ExternalLink.open(str(link.url)))
 	_push(page)
@@ -472,7 +475,7 @@ func open_license_text(id: String) -> P0SettingsPage:
 
 ## Map data: the credits and Improve this map in the browser; the switch is the map SDK's telemetry, on at once.
 func open_map_data() -> P0SettingsPage:
-	var page := P0SettingsPage.map_data(MapUsage.enabled(), _safe_top(), _safe_bottom())
+	var page := P0SettingsPage.map_data(MapUsage.enabled(), _safe_top(), _safe_bottom(), true)
 	page.back_pressed.connect(back)
 	page.toggled.connect(func(what: String, on: bool): if what == "telemetry": MapUsage.set_enabled(on))
 	page.open_pressed.connect(_open_map_data_row)
