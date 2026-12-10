@@ -107,6 +107,9 @@ const _GAIN_OUTLINE := UiTokens.COLOR_EDGE_STRONG
 const _QUICK_PAD := 4.0           # QuickSlot "Slot surface" padding
 const _QUICK_NAME_H := 22.0       # two-line name block, then the 12 px quantity line
 const _QUICK_QTY_H := 12.0
+## SEN-C-660: on the farm's frosted bar a name on two lines sets them this much closer (C10 14 → 12, C9 13 → 11), still
+## centred on the name band, so the first line clears the 22 px icon and the second the ×1; one-line names are untouched.
+const QUICK_TWO_LINE_TIGHTEN := 2
 const _GEAR_ROLE_H := 11.0        # GearSlot: role 11 high, slot at y 16, name at y 71 (16 high)
 const _GEAR_SLOT_TOP := 16.0
 const _GEAR_NAME_TOP := 71.0
@@ -746,6 +749,10 @@ func _refresh_quick(s: State) -> void:
 	_name.offset_left = 0.0 if cjk else -_QUICK_PAD   # 中文 within the padding, as quick_lines measures it
 	_name.offset_right = 0.0 if cjk else _QUICK_PAD
 	_name.custom_minimum_size.x = UiTokens.SIZE_QUICK_SLOT_W - (_QUICK_PAD * 2.0 if cjk else 0.0)
+	_name.remove_theme_constant_override(&"line_spacing")
+	if frost and quick_lines(_name.text) >= 2:
+		var spacing := UiKit.theme().get_constant(&"line_spacing", _name.theme_type_variation)
+		_name.add_theme_constant_override(&"line_spacing", spacing - QUICK_TWO_LINE_TIGHTEN)
 	_name.visible = title != "" and not empty
 	_qty.text = quantity
 	var ghost := s == State.GHOST
