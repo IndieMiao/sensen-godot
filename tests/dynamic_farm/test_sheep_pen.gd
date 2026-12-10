@@ -335,10 +335,8 @@ func _items() -> void:
 	_check(ParcelItems.name_of("wool") == "Wool" and ParcelItems.name_of("blueprint_sheep_pen") == "Sheep Pen Blueprint", "items: Wool, Sheep Pen Blueprint")
 	_check(load("res://modules/p0/p0_logic.gd").plural("Wool") == "Wool", "items: `3 Wool`, not `3 Wools`")
 	var icon: Texture2D = ParcelItems.icon_of("wool")
-	_check(icon != null and icon.get_width() == 96, "items: wool has a drawn icon")
-	var img := icon.get_image()
-	_check(img.get_pixel(48, 52).a > 0.9 and img.get_pixel(48, 52).r > 0.8 and img.get_pixel(3, 3).a == 0.0 and img.get_pixel(48, 92).a == 0.0,
-		"items: a cream fleece on a clear square")
+	_check(icon != null and icon == UiArt.item("wool") and icon.resource_path == "res://assets/ui/v3/items/icon_item_wool.png"
+		and icon.get_width() == 128, "items: wool shows SEN-C-680's icon_item_wool (SEN-C-681)")
 	_check(ParcelItems.icon_of("blueprint_sheep_pen") != null, "items: the pen blueprint shows the recipe card")
 
 ## The keys' reasons: the feed key's (three Wild Herbs, `Need N more Wild Herb`, shown whole or short on the key) and the

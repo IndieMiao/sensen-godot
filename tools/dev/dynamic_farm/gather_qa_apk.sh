@@ -55,6 +55,9 @@
 # stand-in for the map's North Beach Pizzeria Go, its save at farm Lv2 (the pizzaiolo's greeting and Work, the door back).
 # GATHER_QA_ENTRY=pizzatrays (SEN-C-449): tools/dev/dynamic_farm/pizza_trays_qa.tscn, package com.sensen.dynamicfarm.pizzatraysqa:
 # one key straight into the pizza shift on a stand-in whose bell brings an order asking for 11 trays (the rules' most).
+# GATHER_QA_ENTRY=icons (SEN-C-681): tools/dev/dynamic_farm/icons_681_qa.tscn, package com.sensen.dynamicfarm.iconsqa: the
+# kitchen entry with a bag of every SEN-C-680 icon (egg, milk, wool, the ten seeds and their crops, dishes); with
+# user://icons_681_friends on the device, Washington Square's people drawer with one person in each friend state.
 # GATHER_QA_ENTRY=settings (SEN-C-677): tools/dev/dynamic_farm/settings_page_qa.tscn, package com.sensen.dynamicfarm.settingsqa:
 # the dynamic farm's profile, signed in with a stand-in account in memory (no server), for Settings' v3 page.
 # GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
@@ -95,8 +98,9 @@ yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=Dy
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
 pizza) entry=pizzeria_loop_qa qa_id=pizzaqa qa_ver=pizza-qa qa_name='Pizza QA' qa_dir=DynamicFarmPizzaQa ;;
 pizzatrays) entry=pizza_trays_qa qa_id=pizzatraysqa qa_ver=pizza-trays-qa qa_name='Pizza Trays QA' qa_dir=DynamicFarmPizzaTraysQa ;;
+icons) entry=icons_681_qa qa_id=iconsqa qa_ver=icons-qa qa_name='Icons QA' qa_dir=DynamicFarmIconsQa ;;
 settings) entry=settings_page_qa qa_id=settingsqa qa_ver=settings-qa qa_name='Settings QA' qa_dir=DynamicFarmSettingsQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway, pizza, pizzatrays or settings' ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway, pizza, pizzatrays, icons or settings' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | split | options | scene_split | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, scene_split, record, shots or option_shots' ;; esac

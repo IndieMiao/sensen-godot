@@ -129,6 +129,10 @@ const FLATTEN_CANCEL := "Cancel"
 const FLATTEN_CARD_W := 320.0
 ## C-236: kinds whose one hit is a pull (the herb, the yard's weed): the plant comes up into the hand.
 const PULLED := ["flower", "weed"]
+## C-691 (SEN-C-690 F1–F5): the sound a work verb's success makes (work()). Gathering and clearing keep their own
+## (SEN-C-236, GatherStage); Feed makes none.
+const WORK_SOUNDS := {"till": Sfx.DIG, "flatten": Sfx.DIG, "sow": Sfx.SOW, "water": Sfx.WATER, "fill": Sfx.WELL,
+	"harvest": Sfx.HARVEST}
 ## C-151: the pail's refusals in the till tool's form (`Need a spade`, C-649; was `Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
 	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds",
@@ -342,6 +346,9 @@ var _tip_box: CenterContainer
 ## Where the guide's card starts, in canvas units (the safe top included); the scene sets it under its own top bar
 ## (two rows since C-108). Negative: TIP_TOP under the status bar.
 var tip_top := -1.0
+## SEN-C-542 (V-2255): the scene holds another card where the guide's sits (a voice team's invite card): the guide
+## steps aside until it goes, as for the bag or the phone.
+var tip_yield := false
 ## Where the scene's top bar ends, in canvas units (the safe top included): the drop-down's rows start 10 under it.
 ## Negative: the one-row bar under the status bar.
 var bar_bottom := -1.0
@@ -1164,7 +1171,7 @@ func _gather_floats(gains: Dictionary, spent: int, from: Vector2, fly: bool) -> 
 	_float_batch = {}
 	from = float_clear_of_guide(from, float_lines(gains) + (1 if spent != 0 else 0))   # C-683
 	announce_energy(-spent, from)
-	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0)
+	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0, false)   # the gather stage chimes its own pickup
 
 ## How long a herb's icon takes to pop to its full size over the head (MS-05's pop, 200 ms; none under reduced motion).
 func _herb_pop_s() -> float:
@@ -1364,6 +1371,10 @@ func work(cell: Vector2i, action: Dictionary) -> Dictionary:
 		elif action.verb == "sow": _crop_art.pop(cell, &"plant")
 		elif action.verb == "flatten": _crop_art.dust(cell)   # C-292: the soil block goes with a puff of dust
 		elif action.verb == "water": _crop_art.wet_in(cell)
+	# C-691 (SEN-C-690 §2.2): the work's own sound in the same frame (the key's press makes none): the spade into the
+	# soil (Till, Flatten), the seed, the three drops, the pail filled at the well, the crop pulled up (its icon's landing
+	# on the bar chimes later, announce_gains).
+	if bool(result.get("ok", false)) and WORK_SOUNDS.has(action.verb): Sfx.play(WORK_SOUNDS[action.verb])
 	return result
 
 ## The cells one press works: the whole block of an obstacle (a tree covers four), else the cell.
@@ -1474,6 +1485,7 @@ func _refresh_energy() -> void:
 ## Jasmine's Coffee (ParcelCoffee.energy_tile): `Open bag` opens the bag on the Coffee; `Show on map` leaves for the map,
 ## which opens on Washington Square's pin (the farm's `show_on_map`); it never moves the player or takes the Coffee.
 func open_energy_card(need: int, verb: String) -> void:
+	Sfx.play(Sfx.ERROR)   # C-691 (SEN-C-690 U3): short of Energy is a refusal
 	close_energy()
 	var facts := P0Logic.energy_card(energy_view(), need, verb, ParcelFarm.has_home(farm))
 	for t: Dictionary in facts.tiles: t.icon = P0Logic.icon(str(t.icon))
@@ -2077,8 +2089,10 @@ func show_notice(text: String) -> void:
 ## line. With the bag or the phone open, or the bar away, nothing flies: the float only, and the Bag end bumps once
 ## when the bar comes back (land_pending). `pickup`: the egg / milk path, the icon flies at once (MS-05).
 ## Items without a name or icon in the content table are skipped. `fly` false (C-236): the floats only; `fly_gains` sends
-## the icons later, from where the gathered drop reached the player.
-func announce_gains(gains: Dictionary, from: Vector2, pickup := false, fly := true, first_line := 0) -> void:
+## the icons later, from where the gathered drop reached the player. C-691 (SEN-C-690 R1): each icon chimes `item_pickup`
+## as it lands (60 apart, at most five); with nothing flying it chimes once at once. `chime` false: gathering's own
+## pickup sound (GatherStage) has already said it.
+func announce_gains(gains: Dictionary, from: Vector2, pickup := false, fly := true, first_line := 0, chime := true) -> void:
 	last_gains = {}
 	var lines := first_line
 	var flights := 0
@@ -2113,8 +2127,12 @@ func announce_gains(gains: Dictionary, from: Vector2, pickup := false, fly := tr
 			_land_waiting = true
 		elif flights < UiTokens.MOTION_LIMIT_REWARD_ICONS:
 			var to := landing_for(id)
-			if UiRewardFly.launch(_ui, from, to, icon, UiRewardFly.stagger_s(flights), func(): UiMotion.land(to), pickup) != null:
+			var landed := func():
+				UiMotion.land(to)
+				if chime: Sfx.play(Sfx.PICKUP)
+			if UiRewardFly.launch(_ui, from, to, icon, UiRewardFly.stagger_s(flights), landed, pickup) != null:
 				flights += 1
+	if fly and chime and flights == 0: Sfx.play(Sfx.PICKUP)
 	_float_batch = {"ms": Time.get_ticks_msec(), "lines": lines}
 
 ## C-683 (C-236's V-832: a tree near the top of the screen sent `+2 Timber` up over the guide bar): where a group of
@@ -2587,6 +2605,11 @@ func _place_bar() -> void:
 ## The guide's card (the dark glass guide bar), or null before build_ui: what the visit notice stays under (C-402).
 func guide_card() -> Control: return _tip
 
+## SEN-C-542: the scene moved `tip_top` or changed `tip_yield`; the guide's card follows. Before the farm is read the
+## first refresh picks them up (refreshing earlier would read the device's seen task before its path is set).
+func place_tip() -> void:
+	if loaded(): _refresh_tip()
+
 func _refresh_tip() -> void:
 	if _tip == null or visiting: return
 	# C-190: past every task row on this device, the sheep's feeding is not taught again once their wool was sold.
@@ -2605,7 +2628,7 @@ func _refresh_tip() -> void:
 	# follow the key (walk up to it, then press).
 	elif not step.is_empty() and _tip.tip != _tip_line(step): _tip.show_tip(_tip_line(step))
 	_tip.visible = not tip_step.is_empty() and tip_step != _tip_closed and not held and _bag == null and phone == null \
-		and not (drop_down != null and drop_down.showing) and _energy_layer == null
+		and not (drop_down != null and drop_down.showing) and _energy_layer == null and not tip_yield
 	# Under the top bar (the main farm puts its TipCard under the HUD, clear of the key and the bar).
 	if _tip.visible: _tip_box.offset_top = tip_top if tip_top >= 0.0 else TIP_TOP + _safe_top()
 	# MS-19: a new step slides in from 8 above (160); the bar fades back in (120) when an overlay closes.

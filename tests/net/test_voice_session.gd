@@ -10,6 +10,12 @@ class Backend extends RefCounted:
 	func set_microphone(id: String, value: bool): calls.append(["microphone", id, value])
 	func set_listening(id: String, value: bool): calls.append(["listening", id, value])
 
+## SEN-C-542: a plugin that says whether the microphone may be used, and opens the app's settings.
+class TeamBackend extends Backend:
+	var allowed := false
+	func microphone_allowed() -> bool: return allowed
+	func open_app_settings(): calls.append(["settings"])
+
 func _fixture(responses: Array) -> Array:
 	var backend := Backend.new()
 	var voice := PartyVoiceSession.new()
@@ -324,3 +330,87 @@ func test_blocks_are_set_before_the_microphone_on_connect() -> void:
 	assert_int(order.find("publish")).is_greater_equal(0)
 	assert_int(order.find("microphone")).is_greater(order.find("subscribed"))
 	assert_int(order.find("microphone")).is_greater(order.find("publish"))
+
+
+# ---------------------------------------------------------------- SEN-C-542: the dynamic farm's voice team
+func _team_fixture(responses: Array) -> Array:
+	var backend := TeamBackend.new()
+	var voice := PartyVoiceSession.new()
+	add_child(auto_free(voice))
+	voice.set_process(false)
+	voice.set_backend(backend)
+	var transport := FakeTransport.new(responses)
+	var client := ApiClient.new("https://example.test/v1", transport.callable())
+	client.token = "fixture-token"
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		var r := await client.request("POST", "/parcels/voice/" + action, body)
+		return {"ok": r.is_success(), "json": r.json}
+	return [voice, backend, request, transport]
+
+func test_team_joins_listening_without_asking_for_the_microphone() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	assert_bool(f[0].listen_first).is_true()
+	assert_str(f[0].state).is_equal("connecting")
+	assert_array(f[1].calls.filter(func(c): return c[0] == "permission")).is_empty()
+	await f[0]._connect_voice()
+	assert_that(f[1].calls.filter(func(c): return c[0] == "connect").size()).is_equal(1)
+	assert_bool(f[0].microphone).is_false()
+
+func test_team_mic_on_asks_once_and_a_no_keeps_listening() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var refused := [0]
+	f[0].microphone_refused.connect(func(): refused[0] += 1)
+	f[0].set_microphone(true)
+	var asked: Array = f[1].calls.filter(func(c): return c[0] == "permission")
+	assert_that(asked.size()).is_equal(1)
+	assert_bool(f[0].asking_microphone()).is_true()
+	# the system's question pauses the app: the room stays
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	assert_bool(f[0].active()).is_true()
+	f[0]._on_native_event(JSON.stringify({"event": "permission", "session": asked[0][1], "granted": false}))
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].microphone_denied).is_true()
+	assert_str(f[0].error).is_empty()
+	assert_that(refused[0]).is_equal(0)
+	# pressed again: explained (5D), not asked again
+	f[0].set_microphone(true)
+	assert_that(refused[0]).is_equal(1)
+	assert_that(f[1].calls.filter(func(c): return c[0] == "permission").size()).is_equal(1)
+	# allowed in the settings meanwhile: back in front it is no longer refused
+	f[1].allowed = true
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	assert_bool(f[0].microphone_denied).is_false()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_mic_granted_turns_it_on() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	f[0].set_microphone(true)
+	var asked: Array = f[1].calls.filter(func(c): return c[0] == "permission")
+	f[0]._on_native_event(JSON.stringify({"event": "permission", "session": asked[0][1], "granted": true}))
+	assert_bool(f[0].microphone_denied).is_false()
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_listening_off_is_kept_till_connected() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	f[0].set_listening(false)
+	assert_bool(f[0].listening).is_false()
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_that(f[1].calls.back()).is_equal(["listening", f[0]._native_id, false])
+
+func test_team_ban_and_terms_end_the_session() -> void:
+	for code in ["VOICE_BANNED", "TERMS_REQUIRED", "AGE_GATE"]:
+		var f := _team_fixture([{"status": 403, "json": {"ok": false, "code": code}}])
+		f[0].join_team(f[2])
+		await f[0]._connect_voice()
+		assert_bool(f[0].active()).is_false()
+		assert_str(f[0].error).is_equal(code)

@@ -4,8 +4,8 @@ extends UiDrawer
 ## rebuilt from the same kit pieces for the parcel's own save; the P0 board is not touched. Pages, one at a time:
 ##   list     `Request Board` + Close · the page facts (`Requests today 2/6`, `Next request 7h 59m` while a slot refills,
 ##            `Bonus today 20/100` once any was paid) · one UiBoardCard per request: Track (accept) while open and
-##            short, Deliver once the bag holds enough (tracked or not, as P0's q(48)), the gap on the key otherwise
-##            (LOCK-10: `Need 1 more Carrot`; `Requests today 6/6` at the day's cap). The title › opens its sheet.
+##            short, Deliver once the bag holds enough (tracked or not, as P0's q(48)), a grey Deliver otherwise (C-696:
+##            tracked and short, or at the day's cap). The title › opens its sheet.
 ##   request  BOARD-1: the request's title, state and what to bring where · its NEED-TILE · Delivery · the other slot's
 ##            wait · `Drop request ›` (tracked only: an open one swaps itself after 72 h) · Back to the list.
 ##   drop     BOARD-3: what dropping does, `Next request after drop 8h`, the items stay in the bag; Drop request
@@ -18,7 +18,8 @@ extends UiDrawer
 ## request sits on a raised white row (radius 16, no edge) with its status as a tag, Deliver the primary key and Track the
 ## secondary one. A delivery: its needs shrink away (160, 40 apart), the row stamps `Done` (1.3 → 1), `+N` rises from the
 ## key and coins fly to the Coins row (bump + roll); the Done row holds 600, folds (200) and the list comes back with the
-## new request fading in from y+16 (260); `Requests today` rolls. A tap on a grey key shakes it and flashes its short need.
+## new request fading in from y+16 (260); `Requests today` rolls. A tap on a grey key shakes it and flashes its first
+## short need.
 ## C-211 (C-185 §3.6 补位, C-186#82): when the list is drawn again (a delivery, a drop, a refill) the rows that stay slide
 ## from where they were to their new places (`motion/duration/rowShift`, 260, standard) instead of jumping, a new fact
 ## line fades in; a dropped request's row, back on the list, folds away (200) before the others close up. Reduced
@@ -27,6 +28,14 @@ extends UiDrawer
 ## C-237: a fish request takes any common fish and a dish request any tier-1 dish (`@common_fish`, `@dish_tier_1`): its
 ## need tile counts every match in the bag, its pay is what delivering now would hand in, each at its own price (short of
 ## the count, the cheapest for the rest).
+## C-696 (owner SEN-Q-1096 / Q-1104 / Q-1107 / Q-1108 / Q-1115 / Q-1117, design C-695 v7): a combo order (`Combo Order`)
+## asks for 2–8 kinds at once (its `parts`, in the rules' order): one tile each, ready only when every kind is, paid at
+## their prices plus its bonus, its sheet says `Bring the required items to the Request Board.`. Every row (plain or
+## combo) is UiBoardCard's compact layout: title › and status tag, Reward, the key top right, the tiles in four equal
+## columns, no count line. A key that cannot go now — tracked and short, or ready at the day's cap — is a grey `Deliver`
+## with no gap written on it (SEN-Q-1108 replaces LOCK-10's gap-on-the-key here; P0 keeps it): the amber tiles show what
+## is short and the page's `Requests today 6/6` the cap; a tap shakes it and flashes the first short tile. The sheet's
+## tiles use the same four columns (the page's 336: 84 each).
 
 signal command_requested(command: Dictionary)
 ## A slot's refill time came while the drawer is open: the town reads the save again (the server draws the request).
@@ -44,14 +53,14 @@ const _GAP := 8.0
 ## phone's first read took (V-861). PM finalises it per C-45.
 const COPY := {"title": "Request Board", "loading": "Loading requests…", "unreachable": "Could not reach your farm.", "retry": "Retry",
 	"open": "Open", "tracked": "Tracked", "ready": "Ready to deliver", "track": "Track", "deliver": "Deliver",
-	"short": "Need %d more %s", "cap": "Requests today %d/%d", "coins": "%d coins", "coins_later": "%d coins · Bonus resets in %s",
+	"coins": "%d coins", "coins_later": "%d coins · Bonus resets in %s",
 	"today": "Requests today", "next": "Next request", "bonus": "Bonus today", "empty": "No requests",
 	"effect": "Bring the required %s to the Request Board.", "delivery": "Delivery", "slot": "%s board slot",
 	"available": "Available in", "drop": "Drop request", "back": "Back", "drop_effect": "Dropping removes tracking and delays the next request.",
 	"after_drop": "Next request after drop", "stay": "Your %s stay in your bag.", "keep": "Keep tracking", "dropped": "Dropped",
 	"remain": "Your %s remain in your bag.", "close": "Close", "float": "+%d coins", "done": "Done"}
 const TITLES := {"fresh_greens": "Fresh Greens", "timber_run": "Timber Run", "stone_order": "Stone Order", "egg_basket": "Egg Basket", "fresh_milk": "Fresh Milk",
-	"wool_bundle": "Wool Bundle", "fresh_catch": "Fresh Catch", "home_cooking": "Home Cooking"}
+	"wool_bundle": "Wool Bundle", "fresh_catch": "Fresh Catch", "home_cooking": "Home Cooking", "combo_order": "Combo Order"}
 ## C-237: what a fish or dish request asks for (any of its group), named on its row, tile and sheet; PM finalises per C-45.
 const GROUP_NAMES := {"@common_fish": "Common Fish", "@dish_tier_1": "Simple Dish"}
 const GROUP_PLURALS := {"Common Fish": "Common Fish"}
@@ -136,25 +145,28 @@ static func model(rules: Dictionary, farm_: Dictionary, now: int) -> Dictionary:
 		if sl.req != null: out.append(card(rules, farm_, sl.req, now))
 	return {"facts": facts, "cards": out, "due": due}
 
-## One request as UiBoardCard data, plus `cmd` (the command its key sends, {} when it is a gap) and `slot`-free fields
-## the sheets read (`noun`, `item`).
+## One request as UiBoardCard data, plus `cmd` (the command its key sends, {} when it cannot go now) and `slot`-free
+## fields the sheets read (`noun`, `item`). `needs` has one tile per kind (a combo order's, in its order); `facts` is empty
+## (C-696: the counts are on the tiles). A key that cannot go now has `reason` set to its own verb: grey `Deliver`, no gap.
 static func card(rules: Dictionary, farm_: Dictionary, r: Dictionary, now: int) -> Dictionary:
 	var q: Dictionary = rules.requests
 	var item := str(r.item)
-	var qty := int(r.qty)
-	var have := ParcelFarm.have_for(rules, farm_.get("bag", {}), item)
-	var ready := have >= qty
+	var bag: Dictionary = farm_.get("bag", {})
+	var needs: Array = []
+	var ready := true
+	for p: Dictionary in ParcelFarm.parts_of(r):
+		var have := ParcelFarm.have_for(rules, bag, str(p.item))
+		ready = ready and have >= int(p.qty)
+		needs.append({"id": str(p.item), "name": name_of(str(p.item)), "have": have, "need": int(p.qty), "icon": icon_of(rules, farm_, str(p.item))})
 	var tracked := str(r.status) == "accepted"
-	var name := name_of(item)
 	var d := {"id": int(r.id), "title": title_of(r), "info": true, "item": item, "noun": noun_of(item),
 		"status": COPY.ready if ready else (COPY.tracked if tracked else COPY.open),
-		"facts": ["%d %s" % [qty, plural(name) if qty > 1 else name]], "reward": reward_line(rules, farm_, r, now),
-		"needs": [{"id": item, "name": name, "have": have, "need": qty, "icon": icon_of(rules, farm_, item)}],
+		"facts": [], "reward": reward_line(rules, farm_, r, now), "needs": needs,
 		"command": COPY.deliver if ready or tracked else COPY.track, "reason": "", "cmd": {}, "done": false}
 	var today := ParcelFarm.board_today(rules, farm_, now)
-	if ready and int(today.done) >= int(q.daily_max): d.reason = COPY.cap % [int(today.done), int(q.daily_max)]
+	if ready and int(today.done) >= int(q.daily_max): d.reason = COPY.deliver
 	elif ready: d.cmd = {"type": "deliver_request", "request": int(r.id)}
-	elif tracked: d.reason = COPY.short % [qty - have, plural(name) if qty - have > 1 else name]
+	elif tracked: d.reason = COPY.deliver
 	else: d.cmd = {"type": "accept_request", "request": int(r.id)}
 	return d
 
@@ -169,8 +181,12 @@ static func reward_line(rules: Dictionary, farm_: Dictionary, r: Dictionary, now
 	return COPY.coins_later % [base + left, P0Logic.span(float(ParcelFarm.next_rollover(rules, now) - now))]
 
 ## What delivering pays before the bonus: the floor price × count; for a fish or dish request (C-237) what the bag would
-## hand in now, each at its own price, and the cheapest match for any it is short of.
+## hand in now, each at its own price, and the cheapest match for any it is short of; a combo order (C-696) its kinds'.
 static func base_pay(rules: Dictionary, farm_: Dictionary, r: Dictionary) -> int:
+	if r.has("parts"):
+		var sum := 0
+		for p: Dictionary in r.parts: sum += base_pay(rules, farm_, p)
+		return sum
 	var item := str(r.item)
 	var qty := int(r.qty)
 	if not item.begins_with("@"): return ParcelFarm.floor_price(rules, item) * qty
@@ -210,6 +226,7 @@ static func icon_of(rules: Dictionary, farm_: Dictionary, item: String) -> Textu
 ## What the sheets call the items (P0Board._noun): crops; a material or the eggs by their own name; C-237's fish and
 ## dishes as their group, plural.
 static func noun_of(item: String) -> String:
+	if item == ParcelFarm.COMBO_ITEM: return "items"   # C-696: `Bring the required items to the Request Board.` (C-695#120)
 	if item.begins_with("crop_"): return "crops"
 	if item.begins_with("@"): return plural(name_of(item)).to_lower()
 	var name := ParcelItems.name_of(item)
@@ -442,7 +459,7 @@ func _still(c, serial: int, today_before: int) -> bool:
 func _wait(ms: float) -> void:
 	await get_tree().create_timer(UiKit.secs(ms), true).timeout
 
-## MS-02: a grey key shakes and the row's first short need flashes `action/danger` (120); the key already says why.
+## MS-02: a grey key shakes and the row's first short need flashes `action/danger` (120); no gap is written (C-696).
 func refuse(c: UiBoardCard) -> void:
 	UiMotion.shake(c.command_button())
 	for t in c.need_tiles():
@@ -529,14 +546,14 @@ func _list(m: Dictionary) -> void:
 
 ## One request's row on the list: its card (`shown`: card data with its `status_tone`) on a raised white row.
 func _row_for(shown: Dictionary) -> PanelContainer:
-	var c := UiBoardCard.new()
+	var c := UiBoardCard.new(true)   # C-696: the compact row (key top right, tiles in four columns)
 	c.name = "Request_%d" % int(shown.id)
 	c.show_request(shown)
-	# C-185 §3.6: Deliver is the v3 primary key, Track the secondary one; a gap stays grey on the key (LOCK-10).
+	# C-185 §3.6: Deliver is the v3 primary key, Track the secondary one; one that cannot go now is a grey Deliver (C-696).
 	c.command_button().kind = UiCommandButton.Kind.SECONDARY if shown.command == COPY.track else UiCommandButton.Kind.PRIMARY
 	var row := PanelContainer.new()
 	row.name = "Row_%d" % int(shown.id)
-	row.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, UiTokens.RADIUS_LG).with_margins(12, 10, 12, 12))
+	row.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, UiTokens.RADIUS_LG).with_margins(12, 10, 12, 10))   # C-695 v7: 12 / 10
 	row.add_child(c)
 	return row
 
@@ -553,7 +570,9 @@ func _request_page(rules: Dictionary, now: int) -> void:
 	page_box.add_child(UiObjectHeader.new({title = d.title, state = d.status, effect = COPY.effect % str(d.noun)}))
 	var tiles: Array = []
 	for n: Dictionary in d.needs: tiles.append(UiNeedTile.new(str(n.name), int(n.have), int(n.need), UiNeedTile.Size.S, n.icon))
-	page_box.add_child(UiNeedTile.group(tiles))
+	var grid := UiNeedGrid.new(tiles)   # C-696 (SEN-Q-1117): the list's four equal columns, the page's 336 wide
+	grid.name = "Needs"
+	page_box.add_child(grid)
 	page_box.add_child(UiFactRow.new(COPY.delivery, str(d.reward)))
 	var slots: Array = farm.board.slots
 	for j in slots.size():

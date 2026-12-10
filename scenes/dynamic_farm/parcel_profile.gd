@@ -26,6 +26,7 @@ extends Control
 ## C-677 (C-85 ③, the owner's SEN-Q-124): Settings and the pages under it (Blocked players, Licenses, a licence's text,
 ## Map data) in the v3 page type (P0SettingsPage `paper`): cream paper, the profile's top bar (white back disc and the
 ## name tag), white radius-16 lists of 48 rows; the same rows, words, order and actions as before.
+## C-689 (SEN-C-675 ③): General's second row, after `Reduce motion`, is the `Sound` slider (sound_row).
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -53,9 +54,12 @@ const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const VisitsApi := preload("res://modules/dynamic_farm/parcel_visits_api.gd")
 ## C-392 (SEN-C-327 D-819 5A / 5B; C-327#33): the Privacy group's first row, signed in.
 const FARM_VISITS := "Farm visits"
+const SOUND := "Sound"   # C-689: PM's wording by SEN-C-45 (C-689#7); `Music` when music comes
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
+## SEN-C-542 (D-1453 2F): a voice team invitation's card shows under these pages' header (y 88) while they are up.
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 ## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
 const SIGN_OUT_ASK := "Sign out on this phone?"
 ## C-242: the dynamic farm's own Privacy Policy (docs/legal/dynamic-farm-privacy.md), not the Gensen app's (P0Legal). Legal's
@@ -121,6 +125,8 @@ func _ready() -> void:
 		friends.changed.connect(_friends_changed)
 		toast()   # the friends' lines show over these pages
 		friends.refresh()
+		var team := VoiceTeam.service()
+		if team != null: team.push_host(self, func() -> float: return P0SettingsPage.header_bottom(_safe_top()))
 	open_profile()
 	if fade:
 		modulate.a = 0.0
@@ -129,6 +135,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if friends != null and is_instance_valid(_toast): friends.pop_sink(_toast)
+	var team := VoiceTeam.service() if friends != null else null
+	if team != null: team.pop_host(self)
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
 	_locale = ""
 
@@ -271,7 +279,7 @@ func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [reduce_motion_row()])
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [reduce_motion_row(), sound_row()])
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -312,6 +320,17 @@ func reduce_motion_row() -> UiSettingRow:
 	row.name = "ReduceMotion"
 	row.on = UiMotion.reduced
 	row.toggled.connect(func(on: bool): UiMotion.set_reduced(on))
+	return row
+
+# ---------------------------------------------------------------- Sound (C-689)
+## Settings › General › `Sound` (SEN-C-675 ③): the SFX bus's volume, 80 by default, signed in or not. A drag
+## changes what is heard at once; letting go keeps it on this phone (SfxBus), for the next launch. Left end: silent.
+func sound_row() -> UiSettingRow:
+	var row := UiSettingRow.new(UiSettingRow.Kind.SLIDER, SOUND)
+	row.name = "Sound"
+	row.level = SfxBus.percent()
+	row.slid.connect(func(level: int): SfxBus.set_percent(level, false))
+	row.slid_done.connect(func(level: int): SfxBus.set_percent(level))
 	return row
 
 # ---------------------------------------------------------------- Farm visits (C-392)

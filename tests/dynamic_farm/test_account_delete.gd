@@ -73,6 +73,8 @@ func _run() -> void:
 			return ApiClient.Response.new(true, 200, {"ok": true, "allow_visits": true}, "")
 		if method == "GET" and url.ends_with("/parcels/friends"):   # C-524: the friends' list, read as the profile opens
 			return ApiClient.Response.new(true, 200, {"ok": true, "friends": [], "incoming": [], "outgoing": [], "max_friends": 200}, "")
+		if method == "GET" and url.ends_with("/parcels/voice/team"):   # SEN-C-542: the voice team's status (its server off here)
+			return ApiClient.Response.new(true, 503, {"ok": false, "code": "VOICE_UNAVAILABLE"}, "")
 		return await scripted.call(method, url, headers, body), "https://example.test/v1", ACCOUNT)
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, true) # a package that needs an account (C-146)

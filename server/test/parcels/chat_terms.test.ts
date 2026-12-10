@@ -16,7 +16,7 @@ import { MemoryStore } from '../../src/http/memory_store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
-import { CHAT_TERMS_PATH, ChatTerms, chatTermsFromEnv, MemoryChatTermsStore, PgChatTermsStore, TERMS_OUTDATED, TERMS_REQUIRED,
+import { CHAT_TERMS_PATH, ChatTerms, chatTermsFromEnv, MemoryChatTermsStore, PgChatTermsStore, TERMS_OUTDATED, TERMS_REQUIRED, VOICE_CHAT_TERMS_VERSION,
   type ChatTermsConfig } from '../../src/parcels/chat_terms.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 import { newInstallKey } from '../../src/http/auth.js';
@@ -178,6 +178,17 @@ describe('删号和配置', () => {
     for (const bad of [{ CHAT_TERMS_VERSION: '0' }, { CHAT_TERMS_VERSION: '10000' }, { CHAT_TERMS_VERSION: '1.5' }, { CHAT_TERMS_VERSION: 'v2' },
       { CHAT_TERMS_URL: 'http://gensen.app/terms' }, { CHAT_TERMS_URL: 'gensen.app/terms' }, { CHAT_TERMS_URL: 'javascript:alert(1)' }])
       expect(chatTermsFromEnv(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it('开着语音：不设为第 2 版（写了语音的条款，SEN-C-559），设得比 2 低不让启动；关着语音仍是第 1 版', () => {
+    expect(VOICE_CHAT_TERMS_VERSION).toBe(2);
+    expect(chatTermsFromEnv({}, false)).toEqual({ version: 1, url: '' });
+    expect(chatTermsFromEnv({}, true)).toEqual({ version: 2, url: '' });
+    expect(chatTermsFromEnv({ CHAT_TERMS_VERSION: '2', CHAT_TERMS_URL: 'https://gensen.app/terms-dynamic-farm' }, true))
+      .toEqual({ version: 2, url: 'https://gensen.app/terms-dynamic-farm' });
+    expect(chatTermsFromEnv({ CHAT_TERMS_VERSION: '3' }, true)).toEqual({ version: 3, url: '' });
+    expect(chatTermsFromEnv({ CHAT_TERMS_VERSION: '1' }, true)).toBeNull();
+    expect(chatTermsFromEnv({ CHAT_TERMS_VERSION: '1' }, false)).toEqual({ version: 1, url: '' });
   });
 
   it('没有地块服务（不是动态农场的服务端）时不挂这两个接口', async () => {
