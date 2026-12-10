@@ -905,6 +905,7 @@ func _on_place_confirmed(at: Vector2i, rotation_steps: int) -> void:
 		"rotation":rotation_steps})
 	_sending = false
 	if reply.get("ok", false) and is_inside_tree():
+		Sfx.play(Sfx.CONFIRM)   # C-691 (SEN-C-690 U2): the placement's ✓ answered
 		for b: Dictionary in buildings_state():
 			if not before.has(int(b.id)): _pop(b)
 	if not is_inside_tree() or _placement == null: return
@@ -1077,6 +1078,7 @@ func _on_move_confirmed(at: Vector2i, rotation_steps: int) -> void:
 	_sending = false
 	if not is_inside_tree() or _placement == null: return
 	if reply.get("ok", false):
+		Sfx.play(Sfx.CONFIRM)   # C-691 (SEN-C-690 U2): the move's ✓ answered
 		for x: Dictionary in buildings_state():
 			if int(x.id) == id: _pop(x)
 		end_placement()

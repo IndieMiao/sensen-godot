@@ -379,6 +379,13 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
 
+## C-691: the sounds played (Sfx) since the last call, forgotten then.
+func _heard() -> Array:
+	var out := []
+	out.append_array(Sfx.played)
+	Sfx.reset()
+	return out
+
 ## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Spade shown), [] for none.
 func _held_tools() -> Array:
 	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
@@ -551,6 +558,8 @@ func _first_visit() -> void:
 	_check(_floats(farming) == ["+1 Starter Spade", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
 		"one float per gift item, the fifth merged into the fourth: %s" % [_floats(farming)])
 	_check(_flights(farming) == 5, "each gift item flies to the quick bar")
+	await create_timer(1.2).timeout
+	_check(_heard().has(Sfx.PICKUP), "C-691 (SEN-C-690 R1): the gift's icons chime as they land on the bar")
 	_check(not farming._toast.current_text().begins_with("Received"), "no gift toast")
 	_check(not scene._hint.visible, "no preview hint on one's own farm")
 	_check(_tip(farming) == "Pick a spot in your yard and press Till.", "the guide's card teaches tilling once the house stands (C-35): " + _tip(farming))
@@ -625,8 +634,11 @@ func _first_visit() -> void:
 	scene._movement = Vector2.ZERO
 	await process_frame
 	_check(walking and scene._route.is_empty() and not farming.busy and farming.farm_version == version and farming.farm.cleared.is_empty(), "the stick cancels a walk, nothing sent")
+	_heard()
 	var seen := await _press(farming, block.back())
 	_check(seen.moved > data.cell_m and _beside(block), "the player walks beside the tree and faces it")
+	await create_timer(1.2).timeout
+	_check(not _heard().has(Sfx.PICKUP), "C-691: a gathering's flight is silent on landing, the gather stage chimed its own pickup")
 	# The last chop sends at its contact, before its follow-through ends (SEN-C-234 §3), so the farm changes mid-clip.
 	_check(seen.clips.has("gather/labour_chop"), "the chop clip plays, the tree goes with the last chop (%s)" % [seen])
 	_check(seen.tools.keys() == ["Axe"], "C-608: chopping holds the axe, never the hoe (%s)" % [seen.tools])
@@ -657,8 +669,11 @@ func _first_visit() -> void:
 	# Till, sow, wait, harvest.
 	var cell := _free_cell(data, farming)
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")
+	_heard()
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("spade/till") and not seen.early, "till: beside the cell, facing it, the till clip")
+	var heard := _heard()
+	_check(heard.has(Sfx.DIG) and not heard.has(Sfx.TAP), "C-691 (SEN-C-690 F1): tilling makes the spade's sound, the key no tap (%s)" % [heard])
 	_check(seen.tools.keys() == ["Spade"], "C-608: tilling holds the spade, no other tool (%s)" % [seen.tools])
 	_check(await _tools_away(), "C-608: the till clip done, the spade is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
@@ -670,6 +685,7 @@ func _first_visit() -> void:
 		% [farming.tip_step, _second_verb(farming)])
 	seen = await _press(farming, cell)
 	_check(seen.moved < 0.01 and seen.clips.has("labour_sow"), "already beside it: no walk, the sow clip")
+	_check(_heard() == [Sfx.SOW], "C-691 (SEN-C-690 F2): sowing makes the seed's sound")
 	_check(seen.tools.is_empty(), "C-608: sowing holds no tool (%s)" % [seen.tools])
 	var crop: Dictionary = farming.farm.crops.get(ParcelFarm.key(cell), {})
 	_check(ParcelFarm.is_dry(crop) and crop.get("ripe_at") == ParcelFarm.NEVER and farming.farm.bag.seed_carrot == 2, "sown: dry, not counting time (C-151), one seed used")
@@ -689,22 +705,29 @@ func _first_visit() -> void:
 	_check(_tip(farming) == "Open your Bag to place your well.", "a dry carrot and no well: the card asks for the well: " + _tip(farming))
 	_check(await _key(farming, cell) == ["Water", "Pail empty", UiSceneAction.State.UNAVAILABLE], "a dry carrot: Water, the pail empty")
 	version = farming.farm_version
+	_heard()
 	await _press(farming, cell)
 	_check(farming._toast.current_text() == "Pail empty" and farming.farm_version == version, "pressed with an empty pail: says so, sends nothing")
+	_check(_heard() == [Sfx.ERROR], "C-691 (SEN-C-690 U3): a refused press is heard as the error sound alone")
 	_check(await _place_from_book("well"), "the book's Well card opens the placement for the well")
+	_heard()
 	scene._placement._bar.confirmed.emit()
 	for _i in 3: await process_frame
+	_check(_heard().has(Sfx.CONFIRM), "C-691 (SEN-C-690 U2): the well's placement answered makes the confirm sound")
 	var well_cell := Building.at_of(ParcelFarm.wells(farming.rules, farming.farm)[0])
 	_check(_tip(farming) == "Fill your pail at the well, then press Water on your seeds.", "with the well up the card asks for water: " + _tip(farming))
 	_check(await _key(farming, well_cell) == ["Fill", "2 Energy", UiSceneAction.State.DEFAULT], "at the well: Fill for 2 Energy")
 	seen = await _press(farming, well_cell)
 	_check(_beside([well_cell]) and farming.farm.pail_water == 3 and farming.energy_value() == 190, "fill: beside the well, the pail full, 2 Energy")
+	_check(_heard().has(Sfx.WELL), "C-691 (SEN-C-690 F4): the pail filled at the well makes its sound")
 	_check(seen.pail and seen.tools.is_empty(), "C-608: filling holds the pail, no hoe (%s)" % [seen.tools])
 	# C-302 (C-343's points): on the guide's Water step the key waters, the Flatten capsule beside it.
 	key = await _key(farming, cell)
 	_check(key[0] == "Water" and key[2] == UiSceneAction.State.DEFAULT and farming.tip_step == "water_pail" and _second_verb(farming) == "Flatten",
 		"C-302: the guide's Water step: Water, Flatten beside it (%s / %s / %s)" % [key, farming.tip_step, _second_verb(farming)])
+	_heard()
 	seen = await _press(farming, cell)
+	_check(_heard().has(Sfx.WATER), "C-691 (SEN-C-690 F3): watering makes the three drops")
 	_check(_beside([cell]) and seen.clips.has("pail/pour") and not ParcelFarm.is_dry(farming.farm.crops[ParcelFarm.key(cell)])
 		and farming.farm.pail_water == 2, "water: beside the cell, the pail's pour (C-153), one of the pail's 3 used")
 	_check(seen.pail and seen.tools.is_empty(), "C-608: watering holds the pail, no hoe (%s)" % [seen.tools])
@@ -801,10 +824,15 @@ func _first_visit() -> void:
 	await create_timer(farming.get_script().REDRAW_S * 2).timeout
 	_check(_tip(farming) == "Your carrot is ripe. Press Harvest!" and not farming.pointer.visible,
 		"C-302: the card says to press Harvest, no arrow: " + _tip(farming))
+	_heard()
 	seen = await _press(farming, cell)
 	_check(_beside([cell]) and seen.clips.has("labour_harvest") and not seen.early, "harvest: beside the cell, the harvest clip")
 	_check(farming.farm.bag.get("crop_carrot") == 1 and farming.last_gains == {"crop_carrot": 1}, "harvest goes to the bag")
 	_check("+1 Carrot" in _floats(farming) and _flights(farming) >= 1, "the harvest floats up and flies into the bag")
+	await create_timer(1.2).timeout
+	heard = _heard()
+	_check(heard.has(Sfx.HARVEST) and heard.has(Sfx.PICKUP) and heard.find(Sfx.HARVEST) < heard.find(Sfx.PICKUP),
+		"C-691 (SEN-C-690 F5, R1): the pull, then the carrot's chime as it lands on the bar (%s)" % [heard])
 	_check(_bar_counts(farming).get("crop_carrot") == 1, "the quick bar shows the carrot")
 	_check(_tip(farming) == "Head back to the map and tap Washington Square to sell your carrot.", "after the first harvest the card sends the carrot to the Market (C-61, C-115: at Washington Square): " + _tip(farming))
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().stages == [1, 0, 0, 0, 0, 0, 0], "the soil stays tilled, the carrot is gone")

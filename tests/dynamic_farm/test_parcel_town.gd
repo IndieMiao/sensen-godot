@@ -541,10 +541,12 @@ func _upgrade() -> void:
 		"enough: Upgrade can go; no footer line under it (C-152#29)")
 	var asked := [false]
 	sheet.upgrade_requested.connect(func(): asked[0] = true)
+	Sfx.reset()
 	sheet.button.activated.emit()
 	_check(asked[0], "Upgrade reports")
 	for i in 3: await process_frame
 	_check(town.farm.level == 2 and town.farm.coins == 300 and town.farm.bag == {"wood": 10, "stone": 8}, "Lv2: 100 coins, 6 Timber, 4 Stone taken")
+	_check(Sfx.played.count(Sfx.LEVEL_UP) == 1, "C-691 (SEN-C-690 R3): the level-up card comes with the level-up sound, once (%s)" % [Sfx.played])
 	var card: UiRewardMoment = town.level_card
 	_check(card != null and card.event == "Farm Lv2" and card.primary == "OK" and card.hero != null, "the level-up card: Farm Lv2, hero_home, OK (C-185 MS-17)")
 	_check(card != null and card.rows.size() == 1 and card.rows[0].label == "Max Energy" and " → " in str(card.rows[0].value) and card.strip == "",
@@ -560,8 +562,10 @@ func _upgrade() -> void:
 		"Lv3's card: Max Energy and Wells, the well blueprint as its strip")
 	_check(town.step_back() and town.level_card == null and town.upgrade_sheet == sheet, "Back closes the card first, the sheet stays")
 	_check(sheet.title.text == "Farm Lv3 → Lv4" and sheet.button.reason == "Need 14 more Timber", "short for Lv4: the gap on the key")
+	Sfx.reset()
 	sheet.button.unavailable_pressed.emit(sheet.button.reason)
 	_check(town.toast.current_text() != "Need 14 more Timber", "a tap on the grey key: the key already says why, no repeat toast (MS-02)")
+	_check(Sfx.played.size() == 1 and Sfx.played[0] == Sfx.ERROR, "C-691 (SEN-C-690 U3): the grey key's shake is heard as the error, reduced motion or not (%s)" % [Sfx.played])
 	var refused: Dictionary = await town.upgrade()
 	_check(not refused.ok and refused.code == "NOT_ENOUGH" and store.read().farm.level == 3, "the store refuses a short upgrade, still Lv3")
 	sheet.close_requested.emit()
