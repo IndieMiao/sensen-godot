@@ -1,9 +1,9 @@
-class_name FarmSfx
+class_name Sfx
 extends Node
 ## SEN-C-691 (owner SEN-C-675, sound list SEN-C-690 §1.3 / §2.1–2.3): the interface, farm-work and level-up sounds,
-## played by name from anywhere — `FarmSfx.play(FarmSfx.TAP)` — through one pool of voices on the SFX bus (SfxBus.player(),
+## played by name from anywhere — `Sfx.play(Sfx.TAP)` — through one pool of voices on the SFX bus (SfxBus.player(),
 ## SEN-C-689), so the Settings `Sound` slider governs them and 0 silences them.
-## Each sound's file, level and pitch jitter come from assets/farm/data/farm_sfx.json, which tools/audio/farm_sfx.py
+## Each sound's file, level and pitch jitter come from assets/farm/data/play_sfx.json, which tools/audio/play_sfx.py
 ## writes with the WAVs (levels relative to chop_hit at -6 dB; ±2 % interface, ±6 % repeated work, none melodic).
 ## The list's playing rules (§1.3):
 ##   - the same sound again within MERGE_MS is one sound (a shake and its toast in one press: one error);
@@ -12,7 +12,7 @@ extends Node
 ##   - Reduce motion does not change what is heard; only the local player's own doings call it (nothing remote does).
 ## The pool is a node under the tree's root, made on first use and kept across scene changes; it plays while paused.
 
-const TABLE := "res://assets/farm/data/farm_sfx.json"
+const TABLE := "res://assets/farm/data/play_sfx.json"
 const VOICES := 8
 const MERGE_MS := 40
 const TAP_SUPERSEDED_MS := 80
@@ -32,7 +32,7 @@ const LEVEL_UP := &"sfx_levelup"
 static var played: Array[StringName] = []
 const PLAYED_KEPT := 64
 
-static var _pool: FarmSfx
+static var _pool: Sfx
 static var _rows := {}
 static var _streams := {}
 static var _last_ms := {}
@@ -40,7 +40,7 @@ static var _last_ms := {}
 var _voices: Array[AudioStreamPlayer] = []
 
 func _init() -> void:
-	name = "FarmSfx"
+	name = "Sfx"
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	for i in VOICES:
 		var voice := SfxBus.player("Voice%d" % i)
@@ -73,7 +73,7 @@ static func row_of(sound: StringName) -> Dictionary:
 		var text := FileAccess.get_file_as_string(TABLE)
 		var parsed = JSON.parse_string(text) if text != "" else null
 		if parsed is Dictionary and parsed.get("sounds") is Dictionary: _rows = parsed.sounds
-		else: push_warning("FarmSfx: no sound table at %s" % TABLE)
+		else: push_warning("Sfx: no sound table at %s" % TABLE)
 	var row = _rows.get(str(sound), {})
 	return row if row is Dictionary else {}
 
@@ -91,11 +91,11 @@ static func _stream(path: String) -> AudioStream:
 	if not _streams.has(path): _streams[path] = load(path) if ResourceLoader.exists(path) else null
 	return _streams[path]
 
-static func _host() -> FarmSfx:
+static func _host() -> Sfx:
 	if is_instance_valid(_pool) and not _pool.is_queued_for_deletion(): return _pool
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null or tree.root == null: return null
-	_pool = FarmSfx.new()
+	_pool = Sfx.new()
 	tree.root.add_child.call_deferred(_pool)   # the root may be setting up its children right now
 	return _pool
 
