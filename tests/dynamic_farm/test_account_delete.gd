@@ -104,10 +104,10 @@ func _run() -> void:
 		"signed in: Settings has the outlined Sign out (C-293)")
 	verify(out.get_parent() == settings.body.get_child(settings.body.get_child_count() - 1)
 		and out.get_index() == out.get_parent().get_child_count() - 1, "the last thing in Settings")
-	verify(out.get_global_rect().position.y - row.get_global_rect().end.y >= 12.0 - 0.5, "12 under Delete account")
+	verify(is_equal_approx(out.get_global_rect().position.y - row.get_global_rect().end.y, 4.0), "right under Delete account (C-677)")
 	verify(settings.find_child("SignedInWith", true, false) == null, "no Signed in with row")
-	verify(row.find_child("Title", true, false).text == "Delete account" and row.find_child("Line", true, false) == null,
-		"the row reads Delete account, no line under it (C-243#9)")
+	verify(row is Button and row.text == "Delete account" and row.find_child("Line", true, false) == null,
+		"C-677 (C-85 ③-A): the danger text link Delete account, no line under it (C-243#9)")
 
 	# Keep my account: nothing is deleted, Settings stays.
 	row.pressed.emit(); await process_frame
