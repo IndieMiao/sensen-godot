@@ -1,7 +1,7 @@
 class_name SfxBus
 extends RefCounted
 ## SEN-C-689 (the owner's SEN-C-675, answered in C-675#4): the one `SFX` audio bus every sound effect plays through, and
-## its volume — Settings › General › `Sound effects`, 0–100, 80 by default, kept on this phone (not the account).
+## its volume — Settings › General › `Sound`, 0–100, 80 by default, kept on this phone (not the account).
 ## Every sound player comes from player() (tests/dynamic_farm/test_sfx_bus.gd fails on an AudioStreamPlayer made any
 ## other way), so a sound added later is on the bus and follows the slider without anything else to wire.
 ## The bus is made on first use (no default_bus_layout.tres: the packages that never play a sound keep none) and sends

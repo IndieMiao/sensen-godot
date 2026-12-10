@@ -11,7 +11,7 @@ extends PanelContainer
 ##   VALUE  title and its value on the right (Bold 14 secondary), read-only without › (`Version` · `0.2.1 (…)`).
 ##   TOGGLE title, an optional line, the 48 × 28 Toggle on the right (Gensen Refactor/Toggle 1236:107861: green track
 ##          on, neutral off); the whole row switches it (q(133) v3 `Share anonymous map usage`).
-##   SLIDER title on the left, a 0–100 slider on the right (SEN-C-689 `Sound effects`; SETTINGS-1's Sound rows, drawn
+##   SLIDER title on the left, a 0–100 slider on the right (SEN-C-689 `Sound`; SETTINGS-1's Sound rows, drawn
 ##          in the v3 switch's colours: lime filled, grey after it, a white knob). Only the slider takes touches — the
 ##          row itself is no button — and a horizontal drag on it never scrolls the page (a Range keeps its touches in a
 ##          TouchScrollContainer). `level` is its value.

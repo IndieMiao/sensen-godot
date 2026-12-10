@@ -107,13 +107,14 @@ func check_paper_settings(settings: Control, profile_back: Rect2, host: Control)
 	scroll.scroll_vertical = 0
 	await process_frame
 
-## C-689 (SEN-C-675 ③): General's one row, `Sound effects`, a 0–100 slider at the kept volume (80 with none kept); a
+## C-689 (SEN-C-675 ③): General's one row, `Sound` (C-689#7), a 0–100 slider at the kept volume (80 with none kept); a
 ## drag is heard at once and kept when it ends, the left end mutes the SFX bus, Settings opened again shows it.
 func check_sound_row(settings: Control, card: Control, host: Control) -> void:
-	var sound: UiSettingRow = row(settings, "SoundEffects")
+	var sound: UiSettingRow = row(settings, "Sound")
 	var general_title: Label = settings.find_child("Group General", true, false)
-	verify(sound != null and sound.kind == UiSettingRow.Kind.SLIDER and sound.find_child("Title", true, false).text == "Sound effects"
-		and general_title.text == "General", "General: the `Sound effects` slider")
+	verify(sound != null and sound.kind == UiSettingRow.Kind.SLIDER and sound.find_child("Title", true, false).text == "Sound"
+		and general_title.text == "General" and sound.find_child("Line", true, false) == null and sound.find_child("Value", true, false) == null,
+		"General: the `Sound` slider, no line or number")
 	verify(sound.get_parent().get_child_count() == 1 and sound.find_child("Hit", true, false) == null, "its one row, and the row is no button")
 	verify(sound.level == 80 and sound.slider.min_value == 0 and sound.slider.max_value == 100, "80% with nothing kept, 0 to 100")
 	var bar := sound.slider.get_global_rect()
@@ -146,7 +147,7 @@ func check_sound_row(settings: Control, card: Control, host: Control) -> void:
 	verify(AudioServer.is_bus_mute(bus) and SfxBus.percent() == 0, "let go at the left end: the bus muted, 0 kept")
 	var again: Control = host.open_settings()
 	await process_frame
-	verify(row(again, "SoundEffects").level == 0, "Settings opened again: the slider at the kept 0")
+	verify(row(again, "Sound").level == 0, "Settings opened again: the slider at the kept 0")
 	host.back()
 	await process_frame
 	sound.slider.value = 80
@@ -171,7 +172,7 @@ func _run() -> void:
 	# C-672: the outfits' folder, one per process (the project's checkouts on a machine share user://); removed at the end.
 	var outfits := "user://test_parcel_profile_%d" % OS.get_process_id()
 	avatar.store.base_dir = outfits
-	# C-689: the Sound effects volume kept in a file of this process's own, removed at the end.
+	# C-689: the Sound volume kept in a file of this process's own, removed at the end.
 	var sound_store := "user://test_parcel_profile_sound_%d.cfg" % OS.get_process_id()
 	var sound_was := SfxBus.store_path
 	SfxBus.store_path = sound_store
