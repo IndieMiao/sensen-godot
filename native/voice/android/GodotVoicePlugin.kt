@@ -72,7 +72,9 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
         .put("publish_permissions", true)   // set_publish_allowed (SGODOT-384)
         // SEN-C-542: microphone_allowed / open_app_settings (the dynamic farm's team voice joins listening, the system
         // asks for the microphone only at the first Mic on); listening off unsubscribes, no audio is fetched
-        .put("listen_only", true).toString()
+        .put("listen_only", true)
+        // SEN-C-642: connect_voice_with takes the first Sound with the room (off: nobody's audio is taken at Connected)
+        .put("connect_listening", true).toString()
     /** SEN-C-542: whether the microphone may be used now (no system dialog). */
     @UsedByGodot fun microphone_allowed(): Boolean =
         activity?.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -112,10 +114,17 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
         permissionRequest = ""; permissionResult = null
         emit("permission", id, JSONObject().put("granted", result))
     }
-    @UsedByGodot fun connect_voice(id: String, url: String, token: String) = runOnUiThread {
+    @UsedByGodot fun connect_voice(id: String, url: String, token: String) = runOnUiThread { openRoom(id, url, token, true) }
+    /** SEN-C-642 (V-2215 / V-2217): the room entered with this listening, so Sound off takes no one's audio even for the
+     *  moment between Connected and Godot's set_listening. */
+    @UsedByGodot fun connect_voice_with(id: String, url: String, token: String, listen: Boolean) = runOnUiThread { openRoom(id, url, token, listen) }
+    private fun openRoom(id: String, url: String, token: String, listen: Boolean) {
         finish("REPLACED", false)
-        if (!foreground) return@runOnUiThread emit("disconnected", id, JSONObject().put("reason", "BACKGROUND"))
-        session = id; desiredMic = false; listening = true; muted.clear(); blocked.clear(); denied.clear()
+        if (!foreground) {
+            emit("disconnected", id, JSONObject().put("reason", "BACKGROUND"))
+            return
+        }
+        session = id; desiredMic = false; listening = listen; muted.clear(); blocked.clear(); denied.clear()
         decodedFrames.set(0); decodedEnergy.set(0)
         LiveKit.loggingLevel = LoggingLevel.OFF
         val current = LiveKit.create(activity!!.applicationContext)

@@ -16,6 +16,10 @@ class TeamBackend extends Backend:
 	func microphone_allowed() -> bool: return allowed
 	func open_app_settings(): calls.append(["settings"])
 
+## SEN-C-642: a plugin that takes the first Sound with the room (connect_voice_with).
+class ListenBackend extends TeamBackend:
+	func connect_voice_with(id: String, _url: String, _token: String, listen: bool): calls.append(["connect_with", id, listen])
+
 func _fixture(responses: Array) -> Array:
 	var backend := Backend.new()
 	var voice := PartyVoiceSession.new()
@@ -414,3 +418,123 @@ func test_team_ban_and_terms_end_the_session() -> void:
 		await f[0]._connect_voice()
 		assert_bool(f[0].active()).is_false()
 		assert_str(f[0].error).is_equal(code)
+
+
+# ---------------------------------------------------------------- SEN-C-642: listen-only grants, Sound at connect, background
+func _team_grant(can_speak: Variant, room := "room-1", lease := "lease-1234") -> Dictionary:
+	var g := _grant(room, lease)
+	if can_speak != null: g.json["can_speak"] = can_speak
+	return g
+
+func test_team_listen_only_grant_keeps_listening_and_the_microphone_off() -> void:
+	var f := _team_fixture([_team_grant(false)])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].can_speak).is_false()
+	_event(f[0], "connected")
+	assert_that(f[1].calls.filter(func(c): return c[0] == "microphone").back()).is_equal(["microphone", f[0]._native_id, false])
+	assert_that(f[1].calls.filter(func(c): return c[0] == "listening").back()).is_equal(["listening", f[0]._native_id, true])
+	var before: int = f[1].calls.size()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.size()).is_equal(before)   # neither asked for nor turned on
+	assert_bool(f[0].microphone).is_false()
+
+func test_team_grant_without_can_speak_lets_the_player_talk() -> void:
+	var f := _team_fixture([_team_grant(null)])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_true()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_ban_over_a_fresh_grant_lets_the_player_talk_without_leaving() -> void:
+	var f := _team_fixture([_team_grant(false), {"status": 409, "json": {"ok": false, "code": "VOICE_EXPIRED"}},
+		_team_grant(true, "room-2", "lease-5678")])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_false()
+	# the ban ends: the server retires the listen-only grant at the next heartbeat
+	await f[0]._heartbeat()
+	assert_bool(f[0].active()).is_true()
+	assert_str(f[0].state).is_equal("reconnecting")
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_true()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_heartbeat_with_another_can_speak_asks_a_fresh_grant() -> void:
+	var f := _team_fixture([_team_grant(true), {"status": 200, "json": {"room": "room-1", "lease_id": "lease-1234", "lease_ms": 20000, "can_speak": false}}])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var native: String = f[0]._native_id
+	await f[0]._heartbeat()
+	assert_str(f[0].state).is_equal("reconnecting")
+	assert_that(f[1].calls.has(["disconnect", native])).is_true()
+	assert_bool(f[0].active()).is_true()
+
+func test_team_ban_is_no_longer_a_reason_to_end_when_the_grant_comes() -> void:
+	# SEN-C-638: a banned teammate's join answers a listen-only grant, not VOICE_BANNED; the session stays
+	var f := _team_fixture([_team_grant(false)])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	assert_bool(f[0].active()).is_true()
+	assert_str(f[0].error).is_empty()
+
+func test_team_sound_off_enters_the_room_without_listening() -> void:
+	var backend := ListenBackend.new()
+	var f := _team_fixture([_grant(), _grant("room-2", "lease-5678")])
+	f[0].set_backend(backend)
+	f[0].join_team(f[2])
+	f[0].set_listening(false)
+	await f[0]._connect_voice()
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect_with").back()).is_equal(["connect_with", f[0]._native_id, false])
+	assert_array(backend.calls.filter(func(c): return c[0] == "connect")).is_empty()
+	# a reconnect (a new room after a membership change) keeps it off
+	f[0].invalidate_membership()
+	await f[0]._connect_voice()
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect_with").back()).is_equal(["connect_with", f[0]._native_id, false])
+
+func test_journey_and_p0_still_use_connect_voice() -> void:
+	var backend := ListenBackend.new()
+	var f := _fixture([_grant()])
+	f[0].set_backend(backend)
+	f[0].join(f[2])
+	_event(f[0], "permission", {"granted": true})
+	await get_tree().process_frame
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect").size()).is_equal(1)
+	assert_array(backend.calls.filter(func(c): return c[0] == "connect_with")).is_empty()
+
+func test_team_home_over_the_microphone_question_leaves_in_the_background() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	f[0].set_microphone(true)
+	assert_bool(f[0].asking_microphone()).is_true()
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)   # the system's question
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].left_in_background).is_false()
+	# Home: the plugin's onMainStop ends the room as BACKGROUND
+	_event(f[0], "disconnected", {"reason": "BACKGROUND"})
+	assert_bool(f[0].active()).is_false()
+	assert_bool(f[0].left_in_background).is_true()
+	assert_bool(f[0].asking_microphone()).is_false()
+	f[0].join_team(f[2])
+	assert_bool(f[0].left_in_background).is_false()
+
+func test_team_background_without_the_question_leaves_in_the_background() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	assert_bool(f[0].active()).is_false()
+	assert_bool(f[0].left_in_background).is_true()

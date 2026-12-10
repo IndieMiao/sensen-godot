@@ -27,6 +27,15 @@ var listen_first := false
 ## recheck_microphone() finds it allowed (back from the system settings).
 var microphone_denied := false
 var _mic_request := ""   # the permission request's id while the system asks (team mode), "" otherwise
+## SEN-C-642 (team mode): whether this grant lets the phone talk — the server's `can_speak` (SEN-C-638: a teammate banned
+## from voice gets a listen-only grant, design SEN-C-540 v2 figure 5 "can listen, can't talk"); no field is a yes. While
+## false the microphone stays off and Mic on does nothing here (the team explains). A ban that starts or ends retires the
+## grant (VOICE_EXPIRED or a new room at the next heartbeat, voice_changed) and the next grant says again.
+var can_speak := true
+## SEN-C-642 (V-2215): the session ended because the app went to the background — also with the system's microphone
+## question up, when Home stops the app (the plugin's onMainStop ends the room as BACKGROUND): the team shows
+## `Voice paused`, never rejoins by itself. Cleared by the next join.
+var left_in_background := false
 var _backend: Object
 var _session: FarmSession
 ## How the grant is asked for: func(action: String, body: Dictionary) -> {ok: bool, json: Dictionary}, awaited; action is
@@ -36,6 +45,8 @@ var _p0 := false
 ## Refusals a retry cannot mend: the session ends with the code (Journey's, and P0's voice/join — 后裔 on #645: voice off,
 ## not in a room, a room without voice such as Market Square, the voice room full, the age gate, no player key).
 ## SEN-C-542: the dynamic farm's team voice adds its own (C-541): banned from voice, the chat terms not agreed to.
+## SEN-C-642: since SEN-C-638 a ban no longer refuses the grant (it comes listen-only, can_speak false); VOICE_BANNED stays
+## final only for a server that still refuses it, which would otherwise be asked again every 3 s.
 const FINAL_CODES := ["UNAUTHENTICATED", "VOICE_NO_PARTY", "VOICE_FULL", "MICROPHONE_DENIED",
 	"VOICE_OFF", "NOT_IN_ROOM", "VOICE_NOT_HERE", "VOICE_ROOM_FULL", "AGE_GATE", "VOICE_BANNED", "TERMS_REQUIRED"]
 var _wanted := false
@@ -128,6 +139,8 @@ func _start(request: Callable, p0: bool, listen := false) -> void:
 	_request = request
 	_p0 = p0
 	listen_first = listen
+	can_speak = true
+	left_in_background = false
 	_generation += 1
 	_request_id = _id()
 	_wanted = true
@@ -161,6 +174,7 @@ func leave() -> void:
 	participants = []
 	microphone = false
 	listening = true
+	can_speak = true
 	state = "idle"
 	changed.emit()
 	if not lease.is_empty() and request.is_valid(): _release(request, lease)
@@ -181,6 +195,7 @@ func invalidate_membership() -> void:
 ## first tap joined muted; 383 6372bffe); an idle session takes none.
 func set_microphone(enabled: bool) -> void:
 	if not _wanted: return
+	if listen_first and enabled and not can_speak: return   # a listen-only grant (SEN-C-642): the team says why
 	if listen_first and enabled and not _mic_request.is_empty(): return   # the system is asking already
 	if listen_first and enabled and not microphone_allowed():
 		if microphone_denied:   # asked and refused: the host explains (5D) rather than asking again
@@ -207,6 +222,13 @@ func set_listening(enabled: bool) -> void:
 	if state != "connected" or _native_id.is_empty(): return
 	_desired_listening = enabled
 	_backend.call("set_listening", _native_id, enabled)
+
+## SEN-C-642: the plugin's connect_voice_with (the first Sound with the room; capabilities `connect_listening`), or a test
+## adapter's.
+func _connects_listening() -> bool:
+	if _backend == null: return false
+	if _backend.get_script() != null: return _backend.has_method("connect_voice_with")
+	return bool(_caps().get("connect_listening", false))
 
 ## SEN-C-542: whether the microphone may be used without asking (the plugin's microphone_allowed; a test adapter's, or
 ## no as an old plugin cannot say).
@@ -320,6 +342,9 @@ func _connect_voice() -> void:
 	if _p0:
 		peer_self = str(grant.self)
 		blocked = (grant.get("blocked", []) as Array).map(func(i): return str(i)) if grant.get("blocked") is Array else []
+	if listen_first:
+		can_speak = grant.get("can_speak") != false
+		if not can_speak: _desired_microphone = false
 	_lease_deadline = started + mini(20000, int(grant.lease_ms)) - 500
 	if _lease_deadline <= Time.get_ticks_msec():
 		_heartbeat_at = Time.get_ticks_msec() + 500
@@ -330,7 +355,12 @@ func _connect_voice() -> void:
 	state = "connecting"
 	error = ""
 	_heartbeat_at = Time.get_ticks_msec() + 4500
-	_backend.call("connect_voice", _native_id, str(grant.url), str(grant.token))
+	# team mode: the room is entered with the player's Sound already (V-2215 / V-2217: with Sound off nobody's audio is
+	# taken at Connected, not only after the connected event's set_listening); an older plugin starts listening
+	if listen_first and _connects_listening():
+		_backend.call("connect_voice_with", _native_id, str(grant.url), str(grant.token), _desired_listening)
+	else:
+		_backend.call("connect_voice", _native_id, str(grant.url), str(grant.token))
 	# the blocks before LiveKit is in the room: it takes no one's tracks by itself, so none of the blocked one's go
 	# through first (SGODOT-384, 384 046f7b43); again at connected
 	_apply_people()
@@ -358,6 +388,9 @@ func _heartbeat() -> void:
 			changed.emit()
 		return
 	if str(json.get("room", "")) != _room:
+		invalidate_membership()
+		return
+	if listen_first and json.has("can_speak") and (json.get("can_speak") != false) != can_speak:   # the right to talk moved: a fresh grant
 		invalidate_membership()
 		return
 	_lease_deadline = started + mini(20000, int(json.get("lease_ms", 0))) - 500
@@ -409,6 +442,7 @@ func _on_native_event(raw: String) -> void:
 			participants = []
 			if str(event.get("reason", "")) in ["BACKGROUND", "LEFT"]:
 				leave()
+				left_in_background = str(event.get("reason", "")) == "BACKGROUND"
 			else:
 				state = "reconnecting"
 				_heartbeat_at = Time.get_ticks_msec() + 1000
@@ -428,7 +462,7 @@ func _microphone_answer(granted: bool) -> void:
 		changed.emit()
 		return
 	microphone_denied = not granted
-	if granted: _apply_microphone(true)   # the system's yes is enough (its answer may come before it reads as allowed)
+	if granted and can_speak: _apply_microphone(true)   # the system's yes is enough (its answer may come before it reads as allowed)
 	else: _desired_microphone = false
 	changed.emit()
 
@@ -443,7 +477,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_foreground = false
 		# the system's microphone question pauses the app too (team mode): the room stays, as the plugin keeps it
-		if state != "permission" and _wanted and _mic_request.is_empty(): leave()
+		if state != "permission" and _wanted and _mic_request.is_empty():
+			leave()
+			left_in_background = listen_first
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		_foreground = true
 		recheck_microphone()
