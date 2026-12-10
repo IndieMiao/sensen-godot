@@ -24,9 +24,9 @@ func _init(text_: String = "Show", kind_: Kind = Kind.TODAY) -> void:
 	focus_mode = Control.FOCUS_NONE
 	size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var s: Dictionary = _SPEC[kind]
-	var box := UiStyleBox.make(Color(UiTokens.COLOR_PRIMARY, 0.0), s.radius, UiTokens.COLOR_PRIMARY, s.stroke) \
+	var box := UiStyleBox.make(Color(UiPalette.primary(), 0.0), s.radius, UiPalette.primary(), s.stroke) \
 		.with_margins(s.left, s.y, s.right, s.y)
-	var down := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, s.radius, UiTokens.COLOR_PRIMARY, s.stroke) \
+	var down := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, s.radius, UiPalette.primary(), s.stroke) \
 		.with_margins(s.left, s.y, s.right, s.y)
 	for st in [&"normal", &"hover", &"focus", &"disabled"]: add_theme_stylebox_override(st, box)
 	for st in [&"pressed", &"hover_pressed"]: add_theme_stylebox_override(st, down)

@@ -116,7 +116,7 @@ func _row(r: Dictionary) -> Control:
 	b.focus_mode = Control.FOCUS_NONE
 	var on := str(r.id) == selected
 	var box := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT if on else UiTokens.COLOR_SURFACE, _SELECTED_RADIUS,
-		UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT)
+		UiPalette.primary() if on else UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT)
 	for st in [&"normal", &"hover", &"pressed", &"focus", &"hover_pressed"]: b.add_theme_stylebox_override(st, box)
 	var row := UiItemRow.new({icon = KitchenCopy.item_icon(str(r.id)), title = str(r.title), state = str(r.state),
 		effect = str(r.effect), quantity = str(r.quantity)})

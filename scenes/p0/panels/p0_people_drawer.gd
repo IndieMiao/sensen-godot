@@ -201,7 +201,7 @@ func _row(r: Dictionary) -> HBoxContainer:
 	dot.name = "Speaking"
 	dot.custom_minimum_size = Vector2(DOT, DOT)
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, DOT * 0.5))
+	dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), DOT * 0.5))
 	dot.modulate.a = 1.0 if bool(r.get("speaking", false)) and not muted and not blocked else 0.0
 	row.add_child(dot)
 	var name_l := UiKit.label(str(r.get("name", "")), UiTokens.STYLE_ROW_TITLE_XB15)
@@ -245,7 +245,7 @@ func _self_row(r: Dictionary) -> HBoxContainer:
 	dot.name = "Speaking"
 	dot.custom_minimum_size = Vector2(DOT, DOT)
 	dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, DOT * 0.5))
+	dot.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), DOT * 0.5))
 	dot.modulate.a = 1.0 if bool(r.get("speaking", false)) else 0.0
 	row.add_child(dot)
 	var name_l := UiKit.label(str(r.get("name", "")), UiTokens.STYLE_ROW_TITLE_XB15)

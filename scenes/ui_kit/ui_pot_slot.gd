@@ -116,7 +116,7 @@ func _refresh() -> void:
 	var filled := state == State.FILLED
 	var box: UiStyleBox
 	match state:
-		State.FILLED: box = UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, SIZE * 0.5, UiTokens.COLOR_AMBER if saved else UiTokens.COLOR_PRIMARY,
+		State.FILLED: box = UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, SIZE * 0.5, UiTokens.COLOR_AMBER if saved else UiPalette.primary(),
 			_SAVED_STROKE if saved else _STROKE)
 		State.EMPTY:
 			box = UiStyleBox.make(Color.TRANSPARENT, SIZE * 0.5, UiTokens.COLOR_BORDER, _STROKE)

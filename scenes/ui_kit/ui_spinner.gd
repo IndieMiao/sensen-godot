@@ -25,4 +25,4 @@ func _draw() -> void:
 	var c := size * 0.5
 	var r := minf(size.x, size.y) * 0.5 - _STROKE * 0.5
 	draw_arc(c, r, 0.0, TAU, 48, UiTokens.COLOR_DISABLED, _STROKE, true)
-	draw_arc(c, r, angle, angle + _ARC, 16, UiTokens.COLOR_PRIMARY, _STROKE, true)
+	draw_arc(c, r, angle, angle + _ARC, 16, UiPalette.primary(), _STROKE, true)

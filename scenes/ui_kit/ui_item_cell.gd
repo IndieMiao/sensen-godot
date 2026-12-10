@@ -693,7 +693,7 @@ func _cell_box(s: State, radius: float) -> UiStyleBox:
 		lifted.shadow_offset = Vector2(0.0, UiTokens.SIZE_LIFT_SHADOW_OFFSET_Y)
 		return lifted
 	if s == State.SELECTED:
-		return UiStyleBox.make(UiTokens.COLOR_SURFACE, radius, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_SELECTED_CELL)
+		return UiStyleBox.make(UiTokens.COLOR_SURFACE, radius, UiPalette.primary(), UiTokens.STROKE_SELECTED_CELL)
 	if s == State.EMPTY:
 		var bg := UiTokens.COLOR_SURFACE
 		if density == Density.INVENTORY: bg = UiKit.alpha(UiTokens.COLOR_SURFACE, UiTokens.OPACITY_EMPTY_CELL)
