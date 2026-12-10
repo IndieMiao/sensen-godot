@@ -1,5 +1,5 @@
 {
- "source": "tools/audio/play_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+ "source": "tools/audio/farm_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
  "sounds": {
   "sfx_ui_tap": {
    "path": "res://assets/audio/ui/sfx_ui_tap.wav",

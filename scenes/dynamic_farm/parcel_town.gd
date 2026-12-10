@@ -694,7 +694,7 @@ func show_level_card(level: int, rows: Array, sheet = null) -> void:
 		glow.size = Vector2(side, side)
 		glow.position = m.position + Vector2(m.size.x * 0.5, 0) - glow.size * 0.5
 		UiMotion.tween(glow, UiTokens.MOTION_EASING_LINEAR).tween_property(glow, ^"modulate:a", 1.0, UiKit.secs(UiTokens.MOTION_DURATION_FAST_MS))
-	Sfx.play(Sfx.LEVEL_UP)   # C-691 (SEN-C-690 R3): with the card's 0.6 → 1, the farm's only level-up sound
+	FarmSfx.play(FarmSfx.LEVEL_UP)   # C-691 (SEN-C-690 R3): with the card's 0.6 → 1, the farm's only level-up sound
 	m.play_level_in(scrim)
 
 ## Where the level-up card stands on a `screen`-sized layer: centred across, its middle at `size/levelCard/centreY` of

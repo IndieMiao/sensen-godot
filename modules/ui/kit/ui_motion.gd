@@ -66,7 +66,7 @@ static func tween(node: Node, easing: Array) -> Tween:
 ## heard with Reduce motion too.
 static func press(c: Control, down: bool) -> void:
 	if c == null or not c.is_inside_tree(): return
-	if down: Sfx.play(Sfx.TAP)
+	if down: FarmSfx.play(FarmSfx.TAP)
 	_kill(c, &"_ui_press")
 	c.pivot_offset = c.size * 0.5
 	if reduced:
@@ -214,7 +214,7 @@ static func flash(l: Control, color: Color) -> void:
 ## no shake (the caller still flashes what is missing). C-691: with the error sound (SEN-C-690 U3), reduced or not.
 static func shake(c: Control) -> void:
 	if c == null or not c.is_inside_tree(): return
-	Sfx.play(Sfx.ERROR)
+	FarmSfx.play(FarmSfx.ERROR)
 	if reduced: return
 	var home: float = c.get_meta(&"_ui_shake_home") if c.has_meta(&"_ui_shake_home") else c.position.x
 	_kill(c, &"_ui_shake")

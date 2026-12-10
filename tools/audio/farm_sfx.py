@@ -4,13 +4,13 @@ synthesised the way tools/audio/gather_sfx.py makes the gathering set (its helpe
 filtered noise and simple envelopes, fixed seeds, no recorded or third-party material. The same script always writes
 the same bytes.
 
-    python3 -I tools/audio/play_sfx.py              # assets/audio/{ui,farm,reward}/*.wav, assets/farm/data/play_sfx.json
-    python3 -I tools/audio/play_sfx.py --check      # regenerates into a temporary folder, compares with the repository
-    python3 -I tools/audio/play_sfx.py --audition D # also writes the level-up's audition versions (not shipped) to D
+    python3 -I tools/audio/farm_sfx.py              # assets/audio/{ui,farm,reward}/*.wav, assets/farm/data/farm_sfx.json
+    python3 -I tools/audio/farm_sfx.py --check      # regenerates into a temporary folder, compares with the repository
+    python3 -I tools/audio/farm_sfx.py --audition D # also writes the level-up's audition versions (not shipped) to D
 
 Mono, 16-bit, 22 050 Hz like the gathering WAVs; every file peaks at -1 dBFS. Loudness is set in the game: the list
 gives each sound a level relative to `chop_hit` as it plays now (-6 dB), measured here as the loudest 50 ms of
-K-weighted RMS (SEN-C-690 §1.2: short-time loudness as LUFS weighs it, not peak), and play_sfx.json carries the
+K-weighted RMS (SEN-C-690 §1.2: short-time loudness as LUFS weighs it, not peak), and farm_sfx.json carries the
 volume_db that puts each sound there, with its pitch jitter (§1.3: ±2 % interface, ±6 % repeated work, none for the melodic ones).
 """
 import json
@@ -226,7 +226,7 @@ def loudness_db(x: list) -> float:
 
 
 def build(out_root: str) -> dict:
-    """Writes every WAV under out_root/assets/audio/... and returns play_sfx.json's content."""
+    """Writes every WAV under out_root/assets/audio/... and returns farm_sfx.json's content."""
     ref = loudness_db(read(REFERENCE))
     table = {}
     for i, (name, (folder, make, level, jitter)) in enumerate(SOUNDS.items()):
@@ -239,12 +239,12 @@ def build(out_root: str) -> dict:
                        "pitch_jitter": jitter}
     for name, (path, volume, jitter) in KEPT.items():
         table[name] = {"path": path, "volume_db": volume, "pitch_jitter": jitter}
-    return {"source": "tools/audio/play_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+    return {"source": "tools/audio/farm_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
             "sounds": table}
 
 
 def write_table(out_root: str, table: dict) -> str:
-    path = os.path.join(out_root, "assets", "farm", "data", "play_sfx.json")
+    path = os.path.join(out_root, "assets", "farm", "data", "farm_sfx.json")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(table, f, indent=1, ensure_ascii=False)
@@ -258,7 +258,7 @@ def check() -> int:
         write_table(tmp, build(tmp))
         bad = []
         files = [os.path.join("assets", "audio", f, n + ".wav") for n, (f, *_rest) in SOUNDS.items()]
-        files.append(os.path.join("assets", "farm", "data", "play_sfx.json"))
+        files.append(os.path.join("assets", "farm", "data", "farm_sfx.json"))
         for rel in files:
             with open(os.path.join(tmp, rel), "rb") as a:
                 made = a.read()
@@ -269,7 +269,7 @@ def check() -> int:
                 kept = None
             print(("same     " if made == kept else "DIFFERS  ") + rel)
             if made != kept: bad.append(rel)
-    print("play_sfx check: %d files, %d differ" % (len(files), len(bad)))
+    print("farm_sfx check: %d files, %d differ" % (len(files), len(bad)))
     return 1 if bad else 0
 
 
