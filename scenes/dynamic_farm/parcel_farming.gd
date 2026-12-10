@@ -1089,6 +1089,12 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 	var energy_before := energy_value()
 	_held_bag = farm.get("bag", {}).duplicate()
 	_held_energy = energy_before
+	# C-663 (vivo S10, a first run): the finishing hit's frame already has the clip, the burst and the haptic (the
+	# phone's first vibration, 26 ms); with the local store's reply (15–18 ms) and the redraw it brings (about 45 ms,
+	# half of it the yard layer built again for a cleared obstacle) in it too it stood 100–210 ms. The command goes out
+	# a frame later; nothing of the reply shows before `shown_at` anyway.
+	await get_tree().process_frame
+	if not is_inside_tree(): return {"ok": false, "code": "CANCELLED"}
 	var result := await send(command, 0.0, false)
 	if not is_inside_tree(): return result
 	if Time.get_ticks_msec() < shown_at:
