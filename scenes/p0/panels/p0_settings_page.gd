@@ -85,8 +85,10 @@ const PAPER_KEY_H := 44.0      # Sign out, and Delete account's touch height
 ## The design's row line and › (C-85 README §2.8; the profile's › is the same #B3B0A6).
 const PAPER_DIVIDER := Color("EFEDE6")
 const PAPER_CHEVRON := Color("B3B0A6")
-## Privacy rows' icons (the design's Privacy group has one on each row).
+## Privacy rows' icons (the design's Privacy group has one on each row), and General's `Reduce motion` (C-678: the
+## design's wind lines).
 const PAPER_ICONS := {
+	"ReduceMotion": preload("res://assets/ui/icons/lucide/wind.svg"),
 	"FarmVisits": preload("res://assets/ui/icons/lucide/footprints.svg"),
 	"BlockedPlayers": preload("res://assets/ui/icons/lucide/users-round.svg"),
 	"VoiceChat": preload("res://assets/ui/icons/lucide/mic.svg"),
@@ -157,8 +159,8 @@ func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bo
 ## accounts), and a `version` of "" leaves out the Version row (its package's version could not be read). C-392:
 ## `privacy_rows` (its own rows, e.g. the `Farm visits` switch) go first in the Privacy group, before Blocked players.
 ## C-677: `paper` draws the page in the v3 look (see the head). `general_rows`: a `General` group of the caller's rows
-## between Account and Privacy, where C-85 ③ puts `Reduce motion` (wired by C-678) and where a volume row could go
-## (C-675); none given (now), no General group. P0 has a `General` group of its own for Language and keeps it.
+## between Account and Privacy, where C-85 ③ puts `Reduce motion` (the dynamic farm's, C-678) and where a volume row
+## could go (C-675); none given, no General group. P0 has a `General` group of its own for Language and keeps it.
 const ACCOUNT_ROW := {"apple": "Signed in with Apple", "google": "Signed in with Google", "email": "Signed in with email",
 	"code": "Signed in with a test code"}
 const _END_GAP := 8     # Legal → Sign out: 24 with the column's two 8s
@@ -367,7 +369,7 @@ static func return_main_link(action: Callable) -> UiDismissButton:
 	button.add_theme_font_override(&"font", UiKit.font(&"bold"))
 	button.add_theme_font_size_override(&"font_size", UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_CAPTION_B12))
 	for state in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color", &"font_hover_pressed_color"]:
-		button.add_theme_color_override(state, UiTokens.COLOR_PRIMARY)
+		button.add_theme_color_override(state, UiPalette.primary())
 	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled", &"hover_pressed"]:
 		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	button.pressed.connect(action)

@@ -40,7 +40,7 @@ func _init(kind_ := Kind.PLAYER) -> void:
 	_track.add_theme_stylebox_override(&"panel", UiStyleBox.make(track_ink, bar_size.y * 0.5))
 	_fill = Panel.new()
 	_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fill_box = UiStyleBox.make(UiTokens.COLOR_PRIMARY if kind == Kind.PLAYER else UiTokens.COLOR_DANGER, bar_size.y * 0.5)
+	_fill_box = UiStyleBox.make(UiPalette.primary() if kind == Kind.PLAYER else UiTokens.COLOR_DANGER, bar_size.y * 0.5)
 	_fill.add_theme_stylebox_override(&"panel", _fill_box)
 	_track.add_child(_fill)
 	_percent = UiKit.label("100%", UiTokens.STYLE_C12_XB if kind == Kind.PLAYER else UiTokens.STYLE_C12_B, UiTokens.COLOR_TEXT)
@@ -96,7 +96,7 @@ func _refresh() -> void:
 	_percent.text = "%d%%" % int(floor(_fraction * 100.0 + 1e-6))
 	var red := low()
 	if kind == Kind.PLAYER:
-		_fill_box.bg_color = UiTokens.COLOR_DANGER if red else UiTokens.COLOR_PRIMARY
+		_fill_box.bg_color = UiTokens.COLOR_DANGER if red else UiPalette.primary()
 		_percent.add_theme_color_override(&"font_color", UiTokens.COLOR_DANGER if red else UiTokens.COLOR_TEXT)
 	_layout_fill()
 

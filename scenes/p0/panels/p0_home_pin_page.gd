@@ -641,7 +641,7 @@ class Pin extends Control:
 		var up := LIFT * _lift_t
 		if can:   # the glow, 40 × 16 under the tip
 			draw_set_transform(Vector2(30, 68), 0.0, Vector2(1.0, 0.4))
-			draw_circle(Vector2.ZERO, 20.0, Color(UiTokens.COLOR_PRIMARY, 0.3))
+			draw_circle(Vector2.ZERO, 20.0, Color(UiPalette.primary(), 0.3))
 			draw_set_transform(Vector2.ZERO)
 		var s := lerpf(1.0, 0.7, _lift_t)
 		draw_set_transform(Vector2(30, 68), 0.0, Vector2(4.0 * s, 2.0 * s))

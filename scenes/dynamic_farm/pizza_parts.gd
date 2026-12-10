@@ -77,7 +77,7 @@ class Tool extends Control:
 		var w := _label.size.x + _cost_w()
 		var pill := Rect2(Vector2((size.x - w) * 0.5, size.y - PILL_H), Vector2(w, PILL_H))
 		var on := (selected or recommended) and not disabled
-		draw_style_box(UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY if on else UiTokens.COLOR_GLASS_FILL_STRONG, PILL_H * 0.5), pill)
+		draw_style_box(UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_GLASS_FILL_STRONG, PILL_H * 0.5), pill)
 		if cost > 0:
 			var chip := Rect2(Vector2(pill.end.x - _cost_w() - 2, pill.position.y + 6), Vector2(_cost_w() - 6, PILL_H - 12))
 			draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL_STRONG, chip.size.y * 0.5), chip)
@@ -295,7 +295,7 @@ class Steps extends Control:
 		for i in count:
 			var c := Vector2(10 + i * 14 + 3, 8)
 			if i < current: draw_circle(c, 3.0, Color.WHITE)
-			elif i == current: draw_circle(c, 4.0, UiTokens.COLOR_ACTION_PRIMARY)
+			elif i == current: draw_circle(c, 4.0, UiPalette.primary())
 			else: draw_arc(c, 2.5, 0, TAU, 16, Color(1, 1, 1, 0.6), 1.5, true)
 
 ## A bubble over the customer (world/bubble) while the server settles: the waiting `…` with its dots taking turns (C-W1),
@@ -377,7 +377,7 @@ class Heat extends Control:
 		var hi: float = at.call(target * (1.0 + width))
 		var past: float = at.call(target * 1.25)
 		draw_rect(Rect2(inner.position, Vector2(lo - inner.position.x, inner.size.y)), Color("EAD9B0"))
-		draw_rect(Rect2(Vector2(lo, inner.position.y), Vector2(hi - lo, inner.size.y)), UiTokens.COLOR_ACTION_PRIMARY)
+		draw_rect(Rect2(Vector2(lo, inner.position.y), Vector2(hi - lo, inner.size.y)), UiPalette.primary())
 		draw_rect(Rect2(Vector2(hi, inner.position.y), Vector2(past - hi, inner.size.y)), UiTokens.COLOR_HEAT_PAST)
 		draw_rect(Rect2(Vector2(past, inner.position.y), Vector2(inner.end.x - past, inner.size.y)), UiTokens.COLOR_HEAT_BURNT)
 		var px: float = at.call(level)
@@ -406,7 +406,7 @@ class Mood extends Control:
 		if left >= 0.0:
 			ci.draw_arc(c, r - 1.2, 0, TAU, 40, UiTokens.COLOR_SURFACE_SUNKEN, 2.4, true)
 			if left > 0.0:
-				var ink := UiTokens.COLOR_ACTION_PRIMARY if m == "happy" else Color("E3B341") if m == "calm" else UiTokens.COLOR_HEAT_PAST
+				var ink := UiPalette.primary() if m == "happy" else Color("E3B341") if m == "calm" else UiTokens.COLOR_HEAT_PAST
 				ci.draw_arc(c, r - 1.2, -PI * 0.5, -PI * 0.5 + TAU * clampf(left, 0.0, 1.0), 40, ink, 2.4, true)
 		ci.draw_circle(c, inner, COLORS.get(m, COLORS.happy))
 		var ink := Color("5A3A22")
@@ -569,7 +569,7 @@ class DragArrow extends Control:
 		custom_minimum_size = Vector2(28, 24)
 		size = Vector2(28, 56)
 	func _draw() -> void:
-		var ink := UiTokens.COLOR_ACTION_PRIMARY
+		var ink := UiPalette.primary()
 		var foot := Vector2(size.x * 0.5, size.y)
 		var tip := Vector2(size.x * 0.5, 0.0)
 		var head := PackedVector2Array([tip, tip + Vector2(size.x * 0.5, 14.0), tip + Vector2(-size.x * 0.5, 14.0)])

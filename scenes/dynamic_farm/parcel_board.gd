@@ -21,8 +21,9 @@ extends UiDrawer
 ## new request fading in from y+16 (260); `Requests today` rolls. A tap on a grey key shakes it and flashes its short need.
 ## C-211 (C-185 §3.6 补位, C-186#82): when the list is drawn again (a delivery, a drop, a refill) the rows that stay slide
 ## from where they were to their new places (`motion/duration/rowShift`, 260, standard) instead of jumping, a new fact
-## line fades in; a dropped request's row, back on the list, folds away (200) before the others close up. Reduced: the
-## list is simply redrawn.
+## line fades in; a dropped request's row, back on the list, folds away (200) before the others close up. Reduced
+## (C-678, C-84 §5): nothing slides, folds or pops — the dropped row fades out (120) where it stands, rows and fact lines
+## new to the list fade in (120) in their places, a delivered row gives way at once to its new request fading in.
 ## C-237: a fish request takes any common fish and a dish request any tier-1 dish (`@common_fish`, `@dish_tier_1`): its
 ## need tile counts every match in the bag, its pay is what delivering now would hand in, each at its own price (short of
 ## the count, the cheapest for the rest).
@@ -263,9 +264,9 @@ func back_to_list() -> void:
 
 ## C-185 §3.6 (C-211): back on the list after a drop, the dropped request's row stands where it was, folds away (200,
 ## exit, as the Done row) and the list closes up (the rows under it slide up). `d` is its card data with its `slot`.
-## Async (it waits for the fold); nothing else waits on it.
+## Async (it waits for the fold); nothing else waits on it. Reduced: it fades out (120) and the list closes up at once.
 func fold_dropped(d: Dictionary) -> void:
-	if UiMotion.reduced or not is_inside_tree() or page != "list" or int(d.get("slot", -1)) < 0: return
+	if not is_inside_tree() or page != "list" or int(d.get("slot", -1)) < 0: return
 	var slots: Array = farm.get("board", {}).get("slots", [])
 	var before := 0
 	for j in mini(int(d.slot), slots.size()):
@@ -278,12 +279,14 @@ func fold_dropped(d: Dictionary) -> void:
 	var at := _fact_values.size() + before
 	page_box.add_child(row)
 	page_box.move_child(row, mini(at, page_box.get_child_count() - 1))
+	var ms := UiTokens.MOTION_DURATION_FAST_MS if UiMotion.reduced else UiTokens.MOTION_DURATION_BASE_MS
 	var fold := UiMotion.tween(row, UiTokens.MOTION_EASING_EXIT)
-	fold.tween_callback(func(): row.pivot_offset = Vector2(row.size.x * 0.5, 0.0))
-	fold.tween_property(row, ^"scale:y", 0.0, UiKit.secs(UiTokens.MOTION_DURATION_BASE_MS))
-	fold.parallel().tween_property(row, ^"modulate:a", 0.0, UiKit.secs(UiTokens.MOTION_DURATION_BASE_MS))
+	if not UiMotion.reduced:
+		fold.tween_callback(func(): row.pivot_offset = Vector2(row.size.x * 0.5, 0.0))
+		fold.tween_property(row, ^"scale:y", 0.0, UiKit.secs(ms))
+	fold.parallel().tween_property(row, ^"modulate:a", 0.0, UiKit.secs(ms))
 	# Nothing is held: a redraw meanwhile (a read, a turned page) simply takes the row away with the rest.
-	await _wait(UiTokens.MOTION_DURATION_BASE_MS)
+	await _wait(ms)
 	if not is_instance_valid(row) or row.is_queued_for_deletion() or row.get_parent() != page_box: return
 	var places := _row_places()
 	page_box.remove_child(row)
@@ -407,10 +410,14 @@ func _row_places() -> Dictionary:
 	return out
 
 ## After a redraw of the list: the rows it had before slide from their old places, a new fact line fades in.
+## Reduced: the rows it had stay put; a new row or fact line fades in (120).
 func _shift_from(places: Dictionary) -> void:
 	for c in page_box.get_children():
 		var row := c as Control
 		if row == null: continue
+		if UiMotion.reduced:
+			if not places.has(row.name) and (str(row.name).begins_with("Row_") or str(row.name).begins_with("Fact_")): UiMotion.fade(row)
+			continue
 		if places.has(row.name): _move_row.call_deferred(row, float(places[row.name]))
 		elif str(row.name).begins_with("Row_"):
 			row.modulate.a = 0.0
@@ -476,7 +483,7 @@ func _draw_page(force: bool) -> void:
 				for i in m.facts.size(): _fact_values[i].text = str(m.facts[i][1])
 				return
 			# Only a list that changed moves (a redraw of the same rows, a read that changed nothing, stays still).
-			var places := _row_places() if _list_drawn and key != _key and not UiMotion.reduced and is_inside_tree() else {}
+			var places := _row_places() if _list_drawn and key != _key and is_inside_tree() else {}
 			_clear()
 			_key = key   # after _clear (which forgets it): the next tick's same list only updates its numbers
 			_list(m)

@@ -115,7 +115,7 @@ func _attach_list() -> Control:
 			var sb := StyleBoxFlat.new()
 			sb.set_corner_radius_all(6)
 			sb.anti_aliasing = true
-			if on: sb.bg_color = UiTokens.COLOR_ACTION_PRIMARY
+			if on: sb.bg_color = UiPalette.primary()
 			else:
 				sb.bg_color = UiTokens.COLOR_SURFACE_RAISED
 				sb.border_color = UiTokens.COLOR_BORDER
@@ -188,8 +188,8 @@ func _row(id: String, text: String) -> PanelContainer:
 	dot.draw.connect(func():
 		var c := dot.size * 0.5
 		var on := reason == id
-		dot.draw_arc(c, 9.0, 0.0, TAU, 32, UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_BORDER, 2.0, true)
-		if on: dot.draw_circle(c, 5.0, UiTokens.COLOR_PRIMARY))
+		dot.draw_arc(c, 9.0, 0.0, TAU, 32, UiPalette.primary() if on else UiTokens.COLOR_BORDER, 2.0, true)
+		if on: dot.draw_circle(c, 5.0, UiPalette.primary()))
 	line.add_child(dot)
 	var l := UiKit.label(text, UiTokens.STYLE_BODY_B14)
 	l.name = "Text"

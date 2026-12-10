@@ -32,6 +32,7 @@ const PARCEL := "p-3512001"
 var checks := 0
 var failures := 0
 
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -52,6 +53,7 @@ func _run() -> void:
 	await _sheet_rows()
 	await _buy()
 	await _refusals()
+	await _short_screen_toasts()
 	await _chinese()
 	_farm_draws_it()
 	_clean()
@@ -278,16 +280,52 @@ func _buy() -> void:
 	town.close()
 	await process_frame
 
-## SEN-C-684 (SEN-C-682 §1, Q and R frames): no decision area, so the toast's top is 8 under the panel's foot (or, with no
-## room left there, the toast whole on the screen), off the keys.
-func _toast_under(town: Node, sheet: Node) -> void:
+## SEN-C-684 (SEN-C-682 §1, Q and R frames): no decision area, so the toast's top is 8 under the panel's foot. SEN-C-688:
+## where it does not fit whole there (SPACE_S4 over the screen's bottom), its bottom 8 above the header band if the screen
+## has the room over it, else over the band, centred on it — never on ✕'s hit area, the body or any key. Returns where it
+## went: `under`, `above` or `over`.
+func _toast_under(town: Node, sheet: Node) -> String:
 	var t: Rect2 = town.toast._panel.get_global_rect()
-	var bottom := root.get_visible_rect().size.y - UiTokens.SPACE_S4
-	var under: bool = absf(t.position.y - (sheet.foot() + sheet.TOAST_GAP)) <= 0.5
-	var lifted: bool = absf(t.end.y - bottom) <= 0.5 and sheet.foot() + sheet.TOAST_GAP + t.size.y > bottom
-	_check((under or lifted) and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH)
-		and sheet.keys.values().all(func(k: Control): return not k.get_global_rect().intersects(t) or lifted),
-		"the toast under the panel's foot, off its keys (%s, foot %.0f)" % [t, sheet.foot()])
+	var screen := root.get_visible_rect().size
+	var band: Rect2 = sheet.band()
+	var body: float = sheet.body.get_global_rect().position.y
+	var place := "under"
+	if sheet.foot() + sheet.TOAST_GAP + t.size.y > screen.y - UiTokens.SPACE_S4:
+		place = "above" if band.position.y - UiTokens.SPACE_S4 - t.size.y >= sheet.safe_top() else "over"
+	var at := {
+		"under": absf(t.position.y - (sheet.foot() + sheet.TOAST_GAP)) <= 0.5,
+		"above": absf(t.end.y - (band.position.y - UiTokens.SPACE_S4)) <= 0.5,
+		"over": t.get_center().distance_to(band.get_center()) <= 0.5 and t.end.y <= body + 0.5,
+	}
+	_check(at[place] and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH) and not t.intersects(sheet.close_rect())
+		and t.position.y >= 0.0 and t.end.y <= screen.y and sheet.keys.values().all(func(k: Control): return not k.get_global_rect().intersects(t)),
+		"the toast %s the panel, off ✕ and its keys (%s; foot %.0f, band %s, body from %.0f)" % [place, t, sheet.foot(), band, body])
+	return place
+
+## SEN-C-688: the toast stays with the panel as the screen gets shorter. Opened on 360 × 800 with three rows, the toast 8
+## under the foot; the screen cut to 640 (the project's least logical height: a window cut further only widens the view),
+## the top kept and the foot at the screen's foot, the toast 8 above the band — each off ✕ and every key. (Over the band:
+## test_parcel_town's counter, whose three bag rows reach the 640 screen's top.)
+func _short_screen_toasts() -> void:
+	_clean()
+	var was := root.size
+	root.size = Vector2i(360, 800)
+	var store := _store(_farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep"])], {"crop_carrot": 12, "crop_corn": 10, "wild_herb": 6}, 900))
+	var town := await _open_sheet(store)
+	var sheet: Node = town.animals_sheet
+	await create_timer(0.5).timeout   # M-04, its top kept
+	sheet.keys.coop.activated.emit()
+	for i in 3: await process_frame
+	_check(town.toast.current_text() == "Chicken added", "bought: Chicken added")
+	var places := []
+	for h in [800, 640]:
+		root.size = Vector2i(360, h)
+		for i in 4: await process_frame
+		places.append(_toast_under(town, sheet))
+	_check(places == ["under", "above"], "800 high: under the foot; cut to 640: above the band (%s)" % [places])
+	town.close()
+	await process_frame
+	root.size = was
 
 func _refusals() -> void:
 	# The save changed under the sheet (coins spent elsewhere): no toast, the row's grey key says why.

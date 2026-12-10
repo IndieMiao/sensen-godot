@@ -73,7 +73,7 @@ func set_glass() -> void:
 	_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_dot.custom_minimum_size = Vector2.ONE * UiTokens.SIZE_GUIDE_DOT
 	_dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_dot.draw.connect(func(): _dot.draw_circle(_dot.size * 0.5, UiTokens.SIZE_GUIDE_DOT * 0.5, UiTokens.COLOR_ACTION_PRIMARY, true, -1.0, true))
+	_dot.draw.connect(func(): _dot.draw_circle(_dot.size * 0.5, UiTokens.SIZE_GUIDE_DOT * 0.5, UiPalette.primary(), true, -1.0, true))
 	_icon.get_parent().add_child(_dot)
 	_icon.get_parent().move_child(_dot, 0)
 	_text.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT_ON_DARK)

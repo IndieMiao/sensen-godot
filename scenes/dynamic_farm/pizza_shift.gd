@@ -1187,7 +1187,7 @@ func _asked() -> bool:
 
 ## The customer's words right under their face (SEN-C-694, the owner's SEN-C-693: the foot of the screen was too low on a
 ## portrait phone), the tail up to their head; with a sheet open, above the sheet. `said`: their lines, one at a time
-## (SEN-C-637); each line keeps the card's foot where it was.
+## (SEN-C-637); each line keeps the card's top where it was.
 func _open_talk(said: Array, keys: Array) -> void:
 	_drop_talk()
 	talk = Cards.TalkCard.new(Talk.name_of(order), said, size.x - 24.0, keys)

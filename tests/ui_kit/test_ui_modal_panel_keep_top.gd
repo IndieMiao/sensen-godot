@@ -1,7 +1,8 @@
 extends GdUnitTestSuite
 ## SEN-C-684 (design SEN-C-682 D-1848 §1, owner SEN-Q-1079): the modal panel's `width`, set_insets() and `keep_top` (once
 ## open, a change of height moves only the foot; the scrolling part gives way first), ToastLayer.anchor_below() (a toast
-## under a panel's foot) and UiKeeperBar.in_panel (the bar at the top of a panel's body).
+## under a panel's foot; SEN-C-688: above or over its top band when the foot leaves no room) and UiKeeperBar.in_panel (the
+## bar at the top of a panel's body).
 
 ## A 360 × 780 screen to host on (a full-rect child takes its size).
 func _screen() -> Control:
@@ -105,6 +106,48 @@ func test_anchor_below_puts_the_toast_under_a_foot_and_keeps_it_on_the_layer() -
 	# Another anchor lets it go.
 	toasts.anchor_bottom(500.0)
 	assert_float(toasts._panel.position.y + toasts._panel.size.y).is_equal_approx(500.0, 0.5)
+
+## SEN-C-688: with the panel's top band given, a toast the foot leaves no room for goes 8 above the band (under the ceiling),
+## else over the band, centred, clear of ✕'s hit area; with room under the foot it stays there.
+func test_anchor_below_without_room_under_the_foot_goes_above_the_band_or_over_it() -> void:
+	var toasts := ToastLayer.new()
+	_screen().add_child(toasts)
+	toasts.set_process(false)
+	var band := Rect2(12.0, 300.0, 336.0, 40.0)
+	var close := Rect2(299.0, 298.0, 44.0, 44.0)
+	toasts.anchor_below(600.0, ToastLayer.NARROW_WIDTH, band, close)
+	toasts.show_toast("Received Carrot Seeds ×3")
+	await _settle(2)
+	var card: Rect2 = toasts._panel.get_rect()
+	# 1. Room under the foot: 8 under it as before, at the page's left.
+	assert_float(card.position.y).is_equal_approx(600.0, 0.5)
+	assert_float(card.position.x).is_equal(float(UiTokens.SPACE_PAGE))
+	# 2. No room under it, room over the band: its bottom 8 above the band.
+	toasts.anchor_below(770.0, ToastLayer.NARROW_WIDTH, band, close)
+	card = toasts._panel.get_rect()
+	assert_float(card.end.y).is_equal_approx(300.0 - UiTokens.SPACE_S4, 0.5)
+	assert_float(card.position.x).is_equal(float(UiTokens.SPACE_PAGE))
+	# 3. Neither (the SEN-C-684#53 640 frame: the band at 41): over the band, centred on it, off ✕.
+	var high := Rect2(12.0, 41.0, 336.0, 40.0)
+	var high_close := Rect2(299.0, 39.0, 44.0, 44.0)
+	toasts.anchor_below(770.0, ToastLayer.NARROW_WIDTH, high, high_close)
+	card = toasts._panel.get_rect()
+	assert_float(card.get_center().x).is_equal_approx(high.get_center().x, 0.5)
+	assert_float(card.get_center().y).is_equal_approx(high.get_center().y, 0.5)
+	assert_bool(card.intersects(high_close)).is_false()
+	# The room over the band counts only under the ceiling (the safe area's top).
+	var band_60 := Rect2(12.0, 60.0, 336.0, 40.0)
+	toasts.anchor_below(770.0, ToastLayer.NARROW_WIDTH, band_60, Rect2(), 0.0)
+	assert_float(toasts._panel.get_rect().end.y).is_equal_approx(60.0 - UiTokens.SPACE_S4, 0.5)
+	toasts.anchor_below(770.0, ToastLayer.NARROW_WIDTH, band_60, Rect2(), 30.0)
+	assert_float(toasts._panel.get_rect().get_center().y).is_equal_approx(band_60.get_center().y, 0.5)
+	assert_float(toasts._panel.position.y).is_greater_equal(30.0)
+	# ✕ where the centred card would meet it: the card moves left of it, still on the band.
+	var wide_close := Rect2(270.0, 39.0, 44.0, 44.0)
+	toasts.anchor_below(770.0, ToastLayer.NARROW_WIDTH, high, wide_close)
+	card = toasts._panel.get_rect()
+	assert_bool(card.intersects(wide_close)).is_false()
+	assert_float(card.position.x).is_greater_equal(high.position.x)
 
 func test_keeper_bar_in_a_panel_drops_its_title_row_close_and_width() -> void:
 	var b := UiKeeperBar.new(UiKeeperBar.Role.MARKET)

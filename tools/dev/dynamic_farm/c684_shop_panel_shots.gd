@@ -2,8 +2,8 @@ extends SceneTree
 ## SEN-C-684 review pictures of Jasmine's counter and Scott's Animals / Kitchen Upgrades as the 336-wide modal panels of
 ## the SEN-C-682 design (D-1848: frames B–K for the counter, N–S for Scott's), drawn by the live code on the device stand-in
 ## save (no server, no map; the backdrop is the design's city-garden picture, not the outpost room). Each picture is
-## 1080 × 2400 (360 × 800 logical, ×3; K is 360 × 640) with a caption strip under it naming the frame, the source and the
-## commit. With no renderer (--headless) only the measurements are written. Not device evidence.
+## 1080 × 2400 (360 × 800 logical, ×3; K, T and U are 360 × 640) with a caption strip under it naming the frame, the
+## source and the commit. With no renderer (--headless) only the measurements are written. Not device evidence.
 ##   godot --path <project> --resolution 1080x2400 --script res://tools/dev/dynamic_farm/c684_shop_panel_shots.gd -- \
 ##     <empty out dir> <full commit SHA> "<source, e.g. desktop Godot 4.7.2 + xvfb>"
 ## Writes <out>/<frame>.png and <out>/measure.json (the panel's rect, hero, tag, ✕, rows and the toast, in logical px).
@@ -16,6 +16,10 @@ const SCALE := 3
 const CAPTION_H := 96
 const BAG := {"crop_carrot": 6, "crop_wheat": 10, "wood": 12, "stone": 8, "wild_herb": 3, "egg": 4, "fish_crucian": 2,
 	"seed_carrot": 3, "hoe_starter": 1}
+## SEN-C-688: three rows of sellable stacks in the counter's grid.
+const BIG_BAG := {"crop_carrot": 6, "crop_wheat": 10, "crop_potato": 4, "crop_cabbage": 3, "crop_corn": 5, "crop_pumpkin": 2,
+	"crop_pineapple": 1, "crop_sweet_potato": 3, "crop_strawberry": 4, "crop_melon": 1, "wood": 12, "wild_herb": 3, "stone": 8,
+	"egg": 4, "milk": 2, "seed_carrot": 3}
 
 var Town: GDScript
 var out := ""
@@ -130,6 +134,24 @@ func _run() -> void:
 	await _wait(0.4)
 	await _shot("K_short_640", town)
 	await _close(town)
+	# SEN-C-688: three bag rows (15 sellable stacks), nothing picked, a toast. T on 360 × 640: no room under the foot or over
+	# the band, the toast over the band. U opened on 360 × 800, the screen then cut to 640: the top kept, the toast 8 above
+	# the band.
+	_save(store, {"bag": BIG_BAG, "coins": 640})
+	town = await _counter(stage, store)
+	town.buy("seed_wheat", 1)
+	await _wait(1.0)
+	await _shot("T_short_640_toast_over_band", town)
+	await _close(town)
+	_screen(800)
+	_save(store, {"bag": BIG_BAG, "coins": 640})
+	town = await _counter(stage, store)
+	_screen(640)
+	await _wait(0.3)
+	town.buy("seed_wheat", 1)
+	await _wait(1.0)
+	await _shot("U_cut_640_toast_above_band", town)
+	await _close(town)
 	_screen(800)
 
 	# Scott: Animals (N, O, P, Q, R) and Kitchen Upgrades (S)
@@ -228,7 +250,8 @@ func _shot(frame: String, town: Control) -> void:
 	if not rendering: return
 	await RenderingServer.frame_post_draw
 	var img := view.get_texture().get_image()
-	var cap := await _caption("SEN-C-684 · %s · %s · %s" % [frame, source, sha])
+	var cap := await _caption("%s · %s · %s · %s" % ["SEN-C-688" if frame.begins_with("T_") or frame.begins_with("U_") else "SEN-C-684",
+		frame, source, sha])
 	var sheet := Image.create(img.get_width(), img.get_height() + cap.get_height(), false, Image.FORMAT_RGBA8)
 	img.convert(Image.FORMAT_RGBA8)
 	cap.convert(Image.FORMAT_RGBA8)
