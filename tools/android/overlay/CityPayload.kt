@@ -66,8 +66,31 @@ internal object CityPayload {
      */
     const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#9690C0","intensity":0.5}},""" +
         """{"id":"gensen-sun","type":"directional","properties":{"color":"#FFCC98","intensity":0.5,"direction":[260,60],"cast-shadows":true,"shadow-intensity":0.45}}]"""
-    /** The claim colours keep reading as themselves under the dusk lights: the coloured 3D buildings are this emissive. */
-    const val PARCEL_EMISSIVE = 0.6
+    /**
+     * V-2613: the lights [t] of the way from the game's own to dusk, t the 3D layers' fade-in (ParcelPayload.extrusionOpacity,
+     * in tenths): a map only just tilted is only just dusky, as its buildings are only just there.
+     */
+    fun lights(t: Double): String = LIGHT_STEPS[Math.round(t.coerceIn(0.0, 1.0) * 10).toInt()]
+    private val LIGHT_STEPS = (0..10).map { step ->
+        val k = step / 10.0
+        fun mix(a: Double, b: Double) = Math.round((a + (b - a) * k) * 10_000) / 10_000.0
+        fun color(a: String, b: String) = "#" + (1..5 step 2).joinToString("") { i ->
+            "%02X".format(Math.round(mix(a.substring(i, i + 2).toInt(16).toDouble(), b.substring(i, i + 2).toInt(16).toDouble())).toInt())
+        }
+        when (step) {
+            0 -> ParcelPayload.LIGHTS
+            10 -> LIGHTS
+            else -> """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"${color("#FFFFFF", "#9690C0")}","intensity":${mix(ParcelPayload.AMBIENT_INTENSITY, 0.5)}}},""" +
+                """{"id":"gensen-sun","type":"directional","properties":{"color":"${color("#FFFFFF", "#FFCC98")}","intensity":${mix(ParcelPayload.SUN_INTENSITY, 0.5)},""" +
+                """"direction":[${mix(210.0, 260.0)},${mix(ParcelPayload.SUN_POLAR_DEG, 60.0)}],"cast-shadows":true,"shadow-intensity":${mix(0.0, 0.45)}}}]"""
+        }
+    }
+    /**
+     * The claim colours stay themselves under the dusk lights (W-2458 on V-2612's screenshots: at 0.6 the selected yellow
+     * #F3D386 came out #BD9D66 on top, close to 乙's warm stone wall): the 3D buildings and the coloured boxes over baked
+     * buildings are this emissive while the city draws, i.e. unlit, as the city's own models are.
+     */
+    const val PARCEL_EMISSIVE = 1.0
     /** A coloured parcel box over a baked building: its footprint grown this much and its top this far above the building. */
     const val STATE_INFLATE_M = 0.4
     const val STATE_TOP_MARGIN_M = 0.5

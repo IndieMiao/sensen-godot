@@ -123,4 +123,22 @@ class CityPayloadTest {
         assertEquals(7, CityPayload.SHARED_MODELS.size)
         assertEquals("gensen_city_tree_hi_0.glb", CityPayload.SHARED_MODELS["gensen-city-tree-hi-0"])
     }
+
+    /** V-2613: a map tilted a degree or two (the buildings at a tenth) is a tenth of the way to dusk, not dusk. */
+    @Test fun theDuskComesInWithTheBuildings() {
+        assertEquals(ParcelPayload.LIGHTS, CityPayload.lights(0.0))
+        assertEquals(CityPayload.LIGHTS, CityPayload.lights(1.0))
+        assertEquals(CityPayload.LIGHTS, CityPayload.lights(1.4))
+        fun props(t: Double) = JsonParser.parseString(CityPayload.lights(t)).asJsonArray.map { it.asJsonObject.getAsJsonObject("properties") }
+        val (ambient, sun) = props(0.1)
+        assertEquals("#F5F4F9", ambient.get("color").asString) // White a tenth of the way to #9690C0.
+        near(0.5, ambient.get("intensity").asDouble)
+        near(ParcelPayload.SUN_INTENSITY - (ParcelPayload.SUN_INTENSITY - 0.5) * 0.1, sun.get("intensity").asDouble, 1e-4)
+        near(0.045, sun.get("shadow-intensity").asDouble)
+        assertEquals(listOf(215.0, 42.0), sun.getAsJsonArray("direction").map { it.asDouble })
+        val half = props(0.5)
+        assertEquals("#CBC8E0", half[0].get("color").asString)
+        assertEquals("#FFE6CC", half[1].get("color").asString)
+        assertEquals(CityPayload.lights(0.3), CityPayload.lights(0.30000000000000004), "the fade-in's tenths")
+    }
 }

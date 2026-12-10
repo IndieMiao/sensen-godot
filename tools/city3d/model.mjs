@@ -3,8 +3,8 @@
 //
 //   - a chunk's buildings: walls, parapet/coping, roofs and shop windows in ONE material on one texture atlas
 //     (window bands with the wall colour baked in, flat colours as palette patches), walls cut into slices of at
-//     most 4 storeys so V stays inside a band; the emissive atlas (lit windows, lit shops, the faint coping rim) at
-//     half resolution;
+//     most 4 storeys so V stays inside a band; the emissive atlas (the faint coping rim, palette.mjs GLOW) at half
+//     resolution;
 //   - the chunk's roof gear in its own GLB (drawn from zoom 18 by the client);
 //   - three tree variants, full and low detail, and the street lamp, shared by every chunk and drawn instanced on
 //     points by the client.
@@ -56,31 +56,29 @@ const PATCH_OF = new Map(PALETTE.map(([k], i) => [k, i]));
 function atlases() {
   const base = new Uint8Array(AW * AH * 4), glow = new Uint8Array((AW / 2) * (AH / 2) * 4);
   const glowFull = new Float32Array(AW * AH * 3);
-  const [frame, lit, dark, litGlow] = [rgb(TRIM), rgb(WINDOW_LIT), rgb(WINDOW_DARK), rgb(GLOW.window)];
+  const [frame, lit, dark] = [rgb(TRIM), rgb(WINDOW_LIT), rgb(WINDOW_DARK)];
   for (const [k, band] of BANDS.entries()) {
     const style = STYLES[band.style], wall = rgb(ALL_WALLS[band.wall]);
     const rand = rng(`${style.id}${band.lit}${k}`);
     const on = Array.from({ length: BAYS * STOREYS * style.win.length }, () => rand() < band.lit);
     for (let y = 0; y < BAND; y++) for (let x = 0; x < AW; x++) {
-      const acc = [0, 0, 0], gacc = [0, 0, 0];
+      const acc = [0, 0, 0];
       for (let sy = 0; sy < 4; sy++) for (let sx = 0; sx < 4; sx++) {
         const px = x + (sx + 0.5) / 4, py = y + (sy + 0.5) / 4;
         const [cx, cy] = [(px % CELL) / CELL, (py % CELL) / CELL];
-        let c = wall, g = [0, 0, 0];
+        let c = wall;
         for (const [w, [x0, x1, y0, y1]] of style.win.entries()) {
           if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
           const edge = cx < x0 + 0.05 || cx > x1 - 0.05 || cy < y0 + 0.05 || cy > y1 - 0.05;
           const bay = Math.floor(py / CELL) * BAYS + Math.floor(px / CELL);
           if (edge) c = frame;
-          else if (on[bay * style.win.length + w]) { c = lit; g = litGlow; }
+          else if (on[bay * style.win.length + w]) c = lit;
           else c = dark;
           break;
         }
-        for (let i = 0; i < 3; i++) { acc[i] += c[i]; gacc[i] += g[i]; }
+        for (let i = 0; i < 3; i++) acc[i] += c[i];
       }
-      const i = ((k * BAND + y) * AW + x) * 4;
-      base.set([...acc.map((v) => Math.round(v / 16)), 255], i);
-      glowFull.set(gacc.map((v) => v / 16), ((k * BAND + y) * AW + x) * 3);
+      base.set([...acc.map((v) => Math.round(v / 16)), 255], ((k * BAND + y) * AW + x) * 4);
     }
   }
   for (const [n, [key, hex]] of PALETTE.entries()) {

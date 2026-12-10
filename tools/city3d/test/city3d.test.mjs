@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, inflateSync } from 'node:zlib';
 import { bucket, buildAll, CHUNK_M, chunkContent, chunkKey, chunkPath, contentHash, pack, projector, readChunk, unpack, update } from '../city.mjs';
-import { ALL_WALLS, bandOf, BANDS, roofOf, sharedModels, tier } from '../model.mjs';
-import { ROOFS, WALLS } from '../palette.mjs';
+import { ALL_WALLS, atlas, bandOf, BANDS, roofOf, sharedModels, tier } from '../model.mjs';
+import { ROOFS, WALLS, WINDOW_LIT } from '../palette.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'city3d-test-'));
 after(() => rmSync(work, { recursive: true, force: true }));
@@ -38,6 +38,16 @@ test('palette 乙: walls by storeys and footprint, every wall in the atlas, roof
   for (let k = 0; k < 4000; k++) counts[roofOf(`r${k}`)]++;
   ROOFS.forEach(([, share], i) => assert.ok(Math.abs(counts[i] / 4000 - share) < 0.05, `roof ${i} share ${counts[i] / 4000}`));
   assert.ok(BANDS.every((x) => x.lit >= 0.35 && x.lit <= 0.45), 'lit windows 35-45%');
+  // W-2458: the models are drawn unlit, so a lit window is its base colour; a glow over it washed it out to #FFFFC0.
+  const rows = (png) => {
+    const w = png.readUInt32BE(16), h = png.readUInt32BE(20), raw = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    return Array.from({ length: h }, (_, y) => raw.subarray(y * (w * 4 + 1) + 1, (y + 1) * (w * 4 + 1)));
+  };
+  const lit = WINDOW_LIT.slice(1).match(/../g).map((v) => parseInt(v, 16));
+  const { base, emissive } = atlas();
+  const bands = 12 * 64;
+  assert.ok(rows(base).slice(0, bands).some((r) => r.some((_, i) => i % 4 === 0 && lit.every((v, c) => r[i + c] === v))), 'lit windows in the base atlas');
+  assert.ok(rows(emissive).slice(0, bands / 2).every((r) => r.every((v, i) => i % 4 === 3 || v === 0)), 'no glow over the window bands');
 });
 
 test('a parcel goes to one chunk, by the mean of its buildings', () => {

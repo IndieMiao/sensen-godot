@@ -412,7 +412,7 @@ internal class ParcelMapController(
         val style = map.style ?: return
         if (!style.styleLayerExists(BUILDING_3D)) { setLights(style, false); return }
         val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
-        if (next == extrusionOpacity) return
+        if (next == extrusionOpacity) { if (next > 0.0) setLights(style, true); return } // C-716: the city in or out of zoom.
         val shown = next > 0.0
         val models = style.styleLayerExists(MINIATURES)
         if (shown != (extrusionOpacity > 0.0)) {
@@ -451,7 +451,8 @@ internal class ParcelMapController(
     }
     /** V-1129: flat again, the style's own lights come back ("[]" left ours on); LIGHTS also light the 2D map as unlit. */
     private fun setLights(style: Style, on: Boolean) {
-        val lights = if (on && city.active) CityPayload.LIGHTS else ParcelPayload.LIGHTS // C-716: dusk while the city draws.
+        // C-716: dusk while the city draws, as far as the buildings have faded in (V-2613).
+        val lights = if (on && city.drawing) CityPayload.lights(extrusionOpacity) else ParcelPayload.LIGHTS
         if (on == lightsOn && (!on || lights == lightsJson)) return
         if (on && styleLights == null) styleLights = ParcelPayload.restoreLights(style.getStyleLights().map { info ->
             val names = ParcelPayload.LIGHT_PROPERTIES[info.type].orEmpty()

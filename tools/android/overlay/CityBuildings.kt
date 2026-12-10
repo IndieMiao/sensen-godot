@@ -49,11 +49,15 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     private var minZoom = CityPayload.MIN_ZOOM // The parcel layers' own when higher: the city and the grey layer start together.
     private var closed = false
     private var changePending = false
+    private val arrivals = ArrayDeque<CityLoaded>() // Downloaded or read, waiting their turn on the main thread.
+    private var verbose = false
     private val map get() = view.mapboxMap
 
     /** Drawing some of the city: dusk lights and the claim colours' emissive strength follow it. With nothing to draw
      *  (offline with an empty cache, no data uploaded) the tilted map stays exactly as before. */
     val active: Boolean get() = installed && registered.isNotEmpty()
+    /** [active] and the camera close enough for the city's layers to draw (V-2613: under it the map shows none of them). */
+    val drawing: Boolean get() = active && map.isValid() && map.cameraState.zoom >= minZoom
     /** The parcels the drawn chunks show. */
     val covered: Set<String> get() = CityPayload.covered(registered.values.map { it.chunk })
     /** Their highest points, for the coloured boxes over them. */
@@ -62,6 +66,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     /** The configured address and cache size ("" turns the city off); a new address starts over. */
     fun configure(url: String, cacheMb: Int, allowLocal: Boolean) {
         if (closed) return
+        verbose = allowLocal
         val context = view.context
         val local = context.getExternalFilesDir(null)?.let { File(it, "city3d") }
         val next = if (url.isNotEmpty() && allowLocal && local != null && File(local, "manifest.json").isFile) "file://${local.absolutePath}/" else url
@@ -105,7 +110,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
             for (loaded in registered.values) removeModels(style, loaded)
         }
         val wasActive = active
-        registered.clear(); wanted.clear(); installed = false; shown = false
+        registered.clear(); wanted.clear(); arrivals.clear(); installed = false; shown = false
         cache?.pin(emptySet())
         if (wasActive) changed()
     }
@@ -166,7 +171,18 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         if (drawn) { pinRegistered(); changed() }
     }
 
+    /**
+     * V-2613: one chunk into the style per main-thread message. Registering a burst of chunks at once held the main
+     * thread long enough for the touches of a tilt under way to arrive in lumps.
+     */
     private fun arrived(loaded: CityLoaded) {
+        if (closed || !installed) return
+        arrivals.addLast(loaded)
+        if (arrivals.size == 1) handler.post { registerNext() }
+    }
+    private fun registerNext() {
+        val loaded = arrivals.removeFirstOrNull() ?: return
+        if (arrivals.isNotEmpty()) handler.post { registerNext() }
         if (closed || !installed || !map.isValid()) return
         val m = manifest ?: return
         val key = loaded.chunk.key
@@ -261,7 +277,8 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         io.shutdownNow()
     }
 
-    private fun log(text: String) = Log.i("GodotMapPlugin", "DYNAMIC_CITY $text")
+    /** Outside the release package at error level: some phones (vivo) keep only that by default (V-2613). */
+    private fun log(text: String) { if (verbose) Log.e("GodotMapPlugin", "DYNAMIC_CITY $text") else Log.i("GodotMapPlugin", "DYNAMIC_CITY $text") }
     private companion object { const val CHANGE_BATCH_MS = 300L }
     private fun value(json: String): Value = requireNotNull(Value.fromJson(json).value)
 }

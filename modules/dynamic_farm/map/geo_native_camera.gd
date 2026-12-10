@@ -52,6 +52,13 @@ var _pinch:=false
 var _last_touch_ms:=0
 var _fling:=Vector2.ZERO # Ground pixels per second.
 var _zoom_vel:=0.0
+# C-716: a two-finger move reaches us one finger at a time, so within a frame the pair's distance goes out and back
+# (two fingers pushed up) and its pitch up and down (a pinch). The frame's net zoom sets the velocity, from the one it
+# started with, and the pitch is clamped only after the frame's sum: otherwise a tilt threw the map out by a level and
+# more on a slow frame, and a pinch at flat left the map tilted a few degrees (the flat map in 3D colours).
+var _frame_dz:=0.0
+var _frame_vel:=0.0
+var _tilt_raw:=0.0
 var _zoom_anchor:=Vector2(-1,-1)
 var _last_tap_ms:=0
 var _last_tap_pos:=Vector2.ZERO
@@ -115,12 +122,13 @@ func moving() -> bool:
 	return not _touches.is_empty() or _fling!=Vector2.ZERO or _zoom_vel!=0.0 or flying()
 ## Ends a gesture, its inertia and any zoom or flight in progress (a new touch, leaving the map).
 func stop() -> void:
-	_fling=Vector2.ZERO;_zoom_vel=0.0
+	_fling=Vector2.ZERO;_zoom_vel=0.0;_frame_vel=0.0;_frame_dz=0.0
 	if _motion:_motion.kill();_motion=null
 func _changed() -> void:
 	center[0]=clampf(center[0],-122.53,-122.34);center[1]=clampf(center[1],37.70,37.84)
 	_dirty=true;camera_changed.emit()
 func _process(dt:float) -> void:
+	_frame_done() # This frame's input has been handled (Godot sends it before _process).
 	_step_fling(dt)
 	if bridge:bridge.poll()
 	if _dirty:
@@ -139,6 +147,9 @@ func _shift(delta:Vector2) -> void:
 func set_pitch(value:float) -> void:
 	var next:=clampf(value,0.0,MAX_PITCH)
 	if next!=pitch:pitch=next;_changed()
+## The end of a frame's input: its net zoom and pitch are in (C-716, see _frame_dz).
+func _frame_done() -> void:
+	_frame_dz=0.0;_frame_vel=_zoom_vel;_tilt_raw=pitch
 ## Lifted fingers keep the map moving; fingers on the map hold the velocity until they lift.
 func _step_fling(dt:float) -> void:
 	if not _touches.is_empty():return
@@ -164,7 +175,7 @@ func _press(index:int,pos:Vector2) -> void:
 	stop() # A touch stops the inertia, a double-tap zoom and a flight where they are.
 	_touches[index]=pos
 	if _touches.size()==1:_pressed=pos;_dragged=false;_pinch=false
-	else:_pinch=true;_dragged=true;_last_tap_ms=0
+	else:_pinch=true;_dragged=true;_last_tap_ms=0;_tilt_raw=pitch
 func _release(index:int,pos:Vector2,canceled:=false) -> void:
 	if not _touches.has(index):return
 	var single:=_touches.size()==1
@@ -195,8 +206,9 @@ func _move(index:int,pos:Vector2) -> void:
 	var next:=pos.distance_to(other)
 	if distance>5 and next>5:
 		var dz:=log(next/distance)/log(2.0);_zoom_anchor=(pos+other)*0.5
-		change_zoom(dz,_zoom_anchor);_zoom_vel=lerpf(_zoom_vel,dz/maxf(get_process_delta_time(),0.001),FLING_EMA)
-	set_pitch(pitch-(pos.y-previous.y)*PITCH_PER_PX)
+		change_zoom(dz,_zoom_anchor);_frame_dz+=dz
+		_zoom_vel=lerpf(_frame_vel,_frame_dz/maxf(get_process_delta_time(),0.001),FLING_EMA)
+	_tilt_raw-=(pos.y-previous.y)*PITCH_PER_PX;set_pitch(_tilt_raw)
 	user_moved.emit()
 func _gui_input(event:InputEvent) -> void:
 	if not input_enabled:return

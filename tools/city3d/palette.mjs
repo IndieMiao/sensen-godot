@@ -21,8 +21,11 @@ export const WINDOW_LIT = '#FFD98C';
 export const WINDOW_DARK = '#3D5A98';
 /** Share of lit windows per atlas band: 35%, 40%, 45% in turn (the sheet's 35-45%). */
 export const LIT_RATES = [0.35, 0.4, 0.45];
-/** Lit windows and lit shop windows glow in their own colour (model-emissive-strength 1 at dusk). */
-export const GLOW = { window: '#FFD98C', shop_lit: '#FFD98C', trim: '#3A3226' };
+/**
+ * The emissive atlas: only the faint coping rim. The models are drawn unlit (model-emissive-strength 1), so every colour
+ * comes out as its base colour; W-2458 on the phone: lit windows glowing #FFD98C over their #FFD98C base came out #FFFFC0.
+ */
+export const GLOW = { trim: '#3A3226' };
 /** Shop fronts: unlit glass is the dark window colour. */
 export const SHOP = { shop: WINDOW_DARK, shop_lit: WINDOW_LIT };
 /** 树 · 主色 / 亮面 / 暗面; the trunk is not in the sheet and keeps the prototype's brown. */
