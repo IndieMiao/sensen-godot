@@ -88,6 +88,7 @@ class Tool extends Control:
 			if bolt != null: draw_texture_rect(bolt, Rect2(chip.position + Vector2(4, 2), Vector2(14, 14)), false)
 			draw_string(UiKit.font(&"extrabold"), chip.position + Vector2(19, 13.5), str(cost), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		var down: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch
 		if not down: return
 		if e.pressed:
@@ -170,6 +171,7 @@ class Tray extends Control:
 		draw_set_transform(Vector2.ZERO)
 		draw_texture_rect(held, up, false)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
 				_down = e.position; _dragging = false
@@ -223,6 +225,7 @@ class DoughBowl extends Control:
 		ci.draw_circle(at + Vector2(-r * 0.28, -r * 0.32), r * 0.42, Color(1, 0.98, 0.92, 0.2))
 		ci.draw_circle(at + Vector2(-r * 0.34, -r * 0.4), r * 0.18, Color(1, 1, 1, 0.22))
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if not full: return
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
@@ -296,6 +299,7 @@ class Ticket extends Control:
 		var f := UiKit.font(&"extrabold")
 		draw_string(f, Vector2(36, 24), number if number != "" else "--", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTokens.COLOR_TEXT)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if number == "": return
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
