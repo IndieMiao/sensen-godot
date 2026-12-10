@@ -130,6 +130,15 @@ func _run() -> void:
 	_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
 		and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
 		% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
+	# SEN-C-661: the phone key's tip (a task row's line) is a pill under the coins capsule, not over it on the second row.
+	if room.phone_key != null:
+		var tip: ToastLayer = room.phone_key.tip_layer()
+		tip.show_toast("Head back to the map and tap Washington Square for a coop blueprint.", ToastLayer.Severity.INFO)
+		var tip_pill: Control = tip._panel
+		var under := func() -> bool: return tip_pill.is_visible_in_tree() and is_equal_approx(tip_pill.get_global_rect().position.y, coin_rect.end.y + ToastLayer.PILL_GAP)
+		_check(await _wait_for(under) and not tip_pill.get_global_rect().intersects(coin_rect) and not tip_pill.get_global_rect().intersects(top.get_global_rect()),
+			"SEN-C-661: the phone tip's pill %s under the coins capsule %s and the bar" % [tip_pill.get_global_rect(), coin_rect])
+		tip.dismiss()
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
 	# A tap on the stove: the player walks to it and the kitchen opens, pushed in. C-666: the tap goes through the room's

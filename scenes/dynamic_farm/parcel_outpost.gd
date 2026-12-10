@@ -408,7 +408,7 @@ func _build_hud() -> void:
 	if with_phone:
 		phone_key = PhoneKey.new()
 		root.add_child(phone_key)
-		phone_key.place_tip(safety_toast_top(), [_top, _voice_row.call("toast_below")])   # SEN-C-542 (3C): under the team row
+		phone_key.place_tip(safety_toast_top(), [_top, coins, _voice_row.call("toast_below")])   # SEN-C-661 coins (null where none); SEN-C-542 (3C) team row
 		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"
