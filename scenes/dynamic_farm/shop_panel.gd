@@ -10,6 +10,9 @@ extends UiModalPanel
 ## The town hosts it in its ModalStack's drawer layer under a clear scrim (the panel's own shows, M-04 / M-05), so Back,
 ## the stack's close and the toast's place work as they did for the drawers. ✕ and a scrim tap emit `close_requested`.
 ## Toasts: over the panel's fixed decision area (action_area(): the counter's picked card), else 8 under its foot.
+## SEN-C-688: where the foot leaves no room for it (a 640 high screen, three bag rows, nothing picked), 8 above the
+## header band when the screen has the room over it, else over the band itself (the hero and name tag's strip, no cells or
+## keys), centred, clear of ✕'s 44 hit area.
 
 const WIDTH := 336.0
 const SIDE := 12.0
@@ -33,6 +36,18 @@ func action_area() -> Control: return null
 
 ## The panel's foot on screen (global y), where it settles (not where M-04's scale draws it meanwhile).
 func foot() -> float: return (get_global_transform() * Vector2(0.0, frame.position.y + frame.size.y)).y
+
+## SEN-C-688: the header band on screen (global, where it settles: the panel's top, SIZE_PANEL_HEADER_H high, its width).
+func band() -> Rect2: return _settled(Rect2(0.0, 0.0, width, UiTokens.SIZE_PANEL_HEADER_H))
+
+## SEN-C-688: ✕'s 44 hit area on screen (global, where it settles).
+func close_rect() -> Rect2: return _settled(Rect2(close_button().position, close_button().size))
+
+## SEN-C-688: the safe area's top on screen (global y; 0 on desktop): the highest a toast over the panel may sit.
+func safe_top() -> float: return (get_global_transform() * Vector2(0.0, _safe_inset(true))).y
+
+## A rect in the frame's coordinates on screen where the frame settles (not where M-04's scale draws it meanwhile).
+func _settled(r: Rect2) -> Rect2: return get_global_transform() * Rect2(frame.position + r.position, r.size)
 
 ## What fades in after the hero and the tag on opening (M-06): the grid's cells, the cards.
 func entering() -> Array: return []

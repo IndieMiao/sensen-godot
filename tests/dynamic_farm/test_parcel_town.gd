@@ -43,6 +43,7 @@ func _run() -> void:
 	_commands()
 	await _market()
 	await _counter_panel()
+	await _short_screen_toasts()
 	await _buy()
 	await _tackle()
 	await _carpenter()
@@ -300,15 +301,66 @@ func _panel_look(panel: Node, title: String, hero: String) -> void:
 		"its name tag `%s`, its hero hero_%s (%s)" % [title, hero, panel.tag().text])
 	_check(panel.body.size.x == 336.0 - 2.0 * panel.SIDE, "its body 312 wide (12 each side)")
 
-## SEN-C-684 (SEN-C-682 §1): with no decision area the toast's top is 8 under the panel's foot, or, with no room left there,
-## the toast whole on the screen.
-func _toast_under(town: Node, panel: Node) -> void:
+## SEN-C-684 (SEN-C-682 §1): with no decision area the toast's top is 8 under the panel's foot. SEN-C-688: where it does not
+## fit whole there (SPACE_S4 over the screen's bottom), its bottom 8 above the panel's header band if the screen has the room
+## over it, else over the band, centred on it — never on ✕'s hit area or the body (the cells and keys). Returns where it
+## went: `under`, `above` or `over`.
+func _toast_under(town: Node, panel: Node) -> String:
 	var t: Rect2 = town.toast._panel.get_global_rect()
 	var screen := root.get_visible_rect().size
-	var under: bool = absf(t.position.y - (panel.foot() + panel.TOAST_GAP)) <= 0.5
-	var lifted: bool = absf(t.end.y - (screen.y - UiTokens.SPACE_S4)) <= 0.5 and panel.foot() + panel.TOAST_GAP + t.size.y > screen.y - UiTokens.SPACE_S4
-	_check(town.toast.current_text() != "" and (under or lifted) and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH),
-		"the toast under the panel's foot, off its keys (%s, foot %.0f)" % [t, panel.foot()])
+	var band: Rect2 = panel.band()
+	var body: float = panel.body.get_global_rect().position.y
+	var place := "under"
+	if panel.foot() + panel.TOAST_GAP + t.size.y > screen.y - UiTokens.SPACE_S4:
+		place = "above" if band.position.y - UiTokens.SPACE_S4 - t.size.y >= panel.safe_top() else "over"
+	var at := {
+		"under": absf(t.position.y - (panel.foot() + panel.TOAST_GAP)) <= 0.5,
+		"above": absf(t.end.y - (band.position.y - UiTokens.SPACE_S4)) <= 0.5,
+		"over": t.get_center().distance_to(band.get_center()) <= 0.5 and t.end.y <= body + 0.5,
+	}
+	_check(town.toast.current_text() != "" and at[place] and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH)
+		and not t.intersects(panel.close_rect()) and t.position.y >= 0.0 and t.end.y <= screen.y,
+		"the toast %s the panel, off ✕ and its cells and keys (%s; foot %.0f, band %s, body from %.0f)" % [place, t, panel.foot(), band, body])
+	return place
+
+## SEN-C-688 (SEN-C-684#21, #43, #53): the counter with three bag rows (15 sellable stacks) and nothing picked. On the tests'
+## 360 × 640 screen its foot leaves no room under it and its top none over its band: the toast goes over the band (the hero
+## and name tag's strip), centred, off ✕, the grid's cells and the shelf's keys. Opened on 360 × 800 and the screen then cut
+## to 640, the top it keeps leaves the room over the band: the toast goes 8 above it.
+func _short_screen_toasts() -> void:
+	var was := root.size
+	var bag := {}
+	for id in ["crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin", "crop_pineapple",
+			"crop_sweet_potato", "crop_strawberry", "crop_melon", "wood", "wild_herb", "stone", "egg", "milk"]:
+		bag[id] = 2
+	for screen: Vector2i in [Vector2i(360, 640), Vector2i(360, 800)]:
+		_clean()
+		root.size = screen
+		var store := LocalStore.new(PARCEL, DIR)
+		store.now_ms = func() -> int: return T0
+		store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag.duplicate(),
+			"coins": 200, "welcomed_at": T0}), 3)
+		var town := await _open(Town.MARKET, store)
+		town.keys.trade.activated.emit()
+		await process_frame
+		var counter = town.counter
+		await create_timer(0.5).timeout   # M-04, its top kept
+		_check(counter.grid.shown_items().size() == 15 and not counter.sheet.is_visible_in_tree(), "15 stacks, three rows, nothing picked")
+		if screen.y == 800:
+			root.size = Vector2i(360, 640)   # the screen cut: the top stays, the grid gives way, the foot at the screen's foot
+			for i in 4: await process_frame
+		await town.buy("seed_wheat", 1)
+		await process_frame
+		var place := _toast_under(town, counter)
+		var t: Rect2 = town.toast._panel.get_global_rect()
+		var keys: Array = counter.shelf.find_children("*", "Control", true, false).filter(func(k: Node): return k is UiCommandButton and k.is_visible_in_tree())
+		_check(place == ("over" if screen.y == 640 else "above") and not t.intersects(counter.scroll_part().get_global_rect())
+			and keys.all(func(k: Control): return not k.get_global_rect().intersects(t)),
+			"opened on %s, 640 high: the toast %s the band, off the grid and every key (%s, top %.0f, foot %.0f)"
+			% [screen, place, t, counter.band().position.y, counter.foot()])
+		town.close()
+		await process_frame
+	root.size = was
 
 ## C-149: Jasmine's shelf (one carrot-seed row over the divider): the row reads like P0's counter_buy, buying takes the
 ## coins and fills the bag, too few coins greys Buy with the shortfall, and the save keeps it all.

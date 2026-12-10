@@ -324,14 +324,19 @@ func _reveal() -> void:
 ## q(16) / C-185 §3.5 (C-186#9): where the toast sits. Over an open drawer's fixed decision area, or at its foot (232 wide)
 ## without one; over the centred greeting, 8 above its top edge (`size/toast/aboveCard`) — the portrait and name tag that
 ## stand over the card included — so it never covers her line, head or name; else the default. SEN-C-684: over a panel's
-## fixed decision area (the counter's picked card), else 8 under its foot (SEN-C-682 §1), 232 wide.
+## fixed decision area (the counter's picked card), else 8 under its foot (SEN-C-682 §1), 232 wide; SEN-C-688: with no room
+## there, 8 above its header band, else over the band (ToastLayer.anchor_below).
 func _place_toast() -> void:
 	if toast == null or not toast.is_inside_tree(): return
 	var d: Control = stack.drawer() if stack != null else null
 	if d is ShopPanel and is_instance_valid(d):
 		var on := (d as ShopPanel).action_area()
 		if on != null: toast.anchor_above(on)
-		else: toast.anchor_below(_toast_y((d as ShopPanel).foot() + ShopPanel.TOAST_GAP), ToastLayer.NARROW_WIDTH)
+		else:
+			var p := d as ShopPanel
+			var inv := toast.get_global_transform().affine_inverse()
+			toast.anchor_below(_toast_y(p.foot() + ShopPanel.TOAST_GAP), ToastLayer.NARROW_WIDTH, inv * p.band(),
+				inv * p.close_rect(), _toast_y(p.safe_top()))
 		return
 	if d is UiDrawer and is_instance_valid(d):
 		var area := (d as UiDrawer).action_area()
