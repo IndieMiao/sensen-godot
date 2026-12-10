@@ -94,13 +94,13 @@ class InviteIcon extends Button:
 	func _draw() -> void:
 		var c := size * 0.5
 		var on := state == "invite"
-		draw_circle(c, DISC * 0.5, UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
+		draw_circle(c, DISC * 0.5, UiPalette.primary() if on else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
 		var ink: Color = Color.WHITE if on else (UiTokens.COLOR_ACTION_DISABLED_INK if state == "waiting" else Color("B4B3AC"))
 		var g := Vector2(GLYPH, GLYPH) * 0.86
 		draw_texture_rect(HEADPHONES, Rect2(c - g * 0.5 + Vector2(-2, 0), g), false, ink)
 		var s := Vector2(11, 11)
 		var at := c + Vector2(5.5, -10.5)
-		draw_circle(at + s * 0.5, 6.5, UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
+		draw_circle(at + s * 0.5, 6.5, UiPalette.primary() if on else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
 		draw_texture_rect(CLOCK if state == "waiting" else PLUS, Rect2(at, s), false, ink)
 
 # ---------------------------------------------------------------- a face in the team zone (1B–1F)
@@ -157,7 +157,7 @@ class MemberMarks extends Control:
 			draw_arc(c, r + 3.25, 0.0, TAU, 48, UiTokens.COLOR_TEXT, 2.5, true)
 		elif m.get("speaking"):
 			draw_arc(c, r + 1.0, 0.0, TAU, 48, Color.WHITE, 2.0, true)
-			draw_arc(c, r + 3.25, 0.0, TAU, 48, UiTokens.COLOR_PRIMARY, 2.5, true)
+			draw_arc(c, r + 3.25, 0.0, TAU, 48, UiPalette.primary(), 2.5, true)
 		if m.get("muted"):
 			var at := Vector2(4 + SIDE - 5, 4 + SIDE - 5)
 			draw_circle(at, 8.0 + 1.5, Color.WHITE, true, -1.0, true)
@@ -207,8 +207,8 @@ class Pill extends Button:
 		var border := OUTLINE
 		match look:
 			"on":
-				bg = UiTokens.COLOR_PRIMARY
-				border = UiTokens.COLOR_PRIMARY
+				bg = UiPalette.primary()
+				border = UiPalette.primary()
 				ink = Color.WHITE
 			"sunken":
 				bg = UiTokens.COLOR_SURFACE_SUNKEN
@@ -408,7 +408,7 @@ class TeamPill extends PanelContainer:
 	func _draw() -> void:
 		# the left edge's 3 wide `action/primary` arc (apart from the people pill's person, V-1884's suggestion)
 		var r := size.y * 0.5
-		draw_arc(Vector2(r, r), r - 1.5, PI * 0.62, PI * 1.38, 16, UiTokens.COLOR_PRIMARY, 3.0, true)
+		draw_arc(Vector2(r, r), r - 1.5, PI * 0.62, PI * 1.38, 16, UiPalette.primary(), 3.0, true)
 	func _has_point(point: Vector2) -> bool:
 		var grow := maxf(0.0, (UiTokens.SIZE_TOUCH_MIN - size.y) * 0.5)
 		return Rect2(Vector2(0, -grow), size + Vector2(0, grow * 2.0)).has_point(point)
@@ -439,8 +439,8 @@ class MicKey extends Button:
 		var c := size * 0.5
 		var r := SIDE * 0.5
 		var on := look in ["on", "speaking"]
-		if look == "speaking": draw_circle(c, r + 3.0, Color(UiTokens.COLOR_PRIMARY, 0.45), true, -1.0, true)
-		var fill := UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_GLASS_FILL
+		if look == "speaking": draw_circle(c, r + 3.0, Color(UiPalette.primary(), 0.45), true, -1.0, true)
+		var fill := UiPalette.primary() if on else UiTokens.COLOR_GLASS_FILL
 		if look == "banned": fill = Color(UiTokens.COLOR_GLASS_FILL.r, UiTokens.COLOR_GLASS_FILL.g, UiTokens.COLOR_GLASS_FILL.b, 0.82)
 		draw_circle(c, r, fill, true, -1.0, true)
 		var g := Vector2(20, 20)
@@ -700,7 +700,7 @@ class InviteCard extends PanelContainer:
 		if _left_ms <= 0.0 and not is_instance_valid(_confirm): queue_free()
 	func _draw_bar() -> void:
 		var w := _bar.size.x * (_left_ms / _total_ms)
-		_bar.draw_rect(Rect2(0, 0, w, 3.0), UiTokens.COLOR_PRIMARY)
+		_bar.draw_rect(Rect2(0, 0, w, 3.0), UiPalette.primary())
 	func _not_now() -> void:
 		if team != null: team.decline(invite)
 		queue_free()

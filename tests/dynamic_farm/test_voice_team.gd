@@ -573,6 +573,26 @@ func _run() -> void:
 	canvas.queue_free()
 	await teardown(p)
 
+	# ---- the primary (SEN-C-687, the owner's SEN-Q-1076 scheme C): the dynamic farm's #6E9A2A, read as drawn
+	var was_df := UiPalette.dynamic_farm
+	UiPalette.use_dynamic_farm(true)
+	var pill: Button = Ui.Pill.new("PrimaryProbe")
+	root.add_child(pill)
+	pill.set("look", "on")
+	var sb := pill.get_theme_stylebox(&"normal") as UiStyleBox
+	verify(sb != null and sb.bg_color.to_html(false) == "6e9a2a" and sb.border_color.to_html(false) == "6e9a2a",
+		"Mic on / Sound on: the dynamic farm's primary #6E9A2A (C-687)")
+	UiPalette.use_dynamic_farm(false)
+	pill.set("look", "on")
+	sb = pill.get_theme_stylebox(&"normal") as UiStyleBox
+	verify(sb != null and sb.bg_color.to_html(false) == "94c242", "P0's palette: the pill back on #94C242")
+	UiPalette.use_dynamic_farm(was_df)
+	pill.queue_free()
+	# the drawn parts (invite disc and badge, speaking ring, pill arc, mic key and glow, invite bar) read primary() too
+	var src := FileAccess.get_file_as_string("res://scenes/dynamic_farm/voice_team_ui.gd")
+	verify(not src.contains("UiTokens.COLOR_PRIMARY") and not src.contains("UiTokens.COLOR_ACTION_PRIMARY"),
+		"voice_team_ui: no part fixed to P0's primary; all read UiPalette.primary() (C-687)")
+
 	for path in [MUTES, AGE]: if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
