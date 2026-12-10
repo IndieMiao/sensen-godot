@@ -321,6 +321,22 @@ func _run() -> void:
 	await teardown([t3, f3, v3])
 	answers.clear()
 
+	# C-718: the account's answer on the server holds on this phone too: a no closes chat as well as voice
+	sent.clear()
+	status = base_status()
+	status.age_ok = false
+	var f4 := FakeFriends.new()
+	root.add_child(f4)
+	var v4 := FakeVoice.new()
+	root.add_child(v4)
+	var t4 := service(f4, v4)
+	await frames(3)
+	verify(t4.server_age == false and not t4.shows() and not AgeGate.passed() and not AgeGate.chat_allowed(),
+		"the server's no: kept on this phone (no voice, no chat)")
+	verify(posts("/parcels/voice/age").is_empty(), "the server has one: nothing sent")
+	await teardown([t4, f4, v4])
+	AgeGate.keep(true)
+
 	# ---- invite (2A, 2D, 2E)
 	p = await setup()
 	t = p[0]; f = p[1]; v = p[2]

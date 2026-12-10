@@ -3,7 +3,10 @@ extends SceneTree
 ## answer (a new install and an older one updated alike), 14 by the year passes, only yes / no is kept (never the year),
 ## a no closes chat and voice, an answered phone is not asked again, Back closes Born in …? first. Off by default
 ## (SEN-Q-835 D4: the second batch turns it on): off, nobody is asked and chat / voice are not restricted.
+## C-718 (SEN-Q-871 point 6): signed in, the map takes the server's answer for the account before the page, so another
+## phone of the same account is not asked again; none there (a new account, voice off) or no network: the page as before.
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+const VoiceTeamApi := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
 const Android := preload("res://scenes/map_poc/map_bridge_android.gd")
 class JavaWrapper extends Node:
 	var calls := 0
@@ -44,6 +47,113 @@ func _answer(page: MapPage, year: int) -> void:
 ## The page up over `page` (untyped: its script is loaded at run time, age_gate.gd).
 func _age(page: MapPage):
 	return page._age_page
+
+## C-718: a server for the age answer: `team` is GET /parcels/voice/team's reply ({ok, status, json}); every request is
+## logged in `sent` as [method, path, body].
+func _server(team: Dictionary, sent: Array) -> RefCounted:
+	var api := VoiceTeamApi.new()
+	api.request = func(method: String, path: String, body: Variant) -> Dictionary:
+		sent.append([method, path, body])
+		await process_frame
+		if path == "/parcels/voice/team": return team
+		if path == "/parcels/voice/age":
+			return {"ok": true, "status": 200, "json": {"ok": true, "age_ok": body.ok}}
+		return {"ok": false, "status": 404, "json": {}}
+	return api
+
+func _team_reply(age_ok: Variant) -> Dictionary:
+	return {"ok": true, "status": 200, "json": {"ok": true, "available": true, "max": 8, "team": null, "invites": [],
+		"age_ok": age_ok, "age_gate": true, "voice_banned_until": null}}
+
+## A map signed in to an account whose server answers `team`; age_first() started. [page, done, sent].
+func _signed_in_map(team: Dictionary) -> Array:
+	var page := MapPage.new()
+	var sent := []
+	page.age_api = _server(team, sent)
+	root.add_child(page)
+	await process_frame
+	var done := []
+	(func(): done.append(await page.age_first())).call()
+	for i in 4: await process_frame
+	return [page, done, sent]
+
+func _posts(sent: Array) -> Array:
+	return sent.filter(func(r): return r[0] == "POST" and r[1] == "/parcels/voice/age")
+
+func _c718() -> void:
+	ProjectSettings.set_setting(AgeGate.SETTING, true)
+	# Signed in first, then the age page (the map's _ready): the account's answer can be read before asking.
+	var src := FileAccess.get_file_as_string("res://scenes/dynamic_farm/dynamic_farm_map.gd")
+	var sign_at := src.find("if not await signed_in_first(): return")
+	var age_at := src.find("if not await age_first(): return")
+	verify(sign_at > 0 and age_at > sign_at, "the map signs in before the age page (C-718)")
+	# Phone B, same account, answered yes on phone A: not asked, the server's yes kept here; chat and voice open.
+	_fresh()
+	var r := await _signed_in_map(_team_reply(true))
+	var page: MapPage = r[0]
+	verify(r[1] == [true] and page._age_page == null and page.get_node_or_null("AgeLayer") == null and page._hud.visible,
+		"another phone, the server has a yes: no age page")
+	verify(r[2].size() == 1 and r[2][0][0] == "GET" and r[2][0][1] == "/parcels/voice/team", "the server's answer read once")
+	verify(JSON.parse_string(_raw()) == {"age_ok": true} and AgeGate.chat_allowed() and AgeGate.voice_allowed(),
+		"the server's yes kept on this phone: chat and voice open")
+	verify(_posts(r[2]).is_empty(), "nothing sent back")
+	page.queue_free(); await process_frame
+	# Answered no on phone A: not asked either, the no holds here (chat and voice closed).
+	_fresh()
+	r = await _signed_in_map(_team_reply(false))
+	page = r[0]
+	verify(r[1] == [true] and page._age_page == null, "another phone, the server has a no: no age page")
+	verify(JSON.parse_string(_raw()) == {"age_ok": false} and not AgeGate.chat_allowed() and not AgeGate.voice_allowed(),
+		"the server's no kept on this phone: no chat, no voice")
+	page.queue_free(); await process_frame
+	# A new account (the server has none): the page as before; its answer kept and sent to the server.
+	_fresh()
+	r = await _signed_in_map(_team_reply(null))
+	page = r[0]
+	verify(r[1].is_empty() and page._age_page != null and not page._hud.visible, "a new account (no answer on the server): the age page")
+	await _answer(page, 2001)
+	for i in 3: await process_frame
+	verify(r[1] == [true] and JSON.parse_string(_raw()) == {"age_ok": true}, "answered: kept on this phone")
+	verify(_posts(r[2]).size() == 1 and _posts(r[2])[0][2] == {"ok": true}, "and sent to the server (only yes / no)")
+	page.queue_free(); await process_frame
+	_fresh()
+	r = await _signed_in_map(_team_reply(null))
+	page = r[0]
+	await _answer(page, 2013)
+	for i in 3: await process_frame
+	verify(JSON.parse_string(_raw()) == {"age_ok": false} and _posts(r[2]).size() == 1 and _posts(r[2])[0][2] == {"ok": false},
+		"a new account under 14: no kept and sent")
+	page.queue_free(); await process_frame
+	# No network (nothing came back): not skipped, the page; no crash.
+	_fresh()
+	r = await _signed_in_map({"ok": false, "status": 0, "json": {}})
+	page = r[0]
+	verify(r[1].is_empty() and page._age_page != null and AgeGate.needs_asking() and not AgeGate.chat_allowed(),
+		"no network: the age page, not skipped (no chat, no voice until answered)")
+	await _answer(page, 2003)
+	for i in 3: await process_frame
+	verify(r[1] == [true] and JSON.parse_string(_raw()) == {"age_ok": true}, "answered with no network: kept, the map goes on")
+	page.queue_free(); await process_frame
+	# A server error and the server's voice off (no answer kept there): the page.
+	for reply in [{"ok": false, "status": 500, "json": {"ok": false}}, {"ok": false, "status": 503, "json": {"ok": false, "code": "VOICE_UNAVAILABLE"}}]:
+		_fresh()
+		r = await _signed_in_map(reply)
+		page = r[0]
+		verify(r[1].is_empty() and page._age_page != null, "server %d: the age page" % reply.status)
+		page.queue_free(); await process_frame
+	# Answered on this phone: the server is not asked.
+	AgeGate.keep(true)
+	r = await _signed_in_map(_team_reply(false))
+	page = r[0]
+	verify(r[1] == [true] and r[2].is_empty() and page._age_page == null, "answered on this phone: no page, the server not read here")
+	page.queue_free(); await process_frame
+	# adopt(): the server's answer kept when this phone has none or it is a no; a server yes never undoes this phone's no.
+	_fresh()
+	verify(not AgeGate.adopt(null) and not AgeGate.answered(), "adopt: no answer on the server changes nothing")
+	verify(AgeGate.adopt(true) and AgeGate.passed(), "adopt: none here, the server's yes")
+	verify(AgeGate.adopt(false) and AgeGate.answered() and not AgeGate.passed(), "adopt: a yes here, the server's no wins")
+	verify(not AgeGate.adopt(true) and not AgeGate.passed(), "adopt: a no here stays a no")
+	_fresh()
 
 func _run() -> void:
 	record = OS.get_user_data_dir().path_join("c531_age_gate_test_%d.json" % OS.get_process_id())
@@ -91,7 +201,7 @@ func _run() -> void:
 	verify(p.go.label == "Continue" and not p.go.disabled, "a year picked: Continue")
 	p.queue_free(); await process_frame
 
-	# The map: first launch asks before anything else; yes is kept as yes alone.
+	# The map (not signed in here): first launch asks; yes is kept as yes alone.
 	var page := MapPage.new(); root.add_child(page); await process_frame
 	var done := []
 	var go := func(): done.append(await page.age_first())
@@ -170,6 +280,8 @@ func _run() -> void:
 	verify(not AgeGate.needs_asking() and not AgeGate.chat_allowed() and not AgeGate.voice_allowed(), "on, a kept no: no chat, no voice")
 	ProjectSettings.set_setting(AgeGate.SETTING, null)
 	wrapper.queue_free()
+	await _c718()
+	ProjectSettings.set_setting(AgeGate.SETTING, null)
 	_fresh()
 	await process_frame
 	print("AGE_GATE checks=%d failures=%d" % [checked, failed])

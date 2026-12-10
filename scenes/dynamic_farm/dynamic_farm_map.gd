@@ -54,8 +54,12 @@ extends Control
 ## card keeps Visit farm for another tap.
 ## C-531 (SEN-C-513, SEN-Q-835 D4): with `sensen/dynamic_farm/age_gate` on (off by default until the second batch), the
 ## first time the map opens on a phone (a new install or an older one updated) the age page (age_gate.gd, P0's AGE
-## without consent) stands over everything before the sign-in panel; only its yes / no is kept. Back closes its
+## without consent) stands over everything (C-718: after the sign-in panel); only its yes / no is kept. Back closes its
 ## Born in …? card, else leaves the app as on the sign-in panel.
+## C-718 (SEN-Q-871 point 6, SEN-C-717 §7 ①): in a package that signs in, the player signs in first and the server's
+## answer for the account (ParcelVoiceTeamApi.status() age_ok, kept since SEN-C-541) is taken before the page: another
+## phone of the same account is not asked again. No answer there (a new account, the server's voice off) or nothing
+## back (no network): the page as before, its yes / no then sent to the server too.
 ## SEN-C-614 (SEN-C-609: one device per account): signed in on another device, Net's card (NetService.session_lost) stands
 ## over everything; its OK clears the account and takes the scenes over the map away (AppRouter.pop_to_root): the map
 ## then closes the profile, its dialogs, place cards and a trip under way and puts up the sign-in panel, as after Sign out.
@@ -104,6 +108,8 @@ const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+## C-718: the server's age answer (GET /v1/parcels/voice/team age_ok, POST /v1/parcels/voice/age).
+const VoiceTeamApi := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
 ## C-531: the age page's layer, over the sign-in panel's (account_panel.gd, 70).
 const AGE_LAYER := 71
 ## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
@@ -300,6 +306,8 @@ var _welcomed := false
 var _celebration: Control
 ## C-531: the age page (P0AccAge) while it is up, else null.
 var _age_page: Control
+## C-718 tests: the age answer's server (a ParcelVoiceTeamApi with its `request` set); null: the signed-in account's.
+var age_api: RefCounted
 
 ## SEN-C-687 (owner SEN-Q-1076 "改为方案C"): the dynamic farm draws its own primary (UiPalette), on before anything of
 ## the package is built and off again when the map goes (P0 and a test after this map keep P0's).
@@ -324,10 +332,10 @@ func _ready() -> void:
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
-	# C-531: the first launch's age page first (before sign-in); then C-146: no account, no map. Nothing of the map
-	# (native view, parcels, claims) is created before the player is signed in.
-	if not await age_first(): return
+	# C-146: no account, no map. Nothing of the map (native view, parcels, claims) is created before the player is signed
+	# in. Then the age page (C-531) unless this phone or, C-718, the server already has this account's answer.
 	if not await signed_in_first(): return
+	if not await age_first(): return
 	_camera = CameraInput.new(); add_child(_camera); move_child(_camera, 0)
 	_camera.user_moved.connect(func(): _player_moved = true)
 	_selector = Selection.new(); _selector.config = parser.data; _selector.bridge = _bridge
@@ -384,8 +392,14 @@ func account_required() -> bool:
 
 ## C-531: the age page until it is answered, the first time on this phone (AgeGate.needs_asking); the map's own keys
 ## are hidden meanwhile. Only the yes / no is kept. True once answered (or not asked); false if the map left meanwhile.
+## C-718: signed in, the server's answer for the account first (_age_from_server); the page only without one.
 func age_first() -> bool:
 	if not AgeGate.needs_asking(): return true
+	var api := _age_api()
+	if api != null:
+		var from_server := await _age_from_server(api)
+		if not is_inside_tree(): return false
+		if from_server: return true
 	_hud.hide()
 	var layer := CanvasLayer.new()
 	layer.name = "AgeLayer"
@@ -398,9 +412,34 @@ func age_first() -> bool:
 	AgeGate.keep(ok)
 	_age_page = null
 	layer.queue_free()
+	if api != null: _send_age(api, ok)
 	if not is_inside_tree(): return false
 	_hud.show()
 	return true
+
+## C-718: the server the age answer is read from and sent to: the signed-in account's (null when not signed in, in a
+## package without Net or with fake claims), or the tests' age_api.
+func _age_api() -> RefCounted:
+	if age_api != null: return age_api
+	var net := get_node_or_null("/root/Net")
+	if net == null or _fake_claims() or net.get("account") == null or not net.account.signed_in(): return null
+	return VoiceTeamApi.new(net.client) if net.get("client") is ApiClient else null
+
+## C-718 (SEN-Q-871 point 6): the server's answer for this account, kept on this phone (AgeGate.adopt). False when the
+## server has none (a new account), has no voice (OFF), refuses or nothing came back (no network): the page is asked.
+func _age_from_server(api: RefCounted) -> bool:
+	_restoring = true; _render()
+	var got = await api.status()
+	_restoring = false
+	if is_inside_tree(): _render()
+	if not (got is Dictionary) or not (got.get("age_ok") is bool): return false
+	AgeGate.adopt(got.age_ok)
+	return true
+
+## C-718: the page's answer to the server too, so another phone of this account is not asked; not waited for. If it
+## does not get there, the voice team sends it at its next read (ParcelVoiceTeam.refresh: the server has none yet).
+func _send_age(api: RefCounted, ok: bool) -> void:
+	await api.age(ok)
 
 ## Entry (C-146): the saved account, else the sign-in panel until the player signs in or signs up. True once signed in
 ## (or when the package needs no account); false if the map left meanwhile.
