@@ -30,9 +30,10 @@ func _run() -> void:
 	var reduced_was := UiMotion.reduced
 	_table()
 	await _pool()
-	await _rules()
+	_rules()
 	await _kit()
 	UiMotion.reduced = reduced_was
+	Sfx.test_now_ms = -1
 	Sfx.reset()
 	print("PLAY_SFX checks=%d failures=%d" % [checked, failed])
 	quit(1 if failed else 0)
@@ -88,33 +89,46 @@ func _pool() -> void:
 	SfxBus.set_percent(SfxBus.percent(), false)
 	for v in voices: v.stop()
 
-## SEN-C-690 §1.3: merging, the voice limit, an error over its tap.
+## SEN-C-690 §1.3: merging, the voice limit, an error over its tap. SEN-C-705: on Sfx's test clock, not real frames,
+## so a slow frame on a loaded machine cannot move a case across the 40 ms or 80 ms line; nothing here awaits a frame
+## between two sounds, so a short sound cannot end on its own before the check.
 func _rules() -> void:
 	Sfx.reset()
+	Sfx.test_now_ms = 10_000
 	verify(Sfx.play(Sfx.SOW) and not Sfx.play(Sfx.SOW), "the same sound again at once is one sound")
 	verify(Sfx.play(Sfx.WATER), "another sound at the same moment still plays")
-	await create_timer(0.06).timeout
+	Sfx.test_now_ms = 10_000 + Sfx.MERGE_MS - 1
+	verify(not Sfx.play(Sfx.SOW), "the same sound %d ms on is still one sound" % (Sfx.MERGE_MS - 1))
+	Sfx.test_now_ms = 10_060
 	verify(Sfx.play(Sfx.SOW), "the same sound 60 ms on plays again")
 	verify(Sfx.played.count(Sfx.SOW) == 2, "merged repeats are not counted as played")
-	await process_frame
 	for v in Sfx.voices(): v.stop()
 	# Nine at once: the ninth takes the voice that started first.
 	Sfx.reset()
 	var names := [Sfx.DIG, Sfx.SOW, Sfx.WATER, Sfx.WELL, Sfx.HARVEST, Sfx.CONFIRM, Sfx.PICKUP, Sfx.LEVEL_UP]
-	for n in names: Sfx.play(n)   # in one frame: none has ended before the ninth comes
+	for n in names:   # in one frame: none has ended before the ninth comes
+		Sfx.test_now_ms += 1
+		Sfx.play(n)
 	verify(Sfx.voices().all(func(v): return v.playing), "eight at once fill the eight voices")
+	Sfx.test_now_ms += 1
 	Sfx.play(Sfx.TAP)
 	verify(_voice_of(Sfx.TAP) != null and _voice_of(Sfx.DIG) == null and Sfx.voices().filter(func(v): return v.playing).size() == 8,
 		"a ninth takes the first one's voice (the dig), still eight")
 	for v in Sfx.voices(): v.stop()
-	Sfx.reset()
-	Sfx.play(Sfx.TAP)
-	await process_frame
-	Sfx.play(Sfx.ERROR)
-	await process_frame
-	var tap := _voice_of(Sfx.TAP)
-	verify((tap == null or not tap.playing) and _voice_of(Sfx.ERROR) != null, "an error right after a tap stops the tap: one sound for a grey key")
-	for v in Sfx.voices(): v.stop()
+	# An error stops a tap that began less than 80 ms before it, and only such a tap.
+	for gap in [0, Sfx.TAP_SUPERSEDED_MS - 1, Sfx.TAP_SUPERSEDED_MS]:
+		Sfx.reset()
+		Sfx.test_now_ms = 20_000
+		Sfx.play(Sfx.TAP)
+		var tapping := _voice_of(Sfx.TAP) != null
+		Sfx.test_now_ms = 20_000 + gap
+		Sfx.play(Sfx.ERROR)
+		var stops: bool = gap < Sfx.TAP_SUPERSEDED_MS
+		verify(tapping and (_voice_of(Sfx.TAP) == null) == stops and _voice_of(Sfx.ERROR) != null,
+			("an error %d ms after a tap stops the tap: one sound for a grey key" if stops
+				else "an error %d ms after a tap leaves the tap playing") % gap)
+		for v in Sfx.voices(): v.stop()
+	Sfx.test_now_ms = -1
 
 ## The kit's hooks: M-01 press taps, M-02 shake errs (Reduce motion too), toasts by severity.
 func _kit() -> void:
