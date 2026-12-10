@@ -326,6 +326,9 @@ for (const [name, enabled, makeStore] of makers) {
       expect(page.body).not.toContain('Sensen');
       expect(page.body).toContain('Your account, profile, profile picture, farm and Farm visits setting.');
       expect(page.body).toContain('Any blocks between you and other players, and reports you made or that are about you.');
+      // Voice chat off (no DF_VOICE): the no-voice policy's list — no voice chat ban, age record or voice team (SEN-C-719).
+      expect(page.body).toContain('Your friends and friend requests, all private messages between you and other players, any mute, and your agreement to our Terms of Service.');
+      expect(page.body).not.toMatch(/voice|old enough/i);
       expect(page.body).toContain('Our encrypted backups can keep deleted data until those backups are deleted.');
       expect(page.body).toContain("we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.");
       expect(page.body).toContain('When you delete your account, we ask Mixpanel to delete the data we sent it about your account. Mixpanel completes deletion within 30 days.');
