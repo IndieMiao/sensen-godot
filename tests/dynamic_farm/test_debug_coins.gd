@@ -4,6 +4,9 @@ extends SceneTree
 ## readback, tools/android/test_worker_apk.py) is there a `DebugCoins` button; a press sends one `debug_coins` command and
 ## the reply's coins show in the top bar's capsule. A refusal (production answers 403 DEBUG_COINS_DISABLED) changes nothing.
 ## Without the setting, and on another player's farm, there is no button.
+## SEN-C-722 (SEN-C-544#81): in a voice team the button covers none of the game's controls (the mic key it once sat on,
+## the team pill, the place chip, the top bar, the guide bar, the bottom keys and bar, the phone button), and every one
+## of them draws over it.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_debug_coins.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -27,6 +30,22 @@ class DebugStore extends LocalStore:
 		farm.coins = int(farm.get("coins", 0)) + int(commands[0].amount)
 		_save(farm, saved.version + 1)
 		return {"ok": true, "farm": farm, "farm_version": saved.version + 1, "server_time": int(Time.get_unix_time_from_system() * 1000.0)}
+
+## The voice team as the scene's row reads it, in a team of two (as test_parcel_farming_scene's TeamStandIn).
+class TeamStandIn extends Node:
+	signal changed
+	signal card_changed
+	func shows() -> bool: return true
+	func in_team() -> bool: return true
+	func members() -> Array: return [{"handle": "me"}, {"handle": "leo"}]
+	func anyone_speaking() -> bool: return false
+	func banned() -> bool: return false
+	func can_speak() -> bool: return true
+	func microphone_on() -> bool: return false
+	func microphone_refused() -> bool: return false
+	func speaking(_h: String) -> bool: return false
+	func self_handle() -> String: return "me"
+	func invite_card() -> Control: return null
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -73,6 +92,47 @@ func _store(raw: Dictionary) -> DebugStore:
 	file.close()
 	return DebugStore.new(raw.block_id, dir)
 
+## SEN-C-722: in a team, on the smallest canvas (360x640) and a tall one (360x780), the button's rect meets none of the
+## game's controls showing, and it sits under all of them (just over the world's touches).
+func _clear_of_controls(scene: Node, farming: Node, button: Button) -> void:
+	var row: Control = scene._voice_row
+	var real_team: Node = row.get("team")
+	var stand_in := TeamStandIn.new()
+	root.add_child(stand_in)
+	row.set("team", stand_in)
+	row.call("sync")
+	var window_size := root.size
+	for canvas: Vector2i in [Vector2i(360, 640), Vector2i(360, 780)]:
+		root.size = canvas
+		await process_frame
+		await process_frame
+		scene._place_guide()
+		await process_frame
+		var box: Control = row.get("box")
+		var key: Control = row.get("key")
+		_check(box.is_visible_in_tree() and key.is_visible_in_tree(), "%s: in a team the pill and mic key show" % canvas)
+		var own := button.get_global_rect()
+		var others := {"mic key": key, "team pill": row.get("pill"), "place chip": scene._place_chip, "top bar": scene._header,
+			"guide bar": farming._tip, "action keys": farming._keys, "second action": farming._second, "quick bar": farming._bar,
+			"phone button": farming.phone_button}
+		for label: String in others:
+			var c: Control = others[label]
+			if c == null or not c.is_visible_in_tree(): continue
+			_check(not own.intersects(c.get_global_rect()), "%s: +1000 %s clear of the %s %s" % [canvas, own, label, c.get_global_rect()])
+		var phone: Rect2 = farming.phone_button.get_global_rect()
+		_check(own.position.x >= 0.0 and own.end.y <= canvas.y and is_equal_approx(own.end.y, phone.end.y) and own.end.x < phone.position.x
+			and own.position.y > (key as Control).get_global_rect().end.y,
+			"%s: on screen, on the phone button's row just left of it, under the team row (%s / %s)" % [canvas, own, phone])
+	var canvas_layer: Node = button.get_parent()
+	_check(button.get_index() == scene._controls.get_index() + 1, "just over the world's touches")
+	for c: Node in [scene._header, scene._place_chip, row, farming._ui]:
+		_check(c.get_parent() == canvas_layer and c.get_index() > button.get_index(), "%s draws over the button" % c.name)
+	root.size = window_size
+	row.set("team", real_team)
+	row.call("sync")
+	stand_in.queue_free()
+	await process_frame
+
 func _run() -> void:
 	var raw: Dictionary = Fixture.farm()
 	# The release and preview packages: no setting, no button.
@@ -91,7 +151,8 @@ func _run() -> void:
 	var button: Button = scene._debug_coins
 	_check(button != null and button.get_parent() == scene._canvas and button.text == "+1000", "the internal package shows +1000")
 	if button != null:
-		_check(button.offset_top >= scene._place_chip.offset_bottom and button.size.y >= 44.0, "under the place chip, a 44 touch target")
+		_check(button.size.y >= 44.0, "a 44 touch target")
+		await _clear_of_controls(scene, farming, button)
 		button.pressed.emit()
 		_check(await _wait_for(func(): return int(farming.farm.get("coins", 0)) == after), "a press adds 1000 coins (%d → %s)" % [before, farming.farm.get("coins")])
 		_check(store.sent.back() == [{"type": "debug_coins", "amount": 1000}], "it sends one debug_coins command (%s)" % [store.sent.back()])
