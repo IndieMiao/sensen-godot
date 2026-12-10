@@ -838,3 +838,70 @@ func test_farm_two_line_names_clear_the_icon_and_the_count() -> void:
 		assert_float(second).override_failure_message("%s: second line to %.2f, ×1 from %.2f" % [names[i], second, qty_top]).is_less_equal(qty_top)
 	assert_bool((bar.cells()[0]._name as Label).has_theme_constant_override(&"line_spacing")).is_false()   # P0's bar
 	themed.queue_free()
+
+# ---------------------------------------------------------------- SEN-C-702 a two-line Chinese name on the farm bar
+
+## The outline of `text` at `font` / `fs` against its baseline: [top, bottom] of its glyphs' contours (control points
+## included, so never inside the curve). Read at 8× the size and scaled back: the shape a phone draws (×3, ×4), not the
+## 1× hinting, which pulls a 10 px Chinese glyph's top up by half a pixel more.
+static func _outline(text: String, font: Font, fs: int) -> Vector2:
+	var ts := TextServerManager.get_primary_interface()
+	var line := TextLine.new()
+	line.add_string(text, font, fs)
+	var ink := Vector2(INF, -INF)
+	for g: Dictionary in ts.shaped_text_get_glyphs(line.get_rid()):
+		for p: Vector3 in ts.font_get_glyph_contours(g.font_rid, fs * 8, g.index).get("points", []):
+			ink = Vector2(minf(ink.x, p.y / 8.0), maxf(ink.y, p.y / 8.0))
+	return ink
+
+## Where label `l`'s character `at` has its line's baseline, in the label's parent's space, as the label draws it: the
+## line's top from Label's own layout, plus that line's ascent (a Chinese line's is Noto Sans SC's, taller than Nunito's),
+## the label at its pixel-snapped position.
+static func _drawn_baseline(l: Label, at: int, line_text: String) -> float:
+	var ts := TextServerManager.get_primary_interface()
+	var line := TextLine.new()
+	line.add_string(line_text, l.get_theme_font(&"font"), l.get_theme_font_size(&"font_size"))
+	var y := roundf(l.position.y) if l.get_viewport().gui_snap_controls_to_pixels else l.position.y
+	return y + l.get_character_bounds(at).position.y + ts.shaped_text_get_ascent(line.get_rid())
+
+## SEN-C-702 (C-660 V-2528 / V-2509): under P0's 中文 (Noto Sans SC behind Nunito) 「小萝卜种子」 is shown 「小萝卜」 /
+## 「种子」, the bar's tightest two-line name: its first line cleared the icon's box by 0.5–0.67 px in C-660's renders.
+## The first line's glyphs clear the icon's box, the second's clear the ×1's, and the icon's box clears the ×1: none
+## of the three touch. A tighter leading, another font or a moved icon that closes a gap fails here first.
+func test_farm_two_line_chinese_name_clears_the_icon_and_the_count() -> void:
+	var locale := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	Localization.set_cjk_fonts(true)
+	var themed := Control.new()   # the game's theme, as the farm's UI root carries it
+	themed.theme = UiKit.theme()
+	bar.get_parent().add_child(themed)
+	var farm := UiQuickBar.new(true)
+	farm.haptics = false
+	farm.position = Vector2(12, 600)
+	themed.add_child(farm)
+	farm.slots = [{id = "zh_seed", icon = T, title = "小萝卜种子", quantity = 1}]
+	await await_idle_frame()
+	var cell: UiItemCell = farm.cells()[0]
+	var l: Label = cell._name
+	var qty: Label = cell._qty
+	assert_str(l.text).is_equal("小萝卜\n种子")
+	assert_int(l.get_line_count()).is_equal(2)
+	var base := UiKit.theme().get_constant(&"line_spacing", l.theme_type_variation)
+	assert_int(l.get_theme_constant(&"line_spacing")).is_equal(base - UiItemCell.QUICK_TWO_LINE_TIGHTEN)
+	assert_str(qty.text).is_equal("×1")
+	var font := l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	var ts := TextServerManager.get_primary_interface()
+	var shaped := TextLine.new()
+	shaped.add_string("萝", font, fs)
+	assert_str(ts.font_get_name(ts.shaped_text_get_glyphs(shaped.get_rid())[0].font_rid)).is_equal("Noto Sans SC")   # the bundled fallback, not a system font
+	var first := _drawn_baseline(l, 0, "小萝卜") + _outline("小萝卜", font, fs).x
+	var second := _drawn_baseline(l, 4, "种子") + _outline("种子", font, fs).y
+	var icon_bottom := cell._icon.position.y + cell._icon.size.y
+	var qty_top := _drawn_baseline(qty, 1, qty.text) + _outline(qty.text, qty.get_theme_font(&"font"), qty.get_theme_font_size(&"font_size")).x
+	assert_float(first).override_failure_message("小萝卜 from %.2f, icon box to %.2f" % [first, icon_bottom]).is_greater(icon_bottom)
+	assert_float(second).override_failure_message("种子 to %.2f, ×1 from %.2f" % [second, qty_top]).is_less(qty_top)
+	assert_float(icon_bottom).override_failure_message("icon box to %.2f, ×1 from %.2f" % [icon_bottom, qty_top]).is_less(qty_top)
+	themed.queue_free()
+	Localization.set_cjk_fonts(false)
+	TranslationServer.set_locale(locale)
