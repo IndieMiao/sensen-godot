@@ -36,6 +36,9 @@ extends UiDrawer
 ## with no gap written on it (SEN-Q-1108 replaces LOCK-10's gap-on-the-key here; P0 keeps it): the amber tiles show what
 ## is short and the page's `Requests today 6/6` the cap; a tap shakes it and flashes the first short tile. The sheet's
 ## tiles use the same four columns (the page's 336: 84 each).
+## C-704 (SEN-C-701 design v2, owner SEN-Q-1125): the row is the kit's HAND-IN row (UiHandInRow), drawn as before; a tile's
+## `Name have/need` folds when it leaves less than 4 of its column (UiNeedTile.FIT_ROOM), on the sheet's 84 as on the
+## list's 78 (V-2538); a grey key's tap flashes the short tile amber, as Scott's sheets do.
 
 signal command_requested(command: Dictionary)
 ## A slot's refill time came while the drawer is open: the town reads the save again (the server draws the request).
@@ -459,17 +462,10 @@ func _still(c, serial: int, today_before: int) -> bool:
 func _wait(ms: float) -> void:
 	await get_tree().create_timer(UiKit.secs(ms), true).timeout
 
-## MS-02: a grey key shakes and the row's first short need flashes `action/danger` (120); no gap is written (C-696).
+## MS-02: a grey key shakes and the row's first short need flashes amber (120); no gap is written (C-696). C-704 (SEN-C-701
+## design v2 §2): amber as every HAND-IN row's (UiHandInRow.refuse), no longer `action/danger`.
 func refuse(c: UiBoardCard) -> void:
-	UiMotion.shake(c.command_button())
-	for t in c.need_tiles():
-		var tile := t as UiNeedTile
-		if tile == null or tile.state() != UiNeedTile.State.SHORT: continue
-		tile.modulate = UiTokens.COLOR_ACTION_DANGER
-		var tw := UiMotion.tween(tile, UiTokens.MOTION_EASING_LINEAR)
-		tw.tween_interval(UiKit.secs(UiTokens.MOTION_DURATION_FAST_MS))
-		tw.tween_callback(func(): tile.modulate = Color.WHITE)
-		break
+	UiHandInRow.refuse(c.command_button(), c.need_tiles())
 
 ## Where request `id`'s key is on screen (Vector2.INF when it is not on the list).
 func key_point(id: int) -> Vector2:
@@ -570,7 +566,7 @@ func _request_page(rules: Dictionary, now: int) -> void:
 	page_box.add_child(UiObjectHeader.new({title = d.title, state = d.status, effect = COPY.effect % str(d.noun)}))
 	var tiles: Array = []
 	for n: Dictionary in d.needs: tiles.append(UiNeedTile.new(str(n.name), int(n.have), int(n.need), UiNeedTile.Size.S, n.icon))
-	var grid := UiNeedGrid.new(tiles)   # C-696 (SEN-Q-1117): the list's four equal columns, the page's 336 wide
+	var grid := UiNeedTile.grid(tiles)   # C-696 (SEN-Q-1117): the list's four equal columns, the page's 336 wide
 	grid.name = "Needs"
 	page_box.add_child(grid)
 	page_box.add_child(UiFactRow.new(COPY.delivery, str(d.reward)))

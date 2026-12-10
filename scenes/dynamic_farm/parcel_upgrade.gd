@@ -9,6 +9,11 @@ extends UiDrawer
 ## C-186 (C-185 §3.4 / MS-17): while an upgrade is out the sheet holds its level (`hold`); on success hand_in() plays the
 ## three needs going in, the town shows the level-up card, and release() fades the next level in (120). A tap on the grey
 ## key shakes it and flashes the first short need's ring (MS-02); its toast is the town's, only when it differs from the key.
+## C-704 (SEN-C-701 design v2 §3–4, owner SEN-Q-1125; LOCK-10 as it scopes it, dynamic farm only): the needs (still
+## NEED-TILE L) in UiNeedGrid's four equal columns over the page's width (82 each), a name too wide for its column on its
+## own line; short of materials or coins the key is a grey `Upgrade` (no gap written: the amber tile shows it, so the
+## town has no toast for it); a tap on it shakes it and flashes the first short tile amber (UiHandInRow.refuse). The
+## page, What changes, the full-width key at its foot and Close are unchanged.
 
 signal upgrade_requested
 
@@ -30,7 +35,7 @@ var subtitle: Label
 var needs: VBoxContainer
 var changes: VBoxContainer
 var button: UiCommandButton
-var _tiles: HFlowContainer
+var _tiles: UiNeedGrid
 var _rows: VBoxContainer
 ## C-186: an upgrade is out; refresh() keeps the farm but leaves the level drawn until release().
 var hold := false
@@ -48,7 +53,7 @@ func _init(farm_: Dictionary) -> void:
 	needs.add_theme_constant_override(&"separation", 10)
 	_gap(needs, 4.0)
 	needs.add_child(UiKit.label(COPY.needs, UiTokens.STYLE_C12_XB))
-	_tiles = UiNeedTile.group([])
+	_tiles = UiNeedTile.grid([])
 	needs.add_child(_tiles)
 	body.add_child(needs)
 	changes = VBoxContainer.new()
@@ -82,7 +87,8 @@ func _init(farm_: Dictionary) -> void:
 func action_area() -> Control: return button if button != null and button.is_visible_in_tree() else null
 
 ## What the sheet shows for a farm (pure; tests read it): {title, top, tiles: [{id, name, have, need}],
-## changes: [{icon, text, note}], reason}. `reason` is the first gap, "" when the upgrade can go.
+## changes: [{icon, text, note}], reason}. `reason` is "" when the upgrade can go, else the key's grey words: short of a
+## material or coins its own verb `Upgrade` (C-704: the gap is not written; the tiles show it).
 static func model(rules: Dictionary, farm_: Dictionary) -> Dictionary:
 	var level := ParcelFarm.farm_level(farm_)
 	var next := ParcelFarm.next_level(rules, level)
@@ -92,12 +98,7 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Dictionary:
 	for item: String in next.items:
 		tiles.append({"id": item, "name": ParcelItems.name_of(item), "have": int(bag.get(item, 0)), "need": int(next.items[item])})
 	tiles.append({"id": "coins", "name": "Coins", "have": int(farm_.get("coins", 0)), "need": int(next.coins)})
-	var reason := ""
-	for t: Dictionary in tiles:
-		if int(t.have) >= int(t.need): continue
-		var short := int(t.need) - int(t.have)
-		reason = COPY.coins % short if t.id == "coins" else COPY.short % [short, str(t.name)]
-		break
+	var reason := COPY.upgrade if tiles.any(func(t: Dictionary): return int(t.have) < int(t.need)) else ""
 	var probe := farm_.duplicate()
 	probe.level = int(next.level)
 	var energy_now := ParcelFarm.max_energy(rules, farm_)
@@ -177,17 +178,9 @@ func release() -> void:
 	body.modulate.a = 0.0
 	UiMotion.tween(body, UiTokens.MOTION_EASING_STANDARD).tween_property(body, ^"modulate:a", 1.0, UiKit.secs(UiTokens.MOTION_DURATION_FAST_MS))
 
-## MS-02: the grey key shakes and the first short need's ring flashes `action/danger` (120).
+## MS-02: the grey key shakes and the first short need flashes amber (120; C-704, no longer `action/danger`).
 func refuse() -> void:
-	UiMotion.shake(button)
-	for t in _tiles.get_children():
-		var tile := t as UiNeedTile
-		if tile == null or tile.state() != UiNeedTile.State.SHORT: continue
-		tile.modulate = UiTokens.COLOR_ACTION_DANGER
-		var tw := UiMotion.tween(tile, UiTokens.MOTION_EASING_LINEAR)
-		tw.tween_interval(UiKit.secs(UiTokens.MOTION_DURATION_FAST_MS))
-		tw.tween_callback(func(): tile.modulate = Color.WHITE)
-		break
+	UiHandInRow.refuse(button, _tiles.get_children())
 
 ## One What changes row, as HOME-1's: icon 16 · what (fills) · the value it replaces.
 static func _change_row(c: Dictionary) -> Control:

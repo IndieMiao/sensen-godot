@@ -16,6 +16,12 @@ extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## drawer but the 336-wide modal panel (shop_panel.gd): `Animals` is its name tag, ✕ takes the foot's Close, `hero_parcel`
 ## stands in for its own hero; the cards as they were, scrolling in the panel when they do not fit. No decision area: the
 ## toasts go under the panel's foot.
+## C-704 (SEN-C-701 design v2 §2 / §4, owner SEN-Q-1125; LOCK-10 and LOCK-16 as it scopes them, dynamic farm only): each
+## card is the kit's HAND-IN row (UiHandInRow): picture, name and `2/6` on the left, `Buy` top right (no longer a
+## full-width key at the card's foot), the feed and coins tiles under them in four equal columns (no longer at the name's
+## right end). Short of feed or coins the key is a grey `Buy` with no gap written (the amber tile shows it); `Coop needed`
+## and `Coop full` stay on the key, gates before gaps as the server refuses. Panel, the three rows, pictures, counts and
+## the three dots unchanged.
 
 signal buy_requested(building: int)
 
@@ -38,7 +44,6 @@ const CONTEXT := "animals"
 ## Refusals that say the save is not what the sheet showed (SEN-C-599#45 ②): no toast, the row's grey key says it.
 const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]
 const ICON := 40.0
-const KEY_H := 34.0
 const CARD_GAP := 10
 const CARD_RADIUS := 12.0
 const CARD_PAD := 12.0
@@ -86,7 +91,8 @@ func _notification(what: int) -> void:
 ## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name (the game's language), en (the
 ## English name, ROWS), house (English), building (id, 0 when not built), animal (the kind its picture shows), built,
 ## count, max, tiles: [{id, name, have, need}] (the feed, then Coins; none when not built or full), reason} — `reason`
-## the key's gap in the server's order, "" when it can be bought. With `translate` (the UI auto-translates) names,
+## the key's grey words in the server's order (a gate, or `Buy` when only feed or coins are short), "" when it can be
+## bought. With `translate` (the UI auto-translates) names,
 ## tiles and reasons are in the game's language, else English.
 static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> Array:
 	var out: Array = []
@@ -118,15 +124,14 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 		out.append(entry)
 	return out
 
-## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`, `Need 3 more Carrot`,
-## `Need 120 more coins`; "" when there is none. `house` is the building's English name (the table's lines hold it).
+## A refusal in the key's words (LOCK-10; SEN-C-599#19): `Coop needed`, `Coop full`; short of feed or coins the key keeps
+## its verb, a grey `Buy` (C-704, SEN-Q-1125: the amber tile shows the gap); "" when there is none. `house` is the
+## building's English name (the table's lines hold it).
 static func reason_of(refusal: Dictionary, house: String, translate := false) -> String:
-	var d: Dictionary = refusal.get("detail", {})
 	match str(refusal.get("code", "")):
 		"": return ""
 		"ANIMAL_LIMIT": return say(COPY.full % house, translate)
-		"NOT_ENOUGH": return short_of(ParcelItems.name_of(str(d.item)), int(d.need) - int(d.have), translate)
-		"NOT_ENOUGH_COINS": return say(COPY.coins, translate) % (int(d.need) - int(d.coins))
+		"NOT_ENOUGH", "NOT_ENOUGH_COINS": return say(COPY.buy, translate)
 	# NO_BUILDING, and a house this client cannot sell for (NOT_LIVESTOCK / NOT_FOR_SALE): it cannot be bought here.
 	return say(COPY.needed % house, translate)
 
@@ -182,25 +187,21 @@ func _card(entry: Dictionary) -> Control:
 	card.name = "Card_%s" % entry.type
 	var box := UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, CARD_RADIUS, UiTokens.COLOR_BORDER, UiTokens.STROKE_DEFAULT)
 	card.add_theme_stylebox_override(&"panel", box.with_margins(CARD_PAD - 2.0, CARD_PAD, CARD_PAD, CARD_PAD))
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override(&"separation", 10)
-	card.add_child(col)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override(&"separation", 8)
-	col.add_child(row)
+	var row := UiHandInRow.new()
+	card.add_child(row)
 	var art: Texture2D = pictures.call(str(entry.animal)) if pictures.is_valid() else null
 	var icon := UiKit.icon(art, ICON)
 	icon.name = "Icon"
-	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	if not bool(entry.built):
 		icon.material = _grey()
 		icon.modulate.a = DIM_ALPHA
-	row.add_child(icon)
+	row.set_picture(icon)
 	var head := HBoxContainer.new()
+	head.name = "Head"
 	head.add_theme_constant_override(&"separation", 8)
-	head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.alignment = BoxContainer.ALIGNMENT_BEGIN
-	row.add_child(head)
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.lines.add_child(head)
 	var name_ := UiKit.label(str(entry.name), UiTokens.STYLE_ROW_TITLE_XB15)
 	name_.name = "Name"
 	name_.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -218,36 +219,22 @@ func _card(entry: Dictionary) -> Control:
 		var tile := UiNeedTile.new(str(t.name), int(t.have), int(t.need), UiNeedTile.Size.S, tile_art)
 		tile.name = "Need_%s" % t.id
 		tiles.append(tile)
-	if not tiles.is_empty():
-		# One line at the row's right end (the design's F2), not the kit's wrap group: the row leaves them their width.
-		var needs := HBoxContainer.new()
-		needs.name = "Needs"
-		needs.add_theme_constant_override(&"separation", int(UiTokens.SIZE_NEED_TILE_GAP_X))
-		needs.size_flags_horizontal = Control.SIZE_SHRINK_END
-		needs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		for t in tiles: needs.add_child(t)
-		row.add_child(needs)
+	row.set_tiles(tiles)
 	var key := UiCommandButton.new(say(COPY.buy, translating), UiCommandButton.Kind.PRIMARY, true)
 	key.name = "Buy"
-	key.custom_minimum_size.y = KEY_H
 	key.sends = true
 	key.reason = str(entry.reason)
 	key.set_meta(&"building", int(entry.building))
 	var id := int(entry.building)
 	key.activated.connect(func(): if holding == 0: buy_requested.emit(id))
 	key.unavailable_pressed.connect(func(_r: String): _refused(key, tiles))
-	col.add_child(key)
+	row.set_key(key)
 	keys[entry.type] = key
 	return card
 
 ## M-02: the grey key shakes and the first short tile flashes amber; nothing is sent.
 func _refused(key: Control, tiles: Array) -> void:
-	UiMotion.shake(key)
-	for t in tiles:
-		var tile := t as UiNeedTile
-		if tile != null and tile.state() == UiNeedTile.State.SHORT:
-			UiMotion.flash(tile, UiTokens.COLOR_AMBER)
-			return
+	UiHandInRow.refuse(key, tiles)
 
 static func _grey() -> ShaderMaterial:
 	if _grey_shader == null:

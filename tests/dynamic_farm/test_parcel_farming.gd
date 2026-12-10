@@ -1377,12 +1377,13 @@ func _upgrade_sheet() -> void:
 	_check(m.title == "Farm Lv1 → Lv2" and not m.top, "sheet: Farm Lv1 → Lv2")
 	_check(m.tiles == [{"id": "wood", "name": "Timber", "have": 2, "need": 6}, {"id": "stone", "name": "Stone", "have": 9, "need": 4},
 		{"id": "coins", "name": "Coins", "have": 12, "need": 100}], "sheet: Timber, Stone, then Coins, have / need")
-	_check(m.reason == "Need 4 more Timber", "sheet: the first gap on the key, materials first: " + str(m.reason))
+	# C-704 (SEN-Q-1125): short of anything the key is a grey `Upgrade`, the gap is not written (the amber tile shows it).
+	_check(m.reason == "Upgrade", "sheet: short of Timber, a grey Upgrade, no gap on the key: " + str(m.reason))
 	var rows := func(changes: Array) -> Array: return changes.map(func(c): return {"icon": c.icon, "text": c.text, "note": c.note})
 	_check(rows.call(m.changes) == [{"icon": "energy", "text": "Max Energy 210", "note": "now 200"}], "sheet: Lv2 adds Max Energy only")
 	_check(m.changes[0].get("from") == 200 and m.changes[0].get("to") == 210, "sheet: the level card's `200 → 210` numbers (C-186)")
 	farm.bag.wood = 6
-	_check(Upgrade.model(rules, farm).reason == "Need 88 more coins", "sheet: then the coins")
+	_check(Upgrade.model(rules, farm).reason == "Upgrade", "sheet: short of coins, still a grey Upgrade")
 	farm.coins = 100
 	_check(Upgrade.model(rules, farm).reason == "", "sheet: enough, the key can go")
 	farm.level = 2
@@ -1402,6 +1403,6 @@ func _upgrade_sheet() -> void:
 	farm.level = 1
 	farm.coins = 0
 	sheet.refresh(farm)
-	_check(sheet.button.visible and sheet.button.reason == "Need 100 more coins" and sheet._tiles.get_child_count() == 3,
-		"sheet: refreshed to Lv1, three tiles and the gap on the key")
+	_check(sheet.button.visible and sheet.button.reason == "Upgrade" and sheet.button.text == "Upgrade" and sheet._tiles.get_child_count() == 3,
+		"sheet: refreshed to Lv1, three tiles and a grey Upgrade")
 	sheet.free()

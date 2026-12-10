@@ -6,18 +6,26 @@ extends BaseButton
 ##   short  have < need: amber arc + amber have number, warm core
 ##   count  usage or collection counts (Meals 100/300, Fish-dex 12/20): green partial arc, ink number
 ## The ring is have ÷ need rounded DOWN to 10 % and capped at 100 %, like the main's Progress variants.
-## L 64 (panels) · M 48 (cards, recipes) · S 36 (list rows, hint cards, the HUD Energy panel). Put tiles in
-## UiNeedTile.group() (wrap layout), never a fixed grid. Tapping emits `pressed`; the host shows a
-## UiNeedSource (one line + Show, guide only). The gap itself goes on the button (UiCommandButton.reason).
+## L 64 (panels) · M 48 (cards, recipes) · S 36 (list rows, hint cards, the HUD Energy panel). Tiles of a free group go
+## in UiNeedTile.group() (wrap layout); a card that lists what it takes and has one key to hand it in (the HAND-IN row,
+## UiHandInRow) lays them in UiNeedTile.grid(): equal columns, so they line up from card to card. Tapping emits `pressed`;
+## the host shows a UiNeedSource (one line + Show, guide only).
 ## C-696 (owner SEN-Q-1115 / Q-1117, C-695 v7): the dynamic farm's Request Board lays its tiles in UiNeedGrid's four equal
-## columns instead; a tile there is told its column's width (fit_width) and, when `Name have/need` does not fit in it,
-## puts the name on its own centred line above `have/need`, wrapping the name too when it alone is wider.
+## columns; a tile there is told its column's width (fit_width) and, when `Name have/need` does not fit in it with
+## FIT_ROOM to spare, puts the name on its own centred line above `have/need`, wrapping the name too when it alone is
+## wider. C-704 (owner SEN-Q-1125, SEN-C-701 design v2): the same grid on Scott's Upgrade Farm, Kitchen Upgrades and
+## Animals and on the bag's Blueprints page. There a gap of materials or coins is no longer written on the key: the key
+## keeps its own verb in the grey look and the amber tile shows what is short; a gate a tile cannot show (`Farm Lv4
+## needed`, `Coop full`) still goes on the key (UiCommandButton.reason). P0's main farm keeps the gap on its keys.
 
 enum Size { L, M, S }
 enum State { MET, SHORT, COUNT }
 
 const _LABEL_GAP := {Size.L: 6, Size.M: 5, Size.S: 4}   # ring → label gap in each main
 const _NAME_GAP := 3                                    # "Name" → "have/need"
+## C-704 (V-2538 on C-696): `Name have/need` stays on one line only with this much of its column to spare (C-695 v7's
+## list: 78 columns fold above about 74), so the list and the request sheet fold alike.
+const FIT_ROOM := 4.0
 
 var size_class: Size = Size.L
 var icon: Texture2D: set = set_icon
@@ -121,12 +129,16 @@ func icon_side() -> float:
 	return float({Size.L: UiTokens.SIZE_NEED_TILE_ICON_L, Size.M: UiTokens.SIZE_NEED_TILE_ICON_M,
 		Size.S: UiTokens.SIZE_NEED_TILE_ICON_S}[size_class])
 
-## C-696: lay the tile out inside a column `w` wide (UiNeedGrid): `Name have/need` on one line when it fits, else the
-## name on its own centred line (wrapped within `w` when it alone is wider) and `have/need` under it. 0: one line.
+## C-696: lay the tile out inside a column `w` wide (UiNeedGrid): `Name have/need` on one line when it fits within
+## `w` − FIT_ROOM (C-704), else the name on its own centred line (wrapped within that room when it alone is wider) and
+## `have/need` under it. 0: one line.
 func fit_width(w: float) -> void:
 	if is_equal_approx(w, _fit_w): return
 	_fit_w = w
 	_restack()
+
+## The width `Name have/need` may take on one line in its column (fit_width − FIT_ROOM); 0 when it is in no column.
+func fit_room() -> float: return maxf(1.0, _fit_w - FIT_ROOM) if _fit_w > 0.0 else 0.0
 
 ## Whether the name stands on its own line (fit_width found `Name have/need` too wide for the column).
 func stacked() -> bool: return _name != null and _name.get_parent() == _col
@@ -141,16 +153,24 @@ func _restack() -> void:
 	_name.custom_minimum_size.x = 0.0
 	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_name.size_flags_horizontal = Control.SIZE_FILL
-	if _fit_w > 0.0 and _line.get_combined_minimum_size().x > _fit_w:
+	var room := fit_room()
+	if room > 0.0 and _line.get_combined_minimum_size().x > room:
 		_line.remove_child(_name)
 		_col.add_child(_name)
 		_col.move_child(_name, 1)
 		_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		if _name.get_combined_minimum_size().x > _fit_w:
+		if _name.get_combined_minimum_size().x > room:
 			_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			_name.custom_minimum_size.x = _fit_w
+			_name.custom_minimum_size.x = room
 	update_minimum_size()
+
+## C-704 (SEN-C-701 design v2 §7): tiles in equal columns (UiNeedGrid): `columns` at most, fewer when one would be
+## narrower than `min_column` (the Blueprints card's 124: two).
+static func grid(tiles: Array, columns := UiNeedGrid.COLUMNS, min_column := UiNeedGrid.MIN_COLUMN) -> UiNeedGrid:
+	var g := UiNeedGrid.new(tiles, columns)
+	g.min_column = min_column
+	return g
 
 ## Tiles of one group in a wrap layout (gap 10 across, 12 down), so long labels never collide.
 static func group(tiles: Array) -> HFlowContainer:
