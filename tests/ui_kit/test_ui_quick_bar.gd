@@ -768,3 +768,73 @@ func test_farm_bag_end_disc_counts_blueprints() -> void:
 	assert_bool(disc.visible).is_false()
 	assert_bool(farm._end_dot.visible).is_true()
 	farm.queue_free()
+
+# ---------------------------------------------------------------- SEN-C-660 two-line names on the farm bar
+
+## The ink of `text` at `font` / `fs` against its baseline: [top, bottom] from the glyphs' boxes (a pixel of padding
+## around each, so boxes that only meet still leave the ink apart).
+static func _ink(text: String, font: Font, fs: int) -> Vector2:
+	var ts := TextServerManager.get_primary_interface()
+	var line := TextLine.new()
+	line.add_string(text, font, fs)
+	var ink := Vector2.ZERO
+	for g: Dictionary in ts.shaped_text_get_glyphs(line.get_rid()):
+		var off: Vector2 = ts.font_get_glyph_offset(g.font_rid, Vector2i(fs, 0), g.index)
+		var size: Vector2 = ts.font_get_glyph_size(g.font_rid, Vector2i(fs, 0), g.index)
+		if size.y <= 0.0: continue
+		ink = Vector2(minf(ink.x, off.y), maxf(ink.y, off.y + size.y))
+	return ink
+
+## Where a centred label's line `i` sits: its baseline in the label's parent's space, as Label draws it.
+static func _baseline(l: Label, i: int) -> float:
+	var font := l.get_theme_font(&"font")
+	var fs := l.get_theme_font_size(&"font_size")
+	var spacing := l.get_theme_constant(&"line_spacing")
+	var lines := l.get_line_count()
+	var block := lines * font.get_height(fs) + (lines - 1) * spacing
+	return l.position.y + (l.size.y - block) * 0.5 + font.get_ascent(fs) + i * (font.get_height(fs) + spacing)
+
+## SEN-C-660 (C-649 V-2354 ②): on the farm's frosted bar a name on two lines sets its lines 2 closer, still centred on
+## the name band: the first line's glyphs clear the icon's box and the second's clear the ×1, which keeps its place, as
+## does the icon. One-line names and the plain (P0) bar are drawn as before.
+func test_farm_two_line_names_clear_the_icon_and_the_count() -> void:
+	var themed := Control.new()   # the game's theme, as the farm's UI root carries it
+	themed.theme = UiKit.theme()
+	bar.get_parent().add_child(themed)
+	var farm := UiQuickBar.new(true)
+	farm.haptics = false
+	farm.position = Vector2(12, 600)
+	themed.add_child(farm)
+	var names := ["Starter Spade", "Sweet Potato", "Strawberry Seeds", "Pail"]
+	var slots := []
+	for n in names: slots.append({id = n, icon = T, title = n, quantity = 1})
+	farm.slots = slots
+	bar.slots = [{id = "plain", icon = T, title = "Sweet Potato", quantity = 1}]
+	await await_idle_frame()
+	for i in names.size():
+		var cell := farm.cells()[i]
+		var l: Label = cell._name
+		var qty: Label = cell._qty
+		var base := UiKit.theme().get_constant(&"line_spacing", l.theme_type_variation)
+		var font := l.get_theme_font(&"font")
+		var fs := l.get_theme_font_size(&"font_size")
+		assert_float(cell._icon.position.y).is_equal(0.0)   # the icon at the slot's top padding, as one-line slots
+		assert_float(cell._icon.size.y).is_equal(float(UiTokens.SIZE_QUICK_SLOT_ICON))
+		assert_float(qty.position.y + qty.size.y * 0.5).is_equal(float(UiTokens.SIZE_QUICK_SLOT_ICON) + 22.0 + 6.0)
+		if names[i] == "Pail":
+			assert_int(l.get_line_count()).is_equal(1)
+			assert_bool(l.has_theme_constant_override(&"line_spacing")).is_false()
+			continue
+		assert_int(l.get_line_count()).override_failure_message(names[i]).is_equal(2)
+		assert_int(l.get_theme_constant(&"line_spacing")).is_equal(base - UiItemCell.QUICK_TWO_LINE_TIGHTEN)
+		var words: PackedStringArray = names[i].split(" ")
+		var first := _baseline(l, 0) + _ink(words[0], font, fs).x
+		var second := _baseline(l, 1) + _ink(words[1], font, fs).y
+		var icon_bottom := cell._icon.position.y + cell._icon.size.y
+		var qf := qty.get_theme_font(&"font")
+		var qfs := qty.get_theme_font_size(&"font_size")
+		var qty_top := qty.position.y + (qty.size.y - qf.get_height(qfs)) * 0.5 + qf.get_ascent(qfs) + _ink(qty.text, qf, qfs).x
+		assert_float(first).override_failure_message("%s: first line at %.2f, icon to %.2f" % [names[i], first, icon_bottom]).is_greater_equal(icon_bottom)
+		assert_float(second).override_failure_message("%s: second line to %.2f, ×1 from %.2f" % [names[i], second, qty_top]).is_less_equal(qty_top)
+	assert_bool((bar.cells()[0]._name as Label).has_theme_constant_override(&"line_spacing")).is_false()   # P0's bar
+	themed.queue_free()
