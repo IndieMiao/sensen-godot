@@ -20,9 +20,8 @@ extends Control
 ##      topping goes down at each tap, a press and drag moves one, off the pizza takes it off. Nothing says what the
 ##      order wants: no count, tick, progress, dimmed half or half named (GEN-007, GEN-008, GEN-009); a half and half
 ##      order has the plain divider; the customer's words are the only order (SEN-C-480, T-05), and one who changes their
-##      mind (`twist`) says so once the sauce is on. Every piece put down counts, once (T-01). A pizza gone wrong goes
-##      into the bin (taken up with nothing in hand, by a drag or held still on it, C-499): this order starts again from
-##      a new ball, no Energy. Undo, hold to clear;
+##      mind (`twist`) says so once the sauce is on. Every piece put down counts, once (T-01). A pizza gone wrong
+##      starts over from the pause layer (SEN-C-694: no bin and no Undo key at the bench's foot);
 ##   03 the brick oven (SEN-C-483, the owner's SEN-Q-768 plan one): the peel pushed up slides the pizza in (the view
 ##      closes in on the oven floor); the fire is on one side of this order's oven (the server's), so the finger circles
 ##      the pizza to turn it on the peel and bake it even, each sector browning by itself; from the skilled band the fire
@@ -30,7 +29,7 @@ extends Control
 ##      doneness; the peel pulled down brings it out, once, straight on to the cutting board. No Bake or confirm button.
 ##      What went in, when it came out and the turning go to the server, which bakes it again by the same model;
 ##   04 the cutting board (SEN-C-440): a swipe from off the pizza across it to off it is a cut through the centre,
-##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut; undo, hold to clear.
+##      snapped onto the order's lines when near one (not drawn); the card counts the slices cut (no Undo, SEN-C-694).
 ##      Only the swipe's two ends count (C-482, GEN-012): while the finger is down one straight line shows, the cut it
 ##      would make across the pizza (or, not a cut yet, the straight line from the press to the finger on the pizza), and
 ##      the cut drawn and counted after letting go is that same line;
@@ -81,6 +80,10 @@ const BUBBLE_FX := "res://assets/pizzeria/service/effects/curd_bubble.tscn"
 const SMOKE_FX := "res://assets/pizzeria/service/effects/oven_air.tscn"
 ## The art's stations are drawn for a 360 × 810 portrait; the page scales one to cover the screen.
 const STATION := Vector2(360, 810)
+## The customer at the counter (station px; their feet on the GuestSocket at y 64): the top of their head, and the point
+## just under their chin the tip of their words' tail reaches (SEN-C-694: the words under the face, not over it).
+const HEAD := Vector2(0, 64 - 200)
+const CHIN := Vector2(0, 64 - 122)
 const SNAPSHOT_DIR := "user://pizza_shift"
 ## The steps a pizza is made in (kept on the device, C-435 §8.2); step_list() is all the dots show (P-H4).
 const MAKING := ["top", "bake", "cut", "box", "serve"]
@@ -134,15 +137,10 @@ const HANDOFF_PAD := 24.0
 const BOX_REST := Vector2(0, 40)
 const RETURN_S := 0.18
 const TAP := 10.0
-const HOLD_CLEAR_MS := 600
 ## SEN-C-481 (GEN-003): the finger's way over the dough on the board (station px, the pizza's 260 across) that rolls it
-## out, a few rubs; a press with nothing in hand held this still this long on the pizza takes it up for the bin (C-499);
-## the dough dropped this close to the board's middle (dough radii) lands on it.
+## out, a few rubs; the dough dropped this close to the board's middle (dough radii) lands on it.
 const ROLL_PATH := 360.0
-const LIFT_MS := 450
 const BOARD_REACH := 1.15
-## The pizza taken up for the bin, this size.
-const HELD_SCALE := 0.6
 ## Player-visible copy (PM's C-45 final, C-439#15 / #16; slicing and boxing C-440#10; opening and closing the shop
 ## C-479#11).
 const LINES := {
@@ -151,7 +149,7 @@ const LINES := {
 	"serve": "Serve", "mine": "That's my pizza!",
 	"paused": "Paused", "resume": "Resume", "restart": "Start over", "leave": "Leave shop", "let_go": "Let customer go",
 	"restart_ask": "Start this pizza over?", "cancel": "Cancel", "let_go_ask": "Let this customer go?",
-	"let_go_yes": "Let go", "clear_ask": "Clear this step?", "clear": "Clear",
+	"let_go_yes": "Let go",
 	"gone": "The customer has left.", "settled": "This order is already done.", "refused": "The customer couldn't take this pizza.",
 	"coins_full": "Your coins are full.", "level": "Farm Lv%d needed", "failed": "That didn't work.",
 	"slice": "Slice", "box_it": "Box it up", "slice_first": "Slice it first.",
@@ -248,10 +246,8 @@ var tools := {}
 ## The trays, laid out by _lay_trays (one row, or two).
 var _trays: Control
 var _tray_list: Array = []
-var undo_key: Control
-## The dough bowl and the bin at the bench's foot (SEN-C-481).
+## The dough bowl at the bench's foot (SEN-C-481).
 var bowl: Parts.DoughBowl
-var bin: Parts.Bin
 var heat: Control
 ## The customer's words on the counter (Cards.TalkCard: the order, What?'s answer, the verdict); null when they say nothing.
 var talk: Control
@@ -279,19 +275,12 @@ var _stroke := false
 var _stroke_paused := false
 var _lifted := -1
 var _ghost: Ghost
-## SEN-C-481: the press's real start (ms) and how far the finger has been from it, where it last was; the piece under
-## it (moved once the finger moves, else the tap puts a new one down); the actions before it (a hold that takes the
-## pizza up takes back the stroke it began); rolling the dough out; the pizza taken up for the bin (and how far from
-## the finger its middle is); the dough or a sauce dragged out of its tray.
-var _press_real := 0
+## SEN-C-481: how far the finger has been from the press, where it last was; the piece under it (moved once the finger
+## moves, else the tap puts a new one down); rolling the dough out; a sauce dragged out of its tray.
 var _press_far := 0.0
 var _last_at := Vector2.INF
 var _under := -1
-var _actions_before := 0
 var _rolling := false
-var _on_pizza := false
-var pizza_up := false
-var _pizza_off := Vector2.ZERO
 var _tray_stroke := false
 var _dough_tween: Tween
 ## What the finger carries (C-482): "pizza" (into the box), "box" (to the customer) or ""; the finger's offset from it
@@ -362,11 +351,6 @@ func _process(_dt: float) -> void:
 	_refresh_energy()
 	_refresh_patience()
 	if step == "bake" and in_oven() and not paused: _oven_tick()
-	# A press held still on the pizza takes it up (for the bin), with nothing in hand (C-499: with something in hand a
-	# slow tap still puts it down; SEN-C-481).
-	if step == "top" and tool.is_empty() and _press != Vector2.INF and _on_pizza and not pizza_up and _press_far < TAP \
-			and not paused and Time.get_ticks_msec() - _press_real >= LIFT_MS:
-		lift_pizza(_last_at)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -693,9 +677,7 @@ func _show_station(which: String) -> void:
 	_station = (load(STATIONS[which]) as PackedScene).instantiate()
 	_station.name = "Station_" + which
 	_stage.add_child(_station)
-	if which != "prep":
-		bowl.visible = false
-		bin.visible = false
+	if which != "prep": bowl.visible = false
 	if old != null:
 		# M-15: the next station fades in over the last (260 ms).
 		_station.modulate.a = 0.0
@@ -744,10 +726,8 @@ func _layout() -> void:
 	steps_view.position = Vector2((view.x - steps_view.size.x) * 0.5, top + 36 + 8)
 	_tools.size = Vector2(view.x, 0)
 	_tools.position = Vector2(0, bottom - _tools.get_combined_minimum_size().y)
-	undo_key.position = Vector2(16, _tools.position.y - 12 - undo_key.size.y)
-	# The bin and the dough bowl either side of the bench's foot, level with the Bake peel's object (SEN-C-481).
+	# The dough bowl right of the bench's foot, level with the Bake peel's object (SEN-C-481).
 	var foot := _tools.position.y + (Parts.Tool.HIT - 4.0) * 0.5 + 2.0
-	bin.position = Vector2(16 + 24 - bin.size.x * 0.5, foot - bin.size.y * 0.5)
 	bowl.position = Vector2(view.x - 50 - bowl.size.x * 0.5, foot - bowl.size.y * 0.5)
 	# The gauge under the pizza (C-435 §4.1), kept above the foot of the screen when the view closes in (SEN-C-483).
 	heat.position = Vector2((view.x - heat.size.x) * 0.5, minf(_station_point(Vector2(0, 150)).y, bottom - heat.size.y - 24.0)
@@ -872,13 +852,6 @@ func _build_hud() -> void:
 	_tools.add_theme_constant_override(&"separation", 40)
 	_tools.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud.add_child(_tools)
-	undo_key = UndoKey.new()
-	undo_key.page = self
-	undo_key.visible = false
-	_hud.add_child(undo_key)
-	bin = Parts.Bin.new()
-	bin.visible = false
-	_hud.add_child(bin)
 	bowl = Parts.DoughBowl.new()
 	bowl.visible = false
 	bowl.dragged.connect(drag_dough)
@@ -1026,7 +999,6 @@ func _bare_counter() -> void:
 	_trays.visible = false
 	heat.visible = false
 	hint.visible = false
-	undo_key.visible = false
 	set_tools([])
 
 ## No cuts, no box yet (a new pizza, or one started over).
@@ -1182,7 +1154,7 @@ func _say(text: String) -> void:
 ## reaches it); over a sheet its tail tucks under the edge. A sheet too tall for the line under the step dots (SEN-C-447)
 ## lifts it up to the top bar, over the dots: the dots step aside while it is there. With no sheet it is back by the head.
 func _place_bubble() -> void:
-	var head := _station_point(Vector2(0, 64 - 200))
+	var head := _station_point(HEAD)
 	var y := head.y
 	if _modal != null and _modal.has_meta("sheet_top"):
 		var over := float(_modal.get_meta("sheet_top")) - 28.0
@@ -1213,9 +1185,9 @@ func _show_order() -> void:
 func _asked() -> bool:
 	return asked_shown or order.get("asked") == true
 
-## The customer's words under them on the counter (M-04 from their tail), over the foot of the counter, the tail up to
-## their head; a sheet's words (the verdict over the result card) above the sheet. `said`: their lines, one at a time
-## (SEN-C-637); each line keeps the card's foot where it was.
+## The customer's words right under their face (SEN-C-694, the owner's SEN-C-693: the foot of the screen was too low on a
+## portrait phone), the tail up to their head; with a sheet open, above the sheet. `said`: their lines, one at a time
+## (SEN-C-637); each line keeps the card's top where it was.
 func _open_talk(said: Array, keys: Array) -> void:
 	_drop_talk()
 	talk = Cards.TalkCard.new(Talk.name_of(order), said, size.x - 24.0, keys)
@@ -1232,8 +1204,11 @@ func _place_talk() -> void:
 	if not is_instance_valid(talk) or talk.get_parent() != _hud: return
 	var bottom := size.y - _safe(false) - 16.0
 	if _modal != null and _modal.has_meta("sheet_top"): bottom = float(_modal.get_meta("sheet_top")) - 12.0
-	talk.position = Vector2(12, bottom - talk.size.y)
-	talk.tail_x = _station_point(Vector2(0, 64 - 200)).x - talk.position.x
+	var y := bottom - talk.size.y
+	# The tail's tip under the chin of the customer at the counter; never down over a sheet or past the safe foot.
+	if customer.is_inside_tree(): y = minf(_station_point(CHIN).y + Cards.TalkCard.TAIL, y)
+	talk.position = Vector2(12, y)
+	talk.tail_x = _station_point(HEAD).x - talk.position.x
 	# Over a sheet too tall to leave room under the step dots, the words give way to it.
 	talk.visible = talk.position.y >= steps_view.position.y + 24.0 or not (_modal != null and _modal.has_meta("sheet_top"))
 
@@ -1326,7 +1301,6 @@ func _show_top() -> void:
 	_show_station("prep")
 	_ensure_dough()
 	_seat()
-	_drop_pizza_hold()
 	_dough.position = Vector2.ZERO
 	_dough.scale = Vector2.ONE
 	# Raw again: the last pizza's browning is not this one's (C-483#54).
@@ -1338,8 +1312,6 @@ func _show_top() -> void:
 	_build_trays()
 	heat.visible = false
 	hint.visible = false
-	undo_key.visible = true
-	bin.visible = true
 	bowl.visible = true
 	# What was in hand stays in hand if this bench has it (nothing is picked for the player: GEN-008).
 	if not tool.is_empty() and not _tray_list.any(func(t): return t.kind == tool.get("kind") and t.id == tool.get("id")):
@@ -1393,7 +1365,6 @@ func _refresh_top() -> void:
 		tray.picked_now = tray.kind == tool.get("kind") and tray.id == tool.get("id")
 	bowl.full = work.dough == Shop.Work.BALL
 	set_tools([{"id": "bake", "art": Art.art("peel_button"), "text": LINES.bake, "disabled": not work.is_flat() or work.is_empty()}])
-	undo_key.modulate.a = 0.4 if work.actions.is_empty() else 1.0
 
 ## The change of mind (the server's `twist`, C-434 §2.3: after the sauce) is due: not said yet, and the sauce is on (or the
 ## order wants none); at the Bake peel always (V-1735: it counts whether or not the sauce went on).
@@ -1450,8 +1421,7 @@ func on_board(screen: Vector2) -> bool:
 
 ## A press on the bench (SEN-C-481). Dough on the board, not rolled out yet: the press rolls it. Rolled out: with sauce or
 ## cheese in hand a stroke begins (it may start off the dough, C-435 §1.4); otherwise a piece under the finger is noted
-## (a drag moves it, a tap puts a new one down). With nothing in hand, held still on the pizza it is taken up for the bin
-## (_process).
+## (a drag moves it, a tap puts a new one down; SEN-C-694: the pizza itself is not taken up, there is no bin).
 func bench_press(at: Vector2) -> void:
 	_talk_press = at if step in ["order", "result"] else Vector2.INF
 	if step == "bake":
@@ -1466,17 +1436,14 @@ func bench_press(at: Vector2) -> void:
 	if step != "top" or paused or work == null: return
 	_press = at
 	_press_at = int(clock.call())
-	_press_real = Time.get_ticks_msec()
 	_press_far = 0.0
 	_last_at = at
 	_stroke = false
 	_lifted = -1
 	_under = -1
 	_rolling = false
-	_actions_before = work.actions.size()
-	_on_pizza = work.dough != Shop.Work.BALL and on_board(at)
 	if work.dough == Shop.Work.BOARD:
-		_rolling = _on_pizza
+		_rolling = on_board(at)
 		return
 	if not work.is_flat(): return
 	if tool.get("kind") in ["sauce", "cheese"]:
@@ -1508,9 +1475,6 @@ func bench_drag(at: Vector2) -> void:
 	_press_far = maxf(_press_far, at.distance_to(_press))
 	var from := _last_at
 	_last_at = at
-	if pizza_up:
-		_hold_pizza(at)
-		return
 	if _rolling:
 		roll(from, at)
 		return
@@ -1520,11 +1484,7 @@ func bench_drag(at: Vector2) -> void:
 	if _under >= 0 and _press_far >= TAP:
 		_lift_piece(_under, at)
 		return
-	if _stroke:
-		_stroke_to(at)
-		return
-	# Nothing in hand: a drag on the pizza takes it up (for the bin).
-	if tool.is_empty() and _on_pizza and _press_far >= TAP: lift_pizza(at)
+	if _stroke: _stroke_to(at)
 
 func bench_release(at: Vector2) -> void:
 	# The customer talking (SEN-C-637): a tap anywhere (not a drag) is a tap on their words, the next line.
@@ -1540,9 +1500,7 @@ func bench_release(at: Vector2) -> void:
 		return
 	if step != "top" or work == null or _press == Vector2.INF: return
 	var tap := _press_far < TAP and at.distance_to(_press) < TAP
-	if pizza_up:
-		drop_pizza(at)
-	elif _rolling:
+	if _rolling:
 		save_snapshot()
 	elif _lifted >= 0:
 		_dough.get_node("Pieces").lifted = -1
@@ -1567,7 +1525,6 @@ func bench_release(at: Vector2) -> void:
 	_press = Vector2.INF
 	_rolling = false
 	_under = -1
-	_on_pizza = false
 
 ## The stroke under way goes on to `at`: off the dough it pauses; back on, it goes on as a new stroke from there (not
 ## across the gap).
@@ -1665,86 +1622,6 @@ func _bump_dough() -> void:
 	_dough.scale = Vector2.ONE * 1.06
 	tw.tween_property(_dough, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
-# ---- the bin (SEN-C-481)
-## The pizza taken up off the board, its middle kept where it was against the finger; a stroke begun by this press is
-## taken back, a piece taken up goes back.
-func lift_pizza(at: Vector2) -> void:
-	if step != "top" or work == null or work.dough == Shop.Work.BALL or pizza_up: return
-	if _stroke:
-		_stroke = false
-		while work.actions.size() > _actions_before: work.actions.pop_back()
-		work.rebuild()
-		_changed()
-	if _lifted >= 0:
-		_dough.get_node("Pieces").lifted = -1
-		_lifted = -1
-	_ghost_end()
-	_rolling = false
-	_under = -1
-	pizza_up = true
-	# Taken up it shrinks under the finger (the point pressed stays under it), small enough to aim at the bin.
-	_pizza_off = (_dough.get_global_transform_with_canvas().origin - at) * HELD_SCALE
-	_buzz(20)
-	var tw := _bench_tween()
-	tw.tween_property(_dough, "scale", Vector2.ONE * HELD_SCALE, 0.12).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_hold_pizza(at)
-
-func _hold_pizza(at: Vector2) -> void:
-	var parent := _dough.get_parent() as Node2D
-	if parent == null: return
-	_dough.position = parent.get_global_transform_with_canvas().affine_inverse() * (at + _pizza_off)
-	bin.hover = at.distance_to(bin.center()) <= Parts.Bin.REACH
-
-## Let go of the pizza: over the bin it goes in and the order starts again; anywhere else it goes back on the board.
-func drop_pizza(at: Vector2) -> void:
-	if not pizza_up: return
-	pizza_up = false
-	var into := at.distance_to(bin.center()) <= Parts.Bin.REACH
-	bin.hover = false
-	if into:
-		trash_pizza()
-		return
-	var tw := _bench_tween()
-	tw.tween_property(_dough, "position", Vector2.ZERO, 0.18).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(_dough, "scale", Vector2.ONE, 0.18)
-
-## The pizza into the bin (SEN-C-481): this order's pizza from a new ball of dough in the bowl, the same customer, no
-## Energy and nothing sent (as Start over). What was in hand stays in hand.
-func trash_pizza() -> void:
-	if step != "top": return
-	var parent := _dough.get_parent() as Node2D
-	if parent != null:
-		# Falling in: the pizza as it was shrinks into the bin while the board is made ready.
-		var gone := Dough.new(rules.sauces.size())
-		gone.name = "Binned"
-		gone.radius = DOUGH_R
-		parent.add_child(gone)
-		gone.show_work(work)
-		gone.position = _dough.position
-		gone.scale = _dough.scale
-		var to: Vector2 = parent.get_global_transform_with_canvas().affine_inverse() * bin.center()
-		var tw := gone.create_tween()
-		tw.tween_property(gone, "position", to, 0.22).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-		tw.parallel().tween_property(gone, "scale", Vector2.ONE * 0.05, 0.22)
-		tw.tween_callback(gone.queue_free)
-	_buzz(30)
-	work = Shop.Work.new(rules.sauces.size())
-	topped = -1
-	bake = {}
-	_fresh_finish()
-	_drop_pizza_hold()
-	_dough.show_work(work)
-	_refresh_top()
-	save_snapshot()
-
-## The pizza back where it lies, not held.
-func _drop_pizza_hold() -> void:
-	pizza_up = false
-	if bin != null: bin.hover = false
-	if _dough != null:
-		_dough.position = Vector2.ZERO
-		_dough.scale = Vector2.ONE
-
 # ---- the trays
 ## A drag out of a tray takes the ingredient up into the hand and straight to the pizza: a topping or a pinch under the
 ## finger, put down where it is let go; sauce or cheese spread along the way the finger goes over the dough.
@@ -1808,34 +1685,6 @@ func _stroke_fx(at: Vector2) -> void:
 	_sprinkle.position = at
 	_sprinkle.restart()
 
-## Undo: the last action back (on the bench a stroke or a piece, on the cutting board a cut; a packed box is not
-## undone, C-482); held 600 ms: the step cleared after asking (C-435 §1.3).
-func undo() -> void:
-	if paused: return
-	match step:
-		"top":
-			if work != null and work.undo():
-				_changed()
-				save_snapshot()
-		"cut":
-			if cuts.is_empty(): return
-			cuts.pop_back()
-			_refresh_cut()
-			save_snapshot()
-
-func ask_clear() -> void:
-	var some := work != null and not work.actions.is_empty() if step == "top" else not cuts.is_empty() if step == "cut" else false
-	if not some: return
-	_ask(LINES.clear_ask, "", LINES.clear, LINES.cancel, func(yes: bool):
-		if not yes: return
-		if step == "cut":
-			cuts = []
-			_refresh_cut()
-		elif work != null:
-			work.clear()
-			_changed()
-		save_snapshot())
-
 func _tool_pressed(id: String) -> void:
 	match id:
 		"open": open_shop()
@@ -1870,7 +1719,6 @@ func _show_bake() -> void:
 	step = "bake"
 	_set_step_dot()
 	_trays.visible = false
-	undo_key.visible = false
 	_clear_extras()
 	_leave_oven()
 	_show_station("bake")
@@ -2166,7 +2014,6 @@ func _show_cut() -> void:
 	_rest_cutter(true)
 	goal = Parts.SliceGoal.new()
 	_hud.add_child(goal)
-	undo_key.visible = true
 	_refresh_cut()
 	save_snapshot()
 	_layout()
@@ -2179,7 +2026,6 @@ func _refresh_cut() -> void:
 	_dough.set_cuts(cuts, [])
 	if is_instance_valid(goal): goal.count = have
 	set_tools([_next_tool("cut", not cuts.is_empty(), cuts.is_empty())])
-	undo_key.modulate.a = 0.4 if cuts.is_empty() else 1.0
 
 ## The cutter lying by the board (the art's ToolSocket, beside the pizza), or taken up by the finger.
 func _rest_cutter(on: bool) -> void:
@@ -2324,7 +2170,6 @@ func _refresh_box() -> void:
 	if step != "box": return
 	if is_instance_valid(box_card): box_card.visible = not sealed
 	set_tools([])
-	undo_key.visible = false
 	_lay_drag_arrow()
 
 ## Where the pizza waits by the open box (the box's PizzaSocket's space): PIZZA_REST_Y down the station, raised so it is
@@ -2487,7 +2332,6 @@ func _show_serve(submitting: bool) -> void:
 	heat.visible = false
 	hint.visible = false
 	_trays.visible = false
-	undo_key.visible = false
 	_show_station("counter")
 	customer.show_look(int(order.get("look_seed", 0)))
 	customer.stand()
@@ -2739,13 +2583,10 @@ func open_pause() -> void:
 	_modal = panel
 	panel.open()
 
-## A press on the bench cut short (the pause layer over it): a stroke ends where it got to, a piece or the pizza taken up
-## goes back, the dough stays as rolled.
+## A press on the bench cut short (the pause layer over it): a stroke ends where it got to, a piece taken up goes back,
+## the dough stays as rolled.
 func _let_go_of_bench() -> void:
 	if step != "top" or _press == Vector2.INF and not _tray_stroke and _ghost == null: return
-	if pizza_up:
-		pizza_up = false
-		_drop_pizza_hold()
 	if _lifted >= 0 and _dough != null:
 		_dough.get_node("Pieces").lifted = -1
 		_dough.get_node("Pieces").queue_redraw()
@@ -2993,7 +2834,7 @@ func close_modal() -> void:
 	if bubble.visible: _place_bubble()
 	_place_talk()
 
-## A yes / no question over the modal scrim (Start over, Let customer go, Clear this step).
+## A yes / no question over the modal scrim (Start over, Let customer go, Leave shop).
 func _ask(question: String, detail: String, yes: String, no: String, done: Callable, danger := true) -> void:
 	close_modal()
 	var veil := _scrim(UiTokens.COLOR_SCRIM_MODAL)
@@ -3083,7 +2924,6 @@ class Pad extends Control:
 			page.bench_drag(at)
 			accept_event()
 
-## Undo (P-U1): a tap takes the last action back; held 600 ms, a ring fills and the step is cleared after asking.
 ## What the finger carries over the bench: the texture with a soft shadow under it (it is up off the bench); a ball of
 ## dough drawn as the bowl draws it.
 class Ghost extends Control:
@@ -3098,37 +2938,3 @@ class Ghost extends Control:
 		draw_circle(Vector2.ZERO, size.x * 0.36, Color(0, 0, 0, 0.22))
 		draw_set_transform(Vector2.ZERO)
 		if texture != null: draw_texture_rect(texture, Rect2(Vector2.ZERO, size), false)
-
-class UndoKey extends Control:
-	var page: Control
-	var _down := 0
-	var _ring := 0.0
-	func _init() -> void:
-		name = "Undo"
-		custom_minimum_size = Vector2(48, 48)
-		size = custom_minimum_size
-		mouse_filter = Control.MOUSE_FILTER_STOP
-	func _process(_dt: float) -> void:
-		if _down == 0: return
-		_ring = clampf(float(Time.get_ticks_msec() - _down) / HOLD_CLEAR_MS, 0.0, 1.0)
-		queue_redraw()
-		if _ring >= 1.0:
-			_down = 0
-			_ring = 0.0
-			page.ask_clear()
-	func _draw() -> void:
-		var c := size * 0.5
-		draw_circle(c, 20.0, UiTokens.COLOR_GLASS_FILL)
-		var icon := GameUi.icon("rotate-ccw")
-		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(10, 10), Vector2(20, 20)), false, Color.WHITE)
-		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiPalette.primary(), 3.0, true)
-	func _gui_input(e: InputEvent) -> void:
-		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
-		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
-			if e.pressed: _down = Time.get_ticks_msec()
-			elif _down != 0:
-				_down = 0
-				_ring = 0.0
-				queue_redraw()
-				page.undo()
-			accept_event()
