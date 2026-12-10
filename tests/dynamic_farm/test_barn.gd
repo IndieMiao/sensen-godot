@@ -445,10 +445,8 @@ func _items() -> void:
 	var ParcelItems = load("res://modules/dynamic_farm/parcel_items.gd")
 	_check(ParcelItems.name_of("milk") == "Milk" and ParcelItems.name_of("blueprint_barn") == "Barn Blueprint", "items: Milk, Barn Blueprint")
 	var icon: Texture2D = ParcelItems.icon_of("milk")
-	_check(icon != null and icon.get_width() == 96, "items: milk has a drawn icon")
-	var img := icon.get_image()
-	_check(img.get_pixel(48, 60).a > 0.9 and img.get_pixel(48, 15).b > img.get_pixel(48, 15).r and img.get_pixel(5, 5).a == 0.0,
-		"items: a white bottle with a blue cap on a clear square")
+	_check(icon != null and icon == UiArt.item("milk") and icon.resource_path == "res://assets/ui/v3/items/icon_item_milk.png"
+		and icon.get_width() == 128, "items: milk shows SEN-C-680's icon_item_milk (SEN-C-681)")
 	_check(ParcelItems.icon_of("blueprint_barn") != null, "items: the barn blueprint shows the recipe card")
 
 ## The keys' reasons: the feed key's (two carrots, `Need N more Carrot`; the coop's `Need 1 Carrot` as before) and the

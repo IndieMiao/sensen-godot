@@ -1,9 +1,12 @@
 class_name UiArt
 ## UI v3 art (C-86 D-256, 70 pieces, owner approved as is in Q-155), under res://assets/ui/v3/:
-##   items/  icon_item_<name>.png   128 px   bag 48 / quick bar 32 / float 24
+##   items/  icon_item_<name>.png   128 px   bag 48 / quick bar 32 / float 24 (SEN-C-681: the dishes, icon_item_dish_*,
+##                                            256 px for the cooking reveal's 72 plate)
 ##   hero/   hero_<panel>.png       256 px   panel hero 80
-##   sys/    icon_sys_<name>.png     96 px   24 on a Ø36 glass circle
-##   color/  icon_<kind>_<name>.png  96 px   tabs, dressing kinds, skills, the coin
+##   sys/    icon_sys_<name>.png     96 px   24 on a Ø36 glass circle (SEN-C-681: icon_sys_friend_*, 20 on the friend key)
+##   color/  icon_<kind>_<name>.png  96 px   tabs, dressing kinds, skills, the coin (SEN-C-681: icon_cook_*, the cooking
+##                                            minigames' chips, 192 px for the opening banner's 40)
+## SEN-C-680's pieces (D-1844, design review V-2453) have their own notes in its card's README (attachment-7846).
 ## Provenance, prompts and the item id table: docs/design/ui-v3-assets-2026-11-25 (assets.json).
 
 const DIR := "res://assets/ui/v3/%s/%s.png"

@@ -2,7 +2,8 @@ extends RefCounted
 ## Every player-visible word of the cottage kitchen (C-224) in one place, English (LOCK-23), for PM to finalise per
 ## SEN-C-45. Dish names are SEN-C-222's table ⑤ (SEN-Q-360) shortened where they passed LOCK-23's 18 characters;
 ## stage names its ⑤ (Pan-fried Fish: Sear → Fry → Crisp, C-224#9 ①); game names and the shell's words its §9.
-## Icons for dishes are P0's dish icons until dish art comes (the nearest look; listed here, not in the rules).
+## SEN-C-681: each dish shows its own SEN-C-680 v3 item art (icon_item_dish_<recipe>, 256 px for the reveal's 72 plate;
+## V-2453), no longer P0's nearest dish; a recipe without art (none today) falls back to P0's mystery dish.
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 
 const DISHES := {
@@ -11,14 +12,6 @@ const DISHES := {
 	"custard_roll": "Custard Roll", "fresh_fish_soup": "Fresh Fish Soup", "herb_roast_potatoes": "Herb Potatoes",
 	"herb_grilled_fish": "Herb Grilled Fish", "pan_fried_fish": "Pan-fried Fish", "harvest_bake": "Harvest Bake",
 	"pumpkin_pie": "Pumpkin Pie", "creamy_sea_bass_pot": "Sea Bass Pot",
-}
-const DISH_ICONS := {
-	"carrot_cake": "dish_carrot_cake", "egg_pancake": "dish_veggie_plate", "grilled_fish": "dish_grilled_fish",
-	"herbal_tea": "dish_fruit_tea", "cabbage_potato_stew": "dish_fisher_stew", "corn_cake": "dish_carp_cakes",
-	"creamy_carrot_soup": "dish_rock_salt_soup", "custard_roll": "dish_fruit_platter", "fresh_fish_soup": "dish_fish_soup",
-	"herb_roast_potatoes": "dish_salted_potatoes", "herb_grilled_fish": "dish_herb_grilled_fish",
-	"pan_fried_fish": "dish_pan_fried_fish", "harvest_bake": "dish_harvest_roast", "pumpkin_pie": "dish_roast_veggies",
-	"creamy_sea_bass_pot": "dish_bass_tomato_stew",
 }
 const GAMES := {"order": "Add in Order", "heat": "Heat Control", "chop": "Chop Rhythm"}
 const STAGES := {"preheat": "Preheat", "fry": "Fry", "sear": "Sear", "grill": "Grill", "herb": "Herb", "crisp": "Crisp",
@@ -94,7 +87,8 @@ static func item_name(id: String) -> String:
 	return own if own != "" else str(ITEMS.get(id, id.capitalize()))
 
 static func dish_icon(recipe: String) -> Texture2D:
-	return P0Logic.icon(str(DISH_ICONS.get(recipe, "dish_mystery")))
+	var art := UiArt.item("dish_" + recipe) if DISHES.has(recipe) else null
+	return art if art != null else P0Logic.icon("dish_mystery")
 
 ## An item's icon: dishes their recipe's, else the parcel's (ParcelItems, which falls back to P0's).
 ## The order game's tray needs every item to look its own (SEN-C-222 ② A1, V-839): crops the parcel has no art for yet

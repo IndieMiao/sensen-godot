@@ -249,6 +249,21 @@ func _run() -> void:
 	var icons: Array = rows.slice(1).map(func(r): return r.find_child("FriendIcon", true, false))
 	verify(icons.map(func(i): return i.state) == ["friend", "incoming", "none", "friend"]
 		and icons.map(func(i): return i.spoken()) == ["Message", "Accept", "Add friend", "Message"], "the icons' states and their spoken names")
+	# SEN-C-681: SEN-C-680's clay glyphs; Requested and Message only a mid grey (V-2453), Accept's Ø8 hint dot.
+	var looks := {}
+	for st: String in ["none", "outgoing", "incoming", "friend"]:
+		var key = FriendUi.FriendIcon.new(st)
+		looks[st] = key.look()
+		key.free()
+	verify(looks.none.glyph.resource_path == "res://assets/ui/v3/sys/icon_sys_friend_add.png"
+		and looks.outgoing.glyph.resource_path == "res://assets/ui/v3/sys/icon_sys_friend_requested.png"
+		and looks.incoming.glyph.resource_path == "res://assets/ui/v3/sys/icon_sys_friend_accept.png"
+		and looks.friend.glyph.resource_path == "res://assets/ui/v3/sys/icon_sys_friend_message.png", "the four states show SEN-C-680's glyphs")
+	verify(looks.none.tint == Color.WHITE and looks.incoming.tint == Color.WHITE
+		and [looks.outgoing.tint, looks.friend.tint].all(func(t: Color): return t.get_luminance() >= 0.6 and t.get_luminance() <= 0.7),
+		"Requested and Message keep the clay light, a 0.6–0.7 grey, not near black")
+	verify(looks.incoming.hint and not looks.none.hint and not looks.outgoing.hint and not looks.friend.hint
+		and FriendUi.FriendIcon.HINT == 8.0, "only Accept carries the Ø8 hint dot, which tells it from Add friend")
 	verify(rows[0].find_child("Face", true, false) != null and rows[0].find_child("You", true, false) != null
 		and rows[0].find_child("FriendIcon", true, false) == null, "the player's own row: face, name, `You`, no icon")
 	held = true
