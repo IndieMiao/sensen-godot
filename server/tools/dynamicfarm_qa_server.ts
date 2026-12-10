@@ -26,6 +26,12 @@
  * SEN-C-509: the debug coins command (the internal test package's button) is on here, as on the internal test server.
  * SEN-C-551: friends (SEN-C-522, /v1/parcels/friends, the room channels (SEN-C-654) and the report reason offensive_message) are off unless QA_PARCEL_FRIENDS=1,
  * as the real server's PARCEL_FRIENDS; they need QA_PARCEL_ONLINE=1 too. The line `QA_PARCEL_FRIENDS on` says they are on.
+ * SEN-C-653: `POST /qa/livestock-trim` on the control port applies the SEN-C-600 old-save trim (trimLivestock, the function
+ * the real server runs once at start-up on every claimed parcel) to the farm of the last parcel claimed: each coop, barn and
+ * sheep pen keeps its first animal, the others' pending products go, products already on the ground stay. Memory stores
+ * never run the real once-only start-up migration, so a test builds an old-style save (several animals, products pending
+ * and on the ground) and then calls this. It bumps the farm version like a test save (close the app first) and prints
+ * `QA_LIVESTOCK_TRIM {"buildings":…,"animals":…,"drops":…}`; nothing to trim answers 200 with `"trimmed": null` and writes nothing.
  */
 import { createServer } from 'node:http';
 import path from 'node:path';
@@ -40,6 +46,7 @@ import { loadParcelOnline } from '../src/parcels/online.js';
 import { loadParcelDatasets, ParcelGeometrySource } from '../src/parcels/geometry.js';
 import { loadYardRecipe } from '../src/parcels/yard.js';
 import { WardrobeCatalog } from '../src/parcels/wardrobe.js';
+import { trimLivestock } from '../src/parcels/livestock_trim.js';
 import { googleIdJwksFetcher } from '../src/accounts/google_token.js';
 import { CachedJwks } from '../src/accounts/firebase_token.js';
 import type { Mailer } from '../src/accounts/mailer.js';
@@ -125,6 +132,22 @@ async function testSave(set: Record<string, unknown>): Promise<{ status: number;
   for (const [key, value] of entries) console.log(`QA_TEST_SAVE ${key}=${JSON.stringify(value)}`);
   return { status: 200, body: { farm_version: out.parcel.farm_version, farm: out.parcel.farm } };
 }
+/** SEN-C-653: the SEN-C-600 trim on the last claimant's farm (see the header); 409 when nothing is claimed. */
+async function livestockTrim(): Promise<{ status: number; body: Record<string, unknown> }> {
+  const player = parcels.lastPlayer;
+  const row = player ? await parcels.mine(player) : null;
+  if (!player || !row) return { status: 409, body: { error: 'no parcel claimed yet' } };
+  const at = now();
+  let trimmed: ReturnType<typeof trimLivestock> = null;
+  const out = await parcels.updateFarm(player, row.farm_version, farm => {
+    trimmed = trimLivestock(farm, at);
+    return trimmed ? { ok: true, state: farm } : { ok: false, index: 0, code: 'nothing_to_trim', detail: {} };
+  }, at);
+  if (out.kind === 'rejected') return { status: 200, body: { trimmed: null, farm_version: row.farm_version } };
+  if (out.kind !== 'applied') return { status: 409, body: { error: out.kind } };
+  console.log(`QA_LIVESTOCK_TRIM ${JSON.stringify(trimmed)}`);
+  return { status: 200, body: { trimmed, farm_version: out.parcel.farm_version, farm: out.parcel.farm } };
+}
 /** The claimant whose nickname is `name`, for the control port's reads (C-329). */
 async function claimantNamed(name: string): Promise<string | null> {
   for (const player of parcels.claimants) if (await store.displayNameOf(player) === name) return player;
@@ -141,6 +164,10 @@ if (process.env.QA_CONTROL_PORT) {
         const name = url.searchParams.get('name');
         const player = name === null ? Promise.resolve(parcels.lastPlayer) : claimantNamed(name);
         void player.then(p => p ? parcels.mine(p) : null).then(row => reply(row ? 200 : 404, row ?? { error: 'no parcel claimed yet' }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/qa/livestock-trim') {
+        livestockTrim().then(v => reply(v.status, v.body), (e: unknown) => reply(500, { error: String(e) }));
         return;
       }
       if (req.method !== 'POST' || req.url !== '/qa/test-save') { reply(404, { error: 'not found' }); return; }
