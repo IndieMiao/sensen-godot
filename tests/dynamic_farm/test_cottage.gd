@@ -442,7 +442,7 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 ## C-353 (SEN-C-294 R2, owner SEN-Q-462, as C-302's farm bag): blueprints in the bag (a well that could be placed, a barn
 ## short of Timber), materials and a crop. The Bag end opens the bag on Items: the farm's hero, `Items · Blueprints` tabs
 ## in the tag's place, no dot; the slots without the blueprints. Blueprints: the farm's book page, the well's key greyed
-## `Place outdoors`, the barn's `Need 15 more Timber`, no Arrange; a tap on a grey key places nothing (it only shakes).
+## `Place outdoors`, the barn's too (C-704: a gate before its Timber gap, which its amber tile shows), no Arrange; a tap on a grey key places nothing (it only shakes).
 ## Items again, Back closes the bag. The quick bar is the Bag end alone, without the blueprint disc.
 func _bag_tabs(router: Node, store: RefCounted) -> void:
 	var read: Dictionary = store.read()
@@ -503,7 +503,12 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	var well: UiCommandButton = page.keys.get("well")
 	var barn: UiCommandButton = page.keys.get("barn")
 	_check(well != null and well.reason == "Place outdoors", "the well, placeable on the farm: Place outdoors (%s)" % (well.reason if well else "none"))
-	_check(barn != null and barn.reason == "Need 15 more Oak Timber", "the barn keeps its gap, Timber named by the farm's table (%s)" % (barn.reason if barn else "none"))
+	# C-704 (SEN-Q-1125): the gap is not written on the key; indoors the gate `Place outdoors` comes first, the amber tile
+	# (Timber named by the farm's table) shows what is short.
+	var barn_wood: UiNeedTile = page.card_of("barn").find_child("Need_wood", true, false) if barn != null else null
+	_check(barn != null and barn.reason == "Place outdoors" and barn_wood != null and barn_wood.item_name == "Oak Timber"
+		and barn_wood.state() == UiNeedTile.State.SHORT,
+		"the barn: Place outdoors, its Oak Timber tile amber (%s)" % (barn.reason if barn else "none"))
 	var barn_entry: Dictionary = page.entries.filter(func(e): return e.type == "barn")[0]
 	var materials: Array = barn_entry.materials.map(func(m): return m.name)
 	_check(materials == ["Oak Timber", "Stone"] and room.item_name("stone") == "Stone",

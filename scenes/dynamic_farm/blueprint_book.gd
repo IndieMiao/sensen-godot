@@ -9,6 +9,11 @@ extends VBoxContainer
 ## (C-185 M-02's exception) and flashes the short tile. `No blueprints` alone when the bag has none. The bag's ✕, scrim
 ## and Android Back close it. C-229: while a building stands, a full-width secondary `Arrange` key (44 high) under the
 ## cards (under `No blueprints` too) asks the host for the arrange mode (moving and storing buildings).
+## C-704 (SEN-C-701 design v2 §2 / §4, owner SEN-Q-1125; LOCK-10 and LOCK-12 as it scopes them, dynamic farm only; this
+## replaces C-228 / C-302's "the gap stays on the grey key"): a card's materials sit in UiNeedGrid's columns (the card's
+## 124-wide column takes two), a name too wide for its column on its own line; `Place` stays at the column's foot. Short
+## of materials the key is a grey `Place` with no gap written (the amber tile shows it); `Farm Lv3 needed` and, in the
+## cottage, `Place outdoors` stay on the key (gates before gaps). The card stays 248 wide; its height follows what it holds.
 
 signal place_requested(type: String)
 signal arrange_requested
@@ -20,6 +25,8 @@ const LEVEL_NEEDED := "Farm Lv%d needed"
 ## C-353: a card's grey key in the cottage (ParcelCottage's bag) for a blueprint that could be placed on the farm: no
 ## placement starts indoors.
 const OUTDOORS := "Place outdoors"
+## The key's verb: ready it places; short of materials it is the same word, grey (C-704).
+const PLACE := "Place"
 
 const CARD := Vector2(248, 128)
 const CARD_GAP := 10
@@ -55,7 +62,8 @@ var _thumbs: Callable
 ## The book's cards for the save `farm` (C-228, SEN-C-227 README §3): every type of `rules.buildings`, in that order,
 ## whose blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
 ## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
-## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else the first short material (gap).
+## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else PLACE when a material is short
+## (C-704: the grey verb, the gap is on the tiles; gap() still words it).
 ## A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it. `name_of` and
 ## `icon_of` (item id -> String / Texture2D) name and draw the materials. C-353: the farm's book and the cottage's
 ## Blueprints page both read it.
@@ -80,7 +88,7 @@ static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, 
 		for item: String in needs:
 			materials.append({"item": item, "name": name_of.call(item), "icon": icon_of.call(item),
 				"have": int(bag.get(item, 0)), "need": int(needs[item])})
-		if reason == "": reason = gap(rules, farm, type, name_of)
+		if reason == "" and gap(rules, farm, type, name_of) != "": reason = PLACE
 		out.append({"type": type, "name": Building.kind(type).name, "count": count, "materials": materials, "reason": reason})
 	return out
 
@@ -105,12 +113,13 @@ static func level_allowing(rules: Dictionary, type: String, want: int) -> int:
 	return 0
 
 ## C-353: `entries` as the cottage shows them: a card that could be placed has the grey OUTDOORS key instead (nothing
-## is placed indoors); the other reasons stay.
+## is placed indoors); a level gate stays. C-704: a card short of materials says OUTDOORS too (a gate before a gap; its
+## tiles still show what is short).
 static func indoors(entries_: Array) -> Array:
 	var out := []
 	for entry: Dictionary in entries_:
 		var e := entry.duplicate()
-		if str(e.get("reason", "")) == "": e.reason = OUTDOORS
+		if str(e.get("reason", "")) in ["", PLACE]: e.reason = OUTDOORS
 		out.append(e)
 	return out
 
@@ -156,7 +165,7 @@ func _add_arrange(shown: bool) -> void:
 	add_child(arrange_key)
 
 ## C-302 (D5, V-1179 / V-1192 / V-1195): back from a placement's Cancel the list returns to where it was scrolled. The
-## list gets its final height only after its cards (and their wrapping NEED-TILE rows) and the bag around it are laid
+## list gets its final height only after its cards (and their NEED-TILE grids) and the bag around it are laid
 ## out, and a pass in between can make it fit whole for a moment, which clamps the scroll to 0. So the page holds the
 ## wanted position, every frame and on every change of the scroll's range, setting it as far as the range allows, until
 ## the player moves the list themselves (a drag, the wheel or a pan on it: _on_scroll_input, scroll_started), or
@@ -211,14 +220,13 @@ func _ready() -> void:
 		scroll.gui_input.connect(_on_scroll_input)
 	get_viewport().size_changed.connect(_fit_scroll)
 	_fit_scroll()
-	# A materials row (an HFlowContainer) knows how many lines it wraps to only after its first layout; the list's
-	# height follows it.
+	# A materials grid knows its height (a name on its own line) only after its first layout; the list's height follows it.
 	if _list != null: _list.minimum_size_changed.connect(_fit_scroll, CONNECT_DEFERRED)
 
 ## The list as tall as its cards, at most what leaves the panel within MAX_SCREEN of the screen.
 func _fit_scroll() -> void:
 	if scroll == null: return
-	# A card with two materials grows past CARD.y (its NEED-TILEs wrap), so the list's own height counts once laid out.
+	# A card whose tiles fold their names grows past CARD.y, so the list's own height counts once laid out.
 	var want := maxf(entries.size() * CARD.y + maxi(entries.size() - 1, 0) * CARD_GAP, _list.get_combined_minimum_size().y)
 	var screen := get_viewport().get_visible_rect().size.y if is_inside_tree() else 800.0
 	var chrome := UiTokens.SIZE_PANEL_HEADER_H + UiTokens.SIZE_PANEL_PAD_TOP + UiTokens.SPACE_S8
@@ -284,33 +292,28 @@ func _card(entry: Dictionary) -> Control:
 		tile.name = "Need_%s" % m.item
 		tiles.append(tile)
 	if not tiles.is_empty():
-		var flow := UiNeedTile.group(tiles)
-		flow.name = "Materials"
-		col.add_child(flow)
+		var grid := UiNeedTile.grid(tiles)   # C-704: the column's 124 takes two columns of 62
+		grid.name = "Materials"
+		col.add_child(grid)
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(gap)
-	var key := UiCommandButton.new("Place", UiCommandButton.Kind.PRIMARY, true)
+	var key := UiCommandButton.new(PLACE, UiCommandButton.Kind.PRIMARY, true)
 	key.name = "Key"
 	key.custom_minimum_size.y = KEY_H
 	key.reason = str(entry.get("reason", ""))
 	key.fit_text = true
 	var type := str(entry.type)
 	key.activated.connect(func(): if not closing: place_requested.emit(type))
-	key.unavailable_pressed.connect(func(_r: String): _refused(key, tiles, entry))
+	key.unavailable_pressed.connect(func(_r: String): _refused(key, tiles))
 	col.add_child(key)
 	keys[type] = key
 	return card
 
 ## A grey key shakes (M-02) and the first short material's tile flashes amber; nothing is sent.
-func _refused(key: Control, tiles: Array, entry: Dictionary) -> void:
-	UiMotion.shake(key)
-	var materials: Array = entry.get("materials", [])
-	for i in materials.size():
-		if int(materials[i].have) < int(materials[i].need):
-			UiMotion.flash(tiles[i], UiTokens.COLOR_AMBER)
-			return
+func _refused(key: Control, tiles: Array) -> void:
+	UiHandInRow.refuse(key, tiles)
 
 ## The blueprint paper: the colour, its thin white grid, rounded corners.
 class _Paper extends Control:
