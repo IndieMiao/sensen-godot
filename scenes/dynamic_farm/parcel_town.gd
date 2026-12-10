@@ -48,6 +48,12 @@ extends Control
 ## or at the foot of a drawer without one (q(16)). A grey key's tap shakes it; its toast only when the reason differs from
 ## the key's text (MS-02). A sale or a delivery flies its coins; an upgrade hands its needs in and shows the level-up card
 ## (M-12) instead of a toast, the sheet moving on to the next level when the card closes.
+## SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079; LOCK-15 / LOCK-16 reconsidered, dynamic farm only): Jasmine's
+## counter and Scott's Animals and Kitchen Upgrades are 336-wide modal panels (shop_panel.gd) instead of drawers, in the
+## stack's drawer layer under a clear scrim (the panel's own shows): the greeting leaves by M-05 and the panel comes in 80
+## later by M-04, its hero, tag and cells or cards by M-06; ✕, Back and a scrim tap go back to the greeting (M-05). A
+## toast sits over the counter's picked card, else 8 under the panel's foot, off its keys and cells. Commands, words and
+## the save unchanged; Upgrade Farm and the Request Board stay drawers.
 ## The parcel save (store: read / send, parcel_farm_remote_store.gd or the local stand-in) is authoritative; this
 ## node draws what it answers. Coins are the parcel's own, separate from the main farm's.
 signal closed
@@ -63,6 +69,7 @@ const Coffee = preload("res://modules/dynamic_farm/parcel_coffee.gd")
 const AnimalsSheet = preload("res://scenes/dynamic_farm/animals_sheet.gd")
 const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
+const ShopPanel = preload("res://scenes/dynamic_farm/shop_panel.gd")
 const MARKET := "market"
 const CARPENTER := "carpenter"
 ## C-191: the Request Board, a facility rather than a keeper.
@@ -316,10 +323,16 @@ func _reveal() -> void:
 
 ## q(16) / C-185 §3.5 (C-186#9): where the toast sits. Over an open drawer's fixed decision area, or at its foot (232 wide)
 ## without one; over the centred greeting, 8 above its top edge (`size/toast/aboveCard`) — the portrait and name tag that
-## stand over the card included — so it never covers her line, head or name; else the default.
+## stand over the card included — so it never covers her line, head or name; else the default. SEN-C-684: over a panel's
+## fixed decision area (the counter's picked card), else 8 under its foot (SEN-C-682 §1), 232 wide.
 func _place_toast() -> void:
 	if toast == null or not toast.is_inside_tree(): return
 	var d: Control = stack.drawer() if stack != null else null
+	if d is ShopPanel and is_instance_valid(d):
+		var on := (d as ShopPanel).action_area()
+		if on != null: toast.anchor_above(on)
+		else: toast.anchor_below(_toast_y((d as ShopPanel).foot() + ShopPanel.TOAST_GAP), ToastLayer.NARROW_WIDTH)
+		return
 	if d is UiDrawer and is_instance_valid(d):
 		var area := (d as UiDrawer).action_area()
 		if area != null: toast.anchor_above(area)
@@ -342,10 +355,12 @@ func card_top() -> float:
 func _toast_y(global_y: float) -> float:
 	return (toast.get_global_transform().affine_inverse() * Vector2(0.0, global_y)).y
 
-## A layer opened: the toast follows it, as it moves (a drawer rising) and changes (its decision area appearing).
+## A layer opened: the toast follows it, as it moves (a drawer rising, a panel's foot) and changes (its decision area
+## appearing).
 func _follow(c: Control) -> void:
 	if c == null: return
 	if not c.item_rect_changed.is_connected(_place_toast): c.item_rect_changed.connect(_place_toast)
+	if c is ShopPanel: (c as ShopPanel).frame.item_rect_changed.connect(_place_toast)
 	_place_toast()
 
 ## MS-02: a grey key was tapped. It shakes; the toast only when `reason` is not already the key's text.
@@ -471,10 +486,17 @@ func open_counter() -> void:
 	counter.close_requested.connect(func(): stack.close_drawer())
 	counter.sell_requested.connect(sell)
 	counter.buy_requested.connect(buy)
-	_hand_over(counter)
+	_open_panel(counter)
+
+## SEN-C-684: a buy / sell panel over the greeting, in the stack's drawer layer (Back, close and the toast as for a
+## drawer) under a clear scrim — the panel's own shows. M-04 starts `motion/delay/handoff` (80) after the card's M-05;
+## its cells or cards fade in by M-06.
+func _open_panel(panel: ShopPanel) -> void:
+	panel.enter_delay = UiTokens.MOTION_DELAY_HANDOFF if stack.has_card() else 0.0
 	_switching = true
-	stack.open_drawer(counter, {"scrim": UiTokens.OPACITY_SCRIM_COUNTER, "animate_out": true})
+	stack.open_drawer(panel, {"scrim": 0.0, "animate_out": true})
 	_switching = false
+	panel.present()
 	_place_toast()
 
 ## C-152: Scott's upgrade sheet over the greeting, as Jasmine's counter opens over hers.
@@ -493,17 +515,13 @@ func open_upgrade() -> void:
 	_switching = false
 	_place_toast()
 
-## SEN-C-225: Scott's kitchen upgrades sheet over the greeting, as his farm upgrade sheet opens.
+## SEN-C-225: Scott's kitchen upgrades sheet over the greeting (SEN-C-684: a modal panel).
 func open_kitchen() -> void:
 	if farm.is_empty(): return
 	kitchen_sheet = KitchenUpgrades.new(farm)
 	kitchen_sheet.close_requested.connect(func(): stack.close_drawer())
 	kitchen_sheet.buy_requested.connect(buy_upgrade)
-	_hand_over(kitchen_sheet)
-	_switching = true
-	stack.open_drawer(kitchen_sheet, {"animate_out": true})
-	_switching = false
-	_place_toast()
+	_open_panel(kitchen_sheet)
 
 ## SEN-C-225: `buy_kitchen_upgrade` at the rules' price (the server's own; none is sent). The sheet follows the answer
 ## (the card reads `Built`); a toast says it was added. A refusal: the town's toast, the sheet as the save is.
@@ -521,17 +539,13 @@ func _notification(what: int) -> void:
 	if what != NOTIFICATION_TRANSLATION_CHANGED or not is_instance_valid(keys.get("animals")): return
 	(keys.animals as UiCommandButton).label = AnimalsSheet.say(AnimalsSheet.COPY.key, can_auto_translate())
 
-## SEN-C-601: Scott's Animals sheet over the greeting, as his kitchen upgrades sheet opens.
+## SEN-C-601: Scott's Animals sheet over the greeting, as his kitchen upgrades sheet opens (SEN-C-684: a modal panel).
 func open_animals() -> void:
 	if farm.is_empty(): return
 	animals_sheet = AnimalsSheet.new(farm, animal_picture)
 	animals_sheet.close_requested.connect(func(): stack.close_drawer())
 	animals_sheet.buy_requested.connect(buy_animal)
-	_hand_over(animals_sheet)
-	_switching = true
-	stack.open_drawer(animals_sheet, {"animate_out": true})
-	_switching = false
-	_place_toast()
+	_open_panel(animals_sheet)
 
 ## SEN-C-601: an animal's picture (its model drawn once, BlueprintThumbs).
 func animal_picture(kind: String) -> Texture2D:

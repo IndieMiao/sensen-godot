@@ -247,7 +247,10 @@ func _shelf() -> void:
 	var ids: Array = counter.shelf_ids()
 	_check(ids == ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
 		"seed_strawberry", "seed_melon"], "shelf: a row per seed: %s" % [ids])
-	_check(counter.shelf_scroll.custom_minimum_size.y == Counter.ROWS_SHOWN * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer, "shelf: three and a half rows shown, the rest scroll (C-238)")
+	# SEN-C-684: two and a half on a screen under 700 high (the tests' 360 × 640).
+	var rows: float = Counter.ROWS_SHORT if root.get_visible_rect().size.y < Counter.SHORT_SCREEN else Counter.ROWS_SHOWN
+	_check(counter.shelf_scroll.custom_minimum_size.y == rows * Counter.ROW_H and counter.shelf_scroll is TouchScrollContainer,
+		"shelf: %s rows shown, the rest scroll (C-238, SEN-C-684)" % rows)
 	var label := func(id: String) -> String: return str(counter.buy_spec(id).buttons[0].label)
 	var kind := func(id: String) -> StringName: return counter.buy_spec(id).buttons[0].kind
 	_check(label.call("seed_wheat") == "Buy" and label.call("seed_potato") == "Buy", "shelf: level 1 buys wheat and potato seeds")
