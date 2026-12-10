@@ -310,13 +310,13 @@ class SearchField extends LineEdit:
 		add_theme_font_size_override(&"font_size", 15)
 		add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
 		add_theme_color_override(&"font_placeholder_color", UiTokens.COLOR_SECONDARY)
-		add_theme_color_override(&"caret_color", UiTokens.COLOR_PRIMARY)
+		add_theme_color_override(&"caret_color", UiPalette.primary())
 		clear_button_enabled = false
 		virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_DEFAULT
 		for s in [[&"normal", false], [&"focus", true], [&"read_only", false]]:
 			var sb := StyleBoxFlat.new()
 			sb.bg_color = UiTokens.COLOR_SURFACE
-			sb.border_color = UiTokens.COLOR_PRIMARY if s[1] else UiTokens.COLOR_BORDER
+			sb.border_color = UiPalette.primary() if s[1] else UiTokens.COLOR_BORDER
 			sb.set_border_width_all(2 if s[1] else 1)
 			sb.set_corner_radius_all(12)
 			sb.content_margin_left = 14

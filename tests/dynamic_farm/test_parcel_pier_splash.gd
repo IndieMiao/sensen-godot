@@ -289,9 +289,10 @@ func _kit_warm() -> void:
 	DirAccess.remove_absolute(mark)
 	await _kit_mark()
 
-## A mark file in the user dir, none there yet.
+## A mark file, none there yet. C-672: in this run's own DIR (one per process; _finish removes it), not loose in the
+## user dir every checkout of the project on a machine shares, where another run removed or wrote it mid-check.
 func _no_mark(file: String) -> String:
-	var mark := OS.get_user_data_dir().path_join(file)
+	var mark := ProjectSettings.globalize_path(DIR).path_join(file)
 	if FileAccess.file_exists(mark): DirAccess.remove_absolute(mark)
 	return mark
 

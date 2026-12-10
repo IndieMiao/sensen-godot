@@ -163,6 +163,8 @@ const TAB_BLUEPRINTS_TITLE := "Blueprints"
 const BAG_FADE_MS := 120.0
 ## Floats start this far above what they rise from (the caller puts them 40 above the object).
 const FLOAT_ABOVE := 40.0
+## C-683 (C-236's V-832): a float group ends its rise at least this far under the guide bar (float_clear_of_guide).
+const FLOAT_GUIDE_GAP := UiTokens.SPACE_S4
 ## The action key's bottom sits this far above the quick bar (P0Ui._KEY_ABOVE_BAR, BAR-1).
 const KEY_ABOVE_BAR := 40.0
 ## C-302: the second action's capsule ends this far left of the action key group.
@@ -1092,6 +1094,12 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 	var energy_before := energy_value()
 	_held_bag = farm.get("bag", {}).duplicate()
 	_held_energy = energy_before
+	# C-663 (vivo S10, a first run): the finishing hit's frame already has the clip, the burst and the haptic (the
+	# phone's first vibration, 26 ms); with the local store's reply (15–18 ms) and the redraw it brings (about 45 ms,
+	# half of it the yard layer built again for a cleared obstacle) in it too it stood 100–210 ms. The command goes out
+	# a frame later; nothing of the reply shows before `shown_at` anyway.
+	await get_tree().process_frame
+	if not is_inside_tree(): return {"ok": false, "code": "CANCELLED"}
 	var result := await send(command, 0.0, false)
 	if not is_inside_tree(): return result
 	if Time.get_ticks_msec() < shown_at:
@@ -1157,6 +1165,7 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 ## first frame. The stack grows upward, so the Energy goes first (line 0) and the items above it (line 1 on).
 func _gather_floats(gains: Dictionary, spent: int, from: Vector2, fly: bool) -> void:
 	_float_batch = {}
+	from = float_clear_of_guide(from, float_lines(gains) + (1 if spent != 0 else 0))   # C-683
 	announce_energy(-spent, from)
 	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0)
 
@@ -1395,9 +1404,13 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 			if gained > 0: gains[id] = gained
 		result["gains"] = gains
 		if not announce: return result
-		if command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]: announce_gains(gains, _gain_screen(command))
+		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]
 		var cost := ParcelFarm.energy_cost(rules, command)
-		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0, _gain_screen(command))
+		var energy: int = -cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0
+		# C-683: the item lines and the Energy under them, as one group clear of the guide bar.
+		var from := float_clear_of_guide(_gain_screen(command), (float_lines(gains) if gives else 0) + (1 if energy != 0 else 0))
+		if gives: announce_gains(gains, from)
+		announce_energy(energy, from)
 	elif result.get("code") == "NO_ENERGY":
 		# The server's clock disagreed with the key's: the same card as a short key (LOCK-09).
 		var detail: Dictionary = result.get("detail", {})
@@ -2107,6 +2120,24 @@ func announce_gains(gains: Dictionary, from: Vector2, pickup := false, fly := tr
 				flights += 1
 	_float_batch = {"ms": Time.get_ticks_msec(), "lines": lines}
 
+## C-683 (C-236's V-832: a tree near the top of the screen sent `+2 Timber` up over the guide bar): where a group of
+## `lines` floats starts from instead of `from`, so that its top line, once risen, stays FLOAT_GUIDE_GAP under the guide
+## bar's bottom; lower only when needed, `from` itself without the bar. The floats still rise from there as before.
+func float_clear_of_guide(from: Vector2, lines: int) -> Vector2:
+	if _tip == null or not _tip.is_visible_in_tree() or lines <= 0: return from
+	var n := mini(lines, UiTokens.MOTION_LIMIT_FLOAT_LINES)
+	var bar_bottom := _tip_box.offset_top + _tip.size.y
+	var lowest := bar_bottom + FLOAT_GUIDE_GAP + UiTokens.MOTION_FLOAT_TEXT_RISE + FLOAT_ABOVE \
+		+ UiGainFloat.LINE_HEIGHT * n + UiTokens.SPACE_S1 * (n - 1)
+	return Vector2(from.x, maxf(from.y, lowest))
+
+## How many item lines announce_gains shows for `gains` (named items only, at most MOTION_LIMIT_FLOAT_LINES).
+func float_lines(gains: Dictionary) -> int:
+	var n := 0
+	for id: String in gains:
+		if int(gains[id]) > 0 and _names.has(id): n += 1
+	return mini(n, UiTokens.MOTION_LIMIT_FLOAT_LINES)
+
 ## C-236: the last gain's icons (`last_gains`) fly from `from` into the quick bar now (MS-05's path, as a pickup).
 func fly_gains(from: Vector2) -> void:
 	var on_screen := _bag == null and phone == null and _bar.is_visible_in_tree()
@@ -2339,12 +2370,13 @@ func _item_names() -> Dictionary:
 	return wanted
 
 ## MS-09 (C-185 §3.2, C-W4): the target cell is a white dashed outline (0.92, its inside white 0.10), the danger red
-## when the key refuses; a new target's frame fades in over 120 while the old one fades out.
+## when the key refuses; a new target's frame fades in over 120 while the old one fades out. Reduced motion keeps this
+## cross-fade (C-678: it is the 120 fade already).
 func _place_marker(at: Vector3, refused: bool) -> void:
 	var tint := UiTokens.COLOR_ACTION_DANGER if refused else Color.WHITE
 	var moved := not _marker.position.is_equal_approx(at)
 	var alpha := float(_marker_material.get_shader_parameter("alpha"))
-	if moved and _marker.visible and _marker_shown and not UiMotion.reduced and is_inside_tree():
+	if moved and _marker.visible and _marker_shown and is_inside_tree():
 		var old := _marker.duplicate() as MeshInstance3D
 		old.name = "TargetCellOld"
 		var old_material := _marker_material.duplicate() as ShaderMaterial
@@ -2687,10 +2719,12 @@ func _place_pointer() -> void:
 	pointer.point_at(at_screen, Rect2(0.0, top, _ui.size.x, maxf(0.0, bottom - top)))
 
 ## MS-19: the guide bar comes in — a new step from y −8 (160, after the old one's 120 fade), or a 120 fade back.
+## Reduced (C-678): a new step too is just the 120 fade, where the bar stands.
 func _tip_in(new_step: bool) -> void:
-	if UiMotion.reduced or not _tip.is_inside_tree():
+	if not _tip.is_inside_tree():
 		_tip.modulate.a = 1.0
 		return
+	if UiMotion.reduced: new_step = false
 	if _tip.has_meta(&"_tip_tw"):
 		var old = _tip.get_meta(&"_tip_tw")
 		if old is Tween and (old as Tween).is_valid(): (old as Tween).kill()

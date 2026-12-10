@@ -1422,7 +1422,7 @@ func _twist_if_due(baking := false) -> bool:
 	# A tap round the card is a tap on it (SEN-C-637: the next line, the last one heard).
 	veil.gui_input.connect(func(e: InputEvent):
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed \
-				and is_instance_valid(card):
+				and e.device != InputEvent.DEVICE_ID_EMULATION and is_instance_valid(card):
 			card.tap())
 	veil.add_child(card)
 	card.position = Vector2(12, ticket.position.y + ticket.size.y + 14.0)
@@ -2949,7 +2949,7 @@ func _open_modal(c: Control) -> void:
 	if c is ColorRect:
 		(c as ColorRect).gui_input.connect(func(e: InputEvent):
 			if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed \
-					and c.get_child_count() > 0 and c.get_child(0) is Cards.Receipt:
+					and e.device != InputEvent.DEVICE_ID_EMULATION and c.get_child_count() > 0 and c.get_child(0) is Cards.Receipt:
 				close_modal())
 
 ## A sheet on the safe bottom (S07, S08, refusals), from below (M-04); `scrim` dims the scene a little (S07's 0.40).
@@ -3032,7 +3032,8 @@ func open_energy_card(need: int) -> void:
 	center.add_child(card)
 	veil.add_child(center)
 	veil.gui_input.connect(func(e: InputEvent):
-		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and e.pressed: close_modal())
+		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and e.pressed \
+				and e.device != InputEvent.DEVICE_ID_EMULATION: close_modal())
 	_open_modal(veil)
 	UiMotion.panel_in(card, veil)
 
@@ -3062,6 +3063,7 @@ class Pad extends Control:
 	var _t := 0
 	func _ready() -> void: mouse_filter = Control.MOUSE_FILTER_STOP
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		var at: Vector2 = get_global_transform_with_canvas() * (e.position if "position" in e else Vector2.ZERO)
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
@@ -3119,8 +3121,9 @@ class UndoKey extends Control:
 		draw_circle(c, 20.0, UiTokens.COLOR_GLASS_FILL)
 		var icon := GameUi.icon("rotate-ccw")
 		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(10, 10), Vector2(20, 20)), false, Color.WHITE)
-		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiPalette.primary(), 3.0, true)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed: _down = Time.get_ticks_msec()
 			elif _down != 0:

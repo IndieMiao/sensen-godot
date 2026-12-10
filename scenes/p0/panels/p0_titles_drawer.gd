@@ -95,6 +95,6 @@ func _row(r: Dictionary) -> Button:
 class _Worn extends Control:
 	const _GLYPH := preload("res://assets/ui/kit_icons/check.svg")
 	func _draw() -> void:
-		draw_circle(size * 0.5, UiLookOption.CHECK * 0.5, UiTokens.COLOR_PRIMARY)
+		draw_circle(size * 0.5, UiLookOption.CHECK * 0.5, UiPalette.primary())
 		var g := UiLookOption.CHECK_GLYPH
 		draw_texture_rect(_GLYPH, Rect2((size - Vector2(g, g)) * 0.5, Vector2(g, g)), false, Color.WHITE)

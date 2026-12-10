@@ -72,15 +72,15 @@ class Tool extends Control:
 		var lift := -4.0 * (0.5 + 0.5 * sin(_bob)) if recommended else 0.0
 		if selected or recommended:
 			var a := 0.5 if selected else 0.2 + 0.25 * (0.5 + 0.5 * sin(_bob))
-			draw_circle(c, 48.0 + 6.0, Color(UiTokens.COLOR_ACTION_PRIMARY, a * 0.45))
-			draw_arc(c, 48.0, 0, TAU, 64, Color(UiTokens.COLOR_ACTION_PRIMARY, 0.95 if selected else a + 0.3), 4.0, true)
+			draw_circle(c, 48.0 + 6.0, Color(UiPalette.primary(), a * 0.45))
+			draw_arc(c, 48.0, 0, TAU, 64, Color(UiPalette.primary(), 0.95 if selected else a + 0.3), 4.0, true)
 		if texture != null:
 			var s := SIDE * (1.06 if selected else 1.0) * _press
 			draw_texture_rect(texture, Rect2(c + Vector2(-s * 0.5, -s * 0.5 + lift), Vector2(s, s)), false)
 		var w := _label.size.x + _cost_w()
 		var pill := Rect2(Vector2((size.x - w) * 0.5, size.y - PILL_H), Vector2(w, PILL_H))
 		var on := (selected or recommended) and not disabled
-		draw_style_box(UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY if on else UiTokens.COLOR_GLASS_FILL_STRONG, PILL_H * 0.5), pill)
+		draw_style_box(UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_GLASS_FILL_STRONG, PILL_H * 0.5), pill)
 		if cost > 0:
 			var chip := Rect2(Vector2(pill.end.x - _cost_w() - 2, pill.position.y + 6), Vector2(_cost_w() - 6, PILL_H - 12))
 			draw_style_box(UiStyleBox.make(UiTokens.COLOR_GLASS_FILL_STRONG, chip.size.y * 0.5), chip)
@@ -88,6 +88,7 @@ class Tool extends Control:
 			if bolt != null: draw_texture_rect(bolt, Rect2(chip.position + Vector2(4, 2), Vector2(14, 14)), false)
 			draw_string(UiKit.font(&"extrabold"), chip.position + Vector2(19, 13.5), str(cost), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		var down: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch
 		if not down: return
 		if e.pressed:
@@ -156,7 +157,7 @@ class Tray extends Control:
 	func held_top() -> float: return held_rect(LIFT_PEAK).position.y
 	func _draw() -> void:
 		var rect := _well_rect()
-		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiTokens.COLOR_ACTION_PRIMARY, 3.0), rect.grow(3.0))
+		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiPalette.primary(), 3.0), rect.grow(3.0))
 		var tex := Art.well_of(kind, id)
 		if tex != null: draw_texture_rect(tex, rect, false)
 		if lift <= 0.01: return
@@ -170,6 +171,7 @@ class Tray extends Control:
 		draw_set_transform(Vector2.ZERO)
 		draw_texture_rect(held, up, false)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
 				_down = e.position; _dragging = false
@@ -223,6 +225,7 @@ class DoughBowl extends Control:
 		ci.draw_circle(at + Vector2(-r * 0.28, -r * 0.32), r * 0.42, Color(1, 0.98, 0.92, 0.2))
 		ci.draw_circle(at + Vector2(-r * 0.34, -r * 0.4), r * 0.18, Color(1, 1, 1, 0.22))
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if not full: return
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
@@ -264,7 +267,7 @@ class Bin extends Control:
 		var r := HOVER_R if hover else R
 		draw_circle(c + Vector2(0, 2), r, Color(0, 0, 0, 0.16))
 		draw_circle(c, r, UiTokens.COLOR_TEXT if hover else UiTokens.COLOR_GLASS_FILL)
-		if hover: draw_arc(c, r, 0.0, TAU, 64, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+		if hover: draw_arc(c, r, 0.0, TAU, 64, UiPalette.primary(), 3.0, true)
 		var g := 28.0 if hover else 24.0
 		draw_texture_rect(GLYPH, Rect2(c - Vector2(g, g) * 0.5, Vector2(g, g)), false, Color.WHITE)
 
@@ -296,6 +299,7 @@ class Ticket extends Control:
 		var f := UiKit.font(&"extrabold")
 		draw_string(f, Vector2(36, 24), number if number != "" else "--", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, UiTokens.COLOR_TEXT)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if number == "": return
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:
 			if e.pressed:
@@ -323,7 +327,7 @@ class Steps extends Control:
 		for i in count:
 			var c := Vector2(10 + i * 14 + 3, 8)
 			if i < current: draw_circle(c, 3.0, Color.WHITE)
-			elif i == current: draw_circle(c, 4.0, UiTokens.COLOR_ACTION_PRIMARY)
+			elif i == current: draw_circle(c, 4.0, UiPalette.primary())
 			else: draw_arc(c, 2.5, 0, TAU, 16, Color(1, 1, 1, 0.6), 1.5, true)
 
 ## A bubble over the customer (world/bubble) while the server settles: the waiting `…` with its dots taking turns (C-W1),
@@ -405,7 +409,7 @@ class Heat extends Control:
 		var hi: float = at.call(target * (1.0 + width))
 		var past: float = at.call(target * 1.25)
 		draw_rect(Rect2(inner.position, Vector2(lo - inner.position.x, inner.size.y)), Color("EAD9B0"))
-		draw_rect(Rect2(Vector2(lo, inner.position.y), Vector2(hi - lo, inner.size.y)), UiTokens.COLOR_ACTION_PRIMARY)
+		draw_rect(Rect2(Vector2(lo, inner.position.y), Vector2(hi - lo, inner.size.y)), UiPalette.primary())
 		draw_rect(Rect2(Vector2(hi, inner.position.y), Vector2(past - hi, inner.size.y)), UiTokens.COLOR_HEAT_PAST)
 		draw_rect(Rect2(Vector2(past, inner.position.y), Vector2(inner.end.x - past, inner.size.y)), UiTokens.COLOR_HEAT_BURNT)
 		var px: float = at.call(level)
@@ -434,7 +438,7 @@ class Mood extends Control:
 		if left >= 0.0:
 			ci.draw_arc(c, r - 1.2, 0, TAU, 40, UiTokens.COLOR_SURFACE_SUNKEN, 2.4, true)
 			if left > 0.0:
-				var ink := UiTokens.COLOR_ACTION_PRIMARY if m == "happy" else Color("E3B341") if m == "calm" else UiTokens.COLOR_HEAT_PAST
+				var ink := UiPalette.primary() if m == "happy" else Color("E3B341") if m == "calm" else UiTokens.COLOR_HEAT_PAST
 				ci.draw_arc(c, r - 1.2, -PI * 0.5, -PI * 0.5 + TAU * clampf(left, 0.0, 1.0), 40, ink, 2.4, true)
 		ci.draw_circle(c, inner, COLORS.get(m, COLORS.happy))
 		var ink := Color("5A3A22")
@@ -567,7 +571,7 @@ class BoxCard extends PanelContainer:
 	func _init(slices_text: String) -> void:
 		name = "BoxCard"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiTokens.COLOR_ACTION_PRIMARY, 1.5) \
+		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiPalette.primary(), 1.5) \
 			.with_margins(12, 8, 18, 8)
 		add_theme_stylebox_override(&"panel", b)
 		var row := HBoxContainer.new()
@@ -596,7 +600,7 @@ class DragArrow extends Control:
 		custom_minimum_size = Vector2(28, 24)
 		size = Vector2(28, 56)
 	func _draw() -> void:
-		var ink := UiTokens.COLOR_ACTION_PRIMARY
+		var ink := UiPalette.primary()
 		var foot := Vector2(size.x * 0.5, size.y)
 		var tip := Vector2(size.x * 0.5, 0.0)
 		var head := PackedVector2Array([tip, tip + Vector2(size.x * 0.5, 14.0), tip + Vector2(-size.x * 0.5, 14.0)])

@@ -68,7 +68,7 @@ func _draw() -> void:
 	draw_style_box(UiStyleBox.make(UiTokens.COLOR_BORDER, r), _bar_rect)
 	var k := clampf(elapsed_ms / maxf(total_ms, 1.0), 0.0, 1.0)
 	if k > 0.0:
-		draw_style_box(UiStyleBox.make(UiTokens.COLOR_PRIMARY, r), Rect2(_bar_rect.position, Vector2(maxf(BAR.y, _bar_rect.size.x * k), BAR.y)))
+		draw_style_box(UiStyleBox.make(UiPalette.primary(), r), Rect2(_bar_rect.position, Vector2(maxf(BAR.y, _bar_rect.size.x * k), BAR.y)))
 	for i in heat_at.size():
 		var c := UiTokens.COLOR_GOLD
 		if results.has(i): c = UiTokens.COLOR_GOLD_DEEP if bool(results[i]) else UiTokens.COLOR_DISABLED_INK

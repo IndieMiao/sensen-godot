@@ -29,6 +29,14 @@ extends Control
 ## "improve", "notifications", "system_settings", "blocked_players", "voice_chat"), a blocked player's handle or
 ## "retry" on BLOCKED;
 ## toggled(what, on): "telemetry", "crops_ready".
+## `paper` (C-677: the dynamic farm's Settings and the pages under it in UI v3, C-85 ③ main frame, owner-approved in
+## SEN-Q-124; README §2.1 / §2.2 / §2.8 / §2.9): the page type — the cream paper, the v3 profile's top bar (a white Ø40
+## back disc and the name tag, UiPageHeader paper, where the profile's ‹ is so the back never jumps), lists 12 from the
+## screen's sides in white radius-16 cards with no stroke, rows 48 apart on 1-px `#EFEDE6` lines, row titles Bold 14,
+## values Bold 13 muted, a small `#B3B0A6` ›, the 44 × 26 v3 switch, privacy rows with their 16 muted icon; group titles
+## ExtraBold 12 upper case, muted, 6 in from the card; the foot's `Delete account` the danger text link and `Sign out` the
+## 44 outlined key (still the last thing, the owner's ④ on SEN-C-277#2). Words, rows, order and what each does are
+## P0's; P0's own pages keep the classic look.
 
 signal back_pressed
 signal open_pressed(what: String)
@@ -61,42 +69,70 @@ const _PARAGRAPHS_PER_FRAME := 20
 
 var _to_add: Array = []     # TEXT: paragraphs not laid out yet
 
+## C-677 paper look: the top bar where the v3 profile's is (8 from the screen's top and left with the hit area's inset),
+## the lists 12 from the sides, group titles 16 under the card above and 6 over their own card, 6 in from its edge.
+const _PAPER_X := UiTokens.SIZE_SCREEN_EDGE - (UiTokens.SIZE_TOUCH_MIN - UiTokens.SIZE_HUD_SIDE_BUTTON) * 0.5
+const _PAPER_Y := UiTokens.SIZE_SCREEN_SAFE_INSET
+const _PAPER_MARGIN := UiTokens.SIZE_SCREEN_EDGE
+const PAPER_ROW_H := 48.0
+const _PAPER_TITLE_ABOVE := 16
+const _PAPER_TITLE_BELOW := 6
+const _PAPER_TITLE_INSET := 6
+const _PAPER_ICON := 16.0
+const _PAPER_FOOT_GAP := 8     # Legal → Delete account
+const _PAPER_FOOT_SEP := 4     # Delete account → Sign out (its 44 touch area right over the key)
+const PAPER_KEY_H := 44.0      # Sign out, and Delete account's touch height
+## The design's row line and › (C-85 README §2.8; the profile's › is the same #B3B0A6).
+const PAPER_DIVIDER := Color("EFEDE6")
+const PAPER_CHEVRON := Color("B3B0A6")
+## Privacy rows' icons (the design's Privacy group has one on each row), and General's `Reduce motion` (C-678: the
+## design's wind lines).
+const PAPER_ICONS := {
+	"ReduceMotion": preload("res://assets/ui/icons/lucide/wind.svg"),
+	"FarmVisits": preload("res://assets/ui/icons/lucide/footprints.svg"),
+	"BlockedPlayers": preload("res://assets/ui/icons/lucide/users-round.svg"),
+	"VoiceChat": preload("res://assets/ui/icons/lucide/mic.svg"),
+}
+
 var kind: Kind
+var paper := false
 var header: UiPageHeader
 var body: VBoxContainer
 var scroll: TouchScrollContainer
 
-func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bottom := 0.0) -> void:
+func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bottom := 0.0, paper_ := false) -> void:
 	kind = kind_
+	paper = paper_
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	var bg := ColorRect.new()
-	bg.color = UiTokens.COLOR_SURFACE
+	bg.color = UiTokens.COLOR_SURFACE_PAPER if paper else UiTokens.COLOR_SURFACE
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	scroll = TouchScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scroll.offset_top = _HEADER_Y + _HEADER_H + safe_top   # the header stays; the page scrolls under it
+	scroll.offset_top = (_PAPER_Y + UiTokens.SIZE_TOUCH_MIN if paper else _HEADER_Y + _HEADER_H) + safe_top   # the header stays; the page scrolls under it
 	add_child(scroll)
 	var pad := MarginContainer.new()
 	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pad.add_theme_constant_override(&"margin_left", UiTokens.SPACE_PAGE)
-	pad.add_theme_constant_override(&"margin_right", UiTokens.SPACE_PAGE)
+	pad.add_theme_constant_override(&"margin_left", _PAPER_MARGIN if paper else UiTokens.SPACE_PAGE)
+	pad.add_theme_constant_override(&"margin_right", _PAPER_MARGIN if paper else UiTokens.SPACE_PAGE)
 	pad.add_theme_constant_override(&"margin_top", _CONTENT_GAP)
 	pad.add_theme_constant_override(&"margin_bottom", int(UiTokens.SPACE_SECTION + safe_bottom))
 	scroll.add_child(pad)
 	body = VBoxContainer.new()
 	body.name = "Body"
-	body.add_theme_constant_override(&"separation", _PARAGRAPH_GAP if kind == Kind.TEXT else _GROUP_GAP)
+	# paper: the groups space themselves (_group); a licence's paragraphs keep their 8.
+	body.add_theme_constant_override(&"separation", _PARAGRAPH_GAP if kind == Kind.TEXT else 0 if paper else _GROUP_GAP)
 	pad.add_child(body)
-	header = UiPageHeader.new(title)
+	header = UiPageHeader.new(title, paper)
 	header.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	header.offset_left = _HEADER_X
-	header.offset_right = -_HEADER_X
-	header.offset_top = _HEADER_Y + safe_top
-	header.offset_bottom = header.offset_top + _HEADER_H
+	header.offset_left = _PAPER_X if paper else _HEADER_X
+	header.offset_right = -(_PAPER_X if paper else _HEADER_X)
+	header.offset_top = (_PAPER_Y if paper else _HEADER_Y) + safe_top
+	header.offset_bottom = header.offset_top + (UiTokens.SIZE_TOUCH_MIN if paper else _HEADER_H)
 	header.back_pressed.connect(func(): back_pressed.emit())
 	add_child(header)
 
@@ -122,14 +158,18 @@ func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bo
 ## The dynamic farm (C-128) shows only what applies to it there: `show_tests` false leaves out `Test options ›` (P0's test
 ## accounts), and a `version` of "" leaves out the Version row (its package's version could not be read). C-392:
 ## `privacy_rows` (its own rows, e.g. the `Farm visits` switch) go first in the Privacy group, before Blocked players.
+## C-677: `paper` draws the page in the v3 look (see the head). `general_rows`: a `General` group of the caller's rows
+## between Account and Privacy, where C-85 ③ puts `Reduce motion` (the dynamic farm's, C-678) and where a volume row
+## could go (C-675); none given, no General group. P0 has a `General` group of its own for Language and keeps it.
 const ACCOUNT_ROW := {"apple": "Signed in with Apple", "google": "Signed in with Google", "email": "Signed in with email",
 	"code": "Signed in with a test code"}
 const _END_GAP := 8     # Legal → Sign out: 24 with the column's two 8s
 const _END_SEP := 12    # Sign out → Delete account
 static func settings(version: String, safe_top := 0.0, safe_bottom := 0.0, home := {}, notifications := "",
 		blocked := BLOCKED_NONE, voice_chat := false, language := "", privacy_url := "", support_code := "",
-		account := "", terms_url := "", show_tests := true, privacy_rows: Array = []) -> P0SettingsPage:
-	var page := P0SettingsPage.new(Kind.SETTINGS, "Settings", safe_top, safe_bottom)
+		account := "", terms_url := "", show_tests := true, privacy_rows: Array = [], paper_ := false,
+		general_rows: Array = []) -> P0SettingsPage:
+	var page := P0SettingsPage.new(Kind.SETTINGS, "Settings", safe_top, safe_bottom, paper_)
 	if ACCOUNT_ROW.has(account):
 		var who := UiSettingRow.new(UiSettingRow.Kind.VALUE, str(ACCOUNT_ROW[account]))
 		who.name = "SignedInWith"
@@ -156,6 +196,7 @@ static func settings(version: String, safe_top := 0.0, safe_bottom := 0.0, home 
 		tests.name = "TestOptions"
 		tests.pressed.connect(func(): page.open_pressed.emit("test_options"))
 		page._group("", [tests])
+	if not general_rows.is_empty(): page._group("General", general_rows)
 	var privacy: Array = privacy_rows.duplicate()
 	if blocked != BLOCKED_NONE:
 		var row := UiSettingRow.new(UiSettingRow.Kind.LINK, "Blocked players", "", str(blocked) if blocked >= 0 else "")
@@ -224,6 +265,7 @@ func _sign_out_key() -> UiCommandButton:
 ## 12 under it the outlined `Sign out`, the last thing in Settings as the owner asked (SEN-C-277#2 ④). P0's Settings keep
 ## Sign out over Delete account (settings() with an `account`).
 func add_account_foot() -> UiCommandButton:
+	if paper: return _paper_foot()
 	var gap := Control.new()
 	gap.custom_minimum_size.y = _END_GAP
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -236,6 +278,43 @@ func add_account_foot() -> UiCommandButton:
 	var out := _sign_out_key()
 	end.add_child(out)
 	return out
+
+## C-677 (C-85 ③-A): 8 under Legal the danger text link `Delete account` (Bold 14, centred, a 44 touch height;
+## "delete_account"), then 4 under it the 44 outlined `Sign out`, the page's width — still the last thing in Settings
+## (SEN-C-277#2 ④, later than the design, which drew Sign out over the link).
+func _paper_foot() -> UiCommandButton:
+	_spacer(_PAPER_FOOT_GAP)
+	var end := VBoxContainer.new()
+	end.name = "End"
+	end.add_theme_constant_override(&"separation", _PAPER_FOOT_SEP)
+	body.add_child(end)
+	var del := Button.new()
+	del.name = "DeleteAccount"
+	del.text = "Delete account"
+	del.flat = true
+	del.focus_mode = Control.FOCUS_NONE
+	del.custom_minimum_size.y = PAPER_KEY_H
+	for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"focus", &"disabled"]:
+		del.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	del.add_theme_font_override(&"font", UiKit.font(&"bold"))
+	del.add_theme_font_size_override(&"font_size", UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_TYPE_BODY_BOLD))
+	for slot in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color", &"font_hover_pressed_color"]:
+		del.add_theme_color_override(slot, UiTokens.COLOR_ACTION_DANGER)
+	UiMotion.press_feedback(del)
+	del.pressed.connect(func(): open_pressed.emit("delete_account"))
+	end.add_child(del)
+	var out := _sign_out_key()
+	out.key_height = PAPER_KEY_H
+	end.add_child(out)
+	return out
+
+func _spacer(h: float) -> Control:
+	var gap := Control.new()
+	gap.name = "Gap"
+	gap.custom_minimum_size.y = h
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(gap)
+	return gap
 
 ## The Danger row `Delete account ›` / `Deletes your farm, items and progress` in its own card ("delete_account"):
 ## in `end` (P0: 12 under Sign out; the dynamic farm: 12 over it, no `line`), or with no `end` at the page's foot, 24
@@ -290,7 +369,7 @@ static func return_main_link(action: Callable) -> UiDismissButton:
 	button.add_theme_font_override(&"font", UiKit.font(&"bold"))
 	button.add_theme_font_size_override(&"font_size", UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_CAPTION_B12))
 	for state in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color", &"font_hover_pressed_color"]:
-		button.add_theme_color_override(state, UiTokens.COLOR_PRIMARY)
+		button.add_theme_color_override(state, UiPalette.primary())
 	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled", &"hover_pressed"]:
 		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	button.pressed.connect(action)
@@ -315,8 +394,8 @@ static func notifications(on: bool, refused_for: String, safe_top := 0.0, safe_b
 
 ## BLOCKED: `rows` [{handle, name}] in the server's order; `read` "ok" (as last read), "reading" (not yet: nothing
 ## shown, never `No one blocked`) or "failed" (never read this launch: the empty state and Retry).
-static func blocked_players(rows: Array, safe_top := 0.0, safe_bottom := 0.0, read := "ok") -> P0SettingsPage:
-	var page := P0SettingsPage.new(Kind.BLOCKED, "Blocked players", safe_top, safe_bottom)
+static func blocked_players(rows: Array, safe_top := 0.0, safe_bottom := 0.0, read := "ok", paper_ := false) -> P0SettingsPage:
+	var page := P0SettingsPage.new(Kind.BLOCKED, "Blocked players", safe_top, safe_bottom, paper_)
 	var list: Array = []
 	for r in rows:
 		var handle := str(r.get("handle", ""))
@@ -382,8 +461,8 @@ func _no_one() -> void:
 
 ## LICENSES: one group per P0Legal group, a row per credit (`MIT License` under it; a data credit's attribution, then
 ## its licence), each row › to its text.
-static func licenses(groups: Array, safe_top := 0.0, safe_bottom := 0.0) -> P0SettingsPage:
-	var page := P0SettingsPage.new(Kind.LICENSES, "Licenses", safe_top, safe_bottom)
+static func licenses(groups: Array, safe_top := 0.0, safe_bottom := 0.0, paper_ := false) -> P0SettingsPage:
+	var page := P0SettingsPage.new(Kind.LICENSES, "Licenses", safe_top, safe_bottom, paper_)
 	for g in groups:
 		var rows: Array = []
 		for r in g.get("rows", []):
@@ -396,8 +475,8 @@ static func licenses(groups: Array, safe_top := 0.0, safe_bottom := 0.0) -> P0Se
 	return page
 
 ## MAP_DATA (q(133) v3): Mapbox's credits, the feedback page and the telemetry switch (`sharing`: its state now).
-static func map_data(sharing: bool, safe_top := 0.0, safe_bottom := 0.0) -> P0SettingsPage:
-	var page := P0SettingsPage.new(Kind.MAP_DATA, "Map data", safe_top, safe_bottom)
+static func map_data(sharing: bool, safe_top := 0.0, safe_bottom := 0.0, paper_ := false) -> P0SettingsPage:
+	var page := P0SettingsPage.new(Kind.MAP_DATA, "Map data", safe_top, safe_bottom, paper_)
 	var credits: Array = []
 	for spec in [["mapbox_site", "© Mapbox"], ["osm_site", "© OpenStreetMap contributors"]]:
 		var row := UiSettingRow.new(UiSettingRow.Kind.LINK, spec[1])
@@ -416,8 +495,8 @@ static func map_data(sharing: bool, safe_top := 0.0, safe_bottom := 0.0) -> P0Se
 	return page
 
 ## TEXT: a credit's full text under its title; `link` ({label}: the credit's own site, q(205) ⑥) a row above it.
-static func text(title: String, full_text: String, safe_top := 0.0, safe_bottom := 0.0, link := {}) -> P0SettingsPage:
-	var page := P0SettingsPage.new(Kind.TEXT, title, safe_top, safe_bottom)
+static func text(title: String, full_text: String, safe_top := 0.0, safe_bottom := 0.0, link := {}, paper_ := false) -> P0SettingsPage:
+	var page := P0SettingsPage.new(Kind.TEXT, title, safe_top, safe_bottom, paper_)
 	if str(link.get("label", "")) != "":
 		var row := UiSettingRow.new(UiSettingRow.Kind.LINK, str(link.label))
 		row.name = "link"
@@ -449,6 +528,9 @@ func complete() -> bool: return _to_add.is_empty()
 ## A group title (SETTINGS-1's: Bold 12 secondary) and its rows in one card. An untitled group keeps 8 more apart from
 ## the card above it (Q133-V3-MAPDATA: 24 between the two cards).
 func _group(title: String, rows: Array) -> void:
+	if paper:
+		_paper_group(title, rows)
+		return
 	if title != "":
 		var t := UiKit.label(title, UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_SECONDARY)
 		t.name = "Group " + title
@@ -544,3 +626,66 @@ static func language(current: String, running: String, safe_top := 0.0, safe_bot
 		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		page.body.add_child(note)
 	return page
+
+## C-677 paper group (C-85 README §2.8): 16 under the card above (none over the first), the title in ExtraBold 12 upper
+## case, muted, 6 in from the card's edge, 6 over its card; an untitled group just 16 under the card above. The rows
+## restyled (_paper_row) in a white radius-16 card with no stroke, 1 apart on PAPER_DIVIDER, clipped to its corners.
+func _paper_group(title: String, rows: Array) -> void:
+	if body.get_child_count() > 0: _spacer(_PAPER_TITLE_ABOVE)
+	if title != "":
+		var t := UiKit.label(title, UiTokens.STYLE_CAPTION_XB12, UiTokens.COLOR_TEXT_MUTED)
+		t.name = "Group " + title
+		t.uppercase = true
+		var inset := StyleBoxEmpty.new()
+		inset.content_margin_left = _PAPER_TITLE_INSET
+		t.add_theme_stylebox_override(&"normal", inset)
+		body.add_child(t)
+		_spacer(_PAPER_TITLE_BELOW)
+	for r in rows: _paper_row(r)
+	var card := PanelContainer.new()
+	card.name = "Group"
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, UiSettingRow._GROUP_RADIUS))
+	var clip := PanelContainer.new()
+	clip.name = "Clip"
+	clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clip.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	clip.add_theme_stylebox_override(&"panel", UiStyleBox.make(PAPER_DIVIDER, UiSettingRow._GROUP_RADIUS))
+	card.add_child(clip)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override(&"separation", UiSettingRow._GROUP_GAP)
+	clip.add_child(col)
+	for r in rows: col.add_child(r)
+	body.add_child(card)
+
+## A SettingRow in the paper look: 48 high; the title Bold 14 (a danger title keeps its red), a line or credit Bold 12
+## muted, the value Bold 13 muted, a Bold 13 PAPER_CHEVRON ›, the v3 switch; a privacy row its icon first (16, muted,
+## 16 from the card's edge and 12 before its title, PAPER_ICONS).
+func _paper_row(r: Control) -> void:
+	var row := r as UiSettingRow
+	if row == null: return
+	row.custom_minimum_size.y = PAPER_ROW_H
+	var restyle := {"Title": [UiTokens.STYLE_TYPE_BODY_BOLD, null], "Line": [UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED],
+		"Attribution": [UiTokens.STYLE_TYPE_CAPTION, UiTokens.COLOR_TEXT_MUTED], "Value": [UiTokens.STYLE_TYPE_LABEL, UiTokens.COLOR_TEXT_MUTED],
+		"Chevron": [UiTokens.STYLE_TYPE_LABEL, PAPER_CHEVRON]}
+	for id in restyle:
+		var l := row.find_child(id, true, false) as Label
+		if l == null: continue
+		l.theme_type_variation = restyle[id][0]
+		l.remove_theme_font_size_override(&"font_size")
+		if restyle[id][1] != null: l.add_theme_color_override(&"font_color", restyle[id][1])
+	if row.kind == UiSettingRow.Kind.TOGGLE: row.set_paper_switch()
+	if PAPER_ICONS.has(str(row.name)):
+		var icon := TextureRect.new()
+		icon.name = "Icon"
+		icon.texture = PAPER_ICONS[str(row.name)]
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(_PAPER_ICON, _PAPER_ICON)
+		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon.self_modulate = UiTokens.COLOR_TEXT_MUTED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var line := row.find_child("Row", true, false)
+		line.add_child(icon)
+		line.move_child(icon, 0)

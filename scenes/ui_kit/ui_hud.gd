@@ -561,5 +561,5 @@ class _BuffRing extends Control:
 		draw_circle(c, _BUFF_RING * 0.5, UiTokens.COLOR_SURFACE, true, -1.0, true)
 		draw_arc(c, r, 0.0, TAU, 64, UiTokens.COLOR_BORDER, _BUFF_RING_STROKE, true)
 		if progress > 0.0:
-			draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * progress, maxi(8, int(64 * progress)), UiTokens.COLOR_PRIMARY,
+			draw_arc(c, r, -PI * 0.5, -PI * 0.5 + TAU * progress, maxi(8, int(64 * progress)), UiPalette.primary(),
 				_BUFF_RING_STROKE, true)

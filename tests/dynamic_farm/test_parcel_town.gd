@@ -15,7 +15,10 @@ const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.g
 var Town: GDScript
 var Portraits: GDScript
 const T0 := 1795392000000
-const DIR := "user://test_parcel_town"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_town_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## C-231: the seeds Jasmine sells, in the rules' order (carrot first).
 const SEEDS := ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
@@ -39,6 +42,8 @@ func _run() -> void:
 	_rules()
 	_commands()
 	await _market()
+	await _counter_panel()
+	await _short_screen_toasts()
 	await _buy()
 	await _tackle()
 	await _carpenter()
@@ -53,10 +58,12 @@ func _run() -> void:
 	await _seed_aid()
 	_portraits()
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_TOWN checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
 func _clean() -> void:
+	if not DirAccess.dir_exists_absolute(DIR): return
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 
 func _rules() -> void:
@@ -207,8 +214,10 @@ func _market() -> void:
 	_check(fold != null and fold.has_meta(&"_ui_fold") and motion.has(fold.get_meta(&"_ui_fold")) and motion.size() >= 2,
 		"…the fold and the icon's fade are held on the motion clock (%d tweens)" % motion.size())
 	await process_frame
-	_check(is_instance_valid(ghost) and ghost.size.x <= 64.0 and ghost.global_position.y > counter.sheet.get_global_rect().position.y,
-		"…the icon where its cell was, not stretched over the drawer (%s)" % (ghost.get_global_rect() if is_instance_valid(ghost) else Rect2()))
+	# SEN-C-684: the grid is over the picked card now (the card at the panel's foot).
+	_check(is_instance_valid(ghost) and ghost.size.x <= 64.0 and ghost.global_position.y < counter.sheet.get_global_rect().position.y
+		and ghost.global_position.y > counter.coins.get_global_rect().position.y,
+		"…the icon where its cell was, not stretched over the panel (%s)" % (ghost.get_global_rect() if is_instance_valid(ghost) else Rect2()))
 	_step_motion(motion, 0.1)
 	_check(is_instance_valid(fold) and fold.custom_minimum_size.y < counter.sheet.size.y and fold.custom_minimum_size.y > 0.0,
 		"…folding (%.0f of %.0f)" % [fold.custom_minimum_size.y if is_instance_valid(fold) else -1.0, counter.sheet.size.y])
@@ -228,6 +237,131 @@ func _market() -> void:
 	await process_frame
 	_check(not is_instance_valid(town) or town.is_queued_for_deletion(), "closing the greeting leaves")
 
+## SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079): Trade opens the counter as a 336-wide modal panel — hero, name tag,
+## ✕; the keeper bar without its title row and Close; Coins, shelf, divider, Bag, grid, then the picked card at the foot.
+## Its top stays as the card comes and goes; a toast sits over the card, or under the panel's foot without one.
+func _counter_panel() -> void:
+	_clean()
+	var store := _store_with({"crop_carrot": 3, "wood": 2})
+	var town := await _open(Town.MARKET, store)
+	town.keys.trade.activated.emit()
+	await process_frame
+	var counter = town.counter
+	_check(counter is UiModalPanel and town.stack.drawer() == counter, "Trade opens the counter as a modal panel, in the stack's drawer layer")
+	await create_timer(0.5).timeout   # the greeting's M-05, the panel's M-04 80 later, its top kept
+	_panel_look(counter, "Jasmine's Market", "market")
+	_check(is_equal_approx(counter.scrim.color.a, UiTokens.OPACITY_SCRIM_COUNTER) and town.stack.get_node_or_null(^"ScrimDrawer") != null
+		and is_zero_approx((town.stack.get_node(^"ScrimDrawer") as ColorRect).color.a), "the counter's scrim (0.18) is the panel's; the stack's is clear")
+	var bar: UiKeeperBar = counter.keeper_bar
+	_check(bar.in_panel and not bar._title_row.visible and not bar._close.visible and bar.keeper == "Market · Jasmine"
+		and bar.line == "Got something to sell?" and bar.role == UiKeeperBar.Role.MARKET,
+		"the keeper bar: portrait, Market · Jasmine, the bubble, the market tint; the name on the tag, its Close the band's ✕")
+	var order: Array = [bar, counter.coins, counter.shelf_scroll, counter.grid, counter.sheet].map(func(c: Control):
+		var n: Node = c
+		while n.get_parent() != counter.body: n = n.get_parent()
+		return n.get_index())
+	_check(order[0] < order[1] and order[1] < order[2] and order[2] < order[3] and order[3] < order[4], "top to bottom: keeper bar, Coins, shelf, (divider, Bag,) grid, the picked card (%s)" % [order])
+	var top: float = counter.frame_top()
+	var foot: float = counter.foot()
+	counter.grid.select("crop_carrot")   # a tap on the carrot's cell
+	for i in 3: await process_frame
+	_check(counter.sheet.is_visible_in_tree() and is_equal_approx(counter.frame_top(), top) and counter.foot() > foot + 40.0
+		and counter.sheet.get_global_rect().end.y <= counter.foot() - counter.FOOT + 0.5,
+		"a pick: the card at the panel's foot, the foot lower, the top kept (%.0f → %.0f, foot %.0f → %.0f)" % [top, counter.frame_top(), foot, counter.foot()])
+	await town.buy("seed_carrot", 1)   # no coins: refused, `That didn't work.` over the card
+	await process_frame
+	var card_top: float = counter.sheet.get_global_rect().position.y
+	_check(town.toast.current_text() != "" and town.toast._panel.get_global_rect().end.y <= card_top + 0.5,
+		"a toast with the card up sits over it (%s over %.0f)" % [town.toast._panel.get_global_rect(), card_top])
+	counter.grid.clear_selection()
+	for i in 3: await process_frame
+	_check(not counter.sheet.is_visible_in_tree() and is_equal_approx(counter.frame_top(), top) and is_equal_approx(counter.foot(), foot),
+		"the card gone: the foot back up, the top kept (top %.0f, foot %.0f)" % [counter.frame_top(), counter.foot()])
+	await town.sell("wood", 2)
+	await town.buy("seed_wheat", 1)
+	await process_frame
+	_check(town.toast.current_text() == "Received Wheat Seeds ×1", "bought: the toast says so (%s)" % town.toast.current_text())
+	_toast_under(town, counter)
+	counter.close_button().pressed.emit()
+	for i in 2: await process_frame
+	_check(not town.stack.has_drawer() and town.stack.has_card() and town.counter == null, "✕: back to Jasmine's greeting")
+	town.keys.trade.activated.emit()
+	await process_frame
+	_check(town.step_back() and not town.stack.has_drawer(), "Back closes the panel too")
+	town.close()
+	await process_frame
+
+## SEN-C-684: a dynamic farm buy / sell panel: 336 wide, on the screen, the tag `title`, the hero `hero_<hero>`.
+func _panel_look(panel: Node, title: String, hero: String) -> void:
+	var r: Rect2 = panel.frame.get_global_rect()
+	var screen := root.get_visible_rect().size
+	_check(panel is UiModalPanel and is_equal_approx(r.size.x, 336.0) and is_equal_approx(r.position.x, (screen.x - 336.0) * 0.5)
+		and r.position.y >= 0.0 and r.end.y <= screen.y + 0.5, "a 336-wide modal panel, centred across, on the screen (%s)" % r)
+	_check(panel.tag().text == title and panel.title == title and panel.hero == UiArt.hero(hero) and panel.hero_rect().visible,
+		"its name tag `%s`, its hero hero_%s (%s)" % [title, hero, panel.tag().text])
+	_check(panel.body.size.x == 336.0 - 2.0 * panel.SIDE, "its body 312 wide (12 each side)")
+
+## SEN-C-684 (SEN-C-682 §1): with no decision area the toast's top is 8 under the panel's foot. SEN-C-688: where it does not
+## fit whole there (SPACE_S4 over the screen's bottom), its bottom 8 above the panel's header band if the screen has the room
+## over it, else over the band, centred on it — never on ✕'s hit area or the body (the cells and keys). Returns where it
+## went: `under`, `above` or `over`.
+func _toast_under(town: Node, panel: Node) -> String:
+	var t: Rect2 = town.toast._panel.get_global_rect()
+	var screen := root.get_visible_rect().size
+	var band: Rect2 = panel.band()
+	var body: float = panel.body.get_global_rect().position.y
+	var place := "under"
+	if panel.foot() + panel.TOAST_GAP + t.size.y > screen.y - UiTokens.SPACE_S4:
+		place = "above" if band.position.y - UiTokens.SPACE_S4 - t.size.y >= panel.safe_top() else "over"
+	var at := {
+		"under": absf(t.position.y - (panel.foot() + panel.TOAST_GAP)) <= 0.5,
+		"above": absf(t.end.y - (band.position.y - UiTokens.SPACE_S4)) <= 0.5,
+		"over": t.get_center().distance_to(band.get_center()) <= 0.5 and t.end.y <= body + 0.5,
+	}
+	_check(town.toast.current_text() != "" and at[place] and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH)
+		and not t.intersects(panel.close_rect()) and t.position.y >= 0.0 and t.end.y <= screen.y,
+		"the toast %s the panel, off ✕ and its cells and keys (%s; foot %.0f, band %s, body from %.0f)" % [place, t, panel.foot(), band, body])
+	return place
+
+## SEN-C-688 (SEN-C-684#21, #43, #53): the counter with three bag rows (15 sellable stacks) and nothing picked. On the tests'
+## 360 × 640 screen its foot leaves no room under it and its top none over its band: the toast goes over the band (the hero
+## and name tag's strip), centred, off ✕, the grid's cells and the shelf's keys. Opened on 360 × 800 and the screen then cut
+## to 640, the top it keeps leaves the room over the band: the toast goes 8 above it.
+func _short_screen_toasts() -> void:
+	var was := root.size
+	var bag := {}
+	for id in ["crop_carrot", "crop_wheat", "crop_potato", "crop_cabbage", "crop_corn", "crop_pumpkin", "crop_pineapple",
+			"crop_sweet_potato", "crop_strawberry", "crop_melon", "wood", "wild_herb", "stone", "egg", "milk"]:
+		bag[id] = 2
+	for screen: Vector2i in [Vector2i(360, 640), Vector2i(360, 800)]:
+		_clean()
+		root.size = screen
+		var store := LocalStore.new(PARCEL, DIR)
+		store.now_ms = func() -> int: return T0
+		store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag.duplicate(),
+			"coins": 200, "welcomed_at": T0}), 3)
+		var town := await _open(Town.MARKET, store)
+		town.keys.trade.activated.emit()
+		await process_frame
+		var counter = town.counter
+		await create_timer(0.5).timeout   # M-04, its top kept
+		_check(counter.grid.shown_items().size() == 15 and not counter.sheet.is_visible_in_tree(), "15 stacks, three rows, nothing picked")
+		if screen.y == 800:
+			root.size = Vector2i(360, 640)   # the screen cut: the top stays, the grid gives way, the foot at the screen's foot
+			for i in 4: await process_frame
+		await town.buy("seed_wheat", 1)
+		await process_frame
+		var place := _toast_under(town, counter)
+		var t: Rect2 = town.toast._panel.get_global_rect()
+		var keys: Array = counter.shelf.find_children("*", "Control", true, false).filter(func(k: Node): return k is UiCommandButton and k.is_visible_in_tree())
+		_check(place == ("over" if screen.y == 640 else "above") and not t.intersects(counter.scroll_part().get_global_rect())
+			and keys.all(func(k: Control): return not k.get_global_rect().intersects(t)),
+			"opened on %s, 640 high: the toast %s the band, off the grid and every key (%s, top %.0f, foot %.0f)"
+			% [screen, place, t, counter.band().position.y, counter.foot()])
+		town.close()
+		await process_frame
+	root.size = was
+
 ## C-149: Jasmine's shelf (one carrot-seed row over the divider): the row reads like P0's counter_buy, buying takes the
 ## coins and fills the bag, too few coins greys Buy with the shortfall, and the save keeps it all.
 func _buy() -> void:
@@ -239,10 +373,9 @@ func _buy() -> void:
 	var counter = town.counter
 	var row: UiShopRow = counter.row_of("seed_carrot")
 	# C-231: one row per seed the rules sell, carrot first (no tackle before the pier, C-232); more than three rows show three and
-	# a half (C-238) and scroll the rest (C-232's shelf; LOCK-15: at most four), the drawer growing by what the shelf shows.
+	# a half (C-238), two and a half on a screen under 700 high (SEN-C-684), and scroll the rest (C-232's shelf; LOCK-15: at most four).
 	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "ten shelf rows, carrot seeds first")
-	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
-		and counter.height == counter.HEIGHT + counter.MAX_GROW_ROWS * counter.ROW_H, "three and a half rows show, the rest scroll (C-238)")
+	_shelf_rows(counter)
 	var spec: Dictionary = row.spec()
 	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0"] and spec.price.text == "9 coins" and spec.price.line == "", "the row (C-149#10): name, bag count, 9 coins, no extra lines")
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
@@ -289,8 +422,7 @@ func _tackle() -> void:
 	await process_frame
 	var counter = town.counter
 	_check(counter.shelf_ids() == SEEDS + ["rod_reed", "rod_carbon", "bait_worm", "bait_lure"], "seeds, two rods and two baits")
-	_check(counter.shelf_scroll.custom_minimum_size.y == counter.ROWS_SHOWN * counter.ROW_H
-		and counter.height == counter.HEIGHT + counter.MAX_GROW_ROWS * counter.ROW_H, "three and a half rows show, the rest scroll (C-238)")
+	_shelf_rows(counter)
 	var reed: UiShopRow = counter.row_of("rod_reed")
 	_check(reed.spec().title == "Reed Rod" and reed.spec().price.text == "80 coins" and reed.stepper == null and not reed.buy.is_unavailable()
 		and reed._gate.text == "Longer bite window", "Reed Rod: one-off, 80 coins, a longer bite window (C-232#28)")
@@ -330,6 +462,15 @@ func _tackle() -> void:
 		"C-261: … as a crop's level key does (%s)" % tap)
 	town.close()
 	await process_frame
+
+## C-238 / SEN-C-684: past three rows the shelf shows 3½, 2½ on a screen under 700 high (the tests' 360 × 640 is one).
+func _shelf_rows(counter: Node) -> void:
+	var short: bool = root.get_visible_rect().size.y < counter.SHORT_SCREEN
+	var rows: float = counter.ROWS_SHORT if short else counter.ROWS_SHOWN
+	_check(counter.short_screen() == short and counter.shelf_rows(counter.shelf_ids().size()) == rows
+		and counter.shelf_scroll.custom_minimum_size.y == rows * counter.ROW_H,
+		"%s rows show on a %s high screen, the rest scroll (C-238, SEN-C-684)" % [rows, root.get_visible_rect().size.y])
+	_check(counter.shelf_rows(3) == 3.0 and counter.shelf_rows(2) == 2.0, "up to three rows all stand open")
 
 ## C-261: a tap on a grey shelf key: whether the key shook and whether the Coins number flashed (a new flash on it).
 func _tap_grey(counter: Node, row: UiShopRow) -> Dictionary:
@@ -648,14 +789,19 @@ func _kitchen_upgrades() -> void:
 	town.keys.kitchen.activated.emit()
 	for i in 4: await process_frame
 	var sheet: Node = town.kitchen_sheet
-	_check(is_instance_valid(sheet) and sheet.title.text == "Kitchen Upgrades" and town.stack.drawer() == sheet, "Kitchen opens the Kitchen Upgrades sheet")
+	_check(is_instance_valid(sheet) and sheet.title == "Kitchen Upgrades" and town.stack.drawer() == sheet, "Kitchen opens the Kitchen Upgrades sheet")
 	_check(sheet.cards.keys() == ["spice_rack", "warming_cabinet", "extension"], "the three upgrades in the rules' order (%s)" % [sheet.cards.keys()])
-	var inner: Rect2 = sheet.get_global_rect().grow_individual(-sheet.pad, 0, -sheet.pad, 0)
+	await create_timer(0.5).timeout   # the greeting's M-05, the panel's M-04 80 later
+	# SEN-C-684: a 336-wide modal panel, `Kitchen Upgrades` on its tag, `hero_home` for a hero, ✕ for the foot's Close.
+	_panel_look(sheet, "Kitchen Upgrades", "home")
+	_check(sheet.find_child("Close", true, false) == sheet.close_button() and sheet.find_children("*", "UiDismissButton", true, false).is_empty(),
+		"no Close at the foot: ✕ on the band")
+	var inner: Rect2 = sheet.frame.get_global_rect().grow_individual(-sheet.SIDE, 0, -sheet.SIDE, 0)
 	var inside: Array = sheet.cards.values().map(func(c: Control): return c.get_global_rect().position.x >= inner.position.x - 0.5 \
 		and c.get_global_rect().end.x <= inner.end.x + 0.5)
 	var key_in: bool = sheet.keys.spice_rack.get_global_rect().end.x <= sheet.cards.spice_rack.get_global_rect().end.x + 0.5
-	_check(inside == [true, true, true] and key_in and sheet.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
-		"the cards and their keys stay inside the sheet, the sheet on the screen (%s, %s)" % [inside, sheet.get_global_rect()])
+	_check(inside == [true, true, true] and key_in and sheet.frame.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
+		"the cards and their keys stay inside the panel, the panel on the screen (%s, %s)" % [inside, sheet.frame.get_global_rect()])
 	var rack: Control = sheet.cards.spice_rack
 	_check((rack.find_child("Name", true, false) as Label).text == "Spice Rack" and (rack.find_child("Effect", true, false) as Label).text == "+3 recipes · better dishes",
 		"the rack's card: its name and effect line (C-225#11)")
@@ -690,6 +836,7 @@ func _kitchen_upgrades() -> void:
 	_check(town.farm.coins == 100 and not town.farm.bag.has("wood") and not town.farm.bag.has("stone")
 		and town.farm.kitchen.upgrades.has("spice_rack"), "800 coins, 10 Timber and 10 Stone taken; the spice rack is in the kitchen")
 	_check(town.toast.current_text() == "Spice Rack added", "the purchase is announced: Spice Rack added")
+	_toast_under(town, town.kitchen_sheet)
 	sheet = town.kitchen_sheet
 	_check(not sheet.keys.has("spice_rack") and sheet.cards.spice_rack.find_child("Built", true, false) != null, "the card reads Built, no key")
 	var again: Dictionary = await town.buy_upgrade("spice_rack")

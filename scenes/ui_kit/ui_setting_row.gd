@@ -15,6 +15,8 @@ extends PanelContainer
 ## set_pending(true) (TOGGLE, C-392; SEN-C-327 D-819 5B): sent and waiting for the server — the switch shows its new side
 ## at half opacity and the row takes no tap until set_pending(false).
 ## group(rows) puts rows in a 16-radius card, 1 apart on the border colour (SettingRow's Group).
+## set_paper_switch() (TOGGLE; UI v3, C-85 README §2.9, C-677): the switch drawn as the v3 pill instead — 44 × 26,
+## `action/primary` on, `action/disabled` off, a white knob 2 in; pending and taps as before.
 ## Emits pressed (LINK), toggled(on) (TOGGLE).
 
 signal pressed
@@ -128,7 +130,37 @@ func set_pending(v: bool) -> void:
 
 func set_on(v: bool) -> void:
 	on = v
-	if _switch != null: _switch.texture = load(_TOGGLE_ON if v else _TOGGLE_OFF)
+	if _pill != null:
+		_pill.on = v
+		_pill.queue_redraw()
+	elif _switch != null: _switch.texture = load(_TOGGLE_ON if v else _TOGGLE_OFF)
+
+## The v3 switch (C-85 README §2.9): 44 × 26 pill, lime on, grey off, a white knob 2 in from its ends.
+const PAPER_SWITCH := Vector2(44, 26)
+const _KNOB_INSET := 2.0
+var _pill: _PaperSwitch
+
+class _PaperSwitch extends Control:
+	var on := false
+	func _draw() -> void:
+		var r := size.y * 0.5
+		var track := UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_ACTION_DISABLED, r)
+		draw_style_box(track, Rect2(Vector2.ZERO, size))
+		var knob := r - UiSettingRow._KNOB_INSET
+		var cx := size.x - r if on else r
+		draw_circle(Vector2(cx, r + 1.0), knob, UiTokens.ELEVATION_E1_COLOR, true, -1.0, true)
+		draw_circle(Vector2(cx, r), knob, UiTokens.COLOR_SURFACE_RAISED, true, -1.0, true)
+
+func set_paper_switch() -> void:
+	if _switch == null or _pill != null: return
+	_switch.texture = null
+	_switch.custom_minimum_size = PAPER_SWITCH
+	_pill = _PaperSwitch.new()
+	_pill.name = "Pill"
+	_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pill.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_switch.add_child(_pill)
+	set_on(on)
 
 static func _value(text: String) -> Label:
 	var v := UiKit.label(text, UiTokens.STYLE_BODY_B14, UiTokens.COLOR_SECONDARY)

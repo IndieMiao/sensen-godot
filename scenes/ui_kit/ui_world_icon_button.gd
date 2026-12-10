@@ -118,7 +118,7 @@ func _fit_count() -> void:
 func _refresh() -> void:
 	if _disc == null: return
 	var box := UiStyleBox.make(UiTokens.COLOR_SURFACE, _VISUAL * 0.5,
-		UiTokens.COLOR_PRIMARY if near else UiTokens.COLOR_BORDER, UiTokens.STROKE_SELECTED if near else UiTokens.STROKE_DEFAULT)
+		UiPalette.primary() if near else UiTokens.COLOR_BORDER, UiTokens.STROKE_SELECTED if near else UiTokens.STROKE_DEFAULT)
 	box.shadow_color = UiTokens.COLOR_SHADOW_FLOAT
 	box.shadow_size = UiTokens.SIZE_SHADOW_FLOAT_RADIUS
 	box.shadow_offset = Vector2(0, UiTokens.SIZE_SHADOW_FLOAT_OFFSET_Y)

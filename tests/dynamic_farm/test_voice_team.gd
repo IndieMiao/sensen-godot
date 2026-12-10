@@ -20,6 +20,10 @@ var AgeGate: GDScript
 
 var checks := 0
 var failures := 0
+# C-672: the mutes' and the age answer's files, one per process (the project's checkouts on a machine share user://);
+# removed when the run ends.
+var MUTES := "user://test_voice_mutes_%d.json" % OS.get_process_id()
+var AGE := "user://test_voice_team_age_%d.json" % OS.get_process_id()
 
 class FakeAccount extends RefCounted:
 	var on := true
@@ -165,7 +169,7 @@ func service(friends: Node, voice: Node) -> Node:
 	t.friends = friends
 	t.voice = voice
 	t.api = api()
-	t.mutes_path = "user://test_voice_mutes.json"
+	t.mutes_path = MUTES
 	t.clock = func() -> int: return clock_ms
 	root.add_child(t)
 	return t
@@ -180,7 +184,7 @@ func setup() -> Array:
 	root.add_child(f)
 	var v := FakeVoice.new()
 	root.add_child(v)
-	if FileAccess.file_exists("user://test_voice_mutes.json"): DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_voice_mutes.json"))
+	if FileAccess.file_exists(MUTES): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES))
 	var t := service(f, v)
 	await frames(3)
 	return [t, f, v]
@@ -195,9 +199,9 @@ func _run() -> void:
 	Ui = load("res://scenes/dynamic_farm/voice_team_ui.gd")
 	FriendsPage = load("res://scenes/dynamic_farm/friends_page.gd")
 	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
-	AgeGate.record_path = "user://test_voice_team_age.json"
+	AgeGate.record_path = AGE
 	AgeGate.keep(true)
-	if FileAccess.file_exists("user://test_voice_mutes.json"): DirAccess.remove_absolute(ProjectSettings.globalize_path("user://test_voice_mutes.json"))
+	if FileAccess.file_exists(MUTES): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES))
 
 	# ---- ParcelVoiceTeamApi
 	var a: RefCounted = api()
@@ -569,5 +573,6 @@ func _run() -> void:
 	canvas.queue_free()
 	await teardown(p)
 
+	for f in [MUTES, AGE]: if FileAccess.file_exists(f): DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)

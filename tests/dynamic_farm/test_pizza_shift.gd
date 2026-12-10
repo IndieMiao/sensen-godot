@@ -16,7 +16,7 @@ extends SceneTree
 ## list of the order; the card its own height from its first frame), What? said plainly (a vague order's pizza_ask),
 ## letting them go from their words, the ticket's words, a change of mind said once the sauce is on (or at Bake), the
 ## verdict before the result card; SEN-C-637: all of it a line at a time (a tap on the words, round them or on the screen
-## for the next; the keys and Okay! only with the last line, a small triangle before it; every line the customer can say
+## for the next, SEN-C-673: a finger's touch and the mouse Godot emulates from it one tap; the keys and Okay! only with the last line, a small triangle before it; every line the customer can say
 ## in two lines at most on the narrowest card; the patience and pizza_talk from the last line); taking the order; brushing and putting toppings with nothing marked, dimmed or
 ## counted; leaving mid-pizza and continuing it with the same pizza; the app dying mid-pizza and coming back to the
 ## same shift and order; the brick oven; the cutting board
@@ -51,7 +51,10 @@ const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Talk = preload("res://modules/dynamic_farm/pizza_talk.gd")
 const TalkTest = preload("res://tests/dynamic_farm/test_pizza_talk.gd")
 const SCENE := "res://scenes/dynamic_farm/pizza_shift.tscn"
-const DIR := "user://test_pizza_shift"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_pizza_shift_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 const T0 := 1796385000000
 const ORDER := {"look_seed": 2919301147, "personality": "easygoing", "critic": false, "vague": false, "asked": false, "split": true,
@@ -315,13 +318,6 @@ func _hear(page: Control) -> void:
 		page.bench_release(Vector2(page.size.x * 0.5, 140))
 		await _frames(1)
 
-## A released left click, as a tap's end.
-static func _up() -> InputEventMouseButton:
-	var e := InputEventMouseButton.new()
-	e.button_index = MOUSE_BUTTON_LEFT
-	e.pressed = false
-	return e
-
 ## The dough out of its bowl onto the board, then rubbed out flat (SEN-C-481).
 func _ready_dough(page: Control) -> void:
 	var from: Vector2 = page.bowl.get_global_rect().get_center()
@@ -456,10 +452,11 @@ func _run() -> void:
 	_check(not store.log.has("pizza_talk") and not page.order.has("talk_ms") and page.ticket.patience == 1.0,
 		"still talking: nothing sent, their patience not running")
 	ms += 3000
-	talk.tap()
+	# SEN-C-673: a finger on the words as a phone sends it (its emulated mouse button and the touch): one line, not two.
+	await _device_tap(talk.get_global_rect().get_center())
 	await _frames(1)
 	_check(talk.at == 1 and talk.line == said_lines[1] and keys_hidden and not store.log.has("pizza_talk") and page.ticket.patience == 1.0,
-		"a tap on the words: the next line; 3 s of reading, the patience still full")
+		"a finger on the words (touch and its emulated mouse): the next line only; 3 s of reading, the patience still full")
 	var bottom: float = talk.position.y + talk.size.y
 	# A tap on the screen above the words (the bench pad's own input, as a finger's): the next line; a drag does not.
 	var pad: Control = page._pad
@@ -500,6 +497,7 @@ func _run() -> void:
 	_check(first_h > 80.0 and first_h < 300.0 and is_equal_approx(first_h, probe.size.y) and is_equal_approx(probe.get_node("Box").size.y, first_h),
 		"the words' card is its fitted height on its first frame (%.0f, then %.0f)" % [first_h, probe.size.y])
 	probe.free()
+	_one_tap_each(page)
 	# SEN-C-637: every line the customer can say (test_pizza_talk's spread of orders) wraps in two lines at most on the
 	# narrowest card (a 360 wide screen: 336).
 	var every: Array = TalkTest.every_line(page.rules)
@@ -1270,6 +1268,8 @@ func _run() -> void:
 	await _layout_case(Vector2(400, 640), "a tablet")
 	await _layout_case(Vector2(400, 600), "a tablet less its bars")
 	await _tray_cases()
+	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PIZZA_SHIFT checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -1312,10 +1312,11 @@ func _dialogue_cases() -> void:
 	_check(twist != null and page.step == "top" and page.twist_said and twist.lines == Talk.twist_lines(page.rules, page.order)
 		and twist.lines.back() == "Could you add a few mushrooms on one half?" and twist.at == 0 and not twist.keys.okay.is_visible_in_tree(),
 		"Bake with the sauce on: the customer changes their mind first (one half, no side), a line at a time, the pizza stays on the bench")
-	page._modal.gui_input.emit(_up())
+	# SEN-C-673: a finger round it as a phone sends it: the next line, not that and then the last one heard.
+	await _device_tap(Vector2(page.size.x * 0.5, page.size.y - 40.0))
 	await _frames(1)
 	_check(is_instance_valid(twist) and twist.is_last() and twist.keys.okay.is_visible_in_tree() and page._modal != null,
-		"a tap round it: the next line, with Okay!")
+		"a finger round it (touch and its emulated mouse): the next line, with Okay!, the card still up")
 	twist.key_pressed.emit("okay")
 	await _frames(2)
 	_check(_find(page, "TwistCard") == null and page._modal == null, "Okay!: back to the bench")
@@ -1698,6 +1699,62 @@ func _finger(tray: Control, from: Vector2, to: Vector2) -> void:
 	up.position = local.call(to)
 	tray._gui_input(up)
 	await _frames(2)
+
+## SEN-C-673: a phone sends one finger twice, as the touch and as the left mouse button Godot emulates from it
+## (emulate_mouse_from_touch, on by default; device DEVICE_ID_EMULATION), the mouse first. Each tap on the words, a
+## mouse click or a touch alone, is one line; so is a finger's pair. A bench object's press is one press.
+func _one_tap_each(page: Control) -> void:
+	var card: Control = page.Cards.TalkCard.new("Ivy", ["One.", "Two.", "Three.", "Four.", "Five."], 336.0, [{"id": "okay", "text": "Okay!"}])
+	page._hud.add_child(card)
+	var tapped := [0]
+	card.tapped.connect(func(): tapped[0] += 1)
+	var mid: Vector2 = card.size * 0.5
+	for pressed in [true, false]:
+		card._gui_input(_pointer(InputEventMouseButton.new(), pressed, mid, true))
+		card._gui_input(_pointer(InputEventScreenTouch.new(), pressed, mid, false))
+	_check(card.at == 1 and card.line == "Two.", "SEN-C-673: a finger (its emulated mouse and the touch) on the words: one line")
+	for pressed in [true, false]: card._gui_input(_pointer(InputEventMouseButton.new(), pressed, mid, false))
+	_check(card.at == 2 and card.line == "Three.", "a mouse click on the words: one line")
+	for pressed in [true, false]: card._gui_input(_pointer(InputEventScreenTouch.new(), pressed, mid, false))
+	_check(card.at == 3 and card.line == "Four.", "a touch alone on the words: one line")
+	for pressed in [true, false]:
+		card._gui_input(_pointer(InputEventMouseButton.new(), pressed, mid, true))
+		card._gui_input(_pointer(InputEventScreenTouch.new(), pressed, mid, false))
+	_check(card.is_last() and card.line == "Five." and tapped[0] == 0 and card.keys.okay.visible,
+		"the last line by a finger: its keys, and not heard at once (no tap left over)")
+	card.free()
+	var key: Control = page.Parts.Tool.new(null, "Bake")
+	page._hud.add_child(key)
+	key.size = key.custom_minimum_size
+	var presses := [0]
+	key.pressed.connect(func(): presses[0] += 1)
+	for pressed in [true, false]:
+		key._gui_input(_pointer(InputEventMouseButton.new(), pressed, key.size * 0.5, true))
+		key._gui_input(_pointer(InputEventScreenTouch.new(), pressed, key.size * 0.5, false))
+	_check(presses[0] == 1, "SEN-C-673: a finger on a bench object (Bake): one press, not Bake and then Push in (%d)" % presses[0])
+	key.free()
+
+## A left button or touch press / release at `at`; `emulated`: as Godot emulates it from the other (DEVICE_ID_EMULATION).
+static func _pointer(e: InputEvent, pressed: bool, at: Vector2, emulated: bool) -> InputEvent:
+	if e is InputEventMouseButton:
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		e.global_position = at
+	e.pressed = pressed
+	e.position = at
+	if emulated: e.device = InputEvent.DEVICE_ID_EMULATION
+	return e
+
+## A tap at `at` (the root viewport's points) as a phone sends it, through the viewport's GUI (root.push_input in local
+## coordinates, past the window's stretch; the headless display server does not hand Input.parse_input_event events on):
+## the emulated left mouse button first, then the touch.
+func _device_tap(at: Vector2) -> void:
+	for pressed in [true, false]:
+		root.push_input(_pointer(InputEventMouseButton.new(), pressed, at, true), true)
+		var t := InputEventScreenTouch.new()
+		t.index = 0
+		root.push_input(_pointer(t, pressed, at, false), true)
+		await process_frame
 
 func _clean() -> void:
 	if not DirAccess.dir_exists_absolute(DIR): return

@@ -525,7 +525,7 @@ func _follow_items() -> void:
 		now_ids.append(str(slot(i).get("id", "")))
 		now_icons.append(slot(i).get("icon", null))
 	# The bar's own drag (a swap, a removal, a pin) moves slots itself: nothing refills for it.
-	var quiet := _dragging >= 0 or _lifted >= 0 or _own_change or collapsed or bag_only or UiMotion.reduced
+	var quiet := _dragging >= 0 or _lifted >= 0 or _own_change or collapsed or bag_only
 	_own_change = false
 	if not quiet and not is_visible_in_tree(): return
 	if not quiet and not _bar_ids.is_empty() and now_ids != _bar_ids: _refill(_bar_ids, _bar_icons, now_ids)
@@ -538,8 +538,9 @@ func _notification(what: int) -> void:
 		_follow_items.call_deferred()
 
 ## A slot's item used up: its icon fades out where it was (120), then the items after it slide left into the gap
-## (`motion/duration/quickBarRefill`, 300, standard). A new item in a slot pops in 0.6 → 1 (200, pop). Reduced: the
-## slots simply show their new items (the caller skips this).
+## (`motion/duration/quickBarRefill`, 300, standard). A new item in a slot pops in 0.6 → 1 (200, pop). Reduced (C-678,
+## C-84 §5): nothing slides or pops — the used-up icon fades out (120) as each slot's new item fades in (120) where it
+## is now; an emptied slot shows its frame at once.
 func _refill(before: Array, icons: Array, now: Array) -> void:
 	var gone := false
 	for j in before.size():
@@ -547,6 +548,19 @@ func _refill(before: Array, icons: Array, now: Array) -> void:
 		if id == "" or id in now or j >= _cells.size(): continue
 		gone = true
 		_fade_away(_cells[j], icons[j])
+	if UiMotion.reduced:
+		for i in mini(now.size(), _cells.size()):
+			var surface := _cells[i]._surface
+			_kill_empty(surface)
+			UiMotion._kill(surface, &"_ui_refill")
+			UiMotion._kill(surface, &"_ui_enter")
+			surface.scale = Vector2.ONE
+			if surface.has_meta(&"_refill_home"):
+				surface.position.x = surface.get_meta(&"_refill_home")
+				surface.remove_meta(&"_refill_home")
+			var id := str(now[i])
+			if id != "" and (i >= before.size() or str(before[i]) != id): UiMotion.fade(surface)
+		return
 	var pitch: float = _cells[1].position.x - _cells[0].position.x if _cells.size() > 1 else UiTokens.SIZE_QUICK_SLOT_W
 	for i in now.size():
 		var id := str(now[i])

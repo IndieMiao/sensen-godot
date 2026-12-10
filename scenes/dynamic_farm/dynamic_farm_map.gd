@@ -301,6 +301,11 @@ var _celebration: Control
 ## C-531: the age page (P0AccAge) while it is up, else null.
 var _age_page: Control
 
+## SEN-C-687 (owner SEN-Q-1076 "改为方案C"): the dynamic farm draws its own primary (UiPalette), on before anything of
+## the package is built and off again when the map goes (P0 and a test after this map keep P0's).
+func _enter_tree() -> void:
+	UiPalette.use_dynamic_farm(true)
+
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_build_ui()
@@ -804,7 +809,7 @@ func _render_card(id: String, state: String) -> void:
 	_card_cells.text = CELLS_LINE % [p.core_cell_count, p.extension_cell_count]
 	var line := ""
 	var color := UiTokens.COLOR_ACTION_DISABLED_INK
-	if mine: line = "Your home"; color = UiTokens.COLOR_ACTION_PRIMARY
+	if mine: line = "Your home"; color = UiPalette.primary()
 	elif state == "other":
 		var owner: String = _claims.owner_name(id)
 		line = ("Claimed by %s" % owner) if not owner.is_empty() else Claims.NO_NAME
@@ -1519,6 +1524,7 @@ func _settle_unread() -> void:
 
 func _exit_tree() -> void:
 	_drop_preload()
+	UiPalette.use_dynamic_farm(false)
 
 ## The map has no player of its own, so after a cold start nothing had loaded the saved outfit and the profile's figure
 ## stayed blank ~3 s on its first open (C-133): its parts start loading on the loader's threads as the map opens.

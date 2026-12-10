@@ -78,7 +78,7 @@ func _refresh() -> void:
 	var edge := Color.TRANSPARENT
 	var ink := UiTokens.COLOR_SURFACE_RAISED
 	match kind:
-		Kind.BACK_ONLINE: fill = UiTokens.COLOR_PRIMARY
+		Kind.BACK_ONLINE: fill = UiPalette.primary()
 		Kind.CMD_FAIL:
 			fill = UiTokens.COLOR_DANGER_TINT
 			edge = UiTokens.COLOR_DANGER

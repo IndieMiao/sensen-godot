@@ -11,7 +11,10 @@ const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pizzeria.tscn"
 const OUTPOST := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_pizzeria"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_pizzeria_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## Loaded once the autoloads are up (its portraits need Avatar).
 var Greeting: GDScript
@@ -135,6 +138,7 @@ func _run() -> void:
 	await process_frame
 	RouterFixture.restore(root, router, real_router)
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_PIZZERIA checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

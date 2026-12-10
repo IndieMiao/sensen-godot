@@ -951,8 +951,14 @@ func _crop_art_motion() -> void:
 		var drops := art.get_node_or_null(^"WaterDrops") as CPUParticles3D
 		var wet: CropArt.Layer = art._soil[CropArt.WET]
 		if reduced:
-			_check(block == null and drops == null and art.wetting().is_empty() and wet.count() == 1,
-				"reduced: the watered soil is simply wet")
+			# C-678 (C-84 §5): the fade to wet in 120, no drops.
+			_check(block != null and drops == null and art.wetting() == [cell], "reduced: the watered soil fades to wet, no drops")
+			await create_timer(0.06).timeout
+			var mid := block.material_override as StandardMaterial3D if is_instance_valid(block) else null
+			_check(mid != null and mid.albedo_color.get_luminance() < art._dry_material.albedo_color.get_luminance()
+				and not mid.albedo_color.is_equal_approx(art._wet_material.albedo_color), "reduced: …darkening")
+			await create_timer(0.12).timeout
+			_check(art.wetting().is_empty() and not is_instance_valid(block) and wet.count() == 1, "reduced: wet within 120 ms")
 		else:
 			_check(block != null and drops != null and drops.amount == UiTokens.MOTION_LIMIT_WATER_DROPS and art.wetting() == [cell],
 				"full: the watered cell fades on its own block, three drops splash")
@@ -1335,7 +1341,8 @@ func _levels() -> void:
 	top.level = 7
 	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
 	# The local stand-in saves the level and reads it back.
-	var dir := "user://parcel_levels_test"
+	# C-672: a folder per process (the project's checkouts on a machine share user://), removed at the end.
+	var dir := "user://parcel_levels_test_%d" % OS.get_process_id()
 	var store := LocalStore.new("block-levels", dir)
 	store.now_ms = func() -> int: return T0
 	store.enter()
@@ -1343,6 +1350,7 @@ func _levels() -> void:
 	_check(store.send(int(saved.farm_version), [{"type": "upgrade_farm"}]).code == "NOT_ENOUGH", "levels: the local store refuses a short upgrade")
 	_check(store.read().farm.level == 1, "levels: the local store keeps Lv1 after it")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join("block-levels.json")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
 
 ## The same level cases as the server (fixtures/level_cases.json): both sides must give the file's results.
 func _level_cases() -> void:

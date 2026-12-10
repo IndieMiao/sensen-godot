@@ -88,6 +88,8 @@ func _run() -> void:
 	await _starter_zone()
 	await _first_home_light()
 	await _offered_houses_3d()
+	for name in ACCOUNT_FILES:
+		if FileAccess.file_exists(_account_file(name)): DirAccess.remove_absolute(_account_file(name))
 	print("DYNAMIC CLAIM ", checks - failures, "/", checks)
 	quit(1 if failures else 0)
 
@@ -534,7 +536,7 @@ func _account_restore() -> void:
 		if url.ends_with("/users/me"):
 			return ApiClient.Response.new(true, 200, {"user_id": "u1", "player_id": "p1", "display_name": "Ash"}) if valid.value else ApiClient.Response.new(true, 401, {"code": "UNAUTHENTICATED"})
 		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
-	var path := "user://c32_restore_account.json"
+	var path := _account_file("c32_restore_account")
 	net.use_transport(transport, "https://restore.test/v1", path)
 	check(not await net.restore_saved_account() and calls.is_empty(), "no saved account: nothing is requested, no anonymous login")
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -552,7 +554,7 @@ func _account_kept_on_server_errors() -> void:
 	var net = root.get_node_or_null("Net")
 	if net == null:
 		check(false, "Net autoload is present"); return
-	var path := "user://c110_restore_account.json"
+	var path := _account_file("c110_restore_account")
 	var saved := {"token": "saved-token", "user_id": "u1", "player_id": "p1", "display_name": "Ash"}
 	var cases := [
 		["503 server error", ApiClient.Response.new(true, 503, {}), "HTTP_503"],
@@ -589,7 +591,7 @@ func _account_row() -> void:
 	var net = root.get_node_or_null("Net")
 	if net == null:
 		check(false, "Net autoload is present"); return
-	var path := "user://c110_row_account.json"
+	var path := _account_file("c110_row_account")
 	var calls: Array = []
 	var transport := func(method: String, url: String, headers: PackedStringArray, _b: String) -> ApiClient.Response:
 		calls.append([method, url.trim_prefix("https://row.test/v1"), "authorization: Bearer row-token" in headers])
@@ -839,6 +841,14 @@ func _earlier_release_home() -> void:
 		await process_frame
 	ProjectSettings.set_setting(OWN_FARM, false)
 
+## C-672 (as C-671's test_cottage): a saved account's file, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-check ("no saved
+## account" seeing the other run's). Any left are removed when the run ends.
+const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account"]
+
+static func _account_file(name: String) -> String:
+	return "user://%s_%d.json" % [name, OS.get_process_id()]
+
 func _write(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(text); f.close()
@@ -857,7 +867,7 @@ func _no_guest_sign_in() -> void:
 		if path == "/users/me":
 			return ApiClient.Response.new(true, 200, {"user_id": "u1", "player_id": "p1"}) if "authorization: Bearer saved-token" in headers else ApiClient.Response.new(true, 401, {"code": "UNAUTHENTICATED"})
 		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
-	var path := "user://c146_guest_account.json"
+	var path := _account_file("c146_guest_account")
 	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	net.use_transport(transport, "https://guest.test/v1", path)
 	check(not await net.dynamic_farm_sign_in(true) and calls.is_empty() and net.client.token.is_empty(), "no saved account: nothing signs in, no anonymous login")
@@ -887,7 +897,7 @@ func _account_gate() -> void:
 	if net == null:
 		check(false, "Net autoload is present"); return
 	const RESTORE := "sensen/dynamic_farm/account_restore"
-	var path := "user://c146_gate_account.json"
+	var path := _account_file("c146_gate_account")
 	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	var calls: Array = []
 	var transport := func(method: String, url: String, headers: PackedStringArray, _b: String) -> ApiClient.Response:

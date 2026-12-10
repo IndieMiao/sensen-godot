@@ -107,6 +107,14 @@ const REACH_CELLS := 1.5
 ## C-246: where the right wrist grips a herb's stem in `labour_pluck` (measured on the rig at the grip, 0.26–0.57 s):
 ## this far ahead of the gatherer and this far to their right (m). A pull first steps the gatherer up to stand so.
 const PULL_GRIP := Vector2(0.2, 0.14)
+## C-683 (C-635's V-2309): the spade's blade comes down a fixed way ahead of the player, inside the cell in front when
+## they stand beside it (a cell away, centre to centre), only on its near corner from a cell diagonal to it. Before the
+## blade comes down (the clip raises it until 0.20 s, it enters the soil at 0.44 s), the player steps in over this long
+## to stand a cell away from the cell's centre, as beside it; the clip, its timing and the facing are unchanged.
+const DIG_STEP_S := 0.2
+## A dig step shorter than this is not taken (m); the step stays this far inside the cell the player stands on.
+const DIG_STEP_MIN := 0.02
+const DIG_STEP_EDGE := 0.05
 ## Samples along the straight step-in checked for open ground (the walk's own collision, never through a prop).
 const PULL_STEP_SAMPLES := 16
 ## Spots tried around a herb's stem (every 15°) for where to stand to pull it (V-858 ①), and how many of the nearest
@@ -291,6 +299,9 @@ var _route: Array[Vector3] = []
 var _route_stuck_s := 0.0
 ## A labour clip is playing; the player holds still until it ends.
 var _labour_left := 0.0
+## C-683: what is left of the dig's step in (dig_step) and of its time.
+var _dig_step := Vector3.ZERO
+var _dig_step_left := 0.0
 ## The Energy card's `Show home` (C-148) holds the camera on the cottage until the player moves.
 var _showing_house := false
 ## The pail in the hand (PAIL_GESTURE), made with the player (C-606: not at the first Fill, a stall then), hidden until
@@ -1401,7 +1412,8 @@ func _process(delta: float) -> void:
 	var steering := not input.is_zero_approx()
 	var moving := false
 	if _labour_left > 0.0:
-		# The labour clip holds the player still, stick or not (the main farm's labour beat).
+		# The labour clip holds the player still, stick or not (the main farm's labour beat), but for the dig's step in.
+		if _dig_step_left > 0.0: _step_in(dt)
 		_labour_left -= dt
 		if _labour_left <= 0.0:
 			_play("idle")   # the carry pose while the pail is kept in hand (C-606)
@@ -1529,6 +1541,7 @@ func stop_walk() -> void:
 func labour(verb: String, cells: Array, seconds: float, with_spade := true) -> void:
 	_face_cells(cells)
 	_labour_left = seconds
+	_dig_step_left = 0.0   # C-683: only the spade's dig steps in (below)
 	if PAIL_MOTIONS.has(verb) and _take_pail():
 		_clip = ""   # the same action twice in a row (watering cell after cell) starts again
 		_put_tools_away()   # C-608: no spade (nor axe) beside the pail
@@ -1537,6 +1550,8 @@ func labour(verb: String, cells: Array, seconds: float, with_spade := true) -> v
 	_put_pail_away()
 	_put_tools_away()
 	if verb == "till" and with_spade and _take_grip() != null:
+		_dig_step = dig_step(cells)
+		_dig_step_left = DIG_STEP_S if _dig_step != Vector3.ZERO else 0.0
 		var player := _rig.get_node("AnimationPlayer") as AnimationPlayer
 		if not player.has_animation_library(SPADE_LIBRARY): player.add_animation_library(SPADE_LIBRARY, SPADE_ACTIONS)
 		_play(SPADE_CLIP)
@@ -1545,6 +1560,33 @@ func labour(verb: String, cells: Array, seconds: float, with_spade := true) -> v
 		return
 	_play(AnimPlaceholders.clip_for(verb))
 	if AnimPlaceholders.is_placeholder(verb) and _rig != null: AnimPlaceholders.play_fallback(_rig, seconds)
+
+## C-683: the step in before the spade comes down on the one cell of `cells`: toward its centre until the player stands
+## a cell away from it (zero when they already do, or nearer), never off the cell they stand on (the next may hold a crop
+## or a prop): as far as its edge allows, less DIG_STEP_EDGE.
+func dig_step(cells: Array) -> Vector3:
+	if _walk == null or cells.size() != 1: return Vector3.ZERO
+	var to: Vector3 = _walk.point(cells[0]) - _walk.position
+	to.y = 0.0
+	var gap: float = to.length() - _walk.cell_m
+	if gap < DIG_STEP_MIN: return Vector3.ZERO
+	var step := to.normalized() * gap
+	var mid: Vector3 = _walk.point(_walk.cell_at(_walk.position))
+	var half: float = _walk.cell_m * 0.5 - DIG_STEP_EDGE
+	var share := 1.0
+	for axis: int in [0, 2]:
+		if absf(step[axis]) < 0.00001: continue
+		share = minf(share, maxf(0.0, (mid[axis] + signf(step[axis]) * half - _walk.position[axis]) / step[axis]))
+	return step * share if (step * share).length() >= DIG_STEP_MIN else Vector3.ZERO
+
+## One frame of the dig's step in, at an even pace over what is left of DIG_STEP_S.
+func _step_in(dt: float) -> void:
+	var share := minf(dt / _dig_step_left, 1.0)
+	var part := _dig_step * share
+	_dig_step -= part
+	_dig_step_left = maxf(0.0, _dig_step_left - dt)
+	_walk.move(part)
+	_actor.position = _walk.position
 
 ## How long `verb`'s labour plays: a pail action its own length (Fill 2.22 s, Water 2.28 s), else `default`.
 func labour_seconds(verb: String, default: float) -> float:
@@ -1639,6 +1681,7 @@ func gesture(kind: String, cells: Array, toward = null) -> float:
 	_play(clip, 0.0)   # the hit from its first frame, as C-236 timed it (no crossfade, C-606)
 	var length := player.get_animation(clip).length
 	_labour_left = length
+	_dig_step_left = 0.0
 	return length
 
 ## C-246 (V-786, SEN-C-234 README §5): before a pull the gatherer steps up to the herb or weed at `at`, so the hand
@@ -1715,6 +1758,7 @@ func labour_left() -> float:
 func cut_labour() -> void:
 	if _labour_left <= 0.0: return
 	_labour_left = 0.0
+	_dig_step_left = 0.0
 	_play("idle")
 	_put_tools_away()
 
@@ -2404,6 +2448,7 @@ func suspend() -> void:
 	close_book()
 	if not _route.is_empty(): _end_route("cancelled")
 	_labour_left = 0.0
+	_dig_step_left = 0.0
 	_put_pail_away(true)
 	_put_tools_away()
 	_movement = Vector2.ZERO

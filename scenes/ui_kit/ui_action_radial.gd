@@ -242,7 +242,7 @@ func _petal(i: int, o: Dictionary) -> Button:
 	b.pivot_offset = b.size * 0.5
 	var d := float(UiTokens.SIZE_RADIAL_PETAL_CURRENT if on else UiTokens.SIZE_RADIAL_PETAL)
 	var inset := (hit - d) * 0.5
-	var box := UiStyleBox.make(UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_SURFACE, d * 0.5,
+	var box := UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_SURFACE, d * 0.5,
 		UiTokens.COLOR_SURFACE if on else UiTokens.COLOR_BORDER, UiTokens.STROKE_RADIAL_SELECTED if on else UiTokens.STROKE_DEFAULT)
 	box.with_inset(inset, inset, inset, inset)
 	box.shadow_color = UiTokens.COLOR_SHADOW_PETAL

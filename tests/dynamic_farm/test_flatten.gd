@@ -7,7 +7,8 @@ extends SceneTree
 ## The key's badge and the quick bar's gold frame name the same thing (the seed for Sow, the pail for Water, the hoe for
 ## Till, nothing for Harvest). An empty cell flattens on the capsule's press; a sown cell asks first (Cancel keeps it and
 ## sends nothing, Flatten takes the crop, no seed back); the ground can be tilled again; reopening keeps the flattened
-## ground (the save holds it).
+## ground (the save holds it). C-683 (C-635's V-2309): from a cell diagonal to the dug one the player steps in first, so
+## the spade's blade comes down inside that cell, not on its near corner; beside it nothing moves.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_flatten.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -214,6 +215,72 @@ func _spade_handoff(cell: Vector2i) -> void:
 			scene.cut_labour()
 		_check(not scene._grip.get_node("TurnedEarth").visible, "C-635: cutting a dig hides every soil fragment")
 
+## C-683: where the spade's tip is in the world when it enters the soil (0.44 s, _spade_pose's sample).
+func _tip_in_soil() -> Vector3:
+	var player: AnimationPlayer = scene._rig.get_node("AnimationPlayer")
+	var bones: Skeleton3D = scene._rig.skeleton
+	var grip: Node3D = scene._grip.get_node("Hand/Grip")
+	var was_active: bool = player.playback_active
+	player.playback_active = true
+	player.seek(0.44, true)
+	var handle := bones.get_bone_global_pose(bones.find_bone("Wrist_R")) * grip.transform
+	var tip := bones.global_transform * (handle * Vector3(0, 0.985, -0.034))
+	player.playback_active = was_active
+	return tip
+
+## C-683: dig `cell` standing on `stand`'s centre; the step in played out (its frames stepped here), returns where the
+## player ends up and where the tip enters the soil.
+func _dig_from(cell: Vector2i, stand: Vector2i) -> Dictionary:
+	var walk = scene._walk
+	walk.position = walk.point(stand)
+	scene._actor.position = walk.position
+	scene.labour("till", [cell], 1.2)
+	var step: Vector3 = scene._dig_step
+	for _i in 60:
+		if scene._dig_step_left <= 0.0: break
+		scene._step_in(1.0 / 60.0)
+	var out := {"step": step, "at": walk.position, "tip": _tip_in_soil()}
+	scene.cut_labour()
+	return out
+
+## C-683 (C-635's V-2309: from a diagonal stand the blade only reached the cell's near corner): beside the cell nothing
+## moves and the tip is in it; from a diagonal cell the player steps toward it, stays on their own cell, ends a cell away
+## from its centre as beside it, and the tip enters the soil inside the cell, past its near corner.
+func _diagonal_dig(cell: Vector2i) -> void:
+	var walk = scene._walk
+	var start: Vector3 = walk.position
+	var centre: Vector3 = walk.point(cell)
+	var side := Vector2i.ZERO
+	for d: Vector2i in [Vector2i(0, -1), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(1, 0)]:
+		if walk.clear_position(walk.point(cell + d)):
+			side = d
+			break
+	_check(side != Vector2i.ZERO, "C-683: a free cell beside %s" % [cell])
+	if side != Vector2i.ZERO:
+		var beside := _dig_from(cell, cell + side)
+		_check(beside.step == Vector3.ZERO and beside.at.is_equal_approx(walk.point(cell + side)), "C-683: beside the cell the dig takes no step")
+		_check(walk.cell_at(beside.tip) == cell, "C-683: beside it the tip enters the cell (%s)" % [beside.tip])
+	var corner := Vector2i.ZERO
+	for d: Vector2i in [Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1)]:
+		if walk.clear_position(walk.point(cell + d)):
+			corner = d
+			break
+	_check(corner != Vector2i.ZERO, "C-683: a free cell diagonal to %s" % [cell])
+	if corner != Vector2i.ZERO:
+		var stand: Vector3 = walk.point(cell + corner)
+		var flat := func(v: Vector3) -> Vector2: return Vector2(v.x, v.z)
+		var before: float = flat.call(centre).distance_to(flat.call(stand))
+		var dug := _dig_from(cell, cell + corner)
+		var to_centre: float = flat.call(centre).distance_to(flat.call(dug.at))
+		_check(dug.step.length() > 0.2 and before > walk.cell_m * 1.3, "C-683: from the diagonal the player steps in (%.3f m)" % dug.step.length())
+		_check(absf(to_centre - walk.cell_m) < 0.02 and walk.cell_at(dug.at) == cell + corner,
+			"C-683: … to a cell away from its centre, on their own cell (%.3f m)" % to_centre)
+		var into: float = flat.call(centre).distance_to(flat.call(dug.tip))
+		_check(walk.cell_at(dug.tip) == cell and into < walk.cell_m * 0.5,
+			"C-683: the tip enters the cell past its near corner (%.3f m from its centre, the corner %.3f)" % [into, walk.cell_m * 0.5 * sqrt(2.0)])
+	walk.position = start
+	scene._actor.position = start
+
 ## Rig space (+Z is forward): sample the spade tip, shoulder, both palms and tossed clod.
 ## A held tool alone used to pass even with the old bare-handed scrape beside the ankle.
 func _spade_pose() -> void:
@@ -295,6 +362,7 @@ func _scene() -> void:
 	if cells.size() < 3: return
 	var farming := await _open()
 	_spade_handoff(cells[0])
+	_diagonal_dig(cells[0])
 	# Obstacles over a chosen cell would hide the soil's own key: those cells are left out of the checks.
 	for at: Vector2i in cells: _check(not farming.obstacle_cells().has(at), "cell %s is clear of the yard's obstacles" % [at])
 	var empty := cells[0]

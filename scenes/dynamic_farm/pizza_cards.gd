@@ -200,6 +200,7 @@ class TalkCard extends Control:
 		var x := clampf(tail_x, 24.0, size.x - 24.0)
 		draw_colored_polygon(PackedVector2Array([Vector2(x - TAIL, 0), Vector2(x + TAIL, 0), Vector2(x, -TAIL)]), UiTokens.COLOR_SURFACE_PAPER)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
 			tap()
 			accept_event()
@@ -249,6 +250,7 @@ class Receipt extends Control:
 		_slip.size = size
 	func said() -> Array: return _lines.map(func(l): return l.text)
 	func _gui_input(e: InputEvent) -> void:
+		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if ((e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch) and not e.pressed:
 			tapped.emit()
 			accept_event()

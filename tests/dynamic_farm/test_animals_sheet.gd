@@ -24,10 +24,14 @@ const LivestockScene = preload("res://scenes/dynamic_farm/parcel_livestock.gd")
 var Town: GDScript
 var Sheet: GDScript
 const T0 := 1795406400000
-const DIR := "user://test_animals_sheet"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_animals_sheet_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 var checks := 0
 var failures := 0
+
 
 func _initialize() -> void:
 	_run.call_deferred()
@@ -49,9 +53,11 @@ func _run() -> void:
 	await _sheet_rows()
 	await _buy()
 	await _refusals()
+	await _short_screen_toasts()
 	await _chinese()
 	_farm_draws_it()
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("ANIMALS_SHEET checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -210,7 +216,7 @@ func _sheet_rows() -> void:
 	_clean()
 	var town := await _open_sheet(_store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640)))
 	var sheet: Node = town.animals_sheet
-	_check(is_instance_valid(sheet) and sheet.title.text == "Animals" and town.stack.drawer() == sheet, "Animals opens the Animals sheet")
+	_check(is_instance_valid(sheet) and sheet.title == "Animals" and town.stack.drawer() == sheet, "Animals opens the Animals sheet")
 	_check(sheet.cards.keys() == ["coop", "barn", "sheep_pen"], "three cards in order (%s)" % [sheet.cards.keys()])
 	var coop: Control = sheet.cards.coop
 	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/6",
@@ -228,11 +234,18 @@ func _sheet_rows() -> void:
 	_check(icon.texture != null and (coop.find_child("Icon", true, false) as TextureRect).texture != null, "each row has its animal's picture")
 	sheet.keys.barn.unavailable_pressed.emit(sheet.keys.barn.reason)
 	_check(sheet.keys.barn.has_meta(&"_ui_shake") and town.toast.current_text() == "", "a grey key shakes, no toast")
-	var inner: Rect2 = sheet.get_global_rect().grow_individual(-sheet.pad, 0, -sheet.pad, 0)
+	await create_timer(0.5).timeout   # the greeting's M-05, the panel's M-04 80 later
+	# SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079): a 336-wide modal panel, `Animals` on its tag, `hero_parcel` for a
+	# hero, ✕ for the foot's Close; the cards inside it.
+	var frame: Rect2 = sheet.frame.get_global_rect()
+	_check(sheet is UiModalPanel and is_equal_approx(frame.size.x, 336.0) and sheet.tag().text == "Animals" and sheet.hero == UiArt.hero("parcel")
+		and sheet.find_children("*", "UiDismissButton", true, false).is_empty() and sheet.close_button().is_visible_in_tree(),
+		"a 336-wide modal panel: Animals on the tag, hero_parcel, ✕, no Close at the foot (%s)" % frame)
+	var inner: Rect2 = frame.grow_individual(-sheet.SIDE, 0, -sheet.SIDE, 0)
 	var inside: Array = sheet.cards.values().map(func(c: Control): return c.get_global_rect().position.x >= inner.position.x - 0.5 \
 		and c.get_global_rect().end.x <= inner.end.x + 0.5)
-	_check(inside == [true, true, true] and sheet.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
-		"the cards stay inside the sheet, the sheet on the screen")
+	_check(inside == [true, true, true] and frame.end.x <= root.get_visible_rect().size.x + 0.5 and frame.end.y <= root.get_visible_rect().size.y + 0.5,
+		"the cards stay inside the panel, the panel on the screen")
 	town.close()
 	await process_frame
 
@@ -263,8 +276,56 @@ func _buy() -> void:
 	_check(tiles == [[7, 5], [580, 80]], "the next hen's price and the balances follow the save (%s)" % [tiles])
 	_check(sheet.cards.sheep_pen.find_child("Needs", true, false).get_children()[1].have == 580, "every row's coins follow it")
 	_check(town.toast.current_text() == "Chicken added", "the purchase is announced: Chicken added")
+	_toast_under(town, sheet)
 	town.close()
 	await process_frame
+
+## SEN-C-684 (SEN-C-682 §1, Q and R frames): no decision area, so the toast's top is 8 under the panel's foot. SEN-C-688:
+## where it does not fit whole there (SPACE_S4 over the screen's bottom), its bottom 8 above the header band if the screen
+## has the room over it, else over the band, centred on it — never on ✕'s hit area, the body or any key. Returns where it
+## went: `under`, `above` or `over`.
+func _toast_under(town: Node, sheet: Node) -> String:
+	var t: Rect2 = town.toast._panel.get_global_rect()
+	var screen := root.get_visible_rect().size
+	var band: Rect2 = sheet.band()
+	var body: float = sheet.body.get_global_rect().position.y
+	var place := "under"
+	if sheet.foot() + sheet.TOAST_GAP + t.size.y > screen.y - UiTokens.SPACE_S4:
+		place = "above" if band.position.y - UiTokens.SPACE_S4 - t.size.y >= sheet.safe_top() else "over"
+	var at := {
+		"under": absf(t.position.y - (sheet.foot() + sheet.TOAST_GAP)) <= 0.5,
+		"above": absf(t.end.y - (band.position.y - UiTokens.SPACE_S4)) <= 0.5,
+		"over": t.get_center().distance_to(band.get_center()) <= 0.5 and t.end.y <= body + 0.5,
+	}
+	_check(at[place] and is_equal_approx(t.size.x, ToastLayer.NARROW_WIDTH) and not t.intersects(sheet.close_rect())
+		and t.position.y >= 0.0 and t.end.y <= screen.y and sheet.keys.values().all(func(k: Control): return not k.get_global_rect().intersects(t)),
+		"the toast %s the panel, off ✕ and its keys (%s; foot %.0f, band %s, body from %.0f)" % [place, t, sheet.foot(), band, body])
+	return place
+
+## SEN-C-688: the toast stays with the panel as the screen gets shorter. Opened on 360 × 800 with three rows, the toast 8
+## under the foot; the screen cut to 640 (the project's least logical height: a window cut further only widens the view),
+## the top kept and the foot at the screen's foot, the toast 8 above the band — each off ✕ and every key. (Over the band:
+## test_parcel_town's counter, whose three bag rows reach the 640 screen's top.)
+func _short_screen_toasts() -> void:
+	_clean()
+	var was := root.size
+	root.size = Vector2i(360, 800)
+	var store := _store(_farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep"])], {"crop_carrot": 12, "crop_corn": 10, "wild_herb": 6}, 900))
+	var town := await _open_sheet(store)
+	var sheet: Node = town.animals_sheet
+	await create_timer(0.5).timeout   # M-04, its top kept
+	sheet.keys.coop.activated.emit()
+	for i in 3: await process_frame
+	_check(town.toast.current_text() == "Chicken added", "bought: Chicken added")
+	var places := []
+	for h in [800, 640]:
+		root.size = Vector2i(360, h)
+		for i in 4: await process_frame
+		places.append(_toast_under(town, sheet))
+	_check(places == ["under", "above"], "800 high: under the foot; cut to 640: above the band (%s)" % [places])
+	town.close()
+	await process_frame
+	root.size = was
 
 func _refusals() -> void:
 	# The save changed under the sheet (coins spent elsewhere): no toast, the row's grey key says why.
@@ -295,6 +356,7 @@ func _refusals() -> void:
 	for i in 3: await process_frame
 	sheet = town.animals_sheet
 	_check(not r.ok and town.toast.current_text() == "Couldn't buy. Try again.", "a failed send: `Couldn't buy. Try again.`")
+	_toast_under(town, sheet)
 	_check(store.read().farm.coins == 640 and store.read().farm.buildings[0].animals == ["hen_white"] and sheet.holding == 0
 		and sheet.keys.coop.label == "Buy" and not sheet.keys.coop.is_busy(), "nothing taken, Buy back")
 	town.close()
@@ -376,7 +438,7 @@ func _chinese() -> void:
 	town.keys.animals.activated.emit()
 	for i in 4: await process_frame
 	var sheet: Node = town.animals_sheet
-	_check(sheet.translating and sheet.title.text == "动物" and sheet.keys.coop.label == "购买" and sheet.keys.barn.reason == "需要牛棚",
+	_check(sheet.translating and sheet.title == "动物" and sheet.tag().text == "动物" and sheet.keys.coop.label == "购买" and sheet.keys.barn.reason == "需要牛棚",
 		"the sheet: 动物, 购买, 需要牛棚")
 	_check((sheet.cards.coop.find_child("Name", true, false) as Label).text == "鸡", "the card: 鸡")
 	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
@@ -410,10 +472,10 @@ func _chinese() -> void:
 	sheet = town.animals_sheet
 	var names: Array = sheet.cards.values().map(func(c: Control): return (c.find_child("Name", true, false) as Label).text)
 	tiles = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
-	_check(not sheet.translating and sheet.title.text == "Animals" and names == ["Chicken", "Cow", "Sheep"] and sheet.keys.coop.label == "Buy"
+	_check(not sheet.translating and sheet.title == "Animals" and names == ["Chicken", "Cow", "Sheep"] and sheet.keys.coop.label == "Buy"
 		and sheet.keys.barn.reason == "Barn needed" and tiles == ["Carrot", "Coins"],
 		"the sheet in English: Animals, Chicken/Cow/Sheep, Buy, Barn needed, Carrot/Coins (%s, %s)" % [names, tiles])
-	_check(not sheet.close_button.can_auto_translate(), "its Close is not translated either (English like the page)")
+	_check(not sheet.tag().can_auto_translate() and sheet.tag().text == "Animals", "its name tag is not translated either (English like the page)")
 	r = await town.buy_animal(1)
 	for i in 3: await process_frame
 	_check(r.ok and town.toast.current_text() == "Chicken added", "bought: Chicken added (%s)" % town.toast.current_text())

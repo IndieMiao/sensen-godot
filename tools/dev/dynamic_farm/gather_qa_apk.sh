@@ -11,7 +11,8 @@
 # GATHER_QA_ABI follows the emulator image; by default it is the host's own architecture
 # (x86_64 on x86_64 hosts such as cardigan-ci, arm64-v8a on Apple silicon such as mac-mini).
 # GATHER_QA_WET_SOIL=1 turns on the development switch that draws tilled soil wet (C-138).
-# GATHER_QA_REDUCED_MOTION=1 (C-211) starts the QA entry with the design's 减少动效 on (UiMotion.reduced; no player setting).
+# GATHER_QA_REDUCED_MOTION=1 (C-211) starts the QA entry with the design's 减少动效 on (UiMotion.reduced, as the player's
+# Settings › Reduce motion does since C-678; for that run only, nothing saved).
 # GATHER_QA_TIME_SCALE=0.2 (C-211) runs the QA entry in slow motion (Engine.time_scale) for frame-by-frame recordings.
 # GATHER_QA_ENTRY=trade (C-149) makes the main scene tools/dev/dynamic_farm/trade_loop_qa.tscn instead, package
 # com.sensen.dynamicfarm.tradeqa: a stand-in for the map opening the Washington Square room and the parcel on one save.
@@ -54,6 +55,8 @@
 # stand-in for the map's North Beach Pizzeria Go, its save at farm Lv2 (the pizzaiolo's greeting and Work, the door back).
 # GATHER_QA_ENTRY=pizzatrays (SEN-C-449): tools/dev/dynamic_farm/pizza_trays_qa.tscn, package com.sensen.dynamicfarm.pizzatraysqa:
 # one key straight into the pizza shift on a stand-in whose bell brings an order asking for 11 trays (the rules' most).
+# GATHER_QA_ENTRY=settings (SEN-C-677): tools/dev/dynamic_farm/settings_page_qa.tscn, package com.sensen.dynamicfarm.settingsqa:
+# the dynamic farm's profile, signed in with a stand-in account in memory (no server), for Settings' v3 page.
 # GATHER_QA_SWAY_HITCH_MS=100 (C-269) bakes in the sway QA's `hitch_ms`: every measured frame that long is logged as it happens.
 # GATHER_QA_SWAY_VSYNC=0 (C-269) bakes in `vsync` false: the sway QA renders uncapped, so a phase's GPU time is not
 # stretched by the device lowering the GPU clock to the capped frame rate.
@@ -92,7 +95,8 @@ yard) entry=yard_loop_qa qa_id=yardqa qa_ver=yard-qa qa_name='Yard QA' qa_dir=Dy
 sway) entry=crop_sway_qa qa_id=swayqa qa_ver=sway-qa qa_name='Sway QA' qa_dir=DynamicFarmSwayQa ;;
 pizza) entry=pizzeria_loop_qa qa_id=pizzaqa qa_ver=pizza-qa qa_name='Pizza QA' qa_dir=DynamicFarmPizzaQa ;;
 pizzatrays) entry=pizza_trays_qa qa_id=pizzatraysqa qa_ver=pizza-trays-qa qa_name='Pizza Trays QA' qa_dir=DynamicFarmPizzaTraysQa ;;
-*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway, pizza or pizzatrays' ;;
+settings) entry=settings_page_qa qa_id=settingsqa qa_ver=settings-qa qa_name='Settings QA' qa_dir=DynamicFarmSettingsQa ;;
+*) fail 'GATHER_QA_ENTRY must be parcel, trade, level, board, catch, aid, pen, book, arrange, kitchen, upgrades, kitchenbuilt, yard, sway, pizza, pizzatrays or settings' ;;
 esac
 sway_mode=${GATHER_QA_SWAY_MODE:-measure}
 case $sway_mode in measure | baseline | split | options | scene_split | record | shots | option_shots) ;; *) fail 'GATHER_QA_SWAY_MODE must be measure, baseline, split, options, scene_split, record, shots or option_shots' ;; esac

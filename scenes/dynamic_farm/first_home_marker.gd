@@ -18,7 +18,8 @@ const CORE := UiTokens.COLOR_GOLD_DEEP
 const BURST_DOTS := 12
 const BURST_DISTANCE := 96.0
 const BURST_S := 0.7
-const BURST_COLORS := [UiTokens.COLOR_GOLD, UiTokens.COLOR_ACTION_PRIMARY, Color.WHITE]
+## Gold, the primary (UiPalette, read when it bursts: SEN-C-687) and white.
+static func burst_colors() -> Array: return [UiTokens.COLOR_GOLD, UiPalette.primary(), Color.WHITE]
 
 var camera: Control
 ## The lit house's centre [lng, lat].
@@ -60,12 +61,13 @@ func _draw() -> void:
 ## A one-off sparkle round `at` in `parent` (the celebration card's panel); the dots free themselves.
 static func burst(parent: Control, at: Vector2) -> void:
 	if parent == null or not parent.is_inside_tree(): return
+	var colors := burst_colors()
 	for i in BURST_DOTS:
 		var dot := Panel.new()
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var side := 8.0 if i % 2 == 0 else 6.0
 		var box := StyleBoxFlat.new()
-		box.bg_color = BURST_COLORS[i % BURST_COLORS.size()]
+		box.bg_color = colors[i % colors.size()]
 		box.set_corner_radius_all(int(side))
 		dot.add_theme_stylebox_override("panel", box)
 		dot.size = Vector2(side, side)
