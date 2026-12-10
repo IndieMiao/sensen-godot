@@ -60,9 +60,9 @@ func set_enabled(v: bool) -> void:
 func _restyle() -> void:
 	if _surface == null: return
 	var box := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT if on else UiTokens.COLOR_SURFACE_RAISED, UiTokens.RADIUS_COMPACT_COMMAND,
-		UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_BORDER, UiTokens.STROKE_SELECTED_CELL if on else UiTokens.STROKE_DEFAULT)
+		UiPalette.primary() if on else UiTokens.COLOR_BORDER, UiTokens.STROKE_SELECTED_CELL if on else UiTokens.STROKE_DEFAULT)
 	_surface.add_theme_stylebox_override(&"panel", box)
-	_icon.self_modulate = UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_TEXT
+	_icon.self_modulate = UiPalette.primary() if on else UiTokens.COLOR_TEXT
 	_surface.modulate.a = 1.0 if enabled else 0.5   # Off grey / On grey: the whole key at 50 % (不知火舞 on 286 ①)
 
 ## The drawn 68 × 34 surface on screen (shots, tests).

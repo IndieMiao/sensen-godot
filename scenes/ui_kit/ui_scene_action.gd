@@ -236,7 +236,7 @@ func _draw() -> void:
 	var c := size * 0.5
 	var r := minf(size.x, size.y) * 0.5
 	var fill := UiTokens.COLOR_SURFACE
-	var ring := UiTokens.COLOR_PRIMARY
+	var ring := UiPalette.primary()
 	var width := float(UiTokens.STROKE_SCENE_ACTION)
 	match s:
 		State.INSUFFICIENT:
@@ -254,10 +254,10 @@ func _draw() -> void:
 	draw_arc(c, r - width * 0.5, 0.0, TAU, 96, ring, width, true)
 	if s == State.HOLDING and hold_progress > 0.0:
 		var w := UiTokens.SIZE_HOLD_RING
-		draw_arc(c, r - w * 0.5, -PI * 0.5, -PI * 0.5 + TAU * hold_progress, 96, UiTokens.COLOR_PRIMARY, w, true)
+		draw_arc(c, r - w * 0.5, -PI * 0.5, -PI * 0.5 + TAU * hold_progress, 96, UiPalette.primary(), w, true)
 	if s == State.PENDING:
 		var w := UiTokens.SIZE_PENDING_RING
-		draw_arc(c, r - w * 0.5, -PI * 0.5 + _spin, -PI * 0.5 + _spin + _SPIN_SWEEP, 32, UiTokens.COLOR_PRIMARY, w, true)
+		draw_arc(c, r - w * 0.5, -PI * 0.5 + _spin, -PI * 0.5 + _spin + _SPIN_SWEEP, 32, UiPalette.primary(), w, true)
 
 func _gui_input(e: InputEvent) -> void:
 	if DisplayServer.is_touchscreen_available():

@@ -418,16 +418,17 @@ static func _ball(color: Color) -> SphereMesh:
 static var _balls := {}
 
 ## MS-07 (C-211): a watered cell's soil turns from dry to wet over `motion/duration/wetFade` (300, standard), and
-## `motion/limit/waterDrops` drops splash off it. Reduced: the soil is simply wet (nothing fades or splashes).
+## `motion/limit/waterDrops` drops splash off it. Reduced (C-678, C-84 §5): the 120 fade to wet, no drops.
 func wet_in(cell: Vector2i) -> void:
-	if UiMotion.reduced or not is_inside_tree() or not _soil_at.has(cell) or _soil_at[cell][3] != _soil[WET]: return
+	if not is_inside_tree() or not _soil_at.has(cell) or _soil_at[cell][3] != _soil[WET]: return
 	_end_wet(cell)
 	var material := _wet_material.duplicate() as StandardMaterial3D
 	var block := _fade_block(_earth, material)
 	add_child(block)
-	_wets[cell] = {"t": 0.0, "node": block, "material": material}
+	var ms := UiTokens.MOTION_DURATION_FAST_MS if UiMotion.reduced else UiTokens.MOTION_DURATION_WET_FADE_MS
+	_wets[cell] = {"t": 0.0, "node": block, "material": material, "ms": float(ms)}
 	_apply_wet(cell)
-	_splash(cell)
+	if not UiMotion.reduced: _splash(cell)
 	set_process(true)
 
 ## The cells still turning wet (tests).
@@ -490,7 +491,7 @@ func _splash(cell: Vector2i) -> void:
 ## colour, gloss and collar part way from dry to wet.
 func _apply_wet(cell: Vector2i) -> void:
 	var w: Dictionary = _wets[cell]
-	var k := clampf(float(w.t) * 1000.0 / UiTokens.MOTION_DURATION_WET_FADE_MS, 0.0, 1.0)
+	var k := clampf(float(w.t) * 1000.0 / float(w.ms), 0.0, 1.0)
 	var e := 1.0 - pow(1.0 - k, 3.0)   # cubic out (the `standard` easing)
 	(w.node as MeshInstance3D).transform = _transform(cell, false, Vector3.ONE)
 	var m: StandardMaterial3D = w.material
@@ -526,7 +527,7 @@ func _process(delta: float) -> void:
 		if float(_pops[cell].t) * 1000.0 >= ms: _pops.erase(cell)
 	for cell: Vector2i in _wets.keys():
 		_wets[cell].t += delta
-		if float(_wets[cell].t) * 1000.0 >= UiTokens.MOTION_DURATION_WET_FADE_MS: _end_wet(cell)
+		if float(_wets[cell].t) * 1000.0 >= float(_wets[cell].ms): _end_wet(cell)
 		else: _apply_wet(cell)
 	if _pops.is_empty() and _wets.is_empty(): set_process(false)
 

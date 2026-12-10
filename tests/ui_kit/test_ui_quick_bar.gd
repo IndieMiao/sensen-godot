@@ -626,16 +626,34 @@ func test_farm_seeds_end_shows_every_seed_whole() -> void:
 	assert_str(String(label.theme_type_variation)).is_equal(String(UiTokens.STYLE_C11_B))
 	farm.queue_free()
 
-func test_farm_bar_refill_is_instant_with_reduced_motion() -> void:
+## C-678 (C-84 §5): with Reduce motion nothing slides or pops — the used-up icon fades out where it was while each slot's
+## new item fades in where it is (120); an emptied slot shows its frame at once; an unchanged slot stays as it is.
+func test_farm_bar_refill_fades_with_reduced_motion() -> void:
 	UiMotion.reduced = true
 	var farm := _farm_bar()
 	await await_idle_frame()
 	var cells := farm.cells()
 	var home: float = cells[0]._surface.position.x
-	farm.slots = [{id = "b", icon = T, title = "B", quantity = 2}]
-	assert_object(farm.get_node_or_null(^"RefillGhost")).is_null()
-	assert_float(cells[0]._surface.position.x).is_equal(home)
+	farm.slots = [{id = "b", icon = T, title = "B", quantity = 2}, {id = "c", icon = T, title = "C", quantity = 3}]
+	assert_object(farm.get_node_or_null(^"RefillGhost")).is_not_null()   # A fades out where it was
+	assert_float(cells[0]._surface.position.x).is_equal(home)            # B does not slide…
+	assert_vector(cells[0]._surface.scale).is_equal(Vector2.ONE)
+	assert_float(cells[0]._surface.modulate.a).is_equal(0.0)             # …it fades in
+	assert_float(cells[1]._surface.modulate.a).is_equal(0.0)
+	assert_float(cells[2]._surface.modulate.a).is_equal(1.0)             # the emptied slot's frame at once
+	await await_millis(60)
+	assert_float(cells[0]._surface.modulate.a).is_between(0.01, 0.99)
+	await await_millis(200)
+	assert_float(cells[0]._surface.modulate.a).is_equal(1.0)
 	assert_float(cells[1]._surface.modulate.a).is_equal(1.0)
+	assert_object(farm.get_node_or_null(^"RefillGhost")).is_null()
+	farm.slots = [{id = "b", icon = T, title = "B", quantity = 2}, {id = "c", icon = T, title = "C", quantity = 3},
+		{id = "d", icon = T, title = "D", quantity = 1}]
+	assert_vector(cells[2]._surface.scale).is_equal(Vector2.ONE)         # a new item: no pop…
+	assert_float(cells[2]._surface.modulate.a).is_equal(0.0)             # …a fade
+	assert_float(cells[0]._surface.modulate.a).is_equal(1.0)             # the others stay
+	await await_millis(200)
+	assert_float(cells[2]._surface.modulate.a).is_equal(1.0)
 	UiMotion.reduced = false
 	farm.queue_free()
 

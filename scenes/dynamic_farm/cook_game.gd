@@ -143,6 +143,6 @@ func buzz(ms: int) -> void:
 static func tone(grade: String) -> Color:
 	match grade:
 		"perfect": return Glyphs.color("perfect", UiTokens.COLOR_GOLD_DEEP)
-		"good": return Glyphs.color("good", UiTokens.COLOR_PRIMARY)
+		"good": return Glyphs.color("good", UiPalette.primary())
 		"decoy": return Glyphs.color("decoy")
 	return Glyphs.color("miss", UiTokens.COLOR_DISABLED_INK)

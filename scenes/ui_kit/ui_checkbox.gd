@@ -69,8 +69,8 @@ func _init(text_ := "", links_: Array = []) -> void:
 func set_checked(on: bool) -> void:
 	checked = on
 	if box == null: return
-	var sb := UiStyleBox.make(UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_SURFACE_RAISED, RADIUS,
-		UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_DISABLED_INK, EDGE)
+	var sb := UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_SURFACE_RAISED, RADIUS,
+		UiPalette.primary() if on else UiTokens.COLOR_DISABLED_INK, EDGE)
 	box.add_theme_stylebox_override(&"panel", sb)
 	_tick.visible = on
 

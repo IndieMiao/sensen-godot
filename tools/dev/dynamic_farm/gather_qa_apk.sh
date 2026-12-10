@@ -11,7 +11,8 @@
 # GATHER_QA_ABI follows the emulator image; by default it is the host's own architecture
 # (x86_64 on x86_64 hosts such as cardigan-ci, arm64-v8a on Apple silicon such as mac-mini).
 # GATHER_QA_WET_SOIL=1 turns on the development switch that draws tilled soil wet (C-138).
-# GATHER_QA_REDUCED_MOTION=1 (C-211) starts the QA entry with the design's 减少动效 on (UiMotion.reduced; no player setting).
+# GATHER_QA_REDUCED_MOTION=1 (C-211) starts the QA entry with the design's 减少动效 on (UiMotion.reduced, as the player's
+# Settings › Reduce motion does since C-678; for that run only, nothing saved).
 # GATHER_QA_TIME_SCALE=0.2 (C-211) runs the QA entry in slow motion (Engine.time_scale) for frame-by-frame recordings.
 # GATHER_QA_ENTRY=trade (C-149) makes the main scene tools/dev/dynamic_farm/trade_loop_qa.tscn instead, package
 # com.sensen.dynamicfarm.tradeqa: a stand-in for the map opening the Washington Square room and the parcel on one save.

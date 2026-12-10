@@ -494,4 +494,4 @@ class _Track extends Control:
 	func _draw() -> void:
 		draw_style_box(UiStyleBox.make(UiTokens.COLOR_BORDER, UiTokens.RADIUS_TRACK), Rect2(Vector2.ZERO, size))
 		if fill > 0.0:
-			draw_style_box(UiStyleBox.make(UiTokens.COLOR_PRIMARY, UiTokens.RADIUS_TRACK), Rect2(Vector2.ZERO, Vector2(maxf(size.y, size.x * fill), size.y)))
+			draw_style_box(UiStyleBox.make(UiPalette.primary(), UiTokens.RADIUS_TRACK), Rect2(Vector2.ZERO, Vector2(maxf(size.y, size.x * fill), size.y)))

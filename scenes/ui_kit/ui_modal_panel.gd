@@ -14,6 +14,10 @@ extends Control
 ## ✕ and the rest stay put. SEN-C-665: `clear_top` (a HUD row the caller keeps in view) raises that top bound too.
 ## A scrim tap or ✕ emits `close_requested`; the caller calls close(), which plays M-05 and frees the node (input is
 ## released at once). open() plays M-04 (scrim 200 linear, panel ×0.88 → 1 in 260, back out, from its centre).
+## SEN-C-684 (design SEN-C-682 D-1848 §1, owner SEN-Q-1079): `width` for a wider panel (the dynamic farm's counter and
+## Scott's buy panels, 336), set_insets() for its sides and foot, and `keep_top`: once open its top stays where it opened
+## and a change of height moves only its foot (the scrolling part gives way first; the top moves up only when even that
+## is not enough to keep the foot on the screen).
 
 signal close_requested
 signal closed
@@ -50,8 +54,15 @@ var closing := false
 ## SEN-C-665: where the caller's top HUD row ends (safe top included; 0 none): the panel's top stays CLEAR_GAP under
 ## it, moving off the 4 % like a short screen's (the farm's Energy on a 640 high screen once the Eat key shows).
 var clear_top := 0.0: set = set_clear_top
+## SEN-C-684: the panel's width (288 by default).
+var width := float(UiTokens.SIZE_PANEL_W): set = set_width
+## SEN-C-684: once open(), the top stays put and a height change moves the foot only.
+var keep_top := false
 
 var _box: PanelContainer
+var _pad: MarginContainer
+var _placed_top := 0.0         # SEN-C-684: the frame's top as last placed (panel coordinates)
+var _kept_top := -1.0          # … and the one keep_top holds, from just after open(); -1 before
 var _header: PanelContainer
 var _hero: TextureRect
 var _tag: UiTagPill
@@ -97,17 +108,15 @@ func _init(title_ := "", hero_: Texture2D = null) -> void:
 	_header.custom_minimum_size.y = UiTokens.SIZE_PANEL_HEADER_H
 	_header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(_header)
-	var pad := MarginContainer.new()
-	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pad.add_theme_constant_override(&"margin_top", int(UiTokens.SIZE_PANEL_PAD_TOP))
-	pad.add_theme_constant_override(&"margin_left", int(UiTokens.SIZE_PANEL_PAD))
-	pad.add_theme_constant_override(&"margin_right", int(UiTokens.SIZE_PANEL_PAD))
-	pad.add_theme_constant_override(&"margin_bottom", int(UiTokens.SPACE_S8))
-	col.add_child(pad)
+	_pad = MarginContainer.new()
+	_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pad.add_theme_constant_override(&"margin_top", int(UiTokens.SIZE_PANEL_PAD_TOP))
+	col.add_child(_pad)
+	set_insets(UiTokens.SIZE_PANEL_PAD, UiTokens.SPACE_S8)
 	body = VBoxContainer.new()
 	body.name = "Body"
 	body.add_theme_constant_override(&"separation", int(UiTokens.SPACE_S5))
-	pad.add_child(body)
+	_pad.add_child(body)
 	_hero = UiKit.icon(null, UiTokens.SIZE_PANEL_HERO)
 	_hero.name = "Hero"
 	frame.add_child(_hero)
@@ -138,6 +147,16 @@ func set_hero(v: Texture2D) -> void:
 func set_clear_top(v: float) -> void:
 	clear_top = v
 	_fit()
+
+func set_width(v: float) -> void:
+	width = v
+	_fit()
+
+## SEN-C-684: the body's inset at the sides and the foot (20 / 24 by default; the top stays 28, the hero's room).
+func set_insets(side: float, bottom: float) -> void:
+	_pad.add_theme_constant_override(&"margin_left", int(side))
+	_pad.add_theme_constant_override(&"margin_right", int(side))
+	_pad.add_theme_constant_override(&"margin_bottom", int(bottom))
 
 func close_button() -> Button: return _close
 func tag() -> UiTagPill: return _tag
@@ -204,9 +223,21 @@ func reveal(c: Control) -> void:
 	_revealed_h = -1.0
 	_show_reveal()
 
-## M-04. Call once it is in the tree.
+## M-04. Call once it is in the tree. SEN-C-684: with keep_top, the top it settles at over the next two frames (its
+## wrapped lines measured at the panel's width) is the one it keeps.
 func open() -> void:
 	UiMotion.panel_in(frame, scrim)
+	if keep_top and is_inside_tree(): _keep_top_soon()
+
+func _keep_top_soon() -> void:
+	for i in 2: await get_tree().process_frame
+	if not is_inside_tree() or closing: return
+	_fit()
+	_kept_top = floorf(_placed_top)   # on a whole pixel: the room under it is whole too (no 0.5 nudge from a rounded size)
+	_fit()
+
+## SEN-C-684: the frame's top as placed now, in the panel's coordinates.
+func frame_top() -> float: return _placed_top
 
 ## M-06, with open(): the hero, the tag and `items` (the body's slots) fade in one after another (STAGGER_*). Reduced:
 ## they are simply there. Container children keep their layout; only their opacity moves.
@@ -223,8 +254,9 @@ func _stagger(items: Array, parts: Array) -> void:
 	for i in items.size():
 		parts.append([items[i], minf(STAGGER_ITEMS_FROM_MS + UiTokens.MOTION_STAGGER_MS_GRID * i, STAGGER_LAST_MS)])
 	for part in parts:
+		if not is_instance_valid(part[0]): continue   # freed meanwhile (a list rebuilt before the panel came in)
 		var c := part[0] as CanvasItem
-		if c == null or not is_instance_valid(c): continue
+		if c == null: continue
 		c.modulate.a = 0.0
 		var tw := UiMotion.tween(c, UiTokens.MOTION_EASING_STANDARD)
 		tw.tween_interval(UiMotion.secs(float(part[1])))
@@ -260,20 +292,24 @@ func _fit() -> void:
 	var want := _box.get_combined_minimum_size()
 	var view := size.y
 	var top := over_top()
-	var room := view - top - over_bottom()
+	# SEN-C-684: a kept top leaves the room under it (the foot moves, not the top).
+	var kept := keep_top and _kept_top >= 0.0 and view > 0.0
+	var room := view - (maxf(top, _kept_top) if kept else top) - over_bottom()
 	# A panel just over the room takes the two gaps first; only past them does the scrolling part give way.
-	var tight := want.y > room and want.y <= room + 2.0 * SCREEN_GAP
-	if _scroll != null and view > 0.0 and want.y > room + 2.0 * SCREEN_GAP:
+	var tight := not kept and want.y > room and want.y <= room + 2.0 * SCREEN_GAP
+	if _scroll != null and view > 0.0 and want.y > room + (0.0 if kept else 2.0 * SCREEN_GAP):
 		_scroll_box.custom_minimum_size.y = maxf(minf(content, SCROLL_MIN_H), content - (want.y - room))
 		want = _box.get_combined_minimum_size()
-	frame.custom_minimum_size = Vector2(UiTokens.SIZE_PANEL_W, want.y)
+	frame.custom_minimum_size = Vector2(width, want.y)
 	# C-L4's centre 4 % above the middle, moved down (or up) just enough to keep the panel on the screen.
 	var shift := 0.0
 	if view > 0.0:
 		var from := view * (0.5 - _CENTRE_ABOVE) - want.y * 0.5
 		var to := clampf(from, top, maxf(top, view - over_bottom() - want.y))
 		if tight: to = top - SCREEN_GAP + (room + 2.0 * SCREEN_GAP - want.y) * 0.5
+		if kept: to = clampf(_kept_top, top, maxf(top, view - over_bottom() - want.y))
 		shift = to - from
+		_placed_top = to
 	frame.offset_top = shift
 	frame.offset_bottom = shift
 	_place_parts()
@@ -329,7 +365,7 @@ func _place_parts() -> void:
 		_tabs.position = Vector2(left, (band - tabs_size.y) * 0.5)
 	var hit := UiTokens.SIZE_TOUCH_MIN
 	_close.size = Vector2(hit, hit)
-	_close.position = Vector2(UiTokens.SIZE_PANEL_W - UiTokens.SPACE_S5 - _CLOSE_GLYPH * 0.5 - hit * 0.5, band * 0.5 - hit * 0.5)
+	_close.position = Vector2(width - UiTokens.SPACE_S5 - _CLOSE_GLYPH * 0.5 - hit * 0.5, band * 0.5 - hit * 0.5)
 
 func _on_scrim_input(e: InputEvent) -> void:
 	var released: bool = (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and not e.pressed) \

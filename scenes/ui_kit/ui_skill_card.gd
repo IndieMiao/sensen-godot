@@ -78,5 +78,5 @@ class _Ring extends Control:
 		draw_arc(c, r - t * 0.5, 0.0, TAU, 64, UiTokens.COLOR_BORDER, t, true)
 		var p := card.shown_progress()
 		if p > 0.0:
-			draw_arc(c, r - t * 0.5, -PI * 0.5, -PI * 0.5 + TAU * p, maxi(8, int(64 * p)), UiTokens.COLOR_PRIMARY, t, true)
+			draw_arc(c, r - t * 0.5, -PI * 0.5, -PI * 0.5 + TAU * p, maxi(8, int(64 * p)), UiPalette.primary(), t, true)
 		draw_circle(c, UiSkillCard._CORE * 0.5, UiTokens.COLOR_TILE_CORE, true, -1.0, true)

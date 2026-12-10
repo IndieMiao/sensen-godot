@@ -86,7 +86,7 @@ static func pair(a: UiLookOption, b: UiLookOption) -> void:
 func _apply() -> void:
 	if _edge == null: return
 	_edge.add_theme_stylebox_override(&"panel", UiStyleBox.make(Color.TRANSPARENT, RADIUS,
-		UiTokens.COLOR_PRIMARY if selected else UiTokens.COLOR_BORDER, 2.0 if selected else float(UiTokens.STROKE_DEFAULT)))
+		UiPalette.primary() if selected else UiTokens.COLOR_BORDER, 2.0 if selected else float(UiTokens.STROKE_DEFAULT)))
 	_check.visible = selected
 
 func _layout() -> void:
@@ -104,6 +104,6 @@ func _gui_input(e: InputEvent) -> void:
 ## The 22 px primary disc with the white check (Selected check, 14 px glyph).
 class _CheckDisc extends Control:
 	func _draw() -> void:
-		draw_circle(size * 0.5, UiLookOption.CHECK * 0.5, UiTokens.COLOR_PRIMARY)
+		draw_circle(size * 0.5, UiLookOption.CHECK * 0.5, UiPalette.primary())
 		var g := UiLookOption.CHECK_GLYPH
 		draw_texture_rect(UiLookOption._CHECK_ICON, Rect2((size - Vector2(g, g)) * 0.5, Vector2(g, g)), false, Color.WHITE)

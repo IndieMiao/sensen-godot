@@ -1,4 +1,4 @@
-extends UiDrawer
+extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## Scott's Animals sheet (SEN-C-601; design SEN-C-599 D-1624, owner SEN-Q-959; the owner's need SEN-C-592#3), opened from
 ## his greeting's `Animals` key. Built from the kitchen upgrades sheet's pieces (kitchen_upgrades.gd): `Animals` over one
 ## card per animal, always the three in this order — Chicken, Cow, Sheep (owner SEN-C-592 q5: a house not built still
@@ -8,17 +8,20 @@ extends UiDrawer
 ##   (SEN-C-599#19, the server's buy_animal): `Coop needed` → `Coop full` (no tiles then) → `Need 3 more Carrot` →
 ##   `Need 120 more coins`. A grey key shakes and the first short tile flashes, no toast (the kitchen sheet's M-02).
 ## - not built: the picture greyed, the name only, the key `Coop needed` / `Barn needed` / `Sheep Pen needed`.
-## Close at the foot. Every number is the rules' and the save's (livestock.buy, SEN-Q-957); the client works nothing out
-## of its own. The key only reports (`buy_requested`); the town sends `buy_animal`. While one is out (`hold`) every Buy
-## is still (SEN-C-599#45 ①), the pressed one showing three dots; the answer refreshes the whole sheet.
+## Every number is the rules' and the save's (livestock.buy, SEN-Q-957); the client works nothing out of its own. The key
+## only reports (`buy_requested`); the town sends `buy_animal`. While one is out (`hold`) every Buy is still
+## (SEN-C-599#45 ①), the pressed one showing three dots; the answer refreshes the whole sheet.
 ## Copy as PM finalised it on SEN-C-599#19 (C-45), the sheep's feed `Wild Herb` (SEN-C-599#40).
+## SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079; LOCK-16 reconsidered, dynamic farm only): no longer a bottom
+## drawer but the 336-wide modal panel (shop_panel.gd): `Animals` is its name tag, ✕ takes the foot's Close, `hero_parcel`
+## stands in for its own hero; the cards as they were, scrolling in the panel when they do not fit. No decision area: the
+## toasts go under the panel's foot.
 
 signal buy_requested(building: int)
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
-const Upgrade = preload("res://scenes/dynamic_farm/parcel_upgrade.gd")
 ## The rows, in the sheet's order: the livestock building type and its animal's name.
 const ROWS := [{"type": "coop", "name": "Chicken"}, {"type": "barn", "name": "Cow"}, {"type": "sheep_pen", "name": "Sheep"}]
 ## Player-visible words, as PM finalised them on SEN-C-599#19 (C-45), in English; say() gives the game's language.
@@ -34,7 +37,6 @@ const COPY := {"title": "Animals", "key": "Animals", "buy": "Buy", "count": "%d/
 const CONTEXT := "animals"
 ## Refusals that say the save is not what the sheet showed (SEN-C-599#45 ②): no toast, the row's grey key says it.
 const CONDITION_CODES := ["NO_BUILDING", "NOT_LIVESTOCK", "NOT_FOR_SALE", "ANIMAL_LIMIT", "NOT_ENOUGH", "NOT_ENOUGH_COINS"]
-const HEIGHT := 560.0
 const ICON := 40.0
 const KEY_H := 34.0
 const CARD_GAP := 10
@@ -45,8 +47,8 @@ const DIM_ALPHA := 0.55
 const _GREY := "shader_type canvas_item;\nvoid fragment() {\n\tvec4 c = texture(TEXTURE, UV) * COLOR;\n\tc.rgb = vec3(dot(c.rgb, vec3(0.299, 0.587, 0.114)));\n\tCOLOR = c;\n}\n"
 
 var farm := {}
-var title: Label
-var scroll: TouchScrollContainer
+## The cards' scroll (the panel's scrolling part).
+var scroll: ScrollContainer
 ## Each card by building type, and each row's key (tests read them).
 var cards := {}
 var keys := {}
@@ -54,37 +56,20 @@ var keys := {}
 var pictures := Callable()
 ## The building id whose purchase is out, 0 when none (`hold`).
 var holding := 0
-## Close at the foot; toasts sit over it (the design's F7 / F8), as over a drawer's decision area.
-var close_button: Control
 var _list: VBoxContainer
 ## Whether the words are in the game's language (the sheet auto-translates, SEN-C-655); English until it is in a tree.
 var translating := false
 static var _grey_shader: Shader
 
 func _init(farm_: Dictionary, pictures_ := Callable()) -> void:
-	super(HEIGHT)
-	pad = 16.0
+	super(COPY.title, UiArt.hero("parcel"))
 	name = "AnimalsSheet"
 	pictures = pictures_
-	title = UiKit.label(COPY.title, UiTokens.STYLE_C14_XB)
-	title.name = "Title"
-	body.add_child(title)
-	_gap(body, 4.0)
-	scroll = TouchScrollContainer.new()
-	scroll.name = "Cards"
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_child(scroll)
 	_list = VBoxContainer.new()
+	_list.name = "Cards"
 	_list.add_theme_constant_override(&"separation", CARD_GAP)
 	_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(_list)
-	_gap(body, 6.0)
-	var close := UiDismissButton.new(Upgrade.COPY.close)
-	close.name = "Close"
-	close.pressed.connect(func(): close_requested.emit())
-	body.add_child(close)
-	close_button = close
+	scroll = scrolling(_list)
 	refresh(farm_)
 
 ## SEN-C-655: entering a tree, a changed locale or auto_translate_mode re-read the words (as UiItemCell's quick name).
@@ -93,12 +78,10 @@ func _notification(what: int) -> void:
 		var now := can_auto_translate()
 		if now == translating and not now: return   # English stays English
 		translating = now
-		title.text = say(COPY.title, now)
+		title = say(COPY.title, now)
 		var held := holding
 		refresh(farm)
 		if held != 0: hold(held)
-
-func action_area() -> Control: return close_button if close_button != null and close_button.is_visible_in_tree() else null
 
 ## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name (the game's language), en (the
 ## English name, ROWS), house (English), building (id, 0 when not built), animal (the kind its picture shows), built,
@@ -161,6 +144,9 @@ static func short_of(item: String, count: int, translate := false) -> String:
 ## `Chicken added` for row name `english` (ROWS); with `translate` in the game's language.
 static func added(english: String, translate := false) -> String:
 	return say(COPY.added % english, translate)
+
+## M-06 on opening: the cards.
+func entering() -> Array: return cards.values()
 
 ## New farm from the store: the cards follow it (and any hold is over).
 func refresh(farm_: Dictionary) -> void:
@@ -270,12 +256,6 @@ static func _grey() -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = _grey_shader
 	return m
-
-func _gap(parent: Control, h: float) -> void:
-	var c := Control.new()
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.custom_minimum_size.y = h
-	parent.add_child(c)
 
 ## The pressed key's in-flight mark (the design's F6): three white dots, the 2nd and 3rd fainter.
 class _Dots extends Control:

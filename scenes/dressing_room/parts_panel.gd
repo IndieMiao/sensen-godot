@@ -732,7 +732,7 @@ class _SlotChip extends Button:
 		var r := CHIP * 0.5
 		draw_circle(c, r, CHIP_IDLE.lerp(Color.WHITE, _ring), true, -1.0, true)
 		if _ring > 0.0:
-			var ring_col := UiTokens.COLOR_ACTION_PRIMARY
+			var ring_col := UiPalette.primary()
 			ring_col.a *= _ring
 			draw_arc(c, r + CHIP_RING * 0.5, 0.0, TAU, 48, ring_col, CHIP_RING, true)
 
@@ -837,7 +837,7 @@ class _PartCell extends Button:
 		var r := CELL * 0.5
 		draw_circle(c, r, SLOT_TINT.lerp(Color.WHITE, _ring), true, -1.0, true)
 		if _ring > 0.0:
-			var ring_col := UiTokens.COLOR_ACTION_PRIMARY
+			var ring_col := UiPalette.primary()
 			ring_col.a *= _ring
 			draw_arc(c, r + CELL_RING * 0.5, 0.0, TAU, 64, ring_col, CELL_RING, true)
 		if thumb != null:
@@ -847,13 +847,13 @@ class _PartCell extends Button:
 		if effect:
 			draw_arc(c, r - 1.5, 0.0, TAU, 64, GOLD, 1.5, true)
 		if loading:
-			draw_arc(c, 11.0, _spin, _spin + TAU * 0.62, 24, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+			draw_arc(c, 11.0, _spin, _spin + TAU * 0.62, 24, UiPalette.primary(), 3.0, true)
 		if price > 0:
 			_draw_tag(c)
 		elif _bought > 0.0:
 			var tick_c := Vector2(c.x, CELL - TAG_H * 0.5 + 2.0)
 			draw_circle(tick_c, TAG_H * 0.5 + 1.0, Color(1, 1, 1, _bought), true, -1.0, true)
-			draw_circle(tick_c, TAG_H * 0.5 - 1.0, Color(UiTokens.COLOR_ACTION_PRIMARY, _bought), true, -1.0, true)
+			draw_circle(tick_c, TAG_H * 0.5 - 1.0, Color(UiPalette.primary(), _bought), true, -1.0, true)
 			draw_texture_rect(CHECK_ICON, Rect2(tick_c - Vector2.ONE * 6.0, Vector2.ONE * 12.0), false, Color(1, 1, 1, _bought))
 		if effect:
 			var bc := Vector2(CELL - BADGE * 0.5 - 1.0, BADGE * 0.5 + 1.0)
@@ -921,14 +921,14 @@ class _OwnedToggle extends Button:
 		var rect := Rect2(0, (size.y - H) * 0.5, size.x, H)
 		var box := StyleBoxFlat.new()
 		box.bg_color = UiTokens.COLOR_ACTION_PRIMARY_TINT if on else Color.WHITE
-		box.border_color = UiTokens.COLOR_ACTION_PRIMARY if on else UiTokens.COLOR_BORDER
+		box.border_color = UiPalette.primary() if on else UiTokens.COLOR_BORDER
 		box.set_border_width_all(1)
 		box.set_corner_radius_all(int(H * 0.5))
 		box.anti_aliasing = true
 		draw_style_box(box, rect)
 		var rc := Vector2(PAD_L + RING * 0.5, size.y * 0.5)
 		if on:
-			draw_circle(rc, RING * 0.5, UiTokens.COLOR_ACTION_PRIMARY, true, -1.0, true)
+			draw_circle(rc, RING * 0.5, UiPalette.primary(), true, -1.0, true)
 			draw_texture_rect(CHECK_ICON, Rect2(rc - Vector2.ONE * 5.0, Vector2.ONE * 10.0), false)
 		else:
 			draw_arc(rc, RING * 0.5 - 0.75, 0.0, TAU, 32, UiTokens.COLOR_ACTION_DISABLED_INK, 1.5, true)

@@ -41,7 +41,7 @@ func _init(label_ := "", placeholder := "", helper_ := "") -> void:
 	input.add_theme_font_size_override(&"font_size", TEXT_SIZE)
 	input.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
 	input.add_theme_color_override(&"font_placeholder_color", UiTokens.COLOR_SECONDARY)
-	input.add_theme_color_override(&"caret_color", UiTokens.COLOR_PRIMARY)
+	input.add_theme_color_override(&"caret_color", UiPalette.primary())
 	input.select_all_on_focus = false
 	input.text_changed.connect(_on_changed)
 	input.text_submitted.connect(func(t: String): submitted.emit(t))
@@ -83,7 +83,7 @@ func _on_changed(t: String) -> void:
 func _restyle() -> void:
 	var bad := error != ""
 	var on := input.has_focus()
-	var edge := UiTokens.COLOR_DANGER if bad else (UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_BORDER)
+	var edge := UiTokens.COLOR_DANGER if bad else (UiPalette.primary() if on else UiTokens.COLOR_BORDER)
 	var sb := UiStyleBox.make(UiTokens.COLOR_SURFACE, RADIUS, edge, 2 if bad or on else UiTokens.STROKE_DEFAULT) \
 		.with_margins(PAD_X, 0, PAD_X, 0)
 	for state in [&"normal", &"focus", &"read_only"]: input.add_theme_stylebox_override(state, sb)
