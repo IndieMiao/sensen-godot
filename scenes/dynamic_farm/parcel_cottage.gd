@@ -76,6 +76,10 @@ var _ui: Control
 var _pad: Control
 var _markers_root: Control
 var _top: HBoxContainer
+## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
+var _voice_row: Control
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 ## SEN-C-623 (design SEN-C-622 图 5 / 图 6, owner SEN-Q-971, LOCK-06): the farm's coins capsule under the top bar at the
 ## right, in the room and at the stove (the kitchen keeps the room's top bar), following the save's replies.
 var coins: ParcelCoins.Capsule
@@ -359,6 +363,11 @@ func _build_hud() -> void:
 	# stand-in or a test may hand one in that no reply carried.
 	if ParcelCoins.coins_now() < 0 and not farm.is_empty():
 		ParcelCoins.publish(int(farm.get("coins", 0)), ParcelCoins.current_user(), parcel_id, farm_version)
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
+	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	_ui.add_child(_voice_row)
 	_bar = UiQuickBar.new(true)
 	_bar.name = "QuickBar"
 	_bar.bag_icon = UiArt.bag_end()
@@ -371,7 +380,8 @@ func _build_hud() -> void:
 	phone_key.yield_top = drawer_top
 	phone_key.home_tip = "" # the cottage stands on the farm: no line to send the player there
 	_ui.add_child(phone_key)
-	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5, [_top, coins])   # SEN-C-661: under the coins capsule too
+	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5,
+		[_top, coins, _voice_row.call("toast_below")])   # SEN-C-661 under the coins capsule; SEN-C-542 (3C) under the team row
 	phone_key.show_save(parcel_id, farm, server_now())
 	farm_updated.connect(func(f: Dictionary, _v: int): phone_key.show_save(parcel_id, f, server_now()))
 	_toast = ToastLayer.new()
@@ -803,6 +813,7 @@ func _pop() -> void:
 ## Android Back: the kitchen first (a minigame asks `Stop cooking?`, LOCK-20 增补), then the bag; otherwise the player
 ## walks out through the door (P0Room).
 func is_back_navigation_locked() -> bool:
+	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if kitchen != null and kitchen.back(): return true
 	if close_bag(): return true

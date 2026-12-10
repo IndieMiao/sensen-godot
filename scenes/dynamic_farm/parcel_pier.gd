@@ -79,11 +79,13 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
-const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const RoomSafety = preload("res://scenes/dynamic_farm/room_safety.gd")
+## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 const SafetyApi = preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const OnlineCrowd = preload("res://modules/net/online_crowd.gd")
 const PierKitWarmup = preload("res://scenes/dynamic_farm/pier_kit_warmup.gd")
@@ -143,8 +145,8 @@ const LINE_PX := 1.5
 const LINE_INK := PierKitWarmup.LINE_INK
 ## C-351: the splash's sounds, by name. C-692 (SEN-C-690 D-1873 §2.4 P3–P7, tools/audio/play_sfx.py) gives each moment
 ## its own in place of C-351's borrowed gather sounds: the bite's two urgent plops, the lift's swish, the fish breaking
-## the water, the slack line of an escape, and the reel's clicks looping while it reels (Sfx.stream). They play at the
-## gather set's -6 dB (gather_presentation.json common), with no pitch jitter (C-690: none for these).
+## the water, the slack line of an escape, and the reel's clicks looping while it reels. Sfx plays them (its table's
+## levels, no pitch jitter: C-690 none for these).
 const SPLASH_SOUNDS := {"bite": "sfx_fish_bite", "lift": "sfx_fish_lift", "breach": "sfx_fish_breach",
 	"escape": "sfx_fish_escape", "reel": "sfx_fish_reel_loop"}
 ## C-359 (C-351#29, V-1243): under GL Compatibility each cast had two more single-frame stalls (120–150 ms on the emulator)
@@ -253,6 +255,7 @@ var plan := {}
 var _hud: CanvasLayer
 var _pad: Control
 var _top: HBoxContainer
+var _voice_row: Control   # SEN-C-542
 var _bait_key: UiGlassButton
 var _bait_count: Label
 var _focus := Vector3.ZERO
@@ -1240,9 +1243,7 @@ func _new_view() -> FishingPresentation:
 	v.kit = fishing_kit
 	v.splash_water_y = water_y
 	v.fx_log = fishing_fx_log
-	v.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
-	v.sfx_pitch_jitter = 0.0
-	for moment: String in SPLASH_SOUNDS: v.splash_sounds[moment] = Sfx.stream(str(SPLASH_SOUNDS[moment]))
+	v.splash_sounds = SPLASH_SOUNDS.duplicate()
 	return v
 
 ## C-368: builds the next cast's presentation ahead, hidden in the tree (FishingPresentation.prebuild), NEXT_VIEW_FRAMES
@@ -1509,7 +1510,7 @@ func _attach_safety(o: P0Online) -> void:
 	var s: Control = RoomSafety.new()
 	_hud_root.add_child(s)   # over the scene, the names, the top bar and the keys
 	s.safe_bottom = RoomOnline.safe_bottom(get_viewport().get_visible_rect().size.y)   # C-380: its drawers over the gesture bar, as the square's
-	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
+	s.place_toast(safety_toast_top(), [_top] + ([_voice_row.call("toast_below")] if _voice_row != null else []))   # C-410; SEN-C-542 (3C)
 	s.tags = player_tags   # C-565: the name card's tail over the name tag
 	s.setup(o, SafetyApi.new(online_client), Entry.PIER.short)
 	safety = s
@@ -1605,6 +1606,7 @@ func keys_reach_pier() -> bool:
 
 ## Android Back: fishing stops first; otherwise back to the map.
 func is_back_navigation_locked() -> bool:
+	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first (over the panel too)
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
@@ -1683,6 +1685,11 @@ func _build_hud() -> void:
 	coins = ParcelCoins.Capsule.new(true)
 	root.add_child(coins)
 	coins.hang_under(_top)
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
+	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	root.add_child(_voice_row)
 	_bait_key = UiGlassButton.new(P0Logic.icon("hook"))
 	_bait_key.name = "Bait"
 	_bait_key.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
@@ -1708,7 +1715,7 @@ func _build_hud() -> void:
 	add_child(phone_layer)
 	phone_key = PhoneKey.new()
 	phone_layer.add_child(phone_key)
-	phone_key.place_tip(safety_toast_top(), [_top, coins])   # SEN-C-661: under the coins capsule on the second row too
+	phone_key.place_tip(safety_toast_top(), [_top, coins, _voice_row.call("toast_below")])   # SEN-C-661 coins on the second row; SEN-C-542 (3C) team row
 	phone_key.show_arg(phone_arg)
 
 ## SEN-C-598: the phone button shows with the pier's HUD and steps aside under the safety layer's drawers and cards (the

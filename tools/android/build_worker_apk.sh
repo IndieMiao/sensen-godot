@@ -155,8 +155,9 @@ clean=(env -i "PATH=$java/bin:$PATH" "HOME=$home" "CFFIXED_USER_HOME=$home" "TMP
     "ANDROID_USER_HOME=$home/.android" "GRADLE_USER_HOME=$home/.gradle" 'GRADLE_OPTS=-Dorg.gradle.daemon=false'
     "JAVA_TOOL_OPTIONS=-Duser.home=\"$home\"" "ANDROID_ADB_SERVER_PORT=$adb_port" "ADB_SERVER_SOCKET=tcp:localhost:$adb_port")
 "${clean[@]}" bash "$p/tools/android/setup_android_build.sh"
-# The dynamic farm packages carry Google sign-in only: no voice, WebView or notification plugin, so none of their
-# microphone, Bluetooth or notification permissions (C-272). The readback below refuses them in those packages.
+# The dynamic farm packages carry Google sign-in and, since SEN-C-542, party voice (the friends' voice team): no WebView
+# or notification plugin, so no notification permission (C-272). The readback below refuses it in those packages and
+# requires the voice plugin's microphone, audio and Bluetooth permissions and its native library.
 plugins=$(cd "$p/tools/android" && python3 -B dynamic_farm_export.py plugins "$variant") || fail 'unknown plugin set'
 for plugin in $plugins; do
     "${clean[@]}" python3 "$p/tools/android/prepare_${plugin}_plugin.py"

@@ -64,7 +64,7 @@ func _ready() -> void:
 		tw.tween_property(self, "_stars", float(i + 1), float(fx.get("star_stamp_ms", 180)) / 1000.0)
 		tw.tween_interval(float(fx.get("star_gap_ms", 120)) / 1000.0)
 	# C-692 (SEN-C-690 K15–K17): the tier's sound as its word lights (Normal: the plate just settled).
-	tw.tween_callback(func(): Sfx.play(self, Glyphs.sound(SOUNDS[quality])))
+	tw.tween_callback(func(): Sfx.play(Glyphs.sound(SOUNDS[quality])))
 	tw.tween_property(_word, "modulate:a", 1.0, 0.15)
 	if quality == 2 and fx.get("perfect_rays", true):
 		tw.tween_callback(func():

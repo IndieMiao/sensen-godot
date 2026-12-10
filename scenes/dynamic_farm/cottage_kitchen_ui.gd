@@ -346,7 +346,7 @@ func _play() -> void:
 		if phase != Phase.INTRO: return
 		(_banner.find_child("Count", true, false) as Label).text = str(beats - i)
 		# C-692 (SEN-C-690 K1): the tick on each beat, the last one a little higher.
-		if is_instance_valid(game): Sfx.play(game, Glyphs.sound("countdown_tick"), COUNT_LAST_PITCH if i == beats - 1 else 1.0)
+		if is_instance_valid(game): Sfx.play(Glyphs.sound("countdown_tick"), COUNT_LAST_PITCH if i == beats - 1 else 1.0)
 		await room.get_tree().create_timer(beat).timeout
 	if phase != Phase.INTRO or not is_instance_valid(game): return
 	if is_instance_valid(_banner): _banner.queue_free()

@@ -10,10 +10,12 @@ import { DEFAULT_CONTENT_DIR } from '../../src/domain/content.js';
 import { dayKey, nextRollover } from '../../src/parcels/energy.js';
 import { applyFarmCommands, emptyFarm, parseFarmCommands, rebaseFarm, welcome, withEconomy, type FarmCommand, type ParcelFarmState } from '../../src/parcels/farm.js';
 import { emptyFishing } from '../../src/parcels/fishing.js';
-import { floorPrice, habitMet, hash32, membersOf, settleBoard, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
+import { boardOf, floorPrice, habitMet, hash32, membersOf, settleBoard, templateItem, tierFor, type BoardRequest } from '../../src/parcels/requests.js';
 import { loadParcelRules, parseParcelRules, type ParcelRules } from '../../src/parcels/rules.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
+/** C-696 之前的规则（没有组合单）：只看普通单的抽法时用它，4 级起不会有 20% 抽成组合单。 */
+const noCombo = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!), combo: undefined } });
 const H = 3_600_000;
 /** 太平洋时间 11-23 早上 8 点（玩家日 4 点换，离换日还远）。 */
 const T0 = Date.UTC(2026, 10, 23, 16);
@@ -80,6 +82,10 @@ describe('dynamic_farm.json requests (C-191)', () => {
         // C-237（SEN-C-223 第 7 节，SEN-Q-342）：鱼单 2–3 / 3–5 条、完成奖 10，菜单 1–2 / 2–3 份、完成奖 20；钓到 / 做出过 5 条（道）且近 3 天有过。
         fresh_catch: { group: 'common_fish', habit: { of: 'fishing', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[2, 3], [3, 5], 10]) },
         home_cooking: { dish_tier: 1, habit: { of: 'cooking', min: 5, recent_seconds: 72 * 3600 }, tiers: tiers([[1, 2], [2, 3], 20]) } },
+      // C-696（SEN-Q-1096、Q-281、Q-1104、Q-1107）：组合单 4 级起，每张新单 20%，每天最多 1 张，2–8 样，完成奖 40；
+      // Q-281 的 6 种取 4 级档的下半段，鱼和菜没写（照模板 4 级起的分档）。
+      combo: { template: 'combo_order', min_level: 4, chance_percent: 20, daily_max: 1, min_kinds: 2, max_kinds: 8, bonus: 40,
+        qty: { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4], fresh_milk: [2, 2], wool_bundle: [2, 2] } },
     });
     // 不再打折：一件的价就是 Jasmine 的售价（胡萝卜 12、木材 2、石头 2、鸡蛋 20、牛奶 45，C-192；羊毛 30，C-182）。
     expect(['crop_carrot', 'wood', 'stone', 'egg', 'milk', 'wool'].map(i => floorPrice(rules, i))).toEqual([12, 2, 2, 20, 45, 30]);
@@ -184,13 +190,13 @@ describe('drawing requests (C-191)', () => {
   it('count and completion bonus follow the item and the farm level when drawn (SEN-Q-281): Lv3 and below one band, Lv4 on the other', () => {
     for (const level of [1, 3, 4, 5, 7]) {
       const qty: Record<string, Set<number>> = {};
-      let t = T0, x = view({ ...withCoop(welcomed()), level }, t);
+      let t = T0, x = view({ ...withCoop(welcomed()), level }, t, noCombo);
       for (let n = 0; n < 60; n++) {
         for (const r of reqs(x)) {
           (qty[r!.item] ??= new Set()).add(r!.qty);
           expect(r!.bonus).toBe(band(r!.item, level)[2]);
         }
-        x = view(run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t), t += 8 * H);
+        x = view(run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t, noCombo), t += 8 * H, noCombo);
       }
       // 每种都抽到过，件数恰好铺满这一档的范围。
       expect(Object.keys(qty).sort()).toEqual(['crop_carrot', 'egg', 'stone', 'wood']);
@@ -206,6 +212,7 @@ describe('drawing requests (C-191)', () => {
     const raw = structuredClone(rules);
     raw.economy.sell_prices.milk = 45;
     raw.requests!.templates = { fresh_milk: { item: 'milk' } };
+    delete raw.requests!.combo;
     const milk = parseParcelRules(raw);
     expect(tierFor(milk.requests!, 3, 'fresh_milk')).toEqual({ level: 1, qty: [1, 2], bonus: 20 });
     expect(tierFor(milk.requests!, 4, 'fresh_milk')).toEqual({ level: 4, qty: [2, 3], bonus: 20 });
@@ -269,16 +276,16 @@ describe('dish and fish requests (C-237)', () => {
   it('count and bonus by farm level: fish 2–3 (+10), from Lv4 3–5; dishes 1–2 (+20), from Lv4 2–3', () => {
     for (const level of [1, 3, 4, 6]) {
       const qty: Record<string, Set<number>> = {};
-      let t = T0, x = view({ ...cooked(fished(welcomed(), 5, T0), 5, T0), level }, t);
+      let t = T0, x = view({ ...cooked(fished(welcomed(), 5, T0), 5, T0), level }, t, noCombo);
       for (let n = 0; n < 80; n++) {
         for (const r of reqs(x)) {
           if (!r!.item.startsWith('@')) continue;
           (qty[r!.item] ??= new Set()).add(r!.qty);
           expect(r!.bonus).toBe(r!.item === '@common_fish' ? 10 : 20);
         }
-        x = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t);
+        x = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t, noCombo);
         t += 8 * H;
-        x = view(cooked(fished(x, 5, t), 5, t), t);
+        x = view(cooked(fished(x, 5, t), 5, t), t, noCombo);
       }
       const want = (lo: number, hi: number) => Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
       expect([...qty['@common_fish']].sort((a, b) => a - b), `fish Lv${level}`).toEqual(level >= 4 ? want(3, 5) : want(2, 3));
@@ -418,7 +425,7 @@ describe('delivering (C-191)', () => {
 
   it('completion bonuses stop at 100 a day: with +20 each the sixth pays its price only; the next day the bonus is back', () => {
     // 现在只有蛋（还有以后的奶、羊毛）是 +20；这里让每种单子都 +20，看上限。
-    const all20 = parseParcelRules({ ...structuredClone(rules), requests: { ...rules.requests!, item_tiers: undefined,
+    const all20 = parseParcelRules({ ...structuredClone(rules), requests: { ...rules.requests!, item_tiers: undefined, combo: undefined,
       tiers: [{ level: 1, qty: [2, 3], bonus: 20 }] } });
     let s = view({ ...welcomed(), level: 4 }, T0, all20), t = T0;
     const paid: number[] = [];
@@ -531,6 +538,224 @@ describe('saves (C-191)', () => {
     const moved = rebaseFarm(rules, s, T0 + H);
     expect(moved.board).toEqual(s.board);
     expect(moved.requests_done).toBe(1);
+  });
+});
+
+/** C-696：组合单每张新单都抽（规则不变，只把 20% 改成 100%）。 */
+const always = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!),
+  combo: { ...structuredClone(rules.requests!.combo!), chance_percent: 100 } } });
+/** 8 种都能出：鸡场、牛棚、羊圈都有，近 3 天钓过 5 条鱼、做过 5 道菜（在 at）。 */
+const everything = (level: number, at = T0): ParcelFarmState => ({ ...cooked(fished(withPen(withBarn(withCoop(welcomed()))), 5, at), 5, at), level });
+/** 背包里够交这一格每一样（组合单的每一样；鱼、菜放这一组的第一样）。 */
+const stockedAll = (s: ParcelFarmState, slot: number, short = 0): ParcelFarmState => {
+  const out = structuredClone(s);
+  (req(out, slot).parts ?? [{ item: req(out, slot).item, qty: req(out, slot).qty }]).forEach((p, i) => {
+    const x = membersOf(rules, p.item)[0];
+    out.bag[x] = (out.bag[x] ?? 0) + p.qty - (i === 0 ? short : 0);
+  });
+  return out;
+};
+const ORDER = Object.keys(rules.requests!.templates);
+/** 组合单每样件数的范围（C-696）：Q-281 的 6 种取 4 级档的下半段，鱼 3–5、菜 2–3（模板 4 级起的分档）。 */
+const COMBO_QTY: Record<string, [number, number]> = { fresh_greens: [5, 6], timber_run: [6, 8], stone_order: [6, 8], egg_basket: [3, 4],
+  fresh_milk: [2, 2], wool_bundle: [2, 2], fresh_catch: [3, 5], home_cooking: [2, 3] };
+const combos = (s: ParcelFarmState) => reqs(s).filter(r => r?.parts);
+/**
+ * 两格都放弃，放弃的时刻让 8 h 后的补位落在下一个玩家日（换日后 1 小时）：抽单按补位时刻算当天的组合单张数。
+ * 返回补完的读档和那一刻（钓鱼、做菜的习惯也续到那一刻）。
+ */
+const nextDay = (x: ParcelFarmState, t: number, r: ParcelRules, habits = true): [ParcelFarmState, number] => {
+  const at = nextRollover(rules, t) + H;
+  const out = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], at - 8 * H, r);
+  return [view(habits ? cooked(fished(out, 5, at), 5, at) : out, at, r), at];
+};
+
+describe('combo orders (C-696, owner SEN-Q-1096 / Q-1104 / Q-1107)', () => {
+  it('the rules refuse a combo out of bounds', () => {
+    const bad = (combo: Record<string, unknown>) => () => parseParcelRules({ ...structuredClone(rules),
+      requests: { ...structuredClone(rules.requests!), combo: { ...structuredClone(rules.requests!.combo!), ...combo } as never } });
+    expect(bad({})).not.toThrow();
+    expect(bad({ template: 'fresh_greens' })).toThrow();   // 和普通模板重名
+    expect(bad({ min_kinds: 1 })).toThrow();
+    expect(bad({ max_kinds: 9 })).toThrow();
+    expect(bad({ min_kinds: 5, max_kinds: 4 })).toThrow();
+    expect(bad({ chance_percent: 101 })).toThrow();
+    expect(bad({ daily_max: 0 })).toThrow();
+    expect(bad({ qty: { nothing: [1, 2] } })).toThrow();
+    expect(bad({ qty: { fresh_greens: [3, 2] } })).toThrow();
+  });
+
+  it('below Lv4 there is never a combo order', () => {
+    for (const level of [1, 3]) {
+      let t = T0, x = view(everything(level), t, always);
+      for (let n = 0; n < 30; n++) {
+        expect(combos(x)).toEqual([]);
+        x = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t, always);
+        t += 24 * H;
+        x = view(cooked(fished(x, 5, t), 5, t), t, always);
+      }
+    }
+  });
+
+  it('from Lv4 a combo takes 2–8 different kinds from the 8 templates, in the rules\' order, counts in range, +40, item @combo', () => {
+    const kinds = new Set<number>();
+    const seen = new Set<string>();
+    let t = T0, x = view(everything(4), t, always);
+    for (let n = 0; n < 120; n++) {
+      const [combo, ...more] = combos(x);
+      expect(more).toEqual([]);   // 板上最多一张
+      expect(combo).toBeDefined();
+      const parts = combo!.parts!;
+      kinds.add(parts.length);
+      expect(parts.length).toBeGreaterThanOrEqual(2);
+      expect(parts.length).toBeLessThanOrEqual(8);
+      const ids = parts.map(p => p.template);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids).toEqual(ORDER.filter(id => ids.includes(id)));
+      expect(new Set(combo!.parts!.map(p => p.item)).size).toBe(ids.length);
+      for (const p of parts) {
+        seen.add(p.template);
+        expect(p.item).toBe(templateItem(rules.requests!.templates[p.template]));
+        expect(p.qty).toBeGreaterThanOrEqual(COMBO_QTY[p.template][0]);
+        expect(p.qty).toBeLessThanOrEqual(COMBO_QTY[p.template][1]);
+      }
+      expect(combo).toMatchObject({ template: 'combo_order', item: '@combo', bonus: 40, qty: parts.reduce((k, p) => k + p.qty, 0), status: 'open' });
+      // 另一格是普通单，尽量不要组合单在要的（8 样全要时才避不开）。
+      const other = reqs(x).find(r => r && !r.parts)!;
+      if (parts.length < 8) expect(ids).not.toContain(other.template);
+      [x, t] = nextDay(x, t, always);
+    }
+    expect([...kinds].sort()).toEqual([2, 3, 4, 5, 6, 7, 8]);
+    expect([...seen].sort()).toEqual([...ORDER].sort());
+  });
+
+  it('only templates the farm can be offered: no buildings or habits leaves carrots, timber and stone, so 2–3 kinds', () => {
+    const kinds = new Set<number>();
+    let t = T0, x = view({ ...welcomed(), level: 5 }, t, always);
+    for (let n = 0; n < 40; n++) {
+      const combo = combos(x)[0]!;
+      kinds.add(combo.parts!.length);
+      for (const p of combo.parts!) expect(['fresh_greens', 'timber_run', 'stone_order']).toContain(p.template);
+      [x, t] = nextDay(x, t, always, false);
+    }
+    expect([...kinds].sort()).toEqual([2, 3]);
+  });
+
+  it('fewer than 2 kinds to pick: no combo, the slot draws as before', () => {
+    const one = parseParcelRules({ ...structuredClone(rules), requests: { ...structuredClone(rules.requests!),
+      templates: { fresh_greens: { item: 'crop_carrot' } }, combo: { ...structuredClone(always.requests!.combo!), qty: { fresh_greens: [5, 6] } } } });
+    const x = view({ ...welcomed(), level: 6 }, T0, one);
+    expect(reqs(x).map(r => [r!.template, r!.parts])).toEqual([['fresh_greens', undefined], ['fresh_greens', undefined]]);
+  });
+
+  it('one combo a player day: a combo dropped refills with a plain request that day, the next day it can be a combo again', () => {
+    const s = view(everything(4), T0, always);
+    const slot = reqs(s).findIndex(r => r?.parts);
+    expect(s.board).toMatchObject({ combo_day: dayKey(rules, T0), combo_today: 1 });
+    const dropped = run(s, [{ type: 'drop_request', request: req(s, slot).id }], T0 + H, always);
+    const later = view(cooked(fished(dropped, 5, T0 + 9 * H), 5, T0 + 9 * H), T0 + 9 * H + 1, always);   // 8 h 后补，还是同一个玩家日
+    expect(dayKey(rules, T0 + 9 * H)).toBe(dayKey(rules, T0));
+    expect(combos(later)).toEqual([]);
+    // 第二天交掉一张普通单，补上的那张又能是组合单。
+    const next = nextRollover(rules, T0) + H;
+    const fresh = cooked(fished(later, 5, next), 5, next);
+    const out = run(stockedAll(fresh, slot), [deliver(req(fresh, slot).id)], next, always);
+    expect(combos(out).length).toBe(1);
+    expect(out.board).toMatchObject({ combo_day: dayKey(rules, next), combo_today: 1 });
+  });
+
+  it('with the shipped 20% about one in five new requests is a combo, never two drawn in a player day', () => {
+    let t = T0, x = view(everything(4), t), drawn = 0, total = 0;
+    const days = new Map<string, number>();
+    for (let n = 0; n < 400; n++) {
+      for (const r of reqs(x)) if (r && r.drawn_at >= t - 1) {
+        total += 1;
+        if (r.parts) { drawn += 1; days.set(dayKey(rules, r.drawn_at), (days.get(dayKey(rules, r.drawn_at)) ?? 0) + 1); }
+      }
+      x = run(x, [{ type: 'drop_request', request: req(x, 0).id }, { type: 'drop_request', request: req(x, 1).id }], t);
+      t += 8 * H;
+      x = view(cooked(fished(x, 5, t), 5, t), t);
+    }
+    expect(total).toBe(800);
+    expect(drawn / total).toBeGreaterThan(0.1);
+    expect(drawn / total).toBeLessThan(0.2);   // 20% 的机会，再被每天 1 张卡掉一些
+    expect(Math.max(...days.values())).toBe(1);
+  });
+
+  it('a plain request drawn while a combo is up avoids its kinds when it can', () => {
+    let hits = 0;
+    let t = T0, x = view(everything(4), t, always);
+    for (let n = 0; n < 60; n++) {
+      const slot = reqs(x).findIndex(r => r?.parts);
+      const other = 1 - slot;
+      const parts = req(x, slot).parts!.map(p => p.template);
+      const y = view(cooked(fished(run(x, [{ type: 'drop_request', request: req(x, other).id }], t, always), 5, t + 8 * H), 5, t + 8 * H), t + 8 * H + 1, always);
+      const plain = req(y, other);
+      expect(plain.parts).toBeUndefined();
+      if (parts.length < 8) { expect(parts).not.toContain(plain.template); hits += 1; }
+      [x, t] = nextDay(x, t, always);
+    }
+    expect(hits).toBeGreaterThan(10);
+  });
+
+  it('delivering a combo takes every kind at once and pays each at its price plus 40; one short of any kind and nothing moves', () => {
+    const s = view(everything(4), T0, always);
+    const slot = reqs(s).findIndex(r => r?.parts);
+    const r = req(s, slot);
+    const full = stockedAll(s, slot);
+    const out = run(full, [deliver(r.id)], T0 + H, always);
+    const price = r.parts!.reduce((k, p) => k + floorPrice(rules, membersOf(rules, p.item)[0]) * p.qty, 0);
+    expect(out.coins - full.coins).toBe(price + 40);
+    for (const p of r.parts!) expect(out.bag[membersOf(rules, p.item)[0]] ?? 0).toBe(full.bag[membersOf(rules, p.item)[0]] - p.qty);
+    expect(out.board).toMatchObject({ done_today: 1, bonus_today: 40 });
+    expect(out.requests_done).toBe(1);
+    expect(req(out, slot).id).toBeGreaterThan(r.id);   // 交完立即补
+    const short = stockedAll(s, slot, 1);
+    const refused = applyFarmCommands(always, short, [deliver(r.id)], T0 + H);
+    expect(refused).toMatchObject({ ok: false, code: 'NOT_ENOUGH', detail: { item: r.parts![0].item, need: r.parts![0].qty, have: r.parts![0].qty - 1 } });
+  });
+
+  it('the +40 counts toward the day\'s 100: with 80 paid a combo pays its items plus 20; it counts as one of the day\'s 6', () => {
+    const s = view(everything(4), T0, always);
+    s.board = { ...s.board, day: dayKey(rules, T0), done_today: 5, bonus_today: 80 };
+    const slot = reqs(s).findIndex(r => r?.parts);
+    const r = req(s, slot);
+    const full = stockedAll(s, slot);
+    const out = run(full, [deliver(r.id)], T0 + H, always);
+    const price = r.parts!.reduce((k, p) => k + floorPrice(rules, membersOf(rules, p.item)[0]) * p.qty, 0);
+    expect(out.coins - full.coins).toBe(price + 20);
+    expect(out.board).toMatchObject({ done_today: 6, bonus_today: 100 });
+    const other = 1 - slot;
+    expect(applyFarmCommands(always, stockedAll(out, other), [deliver(req(out, other).id)], T0 + 2 * H)).toMatchObject({ ok: false, code: 'DAILY_LIMIT' });
+  });
+
+  it('both slots may ask for the same kind; each counts the whole bag and the first delivered takes its share', () => {
+    const s = view(everything(4), T0, always);
+    s.board.slots[0].req = { id: 1, template: 'combo_order', item: '@combo', qty: 11, bonus: 40, drawn_at: T0, status: 'accepted',
+      parts: [{ template: 'fresh_greens', item: 'crop_carrot', qty: 5 }, { template: 'timber_run', item: 'wood', qty: 6 }] };
+    s.board.slots[1].req = { id: 2, template: 'fresh_greens', item: 'crop_carrot', qty: 5, bonus: 10, drawn_at: T0, status: 'open' };
+    const bag = { ...s, bag: { ...s.bag, crop_carrot: 5, wood: 6 } };
+    const first = run(bag, [deliver(2)], T0 + H, always);
+    expect(first.bag.crop_carrot ?? 0).toBe(0);
+    expect(applyFarmCommands(always, first, [deliver(1)], T0 + H)).toMatchObject({ ok: false, code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: 5 } });
+    const other = run(bag, [deliver(1)], T0 + H, always);
+    expect(other.bag.wood ?? 0).toBe(0);
+    expect(applyFarmCommands(always, other, [deliver(2)], T0 + H)).toMatchObject({ ok: false, code: 'NOT_ENOUGH' });
+  });
+
+  it('the save keeps a combo\'s kinds and the day\'s combo count; a malformed combo is dropped; an old save reads 0 combos', () => {
+    const s = view(everything(4), T0, always);
+    expect(boardOf(JSON.parse(JSON.stringify(s.board)))).toEqual(s.board);
+    const broken = JSON.parse(JSON.stringify(s.board));
+    const slot = reqs(s).findIndex(r => r?.parts);
+    broken.slots[slot].req.parts = [broken.slots[slot].req.parts[0]];   // 只剩一样
+    expect(boardOf(broken).slots.map(sl => sl.req?.parts)).toEqual([undefined]);
+    expect(boardOf(broken).slots.length).toBe(1);
+    const old = JSON.parse(JSON.stringify(s.board));
+    delete old.combo_day;
+    delete old.combo_today;
+    expect(boardOf(old)).not.toHaveProperty('combo_day');
+    expect(boardOf({ ...old, combo_day: 'x', combo_today: 1 })).not.toHaveProperty('combo_day');
   });
 });
 

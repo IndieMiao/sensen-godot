@@ -3,6 +3,8 @@ extends Node
 ## One user-controlled voice session across world scenes. Credentials stay in memory.
 
 signal changed
+## SEN-C-542: the system refused the microphone at a Mic on (team mode); listening goes on (D-1453 5D).
+signal microphone_refused
 
 var state := "idle"
 var error := ""
@@ -17,6 +19,14 @@ var party_id := ""
 var peer_self := ""
 var blocked: Array = []
 var _muted := {}   # identity → true: this phone's own Mute, set again after each connect
+## SEN-C-542 (the dynamic farm's voice team, join_team): the session starts listening without asking for the microphone;
+## the system asks at the first Mic on (set_microphone), and a no keeps it listening (microphone_denied) — the plugin
+## refuses a microphone without the permission by itself. Each join and reconnect starts with the microphone off.
+var listen_first := false
+## The system said no to the microphone this session (team mode): Mic on shows why instead of asking again, till
+## recheck_microphone() finds it allowed (back from the system settings).
+var microphone_denied := false
+var _mic_request := ""   # the permission request's id while the system asks (team mode), "" otherwise
 var _backend: Object
 var _session: FarmSession
 ## How the grant is asked for: func(action: String, body: Dictionary) -> {ok: bool, json: Dictionary}, awaited; action is
@@ -25,8 +35,9 @@ var _request := Callable()
 var _p0 := false
 ## Refusals a retry cannot mend: the session ends with the code (Journey's, and P0's voice/join — 后裔 on #645: voice off,
 ## not in a room, a room without voice such as Market Square, the voice room full, the age gate, no player key).
+## SEN-C-542: the dynamic farm's team voice adds its own (C-541): banned from voice, the chat terms not agreed to.
 const FINAL_CODES := ["UNAUTHENTICATED", "VOICE_NO_PARTY", "VOICE_FULL", "MICROPHONE_DENIED",
-	"VOICE_OFF", "NOT_IN_ROOM", "VOICE_NOT_HERE", "VOICE_ROOM_FULL", "AGE_GATE"]
+	"VOICE_OFF", "NOT_IN_ROOM", "VOICE_NOT_HERE", "VOICE_ROOM_FULL", "AGE_GATE", "VOICE_BANNED", "TERMS_REQUIRED"]
 var _wanted := false
 var _request_id := ""
 var _native_id := ""
@@ -102,13 +113,32 @@ func join_with(request: Callable) -> void:
 		return
 	_start(request, true)
 
-func _start(request: Callable, p0: bool) -> void:
+## SEN-C-542: the dynamic farm's voice team (its server's /v1/parcels/voice/{join,heartbeat,leave}, Journey's grant
+## format: party_id is the team): listening at once, the microphone asked for only at the first Mic on (listen_first).
+func join_team(request: Callable) -> void:
+	if _wanted: return
+	error = ""
+	if not supported():
+		error = "VOICE_UNSUPPORTED"
+		changed.emit()
+		return
+	_start(request, false, true)
+
+func _start(request: Callable, p0: bool, listen := false) -> void:
 	_request = request
 	_p0 = p0
+	listen_first = listen
 	_generation += 1
 	_request_id = _id()
-	_native_id = _id()
 	_wanted = true
+	if listen:
+		_native_id = ""
+		_mic_request = ""
+		state = "connecting"
+		_heartbeat_at = 0
+		changed.emit()
+		return
+	_native_id = _id()
 	state = "permission"
 	changed.emit()
 	_backend.call("request_permission", _native_id)
@@ -123,6 +153,7 @@ func leave() -> void:
 	_drop_native()
 	_lease_id = ""
 	_room = ""
+	_mic_request = ""
 	party_id = ""
 	peer_self = ""
 	blocked = []
@@ -150,14 +181,55 @@ func invalidate_membership() -> void:
 ## first tap joined muted; 383 6372bffe); an idle session takes none.
 func set_microphone(enabled: bool) -> void:
 	if not _wanted: return
+	if listen_first and enabled and not _mic_request.is_empty(): return   # the system is asking already
+	if listen_first and enabled and not microphone_allowed():
+		if microphone_denied:   # asked and refused: the host explains (5D) rather than asking again
+			microphone_refused.emit()
+			return
+		_mic_request = _id()
+		changed.emit()
+		_backend.call("request_permission", _mic_request)
+		return
+	_apply_microphone(enabled)
+
+func _apply_microphone(enabled: bool) -> void:
 	_desired_microphone = enabled
 	if state != "connected" or _native_id.is_empty(): return
 	_backend.call("set_microphone", _native_id, enabled)
 
 func set_listening(enabled: bool) -> void:
+	if listen_first and _wanted:   # team mode: kept till connected, as the microphone's wish
+		_desired_listening = enabled
+		listening = enabled
+		if state == "connected" and not _native_id.is_empty(): _backend.call("set_listening", _native_id, enabled)
+		changed.emit()
+		return
 	if state != "connected" or _native_id.is_empty(): return
 	_desired_listening = enabled
 	_backend.call("set_listening", _native_id, enabled)
+
+## SEN-C-542: whether the microphone may be used without asking (the plugin's microphone_allowed; a test adapter's, or
+## no as an old plugin cannot say).
+func microphone_allowed() -> bool:
+	if _backend == null: return false
+	if _adapter_without("microphone_allowed"): return false
+	if _backend.get_script() == null and not bool(_caps().get("listen_only", false)): return false
+	return bool(_backend.call("microphone_allowed"))
+
+## SEN-C-542: back in front (from the system settings, 5D): a microphone allowed meanwhile is no longer refused.
+func recheck_microphone() -> void:
+	if microphone_denied and microphone_allowed():
+		microphone_denied = false
+		changed.emit()
+
+## SEN-C-542 (5D `Open Settings`): this app's page in the system settings.
+func open_app_settings() -> void:
+	if _backend == null or _adapter_without("open_app_settings"): return
+	if _backend.get_script() == null and not bool(_caps().get("listen_only", false)): return
+	_backend.call("open_app_settings")
+
+## SEN-C-542: the system's microphone question is up (team mode).
+func asking_microphone() -> bool: return not _mic_request.is_empty()
 
 ## Whether the native side can mute or block one person (GodotVoice capabilities `per_participant`, 2026-11-02).
 func per_participant() -> bool:
@@ -254,7 +326,7 @@ func _connect_voice() -> void:
 		return
 	_native_id = _id()
 	microphone = false
-	listening = true
+	listening = _desired_listening if listen_first else true
 	state = "connecting"
 	error = ""
 	_heartbeat_at = Time.get_ticks_msec() + 4500
@@ -304,7 +376,11 @@ func _failed(code: String) -> void:
 
 func _on_native_event(raw: String) -> void:
 	var event = JSON.parse_string(raw)
-	if not event is Dictionary or str(event.get("session", "")) != _native_id: return
+	if not event is Dictionary: return
+	if not _mic_request.is_empty() and str(event.get("session", "")) == _mic_request and str(event.get("event", "")) == "permission":
+		_microphone_answer(bool(event.get("granted", false)))
+		return
+	if str(event.get("session", "")) != _native_id: return
 	match str(event.get("event", "")):
 		"permission":
 			if not _wanted: return
@@ -336,7 +412,24 @@ func _on_native_event(raw: String) -> void:
 			else:
 				state = "reconnecting"
 				_heartbeat_at = Time.get_ticks_msec() + 1000
-		"error": error = str(event.get("code", "VOICE_UNAVAILABLE"))
+		"error":
+			var code := str(event.get("code", "VOICE_UNAVAILABLE"))
+			if listen_first and code == "MICROPHONE_DENIED":   # taken away meanwhile: listening goes on (5D)
+				microphone_denied = true
+				_desired_microphone = false
+			else: error = code
+	changed.emit()
+
+## SEN-C-542: the system's answer to a Mic on (team mode): yes turns it on; no keeps listening, the microphone off and
+## marked (5D: the next Mic on says why, microphone_refused).
+func _microphone_answer(granted: bool) -> void:
+	_mic_request = ""
+	if not _wanted:
+		changed.emit()
+		return
+	microphone_denied = not granted
+	if granted: _apply_microphone(true)   # the system's yes is enough (its answer may come before it reads as allowed)
+	else: _desired_microphone = false
 	changed.emit()
 
 func _drop_native() -> void:
@@ -349,9 +442,11 @@ func _drop_native() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_foreground = false
-		if state != "permission" and _wanted: leave()
+		# the system's microphone question pauses the app too (team mode): the room stays, as the plugin keeps it
+		if state != "permission" and _wanted and _mic_request.is_empty(): leave()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		_foreground = true
+		recheck_microphone()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST and _wanted:
 		leave()
 

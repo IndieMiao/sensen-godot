@@ -1,16 +1,17 @@
 extends RefCounted
 ## The small pieces of the pizza shift's page (C-439; SEN-C-435 v2 §1–§6), drawn with the UI v3 tokens over SEN-C-441's
-## art: the bench objects that act as buttons (Tool), the ingredient trays (Tray), the dough bowl and the bin (DoughBowl,
-## Bin; SEN-C-481), the order ticket (Ticket), the step dots (Steps), the waiting bubble (Bubble), the heat gauge and bake
-## stamps (Heat), the slices cut and the box's card (SliceGoal, BoxCard; SEN-C-440), the arrow to drag along (DragArrow),
-## a cut's line (Trail) and the offline mark (Offline). None of them shows what the order asks for (SEN-C-480, GEN-008,
+## art: the bench objects that act as buttons (Tool), the ingredient trays (Tray), the dough bowl (DoughBowl; SEN-C-481,
+## its bin gone with SEN-C-694), the order ticket (Ticket), the step dots (Steps), the waiting bubble (Bubble), the heat
+## gauge and bake stamps (Heat), the slices cut and the box's card (SliceGoal, BoxCard; SEN-C-440), the arrow to drag
+## along (DragArrow), a cut's line (Trail) and the offline mark (Offline). None of them shows what the order asks for (SEN-C-480, GEN-008,
 ## T-05): the customer says it. Each is plain Control code; the page lays them out.
 
 const Shop = preload("res://modules/dynamic_farm/pizza_shop.gd")
 const Art = preload("res://scenes/dynamic_farm/pizza_art.gd")
 
 ## A bench object that acts as a button (C-435 §1.3): the object 72 in an 88 hit area, its name in a pill under it.
-## `selected` rings it and lights the pill; `recommended` bobs it with a breathing ring (the next step is ready);
+## `selected` enlarges it and lights the pill; `recommended` bobs it and lights the pill (the next step is ready; SEN-C-694:
+## no ring or glow round it);
 ## `disabled` greys it (a press still emits `refused`, the caller shakes it and says why).
 class Tool extends Control:
 	signal pressed
@@ -70,10 +71,6 @@ class Tool extends Control:
 	func _draw() -> void:
 		var c := Vector2(size.x * 0.5, (size.y - PILL_H) * 0.5 + 2.0)
 		var lift := -4.0 * (0.5 + 0.5 * sin(_bob)) if recommended else 0.0
-		if selected or recommended:
-			var a := 0.5 if selected else 0.2 + 0.25 * (0.5 + 0.5 * sin(_bob))
-			draw_circle(c, 48.0 + 6.0, Color(UiPalette.primary(), a * 0.45))
-			draw_arc(c, 48.0, 0, TAU, 64, Color(UiPalette.primary(), 0.95 if selected else a + 0.3), 4.0, true)
 		if texture != null:
 			var s := SIDE * (1.06 if selected else 1.0) * _press
 			draw_texture_rect(texture, Rect2(c + Vector2(-s * 0.5, -s * 0.5 + lift), Vector2(s, s)), false)
@@ -103,7 +100,7 @@ class Tool extends Control:
 
 ## An ingredient's tray on the bench rail (C-435 §3.1; SEN-C-481, GEN-003 / GEN-009): only the ingredient, no count, tick
 ## or progress. A tap takes the ingredient up (`picked`; the page puts it back on a second tap); the one in hand is lifted
-## out of its well (`picked_now`: it rises over the well with its shadow under it). A drag out of any tray (`dragged`,
+## out of its well (`picked_now`: it rises over the well with its shadow under it; SEN-C-694: no frame round the well). A drag out of any tray (`dragged`,
 ## with the finger) takes it straight to the pizza: a topping laid where it is let go, sauce or cheese spread along the way.
 class Tray extends Control:
 	signal picked
@@ -157,7 +154,6 @@ class Tray extends Control:
 	func held_top() -> float: return held_rect(LIFT_PEAK).position.y
 	func _draw() -> void:
 		var rect := _well_rect()
-		if picked_now: draw_style_box(UiStyleBox.make(Color.TRANSPARENT, 12.0, UiPalette.primary(), 3.0), rect.grow(3.0))
 		var tex := Art.well_of(kind, id)
 		if tex != null: draw_texture_rect(tex, rect, false)
 		if lift <= 0.01: return
@@ -242,34 +238,6 @@ class DoughBowl extends Control:
 				_dragging = true
 				dragged.emit(get_global_transform_with_canvas() * e.position)
 			accept_event()
-
-## The bin at the foot of the bench (SEN-C-481): a pizza gone wrong is dragged into it and the order starts again from a
-## new ball of dough (no Energy). Only shows: the page tells it when the pizza is over it (`hover`: it grows, lit).
-class Bin extends Control:
-	const GLYPH := preload("res://assets/ui/kit_icons/trash.svg")
-	const R := 26.0
-	const HOVER_R := 32.0
-	## A pizza let go this far from its centre falls in.
-	const REACH := 56.0
-	var hover := false: set = set_hover
-	func _init() -> void:
-		name = "Bin"
-		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		custom_minimum_size = Vector2(HOVER_R, HOVER_R) * 2.0
-		size = custom_minimum_size
-	func set_hover(v: bool) -> void:
-		if v == hover: return
-		hover = v
-		queue_redraw()
-	func center() -> Vector2: return position + size * 0.5
-	func _draw() -> void:
-		var c := size * 0.5
-		var r := HOVER_R if hover else R
-		draw_circle(c + Vector2(0, 2), r, Color(0, 0, 0, 0.16))
-		draw_circle(c, r, UiTokens.COLOR_TEXT if hover else UiTokens.COLOR_GLASS_FILL)
-		if hover: draw_arc(c, r, 0.0, TAU, 64, UiPalette.primary(), 3.0, true)
-		var g := 28.0 if hover else 24.0
-		draw_texture_rect(GLYPH, Rect2(c - Vector2(g, g) * 0.5, Vector2(g, g)), false, Color.WHITE)
 
 ## The order ticket at the top right (P-H3): a paper pill with the receipt and the order number, `--` and faded with no
 ## order. A tap opens the customer's words (SEN-C-480), a hold shows them while held (`peek` true / false). SEN-Q-768:
@@ -567,11 +535,12 @@ class SliceGoal extends Control:
 
 ## The box's state card over the lid (C-435 §6, S05; SEN-C-440): the box and `6 slices`. One look whatever the slices
 ## (SEN-C-480, T-05: it does not say whether they are the order's). C-482: no seal, so no `Ready to seal` under it.
+## SEN-C-694: the paper with the warm wood edge, no green.
 class BoxCard extends PanelContainer:
 	func _init(slices_text: String) -> void:
 		name = "BoxCard"
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var b := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiPalette.primary(), 1.5) \
+		var b := UiStyleBox.make(UiTokens.COLOR_SURFACE_PAPER, UiTokens.RADIUS_CELL, Art.WARM_EDGE, 1.5) \
 			.with_margins(12, 8, 18, 8)
 		add_theme_stylebox_override(&"panel", b)
 		var row := HBoxContainer.new()

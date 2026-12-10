@@ -239,6 +239,7 @@ func _run() -> void:
 	_bag_order()
 	_reveal_tiers()
 	_tray_icons()
+	_dish_and_mark_art()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
 	_clear_save_dir()
 	DirAccess.remove_absolute(save_dir)
@@ -784,6 +785,23 @@ func _tray_icons() -> void:
 		var t: Texture2D = copy.item_icon(id)
 		_check(t != null and t != sprout and not seen.has(t), "%s has its own icon in the tray" % id)
 		seen[t] = id
+
+## SEN-C-681: every dish shows its own SEN-C-680 art (icon_item_dish_<recipe>), the bag's `dish_<recipe>@good` the same;
+## the three minigame marks are SEN-C-680's chips, not drawn.
+func _dish_and_mark_art() -> void:
+	var copy: GDScript = load("res://modules/dynamic_farm/kitchen_copy.gd")
+	var glyphs: GDScript = load("res://scenes/dynamic_farm/cook_glyphs.gd")
+	var seen := {}
+	for recipe: String in copy.DISHES:
+		var t: Texture2D = copy.dish_icon(recipe)
+		_check(t != null and t.resource_path == "res://assets/ui/v3/items/icon_item_dish_%s.png" % recipe and not seen.has(t)
+			and copy.item_icon("dish_%s@good" % recipe) == t, "%s shows its own dish art" % recipe)
+		seen[t] = recipe
+	_check(copy.dish_icon("no_such_dish").resource_path.begins_with("res://assets/p0/icons/"), "an unknown recipe falls back to P0's mystery dish")
+	for kind: String in ["order", "heat", "chop"]:
+		var m: Texture2D = glyphs.game_icon(kind)
+		_check(m != null and m.resource_path == "res://assets/ui/v3/color/icon_cook_%s.png" % kind, "the %s mark is SEN-C-680's chip" % kind)
+	_check(glyphs.game_icon("nope") == null, "no mark for an unknown kind")
 
 ## One dish from compose to the bag: cook, the round plays itself, Done, wait, the clock moves past ready, collect,
 ## reveal, stash.

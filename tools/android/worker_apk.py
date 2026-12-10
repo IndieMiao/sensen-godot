@@ -65,11 +65,9 @@ def inspect_zip(apk, unsigned, variant='android'):
         required = {'AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/mapbox_token.txt',
                     'lib/arm64-v8a/libgodot_android.so', 'lib/arm64-v8a/libmapbox-maps.so',
                     'lib/arm64-v8a/libmapbox-common.so'}
-        if variant == 'android':
-            required.add(farm.VOICE_LIBRARY)
-        else:
-            # No party voice in a dynamic farm package (C-272).
-            require(farm.VOICE_LIBRARY not in names, 'voice SDK in a dynamic farm package')
+        # Party voice in every package: the main farm's, and the dynamic farm's voice team since SEN-C-542.
+        required.add(farm.VOICE_LIBRARY)
+        if variant != 'android':
             required.update('assets/' + path for path in farm.RAW_FILES)
             for scene in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'):
                 path = f'assets/scenes/dynamic_farm/{scene}.tscn'
@@ -102,6 +100,9 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     if variant != 'android':
         forbidden = sorted(set(permissions) & set(farm.FARM_FORBIDDEN_PERMISSIONS))
         require(not forbidden, 'permission not used by the dynamic farm: ' + ', '.join(forbidden))
+        # SEN-C-542: the voice team's microphone (asked at the first Mic on), audio routing and Bluetooth headsets.
+        missing = sorted(set(farm.FARM_VOICE_PERMISSIONS) - set(permissions))
+        require(not missing, 'voice permission missing from a dynamic farm package: ' + ', '.join(missing))
     if signer is not None:
         require(re.fullmatch(r'[0-9a-fA-F]{64}', signer), 'expected approved signer SHA-256')
         certs = checked_output([build_tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk])

@@ -1,7 +1,7 @@
 class_name SfxLoop
 extends Node
 ## SEN-C-692 (SEN-C-690 D-1873 §1.3): a looping sound (the gas flame, the sizzle, the reel, the wood oven) as a node of
-## the scene it belongs to, on the SFX bus at Sfx.BASE_DB. Its level (0–1 of the sound's own loudness) eases there:
+## the scene it belongs to, on the SFX bus at the sound's volume_db in Sfx's table. Its level (0–1 of the sound's own loudness) eases there:
 ## up from silence in FADE_IN_MS, down in FADE_OUT_MS, or over `ease_ms` given with the level (the flame following the
 ## heat key). At 0 it stops playing. Going to the background (or losing focus) stops it at once and it comes back as
 ## it was on the way back; leaving the scene frees it with the scene.
@@ -10,6 +10,8 @@ const FADE_IN_MS := 80.0
 const FADE_OUT_MS := 150.0
 
 var sound := ""
+## Its level in full (dB): the table's volume_db.
+var volume_db := -6.0
 ## The level it eases to (0–1).
 var level := 0.0
 var _now := 0.0
@@ -17,13 +19,14 @@ var _rate := 0.0     # level a millisecond toward `level`
 var _away := false
 var _voice: AudioStreamPlayer
 
-## A loop of `sound` (play_sfx.json; or `stream` when given) under `host`, silent until set_level().
-static func make(host: Node, sound_: String, stream: AudioStream = null) -> SfxLoop:
+## A loop of `sound` (Sfx's table: its file and level) under `host`, silent until set_level().
+static func make(host: Node, sound_: String) -> SfxLoop:
 	var loop := SfxLoop.new()
 	loop.sound = sound_
 	loop.name = "Loop_" + sound_
+	loop.volume_db = float(Sfx.row_of(StringName(sound_)).get("volume_db", loop.volume_db))
 	loop._voice = SfxBus.player("Voice")
-	loop._voice.stream = stream if stream != null else Sfx.stream(sound_)
+	loop._voice.stream = Sfx.stream(StringName(sound_))
 	loop.add_child(loop._voice)
 	host.add_child(loop)
 	return loop
@@ -57,7 +60,7 @@ func step(dt: float) -> void:
 	if _now <= 0.0:
 		if _voice.playing: _voice.stop()
 		return
-	_voice.volume_db = Sfx.BASE_DB + linear_to_db(_now)
+	_voice.volume_db = volume_db + linear_to_db(_now)
 	if not _voice.playing: _voice.play()
 
 func _notification(what: int) -> void:

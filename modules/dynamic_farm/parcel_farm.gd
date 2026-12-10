@@ -95,6 +95,9 @@ const MAX_SLOTS := 8
 ## C-237 (server requests.ts HABITS, DISH_TIER_PREFIX): what a template's `habit` may ask; a dish-tier request's item prefix.
 const HABITS := ["fishing", "cooking"]
 const DISH_TIER_PREFIX := "@dish_tier_"
+## C-696 (server requests.ts MAX_KINDS, COMBO_ITEM): most kinds in a combo order; the item a combo order records.
+const MAX_KINDS := 8
+const COMBO_ITEM := "@combo"
 ## Commands priced by `energy.costs` (sowing is priced on the crop; feeding is P0's feed-an-animal 1, C-154).
 const PRICED := ["clear_obstacle", "till", "gather", "draw_water", "feed"]
 ## Most animals in one livestock building, most drops on its ground, largest building / drop id in a command (server).
@@ -315,6 +318,33 @@ static func _parse_requests(raw: Variant, parsed: Dictionary) -> Dictionary:
 					or not whole_in(h.get("recent_seconds"), 3600, 30 * 86400):
 				return {}
 			out.templates[id].habit = {"of": h.of, "min": int(h.min), "recent_seconds": int(h.recent_seconds)}
+		if t.has("group") and "@" + str(t.group) == COMBO_ITEM: return {}
+	# C-696: the combo order's rules (server parseCombo); out of bounds, the rules are refused.
+	if raw.has("combo"):
+		var combo := _parse_combo(raw.combo, out.templates)
+		if combo.is_empty(): return {}
+		out.combo = combo
+	return out
+
+## C-696 `requests.combo` with the server's bounds (requests.ts parseCombo): its template an id no template has, min_level
+## 1–999, chance_percent 0–100, daily_max 1–100, min_kinds 2–8, max_kinds from it to 8, bonus 0–10000, `qty` by template
+## [low, high] 1–999 low to high; {} when out of them.
+static func _parse_combo(raw: Variant, templates: Dictionary) -> Dictionary:
+	if not raw is Dictionary or not _is_id(raw.get("template")) or templates.has(raw.template) or not whole_in(raw.get("min_level"), 1, 999) \
+			or not whole_in(raw.get("chance_percent"), 0, 100) or not whole_in(raw.get("daily_max"), 1, 100) \
+			or not whole_in(raw.get("min_kinds"), 2, MAX_KINDS) or not whole_in(raw.get("bonus"), 0, 10000) \
+			or not whole_in(raw.get("max_kinds"), int(raw.min_kinds), MAX_KINDS):
+		return {}
+	var out := {"template": raw.template, "qty": {}}
+	for field in ["min_level", "chance_percent", "daily_max", "min_kinds", "max_kinds", "bonus"]: out[field] = int(raw[field])
+	if raw.has("qty"):
+		if not raw.qty is Dictionary: return {}
+		for id in raw.qty:
+			var r = raw.qty[id]
+			if not templates.has(id) or not r is Array or r.size() != 2 or not whole_in(r[0], 1, 999) \
+					or not whole_in(r[1], int(r[0]) if _number(r[0]) else 1, 999):
+				return {}
+			out.qty[id] = [int(r[0]), int(r[1])]
 	return out
 
 ## Tiers with the server's bounds (requests.ts parseTiers): from Lv1, levels rising, counts 1–999 low to high, bonus
@@ -648,6 +678,10 @@ static func _board(raw: Variant) -> Dictionary:
 		out.day = raw.day
 		if whole_in(raw.get("done_today"), 0, 10000): out.done_today = int(raw.done_today)
 		if whole_in(raw.get("bonus_today"), 0, 1000000): out.bonus_today = int(raw.bonus_today)
+	# C-696: the day's combo count, only once one was drawn (server boardOf).
+	if _is_day(raw.get("combo_day")) and whole_in(raw.get("combo_today"), 1, 10000):
+		out.combo_day = raw.combo_day
+		out.combo_today = int(raw.combo_today)
 	return out
 
 ## One request with whole numbers, or {} when malformed (server requests.ts isRequest).
@@ -656,8 +690,23 @@ static func _request(r: Variant) -> Dictionary:
 			or not whole_in(r.get("qty"), 1, 999) or not whole_in(r.get("bonus"), 0, 10000) or not _number(r.get("drawn_at")) \
 			or not r.get("status") in ["open", "accepted"]:
 		return {}
-	return {"id": int(r.id), "template": r.template, "item": r.item, "qty": int(r.qty), "bonus": int(r.bonus),
+	var out := {"id": int(r.id), "template": r.template, "item": r.item, "qty": int(r.qty), "bonus": int(r.bonus),
 		"drawn_at": int(r.drawn_at), "status": r.status}
+	# C-696: a combo order's kinds, 2–8 of {template, item, qty} (server isPart); malformed, the request is.
+	if r.has("parts"):
+		if not r.parts is Array or r.parts.size() < 2 or r.parts.size() > MAX_KINDS: return {}
+		var parts := []
+		for p in r.parts:
+			if not p is Dictionary or not _is_id(p.get("template")) or not _is_request_item(p.get("item")) or not whole_in(p.get("qty"), 1, 999):
+				return {}
+			parts.append({"template": p.template, "item": p.item, "qty": int(p.qty)})
+		out.parts = parts
+	return out
+
+## What a request asks for (server partsOf): a combo order's kinds, a plain request its one, as [{template, item, qty}].
+static func parts_of(r: Dictionary) -> Array:
+	if r.has("parts"): return r.parts
+	return [{"template": r.template, "item": r.item, "qty": int(r.qty)}]
 
 ## A drop entry (C-154) with whole numbers, or {} when malformed (server farm.ts isDrop).
 static func _drop(d: Variant) -> Dictionary:
@@ -996,17 +1045,64 @@ static func _draw(rule_set: Dictionary, state: Dictionary, slot: int, at: int) -
 	var b: Dictionary = state.board
 	var open := eligible_templates(rule_set, state, at)
 	if open.is_empty(): return null
+	# The templates the slots ask for (this one's expiring request too); every kind of a combo order (C-696).
 	var taken := {}
 	for sl: Dictionary in b.slots:
-		if sl.req != null: taken[sl.req.template] = true
+		if sl.req != null:
+			for p: Dictionary in parts_of(sl.req): taken[p.template] = true
+	var seed := "%d:%d:%d:%d" % [int(state.welcomed_at), slot, at, int(b.seq) + 1]
+	var combo = _draw_combo(rule_set, state, slot, at, open, taken, seed)
+	if combo != null: return combo
 	var pool := open.filter(func(id): return not taken.has(id))
 	if pool.is_empty(): pool = open
-	var seed := "%d:%d:%d:%d" % [int(state.welcomed_at), slot, at, int(b.seq) + 1]
 	var template: String = pool[hash32(seed + ":t") % pool.size()]
 	var tier := tier_for(rule_set, farm_level(state), template)
 	var qty := int(tier.qty[0]) + hash32(seed + ":q") % (int(tier.qty[1]) - int(tier.qty[0]) + 1)
 	b.seq = int(b.seq) + 1
 	return {"id": int(b.seq), "template": template, "item": template_item(q.templates[template]), "qty": qty, "bonus": int(tier.bonus),
+		"drawn_at": at, "status": "open"}
+
+## C-696 (server requests.ts drawCombo): the combo order slot `slot` draws at `at`, or null (a plain request then). From
+## `combo.min_level`, with `min_kinds` templates open, no combo on another slot and fewer than `daily_max` drawn in `at`'s
+## player day, when hash32(…:c) % 100 < `chance_percent`: k kinds (hash32(…:k), min_kinds to min(open, max_kinds)), the
+## templates ranked by hash32(…:p:<template>) (ties in the rules' order), those no other slot asks for first, the first k
+## listed in the rules' order; each count from `combo.qty`, else the template's tier now (hash32(…:q:<template>)).
+static func _draw_combo(rule_set: Dictionary, state: Dictionary, slot: int, at: int, open: Array, taken: Dictionary, seed: String) -> Variant:
+	var q: Dictionary = rule_set.requests
+	var c: Dictionary = q.get("combo", {})
+	var b: Dictionary = state.board
+	if c.is_empty() or farm_level(state) < int(c.min_level): return null
+	var most := mini(open.size(), int(c.max_kinds))
+	if most < int(c.min_kinds): return null
+	for i in b.slots.size():
+		if i != slot and b.slots[i].req != null and b.slots[i].req.has("parts"): return null
+	var day := day_key(rule_set, at)
+	var drawn := int(b.get("combo_today", 0)) if b.get("combo_day") == day else 0
+	if drawn >= int(c.daily_max) or hash32(seed + ":c") % 100 >= int(c.chance_percent): return null
+	var k := int(c.min_kinds) + hash32(seed + ":k") % (most - int(c.min_kinds) + 1)
+	var rank := {}
+	for id: String in open: rank[id] = hash32(seed + ":p:" + id)
+	var by_rank := func(x: String, y: String) -> bool:
+		if int(rank[x]) != int(rank[y]): return int(rank[x]) < int(rank[y])
+		return open.find(x) < open.find(y)
+	var fresh := open.filter(func(id): return not taken.has(id))
+	var held := open.filter(func(id): return taken.has(id))
+	fresh.sort_custom(by_rank)
+	held.sort_custom(by_rank)
+	var chosen := {}
+	for id in (fresh + held).slice(0, k): chosen[id] = true
+	var parts := []
+	var total := 0
+	for id: String in open:
+		if not chosen.has(id): continue
+		var r: Array = c.qty.get(id, tier_for(rule_set, farm_level(state), id).qty)
+		var n := int(r[0]) + hash32(seed + ":q:" + id) % (int(r[1]) - int(r[0]) + 1)
+		parts.append({"template": id, "item": template_item(q.templates[id]), "qty": n})
+		total += n
+	b.seq = int(b.seq) + 1
+	b.combo_day = day
+	b.combo_today = drawn + 1
+	return {"id": int(b.seq), "template": c.template, "item": COMBO_ITEM, "qty": total, "parts": parts, "bonus": int(c.bonus),
 		"drawn_at": at, "status": "open"}
 
 ## Brings `state.board` up to `now` in place (server requests.ts settleBoard): slots added from the first entry, a due
@@ -1072,9 +1168,15 @@ static func _request_command(rule_set: Dictionary, next: Dictionary, command: Di
 			var done := board_today(rule_set, next, now)
 			if int(done.done) >= int(q.daily_max):
 				return {"code": "DAILY_LIMIT", "detail": {"max": int(q.daily_max), "resets_at": next_rollover(rule_set, now)}}
-			var take := pick_for(rule_set, next.bag, str(r.item), int(r.qty))
-			if take.is_empty():
-				return {"code": "NOT_ENOUGH", "detail": {"item": r.item, "have": have_for(rule_set, next.bag, str(r.item)), "need": int(r.qty)}}
+			# C-696: every kind at once (a combo order is delivered whole); the first kind short is refused.
+			var left: Dictionary = next.bag.duplicate()
+			var take := []
+			for p: Dictionary in parts_of(r):
+				var t := pick_for(rule_set, left, str(p.item), int(p.qty))
+				if t.is_empty():
+					return {"code": "NOT_ENOUGH", "detail": {"item": p.item, "have": have_for(rule_set, left, str(p.item)), "need": int(p.qty)}}
+				for pair: Array in t: left[pair[0]] = int(left[pair[0]]) - int(pair[1])
+				take.append_array(t)
 			var bonus := maxi(0, mini(int(r.bonus), int(q.daily_bonus_max) - int(done.bonus)))
 			var coins := bonus
 			for pair: Array in take: coins += floor_price(rule_set, pair[0]) * int(pair[1])

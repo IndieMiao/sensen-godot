@@ -58,6 +58,8 @@ const SOUND := "Sound"   # C-689: PM's wording by SEN-C-45 (C-689#7); `Music` wh
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
+## SEN-C-542 (D-1453 2F): a voice team invitation's card shows under these pages' header (y 88) while they are up.
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 ## The question before Sign out, as the map's account chip asked it until C-293 (C-110).
 const SIGN_OUT_ASK := "Sign out on this phone?"
 ## C-242: the dynamic farm's own Privacy Policy (docs/legal/dynamic-farm-privacy.md), not the Gensen app's (P0Legal). Legal's
@@ -123,6 +125,8 @@ func _ready() -> void:
 		friends.changed.connect(_friends_changed)
 		toast()   # the friends' lines show over these pages
 		friends.refresh()
+		var team := VoiceTeam.service()
+		if team != null: team.push_host(self, func() -> float: return P0SettingsPage.header_bottom(_safe_top()))
 	open_profile()
 	if fade:
 		modulate.a = 0.0
@@ -131,6 +135,8 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if friends != null and is_instance_valid(_toast): friends.pop_sink(_toast)
+	var team := VoiceTeam.service() if friends != null else null
+	if team != null: team.pop_host(self)
 	if not _locale.is_empty(): TranslationServer.set_locale(_locale)
 	_locale = ""
 

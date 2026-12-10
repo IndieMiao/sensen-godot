@@ -140,7 +140,7 @@ func fly_in(icon: Texture2D, from: Vector2, delay := 0.0, plop := true) -> void:
 ## C-692: the moment's sound (cook_minigame_fx.json `sfx`, SEN-C-690 §2.5), played on the SFX bus; `pitch` > 0 instead
 ## of the sound's jitter.
 func sfx(key: String, pitch := 0.0) -> void:
-	Sfx.play(self, Glyphs.sound(key), pitch)
+	Sfx.play(Glyphs.sound(key), pitch)
 
 ## A short buzz on phones (SEN-C-222's haptics).
 func buzz(ms: int) -> void:
