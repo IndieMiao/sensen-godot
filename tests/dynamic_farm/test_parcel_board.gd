@@ -74,6 +74,11 @@ func _rules() -> void:
 		"tiers": band.call([2, 3], [3, 5], 10)} and q.templates.home_cooking == {"dish_tier": 1,
 		"habit": {"of": "cooking", "min": 5, "recent_seconds": 72 * 3600}, "tiers": band.call([1, 2], [2, 3], 20)},
 		"rules: the fish and dish requests (%s, %s)" % [q.templates.fresh_catch, q.templates.home_cooking])
+	# C-696 (owner SEN-Q-1096 / Q-281 / Q-1104 / Q-1107): from Lv4, 20% of new requests, one a day, 2–8 kinds, +40; Q-281's
+	# six the lower half of their Lv4 band, fish and dishes their template's Lv4 tier.
+	_check(q.combo == {"template": "combo_order", "min_level": 4, "chance_percent": 20, "daily_max": 1, "min_kinds": 2, "max_kinds": 8,
+		"bonus": 40, "qty": {"fresh_greens": [5, 6], "timber_run": [6, 8], "stone_order": [6, 8], "egg_basket": [3, 4], "fresh_milk": [2, 2],
+		"wool_bundle": [2, 2]}}, "rules: the combo order (%s)" % [q.combo])
 	var rules := ParcelFarm.rules()
 	_check(["crop_carrot", "wood", "stone", "egg", "milk", "wool"].map(func(i): return ParcelFarm.floor_price(rules, i)) == [12, 2, 2, 20, 45, 30],
 		"prices 12 / 2 / 2 / 20 / 45 / 30, Jasmine's own")
@@ -103,6 +108,16 @@ func _rules() -> void:
 	_check(bad.call(func(r): r.templates["x"] = {"group": "common_fish", "habit": {"of": "hunting", "min": 5, "recent_seconds": 3600}}),
 		"rules: an unknown habit refused")
 	_check(not bad.call(func(r): r.templates["x"] = {"group": "vegetable"}), "rules: any vegetable is a group too")
+	# C-696: the combo order's bounds, as the server's parseCombo.
+	_check(not bad.call(func(r): r.erase("combo")), "rules: no combo orders is fine")
+	_check(bad.call(func(r): r.combo.template = "fresh_greens"), "rules: a combo named as a template refused")
+	_check(bad.call(func(r): r.combo.min_kinds = 1), "rules: a combo of one kind refused")
+	_check(bad.call(func(r): r.combo.max_kinds = 9), "rules: a combo of more than 8 kinds refused")
+	_check(bad.call(func(r): r.combo.merge({"min_kinds": 5, "max_kinds": 4}, true)), "rules: combo kinds upside down refused")
+	_check(bad.call(func(r): r.combo.chance_percent = 101), "rules: a combo chance over 100% refused")
+	_check(bad.call(func(r): r.combo.daily_max = 0), "rules: no combos a day refused (leave combo out instead)")
+	_check(bad.call(func(r): r.combo.qty = {"nothing": [1, 2]}), "rules: combo counts for an unknown template refused")
+	_check(bad.call(func(r): r.combo.qty.fresh_greens = [3, 2]), "rules: combo counts upside down refused")
 	var no_kitchen: Dictionary = raw.duplicate(true)
 	no_kitchen.erase("kitchen")
 	_check(ParcelFarm.parse_rules(no_kitchen).is_empty(), "rules: fish and dish requests need the kitchen's groups and tiers")
@@ -110,6 +125,7 @@ func _rules() -> void:
 	var milk: Dictionary = raw.duplicate(true)
 	milk.economy.sell_prices["milk"] = 45
 	milk.requests.templates = {"fresh_milk": {"item": "milk"}}
+	milk.requests.erase("combo")   # its counts name the templates replaced here (C-696)
 	var milk_rules := ParcelFarm.parse_rules(milk)
 	_check(ParcelFarm.tier_for(milk_rules, 3, "fresh_milk") == {"level": 1, "qty": [1, 2], "bonus": 20}
 		and ParcelFarm.tier_for(milk_rules, 4, "fresh_milk") == {"level": 4, "qty": [2, 3], "bonus": 20}, "rules: milk 1–2 / 2–3 for +20 by its item")
