@@ -86,6 +86,7 @@ var _pill_below: Array = []
 var _pill_foot := -1.0   # anchor_pill_foot: the pill's bottom edge this far over the layer's foot; -1: from the top
 var _pill_clear: Array = []   # keep_clear_of(): weak refs to the controls the pill moves under only where it meets them
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
+var _top_y := -1.0      # anchor_below (SEN-C-684): the toast's top edge, layer-local; -1 when not set
 var _width := WIDTH
 var _fit := false   # anchor_above(…, fit): wider than _width when the sentence needs it on one line
 
@@ -209,6 +210,7 @@ func anchor_above(c: Control, width := WIDTH, fit := false) -> void:
 	_pill = false
 	_anchor = weakref(c) if c != null else null
 	_bottom_y = -1.0
+	_top_y = -1.0
 	_width = width
 	_fit = fit
 	_place()
@@ -218,6 +220,19 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 	_pill = false
 	_anchor = null
 	_bottom_y = y
+	_top_y = -1.0
+	_width = width
+	_fit = false
+	_place()
+
+## SEN-C-684 (SEN-C-682 D-1848 §1): sit with the top edge at layer-local `y`, `width` wide, growing down — under the foot
+## of a modal panel with no decision area, clear of its keys and cells. Kept on the layer: where the foot leaves no room,
+## the card rises just enough to show whole (SPACE_S4 over the layer's bottom).
+func anchor_below(y: float, width := WIDTH) -> void:
+	_pill = false
+	_anchor = null
+	_bottom_y = -1.0
+	_top_y = y
 	_width = width
 	_fit = false
 	_place()
@@ -232,6 +247,7 @@ func anchor_pill(top: float, below: Array = []) -> void:
 	_pill_below = below.filter(func(c): return c is Control).map(func(c): return weakref(c))
 	_anchor = null
 	_bottom_y = -1.0
+	_top_y = -1.0
 	if _panel != null and _panel.visible: _render_look()
 	_place()
 
@@ -242,6 +258,7 @@ func anchor_pill_foot(foot: float) -> void:
 	_pill_below = []
 	_anchor = null
 	_bottom_y = -1.0
+	_top_y = -1.0
 	if _panel != null and _panel.visible: _render_look()
 	_place()
 
@@ -452,6 +469,7 @@ func _place() -> void:
 	var h := _panel.get_combined_minimum_size().y
 	_panel.size = Vector2(w, h)
 	var bottom := _bottom_y if _bottom_y >= 0.0 else anchor_top() - UiTokens.SPACE_OVERLAY_BODY
+	if _top_y >= 0.0: bottom = minf(_top_y + h, size.y - UiTokens.SPACE_S4)
 	_panel.position = Vector2(UiTokens.SPACE_PAGE, bottom - h)
 
 ## A card's width with `label`'s sentence on one line (the R1 padding, the disc and its gap, the text).

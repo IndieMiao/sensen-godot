@@ -1,4 +1,4 @@
-extends UiDrawer
+extends "res://scenes/dynamic_farm/shop_panel.gd"
 ## Jasmine's counter on the dynamic farm map (C-59): the main farm's counter drawer (P0CounterDrawer, an outpost's
 ## Sell here half) rebuilt from the same kit pieces for the parcel's own save. The main counter is not touched: it
 ## reads the P0 view, this one the parcel farm (C-58). Top to bottom: UiKeeperBar (market tint) · `Coins` ·
@@ -23,11 +23,17 @@ extends UiDrawer
 ## then its row goes; baits step up to what the coins and the day's limit cover. Below the item's farm level the key is the
 ## grey `Farm Lv4 needed`, a used-up day `Sold out today` (C-261: a tap on either only shakes it, as a crop's level key; the
 ## coins flash only on `Need N more coins`); the effect line `Longer bite window` for a rod (C-232#28),
-## P0's `Faster bites` / `More Rare fish` for a bait. More than SHELF_ROWS rows scroll in a shelf 3½ rows high (C-238); the drawer grows by what the shelf shows.
+## P0's `Faster bites` / `More Rare fish` for a bait. More than SHELF_ROWS rows scroll in a shelf 3½ rows high (C-238).
 ## C-238 (0.4.7 run-through, C-231's V-778 / V-805): 2½ rows hid four of the six seeds and did not read as a list that
 ## scrolls, so the shelf now stands three rows open and shows 3½ past that (LOCK-15: no more than four rows; the half row
-## says it scrolls). The drawer still stops at the 2½-row height (MAX_GROW_ROWS): the bag grid (it scrolls) gives the
-## extra row, so the drawer's top stays where C-232 left it.
+## says it scrolls).
+## SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079; LOCK-15 / LOCK-16 reconsidered, dynamic farm only): no longer a
+## bottom drawer but the 336-wide modal panel (shop_panel.gd) — `hero_market`, the name tag `Jasmine's Market` (the keeper
+## bar's title before) and ✕ (its Close), over the counter's scrim (0.18). Top to bottom: the keeper bar (portrait,
+## `Market · Jasmine`, the bubble, the market tint) · `Coins` (it stays: the room's coins pill is under the scrim) · the
+## shelf · divider · `Bag` · the grid, scrolling in the panel (a row and a half at least, on a short screen) · the picked
+## stack's card at the foot, the fixed decision area. On a screen under 700 high the shelf shows 2½ rows past three. The
+## top stays where the panel opened; the card coming and going moves the foot. Rows, words, keys and states unchanged.
 
 signal sell_requested(item_id: String, count: int)
 signal buy_requested(item_id: String, count: int)
@@ -35,17 +41,14 @@ signal buy_requested(item_id: String, count: int)
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
-## 560 for the bag half as before (C-59), plus one shelf row (58) and its gap.
-const HEIGHT := 626.0
 const ROW_H := 58.0
 ## C-232: up to this many shelf rows stand open; more scroll in a shelf ROWS_SHOWN rows high (the half row says it scrolls).
 const SHELF_ROWS := 3
 const ROWS_SHOWN := 3.5
-## C-238: the drawer grows by at most this many rows over HEIGHT (its top as at C-232's 2½ rows); the bag grid gives the rest.
-const MAX_GROW_ROWS := 1.5
+## SEN-C-684 (SEN-C-682 §1): on a screen less than SHORT_SCREEN high, ROWS_SHORT rows past SHELF_ROWS (C-232's height).
+const ROWS_SHORT := 2.5
+const SHORT_SCREEN := 700.0
 const _MAX_STEP := 99
-const _GAP := 8.0
-const _SMALL := 4.0
 const _COLUMNS := 5
 
 var farm := {}
@@ -72,17 +75,19 @@ var _rolling := false
 var _fold: Control
 
 ## npc: {name, role, title, look}; prices: item id → coins each (sold here); buy_prices_: item id → coins each (bought).
+## SEN-C-684: the npc's title is the panel's name tag.
 func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Texture2D, buy_prices_ := {}) -> void:
-	super(HEIGHT)
+	super(str(npc.get("title", "")), UiArt.hero("market"))
+	name = "Counter"
+	scrim.color = UiKit.alpha(UiTokens.COLOR_SCRIM, UiTokens.OPACITY_SCRIM_COUNTER)
 	prices = prices_
 	buy_prices = buy_prices_
 	keeper_bar = UiKeeperBar.new(UiKeeperBar.Role.MARKET)
+	keeper_bar.in_panel = true
 	keeper_bar.portrait = portrait
 	keeper_bar.title = str(npc.get("title", ""))
 	keeper_bar.keeper = "%s · %s" % [str(npc.get("role", "")), str(npc.get("name", ""))]
-	keeper_bar.close_pressed.connect(func(): close_requested.emit())
 	body.add_child(keeper_bar)
-	_gap(_GAP)
 	coins = UiFactRow.new("Coins", "0")
 	coins.icon = UiArt.COIN
 	body.add_child(coins)
@@ -98,20 +103,30 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 	for id in buy_prices:
 		var row := UiShopRow.new()
 		row.name = "Buy_%s" % id
+		row.custom_minimum_size.x = 0.0   # the panel's 312, not the drawer's 336
 		row.bought.connect(func(item: String, qty: int): buy_requested.emit(item, qty))
 		row.quantity_changed.connect(func(item: String, qty: int):
 			_qty[item] = qty
 			_show_row(item))
 		shelf.add_child(row)
 		_rows[id] = row
-	_gap(_GAP)
 	var line := ColorRect.new()
 	line.color = UiTokens.COLOR_BORDER
 	line.custom_minimum_size.y = 1.0
 	body.add_child(line)
-	_gap(_SMALL + 1.0)
 	body.add_child(UiKit.label("Bag", UiTokens.STYLE_C14_XB))
-	_gap(_SMALL)
+	_empty = UiKit.label("Nothing to sell", UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY)
+	body.add_child(_empty)
+	grid = UiInventoryGrid.new()
+	grid.name = "Grid"
+	# SEN-C-684: the grid as tall as its rows; the panel scrolls it (UiModalPanel.scrolling), giving way on a short screen.
+	grid.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.sell_mode = true
+	grid.can_sell = func(_it: Dictionary) -> bool: return true
+	grid.on_select = func(it: Dictionary): select(str(it.id))
+	grid.selection_cleared.connect(func(): if _fold == null: sheet.close())
+	scrolling(grid)
 	sheet = UiInfoSheet.new()
 	sheet.rules = func(id: String, _c: StringName, _o: Dictionary) -> Dictionary: return spec(id)
 	sheet.action_requested.connect(func(a: StringName, id: String, p: Dictionary):
@@ -119,19 +134,16 @@ func _init(farm_: Dictionary, prices_: Dictionary, npc: Dictionary, portrait: Te
 		sell_requested.emit(id, int(p.get("count", 1))))
 	sheet.visible = false
 	body.add_child(sheet)
-	_gap(_SMALL)
-	_empty = UiKit.label("Nothing to sell", UiTokens.STYLE_C12_B, UiTokens.COLOR_SECONDARY)
-	body.add_child(_empty)
-	grid = UiInventoryGrid.new()
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	grid.sell_mode = true
-	grid.can_sell = func(_it: Dictionary) -> bool: return true
-	grid.on_select = func(it: Dictionary): select(str(it.id))
-	grid.selection_cleared.connect(func(): if _fold == null: sheet.close())
-	body.add_child(grid)
+	resized.connect(_fit_shelf)
 	refresh(farm_)
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_ENTER_TREE and shelf_scroll != null: _fit_shelf()
+
 func action_area() -> Control: return sheet if sheet != null and sheet.is_visible_in_tree() else null
+
+## M-06 on opening: the grid's cells.
+func entering() -> Array: return grid.cells()
 
 ## What Jasmine buys from the bag, in the rules' price order.
 func sellable() -> Array:
@@ -217,7 +229,7 @@ func _fade_icon(cell: UiItemCell) -> void:
 	ghost.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	ghost.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	var at := cell._icon.get_global_rect()
-	ghost.top_level = true   # the drawer is a container: a plain child would be stretched over it
+	ghost.top_level = true   # drawn where the cell is, whatever holds it
 	add_child(ghost)
 	ghost.global_position = at.position
 	ghost.size = at.size
@@ -249,17 +261,16 @@ func _key_point(action: StringName) -> Vector2:
 func celebrate_sale(before: int, after: int) -> void:
 	var gain := after - before
 	var at := sell_point if sell_point != Vector2.INF else coins.get_global_rect().get_center()
-	var host := get_parent() as Control
-	if gain > 0 and host != null and is_inside_tree():
+	if gain > 0 and is_inside_tree():
 		var f := UiGainFloat.new("+%d" % gain, UiGainFloat.Tone.COINS, UiArt.COIN)
 		f.name = "SaleFloat"
 		f.theme = UiKit.theme()
-		host.add_child(f)
-		f.play(at - host.global_position - Vector2(0, UiTokens.SPACE_S5))
+		add_child(f)   # over the panel (the panel is the screen's size)
+		f.play(at - global_position - Vector2(0, UiTokens.SPACE_S5))
 	_rolling = true
 	coins.value = str(after)
 	coins_label().text = str(before)   # the row's value is the new sum; its number counts up to it as the coins land
-	fly_coins(gain, at, coins_icon(), func():
+	UiDrawer.coins_fly(self, gain, at, coins_icon(), func():
 		_rolling = false
 		UiMotion.roll(coins_label(), float(before), float(int(farm.get("coins", after))), "%d", coins_icon()))
 
@@ -307,13 +318,19 @@ func on_shelf(id: String) -> bool:
 func shelf_ids() -> Array:
 	return _rows.keys().filter(func(id): return (_rows[id] as Control).visible)
 
-## The shelf as tall as its rows, ROWS_SHOWN at most (scrolling past them); the drawer grows by what it shows over one
-## row, MAX_GROW_ROWS at most (C-238).
+## The shelf as tall as its rows, shelf_rows() of them (scrolling past them).
 func _fit_shelf() -> void:
-	var n := shelf_ids().size()
-	var shown := minf(float(n), ROWS_SHOWN) if n > SHELF_ROWS else float(n)
-	shelf_scroll.custom_minimum_size.y = shown * ROW_H
-	set_height(HEIGHT + clampf(shown - 1.0, 0.0, MAX_GROW_ROWS) * ROW_H)
+	shelf_scroll.custom_minimum_size.y = shelf_rows(shelf_ids().size()) * ROW_H
+
+## How many of `n` shelf rows show: up to SHELF_ROWS all of them, past that ROWS_SHOWN (C-238), ROWS_SHORT on a screen
+## under SHORT_SCREEN high (SEN-C-684).
+func shelf_rows(n: int) -> float:
+	if n <= SHELF_ROWS: return float(n)
+	return minf(float(n), ROWS_SHORT if short_screen() else ROWS_SHOWN)
+
+## SEN-C-684: the screen is under SHORT_SCREEN high (a 360 × 640 phone); off the tree, not.
+func short_screen() -> bool:
+	return is_inside_tree() and get_viewport_rect().size.y < SHORT_SCREEN
 
 ## A shelf row, as P0's counter_buy (F-07) in the copy PM finalised on C-149#10 (C-45 / Q-61): the name, `Bag ×N` under
 ## it, the price for the chosen count (`9 coins`, `18 coins`), then stepper + Buy, or the grey `Need N more coins`.
@@ -382,9 +399,3 @@ func level_needed(id: String) -> int:
 func refuse(key: Control, coins_short := true) -> void:
 	UiMotion.shake(key)
 	if coins_short: UiMotion.flash(coins_label(), UiTokens.COLOR_ACTION_DANGER)
-
-func _gap(h: float) -> void:
-	var c := Control.new()
-	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	c.custom_minimum_size.y = h
-	body.add_child(c)
