@@ -10,10 +10,10 @@ import com.google.gson.JsonParser
 import com.mapbox.bindgen.Value
 import com.mapbox.geojson.Feature
 import com.mapbox.geojson.Point
-import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.LayerPosition
 import com.mapbox.maps.MapView
 import com.mapbox.maps.MapboxExperimental
+import com.mapbox.maps.ScreenCoordinate
 import com.mapbox.maps.Style
 import java.io.File
 import java.util.concurrent.Executors
@@ -148,10 +148,14 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         if (SystemClock.uptimeMillis() - manifestAt > CityPayload.MANIFEST_REFRESH_MS) loadManifest()
         val camera = map.cameraState
         if (camera.zoom < minZoom) return
-        val bounds = map.coordinateBoundsForCamera(CameraOptions.Builder().center(camera.center).zoom(camera.zoom)
-            .bearing(camera.bearing).pitch(camera.pitch).padding(camera.padding).build())
+        // The ground under the screen's corners (over the horizon Mapbox clamps it to the farthest it draws).
+        val w = view.width.toDouble(); val h = view.height.toDouble()
+        val ground = listOf(0.0 to 0.0, w to 0.0, w to h, 0.0 to h).map { (x, y) ->
+            map.coordinateForPixel(ScreenCoordinate(x, y)).let { it.longitude() to it.latitude() }
+        }
         val center = camera.center.longitude() to camera.center.latitude()
-        val keys = CityPayload.window(m, bounds.west(), bounds.south(), bounds.east(), bounds.north(), center)
+        val keys = CityPayload.window(m, ground, center, camera.zoom)
+        if (keys.toSet() != wanted) log("window ${keys.size} chunks at z${"%.2f".format(camera.zoom)} pitch ${"%.1f".format(camera.pitch)}")
         wanted.clear(); wanted.addAll(keys)
         val style = map.style ?: return
         val store = cache ?: return

@@ -31,6 +31,13 @@ internal object CityPayload {
     /** Chunks around the screen's edge loaded ahead (C-712 §3.1: one ring), and the most one view asks for. */
     const val WINDOW_MARGIN = 1
     const val MAX_WINDOW = 80
+    /**
+     * V-2621: how far from the screen's centre chunks load, in metres at [WINDOW_REACH_ZOOM] (half as far each level in):
+     * just past the far edge of a 60° view at 17.5 (C-712 §3.1: 689 m). A map pushed up to 70° sees to the horizon; past
+     * this the chunks are a few pixels each and the grey buildings stand in, as for any chunk not loaded.
+     */
+    const val WINDOW_REACH_M = 750.0
+    const val WINDOW_REACH_ZOOM = 17.5
     /** The most chunk models kept registered with the style; the farthest from the screen go first. */
     const val MAX_REGISTERED = 120
     const val MAX_MANIFEST_BYTES = 4 * 1024 * 1024
@@ -126,23 +133,43 @@ internal object CityPayload {
         val (i, j) = key.split('_').map { it.toInt() }
         return toLonLat(m, (i + 0.5) * m.chunkM, (j + 0.5) * m.chunkM)
     }
+    fun reach(zoom: Double) = WINDOW_REACH_M * Math.pow(2.0, WINDOW_REACH_ZOOM - zoom)
     /**
-     * The chunks of the manifest a view needs: those meeting the visible bounds (west, south, east, north), grown by
-     * [WINDOW_MARGIN] chunks, nearest to [center] first, at most [MAX_WINDOW].
+     * The chunks of the manifest a view needs: those meeting the ground the screen shows ([ground]: lon/lat of the screen's
+     * corners in turn, a trapezoid when tilted) no farther than [reach] from [center], grown by [WINDOW_MARGIN] chunks,
+     * nearest to [center] first, at most [max]. V-2621: the trapezoid itself, not its bounding box, whose sides near the
+     * camera are chunks off the screen.
      */
-    fun window(m: CityManifest, west: Double, south: Double, east: Double, north: Double, center: Pair<Double, Double>, max: Int = MAX_WINDOW): List<String> {
-        if (listOf(west, south, east, north).any { !it.isFinite() }) return emptyList()
-        val (x0, y0) = toMetres(m, west, south); val (x1, y1) = toMetres(m, east, north)
-        val i0 = Math.floor(minOf(x0, x1) / m.chunkM).toInt() - WINDOW_MARGIN; val i1 = Math.floor(maxOf(x0, x1) / m.chunkM).toInt() + WINDOW_MARGIN
-        val j0 = Math.floor(minOf(y0, y1) / m.chunkM).toInt() - WINDOW_MARGIN; val j1 = Math.floor(maxOf(y0, y1) / m.chunkM).toInt() + WINDOW_MARGIN
-        if ((i1 - i0 + 1).toLong() * (j1 - j0 + 1) > 40_000) return emptyList() // Far too wide a view: nothing to load.
+    fun window(m: CityManifest, ground: List<Pair<Double, Double>>, center: Pair<Double, Double>, zoom: Double, max: Int = MAX_WINDOW): List<String> {
+        if (ground.size < 3 || (ground + center).any { !it.first.isFinite() || !it.second.isFinite() } || !zoom.isFinite()) return emptyList()
+        val quad = ground.map { toMetres(m, it.first, it.second) }
         val (cx, cy) = toMetres(m, center.first, center.second)
-        val keys = mutableListOf<Pair<String, Double>>()
+        val r = reach(zoom)
+        val i0 = Math.floor(maxOf(quad.minOf { it.first }, cx - r) / m.chunkM).toInt(); val i1 = Math.floor(minOf(quad.maxOf { it.first }, cx + r) / m.chunkM).toInt()
+        val j0 = Math.floor(maxOf(quad.minOf { it.second }, cy - r) / m.chunkM).toInt(); val j1 = Math.floor(minOf(quad.maxOf { it.second }, cy + r) / m.chunkM).toInt()
+        if (i1 < i0 || j1 < j0 || (i1 - i0 + 1).toLong() * (j1 - j0 + 1) > 40_000) return emptyList() // Far too wide a view: nothing to load.
+        val keys = mutableMapOf<String, Double>()
         for (i in i0..i1) for (j in j0..j1) {
-            val key = keyOf(i, j)
-            if (key in m.chunks) keys += key to Math.hypot((i + 0.5) * m.chunkM - cx, (j + 0.5) * m.chunkM - cy)
+            val x0 = i * m.chunkM; val y0 = j * m.chunkM
+            val nearest = Math.hypot(cx.coerceIn(x0, x0 + m.chunkM) - cx, cy.coerceIn(y0, y0 + m.chunkM) - cy)
+            if (nearest > r || !meets(x0, y0, x0 + m.chunkM, y0 + m.chunkM, quad)) continue
+            for (a in -WINDOW_MARGIN..WINDOW_MARGIN) for (b in -WINDOW_MARGIN..WINDOW_MARGIN) {
+                val key = keyOf(i + a, j + b)
+                if (key in m.chunks) keys[key] = Math.hypot((i + a + 0.5) * m.chunkM - cx, (j + b + 0.5) * m.chunkM - cy)
+            }
         }
-        return keys.sortedBy { it.second }.take(max).map { it.first }
+        return keys.entries.sortedBy { it.value }.take(max).map { it.key }
+    }
+    /** Whether the box [x0, x1] × [y0, y1] meets the convex polygon [poly] (separating axes: the box's and each edge's normal). */
+    private fun meets(x0: Double, y0: Double, x1: Double, y1: Double, poly: List<Pair<Double, Double>>): Boolean {
+        val box = listOf(x0 to y0, x1 to y0, x1 to y1, x0 to y1)
+        val axes = listOf(1.0 to 0.0, 0.0 to 1.0) + poly.indices.map { n ->
+            val (ax, ay) = poly[n]; val (bx, by) = poly[(n + 1) % poly.size]; (by - ay) to (ax - bx)
+        }
+        return axes.all { (ux, uy) ->
+            val a = box.map { it.first * ux + it.second * uy }; val b = poly.map { it.first * ux + it.second * uy }
+            a.max() >= b.min() && b.max() >= a.min()
+        }
     }
 
     private const val MAGIC = "C3D1"

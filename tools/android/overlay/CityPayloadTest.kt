@@ -51,14 +51,34 @@ class CityPayloadTest {
         near(-122.435177, back, 1e-9)
     }
 
+    /** Screen corners (east, north metres from the grid origin) as lon/lat, as CityBuildings reads them off the map. */
+    private fun ground(m: CityManifest, vararg corners: Pair<Double, Double>) = corners.map { CityPayload.toLonLat(m, it.first, it.second) }
+
     @Test fun theWindowTakesTheViewPlusOneRingNearestFirst() {
         val m = CityPayload.manifest(manifest)
-        val (w, s) = CityPayload.toLonLat(m, 10.0, 10.0); val (e, n) = CityPayload.toLonLat(m, 20.0, 20.0)
-        val keys = CityPayload.window(m, w, s, e, n, CityPayload.toLonLat(m, 15.0, 15.0))
+        val view = ground(m, 10.0 to 20.0, 20.0 to 20.0, 20.0 to 10.0, 10.0 to 10.0)
+        val center = CityPayload.toLonLat(m, 15.0, 15.0)
+        val keys = CityPayload.window(m, view, center, 17.5)
         assertEquals(listOf("0_0", "-1_-1", "1_0"), keys, "chunk 0_0 and the ring around it that the manifest has, nearest first")
-        assertEquals(listOf("0_0"), CityPayload.window(m, w, s, e, n, CityPayload.toLonLat(m, 15.0, 15.0), max = 1))
-        assertTrue(CityPayload.window(m, -180.0, -80.0, 180.0, 80.0, 0.0 to 0.0).isEmpty(), "a whole-world view loads nothing")
-        assertTrue(CityPayload.window(m, Double.NaN, s, e, n, 0.0 to 0.0).isEmpty())
+        assertEquals(listOf("0_0"), CityPayload.window(m, view, center, 17.5, max = 1))
+        assertTrue(CityPayload.window(m, view.drop(1) + (Double.NaN to 0.0), center, 17.5).isEmpty())
+        assertTrue(CityPayload.window(m, view, center, Double.NaN).isEmpty())
+    }
+
+    /** V-2621: pushed up to 70° the screen reaches the horizon; chunks load as far as the reach and inside the trapezoid only. */
+    @Test fun aTiltedViewLoadsItsTrapezoidAsFarAsTheReach() {
+        val column = (-1..40).associate { "0_$it" to "%016x".format(it + 100) } + ("-3_0" to "00000000000000cc")
+        val m = CityManifest(CityPayload.manifest(manifest).origin, 150.0, column)
+        // Narrow at the bottom (60 m wide, 200 m behind the centre), 1.5 km wide 5 km ahead, as a 70° view at 17.5.
+        val view = ground(m, -675.0 to 5000.0, 825.0 to 5000.0, 105.0 to -200.0, 45.0 to -200.0)
+        val center = CityPayload.toLonLat(m, 75.0, 10.0)
+        near(750.0, CityPayload.reach(17.5)); near(375.0, CityPayload.reach(18.5))
+        assertEquals((-1..6).map { "0_$it" }.toSet(), CityPayload.window(m, view, center, 17.5).toSet(),
+            "chunks 0_0 to 0_5 start within 750 m, plus the ring; -3_0 is in the view's bounding box but off the trapezoid")
+        assertEquals((-1..3).map { "0_$it" }.toSet(), CityPayload.window(m, view, center, 18.5).toSet(), "a level in, half the reach")
+        assertEquals("0_0", CityPayload.window(m, view, center, 17.5).first())
+        val world = ground(m, -1e6 to 1e6, 1e6 to 1e6, 1e6 to -1e6, -1e6 to -1e6)
+        assertEquals((-1..6).map { "0_$it" }.toSet() + "-3_0", CityPayload.window(m, world, center, 17.5).toSet(), "a view of the whole world: only the reach")
     }
 
     @Test fun aChunkBakingInAClaimedParcelStepsAside() {
