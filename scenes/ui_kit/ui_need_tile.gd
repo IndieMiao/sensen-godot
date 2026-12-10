@@ -9,6 +9,9 @@ extends BaseButton
 ## L 64 (panels) · M 48 (cards, recipes) · S 36 (list rows, hint cards, the HUD Energy panel). Put tiles in
 ## UiNeedTile.group() (wrap layout), never a fixed grid. Tapping emits `pressed`; the host shows a
 ## UiNeedSource (one line + Show, guide only). The gap itself goes on the button (UiCommandButton.reason).
+## C-696 (owner SEN-Q-1115 / Q-1117, C-695 v7): the dynamic farm's Request Board lays its tiles in UiNeedGrid's four equal
+## columns instead; a tile there is told its column's width (fit_width) and, when `Name have/need` does not fit in it,
+## puts the name on its own centred line above `have/need`, wrapping the name too when it alone is wider.
 
 enum Size { L, M, S }
 enum State { MET, SHORT, COUNT }
@@ -29,11 +32,16 @@ var _icon: TextureRect
 var _name: Label
 var _have: Label
 var _need: Label
+var _col: VBoxContainer
+var _line: HBoxContainer
+## The column width the tile is laid out in (UiNeedGrid), 0 when it is not in one.
+var _fit_w := 0.0
 
 func _init(name_: String = "", have_ := 0, need_ := 1, size_: Size = Size.L, icon_: Texture2D = null, counting_ := false) -> void:
 	size_class = size_
 	focus_mode = Control.FOCUS_NONE
 	var col := VBoxContainer.new()
+	_col = col
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.alignment = BoxContainer.ALIGNMENT_CENTER
 	col.add_theme_constant_override(&"separation", _LABEL_GAP[size_class])
@@ -51,6 +59,7 @@ func _init(name_: String = "", have_ := 0, need_ := 1, size_: Size = Size.L, ico
 	_icon.size = Vector2(glyph, glyph)
 	_ring.add_child(_icon)
 	var line := HBoxContainer.new()
+	_line = line
 	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	line.add_theme_constant_override(&"separation", _NAME_GAP)
@@ -112,6 +121,37 @@ func icon_side() -> float:
 	return float({Size.L: UiTokens.SIZE_NEED_TILE_ICON_L, Size.M: UiTokens.SIZE_NEED_TILE_ICON_M,
 		Size.S: UiTokens.SIZE_NEED_TILE_ICON_S}[size_class])
 
+## C-696: lay the tile out inside a column `w` wide (UiNeedGrid): `Name have/need` on one line when it fits, else the
+## name on its own centred line (wrapped within `w` when it alone is wider) and `have/need` under it. 0: one line.
+func fit_width(w: float) -> void:
+	if is_equal_approx(w, _fit_w): return
+	_fit_w = w
+	_restack()
+
+## Whether the name stands on its own line (fit_width found `Name have/need` too wide for the column).
+func stacked() -> bool: return _name != null and _name.get_parent() == _col
+
+func _restack() -> void:
+	if _line == null: return
+	if _name.get_parent() != _line:
+		_name.get_parent().remove_child(_name)
+		_line.add_child(_name)
+		_line.move_child(_name, 0)
+	_name.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_name.custom_minimum_size.x = 0.0
+	_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_name.size_flags_horizontal = Control.SIZE_FILL
+	if _fit_w > 0.0 and _line.get_combined_minimum_size().x > _fit_w:
+		_line.remove_child(_name)
+		_col.add_child(_name)
+		_col.move_child(_name, 1)
+		_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_name.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		if _name.get_combined_minimum_size().x > _fit_w:
+			_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_name.custom_minimum_size.x = _fit_w
+	update_minimum_size()
+
 ## Tiles of one group in a wrap layout (gap 10 across, 12 down), so long labels never collide.
 static func group(tiles: Array) -> HFlowContainer:
 	var flow := HFlowContainer.new()
@@ -131,6 +171,7 @@ func _refresh() -> void:
 	_name.text = item_name
 	_have.text = str(have)
 	_need.text = "/%d" % need
+	if _fit_w > 0.0: _restack()
 	_have.add_theme_color_override(&"font_color", UiTokens.COLOR_WARNING if state() == State.SHORT else UiTokens.COLOR_TEXT)
 	_ring.queue_redraw()
 	update_minimum_size()
