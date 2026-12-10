@@ -79,7 +79,6 @@ internal class ParcelMapController(
     // parcels in view (from the height read) for the coloured boxes over the parcels it bakes in.
     private val city = CityBuildings(view) { cityChanged() }
     private var footprints: Map<String, List<DoubleArray>> = emptyMap()
-    private var cityStateData = "" // The coloured boxes last sent, so an unchanged set is not sent again.
     private var lightsJson = ""
     private val miniatureAssets: Boolean by lazy {
         val packaged = runCatching { view.context.assets.list("")?.toSet() }.getOrNull().orEmpty()
@@ -367,6 +366,8 @@ internal class ParcelMapController(
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
         style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
+        // W-2458 on W-2482's screenshots: the miniatures too (their grass #A1B966 came out #6A6A40 at dusk).
+        if (style.styleLayerExists(MINIATURES)) style.setStyleLayerProperty(MINIATURES, "model-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
         applyCityState(style)
     }
     /** C-716: the city for this generation, under the grey 3D layer (orderForTilt puts it in place when the map tilts). */
@@ -374,7 +375,7 @@ internal class ParcelMapController(
         city.configure(cfg.cityUrl, cfg.cityCacheMb, cfg.cityLocal)
         if (cfg.cityUrl.isEmpty() || !style.styleLayerExists(BUILDING_3D)) { city.remove(style); return }
         val states = state.replay()
-        if (!city.install(style, BUILDING_3D, cfg.minZoom, CityPayload.stateLayer(states, claimable, cfg.minZoom))) {
+        if (!city.install(style, BUILDING_3D, cfg.minZoom)) {
             Log.w("GodotMapPlugin", "DYNAMIC_CITY not installed; the grey buildings stay"); return
         }
         city.setClaimed(claimedParcels(states))
@@ -387,20 +388,18 @@ internal class ParcelMapController(
         applyExtrusion(style)
         if (lightsOn) setLights(style, true)
     }
-    /** C-716: the coloured boxes over the coloured parcels the city bakes in (CityPayload.stateLayer). */
+    /** C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). */
     private fun applyCityState(style: Style) {
         if (!style.styleLayerExists(CityPayload.STATE)) return
         val states = state.replay()
-        val parcels = CityPayload.stateParcels(states, claimable, city.covered)
-        val data = CityPayload.stateGeoJson(footprints.filterKeys { it in parcels }, city.tops)
-        if (data != cityStateData) {
-            if (style.setStyleSourceProperty(CityPayload.STATE, "data", value(data)).isError) Log.w("GodotMapPlugin", "DYNAMIC_CITY state boxes refused")
-            else cityStateData = data
-        }
-        if (style.setStyleLayerProperty(CityPayload.STATE, "fill-extrusion-color", value(ParcelPayload.extrusionColor(states, claimable))).isError ||
-            style.setStyleLayerProperty(CityPayload.STATE, "fill-extrusion-height", value(CityPayload.stateHeight(states, claimable))).isError) {
-            Log.w("GodotMapPlugin", "DYNAMIC_CITY state boxes refused")
-        }
+        val colors = ParcelPayload.extrusionColors(states, claimable)
+        val raised = ParcelPayload.raised(states, claimable)
+        val tops = city.tops
+        city.setShells(style, CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
+            val rings = footprints[parcel] ?: return@mapNotNull null
+            val top = tops[parcel] ?: return@mapNotNull null
+            parcel to Triple(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
+        }.toMap())
     }
     /**
      * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
@@ -840,7 +839,7 @@ internal class ParcelMapController(
             if (style.styleSourceExists(MINIATURE_SOURCE)) style.removeStyleSource(MINIATURE_SOURCE) // Its models stay with the style.
         }
         miniatureLayer = false
-        city.remove(style); footprints = emptyMap(); cityStateData = ""
+        city.remove(style); footprints = emptyMap()
         removeZone(style)
         if (style != null) setLights(style, false)
         claimable = ""; extrusionOpacity = 0.0; cancelHeights()

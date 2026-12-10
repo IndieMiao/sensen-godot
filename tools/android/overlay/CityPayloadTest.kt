@@ -94,20 +94,20 @@ class CityPayloadTest {
         assertEquals(ParcelPayload.withoutMiniatures(emptyList()), CityPayload.withoutParcels(emptyList()))
     }
 
-    @Test fun colouredParcelsTheCityBakesInGetABoxOverTheirBuilding() {
+    @Test fun colouredParcelsTheCityBakesInGetAShellOverTheirBuilding() {
         val states = mapOf("p-1" to ParcelVisualState(candidate = true), "p-2" to ParcelVisualState(), "p-3" to ParcelVisualState(own = true))
         assertEquals(setOf("p-1", "p-4"), CityPayload.stateParcels(states, "p-4", setOf("p-1", "p-2", "p-4")))
-        val height = JsonParser.parseString(CityPayload.stateHeight(states, "p-4")).asJsonArray
-        assertEquals("""["+",["get","top"],0.5,["match",["get","block_id"],["p-4"],8.0,0]]""", height.toString())
-        assertEquals("""["+",["get","top"],0.5,0]""", CityPayload.stateHeight(emptyMap(), ""))
-        val layer = JsonParser.parseString(CityPayload.stateLayer(states, "p-4", 17.0)).asJsonObject
+        near(12.9, CityPayload.shellHeight(12.4, false)); near(20.9, CityPayload.shellHeight(12.4, true))
+        val layer = JsonParser.parseString(CityPayload.stateLayer(17.0)).asJsonObject
+        assertEquals("model", layer.get("type").asString)
         assertEquals("none", layer.getAsJsonObject("layout").get("visibility").asString)
-        assertEquals(CityPayload.PARCEL_EMISSIVE, layer.getAsJsonObject("paint").get("fill-extrusion-emissive-strength").asDouble)
-        val ring = doubleArrayOf(-122.4, 37.8, -122.3999, 37.8, -122.3999, 37.8001, -122.4, 37.8001, -122.4, 37.8)
-        val geo = JsonParser.parseString(CityPayload.stateGeoJson(mapOf("p-1" to listOf(ring), "p-9" to listOf(ring)), mapOf("p-1" to 12.4))).asJsonObject
-        val features = geo.getAsJsonArray("features")
-        assertEquals(1, features.size(), "no top, no box")
-        assertEquals(12.4, features[0].asJsonObject.getAsJsonObject("properties").get("top").asDouble)
+        val paint = layer.getAsJsonObject("paint")
+        assertEquals(1.0, paint.get("model-emissive-strength").asDouble, "unlit, as the city's own models")
+        assertFalse(paint.get("model-receive-shadows").asBoolean, "V-2621 round: shadows darkened the claim colours")
+        val geo = JsonParser.parseString(CityPayload.stateGeoJson(mapOf("p-1" to ("gensen-city-shell-p-1-0123" to (-122.4 to 37.8))))).asJsonObject
+        val feature = geo.getAsJsonArray("features")[0].asJsonObject
+        assertEquals("gensen-city-shell-p-1-0123", feature.getAsJsonObject("properties").get("model").asString)
+        assertEquals(-122.4, feature.getAsJsonObject("geometry").getAsJsonArray("coordinates")[0].asDouble)
     }
 
     @Test fun inflateMovesEveryEdgeOutward() {

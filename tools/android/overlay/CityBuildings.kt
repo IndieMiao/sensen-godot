@@ -51,6 +51,8 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     private var changePending = false
     private val arrivals = ArrayDeque<CityLoaded>() // Downloaded or read, waiting their turn on the main thread.
     private var verbose = false
+    private val shells = mutableMapOf<String, String>() // The coloured shells in the style: parcel -> model id.
+    private var shellData = "" // Their anchors last sent.
     private val map get() = view.mapboxMap
 
     /** Drawing some of the city: dusk lights and the claim colours' emissive strength follow it. With nothing to draw
@@ -80,7 +82,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     }
 
     /** Our models, sources and (hidden) layers, under [below]; after a new style too (its models start empty). */
-    fun install(style: Style, below: String?, minZoom: Double, stateLayer: String): Boolean {
+    fun install(style: Style, below: String?, minZoom: Double): Boolean {
         remove(style)
         if (closed || cache == null) return false
         this.minZoom = maxOf(CityPayload.MIN_ZOOM, minZoom)
@@ -93,7 +95,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
             if (style.addStyleSource(id, value(CityPayload.source())).isError) { log("source $id refused"); remove(style); return false }
         }
         val position = below?.let { LayerPosition(null, it, null) }
-        for (json in CityPayload.layers() + stateLayer) {
+        for (json in CityPayload.layers() + CityPayload.stateLayer(this.minZoom)) {
             val layer = JsonParser.parseString(json).asJsonObject
             if (layer.get("minzoom").asDouble < this.minZoom) layer.addProperty("minzoom", this.minZoom)
             val added = style.addStyleLayer(value(layer.toString()), position)
@@ -108,7 +110,10 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
             for (id in CityPayload.LAYERS.reversed()) if (style.styleLayerExists(id)) style.removeStyleLayer(id)
             for (id in CityPayload.SOURCES) if (style.styleSourceExists(id)) style.removeStyleSource(id)
             for (loaded in registered.values) removeModels(style, loaded)
+            for (id in shells.values) if (style.hasStyleModel(id)) style.removeStyleModel(id)
         }
+        for (id in shells.values) File(shellDir, "$id.glb").delete()
+        shells.clear(); shellData = ""
         val wasActive = active
         registered.clear(); wanted.clear(); arrivals.clear(); installed = false; shown = false
         cache?.pin(emptySet())
@@ -123,12 +128,45 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         if (visible && next != opacity) {
             for (id in CityPayload.MODEL_LAYERS) style.setStyleLayerProperty(id, "model-opacity", Value(next))
             style.setStyleLayerProperty(CityPayload.GLOW, "circle-opacity", Value(CityPayload.GLOW_OPACITY * next))
-            style.setStyleLayerProperty(CityPayload.STATE, "fill-extrusion-opacity", Value(next))
+            style.setStyleLayerProperty(CityPayload.STATE, "model-opacity", Value(next))
         }
         val appeared = visible && !shown
         shown = visible; opacity = next
         if (appeared) refresh()
     }
+
+    /**
+     * The coloured shells over baked buildings (CityPayload.stateLayer), by parcel: its footprints (lon, lat rings), the
+     * shell's height and colour. A shell is a small GLB in the cache directory, named by its content, so an unchanged
+     * one is neither written nor registered again.
+     */
+    fun setShells(style: Style, wanted: Map<String, Triple<List<DoubleArray>, Double, String>>) {
+        if (closed || !installed || !style.styleSourceExists(CityPayload.STATE)) return
+        val anchors = linkedMapOf<String, Pair<String, Pair<Double, Double>>>()
+        val next = mutableMapOf<String, String>()
+        for ((parcel, spec) in wanted) {
+            val (rings, height, color) = spec
+            val built = CityShell.build(rings, height, color) ?: continue
+            val id = CityPayload.shellModel(parcel, CityChunkCache.sha256(built.glb).take(16))
+            if (!style.hasStyleModel(id)) {
+                val file = File(shellDir, "$id.glb")
+                val written = runCatching { shellDir.mkdirs(); file.writeBytes(built.glb) }.isSuccess
+                val added = if (written) style.addStyleModel(id, "file://${file.absolutePath}") else null
+                if (added == null || added.isError) { log("shell $parcel refused: ${added?.error ?: "write"}"); file.delete(); continue }
+            }
+            next[parcel] = id; anchors[parcel] = id to built.anchor
+        }
+        val data = CityPayload.stateGeoJson(anchors)
+        if (data != shellData) {
+            if (style.setStyleSourceProperty(CityPayload.STATE, "data", value(data)).isError) log("shells refused") else shellData = data
+        }
+        for (id in shells.values.toSet() - next.values.toSet()) {
+            if (style.hasStyleModel(id)) style.removeStyleModel(id)
+            File(shellDir, "$id.glb").delete()
+        }
+        shells.clear(); shells.putAll(next)
+    }
+    private val shellDir get() = File(view.context.cacheDir, "city3d-shells")
 
     /** The parcels claimed now (own or someone else's): chunks baking any of them in step aside. */
     fun setClaimed(next: Set<String>) {

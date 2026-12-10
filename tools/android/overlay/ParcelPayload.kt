@@ -210,6 +210,9 @@ internal object ParcelPayload {
     /** fill-extrusion-color of the 3D building layer; [claimable] is the claimable selection's parcel ("" for none). */
     fun extrusionColor(states: Map<String, ParcelVisualState>, claimable: String): String =
         byParcel(extrusionGroups(states, claimable).map { it.first to it.second as Any }, BUILDING_3D_COLOR)
+    /** The same colours by parcel (the coloured ones only). */
+    fun extrusionColors(states: Map<String, ParcelVisualState>, claimable: String): Map<String, String> =
+        extrusionGroups(states, claimable).flatMap { (ids, color) -> ids.map { it to color } }.toMap()
     /** The parcels standing taller: the selected one (claimable, own or someone else's). */
     fun raised(states: Map<String, ParcelVisualState>, claimable: String): Set<String> =
         (states.filterValues { it.selected && (it.own || it.claimed) }.keys + listOfNotNull(claimable.takeIf { validId(it) })).toSet()
@@ -241,10 +244,11 @@ internal object ParcelPayload {
      */
     const val AMBIENT_INTENSITY = 0.5
     const val SUN_POLAR_DEG = 40.0
+    const val SUN_AZIMUTH_DEG = 210.0
     /** (1 − ambient) / cos 40°, rounded up so the ground is never darker than before. */
     const val SUN_INTENSITY = 0.6528
     const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":$AMBIENT_INTENSITY}},""" +
-        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
+        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[$SUN_AZIMUTH_DEG,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
 
     /**
      * V-1133/V-1134: read the building heights again once the camera has moved this far from the last read: the last

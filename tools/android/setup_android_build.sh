@@ -33,12 +33,12 @@ cp "$OVERLAY/build.gradle" "$BUILD_DIR/build.gradle"
 cp "$OVERLAY/AndroidManifest.xml" "$BUILD_DIR/src/main/AndroidManifest.xml"
 mkdir -p "$BUILD_DIR/src/main/java/com/sensen/map"
 for name in GodotMapPlugin ParcelMapController ParcelLayerState ParcelPayload ParcelBuildingSelection ParcelBuildingHeights ParcelMiniaturePick \
-    CityPayload CityChunkCache CityBuildings; do
+    CityPayload CityChunkCache CityBuildings CityShell; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/main/java/com/sensen/map/$name.kt"
 done
 mkdir -p "$BUILD_DIR/src/test/java/com/sensen/map"
 for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Test ParcelBuildingHeightsTest ParcelMiniaturePickTest \
-    CityPayloadTest CityChunkCacheTest; do
+    CityPayloadTest CityChunkCacheTest CityShellTest; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/test/java/com/sensen/map/$name.kt"
 done
 

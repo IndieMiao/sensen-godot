@@ -89,13 +89,14 @@ internal object CityPayload {
             10 -> LIGHTS
             else -> """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"${color("#FFFFFF", "#9690C0")}","intensity":${mix(ParcelPayload.AMBIENT_INTENSITY, 0.5)}}},""" +
                 """{"id":"gensen-sun","type":"directional","properties":{"color":"${color("#FFFFFF", "#FFCC98")}","intensity":${mix(ParcelPayload.SUN_INTENSITY, 0.5)},""" +
-                """"direction":[${mix(210.0, 260.0)},${mix(ParcelPayload.SUN_POLAR_DEG, 60.0)}],"cast-shadows":true,"shadow-intensity":${mix(0.0, 0.45)}}}]"""
+                """"direction":[${mix(ParcelPayload.SUN_AZIMUTH_DEG, 260.0)},${mix(ParcelPayload.SUN_POLAR_DEG, 60.0)}],"cast-shadows":true,"shadow-intensity":${mix(0.0, 0.45)}}}]"""
         }
     }
     /**
      * The claim colours stay themselves under the dusk lights (W-2458 on V-2612's screenshots: at 0.6 the selected yellow
-     * #F3D386 came out #BD9D66 on top, close to 乙's warm stone wall): the 3D buildings and the coloured boxes over baked
-     * buildings are this emissive while the city draws, i.e. unlit, as the city's own models are.
+     * #F3D386 came out #BD9D66 on top, close to 乙's warm stone wall): the 3D buildings and the miniatures are this
+     * emissive while the city draws, i.e. unlit, as the city's own models are (the coloured shells over baked buildings
+     * are unlit models of their own, CityShell).
      */
     const val PARCEL_EMISSIVE = 1.0
     /** A coloured parcel box over a baked building: its footprint grown this much and its top this far above the building. */
@@ -241,47 +242,36 @@ internal object CityPayload {
         )
     }
     /**
-     * The coloured parcels whose buildings a drawn chunk bakes in (an offered house, the claimable pick): boxes a little
+     * The coloured parcels whose buildings a drawn chunk bakes in (an offered house, the claimable pick): shells a little
      * wider and taller than the stylized building (footprint grown by [STATE_INFLATE_M], top [STATE_TOP_MARGIN_M] over
      * its highest point, raised like the grey layer when selected), so the claim colour covers it whole, lit windows
-     * included, instead of fighting its walls.
+     * included, instead of fighting its walls. Each shell is its own model (CityShell), anchored at a point of [STATE].
      */
-    fun stateLayer(states: Map<String, ParcelVisualState>, claimable: String, minZoom: Double): String =
-        """{"id":"$STATE","type":"fill-extrusion","source":"$STATE","minzoom":$minZoom,"layout":{"visibility":"none"},""" +
-            """"paint":{"fill-extrusion-color":${ParcelPayload.extrusionColor(states, claimable)},"fill-extrusion-height":${stateHeight(states, claimable)},""" +
-            """"fill-extrusion-base":0,"fill-extrusion-opacity":1,"fill-extrusion-emissive-strength":$PARCEL_EMISSIVE}}"""
-    fun stateHeight(states: Map<String, ParcelVisualState>, claimable: String): String {
-        val raised = ParcelPayload.raised(states, claimable).filter { ParcelPayload.validId(it) }
-        val raise = if (raised.isEmpty()) "0" else JsonArray().apply {
-            add("match"); add(JsonArray().apply { add("get"); add("block_id") })
-            add(JsonArray().apply { raised.forEach { add(it) } }); add(ParcelPayload.SELECTED_RAISE_M); add(0)
-        }.toString()
-        return """["+",["get","top"],$STATE_TOP_MARGIN_M,$raise]"""
-    }
-    /** The parcels that get a coloured box: coloured now (claimable pick or a state) and baked into a drawn chunk. */
+    fun stateLayer(minZoom: Double): String =
+        """{"id":"$STATE","type":"model","source":"$STATE","minzoom":$minZoom,"layout":{"visibility":"none","model-id":["get","model"]},""" +
+            """"paint":{"model-type":"common-3d","model-scale":[1,1,1],"model-rotation":[0,0,0],"model-opacity":1,""" +
+            """"model-emissive-strength":1,"model-cast-shadows":false,"model-receive-shadows":false}}"""
+    /** A shell's height: over the building's [top] by [STATE_TOP_MARGIN_M], and [ParcelPayload.SELECTED_RAISE_M] more when [raised]. */
+    fun shellHeight(top: Double, raised: Boolean) = top + STATE_TOP_MARGIN_M + if (raised) ParcelPayload.SELECTED_RAISE_M else 0.0
+    fun shellModel(parcel: String, hash: String) = "gensen-city-shell-$parcel-$hash"
+    /** The parcels that get a coloured shell: coloured now (claimable pick or a state) and baked into a drawn chunk. */
     fun stateParcels(states: Map<String, ParcelVisualState>, claimable: String, covered: Set<String>): Set<String> =
         (states.filter { (_, s) -> s.own || s.claimed || s.candidate || s.selected }.keys + listOfNotNull(claimable.takeIf { ParcelPayload.validId(it) }))
             .filterTo(mutableSetOf()) { it in covered }
-    /** Their boxes: each footprint (outer ring, lon/lat pairs) grown by [STATE_INFLATE_M], with the building's top. */
-    fun stateGeoJson(footprints: Map<String, List<DoubleArray>>, tops: Map<String, Double>): String = JsonObject().apply {
+    /** The shells' anchors: a point per parcel (by model id) where its model stands. */
+    fun stateGeoJson(anchors: Map<String, Pair<String, Pair<Double, Double>>>): String = JsonObject().apply {
         addProperty("type", "FeatureCollection")
         add("features", JsonArray().apply {
-            for ((parcel, rings) in footprints) {
-                val top = tops[parcel] ?: continue
-                for (ring in rings) {
-                    val grown = inflate(ring, STATE_INFLATE_M) ?: continue
-                    add(JsonObject().apply {
-                        addProperty("type", "Feature")
-                        add("properties", JsonObject().apply { addProperty("block_id", parcel); addProperty("top", top) })
-                        add("geometry", JsonObject().apply {
-                            addProperty("type", "Polygon")
-                            add("coordinates", JsonArray().apply { add(JsonArray().apply {
-                                for (i in 0 until grown.size / 2) add(JsonArray().apply { add(grown[2 * i]); add(grown[2 * i + 1]) })
-                                add(JsonArray().apply { add(grown[0]); add(grown[1]) })
-                            }) })
-                        })
+            for ((parcel, shell) in anchors) {
+                val (model, at) = shell
+                add(JsonObject().apply {
+                    addProperty("type", "Feature")
+                    add("properties", JsonObject().apply { addProperty("block_id", parcel); addProperty("model", model) })
+                    add("geometry", JsonObject().apply {
+                        addProperty("type", "Point")
+                        add("coordinates", JsonArray().apply { add(at.first); add(at.second) })
                     })
-                }
+                })
             }
         })
     }.toString()
