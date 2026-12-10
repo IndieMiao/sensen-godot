@@ -178,6 +178,10 @@ const BUSY_DOTS := "• • •"
 const PARCEL_TAG := "Parcel"
 const HOME_TAG := "Your home"
 const NOT_CLAIMED := "Not claimed"
+## SEN-C-721: while the player's home is still being read (the map asks again by itself after a failure) and once it
+## failed Claims.NOTICE_AFTER times in a row (on the load-failure card, with Retry).
+const LOADING_HOME := "Loading your home…"
+const HOME_FAILED := "Could not load your home."
 const CLAIM_ASK := "Claim this parcel?"
 const CLAIM_NOTE := "You can only have one home."
 const CLAIMING := "Claiming…"
@@ -278,6 +282,10 @@ var _farm_fresh := false
 ## Server time minus this device's clock at the home's last read (C-264).
 var _farm_clock_offset_ms := 0
 var _farm_reading := false
+## SEN-C-721: a failed read of the home's save (the coins, the guide's line) is asked again by itself, as the home is
+## (Claims.retry_seconds); failures in a row.
+var _farm_retry: Timer
+var _farm_failures := 0
 var _area_timer: Timer
 var _area_generation := -1
 var _retry: Button
@@ -649,6 +657,8 @@ func _build_ui() -> void:
 		team.push_host(invites, func() -> float: return top_bar.get_rect().end.y + UiTokens.SPACE_S4 if is_instance_valid(top_bar) else 88.0)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
+	_farm_retry = Timer.new(); _farm_retry.name = "FarmRetry"; _farm_retry.one_shot = true
+	_farm_retry.timeout.connect(func(): _farm_fresh = false; _render()); add_child(_farm_retry)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
 	_hud.resized.connect(_place_locate)
 	_home.visibility_changed.connect(_place_locate)
@@ -792,7 +802,7 @@ func _render() -> void:
 	_render_phone()
 	if _selector == null or _suspended or _leaving: return
 	_frame_on_entry()
-	_retry.disabled = _selector.busy or _opening
+	_retry.disabled = _selector.busy or _opening or (_home_failed() and _claims._reading_mine)
 	var id := str(_selector.selection.get("block_id", ""))
 	if _selector.generation > 0: _claims.show_zone(_selector.generation) # Before the parcel layers load (C-130 V-362).
 	if _selector.map_ready and _selector.generation > 0:
@@ -863,7 +873,7 @@ func _render_card(id: String, state: String) -> void:
 func _render_feedback(id: String) -> void:
 	var failed := _failed()
 	_error_card.visible = failed
-	_error_line.text = _selector.message if failed else ""
+	_error_line.text = (_selector.message if _selector_failed() else HOME_FAILED) if failed else ""
 	_set_hint(hint_line())
 	var note: String = _claims.message
 	_claim_toast.visible = not note.is_empty()
@@ -877,8 +887,16 @@ func _render_feedback(id: String) -> void:
 		_claim_toast.add_theme_stylebox_override("panel", MapUi.toast_box(UiTokens.COLOR_ACTION_DANGER))
 	_claim_note.custom_minimum_size.x = _line_width(_claim_note)
 
-## A selector line that failed and has Retry (map, parcel or farm read); shown on the load-failure card.
+## A selector line that failed and has Retry (map, parcel or farm read), or the player's home that could not be read
+## (SEN-C-721); shown on the load-failure card.
 func _failed() -> bool:
+	return _selector_failed() or _home_failed()
+
+## SEN-C-721: the player's home could not be read (Claims.home_failed), in a package that enters one's own farm.
+func _home_failed() -> bool:
+	return _selector != null and _claims != null and _own_farm_entry() and _claims.home_failed()
+
+func _selector_failed() -> bool:
 	if _selector == null or _selector.busy: return false
 	var text: String = _selector.message
 	return text.contains("Retry") or text.to_lower().contains("try again")
@@ -1157,8 +1175,11 @@ func _account_changed() -> void:
 
 ## With nothing selected: where to go next (C-35) in a package that enters one's own farm, once the player's own
 ## parcel is known; otherwise the preview's line.
+## SEN-C-721: while the home is not known yet (read again by itself after a failure) the line says it is loading, not
+## the preview's "Choose a parcel".
 func _no_selection() -> String:
-	if not _own_farm_entry() or not _claims.mine_known: return PICK_PREVIEW
+	if not _own_farm_entry(): return PICK_PREVIEW
+	if not _claims.mine_known: return PICK_PREVIEW if _claims.signed_out else LOADING_HOME
 	if not _claims.has_home(): return PICK_LIT if not _claims.example.is_empty() else PICK_FIRST
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
@@ -1185,9 +1206,15 @@ func _read_farm() -> void:
 	var result: Dictionary = await _farm_store(parcel, str(_claims.mine.get("dataset_version", ""))).read()
 	_farm_reading = false
 	if not is_inside_tree() or not _claims.has_home() or str(_claims.mine.parcel_id) != parcel: return
-	_farm_fresh = true # A failed read keeps the line it had; the next return to the map reads again.
+	_farm_fresh = true # A failed read keeps the line it had; it is read again after a while (SEN-C-721) or on return.
 	var read := ParcelFarm.normalize(result.get("farm"))
-	if read.is_empty(): return
+	if read.is_empty():
+		_farm_failures += 1
+		var seconds: Array = _claims.retry_seconds
+		if _farm_retry != null and not seconds.is_empty() and (_claims.retry_limit <= 0 or _farm_failures <= _claims.retry_limit):
+			_farm_retry.start(float(seconds[mini(_farm_failures, seconds.size()) - 1]))
+		return
+	_farm_failures = 0
 	home_farm = read; _farm_parcel = parcel
 	if result.get("server_time") is int: _farm_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
 	phone_key.show_save(parcel, home_farm, farm_now())
@@ -1310,7 +1337,8 @@ func _render_entry() -> void:
 		e.camera = _camera
 		e.visible = _own_farm_entry() and not _selector.manifest.is_empty() and not _suspended and not _leaving \
 			and (e != _pizza or pizzeria_open())
-		e.home_center = center if Geo.valid_point(center) else []
+		# SEN-C-721: a home still being read is not "no home"; an open card takes the home once it is read.
+		e.set_home(center if Geo.valid_point(center) else [], _claims == null or _claims.mine_known or _claims.signed_out)
 		if not e.visible: e.close_card()
 	# SEN-C-629: the farm's Energy card asked for Jasmine (`Show on map`): Washington Square's card, once its pin shows
 	# and the map is still. Back from the farm the iris opens first (a trip's way back, _traveling()); the ask waits for
