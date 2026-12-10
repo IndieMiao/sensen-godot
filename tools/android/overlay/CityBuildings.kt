@@ -4,6 +4,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.mapbox.bindgen.Value
@@ -47,6 +48,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     private var opacity = 0.0
     private var minZoom = CityPayload.MIN_ZOOM // The parcel layers' own when higher: the city and the grey layer start together.
     private var closed = false
+    private var changePending = false
     private val map get() = view.mapboxMap
 
     /** Drawing some of the city: dusk lights and the claim colours' emissive strength follow it. With nothing to draw
@@ -69,6 +71,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         cache?.close()
         cache = if (next.isEmpty()) null else CityChunkCache(File(context.cacheDir, "city3d"), cacheMb * 1024L * 1024L, io, { handler.post(it) }) { log(it) }
         manifest = null; manifestAt = 0L; manifestFailedAt = -CityPayload.MANIFEST_RETRY_MS
+        manifestLoading = false // The closed cache never answers; a late answer for the old address is dropped anyway.
     }
 
     /** Our models, sources and (hidden) layers, under [below]; after a new style too (its models start empty). */
@@ -151,9 +154,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         for (key in keys) {
             val hash = m.chunks[key] ?: continue
             if (registered[key]?.hash == hash) continue
-            val local = store.cached(key, hash)
-            if (local != null) { drawn = register(style, local) || drawn; continue }
-            store.fetch(base, key, hash) { loaded -> if (loaded != null) arrived(loaded) }
+            store.fetch(base, key, hash) { loaded -> if (loaded != null) arrived(loaded) } // From the device if it is there.
         }
         // Over the limit: the farthest chunks no longer in view go.
         val extra = registered.size - CityPayload.MAX_REGISTERED
@@ -171,7 +172,13 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         val key = loaded.chunk.key
         if (key !in wanted || m.chunks[key] != loaded.hash || registered[key]?.hash == loaded.hash) return
         val style = map.style ?: return
-        if (register(style, loaded)) { pinRegistered(); changed() }
+        if (register(style, loaded)) { pinRegistered(); changedSoon() }
+    }
+    /** Chunks arrive one by one: the grey layer's filter (a rebuild of its tiles) changes once per burst, not per chunk. */
+    private fun changedSoon() {
+        if (changePending) return
+        changePending = true
+        handler.postDelayed({ changePending = false; if (!closed) changed() }, CHANGE_BATCH_MS)
     }
 
     /** One chunk into the style (its older version out first). False if it bakes in a claimed parcel or was refused. */
@@ -191,9 +198,12 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
             addProperty("model", tile); gear?.let { addProperty("gear", it) }
         }, key))
         val trees = loaded.chunk.trees.mapIndexed { n, t -> Feature.fromGeometry(Point.fromLngLat(t[0], t[1]), JsonObject().apply {
-            addProperty("size", t[2]); addProperty("v", t[3].toInt()); addProperty("rot", t[4])
+            addProperty("size", t[2]); addProperty("v", t[3].toInt()); add("rot", rotation(t[4]))
         }, "$key:$n") }
-        val lamps = loaded.chunk.lamps.mapIndexed { n, p -> Feature.fromGeometry(Point.fromLngLat(p[0], p[1]), JsonObject(), "$key:$n") }
+        // Lamps turn by where they stand, so neighbours differ and a chunk looks the same every time.
+        val lamps = loaded.chunk.lamps.mapIndexed { n, p -> Feature.fromGeometry(Point.fromLngLat(p[0], p[1]), JsonObject().apply {
+            add("rot", rotation(Math.floorMod((p[0] * 1e7).toLong() xor (p[1] * 1e7).toLong(), 360L).toDouble()))
+        }, "$key:$n") }
         for ((source, features) in listOf(CityPayload.ANCHORS to anchors, CityPayload.TREES to trees, CityPayload.LAMPS to lamps)) {
             if (features.isNotEmpty() && style.addGeoJSONSourceFeatures(source, key, features).isError) log("$source features of $key refused")
         }
@@ -241,6 +251,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         return Math.hypot(x1 - x0, y1 - y0)
     }
     private fun modelId(prefix: String, hash: String) = "$prefix-$hash"
+    private fun rotation(degrees: Double) = JsonArray().apply { add(0.0); add(0.0); add(degrees) }
 
     fun close() {
         if (closed) return
@@ -251,5 +262,6 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     }
 
     private fun log(text: String) = Log.i("GodotMapPlugin", "DYNAMIC_CITY $text")
+    private companion object { const val CHANGE_BATCH_MS = 300L }
     private fun value(json: String): Value = requireNotNull(Value.fromJson(json).value)
 }

@@ -177,7 +177,8 @@ internal object CityPayload {
     /** Every layer hidden until the map tilts; the models lit at dusk (emissive windows), casting and taking shadows. */
     fun layers(): List<String> {
         val lit = """"model-type":"common-3d","model-cast-shadows":true,"model-receive-shadows":true,"model-emissive-strength":1,"model-ambient-occlusion-intensity":0.6"""
-        val trees = """{$lit,"model-rotation":[0,0,["get","rot"]],"model-scale":["interpolate",["linear"],["get","size"],0,["literal",[0.667,0.667,0.667]],1,["literal",[1.333,1.333,1.333]]]}"""
+        val rotation = """"model-rotation":["array","number",3,["get","rot"]]""" // [0, 0, degrees] per point (CityBuildings)
+        val trees = """{$lit,$rotation,"model-scale":["interpolate",["linear"],["get","size"],0,["literal",[0.667,0.667,0.667]],1,["literal",[1.333,1.333,1.333]]]}"""
         fun tree(level: String) = """["match",["get","v"],0,"gensen-city-tree-$level-0",1,"gensen-city-tree-$level-1","gensen-city-tree-$level-2"]"""
         val hidden = """"visibility":"none""""
         return listOf(
@@ -186,7 +187,7 @@ internal object CityPayload {
             """{"id":"$GEAR","type":"model","source":"$ANCHORS","minzoom":$DETAIL_ZOOM,"filter":["has","gear"],"layout":{$hidden,"model-id":["get","gear"]},"paint":{$lit,"model-scale":[1,1,1],"model-rotation":[0,0,0]}}""",
             """{"id":"$TREES_LO","type":"model","source":"$TREES","minzoom":$MIN_ZOOM,"maxzoom":$DETAIL_ZOOM,"layout":{$hidden,"model-id":${tree("lo")}},"paint":$trees}""",
             """{"id":"$TREES_HI","type":"model","source":"$TREES","minzoom":$DETAIL_ZOOM,"layout":{$hidden,"model-id":${tree("hi")}},"paint":$trees}""",
-            """{"id":"$LAMP_MODELS","type":"model","source":"$LAMPS","minzoom":$MIN_ZOOM,"layout":{$hidden,"model-id":"gensen-city-lamp"},"paint":{"model-type":"common-3d","model-scale":[1,1,1],"model-rotation":[0,0,["random",0,360,["id"]]],"model-emissive-strength":1,"model-cast-shadows":false}}""",
+            """{"id":"$LAMP_MODELS","type":"model","source":"$LAMPS","minzoom":$MIN_ZOOM,"layout":{$hidden,"model-id":"gensen-city-lamp"},"paint":{"model-type":"common-3d","model-scale":[1,1,1],$rotation,"model-emissive-strength":1,"model-cast-shadows":false}}""",
         )
     }
     /**

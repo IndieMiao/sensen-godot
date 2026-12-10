@@ -76,7 +76,7 @@ internal class CityChunkCache(
     fun cached(key: String, hash: String): CityLoaded? {
         val name = "$key.$hash"
         synchronized(this) { val entry = entries[name] ?: return null; entry.used = ++clock }
-        return runCatching { load(name, hash) }.getOrNull()
+        return runCatching { load(name, hash) }.getOrElse { drop(name); null }
     }
 
     /** Downloads the chunk unless it is on the device or already coming; [done] gets it, or null on any failure. */
@@ -85,7 +85,8 @@ internal class CityChunkCache(
         if (!inFlight.add(name)) return
         io.execute {
             val loaded = runCatching {
-                synchronized(this) { entries[name] }?.let { return@runCatching load(name, hash) }
+                // On the device and whole: done. Broken (the system cleared part of the cache dir): fetched again.
+                if (synchronized(this) { entries[name] } != null) runCatching { load(name, hash) }.onSuccess { return@runCatching it }.onFailure { drop(name) }
                 val started = System.nanoTime()
                 val wire = read(CityPayload.chunkUrl(base, key, hash), CityPayload.MAX_CHUNK_BYTES)
                 val raw = gunzip(wire)
@@ -110,6 +111,13 @@ internal class CityChunkCache(
         val chunk = CityPayload.header(File(dir, "$name.json").readText())
         fun file(kind: String, size: Int) = File(dir, "$name.$kind.glb").takeIf { size > 0 }?.also { require(it.length() == size.toLong()) }
         return CityLoaded(hash, chunk, file("tile", chunk.tileBytes), file("gear", chunk.gearBytes))
+    }
+
+    /** Forgets a chunk and deletes its files (header first, as trim()). */
+    private fun drop(name: String) {
+        synchronized(this) { entries.remove(name) }
+        for (suffix in listOf(".json", ".tile.glb", ".gear.glb")) File(dir, name + suffix).delete()
+        log("dropped broken $name")
     }
 
     /** Least recently used first, never a pinned chunk, until the cache fits its budget. */

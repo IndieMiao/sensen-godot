@@ -110,6 +110,11 @@ class CityPayloadTest {
         assertTrue(layers.all { it.getAsJsonObject("layout").get("visibility").asString == "none" })
         assertEquals("circle", layers.first().get("type").asString, "the flat glow before every model")
         assertEquals(18.0, layers.first { it.get("id").asString == CityPayload.GEAR }.get("minzoom").asDouble)
+        // A literal [0, 0, x] holding an expression is not an expression: Mapbox refuses the layer (the miniatures' pattern instead).
+        for (layer in layers.filter { it.get("type").asString == "model" }) {
+            val rotation = layer.getAsJsonObject("paint").get("model-rotation").asJsonArray
+            assertTrue(rotation[0].isJsonPrimitive && (rotation[0].asJsonPrimitive.isString || rotation.all { it.isJsonPrimitive }), "${layer.get("id")}: $rotation")
+        }
         val source = JsonParser.parseString(CityPayload.source()).asJsonObject
         assertEquals(16, source.get("maxzoom").asInt, "scheme B: point sources at maxzoom 16")
         val lights = JsonParser.parseString(CityPayload.LIGHTS).asJsonArray

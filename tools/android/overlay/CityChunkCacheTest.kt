@@ -111,6 +111,17 @@ class CityChunkCacheTest {
         assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".glb") }, "nothing half-written stays")
     }
 
+    @Test fun aChunkBrokenOnTheDeviceIsFetchedAgain() {
+        val hash = chunk("6_0", tile = 300)
+        val store = cache()
+        assertNotNull(fetch(store, "6_0", hash))
+        File(dir, "6_0.$hash.tile.glb").delete() // The system cleared part of the cache directory.
+        assertEquals(300L, fetch(store, "6_0", hash)!!.tile!!.length())
+        File(dir, "6_0.$hash.tile.glb").writeBytes(ByteArray(10))
+        assertNull(store.cached("6_0", hash), "a truncated file is not drawn")
+        assertEquals(300L, fetch(store, "6_0", hash)!!.tile!!.length(), "and comes again")
+    }
+
     @Test fun leastRecentlyUsedGoesFirstButNeverAChunkInUse() {
         val a = chunk("0_0", tile = 4000); val b = chunk("1_0", tile = 4000); val c = chunk("2_0", tile = 4000)
         val store = cache(budget = 9000)
