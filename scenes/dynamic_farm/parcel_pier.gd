@@ -1707,7 +1707,7 @@ func _build_hud() -> void:
 	add_child(phone_layer)
 	phone_key = PhoneKey.new()
 	phone_layer.add_child(phone_key)
-	phone_key.place_tip(safety_toast_top(), [_top])
+	phone_key.place_tip(safety_toast_top(), [_top, coins])   # SEN-C-661: under the coins capsule on the second row too
 	phone_key.show_arg(phone_arg)
 
 ## SEN-C-598: the phone button shows with the pier's HUD and steps aside under the safety layer's drawers and cards (the
