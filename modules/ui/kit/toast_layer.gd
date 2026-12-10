@@ -87,6 +87,11 @@ var _pill_foot := -1.0   # anchor_pill_foot: the pill's bottom edge this far ove
 var _pill_clear: Array = []   # keep_clear_of(): weak refs to the controls the pill moves under only where it meets them
 var _bottom_y := -1.0   # anchor_bottom: the toast's bottom edge, layer-local; -1 when it sits above an anchor
 var _top_y := -1.0      # anchor_below (SEN-C-684): the toast's top edge, layer-local; -1 when not set
+## anchor_below (SEN-C-688), layer-local: the panel's top band (the toast goes above or over it when the foot leaves no
+## room), the part of it the toast stays clear of (✕'s hit area), and the highest the toast's top may sit (the safe top).
+var _band := Rect2()
+var _keep_off := Rect2()
+var _ceiling := 0.0
 var _width := WIDTH
 var _fit := false   # anchor_above(…, fit): wider than _width when the sentence needs it on one line
 
@@ -228,11 +233,17 @@ func anchor_bottom(y: float, width := WIDTH) -> void:
 ## SEN-C-684 (SEN-C-682 D-1848 §1): sit with the top edge at layer-local `y`, `width` wide, growing down — under the foot
 ## of a modal panel with no decision area, clear of its keys and cells. Kept on the layer: where the foot leaves no room,
 ## the card rises just enough to show whole (SPACE_S4 over the layer's bottom).
-func anchor_below(y: float, width := WIDTH) -> void:
+## SEN-C-688: given the panel's top `band` (layer-local: its header, the hero and name tag's strip), a toast the foot leaves
+## no room for (whole, SPACE_S4 over the layer's bottom) goes SPACE_S4 above the band while its top stays at or under
+## `ceiling`; else over the band, centred on it, clear of `keep_off` (✕'s hit area) — never over the panel's cells or keys.
+func anchor_below(y: float, width := WIDTH, band := Rect2(), keep_off := Rect2(), ceiling := 0.0) -> void:
 	_pill = false
 	_anchor = null
 	_bottom_y = -1.0
 	_top_y = y
+	_band = band
+	_keep_off = keep_off
+	_ceiling = ceiling
 	_width = width
 	_fit = false
 	_place()
@@ -468,9 +479,23 @@ func _place() -> void:
 	_panel.custom_minimum_size = Vector2(w, UiTokens.SIZE_TOAST_MIN_H)
 	var h := _panel.get_combined_minimum_size().y
 	_panel.size = Vector2(w, h)
+	if _top_y >= 0.0:
+		_panel.position = _below(w, h)
+		return
 	var bottom := _bottom_y if _bottom_y >= 0.0 else anchor_top() - UiTokens.SPACE_OVERLAY_BODY
-	if _top_y >= 0.0: bottom = minf(_top_y + h, size.y - UiTokens.SPACE_S4)
 	_panel.position = Vector2(UiTokens.SPACE_PAGE, bottom - h)
+
+## anchor_below()'s place for a card `w` × `h` (SEN-C-684, SEN-C-688): under the foot where it fits whole; else above the
+## panel's band where that fits under the ceiling; else over the band; with no band, raised just enough to show whole.
+func _below(w: float, h: float) -> Vector2:
+	var floor_y := size.y - UiTokens.SPACE_S4
+	if _top_y + h <= floor_y or not _band.has_area(): return Vector2(UiTokens.SPACE_PAGE, minf(_top_y, floor_y - h))
+	var above := _band.position.y - UiTokens.SPACE_S4 - h
+	if above >= _ceiling: return Vector2(UiTokens.SPACE_PAGE, above)
+	var at := Vector2(_band.get_center().x - w * 0.5, maxf(_band.get_center().y - h * 0.5, _ceiling))
+	if _keep_off.has_area() and Rect2(at, Vector2(w, h)).intersects(_keep_off): at.x = _keep_off.position.x - w
+	at.x = maxf(at.x, _band.position.x)
+	return at
 
 ## A card's width with `label`'s sentence on one line (the R1 padding, the disc and its gap, the text).
 static func line_width(label: Label) -> float:
