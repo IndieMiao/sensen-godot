@@ -371,7 +371,7 @@ func _build_hud() -> void:
 	phone_key.yield_top = drawer_top
 	phone_key.home_tip = "" # the cottage stands on the farm: no line to send the player there
 	_ui.add_child(phone_key)
-	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5, [_top])
+	phone_key.place_tip(_top.offset_top + _top.get_combined_minimum_size().y + UiTokens.SPACE_S5, [_top, coins])   # SEN-C-661: under the coins capsule too
 	phone_key.show_save(parcel_id, farm, server_now())
 	farm_updated.connect(func(f: Dictionary, _v: int): phone_key.show_save(parcel_id, f, server_now()))
 	_toast = ToastLayer.new()

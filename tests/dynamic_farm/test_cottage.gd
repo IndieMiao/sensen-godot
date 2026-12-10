@@ -28,8 +28,11 @@ const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_cottage"
 const PARCEL := "p-3512001"
+## The save's folder, one per process: every checkout of the project on a machine shares one user:// (app_userdata/
+## SensenAvatar), so a fixed folder let a second run (another worktree or session) empty or overwrite this run's save
+## mid-round (C-670/C-671: the pot gone, its round never reaching the wait). Removed again when the run ends.
+var save_dir := "user://test_parcel_cottage_%d" % OS.get_process_id()
 var checks := 0
 var failures := 0
 var clock := [T0]
@@ -80,11 +83,11 @@ func _run() -> void:
 		zh.add_message(pair[0], pair[1])
 	TranslationServer.add_translation(zh)
 	TranslationServer.set_locale("zh_CN")
-	DirAccess.make_dir_recursive_absolute(DIR)
-	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.make_dir_recursive_absolute(save_dir)
+	_clear_save_dir()
 	var router := Router.new()
 	RouterFixture.install(root, router)
-	var store := LocalStore.new(PARCEL, DIR)
+	var store := LocalStore.new(PARCEL, save_dir)
 	# The save's clock runs with real time (a round's inputs are taken up to how long the pot has cooked), plus jumps.
 	var started := Time.get_ticks_msec()
 	store.now_ms = func() -> int: return clock[0] + Time.get_ticks_msec() - started
@@ -130,6 +133,15 @@ func _run() -> void:
 	_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
 		and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
 		% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
+	# SEN-C-661: the phone key's tip (a task row's line) is a pill under the coins capsule, not over it on the second row.
+	if room.phone_key != null:
+		var tip: ToastLayer = room.phone_key.tip_layer()
+		tip.show_toast("Head back to the map and tap Washington Square for a coop blueprint.", ToastLayer.Severity.INFO)
+		var tip_pill: Control = tip._panel
+		var under := func() -> bool: return tip_pill.is_visible_in_tree() and is_equal_approx(tip_pill.get_global_rect().position.y, coin_rect.end.y + ToastLayer.PILL_GAP)
+		_check(await _wait_for(under) and not tip_pill.get_global_rect().intersects(coin_rect) and not tip_pill.get_global_rect().intersects(top.get_global_rect()),
+			"SEN-C-661: the phone tip's pill %s under the coins capsule %s and the bar" % [tip_pill.get_global_rect(), coin_rect])
+		tip.dismiss()
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
 	# A tap on the stove: the player walks to it and the kitchen opens, pushed in. C-666: the tap goes through the room's
@@ -228,7 +240,14 @@ func _run() -> void:
 	_reveal_tiers()
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
+	_clear_save_dir()
+	DirAccess.remove_absolute(save_dir)
 	quit(1 if failures else 0)
+
+
+func _clear_save_dir() -> void:
+	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
+
 
 ## SEN-C-225: a cottage with all three kitchen upgrades. The range stands for the hearth (two burners, `Stove · 2/2 free`),
 ## the spice rack with its four jars, the warming cabinet as a facility (`Warming Cabinet` · `2/6`) showing two plates;
@@ -434,7 +453,7 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	# C-358: the farm's name table (a name the server's content gives Timber that KitchenCopy does not know) and a seen
 	# record where Stone grew (10 → 12) and the carrot came since.
 	var names := {"wood": "Oak Timber"}
-	var seen_path := DIR.path_join("bag_seen.json")
+	var seen_path := save_dir.path_join("bag_seen.json")
 	var seen_file := FileAccess.open(seen_path, FileAccess.WRITE)
 	seen_file.store_string(JSON.stringify({PARCEL: {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 10}}))
 	seen_file.close()
