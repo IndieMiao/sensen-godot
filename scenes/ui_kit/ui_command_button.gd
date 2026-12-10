@@ -44,6 +44,9 @@ var min_width := 0.0: set = set_min_width
 ## The visible key drawn narrower than its touch area, this far in from each side (Compact/Shop action: a 68 × 34 key in
 ## its 76 × 44 touch area, q(151)); 0 draws the whole width. Kept through every state, as fit_text is.
 var visual_inset_x := 0.0: set = set_visual_inset_x
+## A full-size key drawn this high instead of CommandButton's 48 (the v3 Settings' `Sign out`, 44: C-85 ③, C-677); 0
+## keeps 48. Kept through every redraw, as min_width is.
+var key_height := 0.0: set = set_key_height
 
 ## Kind=need-energy (SGODOT-266, Figma CommandButton): with a reason, an Energy shortfall on a priced action — the
 ## action with its gap (`Fly · Need 30 Energy`) in the warning tint and a warning label, not the grey; still tappable
@@ -90,6 +93,7 @@ func set_phase(v: CommandLifecycle.State) -> void: phase = v; _apply()
 func set_fit_text(v: bool) -> void: fit_text = v; _fit()
 func set_sends(v: bool) -> void: sends = v; _apply()
 func set_min_width(v: float) -> void: min_width = v; _apply()
+func set_key_height(v: float) -> void: key_height = v; _apply()
 func set_bar(v: bool) -> void: bar = v; _apply()
 func set_visual_inset_x(v: float) -> void: visual_inset_x = v; _fit()
 func set_need_energy(v: bool) -> void:
@@ -240,7 +244,7 @@ func _apply() -> void:
 		custom_minimum_size = Vector2(min_width, 0.0)
 		UiKit.ensure_hit_area(self)
 	else:
-		custom_minimum_size = Vector2(maxf(UiTokens.SIZE_TOUCH, min_width), UiTokens.SIZE_COMMAND)
+		custom_minimum_size = Vector2(maxf(UiTokens.SIZE_TOUCH, min_width), key_height if key_height > 0.0 else UiTokens.SIZE_COMMAND)
 	modulate.a = UiTokens.OPACITY_PENDING if phase == CommandLifecycle.State.PENDING else 1.0
 	_outline_when_enabled()
 	if fit_text or visual_inset_x > 0.0: _fit()
