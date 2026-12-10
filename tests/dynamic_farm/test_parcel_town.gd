@@ -909,6 +909,8 @@ func _hand_in_rows() -> void:
 			and tiles.all(func(t): return is_equal_approx(t.position.y, tiles[0].position.y)),
 			"%s: Timber, Stone and Coins in four equal columns across the card, centred, top-aligned (%s)" % [id, gr])
 		_check((grid.find_child("Need_coins", false, false) as UiNeedTile).stacked(), "%s: `Coins 640/…` folds its name in a 73 column" % id)
+		# C-707: SEN-C-701 design v2's row height, which the Animals card now matches.
+		_check(is_equal_approx(cr.size.y, 144.0), "%s: the card is 144 high (%s)" % [id, cr.size])
 	var wing_effect := sheet.cards.extension.find_child("Effect", true, false) as Label
 	var cab_name := sheet.cards.warming_cabinet.find_child("Name", true, false) as Label
 	_check(sheet.keys.extension.text == "Farm Lv5 needed" and wing_effect.get_line_count() == 1 and cab_name.get_line_count() == 1

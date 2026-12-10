@@ -13,6 +13,9 @@ extends Container
 ## The HAND-IN row's columns and the narrowest column before it takes fewer (SEN-C-701 design v2 §2).
 const COLUMNS := 4
 const MIN_COLUMN := 62.0
+## How far under a whole number of `min_column` a width may fall and still take it (C-707): a scaled 124 laid out as
+## 123.99 keeps its two columns of 62. A tenth of a pixel, as a Control's float32 size cannot carry 0.01 exactly.
+const FIT_SLACK := 0.1
 
 var columns := COLUMNS
 ## The narrowest column (0: always `columns`).
@@ -27,10 +30,11 @@ func _init(tiles: Array = [], columns_ := 4) -> void:
 func tiles() -> Array:
 	return get_children().filter(func(c): return c is Control and (c as Control).visible)
 
-## How many columns the current width takes: `columns`, fewer when one would be narrower than `min_column`.
+## How many columns the current width takes: `columns`, fewer when one would be narrower than `min_column` (a width
+## FIT_SLACK short of a whole number of them still takes it).
 func column_count() -> int:
 	if min_column <= 0.0 or size.x <= 0.0: return columns
-	return clampi(int(floor(size.x / min_column)), 1, columns)
+	return clampi(int(floor((size.x + FIT_SLACK) / min_column)), 1, columns)
 
 ## One column's width.
 func column_width() -> float: return size.x / float(column_count())
