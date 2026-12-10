@@ -29,6 +29,11 @@ export interface ChatTermsConfig {
   url: string;
 }
 export const DEFAULT_CHAT_TERMS: ChatTermsConfig = { version: 1, url: '' };
+/**
+ * 第一个写了组队语音的条款版本（SEN-C-559，docs/legal/dynamic-farm-terms.md 第 2 版）。条款跟语音一起上线：
+ * 开着语音（DF_VOICE=1）时不设 CHAT_TERMS_VERSION 就是这一版，设了也不能更低；语音关着时仍是第 1 版，不让玩家在语音上线前重新同意。
+ */
+export const VOICE_CHAT_TERMS_VERSION = 2;
 
 export interface Agreement { version: number; agreed_at: number }
 
@@ -120,13 +125,14 @@ export class ChatTerms {
 }
 
 /**
- * CHAT_TERMS_VERSION：不设为 1，1–9999 的整数；CHAT_TERMS_URL：不设为空（还没有条款页面），设了必须是 https 地址。
- * 有一项不对返回 null，进程拒绝启动。
+ * CHAT_TERMS_VERSION：1–9999 的整数，不设为 1；开着语音（voice）时不设为 VOICE_CHAT_TERMS_VERSION，设了不能比它低。
+ * CHAT_TERMS_URL：不设为空（还没有条款页面），设了必须是 https 地址。有一项不对返回 null，进程拒绝启动。
  */
-export function chatTermsFromEnv(env: Record<string, string | undefined>): ChatTermsConfig | null {
+export function chatTermsFromEnv(env: Record<string, string | undefined>, voice = false): ChatTermsConfig | null {
   const rawVersion = env.CHAT_TERMS_VERSION ?? '';
-  const version = rawVersion === '' ? DEFAULT_CHAT_TERMS.version : /^\d{1,4}$/.test(rawVersion) ? Number(rawVersion) : NaN;
-  if (!Number.isInteger(version) || version < 1 || version > MAX_TERMS_VERSION) return null;
+  const least = voice ? VOICE_CHAT_TERMS_VERSION : DEFAULT_CHAT_TERMS.version;
+  const version = rawVersion === '' ? least : /^\d{1,4}$/.test(rawVersion) ? Number(rawVersion) : NaN;
+  if (!Number.isInteger(version) || version < least || version > MAX_TERMS_VERSION) return null;
   const url = (env.CHAT_TERMS_URL ?? '').trim();
   if (url !== '' && !isHttpsUrl(url)) return null;
   return { version, url };

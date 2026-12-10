@@ -39,7 +39,7 @@ import { PgChatMuteStore, autoMuteReportersFromEnv } from './parcels/chat_safety
 import { PgFriendStore, friendLimitsFromEnv, parcelFriendsFromEnv, scheduleFriendPurge } from './parcels/friends.js';
 import { PgSocialStore, scheduleDmPurge, socialFromEnv } from './parcels/social.js';
 import { PgVisitStore } from './parcels/visits.js';
-import { chatTermsFromEnv, PgChatTermsStore } from './parcels/chat_terms.js';
+import { chatTermsFromEnv, PgChatTermsStore, VOICE_CHAT_TERMS_VERSION } from './parcels/chat_terms.js';
 import { dfVoiceFromEnv, PgAgeStore } from './parcels/voice_team.js';
 
 const need = (k: string): string => {
@@ -69,13 +69,14 @@ const parcelFriendsOn = parcelFriendsFromEnv(process.env);
 if (parcelFriendsOn === null) { console.error('PARCEL_FRIENDS 只能是 0 或 1（不设为关）'); process.exit(1); }
 const social = socialFromEnv(process.env);
 if (typeof social === 'string') { console.error(social); process.exit(1); }
-const chatTerms = chatTermsFromEnv(process.env);
-if (chatTerms === null) { console.error('CHAT_TERMS_VERSION 只能是 1–9999 的整数（不设为 1），CHAT_TERMS_URL 只能是空或 https 地址'); process.exit(1); }
 // Friend-team voice (SEN-C-541): DF_VOICE and DF_LIVEKIT_* / DF_VOICE_*, separate from Journey's LIVEKIT_* (pinned empty in
 // production). Off unless DF_VOICE=1; it needs friends and the social connection (PARCEL_FRIENDS=1) and the rooms.
 const dfVoice = dfVoiceFromEnv(process.env);
 if (typeof dfVoice === 'string') { console.error(dfVoice); process.exit(1); }
 if (dfVoice && (!parcelFriendsOn || !parcelOnlineOn)) { console.error('DF_VOICE 要和 PARCEL_FRIENDS=1、PARCEL_ONLINE 一起开（组队只在好友之间，推送走社交连接）'); process.exit(1); }
+// Chat terms (C-526): the terms that cover voice (version 2, SEN-C-559) go live with voice, so DF_VOICE=1 moves the default to 2.
+const chatTerms = chatTermsFromEnv(process.env, Boolean(dfVoice));
+if (chatTerms === null) { console.error(`CHAT_TERMS_VERSION 只能是 1–9999 的整数（不设为 1；开语音时不设为 ${VOICE_CHAT_TERMS_VERSION}，也不能比它低），CHAT_TERMS_URL 只能是空或 https 地址`); process.exit(1); }
 const guestAccountsClosed = guestAccountsClosedFromEnv(process.env);
 if (guestAccountsClosed === null) { console.error('GUEST_ACCOUNTS 只能是 open 或 closed'); process.exit(1); }
 const accountLimits = accountLimitsFromEnv(process.env);
