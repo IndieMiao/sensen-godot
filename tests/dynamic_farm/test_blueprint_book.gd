@@ -142,13 +142,24 @@ func _any_order() -> void:
 	_check(_book_types() == ["cottage", "coop", "barn", "well"], "the page lists the blueprints in the rules' order: %s" % [_book_types()])
 	_check(scene._book.cards.size() == 4 and farming._bag.body.is_ancestor_of(scene._book), "one card each, in the bag's body")
 	var barn = scene._book.keys.barn
-	_check(barn.reason == "Need 8 more %s" % farming.item_name("wood") and scene._book.keys.cottage.reason == "" and scene._book.keys.well.label == "Place",
-		"short of Timber the barn's key reads its gap; the others read Place (%s)" % barn.reason)
+	# C-704 (SEN-Q-1125): short of Timber the barn's key is a grey `Place`, no gap written; its Timber tile is amber.
+	_check(barn.reason == "Place" and barn.text == "Place" and barn.is_unavailable() and scene._book.keys.cottage.reason == ""
+		and scene._book.keys.well.label == "Place", "short of Timber the barn's key is a grey Place; the others read Place (%s)" % barn.reason)
 	var barn_card: Control = scene._book.card_of("barn")
 	var tiles: Array = barn_card.find_children("Need_*", "", true, false)
 	_check(tiles.size() == 2 and tiles[0].have == 12 and tiles[0].need == 20 and tiles[1].have == 10,
 		"the barn card's NEED-TILEs: Timber 12/20, Stone 10/10")
+	# C-704: the card's 124-wide column takes two equal columns: both tiles on one line, each centred in its column; the
+	# card stays 248 wide.
+	var grid: UiNeedGrid = barn_card.find_child("Materials", true, false)
+	var centred: bool = grid != null and range(tiles.size()).all(func(i: int) -> bool:
+		return absf(tiles[i].position.x + tiles[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) <= 0.5)
+	_check(grid != null and grid.column_count() == 2 and is_equal_approx(grid.size.x, 124.0) and is_equal_approx(tiles[0].position.y, tiles[1].position.y)
+		and centred and is_equal_approx(barn_card.size.x, 248.0),
+		"the barn card: two columns of 62 in its 124 column, Timber and Stone side by side, 248 wide (%s)" % [grid.size if grid else null])
 	barn.pressed.emit()
+	_check((UiMotion.reduced or barn.has_meta(&"_ui_shake")) and tiles[0].modulate == UiTokens.COLOR_AMBER and tiles[1].modulate == Color.WHITE,
+		"a tap on the grey key shakes it and flashes the short Timber tile amber")
 	await process_frame
 	_check(scene.book_open() and scene._placement == null, "the barn's grey key places nothing; the page stays")
 	# R2: the Items page has the bag's items but no blueprint; the Blueprints tab back.

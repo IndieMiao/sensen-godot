@@ -76,8 +76,9 @@ As P0's Homestead levels, Lv1 to Lv7 for now (`farm_levels` in `assets/farm/data
 the earlier 40 / 60 / 70 / 80 keeps its level and coins; C-309 (0.4.8, SEN-C-306 §4.3, owner SEN-Q-468) adds Lv6 for 1,500
 coins, 26 Timber and 20 Stone and Lv7 for 2,000, 32 and 24, which only raise Max Energy and open the 0.4.8 seeds: pineapple
 and sweet potato from Lv5, strawberry Lv6, melon Lv7). Scott's greeting has `Upgrade Farm`, which opens the upgrade
-sheet (`parcel_upgrade.gd`, P0's HOME-1 in the kit: NEED-TILEs for Timber, Stone and Coins, What changes, the first gap on
-the Upgrade key per LOCK-10); Upgrade sends `upgrade_farm`. The server takes the next level's coins and materials (no
+sheet (`parcel_upgrade.gd`, P0's HOME-1 in the kit: NEED-TILEs for Timber, Stone and Coins in four equal columns, What
+changes, the Upgrade key; short of anything it is a grey `Upgrade` and the amber tile shows the gap, C-704 / SEN-Q-1125);
+Upgrade sends `upgrade_farm`. The server takes the next level's coins and materials (no
 Energy) or refuses the whole batch (`NOT_ENOUGH` naming the first short material, then `NOT_ENOUGH_COINS`; `MAX_LEVEL`
 at the top). Each level adds `energy.per_level` (10) to Max Energy; wells are 1 at Lv1, 2 from Lv3 and 3 from Lv5 (a
 level's `buildings`), and Lv3 and Lv5 put one Well Blueprint in the bag (`gift`), which `Build Well` uses. Tilled cells
@@ -229,8 +230,9 @@ blueprint is in the bag or a building stands (R2), and hides under the book and 
 modal panel (`Blueprints` tag, the hero, ✕, scrim, Back): one 248 × 128 card per type of the rules' `buildings` in that
 order whose blueprint the bag holds (`book_entries()`), the list scrolling past 80 % of the screen. A card shows the
 building drawn once at the farm's 43° / 14.5° angle (`blueprint_thumbs.gd`, a SubViewport per type) on blueprint paper with
-`×N`, its name, its `materials` as NEED-TILE S and one key: `Place`, `Need N more <item>` (`build_gap`) or `Farm Lv3
-needed` (the level whose limit allows one more; a type at a limit no level raises is left out). A grey key shakes and
+`×N`, its name, its `materials` as NEED-TILE S in two equal columns and one key: `Place`, a grey `Place` when a material is
+short (C-704 / SEN-Q-1125: the amber tile shows the gap; `build_gap` still words it) or `Farm Lv3 needed` (the level
+whose limit allows one more; a type at a limit no level raises is left out). A grey key shakes and
 flashes the short tile, nothing more. `No blueprints` alone when the bag has none. Place fades the book (120) into that
 type's placement (`begin_placement(type)`), with the type's name in a dark glass chip under the avatar; Rotate turns
 the model over 160 ms ease-out (the spot is judged at once). Build lands back on the farm; Cancel and Android Back in a
@@ -372,8 +374,9 @@ device QA entry on that server: `tools/dev/dynamic_farm/pizza_shift_qa.tscn`. No
 Scott sells the cottage kitchen's three upgrades (the owner's table SEN-C-223 §4.3, SEN-Q-342; `kitchen.upgrades` in
 the rules): the Spice Rack (800 coins, 10 Timber, 10 Stone, Lv3), the Warming Cabinet (1,500, 20, 15, Lv4) and the
 Kitchen Wing (3,000, 40, 30, Lv5). His greeting's last key, `Kitchen` (secondary), opens `kitchen_upgrades.gd`: one card
-each with its NEED-TILEs and `Buy` or the first gap (`Cottage needed`, `Farm Lv3 needed`, `Need 4 more Timber`,
-`Need 120 more coins`, as the server refuses); `buy_kitchen_upgrade` builds it at once (nothing to place) and a bought
+each a HAND-IN row (C-704 / SEN-Q-1125: `Buy` top right, its NEED-TILEs in four equal columns under it): `Buy`, a gate
+(`Cottage needed`, `Farm Lv3 needed`) or, short of materials or coins, a grey `Buy` (the amber tile shows the gap), as
+the server refuses; `buy_kitchen_upgrade` builds it at once (nothing to place) and a bought
 card reads `Built`. In the cottage (`parcel_cottage.gd`) the wing's range replaces the hearth (two burners), the rack
 stands with its four jars and the cabinet with a plate per dish it keeps; the cabinet is a facility (`Warming Cabinet` ·
 `2/6`) whose sheet (`cabinet_sheet.gd`, P0's COOK-P0-6) eats from it (`eat` from `cabinet`) or takes one into the bag
@@ -387,8 +390,8 @@ A new coop, barn or sheep pen brings one animal; Scott sells more (the owner's t
 rules: hens 60–140 coins + 5 Carrot up to 6, cows 200–400 + 10 Corn up to 4, sheep 100–280 + 6 Wild Herb up to 8). His
 greeting's last key, `Animals` (secondary, after `Kitchen`; LOCK-16 reconsidered in SEN-Q-959), opens `animals_sheet.gd`
 (design SEN-C-599 D-1624): Chicken, Cow and Sheep always, each with `now/most`, the next one's feed and coins as
-NEED-TILEs and `Buy` or the first gap as the server refuses (`Coop needed`, `Coop full`, `Need 3 more Carrot`,
-`Need 120 more coins`). `buy_animal` goes out with every Buy held still; the answer redraws the sheet and says
+NEED-TILEs in four equal columns and `Buy` top right (C-704 / SEN-Q-1125), or a gate as the server refuses (`Coop needed`,
+`Coop full`); short of feed or coins a grey `Buy` (the amber tile shows the gap). `buy_animal` goes out with every Buy held still; the answer redraws the sheet and says
 `Chicken added`. A refusal because the save changed says nothing (the grey key does); any other failure says
 `Couldn't buy. Try again.`. The pictures are the animals' models drawn once (`blueprint_thumbs.gd` `animal`); the farm
 draws a yard again when its herd grows (`parcel_livestock.gd`). Tests: `test_animals_sheet.gd` (shared

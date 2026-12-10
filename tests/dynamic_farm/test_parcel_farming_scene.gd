@@ -940,6 +940,7 @@ class TeamStandIn extends Node:
 	func members() -> Array: return [{"handle": "me"}, {"handle": "leo"}]
 	func anyone_speaking() -> bool: return false
 	func banned() -> bool: return false
+	func can_speak() -> bool: return true   # SEN-C-642: the mic key's lock reads can_speak() (banned or a listen-only grant)
 	func microphone_on() -> bool: return false
 	func microphone_refused() -> bool: return false
 	func speaking(_h: String) -> bool: return false

@@ -21,6 +21,8 @@ extends VBoxContainer
 ## under them the needs in UiNeedGrid's four equal columns. No fact lines (the counts are on the tiles). A Reward too
 ## long for its column (`330 coins · Bonus resets in 9h 12m`) breaks after its ` · `. An unavailable key keeps its verb
 ## in the grey look (`reason_beside`): the gap is not written (SEN-Q-1108), the amber tiles show it.
+## C-704 (SEN-C-701 design v2, owner SEN-Q-1125): that layout is the kit's HAND-IN row (UiHandInRow): the compact row
+## builds its top line with UiHandInRow.top_row() / place_key() and its needs with UiNeedTile.grid(), unchanged.
 
 signal command_pressed
 signal unavailable_pressed(reason: String)
@@ -35,10 +37,9 @@ const _COMMAND_W := 152.0
 const _NEEDS_PAD := 4
 const _FACT_ICON := 12.0
 const _FACT_ICON_GAP := 4
-## C-696 compact layout: the key's width, its gap to the lines beside it, the needs' gap under them.
-const _COMPACT_COMMAND_W := 104.0
-const _COMPACT_KEY_GAP := 8
-const _COMPACT_NEEDS_TOP := 4
+## C-696 compact layout: the key's width and the needs' gap under the lines (UiHandInRow's).
+const _COMPACT_COMMAND_W := UiHandInRow.KEY_W
+const _COMPACT_NEEDS_TOP := UiHandInRow.NEED_TOP
 
 var request_id := ""
 
@@ -109,16 +110,8 @@ func _init(compact_ := false) -> void:
 ## C-696: the title line (with the status tag) and the Reward line on the left, the key on the right; then the needs.
 func _compact_layout() -> void:
 	add_theme_constant_override(&"separation", 0)
-	var top := HBoxContainer.new()
-	top.name = "Top"
-	top.add_theme_constant_override(&"separation", _COMPACT_KEY_GAP)
-	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var left := VBoxContainer.new()
-	left.name = "Lines"
-	left.add_theme_constant_override(&"separation", _GAP)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var left := UiHandInRow.new_lines()
+	var top := UiHandInRow.top_row(left)
 	for c in [_title_line, _status, _facts, _reward_row, _command]: remove_child(c)
 	# The tag follows the title › on its line (8 after the chevron), the rest of the line stays tappable.
 	_title_line.add_child(_status)
@@ -134,11 +127,8 @@ func _compact_layout() -> void:
 	(_reward_row.get_child(0) as Control).size_flags_vertical = Control.SIZE_SHRINK_BEGIN   # `Reward` beside the value's first line
 	_reward.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	_reward_row.resized.connect(_fit_reward)
-	top.add_child(left)
-	_command.size_flags_horizontal = Control.SIZE_SHRINK_END
-	_command.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UiHandInRow.place_key(top, _command)
 	_command.reason_beside = true
-	top.add_child(_command)
 	add_child(top)
 	move_child(top, 0)
 	_facts.visible = false
@@ -215,7 +205,7 @@ func show_request(d: Dictionary) -> void:
 			var id := str(n.get("id", ""))
 			tile.pressed.connect(func(): need_pressed.emit(id, tile))
 			tiles.append(tile)
-	if not tiles.is_empty(): _needs.add_child(UiNeedGrid.new(tiles) if compact else UiNeedTile.group(tiles))
+	if not tiles.is_empty(): _needs.add_child(UiNeedTile.grid(tiles) if compact else UiNeedTile.group(tiles))
 	_needs.visible = not tiles.is_empty()
 	var label := str(d.get("command", ""))
 	_command.visible = not done and label != ""

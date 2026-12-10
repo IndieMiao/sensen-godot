@@ -15,8 +15,8 @@ extends RefCounted
 const BASE := "/parcels/voice"
 const OFF := "off"
 const UNAUTHENTICATED := "unauthenticated"
-## The reasons a teammate may be reported for (the server's TEAM_REPORT_REASONS). `offensive_message` is not one: see report().
-const REASONS := ["offensive_voice", "harassment", "offensive_name", "cheating", "other"]
+## The reasons a teammate may be reported for (the server's TEAM_REPORT_REASONS, SEN-C-638).
+const REASONS := ["offensive_voice", "offensive_message", "harassment", "offensive_name", "cheating", "other"]
 
 var client: ApiClient
 ## Tests: (method, path, body) -> {ok: bool (a 2xx), json: Dictionary, status?: int}; set, it replaces the client.
@@ -42,8 +42,9 @@ func block(handle: String) -> Dictionary: return await _post("/team/block", {"ha
 ## The age page's answer (C-531): the server keeps it too (SEN-Q-871 point 6). {ok: true, age_ok} or a refusal.
 func age(ok: bool) -> Dictionary: return await _post("/age", {"ok": ok})
 
-## A report of a teammate. The drawer's `Offensive chat` (offensive_message, D-1453 5E) is not a reason the team's
-## report takes (no message to attach in voice): it goes as `other`, which the automatic voice ban does not count.
+## A report of a teammate. The drawer's `Offensive chat` (D-1453 5E) goes as itself, offensive_message (SEN-C-642): the
+## server takes it from a teammate since SEN-C-638 and counts it for the text chat's automatic mute, not the voice ban
+## (C-638#33). A reason the team's report does not take goes as `other`.
 func report(handle: String, reason: String) -> Dictionary:
 	var sent := reason if REASONS.has(reason) else "other"
 	return await _post("/team/report", {"handle": handle, "reason": sent})
