@@ -6,6 +6,10 @@ extends SceneTree
 ## C-293: Settings › Sign out, the last thing on the page under Delete account: asked first; Cancel, the scrim and Back
 ## keep the account; Sign out revokes the token, no guest sign-in, the profile closes and the plain sign-in panel comes.
 const ACCOUNT_RESTORE := "sensen/dynamic_farm/account_restore"
+## C-672 (as C-671's test_cottage): the saved account's file, one per process. Every checkout of the project on a
+## machine shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-run.
+## Cleared again when the run ends.
+var ACCOUNT := "user://test_account_delete_%d.json" % OS.get_process_id()
 var checks := 0
 var failures := 0
 
@@ -69,7 +73,7 @@ func _run() -> void:
 			return ApiClient.Response.new(true, 200, {"ok": true, "allow_visits": true}, "")
 		if method == "GET" and url.ends_with("/parcels/friends"):   # C-524: the friends' list, read as the profile opens
 			return ApiClient.Response.new(true, 200, {"ok": true, "friends": [], "incoming": [], "outgoing": [], "max_friends": 200}, "")
-		return await scripted.call(method, url, headers, body), "https://example.test/v1", "user://test_account_delete.json")
+		return await scripted.call(method, url, headers, body), "https://example.test/v1", ACCOUNT)
 	var restore_was = ProjectSettings.get_setting(ACCOUNT_RESTORE, null)
 	ProjectSettings.set_setting(ACCOUNT_RESTORE, true) # a package that needs an account (C-146)
 	# C-404: the photo upload is on by default; its server sync is test_avatar_photo's, so this transport only sees
@@ -145,7 +149,7 @@ func _run() -> void:
 	await frames()
 	verify(t.requests.size() == 2 and t.requests[1].body.get("password") == "correct horse", "deleted with the right password")
 	verify(not net.account.signed_in() and net.deleted_here, "signed out on this phone")
-	verify(not FileAccess.file_exists("user://test_account_delete.json"), "the saved account is gone")
+	verify(not FileAccess.file_exists(ACCOUNT), "the saved account is gone")
 	verify(t.requests.size() == 2, "no guest sign-in afterwards (C-146)")
 	verify(map._profile == null and not is_instance_valid(panel), "the profile and the delete step close")
 	var gate: Node = gate_panel(map)
@@ -213,7 +217,7 @@ func _run() -> void:
 	await frames()
 	verify(t.requests.size() == sent + 1 and t.requests[sent].method == "DELETE" and str(t.requests[sent].url).ends_with("/auth/token"),
 		"the phone's token is revoked")
-	verify(not net.account.signed_in() and not net.deleted_here and not FileAccess.file_exists("user://test_account_delete.json"),
+	verify(not net.account.signed_in() and not net.deleted_here and not FileAccess.file_exists(ACCOUNT),
 		"signed out on this phone")
 	verify(closed[0] and map._profile == null and not is_instance_valid(host), "the profile closes")
 	gate = gate_panel(map)

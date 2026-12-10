@@ -224,7 +224,8 @@ func _hidden_line() -> void:
 	half.cast.erase("seed")
 	_check(Fishing.fishing_of(half).cast == null, "a cast with a tier but no seed is malformed")
 	# The stand-in answers a cast with the line hidden; a read at the bite shows it; a line in before the bite: all 5 back.
-	var dir := "user://test_parcel_fishing_hidden"
+	# C-672: a folder per process (the project's checkouts on a machine share user://), removed at the end.
+	var dir := "user://test_parcel_fishing_hidden_%d" % OS.get_process_id()
 	DirAccess.make_dir_recursive_absolute(dir)
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
 	var store := LocalStore.new("p-1", dir)
@@ -246,6 +247,7 @@ func _hidden_line() -> void:
 	var shown = Fishing.fishing_of(store.read().farm.fishing).cast
 	_check(Fishing.shown(shown) and int(shown.seed) == Fishing.cast_seed("p-1", cast_at, 1), "a read at the bite shows the tier and the seed")
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
+	DirAccess.remove_absolute(dir)
 
 ## C-297: the rules' pier is the model's (SEN-C-233's walk_polygon and water_polygon, read by parcel_pier.gd), so the
 ## server checks a spot on the deck the player walks; within reach_m of the water fishes, any edge alike; a malformed pier is

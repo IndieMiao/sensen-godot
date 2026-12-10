@@ -170,7 +170,8 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 		"… left of the place chip on its row, %d apart (capsule %s, place %s)" % [pier.PILL_GAP, c, p])
 	_check(c.size.y >= 30.0 and c.size.y <= 32.0 and c.size.x >= 52.0, "… 30 high, at least 52 wide (%s)" % c.size)
 	var bar: Array = pier._top.get_children().map(func(n: Node) -> String: return str(n.name))
-	_check(bar == ["Back", "PeopleSlot", "Place", "Energy"], "no key is added to the top bar: the pill between Back and the place: %s" % [bar])
+	_check(bar == ["Back", "PeopleSlot", "Place", "EnergySlot"] and pier.energy_chip.get_parent().name == &"EnergySlot",
+		"no key is added to the top bar: the pill between Back and the place (C-645: the Energy capsule in its slot): %s" % [bar])
 	# C-633 (SEN-C-622 §4 item 1): on a 360 phone the pill made the row 25 wider than the screen and the Energy capsule ran
 	# 13 off it; the place and the city now cut with … and the capsule keeps whole on the screen, clear of the place.
 	# Wide again, they show whole.
@@ -190,12 +191,33 @@ func _others(pier: Node3D, room: RoomStub) -> void:
 	var whole := func(line: Label) -> float:
 		return line.get_theme_font(&"font").get_string_size(line.text, HORIZONTAL_ALIGNMENT_LEFT, -1, line.get_theme_font_size(&"font_size")).x
 	var title: Label = lines[0]
-	_check(title.text == "Aquatic Park Pier" and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS
+	_check(title.text == "Aquatic Park Pier" and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
 		and title.size.x < whole.call(title) - 1.0 and title.size.x > whole.call(title) * 0.5,
 		"C-633: … the place `%s` cuts with … in what is left (%.0f of %.0f)" % [title.text, title.size.x, whole.call(title)])
 	_check(lines[1].text == "San Francisco" and lines[1].size.x >= whole.call(lines[1]) - 0.5,
 		"C-633: … the city, shorter, shows whole (%.0f of %.0f)" % [lines[1].size.x, whole.call(lines[1])])
 	_check(pier._top.get_children().map(func(n: Node) -> String: return str(n.name)) == bar, "C-633: … the bar's keys and order as they were")
+	# C-645: with the pill, not fishing and fishing (the panel open as a cast opens it, its Stop key at the row's end), on
+	# the 360 phone and a tablet's portrait (C-542#192: the place ran under the Energy capsule's links).
+	for screen: Vector2i in [Vector2i(360, 780), Vector2i(800, 1280)]:
+		root.size = screen
+		await process_frame
+		await process_frame
+		for row: Array in TopRow.checks(pier, "%d, pill, not fishing" % screen.x): _check(row[0], row[1])
+		pier.panel.host = pier
+		pier.panel.show()
+		pier.panel._fit()
+		await process_frame
+		await process_frame
+		for row: Array in TopRow.checks(pier, "%d, pill, fishing" % screen.x): _check(row[0], row[1])
+		if screen.x == 360:
+			_check(title.size.x < whole.call(title) - 1.0 and title.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE,
+				"C-645: 360, fishing: the place cuts with … in what the Stop key leaves (%.0f of %.0f)" % [title.size.x, whole.call(title)])
+		pier.panel.hide()
+		pier.panel.host = null
+		await process_frame
+		await process_frame
+		_check(is_equal_approx(pier._top.offset_right, -UiTokens.SIZE_SCREEN_EDGE), "C-645: %d, the panel shut: the bar reaches the edge again" % screen.x)
 	root.size = was
 	await process_frame
 	await process_frame
@@ -341,6 +363,8 @@ func _our_line(pier: Node3D, room: RoomStub, store: FlakyStore) -> void:
 	var before: Array = store.sent.duplicate()
 	var spots := _two_spots(pier)
 	_check(not spots.is_empty() and pier.tap_scene(pier.cam.unproject_position(spots[0])), "a tap on the water")
+	await _until(func() -> bool: return pier.panel.visible and not pier.panel.phase in ["ready", "casting"], WALK_S + REPLY_S)
+	for row: Array in TopRow.checks(pier, "pill, cast (%s)" % pier.panel.phase): _check(row[0], row[1])   # C-645: the real cast
 	await _until(func() -> bool: return pier.panel.phase == "result", WALK_S + REEL_S)
 	await _until(func() -> bool: return not pier.panel.visible, REPLY_S)
 	for i in 10: await process_frame

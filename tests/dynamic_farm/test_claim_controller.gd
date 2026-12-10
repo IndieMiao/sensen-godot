@@ -13,6 +13,7 @@ const Farm := preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const RouterFixture := preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const FirstHomeMarkerScript := preload("res://scenes/dynamic_farm/first_home_marker.gd")
+const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 class Native extends MapBridge:
 	var states := {} # block_id -> {selected, claimed, own[, candidate]}, as native ParcelLayerState keeps them
 	var batches: Array = []
@@ -87,6 +88,8 @@ func _run() -> void:
 	await _starter_zone()
 	await _first_home_light()
 	await _offered_houses_3d()
+	for name in ACCOUNT_FILES:
+		if FileAccess.file_exists(_account_file(name)): DirAccess.remove_absolute(_account_file(name))
 	print("DYNAMIC CLAIM ", checks - failures, "/", checks)
 	quit(1 if failures else 0)
 
@@ -533,7 +536,7 @@ func _account_restore() -> void:
 		if url.ends_with("/users/me"):
 			return ApiClient.Response.new(true, 200, {"user_id": "u1", "player_id": "p1", "display_name": "Ash"}) if valid.value else ApiClient.Response.new(true, 401, {"code": "UNAUTHENTICATED"})
 		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
-	var path := "user://c32_restore_account.json"
+	var path := _account_file("c32_restore_account")
 	net.use_transport(transport, "https://restore.test/v1", path)
 	check(not await net.restore_saved_account() and calls.is_empty(), "no saved account: nothing is requested, no anonymous login")
 	var f := FileAccess.open(path, FileAccess.WRITE)
@@ -551,7 +554,7 @@ func _account_kept_on_server_errors() -> void:
 	var net = root.get_node_or_null("Net")
 	if net == null:
 		check(false, "Net autoload is present"); return
-	var path := "user://c110_restore_account.json"
+	var path := _account_file("c110_restore_account")
 	var saved := {"token": "saved-token", "user_id": "u1", "player_id": "p1", "display_name": "Ash"}
 	var cases := [
 		["503 server error", ApiClient.Response.new(true, 503, {}), "HTTP_503"],
@@ -588,7 +591,7 @@ func _account_row() -> void:
 	var net = root.get_node_or_null("Net")
 	if net == null:
 		check(false, "Net autoload is present"); return
-	var path := "user://c110_row_account.json"
+	var path := _account_file("c110_row_account")
 	var calls: Array = []
 	var transport := func(method: String, url: String, headers: PackedStringArray, _b: String) -> ApiClient.Response:
 		calls.append([method, url.trim_prefix("https://row.test/v1"), "authorization: Bearer row-token" in headers])
@@ -613,6 +616,7 @@ func _account_row() -> void:
 	net.client.token = "row-token"
 	page._render()
 	check(page._account_button.text == "Ash" and page._avatar.visible and not page._account_toast.visible, "signed in: the chip shows the avatar and 'Ash'")
+	await _map_coins(page)
 	selector.selection = Fixture.metadata(_free_ids(server, 1)[0]); selector.selection.block_id = _free_ids(server, 1)[0]
 	page._render()
 	check(page._account_button.visible and page._account_button.text == "Ash", "the account entry stays while a parcel is selected")
@@ -667,6 +671,70 @@ func _account_row() -> void:
 
 ## C-110: the map opens on the player's home, waits for the account and home before the first framing, never moves
 ## a camera the player moved, and "My home" brings the camera back.
+## SEN-C-623 (design SEN-C-622 图 1 / 图 7, owner SEN-Q-971; PM's notes C-623#5): the farm's coins capsule on the map's top
+## row between the city chip and the account chip, with a home only; neither the city chip nor the coins shrink, the
+## account chip cuts its name with … in the room left (a short name keeps its width); no home, no coins.
+func _map_coins(page: Control) -> void:
+	var own_before = ProjectSettings.get_setting(OWN_FARM, false)
+	ProjectSettings.set_setting(OWN_FARM, true)
+	ParcelCoins.forget()
+	var row: HBoxContainer = page._account_button.get_parent()
+	var coins: Control = page._coins
+	var mine_before: Dictionary = page._claims.mine
+	page._claims.mine = {}
+	page._render()
+	await process_frame
+	check(coins != null and not coins.visible, "no home: no coins on the map")
+	page._claims.mine = {"parcel_id": "p-coins", "center": [-122.4, 37.7]}
+	page._render()
+	await process_frame
+	check(not coins.visible, "a home whose save has not been read yet: still no coins (no 0 shown)")
+	ParcelCoins.publish(1250, ParcelCoins.current_user(), "p-coins", 3)
+	page._render()
+	for i in 3: await process_frame
+	var names: Array = row.get_children().filter(func(c): return c.visible and not str(c.name).begins_with("@")).map(func(c): return str(c.name))
+	check(coins.visible and coins.label.text == "1250" and coins.get_index() == page._account_button.get_index() - 1
+		and names == ["City", "Coins", "Account"], "with the save read: the coins between the city chip and the account chip (%s)" % [names])
+	var short_w: float = page._account_button.size.x
+	var coin_rect: Rect2 = coins.get_global_rect()
+	var acct: Rect2 = page._account_button.get_global_rect()
+	check(is_equal_approx(acct.position.x - coin_rect.end.x, float(row.get_theme_constant("separation"))) and acct.end.x <= row.get_global_rect().end.x + 0.5
+		and is_equal_approx(coin_rect.size.y, 32.0), "the account chip keeps its place at the right, the coins %d left of it (%s, %s)"
+		% [row.get_theme_constant("separation"), coin_rect, acct])
+	# A 360 wide phone (the top row 12 in from either side, as on a phone), whatever this window is.
+	var right_before: float = page._top.offset_right
+	page._top.offset_right = -(page.get_viewport_rect().size.x - 348.0)
+	var net = root.get_node("Net")
+	var long_name := "Sunflower Meadow Keeper"
+	net.account.display_name = long_name
+	ParcelCoins.publish(128500, ParcelCoins.current_user(), "p-coins", 4)
+	page._render()
+	for i in 600:
+		if coins.label.text == "128500": break
+		await process_frame
+	for i in 3: await process_frame
+	var city: Rect2 = page._city.get_global_rect()
+	coin_rect = coins.get_global_rect()
+	acct = page._account_button.get_global_rect()
+	var room: float = 348.0 - page._top.offset_left - page._city.size.x - coins.size.x - 3.0 * row.get_theme_constant("separation")
+	check(coins.label.text == "128500" and acct.end.x <= row.get_global_rect().end.x + 0.5 and coin_rect.end.x <= acct.position.x
+		and city.end.x <= coin_rect.position.x and room < page.ACCOUNT_MAX_W and is_equal_approx(acct.size.x, floorf(room)),
+		"a long name and six digits: the account chip takes the room left (%.0f of %.0f; city %s, coins %s, account %s)"
+		% [acct.size.x, room, city, coin_rect, acct])
+	check(page._account_button.text == long_name and page._account_button.text_overrun_behavior == TextServer.OVERRUN_TRIM_ELLIPSIS_FORCE
+		and page._account_button.clip_text, "… the name is cut with a … that always shows (the chip's text stays whole)")
+	net.account.display_name = "Ash"
+	page._render()
+	for i in 3: await process_frame
+	check(is_equal_approx(page._account_button.size.x, short_w), "a short name keeps its width (%.0f)" % page._account_button.size.x)
+	page._top.offset_right = right_before
+	page._claims.mine = mine_before
+	page._render()
+	await process_frame
+	check(not coins.visible, "the home gone: the coins go")
+	ProjectSettings.set_setting(OWN_FARM, own_before)
+	ParcelCoins.forget()
+
 func _home_framing() -> void:
 	var server := FakeServer.new()
 	var home_id: String = _free_ids(server, 1)[0]
@@ -773,6 +841,14 @@ func _earlier_release_home() -> void:
 		await process_frame
 	ProjectSettings.set_setting(OWN_FARM, false)
 
+## C-672 (as C-671's test_cottage): a saved account's file, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-check ("no saved
+## account" seeing the other run's). Any left are removed when the run ends.
+const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account"]
+
+static func _account_file(name: String) -> String:
+	return "user://%s_%d.json" % [name, OS.get_process_id()]
+
 func _write(path: String, text: String) -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string(text); f.close()
@@ -791,7 +867,7 @@ func _no_guest_sign_in() -> void:
 		if path == "/users/me":
 			return ApiClient.Response.new(true, 200, {"user_id": "u1", "player_id": "p1"}) if "authorization: Bearer saved-token" in headers else ApiClient.Response.new(true, 401, {"code": "UNAUTHENTICATED"})
 		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
-	var path := "user://c146_guest_account.json"
+	var path := _account_file("c146_guest_account")
 	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	net.use_transport(transport, "https://guest.test/v1", path)
 	check(not await net.dynamic_farm_sign_in(true) and calls.is_empty() and net.client.token.is_empty(), "no saved account: nothing signs in, no anonymous login")
@@ -821,7 +897,7 @@ func _account_gate() -> void:
 	if net == null:
 		check(false, "Net autoload is present"); return
 	const RESTORE := "sensen/dynamic_farm/account_restore"
-	var path := "user://c146_gate_account.json"
+	var path := _account_file("c146_gate_account")
 	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	var calls: Array = []
 	var transport := func(method: String, url: String, headers: PackedStringArray, _b: String) -> ApiClient.Response:

@@ -38,6 +38,7 @@ func setup(args: Dictionary) -> void:
 	anchors_path = ANCHORS
 	backdrop = {}
 	exit_to = "Map"
+	with_phone = false   # SEN-C-598: no phone button here (SEN-C-591#4 kept the pizzeria out)
 	store = args.get("store") as RefCounted
 	parcel_id = str(args.get("parcel_id", ""))
 	var client = args.get("client", store.get("client") if store != null and "client" in store else null)
@@ -45,6 +46,9 @@ func setup(args: Dictionary) -> void:
 
 ## No seats file of its own (the post's stool is not here).
 func seat_anchors() -> String: return ""
+
+## SEN-C-623: no coins capsule here (SEN-Q-971 names six spaces; the pizzeria is not one of them).
+func shows_coins() -> bool: return false
 
 ## The art's signed look: its ambience under Godot's linear tone mapping, with the art's background round the room, and
 ## no reflections off it (north_beach_pizzeria_view.tscn's Environment); P0Room's sun from the layout's review values.

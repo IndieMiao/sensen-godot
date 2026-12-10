@@ -136,7 +136,8 @@ func _run() -> void:
 		_check(unplaced.all(func(node): return not is_instance_valid(node)), "freed before the %s was placed, the rest goes too" % waiting_for)
 	ProjectSettings.set_setting(_farm.LAYOUT_DELAY_SETTING, null)
 	# One's own farm: set up, then its controls a frame later; it comes up with them and its save read.
-	var dir := OS.get_user_data_dir().path_join("c289_staged_build")
+	# C-672: a folder per process (the project's checkouts on a machine share the user dir), removed at the end.
+	var dir := OS.get_user_data_dir().path_join("c289_staged_build_%d" % OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(dir)
 	var own: Node3D = _packed.instantiate()
 	var store := CountingStore.new(load("res://modules/dynamic_farm/parcel_farm_local_store.gd").new(raw.block_id, dir))
@@ -414,30 +415,43 @@ func _test_slow_frames(raw: Dictionary, whole: Node3D, shown: Callable) -> void:
 
 ## C-632: one's own farm, staged, draws the pail gesture's every mesh while it loads, unseen: a speck of each, as the
 ## gesture draws it (its mesh, materials and shadow), in front of the camera, placed hidden and shown a look a frame.
+## C-659: the gathering grip's too (its tools and the plants held up), and the gathering motes' emitters.
 func _test_pail_warm(warm: Node3D) -> void:
 	_check(warm.position == load("res://modules/dynamic_farm/pail_warm.gd").AT and warm.position.z < 0.0,
 		"C-632: in front of the camera (%s)" % str(warm.position))
 	var first: Array = warm.get_children().map(func(speck): return speck.visible)
 	_check(not first.is_empty() and first.all(func(visible): return not visible), "C-632: they come in hidden (%s)" % str(first))
 	var gesture: Node = _farm.PAIL_GESTURE.instantiate()
-	var pieces: Array = gesture.find_children("*", "MeshInstance3D", true, false)
+	var grip: Node = _farm.GATHER_GRIP.instantiate()
+	var pail: Array = gesture.find_children("*", "MeshInstance3D", true, false)
+	var held: Array = grip.find_children("*", "MeshInstance3D", true, false)
+	var pieces: Array = pail + held
 	var specks: Array = warm.get_children()
-	var same := pieces.size() + 2 == specks.size() and pieces.size() == 4
+	var same := pail.size() == 4 and specks.size() > pieces.size()
 	for i in mini(pieces.size(), specks.size()):
 		var piece: MeshInstance3D = pieces[i]
-		var speck: MeshInstance3D = specks[i]
-		same = same and speck.mesh == piece.mesh and speck.cast_shadow == piece.cast_shadow \
+		var speck = specks[i]
+		same = same and speck is MeshInstance3D and speck.mesh == piece.mesh and speck.cast_shadow == piece.cast_shadow \
 			and speck.global_basis.get_scale().length() < 0.001
 		for s in piece.mesh.get_surface_count():
 			var a := piece.get_active_material(s)
-			var b := speck.get_active_material(s)
+			var b: Material = speck.get_active_material(s) if speck is MeshInstance3D else null
 			# the pour's material is the scene's own (local to it): the same shader
 			same = same and (a == b or a is ShaderMaterial and b is ShaderMaterial and a.shader == b.shader)
 	_check(same, "C-632: a speck of each of the gesture's meshes (the pail's two, its water, the pour), drawn as it")
+	# C-659: the plants pulled up are held with the grip's own shader (gather_surface), which nothing drew before.
+	var plants := 0
+	for name: String in load("res://modules/dynamic_farm/gather_fx.gd").HELD.values():
+		var plant := grip.get_node("Hand/Grip/" + name) as Node3D
+		for part: MeshInstance3D in plant.find_children("pg_*", "MeshInstance3D", true, false):
+			if held.has(part) and part.material_override is ShaderMaterial: plants += 1
+	_check(held.size() > 4 and plants == 4, "C-659: and of the gathering grip's meshes, the four held plants among them (%d, %d)"
+		% [held.size(), plants])
 	gesture.free()
+	grip.free()
 	# V-2221: then a watered cell's looks (ParcelCropArt.water_looks), its fading soil block and its drops splashing on
 	var looks := load("res://modules/dynamic_farm/parcel_crop_art.gd").water_looks() as Array
-	var water := specks.slice(pieces.size())
+	var water := specks.slice(pieces.size(), pieces.size() + 2)
 	var alike := water.size() == looks.size() and looks.size() == 2
 	for i in mini(water.size(), looks.size()):
 		alike = alike and water[i].get_class() == looks[i].get_class() and water[i].cast_shadow == looks[i].cast_shadow \
@@ -446,6 +460,19 @@ func _test_pail_warm(warm: Node3D) -> void:
 	_check(alike and water[0].mesh == looks[0].mesh and drops is CPUParticles3D and drops.emitting and not drops.one_shot
 		and drops.local_coords, "C-632: and a speck of a watered cell's fading soil and its drops (%s)" % str(water))
 	for look: Node in looks: look.free()
+	# C-659: then each emitter of the gathering's bank (GatherStage.BURSTS), with its own process material and card,
+	# bursting on about its speck.
+	var bank: Node = load("res://scenes/dynamic_farm/gather_stage.gd").BURSTS.instantiate()
+	var emitters: Array = bank.get_children().filter(func(node): return node is GPUParticles3D)
+	var motes := specks.slice(pieces.size() + 2)
+	var bursting := motes.size() == emitters.size() and emitters.size() == 7
+	for i in mini(motes.size(), emitters.size()):
+		var mote = motes[i]
+		bursting = bursting and mote is GPUParticles3D and mote.process_material == emitters[i].process_material \
+			and mote.draw_pass_1 == emitters[i].draw_pass_1 and mote.emitting and not mote.one_shot and mote.local_coords \
+			and mote.global_basis.get_scale().length() < 0.001
+	_check(bursting, "C-659: and a speck of each gathering mote's emitter, bursting on (%s)" % str(motes))
+	bank.free()
 
 ## Pieces placed for the host are shown by material: each call those with materials shown already and the first with
 ## new ones; a piece hidden of itself is left hidden.

@@ -1,0 +1,481 @@
+extends SceneTree
+## SEN-C-601: Scott's Animals key and sheet (design SEN-C-599 D-1624, owner SEN-Q-959; copy SEN-C-599#19 / #40; in-flight
+## and refusal rules SEN-C-599#45), and `buy_animal` on the client:
+## - the rules' `livestock.buy` read as the server reads it (SEN-C-600, owner SEN-Q-957: 6 hens, 4 cows, 8 sheep);
+## - the client against the server on the shared cases (fixtures/animal_buy_cases.json, also run by
+##   server/test/parcels/livestock_buy.test.ts);
+## - his greeting: `Animals`, secondary, last, after Kitchen (also when the rules have no kitchen upgrades), the other
+##   keys and their order as before;
+## - the sheet: Chicken, Cow, Sheep always, a house not built a grey row (`Coop needed`), its keys' gaps in the server's
+##   order (needed → full → feed → coins), the price as NEED-TILEs;
+## - Buy: every key still while it is out, the answer redraws the sheet, `Chicken added`; a refusal from a changed save says
+##   nothing and shows the grey key; a failed send says `Couldn't buy. Try again.` and takes nothing;
+## - the farm draws a bought animal in its house (ParcelLivestock redraws a yard whose herd grew);
+## - SEN-C-655: in 简体中文 under a UI that translates, the key, the sheet and its toasts read PM's final copy (the short
+##   words stay English elsewhere); under the dynamic farm's root, which does not translate, they stay English.
+##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_animals_sheet.gd
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
+const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const Data = preload("res://modules/dynamic_farm/farm_data.gd")
+const Walk = preload("res://modules/dynamic_farm/farm_walk.gd")
+const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
+const LivestockScene = preload("res://scenes/dynamic_farm/parcel_livestock.gd")
+## Loaded at run time: these use autoloads (Avatar, Localization), which a preload here would compile before.
+var Town: GDScript
+var Sheet: GDScript
+const T0 := 1795406400000
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_animals_sheet_%d" % OS.get_process_id()
+const PARCEL := "p-3512001"
+var checks := 0
+var failures := 0
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+func _check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error(label)
+
+func _run() -> void:
+	Town = load("res://scenes/dynamic_farm/parcel_town.gd")
+	Sheet = load("res://scenes/dynamic_farm/animals_sheet.gd")
+	_clean()
+	_rules()
+	_shared_cases()
+	_model()
+	await _greeting()
+	await _sheet_rows()
+	await _buy()
+	await _refusals()
+	await _chinese()
+	_farm_draws_it()
+	_clean()
+	DirAccess.remove_absolute(DIR)
+	print("ANIMALS_SHEET checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures else 0)
+
+func _clean() -> void:
+	DirAccess.make_dir_recursive_absolute(DIR)
+	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
+
+# ---------------------------------------------------------------- saves
+func _coop(animals: Array) -> Dictionary:
+	return {"id": 1, "type": "coop", "model": "chicken_yard", "x": 20, "y": 20, "width": 7, "depth": 5, "rotation": 1,
+		"built_at": T0 - 60000, "animals": animals}
+
+func _barn(animals: Array) -> Dictionary:
+	return {"id": 2, "type": "barn", "model": "cow_barn", "x": 30, "y": 20, "width": 11, "depth": 6, "rotation": 0,
+		"built_at": T0 - 60000, "animals": animals, "cutouts": [[0, 0, 2, 2]]}
+
+func _pen(animals: Array) -> Dictionary:
+	return {"id": 3, "type": "sheep_pen", "model": "sheep_pen", "x": 20, "y": 30, "width": 6, "depth": 6, "rotation": 0,
+		"built_at": T0 - 60000, "animals": animals}
+
+func _farm(buildings: Array, bag: Dictionary, coins: int) -> Dictionary:
+	return ParcelFarm.normalize({"v": 1, "buildings": buildings, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": bag,
+		"welcomed_at": T0 - 86400000, "coins": coins, "sales": 3, "gathered": {}, "blueprints_claimed": {"coop": T0 - 3600000},
+		"energy": {"value": 200, "at": T0, "rested_on": null}, "drops": [], "drop_seq": 0, "level": 3, "requests_done": 15})
+
+func _store(farm: Dictionary) -> RefCounted:
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return T0
+	store._save(farm, 3)
+	return store
+
+func _open(store: RefCounted) -> Control:
+	var town: Control = Town.open(root, Town.CARPENTER, store, PARCEL, DIR.path_join("met.json"))
+	for i in 4: await process_frame
+	return town
+
+func _open_sheet(store: RefCounted) -> Control:
+	var town := await _open(store)
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	return town
+
+func _key_names(town: Control) -> Array:
+	var names: Array = []
+	for c in town.card.content.get_children():
+		if c is UiCommandButton and not c.is_queued_for_deletion(): names.append(str(c.name))
+	return names
+
+static func _ints(v: Variant) -> Variant:
+	if v is float and v == floorf(v): return int(v)
+	if v is Array: return v.map(func(x): return _ints(x))
+	if v is Dictionary:
+		var out := {}
+		for k in v: out[k] = _ints(v[k])
+		return out
+	return v
+
+# ---------------------------------------------------------------- rules
+func _rules() -> void:
+	var rules := ParcelFarm.rules()
+	var coop: Dictionary = rules.buildings.coop.livestock
+	var barn: Dictionary = rules.buildings.barn.livestock
+	var pen: Dictionary = rules.buildings.sheep_pen.livestock
+	_check(coop.animals == ["hen_white"] and barn.animals == ["cow"] and pen.animals == ["sheep"], "a new house brings one animal (SEN-C-600)")
+	_check(coop.buy.max == 6 and barn.buy.max == 4 and pen.buy.max == 8, "most animals: 6 hens, 4 cows, 8 sheep (SEN-Q-957)")
+	_check(coop.buy.prices.map(func(p): return p.coins) == [60, 80, 100, 120, 140] and coop.buy.prices.all(func(p): return p.feed == 5),
+		"hens 60–140 coins and 5 carrots each")
+	_check(barn.buy.prices.map(func(p): return p.coins) == [200, 300, 400] and barn.buy.prices.all(func(p): return p.feed == 10),
+		"cows 200–400 coins and 10 corn each")
+	_check(pen.buy.prices.map(func(p): return p.coins) == [100, 130, 160, 190, 220, 250, 280] and pen.buy.prices.all(func(p): return p.feed == 6),
+		"sheep 100–280 coins and 6 Wild Herb each")
+	_check(coop.buy.animals == ["hen_brown", "hen_white"] and not barn.buy.has("animals"), "the bought hens' looks; cows look as the rule's")
+	_check(ParcelFarm.next_animal(coop, 1) == {"coins": 60, "feed": 5, "animal": "hen_brown"}
+		and ParcelFarm.next_animal(coop, 2) == {"coins": 80, "feed": 5, "animal": "hen_white"} and ParcelFarm.next_animal(coop, 6).is_empty()
+		and ParcelFarm.next_animal(barn, 3) == {"coins": 400, "feed": 10, "animal": "cow"}, "the next animal's price and look, none when full")
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ParcelFarm.RULES_PATH))
+	var bad := func(buy: Variant) -> bool:
+		var copy: Dictionary = raw.duplicate(true)
+		copy.buildings.coop.livestock.buy = buy
+		return ParcelFarm.parse_rules(copy).is_empty()
+	_check(not bad.call(raw.buildings.coop.livestock.buy), "the shipped buy parses")
+	_check(bad.call({"max": 3, "prices": [{"coins": 1, "feed": 1}]}), "prices must be max − 1 (as the server's)")
+	_check(bad.call({"max": 17, "prices": []}) or bad.call({"max": 0, "prices": []}), "max within 1–16")
+	_check(bad.call({"max": 2, "prices": [{"coins": -1, "feed": 1}]}) and bad.call({"max": 2, "prices": [{"coins": 1, "feed": 1000}]}),
+		"coins 0–100000, feed 0–999")
+	_check(bad.call({"max": 2, "prices": [{"coins": 1, "feed": 1}], "animals": []}) and bad.call([]), "malformed refused")
+	var none: Dictionary = raw.duplicate(true)
+	none.buildings.coop.livestock.erase("buy")
+	var without := ParcelFarm.parse_rules(none)
+	_check(not without.is_empty() and ParcelFarm.apply(without, _farm([_coop(["hen_white"])], {"crop_carrot": 9}, 999),
+		[{"type": "buy_animal", "building": 1}], T0).code == "NOT_FOR_SALE", "rules without buy: NOT_FOR_SALE")
+	_check(ParcelFarm.apply(rules, _farm([], {}, 0), [{"type": "buy_animal", "building": 0}], T0).code == "SCHEMA"
+		and ParcelFarm.apply(rules, _farm([], {}, 0), [{"type": "buy_animal"}], T0).code == "SCHEMA", "a building id is required (SCHEMA)")
+
+func _shared_cases() -> void:
+	var rules := ParcelFarm.rules()
+	var shared = JSON.parse_string(FileAccess.get_file_as_string("res://tests/dynamic_farm/fixtures/animal_buy_cases.json"))
+	_check(shared is Dictionary and shared.cases.size() >= 15, "buy cases: the shared fixture reads")
+	for c: Dictionary in shared.cases:
+		var farm := ParcelFarm.normalize(c.farm)
+		var frozen := JSON.stringify(farm, "", true)
+		var r := ParcelFarm.apply(rules, farm, c.commands, int(c.now))
+		var got := {"ok": true, "buildings": r.state.buildings, "drops": r.state.drops, "drop_seq": r.state.drop_seq, "bag": r.state.bag,
+			"energy": r.state.energy, "coins": r.state.coins} if r.ok \
+			else {"ok": false, "index": r.index, "code": r.code, "detail": r.get("detail", {})}
+		var want := JSON.stringify(_ints(c.expect), "", true)
+		_check(JSON.stringify(_ints(got), "", true) == want, "buy case '%s': %s, server %s" % [c.name, JSON.stringify(_ints(got)), want])
+		_check(JSON.stringify(farm, "", true) == frozen, "buy case '%s': the input save is untouched" % c.name)
+
+# ---------------------------------------------------------------- the sheet's model
+func _model() -> void:
+	var rules := ParcelFarm.rules()
+	var bare: Array = Sheet.model(rules, _farm([], {}, 640))
+	_check(bare.map(func(e): return e.name) == ["Chicken", "Cow", "Sheep"], "three rows, Chicken, Cow, Sheep, with no house built")
+	var bare_ok: bool = bare.all(func(e): return e.tiles.is_empty() and not e.built)
+	_check(bare.map(func(e): return e.reason) == ["Coop needed", "Barn needed", "Sheep Pen needed"] and bare_ok,
+		"no house: `Coop needed` / `Barn needed` / `Sheep Pen needed`, no price")
+	var rows: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep", "sheep"])],
+		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640))
+	_check(rows.map(func(e): return [e.count, e.max]) == [[1, 6], [1, 4], [2, 8]], "counts and most: 1/6, 1/4, 2/8")
+	_check(rows[0].tiles == [{"id": "crop_carrot", "name": "Carrot", "have": 12, "need": 5}, {"id": "coins", "name": "Coins", "have": 640, "need": 60}],
+		"the hen's price: Carrot 12/5, Coins 640/60")
+	_check(rows[1].tiles[0].name == "Corn" and rows[1].tiles[0].need == 10 and rows[1].tiles[1].need == 200, "the cow's: Corn …/10, Coins …/200")
+	_check(rows[2].tiles[0].name == "Wild Herb" and rows[2].tiles[1].need == 130, "the sheep's feed reads Wild Herb (SEN-C-599#40), the 3rd 130")
+	_check(rows.map(func(e): return e.reason) == ["", "Need 1 more Corn", ""], "Buy, or the feed short: `Need 1 more Corn`")
+	var short: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"]), _barn(["cow"]), _pen(["sheep"])],
+		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180))
+	_check(short.map(func(e): return e.reason) == ["Need 3 more Carrot", "Need 20 more coins", "Need 3 more Wild Herb"],
+		"feed before coins: `Need 3 more Carrot`, `Need 20 more coins`, `Need 3 more Wild Herb`")
+	var full: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"])], {}, 0))
+	_check(full[0].reason == "Coop full" and full[0].tiles.is_empty() and full[0].count == 6, "a full coop: `Coop full`, no price, 6/6")
+	_check(full[1].reason == "Barn needed" and full[2].reason == "Sheep Pen needed", "only the coop built: the others' grey keys")
+
+# ---------------------------------------------------------------- the greeting
+func _greeting() -> void:
+	_clean()
+	var town := await _open(_store(_farm([], {}, 0)))
+	var names := _key_names(town)
+	_check(town.keys.has("animals") and town.keys.animals.label == "Animals" and town.keys.animals.kind == UiCommandButton.Kind.SECONDARY
+		and names.back() == "Animals" and names[-2] == "Kitchen", "Scott's greeting: Animals, secondary, last, after Kitchen (%s)" % [names])
+	var before := names.slice(0, names.size() - 1)
+	_check(before == ["Buy_barn", "Buy_sheep_pen", "UpgradeFarm", "Kitchen"], "his other keys keep their order (%s)" % [before])
+	town.close()
+	await process_frame
+	# The kitchen's key is left out in rules without its upgrades: Animals is still there (C-599 note §1).
+	var kitchen: Dictionary = ParcelFarm.rules().get("kitchen", {})
+	var ups = kitchen.get("upgrades")
+	kitchen.upgrades = {}
+	town = await _open(_store(_farm([], {}, 0)))
+	_check(not town.keys.has("kitchen") and _key_names(town).back() == "Animals", "no kitchen upgrades: Animals still last")
+	kitchen.upgrades = ups
+	town.close()
+	await process_frame
+
+func _sheet_rows() -> void:
+	_clean()
+	var town := await _open_sheet(_store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640)))
+	var sheet: Node = town.animals_sheet
+	_check(is_instance_valid(sheet) and sheet.title.text == "Animals" and town.stack.drawer() == sheet, "Animals opens the Animals sheet")
+	_check(sheet.cards.keys() == ["coop", "barn", "sheep_pen"], "three cards in order (%s)" % [sheet.cards.keys()])
+	var coop: Control = sheet.cards.coop
+	_check((coop.find_child("Name", true, false) as Label).text == "Chicken" and (coop.find_child("Count", true, false) as Label).text == "1/6",
+		"the chicken's card: Chicken 1/6")
+	var tiles: Array = coop.find_child("Needs", true, false).get_children().map(func(t): return [str(t.name), t.item_name, t.have, t.need])
+	_check(tiles == [["Need_crop_carrot", "Carrot", 12, 5], ["Need_coins", "Coins", 640, 60]], "its NEED-TILEs (%s)" % [tiles])
+	_check(sheet.keys.coop.label == "Buy" and sheet.keys.coop.reason == "", "Buy")
+	var barn: Control = sheet.cards.barn
+	_check(sheet.keys.barn.reason == "Barn needed" and sheet.keys.sheep_pen.reason == "Sheep Pen needed"
+		and barn.find_child("Count", true, false) == null and barn.find_child("Needs", true, false) == null,
+		"a house not built: the grey key says so, no count, no price")
+	var icon: TextureRect = barn.find_child("Icon", true, false)
+	_check(icon.material is ShaderMaterial and is_equal_approx(icon.modulate.a, Sheet.DIM_ALPHA) and coop.find_child("Icon", true, false).material == null,
+		"its picture greyed and faded, the built one's not")
+	_check(icon.texture != null and (coop.find_child("Icon", true, false) as TextureRect).texture != null, "each row has its animal's picture")
+	sheet.keys.barn.unavailable_pressed.emit(sheet.keys.barn.reason)
+	_check(sheet.keys.barn.has_meta(&"_ui_shake") and town.toast.current_text() == "", "a grey key shakes, no toast")
+	var inner: Rect2 = sheet.get_global_rect().grow_individual(-sheet.pad, 0, -sheet.pad, 0)
+	var inside: Array = sheet.cards.values().map(func(c: Control): return c.get_global_rect().position.x >= inner.position.x - 0.5 \
+		and c.get_global_rect().end.x <= inner.end.x + 0.5)
+	_check(inside == [true, true, true] and sheet.get_global_rect().end.x <= root.get_visible_rect().size.x + 0.5,
+		"the cards stay inside the sheet, the sheet on the screen")
+	town.close()
+	await process_frame
+
+# ---------------------------------------------------------------- buying
+func _buy() -> void:
+	_clean()
+	var store := _store(_farm([_coop(["hen_white"]), _pen(["sheep"])], {"crop_carrot": 12, "wild_herb": 6}, 640))
+	var slow := SlowStore.new(store)
+	var town := await _open_sheet(slow)
+	var sheet: Node = town.animals_sheet
+	slow.hold = true
+	sheet.keys.coop.activated.emit()
+	await process_frame
+	_check(sheet.holding == 1 and sheet.keys.coop.find_child("Dots", true, false) != null and sheet.keys.coop.label == ""
+		and sheet.keys.values().all(func(k: UiCommandButton): return k.is_busy()), "out: the pressed key shows dots, every key is still")
+	sheet.keys.sheep_pen.pressed.emit()
+	_check(slow.sent == 1, "another row's Buy does nothing while one is out (SEN-C-599#45 ①)")
+	_check(store.read().farm.coins == 640 and (Sheet.model(ParcelFarm.rules(), town.farm)[0].count == 1), "nothing shown before the answer")
+	slow.hold = false
+	for i in 4: await process_frame
+	sheet = town.animals_sheet
+	var saved: Dictionary = store.read().farm
+	_check(saved.coins == 580 and saved.bag.crop_carrot == 7 and saved.buildings[0].animals == ["hen_white", "hen_brown"],
+		"bought: 60 coins and 5 carrots taken, a brown hen in the coop")
+	_check((sheet.cards.coop.find_child("Count", true, false) as Label).text == "2/6" and sheet.keys.coop.label == "Buy"
+		and not sheet.keys.values().any(func(k: UiCommandButton): return k.is_busy()), "the sheet redrawn: 2/6, Buy again")
+	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return [t.have, t.need])
+	_check(tiles == [[7, 5], [580, 80]], "the next hen's price and the balances follow the save (%s)" % [tiles])
+	_check(sheet.cards.sheep_pen.find_child("Needs", true, false).get_children()[1].have == 580, "every row's coins follow it")
+	_check(town.toast.current_text() == "Chicken added", "the purchase is announced: Chicken added")
+	town.close()
+	await process_frame
+
+func _refusals() -> void:
+	# The save changed under the sheet (coins spent elsewhere): no toast, the row's grey key says why.
+	_clean()
+	var store := _store(_farm([_barn(["cow"])], {"crop_corn": 10}, 250))
+	var town := await _open_sheet(store)
+	var sheet: Node = town.animals_sheet
+	_check(sheet.keys.barn.reason == "", "the cow can be bought")
+	var spent: Dictionary = store.read().farm
+	spent.coins = 150
+	store._save(ParcelFarm.normalize(spent), int(store.read().farm_version))
+	town.farm_version = int(store.read().farm_version)
+	var r: Dictionary = await town.buy_animal(2)
+	for i in 3: await process_frame
+	sheet = town.animals_sheet
+	_check(not r.ok and r.code == "NOT_ENOUGH_COINS" and town.toast.current_text() != "Couldn't buy. Try again.",
+		"refused for the coins: no `Couldn't buy` toast (SEN-C-599#45 ②)")
+	_check(sheet.keys.barn.reason == "Need 50 more coins" and store.read().farm.buildings[0].animals == ["cow"] and store.read().farm.coins == 150,
+		"the grey key says `Need 50 more coins`, nothing taken")
+	town.close()
+	await process_frame
+	# The send fails (no connection): `Couldn't buy. Try again.`, nothing taken, the keys back.
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	var down := DownStore.new(store)
+	town = await _open_sheet(down)
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	sheet = town.animals_sheet
+	_check(not r.ok and town.toast.current_text() == "Couldn't buy. Try again.", "a failed send: `Couldn't buy. Try again.`")
+	_check(store.read().farm.coins == 640 and store.read().farm.buildings[0].animals == ["hen_white"] and sheet.holding == 0
+		and sheet.keys.coop.label == "Buy" and not sheet.keys.coop.is_busy(), "nothing taken, Buy back")
+	town.close()
+	await process_frame
+	# A version conflict (the farm moved on elsewhere) is not the save refusing it: the sheet reads the new save and says try again.
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = await _open_sheet(store)
+	town.farm_version = 1
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(not r.ok and r.code == "VERSION_CONFLICT" and town.toast.current_text() == "Couldn't buy. Try again."
+		and store.read().farm.coins == 640, "a version conflict: try again, nothing taken")
+	town.close()
+	await process_frame
+	# A version conflict because the coins went elsewhere (V-2274): the answer carries the new save, which refuses
+	# the row, so only its grey key — no `Couldn't buy. Try again.`.
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = await _open_sheet(store)
+	sheet = town.animals_sheet
+	_check(sheet.keys.coop.reason == "", "the hen can be bought")
+	var stale := int(store.read().farm_version)
+	var poorer: Dictionary = store.read().farm
+	poorer.coins = 50
+	store._save(ParcelFarm.normalize(poorer), stale + 1)
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	sheet = town.animals_sheet
+	_check(not r.ok and r.code == "VERSION_CONFLICT" and town.toast.current_text() != "Couldn't buy. Try again.",
+		"a version conflict whose save refuses the row: no `Couldn't buy` toast (SEN-C-599#45 ②, V-2274)")
+	_check(sheet.keys.coop.reason == "Need 10 more coins" and store.read().farm.coins == 50
+		and store.read().farm.buildings[0].animals == ["hen_white"] and not sheet.keys.coop.is_busy(),
+		"the grey key says `Need 10 more coins`, nothing taken")
+	town.close()
+	await process_frame
+
+# ---------------------------------------------------------------- 简体中文 (SEN-C-655)
+## The words follow the UI's own auto-translation (C-655#39; LOCK-23's English default, C-144). Translating in 简体中文:
+## the key, the sheet and its toasts read PM's final copy (C-655#7, C-45) word for word, and the same short words
+## (`Buy`, `Coins`, `Cow` …) stay English on every other screen. Under a root that does not translate (the dynamic
+## farm's, dynamic_farm_map.tscn) everything stays English in 简体中文 too, like the page's Close and Scott's other keys.
+func _chinese() -> void:
+	var device := TranslationServer.get_locale()
+	TranslationServer.set_locale("zh_CN")
+	_check(TranslationServer.translate("Close") == "关闭", "the Journey table is in (Close → %s)" % TranslationServer.translate("Close"))
+	var leaks: Array = ["Animals", "Buy", "Coins", "Chicken", "Cow", "Sheep", "Corn", "Wild Herb", "Coop", "Barn", "Sheep Pen",
+		"Need %d more coins", "Need %d more %s"].filter(func(w: String) -> bool: return TranslationServer.translate(w) != w)
+	_check(leaks.is_empty(), "the sheet's words stay English on other screens (translated: %s)" % [leaks])
+	var raw: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/localization/zh_CN.json"))
+	_check(not raw.has("Need %d more %s@animals"), "no shared `Need %d more %s` line (not in C-655#7; C-655#39)")
+	var rules := ParcelFarm.rules()
+	var english: Array = Sheet.model(rules, _farm([], {}, 640))
+	_check(english.map(func(e): return e.name) == ["Chicken", "Cow", "Sheep"] and english[0].reason == "Coop needed",
+		"not translating (the default): English in 简体中文 too")
+	var bare: Array = Sheet.model(rules, _farm([], {}, 640), true)
+	_check(bare.map(func(e): return e.name) == ["鸡", "奶牛", "羊"] and bare.map(func(e): return e.en) == ["Chicken", "Cow", "Sheep"],
+		"rows: 鸡, 奶牛, 羊 (%s)" % [bare.map(func(e): return e.name)])
+	_check(bare.map(func(e): return e.reason) == ["需要鸡舍", "需要牛棚", "需要羊圈"], "no house: 需要鸡舍 / 需要牛棚 / 需要羊圈 (%s)" % [bare.map(func(e): return e.reason)])
+	var rows: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn(["cow"]), _pen(["sheep", "sheep"])],
+		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640), true)
+	var tile_names: Array = rows.map(func(e): return e.tiles.map(func(t): return t.name))
+	_check(tile_names == [["胡萝卜", "金币"], ["玉米", "金币"], ["野香草", "金币"]], "tiles: 胡萝卜 / 玉米 / 野香草, 金币 (%s)" % [tile_names])
+	_check(rows.map(func(e): return e.reason) == ["", "玉米还差 1", ""], "玉米还差 1 (%s)" % [rows.map(func(e): return e.reason)])
+	var short: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"]), _barn(["cow"]), _pen(["sheep"])],
+		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180), true)
+	_check(short.map(func(e): return e.reason) == ["胡萝卜还差 3", "还差 20 金币", "野香草还差 3"], "short: %s" % [short.map(func(e): return e.reason)])
+	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
+	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
+		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
+	_check(full.map(func(e): return e.reason) == ["鸡舍已满", "牛棚已满", "羊圈已满"], "full: %s" % [full.map(func(e): return e.reason)])
+	_check(Sheet.short_of("Pumpkin", 2, true) == "Need 2 more Pumpkin", "a feed with no line of its own stays English, not half translated")
+	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡", "买到一头奶牛", "买到一只羊"], "bought toasts")
+	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
+	_clean()
+	var store := _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	var town := await _open(store)
+	_check(town.can_auto_translate() and town.keys.animals.label == "动物", "translating: Scott's key 动物 (%s)" % town.keys.animals.label)
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	var sheet: Node = town.animals_sheet
+	_check(sheet.translating and sheet.title.text == "动物" and sheet.keys.coop.label == "购买" and sheet.keys.barn.reason == "需要牛棚",
+		"the sheet: 动物, 购买, 需要牛棚")
+	_check((sheet.cards.coop.find_child("Name", true, false) as Label).text == "鸡", "the card: 鸡")
+	var tiles: Array = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
+	_check(tiles == ["胡萝卜", "金币"], "its NEED-TILEs: 胡萝卜, 金币 (%s)" % [tiles])
+	var r: Dictionary = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(r.ok and town.toast.current_text() == "买到一只鸡", "bought: 买到一只鸡 (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = await _open_sheet(DownStore.new(store))
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(not r.ok and town.toast.current_text() == "购买失败，请重试。", "a failed send: 购买失败，请重试。 (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	# Under the dynamic farm's root (auto-translation off): English in 简体中文, as the rest of the page.
+	var holder := Control.new()
+	holder.name = "NoTranslate"
+	holder.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(holder)
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = Town.open(holder, Town.CARPENTER, store, PARCEL, DIR.path_join("met.json"))
+	for i in 4: await process_frame
+	_check(not town.can_auto_translate() and town.keys.animals.label == "Animals", "not translating: Scott's key Animals (%s)" % town.keys.animals.label)
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	sheet = town.animals_sheet
+	var names: Array = sheet.cards.values().map(func(c: Control): return (c.find_child("Name", true, false) as Label).text)
+	tiles = sheet.cards.coop.find_child("Needs", true, false).get_children().map(func(t): return t.item_name)
+	_check(not sheet.translating and sheet.title.text == "Animals" and names == ["Chicken", "Cow", "Sheep"] and sheet.keys.coop.label == "Buy"
+		and sheet.keys.barn.reason == "Barn needed" and tiles == ["Carrot", "Coins"],
+		"the sheet in English: Animals, Chicken/Cow/Sheep, Buy, Barn needed, Carrot/Coins (%s, %s)" % [names, tiles])
+	_check(not sheet.close_button.can_auto_translate(), "its Close is not translated either (English like the page)")
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(r.ok and town.toast.current_text() == "Chicken added", "bought: Chicken added (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	_clean()
+	store = _store(_farm([_coop(["hen_white"])], {"crop_carrot": 12}, 640))
+	town = Town.open(holder, Town.CARPENTER, DownStore.new(store), PARCEL, DIR.path_join("met.json"))
+	for i in 4: await process_frame
+	town.keys.animals.activated.emit()
+	for i in 4: await process_frame
+	r = await town.buy_animal(1)
+	for i in 3: await process_frame
+	_check(not r.ok and town.toast.current_text() == "Couldn't buy. Try again.", "a failed send: Couldn't buy. Try again. (%s)" % town.toast.current_text())
+	town.close()
+	await process_frame
+	holder.queue_free()
+	TranslationServer.set_locale("en")
+	var back: Array = Sheet.model(rules, _farm([], {}, 640), true)
+	_check(back.map(func(e): return e.name) == ["Chicken", "Cow", "Sheep"] and back[0].reason == "Coop needed", "English locale: Chicken, Coop needed")
+	TranslationServer.set_locale(device)
+
+# ---------------------------------------------------------------- the farm
+func _farm_draws_it() -> void:
+	var rules := ParcelFarm.rules()
+	var walk := Walk.new(Data.decode(Fixture.farm()))
+	var host := LivestockScene.new()
+	host.setup(walk)
+	root.add_child(host)
+	var farm := ParcelFarm.empty_state()
+	farm.buildings = [{"id": 1, "type": "coop", "model": "chicken_yard", "x": 2, "y": 2, "width": 7, "depth": 5, "rotation": 0,
+		"built_at": T0, "animals": ["hen_white"]}]
+	host.sync(farm, rules, T0)
+	var first: Node = host._yards[1].root
+	_check(host.snapshot()[1].animals.size() == 1, "farm: one hen in the coop")
+	var bought := ParcelFarm.apply(rules, farm.merged({"bag": {"crop_carrot": 5}, "coins": 60}, true), [{"type": "buy_animal", "building": 1}], T0)
+	host.sync(bought.state, rules, T0)
+	_check(host.snapshot()[1].animals.size() == 2 and host._yards[1].root != first, "farm: the bought hen is drawn in the coop at once")
+	host.sync(bought.state, rules, T0)
+	_check(host.snapshot()[1].animals.size() == 2, "farm: the same herd is not drawn again")
+	host.free()
+
+## Holds `send` while `hold` is up (the purchase in flight), counting the sends.
+class SlowStore extends RefCounted:
+	var inner: RefCounted
+	var hold := false
+	var sent := 0
+	func _init(p_inner: RefCounted) -> void: inner = p_inner
+	func read() -> Dictionary: return inner.read()
+	func send(base_version: int, commands: Array) -> Dictionary:
+		sent += 1
+		var tree := Engine.get_main_loop() as SceneTree
+		while hold: await tree.process_frame
+		return inner.send(base_version, commands)
+
+## Reads, but every send fails (no connection).
+class DownStore extends RefCounted:
+	var inner: RefCounted
+	func _init(p_inner: RefCounted) -> void: inner = p_inner
+	func read() -> Dictionary: return inner.read()
+	func send(_base_version: int, _commands: Array) -> Dictionary: return {"ok": false, "code": "NETWORK", "index": 0}

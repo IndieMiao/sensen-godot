@@ -379,11 +379,11 @@ func _press(farming: Node, cell: Vector2i) -> Dictionary:
 	seen.moved = start.distance_to(scene._walk.position)
 	return seen
 
-## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Hoe shown), [] for none.
+## C-608: the grip's tools in the right hand this frame (GatherGrip's Axe / Pickaxe / Spade shown), [] for none.
 func _held_tools() -> Array:
 	var grip: Node = scene._rig.get_node_or_null("GatherGrip")
 	if grip == null: return []
-	return ["Axe", "Pickaxe", "Hoe"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
+	return ["Axe", "Pickaxe", "Spade"].filter(func(name): return (grip.get_node("Hand/Grip/" + name) as Node3D).visible)
 
 ## C-608: once the labour clip is over (the player free again), whether every grip tool is put away.
 func _tools_away() -> bool:
@@ -548,7 +548,7 @@ func _first_visit() -> void:
 	_check(farming.last_gains == {"hoe_starter": 1, "seed_carrot": 3, "blueprint_cottage": 1, "blueprint_well": 1, "pail": 1},
 		"the gift is announced item by item, the blueprints and the pail too: %s" % [farming.last_gains])
 	# Floats stack at most four lines; a fifth kind joins the newest line (C-185 MS-06); every item still flies (at most five).
-	_check(_floats(farming) == ["+1 Starter Hoe", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
+	_check(_floats(farming) == ["+1 Starter Spade", "+3 Carrot Seeds", "+1 Cottage Blueprint", "+1 Well Blueprint · +1 Pail"],
 		"one float per gift item, the fifth merged into the fourth: %s" % [_floats(farming)])
 	_check(_flights(farming) == 5, "each gift item flies to the quick bar")
 	_check(not farming._toast.current_text().begins_with("Received"), "no gift toast")
@@ -569,8 +569,12 @@ func _first_visit() -> void:
 	_check(farming._bar.slots.map(func(slot): return slot.id) == ["hoe_starter", "pail"],
 		"the tools first, the pail beside the hoe (C-151)")
 	_check(farming._bar.seeds_item.get("id") == "seed_carrot" and farming._bar.seeds_end().visible, "the Seeds end shows the carrot seeds")
-	_check(farming._bar.slots[0].icon == UiArt.item("row_tool") and farming._bar.seeds_item.icon == UiArt.item("seed_carrot"),
-		"the hoe and the seeds show C-86's v3 item art (C-105)")
+	_check(farming._bar.slots[0].icon == UiArt.item("spade") and farming._bar.slots[0].icon != null
+		and farming._bar.seeds_item.icon == UiArt.item("seed_carrot"),
+		"the till tool shows the spade (C-649), the seeds C-86's v3 item art (C-105)")
+	# C-649: the till tool is named and drawn as the spade the player digs with (C-635, owner SEN-Q-990); the save's id stays.
+	_check(farming.item_name("hoe_starter") == "Starter Spade" and farming._bar.slots[0].icon != UiArt.item("row_tool"),
+		"the till tool reads Starter Spade, no longer the hoe's name or art")
 	_check(farming._bar.slots[1].icon == load("res://modules/dynamic_farm/parcel_items.gd").icon_of("pail") and farming._bar.slots[1].icon != null,
 		"the pail has its icon (C-151)")
 	_check(farming._bar.bag_icon == UiArt.bag_end() and farming._bar.bag_icon != UiArt.SYS_BAG and scene._coins_icon.texture == UiArt.COIN,
@@ -654,9 +658,9 @@ func _first_visit() -> void:
 	var cell := _free_cell(data, farming)
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "a free core cell offers Till for 2 Energy")
 	seen = await _press(farming, cell)
-	_check(_beside([cell]) and seen.clips.has("labour_till") and not seen.early, "till: beside the cell, facing it, the till clip")
-	_check(seen.tools.keys() == ["Hoe"], "C-608: tilling holds the hoe, no other tool (%s)" % [seen.tools])
-	_check(await _tools_away(), "C-608: the till clip done, the hoe is put away (%s)" % [_held_tools()])
+	_check(_beside([cell]) and seen.clips.has("spade/till") and not seen.early, "till: beside the cell, facing it, the till clip")
+	_check(seen.tools.keys() == ["Spade"], "C-608: tilling holds the spade, no other tool (%s)" % [seen.tools])
+	_check(await _tools_away(), "C-608: the till clip done, the spade is put away (%s)" % [_held_tools()])
 	_check(ParcelFarm.key(cell) in farming.farm.tilled and farming._crop_art.counts().soil == {"dry": 1, "wet": 0}, "one press tills, one dry soil block drawn")
 	_check(_tip(farming) == "Press Sow to plant Carrot Seeds in your soil.", "the next step's card comes back after tilling: " + _tip(farming))
 	await _sow_line_follows_seed(farming)
@@ -840,14 +844,14 @@ func _reopen() -> void:
 	_check(_bar_counts(farming) == {"hoe_starter": 1, "pail": 1, "crop_carrot": 1} and int(farming.farm.bag.get("wood", 0)) == (2 if stone == 1 else 4)
 		and farming._bar.seeds_item.get("id") == "seed_carrot", "the quick bar matches the save (%s, Stone %d)" % [_bar_counts(farming), stone])
 	var names: Array = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
-	_check(names == ["Starter Hoe", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
+	_check(names == ["Starter Spade", "Pail", "Carrot"], "quick bar names stay English: %s" % [names])
 	scene.suspend()
 	_check(TranslationServer.get_locale() == "zh_CN", "suspended, the locale is unchanged")
 	scene.resume()
 	await process_frame
 	_check(TranslationServer.get_locale() == "zh_CN", "resumed, the locale is still unchanged")
 	names = farming._bar.cells().slice(0, 3).map(func(c): return str(c.get("_name").text).replace("\n", " "))
-	_check(names == ["Starter Hoe", "Pail", "Carrot"], "resumed, quick bar names stay English: %s" % [names])
+	_check(names == ["Starter Spade", "Pail", "Carrot"], "resumed, quick bar names stay English: %s" % [names])
 	_check(farming.farm.cleared.size() == 1 and _obstacle_instances(farming) == farming._core_plan.layout.size() - 1, "the cleared obstacle stays gone")
 	_check(farming._crop_art.counts().soil == {"dry": 0, "wet": 1}, "tilled soil is still drawn, wet where watered")
 	var key: Array
@@ -1077,6 +1081,9 @@ func _kitchen_bag(farming: Node) -> void:
 
 ## C-148: a save short of Energy: the chip, the amber key that opens P0's Energy card instead of sending, its tiles,
 ## and the chip's panel. SEN-C-628: the cottage's door offers no Rest; a Coffee from Jasmine (+60) brings Energy back.
+## SEN-C-629 (LOCK-09 复议, SEN-Q-976): the card's fourth tile is the Coffee (Free at Jasmine / 1 in bag / Next in …), its
+## Open bag opens the bag on the Coffee, whose key drinks it (`Drink · +60 Energy`); the panel has no Rest count; Show on
+## map leaves for the map, asking it to open on Washington Square's pin.
 func _energy_short_and_rest() -> void:
 	var data: Dictionary = scene_data()
 	var house_at := _free_block(data)
@@ -1115,13 +1122,13 @@ func _energy_short_and_rest() -> void:
 		"the card says what it needs and what there is (LOCK-09)")
 	var tiles := card.find_children("*", "UiEnergyTile", true, false)
 	var on := tiles.filter(func(t): return t.available)
-	_check(tiles.size() == 4 and on.size() == 1, "four RECOVER tiles; only Rest can be used here: %d" % on.size())
+	_check(tiles.size() == 4 and on.size() == 1, "four RECOVER tiles; only the Coffee can be used here: %d" % on.size())
+	_check(_tile_texts(card, 3) == ["Coffee", "Free at Jasmine", "Show on map"], "the fourth tile, Rest's before, is Jasmine's Coffee: %s" % [_tile_texts(card, 3)])
+	_check(not card.find_children("*", "Label", true, false).any(func(l: Label): return l.text.contains("Rest")), "no Rest on the card")
 	_check(card.find_child("Free", true, false) is UiCommandButton, "one button: Free to do now")
-	card.tile_pressed.emit("home")
+	card.free_pressed.emit()
 	await process_frame
-	var home_node = scene._buildings.get(1, {}).get("node")
-	_check(farming.energy_modal == "" and scene._showing_house and home_node is Node3D
-		and scene._focus.is_equal_approx(home_node.position), "the Rest tile only turns the camera to the cottage")
+	_check(farming.energy_modal == "", "Free to do now closes it")
 	# SEN-C-628: no Rest at the cottage's door any more: the key there is the cottage's own refusal and sends nothing.
 	var door = load("res://modules/dynamic_farm/parcel_space.gd").door_cell(farming.farm)
 	var at_door := await _key(farming, door)
@@ -1129,10 +1136,33 @@ func _energy_short_and_rest() -> void:
 	version = farming.farm_version
 	await _press(farming, door)
 	_check(farming.farm_version == version and farming.energy_value() == 1, "a press at the door sends nothing")
-	# Jasmine's Coffee (the greeting and the bag send these, SEN-C-629): one cup, drunk for +60.
+	# Jasmine's Coffee (her greeting sends this, SEN-C-629; test_parcel_coffee.gd): one cup in the bag.
 	_check((await farming.send({"type": "claim_coffee"}, 0.0, false)).get("ok", false), "Jasmine's Coffee is claimed")
-	_check((await farming.send({"type": "drink_coffee"}, 0.0, false)).get("ok", false) and farming.energy_value() == 61
-		and not farming.farm.bag.has("drink_coffee"), "the Coffee drunk: 1 -> 61")
+	farming.open_energy_card(2, "Till")
+	await process_frame
+	card = _energy_card(farming)
+	_check(_tile_texts(card, 3) == ["Coffee", "1 in bag", "Open bag"], "a cup in the bag: 1 in bag / Open bag (%s)" % [_tile_texts(card, 3)])
+	card.find_children("*", "UiEnergyTile", true, false)[3].pressed.emit()
+	await process_frame
+	_check(farming.energy_modal == "" and farming.bag_open() and farming.bag_selected == "drink_coffee",
+		"Open bag opens the bag on the Coffee (%s)" % farming.bag_selected)
+	_check(farming._picked_name.text == "Coffee ×1" and farming._eat.visible and farming._eat.label == "Drink · +60 Energy"
+		and farming._eat.reason == "", "its name line and key: Coffee ×1, Drink · +60 Energy (%s / %s)" % [farming._picked_name.text, farming._eat.label])
+	var slot: UiBagSlot = farming._bag_slots.get("drink_coffee")
+	_check(slot != null and slot.item.get("icon") == UiArt.item("coffee"), "the slot shows the new Coffee art")
+	farming.eat_selected()
+	_check(await _wait_for(func(): return farming.energy_value() == 61), "the Coffee drunk: 1 -> 61 (%d)" % farming.energy_value())
+	_check(not farming.farm.bag.has("drink_coffee") and farming.bag_selected == "" and not farming._eat.visible,
+		"the Coffee is gone from the bag; nothing picked, no key")
+	farming.close_bag()
+	await process_frame
+	farming.open_energy_card(2, "Till")
+	await process_frame
+	card = _energy_card(farming)
+	_check(_tile_texts(card, 3) == ["Coffee", "Next in 4h", ""] and not (card.find_children("*", "UiEnergyTile", true, false)[3]).available,
+		"just taken: grey Next in 4h, no guide (%s)" % [_tile_texts(card, 3)])
+	farming.close_energy()
+	await process_frame
 	_check(await _key(farming, cell) == ["Till", "2 Energy", UiSceneAction.State.DEFAULT], "with Energy again the key works")
 	await create_timer(0.5).timeout   # SEN-C-628: the refused door press's toast and key settle before the bar's place is read
 	var bar_rest: float = farming._bar.position.y
@@ -1140,14 +1170,51 @@ func _energy_short_and_rest() -> void:
 	await process_frame
 	var panel := farming._ui.find_child("EnergyPanel", true, false) as UiEnergyCard
 	_check(farming.energy_modal == "panel" and panel != null, "a tap on the chip opens P0's Energy panel")
+	_check(not panel.find_children("*", "Label", true, false).any(func(l: Label): return l.text.begins_with("Rest")),
+		"SEN-C-629: the panel has no Rest count")
 	await create_timer(0.4).timeout
 	_check(not farming._bar.visible, "C-186 G-02 / M-16: the quick bar slides away under the panel")
 	_check(scene.close_modal() and farming.energy_modal == "", "Back closes it")
 	await create_timer(0.5).timeout
 	_check(farming._bar.visible and is_equal_approx(farming._bar.position.y, bar_rest),
 		"the quick bar comes back to its place (%s, was %s)" % [farming._bar.position.y, bar_rest])
+	# Show on map (LOCK-08): with the cooldown over and no cup, the tile guides to Jasmine; the farm leaves for the map.
+	farming.farm.coffee_at = farming.server_now() - 5 * 3600000
+	farming.open_energy_card(2, "Till")
+	await process_frame
+	card = _energy_card(farming)
+	_check(_tile_texts(card, 3) == ["Coffee", "Free at Jasmine", "Show on map"], "4 h on: Free at Jasmine again")
+	var town_entry: GDScript = load("res://scenes/dynamic_farm/town_entry.gd")
+	var left := [false]
+	scene.back_requested.connect(func(): left[0] = true)
+	var at: Vector3 = scene._walk.position
+	card.find_children("*", "UiEnergyTile", true, false)[3].pressed.emit()
+	await process_frame
+	_check(farming.energy_modal == "" and left[0] and town_entry.focus_asked() and scene._walk.position == at,
+		"Show on map closes the card and leaves for the map, asking for Washington Square's pin; the player stays")
+	town_entry.take_focus()
 	scene.queue_free()
 	await process_frame
+
+## SEN-C-629: the Energy card open now (one closed a moment ago may still be fading out under it).
+func _energy_card(farming: Node) -> UiEnergyCard:
+	var cards: Array = farming._ui.find_children("EnergyCard", "UiEnergyCard", true, false).filter(func(c: Node): return not c.is_queued_for_deletion())
+	return cards.back() if not cards.is_empty() else null
+
+## SEN-C-629: an Energy card tile's lines (label, fact, guide), as drawn.
+func _tile_texts(card: UiEnergyCard, index: int) -> Array:
+	if card == null: return []
+	var tiles := card.find_children("*", "UiEnergyTile", true, false)
+	if index >= tiles.size(): return []
+	var labels: Array = tiles[index].find_children("*", "Label", true, false).map(func(l: Label): return l.text)
+	while labels.size() < 3: labels.append("")
+	return [labels[0], labels[1], str(labels[2]).trim_suffix(" ›")]
+
+## Waits up to ten seconds for `done` (a reply on its way).
+func _wait_for(done: Callable) -> bool:
+	var deadline := Time.get_ticks_msec() + 10000
+	while not done.call() and Time.get_ticks_msec() < deadline: await process_frame
+	return done.call()
 
 ## C-148: away for a while, the Energy that came back by server time is there on return (offline regen).
 func _energy_comes_back() -> void:
@@ -1607,11 +1674,19 @@ func _watering_loop() -> void:
 	_check(is_equal_approx(scene.labour_seconds("fill", 1.2), 2.22) and is_equal_approx(scene.labour_seconds("water", 1.2), 2.28)
 		and is_equal_approx(scene.labour_seconds("till", 1.2), 1.2), "the pail's actions play for their own lengths")
 	_check(await _key(farming, well_cell) == ["Fill", "Pail full", UiSceneAction.State.UNAVAILABLE], "a full pail is not filled again")
+	# C-644: a Water reply changes nothing the quick bar shows nor what the blueprint count reads; the frame it lands in
+	# neither redraws the bar nor counts the blueprints again.
+	var bar_slots: Array = farming._bar.slots
+	var bar_seeds: Dictionary = farming._bar.seeds_item
+	var build_key = scene._build_key
 	for i in 3:
 		_check(await _key(farming, cells[i]) == ["Water", "", UiSceneAction.State.DEFAULT], "a dry carrot: Water, free (LOCK-02)")
 		seen = await _press(farming, cells[i])
 		_check(_beside([cells[i]]) and seen.clips.has("pail/pour") and seen.pail and farming.farm.pail_water == 2 - i,
 			"watering carrot %d: the pail's pour, the pail at %d" % [i + 1, 2 - i])
+		_check(is_same(farming._bar.slots, bar_slots) and is_same(farming._bar.seeds_item, bar_seeds) and build_key != null
+			and is_same(scene._build_key, build_key) and farming._bar.blueprints == 0,
+			"C-644: carrot %d: the reply leaves the quick bar and the blueprint count as they were" % [i + 1])
 		_check(seen.speed < HAND_SPEED_MAX and seen.spin < 1.0 and not seen.clips.has("idle"),
 			"C-606: carrot %d: no cut, no snap, the pail kept in hand from the last cell (hand %.2f m/s, turned %.1f° over, %s)"
 			% [i + 1, seen.speed, seen.spin, seen.clips.keys()])

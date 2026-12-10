@@ -961,6 +961,10 @@ func _crop_art_motion() -> void:
 			var looks := CropArt.water_looks()
 			_check(block != null and drops != null and _drawn_alike(block, looks[0]) and _drawn_alike(drops, looks[1]),
 				"full: C-632: the fade and the drops are drawn as water_looks")
+			# C-644: every splash (and the warm-up's) draws the one drop ball; none is built in the frame a reply lands.
+			_check(drops != null and is_same(drops.mesh, (looks[1] as CPUParticles3D).mesh) and is_same(drops.mesh, CropArt._ball(CropArt.DROP_COLOR))
+				and is_same(dust.mesh, CropArt._ball(CropArt.DUST_COLOR)) and not is_same(dust.mesh, drops.mesh),
+				"full: C-644: the drops and the dust each share one ball mesh")
 			for look in looks: look.free()
 			var m := block.material_override as StandardMaterial3D
 			_check(m.albedo_color.is_equal_approx(art._dry_material.albedo_color), "full: it starts dry")
@@ -1331,7 +1335,8 @@ func _levels() -> void:
 	top.level = 7
 	_check(ParcelFarm.apply(rules, top, [{"type": "upgrade_farm"}], T0).detail == {"level": 7}, "levels: none past Lv7")
 	# The local stand-in saves the level and reads it back.
-	var dir := "user://parcel_levels_test"
+	# C-672: a folder per process (the project's checkouts on a machine share user://), removed at the end.
+	var dir := "user://parcel_levels_test_%d" % OS.get_process_id()
 	var store := LocalStore.new("block-levels", dir)
 	store.now_ms = func() -> int: return T0
 	store.enter()
@@ -1339,6 +1344,7 @@ func _levels() -> void:
 	_check(store.send(int(saved.farm_version), [{"type": "upgrade_farm"}]).code == "NOT_ENOUGH", "levels: the local store refuses a short upgrade")
 	_check(store.read().farm.level == 1, "levels: the local store keeps Lv1 after it")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir.path_join("block-levels.json")))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(dir))
 
 ## The same level cases as the server (fixtures/level_cases.json): both sides must give the file's results.
 func _level_cases() -> void:

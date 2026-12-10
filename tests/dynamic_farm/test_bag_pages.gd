@@ -11,6 +11,9 @@ extends SceneTree
 ##   - an empty page says `No seeds` / `No materials` / `No fish` on the name line; an empty All says nothing
 ##   - the fish, the rods, the baits and the Coffee show with the names the game gives them (C-640 §8 ①)
 ##   - Blueprints hides the row and is unchanged; back on Items the page is the same; the bag (capacity, items) unchanged
+##   - SEN-C-648 (C-640 §4, last row): a card's Place, then Cancel in the preview: the bag opens again on Blueprints and
+##     Items is still on the page that opening was on (Fish, Seeds); opened straight on Blueprints, All; closing the bag
+##     and opening it again is All; a Place carried through (Build) does not open the bag again, and the next opening is All
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_bag_pages.gd
 const SCENE_PATH := "res://scenes/dynamic_farm/dynamic_farm.tscn"
 const COTTAGE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
@@ -19,12 +22,15 @@ const BagPages = preload("res://modules/dynamic_farm/parcel_bag_pages.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const Fixture = preload("res://tests/dynamic_farm/selection_fixtures.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
-const DIR := "user://test_bag_pages"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_bag_pages_%d" % OS.get_process_id()
 ## Every kind the farm's bag can hold, with a blueprint (Blueprints page only), as C-640's frames.
 const BAG := {"hoe_starter": 1, "pail": 1, "rod_starter": 1, "bait_worm": 8, "seed_carrot": 3, "seed_potato": 4,
 	"seed_corn": 6, "crop_carrot": 5, "crop_corn": 7, "egg": 3, "milk": 1, "wool": 2, "wood": 15, "stone": 9,
 	"wild_herb": 6, "fish_crucian": 2, "fish_bass": 1, "fish_trout": 1, "dish_carrot_cake": 1, "drink_coffee": 1,
-	"blueprint_barn": 1}
+	"blueprint_barn": 1, "blueprint_well": 1}
 const FISH_HELD := ["fish_crucian", "fish_bass", "fish_trout"]
 
 var checks := 0
@@ -68,6 +74,8 @@ func _run() -> void:
 	await _farm()
 	_forget_order()
 	await _cottage(router)
+	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.remove_absolute(DIR)
 	print("BAG_PAGES checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -204,6 +212,7 @@ func _farm() -> void:
 	farming.close_bag()
 	await _frames(10)
 	_check(farming.bag_page == "" and farming._sub_tabs == null, "closed: no page kept")
+	await _place_cancel(scene, farming)
 
 	# The Seeds end: Seeds, its seed picked, at All's height.
 	farming._bar.seeds_pressed.emit()
@@ -252,8 +261,90 @@ func _farm() -> void:
 	await _frames(10)
 	farming.farm.bag = bag_before
 	_check(farming.farm.bag == bag_before and int(farming.farm.bag.get("blueprint_barn", 0)) == 1, "the bag itself is unchanged")
+	await _place_built(scene, farming)
 	scene.queue_free()
 	await _frames(4)
+
+## SEN-C-648: the bag opened by the Bag end, Items on `page`, then Blueprints and the well card's Place: the preview is
+## up and the bag gone. "" stays on what the opening chose (Blueprints straight from open_book).
+func _to_place(scene: Node, farming: Node, page: String) -> bool:
+	if page.is_empty():
+		scene.open_book()
+	else:
+		farming._bar.bag_requested.emit()
+		await _frames(6)
+		farming._sub_tabs.tab(BagPages.PAGES.find(page)).pressed.emit()
+		await _frames(2)
+		farming._tabs.tab_selected.emit(1)
+	await _frames(4)
+	var book = scene._book
+	if book == null or not book.keys.has("well"): return false
+	book.keys["well"].pressed.emit()   # as a tap
+	await _frames(4)
+	return scene._placement != null and scene._placement.type == "well" and not farming.bag_open()
+
+## SEN-C-648 (C-640 §4, last row; V-2265, V-2240): Place → Cancel opens the bag again on Blueprints, and Items is on the
+## page this opening was on; a new opening is All.
+func _place_cancel(scene: Node, farming: Node) -> void:
+	for page: String in ["Fish", "Seeds"]:
+		_check(await _to_place(scene, farming, page), "%s, Blueprints, the well's Place: its preview, the bag gone" % page)
+		scene._placement._bar.cancelled.emit()   # the bar's Cancel
+		await _frames(10)
+		_check(scene._placement == null and farming.bag_open() and farming.bag_tab == farming.TAB_BLUEPRINTS and scene.book_open(),
+			"%s: Cancel ends the preview, the bag on Blueprints again" % page)
+		farming._tabs.tab_selected.emit(0)
+		await _frames(4)
+		_check(farming.bag_tab == farming.TAB_ITEMS and farming.bag_page == page and farming._sub_tabs.selected == BagPages.PAGES.find(page)
+			and farming._sub_tabs.is_visible_in_tree(), "%s: back on Items it is %s still (%s)" % [page, page, farming.bag_page])
+		var want: Array = FISH_HELD if page == "Fish" else ["seed_carrot", "seed_potato", "seed_corn"]
+		var ids := _ids(farming)
+		_check(ids.size() == want.size() and want.all(func(id): return ids.has(id)), "%s: its own items (%s)" % [page, ids])
+		farming.close_bag()
+		await _frames(10)
+		farming._bar.bag_requested.emit()
+		await _frames(6)
+		_check(farming.bag_tab == farming.TAB_ITEMS and farming.bag_page == "All" and farming._sub_tabs.selected == 0,
+			"%s: closed and opened again, All (%s)" % [page, farming.bag_page])
+		farming.close_bag()
+		await _frames(10)
+	# Opened straight on Blueprints (open_book), the opening's Items page is All, and Cancel keeps All.
+	_check(await _to_place(scene, farming, ""), "Blueprints straight: the well's Place")
+	scene._placement._bar.cancelled.emit()
+	await _frames(10)
+	farming._tabs.tab_selected.emit(0)
+	await _frames(4)
+	_check(farming.bag_open() and farming.bag_page == "All" and scene._book_page == "", "Blueprints straight: Cancel, Items on All (%s)" % farming.bag_page)
+	farming.close_bag()
+	await _frames(10)
+	# The Seeds end after a Cancel: Seeds with its seed picked, as ever.
+	_check(await _to_place(scene, farming, "Fish"), "Fish again: the well's Place")
+	scene._placement._bar.cancelled.emit()
+	await _frames(10)
+	farming.close_bag()
+	await _frames(10)
+	farming._bar.seeds_pressed.emit()
+	await _frames(6)
+	var seed := str(farming._bar.seeds_item.get("id", ""))
+	_check(farming.bag_page == "Seeds" and seed != "" and farming.bag_selected == seed, "after a Cancel the Seeds end still opens Seeds on %s" % seed)
+	farming.close_bag()
+	await _frames(10)
+
+## SEN-C-648: a Place carried through (the bar's Build) stays as before: the well stands, the bag does not open again,
+## nothing is kept for a Cancel, and the next opening is All.
+func _place_built(scene: Node, farming: Node) -> void:
+	_check(await _to_place(scene, farming, "Fish"), "Fish, the well's Place (to build)")
+	scene._placement._bar.confirmed.emit()
+	var deadline := Time.get_ticks_msec() + 5000
+	while scene._placement != null and Time.get_ticks_msec() < deadline: await process_frame
+	await _frames(10)
+	var wells: Array = scene.buildings_state().filter(func(b: Dictionary): return str(b.type) == "well")
+	_check(scene._placement == null and wells.size() == 1 and not farming.bag_open() and scene._book_page == "",
+		"Build: the well stands, the bag stays shut, no page kept (%d wells, bag %s, page `%s`)" % [wells.size(), farming.bag_open(), scene._book_page])
+	farming._bar.bag_requested.emit()
+	await _frames(6)
+	_check(farming.bag_page == "All", "after a Build the Bag end opens All (%s)" % farming.bag_page)
+	farming.close_bag()
+	await _frames(10)
 
 func _cottage(router: Router) -> void:
 	var store := LocalStore.new("p-bag-pages", DIR)

@@ -12,6 +12,7 @@ const Warmup:=preload("res://modules/dynamic_farm/farm_warmup.gd")
 const LayoutJob:=preload("res://modules/dynamic_farm/farm_layout_job.gd")
 const STAGED_BUILD:="staged_build" # dynamic_farm.gd's STAGED_BUILD (its script is not loaded here before the scene)
 const SLOW_FRAMES:="slow_frames" # dynamic_farm.gd's SLOW_FRAMES: frames_slow, for the parcel's build
+const PHONE_SAVE:="phone_save" # phone_key.gd's ARG: the visitor's own save for the phone button (SEN-C-598)
 var view_factory:=Callable() # isolated lifecycle fixture; production loads the fixed scene above
 var _args:Dictionary={}
 var _view:Node3D
@@ -79,7 +80,8 @@ var software_renderer:=slow_by_name(rendering_method,RenderingServer.get_video_a
 
 func setup(args:Dictionary) -> void:
 	_args={}
-	for key in ["farm","dataset","block_id","preview_only","own_parcel","farm_store","visit"]:
+	# PHONE_SAVE: SEN-C-598's phone button on a visit (phone_key.gd ARG).
+	for key in ["farm","dataset","block_id","preview_only","own_parcel","farm_store","visit",PHONE_SAVE]:
 		if args.has(key):_args[key]=args[key].duplicate(true) if args[key] is Dictionary or args[key] is Array else args[key]
 	_args["return_context"]=args.return_context.duplicate(true) if args.get("return_context") is Dictionary else {}
 	if args.get(LoadingLayer.BACKDROP) is Color:_backdrop=args[LoadingLayer.BACKDROP]

@@ -64,6 +64,12 @@ var safe_margin_top: float = 16.0
 var safe_margin_bottom: float = 16.0
 ## The buy bar is up and drawer_height reaches to its top: a part's framing fits its box exactly (BAR_FIT_*).
 var clear_of_bar := false
+## SEN-C-634 (C-615#54: Outfit 1's shorts under the buy bar): the hem of the outfit tried on under the bar, the lowest
+## point of its mesh (world y, the feet at 0); INF for none. With the bar up, the top framing (TORSO) reaches down to it
+## when it hangs below the torso box (outfit_box), so the whole outfit fits between the top bar and the bar, pulled
+## back as far as that needs (fit_between). An outfit ending above the box's foot, and every other framing, is as
+## SEN-C-615 left it. Only the tried-on outfit's length counts: hair, bags or turning the figure never move it.
+var outfit_floor := INF
 
 var _tween: Tween
 
@@ -104,6 +110,28 @@ static func region_box(region: int) -> AABB:
 			return _span(0.0, 0.62, 0.42)
 		_:
 			return _span(0.0, REF_HEIGHT, REF_WIDTH)
+
+## SEN-C-634: the top framing's box for an outfit whose hem is at `floor_y` (outfit_floor): the TORSO box, its foot
+## lowered to the hem when the hem is below it (not below the ground); the box as it is for none or a shorter outfit.
+static func outfit_box(floor_y: float) -> AABB:
+	var box := region_box(Region.TORSO)
+	if is_inf(floor_y) or is_nan(floor_y) or floor_y >= box.position.y: return box
+	return _span(maxf(floor_y, 0.0), box.end.y, box.size.x)
+
+## SEN-C-634: the hem of `part_id` as `rig` draws it in `slot` (world y of its mesh's lowest point), INF while the rig
+## draws another part there (a stand-in, still loading) or a part without a mesh. `rig` is an AvatarRig, typed Node3D
+## like merged_aabb's: naming AvatarRig here would make every script using DressingCamera (p0_actor, p0_pond and the map
+## through them) compile the avatar loader, whose AppRouter autoload a headless --script run does not have.
+static func outfit_floor_of(rig: Node3D, slot: StringName, part_id: String) -> float:
+	if rig == null or part_id == "" or not rig.has_method(&"worn_part"): return INF
+	var skeleton := rig.get(&"skeleton") as Skeleton3D
+	if skeleton == null or not skeleton.is_inside_tree(): return INF
+	var def: Resource = rig.call(&"worn_part", slot)
+	if def == null or def.get(&"id") != part_id: return INF
+	var mesh := def.get(&"mesh") as Mesh
+	if mesh == null: return INF
+	# The parts' mesh instances sit on the skeleton untransformed (AvatarAssembler*), as merged_aabb reads them.
+	return (skeleton.global_transform * mesh.get_aabb()).position.y
 
 static func _span(y0: float, y1: float, w: float) -> AABB:
 	return AABB(Vector3(-w * 0.5, y0, -w * 0.5), Vector3(w, maxf(y1 - y0, 0.001), w))
@@ -172,12 +200,15 @@ func reframe(subject_root: Node3D, viewport_size: Vector2, animate := false) -> 
 		var full_dist := UIMetrics.frame_distance(
 			full, viewport_size.x / viewport_size.y, usable, FOV_DEG, PADDING)
 		var full_center := full.position + full.size * 0.5
-		var fit := fit_between(subject, viewport_size, safe_margin_top + BAR_FIT_MARGIN,
+		# SEN-C-634: the top framing holds the whole outfit tried on, down to its hem.
+		var part := outfit_box(outfit_floor) if focus_region == Region.TORSO else subject
+		var part_center := part.position + part.size * 0.5
+		var fit := fit_between(part, viewport_size, safe_margin_top + BAR_FIT_MARGIN,
 			viewport_size.y - safe_margin_bottom - drawer_height - BAR_FIT_MARGIN, BAR_FIT_SIDE,
-			maxf(dist, 0.0), full_center.z + full_dist * BAR_FIT_MAX_PULL - subject.position.z - subject.size.z)
+			maxf(dist, 0.0), full_center.z + full_dist * BAR_FIT_MAX_PULL - part.position.z - part.size.z)
 		if fit.x > 0.0:
-			target_position = Vector3(center.x, center.y, fit.x)
-			target_v_offset = fit.y - center.y
+			target_position = Vector3(part_center.x, part_center.y, fit.x)
+			target_v_offset = fit.y - part_center.y
 		else:
 			# Even pulled back to the whole figure the part does not fit: show the whole figure over the bar.
 			target_position = Vector3(full_center.x, full_center.y, full_center.z + full_dist)

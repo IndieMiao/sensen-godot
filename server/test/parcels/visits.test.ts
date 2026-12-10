@@ -143,7 +143,7 @@ class GatedVisitStore extends MemoryVisitStore {
   }
 }
 
-async function real(over: { online?: typeof config; reselect?: boolean } = {}) {
+async function real(over: { online?: typeof config; reselect?: boolean; friendsOn?: boolean } = {}) {
   clock = T0;
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -152,7 +152,7 @@ async function real(over: { online?: typeof config; reselect?: boolean } = {}) {
   app = await buildApp({ store, content, contentVersion: contentVersion(DEFAULT_CONTENT_DIR), blueprintDir: path.join(ROOT, 'assets', 'blueprints'),
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: parcelStore, rules, reselect: over.reselect ?? false },
-    parcelOnline: over.online ?? config, parcelSafety: safetyStore, parcelVisits: visitStore });
+    parcelOnline: over.online ?? config, parcelSafety: safetyStore, parcelVisits: visitStore, parcelFriendsOn: over.friendsOn });
   port = Number(new URL(await app.listen({ port: 0, host: '127.0.0.1' })).port);
 }
 let network = 0;
@@ -448,8 +448,21 @@ describe('房间公共频道（SEN-C-529）：农场拜访这一期不开', () =
     expect([...a.json, ...b.json].filter(m => m.t === 'said')).toEqual([]);
   });
 
-  it('房间表 online.farm.chat 打开：农场主和访客互相收到', async () => {
-    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } } });
+  it('房间表 online.farm.chat 打开、好友开关关着（SEN-C-654）：频道仍关，join 回 chat: false，发言 CHAT_CLOSED', async () => {
+    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, friendsOn: false });
+    const ann = await account('Ann'), ben = await account('Ben');
+    await ownerFarm(ann.token);
+    expect((await call(ben.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
+    const a = await connect(ann.token), b = await connect(ben.token);
+    const ja = await joinChat(a), jb = await joinChat(b);
+    expect([ja.chat, jb.chat]).toEqual([false, false]);
+    expect(await say(b, jb.epoch, 'nice farm')).toMatchObject({ ok: false, code: 'CHAT_CLOSED' });
+    await new Promise(r => setTimeout(r, 250));
+    expect(a.json.filter(m => m.t === 'said')).toEqual([]);
+  });
+
+  it('房间表 online.farm.chat 打开、好友开关开着：农场主和访客互相收到', async () => {
+    await real({ online: { ...config, farm: { ...DEFAULT_FARM_ROOM, chat: true } }, friendsOn: true });
     const ann = await account('Ann'), ben = await account('Ben');
     await ownerFarm(ann.token);
     const a = await connect(ann.token), b = await connect(ben.token);

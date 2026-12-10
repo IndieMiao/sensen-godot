@@ -45,6 +45,8 @@ extends "res://tests/dynamic_farm/test_parcel_pier_online.gd"
 ##   server's `chat_mute` locks the pill mid-session and unlocks it (until 0), told to the friends service; the mute told
 ##   by the chat page (the service's `muted`) locks the pill at once, its words as ever.
 ## SEN-C-590: a join with `muted_until` 0 (lifted while away) lets the friends service off too; one without it keeps it.
+## SEN-C-656: the first Message's terms card (the real gate on a scripted server) over the safety layer takes the phone
+##   button away, `Not now` whole; Not now and Continue bring it back with its dot as it was (the drawer keeps it away).
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_room_chat.gd
 var Chat: GDScript
 var AgeGate: GDScript
@@ -522,7 +524,7 @@ func _bar(pier: Node3D, room: RoomStub) -> void:
 	var bait: Rect2 = pier._bait_key.get_global_rect()
 	_check(pier._bait_key.visible and not bait.intersects(pill) and is_equal_approx(bait.get_center().y, pill.get_center().y) and bait.position.x >= pill.end.x,
 		"the bait chip on the pill's row, right of it: %s / %s" % [bait, pill])
-	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "Energy"],
+	_check(pier._top.get_child_count() == 4 and pier._top.get_children().map(func(c): return String(c.name)) == ["Back", "PeopleSlot", "Place", "EnergySlot"],
 		"no key added to the top bar: %s" % [pier._top.get_children().map(func(c): return String(c.name))])
 	_said(room, 2, "anyone selling bait?")
 	_said(room, 3, "jasmine has some at the post")
@@ -597,6 +599,7 @@ func _tap(c: Control) -> void:
 
 func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	var chat: Control = pier.chat
+	await _phone_under_terms(pier, terms)
 	terms.agree = false
 	_tap(chat.pill)
 	await _frames(4)
@@ -647,6 +650,47 @@ func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	Keys.tap(root, KEY_ENTER)
 	await _until(func() -> bool: return chat.drawer != null, 1.0)
 	if chat.drawer != null: chat.drawer.field.release_focus()
+
+## SEN-C-656 (C-598#147): the terms card goes straight over the safety layer (not its own holder), and the phone button
+## on its layer over the HUD steps aside under it as under the drawer; back once the card is answered either way.
+func _phone_under_terms(pier: Node3D, stub: TermsStub) -> void:
+	var chat: Control = pier.chat
+	var key: Control = pier.phone_key
+	var agreed := [false]
+	var api: RefCounted = (load("res://modules/dynamic_farm/parcel_chat_terms_api.gd") as GDScript).new()
+	api.request = func(method: String, _path: String, body) -> Dictionary:
+		await process_frame
+		if method == "GET": return {"ok": true, "json": {"ok": true, "version": 1, "url": "", "agreed": agreed[0], "agreed_version": null, "agreed_at": null}}
+		agreed[0] = true
+		return {"ok": true, "json": {"ok": true, "version": int(body.version), "agreed_at": 1}}
+	var gate: RefCounted = (load("res://modules/dynamic_farm/parcel_chat_terms.gd") as GDScript).new(api)
+	chat.terms = gate
+	await _frames(2)
+	var badge: bool = key.button.badge
+	_check(key.visible and not pier.safety.is_open(), "SEN-C-656: nothing open, the phone button shows")
+	for answer in [false, true]:
+		_tap(chat.pill)
+		await _until(func() -> bool: return gate.card != null, 1.0)
+		await _frames(2)
+		var card: Control = gate.card
+		_check(card != null and card.get_parent() == pier.safety and pier.safety.is_open() and not key.visible,
+			"the terms card over the pier: no phone button (%s)" % ("Not now" if not answer else "Continue"))
+		_check(card != null and card.cancel.is_visible_in_tree() and not card.cancel.disabled, "… `Not now` whole and live under it")
+		if card == null: return
+		if answer:
+			card.consent.checked = true
+			card.consent.toggled.emit(true)
+			card.go.activated.emit()
+			await _until(func() -> bool: return chat.drawer != null, 1.0)
+			await _frames(2)
+			_check(gate.card == null and chat.drawer != null and not key.visible, "Continue: the drawer, still no phone button")
+			chat.drawer.close.pressed.emit()
+		else:
+			card.cancel.activated.emit()
+		await _frames(3)
+		_check(gate.card == null and chat.drawer == null and not pier.safety.is_open() and key.visible and key.button.badge == badge,
+			"%s: the phone button back, its dot as it was" % ("Continue, then Close" if answer else "Not now"))
+	chat.terms = stub
 
 func _sending(pier: Node3D, room: RoomStub) -> void:
 	var chat: Control = pier.chat

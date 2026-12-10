@@ -11,7 +11,8 @@ extends SceneTree
 ## C-262: after collecting, Cookbook is back on the dish last cooked (also a row below the fold, scrolled into view); the
 ## bag keeps its order when a dish is eaten (the save's reply has its keys sorted); Experiment's grid is centred.
 ## C-280: on a 1600×2560 tablet (400×640) a bag of five rows with a dish picked keeps Bag, ✕ and the Eat key on the
-## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before.
+## screen (the slots scroll inside the panel, the dish in view); on the phone it stays at C-L4's centre, as before
+## (SEN-C-665: or under the top bar when the centre would cover it).
 ## C-353 (SEN-C-294 R2 as C-302's farm bag): the bag has the farm's hero and `Items · Blueprints` tabs; Items holds no
 ## blueprints; Blueprints is the farm's blueprint book page where nothing is placed (a card that could be placed says
 ## `Place outdoors`, greyed; no Arrange); the Bag end opens Items; the quick bar stays the Bag end alone (LOCK-07).
@@ -23,11 +24,15 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
+const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_cottage.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_cottage"
 const PARCEL := "p-3512001"
+## The save's folder, one per process: every checkout of the project on a machine shares one user:// (app_userdata/
+## SensenAvatar), so a fixed folder let a second run (another worktree or session) empty or overwrite this run's save
+## mid-round (C-670/C-671: the pot gone, its round never reaching the wait). Removed again when the run ends.
+var save_dir := "user://test_parcel_cottage_%d" % OS.get_process_id()
 var checks := 0
 var failures := 0
 var clock := [T0]
@@ -78,11 +83,11 @@ func _run() -> void:
 		zh.add_message(pair[0], pair[1])
 	TranslationServer.add_translation(zh)
 	TranslationServer.set_locale("zh_CN")
-	DirAccess.make_dir_recursive_absolute(DIR)
-	for f in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(f))
+	DirAccess.make_dir_recursive_absolute(save_dir)
+	_clear_save_dir()
 	var router := Router.new()
 	RouterFixture.install(root, router)
-	var store := LocalStore.new(PARCEL, DIR)
+	var store := LocalStore.new(PARCEL, save_dir)
 	# The save's clock runs with real time (a round's inputs are taken up to how long the pot has cooked), plus jumps.
 	var started := Time.get_ticks_msec()
 	store.now_ms = func() -> int: return clock[0] + Time.get_ticks_msec() - started
@@ -92,7 +97,9 @@ func _run() -> void:
 	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
 	farm.bag = {"crop_carrot": 4, "wild_herb": 3, "crop_cabbage": 1, "crop_potato": 1}
 	farm.energy = {"value": 120, "at": T0, "rested_on": null}
+	farm.coins = 75
 	store._save(farm, 5)
+	ParcelCoins.forget()
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
 	room.setup({"store": store, "parcel_id": PARCEL, "farm": farm, "farm_version": 5, "clock_offset": T0 - int(Time.get_unix_time_from_system() * 1000.0)})
 	router.stack.append(room)
@@ -111,17 +118,47 @@ func _run() -> void:
 	_check(room._marker("exit", {}).name == "Farm", "the door leads to the Farm")
 	var hud: Node = room.get_node("RoomHud")
 	_check(hud.find_child("Energy", true, false) is UiEnergyChip and hud.find_child("QuickBar", true, false) != null, "Energy chip and the Bag")
+	# SEN-C-623 (design SEN-C-622 图 5, owner SEN-Q-971): the farm's coins capsule under the top bar at the right.
+	var top: Control = room._top
+	var coin_rect: Rect2 = room.coins.get_global_rect()
+	var screen_w: float = room.get_viewport().get_visible_rect().size.x
+	_check(room.coins.visible and room.coins.label.text == "75" and room.coins.get_parent() != top
+		and is_equal_approx(coin_rect.end.x, screen_w - 8.0) and is_equal_approx(coin_rect.position.y, top.get_global_rect().end.y + 4.0),
+		"the save's 75 coins under the top bar at the right (%s, bar %s)" % [coin_rect, top.get_global_rect()])
+	_check(is_equal_approx(coin_rect.size.x, room.coins.get_combined_minimum_size().x) and coin_rect.position.x > screen_w * 0.5,
+		"… as small as its contents, not stretched across the row: %s (screen %s)" % [coin_rect, screen_w])
+	var bar_keys: Array = top.get_children().filter(func(c): return not str(c.name).begins_with("@")).map(func(c): return str(c.name))
+	_check(bar_keys == ["Back", "Place", "Energy"], "the bar keeps its keys and order (%s)" % [bar_keys])
+	# SEN-C-623 × SEN-C-598: the coins capsule (under the bar at the right) and the phone button (bottom right) both show, apart.
+	_check(room.phone_key != null and room.phone_key.button.is_visible_in_tree() and room.coins.is_visible_in_tree()
+		and not room.phone_key.button.get_global_rect().intersects(coin_rect), "the coins and the phone button both show, apart (coins %s, phone %s)"
+		% [coin_rect, room.phone_key.button.get_global_rect() if room.phone_key != null else Rect2()])
+	# SEN-C-661: the phone key's tip (a task row's line) is a pill under the coins capsule, not over it on the second row.
+	if room.phone_key != null:
+		var tip: ToastLayer = room.phone_key.tip_layer()
+		tip.show_toast("Head back to the map and tap Washington Square for a coop blueprint.", ToastLayer.Severity.INFO)
+		var tip_pill: Control = tip._panel
+		var under := func() -> bool: return tip_pill.is_visible_in_tree() and is_equal_approx(tip_pill.get_global_rect().position.y, coin_rect.end.y + ToastLayer.PILL_GAP)
+		_check(await _wait_for(under) and not tip_pill.get_global_rect().intersects(coin_rect) and not tip_pill.get_global_rect().intersects(top.get_global_rect()),
+			"SEN-C-661: the phone tip's pill %s under the coins capsule %s and the bar" % [tip_pill.get_global_rect(), coin_rect])
+		tip.dismiss()
 	_check(room.cam.projection == Camera3D.PROJECTION_ORTHOGONAL and absf(rad_to_deg(asin(room._cam_dir.y)) - 33.0) < 0.5
 		and absf(rad_to_deg(atan2(room._cam_dir.x, room._cam_dir.z)) - 45.0) < 0.5, "the 45° / 33° view (LOCK-34)")
-	# A tap on the stove: the player walks to it and the kitchen opens, pushed in.
+	# A tap on the stove: the player walks to it and the kitchen opens, pushed in. C-666: the tap goes through the room's
+	# touchpad (the outpost's), which must reach tap_scene although the cottage has no emote ring (no emote_tap).
 	var at: Vector2 = room.cam.unproject_position(room.anchor("use_stove").global_position)
-	_check(room.tap_scene(at), "a tap on the stove's button is taken")
+	var pad: Control = hud.find_child("TouchPad", true, false)
+	_check(pad != null and not room.has_method("emote_tap"), "the cottage's touchpad, a room without the emote ring")
+	_pad_tap(pad, pad.get_global_transform().affine_inverse() * at)
+	_check(room.actor.mover.is_moving() or room.kitchen.is_open(), "a touchpad tap on the stove's button walks there")
 	_check(await _wait_for(func(): return room.kitchen.is_open()), "walking up to the stove opens the kitchen")
 	var k: Node = room.kitchen
 	_check(room.is_focused() and not room.actor.visible, "the camera pushes in, the player steps out of the shot")
 	_check(is_instance_valid(k.drawer) and k.drawer.find_child("Tabs", true, false).tabs().size() == 2 and k.drawer.cook_button.label == "Cook",
 		"the drawer: two tabs, one Cook key (LOCK-20)")
 	_check(k.get("_stove_chip") == null, "one burner: no ‹ › and no Stove chip")
+	_check(room.coins.is_visible_in_tree() and room.coins.label.text == "75", "at the stove (the kitchen) the coins stay (SEN-C-623, design 图 6)")
+	_check(room.coins.get_global_rect().is_equal_approx(coin_rect), "… where they were, as small (%s)" % room.coins.get_global_rect())
 	await _cookbook_drag(k.drawer)
 	var chinese := _cjk(_shown(room.get_node("RoomHud")))
 	_check(chinese.is_empty() and _shown(room.get_node("RoomHud")).has("Cook"), "the kitchen stays English under a Chinese locale %s" % [chinese])
@@ -203,7 +240,14 @@ func _run() -> void:
 	_reveal_tiers()
 	_tray_icons()
 	print("COTTAGE_TESTS checks=%d failures=%d" % [checks, failures])
+	_clear_save_dir()
+	DirAccess.remove_absolute(save_dir)
 	quit(1 if failures else 0)
+
+
+func _clear_save_dir() -> void:
+	for f in DirAccess.get_files_at(save_dir): DirAccess.remove_absolute(save_dir.path_join(f))
+
 
 ## SEN-C-225: a cottage with all three kitchen upgrades. The range stands for the hearth (two burners, `Stove · 2/2 free`),
 ## the spice rack with its four jars, the warming cabinet as a facility (`Warming Cabinet` · `2/6`) showing two plates;
@@ -322,7 +366,8 @@ func _cabinet_camera(router: Node, store: RefCounted) -> void:
 ## C-280 (SEN-C-238 V-963 ②): with five rows of items, picking a dish (its name and Eat key under the slots) made the
 ## centred panel taller than a 1600×2560 tablet (400×640) and pushed Bag and ✕ off its top. Now the panel stays on the
 ## screen: Bag, ✕ and the Eat key in view, the slots scrolling inside the panel with the dish shown, ✕ closes it. On a
-## 1080×2400 phone (360×800) it fits: C-L4's centre (4 % above the middle), the slots not scrolling, as before.
+## 1080×2400 phone (360×800) it fits: C-L4's centre (4 % above the middle), the slots not scrolling, as before; SEN-C-665:
+## five rows centred would cover the top bar's Energy, so the panel sits CLEAR_GAP under the bar instead.
 func _bag_fits(router: Node, store: RefCounted) -> void:
 	var was := root.size
 	var read: Dictionary = store.read()
@@ -362,9 +407,11 @@ func _bag_fits(router: Node, store: RefCounted) -> void:
 		var head_ok := func() -> bool: return whole.call(bag.tabs()) and whole.call(bag.close_button()) and whole.call(bag.hero_rect())
 		_check(head_ok.call() and whole.call(bag.frame), "nothing picked: Bag, ✕ and the panel on the %s screen (panel %s)" % [view, bag.frame.get_global_rect()])
 		if not tablet:
-			var centre: float = bag.frame.get_global_rect().get_center().y
-			_check(absf(centre - view.y * 0.46) < 1.0 and is_equal_approx(bag.scroll_part().size.y, grid.size.y),
-				"the phone: the panel at C-L4's centre (%.0f, 4 %% above the middle), all its rows shown" % centre)
+			# SEN-C-665: at C-L4's centre unless that puts it over the top bar (its Energy); five rows do, so it sits under it.
+			var panel: Rect2 = bag.frame.get_global_rect()
+			var top := maxf(view.y * 0.46 - panel.size.y * 0.5, room._top.get_global_rect().end.y + UiModalPanel.CLEAR_GAP)
+			_check(absf(panel.position.y - top) < 1.0 and is_equal_approx(bag.scroll_part().size.y, grid.size.y),
+				"the phone: the panel at C-L4's centre or under the top bar (top %.0f, %.0f), all its rows shown" % [panel.position.y, top])
 		room.pick_bag_item(dish)
 		for i in 4: await process_frame
 		var eat: UiCommandButton = room._eat
@@ -406,7 +453,7 @@ func _bag_tabs(router: Node, store: RefCounted) -> void:
 	# C-358: the farm's name table (a name the server's content gives Timber that KitchenCopy does not know) and a seen
 	# record where Stone grew (10 → 12) and the carrot came since.
 	var names := {"wood": "Oak Timber"}
-	var seen_path := DIR.path_join("bag_seen.json")
+	var seen_path := save_dir.path_join("bag_seen.json")
 	var seen_file := FileAccess.open(seen_path, FileAccess.WRITE)
 	seen_file.store_string(JSON.stringify({PARCEL: {"blueprint_well": 1, "blueprint_barn": 1, "wood": 5, "stone": 10}}))
 	seen_file.close()
@@ -660,6 +707,14 @@ func _to_top(scroll: ScrollContainer) -> void:
 		last = scroll.scroll_vertical
 	scroll.scroll_vertical = 0
 	for i in 2: await process_frame
+
+## A short tap on the room's touchpad at `local` (its own coordinates): a finger down and up, as a phone sends it.
+func _pad_tap(pad: Control, local: Vector2) -> void:
+	for down in [true, false]:
+		var touch := InputEventScreenTouch.new()
+		touch.position = local
+		touch.pressed = down
+		pad._gui_input(touch)
 
 func _touch(at: Vector2, down: bool) -> void:
 	var press := InputEventMouseButton.new()

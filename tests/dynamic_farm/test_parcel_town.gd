@@ -15,7 +15,10 @@ const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.g
 var Town: GDScript
 var Portraits: GDScript
 const T0 := 1795392000000
-const DIR := "user://test_parcel_town"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_town_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## C-231: the seeds Jasmine sells, in the rules' order (carrot first).
 const SEEDS := ["seed_carrot", "seed_wheat", "seed_potato", "seed_cabbage", "seed_corn", "seed_pumpkin", "seed_pineapple", "seed_sweet_potato",
@@ -53,10 +56,12 @@ func _run() -> void:
 	await _seed_aid()
 	_portraits()
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_TOWN checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 
 func _clean() -> void:
+	if not DirAccess.dir_exists_absolute(DIR): return
 	for name in DirAccess.get_files_at(DIR): DirAccess.remove_absolute(DIR.path_join(name))
 
 func _rules() -> void:
@@ -642,7 +647,7 @@ func _kitchen_upgrades() -> void:
 	for c in town.card.content.get_children():
 		if c is UiCommandButton and not c.is_queued_for_deletion(): names.append(str(c.name))
 	_check(town.keys.has("kitchen") and town.keys.kitchen.label == "Kitchen" and town.keys.kitchen.kind == UiCommandButton.Kind.SECONDARY \
-		and names.back() == "Kitchen", "Scott's greeting ends with one secondary key, Kitchen (%s)" % [names])
+		and names[-2] == "Kitchen" and names.back() == "Animals", "Scott's greeting ends with the secondary Kitchen, then Animals (SEN-C-601) (%s)" % [names])
 	var primaries: Array = town.keys.keys().filter(func(n): return town.keys[n].kind == UiCommandButton.Kind.PRIMARY)
 	_check(primaries == ["buy_barn"], "the primary key stays the one his other keys choose, the barn's here (%s)" % [primaries])
 	town.keys.kitchen.activated.emit()
@@ -797,7 +802,9 @@ func _seed_aid() -> void:
 	_check(town.toast.current_text() == "Received Carrot Seeds ×3", "the toast names the seeds (%s)" % town.toast.current_text())
 	_check(town.toast.label().get_global_rect().end.y <= town.card_top() - 4.0 and town.card_top() <= town.card.line_label().get_global_rect().position.y,
 		"C-186#9: the toast sits over the greeting card, clear of her line, portrait and name (q(16), C-185 §3.5)")
-	_check(town.keys.size() == 1 and town.keys.has("trade") and town.keys.trade.text == "Trade", "Trade is still her one key (LOCK-16) (%s)" % [town.keys.keys()])
+	# SEN-C-629 (LOCK-16 复议, SEN-Q-976): the Coffee's secondary key under it is the one other key.
+	_check(town.keys.size() == 2 and town.keys.has("trade") and town.keys.has("coffee") and town.keys.trade.text == "Trade" and town.keys.trade.kind == UiCommandButton.Kind.PRIMARY
+		and town.keys.coffee.kind == UiCommandButton.Kind.SECONDARY, "Trade is still her one primary key (LOCK-16), the Coffee under it (%s)" % [town.keys.keys()])
 	town.close()
 	await process_frame
 	# Seeds sown and broke again the same player day: nothing more, her usual greeting.

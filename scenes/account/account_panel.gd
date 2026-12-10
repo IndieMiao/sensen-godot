@@ -1012,8 +1012,7 @@ func _submit_password_change() -> void:
 		_say(AccountSession.describe("PASSWORD_MISMATCH"))
 		return
 	_set_busy(true)
-	var result := await AccountSession.change_password(Net.client, _password.text, _new_password.text)
-	if result.ok: result.ok = await Net.sign_in_with(result.body)
+	var result: Dictionary = await Net.change_password(_password.text, _new_password.text)   # SEN-C-614: not "another device"
 	_set_busy(false)
 	if not result.ok:
 		_say(AccountSession.describe(str(result.code)))

@@ -11,7 +11,10 @@ const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const SCENE := "res://scenes/dynamic_farm/parcel_pizzeria.tscn"
 const OUTPOST := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_pizzeria"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_pizzeria_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 ## Loaded once the autoloads are up (its portraits need Avatar).
 var Greeting: GDScript
@@ -73,6 +76,8 @@ func _run() -> void:
 	_check(room.reachable(order).distance_to(Vector3(order.x, room.floor_y, order.z)) < 0.3, "the order point is on the walk grid")
 	var hud: Node = room.get_node_or_null("RoomHud")
 	_check(hud != null and hud.find_child("TopBar", true, false) != null, "the room has its own top bar")
+	_check(room.coins == null and hud.find_child("Coins", true, false) == null,
+		"no coins capsule in the pizzeria (SEN-C-623: SEN-Q-971 names six spaces, not this one)")
 	var chip: Node = hud.find_child("Place", true, false) if hud != null else null
 	_check(chip != null and chip.text == "North Beach Pizzeria" and chip.detail == "San Francisco", "the place over the city")
 	var tags: Array = hud.find_children("Tag_*", "", true, false)
@@ -133,6 +138,7 @@ func _run() -> void:
 	await process_frame
 	RouterFixture.restore(root, router, real_router)
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_PIZZERIA checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
 

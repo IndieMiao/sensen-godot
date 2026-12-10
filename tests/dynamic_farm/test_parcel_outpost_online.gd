@@ -8,13 +8,18 @@ extends SceneTree
 ## up. A dropped connection hides the pill and comes back into the same layer without the layer notice; a full
 ## layer 1 says so. The parcel save is never touched by any of it. C-410: Block / Report's toast (`Blocked Leo`) is D-819
 ## figure 2's dark glass pill, centred, one line, 12 under the top bar, clear of the bar, the people pill and the place chip.
+## SEN-C-656: the phone button steps aside under the room's layers as the pier's: the people drawer, the first Message's
+## terms card (Not now and Continue bring it back, its dot as it was) and the chat's drawer.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const RouterFixture = preload("res://tests/dynamic_farm/app_router_fixture.gd")
 const ROOM_ID := "df-post:washington_square"   # parcel_outpost.gd ROOM_ID (not preloaded: it needs the autoloads)
 const SCENE := "res://scenes/dynamic_farm/parcel_outpost.tscn"
 const T0 := 1795392000000
-const DIR := "user://test_parcel_outpost_online"
+## C-672 (as C-671's test_cottage): the saves' folder, one per process. Every checkout of the project on a machine
+## shares one user:// (app_userdata/SensenAvatar), so a fixed folder let another run (another worktree or session)
+## empty or overwrite this run's saves mid-run. Removed again when the run ends.
+var DIR := "user://test_parcel_outpost_online_%d" % OS.get_process_id()
 const PARCEL := "p-3512001"
 const STOOL := "seat_stool_1"
 var checks := 0
@@ -89,6 +94,7 @@ class Safety extends RefCounted:
 		picks.append(screen)
 		return take
 	func close() -> void: closed += 1
+	func is_open() -> bool: return false
 
 func _run() -> void:
 	RO = load("res://modules/dynamic_farm/parcel_room_online.gd")
@@ -295,9 +301,12 @@ func _run() -> void:
 		"joined, the room's Block / Report layer sits in its HUD on this connection")
 	_check(real != null and real.is_open() and real.people != null and real.people.title.text == "Washington Square · Layer 2",
 		"the pill's tap opens the people drawer (SEN-C-330), `Washington Square · Layer 2`")
+	await _steps(room, 1)
+	_check(not room.phone_key.visible, "SEN-C-656: no phone button under the people drawer, as at the pier")
 	_check(real != null and is_equal_approx(real.safe_bottom, RO.safe_bottom(room._view().y)) and is_equal_approx(real.people.safe_bottom, real.safe_bottom),
 		"C-380: its drawer over the gesture bar, from the rooms' shared inset (as the pier's)")
 	_check(room.is_back_navigation_locked() and not real.is_open() and not room._leaving, "Android Back closes the drawer, the room stays")
+	if real != null: await _phone_under_chat(room)
 	var safety := Safety.new()
 	room.safety = safety
 	var keeper_at: Vector2 = room.cam.unproject_position(room.anchor("npc_keeper").global_position + Vector3(0, 1.0, 0))
@@ -317,8 +326,61 @@ func _run() -> void:
 	_check(safety.closed == 1, "leaving the room closes the safety layer once (%d)" % safety.closed)
 	RouterFixture.restore(root, router, real_router)
 	_clean()
+	DirAccess.remove_absolute(DIR)
 	print("PARCEL_OUTPOST_ONLINE checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## SEN-C-656 (C-598#147): the room chat's terms card goes straight over the safety layer; the phone button steps aside
+## under it and under the chat's drawer (as the pier's), and is back once they go. The room's chat open as a join with a
+## channel leaves it (test_room_chat.gd has the join), the terms' server scripted.
+func _phone_under_chat(room: Node3D) -> void:
+	var key: Control = room.phone_key
+	var chat: Control = room.chat
+	var real: Control = room.safety as Control
+	key.seen_path = DIR.path_join("phone.json")
+	key.show_save(PARCEL, ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {},
+		"bag": {"blueprint_cottage": 1}, "welcomed_at": T0}), T0 + 60000)
+	var agreed := [false]
+	var api: RefCounted = (load("res://modules/dynamic_farm/parcel_chat_terms_api.gd") as GDScript).new()
+	api.request = func(method: String, _path: String, body) -> Dictionary:
+		await process_frame
+		if method == "GET": return {"ok": true, "json": {"ok": true, "version": 1, "url": "", "agreed": agreed[0], "agreed_version": null, "agreed_at": null}}
+		agreed[0] = true
+		return {"ok": true, "json": {"ok": true, "version": int(body.version), "agreed_at": 1}}
+	var gate: RefCounted = (load("res://modules/dynamic_farm/parcel_chat_terms.gd") as GDScript).new(api)
+	chat.terms = gate
+	chat.open = true
+	await _steps(room, 1)
+	var badge: bool = key.button.badge
+	_check(key.visible and key.button.visible and not real.is_open(), "SEN-C-656: nothing open, the phone button shows")
+	for answer in [false, true]:
+		chat.open_drawer()
+		for i in 20:
+			if gate.card != null: break
+			await _steps(room, 1)
+		await _steps(room, 1)
+		var card: Control = gate.card
+		_check(card != null and card.get_parent() == real and real.is_open() and not key.visible,
+			"the terms card over the square: no phone button (%s)" % ("Not now" if not answer else "Continue"))
+		_check(card != null and card.cancel.is_visible_in_tree() and not card.cancel.disabled, "… `Not now` whole and live under it")
+		if card == null: return
+		if answer:
+			card.consent.checked = true
+			card.consent.toggled.emit(true)
+			card.go.activated.emit()
+			for i in 20:
+				if chat.drawer != null: break
+				await _steps(room, 1)
+			await _steps(room, 1)
+			_check(gate.card == null and chat.drawer != null and real.stack.drawer() == chat.drawer and not key.visible,
+				"Continue: the chat's drawer, no phone button under it (as the pier's)")
+			if chat.drawer != null: chat.drawer.close.pressed.emit()
+		else:
+			card.cancel.activated.emit()
+		await _steps(room, 2)
+		_check(gate.card == null and chat.drawer == null and not real.is_open() and key.visible and key.button.badge == badge,
+			"%s: the phone button back, its dot as it was" % ("Continue, then Close" if answer else "Not now"))
+	chat.open = false
 
 ## C-394: the fixed emotes here as at the pier (the pier's test has the rest): the join names them, a tap on one's own figure
 ## opens the ring of four over the head, no HUD key; a key goes to the room and shows its bubble over the head; Leo's
