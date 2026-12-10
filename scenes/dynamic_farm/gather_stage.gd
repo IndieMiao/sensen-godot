@@ -50,8 +50,7 @@ func _ready() -> void:
 	_bursts.name = "GatherBursts"
 	add_child(_bursts)
 	for i in VOICES:
-		var voice := AudioStreamPlayer.new()
-		voice.name = "Voice%d" % i
+		var voice := SfxBus.player("Voice%d" % i)   # on the SFX bus (C-689)
 		add_child(voice)
 		_voices.append(voice)
 

@@ -254,8 +254,7 @@ func _build() -> void:
 		add_child(_fx)   # its play() needs its materials, taken on _ready (V-1176)
 		if not remote:
 			for i in 2:
-				var voice := AudioStreamPlayer.new()
-				voice.name = "SplashVoice%d" % i
+				var voice := SfxBus.player("SplashVoice%d" % i)   # on the SFX bus (C-689)
 				add_child(voice)
 				_voices.append(voice)
 
