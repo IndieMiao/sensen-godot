@@ -89,15 +89,20 @@ URL_KEYS = ('network/base_url', 'network/mobile_base_url')
 PREVIEW_USER_DIR = 'DynamicFarmCardigan'
 USER_DIR_KEYS = ('application/config/use_custom_user_dir', 'application/config/custom_user_dir_name')
 VARIANTS = ('android', *PACKAGES)
-# Android plugins build_worker_apk.sh installs (tools/android/prepare_<name>_plugin.py). Party voice, the voice-match
-# WebView and crop-ready notifications hang on the main farm's P0Runtime; the dynamic farm uses none of them, and their
-# permissions are not in its Play data safety form or privacy policy (C-272). Its packages keep Google sign-in only.
+# Android plugins build_worker_apk.sh installs (tools/android/prepare_<name>_plugin.py). The voice-match WebView and
+# crop-ready notifications hang on the main farm's P0Runtime; the dynamic farm uses neither, and their permissions are
+# not in its Play data safety form or privacy policy (C-272). SEN-C-542 (the owner's SEN-C-520; SEN-Q-871): its packages
+# carry party voice too, for the friends' voice team (the plugin, LiveKit's SDK and the microphone it asks for at the
+# first Mic on), beside Google sign-in.
 PLUGINS = ('voice', 'webview', 'google_signin', 'notify')
-FARM_PLUGINS = ('google_signin',)
-# What those three plugins add to the manifest; refused in every dynamic farm package's readback (C-272).
-FARM_FORBIDDEN_PERMISSIONS = tuple('android.permission.' + name for name in (
-    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT', 'POST_NOTIFICATIONS'))
-# The party voice SDK's (LiveKit) native library: in the main farm package, never in a dynamic farm one.
+FARM_PLUGINS = ('voice', 'google_signin')
+# What the voice plugin adds to the manifest (prepare_voice_plugin.py): required in every dynamic farm package's
+# readback since SEN-C-542, so a package without the team voice's microphone is never delivered as one with it.
+FARM_VOICE_PERMISSIONS = tuple('android.permission.' + name for name in (
+    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT'))
+# What the notification plugin adds; refused in every dynamic farm package's readback (C-272).
+FARM_FORBIDDEN_PERMISSIONS = ('android.permission.POST_NOTIFICATIONS',)
+# The party voice SDK's (LiveKit) native library: in the main farm package, and since SEN-C-542 in the dynamic farm's.
 VOICE_LIBRARY = 'lib/arm64-v8a/liblkjingle_peerconnection_so.so'
 # C-421's runtime load trace (modules/debug/load_trace.gd): a QA-only switch, staged on request in the preview and
 # internal packages; refused in the release package at staging and readback (and off there at run time anyway).
