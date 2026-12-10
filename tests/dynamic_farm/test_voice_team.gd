@@ -573,6 +573,6 @@ func _run() -> void:
 	canvas.queue_free()
 	await teardown(p)
 
-	for f in [MUTES, AGE]: if FileAccess.file_exists(f): DirAccess.remove_absolute(ProjectSettings.globalize_path(f))
+	for path in [MUTES, AGE]: if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
