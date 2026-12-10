@@ -29,6 +29,8 @@ const SHORT := "Washington Square"
 const TITLE := "Washington Square Travel Post"
 const SUBTITLE := "Market · Carpenter"
 const NO_HOME := "Claim a home first."
+## SEN-C-721: the home is still being read (the map asks again by itself): no Go yet, and not "no home".
+const LOADING_HOME := "Loading your home…"
 const GO := "Go"
 ## C-232: the Aquatic Park Municipal Pier's foot (Van Ness Ave and Beach St), north-west of the North Beach starter area.
 ## Copy as PM finalised it on C-232#28 (C-45): the title only, no subtitle.
@@ -62,6 +64,11 @@ var node_name := "WashingtonSquare"
 var camera: Control
 ## The player's home centre [lon, lat] for the Distance fact ([] without a home; no home, no Go).
 var home_center: Array = []
+## SEN-C-721: false while the player's home is not known yet (its read failed or is under way); the card then says it
+## is loading instead of NO_HOME.
+var home_known := true
+var _body: VBoxContainer
+var _body_home: Array = []
 var pin: UiMapDestination
 var card: Control
 var _focus_tween: Tween
@@ -190,17 +197,11 @@ func open_card(safe_bottom := 0.0) -> void:
 	col.add_theme_constant_override(&"separation", 8)
 	panel.add_child(col)
 	col.add_child(UiObjectHeader.new({"title": title, "state": subtitle}))
-	if home_center.size() == 2:
-		col.add_child(UiFactRow.new("Distance", distance_text(km_between(Vector2(float(home_center[1]), float(home_center[0])), Vector2(lat, lon)))))
-		var go := UiCommandButton.new(GO)
-		go.name = "Primary"
-		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		go.activated.connect(func(): go_requested.emit())
-		col.add_child(go)
-	else:
-		var line := UiKit.label(NO_HOME, UiTokens.STYLE_C14_B, UiTokens.COLOR_SECONDARY)
-		line.name = "Line"
-		col.add_child(line)
+	_body = VBoxContainer.new()
+	_body.name = "Body"
+	_body.add_theme_constant_override(&"separation", 8)
+	col.add_child(_body)
+	_fill_body()
 	var close := UiCloseButton.new()   # floats 6 above the sheet's top-right corner
 	close.name = "Close"
 	close.pressed.connect(close_card)
@@ -210,6 +211,30 @@ func open_card(safe_bottom := 0.0) -> void:
 	add_child(card)
 	_animate_focus(FOCUS_SCALE, FOCUS_IN_S)
 	card_changed.emit(true)
+
+## The card under its header: Distance and Go with a home, else the line (NO_HOME, or LOADING_HOME while the home is
+## being read).
+func _fill_body() -> void:
+	for child in _body.get_children():
+		_body.remove_child(child); child.queue_free()
+	_body_home = [home_center.duplicate(), home_known]
+	if home_center.size() == 2:
+		_body.add_child(UiFactRow.new("Distance", distance_text(km_between(Vector2(float(home_center[1]), float(home_center[0])), Vector2(lat, lon)))))
+		var go := UiCommandButton.new(GO)
+		go.name = "Primary"
+		go.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		go.activated.connect(func(): go_requested.emit())
+		_body.add_child(go)
+	else:
+		var line := UiKit.label(NO_HOME if home_known else LOADING_HOME, UiTokens.STYLE_C14_B, UiTokens.COLOR_SECONDARY)
+		line.name = "Line"
+		_body.add_child(line)
+
+## SEN-C-721: the home as the map knows it now; an open card shows Go (or its line) as soon as the home is read.
+func set_home(center: Array, known: bool) -> void:
+	home_center = center
+	home_known = known
+	if is_open() and is_instance_valid(_body) and _body_home != [home_center, home_known]: _fill_body()
 
 func close_card() -> void:
 	if not is_open(): return
