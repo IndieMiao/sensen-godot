@@ -32,11 +32,13 @@ printf '4.7.2.stable\n' > "$REPO_ROOT/android/.build_version"
 cp "$OVERLAY/build.gradle" "$BUILD_DIR/build.gradle"
 cp "$OVERLAY/AndroidManifest.xml" "$BUILD_DIR/src/main/AndroidManifest.xml"
 mkdir -p "$BUILD_DIR/src/main/java/com/sensen/map"
-for name in GodotMapPlugin ParcelMapController ParcelLayerState ParcelPayload ParcelBuildingSelection ParcelBuildingHeights ParcelMiniaturePick; do
+for name in GodotMapPlugin ParcelMapController ParcelLayerState ParcelPayload ParcelBuildingSelection ParcelBuildingHeights ParcelMiniaturePick \
+    CityPayload CityChunkCache CityBuildings; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/main/java/com/sensen/map/$name.kt"
 done
 mkdir -p "$BUILD_DIR/src/test/java/com/sensen/map"
-for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Test ParcelBuildingHeightsTest ParcelMiniaturePickTest; do
+for name in GodotMapPluginTest ParcelLayerStateTest ParcelPayloadTest ParcelR3Test ParcelBuildingHeightsTest ParcelMiniaturePickTest \
+    CityPayloadTest CityChunkCacheTest; do
     cp "$OVERLAY/$name.kt" "$BUILD_DIR/src/test/java/com/sensen/map/$name.kt"
 done
 
@@ -47,6 +49,8 @@ rm -rf "$MODELS_DIR"; mkdir -p "$MODELS_DIR"
 for name in base_1 base_2 base_3 cottage coop barn sheep_pen; do
     cp "$REPO_ROOT/assets/dynamic_farm/map_miniatures/$name.glb" "$MODELS_DIR/gensen_mini_$name.glb"
 done
+# C-716：方案 B 全城楼共用的树和路灯模型（tools/city3d/city3d.mjs shared 生成），asset://gensen_city_*.glb；楼块本身在线下载。
+cp "$OVERLAY"/city_models/gensen_city_*.glb "$MODELS_DIR/"
 
 echo "android/build 已就绪（模板 4.7.2 + GodotMap 插件覆盖层）"
 echo "别忘了在仓库根放 mapbox_token.txt（pk token，勿提交）"

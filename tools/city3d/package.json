@@ -1,0 +1,13 @@
+{
+  "name": "city3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SEN-C-716: scheme B city building chunks for the map (generator and manifest)",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "earcut": "^3.0.2"
+  }
+}

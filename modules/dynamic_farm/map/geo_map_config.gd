@@ -2,6 +2,7 @@ extends RefCounted
 const Api:=preload("res://modules/dynamic_farm/map/geo_api.gd")
 const Contract:=preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const Geo:=preload("res://modules/dynamic_farm/map/geo_math.gd")
+const RELEASE_SETTING:="sensen/network/fixed_server"
 static func _url(base:String,path:Variant) -> String:
 	if not path is String or path.is_empty():return ""
 	if path.begins_with("https://"):return path if Api.valid_base(path) else ""
@@ -30,6 +31,8 @@ static func build(manifest:Dictionary,base:String,options:Dictionary={}) -> Dict
 		var buildings_url:=_url(base,options.get("buildings_url",n.get("buildings_url_path","")))
 		if buildings_url.is_empty():return {}
 		result["buildings_url"]=buildings_url
+		var city:=city_buildings(options.get("city_buildings"))
+		if not city.is_empty():result.merge(city)
 	else:
 		result["buildings_url"]=""
 		var layers=options.get("mapbox_building_layers",n.get("mapbox_building_layers",["building"]))
@@ -37,4 +40,16 @@ static func build(manifest:Dictionary,base:String,options:Dictionary={}) -> Dict
 		for layer in layers:
 			if not layer is String or layer.is_empty():return {}
 		result["mapbox_building_layers"]=layers
+	return result
+## C-716: config.json `city_buildings` {url, cache_mb} -> the native city fields (scheme B chunks over the DataSF
+## buildings); anything missing or odd leaves the city out and the map as it was. `city_local`: test data put on the
+## phone (CityBuildings.kt) may stand in for the address, in every package but the release one (fixed_server, as the
+## load trace and Net's server override).
+static func city_buildings(city:Variant) -> Dictionary:
+	if not city is Dictionary or not city.get("url") is String:return {}
+	var url:String=city.url
+	if not Api.valid_base(url) or not url.ends_with("/"):return {}
+	var result:={"city_url":url,"city_local":not bool(ProjectSettings.get_setting(RELEASE_SETTING,false))}
+	var mb=city.get("cache_mb")
+	if (mb is int or mb is float) and int(mb)==mb and mb>=16 and mb<=4096:result["city_cache_mb"]=int(mb)
 	return result

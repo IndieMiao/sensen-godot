@@ -89,6 +89,15 @@ func _run() -> void:
 	var rules: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/farm/data/dynamic_farm.json"))
 	check(shipped.dataset_version == "sf-dynamic-farm-20261125-r8" and shipped.manifest_sha256 == "063700f3ef7db2bb0c4642f58a6b63df8b68e6930cb578924e683c1ccc8b32ae", "config.json pins the hosted r8 client-manifest")
 	check(Api.valid_base(str(shipped.base_url).trim_suffix("/")) and shipped.building_source == "datasf", "config.json reads r8 over https with the DataSF buildings it was rasterized from")
+	# C-716: the scheme B city chunks from their own OSS directory (uploaded after merge), a 200 MB cache on the phone.
+	var MapConfig := preload("res://modules/dynamic_farm/map/geo_map_config.gd")
+	check(MapConfig.city_buildings(shipped.city_buildings) == {"city_url": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/city3d/sf-r8/", "city_cache_mb": 200, "city_local": true}, "config.json draws the scheme B city from its OSS path with a 200 MB cache; test data may stand in outside the release package")
+	ProjectSettings.set_setting(MapConfig.RELEASE_SETTING, true)
+	check(MapConfig.city_buildings(shipped.city_buildings).city_local == false, "the release package (fixed_server) never reads test data from the phone")
+	ProjectSettings.set_setting(MapConfig.RELEASE_SETTING, null)
+	for bad in [null, "https://x.invalid/", {}, {"url": "http://x.invalid/"}, {"url": "https://x.invalid"}, {"url": "https://a@x.invalid/"}, {"url": "https://x.invalid/?v=1"}]:
+		check(MapConfig.city_buildings(bad).is_empty(), "no city from %s" % str(bad))
+	check(not MapConfig.city_buildings({"url": "https://x.invalid/c/", "cache_mb": 8}).has("city_cache_mb"), "an odd cache size keeps the native default")
 	# Q-172: homes claimed on r6 keep opening their r6 farms, from r6's own immutable directory.
 	check(shipped.releases.keys() == ["sf-dynamic-farm-20261124-r6"] and shipped.releases["sf-dynamic-farm-20261124-r6"] == "https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r6-6c3733e3b025/", "config.json keeps serving r6 farms to homes claimed on r6")
 	check(shipped.releases.keys().all(func(v): return rules.communities.any(func(c): return v in c.datasets and shipped.dataset_version in c.datasets)), "server rules register every earlier release with the configured one")

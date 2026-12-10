@@ -1,0 +1,255 @@
+package com.sensen.map
+
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.mapbox.bindgen.Value
+import com.mapbox.geojson.Feature
+import com.mapbox.geojson.Point
+import com.mapbox.maps.CameraOptions
+import com.mapbox.maps.LayerPosition
+import com.mapbox.maps.MapView
+import com.mapbox.maps.MapboxExperimental
+import com.mapbox.maps.Style
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * C-716: the scheme B city (CityPayload) on the map. While the map is tilted it keeps the chunks around the view
+ * downloaded ([CityChunkCache]) and registered with the style: each chunk's buildings and roof gear as two style
+ * models anchored at its centre, its trees and lamps as points of the shared models. A chunk that bakes in a parcel
+ * claimed since it was generated is not drawn (the grey buildings stand in until the chunk is regenerated); a chunk
+ * that is not on the device and cannot be downloaded is not drawn either, so the map falls back to the grey 3D
+ * buildings wherever the city is missing ([covered] tells ParcelMapController which parcels the city draws).
+ *
+ * Test data: outside the release package (ParcelSourceConfig.cityLocal), `<external files>/city3d/manifest.json` with
+ * its `c/` files (put there with adb push, docs/plans/C-716.md §6) replaces the configured address.
+ */
+@OptIn(MapboxExperimental::class)
+internal class CityBuildings(private val view: MapView, private val changed: () -> Unit) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "gensen-city").apply { isDaemon = true } }
+    private var base = ""
+    private var cacheMb = 0
+    private var cache: CityChunkCache? = null
+    private var manifest: CityManifest? = null
+    private var manifestAt = 0L
+    private var manifestLoading = false
+    private var manifestFailedAt = -CityPayload.MANIFEST_RETRY_MS
+    private val registered = linkedMapOf<String, CityLoaded>() // In the style now, by chunk key.
+    private val wanted = mutableSetOf<String>() // The last view's chunks.
+    private var claimed: Set<String> = emptySet()
+    private var installed = false
+    private var shown = false
+    private var opacity = 0.0
+    private var minZoom = CityPayload.MIN_ZOOM // The parcel layers' own when higher: the city and the grey layer start together.
+    private var closed = false
+    private val map get() = view.mapboxMap
+
+    /** Drawing some of the city: dusk lights and the claim colours' emissive strength follow it. With nothing to draw
+     *  (offline with an empty cache, no data uploaded) the tilted map stays exactly as before. */
+    val active: Boolean get() = installed && registered.isNotEmpty()
+    /** The parcels the drawn chunks show. */
+    val covered: Set<String> get() = CityPayload.covered(registered.values.map { it.chunk })
+    /** Their highest points, for the coloured boxes over them. */
+    val tops: Map<String, Double> get() = registered.values.flatMap { it.chunk.tops.entries }.associate { it.key to it.value }
+
+    /** The configured address and cache size ("" turns the city off); a new address starts over. */
+    fun configure(url: String, cacheMb: Int, allowLocal: Boolean) {
+        if (closed) return
+        val context = view.context
+        val local = context.getExternalFilesDir(null)?.let { File(it, "city3d") }
+        val next = if (url.isNotEmpty() && allowLocal && local != null && File(local, "manifest.json").isFile) "file://${local.absolutePath}/" else url
+        if (next == base && cacheMb == this.cacheMb) return
+        if (next != url) log("local test data at $next")
+        base = next; this.cacheMb = cacheMb
+        cache?.close()
+        cache = if (next.isEmpty()) null else CityChunkCache(File(context.cacheDir, "city3d"), cacheMb * 1024L * 1024L, io, { handler.post(it) }) { log(it) }
+        manifest = null; manifestAt = 0L; manifestFailedAt = -CityPayload.MANIFEST_RETRY_MS
+    }
+
+    /** Our models, sources and (hidden) layers, under [below]; after a new style too (its models start empty). */
+    fun install(style: Style, below: String?, minZoom: Double, stateLayer: String): Boolean {
+        remove(style)
+        if (closed || cache == null) return false
+        this.minZoom = maxOf(CityPayload.MIN_ZOOM, minZoom)
+        for ((id, asset) in CityPayload.SHARED_MODELS) {
+            if (style.hasStyleModel(id)) continue
+            val added = style.addStyleModel(id, "asset://$asset")
+            if (added.isError) { log("model $id refused: ${added.error}"); return false }
+        }
+        for (id in CityPayload.SOURCES) {
+            if (style.addStyleSource(id, value(CityPayload.source())).isError) { log("source $id refused"); remove(style); return false }
+        }
+        val position = below?.let { LayerPosition(null, it, null) }
+        for (json in CityPayload.layers() + stateLayer) {
+            val layer = JsonParser.parseString(json).asJsonObject
+            if (layer.get("minzoom").asDouble < this.minZoom) layer.addProperty("minzoom", this.minZoom)
+            val added = style.addStyleLayer(value(layer.toString()), position)
+            if (added.isError) { log("layer ${layer.get("id").asString} refused: ${added.error}"); remove(style); return false }
+        }
+        installed = true; shown = false; opacity = 0.0
+        return true // The manifest is asked for the first time the map tilts (refresh).
+    }
+
+    fun remove(style: Style?) {
+        if (style != null) {
+            for (id in CityPayload.LAYERS.reversed()) if (style.styleLayerExists(id)) style.removeStyleLayer(id)
+            for (id in CityPayload.SOURCES) if (style.styleSourceExists(id)) style.removeStyleSource(id)
+            for (loaded in registered.values) removeModels(style, loaded)
+        }
+        val wasActive = active
+        registered.clear(); wanted.clear(); installed = false; shown = false
+        cache?.pin(emptySet())
+        if (wasActive) changed()
+    }
+
+    /** Tilted: shown at [next] opacity (fading in like the grey layer); flat: hidden. */
+    fun setShown(style: Style, next: Double) {
+        if (!installed) return
+        val visible = next > 0.0
+        if (visible != shown) for (id in CityPayload.LAYERS) style.setStyleLayerProperty(id, "visibility", Value(if (visible) "visible" else "none"))
+        if (visible && next != opacity) {
+            for (id in CityPayload.MODEL_LAYERS) style.setStyleLayerProperty(id, "model-opacity", Value(next))
+            style.setStyleLayerProperty(CityPayload.GLOW, "circle-opacity", Value(CityPayload.GLOW_OPACITY * next))
+            style.setStyleLayerProperty(CityPayload.STATE, "fill-extrusion-opacity", Value(next))
+        }
+        val appeared = visible && !shown
+        shown = visible; opacity = next
+        if (appeared) refresh()
+    }
+
+    /** The parcels claimed now (own or someone else's): chunks baking any of them in step aside. */
+    fun setClaimed(next: Set<String>) {
+        if (next == claimed) return
+        claimed = next
+        val style = if (map.isValid()) map.style else null
+        val stale = registered.values.filter { !CityPayload.usable(it.chunk, claimed) }
+        if (style != null) for (loaded in stale) unregister(style, loaded.chunk.key)
+        if (stale.isNotEmpty()) { pinRegistered(); changed() }
+        refresh()
+    }
+
+    /** On map idle and whenever data arrives: load and draw the chunks around the view, drop the farthest. */
+    fun refresh() {
+        if (closed || !installed || !shown || !map.isValid()) return
+        val m = manifest ?: run { loadManifest(); return }
+        if (SystemClock.uptimeMillis() - manifestAt > CityPayload.MANIFEST_REFRESH_MS) loadManifest()
+        val camera = map.cameraState
+        if (camera.zoom < minZoom) return
+        val bounds = map.coordinateBoundsForCamera(CameraOptions.Builder().center(camera.center).zoom(camera.zoom)
+            .bearing(camera.bearing).pitch(camera.pitch).padding(camera.padding).build())
+        val center = camera.center.longitude() to camera.center.latitude()
+        val keys = CityPayload.window(m, bounds.west(), bounds.south(), bounds.east(), bounds.north(), center)
+        wanted.clear(); wanted.addAll(keys)
+        val style = map.style ?: return
+        val store = cache ?: return
+        var drawn = false
+        for (key in keys) {
+            val hash = m.chunks[key] ?: continue
+            if (registered[key]?.hash == hash) continue
+            val local = store.cached(key, hash)
+            if (local != null) { drawn = register(style, local) || drawn; continue }
+            store.fetch(base, key, hash) { loaded -> if (loaded != null) arrived(loaded) }
+        }
+        // Over the limit: the farthest chunks no longer in view go.
+        val extra = registered.size - CityPayload.MAX_REGISTERED
+        if (extra > 0) {
+            val far = registered.keys.filter { it !in wanted }.sortedByDescending { distance(m, it, center) }.take(extra)
+            for (key in far) unregister(style, key)
+            drawn = drawn || far.isNotEmpty()
+        }
+        if (drawn) { pinRegistered(); changed() }
+    }
+
+    private fun arrived(loaded: CityLoaded) {
+        if (closed || !installed || !map.isValid()) return
+        val m = manifest ?: return
+        val key = loaded.chunk.key
+        if (key !in wanted || m.chunks[key] != loaded.hash || registered[key]?.hash == loaded.hash) return
+        val style = map.style ?: return
+        if (register(style, loaded)) { pinRegistered(); changed() }
+    }
+
+    /** One chunk into the style (its older version out first). False if it bakes in a claimed parcel or was refused. */
+    private fun register(style: Style, loaded: CityLoaded): Boolean {
+        val m = manifest ?: return false
+        val key = loaded.chunk.key
+        if (!CityPayload.usable(loaded.chunk, claimed)) return false
+        if (registered.containsKey(key)) unregister(style, key)
+        val tile = loaded.tile?.let { modelId(CityPayload.tileModel(key), loaded.hash) }
+        val gear = loaded.gear?.let { modelId(CityPayload.gearModel(key), loaded.hash) }
+        for ((id, file) in listOfNotNull(tile?.to(loaded.tile), gear?.to(loaded.gear))) {
+            val added = style.addStyleModel(id, "file://${file.absolutePath}")
+            if (added.isError) { log("model $id refused: ${added.error}"); removeModels(style, loaded); return false }
+        }
+        val (lon, lat) = CityPayload.anchor(m, key)
+        val anchors = if (tile == null) emptyList() else listOf(Feature.fromGeometry(Point.fromLngLat(lon, lat), JsonObject().apply {
+            addProperty("model", tile); gear?.let { addProperty("gear", it) }
+        }, key))
+        val trees = loaded.chunk.trees.mapIndexed { n, t -> Feature.fromGeometry(Point.fromLngLat(t[0], t[1]), JsonObject().apply {
+            addProperty("size", t[2]); addProperty("v", t[3].toInt()); addProperty("rot", t[4])
+        }, "$key:$n") }
+        val lamps = loaded.chunk.lamps.mapIndexed { n, p -> Feature.fromGeometry(Point.fromLngLat(p[0], p[1]), JsonObject(), "$key:$n") }
+        for ((source, features) in listOf(CityPayload.ANCHORS to anchors, CityPayload.TREES to trees, CityPayload.LAMPS to lamps)) {
+            if (features.isNotEmpty() && style.addGeoJSONSourceFeatures(source, key, features).isError) log("$source features of $key refused")
+        }
+        registered[key] = loaded
+        return true
+    }
+
+    private fun unregister(style: Style, key: String) {
+        val loaded = registered.remove(key) ?: return
+        val ids = listOf(listOf(key), loaded.chunk.trees.indices.map { "$key:$it" }, loaded.chunk.lamps.indices.map { "$key:$it" })
+        for ((source, list) in listOf(CityPayload.ANCHORS, CityPayload.TREES, CityPayload.LAMPS).zip(ids)) {
+            if (list.isNotEmpty() && style.styleSourceExists(source)) style.removeGeoJSONSourceFeatures(source, key, list)
+        }
+        removeModels(style, loaded)
+    }
+
+    private fun removeModels(style: Style, loaded: CityLoaded) {
+        val key = loaded.chunk.key
+        for (id in listOf(modelId(CityPayload.tileModel(key), loaded.hash), modelId(CityPayload.gearModel(key), loaded.hash))) {
+            if (style.hasStyleModel(id)) style.removeStyleModel(id)
+        }
+    }
+
+    private fun loadManifest() {
+        val store = cache ?: return
+        if (manifestLoading || closed) return
+        if (manifest == null && SystemClock.uptimeMillis() - manifestFailedAt < CityPayload.MANIFEST_RETRY_MS) return
+        manifestLoading = true
+        val from = base
+        store.manifest(from) { raw ->
+            manifestLoading = false
+            if (closed || from != base) return@manifest
+            val next = raw?.let { runCatching { CityPayload.manifest(it) }.onFailure { e -> log("manifest refused: ${e.message}") }.getOrNull() }
+            if (next == null) { manifestFailedAt = SystemClock.uptimeMillis(); return@manifest }
+            manifest = next; manifestAt = SystemClock.uptimeMillis()
+            log("manifest ${next.chunks.size} chunks")
+            refresh()
+        }
+    }
+
+    private fun pinRegistered() { cache?.pin(registered.values.map { "${it.chunk.key}.${it.hash}" }) }
+    private fun distance(m: CityManifest, key: String, center: Pair<Double, Double>): Double {
+        val (lon, lat) = CityPayload.anchor(m, key)
+        val (x0, y0) = CityPayload.toMetres(m, center.first, center.second); val (x1, y1) = CityPayload.toMetres(m, lon, lat)
+        return Math.hypot(x1 - x0, y1 - y0)
+    }
+    private fun modelId(prefix: String, hash: String) = "$prefix-$hash"
+
+    fun close() {
+        if (closed) return
+        remove(if (map.isValid()) map.style else null)
+        closed = true; cache?.close(); cache = null
+        handler.removeCallbacksAndMessages(null)
+        io.shutdownNow()
+    }
+
+    private fun log(text: String) = Log.i("GodotMapPlugin", "DYNAMIC_CITY $text")
+    private fun value(json: String): Value = requireNotNull(Value.fromJson(json).value)
+}

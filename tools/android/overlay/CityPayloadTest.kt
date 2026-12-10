@@ -1,0 +1,121 @@
+package com.sensen.map
+
+import com.google.gson.JsonParser
+import java.util.Base64
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFails
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CityPayloadTest {
+    private fun near(expected: Double, actual: Double, tolerance: Double = 1e-6) = assertTrue(Math.abs(expected - actual) <= tolerance, "$actual is not $expected")
+    /** tools/city3d/city.mjs pack() + gzip -9 of a small chunk (tile "glTF-tile", gear "glTF-gear!"), hash cfe408cfa41e6d42. */
+    private val generated = "H4sIAAAAAAACE1WNQQrCMBREexVn/Rvyf2JjslU8gTspUjSKmGKpFRTxtF5EoiK6G968YaZmxo+iKG7YHvu2GRCYcIhXBJhVKSB0Tb+O6YSwRFdqNqJlkvE7mzFqQrys03kTN1+Jtfa5GI7dCeH2swwsyv7Og1fuThj6GPPJsmQRZbXjij0Zp5z3IpUlrcbE5HVdE1LTdn+yWPdxJ5XlrAz7FBE8YRebHoH1fZcW8zLjV8h49ARYv//u/gAAAA=="
+    private val manifest = """{"format":1,"dataset":"sf-dynamic-farm-20261125-r8","origin":[-122.435177,37.7719954],"chunk_m":150,"chunks":{"0_0":"0123456789abcdef","1_0":"fedcba9876543210","-1_-1":"00000000000000aa","30_30":"00000000000000bb"}}"""
+
+    @Test fun theGeneratorsChunkFileReadsBack() {
+        val raw = CityChunkCache.gunzip(Base64.getDecoder().decode(generated))
+        assertTrue(CityChunkCache.sha256(raw).startsWith("cfe408cfa41e6d42"))
+        val (chunk, tile, gear) = CityPayload.unpack(raw)
+        assertEquals("3_-2", chunk.key)
+        assertEquals(listOf("p-0132028", "p-0132035"), chunk.parcels)
+        assertEquals(listOf("p-0131009"), chunk.excluded)
+        assertEquals(12.4, chunk.tops["p-0132028"])
+        assertEquals(1, chunk.trees.size); assertEquals(90.0, chunk.trees[0][4])
+        assertEquals(-122.407247, chunk.lamps[0][0])
+        assertTrue("glTF-tile".toByteArray().contentEquals(tile))
+        assertTrue("glTF-gear!".toByteArray().contentEquals(gear))
+        assertFails { CityPayload.unpack(raw.copyOf(raw.size - 1)) }
+        assertFails { CityPayload.unpack("NOPE1234".toByteArray()) }
+    }
+
+    @Test fun manifestKeysAndHashesAreChecked() {
+        val m = CityPayload.manifest(manifest)
+        assertEquals(4, m.chunks.size)
+        assertEquals(150.0, m.chunkM)
+        assertEquals("https://cdn.example/city/c/1_0.fedcba9876543210.bin", CityPayload.chunkUrl("https://cdn.example/city/", "1_0", m.chunks.getValue("1_0")))
+        assertFails { CityPayload.manifest(manifest.replace("\"format\":1", "\"format\":2")) }
+        assertFails { CityPayload.manifest(manifest.replace("0123456789abcdef", "../../etc")) }
+        assertFails { CityPayload.manifest(manifest.replace("\"0_0\"", "\"0_0/..\"")) }
+    }
+
+    @Test fun theGridMatchesTheGenerator() {
+        val m = CityPayload.manifest(manifest)
+        // tools/city3d/city.mjs: chunk (i, j) covers [150 i, 150 (i + 1)) east and north of the origin.
+        val (lon, lat) = CityPayload.anchor(m, "0_0")
+        val (x, y) = CityPayload.toMetres(m, lon, lat)
+        near(75.0, x); near(75.0, y)
+        val (back, _) = CityPayload.toLonLat(m, 0.0, 0.0)
+        near(-122.435177, back, 1e-9)
+    }
+
+    @Test fun theWindowTakesTheViewPlusOneRingNearestFirst() {
+        val m = CityPayload.manifest(manifest)
+        val (w, s) = CityPayload.toLonLat(m, 10.0, 10.0); val (e, n) = CityPayload.toLonLat(m, 20.0, 20.0)
+        val keys = CityPayload.window(m, w, s, e, n, CityPayload.toLonLat(m, 15.0, 15.0))
+        assertEquals(listOf("0_0", "-1_-1", "1_0"), keys, "chunk 0_0 and the ring around it that the manifest has, nearest first")
+        assertEquals(listOf("0_0"), CityPayload.window(m, w, s, e, n, CityPayload.toLonLat(m, 15.0, 15.0), max = 1))
+        assertTrue(CityPayload.window(m, -180.0, -80.0, 180.0, 80.0, 0.0 to 0.0).isEmpty(), "a whole-world view loads nothing")
+        assertTrue(CityPayload.window(m, Double.NaN, s, e, n, 0.0 to 0.0).isEmpty())
+    }
+
+    @Test fun aChunkBakingInAClaimedParcelStepsAside() {
+        val chunk = CityChunk("0_0", listOf("p-1", "p-2"), listOf("p-9"), emptyMap(), emptyList(), emptyList(), 0, 0)
+        assertTrue(CityPayload.usable(chunk, setOf("p-9")), "claimed when it was built: left out already")
+        assertFalse(CityPayload.usable(chunk, setOf("p-2")), "claimed since: the grey building stands in")
+        assertEquals(setOf("p-1", "p-2"), CityPayload.covered(listOf(chunk)))
+    }
+
+    @Test fun theGreyLayerLeavesOutWhatTheCityDraws() {
+        val filter = CityPayload.withoutParcels(listOf("p-0132028", "p-0132035", "p-0132028", "bad id"))
+        assertEquals("""["match",["get","block_id"],["p-0132028","p-0132035"],false,true]""", filter)
+        assertEquals(ParcelPayload.withoutMiniatures(emptyList()), CityPayload.withoutParcels(emptyList()))
+    }
+
+    @Test fun colouredParcelsTheCityBakesInGetABoxOverTheirBuilding() {
+        val states = mapOf("p-1" to ParcelVisualState(candidate = true), "p-2" to ParcelVisualState(), "p-3" to ParcelVisualState(own = true))
+        assertEquals(setOf("p-1", "p-4"), CityPayload.stateParcels(states, "p-4", setOf("p-1", "p-2", "p-4")))
+        val height = JsonParser.parseString(CityPayload.stateHeight(states, "p-4")).asJsonArray
+        assertEquals("""["+",["get","top"],0.5,["match",["get","block_id"],["p-4"],8.0,0]]""", height.toString())
+        assertEquals("""["+",["get","top"],0.5,0]""", CityPayload.stateHeight(emptyMap(), ""))
+        val layer = JsonParser.parseString(CityPayload.stateLayer(states, "p-4", 17.0)).asJsonObject
+        assertEquals("none", layer.getAsJsonObject("layout").get("visibility").asString)
+        assertEquals(CityPayload.PARCEL_EMISSIVE, layer.getAsJsonObject("paint").get("fill-extrusion-emissive-strength").asDouble)
+        val ring = doubleArrayOf(-122.4, 37.8, -122.3999, 37.8, -122.3999, 37.8001, -122.4, 37.8001, -122.4, 37.8)
+        val geo = JsonParser.parseString(CityPayload.stateGeoJson(mapOf("p-1" to listOf(ring), "p-9" to listOf(ring)), mapOf("p-1" to 12.4))).asJsonObject
+        val features = geo.getAsJsonArray("features")
+        assertEquals(1, features.size(), "no top, no box")
+        assertEquals(12.4, features[0].asJsonObject.getAsJsonObject("properties").get("top").asDouble)
+    }
+
+    @Test fun inflateMovesEveryEdgeOutward() {
+        // A 10 m square (counter-clockwise, then clockwise): every corner moves 0.4 m out along both axes.
+        val mx = 111_320.0 * Math.cos(Math.toRadians(37.8)); val my = 111_320.0
+        val ccw = doubleArrayOf(0.0, 37.8, 10 / mx, 37.8, 10 / mx, 37.8 + 10 / my, 0.0, 37.8 + 10 / my, 0.0, 37.8)
+        for (ring in listOf(ccw, ccw.toList().chunked(2).reversed().flatten().toDoubleArray())) {
+            val out = CityPayload.inflate(ring, 0.4)!!
+            assertEquals(8, out.size, "closed rings come back open")
+            val xs = (0 until 4).map { out[2 * it] * mx }; val ys = (0 until 4).map { (out[2 * it + 1] - 37.8) * my }
+            near(-0.4, xs.minOrNull()!!); near(10.4, xs.maxOrNull()!!)
+            near(-0.4, ys.minOrNull()!!); near(10.4, ys.maxOrNull()!!)
+        }
+        assertNull(CityPayload.inflate(doubleArrayOf(0.0, 0.0, 1.0, 1.0), 0.4))
+    }
+
+    @Test fun layersAreHiddenUntilTiltedAndGlowComesFirst() {
+        val layers = CityPayload.layers().map { JsonParser.parseString(it).asJsonObject }
+        assertEquals(CityPayload.LAYERS.dropLast(1), layers.map { it.get("id").asString })
+        assertTrue(layers.all { it.getAsJsonObject("layout").get("visibility").asString == "none" })
+        assertEquals("circle", layers.first().get("type").asString, "the flat glow before every model")
+        assertEquals(18.0, layers.first { it.get("id").asString == CityPayload.GEAR }.get("minzoom").asDouble)
+        val source = JsonParser.parseString(CityPayload.source()).asJsonObject
+        assertEquals(16, source.get("maxzoom").asInt, "scheme B: point sources at maxzoom 16")
+        val lights = JsonParser.parseString(CityPayload.LIGHTS).asJsonArray
+        assertEquals("#9690C0", lights[0].asJsonObject.getAsJsonObject("properties").get("color").asString)
+        assertEquals(0.45, lights[1].asJsonObject.getAsJsonObject("properties").get("shadow-intensity").asDouble)
+        assertEquals(7, CityPayload.SHARED_MODELS.size)
+        assertEquals("gensen_city_tree_hi_0.glb", CityPayload.SHARED_MODELS["gensen-city-tree-hi-0"])
+    }
+}

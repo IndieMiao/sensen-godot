@@ -22,6 +22,18 @@ class ParcelPayloadTest {
         assertTrue(ParcelPayload.config(config.replace("}", ",\"refetch_buildings\":true}")).refetchBuildings)
         assertFails { ParcelPayload.config(config.replace("}", ",\"refetch_buildings\":\"true\"}")) }
     }
+    @Test fun theCityIsAnOptionalHttpsDirectoryOverDataSfBuildings() {
+        val plain = ParcelPayload.config(config)
+        assertEquals("", plain.cityUrl); assertEquals(CityPayload.DEFAULT_CACHE_MB, plain.cityCacheMb); assertFalse(plain.cityLocal)
+        val city = ParcelPayload.config(config.replace("}", ",\"city_url\":\"https://cdn.example/city3d/sf-r8/\",\"city_cache_mb\":120,\"city_local\":true}"))
+        assertEquals("https://cdn.example/city3d/sf-r8/", city.cityUrl); assertEquals(120, city.cityCacheMb); assertTrue(city.cityLocal)
+        for (bad in listOf("\"city_url\":\"http://cdn.example/c/\"", "\"city_url\":\"https://cdn.example/c\"", "\"city_url\":\"https://cdn.example/c/?v=1\"",
+            "\"city_url\":\"file:///sdcard/c/\"", "\"city_cache_mb\":8", "\"city_cache_mb\":\"200\"", "\"city_local\":\"true\"")) {
+            assertFails(bad) { ParcelPayload.config(config.replace("}", ",$bad}")) }
+        }
+        val mapbox = config.replace("\"buildings_url\":\"https://demo.example/r2/buildings.geojson\",", "\"building_source\":\"mapbox\",")
+        assertFails("the city replaces the DataSF buildings' 3D layer") { ParcelPayload.config(mapbox.replace("}", ",\"city_url\":\"https://cdn.example/c/\"}")) }
+    }
     @Test fun rejectsLocalFileCleartextCredentialAndInvalidZoomSources() {
         for (url in listOf("file:///tmp/index.geojson", "http://demo.example/index.geojson", "https://name:secret@demo.example/index.geojson")) {
             assertFails { ParcelPayload.config(config.replace("https://demo.example/r2/index.geojson", url)) }

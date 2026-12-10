@@ -156,6 +156,7 @@ func buildings_layer_timeout() -> void:
 	controller.config.building_source = "datasf"; controller.config.buildings_url = "https://demo.invalid/buildings.geojson"
 	await controller.activate(); ready_signal()
 	check(JSON.parse_string(native.sources.back()[1]).get("building_source") == "datasf", "DataSF building layer is configured")
+	check(not JSON.parse_string(native.sources.back()[1]).has("city_url"), "C-716: no city_buildings, no city")
 	check(not refetch(), "a normal map setup reuses the building copy (C-118)")
 	var boots := native.sources.size()
 	controller._process(controller.buildings_load_timeout() - 1.0)
@@ -223,8 +224,16 @@ func buildings_layer_timeout() -> void:
 	check(is_equal_approx(controller.buildings_load_timeout(), 300.0), "building load time has an upper bound")
 	controller.config.buildings_load_timeout_ms = "x"
 	check(is_equal_approx(controller.buildings_load_timeout(), Controller.BUILDINGS_LOAD_TIMEOUT_MS / 1000.0), "non-numeric building load time falls back to the default")
-	controller.config.building_source = "mapbox"; controller.config.erase("buildings_url"); controller.config.erase("buildings_load_timeout_ms")
+	controller.config.erase("buildings_load_timeout_ms")
+	# C-716: the scheme B city goes to native with the DataSF buildings it replaces, never with Mapbox's.
+	controller.config.city_buildings = {"url": "https://demo.invalid/city3d/", "cache_mb": 120}
+	await controller.activate(); ready_signal()
+	var sent_city: Dictionary = JSON.parse_string(native.sources.back()[1])
+	check(sent_city.get("city_url") == "https://demo.invalid/city3d/" and sent_city.get("city_cache_mb") == 120, "C-716: the city's address and cache size reach native")
+	controller.config.building_source = "mapbox"; controller.config.erase("buildings_url")
 	await controller.activate(); ready_signal(); boots = native.sources.size()
+	check(not JSON.parse_string(native.sources.back()[1]).has("city_url"), "C-716: no city over Mapbox's own buildings")
+	controller.config.erase("city_buildings")
 	controller._process(Controller.BUILDINGS_LOAD_TIMEOUT_MS / 1000.0 + 1.0)
 	check(controller.map_ready and native.sources.size() == boots, "Mapbox buildings have no DataSF load countdown")
 func burst_errors() -> void:
