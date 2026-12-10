@@ -163,6 +163,8 @@ const TAB_BLUEPRINTS_TITLE := "Blueprints"
 const BAG_FADE_MS := 120.0
 ## Floats start this far above what they rise from (the caller puts them 40 above the object).
 const FLOAT_ABOVE := 40.0
+## C-683 (C-236's V-832): a float group ends its rise at least this far under the guide bar (float_clear_of_guide).
+const FLOAT_GUIDE_GAP := UiTokens.SPACE_S4
 ## The action key's bottom sits this far above the quick bar (P0Ui._KEY_ABOVE_BAR, BAR-1).
 const KEY_ABOVE_BAR := 40.0
 ## C-302: the second action's capsule ends this far left of the action key group.
@@ -1160,6 +1162,7 @@ func _settle(t: Dictionary, command: Dictionary) -> Dictionary:
 ## first frame. The stack grows upward, so the Energy goes first (line 0) and the items above it (line 1 on).
 func _gather_floats(gains: Dictionary, spent: int, from: Vector2, fly: bool) -> void:
 	_float_batch = {}
+	from = float_clear_of_guide(from, float_lines(gains) + (1 if spent != 0 else 0))   # C-683
 	announce_energy(-spent, from)
 	announce_gains(gains, from, false, fly, 1 if spent != 0 else 0)
 
@@ -1398,9 +1401,13 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 			if gained > 0: gains[id] = gained
 		result["gains"] = gains
 		if not announce: return result
-		if command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]: announce_gains(gains, _gain_screen(command))
+		var gives: bool = command.type in ["harvest", "gather", "clear_obstacle", "clear_wild"]
 		var cost := ParcelFarm.energy_cost(rules, command)
-		announce_energy(-cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0, _gain_screen(command))
+		var energy: int = -cost if cost > 0 else energy_value() - energy_before if command.type in ["eat", "drink_coffee"] else 0
+		# C-683: the item lines and the Energy under them, as one group clear of the guide bar.
+		var from := float_clear_of_guide(_gain_screen(command), (float_lines(gains) if gives else 0) + (1 if energy != 0 else 0))
+		if gives: announce_gains(gains, from)
+		announce_energy(energy, from)
 	elif result.get("code") == "NO_ENERGY":
 		# The server's clock disagreed with the key's: the same card as a short key (LOCK-09).
 		var detail: Dictionary = result.get("detail", {})
@@ -2109,6 +2116,24 @@ func announce_gains(gains: Dictionary, from: Vector2, pickup := false, fly := tr
 			if UiRewardFly.launch(_ui, from, to, icon, UiRewardFly.stagger_s(flights), func(): UiMotion.land(to), pickup) != null:
 				flights += 1
 	_float_batch = {"ms": Time.get_ticks_msec(), "lines": lines}
+
+## C-683 (C-236's V-832: a tree near the top of the screen sent `+2 Timber` up over the guide bar): where a group of
+## `lines` floats starts from instead of `from`, so that its top line, once risen, stays FLOAT_GUIDE_GAP under the guide
+## bar's bottom; lower only when needed, `from` itself without the bar. The floats still rise from there as before.
+func float_clear_of_guide(from: Vector2, lines: int) -> Vector2:
+	if _tip == null or not _tip.is_visible_in_tree() or lines <= 0: return from
+	var n := mini(lines, UiTokens.MOTION_LIMIT_FLOAT_LINES)
+	var bar_bottom := _tip_box.offset_top + _tip.size.y
+	var lowest := bar_bottom + FLOAT_GUIDE_GAP + UiTokens.MOTION_FLOAT_TEXT_RISE + FLOAT_ABOVE \
+		+ UiGainFloat.LINE_HEIGHT * n + UiTokens.SPACE_S1 * (n - 1)
+	return Vector2(from.x, maxf(from.y, lowest))
+
+## How many item lines announce_gains shows for `gains` (named items only, at most MOTION_LIMIT_FLOAT_LINES).
+func float_lines(gains: Dictionary) -> int:
+	var n := 0
+	for id: String in gains:
+		if int(gains[id]) > 0 and _names.has(id): n += 1
+	return mini(n, UiTokens.MOTION_LIMIT_FLOAT_LINES)
 
 ## C-236: the last gain's icons (`last_gains`) fly from `from` into the quick bar now (MS-05's path, as a pickup).
 func fly_gains(from: Vector2) -> void:
