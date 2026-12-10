@@ -12,9 +12,9 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 好友、私聊和房间聊天（需求 SEN-C-513，方案 `docs/plans/C-514.md` 第 4.1 节）的改动由 SEN-C-527 写入：新加“Friends and private messages／好友和私聊”“Room chat／房间聊天”“Keeping chat safe／聊天安全”三段；“Your account／你的账号”加同意条款一条；“Blocking and reporting／屏蔽和举报”改举报带原文；以及其他玩家能看到、怎么用、保留多久、删除账号、儿童五处。同时新写了使用条款 `docs/legal/dynamic-farm-terms.md`。
 
-- 依据：服务端卡 SEN-C-521（聊天安全）、SEN-C-522（好友）、SEN-C-523（社交连接和私聊）、SEN-C-529（房间频道），客户端卡 SEN-C-526（同意条款）、SEN-C-531（年龄页），写本文件时都还没合并，正文按 C-514 方案和各卡卡面写。各卡合并后按下面对照表逐行核对，有出入就改本文件。
+- 依据：服务端卡 SEN-C-521（聊天安全）、SEN-C-522（好友）、SEN-C-523（社交连接和私聊）、SEN-C-529（房间频道），客户端卡 SEN-C-526（同意条款）、SEN-C-531（年龄页），写本文件时都还没合并，正文按 C-514 方案和各卡卡面写。SEN-C-717 已在 integration/dynamicfarm `e27ee4da4` 上对照已合并的代码逐句核对，改了有出入的句子（见文末对照表和 `docs/plans/C-717.md`）。
 - 保留期、好友看到的地点、自动禁言、年龄按 SEN-Q-835 的推荐写（D1～D4）。所有者已在 SEN-Q-835 选“9 条都按推荐”（SEN-C-515#70），没有选退路；下表留作以后改口径时的索引。
-- 分两批上线（C-514 第六节）：第一批好友和私聊，第二批房间聊天和年龄页。正文按两批都上线后的样子写。第一批上线时重新发布的页面，删去下面“第二批才有的句子”；第二批上线前再按全文发布一次。两批一起上线就不用删。好友、私聊上线前，要先按本文件重新发布页面。
+- 原计划分两批上线（C-514 第六节）。0.4.13 好友、私聊、房间聊天和年龄页一起上线（所有者 SEN-C-697#19、#29），原来“第二批才有的句子”全部保留，不再删句子（SEN-C-717）。好友、私聊上线前，要先按本文件重新发布页面。
 
 ### 随 SEN-Q-835 改的句子
 
@@ -25,24 +25,12 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 | D3 自动禁言 | 24 小时内 3 个不同的人举报，自动禁言 24 小时，之后有人复核 | 删 “Keeping chat safe” 的 “If 3 different players report someone …” 一条（中文“24 小时内有 3 位不同的玩家……”一条），使用条款第 7 节同删 |
 | D4 年龄 | 第一批不加年龄门，维持“不适合 13 岁以下”；第二批上线前加首次打开年龄页，满 14 岁才能聊天 | 第一批就加年龄页时，“Children”第二段改成第一批就发布（从“第二批才有的句子”里拿掉）；所有者定别的年龄时改 14 |
 
-### 第二批才有的句子
-
-第一批上线时发布的页面删去下面这些（英文、中文同删），其余照发：
-
-| 位置 | 英文 | 中文 |
-|---|---|---|
-| What we collect › Room chat | 整段（小标题和两条） | 我们收集什么 › 房间聊天：整段（小标题和两条） |
-| What we collect › Keeping chat safe 第一条 | “ or room chat message” | “和房间聊天” |
-| What other players see 第三段末 | “ They see what you say in room chat.” | “，还有你在房间聊天里说的话” |
-| How we use it | “To pass on what you say in room chat” 一条 | “转发你在房间聊天里说的话” 一条 |
-| Children 第二段 | 整段 | 整段 |
-
 好友组队语音（需求 SEN-C-520，方案 `docs/plans/C-534.md` 第 4.1 节，设计稿 SEN-C-540 第 2 版）的改动由 SEN-C-543 写入：新加“Voice chat／语音聊天”一段；“Your account／你的账号”加年龄记录一条；“Blocking and reporting／屏蔽和举报”加语音举报一条；以及其他玩家能看到、怎么用、服务器所在地、保留多久、删除账号、儿童六处。
 
-- 依据：服务端卡 SEN-C-541（组队、发证、禁语音、年龄记录）、客户端卡 SEN-C-542、语音服务器部署 SEN-C-539，写本文件时都还没合并或没开工，正文按 C-534 方案、设计稿 SEN-C-540 和各卡卡面写。各卡合并后按下面对照表逐行核对，有出入就改本文件。
+- 依据：服务端卡 SEN-C-541（组队、发证、禁语音、年龄记录）、客户端卡 SEN-C-542、语音服务器部署 SEN-C-539，写本文件时都还没合并或没开工，正文按 C-534 方案、设计稿 SEN-C-540 和各卡卡面写。SEN-C-717 已对照已合并的 SEN-C-541、SEN-C-638、SEN-C-542、SEN-C-642 和语音机部署文件 SEN-C-556 逐句核对（见文末对照表）。
 - 语音服务器所在地按 SEN-Q-854（所有者选“美西新买一台小机器自建”）写成美国，不按 C-534 方案原写的香港（C-534#55 更正，C-543#3）。
-- 谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写（C-534 第 5.3 节第 4～6 点）。写本文件时 SEN-Q-871 还没结案；所有者选了退路时按下面“随 SEN-Q-871 改的句子”改；使用条款第 2 版（SEN-C-559）也写了第 4、5 点，按使用条款同名一节一起改。
-- 语音和第二批不一定同时上线。语音上线前发布的页面，删去下面“语音上线才有的句子”；语音上线前再按全文发布一次。
+- 谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写（C-534 第 5.3 节第 4～6 点）。SEN-Q-871 已结案：所有者 2026-12-09 选“5 条都按推荐做”（approve_all，登记在 `docs/governance/locked-components.md` LOCK-30 同一复议结论“同一拍板的玩家规则”），三条都按推荐，下表的退路都不用，正文不改（SEN-C-717 核对）。下表留作以后改口径时的索引；使用条款第 2 版（SEN-C-559）同名一节同样不改。
+- 语音要等真机测试 SEN-C-544 通过才开（SEN-C-697#32）。发布用哪一版见下面“0.4.13 发布用的全文”。
 
 ### 随 SEN-Q-871 改的句子
 
@@ -52,22 +40,16 @@ SEN-C-242。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 | 第 5 点 自动禁语音 | 24 小时内 3 个不同的人以骚扰或不当语音举报，自动禁语音 24 小时，之后有人复核 | 删 “Voice chat” 的 “If 3 different players report someone …” 一条（中文“24 小时内有 3 位不同的玩家……”一条） |
 | 第 6 点 服务端记年龄 | 服务端随账号记“是否达到聊天年龄”，换手机不用再答 | 删 “Your account” 的 “Whether you're old enough …” 一条（中文“你是否达到……”一条）；“Children”第二段删 “Once you're signed in, we also store this answer with your account, so you aren't asked again on another phone.”（中文“登录后我们也把这个答案存在你的账号下，换手机不用再答。”）；“Delete your account”的 “and whether you're old enough to chat” 删掉（中文“和你是否达到聊天年龄的记录”） |
 
-### 语音上线才有的句子
+### 0.4.13 发布用的全文（SEN-C-717）
 
-语音上线前发布的页面删去下面这些（英文、中文同删），其余照发：
+好友、私聊、房间聊天在 0.4.13 一起上线（所有者 SEN-C-697#29）；组队语音看真机测试 SEN-C-544（SEN-C-697#32）。两种情况各有一份可以直接发布的全文，不用再删句子：
 
-| 位置 | 英文 | 中文 |
-|---|---|---|
-| What we collect › Your account | “Whether you're old enough …” 一条 | “你是否达到聊天和语音聊天的年龄……” 一条 |
-| What we collect › Voice chat | 整段（小标题和各条） | 我们收集什么 › 语音聊天：整段（小标题和各条） |
-| What we collect › Blocking and reporting | “When you report a player for voice chat …” 一条 | “因为语音举报时……” 一条 |
-| What other players see | 语音队一段（“In a voice team, …”） | 语音队一段（“在语音队里，……”） |
-| What other players see 屏蔽一段 | “If you block a player who's in your voice team, …” 一句 | “如果你屏蔽的玩家和你在同一个语音队里……” 一句 |
-| How we use it | “To run voice teams …” 一条；“ or ban them from voice chat” 几个词 | “组语音队……” 一条；“或禁语音” 几个字 |
-| Services we use 末句 | 恢复成 “Our servers are in the United States.” | 恢复成“我们的服务器在美国。” |
-| How long we keep it | “ We keep a voice chat ban until it ends.” 一句 | “禁语音记录保留到禁语音结束。” 一句 |
-| Delete your account | “, any voice chat ban and whether you're old enough to chat” 和末句 “If you're in a voice team, …” | “、禁语音记录和你是否达到聊天年龄的记录” 和末句“如果你在语音队里，……” |
-| Children 第二段 | “you can't send private messages, use room chat or use voice chat” 恢复成 “you can't send private messages or use room chat”；删 “Once you're signed in, …” 一句 | “和语音聊天”几个字；删“登录后……”一句 |
+| 情况 | 隐私政策发布用 | 使用条款发布用 | 正式服条款版本 |
+|---|---|---|---|
+| SEN-C-544 通过，语音一起开 | 本文件下面的“英文”“中文”两节（含语音） | `docs/legal/dynamic-farm-terms.md` 的“英文”“中文”两节（第 2 版） | `CHAT_TERMS_VERSION` 不写（开语音时默认 2） |
+| SEN-C-544 没过，语音不开 | `docs/legal/dynamic-farm-privacy-no-voice.md`（不含语音） | `docs/legal/dynamic-farm-terms-v1.md`（第 1 版） | `CHAT_TERMS_VERSION` 不写（不开语音时默认 1） |
+
+不含语音的一版是从本文件全文去掉语音句子得到的，其余逐字相同；以后改本文件正文时两份同改。之后再开语音时，换成本文件全文和条款第 2 版重新发布，玩家下次聊天前再同意一次。开关和版本的对应见 `docs/plans/C-717.md`。
 
 ## 页面托管方案
 
@@ -120,7 +102,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 
 **Friends and private messages**
 
-- Your friends, the friend requests you send and receive, and when. After a player declines your request, we keep a note of it for 7 days, so you can't ask them again during that time.
+- Your friends, the friend requests you send and receive, and when, and how many requests you've sent in the last day, to stop spam. After a player declines your request, we keep a note of it for 7 days; a request you send them during that time isn't shown to them.
 - The private messages you send and receive: who sent each one, who it was to, what it says and when. We keep each message for 30 days, then delete it.
 - Which messages you've read, so we can show you what's new.
 - Whether you're online, and where you are in the game. We keep this only in memory while you're connected, and store when you were last online.
@@ -128,7 +110,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 **Room chat**
 
 - When you chat at the pier or at Washington Square, we pass what you write to the players in the same room and layer who can see you.
-- We don't store room chat. We keep the last 10 minutes of each layer's chat in memory, only so it can be added to a report. It's gone when everyone leaves or our server restarts.
+- We don't store room chat. We hold each layer's recent chat in memory only so that the last 10 minutes of it can be added to a report. It's gone when our server restarts.
 
 **Keeping chat safe**
 
@@ -218,7 +200,7 @@ We keep your account, farm and Farm visits setting until you delete your account
 
 We keep a block until you unblock the player or one of you deletes their account. We keep each report, with any messages stored with it, for 365 days, then delete it.
 
-We keep each private message for 30 days, then delete it, even if you've removed that friend or blocked the player before then. We keep a friendship until one of you removes or blocks the other, or deletes their account. We keep a friend request until it's accepted, declined or cancelled, or for 30 days. We keep a mute until it ends. We keep a voice chat ban until it ends. We keep your agreement to our Terms of Service until you delete your account.
+We keep each private message for 30 days, then delete it, even if you've removed that friend or blocked the player before then. We keep a friendship until one of you removes or blocks the other, or deletes their account. We keep a friend request until it's accepted, declined or cancelled, or for 30 days. We keep a record of each mute for 365 days after it ends. We keep a record of each voice chat ban for 365 days after it ends. We keep your agreement to our Terms of Service until you delete your account.
 
 Our encrypted backups can keep deleted data until those backups are deleted. After you delete your account, we keep a record that it was deleted: the account's internal ID, a coded form of your email address and the time.
 
@@ -283,7 +265,7 @@ When we change this policy, we update it here and change the date above.
 
 **好友和私聊**
 
-- 你的好友、你发出和收到的好友申请，以及时间。对方拒绝你的申请后，我们记下这件事，保留 7 天，这 7 天里你不能再向对方申请。
+- 你的好友、你发出和收到的好友申请，以及时间；为防止刷屏，还记你最近一天发了几个申请。对方拒绝你的申请后，我们记下这件事，保留 7 天；这 7 天里你再向对方发申请，对方看不到。
 - 你发出和收到的私聊：每条是谁发的、发给谁、内容和时间。每条消息保留 30 天，到期删除。
 - 你读到了哪一条，用来告诉你有哪些新消息。
 - 你在不在线、在游戏里的哪个地方。这些只在你连着时放在内存里；我们保存你最后在线的时间。
@@ -291,7 +273,7 @@ When we change this policy, we update it here and change the date above.
 **房间聊天**
 
 - 你在码头或驿站（Washington Square）聊天时，我们把你写的话转给同一房间、同一层里看得见你的玩家。
-- 我们不保存房间聊天。每一层最近 10 分钟的聊天只放在内存里，只用来附进举报；所有人离开或服务器重启后就没了。
+- 我们不保存房间聊天。每一层最近的聊天只放在内存里，只用来把最近 10 分钟的话附进举报；服务器重启后就没了。
 
 **聊天安全**
 
@@ -381,7 +363,7 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 屏蔽记录保留到你解除屏蔽，或你们其中一人删除账号为止。每条举报（连同和它一起保存的消息）保留 365 天，到期删除。
 
-每条私聊保留 30 天，到期删除；在这之前删了好友或屏蔽了对方，也一样保留到 30 天。好友关系保留到你们其中一人删除或屏蔽对方，或删除账号为止。好友申请保留到被同意、拒绝或撤回，最长 30 天。禁言记录保留到禁言结束。禁语音记录保留到禁语音结束。你同意使用条款的记录保留到你删除账号为止。
+每条私聊保留 30 天，到期删除；在这之前删了好友或屏蔽了对方，也一样保留到 30 天。好友关系保留到你们其中一人删除或屏蔽对方，或删除账号为止。好友申请保留到被同意、拒绝或撤回，最长 30 天。每条禁言记录保留到禁言结束后 365 天。每条禁语音记录保留到禁语音结束后 365 天。你同意使用条款的记录保留到你删除账号为止。
 
 加密备份里可能留有已删除的数据，直到这些备份被删除。你删除账号后，我们保留一条删除记录：账号内部编号、邮箱地址的编码形式和删除时间。
 
@@ -442,26 +424,27 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 | 删除账号 | 网页 `GET/POST /v1/account/delete`（邮箱验证码确认）；删除 `users` 行，级联删除 `user_identities`、`login_networks`、`players`→`tokens`、`parcel_claims`、`parcel_reclaims`、联机行，再删 `email_codes`，最后请求 Mixpanel 删除（`routes.ts` 的 `deleteUserEverywhere`、`pg_store.ts` 的 `deleteUser`）。头像随删号删除由 SEN-C-322 实现，合入后补出处。屏蔽和举报（SEN-C-330）：`parcel_blocks` 两列、`parcel_reports` 的 `reporter_id`、`target_id` 都 `REFERENCES players(id) ON DELETE CASCADE`，删号时它屏蔽的、屏蔽它的、它提交的和针对它的举报一并删除；删号同时断开它所有的房间连接（`docs/plans/C-326.md`）。拜访开关（SEN-C-390）：`parcel_visit_settings.player_id` 同样 `ON DELETE CASCADE`；删号时它农场里的访客被送走（`visits.ts` 的 `forget`，`docs/plans/C-390.md`“删号”） |
 | 13 岁以下 | 生日不足 13 岁拒绝保存（`profile.ts`）；生日选填，不做年龄验证 |
 | 联系邮箱 | `P0Legal.SUPPORT_EMAIL`（所有者 11-12 指定的地址） |
-| 同意使用条款：时间和版本 | SEN-C-527 起下面这些行写的是方案和待合并的卡，合并后逐行核对。SEN-C-526：第一次打开好友面板、私聊或频道输入框时同意，服务端记同意时间和条款版本（版本号见 `docs/legal/dynamic-farm-terms.md`“条款版本”），随账号级联删除；表名、列名 C-526 合入后补 |
-| 好友、申请、被拒后 7 天、申请最长 30 天 | SEN-C-522：按 C-514 第 2.1 节，`parcel_friend_requests`（`from_id`、`to_id`、`created_at`，30 天没处理自动删）、`parcel_friends`（`player_id`、`friend_id`、`created_at`，一对好友存两行）、`parcel_friend_declines`（`from_id`、`to_id`、`until`，7 天），都 `REFERENCES players(id) ON DELETE CASCADE`；屏蔽时同一事务删掉两人的好友、申请和拒绝记录，被屏蔽的人发来的申请不存。7 天、30 天是可配默认值，C-522 合入后按实际默认值核对 |
-| 私聊：谁发、发给谁、内容、时间，30 天；读到哪一条；删好友或屏蔽后隐藏但保留到期 | SEN-C-523：按 C-514 第 2.2 节，`parcel_dms`（`id`、`from_id`、`to_id`、`body`、`created_at`）、`parcel_dm_reads`（`player_id`、`peer_id`、`last_read_id`、`hidden_before_id`）；`PARCEL_DM_RETENTION_DAYS` 默认 30（SEN-Q-835 D2），每小时清一次；删好友、屏蔽后按 `hidden_before_id` 对两人隐藏，行留到到期，供查后来的举报；任一方删号，两人之间的消息级联删除 |
-| 在线和所在地点只在内存，保存最后在线时间；只有好友看得到 | SEN-C-523：社交连接 `/v1/parcels/social` 连着就算在线；地点从房间服务查（码头、驿站、自家农场；在别人农场里只写在拜访，不写是谁的），只推给好友（SEN-Q-835 D1）；最后在线时间 C-514 推荐在 `players` 加一列，C-523 合入后补列名 |
-| 房间聊天：同房同层看得见你的人收到；不存库；每层内存 10 分钟 | SEN-C-529：房间连接上的 `say` / `said`，复用 `seenBy`（屏蔽的人收不到），只发给 join 时声明 `chat` 的客户端；每层在内存里留最近 10 分钟、最多 100 条，只供举报取原文。农场拜访房间这一期不开频道（PM 在 SEN-C-515#14 定），所以正文只写码头和驿站 |
-| 消息发出前自动检查，被拦的不保存；限流只在内存 | SEN-C-521：`server/src/parcels/chat_filter.ts` 加聊天词表，命中整句不发；链接、邮箱、连续 7 位以上数字也拦（可配，默认开；关掉时删正文里这几个词）。**C-521 要做到被拦的消息不写库、不写日志**，做不到就改正文“we don't store it”。限流计数在进程内存 |
-| 禁言：被禁言、到什么时候、原因；保留到结束；自动禁言 | SEN-C-521：`parcel_chat_mutes`（`player_id`、`until`、`reason`、`created_at`、`created_by`），运维命令 `ops.sh chat mute` / `unmute` / `list`；自动禁言按 SEN-Q-835 D3。正文写“保留到禁言结束”，C-521 要在到期后删行；不删的话改正文 |
-| 举报带原文：最多 5 条，只有举报人和被举报人写的 | SEN-C-521：`parcel_reports` 加理由“不当消息”和 `context jsonb`，原文由服务端从自己的记录取，不收客户端传来的文字：私聊取这一会话最近 5 条（两边的）；房间聊天取这一层内存里被举报人最近 10 分钟的发言，最多 5 条；不附同层其他人的话。随举报 365 天删除，随删号级联删除 |
-| 首次打开问出生年，未满 14 岁不能聊天，只存是否达到 | SEN-C-531（第二批前提，SEN-Q-835 D4，已合入）：`modules/dynamic_farm/age_gate.gd` 照 P0 `scenes/p0/account/p0_acc_age.gd`，答案只存在手机上（`user://dynamic_farm_age.json` 的 `age_ok`），不存年份；开关 `sensen/dynamic_farm/age_gate` 默认关，第二批和语音上线前打开。`voice_allowed()` 也看它，所以“Children”写了语音 |
-| 服务端随账号记是否达到聊天年龄，换手机不用再答；删号时删 | SEN-C-541（SEN-Q-871 第 6 点推荐，C-534 第 2.5 节）：登录后客户端报 `POST /v1/parcels/age {ok}`，`players` 加一列 `age_ok boolean`（空 = 没答），“没过”之后不能改成“过”；年龄门打开时发证、邀请、接受都要求 `age_ok = true`。在 `players` 行上，删号随账号删除。列名和接口以 C-541 合入为准；所有者选退路（只存手机）时按开头“随 SEN-Q-871 改的句子”删 |
-| 语音队：最多 8 人，只有队长能邀请，只能邀请队长的好友；队伍只在内存 | SEN-C-541（C-534 第 2.1、2.2 节；SEN-Q-871 第 4 点推荐；LOCK-30 每队 ≤ 8 人）：队伍只放在服务端内存里，不存库，进程重启就没了；邀请要求对方是邀请人的好友（SEN-C-522）、在线、队没满、双方过了年龄门和条款同意、没被禁语音；邀请 60 秒有效，每人每分钟 10 次。队员变了就换语音房间的代际，离队的人旧 token 进不了新房间 |
-| 进队麦克风关；开着麦克风才转给同队的人 | SEN-C-542 客户端用现有 `PartyVoiceSession`（自动加载 `Voice`）：每次进队、重连都是麦克风关；语音房只有同队的人（发证接口 `POST /v1/parcels/voice/{join,heartbeat,leave}` 只给队里的人发证，SEN-C-541） |
-| 经我们自己在美国的语音服务器转发；不录音、不存声音 | 自建 LiveKit（开源），SEN-C-539 部署在美西新机器（SEN-Q-854）。LiveKit 只做实时转发（SFU），不开录制（Egress）；SEN-C-539 部署时要确认没有启用 Egress / 录制，也不把音频写盘。动态农场用自己的一组密钥 `DF_LIVEKIT_*`（C-534 第 2.6 节），Journey 的邀请码语音在动态农场正式服钉死关闭（SEN-C-536） |
-| 离开 App 时语音断开、麦克风关 | 现有行为：`Voice` 退到后台断开，麦克风重置为关（LOCK-30“退到后台或换账号时断开，同旧版”）；队伍里的位置保留 3 分钟，超时自动离队；回前台不自动开麦、不自动重连（C-534 第 2.3 节） |
-| 第一次开麦才要麦克风权限，不给也能听 | SEN-C-542：安卓 `RECORD_AUDIO`（运行时）、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH_CONNECT`（安卓 12 起运行时），第一次点麦克风才弹系统框；不给时只能听（插件小改，C-534 第 1.2、4.4 节）。动态农场包现在没有语音插件和麦克风权限（C-272，`tools/android/dynamic_farm_export.py` 的读回会拒绝），C-542 放开 |
-| 禁语音：被禁、到什么时候、原因；保留到结束；自动禁语音 | SEN-C-541：新表 `parcel_voice_bans`（`player_id`、`until`、`reason`、`created_at`、`created_by`，随账号级联删除），运维命令 `ops.sh voice ban` / `unban` / `list`；生效时立刻收回语音证。正文写“保留到禁语音结束”，C-541 要在到期后删行（照 C-521 禁言）；不删的话改正文。自动禁语音按 SEN-Q-871 第 5 点推荐：24 小时内 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，禁语音 24 小时（照 SEN-Q-835 D3）；`harassment` 同时触发文字禁言，两条正文都写了“harassment” |
-| 语音举报：没有录音，只存是否同队、队伍、对方在队里待了多久 | SEN-C-541：`parcel_reports` 加理由 `offensive_voice`（界面 `Offensive voice chat`，设计稿 SEN-C-540 5E/5F，不预选）；`context` 存服务端知道的上下文：举报时两人是否在同一个队、队伍编号、对方这次在队里待了多久；不收客户端传来的文字或音频。随举报 365 天删除，随删号级联删除 |
-| 同队的人看到昵称、谁在说话，开麦时听到；被邀请的人加入前看到队里有谁 | SEN-C-541：LiveKit 身份用单向句柄，显示名用昵称（`users.display_name`）；队伍推送 `{t:'team', id, leader, members}` 和邀请推送 `{t:'team_invite', from, team, expires}` 走社交连接（SEN-C-523）。设计稿 SEN-C-540：组队区头像、说话亮环（1B、1C），邀请卡显示队里已有的人（2B）。好友行不加“在语音里”的标记（设计稿 README 第六节），所以正文不写好友能看到你在语音里 |
-| 屏蔽时同队：队长移出对方，不是队长就自己退出；对方不知道 | SEN-C-541（C-534 第 2.4 节，玩法方案 §12.1.6）：加屏蔽时在同一个队，屏蔽的一方是队长就移出对方，不是就自己退出；被屏蔽的人只看到有人离队。屏蔽同时解除好友（SEN-C-522），以后邀请不到 |
-| 删号时离队、语音断开，删禁语音记录 | SEN-C-541：删号、换账号、登出时离队并收回语音证（`PartyVoice.revoke`）；`parcel_voice_bans` 随账号级联删除；`players.age_ok` 随 `players` 行删除 |
+| （SEN-C-717 核对说明） | 下面好友、聊天、年龄、语音各行由 SEN-C-717 在 integration/dynamicfarm `e27ee4da4` 上对照已合并的代码重写，括号里是引入它的合并提交。逐条结论和有出入的处理见 `docs/plans/C-717.md` |
+| 同意使用条款：时间和版本 | SEN-C-526（`b873c209c`）、SEN-C-557（`2cd96de49`）：`parcel_chat_terms`（`player_id`、`version`、`agreed_at`，每个版本一行，`ON DELETE CASCADE`，`server/src/db/schema.sql`）；接口 `GET/POST /v1/parcels/chat/terms`；客户端第一次打开 Friends 页（`scenes/dynamic_farm/parcel_profile.gd`）、私聊（`chat_page.gd`）、码头驿站聊天条（`parcel_room_chat.gd`）前弹同意卡；服务端发私聊、房间发言都要求同意当前版本。版本 `CHAT_TERMS_VERSION`（默认 1，开语音时默认且最低 2，`server/src/parcels/chat_terms.ts`，SEN-C-559 `192eb753d`） |
+| 好友、申请、被拒后 7 天、申请最长 30 天、每天申请数 | SEN-C-522（`06316b44f`）、SEN-C-564（`b60b2a816`）：`parcel_friends`（一对两行）、`parcel_friend_requests`（`created_at`、`hidden`、`declined_until`）、`parcel_friend_declines`（`until`）、`parcel_friend_quota`（`window_start`、`sent`，24 小时一窗），都随账号级联删除；默认 `decline_ms` 7 天（`PARCEL_FRIEND_DECLINED_DAYS`）、`request_ttl_ms` 30 天，每小时清理（`server/src/parcels/friends.ts`）。被拒后申请不删，标 `hidden`、对发起方仍显示“已申请”，7 天内再发也存成 `hidden`，对方看不到（`friends.ts` 的 `request`、`decline`）——所以正文写“对方看不到”，不写“不能再申请”。屏蔽时同一事务删两人的好友、申请和拒绝记录（`unlinkFriends`，`safety.ts`）；屏蔽着发来的申请存成 `hidden`，30 天删 |
+| 私聊：谁发、发给谁、内容、时间，30 天；读到哪一条；删好友或屏蔽后隐藏但保留到期 | SEN-C-523（`b526b840a`）：`parcel_dms`（`from_id`、`to_id`、`body` 1～200 字、`nonce`、`created_at`）、`parcel_dm_reads`（`last_read_id`、`hidden_before_id`）；`PARCEL_DM_RETENTION_DAYS` 默认 30（SEN-Q-835 D2），启动时和之后每小时清（`server/src/parcels/social.ts`）；删好友、屏蔽后按 `hidden_before_id` 对两人隐藏，行留到到期；只有好友能发（`social.ts`，加锁后再查一次）；任一方删号级联删除 |
+| 在线和所在地点只在内存，保存最后在线时间；只有好友看得到 | SEN-C-523：连着社交连接 `/v1/parcels/social` 就算在线；地点现查房间内存：码头 `df-pier:aquatic_park`、驿站 `df-post:washington_square`、自家农场 `home`、别人农场只给 `visiting`（不给是谁的），地图、厨房、披萨店不给地点；只推给好友（SEN-Q-835 D1）。最后在线时间存 `parcel_social_seen.last_seen_at`，断开时写，随账号删除 |
+| 房间聊天：同房同层看得见你的人收到；不存库；举报只取最近 10 分钟 | SEN-C-529（`372dba561`）、SEN-C-654（`f3bb9d98c`）：只有码头、驿站开频道（`server/src/parcels/online.ts`），农场拜访不开（PM SEN-C-515#14）；`PARCEL_FRIENDS` 关着时频道全关。`hub.ts` 只转给同层看得见发送者、join 时声明了 `chat` 的人。内存 `RecentChat`（`chat_safety.ts`，`recent: {keep_ms: 10 分钟, max: 100, context: 5}`）不写库；超过 10 分钟的行在下次有人说话或定期扫时去掉，没人说话的层不会立刻清，所以正文写“服务器重启后就没了”、举报只取最近 10 分钟，不写“所有人离开后就没了”。删号时这个人的话从内存删掉 |
+| 消息发出前自动检查，被拦的不保存；限流只在内存 | SEN-C-521（`adfff6748`）、SEN-C-535（`cd799c414`）：`chat_filter.ts` 的 `CHAT_FILTER_DEFAULTS`（`contacts: true`、`digit_run: 7`，即连续 7 位以上数字），词表、链接、邮箱都拦；被拦的消息不写库，代码里没有记录原文或原因的日志；限流计数和 30 秒内的上一句（查重复）只在内存（`chat_safety.ts`）。正式服不写 `CHAT_BLOCK_CONTACTS`，即开 |
+| 禁言：被禁言、到什么时候、原因；结束后 365 天删；自动禁言 | SEN-C-521：`parcel_chat_mutes`（`muted_until`、`reason`、`created_at`、`created_by`）；结束超过 `PARCEL_REPORT_RETENTION_DAYS`（默认 365）天的行由 `index.ts` 的 “chat mute purge” 删掉，不是结束就删——正文按代码改成“结束后 365 天”。自动禁言 `{reporters: 3, window_ms: 1 天, duration_ms: 1 天, reasons: ['harassment','offensive_message']}`，不缩短已有的更长禁言；人数 `CHAT_AUTO_MUTE_REPORTERS`（默认 3，0 为关）。**正式服 `.env` 现在是 `CHAT_AUTO_MUTE_REPORTERS=0`（SEN-C-651 第 2.5、2.6 节），聊天上线部署时要删掉这一行，否则正文这句不成立** |
+| 举报带原文：最多 5 条，只有举报人和被举报人写的 | SEN-C-521、SEN-C-523：`parcel_reports.context`；私聊取举报人选的这一会话里的消息，没选就取两边最近 5 条（`social.ts`）；房间取举报人选的两人的话，没选就取被举报人最近的，最多 5 条（`RecentChat.pick`）；不附第三人的话。随举报 365 天删除，随删号级联删除 |
+| 首次打开问出生年，未满 14 岁不能聊天，只存是否达到 | SEN-C-531（`82ef7ce4b`）、SEN-C-530（`f201e6dd3`，默认打开）：`modules/dynamic_farm/age_gate.gd`，`DEFAULT_ON := true`，`project.godot`、`export_presets.cfg`、`tools/android/dynamic_farm_export.py` 都没有改它，正式包是开的；答案只存手机 `user://dynamic_farm_age.json` 的 `age_ok`；这台手机没答过就问（新装、或从没问过的旧版更新上来），答过不再问。按“今年 − 出生年 ≥ 14”算（照 P0 `p0_age_card.gd`）。拦私聊、房间聊天、语音的是客户端（`chat_allowed()`、`voice_allowed()`）；服务端只对语音查年龄 |
+| 服务端随账号记是否达到聊天年龄，换手机不用再答；删号时删 | SEN-C-541（`8dc3cc149`）、SEN-C-542（`bd7682cba`）：接口 `POST /v1/parcels/voice/age {ok}`，表 `parcel_age_answers`（`age_ok`、`answered_at`，随账号级联删除），“没过”之后不能改成“过”；`DF_VOICE_AGE_GATE` 默认开，发证、邀请、接受都要求 `age_ok = true`。客户端在语音状态接口成功后上传手机上的答案（`parcel_voice_team.gd`），所以语音关着时服务端不存。**和正文不一致**：客户端年龄页只看手机上的记录，不读服务端的答案，换手机仍会再问一次。“换手机不用再答”是所有者 SEN-Q-871 第 6 点批的推荐，所以列为代码问题（`docs/plans/C-717.md`），正文暂不改 |
+| 语音队：最多 8 人，只有队长能邀请，只能邀请队长的好友；队伍只在内存 | SEN-C-541：`voice_team.ts` 的 `team_max: 8`（`DF_VOICE_TEAM_MAX` 只能调低，2～8）；`invite` 要求对方是邀请人自己的好友，不是队长回 `NOT_LEADER`，没有队的人邀请就成为新队队长；`kick` 只有队长，`leave` 谁都可以；`accept` 不要求和其他队员是好友（SEN-Q-871 第 4 点推荐）。队伍只在服务端内存，不建表。队员变了就换语音房间（`server/src/realtime/voice.ts` 的 `rotate`） |
+| 进队麦克风关；开着麦克风才转给同队的人 | SEN-C-542、SEN-C-642（`8d3a6b6fe`）：`modules/net/voice_session.gd` 进队是只听、麦克风关；队员变动、断网自动重连时沿用自己原来的麦克风选择（测试 `test_automatic_room_rejoin_preserves_user_audio_choice_but_leave_resets_it`），离开再进才重置为关——正文写的是“进队时关”，不受影响。语音证只发给队里的人（`realtime/voice.ts`，不在队回 `VOICE_NO_PARTY`），只能发麦克风 |
+| 经我们自己在美国的语音服务器转发；不录音、不存声音 | SEN-C-556（`4b0161263`）、SEN-C-558（`aeae10a05`）：`server/deploy/voice/`：自建 LiveKit，阿里云美西（硅谷）专用机 US-voice，正式域名 `df-voice.prismoworks.com`；compose 只有 LiveKit 和 Caddy，没有 Egress（录制）服务；Caddy 不记访问日志；安卓插件只计数，不录、不存、不传 PCM。**没核到**：LiveKit 日志（`level: info`，Docker 按大小轮换 3×10 MB）记不记玩家 IP、留多久，仓库里没有依据，开语音前要在机器上确认（`docs/plans/C-717.md`） |
+| 离开 App 时语音断开、麦克风关 | SEN-C-542：退到后台 `voice_session.gd` 调 `leave()`（麦克风关），插件 `onMainPause`／`onMainStop` 断开；回来不自动重连，要点 Reconnect；队伍位置保留 3 分钟（`away_grace_ms`） |
+| 第一次开麦才要麦克风权限，不给也能听 | SEN-C-542：进队不要权限，第一次点开麦才 `request_permission`；拒绝后仍能听，再点出说明卡（`voice_team_ui.gd`）。安卓清单加 `RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`、`BLUETOOTH_CONNECT`（`tools/android/prepare_voice_plugin.py`），运行时只请求 `RECORD_AUDIO`；`dynamic_farm_export.py` 的读回要求三项都在 |
+| 禁语音：被禁、到什么时候、原因；结束后 365 天删；自动禁语音；还能听 | SEN-C-541、SEN-C-638（`2b94e56c1`）：`parcel_voice_bans`（`muted_until`、`reason`、`created_at`、`created_by`，随账号级联删除）；结束超过 `PARCEL_REPORT_RETENTION_DAYS`（默认 365）天才由 “voice ban purge” 删——正文按代码改成“结束后 365 天”。被禁时邀请、接受回 `VOICE_BANNED` 带 `until`，语音证只给收听（`canPublish: false`）；客户端 `Voice chat is off for you until %s.`（`parcel_voice_team.gd`）。自动禁语音 `auto_ban: {reporters: 3, window_ms: 1 天, duration_ms: 1 天, reasons: ['offensive_voice','harassment']}`，`DF_VOICE_AUTO_BAN_REPORTERS` 默认 3；`harassment` 同时计入文字自动禁言。“之后有人复核”没有代码，靠运维 `ops.sh voice list`／`unban` |
+| 语音举报：没有录音，只存是否同队、队伍、对方在队里待了多久 | SEN-C-541：只能举报当时和自己同队的人；`place` 存 `df-voice:<队伍编号>`、`layer` 存对方在队里待了多少秒、`target_name` 存当时的昵称，`context` 为空，不收客户端的文字或音频。随举报 365 天删除，随删号级联删除 |
+| 同队的人看到昵称、谁在说话，开麦时听到；被邀请的人加入前看到队里有谁 | SEN-C-541：队伍视图 `{handle, name}`，LiveKit 身份用单向句柄、显示名用昵称；邀请推送 `team_invite` 带 `members`（句柄和昵称）。SEN-C-542：说话亮环、麦克风状态（`voice_team_ui.gd`）。好友行不加“在语音里”的标记，所以正文不写好友能看到你在语音里 |
+| 屏蔽时同队：队长移出对方，不是队长就自己退出；对方不知道 | SEN-C-541 `voice_team.ts` 的 `blocked`：屏蔽方是队长就把对方移出（对方只看到队伍结束），不是就自己退出；邀请静默取消。屏蔽同时解除好友（SEN-C-522），对方在好友列表里看得出你不见了，和删好友一样（设计稿 SEN-C-515 图 5），正文“对方不会收到通知”指没有通知 |
+| 删号时离队、语音断开，删禁语音记录 | SEN-C-541、SEN-C-618（`32be00e69`）：删号先 `closeSessions` → 离队并收回语音证（删掉 LiveKit 房间），再 `forget`（`server/src/http/app.ts`）；`parcel_voice_bans`、`parcel_age_answers` 随账号级联删除 |
 
 ## 核对时发现的问题（不在本卡改）
 
@@ -486,9 +469,10 @@ Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下�
 - 好友和聊天（SEN-C-527）：同一人对同一对象 24 小时只能举报一次（SEN-C-330）。同一个人先在房间聊天、再在私聊里骚扰时，第二次举报存不下新的原文（C-514 审核建议 2，交给 SEN-C-521）。正文只写“最多 5 条”，不受影响。
 - 好友和聊天（SEN-C-527）：删好友后私聊对两人都隐藏、保留到 30 天，写在“How long we keep it”；“What other players see”只写了屏蔽后隐藏，删好友在对方看来和屏蔽一样（设计稿 SEN-C-515 图 5），不另写。
 - 好友和聊天（SEN-C-527）：Play 数据安全表单的改法在 `docs/legal/dynamic-farm-play-data-safety.md` 第 8 节；分级问卷（IARC）的现行回答仓库里没有记录，改答按 C-514 第 4.3 节，合并后另开待办，所有者本人确认后提交。
-- 语音（SEN-C-543）：正文按 C-534 方案、设计稿 SEN-C-540 第 2 版和 SEN-C-541、SEN-C-542、SEN-C-539 的卡面写，写的时候三张都还没合并。合并后按对照表的语音几行逐行核对，有出入就改本文件。
-- 语音（SEN-C-543）：谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写，写的时候 SEN-Q-871 还没结案。结案后按开头“随 SEN-Q-871 改的句子”核一遍；三条都按推荐就不用改。
-- 语音（SEN-C-543）：服务器所在地按 SEN-Q-854 写成美国（C-534#55）。C-534 方案第 4.1 节原写“语音服务器在香港”，已不适用。语音服务器的 IP 地址：LiveKit 连接时会看到玩家的 IP 地址（WebRTC 建连需要），正文没有写语音服务器记不记 IP。SEN-C-539 部署时要确认 LiveKit 日志不长期保存 IP 地址；做不到就在“Voice chat”补一句保存了什么、多久。
-- 语音（SEN-C-543）：使用条款 `docs/legal/dynamic-farm-terms.md` 本卡没改（卡面只列隐私政策、数据安全表单、分级和审核说明）。条款第 4 节“In chat, your nickname and anywhere else in the game”已包含语音里说的话；第 5 节只写了禁言，没写禁语音。要不要给条款补禁语音一条（实质改动，条款版本要从 1 加到 2，玩家下次聊天前要再同意一次），交 PM 另定。
+- 语音（SEN-C-543）：正文按 C-534 方案、设计稿 SEN-C-540 第 2 版和 SEN-C-541、SEN-C-542、SEN-C-539 的卡面写，写的时候三张都还没合并。SEN-C-717 已按对照表的语音几行逐行核对：禁语音记录保留期按代码改了正文，其余和代码一致；服务端记年龄“换手机不用再答”列为代码问题（见下面 SEN-C-717 几条）。
+- 语音（SEN-C-543）：谁能被邀请、自动禁语音、服务端记年龄按 SEN-Q-871 的推荐写。SEN-Q-871 已结案，所有者选“5 条都按推荐做”，三条都按推荐，不用改（SEN-C-717）。
+- 语音（SEN-C-543）：服务器所在地按 SEN-Q-854 写成美国（C-534#55）。C-534 方案第 4.1 节原写“语音服务器在香港”，已不适用。语音服务器的 IP 地址：LiveKit 连接时会看到玩家的 IP 地址（WebRTC 建连需要），正文没有写语音服务器记不记 IP。SEN-C-539 部署时要确认 LiveKit 日志不长期保存 IP 地址；做不到就在“Voice chat”补一句保存了什么、多久。SEN-C-717 核对时仓库里仍没有这项依据（语音机部署文件只写了日志级别 `info` 和按大小轮换），开语音前要在机器上确认。
+- 语音（SEN-C-543）：使用条款 `docs/legal/dynamic-farm-terms.md` 本卡没改（卡面只列隐私政策、数据安全表单、分级和审核说明）。条款第 4 节“In chat, your nickname and anywhere else in the game”已包含语音里说的话；第 5 节只写了禁言，没写禁语音。要不要给条款补禁语音一条（实质改动，条款版本要从 1 加到 2，玩家下次聊天前要再同意一次），交 PM 另定。后来 SEN-C-559 已补，条款第 2 版随语音生效。
 - 语音（SEN-C-543）：“Voice chat”写的是“你离开 App 时语音断开”，没写“3 分钟内回来仍在队里”。队伍位置只在内存里，属于玩法细节，不涉及收集数据，正文不写。
-- 语音（SEN-C-543）：网页删号页（`GET /v1/account/delete`，测试 `server/test/http/accounts.test.ts` 核对的那几句）列了删号时删什么。语音上线时，删号页要补上禁语音记录和年龄记录，由服务端卡 SEN-C-541 照本文件“Delete your account”改，本卡只改 docs/legal。
+- 语音（SEN-C-543）：网页删号页（`GET /v1/account/delete`，测试 `server/test/http/accounts.test.ts` 核对的那几句）列了删号时删什么。语音上线时，删号页要补上禁语音记录和年龄记录，由服务端卡 SEN-C-541 照本文件“Delete your account”改，本卡只改 docs/legal。SEN-C-717 核对：C-541 没有改删号页（`server/src/accounts/delete_page.ts`，最后一次改是 SEN-C-406），好友、申请、私聊、禁言、禁语音、年龄记录、同意条款记录都没列；服务端实际都删了。列为代码问题，见 `docs/plans/C-717.md`。
+- 好友和聊天、语音（SEN-C-717）：在 integration/dynamicfarm `e27ee4da4` 上逐句对照已合并的代码。按代码改了四处正文（中英同改）：被拒后 7 天“不能再申请”改成“再发的申请对方看不到”，并补记每天申请数；房间聊天“所有人离开就没了”改成“服务器重启后就没了”；禁言、禁语音记录“保留到结束”改成“结束后 365 天”。列为代码问题、正文暂不改的：换手机仍会再问年龄（和 SEN-Q-871 第 6 点不一致）、网页删号页没列社交和语音的记录、语音机日志是否存 IP 没核到。详见 `docs/plans/C-717.md`。
