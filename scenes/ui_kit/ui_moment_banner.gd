@@ -95,7 +95,7 @@ func _init() -> void:
 	_check = UiKit.icon(CHECK_GLYPH, _DISC_ICON)
 	_check.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_check.self_modulate = UiTokens.COLOR_PRIMARY
+	_check.self_modulate = UiPalette.primary()
 	_disc.add_child(_check)
 	var holder := Control.new()   # the art overflows the disc's 48 by a pixel left and 4 right / below; the title stays put
 	holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -158,7 +158,7 @@ func set_rewards(v: Array) -> void:
 func _refresh() -> void:
 	if _accent == null: return
 	var up := kind == Kind.LEVEL_UP
-	_accent.color = UiTokens.COLOR_QUALITY_GOLD if up else UiTokens.COLOR_PRIMARY
+	_accent.color = UiTokens.COLOR_QUALITY_GOLD if up else UiPalette.primary()
 	var art := icon != null
 	if art: _disc.add_theme_stylebox_override(&"panel", StyleBoxEmpty.new())
 	else: _disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_QUALITY_GOLD if up else UiTokens.COLOR_PRIMARY_TINT, _DISC * 0.5))

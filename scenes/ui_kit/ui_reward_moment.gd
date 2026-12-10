@@ -196,7 +196,7 @@ func _build_item() -> Control:
 func _build_strip() -> Control:
 	_strip = PanelContainer.new()
 	_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_strip.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, _STRIP_RADIUS, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_DEFAULT)
+	_strip.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, _STRIP_RADIUS, UiPalette.primary(), UiTokens.STROKE_DEFAULT)
 		.with_margins(_STRIP_PAD.x, _STRIP_PAD.y, _STRIP_PAD.z, _STRIP_PAD.w))
 	var h := HBoxContainer.new()
 	h.mouse_filter = Control.MOUSE_FILTER_IGNORE

@@ -144,7 +144,7 @@ class _PaperSwitch extends Control:
 	var on := false
 	func _draw() -> void:
 		var r := size.y * 0.5
-		var track := UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY if on else UiTokens.COLOR_ACTION_DISABLED, r)
+		var track := UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_ACTION_DISABLED, r)
 		draw_style_box(track, Rect2(Vector2.ZERO, size))
 		var knob := r - UiSettingRow._KNOB_INSET
 		var cx := size.x - r if on else r

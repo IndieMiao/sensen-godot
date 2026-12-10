@@ -60,7 +60,7 @@ class Face extends Control:
 			var d := 12.0
 			var at := Vector2(side - d * 0.5, side - d * 0.5)
 			draw_circle(at, d * 0.5 + 2.0, Color.WHITE, true, -1.0, true)
-			draw_circle(at, d * 0.5, UiTokens.COLOR_PRIMARY if online else OFFLINE, true, -1.0, true)
+			draw_circle(at, d * 0.5, UiPalette.primary() if online else OFFLINE, true, -1.0, true)
 
 class FriendIcon extends Button:
 	const DISC := 36.0
@@ -100,9 +100,9 @@ class FriendIcon extends Button:
 		var ink := Color.WHITE
 		match state:
 			"none":
-				draw_circle(c, r, UiTokens.COLOR_PRIMARY, true, -1.0, true)
+				draw_circle(c, r, UiPalette.primary(), true, -1.0, true)
 			"incoming":
-				draw_circle(c, r, UiTokens.COLOR_PRIMARY, true, -1.0, true)
+				draw_circle(c, r, UiPalette.primary(), true, -1.0, true)
 				glyph = CHECK
 			"outgoing":
 				draw_circle(c, r, UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)

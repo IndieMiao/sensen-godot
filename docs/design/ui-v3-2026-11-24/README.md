@@ -78,6 +78,8 @@
 | `color/action/primary` | `#94C242` | 主操作（CTA 条、主按钮、选中环） | COLOR_PRIMARY 3E7D43 | GREEN 5d8f2e / LIME_EDGE a6dc6c | ACCENT 239f9f | NPC 卡按钮条 #94C242 |
 | `color/action/primaryPressed` | `#7DAA32` | 主操作按下 | COLOR_PRIMARY_PRESSED 2E6136 | — | ACCENT_DEEP 167e88 | —（主色 -12% 亮度） |
 | `color/action/primaryTint` | `#EAF4D8` | 主色浅底（选中行、提示） | COLOR_PRIMARY_TINT ECF4E7 | MINT f1f6e6 | SURFACE_TINT e4eaff | — |
+| `color/action/primaryDynamicFarm` | `#6E9A2A` | 动态农场包的主色（方案 C，见第 8 节复议）：主按钮、NPC 卡操作条、单选框、勾选框、开关、在线点、聚焦边、光标等用主色的部件 | — | — | — | —（SEN-C-674 第 3 版预览方案 C） |
+| `color/action/primaryPressedDynamicFarm` | `#5E8622` | 动态农场包的主色按下 | — | — | — | —（同上） |
 | `color/action/disabled` | `#D6D5CE` | 不可用按钮底 | COLOR_DISABLED D6D5CE | — | — | —（沿用 v2） |
 | `color/action/disabledInk` | `#8A918C` | 不可用按钮文字 | COLOR_DISABLED_INK 8A918C | — | — | —（沿用 v2） |
 | `color/action/danger` | `#D9604A` | 危险操作（丢弃、删除） | COLOR_DANGER 9C3F2E | CORAL d8787a | DANGER d8787a | — |
@@ -134,6 +136,7 @@
 
 **对比度**（WCAG 2.1，计算值）：`text/primary` 在 `surface/paper` 上 12.7:1，`text/secondary` 5.9:1，`text/muted` 4.5:1；`surface/tag` 上白字 4.8:1；白字在 `glass/fill` 上叠最亮白底 4.8:1、常见草地/土路 5.5～7.5:1；手机 `phone/text` 14.0:1、`phone/textMuted` 5.0:1。
 **例外**：白字在 `action/primary` 上 2.1:1、在 `hud/energyFill` 上 1.8:1。为保留概念稿的观感不改底色，文字一律 ExtraBold 并加 1.5 深色描边（`#3F5A12` @0.5），所有者已在 Q-121 确认（见第 8 节）。
+**动态农场包（复议，2026-12-10）**：所有者 SEN-Q-1076 原话“改为方案C”，动态农场包的主色改为 `action/primaryDynamicFarm` `#6E9A2A`（按下 `action/primaryPressedDynamicFarm` `#5E8622`），主色上的字和图标保持白色、去掉上面的描边；白字对比度常态 3.32:1、按下 4.28:1（没到 4.5:1，所有者在 Q-1076 选项里看过这个数值后选的）。体力胶囊（奶油底深灰字）和农场陶土色动作键不变；P0 包仍是 `action/primary` `#94C242` 加描边。实现：`UiPalette`（SEN-C-687），动态农场地图进场时换上、离开时换回。
 
 ### 2.2 字阶（图 9）
 
@@ -436,6 +439,8 @@ Toast（v2 R1，SGODOT-202）、EmptyState（SGODOT-206）、Radial 菜单、摇
 | 4 | 中文粗体字体 | 先用加粗变体；建议补 Noto Sans SC Bold |
 
 结论：所有者 2026-11-24 在 Q-121 选“按方案定稿”，以上 4 项全部按本规范的做法执行。
+
+**复议（2026-12-10，SEN-Q-1076）**：第 1 项在动态农场包改为方案 C。所有者在 SEN-Q-1076 答“改为方案C”：主色加深到 `#6E9A2A`（按下 `#5E8622`），保留白字、不加描边，即上表第 1 项括号里“如需更稳妥”的做法；用主色的部件（单选框、勾选框、开关、在线点、聚焦边、光标等）一起变深。白字对比度 3.32:1、按下 4.28:1。体力胶囊、农场陶土色动作键不变；P0 包仍按 Q-121 的做法（`#94C242` 白字加描边）。方案定义和效果见 SEN-C-674 第 3 版预览（attachment-7880、attachment-7881），数值来自 SEN-C-533 评估稿 D-1398、设计总监 V-1841；实现卡 SEN-C-687。
 
 ## 附录 A：取样方法与误差
 

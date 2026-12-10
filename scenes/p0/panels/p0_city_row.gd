@@ -91,7 +91,7 @@ func _init(row_: Dictionary = {}, pick_note: Variant = null, can_pick: Variant =
 		check = UiKit.icon(GameUi.icon("circle-check"), _PICK_CHECK)
 		check.name = "Check"
 		check.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		check.modulate = UiTokens.COLOR_PRIMARY
+		check.modulate = UiPalette.primary()
 		check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		check.visible = false
 		line.add_child(check)
@@ -113,7 +113,7 @@ func set_picked(v: bool) -> void:
 	if picked:
 		var g := StyleBoxFlat.new()
 		g.bg_color = UiTokens.COLOR_PRIMARY_TINT
-		g.border_color = UiTokens.COLOR_PRIMARY
+		g.border_color = UiPalette.primary()
 		g.set_border_width_all(_PICK_EDGE)
 		g.set_corner_radius_all(_PICK_RADIUS)
 		ground = g

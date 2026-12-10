@@ -367,7 +367,7 @@ static func return_main_link(action: Callable) -> UiDismissButton:
 	button.add_theme_font_override(&"font", UiKit.font(&"bold"))
 	button.add_theme_font_size_override(&"font_size", UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_CAPTION_B12))
 	for state in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color", &"font_hover_pressed_color"]:
-		button.add_theme_color_override(state, UiTokens.COLOR_PRIMARY)
+		button.add_theme_color_override(state, UiPalette.primary())
 	for state in [&"normal", &"hover", &"pressed", &"focus", &"disabled", &"hover_pressed"]:
 		button.add_theme_stylebox_override(state, StyleBoxEmpty.new())
 	button.pressed.connect(action)

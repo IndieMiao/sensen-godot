@@ -228,7 +228,7 @@ func _row(r: Dictionary, index: int) -> HBoxContainer:
 		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tick.custom_minimum_size = Vector2(_DONE_CHECK, _DONE_CHECK)
 		tick.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		tick.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, _DONE_CHECK * 0.5))
+		tick.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), _DONE_CHECK * 0.5))
 		var glyph := UiKit.icon(CHECK_GLYPH, _DONE_CHECK * 0.5)
 		glyph.position = Vector2(_DONE_CHECK, _DONE_CHECK) * 0.25
 		glyph.size = Vector2(_DONE_CHECK, _DONE_CHECK) * 0.5

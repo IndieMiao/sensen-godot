@@ -55,14 +55,15 @@ static func glass_pill(text: String, icon: Texture2D = null) -> Button:
 	UiMotion.press_feedback(b)
 	return b
 
-## The primary pill ("Sign in" on the account chip): `action/primary`, white ExtraBold with the §2.1 outline.
+## The primary pill ("Sign in" on the account chip): the primary (UiPalette), white ExtraBold; the §2.1 outline only in
+## P0's palette (the dynamic farm's scheme C has none, SEN-C-687 / SEN-Q-1076).
 static func primary_pill(b: Button) -> void:
-	var normal := _pill_box(UiTokens.COLOR_ACTION_PRIMARY)
-	var pressed := _pill_box(UiTokens.COLOR_ACTION_PRIMARY_PRESSED)
+	var normal := _pill_box(UiPalette.primary())
+	var pressed := _pill_box(UiPalette.primary_pressed())
 	for state in [&"normal", &"hover", &"focus", &"disabled"]: b.add_theme_stylebox_override(state, normal)
 	for state in [&"pressed", &"hover_pressed"]: b.add_theme_stylebox_override(state, pressed)
 	b.add_theme_color_override(&"font_outline_color", UiTokens.COLOR_ON_ACTION_OUTLINE)
-	b.add_theme_constant_override(&"outline_size", 2)
+	b.add_theme_constant_override(&"outline_size", UiPalette.on_primary_outline_size(2))
 
 ## Back to the glass look after primary_pill (signed in again).
 static func glass_look(b: Button) -> void:

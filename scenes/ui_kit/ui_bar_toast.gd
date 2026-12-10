@@ -36,7 +36,7 @@ static func colour(k: Kind) -> Color:
 	match k:
 		Kind.ERROR: return UiTokens.COLOR_ACTION_DANGER
 		Kind.WARNING: return UiTokens.COLOR_BADGE_NOTIFY
-	return UiTokens.COLOR_ACTION_PRIMARY
+	return UiPalette.primary()
 
 func _init(text_ := "", kind_: Kind = Kind.SUCCESS) -> void:
 	text = text_

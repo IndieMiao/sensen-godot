@@ -170,7 +170,7 @@ func _restyle() -> void:
 	var box := UiStyleBox.make(fill, UiTokens.RADIUS_PILL).with_margins(UiTokens.SPACE_S5 - UiTokens.SPACE_S1, 0,
 		UiTokens.SPACE_S5 - UiTokens.SPACE_S1, 0)
 	if look == Look.PHONE and state == State.CURRENT:
-		box.border_color = UiKit.alpha(UiTokens.COLOR_ACTION_PRIMARY, _PILL_RING_ALPHA)
+		box.border_color = UiKit.alpha(UiPalette.primary(), _PILL_RING_ALPHA)
 		box.border_width = _PILL_RING
 	_pill.add_theme_stylebox_override(&"panel", box)
 	_tint(_muted_colour() if state == State.DONE else _on_colour())
@@ -192,7 +192,7 @@ class _Check extends Control:
 		var fill := UiTokens.COLOR_PHONE_ROW if row.look == UiTaskRow.Look.PHONE else UiTokens.COLOR_GLASS_FILL_STRONG
 		draw_circle(c, r, fill, true, -1.0, true)
 		if row.state == UiTaskRow.State.CURRENT and row.look == UiTaskRow.Look.PHONE:
-			draw_circle(c, r - UiTaskRow._RING * 0.5, UiTokens.COLOR_ACTION_PRIMARY, false, UiTaskRow._RING, true)
+			draw_circle(c, r - UiTaskRow._RING * 0.5, UiPalette.primary(), false, UiTaskRow._RING, true)
 		if row.state == UiTaskRow.State.DONE:
 			var s := r / (UiTaskRow._CHECK * 0.5)
 			var tick := PackedVector2Array([c + Vector2(-4.5, 0.5) * s, c + Vector2(-1.5, 3.5) * s, c + Vector2(4.5, -3.5) * s])

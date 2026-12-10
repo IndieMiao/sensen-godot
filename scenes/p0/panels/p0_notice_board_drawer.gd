@@ -124,7 +124,7 @@ func _row(r: Dictionary) -> Button:
 	disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	disc.custom_minimum_size = Vector2(_ICON, _ICON)
 	disc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, _ICON * 0.5, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_DEFAULT))
+	disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, _ICON * 0.5, UiPalette.primary(), UiTokens.STROKE_DEFAULT))
 	var glyph := UiKit.icon(P0Logic.icon(str(r.icon)), _ICON_GLYPH)
 	glyph.position = Vector2.ONE * (_ICON - _ICON_GLYPH) * 0.5
 	disc.add_child(glyph)
@@ -180,7 +180,7 @@ func _online(n: int) -> PanelContainer:
 	pill.name = "Online"
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	pill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, 8.0).with_margins(4.0, 1.0, 4.0, 1.0))
+	pill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), 8.0).with_margins(4.0, 1.0, 4.0, 1.0))
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override(&"separation", 2)

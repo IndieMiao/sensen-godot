@@ -80,7 +80,7 @@ func _paint() -> void:
 	var base := get_theme_stylebox(&"normal") as StyleBoxFlat
 	for s in STATES:
 		var sb := (base.duplicate() if base != null else StyleBoxFlat.new()) as StyleBoxFlat
-		sb.bg_color = UiTokens.COLOR_PRIMARY.darkened(0.12) if s in ["pressed", "hover_pressed"] else UiTokens.COLOR_PRIMARY
+		sb.bg_color = UiPalette.primary().darkened(0.12) if s in ["pressed", "hover_pressed"] else UiPalette.primary()
 		add_theme_stylebox_override(s, sb)
 		add_theme_color_override(font_of.call(s), UiTokens.COLOR_SURFACE)
 		add_theme_color_override("icon_%s_color" % s, UiTokens.COLOR_SURFACE)
@@ -190,7 +190,7 @@ class _Ring extends Control:
 		var key := get_parent() as Control
 		var base := key.get_theme_stylebox(&"normal") as StyleBoxFlat if key else null
 		var radius := float(base.corner_radius_top_left) if base else 16.0
-		for band in [[UiTokens.COLOR_SURFACE, RING_WIDTH, 0.0], [UiTokens.COLOR_PRIMARY, RING_EDGE, RING_EDGE]]:
+		for band in [[UiTokens.COLOR_SURFACE, RING_WIDTH, 0.0], [UiPalette.primary(), RING_EDGE, RING_EDGE]]:
 			var sb := StyleBoxFlat.new()
 			sb.draw_center = false
 			sb.set_border_width_all(int(band[1]))

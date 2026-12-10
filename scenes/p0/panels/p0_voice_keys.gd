@@ -48,7 +48,7 @@ func _init() -> void:
 func set_mic(on: bool) -> void:
 	mic_on = on
 	mic.icon = MIC if on else MIC_OFF
-	var box := UiStyleBox.make(UiTokens.COLOR_PRIMARY if on else UiTokens.COLOR_SURFACE, SIDE * 0.5,
+	var box := UiStyleBox.make(UiPalette.primary() if on else UiTokens.COLOR_SURFACE, SIDE * 0.5,
 		Color.TRANSPARENT if on else UiTokens.COLOR_BORDER, 0.0 if on else 1.0)
 	for s in [&"normal", &"hover", &"pressed", &"focus", &"hover_pressed"]: mic.add_theme_stylebox_override(s, box)
 	var tint := Color.WHITE if on else UiTokens.COLOR_SECONDARY
