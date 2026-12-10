@@ -167,8 +167,9 @@ class Menu extends PanelContainer:
 	const RADIUS := 12.0
 	const MIN_W := 140.0
 	const DANGER := ["block", "remove"]
-	## rows: [{id, text}]; ids in DANGER draw in `action/danger`.
-	func _init(rows: Array = []) -> void:
+	## rows: [{id, text, icon?}]; ids in DANGER draw in `action/danger`. SEN-C-542 (D-1453 1D): `head`, a 40 high name
+	## row (12 Bold, `text/muted`) over them; a row's `icon` (a Texture2D) 18 before its text, in the text's colour.
+	func _init(rows: Array = [], head := "") -> void:
 		name = "Menu"
 		mouse_filter = Control.MOUSE_FILTER_STOP
 		custom_minimum_size.x = MIN_W
@@ -180,7 +181,27 @@ class Menu extends PanelContainer:
 		var col := VBoxContainer.new()
 		col.name = "Rows"
 		col.add_theme_constant_override(&"separation", 0)
-		add_child(col)
+		if head == "": add_child(col)
+		else:
+			var body := VBoxContainer.new()
+			body.name = "Body"
+			body.add_theme_constant_override(&"separation", 0)
+			add_child(body)
+			var h := UiKit.label(head, UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_MUTED)
+			h.name = "Head"
+			h.custom_minimum_size.y = 40.0
+			h.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			h.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+			var m := MarginContainer.new()
+			m.add_theme_constant_override(&"margin_left", UiTokens.SPACE_PAGE)
+			m.add_theme_constant_override(&"margin_right", UiTokens.SPACE_PAGE)
+			m.add_child(h)
+			body.add_child(m)
+			var line := ColorRect.new()
+			line.color = UiTokens.COLOR_BORDER
+			line.custom_minimum_size.y = 1.0
+			body.add_child(line)
+			body.add_child(col)
 		for r in rows:
 			var b := Button.new()
 			b.name = str(r.id).capitalize().replace(" ", "")
@@ -188,22 +209,32 @@ class Menu extends PanelContainer:
 			b.focus_mode = Control.FOCUS_NONE
 			b.custom_minimum_size.y = ROW_H
 			for st in [&"normal", &"focus"]: b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
-			var l := UiKit.label(str(r.text), UiTokens.STYLE_BODY_XB14, UiTokens.COLOR_DANGER if DANGER.has(str(r.id)) else UiTokens.COLOR_TEXT)
+			var ink := UiTokens.COLOR_DANGER if DANGER.has(str(r.id)) else UiTokens.COLOR_TEXT
+			var l := UiKit.label(str(r.text), UiTokens.STYLE_BODY_XB14, ink)
 			l.name = "Text"
 			l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			l.offset_left = UiTokens.SPACE_PAGE
+			var lead := 0.0
+			if r.get("icon") is Texture2D:
+				var icon := UiKit.icon(r.icon, 18.0)
+				icon.name = "Icon"
+				icon.modulate = ink
+				icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				icon.position = Vector2(UiTokens.SPACE_PAGE, (ROW_H - 18.0) * 0.5)
+				b.add_child(icon)
+				lead = 18.0 + 10.0
+			l.offset_left = UiTokens.SPACE_PAGE + lead
 			l.offset_right = -UiTokens.SPACE_PAGE
 			b.add_child(l)
-			b.custom_minimum_size.x = l.get_combined_minimum_size().x + UiTokens.SPACE_PAGE * 2
+			b.custom_minimum_size.x = l.get_combined_minimum_size().x + UiTokens.SPACE_PAGE * 2 + lead
 			var id := str(r.id)
 			b.pressed.connect(func(): picked.emit(id))
 			col.add_child(b)
 	func texts() -> Array:
-		return get_node("Rows").get_children().map(func(b): return (b.get_node("Text") as Label).text)
+		return find_child("Rows", true, false).get_children().map(func(b): return (b.get_node("Text") as Label).text)
 	func press(id: String) -> void:
-		for b in get_node("Rows").get_children():
+		for b in find_child("Rows", true, false).get_children():
 			if b.name == id.capitalize().replace(" ", ""): (b as Button).pressed.emit()
 
 class Count extends PanelContainer:

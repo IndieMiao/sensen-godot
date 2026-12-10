@@ -41,6 +41,9 @@ const Town := preload("res://scenes/dynamic_farm/parcel_town.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
 const Entry := preload("res://scenes/dynamic_farm/town_entry.gd")
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
+## SEN-C-542: the voice team's pill and mic key on the scene's own layer (SEN-Q-871 V2).
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
 const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
@@ -89,6 +92,7 @@ var _pad: Control
 var _markers_root: Control
 var _town_root: Control
 var _top: HBoxContainer
+var _voice_row: Control   # SEN-C-542
 var _tags := {}       # anchor name → UiNpcNameTag
 var _icons := {}      # anchor name → UiWorldIconButton
 var _bars := {}       # anchor name → UiWorldNameBar
@@ -186,7 +190,7 @@ func _attach_safety(o: P0Online) -> void:
 	var s: Control = RoomSafety.new()
 	_hud_root.add_child(s)   # over the touchpad, the prompts and the top bar
 	s.safe_bottom = _safe_bottom()
-	s.place_toast(safety_toast_top(), [_top])   # C-410: D-819 figure 2's pill under the top bar
+	s.place_toast(safety_toast_top(), [_top] + ([_voice_row.call("toast_below")] if _voice_row != null else []))   # C-410; SEN-C-542 (3C)
 	s.tags = _player_tags   # C-565: the name card's tail over the name tag
 	s.setup(o, SafetyApi.new(online_client), ROOM_PLACE)
 	safety = s
@@ -324,6 +328,7 @@ func keys_reach_room() -> bool:
 ## Android Back: an open greeting or counter closes a layer first (as on the map); otherwise farm-dev's rule, the
 ## player walks out through the door.
 func is_back_navigation_locked() -> bool:
+	if _voice_row != null and bool(_voice_row.call("back")): return true   # SEN-C-542: its Friends page or card first
 	if phone_key != null and phone_key.close_phone(): return true   # SEN-C-598: the phone first, as on the farm
 	if safety != null and safety.has_method("back") and bool(safety.call("back")): return true   # SEN-C-330's layers
 	if emotes != null and emotes.ring_open:   # C-394: the emote ring folds first
@@ -395,10 +400,15 @@ func _build_hud() -> void:
 		root.add_child(coins)
 		coins.hang_under(_top)
 		_read_coins()
+	# SEN-C-542 (SEN-Q-871 V2, LOCK-06 kept): in a team, the team pill and mic key under the top bar at the right (under
+	# SEN-C-623's coins capsule while it shows), on the scene's layer; the pill opens the Friends page over the room.
+	_voice_row = VoiceUi.SceneRow.new(VoiceTeam.service(), _top, [coins])
+	_voice_row.connect(&"team_pressed", func(): _voice_row.call("open_team"))
+	root.add_child(_voice_row)
 	if with_phone:
 		phone_key = PhoneKey.new()
 		root.add_child(phone_key)
-		phone_key.place_tip(safety_toast_top(), [_top, coins])   # SEN-C-661: under the coins capsule too (null where none)
+		phone_key.place_tip(safety_toast_top(), [_top, coins, _voice_row.call("toast_below")])   # SEN-C-661 coins (null where none); SEN-C-542 (3C) team row
 		phone_key.show_arg(phone_arg)
 	_town_root = Control.new()
 	_town_root.name = "Keepers"

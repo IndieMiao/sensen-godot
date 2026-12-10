@@ -1,10 +1,13 @@
 package com.sensen.voice
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import io.livekit.android.ConnectOptions
 import io.livekit.android.LiveKit
 import io.livekit.android.events.RoomEvent
@@ -66,7 +69,21 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
     override fun getPluginSignals() = setOf(SignalInfo("voice_event", String::class.java))
     @UsedByGodot fun capabilities(): String = JSONObject().put("protocol", 1).put("supported", true).put("platform", "android")
         .put("per_participant", true)   // set_participant_volume / _subscribed (P0 Mute and Block, 2026-11-02)
-        .put("publish_permissions", true).toString()   // set_publish_allowed (SGODOT-384)
+        .put("publish_permissions", true)   // set_publish_allowed (SGODOT-384)
+        // SEN-C-542: microphone_allowed / open_app_settings (the dynamic farm's team voice joins listening, the system
+        // asks for the microphone only at the first Mic on); listening off unsubscribes, no audio is fetched
+        .put("listen_only", true).toString()
+    /** SEN-C-542: whether the microphone may be used now (no system dialog). */
+    @UsedByGodot fun microphone_allowed(): Boolean =
+        activity?.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    /** SEN-C-542 (D-1453 5D `Open Settings`): this app's page in the system settings, to allow the microphone there. */
+    @UsedByGodot fun open_app_settings() = runOnUiThread {
+        val activity = activity ?: return@runOnUiThread
+        try {
+            activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) { }
+    }
     @UsedByGodot fun diagnostics(): String = JSONObject().put("decoded_frames", decodedFrames.get()).put("audio_energy", decodedEnergy.get()).toString()
     private fun emit(kind: String, id: String = session, body: JSONObject = JSONObject()) {
         body.put("event", kind).put("session", id)
@@ -128,11 +145,11 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
                     is RoomEvent.TrackPublished -> {
                         // our own microphone out: say so (383 6372bffe); someone's new track taken unless blocked (P0 Block)
                         if (event.participant is LocalParticipant) snapshot("microphone")
-                        else (event.publication as? RemoteTrackPublication)?.setSubscribed(event.participant.identity?.value !in blocked)
+                        else (event.publication as? RemoteTrackPublication)?.setSubscribed(takes(event.participant.identity?.value))
                     }
                     is RoomEvent.TrackSubscribed -> {
                         val who = event.participant.identity?.value
-                        if (who != null && who in blocked) {
+                        if (!takes(who)) {
                             (event.publication as? RemoteTrackPublication)?.setSubscribed(false)
                             return@collect
                         }
@@ -192,9 +209,11 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
             }
         }
     }
+    /** Listening off: no one's audio is taken (unsubscribed, nothing downloaded — SEN-C-542); on: everyone not blocked again. */
     @UsedByGodot fun set_listening(id: String, enabled: Boolean) = runOnUiThread {
         if (id != session) return@runOnUiThread
         listening = enabled
+        takeAllowed()
         applyVolumes()
         snapshot("listening")
     }
@@ -210,7 +229,7 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
         if (id != session || identity.isEmpty()) return@runOnUiThread
         if (subscribed) blocked.remove(identity) else blocked.add(identity)
         room?.remoteParticipants?.values?.filter { it.identity?.value == identity }?.forEach { participant ->
-            participant.trackPublications.values.forEach { (it as? RemoteTrackPublication)?.setSubscribed(subscribed) }
+            participant.trackPublications.values.forEach { (it as? RemoteTrackPublication)?.setSubscribed(takes(identity)) }
         }
         snapshot("participants")
     }
@@ -225,10 +244,12 @@ class GodotVoicePlugin(godot: Godot) : GodotPlugin(godot) {
     private fun takeAllowed(only: Participant? = null) {
         val people = if (only != null) listOf(only) else room?.remoteParticipants?.values ?: return
         people.forEach { participant ->
-            val allow = participant.identity?.value !in blocked
+            val allow = takes(participant.identity?.value)
             participant.trackPublications.values.forEach { (it as? RemoteTrackPublication)?.setSubscribed(allow) }
         }
     }
+    /** Whether this phone takes one person's audio: listening, and not blocked. */
+    private fun takes(identity: String?): Boolean = listening && identity !in blocked
     /** Nobody denied: everyone may subscribe. Otherwise only the room's others not denied, each by identity. */
     private fun applyPermissions() {
         val current = room ?: return

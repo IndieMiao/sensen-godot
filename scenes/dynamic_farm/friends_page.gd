@@ -18,12 +18,23 @@ extends Control
 ## toast while it is on top. ‹, Back and leaving close it (`closed`), dropping any chat over it.
 ## C-561 (V-1943; D-1388 5C and README §2 “Toast”): the toast is the dark pill at the page's foot, its bottom edge TOAST_FOOT
 ## over the safe bottom, so it never covers the `Friends` / `Requests` switch or takes its taps.
+## SEN-C-542 (SEN-C-540 D-1453 figures 1, 2 and 5; the owner's SEN-Q-871 V1, LOCK-30): the voice team (ParcelVoiceTeam).
+## - In a team: the team zone (voice_team_ui.gd TeamZone) under the header, the switch and the list 158 lower; a tap on
+##   a teammate's face opens their menu — `Mute` / `Unmute` (this phone), `Remove from team` (the leader), `Block`,
+##   `Report` (1D) — Block asks first (5G, the team's line added), Report opens the drawer with `Offensive voice chat`
+##   and nothing chosen (5E / 5F).
+## - An online friend's row ends with the invite icon (1A, 2A, 2D) while the player may invite (not in a team, or its
+##   leader); the right margin there 12.
+## - An invitation's card shows under the header here (2F, y 88); a refused microphone's explanation over the page (5D).
 
 signal closed
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const ChatPage := preload("res://scenes/dynamic_farm/chat_page.gd")
 const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
+const VoiceUi := preload("res://scenes/dynamic_farm/voice_team_ui.gd")
+const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
+const P0Names := preload("res://modules/p0/p0_names.gd")
 
 const TITLE := "Friends"
 const TABS := ["Friends", "Requests"]
@@ -54,11 +65,21 @@ var _pressed := {}     # handle → the key pressed ("accept", "decline", "cance
 ## C-525: the chat open over this page (chat_page.gd), and a chat being opened (the terms asked first).
 var chat: Control
 var _opening := false
+## SEN-C-542: the voice team (ParcelVoiceTeam; tests hand in theirs), its zone, the member menu, the drawers' stack.
+var team: Node
+var zone: Control
+var stack: ModalStack
+var _menu: Control
+var _tabs_top := 0.0
+var _zone_on := false
+var _busy := false
+var _card: Control
 ## SEN-C-582: the device clock (unix ms) the rows' times are told by; tests set their own.
 var now_ms := func() -> int: return int(Time.get_unix_time_from_system() * 1000.0)
 
-func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ := 0) -> void:
+func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ := 0, team_: Node = null) -> void:
 	friends = friends_
+	team = team_
 	safe_top = safe_top_
 	safe_bottom = safe_bottom_
 	tab = tab_
@@ -80,6 +101,7 @@ func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ :=
 	header.back_pressed.connect(back)
 	add_child(header)
 	var tabs_top := P0SettingsPage.header_bottom(safe_top) + _TAB_GAP
+	_tabs_top = tabs_top
 	tabs = _Tabs.new(TABS)
 	tabs.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	tabs.offset_left = UiTokens.SPACE_PAGE
@@ -103,9 +125,29 @@ func _init(friends_: Node = null, safe_top_ := 0.0, safe_bottom_ := 0.0, tab_ :=
 	toast = ToastLayer.new()
 	add_child(toast)
 	toast.anchor_pill_foot(safe_bottom + TOAST_FOOT)
+	stack = ModalStack.new()
+	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(stack)
 
 func _ready() -> void:
 	tabs.call("select", tab)
+	if team == null and friends != null and friends.get_parent() != null:
+		team = load("res://modules/dynamic_farm/parcel_voice_team.gd").service()
+	if team != null:
+		zone = VoiceUi.TeamZone.new(team)
+		zone.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		zone.offset_left = UiTokens.SPACE_PAGE
+		zone.offset_right = -UiTokens.SPACE_PAGE
+		zone.offset_top = _tabs_top
+		zone.offset_bottom = _tabs_top + VoiceUi.ZONE_H
+		zone.visible = false
+		zone.connect(&"member_pressed", open_member_menu)
+		add_child(zone)
+		move_child(zone, tabs.get_index())
+		team.changed.connect(_render)
+		team.explain_microphone.connect(explain_microphone)
+		team.push_host(self, func() -> float: return P0SettingsPage.header_bottom(safe_top))
+		team.refresh()
 	if friends != null:
 		friends.changed.connect(_render)
 		friends.push_sink(toast)
@@ -114,11 +156,21 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	if friends != null: friends.pop_sink(toast)
+	if team != null: team.pop_host(self)
 
 ## ‹ / Android Back: the chat over it first (its own menu, drawer or card first), then the page.
 func back() -> void:
 	if is_instance_valid(chat):
 		chat.call("back")
+		return
+	if is_instance_valid(_menu):
+		close_menu()
+		return
+	if is_instance_valid(_card):
+		_card.queue_free()
+		return
+	if stack.has_card() or stack.drawer() != null:
+		if not _busy: stack.close_drawer()
 		return
 	closed.emit()
 
@@ -137,6 +189,7 @@ func show_tab(i: int) -> void:
 # ---------------------------------------------------------------- the lists
 func _render() -> void:
 	if friends == null: return
+	_place_zone()
 	tabs.call("set_count", 1, friends.incoming.size())
 	tabs.call("set_count", 0, friends.messages_unread())
 	var want: Array = []   # [key, make: Callable, signature]
@@ -146,7 +199,7 @@ func _render() -> void:
 			var last: Dictionary = friends.last_of(r.handle)
 			var when := ReportDrawer.time_text(int(last.at), now) if not last.is_empty() else ""
 			want.append(["f:" + r.handle, _friend_row.bind(r, when),
-				[r.name, friends.online_of(r.handle), friends.unread_of(r.handle), last.get("id", 0), when]])
+				[r.name, friends.online_of(r.handle), friends.unread_of(r.handle), last.get("id", 0), when, invite_state(r.handle)]])
 		if want.is_empty() and friends.read: want.append(["e:friends", _empty.bind(NO_FRIENDS), []])
 	else:
 		if not friends.incoming.is_empty(): want.append(["h:received", _group.bind(RECEIVED), []])
@@ -285,7 +338,13 @@ func _friend_row(r: Dictionary, when := "") -> Control:
 	unread.size_flags_horizontal = Control.SIZE_SHRINK_END
 	side.add_child(unread)
 	row.add_child(side)
+	var state := invite_state(handle)
+	if state != "":   # SEN-C-542 (1A, 2A, 2D): the last key, the right margin 12
+		var icon := VoiceUi.InviteIcon.new(state)
+		icon.pressed.connect(func(): if team != null: team.invite(handle))
+		row.add_child(icon)
 	var box: Control = _framed(row, true)
+	if state != "": (row as Control).offset_right = -12.0
 	box.connect(&"pressed", func(): open_chat(handle))
 	return box
 
@@ -373,6 +432,129 @@ func open_chat(handle: String) -> void:
 	page.connect(&"closed", func():
 		if chat == page: chat = null
 		page.queue_free())
+
+# ---------------------------------------------------------------- SEN-C-542: the voice team
+## A friend row's invite icon state ("" none): ParcelVoiceTeam.invite_state.
+func invite_state(handle: String) -> String:
+	return str(team.invite_state(handle)) if team != null else ""
+
+## The team zone shows while in a team; the switch and the list move under it (ZONE_SHIFT).
+func _place_zone() -> void:
+	var on: bool = team != null and zone != null and team.shows() and team.in_team()
+	if zone != null: zone.visible = on
+	if on == _zone_on: return
+	_zone_on = on
+	var shift := VoiceUi.ZONE_SHIFT if on else 0.0
+	tabs.offset_top = _tabs_top + shift
+	tabs.offset_bottom = _tabs_top + shift + TAB_H
+	scroll.offset_top = _tabs_top + shift + TAB_H + _TAB_GAP
+	if not on:
+		close_menu()
+		if stack.drawer() != null or stack.has_card(): stack.close_drawer()
+
+## 1D: a teammate's face pressed: their menu under it.
+func open_member_menu(handle: String, at: Control) -> void:
+	if team == null or _busy: return
+	close_menu()
+	var muted: bool = team.is_muted(handle)
+	var rows: Array = [{"id": "unmute" if muted else "mute", "text": VoiceUi.UNMUTE if muted else VoiceUi.MUTE,
+		"icon": VoiceUi.VOLUME if muted else VoiceUi.VOLUME_X}]
+	if team.is_leader(): rows.append({"id": "remove_member", "text": VoiceUi.REMOVE, "icon": VoiceUi.USER_MINUS})
+	rows.append({"id": "block", "text": VoiceUi.BLOCK, "icon": VoiceUi.BAN})
+	rows.append({"id": "report", "text": VoiceUi.REPORT, "icon": VoiceUi.FLAG})
+	var holder := Control.new()
+	holder.name = "MemberMenu"
+	holder.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.mouse_filter = Control.MOUSE_FILTER_STOP
+	holder.gui_input.connect(func(e: InputEvent): if (e is InputEventMouseButton or e is InputEventScreenTouch) and e.pressed: close_menu())
+	var shade := ColorRect.new()
+	shade.color = UiTokens.COLOR_SCRIM_DRAWER
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(shade)
+	add_child(holder)
+	var menu: Control = FriendUi.Menu.new(rows, friends.shown_name(team.member_row(handle)))
+	holder.add_child(menu)
+	menu.connect(&"picked", func(id: String):
+		close_menu()
+		_member_picked(id, handle))
+	var s := menu.get_combined_minimum_size()
+	var r := Rect2((get_global_transform_with_canvas().affine_inverse() * at.get_global_rect().position), at.size)
+	menu.position = Vector2(clampf(r.position.x, UiTokens.SPACE_PAGE, maxf(UiTokens.SPACE_PAGE, size.x - UiTokens.SPACE_PAGE - s.x)), r.end.y + 4.0)
+	menu.size = s
+	_menu = holder
+	if at.get("selected") != null:
+		at.set("selected", true)
+		holder.tree_exiting.connect(func(): if is_instance_valid(at): at.set("selected", false))
+
+func member_menu() -> Control: return _menu.get_child(1) if is_instance_valid(_menu) else null
+
+func close_menu() -> void:
+	if is_instance_valid(_menu): _menu.queue_free()
+	_menu = null
+
+func _member_picked(id: String, handle: String) -> void:
+	match id:
+		"mute": team.set_muted(handle, true)
+		"unmute": team.set_muted(handle, false)
+		"remove_member": team.kick(handle)
+		"block": confirm_block(handle)
+		"report": start_report(handle)
+
+## 5G: `Block <name>?`, C-515's lines and the team's (`You'll leave this voice team.` / `They'll be removed from your
+## team.`); Block blocks (and splits the team), Cancel goes back.
+func confirm_block(handle: String) -> void:
+	var who: String = friends.shown_name(team.member_row(handle))
+	var body := ChatPage.BLOCK_BODY + "\n" + (VoiceUi.BLOCK_REMOVES if team.is_leader() else VoiceUi.BLOCK_LEAVES)
+	var c := VoiceUi.Confirm.new(L10n.format_text("Block %s?", who), body, VoiceUi.BLOCK, true)
+	c.yes.connect(func():
+		if _busy: return
+		_busy = true
+		c.key.phase = CommandLifecycle.State.PENDING
+		await team.block(handle)
+		_busy = false
+		if is_instance_valid(c) and stack.card() == c: stack.close_card())
+	c.no.connect(func(): if not _busy: stack.close_card())
+	stack.open_card(c, {"scrim": 0.0, "scrim_closes": false})
+
+func block_card() -> Control: return stack.card() if stack.has_card() else null
+
+## 5E / 5F: the report drawer with the voice reasons, none chosen; sent, it closes and says so.
+func start_report(handle: String) -> void:
+	var who: String = friends.shown_name(team.member_row(handle))
+	var d: UiDrawer = ReportDrawer.new(who, [], false, true)
+	d.theme = UiKit.theme()
+	d.safe_bottom = safe_bottom
+	d.close_requested.connect(func(): if not _busy: stack.close_drawer())
+	d.connect(&"submitted", func(reason: String): _report(handle, reason, d))
+	stack.open_drawer(d)
+
+func report_drawer() -> Control: return stack.drawer()
+
+func _report(handle: String, reason: String, d: Control) -> void:
+	if _busy: return
+	_busy = true
+	d.call("set_pending", true)
+	var said: String = await team.report(handle, reason)
+	_busy = false
+	if not is_inside_tree(): return
+	if is_instance_valid(d): d.call("set_pending", false)
+	if said == "failed":
+		toast.show_toast(VoiceTeam.FAILED, ToastLayer.Severity.ERROR)   # the drawer stays, its reason chosen
+		return
+	if is_instance_valid(d) and stack.drawer() == d: stack.close_drawer()
+	match said:
+		"limit": toast.show_toast(VoiceTeam.REPORT_LIMIT, ToastLayer.Severity.ERROR)
+		"sent": toast.show_toast(VoiceTeam.REPORT_SENT, ToastLayer.Severity.SUCCESS)
+		_: toast.show_toast(VoiceTeam.REPORT_ALREADY, ToastLayer.Severity.INFO)
+
+## 5D: Mic on after the system refused the microphone: why, and the way to Settings.
+func explain_microphone() -> void:
+	if not is_visible_in_tree() or is_instance_valid(_card): return
+	_card = VoiceUi.mic_card(team)
+	add_child(_card)
+
+func mic_card() -> Control: return _card if is_instance_valid(_card) else null
 
 # ---------------------------------------------------------------- pieces
 ## A row with a 1 px line along its foot.
