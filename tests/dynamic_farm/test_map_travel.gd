@@ -70,7 +70,10 @@ class Selector extends Node:
 class Claims extends Node:
 	var mine := {"parcel_id": "p-home", "center": HOME_GEO, "dataset_version": "r8"}
 	var busy := false
+	var mine_known := true # SEN-C-721: the home was read
+	var signed_out := false
 	func has_home() -> bool: return not mine.is_empty()
+	func home_failed() -> bool: return false
 	func status(id: String) -> String: return "mine" if id == "p-home" else "none"
 	func start() -> void: pass
 	func pause() -> void: pass
