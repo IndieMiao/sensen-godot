@@ -3,7 +3,8 @@ extends SceneTree
 ## server's pizza commands. The customer's words at the counter (the first line, then the last with the keys) right
 ## under their face; the bench with the dough in its bowl and no bin or Undo key; the pepperoni tapped up out of its tray
 ## (lifted, no frame round the well); the cutting board after the cuts (Box it up ready: no ring or glow); the box open
-## with its slices card on the paper and wood edge. Prints the face, the words' card and the step dots' rects. Run in a
+## with its slices card on the paper and wood edge; packed, a pretend verdict at the counter, then the result card with
+## the words above it. Prints the face, the words' card and the step dots' rects. Run in a
 ## window (headless draws nothing), e.g. under Xvfb:
 ##   xvfb-run -a -s "-screen 0 1080x2400x24" godot --path <project> --rendering-driver opengl3 --resolution 360x640 \
 ##     --script res://tools/dev/dynamic_farm/pizza_c694_shots.gd -- <new empty dir>
@@ -140,5 +141,25 @@ func _run() -> void:
 	page._tool_pressed("box_it")
 	await _wait(0.8)
 	await _shot("06_box_open_slices_card")
+	# Packed and on to the counter; a pretend settlement there (nothing graded): the verdict under the face, then the
+	# result card (a bottom sheet) and the words above it.
+	var from := _at(page, 0.0, 0.0)
+	var into: Vector2 = page._dough.get_parent().get_global_transform_with_canvas().origin
+	page.bench_press(from)
+	for k in range(1, 9): page.bench_drag(from.lerp(into, k / 8.0))
+	page.bench_release(into)
+	await _wait(2.5)
+	page.verdict_s = 60.0
+	page.result_hold_s = 60.0
+	page.show_result({"order_id": 1, "tier": "great", "parts": {"toppings": 1.0, "sauce": 1.0, "cheese": 1.0, "bake": 0.7,
+		"slices": 1.0, "box": 1.0}, "coins": 18, "tip": 2, "mood": "happy"}, "Pepperoni")
+	await _wait(0.6)
+	_talk_rects(page, "verdict station=%s" % page._station_name)
+	await _shot("07_counter_verdict")
+	page.show_result_card()
+	await _wait(0.8)
+	_talk_rects(page, "over_sheet sheet_top=%.0f visible=%s" % [float(page._modal.get_meta("sheet_top", -1.0)) if page._modal != null else -1.0,
+		page.talk.visible])
+	await _shot("08_counter_result_card_words_above")
 	print("C694_DONE")
 	quit()
