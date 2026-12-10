@@ -189,8 +189,8 @@ func _sowing() -> void:
 	state.bag = {"seed_melon": 1, "seed_strawberry": 2}
 	_check(sow.call("seed_strawberry").crop == "crop_strawberry" and sow.call("seed_melon").crop == "crop_melon", "sowing: the picked 0.4.8 seed")
 
-## Names (plain English until PM's C-45 final) and icons: the produce shows C-230's item art; potato and pumpkin seeds
-## P0's seed art, the other seeds their crop's.
+## Names (plain English until PM's C-45 final) and icons: the produce shows C-230's item art; SEN-C-681: each seed its
+## own SEN-C-680 seed bag (icon_item_seed_<crop>), never its crop's picture.
 func _items() -> void:
 	var names := {"crop_wheat": "Wheat", "seed_wheat": "Wheat Seeds", "crop_potato": "Potato", "seed_potato": "Potato Seeds",
 		"crop_cabbage": "Cabbage", "seed_cabbage": "Cabbage Seeds", "crop_corn": "Corn", "seed_corn": "Corn Seeds",
@@ -200,9 +200,10 @@ func _items() -> void:
 	for crop: String in NEW_CROPS:
 		var art := crop.trim_prefix("crop_")
 		_check(ParcelItems.icon_of(crop) == UiArt.item(art) and UiArt.item(art) != null, "items: %s shows C-230's icon_item_%s" % [crop, art])
-	_check(ParcelItems.icon_of("seed_potato").resource_path == "res://assets/p0/icons/seed_potato.svg"
-		and ParcelItems.icon_of("seed_pumpkin").resource_path == "res://assets/p0/icons/seed_pumpkin.svg", "items: potato and pumpkin seeds show P0's seed art")
-	_check(ParcelItems.icon_of("seed_corn") == UiArt.item("corn"), "items: corn seeds show the corn")
+	for crop: String in NEW_CROPS:
+		var seed := "seed_" + crop.trim_prefix("crop_")
+		_check(ParcelItems.icon_of(seed).resource_path == "res://assets/ui/v3/items/icon_item_%s.png" % seed
+			and ParcelItems.icon_of(seed) != ParcelItems.icon_of(crop), "items: %s shows SEN-C-680's icon_item_%s, not its crop's" % [seed, seed])
 	# C-309: P0's names. C-346: the crops and their seeds show C-333's v3 item art.
 	var names_048 := {"crop_pineapple": "Pineapple", "seed_pineapple": "Pineapple Seeds", "crop_sweet_potato": "Sweet Potato",
 		"seed_sweet_potato": "Sweet Potato Seeds", "crop_strawberry": "Strawberry", "seed_strawberry": "Strawberry Seeds", "crop_melon": "Melon",

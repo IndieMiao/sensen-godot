@@ -578,7 +578,8 @@ func _items() -> void:
 	var ParcelItems = load("res://modules/dynamic_farm/parcel_items.gd")
 	_check(ParcelItems.name_of("egg") == "Egg", "items: the Egg is named")
 	var icon: Texture2D = ParcelItems.icon_of("egg")
-	_check(icon != null and icon.get_width() == 96, "items: the Egg has its own icon")
+	_check(icon != null and icon == UiArt.item("egg") and icon.resource_path == "res://assets/ui/v3/items/icon_item_egg.png"
+		and icon.get_width() == 128, "items: the Egg shows SEN-C-680's icon_item_egg (SEN-C-681)")
 
 ## Whole floats to ints, all the way down (JSON reads numbers as floats).
 func _ints(v: Variant) -> Variant:
