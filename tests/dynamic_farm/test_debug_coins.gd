@@ -93,44 +93,78 @@ func _store(raw: Dictionary) -> DebugStore:
 	return DebugStore.new(raw.block_id, dir)
 
 ## SEN-C-722: in a team, on the smallest canvas (360x640) and a tall one (360x780), the button's rect meets none of the
-## game's controls showing, and it sits under all of them (just over the world's touches).
+## game's controls showing, and it sits under all of them (just over the world's touches). Both as a phone opens the farm
+## (at its final size, never resized: V-2622, the button was placed before the phone button and stayed on the quick bar)
+## and with the screen resized afterwards.
 func _clear_of_controls(scene: Node, farming: Node, button: Button) -> void:
-	var row: Control = scene._voice_row
-	var real_team: Node = row.get("team")
-	var stand_in := TeamStandIn.new()
-	root.add_child(stand_in)
-	row.set("team", stand_in)
-	row.call("sync")
+	var stand_in := _join_team(scene)
 	var window_size := root.size
 	for canvas: Vector2i in [Vector2i(360, 640), Vector2i(360, 780)]:
 		root.size = canvas
 		await process_frame
 		await process_frame
-		scene._place_guide()
-		await process_frame
-		var box: Control = row.get("box")
-		var key: Control = row.get("key")
-		_check(box.is_visible_in_tree() and key.is_visible_in_tree(), "%s: in a team the pill and mic key show" % canvas)
-		var own := button.get_global_rect()
-		var others := {"mic key": key, "team pill": row.get("pill"), "place chip": scene._place_chip, "top bar": scene._header,
-			"guide bar": farming._tip, "action keys": farming._keys, "second action": farming._second, "quick bar": farming._bar,
-			"phone button": farming.phone_button}
-		for label: String in others:
-			var c: Control = others[label]
-			if c == null or not c.is_visible_in_tree(): continue
-			_check(not own.intersects(c.get_global_rect()), "%s: +1000 %s clear of the %s %s" % [canvas, own, label, c.get_global_rect()])
-		var phone: Rect2 = farming.phone_button.get_global_rect()
-		_check(own.position.x >= 0.0 and own.end.y <= canvas.y and is_equal_approx(own.end.y, phone.end.y) and own.end.x < phone.position.x
-			and own.position.y > (key as Control).get_global_rect().end.y,
-			"%s: on screen, on the phone button's row just left of it, under the team row (%s / %s)" % [canvas, own, phone])
-	var canvas_layer: Node = button.get_parent()
-	_check(button.get_index() == scene._controls.get_index() + 1, "just over the world's touches")
-	for c: Node in [scene._header, scene._place_chip, row, farming._ui]:
-		_check(c.get_parent() == canvas_layer and c.get_index() > button.get_index(), "%s draws over the button" % c.name)
+		await _check_placement(scene, farming, button, canvas, "resized to")
 	root.size = window_size
-	row.set("team", real_team)
+	await _leave_team(scene, stand_in)
+
+## The scene's voice row in a team of two (TeamStandIn); _leave_team gives the real one back.
+func _join_team(scene: Node) -> TeamStandIn:
+	var row: Control = scene._voice_row
+	var stand_in := TeamStandIn.new()
+	stand_in.set_meta(&"real", row.get("team"))
+	root.add_child(stand_in)
+	row.set("team", stand_in)
+	row.call("sync")
+	return stand_in
+
+func _leave_team(scene: Node, stand_in: TeamStandIn) -> void:
+	var row: Control = scene._voice_row
+	row.set("team", stand_in.get_meta(&"real"))
 	row.call("sync")
 	stand_in.queue_free()
+	await process_frame
+
+func _check_placement(scene: Node, farming: Node, button: Button, canvas: Vector2i, how: String) -> void:
+	var row: Control = scene._voice_row
+	var tag := "%s %s" % [how, canvas]
+	scene._place_guide()
+	await process_frame
+	await process_frame
+	var box: Control = row.get("box")
+	var key: Control = row.get("key")
+	_check(box.is_visible_in_tree() and key.is_visible_in_tree(), "%s: in a team the pill and mic key show" % tag)
+	var own := button.get_global_rect()
+	var others := {"mic key": key, "team pill": row.get("pill"), "place chip": scene._place_chip, "top bar": scene._header,
+		"guide bar": farming._tip, "action keys": farming._keys, "second action": farming._second, "quick bar": farming._bar,
+		"phone button": farming.phone_button}
+	for label: String in others:
+		var c: Control = others[label]
+		if c == null or not c.is_visible_in_tree(): continue
+		_check(not own.intersects(c.get_global_rect()), "%s: +1000 %s clear of the %s %s" % [tag, own, label, c.get_global_rect()])
+	var phone: Rect2 = farming.phone_button.get_global_rect()
+	_check(own.position.x >= 0.0 and own.end.y <= canvas.y and is_equal_approx(own.end.y, phone.end.y) and own.end.x < phone.position.x
+		and own.position.y > (key as Control).get_global_rect().end.y,
+		"%s: on screen, on the phone button's row just left of it, under the team row (%s / %s)" % [tag, own, phone])
+	var canvas_layer: Node = button.get_parent()
+	_check(button.get_index() == scene._controls.get_index() + 1, "%s: just over the world's touches" % tag)
+	for c: Node in [scene._header, scene._place_chip, row, farming._ui]:
+		_check(c.get_parent() == canvas_layer and c.get_index() > button.get_index(), "%s: %s draws over the button" % [tag, c.name])
+
+## V-2622: the farm opened at its final size and never resized, as on a phone.
+func _opened_at_size(raw: Dictionary) -> void:
+	var window_size := root.size
+	for canvas: Vector2i in [Vector2i(360, 640), Vector2i(360, 780)]:
+		root.size = canvas
+		await process_frame
+		var scene := await _open(raw, _store(raw))
+		var button: Button = scene._debug_coins
+		_check(button != null, "opened at %s: the button" % canvas)
+		if button != null:
+			var stand_in := _join_team(scene)
+			await _check_placement(scene, scene.get_node("ParcelFarming"), button, canvas, "opened at")
+			await _leave_team(scene, stand_in)
+		await _close(scene)
+	root.size = window_size
 	await process_frame
 
 func _run() -> void:
@@ -141,8 +175,9 @@ func _run() -> void:
 	_check(plain.find_child("DebugCoins", true, false) == null and plain._debug_coins == null, "no debug coins button without the setting")
 	await _close(plain)
 
-	# The internal package: the button, under the place chip at the right.
+	# The internal package: the button, on the phone button's row just left of it.
 	ProjectSettings.set_setting(SETTING, true)
+	await _opened_at_size(raw)
 	var store := _store(raw)
 	var scene := await _open(raw, store)
 	var farming: Node = scene.get_node("ParcelFarming")

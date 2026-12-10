@@ -2291,9 +2291,11 @@ func _add_debug_coins() -> void:
 	_debug_coins.pressed.connect(add_debug_coins)
 	_canvas.add_child(_debug_coins)
 	_canvas.move_child(_debug_coins, _controls.get_index() + 1)
+	# It follows the phone button wherever the farm's _place_bar puts it: its first, deferred layout (V-2622: a phone opens
+	# the farm at its final size and never resizes, so following only the screen's size left the button where the
+	# phone button was before that layout, on the quick bar) and every later one (screen size, safe area).
+	if _farming.phone_button != null: _farming.phone_button.item_rect_changed.connect(_place_debug_coins)
 	_place_debug_coins()
-	# After the farm's own _place_bar (connected first, also deferred), as the screen or its safe area changes.
-	_farming._ui.resized.connect(_place_debug_coins, CONNECT_DEFERRED)
 
 ## The debug coins button on the phone button's row, SPACE_S2 left of its 44 hit area (both anchored bottom right).
 func _place_debug_coins() -> void:
