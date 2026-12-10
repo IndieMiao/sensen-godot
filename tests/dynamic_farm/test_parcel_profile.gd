@@ -38,6 +38,35 @@ func verify(value: bool, label: String) -> void:
 func row(page: Node, row_name: String) -> Node:
 	return page.find_child(row_name, true, false)
 
+## C-678 (C-85 ③, C-84 §5): Settings › General › `Reduce motion`, off by default. A tap takes effect at once (the next
+## motion is its 120 fade) and is saved on this device, so the next start reads it back; Settings opened again shows it;
+## a second tap turns it off the same way.
+func check_reduce_motion(host: Node, settings: Control) -> void:
+	var motion: UiSettingRow = row(settings, "ReduceMotion")
+	verify(not motion.on and not UiMotion.reduced, "Reduce motion: off by default")
+	(motion.find_child("Hit", true, false) as Button).pressed.emit()
+	verify(motion.on and UiMotion.reduced, "a tap turns it on at once")
+	var cfg := ConfigFile.new()
+	verify(cfg.load(UiMotion.PREFS) == OK and bool(cfg.get_value("motion", "reduced", false)) and UiMotion.saved(),
+		"and keeps it on this device for the next start (%s)" % UiMotion.PREFS)
+	var panel := Control.new()
+	panel.size = Vector2(100, 100)
+	root.add_child(panel)
+	UiMotion.panel_in(panel)
+	await create_timer(0.05).timeout
+	verify(panel.scale == Vector2.ONE and panel.modulate.a > 0.0 and panel.modulate.a < 1.0,
+		"on: a panel no longer grows, it fades in (%.2f)" % panel.modulate.a)
+	await create_timer(UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS)).timeout
+	verify(is_equal_approx(panel.modulate.a, 1.0), "within 120 ms")
+	panel.free()
+	var again: Control = host.open_settings()
+	await process_frame
+	verify(row(again, "ReduceMotion").on, "Settings opened again shows it on")
+	host.back(); await process_frame
+	verify(host.top() == settings, "back to the first Settings")
+	(motion.find_child("Hit", true, false) as Button).pressed.emit()
+	verify(not motion.on and not UiMotion.reduced and not UiMotion.saved(), "a second tap turns it off and keeps that")
+
 ## C-677 (C-85 ③-A, the owner's SEN-Q-124): the dynamic farm's Settings in the v3 page type. `profile_back` is the
 ## profile's ‹ (the back keeps its place from the profile to Settings).
 func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
@@ -74,8 +103,10 @@ func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
 	var privacy_title: Label = settings.find_child("Group Privacy", true, false)
 	verify(legal != null and legal.uppercase and legal.text == "Legal" and legal.theme_type_variation == UiTokens.STYLE_CAPTION_XB12
 		and legal.get_theme_color(&"font_color") == UiTokens.COLOR_TEXT_MUTED, "group titles ExtraBold 12 upper case, muted; the words as before")
-	verify(privacy_title != null and is_equal_approx(privacy_title.get_global_rect().position.y, header.get_global_rect().end.y + 12.0),
-		"the first group 12 under the top bar")
+	var general_title: Label = settings.find_child("Group General", true, false)
+	verify(general_title != null and general_title.text == "General" and general_title.get_index() < privacy_title.get_index()
+		and is_equal_approx(general_title.get_global_rect().position.y, header.get_global_rect().end.y + 12.0),
+		"C-678: the first group, 12 under the top bar, is General (C-85 ③), before Privacy")
 	verify(is_equal_approx(card.get_global_rect().position.y - legal.get_global_rect().end.y, 6.0), "6 between a group title and its card")
 	var visits: UiSettingRow = row(settings, "FarmVisits")
 	var blocked: UiSettingRow = row(settings, "BlockedPlayers")
@@ -89,7 +120,16 @@ func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
 		"Sign out: the 44 outlined key, the lists' width")
 	verify(del.text == "Delete account" and del.get_theme_color(&"font_color") == UiTokens.COLOR_ACTION_DANGER and is_equal_approx(del.size.y, 44.0),
 		"Delete account: the danger text link, a 44 touch height")
-	verify(settings.find_child("Group General", true, false) == null, "no General group until a row is given (C-678 brings Reduce motion)")
+	var motion: UiSettingRow = row(settings, "ReduceMotion")
+	verify(motion != null and motion.kind == UiSettingRow.Kind.TOGGLE and motion.find_child("Title", true, false).text == "Reduce motion"
+		and motion.get_parent().get_parent().get_parent() == general_title.get_parent().get_child(general_title.get_index() + 2),
+		"C-678: General holds the one switch `Reduce motion` (C-85 ③'s words)")
+	verify(motion._pill != null and motion._switch.size == Vector2(44, 26) and motion.on == UiMotion.reduced
+		and (motion.find_child("Icon", true, false) as TextureRect).texture == Page.PAPER_ICONS["ReduceMotion"],
+		"C-678: the v3 switch showing the switch's state, the design's wind icon first")
+	var no_general: Control = Page.settings("", 0.0, 0.0, {}, "", Page.BLOCKED_UNREAD, false, "", "x", "", "", "", false, [], true)
+	verify(no_general.find_child("Group General", true, false) == null, "no General group when no row is given")
+	no_general.free()
 	var slot := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, "General row")
 	var with_general: Control = Page.settings("", 0.0, 0.0, {}, "", Page.BLOCKED_UNREAD, false, "", "x", "", "", "", false, [], true, [slot])
 	var general: Node = with_general.find_child("Group General", true, false)
@@ -125,6 +165,10 @@ func _run() -> void:
 	avatar.user_id = "c128"
 	var telemetry: bool = MapUsage.saved()
 	var telemetry_file := FileAccess.file_exists(str(MapUsage.PREFS))
+	# C-678: Reduce motion is put back as it was (the switch and this device's saved choice).
+	var motion_was := UiMotion.reduced
+	var motion_file := FileAccess.get_file_as_string(UiMotion.PREFS) if FileAccess.file_exists(UiMotion.PREFS) else ""
+	UiMotion.reduced = false
 	var locale := TranslationServer.get_locale()
 	TranslationServer.set_locale("zh_CN")
 	# Signed in with no name (C-293: the account chip opens the profile only for an account); offline, nothing is sent.
@@ -219,6 +263,7 @@ func _run() -> void:
 		and sign_out.get_global_rect().position.y > row(settings, "DeleteAccount").get_global_rect().end.y,
 		"signed in: Delete account, then Sign out at the foot (C-293)")
 	await check_paper_settings(settings, profile_back)
+	await check_reduce_motion(host, settings)
 	# C-242: the dynamic farm's own Privacy Policy, first in Legal once its page is up; C-255: it is up, so the row shows.
 	var Host: GDScript = host.get_script()
 	verify(Host.PRIVACY_URL == "https://gensen.app/privacy-dynamic-farm" and Host.PRIVACY_URL != load("res://modules/p0/p0_legal.gd").PRIVACY_ANDROID,
@@ -374,6 +419,12 @@ func _run() -> void:
 	current_scene = null
 	MapUsage.set_enabled(telemetry)
 	if not telemetry_file: DirAccess.remove_absolute(str(MapUsage.PREFS))
+	UiMotion.reduced = motion_was
+	if motion_file == "": DirAccess.remove_absolute(ProjectSettings.globalize_path(UiMotion.PREFS))
+	else:
+		var f := FileAccess.open(UiMotion.PREFS, FileAccess.WRITE)
+		f.store_string(motion_file)
+		f.close()
 	for file in DirAccess.get_files_at(outfits): DirAccess.remove_absolute(outfits.path_join(file))
 	DirAccess.remove_absolute(outfits)
 	avatar.store.base_dir = saved_store

@@ -310,9 +310,13 @@ func _stop_dots() -> void:
 	if _dots != null and _dots.is_valid(): _dots.kill()
 	_dots = null
 
-## MS-13: the line fades in (120) and the keys follow (160), once the read lands on a card opened early.
+## MS-13: the line fades in (120) and the keys follow (160), once the read lands on a card opened early. Reduced
+## (C-678): both fade in together over 120.
 func _reveal() -> void:
-	if card == null or UiMotion.reduced: return
+	if card == null: return
+	if UiMotion.reduced:
+		for part: CanvasItem in [card.line_label(), card.content]: UiMotion.fade(part)
+		return
 	for part: CanvasItem in [card.line_label(), card.content]:
 		part.modulate.a = 0.0
 	UiMotion.tween(card.line_label(), UiTokens.MOTION_EASING_STANDARD) \

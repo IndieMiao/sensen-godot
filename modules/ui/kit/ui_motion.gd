@@ -9,8 +9,41 @@ class_name UiMotion
 ##   M-10 float_text()  pop ×0.6 → 1 in 120, rise 40 over 800 (cubic out), hold to 480 then fade in 320 (linear)
 ##   M-16 bar_shown()   quick bar hide: y +24 and fade in 200 (ease in); show: back in 260 (ease out)
 
-## The design's 减少动效 switch (default off, §5): scale, move and loop motion become 120 ms fades.
-static var reduced := false
+## The design's 减少动效 switch (default off, §5): scale, move and loop motion become 120 ms fades. C-678: the player's
+## `Reduce motion` in Settings (C-85 ③), kept on this device in PREFS and read back when the class first loads, so the
+## first frame of the next start already has it. QA entries may set it for a run (sensen/dev/reduced_motion) without
+## saving.
+static var reduced := saved()
+
+const PREFS := "user://motion.cfg"
+const _SECTION := "motion"
+const _KEY := "reduced"
+
+## The saved choice (off when nothing is saved or the file cannot be read).
+static func saved() -> bool:
+	var cfg := ConfigFile.new()
+	if cfg.load(PREFS) != OK: return false
+	return bool(cfg.get_value(_SECTION, _KEY, false))
+
+## Settings' switch: takes effect at once (every tween started from now reads it) and is kept for the next start.
+## Returns the save's result (Settings keeps the switch as set either way, as Map data's does).
+static func set_reduced(on: bool) -> Error:
+	reduced = on
+	var cfg := ConfigFile.new()
+	cfg.load(PREFS)
+	cfg.set_value(_SECTION, _KEY, on)
+	return cfg.save(PREFS)
+
+## The 120 ms fade that stands in for a scale or a move under `reduced` (§5): `c` from transparent to opaque, or the
+## other way with `out`; `done` runs at the end. Kills a fade still running on `c`.
+static func fade(c: CanvasItem, out := false, done := Callable()) -> Tween:
+	_kill(c, &"_ui_fade")
+	c.modulate.a = 1.0 if out else 0.0
+	var tw := tween(c, UiTokens.MOTION_EASING_EXIT if out else UiTokens.MOTION_EASING_STANDARD)
+	tw.tween_property(c, "modulate:a", 0.0 if out else 1.0, secs(UiTokens.MOTION_DURATION_FAST_MS))
+	if done.is_valid(): tw.tween_callback(done)
+	c.set_meta(&"_ui_fade", tw)
+	return tw
 
 const FLOAT_POP_FROM := 0.6
 const FLOAT_HOLD_MS := 480.0
