@@ -538,3 +538,98 @@ func test_team_background_without_the_question_leaves_in_the_background() -> voi
 	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
 	assert_bool(f[0].active()).is_false()
 	assert_bool(f[0].left_in_background).is_true()
+
+
+## SEN-C-642 V-2553: a ban's natural end looped GET team / leave / join every ~200 ms — a join answered after a fresh
+## grant was asked released its lease, which the server hands to the session's next join too (one lease per request id),
+## so the room was retired again and voice_changed came again. Kept while the room is still wanted.
+func test_team_a_join_answered_after_a_fresh_grant_was_asked_keeps_its_lease() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var sent: Array = []
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		sent.append([action, body])
+		if action == "join" and sent.filter(func(x): return x[0] == "join").size() == 1:
+			voice.invalidate_membership()   # voice_changed while the first join is on its way
+		return {"ok": true, "json": _grant().json if action == "join" else {"ok": true}}
+	voice.join_team(request)
+	await voice._connect_voice()
+	assert_array(sent.filter(func(x): return x[0] == "leave")).is_empty()
+	assert_str(voice.state).is_equal("reconnecting")
+	await voice._connect_voice()   # the next join: the same lease
+	assert_str(voice._lease_id).is_equal("lease-1234")
+	assert_array(sent.filter(func(x): return x[0] == "leave")).is_empty()
+	assert_that(sent.filter(func(x): return x[0] == "join").size()).is_equal(2)
+	voice.leave()
+	await get_tree().process_frame
+	assert_that(sent.filter(func(x): return x[0] == "leave")).is_equal([["leave", {"lease_id": "lease-1234"}]])
+
+func test_team_a_join_answered_after_leaving_still_lets_its_lease_go() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var sent: Array = []
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		sent.append([action, body])
+		if action == "join": voice.leave()   # left while the join is on its way
+		return {"ok": true, "json": _grant().json if action == "join" else {"ok": true}}
+	voice.join_team(request)
+	await voice._connect_voice()
+	await get_tree().process_frame
+	assert_that(sent.filter(func(x): return x[0] == "leave")).is_equal([["leave", {"lease_id": "lease-1234"}]])
+
+func test_team_left_in_background_is_set_before_the_change_is_told() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var seen := [false]
+	f[0].changed.connect(func(): if not f[0].active(): seen[0] = f[0].left_in_background)
+	_event(f[0], "disconnected", {"reason": "BACKGROUND"})
+	assert_bool(seen[0]).is_true()
+
+## V-2553 end to end against a scripted server shaped like realtime/voice.ts: one lease per request id; a join whose
+## right to talk changed retires the room (voice_changed to the member, which arrives before the join's answer); a leave
+## of a held lease retires it again. The ban ends on this phone's clock (the team asks a fresh grant) — a few joins, then
+## connected and able to talk, no loop.
+func test_team_ban_end_settles_in_a_few_joins() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var server := {"speak": false, "lease": "", "lease_speak": false, "n": 0, "joins": 0, "leaves": 0}
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		if action == "join":
+			server.joins += 1
+			if server.lease != "" and server.lease_speak != server.speak:   # reconcile: the old grant retired
+				server.lease = ""
+				voice.invalidate_membership()   # voice_changed (the team's push handler)
+			if server.lease == "":
+				server.n += 1
+				server.lease = "lease-%04d" % server.n
+				server.lease_speak = server.speak
+			var g: Dictionary = _grant("room-%d" % server.n, server.lease).json
+			g["can_speak"] = server.lease_speak
+			return {"ok": true, "json": g}
+		if action == "leave":
+			server.leaves += 1
+			if str(body.get("lease_id", "")) == server.lease:
+				server.lease = ""
+				voice.invalidate_membership()   # voice_changed
+			return {"ok": true, "json": {"ok": true}}
+		return {"ok": true, "json": {"room": "room-%d" % server.n, "lease_id": server.lease, "lease_ms": 20000, "can_speak": server.lease_speak}}
+	f[1].allowed = true
+	voice.join_team(request)
+	await voice._connect_voice()
+	_event(voice, "connected")
+	assert_bool(voice.can_speak).is_false()
+	server.speak = true   # the ban is over
+	server.joins = 0
+	voice.invalidate_membership()   # the team's fresh grant at the ban's end on this phone's clock
+	for i in 20:
+		if voice.state == "connected": break
+		if voice._native_id.is_empty(): await voice._connect_voice()
+		if not voice._native_id.is_empty(): _event(voice, "connected")
+	assert_str(voice.state).is_equal("connected")
+	assert_int(server.joins).is_less_equal(3)
+	assert_int(server.leaves).is_equal(0)
+	assert_bool(voice.can_speak).is_true()
+	voice.set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", voice._native_id, true])

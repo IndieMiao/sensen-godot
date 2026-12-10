@@ -326,7 +326,12 @@ func _connect_voice() -> void:
 	_joining = false
 	var json: Dictionary = result.get("json", {}) if result.get("json") is Dictionary else {}
 	if generation != _generation or not _wanted or not _foreground:
-		if bool(result.get("ok", false)) and json.has("lease_id"): _release(request, str(json.lease_id))
+		# SEN-C-642 (V-2553): in team mode the server keeps one lease per request id and hands this same lease to the
+		# next join of this session (a fresh grant after voice_changed or a ban's end). Released here, it would retire the
+		# room again — voice_changed, another grant, another release — a loop of joins every ~200 ms till the rate limit.
+		# Kept while the session still wants the room; one no longer wanted (left, background) still lets it go.
+		var reused := listen_first and _wanted and request == _request
+		if bool(result.get("ok", false)) and json.has("lease_id") and not reused: _release(request, str(json.lease_id))
 		return
 	if not bool(result.get("ok", false)):
 		_failed(str(json.get("code", "VOICE_UNAVAILABLE")))
@@ -441,8 +446,8 @@ func _on_native_event(raw: String) -> void:
 			microphone = false
 			participants = []
 			if str(event.get("reason", "")) in ["BACKGROUND", "LEFT"]:
+				left_in_background = str(event.get("reason", "")) == "BACKGROUND"   # before leave()'s changed (V-2541)
 				leave()
-				left_in_background = str(event.get("reason", "")) == "BACKGROUND"
 			else:
 				state = "reconnecting"
 				_heartbeat_at = Time.get_ticks_msec() + 1000
@@ -478,8 +483,8 @@ func _notification(what: int) -> void:
 		_foreground = false
 		# the system's microphone question pauses the app too (team mode): the room stays, as the plugin keeps it
 		if state != "permission" and _wanted and _mic_request.is_empty():
+			left_in_background = listen_first   # before leave()'s changed (V-2541)
 			leave()
-			left_in_background = listen_first
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		_foreground = true
 		recheck_microphone()
