@@ -243,6 +243,16 @@
       "designTokens": "SURFACE_TINT e4eaff",
       "concept": "—"
     },
+    "action/primaryDynamicFarm": {
+      "value": "#6E9A2A",
+      "use": "动态农场包的主色（方案 C，白字不加描边，3.32:1）；P0 包仍用 action/primary",
+      "source": "SEN-C-687，所有者 SEN-Q-1076 原话“改为方案C”；方案定义 SEN-C-674 第 3 版预览、SEN-C-533 D-1398 / V-1841"
+    },
+    "action/primaryPressedDynamicFarm": {
+      "value": "#5E8622",
+      "use": "动态农场包的主色按下（方案 C，4.28:1）；P0 包仍用 action/primaryPressed",
+      "source": "SEN-C-687，所有者 SEN-Q-1076 原话“改为方案C”；方案定义 SEN-C-674 第 3 版预览、SEN-C-533 D-1398 / V-1841"
+    },
     "action/disabled": {
       "value": "#D6D5CE",
       "use": "不可用按钮底",

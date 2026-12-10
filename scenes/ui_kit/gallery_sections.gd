@@ -236,7 +236,7 @@ static func _panels() -> Control:
 
 static func _style_boxes() -> Control:
 	var row := _row(UiTokens.SPACE_ROW)
-	var pill := UiStyleBox.make(UiTokens.COLOR_PRIMARY, UiTokens.RADIUS_COMPACT_COMMAND)
+	var pill := UiStyleBox.make(UiPalette.primary(), UiTokens.RADIUS_COMPACT_COMMAND)
 	pill.visual_height = UiTokens.SIZE_COMMAND_COMPACT
 	row.add_child(_sample(Vector2(UiTokens.SIZE_TOUCH * 1.6, UiTokens.SIZE_TOUCH), pill))
 	row.add_child(_sample(Vector2(UiTokens.SIZE_TOUCH * 1.6, UiTokens.SIZE_TOUCH),
@@ -247,12 +247,12 @@ static func _style_boxes() -> Control:
 	ghost.dash = UiTokens.DASH_QUICK[0]
 	ghost.gap = UiTokens.DASH_QUICK[1]
 	row.add_child(_sample(slot, ghost))
-	var lifted := UiStyleBox.make(UiTokens.COLOR_SURFACE, UiTokens.RADIUS_CELL, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_SELECTED)
+	var lifted := UiStyleBox.make(UiTokens.COLOR_SURFACE, UiTokens.RADIUS_CELL, UiPalette.primary(), UiTokens.STROKE_SELECTED)
 	lifted.shadow_color = UiTokens.COLOR_LIFT_SHADOW
 	lifted.shadow_size = UiTokens.SIZE_LIFT_SHADOW_RADIUS
 	lifted.shadow_offset = Vector2(0, UiTokens.SIZE_LIFT_SHADOW_OFFSET_Y)
 	row.add_child(_sample(slot, lifted))
-	var drop := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_SELECTED)
+	var drop := UiStyleBox.make(UiTokens.COLOR_PRIMARY_TINT, UiTokens.RADIUS_CELL, UiPalette.primary(), UiTokens.STROKE_SELECTED)
 	drop.dashed = true
 	drop.dash = UiTokens.DASH_DROP_TARGET[0]
 	drop.gap = UiTokens.DASH_DROP_TARGET[1]
@@ -1530,7 +1530,7 @@ static func _v3_type() -> Control:
 		dark.add_child(l)
 	col.add_child(_on_glass(dark))
 	var lime := PanelContainer.new()
-	lime.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_ACTION_PRIMARY, UiTokens.RADIUS_LG)
+	lime.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), UiTokens.RADIUS_LG)
 		.with_margins(UiTokens.SPACE_S4, UiTokens.SPACE_S4, UiTokens.SPACE_S4, UiTokens.SPACE_S4))
 	lime.add_child(UiKit.label("TypeButtonOnAction · Give radish", UiTokens.STYLE_TYPE_BUTTON_ON_ACTION))
 	col.add_child(lime)

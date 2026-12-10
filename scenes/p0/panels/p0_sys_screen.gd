@@ -190,7 +190,7 @@ func _init() -> void:
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_caption)
-	_pin = _scene_panel("ScenePin", SCENE_PIN_SIDE * 0.5, UiTokens.COLOR_PRIMARY, 2.0)
+	_pin = _scene_panel("ScenePin", SCENE_PIN_SIDE * 0.5, UiPalette.primary(), 2.0)
 	_pin_icon = TextureRect.new()
 	_pin_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_pin_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
@@ -206,7 +206,7 @@ func _init() -> void:
 	add_child(_bar_track)
 	_bar_fill = Panel.new()
 	_bar_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_bar_fill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, SCENE_BAR.y * 0.5))
+	_bar_fill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), SCENE_BAR.y * 0.5))
 	_bar_fill.size = Vector2(0, SCENE_BAR.y)
 	_bar_track.add_child(_bar_fill)
 	_slow_pill = _scene_panel("SlowPill", SCENE_SLOW_H * 0.5)

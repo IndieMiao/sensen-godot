@@ -72,7 +72,7 @@ func _draw() -> void:
 	var box := StyleBoxFlat.new()
 	box.draw_center = false
 	box.set_border_width_all(int(round(stroke)))
-	box.border_color = Color(UiTokens.COLOR_PRIMARY, ring_alpha())
+	box.border_color = Color(UiPalette.primary(), ring_alpha())
 	box.set_corner_radius_all(int(round(radius)))
 	box.anti_aliasing = true
 	draw_style_box(box, rect)

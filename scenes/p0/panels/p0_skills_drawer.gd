@@ -136,7 +136,7 @@ func _milestone(m: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", int(UiTokens.SPACE_WITHIN))
 	var mark := UiKit.icon(CHECK if str(m.mark) == "done" else (LOCK if str(m.mark) == "locked" else null), _MARK)
-	mark.self_modulate = UiTokens.COLOR_PRIMARY if str(m.mark) == "done" else UiTokens.COLOR_SECONDARY
+	mark.self_modulate = UiPalette.primary() if str(m.mark) == "done" else UiTokens.COLOR_SECONDARY
 	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(mark)
 	var line := UiKit.label(str(m.line), UiTokens.STYLE_C11_B, UiTokens.COLOR_TEXT if str(m.mark) != "locked" else UiTokens.COLOR_SECONDARY)

@@ -148,5 +148,5 @@ class _Ring extends Control:
 		var p := tile.progress()
 		if p > 0.0:
 			draw_arc(c, r - t * 0.5, -PI * 0.5, -PI * 0.5 + TAU * p, maxi(8, int(64 * p)),
-				UiTokens.COLOR_AMBER if short else UiTokens.COLOR_PRIMARY, t, true)
+				UiTokens.COLOR_AMBER if short else UiPalette.primary(), t, true)
 		draw_circle(c, r - t, UiTokens.COLOR_WARM if short else UiTokens.COLOR_TILE_CORE, true, -1.0, true)

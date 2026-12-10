@@ -19,7 +19,8 @@ signal cancelled
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 const Art = preload("res://modules/farm/farm_art.gd")
 # The main farm's placement look (P0FarmDecor, spec v2 284), kept here so the parcel scene does not load the P0 farm.
-const OK_FILL := Color(UiTokens.COLOR_PRIMARY, 0.30)
+## The may-stand fill: the primary at 30 % (UiPalette: the dynamic farm's own primary, SEN-C-687), read when painted.
+static func ok_fill() -> Color: return Color(UiPalette.primary(), 0.30)
 const BAD_FILL := Color(UiTokens.COLOR_DANGER, 0.35)
 const SAND := Color(0.86, 0.74, 0.50, 0.30)
 const HALO_R := 3
@@ -274,7 +275,7 @@ func _safe_bottom() -> float:
 ## lines on core cells within HALO_R, fading; the protected path's cells in reach in sand (Keep the path clear).
 func _paint() -> void:
 	var footprint := Building.cells(at, base, rotation_steps, Building.type_cutouts(type))
-	var fill := BAD_FILL if reason != "" else OK_FILL
+	var fill := BAD_FILL if reason != "" else ok_fill()
 	var r := HALO_R
 	var lines: Array = []
 	var sand: Array = []

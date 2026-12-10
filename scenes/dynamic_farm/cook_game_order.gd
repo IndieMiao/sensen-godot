@@ -172,7 +172,7 @@ func _draw() -> void:
 		if grades[i] == "miss" and t > int(plan.cues[i]) + 1500: continue
 		var x := hit_x + float(int(plan.cues[i]) - t) * speed / 1000.0
 		if x < left - 20.0 or x > right + 20.0: continue
-		var c := UiTokens.COLOR_DISABLED_INK if grades[i] == "miss" else Glyphs.color("ui_primary", UiTokens.COLOR_PRIMARY)
+		var c := UiTokens.COLOR_DISABLED_INK if grades[i] == "miss" else Glyphs.color("ui_primary", UiPalette.primary())
 		draw_circle(Vector2(x, lane_y), 13.0, c, true, -1.0, true)
 		var label := str(i + 1)
 		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x

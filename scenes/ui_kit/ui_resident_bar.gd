@@ -74,17 +74,20 @@ func _init(data_: Dictionary = {}) -> void:
 ## The affinity stage's tone, by its place in content affinity.stages (用户 on 225 验收; 不知火舞's palette, 197 / 225):
 ## [fill, ink]. The bar's stage pill and the profile's StateBadge read the same table; no edge, sizes as they were.
 ## Kindred's ink is text, not goldInk (3.6:1 on gold). The meter keeps its own fill: the pill says the stage.
-const STAGE_TONES := [
-	[UiTokens.COLOR_TILE_CORE, UiTokens.COLOR_SECONDARY],             # Stranger
-	[UiTokens.COLOR_PRIMARY_TINT, UiTokens.COLOR_PRIMARY],            # Acquainted
-	[UiTokens.COLOR_ROLE_TACKLE_TINT, UiTokens.COLOR_ROLE_TACKLE],    # Familiar
-	[UiTokens.COLOR_ROLE_MARKET_TINT, UiTokens.COLOR_ROLE_MARKET],    # Trusted
-	[UiTokens.COLOR_GOLD, UiTokens.COLOR_TEXT],                       # Kindred
-]
+## Acquainted's ink is the primary as the package draws it (UiPalette, SEN-C-687), so the table is read when asked.
+static func stage_tones() -> Array:
+	return [
+		[UiTokens.COLOR_TILE_CORE, UiTokens.COLOR_SECONDARY],             # Stranger
+		[UiTokens.COLOR_PRIMARY_TINT, UiPalette.primary()],               # Acquainted
+		[UiTokens.COLOR_ROLE_TACKLE_TINT, UiTokens.COLOR_ROLE_TACKLE],    # Familiar
+		[UiTokens.COLOR_ROLE_MARKET_TINT, UiTokens.COLOR_ROLE_MARKET],    # Trusted
+		[UiTokens.COLOR_GOLD, UiTokens.COLOR_TEXT],                       # Kindred
+	]
 
 ## A stage index out of the table (unknown) reads as Stranger.
 static func stage_tone(index: int) -> Array:
-	return STAGE_TONES[index] if index >= 0 and index < STAGE_TONES.size() else STAGE_TONES[0]
+	var tones := stage_tones()
+	return tones[index] if index >= 0 and index < tones.size() else tones[0]
 
 ## The AffinityMeter row's stage pill (C10 ExtraBold) in its stage's tone.
 static func stage_pill(stage: String, index: int) -> PanelContainer:
@@ -127,5 +130,5 @@ class _Meter extends Control:
 		var r := size.y * 0.5
 		draw_style_box(UiStyleBox.make(UiTokens.COLOR_BORDER, UiTokens.RADIUS_TRACK), Rect2(Vector2.ZERO, size))
 		if progress > 0.0:
-			draw_style_box(UiStyleBox.make(UiTokens.COLOR_PRIMARY, UiTokens.RADIUS_TRACK),
+			draw_style_box(UiStyleBox.make(UiPalette.primary(), UiTokens.RADIUS_TRACK),
 				Rect2(Vector2.ZERO, Vector2(maxf(r * 2.0, size.x * progress), size.y)))

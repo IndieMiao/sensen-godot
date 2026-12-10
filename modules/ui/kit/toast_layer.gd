@@ -197,7 +197,7 @@ static func panel_style(_severity: Severity = Severity.INFO) -> UiStyleBox:
 ## The disc's colour per tone: success `action/primary`, info `phone/accent`, refused / error `action/danger`.
 static func disc_color(severity: Severity) -> Color:
 	match severity:
-		Severity.SUCCESS: return UiTokens.COLOR_ACTION_PRIMARY
+		Severity.SUCCESS: return UiPalette.primary()
 		Severity.REFUSED, Severity.ERROR: return UiTokens.COLOR_ACTION_DANGER
 	return UiTokens.COLOR_PHONE_ACCENT
 

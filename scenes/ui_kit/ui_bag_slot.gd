@@ -101,7 +101,7 @@ func _draw() -> void:
 	var r := minf(size.x, size.y) * 0.5
 	draw_circle(c, r, UiTokens.COLOR_SURFACE_SLOT, true, -1.0, true)
 	if _ring_alpha > 0.0:
-		draw_arc(c, r - _RING * 0.5, 0.0, TAU, 64, Color(UiTokens.COLOR_ACTION_PRIMARY, _ring_alpha), _RING, true)
+		draw_arc(c, r - _RING * 0.5, 0.0, TAU, 64, Color(UiPalette.primary(), _ring_alpha), _RING, true)
 	match state:
 		State.LOCKED:
 			draw_texture_rect(LOCK, Rect2(c - Vector2.ONE * _LOCK * 0.5, Vector2.ONE * _LOCK), false, UiTokens.COLOR_TEXT_MUTED)

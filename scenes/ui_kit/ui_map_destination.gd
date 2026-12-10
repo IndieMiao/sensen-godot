@@ -89,7 +89,7 @@ func _init(icon_: Texture2D = null, text_ := "", plate_ := false) -> void:
 	_disc = Panel.new()
 	_disc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_disc.size = Vector2(DISC, DISC)
-	_disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, DISC * 0.5, UiTokens.COLOR_PRIMARY, UiTokens.STROKE_DEFAULT))
+	_disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, DISC * 0.5, UiPalette.primary(), UiTokens.STROKE_DEFAULT))
 	_pin.add_child(_disc)
 	_icon = UiKit.icon(null, ICON)
 	_icon.position = Vector2.ONE * (DISC - ICON) * 0.5
@@ -142,7 +142,7 @@ func set_silhouette(v: bool) -> void:
 	_disc.size = Vector2(d, d)
 	_disc.position = Vector2.ONE * (DISC - d) * 0.5   # centred where the full disc is: the point does not move
 	_disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE, d * 0.5,
-		UiTokens.COLOR_BORDER if v else UiTokens.COLOR_PRIMARY, UiTokens.STROKE_DEFAULT))
+		UiTokens.COLOR_BORDER if v else UiPalette.primary(), UiTokens.STROKE_DEFAULT))
 	var side := SILHOUETTE_ICON if v else ICON
 	_icon.custom_minimum_size = Vector2(side, side)   # first: a size under the old minimum would be clamped back up
 	_icon.size = Vector2(side, side)
@@ -171,7 +171,7 @@ func set_locked(v: bool) -> void:
 	locked = v
 	if _disc == null: return
 	_disc.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_DISABLED if v else UiTokens.COLOR_SURFACE,
-		DISC * 0.5, UiTokens.COLOR_BORDER if v else UiTokens.COLOR_PRIMARY, UiTokens.STROKE_DEFAULT))
+		DISC * 0.5, UiTokens.COLOR_BORDER if v else UiPalette.primary(), UiTokens.STROKE_DEFAULT))
 	_icon.material = _ink() if v or silhouette else null
 	_label.add_theme_color_override(&"font_color", UiTokens.COLOR_DISABLED_INK if v else UiTokens.COLOR_TEXT)
 	if v and _lock == null:
@@ -298,7 +298,7 @@ static func count_pill() -> PanelContainer:
 	var pill := PanelContainer.new()
 	pill.name = "Count"
 	pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_PRIMARY, 8.0).with_margins(4.0, 1.0, 4.0, 1.0))
+	pill.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiPalette.primary(), 8.0).with_margins(4.0, 1.0, 4.0, 1.0))
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override(&"separation", 2)

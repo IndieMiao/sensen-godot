@@ -157,7 +157,7 @@ class EmoteKey extends Control:
 		draw_texture_rect(ICONS[kind], Rect2((size - Vector2(KEY_ICON, KEY_ICON)) * 0.5, Vector2(KEY_ICON, KEY_ICON)), false)
 		if cooling > 0.0:
 			var r := KEY * 0.5 + ARC_W * 0.5
-			draw_arc(size * 0.5, r, -PI * 0.5, -PI * 0.5 + TAU * cooling, 48, UiTokens.COLOR_ACTION_PRIMARY, ARC_W, true)
+			draw_arc(size * 0.5, r, -PI * 0.5, -PI * 0.5 + TAU * cooling, 48, UiPalette.primary(), ARC_W, true)
 
 	func _gui_input(e: InputEvent) -> void:
 		if Kit.up(e):

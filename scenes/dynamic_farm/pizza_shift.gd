@@ -3121,7 +3121,7 @@ class UndoKey extends Control:
 		draw_circle(c, 20.0, UiTokens.COLOR_GLASS_FILL)
 		var icon := GameUi.icon("rotate-ccw")
 		if icon != null: draw_texture_rect(icon, Rect2(c - Vector2(10, 10), Vector2(20, 20)), false, Color.WHITE)
-		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiTokens.COLOR_ACTION_PRIMARY, 3.0, true)
+		if _ring > 0.0: draw_arc(c, 21.0, -PI * 0.5, -PI * 0.5 + TAU * _ring, 48, UiPalette.primary(), 3.0, true)
 	func _gui_input(e: InputEvent) -> void:
 		if e.device == InputEvent.DEVICE_ID_EMULATION: return   # SEN-C-673: a finger comes twice (its emulated mouse too)
 		if (e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT) or e is InputEventScreenTouch:

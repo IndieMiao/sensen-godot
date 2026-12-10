@@ -125,7 +125,7 @@ func _build_field() -> void:
 	field.add_theme_font_size_override(&"font_size", 14)
 	field.add_theme_color_override(&"font_color", UiTokens.COLOR_TEXT)
 	field.add_theme_color_override(&"font_placeholder_color", UiTokens.COLOR_TEXT_MUTED)
-	field.add_theme_color_override(&"caret_color", UiTokens.COLOR_ACTION_PRIMARY)
+	field.add_theme_color_override(&"caret_color", UiPalette.primary())
 	_field_style = StyleBoxFlat.new()
 	_field_style.bg_color = UiTokens.COLOR_SURFACE_RAISED
 	_field_style.set_corner_radius_all(int(FIELD_H * 0.5))
@@ -174,7 +174,7 @@ func _build_field() -> void:
 
 func _restyle_field() -> void:
 	var on := field.has_focus()
-	_field_style.border_color = UiTokens.COLOR_ACTION_PRIMARY if on else FIELD_EDGE
+	_field_style.border_color = UiPalette.primary() if on else FIELD_EDGE
 	_field_style.set_border_width_all(2 if on else 1)   # README's 1.5 at rest: 1 here (no half pixels in a StyleBoxFlat)
 	field.queue_redraw()
 
@@ -514,7 +514,7 @@ func _bubble_style(mine: bool, picked: bool) -> StyleBoxFlat:
 		sb.shadow_size = int(UiTokens.ELEVATION_E1_BLUR * 0.5)
 		sb.shadow_offset = Vector2(0, UiTokens.ELEVATION_E1_OFFSET_Y)
 	if picked:
-		sb.border_color = UiTokens.COLOR_ACTION_PRIMARY
+		sb.border_color = UiPalette.primary()
 		sb.set_border_width_all(2)
 	return sb
 
@@ -650,10 +650,10 @@ class SendKey extends Control:
 	func _draw() -> void:
 		var c := size * 0.5
 		var r := SEND * 0.5
-		draw_circle(c, r, UiTokens.COLOR_ACTION_PRIMARY if armed else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
+		draw_circle(c, r, UiPalette.primary() if armed else UiTokens.COLOR_ACTION_DISABLED, true, -1.0, true)
 		if wait > 0:
 			var left := float(wait) / float(maxi(1, _wait_from))
-			draw_arc(c, r - ARC_W * 0.5, -PI * 0.5, -PI * 0.5 + TAU * left, 48, UiTokens.COLOR_ACTION_PRIMARY, ARC_W, true)
+			draw_arc(c, r - ARC_W * 0.5, -PI * 0.5, -PI * 0.5 + TAU * left, 48, UiPalette.primary(), ARC_W, true)
 			var f := UiKit.font(&"extrabold")
 			var t := "%d" % wait
 			var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x

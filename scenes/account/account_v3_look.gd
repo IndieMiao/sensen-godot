@@ -42,11 +42,11 @@ static func style_field(c: Control, error := false, right := UiTokens.SPACE_S6) 
 	c.add_theme_stylebox_override(&"normal", field_box(edge, fill, false, right))
 	c.add_theme_stylebox_override(&"hover", field_box(edge, fill, false, right))
 	c.add_theme_stylebox_override(&"read_only", field_box(UiTokens.COLOR_SECONDARY_EDGE, UiTokens.COLOR_SURFACE_SUNKEN, false, right))
-	c.add_theme_stylebox_override(&"focus", field_box(UiTokens.COLOR_ACTION_DANGER if error else UiTokens.COLOR_ACTION_PRIMARY, fill, true, right))
+	c.add_theme_stylebox_override(&"focus", field_box(UiTokens.COLOR_ACTION_DANGER if error else UiPalette.primary(), fill, true, right))
 	if c is OptionButton:
-		c.add_theme_stylebox_override(&"pressed", field_box(UiTokens.COLOR_ACTION_PRIMARY, fill, true, right))
+		c.add_theme_stylebox_override(&"pressed", field_box(UiPalette.primary(), fill, true, right))
 		c.add_theme_stylebox_override(&"disabled", field_box(UiTokens.COLOR_SECONDARY_EDGE, UiTokens.COLOR_SURFACE_SUNKEN, false, right))
-		c.add_theme_stylebox_override(&"hover_pressed", field_box(UiTokens.COLOR_ACTION_PRIMARY, fill, true, right))
+		c.add_theme_stylebox_override(&"hover_pressed", field_box(UiPalette.primary(), fill, true, right))
 		style_list(c as OptionButton)
 	var size := UiKit.theme().get_font_size(&"font_size", UiTokens.STYLE_TYPE_BODY)
 	c.add_theme_font_override(&"font", UiKit.font(&"bold") if c is OptionButton else UiKit.font())
@@ -56,7 +56,7 @@ static func style_field(c: Control, error := false, right := UiTokens.SPACE_S6) 
 	if c is LineEdit:
 		c.add_theme_color_override(&"font_placeholder_color", UiTokens.COLOR_TEXT_MUTED)
 		c.add_theme_color_override(&"caret_color", UiTokens.COLOR_PRIMARY_INK)
-		c.add_theme_color_override(&"selection_color", Color(UiTokens.COLOR_ACTION_PRIMARY, 0.35))
+		c.add_theme_color_override(&"selection_color", Color(UiPalette.primary(), 0.35))
 	c.custom_minimum_size.y = FIELD_H
 
 ## The dropdown's list: rows LIST_ROW_H high (its text or radio mark, whichever is taller, plus the spacing).
@@ -162,7 +162,7 @@ static func draw_code(canvas: Control, field: LineEdit) -> void:
 	for i in n:
 		var rect := Rect2(Vector2(i * (w + CODE_GAP), 0), Vector2(w, canvas.size.y))
 		var active := field.has_focus() and i == mini(next, n - 1)
-		var box := field_box(UiTokens.COLOR_ACTION_PRIMARY if active else UiTokens.COLOR_SECONDARY_EDGE, UiTokens.COLOR_SURFACE_RAISED, active)
+		var box := field_box(UiPalette.primary() if active else UiTokens.COLOR_SECONDARY_EDGE, UiTokens.COLOR_SURFACE_RAISED, active)
 		box.set_corner_radius_all(UiTokens.RADIUS_MD)
 		canvas.draw_style_box(box, rect)
 		if i < next:
