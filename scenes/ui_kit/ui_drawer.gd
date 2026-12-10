@@ -156,8 +156,11 @@ func play_out(scrim_: CanvasItem, done: Callable) -> void:
 ## (arc easing), `motion/stagger/reward` apart; `landed` runs as the first one lands (the host bumps and rolls its Coins).
 ## Reduced, or no target: nothing flies and `landed` runs at once (只计数).
 func fly_coins(coins: int, from: Vector2, to: Control, landed: Callable) -> void:
-	var host := get_parent() as Control
-	if UiMotion.reduced or coins <= 0 or host == null or to == null or not to.is_visible_in_tree() or not is_inside_tree():
+	coins_fly(get_parent() as Control, coins, from, to, landed)
+
+## SEN-C-684: fly_coins() with the coins drawn over `host` (a modal panel's counter: the panel itself).
+static func coins_fly(host: Control, coins: int, from: Vector2, to: Control, landed: Callable) -> void:
+	if UiMotion.reduced or coins <= 0 or host == null or to == null or not to.is_visible_in_tree() or not host.is_inside_tree():
 		if landed.is_valid(): landed.call()
 		return
 	var count := mini(UiTokens.MOTION_LIMIT_COIN_ICONS, coins)

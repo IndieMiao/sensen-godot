@@ -10,6 +10,9 @@ extends PanelContainer
 ##   note                   optional C10 B secondary line under the bubble ("Shares the 3 cups a day with tea")
 ## The unattended Homestead Stall (FARM-6) has no keeper bar. Names and places are data (the outpost's ctx), never
 ## written here. `close_pressed` from the Close button.
+## SEN-C-684 (SEN-C-682 D-1848, owner SEN-Q-1079; LOCK-16 reconsidered, dynamic farm only): `in_panel` — the bar at the
+## top of a modal panel's body: no title row and no Close (the panel's name tag and ✕ have them), no fixed width; the
+## portrait, `Role · Name`, the bubble and the role tint stay.
 
 signal close_pressed
 
@@ -45,10 +48,13 @@ var place := "": set = set_place
 var keeper := "": set = set_keeper
 var line := "": set = set_line
 var note := "": set = set_note
+var in_panel := false: set = set_in_panel
 
 var _ring: Panel
 var _head: TextureRect
 var _title: Label
+var _title_row: HBoxContainer
+var _close: Control
 var _place: Label
 var _keeper: Label
 var _bubble: _Bubble
@@ -88,23 +94,24 @@ func _init(role_: Role = Role.TACKLE) -> void:
 	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	text.add_theme_constant_override(&"separation", 0)
 	header.add_child(text)
-	var title_row := HBoxContainer.new()
-	title_row.add_theme_constant_override(&"separation", int(UiTokens.SPACE_WITHIN))
-	text.add_child(title_row)
+	_title_row = HBoxContainer.new()
+	_title_row.add_theme_constant_override(&"separation", int(UiTokens.SPACE_WITHIN))
+	text.add_child(_title_row)
 	_title = UiKit.label("", UiTokens.STYLE_C14_XB)
-	title_row.add_child(_title)
+	_title_row.add_child(_title)
 	_place = UiKit.label("", UiTokens.STYLE_C10_B, UiTokens.COLOR_SECONDARY)
 	_place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_place.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_place.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_place.size_flags_vertical = Control.SIZE_FILL
-	title_row.add_child(_place)
+	_title_row.add_child(_place)
 	_keeper = UiKit.label("", UiTokens.STYLE_C11_XB)
 	text.add_child(_keeper)
 	var close := UiCloseButton.new()
 	close.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	close.pressed.connect(func(): close_pressed.emit())
 	header.add_child(close)
+	_close = close
 	_bubble = _Bubble.new()
 	_bubble.add_theme_stylebox_override(&"panel", UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, _BUBBLE_RADIUS)
 		.with_margins(_BUBBLE_PAD.x, _BUBBLE_PAD.y, _BUBBLE_PAD.x, _BUBBLE_PAD.y))
@@ -155,6 +162,12 @@ func set_note(v: String) -> void:
 	_note.text = v
 	_note.visible = v != ""
 	_note_gap.visible = v != ""
+
+func set_in_panel(v: bool) -> void:
+	in_panel = v
+	_title_row.visible = not v
+	_close.visible = not v
+	custom_minimum_size.x = 0.0 if v else UiTokens.SIZE_QUICK_BAR_W
 
 ## Role for a counter id ("market", "tackle", "tea", "post").
 static func role_of(id: String) -> Role:
