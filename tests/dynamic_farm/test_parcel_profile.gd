@@ -40,7 +40,7 @@ func row(page: Node, row_name: String) -> Node:
 
 ## C-677 (C-85 ③-A, the owner's SEN-Q-124): the dynamic farm's Settings in the v3 page type. `profile_back` is the
 ## profile's ‹ (the back keeps its place from the profile to Settings).
-func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
+func check_paper_settings(settings: Control, profile_back: Rect2, host: Control) -> void:
 	var Page: GDScript = settings.get_script()
 	verify(settings.paper, "C-677: the dynamic farm's Settings is a v3 page")
 	var header: Control = settings.header
@@ -74,8 +74,10 @@ func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
 	var privacy_title: Label = settings.find_child("Group Privacy", true, false)
 	verify(legal != null and legal.uppercase and legal.text == "Legal" and legal.theme_type_variation == UiTokens.STYLE_CAPTION_XB12
 		and legal.get_theme_color(&"font_color") == UiTokens.COLOR_TEXT_MUTED, "group titles ExtraBold 12 upper case, muted; the words as before")
-	verify(privacy_title != null and is_equal_approx(privacy_title.get_global_rect().position.y, header.get_global_rect().end.y + 12.0),
-		"the first group 12 under the top bar")
+	var general_title: Label = settings.find_child("Group General", true, false)
+	verify(general_title != null and is_equal_approx(general_title.get_global_rect().position.y, header.get_global_rect().end.y + 12.0),
+		"the first group (General, C-689) 12 under the top bar")
+	verify(privacy_title != null and general_title.get_index() < privacy_title.get_index(), "General before Privacy")
 	verify(is_equal_approx(card.get_global_rect().position.y - legal.get_global_rect().end.y, 6.0), "6 between a group title and its card")
 	var visits: UiSettingRow = row(settings, "FarmVisits")
 	var blocked: UiSettingRow = row(settings, "BlockedPlayers")
@@ -89,7 +91,7 @@ func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
 		"Sign out: the 44 outlined key, the lists' width")
 	verify(del.text == "Delete account" and del.get_theme_color(&"font_color") == UiTokens.COLOR_ACTION_DANGER and is_equal_approx(del.size.y, 44.0),
 		"Delete account: the danger text link, a 44 touch height")
-	verify(settings.find_child("Group General", true, false) == null, "no General group until a row is given (C-678 brings Reduce motion)")
+	await check_sound_row(settings, card, host)
 	var slot := UiSettingRow.new(UiSettingRow.Kind.TOGGLE, "General row")
 	var with_general: Control = Page.settings("", 0.0, 0.0, {}, "", Page.BLOCKED_UNREAD, false, "", "x", "", "", "", false, [], true, [slot])
 	var general: Node = with_general.find_child("Group General", true, false)
@@ -104,6 +106,53 @@ func check_paper_settings(settings: Control, profile_back: Rect2) -> void:
 		and del.get_global_rect().position.y >= scroll.get_global_rect().position.y, "scrolled to the end: Delete account and Sign out show")
 	scroll.scroll_vertical = 0
 	await process_frame
+
+## C-689 (SEN-C-675 ③): General's one row, `Sound effects`, a 0–100 slider at the kept volume (80 with none kept); a
+## drag is heard at once and kept when it ends, the left end mutes the SFX bus, Settings opened again shows it.
+func check_sound_row(settings: Control, card: Control, host: Control) -> void:
+	var sound: UiSettingRow = row(settings, "SoundEffects")
+	var general_title: Label = settings.find_child("Group General", true, false)
+	verify(sound != null and sound.kind == UiSettingRow.Kind.SLIDER and sound.find_child("Title", true, false).text == "Sound effects"
+		and general_title.text == "General", "General: the `Sound effects` slider")
+	verify(sound.get_parent().get_child_count() == 1 and sound.find_child("Hit", true, false) == null, "its one row, and the row is no button")
+	verify(sound.level == 80 and sound.slider.min_value == 0 and sound.slider.max_value == 100, "80% with nothing kept, 0 to 100")
+	var bar := sound.slider.get_global_rect()
+	verify(bar.size == Vector2(148, 44) and is_equal_approx(card.get_global_rect().end.x - bar.end.x, 16.0)
+		and bar.position.y >= sound.get_global_rect().position.y and bar.end.y <= sound.get_global_rect().end.y,
+		"the slider 148 wide with a 44 touch height, 16 from the card's right, inside its 48 row (%s)" % bar)
+	var grabber: Texture2D = sound.slider.get_theme_icon(&"grabber")
+	var clear := grabber.get_image()
+	verify(grabber.get_size() == Vector2(22, 22) and clear.get_pixel(0, 0).a == 0.0 and clear.get_pixel(11, 11).a == 0.0,
+		"Slider's own grabber a clear 22 image: only the drawn knob shows (no placeholder checker)")
+	var bus := SfxBus.ensure()
+	# A real tap on the track's middle (the knob's travel is 148 less its 22): there at once, kept on release.
+	var at := bar.position + Vector2(11.0 + 0.5 * (148.0 - 22.0), 22.0)
+	for down in [true, false]:
+		var tap := InputEventMouseButton.new()
+		tap.button_index = MOUSE_BUTTON_LEFT
+		tap.pressed = down
+		tap.position = at
+		tap.global_position = at
+		root.push_input(tap, true)   # canvas coordinates
+		await process_frame
+	verify(sound.level == 50 and SfxBus.percent() == 50 and is_equal_approx(AudioServer.get_bus_volume_db(bus), linear_to_db(50.0 / 80.0)),
+		"a tap on the track's middle: 50%%, heard and kept (%d, kept %d)" % [sound.level, SfxBus.percent()])
+	sound.slider.drag_started.emit()
+	sound.slider.value = 30
+	verify(SfxBus.percent() == 50 and is_equal_approx(AudioServer.get_bus_volume_db(bus), linear_to_db(30.0 / 80.0)),
+		"dragging: heard at 30% at once, the 50 still kept")
+	sound.slider.value = 0
+	sound.slider.drag_ended.emit(true)
+	verify(AudioServer.is_bus_mute(bus) and SfxBus.percent() == 0, "let go at the left end: the bus muted, 0 kept")
+	var again: Control = host.open_settings()
+	await process_frame
+	verify(row(again, "SoundEffects").level == 0, "Settings opened again: the slider at the kept 0")
+	host.back()
+	await process_frame
+	sound.slider.value = 80
+	sound.slider.drag_ended.emit(true)
+	verify(SfxBus.percent() == 80 and not AudioServer.is_bus_mute(bus) and is_zero_approx(AudioServer.get_bus_volume_db(bus)),
+		"back to 80%: unmuted at 0 dB")
 
 func idle(rig: Node) -> void:
 	for i in 900:
@@ -122,6 +171,10 @@ func _run() -> void:
 	# C-672: the outfits' folder, one per process (the project's checkouts on a machine share user://); removed at the end.
 	var outfits := "user://test_parcel_profile_%d" % OS.get_process_id()
 	avatar.store.base_dir = outfits
+	# C-689: the Sound effects volume kept in a file of this process's own, removed at the end.
+	var sound_store := "user://test_parcel_profile_sound_%d.cfg" % OS.get_process_id()
+	var sound_was := SfxBus.store_path
+	SfxBus.store_path = sound_store
 	avatar.user_id = "c128"
 	var telemetry: bool = MapUsage.saved()
 	var telemetry_file := FileAccess.file_exists(str(MapUsage.PREFS))
@@ -218,7 +271,7 @@ func _run() -> void:
 	verify(row(settings, "DeleteAccount") != null and sign_out != null
 		and sign_out.get_global_rect().position.y > row(settings, "DeleteAccount").get_global_rect().end.y,
 		"signed in: Delete account, then Sign out at the foot (C-293)")
-	await check_paper_settings(settings, profile_back)
+	await check_paper_settings(settings, profile_back, host)
 	# C-242: the dynamic farm's own Privacy Policy, first in Legal once its page is up; C-255: it is up, so the row shows.
 	var Host: GDScript = host.get_script()
 	verify(Host.PRIVACY_URL == "https://gensen.app/privacy-dynamic-farm" and Host.PRIVACY_URL != load("res://modules/p0/p0_legal.gd").PRIVACY_ANDROID,
@@ -376,6 +429,8 @@ func _run() -> void:
 	if not telemetry_file: DirAccess.remove_absolute(str(MapUsage.PREFS))
 	for file in DirAccess.get_files_at(outfits): DirAccess.remove_absolute(outfits.path_join(file))
 	DirAccess.remove_absolute(outfits)
+	if FileAccess.file_exists(sound_store): DirAccess.remove_absolute(sound_store)
+	SfxBus.store_path = sound_was
 	avatar.store.base_dir = saved_store
 	avatar.user_id = saved_user
 	net.account.token = token_was; net.account.user_id = user_was

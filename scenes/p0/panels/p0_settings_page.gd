@@ -158,7 +158,8 @@ func _init(kind_ := Kind.SETTINGS, title := "Settings", safe_top := 0.0, safe_bo
 ## `privacy_rows` (its own rows, e.g. the `Farm visits` switch) go first in the Privacy group, before Blocked players.
 ## C-677: `paper` draws the page in the v3 look (see the head). `general_rows`: a `General` group of the caller's rows
 ## between Account and Privacy, where C-85 ③ puts `Reduce motion` (wired by C-678) and where a volume row could go
-## (C-675); none given (now), no General group. P0 has a `General` group of its own for Language and keeps it.
+## (C-675: the dynamic farm's `Sound effects` slider, C-689); none given, no General group. P0 has a `General` group
+## of its own for Language and keeps it.
 const ACCOUNT_ROW := {"apple": "Signed in with Apple", "google": "Signed in with Google", "email": "Signed in with email",
 	"code": "Signed in with a test code"}
 const _END_GAP := 8     # Legal → Sign out: 24 with the column's two 8s

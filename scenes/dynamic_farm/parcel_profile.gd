@@ -26,6 +26,7 @@ extends Control
 ## C-677 (C-85 ③, the owner's SEN-Q-124): Settings and the pages under it (Blocked players, Licenses, a licence's text,
 ## Map data) in the v3 page type (P0SettingsPage `paper`): cream paper, the profile's top bar (white back disc and the
 ## name tag), white radius-16 lists of 48 rows; the same rows, words, order and actions as before.
+## C-689 (SEN-C-675 ③): Settings opens with a `General` group, its one row the `Sound effects` slider (sound_row).
 ## English only (C-82#48): the dynamic farm keeps Journey's 中文 table loaded, so the locale is English while these pages
 ## are open and comes back when they close.
 ## ‹ and Android Back (back()) close the page on top, the profile last; `closed` then.
@@ -53,6 +54,7 @@ const SafetyApi := preload("res://modules/dynamic_farm/parcel_safety_api.gd")
 const VisitsApi := preload("res://modules/dynamic_farm/parcel_visits_api.gd")
 ## C-392 (SEN-C-327 D-819 5A / 5B; C-327#33): the Privacy group's first row, signed in.
 const FARM_VISITS := "Farm visits"
+const SOUND_EFFECTS := "Sound effects"   # C-689: the row's words until PM settles them (SEN-C-45)
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
@@ -270,7 +272,7 @@ func open_settings() -> P0SettingsPage:
 	var blocked := P0SettingsPage.BLOCKED_NONE
 	if signed_in(): blocked = _blocked.size() if _blocked_read else P0SettingsPage.BLOCKED_UNREAD
 	var page := P0SettingsPage.settings(version_line(), _safe_top(), _safe_bottom(), {}, "", blocked,
-		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true)
+		false, "", privacy, "", "", "", false, [visits_row()] if signed_in() else [], true, [sound_row()])
 	if signed_in(): page.add_account_foot() # `Delete account ›` alone (C-243#9), then Sign out, the last (C-293)
 	page.back_pressed.connect(back)
 	page.open_pressed.connect(func(what: String):
@@ -301,6 +303,17 @@ func open_blocked_players(read := true) -> P0SettingsPage:
 	_push(page)
 	if read: _read_blocked(func(_list_changed: bool): _redraw(page, open_blocked_players.bind(false)))
 	return page
+
+# ---------------------------------------------------------------- Sound effects (C-689)
+## Settings › General › `Sound effects` (SEN-C-675 ③): the SFX bus's volume, 80 by default, signed in or not. A drag
+## changes what is heard at once; letting go keeps it on this phone (SfxBus), for the next launch. Left end: silent.
+func sound_row() -> UiSettingRow:
+	var row := UiSettingRow.new(UiSettingRow.Kind.SLIDER, SOUND_EFFECTS)
+	row.name = "SoundEffects"
+	row.level = SfxBus.percent()
+	row.slid.connect(func(level: int): SfxBus.set_percent(level, false))
+	row.slid_done.connect(func(level: int): SfxBus.set_percent(level))
+	return row
 
 # ---------------------------------------------------------------- Farm visits (C-392)
 ## Settings › Privacy › `Farm visits` (D-819 5A / 5B): on means anyone may visit the farm (the server's default). The
