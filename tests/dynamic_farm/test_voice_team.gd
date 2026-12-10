@@ -683,6 +683,8 @@ func _c642() -> void:
 	await frames(3)
 	var zone: Control = page.get("zone")
 	verify((zone.get("mic") as Control).get("look") == "banned", "C-642 ban: the team zone's Mic pill with the lock (5A)")
+	verify(Ui.LOCK.resource_path == "res://assets/ui/kit_icons/lock.svg" and (zone.get("mic") as Control).get("icon_tex") == Ui.LOCK,
+		"C-706: the banned Mic pill and the key's badge draw the solid lock (5A / 5B), not the outline one")
 	# the ban ends on this phone's clock: a fresh grant asked at once
 	var inv: int = v.named("invalidate").size()
 	t.banned_until = int(Time.get_unix_time_from_system() * 1000.0) - 1
