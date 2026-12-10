@@ -257,6 +257,9 @@ func _sheet_rows() -> void:
 	var hand_in := coop.find_child("HandIn", true, false) as Control
 	_check(is_equal_approx(cr.size.y, 144.0) and is_equal_approx(hand_in.position.y, 10.0) and is_equal_approx(cr.size.y - hand_in.get_rect().end.y, 10.0),
 		"the hen's card is 144 high, 10 above and under its row (card %s row %s)" % [cr, hand_in.get_rect()])
+	# C-711 (SEN-C-701 design v2's white rows, radius 16): every card's corners 16, the Kitchen Upgrades card's.
+	var radii: Array = sheet.cards.values().map(func(c: Control): return (c.get_theme_stylebox(&"panel") as UiStyleBox).corner_radius)
+	_check(radii == [Vector4.ONE * 16.0, Vector4.ONE * 16.0, Vector4.ONE * 16.0], "every card's corners 16, the kitchen card's (%s)" % [radii])
 	var pen_key := (sheet.keys.sheep_pen as Control).get_global_rect()
 	var pen_name := (sheet.cards.sheep_pen.find_child("Name", true, false) as Control).get_global_rect()
 	_check(absf(pen_key.get_center().y - pen_name.get_center().y) < 1.5 and pen_key.position.x > pen_name.end.x,
