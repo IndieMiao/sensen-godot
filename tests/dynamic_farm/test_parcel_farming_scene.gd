@@ -1264,6 +1264,30 @@ func _sow_line_follows_seed(farming: Node) -> void:
 	farming._draw_bag()
 	await create_timer(0.4).timeout
 
+## C-683 (C-236's V-832: `+2 Timber` rose over the top guide bar): with the card up, a gather's two lines from a drop
+## right under the bar start lower, so that risen they stay FLOAT_GUIDE_GAP under it; from lower down they start where
+## the drop is, as before. The lines made here are taken down again (the real gather's lines follow).
+func _floats_under_guide(farming: Node, item: String, energy: int) -> void:
+	var origin: Vector2 = farming._ui.get_global_rect().position
+	var bar_bottom: float = farming._tip.get_global_rect().end.y - origin.y
+	var x: float = farming._ui.size.x * 0.5
+	var low := Vector2(x, bar_bottom + 400.0)
+	_check(farming._tip.is_visible_in_tree() and farming.float_clear_of_guide(low, 2) == low,
+		"C-683: a drop well under the guide bar floats from where it is")
+	var high := Vector2(x, bar_bottom + 10.0)
+	_check(farming.float_clear_of_guide(high, 2).y > high.y, "C-683: a drop just under the guide bar floats from lower down")
+	farming._gather_floats({item: 2}, energy, high, false)
+	var lines: Array = [farming._ui.get_node_or_null("Gain_" + item), farming._ui.get_node_or_null("EnergyFloat")]
+	_check(lines.all(func(l): return l is UiGainFloat), "C-683: the item and Energy lines are up")
+	if lines.all(func(l): return l is UiGainFloat):
+		var tops: Array = lines.map(func(l: UiGainFloat) -> float: return l.position.y - UiTokens.MOTION_FLOAT_TEXT_RISE)
+		_check(tops.all(func(top: float) -> bool: return top >= bar_bottom + farming.FLOAT_GUIDE_GAP - 0.5)
+			and lines.all(func(l: UiGainFloat) -> bool: return l.size.y <= UiGainFloat.LINE_HEIGHT)
+			and tops[0] < tops[1], "C-683: risen, both lines stay under the guide bar (%.1f), the item's on top (%s)" % [bar_bottom, tops])
+	for l in lines: if l is Node: (l as Node).free()
+	farming._gain_lines.clear()
+	farming._float_batch = {}
+
 func _tip(farming: Node) -> String:
 	return farming._tip.tip if farming._tip.visible else ""
 
@@ -1338,6 +1362,7 @@ func _gather_taught(farming: Node) -> void:
 		"C-287: beside it the key reads %s, the card says to press it, the arrow goes (%s / %s)" % [words[1], farming._key.verb, _tip(farming)])
 	var floats := []
 	var item := str(farming.gatherables[marked].item)
+	_floats_under_guide(farming, item, words[4])
 	var had := int(farming.farm.bag.get(item, 0))   # C-290: the yard tree cleared earlier gave Timber too
 	farming._key.pressed_down.emit()   # held down: every hit
 	await process_frame
