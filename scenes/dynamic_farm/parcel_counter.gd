@@ -12,7 +12,8 @@ extends UiDrawer
 ## bumps and rolls as the first lands; a purchase rolls the coins down (they flash, nothing pops); a tap on a grey
 ## `Need N more coins` shakes the key and flashes the Coins number `action/danger` (no toast: the key already says it).
 ## C-211 (MS-15's rest): a stack sold out folds its card away (height to 0 in 200, exit) while its grid icon fades (120);
-## a purchase rolls the shelf row's `Bag ×N` up to the new count. Reduced: the card closes and the count changes at once.
+## a purchase rolls the shelf row's `Bag ×N` up to the new count. Reduced (C-678): the card and the icon fade out (120)
+## where they are, then the card closes; the count changes at once.
 ## C-231 (0.4.7): one row per seed the rules sell (carrot, wheat, potato, cabbage, corn, pumpkin); the shelf shows at most
 ## SHELF_ROWS of them and scrolls the rest (LOCK-15: no more than four rows; P0's counter shelf scrolls the same way).
 ## Below a crop's level (`crops.<crop>.min_level`) its Buy is grey `Farm Lv2 needed` (Scott's key's copy, C-192); a tap
@@ -150,7 +151,7 @@ func refresh(farm_: Dictionary) -> void:
 	var leaving := []
 	for id in grid.shown_items().map(func(it): return str(it.id)):
 		if int(farm.get("bag", {}).get(id, 0)) <= 0 and grid.cell_for(id) != null: leaving.append(grid.cell_for(id))
-	if not UiMotion.reduced and is_inside_tree():
+	if is_inside_tree():   # a 120 fade: reduced motion keeps it (C-678)
 		for cell: UiItemCell in leaving: _fade_icon(cell)
 	# The open card's stack sold out: it folds away (the grid dropping its selection then leaves the card to the fold).
 	if sheet.is_open() and _fold == null and int(farm.get("bag", {}).get(sheet.item_id(), 0)) <= 0: fold_sheet()
@@ -167,9 +168,10 @@ func refresh(farm_: Dictionary) -> void:
 	elif _fold != null: grid.clear_selection()
 
 ## MS-15: the sold-out stack's card folds away — clipped to a box that shrinks from its height to 0 (200, exit) as it
-## fades, the rows under it rising with it; then it closes. Reduced, or off screen: it closes at once.
+## fades, the rows under it rising with it; then it closes. Reduced (C-678, C-84 §5): it only fades (120) where it
+## stands, then closes. Off screen: it closes at once.
 func fold_sheet() -> void:
-	if UiMotion.reduced or not sheet.is_visible_in_tree():
+	if not sheet.is_visible_in_tree():
 		sheet.close()
 		return
 	var h := sheet.size.y
@@ -189,8 +191,11 @@ func fold_sheet() -> void:
 	shield.mouse_filter = Control.MOUSE_FILTER_STOP
 	_fold.add_child(shield)
 	var tw := UiMotion.tween(_fold, UiTokens.MOTION_EASING_EXIT)
-	tw.tween_property(_fold, "custom_minimum_size:y", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
-	tw.parallel().tween_property(sheet, "modulate:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
+	if UiMotion.reduced:
+		tw.tween_property(sheet, "modulate:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_FAST_MS))
+	else:
+		tw.tween_property(_fold, "custom_minimum_size:y", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
+		tw.parallel().tween_property(sheet, "modulate:a", 0.0, UiMotion.secs(UiTokens.MOTION_DURATION_BASE_MS))
 	tw.tween_callback(_end_fold)
 	_fold.set_meta(&"_ui_fold", tw)
 

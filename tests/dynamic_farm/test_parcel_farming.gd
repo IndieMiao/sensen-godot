@@ -951,8 +951,14 @@ func _crop_art_motion() -> void:
 		var drops := art.get_node_or_null(^"WaterDrops") as CPUParticles3D
 		var wet: CropArt.Layer = art._soil[CropArt.WET]
 		if reduced:
-			_check(block == null and drops == null and art.wetting().is_empty() and wet.count() == 1,
-				"reduced: the watered soil is simply wet")
+			# C-678 (C-84 §5): the fade to wet in 120, no drops.
+			_check(block != null and drops == null and art.wetting() == [cell], "reduced: the watered soil fades to wet, no drops")
+			await create_timer(0.06).timeout
+			var mid := block.material_override as StandardMaterial3D if is_instance_valid(block) else null
+			_check(mid != null and mid.albedo_color.get_luminance() < art._dry_material.albedo_color.get_luminance()
+				and not mid.albedo_color.is_equal_approx(art._wet_material.albedo_color), "reduced: …darkening")
+			await create_timer(0.12).timeout
+			_check(art.wetting().is_empty() and not is_instance_valid(block) and wet.count() == 1, "reduced: wet within 120 ms")
 		else:
 			_check(block != null and drops != null and drops.amount == UiTokens.MOTION_LIMIT_WATER_DROPS and art.wetting() == [cell],
 				"full: the watered cell fades on its own block, three drops splash")
