@@ -20,6 +20,8 @@ const TONE_COLORS := {
 	Tone.XP: UiTokens.COLOR_FLOAT_XP_V3, Tone.AFFINITY: UiTokens.COLOR_FLOAT_AFFINITY_V3,
 }
 const _ICON := 24.0
+## C-683: a line's height, its 24 icon's (the TypeFloat line beside it is shorter): what a stack of lines takes.
+const LINE_HEIGHT := _ICON
 ## The float outline's opacity over the scene (C-185 §7 suggested 0.55 → 0.75; a value, not a new style).
 const OUTLINE_ALPHA := 0.75
 
