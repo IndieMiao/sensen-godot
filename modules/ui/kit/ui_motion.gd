@@ -61,9 +61,12 @@ static func tween(node: Node, easing: Array) -> Tween:
 	tw.set_trans(easing[0]).set_ease(easing[1])
 	return tw
 
-## M-01: down = finger on (×0.94), up = released or moved off (back to ×1 with a small overshoot).
+## M-01: down = finger on (×0.94), up = released or moved off (back to ×1 with a small overshoot). C-691: the finger
+## going down is also the tap sound (SEN-C-690 U1; the farm's main action key is a UiSceneAction and does not come here),
+## heard with Reduce motion too.
 static func press(c: Control, down: bool) -> void:
 	if c == null or not c.is_inside_tree(): return
+	if down: Sfx.play(Sfx.TAP)
 	_kill(c, &"_ui_press")
 	c.pivot_offset = c.size * 0.5
 	if reduced:
@@ -208,9 +211,11 @@ static func flash(l: Control, color: Color) -> void:
 	l.set_meta(&"_ui_flash", tw)
 
 ## M-02 / MS-02: a refused (grey) key shakes ±4 three times in 200 (linear) and comes back where it was. Reduced:
-## no shake (the caller still flashes what is missing).
+## no shake (the caller still flashes what is missing). C-691: with the error sound (SEN-C-690 U3), reduced or not.
 static func shake(c: Control) -> void:
-	if c == null or not c.is_inside_tree() or reduced: return
+	if c == null or not c.is_inside_tree(): return
+	Sfx.play(Sfx.ERROR)
+	if reduced: return
 	var home: float = c.get_meta(&"_ui_shake_home") if c.has_meta(&"_ui_shake_home") else c.position.x
 	_kill(c, &"_ui_shake")
 	c.position.x = home

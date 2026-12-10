@@ -44,6 +44,7 @@ func _run() -> void:
 	await _turned(true)
 	await _turned(false)
 	await _drop()
+	await _combo()
 	_clean()
 	DirAccess.remove_absolute(DIR)
 	print("PARCEL_BOARD checks=%d failures=%d" % [checks, failures])
@@ -74,6 +75,11 @@ func _rules() -> void:
 		"tiers": band.call([2, 3], [3, 5], 10)} and q.templates.home_cooking == {"dish_tier": 1,
 		"habit": {"of": "cooking", "min": 5, "recent_seconds": 72 * 3600}, "tiers": band.call([1, 2], [2, 3], 20)},
 		"rules: the fish and dish requests (%s, %s)" % [q.templates.fresh_catch, q.templates.home_cooking])
+	# C-696 (owner SEN-Q-1096 / Q-281 / Q-1104 / Q-1107): from Lv4, 20% of new requests, one a day, 2–8 kinds, +40; Q-281's
+	# six the lower half of their Lv4 band, fish and dishes their template's Lv4 tier.
+	_check(q.combo == {"template": "combo_order", "min_level": 4, "chance_percent": 20, "daily_max": 1, "min_kinds": 2, "max_kinds": 8,
+		"bonus": 40, "qty": {"fresh_greens": [5, 6], "timber_run": [6, 8], "stone_order": [6, 8], "egg_basket": [3, 4], "fresh_milk": [2, 2],
+		"wool_bundle": [2, 2]}}, "rules: the combo order (%s)" % [q.combo])
 	var rules := ParcelFarm.rules()
 	_check(["crop_carrot", "wood", "stone", "egg", "milk", "wool"].map(func(i): return ParcelFarm.floor_price(rules, i)) == [12, 2, 2, 20, 45, 30],
 		"prices 12 / 2 / 2 / 20 / 45 / 30, Jasmine's own")
@@ -103,6 +109,16 @@ func _rules() -> void:
 	_check(bad.call(func(r): r.templates["x"] = {"group": "common_fish", "habit": {"of": "hunting", "min": 5, "recent_seconds": 3600}}),
 		"rules: an unknown habit refused")
 	_check(not bad.call(func(r): r.templates["x"] = {"group": "vegetable"}), "rules: any vegetable is a group too")
+	# C-696: the combo order's bounds, as the server's parseCombo.
+	_check(not bad.call(func(r): r.erase("combo")), "rules: no combo orders is fine")
+	_check(bad.call(func(r): r.combo.template = "fresh_greens"), "rules: a combo named as a template refused")
+	_check(bad.call(func(r): r.combo.min_kinds = 1), "rules: a combo of one kind refused")
+	_check(bad.call(func(r): r.combo.max_kinds = 9), "rules: a combo of more than 8 kinds refused")
+	_check(bad.call(func(r): r.combo.merge({"min_kinds": 5, "max_kinds": 4}, true)), "rules: combo kinds upside down refused")
+	_check(bad.call(func(r): r.combo.chance_percent = 101), "rules: a combo chance over 100% refused")
+	_check(bad.call(func(r): r.combo.daily_max = 0), "rules: no combos a day refused (leave combo out instead)")
+	_check(bad.call(func(r): r.combo.qty = {"nothing": [1, 2]}), "rules: combo counts for an unknown template refused")
+	_check(bad.call(func(r): r.combo.qty.fresh_greens = [3, 2]), "rules: combo counts upside down refused")
 	var no_kitchen: Dictionary = raw.duplicate(true)
 	no_kitchen.erase("kitchen")
 	_check(ParcelFarm.parse_rules(no_kitchen).is_empty(), "rules: fish and dish requests need the kitchen's groups and tiers")
@@ -110,6 +126,7 @@ func _rules() -> void:
 	var milk: Dictionary = raw.duplicate(true)
 	milk.economy.sell_prices["milk"] = 45
 	milk.requests.templates = {"fresh_milk": {"item": "milk"}}
+	milk.requests.erase("combo")   # its counts name the templates replaced here (C-696)
 	var milk_rules := ParcelFarm.parse_rules(milk)
 	_check(ParcelFarm.tier_for(milk_rules, 3, "fresh_milk") == {"level": 1, "qty": [1, 2], "bonus": 20}
 		and ParcelFarm.tier_for(milk_rules, 4, "fresh_milk") == {"level": 4, "qty": [2, 3], "bonus": 20}, "rules: milk 1–2 / 2–3 for +20 by its item")
@@ -180,19 +197,21 @@ func _store() -> void:
 		"store: the request the read showed is the one the command finds")
 	_clean()
 
-## The list's rows as P0's Stall Board draws them: Track while open and short, Deliver when ready, gaps on the key.
+## The list's rows as P0's Stall Board draws them: Track while open and short, Deliver when ready; C-696 (SEN-Q-1108): a
+## key that cannot go now is a grey Deliver with no gap written, and no count line (the counts are on the tiles).
 func _model() -> void:
 	var rules := ParcelFarm.rules()
 	var s := _board_farm({"crop_carrot": 3})
 	var m: Dictionary = Board.model(rules, s, T0 + H)
 	_check(m.facts == [["Requests today", "0/6"]], "model: `Requests today 0/6` (%s)" % [m.facts])
 	var carrot: Dictionary = m.cards[0]
-	_check(carrot.title == "Fresh Greens" and carrot.status == "Ready to deliver" and carrot.facts == ["3 Carrots"]
+	_check(carrot.title == "Fresh Greens" and carrot.status == "Ready to deliver" and carrot.facts == []
 		and carrot.reward == "46 coins" and carrot.command == "Deliver" and carrot.reason == ""
 		and carrot.cmd == {"type": "deliver_request", "request": 1}, "model: 3 carrots in the bag, ready: Deliver · 46 coins (3 × 12 + 10) (%s)" % [carrot])
 	var eggs: Dictionary = m.cards[1]
-	_check(eggs.title == "Egg Basket" and eggs.status == "Tracked" and eggs.command == "Deliver" and eggs.reason == "Need 2 more Eggs"
-		and eggs.cmd.is_empty() and eggs.reward == "60 coins", "model: tracked eggs, none in the bag: the gap on the key (%s)" % [eggs])
+	_check(eggs.title == "Egg Basket" and eggs.status == "Tracked" and eggs.command == "Deliver" and eggs.reason == "Deliver"
+		and eggs.cmd.is_empty() and eggs.reward == "60 coins" and eggs.needs[0].have == 0 and eggs.needs[0].need == 2,
+		"model: tracked eggs, none in the bag: a grey Deliver, no gap on the key; the tile shows 0/2 (%s)" % [eggs])
 	# C-192: milk with a barn, drawn and named as the eggs: `Fresh Milk`, `2 Milk` (milk does not take an s).
 	var milk_farm := _board_farm({"milk": 1})
 	milk_farm.buildings.append({"id": 3, "type": "barn", "model": "cow_barn", "x": 20, "y": 10, "width": 8, "depth": 6, "rotation": 0,
@@ -201,7 +220,7 @@ func _model() -> void:
 		"rules: milk is drawn only with a barn")
 	milk_farm.board.slots[1].req = {"id": 2, "template": "fresh_milk", "item": "milk", "qty": 3, "bonus": 10, "drawn_at": T0, "status": "accepted"}
 	var milk: Dictionary = Board.model(rules, milk_farm, T0 + H).cards[1]
-	_check(milk.title == "Fresh Milk" and milk.facts == ["3 Milk"] and milk.reason == "Need 2 more Milk" and Board.noun_of("milk") == "milk",
+	_check(milk.title == "Fresh Milk" and milk.facts == [] and milk.reason == "Deliver" and milk.needs[0].name == "Milk" and Board.noun_of("milk") == "milk",
 		"model: a tracked milk request (%s)" % [milk])
 	var open := _board_farm({})
 	open.board.slots[1].req.status = "open"
@@ -210,8 +229,8 @@ func _model() -> void:
 	var capped := _board_farm({"crop_carrot": 3})
 	capped.board.merge({"day": ParcelFarm.day_key(rules, T0 + H), "done_today": 6, "bonus_today": 95}, true)
 	var c: Dictionary = Board.model(rules, capped, T0 + H)
-	_check(c.facts == [["Requests today", "6/6"], ["Bonus today", "95/100"]] and c.cards[0].reason == "Requests today 6/6" and c.cards[0].cmd.is_empty(),
-		"model: at the day's cap the key carries `Requests today 6/6` (%s)" % [c.cards[0]])
+	_check(c.facts == [["Requests today", "6/6"], ["Bonus today", "95/100"]] and c.cards[0].reason == "Deliver" and c.cards[0].cmd.is_empty(),
+		"model: at the day's cap a ready key is a grey Deliver; the page says `Requests today 6/6` (%s)" % [c.cards[0]])
 	_check(c.cards[0].reward.begins_with("41 coins · Bonus resets in "), "model: 5 of the bonus left pays 36 + 5 and says when it resets (%s)" % c.cards[0].reward)
 	var waiting := _board_farm({})
 	waiting.board.slots[1] = {"req": null, "refill_at": T0 + 9 * H}
@@ -223,14 +242,14 @@ func _model() -> void:
 	var fish := _board_farm({"fish_crucian": 1, "fish_mullet": 1, "fish_perch": 2})
 	fish.board.slots[0].req = {"id": 1, "template": "fresh_catch", "item": "@common_fish", "qty": 3, "bonus": 10, "drawn_at": T0, "status": "accepted"}
 	var f: Dictionary = Board.model(rules, fish, T0 + H).cards[0]
-	_check(f.title == "Fresh Catch" and f.facts == ["3 Common Fish"] and f.reason == "Need 1 more Common Fish" and f.needs[0].have == 2
+	_check(f.title == "Fresh Catch" and f.facts == [] and f.reason == "Deliver" and f.needs[0].have == 2
 		and f.needs[0].name == "Common Fish" and f.needs[0].icon != null and f.reward == "20 coins" and Board.noun_of("@common_fish") == "common fish",
 		"model: a tracked fish request with 2 common fish (the perch does not count) (%s)" % [f])
 	# A dish request: any tier-1 dish, the Normal tea before the Perfect cake (3 + 30 + 20); the custard roll is tier 2.
 	var dish := _board_farm({"dish_herbal_tea": 1, "dish_carrot_cake@perfect": 1, "dish_custard_roll": 2})
 	dish.board.slots[1].req = {"id": 2, "template": "home_cooking", "item": "@dish_tier_1", "qty": 2, "bonus": 20, "drawn_at": T0, "status": "open"}
 	var d: Dictionary = Board.model(rules, dish, T0 + H).cards[1]
-	_check(d.title == "Home Cooking" and d.facts == ["2 Simple Dishes"] and d.status == "Ready to deliver" and d.reward == "53 coins"
+	_check(d.title == "Home Cooking" and d.facts == [] and d.status == "Ready to deliver" and d.reward == "53 coins"
 		and d.cmd == {"type": "deliver_request", "request": 2} and d.needs[0].have == 2, "model: a dish request, ready (%s)" % [d])
 	var paid := ParcelFarm.apply(rules, dish, [{"type": "deliver_request", "request": 2}], T0 + H)
 	_check(paid.ok and int(paid.state.coins) == 53 and paid.state.bag.get("dish_herbal_tea", 0) == 0 and paid.state.bag.get("dish_carrot_cake@perfect", 0) == 0
@@ -303,7 +322,9 @@ func _drawer() -> void:
 	_check(board.cards.size() == 2 and board.cards.has(1) and board.cards.has(2), "both requests are listed")
 	var key: UiCommandButton = board.cards[1].command_button()
 	_check(key.label == "Deliver" and key.reason == "", "the carrot row's key is Deliver")
-	_check(board.cards[2].command_button().reason == "Need 2 more Eggs", "the egg row carries its gap")
+	var egg_key: UiCommandButton = board.cards[2].command_button()
+	_check(egg_key.is_unavailable() and egg_key.text == "Deliver" and not egg_key.text.contains("Need"),
+		"C-696 (SEN-Q-1108): the egg row's key is a grey Deliver, no gap written (%s)" % egg_key.text)
 	_check(board.coins.value == "0" and board.coins.icon == UiArt.COIN, "C-186: the Coins row under the title (the coins land there)")
 	_check(key.kind == UiCommandButton.Kind.PRIMARY and board.cards[1].get_parent() is PanelContainer,
 		"C-186: Deliver is the primary key, each request on its raised row")
@@ -427,6 +448,89 @@ func _drop() -> void:
 	town.close()
 	await process_frame
 	host.queue_free()
+	_clean()
+
+## C-696 (owner SEN-Q-1096 / Q-1104 / Q-1107 / Q-1108 / Q-1115 / Q-1117, design C-695 v7): a combo order on the list and
+## its sheet. One tile per kind in the rules' order, ready only when every kind is, its kinds' prices plus 40; every row
+## the compact layout: the key top right beside the title and Reward lines, the tiles in four equal columns (the fifth
+## under the first), a long name on its own line; a short combo's key is a grey Deliver; the sheet's tiles in the same
+## four columns of its 336.
+func _combo() -> void:
+	UiMotion.reduced = true
+	var rules := ParcelFarm.rules()
+	var parts := [{"template": "fresh_greens", "item": "crop_carrot", "qty": 5}, {"template": "timber_run", "item": "wood", "qty": 6},
+		{"template": "stone_order", "item": "stone", "qty": 6}, {"template": "egg_basket", "item": "egg", "qty": 3},
+		{"template": "fresh_catch", "item": "@common_fish", "qty": 3}, {"template": "home_cooking", "item": "@dish_tier_1", "qty": 2}]
+	var farm := _board_farm({"crop_carrot": 5, "wood": 6, "stone": 6, "egg": 3, "fish_carp": 3, "dish_herbal_tea": 1})
+	farm.board.slots[0].req = {"id": 1, "template": "combo_order", "item": "@combo", "qty": 25, "bonus": 40, "drawn_at": T0, "status": "accepted",
+		"parts": parts}
+	var m: Dictionary = Board.model(rules, farm, T0 + H)
+	var c: Dictionary = m.cards[0]
+	_check(c.title == "Combo Order" and c.needs.map(func(n): return n.name) == ["Carrot", "Timber", "Stone", "Egg", "Common Fish", "Simple Dish"]
+		and c.needs.map(func(n): return [n.have, n.need]) == [[5, 5], [6, 6], [6, 6], [3, 3], [3, 3], [1, 2]] and c.facts == [],
+		"combo: one tile per kind in the rules' order, no count line (%s)" % [c.needs.map(func(n): return [n.name, n.have, n.need])])
+	_check(c.status == "Tracked" and c.command == "Deliver" and c.reason == "Deliver" and c.cmd.is_empty(),
+		"combo: one dish short of all six: not ready, a grey Deliver with no gap (%s)" % [c])
+	# 5 × 12 + 6 × 2 + 6 × 2 + 3 × 20 + 3 × 4 (carp) + 3 + 3 (the dish short at the cheapest) + 40.
+	_check(c.reward == "%d coins" % (60 + 12 + 12 + 60 + 12 + 6 + 40), "combo: Reward is the kinds' prices plus 40 (%s)" % c.reward)
+	_check(c.noun == "items" and Board.COPY.effect % c.noun == "Bring the required items to the Request Board.", "combo: its sheet says `the required items`")
+	farm.bag["dish_herbal_tea"] = 2
+	var ready: Dictionary = Board.model(rules, farm, T0 + H).cards[0]
+	_check(ready.status == "Ready to deliver" and ready.reason == "" and ready.cmd == {"type": "deliver_request", "request": 1},
+		"combo: every kind in the bag: Deliver")
+	farm.bag["dish_herbal_tea"] = 1
+	# The drawer: the combo row and the plain one, compact.
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return T0 + H
+	store._save(farm, 4)
+	var host := Control.new()
+	host.size = Vector2(360, 800)
+	root.add_child(host)
+	var town: Control = Town.open(host, Town.BOARD, store, PARCEL, DIR.path_join("met.json"))
+	await _settle(town)
+	for i in 4: await process_frame
+	var board = town.board
+	var card: UiBoardCard = board.cards[1]
+	var key := card.command_button()
+	_check(card.compact and key.is_unavailable() and key.text == "Deliver", "combo row: compact, its key a grey Deliver (%s)" % key.text)
+	var row := card.get_parent() as Control
+	var lines := card.find_child("Lines", true, false) as Control
+	var kr := key.get_global_rect()
+	var rr := row.get_global_rect()
+	var lr := lines.get_global_rect()
+	_check(absf(kr.end.x - (rr.end.x - 12)) < 1.0 and kr.position.x >= lr.end.x + 7.0 and absf(kr.get_center().y - lr.get_center().y) < 1.5,
+		"combo row: the key top right, 104 wide, centred beside the title and Reward lines (key %s lines %s row %s)" % [kr, lr, rr])
+	var tiles: Array = card.need_tiles()
+	var grid := tiles[0].get_parent() as UiNeedGrid
+	var col := grid.column_width()
+	_check(grid != null and is_equal_approx(col, grid.size.x / 4.0) and is_equal_approx(grid.size.x, rr.size.x - 24),
+		"combo row: four equal columns across the row (%s of %s)" % [col, grid.size.x])
+	var centred := true
+	for i in tiles.size():
+		var t := tiles[i] as Control
+		centred = centred and absf(t.position.x + t.size.x * 0.5 - col * (i % 4 + 0.5)) < 1.0
+	_check(centred, "combo row: each tile centred in its column")
+	var mid := func(t: Control) -> float: return t.position.x + t.size.x * 0.5
+	_check(tiles.size() == 6 and tiles[4].position.y > tiles[0].position.y + 40 and absf(mid.call(tiles[4]) - mid.call(tiles[0])) < 1.0
+		and absf(mid.call(tiles[5]) - mid.call(tiles[1])) < 1.0 and tiles.slice(0, 4).all(func(t): return is_equal_approx(t.position.y, tiles[0].position.y)),
+		"combo row: four a line, top-aligned; the fifth starts the next line under the first, the columns line up")
+	_check((tiles[4] as UiNeedTile).stacked() and not (tiles[0] as UiNeedTile).stacked(),
+		"combo row: `Common Fish 3/3` does not fit a 78 column: the name on its own line, `Carrot 5/5` stays one line")
+	_check(board.cards[2].need_tiles().size() == 1 and board.cards[2].compact and board.cards[2].find_children("*", "UiNeedGrid", true, false).size() == 1,
+		"the plain row is the same compact layout")
+	board.refuse(card)
+	_check(key.text == "Deliver" and town.find_children("*", "UiToast", true, false).is_empty(), "a tap on the grey key says nothing (it shakes)")
+	board.open_request(1)
+	await process_frame
+	await process_frame
+	var header: UiObjectHeader = board.find_children("*", "UiObjectHeader", true, false)[0]
+	var sheet_grid := board.find_child("Needs", true, false) as UiNeedGrid
+	_check(header.title == "Combo Order" and header.effect == "Bring the required items to the Request Board." and sheet_grid != null
+		and sheet_grid.tiles().size() == 6 and is_equal_approx(sheet_grid.column_width(), sheet_grid.size.x / 4.0),
+		"combo sheet: Combo Order, `the required items`, its six tiles in the same four columns (%s)" % [sheet_grid.size if sheet_grid else null])
+	town.close()
+	host.queue_free()
+	await process_frame
 	_clean()
 
 func _settle(town: Control) -> void:

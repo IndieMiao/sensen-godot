@@ -1,0 +1,55 @@
+{
+ "source": "tools/audio/play_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+ "sounds": {
+  "sfx_ui_tap": {
+   "path": "res://assets/audio/ui/sfx_ui_tap.wav",
+   "volume_db": -13.5,
+   "pitch_jitter": 0.02
+  },
+  "sfx_ui_confirm": {
+   "path": "res://assets/audio/ui/sfx_ui_confirm.wav",
+   "volume_db": -16.4,
+   "pitch_jitter": 0.02
+  },
+  "sfx_ui_error": {
+   "path": "res://assets/audio/ui/sfx_ui_error.wav",
+   "volume_db": -15.8,
+   "pitch_jitter": 0.02
+  },
+  "sfx_farm_dig": {
+   "path": "res://assets/audio/farm/sfx_farm_dig.wav",
+   "volume_db": -9.3,
+   "pitch_jitter": 0.06
+  },
+  "sfx_farm_sow": {
+   "path": "res://assets/audio/farm/sfx_farm_sow.wav",
+   "volume_db": -9.9,
+   "pitch_jitter": 0.06
+  },
+  "sfx_farm_water": {
+   "path": "res://assets/audio/farm/sfx_farm_water.wav",
+   "volume_db": -11.1,
+   "pitch_jitter": 0.06
+  },
+  "sfx_farm_well": {
+   "path": "res://assets/audio/farm/sfx_farm_well.wav",
+   "volume_db": -12.9,
+   "pitch_jitter": 0.06
+  },
+  "sfx_farm_harvest": {
+   "path": "res://assets/audio/farm/sfx_farm_harvest.wav",
+   "volume_db": -11.1,
+   "pitch_jitter": 0.06
+  },
+  "sfx_levelup": {
+   "path": "res://assets/audio/reward/sfx_levelup.wav",
+   "volume_db": -6.8,
+   "pitch_jitter": 0.0
+  },
+  "item_pickup": {
+   "path": "res://assets/audio/gather/item_pickup.wav",
+   "volume_db": -6.0,
+   "pitch_jitter": 0.0
+  }
+ }
+}

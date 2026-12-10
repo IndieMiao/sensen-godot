@@ -313,6 +313,9 @@ static func duration_ms(text: String) -> float:
 ## item's) takes the disc's place (C-185 §3.5: `Received Carrot Seeds ×3`).
 func show_toast(text: String, severity := Severity.INFO, action := "", seconds := 0.0, icon: Texture2D = null) -> void:
 	if text == "": return
+	# C-691 (SEN-C-690 U3): a refusal or a failure says it with the error sound too, the same sentence again as well (a
+	# second tap on the same refused key); information and success toasts stay silent.
+	if severity == Severity.REFUSED or severity == Severity.ERROR: Sfx.play(Sfx.ERROR)
 	var secs := seconds if seconds > 0.0 else duration_ms(text) / 1000.0
 	if not _current.is_empty() and _current.text == text and _clock_ms - int(_current.at) <= REPEAT_MS:
 		_current.at = _clock_ms

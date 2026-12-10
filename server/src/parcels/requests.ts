@@ -18,6 +18,14 @@
  *   售价（菜按品质的售价）加起来，再加完成奖。模板写了 habit 的，近 recent_seconds 内钓到过鱼（fishing）或做出过菜（cooking），
  *   并且累计钓到 / 做出 min 条（道）才出：没去过码头、没有厨房的农场自然抽不到。
  *
+ * - 组合单（C-696，所有者 SEN-Q-1096、Q-1104、Q-1107，PM 规则 C-696、C-695#120）：requests.combo。农场 min_level 级起，每张新单有
+ *   chance_percent% 机会是组合单，每个玩家日（按抽单时刻算）最多 daily_max 张，板上同时最多一张。一单要 min_kinds 到
+ *   min(可抽的模板数, max_kinds) 种（均匀），从可抽的模板里挑、互不相同，先挑别的格没在要的；每样件数照 combo.qty（按模板），
+ *   没写的照这个模板当前等级的分档。单子的 template 是 combo.template，item 是 @combo，qty 是件数合计，parts 是各样
+ *   [{template, item, qty}]（按配置里模板的先后）；完成奖是 combo.bonus（不论几种），照样计入每天的额度。交单要每样都够，
+ *   一次交清；报酬 = 交上去的每件按自己的售价加起来 + 完成奖。别的格抽单时也先避开组合单要的模板。
+ *   当天抽了几张组合单记在 board.combo_day / combo_today（只在抽到过组合单后才有，旧存档没有按 0 读）。
+ *
  * 抽单不用随机数：每次抽单由（首次进入时间、格子、抽单时刻、单号）的 32 位哈希决定，抽单时刻是这一格的补位时刻
  * 或换单时刻，不是读档的时刻，所以读档（在副本上补位）看到的单子和下一条命令补位抽到的是同一张、同一个编号。
  * 客户端 modules/dynamic_farm/parcel_farm.gd 照同一套规则和哈希再算一遍，两边按 tests/dynamic_farm/fixtures/request_cases.json 对账。
@@ -45,6 +53,14 @@ export const HABITS = ['fishing', 'cooking'] as const;
 export const DISH_TIER_PREFIX = '@dish_tier_';
 /** 农场 level 级起的一档：每单 qty[0]–qty[1] 件，完成奖 bonus。 */
 export interface RequestTier { level: number; qty: [number, number]; bonus: number }
+/**
+ * C-696 组合单：template 是单子上记的模板编号（不能和 templates 重名）；min_level 级起出；每张新单 chance_percent% 机会；
+ * 每个玩家日最多 daily_max 张；min_kinds–max_kinds 种；完成奖 bonus；qty 按模板写每样件数 [下限, 上限]（可选，没写的照分档）。
+ */
+export interface ComboRules {
+  template: string; min_level: number; chance_percent: number; daily_max: number; min_kinds: number; max_kinds: number; bonus: number;
+  qty?: Record<string, [number, number]>;
+}
 export interface RequestRules {
   slots: number;
   done_refill_seconds: number;
@@ -60,10 +76,15 @@ export interface RequestRules {
    */
   item_tiers?: Record<string, RequestTier[]>;
   templates: Record<string, RequestTemplate>;
+  combo?: ComboRules;
 }
 
+/** 组合单的一样：哪个模板、要的 item（同普通单）、件数。 */
+export interface RequestPart { template: string; item: string; qty: number }
 export interface BoardRequest {
   id: number; template: string; item: string; qty: number;
+  /** C-696：组合单的各样（2–8 样，按配置里模板的先后）；普通单没有。 */
+  parts?: RequestPart[];
   /** 抽单时定下的完成奖（那时农场等级的一档）；实发还看当天剩下的额度。 */
   bonus: number;
   /** 抽单时刻：这一格的补位或换单时刻。开着没人接的单子 drawn_at + expire_seconds 后换掉。 */
@@ -71,9 +92,16 @@ export interface BoardRequest {
   status: 'open' | 'accepted';
 }
 export interface BoardSlot { req: BoardRequest | null; refill_at: number }
-export interface BoardState { slots: BoardSlot[]; seq: number; day: string | null; done_today: number; bonus_today: number }
+export interface BoardState {
+  slots: BoardSlot[]; seq: number; day: string | null; done_today: number; bonus_today: number;
+  /** C-696：combo_today 是 combo_day 那个玩家日抽到的组合单张数；抽到过组合单才有。 */
+  combo_day?: string; combo_today?: number;
+}
 
 export const MAX_SLOTS = 8;
+/** C-696：组合单最多几样；单子上记的 item。 */
+export const MAX_KINDS = 8;
+export const COMBO_ITEM = '@combo';
 const MAX_ID = 2 ** 31 - 1;
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 const isId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
@@ -117,6 +145,25 @@ export function parseRequestRules(r: ParcelRules, fail: (what: string) => never)
     if (t.building !== undefined && !(isId(t.building) && Object.hasOwn(r.buildings, t.building))) fail(`requests.templates.${id}.building 不对`);
     if (t.habit !== undefined && !isHabit(t.habit)) fail(`requests.templates.${id}.habit 不对`);
     if (t.tiers !== undefined) parseTiers(t.tiers as RequestTier[], fail, `requests.templates.${id}.tiers`);
+    if (t.group !== undefined && `@${t.group}` === COMBO_ITEM) fail(`requests.templates.${id}.group 不对`);
+  }
+  if (q.combo !== undefined) parseCombo(q, fail);
+}
+
+/**
+ * C-696 requests.combo 的边界：template 是编号且不和 templates 重名；min_level 1–999；chance_percent 0–100；daily_max 1–100；
+ * min_kinds 2–8，max_kinds 不小于它、不大于 8；bonus 0–10000；qty 的键是 templates 里的，件数 1–999 且下限不大于上限。
+ */
+function parseCombo(q: RequestRules, fail: (what: string) => never): void {
+  const c = q.combo as unknown;
+  if (!isMap(c) || !isId(c.template) || Object.hasOwn(q.templates, c.template) || !count(c.min_level, 1, 999)
+    || !count(c.chance_percent, 0, 100) || !count(c.daily_max, 1, 100) || !count(c.min_kinds, 2, MAX_KINDS)
+    || !count(c.max_kinds, c.min_kinds as number, MAX_KINDS) || !count(c.bonus, 0, 10_000)) fail('requests.combo 不对');
+  if (c.qty === undefined) return;
+  if (!isMap(c.qty)) fail('requests.combo.qty 不对');
+  for (const [id, r] of Object.entries(c.qty)) {
+    if (!Object.hasOwn(q.templates, id) || !Array.isArray(r) || r.length !== 2 || !count(r[0], 1, 999) || !count(r[1], r[0], 999))
+      fail(`requests.combo.qty.${id} 不对`);
   }
 }
 
@@ -177,10 +224,17 @@ export function boardOf(raw: unknown): BoardState {
   if (!isMap(raw)) return emptyBoard();
   const slots = Array.isArray(raw.slots) ? raw.slots.filter(isSlot).map(sl => structuredClone(sl)) : [];
   const seq = Math.max(count(raw.seq, 0, MAX_ID) ? raw.seq : 0, ...slots.map(sl => sl.req?.id ?? 0));
-  const day = typeof raw.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.day) ? raw.day : null;
-  return { slots, seq, day, done_today: day && count(raw.done_today, 0, 10_000) ? raw.done_today : 0,
+  const day = typeof raw.day === 'string' && isDay(raw.day) ? raw.day : null;
+  const out: BoardState = { slots, seq, day, done_today: day && count(raw.done_today, 0, 10_000) ? raw.done_today : 0,
     bonus_today: day && count(raw.bonus_today, 0, 1_000_000) ? raw.bonus_today : 0 };
+  if (typeof raw.combo_day === 'string' && isDay(raw.combo_day) && count(raw.combo_today, 1, 10_000)) {
+    out.combo_day = raw.combo_day;
+    out.combo_today = raw.combo_today;
+  }
+  return out;
 }
+
+const isDay = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 const isSlot = (v: unknown): v is BoardSlot => {
   const sl = v as BoardSlot;
@@ -189,8 +243,16 @@ const isSlot = (v: unknown): v is BoardSlot => {
 const isRequest = (v: unknown): v is BoardRequest => {
   const r = v as BoardRequest;
   return isMap(r) && count(r.id, 1, MAX_ID) && isId(r.template) && typeof r.item === 'string' && ITEM_RE.test(r.item) && count(r.qty, 1, 999) && count(r.bonus, 0, 10_000)
-    && Number.isFinite(r.drawn_at) && (r.status === 'open' || r.status === 'accepted');
+    && Number.isFinite(r.drawn_at) && (r.status === 'open' || r.status === 'accepted')
+    && (r.parts === undefined || (Array.isArray(r.parts) && r.parts.length >= 2 && r.parts.length <= MAX_KINDS && r.parts.every(isPart)));
 };
+const isPart = (v: unknown): v is RequestPart => {
+  const p = v as RequestPart;
+  return isMap(p) && isId(p.template) && typeof p.item === 'string' && ITEM_RE.test(p.item) && count(p.qty, 1, 999);
+};
+
+/** 一张单子要的各样：组合单的 parts，普通单就是它自己那一样。 */
+export const partsOf = (r: BoardRequest): RequestPart[] => r.parts ?? [{ template: r.template, item: r.item, qty: r.qty }];
 
 /** 32 位哈希（FNV-1a 加 murmur3 的收尾），客户端 parcel_farm.gd hash32 一字不差地照算。 */
 export function hash32(key: string): number {
@@ -249,15 +311,50 @@ function draw(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number):
   const q = rules.requests!, b = s.board;
   const open = eligibleTemplates(rules, s, at);
   if (!open.length) return null;
-  const taken = new Set(b.slots.map(sl => sl.req?.template));
+  // 别的格（含这一格刚过期的那张）正在要的模板；组合单的每一样都算（C-696）。
+  const taken = new Set(b.slots.flatMap(sl => (sl.req ? partsOf(sl.req).map(p => p.template) : [])));
+  const seed = `${s.welcomed_at}:${slot}:${at}:${b.seq + 1}`;
+  const combo = drawCombo(rules, s, slot, at, open, taken, seed);
+  if (combo) return combo;
   const fresh = open.filter(id => !taken.has(id));
   const pool = fresh.length ? fresh : open;
-  const seed = `${s.welcomed_at}:${slot}:${at}:${b.seq + 1}`;
   const template = pool[hash32(`${seed}:t`) % pool.length];
   const tier = tierFor(q, s.level, template);
   const qty = tier.qty[0] + (hash32(`${seed}:q`) % (tier.qty[1] - tier.qty[0] + 1));
   b.seq += 1;
   return { id: b.seq, template, item: templateItem(q.templates[template]), qty, bonus: tier.bonus, drawn_at: at, status: 'open' };
+}
+
+/**
+ * C-696：这一张抽不抽成组合单，抽成就返回它（编号取 board.seq + 1，记下当天抽了几张），否则 null（照普通单抽）。
+ * 要农场到 combo.min_level 级、可抽的模板至少 min_kinds 种、别的格没有组合单、抽单时刻那个玩家日还没抽满 daily_max 张，
+ * 再看 hash32(…:c) % 100 < chance_percent。种数 k 在 min_kinds 到 min(可抽种数, max_kinds) 之间按 hash32(…:k) 取；
+ * 每个模板按 hash32(…:p:<模板>) 排先后（相同按配置先后），先排别的格没在要的，再排在要的，取前 k 个，按配置先后列出；
+ * 每样件数照 combo.qty，没写的照这个模板现在等级的分档，按 hash32(…:q:<模板>) 取。
+ */
+function drawCombo(rules: ParcelRules, s: ParcelFarmState, slot: number, at: number, open: string[], taken: Set<string>, seed: string):
+  BoardRequest | null {
+  const q = rules.requests!, c = q.combo, b = s.board;
+  if (!c || s.level < c.min_level) return null;
+  const most = Math.min(open.length, c.max_kinds);
+  if (most < c.min_kinds || b.slots.some((sl, i) => i !== slot && sl.req?.parts)) return null;
+  const day = dayKey(rules, at);
+  const drawn = b.combo_day === day ? b.combo_today ?? 0 : 0;
+  if (drawn >= c.daily_max || hash32(`${seed}:c`) % 100 >= c.chance_percent) return null;
+  const k = c.min_kinds + (hash32(`${seed}:k`) % (most - c.min_kinds + 1));
+  const rank = (id: string) => hash32(`${seed}:p:${id}`);
+  const byRank = (x: string, y: string) => rank(x) - rank(y) || open.indexOf(x) - open.indexOf(y);
+  const order = [...open.filter(id => !taken.has(id)).sort(byRank), ...open.filter(id => taken.has(id)).sort(byRank)];
+  const chosen = new Set(order.slice(0, k));
+  const parts = open.filter(id => chosen.has(id)).map(id => {
+    const [lo, hi] = c.qty?.[id] ?? tierFor(q, s.level, id).qty;
+    return { template: id, item: templateItem(q.templates[id]), qty: lo + (hash32(`${seed}:q:${id}`) % (hi - lo + 1)) };
+  });
+  b.seq += 1;
+  b.combo_day = day;
+  b.combo_today = drawn + 1;
+  return { id: b.seq, template: c.template, item: COMBO_ITEM, qty: parts.reduce((n, p) => n + p.qty, 0), parts, bonus: c.bonus,
+    drawn_at: at, status: 'open' };
 }
 
 /**
@@ -320,8 +417,14 @@ export function requestCommand(rules: ParcelRules, s: ParcelFarmState, c: Reques
   }
   const done = today(rules, s.board, now);
   if (done.done >= q.daily_max) return fail('DAILY_LIMIT', { max: q.daily_max, resets_at: nextRollover(rules, now) });
-  const take = pickFor(rules, s.bag, r.item, r.qty);
-  if (!take) return fail('NOT_ENOUGH', { item: r.item, have: haveFor(rules, s.bag, r.item), need: r.qty });
+  // C-696：每一样都要够（组合单一次交清）；各样从背包里依次扣，第一样不够的报 NOT_ENOUGH。
+  const left = { ...s.bag }, take: [string, number][] = [];
+  for (const p of partsOf(r)) {
+    const t = pickFor(rules, left, p.item, p.qty);
+    if (!t) return fail('NOT_ENOUGH', { item: p.item, have: haveFor(rules, left, p.item), need: p.qty });
+    for (const [x, k] of t) left[x] -= k;
+    take.push(...t);
+  }
   const bonus = Math.max(0, Math.min(r.bonus, q.daily_bonus_max - done.bonus));
   const coins = take.reduce((n, [x, k]) => n + floorPrice(rules, x) * k, 0) + bonus;
   if (s.coins + coins > maxCoins) return fail('COINS_CAP', { coins: s.coins, max: maxCoins });
