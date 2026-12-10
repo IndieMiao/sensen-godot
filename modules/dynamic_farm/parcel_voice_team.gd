@@ -10,7 +10,8 @@ extends Node
 ##   (`team`, `team_invite`, `voice_changed`). Nothing of the team is kept on the device.
 ## - Only with the server's voice on (status not 503), the friends shown (ParcelFriends.shows(): signed in, the friends
 ##   switch on), the voice plugin on this phone (Voice.supported(): Android) and the age page passed (AgeGate, and the
-##   server's age answer not a no). Otherwise nothing of the team shows anywhere (shows()).
+##   server's age answer not a no). Otherwise nothing of the team shows anywhere (shows()). C-718: the server's answer,
+##   read, is kept on this phone when it has none or it is a no (AgeGate.adopt), so chat follows it too.
 ## - In a team of two or more (in_team()): the voice room is joined at once (PartyVoiceSession.join_team), listening, the
 ##   microphone off (LOCK-30); across scenes it stays (Voice is an autoload). In the background the voice drops (as
 ##   Journey's); back in front the team zone says `Voice paused` and `Reconnect` joins again (1F) — never by itself.
@@ -309,6 +310,7 @@ func refresh() -> void:
 	elif got is Dictionary and actions == _actions:
 		available = true
 		server_age = got.age_ok
+		AgeGate.adopt(server_age)   # C-718: the account's answer holds on this phone too (chat as well as voice)
 		banned_until = int(got.voice_banned_until)
 		invites = got.invites
 		_adopt_team(got.team)

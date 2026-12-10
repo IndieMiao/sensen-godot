@@ -2,9 +2,12 @@ extends RefCounted
 ## C-531 (SEN-C-513's second batch, SEN-C-520's voice; SEN-Q-835 D4): the dynamic farm's first-launch age page, after P0's
 ## (scenes/p0/account/p0_acc_age.gd, without its consent row: the dynamic farm asks consent before the first chat,
 ## SEN-C-526). The first time the map opens on this phone — a new install, or an older one updated — it asks the birth
-## year before anything else (sign-in included); `this year − birth year ≥ 14` passes (P0AgeCard.ok_for). Only the
-## answer is kept, on this phone (RECORD: {age_ok: true} or {age_ok: false}); the year never is, nothing is sent, and
-## once answered it is not asked again. A no keeps the game open but not chat or voice: the chat and voice entries
+## year before anything else (C-718: after sign-in, in a package that signs in); `this year − birth year ≥ 14` passes
+## (P0AgeCard.ok_for). Only the answer is kept, on this phone (RECORD: {age_ok: true} or {age_ok: false}); the year never is, and once answered it is
+## not asked again. Signed in, the yes / no also goes to the server, kept with the account (SEN-C-541, SEN-Q-871 point 6).
+## C-718: so another phone signed in to the same account is not asked again: the map signs in first and takes the
+## server's answer (adopt()) before it would show the page; the server having none (or no voice, or no network), the
+## page is asked as before. A no keeps the game open but not chat or voice: the chat and voice entries
 ## (SEN-C-525, SEN-C-530, SEN-C-520) open only when chat_allowed() / voice_allowed() say so.
 ## Off at first (owner SEN-Q-835 D4, C-531#11): the first batch (friends and private messages) shipped without the page.
 ## On by default since SEN-C-530 (the second batch's room channel, C-531#30): the channel and the page go out together.
@@ -48,6 +51,15 @@ static func voice_allowed() -> bool: return not enabled() or passed()
 ## Old enough by the year alone (P0's rule: 14 by the year, so everyone let through is 13 or more).
 static func ok_for(born: int, now: int) -> bool:
 	return load(AGE_CARD).ok_for(born, now)
+
+## C-718 (SEN-Q-871 point 6): the server's answer for the signed-in account (true / false; anything else is none), kept on
+## this phone when it has none, or when the server's is a no (the stricter one: the server never turns a no into a yes
+## either). A yes from the server does not undo this phone's own no. True when it changed what this phone keeps.
+static func adopt(server_ok: Variant) -> bool:
+	if not (server_ok is bool): return false
+	if answered() and (server_ok or not passed()): return false
+	keep(server_ok)
+	return true
 
 ## The answer, kept: only yes or no.
 static func keep(ok: bool) -> void:

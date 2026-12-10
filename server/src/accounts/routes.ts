@@ -16,7 +16,7 @@ import { CODE_MAX_ATTEMPTS, CODE_RESEND_MS, CODE_TTL_MS, codeHash, emailKey, isC
 import type { Mailer } from './mailer.js';
 import { ageOn, parseProfile } from './profile.js';
 import { defaultNameBlocklist, type NameBlocklist } from './name_filter.js';
-import { DELETE_PAGE_HTML } from './delete_page.js';
+import { deletePageHtml } from './delete_page.js';
 import { verifyAppleIdToken, type AppleVerifyOptions } from './apple_token.js';
 import type { AppleRevoker } from './apple_revoke.js';
 import { verifyGoogleIdToken, type GoogleVerifyOptions } from './google_token.js';
@@ -67,6 +67,8 @@ export interface AccountRouteDeps {
   analytics?: Analytics;
   /** 昵称词表（C-332）；不传用仓库自带的 server/data/name_blocklist.txt。 */
   nameBlocklist?: NameBlocklist;
+  /** 组队语音开着（SEN-C-541）：网页删号页另列禁语音、年龄记录和离开语音队（SEN-C-719）。不传按关。 */
+  voiceChat?: boolean;
 }
 
 /** 不存在的账号也照样查一次可信网络，免得多一次查询的耗时泄露注册与否。 */
@@ -438,11 +440,12 @@ export function registerAccounts(app: FastifyInstance, deps: AccountRouteDeps,
   });
 
   // —— 站外删号（Google Play 要求可在应用外删除账号） ——
+  const deletePage = deletePageHtml({ voiceChat: deps.voiceChat ?? false });
   app.get('/v1/account/delete', async (_req, reply) => reply
     .header('content-type', 'text/html; charset=utf-8')
     .header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
     .header('cache-control', 'no-store')
-    .send(DELETE_PAGE_HTML));
+    .send(deletePage));
 
   app.post('/v1/account/delete/code', { config: { rateLimit: { max: 30, timeWindow: '1 hour' } } }, async (req, reply) => {
     if (await limited(codeLimit, req, reply)) return;
