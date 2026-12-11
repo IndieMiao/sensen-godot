@@ -254,6 +254,9 @@ for (const [name, enabled, makeStores] of makers) {
       expect((await owners(app, ada, 'ids=bad')).statusCode).toBe(400);
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=x&ids=${A.parcel_id}`, headers: bearer(ada) })).statusCode).toBe(422);
       expect((await app.inject({ method: 'GET', url: `/v1/parcels?dataset_version=${DATASET}&ids=${A.parcel_id}` })).statusCode).toBe(401);
+      // SEN-C-725: the export for the city's 3D buildings lists the same claims, ids only, sorted.
+      expect(await stores.parcels.claimedIds('sf', 0)).toEqual([FAR.parcel_id, A.parcel_id]);
+      expect(await stores.parcels.claimedIds('sf', 1)).toEqual([]);
     });
 
     it('C-342: after the owner deletes the account, the parcel shows as unclaimed with no nickname and can be claimed again', async () => {
@@ -271,6 +274,7 @@ for (const [name, enabled, makeStores] of makers) {
       const after = (await owners(app, bob, area)).json();
       expect(after.parcels).toEqual([]);
       expect(JSON.stringify(after)).not.toContain('Ada');
+      expect(await stores.parcels.claimedIds('sf', 0)).toEqual([]);
       // Free again: someone else can claim it, and the same email signs up to a fresh account without a parcel.
       expect((await claim(app, bob, A)).statusCode).toBe(201);
       const again = await account(app, 'Ada');

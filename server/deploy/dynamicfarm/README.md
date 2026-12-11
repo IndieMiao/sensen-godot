@@ -268,6 +268,13 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 - 自动禁语音：24 小时内有 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，自动禁语音 24 小时（`created_by` 是 `auto`），马上换成只收听的证；已有更长的不缩短。队伍举报里选 `Offensive chat`（`offensive_message`）的照原理由记下，不计入自动禁语音（SEN-C-638）；和别处的 `offensive_message` 一样算进文字聊天的自动禁言。`harassment` 同时也算进自动禁言。`unban` 可以提前解除。
 - 列表含账号编号和昵称，同举报导出，只能重定向到受控存储，按上面“导出文件的删除规则”删。
 
+## 全城 3D 楼的认领表（SEN-C-725）
+
+`./ops.sh city3d-claims` 输出一行 JSON 数组：社区 `sf` 所有已认领地块的编号（升序），条数写在标准错误。只读，只有地块编号，不含玩家信息。
+控制主机上的全城 3D 楼定时任务（`tools/city3d/sync.mjs`）每 5 分钟经 ssh 取一次，认领有变化就重生成那几块楼并上传。
+给它用的 ssh 密钥在 `authorized_keys` 里限定为这一条命令：`command="/opt/dynamicfarm/ops.sh city3d-claims",restrict ssh-ed25519 …`。
+步骤见 [docs/plans/C-725.md](../../../docs/plans/C-725.md)。
+
 ## 冒烟
 
 `./ops.sh smoke [--invite] [<入口地址>]` 默认在 app 容器里打它自己的端口。逐项检查：
