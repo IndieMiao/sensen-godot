@@ -6,6 +6,9 @@
 //       build every chunk and the manifest into <work>/publish, remember the claims in <work>/state.json
 //   node tools/city3d/city3d.mjs update <work dir> --claimed <ids.json>
 //       rebuild only the chunks of parcels whose claim changed since the last run; prints the files to upload
+//   node tools/city3d/city3d.mjs sync <work dir> --config <sync.json> [--dry-run] [--full] [--allow-unclaim]
+//       SEN-C-725, run by a timer: take the claims from the game server, rebuild the chunks whose claims changed,
+//       upload them, then the manifest (sync.mjs; docs/plans/C-725.md). Exit 1 when the run failed (alerted).
 //   node tools/city3d/city3d.mjs shared [<dir>]
 //       write the shared tree and lamp models the app packages (default tools/android/overlay/city_models)
 //
@@ -18,17 +21,22 @@ import { buildAll, CITY_BBOX, readClaimed, update } from './city.mjs';
 import { fetchInputs } from './fetch.mjs';
 import { sharedModels } from './model.mjs';
 import { prepare } from './prepare.mjs';
+import { hostIo, readConfig, runSync } from './sync.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const [cmd, dir, ...rest] = process.argv.slice(2);
 const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
-const usage = 'usage: city3d.mjs all|update <work dir> [--claimed ids.json] [--bbox W,S,E,N] [--refresh] | shared [dir]';
+const usage = 'usage: city3d.mjs all|update <work dir> [--claimed ids.json] [--bbox W,S,E,N] [--refresh] | sync <work dir> --config <sync.json> [--dry-run] [--full] [--allow-unclaim] | shared [dir]';
 
 if (cmd === 'shared') {
   const out = resolve(dir ?? join(ROOT, 'tools/android/overlay/city_models'));
   mkdirSync(out, { recursive: true });
   for (const [name, glb] of sharedModels()) writeFileSync(join(out, name), glb);
   console.log(`shared models written to ${out}`);
+} else if (cmd === 'sync' && dir && opt('--config')) {
+  const config = readConfig(resolve(opt('--config')));
+  process.exitCode = await runSync(resolve(dir), config, hostIo(config),
+    { dryRun: rest.includes('--dry-run'), full: rest.includes('--full'), allowUnclaim: rest.includes('--allow-unclaim') });
 } else if ((cmd === 'all' || cmd === 'update') && dir) {
   const work = resolve(dir);
   const [raw, prep, publish, state] = ['raw', 'prep', 'publish', 'state.json'].map((p) => join(work, p));

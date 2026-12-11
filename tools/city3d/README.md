@@ -8,6 +8,7 @@ CDN). Report and production steps: `docs/plans/C-716.md`. The app side is `tools
 pnpm install                                                    # earcut (once)
 node tools/city3d/city3d.mjs all <work dir> [--claimed ids.json] [--bbox W,S,E,N] [--refresh]
 node tools/city3d/city3d.mjs update <work dir> --claimed ids.json
+node tools/city3d/city3d.mjs sync <work dir> --config sync.json [--dry-run] [--full] [--allow-unclaim]
 node tools/city3d/city3d.mjs shared                             # tools/android/overlay/city_models/*.glb
 pnpm --filter city3d test
 ```
@@ -21,6 +22,10 @@ pnpm --filter city3d test
   prints the files to upload, `manifest.json` last. Old chunk files stay: clients still on the old manifest keep
   working.
 - `<work>/publish` is what goes to the CDN: `manifest.json` and `c/<i>_<j>.<hash>.bin`.
+- `sync` (SEN-C-725, run every 5 minutes by `deploy/city3d-sync.timer` on the host with the OSS profile) takes the
+  claims from the game server (`ops.sh city3d-claims`), runs `update` when they changed, uploads the chunks the live
+  manifest does not have yet, reads a sample back through the CDN and uploads the manifest last; it alerts when a run
+  fails and leaves the live manifest as it was. Config: `sync.example.json`. Steps: `docs/plans/C-725.md`.
 
 | File | What |
 | --- | --- |
@@ -28,4 +33,5 @@ pnpm --filter city3d test
 | `model.mjs` | The C-563 ④ v3 building, roof gear, tree and lamp models in palette 乙 (`palette.mjs`). |
 | `city.mjs` | Chunking by parcel, claimed parcels left out, the chunk file and manifest formats, `buildAll` and `update`. |
 | `glb.mjs` | The prototypes' GLB writer, unchanged. |
+| `sync.mjs` | The timer's run: claims, rebuild, upload, alerts (SEN-C-725). |
 | `city3d.mjs` | The command line above. |

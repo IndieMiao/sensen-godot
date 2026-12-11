@@ -19,9 +19,9 @@ SEN-C-527。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 - 地址：`https://gensen.app/terms-dynamic-farm`。和隐私政策 `https://gensen.app/privacy-dynamic-farm` 放在同一个站点，同样带 `-dynamic-farm` 后缀。不用 P0 的 `https://gensen.app/terms`：那一页给已停用的 P0 应用（`app.gensen.maps`，SEN-C-1#383）准备的，现在是否上线、写的是什么，本卡没核。要改用 `/terms`，PM 定稿时一并定。
 - 不放正式服域名，理由同隐私政策（合并即上线，越过“上线另行批准”）。
 - 本文件是网页的源文本。发布时由有 gensen.app 权限的人把下面的英文（和中文，如要放）做成页面；“Last updated”写成实际上线日期。
-- 正文按好友、私聊（第一批）和房间聊天（第二批）都上线后的样子写。第一批上线时第 7 节禁言那一条的 “or chat in rooms”（中文“，也不能在房间里聊天”）可以先删，第二批上线时加回；只是说明规则，不涉及收集数据，留着也不算写错。
+- 正文按好友、私聊（第一批）和房间聊天（第二批）都上线后的样子写。0.4.13 三项一起上线（所有者 SEN-C-697#29），第 7 节禁言那一条的 “or chat in rooms”（中文“，也不能在房间里聊天”）保留，不再删句子（SEN-C-717）。
 - **条款版本：2**（第 1 版 SEN-C-527；第 2 版 SEN-C-559 加语音）。SEN-C-526（第一次聊天前同意条款）的版本号按这个填、地址按上面填。正文有实质改动时版本加 1，玩家下次聊天前会再同意一次（C-526 第 3 条验收）；只改错字、排版不加。
-- **第 2 版跟语音一起生效**：服务端开语音（`DF_VOICE=1`）时，`CHAT_TERMS_VERSION` 不写就是 2，写了也不能低于 2，否则拒绝启动（`VOICE_CHAT_TERMS_VERSION`，`server/src/parcels/chat_terms.ts`）；语音关着时仍是 1，玩家不会在语音上线前就被要求重新同意。同意过第 1 版的玩家，语音开了以后下次打开好友面板、私聊或频道输入框时，同意卡换成 `We've updated our terms` 再问一次（C-526）。页面同样跟着语音走：语音上线前页面按第 1 版发布（把文末改动表里的句子换回“改前”）；语音上线时换成第 2 版全文，“Last updated”改成那天。
+- **第 2 版跟语音一起生效**：服务端开语音（`DF_VOICE=1`）时，`CHAT_TERMS_VERSION` 不写就是 2，写了也不能低于 2，否则拒绝启动（`VOICE_CHAT_TERMS_VERSION`，`server/src/parcels/chat_terms.ts`）；语音关着时仍是 1，玩家不会在语音上线前就被要求重新同意。同意过第 1 版的玩家，语音开了以后下次打开好友面板、私聊或频道输入框时，同意卡换成 `We've updated our terms` 再问一次（C-526）。页面同样跟着语音走：语音没开时按第 1 版全文 `docs/legal/dynamic-farm-terms-v1.md` 发布（由文末改动表换回“改前”得到，SEN-C-717 生成）；语音开时按本文件第 2 版全文发布，“Last updated”改成那天。0.4.13 用哪一版看语音真机 SEN-C-544（SEN-C-697#32），对应关系见隐私政策“0.4.13 发布用的全文”和 `docs/plans/C-717.md`。
 - App 入口：第一次打开好友面板、私聊或频道输入框时的同意卡上的 `Terms of Service` 链接（SEN-C-526）。建议设置 › Legal 也加一行 `Terms of Service ›`，排在 `Privacy Policy ›` 前面（同 P0 的 Legal，`P0Legal.terms_url`），页面上线前不显示；这一行不在本卡，PM 决定放进 C-526 还是另开。
 
 ## 同意卡上的一行聊天规则（建议，给 SEN-C-526，由 PM 定稿）
@@ -41,7 +41,7 @@ SEN-C-527。适用 Play 上的 Gensen 应用（动态农场 App，`com.gensen.ma
 
 ## 随 SEN-Q-871 改的句子（第 2 版）
 
-和隐私政策同名一节对应，两份一起改。
+和隐私政策同名一节对应，两份一起改。SEN-Q-871 已结案：所有者 2026-12-09 选“5 条都按推荐做”（登记在 `docs/governance/locked-components.md` LOCK-30），第 4、5 点都按本文件的写法，正文不改（SEN-C-717 核对）。
 
 | 拍板点 | 本文件按这个写（SEN-C-541 已实现的默认） | 改了时怎么改 |
 |---|---|---|
@@ -247,7 +247,7 @@ Gensen 是多人在线游戏，我们对不良内容和辱骂、骚扰行为零�
 | 发消息有速度上限 | SEN-C-521 限流，默认值由 PM 写在卡上；条款不写具体数字 |
 | 屏蔽后看不到、不能发消息、不能成为好友 | SEN-C-330 屏蔽；SEN-C-522 屏蔽时解除好友、清掉申请；SEN-C-523 屏蔽后私聊对两人都隐藏、不能再发（C-514 第 2.4 节“和现有屏蔽怎么联动”） |
 | 举报时保存被举报的消息；举报保密 | SEN-C-521：举报加理由“不当消息”（设计稿 SEN-C-515 写 `Offensive chat`，C-514 写 `Offensive message`，PM 定稿）和原文列，原文由服务端从自己的记录取；SEN-C-330 举报不告诉被举报人 |
-| 只有对方同意才成为好友；私聊只限好友；删好友、屏蔽不通知 | SEN-C-522、SEN-C-523；设计稿 SEN-C-515 图 5：在对方看来被删和被屏蔽一样 |
+| 只有对方同意才成为好友；私聊只限好友；删好友、屏蔽不通知 | SEN-C-522、SEN-C-523；设计稿 SEN-C-515 图 5：在对方看来被删和被屏蔽一样。SEN-C-717 核对：服务端给对方推 `{t:'friend', state:'removed'}`，对方好友列表里少了这个人，开着的私聊页显示 `You're no longer friends`（`social.ts`、`parcel_friends.gd`、`chat_page.gd`）；没有通知或提示条，“they aren't told”指不发通知，和代码一致 |
 | 禁言：私聊和房间聊天都发不了，App 告诉你多久 | SEN-C-521 禁言表和运维命令；被禁言回 `MUTED` 并附解除时间（C-514 第 2.4 节）；设计稿文案 `You can't chat until %s` / `You can't chat right now` |
 | 自动禁言 24 小时，之后有人复核 | SEN-Q-835 D3 推荐；SEN-C-521。“有人复核”现在靠所有者导出举报看（`ops.sh reports export`），没有值班 |
 | 好友之间的消息保存 30 天 | SEN-Q-835 D2 推荐；SEN-C-523 `PARCEL_DM_RETENTION_DAYS` 默认 30。和隐私政策“How long we keep it”同一个数，改一处要两处一起改 |
@@ -270,7 +270,7 @@ Gensen 是多人在线游戏，我们对不良内容和辱骂、骚扰行为零�
 - P0 条款页的正文不在仓库，本卡没有对照；如果所有者希望两份条款口径一致，定稿时拿 P0 那一份对一遍。
 - 第 7 节写了“暂停或关闭账号”“改掉昵称”，现在这两件只能由所有者手动做，没有工具和流程；“A person then reviews the reports”现在也靠所有者导出举报看。上线后举报量大时要另定谁来看。
 - 本文件的同意卡规则行和条款版本号给 SEN-C-526 用；C-526 合入时核对版本号和地址一致。
-- 第 7 节两句自动禁言、自动禁语音都按服务端默认写（`CHAT_AUTO_MUTE_REPORTERS`、`DF_VOICE_AUTO_BAN_REPORTERS` 默认 3）。正式服 `.env` 现在写着 `CHAT_AUTO_MUTE_REPORTERS=0`（SEN-C-651 第 2.6 节），自动禁言没开；页面发布前要么删掉第 7 节自动禁言那句（隐私政策同句同删），要么改回默认。语音上线时同样核对 `DF_VOICE_AUTO_BAN_REPORTERS`。
+- 第 7 节两句自动禁言、自动禁语音都按服务端默认写（`CHAT_AUTO_MUTE_REPORTERS`、`DF_VOICE_AUTO_BAN_REPORTERS` 默认 3）。正式服 `.env` 现在写着 `CHAT_AUTO_MUTE_REPORTERS=0`（SEN-C-651 第 2.6 节），自动禁言没开；页面发布前要么删掉第 7 节自动禁言那句（隐私政策同句同删），要么改回默认。语音上线时同样核对 `DF_VOICE_AUTO_BAN_REPORTERS`。SEN-C-717：自动禁言是所有者 SEN-Q-835 D3 批的，正文保留；0.4.13 开聊天的部署要删掉 `.env` 里 `CHAT_AUTO_MUTE_REPORTERS=0` 这一行（SEN-C-651 第 2.5 节原定“聊天上线部署时再删掉”），写进 `docs/plans/C-717.md` 的开关表。
 
 ## 第 2 版改动（改前改后原文）
 
@@ -321,3 +321,4 @@ SEN-C-559，条款版本 1→2。只列玩家看得到的正文；“—”表�
 | 18 | 更新日期：[第 1 版上线日期] | 更新日期：[语音上线日期] |
 
 没改的：第 3、9、10、11、12 节，第 4 节原有各条，第 7 节禁言那一条（文字禁言不影响语音），第 10 节“下次聊天前请你重新同意”（同意卡在好友页、私聊、频道前弹，语音的入口在好友页，已覆盖）。同意卡上那一行聊天规则（SEN-C-526 已定稿的客户端文案）本卡不改，要不要加“禁语音”由 PM 定。
+- SEN-C-717：在 integration/dynamicfarm `e27ee4da4` 上逐句对照已合并的代码（SEN-C-521、522、523、526、529、541、542、557、559、638、642、654），条款正文和代码一致，第 1、2 版正文都没改。要注意的两处不在正文：同意卡上 `Terms of Service` 的链接来自服务端 `CHAT_TERMS_URL`（默认空，正式服没写，日志 `chat_terms=v1/no-url`），不写就没有链接；设置 › Legal 没有 `Terms of Service ›` 一行（`parcel_profile.gd` 传空的 `terms_url`）。见 `docs/plans/C-717.md`。

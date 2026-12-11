@@ -78,6 +78,12 @@ export class PgParcelStore implements ParcelStore {
     }));
   }
 
+  async claimedIds(communityId: string, layer: number) {
+    const r = await this.pool.query('SELECT parcel_id FROM parcel_claims WHERE community_id = $1 AND layer = $2 ORDER BY parcel_id COLLATE "C"',
+      [communityId, layer]);
+    return r.rows.map(row => row.parcel_id as string);
+  }
+
   async updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome> {
     const client = await this.pool.connect();
     try {
