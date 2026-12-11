@@ -129,7 +129,7 @@ func _visitor(router: Router) -> void:
 	await _device_tap(scene.self_box().get_center())
 	_check(not layer.ring_open, "visitor: no ring while a name card is up")
 	room.safety.call("close")
-	await _stacked(scene, room, o)
+	await _stacked(scene, room, o, "visitor", 2, "Mia")
 	room.close()
 	o.stop()
 	scene.queue_free()
@@ -176,6 +176,7 @@ func _owner(router: Router) -> void:
 	_check(room.tags.tag(4) != null and room.tags.tag(4).visible, "owner: Leo (a visitor) walks there with his name")
 
 	await _common(scene, room, o, out, "owner")
+	await _stacked(scene, room, o, "owner", 4, "Leo")
 
 	# A tap outside the ring on the ground folds it and goes no further: no cell picked, no step.
 	await _device_tap(scene.self_box().get_center())
@@ -271,57 +272,58 @@ func _common(scene: Node, room: Node, o: P0Online, out: Array, side: String) -> 
 	await _frames(2)
 	_check(layer.bubble(other) != null and room.crowd.actors[other].get("emote", "") == "laugh", "%s: a stale epoch is ignored" % side)
 
-## C-733 (C-731's V-2651, as Washington Square's): Mia on the player's spot, a tap on her name is her name card, not the
-## emote ring; a little in front of the player her name lies over the player's figure, and a tap there is her card too;
-## in front of the player, a tap on them both is her card; Mia behind the player, or gone, a tap on the player is the ring.
-func _stacked(scene: Node, room: Node, o: P0Online) -> void:
+## C-733 (C-731's V-2651, as Washington Square's): the other side (`other`, `who`) on the player's spot, a tap on their
+## name is their name card, not the emote ring; a little in front of the player their name lies over the player's figure,
+## and a tap there is their card too; in front of the player, a tap on them both is their card; behind the player, or
+## gone, a tap on the player is the ring.
+func _stacked(scene: Node, room: Node, o: P0Online, side: String, other: int, who: String) -> void:
 	var layer = room.emotes
 	var safety: Control = room.safety
 	var me: Vector3 = scene._actor.global_position
 	var toward := Vector3(scene._camera.global_basis.z.x, 0, scene._camera.global_basis.z.z).normalized()
 	var tick := [10]
-	await _put(room, o, me, tick)
-	var tag: Control = room.tags.tag(2)
-	_check(tag != null and tag.visible and scene.can_emote(), "visitor: C-733: Mia on the player's spot, her name over her")
+	await _put(room, o, other, me, tick)
+	var tag: Control = room.tags.tag(other)
+	_check(tag != null and tag.visible and scene.can_emote(), "%s: C-733: %s on the player's spot, their name over them" % [side, who])
 	if tag == null: return
 	await _device_tap(tag.get_global_rect().get_center())
 	await _frames(2)
-	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == 2,
-		"visitor: … a tap on her name is her name card, not the emote ring")
+	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == other,
+		"%s: … a tap on their name is their name card, not the emote ring" % side)
 	safety.call("close")
-	await _put(room, o, me + toward * 0.6, tick)
+	await _put(room, o, other, me + toward * 0.6, tick)
 	var on_name: Vector2 = tag.get_global_rect().get_center()
 	_check(Emotes.self_tap(scene.self_box(), on_name, on_name, 10),
-		"visitor: C-733: Mia a little in front, her name over the player's figure (%s, figure %s)" % [tag.get_global_rect(), scene.self_box()])
+		"%s: C-733: %s a little in front, their name over the player's figure (%s, figure %s)" % [side, who, tag.get_global_rect(), scene.self_box()])
 	await _device_tap(on_name)
 	await _frames(2)
-	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == 2,
-		"visitor: … a tap on her name there is her name card, not the emote ring")
+	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == other,
+		"%s: … a tap on their name there is their name card, not the emote ring" % side)
 	safety.call("close")
-	await _put(room, o, me + toward * 0.4, tick)
+	await _put(room, o, other, me + toward * 0.4, tick)
 	var body: Vector2 = scene.self_box().get_center()
 	await _device_tap(body)
 	await _frames(2)
-	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == 2,
-		"visitor: C-733: Mia in front of the player: a tap on them both is her name card")
+	_check(not layer.ring_open and is_instance_valid(safety.card) and safety.card_peer == other,
+		"%s: C-733: %s in front of the player: a tap on them both is their name card" % [side, who])
 	safety.call("close")
-	await _put(room, o, me - toward * 0.4, tick)
+	await _put(room, o, other, me - toward * 0.4, tick)
 	await _device_tap(body)
-	_check(layer.ring_open and not is_instance_valid(safety.card), "visitor: C-733: Mia behind the player: a tap on the player is the ring")
+	_check(layer.ring_open and not is_instance_valid(safety.card), "%s: C-733: %s behind the player: a tap on the player is the ring" % [side, who])
 	layer.close_ring()
-	await _put(room, o, me + Vector3(1.6, 0, 0), tick)
+	await _put(room, o, other, me + Vector3(1.6, 0, 0), tick)
 	await _device_tap(body)
-	_check(layer.ring_open and not is_instance_valid(safety.card), "visitor: C-733: Mia gone from the player: the ring again")
+	_check(layer.ring_open and not is_instance_valid(safety.card), "%s: C-733: %s gone from the player: the ring again" % [side, who])
 	layer.close_ring()
 
-## Mia (2) walks to `at` (world) in the room's frames from `tick[0]` on; her name follows.
-func _put(room: Node, o: P0Online, at: Vector3, tick: Array) -> void:
+## The other side (`id`) walks to `at` (world) in the room's frames from `tick[0]` on; their name follows.
+func _put(room: Node, o: P0Online, id: int, at: Vector3, tick: Array) -> void:
 	var to: Vector3 = room.to_room(at)
 	for i in 40:
-		o._frame(_frame(tick[0], 3, [{"id": 2, "x": to.x, "z": to.z}]))
+		o._frame(_frame(tick[0], o.epoch, [{"id": id, "x": to.x, "z": to.z}]))
 		tick[0] += 1
 		await process_frame
-		var p: Vector3 = room.crowd.to_global(room.crowd.actors[2].position)
+		var p: Vector3 = room.crowd.to_global(room.crowd.actors[id].position)
 		if i >= 3 and Vector2(p.x - at.x, p.z - at.z).length() < 0.05: break
 	await _frames(3)
 
