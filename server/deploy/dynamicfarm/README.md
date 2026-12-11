@@ -53,7 +53,7 @@ handle_path /dynamicfarm/* {
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
 | `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS`（好友开关，不写或空为关，1 开，0 关，其它值拒绝启动；正式服不写，见上文“好友关闭”；SEN-C-551）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；好友开着时启动日志最后的 `friends=` 显示当前值，关着时是 `friends=off`；SEN-C-522）、`PARCEL_FRIEND_DECLINED_DAYS`（被拒绝的申请对发起方仍显示“已申请”的天数，到期清掉、可以重发，不写为 7，1–365；SEN-C-564）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`PARCEL_DM_RETENTION_DAYS`（私聊保留天数，不写为 30，1–3650；SEN-Q-835 D2。隐私政策对外写保留期：改值前先改政策并重新发布；SEN-C-523）、`PARCEL_SOCIAL_MAX_CONNECTIONS`（社交连接同时连着的上限，超过的回 503、客户端照常玩，不写为 2000；社交连接跟 `PARCEL_FRIENDS` 走，好友关着时不挂；启动日志最后的 `dm_retention_days=`、`social_max=` 显示当前值，好友关着时是 `social_max=off`；SEN-C-523）、`CHAT_TERMS_VERSION`（聊天前要同意的使用条款版本，1–9999 的整数，不写为 1；升上去以后所有人第一次聊天前要再同意一次；C-526。开语音 `DF_VOICE=1` 时不写为 2，写了也不能低于 2：第 2 版条款写了语音，跟语音一起上线，见 `docs/legal/dynamic-farm-terms.md`；SEN-C-559）、`CHAT_TERMS_URL`（条款页面地址，https，不写为空，客户端只显示文字、不带链接；正文和地址由合规卡定；C-526）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`DYNAMIC_FARM_DEBUG_COINS`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`、`LIVEKIT_ADMIN_URL`、`LIVEKIT_MODE`、`VOICE_NAMESPACE`（钉成空值，语音关闭）、`NODE_OPTIONS`、`DATABASE_URL` |
-| 不要写 | `DF_VOICE`（语音开关，保持关；`ops.sh check` 见到就拒绝，SEN-C-556） |
+| 开语音时才写 | `DF_VOICE`（语音开关，只认一行 `DF_VOICE=1`，别的写法 `ops.sh check` 拒绝；开着时还要几项配套，见下文“好友组队语音”；SEN-C-739） |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
 
 ## 主机资源需求
@@ -244,14 +244,21 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 
 语音服务器是美西专用机 US-voice 上的 LiveKit，部署、密钥生成和回滚见 [server/deploy/voice/README.md](../voice/README.md)。正式服 `.env` 放它生成的 `private/df-prod.env` 五行：`DF_LIVEKIT_URL`（`wss://df-voice.prismoworks.com`）、`DF_LIVEKIT_ADMIN_URL`（内网 `http://10.94.1.6:7880`）、`DF_LIVEKIT_API_KEY`、`DF_LIVEKIT_API_SECRET`、`DF_VOICE_NAMESPACE`（`df-prod`）。
 
-- `ops.sh check`：五项要么都不填，要么都填对（正式的 `wss://` 地址、内网 `http://10.x.x.x:端口` 管理地址、`df-prod`、32 位以上字母数字密钥），每项只写一行，不打印值。`.env` 里出现语音开关 `DF_VOICE`（不论值）就拒绝：开语音要另行批准，到时改 `ops.sh`。
+- `ops.sh check`：五项要么都不填，要么都填对（正式的 `wss://` 地址、内网 `http://10.x.x.x:端口` 管理地址、`df-prod`、32 位以上字母数字密钥），每项只写一行，不打印值。语音开关 `DF_VOICE` 的核对见下文“好友组队语音”。
 - `ops.sh voice-check`：用当前镜像起一个一次性 app 容器，拿这五项调一次 US-voice 的管理接口列房间，核对内网连通和密钥。只读，不重启 app。
-- 放好这五项不用重启 app；语音开关没开，服务端不发语音凭证。
+- 放好这五项不用重启 app；语音开关没开时，服务端不发语音凭证。
 - 测试服（上海隔离测试服 SEN-C-38，部署目录 `/opt/sensen-journey-test`）和 US-voice 没有内网，经 HTTPS 连测试域名上的管理接口，`DF_LIVEKIT_ADMIN_URL` 是 `https://df-voice-dev.prismoworks.com`，US-voice 的 Caddy 只对测试服的公网出口放行。放密钥、连通核对和回滚见 [server/deploy/voice/README.md](../voice/README.md)“测试服接语音”（SEN-C-558）。
 
 ### 好友组队语音（SEN-C-541）
 
-服务端代码已在镜像里，开关是 `DF_VOICE`（`1` 开；不写、空、`0` 为关）。**正式服现在不开**：`ops.sh check` 照旧拒绝 `.env` 里的 `DF_VOICE`，开语音要所有者另行批准、真机测试通过后改 `ops.sh`。关着时 `/v1/parcels/voice/*` 一律回 503 `VOICE_UNAVAILABLE`，举报理由 `offensive_voice` 回 400，客户端不显示入口；Journey 的 `/v1/online/voice` 仍按 SEN-C-536 钉空，和这里无关。开着时还要 `PARCEL_FRIENDS=1` 和房间（`PARCEL_ONLINE` 不为 0），否则 app 拒绝启动。开语音时聊天条款自动升到第 2 版（`CHAT_TERMS_VERSION` 不写为 2，写 1 拒绝启动；SEN-C-559），同意过第 1 版的玩家下次打开聊天、好友或语音前要再同意一次；开之前先把 `docs/legal/dynamic-farm-terms.md` 第 2 版和隐私政策的语音句子发布到条款、政策页面。
+服务端代码已在镜像里，开关是 `DF_VOICE`（`1` 开；不写、空、`0` 为关）。所有者已批准正式服开语音（SEN-C-697#19，真机 SEN-C-544 已通过），步骤见 SEN-C-735 的部署方案。关着时 `/v1/parcels/voice/*` 一律回 503 `VOICE_UNAVAILABLE`，举报理由 `offensive_voice` 回 400，客户端不显示入口；Journey 的 `/v1/online/voice` 仍按 SEN-C-536 钉空，和这里无关。开着时还要 `PARCEL_FRIENDS=1` 和房间（`PARCEL_ONLINE` 不为 0），否则 app 拒绝启动。开语音时聊天条款自动升到第 2 版（`CHAT_TERMS_VERSION` 不写为 2，写 1 拒绝启动；SEN-C-559），同意过第 1 版的玩家下次打开聊天、好友或语音前要再同意一次；开之前先把 `docs/legal/dynamic-farm-terms.md` 第 2 版和隐私政策的语音句子发布到条款、政策页面。
+
+- `ops.sh check`、`deploy`、`voice-check` 对开关的核对（SEN-C-739）：`.env` 里只认一行 `DF_VOICE=1`（行首不加空格或 `export`，等号两边不加空格）；
+  空值、`0`、`on`、`export DF_VOICE=…`、写两行都拒绝，不开语音就删掉这一行。有 `DF_VOICE=1` 时下面几项缺一项就拒绝，一次列出缺的是哪几项，不打印值：
+  上面的五项 `DF_LIVEKIT_*`／`DF_VOICE_NAMESPACE`；`PARCEL_FRIENDS=1`；房间开着（`PARCEL_ONLINE`、`REALTIME_ENABLED` 不写或写 `1`）；
+  `CHAT_TERMS_VERSION` 写 `2` 或不写；`CHAT_TERMS_URL` 是 `https://` 条款页面地址（不写的话同意卡上没有条款链接）。
+  这些 app 启动时大多也会拒绝，在 `check` 里先拦住，免得 `deploy` 备份、换了镜像后 app 才起不来。不写 `DF_VOICE` 时这几项照旧不核对。
+- 建议写明 `CHAT_TERMS_VERSION=2`：不写时新镜像开语音默认第 2 版，但回滚到 0.4.12 的镜像（`eb0649f4`）时它不会自动升到第 2 版，写死才不倒退（SEN-C-735 部署方案第 4 节）。
 
 - 选填（不写用默认值）：`DF_VOICE_TEAM_MAX`（每队人数，2–8，默认 8，LOCK-30）、`DF_VOICE_MAX_TOTAL`（全局语音席位，默认 32，满了回 `VOICE_BUSY`，流量费因此封顶）、`DF_VOICE_AGE_GATE`（年龄门，默认 1；开着时没在年龄页答“满 14 岁”的拿不到语音证）、`DF_VOICE_AUTO_BAN_REPORTERS`（自动禁语音人数，默认 3，0 为不自动）。启动日志最后的 `df_voice=` 显示 `命名空间/每队人数/全局席位/age_gate=…/auto_ban=…`，关着时是 `off`。
 - 队伍只在内存里，app 重启后队伍没了，大家的语音也会断，客户端重新组队。邀请 60 秒有效，每人每分钟最多邀请 10 次、同一个人 60 秒内一次；社交连接断开后队里的位置保留 3 分钟（这几个数在 `VOICE_TEAM_DEFAULTS`，`server/src/parcels/voice_team.ts`）。
