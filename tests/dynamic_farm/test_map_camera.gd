@@ -191,6 +191,24 @@ func _tilt() -> void:
 	for i in range(1, 6): c._gui_input(drag(0, Vector2(150, 500 - 10 * i))); c._gui_input(drag(1, Vector2(250, 500 + 10 * i)))
 	check(is_equal_approx(c.pitch, 10.0), "a vertical pinch (one finger up, one down) does not tilt")
 	c.queue_free()
+	# C-716 (V-2613): on the phone each finger's move comes on its own, a frame's worth at a time. A pinch at flat
+	# left the map tilted (the flat map lit as 3D) and two fingers pushed up threw it out under the 3D buildings' zoom.
+	c = camera()
+	c._gui_input(touch(0, Vector2(200, 300), true)); c._gui_input(touch(1, Vector2(200, 500), true))
+	for i in range(1, 11):
+		c._gui_input(drag(0, Vector2(200, 300 + 8 * i))); c._gui_input(drag(1, Vector2(200, 500 - 8 * i))); c._frame_done()
+	check(c.pitch == 0.0 and c.zoom < 17.0, "a pinch in at flat leaves the map flat (pitch %.2f)" % c.pitch)
+	c._gui_input(touch(0, Vector2(200, 380), false)); c._gui_input(touch(1, Vector2(200, 420), false)); c.queue_free()
+	c = camera(16.5)
+	c._gui_input(touch(0, Vector2(150, 700), true)); c._gui_input(touch(1, Vector2(250, 700), true))
+	for i in range(1, 21):
+		c._gui_input(drag(0, Vector2(150, 700 - 30 * i))); c._gui_input(drag(1, Vector2(250, 700 - 30 * i))); c._frame_done()
+	check(c.pitch == c.MAX_PITCH and absf(c.zoom - 16.5) < 1e-6 and absf(c._zoom_vel) < c.ZOOM_FLING_MIN,
+		"two fingers pushed up tilt without zooming (zoom %.4f, velocity %.3f)" % [c.zoom, c._zoom_vel])
+	c._gui_input(touch(0, Vector2(150, 100), false)); c._gui_input(touch(1, Vector2(250, 100), false))
+	for i in 600: c._step_fling(1.0 / 60.0)
+	check(absf(c.zoom - 16.5) < 1e-6, "nor once they lift (zoom %.4f)" % c.zoom)
+	c.queue_free()
 
 ## V-272: the map turns its input off (a map error makes the selector busy) while a finger is down, so the lift is
 ## never seen. The next tap must still pick and the next drag must not jump.

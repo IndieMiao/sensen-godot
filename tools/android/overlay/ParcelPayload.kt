@@ -14,6 +14,12 @@ internal data class ParcelSourceConfig(
     val buildingSource: String = "datasf", val mapboxBuildingLayers: List<String> = listOf("building"),
     /** C-124: set by the player's Retry or the building load timeout; a building copy still loading is fetched again. */
     val refetchBuildings: Boolean = false,
+    /** C-716: where the scheme B city chunks are (manifest.json and c/, https, ending in "/"); "" draws none. */
+    val cityUrl: String = "",
+    /** C-716: the most the downloaded city chunks may take on the device, MB. */
+    val cityCacheMb: Int = CityPayload.DEFAULT_CACHE_MB,
+    /** C-716: test data put on the phone may stand in for [cityUrl] (never in the release package; Godot decides). */
+    val cityLocal: Boolean = false,
 )
 /** C-130: the dynamic farm starter zone marker, its own layer: the zone's boundary ring ([lng, lat], closed) and style. */
 internal data class StarterZoneMarker(
@@ -65,7 +71,13 @@ internal object ParcelPayload {
         val min = input.get("min_zoom").asDouble; val address = input.get("address_min_zoom").asDouble
         require(min.isFinite() && address.isFinite() && min in 0.0..22.0 && address in min..22.0)
         val refetch = input.get("refetch_buildings")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false
-        return ParcelSourceConfig(parcelUrl, buildingsUrl, min, address, type, tiles, layer, sourceMin, sourceMax, building, layers, refetch)
+        // C-716: optional; the city chunks need the DataSF buildings (they replace those buildings' 3D layer).
+        val city = input.get("city_url")?.takeUnless { it.isJsonNull }?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isString); it.asString }.orEmpty()
+        if (city.isNotEmpty()) { url(city); require(city.endsWith("/") && '?' !in city && building == "datasf") { "city_url_invalid" } }
+        val cacheMb = input.get("city_cache_mb")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber); it.asInt } ?: CityPayload.DEFAULT_CACHE_MB
+        require(cacheMb in CityPayload.CACHE_MB_RANGE) { "city_cache_mb_out_of_range" }
+        val local = input.get("city_local")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false
+        return ParcelSourceConfig(parcelUrl, buildingsUrl, min, address, type, tiles, layer, sourceMin, sourceMax, building, layers, refetch, city, cacheMb, local)
     }
     fun states(raw: String): Map<String, ParcelVisualState> {
         require(raw.length <= 1024 * 1024)
@@ -198,6 +210,9 @@ internal object ParcelPayload {
     /** fill-extrusion-color of the 3D building layer; [claimable] is the claimable selection's parcel ("" for none). */
     fun extrusionColor(states: Map<String, ParcelVisualState>, claimable: String): String =
         byParcel(extrusionGroups(states, claimable).map { it.first to it.second as Any }, BUILDING_3D_COLOR)
+    /** The same colours by parcel (the coloured ones only). */
+    fun extrusionColors(states: Map<String, ParcelVisualState>, claimable: String): Map<String, String> =
+        extrusionGroups(states, claimable).flatMap { (ids, color) -> ids.map { it to color } }.toMap()
     /** The parcels standing taller: the selected one (claimable, own or someone else's). */
     fun raised(states: Map<String, ParcelVisualState>, claimable: String): Set<String> =
         (states.filterValues { it.selected && (it.own || it.claimed) }.keys + listOfNotNull(claimable.takeIf { validId(it) })).toSet()
@@ -229,10 +244,11 @@ internal object ParcelPayload {
      */
     const val AMBIENT_INTENSITY = 0.5
     const val SUN_POLAR_DEG = 40.0
+    const val SUN_AZIMUTH_DEG = 210.0
     /** (1 − ambient) / cos 40°, rounded up so the ground is never darker than before. */
     const val SUN_INTENSITY = 0.6528
     const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":$AMBIENT_INTENSITY}},""" +
-        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
+        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[$SUN_AZIMUTH_DEG,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
 
     /**
      * V-1133/V-1134: read the building heights again once the camera has moved this far from the last read: the last

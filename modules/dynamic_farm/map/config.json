@@ -6,6 +6,7 @@
     "sf-dynamic-farm-20261124-r6": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/data/r6-6c3733e3b025/"
   },
   "building_source": "datasf",
+  "city_buildings": {"url": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/city3d/sf-r8/", "cache_mb": 200},
   "min_core_cells": 400,
   "miniatures": {"max_parts": 200, "building_scale": 5.0, "max_building_m": 10.0},
   "first_home": {

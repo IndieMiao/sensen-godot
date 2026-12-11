@@ -75,6 +75,11 @@ internal class ParcelMapController(
     // C-313 parts packaged and accepted by Mapbox): only then do those parcels lose their own 3D building.
     private var miniatures: List<ParcelMiniature> = emptyList()
     private var miniatureLayer = false
+    // C-716: the scheme B city, drawn while tilted in place of the grey 3D buildings it covers; the footprints of the
+    // parcels in view (from the height read) for the coloured boxes over the parcels it bakes in.
+    private val city = CityBuildings(view) { cityChanged() }
+    private var footprints: Map<String, List<DoubleArray>> = emptyMap()
+    private var lightsJson = ""
     private val miniatureAssets: Boolean by lazy {
         val packaged = runCatching { view.context.assets.list("")?.toSet() }.getOrNull().orEmpty()
         val missing = ParcelPayload.MINIATURE_MODELS.map { ParcelPayload.miniatureAsset(it) }.filter { it !in packaged }
@@ -143,7 +148,7 @@ internal class ParcelMapController(
                 query?.cancel(); query = null; waiting.drop(); hiddenPlaces.clear(); fadedBuildings = null // A new style has its own icons and buildings.
                 state.reloading(); mapIdle = false; mapboxLoadFailed = false; buildingSelection.clear(); sources.clear(); loaded.clear()
                 buildingSource.dropped() // The new style has none of our sources.
-                lightsOn = false; styleLights = null; extrusionOpacity = 0.0; cancelHeights(); heights.reset(null) // Nor our lights or heights.
+                lightsOn = false; lightsJson = ""; styleLights = null; extrusionOpacity = 0.0; cancelHeights(); heights.reset(null) // Nor our lights or heights.
                 settle.reset(emptySet())
                 install()
             }
@@ -154,7 +159,7 @@ internal class ParcelMapController(
             if (!closed && state.active) applyTilt()
         }
         subscriptions += map.subscribeMapIdle {
-            if (!closed) { mapIdle = true; if (state.active) emitReady(); resumeWaiting(); refreshHeights() }
+            if (!closed) { mapIdle = true; if (state.active) emitReady(); resumeWaiting(); refreshHeights(); city.refresh() }
         }
         // C-83: our own sources can be ready for this camera while map-wide idle still waits on unrelated requests.
         subscriptions += map.subscribeRenderFrameFinished {
@@ -261,6 +266,7 @@ internal class ParcelMapController(
             if (ok && !layer(extrusionJson(buildings, cfg.minZoom))) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D layer refused")
         }
         if (ok) installMiniatures(style, cfg.minZoom)
+        if (ok) installCity(style, cfg)
         ok = ok &&
             layer("""{"id":"$ADDRESSES","type":"symbol","source":"$parcel"$sourceLayer,"minzoom":${cfg.addressMinZoom},"layout":{"text-field":["coalesce",["get","address"],""],"text-size":11,"text-max-width":8,"text-allow-overlap":false},"paint":{"text-color":"#37463B","text-halo-color":"#FFFFFF","text-halo-width":1.2}}""") &&
             layer("""{"id":"$CLAIM_NAMES","type":"symbol","source":"$parcel"$sourceLayer,"minzoom":${cfg.minZoom},"filter":${ParcelPayload.claimFilter(claims)},"layout":{"text-field":${ParcelPayload.claimLabel(claims)},"text-size":13,"text-max-width":8,"text-allow-overlap":false},"paint":{"text-color":"#7A2620","text-halo-color":"#FFFFFF","text-halo-width":1.5}}""")
@@ -334,6 +340,7 @@ internal class ParcelMapController(
         val states = state.replay()
         if (style.setStyleLayerProperty(BUILDING_FILL, "fill-color", value(ParcelPayload.buildingColor(states))).isError ||
             style.setStyleLayerProperty(BUILDING_FILL, "fill-opacity", value(ParcelPayload.buildingOpacity(states))).isError) error(state.generation, state.epoch, "states_update_failed")
+        city.setClaimed(claimedParcels(states))
         applyExtrusion(style)
     }
     /** C-311: the 3D layer, hidden until the map tilts; its colours and heights follow every state and the claimable pick. */
@@ -348,13 +355,51 @@ internal class ParcelMapController(
         if (style == null || !style.styleLayerExists(BUILDING_3D)) return
         val states = state.replay()
         val replaced = if (miniatureLayer) miniatures.map { it.id } else emptyList()
-        if (style.setStyleLayerProperty(BUILDING_3D, "filter", value(ParcelPayload.withoutMiniatures(replaced))).isError) {
+        // C-716: nor do the parcels the city draws (a coloured one among them gets its box from applyCityState).
+        val covered = city.covered
+        val filter = if (covered.isEmpty()) ParcelPayload.withoutMiniatures(replaced) else CityPayload.withoutParcels(replaced + covered)
+        if (style.setStyleLayerProperty(BUILDING_3D, "filter", value(filter)).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D filter refused")
         }
         if (style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-color", value(ParcelPayload.extrusionColor(states, claimable))).isError ||
             style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
+        style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
+        // W-2458 on W-2482's screenshots: the miniatures too (their grass #A1B966 came out #6A6A40 at dusk).
+        if (style.styleLayerExists(MINIATURES)) style.setStyleLayerProperty(MINIATURES, "model-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
+        applyCityState(style)
+    }
+    /** C-716: the city for this generation, under the grey 3D layer (orderForTilt puts it in place when the map tilts). */
+    private fun installCity(style: Style, cfg: ParcelSourceConfig) {
+        city.configure(cfg.cityUrl, cfg.cityCacheMb, cfg.cityLocal)
+        if (cfg.cityUrl.isEmpty() || !style.styleLayerExists(BUILDING_3D)) { city.remove(style); return }
+        val states = state.replay()
+        if (!city.install(style, BUILDING_3D, cfg.minZoom)) {
+            Log.w("GodotMapPlugin", "DYNAMIC_CITY not installed; the grey buildings stay"); return
+        }
+        city.setClaimed(claimedParcels(states))
+    }
+    private fun claimedParcels(states: Map<String, ParcelVisualState>) = states.filterValues { it.own || it.claimed }.keys
+    /** C-716: what the city draws changed: the grey layer's filter, the coloured boxes, the lights. */
+    private fun cityChanged() {
+        if (closed || !map.isValid()) return
+        val style = map.style ?: return
+        applyExtrusion(style)
+        if (lightsOn) setLights(style, true)
+    }
+    /** C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). */
+    private fun applyCityState(style: Style) {
+        if (!style.styleLayerExists(CityPayload.STATE)) return
+        val states = state.replay()
+        val colors = ParcelPayload.extrusionColors(states, claimable)
+        val raised = ParcelPayload.raised(states, claimable)
+        val tops = city.tops
+        city.setShells(style, CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
+            val rings = footprints[parcel] ?: return@mapNotNull null
+            val top = tops[parcel] ?: return@mapNotNull null
+            parcel to Triple(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
+        }.toMap())
     }
     /**
      * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
@@ -366,7 +411,7 @@ internal class ParcelMapController(
         val style = map.style ?: return
         if (!style.styleLayerExists(BUILDING_3D)) { setLights(style, false); return }
         val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
-        if (next == extrusionOpacity) return
+        if (next == extrusionOpacity) { if (next > 0.0) setLights(style, true); return } // C-716: the city in or out of zoom.
         val shown = next > 0.0
         val models = style.styleLayerExists(MINIATURES)
         if (shown != (extrusionOpacity > 0.0)) {
@@ -378,6 +423,7 @@ internal class ParcelMapController(
         if (shown) style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-opacity", Value(next))
         if (shown && models) style.setStyleLayerProperty(MINIATURES, "model-opacity", Value(next))
         extrusionOpacity = next
+        city.setShown(style, next)
         setLights(style, shown)
     }
     /**
@@ -387,7 +433,9 @@ internal class ParcelMapController(
      * C-355: tilted, the miniatures go one step further up, over the house numbers (ParcelPayload.NUMBER_LABELS).
      */
     private fun orderForTilt(style: Style, tilted: Boolean) {
-        val moving = listOf(BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES).filter { style.styleLayerExists(it) }
+        // C-716 (as C-575): flat layers (the lamp glow, the fills) before every model layer, or they paint over the models.
+        val moving = (listOf(CityPayload.GLOW, BUILDING_FILL, HIGHLIGHT_FILL) + CityPayload.MODEL_LAYERS + listOf(BUILDING_3D, CityPayload.STATE, MINIATURES))
+            .filter { style.styleLayerExists(it) }
         val layers = style.styleLayers.map { it.id to it.type }
         val hasText = { id: String -> style.getStyleLayerProperty(id, "text-field").kind != StylePropertyValueKind.UNDEFINED }
         val anchor = if (tilted) ParcelPayload.firstBaseLabel(layers, hasText) else ADDRESSES.takeIf { style.styleLayerExists(it) }
@@ -402,7 +450,9 @@ internal class ParcelMapController(
     }
     /** V-1129: flat again, the style's own lights come back ("[]" left ours on); LIGHTS also light the 2D map as unlit. */
     private fun setLights(style: Style, on: Boolean) {
-        if (on == lightsOn) return
+        // C-716: dusk while the city draws, as far as the buildings have faded in (V-2613).
+        val lights = if (on && city.drawing) CityPayload.lights(extrusionOpacity) else ParcelPayload.LIGHTS
+        if (on == lightsOn && (!on || lights == lightsJson)) return
         if (on && styleLights == null) styleLights = ParcelPayload.restoreLights(style.getStyleLights().map { info ->
             val names = ParcelPayload.LIGHT_PROPERTIES[info.type].orEmpty()
             Triple(info.id, info.type, names.mapNotNull { name ->
@@ -411,9 +461,9 @@ internal class ParcelMapController(
                 else runCatching { JsonParser.parseString(property.value.toJson()) }.getOrNull()?.let { name to it }
             }.toMap())
         })
-        val result = style.setStyleLights(value(if (on) ParcelPayload.LIGHTS else styleLights ?: "[${ParcelPayload.FLAT_LIGHT}]"))
+        val result = style.setStyleLights(value(if (on) lights else styleLights ?: "[${ParcelPayload.FLAT_LIGHT}]"))
         if (result.isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D lights refused: ${result.error}")
-        lightsOn = on
+        lightsOn = on; lightsJson = if (on) lights else ""
     }
     /**
      * C-311: once the map is idle with the 3D buildings shown and new building tiles have loaded, read the visible
@@ -460,7 +510,8 @@ internal class ParcelMapController(
                     shapes(feature.geometry()).mapTo(mapbox) { ParcelBuildingHeights.Building(it, height) }
                 }
             }
-            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion()
+            this.footprints = footprints.groupBy({ it.parcel }, { it.shape.ring })
+            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion() else applyCityState(map.style ?: return@queryRenderedFeatures)
         }
     }
     /** Each polygon's outer ring; holes do not change which building a centre falls in for these footprints. */
@@ -527,7 +578,7 @@ internal class ParcelMapController(
         }
         // Above the base style's last non-label layer (roads, boundaries), i.e. under its label block. Streets also has
         // a few early symbol layers (building entrances); going under the first symbol would leave the roads unwashed.
-        val ours = LAYERS + ZONE_LAYERS
+        val ours = LAYERS + ZONE_LAYERS + CityPayload.LAYERS
         val ground = style.styleLayers.lastOrNull { it.type != "symbol" && it.id !in ours }?.id
         val position = if (ground != null) LayerPosition(ground, null, null) else LayerPosition(null, null, 0)
         val mask = """{"id":"$ZONE_MASK","type":"fill","source":"$ZONE_SOURCE","filter":["==",["get","kind"],"mask"],"paint":{"fill-color":"${marker.maskColor}","fill-opacity":${marker.maskOpacity}}}"""
@@ -788,6 +839,7 @@ internal class ParcelMapController(
             if (style.styleSourceExists(MINIATURE_SOURCE)) style.removeStyleSource(MINIATURE_SOURCE) // Its models stay with the style.
         }
         miniatureLayer = false
+        city.remove(style); footprints = emptyMap()
         removeZone(style)
         if (style != null) setLights(style, false)
         claimable = ""; extrusionOpacity = 0.0; cancelHeights()
@@ -801,6 +853,7 @@ internal class ParcelMapController(
         subscriptions.forEach { it.cancel() }; subscriptions.clear()
         handler.removeCallbacksAndMessages(null); config = null; claims = emptyMap()
         removeLayers(); dropBuildings(); restorePlaceIcons(if (map.isValid()) map.style else null)
+        city.close()
     }
     private fun value(json: String): Value = requireNotNull(Value.fromJson(json).value)
 }
