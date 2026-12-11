@@ -16,6 +16,7 @@ extends UiDrawer
 ## C-572 (C-530's V-2011, the drawer open in a busy room): refresh() keeps a sent line's row without comparing it again.
 
 const PeopleDrawer := preload("res://scenes/p0/panels/p0_people_drawer.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const CLOCK_ICON := preload("res://assets/ui/icons/lucide/clock-3.svg")
 const LOCK_ICON := preload("res://assets/ui/icons/lucide/lock-keyhole.svg")
 const SEND_ICON := preload("res://assets/ui/icons/lucide/send.svg")
@@ -137,7 +138,9 @@ func _build_field() -> void:
 	field.focus_exited.connect(_restyle_field)
 	field.focus_entered.connect(forget_ime)   # SEN-C-582: a fresh read of the keyboard as it comes up / goes down
 	field.focus_exited.connect(forget_ime)
-	field.text_changed.connect(func(_t): _refresh_send())
+	field.text_changed.connect(func(_t):
+		ChatFont.fit(field, field.text)
+		_refresh_send())
 	field.text_submitted.connect(func(_t): _send())
 	row.add_child(field)
 	send_key = SendKey.new()
@@ -191,6 +194,7 @@ func type_in() -> void:
 func keep_text(text: String) -> void:
 	field.text = text
 	field.caret_column = text.length()
+	ChatFont.fit(field, text)
 	sync_ime(field)
 	_refresh_send()
 
@@ -198,6 +202,7 @@ func _send() -> void:
 	if not send_key.get("armed"): return
 	if bool(chat.call("send", field.text)):
 		field.text = ""
+		ChatFont.fit(field, "")   # the placeholder back in Nunito alone
 		sync_ime(field)
 		_refresh_send()
 
@@ -454,6 +459,7 @@ func _line_row(l: Dictionary) -> Control:
 		who.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		who.custom_minimum_size.x = 0
+		ChatFont.fit(who, who.text, &"extrabold")   # players' words and names: Noto Sans SC behind Nunito (C-741)
 		col.add_child(who)
 	var bubble := PanelContainer.new()
 	bubble.name = "Bubble"
@@ -464,6 +470,7 @@ func _line_row(l: Dictionary) -> Control:
 	text.name = "Text"
 	text.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ChatFont.fit(text, text.text)
 	var natural := text.get_theme_font(&"font").get_string_size(text.text, HORIZONTAL_ALIGNMENT_LEFT, -1, text.get_theme_font_size(&"font_size")).x
 	text.custom_minimum_size.x = minf(ceilf(natural) + 1.0, BUBBLE_W - 24.0)
 	if str(l.state) == "sending":

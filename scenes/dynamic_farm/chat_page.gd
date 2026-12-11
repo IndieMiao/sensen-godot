@@ -30,8 +30,9 @@ extends Control
 ##   ticked. Sent `Report sent`, the drawer closes back to the chat.
 ## - Chinese and emoji (the card asks): Nunito has no Chinese. A phone draws it with a system font Godot finds (C-338), a
 ##   desktop Mac draws boxes (its PingFang cannot be read); so a message or the field holding characters Nunito lacks and
-##   the bundled Noto Sans SC has (Localization's CJK font) is drawn in Nunito Bold with that face behind it (text_font);
-##   other lines keep Nunito alone (a fallback adds its height to every line). Emoji are the system's colour emoji font.
+##   the bundled Noto Sans SC has (Localization's CJK font) is drawn in Nunito Bold with that face behind it (ChatFont,
+##   the room chat's too since C-741); other lines keep Nunito alone (a fallback adds its height to every line). Emoji
+##   are the system's colour emoji font.
 ## Copy: SEN-C-515 README §5 and the room chat's (C-530, settled under SEN-C-45); names and players' words are never
 ## translated, and nothing on the page is (the dynamic farm draws English).
 ## SEN-C-581 (C-525's follow-ups):
@@ -48,6 +49,7 @@ signal blocked(handle: String)
 
 const FriendUi := preload("res://scenes/dynamic_farm/friend_ui.gd")
 const ChatDrawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 const ReportDrawer := preload("res://scenes/dynamic_farm/report_drawer.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
@@ -92,10 +94,6 @@ const ATTACHABLE := 5
 const LONG_PRESS_MS := 450
 const PRESS_SLOP := 10.0
 const _CONFIRM_TITLE_W := 294.0
-## The bundled Chinese face, as Localization's 700 weight (modules/ui/localization.gd CJK_FONT, CJK_EMBOLDEN).
-const CJK_FONT := "res://assets/ui/fonts/NotoSansSC-Regular.otf"
-const CJK_EMBOLDEN := 0.45
-static var _cjk_bold: FontVariation
 
 var friends: Node
 var handle := ""
@@ -345,7 +343,7 @@ func _build_field() -> void:
 	field.focus_entered.connect(ChatDrawer.forget_ime)   # SEN-C-582: a fresh read of the keyboard as it comes up / goes down
 	field.focus_exited.connect(ChatDrawer.forget_ime)
 	field.text_changed.connect(func(_t):
-		_fit_font(field, field.text)
+		ChatFont.fit(field, field.text)
 		_refresh_send())
 	field.text_submitted.connect(func(_t): _send_field())
 	row.add_child(field)
@@ -406,6 +404,7 @@ func _send_field() -> void:
 	if not bool(send_key.get("armed")): return
 	if send(field.text):
 		field.text = ""
+		ChatFont.fit(field, "")   # the placeholder back in Nunito alone
 		ChatDrawer.sync_ime(field)   # the keyboard's own copy follows (V-2035)
 		_refresh_send()
 
@@ -414,7 +413,7 @@ func keep_text(text: String) -> void:
 	if field.text.strip_edges() != "": return
 	field.text = text
 	field.caret_column = text.length()
-	_fit_font(field, text)
+	ChatFont.fit(field, text)
 	ChatDrawer.sync_ime(field)
 	_refresh_send()
 
@@ -614,7 +613,7 @@ func _row(m: Dictionary, last_of_run: bool) -> Control:
 	var text := UiKit.label(str(m.text), UiTokens.STYLE_BODY_B14)
 	text.name = "Text"
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_fit_font(text, text.text)
+	ChatFont.fit(text, text.text)
 	var natural := text.get_theme_font(&"font").get_string_size(text.text, HORIZONTAL_ALIGNMENT_LEFT, -1, text.get_theme_font_size(&"font_size")).x
 	text.custom_minimum_size.x = minf(ceilf(natural) + 1.0, BUBBLE_W - 24.0)
 	bubble.add_child(text)
@@ -665,31 +664,6 @@ static func bubble_style(mine: bool, picked: bool) -> StyleBoxFlat:
 	return sb
 
 func row(key: int) -> Control: return _rows.get(key)
-
-## Nunito Bold with the bundled Chinese face behind it, for `text` holding a character Nunito lacks and that face has;
-## null when Nunito alone draws it (or only the system's emoji are missing).
-static func text_font(text: String) -> Font:
-	var base := UiKit.font(&"bold")
-	for i in text.length():
-		var c := text.unicode_at(i)
-		if c < 0x2E80 or base.has_char(c): continue
-		if _cjk().has_char(c): return _cjk()
-	return null
-
-static func _cjk() -> FontVariation:
-	if _cjk_bold == null:
-		var noto := FontVariation.new()
-		noto.base_font = load(CJK_FONT)
-		noto.variation_embolden = CJK_EMBOLDEN
-		_cjk_bold = (UiKit.font(&"bold") as FontVariation).duplicate()
-		_cjk_bold.fallbacks = [noto]
-	return _cjk_bold
-
-static func _fit_font(c: Control, text: String) -> void:
-	var f := text_font(text)
-	if f != null: c.add_theme_font_override(&"font", f)
-	elif c is LineEdit: c.add_theme_font_override(&"font", UiKit.font(&"bold"))
-	else: c.remove_theme_font_override(&"font")
 
 ## The local day a moment falls on (the phone's time zone).
 static func day_of(unix_ms: int) -> int:
@@ -828,6 +802,7 @@ func _bring_back(t: Dictionary, r: Dictionary) -> void:
 		messages.insert(at, m)
 	if field.text != "" and field.text.strip_edges() == typed.strip_edges():
 		field.text = ""
+		ChatFont.fit(field, "")   # the placeholder back in Nunito alone
 		ChatDrawer.sync_ime(field)
 	if send_ready_at == int(t.ready_at): send_ready_at = 0
 	_refresh_send()

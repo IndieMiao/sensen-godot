@@ -161,6 +161,7 @@ func _unit_checks() -> void:
 		and font.get_string_size(words.substr(0, one_more.length() + 1) + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > 150.0,
 		"a long line is cut with … to the width, as long as fits: %s" % cut)
 	_check(Chat._cut("short", font, 12, 150.0) == "short" and Chat._cut("abcdef", font, 12, 1.0) == "a…", "a short line whole; nothing fits: one letter and …")
+	_font_checks()
 	await _bubble_checks()
 	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60000
 	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
@@ -177,6 +178,54 @@ func _unit_checks() -> void:
 		and Chat.until_text(noon + 24 * 3600000, noon + 3600000) == "tomorrow 12:00"
 		and Chat.until_text(noon + 2 * 86400000 - 60000, before_midnight) == "Dec 10, 11:59",
 		"by the calendar day, not 24 hours: `tomorrow 00:30`, `tomorrow 12:00`, `Dec 10, 11:59`")
+
+## C-741: Chinese and full-width punctuation (，。？！：) Nunito lacks: the one ChatFont of private chat, every character
+## drawn by the bundled Noto Sans SC behind Nunito, not the system's font; English stays Nunito alone.
+const FULL_WIDTH := "，。？！：；（）「」、"
+func _font_checks() -> void:
+	var ChatFont: GDScript = Chat.ChatFont
+	var nunito := UiKit.font(&"bold")
+	var lacking := Array(FULL_WIDTH.split("")).filter(func(c: String) -> bool: return not nunito.has_char(c.unicode_at(0)))
+	_check(lacking.size() == FULL_WIDTH.length(), "Nunito alone lacks the full-width punctuation (%s)" % ["".join(lacking)])
+	for w in [&"bold", &"extrabold"]:
+		var f: Font = ChatFont.text_font("你好" + FULL_WIDTH, w)
+		_check(f != null and Array(FULL_WIDTH.split("")).all(func(c: String) -> bool: return f.has_char(c.unicode_at(0))) and f.has_char("你".unicode_at(0)),
+			"%s: a line of them has a glyph for each (Noto Sans SC behind Nunito)" % w)
+		_check(ChatFont.text_font("？", w) != null and ChatFont.text_font("See you!", w) == null and ChatFont.text_font("🎣", w) == null,
+			"%s: a lone ？ takes it too; English and emoji-only Nunito alone" % w)
+	var private_chat: GDScript = load("res://scenes/dynamic_farm/chat_page.gd")
+	_check(private_chat.ChatFont == ChatFont and Chat.Drawer.ChatFont == ChatFont, "private chat, the drawer and the bar: one ChatFont")
+
+## C-741: a line of Chinese and full-width punctuation said in the room: every character has a glyph in the drawer's
+## bubble, the bar's line and the bubble over the head; the name and English lines keep Nunito alone.
+func _full_width(chat: Control, room: RoomStub, d: Control) -> void:
+	var words := "钓到了吗？好，走！时间：今天。"
+	_said(room, 2, words)
+	await _frames(3)
+	var has_all := func(f: Font) -> bool:
+		return f != null and Array(words.split("")).all(func(c: String) -> bool: return f.has_char(c.unicode_at(0)))
+	var row: Control = d.row(int(chat.lines.back().key))
+	var text: Label = row.find_child("Text", true, false) if row else null
+	_check(text != null and text.text == words and has_all.call(text.get_theme_font(&"font")),
+		"the drawer's bubble: a glyph for every character (%s)" % [text.get_theme_font(&"font").resource_path if text else ""])
+	var name_l: Label = row.find_child("Name", true, false) if row else null
+	_check(name_l != null and not name_l.has_theme_font_override(&"font"), "an English name: Nunito alone, its style's own")
+	var english: Label = d.row(int(chat.lines[0].key)).find_child("Text", true, false)
+	_check(not english.has_theme_font_override(&"font") and english.get_theme_font(&"font") == UiKit.font(&"bold"),
+		"an English line: Nunito alone, as before")
+	var bar_row: Control = chat._bar_line(chat.lines.back())   # (the bar's lines wait under the drawer, C-572)
+	var bar_line: RichTextLabel = bar_row.get_node("Text")
+	_check(bar_line.get_parsed_text() == "Mia " + words and has_all.call(bar_line.get_theme_font(&"normal_font"))
+		and bar_line.get_theme_font(&"bold_font") == UiKit.font(&"extrabold"), "the bar's line: a glyph for every character, the name Nunito alone")
+	bar_row.free()
+	var b: Control = chat.bubble(2)
+	_check(b != null and has_all.call(b.label.get_theme_font(&"font")), "the bubble over the head: a glyph for every character")
+	d.field.text = "好？"
+	d.field.text_changed.emit(d.field.text)
+	_check(d.field.get_theme_font(&"font").has_char("？".unicode_at(0)), "the field typed in: ？ has its glyph")
+	d.field.text = ""
+	d.field.text_changed.emit("")
+	_check(d.field.get_theme_font(&"font") == UiKit.font(&"bold"), "the field emptied: Nunito alone again")
 
 ## C-572 (V-1988 S1): a bubble near the screen's top or right stays whole under the top bar and in from the edges, its tail
 ## still under the speaker; pushed down past a head under the top bar, no tail; in the open, as before.
@@ -619,6 +668,7 @@ func _drawer(pier: Node3D, room: RoomStub, terms: TermsStub) -> void:
 	_check(d.row(int(chat.lines[0].key)) == row and is_instance_valid(row) and d.list.get_child_count() == rows_before + 1
 		and d.list.get_child(d.list.get_child_count() - 1) == d.row(int(chat.lines.back().key)),
 		"a new line adds its row at the foot; the others are kept, not built again")
+	await _full_width(chat, room, d)
 	_check(not pier._bait_key.visible, "the bait chip steps aside under the drawer")
 	await _frames(1)
 	_check(pier.is_back_navigation_locked() and chat.drawer == null and pier.safety.stack.is_empty(), "Back closes the drawer, the pier stays")
