@@ -58,6 +58,7 @@ signal drawer_opened
 signal drawer_closed
 
 const Drawer := preload("res://scenes/dynamic_farm/room_chat_drawer.gd")
+const ChatFont := preload("res://modules/dynamic_farm/chat_font.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
 const Terms := preload("res://modules/dynamic_farm/parcel_chat_terms.gd")
 const RoomOnline := preload("res://modules/dynamic_farm/parcel_room_online.gd")
@@ -602,18 +603,19 @@ func _bar_line(l: Dictionary) -> Control:
 	rt.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	rt.text_direction = Control.TEXT_DIRECTION_LTR
 	var size_px := 12
-	rt.add_theme_font_override(&"normal_font", UiKit.font(&"bold"))
-	rt.add_theme_font_override(&"bold_font", UiKit.font(&"extrabold"))
+	var who := str(l.name)
+	var text := str(l.text)
+	# players' names and words: Noto Sans SC behind Nunito when they hold Chinese (C-741), measured as drawn
+	var bold := ChatFont.font_for(who, &"extrabold")
+	var plain := ChatFont.font_for(text, &"bold")
+	rt.add_theme_font_override(&"normal_font", plain)
+	rt.add_theme_font_override(&"bold_font", bold)
 	rt.add_theme_font_size_override(&"normal_font_size", size_px)
 	rt.add_theme_font_size_override(&"bold_font_size", size_px)
 	rt.add_theme_color_override(&"default_color", UiTokens.COLOR_TEXT_ON_DARK)
-	var who := str(l.name)
-	var text := str(l.text)
 	var name_color := SELF_COLOR if bool(l.mine) else UiTokens.COLOR_ACTION_SELECTED
 	# one line, cut with … to the bar's width (the name kept whole up to NAME_SHARE of it)
 	var room_w := BAR_W - LINE_PAD * 2.0
-	var bold := UiKit.font(&"extrabold")
-	var plain := UiKit.font(&"bold")
 	who = _cut(who, bold, size_px, room_w * NAME_SHARE)
 	var who_w := bold.get_string_size(who + " ", HORIZONTAL_ALIGNMENT_LEFT, -1, size_px).x
 	text = _cut(text.replace("\n", " "), plain, size_px, room_w - who_w)
@@ -876,8 +878,9 @@ class Bubble extends PanelContainer:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		label.max_lines_visible = 2
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ChatFont.fit(label, label.text)   # their words: Noto Sans SC behind Nunito when they hold Chinese (C-741)
 		add_child(label)
-		var font := UiKit.font(&"bold")
+		var font := ChatFont.font_for(label.text)
 		var natural := font.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 		label.custom_minimum_size.x = minf(ceilf(natural) + 1.0, BUBBLE_W - 20.0)
 		_wraps = natural + 1.0 > BUBBLE_W - 20.0
