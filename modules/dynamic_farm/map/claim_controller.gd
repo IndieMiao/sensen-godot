@@ -106,14 +106,20 @@ func _ready() -> void:
 	_retry_timer.timeout.connect(_retry_mine); add_child(_retry_timer)
 
 ## Reads the player's own parcel; call on map entry and again after returning from a preview.
+## SEN-C-730: one read at a time; a call while one is on its way waits for that one's answer (after a sign-in the map
+## asked twice, and two failures in one go counted as two in a row).
 func start() -> void:
+	if _reading_mine: return
 	var epoch := _epoch
 	_stop_retry()
 	_reading_mine = true
 	read_zone() # After _reading_mine: a zone answered at once must not let the map frame before the home is known.
 	var user := _user()
+	var started := Time.get_ticks_msec()
+	_log_home("request", started)
 	var r: Dictionary = await api.mine()
-	if epoch != _epoch: return
+	if epoch != _epoch:
+		_log_home("superseded", started); return
 	_reading_mine = false
 	signed_out = r.code in SIGNED_OUT
 	if r.ok:
@@ -125,7 +131,20 @@ func start() -> void:
 	elif not mine_known:
 		mine_failures += 1
 		if not signed_out: _schedule_retry()
+	_log_home(("home" if has_home() else "no_home") if r.ok else ("signed_out" if signed_out else "failed"), started, r)
 	_sync(); changed.emit()
+
+## SEN-C-730: every home read in the log (logcat on Android), one DYNAMIC_HOME line when it is asked and one when it is
+## answered (a home or none), failed (its code, failures in a row and the wait before the next read by itself; 0: none
+## waiting) or was cut off (left the map, another account). The SEN-C-532 phones showed no home with nothing in logcat to
+## tell a read never sent from one that failed. No parcel, account, token or place.
+func _log_home(stage: String, started: int, r := {}) -> void:
+	var row := {"stage": stage, "epoch": _epoch, "elapsed_ms": Time.get_ticks_msec() - started}
+	if stage == "request": row["failures"] = mine_failures
+	elif not r.is_empty():
+		row["status"] = int(r.get("status", 0)); row["code"] = str(r.get("code", ""))
+		row["failures"] = mine_failures; row["retry_in_s"] = snappedf(retry_in(), 0.1)
+	print("DYNAMIC_HOME ", JSON.stringify(row))
 
 ## SEN-C-721: the home could not be read NOTICE_AFTER times in a row (not signed out): the map says so, with Retry, while
 ## the reads go on by themselves.
