@@ -17,7 +17,8 @@
 // at all it refuses unless --full (a first upload of everything to an empty prefix, e.g. a test prefix).
 //
 // Credentials: none here. Uploads go through the aliyun CLI's ossutil with a named profile kept on the host
-// (as tools/p0/publish_demo_apk.mjs); the config names the profile, never a key, and nothing logs the CLI's config.
+// (as tools/p0/publish_demo_apk.mjs); the config names the profile (and, with upload.config_path, the CLI config file
+// holding it), never a key, and nothing logs the CLI's config.
 //
 // Files in <work> besides city3d.mjs's: published.json, sync-status.json (failures, for the alerts), sync.lock
 // (one run at a time), logs/sync.log (one JSON line per run, rotated at 5 MB).
@@ -44,6 +45,7 @@ export function readConfig(file) {
   const u = c.upload ?? {};
   if (!u.bucket || !/^[^/].*\/$/.test(u.prefix ?? '')) throw new Error('config: upload needs bucket and a prefix ending in /');
   if (u.extra_args !== undefined && !(Array.isArray(u.extra_args) && u.extra_args.every((x) => typeof x === 'string'))) throw new Error('config: upload.extra_args must be strings');
+  if (u.config_path !== undefined && !(typeof u.config_path === 'string' && u.config_path.startsWith('/'))) throw new Error('config: upload.config_path must be an absolute path');
   for (const k of Object.keys(DEFAULTS)) if (!(Number.isFinite(c[k]) && c[k] >= 0)) throw new Error(`config: ${k} must be a number`);
   return c;
 }
@@ -75,7 +77,9 @@ export function hostIo(config) {
     async claims() { return runCommand(config.claims_command, { timeoutS: config.command_timeout_s }); },
     async put(file, key, { contentType, cacheControl }) {
       const cli = u.profile ? ['--profile', u.profile] : [];
-      await runCommand(['aliyun', ...cli, 'ossutil', 'cp', file, `oss://${u.bucket}/${u.prefix}${key}`, '-f',
+      // SEN-C-727: the CLI takes --config-path (the file holding the profile) only between ossutil and the verb.
+      const configPath = u.config_path ? ['--config-path', u.config_path] : [];
+      await runCommand(['aliyun', ...cli, 'ossutil', ...configPath, 'cp', file, `oss://${u.bucket}/${u.prefix}${key}`, '-f',
         '--content-type', contentType, '--cache-control', cacheControl, ...(u.region ? ['--region', u.region] : []), ...(u.extra_args ?? [])],
       { timeoutS: config.upload_timeout_s });
     },
