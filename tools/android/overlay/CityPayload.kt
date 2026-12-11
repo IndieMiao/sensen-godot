@@ -264,19 +264,29 @@ internal object CityPayload {
     /** A shell's height: over the building's [top] by [STATE_TOP_MARGIN_M], and [ParcelPayload.SELECTED_RAISE_M] more when [raised]. */
     fun shellHeight(top: Double, raised: Boolean) = top + STATE_TOP_MARGIN_M + if (raised) ParcelPayload.SELECTED_RAISE_M else 0.0
     fun shellModel(parcel: String, hash: String) = "gensen-city-shell-$parcel-$hash"
+    /**
+     * C-724 (V-2646): while the city draws, each claimed building also gets a plate on the ground, a model in the state
+     * layer: its top exactly the colour the flat map shows there. The flat fills under it stay lit by the dusk shadows
+     * (Mapbox has no fill property against them, and emissive strength does not take them off): own green #8DBE95 in a
+     * shadow came out #77A68D. Models in this layer take no shadows, and this thin a plate does not show its walls.
+     */
+    const val PLATE_HEIGHT_M = 0.05
+    /** A plate's key among the shells (a parcel id never has a "~", ParcelPayload.validId); [parcelOf] gives the parcel back. */
+    fun plateKey(parcel: String) = "$parcel~plate"
+    fun parcelOf(key: String) = key.substringBefore('~')
     /** The parcels that get a coloured shell: coloured now (claimable pick or a state) and baked into a drawn chunk. */
     fun stateParcels(states: Map<String, ParcelVisualState>, claimable: String, covered: Set<String>): Set<String> =
         (states.filter { (_, s) -> s.own || s.claimed || s.candidate || s.selected }.keys + listOfNotNull(claimable.takeIf { ParcelPayload.validId(it) }))
             .filterTo(mutableSetOf()) { it in covered }
-    /** The shells' anchors: a point per parcel (by model id) where its model stands. */
+    /** The shells' anchors: a point per shell (by its key: a parcel or [plateKey]) with its model and parcel. */
     fun stateGeoJson(anchors: Map<String, Pair<String, Pair<Double, Double>>>): String = JsonObject().apply {
         addProperty("type", "FeatureCollection")
         add("features", JsonArray().apply {
-            for ((parcel, shell) in anchors) {
+            for ((key, shell) in anchors) {
                 val (model, at) = shell
                 add(JsonObject().apply {
                     addProperty("type", "Feature")
-                    add("properties", JsonObject().apply { addProperty("block_id", parcel); addProperty("model", model) })
+                    add("properties", JsonObject().apply { addProperty("block_id", parcelOf(key)); addProperty("model", model) })
                     add("geometry", JsonObject().apply {
                         addProperty("type", "Point")
                         add("coordinates", JsonArray().apply { add(at.first); add(at.second) })

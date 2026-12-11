@@ -134,6 +134,14 @@ class ParcelPayloadTest {
         assertEquals("""["match",["get","block_id"],"","#DED7D3","#DED7D3"]""", ParcelPayload.underColor(emptyList(), washed))
         assertEquals("""["match",["get","block_id"],["p-1","p-2"],true,false]""", ParcelPayload.parcelsFilter(listOf("p-1", "p-2", "p-1")))
         assertEquals("""["match",["get","block_id"],[""],true,false]""", ParcelPayload.parcelsFilter(emptyList()))
+        // C-724 (V-2646): the plates repeat the same flat colours, state by state.
+        val base = ParcelPayload.BUILDING_3D_COLOR
+        assertEquals("#8DBE95", ParcelPayload.plateColor(ParcelVisualState(own = true, claimed = true), washed))
+        assertEquals("#D89089", ParcelPayload.plateColor(ParcelVisualState(claimed = true), base))
+        assertEquals(ParcelPayload.over(ParcelPayload.OWN_COLOR, ParcelPayload.OWN_SELECTED_OPACITY, base), ParcelPayload.plateColor(ParcelVisualState(own = true, selected = true), base))
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_SELECTED_OPACITY, base), ParcelPayload.plateColor(ParcelVisualState(claimed = true, selected = true), base))
+        assertNull(ParcelPayload.plateColor(ParcelVisualState(candidate = true), base))
+        assertNull(ParcelPayload.plateColor(ParcelVisualState(selected = true), base))
     }
     @Test fun starterZoneIsAClosedRingWithAStyleOrNothing() {
         assertNull(ParcelPayload.starterZone(""))

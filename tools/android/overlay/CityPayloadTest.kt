@@ -132,6 +132,14 @@ class CityPayloadTest {
         val feature = geo.getAsJsonArray("features")[0].asJsonObject
         assertEquals("gensen-city-shell-p-1-0123", feature.getAsJsonObject("properties").get("model").asString)
         assertEquals(-122.4, feature.getAsJsonObject("geometry").getAsJsonArray("coordinates")[0].asDouble)
+        // C-724 (V-2646): a plate sits beside the parcel's shell under its own key, still the parcel's building.
+        val plate = CityPayload.plateKey("p-1")
+        assertFalse(ParcelPayload.validId(plate), "never a parcel's own key")
+        assertEquals("p-1", CityPayload.parcelOf(plate)); assertEquals("p-1", CityPayload.parcelOf("p-1"))
+        val both = JsonParser.parseString(CityPayload.stateGeoJson(linkedMapOf("p-1" to ("shell" to (-122.4 to 37.8)), plate to ("plate" to (-122.4 to 37.8))))).asJsonObject
+        assertEquals(listOf("p-1" to "shell", "p-1" to "plate"), both.getAsJsonArray("features").map {
+            it.asJsonObject.getAsJsonObject("properties").let { p -> p.get("block_id").asString to p.get("model").asString }
+        })
     }
 
     @Test fun inflateMovesEveryEdgeOutward() {

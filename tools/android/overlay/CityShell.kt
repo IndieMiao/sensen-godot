@@ -64,9 +64,12 @@ internal object CityShell {
         return Built(lon0 to lat0, glb(faces.map { (shade, f) -> f to DoubleArray(3) { base[it] * shade / 1000.0 } }))
     }
 
-    /** The shells of the parcels to colour ([CityShellCache.shells]): rings (lon, lat interleaved), height, colour. */
-    class Spec(val rings: List<DoubleArray>, val height: Double, val color: String) {
-        fun same(other: Spec): Boolean = height == other.height && color == other.color &&
+    /**
+     * The shells of the parcels to colour ([CityShellCache.shells]): rings (lon, lat interleaved), height, colour. C-724:
+     * a [plate] is not grown (its top is the colour itself, as every shell's: [light] of a top is 1).
+     */
+    class Spec(val rings: List<DoubleArray>, val height: Double, val color: String, val plate: Boolean = false) {
+        fun same(other: Spec): Boolean = height == other.height && color == other.color && plate == other.plate &&
             rings.size == other.rings.size && rings.indices.all { rings[it].contentEquals(other.rings[it]) }
     }
 
@@ -171,7 +174,9 @@ internal object CityShell {
  * changed is built again ([build], CityShell.build by default), and a parcel no longer coloured is forgotten.
  */
 internal class CityShellCache(
-    private val build: (CityShell.Spec) -> CityShell.Built? = { CityShell.build(it.rings, it.height, it.color) },
+    private val build: (CityShell.Spec) -> CityShell.Built? = {
+        CityShell.build(it.rings, it.height, it.color, inflate = if (it.plate) 0.0 else CityPayload.STATE_INFLATE_M)
+    },
 ) {
     /** A built shell: its model id (the parcel and its content), where it stands and its GLB. */
     class Shell(val id: String, val anchor: Pair<Double, Double>, val glb: ByteArray)

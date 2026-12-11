@@ -381,8 +381,7 @@ internal class ParcelMapController(
             style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
-        applyEmissive(style)
-        applyCityState(style)
+        applyEmissive(style) // And the coloured shells and plates (applyCityState).
     }
     /**
      * C-716: while the city draws (dusk lights), the claim colours are unlit: the 3D buildings, W-2458 on W-2482's
@@ -398,6 +397,7 @@ internal class ParcelMapController(
             if (style.styleLayerExists(id) && style.setStyleLayerProperty(id, property, strength).isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D $property of $id refused")
         }
         applyUnder(style)
+        applyCityState(style) // C-724: the plates follow the same condition.
     }
     /** C-724: [BUILDING_UNDER], hidden until [applyUnder] shows it. Refused, the claim colours stay as before (logged). */
     private fun installUnder(style: Style, buildings: String, minZoom: Double) {
@@ -413,15 +413,9 @@ internal class ParcelMapController(
      */
     private fun applyUnder(style: Style) {
         if (!style.styleLayerExists(BUILDING_UNDER)) return
-        val marker = zone
-        val claimed = if (emissiveLit == true) claimedParcels(state.replay()) else emptySet()
-        if (marker != null) for (parcel in claimed) {
-            if (parcel !in zoneSides) footprints[parcel]?.firstOrNull()?.let { zoneSides[parcel] = ParcelPayload.outsideZone(marker.ring, it) }
-        }
-        val shown = if (marker == null) claimed.toList() else claimed.filter { it in zoneSides }
-        val outside = shown.filter { zoneSides[it] == true }
+        val (shown, outside) = claimedSides(if (emissiveLit == true) claimedParcels(state.replay()) else emptySet())
         val filter = ParcelPayload.parcelsFilter(shown)
-        val color = ParcelPayload.underColor(outside, marker?.let { ParcelPayload.washedBuilding(it) } ?: ParcelPayload.BUILDING_3D_COLOR)
+        val color = ParcelPayload.underColor(outside, washed())
         val next = "${shown.isNotEmpty()}|$filter|$color"
         if (next == underApplied) return
         underApplied = next
@@ -431,6 +425,20 @@ internal class ParcelMapController(
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D underlay refused"); underApplied = null
         }
     }
+    /**
+     * C-724: of [claimed], those whose side of the starter zone is known (all of them without a zone) and, among them,
+     * those outside it. A building's side comes from its footprint in the last screen query, kept for this zone.
+     */
+    private fun claimedSides(claimed: Set<String>): Pair<List<String>, Set<String>> {
+        val marker = zone ?: return claimed.toList() to emptySet()
+        for (parcel in claimed) {
+            if (parcel !in zoneSides) footprints[parcel]?.firstOrNull()?.let { zoneSides[parcel] = ParcelPayload.outsideZone(marker.ring, it) }
+        }
+        val shown = claimed.filter { it in zoneSides }
+        return shown to shown.filterTo(mutableSetOf()) { zoneSides[it] == true }
+    }
+    /** C-724: what the flat map shows under a claim colour outside the zone (the zone's wash over the building paint). */
+    private fun washed() = zone?.let { ParcelPayload.washedBuilding(it) } ?: ParcelPayload.BUILDING_3D_COLOR
     /** C-716: the city for this generation, under the grey 3D layer (orderForTilt puts it in place when the map tilts). */
     private fun installCity(style: Style, cfg: ParcelSourceConfig) {
         city.configure(cfg.cityUrl, cfg.cityCacheMb, cfg.cityLocal)
@@ -449,18 +457,32 @@ internal class ParcelMapController(
         applyExtrusion(style)
         if (lightsOn) setLights(style, true)
     }
-    /** C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). */
+    /**
+     * C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). C-724
+     * (V-2646): while the claim colours are unlit ([applyEmissive]), a plate under each claimed building whose side of the
+     * zone is known ([claimedSides]), in the colour the flat map shows there; the dusk shadows darken the fills, not it.
+     */
     private fun applyCityState(style: Style) {
         if (!style.styleLayerExists(CityPayload.STATE)) return
         val states = state.replay()
         val colors = ParcelPayload.extrusionColors(states, claimable)
         val raised = ParcelPayload.raised(states, claimable)
         val tops = city.tops
-        city.setShells(style, CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
+        val wanted = CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
             val rings = footprints[parcel] ?: return@mapNotNull null
             val top = tops[parcel] ?: return@mapNotNull null
             parcel to CityShell.Spec(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
-        }.toMap())
+        }.toMap(LinkedHashMap())
+        if (emissiveLit == true) {
+            val (shown, outside) = claimedSides(claimedParcels(states))
+            val washed = washed()
+            for (parcel in shown) {
+                val rings = footprints[parcel] ?: continue
+                val color = ParcelPayload.plateColor(states[parcel] ?: continue, if (parcel in outside) washed else ParcelPayload.BUILDING_3D_COLOR) ?: continue
+                wanted[CityPayload.plateKey(parcel)] = CityShell.Spec(rings, CityPayload.PLATE_HEIGHT_M, color, plate = true)
+            }
+        }
+        city.setShells(style, wanted)
     }
     /**
      * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
@@ -633,7 +655,7 @@ internal class ParcelMapController(
         }
         installZone(); refreshUnder()
     }
-    private fun refreshUnder() { if (map.isValid()) map.style?.let { applyUnder(it) } }
+    private fun refreshUnder() { if (map.isValid()) map.style?.let { applyUnder(it); applyCityState(it) } }
     /**
      * The zone's own source and layers: the map outside it washed in the panel tone, its edge a dashed line. Both sit
      * just under the base style's labels, so street names stay readable and every building colour (our layers on top)

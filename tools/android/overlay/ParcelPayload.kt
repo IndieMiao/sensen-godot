@@ -423,6 +423,16 @@ internal object ParcelPayload {
     }
     /** C-724: the zone's wash over the building paint, `#rrggbb`: what a claim colour lies over outside the zone. */
     fun washedBuilding(zone: StarterZoneMarker): String = over(zone.maskColor, zone.maskOpacity, BUILDING_3D_COLOR)
+    /**
+     * C-724 (V-2646): a claimed building's plate colour (CityPayload.PLATE_HEIGHT_M): its fill ([buildingColor] at
+     * [buildingOpacity]) over [under], the paint the flat map shows under it ([washedBuilding] outside the zone, else
+     * [BUILDING_3D_COLOR]). Null for a parcel that is not claimed.
+     */
+    fun plateColor(state: ParcelVisualState, under: String): String? = when {
+        state.own -> over(OWN_COLOR, if (state.selected) OWN_SELECTED_OPACITY else OWN_OPACITY, under)
+        state.claimed -> over(TAKEN_COLOR, if (state.selected) TAKEN_SELECTED_OPACITY else TAKEN_OPACITY, under)
+        else -> null
+    }
     /** C-724: fill-color of the claimed buildings' unlit underlay: [washed] for those outside the zone, else the building paint. */
     fun underColor(outside: Collection<String>, washed: String): String =
         byParcel(listOf(outside.filter { validId(it) } to washed), BUILDING_3D_COLOR)
