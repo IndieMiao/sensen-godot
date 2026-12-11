@@ -1,8 +1,8 @@
 // SEN-C-725: keeps the city's building chunks on the CDN in step with the claims, one run per timer tick
 // (docs/plans/C-725.md). A run:
 //
-//   1. takes the claimed parcels from the game server (the config's claims_command, e.g. `ssh … ops.sh city3d-claims`:
-//      one JSON array of parcel ids on stdout);
+//   1. takes the claimed parcels from the game server (the config's claims_command, on production a host script that runs
+//      a saved Cloud Assistant command: one JSON array of parcel ids on stdout);
 //   2. if they differ from the last run's (<work>/state.json), rebuilds only the chunks of the parcels whose claim
 //      changed (city.mjs `update`), so several claims between two ticks make one rebuild;
 //   3. uploads every chunk the local manifest names that the live one does not (<work>/published.json, what the last
