@@ -406,6 +406,33 @@ internal object ParcelPayload {
     internal fun signedArea(ring: List<Pair<Double, Double>>): Double =
         ring.zipWithNext().sumOf { (a, b) -> a.first * b.second - b.first * a.second }
     /**
+     * C-724 (V-2638): whether a building lies outside the zone, i.e. under its wash: its footprint's centre (the mean of
+     * its outer ring's points, lng/lat interleaved) tested against the zone ring (even-odd). A footprint without points
+     * counts as inside.
+     */
+    fun outsideZone(zone: List<Pair<Double, Double>>, footprint: DoubleArray): Boolean {
+        val points = footprint.size / 2
+        if (points == 0) return false
+        val x = (0 until points).sumOf { footprint[it * 2] } / points
+        val y = (0 until points).sumOf { footprint[it * 2 + 1] } / points
+        var inside = false
+        for ((a, b) in zone.zipWithNext()) {
+            if ((a.second > y) != (b.second > y) && x < a.first + (y - a.second) * (b.first - a.first) / (b.second - a.second)) inside = !inside
+        }
+        return !inside
+    }
+    /** C-724: the zone's wash over the building paint, `#rrggbb`: what a claim colour lies over outside the zone. */
+    fun washedBuilding(zone: StarterZoneMarker): String = over(zone.maskColor, zone.maskOpacity, BUILDING_3D_COLOR)
+    /** C-724: fill-color of the claimed buildings' unlit underlay: [washed] for those outside the zone, else the building paint. */
+    fun underColor(outside: Collection<String>, washed: String): String =
+        byParcel(listOf(outside.filter { validId(it) } to washed), BUILDING_3D_COLOR)
+    /** C-724: filter of the underlay: exactly these parcels' buildings (none for an empty list). */
+    fun parcelsFilter(ids: Collection<String>): String = JsonArray().apply {
+        val valid = ids.filter { validId(it) }.distinct()
+        add("match"); add(JsonArray().apply { add("get"); add("block_id") })
+        add(JsonArray().apply { if (valid.isEmpty()) add("") else valid.forEach { add(it) } }); add(true); add(false)
+    }.toString()
+    /**
      * The zone's two features: "mask" washes everything outside the zone (a world polygon with the zone as its hole,
      * wound opposite to the outer ring so Mapbox reads it as a hole) and "edge" is the boundary line.
      */
