@@ -80,6 +80,10 @@ internal class ParcelMapController(
     private val city = CityBuildings(view) { cityChanged() }
     private var footprints: Map<String, List<DoubleArray>> = emptyMap()
     private var lightsJson = ""
+    private var emissiveLit: Boolean? = null // What applyEmissive last set; null: not since the layers were (re)made.
+    // C-724: by claimed parcel, whether its building lies outside the starter zone (for this zone; from footprints).
+    private val zoneSides = HashMap<String, Boolean>()
+    private var underApplied: String? = null // What applyUnder last set; null: not since the layers were (re)made.
     private val miniatureAssets: Boolean by lazy {
         val packaged = runCatching { view.context.assets.list("")?.toSet() }.getOrNull().orEmpty()
         val missing = ParcelPayload.MINIATURE_MODELS.map { ParcelPayload.miniatureAsset(it) }.filter { it !in packaged }
@@ -117,6 +121,13 @@ internal class ParcelMapController(
         /** C-130 (C-129#6): the DataSF buildings as the map's visible buildings, in Mapbox's own building paint, right
          *  above Mapbox's `building` layer, so the selected/own/other fills sit exactly on a visible building. */
         const val BUILDING_BASE = "gensen-parcel-building-base"
+        /**
+         * C-724 (V-2638): while the city draws (dusk lights), an opaque, unlit underlay right under [BUILDING_FILL] for the
+         * claimed buildings, in the paint the flat map shows under their colour: outside the starter zone that is the
+         * zone's wash ([ZONE_MASK], lit like the ground so the dusk ground stays as it is) over the building paint, which
+         * darkened the translucent own green there (#8DBE95 came out #658F78). Hidden otherwise, so the flat map is unchanged.
+         */
+        const val BUILDING_UNDER = "gensen-parcel-building-under"
         /** Mapbox Streets' building layer: lighter while the DataSF buildings are drawn over it (restored afterwards). */
         const val MAPBOX_BUILDINGS = "building"
         /** C-130: the starter zone marker, its own source and layers (not part of the parcel layers' colouring). */
@@ -124,9 +135,13 @@ internal class ParcelMapController(
         const val ZONE_MASK = "gensen-starter-zone-mask"
         const val ZONE_EDGE = "gensen-starter-zone-edge"
         val ZONE_LAYERS = listOf(ZONE_MASK, ZONE_EDGE)
+        /** The claim-coloured layers unlit while the city draws (applyEmissive), with their emissive property. The flat
+         *  colours are a fill over the opaque building paint ([BUILDING_BASE]): both go unlit, or the paint shows dark through. */
+        val EMISSIVE_LAYERS = listOf(BUILDING_BASE to "fill-emissive-strength", BUILDING_UNDER to "fill-emissive-strength", BUILDING_FILL to "fill-emissive-strength", HIGHLIGHT_FILL to "fill-emissive-strength",
+            BUILDING_3D to "fill-extrusion-emissive-strength", MINIATURES to "model-emissive-strength")
         // C-112 (C-103#18): no parcel fill or outline and no dark building frames. Only buildings are coloured
         // (own green, someone else's red, claimable yellow when selected), and only by fills, so no colour leaves them.
-        val LAYERS = listOf(FILL, BUILDING_BASE, BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES, ADDRESSES, CLAIM_NAMES)
+        val LAYERS = listOf(FILL, BUILDING_BASE, BUILDING_UNDER, BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES, ADDRESSES, CLAIM_NAMES)
         /** Never drawn, still hit-tested: a feature-dependent 0, as the parcel fill's unclaimed case always was
          *  (C-28/C-32 picked parcels through it). A constant 0 may let Mapbox leave the layer out of its hit index. */
         private const val HIT_ONLY = """["case",["boolean",["feature-state","selected"],false],0.0,0.0]"""
@@ -209,7 +224,7 @@ internal class ParcelMapController(
         if (oldGeneration != generation) { claims = emptyMap(); miniatures = emptyList() }
         query?.cancel(); query = null; waiting.drop()
         removeLayers(); config = next; mapIdle = false; mapboxLoadFailed = false; settle.reset(emptySet())
-        if (oldGeneration != generation) zone = null // Godot sends the zone again for every new generation.
+        if (oldGeneration != generation) { zone = null; zoneSides.clear() } // Godot sends the zone again for every new generation.
         install()
     }
     private fun install() {
@@ -253,6 +268,7 @@ internal class ParcelMapController(
                 val states = state.replay()
                 ok = layer("""{"id":"$BUILDING_FILL","type":"fill",$drawn,"paint":{"fill-color":${ParcelPayload.buildingColor(states)},"fill-opacity":${ParcelPayload.buildingOpacity(states)}}}""") &&
                     installBuildingBase(style, buildings, cfg.minZoom)
+                if (ok) installUnder(style, buildings, cfg.minZoom)
             }
         }
         // C-83: the sources a tap queries, by the current building copy's id (C-124), so a replaced copy's late tile
@@ -276,7 +292,7 @@ internal class ParcelMapController(
         }
         hidePlaceIcons(style)
         installZone(style)
-        extrusionOpacity = 0.0; applyTilt()
+        extrusionOpacity = 0.0; emissiveLit = null; applyTilt()
         emitReady() // source_ready gates picking on parcel data; hidden building layers must not block z17 selection.
         sourceTimeout.reset(); watchSourceTimeout()
     }
@@ -365,11 +381,64 @@ internal class ParcelMapController(
             style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
-        style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
-        // W-2458 on W-2482's screenshots: the miniatures too (their grass #A1B966 came out #6A6A40 at dusk).
-        if (style.styleLayerExists(MINIATURES)) style.setStyleLayerProperty(MINIATURES, "model-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
-        applyCityState(style)
+        applyEmissive(style) // And the coloured shells and plates (applyCityState).
     }
+    /**
+     * C-716: while the city draws (dusk lights), the claim colours are unlit: the 3D buildings, W-2458 on W-2482's
+     * screenshots the miniatures (their grass #A1B966 came out #6A6A40 at dusk), C-724 the flat fills under them and
+     * the building paint they lie over (own green #8DBE95 came out #4F5F57, C-716#178). C-724: on the same condition as the lights ([setLights]: tilted and the city
+     * drawing, i.e. not under its lowest zoom), set again whenever that changes ([applyTilt]); otherwise 0, as before.
+     */
+    private fun applyEmissive(style: Style) {
+        val lit = extrusionOpacity > 0.0 && city.drawing
+        emissiveLit = lit
+        val strength = Value(if (lit) CityPayload.PARCEL_EMISSIVE else 0.0)
+        for ((id, property) in EMISSIVE_LAYERS) {
+            if (style.styleLayerExists(id) && style.setStyleLayerProperty(id, property, strength).isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D $property of $id refused")
+        }
+        applyUnder(style)
+        applyCityState(style) // C-724: the plates follow the same condition.
+    }
+    /** C-724: [BUILDING_UNDER], hidden until [applyUnder] shows it. Refused, the claim colours stay as before (logged). */
+    private fun installUnder(style: Style, buildings: String, minZoom: Double) {
+        val json = """{"id":"$BUILDING_UNDER","type":"fill","source":"$buildings","minzoom":$minZoom,"layout":{"visibility":"none"},""" +
+            """"filter":${ParcelPayload.parcelsFilter(emptyList())},"paint":{"fill-color":"${ParcelPayload.BUILDING_3D_COLOR}","fill-opacity":1}}"""
+        if (style.addStyleLayer(value(json), LayerPosition(null, BUILDING_FILL, null)).isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D underlay refused")
+        underApplied = null
+    }
+    /**
+     * C-724: while the claim colours are unlit ([applyEmissive]), [BUILDING_UNDER] under the claimed buildings whose side
+     * of the starter zone is known: a building's side comes from its footprint in the last screen query ([refreshHeights]),
+     * kept for this zone. Until then a building keeps the look it had before C-724; with no zone every claimed building is inside.
+     */
+    private fun applyUnder(style: Style) {
+        if (!style.styleLayerExists(BUILDING_UNDER)) return
+        val (shown, outside) = claimedSides(if (emissiveLit == true) claimedParcels(state.replay()) else emptySet())
+        val filter = ParcelPayload.parcelsFilter(shown)
+        val color = ParcelPayload.underColor(outside, washed())
+        val next = "${shown.isNotEmpty()}|$filter|$color"
+        if (next == underApplied) return
+        underApplied = next
+        if (style.setStyleLayerProperty(BUILDING_UNDER, "filter", value(filter)).isError ||
+            style.setStyleLayerProperty(BUILDING_UNDER, "fill-color", value(color)).isError ||
+            style.setStyleLayerProperty(BUILDING_UNDER, "visibility", Value(if (shown.isNotEmpty()) "visible" else "none")).isError) {
+            Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D underlay refused"); underApplied = null
+        }
+    }
+    /**
+     * C-724: of [claimed], those whose side of the starter zone is known (all of them without a zone) and, among them,
+     * those outside it. A building's side comes from its footprint in the last screen query, kept for this zone.
+     */
+    private fun claimedSides(claimed: Set<String>): Pair<List<String>, Set<String>> {
+        val marker = zone ?: return claimed.toList() to emptySet()
+        for (parcel in claimed) {
+            if (parcel !in zoneSides) footprints[parcel]?.firstOrNull()?.let { zoneSides[parcel] = ParcelPayload.outsideZone(marker.ring, it) }
+        }
+        val shown = claimed.filter { it in zoneSides }
+        return shown to shown.filterTo(mutableSetOf()) { zoneSides[it] == true }
+    }
+    /** C-724: what the flat map shows under a claim colour outside the zone (the zone's wash over the building paint). */
+    private fun washed() = zone?.let { ParcelPayload.washedBuilding(it) } ?: ParcelPayload.BUILDING_3D_COLOR
     /** C-716: the city for this generation, under the grey 3D layer (orderForTilt puts it in place when the map tilts). */
     private fun installCity(style: Style, cfg: ParcelSourceConfig) {
         city.configure(cfg.cityUrl, cfg.cityCacheMb, cfg.cityLocal)
@@ -388,18 +457,32 @@ internal class ParcelMapController(
         applyExtrusion(style)
         if (lightsOn) setLights(style, true)
     }
-    /** C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). */
+    /**
+     * C-716: the coloured shells over the coloured parcels the city bakes in (CityPayload.stateLayer, CityShell). C-724
+     * (V-2646): while the claim colours are unlit ([applyEmissive]), a plate under each claimed building whose side of the
+     * zone is known ([claimedSides]), in the colour the flat map shows there; the dusk shadows darken the fills, not it.
+     */
     private fun applyCityState(style: Style) {
         if (!style.styleLayerExists(CityPayload.STATE)) return
         val states = state.replay()
         val colors = ParcelPayload.extrusionColors(states, claimable)
         val raised = ParcelPayload.raised(states, claimable)
         val tops = city.tops
-        city.setShells(style, CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
+        val wanted = CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
             val rings = footprints[parcel] ?: return@mapNotNull null
             val top = tops[parcel] ?: return@mapNotNull null
-            parcel to Triple(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
-        }.toMap())
+            parcel to CityShell.Spec(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
+        }.toMap(LinkedHashMap())
+        if (emissiveLit == true) {
+            val (shown, outside) = claimedSides(claimedParcels(states))
+            val washed = washed()
+            for (parcel in shown) {
+                val rings = footprints[parcel] ?: continue
+                val color = ParcelPayload.plateColor(states[parcel] ?: continue, if (parcel in outside) washed else ParcelPayload.BUILDING_3D_COLOR) ?: continue
+                wanted[CityPayload.plateKey(parcel)] = CityShell.Spec(rings, CityPayload.PLATE_HEIGHT_M, color, plate = true)
+            }
+        }
+        city.setShells(style, wanted)
     }
     /**
      * C-311: the buildings stand up only while the map is tilted (SEN-C-303#3: default flat, two fingers up to see them).
@@ -411,7 +494,11 @@ internal class ParcelMapController(
         val style = map.style ?: return
         if (!style.styleLayerExists(BUILDING_3D)) { setLights(style, false); return }
         val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
-        if (next == extrusionOpacity) { if (next > 0.0) setLights(style, true); return } // C-716: the city in or out of zoom.
+        if (next == extrusionOpacity) { // C-716: the city in or out of zoom.
+            if (next > 0.0) setLights(style, true)
+            if (emissiveLit != (next > 0.0 && city.drawing)) applyEmissive(style)
+            return
+        }
         val shown = next > 0.0
         val models = style.styleLayerExists(MINIATURES)
         if (shown != (extrusionOpacity > 0.0)) {
@@ -425,6 +512,7 @@ internal class ParcelMapController(
         extrusionOpacity = next
         city.setShown(style, next)
         setLights(style, shown)
+        if (emissiveLit != (shown && city.drawing)) applyEmissive(style)
     }
     /**
      * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
@@ -434,7 +522,7 @@ internal class ParcelMapController(
      */
     private fun orderForTilt(style: Style, tilted: Boolean) {
         // C-716 (as C-575): flat layers (the lamp glow, the fills) before every model layer, or they paint over the models.
-        val moving = (listOf(CityPayload.GLOW, BUILDING_FILL, HIGHLIGHT_FILL) + CityPayload.MODEL_LAYERS + listOf(BUILDING_3D, CityPayload.STATE, MINIATURES))
+        val moving = (listOf(CityPayload.GLOW, BUILDING_UNDER, BUILDING_FILL, HIGHLIGHT_FILL) + CityPayload.MODEL_LAYERS + listOf(BUILDING_3D, CityPayload.STATE, MINIATURES))
             .filter { style.styleLayerExists(it) }
         val layers = style.styleLayers.map { it.id to it.type }
         val hasText = { id: String -> style.getStyleLayerProperty(id, "text-field").kind != StylePropertyValueKind.UNDEFINED }
@@ -511,7 +599,10 @@ internal class ParcelMapController(
                 }
             }
             this.footprints = footprints.groupBy({ it.parcel }, { it.shape.ring })
-            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion() else applyCityState(map.style ?: return@queryRenderedFeatures)
+            if (heights.update(mapbox, footprints).isNotEmpty()) applyExtrusion() else {
+                val style = map.style ?: return@queryRenderedFeatures
+                applyCityState(style); applyUnder(style) // C-724: the newly seen buildings' sides of the zone.
+            }
         }
     }
     /** Each polygon's outer ring; holes do not change which building a centre falls in for these footprints. */
@@ -558,11 +649,13 @@ internal class ParcelMapController(
     /** C-130: the starter zone marker for this generation; "" removes it. A malformed zone is reported and not drawn. */
     fun setStarterZone(generation: Long, raw: String) {
         if (closed || !state.active || generation != state.generation) return
+        zoneSides.clear() // C-724: the sides of the zone belong to the zone.
         zone = runCatching { ParcelPayload.starterZone(raw) }.getOrElse {
-            zone = null; installZone(); error(generation, state.epoch, "invalid_starter_zone"); return
+            zone = null; installZone(); refreshUnder(); error(generation, state.epoch, "invalid_starter_zone"); return
         }
-        installZone()
+        installZone(); refreshUnder()
     }
+    private fun refreshUnder() { if (map.isValid()) map.style?.let { applyUnder(it); applyCityState(it) } }
     /**
      * The zone's own source and layers: the map outside it washed in the panel tone, its edge a dashed line. Both sit
      * just under the base style's labels, so street names stay readable and every building colour (our layers on top)
@@ -842,7 +935,7 @@ internal class ParcelMapController(
         city.remove(style); footprints = emptyMap()
         removeZone(style)
         if (style != null) setLights(style, false)
-        claimable = ""; extrusionOpacity = 0.0; cancelHeights()
+        claimable = ""; extrusionOpacity = 0.0; emissiveLit = null; underApplied = null; cancelHeights()
         restoreMapboxBuildings(style) // Place icons stay hidden (C-145): only close() and releasePlaceIcons() restore them.
         sources.clear(); loaded.clear(); buildingSelection.clear(); settle.reset(emptySet()); sourceTimeout.reset()
     }

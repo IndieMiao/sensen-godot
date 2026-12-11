@@ -111,6 +111,38 @@ class ParcelPayloadTest {
     }
     // C-130: the starter zone marker.
     private val zone = """{"boundary":[[-122.409,37.800],[-122.406,37.801],[-122.405,37.798],[-122.408,37.797],[-122.409,37.800]],"line_color":"#3E7D43","line_width":3.0,"mask_color":"#FBF8F1","mask_opacity":0.45}"""
+    @Test fun aBuildingIsOutsideTheZoneByItsFootprintsCentre() {
+        // C-724 (V-2638): 430 Staples (qa-d's home) lies outside the starter zone, under its wash.
+        val ring = ParcelPayload.starterZone(zone)!!.ring
+        val inside = doubleArrayOf(-122.4075, 37.7990, -122.4070, 37.7990, -122.4070, 37.7995, -122.4075, 37.7995)
+        val outside = doubleArrayOf(-122.4400, 37.7300, -122.4395, 37.7300, -122.4395, 37.7305, -122.4400, 37.7305)
+        assertFalse(ParcelPayload.outsideZone(ring, inside))
+        assertTrue(ParcelPayload.outsideZone(ring, outside))
+        assertTrue(ParcelPayload.outsideZone(ring.reversed(), outside), "either winding")
+        // A footprint crossing the edge goes by its centre.
+        assertFalse(ParcelPayload.outsideZone(ring, doubleArrayOf(-122.4085, 37.7990, -122.4040, 37.7990, -122.4040, 37.7995, -122.4085, 37.7995)))
+        assertFalse(ParcelPayload.outsideZone(ring, DoubleArray(0)))
+    }
+    @Test fun theUnderlayRepeatsTheFlatLookUnderTheClaimColours() {
+        // C-724 (V-2638): measured flat on the emulator, zone style as claim_controller.gd sends it.
+        val wash = ParcelPayload.starterZone(zone.replace("0.45", "0.55"))!!
+        val washed = ParcelPayload.washedBuilding(wash)
+        assertEquals("#EEE9E4", washed, "the neighbours of 430 Staples, flat")
+        assertEquals("#8DBE95", ParcelPayload.over(ParcelPayload.OWN_COLOR, ParcelPayload.OWN_OPACITY, washed), "own green outside the zone")
+        assertEquals("#D89089", ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_OPACITY, ParcelPayload.BUILDING_3D_COLOR), "QA293 inside")
+        assertEquals("""["match",["get","block_id"],["p-1"],"#EEE9E4","#DED7D3"]""", ParcelPayload.underColor(listOf("p-1", "bad id"), washed))
+        assertEquals("""["match",["get","block_id"],"","#DED7D3","#DED7D3"]""", ParcelPayload.underColor(emptyList(), washed))
+        assertEquals("""["match",["get","block_id"],["p-1","p-2"],true,false]""", ParcelPayload.parcelsFilter(listOf("p-1", "p-2", "p-1")))
+        assertEquals("""["match",["get","block_id"],[""],true,false]""", ParcelPayload.parcelsFilter(emptyList()))
+        // C-724 (V-2646): the plates repeat the same flat colours, state by state.
+        val base = ParcelPayload.BUILDING_3D_COLOR
+        assertEquals("#8DBE95", ParcelPayload.plateColor(ParcelVisualState(own = true, claimed = true), washed))
+        assertEquals("#D89089", ParcelPayload.plateColor(ParcelVisualState(claimed = true), base))
+        assertEquals(ParcelPayload.over(ParcelPayload.OWN_COLOR, ParcelPayload.OWN_SELECTED_OPACITY, base), ParcelPayload.plateColor(ParcelVisualState(own = true, selected = true), base))
+        assertEquals(ParcelPayload.over(ParcelPayload.TAKEN_COLOR, ParcelPayload.TAKEN_SELECTED_OPACITY, base), ParcelPayload.plateColor(ParcelVisualState(claimed = true, selected = true), base))
+        assertNull(ParcelPayload.plateColor(ParcelVisualState(candidate = true), base))
+        assertNull(ParcelPayload.plateColor(ParcelVisualState(selected = true), base))
+    }
     @Test fun starterZoneIsAClosedRingWithAStyleOrNothing() {
         assertNull(ParcelPayload.starterZone(""))
         val marker = ParcelPayload.starterZone(zone)!!
