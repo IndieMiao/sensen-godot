@@ -23,6 +23,21 @@ FILES = ('AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/
          'lib/arm64-v8a/libgodot_android.so', 'lib/arm64-v8a/libmapbox-maps.so',
          'lib/arm64-v8a/libmapbox-common.so', 'lib/arm64-v8a/liblkjingle_peerconnection_so.so')
 TARGET = farm.APPROVED_TARGETS[0]
+# SEN-C-740: aapt dump badging's feature group for the voice hardware declared not required, and (IMPLIED_VOICE_FEATURES)
+# for a manifest that leaves it implied by RECORD_AUDIO and BLUETOOTH — both copied from aapt 37.0.0's real output.
+VOICE_FEATURES = ["feature-group: label=''", "  uses-gl-es: '0x30000'",
+                  "  uses-feature-not-required: name='android.hardware.bluetooth'",
+                  "  uses-feature-not-required: name='android.hardware.microphone'",
+                  "  uses-feature: name='android.hardware.faketouch'",
+                  "  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'"]
+IMPLIED_VOICE_FEATURES = [
+    "feature-group: label=''", "  uses-gl-es: '0x30000'", "  uses-feature: name='android.hardware.bluetooth'",
+    "  uses-implied-feature: name='android.hardware.bluetooth' reason='requested android.permission.BLUETOOTH permission, "
+    "and targetSdkVersion > 4'",
+    "  uses-feature: name='android.hardware.faketouch'",
+    "  uses-implied-feature: name='android.hardware.faketouch' reason='default feature for all apps'",
+    "  uses-feature: name='android.hardware.microphone'",
+    "  uses-implied-feature: name='android.hardware.microphone' reason='requested android.permission.RECORD_AUDIO permission'"]
 
 
 def products(sources, scenes):
@@ -333,17 +348,20 @@ class WorkerAPK(unittest.TestCase):
         badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**identity)
         used = ["uses-permission: name='android.permission.INTERNET'",
                 "uses-permission: name='android.permission.ACCESS_NETWORK_STATE'"] + [
-                f"uses-permission: name='{p}'" for p in farm.FARM_VOICE_PERMISSIONS]
+                f"uses-permission: name='{p}'" + (" maxSdkVersion='30'" if p == 'android.permission.BLUETOOTH' else '')
+                for p in farm.FARM_VOICE_PERMISSIONS] + VOICE_FEATURES
         self.fixture(FARM_FILES, exported_settings('dynamic-farm-release'))
         with patch('worker_apk.checked_output', side_effect=['', badging + '\n'.join(used)]):
             result = inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
         self.assertEqual(result['permissions'], sorted(['android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET',
                                                         *farm.FARM_VOICE_PERMISSIONS]))
-        # SEN-C-542: a dynamic farm package without the voice plugin's permissions is refused.
+        self.assertEqual(result['optional_features'], ['android.hardware.bluetooth', 'android.hardware.microphone'])
+        # SEN-C-542: a dynamic farm package without the voice plugin's permissions is refused (SEN-C-740: BLUETOOTH too).
+        self.assertIn('android.permission.BLUETOOTH', farm.FARM_VOICE_PERMISSIONS)
         for permission in farm.FARM_VOICE_PERMISSIONS:
             with self.subTest(missing=permission), \
                  patch('worker_apk.checked_output',
-                       side_effect=['', badging + '\n'.join(u for u in used if permission not in u)]), \
+                       side_effect=['', badging + '\n'.join(u for u in used if f"name='{permission}'" not in u)]), \
                  self.assertRaisesRegex(ValueError, 'voice permission missing'):
                 inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
         for permission in farm.FARM_FORBIDDEN_PERMISSIONS:
@@ -352,12 +370,52 @@ class WorkerAPK(unittest.TestCase):
                        side_effect=['', badging + '\n'.join(used + [f"uses-permission: name='{permission}'"])]), \
                  self.assertRaisesRegex(ValueError, 'not used by the dynamic farm'):
                 inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        # SEN-C-740: BLUETOOTH only up to Android 11 (LiveKit audioswitch's maxSdkVersion 30).
+        bluetooth = "uses-permission: name='android.permission.BLUETOOTH' maxSdkVersion='30'"
+        for line in ("uses-permission: name='android.permission.BLUETOOTH'",
+                     "uses-permission: name='android.permission.BLUETOOTH' maxSdkVersion='31'"):
+            with self.subTest(bluetooth=line), \
+                 patch('worker_apk.checked_output',
+                       side_effect=['', badging + '\n'.join(line if u == bluetooth else u for u in used)]), \
+                 self.assertRaisesRegex(ValueError, 'not limited to maxSdkVersion 30'):
+                inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        # SEN-C-740 (C-737#27): the microphone and Bluetooth are not required. Left implied (aapt's own lines for a
+        # manifest without the declarations), declared required, or not listed at all: refused.
+        for feature in farm.VOICE_OPTIONAL_FEATURES:
+            optional = f"  uses-feature-not-required: name='{feature}'"
+            for change in ([f"  uses-feature: name='{feature}'",
+                            f"  uses-implied-feature: name='{feature}' reason='requested a permission'"],
+                           [f"  uses-feature: name='{feature}'"], []):
+                lines = [x for u in used for x in (change if u == optional else [u])]
+                with self.subTest(feature=feature, change=change), \
+                     patch('worker_apk.checked_output', side_effect=['', badging + '\n'.join(lines)]), \
+                     self.assertRaisesRegex(ValueError, 'voice hardware not marked not required.*' + re.escape(feature)):
+                    inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        # The real aapt output of a manifest with the voice permissions and no declarations (aapt 37.0.0, SEN-C-740).
+        with patch('worker_apk.checked_output', side_effect=['', badging + '\n'.join(
+                [u for u in used if u not in VOICE_FEATURES] + IMPLIED_VOICE_FEATURES)]), \
+             self.assertRaisesRegex(ValueError, 'voice hardware not marked not required'):
+            inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
         # The main farm package keeps voice and notifications: recorded, not refused.
         self.fixture()
         badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**self.identity)
         record = "uses-permission: name='android.permission.RECORD_AUDIO'"
         with patch('worker_apk.checked_output', side_effect=['', badging + record]):
             self.assertEqual(inspect(self.apk, self.identity, self.tmp)['permissions'], ['android.permission.RECORD_AUDIO'])
+
+    def test_voice_manifest_marks_the_implied_hardware_not_required(self):
+        # SEN-C-740: prepare_voice_plugin declares the microphone and Bluetooth not required, once, before <application>.
+        from prepare_voice_plugin import voice_manifest
+        manifest = (ROOT / 'tools/android/overlay/AndroidManifest.xml').read_text()   # setup_android_build.sh's
+        once = voice_manifest(manifest)
+        self.assertEqual(voice_manifest(once), once)
+        head = once[:once.index('    <application\n')]
+        for feature in farm.VOICE_OPTIONAL_FEATURES:
+            self.assertEqual(head.count(f'<uses-feature android:name="{feature}" android:required="false" />'), 1)
+            self.assertEqual(once.count(f'android:name="{feature}"'), 1)
+        for permission in ('RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT'):
+            self.assertEqual(head.count(f'<uses-permission android:name="android.permission.{permission}" />'), 1)
+        self.assertEqual(once.count('org.godotengine.plugin.v2.GodotVoice'), 1)
 
     def test_internal_target_is_the_approved_test_service_only(self):
         self.assertEqual(farm.internal_target(TARGET), 'https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1')

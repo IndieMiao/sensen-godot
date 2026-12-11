@@ -13,7 +13,9 @@ class Backend extends RefCounted:
 ## SEN-C-542: a plugin that says whether the microphone may be used, and opens the app's settings.
 class TeamBackend extends Backend:
 	var allowed := false
+	var mic := true   # SEN-C-740: the device has a microphone
 	func microphone_allowed() -> bool: return allowed
+	func has_microphone() -> bool: return mic
 	func open_app_settings(): calls.append(["settings"])
 
 ## SEN-C-642: a plugin that takes the first Sound with the room (connect_voice_with).
@@ -401,6 +403,57 @@ func test_team_mic_granted_turns_it_on() -> void:
 	f[0]._on_native_event(JSON.stringify({"event": "permission", "session": asked[0][1], "granted": true}))
 	assert_bool(f[0].microphone_denied).is_false()
 	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+## SEN-C-740: a device without a microphone (the package no longer requires one): Mic on says so, nothing is asked, the
+## room goes on listening.
+func test_team_mic_on_without_a_microphone_says_so_and_keeps_listening() -> void:
+	var f := _team_fixture([_grant()])
+	f[1].mic = false
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var failed: Array = []
+	f[0].microphone_failed.connect(func(code): failed.append(code))
+	var refused := [0]
+	f[0].microphone_refused.connect(func(): refused[0] += 1)
+	f[0].set_microphone(true)
+	assert_array(failed).is_equal(["MICROPHONE_UNAVAILABLE"])
+	assert_that(refused[0]).is_equal(0)
+	assert_array(f[1].calls.filter(func(c): return c[0] == "permission")).is_empty()
+	assert_bool(f[1].calls.has(["microphone", f[0]._native_id, true])).is_false()
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].asking_microphone()).is_false()
+	assert_str(f[0].error).is_empty()
+	assert_bool(f[0].microphone).is_false()
+	# again: said again, still nothing asked
+	f[0].set_microphone(true)
+	assert_array(failed).is_equal(["MICROPHONE_UNAVAILABLE", "MICROPHONE_UNAVAILABLE"])
+	assert_array(f[1].calls.filter(func(c): return c[0] == "permission")).is_empty()
+
+## SEN-C-740: the plugin's own refusal (no microphone found after all, or LiveKit failed): listening goes on, the microphone
+## off and not turned on again by a reconnect.
+func test_team_plugin_microphone_errors_keep_listening() -> void:
+	for code in ["MICROPHONE_UNAVAILABLE", "MICROPHONE_FAILED"]:
+		var f := _team_fixture([_grant()])
+		f[1].allowed = true
+		f[0].join_team(f[2])
+		await f[0]._connect_voice()
+		_event(f[0], "connected")
+		var failed: Array = []
+		f[0].microphone_failed.connect(func(c): failed.append(c))
+		f[0].set_microphone(true)
+		assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+		_event(f[0], "error", {"code": code})
+		assert_array(failed).is_equal([code])
+		assert_bool(f[0].active()).is_true()
+		assert_str(f[0].error).is_empty()
+		assert_bool(f[0].microphone).is_false()
+		_event(f[0], "connected")   # a reconnect
+		var mics: Array = f[1].calls.filter(func(c): return c[0] == "microphone")
+		assert_that(mics.back()).is_equal(["microphone", f[0]._native_id, false])
+
+func test_no_microphone_has_its_own_line() -> void:
+	assert_str(PartyVoiceSession.error_text("MICROPHONE_UNAVAILABLE")).is_not_equal(PartyVoiceSession.error_text("NO_SUCH_CODE"))
 
 func test_team_listening_off_is_kept_till_connected() -> void:
 	var f := _team_fixture([_grant()])

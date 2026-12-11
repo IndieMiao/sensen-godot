@@ -97,12 +97,26 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
             'manifest and export preset identity differ')
     # The manifest's permissions, for the record (the Play data safety form, C-272).
     permissions = sorted(set(re.findall(r"^uses-permission: name='([^']+)'", badging, re.M)))
+    # And the hardware it lists as not required (SEN-C-740: Play's device filter).
+    optional_features = sorted(set(re.findall(r"^\s*uses-feature-not-required: name='([^']+)'", badging, re.M)))
     if variant != 'android':
         forbidden = sorted(set(permissions) & set(farm.FARM_FORBIDDEN_PERMISSIONS))
         require(not forbidden, 'permission not used by the dynamic farm: ' + ', '.join(forbidden))
         # SEN-C-542: the voice team's microphone (asked at the first Mic on), audio routing and Bluetooth headsets.
         missing = sorted(set(farm.FARM_VOICE_PERMISSIONS) - set(permissions))
         require(not missing, 'voice permission missing from a dynamic farm package: ' + ', '.join(missing))
+        # SEN-C-740: LiveKit audioswitch's BLUETOOTH stays limited to Android 11 and earlier.
+        for name, max_sdk in farm.FARM_VOICE_PERMISSION_MAX_SDK.items():
+            lines = re.findall(r"^uses-permission: name='" + re.escape(name) + r"'(.*)$", badging, re.M)
+            require([re.findall(r"\bmaxSdkVersion='(\d+)'", rest) for rest in lines] == [[max_sdk]],
+                    f'voice permission {name} not limited to maxSdkVersion {max_sdk}')
+        # SEN-C-740 (C-737#27): the microphone and Bluetooth the voice permissions imply are not required, or Play would
+        # hide the package from devices without them.
+        required = set(re.findall(r"^\s*uses-feature: name='([^']+)'", badging, re.M))
+        optional = set(re.findall(r"^\s*uses-feature-not-required: name='([^']+)'", badging, re.M))
+        for feature in farm.VOICE_OPTIONAL_FEATURES:
+            require(feature in optional and feature not in required,
+                    'voice hardware not marked not required in a dynamic farm package: ' + feature)
     if signer is not None:
         require(re.fullmatch(r'[0-9a-fA-F]{64}', signer), 'expected approved signer SHA-256')
         certs = checked_output([build_tools / 'apksigner', 'verify', '--verbose', '--print-certs', apk])
@@ -113,7 +127,7 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
         for block in iter(lambda: f.read(1024 * 1024), b''):
             h.update(block)
     result = dict(identity, bytes=apk.stat().st_size, sha256=h.hexdigest(), signer_sha256=signer, config=config,
-                  permissions=permissions)
+                  permissions=permissions, optional_features=optional_features)
     if commit is not None and variant in farm.FILE_PREFIXES:
         # The name to deliver this APK under (C-142: no "sensen" in what players download).
         result['filename'] = farm.apk_filename(variant, identity['version_name'], identity['version_code'], commit,

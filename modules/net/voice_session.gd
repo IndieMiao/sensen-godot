@@ -5,6 +5,10 @@ extends Node
 signal changed
 ## SEN-C-542: the system refused the microphone at a Mic on (team mode); listening goes on (D-1453 5D).
 signal microphone_refused
+## SEN-C-740 (team mode): Mic on could not turn the microphone on — `MICROPHONE_UNAVAILABLE` on a device without one (the
+## package no longer requires one, C-737#27), `MICROPHONE_FAILED` when the plugin could not; listening goes on, the
+## microphone stays off.
+signal microphone_failed(code: String)
 
 var state := "idle"
 var error := ""
@@ -197,6 +201,10 @@ func set_microphone(enabled: bool) -> void:
 	if not _wanted: return
 	if listen_first and enabled and not can_speak: return   # a listen-only grant (SEN-C-642): the team says why
 	if listen_first and enabled and not _mic_request.is_empty(): return   # the system is asking already
+	if listen_first and enabled and not has_microphone():   # nothing to ask the system for (SEN-C-740)
+		_desired_microphone = false
+		microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+		return
 	if listen_first and enabled and not microphone_allowed():
 		if microphone_denied:   # asked and refused: the host explains (5D) rather than asking again
 			microphone_refused.emit()
@@ -237,6 +245,14 @@ func microphone_allowed() -> bool:
 	if _adapter_without("microphone_allowed"): return false
 	if _backend.get_script() == null and not bool(_caps().get("listen_only", false)): return false
 	return bool(_backend.call("microphone_allowed"))
+
+## SEN-C-740: whether the device has a microphone (the plugin's has_microphone, capabilities `microphone_check`; a test
+## adapter's). One that cannot say is taken as yes: the plugin still refuses to turn on a microphone it does not find.
+func has_microphone() -> bool:
+	if _backend == null: return false
+	if _backend.get_script() != null: return not _backend.has_method("has_microphone") or bool(_backend.call("has_microphone"))
+	if not bool(_caps().get("microphone_check", false)): return true
+	return bool(_backend.call("has_microphone"))
 
 ## SEN-C-542: back in front (from the system settings, 5D): a microphone allowed meanwhile is no longer refused.
 func recheck_microphone() -> void:
@@ -456,6 +472,9 @@ func _on_native_event(raw: String) -> void:
 			if listen_first and code == "MICROPHONE_DENIED":   # taken away meanwhile: listening goes on (5D)
 				microphone_denied = true
 				_desired_microphone = false
+			elif listen_first and code in ["MICROPHONE_UNAVAILABLE", "MICROPHONE_FAILED"]:   # listening goes on (SEN-C-740)
+				_desired_microphone = false
+				microphone_failed.emit(code)
 			else: error = code
 	changed.emit()
 
@@ -520,6 +539,6 @@ static func error_text(code: String) -> String:
 		"VOICE_BUSY": "Voice service is busy. Retrying...",
 		"VOICE_NO_PARTY": "Join a party before using voice", "VOICE_FULL": "Party voice is full (8 people)",
 		"MICROPHONE_DENIED": "Microphone access was denied. You can enable it in Settings.",
-		"MICROPHONE_FAILED": "Could not enable the microphone", "VOICE_EXPIRED": "Voice session expired. Join again.",
+		"MICROPHONE_FAILED": "Could not enable the microphone", "MICROPHONE_UNAVAILABLE": "No microphone found", "VOICE_EXPIRED": "Voice session expired. Join again.",
 		"UNAUTHENTICATED": "Reconnect your game account to use voice"}
 	return L10n.text(str(messages.get(code, "Party voice is unavailable. Try again.")))
