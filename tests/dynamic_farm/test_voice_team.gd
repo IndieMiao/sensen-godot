@@ -152,6 +152,10 @@ class FakeVoice extends Node:
 	func named(kind: String) -> Array: return calls.filter(func(c): return c[0] == kind)
 
 func _initialize() -> void:
+	# C-742: English whatever this machine's user:// language.cfg / p0_language.cfg say (no file: the game's default 中文,
+	# `旅人 ffff`). As SENSEN_LANGUAGE=en, which tools/ci/dynamic_farm_tests.sh exports and Localization / use_p0 honour.
+	OS.set_environment("SENSEN_LANGUAGE", "en")
+	TranslationServer.set_locale("en")
 	create_timer(120.0).timeout.connect(func():
 		print("FAIL timed out")
 		print("VOICE_TEAM checks=%d failures=%d" % [checks, failures + 1])
