@@ -59,3 +59,44 @@ class CityShellTest {
         assertNull(CityShell.build(listOf(doubleArrayOf(lon, lat, lon, lat)), 12.9, "#F3D386"))
     }
 }
+
+/** C-724 (C-716#160): repainting with nothing changed builds no shell again; only a changed parcel is rebuilt. */
+class CityShellCacheTest {
+    private val lat = 37.7719954
+    private fun square(lon: Double) = doubleArrayOf(lon, lat, lon, lat + 1e-4, lon + 1e-4, lat + 1e-4, lon + 1e-4, lat)
+
+    @Test fun anUnchangedParcelIsNotBuiltAgain() {
+        val built = mutableListOf<String>()
+        val cache = CityShellCache { spec -> built += spec.color; CityShell.build(spec.rings, spec.height, spec.color) }
+        // Fresh arrays every time, as each height read hands the footprints over anew.
+        fun wanted(secondColor: String, vararg parcels: String) = parcels.mapIndexed { n, p ->
+            p to CityShell.Spec(listOf(square(-122.435 + n * 1e-3)), 12.9, if (n == 1) secondColor else "#F3D386")
+        }.toMap()
+        val first = cache.shells(wanted("#C8B0E0", "p-1", "p-2"))
+        assertEquals(listOf("#F3D386", "#C8B0E0"), built)
+        assertEquals(setOf("p-1", "p-2"), first.keys)
+        val again = cache.shells(wanted("#C8B0E0", "p-1", "p-2"))
+        assertEquals(2, built.size, "same footprints, height and colour: nothing built")
+        assertEquals(first.mapValues { it.value.id }, again.mapValues { it.value.id })
+        val recoloured = cache.shells(wanted("#8DBE95", "p-1", "p-2"))
+        assertEquals(listOf("#F3D386", "#C8B0E0", "#8DBE95"), built, "only the recoloured parcel is built again")
+        assertEquals(first.getValue("p-1").id, recoloured.getValue("p-1").id)
+        assertTrue(first.getValue("p-2").id != recoloured.getValue("p-2").id, "a new colour, a new model")
+        cache.shells(mapOf("p-1" to CityShell.Spec(listOf(square(-122.435)), 20.9, "#F3D386")))
+        assertEquals(4, built.size, "raised (a new height): built again")
+        cache.shells(wanted("#8DBE95", "p-1", "p-2"))
+        assertEquals(6, built.size, "p-1 lowered again and p-2, forgotten while not coloured, both built")
+    }
+
+    @Test fun aParcelWithoutAShellIsNotRetriedUntilItChanges() {
+        var builds = 0
+        val cache = CityShellCache { spec -> builds++; CityShell.build(spec.rings, spec.height, spec.color) }
+        val flat = mapOf("p-1" to CityShell.Spec(listOf(square(-122.435)), 0.0, "#F3D386"))
+        assertTrue(cache.shells(flat).isEmpty())
+        assertTrue(cache.shells(flat).isEmpty())
+        assertEquals(1, builds)
+        cache.clear()
+        cache.shells(flat)
+        assertEquals(2, builds, "cleared (the style went): built again")
+    }
+}

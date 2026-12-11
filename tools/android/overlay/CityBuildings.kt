@@ -52,6 +52,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     private val arrivals = ArrayDeque<CityLoaded>() // Downloaded or read, waiting their turn on the main thread.
     private var verbose = false
     private val shells = mutableMapOf<String, String>() // The coloured shells in the style: parcel -> model id.
+    private val shellCache = CityShellCache() // What they were built from, so an unchanged one is not built again.
     private var shellData = "" // Their anchors last sent.
     private val map get() = view.mapboxMap
 
@@ -85,6 +86,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     fun install(style: Style, below: String?, minZoom: Double): Boolean {
         remove(style)
         if (closed || cache == null) return false
+        clearOldShells()
         this.minZoom = maxOf(CityPayload.MIN_ZOOM, minZoom)
         for ((id, asset) in CityPayload.SHARED_MODELS) {
             if (style.hasStyleModel(id)) continue
@@ -113,7 +115,7 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
             for (id in shells.values) if (style.hasStyleModel(id)) style.removeStyleModel(id)
         }
         for (id in shells.values) File(shellDir, "$id.glb").delete()
-        shells.clear(); shellData = ""
+        shells.clear(); shellData = ""; shellCache.clear()
         val wasActive = active
         registered.clear(); wanted.clear(); arrivals.clear(); installed = false; shown = false
         cache?.pin(emptySet())
@@ -138,16 +140,14 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
     /**
      * The coloured shells over baked buildings (CityPayload.stateLayer), by parcel: its footprints (lon, lat rings), the
      * shell's height and colour. A shell is a small GLB in the cache directory, named by its content, so an unchanged
-     * one is neither written nor registered again.
+     * one is neither written nor registered again; C-724: nor built again ([CityShellCache]).
      */
-    fun setShells(style: Style, wanted: Map<String, Triple<List<DoubleArray>, Double, String>>) {
+    fun setShells(style: Style, wanted: Map<String, CityShell.Spec>) {
         if (closed || !installed || !style.styleSourceExists(CityPayload.STATE)) return
         val anchors = linkedMapOf<String, Pair<String, Pair<Double, Double>>>()
         val next = mutableMapOf<String, String>()
-        for ((parcel, spec) in wanted) {
-            val (rings, height, color) = spec
-            val built = CityShell.build(rings, height, color) ?: continue
-            val id = CityPayload.shellModel(parcel, CityChunkCache.sha256(built.glb).take(16))
+        for ((parcel, built) in shellCache.shells(wanted)) {
+            val id = built.id
             if (!style.hasStyleModel(id)) {
                 val file = File(shellDir, "$id.glb")
                 val written = runCatching { shellDir.mkdirs(); file.writeBytes(built.glb) }.isSuccess
@@ -167,6 +167,16 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
         shells.clear(); shells.putAll(next)
     }
     private val shellDir get() = File(view.context.cacheDir, "city3d-shells")
+    /**
+     * C-724 (C-716#160): shells are deleted when they go, but a killed process leaves its last ones behind. The first
+     * city of a process starts with an empty directory (later ones keep it: the shells in it are this process's own).
+     */
+    private fun clearOldShells() {
+        if (!shellsCleared.compareAndSet(false, true)) return
+        val old = shellDir.listFiles().orEmpty()
+        val gone = old.count { it.isFile && it.delete() }
+        if (old.isNotEmpty()) log("old shells cleared $gone of ${old.size}")
+    }
 
     /** The parcels claimed now (own or someone else's): chunks baking any of them in step aside. */
     fun setClaimed(next: Set<String>) {
@@ -321,6 +331,9 @@ internal class CityBuildings(private val view: MapView, private val changed: () 
 
     /** Outside the release package at error level: some phones (vivo) keep only that by default (V-2613). */
     private fun log(text: String) { if (verbose) Log.e("GodotMapPlugin", "DYNAMIC_CITY $text") else Log.i("GodotMapPlugin", "DYNAMIC_CITY $text") }
-    private companion object { const val CHANGE_BATCH_MS = 300L }
+    private companion object {
+        const val CHANGE_BATCH_MS = 300L
+        val shellsCleared = java.util.concurrent.atomic.AtomicBoolean(false)
+    }
     private fun value(json: String): Value = requireNotNull(Value.fromJson(json).value)
 }

@@ -64,6 +64,12 @@ internal object CityShell {
         return Built(lon0 to lat0, glb(faces.map { (shade, f) -> f to DoubleArray(3) { base[it] * shade / 1000.0 } }))
     }
 
+    /** The shells of the parcels to colour ([CityShellCache.shells]): rings (lon, lat interleaved), height, colour. */
+    class Spec(val rings: List<DoubleArray>, val height: Double, val color: String) {
+        fun same(other: Spec): Boolean = height == other.height && color == other.color &&
+            rings.size == other.rings.size && rings.indices.all { rings[it].contentEquals(other.rings[it]) }
+    }
+
     /** Twice the signed area (positive counter-clockwise). */
     private fun area(xs: DoubleArray, ys: DoubleArray): Double =
         xs.indices.sumOf { i -> val j = (i + 1) % xs.size; xs[i] * ys[j] - xs[j] * ys[i] }
@@ -157,4 +163,34 @@ internal object CityShell {
             putInt(body.size); putInt(0x004E4942); put(body)
         }.array()
     }
+}
+
+/**
+ * C-724 (C-716#160): the shells built for the coloured parcels, kept by parcel with what they were built from. Each
+ * repaint used to build every shell again on the main thread; now only a parcel whose footprints, height or colour
+ * changed is built again ([build], CityShell.build by default), and a parcel no longer coloured is forgotten.
+ */
+internal class CityShellCache(
+    private val build: (CityShell.Spec) -> CityShell.Built? = { CityShell.build(it.rings, it.height, it.color) },
+) {
+    /** A built shell: its model id (the parcel and its content), where it stands and its GLB. */
+    class Shell(val id: String, val anchor: Pair<Double, Double>, val glb: ByteArray)
+    private class Entry(val spec: CityShell.Spec, val shell: Shell?)
+    private val entries = mutableMapOf<String, Entry>()
+
+    /** The shells of [wanted] by parcel (a parcel without a usable shell left out), built only where the spec changed. */
+    fun shells(wanted: Map<String, CityShell.Spec>): Map<String, Shell> {
+        entries.keys.retainAll(wanted.keys)
+        val out = linkedMapOf<String, Shell>()
+        for ((parcel, spec) in wanted) {
+            val known = entries[parcel]
+            val entry = if (known != null && known.spec.same(spec)) known else Entry(spec, build(spec)?.let { built ->
+                Shell(CityPayload.shellModel(parcel, CityChunkCache.sha256(built.glb).take(16)), built.anchor, built.glb)
+            }).also { entries[parcel] = it }
+            entry.shell?.let { out[parcel] = it }
+        }
+        return out
+    }
+
+    fun clear() = entries.clear()
 }

@@ -81,6 +81,30 @@ class CityPayloadTest {
         assertEquals((-1..6).map { "0_$it" }.toSet() + "-3_0", CityPayload.window(m, world, center, 17.5).toSet(), "a view of the whole world: only the reach")
     }
 
+    /**
+     * C-724 (C-716#203): zoomed out under 17.5 a first tilt loads what the same view loads at 17.5 (the zoom the costs
+     * were reckoned at), not the 80 chunks of a reach doubled each level.
+     */
+    @Test fun underTheReachZoomTheWindowIsTheSameViewsAtThatZoom() {
+        val grid = (-40..40).flatMap { i -> (-40..40).map { j -> CityPayload.keyOf(i, j) } }.associateWith { "0123456789abcdef" }
+        val m = CityManifest(CityPayload.manifest(manifest).origin, 150.0, grid)
+        // A 70° view at 17.5 (as aTiltedViewLoadsItsTrapezoidAsFarAsTheReach) and the same view at [zoom]: its ground 2^(17.5 - zoom) as large.
+        val centre = 75.0 to 10.0
+        val corners = listOf(-675.0 to 5000.0, 825.0 to 5000.0, 105.0 to -200.0, 45.0 to -200.0)
+        fun view(zoom: Double): List<Pair<Double, Double>> {
+            val k = Math.pow(2.0, 17.5 - zoom)
+            return ground(m, *corners.map { (x, y) -> centre.first + (x - centre.first) * k to centre.second + (y - centre.second) * k }.toTypedArray())
+        }
+        val center = CityPayload.toLonLat(m, centre.first, centre.second)
+        val at17_5 = CityPayload.window(m, view(17.5), center, 17.5)
+        assertEquals(46, at17_5.size, "the narrow trapezoid to 750 m, plus the ring")
+        for (zoom in listOf(16.0, 16.1, 16.5, 17.0, 17.49)) {
+            assertEquals(at17_5, CityPayload.window(m, view(zoom), center, zoom), "z$zoom")
+        }
+        val at18_5 = CityPayload.window(m, view(18.5), center, 18.5)
+        assertTrue(at18_5.size < at17_5.size && at17_5.containsAll(at18_5), "zoomed in: half the reach, as before")
+    }
+
     @Test fun aChunkBakingInAClaimedParcelStepsAside() {
         val chunk = CityChunk("0_0", listOf("p-1", "p-2"), listOf("p-9"), emptyMap(), emptyList(), emptyList(), 0, 0)
         assertTrue(CityPayload.usable(chunk, setOf("p-9")), "claimed when it was built: left out already")

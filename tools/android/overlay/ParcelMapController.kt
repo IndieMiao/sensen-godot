@@ -80,6 +80,7 @@ internal class ParcelMapController(
     private val city = CityBuildings(view) { cityChanged() }
     private var footprints: Map<String, List<DoubleArray>> = emptyMap()
     private var lightsJson = ""
+    private var emissiveLit: Boolean? = null // What applyEmissive last set; null: not since the layers were (re)made.
     private val miniatureAssets: Boolean by lazy {
         val packaged = runCatching { view.context.assets.list("")?.toSet() }.getOrNull().orEmpty()
         val missing = ParcelPayload.MINIATURE_MODELS.map { ParcelPayload.miniatureAsset(it) }.filter { it !in packaged }
@@ -124,6 +125,10 @@ internal class ParcelMapController(
         const val ZONE_MASK = "gensen-starter-zone-mask"
         const val ZONE_EDGE = "gensen-starter-zone-edge"
         val ZONE_LAYERS = listOf(ZONE_MASK, ZONE_EDGE)
+        /** The claim-coloured layers unlit while the city draws (applyEmissive), with their emissive property. The flat
+         *  colours are a fill over the opaque building paint ([BUILDING_BASE]): both go unlit, or the paint shows dark through. */
+        val EMISSIVE_LAYERS = listOf(BUILDING_BASE to "fill-emissive-strength", BUILDING_FILL to "fill-emissive-strength", HIGHLIGHT_FILL to "fill-emissive-strength",
+            BUILDING_3D to "fill-extrusion-emissive-strength", MINIATURES to "model-emissive-strength")
         // C-112 (C-103#18): no parcel fill or outline and no dark building frames. Only buildings are coloured
         // (own green, someone else's red, claimable yellow when selected), and only by fills, so no colour leaves them.
         val LAYERS = listOf(FILL, BUILDING_BASE, BUILDING_FILL, HIGHLIGHT_FILL, BUILDING_3D, MINIATURES, ADDRESSES, CLAIM_NAMES)
@@ -276,7 +281,7 @@ internal class ParcelMapController(
         }
         hidePlaceIcons(style)
         installZone(style)
-        extrusionOpacity = 0.0; applyTilt()
+        extrusionOpacity = 0.0; emissiveLit = null; applyTilt()
         emitReady() // source_ready gates picking on parcel data; hidden building layers must not block z17 selection.
         sourceTimeout.reset(); watchSourceTimeout()
     }
@@ -365,10 +370,22 @@ internal class ParcelMapController(
             style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-height", value(ParcelPayload.extrusionHeight(states, claimable, heights.all()))).isError) {
             Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D paint refused")
         }
-        style.setStyleLayerProperty(BUILDING_3D, "fill-extrusion-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
-        // W-2458 on W-2482's screenshots: the miniatures too (their grass #A1B966 came out #6A6A40 at dusk).
-        if (style.styleLayerExists(MINIATURES)) style.setStyleLayerProperty(MINIATURES, "model-emissive-strength", Value(if (city.active) CityPayload.PARCEL_EMISSIVE else 0.0))
+        applyEmissive(style)
         applyCityState(style)
+    }
+    /**
+     * C-716: while the city draws (dusk lights), the claim colours are unlit: the 3D buildings, W-2458 on W-2482's
+     * screenshots the miniatures (their grass #A1B966 came out #6A6A40 at dusk), C-724 the flat fills under them and
+     * the building paint they lie over (own green #8DBE95 came out #4F5F57, C-716#178). C-724: on the same condition as the lights ([setLights]: tilted and the city
+     * drawing, i.e. not under its lowest zoom), set again whenever that changes ([applyTilt]); otherwise 0, as before.
+     */
+    private fun applyEmissive(style: Style) {
+        val lit = extrusionOpacity > 0.0 && city.drawing
+        emissiveLit = lit
+        val strength = Value(if (lit) CityPayload.PARCEL_EMISSIVE else 0.0)
+        for ((id, property) in EMISSIVE_LAYERS) {
+            if (style.styleLayerExists(id) && style.setStyleLayerProperty(id, property, strength).isError) Log.w("GodotMapPlugin", "DYNAMIC_BUILDINGS_3D $property of $id refused")
+        }
     }
     /** C-716: the city for this generation, under the grey 3D layer (orderForTilt puts it in place when the map tilts). */
     private fun installCity(style: Style, cfg: ParcelSourceConfig) {
@@ -398,7 +415,7 @@ internal class ParcelMapController(
         city.setShells(style, CityPayload.stateParcels(states, claimable, city.covered).mapNotNull { parcel ->
             val rings = footprints[parcel] ?: return@mapNotNull null
             val top = tops[parcel] ?: return@mapNotNull null
-            parcel to Triple(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
+            parcel to CityShell.Spec(rings, CityPayload.shellHeight(top, parcel in raised), colors[parcel] ?: ParcelPayload.BUILDING_3D_COLOR)
         }.toMap())
     }
     /**
@@ -411,7 +428,11 @@ internal class ParcelMapController(
         val style = map.style ?: return
         if (!style.styleLayerExists(BUILDING_3D)) { setLights(style, false); return }
         val next = ParcelPayload.extrusionOpacity(map.cameraState.pitch)
-        if (next == extrusionOpacity) { if (next > 0.0) setLights(style, true); return } // C-716: the city in or out of zoom.
+        if (next == extrusionOpacity) { // C-716: the city in or out of zoom.
+            if (next > 0.0) setLights(style, true)
+            if (emissiveLit != (next > 0.0 && city.drawing)) applyEmissive(style)
+            return
+        }
         val shown = next > 0.0
         val models = style.styleLayerExists(MINIATURES)
         if (shown != (extrusionOpacity > 0.0)) {
@@ -425,6 +446,7 @@ internal class ParcelMapController(
         extrusionOpacity = next
         city.setShown(style, next)
         setLights(style, shown)
+        if (emissiveLit != (shown && city.drawing)) applyEmissive(style)
     }
     /**
      * C-311#31 第 3 条: tilted, the coloured fills and the 3D buildings sit under the base map's first text label, so
@@ -842,7 +864,7 @@ internal class ParcelMapController(
         city.remove(style); footprints = emptyMap()
         removeZone(style)
         if (style != null) setLights(style, false)
-        claimable = ""; extrusionOpacity = 0.0; cancelHeights()
+        claimable = ""; extrusionOpacity = 0.0; emissiveLit = null; cancelHeights()
         restoreMapboxBuildings(style) // Place icons stay hidden (C-145): only close() and releasePlaceIcons() restore them.
         sources.clear(); loaded.clear(); buildingSelection.clear(); settle.reset(emptySet()); sourceTimeout.reset()
     }
