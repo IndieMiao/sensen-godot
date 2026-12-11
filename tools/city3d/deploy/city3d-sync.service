@@ -1,0 +1,17 @@
+# SEN-C-725: one city3d sync run (docs/plans/C-725.md section 4). A systemd user unit on the control host that holds
+# the OSS profile and the work dir: ~/.config/systemd/user/city3d-sync.service, started by city3d-sync.timer.
+# TOOL is a checkout of the commit that built the work dir with `pnpm install --frozen-lockfile --filter city3d` done;
+# NODE is node's absolute path (`command -v node`), as the user manager's PATH may not have it.
+[Unit]
+Description=SEN-C-725 city3d sync: rebuild and upload the building chunks whose claims changed
+
+[Service]
+Type=oneshot
+Environment=TOOL=%h/.local/share/cardigan-ops/sensen-city3d-tool
+Environment=WORK=%h/.local/share/cardigan-ops/sensen-city3d-sf-r8
+Environment=CONFIG=%h/.config/sensen-city3d/sync.json
+Environment=NODE=/usr/bin/node
+WorkingDirectory=%h/.local/share/cardigan-ops/sensen-city3d-tool
+ExecStart=/bin/sh -c 'exec "$NODE" "$TOOL/tools/city3d/city3d.mjs" sync "$WORK" --config "$CONFIG"'
+TimeoutStartSec=30min
+Nice=10

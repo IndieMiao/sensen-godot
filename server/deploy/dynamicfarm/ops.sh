@@ -19,6 +19,7 @@
 #   ops.sh voice ban <玩家或账号编号> <小时数> <原因…> --by <缩写>  禁语音，5 秒内收回语音证（SEN-C-541）；voice unban <编号> 解除
 #   ops.sh voice list [--all]                 还在禁语音中的人；输出含账号编号和昵称，必须重定向到受控存储
 #   ops.sh smoke [--invite] [<入口地址>]        冒烟（只读，不建号、不认领地块）；带 --invite 时从标准输入读一行 email,password 核对登录
+#   ops.sh city3d-claims                      已认领地块的编号，一行 JSON 数组（SEN-C-725，只读；全城 3D 楼定时重生成用）
 #   ops.sh voice-check                        用 .env 的 DF_LIVEKIT_* 调一次 US-voice 的管理接口，核对内网和密钥（SEN-C-556，只读）
 #   ops.sh status                             容器、健康检查、最近的发布和备份
 set -euo pipefail
@@ -389,6 +390,13 @@ do_voice() {
   dc exec -T app ./node_modules/.bin/tsx tools/voice_bans.ts "$@"
 }
 
+# 已认领地块的编号（SEN-C-725）：生成全城 3D 楼的主机定时取（docs/plans/C-725.md）。只读，只有地块编号，不含玩家信息。
+do_city3d_claims() {
+  [ $# -eq 0 ] || die "用法：ops.sh city3d-claims"
+  check_env; check_release_env
+  dc exec -T app ./node_modules/.bin/tsx tools/city3d_claims.ts
+}
+
 do_smoke() {
   check_env; check_release_env
   # 默认在 app 容器里打它自己的 3000 端口；给了入口地址（如 https://…/dynamicfarm/v1）就走入口。
@@ -437,6 +445,7 @@ case "$cmd" in
   chat) do_chat "$@" ;;
   voice) do_voice "$@" ;;
   smoke) do_smoke "$@" ;;
+  city3d-claims) do_city3d_claims "$@" ;;
   voice-check) do_voice_check ;;
   status) do_status ;;
   *) sed -n '2,24p' "$0" >&2; exit 2 ;;

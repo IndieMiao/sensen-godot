@@ -1,0 +1,11 @@
+# SEN-C-725: the city3d sync interval. The next run starts 5 minutes after the previous one ended, so runs never
+# overlap and the claims of those 5 minutes make one rebuild. Change OnUnitInactiveSec to change the interval.
+[Unit]
+Description=SEN-C-725 city3d sync every 5 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

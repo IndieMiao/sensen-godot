@@ -18,7 +18,7 @@
 //
 // manifest.json: { format: 1, dataset, generated_at, origin: [lon0, lat0], chunk_m, bbox, chunks: { "<i>_<j>": hash } }
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { building, chunkMeshes, hash, inside, rng } from './model.mjs';
@@ -152,13 +152,22 @@ export function unpack(buf) {
 export const contentHash = (buf) => createHash('sha256').update(buf).digest('hex').slice(0, 16);
 export const chunkPath = (key, h) => `c/${key}.${h}.bin`;
 
+/**
+ * Writes through a temporary file and a rename, so a run killed half way (the timer of sync.mjs, a reboot) never leaves
+ * a truncated chunk, manifest or state behind: the next run either sees the old file or the whole new one.
+ */
+export function writeAtomic(file, data) {
+  writeFileSync(`${file}.tmp`, data);
+  renameSync(`${file}.tmp`, file);
+}
+
 /** Writes the chunk file (if new) and returns its hash, raw and wire bytes. */
 function writeChunk(publish, key, content) {
   const raw = pack(content), h = contentHash(raw);
   const file = join(publish, chunkPath(key, h));
   let wire;
   if (existsSync(file)) wire = readFileSync(file).length;
-  else { const gz = gzipSync(raw, { level: 9 }); writeFileSync(file, gz); wire = gz.length; }
+  else { const gz = gzipSync(raw, { level: 9 }); writeAtomic(file, gz); wire = gz.length; }
   return { hash: h, raw: raw.length, wire, tile: content.tile.length, gear: content.gear.length, file: chunkPath(key, h) };
 }
 
@@ -203,7 +212,7 @@ export function buildAll(prep, publish, { claimed = new Set(), bbox = null, data
   }
   const manifest = writeManifest(publish, rows, dataset);
   const report = summary(rows);
-  if (state) writeFileSync(state, JSON.stringify({ claimed: [...claimed].sort(), bbox, dataset, rows }));
+  if (state) writeAtomic(state, JSON.stringify({ claimed: [...claimed].sort(), bbox, dataset, rows }));
   return { manifest, report, written: keys.map((k) => rows[k].file) };
 }
 
@@ -230,7 +239,7 @@ export function update(prep, publish, { claimed, state, log = () => {} }) {
     log(`rebuilt ${key}`);
   }
   const manifest = writeManifest(publish, rows, prev.dataset);
-  writeFileSync(state, JSON.stringify({ ...prev, claimed: [...claimed].sort(), rows }));
+  writeAtomic(state, JSON.stringify({ ...prev, claimed: [...claimed].sort(), rows }));
   return { changed, chunks: keys, manifest, written: keys.map((k) => rows[k].file) };
 }
 
@@ -238,7 +247,7 @@ function writeManifest(publish, rows, dataset) {
   const proj = projector();
   const manifest = { format: FORMAT, dataset, generated_at: new Date().toISOString(), origin: [proj.lon0, proj.lat0], chunk_m: CHUNK_M,
     bbox: CITY_BBOX, chunks: Object.fromEntries(Object.keys(rows).sort().map((k) => [k, rows[k].hash])) };
-  writeFileSync(join(publish, 'manifest.json'), JSON.stringify(manifest));
+  writeAtomic(join(publish, 'manifest.json'), JSON.stringify(manifest));
   return manifest;
 }
 
