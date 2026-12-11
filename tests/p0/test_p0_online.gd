@@ -106,6 +106,18 @@ func test_the_join_names_the_kit_drawn_there() -> void:
 	assert_dict(online.join_message()).is_equal({"t": "join", "outpost": "sh_market_1", "at": [1.0, 2.0],
 		"appearance": {"hair": "h1"}, "layout": "market_plaza"})
 
+## C-731: a visit's places (the dynamic farm's square) go with its joins until the first `joined`, then never again (a
+## reconnect stands where the server keeps it); none set (P0's rooms), the join names none.
+func test_the_visit_places_go_with_its_first_join_only() -> void:
+	online.outpost = "df-post:washington_square"
+	online.spawn_at = Vector2(1, 2)
+	assert_bool(online.join_message().has("spawns")).is_false()
+	online.spawns = [Vector2(1, 2), Vector2(2, 2.5)]
+	assert_array(online.join_message().spawns).is_equal([[1.0, 2.0], [2.0, 2.5]])
+	assert_array(online.join_message().at).is_equal([1.0, 2.0])
+	_join()
+	assert_bool(online.join_message().has("spawns")).is_false()
+
 ## C-394: the fixed emotes. The join names the emotes this client draws (none named: P0's rooms and 0.4.8 get none sent);
 ## emote() goes out only while joined; another's emote is told for this epoch, from someone in the room, never our own.
 func test_emotes_are_named_in_the_join_sent_while_joined_and_told_from_the_room() -> void:

@@ -63,6 +63,8 @@ const REPORT_LIMIT := "Report limit reached · try tomorrow"   # C-330#29 (C-45)
 const _BLOCK_TITLE_W := 294.0   # the confirm card's 328 less its 16 + 1 each side (as P0Ui's)
 ## A figure under a tap: within this far of its body's line on screen (px), from a little over its head to its feet.
 const PICK_HALF_W := 28.0
+## C-731: a name tag takes a tap this far past its edge (layer px), as the figure's pick reaches past its head.
+const TAG_SLOP := 4.0
 const HEAD_Y := 1.8       # metres over the feet: the head, where the name card's tail points over the name tag
 const _HEAD_GAP := 6.0    # the tail tip over the name tag's top on screen (C-W6's 6)
 const _REPORTED_MS := 24 * 60 * 60 * 1000
@@ -270,11 +272,47 @@ func pick(screen: Vector2) -> bool:
 	open_card(peer)
 	return true
 
-## The other player whose figure is under `at`, the one nearest the camera when several are; -1 for none.
+## The other player under `at`: C-731, whose name tag is there (tag_at), else whose figure is, the one nearest the camera
+## when several are; -1 for none.
 func figure_at(at: Vector2) -> int:
+	var named := tag_at(at)
+	return named if named >= 0 else int(_figure_hit(at).id)
+
+## C-731 (SEN-C-532#89 B): whether a tap at `screen` (viewport coordinates) is on another player before the player's own
+## figure, whose feet are `own_depth` from the camera: on their name tag, or on their figure standing nearer the camera.
+## The room asks before opening its emote ring; false while a drawer or card of this layer is up.
+func other_first(screen: Vector2, own_depth: float) -> bool:
+	if not stack.is_empty() or is_instance_valid(card): return false
+	var at := _to_layer(screen)
+	if tag_at(at) >= 0: return true
+	var hit := _figure_hit(at)
+	return int(hit.id) >= 0 and float(hit.depth) < own_depth
+
+## C-731: the other player whose name tag (the host's NameTags) is under `at` (this layer's coordinates), grown by
+## TAG_SLOP; the one drawn on top when tags overlap (NameTags draws the nearer over the further). -1 for none.
+func tag_at(at: Vector2) -> int:
+	if not is_instance_valid(tags): return -1
+	var shown = tags.get("tags")
+	if not (shown is Dictionary): return -1
+	var best := -1
+	var best_index := -1
+	var to_here := get_global_transform().affine_inverse()
+	for id in shown:
+		var t: Control = shown[id]
+		if not is_instance_valid(t) or not t.is_visible_in_tree() or t.size.y <= 0.0: continue
+		if not (to_here * t.get_global_rect()).grow(TAG_SLOP).has_point(at): continue
+		var r := _row(int(id))
+		if r.is_empty() or bool(r.get("self", false)): continue
+		if t.get_index() > best_index:
+			best_index = t.get_index()
+			best = int(id)
+	return best
+
+## The other player whose figure is under `at` and how far its feet are from the camera: {id (-1 for none), depth}.
+func _figure_hit(at: Vector2) -> Dictionary:
 	var cam := _camera()
 	var crowd = online.get("crowd") if is_instance_valid(online) else null
-	if cam == null or crowd == null: return -1
+	if cam == null or crowd == null: return {id = -1, depth = INF}
 	var best := -1
 	var best_depth := INF
 	var actors: Dictionary = crowd.get("actors")
@@ -295,7 +333,7 @@ func figure_at(at: Vector2) -> int:
 		if depth < best_depth:
 			best_depth = depth
 			best = int(id)
-	return best
+	return {id = best, depth = best_depth}
 
 func open_card(peer: int) -> void:
 	var r := _row(peer)

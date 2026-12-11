@@ -96,6 +96,98 @@ class Safety extends RefCounted:
 	func close() -> void: closed += 1
 	func is_open() -> bool: return false
 
+## C-731 (SEN-C-532#89 B): the visit's first join names the door's spawn and the places round it (rooms.ts freePlace
+## stands the newcomer on the first free one); its `joined.spawn` stands the player there; later joins name none.
+func _spread(room: Node3D, o: P0Online) -> void:
+	var join := o.join_message()
+	var places: Array = join.get("spawns", [])
+	var door: Vector3 = P0RoomAnchors.vec(room.anchor_data("spawn").get("position", [0, 0, 0]))
+	var exit: Vector3 = room.to_room(room.anchor("exit").global_position)
+	var bounds: Array = []
+	for r in JSON.parse_string(FileAccess.get_file_as_string("res://assets/farm/data/dynamic_farm.json")).online.rooms:
+		if str(r.id) == ROOM_ID: bounds = r.bounds
+	_check(places.size() >= 6 and places.size() <= 13 and Array(places[0]) == [door.x, door.z] and Array(join.at) == [door.x, door.z],
+		"C-731: the first join names the door's spawn first, then the places round it (%d)" % places.size())
+	var apart := true
+	var inside := true
+	var off_door := true
+	for i in places.size():
+		var p := Vector2(float(places[i][0]), float(places[i][1]))
+		inside = inside and p.x >= float(bounds[0]) and p.x <= float(bounds[1]) and p.y >= float(bounds[2]) and p.y <= float(bounds[3])
+		off_door = off_door and p.distance_to(Vector2(exit.x, exit.z)) >= Vector2(door.x, door.z).distance_to(Vector2(exit.x, exit.z)) - 0.02
+		for j in i: apart = apart and p.distance_to(Vector2(float(places[j][0]), float(places[j][1]))) >= 0.75
+		var w: Vector3 = Vector3(p.x, 0, p.y) + room.room.position
+		inside = inside and room.bp.is_walkable(room.bp.world_to_cell(w))
+	_check(inside and apart and off_door, "… each on the floor inside the room's bounds, 0.75 m or more apart, none nearer the door than the spawn")
+	var second := Vector2(float(places[1][0]), float(places[1][1])) if places.size() > 1 else Vector2.ZERO
+	var on_screen := true
+	var area := Rect2(Vector2.ZERO, room._view())
+	for pl in places:
+		on_screen = on_screen and area.has_point(room.cam.unproject_position(Vector3(float(pl[0]), 0, float(pl[1])) + room.room.position))
+	_check(on_screen, "… each in view when the player comes in")
+	o._message(JSON.stringify({"t": "joined", "outpost": ROOM_ID, "room": 1, "capacity": 12, "rejoined": false, "self": 2, "epoch": 1,
+		"spawn": [second.x, second.y]}))
+	var at: Vector3 = room.to_room(room.actor.position)
+	_check(Vector2(at.x, at.z).distance_to(second) < 0.01 and absf(room.actor.position.y - room.floor_y) < 0.01,
+		"the server's place for the player: they stand there (%s)" % at)
+	_check(not o.join_message().has("spawns"), "a later join (a reconnect) names no places")
+	o._message(JSON.stringify({"t": "joined", "outpost": ROOM_ID, "room": 1, "capacity": 12, "rejoined": true, "self": 2, "epoch": 2,
+		"spawn": [door.x, door.z]}))
+	at = room.to_room(room.actor.position)
+	_check(Vector2(at.x, at.z).distance_to(second) < 0.01, "… and its `joined` leaves the player where they stand")
+
+## C-731 (SEN-C-532#89 B): Leo stands on the player at the door: a tap on his name (over the player's figure and by the
+## door's `Map` strip) is his name card, not the emote ring and not the way out; Leo in front of the player, a tap on
+## him is his card too; with nobody in front, a tap on the player's own figure is still the ring.
+func _stacked(room: Node3D, o: P0Online, tick: int) -> int:
+	var safety: Control = room.safety as Control
+	var me: Vector3 = room.to_room(room.actor.position)
+	for i in 30:
+		o._frame(frame(tick, 2, [{"id": 2, "x": me.x, "z": me.z, "seq": tick}]))
+		tick += 1
+		await _steps(room, 1)
+	var tag: Control = room.player_tag(2)
+	_check(tag != null and tag.visible, "C-731: Leo on the player's spot, his name over them")
+	if tag != null:
+		var c: Vector2 = tag.get_global_transform_with_canvas() * (tag.size * 0.5)
+		var under: String = room.prompt_at(c)
+		_check(not room.emote_tap(c, c, 10) and not room.emotes.ring_open, "a tap on Leo's name opens no emote ring")
+		_check(room.tap_scene(c) and safety.card_peer == 2 and not room._leaving and room._walk.is_empty(),
+			"… it is his name card, not the prompt under it (%s)" % under)
+		safety.call("close")
+	# Leo in the doorway: his name over the door's open `Map` strip (the player at the door, it is the one in reach).
+	var exit: Vector3 = room.to_room(room.anchor("exit").global_position)
+	for i in 30:
+		o._frame(frame(tick, 2, [{"id": 2, "x": exit.x, "z": exit.z, "seq": tick}]))
+		tick += 1
+		await _steps(room, 1)
+	tag = room.player_tag(2)
+	var strip: Control = room._bars.get("exit")
+	var both := Rect2()
+	if tag != null and strip != null and strip.visible: both = tag.get_global_rect().intersection(strip.hit_rect())
+	var p := both.get_center()
+	_check(both.has_area() and room.prompt_at(p) == "exit", "Leo's name lies over the door's open `Map` strip (%s)" % both)
+	_check(room.tap_scene(p) and safety.card_peer == 2 and not room._leaving and room._walk.is_empty(),
+		"… a tap there is his name card, not the way out to the map")
+	safety.call("close")
+	var toward := Vector3(room.cam.global_basis.z.x, 0, room.cam.global_basis.z.z).normalized()
+	var front := me + toward * 0.4
+	for i in 30:
+		o._frame(frame(tick, 2, [{"id": 2, "x": front.x, "z": front.z, "seq": tick}]))
+		tick += 1
+		await _steps(room, 1)
+	var body: Vector2 = room.cam.unproject_position(room.actor.position + Vector3(0, 0.8, 0))
+	_check(not room.emote_tap(body, body, 10) and room.tap_scene(body) and safety.card_peer == 2,
+		"Leo in front of the player: a tap on them both is his name card")
+	safety.call("close")
+	for i in 40:
+		o._frame(frame(tick, 2, [{"id": 2, "x": 0.17, "z": 0.8, "seq": tick}]))
+		tick += 1
+		await _steps(room, 1)
+	_check(room.emote_tap(body, body, 10) and room.emotes.ring_open, "Leo gone from the player: a tap on the player is the emote ring")
+	room.emotes.close_ring()
+	return tick
+
 func _run() -> void:
 	RO = load("res://modules/dynamic_farm/parcel_room_online.gd")
 	_clean()
@@ -117,6 +209,7 @@ func _run() -> void:
 	_check(o != null and Array(o.handshake_headers()) == ["authorization: Bearer token-of-mia"], "the handshake carries the Bearer token only")
 	_check(o != null and o.join_message().has("appearance"), "the join carries the saved outfit")
 	_check(not signed.find_child("People", true, false).visible, "no pill before the room is joined")
+	await _spread(signed, o)
 	o.stop()
 	router.pop_instance()
 	await process_frame
@@ -204,6 +297,7 @@ func _run() -> void:
 		t.dismiss()
 		real_safety.call("close")
 		_check(not real_safety.is_open(), "the card closes with the layer")
+		tick = await _stacked(room, o, tick)
 	_check(RO.NameTags.tag_text({"name": "", "player": "leo0bb"}) == "Traveller leo0", "no nickname: Traveller and the handle's first four")
 	o._message(JSON.stringify({"t": "peer", "member": {"id": 2, "player": "leo0bb", "name": "Sunflower_Fisherwoman_of_the_Bay", "seat": ""}}))
 	await _steps(room, 2)
