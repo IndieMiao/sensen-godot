@@ -20,7 +20,7 @@
  * 禁言 duration_ms，等人看（见 ParcelSafety.record）。
  */
 import type pg from 'pg';
-import { tidyChat, CHAT_FILTER_DEFAULTS, type ChatFilter } from './chat_filter.js';
+import { chatProbe, CHAT_FILTER_DEFAULTS, type ChatFilter } from './chat_filter.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -122,8 +122,8 @@ export class ChatRateLimiter {
     for (const [key, v] of this.last) if (v.at + this.limits.repeat_ms <= now) this.last.delete(key);
   }
 }
-/** 比重复时不分大小写、全角半角和多余空白。 */
-const same = (text: string) => tidyChat(text).toLowerCase();
+/** 比重复时不分大小写、全角半角和多余空白（按比对用的样子，见 chat_filter.ts 的 chatProbe）。 */
+const same = (text: string) => chatProbe(text).toLowerCase();
 
 // ———— 禁言 ————
 
