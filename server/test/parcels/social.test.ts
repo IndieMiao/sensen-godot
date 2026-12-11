@@ -231,6 +231,11 @@ describe('私聊：只在好友之间，在线实时收到，离线上线后拿�
     a.ws.send(JSON.stringify({ t: 'dm', to: 'nope', text: 'x', nonce: 'bad1' }));
     expect(await until(() => a.json.find(m => m.nonce === 'bad1'))).toEqual({ t: 'dm_result', nonce: 'bad1', ok: false, code: 'SCHEMA' });
     expect(socialStore.dms).toHaveLength(1);
+    // SEN-C-732：全角标点和全角字符原样存、原样回给发的人、原样推给对方
+    const zh = await dm(a, ben, '你好，测试！中文：OK？ＯＫ', 'k2');
+    expect(zh).toMatchObject({ ok: true, text: '你好，测试！中文：OK？ＯＫ' });
+    expect(await until(() => after(b, 0, 'dm')[1])).toMatchObject({ id: zh.id, text: '你好，测试！中文：OK？ＯＫ' });
+    expect(socialStore.dms.at(-1)?.body).toBe('你好，测试！中文：OK？ＯＫ');
     // 心跳
     a.ws.send(JSON.stringify({ t: 'ping', at: 7 }));
     expect(await until(() => a.json.find(m => m.t === 'pong'))).toEqual({ t: 'pong', at: 7, time: clock });
