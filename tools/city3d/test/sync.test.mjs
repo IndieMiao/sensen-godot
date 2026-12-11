@@ -162,6 +162,13 @@ test('refuses a live manifest from another build, an empty prefix without --full
   assert.deepEqual(parseClaims('["p-0132028"]'), new Set(['p-0132028']));
 });
 
+test('an unusable work dir fails the run with an alert instead of a crash', async () => {
+  const host = fakeHost(), lines = [];
+  assert.equal(await runSync(join(root, 'missing', 'work'), CONFIG, host.io, { log: (l) => lines.push(l) }), 1);
+  assert.match(lines[0].error, /^sync\.lock: ENOENT/);
+  assert.match(host.alerts[0], /city3d sync cannot lock/);
+});
+
 test('one run at a time: a live holder\'s lock skips the tick, a dead one\'s is taken over', async () => {
   const work = workDir(), host = fakeHost();
   host.upload(work);
@@ -194,6 +201,12 @@ test('the host side: ossutil with the profile before it and no content encoding,
   await io.alert('city3d sync failed');
   assert.equal(readFileSync(join(root, 'alert.txt'), 'utf8'), 'city3d sync failed');
   await assert.rejects(runCommand(['sh', '-c', 'echo denied >&2; exit 3']), /sh exited 3: denied/);
+  // V-2635: commands that exit without reading their input. A megabyte overflows the pipe on every platform, so the
+  // write fails with EPIPE; it must not escape as an uncaught exception, the exit code decides.
+  const big = 'x'.repeat(1 << 20);
+  assert.equal(await runCommand(['true'], { input: big }), '');
+  await assert.rejects(runCommand(['sh', '-c', 'exit 3'], { input: big }), /sh exited 3/);
+  assert.equal(await runCommand(['sh', '-c', 'echo hi']), 'hi\n');
 });
 
 test('the config names a profile, never a key, and is checked', () => {

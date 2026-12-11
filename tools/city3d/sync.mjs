@@ -56,6 +56,9 @@ export function runCommand([cmd, ...args], { input = '', timeoutS = 120 } = {}) 
     child.stdout.on('data', (d) => out.push(d));
     child.stderr.on('data', (d) => err.push(d));
     child.on('error', reject);
+    // A command that exits without reading its input (or fails at once) closes the pipe: the write then gets EPIPE,
+    // which must not become an uncaught exception that kills the run before it logs and alerts. The exit code decides.
+    child.stdin.on('error', () => {});
     child.on('close', (code, signal) => {
       if (code === 0) return resolve(Buffer.concat(out).toString('utf8'));
       const tail = Buffer.concat(err).toString('utf8').trim().slice(-300);
@@ -198,7 +201,13 @@ function lock(work) {
 export async function runSync(work, config, io, opts = {}) {
   const log = opts.log ?? logger(work);
   const now = opts.now ?? (() => Date.now());
-  const release = lock(work);
+  let release;
+  try { release = lock(work); } catch (e) {
+    // The work dir itself is unusable (permissions, disk): nothing else can be written, but it can still be told.
+    log({ ok: false, error: `sync.lock: ${e.message}` });
+    try { await io.alert(`city3d sync cannot lock ${work}: ${e.message}`); } catch (a) { log({ alert_failed: a.message }); }
+    return 1;
+  }
   if (!release) { log({ skipped: 'another run holds sync.lock' }); return 0; }
   const statusFile = join(work, 'sync-status.json');
   const status = readJson(statusFile) ?? { failures: 0 };
