@@ -270,9 +270,13 @@ func step_emotes(dt: float, box: Rect2, allowed: bool, hidden := false) -> void:
 
 ## C-398: a tap that was on the player's own figure (`box`; down at `start`, up at `end`, held `held_ms`) opens the ring
 ## over the head; true when it did (the tap goes nowhere else). The farm says whether the player may emote now.
-func emote_tap(box: Rect2, start: Vector2, end: Vector2, held_ms: int) -> bool:
+## C-733: not when the tap is on another player first (their name tag, or their figure nearer the camera than the
+## player's own, whose feet are `own_depth` from it; room_safety.gd other_first at `start`, where the farm's pick looks):
+## then the farm's pick opens their name card.
+func emote_tap(box: Rect2, start: Vector2, end: Vector2, held_ms: int, own_depth: float) -> bool:
 	if emotes == null or emotes.ring_open or is_open(): return false
 	if not Emotes.self_tap(box, start, end, held_ms): return false
+	if safety != null and bool(safety.call("other_first", start, own_depth)): return false
 	emotes.open_ring(Emotes.head_of(box))
 	return true
 

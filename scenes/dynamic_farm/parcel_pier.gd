@@ -1095,10 +1095,14 @@ func ground_at(screen: Vector2, y: float) -> Vector3:
 
 ## C-394: a scene tap that was on the player's own figure (parcel_emotes.gd self_tap: down at `start`, up at `end`, held
 ## `held_ms`) while they may emote opens the ring over the head; true when it did (the tap goes nowhere else).
+## C-733: not when the tap is on another player first (their name tag, or their figure in front of the player's own,
+## room_safety.gd other_first, as Washington Square's): then tap_scene opens their name card.
 func emote_tap(start: Vector2, end: Vector2, held_ms: int) -> bool:
 	if not can_emote() or emotes.ring_open: return false
 	var box := actor.screen_box(cam)
 	if not Emotes.self_tap(box, start, end, held_ms): return false
+	if safety != null and safety.has_method("other_first") \
+			and bool(safety.call("other_first", end, cam.global_position.distance_to(actor.global_position))): return false
 	emotes.open_ring(Emotes.head_of(box))
 	return true
 
