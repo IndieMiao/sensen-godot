@@ -98,8 +98,15 @@ PLUGINS = ('voice', 'webview', 'google_signin', 'notify')
 FARM_PLUGINS = ('voice', 'google_signin')
 # What the voice plugin adds to the manifest (prepare_voice_plugin.py): required in every dynamic farm package's
 # readback since SEN-C-542, so a package without the team voice's microphone is never delivered as one with it.
+# SEN-C-740: also LiveKit audioswitch's BLUETOOTH (Bluetooth headsets before Android 12), merged from its library manifest
+# with maxSdkVersion 30, which the readback requires to stay (FARM_VOICE_PERMISSION_MAX_SDK).
 FARM_VOICE_PERMISSIONS = tuple('android.permission.' + name for name in (
-    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT'))
+    'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'BLUETOOTH_CONNECT', 'BLUETOOTH'))
+FARM_VOICE_PERMISSION_MAX_SDK = {'android.permission.BLUETOOTH': '30'}
+# SEN-C-740 (C-737#27): the hardware those permissions imply (RECORD_AUDIO a microphone, BLUETOOTH Bluetooth). Implied, Play
+# would offer the package only to devices with both; prepare_voice_plugin.py declares them not required, the readback of
+# every dynamic farm package requires them listed as not required. Without a microphone Mic on says so (voice_session.gd).
+VOICE_OPTIONAL_FEATURES = ('android.hardware.microphone', 'android.hardware.bluetooth')
 # What the notification plugin adds; refused in every dynamic farm package's readback (C-272).
 FARM_FORBIDDEN_PERMISSIONS = ('android.permission.POST_NOTIFICATIONS',)
 # The party voice SDK's (LiveKit) native library: in the main farm package, and since SEN-C-542 in the dynamic farm's.

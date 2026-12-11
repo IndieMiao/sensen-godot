@@ -394,12 +394,17 @@ choose a production signing identity, install an app or authorize publication.
    else. `unsigned.json` records the
    result under `config`.
 
-   **No voice, WebView or notification plugin in a dynamic farm package (C-272).** Party voice, the
-   voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime); the dynamic farm
-   packages are built with the Google sign-in plugin only (`dynamic_farm_export.py plugins <variant>`).
-   Their readback refuses `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT` and
-   `POST_NOTIFICATIONS` in the manifest and the voice SDK's `liblkjingle_peerconnection_so.so`;
-   `unsigned.json` lists the manifest's permissions under `permissions` (for the Play data safety form).
+   **Voice and Google sign-in, no WebView or notification plugin in a dynamic farm package (C-272,
+   SEN-C-542).** The voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime);
+   the dynamic farm packages are built with the voice and Google sign-in plugins
+   (`dynamic_farm_export.py plugins <variant>`). Their readback refuses `POST_NOTIFICATIONS` and requires
+   the voice SDK's `liblkjingle_peerconnection_so.so` and `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`,
+   `BLUETOOTH_CONNECT` and `BLUETOOTH` (LiveKit audioswitch's, `maxSdkVersion` exactly 30). Since SEN-C-740
+   `prepare_voice_plugin.py` declares the microphone and Bluetooth those permissions imply not required, and
+   the readback refuses a package whose badging does not list `android.hardware.microphone` and
+   `android.hardware.bluetooth` as `uses-feature-not-required` (Play would hide it from devices without them).
+   `unsigned.json` lists the manifest's permissions under `permissions` and the hardware it does not require
+   under `optional_features` (for the Play data safety form and device filter).
 
    The script stages committed game sources in a disposable project, generates
    one non-runnable, `package/signed=false` APK preset, prepares the Gradle template + native
