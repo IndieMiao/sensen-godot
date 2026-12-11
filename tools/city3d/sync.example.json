@@ -1,6 +1,6 @@
 {
-  "_note": "SEN-C-725: city3d.mjs sync config, kept on the host next to the work dir (docs/plans/C-725.md section 3). No keys here: upload.profile names the aliyun CLI profile that holds them. alert_command gets the message on stdin; point it at the host's own notification route.",
-  "claims_command": ["ssh", "-i", "/home/OPERATOR/.ssh/city3d_claims", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "dynamicfarm-prod", "/opt/dynamicfarm/ops.sh", "city3d-claims"],
+  "_note": "SEN-C-725: city3d.mjs sync config, kept on the host next to the work dir (docs/plans/C-725.md section 3). No keys here: claims_command is the host script that runs the saved Cloud Assistant command city3d-claims-export on the production server with its own RAM sub-user (the server has no ssh; docs/plans/C-725.md section 2); upload.profile names the aliyun CLI profile that holds them; optional upload.config_path (absolute) names the aliyun CLI config file holding that profile when it is not the default ~/.aliyun/config.json (passed as ossutil --config-path, SEN-C-727). alert_command gets the message on stdin; point it at the host's own notification route.",
+  "claims_command": ["/home/OPERATOR/.local/share/cardigan-ops/city3d-claims/claims.py"],
   "public_url": "https://oss2.sensenjoy.cn/sensen/dynamicfarm/city3d/sf-r8/",
   "upload": {
     "bucket": "liusen-gensen-cdn-us-775292",

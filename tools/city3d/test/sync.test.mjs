@@ -195,6 +195,13 @@ test('the host side: ossutil with the profile before it and no content encoding,
     await hostIo(config).put('/w/publish/c/0_0.abc.bin', 'c/0_0.abc.bin', { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' });
     assert.equal(readFileSync(calls, 'utf8'), '--profile farm-oss2 ossutil cp /w/publish/c/0_0.abc.bin oss://liusen-gensen-cdn-us-775292/sensen/dynamicfarm/city3d/sf-r8/c/0_0.abc.bin -f '
       + '--content-type application/octet-stream --cache-control public, max-age=31536000, immutable --region us-west-1\n');
+    // SEN-C-727: the CLI config file holding the profile goes between ossutil and the verb, the rest is unchanged.
+    rmSync(calls);
+    await hostIo({ ...config, upload: { ...config.upload, config_path: '/srv/publish/aliyun-config.json' } })
+      .put('/w/publish/c/0_0.abc.bin', 'c/0_0.abc.bin', { contentType: 'application/octet-stream', cacheControl: 'public, max-age=31536000, immutable' });
+    assert.equal(readFileSync(calls, 'utf8'), '--profile farm-oss2 ossutil --config-path /srv/publish/aliyun-config.json cp /w/publish/c/0_0.abc.bin '
+      + 'oss://liusen-gensen-cdn-us-775292/sensen/dynamicfarm/city3d/sf-r8/c/0_0.abc.bin -f '
+      + '--content-type application/octet-stream --cache-control public, max-age=31536000, immutable --region us-west-1\n');
   } finally { process.env.PATH = path0; }
   const io = hostIo({ ...CONFIG, claims_command: ['sh', '-c', 'echo \'["p-1"]\'; echo 1 block >&2'], alert_command: ['sh', '-c', `cat > '${join(root, 'alert.txt')}'`] });
   assert.equal(await io.claims(), '["p-1"]\n');
@@ -214,8 +221,11 @@ test('the config names a profile, never a key, and is checked', () => {
   const example = JSON.parse(readFileSync(new URL('../sync.example.json', import.meta.url), 'utf8'));
   writeFileSync(file, JSON.stringify(example));
   assert.equal(readConfig(file).max_unclaim, DEFAULTS.max_unclaim);
+  writeFileSync(file, JSON.stringify({ ...example, upload: { ...example.upload, config_path: '/srv/publish/aliyun-config.json' } }));
+  assert.equal(readConfig(file).upload.config_path, '/srv/publish/aliyun-config.json');
   assert.ok(!/key|secret|token|password/i.test(JSON.stringify(Object.keys(example.upload))), 'no credentials in the config');
-  for (const bad of [{ public_url: 'http://x/' }, { claims_command: [] }, { alert_command: 'x' }, { upload: { bucket: 'b', prefix: 'no-slash' } }, { verify_max: -1 }]) {
+  for (const bad of [{ public_url: 'http://x/' }, { claims_command: [] }, { alert_command: 'x' }, { upload: { bucket: 'b', prefix: 'no-slash' } }, { verify_max: -1 },
+    { upload: { ...example.upload, config_path: '~/aliyun.json' } }, { upload: { ...example.upload, config_path: ['/x'] } }]) {
     writeFileSync(file, JSON.stringify({ ...example, ...bad }));
     assert.throws(() => readConfig(file), /config:/);
   }
