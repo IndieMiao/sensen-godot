@@ -167,10 +167,13 @@ the 0.4.x series (started at 0.4.1 on 2026-11-23, q(337)); moving to 0.5.x
 waits for the owner to ask. The previous 0.16.x line was this preset's own Journey numbering,
 which had grown from the 0.4.0 local device builds of 2026-09-14.
 
-`version/code` is `YYYYMMDDNN`: the date the version changes, `NN` from 01 and
-+1 for another build that day. It must stay above 2026092405 (the 0.16.37
-test build) so installed phones can upgrade in place.
-`tests/journey/test_journey_export_preset.gd` checks both rules.
+`version/code` only goes up: each new version is the previous version's code
++1, and it must be greater than the previous version's code so installed phones
+can upgrade in place (`docs/plans/C-518.md` §3.3). The current codes still look
+like dates because they continue from an old date-based scheme; do not reset
+them to today's date. It must also stay above 2026092405 (the 0.16.37 test
+build). `tests/journey/test_journey_export_preset.gd` checks the 0.4.x name and
+the 2026092405 floor; +1 over the previous version is checked in review.
 
 ## Tailscale remote ADB
 
