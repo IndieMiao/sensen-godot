@@ -108,6 +108,7 @@ const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+const RulesSource := preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## C-718: the server's age answer (GET /v1/parcels/voice/team age_ok, POST /v1/parcels/voice/age).
 const VoiceTeamApi := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
 ## C-531: the age page's layer, over the sign-in panel's (account_panel.gd, 70).
@@ -340,9 +341,12 @@ func _ready() -> void:
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
+	# C-750: the server's rules kept by an earlier run are used from here on (else the package's own).
+	RulesSource.start()
 	# C-146: no account, no map. Nothing of the map (native view, parcels, claims) is created before the player is signed
 	# in. Then the age page (C-531) unless this phone or, C-718, the server already has this account's answer.
 	if not await signed_in_first(): return
+	sync_rules()
 	if not await age_first(): return
 	_camera = CameraInput.new(); add_child(_camera); move_child(_camera, 0)
 	_camera.user_moved.connect(func(): _player_moved = true)
@@ -494,6 +498,14 @@ func _show_photo(texture: Texture2D) -> void:
 
 func _own_farm_entry() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/own_farm", false))
+
+## C-750: once signed in, the server's rules table if its version is not the one in use (ParcelRulesSource.sync); not
+## waited for: until it comes, and if it never does, the rules in use (the package's, or the last kept) hold. Once per map
+## opening (the rules are the same for every account: signing in again on the map asks nothing more).
+func sync_rules() -> void:
+	var net := get_node_or_null("/root/Net")
+	if net == null or _fake_claims() or not (net.get("client") is ApiClient): return
+	if await RulesSource.sync(net.client): print("dynamic farm rules from the server: ", RulesSource.version().left(12))
 
 func _fake_claims() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/fake_claims", false))
@@ -1373,8 +1385,7 @@ func pizzeria_open() -> bool:
 	return int(home_farm.get("level", 1)) >= pizzeria_level()
 
 static func pizzeria_level() -> int:
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH)) if FileAccess.file_exists(RULES_PATH) else null
-	var pizza = rules.get("pizza") if rules is Dictionary else null
+	var pizza = RulesSource.raw().get("pizza")   # C-750: the rules in use (the server's when it sent them)
 	var level = pizza.get("min_level") if pizza is Dictionary else null
 	return int(level) if (level is float or level is int) and int(level) >= 1 else PIZZERIA_MIN_LEVEL
 

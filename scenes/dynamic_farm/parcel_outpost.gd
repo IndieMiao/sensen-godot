@@ -66,6 +66,7 @@ const CITY := "San Francisco"
 ## C-328: the dynamic farm's room for this space (C-326; assets/farm/data/dynamic_farm.json `online.rooms`).
 const ROOM_ID := "df-post:washington_square"
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## The room's own seats on the kit (the packing stool), added to the kit's anchors here: P0's Travel Posts share
 ## post.anchors.json and list no seats, so the stool is a seat only in this room.
 const SEAT_ANCHORS := "res://assets/dynamic_farm/washington_square/seats.anchors.json"
@@ -141,8 +142,8 @@ func setup(args: Dictionary) -> void:
 
 ## The seats of this room in the shared room table (dynamic_farm.json `online.rooms`, which the server reads too).
 static func room_seats() -> Array:
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	var rooms = rules.get("online", {}).get("rooms", []) if rules is Dictionary and rules.get("online") is Dictionary else []
+	var rules := RulesSource.raw()   # C-750: the rules in use (the server's when it sent them)
+	var rooms = rules.get("online", {}).get("rooms", []) if rules.get("online") is Dictionary else []
 	for r in rooms:
 		if r is Dictionary and str(r.get("id", "")) == ROOM_ID and r.get("seats") is Array: return (r.seats as Array).duplicate()
 	return []

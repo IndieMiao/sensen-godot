@@ -18,7 +18,7 @@ import { appleRevokerFromEnv } from './accounts/apple_revoke.js';
 import { googleClientIdsFromEnv, googleIdJwksFetcher } from './accounts/google_token.js';
 import { CachedJwks } from './accounts/firebase_token.js';
 import { PgParcelStore } from './parcels/pg_store.js';
-import { loadParcelRules } from './parcels/rules.js';
+import { loadPublishedRules } from './parcels/rules.js';
 import { parcelDebugCoinsFromEnv, parcelGuestWritesFromEnv, parcelReselectFromEnv } from './parcels/routes.js';
 import { parcelIdleDaysFromEnv, scheduleIdleReclaim } from './parcels/reclaim.js';
 import { loadStarterZones, starterZoneSwitchFromEnv } from './parcels/starter_zone.js';
@@ -110,7 +110,10 @@ const starterZones = loadStarterZones(CONTENT_DIR, starterZoneSwitch);
 // C-37: the server checks claims, buildings, tilling and outer gathering against the parcel geometry of the hosted
 // datasets (dynamic_farm_datasets.json pins each dataset's address and client-manifest SHA-256). The file must parse and
 // cover every dataset of dynamic_farm.json, or the server does not start.
-const parcelRules = loadParcelRules(CONTENT_DIR);
+// C-750: the same file, as read, is what clients download (GET /v1/parcels/rules) with its SHA-256 as the version; the
+// server judges by these rules whatever a client has.
+const { rules: parcelRules, published: parcelRulesPublished } = loadPublishedRules(CONTENT_DIR);
+console.log(`parcel rules version=${parcelRulesPublished.version.slice(0, 12)}`);
 const parcelGeometry = new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(line) });
 parcelGeometry.warm();
 // C-354: the server lays out each yard's own props from that geometry (dynamic_farm_yard.json: the client's recipe and
@@ -233,7 +236,7 @@ const app = await buildApp({
   // Starter zone (C-130): while on, players without a parcel may only claim inside it; PARCEL_STARTER_ZONE=0/1 overrides the file.
   // Debug coins (SEN-C-509, the internal test package's button): off unless DYNAMIC_FARM_DEBUG_COINS=1 on the internal test
   // server; production pins it to 0 (deploy/dynamicfarm/compose.yml), so the command is refused there with 403.
-  parcels: { store: parcelStore, rules: parcelRules, reselect: parcelReselectFromEnv(process.env), debugCoins: parcelDebugCoinsFromEnv(process.env),
+  parcels: { store: parcelStore, rules: parcelRules, published: parcelRulesPublished, reselect: parcelReselectFromEnv(process.env), debugCoins: parcelDebugCoinsFromEnv(process.env),
     guestWrites: parcelGuestWrites,
     starterZones, geometry: parcelGeometry, yardRecipe: parcelYardRecipe, wardrobe: parcelWardrobe },
   analytics,

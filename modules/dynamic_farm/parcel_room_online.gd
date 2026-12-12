@@ -41,11 +41,12 @@ static func connection(client: ApiClient) -> P0Online:
 ## `communities`, which the server reads too); "" for a dataset no community lists or no parcel id.
 const FARM_ROOM_PREFIX := "df-farm:"
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+## C-750: the rules in use (the server's when it sent them).
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 
 static func farm_room(dataset: String, parcel_id: String) -> String:
 	if dataset == "" or parcel_id == "": return ""
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	var communities = rules.get("communities", []) if rules is Dictionary else []
+	var communities = RulesSource.raw().get("communities", [])
 	for c in communities:
 		if c is Dictionary and c.get("datasets") is Array and (c.datasets as Array).has(dataset):
 			return FARM_ROOM_PREFIX + str(c.get("id", "")) + ":" + parcel_id
