@@ -47,7 +47,8 @@ var actions: Array = []
 ## The sauce rasters, one after the other per code (1 …): 0 … 1 per sample (one array: painting writes in place).
 var sauce := PackedFloat32Array()
 var cheese := PackedFloat32Array()
-## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"), id, x, y, r}.
+## The toppings and pinches on the dough now: {i (action index), k ("top"/"season"), id, x, y, r, u}; `u` is true once
+## cheese has been spread over it (SEN-C-753: under the cheese; put down or moved again it is on top).
 var pieces: Array = []
 ## Per sauce sample, the way of the last stroke over it (cos 2θ, sin 2θ); (1, 0) where none has been.
 var sauce_way := PackedVector2Array()
@@ -118,13 +119,13 @@ func place(id: String, x: float, y: float, rot := 0.0, kind := "top") -> int:
 	var a := {"k": kind, "id": id, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001)}
 	if kind == "top": a.r = snappedf(rot, 1.0)
 	actions.append(a)
-	pieces.append({"i": actions.size() - 1, "k": kind, "id": id, "x": a.x, "y": a.y, "r": float(a.get("r", 0.0))})
+	pieces.append({"i": actions.size() - 1, "k": kind, "id": id, "x": a.x, "y": a.y, "r": float(a.get("r", 0.0)), "u": false})
 	return actions.size() - 1
 
 func move(i: int, x: float, y: float) -> void:
 	actions.append({"k": "mv", "i": i, "x": snappedf(x, 0.001), "y": snappedf(y, 0.001)})
 	for piece: Dictionary in pieces:
-		if piece.i == i: piece.x = actions.back().x; piece.y = actions.back().y
+		if piece.i == i: piece.x = actions.back().x; piece.y = actions.back().y; piece.u = false
 
 func remove(i: int) -> void:
 	actions.append({"k": "off", "i": i})
@@ -196,12 +197,29 @@ func _stamp(a: Dictionary, x: float, y: float, way := Vector2.ZERO) -> void:
 			var v := 1.0 if d < radius * 0.6 else (radius - d) / (radius * 0.4)
 			if cheese_stroke:
 				cheese[i] = maxf(cheese[i], v)
+				if v >= 1.0: _cover(i)
 			else:
 				var code: int = a.c
 				for k in _sauces:
 					var at := k * RASTER * RASTER + i
 					sauce[at] = maxf(sauce[at], v) if k == code - 1 else minf(sauce[at], 1.0 - v)
 				if way != Vector2.ZERO and v >= WAY_AT: sauce_way[i] = way
+
+## Cheese spread fully over sample `i` covers the pieces lying on it (SEN-C-753: under the cheese).
+func _cover(i: int) -> void:
+	for piece: Dictionary in pieces:
+		if not piece.u and sample_at(float(piece.x), float(piece.y)) == i: piece.u = true
+
+## The raster sample a point of the dough is in.
+static func sample_at(x: float, y: float) -> int:
+	var step := 2.0 / RASTER
+	return clampi(int((1.0 - y) / step), 0, RASTER - 1) * RASTER + clampi(int((x + 1.0) / step), 0, RASTER - 1)
+
+## Whether the piece of action `i` is under the cheese.
+func under_cheese(i: int) -> bool:
+	for piece: Dictionary in pieces:
+		if int(piece.i) == i: return piece.u == true
+	return false
 
 ## The sauce grid SEN-C-437 takes: per cell the code covering at least half of it, else 0.
 func sauce_grid() -> Array:
@@ -258,9 +276,10 @@ func _cell_fractions(r: PackedFloat32Array) -> PackedFloat32Array:
 	for c in CELLS: hit[c] = hit[c] / all[c] if all[c] > 0.0 else 0.0
 	return hit
 
-## The toppings and pinches as SEN-C-437 takes them: [[id, x, y], …].
+## The toppings and pinches as SEN-C-437 takes them: [[id, x, y, under], …] (SEN-C-753: under is 1 for a piece the cheese
+## covers when handed over, judged against its placement).
 func points(kind: String) -> Array:
-	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y])
+	return pieces.filter(func(p): return p.k == kind).map(func(p): return [p.id, p.x, p.y, 1 if p.u else 0])
 
 func to_dict() -> Dictionary:
 	return {"actions": actions.duplicate(true), "dough": dough, "rolled": snappedf(rolled, 0.001)}

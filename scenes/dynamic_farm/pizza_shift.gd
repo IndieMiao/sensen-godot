@@ -983,8 +983,12 @@ func _show_counter_empty() -> void:
 	ticket.visible = true
 	_set_step_dot()
 	steps_view.current = -1
-	set_tools([{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
-		"recommended": true}])
+	var counter_tools: Array = [{"id": "open", "art": Art.art("bell"), "text": LINES.open, "energy": int(rules.get("open_energy", 0)),
+		"recommended": true}]
+	# SEN-C-753: the recipe book on the counter (SEN-C-745: its entry is the counter's book and the shift's summary).
+	if not rules.get("recipes", {}).is_empty():
+		counter_tools.append({"id": "book", "art": Art.art("order_stamp"), "text": Cards.LINES.book})
+	set_tools(counter_tools)
 
 ## The counter with the bench's things put away: the customer's words, the step's extras, the last box, the trays, the
 ## gauges, the keys. The customer is left as they are.
@@ -1173,11 +1177,15 @@ func _show_order() -> void:
 	bubble.visible = false
 	set_tools([])
 	var asked := _asked()
+	var kind := Shop.kind_of(order)
 	var keys: Array = [{"id": "okay", "text": Cards.LINES.okay}]
-	if not asked: keys.append({"id": "what", "text": Cards.LINES.what, "kind": UiCommandButton.Kind.SECONDARY})
+	# SEN-C-753: on a guess the key asks for a clue (one more word, SEN-C-745 call 9).
+	if not asked: keys.append({"id": "what", "text": Cards.LINES.clue if kind == "guess" else Cards.LINES.what,
+		"kind": UiCommandButton.Kind.SECONDARY})
 	keys.append({"id": "let_go", "text": Cards.LINES.let_go, "link": true})
 	_first_line()
-	_open_talk(Talk.repeat_lines(rules, order) if asked else Talk.order_lines(rules, order), keys)
+	var again := Talk.repeat_lines(rules, order) if kind == "plain" else Talk.clue_more_lines(rules, order)
+	_open_talk(again if asked else Talk.order_lines(rules, order), keys)
 	if talk.is_last(): _start_talk()
 	else: talk.finished.connect(_start_talk)
 
@@ -1226,7 +1234,8 @@ func _talk_key(id: String) -> void:
 ## its bonus is gone, C-434 §2.3); unheard, nothing changes.
 func ask_again() -> void:
 	if step != "order" or busy or order.is_empty() or _asked(): return
-	if order.get("vague") == true:
+	# A vague order, a guess and a variant tell the server (their bonus goes, SEN-C-753 call 9).
+	if order.get("vague") == true or Shop.kind_of(order) in ["guess", "variant"]:
 		busy = true
 		var id := int(order.id)
 		var r := {}
@@ -1329,8 +1338,8 @@ func _build_trays() -> void:
 	for c in _trays.get_children():
 		_trays.remove_child(c)
 		c.queue_free()
-	var served := int(Shop.state_of(farm).get("served", 0))
-	_tray_list = Shop.bench(rules, order, Shop.raw_rules(), served)
+	# SEN-C-753: the trays are what the pizza level has opened (the shift's level: a level up joins the next shift).
+	_tray_list = Shop.bench(rules, order, Shop.raw_rules(), Shop.level_of(farm))
 	for t: Dictionary in _tray_list:
 		var tray := Parts.Tray.new(t.kind, t.id)
 		var picked := t
@@ -1364,7 +1373,27 @@ func _refresh_top() -> void:
 	for tray: Parts.Tray in _trays.get_children():
 		tray.picked_now = tray.kind == tool.get("kind") and tray.id == tool.get("id")
 	bowl.full = work.dough == Shop.Work.BALL
+	_dough.set_hint(hint_for(tool))
 	set_tools([{"id": "bake", "art": Art.art("peel_button"), "text": LINES.bake, "disabled": not work.is_flat() or work.is_empty()}])
+
+## SEN-C-753 (SEN-C-745 call 19): the dashed hint for the ingredient in hand while it has been on fewer than three served
+## pizzas: where it goes and a circle for each piece a half (this order's amount when it asks for it, else the usual one);
+## {} for none. Only what is in hand; nothing says whether the order wants it.
+func hint_for(t: Dictionary) -> Dictionary:
+	var id := str(t.get("id", ""))
+	if id == "" or not Shop.hints(rules, farm, id): return {}
+	var kind := str(t.get("kind", ""))
+	if kind in ["sauce", "cheese"]: return {"id": id, "where": "cover"}
+	var pl := Shop.placement(rules, id)
+	var amount := "normal"
+	if kind == "season": amount = str(rules.get("season_amount", "few"))
+	for h in Shop.HALVES:
+		var w := Shop.want(order, h)
+		if w.toppings.has(id): amount = str(w.toppings[id])
+	var range_: Array = rules.get("amounts", {}).get(amount, [4, 6])
+	var n := ceili((float(range_[0]) + float(range_[1])) * 0.5)
+	if str(pl.get("where", "even")) == "even": n = maxi(n, 3)
+	return {"id": id, "where": str(pl.get("where", "even")), "n": n}
 
 ## The change of mind (the server's `twist`, C-434 §2.3: after the sauce) is due: not said yet, and the sauce is on (or the
 ## order wants none); at the Bake peel always (V-1735: it counts whether or not the sauce went on).
@@ -1688,6 +1717,8 @@ func _stroke_fx(at: Vector2) -> void:
 func _tool_pressed(id: String) -> void:
 	match id:
 		"open": open_shop()
+		"book":
+			if step == "counter": open_book()
 		"take": _take_order()
 		"tool": pass
 		"bake":
@@ -1709,10 +1740,12 @@ func _to_oven() -> void:
 		_toast_line(LINES.empty)
 		return
 	topped = now_rel()
+	_dough.set_hint({})
 	_show_bake()
 
 ## The pizza on the peel at the oven's mouth, waiting to be pushed in (or, with its bake done, on to the next step).
 func _show_bake() -> void:
+	if _dough != null: _dough.set_hint({})
 	if baked():
 		_after_bake()
 		return
@@ -2509,7 +2542,7 @@ func show_result_card() -> void:
 	_coins.visible = true
 	_layout()
 	if int(last.get("energy", 0)) > 0: energy_float(int(last.energy))
-	var card := Cards.ResultCard.new(size.x - 24.0, last, dish)
+	var card := Cards.ResultCard.new(size.x - 24.0, last, dish, rules)
 	card.set_meta("on_back", open_pause)
 	_open_sheet(card, true)
 	var roll := create_tween()
@@ -2531,11 +2564,24 @@ func show_summary(sum: Dictionary) -> void:
 	forget_shift()
 	step = "summary"
 	set_tools([])
-	var card := Cards.ShiftCard.new(size.x - 24.0, sum)
+	var card := Cards.ShiftCard.new(size.x - 24.0, sum, rules, Shop.raw_rules())
 	var done := func():
 		close_modal()
 		_show_counter_empty()
 	card.ok_pressed.connect(done)
+	card.book_pressed.connect(func(): open_book(func(): show_summary(sum)))
+	card.set_meta("on_back", done)
+	_open_sheet(card, true)
+
+## The recipe book (SEN-C-753): from the counter's Recipes key or the shift's summary; outside a shift, so the placement
+## shows (SEN-C-745 call 20). Close goes back where it came from (`back_to`).
+func open_book(back_to := Callable()) -> void:
+	if not step in ["counter", "summary"]: return
+	var card := Cards.RecipeBook.new(size.x - 24.0, rules, Shop.raw_rules(), farm, true)
+	var done := func():
+		close_modal()
+		if back_to.is_valid(): back_to.call()
+	card.closed.connect(done)
 	card.set_meta("on_back", done)
 	_open_sheet(card, true)
 
