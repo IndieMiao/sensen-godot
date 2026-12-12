@@ -295,7 +295,9 @@ sub=$1; shift
 case "$sub" in
   up) ;;
   run) [ -z "\${FAIL_RUN:-}" ] || exit 1 ;;
-  exec) [ "$1" = -T ] && shift; shift
+  exec) [ "$1" = -T ] && shift
+    while [ "$1" = -e ]; do echo "env $2" >> "$(dirname "$0")/calls.log"; shift 2; done
+    shift
     case "$1" in
       pg_isready) ;;
       pg_dump) printf 'PGDMP-stub' ;;
@@ -303,6 +305,15 @@ case "$sub" in
       psql) case "$*" in *parcel_claims_md5*) printf 'users 0\\nplayers 0\\n' ;; esac ;;
       ./node_modules/.bin/tsx) shift
         [ "$1" != tools/dynamicfarm_smoke.ts ] || exit 0
+        if [ "$1" = tools/farm_wipe.ts ]; then shift
+          case "$1" in
+            plan|runs) echo "farm wipe $1" ;;
+            backup) [ -z "\${FAIL_WIPE_BACKUP:-}" ] || exit 1; printf 'WIPE-BACKUP\nparcel_claims\t[]\n' ;;
+            verify|wipe|restore) cat > "$(dirname "$0")/stdin.wipe-$1" ;;
+            *) exit 2 ;;
+          esac
+          exit 0
+        fi
         [ "$1" = tools/guest_purge.ts ] || exit 2; shift
         case "$1" in
           plan) echo 'plan players=2' ;;
@@ -575,6 +586,60 @@ cp "$1" "$out"
     expect(failed.run.stderr).toContain('什么都没删');
     expect(failed.calls).not.toMatch(/guest_purge\.ts purge/);
     expect(readdirSync(path.join(failed.deploy, 'backups')).filter(f => f.includes('guests'))).toEqual([]);
+  });
+
+  // C-751：清档前先整库备份，再在主机上落盘、核对、加密地块存档备份，把同一份交给工具清；开关从 .env 交给工具；过期的清档备份按文件名里的天数删。
+  it.skipIf(realTools)('farm-wipe run backs up the database and the farms, verifies and encrypts, then wipes with that backup', () => {
+    const plain = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
+    const release = [`GIT_SHA=${'c'.repeat(40)}`, `APP_IMAGE=dynamicfarm-server:${'c'.repeat(40)}`, `APP_IMAGE_ID=sha256:${'d'.repeat(64)}`];
+    const withInspect = (root: string) => plain(root).replace('docker image inspect --format \'{{.Id}}\' "$(envget APP_IMAGE)"', `echo sha256:${'d'.repeat(64)}`);
+    for (const args of [['farm-wipe', 'run', '--operator', 'zl'], ['farm-wipe', 'run', '--confirm-wipe']]) {
+      const refused = stage(withInspect, args, release);
+      expect(refused.run.status).not.toBe(0);
+      expect(refused.run.stderr).toMatch(/--confirm-wipe|--operator/);
+      expect(refused.calls).toBe('');
+      rmSync(tmp!, { recursive: true, force: true });
+    }
+    const plan = stage(withInspect, ['farm-wipe', 'plan'], [...release, 'PARCEL_WIPE_WARDROBE=coins']);
+    expect(plan.run.status, plan.run.stderr).toBe(0);
+    expect(plan.calls).toMatch(/^docker compose .* exec -T -e PARCEL_WIPE_WARDROBE=coins app \.\/node_modules\/\.bin\/tsx tools\/farm_wipe\.ts plan$/m);
+    rmSync(tmp!, { recursive: true, force: true });
+    const done = stage(withInspect, ['farm-wipe', 'run', '--operator', 'zl', '--confirm-wipe'], [...release, 'PARCEL_WIPE_BACKUP_DAYS=7']);
+    expect(done.run.status, done.run.stderr).toBe(0);
+    const steps = done.calls.split('\n').filter(Boolean);
+    const at = (re: RegExp) => steps.findIndex(s => re.test(s));
+    expect(at(/pg_dump/)).toBeGreaterThanOrEqual(0);
+    expect(at(/pg_dump/)).toBeLessThan(at(/farm_wipe\.ts backup --out -/));
+    expect(at(/farm_wipe\.ts backup/)).toBeLessThan(at(/farm_wipe\.ts verify --backup -/));
+    expect(at(/farm_wipe\.ts verify/)).toBeLessThan(at(/^age -r age1stub -o \S+dynamicfarm-farm-wipe-\d{8}T\d{6}Z-keep7d\.txt\.age/));
+    expect(at(/dynamicfarm-farm-wipe-\S+\.txt\.age/)).toBeLessThan(at(/farm_wipe\.ts wipe --backup - --confirm-database sensen_dynamicfarm --operator zl$/));
+    expect(steps).toContain('env PARCEL_WIPE_BACKUP_DAYS=7');
+    expect(readFileSync(path.join(done.bin, 'stdin.wipe-wipe'), 'utf8')).toBe('WIPE-BACKUP\nparcel_claims\t[]\n');
+    const kept = readdirSync(path.join(done.deploy, 'backups'));
+    expect(kept.filter(f => /^dynamicfarm-farm-wipe-\d{8}T\d{6}Z-keep7d\.txt\.age$/.test(f))).toHaveLength(1);
+    expect(kept.filter(f => f.includes('.part'))).toEqual([]);
+    expect(kept.some(f => /pre-farm-wipe\.dump\.age$/.test(f))).toBe(true);
+    // prune: a wipe backup past its days goes; one still within them, and any other file, stays.
+    const dir = path.join(done.deploy, 'backups');
+    writeFileSync(path.join(dir, 'dynamicfarm-farm-wipe-20200101T000000Z-keep30d.txt.age'), 'old');
+    writeFileSync(path.join(dir, 'dynamicfarm-farm-wipe-20991231T000000Z-keep30d.txt.age'), 'future');
+    writeFileSync(path.join(dir, 'dynamicfarm-guests-20200101T000000Z.txt.age'), 'guests');
+    const pruned = spawnSync('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', path.join(done.deploy, 'ops.sh'), 'farm-wipe', 'prune'], { encoding: 'utf8' });
+    expect(pruned.status, pruned.stderr).toBe(0);
+    const left = readdirSync(dir);
+    expect(left).not.toContain('dynamicfarm-farm-wipe-20200101T000000Z-keep30d.txt.age');
+    expect(left).toEqual(expect.arrayContaining(['dynamicfarm-farm-wipe-20991231T000000Z-keep30d.txt.age', 'dynamicfarm-guests-20200101T000000Z.txt.age']));
+    rmSync(tmp!, { recursive: true, force: true });
+    const failed = stage(withInspect, ['farm-wipe', 'run', '--operator', 'zl', '--confirm-wipe'], release, ['FAIL_WIPE_BACKUP=1']);
+    expect(failed.run.status).not.toBe(0);
+    expect(failed.run.stderr).toContain('什么都没清');
+    expect(failed.calls).not.toMatch(/farm_wipe\.ts wipe/);
+    rmSync(tmp!, { recursive: true, force: true });
+    // PARCEL_WIPE_BACKUP=0: no backups at all, the tool is told --no-backup.
+    const off = stage(withInspect, ['farm-wipe', 'run', '--operator', 'zl', '--confirm-wipe'], [...release, 'PARCEL_WIPE_BACKUP=0']);
+    expect(off.run.status, off.run.stderr).toBe(0);
+    expect(off.calls).not.toMatch(/pg_dump|farm_wipe\.ts backup|^age /m);
+    expect(off.calls).toMatch(/exec -T -e PARCEL_WIPE_BACKUP=0 app \.\/node_modules\/\.bin\/tsx tools\/farm_wipe\.ts wipe --no-backup --confirm-database sensen_dynamicfarm --operator zl$/m);
   });
 
   // C-259：smoke 在 app 容器里跑冒烟工具，工具按容器的 GOOGLE_CLIENT_IDS 判断 Google 登录；命令行不加新参数，回滚到旧镜像也能跑；--invite 和入口地址照旧。

@@ -4,6 +4,7 @@ extends RefCounted
 const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const Geo := preload("res://modules/dynamic_farm/map/geo_math.gd")
 const Miniatures := preload("res://modules/dynamic_farm/map/parcel_miniatures.gd")
+const ParcelGeneration := preload("res://modules/dynamic_farm/parcel_generation.gd")
 const MAX_IDS := 200
 const MAX_BBOX_SPAN := 0.25
 var client: ApiClient
@@ -16,6 +17,8 @@ func mine() -> Dictionary:
 	var r := await _call("GET", "/parcels/mine")
 	if not r.ok: return r
 	var parcel = r.json.get("parcel")
+	# C-751: the map hands this save to the spaces; a wiped one (a new generation) clears the parcel's guide marks first.
+	if parcel is Dictionary and parcel.get("parcel_id") is String: ParcelGeneration.seen(parcel.get("farm"), parcel.parcel_id)
 	return {"ok": true, "status": r.status, "code": "", "parcel": parcel if parcel is Dictionary else {}}
 
 ## ids → {parcel_id: {owner: "mine"|"other"|"none", nickname}}; ids outside the contract are dropped.

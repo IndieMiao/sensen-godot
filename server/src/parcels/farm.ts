@@ -106,6 +106,9 @@
  * 装扮部件（SEN-C-507，规则 SEN-C-497#4，见 wardrobe.ts）：buy 的 item 是 wardrobe.prices 里的部件时按部件买（一次一件，
  * 记进 parts_bought，不进背包）；save_outfit 存穿搭（outfit），每件都要已拥有（内置的默认拥有）。都不花体力。
  * parts_bought、outfit 是在 v1 上追加的可选字段：没买过、没存过的存档没有；换数据集不动。
+ *
+ * 老存档清档（C-751，R49，见 ops/farm_wipe.ts）：认领行留着，存档换成新档，只带回衣柜（parts_bought、outfit），另记换代号 generation
+ * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
  */
 import { energyCost, nextTickIn, settleEnergy, spendEnergy, type EnergyState } from './energy.js';
 import { boardOf, emptyBoard, requestCommand, settleBoard, type BoardState } from './requests.js';
@@ -235,6 +238,11 @@ export interface ParcelFarmState {
    * 取第一份带上（买过的动物不丢）。没有这样拆过的存档没有这一项。
    */
   stored_animals?: Record<string, string[][]>;
+  /**
+   * C-751（R49）：换代号。老存档清档（ops/farm_wipe.ts）换成的新档带它，从 1 起，每清一次加一；从没清过的存档没有这一项（按 0 算）。
+   * 客户端发现这块地的换代号和设备上记的不同，就清掉设备上这块地的引导标记（parcel_generation.gd）。命令、进入、换数据集都不动它。
+   */
+  generation?: number;
 }
 
 export type FarmCommand =
@@ -334,6 +342,10 @@ export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
   | { ok: false; index: number; code: string; detail?: Record<string, unknown> };
 
+/** C-751：存档的换代号；从没清过档（没有这一项、不成形）为 0。 */
+export const generationOf = (state: { generation?: unknown }): number =>
+  Number.isInteger(state.generation) && (state.generation as number) >= 1 && (state.generation as number) <= MAX_ID ? state.generation as number : 0;
+
 /** 认领时的空农场：背包为空，赠品等首次进入时再发（认领和进入不是同一个动作）。 */
 export function emptyFarm(): ParcelFarmState {
   return { v: FARM_STATE_VERSION, buildings: [], house: null, cleared: [], tilled: [], crops: {}, bag: {}, welcomed_at: null,
@@ -387,6 +399,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     if (outfit) s.outfit = outfit;
     else delete s.outfit;
   }
+  // C-751：有就要是正整数，不成形的丢掉（按 0 读）；没有就不补。
+  if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
   if (s.stored_animals !== undefined) {
     const raw: unknown = s.stored_animals;

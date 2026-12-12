@@ -185,6 +185,36 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 
 工具也可以直接用（`tools/guest_purge.ts plan | backup --out <新文件|-> | verify | purge | restore`，只连 `DATABASE_URL`），`purge` 和 `restore` 要写 `--confirm-database <库名>`。正式服上实际删除随正式服部署（H-71）另行确认，由主机操作员执行。
 
+## 老存档清档（C-751）
+
+动态农场方案最终版第 15 节 R49（所有者 SEN-Q-1164 第 1 点、SEN-Q-1201 选 A）：新规则上线的那一版一次清完，农场从头来，家和衣柜留着，不分批、不做新旧并存。本节只是工具；在正式服哪一版、哪天执行由所有者另行确认，由主机操作员执行，并提前在游戏里公告。
+
+- 清掉：每块已认领地块（`parcel_claims`）和闲置回收归档的存档（`parcel_reclaims`）的农场存档整份换成新档——农场等级、金币、背包、建筑、作物、动物、掉落、厨房和厨房升级、委托、钓鱼、披萨店进度和存档里任何别的字段（以后加的仓库、加工队列、技能经验也一样）。下次进入自家地块时首次赠品和一次性补发照新玩家重新发。
+- 留下：认领行本身（哪块地归谁、数据集、中心点、认领时间），所以地块归属和城市 3D 楼的认领同步（SEN-C-725）不变；衣柜（买过的装扮部件 `parts_bought`、保存的穿搭 `outfit`）从旧档挑出来放回新档。别的表一张不碰：账号和登录、名字、好友、聊天、屏蔽、举报、禁言、语音封禁、年龄回答、串门设置。
+- 新档带换代号 `generation`（第一次清是 1，之后每清一次加一）。客户端读到的换代号和设备上记的不同，就清掉设备上这块地的引导标记（`modules/dynamic_farm/parcel_generation.gd`）。
+
+运维开关写在 `.env`（不写按默认）：
+
+| 开关 | 取值 | 默认 |
+|---|---|---|
+| `PARCEL_WIPE_BACKUP` | `1` 清档前整库备份并单独备份地块存档；`0` 不备份直接清 | `1` |
+| `PARCEL_WIPE_BACKUP_DAYS` | 清档备份留几天，1–3650 | `30` |
+| `PARCEL_WIPE_WARDROBE` | `keep` 衣柜留着；`coins` 买过的部件按 `wardrobe.prices` 现价折成新档金币（已下架的按 0），用到买来部件的穿搭一起去掉 | `keep` |
+
+| 步骤 | 命令（在主机部署目录） |
+|---|---|
+| 演练（只统计、不写库） | `./ops.sh farm-wipe plan`：受影响的账号数（有账号的、游客）、各类数据条数、存档里的字段、衣柜件数、会用的换代号 |
+| 清档 | `./ops.sh farm-wipe run --operator <执行人> --confirm-wipe` |
+| 恢复到清档前 | `AGE_IDENTITY=<私钥文件> ./ops.sh farm-wipe restore <backups/dynamicfarm-farm-wipe-….txt.age> --operator <执行人> --confirm-restore` |
+| 删过期的清档备份 | `./ops.sh farm-wipe prune`（每次清档后也自动跑一次） |
+| 运行记录 | `./ops.sh farm-wipe runs`：每次清档、恢复的执行人、时间、开关、各类条数和备份指纹（表 `parcel_farm_wipes`） |
+
+`run` 的顺序（`PARCEL_WIPE_BACKUP=1` 时），任何一步失败都停下，什么都不清：整库备份（标签 `pre-farm-wipe`）→ 地块存档备份到主机明文临时文件、`verify` 核对 → 用 `AGE_RECIPIENT` 加密成 `backups/dynamicfarm-farm-wipe-<时间>-keep<天>d.txt.age` → 把同一份备份交给工具：工具锁住两张表，重新取一遍，必须和备份逐字节相同才清（备份之后有人存档就不清，请在维护窗口里做）；清完核对每行都是新档、认领一行没少没换主人，写运行记录，不对就整体回滚 → 删掉明文，按文件名里的天数删过期的清档备份。
+
+恢复：认领还在、还是同一个玩家的，存档恢复成清档前（版本号只增不减，拿着清档后版本的客户端会重新读档）；认领已不在、玩家还在、这块地也没人占的，整行插回；账号已删的不插回；这块地已归别人或他已有别的地块的算冲突，默认整体不恢复，确认后加 `--skip-conflicts` 跳过它们。清档后才认领的地块不动。
+
+工具也可以直接用（`tools/farm_wipe.ts plan | backup --out <新文件|-> | verify | wipe | restore | runs`，只连 `DATABASE_URL`，开关同上，也可用同名选项），`wipe` 和 `restore` 要写 `--confirm-database <库名>` 和 `--operator <执行人>`。
+
 ## 房间里的举报（C-330）
 
 玩家在码头、驿站房间里举报别人时，服务端存一行到 `parcel_reports`：举报人、被举报人、理由（`offensive_name` / `harassment` / `cheating` / `other`，C-521 加 `offensive_message`；不收自由文字，这两种附服务端记下的原文，见“聊天禁言”）、房间编号和层号、举报时对方的昵称、时间。同一人对同一对象 24 小时只记一次，每人 24 小时最多 20 次。不发邮件，由人定期导出来看；处理先只有“重置昵称”和“停用账号”两种，由所有者执行（C-299#9 第 2 题）。

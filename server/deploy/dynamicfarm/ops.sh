@@ -13,6 +13,10 @@
 #   ops.sh guests plan                        预演：列出会删的游客号和它们的地块、进度的条数，不改数据（C-146）
 #   ops.sh guests purge --confirm-delete      删除游客号：先整库备份，再单独备份游客数据并核对条数，和库里逐字节相同才删
 #   ops.sh guests restore <游客备份.age> --confirm-restore  把删掉的游客号原样插回（AGE_IDENTITY 解密）
+#   ops.sh farm-wipe plan                     演练：老存档清档受影响的账号、各类数据条数和衣柜件数，不写库（C-751，R49）
+#   ops.sh farm-wipe run --operator <执行人> --confirm-wipe  清档：先整库备份，再备份地块存档并核对、加密，和库里逐字节相同才清
+#   ops.sh farm-wipe restore <清档备份.age> --operator <执行人> --confirm-restore [--skip-conflicts]  恢复到清档前
+#   ops.sh farm-wipe prune | runs             删掉过了保留天数的清档备份 | 列出清档、恢复的运行记录
 #   ops.sh reports <export|count> [--days N|--since YYYY-MM-DD]  导出房间里的举报（C-330，只读）；export 的输出必须重定向到受控存储
 #   ops.sh chat mute <玩家或账号编号> <小时数> <原因…> --by <缩写>  聊天禁言，马上生效（C-521）；chat unmute <编号> 解除
 #   ops.sh chat list [--all]                  还在禁言中的人；输出含账号编号和昵称，必须重定向到受控存储
@@ -37,9 +41,9 @@ IMAGE_REPO=dynamicfarm-server
 
 die() { echo "✗ $*" >&2; exit 1; }
 # 退出时（含失败）删掉解密出的明文和写了一半的备份，释放锁。
-RESTORE_PLAIN=""; BACKUP_PART=""; GUEST_PLAIN=""; LOCKED=""
+RESTORE_PLAIN=""; BACKUP_PART=""; GUEST_PLAIN=""; WIPE_PLAIN=""; LOCKED=""
 on_exit() {
-  rm -f "${RESTORE_PLAIN}" "${BACKUP_PART}" "${BACKUP_PART:+$BACKUP_PART.age}" "${GUEST_PLAIN}"
+  rm -f "${RESTORE_PLAIN}" "${BACKUP_PART}" "${BACKUP_PART:+$BACKUP_PART.age}" "${GUEST_PLAIN}" "${WIPE_PLAIN}"
   [ -z "$LOCKED" ] || rmdir "$DIR/.ops.lock" 2>/dev/null || true
 }
 trap on_exit EXIT
@@ -373,6 +377,81 @@ do_guests() {
   esac
 }
 
+# 老存档清档（C-751，R49；规则见 src/ops/farm_wipe.ts）。工具 tools/farm_wipe.ts 在 app 容器里只连本库。运维开关从 .env 读、原样交给工具：
+# PARCEL_WIPE_BACKUP（1 备份 / 0 不备份）、PARCEL_WIPE_BACKUP_DAYS（备份留几天）、PARCEL_WIPE_WARDROBE（keep 衣柜留着 / coins 折成金币），
+# 不写按默认（备份、留 30 天、衣柜留着）。备份同 guests：先整库备份（标签 pre-farm-wipe），地块存档备份落盘、核对、用 AGE_RECIPIENT 加密后，
+# 把同一份交给工具：工具锁表后重新取一遍，和备份逐字节相同才清。清档备份的文件名带保留天数，到期由 farm-wipe prune 删（每次清档后也跑一次）；
+# 整库备份照 ops.sh backup 的规矩留着。PARCEL_WIPE_BACKUP=0 时两份备份都不做，直接清（运行记录里记着没备份）。
+wipe_tool() {
+  local k v envs=()
+  for k in PARCEL_WIPE_BACKUP PARCEL_WIPE_BACKUP_DAYS PARCEL_WIPE_WARDROBE; do v=$(envget "$k"); [ -z "$v" ] || envs+=(-e "$k=$v"); done
+  dc exec -T ${envs[@]+"${envs[@]}"} app ./node_modules/.bin/tsx tools/farm_wipe.ts "$@"
+}
+wipe_days() {
+  local d; d=$(envget PARCEL_WIPE_BACKUP_DAYS); d=${d:-30}
+  [[ $d =~ ^[1-9][0-9]{0,3}$ ]] && [ "$d" -le 3650 ] || die "PARCEL_WIPE_BACKUP_DAYS 是 1–3650 的整数天，现在是 $d"
+  printf '%s' "$d"
+}
+# 过了保留天数的清档备份（文件名 dynamicfarm-farm-wipe-<UTC 时间>-keep<天>d.txt.age）删掉；别的文件不碰。
+prune_wipe_backups() {
+  local dir f name ts days at now; dir=$(backup_dir); now=$(date -u +%s)
+  for f in "$dir"/dynamicfarm-farm-wipe-*-keep*d.txt.age; do
+    [ -f "$f" ] || continue
+    name=$(basename "$f")
+    [[ $name =~ ^dynamicfarm-farm-wipe-([0-9]{8})T([0-9]{2})([0-9]{2})([0-9]{2})Z-keep([0-9]{1,4})d\.txt\.age$ ]] || continue
+    ts="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}:${BASH_REMATCH[3]}:${BASH_REMATCH[4]}"; days=${BASH_REMATCH[5]}
+    at=$(date -u -d "$ts" +%s) || continue
+    if [ $((at + days * 86400)) -lt "$now" ]; then rm -f "$f"; say "清档备份过了 $days 天，已删：$name"; fi
+  done
+}
+do_farm_wipe() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  local operator="" confirm="" skip="" file=""
+  case "$sub" in
+    plan) check_env; check_release_env; wipe_tool plan ;;
+    runs) check_env; check_release_env; wipe_tool runs ;;
+    prune) lock; check_env; prune_wipe_backups ;;
+    run)
+      while [ $# -gt 0 ]; do case "$1" in --operator) operator="${2:-}"; shift 2 || shift ;; --confirm-wipe) confirm=1; shift ;; *) die "用法：ops.sh farm-wipe run --operator <执行人> --confirm-wipe" ;; esac; done
+      [ -n "$operator" ] || die "要写 --operator <执行人>（记进运行记录）"
+      [ -n "$confirm" ] || die "清档会把所有农场换成新档（只能用备份恢复）；先跑 ops.sh farm-wipe plan 看条数，确认后加 --confirm-wipe"
+      lock; check_env; check_release_env; wait_pg
+      if [ "$(envget PARCEL_WIPE_BACKUP)" = 0 ]; then
+        say "PARCEL_WIPE_BACKUP=0：不备份，直接清档"
+        wipe_tool wipe --no-backup --confirm-database "$DB" --operator "$operator" >&2 || die "清档没有完成，已整体回滚"
+        return
+      fi
+      local days; days=$(wipe_days)
+      say "先整库备份（标签 pre-farm-wipe）"
+      NO_PRUNE=1 do_backup pre-farm-wipe >/dev/null
+      local dir; dir=$(backup_dir); mkdir -p "$dir"; chmod 700 "$dir"
+      local base; base="$dir/dynamicfarm-farm-wipe-$(date -u +%Y%m%dT%H%M%SZ)-keep${days}d"
+      WIPE_PLAIN="$base.txt.part"
+      wipe_tool backup --out - > "$WIPE_PLAIN" || die "地块存档备份失败，什么都没清"
+      [ -s "$WIPE_PLAIN" ] || die "地块存档备份是空文件，什么都没清"
+      wipe_tool verify --backup - < "$WIPE_PLAIN" >&2 || die "地块存档备份核对失败，什么都没清"
+      age -r "$(envget AGE_RECIPIENT)" -o "$base.txt.age" "$WIPE_PLAIN" || die "age 加密失败，什么都没清"
+      chmod 600 "$base.txt.age"
+      wipe_tool wipe --backup - --confirm-database "$DB" --operator "$operator" < "$WIPE_PLAIN" >&2 || die "清档没有完成，已整体回滚（地块存档备份留在 $base.txt.age）"
+      prune_wipe_backups
+      say "已清档；地块存档备份 $base.txt.age（留 $days 天），整库备份见上一行 pre-farm-wipe"
+      printf '%s\n' "$base.txt.age" ;;
+    restore)
+      file="${1:-}"; [ $# -gt 0 ] && shift
+      [ -n "$file" ] && [ -f "$file" ] && [[ "$file" == *.txt.age ]] || die "用法：ops.sh farm-wipe restore <ops.sh farm-wipe run 产出的 .txt.age> --operator <执行人> --confirm-restore [--skip-conflicts]"
+      while [ $# -gt 0 ]; do case "$1" in --operator) operator="${2:-}"; shift 2 || shift ;; --confirm-restore) confirm=1; shift ;; --skip-conflicts) skip=1; shift ;; *) die "不认识的参数 $1" ;; esac; done
+      [ -n "$operator" ] || die "要写 --operator <执行人>（记进运行记录）"
+      [ -n "$confirm" ] || die "恢复会把备份里的农场存档写回本库（清档后玩的进度没了）；确认后加 --confirm-restore"
+      [ -n "${AGE_IDENTITY:-}" ] && [ -f "$AGE_IDENTITY" ] || die "加密备份要用 AGE_IDENTITY=<私钥文件> 解密（私钥不放在服务器上，用完即删）"
+      lock; check_env; check_release_env; wait_pg
+      mkdir -p "$(backup_dir)"; chmod 700 "$(backup_dir)"
+      WIPE_PLAIN=$(mktemp "$(backup_dir)/farm-wipe-restore.XXXXXX")
+      age -d -i "$AGE_IDENTITY" -o "$WIPE_PLAIN" "$file" || die "解密失败"
+      wipe_tool restore --backup - --confirm-database "$DB" --operator "$operator" ${skip:+--skip-conflicts} < "$WIPE_PLAIN" >&2 || die "恢复没有完成，已整体回滚" ;;
+    *) die "用法：ops.sh farm-wipe <plan|run --operator <执行人> --confirm-wipe|restore <备份> --operator <执行人> --confirm-restore|prune|runs>" ;;
+  esac
+}
+
 # 房间里的举报（C-330）：只读导出，每行一条 JSON。含双方的账号编号和昵称，export 只能重定向到受控存储，不往终端打。
 do_reports() {
   local sub="${1:-}"
@@ -460,6 +539,7 @@ case "$cmd" in
   restore) lock; do_restore "$@"; start_app ;;
   invites) do_invites "$@" ;;
   guests) do_guests "$@" ;;
+  farm-wipe) do_farm_wipe "$@" ;;
   reports) do_reports "$@" ;;
   chat) do_chat "$@" ;;
   voice) do_voice "$@" ;;
@@ -467,5 +547,5 @@ case "$cmd" in
   city3d-claims) do_city3d_claims "$@" ;;
   voice-check) do_voice_check ;;
   status) do_status ;;
-  *) sed -n '2,24p' "$0" >&2; exit 2 ;;
+  *) sed -n '2,28p' "$0" >&2; exit 2 ;;
 esac
