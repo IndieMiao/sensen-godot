@@ -516,6 +516,28 @@ cp "$1" "$out"
     expect(voiceCheck.calls).toMatch(/ run --rm --no-deps -T app node --input-type=module -e /);
   }, 120_000);
 
+  // SEN-C-760：macOS 自带 bash 3.2 在 UTF-8 下把“$lack；”的全角分号首字节算进变量名，set -u 报 unbound variable；改成 ${lack} 后照常列出缺项。
+  it.skipIf(realTools)('lists every missing DF_VOICE item under a UTF-8 locale without an unbound variable', () => {
+    const r = stage(plainOps, 'check', [...MAIL, 'DF_VOICE=1', 'PARCEL_ONLINE=0', 'CHAT_TERMS_VERSION=1'], ['LANG=en_US.UTF-8', 'LC_ALL=en_US.UTF-8']);
+    expect(r.run.stderr).not.toContain('unbound variable');
+    expect(r.run.status).not.toBe(0);
+    for (const m of ['开语音（DF_VOICE=1）还缺：语音配置 DF_LIVEKIT_URL', '；PARCEL_FRIENDS=1（组队只在好友之间）', '；房间：PARCEL_ONLINE 不写或写 1',
+      '；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写', '；CHAT_TERMS_URL 要是 https:// 条款页面地址']) expect(r.run.stderr).toContain(m);
+    expect(r.calls).toBe('');
+  });
+
+  // 复现依据：只在 macOS 的 /bin/bash 3.2 上跑，未加花括号的写法确实出错，${…} 写法正常。
+  const bash32 = process.platform === 'darwin' && /version 3\.2\./.test(spawnSync('/bin/bash', ['--version'], { encoding: 'utf8' }).stdout ?? '');
+  it.runIf(bash32)('macOS /bin/bash 3.2 reads a full-width character after $name as part of the name, but not after ${name}', () => {
+    const env = { PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' };
+    const bare = spawnSync('/bin/bash', ['-c', 'set -u; lack=a; echo "$lack；b"'], { encoding: 'utf8', env });
+    expect(bare.status).not.toBe(0);
+    expect(bare.stderr).toContain('unbound variable');
+    const braced = spawnSync('/bin/bash', ['-c', 'set -u; lack=a; echo "${lack}；b"'], { encoding: 'utf8', env });
+    expect(braced.status, braced.stderr).toBe(0);
+    expect(braced.stdout).toBe('a；b\n');
+  });
+
   it.skipIf(realTools)('takes the five lines voice.sh keys writes for production as they are, and refuses the test ones', () => {
     const voiceDir = mkdtempSync(path.join(os.tmpdir(), 'df-voice-keys-'));
     try {
