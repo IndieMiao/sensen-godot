@@ -15,6 +15,7 @@ import { applyFarmCommands, emptyFarm, MAX_COINS, parseFarmCommands, welcome, ty
 import { bakeModel, bakeScore, bandIndex, cellArea, cutDeviation, distinctCuts, emptyPizza, FACE, generateOrder, GRID_CELLS, leftCell, mirrored, openOf, orderDifficulty,
   orderSig, ovenFor, patienceMs, pizzaName, pizzaOf, scorePizza, sliceScore, tierLines, toppingScore, type BakeRecord, type HalfKey, type HalfOrder,
   type Oven, type PizzaOrder, type PizzaRules, type PizzaState, type PizzaSubmission, type ShiftEntry } from '../../src/parcels/pizza.js';
+import type { Piece } from '../../src/parcels/pizza_skill.js';
 import { loadParcelRules, parseParcelRules, RULES_FILE, type ParcelRules } from '../../src/parcels/rules.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
@@ -30,6 +31,10 @@ const withPizza = (patch: Record<string, unknown>): ParcelRules =>
 /** 小费表全 0（定额测金币；SEN-Q-768 起小费按心情查表，不再随机）。 */
 const NO_TIP = { ...RAW.pizza.patience, tips: { happy: [0, 0, 0, 0], calm: [0, 0, 0, 0], impatient: [0, 0, 0, 0], angry: [0, 0, 0, 0] } };
 const NO_LUCK = withPizza({ patience: NO_TIP });
+/** SEN-C-753：摆法不计分（只测颗数的用）。 */
+/** SEN-C-753：只出明单（测明单的难度、评论家）。 */
+const PLAIN_ONLY = withPizza({ orders: { ...RAW.pizza.orders, kinds: { plain: 1, named: 0, mystery: 0 } } });
+const COUNT_ONLY = withPizza({ placement: { ...RAW.pizza.placement, weight: 0 } }).pizza!;
 
 /** 进过农场、2 级、体力满的农场（过了新手期）。 */
 const level2 = (level = 2): ParcelFarmState => ({ ...welcome(rules, emptyFarm(), T0 - 30 * DAY)!, level });
@@ -52,10 +57,12 @@ function order(patch: Partial<PizzaOrder> = {}): PizzaOrder {
 }
 /** 把订单直接放进存档（已服务 served 位，没有开着的一组：交完不来下一位）。 */
 const withOrder = (o: PizzaOrder, served = 20, s = level2()): ParcelFarmState =>
-  ({ ...s, pizza: { ...emptyPizza(), seq: o.id, order: o, served, sig: orderSig(o) } });
+  ({ ...s, pizza: { ...emptyPizza(), seq: o.id, order: o, served, sig: orderSig(o), ...ALL_OPEN } });
+/** SEN-C-753：披萨 10 级（这一批的料全开），收店不再升级。 */
+const ALL_OPEN = { level: 10, xp: 595 };
 /** 把订单放进开着的一组，它是第 results.length + 1 位。 */
 const inShift = (o: PizzaOrder, results: ShiftEntry[] = [], s = level2()): ParcelFarmState =>
-  ({ ...s, pizza: { ...emptyPizza(), seq: o.id, order: { ...o, no: results.length + 1 }, served: 20, sig: orderSig(o), shifts: 1,
+  ({ ...s, pizza: { ...emptyPizza(), seq: o.id, order: { ...o, no: results.length + 1 }, served: 20, sig: orderSig(o), shifts: 1, ...ALL_OPEN,
     shift: { id: 1, opened_at: T0, size: 5, results } } });
 
 /**
@@ -77,6 +84,17 @@ function idealBake(oven: Oven, inMs = 1000, dps = 150, r: PizzaRules = p): BakeR
 const NOVICE_OVEN: Oven = { side: 180, strength: 0.4, width: 0.15, ms: 10_000, flares: [] };
 
 /**
+ * SEN-C-753：照摆法放好的 n 块料（这一半里均匀、半径 0.42 / 0.62 交替，内圈外圈都算、同种不重叠；芝士下的料带 1）。
+ */
+function placed(id: string, half: HalfKey, n: number, r: PizzaRules = p): Piece[] {
+  const under = r.placement.by[id]?.layer === 'under' ? 1 : 0;
+  return Array.from({ length: n }, (_, k) => {
+    const deg = (half === 'L' ? 90 : 270) + ((k + 0.5) * 180) / n, rad = k % 2 ? 0.62 : 0.42;
+    const a = (deg * Math.PI) / 180;
+    return [id, Math.round(rad * Math.cos(a) * 1000) / 1000, Math.round(rad * Math.sin(a) * 1000) / 1000, under] as Piece;
+  });
+}
+/**
  * 照订单做得完全对的成品：酱、芝士涂满对的半边，配料每种放区间下限颗，调料放 season_amount 的下限颗，烤够次数
  * （改版后 bake_right 次，改版前的单按它的 bake）。
  */
@@ -85,15 +103,13 @@ function perfect(o: PizzaOrder, r: PizzaRules = p): PizzaSubmission {
   const halfOf = (i: number): HalfKey => (leftCell(i) ? 'L' : 'R');
   const sauce = Array.from({ length: GRID_CELLS }, (_, i) => { const s = o.halves[halfOf(i)].sauce; return s === null ? 0 : codes.indexOf(s) + 1; });
   const cheese = Array.from({ length: GRID_CELLS }, (_, i) => (o.halves[halfOf(i)].cheese ? 1 : 0));
-  const toppings: [string, number, number][] = [], season: [string, number, number][] = [];
+  const toppings: Piece[] = [], season: Piece[] = [];
   for (const half of ['L', 'R'] as HalfKey[]) {
-    const x = half === 'L' ? -0.5 : 0.5;
     const want = { ...o.halves[half].toppings, ...(o.twist?.half === half ? { [o.twist.topping]: o.twist.amount } : {}) };
-    let y = -0.8;
-    for (const [id, amount] of Object.entries(want))
-      for (let k = 0; k < r.amounts[amount][0]; k++, y += 0.05) toppings.push([id, x, y]);
-    const pinches = o.bake === undefined ? r.amounts[r.season_amount][0] : 1;
-    for (const s of o.halves[half].season) for (let k = 0; k < pinches; k++) season.push([s, x, 0.6 + 0.05 * k]);
+    for (const [id, amount] of Object.entries(want)) toppings.push(...placed(id, half, r.amounts[amount][0], r));
+    // 调料至少 3 撮，才能每块扇面都有（SEN-C-753 摆法）。
+    const pinches = o.bake === undefined ? Math.max(3, r.amounts[r.season_amount][0]) : 1;
+    for (const s of o.halves[half].season) season.push(...placed(s, half, pinches, r));
   }
   const cuts = Array.from({ length: o.slices / 2 }, (_, j) => (90 + (j * 180) / (o.slices / 2)) % 180);
   // 带炉况的单（SEN-C-483 起生成的）交一次转饼记录；之前的单交每次烤的时刻。
@@ -663,7 +679,16 @@ describe('pizza_serve: replay and cheating', () => {
     expect(reason({ ...right, sauce_share: [full.map(() => -0.1), bare] })).toBe('PIZZA_INPUT:bad_grid');
     expect(reason({ ...right, sauce_share: [full.map(() => 0.6), full.map(() => 0.6)] })).toBe('PIZZA_INPUT:bad_grid');
     // 老手段的黑橄榄，这位玩家（已服务 20 位，熟手段）还没开放。
-    expect(reason({ ...right, toppings: [...right.toppings, ['olive', 0.1, 0.1]] })).toBe('PIZZA_INPUT:bad_topping');
+    // SEN-C-753：料格只有披萨这一级开了的料（橄榄 9 级开），农场的东西和没开的料都不收。
+    const low = (pz: PizzaSubmission) => {
+      const s = withOrder(o);
+      const out = apply({ ...s, pizza: { ...s.pizza!, level: 8, xp: 410 } }, [serve(o, pz)], serveAt(o));
+      return out.ok ? 'ok' : `${out.code}:${(out.detail as { reason?: string } | undefined)?.reason ?? ''}`;
+    };
+    expect(low(right)).toBe('ok');
+    expect(low({ ...right, toppings: [...right.toppings, ['olive', 0.1, 0.1]] })).toBe('PIZZA_INPUT:bad_topping');
+    expect(reason({ ...right, toppings: [...right.toppings, ['olive', 0.1, 0.1]] })).toBe('ok');
+    expect(reason({ ...right, toppings: [...right.toppings, ['carrot', 0.1, 0.1]] })).toBe('PIZZA_INPUT:bad_topping');
     expect(reason({ ...right, season: [['salt', 0.1, 0.1]] })).toBe('PIZZA_INPUT:bad_topping');
     // 超过上限不静默截掉，整单拒收。
     expect(reason({ ...right, toppings: Array.from({ length: 61 }, () => ['pepperoni', 0.2, 0.2] as [string, number, number]) })).toBe('PIZZA_INPUT:too_many');
@@ -720,11 +745,11 @@ describe('scoring rules (plan §1.4, SEN-C-478)', () => {
       R: { sauce: 'tomato', cheese: true, toppings: {}, season: [] } } });
     const right = perfect(o);
     expect(scorePizza(p, o, right).parts.toppings).toBe(1);
-    // 左边少 2 颗：0.5；右边多放 1 颗蘑菇：1 − 0.25。
+    // 左边少 2 颗：0.5；右边多放 1 颗蘑菇：1 − 0.25（摆法另算，这里不计）。
     const few = right.toppings.slice(2);
-    expect(scorePizza(p, o, { ...right, toppings: [...few, ['mushroom', 0.5, 0]] }).parts.toppings).toBe((0.5 + 0.75) / 2);
+    expect(scorePizza(COUNT_ONLY, o, { ...right, toppings: [...few, ['mushroom', 0.5, 0]] }).parts.toppings).toBe((0.5 + 0.75) / 2);
     // 压线的辣肠两半各算一次：右边多出一种不要的。
-    expect(scorePizza(p, o, { ...right, toppings: [...right.toppings.slice(1), ['pepperoni', 0.02, 0]] }).parts.toppings).toBe((1 + 0.75) / 2);
+    expect(scorePizza(COUNT_ONLY, o, { ...right, toppings: [...right.toppings.slice(1), ['pepperoni', 0.02, 0]] }).parts.toppings).toBe((1 + 0.75) / 2);
   });
 
   it('every piece counts as put down (T-01, GEN-009): 8 pineapple are 8, one taken off is 7; seasonings count the same way', () => {
@@ -733,14 +758,14 @@ describe('scoring rules (plan §1.4, SEN-C-478)', () => {
     const pine = (n: number): [string, number, number][] => Array.from({ length: n }, (_, k) => ['pineapple', -0.5, -0.8 + 0.1 * k]);
     const right = (n: number) => [...pine(n), ...pine(n).map(([id, x, y]) => [id, -x, y] as [string, number, number])];
     // 要“很多”（7–9 颗）：8 颗、拿掉一颗 7 颗都对；6 颗差 1；12 颗差 3（不封顶、不截掉）。
-    expect([8, 7, 6, 12].map(n => toppingScore(p, lots, { toppings: right(n), season: [] }))).toEqual([1, 1, 0.75, 0.25]);
+    expect([8, 7, 6, 12].map(n => toppingScore(COUNT_ONLY, lots, { toppings: right(n), season: [] }))).toEqual([1, 1, 0.75, 0.25]);
     // 调料按 season_amount（少量 2–3 颗）计：2 颗对、4 颗差 1、1 颗差 1、0 颗差 2。
     const herbs = order({ halves: { L: { sauce: 'tomato', cheese: true, toppings: {}, season: ['herbs'] },
       R: { sauce: 'tomato', cheese: true, toppings: {}, season: ['herbs'] } } });
     const pinch = (n: number): [string, number, number][] => [-0.5, 0.5].flatMap(x => Array.from({ length: n }, (_, k) => ['herbs', x, 0.1 * k] as [string, number, number]));
-    expect([2, 3, 4, 1, 0].map(n => toppingScore(p, herbs, { toppings: [], season: pinch(n) }))).toEqual([1, 1, 0.75, 0.75, 0.5]);
+    expect([2, 3, 4, 1, 0].map(n => toppingScore(COUNT_ONLY, herbs, { toppings: [], season: pinch(n) }))).toEqual([1, 1, 0.75, 0.75, 0.5]);
     // 改版前还在做的单（带 bake）照旧：放了就算对。
-    expect(toppingScore(p, { ...herbs, bake: 2 }, { toppings: [], season: pinch(1) })).toBe(1);
+    expect(toppingScore(COUNT_ONLY, { ...herbs, bake: 2 }, { toppings: [], season: pinch(1) })).toBe(1);
   });
 
   it('half and half has no sides (GEN-011): the mirror scores the same; the twist goes with its half; half right each way is not right', () => {
@@ -903,15 +928,16 @@ describe('order generation (plan §2, SEN-C-478)', () => {
     expect(generateOrder(rules, ps({ served: 2 }), 2, T0, 1, 3).name).toBe('Margherita / Pepperoni');
   });
 
-  it('the same seed makes the same order; orders only use what the band has opened and stay near its difficulty', () => {
+  it('the same seed makes the same order; orders only use what the pizza level has opened and stay near its difficulty', () => {
     expect(generateOrder(rules, ps({ served: 30 }), 3, T0, 77, 31)).toEqual(generateOrder(rules, ps({ served: 30 }), 3, T0, 77, 31));
-    for (const served of [3, 10, 60]) {
-      const band = bandIndex(p, served);
+    for (const level of [1, 3, 8, 10]) {
+      const served = 30;
+      const band = bandIndex(p, level);
       const [, , lo, hi] = p.bands[band];
-      const toppings = new Set(openOf(p, p.ingredients.toppings, band)), sauces = new Set(openOf(p, p.ingredients.sauces, band));
-      const seasons = new Set(openOf(p, p.ingredients.seasonings, band));
+      const toppings = new Set(openOf(p.ingredients.toppings, level)), sauces = new Set(openOf(p.ingredients.sauces, level));
+      const seasons = new Set(openOf(p.ingredients.seasonings, level));
       for (let seed = 0; seed < 300; seed++) {
-        const o = generateOrder(rules, ps({ served }), 5, T0, seed * 7919, served + 1);
+        const o = generateOrder(rules, ps({ served }), level, T0, seed * 7919, served + 1);
         for (const h of [o.halves.L, o.halves.R]) {
           for (const t of Object.keys(h.toppings)) expect(toppings.has(t)).toBe(true);
           expect(h.sauce === null || sauces.has(h.sauce)).toBe(true);
@@ -919,14 +945,19 @@ describe('order generation (plan §2, SEN-C-478)', () => {
         }
         if (o.twist) expect(toppings.has(o.twist.topping)).toBe(true);
         expect(o.difficulty).toBe(orderDifficulty(p, o));
-        expect(o.difficulty).toBeLessThanOrEqual(hi + 1);
         expect(o.bake).toBeUndefined();
-        expect(o.name).toBe(pizzaName(p, o));
         if (band === 0) {
           expect(o.personality).not.toBe('hurry');
           expect([o.critic, o.vague, Boolean(o.twist)]).toEqual([false, false, false]);
           expect([4, 6]).toContain(o.slices);
         }
+        // 点名单、猜单、变体单照食谱做（份量普通），名字是食谱名；明单照旧按难度区间加料、按配料拼名字。
+        if (o.kind !== 'plain') {
+          for (const id of o.recipes ?? [o.recipe!]) expect(p.recipes[id].level).toBeLessThanOrEqual(level);
+          continue;
+        }
+        expect(o.difficulty).toBeLessThanOrEqual(hi + 1);
+        expect(o.name).toBe(pizzaName(p, o));
         expect(o.difficulty).toBeGreaterThanOrEqual(lo);
         // 半边不同时两边真的不一样。
         if (o.split) expect(JSON.stringify(o.halves.L)).not.toBe(JSON.stringify(o.halves.R));
@@ -982,22 +1013,22 @@ describe('order generation (plan §2, SEN-C-478)', () => {
       if (seed === 5) expect(orderSig(o)).not.toBe(orderSig(first));
       expect([o.critic, o.vague, Boolean(o.twist)].filter(Boolean).length).toBeLessThanOrEqual(1);
     }
-    const critics = withPizza({ critic: { ...p.critic, chance: 1 } });
-    let s: ParcelFarmState = { ...level2(3), pizza: { ...emptyPizza(), served: 60 } };
+    const critics = withPizza({ critic: { ...p.critic, chance: 1 }, orders: PLAIN_ONLY.pizza!.orders });
+    let s: ParcelFarmState = { ...level2(3), pizza: { ...emptyPizza(), served: 60, level: 8, xp: 410 } };
     s = run(s, [OPEN], T0, critics);
     expect(s.pizza!.order!.critic).toBe(true);
     expect(s.pizza!.day.critic).toBe(1);
     // 放走评论家，同一组的下一位不再是评论家。
     s = run(s, [{ type: 'pizza_drop', order_id: s.pizza!.order!.id }], T0 + 1000, critics);
     expect(s.pizza!.order!.critic).toBe(false);
-    // 评论家要农场 3 级。
-    const lv2 = run({ ...level2(2), pizza: { ...emptyPizza(), served: 60 } }, [OPEN], T0, critics);
+    // 评论家要披萨 8 级（SEN-C-753：原来是农场 3 级）。
+    const lv2 = run({ ...level2(3), pizza: { ...emptyPizza(), served: 60, level: 7, xp: 325 } }, [OPEN], T0, critics);
     expect(lv2.pizza!.order!.critic).toBe(false);
   });
 
   it('three poor orders in a row lower the next target; the server random source decides the order, not the clock', () => {
-    const lows = Array.from({ length: 300 }, (_, i) => generateOrder(rules, ps({ served: 60, recent: [20, 30, 40] }), 3, T0, i, 61).difficulty);
-    const normal = Array.from({ length: 300 }, (_, i) => generateOrder(rules, ps({ served: 60 }), 3, T0, i, 61).difficulty);
+    const lows = Array.from({ length: 300 }, (_, i) => generateOrder(PLAIN_ONLY, ps({ served: 60, recent: [20, 30, 40] }), 8, T0, i, 61).difficulty);
+    const normal = Array.from({ length: 300 }, (_, i) => generateOrder(PLAIN_ONLY, ps({ served: 60 }), 8, T0, i, 61).difficulty);
     const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
     expect(avg(lows)).toBeLessThan(avg(normal) - 1);
     // 同一时刻、同一存档，两个随机种子出不同的单（routes.ts 传的是 crypto 随机数）。
@@ -1074,13 +1105,15 @@ describe('SEN-C-483 brick oven: turn the pizza, pull it out by its colour (SEN-Q
 
   it('every new order carries its oven by band and its patience; the same seed makes the same oven; flares never overlap', () => {
     const ps = (served: number): PizzaState => ({ ...emptyPizza(), served });
-    const novice = generateOrder(rules, ps(5), 3, T0, 1234, 9);
+    const novice = generateOrder(rules, ps(5), 2, T0, 1234, 9);
     expect(novice.oven).toMatchObject({ strength: 0.4, width: 0.15, ms: 10_000, flares: [] });
     expect(novice.oven!.shift).toBeUndefined();
     expect(novice.patience_ms).toBe(patienceMs(p, novice));
-    expect(generateOrder(rules, ps(5), 3, T0, 1234, 9)).toEqual(novice);
+    expect(generateOrder(rules, ps(5), 2, T0, 1234, 9)).toEqual(novice);
+    // SEN-C-753：段位按披萨等级（3 级起熟手的炉子）。
+    expect(generateOrder(rules, ps(5), 3, T0, 1234, 9).oven).toMatchObject({ strength: 0.8 });
     // 教学单也带炉况和耐心（新手段）。
-    expect(generateOrder(rules, ps(0), 3, T0, 77, 1)).toMatchObject({ oven: { strength: 0.4 }, patience_ms: expect.any(Number) });
+    expect(generateOrder(rules, ps(0), 1, T0, 77, 1)).toMatchObject({ oven: { strength: 0.4 }, patience_ms: expect.any(Number) });
     let skilledFlares = 0, veteranShifts = 0;
     const N = 2000;
     for (let i = 0; i < N; i++) {
