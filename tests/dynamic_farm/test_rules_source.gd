@@ -8,8 +8,8 @@ extends SceneTree
 ##   outer gathering, the pizzeria's level, the rooms, the map's miniatures); asked again, nothing is downloaded;
 ## - the next run (offline): the kept copy before any server; a copy from another package's bundle or a broken one is
 ##   dropped and the bundled table used;
-## - nothing usable (no network, 404 from an older server, 500, a bad version, rules that do not read as rules, no
-##   client): the rules in use stay, nothing kept, no error;
+## - nothing usable (no network, 404 from an older server, 500, a bad version, rules that do not read as rules (the farm's,
+##   the outer gathering's or the pizzeria's section), no client): the rules in use stay, nothing kept, no error;
 ## - the server back on the bundled version: the cache goes, the bundled table again.
 const RulesSource := preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
@@ -155,9 +155,14 @@ func _run() -> void:
 	bad_rules.version = 2.0
 	var no_buildings := _bundled()
 	no_buildings.erase("buildings")
+	var bad_gather := _bundled()
+	bad_gather.economy.gather.respawn_seconds = 0.0
+	var bad_pizza := _bundled()
+	bad_pizza.pizza.erase("ingredients")
 	for answer in [[404, {"code": "NOT_FOUND"}], [500, {}], [200, {}], [200, {"version": "v3"}], [200, {"version": "AB".repeat(32), "rules": served}],
 			[200, {"version": "cd".repeat(32)}], [200, {"version": "cd".repeat(32), "rules": "x"}],
-			[200, {"version": "cd".repeat(32), "rules": bad_rules}], [200, {"version": "cd".repeat(32), "rules": no_buildings}]]:
+			[200, {"version": "cd".repeat(32), "rules": bad_rules}], [200, {"version": "cd".repeat(32), "rules": no_buildings}],
+			[200, {"version": "cd".repeat(32), "rules": bad_gather}], [200, {"version": "cd".repeat(32), "rules": bad_pizza}]]:
 		gen = RulesSource.generation
 		changed = await RulesSource.sync(Server.new().says(answer[0], answer[1]).client)
 		_check(not changed and RulesSource.version() == v2 and RulesSource.generation == gen and _seen().seed_carrot == 13

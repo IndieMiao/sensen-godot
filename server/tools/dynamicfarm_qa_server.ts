@@ -40,7 +40,7 @@ import { MemoryStore } from '../src/http/memory_store.js';
 import { MemoryParcelStore } from '../src/parcels/store.js';
 import { contentVersion, DEFAULT_CONTENT_DIR, loadContent } from '../src/domain/content.js';
 import { CityCatalog } from '../src/geography/cities.js';
-import { loadParcelRules } from '../src/parcels/rules.js';
+import { loadPublishedRules } from '../src/parcels/rules.js';
 import { loadStarterZones } from '../src/parcels/starter_zone.js';
 import { loadParcelOnline } from '../src/parcels/online.js';
 import { loadParcelDatasets, ParcelGeometrySource } from '../src/parcels/geometry.js';
@@ -83,7 +83,8 @@ const parcelOnline = process.env.QA_PARCEL_ONLINE === '1' ? loadParcelOnline(CON
 const parcelFriendsOn = process.env.QA_PARCEL_FRIENDS === '1';
 // C-37: like the real server, claims, buildings, tilling and outer gathering are checked against the hosted datasets'
 // parcel geometry (fetched from the pinned addresses, so this machine must reach them). PARCEL_GEOMETRY=0 turns it off.
-const parcelRules = loadParcelRules(CONTENT_DIR);
+// C-750: the rules file as read and its version, as the production server publishes them (GET /v1/parcels/rules).
+const { rules: parcelRules, published: parcelRulesPublished } = loadPublishedRules(CONTENT_DIR);
 const geometry = process.env.PARCEL_GEOMETRY === '0' ? undefined
   : new ParcelGeometrySource(loadParcelDatasets(CONTENT_DIR, parcelRules), { log: line => console.log(`QA_GEOMETRY ${line}`) });
 geometry?.warm();
@@ -95,7 +96,7 @@ const app = await buildApp({
   store, content, contentVersion: cv, blueprintDir: path.resolve(CONTENT_DIR, '../../blueprints'), regionsFile,
   pepper: 'dynamicfarm-qa-local', now, plot, gitSha: process.env.GIT_SHA, realtimeEnabled: parcelOnline !== undefined, parcelOnline, parcelFriendsOn,
   cities: CityCatalog.fromRegionsFile(regionsFile), mailer, guestAccountsClosed: true, google: googleConfig(),
-  parcels: { store: parcels, rules: parcelRules, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe,
+  parcels: { store: parcels, rules: parcelRules, published: parcelRulesPublished, reselect: false, starterZones: loadStarterZones(CONTENT_DIR, 'file'), geometry, yardRecipe,
     // SEN-C-507: owned parts and outfit saving, as on the real server.
     wardrobe: WardrobeCatalog.load(path.resolve(CONTENT_DIR, '../../avatar')),
     // SEN-C-509: the internal test package's debug coins button works here (a local QA server, never production).

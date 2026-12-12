@@ -500,7 +500,8 @@ func _own_farm_entry() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/own_farm", false))
 
 ## C-750: once signed in, the server's rules table if its version is not the one in use (ParcelRulesSource.sync); not
-## waited for: until it comes, and if it never does, the rules in use (the package's, or the last kept) hold.
+## waited for: until it comes, and if it never does, the rules in use (the package's, or the last kept) hold. Once per map
+## opening (the rules are the same for every account: signing in again on the map asks nothing more).
 func sync_rules() -> void:
 	var net := get_node_or_null("/root/Net")
 	if net == null or _fake_claims() or not (net.get("client") is ApiClient): return
@@ -1181,7 +1182,6 @@ func _gate_map(notice := "") -> void:
 func _account_changed() -> void:
 	_framed_home = ""; _player_moved = false; _visit_refused = {}; _visit_view = {}
 	_sync_guest()
-	if _account_signed_in(): sync_rules()
 	if _claims != null: _claims.forget()
 	_render()
 

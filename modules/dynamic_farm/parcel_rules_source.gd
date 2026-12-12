@@ -22,6 +22,8 @@ const ROUTE := "/parcels/rules"
 ## The cache file's own layout; another one is dropped.
 const CACHE_FORMAT := 1
 const ParcelFarmPath := "res://modules/dynamic_farm/parcel_farm.gd"
+const GatherPath := "res://modules/dynamic_farm/parcel_gather.gd"
+const PizzaShopPath := "res://modules/dynamic_farm/pizza_shop.gd"
 
 ## Tests point these elsewhere (and reset()).
 static var bundled_path := BUNDLED_PATH
@@ -101,9 +103,13 @@ static func is_version(v: Variant) -> bool:
 		if not "0123456789abcdef".contains(c): return false
 	return true
 
-## Whether `rules` reads as the farm's rules (the same check the bundled file passes).
+## Whether `rules` reads as the farm's rules (the same checks the bundled file passes): the farm's own, the outer gathering
+## (`economy.gather`) and, when there is one, the pizzeria (`pizza`).
 static func valid(rules: Variant) -> bool:
-	return rules is Dictionary and not load(ParcelFarmPath).parse_rules(rules).is_empty()
+	if not rules is Dictionary or load(ParcelFarmPath).parse_rules(rules).is_empty(): return false
+	var economy = rules.get("economy")
+	if not economy is Dictionary or load(GatherPath).parse(economy.get("gather")).is_empty(): return false
+	return not rules.has("pizza") or not load(PizzaShopPath).parse_rules(rules).is_empty()
 
 ## Tests: back to the bundled rules at BUNDLED_PATH, nothing started; the cache file stays.
 static func reset() -> void:
