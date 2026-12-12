@@ -218,9 +218,10 @@ def internal_target(url, local_qa=False):
 
 
 def local_qa_target(url):
-    """SEN-C-758: the local QA package's only accepted address, http://127.0.0.1:<port>/v1 or http://10.0.2.2:<port>/v1."""
+    """SEN-C-758: the local QA package's only accepted address, http://127.0.0.1:<port>/v1 or http://10.0.2.2:<port>/v1,
+    port 1024–65535 (SEN-C-759: unprivileged ports only, as documented; the pattern alone also admits 1000–1023)."""
     found = LOCAL_QA_TARGET.fullmatch(url) if isinstance(url, str) else None
-    if not found or int(found[1]) > 65535:
+    if not found or not 1024 <= int(found[1]) <= 65535:
         raise ValueError('not a local QA server address (http://127.0.0.1:<port>/v1 or http://10.0.2.2:<port>/v1)')
     return url
 

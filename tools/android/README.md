@@ -347,7 +347,8 @@ choose a production signing identity, install an app or authorize publication.
    (`server/tools/dynamicfarm_qa_server.ts`), with **x86_64 beside arm64-v8a**, so the same APK installs on
    the x86_64 emulators of steamdeck and local and on the arm64 devices. `LOCAL_QA_TARGET` is only
    `http://127.0.0.1:<port>/v1` (the device reaches it through `adb reverse tcp:<port> tcp:<port>`) or
-   `http://10.0.2.2:<port>/v1` (an emulator's alias for the host's loopback), port 1024–65535; the C-38 service,
+   `http://10.0.2.2:<port>/v1` (an emulator's alias for the host's loopback), port 1024–65535 (unprivileged
+   ports; staging and readback both refuse 1000–1023, SEN-C-759); the C-38 service,
    production and any other address are refused before staging. It replaces adding a local address to
    `APPROVED_TARGETS` in a staging copy. Only the generated staging preset turns `architectures/x86_64` on:
    `export_presets.cfg` and every other package (main farm, preview, internal, release, P0, Play) stay arm64-v8a
@@ -362,6 +363,23 @@ choose a production signing identity, install an app or authorize publication.
    ```sh
    tools/android/build_worker_apk.sh --dynamic-farm-local-qa http://127.0.0.1:4797/v1 "$TMPDIR/localqa"
    ```
+
+   Before building and installing it (SEN-C-759):
+
+   - **Temporary directory on disk.** With both ABIs the staging and Gradle build need several GB under
+     `TMPDIR`. A build started through the private launcher inherits a `TMPDIR` on the small `/tmp` tmpfs
+     (7.3 GB on steamdeck) and stops with `No space left on device`. Point `TMPDIR` explicitly at a new
+     subdirectory of this Run's temporary directory on disk, outside any repository, e.g.
+     `mkdir "<disk temp dir>/localqa-tmp" && TMPDIR="<disk temp dir>/localqa-tmp" tools/android/build_worker_apk.sh ...`.
+   - **Same package as the real internal package.** It is `com.gensen.mapfarm.internal` with the same user
+     directory as the internal package for the C-38 service, so a device holds only one of them: switching
+     means uninstalling the other, with its sign-in and local data (signed with a different certificate, the
+     install over it fails, `INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Use it only on a device without the real
+     internal package; check first (`adb shell pm list packages com.gensen.mapfarm.internal`) and confirm there
+     is no data to keep. Never uninstall someone else's internal package to make room.
+   - **`10.0.2.2` is for emulators only.** It reaches the host only from inside an Android emulator. On a phone
+     build with `http://127.0.0.1:<port>/v1` and run `adb reverse tcp:<port> tcp:<port>`; use `10.0.2.2` only
+     on an emulator where `adb reverse` does not work.
 
    Which cases use it: pure-function cases against the local QA server (gameplay, UI, account flows on the
    in-memory server, two clients on one QA server) can run on any device, so their test items need no
