@@ -444,6 +444,25 @@ func _run() -> void:
 	_check(page.step == "counter" and page.tools.keys() == ["open", "book"] and store.log == ["read"],
 		"entering reads the save once: the empty counter, Open shop and the recipe book (SEN-C-753), no key to call a customer")
 	_check(page.energy_chip.visible and page.energy_now().value == 100, "the Energy capsule reads the save")
+	# SEN-C-753: the recipe book from the counter (the known recipes, how many are still to find at the level, the
+	# ingredients open), Close back to the counter; the dashed hint only for an ingredient in its first three uses.
+	page._tool_pressed("book")
+	await _frames(2)
+	var book := _find(page, "RecipeBook")
+	_check(book != null and _find(book, "Recipe_margherita") != null and _find(book, "Recipe_pepperoni") != null
+		and _find(book, "Recipe_forest_floor") == null and _find(book, "ToFind") != null and _find(book, "Item_corn") != null
+		and _find(book, "Item_pepper") == null, "SEN-C-753: the recipe book at level 2: the two known, the rest to find, the trays open")
+	book.closed.emit()
+	await _frames(2)
+	_check(_find(page, "RecipeBook") == null and page.step == "counter" and store.log == ["read"], "SEN-C-753: Close: back at the counter, nothing sent")
+	_check(page.hint_for({"kind": "topping", "id": "mushroom"}) == {"id": "mushroom", "where": "even", "n": 5}
+		and page.hint_for({"kind": "sauce", "id": "tomato"}) == {"id": "tomato", "where": "cover"}
+		and page.hint_for({"kind": "season", "id": "chili"}).n == 3 and page.hint_for({}).is_empty(),
+		"SEN-C-753: first uses: the area and a circle a piece (normal amount 5 a half; pinches at least 3)")
+	page.farm.pizza.uses = {"mushroom": 3}
+	_check(page.hint_for({"kind": "topping", "id": "mushroom"}).is_empty() and not page.hint_for({"kind": "topping", "id": "pepperoni"}).is_empty(),
+		"SEN-C-753: from the fourth use nothing is drawn")
+	page.farm.pizza.uses = {}
 	_check(page.tools.open.cost == 40 and page.tools.open.text == "Open shop" and page.energy_chip.visible,
 		"Open shop shows the rules' 40 Energy")
 	# B: opening the shop.
