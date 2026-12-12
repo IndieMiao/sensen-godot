@@ -6,7 +6,8 @@ extends SceneTree
 ## - a 426 {code: "update_required", url} to a request: Net's whole-screen card once (`Update required`, one `Update`, no
 ##   other text), over the loading layer and the signed-in-elsewhere card; another 426 adds no card, its url is kept;
 ##   a 426 without that code, another status or a success puts none up;
-## - Update opens the latest url (each press) and the card stays; Android Back is taken and does nothing;
+## - Update opens the latest url (each press, through ExternalLink by default) and the card stays; Android Back is taken
+##   and does nothing;
 ## - a test's fresh transport (as a restart) drops it.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_update_required.gd
 
@@ -158,6 +159,12 @@ func update_card() -> void:
 		keys[0].emit_signal("pressed")
 	await frames()
 	verify(opened == [URL_B, URL_B] and card() != null, "Update opens the download url, each press; the card stays")
+	# no replacement: the app's one door to the browser (ExternalLink, quiet here: recorded, never opened)
+	n.open_url = Callable()
+	var asked_before := ExternalLink.asked.size()
+	n.open_update()
+	verify(Array(ExternalLink.asked.slice(asked_before)) == [URL_B] and ExternalLink.shell_opens == 0,
+		"by default Update goes through ExternalLink.open, not straight to the system browser")
 	fresh_net()
 	await frames()
 	verify(card() == null and n.update_url == "", "a fresh start: no card")

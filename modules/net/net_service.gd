@@ -69,7 +69,7 @@ const UPDATE_CARD := "res://scenes/dynamic_farm/update_required_card.gd"
 var update_url := ""
 ## The card while it is up, else null.
 var update_card: CanvasLayer
-## Opens a url (tests replace it); OS.shell_open by default.
+## Opens a url (tests replace it); ExternalLink.open by default (the app's one door to the browser).
 var open_url := Callable()
 ## Signing out, changing the password or deleting the account here: the server drops this phone's token (every token of
 ## the account for the last two) and closes its connections itself — not another device's sign-in (session_lost does
@@ -336,7 +336,7 @@ func _on_update_required(url: String) -> void:
 func open_update() -> void:
 	if update_url == "": return
 	if open_url.is_valid(): open_url.call(update_url)
-	else: OS.shell_open(update_url)
+	else: ExternalLink.open(update_url)
 
 ## A test's fresh transport: no card, no url.
 func _drop_update() -> void:
