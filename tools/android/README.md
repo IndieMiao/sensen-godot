@@ -341,6 +341,35 @@ choose a production signing identity, install an app or authorize publication.
    slot count. The release and main packages refuse it at staging and readback, and the release package's
    `fixed_server` turns it off at run time. `unsigned.json` records `config.qa_outfit` (`docs/plans/C-430.md`).
 
+   **Local QA package with x86_64 (SEN-C-758).** `--dynamic-farm-local-qa LOCAL_QA_TARGET` builds the
+   internal package (same package `com.gensen.mapfarm.internal`, display name, user directory, version and
+   internal settings, `+1000` coins included) pointed at an in-memory QA server on the test machine itself
+   (`server/tools/dynamicfarm_qa_server.ts`), with **x86_64 beside arm64-v8a**, so the same APK installs on
+   the x86_64 emulators of steamdeck and local and on the arm64 devices. `LOCAL_QA_TARGET` is only
+   `http://127.0.0.1:<port>/v1` (the device reaches it through `adb reverse tcp:<port> tcp:<port>`) or
+   `http://10.0.2.2:<port>/v1` (an emulator's alias for the host's loopback), port 1024–65535; the C-38 service,
+   production and any other address are refused before staging. It replaces adding a local address to
+   `APPROVED_TARGETS` in a staging copy. Only the generated staging preset turns `architectures/x86_64` on:
+   `export_presets.cfg` and every other package (main farm, preview, internal, release, P0, Play) stay arm64-v8a
+   only, and their readback refuses x86_64 libraries. The readback of this package (`worker_apk.py --variant
+   dynamic-farm-internal --local-qa verify`) requires both ABIs, each with Godot, Mapbox and LiveKit, and both
+   Journey URLs at a local QA address; `unsigned.json` records `config.abis` (`["arm64-v8a", "x86_64"]`),
+   `config.local_qa` and the file name `mapfarm-internal-localqa-<version>-<code>-<commit 8>-unsigned.apk`.
+   `--load-trace` and `--qa-outfit` work as for the internal package. It is a test package only: sign it with
+   a one-time certificate for installation (project note managed-signing), never the release certificate; it
+   does not enter the release flow.
+
+   ```sh
+   tools/android/build_worker_apk.sh --dynamic-farm-local-qa http://127.0.0.1:4797/v1 "$TMPDIR/localqa"
+   ```
+
+   Which cases use it: pure-function cases against the local QA server (gameplay, UI, account flows on the
+   in-memory server, two clients on one QA server) can run on any device, so their test items need no
+   `arch: arm64` and may be dispatched to the steamdeck or local emulators. Still on arm64 devices (mac-mini's
+   emulator or a phone) with the ordinary packages: install-over of the signed release package (the release
+   certificate, `com.gensen.mapfarm`), phone-only checks (real performance, GPU, sensors, the real install
+   prompt), and cases against the C-38 service (`--dynamic-farm-internal`, arm64 only).
+
    **Release package (C-98, C-101).** `--dynamic-farm-release` builds the release of the
    dynamic farm from the same staging. It keeps the preview's package `com.gensen.mapfarm`,
    its user directory and the `Android` preset's version; only the display name becomes `Gensen`
@@ -380,7 +409,7 @@ choose a production signing identity, install an app or authorize publication.
    (`config/name`, otherwise `SensenAvatar`) to the display name and sets the launcher icon to farm-dev's
    P0 icon in `tools/app_icon/android` (from bcefa351, the Android P0 / Play presets' files). Deliver the
    APK under the name in `unsigned.json`'s `filename`
-   (`mapfarm[-internal|-preview]-<version>-<code>-<commit 8>-unsigned.apk`; a signed copy ends
+   (`mapfarm[-internal|-internal-localqa|-preview]-<version>-<code>-<commit 8>-unsigned.apk`; a signed copy ends
    `-signed.apk`). The domains, the `[sensen]` setting section and code identifiers (Kotlin packages
    `com.sensen.*` of the plugins) are internal and unchanged.
 

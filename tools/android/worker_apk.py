@@ -17,10 +17,13 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def worker_preset(text, variant='android'):
+def worker_preset(text, variant='android', local_qa=False):
     # Godot config values aren't INI strings (e.g. PackedStringArray, dictionaries).
     # Preserve their encoding; take only the named non-store preset and its options.
+    # local_qa (SEN-C-758): the internal package for a local QA server, with x86_64 beside arm64-v8a. Only this staged
+    # preset changes; export_presets.cfg and every other package keep their architectures.
     require(variant in farm.VARIANTS, 'unknown package variant')
+    require(not local_qa or variant == 'dynamic-farm-internal', 'the local QA package is an internal package')
     matches = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', text)
                if 'name="Android"' in b.splitlines()]
     require(len(matches) == 1, 'expected one Android preset')
@@ -40,6 +43,12 @@ def worker_preset(text, variant='android'):
     if variant != 'android':
         header, options = farm.staged_preset(header, options, variant)
     header = farm.excluded_preset(header, variant)
+    if local_qa:
+        for abi in farm.GODOT_ABIS:
+            enabled = 'true' if abi in farm.LOCAL_QA_ABIS else 'false'
+            options, count = re.subn(rf'^architectures/{re.escape(abi)}=(?:true|false)$',
+                                     f'architectures/{abi}={enabled}', options, flags=re.M)
+            require(count == 1, 'missing or ambiguous architecture: ' + abi)
     identity = dict(package=value(r'^package/unique_name="([a-zA-Z0-9_.]+)"$'),
                     version_code=value(r'^version/code=(\d+)$'), version_name=value(r'^version/name="([^"\n]+)"$'))
     options, count = re.subn(r'^package/signed=(?:true|false)$', 'package/signed=false', options, flags=re.M)
@@ -57,16 +66,22 @@ def checked_output(args):
     return p.stdout
 
 
-def inspect_zip(apk, unsigned, variant='android'):
+def native_abis(names):
+    """The ABIs an APK carries native libraries for (lib/<abi>/...)."""
+    return sorted({n.split('/')[1] for n in names if n.startswith('lib/') and n.count('/') >= 2})
+
+
+def inspect_zip(apk, unsigned, variant='android', local_qa=False):
     with apk.open('rb') as f, zipfile.ZipFile(f) as z:
         names = z.namelist()
         check_names(names)  # Must precede any member I/O, including CRC verification.
         require(len(names) == len(set(names)), 'duplicate ZIP entries')
+        # SEN-C-758: x86_64 only in the local QA package, which carries arm64-v8a too; each ABI with every library.
+        abis = farm.LOCAL_QA_ABIS if local_qa else farm.ABIS
+        found = native_abis(names)
+        require(found == sorted(abis), f'native ABIs {found}, expected {sorted(abis)}')
         required = {'AndroidManifest.xml', 'classes.dex', 'assets/project.binary', 'assets/mapbox_token.txt',
-                    'lib/arm64-v8a/libgodot_android.so', 'lib/arm64-v8a/libmapbox-maps.so',
-                    'lib/arm64-v8a/libmapbox-common.so'}
-        # Party voice in every package: the main farm's, and the dynamic farm's voice team since SEN-C-542.
-        required.add(farm.VOICE_LIBRARY)
+                    *(f'lib/{abi}/{library}' for abi in abis for library in farm.NATIVE_LIBRARIES)}
         if variant != 'android':
             required.update('assets/' + path for path in farm.RAW_FILES)
             for scene in ('dynamic_farm_map', 'dynamic_farm_host', 'dynamic_farm'):
@@ -81,15 +96,16 @@ def inspect_zip(apk, unsigned, variant='android'):
             f.seek(z.start_dir - 16)
             require(f.read(16) != b'APK Sig Block 42', 'APK Signing Block present')
         require(z.testzip() is None, 'corrupt ZIP entry')
-        config = farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant)
+        config = farm.exported_config(farm.project_settings(z.read('assets/project.binary')), variant, local_qa)
+        config['abis'] = list(abis)
         if variant == 'dynamic-farm-release':
             # C-422: the old content the dynamic farm cannot reach is really left out.
             config['release_exclusion'] = farm.release_exclusion(names, z.read)
         return config
 
 
-def inspect(apk, identity, build_tools, signer=None, variant='android', commit=None):
-    config = inspect_zip(apk, signer is None, variant)
+def inspect(apk, identity, build_tools, signer=None, variant='android', commit=None, local_qa=False):
+    config = inspect_zip(apk, signer is None, variant, local_qa)
     checked_output([build_tools / 'zipalign', '-c', '-P', '16', '4', apk])
     badging = checked_output([build_tools / 'aapt', 'dump', 'badging', apk])
     found = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
@@ -131,7 +147,7 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     if commit is not None and variant in farm.FILE_PREFIXES:
         # The name to deliver this APK under (C-142: no "sensen" in what players download).
         result['filename'] = farm.apk_filename(variant, identity['version_name'], identity['version_code'], commit,
-                                               signer is not None)
+                                               signer is not None, local_qa)
     return result
 
 
@@ -139,6 +155,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--presets', type=Path, required=True, help='preset file from the source revision')
     parser.add_argument('--variant', choices=farm.VARIANTS, default='android')
+    parser.add_argument('--local-qa', action='store_true',
+                        help='SEN-C-758: the internal package at a local QA server, with x86_64 beside arm64-v8a')
     cmd = parser.add_subparsers(dest='cmd', required=True)
     cmd.add_parser('generate').add_argument('destination', type=Path)
     cmd.add_parser('check-unsigned').add_argument('apk', type=Path)
@@ -148,14 +166,15 @@ def main():
     check.add_argument('--signer-sha256', help='only for the C-500 result; must come from the approved identity')
     check.add_argument('--source-commit', help='source commit; adds the delivered file name of a dynamic farm APK')
     a = parser.parse_args()
-    preset, identity = worker_preset(a.presets.read_text(), a.variant)
+    preset, identity = worker_preset(a.presets.read_text(), a.variant, a.local_qa)
     if a.cmd == 'generate':
         with a.destination.open('x') as f:
             f.write(preset)
     elif a.cmd == 'check-unsigned':
-        inspect_zip(a.apk, True, a.variant)
+        inspect_zip(a.apk, True, a.variant, a.local_qa)
     else:
-        print(json.dumps(inspect(a.apk, identity, a.build_tools, a.signer_sha256, a.variant, a.source_commit), sort_keys=True))
+        print(json.dumps(inspect(a.apk, identity, a.build_tools, a.signer_sha256, a.variant, a.source_commit,
+                                 a.local_qa), sort_keys=True))
 
 
 if __name__ == '__main__':

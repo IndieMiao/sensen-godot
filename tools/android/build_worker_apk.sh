@@ -3,12 +3,19 @@
 set -euo pipefail
 umask 077
 fail() { echo "worker APK: $*" >&2; exit 1; }
-usage='usage: build_worker_apk.sh [--dynamic-farm | --dynamic-farm-internal APPROVED_TARGET | --dynamic-farm-release] [--load-trace] [--qa-outfit SLOT=PART,...] NEW_OUTPUT_DIRECTORY'
-variant=android target= load_trace= qa_outfit=
+usage='usage: build_worker_apk.sh [--dynamic-farm | --dynamic-farm-internal APPROVED_TARGET | --dynamic-farm-local-qa LOCAL_QA_TARGET | --dynamic-farm-release] [--load-trace] [--qa-outfit SLOT=PART,...] NEW_OUTPUT_DIRECTORY'
+variant=android target= load_trace= qa_outfit= local_qa=
 case ${1:-} in
     --dynamic-farm) variant=dynamic-farm; shift ;;
     # Internal test package only: Journey at an approved isolated test service (C-39).
     --dynamic-farm-internal) (($# >= 2)) || fail "$usage"; variant=dynamic-farm-internal target=$2; shift 2 ;;
+    # SEN-C-758: the internal package at a QA server on the test machine itself (http://127.0.0.1:<port>/v1 through
+    # adb reverse, or the emulator's http://10.0.2.2:<port>/v1), with x86_64 beside arm64-v8a for the x86_64 emulators.
+    --dynamic-farm-local-qa)
+        (($# >= 2)) || fail "$usage"
+        variant=dynamic-farm-internal target=$2 local_qa=1
+        shift 2
+        ;;
     # Invite-only release package (C-98): the preview's package, Journey fixed to the production service.
     --dynamic-farm-release) variant=dynamic-farm-release; shift ;;
 esac
@@ -32,7 +39,10 @@ fi
 [[ $1 == /* ]] || fail 'output directory must be an absolute path'
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
-if [[ $variant == dynamic-farm-internal ]]; then
+if [[ $local_qa ]]; then
+    # Refuse anything but a local QA server address before any staging, tool or network use.
+    python3 -B "$root/tools/android/dynamic_farm_export.py" check-local-target "$target" || exit 1
+elif [[ $variant == dynamic-farm-internal ]]; then
     # Refuse an unapproved target before any staging, tool or network use.
     python3 -B "$root/tools/android/dynamic_farm_export.py" check-target "$target" || exit 1
 fi
@@ -111,17 +121,18 @@ Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
 step stage
 if [[ $variant == dynamic-farm* ]]; then
-    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" <<'PYPROJECT'
+    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" "$local_qa" <<'PYPROJECT'
 from pathlib import Path
 import sys
 from dynamic_farm_export import staged_project
 p = Path(sys.argv[1])
 p.write_text(staged_project(p.read_text(), sys.argv[2] or None, sys.argv[3] == 'dynamic-farm-release', sys.argv[4] == '1',
-                            sys.argv[5] or None))
+                            sys.argv[5] or None, sys.argv[6] == '1'))
 PYPROJECT
     )
 fi
 apk_tool=(python3 -B "$p/tools/android/worker_apk.py" --variant "$variant" --presets "$p/export_presets.cfg")
+[[ ! $local_qa ]] || apk_tool+=(--local-qa)
 "${apk_tool[@]}" generate "$work/unsigned.cfg"
 mv "$work/unsigned.cfg" "$p/export_presets.cfg"
 # Portable Godot: no access needed to an account's existing editor or signing settings.
