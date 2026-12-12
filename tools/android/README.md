@@ -167,10 +167,13 @@ the 0.4.x series (started at 0.4.1 on 2026-11-23, q(337)); moving to 0.5.x
 waits for the owner to ask. The previous 0.16.x line was this preset's own Journey numbering,
 which had grown from the 0.4.0 local device builds of 2026-09-14.
 
-`version/code` is `YYYYMMDDNN`: the date the version changes, `NN` from 01 and
-+1 for another build that day. It must stay above 2026092405 (the 0.16.37
-test build) so installed phones can upgrade in place.
-`tests/journey/test_journey_export_preset.gd` checks both rules.
+`version/code` only goes up: each new version is the previous version's code
++1, and it must be greater than the previous version's code so installed phones
+can upgrade in place (`docs/plans/C-518.md` §3.3). The current codes still look
+like dates because they continue from an old date-based scheme; do not reset
+them to today's date. It must also stay above 2026092405 (the 0.16.37 test
+build). `tests/journey/test_journey_export_preset.gd` checks the 0.4.x name and
+the 2026092405 floor; +1 over the previous version is checked in review.
 
 ## Tailscale remote ADB
 
@@ -391,12 +394,17 @@ choose a production signing identity, install an app or authorize publication.
    else. `unsigned.json` records the
    result under `config`.
 
-   **No voice, WebView or notification plugin in a dynamic farm package (C-272).** Party voice, the
-   voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime); the dynamic farm
-   packages are built with the Google sign-in plugin only (`dynamic_farm_export.py plugins <variant>`).
-   Their readback refuses `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT` and
-   `POST_NOTIFICATIONS` in the manifest and the voice SDK's `liblkjingle_peerconnection_so.so`;
-   `unsigned.json` lists the manifest's permissions under `permissions` (for the Play data safety form).
+   **Voice and Google sign-in, no WebView or notification plugin in a dynamic farm package (C-272,
+   SEN-C-542).** The voice-match WebView and crop-ready notifications belong to the main farm (P0Runtime);
+   the dynamic farm packages are built with the voice and Google sign-in plugins
+   (`dynamic_farm_export.py plugins <variant>`). Their readback refuses `POST_NOTIFICATIONS` and requires
+   the voice SDK's `liblkjingle_peerconnection_so.so` and `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`,
+   `BLUETOOTH_CONNECT` and `BLUETOOTH` (LiveKit audioswitch's, `maxSdkVersion` exactly 30). Since SEN-C-740
+   `prepare_voice_plugin.py` declares the microphone and Bluetooth those permissions imply not required, and
+   the readback refuses a package whose badging does not list `android.hardware.microphone` and
+   `android.hardware.bluetooth` as `uses-feature-not-required` (Play would hide it from devices without them).
+   `unsigned.json` lists the manifest's permissions under `permissions` and the hardware it does not require
+   under `optional_features` (for the Play data safety form and device filter).
 
    The script stages committed game sources in a disposable project, generates
    one non-runnable, `package/signed=false` APK preset, prepares the Gradle template + native

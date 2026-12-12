@@ -52,6 +52,7 @@ func _run() -> void:
 	await _barn_blueprint()
 	await _sheep_pen_blueprint()
 	await _kitchen_upgrades()
+	await _hand_in_rows()
 	await _failures()
 	await _entries()
 	_seed_aid_rules()
@@ -561,10 +562,13 @@ func _upgrade() -> void:
 	_check(card != null and card.event == "Farm Lv3" and card.strip == "+1 Well Blueprint" and card.rows.size() == 2,
 		"Lv3's card: Max Energy and Wells, the well blueprint as its strip")
 	_check(town.step_back() and town.level_card == null and town.upgrade_sheet == sheet, "Back closes the card first, the sheet stays")
-	_check(sheet.title.text == "Farm Lv3 → Lv4" and sheet.button.reason == "Need 14 more Timber", "short for Lv4: the gap on the key")
+	# C-704 (SEN-Q-1125): short of Timber the key is a grey `Upgrade`, no gap written; the Timber tile is amber.
+	_check(sheet.title.text == "Farm Lv3 → Lv4" and sheet.button.reason == "Upgrade" and sheet.button.text == "Upgrade"
+		and sheet.find_child("Need_wood", true, false).state() == UiNeedTile.State.SHORT, "short for Lv4: a grey Upgrade, the Timber tile amber")
+	var toast_before: String = town.toast.current_text()
 	Sfx.reset()
 	sheet.button.unavailable_pressed.emit(sheet.button.reason)
-	_check(town.toast.current_text() != "Need 14 more Timber", "a tap on the grey key: the key already says why, no repeat toast (MS-02)")
+	_check(town.toast.current_text() == toast_before and (UiMotion.reduced or sheet.button.has_meta(&"_ui_shake")), "a tap on the grey key shakes it, no toast (MS-02)")
 	_check(Sfx.played.size() == 1 and Sfx.played[0] == Sfx.ERROR, "C-691 (SEN-C-690 U3): the grey key's shake is heard as the error, reduced motion or not (%s)" % [Sfx.played])
 	var refused: Dictionary = await town.upgrade()
 	_check(not refused.ok and refused.code == "NOT_ENOUGH" and store.read().farm.level == 3, "the store refuses a short upgrade, still Lv3")
@@ -817,12 +821,12 @@ func _kitchen_upgrades() -> void:
 		and sheet.keys.extension.reason == "Farm Lv5 needed", "at Lv2 each key reads the level it needs")
 	sheet.keys.spice_rack.unavailable_pressed.emit(sheet.keys.spice_rack.reason)
 	_check(sheet.keys.spice_rack.has_meta(&"_ui_shake") and town.toast.current_text() != "Farm Lv3 needed", "a grey key shakes, no repeat toast (MS-02)")
-	# The gaps in the server's order: materials (Stone after Timber), then coins.
+	# C-704 (SEN-Q-1125): short of materials or coins the key is a grey `Buy`, no gap written (the amber tile shows it).
 	var probe := farm.duplicate(true)
 	probe.level = 3
-	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Need 1 more Stone", "Lv3, one Stone short: `Need 1 more Stone`")
+	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Buy", "Lv3, one Stone short: a grey `Buy`")
 	probe.bag.stone = 10
-	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Need 1 more coins", "the materials there, a coin short: `Need 1 more coins`")
+	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "Buy", "the materials there, a coin short: a grey `Buy`")
 	_check(Sheet.model(ParcelFarm.rules(), bare)[0].reason == "Cottage needed", "no cottage: `Cottage needed`")
 	probe.coins = 800
 	_check(Sheet.model(ParcelFarm.rules(), probe)[0].reason == "", "everything there: Buy")
@@ -854,6 +858,106 @@ func _kitchen_upgrades() -> void:
 		"kept after reopening")
 	town.close()
 	await process_frame
+
+## C-704 (SEN-C-701 design v2 §2–4, owner SEN-Q-1125): Scott's Kitchen Upgrades cards are HAND-IN rows — the key top
+## right beside the name and effect line, the tiles under them in four equal columns across the card, each centred in its
+## column, a name too wide for its column on its own line; `Built` top right; a gate on the key, short of materials or
+## coins a grey `Buy` whose tap shakes it and flashes the first short tile amber, no toast. Beside the longest gate
+## (`Farm Lv5 needed`) the effect line keeps its one line (V-2536 ③). Upgrade Farm: its L tiles in four equal columns
+## across the page, `Coins 640/600` folded; a grey `Upgrade`'s tap flashes the short tile amber.
+func _hand_in_rows() -> void:
+	_clean()
+	UiMotion.reduced = true
+	var was := root.size
+	root.size = Vector2i(360, 800)   # the phone's portrait logical width: the upgrade page's 328 (82 a column)
+	var store := LocalStore.new(PARCEL, DIR)
+	store.now_ms = func() -> int: return T0
+	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"blueprint_cottage": 1},
+		"welcomed_at": T0, "coins": 640, "sales": 1, "blueprints_claimed": {"coop": T0}})
+	farm = ParcelFarm.apply(ParcelFarm.rules(), farm, [{"type": "place_house", "x": 9, "y": 9}], T0).state
+	farm.level = 3
+	farm.bag = {"wood": 14, "stone": 6}
+	if not farm.get("kitchen") is Dictionary: farm["kitchen"] = {}
+	farm.kitchen["upgrades"] = {"spice_rack": T0}
+	store._save(farm, 3)
+	var town := await _open(Town.CARPENTER, store)
+	town.open_kitchen()
+	await create_timer(0.3).timeout
+	for i in 4: await process_frame
+	var sheet: Node = town.kitchen_sheet
+	var rack: Control = sheet.cards.spice_rack
+	var built := rack.find_child("Built", true, false) as Control
+	var rack_lines := rack.find_child("Lines", true, false) as Control
+	_check(built != null and built.get_global_rect().position.x > rack_lines.get_global_rect().end.x and rack.find_child("Needs", true, false) == null,
+		"built: `Built` top right beside the lines, no tiles")
+	for id in ["warming_cabinet", "extension"]:
+		var card: Control = sheet.cards[id]
+		var key: UiCommandButton = sheet.keys[id]
+		var lines := card.find_child("Lines", true, false) as Control
+		var grid := card.find_child("Needs", true, false) as UiNeedGrid
+		var kr := key.get_global_rect()
+		var cr := card.get_global_rect()
+		var lr := lines.get_global_rect()
+		var gr := grid.get_global_rect()
+		var tiles := grid.tiles()
+		var centred: bool = range(tiles.size()).all(func(i: int) -> bool:
+			return absf(tiles[i].position.x + tiles[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) < 1.0 and tiles[i].size.x <= grid.column_width())
+		_check(kr.end.x <= cr.end.x - 9.0 and kr.end.x >= cr.end.x - 12.0 and kr.position.x >= lr.end.x + 7.0 and kr.end.y <= gr.position.y
+			and absf(kr.get_center().y - lr.get_center().y) < 1.5 and kr.size.x >= 104.0,
+			"%s: the key top right, centred beside the lines, above the tiles (key %s lines %s card %s)" % [id, kr, lr, cr])
+		_check(grid.column_count() == 4 and absf(gr.size.x - (cr.size.x - 20.0)) <= 2.0 and centred
+			and tiles.all(func(t): return is_equal_approx(t.position.y, tiles[0].position.y)),
+			"%s: Timber, Stone and Coins in four equal columns across the card, centred, top-aligned (%s)" % [id, gr])
+		_check((grid.find_child("Need_coins", false, false) as UiNeedTile).stacked(), "%s: `Coins 640/…` folds its name in a 73 column" % id)
+		# C-707: SEN-C-701 design v2's row height, which the Animals card now matches.
+		_check(is_equal_approx(cr.size.y, 144.0), "%s: the card is 144 high (%s)" % [id, cr.size])
+	var wing_effect := sheet.cards.extension.find_child("Effect", true, false) as Label
+	var cab_name := sheet.cards.warming_cabinet.find_child("Name", true, false) as Label
+	_check(sheet.keys.extension.text == "Farm Lv5 needed" and wing_effect.get_line_count() == 1 and cab_name.get_line_count() == 1
+		and sheet.keys.extension.size.x <= 108.0,
+		"V-2536 ③: beside `Farm Lv5 needed` (narrow padding, %.0f wide) the wing's effect line and `Warming Cabinet` keep one line" % sheet.keys.extension.size.x)
+	town.close()
+	await process_frame
+	farm.level = 5
+	store._save(farm, int(store.read().farm_version) + 1)
+	town = await _open(Town.CARPENTER, store)
+	town.open_kitchen()
+	await create_timer(0.3).timeout
+	for i in 4: await process_frame
+	sheet = town.kitchen_sheet
+	var cab: UiCommandButton = sheet.keys.warming_cabinet
+	var cab_tiles: Array = sheet.cards.warming_cabinet.find_child("Needs", true, false).tiles()
+	_check(cab.is_unavailable() and cab.text == "Buy" and cab.reason == "Buy" and sheet.keys.extension.text == "Buy",
+		"Lv5, short of Timber, Stone and coins: a grey `Buy`, no gap written")
+	var toast_before: String = town.toast.current_text()
+	cab.pressed.emit()
+	_check(cab_tiles[0].modulate == UiTokens.COLOR_AMBER and cab_tiles[1].modulate == Color.WHITE and town.toast.current_text() == toast_before
+		and store.read().farm.coins == 640, "a tap on the grey Buy flashes the first short tile (Timber) amber, no toast, nothing sent")
+	town.close()
+	await process_frame
+	# Upgrade Farm, Lv3 → Lv4 (14 Timber, 12 Stone, 600 coins): Timber short.
+	farm.bag = {"wood": 6, "stone": 12}
+	store._save(farm.merged({"level": 3}, true), int(store.read().farm_version) + 1)
+	town = await _open(Town.CARPENTER, store)
+	town.open_upgrade()
+	await create_timer(0.3).timeout
+	for i in 4: await process_frame
+	var up = town.upgrade_sheet
+	var grid: UiNeedGrid = up._tiles
+	var tiles := grid.tiles()
+	var mid := func(i: int) -> float: return tiles[i].position.x + tiles[i].size.x * 0.5
+	_check(grid.column_count() == 4 and is_equal_approx(grid.size.x, 328.0) and tiles.size() == 3
+		and range(3).all(func(i: int) -> bool: return absf(mid.call(i) - grid.column_width() * (i + 0.5)) < 1.0)
+		and tiles.all(func(t): return (t as UiNeedTile).size_class == UiNeedTile.Size.L),
+		"upgrade: its L tiles in four equal columns across the page (%.0f each)" % grid.column_width())
+	_check(not tiles[0].stacked() and tiles[2].item_name == "Coins" and tiles[2].stacked(), "upgrade: `Timber 6/14` one line, `Coins 640/600` folded (%s)" % [tiles.map(func(t): return [t.item_name, t.have, t.need, t.size.x, t.stacked()]) + [grid.size.x]])
+	_check(up.button.text == "Upgrade" and up.button.is_unavailable() and up.button.size.x > grid.size.x - 1.0, "upgrade: a grey Upgrade, the page's full-width key")
+	toast_before = town.toast.current_text()
+	up.button.pressed.emit()
+	_check(tiles[0].modulate == UiTokens.COLOR_AMBER and town.toast.current_text() == toast_before, "upgrade: a tap flashes the short Timber tile amber, no toast")
+	town.close()
+	await process_frame
+	root.size = was
 
 func _failures() -> void:
 	_clean()

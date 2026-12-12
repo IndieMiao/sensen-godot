@@ -57,6 +57,8 @@ class Selector extends Node:
 	var config := {}
 	var taps := 0
 	func tap(_point: Vector2, _zoom: float) -> void: taps += 1
+	var retries := 0
+	func retry() -> void: retries += 1
 	func pause() -> void: pass
 	func activate() -> void: pass
 var checks := 0
@@ -88,6 +90,9 @@ func _run() -> void:
 	await _starter_zone()
 	await _first_home_light()
 	await _offered_houses_3d()
+	await _home_self_heal()
+	await _home_retry_rules()
+	await _first_sign_in_home()
 	for name in ACCOUNT_FILES:
 		if FileAccess.file_exists(_account_file(name)): DirAccess.remove_absolute(_account_file(name))
 	print("DYNAMIC CLAIM ", checks - failures, "/", checks)
@@ -844,7 +849,7 @@ func _earlier_release_home() -> void:
 ## C-672 (as C-671's test_cottage): a saved account's file, one per process. Every checkout of the project on a machine
 ## shares one user:// (app_userdata/SensenAvatar), so a fixed file let another run write or delete it mid-check ("no saved
 ## account" seeing the other run's). Any left are removed when the run ends.
-const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account"]
+const ACCOUNT_FILES := ["c32_restore_account", "c110_restore_account", "c110_row_account", "c146_guest_account", "c146_gate_account", "c721_heal_account", "c730_first_sign_in"]
 
 static func _account_file(name: String) -> String:
 	return "user://%s_%d.json" % [name, OS.get_process_id()]
@@ -1230,3 +1235,253 @@ func _offered_houses_3d() -> void:
 
 func _says(node: Node, text: String) -> bool:
 	return node.find_children("*", "Label", true, false).any(func(l): return l.text == text)
+
+## Frames until `done` holds or `seconds` pass; whether it holds.
+func _until(done: Callable, seconds := 3.0) -> bool:
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while not done.call() and Time.get_ticks_msec() < until: await process_frame
+	return done.call()
+
+## SEN-C-721 (SEN-C-532#89 A, SEN-C-544#81 2): the network is down as the map starts, so the player's home cannot be read;
+## it comes back, and without a restart the map has the home again: the home's read and its save's (the coins) are asked
+## again by themselves. Meanwhile the player who has a home is never told to claim one.
+func _home_self_heal() -> void:
+	var net = root.get_node_or_null("Net")
+	if net == null:
+		check(false, "Net autoload is present"); return
+	var own_before = ProjectSettings.get_setting(OWN_FARM, false)
+	var local_before = ProjectSettings.get_setting(LOCAL_SAVE, false)
+	ProjectSettings.set_setting(OWN_FARM, true)
+	ProjectSettings.set_setting(LOCAL_SAVE, false)
+	ParcelCoins.forget()
+	var down := {"value": true}
+	var reads := {"mine": 0}
+	var farm := {"v": 1, "house": {"x": 4, "y": 4, "width": 3, "depth": 3, "rotation": 0}, "cleared": [], "tilled": [],
+		"crops": {}, "bag": {}, "welcomed_at": 0, "coins": 75}
+	var home := {"parcel_id": "p-3139001", "dataset_version": "sf-heal", "center": [-122.4101, 37.7801], "farm": farm,
+		"farm_version": 3}
+	var transport := func(method: String, url: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		var path := url.trim_prefix("https://heal.test/v1")
+		if method == "GET" and path == "/parcels/mine": reads.mine += 1
+		if down.value: return ApiClient.Response.new(false, 0, {}, "transport error: 4")
+		if method == "GET" and path == "/parcels/mine":
+			return ApiClient.Response.new(true, 200, {"parcel": home.duplicate(true), "server_time": int(Time.get_unix_time_from_system() * 1000.0)})
+		if path.begins_with("/parcels/starter-zone"): return ApiClient.Response.new(true, 200, {"enabled": false})
+		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
+	net.use_transport(transport, "https://heal.test/v1", _account_file("c721_heal_account"))
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	var selector := Selector.new(); root.add_child(selector)
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._framed = true; page._area_generation = selector.generation
+	var claims := Claims.new(); claims.api = ClaimApi.new(net.client, "sf-heal"); claims.bridge = Native.new()
+	root.add_child(claims)
+	check(claims.retry_seconds == Claims.RETRY_SECONDS and claims.retry_limit == 0,
+		"by default a failed home read is asked again after 2, 4, 8, 15, then every 30 s, with no limit (%s)" % [claims.retry_seconds])
+	claims.retry_seconds = [0.05, 0.1]
+	page._claims = claims; claims.changed.connect(page._render)
+	page._bridge = OpaqueBridge.new() # the home's save is read for the coins only with the native map
+	await claims.start()
+	page._render(); await process_frame
+	check(not claims.mine_known and not claims.signed_out and claims.mine_failures == 1 and claims.retry_in() > 0.0,
+		"the network down: the home could not be read and is asked again by itself")
+	check(page._message.text == page.LOADING_HOME and page._hint.visible and not page._error_card.visible,
+		"meanwhile the hint says 'Loading your home…', not 'Choose a parcel to explore in 3D.' (%s)" % page._message.text)
+	check(not page._coins.visible and not page._home.visible and page._profile_home().is_empty(), "no coins, no My home, no My farm yet")
+	var entry: Control = page._entry
+	entry.open_card()
+	var said := func() -> Array: return entry.card.find_children("*", "Label", true, false).map(func(l): return l.text) if entry.is_open() else []
+	check(said.call().has(entry.LOADING_HOME) and not said.call().has(entry.NO_HOME) and entry.card.find_child("Primary", true, false) == null,
+		"the Travel Post card says 'Loading your home…', not 'Claim a home first.', and has no Go yet (%s)" % [said.call()])
+	check(await _until(func(): return claims.mine_failures >= Claims.NOTICE_AFTER), "the next read by itself fails as well")
+	page._render(); await process_frame
+	check(claims.home_failed() and page._error_card.visible and page._error_line.text == page.HOME_FAILED and page._retry.visible
+		and not page._retry.disabled and not page._hint.visible,
+		"after %d failed reads the map says 'Could not load your home.' with Retry" % Claims.NOTICE_AFTER)
+	check(said.call().has(entry.LOADING_HOME) and not said.call().has(entry.NO_HOME), "… and the Travel Post card still does not say 'Claim a home first.'")
+	var before: int = reads.mine
+	page._retry.pressed.emit()
+	check(reads.mine == before + 1, "Retry asks for the home at once")
+	await _until(func(): return not claims._reading_mine)
+	check(claims.retry_in() > 0.0, "a Retry that fails leaves the reads going on by themselves")
+	down.value = false
+	check(await _until(func(): return claims.mine_known), "the network back: the home is read without a restart")
+	check(claims.has_home() and str(claims.mine.parcel_id) == home.parcel_id and claims.mine_failures == 0 and claims.retry_in() == 0.0
+		and not claims.home_failed(), "the home is known again and nothing more is retried")
+	check(await _until(func(): return page._coins.visible and page._coins.label.text == "75"), "the coins come back (%s)" % page._coins.label.text)
+	page._render(); await process_frame
+	check(entry.is_open() and entry.card.find_child("Primary", true, false) != null and said.call().has("Distance")
+		and not said.call().has(entry.LOADING_HOME), "the open Travel Post card now shows Distance and Go (%s)" % [said.call()])
+	entry.close_card()
+	page._render(); await process_frame
+	check(not page._error_card.visible and page._message.text != page.LOADING_HOME and page._home.visible
+		and not page._profile_home().is_empty(), "the failure card goes; My home and the profile's My farm are back")
+	# The home known but its save not read (the coins): read again by itself too.
+	ParcelCoins.forget(); page._render(); await process_frame
+	check(not page._coins.visible, "coins forgotten for the next case")
+	down.value = true
+	page._farm_fresh = false; page._render()
+	check(await _until(func(): return page._farm_failures >= 1 and not page._farm_reading), "the home's save could not be read")
+	check(page._farm_retry.time_left > 0.0 and not page._coins.visible, "… and is asked again by itself")
+	down.value = false
+	check(await _until(func(): return page._coins.visible and page._coins.label.text == "75"), "the network back: the coins show again")
+	check(page._farm_failures == 0 and page._farm_retry.is_stopped(), "nothing more is retried")
+	page._bridge = null
+	page.queue_free(); selector.queue_free(); claims.queue_free()
+	await process_frame
+	ParcelCoins.forget()
+	ProjectSettings.set_setting(OWN_FARM, own_before)
+	ProjectSettings.set_setting(LOCAL_SAVE, local_before)
+	net.use_transport(func(_m: String, _u: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		return ApiClient.Response.new(false, 0, {}, "offline"), "https://heal.test/v1", "user://test_account.json")
+
+## SEN-C-721: what stops the reads by themselves: signed out (no retry: the player is asked to sign in), leaving the
+## map (pause), a set limit; and an empty home_retry_seconds turns them off.
+func _home_retry_rules() -> void:
+	var server := FakeServer.new()
+	var guest := controller(server, "nobody", Native.new())
+	await guest.start()
+	check(guest.signed_out and guest.retry_in() == 0.0 and not guest.home_failed(), "signed out: no read by itself, no failure card")
+	var down := func(_m: String, _u: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		return ApiClient.Response.new(false, 0, {}, "offline")
+	var paused := controller(server, "fake-a", Native.new())
+	paused.api.client.transport = down
+	await paused.start()
+	check(paused.retry_in() > 0.0, "a failed read waits to be asked again")
+	paused.pause()
+	check(paused.retry_in() == 0.0, "leaving the map stops it (the map asks again when it shows)")
+	var limited := controller(server, "fake-a", Native.new())
+	limited.api.client.transport = down
+	limited.retry_seconds = [0.05]; limited.retry_limit = 1
+	await limited.start()
+	check(limited.retry_in() > 0.0, "with a limit of 1: one read by itself")
+	check(await _until(func(): return limited.mine_failures == 2), "… which fails")
+	await process_frame
+	check(limited.retry_in() == 0.0 and limited.home_failed(), "… and then none, the failure card's Retry stays")
+	ProjectSettings.set_setting(Claims.RETRY_SETTING, [])
+	var off := controller(server, "fake-a", Native.new())
+	ProjectSettings.set_setting(Claims.RETRY_SETTING, null)
+	off.api.client.transport = down
+	await off.start()
+	check(off.retry_seconds.is_empty() and off.retry_in() == 0.0, "home_retry_seconds [] turns the reads by themselves off")
+	ProjectSettings.set_setting(Claims.RETRY_SETTING, [1.0, 3.0])
+	var set_up := controller(server, "fake-a", Native.new())
+	ProjectSettings.set_setting(Claims.RETRY_SETTING, null)
+	check(set_up.retry_seconds == [1.0, 3.0], "home_retry_seconds sets the gaps")
+	for c in [guest, paused, limited, off, set_up]: c.queue_free()
+	await process_frame
+
+## SEN-C-730 (SEN-C-532#89 A, #113): a fresh install, an account that has a home signs in on the sign-in panel and the
+## map opens. Right after the sign-in the map asks for the home, once; that read takes a while and times out, and the
+## next one fails too. The package SEN-C-532 tested (e27ee4da, before SEN-C-721) never asked again and showed the
+## no-home lines ("Choose a parcel to explore in 3D.", "Claim a home first.") until a restart. Now "Loading your home…"
+## meanwhile, the reads go on by themselves and the first one answered gives the hint, the green parcel and the Travel
+## Post card the home. Each read is one DYNAMIC_HOME log line. An account without a home keeps the no-home lines.
+func _first_sign_in_home() -> void:
+	var net = root.get_node_or_null("Net")
+	if net == null:
+		check(false, "Net autoload is present"); return
+	const RESTORE := "sensen/dynamic_farm/account_restore"
+	var own_before = ProjectSettings.get_setting(OWN_FARM, false)
+	var local_before = ProjectSettings.get_setting(LOCAL_SAVE, false)
+	ProjectSettings.set_setting(OWN_FARM, true)
+	ProjectSettings.set_setting(LOCAL_SAVE, false)
+	ProjectSettings.set_setting(RESTORE, true)
+	ParcelCoins.forget()
+	var path := _account_file("c730_first_sign_in")
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var home := {"parcel_id": "p-3139019", "dataset_version": "sf-first", "center": [-122.4101, 37.7801], "farm_version": 1,
+		"farm": {"v": 1, "house": {"x": 4, "y": 4, "width": 3, "depth": 3, "rotation": 0}, "cleared": [], "tilled": [],
+			"crops": {}, "bag": {}, "welcomed_at": 0, "coins": 40}}
+	var server := {"failing": 2, "has_home": true}
+	var reads: Array = [] # The token each home read carried.
+	var transport := func(method: String, url: String, headers: PackedStringArray, _b: String) -> ApiClient.Response:
+		var p := url.trim_prefix("https://first.test/v1")
+		if method == "POST" and p == "/auth/email/login":
+			return ApiClient.Response.new(true, 200, {"token": "first-token", "user_id": "u-first", "player_id": "p-first", "display_name": "Ash"})
+		if method == "GET" and p == "/parcels/mine":
+			var bearer := ""
+			for h in headers:
+				if h.begins_with("authorization: Bearer "): bearer = h.trim_prefix("authorization: Bearer ")
+			reads.append(bearer)
+			if server.failing > 0:
+				server.failing -= 1
+				await create_timer(0.2).timeout # a slow link, then no answer
+				return ApiClient.Response.new(false, 0, {}, "transport error: %d" % HTTPRequest.RESULT_TIMEOUT)
+			return ApiClient.Response.new(true, 200, {"parcel": home.duplicate(true) if server.has_home else null,
+				"server_time": int(Time.get_unix_time_from_system() * 1000.0)})
+		if p.begins_with("/parcels/starter-zone"): return ApiClient.Response.new(true, 200, {"enabled": false})
+		return ApiClient.Response.new(true, 404, {"code": "NOT_FOUND"})
+	net.use_transport(transport, "https://first.test/v1", path)
+	var page = load("res://scenes/dynamic_farm/dynamic_farm_map.tscn").instantiate()
+	root.add_child(page)
+	# No saved account: the sign-in panel; the player signs in there.
+	var entered := {"value": null}
+	var entry_flow := func(): entered.value = await page.signed_in_first()
+	entry_flow.call()
+	await process_frame
+	var panels: Array = page.find_children("*", "AccountPanel", true, false)
+	check(panels.size() == 1 and page._gated and reads.is_empty(), "first launch: the sign-in panel, no home read yet")
+	panels[0]._email.text = "ash@example.test"; panels[0]._password.text = "correct-horse"
+	await panels[0]._on_action("sign_in")
+	for i in 5: await process_frame
+	check(entered.value == true and not page._gated and net.account.signed_in(), "signed in: the panel closes and the map opens")
+	# What _ready does next (after the age page): the map's pieces, then _start_claims.
+	var selector := Selector.new(); root.add_child(selector)
+	page._selector = selector; page._camera = CameraInput.new(); page.add_child(page._camera)
+	page._framed = true; page._area_generation = selector.generation
+	var native := Native.new()
+	var claims := Claims.new(); claims.api = ClaimApi.new(net.client, "sf-first"); claims.bridge = native
+	page._claims = claims; claims.changed.connect(page._render); page.add_child(claims)
+	claims.retry_seconds = [0.05, 0.1]
+	claims.attach(selector.generation, "")
+	page._bridge = OpaqueBridge.new()
+	page._start_claims()
+	await process_frame
+	check(reads == ["first-token"], "right after the sign-in the home is asked for, with the new sign-in's token (%s)" % [reads])
+	page._render(); await process_frame
+	var entry: Control = page._entry
+	entry.open_card()
+	var said := func() -> Array: return entry.card.find_children("*", "Label", true, false).map(func(l): return l.text) if entry.is_open() else []
+	check(claims._reading_mine and page._message.text == page.LOADING_HOME and said.call().has(entry.LOADING_HOME)
+		and not said.call().has(entry.NO_HOME), "while it is on its way: 'Loading your home…' on the hint and the Travel Post card (%s, %s)" % [page._message.text, said.call()])
+	page._start_claims(); claims.start()
+	check(reads.size() == 1, "asked again meanwhile (another start, a resume): still one read on its way")
+	check(await _until(func(): return claims.mine_failures == 1), "the read times out")
+	check(claims.retry_in() > 0.0 and not claims.signed_out and page._message.text == page.LOADING_HOME
+		and not said.call().has(entry.NO_HOME), "the home is asked again by itself; still 'Loading your home…', never 'Claim a home first.'")
+	check(await _until(func(): return claims.mine_failures == 2), "the next read by itself fails too")
+	check(await _until(func(): return claims.mine_known), "the third read is answered, no restart")
+	# (The home known, its save is read for the coins: the same GET, a fourth one may follow.)
+	check(reads.size() >= 3 and reads.all(func(t): return t == "first-token") and claims.mine_failures == 0
+		and claims.retry_in() == 0.0, "three home reads, the last answered; nothing more waiting (%s)" % [reads])
+	page._render(); await process_frame
+	check(native.states.get(home.parcel_id, {}).get("own") == true, "the home's parcel is drawn green")
+	check(page._message.text == page.PICK_HOME, "the hint has the home (%s)" % page._message.text)
+	check(entry.is_open() and entry.card.find_child("Primary", true, false) != null and said.call().has("Distance")
+		and not said.call().has(entry.NO_HOME), "the open Travel Post card now shows Distance and Go (%s)" % [said.call()])
+	entry.close_card()
+	page._render(); await process_frame
+	check(page._home.visible and not page._profile_home().is_empty(), "My home and the profile's My farm show")
+	# Another account, without a home: one failed read, then the server's answer: the no-home lines, as before.
+	server.has_home = false; server.failing = 1
+	reads.clear()
+	claims.forget(); claims.start()
+	check(reads.size() == 1, "another account: its home asked for once")
+	check(await _until(func(): return claims.mine_known), "… answered after one failed read")
+	page._render(); await process_frame
+	entry.open_card()
+	check(not claims.has_home() and page._message.text == page.PICK_FIRST and said.call().has(entry.NO_HOME)
+		and entry.card.find_child("Primary", true, false) == null,
+		"no home: '%s' and 'Claim a home first.', as before (%s)" % [page.PICK_FIRST, said.call()])
+	entry.close_card()
+	page._bridge = null
+	page.queue_free(); selector.queue_free()
+	await process_frame
+	ParcelCoins.forget()
+	ProjectSettings.set_setting(OWN_FARM, own_before)
+	ProjectSettings.set_setting(LOCAL_SAVE, local_before)
+	ProjectSettings.set_setting(RESTORE, null)
+	if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	net.use_transport(func(_m: String, _u: String, _h: PackedStringArray, _b: String) -> ApiClient.Response:
+		return ApiClient.Response.new(false, 0, {}, "offline"), "https://first.test/v1", "user://test_account.json")

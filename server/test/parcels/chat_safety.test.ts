@@ -14,7 +14,7 @@ import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseNameBlocklist } from '../../src/accounts/name_filter.js';
-import { CHAT_FILTER_DEFAULTS, ChatFilter, chatContactsFromEnv, contactIn, defaultChatBlocklist, loadChatBlocklist, tidyChat }
+import { CHAT_FILTER_DEFAULTS, ChatFilter, chatContactsFromEnv, chatProbe, contactIn, defaultChatBlocklist, loadChatBlocklist, tidyChat }
   from '../../src/parcels/chat_filter.js';
 import { CHAT_DEFAULTS, ChatGuard, ChatRateLimiter, MemoryChatMuteStore, MuteWatch, PgChatMuteStore, RecentChat, autoMuteReportersFromEnv, roomChatKey,
   type ChatMuteStore } from '../../src/parcels/chat_safety.js';
@@ -77,6 +77,21 @@ describe('过滤：词表、链接、邮箱、长串数字整句不发', () => {
       expect(filter.check(text), text).toMatchObject({ ok: true });
   });
 
+  it('SEN-C-732：发出去的保留全角，查的时候仍按 NFKC 比：全角、圈号、全角点号的写法和改动前一样拦，拦的原因也一样', () => {
+    const variants = ['ｆｕｃｋ', 'ｆｕｃｋ，你', 'Ｆ．Ｕ．Ｃ．Ｋ', 'ｓｈ１ｔ', '傻逼！', '加我微信：ａｂｃ', 'ｋｉｌｌ ｙｏｕｒｓｅｌｆ',
+      'ｅｘａｍｐｌｅ．ｃｏｍ', '网址：ｅｘａｍｐｌｅ。ｃｏｍ！', 'ｗｗｗ．ｅｘａｍｐｌｅ', 'ｔ．ｍｅ／ｓｏｍｅｏｎｅ', 'ｈｔｔｐｓ：／／ｘ',
+      'ｍｅ＠ｅｘａｍｐｌｅ．ｎｅｔ', 'ｍｅ（ａｔ）ｅｘａｍｐｌｅ（ｄｏｔ）ｃｏｍ', '加我：１３８００１３８０００！', '①②③④⑤⑥⑦',
+      '⑴⑵⑶⑷⑸⑹⑺', '⒈⒉⒊⒋⒌⒍⒎', '电话：１３８－００１３－８０００', '我的号是１３８\u3000００１３\u3000８０００'];
+    for (const text of variants) {
+      const before = filter.screen(tidyChat(text.normalize('NFKC')));   // 改动前：整句先 NFKC 再查
+      expect(before, text).not.toBeNull();
+      expect(reasonOf(text), text).toBe(before);
+    }
+    // 平常的话：带全角标点也照常发，原样发出去
+    for (const text of ['你好，测试！中文：OK？', '今天钓到三条鱼！', '（笑）好的～', '１，０００，０００ 金币', '第１２３层', 'ｏｋ。ｓｏ ｗｈａｔ'])
+      expect(filter.check(text), text).toEqual({ ok: true, text });
+  });
+
   it('联系方式可以关；数字位数可以改', () => {
     const open = new ChatFilter(defaultChatBlocklist(), { contacts: false });
     for (const text of ['visit example.com', 'me@example.com', '1234567']) expect(open.check(text), text).toMatchObject({ ok: true });
@@ -92,9 +107,13 @@ describe('过滤：词表、链接、邮箱、长串数字整句不发', () => {
     expect(chatContactsFromEnv({ CHAT_BLOCK_CONTACTS: 'off' })).toBeNull();
   });
 
-  it('整理：全角变半角、换行变空格、去掉零宽字符、连续空白并一个；空的回 EMPTY；超过 200 字或 800 字节回 TOO_LONG', () => {
+  it('整理：全角字符原样留着、换行变空格、去掉零宽字符、连续空白并一个；空的回 EMPTY；超过 200 字或 800 字节回 TOO_LONG', () => {
     expect(CHAT_FILTER_DEFAULTS).toEqual({ max_chars: 200, max_bytes: 800, contacts: true, digit_run: 7 });
-    expect(filter.check('  Ｈｅｌｌｏ\n\n there\u200B\u202E  ')).toEqual({ ok: true, text: 'Hello there' });
+    expect(filter.check('  Ｈｅｌｌｏ\n\n there\u200B\u202E  ')).toEqual({ ok: true, text: 'Ｈｅｌｌｏ there' });
+    // SEN-C-732：全角标点不再变半角；全角空格照常算空白并成一个
+    expect(filter.check('你好，测试！中文：OK？')).toEqual({ ok: true, text: '你好，测试！中文：OK？' });
+    expect(filter.check('\t你好\u3000\u3000（钓鱼）。\r\n１２３\u200B ')).toEqual({ ok: true, text: '你好 （钓鱼）。 １２３' });
+    expect(chatProbe(' 你好，ＯＫ！\u3000①② ')).toBe('你好,OK! 12');
     expect(tidyChat('a\u200Db')).toBe('a\u200Db');
     for (const empty of ['', '   ', '\u200B\u200B', '\n\t', 42, null, undefined, { text: 'hi' }]) expect(filter.check(empty)).toEqual({ ok: false, code: 'EMPTY' });
     expect(filter.check('a'.repeat(200)).ok).toBe(true);

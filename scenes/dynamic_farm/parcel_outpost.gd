@@ -49,6 +49,7 @@ const Emotes := preload("res://modules/dynamic_farm/parcel_emotes.gd")
 const RoomChat := preload("res://modules/dynamic_farm/parcel_room_chat.gd")
 const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const PhoneKey := preload("res://scenes/dynamic_farm/phone_key.gd")
+const SpawnSpread := preload("res://modules/dynamic_farm/parcel_spawn_spread.gd")
 ## farm-dev's Union Square Travel Post (assets/p0/p0_outposts.json): its kit and anchors. The room's name (its top
 ## bar) is the map pin's: Washington Square Travel Post since C-115#30.
 const OUTPOST_ID := "sh_post_1"
@@ -65,6 +66,7 @@ const CITY := "San Francisco"
 ## C-328: the dynamic farm's room for this space (C-326; assets/farm/data/dynamic_farm.json `online.rooms`).
 const ROOM_ID := "df-post:washington_square"
 const RULES_PATH := "res://assets/farm/data/dynamic_farm.json"
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## The room's own seats on the kit (the packing stool), added to the kit's anchors here: P0's Travel Posts share
 ## post.anchors.json and list no seats, so the stool is a seat only in this room.
 const SEAT_ANCHORS := "res://assets/dynamic_farm/washington_square/seats.anchors.json"
@@ -117,6 +119,11 @@ var coins: ParcelCoins.Capsule
 var phone_key: Control
 var phone_arg := {}
 var with_phone := true
+## C-731: how the places round the door's spawn a newcomer may be stood on are spread (spacing, reach; its defaults).
+var spawn_spread := SpawnSpread.Settings.new()
+## C-731: the player stays on the server's place only while still this near where they came in (m).
+const SPREAD_STILL_M := 0.3
+var _spread_pending := false   # the visit's places went with the join; its first `joined` places the player
 
 func setup(args: Dictionary) -> void:
 	use_runtime = false
@@ -135,8 +142,8 @@ func setup(args: Dictionary) -> void:
 
 ## The seats of this room in the shared room table (dynamic_farm.json `online.rooms`, which the server reads too).
 static func room_seats() -> Array:
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-	var rooms = rules.get("online", {}).get("rooms", []) if rules is Dictionary and rules.get("online") is Dictionary else []
+	var rules := RulesSource.raw()   # C-750: the rules in use (the server's when it sent them)
+	var rooms = rules.get("online", {}).get("rooms", []) if rules.get("online") is Dictionary else []
 	for r in rooms:
 		if r is Dictionary and str(r.get("id", "")) == ROOM_ID and r.get("seats") is Array: return (r.seats as Array).duplicate()
 	return []
@@ -167,11 +174,52 @@ func _room_ready() -> void:
 ## Joins this room's layer on the dynamic farm's server as the signed-in player (the token is the identity, C-326):
 ## P0Online as the P0 rooms use it, only the Bearer handshake and the address differ. Reconnects as P0's do (1 / 2 / 5 s;
 ## the server puts a player back in the layer left within 60 s); a token the server no longer takes (4003) stops it.
+## C-731: the visit's first join names the door's spawn and the places round it (spawn_places); the server stands the
+## player on the first free one and `joined` says where (_on_joined puts the player there).
 func go_online(client: ApiClient) -> void:
 	attach_room(RoomOnline.connection(client))
 	var door := anchor_data("spawn")
 	var at := P0RoomAnchors.vec(door.get("position", [0, 0, 0]))
+	online.spawns = spawn_places(at)
+	_spread_pending = online.spawns.size() > 1
 	online.start(ROOM_ID, Vector2(at.x, at.z))
+
+## C-731 (SEN-C-532#89 B): the places a newcomer may stand in this layer, in order, room metres x / z: `at` (the door's
+## spawn) first, then parcel_spawn_spread.gd's places round it on the floor the door reaches, spread as `spawn_spread`
+## says and as the room's camera sees the floor, clear of the keepers and the seat.
+func spawn_places(at: Vector3) -> Array[Vector2]:
+	var origin := room.position if room != null else Vector3.ZERO
+	var spawn := at + origin
+	var door := anchor("exit")
+	if bp == null or door == null: return [Vector2(at.x, at.z)]
+	var avoid: Array = []
+	for n in _anchors.keys():
+		var a := anchor(str(n))
+		if a != null and (str(n).begins_with("npc_") or str(n).begins_with("seat_")): avoid.append(a.global_position)
+	var ax := SpawnSpread.axes(_cam_dir)   # the room's camera direction (the camera itself is framed later)
+	var pool := SpawnSpread.candidates(bp, spawn, door.global_position, avoid, spawn_spread)
+	var out: Array[Vector2] = []
+	for p in SpawnSpread.places(spawn, pool, ax[0], ax[1], spawn_spread):
+		out.append(p - Vector2(origin.x, origin.z))
+	return out
+
+## C-731: the first `joined` of the visit stands the player where the server put them (`spawn`, room metres) while they
+## still stand where they came in (not walked off, not seated or walking somewhere); later ones change nothing here.
+func _on_joined(info: Dictionary) -> void:
+	super._on_joined(info)
+	if not _spread_pending: return
+	_spread_pending = false
+	var placed = info.get("spawn")
+	if not (placed is Array) or (placed as Array).size() != 2: return
+	if seat != "" or not _walk.is_empty() or actor.state == "move" or actor.mover.is_moving(): return
+	var start := reachable(anchor("spawn").global_position) if anchor("spawn") != null else actor.position
+	if Vector2(actor.position.x - start.x, actor.position.z - start.z).length() > SPREAD_STILL_M: return
+	var origin := room.position if room != null else Vector3.ZERO
+	var to := Vector3(float(placed[0]) + origin.x, actor.position.y, float(placed[1]) + origin.z)
+	if Vector2(to.x - actor.position.x, to.z - actor.position.z).length() < 0.01: return
+	var facing := actor.facing()
+	actor.teleport(to)
+	actor.face(to + facing)
 
 ## The connection drives the crowd, the seats and the people pill (tests hand in one with a fake transport).
 func attach_room(o: P0Online) -> void:
@@ -378,7 +426,8 @@ func _build_hud() -> void:
 	_markers_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_markers_root)
 	# C-329 (C-328's V-1257): the other players' names over the world prompts, so the door's `Map` strip does not cover a
-	# name when both stand at the door; under the top bar, the greetings and the toasts. Taps go through them to a prompt.
+	# name when both stand at the door; under the top bar, the greetings and the toasts. C-731: a tap on a name opens that
+	# player's name card (room_safety.gd pick, before the prompts), never the prompt under it.
 	_player_tags = RoomOnline.NameTags.new()
 	root.add_child(_player_tags)
 	# C-394: the emote bubbles and ring over the names (the ring over every name and bubble), under the bar and greetings.
@@ -579,10 +628,14 @@ func prompt_at(screen: Vector2) -> String:
 
 ## C-394: a scene tap that was on the player's own figure (parcel_emotes.gd self_tap: down at `start`, up at `end`, held
 ## `held_ms`) while they may emote opens the ring over the head; true when it did (the tap goes nowhere else).
+## C-731: not when the tap is on another player first (their name tag, or their figure in front of the player's own,
+## room_safety.gd other_first): then tap_scene opens their name card.
 func emote_tap(start: Vector2, end: Vector2, held_ms: int) -> bool:
 	if not can_emote() or emotes.ring_open: return false
 	var box := actor.screen_box(cam)
 	if not Emotes.self_tap(box, start, end, held_ms): return false
+	if safety != null and safety.has_method("other_first") \
+			and bool(safety.call("other_first", end, cam.global_position.distance_to(actor.global_position))): return false
 	emotes.open_ring(Emotes.head_of(box))
 	return true
 

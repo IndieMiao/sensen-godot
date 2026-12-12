@@ -182,11 +182,12 @@ func _model() -> void:
 		"the hen's price: Carrot 12/5, Coins 640/60")
 	_check(rows[1].tiles[0].name == "Corn" and rows[1].tiles[0].need == 10 and rows[1].tiles[1].need == 200, "the cow's: Corn …/10, Coins …/200")
 	_check(rows[2].tiles[0].name == "Wild Herb" and rows[2].tiles[1].need == 130, "the sheep's feed reads Wild Herb (SEN-C-599#40), the 3rd 130")
-	_check(rows.map(func(e): return e.reason) == ["", "Need 1 more Corn", ""], "Buy, or the feed short: `Need 1 more Corn`")
+	# C-704 (SEN-Q-1125): short of feed or coins the key is a grey `Buy`, no gap written (the amber tile shows it).
+	_check(rows.map(func(e): return e.reason) == ["", "Buy", ""], "Buy, or the feed short: a grey `Buy`")
 	var short: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"]), _barn(["cow"]), _pen(["sheep"])],
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180))
-	_check(short.map(func(e): return e.reason) == ["Need 3 more Carrot", "Need 20 more coins", "Need 3 more Wild Herb"],
-		"feed before coins: `Need 3 more Carrot`, `Need 20 more coins`, `Need 3 more Wild Herb`")
+	_check(short.map(func(e): return e.reason) == ["Buy", "Buy", "Buy"] and short[1].tiles[1].have < short[1].tiles[1].need,
+		"feed or coins short: a grey `Buy` each, the tiles show what is short")
 	var full: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"])], {}, 0))
 	_check(full[0].reason == "Coop full" and full[0].tiles.is_empty() and full[0].count == 6, "a full coop: `Coop full`, no price, 6/6")
 	_check(full[1].reason == "Barn needed" and full[2].reason == "Sheep Pen needed", "only the coop built: the others' grey keys")
@@ -235,6 +236,34 @@ func _sheet_rows() -> void:
 	sheet.keys.barn.unavailable_pressed.emit(sheet.keys.barn.reason)
 	_check(sheet.keys.barn.has_meta(&"_ui_shake") and town.toast.current_text() == "", "a grey key shakes, no toast")
 	await create_timer(0.5).timeout   # the greeting's M-05, the panel's M-04 80 later
+	# C-704 (SEN-C-701 design v2 §2 / §4, owner SEN-Q-1125): each card a HAND-IN row: `Buy` top right beside the name and
+	# count (no longer the card's full-width foot), the feed and coins tiles under them in four equal columns across the
+	# card (no longer at the name's right end); a house not built: the name and its gate key on one line.
+	var ckey: Control = sheet.keys.coop
+	var kr := ckey.get_global_rect()
+	var lr := (coop.find_child("Lines", true, false) as Control).get_global_rect()
+	var grid := coop.find_child("Needs", true, false) as UiNeedGrid
+	var gr := grid.get_global_rect()
+	var cr := coop.get_global_rect()
+	var ts: Array = grid.tiles()
+	var centred: bool = range(ts.size()).all(func(i: int) -> bool:
+		return absf(ts[i].position.x + ts[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) < 1.0 and ts[i].size.x <= grid.column_width())
+	_check(kr.position.x >= lr.end.x + 7.0 and kr.end.x >= cr.end.x - 13.0 and kr.end.y <= gr.position.y and absf(kr.get_center().y - lr.get_center().y) < 1.5
+		and kr.size.x >= 104.0 and kr.size.x < cr.size.x * 0.5, "the hen's Buy top right beside Chicken 1/6, above the tiles (key %s card %s)" % [kr, cr])
+	_check(grid.column_count() == 4 and gr.size.x >= cr.size.x - 25.0 and centred and is_equal_approx(ts[0].position.y, ts[1].position.y),
+		"its Carrot and Coins tiles in four equal columns across the card, centred (%s)" % [gr])
+	# C-707 (SEN-C-701 design v2's row heights): with its tiles the card is 144 high, the Kitchen Upgrades card's height
+	# (10 above and under the row, as the kitchen's).
+	var hand_in := coop.find_child("HandIn", true, false) as Control
+	_check(is_equal_approx(cr.size.y, 144.0) and is_equal_approx(hand_in.position.y, 10.0) and is_equal_approx(cr.size.y - hand_in.get_rect().end.y, 10.0),
+		"the hen's card is 144 high, 10 above and under its row (card %s row %s)" % [cr, hand_in.get_rect()])
+	# C-711 (SEN-C-701 design v2's white rows, radius 16): every card's corners 16, the Kitchen Upgrades card's.
+	var radii: Array = sheet.cards.values().map(func(c: Control): return (c.get_theme_stylebox(&"panel") as UiStyleBox).corner_radius)
+	_check(radii == [Vector4.ONE * 16.0, Vector4.ONE * 16.0, Vector4.ONE * 16.0], "every card's corners 16, the kitchen card's (%s)" % [radii])
+	var pen_key := (sheet.keys.sheep_pen as Control).get_global_rect()
+	var pen_name := (sheet.cards.sheep_pen.find_child("Name", true, false) as Control).get_global_rect()
+	_check(absf(pen_key.get_center().y - pen_name.get_center().y) < 1.5 and pen_key.position.x > pen_name.end.x,
+		"no sheep pen: `Sheep Pen needed` beside the name, on its line")
 	# SEN-C-684 (design SEN-C-682 D-1848, owner SEN-Q-1079): a 336-wide modal panel, `Animals` on its tag, `hero_parcel` for a
 	# hero, ✕ for the foot's Close; the cards inside it.
 	var frame: Rect2 = sheet.frame.get_global_rect()
@@ -343,8 +372,9 @@ func _refusals() -> void:
 	sheet = town.animals_sheet
 	_check(not r.ok and r.code == "NOT_ENOUGH_COINS" and town.toast.current_text() != "Couldn't buy. Try again.",
 		"refused for the coins: no `Couldn't buy` toast (SEN-C-599#45 ②)")
-	_check(sheet.keys.barn.reason == "Need 50 more coins" and store.read().farm.buildings[0].animals == ["cow"] and store.read().farm.coins == 150,
-		"the grey key says `Need 50 more coins`, nothing taken")
+	_check(sheet.keys.barn.reason == "Buy" and sheet.keys.barn.is_unavailable() and store.read().farm.buildings[0].animals == ["cow"]
+		and store.read().farm.coins == 150 and sheet.cards.barn.find_child("Need_coins", true, false).state() == UiNeedTile.State.SHORT,
+		"the key is a grey `Buy` and the Coins tile amber (C-704), nothing taken")
 	town.close()
 	await process_frame
 	# The send fails (no connection): `Couldn't buy. Try again.`, nothing taken, the keys back.
@@ -388,9 +418,9 @@ func _refusals() -> void:
 	sheet = town.animals_sheet
 	_check(not r.ok and r.code == "VERSION_CONFLICT" and town.toast.current_text() != "Couldn't buy. Try again.",
 		"a version conflict whose save refuses the row: no `Couldn't buy` toast (SEN-C-599#45 ②, V-2274)")
-	_check(sheet.keys.coop.reason == "Need 10 more coins" and store.read().farm.coins == 50
+	_check(sheet.keys.coop.reason == "Buy" and sheet.keys.coop.is_unavailable() and store.read().farm.coins == 50
 		and store.read().farm.buildings[0].animals == ["hen_white"] and not sheet.keys.coop.is_busy(),
-		"the grey key says `Need 10 more coins`, nothing taken")
+		"the key is a grey `Buy`, nothing taken")
 	town.close()
 	await process_frame
 
@@ -420,15 +450,18 @@ func _chinese() -> void:
 		{"crop_carrot": 12, "crop_corn": 9, "wild_herb": 20}, 640), true)
 	var tile_names: Array = rows.map(func(e): return e.tiles.map(func(t): return t.name))
 	_check(tile_names == [["胡萝卜", "金币"], ["玉米", "金币"], ["野香草", "金币"]], "tiles: 胡萝卜 / 玉米 / 野香草, 金币 (%s)" % [tile_names])
-	_check(rows.map(func(e): return e.reason) == ["", "玉米还差 1", ""], "玉米还差 1 (%s)" % [rows.map(func(e): return e.reason)])
+	_check(rows.map(func(e): return e.reason) == ["", "购买", ""], "corn short: a grey 购买 (C-704) (%s)" % [rows.map(func(e): return e.reason)])
 	var short: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown"]), _barn(["cow"]), _pen(["sheep"])],
 		{"crop_carrot": 2, "crop_corn": 10, "wild_herb": 3}, 180), true)
-	_check(short.map(func(e): return e.reason) == ["胡萝卜还差 3", "还差 20 金币", "野香草还差 3"], "short: %s" % [short.map(func(e): return e.reason)])
+	_check(short.map(func(e): return e.reason) == ["购买", "购买", "购买"], "short: a grey 购买 each (%s)" % [short.map(func(e): return e.reason)])
 	var six := ["hen_white", "hen_brown", "hen_white", "hen_brown", "hen_white", "hen_brown"]
 	var full: Array = Sheet.model(rules, _farm([_coop(six), _barn(["cow", "cow", "cow", "cow"]), _pen(["sheep", "sheep", "sheep", "sheep",
 		"sheep", "sheep", "sheep", "sheep"])], {}, 0), true)
 	_check(full.map(func(e): return e.reason) == ["鸡舍已满", "牛棚已满", "羊圈已满"], "full: %s" % [full.map(func(e): return e.reason)])
-	_check(Sheet.short_of("Pumpkin", 2, true) == "Need 2 more Pumpkin", "a feed with no line of its own stays English, not half translated")
+	# C-707: the gap lines went with C-704's grey `Buy` (the amber tile shows the gap): no `Need N more Carrot` here.
+	_check(Sheet.get_script_method_list().all(func(m: Dictionary) -> bool: return m.name != "short_of") and not Sheet.COPY.has("short") and not Sheet.COPY.has("coins")
+		and raw.keys().filter(func(k: String) -> bool: return k.begins_with("Need ") and k.ends_with("@animals")).is_empty(),
+		"no gap lines: short_of, its copy and the table's `Need %d more …@animals` are gone")
 	_check(["Chicken", "Cow", "Sheep"].map(func(n): return Sheet.added(n, true)) == ["买到一只鸡", "买到一头奶牛", "买到一只羊"], "bought toasts")
 	# A UI that translates: the greeting, the sheet and a purchase in PM's Chinese.
 	_clean()

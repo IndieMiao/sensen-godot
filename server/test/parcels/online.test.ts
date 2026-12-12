@@ -495,6 +495,10 @@ describe('房间公共频道（SEN-C-529，桩身份）', () => {
     await quiet();
     expect(said(b)).toHaveLength(1);
     expect(results(d)[0]).toMatchObject({ nonce: 7, ok: true });
+    // SEN-C-732：全角标点和全角字符原样发出去，收的人和发的人自己收到的都一样
+    expect((await say(a, ja.epoch, '你好，测试！中文：OK？ＯＫ', 'n2')).ok).toBe(true);
+    expect((await until(() => said(b)[1])).text).toBe('你好，测试！中文：OK？ＯＫ');
+    expect((await until(() => said(a)[1])).text).toBe('你好，测试！中文：OK？ＯＫ');
   });
 
   it('屏蔽了的两个人互相收不到对方的发言（C-330），同层别人照常收到', async () => {

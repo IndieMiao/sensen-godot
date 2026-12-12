@@ -14,6 +14,12 @@ internal data class ParcelSourceConfig(
     val buildingSource: String = "datasf", val mapboxBuildingLayers: List<String> = listOf("building"),
     /** C-124: set by the player's Retry or the building load timeout; a building copy still loading is fetched again. */
     val refetchBuildings: Boolean = false,
+    /** C-716: where the scheme B city chunks are (manifest.json and c/, https, ending in "/"); "" draws none. */
+    val cityUrl: String = "",
+    /** C-716: the most the downloaded city chunks may take on the device, MB. */
+    val cityCacheMb: Int = CityPayload.DEFAULT_CACHE_MB,
+    /** C-716: test data put on the phone may stand in for [cityUrl] (never in the release package; Godot decides). */
+    val cityLocal: Boolean = false,
 )
 /** C-130: the dynamic farm starter zone marker, its own layer: the zone's boundary ring ([lng, lat], closed) and style. */
 internal data class StarterZoneMarker(
@@ -65,7 +71,13 @@ internal object ParcelPayload {
         val min = input.get("min_zoom").asDouble; val address = input.get("address_min_zoom").asDouble
         require(min.isFinite() && address.isFinite() && min in 0.0..22.0 && address in min..22.0)
         val refetch = input.get("refetch_buildings")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false
-        return ParcelSourceConfig(parcelUrl, buildingsUrl, min, address, type, tiles, layer, sourceMin, sourceMax, building, layers, refetch)
+        // C-716: optional; the city chunks need the DataSF buildings (they replace those buildings' 3D layer).
+        val city = input.get("city_url")?.takeUnless { it.isJsonNull }?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isString); it.asString }.orEmpty()
+        if (city.isNotEmpty()) { url(city); require(city.endsWith("/") && '?' !in city && building == "datasf") { "city_url_invalid" } }
+        val cacheMb = input.get("city_cache_mb")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber); it.asInt } ?: CityPayload.DEFAULT_CACHE_MB
+        require(cacheMb in CityPayload.CACHE_MB_RANGE) { "city_cache_mb_out_of_range" }
+        val local = input.get("city_local")?.let { require(it.isJsonPrimitive && it.asJsonPrimitive.isBoolean); it.asBoolean } ?: false
+        return ParcelSourceConfig(parcelUrl, buildingsUrl, min, address, type, tiles, layer, sourceMin, sourceMax, building, layers, refetch, city, cacheMb, local)
     }
     fun states(raw: String): Map<String, ParcelVisualState> {
         require(raw.length <= 1024 * 1024)
@@ -198,6 +210,9 @@ internal object ParcelPayload {
     /** fill-extrusion-color of the 3D building layer; [claimable] is the claimable selection's parcel ("" for none). */
     fun extrusionColor(states: Map<String, ParcelVisualState>, claimable: String): String =
         byParcel(extrusionGroups(states, claimable).map { it.first to it.second as Any }, BUILDING_3D_COLOR)
+    /** The same colours by parcel (the coloured ones only). */
+    fun extrusionColors(states: Map<String, ParcelVisualState>, claimable: String): Map<String, String> =
+        extrusionGroups(states, claimable).flatMap { (ids, color) -> ids.map { it to color } }.toMap()
     /** The parcels standing taller: the selected one (claimable, own or someone else's). */
     fun raised(states: Map<String, ParcelVisualState>, claimable: String): Set<String> =
         (states.filterValues { it.selected && (it.own || it.claimed) }.keys + listOfNotNull(claimable.takeIf { validId(it) })).toSet()
@@ -229,10 +244,11 @@ internal object ParcelPayload {
      */
     const val AMBIENT_INTENSITY = 0.5
     const val SUN_POLAR_DEG = 40.0
+    const val SUN_AZIMUTH_DEG = 210.0
     /** (1 − ambient) / cos 40°, rounded up so the ground is never darker than before. */
     const val SUN_INTENSITY = 0.6528
     const val LIGHTS = """[{"id":"gensen-ambient","type":"ambient","properties":{"color":"#ffffff","intensity":$AMBIENT_INTENSITY}},""" +
-        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[210,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
+        """{"id":"gensen-sun","type":"directional","properties":{"color":"#ffffff","intensity":$SUN_INTENSITY,"direction":[$SUN_AZIMUTH_DEG,$SUN_POLAR_DEG],"cast-shadows":false}}]"""
 
     /**
      * V-1133/V-1134: read the building heights again once the camera has moved this far from the last read: the last
@@ -389,6 +405,43 @@ internal object ParcelPayload {
     /** Twice the signed area in degrees (positive = counter-clockwise with north up). */
     internal fun signedArea(ring: List<Pair<Double, Double>>): Double =
         ring.zipWithNext().sumOf { (a, b) -> a.first * b.second - b.first * a.second }
+    /**
+     * C-724 (V-2638): whether a building lies outside the zone, i.e. under its wash: its footprint's centre (the mean of
+     * its outer ring's points, lng/lat interleaved) tested against the zone ring (even-odd). A footprint without points
+     * counts as inside.
+     */
+    fun outsideZone(zone: List<Pair<Double, Double>>, footprint: DoubleArray): Boolean {
+        val points = footprint.size / 2
+        if (points == 0) return false
+        val x = (0 until points).sumOf { footprint[it * 2] } / points
+        val y = (0 until points).sumOf { footprint[it * 2 + 1] } / points
+        var inside = false
+        for ((a, b) in zone.zipWithNext()) {
+            if ((a.second > y) != (b.second > y) && x < a.first + (y - a.second) * (b.first - a.first) / (b.second - a.second)) inside = !inside
+        }
+        return !inside
+    }
+    /** C-724: the zone's wash over the building paint, `#rrggbb`: what a claim colour lies over outside the zone. */
+    fun washedBuilding(zone: StarterZoneMarker): String = over(zone.maskColor, zone.maskOpacity, BUILDING_3D_COLOR)
+    /**
+     * C-724 (V-2646): a claimed building's plate colour (CityPayload.PLATE_HEIGHT_M): its fill ([buildingColor] at
+     * [buildingOpacity]) over [under], the paint the flat map shows under it ([washedBuilding] outside the zone, else
+     * [BUILDING_3D_COLOR]). Null for a parcel that is not claimed.
+     */
+    fun plateColor(state: ParcelVisualState, under: String): String? = when {
+        state.own -> over(OWN_COLOR, if (state.selected) OWN_SELECTED_OPACITY else OWN_OPACITY, under)
+        state.claimed -> over(TAKEN_COLOR, if (state.selected) TAKEN_SELECTED_OPACITY else TAKEN_OPACITY, under)
+        else -> null
+    }
+    /** C-724: fill-color of the claimed buildings' unlit underlay: [washed] for those outside the zone, else the building paint. */
+    fun underColor(outside: Collection<String>, washed: String): String =
+        byParcel(listOf(outside.filter { validId(it) } to washed), BUILDING_3D_COLOR)
+    /** C-724: filter of the underlay: exactly these parcels' buildings (none for an empty list). */
+    fun parcelsFilter(ids: Collection<String>): String = JsonArray().apply {
+        val valid = ids.filter { validId(it) }.distinct()
+        add("match"); add(JsonArray().apply { add("get"); add("block_id") })
+        add(JsonArray().apply { if (valid.isEmpty()) add("") else valid.forEach { add(it) } }); add(true); add(false)
+    }.toString()
     /**
      * The zone's two features: "mask" washes everything outside the zone (a world polygon with the zone as its hole,
      * wound opposite to the outer ring so Mapbox reads it as a hole) and "edge" is the boundary line.

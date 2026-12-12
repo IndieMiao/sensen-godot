@@ -603,7 +603,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     store: deps.store, pepper: deps.pepper, now: deps.now, mailer: deps.mailer ?? createLogMailer(),
     qaEmailDomain: deps.qaEmailDomain, qaEmailCode: deps.qaEmailCode, apple: deps.apple, appleRevoker: deps.appleRevoker, google: deps.google,
     signupClosed: deps.signupClosed, limits: deps.accountLimits, avatarLimits: deps.avatarLimits, analytics: deps.analytics,
-    nameBlocklist: deps.nameBlocklist,
+    nameBlocklist: deps.nameBlocklist, voiceChat: voiceTeams !== null,
     // The parcel rooms and chat close first; the party and team voice revokes then run side by side, each waited for at
     // most voiceRevokeWaitMs before the reply, the rest in the background (SEN-C-618).
     closeSessions: async playerId => {

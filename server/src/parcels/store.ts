@@ -64,6 +64,8 @@ export interface ParcelStore {
   byParcel(communityId: string, layer: number, parcelId: string): Promise<OwnedParcel | null>;
   /** 已被认领的地块及认领者昵称；没出现在结果里的就是无人认领。 */
   owners(communityId: string, layer: number, query: OwnerQuery): Promise<ParcelOwner[]>;
+  /** 这个社区这一层所有已认领地块的编号（升序），不带认领者。只读，全城 3D 楼剔除已认领地块用（SEN-C-725）。 */
+  claimedIds(communityId: string, layer: number): Promise<string[]>;
   /** 行锁内：版本门控 → apply → 写回并加一。apply 失败整批不写。apply 拿到的 parcel 是锁住的那一行（本人地块编号由此而来）。 */
   updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome>;
   /**
@@ -139,6 +141,11 @@ export class MemoryParcelStore implements ParcelStore {
     const area = 'bbox' in query;
     return Promise.all(rows.map(async r => ({ parcel_id: r.parcel_id, player_id: r.player_id, nickname: await this.nickname(r.player_id),
       ...(area ? { mini: miniSourceOf(r.dataset_version, structuredClone(r.farm)) } : {}) })));
+  }
+
+  async claimedIds(communityId: string, layer: number) {
+    return [...this.rows.values()].filter(r => r.community_id === communityId && r.layer === layer).map(r => r.parcel_id)
+      .sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
   }
 
   async updateFarm(playerId: string, baseVersion: number, apply: (farm: ParcelFarmState, parcel: OwnedParcel) => FarmOutcome, now: number): Promise<FarmUpdateOutcome> {

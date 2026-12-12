@@ -172,6 +172,7 @@ describe('配置：DF_VOICE 和 DF_LIVEKIT_*，和 Journey 的 LIVEKIT_* 分开'
       expect([r.statusCode, r.json()], url).toEqual([503, { ok: false, code: 'VOICE_UNAVAILABLE' }]);
     }
     expect((await call(ann, 'POST', DM_PATHS.report, { with: ben.handle, reason: 'offensive_voice' })).json()).toEqual({ ok: false, code: 'SCHEMA' });
+    expect((await call(undefined, 'GET', '/v1/account/delete')).body).not.toMatch(/voice|old enough/i);
   });
 
   for (const [label, admin] of [['测试服 https', 'https://df-voice-dev.prismoworks.com'], ['正式服内网 http', 'http://10.94.1.6:7880']] as const) {
@@ -526,6 +527,10 @@ describe('后台、登出、删号', () => {
     expect(bans.rows.has(cat.player)).toBe(false);
     expect(ages.rows.has(cat.player)).toBe(false);
     expect(ages.rows.has(ann.player)).toBe(true);
+    // The web deletion page says so too, in the privacy policy's "Delete your account" words (SEN-C-719).
+    const page = (await call(undefined, 'GET', '/v1/account/delete')).body;
+    expect(page).toContain("<li>Your friends and friend requests, all private messages between you and other players, any mute, any voice chat ban and whether you're old enough to chat, and your agreement to our Terms of Service.</li>");
+    expect(page).toContain("<li>If you're in a voice team, you leave it and voice chat disconnects right away.</li>");
   });
 
   it('在另一台设备登录（SEN-C-613 一个账号只留一台设备）：旧设备的会话结束，和登出一样离队、收回语音证', async () => {

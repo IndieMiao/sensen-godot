@@ -520,6 +520,9 @@ func _combo() -> void:
 		"the plain row is the same compact layout")
 	board.refuse(card)
 	_check(key.text == "Deliver" and town.find_children("*", "UiToast", true, false).is_empty(), "a tap on the grey key says nothing (it shakes)")
+	# C-704 (SEN-C-701 design v2 §2): the short tile flashes amber, as on every HAND-IN row (no longer action/danger).
+	_check(tiles[5].modulate == UiTokens.COLOR_AMBER and tiles.slice(0, 5).all(func(t): return t.modulate == Color.WHITE),
+		"a tap on the grey key flashes the short Simple Dish tile amber (%s)" % [tiles[5].modulate])
 	board.open_request(1)
 	await process_frame
 	await process_frame
@@ -528,6 +531,19 @@ func _combo() -> void:
 	_check(header.title == "Combo Order" and header.effect == "Bring the required items to the Request Board." and sheet_grid != null
 		and sheet_grid.tiles().size() == 6 and is_equal_approx(sheet_grid.column_width(), sheet_grid.size.x / 4.0),
 		"combo sheet: Combo Order, `the required items`, its six tiles in the same four columns (%s)" % [sheet_grid.size if sheet_grid else null])
+	# C-704 (V-2538): `Simple Dish 1/2` leaves less than 4 of the sheet's 84 column: it folds as it does on the list's 78.
+	var dish := sheet_grid.tiles()[5] as UiNeedTile
+	_check(dish.item_name == "Simple Dish" and dish.stacked() and dish.size.x <= sheet_grid.column_width(),
+		"combo sheet: Simple Dish folds its name in the 84 column, as on the list (%.0f)" % dish.size.x)
+	# The fold rule on its own: one line only with UiNeedTile.FIT_ROOM (4) of the column to spare.
+	var probe := UiNeedTile.new("Simple Dish", 1, 3, UiNeedTile.Size.S)
+	root.add_child(probe)
+	var wide := probe.get_combined_minimum_size().x
+	probe.fit_width(wide)
+	var at_width := probe.stacked()
+	probe.fit_width(wide + UiNeedTile.FIT_ROOM)
+	_check(at_width and not probe.stacked(), "a tile exactly as wide as its column folds; with 4 to spare it stays one line (%.0f)" % wide)
+	probe.free()
 	town.close()
 	host.queue_free()
 	await process_frame

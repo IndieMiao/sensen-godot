@@ -28,7 +28,8 @@ const HEADPHONE_OFF := preload("res://assets/ui/icons/lucide/headphone-off.svg")
 const MIC := preload("res://assets/ui/icons/lucide/mic.svg")
 const MIC_OFF := preload("res://assets/ui/icons/lucide/mic-off.svg")
 const VOLUME_X := preload("res://assets/ui/icons/lucide/volume-x.svg")
-const LOCK := preload("res://assets/ui/icons/lucide/lock-keyhole.svg")
+## The banned lock (5A, 5B): the kit's solid lock (body filled, keyhole cut out), as the design draws it (SEN-C-706).
+const LOCK := preload("res://assets/ui/kit_icons/lock.svg")
 const CLOCK := preload("res://assets/ui/icons/lucide/clock-3.svg")
 const PLUS := preload("res://assets/ui/icons/lucide/plus.svg")
 const VOLUME := preload("res://assets/ui/icons/lucide/volume-2.svg")
@@ -335,7 +336,7 @@ class TeamZone extends PanelContainer:
 		toggles.visible = not paused
 		reconnect.visible = paused
 		faces.modulate.a = 0.5 if paused else 1.0
-		if team.banned(): mic.show_as(MIC_OFF_TEXT, LOCK, "banned")
+		if not team.can_speak(): mic.show_as(MIC_OFF_TEXT, LOCK, "banned")   # banned, or a listen-only grant (SEN-C-642)
 		elif team.microphone_on(): mic.show_as(MIC_ON, MIC, "on")
 		else: mic.show_as(MIC_OFF_TEXT, MIC_OFF, "refused" if team.microphone_refused() else "off")
 		if team.listening(): sound.show_as(SOUND_ON, HEADPHONES, "off")
@@ -560,7 +561,7 @@ class SceneRow extends Control:
 			if look != key.look: key.look = look
 		_place()
 	func _look() -> String:
-		if team.banned(): return "banned"
+		if not team.can_speak(): return "banned"   # banned, or a listen-only grant (SEN-C-642)
 		if team.microphone_on(): return "speaking" if team.speaking(team.self_handle()) else "on"
 		return "refused" if team.microphone_refused() else "off"
 	func sync() -> void:
@@ -713,6 +714,7 @@ class InviteCard extends PanelContainer:
 		if code == "IN_TEAM":
 			ask_switch()
 			return
+		if code == "TERMS": return   # the chat terms' card answered Not now: the invitation stays for another Join
 		queue_free()
 	## 2C: already in a team — `Switch teams?` first; Join leaves the old team and joins this one.
 	func ask_switch() -> void:

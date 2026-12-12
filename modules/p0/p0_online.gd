@@ -52,6 +52,11 @@ var outpost := ""
 ## draws a kit which took a room's place (the market plaza) in that layout's instances, apart from older clients'.
 var layout := ""
 var spawn_at := Vector2.ZERO
+## C-731 (q(311)'s server side, rooms.ts freePlace): this visit's places for its first join, in order (the spawn, then the
+## places round it; room metres x / z). The server stands us on the first one nobody in the layer is near and says where
+## in `joined.spawn`. Sent until a `joined` comes, then dropped: a reconnect or a rejoin after maintenance sends none.
+## Empty (P0's rooms): none sent, the server stands us at `spawn_at` as before.
+var spawns: Array[Vector2] = []
 var appearance: Dictionary = {}
 ## C-394: the fixed emotes this client draws, named in the join (`emotes`): the server sends an emote only to a client that
 ## named it. Empty (P0's rooms, 0.4.8): none named, none sent.
@@ -156,6 +161,7 @@ func start(outpost_id: String, at: Vector2) -> void:
 ## The join sent once the socket opens: the outpost, our door position, our look and the kit we draw there.
 func join_message() -> Dictionary:
 	var join := {"t": "join", "outpost": outpost, "at": [spawn_at.x, spawn_at.y]}
+	if not spawns.is_empty(): join.spawns = spawns.map(func(v: Vector2) -> Array: return [v.x, v.y])
 	if not appearance.is_empty(): join.appearance = appearance
 	if layout != "": join.layout = layout
 	if not emotes.is_empty(): join.emotes = emotes.duplicate()
@@ -340,6 +346,7 @@ func _message(text: String) -> void:
 			_last = {}
 			_last_tick = -1
 			_roster_in = false
+			spawns = []   # C-731: the visit's first join only
 			_log("joined room=%d self=%d epoch=%d" % [room, self_id, epoch])
 			joined.emit(m)
 		"roster":

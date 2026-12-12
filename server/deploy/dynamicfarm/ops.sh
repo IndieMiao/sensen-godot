@@ -19,6 +19,7 @@
 #   ops.sh voice ban <玩家或账号编号> <小时数> <原因…> --by <缩写>  禁语音，5 秒内收回语音证（SEN-C-541）；voice unban <编号> 解除
 #   ops.sh voice list [--all]                 还在禁语音中的人；输出含账号编号和昵称，必须重定向到受控存储
 #   ops.sh smoke [--invite] [<入口地址>]        冒烟（只读，不建号、不认领地块）；带 --invite 时从标准输入读一行 email,password 核对登录
+#   ops.sh city3d-claims                      已认领地块的编号，一行 JSON 数组（SEN-C-725，只读；全城 3D 楼定时重生成用）
 #   ops.sh voice-check                        用 .env 的 DF_LIVEKIT_* 调一次 US-voice 的管理接口，核对内网和密钥（SEN-C-556，只读）
 #   ops.sh status                             容器、健康检查、最近的发布和备份
 set -euo pipefail
@@ -91,30 +92,49 @@ check_env() {
   done
 }
 # 动态农场自己的语音（SEN-C-556）：US-voice 上的正式 LiveKit。五项要么都不填，要么都填对；值不打印。
-# 开关 DF_VOICE 保持关：开语音要另行批准，到时改这里，不靠往 .env 里加一行。
+# 开关 DF_VOICE（所有者 SEN-C-697#19 批准开，SEN-C-739）：只认一行 DF_VOICE=1。开着时五项、PARCEL_FRIENDS=1、房间、条款版本和
+# https 条款地址缺一项就拒绝，免得 deploy 备份、换了镜像后 app 才拒绝启动。不写 DF_VOICE 时只核对五项。
 # 同发信配置，只在 check、deploy 和 voice-check 时核对：备份（cron）、回滚和恢复不因为语音配置而停。
 DF_VOICE_KEYS="DF_LIVEKIT_URL DF_LIVEKIT_ADMIN_URL DF_LIVEKIT_API_KEY DF_LIVEKIT_API_SECRET DF_VOICE_NAMESPACE"
+# 这一项最多一行，写成 k=值（行首不加空格或 export，等号两边不加空格）：envget 只认这种写法。
+env_one() {
+  if grep -qE "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" "$ENV_FILE" && ! grep -qE "^$1=" "$ENV_FILE"; then
+    die ".env 的 $1 要写成 $1=值（行首不加空格或 export，等号两边不加空格）"
+  fi
+  [ "$(grep -cE "^$1=" "$ENV_FILE" || true)" -le 1 ] || die ".env 的 $1 写了不止一行：留一行"
+}
 check_df_voice() {
-  ! grep -qE "^[[:space:]]*(export[[:space:]]+)?DF_VOICE[[:space:]]*=" "$ENV_FILE" ||
-    die ".env 里先不要写 DF_VOICE：动态农场语音保持关，开语音要另行批准（SEN-C-556，见 README）"
-  local k n=0
+  local k n=0 missing=""
   for k in $DF_VOICE_KEYS; do
-    if grep -qE "^[[:space:]]*(export[[:space:]]+)?$k[[:space:]]*=" "$ENV_FILE" && ! grep -qE "^$k=" "$ENV_FILE"; then
-      die ".env 的 $k 要写成 $k=值（行首不加空格或 export，等号两边不加空格）"
-    fi
-    [ "$(grep -cE "^$k=" "$ENV_FILE" || true)" -le 1 ] || die ".env 的 $k 写了不止一行：留一行"
-    [ -z "$(envget "$k")" ] || n=$((n + 1))
+    env_one "$k"
+    if [ -n "$(envget "$k")" ]; then n=$((n + 1)); else missing="$missing $k"; fi
   done
-  [ "$n" != 0 ] || return 0
-  [ "$n" = 5 ] || die "语音配置 $DF_VOICE_KEYS 要么都填，要么都不填"
-  [[ "$(envget DF_LIVEKIT_URL)" =~ ^wss://[a-z0-9.-]+$ && "$(envget DF_LIVEKIT_URL)" != *-dev.* ]] ||
-    die "DF_LIVEKIT_URL 要是正式语音的 wss://<域名>（如 wss://df-voice.prismoworks.com），不能是测试的"
-  [[ "$(envget DF_LIVEKIT_ADMIN_URL)" =~ ^http://10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{2,5}$ ]] ||
-    die "DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址（如 http://10.94.1.6:7880），不走公网"
-  [ "$(envget DF_VOICE_NAMESPACE)" = df-prod ] || die "正式服的 DF_VOICE_NAMESPACE 要是 df-prod"
-  [[ "$(envget DF_LIVEKIT_API_KEY)" =~ ^[A-Za-z0-9]{3,64}$ ]] || die "DF_LIVEKIT_API_KEY 只能是字母数字"
-  local secret; secret=$(envget DF_LIVEKIT_API_SECRET)
-  [[ "$secret" =~ ^[A-Za-z0-9]{32,}$ ]] || die "DF_LIVEKIT_API_SECRET 要 32 位以上字母数字"
+  if [ "$n" != 0 ]; then
+    [ "$n" = 5 ] || die "语音配置 $DF_VOICE_KEYS 要么都填，要么都不填（缺${missing}）"
+    [[ "$(envget DF_LIVEKIT_URL)" =~ ^wss://[a-z0-9.-]+$ && "$(envget DF_LIVEKIT_URL)" != *-dev.* ]] ||
+      die "DF_LIVEKIT_URL 要是正式语音的 wss://<域名>（如 wss://df-voice.prismoworks.com），不能是测试的"
+    [[ "$(envget DF_LIVEKIT_ADMIN_URL)" =~ ^http://10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}:[0-9]{2,5}$ ]] ||
+      die "DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址（如 http://10.94.1.6:7880），不走公网"
+    [ "$(envget DF_VOICE_NAMESPACE)" = df-prod ] || die "正式服的 DF_VOICE_NAMESPACE 要是 df-prod"
+    [[ "$(envget DF_LIVEKIT_API_KEY)" =~ ^[A-Za-z0-9]{3,64}$ ]] || die "DF_LIVEKIT_API_KEY 只能是字母数字"
+    local secret; secret=$(envget DF_LIVEKIT_API_SECRET)
+    [[ "$secret" =~ ^[A-Za-z0-9]{32,}$ ]] || die "DF_LIVEKIT_API_SECRET 要 32 位以上字母数字"
+  fi
+  grep -qE "^[[:space:]]*(export[[:space:]]+)?DF_VOICE[[:space:]]*=" "$ENV_FILE" || return 0
+  [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?DF_VOICE[[:space:]]*=" "$ENV_FILE")" = 1 ] && grep -qxE "DF_VOICE=1" "$ENV_FILE" ||
+    die ".env 的 DF_VOICE 只能写一行 DF_VOICE=1（行首不加空格或 export，等号两边不加空格）；不开语音就删掉这一行"
+  for k in PARCEL_FRIENDS PARCEL_ONLINE REALTIME_ENABLED CHAT_TERMS_VERSION CHAT_TERMS_URL; do env_one "$k"; done
+  # 缺的项一次列全，不打印值。
+  local lack=""
+  [ "$n" = 5 ] || lack="$lack；语音配置$missing"
+  [ "$(envget PARCEL_FRIENDS)" = 1 ] || lack="$lack；PARCEL_FRIENDS=1（组队只在好友之间）"
+  case "$(envget PARCEL_ONLINE)" in ''|1) ;; *) lack="$lack；房间：PARCEL_ONLINE 不写或写 1" ;; esac
+  case "$(envget REALTIME_ENABLED)" in ''|1) ;; *) lack="$lack；房间：REALTIME_ENABLED 不写或写 1" ;; esac
+  case "$(envget CHAT_TERMS_VERSION)" in ''|2) ;; *) lack="$lack；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写" ;; esac
+  local url; url=$(envget CHAT_TERMS_URL)
+  [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^[:space:]]*)?$ && "${#url}" -le 512 ]] ||
+    lack="$lack；CHAT_TERMS_URL 要是 https:// 条款页面地址"
+  [ -z "$lack" ] || die "开语音（DF_VOICE=1）还缺：${lack#；}"
 }
 # 开放注册（C-101）后，验证邮箱、找回密码和站外删号的验证码都要真的发出去。只在 check 和 deploy 时核对：
 # 备份（cron）、回滚和恢复不因为缺发信配置而停。SMTP_URL 里有发信密码，只核对格式，不打印。
@@ -389,6 +409,13 @@ do_voice() {
   dc exec -T app ./node_modules/.bin/tsx tools/voice_bans.ts "$@"
 }
 
+# 已认领地块的编号（SEN-C-725）：生成全城 3D 楼的主机定时取（docs/plans/C-725.md）。只读，只有地块编号，不含玩家信息。
+do_city3d_claims() {
+  [ $# -eq 0 ] || die "用法：ops.sh city3d-claims"
+  check_env; check_release_env
+  dc exec -T app ./node_modules/.bin/tsx tools/city3d_claims.ts
+}
+
 do_smoke() {
   check_env; check_release_env
   # 默认在 app 容器里打它自己的 3000 端口；给了入口地址（如 https://…/dynamicfarm/v1）就走入口。
@@ -437,6 +464,7 @@ case "$cmd" in
   chat) do_chat "$@" ;;
   voice) do_voice "$@" ;;
   smoke) do_smoke "$@" ;;
+  city3d-claims) do_city3d_claims "$@" ;;
   voice-check) do_voice_check ;;
   status) do_status ;;
   *) sed -n '2,24p' "$0" >&2; exit 2 ;;

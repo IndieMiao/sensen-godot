@@ -36,8 +36,6 @@ static var played: Array[StringName] = []
 const PLAYED_KEPT := 64
 ## How many times each name (as a String) has played since reset(), for tests of whole flows.
 static var counts := {}
-## Milliseconds now; replaceable for tests (a stand-in clock).
-static var clock := Callable(Time, &"get_ticks_msec")
 ## §1.3: a fade-out's length.
 const FADE_OUT_MS := 150.0
 
@@ -45,6 +43,10 @@ static var _pool: Sfx
 static var _rows := {}
 static var _streams := {}
 static var _last_ms := {}
+
+## Tests only: when 0 or more, the clock in ms that the merging and tap rules read instead of Time.get_ticks_msec(),
+## so a test can say "39 ms later" without waiting on real frames (SEN-C-705). -1, the default, is the real clock.
+static var test_now_ms := -1
 
 var _voices: Array[AudioStreamPlayer] = []
 
@@ -63,7 +65,7 @@ static func play(sound: StringName, pitch := 0.0) -> bool:
 	if row.is_empty(): return false
 	var stream := _stream(str(row.get("path", "")))
 	if stream == null: return false
-	var now := int(clock.call())
+	var now := test_now_ms if test_now_ms >= 0 else Time.get_ticks_msec()
 	if _last_ms.has(sound) and now - int(_last_ms[sound]) < MERGE_MS: return false
 	var pool := _host()
 	if pool == null: return false

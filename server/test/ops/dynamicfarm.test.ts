@@ -386,7 +386,8 @@ cp "$1" "$out"
     expect(other.calls).toMatch(/^docker compose .* config -q$/m);
   });
 
-  // SEN-C-556：动态农场自己的语音（US-voice）五项要么都不填，要么都填对；语音开关 DF_VOICE 不论值都拒绝。不回显值，不碰 docker。
+  // SEN-C-556：动态农场自己的语音（US-voice）五项要么都不填，要么都填对。不回显值，不碰 docker。
+  // SEN-C-739：语音开关只认一行 DF_VOICE=1，开着时五项、PARCEL_FRIENDS=1、房间、条款第 2 版和 https 条款地址都要齐；不写开关时照旧。
   const DF_SECRET = 'f00d'.repeat(16);
   const DF_VOICE: Record<string, string> = {
     DF_LIVEKIT_URL: 'wss://df-voice.prismoworks.com', DF_LIVEKIT_ADMIN_URL: 'http://10.94.1.6:7880',
@@ -394,18 +395,21 @@ cp "$1" "$out"
   };
   const dfLines = (over: Record<string, string | undefined> = {}) =>
     Object.entries({ ...DF_VOICE, ...over }).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`);
+  // 正式服开语音那一份（docs/plans/C-735.md 第 2.5 节）；over 里 undefined 为不写那一项。
+  const VOICE_ON: Record<string, string> = {
+    DF_VOICE: '1', PARCEL_FRIENDS: '1', CHAT_TERMS_VERSION: '2', CHAT_TERMS_URL: 'https://gensen.app/terms-dynamic-farm',
+  };
+  const voiceOn = (over: Record<string, string | undefined> = {}) => [...dfLines(),
+    ...Object.entries({ ...VOICE_ON, ...over }).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${v}`)];
   const MAIL = ['SMTP_URL=smtps://user:secret-pass@mail.example.org:465', 'MAIL_FROM=Sensen <no-reply@example.org>'];
   const RELEASE = [`GIT_SHA=${'c'.repeat(40)}`, `APP_IMAGE=dynamicfarm-server:${'c'.repeat(40)}`, `APP_IMAGE_ID=sha256:${'d'.repeat(64)}`];
   const plainOps = (root: string) => { const m = PATH_LINE.exec(ops)!; return ops.replace(m[0], () => `PATH="\${PATH:+$PATH:}${m[1].split(':').map(d => root + d).join(':')}"; export PATH`); };
   const withInspect = (root: string) => plainOps(root).replace('docker image inspect --format \'{{.Id}}\' "$(envget APP_IMAGE)"', `echo sha256:${'d'.repeat(64)}`);
 
-  it.skipIf(realTools)('check takes the DF voice settings only all together and well-formed, and refuses the DF_VOICE switch', () => {
+  it.skipIf(realTools)('check takes the DF voice settings only all together and well-formed', () => {
     const refused: [string[], string][] = [
-      [[...dfLines(), 'DF_VOICE=on'], '.env 里先不要写 DF_VOICE'],
-      [['DF_VOICE='], '.env 里先不要写 DF_VOICE'],
-      [[...dfLines(), 'export DF_VOICE=on'], '.env 里先不要写 DF_VOICE'],
-      [dfLines({ DF_LIVEKIT_API_SECRET: undefined }), '要么都填，要么都不填'],
-      [dfLines({ DF_LIVEKIT_API_SECRET: '' }), '要么都填，要么都不填'],
+      [dfLines({ DF_LIVEKIT_API_SECRET: undefined }), '要么都填，要么都不填（缺 DF_LIVEKIT_API_SECRET）'],
+      [dfLines({ DF_LIVEKIT_API_SECRET: '' }), '要么都填，要么都不填（缺 DF_LIVEKIT_API_SECRET）'],
       [dfLines({ DF_LIVEKIT_URL: 'wss://df-voice-dev.prismoworks.com' }), 'DF_LIVEKIT_URL 要是正式语音'],
       [dfLines({ DF_LIVEKIT_URL: 'https://df-voice.prismoworks.com' }), 'DF_LIVEKIT_URL 要是正式语音'],
       [dfLines({ DF_LIVEKIT_ADMIN_URL: 'https://df-voice.prismoworks.com' }), 'DF_LIVEKIT_ADMIN_URL 要走 US-voice 的内网地址'],
@@ -424,8 +428,9 @@ cp "$1" "$out"
       expect(r.calls).toBe('');
       rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
     }
-    // 都填对，或照 env.example 都留空：check 走到了 compose config。
-    for (const lines of [dfLines(), Object.keys(DF_VOICE).map(k => `${k}=`)]) {
+    // 不写开关时：都填对，或照 env.example 都留空，check 走到了 compose config；好友、房间和条款几项不核对，和放行开关之前一样。
+    for (const lines of [dfLines(), Object.keys(DF_VOICE).map(k => `${k}=`),
+      [...dfLines(), 'PARCEL_FRIENDS=0', 'PARCEL_ONLINE=0', 'CHAT_TERMS_VERSION=1', 'CHAT_TERMS_URL=http://example.org/terms']]) {
       const r = stage(plainOps, 'check', [...MAIL, ...lines]);
       expect(r.calls, lines.join(' ')).toMatch(/^docker compose .* config -q$/m);
       expect(r.run.stderr + r.run.stdout).not.toContain('f00df00d');
@@ -436,6 +441,73 @@ cp "$1" "$out"
     expect(backup.run.status, backup.run.stderr).toBe(0);
     expect(backup.calls).toMatch(/pg_dump/);
   }, 60_000);
+
+  it.skipIf(realTools)('check and deploy take DF_VOICE=1 only with the voice lines, friends, rooms, terms v2 and an https terms page', () => {
+    const SWITCH = '.env 的 DF_VOICE 只能写一行 DF_VOICE=1';
+    const LACK = '开语音（DF_VOICE=1）还缺：';
+    const refused: [string[], string[]][] = [
+      // 开关别的写法：不论其它几项齐不齐都拒绝。
+      [voiceOn({ DF_VOICE: 'on' }), [SWITCH]],
+      [voiceOn({ DF_VOICE: '' }), [SWITCH]],
+      [voiceOn({ DF_VOICE: '0' }), [SWITCH]],
+      [voiceOn({ DF_VOICE: 'true' }), [SWITCH]],
+      [voiceOn({ DF_VOICE: '1 ' }), [SWITCH]],
+      [[...voiceOn({ DF_VOICE: undefined }), 'export DF_VOICE=1'], [SWITCH]],
+      [[...voiceOn({ DF_VOICE: undefined }), '  DF_VOICE=1'], [SWITCH]],
+      [[...voiceOn({ DF_VOICE: undefined }), 'DF_VOICE = 1'], [SWITCH]],
+      [[...voiceOn(), 'DF_VOICE=1'], [SWITCH]],
+      [['DF_VOICE='], [SWITCH]],
+      // 开着时缺一项：说明缺的是哪项。
+      [voiceOn().filter(l => !l.startsWith('DF_LIVEKIT_') && !l.startsWith('DF_VOICE_NAMESPACE')),
+        [`${LACK}语音配置 DF_LIVEKIT_URL DF_LIVEKIT_ADMIN_URL DF_LIVEKIT_API_KEY DF_LIVEKIT_API_SECRET DF_VOICE_NAMESPACE`]],
+      [voiceOn().filter(l => !l.startsWith('DF_LIVEKIT_API_SECRET=')), ['要么都填，要么都不填（缺 DF_LIVEKIT_API_SECRET）']],
+      [voiceOn().map(l => l.replace(/^DF_VOICE_NAMESPACE=.*/, 'DF_VOICE_NAMESPACE=df-dev')), ['DF_VOICE_NAMESPACE 要是 df-prod']],
+      [voiceOn({ PARCEL_FRIENDS: undefined }), [`${LACK}PARCEL_FRIENDS=1`]],
+      [voiceOn({ PARCEL_FRIENDS: '0' }), [`${LACK}PARCEL_FRIENDS=1`]],
+      [[...voiceOn({ PARCEL_FRIENDS: undefined }), 'export PARCEL_FRIENDS=1'], ['.env 的 PARCEL_FRIENDS 要写成 PARCEL_FRIENDS=值']],
+      [[...voiceOn(), 'PARCEL_FRIENDS=1'], ['.env 的 PARCEL_FRIENDS 写了不止一行']],
+      [voiceOn({ PARCEL_ONLINE: '0' }), [`${LACK}房间：PARCEL_ONLINE 不写或写 1`]],
+      [voiceOn({ REALTIME_ENABLED: '0' }), [`${LACK}房间：REALTIME_ENABLED 不写或写 1`]],
+      [voiceOn({ CHAT_TERMS_VERSION: '1' }), [`${LACK}聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写`]],
+      [voiceOn({ CHAT_TERMS_VERSION: '3' }), [`${LACK}聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写`]],
+      [voiceOn({ CHAT_TERMS_URL: undefined }), [`${LACK}CHAT_TERMS_URL 要是 https:// 条款页面地址`]],
+      [voiceOn({ CHAT_TERMS_URL: '' }), [`${LACK}CHAT_TERMS_URL 要是 https:// 条款页面地址`]],
+      [voiceOn({ CHAT_TERMS_URL: 'http://gensen.app/terms-dynamic-farm' }), [`${LACK}CHAT_TERMS_URL 要是 https:// 条款页面地址`]],
+      [voiceOn({ CHAT_TERMS_URL: 'https://gensen.app/terms dynamic farm' }), [`${LACK}CHAT_TERMS_URL 要是 https:// 条款页面地址`]],
+      // 缺好几项时一次列全。
+      [['DF_VOICE=1', 'PARCEL_ONLINE=0', 'CHAT_TERMS_VERSION=1'], [LACK, '语音配置 DF_LIVEKIT_URL', 'PARCEL_FRIENDS=1', 'PARCEL_ONLINE 不写或写 1',
+        'CHAT_TERMS_VERSION 写 2 或不写', 'CHAT_TERMS_URL 要是 https://']],
+    ];
+    for (const [lines, messages] of refused) {
+      for (const cmd of [['check'], ['deploy', 'c'.repeat(40), `sha256:${'d'.repeat(64)}`]]) {
+        const r = stage(plainOps, cmd, [...MAIL, ...lines]);
+        expect(r.run.status, `${cmd[0]} ${lines.join(' ')}`).not.toBe(0);
+        for (const m of messages) expect(r.run.stderr, `${cmd[0]} ${lines.join(' ')}`).toContain(m);
+        expect(r.run.stderr + r.run.stdout).not.toContain('f00df00d');
+        expect(r.run.stderr + r.run.stdout).not.toContain('gensen.app');
+        expect(r.calls).toBe('');
+        rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+      }
+    }
+    // 都齐：check 走到了 compose config；条款版本不写（app 开语音时默认第 2 版）、房间两项写 1 也一样。
+    for (const lines of [voiceOn(), voiceOn({ CHAT_TERMS_VERSION: undefined }), voiceOn({ PARCEL_ONLINE: '1', REALTIME_ENABLED: '1' }),
+      voiceOn({ CHAT_TERMS_URL: 'https://gensen.app:443/terms-dynamic-farm?v=2' })]) {
+      const r = stage(plainOps, 'check', [...MAIL, ...lines]);
+      expect(r.calls, lines.join(' ')).toMatch(/^docker compose .* config -q$/m);
+      expect(r.run.stderr + r.run.stdout).not.toContain('f00df00d');
+      rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    }
+    // deploy 也放行：走过 .env 核对，到了核对镜像那一步（替身 docker 不认 image inspect，停在“主机上没有”）。
+    const deploy = stage(plainOps, ['deploy', 'c'.repeat(40), `sha256:${'d'.repeat(64)}`], [...MAIL, ...voiceOn()]);
+    expect(deploy.run.stderr).toContain(`主机上没有 dynamicfarm-server:${'c'.repeat(40)}`);
+    expect(deploy.calls).toMatch(new RegExp(`^docker image inspect --format \\{\\{\\.Id\\}\\} dynamicfarm-server:${'c'.repeat(40)}$`, 'm'));
+    expect(deploy.run.stderr + deploy.run.stdout).not.toContain('f00df00d');
+    rmSync(tmp!, { recursive: true, force: true }); tmp = undefined;
+    // voice-check 同样认开着的 .env。
+    const voiceCheck = stage(withInspect, 'voice-check', [...MAIL, ...RELEASE, ...voiceOn()]);
+    expect(voiceCheck.run.status, voiceCheck.run.stderr).toBe(0);
+    expect(voiceCheck.calls).toMatch(/ run --rm --no-deps -T app node --input-type=module -e /);
+  }, 120_000);
 
   it.skipIf(realTools)('takes the five lines voice.sh keys writes for production as they are, and refuses the test ones', () => {
     const voiceDir = mkdtempSync(path.join(os.tmpdir(), 'df-voice-keys-'));

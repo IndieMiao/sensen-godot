@@ -5,6 +5,10 @@ extends Node
 signal changed
 ## SEN-C-542: the system refused the microphone at a Mic on (team mode); listening goes on (D-1453 5D).
 signal microphone_refused
+## SEN-C-740 (team mode): Mic on could not turn the microphone on — `MICROPHONE_UNAVAILABLE` on a device without one (the
+## package no longer requires one, C-737#27), `MICROPHONE_FAILED` when the plugin could not; listening goes on, the
+## microphone stays off.
+signal microphone_failed(code: String)
 
 var state := "idle"
 var error := ""
@@ -27,6 +31,15 @@ var listen_first := false
 ## recheck_microphone() finds it allowed (back from the system settings).
 var microphone_denied := false
 var _mic_request := ""   # the permission request's id while the system asks (team mode), "" otherwise
+## SEN-C-642 (team mode): whether this grant lets the phone talk — the server's `can_speak` (SEN-C-638: a teammate banned
+## from voice gets a listen-only grant, design SEN-C-540 v2 figure 5 "can listen, can't talk"); no field is a yes. While
+## false the microphone stays off and Mic on does nothing here (the team explains). A ban that starts or ends retires the
+## grant (VOICE_EXPIRED or a new room at the next heartbeat, voice_changed) and the next grant says again.
+var can_speak := true
+## SEN-C-642 (V-2215): the session ended because the app went to the background — also with the system's microphone
+## question up, when Home stops the app (the plugin's onMainStop ends the room as BACKGROUND): the team shows
+## `Voice paused`, never rejoins by itself. Cleared by the next join.
+var left_in_background := false
 var _backend: Object
 var _session: FarmSession
 ## How the grant is asked for: func(action: String, body: Dictionary) -> {ok: bool, json: Dictionary}, awaited; action is
@@ -36,6 +49,8 @@ var _p0 := false
 ## Refusals a retry cannot mend: the session ends with the code (Journey's, and P0's voice/join — 后裔 on #645: voice off,
 ## not in a room, a room without voice such as Market Square, the voice room full, the age gate, no player key).
 ## SEN-C-542: the dynamic farm's team voice adds its own (C-541): banned from voice, the chat terms not agreed to.
+## SEN-C-642: since SEN-C-638 a ban no longer refuses the grant (it comes listen-only, can_speak false); VOICE_BANNED stays
+## final only for a server that still refuses it, which would otherwise be asked again every 3 s.
 const FINAL_CODES := ["UNAUTHENTICATED", "VOICE_NO_PARTY", "VOICE_FULL", "MICROPHONE_DENIED",
 	"VOICE_OFF", "NOT_IN_ROOM", "VOICE_NOT_HERE", "VOICE_ROOM_FULL", "AGE_GATE", "VOICE_BANNED", "TERMS_REQUIRED"]
 var _wanted := false
@@ -128,6 +143,8 @@ func _start(request: Callable, p0: bool, listen := false) -> void:
 	_request = request
 	_p0 = p0
 	listen_first = listen
+	can_speak = true
+	left_in_background = false
 	_generation += 1
 	_request_id = _id()
 	_wanted = true
@@ -161,6 +178,7 @@ func leave() -> void:
 	participants = []
 	microphone = false
 	listening = true
+	can_speak = true
 	state = "idle"
 	changed.emit()
 	if not lease.is_empty() and request.is_valid(): _release(request, lease)
@@ -181,7 +199,12 @@ func invalidate_membership() -> void:
 ## first tap joined muted; 383 6372bffe); an idle session takes none.
 func set_microphone(enabled: bool) -> void:
 	if not _wanted: return
+	if listen_first and enabled and not can_speak: return   # a listen-only grant (SEN-C-642): the team says why
 	if listen_first and enabled and not _mic_request.is_empty(): return   # the system is asking already
+	if listen_first and enabled and not has_microphone():   # nothing to ask the system for (SEN-C-740)
+		_desired_microphone = false
+		microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+		return
 	if listen_first and enabled and not microphone_allowed():
 		if microphone_denied:   # asked and refused: the host explains (5D) rather than asking again
 			microphone_refused.emit()
@@ -208,6 +231,13 @@ func set_listening(enabled: bool) -> void:
 	_desired_listening = enabled
 	_backend.call("set_listening", _native_id, enabled)
 
+## SEN-C-642: the plugin's connect_voice_with (the first Sound with the room; capabilities `connect_listening`), or a test
+## adapter's.
+func _connects_listening() -> bool:
+	if _backend == null: return false
+	if _backend.get_script() != null: return _backend.has_method("connect_voice_with")
+	return bool(_caps().get("connect_listening", false))
+
 ## SEN-C-542: whether the microphone may be used without asking (the plugin's microphone_allowed; a test adapter's, or
 ## no as an old plugin cannot say).
 func microphone_allowed() -> bool:
@@ -215,6 +245,14 @@ func microphone_allowed() -> bool:
 	if _adapter_without("microphone_allowed"): return false
 	if _backend.get_script() == null and not bool(_caps().get("listen_only", false)): return false
 	return bool(_backend.call("microphone_allowed"))
+
+## SEN-C-740: whether the device has a microphone (the plugin's has_microphone, capabilities `microphone_check`; a test
+## adapter's). One that cannot say is taken as yes: the plugin still refuses to turn on a microphone it does not find.
+func has_microphone() -> bool:
+	if _backend == null: return false
+	if _backend.get_script() != null: return not _backend.has_method("has_microphone") or bool(_backend.call("has_microphone"))
+	if not bool(_caps().get("microphone_check", false)): return true
+	return bool(_backend.call("has_microphone"))
 
 ## SEN-C-542: back in front (from the system settings, 5D): a microphone allowed meanwhile is no longer refused.
 func recheck_microphone() -> void:
@@ -304,7 +342,12 @@ func _connect_voice() -> void:
 	_joining = false
 	var json: Dictionary = result.get("json", {}) if result.get("json") is Dictionary else {}
 	if generation != _generation or not _wanted or not _foreground:
-		if bool(result.get("ok", false)) and json.has("lease_id"): _release(request, str(json.lease_id))
+		# SEN-C-642 (V-2553): in team mode the server keeps one lease per request id and hands this same lease to the
+		# next join of this session (a fresh grant after voice_changed or a ban's end). Released here, it would retire the
+		# room again — voice_changed, another grant, another release — a loop of joins every ~200 ms till the rate limit.
+		# Kept while the session still wants the room; one no longer wanted (left, background) still lets it go.
+		var reused := listen_first and _wanted and request == _request
+		if bool(result.get("ok", false)) and json.has("lease_id") and not reused: _release(request, str(json.lease_id))
 		return
 	if not bool(result.get("ok", false)):
 		_failed(str(json.get("code", "VOICE_UNAVAILABLE")))
@@ -320,6 +363,9 @@ func _connect_voice() -> void:
 	if _p0:
 		peer_self = str(grant.self)
 		blocked = (grant.get("blocked", []) as Array).map(func(i): return str(i)) if grant.get("blocked") is Array else []
+	if listen_first:
+		can_speak = grant.get("can_speak") != false
+		if not can_speak: _desired_microphone = false
 	_lease_deadline = started + mini(20000, int(grant.lease_ms)) - 500
 	if _lease_deadline <= Time.get_ticks_msec():
 		_heartbeat_at = Time.get_ticks_msec() + 500
@@ -330,7 +376,12 @@ func _connect_voice() -> void:
 	state = "connecting"
 	error = ""
 	_heartbeat_at = Time.get_ticks_msec() + 4500
-	_backend.call("connect_voice", _native_id, str(grant.url), str(grant.token))
+	# team mode: the room is entered with the player's Sound already (V-2215 / V-2217: with Sound off nobody's audio is
+	# taken at Connected, not only after the connected event's set_listening); an older plugin starts listening
+	if listen_first and _connects_listening():
+		_backend.call("connect_voice_with", _native_id, str(grant.url), str(grant.token), _desired_listening)
+	else:
+		_backend.call("connect_voice", _native_id, str(grant.url), str(grant.token))
 	# the blocks before LiveKit is in the room: it takes no one's tracks by itself, so none of the blocked one's go
 	# through first (SGODOT-384, 384 046f7b43); again at connected
 	_apply_people()
@@ -358,6 +409,9 @@ func _heartbeat() -> void:
 			changed.emit()
 		return
 	if str(json.get("room", "")) != _room:
+		invalidate_membership()
+		return
+	if listen_first and json.has("can_speak") and (json.get("can_speak") != false) != can_speak:   # the right to talk moved: a fresh grant
 		invalidate_membership()
 		return
 	_lease_deadline = started + mini(20000, int(json.get("lease_ms", 0))) - 500
@@ -408,6 +462,7 @@ func _on_native_event(raw: String) -> void:
 			microphone = false
 			participants = []
 			if str(event.get("reason", "")) in ["BACKGROUND", "LEFT"]:
+				left_in_background = str(event.get("reason", "")) == "BACKGROUND"   # before leave()'s changed (V-2541)
 				leave()
 			else:
 				state = "reconnecting"
@@ -417,6 +472,9 @@ func _on_native_event(raw: String) -> void:
 			if listen_first and code == "MICROPHONE_DENIED":   # taken away meanwhile: listening goes on (5D)
 				microphone_denied = true
 				_desired_microphone = false
+			elif listen_first and code in ["MICROPHONE_UNAVAILABLE", "MICROPHONE_FAILED"]:   # listening goes on (SEN-C-740)
+				_desired_microphone = false
+				microphone_failed.emit(code)
 			else: error = code
 	changed.emit()
 
@@ -428,7 +486,7 @@ func _microphone_answer(granted: bool) -> void:
 		changed.emit()
 		return
 	microphone_denied = not granted
-	if granted: _apply_microphone(true)   # the system's yes is enough (its answer may come before it reads as allowed)
+	if granted and can_speak: _apply_microphone(true)   # the system's yes is enough (its answer may come before it reads as allowed)
 	else: _desired_microphone = false
 	changed.emit()
 
@@ -443,7 +501,9 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED:
 		_foreground = false
 		# the system's microphone question pauses the app too (team mode): the room stays, as the plugin keeps it
-		if state != "permission" and _wanted and _mic_request.is_empty(): leave()
+		if state != "permission" and _wanted and _mic_request.is_empty():
+			left_in_background = listen_first   # before leave()'s changed (V-2541)
+			leave()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		_foreground = true
 		recheck_microphone()
@@ -479,6 +539,6 @@ static func error_text(code: String) -> String:
 		"VOICE_BUSY": "Voice service is busy. Retrying...",
 		"VOICE_NO_PARTY": "Join a party before using voice", "VOICE_FULL": "Party voice is full (8 people)",
 		"MICROPHONE_DENIED": "Microphone access was denied. You can enable it in Settings.",
-		"MICROPHONE_FAILED": "Could not enable the microphone", "VOICE_EXPIRED": "Voice session expired. Join again.",
+		"MICROPHONE_FAILED": "Could not enable the microphone", "MICROPHONE_UNAVAILABLE": "No microphone found", "VOICE_EXPIRED": "Voice session expired. Join again.",
 		"UNAUTHENTICATED": "Reconnect your game account to use voice"}
 	return L10n.text(str(messages.get(code, "Party voice is unavailable. Try again.")))

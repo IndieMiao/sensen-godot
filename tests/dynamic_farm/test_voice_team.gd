@@ -12,6 +12,14 @@ extends SceneTree
 ## - the Friends page (1A–1G, 5E–5G): the team zone and the list moved 158 down, the invite icon, the member menu, the
 ##   report drawer's voice reasons none chosen, the Block card's team line, the microphone's explanation (5D);
 ## - the scene row (3A–3C, 5B): only in a team, its count, the key's looks, the pill's tap, the toast under it.
+## SEN-C-642 (the server's SEN-C-638 and C-542's review suggestions V-2215, V-2217, V-2225):
+## - banned: the room stays, listening (a listen-only grant), the key's lock; the ban over, a fresh grant, Mic on works;
+## - `Offensive chat` goes as offensive_message;
+## - Mutes per account (another account starts with none; deleting the account here removes its file), and set on the
+##   room however it was joined (the mic key too);
+## - Home over the microphone question: `Voice paused`, not back by itself;
+## - the chat terms: TERMS_REQUIRED at Join or an invitation asks first, then once more; the room refused for the terms
+##   is joined again once they are agreed to (anywhere), and the mic key asks them.
 var Api: GDScript
 var Team: GDScript
 var Ui: GDScript
@@ -21,8 +29,8 @@ var AgeGate: GDScript
 var checks := 0
 var failures := 0
 # C-672: the mutes' and the age answer's files, one per process (the project's checkouts on a machine share user://);
-# removed when the run ends.
-var MUTES := "user://test_voice_mutes_%d.json" % OS.get_process_id()
+# removed when the run ends. SEN-C-642: the mutes' one per account (%s: the account's key).
+var MUTES := "user://test_voice_mutes_%d_%%s.json" % OS.get_process_id()
 var AGE := "user://test_voice_team_age_%d.json" % OS.get_process_id()
 
 class FakeAccount extends RefCounted:
@@ -35,6 +43,15 @@ class FakeNet extends Node:
 	signal account_changed(signed_in: bool)
 	var account := FakeAccount.new()
 	var client = null
+	var deleted_here := false
+
+## ParcelChatTerms as far as the voice team uses it (agreed_version, refused).
+class FakeTerms extends RefCounted:
+	var agreed_version := 1
+	var refusals := 0
+	func refused() -> void:
+		agreed_version = 0
+		refusals += 1
 
 class FakeSocial extends Node:
 	signal message(m: Dictionary)
@@ -73,12 +90,21 @@ class FakeFriends extends Node:
 	func unread_of(_h: String) -> int: return 0
 	func last_of(_h: String) -> Dictionary: return {}
 	func pending(_h: String) -> bool: return false
-	func agree_to_chat(_layer, _toast = null) -> bool: return true
+	var terms := FakeTerms.new()
+	var agree := true
+	var asked_terms: Array = []   # the layers the terms card was asked over
+	func chat_terms() -> RefCounted: return terms
+	func agree_to_chat(layer, _toast = null) -> bool:
+		asked_terms.append(layer)
+		await get_tree().process_frame
+		if agree: terms.agreed_version = 2
+		return agree
 
 ## PartyVoiceSession as far as the voice team uses it.
 class FakeVoice extends Node:
 	signal changed
 	signal microphone_refused
+	signal microphone_failed(code: String)
 	var participants: Array = []
 	var microphone := false
 	var listening := true
@@ -88,6 +114,8 @@ class FakeVoice extends Node:
 	var asking := false
 	var calls: Array = []
 	var supports := true
+	var can_speak := true
+	var left_in_background := false
 	var _active := false
 	var request := Callable()
 	func supported() -> bool: return supports
@@ -97,6 +125,8 @@ class FakeVoice extends Node:
 		request = r
 		_active = true
 		listen_first = true
+		left_in_background = false
+		error = ""
 		changed.emit()
 	func leave() -> void:
 		calls.append(["leave"])
@@ -122,6 +152,10 @@ class FakeVoice extends Node:
 	func named(kind: String) -> Array: return calls.filter(func(c): return c[0] == kind)
 
 func _initialize() -> void:
+	# C-742: English whatever this machine's user:// language.cfg / p0_language.cfg say (no file: the game's default 中文,
+	# `旅人 ffff`). As SENSEN_LANGUAGE=en, which tools/ci/dynamic_farm_tests.sh exports and Localization / use_p0 honour.
+	OS.set_environment("SENSEN_LANGUAGE", "en")
+	TranslationServer.set_locale("en")
 	create_timer(120.0).timeout.connect(func():
 		print("FAIL timed out")
 		print("VOICE_TEAM checks=%d failures=%d" % [checks, failures + 1])
@@ -184,10 +218,21 @@ func setup() -> Array:
 	root.add_child(f)
 	var v := FakeVoice.new()
 	root.add_child(v)
-	if FileAccess.file_exists(MUTES): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES))
+	remove_mutes()
 	var t := service(f, v)
 	await frames(3)
 	return [t, f, v]
+
+func mutes_file(user: String) -> String: return MUTES % user.sha256_text().substr(0, 16)
+func remove_mutes() -> void:
+	for u in ["u1", "u2"]:
+		if FileAccess.file_exists(mutes_file(u)): DirAccess.remove_absolute(ProjectSettings.globalize_path(mutes_file(u)))
+
+func push_team(f: Node, members: Array, leader := "") -> void:
+	var tm := team_of(members, leader)
+	status.team = tm
+	f.social.message.emit({"t": "team", "id": tm.id, "leader": tm.leader, "members": tm.members, "max": 8})
+	await frames()
 
 func teardown(parts: Array) -> void:
 	for n in parts: if is_instance_valid(n): n.queue_free()
@@ -201,7 +246,7 @@ func _run() -> void:
 	AgeGate = load("res://modules/dynamic_farm/age_gate.gd")
 	AgeGate.record_path = AGE
 	AgeGate.keep(true)
-	if FileAccess.file_exists(MUTES): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES))
+	remove_mutes()
 
 	# ---- ParcelVoiceTeamApi
 	var a: RefCounted = api()
@@ -222,7 +267,10 @@ func _run() -> void:
 	await a.report(LEO, "offensive_voice")
 	verify(sent[-5] == ["POST", "/parcels/voice/team/invite", {"handle": LEO}], "invite: path and body")
 	verify(sent[-4][2] == {"team": "fedcba9876543210", "switch": true} and sent[-3][2] == {"team": "fedcba9876543210"}, "accept: switch only when asked")
-	verify(sent[-2][2].reason == "other" and sent[-1][2].reason == "offensive_voice", "report: Offensive chat goes as other (not a team reason)")
+	verify(sent[-2][2].reason == "offensive_message" and sent[-1][2].reason == "offensive_voice",
+		"report: Offensive chat goes as offensive_message (SEN-C-642; counted for the chat mute, not the voice ban)")
+	await a.report(LEO, "nonsense")
+	verify(sent[-1][2].reason == "other", "report: a reason the team does not take goes as other")
 	answers["/parcels/voice/team/invite"] = {"ok": false, "status": 403, "json": {"ok": false, "code": "VOICE_BANNED", "until": 5000}}
 	var r: Dictionary = await a.invite(LEO)
 	verify(not r.ok and r.code == "VOICE_BANNED" and r.until == 5000, "a refusal: its code and until")
@@ -277,6 +325,22 @@ func _run() -> void:
 	verify(posts("/parcels/voice/age").size() == 1, "not sent again this launch")
 	await teardown([t3, f3, v3])
 	answers.clear()
+
+	# C-718: the account's answer on the server holds on this phone too: a no closes chat as well as voice
+	sent.clear()
+	status = base_status()
+	status.age_ok = false
+	var f4 := FakeFriends.new()
+	root.add_child(f4)
+	var v4 := FakeVoice.new()
+	root.add_child(v4)
+	var t4 := service(f4, v4)
+	await frames(3)
+	verify(t4.server_age == false and not t4.shows() and not AgeGate.passed() and not AgeGate.chat_allowed(),
+		"the server's no: kept on this phone (no voice, no chat)")
+	verify(posts("/parcels/voice/age").is_empty(), "the server has one: nothing sent")
+	await teardown([t4, f4, v4])
+	AgeGate.keep(true)
 
 	# ---- invite (2A, 2D, 2E)
 	p = await setup()
@@ -593,6 +657,262 @@ func _run() -> void:
 	verify(not src.contains("UiTokens.COLOR_PRIMARY") and not src.contains("UiTokens.COLOR_ACTION_PRIMARY"),
 		"voice_team_ui: no part fixed to P0's primary; all read UiPalette.primary() (C-687)")
 
-	for path in [MUTES, AGE]: if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	await _c642()
+	await _c740()
+	remove_mutes()
+	if FileAccess.file_exists(AGE): DirAccess.remove_absolute(ProjectSettings.globalize_path(AGE))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+# ---------------------------------------------------------------- SEN-C-642
+func _c642() -> void:
+	var future := int(Time.get_unix_time_from_system() * 1000.0) + 3600000
+
+	# ---- banned: listening on, the lock; the ban over, a fresh grant (AC1)
+	var p := await setup()
+	var t: Node = p[0]
+	var f: Node = p[1]
+	var v: Node = p[2]
+	await push_team(f, [me(), LEO], me())
+	verify(v.active(), "C-642 ban: in a team, the room joined")
+	status.voice_banned_until = future
+	f.social.message.emit({"t": "voice_changed"})   # the server's banned(): the grant retired, voice_changed
+	await frames(3)
+	v.can_speak = false   # the fresh grant is listen-only (SEN-C-638)
+	t.changed.emit()
+	verify(t.banned() and v.active() and v.named("leave").is_empty(), "C-642 ban: still in the voice room, listening (not left)")
+	verify(not t.can_speak(), "C-642 ban: can't speak")
+	t._follow_voice()
+	verify(v.active() and v.named("leave").is_empty(), "C-642 ban: following the team keeps the room")
+	var mics: int = v.named("microphone").size()
+	t.set_microphone(true)
+	verify(v.named("microphone").size() == mics and str(f.said.back()).begins_with("Voice chat is off for you until "), "C-642 ban: Mic on says the ban's line, the mic stays off")
+	var canvas := Control.new()
+	canvas.size = Vector2(360, 780)
+	root.add_child(canvas)
+	var chip := Control.new()
+	chip.position = Vector2(200, 100)
+	chip.size = Vector2(148, 30)
+	canvas.add_child(chip)
+	var row: Control = Ui.SceneRow.new(t, chip)
+	canvas.add_child(row)
+	await frames(2)
+	verify((row.get("key") as Control).get("look") == "banned", "C-642 ban: the scene key's lock (5B)")
+	var page: Control = FriendsPage.new(f, 0.0, 0.0, 0, t)
+	page.size = Vector2(360, 780)
+	root.add_child(page)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	await frames(3)
+	var zone: Control = page.get("zone")
+	verify((zone.get("mic") as Control).get("look") == "banned", "C-642 ban: the team zone's Mic pill with the lock (5A)")
+	verify(Ui.LOCK.resource_path == "res://assets/ui/kit_icons/lock.svg" and (zone.get("mic") as Control).get("icon_tex") == Ui.LOCK,
+		"C-706: the banned Mic pill and the key's badge draw the solid lock (5A / 5B), not the outline one")
+	# the ban ends on this phone's clock: a fresh grant asked at once
+	var inv: int = v.named("invalidate").size()
+	t.banned_until = int(Time.get_unix_time_from_system() * 1000.0) - 1
+	status.voice_banned_until = null
+	await frames(2)
+	verify(v.named("invalidate").size() == inv + 1 and v.active(), "C-642 ban over: a fresh grant, still in the team and the room")
+	v.can_speak = true   # the fresh grant lets the player talk
+	t.changed.emit()
+	await frames(2)
+	verify(t.can_speak() and (row.get("key") as Control).get("look") == "off" and (zone.get("mic") as Control).get("look") == "off", "C-642 ban over: the lock gone")
+	t.set_microphone(true)
+	verify(v.microphone and v.named("microphone").back() == ["microphone", true], "C-642 ban over: Mic on works without leaving the team")
+	t.set_microphone(false)
+	# a listen-only grant while this phone sees no ban (lifted early, the status not read yet): Mic on asks a fresh grant
+	v.can_speak = false
+	t.changed.emit()
+	await frames()
+	verify((row.get("key") as Control).get("look") == "banned", "C-642: a listen-only grant shows the lock too")
+	inv = v.named("invalidate").size()
+	var reads: int = sent.filter(func(x): return x[1] == "/parcels/voice/team").size()
+	mics = v.named("microphone").size()
+	t.set_microphone(true)
+	await frames(2)
+	verify(v.named("invalidate").size() == inv + 1 and v.named("microphone").size() == mics
+		and sent.filter(func(x): return x[1] == "/parcels/voice/team").size() > reads, "C-642: Mic on over a listen-only grant without a ban: a fresh grant and the status read")
+	v.can_speak = true
+	page.queue_free()
+	canvas.queue_free()
+	await teardown(p)
+
+	# ---- Mutes per account; deleting the account here removes its file (AC3)
+	p = await setup()
+	t = p[0]; f = p[1]; v = p[2]
+	t.set_muted(LEO, true)
+	verify(FileAccess.file_exists(mutes_file("u1")) and not FileAccess.file_exists(mutes_file("u2")), "C-642 mutes: kept in this account's own file")
+	t.net.account.user_id = "u2"
+	t.net.account.token = "t2"
+	await frames(3)
+	verify(not t.is_muted(LEO) and t.mutes.is_empty(), "C-642 mutes: another account on this phone starts with none")
+	v.calls.clear()
+	await push_team(f, [me(), LEO], me())
+	verify(v.named("muted").filter(func(c): return c[1] == LEO and c[2]).is_empty(), "C-642 mutes: the other account's Mute not set on its room")
+	t.net.account.user_id = "u1"
+	t.net.account.token = "t1"
+	await frames(3)
+	verify(t.is_muted(LEO), "C-642 mutes: back on the first account, its Mute again")
+	t.net.deleted_here = true
+	t.net.account.on = false   # deleted here: signed out (Net.delete_account)
+	await frames(3)
+	verify(not FileAccess.file_exists(mutes_file("u1")) and t.mutes.is_empty(), "C-642 mutes: the account deleted here, its file gone")
+	t.net.deleted_here = false
+	t.net.account.on = true
+	await frames(3)
+	verify(not t.is_muted(LEO), "C-642 mutes: signed in again after the deletion, none kept")
+	await teardown(p)
+
+	# ---- the mic key's way into the room sets the Mutes too (V-2225 suggestion 1)
+	p = await setup()
+	t = p[0]; f = p[1]; v = p[2]
+	await push_team(f, [me(), LEO, MIA], me())
+	t.set_muted(MIA, true)
+	v.leave()
+	t.paused = false
+	v.calls.clear()
+	t.set_microphone(true)
+	await frames()
+	var order: Array = v.calls.map(func(c): return c[0])
+	verify(order.has("join_team") and v.calls.has(["muted", MIA, true]) and order.find("muted") > order.find("join_team"),
+		"C-642: joined by the mic key, the kept Mute set on the room")
+	await teardown(p)
+
+	# ---- Home over the microphone question (V-2215): `Voice paused`, not back by itself
+	p = await setup()
+	t = p[0]; f = p[1]; v = p[2]
+	await push_team(f, [me(), LEO], me())
+	v.asking = true
+	t._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	verify(not t.paused and v.active(), "C-642: the system's question pauses the app, the room stays")
+	v.asking = false
+	v.leave()   # Home: the plugin's onMainStop ends the room as BACKGROUND
+	v.left_in_background = true
+	v.changed.emit()
+	await frames()
+	verify(t.paused, "C-642: the room ended in the background with the question up: `Voice paused`")
+	var joins: int = v.named("join_team").size()
+	t.refresh()   # back in front: the status read
+	await frames(3)
+	verify(not v.active() and v.named("join_team").size() == joins, "C-642: back in front, not joined again by itself (1F)")
+	t.reconnect()
+	verify(v.active() and not t.paused, "C-642: Reconnect joins again")
+	await teardown(p)
+
+	# ---- the chat terms at Join and at an invitation (AC4)
+	p = await setup()
+	t = p[0]; f = p[1]; v = p[2]
+	var host := Control.new()
+	host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(host)
+	t.push_host(host, func() -> float: return 140.0)
+	var accepts := [0]
+	answers["/parcels/voice/team/accept"] = func(_b):
+		accepts[0] += 1
+		if f.terms.agreed_version < 2: return {"ok": false, "status": 403, "json": {"ok": false, "code": "TERMS_REQUIRED"}}
+		return {"ok": true, "status": 200, "json": {"ok": true, "team": team_of([MIA, me()])}}
+	f.agree = false
+	var code: String = await t.accept({"team": "fedcba9876543210"})
+	verify(code == "TERMS" and accepts[0] == 1 and f.asked_terms.size() == 1 and f.asked_terms[0] == host and f.terms.refusals >= 1,
+		"C-642 terms: Join refused for the terms: the terms card over the scene first; Not now, nothing more")
+	verify(not t.in_team() and not t.pending("team"), "C-642 terms: Not now leaves the player out of the team, the key free")
+	f.agree = true
+	code = await t.accept({"team": "fedcba9876543210"})
+	verify(code == "" and accepts[0] == 3 and f.asked_terms.size() == 2 and t.in_team() and f.said.back() == Team.JOINED,
+		"C-642 terms: agreed on the card: Join goes again and joins")
+	# an invitation
+	await t.leave()
+	f.terms.agreed_version = 1
+	var invites := [0]
+	answers["/parcels/voice/team/invite"] = func(_b):
+		invites[0] += 1
+		if f.terms.agreed_version < 2: return {"ok": false, "status": 403, "json": {"ok": false, "code": "TERMS_REQUIRED"}}
+		return {"ok": true, "status": 200, "json": {"ok": true, "team": team_of([me()]), "expires": 1}}
+	f.said.clear()
+	await t.invite(LEO)
+	verify(invites[0] == 2 and f.asked_terms.size() == 3 and f.said.back() == Team.INVITE_SENT, "C-642 terms: an invitation refused for the terms: the card, then sent")
+	f.terms.agreed_version = 1
+	f.agree = false
+	f.said.clear()
+	await t.invite(MIA)
+	verify(invites[0] == 3 and f.said.is_empty() and not t.pending(MIA), "C-642 terms: Not now on the card: no invitation, no failure line")
+	f.agree = true
+	answers.clear()
+	# the invite card's Join: Not now on the terms keeps the card for another Join
+	var exp := int(Time.get_unix_time_from_system() * 1000.0) + 60000
+	f.terms.agreed_version = 1
+	answers["/parcels/voice/team/accept"] = func(_b):
+		if f.terms.agreed_version < 2: return {"ok": false, "status": 403, "json": {"ok": false, "code": "TERMS_REQUIRED"}}
+		return {"ok": true, "status": 200, "json": {"ok": true, "team": team_of([MIA, me()])}}
+	f.social.message.emit({"t": "team_invite", "team": "fedcba9876543210", "from": MIA, "name": "Mia", "members": [{"handle": MIA, "name": "Mia"}], "expires": exp})
+	await frames()
+	var card: Control = t.invite_card()
+	f.agree = false
+	(card.get("join_key") as UiCommandButton).activated.emit()
+	await frames(4)
+	verify(is_instance_valid(card) and t.invite_card() == card, "C-642 terms: the invite card's Join, Not now on the terms: the card stays")
+	f.agree = true
+	(card.get("join_key") as UiCommandButton).activated.emit()
+	await frames(4)
+	verify(t.in_team() and t.invite_card() == null, "C-642 terms: Join again, agreed: joined")
+	answers.clear()
+	host.queue_free()
+	await teardown(p)
+
+	# ---- the room refused for the terms: joined again once agreed, the mic key asks them (V-2217 suggestion 2)
+	p = await setup()
+	t = p[0]; f = p[1]; v = p[2]
+	var host2 := Control.new()
+	host2.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.add_child(host2)
+	t.push_host(host2, func() -> float: return 140.0)
+	await push_team(f, [me(), LEO], me())
+	v.error = "TERMS_REQUIRED"   # the grant refused for the terms (the version moved on): the session ends
+	v.leave()
+	await frames(3)
+	verify(not v.active() and f.terms.agreed_version == 0 and f.terms.refusals == 1, "C-642 terms: the room refused for the terms: given up, the terms asked again")
+	joins = v.named("join_team").size()
+	t._follow_voice()
+	verify(v.named("join_team").size() == joins, "C-642 terms: not joined again by itself")
+	f.terms.agreed_version = 2   # agreed in another chat place
+	await frames(2)
+	verify(v.active() and v.named("join_team").size() == joins + 1, "C-642 terms: agreed (anywhere): the room joined again")
+	v.error = "TERMS_REQUIRED"
+	v.leave()
+	await frames(3)
+	f.agree = true
+	f.asked_terms.clear()
+	t.set_microphone(true)
+	await frames(4)
+	verify(f.asked_terms.size() == 1 and f.asked_terms[0] == host2 and v.active() and v.named("microphone").back() == ["microphone", true],
+		"C-642 terms: the mic key while refused for the terms: the card, then the room and the mic")
+	# the ban's end clears an older server's VOICE_BANNED refusal
+	v.error = "VOICE_BANNED"
+	v.leave()
+	await frames(3)
+	t.banned_until = int(Time.get_unix_time_from_system() * 1000.0) + 50
+	joins = v.named("join_team").size()
+	for i in 30:
+		await frames()
+		if v.active(): break
+	verify(v.active() and v.named("join_team").size() == joins + 1, "C-642: an older server's VOICE_BANNED: joined again when the ban ends")
+	host2.queue_free()
+	await teardown(p)
+
+# ---------------------------------------------------------------- SEN-C-740
+func _c740() -> void:
+	# ---- Mic on on a device without a microphone: its line, still in the room listening, the key Mic off
+	var p := await setup()
+	var t: Node = p[0]
+	var f: Node = p[1]
+	var v: Node = p[2]
+	v.microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+	verify(f.said.is_empty(), "C-740: not in a team: nothing said")
+	await push_team(f, [me(), LEO], me())
+	verify(v.active(), "C-740: in a team, the room joined")
+	v.microphone_failed.emit("MICROPHONE_UNAVAILABLE")
+	verify(f.said.back() == t.NO_MICROPHONE and t.NO_MICROPHONE == "No microphone found", "C-740: no microphone: `No microphone found`")
+	verify(v.active() and v.named("leave").is_empty() and not t.microphone_on(), "C-740: no microphone: still in the room, Mic off")
+	v.microphone_failed.emit("MICROPHONE_FAILED")
+	verify(f.said.back() == t.FAILED and v.active(), "C-740: the plugin failed: `Didn't go through · try again`, still in the room")
+	await teardown(p)

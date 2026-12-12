@@ -22,6 +22,7 @@
  * 默认值按所有者拍板 Q-39（C-34#14）与 Q-40（C-33#14），经济按 C-30#29 第 3–5 题（C-30#30 写入的推荐）。
  * 来源是 assets/farm/data/dynamic_farm.json；它不在 content_version 的指纹里，改它不影响旧农场存档。
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseEnergyRules, type EnergyRules } from './energy.js';
@@ -450,7 +451,30 @@ export function gatherSourceOf(rules: ParcelRules, model: string): GatherSource 
 }
 
 export function loadParcelRules(contentDir: string): ParcelRules {
-  return parseParcelRules(JSON.parse(readFileSync(path.join(contentDir, RULES_FILE), 'utf8')));
+  return loadPublishedRules(contentDir).rules;
+}
+
+/**
+ * C-750 规则下发：客户端拿到的规则表。version 是规则文件原样字节的 SHA-256（十六进制）：包里那份没改过时，客户端算出的
+ * 和这里一样，不用下载；改了任何一个字也换一个版本。text 是文件原文，原样发给客户端；服务端判定用同一份解析出的 rules。
+ */
+export interface PublishedRules {
+  version: string;
+  text: string;
+}
+
+export const rulesVersionOf = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** 规则文件读一次：解析出服务端判定用的规则，同一份原文和版本号给客户端（C-750）。不合法就抛错，进程不启动。 */
+export function loadPublishedRules(contentDir: string): { rules: ParcelRules; published: PublishedRules } {
+  const text = readFileSync(path.join(contentDir, RULES_FILE), 'utf8');
+  return { rules: parseParcelRules(JSON.parse(text)), published: { version: rulesVersionOf(text), text } };
+}
+
+/** 没有规则文件原文时（测试、只传规则对象的 QA 服务）：按规则对象序列化一份发出去，版本号按这份算。 */
+export function publishRules(rules: ParcelRules): PublishedRules {
+  const text = JSON.stringify(rules);
+  return { version: rulesVersionOf(text), text };
 }
 
 /** 数据集所属社区；未登记的数据集返回 null。 */

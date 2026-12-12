@@ -1,8 +1,11 @@
 /**
  * 聊天内容过滤（C-521；方案 docs/plans/C-514.md 第 2.4 节）：私聊（C-523）和房间频道（C-529）发言前都过一遍。
  *
- * - 先整理：NFKC（全角字母数字变半角）、换行和控制字符换成空格、去掉零宽和方向控制字符、连续空白并成一个、去掉首尾空白。
+ * - 先整理：换行和控制字符换成空格、去掉零宽和方向控制字符、连续空白并成一个、去掉首尾空白。
  *   整理后 1–max_chars 个字（按码点数），UTF-8 不超过 max_bytes 字节；发出去的就是整理后的文字。
+ *   整理不做 NFKC：玩家打的全角标点、全角字符原样发出去（SEN-C-732：以前整句 NFKC，“，：！？”变成了 “, : ! ?”）。
+ * - 比对用另一个样子（chatProbe）：整理后的文字再做 NFKC（全角字母数字、圈号数字、全角点号变半角）并再整理一遍，
+ *   词表、联系方式和重复判断都按它比，所以拦截结果和以前整句 NFKC 时一样。
  * - 词表：和昵称词表同一格式、同一套折叠和比对（accounts/name_filter.ts：大小写、重音、同形字母、数字替写、拆开拼写、
  *   字母重复；只有整个是数字的词不按替写读，455 不算 ass），另配一份文件，默认 server/data/chat_blocklist.txt，环境变量 CHAT_BLOCKLIST_FILE 可换；启动时读一次。
  *   中文这类不用空格的文字整句算一个词，只能按“包含”拦，`=` 开头的整词规则对它不起作用。
@@ -39,9 +42,14 @@ const CONTROL = /[\p{Cc}\u2028\u2029]/gu;
 const FORMAT = /\p{Cf}/gu;
 const ZWJ = /\u200D/g;
 
-/** 发出去的文字：整理后的样子（见文件头）。 */
+/** 发出去的文字：整理后的样子（见文件头）；不做 NFKC，全角标点和全角字符原样保留。 */
 export function tidyChat(raw: string): string {
-  return raw.normalize('NFKC').replace(CONTROL, ' ').replace(FORMAT, c => (c === '\u200D' ? c : '')).replace(/\s+/gu, ' ').trim();
+  return raw.replace(CONTROL, ' ').replace(FORMAT, c => (c === '\u200D' ? c : '')).replace(/\s+/gu, ' ').trim();
+}
+
+/** 比对用的样子：NFKC 后再整理（NFKC 会把全角空格这类变成普通空白，再并一次）。只拿来查，不发出去。 */
+export function chatProbe(text: string): string {
+  return tidyChat(tidyChat(text).normalize('NFKC'));
 }
 
 // 中文数字（含大写）当阿拉伯数字数；全角、圈号数字 NFKC 已经变成 0–9。
@@ -85,7 +93,7 @@ const EMAIL = [
 
 /** 这句话里有没有联系方式；有就回是哪一类。 */
 export function contactIn(text: string, digitRunLength = CHAT_FILTER_DEFAULTS.digit_run): Exclude<ChatFilterReason, 'word'> | null {
-  const lower = tidyChat(text).replace(ZWJ, '').toLowerCase();
+  const lower = chatProbe(text).replace(ZWJ, '').toLowerCase();
   if (EMAIL.some(re => re.test(lower))) return 'email';
   if (LINK.some(re => re.test(lower))) return 'link';
   if (digitRunLength > 0) {
@@ -112,9 +120,9 @@ export class ChatFilter {
     return { ok: true, text };
   }
 
-  /** 整理过的文字要不要拦：命中词表或联系方式回原因，不拦回 null。 */
+  /** 整理过的文字要不要拦：按比对用的样子（chatProbe）查词表和联系方式，命中回原因，不拦回 null。 */
   screen(text: string): ChatFilterReason | null {
-    if (this.blocklist.blocks(text.replace(ZWJ, ''))) return 'word';
+    if (this.blocklist.blocks(chatProbe(text).replace(ZWJ, ''))) return 'word';
     return this.config.contacts ? contactIn(text, this.config.digit_run) : null;
   }
 

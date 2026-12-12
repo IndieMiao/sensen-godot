@@ -10,13 +10,21 @@ extends Node
 ##   (`team`, `team_invite`, `voice_changed`). Nothing of the team is kept on the device.
 ## - Only with the server's voice on (status not 503), the friends shown (ParcelFriends.shows(): signed in, the friends
 ##   switch on), the voice plugin on this phone (Voice.supported(): Android) and the age page passed (AgeGate, and the
-##   server's age answer not a no). Otherwise nothing of the team shows anywhere (shows()).
+##   server's age answer not a no). Otherwise nothing of the team shows anywhere (shows()). C-718: the server's answer,
+##   read, is kept on this phone when it has none or it is a no (AgeGate.adopt), so chat follows it too.
 ## - In a team of two or more (in_team()): the voice room is joined at once (PartyVoiceSession.join_team), listening, the
 ##   microphone off (LOCK-30); across scenes it stays (Voice is an autoload). In the background the voice drops (as
 ##   Journey's); back in front the team zone says `Voice paused` and `Reconnect` joins again (1F) — never by itself.
 ## - Every action sends at once (no Save): its key waits (pending()), the team changes with the server's answer. Lines go
 ##   to ParcelFriends' toast (the page or scene on top): `Invite sent`, `Joined voice team`, `Left voice team`, …
 ## - Mute is this phone's alone: a teammate's handle kept in MUTES and set on every join (1E); Mic and Sound are not kept.
+##   SEN-C-642 (V-2215): one file per account (another account on this phone starts with none), removed when the account
+##   is deleted here; the former one-file-for-the-phone list is dropped (no account to give it to).
+## - Banned from voice (SEN-C-638; design SEN-C-540 v2 figure 5 "can listen, can't talk"): the player stays in the voice
+##   room listening on a listen-only grant (PartyVoiceSession.can_speak false); the mic key shows the lock and Mic on says
+##   the ban's line. When it ends (or is lifted) a fresh grant lets them talk, without leaving the team (SEN-C-642).
+## - The chat terms (C-526) not agreed to (TERMS_REQUIRED) at Join, an invitation or the voice room: the terms card first
+##   (ParcelFriends.agree_to_chat), then once more; agreed later anywhere, the voice room is joined again (SEN-C-642).
 ## - An invitation shows as the invite card over the newest host still visible (push_host: the scenes at y 140, or 188
 ##   while in a team; the full-screen pages at 88), one at a time, gone at its end (2B, 2F).
 ## Every text is a proposal for PM's final copy (SEN-C-45).
@@ -30,7 +38,10 @@ signal card_changed
 const NODE_NAME := "VoiceTeam"
 const Api := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
-const MUTES := "user://dynamic_farm_voice_mutes.json"
+## One account's Mutes (SEN-C-642): %s is the account's own key (sha256 of its user id, 16 hex).
+const MUTES := "user://dynamic_farm_voice_mutes_%s.json"
+## SEN-C-542's list, one for the whole phone: removed, it cannot be told whose it was (V-2215).
+const MUTES_SHARED := "user://dynamic_farm_voice_mutes.json"
 ## How long an invitation's icon waits after it went (the server's invite_ttl_ms, C-534 §5 defaults).
 const INVITE_MS := 60000
 
@@ -45,6 +56,8 @@ const CANT_INVITE := "Can't invite %s right now"
 const BANNED_UNTIL := "Voice chat is off for you until %s."
 const BANNED := "Voice chat is off for you."
 const FAILED := "Didn't go through · try again"
+## SEN-C-740: Mic on on a device without a microphone (listening goes on).
+const NO_MICROPHONE := "No microphone found"
 const BLOCKED := "Blocked %s"
 const REPORT_SENT := "Report sent"
 const REPORT_ALREADY := "You already reported this"
@@ -59,6 +72,7 @@ var friends: Node
 var voice: Node
 ## Tests: the clock (ms) and the device's unix ms.
 var clock := Callable(Time, &"get_ticks_msec")
+## Tests: their own files (a pattern with one %s, as MUTES).
 var mutes_path := MUTES
 
 ## The server has the voice team (its DF_VOICE): null until a read came back, then true / false.
@@ -82,12 +96,14 @@ var _hosts: Array = []      # [{node, top: Callable}], the newest last
 var _card: Control          # the invite card showing
 var _card_invite := {}
 var _seen := ""             # the account the team belongs to
+var _seen_user := ""        # its user id (the Mutes' file)
 var _reading := false
 var _read_again := false
 var _actions := 0
 var _was_connected := false
 var _age_sent := ""         # the account whose age answer went to the server this launch
 var _gave_up := ""          # the team whose voice room refused for good (banned, age, terms): not joined again by itself
+var _gave_up_code := ""     # why (the session's final code)
 
 ## The one service, created under the Net autoload on first use (null without Net).
 static func service() -> Node:
@@ -112,8 +128,11 @@ func _ready() -> void:
 	if voice != null:
 		voice.changed.connect(_voice_changed)
 		if voice.has_signal("microphone_refused"): voice.microphone_refused.connect(func(): explain_microphone.emit())
-	_load_mutes()
+		if voice.has_signal("microphone_failed"): voice.microphone_failed.connect(_microphone_failed)
+	if mutes_path == MUTES and FileAccess.file_exists(MUTES_SHARED): DirAccess.remove_absolute(ProjectSettings.globalize_path(MUTES_SHARED))
 	_seen = _identity()
+	_seen_user = _user()
+	_load_mutes()
 	if _seen != "": refresh.call_deferred()
 
 func _notification(what: int) -> void:
@@ -142,9 +161,15 @@ func _process(_dt: float) -> void:
 	if invites.size() != before: gone = true
 	if banned_until > 0 and unix >= banned_until:
 		banned_until = 0
-		_gave_up = ""   # the ban over: the room may be joined again (V-2217 suggestion 2)
+		if _gave_up_code == "VOICE_BANNED": _give_up_cleared()   # an older server's refusal (V-2217 suggestion 2)
 		_follow_voice()
-		_apply_mutes()
+		# a listen-only grant from the ban: a fresh one now, which lets the player talk (SEN-C-642; the server also retires
+		# it at its next heartbeat and says voice_changed)
+		if _in_room() and voice.get("can_speak") == false: voice.invalidate_membership()
+		gone = true
+	if _gave_up != "" and _gave_up_code == "TERMS_REQUIRED" and _terms_agreed():   # agreed meanwhile (any chat place)
+		_give_up_cleared()
+		_follow_voice()
 		gone = true
 	if is_instance_valid(_card) and not _card_invite.is_empty() and not invites.any(func(i): return i.team == _card_invite.team):
 		close_card()
@@ -155,14 +180,25 @@ func _identity() -> String:
 	if net == null or net.get("account") == null or not net.account.signed_in(): return ""
 	return "%s|%s" % [net.account.get("user_id"), net.account.get("token")]
 
+func _user() -> String:
+	if net == null or net.get("account") == null or not net.account.signed_in(): return ""
+	return str(net.account.get("user_id"))
+
 func _reset() -> void:
+	# the account deleted here (Net.deleted_here, C-243): its Mutes go with it (V-2215)
+	if _seen_user != "" and net != null and net.get("deleted_here") == true:
+		var gone := _mutes_file(_seen_user)
+		if FileAccess.file_exists(gone): DirAccess.remove_absolute(ProjectSettings.globalize_path(gone))
 	_seen = _identity()
+	_seen_user = _user()
+	_load_mutes()
 	_leave_voice()
 	team = {}
 	invites = []
 	banned_until = 0
 	server_age = null
 	paused = false
+	_give_up_cleared()
 	_pending.clear()
 	_invited.clear()
 	_actions += 1
@@ -244,6 +280,12 @@ func anyone_speaking() -> bool:
 
 func microphone_on() -> bool: return voice != null and voice.active() and voice.microphone
 
+## This player may talk: not banned (the server's status) and the voice room's grant not listen-only (SEN-C-638). False
+## shows the mic key's lock (5A / 5B).
+func can_speak() -> bool:
+	if banned(): return false
+	return not (_in_room() and voice.get("can_speak") == false)
+
 func listening() -> bool: return voice == null or not voice.active() or voice.listening
 
 ## The system refused the microphone (Mic off and the scene key carry the red `!`, 5D).
@@ -271,6 +313,7 @@ func refresh() -> void:
 	elif got is Dictionary and actions == _actions:
 		available = true
 		server_age = got.age_ok
+		AgeGate.adopt(server_age)   # C-718: the account's answer holds on this phone too (chat as well as voice)
 		banned_until = int(got.voice_banned_until)
 		invites = got.invites
 		_adopt_team(got.team)
@@ -290,7 +333,7 @@ func _adopt_team(t: Dictionary) -> void:
 	team = t
 	if team.is_empty():
 		paused = false
-		_gave_up = ""
+		_give_up_cleared()
 		_invited.clear()
 	for h in _invited.keys(): if is_member(h): _invited.erase(h)
 	if in_team() and not had: paused = false
@@ -304,19 +347,28 @@ func _apply_mutes() -> void:
 	if voice == null or not voice.active() or voice.get("listen_first") != true: return
 	for m in members(): if mutes.has(m.handle): voice.set_muted(m.handle, true)
 
-## Joined while in a team (not paused, not banned, the app in front); left otherwise.
+## Joined while in a team (not paused, the app in front); left otherwise. Banned, the room stays: listening only
+## (SEN-C-642, the server's listen-only grant).
 func _follow_voice() -> void:
 	if voice == null: return
-	var want := in_team() and shows() and not paused and not banned() and str(team.get("id", "")) != _gave_up
+	var want := in_team() and shows() and not paused and str(team.get("id", "")) != _gave_up
 	if want and not voice.active():
 		var a := _api()
 		if a == null: return
 		voice.join_team(func(action: String, body: Dictionary) -> Dictionary: return await a.voice(action, body))
+		_apply_mutes()   # whichever way the room was joined (V-2225 suggestion 1: the mic key's too)
 	elif not want and voice.active() and voice.get("listen_first") == true:
 		voice.leave()
 
 func _leave_voice() -> void:
-	if voice != null and voice.active() and voice.get("listen_first") == true: voice.leave()
+	if _in_room(): voice.leave()
+
+## The team's voice room is joined on this phone (not Journey's or P0's session).
+func _in_room() -> bool: return voice != null and voice.active() and voice.get("listen_first") == true
+
+func _give_up_cleared() -> void:
+	_gave_up = ""
+	_gave_up_code = ""
 
 func _friends_changed() -> void:
 	var connected: bool = friends != null and friends.social_connected()
@@ -330,7 +382,13 @@ func _voice_changed() -> void:
 	if not voice.active() and str(voice.error) in PartyVoiceSession.FINAL_CODES and voice.get("listen_first") == true and in_team() \
 			and _gave_up != str(team.id):
 		_gave_up = str(team.id)   # a refusal for good: the server's status says why (the ban's end)
+		_gave_up_code = str(voice.error)
+		if _gave_up_code == "TERMS_REQUIRED": _terms_refused()   # the version moved on: asked again, then joined again
 		refresh()
+	# the room dropped in the background, also with the system's microphone question up (Home stops the app and the
+	# plugin ends the room, V-2215): `Voice paused` and Reconnect, never back by itself (1F)
+	if not voice.active() and voice.get("left_in_background") == true and voice.get("listen_first") == true and in_team() and not paused:
+		paused = true
 	changed.emit()
 
 func _on_social(m: Dictionary) -> void:
@@ -358,8 +416,9 @@ func _on_social(m: Dictionary) -> void:
 			refresh()
 
 # ---------------------------------------------------------------- actions
-## Invite a friend (2A): a team is made with the first one (the server's).
-func invite(handle: String) -> void:
+## Invite a friend (2A): a team is made with the first one (the server's). The chat terms not agreed to: their card over
+## `layer` (the newest host by default) first, then once more (SEN-C-642).
+func invite(handle: String, layer: Control = null) -> void:
 	var a := _api()
 	if a == null or pending(handle): return
 	var who: Dictionary = friends.row(handle)
@@ -370,6 +429,12 @@ func invite(handle: String) -> void:
 	changed.emit()
 	var seen := _seen
 	var r: Dictionary = await a.invite(handle)
+	if seen == _seen and str(r.get("code", "")) == "TERMS_REQUIRED":
+		if not await _agree_terms(layer) or seen != _seen:
+			_pending.erase(handle)
+			changed.emit()
+			return
+		r = await a.invite(handle)
 	_pending.erase(handle)
 	if seen != _seen: return
 	if r.ok:
@@ -388,14 +453,21 @@ func invite(handle: String) -> void:
 	changed.emit()
 
 ## Join (2B): `switch_` once the player said yes to leaving their team (2C). Returns the server's code ("" joined;
-## "IN_TEAM": in another team, ask first).
-func accept(invite_: Dictionary, switch_ := false) -> String:
+## "IN_TEAM": in another team, ask first; "TERMS": the chat terms' card answered Not now). The chat terms not agreed to:
+## their card over `layer` (the newest host by default) first, then once more (SEN-C-642).
+func accept(invite_: Dictionary, switch_ := false, layer: Control = null) -> String:
 	var a := _api()
 	if a == null or pending("team"): return "BUSY"
 	_pending["team"] = "accept"
 	changed.emit()
 	var seen := _seen
 	var r: Dictionary = await a.accept(str(invite_.team), switch_)
+	if seen == _seen and not r.ok and str(r.code) == "TERMS_REQUIRED":
+		if not await _agree_terms(layer) or seen != _seen:
+			_pending.erase("team")
+			changed.emit()
+			return "TERMS" if seen == _seen else "GONE"
+		r = await a.accept(str(invite_.team), switch_)
 	_pending.erase("team")
 	if seen != _seen: return "GONE"
 	if r.ok:
@@ -487,7 +559,8 @@ func block(handle: String) -> bool:
 	refresh()
 	return true
 
-## Report a teammate (5E / 5F): "sent", "already", "limit" or "failed".
+## Report a teammate (5E / 5F): "sent", "already", "limit" or "failed". `Offensive chat` goes as offensive_message
+## (SEN-C-642): the server keeps it, not counted for the automatic voice ban (C-638#33).
 func report(handle: String, reason: String) -> String:
 	var a := _api()
 	if a == null: return "failed"
@@ -495,21 +568,39 @@ func report(handle: String, reason: String) -> String:
 	if r.ok: return "already" if r.get("already") == true else "sent"
 	return "limit" if str(r.code) == "REPORT_LIMIT" else "failed"
 
-## Mic on / off (1B, 1C, 3A, 3B): banned, the ban's line (5A / 5B); refused before, the explanation (5D).
+## Mic on / off (1B, 1C, 3A, 3B): banned, the ban's line (5A / 5B); refused before, the explanation (5D); the room
+## refused for the chat terms, their card first (SEN-C-642).
 func set_microphone(on: bool) -> void:
 	if voice == null or not in_team(): return
 	if on and banned():
 		friends.say(banned_text(), ToastLayer.Severity.INFO)
 		return
+	if on and _in_room() and voice.get("can_speak") == false:
+		# the ban over here, the grant still listen-only: a fresh one (the key works once it comes)
+		voice.invalidate_membership()
+		refresh()
+		return
 	if not voice.active():
 		if paused:   # the key while `Voice paused` (1F): back into the room, the microphone still off
 			reconnect()
 			return
+		if on and _gave_up == str(team.get("id", "")) and _gave_up_code == "TERMS_REQUIRED":
+			var seen := _seen
+			if not await _agree_terms() or seen != _seen or not in_team(): return
+			_give_up_cleared()
 		_follow_voice()
+		if not voice.active(): return
 	voice.set_microphone(on)
 	changed.emit()
 
 func toggle_microphone() -> void: set_microphone(not microphone_on())
+
+## SEN-C-740: the microphone could not come on — none on this device, or the plugin failed; the key stays Mic off.
+func _microphone_failed(code: String) -> void:
+	if friends == null or not in_team(): return
+	if code == "MICROPHONE_UNAVAILABLE": friends.say(NO_MICROPHONE, ToastLayer.Severity.INFO)
+	else: friends.say(FAILED, ToastLayer.Severity.ERROR)
+	changed.emit()
 
 ## Sound on / off (1E): off, nobody is heard and nothing is downloaded.
 func set_listening(on: bool) -> void:
@@ -529,7 +620,7 @@ func set_muted(handle: String, on: bool) -> void:
 func reconnect() -> void:
 	if not in_team(): return
 	paused = false
-	_gave_up = ""
+	_give_up_cleared()
 	_follow_voice()
 	_apply_mutes()
 	changed.emit()
@@ -546,6 +637,28 @@ func _banned(r: Dictionary) -> void:
 	if r.get("until") is int: banned_until = int(r.until)
 	friends.say(banned_text(), ToastLayer.Severity.INFO)
 	_follow_voice()
+
+# ---------------------------------------------------------------- the chat terms (C-526, SEN-C-642)
+## The chat terms' card over `layer` (the newest host showing when null) — ParcelFriends.agree_to_chat; true once agreed.
+func _agree_terms(layer: Control = null) -> bool:
+	if friends == null or not friends.has_method("agree_to_chat"): return false
+	_terms_refused()   # the server said TERMS_REQUIRED: the version this session knew is not enough
+	var l: Control = layer if is_instance_valid(layer) else (_host().get("node") as Control if not _host().is_empty() else null)
+	if l == null or not l.is_inside_tree(): return false
+	var ok: bool = await friends.agree_to_chat(l, null)
+	if ok and _gave_up_code == "TERMS_REQUIRED": _give_up_cleared()
+	return ok
+
+func _terms_gate() -> RefCounted:
+	return friends.chat_terms() if friends != null and friends.has_method("chat_terms") else null
+
+func _terms_refused() -> void:
+	var gate := _terms_gate()
+	if gate != null: gate.refused()
+
+func _terms_agreed() -> bool:
+	var gate := _terms_gate()
+	return gate != null and int(gate.get("agreed_version")) > 0
 
 func _off() -> void:
 	available = false
@@ -596,15 +709,22 @@ func close_card() -> void:
 func invite_card() -> Control: return _card if is_instance_valid(_card) else null
 
 # ---------------------------------------------------------------- kept on the phone
+## One account's Mutes file ("" when nobody is signed in).
+func _mutes_file(user: String) -> String:
+	return mutes_path % user.sha256_text().substr(0, 16) if user != "" else ""
+
 func _load_mutes() -> void:
 	mutes = {}
-	if not FileAccess.file_exists(mutes_path): return
-	var data = JSON.parse_string(FileAccess.get_file_as_string(mutes_path))
+	var path := _mutes_file(_seen_user)
+	if path == "" or not FileAccess.file_exists(path): return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if data is Dictionary and data.get("muted") is Array:
 		for h in data.muted: if h is String and h.length() == 16: mutes[h] = true
 
 func _save_mutes() -> void:
-	var f := FileAccess.open(mutes_path, FileAccess.WRITE)
+	var path := _mutes_file(_seen_user)
+	if path == "": return
+	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f: f.store_string(JSON.stringify({"muted": mutes.keys()}))
 
 func _unix_ms() -> int: return int(Time.get_unix_time_from_system() * 1000.0)

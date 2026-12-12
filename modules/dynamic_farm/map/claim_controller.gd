@@ -18,6 +18,14 @@ const OUTSIDE_ZONE := "Not in the starter area."
 ## outside it.
 const ZONE_STYLE := {"line_color": "#3E7D43", "line_width": 3.0, "mask_color": "#FBF8F1", "mask_opacity": 0.55}
 const SIGNED_OUT := ["LOGIN_REQUIRED", "UNAUTHENTICATED", "OFFLINE"]
+## SEN-C-721: a home read that failed (lost network, a server error) is asked again by itself, after these seconds in
+## turn, the last one repeating, until it is answered; while the map shows, with no limit by default. Both can be set in
+## the project settings below (home_retry_seconds: an array of seconds, [] turns it off; home_retry_limit: 0 = none).
+const RETRY_SECONDS := [2.0, 4.0, 8.0, 15.0, 30.0]
+const RETRY_SETTING := "sensen/dynamic_farm/home_retry_seconds"
+const RETRY_LIMIT_SETTING := "sensen/dynamic_farm/home_retry_limit"
+## After this many failed reads in a row the map says the home could not be read and offers Retry (home_failed()).
+const NOTICE_AFTER := 2
 ## Area reads only add rows. Keep the map well under the native 3000-row state/name limits.
 const MAX_OWNERS := 1000
 var api # claim_api.gd
@@ -40,6 +48,11 @@ var _selected := ""
 var _pushed := {} # parcel_id -> [selected, claimed, own] last sent for _generation
 var _epoch := 0
 var _reading_mine := false
+## SEN-C-721: failed home reads in a row (0 once one is answered) and the timer asking again.
+var mine_failures := 0
+var retry_seconds: Array = RETRY_SECONDS
+var retry_limit := 0
+var _retry_timer: Timer
 ## C-130 starter zone: {} when off or not (yet) known; see claim_api.gd parse_zone().
 var zone := {}
 var zone_known := false
@@ -84,23 +97,73 @@ func read_zone() -> void:
 	if r.ok: zone = r.zone; zone_known = true; _zone_pushed = -1
 	_sync(); changed.emit()
 
+func _ready() -> void:
+	var seconds: Variant = ProjectSettings.get_setting(RETRY_SETTING, null)
+	if seconds is Array or seconds is PackedFloat32Array or seconds is PackedFloat64Array or seconds is PackedInt32Array:
+		retry_seconds = Array(seconds).filter(func(v): return (v is float or v is int) and float(v) > 0.0)
+	retry_limit = maxi(0, int(ProjectSettings.get_setting(RETRY_LIMIT_SETTING, 0)))
+	_retry_timer = Timer.new(); _retry_timer.name = "HomeRetry"; _retry_timer.one_shot = true
+	_retry_timer.timeout.connect(_retry_mine); add_child(_retry_timer)
+
 ## Reads the player's own parcel; call on map entry and again after returning from a preview.
+## SEN-C-730: one read at a time; a call while one is on its way waits for that one's answer (after a sign-in the map
+## asked twice, and two failures in one go counted as two in a row).
 func start() -> void:
+	if _reading_mine: return
 	var epoch := _epoch
+	_stop_retry()
 	_reading_mine = true
 	read_zone() # After _reading_mine: a zone answered at once must not let the map frame before the home is known.
 	var user := _user()
+	var started := Time.get_ticks_msec()
+	_log_home("request", started)
 	var r: Dictionary = await api.mine()
-	if epoch != _epoch: return
+	if epoch != _epoch:
+		_log_home("superseded", started); return
 	_reading_mine = false
 	signed_out = r.code in SIGNED_OUT
 	if r.ok:
-		mine = r.parcel; mine_known = true
+		mine = r.parcel; mine_known = true; mine_failures = 0
 		if has_home():
 			_set_owner(str(mine.parcel_id), "mine", "")
 			_take_outfit(mine.get("farm"), user)
 		revision += 1
+	elif not mine_known:
+		mine_failures += 1
+		if not signed_out: _schedule_retry()
+	_log_home(("home" if has_home() else "no_home") if r.ok else ("signed_out" if signed_out else "failed"), started, r)
 	_sync(); changed.emit()
+
+## SEN-C-730: every home read in the log (logcat on Android), one DYNAMIC_HOME line when it is asked and one when it is
+## answered (a home or none), failed (its code, failures in a row and the wait before the next read by itself; 0: none
+## waiting) or was cut off (left the map, another account). The SEN-C-532 phones showed no home with nothing in logcat to
+## tell a read never sent from one that failed. No parcel, account, token or place.
+func _log_home(stage: String, started: int, r := {}) -> void:
+	var row := {"stage": stage, "epoch": _epoch, "elapsed_ms": Time.get_ticks_msec() - started}
+	if stage == "request": row["failures"] = mine_failures
+	elif not r.is_empty():
+		row["status"] = int(r.get("status", 0)); row["code"] = str(r.get("code", ""))
+		row["failures"] = mine_failures; row["retry_in_s"] = snappedf(retry_in(), 0.1)
+	print("DYNAMIC_HOME ", JSON.stringify(row))
+
+## SEN-C-721: the home could not be read NOTICE_AFTER times in a row (not signed out): the map says so, with Retry, while
+## the reads go on by themselves.
+func home_failed() -> bool:
+	return not mine_known and not signed_out and mine_failures >= NOTICE_AFTER
+
+## Seconds until the home is asked again by itself; 0 when no retry is waiting.
+func retry_in() -> float:
+	return _retry_timer.time_left if _retry_timer != null and not _retry_timer.is_stopped() else 0.0
+
+func _schedule_retry() -> void:
+	if _retry_timer == null or retry_seconds.is_empty() or (retry_limit > 0 and mine_failures > retry_limit): return
+	_retry_timer.start(float(retry_seconds[mini(mine_failures, retry_seconds.size()) - 1]))
+
+func _retry_mine() -> void:
+	if not mine_known and not _reading_mine and not signed_out: start()
+
+func _stop_retry() -> void:
+	if _retry_timer != null: _retry_timer.stop()
 
 ## SEN-C-552: the home's farm keeps the account's look; a phone with none of its own saved wears it from here on.
 ## `user`: the account the home was read for (SEN-C-574: another signed in since, its look is not taken for it).
@@ -245,7 +308,7 @@ func abandon() -> void:
 
 ## The player signed in (or switched account): "mine"/"other" were relative to the old identity.
 func forget() -> void:
-	_epoch += 1; busy = false; _reading_mine = false
+	_epoch += 1; busy = false; _reading_mine = false; mine_failures = 0; _stop_retry()
 	owners = {}; mine = {}; mine_known = false; signed_out = false; message = ""; revision += 1
 	example = {}; _reading_example = false; _example_read = false
 	_reading_zone = false # The zone is the same for every account; a read cut off here starts again below.
@@ -255,7 +318,7 @@ func forget() -> void:
 
 ## Leaving the map retires in-flight answers; native layers are cleared with the selector's generation.
 func pause() -> void:
-	_epoch += 1; busy = false; _reading_mine = false; _generation = -1; _pushed = {}; _selected = ""
+	_epoch += 1; busy = false; _reading_mine = false; _generation = -1; _pushed = {}; _selected = ""; _stop_retry()
 	_reading_zone = false; _zone_pushed = -1; _reading_example = false
 
 func _merge(rows: Dictionary) -> void:

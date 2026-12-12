@@ -35,8 +35,6 @@ const C692_LOOPS := ["sfx_cook_flame_loop", "sfx_cook_sizzle_loop", "sfx_fish_re
 
 var checked := 0
 var failed := 0
-## C-692's stand-in clock for Sfx (ms).
-var now := [100000]
 
 func _initialize() -> void: _run.call_deferred()
 
@@ -50,11 +48,11 @@ func _run() -> void:
 	var reduced_was := UiMotion.reduced
 	_table()
 	await _pool()
-	await _rules()
+	_rules()
 	await _kit()
 	UiMotion.reduced = reduced_was
 	_c692_table()
-	Sfx.clock = func() -> int: return now[0]
+	Sfx.test_now_ms = 100000
 	await _c692_play()
 	await _loops()
 	await _order()
@@ -62,7 +60,7 @@ func _run() -> void:
 	await _chop()
 	await _reveal()
 	_pizza()
-	Sfx.clock = Callable(Time, &"get_ticks_msec")
+	Sfx.test_now_ms = -1
 	Sfx.reset()
 	print("PLAY_SFX checks=%d failures=%d" % [checked, failed])
 	quit(1 if failed else 0)
@@ -118,33 +116,46 @@ func _pool() -> void:
 	SfxBus.set_percent(SfxBus.percent(), false)
 	for v in voices: v.stop()
 
-## SEN-C-690 §1.3: merging, the voice limit, an error over its tap.
+## SEN-C-690 §1.3: merging, the voice limit, an error over its tap. SEN-C-705: on Sfx's test clock, not real frames,
+## so a slow frame on a loaded machine cannot move a case across the 40 ms or 80 ms line; nothing here awaits a frame
+## between two sounds, so a short sound cannot end on its own before the check.
 func _rules() -> void:
 	Sfx.reset()
+	Sfx.test_now_ms = 10_000
 	verify(Sfx.play(Sfx.SOW) and not Sfx.play(Sfx.SOW), "the same sound again at once is one sound")
 	verify(Sfx.play(Sfx.WATER), "another sound at the same moment still plays")
-	await create_timer(0.06).timeout
+	Sfx.test_now_ms = 10_000 + Sfx.MERGE_MS - 1
+	verify(not Sfx.play(Sfx.SOW), "the same sound %d ms on is still one sound" % (Sfx.MERGE_MS - 1))
+	Sfx.test_now_ms = 10_060
 	verify(Sfx.play(Sfx.SOW), "the same sound 60 ms on plays again")
 	verify(Sfx.played.count(Sfx.SOW) == 2, "merged repeats are not counted as played")
-	await process_frame
 	for v in Sfx.voices(): v.stop()
 	# Nine at once: the ninth takes the voice that started first.
 	Sfx.reset()
 	var names := [Sfx.DIG, Sfx.SOW, Sfx.WATER, Sfx.WELL, Sfx.HARVEST, Sfx.CONFIRM, Sfx.PICKUP, Sfx.LEVEL_UP]
-	for n in names: Sfx.play(n)   # in one frame: none has ended before the ninth comes
+	for n in names:   # in one frame: none has ended before the ninth comes
+		Sfx.test_now_ms += 1
+		Sfx.play(n)
 	verify(Sfx.voices().all(func(v): return v.playing), "eight at once fill the eight voices")
+	Sfx.test_now_ms += 1
 	Sfx.play(Sfx.TAP)
 	verify(_voice_of(Sfx.TAP) != null and _voice_of(Sfx.DIG) == null and Sfx.voices().filter(func(v): return v.playing).size() == 8,
 		"a ninth takes the first one's voice (the dig), still eight")
 	for v in Sfx.voices(): v.stop()
-	Sfx.reset()
-	Sfx.play(Sfx.TAP)
-	await process_frame
-	Sfx.play(Sfx.ERROR)
-	await process_frame
-	var tap := _voice_of(Sfx.TAP)
-	verify((tap == null or not tap.playing) and _voice_of(Sfx.ERROR) != null, "an error right after a tap stops the tap: one sound for a grey key")
-	for v in Sfx.voices(): v.stop()
+	# An error stops a tap that began less than 80 ms before it, and only such a tap.
+	for gap in [0, Sfx.TAP_SUPERSEDED_MS - 1, Sfx.TAP_SUPERSEDED_MS]:
+		Sfx.reset()
+		Sfx.test_now_ms = 20_000
+		Sfx.play(Sfx.TAP)
+		var tapping := _voice_of(Sfx.TAP) != null
+		Sfx.test_now_ms = 20_000 + gap
+		Sfx.play(Sfx.ERROR)
+		var stops: bool = gap < Sfx.TAP_SUPERSEDED_MS
+		verify(tapping and (_voice_of(Sfx.TAP) == null) == stops and _voice_of(Sfx.ERROR) != null,
+			("an error %d ms after a tap stops the tap: one sound for a grey key" if stops
+				else "an error %d ms after a tap leaves the tap playing") % gap)
+		for v in Sfx.voices(): v.stop()
+	Sfx.test_now_ms = -1
 
 ## The kit's hooks: M-01 press taps, M-02 shake errs (Reduce motion too), toasts by severity.
 func _kit() -> void:
@@ -234,9 +245,9 @@ func _c692_play() -> void:
 		and absf(chop.pitch_scale - 1.0) <= 0.0601, "on the SFX bus at the table's level, its pitch within ±6 %%")
 	Sfx.play(&"sfx_cook_fanfare")
 	verify(_voice_of(&"sfx_cook_fanfare").pitch_scale == 1.0, "a tune at its own pitch")
-	now[0] += 20
+	Sfx.test_now_ms += 20
 	verify(not Sfx.play(&"sfx_cook_chop") and Sfx.counts.sfx_cook_chop == 1, "the same sound again within 40 ms: heard once")
-	now[0] += 25
+	Sfx.test_now_ms += 25
 	verify(Sfx.play(&"sfx_cook_chop") and Sfx.counts.sfx_cook_chop == 2, "45 ms after: heard again")
 	Sfx.play(&"sfx_cook_tick", 1.335)
 	verify(is_equal_approx(_voice_of(&"sfx_cook_tick").pitch_scale, 1.335), "a pitch given: that pitch (the countdown's last beat)")
@@ -249,14 +260,14 @@ func _c692_play() -> void:
 	verify(Sfx.played.is_empty(), "later: nothing yet")
 	await _wait(0.1)
 	verify(_heard() == ["sfx_coin"], "later: the coin once its moment comes")
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	Sfx.later(host, &"sfx_coin", 0.05)
 	host.queue_free()
 	await _wait(0.1)
 	verify(Sfx.counts.sfx_coin == 1, "later: a scene gone by then, nothing")
 	var page := Control.new()
 	root.add_child(page)
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	Sfx.later(page, &"sfx_coin", 0.05)
 	page.hide()   # another page over it (the router's suspend)
 	await _wait(0.1)
@@ -274,7 +285,7 @@ func _c692_play() -> void:
 	verify(flare.playing and flare.volume_db < float(Sfx.row_of(&"sfx_pizza_flare").volume_db), "half way: still heard, quieter")
 	await _wait(0.15)
 	verify(not flare.playing and not flare.has_meta(&"fade"), "after 150 ms: stopped, the voice free")
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	Sfx.play(&"sfx_pizza_flare")
 	await process_frame
 	verify(Sfx.playing(&"sfx_pizza_flare") and is_equal_approx(_voice_of(&"sfx_pizza_flare").volume_db, float(Sfx.row_of(&"sfx_pizza_flare").volume_db)),
@@ -325,35 +336,35 @@ func _order() -> void:
 	g.begin()
 	var beat := int(Glyphs.fx().shell.countdown_beat_ms)
 	t[0] = int(plan.cues[0]) - beat - 1
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g._process(0.0)
 	verify(not _heard().has("sfx_cook_tick"), "order: no tick before a beat ahead of the first cue")
 	t[0] += 2
 	g._process(0.0)
 	verify(_heard().count("sfx_cook_tick") == 1, "order: the tick a beat before the cue (K1)")
 	t[0] = int(plan.cues[0])
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.press(str(plan.steps[0]))
 	verify(_heard().back() == "sfx_cook_ding_high", "order: Perfect's high ding (K3)")
 	verify(not Sfx.counts.has("sfx_cook_plop"), "order: the ingredient still flying, no plop yet")
 	await _wait(0.45)
 	verify(Sfx.counts.get("sfx_cook_plop", 0) == 1, "order: the ingredient plops into the pot as it lands (K2)")
 	t[0] = int(plan.cues[1]) + int(plan.perfect_ms) + 1
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.press(str(plan.steps[1]))
 	verify(g.grades[1] == "good" and _heard().back() == "sfx_cook_ding_mid", "order: Good's mid ding (K4)")
 	await _wait(0.45)
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.press(str(plan.decoy))
 	verify(_heard().back() == "sfx_cook_puff_low", "order: the decoy's low puff (K5)")
 	await _wait(0.45)
 	verify(Sfx.counts.get("sfx_cook_plop", 0) == 2, "order: the decoy lands with no plop (%d)" % Sfx.counts.get("sfx_cook_plop", 0))
 	t[0] = int(plan.cues[2]) - beat + 1
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g._process(0.0)
 	var before := _total()
 	t[0] = int(plan.cues[2]) + int(plan.good_ms) + 10
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g._process(0.0)
 	verify(g.grades[2] == "miss" and _total() == before, "order: a cue let by is silent")
 	g.queue_free()
@@ -371,13 +382,13 @@ func _heat() -> void:
 	g._process(0.0)
 	verify(g.flame_loop.level == 0.0, "heat: Off, the flame silent")
 	t[0] = 100
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.set_heat(3)
 	verify(_heard().back() == "sfx_cook_knob", "heat: the knob's click (K11)")
 	t[0] = 300
 	g._process(0.0)
 	verify(g.flame_loop.level == 1.0 and g.flame_loop.sound == "sfx_cook_flame_loop", "heat: High, the flame at full (K6)")
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.set_heat(1)
 	t[0] = 500
 	g._process(0.0)
@@ -390,7 +401,7 @@ func _heat() -> void:
 	var stop_at := int(plan.duration_ms) * 9 / 10
 	while t[0] < stop_at:
 		t[0] += 50
-		now[0] += 50
+		Sfx.test_now_ms += 50
 		var h := 3 if g.temp < int(plan.stages[g.stage_at(maxi(g._tick, 1))].lo) else 0
 		if h != g.heat: g.set_heat(h)
 		g._process(0.0)
@@ -425,19 +436,19 @@ func _chop() -> void:
 		g._process(0.0)
 		last = t[0]
 		t[0] += 10
-		now[0] += 10
+		Sfx.test_now_ms += 10
 	var beats := CookGames.tdiv(last, int(plan.beat_ms)) + 1
 	verify(Sfx.counts.get("sfx_cook_metronome", 0) == beats and beats >= 2, "chop: the metronome on every beat from the count-in (K12: %d)" % beats)
 	t[0] = int(plan.notes[0])
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	g.chop()
 	verify(_heard().slice(-2) == ["sfx_cook_chop", "sfx_cook_ding_high"], "chop: on the note, the knife's chop and Perfect's ding (K13, K3)")
 	t[0] = int(plan.notes[0]) + int(plan.good_ms) + 5
 	if CookGames.chop_match(plan, g._taken, t[0]) < 0:
-		now[0] += 100
+		Sfx.test_now_ms += 100
 		g.chop()
 		verify(_heard().back() == "sfx_cook_thud", "chop: a slip's dull thud (K14)")
-	now[0] += 100
+	Sfx.test_now_ms += 100
 	var plops := int(Sfx.counts.get("sfx_cook_plop", 0))
 	g.stop()
 	await _wait(0.6)

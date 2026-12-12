@@ -54,8 +54,12 @@ extends Control
 ## card keeps Visit farm for another tap.
 ## C-531 (SEN-C-513, SEN-Q-835 D4): with `sensen/dynamic_farm/age_gate` on (off by default until the second batch), the
 ## first time the map opens on a phone (a new install or an older one updated) the age page (age_gate.gd, P0's AGE
-## without consent) stands over everything before the sign-in panel; only its yes / no is kept. Back closes its
+## without consent) stands over everything (C-718: after the sign-in panel); only its yes / no is kept. Back closes its
 ## Born in …? card, else leaves the app as on the sign-in panel.
+## C-718 (SEN-Q-871 point 6, SEN-C-717 §7 ①): in a package that signs in, the player signs in first and the server's
+## answer for the account (ParcelVoiceTeamApi.status() age_ok, kept since SEN-C-541) is taken before the page: another
+## phone of the same account is not asked again. No answer there (a new account, the server's voice off) or nothing
+## back (no network): the page as before, its yes / no then sent to the server too.
 ## SEN-C-614 (SEN-C-609: one device per account): signed in on another device, Net's card (NetService.session_lost) stands
 ## over everything; its OK clears the account and takes the scenes over the map away (AppRouter.pop_to_root): the map
 ## then closes the profile, its dialogs, place cards and a trip under way and puts up the sign-in panel, as after Sign out.
@@ -104,6 +108,9 @@ const ParcelCoins := preload("res://modules/dynamic_farm/parcel_coins.gd")
 const Guide := preload("res://modules/dynamic_farm/parcel_guide.gd")
 const FarmWarmup := preload("res://modules/dynamic_farm/farm_warmup.gd")
 const AgeGate := preload("res://modules/dynamic_farm/age_gate.gd")
+const RulesSource := preload("res://modules/dynamic_farm/parcel_rules_source.gd")
+## C-718: the server's age answer (GET /v1/parcels/voice/team age_ok, POST /v1/parcels/voice/age).
+const VoiceTeamApi := preload("res://modules/dynamic_farm/parcel_voice_team_api.gd")
 ## C-531: the age page's layer, over the sign-in panel's (account_panel.gd, 70).
 const AGE_LAYER := 71
 ## C-376: the pier's fishing kit, drawn on the map after FarmWarmup (pier_kit_warmup.gd).
@@ -172,6 +179,10 @@ const BUSY_DOTS := "• • •"
 const PARCEL_TAG := "Parcel"
 const HOME_TAG := "Your home"
 const NOT_CLAIMED := "Not claimed"
+## SEN-C-721: while the player's home is still being read (the map asks again by itself after a failure) and once it
+## failed Claims.NOTICE_AFTER times in a row (on the load-failure card, with Retry).
+const LOADING_HOME := "Loading your home…"
+const HOME_FAILED := "Could not load your home."
 const CLAIM_ASK := "Claim this parcel?"
 const CLAIM_NOTE := "You can only have one home."
 const CLAIMING := "Claiming…"
@@ -272,6 +283,10 @@ var _farm_fresh := false
 ## Server time minus this device's clock at the home's last read (C-264).
 var _farm_clock_offset_ms := 0
 var _farm_reading := false
+## SEN-C-721: a failed read of the home's save (the coins, the guide's line) is asked again by itself, as the home is
+## (Claims.retry_seconds); failures in a row.
+var _farm_retry: Timer
+var _farm_failures := 0
 var _area_timer: Timer
 var _area_generation := -1
 var _retry: Button
@@ -300,6 +315,8 @@ var _welcomed := false
 var _celebration: Control
 ## C-531: the age page (P0AccAge) while it is up, else null.
 var _age_page: Control
+## C-718 tests: the age answer's server (a ParcelVoiceTeamApi with its `request` set); null: the signed-in account's.
+var age_api: RefCounted
 
 ## SEN-C-687 (owner SEN-Q-1076 "改为方案C"): the dynamic farm draws its own primary (UiPalette), on before anything of
 ## the package is built and off again when the map goes (P0 and a test after this map keep P0's).
@@ -324,10 +341,13 @@ func _ready() -> void:
 	MapUsage.restore()   # Map data's `Share anonymous map usage` off stays off after a restart (C-272)
 	_bridge = AndroidBridge.new()
 	_bridge.set_godot_surface_opaque(false) # A fresh map scene always requests the transparent mode.
-	# C-531: the first launch's age page first (before sign-in); then C-146: no account, no map. Nothing of the map
-	# (native view, parcels, claims) is created before the player is signed in.
-	if not await age_first(): return
+	# C-750: the server's rules kept by an earlier run are used from here on (else the package's own).
+	RulesSource.start()
+	# C-146: no account, no map. Nothing of the map (native view, parcels, claims) is created before the player is signed
+	# in. Then the age page (C-531) unless this phone or, C-718, the server already has this account's answer.
 	if not await signed_in_first(): return
+	sync_rules()
+	if not await age_first(): return
 	_camera = CameraInput.new(); add_child(_camera); move_child(_camera, 0)
 	_camera.user_moved.connect(func(): _player_moved = true)
 	_selector = Selection.new(); _selector.config = parser.data; _selector.bridge = _bridge
@@ -384,8 +404,14 @@ func account_required() -> bool:
 
 ## C-531: the age page until it is answered, the first time on this phone (AgeGate.needs_asking); the map's own keys
 ## are hidden meanwhile. Only the yes / no is kept. True once answered (or not asked); false if the map left meanwhile.
+## C-718: signed in, the server's answer for the account first (_age_from_server); the page only without one.
 func age_first() -> bool:
 	if not AgeGate.needs_asking(): return true
+	var api := _age_api()
+	if api != null:
+		var from_server := await _age_from_server(api)
+		if not is_inside_tree(): return false
+		if from_server: return true
 	_hud.hide()
 	var layer := CanvasLayer.new()
 	layer.name = "AgeLayer"
@@ -398,9 +424,34 @@ func age_first() -> bool:
 	AgeGate.keep(ok)
 	_age_page = null
 	layer.queue_free()
+	if api != null: _send_age(api, ok)
 	if not is_inside_tree(): return false
 	_hud.show()
 	return true
+
+## C-718: the server the age answer is read from and sent to: the signed-in account's (null when not signed in, in a
+## package without Net or with fake claims), or the tests' age_api.
+func _age_api() -> RefCounted:
+	if age_api != null: return age_api
+	var net := get_node_or_null("/root/Net")
+	if net == null or _fake_claims() or net.get("account") == null or not net.account.signed_in(): return null
+	return VoiceTeamApi.new(net.client) if net.get("client") is ApiClient else null
+
+## C-718 (SEN-Q-871 point 6): the server's answer for this account, kept on this phone (AgeGate.adopt). False when the
+## server has none (a new account), has no voice (OFF), refuses or nothing came back (no network): the page is asked.
+func _age_from_server(api: RefCounted) -> bool:
+	_restoring = true; _render()
+	var got = await api.status()
+	_restoring = false
+	if is_inside_tree(): _render()
+	if not (got is Dictionary) or not (got.get("age_ok") is bool): return false
+	AgeGate.adopt(got.age_ok)
+	return true
+
+## C-718: the page's answer to the server too, so another phone of this account is not asked; not waited for. If it
+## does not get there, the voice team sends it at its next read (ParcelVoiceTeam.refresh: the server has none yet).
+func _send_age(api: RefCounted, ok: bool) -> void:
+	await api.age(ok)
 
 ## Entry (C-146): the saved account, else the sign-in panel until the player signs in or signs up. True once signed in
 ## (or when the package needs no account); false if the map left meanwhile.
@@ -447,6 +498,14 @@ func _show_photo(texture: Texture2D) -> void:
 
 func _own_farm_entry() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/own_farm", false))
+
+## C-750: once signed in, the server's rules table if its version is not the one in use (ParcelRulesSource.sync); not
+## waited for: until it comes, and if it never does, the rules in use (the package's, or the last kept) hold. Once per map
+## opening (the rules are the same for every account: signing in again on the map asks nothing more).
+func sync_rules() -> void:
+	var net := get_node_or_null("/root/Net")
+	if net == null or _fake_claims() or not (net.get("client") is ApiClient): return
+	if await RulesSource.sync(net.client): print("dynamic farm rules from the server: ", RulesSource.version().left(12))
 
 func _fake_claims() -> bool:
 	return bool(ProjectSettings.get_setting("sensen/dynamic_farm/fake_claims", false))
@@ -610,6 +669,8 @@ func _build_ui() -> void:
 		team.push_host(invites, func() -> float: return top_bar.get_rect().end.y + UiTokens.SPACE_S4 if is_instance_valid(top_bar) else 88.0)
 	_hud.add_child(_travel.make_iris())
 	_area_timer = Timer.new(); _area_timer.one_shot = true; _area_timer.timeout.connect(_refresh_area); add_child(_area_timer)
+	_farm_retry = Timer.new(); _farm_retry.name = "FarmRetry"; _farm_retry.one_shot = true
+	_farm_retry.timeout.connect(func(): _farm_fresh = false; _render()); add_child(_farm_retry)
 	for node in [_bottom, _hud]: node.item_rect_changed.connect(_place_locate)
 	_hud.resized.connect(_place_locate)
 	_home.visibility_changed.connect(_place_locate)
@@ -753,7 +814,7 @@ func _render() -> void:
 	_render_phone()
 	if _selector == null or _suspended or _leaving: return
 	_frame_on_entry()
-	_retry.disabled = _selector.busy or _opening
+	_retry.disabled = _selector.busy or _opening or (_home_failed() and _claims._reading_mine)
 	var id := str(_selector.selection.get("block_id", ""))
 	if _selector.generation > 0: _claims.show_zone(_selector.generation) # Before the parcel layers load (C-130 V-362).
 	if _selector.map_ready and _selector.generation > 0:
@@ -824,7 +885,7 @@ func _render_card(id: String, state: String) -> void:
 func _render_feedback(id: String) -> void:
 	var failed := _failed()
 	_error_card.visible = failed
-	_error_line.text = _selector.message if failed else ""
+	_error_line.text = (_selector.message if _selector_failed() else HOME_FAILED) if failed else ""
 	_set_hint(hint_line())
 	var note: String = _claims.message
 	_claim_toast.visible = not note.is_empty()
@@ -838,8 +899,16 @@ func _render_feedback(id: String) -> void:
 		_claim_toast.add_theme_stylebox_override("panel", MapUi.toast_box(UiTokens.COLOR_ACTION_DANGER))
 	_claim_note.custom_minimum_size.x = _line_width(_claim_note)
 
-## A selector line that failed and has Retry (map, parcel or farm read); shown on the load-failure card.
+## A selector line that failed and has Retry (map, parcel or farm read), or the player's home that could not be read
+## (SEN-C-721); shown on the load-failure card.
 func _failed() -> bool:
+	return _selector_failed() or _home_failed()
+
+## SEN-C-721: the player's home could not be read (Claims.home_failed), in a package that enters one's own farm.
+func _home_failed() -> bool:
+	return _selector != null and _claims != null and _own_farm_entry() and _claims.home_failed()
+
+func _selector_failed() -> bool:
 	if _selector == null or _selector.busy: return false
 	var text: String = _selector.message
 	return text.contains("Retry") or text.to_lower().contains("try again")
@@ -1118,8 +1187,11 @@ func _account_changed() -> void:
 
 ## With nothing selected: where to go next (C-35) in a package that enters one's own farm, once the player's own
 ## parcel is known; otherwise the preview's line.
+## SEN-C-721: while the home is not known yet (read again by itself after a failure) the line says it is loading, not
+## the preview's "Choose a parcel".
 func _no_selection() -> String:
-	if not _own_farm_entry() or not _claims.mine_known: return PICK_PREVIEW
+	if not _own_farm_entry(): return PICK_PREVIEW
+	if not _claims.mine_known: return PICK_PREVIEW if _claims.signed_out else LOADING_HOME
 	if not _claims.has_home(): return PICK_LIT if not _claims.example.is_empty() else PICK_FIRST
 	return PICK_HOME if guide_line().is_empty() else guide_line()
 
@@ -1146,9 +1218,15 @@ func _read_farm() -> void:
 	var result: Dictionary = await _farm_store(parcel, str(_claims.mine.get("dataset_version", ""))).read()
 	_farm_reading = false
 	if not is_inside_tree() or not _claims.has_home() or str(_claims.mine.parcel_id) != parcel: return
-	_farm_fresh = true # A failed read keeps the line it had; the next return to the map reads again.
+	_farm_fresh = true # A failed read keeps the line it had; it is read again after a while (SEN-C-721) or on return.
 	var read := ParcelFarm.normalize(result.get("farm"))
-	if read.is_empty(): return
+	if read.is_empty():
+		_farm_failures += 1
+		var seconds: Array = _claims.retry_seconds
+		if _farm_retry != null and not seconds.is_empty() and (_claims.retry_limit <= 0 or _farm_failures <= _claims.retry_limit):
+			_farm_retry.start(float(seconds[mini(_farm_failures, seconds.size()) - 1]))
+		return
+	_farm_failures = 0
 	home_farm = read; _farm_parcel = parcel
 	if result.get("server_time") is int: _farm_clock_offset_ms = int(result.server_time) - int(Time.get_unix_time_from_system() * 1000.0)
 	phone_key.show_save(parcel, home_farm, farm_now())
@@ -1271,7 +1349,8 @@ func _render_entry() -> void:
 		e.camera = _camera
 		e.visible = _own_farm_entry() and not _selector.manifest.is_empty() and not _suspended and not _leaving \
 			and (e != _pizza or pizzeria_open())
-		e.home_center = center if Geo.valid_point(center) else []
+		# SEN-C-721: a home still being read is not "no home"; an open card takes the home once it is read.
+		e.set_home(center if Geo.valid_point(center) else [], _claims == null or _claims.mine_known or _claims.signed_out)
 		if not e.visible: e.close_card()
 	# SEN-C-629: the farm's Energy card asked for Jasmine (`Show on map`): Washington Square's card, once its pin shows
 	# and the map is still. Back from the farm the iris opens first (a trip's way back, _traveling()); the ask waits for
@@ -1306,8 +1385,7 @@ func pizzeria_open() -> bool:
 	return int(home_farm.get("level", 1)) >= pizzeria_level()
 
 static func pizzeria_level() -> int:
-	var rules = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH)) if FileAccess.file_exists(RULES_PATH) else null
-	var pizza = rules.get("pizza") if rules is Dictionary else null
+	var pizza = RulesSource.raw().get("pizza")   # C-750: the rules in use (the server's when it sent them)
 	var level = pizza.get("min_level") if pizza is Dictionary else null
 	return int(level) if (level is float or level is int) and int(level) >= 1 else PIZZERIA_MIN_LEVEL
 

@@ -25,6 +25,21 @@ var scene
 func _initialize() -> void:
 	_run.call_deferred()
 
+## C-707 (C-704 V-2558): a width a hair under a whole number of columns, as scaling leaves it (the Blueprints card's 124
+## laid out as 123.99), still takes them; a width really short of one takes one fewer.
+func _fractional_widths() -> void:
+	var grid := UiNeedGrid.new()
+	grid.min_column = UiNeedGrid.MIN_COLUMN
+	var counts := {}
+	for w: float in [124.0, 123.99, 123.95, 123.91, 123.8, 61.99, 248.0, 247.97, 186.0, 185.99, 185.5, 400.0, 30.0]:
+		grid.size.x = w
+		counts[str(w)] = grid.column_count()
+	_check(counts == {"124.0": 2, "123.99": 2, "123.95": 2, "123.91": 2, "123.8": 1, "61.99": 1, "248.0": 4, "247.97": 4,
+		"186.0": 3, "185.99": 3, "185.5": 2, "400.0": 4, "30.0": 1}, "columns by width, a fraction under a whole one keeps it (%s)" % [counts])
+	grid.size.x = 123.99
+	_check(absf(grid.column_width() - 61.995) < 0.001, "123.99: two columns of 61.995 (%s)" % grid.column_width())
+	grid.free()
+
 func _check(ok: bool, label: String) -> void:
 	checks += 1
 	if not ok:
@@ -36,6 +51,7 @@ func _run() -> void:
 	raw = JSON.parse_string(FileAccess.get_file_as_string(args[0])) if not args.is_empty() else Fixture.farm()
 	dir = "user://test_blueprint_book_%d" % Time.get_ticks_usec()
 	DirAccess.make_dir_recursive_absolute(dir)
+	_fractional_widths()
 	await _any_order()
 	await _older_save()
 	for name in DirAccess.get_files_at(dir): DirAccess.remove_absolute(dir.path_join(name))
@@ -142,13 +158,24 @@ func _any_order() -> void:
 	_check(_book_types() == ["cottage", "coop", "barn", "well"], "the page lists the blueprints in the rules' order: %s" % [_book_types()])
 	_check(scene._book.cards.size() == 4 and farming._bag.body.is_ancestor_of(scene._book), "one card each, in the bag's body")
 	var barn = scene._book.keys.barn
-	_check(barn.reason == "Need 8 more %s" % farming.item_name("wood") and scene._book.keys.cottage.reason == "" and scene._book.keys.well.label == "Place",
-		"short of Timber the barn's key reads its gap; the others read Place (%s)" % barn.reason)
+	# C-704 (SEN-Q-1125): short of Timber the barn's key is a grey `Place`, no gap written; its Timber tile is amber.
+	_check(barn.reason == "Place" and barn.text == "Place" and barn.is_unavailable() and scene._book.keys.cottage.reason == ""
+		and scene._book.keys.well.label == "Place", "short of Timber the barn's key is a grey Place; the others read Place (%s)" % barn.reason)
 	var barn_card: Control = scene._book.card_of("barn")
 	var tiles: Array = barn_card.find_children("Need_*", "", true, false)
 	_check(tiles.size() == 2 and tiles[0].have == 12 and tiles[0].need == 20 and tiles[1].have == 10,
 		"the barn card's NEED-TILEs: Timber 12/20, Stone 10/10")
+	# C-704: the card's 124-wide column takes two equal columns: both tiles on one line, each centred in its column; the
+	# card stays 248 wide.
+	var grid: UiNeedGrid = barn_card.find_child("Materials", true, false)
+	var centred: bool = grid != null and range(tiles.size()).all(func(i: int) -> bool:
+		return absf(tiles[i].position.x + tiles[i].size.x * 0.5 - grid.column_width() * (i + 0.5)) <= 0.5)
+	_check(grid != null and grid.column_count() == 2 and is_equal_approx(grid.size.x, 124.0) and is_equal_approx(tiles[0].position.y, tiles[1].position.y)
+		and centred and is_equal_approx(barn_card.size.x, 248.0),
+		"the barn card: two columns of 62 in its 124 column, Timber and Stone side by side, 248 wide (%s)" % [grid.size if grid else null])
 	barn.pressed.emit()
+	_check((UiMotion.reduced or barn.has_meta(&"_ui_shake")) and tiles[0].modulate == UiTokens.COLOR_AMBER and tiles[1].modulate == Color.WHITE,
+		"a tap on the grey key shakes it and flashes the short Timber tile amber")
 	await process_frame
 	_check(scene.book_open() and scene._placement == null, "the barn's grey key places nothing; the page stays")
 	# R2: the Items page has the bag's items but no blueprint; the Blueprints tab back.

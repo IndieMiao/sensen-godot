@@ -13,8 +13,14 @@ class Backend extends RefCounted:
 ## SEN-C-542: a plugin that says whether the microphone may be used, and opens the app's settings.
 class TeamBackend extends Backend:
 	var allowed := false
+	var mic := true   # SEN-C-740: the device has a microphone
 	func microphone_allowed() -> bool: return allowed
+	func has_microphone() -> bool: return mic
 	func open_app_settings(): calls.append(["settings"])
+
+## SEN-C-642: a plugin that takes the first Sound with the room (connect_voice_with).
+class ListenBackend extends TeamBackend:
+	func connect_voice_with(id: String, _url: String, _token: String, listen: bool): calls.append(["connect_with", id, listen])
 
 func _fixture(responses: Array) -> Array:
 	var backend := Backend.new()
@@ -398,6 +404,57 @@ func test_team_mic_granted_turns_it_on() -> void:
 	assert_bool(f[0].microphone_denied).is_false()
 	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
 
+## SEN-C-740: a device without a microphone (the package no longer requires one): Mic on says so, nothing is asked, the
+## room goes on listening.
+func test_team_mic_on_without_a_microphone_says_so_and_keeps_listening() -> void:
+	var f := _team_fixture([_grant()])
+	f[1].mic = false
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var failed: Array = []
+	f[0].microphone_failed.connect(func(code): failed.append(code))
+	var refused := [0]
+	f[0].microphone_refused.connect(func(): refused[0] += 1)
+	f[0].set_microphone(true)
+	assert_array(failed).is_equal(["MICROPHONE_UNAVAILABLE"])
+	assert_that(refused[0]).is_equal(0)
+	assert_array(f[1].calls.filter(func(c): return c[0] == "permission")).is_empty()
+	assert_bool(f[1].calls.has(["microphone", f[0]._native_id, true])).is_false()
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].asking_microphone()).is_false()
+	assert_str(f[0].error).is_empty()
+	assert_bool(f[0].microphone).is_false()
+	# again: said again, still nothing asked
+	f[0].set_microphone(true)
+	assert_array(failed).is_equal(["MICROPHONE_UNAVAILABLE", "MICROPHONE_UNAVAILABLE"])
+	assert_array(f[1].calls.filter(func(c): return c[0] == "permission")).is_empty()
+
+## SEN-C-740: the plugin's own refusal (no microphone found after all, or LiveKit failed): listening goes on, the microphone
+## off and not turned on again by a reconnect.
+func test_team_plugin_microphone_errors_keep_listening() -> void:
+	for code in ["MICROPHONE_UNAVAILABLE", "MICROPHONE_FAILED"]:
+		var f := _team_fixture([_grant()])
+		f[1].allowed = true
+		f[0].join_team(f[2])
+		await f[0]._connect_voice()
+		_event(f[0], "connected")
+		var failed: Array = []
+		f[0].microphone_failed.connect(func(c): failed.append(c))
+		f[0].set_microphone(true)
+		assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+		_event(f[0], "error", {"code": code})
+		assert_array(failed).is_equal([code])
+		assert_bool(f[0].active()).is_true()
+		assert_str(f[0].error).is_empty()
+		assert_bool(f[0].microphone).is_false()
+		_event(f[0], "connected")   # a reconnect
+		var mics: Array = f[1].calls.filter(func(c): return c[0] == "microphone")
+		assert_that(mics.back()).is_equal(["microphone", f[0]._native_id, false])
+
+func test_no_microphone_has_its_own_line() -> void:
+	assert_str(PartyVoiceSession.error_text("MICROPHONE_UNAVAILABLE")).is_not_equal(PartyVoiceSession.error_text("NO_SUCH_CODE"))
+
 func test_team_listening_off_is_kept_till_connected() -> void:
 	var f := _team_fixture([_grant()])
 	f[0].join_team(f[2])
@@ -414,3 +471,218 @@ func test_team_ban_and_terms_end_the_session() -> void:
 		await f[0]._connect_voice()
 		assert_bool(f[0].active()).is_false()
 		assert_str(f[0].error).is_equal(code)
+
+
+# ---------------------------------------------------------------- SEN-C-642: listen-only grants, Sound at connect, background
+func _team_grant(can_speak: Variant, room := "room-1", lease := "lease-1234") -> Dictionary:
+	var g := _grant(room, lease)
+	if can_speak != null: g.json["can_speak"] = can_speak
+	return g
+
+func test_team_listen_only_grant_keeps_listening_and_the_microphone_off() -> void:
+	var f := _team_fixture([_team_grant(false)])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].can_speak).is_false()
+	_event(f[0], "connected")
+	assert_that(f[1].calls.filter(func(c): return c[0] == "microphone").back()).is_equal(["microphone", f[0]._native_id, false])
+	assert_that(f[1].calls.filter(func(c): return c[0] == "listening").back()).is_equal(["listening", f[0]._native_id, true])
+	var before: int = f[1].calls.size()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.size()).is_equal(before)   # neither asked for nor turned on
+	assert_bool(f[0].microphone).is_false()
+
+func test_team_grant_without_can_speak_lets_the_player_talk() -> void:
+	var f := _team_fixture([_team_grant(null)])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_true()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_ban_over_a_fresh_grant_lets_the_player_talk_without_leaving() -> void:
+	var f := _team_fixture([_team_grant(false), {"status": 409, "json": {"ok": false, "code": "VOICE_EXPIRED"}},
+		_team_grant(true, "room-2", "lease-5678")])
+	f[1].allowed = true
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_false()
+	# the ban ends: the server retires the listen-only grant at the next heartbeat
+	await f[0]._heartbeat()
+	assert_bool(f[0].active()).is_true()
+	assert_str(f[0].state).is_equal("reconnecting")
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	assert_bool(f[0].can_speak).is_true()
+	f[0].set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", f[0]._native_id, true])
+
+func test_team_heartbeat_with_another_can_speak_asks_a_fresh_grant() -> void:
+	var f := _team_fixture([_team_grant(true), {"status": 200, "json": {"room": "room-1", "lease_id": "lease-1234", "lease_ms": 20000, "can_speak": false}}])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var native: String = f[0]._native_id
+	await f[0]._heartbeat()
+	assert_str(f[0].state).is_equal("reconnecting")
+	assert_that(f[1].calls.has(["disconnect", native])).is_true()
+	assert_bool(f[0].active()).is_true()
+
+func test_team_ban_is_no_longer_a_reason_to_end_when_the_grant_comes() -> void:
+	# SEN-C-638: a banned teammate's join answers a listen-only grant, not VOICE_BANNED; the session stays
+	var f := _team_fixture([_team_grant(false)])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	assert_bool(f[0].active()).is_true()
+	assert_str(f[0].error).is_empty()
+
+func test_team_sound_off_enters_the_room_without_listening() -> void:
+	var backend := ListenBackend.new()
+	var f := _team_fixture([_grant(), _grant("room-2", "lease-5678")])
+	f[0].set_backend(backend)
+	f[0].join_team(f[2])
+	f[0].set_listening(false)
+	await f[0]._connect_voice()
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect_with").back()).is_equal(["connect_with", f[0]._native_id, false])
+	assert_array(backend.calls.filter(func(c): return c[0] == "connect")).is_empty()
+	# a reconnect (a new room after a membership change) keeps it off
+	f[0].invalidate_membership()
+	await f[0]._connect_voice()
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect_with").back()).is_equal(["connect_with", f[0]._native_id, false])
+
+func test_journey_and_p0_still_use_connect_voice() -> void:
+	var backend := ListenBackend.new()
+	var f := _fixture([_grant()])
+	f[0].set_backend(backend)
+	f[0].join(f[2])
+	_event(f[0], "permission", {"granted": true})
+	await get_tree().process_frame
+	assert_that(backend.calls.filter(func(c): return c[0] == "connect").size()).is_equal(1)
+	assert_array(backend.calls.filter(func(c): return c[0] == "connect_with")).is_empty()
+
+func test_team_home_over_the_microphone_question_leaves_in_the_background() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	f[0].set_microphone(true)
+	assert_bool(f[0].asking_microphone()).is_true()
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)   # the system's question
+	assert_bool(f[0].active()).is_true()
+	assert_bool(f[0].left_in_background).is_false()
+	# Home: the plugin's onMainStop ends the room as BACKGROUND
+	_event(f[0], "disconnected", {"reason": "BACKGROUND"})
+	assert_bool(f[0].active()).is_false()
+	assert_bool(f[0].left_in_background).is_true()
+	assert_bool(f[0].asking_microphone()).is_false()
+	f[0].join_team(f[2])
+	assert_bool(f[0].left_in_background).is_false()
+
+func test_team_background_without_the_question_leaves_in_the_background() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	f[0]._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	assert_bool(f[0].active()).is_false()
+	assert_bool(f[0].left_in_background).is_true()
+
+
+## SEN-C-642 V-2553: a ban's natural end looped GET team / leave / join every ~200 ms — a join answered after a fresh
+## grant was asked released its lease, which the server hands to the session's next join too (one lease per request id),
+## so the room was retired again and voice_changed came again. Kept while the room is still wanted.
+func test_team_a_join_answered_after_a_fresh_grant_was_asked_keeps_its_lease() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var sent: Array = []
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		sent.append([action, body])
+		if action == "join" and sent.filter(func(x): return x[0] == "join").size() == 1:
+			voice.invalidate_membership()   # voice_changed while the first join is on its way
+		return {"ok": true, "json": _grant().json if action == "join" else {"ok": true}}
+	voice.join_team(request)
+	await voice._connect_voice()
+	assert_array(sent.filter(func(x): return x[0] == "leave")).is_empty()
+	assert_str(voice.state).is_equal("reconnecting")
+	await voice._connect_voice()   # the next join: the same lease
+	assert_str(voice._lease_id).is_equal("lease-1234")
+	assert_array(sent.filter(func(x): return x[0] == "leave")).is_empty()
+	assert_that(sent.filter(func(x): return x[0] == "join").size()).is_equal(2)
+	voice.leave()
+	await get_tree().process_frame
+	assert_that(sent.filter(func(x): return x[0] == "leave")).is_equal([["leave", {"lease_id": "lease-1234"}]])
+
+func test_team_a_join_answered_after_leaving_still_lets_its_lease_go() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var sent: Array = []
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		sent.append([action, body])
+		if action == "join": voice.leave()   # left while the join is on its way
+		return {"ok": true, "json": _grant().json if action == "join" else {"ok": true}}
+	voice.join_team(request)
+	await voice._connect_voice()
+	await get_tree().process_frame
+	assert_that(sent.filter(func(x): return x[0] == "leave")).is_equal([["leave", {"lease_id": "lease-1234"}]])
+
+func test_team_left_in_background_is_set_before_the_change_is_told() -> void:
+	var f := _team_fixture([_grant()])
+	f[0].join_team(f[2])
+	await f[0]._connect_voice()
+	_event(f[0], "connected")
+	var seen := [false]
+	f[0].changed.connect(func(): if not f[0].active(): seen[0] = f[0].left_in_background)
+	_event(f[0], "disconnected", {"reason": "BACKGROUND"})
+	assert_bool(seen[0]).is_true()
+
+## V-2553 end to end against a scripted server shaped like realtime/voice.ts: one lease per request id; a join whose
+## right to talk changed retires the room (voice_changed to the member, which arrives before the join's answer); a leave
+## of a held lease retires it again. The ban ends on this phone's clock (the team asks a fresh grant) — a few joins, then
+## connected and able to talk, no loop.
+func test_team_ban_end_settles_in_a_few_joins() -> void:
+	var f := _team_fixture([])
+	var voice: PartyVoiceSession = f[0]
+	var server := {"speak": false, "lease": "", "lease_speak": false, "n": 0, "joins": 0, "leaves": 0}
+	var request := func(action: String, body: Dictionary) -> Dictionary:
+		if action == "join":
+			server.joins += 1
+			if server.lease != "" and server.lease_speak != server.speak:   # reconcile: the old grant retired
+				server.lease = ""
+				voice.invalidate_membership()   # voice_changed (the team's push handler)
+			if server.lease == "":
+				server.n += 1
+				server.lease = "lease-%04d" % server.n
+				server.lease_speak = server.speak
+			var g: Dictionary = _grant("room-%d" % server.n, server.lease).json
+			g["can_speak"] = server.lease_speak
+			return {"ok": true, "json": g}
+		if action == "leave":
+			server.leaves += 1
+			if str(body.get("lease_id", "")) == server.lease:
+				server.lease = ""
+				voice.invalidate_membership()   # voice_changed
+			return {"ok": true, "json": {"ok": true}}
+		return {"ok": true, "json": {"room": "room-%d" % server.n, "lease_id": server.lease, "lease_ms": 20000, "can_speak": server.lease_speak}}
+	f[1].allowed = true
+	voice.join_team(request)
+	await voice._connect_voice()
+	_event(voice, "connected")
+	assert_bool(voice.can_speak).is_false()
+	server.speak = true   # the ban is over
+	server.joins = 0
+	voice.invalidate_membership()   # the team's fresh grant at the ban's end on this phone's clock
+	for i in 20:
+		if voice.state == "connected": break
+		if voice._native_id.is_empty(): await voice._connect_voice()
+		if not voice._native_id.is_empty(): _event(voice, "connected")
+	assert_str(voice.state).is_equal("connected")
+	assert_int(server.joins).is_less_equal(3)
+	assert_int(server.leaves).is_equal(0)
+	assert_bool(voice.can_speak).is_true()
+	voice.set_microphone(true)
+	assert_that(f[1].calls.back()).is_equal(["microphone", voice._native_id, true])
