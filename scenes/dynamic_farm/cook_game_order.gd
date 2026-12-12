@@ -18,6 +18,7 @@ var _strip: HBoxContainer
 var _steps: Array = []        # the strip's step discs
 var _decoyed := false
 var _auto: Array = []         # QA autoplay: [t, item] presses still to make
+var _ticked := {}             # C-692: the cues whose beat-before tick has sounded
 
 func _init(plan_: Dictionary) -> void:
 	super(plan_)
@@ -79,12 +80,14 @@ func press(item: String) -> void:
 	_order.append(item)
 	var cell: Control = _cells.get(item)
 	var from := cell.get_global_rect().get_center() if cell else pot_point + Vector2(0, 200)
-	fly_in(KitchenCopy.item_icon(item), from)
+	var decoy := item == str(plan.decoy)
+	fly_in(KitchenCopy.item_icon(item), from, 0.0, not decoy)
 	if cell: cell.set("spent", true)
 	played.emit("order")
-	if item == str(plan.decoy):
+	if decoy:
 		_decoyed = true
 		var fx: Dictionary = Glyphs.fx().get("order", {})
+		sfx("decoy")
 		pop(KitchenCopy.NOT_IN_RECIPE + "  −1", tone("decoy"))
 		shake(self, float(fx.get("decoy_shake_px", 4)), float(fx.get("decoy_shake_ms", 200)))
 		return
@@ -93,10 +96,13 @@ func press(item: String) -> void:
 	grades[i] = g
 	(_steps[i] as _StepDisc).grade = g
 	if g == "perfect":
+		sfx("perfect")
 		pop("Perfect", tone("perfect"), Vector2.INF, true)
 		buzz(int(Glyphs.fx().get("order", {}).get("haptic_perfect_ms", 15)))
-	elif g == "good": pop("Good", tone("good"))
-	else: pop(KitchenCopy.MISS, tone("miss"))
+	elif g == "good":
+		sfx("good")
+		pop("Good", tone("good"))
+	else: pop(KitchenCopy.MISS, tone("miss"))   # a miss is silent (SEN-C-690 §2.5)
 
 ## Step i put in at t: as the judge grades it (cook_games judge_order): in order and within the windows.
 func grade_of(i: int, t: int) -> String:
@@ -109,6 +115,13 @@ func grade_of(i: int, t: int) -> String:
 	return "miss"
 
 func _step(t: int) -> void:
+	# C-692 (SEN-C-690 K1): the countdown's tick a beat (the countdown's) before each cue still to play.
+	var before := int(Glyphs.fx().get("order", {}).get("cue_tick_beats_before", 1)) * int(Glyphs.fx().get("shell", {}).get("countdown_beat_ms", 500))
+	for i in (plan.cues as Array).size():
+		var at := int(plan.cues[i]) - before
+		if at >= 0 and t >= at and not _ticked.has(i):
+			_ticked[i] = true
+			if grades[i] == "": sfx("countdown_tick")
 	# A cue gone past its green window unplayed: a grey Miss, and its ingredient blinks on the tray to be put in late.
 	for i in (plan.steps as Array).size():
 		if grades[i] == "" and t > int(plan.cues[i]) + int(plan.good_ms) + MISS_GRACE_MS:

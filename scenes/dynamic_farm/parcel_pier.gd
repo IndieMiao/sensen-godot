@@ -79,7 +79,6 @@ const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const Entry = preload("res://scenes/dynamic_farm/town_entry.gd")
 const PierPanel = preload("res://scenes/dynamic_farm/parcel_fishing_panel.gd")
-const GatherFx = preload("res://modules/dynamic_farm/gather_fx.gd")
 const CameraRules = preload("res://modules/farm/farm_camera.gd")
 const ElasticZoom = preload("res://modules/p0/p0_elastic_zoom.gd")
 const RoomOnline = preload("res://modules/dynamic_farm/parcel_room_online.gd")
@@ -144,11 +143,12 @@ const FLOAT_SCALE := 1.6
 const CATCH_POP := 1.5
 const LINE_PX := 1.5
 const LINE_INK := PierKitWarmup.LINE_INK
-## C-351: the splash's one-off sounds, by name from SEN-C-236's synthesised set (GatherFx.sound; no new sounds made): the
-## bite's plop, the lift's swish, the catch's chime as it goes to the bag, an escape's plop. Its volume and pitch jitter are
-## the same settings as gathering's (gather_presentation.json common). Nothing in the set fits the reel's clicks and
-## churn, the breach's rush of water or the line's snap: those moments are silent (C-351's delivery lists them).
-const SPLASH_SOUNDS := {"bite": "pluck_pop", "lift": "rustle", "breach": "item_pickup", "escape": "pluck_pop"}
+## C-351: the splash's sounds, by name. C-692 (SEN-C-690 D-1873 §2.4 P3–P7, tools/audio/play_sfx.py) gives each moment
+## its own in place of C-351's borrowed gather sounds: the bite's two urgent plops, the lift's swish, the fish breaking
+## the water, the slack line of an escape, and the reel's clicks looping while it reels. Sfx plays them (its table's
+## levels, no pitch jitter: C-690 none for these).
+const SPLASH_SOUNDS := {"bite": "sfx_fish_bite", "lift": "sfx_fish_lift", "breach": "sfx_fish_breach",
+	"escape": "sfx_fish_escape", "reel": "sfx_fish_reel_loop"}
 ## C-359 (C-351#29, V-1243): under GL Compatibility each cast had two more single-frame stalls (120–150 ms on the emulator)
 ## than without the splash, at its first rings and its first spray: the splash's scene and shaders were freed with each
 ## cast's last splash and built again at the next. The landing's white ring (FishingPresentation's own material, new
@@ -1247,9 +1247,7 @@ func _new_view() -> FishingPresentation:
 	v.kit = fishing_kit
 	v.splash_water_y = water_y
 	v.fx_log = fishing_fx_log
-	v.sfx_volume_db = float(GatherFx.common().get("sfx_volume_db", -6.0))
-	v.sfx_pitch_jitter = float(GatherFx.common().get("sfx_pitch_jitter", 0.06))
-	for moment: String in SPLASH_SOUNDS: v.splash_sounds[moment] = GatherFx.sound(str(SPLASH_SOUNDS[moment]))
+	v.splash_sounds = SPLASH_SOUNDS.duplicate()
 	return v
 
 ## C-368: builds the next cast's presentation ahead, hidden in the tree (FishingPresentation.prebuild), NEXT_VIEW_FRAMES

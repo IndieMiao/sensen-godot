@@ -186,6 +186,18 @@ var hint: Control
 var _flash: ColorRect
 var _oven_zoom := 1.0: set = _set_oven_zoom
 var _was_flaring := false
+## C-692 (SEN-C-690 §2.6): the wood oven's loop while a pizza bakes (not while paused), the flare's 2 s sound while it
+## plays, and a cheese stroke's sprinkle still to sound (once a press).
+var oven_loop: SfxLoop
+const FLARE_SOUND := &"sfx_pizza_flare"
+var _flare_heard := false
+var _cheese_due := false
+## C-692: the result card's tier → its sound, the cooking reveal's (Z17 is K15–K17): Okay and below the plate, Great the
+## chime, Perfect the fanfare.
+const RESULT_SOUNDS := {"perfect": "sfx_cook_fanfare", "great": "sfx_cook_chime"}
+## C-692 (C-690#19, Z18): the tip's coins, one sound a coin up to this many, this far apart, as the coins roll in.
+const TIP_COINS_MAX := 3
+const TIP_COIN_GAP_S := 0.06
 ## The push in's tweens (the zoom, the peel into the mouth): stopped when the pizza leaves the oven before they end.
 var _push_tweens: Array[Tween] = []
 ## A press on the pizza in the oven: the finger's last angle round the pizza (NAN none) and how far it turned it.
@@ -341,6 +353,7 @@ func _ready() -> void:
 	_toast.theme = theme
 	front.add_child(_toast)
 	resized.connect(_layout)
+	oven_loop = SfxLoop.make(self, "sfx_pizza_oven_loop")
 	_show_station("counter")
 	_layout()
 	# C-498: the customer's stage drawn once unseen while the save is read, so the first walk-in builds nothing.
@@ -350,7 +363,10 @@ func _ready() -> void:
 func _process(_dt: float) -> void:
 	_refresh_energy()
 	_refresh_patience()
-	if step == "bake" and in_oven() and not paused: _oven_tick()
+	var baking := step == "bake" and in_oven() and not paused
+	if baking: _oven_tick()
+	oven_loop.set_level(1.0 if baking else 0.0)
+	if not baking: _quiet_flare()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -1107,6 +1123,7 @@ func _new_customer() -> void:
 	ticket.visible = true
 	_set_step_dot()
 	customer.show_look(int(order.get("look_seed", 0)))
+	Sfx.play("sfx_pizza_bell")   # C-692 Z1: through the door
 	var arriving_id := int(order.id)
 	if await customer.walk_in() and _current(turn) and step == "order" and Shop.order_of(farm).get("id") == arriving_id:
 		_show_order()
@@ -1449,6 +1466,7 @@ func bench_press(at: Vector2) -> void:
 	if tool.get("kind") in ["sauce", "cheese"]:
 		_stroke = true
 		_stroke_paused = false
+		_cheese_due = tool.get("kind") == "cheese"
 		work.begin_stroke(tool.kind, Shop.sauce_code(rules, tool.id) if tool.kind == "sauce" else 0)
 		_ghost_start(Art.tool_art(str(tool.kind), str(tool.id)), at)
 		if on_dough(at):
@@ -1561,6 +1579,7 @@ func _put(kind: String, id: String, at: Vector2) -> void:
 	if have >= int(rules.get("max_toppings" if piece_kind == "top" else "max_season", 60)): return
 	var p := dough_point(at)
 	work.place(id, p.x, p.y, randf_range(-20.0, 20.0), piece_kind)
+	Sfx.play("sfx_pizza_topping")   # C-692 Z6
 	_buzz(15)
 	_after_change()
 
@@ -1584,6 +1603,7 @@ func drop_dough(at: Vector2) -> void:
 		return
 	work.dough = Shop.Work.BOARD
 	work.rolled = 0.0
+	Sfx.play("sfx_pizza_dough")   # C-692 Z2
 	_buzz(15)
 	_dough.show_work(work)
 	_bump_dough()
@@ -1636,6 +1656,7 @@ func _drag_from_tray(t: Dictionary, at: Vector2) -> void:
 		if not _tray_stroke:
 			_tray_stroke = true
 			_stroke_paused = true
+			_cheese_due = t.kind == "cheese"
 			work.begin_stroke(t.kind, Shop.sauce_code(rules, t.id) if t.kind == "sauce" else 0)
 		_stroke_to(at)
 		return
@@ -1678,7 +1699,11 @@ func _ghost_end() -> void:
 
 ## The cheese's shower (SEN-C-441's sprinkle) under the finger.
 func _stroke_fx(at: Vector2) -> void:
-	if tool.get("kind") != "cheese" or DisplayServer.get_name() == "headless": return
+	if tool.get("kind") != "cheese": return
+	if _cheese_due:
+		_cheese_due = false
+		Sfx.play("sfx_pizza_cheese")   # C-692 Z5: once a press, as the first cheese lands
+	if DisplayServer.get_name() == "headless": return
 	if _sprinkle == null:
 		_sprinkle = (load(SPRINKLE) as PackedScene).instantiate()
 		_hud.add_child(_sprinkle)
@@ -1750,6 +1775,7 @@ func push_in() -> void:
 	oven_run = Shop.OvenRun.new(rules.get("oven", {}), Shop.oven_of(rules, order))
 	oven_run.push(now_rel())
 	_was_flaring = false
+	Sfx.play("sfx_pizza_oven_in")   # C-692 Z8 (the oven's loop, Z9, from the next frame: _process)
 	_buzz(20)
 	_peel_in()
 	_show_hint("turn")
@@ -1778,10 +1804,13 @@ func _oven_tick() -> void:
 	var look := Shop.look_of(mean, float(oven_run.oven.get("width", 0.15)))
 	if _dough.finish != look: _dough.bake_look(look)
 	if is_instance_valid(_fire):
-		_fire.side = Shop.fire_side(oven_run.oven, t)
+		var side = Shop.fire_side(oven_run.oven, t)
+		if side != _fire.side: Sfx.play("sfx_pizza_shift")   # C-692 Z11: the fire moves over
+		_fire.side = side
 		var flaring := Shop.flaring(oven_run.oven, t)
 		_fire.flare = flaring
 		if flaring and not _was_flaring:
+			_flare_heard = Sfx.play(FLARE_SOUND)   # C-692 Z10 (C-483's missing flare), its 2 s
 			_buzz(60)
 			_flash.color.a = 0.45
 			_flash.create_tween().tween_property(_flash, "color:a", 0.0, 0.35)
@@ -1810,8 +1839,10 @@ func pull_out() -> void:
 	var look := Shop.look_of(float(r.mean), float(oven_run.oven.get("width", 0.15)))
 	_dough.bake_look(look)
 	heat.level = float(r.mean)
+	Sfx.play("sfx_pizza_oven_out")   # C-692 Z12
 	if look == "burnt":
 		step_title(LINES.burnt)
+		Sfx.play("sfx_pizza_burnt")   # C-692 Z13
 		_buzz(40)
 	else: _buzz(20)
 	hint.visible = false
@@ -2103,6 +2134,7 @@ func _cut_release(at: Vector2) -> void:
 	if line < 0.0: return
 	cuts.append(line)
 	_dough.flash_cut(line)
+	Sfx.play("sfx_pizza_slice")   # C-692 Z14
 	_buzz(15)
 	_refresh_cut()
 	save_snapshot()
@@ -2223,6 +2255,7 @@ func pack_pizza() -> void:
 	# Settled in the box, the pizza goes under the lid as it folds down over it.
 	tw.tween_callback(func(): _dough.z_index = 0)
 	if lid != null: tw.tween_callback(lid.play.bind(&"close"))
+	tw.tween_callback(func(): Sfx.play("sfx_pizza_box"))   # C-692 Z15: the lid shut
 	if wax != null:
 		var rest := wax.scale
 		tw.tween_interval(0.24)
@@ -2360,6 +2393,7 @@ func _show_serve(submitting: bool) -> void:
 func hand_over() -> void:
 	if step != "serve" or busy or not pending.is_empty(): return
 	_carry = ""
+	Sfx.play("sfx_pizza_serve")   # C-692 Z16: the box in the customer's hands
 	_buzz(20)
 	if is_instance_valid(_drag_arrow): _drag_arrow.visible = false
 	if is_instance_valid(_box):
@@ -2409,7 +2443,9 @@ func _settle_reply(r: Dictionary, id: int) -> void:
 			clear_snapshot()
 			show_result(ended, str(order.get("name", "")))
 			return
-		"expired": text = LINES.gone
+		"expired":
+			text = LINES.gone
+			Sfx.play("sfx_pizza_leave")   # C-692 Z19: they could not wait
 		"dropped": text = LINES.settled
 	if text == "" and lost(r):
 		save_snapshot()
@@ -2512,10 +2548,13 @@ func show_result_card() -> void:
 	var card := Cards.ResultCard.new(size.x - 24.0, last, dish)
 	card.set_meta("on_back", open_pause)
 	_open_sheet(card, true)
+	Sfx.play(str(RESULT_SOUNDS.get(str(last.get("tier", "okay")), "sfx_cook_plate")))   # C-692 Z17
 	var roll := create_tween()
 	roll.tween_interval(0.6)
 	roll.tween_callback(func():
 		UiMotion.roll(_coins.label(), float(coins - int(last.get("coins", 0))), float(coins), "%d", _coins))
+	# C-692 Z18 (C-690#19): the tip's coins as the coins roll in, one a coin, at most three; Tip +0 is silent.
+	for i in mini(maxi(0, int(last.get("tip", 0))), TIP_COINS_MAX): Sfx.later(self, "sfx_coin", 0.6 + i * TIP_COIN_GAP_S)
 	_advance(result_hold_s, int(last.get("order_id", 0)))
 
 func _close_result() -> void:
@@ -2531,6 +2570,7 @@ func show_summary(sum: Dictionary) -> void:
 	forget_shift()
 	step = "summary"
 	set_tools([])
+	Sfx.play("sfx_pizza_close")   # C-692 Z20: the day's done
 	var card := Cards.ShiftCard.new(size.x - 24.0, sum)
 	var done := func():
 		close_modal()
@@ -2615,6 +2655,7 @@ func ask_restart() -> void:
 			# Cancel goes back to the pause layer it was asked from (not a page left paused with nothing on it).
 			open_pause()
 			return
+		Sfx.play(&"sfx_pizza_trash")   # C-692 Z7: the pizza thrown away (SEN-C-694 took the bin; Start over is what bins it)
 		work = Shop.Work.new(rules.sauces.size())
 		topped = -1
 		bake = {}
@@ -2745,6 +2786,7 @@ func _show_resume(snap: Dictionary) -> void:
 ## The order ran out while away (the server let the customer go; a refund only for an order from before SEN-C-478):
 ## Customer left, OK.
 func _show_gone(gone_order: Dictionary, refund: int) -> void:
+	Sfx.play("sfx_pizza_leave")   # C-692 Z19
 	if refund > 0: energy_float(refund)
 	var card := Cards.ResumeCard.new(gone_order, 0, step_list().size(), size.x - 24.0, true)
 	card.ok_pressed.connect(func():
@@ -2878,7 +2920,14 @@ func open_energy_card(need: int) -> void:
 	_open_modal(veil)
 	UiMotion.panel_in(card, veil)
 
+## C-692: the flare's 2 s faded out (SEN-C-690 §1.3) when the pizza leaves the oven, the shift pauses or the page goes.
+func _quiet_flare() -> void:
+	if not _flare_heard: return
+	_flare_heard = false
+	Sfx.fade_out(FLARE_SOUND)
+
 func _exit_tree() -> void:
+	_quiet_flare()   # C-692: Sfx's voices outlive the page
 	# The dough and the customer wait outside the tree between stations; they go with the page.
 	if is_instance_valid(_dough) and _dough.get_parent() == null: _dough.free()
 	if is_instance_valid(customer) and customer.get_parent() == null: customer.free()
@@ -2886,6 +2935,8 @@ func _exit_tree() -> void:
 # ---------------------------------------------------------------- the router's protocol
 func suspend() -> void:
 	set_process(false)
+	if oven_loop != null: oven_loop.set_level(0.0)   # C-692: no oven heard under another page (_process sets it again on resume)
+	_quiet_flare()
 	hide()
 	($Front as CanvasLayer).visible = false
 

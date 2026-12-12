@@ -109,10 +109,15 @@ func _run() -> void:
 	var fishing: Node3D = FishingPresentation.new()
 	fishing.splash_fx = true   # the angler's own splashes (a remote angler's are silent)
 	root.add_child(fishing)
+	fishing.splash_sounds = {"bite": "sfx_fish_bite", "reel": "sfx_fish_reel_loop"}   # the pier's (C-692)
 	fishing.prebuild()   # what a host does ahead of the cast (C-368)
-	var splash_voices := fishing.find_children("SplashVoice*", "AudioStreamPlayer", false, false)
-	verify(splash_voices.size() == 2 and splash_voices.all(func(v): return v.bus == &"SFX"),
-		"the fishing splashes' %d voices are on the SFX bus" % splash_voices.size())
+	var own := fishing.find_children("*", "AudioStreamPlayer", true, false)
+	verify(own.size() == 1 and own[0].bus == &"SFX",
+		"the fishing splashes' one player of their own (the reel's loop, C-692) is on the SFX bus (%d)" % own.size())
+	Sfx.reset()
+	fishing._sound("bite")
+	verify(Sfx.played.size() == 1 and Sfx.played[0] == &"sfx_fish_bite", "a splash's one-off plays through Sfx's voices on the SFX bus (C-692)")
+	Sfx.reset()
 	fishing.queue_free()
 
 	# No sound player made any other way, in a script or a scene.
@@ -136,8 +141,9 @@ func _run() -> void:
 		"no script or scene makes a sound player off the SFX bus (%d files read; off it: %s)" % [files.size(), offenders])
 	var stage_text := FileAccess.get_file_as_string("res://scenes/dynamic_farm/gather_stage.gd")
 	var fishing_text := FileAccess.get_file_as_string("res://modules/fishing/fishing_presentation.gd")
-	verify(stage_text.contains("SfxBus.player(") and fishing_text.contains("SfxBus.player("),
-		"the gather stage and the fishing splashes take their players from SfxBus")
+	var loop_text := FileAccess.get_file_as_string("res://modules/audio/sfx_loop.gd")
+	verify(stage_text.contains("SfxBus.player(") and fishing_text.contains("Sfx.play(") and loop_text.contains("SfxBus.player("),
+		"the gather stage takes its players from SfxBus; the fishing splashes play through Sfx and SfxLoop, which do (C-692)")
 
 	await process_frame
 	_fresh()

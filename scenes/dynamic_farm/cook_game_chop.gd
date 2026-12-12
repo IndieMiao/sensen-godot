@@ -13,6 +13,7 @@ var _knife_down := 0.0
 var _bar_grades: Array = []   # per bar: [perfect, good, notes]
 var _auto: Array = []
 var _shake := 0.0
+var _beat := -1               # C-692: the last metronome beat that sounded
 
 func _init(plan_: Dictionary) -> void:
 	super(plan_)
@@ -58,6 +59,7 @@ func chop() -> void:
 	played.emit("chop")
 	var i := CookGames.chop_match(plan, _taken, t)
 	if i < 0:
+		sfx("slip")
 		pop(KitchenCopy.SLIP + "  −1", Glyphs.color("too_hot"), _board_point(Vector2(knife_x, 40.0)))
 		_shake = 1.0
 		buzz(int(Glyphs.fx().get("chop", {}).get("haptic_slip_ms", 25)))
@@ -66,15 +68,25 @@ func chop() -> void:
 	_taken[i] = g
 	var b := _bar_of(int(plan.notes[i]))
 	_bar_grades[b][0 if g == "perfect" else 1] += 1
+	sfx("chop")
 	if g == "perfect":
+		sfx("perfect")
 		pop("Perfect", tone("perfect"), _board_point(Vector2(knife_x, -10.0)), true)
 		buzz(int(Glyphs.fx().get("chop", {}).get("haptic_perfect_ms", 15)))
-	else: pop("Good", tone("good"), _board_point(Vector2(knife_x, -10.0)))
+	else:
+		sfx("good")
+		pop("Good", tone("good"), _board_point(Vector2(knife_x, -10.0)))
 
 func _board_point(local: Vector2) -> Vector2:
 	return (_board.position if _board else Vector2.ZERO) + local
 
 func _step(t: int) -> void:
+	# C-692 (SEN-C-690 K12): the metronome on every beat, the count-in's and the bars' (chop.metronome; off: silent).
+	if Glyphs.fx().get("chop", {}).get("metronome", true) and running and not done:
+		var beat := CookGames.tdiv(t, int(plan.beat_ms))
+		if beat != _beat:
+			_beat = beat
+			sfx("metronome")
 	while not _auto.is_empty() and t >= int(_auto[0]):
 		_auto.pop_front()
 		chop()

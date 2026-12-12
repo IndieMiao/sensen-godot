@@ -5,15 +5,33 @@ extends SceneTree
 ## they play on the SFX bus (the `Sound` slider, SEN-C-689); the same sound again within 40 ms is one sound; at most
 ## eight at once; an error stops the tap it follows; a press of any v3 key taps and a shake errs, with Reduce motion on
 ## too; refusal and failure toasts err, information and success toasts stay silent. Headless.
+## SEN-C-692 (the list's §2.4–2.6, SEN-C-690 D-1873): the fishing, cooking and pizzeria sounds in the same table and pool.
+## - The table: each of the 39 a file in its category's folder (fish/, cook/, pizza/, reward/ for the tip's coin), the
+##   four loops looping, the 17 cooking names cook_minigame_fx.json's; kneading and sauce none.
+## - Sfx's additions: a pitch given in place of the jitter, a sound a moment later while its scene stays, a fade-out.
+## - SfxLoop: in over 80 ms, out over 150 ms, a level eased over a given time, stopped at 0, stopped at once in the
+##   background and back on return.
+## - The three minigames played on a stand-in clock: Add in Order (the cue's tick a beat before, Perfect / Good dings, the
+##   decoy's puff, each ingredient's plop in the pot, a miss silent), Heat Control (the knob, the flame by heat, the
+##   sizzle in the band, the flare's crackle and whoosh, the broth at each stage; nothing from the rest of a stopped
+##   round, both loops silent after), Chop Rhythm (the metronome every beat, the chop and its ding, a slip's thud, the
+##   piles' plops); the reveal's three tiers; the pizza result card's tiers.
+## The pier (test_parcel_pier_splash) and the pizza shift (test_pizza_shift) check their own moments in place.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_play_sfx.gd
 ## Loaded at run time: ToastLayer and the kit use autoloads, which a preload here would compile before.
 var Toasts: GDScript
+const CookGames = preload("res://modules/dynamic_farm/cook_games.gd")
+const Glyphs = preload("res://scenes/dynamic_farm/cook_glyphs.gd")
+const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 
-## SEN-C-690 §2.1–2.3, this card's part: name -> [folder, pitch jitter]. item_pickup (R1) is the gathering's own file.
+## SEN-C-690 §2.1–2.3, C-691's part: name -> [folder, pitch jitter]. item_pickup (R1) is the gathering's own file.
 const LIST := {"sfx_ui_tap": ["ui", 0.02], "sfx_ui_confirm": ["ui", 0.02], "sfx_ui_error": ["ui", 0.02],
 	"sfx_farm_dig": ["farm", 0.06], "sfx_farm_sow": ["farm", 0.06], "sfx_farm_water": ["farm", 0.06],
 	"sfx_farm_well": ["farm", 0.06], "sfx_farm_harvest": ["farm", 0.06], "sfx_levelup": ["reward", 0.0],
 	"item_pickup": ["gather", 0.0]}
+## C-692's part (§2.4–2.6): its names' prefix -> folder.
+const C692_FOLDERS := {"sfx_fish_": "fish", "sfx_cook_": "cook", "sfx_pizza_": "pizza", "sfx_coin": "reward"}
+const C692_LOOPS := ["sfx_cook_flame_loop", "sfx_cook_sizzle_loop", "sfx_fish_reel_loop", "sfx_pizza_oven_loop"]
 
 var checked := 0
 var failed := 0
@@ -33,6 +51,15 @@ func _run() -> void:
 	_rules()
 	await _kit()
 	UiMotion.reduced = reduced_was
+	_c692_table()
+	Sfx.test_now_ms = 100000
+	await _c692_play()
+	await _loops()
+	await _order()
+	await _heat()
+	await _chop()
+	await _reveal()
+	_pizza()
 	Sfx.test_now_ms = -1
 	Sfx.reset()
 	print("PLAY_SFX checks=%d failures=%d" % [checked, failed])
@@ -44,8 +71,8 @@ func _table() -> void:
 	var table = JSON.parse_string(text)
 	verify(table is Dictionary and table.get("sounds") is Dictionary, "play_sfx.json reads")
 	var rows: Dictionary = table.get("sounds", {}) if table is Dictionary else {}
-	verify(rows.keys().size() == LIST.size() and LIST.keys().all(func(n): return rows.has(n)),
-		"the table has this card's ten sounds (U1–U3, F1–F5, R1, R3): %s" % [rows.keys()])
+	verify(rows.keys().size() == LIST.size() + 39 and LIST.keys().all(func(n): return rows.has(n)),
+		"the table has C-691's ten sounds (U1–U3, F1–F5, R1, R3) and C-692's 39 (%d)" % rows.keys().size())
 	for name: String in LIST:
 		var row: Dictionary = Sfx.row_of(StringName(name))
 		var path := str(row.get("path", ""))
@@ -166,6 +193,286 @@ func _kit() -> void:
 		await create_timer(0.05).timeout
 	layer.queue_free()
 	await process_frame
+
+func _wait(seconds: float) -> void:
+	await create_timer(seconds).timeout
+
+## What Sfx played, as Strings, oldest first.
+func _heard() -> Array:
+	return Sfx.played.map(func(n): return str(n))
+
+## How many sounds Sfx played since its reset (Sfx.played keeps only its latest).
+func _total() -> int:
+	var n := 0
+	for k in Sfx.counts: n += int(Sfx.counts[k])
+	return n
+
+## C-692's 39 in the table: each from its category's folder, the four loops looping, at most 2 s, its jitter.
+func _c692_table() -> void:
+	var rows: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(Sfx.TABLE)).sounds
+	var mine := rows.keys().filter(func(n): return C692_FOLDERS.keys().any(func(p): return str(n).begins_with(p)))
+	verify(mine.size() == 39, "the table lists C-692's 39 sounds (%d)" % mine.size())
+	var bad: Array = []
+	var loops: Array = []
+	for name: String in mine:
+		var e: Dictionary = rows[name]
+		var s := Sfx.stream(StringName(name)) as AudioStreamWAV
+		var prefix: String = C692_FOLDERS.keys().filter(func(p): return name.begins_with(p))[0]
+		var loop := bool(e.get("loop", false))
+		if s == null or str(e.path) != "res://assets/audio/%s/%s.wav" % [C692_FOLDERS[prefix], name] \
+				or (s.loop_mode == AudioStreamWAV.LOOP_FORWARD) != loop or s.get_length() <= 0.0 or s.get_length() > 2.05 \
+				or not float(e.pitch_jitter) in [0.0, 0.06] or float(e.volume_db) <= -30.0 or float(e.volume_db) >= 0.0:
+			bad.append(name)
+		if loop: loops.append(name)
+	verify(bad.is_empty(), "each loads from its category's folder, loops only if a loop, at most 2 s, jitter 0 or ±6 %%, under 0 dB (off: %s)" % [bad])
+	loops.sort()
+	verify(loops == C692_LOOPS, "the four loops (C-690: flame, sizzle, reel, oven): %s" % [loops])
+	var cook: Dictionary = Glyphs.fx().get("sfx", {})
+	verify(cook.size() == 17 and cook.values().all(func(n): return rows.has(n)),
+		"cook_minigame_fx.json's 17 sfx names each have their sound, by the same name")
+	verify(not rows.has("sfx_pizza_knead") and not rows.has("sfx_pizza_sauce") and not rows.has("sfx_fish_cast")
+		and not rows.has("sfx_fish_plop"), "no kneading or sauce sound (C-690 Z3, Z4), no cast or float plop (C-690#13)")
+	verify(float(rows.sfx_cook_fanfare.pitch_jitter) == 0.0 and float(rows.sfx_cook_chop.pitch_jitter) == 0.06
+		and float(rows.sfx_coin.pitch_jitter) == 0.0, "a tune has no pitch jitter, the chop ±6 %")
+
+## C-692's additions to Sfx, on the stand-in clock: a given pitch, later while the scene stays, a fade-out.
+func _c692_play() -> void:
+	Sfx.reset()
+	verify(Sfx.play(&"sfx_cook_chop"), "a cooking sound plays by name")
+	await process_frame
+	var chop := _voice_of(&"sfx_cook_chop")
+	verify(chop != null and chop.bus == SfxBus.NAME and is_equal_approx(chop.volume_db, float(Sfx.row_of(&"sfx_cook_chop").volume_db))
+		and absf(chop.pitch_scale - 1.0) <= 0.0601, "on the SFX bus at the table's level, its pitch within ±6 %%")
+	Sfx.play(&"sfx_cook_fanfare")
+	verify(_voice_of(&"sfx_cook_fanfare").pitch_scale == 1.0, "a tune at its own pitch")
+	Sfx.test_now_ms += 20
+	verify(not Sfx.play(&"sfx_cook_chop") and Sfx.counts.sfx_cook_chop == 1, "the same sound again within 40 ms: heard once")
+	Sfx.test_now_ms += 25
+	verify(Sfx.play(&"sfx_cook_chop") and Sfx.counts.sfx_cook_chop == 2, "45 ms after: heard again")
+	Sfx.play(&"sfx_cook_tick", 1.335)
+	verify(is_equal_approx(_voice_of(&"sfx_cook_tick").pitch_scale, 1.335), "a pitch given: that pitch (the countdown's last beat)")
+	for v in Sfx.voices(): v.stop()
+	# Later: while its host stays in the tree; not once the host has gone.
+	var host := Node.new()
+	root.add_child(host)
+	Sfx.reset()
+	Sfx.later(host, &"sfx_coin", 0.05)
+	verify(Sfx.played.is_empty(), "later: nothing yet")
+	await _wait(0.1)
+	verify(_heard() == ["sfx_coin"], "later: the coin once its moment comes")
+	Sfx.test_now_ms += 100
+	Sfx.later(host, &"sfx_coin", 0.05)
+	host.queue_free()
+	await _wait(0.1)
+	verify(Sfx.counts.sfx_coin == 1, "later: a scene gone by then, nothing")
+	var page := Control.new()
+	root.add_child(page)
+	Sfx.test_now_ms += 100
+	Sfx.later(page, &"sfx_coin", 0.05)
+	page.hide()   # another page over it (the router's suspend)
+	await _wait(0.1)
+	verify(Sfx.counts.sfx_coin == 1, "later: a page hidden by then, nothing")
+	page.queue_free()
+	# The fade-out: down over 150 ms and stopped, its voice free again.
+	Sfx.reset()
+	Sfx.play(&"sfx_pizza_flare")
+	await process_frame
+	var flare := _voice_of(&"sfx_pizza_flare")
+	verify(flare != null and Sfx.playing(&"sfx_pizza_flare"), "the flare plays")
+	Sfx.fade_out(&"sfx_pizza_flare")
+	verify(not Sfx.playing(&"sfx_pizza_flare"), "a fading sound no longer counts as playing")
+	await _wait(0.08)
+	verify(flare.playing and flare.volume_db < float(Sfx.row_of(&"sfx_pizza_flare").volume_db), "half way: still heard, quieter")
+	await _wait(0.15)
+	verify(not flare.playing and not flare.has_meta(&"fade"), "after 150 ms: stopped, the voice free")
+	Sfx.test_now_ms += 100
+	Sfx.play(&"sfx_pizza_flare")
+	await process_frame
+	verify(Sfx.playing(&"sfx_pizza_flare") and is_equal_approx(_voice_of(&"sfx_pizza_flare").volume_db, float(Sfx.row_of(&"sfx_pizza_flare").volume_db)),
+		"played again: at its full level")
+	for v in Sfx.voices(): v.stop()
+
+func _loops() -> void:
+	var host := Node.new()
+	root.add_child(host)
+	var loop := SfxLoop.make(host, "sfx_cook_flame_loop")
+	loop.set_process(false)
+	var voice := loop.get_child(0) as AudioStreamPlayer
+	verify(voice.bus == &"SFX" and not loop.sounding(), "a loop: on the SFX bus, silent until given a level")
+	loop.set_level(1.0)
+	loop.step(0.04)
+	verify(is_equal_approx(loop.current(), 0.5) and loop.sounding(), "in: half way after 40 ms (of 80)")
+	loop.step(0.05)
+	var full := float(Sfx.row_of(&"sfx_cook_flame_loop").volume_db)
+	verify(is_equal_approx(loop.current(), 1.0) and is_equal_approx(voice.volume_db, full), "in: full at 80 ms, the table's %.1f dB" % full)
+	loop.set_level(0.4, 200.0)
+	loop.step(0.1)
+	verify(is_equal_approx(loop.current(), 0.7), "a level eased over 200 ms, half way at 100 (the flame's heat change)")
+	loop.set_level(0.0)
+	loop.step(0.075)
+	verify(is_equal_approx(loop.current(), 0.35) and loop.sounding(), "out: half way 75 ms in (of 150), still sounding")
+	loop.step(0.08)
+	verify(loop.current() == 0.0 and not loop.sounding(), "out: silent and stopped at 150 ms")
+	loop.set_level(1.0)
+	loop.step(0.1)
+	loop._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	verify(loop.current() == 0.0 and not loop.sounding(), "to the background: stopped at once")
+	loop.step(0.1)
+	verify(not loop.sounding(), "and stays so while away")
+	loop._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	loop.step(0.1)
+	verify(loop.current() == 1.0 and loop.sounding(), "back: in again to its level")
+	host.queue_free()
+	await process_frame
+
+func _order() -> void:
+	Sfx.reset()
+	var games: Dictionary = ParcelFarm.rules().kitchen.games
+	var plan := CookGames.plan_game(games, "order", {"tier": 1, "steps": ["water", "crop_potato", "crop_cabbage"]}, 79)
+	var g: Control = load("res://scenes/dynamic_farm/cook_game_order.gd").new(plan)
+	var t := [0]
+	g.clock = func() -> int: return t[0]
+	root.add_child(g)
+	g.begin()
+	var beat := int(Glyphs.fx().shell.countdown_beat_ms)
+	t[0] = int(plan.cues[0]) - beat - 1
+	Sfx.test_now_ms += 100
+	g._process(0.0)
+	verify(not _heard().has("sfx_cook_tick"), "order: no tick before a beat ahead of the first cue")
+	t[0] += 2
+	g._process(0.0)
+	verify(_heard().count("sfx_cook_tick") == 1, "order: the tick a beat before the cue (K1)")
+	t[0] = int(plan.cues[0])
+	Sfx.test_now_ms += 100
+	g.press(str(plan.steps[0]))
+	verify(_heard().back() == "sfx_cook_ding_high", "order: Perfect's high ding (K3)")
+	verify(not Sfx.counts.has("sfx_cook_plop"), "order: the ingredient still flying, no plop yet")
+	await _wait(0.45)
+	verify(Sfx.counts.get("sfx_cook_plop", 0) == 1, "order: the ingredient plops into the pot as it lands (K2)")
+	t[0] = int(plan.cues[1]) + int(plan.perfect_ms) + 1
+	Sfx.test_now_ms += 100
+	g.press(str(plan.steps[1]))
+	verify(g.grades[1] == "good" and _heard().back() == "sfx_cook_ding_mid", "order: Good's mid ding (K4)")
+	await _wait(0.45)
+	Sfx.test_now_ms += 100
+	g.press(str(plan.decoy))
+	verify(_heard().back() == "sfx_cook_puff_low", "order: the decoy's low puff (K5)")
+	await _wait(0.45)
+	verify(Sfx.counts.get("sfx_cook_plop", 0) == 2, "order: the decoy lands with no plop (%d)" % Sfx.counts.get("sfx_cook_plop", 0))
+	t[0] = int(plan.cues[2]) - beat + 1
+	Sfx.test_now_ms += 100
+	g._process(0.0)
+	var before := _total()
+	t[0] = int(plan.cues[2]) + int(plan.good_ms) + 10
+	Sfx.test_now_ms += 100
+	g._process(0.0)
+	verify(g.grades[2] == "miss" and _total() == before, "order: a cue let by is silent")
+	g.queue_free()
+	await process_frame
+
+func _heat() -> void:
+	Sfx.reset()
+	var games: Dictionary = ParcelFarm.rules().kitchen.games
+	var plan := CookGames.plan_game(games, "heat", {"tier": 1, "stages": ["sear", "grill"]}, 77)
+	var g: Control = load("res://scenes/dynamic_farm/cook_game_heat.gd").new(plan)
+	var t := [0]
+	g.clock = func() -> int: return t[0]
+	root.add_child(g)
+	g.begin()
+	g._process(0.0)
+	verify(g.flame_loop.level == 0.0, "heat: Off, the flame silent")
+	t[0] = 100
+	Sfx.test_now_ms += 100
+	g.set_heat(3)
+	verify(_heard().back() == "sfx_cook_knob", "heat: the knob's click (K11)")
+	t[0] = 300
+	g._process(0.0)
+	verify(g.flame_loop.level == 1.0 and g.flame_loop.sound == "sfx_cook_flame_loop", "heat: High, the flame at full (K6)")
+	Sfx.test_now_ms += 100
+	g.set_heat(1)
+	t[0] = 500
+	g._process(0.0)
+	verify(is_equal_approx(g.flame_loop.level, 0.4), "heat: Low, the flame at 40 %")
+	# Through the round on the stand-in clock: the sizzle follows the band, the flare and the stages sound.
+	var flares: Array = plan.flares
+	var in_band := 0
+	var sizzle_right := 0
+	var sizzle_wrong := 0
+	var stop_at := int(plan.duration_ms) * 9 / 10
+	while t[0] < stop_at:
+		t[0] += 50
+		Sfx.test_now_ms += 50
+		var h := 3 if g.temp < int(plan.stages[g.stage_at(maxi(g._tick, 1))].lo) else 0
+		if h != g.heat: g.set_heat(h)
+		g._process(0.0)
+		var st: Dictionary = plan.stages[g.stage_at(maxi(g._tick, 1))]
+		var inside: bool = g.temp >= int(st.lo) and g.temp <= int(st.hi)
+		if inside: in_band += 1
+		if (g.sizzle_loop.level == 1.0) == inside: sizzle_right += 1
+		else: sizzle_wrong += 1
+	verify(in_band > 0 and sizzle_wrong == 0, "heat: the sizzle exactly while the pot is in the band (K7; %d in, %d frames wrong)" % [in_band, sizzle_wrong])
+	var due_flares := flares.filter(func(f): return int(f) * int(plan.tick_ms) <= stop_at).size()
+	verify(Sfx.counts.get("sfx_cook_whoosh", 0) == due_flares and Sfx.counts.get("sfx_cook_crackle", 0) >= due_flares,
+		"heat: each flare's crackle before it and its whoosh (K8, K9: %d flares)" % due_flares)
+	verify(Sfx.counts.get("sfx_cook_pour", 0) == (plan.stages as Array).size() - 1, "heat: the broth poured at each new stage (K10)")
+	var heard := _total()
+	g.stop()
+	verify(_total() == heard, "heat: the rest of a stopped round is stepped through without a sound")
+	verify(g.flame_loop.level == 0.0 and g.sizzle_loop.level == 0.0, "heat: both loops fade out with the round")
+	g.queue_free()
+	await process_frame
+
+func _chop() -> void:
+	Sfx.reset()
+	var games: Dictionary = ParcelFarm.rules().kitchen.games
+	var plan := CookGames.plan_game(games, "chop", {"tier": 1, "bars": ["crop_carrot", "crop_carrot"]}, 78)
+	var g: Control = load("res://scenes/dynamic_farm/cook_game_chop.gd").new(plan)
+	var t := [0]
+	g.clock = func() -> int: return t[0]
+	root.add_child(g)
+	g.begin()
+	var last := 0
+	while t[0] < int(plan.notes[0]):
+		g._process(0.0)
+		last = t[0]
+		t[0] += 10
+		Sfx.test_now_ms += 10
+	var beats := CookGames.tdiv(last, int(plan.beat_ms)) + 1
+	verify(Sfx.counts.get("sfx_cook_metronome", 0) == beats and beats >= 2, "chop: the metronome on every beat from the count-in (K12: %d)" % beats)
+	t[0] = int(plan.notes[0])
+	Sfx.test_now_ms += 100
+	g.chop()
+	verify(_heard().slice(-2) == ["sfx_cook_chop", "sfx_cook_ding_high"], "chop: on the note, the knife's chop and Perfect's ding (K13, K3)")
+	t[0] = int(plan.notes[0]) + int(plan.good_ms) + 5
+	if CookGames.chop_match(plan, g._taken, t[0]) < 0:
+		Sfx.test_now_ms += 100
+		g.chop()
+		verify(_heard().back() == "sfx_cook_thud", "chop: a slip's dull thud (K14)")
+	Sfx.test_now_ms += 100
+	var plops := int(Sfx.counts.get("sfx_cook_plop", 0))
+	g.stop()
+	await _wait(0.6)
+	verify(int(Sfx.counts.get("sfx_cook_plop", 0)) == plops + 1, "chop: the pile flies into the pot with its plop (K2)")
+	g.queue_free()
+	await process_frame
+
+func _reveal() -> void:
+	var Reveal: GDScript = load("res://scenes/dynamic_farm/cook_reveal.gd")
+	for q in 3:
+		Sfx.reset()
+		var r: Control = Reveal.new("carrot_cake", q, Vector2(180, 300))
+		root.add_child(r)
+		await _wait(1.3)
+		var want: String = ["sfx_cook_plate", "sfx_cook_chime", "sfx_cook_fanfare"][q]
+		verify(_heard() == [want], "reveal %d: %s once, as the tier lights (K%d)" % [q, want, 15 + q])
+		r.queue_free()
+	await process_frame
+
+func _pizza() -> void:
+	var page: GDScript = load("res://scenes/dynamic_farm/pizza_shift.gd")
+	var m: Dictionary = page.get_script_constant_map()
+	verify(m.RESULT_SOUNDS == {"perfect": "sfx_cook_fanfare", "great": "sfx_cook_chime"} and m.TIP_COINS_MAX == 3,
+		"pizza: the result card's Perfect / Great as the reveal's (Z17; Okay and Bad the plate), up to 3 tip coins (Z18)")
 
 func _voice_of(sound: StringName) -> AudioStreamPlayer:
 	for v in Sfx.voices():
