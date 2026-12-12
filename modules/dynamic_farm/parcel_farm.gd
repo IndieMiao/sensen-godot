@@ -127,13 +127,17 @@ const Gather = preload("res://modules/dynamic_farm/parcel_gather.gd")
 const Kitchen = preload("res://modules/dynamic_farm/parcel_kitchen.gd")
 const Fishing = preload("res://modules/dynamic_farm/parcel_fishing.gd")
 const Regrow = preload("res://modules/dynamic_farm/parcel_regrow.gd")
+## C-750: the rules in use, the server's when it sent them (else this package's RULES_PATH).
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 
 static var _rules := {}
+static var _rules_generation := -1
 
-## Parsed rules, or {} when the file is missing or malformed.
+## Parsed rules in use (C-750: ParcelRulesSource), or {} when they are missing or malformed.
 static func rules() -> Dictionary:
-	if _rules.is_empty():
-		_rules = parse_rules(JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH)))
+	if _rules.is_empty() or _rules_generation != RulesSource.generation:
+		_rules = parse_rules(RulesSource.raw())
+		_rules_generation = RulesSource.generation
 	return _rules
 
 static func parse_rules(raw: Variant) -> Dictionary:

@@ -49,14 +49,16 @@ var ring_material: StandardMaterial3D
 var kit: Dictionary = {}
 ## The water's own height under the splash (SEN-C-349's handoff: the splash sits at the actual water line); INF: water_y.
 var splash_water_y := INF
-## The one-off splashes' sounds: "bite", "lift", "breach", "escape" -> AudioStream (none: silent).
+## The splashes' sounds, by the name Sfx plays (C-692): the one-offs "bite", "lift", "breach", "escape" (none: silent);
+## "reel" the reel's loop (P5), heard while the REEL splash plays, full while held and 60 % let go as the splash, faded
+## out with it. Only the angler's own (local, splash_fx) presentation is heard.
 var splash_sounds: Dictionary = {}
-var sfx_volume_db := -6.0
-var sfx_pitch_jitter := 0.0
 ## What the splash and sounds did, in order ("splash wait", "sound bite"...), for tests; the pier hands in its own array.
 var fx_log: Array = []
 ## The log keeps this many latest entries (a long session fishes on).
 const FX_LOG_MAX := 64
+## C-692 (SEN-C-690 P5): the reel's loop let go, of its level held (-10 / -14 dB, as the REEL splash's 100 % / 60 %).
+const REEL_LET_GO := 0.6
 ## How far the reel's float strays from where the line landed (the fish's sideways pull, ±0.375 m, and the pull back,
 ## 0.2 m), so the gauge (anchored where the line landed) is kept clear of the rings wherever the float is.
 const FX_SWAY_M := 0.43
@@ -127,7 +129,9 @@ var _fx_shot_s := 0.0
 var _fx_at := Vector3.INF
 ## This cast was reeled (playing), so its settling still fights; a missed bite's settling does not.
 var _fx_fought := false
-var _voices: Array[AudioStreamPlayer] = []
+var _audible := false
+var _reel_sound: SfxLoop   # C-692: the reel's loop (local player, with a "reel" sound)
+var _reel_heard := false
 var _built := false
 
 func configure(value: FishingPanel, player: Node3D, avatar: AvatarRig, cam: Camera3D, obscuring_ui: Array) -> void:
@@ -253,10 +257,9 @@ func _build() -> void:
 		_fx.name = "Splash"
 		add_child(_fx)   # its play() needs its materials, taken on _ready (V-1176)
 		if not remote:
-			for i in 2:
-				var voice := SfxBus.player("SplashVoice%d" % i)   # on the SFX bus (C-689)
-				add_child(voice)
-				_voices.append(voice)
+			_audible = true   # its one-offs through Sfx's voices on the SFX bus (C-689, C-692)
+			if str(splash_sounds.get("reel", "")) != "":
+				_reel_sound = SfxLoop.make(self, str(splash_sounds.reel))
 
 ## C-359: the white ring's material (a new one each cast unless the host hands one in: `ring_material`).
 static func landing_ring_material() -> StandardMaterial3D:
@@ -610,6 +613,12 @@ func _step_fx(dt: float, changed: bool, held: bool, on_water: Vector3, afloat: b
 			_fx_effect = loop
 			_log("splash " + str(FX_NAMES[loop]))
 	if _fx_effect == Splash.Effect.REEL: _fx.call("set_held", held)
+	if _reel_sound != null:
+		var reeling := _fx_effect == Splash.Effect.REEL
+		_reel_sound.set_level((1.0 if held else REEL_LET_GO) if reeling else 0.0)
+		if reeling != _reel_heard:
+			_reel_heard = reeling
+			_log("sound reel" if reeling else "sound reel off")
 	if _fx_at.is_finite():
 		_fx.global_position = _fx_at
 		# LIFT and BREACH throw toward +X: toward the rod, where the line and the fish go.
@@ -632,6 +641,7 @@ func _log(entry: String) -> void:
 	if fx_log.size() > FX_LOG_MAX: fx_log.remove_at(0)
 
 func _fx_stop() -> void:
+	_quiet_reel()
 	if _fx_effect == Splash.Effect.OFF and _fx_shot_s <= 0.0: return
 	_fx.call("stop")
 	_fx_effect = Splash.Effect.OFF
@@ -639,17 +649,9 @@ func _fx_stop() -> void:
 	_log("splash off")
 
 func _sound(name: String) -> void:
-	var stream := splash_sounds.get(name) as AudioStream
-	if stream == null or _voices.is_empty(): return
-	var voice := _voices[0]
-	for v in _voices:
-		if not v.playing:
-			voice = v
-			break
-	voice.stream = stream
-	voice.volume_db = sfx_volume_db
-	voice.pitch_scale = 1.0 + randf_range(-sfx_pitch_jitter, sfx_pitch_jitter)
-	voice.play()
+	var sound := str(splash_sounds.get(name, ""))
+	if not _audible or sound == "": return
+	Sfx.play(StringName(sound))
 	_log("sound " + name)
 
 ## C-351 (V-1177 on SEN-C-349): while the reel's splash plays, the panel's gauge keeps off its rings on screen (where the
@@ -844,6 +846,14 @@ func _keep_splash(keep: bool) -> void:
 	_fx = null
 	fx.reparent(parent)
 	fx.get_tree().create_timer(_fx_shot_s + 0.1).timeout.connect(fx.queue_free)
+
+## C-692: the reel's loop let down to silence (its level is set each frame in _step_fx; a view that stops stepping,
+## its splash stopped or itself hidden, must not keep it sounding at the last level).
+func _quiet_reel() -> void:
+	if _reel_sound != null: _reel_sound.set_level(0.0)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree(): _quiet_reel()
 
 func _exit_tree() -> void:
 	if not _finished: finish(false)

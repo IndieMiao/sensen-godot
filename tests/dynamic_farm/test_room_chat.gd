@@ -996,6 +996,9 @@ func _pill_fits(chat: Control) -> void:
 	var noon := 1796731200000 - bias   # 2026-12-08 12:00 local
 	var late := noon + (10 * 60 + 57) * 60000
 	var real_now: Callable = chat.now_ms
+	# C-757: the join's own mute put back after, or the last fixed time (2026-12-12 22:57 local) is left in place, over
+	# by the real clock since then: the pill unlocks and opens.
+	var real_until: int = chat.muted_until
 	chat.now_ms = func() -> int: return noon
 	var drawn: Array = []
 	for at in [late, late + 86400000, late + 4 * 86400000]:
@@ -1007,6 +1010,8 @@ func _pill_fits(chat: Control) -> void:
 		_check(width.call(label.text) <= room_w and label.get_global_rect().end.x <= chat.pill.get_global_rect().end.x + 0.5
 			and is_equal_approx(chat.pill.size.x, 246.0), "the pill shows `%s` whole (%.1f of %.1f wide)" % [label.text, width.call(label.text), room_w])
 	chat.now_ms = real_now
+	chat.muted_until = real_until
+	chat._refresh_bar()
 	var widest := ""
 	for h in 24:
 		for m in 60:

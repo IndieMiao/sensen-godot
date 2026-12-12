@@ -22,15 +22,20 @@ const MAX_ORDINAL := 99
 const ID_PATTERN := "^[a-z0-9_-]{1,64}$"
 const OBJECT_PATTERN := "^(p-[A-Za-z0-9_*-]{1,98}):([a-z0-9_-]{1,64}):([a-z0-9_-]{1,64}):((?:0|[1-9]\\d{0,3}),(?:0|[1-9]\\d{0,3})):(0|[1-9]\\d?)$"
 
+## C-750: the rules in use (the server's when it sent them).
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
+
 static var _rules := {}
+static var _rules_generation := -1
 static var _object_re: RegEx
 static var _id_re: RegEx
 
 ## Parsed `economy.gather`, or {} when it is missing or out of the server's bounds.
 static func rules() -> Dictionary:
-	if _rules.is_empty():
-		var raw = JSON.parse_string(FileAccess.get_file_as_string(RULES_PATH))
-		_rules = parse(raw.get("economy", {}).get("gather") if raw is Dictionary and raw.get("economy") is Dictionary else null)
+	if _rules.is_empty() or _rules_generation != RulesSource.generation:
+		var raw = RulesSource.raw()
+		_rules = parse(raw.get("economy", {}).get("gather") if raw.get("economy") is Dictionary else null)
+		_rules_generation = RulesSource.generation
 	return _rules
 
 ## {recipe_version, respawn_ms, sources: {kind: {item, amount, max_objects, models, energy, hits}}, kind_of: {model: kind}}

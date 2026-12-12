@@ -11,6 +11,9 @@ extends Node
 ##   - an error stops a tap that began within TAP_SUPERSEDED_MS: a grey key tapped is heard as the error only (§2.1);
 ##   - Reduce motion does not change what is heard; only the local player's own doings call it (nothing remote does).
 ## The pool is a node under the tree's root, made on first use and kept across scene changes; it plays while paused.
+## SEN-C-692 (the list's §2.4–2.6) adds the fishing, cooking and pizzeria sounds to the same table, a pitch given in
+## place of the jitter (the countdown's last beat), a sound played a moment later while its scene stays, and a fade-out
+## (§1.3's 150 ms: the pizza's flare cut short). Its loops are SfxLoop, in their own scenes.
 
 const TABLE := "res://assets/farm/data/play_sfx.json"
 const VOICES := 8
@@ -31,6 +34,10 @@ const LEVEL_UP := &"sfx_levelup"
 ## The names played, oldest first (the last PLAYED_KEPT), for tests and QA; merged repeats are not added.
 static var played: Array[StringName] = []
 const PLAYED_KEPT := 64
+## How many times each name (as a String) has played since reset(), for tests of whole flows.
+static var counts := {}
+## §1.3: a fade-out's length.
+const FADE_OUT_MS := 150.0
 
 static var _pool: Sfx
 static var _rows := {}
@@ -52,8 +59,8 @@ func _init() -> void:
 		_voices.append(voice)
 
 ## Plays `sound` now (or as soon as the pool is in the tree). False when it is unknown, its file is missing, or the
-## same sound started less than MERGE_MS ago.
-static func play(sound: StringName) -> bool:
+## same sound started less than MERGE_MS ago. `pitch` > 0 plays it at that pitch instead of its jitter.
+static func play(sound: StringName, pitch := 0.0) -> bool:
 	var row := row_of(sound)
 	if row.is_empty(): return false
 	var stream := _stream(str(row.get("path", "")))
@@ -65,13 +72,48 @@ static func play(sound: StringName) -> bool:
 	_last_ms[sound] = now
 	played.append(sound)
 	if played.size() > PLAYED_KEPT: played.remove_at(0)
-	var jitter := float(row.get("pitch_jitter", 0.0))
-	var pitch := 1.0 + (randf_range(-jitter, jitter) if jitter > 0.0 else 0.0)
+	counts[str(sound)] = int(counts.get(str(sound), 0)) + 1
+	if pitch <= 0.0:
+		var jitter := float(row.get("pitch_jitter", 0.0))
+		pitch = 1.0 + (randf_range(-jitter, jitter) if jitter > 0.0 else 0.0)
 	if pool.is_inside_tree(): pool._start(sound, stream, float(row.get("volume_db", 0.0)), pitch, now)
 	else: pool._start.call_deferred(sound, stream, float(row.get("volume_db", 0.0)), pitch, now)
 	return true
 
-## `sound`'s row in the table ({path, volume_db, pitch_jitter}), {} when there is none.
+## Plays `sound` `delay` seconds from now if `host` is still in the tree and shown then (a scene's moment that comes
+## later, as a pizza's tip coins after its result card; gone with the scene, or hidden under another page, nothing plays).
+static func later(host: Node, sound: StringName, delay: float) -> void:
+	if host == null or not host.is_inside_tree(): return
+	var id := host.get_instance_id()   # not the node itself: it may be freed by then
+	var then := func() -> void:
+		var still := instance_from_id(id) as Node
+		if still == null or not still.is_inside_tree(): return
+		if still is CanvasItem and not (still as CanvasItem).is_visible_in_tree(): return
+		if still is Node3D and not (still as Node3D).is_visible_in_tree(): return
+		play(sound)
+	host.get_tree().create_timer(delay).timeout.connect(then)
+
+## Fades out over `ms` whatever of `sound` is playing (§1.3: nothing cut dead), its voice free again at the end.
+static func fade_out(sound: StringName, ms := FADE_OUT_MS) -> void:
+	if not is_instance_valid(_pool) or not _pool.is_inside_tree(): return
+	for v in _pool._voices:
+		if v.playing and v.get_meta(&"sound", &"") == sound and not v.has_meta(&"fade"):
+			var tw := v.create_tween()
+			tw.tween_property(v, "volume_db", -60.0, ms / 1000.0)
+			tw.tween_callback(v.stop)
+			tw.tween_callback(v.remove_meta.bind(&"fade"))
+			v.set_meta(&"fade", tw)
+
+## Whether `sound` is playing now (and not fading out).
+static func playing(sound: StringName) -> bool:
+	if not is_instance_valid(_pool): return false
+	return _pool._voices.any(func(v): return v.playing and v.get_meta(&"sound", &"") == sound and not v.has_meta(&"fade"))
+
+## `sound`'s file, null when it has none (SfxLoop's loops; the pier hands the reel's to its splash).
+static func stream(sound: StringName) -> AudioStream:
+	return _stream(str(row_of(sound).get("path", "")))
+
+## `sound`'s row in the table ({path, volume_db, pitch_jitter, loop}), {} when there is none.
 static func row_of(sound: StringName) -> Dictionary:
 	if _rows.is_empty():
 		var text := FileAccess.get_file_as_string(TABLE)
@@ -88,6 +130,7 @@ static func voices() -> Array[AudioStreamPlayer]:
 ## Forgets what was played and when (tests between cases).
 static func reset() -> void:
 	played.clear()
+	counts.clear()
 	_last_ms.clear()
 
 static func _stream(path: String) -> AudioStream:
@@ -117,6 +160,9 @@ func _start(sound: StringName, stream: AudioStream, volume_db: float, pitch: flo
 		for v in _voices:
 			if int(v.get_meta(&"at", 0)) < int(voice.get_meta(&"at", 0)): voice = v
 	voice.stop()
+	if voice.has_meta(&"fade"):
+		(voice.get_meta(&"fade") as Tween).kill()
+		voice.remove_meta(&"fade")
 	voice.stream = stream
 	voice.volume_db = volume_db
 	voice.pitch_scale = pitch
