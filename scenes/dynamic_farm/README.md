@@ -341,7 +341,7 @@ shift's summary (each customer, the coins, the tips), then Open shop again. The 
 (SEN-C-480, docs/plans/C-480.md: `pizza_talk.gd` builds every line from the server's order; a speech card in the NPC
 card's look, `pizza_cards.gd` TalkCard): Okay! takes it (the words fly into the ticket, which reads them back on a tap,
 Receipt), What? has it said again plainly (sauce, cheese, toppings, halves; a vague order's `pizza_ask`), Let customer
-go. 02 the bench: every tray the player's band has (Shop.bench), nothing marked, dimmed or counted (GEN-007/008/009);
+go. 02 the bench: every tray the player's pizza level has opened (Shop.bench; SEN-C-753), nothing marked, dimmed or counted (GEN-007/008/009);
 sauce and cheese brushed on (the art's whole-pizza layers shown through the paint's mask, `pizza_dough.gd`), toppings
 tapped or dragged on, dragged off to remove, the halves' divider for a half and half order, undo and hold-to-clear; a
 customer who changes their mind (`twist`) says so once the sauce is on, or at Bake. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count: one is right since
