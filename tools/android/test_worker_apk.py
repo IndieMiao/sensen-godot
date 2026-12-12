@@ -821,14 +821,16 @@ class WorkerAPK(unittest.TestCase):
 
     # SEN-C-758: the local QA package, the internal package at a QA server on the test machine with x86_64 beside arm64.
     def test_local_qa_target_is_a_local_qa_server_only(self):
-        for good in (LOCAL_TARGET, 'http://10.0.2.2:3975/v1', 'http://127.0.0.1:1024/v1', 'http://127.0.0.1:65535/v1'):
+        for good in (LOCAL_TARGET, 'http://10.0.2.2:3975/v1', 'http://127.0.0.1:1024/v1', 'http://127.0.0.1:65535/v1',
+                     'http://10.0.2.2:1024/v1', 'http://10.0.2.2:65535/v1'):
             with self.subTest(url=good):
                 self.assertEqual(farm.local_qa_target(good), good)
                 self.assertEqual(farm.internal_target(good, local_qa=True), good)
                 with self.assertRaisesRegex(ValueError, 'unapproved'):   # never an ordinary internal package's target
                     farm.internal_target(good)
         for bad in [TARGET, farm.RELEASE_TARGET, farm.DISABLED, 'http://127.0.0.1:9/v1', 'http://127.0.0.1:80/v1',
-                    'http://127.0.0.1:65536/v1', 'http://127.0.0.1:04797/v1', 'http://127.0.0.1/v1',
+                    'http://127.0.0.1:1000/v1', 'http://127.0.0.1:1023/v1', 'http://10.0.2.2:1023/v1',   # SEN-C-759
+                    'http://127.0.0.1:65536/v1', 'http://10.0.2.2:65536/v1', 'http://127.0.0.1:99999/v1', 'http://127.0.0.1:04797/v1', 'http://127.0.0.1/v1',
                     'https://127.0.0.1:4797/v1', 'http://localhost:4797/v1', 'http://127.0.0.2:4797/v1',
                     'http://10.0.2.3:4797/v1', 'http://192.168.124.53:3150/v1', 'http://0.0.0.0:4797/v1',
                     LOCAL_TARGET + '/', LOCAL_TARGET + ' ', ' ' + LOCAL_TARGET, LOCAL_TARGET.replace('/v1', '/v2'),
