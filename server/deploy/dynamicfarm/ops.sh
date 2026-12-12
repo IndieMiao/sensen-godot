@@ -126,14 +126,14 @@ check_df_voice() {
   for k in PARCEL_FRIENDS PARCEL_ONLINE REALTIME_ENABLED CHAT_TERMS_VERSION CHAT_TERMS_URL; do env_one "$k"; done
   # 缺的项一次列全，不打印值。
   local lack=""
-  [ "$n" = 5 ] || lack="$lack；语音配置$missing"
-  [ "$(envget PARCEL_FRIENDS)" = 1 ] || lack="$lack；PARCEL_FRIENDS=1（组队只在好友之间）"
-  case "$(envget PARCEL_ONLINE)" in ''|1) ;; *) lack="$lack；房间：PARCEL_ONLINE 不写或写 1" ;; esac
-  case "$(envget REALTIME_ENABLED)" in ''|1) ;; *) lack="$lack；房间：REALTIME_ENABLED 不写或写 1" ;; esac
-  case "$(envget CHAT_TERMS_VERSION)" in ''|2) ;; *) lack="$lack；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写" ;; esac
+  [ "$n" = 5 ] || lack="${lack}；语音配置$missing"
+  [ "$(envget PARCEL_FRIENDS)" = 1 ] || lack="${lack}；PARCEL_FRIENDS=1（组队只在好友之间）"
+  case "$(envget PARCEL_ONLINE)" in ''|1) ;; *) lack="${lack}；房间：PARCEL_ONLINE 不写或写 1" ;; esac
+  case "$(envget REALTIME_ENABLED)" in ''|1) ;; *) lack="${lack}；房间：REALTIME_ENABLED 不写或写 1" ;; esac
+  case "$(envget CHAT_TERMS_VERSION)" in ''|2) ;; *) lack="${lack}；聊天条款第 2 版：CHAT_TERMS_VERSION 写 2 或不写" ;; esac
   local url; url=$(envget CHAT_TERMS_URL)
   [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[^[:space:]]*)?$ && "${#url}" -le 512 ]] ||
-    lack="$lack；CHAT_TERMS_URL 要是 https:// 条款页面地址"
+    lack="${lack}；CHAT_TERMS_URL 要是 https:// 条款页面地址"
   [ -z "$lack" ] || die "开语音（DF_VOICE=1）还缺：${lack#；}"
 }
 # 开放注册（C-101）后，验证邮箱、找回密码和站外删号的验证码都要真的发出去。只在 check 和 deploy 时核对：
