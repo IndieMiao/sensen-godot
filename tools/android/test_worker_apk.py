@@ -96,6 +96,21 @@ def exported_settings(variant):
             for section in ('application', 'sensen') for key, value in config[section].items()}
 
 
+LOCAL_TARGET = 'http://127.0.0.1:4797/v1'
+LOCAL_QA_FILES = FARM_FILES + tuple('lib/x86_64/' + library for library in farm.NATIVE_LIBRARIES)
+
+
+def local_qa_settings():
+    # SEN-C-758: what an export of the staged local QA project carries.
+    from configparser import ConfigParser
+    text = farm.staged_project(PROJECT, LOCAL_TARGET, local_qa=True)
+    config = ConfigParser(interpolation=None)
+    config.optionxform = str
+    config.read_string(text[text.index('[application]'):])
+    return {f'{section}/{key}': value == 'true' if value in ('true', 'false') else value.strip('"')
+            for section in ('application', 'sensen') for key, value in config[section].items()}
+
+
 class WorkerAPK(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -803,6 +818,142 @@ class WorkerAPK(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
                 self.assertFalse(out.exists())
+
+    # SEN-C-758: the local QA package, the internal package at a QA server on the test machine with x86_64 beside arm64.
+    def test_local_qa_target_is_a_local_qa_server_only(self):
+        for good in (LOCAL_TARGET, 'http://10.0.2.2:3975/v1', 'http://127.0.0.1:1024/v1', 'http://127.0.0.1:65535/v1'):
+            with self.subTest(url=good):
+                self.assertEqual(farm.local_qa_target(good), good)
+                self.assertEqual(farm.internal_target(good, local_qa=True), good)
+                with self.assertRaisesRegex(ValueError, 'unapproved'):   # never an ordinary internal package's target
+                    farm.internal_target(good)
+        for bad in [TARGET, farm.RELEASE_TARGET, farm.DISABLED, 'http://127.0.0.1:9/v1', 'http://127.0.0.1:80/v1',
+                    'http://127.0.0.1:65536/v1', 'http://127.0.0.1:04797/v1', 'http://127.0.0.1/v1',
+                    'https://127.0.0.1:4797/v1', 'http://localhost:4797/v1', 'http://127.0.0.2:4797/v1',
+                    'http://10.0.2.3:4797/v1', 'http://192.168.124.53:3150/v1', 'http://0.0.0.0:4797/v1',
+                    LOCAL_TARGET + '/', LOCAL_TARGET + ' ', ' ' + LOCAL_TARGET, LOCAL_TARGET.replace('/v1', '/v2'),
+                    LOCAL_TARGET + '?x=1', LOCAL_TARGET + '#v', 'http://user@127.0.0.1:4797/v1',
+                    'http://127.0.0.1:4797.example.com/v1', 'http://127.0.0.1:4797/v1\n', '', None]:
+            with self.subTest(url=bad), self.assertRaisesRegex(ValueError, 'local QA server address'):
+                farm.local_qa_target(bad)
+            with self.subTest(url=bad), self.assertRaises(ValueError):
+                farm.staged_project(PROJECT, bad, local_qa=True)
+
+    def test_local_qa_project_is_the_internal_project_at_the_local_server(self):
+        internal, local = exported_settings('dynamic-farm-internal'), local_qa_settings()
+        for key in farm.URL_KEYS:
+            self.assertEqual(local['sensen/' + key], LOCAL_TARGET)
+        self.assertEqual({k: v for k, v in local.items() if not k.endswith('base_url')},
+                         {k: v for k, v in internal.items() if not k.endswith('base_url')})
+        for target, release in ((None, False), (TARGET, True), (LOCAL_TARGET, True)):
+            with self.subTest(target=target, release=release), self.assertRaisesRegex(ValueError, 'local QA'):
+                farm.staged_project(PROJECT, target, release, local_qa=True)
+
+    def test_local_qa_preset_adds_x86_64_and_changes_nothing_else(self):
+        internal, identity = worker_preset(PRESETS, 'dynamic-farm-internal')
+        local, local_identity = worker_preset(PRESETS, 'dynamic-farm-internal', local_qa=True)
+        self.assertEqual(local_identity, identity)   # the same package, version name and code
+        self.assertEqual(worker_preset(local, 'dynamic-farm-internal', local_qa=True), (local, identity))
+        self.assertEqual(local, internal.replace('architectures/x86_64=false\n', 'architectures/x86_64=true\n'))
+        options = local.split('[preset.0.options]')[1].splitlines()
+        self.assertEqual([line for line in options if line.startswith('architectures/')],
+                         ['architectures/armeabi-v7a=false', 'architectures/arm64-v8a=true', 'architectures/x86=false',
+                          'architectures/x86_64=true'])
+        for variant in ('android', 'dynamic-farm', 'dynamic-farm-release'):
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, 'local QA'):
+                worker_preset(PRESETS, variant, local_qa=True)
+
+    def test_every_other_package_stays_arm64_only(self):
+        # SEN-C-758 leaves export_presets.cfg alone: every Android preset and every other worker preset is arm64-v8a only.
+        for block in re.split(r'(?m)(?=^\[preset\.\d+\]$)', PRESETS)[1:]:
+            if 'platform="Android"' not in block.splitlines():
+                continue
+            name = re.search(r'^name="([^"\n]*)"$', block, re.M)[1]
+            with self.subTest(preset=name):
+                self.assertEqual(re.findall(r'^architectures/([^=]+)=true$', block, re.M), ['arm64-v8a'])
+        for variant in farm.VARIANTS:
+            preset, _ = worker_preset(PRESETS, variant)
+            with self.subTest(variant=variant):
+                self.assertEqual(re.findall(r'^architectures/([^=]+)=true$', preset, re.M), ['arm64-v8a'])
+
+    def test_local_qa_readback_requires_both_abis_and_the_local_server(self):
+        local = local_qa_settings()
+        self.fixture(LOCAL_QA_FILES, local)
+        config = inspect_zip(self.apk, True, 'dynamic-farm-internal', True)
+        self.assertEqual((config['variant'], config['local_qa'], config['abis']),
+                         ('dynamic-farm-internal', True, ['arm64-v8a', 'x86_64']))
+        self.assertEqual(config['journey_base_url'], LOCAL_TARGET)
+        self.assertIs(config['debug_coins'], True)
+        bad = [(FARM_FILES, local, 'native ABIs'),   # arm64 only
+               (LOCAL_QA_FILES, exported_settings('dynamic-farm-internal'), 'local QA server'),   # the C-38 service
+               (LOCAL_QA_FILES, dict(local, **{'sensen/network/base_url': 'http://192.168.124.53:3150/v1'}), 'local QA'),
+               (LOCAL_QA_FILES, dict(local, **{'sensen/network/mobile_base_url': 'http://10.0.2.2:4797/v1'}), 'local QA'),
+               (LOCAL_QA_FILES, dict(local, **{'sensen/dynamic_farm/own_farm': False}), 'internal settings'),
+               (LOCAL_QA_FILES + ('lib/x86/libgodot_android.so',), local, 'native ABIs')]
+        for library in farm.NATIVE_LIBRARIES:
+            bad.append((tuple(n for n in LOCAL_QA_FILES if n != 'lib/x86_64/' + library), local, 'missing Android'))
+        for files, settings, message in bad:
+            self.fixture(files, settings)
+            with self.subTest(message=message, files=len(files)), self.assertRaisesRegex(ValueError, message):
+                inspect_zip(self.apk, True, 'dynamic-farm-internal', True)
+
+    def test_x86_64_is_refused_in_every_other_package(self):
+        x86 = tuple('lib/x86_64/' + library for library in farm.NATIVE_LIBRARIES)
+        for variant, files in [('android', FILES), ('dynamic-farm', FARM_FILES), ('dynamic-farm-internal', FARM_FILES),
+                               ('dynamic-farm-release', FARM_FILES)]:
+            self.fixture(files, exported_settings(variant))
+            with self.subTest(variant=variant):
+                self.assertEqual(inspect_zip(self.apk, True, variant)['abis'], ['arm64-v8a'])
+            self.fixture(files + x86, exported_settings(variant))
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, 'native ABIs'):
+                inspect_zip(self.apk, True, variant)
+        # Even at a local QA address, an ordinary internal package is refused (that address is not an approved target).
+        self.fixture(FARM_FILES, local_qa_settings())
+        with self.assertRaisesRegex(ValueError, 'approved target'):
+            inspect_zip(self.apk, True, 'dynamic-farm-internal')
+        for variant in ('android', 'dynamic-farm', 'dynamic-farm-release'):
+            with self.subTest(variant=variant), self.assertRaisesRegex(ValueError, 'unknown package variant'):
+                farm.exported_config(exported_settings(variant), variant, local_qa=True)
+
+    def test_local_qa_file_name(self):
+        self.assertEqual(farm.apk_filename('dynamic-farm-internal', '0.4.13', 2026112907, 'ab' * 20, local_qa=True),
+                         'mapfarm-internal-localqa-0.4.13-2026112907-abababab-unsigned.apk')
+        for variant in ('android', 'dynamic-farm', 'dynamic-farm-release'):
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                farm.apk_filename(variant, '0.4.13', 2026112907, 'ab' * 20, local_qa=True)
+
+    def test_build_script_local_qa_takes_a_local_qa_server_only(self):
+        env = {k: v for k, v in os.environ.items() if k not in ('ANDROID_HOME', 'ANDROID_ADB_SERVER_PORT')}
+        script = ROOT / 'tools/android/build_worker_apk.sh'
+        out = self.tmp / 'candidate'
+        for args, message in [([TARGET, out], b'local QA server address'),
+                              ([farm.RELEASE_TARGET, out], b'local QA server address'),
+                              (['http://192.168.124.53:3150/v1', out], b'local QA server address'),
+                              (['http://localhost:4797/v1', out], b'local QA server address'),
+                              ([out], b'usage'), ([], b'usage'),
+                              ([LOCAL_TARGET, out], b'shared Android SDK required'),   # valid: on to the next check
+                              (['http://10.0.2.2:3975/v1', out], b'shared Android SDK required'),
+                              ([LOCAL_TARGET, '--load-trace', out], b'shared Android SDK required')]:
+            with self.subTest(args=args):
+                result = subprocess.run(['bash', script, '--dynamic-farm-local-qa', *args],
+                                        cwd=self.tmp, capture_output=True, env=env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(out.exists())
+        text = script.read_text()
+        self.assertIn('[[ ! $local_qa ]] || apk_tool+=(--local-qa)', text)
+        self.assertIn('sys.argv[6] == \'1\'', text)
+
+    def test_cli_generates_the_local_qa_preset(self):
+        out = self.tmp / 'local.cfg'
+        subprocess.run(['python3', '-B', ROOT / 'tools/android/worker_apk.py', '--variant', 'dynamic-farm-internal',
+                        '--local-qa', '--presets', ROOT / 'export_presets.cfg', 'generate', out], check=True)
+        self.assertEqual(out.read_text(), worker_preset(PRESETS, 'dynamic-farm-internal', local_qa=True)[0])
+        refused = subprocess.run(['python3', '-B', ROOT / 'tools/android/worker_apk.py', '--variant', 'dynamic-farm',
+                                  '--local-qa', '--presets', ROOT / 'export_presets.cfg', 'generate', self.tmp / 'x.cfg'],
+                                 capture_output=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertFalse((self.tmp / 'x.cfg').exists())
 
     def test_build_script_release_takes_no_target(self):
         env = {k: v for k, v in os.environ.items() if k not in ('ANDROID_HOME', 'ANDROID_ADB_SERVER_PORT')}
