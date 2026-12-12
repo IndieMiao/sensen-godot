@@ -18,7 +18,7 @@ import { castView } from './fishing.js';
 import { settlePizza } from './pizza.js';
 import { mapMini } from './map_mini.js';
 import { settleBoard } from './requests.js';
-import { communityOf, isNewerDataset, type ParcelRules } from './rules.js';
+import { communityOf, isNewerDataset, publishRules, type ParcelRules, type PublishedRules } from './rules.js';
 import { activeZone, zoneView, type StarterZones } from './starter_zone.js';
 import { DEFAULT_LAYER, sameParcel, type OwnedParcel, type ParcelStore } from './store.js';
 import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './wardrobe.js';
@@ -26,6 +26,11 @@ import { partPrice, partsBoughtOf, wardrobeView, type WardrobeCatalog } from './
 export interface ParcelRouteDeps {
   store: ParcelStore;
   rules: ParcelRules;
+  /**
+   * C-750：发给客户端的规则表（loadPublishedRules：规则文件原文和它的版本号），和 rules 是同一份文件。不传时按 rules 序列化一份
+   * （publishRules），版本号和客户端包里那份对不上，客户端会下载一次。
+   */
+  published?: PublishedRules;
   now: () => number;
   /** “放弃并重选”只在内部测试服打开（DYNAMIC_FARM_RESELECT=1）；正式配置不设，调用被拒。 */
   reselect: boolean;
@@ -211,6 +216,20 @@ export function registerParcelRoutes(app: FastifyInstance, deps: ParcelRouteDeps
       case 'player_has_parcel': return reply.code(409).send({ code: 'ALREADY_CLAIMED', parcel: parcelView(out.parcel), server_time: at });
       default: return reply.code(409).send({ code: 'PARCEL_TAKEN', server_time: at });
     }
+  });
+
+  /**
+   * C-750 规则下发：GET /v1/parcels/rules?have=<客户端手上的版本>。回 {version, rules}：rules 是服务端判定用的规则文件原文；
+   * have 和当前版本相同时只回 {version}，不再发一遍。公开配置（包里也有一份），不要账号。客户端登录后查一次，版本变了才下载
+   * 并缓存（modules/dynamic_farm/parcel_rules_source.gd）；取不到就用包里那份。服务端判定始终用自己的 rules，与客户端拿没拿到无关。
+   */
+  const published = deps.published ?? publishRules(deps.rules);
+  if (!/^[0-9a-f]{64}$/.test(published.version)) throw new Error('parcel routes: published rules version must be a SHA-256 hex');
+  const rulesBody = `{"version":"${published.version}","rules":${published.text}}`;
+  const sameBody = `{"version":"${published.version}"}`;
+  app.get('/v1/parcels/rules', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const have = (req.query as { have?: unknown }).have;
+    return reply.type('application/json; charset=utf-8').send(have === published.version ? sameBody : rulesBody);
   });
 
   /**

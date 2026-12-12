@@ -14,6 +14,7 @@ extends Node
 const Contract := preload("res://modules/dynamic_farm/map/geo_contract.gd")
 const FarmData := preload("res://modules/dynamic_farm/farm_data.gd")
 const RULES := "res://assets/farm/data/dynamic_farm.json"
+const RulesSource = preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 ## The C-313 parts (assets/dynamic_farm/map_miniatures/, packaged for Mapbox by tools/android/setup_android_build.sh).
 const BASES := ["base_1", "base_2", "base_3"]
 const BUILDINGS := ["cottage", "coop", "barn", "sheep_pen"]
@@ -80,10 +81,10 @@ var _center := PackedFloat64Array()
 var _key := []
 
 func _init() -> void:
-	var parser := JSON.new()
-	if FileAccess.file_exists(RULES) and parser.parse(FileAccess.get_file_as_string(RULES)) == OK and parser.data is Dictionary:
-		var listed = parser.data.get("map_mini", {}).get("types") if parser.data.get("map_mini") is Dictionary else null
-		if listed is Array: types = listed.filter(func(t): return t in BUILDINGS)
+	# C-750: the rules in use (the server's when it sent them).
+	var rules := RulesSource.raw()
+	var listed = rules.get("map_mini", {}).get("types") if rules.get("map_mini") is Dictionary else null
+	if listed is Array: types = listed.filter(func(t): return t in BUILDINGS)
 
 ## config.json `miniatures`: {max_parts, building_scale, max_building_m}; anything missing or odd keeps the default.
 func configure(config: Dictionary) -> void:
