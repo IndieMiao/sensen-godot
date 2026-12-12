@@ -253,6 +253,19 @@ func _bubble_checks() -> void:
 		b.place(Vector2(180, 400), room)
 		await process_frame
 		_check(b.label.get_visible_line_count() == 2 and b.label.get_line_count() >= 2, "a wrapped line shows two lines (%d of %d)" % [b.label.get_visible_line_count(), b.label.get_line_count()])
+		_check(is_equal_approx(b.size.y, 45.0), "an English bubble two lines high as before (%s)" % b.size)
+		b.free()
+	# C-746: Chinese with full-width punctuation over two lines shows both whole (Noto Sans SC's taller line left room for
+	# one and an …); one too long for two still two and an …
+	for t in ["钓到了吗？好，走！时间：今天。", "钓到了吗？好，走！时间：今天。我们去北边的码头，带上鱼竿和鱼饵。"]:
+		b = Chat.Bubble.new(t)
+		b.theme = UiKit.theme()
+		root.add_child(b)
+		b.place(Vector2(180, 400), room)
+		await process_frame
+		var short: bool = t.length() < 20
+		_check(b.label.get_visible_line_count() == 2 and (b.label.get_line_count() == 2 if short else b.label.get_line_count() > 2),
+			"Chinese over two lines: both shown (%d of %d): %s" % [b.label.get_visible_line_count(), b.label.get_line_count(), t])
 		b.free()
 	await _stack_checks()
 
