@@ -157,11 +157,14 @@ describe('dynamic farm deploy files', () => {
     QA_EMAIL_DOMAIN: '""', QA_EMAIL_CODE: '""', QA_PLAYER_IDS: '""', EMAIL_LOG_CODES: '"0"',
   };
 
-  it('braces every variable that is directly followed by a non-ASCII character in ops.sh (SEN-C-760)', () => {
+  it('braces every variable that is directly followed by a non-ASCII character in the deploy scripts (SEN-C-760)', () => {
     // macOS 自带 bash 3.2 在 UTF-8 下把全角字符的首字节算进变量名，set -u 时报 unbound variable；${变量} 写法不受影响。
-    const unbraced = ops.split('\n').flatMap((line, i) =>
-      /\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9#?@*!$-])(?=[^\x00-\x7f])/.test(line) ? [`${i + 1}: ${line.trim()}`] : []);
-    expect(unbraced).toEqual([]);
+    for (const script of ['dynamicfarm/ops.sh', 'deploy.sh', 'voice/voice.sh']) {
+      const text = readFileSync(path.join(ROOT, 'server', 'deploy', script), 'utf8');
+      const unbraced = text.split('\n').flatMap((line, i) =>
+        /\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9#?@*!$-])(?=[^\x00-\x7f])/.test(line) ? [`${i + 1}: ${line.trim()}`] : []);
+      expect(unbraced, script).toEqual([]);
+    }
   });
 
   it('pins the production switches in compose and keeps them out of the .env template', () => {

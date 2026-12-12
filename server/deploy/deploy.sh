@@ -16,12 +16,12 @@ keep_or_push() {   # <本机文件> <服务器上的文件名>
   local rc=0
   ssh "$HOST" "test -e /opt/farm/$2" || rc=$?
   case $rc in
-    0) echo "保留服务器上的 /opt/farm/$2（不覆盖）" ;;
-    1) [ -s "$1" ] || { echo "服务器上没有 /opt/farm/$2，本机也没有 $1，中止"; exit 1; }
+    0) echo "保留服务器上的 /opt/farm/${2}（不覆盖）" ;;
+    1) [ -s "$1" ] || { echo "服务器上没有 /opt/farm/${2}，本机也没有 ${1}，中止"; exit 1; }
        echo "首次部署：推本机 $1 到 /opt/farm/$2"
        ssh "$HOST" 'mkdir -p /opt/farm'
        scp "$1" "$HOST:/opt/farm/$2" ;;
-    *) echo "查不了服务器上的 /opt/farm/$2（ssh 退出码 ${rc}），中止"; exit 1 ;;
+    *) echo "查不了服务器上的 /opt/farm/${2}（ssh 退出码 ${rc}），中止"; exit 1 ;;
   esac
 }
 keep_or_push "$here/../.env.production" .env   # .env 不入库（Codex 三审 N-I9）
