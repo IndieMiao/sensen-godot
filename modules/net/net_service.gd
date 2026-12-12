@@ -16,6 +16,9 @@ signal session_replaced
 ## SEN-C-614: OK on the card: the account is gone from this phone and the scenes over the first page are taken off; the
 ## dynamic farm's map puts up its sign-in page.
 signal replaced_confirmed
+## SEN-C-749: the server answered 426 update_required: this build is older than the dynamic farm's minimum version. The
+## whole-screen Update card is up (once; `url` the latest download address).
+signal update_needed(url: String)
 
 const DEFAULT_BASE := "https://farm.sensenjoy.cn/v1"
 const MOBILE_BASE := "https://farm.sensenjoy.cn/preview/journey/v1"
@@ -55,6 +58,19 @@ var replaced_reason := ""
 ## The card while it is up, else null.
 var replaced_card: CanvasLayer
 var _replaced_done := false   # OK taken (once)
+## SEN-C-749 (the server's minimum version, server/src/parcels/version_gate.ts): a dynamic farm request answered 426
+## update_required (ApiClient.update_required) puts up one whole-screen card over everything, UPDATE_LINE with one primary
+## UPDATE_OK and no body (copy: PM's final words, SEN-C-45). Update opens the server's download url (the latest one it
+## sent); the card stays (P0's SYS-UPDATE does too) and Android Back does nothing while it is up. A new build is the way on.
+const UPDATE_LINE := "Update required"
+const UPDATE_OK := "Update"
+const UPDATE_CARD := "res://scenes/dynamic_farm/update_required_card.gd"
+## The download url the server sent with its 426 ("" while none came).
+var update_url := ""
+## The card while it is up, else null.
+var update_card: CanvasLayer
+## Opens a url (tests replace it); OS.shell_open by default.
+var open_url := Callable()
 ## Signing out, changing the password or deleting the account here: the server drops this phone's token (every token of
 ## the account for the last two) and closes its connections itself — not another device's sign-in (session_lost does
 ## nothing meanwhile).
@@ -63,6 +79,7 @@ var _own_change := 0
 func _ready() -> void:
 	client = ApiClient.new(base_url(), ApiClient.make_http_transport(self))
 	client.unauthenticated = _on_unauthenticated
+	client.update_required = _on_update_required
 	session = FarmSession.new(client)
 	# The P0 demo build (feature p0, SGODOT-232 D2) is a separate game on the P0 server: never sign in to Journey.
 	if not is_test_process() and not OS.has_feature("p0"):
@@ -97,6 +114,7 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	online_available = false
 	client = ApiClient.new(p_base, t)
 	client.unauthenticated = _on_unauthenticated
+	client.update_required = _on_update_required
 	session = FarmSession.new(client)
 	account = AccountSession.new()
 	account_path = p_account_path
@@ -104,6 +122,7 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	booted_once = false
 	restore_error = ""
 	_drop_replaced()
+	_drop_update()
 
 ## 登录 + 取回已有农场（404 是正常的：新玩家还没建场）。返回是否登录成功。
 func boot() -> bool:
@@ -294,11 +313,36 @@ func confirm_replaced() -> void:
 	if router != null and router.has_method(&"pop_to_root"): await router.pop_to_root()
 	replaced_confirmed.emit()
 
-## Android Back while the card is up: the same as its OK (AppRouter.handle_back asks first). False with no card.
+## Android Back while a card is up (AppRouter.handle_back asks first): the Update card takes it and does nothing; the
+## signed-in-elsewhere card's is the same as its OK. False with no card.
 func take_back() -> bool:
+	if is_instance_valid(update_card): return true
 	if not is_instance_valid(replaced_card): return false
 	replaced_card.confirm()
 	return true
+
+## SEN-C-749: a request answered 426 update_required with the server's download url: the Update card comes up (once), and
+## its button opens the latest url the server sent.
+func _on_update_required(url: String) -> void:
+	if url != "": update_url = url
+	if is_instance_valid(update_card) or not is_inside_tree(): return
+	print("UPDATE_REQUIRED ", JSON.stringify({"url": update_url}))
+	update_card = load(UPDATE_CARD).new()
+	update_card.update.connect(open_update)
+	add_child(update_card)
+	update_needed.emit(update_url)
+
+## Update on the card: the download url in the browser (or the store page it points to); the card stays.
+func open_update() -> void:
+	if update_url == "": return
+	if open_url.is_valid(): open_url.call(update_url)
+	else: OS.shell_open(update_url)
+
+## A test's fresh transport: no card, no url.
+func _drop_update() -> void:
+	update_url = ""
+	if is_instance_valid(update_card): update_card.queue_free()
+	update_card = null
 
 ## A new sign-in (or a test's fresh transport): the previous one's card and state go.
 func _drop_replaced() -> void:

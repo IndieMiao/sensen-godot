@@ -44,6 +44,10 @@ services:
       QA_PLAYER_IDS: ""
       EMAIL_LOG_CODES: "0"
       NODE_OPTIONS: --network-family-autoselection-attempt-timeout=1500
+      # 最低版本门的运行时文件（SEN-C-749）：ops.sh gate 写部署目录的 gate/gate.json，服务端 2 秒内重读，不重启。
+      DF_GATE_FILE: /srv/df-gate/gate.json
+    # 只读挂整个目录（不是单个文件）：ops.sh 换文件是写新文件再改名，挂单个文件时容器里看不到新的。
+    volumes: ["./gate:/srv/df-gate:ro"]
     depends_on:
       postgres: { condition: service_healthy }
     # 只给入口反向代理用；不要改成 0.0.0.0。
