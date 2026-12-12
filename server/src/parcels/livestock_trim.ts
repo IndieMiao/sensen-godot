@@ -12,6 +12,8 @@
  * 所以重启、回滚后再部署都不会再删玩家之后买的动物。改过的地块 farm_version + 1，客户端拿旧版本号发命令会被拒、重新读档。
  * 只改 parcel_claims（玩家正在用的地块）；parcel_reclaims 是收回地块的存档，服务端不读，不改。
  * 执行前的备份和回滚见 server/deploy/dynamicfarm/README.md“老存档动物只留一只”。
+ * SEN-C-752 起存档按块存（plots.ts），建筑在 plots 里、顶层没有 buildings，下面的查询不会选中；迁移在启动、写入任何存档之前跑，
+ * 还没跑过的库里只有旧格式（顶层 buildings）的存档，按原样处理。
  */
 import type pg from 'pg';
 import type { DropState, ParcelFarmState } from './farm.js';
