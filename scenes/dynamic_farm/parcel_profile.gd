@@ -7,7 +7,8 @@ extends Control
 ## dressing room, whose Done saves the outfit (Avatar.save_outfit) that the parcel's player and the profile follow.
 ## Only what applies here shows:
 ## - the profile: the name, and `My farm` with the home's card when there is a home (`home`: its name, status line and
-##   what a tap does); no skills, collections or voice (no such data in the dynamic farm; ①-D ⑦);
+##   what a tap does); no collections or voice (no such data in the dynamic farm; ①-D ⑦). SEN-C-754 (LOCK-22 review,
+##   SEN-Q-1231 / 1232): with a home, a `My parcels` row and, from the home's save (`home.farm`), the skills;
 ## - Settings with Privacy — signed in, the `Farm visits` switch (C-392: on by default, sent at once, back and
 ##   `Didn't go through · try again` when it does not go through) then `Blocked players ›` with how many once read
 ##   (C-330; LOCK-22's Blocked list, P0's BP1–BP3 page): the people this account blocked in a room, each with `Unblock`
@@ -57,6 +58,10 @@ const FARM_VISITS := "Farm visits"
 const SOUND := "Sound"   # C-689: PM's wording by SEN-C-45 (C-689#7); `Music` when music comes
 const RoomSafety := preload("res://scenes/dynamic_farm/room_safety.gd")
 const Friends := preload("res://modules/dynamic_farm/parcel_friends.gd")
+## SEN-C-754: the profile's skill cards from the home's save.
+const ParcelSkills := preload("res://modules/dynamic_farm/parcel_skills.gd")
+const ParcelFarm := preload("res://modules/dynamic_farm/parcel_farm.gd")
+const ParcelRulesSource := preload("res://modules/dynamic_farm/parcel_rules_source.gd")
 const FriendsPage := preload("res://scenes/dynamic_farm/friends_page.gd")
 ## SEN-C-542 (D-1453 2F): a voice team invitation's card shows under these pages' header (y 88) while they are up.
 const VoiceTeam := preload("res://modules/dynamic_farm/parcel_voice_team.gd")
@@ -269,6 +274,11 @@ func profile_view() -> Dictionary:
 	if friends != null: shown["friends"] = {"count": friends.unread(), "on": friends.shows()}
 	if not home.is_empty():
 		shown["home"] = {"name": str(home.get("name", "")), "status": str(home.get("status", "")), "ready": bool(home.get("ready", false))}
+		# SEN-C-754 (LOCK-22 review, SEN-Q-1231 / 1232): `My parcels` (one parcel for now) and the skills from the home's save.
+		shown["parcels"] = {"count": 1}
+		var farm = home.get("farm")
+		if farm is Dictionary and not farm.is_empty():
+			shown["skills"] = ParcelSkills.cards(ParcelFarm.rules(), ParcelRulesSource.raw(), farm)
 	return shown
 
 ## `Blocked players` carries its count once the list has been read this launch (the Blocked page reads it), `›` alone

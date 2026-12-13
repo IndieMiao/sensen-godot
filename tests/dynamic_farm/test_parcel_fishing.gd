@@ -91,6 +91,8 @@ func _rules() -> void:
 				and bites.has("fish_salmon") == (rod == "rod_carbon" and bait == "bait_lure"), "%s %s: the gated fish as the table says" % [rod, bait])
 	bad = raw.duplicate(true)
 	bad.erase("fishing")
+	# SEN-C-754: a farm level's "any fish" needs fishing rules; without fishing the levels name no fish.
+	for l: Dictionary in bad.farm_levels: l.items.erase(ParcelFarm.FISH_ANY)
 	var none := ParcelFarm.parse_rules(bad)
 	_check(not none.is_empty() and none.fishing.is_empty(), "rules without fishing still read")
 	var r := ParcelFarm.apply(none, ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {}, "welcomed_at": 0}),
@@ -143,7 +145,8 @@ func _reels(shared: Dictionary) -> void:
 ## The save's fishing reads back as written; an older save has none and gains none from reading.
 func _saves() -> void:
 	var rules := ParcelFarm.rules()
-	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1}, "welcomed_at": 0})
+	# SEN-C-754 (R6): Fishing opens at farm Lv2.
+	var old := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1}, "welcomed_at": 0, "level": 2})
 	_check(not old.has("fishing"), "an older save has no fishing")
 	var r := ParcelFarm.apply(rules, old, [{"type": "cast_line", "bait": null, "spot": SPOT}], 5000, "p-1")
 	_check(r.ok and r.state.fishing.cast is Dictionary, "it casts")
@@ -205,7 +208,7 @@ func _newbie() -> void:
 func _hidden_line() -> void:
 	var rules := ParcelFarm.rules()
 	var farm := ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {"rod_starter": 1, "bait_worm": 1},
-		"welcomed_at": 0})
+		"welcomed_at": 0, "level": 2})   # SEN-C-754 (R6): Fishing opens at farm Lv2
 	var r := ParcelFarm.apply(rules, farm, [{"type": "cast_line", "bait": "bait_worm", "spot": SPOT}], 5000, "p-1")
 	var saved: Dictionary = r.state.fishing
 	var bite := int(saved.cast.bite_at)

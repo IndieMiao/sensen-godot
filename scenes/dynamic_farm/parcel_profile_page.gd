@@ -7,7 +7,7 @@ extends Control
 ##   top bar   over the hero, fixed: a glass ‹ Back, the `Profile` name tag, a glass gear (Settings) at the right
 ##   paper     from y 300 over the hero's foot, radius 20 at the top, 20 / 16 in: the name (20 ExtraBold), the home line
 ##             (12 Bold muted) when there is one, `My farm` (16 ExtraBold) and the farm card when there is a home
-## No skills, collections or voice: no data for them here (①-D ⑦, a new function the owner approved).
+## No collections or voice: no data for them here (①-D ⑦, a new function the owner approved); skills since SEN-C-754.
 ## C-293 (the owner's ⑧ on SEN-C-277#2: the profile and Edit look on one background): the hero shows the dressing room's
 ## own scenery (ROOM, as dressing_room.tscn draws it) instead of the design's lime-to-mint sky, the image as wide as the
 ## page and its floor line ROOM_FLOOR just above the figure's feet (FLOOR_Y), so the figure stands in the same room.
@@ -20,6 +20,12 @@ extends Control
 ## it) and ›, 52 high; a tap opens the Friends page (friends_pressed). Everything else on the page is as it was.
 ## C-561: `friends.on` false (the server's friends switch off, SEN-C-551) keeps the row and its gap hidden — the page as
 ## before C-524 — until set_friends_shown(true).
+## SEN-C-754 (LOCK-22 review, the owner's SEN-Q-1231 / SEN-Q-1232; C-748 §18): with `parcels` in the view, a `My parcels`
+## row like Friends' (the count, ›; a tap goes to the farm, as the farm card: one parcel for now, the switching list is a
+## later batch's), and with `skills` a `Skills` section under My farm: LOCK-22's skill ring cards (UiSkillCard) two to a
+## row, the skills ParcelSkills.cards shows at the farm's level (Foraging from Lv5, Mining from Lv7, Smelting not yet);
+## one not open yet is dimmed with the farm level it opens at in place of its level (`Farm Lv3`). Cards do not open
+## anything (no skill details here).
 ## Emits back_pressed, settings_pressed, edit_look_pressed, farm_pressed, friends_pressed.
 
 signal back_pressed
@@ -50,6 +56,12 @@ const CHEVRON := Color("B3B0A6")
 const ROOM := preload("res://assets/ui/backgrounds/dressing-room.png")
 const ROOM_FLOOR := 0.65
 const FLOOR_Y := FIGURE_BOTTOM - 24.0
+## SEN-C-754: the skill cards' grid: two to a row (three left 59 for a name, too narrow for `Ranching` and `Farm Lv2`).
+const SKILL_COLUMNS := 2
+const SKILL_GAP := 8
+const SKILL_DIM := 0.45
+const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
+const ParcelSkills = preload("res://modules/dynamic_farm/parcel_skills.gd")
 
 ## {profile: {name, home_line?}, home: {name, status?, ready?}}; a missing block is left out.
 var view := {}
@@ -62,6 +74,9 @@ var top_bar: HBoxContainer
 var name_label: Label
 var farm_card: Button
 var friends_row: Button
+## SEN-C-754: the `My parcels` row and the skill cards (by skill).
+var parcels_row: Button
+var skill_cards := {}
 var _friends_count: Control
 var _friends_gap: Control
 var edit_look_button: Button
@@ -295,12 +310,87 @@ func _build_paper() -> PanelContainer:
 		friends_row = _friends_row(int(view.friends.get("count", 0)))
 		col.add_child(friends_row)
 		set_friends_shown(bool(view.friends.get("on", true)))
+	if view.has("parcels"):
+		_gap(col, SECTION_GAP if not view.has("friends") else UiTokens.SPACE_S4)
+		parcels_row = _parcels_row(int(view.parcels.get("count", 1)))
+		col.add_child(parcels_row)
 	var home: Dictionary = view.get("home", {})
 	if not home.is_empty():
 		_section(col, "My farm")
 		farm_card = _farm_card(home)
 		col.add_child(farm_card)
+	var skills: Array = view.get("skills", [])
+	if not skills.is_empty():
+		_section(col, "Skills")
+		col.add_child(_skill_grid(skills))
 	return paper
+
+## SEN-C-754: the skill cards, two to a row; a skill not open yet dimmed, `Farm Lv%d` for its level.
+func _skill_grid(skills: Array) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.name = "Skills"
+	grid.columns = SKILL_COLUMNS
+	grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override(&"h_separation", SKILL_GAP)
+	grid.add_theme_constant_override(&"v_separation", SKILL_GAP)
+	for s: Dictionary in skills:
+		var key := str(s.key)
+		var icon := ParcelItems.icon_of(str(ParcelSkills.ICONS.get(key, key)))
+		var card := UiSkillCard.new(str(s.name), int(s.level), float(s.progress), icon)
+		card.name = "Skill_%s" % key
+		card.mouse_filter = Control.MOUSE_FILTER_PASS
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL   # each card as wide as its column (a third of the paper)
+		if not bool(s.get("open", true)):
+			card.modulate.a = SKILL_DIM
+			var level_label = card.get("_level")
+			if level_label is Label: level_label.text = "Farm Lv%d" % int(s.get("open_level", 1))
+		skill_cards[key] = card
+		grid.add_child(card)
+	return grid
+
+## SEN-C-754 `My parcels`: the Friends row's card (52 high), the word, how many parcels and ›; a tap goes to the farm.
+func _parcels_row(count: int) -> Button:
+	var b := Button.new()
+	b.name = "ParcelsRow"
+	b.focus_mode = Control.FOCUS_NONE
+	b.flat = true
+	b.mouse_filter = Control.MOUSE_FILTER_PASS
+	for st in [&"normal", &"hover", &"pressed", &"hover_pressed", &"focus", &"disabled"]:
+		b.add_theme_stylebox_override(st, StyleBoxEmpty.new())
+	var card := PanelContainer.new()
+	card.name = "Card"
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var box := UiStyleBox.make(UiTokens.COLOR_SURFACE_RAISED, UiTokens.RADIUS_LG)
+	box.content_margin_left = UiTokens.SPACE_PAGE
+	box.content_margin_right = UiTokens.SPACE_S6
+	box.shadow_color = UiTokens.ELEVATION_E1_COLOR
+	box.shadow_size = UiTokens.ELEVATION_E1_BLUR
+	box.shadow_offset = Vector2(0, UiTokens.ELEVATION_E1_OFFSET_Y)
+	card.add_theme_stylebox_override(&"panel", box)
+	card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override(&"separation", UiTokens.SPACE_S4)
+	card.add_child(row)
+	var title := UiKit.label("My parcels", UiTokens.STYLE_BODY_XB14)
+	title.name = "Title"
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(title)
+	var n := UiKit.label(str(count), UiTokens.STYLE_BODY_XB14, UiTokens.COLOR_SECONDARY)
+	n.name = "Count"
+	n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(n)
+	var chevron := UiKit.label("›", UiTokens.STYLE_TYPE_HEADLINE, CHEVRON)
+	chevron.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(chevron)
+	b.add_child(card)
+	b.custom_minimum_size.y = 52.0
+	b.pressed.connect(func(): farm_pressed.emit())
+	b.button_down.connect(func(): UiMotion.press(card, true))
+	b.button_up.connect(func(): UiMotion.press(card, false))
+	return b
 
 func _section(col: VBoxContainer, title: String) -> void:
 	_gap(col, SECTION_GAP)

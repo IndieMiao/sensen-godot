@@ -14,16 +14,29 @@ extends UiDrawer
 ## own line; short of materials or coins the key is a grey `Upgrade` (no gap written: the amber tile shows it, so the
 ## town has no toast for it); a tap on it shakes it and flashes the first short tile amber (UiHandInRow.refuse). The
 ## page, What changes, the full-width key at its foot and Close are unchanged.
+## SEN-C-754 (the dynamic farm's batch 1, C-748 §4 R7, R10; LOCK-10 reused): the needs are the next level's goods (other
+## skills' products; `@fish` one tile `Fish`, all fish counted), Timber and Stone, then a tile per skill level it asks
+## (`Farming` have Lv / need Lv, the skill's icon), then Coins; the key stays C-704's grey `Upgrade` while any is short.
+## What changes adds a row per skill the level opens (R6: `Cooking`, `Opens`); Max Energy +15 a level (R39).
 
 signal upgrade_requested
 
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelItems = preload("res://modules/dynamic_farm/parcel_items.gd")
 const HEIGHT := 440.0
+## SEN-C-754: more needs than one row of four (goods, Timber, Stone, skills, Coins) or more than two What changes rows
+## make the sheet taller by a tile row / a change row each, so What changes stays on the page.
+const TILE_ROW := 150.0
+const CHANGE_ROW := 31.0
 const TOP_HEIGHT := 200.0
 const WELL := "well"
+const ParcelSkills = preload("res://modules/dynamic_farm/parcel_skills.gd")
+## SEN-C-754: a skill tile's id is SKILL_TILE + the skill; FISH_ANY's tile is `Fish`.
+const SKILL_TILE := "skill:"
 ## Player-visible copy after P0's HOME-1, as PM finalised it on SEN-C-152#29 (C-45): no footer line under the key.
+## SEN-C-754's `Fish` and `Opens` until PM finalises them.
 const COPY := {"title": "Farm Lv%d → Lv%d", "top": "Farm Lv%d", "top_line": "Highest level for now", "needs": "Needs",
+	"fish": "Fish", "opens": "Opens",
 	"changes": "What changes", "energy": "Max Energy %d", "wells": "Wells %d", "now": "now %d", "upgrade": "Upgrade",
 	"short": "Need %d more %s", "coins": "Need %d more coins", "close": "Close",
 	# C-186 level-up card rows (C-185 fig-06: `Max Energy  200 → 210`, `Wells  1 → 2`), the gift row `+1 Well Blueprint`.
@@ -96,7 +109,11 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Dictionary:
 	var bag: Dictionary = farm_.get("bag", {})
 	var tiles: Array = []
 	for item: String in next.items:
-		tiles.append({"id": item, "name": ParcelItems.name_of(item), "have": int(bag.get(item, 0)), "need": int(next.items[item])})
+		tiles.append({"id": item, "name": COPY.fish if item == ParcelFarm.FISH_ANY else ParcelItems.name_of(item),
+			"have": ParcelFarm.level_item_have(rules, bag, item), "need": int(next.items[item])})
+	for skill: String in next.get("skills", {}):
+		tiles.append({"id": SKILL_TILE + skill, "name": ParcelSkills.NAMES.get(skill, skill), "have": ParcelSkills.level(rules, farm_, skill),
+			"need": int(next.skills[skill])})
 	tiles.append({"id": "coins", "name": "Coins", "have": int(farm_.get("coins", 0)), "need": int(next.coins)})
 	var reason := COPY.upgrade if tiles.any(func(t: Dictionary): return int(t.have) < int(t.need)) else ""
 	var probe := farm_.duplicate()
@@ -111,6 +128,11 @@ static func model(rules: Dictionary, farm_: Dictionary) -> Dictionary:
 		if wells_next > wells_now:
 			out_changes.append({"icon": "water", "text": COPY.wells % wells_next, "note": COPY.now % wells_now,
 				"label": COPY.wells_label, "from": wells_now, "to": wells_next})
+	# SEN-C-754 (R6): the skills this level opens.
+	for skill: String in ParcelSkills.SKILLS:
+		if ParcelSkills.open_level(rules, skill) == int(next.level) and not rules.get("skills", {}).is_empty():
+			out_changes.append({"icon": SKILL_TILE + skill, "text": ParcelSkills.NAMES[skill], "note": COPY.opens,
+				"label": ParcelSkills.NAMES[skill], "value": COPY.opens})
 	return {"title": COPY.title % [level, int(next.level)], "top": false, "tiles": tiles, "changes": out_changes, "reason": reason}
 
 ## New farm from the store: the tiles, the rows and the key follow it.
@@ -123,14 +145,15 @@ func refresh(farm_: Dictionary) -> void:
 	needs.visible = not bool(m.top)
 	changes.visible = not bool(m.top)
 	button.visible = not bool(m.top)
-	height = TOP_HEIGHT if bool(m.top) else HEIGHT
+	var rows := ceili(float((m.tiles as Array).size()) / float(UiNeedGrid.COLUMNS))
+	height = TOP_HEIGHT if bool(m.top) else HEIGHT + TILE_ROW * maxi(0, rows - 1) + CHANGE_ROW * maxi(0, (m.changes as Array).size() - 2)
 	for c in _tiles.get_children():
 		_tiles.remove_child(c)
 		c.queue_free()
 	for t: Dictionary in m.tiles:
-		var icon := UiArt.COIN if t.id == "coins" else ParcelItems.icon_of(str(t.id))
+		var icon := UiArt.COIN if t.id == "coins" else icon_of(str(t.id))
 		var tile := UiNeedTile.new(str(t.name), int(t.have), int(t.need), UiNeedTile.Size.L, icon)
-		tile.name = "Need_%s" % t.id
+		tile.name = ("Need_%s" % t.id).validate_node_name()
 		_tiles.add_child(tile)
 	for c in _rows.get_children():
 		_rows.remove_child(c)
@@ -144,9 +167,18 @@ static func level_rows(rules: Dictionary, farm_: Dictionary) -> Array:
 	var m := model(rules, farm_)
 	var out: Array = []
 	for c: Dictionary in m.changes:
-		out.append({"icon": P0Logic.icon(str(c.icon)), "label": str(c.get("label", "")),
-			"value": COPY.change % [int(c.get("from", 0)), int(c.get("to", 0))]})
+		out.append({"icon": icon_of(str(c.icon)), "label": str(c.get("label", "")),
+			"value": str(c.value) if c.has("value") else COPY.change % [int(c.get("from", 0)), int(c.get("to", 0))]})
 	return out
+
+## A tile's or row's icon: a skill's (SKILL_TILE + skill), any fish's, P0's change icons (energy, water), else the item's.
+static func icon_of(id: String) -> Texture2D:
+	if id.begins_with(SKILL_TILE):
+		var skill := id.substr(SKILL_TILE.length())
+		return ParcelItems.icon_of(str(ParcelSkills.ICONS.get(skill, skill)))
+	if id == ParcelFarm.FISH_ANY: return P0Logic.icon("fish")
+	if id in ["energy", "water"]: return P0Logic.icon(id)
+	return ParcelItems.icon_of(id)
 
 ## MS-17: the needs go in left to right, `motion/stagger/reward` (60) apart, each ring and icon shrinking to 0.6 and fading
 ## (cubic in) within 200; all in ≤ 320. Returns how long that takes in ms (0 when reduced or nothing is drawn); the
@@ -187,7 +219,7 @@ static func _change_row(c: Dictionary) -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override(&"separation", 8)
 	row.custom_minimum_size = Vector2(0, 25)
-	var icon := UiKit.icon(P0Logic.icon(str(c.icon)), 16)
+	var icon := UiKit.icon(icon_of(str(c.icon)), 16)
 	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(icon)
 	var text := UiKit.label(str(c.text), UiTokens.STYLE_C12_XB)

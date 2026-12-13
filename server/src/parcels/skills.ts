@@ -179,8 +179,8 @@ export function xpFor(rules: ParcelRules, s: ParcelFarmState, id: SkillId, base:
   const k = rules.skills!;
   const level = skillLevel(rules, s, id);
   if (level < gateOf(rules, s, id)) return base * k.stuck_mult;
-  const gap = decayGap(rules, id, level, content);
-  return base / (1 + (gap / k.decay) ** 2);
+  const r = decayGap(rules, id, level, content) / k.decay;
+  return base / (1 + r * r);
 }
 
 const round3 = (x: number): number => Math.round(x * 1000) / 1000;

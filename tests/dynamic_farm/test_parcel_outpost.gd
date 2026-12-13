@@ -52,7 +52,7 @@ func _run() -> void:
 	var store := LocalStore.new(PARCEL, DIR)
 	store.now_ms = func() -> int: return T0
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {},
-		"bag": {"crop_carrot": 2}, "welcomed_at": T0}), 3)
+		"bag": {"crop_carrot": 2}, "welcomed_at": T0, "level": 2}), 3)   # SEN-C-754 (R6): the coop's blueprint from Lv2
 	var room: Node3D = (load(SCENE) as PackedScene).instantiate()
 	# The save the map hands in for the phone button (SEN-C-598), as on the way in from the map.
 	room.setup({"store": store, "parcel_id": PARCEL, "met_path": DIR.path_join("met.json"),

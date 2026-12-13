@@ -241,7 +241,10 @@ func chosen() -> Dictionary:
 	return match_mix()
 
 ## Why `Cook` is greyed, or "" when it can go (LOCK-20 ⑤: the reason on the key).
+## SEN-C-754 (R6): before Cooking opens (farm Lv3) the key is grey `Farm Lv3 needed` (Jasmine's counter's words).
 func cook_reason() -> String:
+	var locked: Dictionary = Kitchen.Skills.open_refusal(rules, farm, "cooking")
+	if not str(locked.code).is_empty() and locked.detail.get("min_level") != null: return "Farm Lv%d needed" % int(locked.detail.min_level)
 	if not stove_free: return KitchenCopy.STOVE_BUSY
 	if tab == 1:
 		if mix.is_empty(): return KitchenCopy.ADD_INGREDIENT

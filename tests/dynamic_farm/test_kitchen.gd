@@ -183,10 +183,17 @@ func _store() -> void:
 	var v := int(entered.farm_version)
 	var built: Dictionary = store.send(v, [{"type": "place_house", "x": 9, "y": 9}])
 	_check(built.get("ok", false), "store: the cottage is built")
+	var below: Dictionary = store.send(int(built.farm_version), [{"type": "cook", "stove": 1, "recipe": "herbal_tea"}])
+	_check(not below.get("ok", true) and below.code == "CONDITION_NOT_MET", "store: below farm Lv3 no cooking yet (SEN-C-754)")
+	# SEN-C-754 (R6): Cooking opens at farm Lv3; the local save goes there directly.
+	var lv3 := ParcelFarm.normalize(built.farm)
+	lv3.level = 3
+	store._save(lv3, int(built.farm_version))
 	var no_herbs: Dictionary = store.send(int(built.farm_version), [{"type": "cook", "stove": 1, "recipe": "herbal_tea"}])
 	_check(not no_herbs.get("ok", true) and no_herbs.code == "NOT_ENOUGH", "store: no herbs, no tea (NOT_ENOUGH)")
 	# Herbs straight into the local save, as gathering would.
 	var save := ParcelFarm.normalize(built.farm)
+	save.level = 3
 	save.bag["wild_herb"] = 3
 	store._save(save, int(built.farm_version))
 	var cooked: Dictionary = store.send(int(built.farm_version), [{"type": "cook", "stove": 1, "recipe": "herbal_tea"}])
@@ -209,6 +216,7 @@ func _home(bag: Dictionary, energy: int) -> Dictionary:
 	var out: Dictionary = placed.state
 	out.bag = bag.duplicate()
 	out.energy = {"value": energy, "at": T0, "rested_on": null}
+	out.level = 3   # SEN-C-754 (R6): Cooking opens at farm Lv3
 	return out
 
 func _ints(v: Variant) -> Variant:

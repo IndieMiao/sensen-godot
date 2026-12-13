@@ -59,6 +59,8 @@ const TIPS := {
 	"egg": "Your hen lays an egg soon. Walk over to pick it up.",
 	"sell_egg": "Head back to the map and tap Washington Square to sell your egg.",
 	"gather_upgrade": "Gather Timber from trees and Stone from rocks for your farm upgrade.",
+	# SEN-C-754: Lv2 asks for crops (5 carrots, 5 wheat); copy for PM to finalise (C-45).
+	"grow_upgrade": "Grow the crops your farm upgrade needs.",
 	"upgrade": "Head back to the map and tap Washington Square. Scott upgrades your farm.",
 	"sell_for_coins": "Need more coins to upgrade. Sell farm goods at Washington Square.",
 	"earn_coins": "Need more coins to upgrade. Grow carrots to sell.",
@@ -98,6 +100,7 @@ const MAP_TIPS := {
 	"buy_seeds": "Tap Washington Square to buy Carrot Seeds.",
 	"sell_egg": "Tap Washington Square to sell your egg.",
 	"gather_upgrade": "Enter my farm and gather Timber and Stone.",
+	"grow_upgrade": "Enter my farm and grow crops for your upgrade.",
 	"upgrade": "Tap Washington Square to upgrade your farm.",
 	"sell_for_coins": "Tap Washington Square to sell farm goods.",
 	"earn_coins": "Enter my farm and grow carrots to sell.",
@@ -149,7 +152,8 @@ static func step_past_water(farm: Dictionary, now_ms: int) -> String:
 	match stage(farm, now_ms):
 		"build": return "build" if int(bag.get(BLUEPRINT, 0)) > 0 else ""
 		"sell": return "sell"
-		"blueprint": return "blueprint"
+		# SEN-C-754 (R6): the coop's blueprint waits for farm Lv2 (Ranching); until then the upgrade's step.
+		"blueprint": return _upgrade_step(farm, rules) if _blueprint_state(farm, rules, COOP) == "level" else "blueprint"
 		"coop":
 			var blueprint := str(rules.get("buildings", {}).get(COOP, {}).get("blueprint", ""))
 			return "coop" if int(bag.get(blueprint, 0)) > 0 else ""
@@ -293,14 +297,18 @@ static func _upgrade_step(farm: Dictionary, rules: Dictionary) -> String:
 	var next := ParcelFarm.next_level(rules, ParcelFarm.farm_level(farm))
 	if next.is_empty(): return ""
 	var items: Dictionary = next.get("items", {})
+	# SEN-C-754: Timber and Stone are gathered, crops grown (Lv2's carrots and wheat); other goods (eggs, fish…) are the
+	# later batches' guide's (nothing said here).
 	for item: String in items:
-		if int(bag.get(item, 0)) < int(items[item]): return "gather_upgrade"
+		if ParcelFarm.level_item_have(rules, bag, item) < int(items[item]):
+			if item in ["wood", "stone"]: return "gather_upgrade"
+			return "grow_upgrade" if rules.get("crops", {}).has(item) else ""
 	if int(farm.get("coins", 0)) < int(next.get("coins", 0)):
 		# Short of coins (C-175#51): sell the farm goods in the bag (carrots and the eggs, milk and wool, C-190#65), or
 		# grow and collect some first.
 		for item: String in [CROP, str(_livestock(rules).get("product", "")), str(_livestock(rules, BARN).get("product", "")),
 				str(_livestock(rules, SHEEP_PEN).get("product", ""))]:
-			if not item.is_empty() and int(bag.get(item, 0)) > 0: return "sell_for_coins"
+			if not item.is_empty() and int(bag.get(item, 0)) > int(items.get(item, 0)): return "sell_for_coins"
 		return "earn_coins"
 	return "upgrade"
 
