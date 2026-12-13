@@ -49,7 +49,13 @@ export class P0Gate {
     this.env = { maint: env.P0_MAINT === '1', until: isoMinute(env.P0_MAINT_UNTIL), min: Number.isInteger(min) && min > 0 ? min : 0,
       url: String(env.P0_UPDATE_URL ?? ''), features: featureList(env.P0_REQUIRE_FEATURES) };
     if (path && existsSync(path)) {
-      try { this.file = JSON.parse(readFileSync(path, 'utf8')) as GateFile; } catch (e) { this.file = {}; this.loadError = String(e); }
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+        // SEN-C-761: a file that parses but is not a gate object (null, an array, a number, wrong-typed fields) is as
+        // unreadable as broken JSON — ignored and reported — instead of reaching state() and failing every request.
+        const wrong = gateFileProblem(parsed);
+        if (wrong) { this.loadError = `gate file ${wrong}`; } else { this.file = parsed as GateFile; }
+      } catch (e) { this.file = {}; this.loadError = String(e); }
     }
   }
 
@@ -113,6 +119,22 @@ export class P0Gate {
     writeFileSync(tmp, JSON.stringify(this.file, null, 2));
     renameSync(tmp, this.path);
   }
+}
+
+/** Why a parsed gate.json is not one P0Gate can use, or null when it is (fields absent are fine; null back_at is what save writes). */
+export function gateFileProblem(raw: unknown): string | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return `is not a JSON object (${raw === null ? 'null' : Array.isArray(raw) ? 'array' : typeof raw})`;
+  const f = raw as Record<string, unknown>;
+  if (f.min_version !== undefined && !(Number.isInteger(f.min_version) && (f.min_version as number) >= 0)) return 'min_version is not a whole number ≥ 0';
+  if (f.update_url !== undefined && typeof f.update_url !== 'string') return 'update_url is not a string';
+  const m = f.maintenance;
+  if (m !== undefined && (typeof m !== 'object' || m === null || Array.isArray(m))) return 'maintenance is not an object';
+  if (m !== undefined) {
+    const mm = m as Record<string, unknown>;
+    if (mm.on !== undefined && typeof mm.on !== 'boolean') return 'maintenance.on is not true/false';
+    if (mm.back_at !== undefined && mm.back_at !== null && typeof mm.back_at !== 'string') return 'maintenance.back_at is not a string';
+  }
+  return null;
 }
 
 /** `a, b,c` (or a repeated header) as its names, trimmed, empties dropped. */

@@ -43,6 +43,11 @@ var version := build_version()
 ## SEN-C-749: called with the download url when the server answers 426 {code: "update_required", url}: this build is older
 ## than the server's minimum. Net puts up the whole-screen Update card (NetService._on_update_required).
 var update_required := Callable()
+## SEN-C-761: called with a request's number (see sent_requests) when a dynamic farm request (/parcels…) succeeded: the
+## minimum version let this build through. Net takes the Update card down for one sent after the card came up.
+var update_lifted := Callable()
+## SEN-C-761: requests this client has sent, counting up; each one is numbered when it goes out (before its answer).
+var sent_requests := 0
 
 const VERSION_HEADER := "x-df-version"
 ## Written by tools/android/dynamic_farm_export.py into the dynamic farm packages: the Android preset's version/code.
@@ -91,6 +96,8 @@ func request(method: String, path: String, body: Variant = null) -> Response:
 	if not transport.is_valid():
 		return Response.new(false, 0, {}, "no transport")
 	var sent := token
+	sent_requests += 1
+	var number := sent_requests
 	var r = await transport.call(method, base_url + path, headers, text)
 	var response: Response = r if r is Response else Response.new(false, 0, {}, "bad transport result")
 	if response.ok and response.status == 401 and str(response.json.get("code", "")) == "UNAUTHENTICATED" \
@@ -98,6 +105,8 @@ func request(method: String, path: String, body: Variant = null) -> Response:
 		unauthenticated.call(sent)
 	if response.ok and response.status == 426 and str(response.json.get("code", "")) == "update_required" and update_required.is_valid():
 		update_required.call(str(response.json.get("url", "")))
+	elif response.is_success() and path.begins_with("/parcels") and update_lifted.is_valid():
+		update_lifted.call(number)
 	return response
 
 const DEBUG_LOG := "user://net_debug.log"

@@ -1,6 +1,6 @@
 /** SYS-UPDATE / SYS-MAINT on the server (SGODOT-232; contract with 刘邦's two full-screen cards, §10.7.1). */
 import Fastify from 'fastify';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -108,6 +108,21 @@ describe('the gate rules', () => {
     again.setMaintenance(false);
     expect(new P0Gate(file, { P0_MAINT: '1' }).state().maintenance.on).toBe(true);   // P0_MAINT=1 keeps it on
     expect(new P0Gate(file, {}).state().maintenance).toEqual({ on: false });
+  });
+
+  it('a gate.json that is JSON but not a gate object is ignored and reported, never thrown at a request (SEN-C-761)', () => {
+    const file = path.join(tmp(), 'gate.json');
+    for (const body of ['null', '[]', '3', '"x"', 'false', '{"min_version":"7"}', '{"update_url":1}', '{"maintenance":[]}',
+      '{"maintenance":{"on":"yes"}}', '{"maintenance":{"on":true,"back_at":5}}']) {
+      writeFileSync(file, body);
+      const g = new P0Gate(file, { P0_MIN_VERSION: '3', P0_UPDATE_URL: 'https://example.test/p0.apk' });
+      expect(g.loadError, body).toMatch(/^gate file /);
+      expect(g.state(), body).toMatchObject({ maintenance: { on: false }, min_version: 3, update_url: 'https://example.test/p0.apk', update_on: true });
+      expect(g.check({ 'x-p0-version': '3' }), body).toBeNull();
+    }
+    // what save() itself writes is fine
+    writeFileSync(file, JSON.stringify({ maintenance: { on: false, back_at: null }, min_version: 0 }));
+    expect(new P0Gate(file, {}).loadError).toBeUndefined();
   });
 
   it("an empty url clears the run-time one: the environment's url and minimum apply again (苏烈 on #85)", () => {

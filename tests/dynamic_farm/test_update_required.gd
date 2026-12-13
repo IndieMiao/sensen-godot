@@ -9,6 +9,13 @@ extends SceneTree
 ## - Update opens the latest url (each press, through ExternalLink by default) and the card stays; Android Back is taken
 ##   and does nothing;
 ## - a test's fresh transport (as a restart) drops it.
+## SEN-C-761 (C-749's follow-ups):
+## - only an https download url opens (http, other schemes, junk: nothing opens; the card stays all the same);
+## - the card comes down by itself once a /parcels request sent after it came up succeeds (not one sent before, not
+##   another route); Net checks on coming back to the front and every UPDATE_RECHECK_S while it is up, rate-limited
+##   otherwise; update_cleared says so;
+## - while it is up a dynamic farm room opens nothing (leaves, parks, a due retry parks too) and comes back when it goes;
+##   a failed handshake asks Net to check; P0's rooms are as before; the social connection stays closed till it goes.
 ##   godot --headless --path . --script res://tests/dynamic_farm/test_update_required.gd
 
 const NetScript := preload("res://modules/net/net_service.gd")
@@ -44,7 +51,7 @@ var sent: Array = []
 func transport(_method: String, url: String, headers: PackedStringArray, _body: String) -> ApiClient.Response:
 	var path := url.trim_prefix("https://update.test/v1")
 	sent.append({"path": path, "headers": Array(headers)})
-	var answer: Array = status.get(path, [200, {"ok": true}])
+	var answer: Array = status.get(path, status.get(path.get_slice("?", 0), [200, {"ok": true}]))
 	return ApiClient.Response.new(true, int(answer[0]), answer[1])
 
 func net() -> Node: return root.get_node("Net")
@@ -69,6 +76,10 @@ func _run() -> void:
 	await connections()
 	await update_card()
 	await back_key()
+	await https_only()
+	await clears()
+	await rooms_wait()
+	await social_waits()
 	AccountSession.new().clear(ACCOUNT)
 	print("UPDATE_REQUIRED checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures > 0 else 0)
@@ -181,4 +192,247 @@ func back_key() -> void:
 	await frames(4)
 	verify(card() != null, "Android Back through AppRouter: the card stays")
 	fresh_net()
+	await frames()
+
+const REFUSE := [426, {"ok": false, "code": "update_required", "url": URL_A}]
+
+func card_up(n: Node, url := URL_A) -> void:
+	status["/parcels/mine"] = [426, {"ok": false, "code": "update_required", "url": url}]
+	await n.client.request("GET", "/parcels/mine")
+	await frames()
+
+func https_only() -> void:
+	var n := fresh_net()
+	var opened: Array = []
+	n.open_url = func(u: String): opened.append(u)
+	for bad in ["http://download.example.test/a.apk", "javascript:alert(1)", "file:///sdcard/a.apk", "intent://x#Intent;end",
+			"market://details?id=x", "ftp://x.test/a", "https://", "https:// x.test/a.apk", "httpsx://x.test", "//x.test/a.apk"]:
+		fresh_net()
+		n.open_url = func(u: String): opened.append(u)
+		await card_up(n, bad)
+		n.open_update()
+		verify(opened.is_empty() and card() != null and n.update_url == bad, "not https (%s): nothing opens, the card stays" % bad)
+	var asked_before := ExternalLink.asked.size()
+	n.open_url = Callable()
+	n.open_update()
+	verify(ExternalLink.asked.size() == asked_before, "nor through ExternalLink")
+	fresh_net()
+	n.open_url = func(u: String): opened.append(u)
+	await card_up(n, "  HTTPS://Download.example.test/a.apk ")
+	n.open_update()
+	verify(opened == ["HTTPS://Download.example.test/a.apk"], "https in any case, blanks trimmed: opens")
+	verify(NetScript.safe_update_url(URL_A) and not NetScript.safe_update_url("http://x.test") and not NetScript.safe_update_url(""),
+		"safe_update_url: https only")
+	fresh_net()
+	await frames()
+
+func clears() -> void:
+	var n := fresh_net()
+	var now := [100000]
+	n.clock = func() -> int: return now[0]
+	var cleared := [0]
+	n.update_cleared.connect(func(): cleared[0] += 1)
+	await card_up(n)
+	verify(n.update_blocked(), "card up: update_blocked")
+	# an answer to a request sent before the card came up says nothing of the minimum now
+	n._on_update_lifted(n.client.sent_requests)
+	await frames()
+	verify(card() != null and cleared[0] == 0, "a late success to a request sent before the card: the card stays")
+	status["/users/me"] = [200, {"ok": true}]
+	await n.client.request("GET", "/users/me")
+	await frames()
+	verify(card() != null and cleared[0] == 0, "a success off the dynamic farm routes: the card stays")
+	await n.client.request("GET", "/parcels/mine")
+	await frames()
+	verify(card() != null, "another 426: the card stays")
+	status["/parcels/mine"] = [200, {"ok": true}]
+	await n.client.request("GET", "/parcels/mine")
+	await frames()
+	verify(card() == null and not n.update_blocked() and cleared[0] == 1 and live_cards() == 0,
+		"the minimum lowered: the next /parcels success takes the card down, update_cleared once")
+	# back in front: Net asks at once
+	await card_up(n)
+	status["/parcels/rules"] = REFUSE
+	sent = []
+	n._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await frames()
+	verify(sent.size() == 1 and str(sent[0].path).begins_with(NetScript.UPDATE_CHECK_ROUTE + "?have=") and card() != null,
+		"back in front with the card up: one check (GET /parcels/rules), still refused, the card stays")
+	status["/parcels/rules"] = [200, {"version": "x"}]
+	n._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await frames()
+	verify(card() == null and cleared[0] == 2, "back in front after the minimum was lowered: the card comes down")
+	sent = []
+	n._notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await frames()
+	verify(sent.is_empty(), "no card: coming back to the front asks nothing")
+	# the engine propagates the notification down the tree; the real transport adds its HTTPRequest under Net,
+	# which a node in the middle of propagating refuses ("Parent node is busy setting up children", V-2741)
+	var hosted := []
+	n.use_transport(func(m: String, url: String, h: PackedStringArray, b: String) -> ApiClient.Response:
+		var req := Node.new()
+		n.add_child(req)
+		hosted.append(req.get_parent() == n)
+		if req.get_parent() == n: n.remove_child(req)
+		req.free()
+		return transport(m, url, h, b), "https://update.test/v1", ACCOUNT)
+	await card_up(n)
+	status["/parcels/rules"] = [200, {"version": "x"}]
+	hosted.clear()
+	sent = []
+	root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	await frames()
+	verify(hosted == [true] and sent.size() == 1 and card() == null and cleared[0] == 3,
+		"back in front through the tree's own propagation: the check's request is hosted under Net, goes out, the card comes down")
+	n.use_transport(transport, "https://update.test/v1", ACCOUNT)
+	# every UPDATE_RECHECK_S while it is up
+	await card_up(n)
+	status["/parcels/rules"] = REFUSE
+	sent = []
+	verify(n.is_processing(), "card up: Net's recheck runs")
+	n._process(NetScript.UPDATE_RECHECK_S - 1.0)
+	await frames()
+	verify(sent.is_empty(), "before UPDATE_RECHECK_S: no check")
+	n._process(1.0)
+	await frames()
+	verify(sent.size() == 1 and card() != null, "after UPDATE_RECHECK_S: one check")
+	status["/parcels/rules"] = [200, {"version": "x"}]
+	n._process(NetScript.UPDATE_RECHECK_S)
+	await frames()
+	verify(card() == null and not n.is_processing(), "the next one succeeds: the card down, the recheck stops")
+	# a room's handshake failures ask at most once every UPDATE_CHECK_GAP_MS
+	now[0] += NetScript.UPDATE_CHECK_GAP_MS
+	sent = []
+	n.check_update()
+	n.check_update()
+	await frames()
+	verify(sent.size() == 1, "check_update: once")
+	now[0] += NetScript.UPDATE_CHECK_GAP_MS - 1
+	n.check_update()
+	await frames()
+	verify(sent.size() == 1, "again within UPDATE_CHECK_GAP_MS: nothing")
+	now[0] += 1
+	n.check_update()
+	await frames()
+	verify(sent.size() == 2, "after it: once more")
+	status["/parcels/rules"] = REFUSE
+	now[0] += 1
+	n.check_update(true)
+	await frames()
+	verify(card() != null and n.update_url == URL_A, "a check refused 426: the card comes up")
+	n.clock = Callable()
+	fresh_net()
+	await frames()
+
+func rooms_wait() -> void:
+	var n := fresh_net()
+	var RoomOnline = load(ROOM_ONLINE)
+	var c := ApiClient.new("https://update.test/v1", transport)
+	c.token = "tok"
+	var room: P0Online = RoomOnline.connection(c)
+	room.url = "ws://127.0.0.1:9/v1/parcels/online"   # nothing there
+	room.transport = func(_m: Dictionary): pass
+	root.add_child(room)
+	var p0 := P0Online.new()   # P0's room: no bearer
+	p0.url = room.url
+	root.add_child(p0)
+	await card_up(n)
+	room.start("df-room", Vector2.ZERO)
+	verify(room.parked() and room.socket == null and not room._stopped, "card up: a room started opens nothing, it waits")
+	room._process(10.0)
+	verify(room.socket == null and room._retry_left < 0.0, "and stays so: no retry")
+	p0.start("outpost", Vector2.ZERO)
+	verify(not p0.parked() and p0.socket != null, "P0's room (no bearer): as before")
+	p0.stop()
+	status["/parcels/mine"] = [200, {"ok": true}]
+	await n.client.request("GET", "/parcels/mine")
+	verify(not room.parked() and room.socket != null, "the card down: the room connects again")
+	await frames()
+	# the card comes up while it is in (or between retries): it leaves and waits; a due retry waits too
+	await card_up(n)
+	verify(room.parked() and room.socket == null and room._retry_left < 0.0, "the card comes up: the room left, waiting, no retry")
+	status["/parcels/mine"] = [200, {"ok": true}]
+	await n.client.request("GET", "/parcels/mine")
+	await frames()
+	room._retry_left = 0.01
+	await card_up(n)
+	room._parked = false   # as if the card came up between two retries
+	room._retry_left = 0.01
+	room._process(0.1)
+	verify(room.parked() and room.socket == null, "a retry that falls due while the card is up: waits instead")
+	# stopped meanwhile (the space went away): the card going opens nothing
+	room.stop()
+	status["/parcels/mine"] = [200, {"ok": true}]
+	await n.client.request("GET", "/parcels/mine")
+	await frames()
+	verify(room._stopped and room.socket == null, "stopped while waiting: nothing opens when the card goes")
+	# a page over the space (hold / release) while the card is up: still waits
+	room.start("df-room", Vector2.ZERO)
+	await card_up(n)
+	room.hold()
+	room.release()
+	verify(room.parked() and room.socket == null, "hold / release while the card is up: still waiting")
+	room.stop()
+	# a failed handshake (closed, never open) asks Net to check
+	fresh_net()
+	status["/parcels/rules"] = REFUSE
+	room.start("df-room", Vector2.ZERO)
+	room.socket = null
+	sent = []
+	room.closed_now(-1)
+	await frames(3)
+	verify(sent.size() == 1 and str(sent[0].path).begins_with(NetScript.UPDATE_CHECK_ROUTE) and card() != null and room.parked(),
+		"a failed handshake: Net checks, 426: the card up, the room waits")
+	sent = []
+	p0.start("outpost", Vector2.ZERO)
+	p0.socket = null
+	p0.closed_now(-1)
+	await frames()
+	verify(sent.is_empty(), "P0's room: a failed handshake asks nothing")
+	p0.stop()
+	room.stop()
+	room.queue_free()
+	p0.queue_free()
+	fresh_net()
+	await frames()
+
+## A stand-in for the friends service's Net: signed in, with an Update card up or not.
+class FakeAccount extends RefCounted:
+	func signed_in() -> bool: return true
+class FakeNet extends Node:
+	signal account_changed(signed_in: bool)
+	signal session_replaced
+	var account := FakeAccount.new()
+	var client = null
+	var replaced := false
+	var blocked := false
+	func update_blocked() -> bool: return blocked
+	func session_lost(_why := "", _token := "") -> bool: return false
+
+func social_waits() -> void:
+	var f: Node = load("res://modules/dynamic_farm/parcel_friends.gd").new()
+	var fake := FakeNet.new()
+	root.add_child(fake)
+	f.net = fake
+	var api: RefCounted = load("res://modules/dynamic_farm/parcel_friends_api.gd").new()
+	api.request = func(_m: String, _p: String, _b) -> Dictionary:
+		await process_frame
+		return {"ok": true, "json": {"ok": true, "friends": [], "incoming": [], "outgoing": [], "max_friends": 200}}
+	f.api = api
+	f.social = Link.new()
+	f.social.name = "Social"
+	f.social.transport = func(_m: Dictionary): pass
+	root.add_child(f)
+	await frames(4)
+	verify(f.social.running(), "the social connection open while signed in")
+	fake.blocked = true
+	await frames(2)
+	verify(not f.social.running(), "the Update card up: the social connection closes")
+	await frames(4)
+	verify(not f.social.running(), "and is not opened again while it is up")
+	fake.blocked = false
+	await frames(2)
+	verify(f.social.running(), "the card down: open again")
+	f.queue_free()
+	fake.queue_free()
 	await frames()
