@@ -48,6 +48,7 @@ import { CHAT_DEFAULTS, ChatGuard, MemoryChatMuteStore, MuteWatch, type AutoMute
 import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
+import { dfGateHealth, registerParcelGate, type ParcelVersionGate } from '../parcels/version_gate.js';
 import { MemoryAgeStore, registerVoiceTeams, VOICE_TEAM_DEFAULTS, VoiceTeams, type AgeStore, type DfVoiceConfig, type VoiceTeamDeps } from '../parcels/voice_team.js';
 import { ChatTerms, DEFAULT_CHAT_TERMS, MemoryChatTermsStore, registerChatTerms, type ChatTermsConfig, type ChatTermsStore } from '../parcels/chat_terms.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
@@ -175,6 +176,11 @@ export interface AppDeps {
   dfVoiceLimits?: VoiceTeamDeps['limits'];
   parcelVoiceBans?: ChatMuteStore;
   parcelAges?: AgeStore;
+  /**
+   * The dynamic farm's minimum client version (SEN-C-749, parcels/version_gate.ts): a /v1/parcels request or a rooms / social
+   * upgrade from a client below it gets 426 update_required. Absent (tests, local runs) or with minimum 0, nothing is refused.
+   */
+  parcelGate?: ParcelVersionGate;
 }
 
 interface Regions {
@@ -496,6 +502,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
 
   // C-397: abandoning a parcel sends its visitors away at once (parcelVisits is set below, before any request arrives);
   // C-399: the former owner too, if it stands in that farm room.
+  // SEN-C-749: the minimum version first, so a refused client reaches no parcel route, sign-in check or limit.
+  if (deps.parcels && deps.parcelGate) registerParcelGate(app, deps.parcelGate);
   if (deps.parcels) registerParcelRoutes(app, { ...deps.parcels, now: deps.now, analytics: deps.analytics,
     abandoned: (playerId, parcel) => parcelVisits?.abandoned(playerId, parcel),
     // SEN-C-509: parts bought while in a room may be worn there at once (parcelOnline is set below, before any request).
@@ -546,7 +554,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         store: deps.parcelSocial ?? new MemorySocialStore(async (a, b) => (await friendStore.friendIds(a)).includes(b)),
         friends, safety: parcelSafety, chat: parcelChat, ...(chatTerms ? { terms: chatTerms } : {}), now: deps.now,
         account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
-        ...deps.parcelSocialOptions, log: line => app.log.warn(line) });
+        ...deps.parcelSocialOptions, log: line => app.log.warn(line), ...(deps.parcelGate ? { gate: deps.parcelGate } : {}) });
       parcelSocial.watch(friends);
     }
     const social = parcelSocial;
@@ -564,6 +572,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       chat: parcelChat,
       // SEN-C-557: and the chat terms first, as private messages (C-526)
       ...(chatTerms ? { terms: chatTerms } : {}),
+      // SEN-C-749: the same minimum version as the parcel routes
+      ...(deps.parcelGate ? { gate: deps.parcelGate } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
     if (social && parcelFriends && deps.dfVoice) {
@@ -671,6 +681,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   app.get('/v1/healthz', async (_req, reply) => reply.send({
     ok: true, db: true, git_sha: deps.gitSha ?? 'dev',
     content_version: deps.contentVersion, domain_version: DOMAIN_VERSION,
+    // SEN-C-749: the dynamic farm's minimum client version in force (0: off) and its download url, for ops.sh gate to see the
+    // server took a change
+    ...(deps.parcelGate ? dfGateHealth(deps.parcelGate) : {}),
     server_time: deps.now(),
   }));
 

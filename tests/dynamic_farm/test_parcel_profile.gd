@@ -202,6 +202,34 @@ func check_sound_row(settings: Control, card: Control, host: Control) -> void:
 	verify(SfxBus.percent() == 80 and not AudioServer.is_bus_mute(bus) and is_zero_approx(AudioServer.get_bus_volume_db(bus)),
 		"back to 80%: unmuted at 0 dB")
 
+## C-755: the Version row's words from what Android gave — BuildConfig's (the gradle build's), else the package
+## record's (read on Android 17, not on Android 12), each part on its own — and never "" on Android: without a name the
+## code, without either `Unknown`. Off Android version_line() is "" and Settings has no Version row (above).
+func check_version_text() -> void:
+	var Host: GDScript = load("res://scenes/dynamic_farm/parcel_profile.gd")
+	var build := {"name": "0.4.13", "code": 2026112907}
+	verify(Host.version_text(build, {"name": "0.4.13", "code": 2026112907}) == "0.4.13 (2026112907)",
+		"both read: `0.4.13 (2026112907)`, as on Android 17")
+	verify(Host.version_text(build, {"code": 2026112907, "failed": "invokeWithArguments -"}) == "0.4.13 (2026112907)",
+		"Android 12: the package's name unread, BuildConfig's shows the same words")
+	verify(Host.version_text({}, {"name": "0.4.13", "code": 2026112907}) == "0.4.13 (2026112907)",
+		"no BuildConfig: the package record's")
+	verify(Host.version_text({"name": "", "code": 0}, {"name": "0.4.13", "code": 2026112907}) == "0.4.13 (2026112907)",
+		"an empty BuildConfig gives way part by part")
+	verify(Host.version_text({"name": "0.4.13"}, {"code": 2026112907}) == "0.4.13 (2026112907)",
+		"the name from one, the code from the other")
+	verify(Host.version_text({}, {"code": 2026112907, "failed": "invokeWithArguments -"}) == "2026112907",
+		"no name anywhere: the code alone")
+	verify(Host.version_text({"name": "0.4.13"}, {"failed": "context"}) == "0.4.13", "no code anywhere: the name alone")
+	verify(Host.version_text({}, {"failed": "context"}) == "Unknown", "nothing read: `Unknown`, the row stays")
+	verify(Host.version_line() == "", "off Android: no version, no row")
+	for words in ["0.4.13 (2026112907)", "2026112907", "Unknown"]:
+		var page: Control = SettingsPage.settings(words)
+		var version: Node = row(page, "Version")
+		var labels: Array = version.find_children("*", "Label", true, false).map(func(l: Label): return l.text) if version != null else []
+		verify(labels == ["Version", words], "Settings › Legal shows `Version %s` %s" % [words, labels])
+		page.free()
+
 func idle(rig: Node) -> void:
 	for i in 900:
 		if not rig.is_busy(): return
@@ -212,6 +240,7 @@ func _run() -> void:
 	SettingsPage = load("res://scenes/p0/panels/p0_settings_page.gd")
 	MapUsage = load("res://scenes/map_poc/map_usage.gd")
 	Kind = SettingsPage.get_script_constant_map()["Kind"]
+	check_version_text()
 	var router: Node = root.get_node("AppRouter")
 	var avatar: Node = root.get_node("Avatar")
 	var saved_store: String = avatar.store.base_dir

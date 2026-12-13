@@ -2,7 +2,8 @@ extends Node
 ## C-525: the dynamic farm's social connection on the client (the server is SEN-C-523, `WebSocket /v1/parcels/social`,
 ## docs/plans/C-523.md). ParcelFriends keeps one under it: open while signed in with the app in front, closed in the
 ## background, and the friends' presence, unread counts, requests and private messages come through it.
-## - start(url, bearer) opens it with the sign-in token alone in the handshake (`authorization: Bearer`); stop() closes it
+## - start(url, bearer) opens it with the sign-in token in the handshake (`authorization: Bearer`, and `x-df-version`
+##   with the build's versionCode, SEN-C-749); stop() closes it
 ##   (no reconnect). A ping every PING_S keeps it alive (the server closes one silent for 60 s).
 ## - A drop (a lost network, the server restarting, 503 at the connection limit) is tried again after 1 / 2 / 5 / 10 / 30 s;
 ##   4001 (another phone took over) and 4003 (the token is no longer good) stop it till the next start() — coming back
@@ -26,6 +27,8 @@ const RETRY_S: Array[float] = [1.0, 2.0, 5.0, 10.0, 30.0]
 
 var url := ""
 var bearer := ""
+## SEN-C-749: the build's versionCode (ApiClient.version), sent as `x-df-version` in the handshake; 0 sends none.
+var version := 0
 var socket: WebSocketPeer
 var connected := false
 ## Tests replace the socket: transport.call(message: Dictionary) sends; open_now() / closed_now(code) / receive(text)
@@ -86,10 +89,16 @@ func _connect() -> void:
 	_opened = false
 	if transport.is_valid(): return   # a test says when it opens (open_now)
 	socket = WebSocketPeer.new()
-	socket.handshake_headers = PackedStringArray(["authorization: Bearer " + bearer])
+	socket.handshake_headers = handshake_headers()
 	if url == "" or bearer == "" or socket.connect_to_url(url) != OK:
 		socket = null
 		_retry()
+
+## The handshake's headers: the sign-in token and the build's versionCode (SEN-C-749).
+func handshake_headers() -> PackedStringArray:
+	var headers := PackedStringArray(["authorization: Bearer " + bearer])
+	headers.append_array(ApiClient.version_headers(version))
+	return headers
 
 func _retry() -> void:
 	_set_connected(false)

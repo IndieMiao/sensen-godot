@@ -27,6 +27,7 @@ import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { tokenHash } from '../http/auth.js';
 import type { PlayerRow } from '../http/store.js';
+import type { P0Gate } from '../p0/gate.js';
 import type { AppearanceCatalog } from '../p0/online/appearance.js';
 import { P0OnlineHub, type RoomChat } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
@@ -198,6 +199,8 @@ export interface ParcelOnlineDeps {
   chat?: ChatGuard;
   /** 聊天条款（C-526 ChatTerms.check，SEN-C-557）：没同意当前版本的不让在频道发言。不传就不查（只有 buildApp 没配 parcels 时）。 */
   terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
+  /** 最低版本门（SEN-C-749，version_gate.ts）：版本低于最低版本的握手回 426 update_required，不升级。不传就不查。 */
+  gate?: Pick<P0Gate, 'check'>;
 }
 
 export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlayer: (playerId: string) => void;
@@ -243,7 +246,7 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
       // 每 60 秒复查：同一个 token 仍是同一个正式账号（过期、登出、改密、删号后不是）
       still: async () => (await deps.account(raw))?.id === p.id };
   };
-  const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs,
+  const hub = new P0OnlineHub({ rooms, appearances: deps.appearances, identify, recheckMs: deps.recheckMs, ...(deps.gate ? { gate: deps.gate } : {}),
     fishingRoom: id => fishing.has(id), maxConnections: deps.config.max_connections, baseActions: BASE_ACTIONS, ...(chat ? { chat } : {}),
     ...(deps.safety ? { hides: (a: string, b: string) => deps.safety!.hides(a, b) } : {}),
     ...(visits ? { admit: (p: string, o: string) => visits.admit(p, o), pass: (p: string, o: string) => visits.pass(p, o) } : {}),

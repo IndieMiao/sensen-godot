@@ -66,6 +66,21 @@ DISABLED = 'http://127.0.0.1:9'
 # The isolated Journey test service confirmed in C-38#46 (tailnet only). Anything else is refused:
 # production, devserver, P0 and every other address.
 APPROVED_TARGETS = ('https://aliyun-sh-plane.taildf0ff5.ts.net:8443/v1',)
+# SEN-C-758: the local QA package. The internal package (same package name, settings and user directory) pointed at a
+# QA server on the test machine itself (server/tools/dynamicfarm_qa_server.ts), so pure-function cases can run on the
+# x86_64 emulators of steamdeck and local as well as on arm64 devices. Only plain HTTP to the device's own loopback
+# (with `adb reverse`) or the emulator's alias for the host's loopback, at /v1 on an unprivileged port: nothing reaches
+# another machine. It carries x86_64 beside arm64-v8a; every other package stays arm64-v8a only, and the readback
+# refuses x86_64 anywhere but here.
+LOCAL_QA_TARGET = re.compile(r'http://(?:127\.0\.0\.1|10\.0\.2\.2):([1-9][0-9]{3,4})/v1')
+# The native ABIs a package carries (Godot's architectures/<abi> preset options), and the libraries each one needs.
+ABIS = ('arm64-v8a',)
+LOCAL_QA_ABIS = ('arm64-v8a', 'x86_64')
+GODOT_ABIS = ('armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64')
+NATIVE_LIBRARIES = ('libgodot_android.so', 'libmapbox-maps.so', 'libmapbox-common.so',
+                    # Party voice (LiveKit) in every package: the main farm's, and the dynamic farm's since SEN-C-542.
+                    'liblkjingle_peerconnection_so.so')
+LOCAL_QA_FILE_PREFIX = 'mapfarm-internal-localqa'
 # The dynamic farm production service in US West (C-96 materials, C-97 entry). The release package uses
 # exactly this address; it is not a build argument.
 RELEASE_TARGET = 'https://farm.sensenjoy.cn/dynamicfarm/v1'
@@ -82,6 +97,10 @@ GUEST_PLAY = 'dynamic_farm/guest_play'
 # C-98 also limited its account panel to invite accounts (account/invite_only); C-101 opened email sign-up and
 # hid Google sign-in (account/google_off), which C-172 opened again. No package carries an account/* setting.
 FIXED_SERVER = 'network/fixed_server'
+# SEN-C-749: the package's versionCode (the Android preset's version/code), staged into every dynamic farm package so the
+# client sends it as `x-df-version` (ApiClient.VERSION_SETTING) and the server's minimum version can turn an old build away.
+# A script cannot read the Android versionCode; the readback (worker_apk.inspect) requires it equal to the manifest's.
+VERSION_CODE = 'dynamic_farm/version_code'
 RELEASE_SETTINGS = ('dynamic_farm/account_restore', 'dynamic_farm/own_farm', FIXED_SERVER)
 URL_KEYS = ('network/base_url', 'network/mobile_base_url')
 # The 0.4.1 preview's user directory, kept by the release package (C-116). Since the package name changed (C-142)
@@ -193,14 +212,37 @@ def replace_one(text, pattern, replacement):
     return text
 
 
-def internal_target(url):
+def internal_target(url, local_qa=False):
     # Exact match only: no normalisation, so a lookalike host, port, path or userinfo cannot pass.
+    if local_qa:
+        return local_qa_target(url)
     if url not in APPROVED_TARGETS:
         raise ValueError('unapproved internal Journey target')
     return url
 
 
-def staged_project(text, target=None, release=False, load_trace=False, qa_outfit=None):
+def local_qa_target(url):
+    """SEN-C-758: the local QA package's only accepted address, http://127.0.0.1:<port>/v1 or http://10.0.2.2:<port>/v1,
+    port 1024–65535 (SEN-C-759: unprivileged ports only, as documented; the pattern alone also admits 1000–1023)."""
+    found = LOCAL_QA_TARGET.fullmatch(url) if isinstance(url, str) else None
+    if not found or not 1024 <= int(found[1]) <= 65535:
+        raise ValueError('not a local QA server address (http://127.0.0.1:<port>/v1 or http://10.0.2.2:<port>/v1)')
+    return url
+
+
+def android_version(presets):
+    """The Android release preset's (version name, version code) from an export_presets.cfg."""
+    android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', presets) if 'name="Android"' in b.splitlines()]
+    if len(android) != 1:
+        raise ValueError('expected one Android preset')
+    name = re.findall(r'^version/name="([^"\n]+)"$', android[0], re.M)
+    code = re.findall(r'^version/code=(\d+)$', android[0], re.M)
+    if len(name) != 1 or len(code) != 1:
+        raise ValueError('missing or ambiguous Android version')
+    return name[0], code[0]
+
+
+def staged_project(text, target=None, release=False, load_trace=False, qa_outfit=None, local_qa=False, version_code=None):
     # Net reads online_qa before the map scene starts, so it never boots or signs in anonymously.
     # Retain the real autoloads.
     if re.search(r'^(?:network/(?:online_qa|fixed_server)|config/(?:use_custom_user_dir|custom_user_dir_name)|dynamic_farm/\w+|'
@@ -208,6 +250,8 @@ def staged_project(text, target=None, release=False, load_trace=False, qa_outfit
         raise ValueError('unexpected pre-existing QA overrides')
     if qa_outfit is not None and (release or not QA_OUTFIT_SPEC.fullmatch(qa_outfit)):
         raise ValueError('a QA outfit is slot=part,... in a preview or internal package only')
+    if local_qa and (release or target is None):
+        raise ValueError('the local QA package is the internal package at a local QA server address')
     url, user_dir, extra, variant = DISABLED, PREVIEW_USER_DIR, '', 'dynamic-farm'
     if release:
         # Same package and user directory as the preview; no target can be chosen.
@@ -218,7 +262,7 @@ def staged_project(text, target=None, release=False, load_trace=False, qa_outfit
         if load_trace:
             raise ValueError('no load trace in the release package')
     elif target is not None:
-        url, user_dir = internal_target(target), 'DynamicFarmInternal'
+        url, user_dir = internal_target(target, local_qa), 'DynamicFarmInternal'
         extra = ''.join(f'\n{key}=true' for key in INTERNAL_SETTINGS)
         variant = 'dynamic-farm-internal'
     # The project's own name (SensenAvatar) would otherwise travel in project.binary (C-142).
@@ -230,6 +274,10 @@ def staged_project(text, target=None, release=False, load_trace=False, qa_outfit
         extra += f'\n{LOAD_TRACE}=true'
     if qa_outfit is not None:
         extra += f'\n{QA_OUTFIT}="{qa_outfit}"'
+    if version_code is not None:
+        if not re.fullmatch(r'[1-9][0-9]{0,9}', str(version_code)) or int(version_code) > 2100000000:
+            raise ValueError('the version code is an Android versionCode')
+        extra += f'\n{VERSION_CODE}={int(version_code)}'
     text = replace_one(text, r'^\[sensen\]$', '[sensen]\nnetwork/online_qa=true' + extra)
     for key in URL_KEYS:
         text = replace_one(text, rf'^{key}="[^"]+"$', f'{key}="{url}"')
@@ -466,16 +514,17 @@ def check_ios_pack(path):
     return dict(entries=len(entries), bytes=sum(entries.values()), config=config, release_exclusion=exclusion)
 
 
-def apk_filename(variant, version_name, version_code, commit, signed=False):
+def apk_filename(variant, version_name, version_code, commit, signed=False, local_qa=False):
     """The delivered file name of a dynamic farm APK; never carries "sensen" (C-142)."""
-    if variant not in FILE_PREFIXES:
+    if variant not in FILE_PREFIXES or (local_qa and variant != 'dynamic-farm-internal'):
         raise ValueError('unknown package variant')
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', str(version_name)) or not re.fullmatch(r'[0-9]+', str(version_code)):
         raise ValueError('unexpected version')
     if not re.fullmatch(r'[0-9a-f]{8,40}', commit):
         raise ValueError('expected a commit SHA')
     state = 'signed' if signed else 'unsigned'
-    return f'{FILE_PREFIXES[variant]}-{version_name}-{version_code}-{commit[:8]}-{state}.apk'
+    prefix = LOCAL_QA_FILE_PREFIX if local_qa else FILE_PREFIXES[variant]
+    return f'{prefix}-{version_name}-{version_code}-{commit[:8]}-{state}.apk'
 
 
 def project_settings(blob):
@@ -513,14 +562,15 @@ def project_settings(blob):
     return settings
 
 
-def exported_config(settings, variant):
-    """Check the exported Journey settings for a variant and return them for the build record."""
-    if variant not in VARIANTS:
+def exported_config(settings, variant, local_qa=False):
+    """Check the exported Journey settings for a variant (local_qa: SEN-C-758's local QA package, an internal package at
+    a local QA server address) and return them for the build record."""
+    if variant not in VARIANTS or (local_qa and variant != 'dynamic-farm-internal'):
         raise ValueError('unknown package variant')
     if any(OVERRIDDEN.match(key) for key in settings):
         raise ValueError('feature-tag override of a Journey setting in export')
     s = {key[len('sensen/'):]: value for key, value in settings.items() if key.startswith('sensen/')}
-    unknown = ({key for key in s if key.startswith('dynamic_farm/')} - set(INTERNAL_SETTINGS) |
+    unknown = ({key for key in s if key.startswith('dynamic_farm/')} - set(INTERNAL_SETTINGS) - {VERSION_CODE} |
                {key for key in s if key.startswith('account/')})
     urls = [s.get(key) for key in URL_KEYS]
     config = dict(variant=variant, online_qa=s.get('network/online_qa', False), journey_base_url=urls[0],
@@ -535,6 +585,10 @@ def exported_config(settings, variant):
                 or not QA_OUTFIT_SPEC.fullmatch(s[QA_OUTFIT])):
             raise ValueError('QA outfit outside a preview or internal package')
         config['qa_outfit'] = s[QA_OUTFIT]
+    if VERSION_CODE in s:
+        if variant == 'android' or type(s[VERSION_CODE]) is not int or s[VERSION_CODE] <= 0:
+            raise ValueError('version code outside a dynamic farm package, or not a versionCode')
+        config['version_code'] = s[VERSION_CODE]
     if GUEST_PLAY in s:
         raise ValueError('guest entry (install-and-play) in a package; there is none since C-146')
     if unknown:
@@ -559,6 +613,12 @@ def exported_config(settings, variant):
     if internal:
         if config['online_qa'] is not True or any(s.get(key) is not True for key in INTERNAL_SETTINGS):
             raise ValueError('internal package must keep Net isolated and enable its internal settings')
+        if local_qa:
+            if urls[0] != urls[1]:
+                raise ValueError('local QA package must point both Journey URLs at one local QA server address')
+            local_qa_target(urls[0])
+            config['local_qa'] = True
+            return config
         if urls[0] != urls[1] or urls[0] not in APPROVED_TARGETS:
             raise ValueError('internal package must point only at the approved target')
         return config
@@ -583,6 +643,8 @@ if __name__ == '__main__':
             print('\n'.join(android_plugins(sys.argv[2])))
         elif len(sys.argv) == 3 and sys.argv[1] == 'check-target':
             internal_target(sys.argv[2])
+        elif len(sys.argv) == 3 and sys.argv[1] == 'check-local-target':
+            local_qa_target(sys.argv[2])
         elif len(sys.argv) == 3 and sys.argv[1] == 'exclude-presets':
             presets = Path(sys.argv[2])
             presets.write_text(excluded_presets(presets.read_text()))
@@ -593,21 +655,15 @@ if __name__ == '__main__':
         elif len(sys.argv) in (3, 4) and sys.argv[1] == 'ios-preset':
             presets = Path(sys.argv[2])
             text = presets.read_text()
-            android = [b for b in re.split(r'(?m)(?=^\[preset\.\d+\]$)', text) if 'name="Android"' in b.splitlines()]
-            if len(android) != 1:
-                raise ValueError('expected one Android preset')
-            name = re.findall(r'^version/name="([^"\n]+)"$', android[0], re.M)
-            code = re.findall(r'^version/code=(\d+)$', android[0], re.M)
-            if len(name) != 1 or len(code) != 1:
-                raise ValueError('missing or ambiguous Android version')
-            version = sys.argv[3] if len(sys.argv) == 4 else name[0]
-            presets.write_text(ios_preset(text, version, code[0]))
-            print(json.dumps(dict(version=version, build=code[0], android_version=name[0]), sort_keys=True))
+            name, code = android_version(text)
+            version = sys.argv[3] if len(sys.argv) == 4 else name
+            presets.write_text(ios_preset(text, version, code))
+            print(json.dumps(dict(version=version, build=code, android_version=name), sort_keys=True))
         # `check-ios-pack PCK`: read back the iOS release game pack; prints what was checked.
         elif len(sys.argv) == 3 and sys.argv[1] == 'check-ios-pack':
             print(json.dumps(check_ios_pack(sys.argv[2]), sort_keys=True))
         else:
-            raise ValueError('usage: dynamic_farm_export.py check-target URL | plugins VARIANT | exclude-presets FILE'
-                             ' | check-pack PCK | ios-preset FILE [VERSION] | check-ios-pack PCK')
+            raise ValueError('usage: dynamic_farm_export.py check-target URL | check-local-target URL | plugins VARIANT'
+                             ' | exclude-presets FILE | check-pack PCK | ios-preset FILE [VERSION] | check-ios-pack PCK')
     except ValueError as exc:
         raise SystemExit(str(exc))

@@ -16,6 +16,12 @@ signal session_replaced
 ## SEN-C-614: OK on the card: the account is gone from this phone and the scenes over the first page are taken off; the
 ## dynamic farm's map puts up its sign-in page.
 signal replaced_confirmed
+## SEN-C-749: the server answered 426 update_required: this build is older than the dynamic farm's minimum version. The
+## whole-screen Update card is up (once; `url` the latest download address).
+signal update_needed(url: String)
+## SEN-C-761: the Update card came down by itself: a dynamic farm request sent after it came up succeeded (the minimum was
+## lowered again). The rooms and the social connection come back.
+signal update_cleared
 
 const DEFAULT_BASE := "https://farm.sensenjoy.cn/v1"
 const MOBILE_BASE := "https://farm.sensenjoy.cn/preview/journey/v1"
@@ -55,6 +61,34 @@ var replaced_reason := ""
 ## The card while it is up, else null.
 var replaced_card: CanvasLayer
 var _replaced_done := false   # OK taken (once)
+## SEN-C-749 (the server's minimum version, server/src/parcels/version_gate.ts): a dynamic farm request answered 426
+## update_required (ApiClient.update_required) puts up one whole-screen card over everything, UPDATE_LINE with one primary
+## UPDATE_OK and no body (copy: PM's final words, SEN-C-45). Update opens the server's download url (the latest one it
+## sent); the card stays (P0's SYS-UPDATE does too) and Android Back does nothing while it is up. A new build is the way on,
+## or the minimum lowered again (SEN-C-761: the card then comes down by itself, see below).
+const UPDATE_LINE := "Update required"
+const UPDATE_OK := "Update"
+const UPDATE_CARD := "res://scenes/dynamic_farm/update_required_card.gd"
+## The download url the server sent with its 426 ("" while none came).
+var update_url := ""
+## The card while it is up, else null.
+var update_card: CanvasLayer
+## Opens a url (tests replace it); ExternalLink.open by default (the app's one door to the browser).
+var open_url := Callable()
+## SEN-C-761: while the card is up nothing online reconnects (the rooms, the social connection: update_blocked()), and
+## the card comes down by itself once a dynamic farm request sent after it came up succeeds — any of the game's own, or
+## Net's check: GET UPDATE_CHECK_ROUTE (public, no sign-in, a few bytes while the rules are the same) on coming back to
+## the front and every UPDATE_RECHECK_S while the card is up. A room whose handshake fails asks for the check too
+## (check_update; a WebSocketPeer cannot tell a 426 from a lost network), at most once every UPDATE_CHECK_GAP_MS.
+const UPDATE_CHECK_ROUTE := "/parcels/rules"
+const UPDATE_RECHECK_S := 30.0
+const UPDATE_CHECK_GAP_MS := 10000
+## Tests: () -> int, monotonic ms (Time.get_ticks_msec by default).
+var clock := Callable()
+var _update_from := 0      # client.sent_requests when the card came up: only a request sent after it takes it down
+var _checking := false
+var _checked_ms := -UPDATE_CHECK_GAP_MS
+var _recheck_left := 0.0
 ## Signing out, changing the password or deleting the account here: the server drops this phone's token (every token of
 ## the account for the last two) and closes its connections itself — not another device's sign-in (session_lost does
 ## nothing meanwhile).
@@ -63,6 +97,9 @@ var _own_change := 0
 func _ready() -> void:
 	client = ApiClient.new(base_url(), ApiClient.make_http_transport(self))
 	client.unauthenticated = _on_unauthenticated
+	client.update_required = _on_update_required
+	client.update_lifted = _on_update_lifted
+	set_process(false)   # SEN-C-761: only while the Update card is up
 	session = FarmSession.new(client)
 	# The P0 demo build (feature p0, SGODOT-232 D2) is a separate game on the P0 server: never sign in to Journey.
 	if not is_test_process() and not OS.has_feature("p0"):
@@ -97,6 +134,8 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	online_available = false
 	client = ApiClient.new(p_base, t)
 	client.unauthenticated = _on_unauthenticated
+	client.update_required = _on_update_required
+	client.update_lifted = _on_update_lifted
 	session = FarmSession.new(client)
 	account = AccountSession.new()
 	account_path = p_account_path
@@ -104,6 +143,7 @@ func use_transport(t: Callable, p_base := "https://example.test/v1", p_account_p
 	booted_once = false
 	restore_error = ""
 	_drop_replaced()
+	_drop_update()
 
 ## 登录 + 取回已有农场（404 是正常的：新玩家还没建场）。返回是否登录成功。
 func boot() -> bool:
@@ -294,11 +334,97 @@ func confirm_replaced() -> void:
 	if router != null and router.has_method(&"pop_to_root"): await router.pop_to_root()
 	replaced_confirmed.emit()
 
-## Android Back while the card is up: the same as its OK (AppRouter.handle_back asks first). False with no card.
+## Android Back while a card is up (AppRouter.handle_back asks first): the Update card takes it and does nothing; the
+## signed-in-elsewhere card's is the same as its OK. False with no card.
 func take_back() -> bool:
+	if is_instance_valid(update_card): return true
 	if not is_instance_valid(replaced_card): return false
 	replaced_card.confirm()
 	return true
+
+## SEN-C-749: a request answered 426 update_required with the server's download url: the Update card comes up (once), and
+## its button opens the latest url the server sent.
+func _on_update_required(url: String) -> void:
+	if url != "": update_url = url
+	if is_instance_valid(update_card) or not is_inside_tree(): return
+	print("UPDATE_REQUIRED ", JSON.stringify({"url": update_url}))
+	update_card = load(UPDATE_CARD).new()
+	update_card.update.connect(open_update)
+	add_child(update_card)
+	_update_from = client.sent_requests if client != null else 0
+	_recheck_left = UPDATE_RECHECK_S
+	set_process(true)
+	update_needed.emit(update_url)
+
+## SEN-C-761: the Update card is up: nothing online (re)connects meanwhile.
+func update_blocked() -> bool:
+	return is_instance_valid(update_card) and not update_card.is_queued_for_deletion()
+
+## SEN-C-761: a dynamic farm request succeeded; one sent after the card came up takes it down (an answer to one sent
+## before, arriving late, says nothing of the minimum now).
+func _on_update_lifted(number: int) -> void:
+	if not update_blocked() or number <= _update_from: return
+	print("UPDATE_CLEARED ", JSON.stringify({"url": update_url}))
+	update_card.queue_free()
+	update_card = null
+	set_process(false)
+	update_cleared.emit()
+
+## SEN-C-761: asks the server whether this build is still refused (UPDATE_CHECK_ROUTE): a 426 puts the card up, a success
+## takes it down (both through the client's callbacks). One at a time; not again within UPDATE_CHECK_GAP_MS unless `now`.
+func check_update(now := false) -> void:
+	if _checking or client == null: return
+	var at := _now_ms()
+	if not now and at - _checked_ms < UPDATE_CHECK_GAP_MS: return
+	_checked_ms = at
+	_checking = true
+	var have := str(load("res://modules/dynamic_farm/parcel_rules_source.gd").version())
+	await client.request("GET", "%s?have=%s" % [UPDATE_CHECK_ROUTE, have.uri_encode()])
+	_checking = false
+
+func _process(delta: float) -> void:
+	if not update_blocked():
+		set_process(false)
+		return
+	_recheck_left -= delta
+	if _recheck_left <= 0.0:
+		_recheck_left = UPDATE_RECHECK_S
+		check_update(true)
+
+func _notification(what: int) -> void:
+	# SEN-C-761: back in front with the card up: ask at once whether the minimum still holds. Deferred: the
+	# notification is still being propagated down the tree, so the transport could not add its HTTPRequest under Net
+	# now ("Parent node is busy setting up children") and the check would never go out (V-2741).
+	if what == NOTIFICATION_APPLICATION_RESUMED and update_blocked(): check_update.call_deferred(true)
+
+func _now_ms() -> int:
+	return int(clock.call()) if clock.is_valid() else Time.get_ticks_msec()
+
+## SEN-C-761: only an https address goes to the browser; anything else (http, a scheme of its own, junk) opens nothing.
+static func safe_update_url(url: String) -> bool:
+	var u := url.strip_edges()
+	return u.to_lower().begins_with("https://") and u.length() > 8 and not u.contains(" ")
+
+## Update on the card: the download url in the browser (or the store page it points to); the card stays. An address
+## that is not https opens nothing (SEN-C-761); the card stays all the same.
+func open_update() -> void:
+	if update_url == "": return
+	if not safe_update_url(update_url):
+		print("UPDATE_URL_REFUSED ", JSON.stringify({"url": update_url.left(200)}))
+		return
+	var u := update_url.strip_edges()
+	if open_url.is_valid(): open_url.call(u)
+	else: ExternalLink.open(u)
+
+## A test's fresh transport: no card, no url.
+func _drop_update() -> void:
+	update_url = ""
+	if is_instance_valid(update_card): update_card.queue_free()
+	update_card = null
+	_update_from = 0
+	_checking = false
+	_checked_ms = -UPDATE_CHECK_GAP_MS
+	set_process(false)
 
 ## A new sign-in (or a test's fresh transport): the previous one's card and state go.
 func _drop_replaced() -> void:

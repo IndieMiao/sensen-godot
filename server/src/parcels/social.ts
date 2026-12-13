@@ -37,6 +37,7 @@ import type pg from 'pg';
 import { WebSocket, WebSocketServer } from 'ws';
 import { tokenHash } from '../http/auth.js';
 import type { PlayerRow } from '../http/store.js';
+import { upgradeRefusal, type P0Gate } from '../p0/gate.js';
 import { publicPlayer } from '../p0/online/hub.js';
 import type { OutpostRooms } from '../p0/online/rooms.js';
 import type { ChatGuard, ReportLine } from './chat_safety.js';
@@ -346,6 +347,8 @@ export interface ParcelSocialDeps {
   /** 测试用：改 SOCIAL_DEFAULTS 里的时间。 */
   timing?: Partial<Pick<typeof SOCIAL_DEFAULTS, 'presence_ms' | 'idle_ms' | 'recheck_ms'>>;
   log?: (line: string) => void;
+  /** 最低版本门（SEN-C-749，version_gate.ts）：版本低于最低版本的握手回 426 update_required，不升级。不传就不查。 */
+  gate?: Pick<P0Gate, 'check'>;
 }
 
 /** 握手认出的人和连上时要发的（helloFor）；muted：见面消息里告诉的禁言，null 为查不出来、没告诉。 */
@@ -424,6 +427,9 @@ export class ParcelSocial implements SocialNotifier {
   // ———— 连接 ————
 
   upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    // 和接口一样的 426 和 JSON（SEN-C-749），在数连接数和认人之前
+    const refused = this.deps.gate?.check(req.headers);
+    if (refused) { socket.end(upgradeRefusal(refused)); return; }
     if (this.closed || this.conns.size + this.pending >= (this.deps.maxConnections ?? SOCIAL_DEFAULTS.max_connections)) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
       return;
