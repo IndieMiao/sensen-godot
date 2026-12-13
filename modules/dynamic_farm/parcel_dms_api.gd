@@ -4,7 +4,9 @@ extends RefCounted
 ## is named by the one-way handle. Over the signed-in ApiClient whose base ends in /v1.
 ##   history(handle, before = 0) → {messages: [{id, mine, text, at, nonce?}] oldest first, more, last_read}, {gone: true}
 ##                                 when they are not a friend (404), null when unread; `nonce`: one of the player's own
-##                                 sent with one (SEN-C-581: the chat knows a message it saw no answer for went)
+##                                 sent with one (SEN-C-581: the chat knows a message it saw no answer for went);
+##                                 {age_gate: true} when the server keeps no age answer for this account, or a no
+##                                 (403 AGE_GATE, SEN-C-785 / SEN-C-791)
 ##   read(handle, id)            → true when the server moved the read mark
 ##   report(handle, reason, messages = []) → "sent" | "already" | "limit" | "gone" (not a friend) | "failed"
 ##   block(handle)               → "blocked" | "gone" (not a friend) | "failed"
@@ -22,7 +24,11 @@ func history(handle: String, before := 0) -> Variant:
 	var path := BASE + "?with=" + handle.uri_encode()
 	if before > 0: path += "&before=%d" % before
 	var r := await _call("GET", path, null)
-	if not r.ok: return {"gone": true} if r.json.get("code") == "NOT_FOUND" else null
+	if not r.ok:
+		match r.json.get("code"):
+			"NOT_FOUND": return {"gone": true}
+			"AGE_GATE": return {"age_gate": true}
+		return null
 	if not (r.json.get("messages") is Array): return null
 	var out: Array = []
 	for m in r.json.messages:

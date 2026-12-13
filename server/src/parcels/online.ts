@@ -20,7 +20,8 @@
  * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
  * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。年龄（SEN-C-720、SEN-C-782，age.ts）：没有记录或没过的发言回 AGE_GATE；
  * 进开着频道的房间时也查（和禁言一起查，P0OnlineHub RoomChat.barred），这次进房不给他频道：joined 回 `chat: false`，同层的发言
- * 不推给他，他的 say 直接回 AGE_GATE；查不出来也不给（ONLINE_UNAVAILABLE）。连着时答成“没过”（ageAnswered）马上收回；
+ * 不推给他，他的 say 直接回 AGE_GATE；查不出来也不给（ONLINE_UNAVAILABLE）。连着时答成“没过”（ageAnswered）马上收回
+ * （SEN-C-791：按存下的答案收，不再读库）；
  * 答成“过”从下一次进房起给。开关 PARCEL_CHAT_AGE_GATE 关着时都不查。好友开关 PARCEL_FRIENDS 关着时（SEN-C-654），buildApp 把房间表的频道
  * 全当关传进来，这里按没有频道处理。
  */
@@ -35,6 +36,7 @@ import type { AppearanceCatalog } from '../p0/online/appearance.js';
 import { P0OnlineHub, type RoomChat } from '../p0/online/hub.js';
 import { OutpostRooms, type OutpostRole, type OutpostSpec } from '../p0/online/rooms.js';
 import { RULES_FILE } from './rules.js';
+import { AGE_GATE } from './age.js';
 import { RecentChat, roomChatKey, type ChatGuard } from './chat_safety.js';
 import type { ParcelFriends } from './friends.js';
 import type { ParcelSafety } from './safety.js';
@@ -204,7 +206,7 @@ export interface ParcelOnlineDeps {
   terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
   /** 年龄（SEN-C-720 ParcelAges.check）：没有记录或没过的不让在频道发言，回 AGE_GATE。在条款之前查。不传就不查。
    * SEN-C-782：进开着频道的房间时也查，没过的这次进房不给频道（收不到同层的发言）。 */
-  age?: { check(player: string): Promise<{ code: string } | null> };
+  age?: { check(player: string): Promise<{ code: string } | null>; readonly chatGate?: boolean };
   /** 最低版本门（SEN-C-749，version_gate.ts）：版本低于最低版本的握手回 426 update_required，不升级。不传就不查。 */
   gate?: Pick<P0Gate, 'check'>;
 }
@@ -214,8 +216,9 @@ export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlay
   renamed: (playerId: string, name: string | null) => void;
   /** SEN-C-509：买到装扮部件后（地块命令 buy 成功）：连着房间的这个人马上能穿给别人看，不用重连。 */
   bought: (playerId: string, parts: string[]) => void;
-  /** SEN-C-782：年龄答案存下以后（ParcelAges.answered）：现在查不过的（没过；开关关着时都过）马上收回频道。 */
-  ageAnswered: (playerId: string) => Promise<void> }
+  /** SEN-C-782：年龄答案存下以后（ParcelAges.answered）：存着的是“没过”就马上收回频道（开关关着时不收）。
+   * SEN-C-791：直接按存下的答案（stored）收回，不再读库，读库出错也照样收回。 */
+  ageAnswered: (playerId: string, stored: boolean) => Promise<void> }
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
@@ -297,9 +300,9 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
       hub.rename(playerId, name);
     },
     bought: (playerId, parts) => hub.own(playerId, parts),
-    ageAnswered: async playerId => {
-      if (!chat || !age || ![...hub.conns].some(c => c.player === playerId)) return;
-      const refused = await age.check(playerId);
-      if (refused) hub.chatBarred(playerId, refused.code);
+    ageAnswered: async (playerId, stored) => {
+      // SEN-C-791: the hook already has the answer kept; a second read (that could fail and leave the channel) is not needed
+      if (!chat || !age || stored || age.chatGate === false) return;
+      hub.chatBarred(playerId, AGE_GATE);
     } };
 }
