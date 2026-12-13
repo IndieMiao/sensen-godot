@@ -3,11 +3,14 @@ extends SceneTree
 ## stand-in save — the opening view, the pizzaiolo's greeting with Work, the door's Map strip — and the map's pizzeria pin
 ## beside Washington Square's, its place card, and the pin giving way when zoomed out, over a plain stand-in for the
 ## native map (the desktop has no Mapbox).
-##   godot --path <project> --resolution 360x800 --script res://tools/dev/dynamic_farm/pizzeria_shots.gd -- <new empty dir>
+##   godot --path <project> --resolution 360x800 --script res://tools/dev/dynamic_farm/pizzeria_shots.gd -- <new empty dir> [farm level]
+## SEN-C-753: the save's farm level is the second argument (2 when not given); the pizzeria's pin shows as the map judges
+## it, from the rules' `pizza.min_level` (1 since SEN-Q-1231: from the start), so `1` pictures the pizzeria at the start.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
 const CameraInput = preload("res://modules/dynamic_farm/map/geo_native_camera.gd")
 const TownEntry = preload("res://scenes/dynamic_farm/town_entry.gd")
+const MapScript = preload("res://scenes/dynamic_farm/dynamic_farm_map.gd")
 const PARCEL := "p-shots"
 var out := ""
 
@@ -26,10 +29,12 @@ func _wait(seconds: float) -> void:
 	while Time.get_ticks_msec() < until: await process_frame
 
 func _run() -> void:
-	out = OS.get_cmdline_user_args()[0]
+	var args := OS.get_cmdline_user_args()
+	out = args[0]
+	var level := int(args[1]) if args.size() > 1 else 2
 	var store := LocalStore.new(PARCEL, out.path_join("save"))
 	store._save(ParcelFarm.normalize({"v": 1, "house": null, "cleared": [], "tilled": [], "crops": {}, "bag": {},
-		"welcomed_at": 0, "level": 2}), 1)
+		"welcomed_at": 0, "level": level}), 1)
 	var room: Node3D = (load("res://scenes/dynamic_farm/parcel_pizzeria.tscn") as PackedScene).instantiate()
 	room.setup({"store": store, "parcel_id": PARCEL})
 	root.add_child(room)
@@ -57,7 +62,7 @@ func _run() -> void:
 	pizza.yields_to = town
 	for e: Control in [town, pizza]:
 		e.camera = cam
-		e.visible = true
+		e.visible = e == town or level >= MapScript.pizzeria_level()   # the map's own test (pizzeria_open) on this level
 		e.home_center = [-122.4194, 37.7749]
 		page.add_child(e)
 	await process_frame   # the stand-in camera has its size from the first frame
@@ -72,5 +77,5 @@ func _run() -> void:
 	cam.frame_center(TownEntry.LON, TownEntry.LAT, 14.0)
 	await _wait(0.6)
 	await _shot("06_map_zoomed_out_gives_way")
-	print("PIZZERIA_SHOTS done ", out)
+	print("PIZZERIA_SHOTS done ", out, " farm Lv", level, " pizzeria from Lv", MapScript.pizzeria_level(), " pin ", pizza.visible)
 	quit(0)

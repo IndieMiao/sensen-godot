@@ -92,12 +92,12 @@ func _run() -> void:
 	# C: vague orders: roundabout, the same parts.
 	var vague: Dictionary = all[6][1]
 	line = Talk.order_line(r, vague)
-	_check(line.contains("the red base") and line.contains("melty on top") and line.contains("just a touch of the stuff that makes you cry")
+	_check(line.contains("tomato sauce") and line.contains("melty on top") and line.contains("just a touch of the stuff that makes you cry")
 		and line.contains("a little garden green") and line.contains("four of us") and not line.contains("onion"),
-		"vague: the red base, melty, a touch of onions said around, herbs, four of us; the word onion not said")
+		"vague: the sauce by name (SEN-C-753: colour words never name a sauce), melty, a touch of onions said around, herbs, four of us; the word onion not said")
 	line = Talk.order_line(r, all[7][1])
-	_check(Talk.order_lines(r, all[7][1]) == ["Hi!", "Hmm, let's see… half and half, please.", "Half of it: the white base, melty on top.",
-		"With a taste of the tropics.", "The other half: the red base, nothing melty.", "With heaps of sweet little kernels.",
+	_check(Talk.order_lines(r, all[7][1]) == ["Hi!", "Hmm, let's see… half and half, please.", "Half of it: cream sauce, melty on top.",
+		"With a taste of the tropics.", "The other half: tomato sauce, nothing melty.", "With heaps of sweet little kernels.",
 		"Eight hungry friends, one slice each."], "vague half and half: both halves around, each its own lines, eight")
 	# D: What?: sauce, cheese, toppings and halves, slices; every sample.
 	for s: Array in all:
@@ -258,8 +258,58 @@ func _run() -> void:
 	_check(Talk.receipt(r, twisted, false, false) == [Talk.order_line(r, twisted)]
 		and Talk.receipt(r, twisted, true, true) == [Talk.order_line(r, twisted), Talk.repeat_line(r, twisted), Talk.twist_line(r, twisted)],
 		"the ticket: the words said, What?'s and the change of mind once said")
+	_recipes(r)
 	print("PIZZA_TALK checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## SEN-C-753 (C-748 final §13, SEN-C-745 §4): named orders by the recipe's name, a recipe not found out yet by its clues
+## (the sauce by name, each ingredient by its step and one trait; from the third time some by name), a variant, What? on
+## a clue adding one word, how many were right after a wrong guess, the ticket listing a named order's ingredients.
+func _recipes(r: Dictionary) -> void:
+	var base := {"id": 71, "look_seed": 3, "personality": "regular", "critic": false, "vague": false, "asked": false, "split": false,
+		"halves": {"L": half("tomato", true, {"mushroom": "normal", "onion": "normal", "pepper": "normal"}),
+			"R": half("tomato", true, {"mushroom": "normal", "onion": "normal", "pepper": "normal"})}, "slices": 6}
+	var named := base.duplicate(true)
+	named.merge({"kind": "named", "recipe": "rustic", "name": "Rustic"})
+	var said := Talk.order_lines(r, named)
+	_check(said.size() == 3 and said[1].contains("Rustic") and said[2].contains("ix") and not " ".join(said).contains("mushroom"),
+		"a named order: the recipe's name and the slices, not its ingredients")
+	_check(Talk.receipt(r, named, false, false)[1] == "Sauce · Mozzarella · Mushroom · Onion · Pepper",
+		"a named order's ticket lists what is in it by name")
+	var guess := base.duplicate(true)
+	guess.merge({"kind": "guess", "recipe": "rustic", "more": ["pepper", "green"]})
+	var clues := Talk.order_lines(r, guess)
+	var all_said := " ".join(clues)
+	_check(clues[1] == "Have you heard of the Rustic?" and clues.has("Tomato base.") and all_said.contains("something from the forest")
+		and all_said.contains("something sharp") and all_said.contains("something crunchy") and not all_said.contains("mushroom")
+		and not all_said.contains("onion") and not all_said.contains("pepper"),
+		"a guess: heard of it, the sauce by name, each ingredient by one trait, none by name")
+	var retry := guess.duplicate(true)
+	retry.merge({"retry": true, "told": ["mushroom"]})
+	var again := " ".join(Talk.order_lines(r, retry))
+	_check(again.contains("I'll try that Rustic again!") and again.contains("mushrooms") and not again.contains("from the forest"),
+		"tried again; from the third time asked an ingredient said by name")
+	_check(Talk.clue_more_lines(r, guess).back() == "The crunchy one is green.", "What? on a guess: one more word for the vaguest clue")
+	_check(Talk.receipt(r, guess, true, false).back() == "The crunchy one is green.", "the ticket keeps the clue What? added")
+	var variant := base.duplicate(true)
+	variant.merge({"kind": "variant", "recipe": "rustic", "swap": {"from": "mushroom", "from_word": "earthy", "word": "sweet"}})
+	_check(" ".join(Talk.order_lines(r, variant)).contains("A Rustic, but swap the earthy one for something sweet."),
+		"a variant: the recipe, the ingredient swapped by a trait, what for by a trait")
+	_check(Talk.verdict_lines({"tier": "great", "parts": {}, "mistake": "toppings", "guess": {"right": 2, "of": 3, "extra": false}}, guess)[0]
+		== "Close! Two of the three are right.", "a wrong guess: how many were right first")
+	_check(Talk.verdict_lines({"tier": "great", "parts": {}, "mistake": "toppings", "guess": {"right": 3, "of": 3, "extra": true}}, guess)[0]
+		== "All three are there, but something extra.", "all there but one extra")
+	_check(Talk.verdict_lines({"tier": "perfect", "parts": {}, "learned": "rustic", "guess": {"right": 3, "of": 3, "extra": false}}, guess)[0]
+		== "That's the one!", "found out: that's the one")
+	# Every recipe's lines fit one bubble, at every time asked.
+	var longest := ""
+	for id: String in r.recipes:
+		for told in [[], Array(r.recipes[id].items).slice(0, 1), r.recipes[id].items]:
+			var o := base.duplicate(true)
+			o.merge({"kind": "guess", "recipe": id, "told": told, "retry": told.size() == 1})
+			for l: String in Talk.order_lines(r, o) + Talk.clue_more_lines(r, o) + Talk.order_lines(r, {"kind": "named", "recipe": id, "id": 1, "slices": 8}):
+				if l.length() > longest.length(): longest = l
+	_check(longest.length() <= Talk.MAX_CHARS, "every recipe's lines at most %d characters (the longest: %s)" % [Talk.MAX_CHARS, longest])
 
 ## Every line said for a broad spread of orders (SEN-C-637): every base, up to three of the longest-worded toppings in
 ## every amount with every seasoning, whole and (a fixed sample of) half and half, plain and vague, every personality,

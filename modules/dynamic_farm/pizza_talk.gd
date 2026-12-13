@@ -45,14 +45,18 @@ const TOPPING_WORDS := {"pepperoni": "pepperoni", "mushroom": "mushrooms", "corn
 const COUNTED := ["mushroom", "pepper", "onion", "olive", "tomato_slice"]
 ## The same toppings said in a roundabout way (a vague order).
 const TOPPING_RIDDLES := {"pepperoni": "those little salami coins", "mushroom": "something from the forest floor",
-	"corn": "sweet little kernels", "pepper": "crunchy pepper strips", "onion": "the stuff that makes you cry",
+	"corn": "sweet little kernels", "pepper": "crunchy pepper rings", "onion": "the stuff that makes you cry",
 	"pineapple": "a taste of the tropics", "olive": "salty little rings", "tomato_slice": "fresh tomato rounds"}
 ## Seasonings, as many pinches as the order wants (the rules' season_amount: a few); an order from before takes one or more.
 const SEASON_WORDS := {"chili": ["a little chili", "some chili"], "herbs": ["a few herbs", "some herbs"]}
 const SEASON_RIDDLES := {"chili": "a little heat", "herbs": "a little garden green"}
 ## Sauces by the trays' names (Sauce is the tomato one, Cream sauce).
 const SAUCE_WORDS := {"tomato": "tomato sauce", "cream": "cream sauce"}
-const SAUCE_RIDDLES := {"tomato": "the red base", "cream": "the white base"}
+## SEN-C-753 (C-748 final §13 table: colour words never name a sauce, a sauce is said by its name): a vague order says
+## its sauce plainly.
+const SAUCE_RIDDLES := {"tomato": "tomato sauce", "cream": "cream sauce"}
+## SEN-C-753: a recipe's sauce as said in a clue ("Tomato base").
+const SAUCE_BASES := {"tomato": "Tomato base", "cream": "Cream base"}
 const NUMBERS := {2: "two", 3: "three", 4: "four", 6: "six", 8: "eight"}
 ## One bubble holds one line (SEN-C-637, the owner's SEN-C-636: long speech split into turns); none longer than this many
 ## characters, so at the narrowest card (a 360 wide screen) it is never more than two lines of the body bold text (the
@@ -113,7 +117,27 @@ const LINES := {
 	"major_all": "It's just not right.",
 	# an obvious mistake the server named (SEN-Q-810): burnt, or a topping left off / a wrong one (the toppings' own line)
 	"mistake": {"burnt": "It's burnt."},
+	# SEN-C-753 (C-748 final §13, SEN-C-745 §4; the author's draft for PM's C-45 final): orders by a recipe's name, the
+	# clues of one not found out yet, a known one with one ingredient swapped, What? on a clue, how many were right.
+	"named": ["One {name}, please.", "Could I get a {name}?", "A {name}, please."],
+	"named_split": "Half {a}, half {b}, please.",
+	"heard": "Have you heard of the {name}?",
+	"again_try": "I'll try that {name} again!",
+	"clue_base": "{base}.",
+	"clue_tops": "On top, {list}.",
+	"clue_season": "Sprinkle {list}.",
+	"something": "something %s",
+	"variant": "A {name}, but swap the {from} one",
+	"variant_to": "for something {word}.",
+	"more": "The {word} one is {more}.",
+	"no_more": "That's all I know about it.",
+	"close": "Close! {right} of the {of} are right.",
+	"close_none": "Hmm, none of those are right.",
+	"extra": "All {of} are there, but something extra.",
+	"extra_one": "It's there, but something extra.",
+	"found": "That's the one!",
 }
+const COUNT_WORDS := {0: "None", 1: "One", 2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six"}
 ## The parts in the order a customer looks at them (the lowest first; a tie goes to the earlier).
 const PARTS := ["toppings", "sauce", "cheese", "bake", "slices", "box"]
 ## A part the server marked at least this is a little off; below it, wrong.
@@ -245,6 +269,10 @@ static func _lead(order: Dictionary) -> String:
 ## What the customer says at the counter, one bubble a line (SEN-C-637): a few words of their own, then the order in
 ## short spoken lines (the base, what goes on top or each half, the slices); a vague order in a roundabout way.
 static func order_lines(r: Dictionary, order: Dictionary) -> Array:
+	match Shop.kind_of(order):
+		"named": return _named_lines(r, order)
+		"guess": return _guess_lines(r, order)
+		"variant": return _variant_lines(r, order)
 	if order.get("vague") == true: return _riddle_lines(r, order)
 	var out: Array = [opener(order)]
 	var l := _half(order, "L")
@@ -269,6 +297,92 @@ static func order_lines(r: Dictionary, order: Dictionary) -> Array:
 	out.append(_bakes(order))
 	out.append(_slices(r, order))
 	return _lines(out)
+
+# ---------------------------------------------------------------- SEN-C-753: by a recipe
+static func _recipe(r: Dictionary, id: String) -> Dictionary:
+	var rec = r.get("recipes", {}).get(id)
+	return rec if rec is Dictionary else {}
+
+## A named order: the recipe's name (two halves: each its own), then the slices.
+static func _named_lines(r: Dictionary, order: Dictionary) -> Array:
+	var out: Array = [opener(order)]
+	var ids = order.get("recipes")
+	if ids is Array and ids.size() == 2:
+		out.append(LINES.named_split.format({"a": Shop.recipe_name(r, str(ids[0])), "b": Shop.recipe_name(r, str(ids[1]))}))
+	else:
+		out.append(str(_pick(LINES.named, order, 3)).format({"name": Shop.recipe_name(r, str(order.get("recipe", "")))}))
+	out.append(_slices(r, order))
+	return _lines(out)
+
+## A recipe not found out yet (SEN-C-745 §4): heard of it? (tried again after a wrong one: they'll try it again), its
+## sauce by name, then each ingredient by the step it goes on and one trait (on top something crunchy …; sprinkle something
+## hot); from the third time asked some are said by name (`told`). The slices last.
+static func _guess_lines(r: Dictionary, order: Dictionary) -> Array:
+	var id := str(order.get("recipe", ""))
+	var name := Shop.recipe_name(r, id)
+	var out: Array = [opener(order)]
+	out.append((LINES.again_try if order.get("retry") == true else LINES.heard).format({"name": name}))
+	out.append_array(clue_lines(r, order))
+	out.append(_slices(r, order))
+	return _lines(out)
+
+## The clues for a guess order's recipe, as said (the ticket keeps them too).
+static func clue_lines(r: Dictionary, order: Dictionary) -> Array:
+	var rec := _recipe(r, str(order.get("recipe", "")))
+	if rec.is_empty(): return []
+	var told: Array = order.get("told", []) if order.get("told") is Array else []
+	var tops: Array = []
+	var season: Array = []
+	var items: Array = rec.get("items", [])
+	var clues: Array = rec.get("clues", [])
+	for i in items.size():
+		var item := str(items[i])
+		var said: String = topping_words(item, "normal") if told.has(item) and not SEASON_WORDS.has(item) \
+			else str(SEASON_WORDS[item][1]) if told.has(item) else LINES.something % str(clues[i] if i < clues.size() else "")
+		if SEASON_WORDS.has(item) or r.get("seasonings", []).has(item): season.append(said)
+		else: tops.append(said)
+	var out: Array = [LINES.clue_base.format({"base": SAUCE_BASES.get(str(rec.get("sauce", "tomato")), "Tomato base")})]
+	if not tops.is_empty(): out.append_array(_list(tops, LINES.clue_tops))
+	if not season.is_empty(): out.append_array(_list(season, LINES.clue_season))
+	return out
+
+## A known recipe with one ingredient swapped (SEN-C-745 call 12): "A Rustic, but swap the crunchy one for something sweet."
+static func _variant_lines(r: Dictionary, order: Dictionary) -> Array:
+	var swap = order.get("swap")
+	var out: Array = [opener(order)]
+	if swap is Dictionary:
+		out.append(LINES.variant.format({"name": Shop.recipe_name(r, str(order.get("recipe", ""))), "from": str(swap.get("from_word", ""))}))
+		out.append(LINES.variant_to.format({"word": str(swap.get("word", ""))}))
+	out.append(_slices(r, order))
+	return _lines(out)
+
+## What? on a guess order (SEN-C-745 call 9): one more word about the vaguest clue (the server's `more`); a variant or a
+## named order is said again as it was.
+static func clue_more_lines(r: Dictionary, order: Dictionary) -> Array:
+	match Shop.kind_of(order):
+		"guess":
+			var more = order.get("more")
+			var rec := _recipe(r, str(order.get("recipe", "")))
+			if not more is Array or more.size() != 2 or rec.is_empty(): return [LINES.no_more] + clue_lines(r, order)
+			var at: int = Array(rec.get("items", [])).find(str(more[0]))
+			var word := str(Array(rec.get("clues", []))[at]) if at >= 0 else ""
+			return clue_lines(r, order) + [LINES.more.format({"word": word, "more": str(more[1])})]
+		"variant": return _variant_lines(r, order).slice(1)
+		"named": return _named_lines(r, order).slice(1)
+	return repeat_lines(r, order)
+
+## After a guess or variant order (the server's `last.guess`): how many of the ingredients were right (only by kind, not
+## by count), or that all were there but something extra; [] when it was right or not such an order.
+static func guess_lines(last: Dictionary) -> Array:
+	var g = last.get("guess")
+	if not g is Dictionary or last.get("learned") != null and str(last.get("learned", "")) != "": return []
+	var right := int(g.get("right", 0))
+	var of := int(g.get("of", 0))
+	if right >= of and g.get("extra") == true:
+		return [LINES.extra_one if of == 1 else LINES.extra.format({"of": str(COUNT_WORDS.get(of, of)).to_lower()})]
+	if right >= of: return []
+	if right == 0: return [LINES.close_none]
+	return [LINES.close.format({"right": COUNT_WORDS.get(right, str(right)), "of": str(COUNT_WORDS.get(of, of)).to_lower()})]
 
 ## The whole order as one text (the ticket keeps it so).
 static func order_line(r: Dictionary, order: Dictionary) -> String:
@@ -420,6 +534,11 @@ static func worst_part(parts: Dictionary) -> String:
 ## (an obvious mistake the server named, else the part it marked lowest: a little off at half marks or more, wrong
 ## below; a great pizza with a part wrong is "Good, but…", SEN-Q-790).
 static func verdict_lines(last: Dictionary, order: Dictionary) -> Array:
+	# SEN-C-753: a guess found out says so first; a wrong guess or variant says how many were right first (SEN-C-745 §4).
+	var first_lines: Array = [LINES.found] if str(last.get("learned", "")) != "" else guess_lines(last)
+	return first_lines + _verdict(last, order)
+
+static func _verdict(last: Dictionary, order: Dictionary) -> Array:
 	var tier := str(last.get("tier", "okay"))
 	var parts: Dictionary = last.get("parts", {}) if last.get("parts") is Dictionary else {}
 	var worst := worst_part(parts)
@@ -441,11 +560,32 @@ static func mistake_line(mistake: String) -> String:
 	if mistake == "toppings": return LINES.major.toppings
 	return str(LINES.mistake.get(mistake, ""))
 
+## A named order's ingredients by their trays' names (two halves: each recipe's): "Sauce · Mozzarella · Pepperoni".
+static func recipe_items(r: Dictionary, order: Dictionary) -> String:
+	var ids: Array = order.get("recipes") if order.get("recipes") is Array else [order.get("recipe", "")]
+	var parts: Array = []
+	for id in ids:
+		var rec := _recipe(r, str(id))
+		if rec.is_empty(): continue
+		var names: Array = [Shop.item_name(str(rec.get("sauce", "tomato"))), Shop.item_name("cheese")]
+		for item in rec.get("items", []): names.append(Shop.item_name(str(item)))
+		parts.append(" · ".join(names))
+	return " / ".join(parts)
+
 # ---------------------------------------------------------------- the ticket
 ## The ticket's words (the order card's only words, GEN-002 / GEN-008): what the customer said, the plain repeat when
 ## asked, the change of mind once said.
 static func receipt(r: Dictionary, order: Dictionary, asked: bool, twist_said: bool) -> Array:
 	var out: Array = [order_line(r, order)]
+	# SEN-C-753 (SEN-C-745 call 20): a named order's ticket lists what is in it by name (no placement); a guess keeps its
+	# clues (and the word What? added), never the answer.
+	match Shop.kind_of(order):
+		"named":
+			out.append(recipe_items(r, order))
+			return out
+		"guess", "variant":
+			if asked: out.append(_sentences(clue_more_lines(r, order).slice(-1)))
+			return out
 	if asked: out.append(repeat_line(r, order))
 	if twist_said and not twist(order).is_empty(): out.append(twist_line(r, order))
 	return out

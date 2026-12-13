@@ -315,7 +315,7 @@ in the bag) picks the next cast's bait. Jasmine sells the fish; after the first 
 The map's third place pin (`town_entry.gd` `pizzeria()`: SEN-C-436's glyph, short name `Pizzeria`, card `North Beach
 Pizzeria`, Distance, Go; copy as PM finalised it on C-438#15) on Columbus Ave (37.7993, -122.4079, C-431#19), the
 dynamic farm's sixth outpost (LOCK-19 增补, the owner's SEN-Q-698). It shows once the home's save, as the map last read
-it, is at the rules' `pizza.min_level` (2, SEN-C-437; the default when the rules lack it), and gives way to Washington
+it, is at the rules' `pizza.min_level` (1 since LOCK-19's review, SEN-Q-1231: from the start; SEN-C-437 had 2; 1 is also the default when the rules lack it), and gives way to Washington
 Square's pin wherever the two would overlap on screen (`yields_to`; a pin that gave way takes no tap). Go travels there as
 to the other two (C-188) and opens `parcel_pizzeria.tscn`: the Washington Square room's way of running (it extends
 `parcel_outpost.gd`: touchpad, name tags, the door's i-door + `Map`, top bar, Back walking out) on SEN-C-436's room
@@ -341,7 +341,7 @@ shift's summary (each customer, the coins, the tips), then Open shop again. The 
 (SEN-C-480, docs/plans/C-480.md: `pizza_talk.gd` builds every line from the server's order; a speech card in the NPC
 card's look, `pizza_cards.gd` TalkCard): Okay! takes it (the words fly into the ticket, which reads them back on a tap,
 Receipt), What? has it said again plainly (sauce, cheese, toppings, halves; a vague order's `pizza_ask`), Let customer
-go. 02 the bench: every tray the player's band has (Shop.bench), nothing marked, dimmed or counted (GEN-007/008/009);
+go. 02 the bench: every tray the player's pizza level has opened (Shop.bench; SEN-C-753), nothing marked, dimmed or counted (GEN-007/008/009);
 sauce and cheese brushed on (the art's whole-pizza layers shown through the paint's mask, `pizza_dough.gd`), toppings
 tapped or dragged on, dragged off to remove, the halves' divider for a half and half order, undo and hold-to-clear; a
 customer who changes their mind (`twist`) says so once the sauce is on, or at Bake. 03 the oven: one bake is the rules' `bake_ms` (the server judges the count: one is right since
