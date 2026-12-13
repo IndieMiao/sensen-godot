@@ -54,6 +54,11 @@ extends Control
 ## later by M-04, its hero, tag and cells or cards by M-06; ✕, Back and a scrim tap go back to the greeting (M-05). A
 ## toast sits over the counter's picked card, else 8 under the panel's foot, off its keys and cells. Commands, words and
 ## the save unchanged; Upgrade Farm and the Request Board stay drawers.
+## SEN-C-776 (final plan §9–10, R23–R31; LOCK-16 reconsidered, owner SEN-Q-1231): no first-sale coop blueprint and no
+## priced blueprints any more. Scott gives each blueprint the farm does not keep yet free from its level (`claim_blueprint`;
+## the cottage, well and coop come from the start): one key each, `Take Barn Blueprint`, the first one that can be taken
+## primary, one below its level grey `Farm Lv3 needed`. After Upgrade Farm a secondary `Expand Land` key opens the land
+## sheet (land_sheet.gd), whose Expand sends `expand_land`; a step bought says `Land +30`. Copy for PM to finalise (C-45).
 ## The parcel save (store: read / send, parcel_farm_remote_store.gd or the local stand-in) is authoritative; this
 ## node draws what it answers. Coins are the parcel's own, separate from the main farm's.
 signal closed
@@ -70,6 +75,7 @@ const AnimalsSheet = preload("res://scenes/dynamic_farm/animals_sheet.gd")
 const Thumbs = preload("res://scenes/dynamic_farm/blueprint_thumbs.gd")
 const Portraits = preload("res://modules/p0/p0_keeper_portraits.gd")
 const ShopPanel = preload("res://scenes/dynamic_farm/shop_panel.gd")
+const LandSheet = preload("res://scenes/dynamic_farm/land_sheet.gd")
 const MARKET := "market"
 const CARPENTER := "carpenter"
 ## C-191: the Request Board, a facility rather than a keeper.
@@ -87,10 +93,12 @@ const LINES := {
 	"intro": "Hi, I'm Jasmine! Bring me crops and wild finds, and I'll pay you in coins.",
 	"hello": "Got something to sell?",
 	"thanks": "Thanks! +%d coins",
-	"scott_wait": "Sell something to Jasmine first.",
-	"scott_give": "Here's a coop blueprint for your first sale.",
-	"scott_done": "Hope the coop plans come in handy.",
+	# SEN-C-776: Scott's lines now that blueprints come with farm levels (drafts for PM, C-45).
+	"scott_give": "Your farm has grown. New plans are ready.",
+	"scott_done": "What are we building today?",
 	"scott_none": "Come back later.",
+	"take_key": "Take %s",
+	"land_added": "Land +%d",
 	"unreachable": "Could not reach your farm.",
 	# C-152, as PM finalised them on SEN-C-152#29 (C-45): the greeting's key and the toast after an upgrade.
 	"upgrade_key": "Upgrade Farm",
@@ -115,6 +123,8 @@ var counter: Counter
 var upgrade_sheet: Upgrade
 var kitchen_sheet: KitchenUpgrades
 var animals_sheet: AnimalsSheet
+## SEN-C-776: Scott's land sheet while it is open.
+var land_sheet: LandSheet
 ## SEN-C-601: the animals' pictures, drawn once each while the town is up.
 var _thumbs: Node
 var board: Board
@@ -213,6 +223,7 @@ func _adopt(result: Dictionary) -> bool:
 	if upgrade_sheet != null and is_instance_valid(upgrade_sheet): upgrade_sheet.refresh(farm)
 	if kitchen_sheet != null and is_instance_valid(kitchen_sheet): kitchen_sheet.refresh(farm)
 	if animals_sheet != null and is_instance_valid(animals_sheet): animals_sheet.refresh(farm)
+	if land_sheet != null and is_instance_valid(land_sheet): land_sheet.refresh(farm)
 	if board != null and is_instance_valid(board): board.refresh(farm)
 	return true
 
@@ -434,38 +445,21 @@ func claim_coffee() -> Dictionary:
 	return result
 
 func _greet_carpenter() -> void:
-	var rule: Dictionary = ParcelFarm.rules().get("economy", {}).get("blueprints", {}).get(BLUEPRINT, {})
-	if rule.is_empty(): card.line = LINES.scott_none
-	elif farm.blueprints_claimed.has(BLUEPRINT):
-		card.line = LINES.scott_done
-	elif int(farm.sales) < int(rule.min_sales):
-		card.line = LINES.scott_wait
-	else:
-		card.line = LINES.scott_give
-		var take := UiCommandButton.new("Take Blueprint")
-		take.name = "Take"
-		take.sends = true
-		# SEN-C-754 (R6: Ranching opens at farm Lv2): below the coop's level the key is grey `Farm Lv2 needed` (LOCK-10).
-		var need := int(rule.get("min_level", 1))
-		if ParcelFarm.farm_level(farm) < need:
-			take.reason = "Farm Lv%d needed" % need
-			take.unavailable_pressed.connect(func(reason: String): refused(take, reason))
-		take.activated.connect(claim_blueprint)
-		card.content.add_child(take)
-		keys.take = take
-	# C-181: the blueprints he sells for coins (the barn's), each until bought: the primary key when it can be bought and
-	# nothing comes before it, else secondary (a short one reads its gap and leaves Upgrade Farm the primary key).
-	for id: String in priced_blueprints():
-		var gap := buy_gap(id)
+	# SEN-C-776 (R23, R24): a key per blueprint not kept yet, free from its level; the first that can be taken leads.
+	var offers := claimable_blueprints()
+	if ParcelFarm.rules().get("economy", {}).get("blueprints", {}).is_empty(): card.line = LINES.scott_none
+	else: card.line = LINES.scott_give if offers.any(func(id: String): return claim_gap(id).is_empty()) else LINES.scott_done
+	for id: String in offers:
+		var gap := claim_gap(id)
 		var lead := keys.is_empty() and gap.is_empty()
-		var buy_key := UiCommandButton.new(buy_label(id), UiCommandButton.Kind.PRIMARY if lead else UiCommandButton.Kind.SECONDARY)
-		buy_key.name = "Buy_" + id
-		buy_key.sends = true
-		buy_key.reason = gap
-		buy_key.activated.connect(claim_blueprint.bind(id))
-		buy_key.unavailable_pressed.connect(func(reason: String): refused(buy_key, reason))
-		card.content.add_child(buy_key)
-		keys["buy_" + id] = buy_key
+		var take := UiCommandButton.new(claim_label(id), UiCommandButton.Kind.PRIMARY if lead else UiCommandButton.Kind.SECONDARY)
+		take.name = "Take_" + id
+		take.sends = true
+		take.reason = gap
+		take.activated.connect(claim_blueprint.bind(id))
+		take.unavailable_pressed.connect(func(reason: String): refused(take, reason))
+		card.content.add_child(take)
+		keys["take_" + id] = take
 	# C-152: the farm's upgrade, at Scott's whatever his blueprint line says (none in rules without farm levels).
 	if not ParcelFarm.rules().get("farm_levels", []).is_empty():
 		var primary := keys.values().any(func(k: UiCommandButton): return k.kind == UiCommandButton.Kind.PRIMARY)
@@ -474,6 +468,13 @@ func _greet_carpenter() -> void:
 		up.activated.connect(open_upgrade)
 		card.content.add_child(up)
 		keys.upgrade = up
+	# SEN-C-776 (R29, LOCK-16 reconsidered): the land, one secondary key after the upgrade (none in rules without land).
+	if not ParcelFarm.rules().get("land", {}).is_empty():
+		var land_key := UiCommandButton.new(LandSheet.COPY.key, UiCommandButton.Kind.SECONDARY)
+		land_key.name = "ExpandLand"
+		land_key.activated.connect(open_land)
+		card.content.add_child(land_key)
+		keys.land = land_key
 	# SEN-C-225: the kitchen upgrades, one secondary key (none in rules without them).
 	if not ParcelFarm.rules().get("kitchen", {}).get("upgrades", {}).is_empty():
 		var kitchen_key := UiCommandButton.new(KitchenCopy.KITCHEN_KEY, UiCommandButton.Kind.SECONDARY)
@@ -764,36 +765,27 @@ func buy(item: String, count: int) -> Dictionary:
 		toast.show_toast("Received %s ×%d" % [ParcelItems.name_of(item), count], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(item))
 	return result
 
-## C-181: the economy's blueprints with a price in coins this farm has not bought yet, in the rules' order.
-func priced_blueprints() -> Array:
+## SEN-C-776: the blueprints this farm does not keep yet (not from the start, not claimed), in the rules' order.
+func claimable_blueprints() -> Array:
+	var rules := ParcelFarm.rules()
 	var out := []
-	var all: Dictionary = ParcelFarm.rules().get("economy", {}).get("blueprints", {})
-	for id: String in all:
-		if int(all[id].get("coins", 0)) > 0 and not farm.get("blueprints_claimed", {}).has(id): out.append(id)
+	for id: String in rules.get("economy", {}).get("blueprints", {}):
+		if not ParcelFarm.blueprint_owned(rules, farm, id): out.append(id)
 	return out
 
-## Why a priced blueprint cannot be bought now, the key's second line and its tap's toast; "" when it can. The delivered
-## requests come first (C-182, SEN-Q-282: the sheep pen's after 15), in LOCK-10's `Need N more <thing>` form: `Need 11
-## more requests`, as the server names them first; then the farm level (C-192, SEN-Q-282: the barn's from level 2, the
-## pen's 3), in P0's `Home Lv2 needed` form: `Farm Lv2 needed`; then the coins, P0's `Need N more coins` (LOCK-10).
-## C-264 (V-861): short of both requests and level, the key names both (`Need 14 more requests · Farm Lv3`), so the level
-## the pen also waits for is not first heard of after the 15th request. PM finalises the copy per C-45.
-func buy_gap(id: String) -> String:
-	var rule: Dictionary = ParcelFarm.rules().economy.blueprints[id]
-	var requests := int(rule.get("min_requests", 0)) - int(farm.get("requests_done", 0))
-	var level := int(rule.get("min_level", 1))
-	var low := ParcelFarm.farm_level(farm) < level
-	if requests > 0:
-		var gap := "Need %d more %s" % [requests, "request" if requests == 1 else "requests"]
-		return gap + (" · Farm Lv%d" % level if low else "")
-	if low: return "Farm Lv%d needed" % level
-	var short := int(rule.coins) - int(farm.get("coins", 0))
-	return "Need %d more coins" % short if short > 0 else ""
+## Why a blueprint cannot be taken now, the key's second line and its tap's toast: below its level P0's `Farm Lv3
+## needed` form; "" when it can be taken. PM finalises the copy per C-45.
+func claim_gap(id: String) -> String:
+	var level := ParcelFarm.blueprint_level(ParcelFarm.rules(), id)
+	return "Farm Lv%d needed" % level if ParcelFarm.farm_level(farm) < level else ""
 
-## A priced blueprint's key: `Buy Barn Blueprint · 600 coins`.
-static func buy_label(id: String) -> String:
-	var rule: Dictionary = ParcelFarm.rules().economy.blueprints[id]
-	return "Buy %s · %d coins" % [ParcelItems.name_of(str(rule.item)), int(rule.coins)]
+## A blueprint's key: `Take Barn Blueprint`.
+static func claim_label(id: String) -> String:
+	return LINES.take_key % blueprint_name(id)
+
+## The blueprint's name as the bag names it (`Barn Blueprint`).
+static func blueprint_name(id: String) -> String:
+	return ParcelItems.name_of(str(ParcelFarm.rules().get("buildings", {}).get(id, {}).get("blueprint", id)))
 
 ## C-197: Jasmine's seed aid, asked once as her greeting opens when the save qualifies. Given: her line says so and a toast
 ## names what came in. Refused (another device took it, or the save changed): nothing is said; the greeting stays.
@@ -812,14 +804,37 @@ func claim_seed_aid() -> Dictionary:
 	if card != null and is_instance_valid(card): _greet()
 	return result
 
-## Takes Scott's free blueprint (the coop's), or buys a priced one (C-181, the barn's: the server takes the coins).
+## Takes Scott's free blueprint for `id` (SEN-C-776: kept for good, on the bag's Blueprints page).
 func claim_blueprint(id := BLUEPRINT) -> Dictionary:
 	if busy: return {}
-	var rule: Dictionary = ParcelFarm.rules().economy.blueprints[id]
+	var item := str(ParcelFarm.rules().get("buildings", {}).get(id, {}).get("blueprint", id))
 	var result := await _send({"type": "claim_blueprint", "blueprint": id})
 	if result.get("ok", false):
-		toast.show_toast("Received %s ×%d" % [ParcelItems.name_of(str(rule.item)), int(rule.amount)], ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(str(rule.item)))
+		toast.show_toast("Received %s ×1" % ParcelItems.name_of(item), ToastLayer.Severity.SUCCESS, "", 0.0, ParcelItems.icon_of(item))
 	_greet()
+	return result
+
+## SEN-C-776: Scott's land sheet over the greeting, as his upgrade sheet opens (a drawer).
+func open_land() -> void:
+	if farm.is_empty(): return
+	land_sheet = LandSheet.new(farm)
+	land_sheet.close_requested.connect(func(): stack.close_drawer())
+	land_sheet.expand_requested.connect(expand_land)
+	var sheet := land_sheet
+	sheet.button.unavailable_pressed.connect(func(reason: String):
+		if reason != sheet.button.text: toast.show_toast(reason, ToastLayer.Severity.INFO))
+	_hand_over(land_sheet)
+	_switching = true
+	stack.open_drawer(land_sheet, {"animate_out": true})
+	_switching = false
+	_place_toast()
+
+## SEN-C-776: `expand_land` (the server prices it); bought, `Land +30` and the sheet follows the save.
+func expand_land() -> Dictionary:
+	if busy: return {}
+	var cells := int(ParcelFarm.next_land(ParcelFarm.rules(), farm).get("cells", 0))
+	var result := await _send({"type": "expand_land"})
+	if result.get("ok", false): toast.show_toast(LINES.land_added % cells, ToastLayer.Severity.SUCCESS)
 	return result
 
 func _send(command: Dictionary) -> Dictionary:
@@ -859,6 +874,7 @@ func _on_layer_closed(layer: int, _content: Control) -> void:
 		upgrade_sheet = null
 		kitchen_sheet = null
 		animals_sheet = null
+		land_sheet = null
 		board = null
 		if who == BOARD: close()
 		elif is_inside_tree(): _greet_again.call_deferred()

@@ -136,7 +136,11 @@ const WORK_SOUNDS := {"till": Sfx.DIG, "flatten": Sfx.DIG, "sow": Sfx.SOW, "wate
 ## C-151: the pail's refusals in the till tool's form (`Need a spade`, C-649; was `Need a hoe`): Need a pail / Pail empty / Pail full.
 const REFUSALS := {Space.OUTSIDE: "Not farmland", Space.PATH: "On the path", Space.HOUSE: "House here",
 	Space.NO_TOOL: "Need a spade", Space.NO_SEED: "No seeds",
-	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full"}
+	Space.NO_PAIL: "Need a pail", Space.PAIL_EMPTY: "Pail empty", Space.PAIL_FULL: "Pail full",
+	# SEN-C-776 (R29): the land used up; copy for PM (C-45).
+	Space.LAND_FULL: "Land full"}
+## SEN-C-776: the server's NO_LAND (a till or a building past the parcel's land) says where more comes from; copy for PM.
+const LAND_FULL_TOAST := "Land full · Expand at Scott's"
 ## The server's pail refusals (C-151), when its state disagreed with the key's: shown as the key would have said.
 const POUR_REFUSALS := {"PAIL_EMPTY": Space.PAIL_EMPTY, "PAIL_FULL": Space.PAIL_FULL, "NO_PAIL": Space.NO_PAIL}
 ## Crop stages follow server time; redraw them this often.
@@ -1435,6 +1439,8 @@ func send(command: Dictionary, hold_s := 0.0, announce := true) -> Dictionary:
 		if result.get("code") != "NO_COFFEE": _toast.show_toast(Coffee.DRINK_FAILED, ToastLayer.Severity.REFUSED)
 	elif result.get("code") in POUR_REFUSALS:
 		_toast.show_toast(REFUSALS[POUR_REFUSALS[result.code]], ToastLayer.Severity.REFUSED)
+	elif result.get("code") == "NO_LAND":
+		_toast.show_toast(LAND_FULL_TOAST, ToastLayer.Severity.REFUSED)
 	else:
 		_toast.show_toast("That didn't work.", ToastLayer.Severity.REFUSED)
 	return result

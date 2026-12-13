@@ -132,7 +132,7 @@ import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeom
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
 import type { Appearance } from '../p0/online/appearance.js';
 import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, type BuildingPrice } from './blueprints.js';
-import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer } from './land.js';
+import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer, type LandRules } from './land.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -258,6 +258,11 @@ export interface ParcelFarmState {
   generation?: number;
   /** SEN-C-776（R29）：这块地买了几块扩地（land.ts）；没买过的存档没有这一项。地上的东西（plots.ts PLOT_FIELDS）。 */
   land_steps?: number;
+  /**
+   * SEN-C-776（R30）：这块地的开垦区上限，进农场时按服务端的地块几何算好记下（routes.ts enter），客户端和没有几何的命令都读它；
+   * 没进过（或没有几何来源）的存档没有这一项，按 land.default_core 算。地上的东西（PLOT_FIELDS）。
+   */
+  land_cap?: number;
 }
 
 export type FarmCommand =
@@ -427,6 +432,7 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
   // SEN-C-776：有就要是 1–32 的整数，不成形的丢掉（按没买过读）；没有就不补。
   if (s.land_steps !== undefined && (landStepsOf(s) === 0 || landStepsOf(s) !== s.land_steps)) delete s.land_steps;
+  if (s.land_cap !== undefined && !(Number.isInteger(s.land_cap) && s.land_cap >= 1 && s.land_cap <= MAX_CELLS)) delete s.land_cap;
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
   if (s.stored_animals !== undefined) {
     const raw: unknown = s.stored_animals;
@@ -463,11 +469,19 @@ function refundPrice(s: ParcelFarmState, p: BuildingPrice): void {
 /** SEN-C-776（R29）：这块地上已经用掉的格：开垦格加建筑占地（两者不重叠）。 */
 export const landUsed = (s: ParcelFarmState): number => s.tilled.length + buildingCells(s).size;
 
+/**
+ * SEN-C-776（R30）：这块地的开垦区上限：有几何按几何的核心格；没有按存档里进农场时记下的 land_cap；都没有按 default_core。
+ */
+export function landCapOf(l: LandRules, s: ParcelFarmState, geometry?: ParcelGeometry): number {
+  if (geometry) return landCap(l, geometry.core_count);
+  return s.land_cap ?? landCap(l, coreCountOf(l));
+}
+
 /** SEN-C-776（R29）：这块地的开垦区格数；规则里没有 land 为 null（不限）。 */
 export function landAreaOf(rules: ParcelRules, s: ParcelFarmState, geometry?: ParcelGeometry): number | null {
   const l = rules.land;
   if (!l) return null;
-  return landArea(l, landCap(l, coreCountOf(l, geometry)), landStepsOf(s));
+  return landArea(l, landCapOf(l, s, geometry), landStepsOf(s));
 }
 
 /** SEN-C-776：再用 need 格会不会超出开垦区；超了返回 NO_LAND 的细节，不超（或不限）返回 null。 */
@@ -1181,7 +1195,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         // SEN-C-776（R29–R31）：在 Scott 处买下一块扩地（客户端限定站位，同升级）。按买的先后，到级才能买；先材料后金币，不花体力。
         const l = rules.land;
         if (!l) return fail('NO_LAND_RULES');
-        const offer = nextLandOffer(l, landCap(l, coreCountOf(l, ctx?.geometry)), landStepsOf(s));
+        const offer = nextLandOffer(l, landCapOf(l, s, ctx?.geometry), landStepsOf(s));
         if (!offer) return fail('LAND_MAX', { area: landAreaOf(rules, s, ctx?.geometry) });
         if (s.level < offer.level) return fail('CONDITION_NOT_MET', { level: s.level, min_level: offer.level });
         for (const [item, need] of Object.entries(offer.items))

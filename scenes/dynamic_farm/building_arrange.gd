@@ -15,6 +15,9 @@ extends Control
 ## A drag on the scene pans the camera (LOCK-01's modal edit exception: no stick). The host (dynamic_farm.gd) does the
 ## sending, the move preview and the building's going; this node asks it through the signals. C-254: a marker keeps
 ## off the top bar (LOCK-06): the host puts it just under the bar, or none once its building is up behind it.
+## SEN-C-776 (owner SEN-Q-1245 rules 7–8: no storing, demolishing gives back a fifth): Store became Demolish, its question
+## `Demolish <name>?` listing what comes back (a fifth of what building it again would cost: its coins and materials, the
+## laid drops) and the animals kept for the next one; the command is still `store_building`. Copy for PM (C-45).
 ## C-288 (G05): two fingers pinch and pan (host.camera_gesture), as in the placement preview; once a second finger is down the
 ## touch never ends in a tap, so a pinch never picks a building.
 
@@ -44,9 +47,9 @@ const TAP_SLOP := 12.0
 ## Copy (LOCK-23, English by default; PM finalises it on C-45).
 const DONE := "Done"
 const MOVE := "Move"
-const STORE := "Store"
+const STORE := "Demolish"
 const CANCEL := "Cancel"
-const STORE_ASK := "Store %s?"
+const STORE_ASK := "Demolish %s?"
 const ON_GROUND := "%d %s on the ground"
 ## The animals' names, one and many (README §6 `4 Sheep`).
 const ANIMALS := {"hen_white": ["Hen", "Hens"], "hen_brown": ["Hen", "Hens"], "cow": ["Cow", "Cows"], "sheep": ["Sheep", "Sheep"]}
@@ -326,24 +329,23 @@ func _ask_store() -> void:
 	returns = []
 	var given: Dictionary = ParcelFarm.store_returns(ParcelFarm.rules(), {"buildings": host.buildings_state(), "drops": host.drops()}, selected)
 	for item: String in given:
-		var line := "%d %s" % [int(given[item]), host.item_name(item)]
+		var coins := item == ParcelFarm.COINS
+		var line := "%d %s" % [int(given[item]), "Coins" if coins else host.item_name(item)]
 		returns.append(line)
 		var row := HBoxContainer.new()
 		row.name = "Return"
 		row.add_theme_constant_override(&"separation", 8)
-		var icon: Texture2D = host.item_icon(item)
+		var icon: Texture2D = UiArt.COIN if coins else host.item_icon(item)
 		if icon != null: row.add_child(UiKit.icon(icon, 28))
-		var words := VBoxContainer.new()
-		words.add_theme_constant_override(&"separation", 0)
-		words.add_child(UiKit.label(line, UiTokens.STYLE_BODY_B14))
-		var animals: Array = b.get("animals", [])
-		if item == str(ParcelFarm.rules().buildings.get(str(b.type), {}).get("blueprint", "")) and not animals.is_empty():
-			var with_ := UiKit.label(animal_line(animals), UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_SECONDARY)
-			with_.name = "Animals"
-			words.add_child(with_)
-			returns.append(animal_line(animals))
-		row.add_child(words)
+		row.add_child(UiKit.label(line, UiTokens.STYLE_BODY_B14))
 		col.add_child(row)
+	# Its animals are kept for the next one of its kind (SEN-C-600; into the bag once SEN-C-784 is built).
+	var animals: Array = b.get("animals", [])
+	if not animals.is_empty():
+		var with_ := UiKit.label(animal_line(animals), UiTokens.STYLE_CAPTION_B12, UiTokens.COLOR_TEXT_SECONDARY)
+		with_.name = "Animals"
+		col.add_child(with_)
+		returns.append(animal_line(animals))
 	var keys := HBoxContainer.new()
 	keys.add_theme_constant_override(&"separation", 8)
 	col.add_child(keys)

@@ -140,14 +140,18 @@ static func _obtainable(rule_set: Dictionary, state: Dictionary, item: String, m
 	var goods: Dictionary = rule_set.get("fishing", {}).get("goods", {}).get(item, {})
 	return _farm_level(state) >= maxi(min_level, int(goods.get("min_level", 1)))
 
-## The farm has a livestock building giving `item`, or is at its blueprint's level (server producerOpen).
+## The farm has a livestock building giving `item`, or is at its blueprint's level (server producerOpen). SEN-C-776: the
+## coop's blueprint is there from the start (R25), so Ranching's opening level (Lv2) counts too.
 static func _producer_open(rule_set: Dictionary, state: Dictionary, item: String) -> bool:
 	for type: String in rule_set.buildings:
 		var l = rule_set.buildings[type].get("livestock")
 		if not l is Dictionary or str(l.get("product", "")) != item: continue
 		for b in state.get("buildings", []):
 			if b is Dictionary and str(b.get("type", "")) == type: return true
-		if _farm_level(state) >= int(rule_set.get("economy", {}).get("blueprints", {}).get(type, {}).get("min_level", 1)): return true
+		var bp: Dictionary = rule_set.get("economy", {}).get("blueprints", {}).get(type, {})
+		var level := 1 if bp.is_empty() or bool(bp.get("start", false)) else int(bp.get("min_level", 1))
+		var ranching := open_level(rule_set, "ranching")
+		if ranching > 0 and _farm_level(state) >= maxi(level, ranching): return true
 	return false
 
 ## The content levels of the sources the farm can do now (server contentLevels): in the rules and not held back by the

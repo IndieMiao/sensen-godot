@@ -7,6 +7,8 @@ extends RefCounted
 ## last one). No new step, reward or number: a row is done once the guide has moved past it. English only, as the
 ## parcel's UI; the new rows' copy is for PM to finalise (C-45). C-190 (0.4.6) adds REQUESTS & ANIMALS: the first
 ## delivered request, the barn, the sheep pen and feeding its sheep (copy finalised on C-190#29).
+## SEN-C-776 (final plan §9 R23–R26): Scott's coop blueprint row is gone (the coop comes from the start); `Build the Well`
+## follows the cottage (R25), and the farm upgrade comes before the hen (the coop is empty until Lv2). Copy for PM (C-45).
 
 const Guide = preload("res://modules/dynamic_farm/parcel_guide.gd")
 
@@ -17,15 +19,15 @@ const ANIMALS := "REQUESTS & ANIMALS"
 ## In the guide's order. Titles of the design's rows (C-85 ⑧-B); C-175's four rows follow its milestones.
 const TASKS := [
 	{"key": "build", "group": GET_STARTED, "title": "Build Cottage"},
+	{"key": "well", "group": GET_STARTED, "title": "Build the Well"},
 	{"key": "till", "group": GET_STARTED, "title": "Till your yard"},
 	{"key": "sow", "group": GET_STARTED, "title": "Sow Carrot Seeds"},
 	{"key": "harvest", "group": GET_STARTED, "title": "Harvest a carrot"},
 	{"key": "sell", "group": TOWN, "title": "Sell to Jasmine"},
-	{"key": "blueprint", "group": TOWN, "title": "Take Scott's blueprint"},
 	{"key": "coop", "group": YOUR_FARM, "title": "Build the Coop"},
+	{"key": "upgrade", "group": YOUR_FARM, "title": "Upgrade your farm"},
 	{"key": "feed", "group": YOUR_FARM, "title": "Feed a hen"},
 	{"key": "sell_egg", "group": YOUR_FARM, "title": "Sell an egg"},
-	{"key": "upgrade", "group": YOUR_FARM, "title": "Upgrade your farm"},
 	{"key": "request", "group": ANIMALS, "title": "Deliver a request"},
 	{"key": "barn", "group": ANIMALS, "title": "Build the Barn"},
 	{"key": "sheep_pen", "group": ANIMALS, "title": "Build the Sheep Pen"},
@@ -45,7 +47,7 @@ static func done_count(farm: Dictionary, now_ms: int, reached := 0) -> int:
 	var order := keys()
 	var stage := Guide.stage(farm, now_ms)
 	if stage.is_empty(): return TASKS.size()
-	if stage == "sell_egg" and reached > order.find(stage): return order.find("upgrade")
+	if stage == "sell_egg" and reached > order.find(stage): return order.find("request")
 	if stage == "feed_sheep" and reached > order.find(stage): return TASKS.size()
 	return order.find(stage)
 

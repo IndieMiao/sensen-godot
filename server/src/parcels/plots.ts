@@ -28,8 +28,8 @@ export const MAX_PLOTS = 3;
 
 /** 存在地块上的字段（地上的东西）；其余字段都跟人走。house 是 buildings 的镜像，不存。 */
 export const PLOT_FIELDS = ['buildings', 'cleared', 'tilled', 'crops', 'gathered', 'drops', 'drop_seq', 'cleared_drops', 'yard', 'wild', 'regrow', 'idle',
-  // SEN-C-776：这块地买了几块扩地（land.ts）。
-  'land_steps'] as const;
+  // SEN-C-776：这块地买了几块扩地、开垦区上限（land.ts）。
+  'land_steps', 'land_cap'] as const;
 export type PlotField = typeof PLOT_FIELDS[number];
 
 /** 存在地块上的一座建筑：parcel 是它所在地块的编号。 */

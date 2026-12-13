@@ -14,6 +14,10 @@ extends VBoxContainer
 ## 124-wide column takes two), a name too wide for its column on its own line; `Place` stays at the column's foot. Short
 ## of materials the key is a grey `Place` with no gap written (the amber tile shows it); `Farm Lv3 needed` and, in the
 ## cottage, `Place outdoors` stay on the key (gates before gaps). The card stays 248 wide; its height follows what it holds.
+## SEN-C-776 (LOCK-12 reconsidered, owner SEN-Q-1231; final plan §9 R23–R28): the page lists the blueprints kept for good
+## (from the start or claimed at Scott's), not bag items. A card's tiles are this parcel's price for one more (its coins
+## as a Coins tile, then its materials; × 1.25 for each already standing here) and its paper's badge says how many stand
+## on this parcel (`2 built`, none at 0). The parcel's land used up greys the key `Land full` (a gate before a gap).
 
 signal place_requested(type: String)
 signal arrange_requested
@@ -22,6 +26,10 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 ## A card's grey key when the type is at its limit (as Scott's key words it).
 const LEVEL_NEEDED := "Farm Lv%d needed"
+## SEN-C-776: the paper's badge (how many stand on this parcel) and the grey key when the land is used up; copy for PM (C-45).
+const BUILT := "%d built"
+const LAND_FULL := "Land full"
+
 ## C-353: a card's grey key in the cottage (ParcelCottage's bag) for a blueprint that could be placed on the farm: no
 ## placement starts indoors.
 const OUTDOORS := "Place outdoors"
@@ -60,47 +68,56 @@ var _list: VBoxContainer
 var _thumbs: Callable
 
 ## The book's cards for the save `farm` (C-228, SEN-C-227 README §3): every type of `rules.buildings`, in that order,
-## whose blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
-## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
-## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else PLACE when a material is short
-## (C-704: the grey verb, the gap is on the tiles; gap() still words it).
-## A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it. `name_of` and
-## `icon_of` (item id -> String / Texture2D) name and draw the materials. C-353: the farm's book and the cottage's
-## Blueprints page both read it.
-static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, icon_of: Callable) -> Array:
+## whose blueprint the farm keeps (SEN-C-776: from the start or claimed) and that has art here, as {type, name, count
+## (standing on this parcel), materials: [{item, name, icon, have, need}], reason}. `materials` is this parcel's price for
+## one more: a COINS tile first when it costs coins, then its materials (ParcelFarm.building_price). `reason` is "" when
+## it can be placed, the level that allows one more (`Farm Lv3 needed`) when the type is at its limit, LAND_FULL when the
+## parcel's land (core cells `core`, < 1 the rules' default) has no room for its footprint, else PLACE when something is
+## short (C-704: the grey verb, the gap is on the tiles; gap() still words it). A type at a limit no level raises (the
+## cottage once built) is left out: nothing could place it. `name_of` and `icon_of` (item id -> String / Texture2D) name
+## and draw the materials. C-353: the farm's book and the cottage's Blueprints page both read it.
+static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, icon_of: Callable, core := -1) -> Array:
 	if farm.is_empty(): return []
 	var bag: Dictionary = farm.get("bag", {})
 	var types: Dictionary = rules.get("buildings", {})
-	var built := ParcelFarm.buildings_of(farm)
 	var level := ParcelFarm.farm_level(farm)
 	var out := []
 	for type: String in types:
-		var count := int(bag.get(types[type].blueprint, 0))
-		if count <= 0 or Building.kind(type).is_empty(): continue
-		var standing := built.filter(func(b): return b.type == type).size()
+		if not ParcelFarm.blueprint_owned(rules, farm, type) or Building.kind(type).is_empty(): continue
+		var standing := ParcelFarm.standing(farm, type)
 		var reason := ""
 		if standing >= ParcelFarm.building_max(rules, type, level):
 			var from := level_allowing(rules, type, standing + 1)
 			if from <= 0: continue
 			reason = LEVEL_NEEDED % from
+		var price := ParcelFarm.building_price(rules, type, standing)
 		var materials := []
-		var needs: Dictionary = types[type].get("materials", {})
-		for item: String in needs:
+		if int(price.coins) > 0:
+			materials.append({"item": ParcelFarm.COINS, "name": "Coins", "icon": UiArt.COIN, "have": int(farm.get("coins", 0)),
+				"need": int(price.coins)})
+		for item: String in price.materials:
 			materials.append({"item": item, "name": name_of.call(item), "icon": icon_of.call(item),
-				"have": int(bag.get(item, 0)), "need": int(needs[item])})
+				"have": int(bag.get(item, 0)), "need": int(price.materials[item])})
+		if reason == "":
+			var rule: Dictionary = types[type]
+			var cells := ParcelFarm.own_cells(Vector2i(int(rule.width), int(rule.depth)), rule.get("cutouts", [])).size()
+			if not ParcelFarm.land_refusal(rules, farm, cells, core).is_empty(): reason = LAND_FULL
 		if reason == "" and gap(rules, farm, type, name_of) != "": reason = PLACE
-		out.append({"type": type, "name": Building.kind(type).name, "count": count, "materials": materials, "reason": reason})
+		out.append({"type": type, "name": Building.kind(type).name, "count": standing, "materials": materials, "reason": reason})
 	return out
 
-## C-181: the first material the type's `materials` (the barn's 20 Timber, 10 Stone) still lacks in `farm`'s bag, as
-## P0's `Need N more Timber`; "" when the bag has them all (the key places, and the server takes them with the blueprint).
+## C-181: the first thing this parcel's price for one more `type` still lacks in `farm` (SEN-C-776: its materials in the
+## rules' order, then its coins), as P0's `Need N more Timber`; "" when the farm has it all (the key places, and the
+## server takes it).
 static func gap(rules: Dictionary, farm: Dictionary, type: String, name_of: Callable) -> String:
 	if type.is_empty() or not rules.get("buildings", {}).has(type): return ""
 	var bag: Dictionary = farm.get("bag", {})
-	var needs: Dictionary = rules.buildings[type].get("materials", {})
-	for item: String in needs:
-		var short := int(needs[item]) - int(bag.get(item, 0))
+	var price := ParcelFarm.building_price(rules, type, ParcelFarm.standing(farm, type))
+	for item: String in price.materials:
+		var short := int(price.materials[item]) - int(bag.get(item, 0))
 		if short > 0: return "Need %d more %s" % [short, name_of.call(item)]
+	var coins := int(price.coins) - int(farm.get("coins", 0))
+	if coins > 0: return "Need %d more coins" % coins
 	return ""
 
 ## The lowest farm level whose limit for `type` is at least `want`, or 0 when none is.
@@ -119,7 +136,7 @@ static func indoors(entries_: Array) -> Array:
 	var out := []
 	for entry: Dictionary in entries_:
 		var e := entry.duplicate()
-		if str(e.get("reason", "")) in ["", PLACE]: e.reason = OUTDOORS
+		if str(e.get("reason", "")) in ["", PLACE, LAND_FULL]: e.reason = OUTDOORS
 		out.append(e)
 	return out
 
@@ -266,7 +283,8 @@ func _card(entry: Dictionary) -> Control:
 	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	count.add_theme_stylebox_override(&"panel", UiClay.padded(UiClay.glass_dark(9.0), 6.0, 0.0))
 	count.custom_minimum_size.y = 18
-	var n := UiKit.label("×%d" % int(entry.count), UiTokens.STYLE_C11_XB, Color.WHITE)
+	count.visible = int(entry.count) > 0
+	var n := UiKit.label(BUILT % int(entry.count), UiTokens.STYLE_C11_XB, Color.WHITE)
 	n.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	count.add_child(n)
 	# Pinned to the paper's bottom-right corner, 4 in; it grows up and left to its own size.
