@@ -11,6 +11,8 @@
 #    tiers and GODOT_CACHE_WRITE values may write the Godot import cache.
 # 3. Behaviour: runs the real Godot import cache key block, extracted from "Verify candidate",
 #    in a throwaway git repository: which file changes move the key and which do not.
+# 4. Behaviour (C-794): runs the real crash_tools script on fake tools: gdb that apt cannot
+#    install is a warning, not a failed step.
 #
 # Needs bash, git and python3 with PyYAML. Does not touch the repository or the network.
 set -euo pipefail
@@ -169,6 +171,7 @@ if fail:
     sys.exit(1)
 (root / 'godot_key.sh').write_text(block.group(1) + 'echo "$godot_import_key"\n')
 (root / 'verify.sh').write_text(verify['run'])
+(root / 'crash_tools.sh').write_text(by['crash_tools']['run'])
 (root / 'lc_all').write_text(verify['env'].get('LC_ALL', ''))
 (root / 'godot_sha256').write_text(job['env']['GODOT_SHA256'])
 (root / 'cache_write').write_text(verify['env']['GODOT_CACHE_WRITE'])
@@ -463,3 +466,43 @@ for bad in '' cadd3204e728a35d "${godot_sha256}0" "$(printf '%s\nx' "$godot_sha2
   pass=$((pass + 1))
 done
 echo "godot import key: $pass cases passed"
+
+# ---- 4. behaviour of the extracted crash_tools script (C-794) ----
+# On a PATH of fakes only: sudo runs its command, sysctl and timeout pass through, and
+# apt-get either fails or "installs" a fake gdb. gdb that cannot be installed is a warning.
+ct=$root/ct
+mkdir -p "$ct/bin"
+for tool in bash mkdir head chmod; do ln -s "$(command -v "$tool")" "$ct/bin/$tool"; done
+printf '#!/bin/sh\nexec "$@"\n' >"$ct/bin/sudo"
+printf '#!/bin/sh\nexit 0\n' >"$ct/bin/sysctl"
+printf '#!/bin/sh\nshift 3\nexec "$@"\n' >"$ct/bin/timeout" # timeout -k 10 80 COMMAND...
+printf '#!/bin/sh\n[ "$1" = /proc/sys/kernel/core_pattern ] && { echo fake-pattern; exit 0; }\nexec /bin/cat "$@"\n' >"$ct/bin/cat"
+cat >"$ct/bin/apt-get" <<'EOF'
+#!/bin/sh
+for arg; do last=$arg; done
+echo "$last" >>"$CT_LOG"
+[ "$CT_APT" = ok ] || exit 100
+[ "$last" = gdb ] && printf '#!/bin/sh\necho "GNU gdb (fake) 1"\n' >"$CT_BIN/gdb" && chmod +x "$CT_BIN/gdb"
+exit 0
+EOF
+chmod +x "$ct/bin"/*
+pass=0
+#   ctcase <apt ok|down> <expected apt-get calls> <expected line>
+ctcase() {
+  local rc=0
+  rm -f "$ct/bin/gdb" "$ct/log"
+  env -i PATH="$ct/bin" RUNNER_TEMP="$ct/tmp" CT_LOG="$ct/log" CT_BIN="$ct/bin" CT_APT="$1" \
+    "$ct/bin/bash" -eo pipefail "$root/crash_tools.sh" >"$ct/out" 2>&1 || rc=$?
+  local calls
+  calls=$(tr '\n' ' ' <"$ct/log" 2>/dev/null || true)
+  if [[ $rc != 0 || $calls != "$2" ]] || ! grep -Fxq -- "$3" "$ct/out"; then
+    cat "$ct/out" >&2
+    echo "FAIL: crash_tools with apt $1: exit $rc, apt-get calls '$calls' (want 0, '$2', line '$3')" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+}
+ctcase ok 'gdb ' 'GNU gdb (fake) 1'
+ctcase down 'gdb update ' '::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)'
+[[ -d $ct/tmp/cores ]] || { echo "FAIL: crash_tools made no core directory" >&2; exit 1; }
+echo "crash_tools: $pass cases passed"

@@ -58,15 +58,33 @@ t test_hang_stubborn 'trap "" TERM; echo "started"; exec sleep 60'
 t test_exit3 'echo "DYNAMIC_WALK_TESTS checks=1 failures=0"; exit 3'
 
 pass=0
-# Set by the caller (the CI step): the crash stack case below must then really get a stack.
+# Set by the caller (the CI step): the crash case below must then really get a core (and a
+# stack when there is gdb; crash_tools only warns when it cannot install gdb, C-794).
 want_stacks=${DYNAMIC_FARM_CORE_DIR:-}
+have_gdb=
+command -v gdb >/dev/null && have_gdb=1
+# path_without DIR NAME...: DIR gets a link to every executable on PATH except the NAMEs.
+path_without() {
+  local farm=$1 d f n skip path_dirs
+  shift
+  mkdir -p "$farm"
+  IFS=: read -ra path_dirs <<<"$PATH"
+  for d in "${path_dirs[@]}"; do
+    for f in "$d"/*; do
+      n=${f##*/}
+      [[ -f $f && -x $f && ! -e $farm/$n ]] || continue
+      for skip; do [[ $n == "$skip" ]] && continue 2; done
+      ln -s "$f" "$farm/$n"
+    done
+  done
+}
 # run <expected exit> <env assignments...> -- <test names...>
 run() {
   local want=$1 rc=0 envs=()
   shift
   while [[ $1 != -- ]]; do envs+=("$1"); shift; done
   shift
-  env -u CI -u GITHUB_STEP_SUMMARY -u DYNAMIC_FARM_CORE_DIR GODOT_BIN="$root/bin/godot" DYNAMIC_FARM_REPORT="$root/report.md" \
+  env -u CI -u GITHUB_STEP_SUMMARY -u DYNAMIC_FARM_CORE_DIR -u DYNAMIC_FARM_CORE_KEEP GODOT_BIN="$root/bin/godot" DYNAMIC_FARM_REPORT="$root/report.md" \
     "${envs[@]}" "$root/tools/ci/dynamic_farm_tests.sh" "$@" >"$root/out.log" 2>&1 || rc=$?
   if [[ $rc != "$want" ]]; then
     cat "$root/out.log" >&2
@@ -287,15 +305,22 @@ cores=$root/cores
 run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$cores" DYNAMIC_FARM_TIMEOUT=30 -- test_ok test_abort test_term
 row test_ok PASS ''
 row test_term FAIL 'exit 143; signal SIGTERM, no core file (PID '
-if grep -Fq -e 'names no PID file or apport' -e 'no gdb for its stack' -e 'exit 134; signal SIGABRT, no core file' "$root/out.log" "$root/report.md"; then
+nogdb_note='no gdb, stack not printed (没有 gdb，未打栈)'
+path_without "$root/no-gdb" gdb
+if grep -Fq -e 'names no PID file or apport' -e 'exit 134; signal SIGABRT, no core file' "$root/out.log" "$root/report.md"; then
   # A caller that sets DYNAMIC_FARM_CORE_DIR (the workflow's dynamic_farm step, after its
-  # crash_tools step set a core_pattern and installed gdb) needs both; elsewhere it is skipped.
+  # crash_tools step set a core_pattern) needs a core; elsewhere it is skipped.
   if [[ -n $want_stacks ]]; then
     cat "$root/out.log" >&2
-    echo "FAIL: DYNAMIC_FARM_CORE_DIR is set but there is no core or no gdb for a stack here" >&2
+    echo "FAIL: DYNAMIC_FARM_CORE_DIR is set but no core was written here" >&2
     exit 1
   fi
-  echo "skip: the abort case needs a core_pattern with %p (or apport) and gdb"
+  echo "skip: the abort case needs a core_pattern with %p (or apport)"
+elif [[ -z $have_gdb ]]; then
+  # C-794: crash_tools could not install gdb. The core is still saved; the stack checks skip.
+  row test_abort FAIL "exit 134; core saved as $cores/test_abort.core; $nogdb_note"
+  [[ -s $cores/test_abort.core && ! -e $cores/test_abort.stack.txt ]]
+  echo "skip: no gdb here, the crash stack checks"
 else
   row test_abort FAIL 'exit 134; core dumped: stack in the log, saved as '"$cores/test_abort.stack.txt"
   outre '^::group::test_abort\.gd crash stack \(gdb, /[^;]+; core: '"$cores"'/test_abort\.core\)$'
@@ -320,6 +345,28 @@ else
   [[ -s $root/cores-ci/test_abort_pattern.core && -z $(ls -A "$pat") ]]
   pass=$((pass + 1))
   echo "ok: a core_pattern file named by PID is moved and its stack printed"
+  # C-794: the same crash with no gdb on PATH keeps its core and says the stack is not printed.
+  run 1 PATH="$root/no-gdb" DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$root/cores-nogdb" DYNAMIC_FARM_TIMEOUT=30 -- test_abort
+  row test_abort FAIL "exit 134; core saved as $root/cores-nogdb/test_abort.core; $nogdb_note"
+  out "FAIL test_abort.gd: exit 134; core saved as $root/cores-nogdb/test_abort.core; $nogdb_note"
+  [[ -s $root/cores-nogdb/test_abort.core && ! -e $root/cores-nogdb/test_abort.stack.txt ]]
+fi
+if [[ -s $cores/test_abort.core ]]; then
+  # C-794: DYNAMIC_FARM_CORE_KEEP=1: the first crash keeps its core, the next only its stack text.
+  t test_abort_b 'echo "DYNAMIC_WALK_TESTS checks=3 failures=0"; exec python3 -c "import os; os.abort()"'
+  cap=$root/cores-cap
+  run 1 DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$cap" DYNAMIC_FARM_CORE_KEEP=1 DYNAMIC_FARM_TIMEOUT=30 -- test_abort test_abort_b
+  if [[ -n $have_gdb ]]; then
+    row test_abort FAIL "exit 134; core dumped: stack in the log, saved as $cap/test_abort.stack.txt with the core"
+    row test_abort_b FAIL "exit 134; core dumped: stack in the log, saved as $cap/test_abort_b.stack.txt; core not kept (DYNAMIC_FARM_CORE_KEEP=1 reached)"
+    outre '^::group::test_abort_b\.gd crash stack \(gdb, /[^;]+; core: not kept\)$'
+    [[ -s $cap/test_abort_b.stack.txt ]]
+  else
+    row test_abort FAIL "exit 134; core saved as $cap/test_abort.core; $nogdb_note"
+    row test_abort_b FAIL "exit 134; core not kept (DYNAMIC_FARM_CORE_KEEP=1 reached); $nogdb_note"
+  fi
+  [[ -s $cap/test_abort.core && ! -e $cap/test_abort_b.core ]]
+  echo "ok: only DYNAMIC_FARM_CORE_KEEP cores are kept"
 fi
 # Passing, failing (no signal) and timed-out files print and gate exactly as without it.
 # Times vary: seconds in the text and the table's numeric cells (twice: adjacent cells share a |).
@@ -335,6 +382,33 @@ row test_hang_a TIMEOUT 'killed after 3s |'
 pass=$((pass + 1))
 echo "ok: same output and exit with DYNAMIC_FARM_CORE_DIR when nothing dumps core"
 
+echo "== core limit, no gdb (C-794), with stand-in cores on any host"
+# Each file leaves a text "core" as core.<its PID> where the overridden pattern points and
+# dies on SIGABRT without a kernel core; there is no gdb on PATH. A second later, so its
+# time is past the PID file's where -nt compares whole seconds (macOS's bash 3.2).
+for name in a b c; do
+  t "test_fakecore_$name" 'echo "DYNAMIC_WALK_TESTS checks=3 failures=0"; sleep 1; echo core >"$GATE_PAT/core.$$"; ulimit -c 0; kill -ABRT $$'
+done
+fake=$root/fake-kernel
+mkdir -p "$fake"
+run 1 PATH="$root/no-gdb" DYNAMIC_FARM_JOBS=1 DYNAMIC_FARM_CORE_DIR="$root/cores-fake" DYNAMIC_FARM_CORE_KEEP=1 \
+  DYNAMIC_FARM_CORE_PATTERN="$fake/core.%p" GATE_PAT="$fake" -- test_fakecore_a test_fakecore_b
+row test_fakecore_a FAIL "exit 134; core saved as $root/cores-fake/test_fakecore_a.core; $nogdb_note"
+row test_fakecore_b FAIL "exit 134; core not kept (DYNAMIC_FARM_CORE_KEEP=1 reached); $nogdb_note"
+out "FAIL test_fakecore_b.gd: exit 134; core not kept (DYNAMIC_FARM_CORE_KEEP=1 reached); $nogdb_note"
+[[ -s $root/cores-fake/test_fakecore_a.core && $(ls "$root/cores-fake") == test_fakecore_a.core && -z $(ls -A "$fake") ]]
+# Side by side the limit still holds: three crashes, two cores kept (the default).
+run 1 PATH="$root/no-gdb" DYNAMIC_FARM_JOBS=3 DYNAMIC_FARM_CORE_DIR="$root/cores-fake3" \
+  DYNAMIC_FARM_CORE_PATTERN="$fake/core.%p" GATE_PAT="$fake" -- test_fakecore_a test_fakecore_b test_fakecore_c
+kept=$(ls "$root/cores-fake3" | wc -l)
+if ((kept != 2)) || [[ $(grep -Fc 'core not kept (DYNAMIC_FARM_CORE_KEEP=2 reached)' "$root/report.md") != 1 ]]; then
+  cat "$root/out.log" >&2
+  echo "FAIL: want 2 of 3 cores kept side by side, got $kept" >&2
+  exit 1
+fi
+pass=$((pass + 1))
+echo "ok: DYNAMIC_FARM_CORE_KEEP cores kept, the rest removed; without gdb the log says the stack is not printed"
+
 echo "== settings must be positive whole numbers"
 for bad in DYNAMIC_FARM_JOBS=0 DYNAMIC_FARM_JOBS=two DYNAMIC_FARM_TOTAL_TIMEOUT=-5 DYNAMIC_FARM_TOTAL_TIMEOUT=18m \
   DYNAMIC_FARM_TIMEOUT=1.5 DYNAMIC_FARM_TIMEOUT=x; do
@@ -348,19 +422,24 @@ for bad in DYNAMIC_FARM_JOBS=0 DYNAMIC_FARM_JOBS=two DYNAMIC_FARM_TOTAL_TIMEOUT=
   pass=$((pass + 1))
   echo "ok: '$bad' stops the run"
 done
+for bad in DYNAMIC_FARM_CORE_KEEP=-1 DYNAMIC_FARM_CORE_KEEP=two DYNAMIC_FARM_CORE_KEEP=1.5; do
+  rm -f "$root/report.md"
+  run 1 "$bad" -- test_ok
+  if [[ -e $root/report.md ]] || ! grep -Fq "$bad must be a whole number (0 or more)" "$root/out.log"; then
+    cat "$root/out.log" >&2
+    echo "FAIL: '$bad' did not stop the run" >&2
+    exit 1
+  fi
+  pass=$((pass + 1))
+  echo "ok: '$bad' stops the run"
+done
+run 0 DYNAMIC_FARM_CORE_KEEP=0 DYNAMIC_FARM_TIMEOUT=10 -- test_ok
 
 # C-207: macOS has no GNU timeout (and mac-mini no gtimeout); the script falls back to
 # perl. A PATH with every tool but those two runs the same limits through it.
 echo "== time limits without timeout or gtimeout (the perl fallback, as on macOS)"
 nt=$root/no-timeout
-mkdir -p "$nt"
-IFS=: read -ra path_dirs <<<"$PATH"
-for d in "${path_dirs[@]}"; do
-  for f in "$d"/*; do
-    n=${f##*/}
-    if [[ -f $f && -x $f && $n != timeout && $n != gtimeout && ! -e $nt/$n ]]; then ln -s "$f" "$nt/$n"; fi
-  done
-done
+path_without "$nt" timeout gtimeout
 if PATH=$nt command -v timeout >/dev/null || PATH=$nt command -v gtimeout >/dev/null; then
   echo "FAIL: timeout still on the stripped PATH" >&2
   exit 1

@@ -251,6 +251,9 @@ jobs:
       # whose Godot dies on a signal gets its stack printed in the dynamic_farm step and its
       # core + stack saved (DYNAMIC_FARM_CORE_DIR, uploaded below). Own step and time limit:
       # the dynamic_farm step's 20 minutes are unchanged.
+      # C-794: gdb that cannot be installed (apt down) is a warning, not a failed check; each
+      # apt call has its own limit inside the step's 5 minutes. A crash then keeps its core
+      # without a stack, and dynamic_farm's controls skip their stack checks.
       - name: crash_tools
         id: crash_tools
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -260,11 +263,15 @@ jobs:
           sudo sysctl -q -w "kernel.core_pattern=$RUNNER_TEMP/cores/core.%p"
           cat /proc/sys/kernel/core_pattern
           if ! command -v gdb >/dev/null; then
-            apt=(sudo apt-get -q -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0)
+            apt=(sudo timeout -k 10 80 apt-get -q -y -o Acquire::Retries=3 -o Dpkg::Use-Pty=0)
             "${apt[@]}" install --no-install-recommends gdb >/dev/null ||
-              { "${apt[@]}" update >/dev/null && "${apt[@]}" install --no-install-recommends gdb >/dev/null; }
+              { "${apt[@]}" update >/dev/null && "${apt[@]}" install --no-install-recommends gdb >/dev/null; } || true
           fi
-          gdb --version | head -n 1
+          if command -v gdb >/dev/null; then
+            gdb --version | head -n 1
+          else
+            echo "::warning title=crash_tools::gdb could not be installed; a dynamic_farm crash keeps its core without a stack (没有 gdb，未打栈)"
+          fi
       - name: dynamic_farm
         id: dynamic_farm
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
