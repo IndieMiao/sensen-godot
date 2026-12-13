@@ -200,6 +200,10 @@ export class PartyVoice {
       return { ok: true };
     });
   }
+  /** This player holds a lease in some room now (its heartbeat follows a changed right to talk, SEN-C-763). */
+  holds(player: string): boolean {
+    return [...this.rooms.values()].some(room => room.leases.has(player));
+  }
   membershipChanged(players: string[]) {
     return this.serial(async () => {
       for (const room of this.rooms.values()) if (players.some(p => room.leases.has(p))) await this.reconcile(room);

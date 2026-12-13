@@ -20,6 +20,8 @@ extends SceneTree
 ## - Home over the microphone question: `Voice paused`, not back by itself;
 ## - the chat terms: TERMS_REQUIRED at Join or an invitation asks first, then once more; the room refused for the terms
 ##   is joined again once they are agreed to (anywhere), and the mic key asks them.
+## SEN-C-763: banned and not in a team, the ban lifted early: the server's voice_changed reads the status again, the
+## Friends page's invite icons come back without leaving it.
 var Api: GDScript
 var Team: GDScript
 var Ui: GDScript
@@ -659,6 +661,7 @@ func _run() -> void:
 
 	await _c642()
 	await _c740()
+	await _c763()
 	remove_mutes()
 	if FileAccess.file_exists(AGE): DirAccess.remove_absolute(ProjectSettings.globalize_path(AGE))
 	print("VOICE_TEAM checks=%d failures=%d" % [checks, failures])
@@ -915,4 +918,33 @@ func _c740() -> void:
 	verify(v.active() and v.named("leave").is_empty() and not t.microphone_on(), "C-740: no microphone: still in the room, Mic off")
 	v.microphone_failed.emit("MICROPHONE_FAILED")
 	verify(f.said.back() == t.FAILED and v.active(), "C-740: the plugin failed: `Didn't go through · try again`, still in the room")
+	await teardown(p)
+
+# ---------------------------------------------------------------- SEN-C-763
+func _c763() -> void:
+	var p := await setup()
+	var t: Node = p[0]
+	var f: Node = p[1]
+	var v: Node = p[2]
+	status.voice_banned_until = int(Time.get_unix_time_from_system() * 1000.0) + 3600000
+	t.refresh()
+	await frames(3)
+	var page: Control = FriendsPage.new(f, 0.0, 0.0, 0, t)
+	page.size = Vector2(360, 780)
+	root.add_child(page)
+	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	await frames(3)
+	var icons := func() -> int:
+		return page.find_children("*", "", true, false).filter(func(n): return n.get_script() == Ui.InviteIcon).size()
+	verify(t.banned() and not t.in_team() and page.invite_state(LEO) == "" and icons.call() == 0, "C-763: banned, not in a team: no invite icon")
+	# lifted early (ops unban): the server tells this player, not holding a voice grant, voice_changed
+	status.voice_banned_until = null
+	var reads: int = sent.filter(func(x): return x[1] == "/parcels/voice/team").size()
+	f.social.message.emit({"t": "voice_changed"})
+	await frames(3)
+	verify(sent.filter(func(x): return x[1] == "/parcels/voice/team").size() == reads + 1, "C-763: voice_changed reads the status again")
+	verify(not t.banned() and page.invite_state(LEO) == "invite" and page.invite_state(MIA) == "invite" and icons.call() == 2,
+		"C-763: the ban lifted: the online friends' invite icons back on the Friends page, without leaving it")
+	verify(v.named("invalidate").is_empty() and not v.active(), "C-763: not in a team: no voice room asked")
+	page.queue_free()
 	await teardown(p)
