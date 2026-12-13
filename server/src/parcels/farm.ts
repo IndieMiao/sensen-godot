@@ -111,10 +111,11 @@
  * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
  * 动态农场第 2 批（SEN-C-775，C-748 最终版第 6、7、12 节，所有者 SEN-Q-1201 选 A；做法见 docs/plans/C-775.md）：
  * - 作物（R12–R14）：新加 12 种作物；种子按种植等级卖（skills.farming，SKILL_LOW），背包里已有的种子照常能播。施肥（fertilize）：
- *   种植 6 级起，在种下还没收的一格上花 5 金币施一次，收的时候多 25%（零头按格子和种下时刻掷，见 fertilizerBonus）；作物记 fertilized。
+ *   种植 6 级起，在种下还没收的一格上花 5 金币施一次，收的时候多 25%（零头在施肥时由服务端掷，记 fertilizer_roll，见 fertilizerBonus）；作物记 fertilized。
  * - 果树（R14）：buildings 里带 fruit 的 2×2 建筑，树苗就是它的蓝图；树苗在 Jasmine 那里一次买一棵（价钱见 rules.ts SaplingRule），
  *   农场 6、10、13 级各送一棵。种下记 fruit_day（玩家日序号）；每 every_days 个玩家日熟一次，最多挂 max_hang 次；pick_fruit 收一棵，
- *   花 1 体力，果子进背包，从今天重新数。收回成树苗、换数据集时重新数。
+ *   花 1 体力，果子进背包；没挂满时没熟满一轮的进度留着，挂满了从今天重新数（fruitDayAfterPick）。收回成树苗、换数据集时重新数。
+ *   种树苗（升级送的也一样）要种植到 sapling.farming（SKILL_LOW）。
  * - 养殖（R15–R17）：动物按 livestock.open 的农场等级和养殖等级开放；开放前盖下的棚是空的（牛棚、羊圈规则里本来就不带动物），
  *   在 Scott 处买第一只（buy.first，CONDITION_NOT_MET / SKILL_LOW），之后每一只照 buy.prices，带 ranching 的要养殖到级。
  *   饲料槽（R16）：feed 带 count，一次往饲料槽加几份（每份 feed_amount 个饲料、1 体力），每份排进最早空下来的那只的队：
@@ -189,6 +190,8 @@ export interface CropState {
   crop: string; planted_at: number; ripe_at: number; watered_at?: number | null;
   /** SEN-C-775：施过肥（收的时候多 fertilizer.bonus_percent%）；没施过没有这一项。 */
   fertilized?: true;
+  /** C-775#48：施肥时掷的 0–99，小于零头（yield × bonus_percent % 100）就多收一个；早先的存档没有。 */
+  fertilizer_roll?: number;
 }
 /**
  * 还没浇水的作物的 ripe_at（C-151）：JS 时间能表示的最晚时刻，永远不熟。存一个数而不是 null，
@@ -341,6 +344,8 @@ export interface FarmContext {
   cast_seed?: () => number;
   /** SEN-C-437：披萨店订单和结算掷数的服务端随机来源（同 cast_seed）；不传时按地块、时间、单号算（pizza.ts pizzaSeed）。 */
   pizza_seed?: () => number;
+  /** C-775#48：施肥零头那一掷的服务端随机来源（同 cast_seed）；不传时按地块、格子、种下和施肥时刻算。 */
+  fertilizer_seed?: () => number;
   /** C-307：认领时间；只在存档第一次结算刷新时用来定新地前 3 天不刷。不传按下一个时段起。 */
   claimed_at?: number;
   /**
@@ -874,6 +879,11 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           return c.type === 'place_house' ? fail('HOUSE_PLACED') : fail('BUILDING_LIMIT', { building: type, max: most });
         if (s.buildings.length >= MAX_BUILDINGS) return fail('BUILDING_LIMIT', { max: MAX_BUILDINGS });
         if (!(s.bag[rule.blueprint] > 0)) return fail('NO_BLUEPRINT', { item: rule.blueprint });
+        // SEN-C-775（R14，C-775#48）：果树苗（升级送的也算）要种植到 sapling.farming 才能种。
+        if (rule.sapling) {
+          const farming = skillLevel(rules, s, 'farming');
+          if (farming < rule.sapling.farming) return fail('SKILL_LOW', { skill: 'farming', level: farming, need: rule.sapling.farming });
+        }
         // C-154：除蓝图外的材料（默认没有）；不够就拒绝，什么都不扣。
         for (const [item, need] of Object.entries(rule.materials ?? {}))
           if ((s.bag[item] ?? 0) < need) return fail('NOT_ENOUGH', { item, have: s.bag[item] ?? 0, need });
@@ -1197,10 +1207,14 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.coins < fz.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: fz.coins });
         s.coins -= fz.coins;
         crop.fertilized = true;
+        // C-775#48：多出零头的那一掷在施肥时由服务端定（fertilizer_seed，密码学随机数），客户端事先算不出；没有种子（本地替身、
+        // 共用用例）时按地块、格子、种下和施肥时刻算。
+        crop.fertilizer_roll = (ctx?.fertilizer_seed ? ctx.fertilizer_seed() : hash32(`${ctx?.parcel_id ?? ''}:${c.cell}:${crop.planted_at}:${now}`)) % 100;
         break;
       }
       case 'pick_fruit': {
-        // SEN-C-775（R14）：收一棵果树上熟了的（最多挂 max_hang 次），花 1 体力，从今天重新数。
+        // SEN-C-775（R14）：收一棵果树上熟了的（最多挂 max_hang 次），花 1 体力。没挂满时没熟满一轮的进度留着（C-775#48），
+        // 挂满了（满了就不再长）从今天重新数。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const fruit = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].fruit : undefined;
@@ -1210,7 +1224,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if ((refused = pay())) return refused;
         const got = ripe * fruit.amount;
         s.bag[fruit.item] = (s.bag[fruit.item] ?? 0) + got;
-        b.fruit_day = dayIndex(rules, now);
+        b.fruit_day = fruitDayAfterPick(rules, b, now);
         onFruit(rules, s, b.type, got);
         break;
       }
@@ -1383,12 +1397,26 @@ function queueMeals(rules: ParcelRules, s: ParcelFarmState, b: BuildingState, ru
   }
 }
 
-/** SEN-C-775（R14）：施过肥的一格收的时候多几个：yield × bonus_percent% 的整数部分，零头按格子和种下时刻掷（hash32）。 */
+/**
+ * SEN-C-775（R14）：施过肥的一格收的时候多几个：yield × bonus_percent% 的整数部分，零头看施肥时掷的 fertilizer_roll（0–99，
+ * C-775#48）；没有这一项的（早先的存档）按格子和种下时刻掷（hash32）。
+ */
 export function fertilizerBonus(rules: ParcelRules, cell: string, crop: CropState): number {
   const fz = rules.fertilizer;
   if (!fz || !crop.fertilized) return 0;
   const total = (rules.crops[crop.crop]?.yield ?? 1) * fz.bonus_percent;
-  return Math.floor(total / 100) + (hash32(`${cell}:${crop.planted_at}`) % 100 < total % 100 ? 1 : 0);
+  const roll = crop.fertilizer_roll ?? hash32(`${cell}:${crop.planted_at}`) % 100;
+  return Math.floor(total / 100) + (roll < total % 100 ? 1 : 0);
+}
+
+/** C-775#48：摘完以后从哪个玩家日接着数：没挂满时往后挪摘走的那几轮（零头留着），挂满了从今天数。 */
+export function fruitDayAfterPick(rules: ParcelRules, b: BuildingState, now: number): number {
+  const f = rules.buildings[b.type]?.fruit;
+  const today = dayIndex(rules, now);
+  if (!f) return today;
+  const from = b.fruit_day ?? dayIndex(rules, b.built_at);
+  const n = Math.floor((today - from) / f.every_days);
+  return n >= f.max_hang ? today : from + n * f.every_days;
 }
 
 /** SEN-C-775（R14）：这棵果树现在挂着几次熟了的（0 到 max_hang）。 */

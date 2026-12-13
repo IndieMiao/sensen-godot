@@ -376,10 +376,11 @@ func buy_spec(id: String, qty := 1) -> Dictionary:
 	var facts := ["Bag ×%d" % int(farm.get("bag", {}).get(id, 0))]
 	var effect := tackle_effect(id)
 	if effect != "": facts.append(effect)
-	# SEN-C-775 (R3): a seed's row says how much Farming its harvest gives now (`More XP` / `Less XP` / `Little XP`).
+	# SEN-C-775 (R3): a seed's row says how much Farming its harvest gives now (`High XP` / `Mid XP` / `Low XP`); a seed
+	# still locked by a level shows only that (C-775#43).
 	var crop := ""
 	for c: String in rules.get("crops", {}): if str(rules.crops[c].seed) == id: crop = c
-	var tag := Skills.xp_tag(rules, farm, crop)
+	var tag := Skills.xp_tag(rules, farm, crop) if level == 0 and skill.is_empty() else ""
 	if tag != "": facts.append(tag)
 	return {id = id, title = ParcelItems.name_of(id), icon = ParcelItems.icon_of(id), info = false, facts = facts,
 		price = {each = each, total = each * qty, text = "%d coins" % (each * qty), line = ""},

@@ -2071,7 +2071,7 @@ func _show_selected() -> void:
 		var line := Meals.dish_line(bag_selected, name)
 		_picked_name.text = "" if bag_selected == "" else "%s ×%d" % [line if line != "" else name,
 			int(farm.get("bag", {}).get(bag_selected, 0))]
-		# SEN-C-775 (R3): a seed or a crop says how much Farming its harvest gives now (`Carrot Seeds ×3 · Less XP`).
+		# SEN-C-775 (R3): a seed or a crop says how much Farming its harvest gives now (`Carrot Seeds ×3 · Mid XP`).
 		var tag := Skills.xp_tag(rules, farm, Space.sow_crop(rules, farm, bag_selected) if not rules.get("crops", {}).has(bag_selected) else bag_selected)
 		if bag_selected != "" and tag != "": _picked_name.text += " · " + tag
 		# SEN-C-641 (C-640 §5): an empty category page says so on the name line (`No fish`); an empty All says nothing.

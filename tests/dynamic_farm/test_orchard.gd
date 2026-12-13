@@ -2,7 +2,8 @@ extends SceneTree
 ## SEN-C-775 (the dynamic farm's batch 2, C-748 final §6–7): the client copy of the fruit trees, saplings and fertilizer
 ## against the server on the shared cases (fixtures/orchard_cases.json, also run by server/test/parcels/farm2.test.ts),
 ## then the farm's keys for them (Pick on a tree's cells, the Fertilize capsule on a sown cell), the feed key's trough fill,
-## the twelve new crops drawn as their stand-ins, the new items' names, the fruit trees' art, and R2's level gifts.
+## the twelve new crops drawn as their stand-ins, the new items' names, the fruit trees' art, and R2's level gifts. C-775#48: a sapling
+## goes down from its Farming level (the book's card says so), a pick keeps a round's part, the fertilizer's throw is kept.
 ##   godot --headless --path "$QA" --script res://tests/dynamic_farm/test_orchard.gd
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Skills = preload("res://modules/dynamic_farm/parcel_skills.gd")
@@ -101,6 +102,16 @@ func _keys() -> void:
 	_check(Space.second_action(rules, data, {}, farm, Vector2i(1, 1)).verb == "flatten", "4 coins: Flatten")
 	_check(Space.second_action(rules, data, {}, _farm(6, 5).merged({"tilled": ["1,1"], "crops": farm.crops, "bag": {"hoe_starter": 1}}, true),
 		Vector2i(1, 1)).verb == "flatten", "Farming 5: Flatten")
+	# C-775#48: the Lv6 gift's card in the blueprint book reads its Farming level until Farming is there.
+	var Book: GDScript = load("res://scenes/dynamic_farm/blueprint_book.gd")
+	var name_of := func(id: String) -> String: return id
+	var icon_of := func(_id: String) -> Texture2D: return null
+	var gift := func(farming: int) -> String:
+		var f := _farm(6, farming)
+		f.bag = {"sapling_lemon": 1}
+		var cards: Array = Book.entries_for(rules, f, name_of, icon_of).filter(func(e): return e.type == "lemon_tree")
+		return str(cards[0].reason) if not cards.is_empty() else "<none>"
+	_check(gift.call(5) == "Farming Lv6 needed" and gift.call(6) == "", "the lemon sapling's card: `Farming Lv6 needed` at Farming 5, placeable at 6")
 
 ## The feed key fills the trough: the room, the portions in the bag and the Energy, the least of them.
 func _feed_room() -> void:

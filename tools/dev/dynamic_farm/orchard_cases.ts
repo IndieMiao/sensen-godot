@@ -34,8 +34,9 @@ const tree = (id: number, type: string, x: number, y: number, fruit_day: number)
   built_at: T0 - DAY, fruit_day });
 /** The player day of T0 (energy.ts dayIndex). */
 const D0 = Math.floor((T0 - 12 * HOUR) / DAY);
-const sown = (crop: string, cell: string, fertilized: boolean) => ({ crop, planted_at: T0, ripe_at: T0 + rules.crops[crop].grow_seconds * 1000, watered_at: T0,
-  ...(fertilized ? { fertilized: true } : {}) });
+/** A sown, watered cell; fertilized with the throw `roll` (C-775#48), or with none (a save from before the throw was kept). */
+const sown = (crop: string, cell: string, fertilized: boolean, roll?: number) => ({ crop, planted_at: T0, ripe_at: T0 + rules.crops[crop].grow_seconds * 1000,
+  watered_at: T0, ...(fertilized ? { fertilized: true } : {}), ...(roll === undefined ? {} : { fertilizer_roll: roll }) });
 
 const buy = (item: string, count = 1): FarmCommand => ({ type: 'buy', item, count });
 const pick = (building: number): FarmCommand => ({ type: 'pick_fruit', building });
@@ -57,6 +58,8 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['the sapling goes down as a 2×2 tree, counting from today', base(6, 6, { bag: { sapling_lemon: 1 } }),
     [{ type: 'place_building', building: 'lemon_tree', x: 10, y: 10, rotation: 0 }], T0],
   ['not over a tilled cell', base(6, 6, { bag: { sapling_lemon: 1 } }), [{ type: 'place_building', building: 'lemon_tree', x: 1, y: 0, rotation: 0 }], T0],
+  ['C-775#48: the Lv6 gift at Farming Lv5 does not go down (SKILL_LOW)', base(6, 5, { bag: { sapling_lemon: 1 } }),
+    [{ type: 'place_building', building: 'lemon_tree', x: 10, y: 10, rotation: 0 }], T0],
   ['planted today: nothing to pick yet (NOT_RIPE with the next turn)', base(6, 6, { buildings: [tree(1, 'lemon_tree', 10, 10, D0)] }), [pick(1)], TURN - 1],
   ['after the 04:00 turn: 3 lemons for 1 Energy, Farming experience, counting again from today',
     base(6, 6, { buildings: [tree(1, 'lemon_tree', 10, 10, D0)] }), [pick(1)], TURN],
@@ -65,6 +68,11 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['picked: nothing again the same day', base(6, 6, { buildings: [tree(1, 'lemon_tree', 10, 10, D0)] }), [pick(1), pick(1)], TURN],
   ['an apple tree every second day: not after one turn', base(10, 10, { buildings: [tree(1, 'apple_tree', 10, 10, D0)] }), [pick(1)], TURN],
   ['an apple tree after two turns: 5 apples', base(10, 10, { buildings: [tree(1, 'apple_tree', 10, 10, D0)] }), [pick(1)], TURN + DAY],
+  ['C-775#48: an apple tree picked three turns in keeps the half round: it counts from the second day',
+    base(10, 10, { buildings: [tree(1, 'apple_tree', 10, 10, D0)] }), [pick(1)], TURN + 2 * DAY],
+  ['... and ripens again one turn later', base(10, 10, { buildings: [tree(1, 'apple_tree', 10, 10, D0 + 2)] }), [pick(1)], TURN + 3 * DAY],
+  ['a lemon tree that hung full counts from the day it is picked', base(6, 6, { buildings: [tree(1, 'lemon_tree', 10, 10, D0)] }), [pick(1)],
+    TURN + 2 * DAY],
   ['no Energy: refused', base(6, 6, { buildings: [tree(1, 'lemon_tree', 10, 10, D0)], energy: { value: 0, at: TURN, rested_on: null } }), [pick(1)], TURN],
   ['a well is no tree', base(6, 6, { buildings: [{ id: 1, type: 'well', model: 'well', x: 9, y: 9, width: 1, depth: 1, rotation: 0, built_at: T0 }] }),
     [pick(1)], TURN],
@@ -78,7 +86,14 @@ const cases: [string, Farm, FarmCommand[], number][] = [
   ['a dry cell takes it too', base(6, 6, { crops: { '1,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: 8_640_000_000_000_000, watered_at: null } } }),
     [fertilize('1,1')], T0],
 ];
-// The harvests: sunflower 4 → 5 whole; the others' share of a fruit by the cell's throw (both sides use hash32).
+// The harvests: sunflower 4 → 5 whole; the others' share of a fruit by the throw kept when spread (C-775#48: 10 under, 30 and 90 over a
+// carrot's 25), or by hash32 of the cell for a save without one.
+for (const [crop, cells] of [['crop_carrot', ['1,1', '2,1', '3,1']], ['crop_strawberry', ['1,1', '2,1', '3,1']]] as [string, string[]][]) {
+  const c = rules.crops[crop];
+  const rolls = [10, 30, 90];
+  cases.push([`fertilized ${crop.replace('crop_', '')} (${c.yield} a cell) with throws ${rolls.join(' ')} harvested on ${cells.join(' ')}`,
+    base(14, 14, { crops: Object.fromEntries(cells.map((cell, i) => [cell, sown(crop, cell, true, rolls[i])])) }), cells.map(harvest), T0 + c.grow_seconds * 1000]);
+}
 for (const [crop, cells] of [['crop_sunflower', ['1,1']], ['crop_artichoke', ['1,1', '2,1', '3,1']], ['crop_strawberry', ['1,1', '2,1', '3,1']],
   ['crop_carrot', ['1,1', '2,1', '3,1']]] as [string, string[]][]) {
   const c = rules.crops[crop];
@@ -88,7 +103,7 @@ for (const [crop, cells] of [['crop_sunflower', ['1,1']], ['crop_artichoke', ['1
 cases.push(['unfertilized, the same carrot gives 1', base(6, 6, { crops: { '1,1': sown('crop_carrot', '1,1', false) } }), [harvest('1,1')], T0 + 60_000]);
 
 const out = {
-  _note: 'SEN-C-775 (R14, C-748 final §6, owner SEN-Q-1201): fruit trees (lemon, apple, avocado; saplings at Jasmine\'s one at a time, farm and Farming level, ×1.1 a tree of that kind; fruit every 1/2/3 player days after the 04:00 turn, hanging twice; picking 1 Energy and 2 Farming experience a fruit) and fertilizer (Farming 6, 5 coins a cell, 25 % more at harvest, the share of a fruit by hash32 of the cell and planting time). Each case runs through server/src/parcels/farm.ts (server/test/parcels/farm2.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_orchard.gd); both must give `expect`. Generated by tools/dev/dynamic_farm/orchard_cases.ts.',
+  _note: 'SEN-C-775 (R14, C-748 final §6, owner SEN-Q-1201): fruit trees (lemon, apple, avocado; saplings at Jasmine\'s one at a time, farm and Farming level, ×1.1 a tree of that kind; fruit every 1/2/3 player days after the 04:00 turn, hanging twice; picking 1 Energy and 2 Farming experience a fruit) and fertilizer (Farming 6, 5 coins a cell, 25 % more at harvest, the share of a fruit by the 0–99 throw made when spread: the server\'s random source, here its fallback hash32 of parcel, cell, planting and spreading time; a save without a throw by hash32 of the cell and planting time). C-775#48: a sapling goes down from its Farming level; a pick keeps the part of a round unless the tree hung full. Each case runs through server/src/parcels/farm.ts (server/test/parcels/farm2.test.ts) and modules/dynamic_farm/parcel_farm.gd (tests/dynamic_farm/test_orchard.gd); both must give `expect`. Generated by tools/dev/dynamic_farm/orchard_cases.ts.',
   cases: cases.map(([name, farm, commands, now]) => {
     const r = applyFarmCommands(rules, structuredClone(farm) as unknown as ParcelFarmState, commands, now);
     return { name, farm, commands, now, expect: r.ok ? { ok: true, buildings: r.state.buildings, crops: r.state.crops, bag: r.state.bag, coins: r.state.coins,

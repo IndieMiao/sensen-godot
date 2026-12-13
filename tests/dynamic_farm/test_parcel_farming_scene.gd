@@ -1542,7 +1542,7 @@ func _bag_drawer(farming: Node) -> void:
 	_check(farming._slots.get_child_count() == 9 and farming._slots.columns == 3, "three rows of three round slots")
 	farming._bag_slots.seed_carrot.tapped.emit("seed_carrot")
 	# SEN-C-775 (R3): a seed's line says how much Farming its harvest gives now.
-	_check(farming._picked_name.text == "Carrot Seeds ×3 · More XP" and farming.bag_selected == "seed_carrot"
+	_check(farming._picked_name.text == "Carrot Seeds ×3 · High XP" and farming.bag_selected == "seed_carrot"
 		and farming._bag_slots.seed_carrot.state == UiBagSlot.State.SELECTED, "a tapped slot is selected and named (%s)" % farming._picked_name.text)
 	await create_timer(0.35).timeout
 	_check(not farming._bar.visible, "the quick bar is hidden while the bag is open (M-16)")

@@ -4,7 +4,7 @@ extends SceneTree
 ##   godot --path . --resolution 1080x2340 --script res://tools/dev/dynamic_farm/c775_shots.gd -- <empty dir> farm
 ##   godot --path . --resolution 1080x2400 --script res://tools/dev/dynamic_farm/c775_shots.gd -- <empty dir> town
 ## farm: the farm scene on the selection fixture parcel at Lv2, Farming a hair under 6: the bag with Carrot Seeds (Little
-## XP) and Beet Seeds (More XP) picked; a ripe carrot harvested (Farming 6: the toast); by the coop's feeder before and
+## XP) and Beet Seeds (High XP) picked; a ripe carrot harvested (Farming 6: the toast); by the coop's feeder before and
 ## after one Feed. town: Jasmine's counter (seed rows' XP tags, the grey `Farming Lv6 needed` / `Fishing Lv5 needed`
 ## rows) and Scott's Animals sheet (`Farm Lv4 needed`, `Farm Lv6 needed`) in a 360 × 800 view drawn × 3.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")

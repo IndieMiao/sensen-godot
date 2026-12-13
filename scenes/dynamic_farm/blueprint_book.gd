@@ -22,6 +22,8 @@ const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const Building = preload("res://modules/dynamic_farm/farm_building.gd")
 ## A card's grey key when the type is at its limit (as Scott's key words it).
 const LEVEL_NEEDED := "Farm Lv%d needed"
+## SEN-C-775 (C-775#48): a fruit tree's sapling below its Farming level (the server's SKILL_LOW), PM's words (C-775#43).
+const FARMING_NEEDED := "Farming Lv%d needed"
 ## C-353: a card's grey key in the cottage (ParcelCottage's bag) for a blueprint that could be placed on the farm: no
 ## placement starts indoors.
 const OUTDOORS := "Place outdoors"
@@ -62,7 +64,8 @@ var _thumbs: Callable
 ## The book's cards for the save `farm` (C-228, SEN-C-227 README §3): every type of `rules.buildings`, in that order,
 ## whose blueprint the bag holds and that has art here, as {type, name, count (blueprints in the bag), materials: [{item,
 ## name, icon, have, need}], reason}. `reason` is "" when it can be placed, the level that allows one more
-## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, else PLACE when a material is short
+## (`Farm Lv3 needed`, C-152: wells 2 from Lv3) when the type is at its limit, a sapling's Farming level (`Farming Lv6 needed`,
+## SEN-C-775) below it, else PLACE when a material is short
 ## (C-704: the grey verb, the gap is on the tiles; gap() still words it).
 ## A type at a limit no level raises (a spare cottage blueprint) is left out: nothing could place it. `name_of` and
 ## `icon_of` (item id -> String / Texture2D) name and draw the materials. C-353: the farm's book and the cottage's
@@ -83,6 +86,9 @@ static func entries_for(rules: Dictionary, farm: Dictionary, name_of: Callable, 
 			var from := level_allowing(rules, type, standing + 1)
 			if from <= 0: continue
 			reason = LEVEL_NEEDED % from
+		var sapling: Dictionary = types[type].get("sapling", {})
+		if reason == "" and not sapling.is_empty() and ParcelFarm.Skills.level(rules, farm, "farming") < int(sapling.farming):
+			reason = FARMING_NEEDED % int(sapling.farming)
 		var materials := []
 		var needs: Dictionary = types[type].get("materials", {})
 		for item: String in needs:

@@ -355,9 +355,9 @@ static func cards(rule_set: Dictionary, raw_rules: Dictionary, state: Dictionary
 	return out
 
 ## SEN-C-775 (R3's “经验多 / 少 / 很少” on a crop's card; C-754#22 2 ③): how much Farming a harvest of `crop` gives now, as
-## the share of its base it earns (decay, ×3 stuck): XP_TAGS[0] `More XP` from 80 %, [1] `Less XP` from 30 %, else [2]
-## `Little XP`; "" without skills or for no crop. Words until PM finalises them (C-45).
-const XP_TAGS := ["More XP", "Less XP", "Little XP"]
+## the share of its base it earns (decay, ×3 stuck): XP_TAGS[0] `High XP` from 80 %, [1] `Mid XP` from 30 %, else [2]
+## `Low XP`; "" without skills or for no crop. As PM finalised them on C-775#43 (C-45).
+const XP_TAGS := ["High XP", "Mid XP", "Low XP"]
 static func xp_tag(rule_set: Dictionary, state: Dictionary, crop: String) -> String:
 	var k: Dictionary = rule_set.get("skills", {})
 	if k.is_empty() or not rule_set.get("crops", {}).has(crop): return ""

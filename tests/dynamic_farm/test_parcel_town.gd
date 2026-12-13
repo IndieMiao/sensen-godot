@@ -386,8 +386,12 @@ func _buy() -> void:
 	_check(row != null and counter.shelf_ids() == SEEDS and counter.shelf.get_child(0) == row, "22 shelf rows, carrot seeds first")
 	_shelf_rows(counter)
 	var spec: Dictionary = row.spec()
-	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0", "More XP"] and spec.price.text == "9 coins" and spec.price.line == "",
+	_check(spec.title == "Carrot Seeds" and spec.facts == ["Bag ×0", "High XP"] and spec.price.text == "9 coins" and spec.price.line == "",
 		"the row (C-149#10): name, bag count, SEN-C-775's XP tag, 9 coins")
+	# C-775#43: a seed still locked by Farming shows only the level, no XP tag.
+	var pumpkin: Dictionary = counter.row_of("seed_pumpkin").spec()
+	_check(pumpkin.facts == ["Bag ×0"] and counter.row_of("seed_pumpkin").buy.reason == "Farming Lv5 needed",
+		"Pumpkin Seeds at Farming 1: `Farming Lv5 needed`, no XP tag (%s)" % [pumpkin.facts])
 	_check(row.buy != null and row.buy.is_unavailable() and row.buy.reason == "Need 9 more coins" and row.stepper == null, "no coins: Buy is grey with the shortfall")
 	await town.sell("crop_carrot", 2)
 	row = counter.row_of("seed_carrot")

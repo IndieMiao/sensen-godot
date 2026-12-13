@@ -143,6 +143,32 @@ describe('fertilizer, fruit trees and saplings (SEN-C-775, R14)', () => {
     expect(fertilizerBonus(rules, '1,1', { crop: 'crop_sunflower', planted_at: T0, ripe_at: T0 })).toBe(0);
   });
 
+  it('C-775#48: the fertilizer\'s share is thrown by the server when it is spread, and the throw decides the harvest', () => {
+    const s = { ...at(6, { farming: 6 }, 20), tilled: ['1,1', '2,1'], crops: {
+      '1,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: T0 + 60_000, watered_at: T0 },
+      '2,1': { crop: 'crop_carrot', planted_at: T0, ripe_at: T0 + 60_000, watered_at: T0 } } };
+    const throws = [107, 342];   // 7 and 42 out of 100: under and over a carrot's 25
+    const out = applyFarmCommands(rules, s, [{ type: 'fertilize', cell: '1,1' }, { type: 'fertilize', cell: '2,1' }], T0,
+      { parcel_id: 'p-1', fertilizer_seed: () => throws.shift()! });
+    if (!out.ok) throw new Error(out.code);
+    expect(out.state.crops['1,1']).toMatchObject({ fertilized: true, fertilizer_roll: 7 });
+    expect(out.state.crops['2,1']).toMatchObject({ fertilized: true, fertilizer_roll: 42 });
+    const picked = run(out.state, [{ type: 'harvest', cell: '1,1' }, { type: 'harvest', cell: '2,1' }], T0 + 60_000);
+    expect(picked.bag.crop_carrot).toBe(3);
+    // Without a server source (the local stand-in) the throw also takes the spreading time, so the cell and planting alone do not tell it.
+    const a = run(s, [{ type: 'fertilize', cell: '1,1' }], T0).crops['1,1'].fertilizer_roll;
+    const b = run(s, [{ type: 'fertilize', cell: '1,1' }], T0 + 1).crops['1,1'].fertilizer_roll;
+    expect([a, b].every(n => Number.isInteger(n) && n! >= 0 && n! < 100)).toBe(true);
+  });
+
+  it('C-775#48: a sapling (the level\'s gift too) goes down only from its Farming level', () => {
+    const low = { ...at(6, { farming: 5 }), bag: { sapling_lemon: 1 } };
+    const out = applyFarmCommands(rules, low, [{ type: 'place_building', building: 'lemon_tree', x: 10, y: 10, rotation: 0 }], T0);
+    expect(out.ok ? null : [out.code, out.detail]).toEqual(['SKILL_LOW', { skill: 'farming', level: 5, need: 6 }]);
+    expect(run({ ...at(6, { farming: 6 }), bag: { sapling_lemon: 1 } },
+      [{ type: 'place_building', building: 'lemon_tree', x: 10, y: 10, rotation: 0 }]).buildings).toHaveLength(1);
+  });
+
   it('a sapling is ×1.1 for every tree of its kind on the parcel or in the bag; trees of another kind do not count', () => {
     const s = at(13, { farming: 13 }, 100_000);
     expect(saplingPrice(rules, s, 'lemon_tree')).toBe(800);

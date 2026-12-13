@@ -660,6 +660,8 @@ static func normalize(raw: Variant) -> Dictionary:
 			state.crops[key].watered_at = int(crop.watered_at) if crop.watered_at != null else null
 		# SEN-C-775: fertilized.
 		if crop.get("fertilized") == true: state.crops[key].fertilized = true
+		# C-775#48: the fertilizer's throw (0–99) made when it was spread.
+		if whole_in(crop.get("fertilizer_roll"), 0, 99): state.crops[key].fertilizer_roll = int(crop.fertilizer_roll)
 	for id in raw.bag:
 		if not id is String or not whole_in(raw.bag[id], 0, 1 << 30): return {}
 		if int(raw.bag[id]) > 0: state.bag[id] = int(raw.bag[id])
@@ -901,12 +903,23 @@ static func _free_spot(spots: int, mine: Array, id: int) -> int:
 	return free[(id * 7) % free.size()] if not free.is_empty() else (id * 7) % spots
 
 ## SEN-C-775 (R14; server fertilizerBonus): what a fertilized cell harvests more: yield × bonus_percent %, the whole part outright,
-## the share of one by hash32 of the cell and planting time.
+## the share of one by the throw made when it was spread (`fertilizer_roll`, C-775#48), else by hash32 of the cell and planting time.
 static func fertilizer_bonus(rule_set: Dictionary, cell: String, crop: Dictionary) -> int:
 	var fz: Dictionary = rule_set.get("fertilizer", {})
 	if fz.is_empty() or crop.get("fertilized") != true: return 0
 	var total := int(rule_set.crops.get(crop.crop, {}).get("yield", 1)) * int(fz.bonus_percent)
-	return total / 100 + (1 if hash32("%s:%d" % [cell, int(crop.planted_at)]) % 100 < total % 100 else 0)
+	var roll := int(crop.fertilizer_roll) if crop.has("fertilizer_roll") else hash32("%s:%d" % [cell, int(crop.planted_at)]) % 100
+	return total / 100 + (1 if roll < total % 100 else 0)
+
+## C-775#48 (server fruitDayAfterPick): the player day a picked tree counts from: the picked ripenings on while it was not full
+## (the part of a round kept), today once it hung full.
+static func fruit_day_after_pick(rule_set: Dictionary, building: Dictionary, now: int) -> int:
+	var f = rule_set.get("buildings", {}).get(str(building.get("type", "")), {}).get("fruit")
+	var today := day_index(rule_set, now)
+	if not f is Dictionary: return today
+	var from := int(building.fruit_day) if building.has("fruit_day") else day_index(rule_set, int(building.get("built_at", 0)))
+	var n := floori(float(today - from) / float(f.every_days))
+	return today if n >= int(f.max_hang) else from + n * int(f.every_days)
 
 ## SEN-C-775: the player day's index (days since the 1970-01-01 player day; server energy.ts dayIndex).
 static func day_index(rule_set: Dictionary, now: int) -> int:
@@ -1978,8 +1991,12 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 				else:
 					next.coins = int(next.coins) - int(fz.coins)
 					planted.fertilized = true
+					# C-775#48: the server throws with its own random source; here (the local stand-in, the shared cases) as its
+					# fallback: hash32 of the parcel, cell, planting and spreading time.
+					planted.fertilizer_roll = hash32("%s:%s:%d:%d" % [parcel_id, cell, int(planted.planted_at), now]) % 100
 			"pick_fruit":
-				# SEN-C-775 (R14): what hangs ripe on a fruit tree (at most max_hang ripenings), for 1 Energy; counting from today.
+				# SEN-C-775 (R14): what hangs ripe on a fruit tree (at most max_hang ripenings), for 1 Energy; a round's part kept
+				# unless it hung full (C-775#48).
 				var b := {}
 				for x: Dictionary in next.buildings:
 					if int(x.id) == int(command.building): b = x
@@ -1998,7 +2015,7 @@ static func apply(rule_set: Dictionary, state: Dictionary, commands: Array, now:
 					_spend(rule_set, next, now, cost)
 					var got := fruits_hanging(rule_set, b, now) * int(fruit.amount)
 					next.bag[fruit.item] = int(next.bag.get(fruit.item, 0)) + got
-					b.fruit_day = day_index(rule_set, now)
+					b.fruit_day = fruit_day_after_pick(rule_set, b, now)
 					Skills.on_fruit(rule_set, next, str(b.type), got)
 			"buy_animal":
 				# SEN-C-601 (the server's SEN-C-600): one more animal at Scott's for a built livestock building, its coins and
@@ -2140,6 +2157,11 @@ static func _place(rule_set: Dictionary, next: Dictionary, command: Dictionary, 
 		return {"code": "HOUSE_PLACED", "detail": {}} if old else {"code": "BUILDING_LIMIT", "detail": {"building": type, "max": most}}
 	if next.buildings.size() >= MAX_BUILDINGS: return {"code": "BUILDING_LIMIT", "detail": {"max": MAX_BUILDINGS}}
 	if int(next.bag.get(rule.blueprint, 0)) <= 0: return {"code": "NO_BLUEPRINT", "detail": {"item": rule.blueprint}}
+	# SEN-C-775 (R14, C-775#48): a fruit tree's sapling (a level's gift too) goes down from its Farming level.
+	if rule.has("sapling"):
+		var farming := Skills.level(rule_set, next, "farming")
+		if farming < int(rule.sapling.farming):
+			return {"code": "SKILL_LOW", "detail": {"skill": "farming", "level": farming, "need": int(rule.sapling.farming)}}
 	# C-154: materials besides the blueprint (none by default).
 	for item: String in rule.get("materials", {}):
 		var need := int(rule.materials[item])
