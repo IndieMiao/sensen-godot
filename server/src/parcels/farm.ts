@@ -109,6 +109,11 @@
  *
  * 老存档清档（C-751，R49，见 ops/farm_wipe.ts）：认领行留着，存档换成新档，只带回衣柜（parts_bought、outfit），另记换代号 generation
  * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
+ * 蓝图、价钱和开垦区（SEN-C-776，最终版第 9、10 节 R23–R31，见 blueprints.ts、land.ts）：蓝图是“领过一直能建”的清单，开局就有小屋、
+ * 井、鸡舍（economy.blueprints.<类>.start），其余到级在 Scott 处免费领（claim_blueprint 只记 blueprints_claimed，不进背包），放建筑
+ * 不再扣蓝图；除小屋外不限座数（井不再随等级），同一块地上同种建筑每多一座金币和材料 ×1.25（井、小屋不涨）。旧存档背包里剩的
+ * 蓝图读档时记成领过、从背包去掉（withEconomy）。收回（store_building，C-229）按所有者 SEN-Q-1245 改成拆掉：退再盖回来的价的 1/5，
+ * 命令名不变。能用的地 = 开垦区（开垦格 + 建筑占地），开局 120 格，2–8 级在 Scott 处买扩地（expand_land），买了几块记在 land_steps。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
@@ -126,6 +131,8 @@ import { markIdle, obstacleCells, parseYard, regrowFieldsOf, settleRegrow, wildC
 import { cellFlags, CORE, GAME_CELL_M, flagsAt, outerPool, PATH, type ParcelGeometry } from './geometry.js';
 import { outfitRefusal, parseOutfit, partPrice, partsBoughtOf, type WardrobeCatalog } from './wardrobe.js';
 import type { Appearance } from '../p0/online/appearance.js';
+import { blueprintLevel, blueprintOwned, buildingPrice, buildingsCost, demolishRefund, type BuildingPrice } from './blueprints.js';
+import { coreCountOf, landArea, landCap, landStepsOf, nextLandOffer } from './land.js';
 
 export const FARM_STATE_VERSION = 1;
 /** 格坐标上限与每类格数上限；地块总格数不超过 8192（客户端 parcel_metadata）。 */
@@ -249,6 +256,8 @@ export interface ParcelFarmState {
    * 客户端发现这块地的换代号和设备上记的不同，就清掉设备上这块地的引导标记（parcel_generation.gd）。命令、进入、换数据集都不动它。
    */
   generation?: number;
+  /** SEN-C-776（R29）：这块地买了几块扩地（land.ts）；没买过的存档没有这一项。地上的东西（plots.ts PLOT_FIELDS）。 */
+  land_steps?: number;
 }
 
 export type FarmCommand =
@@ -292,8 +301,13 @@ export type FarmCommand =
   | { type: 'claim_coffee' | 'drink_coffee' }
   /** C-229：把编号为 building 的建筑挪到 x,y（新占地 x、y 最小的格）、转 rotation 个 90°。 */
   | { type: 'move_building'; building: number; x: number; y: number; rotation: number }
-  /** C-229：把编号为 building 的建筑收回成蓝图。 */
+  /**
+   * C-229：把编号为 building 的建筑收回成蓝图。SEN-C-776（所有者 SEN-Q-1245“不能收起”“拆掉退1/5 原价和材料”）起是拆掉：
+   * 退再盖回来的价的 economy.demolish.refund，已经下了的产物进背包，动物记下（再盖这一类时带回）。命令名不变。
+   */
   | { type: 'store_building'; building: number }
+  /** SEN-C-776（R29）：在 Scott 处买这块地的下一块扩地。 */
+  | { type: 'expand_land' }
   /** SEN-C-507：保存穿搭；每件都要认得、已拥有（wardrobe.ts outfitRefusal）。 */
   | { type: 'save_outfit'; appearance: Appearance }
   /**
@@ -342,7 +356,9 @@ export interface FarmContext {
 }
 
 /** 需要地块几何的命令（C-37；C-354 加清院子杂物）：路由只为这些命令去取几何。 */
-export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather', 'clear_obstacle'];
+export const SPATIAL_COMMANDS: readonly FarmCommand['type'][] = ['place_house', 'place_building', 'move_building', 'till', 'gather', 'clear_obstacle',
+  // SEN-C-776：扩地的格数和价钱按这块地的核心格算（land.ts）。
+  'expand_land'];
 
 export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
@@ -409,6 +425,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   if (s.skills !== undefined) s.skills = skillsOf(s.skills);
   // C-751：有就要是正整数，不成形的丢掉（按 0 读）；没有就不补。
   if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
+  // SEN-C-776：有就要是 1–32 的整数，不成形的丢掉（按没买过读）；没有就不补。
+  if (s.land_steps !== undefined && (landStepsOf(s) === 0 || landStepsOf(s) !== s.land_steps)) delete s.land_steps;
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
   if (s.stored_animals !== undefined) {
     const raw: unknown = s.stored_animals;
@@ -419,6 +437,53 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
     else delete s.stored_animals;
   }
   return s;
+}
+
+/**
+ * SEN-C-776（R24）：蓝图不再是背包里的物品。旧存档背包里剩的蓝图（还没放的、C-209 和收回退回来的、井的补发）读档时记成领过这种建筑
+ * 的蓝图（领取时间不知道，记 0），从背包去掉。规则里没有这张蓝图的类型不动。就地修改 s（withEconomy 之后的副本），改了返回 true。
+ */
+export function bagBlueprintsToClaimed(rules: ParcelRules, s: ParcelFarmState): boolean {
+  let changed = false;
+  for (const [type, b] of Object.entries(rules.buildings)) {
+    if (!((s.bag[b.blueprint] ?? 0) > 0) || !Object.hasOwn(rules.economy.blueprints, type)) continue;
+    delete s.bag[b.blueprint];
+    if (!rules.economy.blueprints[type].start && !Object.hasOwn(s.blueprints_claimed, type)) s.blueprints_claimed[type] = 0;
+    changed = true;
+  }
+  return changed;
+}
+
+/** SEN-C-776：把价钱 p 放进背包和金币（退回、补偿）；金币不超过 MAX_COINS。就地修改 s。 */
+function refundPrice(s: ParcelFarmState, p: BuildingPrice): void {
+  s.coins = Math.min(MAX_COINS, s.coins + p.coins);
+  for (const [item, n] of Object.entries(p.materials)) s.bag[item] = (s.bag[item] ?? 0) + n;
+}
+
+/** SEN-C-776（R29）：这块地上已经用掉的格：开垦格加建筑占地（两者不重叠）。 */
+export const landUsed = (s: ParcelFarmState): number => s.tilled.length + buildingCells(s).size;
+
+/** SEN-C-776（R29）：这块地的开垦区格数；规则里没有 land 为 null（不限）。 */
+export function landAreaOf(rules: ParcelRules, s: ParcelFarmState, geometry?: ParcelGeometry): number | null {
+  const l = rules.land;
+  if (!l) return null;
+  return landArea(l, landCap(l, coreCountOf(l, geometry)), landStepsOf(s));
+}
+
+/** SEN-C-776：再用 need 格会不会超出开垦区；超了返回 NO_LAND 的细节，不超（或不限）返回 null。 */
+function landRefusal(rules: ParcelRules, s: ParcelFarmState, need: number, ctx?: FarmContext): Record<string, unknown> | null {
+  const area = landAreaOf(rules, s, ctx?.geometry);
+  if (area === null) return null;
+  const used = landUsed(s);
+  return used + need > area ? { need, free: Math.max(0, area - used), area } : null;
+}
+
+/** SEN-C-776（R25）：空着的养殖建筑住进开局的动物（这一类记着买过的先带回）。就地修改 s。 */
+function settleEmptyHouses(rules: ParcelRules, s: ParcelFarmState): void {
+  for (const b of s.buildings) {
+    const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
+    if (rule && Array.isArray(b.animals) && !b.animals.length) b.animals = unstashAnimals(s, b.type) ?? [...rule.animals];
+  }
 }
 
 /** SEN-C-600：拆掉一栋养殖建筑时，不止 1 只的动物记进 stored_animals（再摆这一类时带回）。就地修改 s。 */
@@ -502,17 +567,20 @@ export function grant(rules: ParcelRules, state: ParcelFarmState, now: number): 
   return noted ? { state: s, gift } : null;
 }
 
-/** 农场有没有这类建筑（C-231）：地上盖着一栋，或者发它蓝图的那一项已经买过（C-209 拆掉退回、还没重新摆的也算）。 */
+/**
+ * 农场有没有这类建筑（C-231）：地上盖着一栋，或者它的蓝图已经领过（C-209 拆掉退回、还没重新摆的也算）。
+ * SEN-C-776：蓝图按类型记在 blueprints_claimed；开局就有的蓝图不算“有”（不记存档）。
+ */
 export function ownsBuilding(rules: ParcelRules, s: ParcelFarmState, type: string): boolean {
   if (s.buildings.some(b => b.type === type)) return true;
-  const blueprint = Object.hasOwn(rules.buildings, type) ? rules.buildings[type].blueprint : undefined;
-  return Object.entries(rules.economy.blueprints).some(([id, b]) => b.item === blueprint && Object.hasOwn(s.blueprints_claimed, id));
+  return Object.hasOwn(s.blueprints_claimed, type);
 }
 
 /**
  * 换到新数据集（C-136，Q-168 rebase）：新数据集里同一块地是另一套格子，按格子记的进度放不上去，清空；
  * 和格子无关的保留。清空的是建筑、已清障碍、已开垦、作物和采集记录（采集冷却）；在地里的作物（不论熟没熟）
- * 每棵退一颗它的种子，每栋建筑退一张它那类的蓝图（C-150），可以重新盖。地上的掉落物（C-154）随建筑清空：已经下了的进背包，
+ * 每棵退一颗它的种子，每栋建筑退一张它那类的蓝图（C-150），可以重新盖。SEN-C-776：蓝图领过一直能建，改成按类型退回这块地上
+ * 这几座一共花的金币和材料（重新盖正好够）；扩地（land_steps）保留。地上的掉落物（C-154）随建筑清空：已经下了的进背包，
  * 还没下的退回喂它的饲料。背包其余物品、金币、卖出次数、已领蓝图、赠品记录和农场等级（C-152）不动。
  * 规则里已没有的作物、建筑类型不知道该退什么，不退。返回新对象，不改入参。
  */
@@ -522,12 +590,14 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
     const seed = rules.crops[crop.crop]?.seed;
     if (seed) s.bag[seed] = (s.bag[seed] ?? 0) + 1;
   }
+  const counts = new Map<string, number>();
   for (const b of s.buildings) {
-    const blueprint = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].blueprint : undefined;
-    if (blueprint) s.bag[blueprint] = (s.bag[blueprint] ?? 0) + 1;
+    if (!Object.hasOwn(rules.buildings, b.type)) continue;
+    counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
     // SEN-C-600：买过的动物留着，重新盖时带回。
-    if (blueprint) stashAnimals(s, b);
+    stashAnimals(s, b);
   }
+  for (const [type, n] of counts) refundPrice(s, buildingsCost(rules, type, n));
   for (const d of s.drops) {
     const b = s.buildings.find(x => x.id === d.building);
     const rule = b && Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
@@ -551,18 +621,21 @@ export function rebaseFarm(rules: ParcelRules, state: ParcelFarmState, now: numb
 
 /**
  * C-209：C-202 之前盖下的建筑，规则里这一类现在写了缺口、它自己没有（SEN-C-192 时期 8×6 的牛棚），按现在的规则会画成新模型、
- * 伸到旁边的地和建筑上。读档时拆掉它，东西退给玩家，玩家按新占地重新摆：退一张它的蓝图和盖它要的材料（按现在的规则，重新盖正好够）；
+ * 伸到旁边的地和建筑上。读档时拆掉它，东西退给玩家，玩家按新占地重新摆：退一张它的蓝图和盖它要的材料（按现在的规则，重新盖正好够；
+ * SEN-C-776 起蓝图领过一直能建，退第一座的金币和材料）；
  * 它的动物跟着拆掉，重新盖时照规则带上；它地上的掉落物不论下没下都按产物进背包，喂过的不白喂。掉落物编号不回退。
  * 读档、命令、进入都先过一遍（结果不随时间变，读出来的就是写回去的）；就地修改 s（withEconomy 之后的副本），拆了返回 true。
+ * SEN-C-776：同一处把旧存档背包里的蓝图记成领过（bagBlueprintsToClaimed），改了也返回 true。
  */
 export function retireDraftBuildings(rules: ParcelRules, s: ParcelFarmState): boolean {
+  const moved = bagBlueprintsToClaimed(rules, s);
   const draft = (b: BuildingState): boolean => Object.hasOwn(rules.buildings, b.type) && Boolean(rules.buildings[b.type].cutouts?.length)
     && !b.cutouts?.length;
   const gone = s.buildings.filter(draft);
-  if (!gone.length) return false;
+  if (!gone.length) return moved;
   for (const b of gone) {
-    const rule = rules.buildings[b.type];
-    for (const [item, n] of Object.entries({ [rule.blueprint]: 1, ...rule.materials })) s.bag[item] = (s.bag[item] ?? 0) + n;
+    refundPrice(s, buildingPrice(rules, b.type, 0));
+    if (Object.hasOwn(rules.economy.blueprints, b.type) && !rules.economy.blueprints[b.type].start) s.blueprints_claimed[b.type] ??= 0;
     for (const d of s.drops.filter(x => x.building === b.id)) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
   }
   const ids = new Set(gone.map(b => b.id));
@@ -653,7 +726,7 @@ export function parseFarmCommands(raw: unknown): FarmCommand[] | null {
         if (!Number.isInteger(c.drop) || (c.drop as number) < 1 || (c.drop as number) > MAX_ID) return null;
         out.push({ type: 'pick_up', drop: c.drop as number });
         break;
-      case 'upgrade_farm': case 'claim_seed_aid': case 'claim_coffee': case 'drink_coffee':
+      case 'upgrade_farm': case 'claim_seed_aid': case 'claim_coffee': case 'drink_coffee': case 'expand_land':
         out.push({ type: c.type });
         break;
       case 'move_building':
@@ -833,21 +906,29 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         if (s.buildings.filter(b => b.type === type).length >= most)
           return c.type === 'place_house' ? fail('HOUSE_PLACED') : fail('BUILDING_LIMIT', { building: type, max: most });
         if (s.buildings.length >= MAX_BUILDINGS) return fail('BUILDING_LIMIT', { max: MAX_BUILDINGS });
-        if (!(s.bag[rule.blueprint] > 0)) return fail('NO_BLUEPRINT', { item: rule.blueprint });
-        // C-154：除蓝图外的材料（默认没有）；不够就拒绝，什么都不扣。
-        for (const [item, need] of Object.entries(rule.materials ?? {}))
+        // SEN-C-776（R24）：蓝图领过（或开局就有）就能盖，不扣蓝图。
+        if (!blueprintOwned(rules, s.blueprints_claimed, type)) return fail('NO_BLUEPRINT', { item: rule.blueprint });
+        // SEN-C-776（R29）：开垦区放得下这栋的占地（缺口不算）。
+        const fits = landRefusal(rules, s, ownCells(rule.width, rule.depth, rule.cutouts).length, ctx);
+        if (fits) return fail('NO_LAND', fits);
+        // SEN-C-776（R27、R28）：这块地上同种第 n 座的价钱，先材料（按规则先后）后金币；不够就拒绝，什么都不扣。
+        const price = buildingPrice(rules, type, s.buildings.filter(b => b.type === type).length);
+        for (const [item, need] of Object.entries(price.materials))
           if ((s.bag[item] ?? 0) < need) return fail('NOT_ENOUGH', { item, have: s.bag[item] ?? 0, need });
+        if (s.coins < price.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: price.coins });
         const id = s.buildings.reduce((m, b) => Math.max(m, b.id), 0) + 1;
         const building: BuildingState = { id, type, model: rule.model, x: c.x, y: c.y, width: rule.width, depth: rule.depth,
           rotation: c.rotation ?? 0, built_at: now };
-        if (rule.livestock) building.animals = [...rule.livestock.animals];
+        // SEN-C-776（R25）：养殖还没开（农场 2 级，R6）时盖好的养殖建筑先是空的，到级时住进开局的动物（upgrade_farm）。
+        const empty = Boolean(rule.livestock) && openRefusal(rules, s, 'ranching') !== null;
+        if (rule.livestock) building.animals = empty ? [] : [...rule.livestock.animals];
         if (rule.cutouts?.length) building.cutouts = rule.cutouts.map(r => [...r] as Cutout);
         const spot = spotRefusal(s, building, undefined, ctx);
         if (spot) return fail(spot.code, spot.detail);
         // SEN-C-600：这一类收回过、记着买过的动物的，带回来（不论规则现在带几只）。
-        if (rule.livestock) building.animals = unstashAnimals(s, type) ?? building.animals;
-        take(s.bag, rule.blueprint, 1);
-        for (const [item, need] of Object.entries(rule.materials ?? {})) take(s.bag, item, need);
+        if (rule.livestock && !empty) building.animals = unstashAnimals(s, type) ?? building.animals;
+        for (const [item, need] of Object.entries(price.materials)) take(s.bag, item, need);
+        s.coins -= price.coins;
         s.buildings.push(building);
         s.house = homeOf(s.buildings);
         break;
@@ -866,7 +947,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'store_building': {
-        // C-229（SEN-Q-344 D1–D3）：小屋不收；喂过还没下的不收；否则蓝图和规则材料全退，已下的产物进背包，动物随建筑拆掉。
+        // C-229（SEN-Q-344 D2、D3）：小屋不收；喂过还没下的不收。SEN-C-776（SEN-Q-1245 细则 8）：拆掉，退再盖回来的价的 1/5
+        // （blueprints.ts demolishRefund），已下的产物进背包，动物记下（再盖时带回）；这块地上的座数少一。
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         if (b.type === HOME_BUILDING) return fail('CANNOT_STORE', { building: c.building });
@@ -875,7 +957,7 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const mine = s.drops.filter(d => d.building === b.id);
         const waiting = mine.filter(d => d.ready_at > now);
         if (waiting.length) return fail('PRODUCING', { ready_at: Math.max(...waiting.map(d => d.ready_at)) });
-        for (const [item, n] of Object.entries({ [rule.blueprint]: 1, ...rule.materials })) s.bag[item] = (s.bag[item] ?? 0) + n;
+        refundPrice(s, demolishRefund(rules, b.type, s.buildings.filter(x => x.type === b.type).length));
         for (const d of mine) s.bag[d.item] = (s.bag[d.item] ?? 0) + d.amount;
         // SEN-C-600：买过的动物不丢，再摆这一类时带回。
         stashAnimals(s, b);
@@ -933,6 +1015,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
           // C-37（Q-39）：只在核心区的合法空格开垦：外围、地块外、没清的原有杂物、保护通道上拒绝。
           const ground = groundRefusal(s, ctx, [c.cell]);
           if (ground) return fail(ground.code, ground.detail);
+          // SEN-C-776（R29）：开垦区满了不能再开垦（先去 Scott 那里扩地）。
+          const fits = landRefusal(rules, s, 1, ctx);
+          if (fits) return fail('NO_LAND', fits);
         }
         if ((refused = pay())) return refused;
         s.tilled.push(c.cell);
@@ -1084,22 +1169,27 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         break;
       }
       case 'claim_blueprint': {
-        const rule = Object.hasOwn(eco.blueprints, c.blueprint) ? eco.blueprints[c.blueprint] : undefined;
-        if (!rule) return fail('UNKNOWN_BLUEPRINT');
-        if (Object.hasOwn(s.blueprints_claimed, c.blueprint)) return fail('BLUEPRINT_CLAIMED');
-        if (s.sales < rule.min_sales) return fail('CONDITION_NOT_MET', { sales: s.sales, min_sales: rule.min_sales });
-        // C-182（SEN-Q-282）：羊圈蓝图要累计交过 15 张委托单。
-        const minRequests = rule.min_requests ?? 0;
-        if (s.requests_done < minRequests) return fail('CONDITION_NOT_MET', { requests_done: s.requests_done, min_requests: minRequests });
-        // C-192（SEN-Q-282）：牛棚蓝图要农场 2 级才能买。
-        const minLevel = rule.min_level ?? 1;
+        // SEN-C-776（R23、R24）：到级在 Scott 处免费领，每张领一次，记下就一直能建；开局就有的不用领（BLUEPRINT_CLAIMED）。
+        const minLevel = blueprintLevel(rules, c.blueprint);
+        if (minLevel === null) return fail('UNKNOWN_BLUEPRINT');
+        if (blueprintOwned(rules, s.blueprints_claimed, c.blueprint)) return fail('BLUEPRINT_CLAIMED');
         if (s.level < minLevel) return fail('CONDITION_NOT_MET', { level: s.level, min_level: minLevel });
-        // C-181：带售价的蓝图（牛棚）要花金币买；单价只看服务端配置。
-        const price = rule.coins ?? 0;
-        if (s.coins < price) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: price });
-        s.coins -= price;
         s.blueprints_claimed[c.blueprint] = now;
-        s.bag[rule.item] = (s.bag[rule.item] ?? 0) + rule.amount;
+        break;
+      }
+      case 'expand_land': {
+        // SEN-C-776（R29–R31）：在 Scott 处买下一块扩地（客户端限定站位，同升级）。按买的先后，到级才能买；先材料后金币，不花体力。
+        const l = rules.land;
+        if (!l) return fail('NO_LAND_RULES');
+        const offer = nextLandOffer(l, landCap(l, coreCountOf(l, ctx?.geometry)), landStepsOf(s));
+        if (!offer) return fail('LAND_MAX', { area: landAreaOf(rules, s, ctx?.geometry) });
+        if (s.level < offer.level) return fail('CONDITION_NOT_MET', { level: s.level, min_level: offer.level });
+        for (const [item, need] of Object.entries(offer.items))
+          if ((s.bag[item] ?? 0) < need) return fail('NOT_ENOUGH', { item, have: s.bag[item] ?? 0, need });
+        if (s.coins < offer.coins) return fail('NOT_ENOUGH_COINS', { coins: s.coins, need: offer.coins });
+        for (const [item, need] of Object.entries(offer.items)) take(s.bag, item, need);
+        s.coins -= offer.coins;
+        s.land_steps = landStepsOf(s) + 1;
         break;
       }
       case 'feed': {
@@ -1107,7 +1197,9 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
-        if (!rule || !b.animals?.length) return fail('NOT_LIVESTOCK', { building: c.building });
+        if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
+        // SEN-C-776（R25）：养殖开放前盖的空棚。
+        if (!b.animals.length) return fail('NO_ANIMALS', { building: c.building });
         // C-181：喂一次 feed_amount 个（牛 5 根玉米〔C-231〕，鸡 1 根）。
         // C-186（C-186#8）：先查地上满没满，再查饲料——地上满了，手里有没有胡萝卜都喂不了，先提示捡。客户端 feed_refusal 同序。
         const portion = rule.feed_amount ?? 1;
@@ -1130,7 +1222,12 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         const b = s.buildings.find(x => x.id === c.building);
         if (!b) return fail('NO_BUILDING', { building: c.building });
         const rule = Object.hasOwn(rules.buildings, b.type) ? rules.buildings[b.type].livestock : undefined;
-        if (!rule || !b.animals?.length) return fail('NOT_LIVESTOCK', { building: c.building });
+        if (!rule || !Array.isArray(b.animals)) return fail('NOT_LIVESTOCK', { building: c.building });
+        // SEN-C-776（R25）：养殖开放前盖的空棚，到级才有动物、才能买。
+        if (!b.animals.length) {
+          const locked = openRefusal(rules, s, 'ranching');
+          return locked ? fail(locked.code, locked.detail) : fail('NO_ANIMALS', { building: c.building });
+        }
         if (!rule.buy) return fail('NOT_FOR_SALE', { building: c.building });
         const next = nextAnimal(rule, b.animals.length);
         if (!next) return fail('ANIMAL_LIMIT', { building: c.building, max: rule.buy.max });
@@ -1178,6 +1275,8 @@ export function applyFarmCommands(rules: ParcelRules, state: ParcelFarmState, co
         for (const [item, n] of Object.entries(next.gift ?? {})) s.bag[item] = (s.bag[item] ?? 0) + n;
         // 体力上限跟着加；体力已在本批开头结算到 now，满条时计时从 now 起，所以新加的上限从现在开始回。
         s.level = next.level;
+        // SEN-C-776（R25）：养殖开放的这一级，开放前盖的空棚住进开局的动物（收回过的先带回）。
+        if (!openRefusal(rules, s, 'ranching')) settleEmptyHouses(rules, s);
         break;
       }
       case 'accept_request': case 'deliver_request': case 'drop_request': {

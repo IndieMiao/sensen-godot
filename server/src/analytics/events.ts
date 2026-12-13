@@ -47,7 +47,7 @@ export function farmCommandEvents(rules: ParcelRules, commands: FarmCommand[], r
     if (c.type === 'sell')
       out.push({ event: EVENTS.marketSell, props: { ...base, item: c.item, count: c.count, coins: (sellPrice(rules, c.item) ?? 0) * c.count } });
     else if (c.type === 'claim_blueprint')
-      out.push({ event: EVENTS.blueprintClaimed, props: { ...base, blueprint: c.blueprint, item: rules.economy.blueprints[c.blueprint]?.item ?? null } });
+      out.push({ event: EVENTS.blueprintClaimed, props: { ...base, blueprint: c.blueprint, item: Object.hasOwn(rules.buildings, c.blueprint) ? rules.buildings[c.blueprint].blueprint : null } });
   }
   return out;
 }

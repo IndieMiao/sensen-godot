@@ -15,6 +15,13 @@ const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const T0 = Date.UTC(2026, 10, 23, 4);
 /** 首次进入后的农场。 */
 const welcomed = (): ParcelFarmState => welcome(rules, emptyFarm(), T0)!;
+/** SEN-C-776（R25）：开局礼包里井和鸡舍的木石已经用掉的农场（测采集、出售时只数采来的木石）。 */
+const spentStarter = (): ParcelFarmState => {
+  const s = welcomed();
+  delete s.bag.wood;
+  delete s.bag.stone;
+  return s;
+};
 
 function run(state: ParcelFarmState, commands: FarmCommand[], now = T0): ParcelFarmState {
   const out = applyFarmCommands(rules, state, commands, now);
@@ -36,12 +43,19 @@ function buyAnimals(state: ParcelFarmState, building: number, n: number, now = T
 }
 /** 井在这一格（C-151 的测试用位置，离其它测试用的格子都远）。 */
 const WELL_AT = { x: 30, y: 30 };
+/** SEN-C-776：先把盖一座 type 要的木石放进背包（盖完背包和放之前一样，测别的东西时用）。 */
+function withPrice(state: ParcelFarmState, type: string, coins = 0): ParcelFarmState {
+  const s = structuredClone(state);
+  for (const [item, n] of Object.entries(rules.buildings[type].materials ?? {})) s.bag[item] = (s.bag[item] ?? 0) + n;
+  s.coins += coins;
+  return s;
+}
 /**
- * C-151：浇 cells 这几格。没有井就先领补发（井的蓝图、水桶）、把井盖在 WELL_AT；每 3 格打一次水。
+ * C-151：浇 cells 这几格。没有井就先领补发（水桶）、把井盖在 WELL_AT（SEN-C-776：井的木石先补进背包，盖完背包不变）；每 3 格打一次水。
  */
 function watered(state: ParcelFarmState, cells: string[], now = T0): ParcelFarmState {
   let s = state.buildings?.some(b => b.type === 'well') ? state
-    : run(grant(rules, state, now)?.state ?? state, [{ type: 'place_building', building: 'well', ...WELL_AT, rotation: 0 }], now);
+    : run(withPrice(grant(rules, state, now)?.state ?? state, 'well'), [{ type: 'place_building', building: 'well', ...WELL_AT, rotation: 0 }], now);
   const well = s.buildings.find(b => b.type === 'well')!.id;
   for (let i = 0; i < cells.length; i += 3)
     s = run(s, [{ type: 'draw_water', building: well }, ...cells.slice(i, i + 3).map(cell => ({ type: 'water', cell }) as FarmCommand)], now);
@@ -51,18 +65,20 @@ function watered(state: ParcelFarmState, cells: string[], now = T0): ParcelFarmS
 describe('dynamic_farm.json', () => {
   it('ships the owner-approved numbers: Q-39 (C-34#14) and Q-40 (C-33#14)', () => {
     // Q-39: 1 hoe and 3 carrot seeds on first entry, carrots ripe 60 s after sowing by server time.
-    // Q-40: 1 first-house blueprint on first entry; the approved 3×3 cottage (C-30#12) is built as soon as it is placed.
-    expect(rules.welcome_gift).toEqual({ hoe_starter: 1, seed_carrot: 3, blueprint_cottage: 1 });
+    // SEN-C-776 (R25, final plan §9): the cottage, well and coop blueprints come from the start (economy.blueprints), with one
+    // well's and one coop's Timber and Stone in the gift (2 + 8 Timber, 4 + 4 Stone); the 3×3 cottage (C-30#12) needs none.
+    expect(rules.welcome_gift).toEqual({ hoe_starter: 1, seed_carrot: 3, wood: 10, stone: 8 });
     // C-150: the cottage, at most one per parcel, as Q-40's single first house; C-154 adds the 7×5 coop (its own describe).
-    // C-151: the well (well.glb, SEN-C-151's goal) on one cell as P0's well (modules/p0/p0_garden.gd), one at level 1
-    // (more wells come with farm levels, SEN-C-152).
+    // C-151: the well (well.glb, SEN-C-151's goal) on one cell as P0's well (modules/p0/p0_garden.gd). SEN-C-776 (R23, R24):
+    // as many wells as the land holds, each 2 Timber and 4 Stone, never ×1.25.
     expect(rules.buildings.cottage).toEqual({ model: 'cottage', blueprint: 'blueprint_cottage', width: 3, depth: 3, max: 1 });
-    expect(rules.buildings.well).toEqual({ model: 'well', blueprint: 'blueprint_well', width: 1, depth: 1, max: 1 });
+    expect(rules.buildings.well).toEqual({ model: 'well', blueprint: 'blueprint_well', width: 1, depth: 1, materials: { wood: 2, stone: 4 } });
     // C-181: the barn (its own describe; C-202: 11×6 less a 2×2); C-182: the sheep pen (its own describe).
     expect(Object.keys(rules.buildings)).toEqual(['cottage', 'coop', 'barn', 'sheep_pen', 'well']);
     // C-151 (owner SEN-C-137#6, #15): a pail holds 3 waterings, filled at a well; every farm gets one well blueprint and one pail, once.
     expect(rules.watering).toEqual({ well: 'well', pail: 'pail', pail_uses: 3 });
-    expect(rules.grants).toEqual({ watering: { blueprint_well: 1, pail: 1 } });
+    // SEN-C-776: the well's blueprint is no longer an item (R24); the grant keeps the pail.
+    expect(rules.grants).toEqual({ watering: { pail: 1 } });
     // C-148: sowing a carrot costs 3 Energy, P0's carrot (assets/p0/p0_content.json crops.crop_carrot.energy).
     // C-231 (SEN-C-223 report §2, owner SEN-Q-342): five more crops, each sold from its min_level (absent: 1).
     expect(rules.crops).toEqual({
@@ -93,6 +109,8 @@ describe('dynamic_farm.json', () => {
     expect(() => parseParcelRules({ ...rules, crops: { crop_carrot: { seed: 'seed_carrot', grow_seconds: 0, yield: 1 } } })).toThrow();
     expect(() => parseParcelRules({ ...rules, communities: [{ id: 'a', datasets: ['d'] }, { id: 'b', datasets: ['d'] }] })).toThrow();
     expect(() => parseParcelRules({ ...rules, buildings: { cottage: { model: 'cottage', width: 3, depth: 3, max: 1 } } })).toThrow();
+    // SEN-C-776: a first building's coins are 0–1,000,000.
+    expect(() => parseParcelRules({ ...rules, buildings: { ...rules.buildings, barn: { ...rules.buildings.barn, coins: -1 } } })).toThrow();
     expect(() => parseParcelRules({ ...rules, buildings: { cottage: { ...rules.buildings.cottage, max: 0 } } })).toThrow();
     expect(() => parseParcelRules({ ...rules, buildings: { cottage: { ...rules.buildings.cottage, width: 17 } } })).toThrow();
     // The cottage must stay: old saves' house and old clients' place_house are cottages.
@@ -107,7 +125,7 @@ describe('first entry gift', () => {
   it('a claimed parcel starts empty; the first entry gives the gift once, never again', () => {
     expect(emptyFarm()).toMatchObject({ bag: {}, welcomed_at: null, house: null });
     const once = welcomed();
-    expect(once.bag).toEqual({ hoe_starter: 1, seed_carrot: 3, blueprint_cottage: 1 });
+    expect(once.bag).toEqual({ hoe_starter: 1, seed_carrot: 3, wood: 10, stone: 8 });
     expect(once.welcomed_at).toBe(T0);
     expect(welcome(rules, once, T0 + 1000)).toBeNull();
     // Spent the gift: entering again still gives nothing back.
@@ -136,8 +154,8 @@ describe('parcel farm commands', () => {
     expect(s.cleared).toEqual(['3,3']);
     // C-151: sown on dry soil it does not grow until it is watered.
     expect(s.crops['3,3']).toEqual({ crop: 'crop_carrot', planted_at: T0, ripe_at: NEVER, watered_at: null });
-    // The blueprint and one seed are used.
-    expect(s.bag).toEqual({ hoe_starter: 1, seed_carrot: 2 });
+    // One seed is used; the cottage's blueprint stays (SEN-C-776 R24) and it takes no materials.
+    expect(s.bag).toEqual({ hoe_starter: 1, seed_carrot: 2, wood: 10, stone: 8 });
     expect(applyFarmCommands(rules, s, [{ type: 'harvest', cell: '3,3' }], T0 + 86_400_000)).toEqual({ ok: false, index: 0, code: 'NOT_WATERED' });
 
     const W = T0 + 30_000;
@@ -148,15 +166,16 @@ describe('parcel farm commands', () => {
     s = run(s, [{ type: 'harvest', cell: '3,3' }], W + 60_000);
     expect(s.crops).toEqual({});
     expect(s.tilled).toEqual(['3,3']);
-    expect(s.bag).toEqual({ hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, pail: 1 });
+    expect(s.bag).toEqual({ hoe_starter: 1, seed_carrot: 2, crop_carrot: 1, pail: 1, wood: 10, stone: 8 });
   });
 
-  it('the house needs the blueprint, goes down once, and stays off tilled ground; tilling stays off the house', () => {
-    expect(applyFarmCommands(rules, emptyFarm(), [{ type: 'place_house', x: 4, y: 4 }], T0)).toMatchObject({ ok: false, code: 'NO_BLUEPRINT' });
+  it('the house goes down once from the start blueprint, and stays off tilled ground; tilling stays off the house', () => {
+    // SEN-C-776 (R23): the cottage's blueprint is there from the start, before the first entry too.
+    expect(applyFarmCommands(rules, emptyFarm(), [{ type: 'place_house', x: 4, y: 4 }], T0)).toMatchObject({ ok: true });
     const s = run(welcomed(), [{ type: 'till', cell: '5,5' }]);
     expect(applyFarmCommands(rules, s, [{ type: 'place_house', x: 4, y: 4 }], T0)).toMatchObject({ ok: false, code: 'CELL_OCCUPIED', detail: { cells: ['5,5'] } });
     const housed = run(s, [{ type: 'place_house', x: 6, y: 6 }]);
-    expect(housed.bag.blueprint_cottage).toBeUndefined();
+    expect(housed.bag).toEqual(s.bag);
     expect(applyFarmCommands(rules, housed, [{ type: 'till', cell: '8,8' }], T0)).toMatchObject({ ok: false, code: 'CELL_OCCUPIED' });
     expect(applyFarmCommands(rules, housed, [{ type: 'place_house', x: 20, y: 20 }], T0)).toMatchObject({ ok: false, code: 'HOUSE_PLACED' });
     expect(applyFarmCommands(rules, welcomed(), [{ type: 'place_house', x: 1022, y: 0 }], T0)).toMatchObject({ ok: false, code: 'OUT_OF_BOUNDS' });
@@ -184,6 +203,8 @@ describe('parcel farm commands', () => {
 
 /** C-58（0.4.3）：地块金币、出售、外围采集、鸡舍蓝图。数值出处 C-30#29 第 3–5 题（C-30#30 按推荐写入）。 */
 describe('parcel economy (C-58)', () => {
+  /** SEN-C-776：这里数的是采来的木石，开局礼包里那份当已经用掉。 */
+  const welcomed = spentStarter;
   const ME = { parcel_id: 'p-3512001' };
   const RECIPE = 'outer-groves-v2';
   const obj = (model: string, cell: string, parcel = ME.parcel_id, recipe = RECIPE, n = 0) => `${parcel}:${recipe}:${model}:${cell}:${n}`;
@@ -218,12 +239,14 @@ describe('parcel economy (C-58)', () => {
     expect(rules.economy.gather.respawn_seconds).toBe(24 * 3600);
     expect(Object.fromEntries(Object.entries(rules.economy.gather.sources).map(([k, v]) => [k, [v.item, v.amount]])))
       .toEqual({ tree: ['wood', 2], flower: ['wild_herb', 1], rock: ['stone', 1] });
-    // C-181: the barn's blueprint is bought at Scott's, no sale needed: 600 coins from farm level 2 (C-192, SEN-Q-282).
-    // SEN-C-754 (R6): Ranching opens at farm Lv2, so the coop's blueprint waits for Lv2 too.
-    expect(rules.economy.blueprints).toEqual({ coop: { item: 'blueprint_coop', amount: 1, min_sales: 1, min_level: 2 },
-      barn: { item: 'blueprint_barn', amount: 1, min_sales: 0, min_level: 2, coins: 600 },
-      // C-182: the sheep pen's after 15 delivered requests at farm level 3, 1,200 coins (SEN-Q-282).
-      sheep_pen: { item: 'blueprint_sheep_pen', amount: 1, min_sales: 0, min_requests: 15, min_level: 3, coins: 1200 } });
+    // SEN-C-776 (R23–R26, final plan §9): the cottage, well and coop blueprints from the start; the barn's from farm Lv3 and the
+    // sheep pen's from Lv5, free at Scott's; their old prices (600, 1,200) are the first building's coins now.
+    expect(rules.economy.blueprints).toEqual({ cottage: { start: true }, well: { start: true }, coop: { start: true },
+      barn: { min_level: 3 }, sheep_pen: { min_level: 5 } });
+    // R28 (owner SEN-Q-1231 "1.5x 改为1.25x"): ×1.25 a building more on one parcel, not for the cottage and wells;
+    // demolishing gives back a fifth (owner SEN-Q-1245 rule 8).
+    expect(rules.economy.repeat).toEqual({ mult: 1.25, exempt: ['cottage', 'well'] });
+    expect(rules.economy.demolish).toEqual({ refund: 0.2 });
     // Coins start at 0, separate from the main farm.
     expect(emptyFarm()).toMatchObject({ coins: 0, sales: 0, gathered: {}, blueprints_claimed: {} });
   });
@@ -263,9 +286,15 @@ describe('parcel economy (C-58)', () => {
       b: { item: 'stone', amount: 1, max_objects: 1, models: ['m'] } } } })).toThrow();
     // The shipped file itself parses.
     expect(() => parseParcelRules(structuredClone(rules))).not.toThrow();
-    expect(bad({ ...eco, blueprints: { coop: { item: 'blueprint_coop', amount: 1, min_sales: -1 } } })).toThrow();
-    expect(bad({ ...eco, blueprints: { coop: { item: 'blueprint_coop', amount: 100, min_sales: 1 } } })).toThrow();
+    // SEN-C-776: a blueprint per building type, a level 1–99 or from the start, not both.
+    expect(bad({ ...eco, blueprints: { mill: { min_level: 3 } } })).toThrow();
+    expect(bad({ ...eco, blueprints: { coop: { min_level: 0 } } })).toThrow();
+    expect(bad({ ...eco, blueprints: { coop: { start: true, min_level: 2 } } })).toThrow();
+    expect(bad({ ...eco, blueprints: { coop: { start: 'yes' } } })).toThrow();
     expect(bad({ ...eco, blueprints: undefined })).toThrow();
+    expect(bad({ ...eco, repeat: { mult: 0.5, exempt: [] } })).toThrow();
+    expect(bad({ ...eco, repeat: { mult: 1.25, exempt: ['mill'] } })).toThrow();
+    expect(bad({ ...eco, demolish: { refund: 1.5 } })).toThrow();
   });
 
   it('an old C-31 save without economy fields reads as 0 coins, nothing sold, gathered or claimed; existing fields untouched', () => {
@@ -413,26 +442,24 @@ describe('parcel economy (C-58)', () => {
     expect(out.ok && out.state.energy!.value).toBe(maxEnergy(plain, welcomed()) - rules.energy.costs.gather);
   });
 
-  it('coop blueprint: refused before the first sale, given once after it, never again; from farm Lv2 (SEN-C-754)', () => {
-    const one = runAt(withCarrots(), [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
-    expect(tryAt(one, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2 } });
-    const s = { ...withCarrots(), level: 2 };
-    expect(tryAt(s, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { sales: 0, min_sales: 1 } });
-    // Gathering is not selling.
-    expect(tryAt(runAt(s, [{ type: 'gather', object: obj('wild_pz_tree_20', '41,7') }]), [{ type: 'claim_blueprint', blueprint: 'coop' }]))
-      .toMatchObject({ ok: false, code: 'CONDITION_NOT_MET' });
-    const sold = runAt(s, [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
-    const got = runAt(sold, [{ type: 'claim_blueprint', blueprint: 'coop' }], T0 + 5);
-    expect(got.bag.blueprint_coop).toBe(1);
-    expect(got.blueprints_claimed).toEqual({ coop: T0 + 5 });
-    expect(tryAt(got, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toMatchObject({ ok: false, code: 'BLUEPRINT_CLAIMED' });
-    // Spending or selling more does not re-open it.
-    const more = runAt(got, [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
-    expect(tryAt(more, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toMatchObject({ ok: false, code: 'BLUEPRINT_CLAIMED' });
-    expect(tryAt(sold, [{ type: 'claim_blueprint', blueprint: 'castle' }])).toMatchObject({ ok: false, code: 'UNKNOWN_BLUEPRINT' });
-    expect(tryAt(sold, [{ type: 'claim_blueprint', blueprint: '__proto__' }])).toMatchObject({ ok: false, code: 'UNKNOWN_BLUEPRINT' });
-    // Selling and claiming in one batch works (the sale counts at once).
-    expect(runAt(s, [{ type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' }]).bag.blueprint_coop).toBe(1);
+  it('SEN-C-776: Scott gives a blueprint free once its farm level is reached, never again; start blueprints need no claim', () => {
+    const s = withCarrots();
+    // R23, R25: the cottage, well and coop come from the start; nothing to claim, and no sale is asked for any more.
+    for (const blueprint of ['cottage', 'well', 'coop'])
+      expect(tryAt(s, [{ type: 'claim_blueprint', blueprint }])).toEqual({ ok: false, index: 0, code: 'BLUEPRINT_CLAIMED' });
+    expect(tryAt({ ...s, level: 2 }, [{ type: 'claim_blueprint', blueprint: 'barn' }]))
+      .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 2, min_level: 3 } });
+    const got = runAt({ ...s, level: 3 }, [{ type: 'claim_blueprint', blueprint: 'barn' }], T0 + 5);
+    // R24: claimed, not an item; no coins taken (the barn's 600 are its first building's price).
+    expect(got.blueprints_claimed).toEqual({ barn: T0 + 5 });
+    expect(got.bag).toEqual(s.bag);
+    expect(got.coins).toBe(s.coins);
+    expect(tryAt(got, [{ type: 'claim_blueprint', blueprint: 'barn' }])).toMatchObject({ ok: false, code: 'BLUEPRINT_CLAIMED' });
+    expect(tryAt({ ...s, level: 4 }, [{ type: 'claim_blueprint', blueprint: 'sheep_pen' }]))
+      .toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 4, min_level: 5 } });
+    expect(runAt({ ...s, level: 5 }, [{ type: 'claim_blueprint', blueprint: 'sheep_pen' }]).blueprints_claimed).toEqual({ sheep_pen: T0 });
+    expect(tryAt(s, [{ type: 'claim_blueprint', blueprint: 'castle' }])).toMatchObject({ ok: false, code: 'UNKNOWN_BLUEPRINT' });
+    expect(tryAt(s, [{ type: 'claim_blueprint', blueprint: '__proto__' }])).toMatchObject({ ok: false, code: 'UNKNOWN_BLUEPRINT' });
   });
 });
 
