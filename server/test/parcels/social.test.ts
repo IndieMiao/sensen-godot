@@ -353,8 +353,8 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     expect(socialStore.dms).toHaveLength(0);
     await sleep(100);
     expect(after(b, 0, 'dm')).toEqual([]);
-    // 收私聊不查年龄：好友照样能发给他（他自己的客户端不开私聊页）
-    expect(await dm(b, ann, 'to ann')).toMatchObject({ ok: true });
+    // SEN-C-782：收件人也查（这里另有专门一条），发给没有记录的 Ann 不存不推
+    expect(await dm(b, ann, 'to ann')).toEqual({ t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE, recipient: true });
     expect(await call(ann.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: true });
     expect(await dm(a, ben, 'hello')).toMatchObject({ ok: true, text: 'hello' });
     expect(await until(() => after(b, 0, 'dm')[0])).toMatchObject({ from: ann.handle, text: 'hello' });
@@ -365,7 +365,42 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     // 答“过”以后又改成“没过”：下一条就拦
     expect(await call(ann.token, 'POST', AGE_PATH, { ok: false }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
     expect(await dm(a, ben, 'once more')).toMatchObject({ ok: false, code: AGE_GATE });
-    expect(socialStore.dms.map(m => m.body)).toEqual(['to ann', 'hello', 'two', 'three', 'four', 'five']);
+    expect(socialStore.dms.map(m => m.body)).toEqual(['hello', 'two', 'three', 'four', 'five']);
+  });
+
+  it('SEN-C-782：收件人没有年龄记录、或答的是“没过”：发给他回 AGE_GATE 和 recipient: true，不存不推，不占发件人的限流；他答“过”以后照常收，答成“没过”下一条就拦', async () => {
+    const port = await real();
+    const ann = await account('Ann', true, null), ben = await account('Ben'), cat = await account('Cat', true, false);
+    await befriend(ann, ben);
+    await befriend(cat, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token), c = await social(port, cat.token);
+    const refused = { t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE, recipient: true };
+    // 私聊最多攒 5 条：发给没记录、没过的 8 条不算进 Ben 的限流
+    for (let i = 0; i < 4; i++) expect(await dm(b, ann, `hi ann ${i}`)).toEqual(refused);
+    for (let i = 0; i < 4; i++) expect(await dm(b, cat, `hi cat ${i}`)).toEqual(refused);
+    expect(socialStore.dms).toHaveLength(0);
+    await sleep(100);
+    expect([after(a, 0, 'dm'), after(c, 0, 'dm')]).toEqual([[], []]);
+    // 未读数也没有
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+    // 同一个 nonce 重发：照样拦，不存
+    expect(await dm(b, ann, 'retry', 'same-nonce')).toEqual(refused);
+    expect(await dm(b, ann, 'retry', 'same-nonce')).toEqual(refused);
+    // Ann 答“过”：照常收
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: true });
+    for (const w of ['one', 'two', 'three', 'four', 'five']) expect(await dm(b, ann, w)).toMatchObject({ ok: true, text: w });
+    expect(await until(() => after(a, 0, 'dm')[4])).toMatchObject({ from: ben.handle, text: 'five' });
+    clock += 60_000;
+    // Ann 又答成“没过”：下一条就拦，前面收下的不动
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: false }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(b, ann, 'six')).toEqual(refused);
+    // “没过”改不成“过”：Cat 仍收不到
+    expect(await call(cat.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(b, cat, 'still')).toEqual(refused);
+    await sleep(100);
+    expect(after(a, 0, 'dm').map(m => m.text)).toEqual(['one', 'two', 'three', 'four', 'five']);
+    expect(after(c, 0, 'dm')).toEqual([]);
+    expect(socialStore.dms.map(m => m.body)).toEqual(['one', 'two', 'three', 'four', 'five']);
   });
 
   it('SEN-C-720：年龄比条款先查；PARCEL_CHAT_AGE_GATE=0 时不查年龄，条款照查', async () => {
@@ -382,7 +417,9 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     a = await social(port, ann.token);
     const b = await social(port, ben.token);
     expect(await dm(a, ben, 'hi')).toMatchObject({ ok: false, code: TERMS_REQUIRED, version: 1 });
+    // SEN-C-782：开关关着时收件人也不查：没有记录的 Ann 照常收
     expect(await dm(b, ann, 'hi')).toMatchObject({ ok: true });
+    expect(await until(() => after(a, 0, 'dm')[0])).toMatchObject({ from: ben.handle, text: 'hi' });
   });
 
   it('词表和联系方式整句不发；超过限流回 TOO_FAST；30 秒内重复不发；被禁言回 MUTED 和解除时间', async () => {

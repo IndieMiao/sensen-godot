@@ -18,7 +18,10 @@
  * 长短、重复、限流、词表），再以 `{t:'said'}` 发给同一层看得见说话人、join 里写了 `chat` 的人（p0/online/hub.ts say）。
  * 每句记进 safety.roomChat（每层最近 10 分钟，只在内存），举报时从这里取原文。房间表每个房间有频道开关 `chat`：
  * 码头、驿站开（SEN-Q-835 R5），农场拜访这一期不开（`online.farm.chat` 不写为关）。发言先查聊天条款（C-526，SEN-C-557）：
- * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。好友开关 PARCEL_FRIENDS 关着时（SEN-C-654），buildApp 把房间表的频道
+ * 没同意当前版本回 TERMS_REQUIRED，这句不发、不记。年龄（SEN-C-720、SEN-C-782，age.ts）：没有记录或没过的发言回 AGE_GATE；
+ * 进开着频道的房间时也查（和禁言一起查，P0OnlineHub RoomChat.barred），这次进房不给他频道：joined 回 `chat: false`，同层的发言
+ * 不推给他，他的 say 直接回 AGE_GATE；查不出来也不给（ONLINE_UNAVAILABLE）。连着时答成“没过”（ageAnswered）马上收回；
+ * 答成“过”从下一次进房起给。开关 PARCEL_CHAT_AGE_GATE 关着时都不查。好友开关 PARCEL_FRIENDS 关着时（SEN-C-654），buildApp 把房间表的频道
  * 全当关传进来，这里按没有频道处理。
  */
 import { readFileSync } from 'node:fs';
@@ -199,7 +202,8 @@ export interface ParcelOnlineDeps {
   chat?: ChatGuard;
   /** 聊天条款（C-526 ChatTerms.check，SEN-C-557）：没同意当前版本的不让在频道发言。不传就不查（只有 buildApp 没配 parcels 时）。 */
   terms?: { check(player: string): Promise<{ code: string; version?: number } | null> };
-  /** 年龄（SEN-C-720 ParcelAges.check）：没有记录或没过的不让在频道发言，回 AGE_GATE。在条款之前查。不传就不查。 */
+  /** 年龄（SEN-C-720 ParcelAges.check）：没有记录或没过的不让在频道发言，回 AGE_GATE。在条款之前查。不传就不查。
+   * SEN-C-782：进开着频道的房间时也查，没过的这次进房不给频道（收不到同层的发言）。 */
   age?: { check(player: string): Promise<{ code: string } | null> };
   /** 最低版本门（SEN-C-749，version_gate.ts）：版本低于最低版本的握手回 426 update_required，不升级。不传就不查。 */
   gate?: Pick<P0Gate, 'check'>;
@@ -209,7 +213,9 @@ export interface ParcelOnline { hub: P0OnlineHub; rooms: OutpostRooms; closePlay
   /** 改昵称成功后（C-396）：同房的人马上收到新名牌，不用重连。 */
   renamed: (playerId: string, name: string | null) => void;
   /** SEN-C-509：买到装扮部件后（地块命令 buy 成功）：连着房间的这个人马上能穿给别人看，不用重连。 */
-  bought: (playerId: string, parts: string[]) => void }
+  bought: (playerId: string, parts: string[]) => void;
+  /** SEN-C-782：年龄答案存下以后（ParcelAges.answered）：现在查不过的（没过；开关关着时都过）马上收回频道。 */
+  ageAnswered: (playerId: string) => Promise<void> }
 
 /** 挂上 WebSocket 升级、在线人数接口，以及登出时立刻断开房间连接。 */
 export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDeps): ParcelOnline {
@@ -235,6 +241,8 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
     keep: (at, player, text) => recent.add(roomChatKey(at), player, text, now()),
     mutedUntil: player => guard.mutedUntil(player),
     told: (player, until) => guard.told(player, until),
+    // SEN-C-782：进房时没有记录或没过的不给频道，收不到同层的发言
+    ...(age ? { barred: async (player: string) => (await age.check(player))?.code ?? null } : {}),
   };
   const identify = async (req: IncomingMessage) => {
     const raw = req.headers.authorization;
@@ -288,5 +296,10 @@ export function registerParcelOnline(app: FastifyInstance, deps: ParcelOnlineDep
       deps.safety?.seen?.(playerId, name);
       hub.rename(playerId, name);
     },
-    bought: (playerId, parts) => hub.own(playerId, parts) };
+    bought: (playerId, parts) => hub.own(playerId, parts),
+    ageAnswered: async playerId => {
+      if (!chat || !age || ![...hub.conns].some(c => c.player === playerId)) return;
+      const refused = await age.check(playerId);
+      if (refused) hub.chatBarred(playerId, refused.code);
+    } };
 }

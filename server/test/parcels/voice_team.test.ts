@@ -19,7 +19,7 @@ import { MemoryStore } from '../../src/http/memory_store.js';
 import { DEFAULT_CONTENT_DIR, contentVersion, loadContent } from '../../src/domain/content.js';
 import { loadParcelRules } from '../../src/parcels/rules.js';
 import { MemoryParcelStore } from '../../src/parcels/store.js';
-import { loadParcelOnline } from '../../src/parcels/online.js';
+import { loadParcelOnline, ONLINE_PATH } from '../../src/parcels/online.js';
 import { MemorySafetyStore, ParcelSafety, PgSafetyStore, type SafetyStore } from '../../src/parcels/safety.js';
 import { DEFAULT_FRIEND_LIMITS, MemoryFriendStore } from '../../src/parcels/friends.js';
 import { MemoryChatMuteStore, PgChatMuteStore } from '../../src/parcels/chat_safety.js';
@@ -522,6 +522,38 @@ describe('屏蔽拆队，禁语音和举报生效', () => {
     expect(await post(ben, VOICE_PATHS.age, { ok: true })).toEqual({ status: 200, ok: true, age_ok: false });
     expect((await call(ann, 'GET', VOICE_PATHS.team)).json().team).toBeNull();
     expect(await join(ben)).toMatchObject({ status: 403, code: 'AGE_GATE' });
+  });
+
+  it('SEN-C-782：经语音的旧接口答成“没过”：开着频道的房间连接也马上收不到同层的发言，发言回 AGE_GATE', async () => {
+    const port = await real();
+    const ann = await account('Ann'), ben = await account('Ben');
+    const pier = config.rooms.find(r => r.chat)!.id;
+    const room = async (who: Who) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}${ONLINE_PATH}`, { headers: { authorization: `Bearer ${who.token}` } });
+      sockets.push(ws);
+      const c: Client = { ws, json: [] };
+      ws.on('message', (data, binary) => { if (!binary) c.json.push(JSON.parse(String(data))); });
+      await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
+      ws.send(JSON.stringify({ t: 'join', outpost: pier, chat: 1 }));
+      return { c, joined: await until(() => c.json.find(m => m.t === 'joined')) };
+    };
+    const a = await room(ann), b = await room(ben);
+    expect([a.joined.chat, b.joined.chat]).toEqual([true, true]);
+    const say = async (x: { c: Client; joined: Record<string, any> }, text: string) => {
+      const from = x.c.json.filter(m => m.t === 'say_result').length;
+      x.c.ws.send(JSON.stringify({ t: 'say', epoch: x.joined.epoch, text }));
+      return until(() => x.c.json.filter(m => m.t === 'say_result')[from]);
+    };
+    const said = (x: { c: Client }) => x.c.json.filter(m => m.t === 'said').map(m => m.text);
+    expect(await say(a, 'one')).toMatchObject({ ok: true });
+    await until(() => said(b).includes('one') || undefined);
+    expect(await post(ben, VOICE_PATHS.age, { ok: false })).toEqual({ status: 200, ok: true, age_ok: false });
+    clock += 60_000;
+    expect(await say(a, 'two')).toMatchObject({ ok: true });
+    await until(() => said(a).includes('two') || undefined);
+    await new Promise(r => setTimeout(r, 250));
+    expect(said(b)).toEqual(['one']);
+    expect(await say(b, 'me?')).toEqual({ t: 'say_result', ok: false, code: 'AGE_GATE' });
   });
 
   it('SEN-C-720：经 /v1/parcels/age 答的和语音读的是同一份；在那里改成没过也离队，语音的 status 跟着变', async () => {
