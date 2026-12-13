@@ -51,7 +51,7 @@ handle_path /dynamicfarm/* {
 |---|---|
 | `.env` 必填 | `POSTGRES_PASSWORD`、`TOKEN_PEPPER`、`TRUSTED_PROXIES`、`INVITE_EMAIL_DOMAIN`、`PG_IMAGE`、`AGE_RECIPIENT`、`SMTP_URL`、`MAIL_FROM`（后两项 C-101 起必填，含发信密码，只放 `.env`） |
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
-| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`DF_MIN_VERSION` / `DF_UPDATE_URL`（最低版本门的下限，不写为关；平时用 `ops.sh gate`，见下文“最低版本门”；SEN-C-749）、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS`（好友开关，不写或空为关，1 开，0 关，其它值拒绝启动；正式服不写，见上文“好友关闭”；SEN-C-551）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；好友开着时启动日志最后的 `friends=` 显示当前值，关着时是 `friends=off`；SEN-C-522）、`PARCEL_FRIEND_DECLINED_DAYS`（被拒绝的申请对发起方仍显示“已申请”的天数，到期清掉、可以重发，不写为 7，1–365；SEN-C-564）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`PARCEL_DM_RETENTION_DAYS`（私聊保留天数，不写为 30，1–3650；SEN-Q-835 D2。隐私政策对外写保留期：改值前先改政策并重新发布；SEN-C-523）、`PARCEL_SOCIAL_MAX_CONNECTIONS`（社交连接同时连着的上限，超过的回 503、客户端照常玩，不写为 2000；社交连接跟 `PARCEL_FRIENDS` 走，好友关着时不挂；启动日志最后的 `dm_retention_days=`、`social_max=` 显示当前值，好友关着时是 `social_max=off`；SEN-C-523）、`CHAT_TERMS_VERSION`（聊天前要同意的使用条款版本，1–9999 的整数，不写为 1；升上去以后所有人第一次聊天前要再同意一次；C-526。开语音 `DF_VOICE=1` 时不写为 2，写了也不能低于 2：第 2 版条款写了语音，跟语音一起上线，见 `docs/legal/dynamic-farm-terms.md`；SEN-C-559）、`CHAT_TERMS_URL`（条款页面地址，https，不写为空，客户端只显示文字、不带链接；正文和地址由合规卡定；C-526）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
+| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`DF_MIN_VERSION` / `DF_UPDATE_URL`（最低版本门的下限，不写为关；平时用 `ops.sh gate`，见下文“最低版本门”；SEN-C-749）、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS`（好友开关，不写或空为关，1 开，0 关，其它值拒绝启动；正式服不写，见上文“好友关闭”；SEN-C-551）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；好友开着时启动日志最后的 `friends=` 显示当前值，关着时是 `friends=off`；SEN-C-522）、`PARCEL_FRIEND_DECLINED_DAYS`（被拒绝的申请对发起方仍显示“已申请”的天数，到期清掉、可以重发，不写为 7，1–365；SEN-C-564）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`PARCEL_DM_RETENTION_DAYS`（私聊保留天数，不写为 30，1–3650；SEN-Q-835 D2。隐私政策对外写保留期：改值前先改政策并重新发布；SEN-C-523）、`PARCEL_SOCIAL_MAX_CONNECTIONS`（社交连接同时连着的上限，超过的回 503、客户端照常玩，不写为 2000；社交连接跟 `PARCEL_FRIENDS` 走，好友关着时不挂；启动日志最后的 `dm_retention_days=`、`social_max=` 显示当前值，好友关着时是 `social_max=off`；SEN-C-523）、`CHAT_TERMS_VERSION`（聊天前要同意的使用条款版本，1–9999 的整数，不写为 1；升上去以后所有人第一次聊天前要再同意一次；C-526。开语音 `DF_VOICE=1` 时不写为 2，写了也不能低于 2：第 2 版条款写了语音，跟语音一起上线，见 `docs/legal/dynamic-farm-terms.md`；SEN-C-559）、`CHAT_TERMS_URL`（条款页面地址，https，不写为空，客户端只显示文字、不带链接；正文和地址由合规卡定；C-526）、`PARCEL_CHAT_AGE_GATE`（私聊和房间频道发言前查服务端存的年龄页答案，没有记录或没过回 `AGE_GATE`；收也查：这样的账号进房不给频道、收不到同层的发言，私聊发给他不存不推，SEN-C-782；不写为开，0 关，其它值拒绝启动；启动日志的 `chat_age_gate=` 显示当前值；SEN-C-720）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`DYNAMIC_FARM_DEBUG_COINS`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`、`LIVEKIT_ADMIN_URL`、`LIVEKIT_MODE`、`VOICE_NAMESPACE`（钉成空值，语音关闭）、`NODE_OPTIONS`、`DATABASE_URL` |
 | 开语音时才写 | `DF_VOICE`（语音开关，只认一行 `DF_VOICE=1`，别的写法 `ops.sh check` 拒绝；开着时还要几项配套，见下文“好友组队语音”；SEN-C-739） |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
@@ -184,6 +184,36 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 恢复把备份里的行原样插回，再核对和备份逐字节相同才提交；那块地已经被别人认领等冲突时整体回滚，库保持原样。整库备份 `pre-guest-purge` 仍可按“备份与恢复”整体恢复。
 
 工具也可以直接用（`tools/guest_purge.ts plan | backup --out <新文件|-> | verify | purge | restore`，只连 `DATABASE_URL`），`purge` 和 `restore` 要写 `--confirm-database <库名>`。正式服上实际删除随正式服部署（H-71）另行确认，由主机操作员执行。
+
+## 老存档清档（C-751）
+
+动态农场方案最终版第 15 节 R49（所有者 SEN-Q-1164 第 1 点、SEN-Q-1201 选 A）：新规则上线的那一版一次清完，农场从头来，家和衣柜留着，不分批、不做新旧并存。本节只是工具；在正式服哪一版、哪天执行由所有者另行确认，由主机操作员执行，并提前在游戏里公告。
+
+- 清掉：每块已认领地块（`parcel_claims`）和闲置回收归档的存档（`parcel_reclaims`）的农场存档整份换成新档——农场等级、金币、背包、建筑、作物、动物、掉落、厨房和厨房升级、委托、钓鱼、披萨店进度和存档里任何别的字段（以后加的仓库、加工队列、技能经验也一样）。下次进入自家地块时首次赠品和一次性补发照新玩家重新发。
+- 留下：认领行本身（哪块地归谁、数据集、中心点、认领时间），所以地块归属和城市 3D 楼的认领同步（SEN-C-725）不变；衣柜（买过的装扮部件 `parts_bought`、保存的穿搭 `outfit`）从旧档挑出来放回新档。别的表一张不碰：账号和登录、名字、好友、聊天、屏蔽、举报、禁言、语音封禁、年龄回答、串门设置。
+- 新档带换代号 `generation`（第一次清是 1，之后每清一次加一）。客户端读到的换代号和设备上记的不同，就清掉设备上这块地的引导标记（`modules/dynamic_farm/parcel_generation.gd`）。
+
+运维开关写在 `.env`（不写按默认）：
+
+| 开关 | 取值 | 默认 |
+|---|---|---|
+| `PARCEL_WIPE_BACKUP` | `1` 清档前整库备份并单独备份地块存档；`0` 不备份直接清 | `1` |
+| `PARCEL_WIPE_BACKUP_DAYS` | 清档备份留几天，1–3650 | `30` |
+| `PARCEL_WIPE_WARDROBE` | `keep` 衣柜留着；`coins` 买过的部件按 `wardrobe.prices` 现价折成新档金币（已下架的按 0），用到买来部件的穿搭一起去掉 | `keep` |
+
+| 步骤 | 命令（在主机部署目录） |
+|---|---|
+| 演练（只统计、不写库） | `./ops.sh farm-wipe plan`：受影响的账号数（有账号的、游客）、各类数据条数、存档里的字段、衣柜件数、会用的换代号 |
+| 清档 | `./ops.sh farm-wipe run --operator <执行人> --confirm-wipe` |
+| 恢复到清档前 | `AGE_IDENTITY=<私钥文件> ./ops.sh farm-wipe restore <backups/dynamicfarm-farm-wipe-….txt.age> --operator <执行人> --confirm-restore` |
+| 删过期的清档备份 | `./ops.sh farm-wipe prune`（每次清档后也自动跑一次） |
+| 运行记录 | `./ops.sh farm-wipe runs`：每次清档、恢复的执行人、时间、开关、各类条数和备份指纹（表 `parcel_farm_wipes`） |
+
+`run` 的顺序（`PARCEL_WIPE_BACKUP=1` 时），任何一步失败都停下，什么都不清：整库备份（标签 `pre-farm-wipe`）→ 地块存档备份到主机明文临时文件、`verify` 核对 → 用 `AGE_RECIPIENT` 加密成 `backups/dynamicfarm-farm-wipe-<时间>-keep<天>d.txt.age` → 把同一份备份交给工具：工具锁住两张表，重新取一遍，必须和备份逐字节相同才清（备份之后有人存档就不清，请在维护窗口里做）；清完核对每行都是新档、认领一行没少没换主人，写运行记录，不对就整体回滚 → 删掉明文，按文件名里的天数删过期的清档备份。
+
+恢复：认领还在、还是同一个玩家的，存档恢复成清档前（版本号只增不减，拿着清档后版本的客户端会重新读档）；认领已不在、玩家还在、这块地也没人占的，整行插回；账号已删的不插回；这块地已归别人或他已有别的地块的算冲突，默认整体不恢复，确认后加 `--skip-conflicts` 跳过它们。清档后才认领的地块不动。
+
+工具也可以直接用（`tools/farm_wipe.ts plan | backup --out <新文件|-> | verify | wipe | restore | runs`，只连 `DATABASE_URL`，开关同上，也可用同名选项），`wipe` 和 `restore` 要写 `--confirm-database <库名>` 和 `--operator <执行人>`。
 
 ## 房间里的举报（C-330）
 

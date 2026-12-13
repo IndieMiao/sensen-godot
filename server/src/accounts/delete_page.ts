@@ -5,13 +5,13 @@
  * /v1 还是 /preview/journey/v1 下都能用。两种证明身份的方式：密码，或发到邮箱的删号验证码。
  *
  * “What we delete”照隐私政策 docs/legal/dynamic-farm-privacy.md 的 “Delete your account” 写（SEN-C-719）。
- * voiceChat 关着时照不含语音的一版（dynamic-farm-privacy-no-voice.md）：不提禁语音、年龄记录和语音队——
- * 年龄答案只由语音接口存（parcel_age_answers），语音不开就没有这条记录。
+ * voiceChat 关着时照不含语音的一版（dynamic-farm-privacy-no-voice.md）：不提禁语音和语音队。年龄记录两版都列：
+ * SEN-C-720 起语音关着时年龄答案也存（/v1/parcels/age，parcel_age_answers）。
  */
 export function deletePageHtml(opts: { voiceChat: boolean }): string {
   const social = opts.voiceChat
     ? "Your friends and friend requests, all private messages between you and other players, any mute, any voice chat ban and whether you're old enough to chat, and your agreement to our Terms of Service."
-    : 'Your friends and friend requests, all private messages between you and other players, any mute, and your agreement to our Terms of Service.';
+    : "Your friends and friend requests, all private messages between you and other players, any mute and whether you're old enough to chat, and your agreement to our Terms of Service.";
   const voiceTeam = opts.voiceChat ? "\n      <li>If you're in a voice team, you leave it and voice chat disconnects right away.</li>" : '';
   return `<!doctype html>
 <html lang="en">

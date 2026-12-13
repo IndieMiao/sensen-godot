@@ -49,7 +49,8 @@ import type { NameBlocklist } from '../accounts/name_filter.js';
 import { MemoryVisitStore, ParcelVisits, registerParcelVisits, type VisitStore } from '../parcels/visits.js';
 import { MemorySocialStore, ParcelSocial, SOCIAL_PATH, registerParcelSocial, type SocialStore } from '../parcels/social.js';
 import { dfGateHealth, registerParcelGate, type ParcelVersionGate } from '../parcels/version_gate.js';
-import { MemoryAgeStore, registerVoiceTeams, VOICE_TEAM_DEFAULTS, VoiceTeams, type AgeStore, type DfVoiceConfig, type VoiceTeamDeps } from '../parcels/voice_team.js';
+import { registerVoiceTeams, VOICE_TEAM_DEFAULTS, VoiceTeams, type DfVoiceConfig, type VoiceTeamDeps } from '../parcels/voice_team.js';
+import { MemoryAgeStore, ParcelAges, registerParcelAges, type AgeStore } from '../parcels/age.js';
 import { ChatTerms, DEFAULT_CHAT_TERMS, MemoryChatTermsStore, registerChatTerms, type ChatTermsConfig, type ChatTermsStore } from '../parcels/chat_terms.js';
 import { AppearanceCatalog } from '../realtime/appearance.js';
 
@@ -175,7 +176,13 @@ export interface AppDeps {
   dfVoiceMedia?: VoiceMedia;
   dfVoiceLimits?: VoiceTeamDeps['limits'];
   parcelVoiceBans?: ChatMuteStore;
+  /**
+   * Age answers (SEN-C-720): the age page's yes / no on GET / POST /v1/parcels/age whether voice is on or not (PgAgeStore on
+   * parcel_age_answers; absent, an in-memory store), the same store voice reads. parcelChatAgeGate (PARCEL_CHAT_AGE_GATE,
+   * default true): private messages and room channel lines from an account with no answer or a no are refused, 403 AGE_GATE.
+   */
   parcelAges?: AgeStore;
+  parcelChatAgeGate?: boolean;
   /**
    * The dynamic farm's minimum client version (SEN-C-749, parcels/version_gate.ts): a /v1/parcels request or a rooms / social
    * upgrade from a client below it gets 426 update_required. Absent (tests, local runs) or with minimum 0, nothing is refused.
@@ -513,6 +520,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // with 403 TERMS_REQUIRED without the current version agreed. Accounts only, as chat itself.
   const chatTerms = deps.parcels ? new ChatTerms(deps.parcelChatTerms ?? new MemoryChatTermsStore(), deps.chatTerms ?? DEFAULT_CHAT_TERMS, deps.now) : null;
   if (chatTerms) registerChatTerms(app, chatTerms, accountAuth);
+  // SEN-C-720: the age page's answer kept with the account, voice on or off; every path that sends a chat message asks
+  // parcelAges.check before the terms and refuses with 403 AGE_GATE without a yes. Voice reads the same store.
+  const parcelAges = deps.parcels ? new ParcelAges(deps.parcelAges ?? new MemoryAgeStore(), deps.parcelChatAgeGate ?? true, deps.now,
+    line => app.log.warn(line)) : null;
+  if (parcelAges) registerParcelAges(app, parcelAges, accountAuth);
   // C-326: accounts only, as the Journey rooms (a guest token is not signed in there); the name tag is the nickname.
   let parcelOnline: ParcelOnline | null = null;
   // C-330: a Block hides two players from each other in every room (the hub's hides); Report keeps a fixed reason.
@@ -552,7 +564,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       const friendStore = friends.store;
       parcelSocial = new ParcelSocial({
         store: deps.parcelSocial ?? new MemorySocialStore(async (a, b) => (await friendStore.friendIds(a)).includes(b)),
-        friends, safety: parcelSafety, chat: parcelChat, ...(chatTerms ? { terms: chatTerms } : {}), now: deps.now,
+        friends, safety: parcelSafety, chat: parcelChat, ...(chatTerms ? { terms: chatTerms } : {}), ...(parcelAges ? { age: parcelAges } : {}),
+        now: deps.now,
         account: async raw => { const p = await authHeader(raw); return p && !isGuest(p) ? p : null; },
         ...deps.parcelSocialOptions, log: line => app.log.warn(line), ...(deps.parcelGate ? { gate: deps.parcelGate } : {}) });
       parcelSocial.watch(friends);
@@ -572,17 +585,30 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       chat: parcelChat,
       // SEN-C-557: and the chat terms first, as private messages (C-526)
       ...(chatTerms ? { terms: chatTerms } : {}),
+      // SEN-C-720: and the age before them, as private messages
+      ...(parcelAges ? { age: parcelAges } : {}),
       // SEN-C-749: the same minimum version as the parcel routes
       ...(deps.parcelGate ? { gate: deps.parcelGate } : {}),
     });
     social?.attach(parcelOnline.rooms, parcelVisits ?? undefined);
+    // SEN-C-782: a no kept mid-session (either age route) takes the room channel from that player's connection at once
+    if (parcelAges) {
+      const online = parcelOnline;
+      parcelAges.answered = player => online.ageAnswered(player);
+    }
     if (social && parcelFriends && deps.dfVoice) {
       const bans = deps.parcelVoiceBans ?? new MemoryChatMuteStore(async id => seen.get(id) ?? null);
-      const teams = new VoiceTeams({ friends: parcelFriends, safety: parcelSafety, social, bans, ages: deps.parcelAges ?? new MemoryAgeStore(),
+      const teams = new VoiceTeams({ friends: parcelFriends, safety: parcelSafety, social, bans, ages: parcelAges?.store ?? deps.parcelAges ?? new MemoryAgeStore(),
         ...(chatTerms ? { terms: chatTerms } : {}), store: deps.store, config: deps.dfVoice, now: deps.now,
         ...(deps.dfVoiceMedia ? { media: deps.dfVoiceMedia } : {}), ...(deps.dfVoiceLimits ? { limits: deps.dfVoiceLimits } : {}),
         log: line => app.log.warn(line) });
       social.onlineChanged = (player, on) => teams.onlineChanged(player, on);
+      // SEN-C-720: a no kept through /v1/parcels/age takes the player out of the team, as one through /v1/parcels/voice/age
+      if (parcelAges) {
+        const rooms = parcelAges.answered;
+        parcelAges.answered = async (player, stored) => { await rooms?.(player, stored); await teams.ageAnswered(player, stored); };
+        teams.ageStored = player => parcelOnline!.ageAnswered(player);
+      }
       // A Block between two teammates splits them (after the rooms' own hook: visits, friends).
       const roomBlocked = parcelSafety.blocked;
       parcelSafety.blocked = async (a, b) => { await roomBlocked?.(a, b); await teams.blocked(a, b); };
@@ -630,6 +656,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       await parcelSocial?.forget(playerId);
       await voiceTeams?.forget(playerId);
       await chatTerms?.forget(playerId);
+      await parcelAges?.forget(playerId);
     },
     // C-396: a saved nickname reaches the others in the player's dynamic farm room at once (their tag), no reconnect.
     renamed: async (playerId, name) => { parcelOnline?.renamed(playerId, name); },

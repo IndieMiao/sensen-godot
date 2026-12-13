@@ -538,6 +538,24 @@ func the_chat(f: Node) -> void:
 	verify(f.terms.refusals == 1 and f.terms.asked == 1 and page.field.text == "hello" and page.messages.back().id == 21,
 		"TERMS_REQUIRED: the terms card again, the words back")
 	page.field.text = ""
+	# SEN-C-720: the server keeps no age answer for this account (or a no): no message, the words back, the line, the
+	# answer sent again
+	var age_again := [0]
+	page.age_refused = func() -> void: age_again[0] += 1
+	page.send("hi there")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "AGE_GATE"}))
+	await frames(3)
+	verify(page.messages.back().id == 21 and page.field.text == "hi there" and page.toast.current_text() == "Chat isn't available for this account."
+		and age_again[0] == 1 and f.terms.refusals == 1, "AGE_GATE: no message, the words back, `Chat isn't available for this account.`, the age sent again")
+	page.field.text = ""
+	# SEN-C-782: the friend's account has no age answer (or a no): the same line, the words back, this phone's answer not sent
+	page.toast.dismiss()
+	page.send("hi again")
+	f.social.receive(JSON.stringify({"t": "dm_result", "nonce": page.messages.back().nonce, "ok": false, "code": "AGE_GATE", "recipient": true}))
+	await frames(3)
+	verify(page.messages.back().id == 21 and page.field.text == "hi again" and page.toast.current_text() == "Chat isn't available for this account."
+		and age_again[0] == 1, "AGE_GATE for the recipient: no message, the words back, the same line, the age not sent again")
+	page.field.text = ""
 	# a message coming in
 	sent.clear()
 	f.social.receive(JSON.stringify({"t": "dm", "from": LEO, "id": 30, "text": "where r u", "at": now}))

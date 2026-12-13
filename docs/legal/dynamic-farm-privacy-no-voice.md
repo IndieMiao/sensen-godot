@@ -1,8 +1,9 @@
 # Gensen 隐私政策全文（不含语音，动态农场 App，中英）
 
-SEN-C-717。0.4.13 好友、私聊、房间聊天上线而组队语音不开时（语音真机 SEN-C-544 没过，SEN-C-697#32）发布用的隐私政策全文，地址同 `https://gensen.app/privacy-dynamic-farm`。由 `docs/legal/dynamic-farm-privacy.md` 的“英文”“中文”两节去掉语音的句子得到（去掉的是：账号里的年龄记录一条、“Voice chat／语音聊天”整段、语音举报一条、语音队一段、屏蔽时同队一句、“怎么用”里语音一条和“或禁语音”、服务器所在地里的语音服务器、禁语音保留期、删号里的禁语音和年龄记录及离队一句、儿童一节里的语音和“登录后存在账号下”一句），其余逐字相同。依据、代码对照和发现的问题都看那份文件，本文件只放可以直接发布的正文。
+SEN-C-717。0.4.13 好友、私聊、房间聊天上线而组队语音不开时（语音真机 SEN-C-544 没过，SEN-C-697#32）发布用的隐私政策全文，地址同 `https://gensen.app/privacy-dynamic-farm`。由 `docs/legal/dynamic-farm-privacy.md` 的“英文”“中文”两节去掉语音的句子得到（去掉的是：“Voice chat／语音聊天”整段、语音举报一条、语音队一段、屏蔽时同队一句、“怎么用”里语音一条和“或禁语音”、服务器所在地里的语音服务器、禁语音保留期、删号里的禁语音及离队一句、账号和儿童一节里的“语音聊天”几个字），其余逐字相同。依据、代码对照和发现的问题都看那份文件，本文件只放可以直接发布的正文。
 
-- 年龄记录只有语音的接口会存到服务端（`POST /v1/parcels/voice/age`，语音关着时回 503），所以不开语音时“你的账号”和“儿童”里不写服务端存年龄。
+- **SEN-C-720 改了三处（中英同改），发布前交所有者本人批**：服务端从 SEN-C-720 起不管语音开不开都存年龄页的答案（`GET`／`POST /v1/parcels/age`，表 `parcel_age_answers`），私聊和房间聊天发出前服务端也查（没有记录或没过回 `AGE_GATE`）。所以“你的账号”加回年龄记录一条、“删除账号”加回年龄记录、“儿童”加回“登录后存在账号下，换手机不用再答”一句，都照含语音一版的原句去掉语音。改前改后原文见 `docs/plans/C-720.md`。
+- SEN-C-720 之前（0.4.13 发布的这一版）：年龄记录只有语音的接口会存到服务端（`POST /v1/parcels/voice/age`，语音关着时回 503），所以那时不开语音的一版“你的账号”和“儿童”里不写服务端存年龄。SEN-C-720 合并、正式服部署后，要发布本文件现在的正文（所有者批过以后）；没批之前不要把 SEN-C-720 部署到正式服，否则服务端存了年龄、政策却没写。
 - 对应的使用条款是第 1 版 `docs/legal/dynamic-farm-terms-v1.md`，正式服 `CHAT_TERMS_VERSION` 不写（默认 1）。
 - 之后开语音时，换成 `docs/legal/dynamic-farm-privacy.md` 全文和条款第 2 版一起重新发布，再开 `DF_VOICE`。
 - 改 `docs/legal/dynamic-farm-privacy.md` 正文里和语音无关的句子时，本文件同改。
@@ -24,6 +25,7 @@ This policy covers the Gensen app and its game service. "We" means Gensen, its m
 - If you sign in with Google: your Google account ID, your email address, and your first name as your starting nickname.
 - Your nickname, and your gender and birthday if you add them. We don't save a birthday if you're under 13.
 - When you agreed to our Terms of Service, and to which version.
+- Whether you're old enough to use chat: only yes or no, not your birth year.
 
 **Your farm**
 
@@ -140,13 +142,13 @@ Our encrypted backups can keep deleted data until those backups are deleted. Aft
 
 ## Delete your account
 
-Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you. It also deletes your friends and friend requests, all private messages between you and other players, any mute, and your agreement to our Terms of Service.
+Delete your account at https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete. This deletes your account, profile, profile picture, farm and Farm visits setting. It also deletes any blocks between you and other players, and reports you made or that are about you. It also deletes your friends and friend requests, all private messages between you and other players, any mute and whether you're old enough to chat, and your agreement to our Terms of Service.
 
 ## Children
 
 Gensen isn't meant for children under 13. We don't knowingly collect personal information from children under 13.
 
-When you first open Gensen, or first open it after an update, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year.
+When you first open Gensen, or first open it after an update, it asks your birth year. If you're under 14, you can't send private messages or use room chat. We keep only whether you're old enough to chat, not your birth year. Once you're signed in, we also store this answer with your account, so you aren't asked again on another phone.
 
 ## Contact us
 
@@ -172,6 +174,7 @@ When we change this policy, we update it here and change the date above.
 - 用 Google 登录时：你的 Google 账号编号、邮箱地址，以及作为初始昵称的名字。
 - 你的昵称，以及你选填的性别和生日。未满 13 岁的生日不保存。
 - 你同意使用条款的时间，以及同意的是哪一版。
+- 你是否达到聊天的年龄：只记是或否，不记出生年份。
 
 **你的农场**
 
@@ -288,13 +291,13 @@ Mixpanel 把这些数据存放在美国。我们只用它改进游戏，不用�
 
 ## 删除账号
 
-在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。你的好友和好友申请、你和其他玩家之间的全部私聊、禁言记录，以及你同意使用条款的记录也一并删掉。
+在 https://farm.sensenjoy.cn/dynamicfarm/v1/account/delete 删除账号。删除后你的账号、资料、头像、农场和“Farm visits”设置都会删掉，你和其他玩家之间的屏蔽、你提交的举报和针对你的举报也一并删掉。你的好友和好友申请、你和其他玩家之间的全部私聊、禁言记录和你是否达到聊天年龄的记录，以及你同意使用条款的记录也一并删掉。
 
 ## 儿童
 
 Gensen 不面向 13 岁以下的儿童。我们不会有意收集 13 岁以下儿童的个人信息。
 
-你第一次打开 Gensen，或更新后第一次打开时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。
+你第一次打开 Gensen，或更新后第一次打开时，它会问你的出生年份。未满 14 岁不能发私聊，也不能用房间聊天。我们只保存你是否达到聊天的年龄，不保存出生年份。登录后我们也把这个答案存在你的账号下，换手机不用再答。
 
 ## 联系我们
 

@@ -24,6 +24,7 @@ import { MemoryChatMuteStore } from '../../src/parcels/chat_safety.js';
 import { DM_PATHS, MemorySocialStore, ParcelSocial, PgSocialStore, SOCIAL_DEFAULTS, SOCIAL_PATH, scheduleDmPurge, socialFromEnv,
   type SocialStore } from '../../src/parcels/social.js';
 import { CHAT_TERMS_PATH, TERMS_REQUIRED } from '../../src/parcels/chat_terms.js';
+import { AGE_GATE, AGE_PATH } from '../../src/parcels/age.js';
 import { publicPlayer } from '../../src/p0/online/hub.js';
 import { migrate, truncateAll } from '../../src/db/migrate.js';
 
@@ -78,7 +79,7 @@ const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const after = (c: Client, from: number, t: string) => c.json.slice(from).filter(m => m.t === t);
 const listen = async (a: FastifyInstance) => Number(new URL(await a.listen({ port: 0, host: '127.0.0.1' })).port);
 
-async function real(opts: { presence_ms?: number; watchMs?: number } = {}) {
+async function real(opts: { presence_ms?: number; watchMs?: number; chatAgeGate?: boolean } = {}) {
   clock = Date.now();
   const store = new MemoryStore({ content, timezone: 'America/Los_Angeles', plot: plotFor(content), now: () => clock, contentVersion: contentVersion(DEFAULT_CONTENT_DIR) });
   safetyStore = new MemorySafetyStore(async id => store.displayNameOf(id));
@@ -89,19 +90,24 @@ async function real(opts: { presence_ms?: number; watchMs?: number } = {}) {
     regionsFile: path.join(DEFAULT_CONTENT_DIR, 'regions.json'), pepper: 'test-pepper', now: () => clock,
     parcels: { store: new MemoryParcelStore(id => store.displayNameOf(id)), rules, reselect: false }, parcelOnline: config,
     parcelSafety: safetyStore, parcelFriends: friendStore, parcelSocial: socialStore, chat: { mutes, ...(opts.watchMs ? { watchMs: opts.watchMs } : {}) },
-    parcelFriendsOn: true,
+    parcelFriendsOn: true, ...(opts.chatAgeGate !== undefined ? { parcelChatAgeGate: opts.chatAgeGate } : {}),
     parcelSocialOptions: { timing: { presence_ms: opts.presence_ms ?? 200 } } });
   return listen(app);
 }
 let network = 0;
 interface Who { token: string; player: string; handle: string }
-/** 注册一个邮箱账号；agree 为 true 时顺带同意当前版本的聊天条款（C-526，发私聊要先同意）。 */
-async function account(name: string, agree = true): Promise<Who> {
+/**
+ * 注册一个邮箱账号；agree 为 true 时顺带同意当前版本的聊天条款（C-526，发私聊要先同意）；age 不为 null 时把年龄页的答案
+ * 报给服务端（SEN-C-720，发私聊要答过“过”）。
+ */
+async function account(name: string, agree = true, age: boolean | null = true): Promise<Who> {
   const res = await app!.inject({ method: 'POST', url: '/v1/auth/email/register', remoteAddress: `198.51.100.${++network % 250}`,
     payload: { email: `${name.toLowerCase()}@example.com`, password: 'correct horse', display_name: name } });
   expect(res.statusCode).toBe(201);
   if (agree) expect((await app!.inject({ method: 'POST', url: CHAT_TERMS_PATH, payload: { version: 1 },
     headers: { authorization: `Bearer ${res.json().token}` } })).statusCode).toBe(200);
+  if (age !== null) expect((await app!.inject({ method: 'POST', url: AGE_PATH, payload: { ok: age },
+    headers: { authorization: `Bearer ${res.json().token}` } })).json()).toEqual({ ok: true, age_ok: age });
   return { token: res.json().token, player: res.json().player_id, handle: publicPlayer(res.json().player_id) };
 }
 /** 直接在存储里加好友（不经过房间，连社交连接之前用）。 */
@@ -333,6 +339,87 @@ describe('过滤、限流、禁言对私聊生效；举报附私聊原文', () =
     expect((await call(ann.token, 'POST', CHAT_TERMS_PATH, { version: 1 })).statusCode).toBe(200);
     expect(await dm(a, ben, 'hello')).toMatchObject({ ok: true, text: 'hello' });
     expect(await until(() => after(b, 0, 'dm')[0])).toMatchObject({ from: ann.handle, text: 'hello' });
+  });
+
+  it('SEN-C-720：服务端没有年龄记录、或答的是“没过”：直接连社交连接发私聊回 AGE_GATE，消息不存不发，也不占限流；答“过”以后照常发', async () => {
+    const port = await real();
+    const ann = await account('Ann', true, null), ben = await account('Ben'), cat = await account('Cat', true, false);
+    await befriend(ann, ben);
+    await befriend(cat, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token), c = await social(port, cat.token);
+    // 私聊最多攒 5 条（CHAT_DEFAULTS.direct）：被年龄拦下的 8 条不算，答“过”以后马上能连发 5 条
+    for (let i = 0; i < 8; i++) expect(await dm(a, ben, `hello ${i}`)).toEqual({ t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE });
+    expect(await dm(c, ben, 'hi')).toEqual({ t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE });
+    expect(socialStore.dms).toHaveLength(0);
+    await sleep(100);
+    expect(after(b, 0, 'dm')).toEqual([]);
+    // SEN-C-782：收件人也查（这里另有专门一条），发给没有记录的 Ann 不存不推
+    expect(await dm(b, ann, 'to ann')).toEqual({ t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE, recipient: true });
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: true });
+    expect(await dm(a, ben, 'hello')).toMatchObject({ ok: true, text: 'hello' });
+    expect(await until(() => after(b, 0, 'dm')[0])).toMatchObject({ from: ann.handle, text: 'hello' });
+    for (const w of ['two', 'three', 'four', 'five']) expect(await dm(a, ben, w)).toMatchObject({ ok: true, text: w });
+    // 答过“没过”的改不成“过”：仍然发不了
+    expect(await call(cat.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(c, ben, 'hi again')).toMatchObject({ ok: false, code: AGE_GATE });
+    // 答“过”以后又改成“没过”：下一条就拦
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: false }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(a, ben, 'once more')).toMatchObject({ ok: false, code: AGE_GATE });
+    expect(socialStore.dms.map(m => m.body)).toEqual(['hello', 'two', 'three', 'four', 'five']);
+  });
+
+  it('SEN-C-782：收件人没有年龄记录、或答的是“没过”：发给他回 AGE_GATE 和 recipient: true，不存不推，不占发件人的限流；他答“过”以后照常收，答成“没过”下一条就拦', async () => {
+    const port = await real();
+    const ann = await account('Ann', true, null), ben = await account('Ben'), cat = await account('Cat', true, false);
+    await befriend(ann, ben);
+    await befriend(cat, ben);
+    const a = await social(port, ann.token), b = await social(port, ben.token), c = await social(port, cat.token);
+    const refused = { t: 'dm_result', nonce: expect.any(String), ok: false, code: AGE_GATE, recipient: true };
+    // 私聊最多攒 5 条：发给没记录、没过的 8 条不算进 Ben 的限流
+    for (let i = 0; i < 4; i++) expect(await dm(b, ann, `hi ann ${i}`)).toEqual(refused);
+    for (let i = 0; i < 4; i++) expect(await dm(b, cat, `hi cat ${i}`)).toEqual(refused);
+    expect(socialStore.dms).toHaveLength(0);
+    await sleep(100);
+    expect([after(a, 0, 'dm'), after(c, 0, 'dm')]).toEqual([[], []]);
+    // 未读数也没有
+    expect((await call(ann.token, 'GET', DM_PATHS.unread)).json()).toEqual({ ok: true, dms: {}, requests: 0 });
+    // 同一个 nonce 重发：照样拦，不存
+    expect(await dm(b, ann, 'retry', 'same-nonce')).toEqual(refused);
+    expect(await dm(b, ann, 'retry', 'same-nonce')).toEqual(refused);
+    // Ann 答“过”：照常收
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: true });
+    for (const w of ['one', 'two', 'three', 'four', 'five']) expect(await dm(b, ann, w)).toMatchObject({ ok: true, text: w });
+    expect(await until(() => after(a, 0, 'dm')[4])).toMatchObject({ from: ben.handle, text: 'five' });
+    clock += 60_000;
+    // Ann 又答成“没过”：下一条就拦，前面收下的不动
+    expect(await call(ann.token, 'POST', AGE_PATH, { ok: false }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(b, ann, 'six')).toEqual(refused);
+    // “没过”改不成“过”：Cat 仍收不到
+    expect(await call(cat.token, 'POST', AGE_PATH, { ok: true }).then(r => r.json())).toEqual({ ok: true, age_ok: false });
+    expect(await dm(b, cat, 'still')).toEqual(refused);
+    await sleep(100);
+    expect(after(a, 0, 'dm').map(m => m.text)).toEqual(['one', 'two', 'three', 'four', 'five']);
+    expect(after(c, 0, 'dm')).toEqual([]);
+    expect(socialStore.dms.map(m => m.body)).toEqual(['one', 'two', 'three', 'four', 'five']);
+  });
+
+  it('SEN-C-720：年龄比条款先查；PARCEL_CHAT_AGE_GATE=0 时不查年龄，条款照查', async () => {
+    let port = await real();
+    let ann = await account('Ann', false, null), ben = await account('Ben');
+    await befriend(ann, ben);
+    let a = await social(port, ann.token);
+    expect(await dm(a, ben, 'hi')).toMatchObject({ ok: false, code: AGE_GATE });
+    for (const ws of sockets.splice(0)) ws.terminate();
+    await app?.close();
+    port = await real({ chatAgeGate: false });
+    ann = await account('Ann', false, null); ben = await account('Ben', true, null);
+    await befriend(ann, ben);
+    a = await social(port, ann.token);
+    const b = await social(port, ben.token);
+    expect(await dm(a, ben, 'hi')).toMatchObject({ ok: false, code: TERMS_REQUIRED, version: 1 });
+    // SEN-C-782：开关关着时收件人也不查：没有记录的 Ann 照常收
+    expect(await dm(b, ann, 'hi')).toMatchObject({ ok: true });
+    expect(await until(() => after(a, 0, 'dm')[0])).toMatchObject({ from: ben.handle, text: 'hi' });
   });
 
   it('词表和联系方式整句不发；超过限流回 TOO_FAST；30 秒内重复不发；被禁言回 MUTED 和解除时间', async () => {
