@@ -25,12 +25,18 @@ const T0 = 1795406400000;
 const FIXTURES = path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures');
 
 const saved = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-/** 进过农场、盖了小屋的农场；bag 里加 extra，kitchen 可以覆盖。 */
-function home(bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}, energy = 200): ParcelFarmState {
+/**
+ * 进过农场、盖了小屋的农场；bag 里加 extra，kitchen 可以覆盖。SEN-C-754（R6）：烹饪农场 3 级开，所以是 3 级的农场，
+ * 体力默认满（3 级 230）。
+ */
+const HOME_LEVEL = 3;
+const FULL = rules.energy.max_base + rules.energy.per_level * (HOME_LEVEL - 1);
+function home(bag: Record<string, number> = {}, kitchen: Partial<ParcelFarmState['kitchen']> = {}, energy = FULL): ParcelFarmState {
   const s = welcome(rules, emptyFarm(), T0 - 3_600_000)!;
   const placed = applyFarmCommands(rules, s, [{ type: 'place_building', building: 'cottage', x: 10, y: 10, rotation: 0 }], T0 - 3_600_000);
   if (!placed.ok) throw new Error(placed.code);
   const out = placed.state;
+  out.level = HOME_LEVEL;
   out.bag = { hoe_starter: 1, ...bag };
   out.energy = { value: energy, at: T0, rested_on: null };
   out.kitchen = { ...out.kitchen, ...kitchen };
@@ -70,6 +76,7 @@ add('Fresh Fish Soup: the fish and the vegetable become steps of the order game'
   [cook('fresh_fish_soup', 1, { '@vegetable': 'crop_potato' })], T0);
 add('an unknown recipe is refused', home({ crop_carrot: 2 }), [cook('mystery_stew')], T0);
 add('cooking costs no Energy, even with none left', home({ wild_herb: 3 }, {}, 0), [cook('herbal_tea')], T0);
+add('SEN-C-754: below farm Lv3 there is no cooking yet', (() => { const s = home({ crop_carrot: 3 }); s.level = 2; return s; })(), [cook('carrot_cake')], T0);
 
 // ------------------------------------------------------------------ 玩、出锅
 /** 开好一锅后的农场，和那一锅三档自动玩家的输入。 */
@@ -118,9 +125,9 @@ add('with the warming cabinet the day stops at 150', home({ 'dish_harvest_bake@p
   [eat('dish_harvest_bake@perfect'), eat('dish_pumpkin_pie@good')], T0);
 add('a new player day starts the count again', home({ 'dish_harvest_bake@perfect': 1 }, { meals: { day: '2026-11-22', energy: 100, eaten: { harvest_bake: 2 } } }, 0),
   [eat('dish_harvest_bake@perfect')], nextRollover(rules, T0));
-add('a meal may go 50 over Max Energy, no further', home({ 'dish_harvest_bake@perfect': 1 }, {}, 190), [eat('dish_harvest_bake@perfect')], T0);
-add('at full Energy nothing can be eaten', home({ dish_carrot_cake: 1 }, {}, 200), [eat('dish_carrot_cake')], T0);
-add('above Max after a meal: still full, refused', home({ dish_carrot_cake: 2 }, {}, 190), [eat('dish_carrot_cake'), eat('dish_carrot_cake')], T0);
+add('a meal may go 50 over Max Energy, no further', home({ 'dish_harvest_bake@perfect': 1 }, {}, FULL - 10), [eat('dish_harvest_bake@perfect')], T0);
+add('at full Energy nothing can be eaten', home({ dish_carrot_cake: 1 }, {}, FULL), [eat('dish_carrot_cake')], T0);
+add('above Max after a meal: still full, refused', home({ dish_carrot_cake: 2 }, {}, FULL - 10), [eat('dish_carrot_cake'), eat('dish_carrot_cake')], T0);
 add('a carrot is not a dish', home({ crop_carrot: 1 }, {}, 100), [eat('crop_carrot')], T0);
 add('a dish not in the bag cannot be eaten', home({}, {}, 100), [eat('dish_carrot_cake@perfect')], T0);
 add('dish ids that are not recipes are not edible', home({ 'dish_ghost@perfect': 1 }, {}, 100), [eat('dish_ghost@perfect')], T0);

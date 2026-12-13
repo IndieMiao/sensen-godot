@@ -9,6 +9,7 @@ import { maxEnergy } from '../../src/parcels/energy.js';
 import { emptyBoard } from '../../src/parcels/requests.js';
 import { emptyKitchen } from '../../src/parcels/kitchen.js';
 import { buildingMax, communityOf, isNewerDataset, loadParcelRules, nextFarmLevel, parseParcelRules, type Cutout } from '../../src/parcels/rules.js';
+import type { SkillId } from '../../src/parcels/skills.js';
 
 const rules = loadParcelRules(DEFAULT_CONTENT_DIR);
 const T0 = Date.UTC(2026, 10, 23, 4);
@@ -218,7 +219,8 @@ describe('parcel economy (C-58)', () => {
     expect(Object.fromEntries(Object.entries(rules.economy.gather.sources).map(([k, v]) => [k, [v.item, v.amount]])))
       .toEqual({ tree: ['wood', 2], flower: ['wild_herb', 1], rock: ['stone', 1] });
     // C-181: the barn's blueprint is bought at Scott's, no sale needed: 600 coins from farm level 2 (C-192, SEN-Q-282).
-    expect(rules.economy.blueprints).toEqual({ coop: { item: 'blueprint_coop', amount: 1, min_sales: 1 },
+    // SEN-C-754 (R6): Ranching opens at farm Lv2, so the coop's blueprint waits for Lv2 too.
+    expect(rules.economy.blueprints).toEqual({ coop: { item: 'blueprint_coop', amount: 1, min_sales: 1, min_level: 2 },
       barn: { item: 'blueprint_barn', amount: 1, min_sales: 0, min_level: 2, coins: 600 },
       // C-182: the sheep pen's after 15 delivered requests at farm level 3, 1,200 coins (SEN-Q-282).
       sheep_pen: { item: 'blueprint_sheep_pen', amount: 1, min_sales: 0, min_requests: 15, min_level: 3, coins: 1200 } });
@@ -411,8 +413,10 @@ describe('parcel economy (C-58)', () => {
     expect(out.ok && out.state.energy!.value).toBe(maxEnergy(plain, welcomed()) - rules.energy.costs.gather);
   });
 
-  it('coop blueprint: refused before the first sale, given once after it, never again', () => {
-    const s = withCarrots();
+  it('coop blueprint: refused before the first sale, given once after it, never again; from farm Lv2 (SEN-C-754)', () => {
+    const one = runAt(withCarrots(), [{ type: 'sell', item: 'crop_carrot', count: 1 }]);
+    expect(tryAt(one, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { level: 1, min_level: 2 } });
+    const s = { ...withCarrots(), level: 2 };
     expect(tryAt(s, [{ type: 'claim_blueprint', blueprint: 'coop' }])).toEqual({ ok: false, index: 0, code: 'CONDITION_NOT_MET', detail: { sales: 0, min_sales: 1 } });
     // Gathering is not selling.
     expect(tryAt(runAt(s, [{ type: 'gather', object: obj('wild_pz_tree_20', '41,7') }]), [{ type: 'claim_blueprint', blueprint: 'coop' }]))
@@ -532,7 +536,7 @@ describe('rebase onto a newer dataset (C-136, Q-168)', () => {
   });
 
   it('clears what sits on cells and gives back a seed per crop and the cottage blueprint; keeps bag, coins, sales, blueprints, gift', () => {
-    let s = run(welcomed(), [{ type: 'place_house', x: 9, y: 9 }, { type: 'clear_obstacle', cell: '3,3' }, { type: 'till', cell: '1,1' },
+    let s = run({ ...welcomed(), level: 2 }, [{ type: 'place_house', x: 9, y: 9 }, { type: 'clear_obstacle', cell: '3,3' }, { type: 'till', cell: '1,1' },
       { type: 'till', cell: '2,1' }, { type: 'till', cell: '3,1' }, { type: 'sow', cell: '1,1', crop: 'crop_carrot' }]);
     s = run(watered(s, ['1,1']), [{ type: 'harvest', cell: '1,1' }, { type: 'sell', item: 'crop_carrot', count: 1 }, { type: 'claim_blueprint', blueprint: 'coop' },
       { type: 'sow', cell: '1,1', crop: 'crop_carrot' }, { type: 'sow', cell: '2,1', crop: 'crop_carrot' }], T0 + 60_000);
@@ -923,7 +927,7 @@ describe('barn, milk and the bought blueprint (C-181)', () => {
     expect(rules.economy.blueprints.barn).toEqual({ item: 'blueprint_barn', amount: 1, min_sales: 0, min_level: 2, coins: 600 });
     expect(rules.economy.sell_prices.milk).toBe(45);
     // The coop's blueprint stays Scott's free one after the first sale; its hens still eat one carrot.
-    expect(rules.economy.blueprints.coop).toEqual({ item: 'blueprint_coop', amount: 1, min_sales: 1 });
+    expect(rules.economy.blueprints.coop).toEqual({ item: 'blueprint_coop', amount: 1, min_sales: 1, min_level: 2 });
     expect(rules.buildings.coop.livestock!.feed_amount).toBeUndefined();
   });
 
@@ -1539,36 +1543,48 @@ describe('watering (C-151)', () => {
 });
 
 /**
- * C-152（0.4.5）：农场等级，照 P0 家园等级。在 Scott 处升级，花金币、木材、石头（数值是作者的默认值，SEN-C-152#14 列给所有者确认）；
- * 每级体力上限 +10；井 1 级 1 口、3 级 2 口、5 级 3 口（3 级、5 级各送一张井的蓝图）；开垦格数不设上限（所有者 SEN-C-137#10）。
+ * C-152（0.4.5）：农场等级，照 P0 家园等级，在 Scott 处升级；井 1 级 1 口、3 级 2 口、5 级 3 口（3 级、5 级各送一张井的蓝图）；
+ * 开垦格数不设上限（所有者 SEN-C-137#10）。
+ * SEN-C-754（动态农场第 1 批，C-748 最终版第 4 节 R7、R8、R10，第 11 节 R39）：2–15 级交金币、4 级起交木石、交别的技能的产物
+ * （@fish 任意一种鱼），技能到级；东西 → 技能 → 金币的先后拒绝；体力上限每级 +15；15 级封顶。
  */
-describe('farm levels (C-152)', () => {
+describe('farm levels (C-152, SEN-C-754)', () => {
   const UP: FarmCommand = { type: 'upgrade_farm' };
-  /** level 级、背包里另有 bag、金币 coins 的农场（首次进入后）。 */
-  const at = (level: number, bag: Record<string, number> = {}, coins = 0): ParcelFarmState => {
+  const xpAt = (id: SkillId, level: number) => level <= 1 ? 0 : rules.skills!.list[id].xp[level - 2];
+  /** level 级、背包里另有 bag、金币 coins、技能 skills 的农场（首次进入后）。 */
+  const at = (level: number, bag: Record<string, number> = {}, coins = 0, skills: Partial<Record<SkillId, number>> = {}): ParcelFarmState => {
     const s = welcomed();
-    return { ...s, level, coins, bag: { ...s.bag, ...bag } };
+    return { ...s, level, coins, bag: { ...s.bag, ...bag },
+      skills: { xp: Object.fromEntries(Object.entries(skills).map(([id, n]) => [id, xpAt(id as SkillId, n!)])), firsts: [] } };
   };
+  const goods = (level: number) => Object.fromEntries(Object.entries(nextFarmLevel(rules, level)!.items).map(([id, n]) => [id === '@fish' ? 'fish_carp' : id, n]));
   const enough = (level: number) => {
     const next = nextFarmLevel(rules, level)!;
-    return at(level, next.items, next.coins);
+    return at(level, goods(level), next.coins, next.skills ?? {});
   };
   const wellAt = (x: number): FarmCommand => ({ type: 'place_building', building: 'well', x, y: 30, rotation: 0 });
 
-  it('ships Lv1 to Lv7: coins 100 / 300 / 600 / 1,000 (Q-282), C-309 adds 1,500 / 2,000 (SEN-Q-468); Timber and Stone rising; wells 1 / 2 / 3 at Lv1 / 3 / 5; Max Energy 200 + 10 a level', () => {
-    expect(rules.farm_levels).toEqual([
-      { level: 2, coins: 100, items: { wood: 6, stone: 4 } },
-      { level: 3, coins: 300, items: { wood: 10, stone: 8 }, buildings: { well: 2 }, gift: { blueprint_well: 1 } },
-      { level: 4, coins: 600, items: { wood: 14, stone: 12 } },
-      { level: 5, coins: 1000, items: { wood: 20, stone: 16 }, buildings: { well: 3 }, gift: { blueprint_well: 1 } },
-      // C-309（0.4.8，SEN-C-306 §4.3，所有者 SEN-Q-468）：6、7 级只抬体力上限、开高级作物的种子，不加井、不送东西。
-      { level: 6, coins: 1500, items: { wood: 26, stone: 20 } },
-      { level: 7, coins: 2000, items: { wood: 32, stone: 24 } },
-    ]);
-    expect([1, 2, 3, 4, 5, 6, 7].map(l => maxEnergy(rules, at(l)))).toEqual([200, 210, 220, 230, 240, 250, 260]);
+  it('ships the final plan\'s Lv2–15 (farm-levels-v9): coins, Timber and Stone from Lv4, goods of other skills, skill levels; wells 1 / 2 / 3 at Lv1 / 3 / 5; Max Energy 200 + 15 a level', () => {
+    const coins = rules.farm_levels.map(l => l.coins);
+    expect(coins).toEqual([100, 310, 350, 380, 1100, 1400, 1400, 2600, 4100, 5100, 11000, 17000, 21000, 27000]);
+    expect(rules.farm_levels.map(l => [l.items.wood ?? 0, l.items.stone ?? 0])).toEqual([[0, 0], [0, 0], [15, 11], [22, 17], [29, 23], [36, 29],
+      [43, 35], [50, 41], [57, 47], [64, 53], [71, 59], [78, 65], [85, 71], [92, 77]]);
+    const goodsOf = (l: typeof rules.farm_levels[number]) => Object.fromEntries(Object.entries(l.items).filter(([id]) => id !== 'wood' && id !== 'stone'));
+    expect(rules.farm_levels.map(goodsOf)).toEqual([
+      { crop_carrot: 5, crop_wheat: 5 }, { egg: 6, '@fish': 3 }, { crop_corn: 6, egg: 10 }, { milk: 4, beet_sugar: 6 },
+      { lettuce_salad: 4, bread: 6 }, { '@fish': 5, wool: 6 }, { lemon_jam: 4, ketchup: 6 }, { honey: 6, cheese: 6 },
+      { lemon_jam: 12, cotton_cloth: 6 }, { duck_egg: 81, '@fish': 10 }, { tea_cake: 6, raisins: 10 }, { goat_milk: 48, apple_juice: 17 },
+      { guacamole: 7, honey_cake: 6 }, { alpaca_wool: 6, '@fish': 15, juice: 6 }]);
+    expect(rules.farm_levels.map(l => l.skills ?? {})).toEqual([{}, { farming: 2, ranching: 2 }, { ranching: 3 }, { cooking: 2, farming: 4 },
+      { cooking: 5, foraging: 7, ranching: 7 }, { farming: 5, fishing: 5, ranching: 8 }, { cooking: 9, farming: 6, mining: 4 }, { farming: 7 },
+      { crafting: 5, foraging: 10, ranching: 10 }, { cooking: 10, farming: 8, fishing: 8 }, { cooking: 13, farming: 12, ranching: 12 },
+      { cooking: 14, foraging: 12 }, { cooking: 15, farming: 13, ranching: 14 }, { fishing: 10 }]);
+    const levels = Array.from({ length: 15 }, (_, i) => i + 1);
+    expect(levels.map(l => maxEnergy(rules, at(l)))).toEqual(levels.map(l => 200 + 15 * (l - 1)));
+    expect(maxEnergy(rules, at(15))).toBe(410);
     expect([1, 2, 3, 4, 5, 6, 7].map(l => buildingMax(rules, 'well', l))).toEqual([1, 1, 2, 2, 3, 3, 3]);
-    expect([1, 3, 5, 7].map(l => buildingMax(rules, 'cottage', l))).toEqual([1, 1, 1, 1]);
-    expect(nextFarmLevel(rules, 7)).toBeNull();
+    expect([1, 3, 5, 15].map(l => buildingMax(rules, 'cottage', l))).toEqual([1, 1, 1, 1]);
+    expect(nextFarmLevel(rules, 15)).toBeNull();
   });
 
   it('an old save has no level and reads as Lv1; a new farm starts at Lv1; moving datasets keeps the level', () => {
@@ -1581,54 +1597,43 @@ describe('farm levels (C-152)', () => {
     expect(rebaseFarm(rules, at(4), T0).level).toBe(4);
   });
 
-  it('Q-282: a farm upgraded at the old prices keeps its level and coins on reading, nothing taken or given back; the next level asks the new price', () => {
-    // Lv3, paid 40 + 60 before; 25 coins left over, saved as JSON.
-    const saved = JSON.parse(JSON.stringify({ ...at(3, { wood: 14, stone: 12 }), coins: 25 })) as ParcelFarmState;
-    const read = withEconomy(saved);
-    expect(read).toMatchObject({ level: 3, coins: 25, bag: { wood: 14, stone: 12 } });
-    expect(rebaseFarm(rules, saved, T0)).toMatchObject({ level: 3, coins: 25 });
-    expect(run(read, [{ type: 'clear_obstacle', cell: '9,9' }])).toMatchObject({ level: 3, coins: 25 });
-    expect(applyFarmCommands(rules, read, [UP], T0)).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH_COINS', detail: { coins: 25, need: 600 } });
-    expect(run({ ...read, coins: 625 }, [UP])).toMatchObject({ level: 4, coins: 25, bag: welcomed().bag });
-  });
-
-  it('upgrading takes the next level\'s coins, Timber and Stone, costs no Energy and raises Max Energy by 10', () => {
+  it('upgrading takes the next level\'s coins and goods, leaves the skills\' experience, costs no Energy and raises Max Energy by 15', () => {
     const out = applyFarmCommands(rules, enough(1), [UP], T0);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     expect(out.state).toMatchObject({ level: 2, coins: 0, energy: { value: 200, at: T0 } });
     expect(out.state.bag).toEqual(welcomed().bag);
-    expect(maxEnergy(rules, out.state)).toBe(210);
-    // Below the new top, the 10 come back at the usual pace from the upgrade on (the newcomer's 2:40 here).
-    const later = run(out.state, [{ type: 'clear_obstacle', cell: '9,9' }], T0 + 10 * 160_000);
-    expect(later.energy).toEqual({ value: 208, at: T0 + 10 * 160_000, rested_on: null });
-    // Lv3 and Lv5 put one more well blueprint in the bag; leftover coins and materials stay.
-    const three = run({ ...enough(2), coins: 305, bag: { ...enough(2).bag, wood: 11 } }, [UP]);
-    expect(three).toMatchObject({ level: 3, coins: 5, bag: { wood: 1, blueprint_well: 1 } });
+    expect(maxEnergy(rules, out.state)).toBe(215);
+    const three = run(enough(2), [UP]);
+    expect(three).toMatchObject({ level: 3, bag: { blueprint_well: 1 }, skills: { xp: { farming: 72, ranching: 40 } } });
     expect(run(enough(4), [UP]).bag.blueprint_well).toBe(1);
   });
 
-  it('short of Timber, Stone or coins is refused whole and the save is untouched; materials are named before coins; Lv7 is the top', () => {
-    const next = nextFarmLevel(rules, 1)!;
+  it('goods short, a skill short, coins short: refused whole in that order and the save untouched; Lv15 is the top', () => {
     const refuse = (s: ParcelFarmState, commands: FarmCommand[] = [UP]) => {
       const frozen = structuredClone(s);
       const out = applyFarmCommands(rules, s, commands, T0);
       expect(s).toEqual(frozen);
       return out;
     };
-    expect(refuse(at(1))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: 'wood', have: 0, need: 6 } });
-    expect(refuse(at(1, { wood: 6, stone: 3 }, 100))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: 'stone', have: 3, need: 4 } });
-    expect(refuse(at(1, next.items, 99))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH_COINS', detail: { coins: 99, need: 100 } });
-    // The old Lv2–5 prices (40 / 60 / 70 / 80) no longer pay for any level (Q-282).
-    for (const [level, old] of [[1, 40], [2, 60], [3, 70], [4, 80]]) {
-      const need = nextFarmLevel(rules, level)!;
-      expect(refuse(at(level, need.items, old))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH_COINS', detail: { coins: old, need: need.coins } });
-    }
-    expect(refuse(at(1, { wood: 5, stone: 4 }, 0))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: 'wood', have: 5, need: 6 } });
+    expect(refuse(at(1))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: 'crop_carrot', have: 0, need: 5 } });
+    expect(refuse(at(2, { egg: 6 }, 310, { farming: 2, ranching: 2 }))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH', detail: { item: '@fish', have: 0, need: 3 } });
+    // any fish counts together; the skills come after the goods, in the rules' order
+    expect(refuse(at(2, { egg: 6, fish_perch: 1, fish_salmon: 2 }, 310, {}))).toEqual({ ok: false, index: 0, code: 'SKILL_LOW', detail: { skill: 'farming', level: 1, need: 2 } });
+    expect(refuse(at(2, goods(2), 310, { farming: 2 }))).toEqual({ ok: false, index: 0, code: 'SKILL_LOW', detail: { skill: 'ranching', level: 1, need: 2 } });
+    expect(refuse(at(2, goods(2), 309, { farming: 2, ranching: 2 }))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH_COINS', detail: { coins: 309, need: 310 } });
     // Two upgrades in one batch pay for both; with only Lv2's price the second is refused and the first is undone.
-    expect(refuse(enough(1), [UP, UP])).toEqual({ ok: false, index: 1, code: 'NOT_ENOUGH', detail: { item: 'wood', have: 0, need: 10 } });
-    expect(refuse(at(5, { wood: 99, stone: 99 }, 999))).toEqual({ ok: false, index: 0, code: 'NOT_ENOUGH_COINS', detail: { coins: 999, need: 1500 } });
-    expect(refuse(at(7, { wood: 99, stone: 99 }, 9999))).toEqual({ ok: false, index: 0, code: 'MAX_LEVEL', detail: { level: 7 } });
+    expect(refuse(enough(1), [UP, UP])).toEqual({ ok: false, index: 1, code: 'NOT_ENOUGH', detail: { item: 'egg', have: 0, need: 6 } });
+    expect(refuse(at(15, { wood: 99, stone: 99 }, 99999))).toEqual({ ok: false, index: 0, code: 'MAX_LEVEL', detail: { level: 15 } });
+  });
+
+  it('any fish: the cheapest go first (Jasmine\'s price, then the fishing table\'s order); dearer fish stay', () => {
+    const s = run(at(2, { egg: 6, fish_salmon: 1, fish_perch: 2, fish_mullet: 1, fish_crucian: 1 }, 310, { farming: 2, ranching: 2 }), [UP]);
+    const cheap = Object.keys(rules.fishing!.fish).sort((a, b) => rules.economy.sell_prices[a] - rules.economy.sell_prices[b]);
+    expect(cheap.slice(0, 2).every(f => ['fish_crucian', 'fish_mullet', 'fish_carp'].includes(f))).toBe(true);
+    expect(s.level).toBe(3);
+    expect(['fish_salmon', 'fish_perch', 'fish_mullet', 'fish_crucian'].reduce((n, f) => n + (s.bag[f] ?? 0), 0)).toBe(2);
+    expect(s.bag.fish_salmon).toBe(1);
   });
 
   it('wells: one at Lv1 and Lv2, a second from Lv3, a third from Lv5; the refusal names the level\'s limit', () => {
@@ -1659,18 +1664,25 @@ describe('farm levels (C-152)', () => {
     expect(bad([{ ...lv2, coins: -1 }])).toThrow();
     expect(bad([{ ...lv2, items: { wood: 0 } }])).toThrow();
     expect(bad([{ ...lv2, items: undefined }])).toThrow();
+    expect(bad([{ ...lv2, items: { '@fish': 0 } }])).toThrow();
+    expect(bad([{ ...lv2, items: { '@fishes': 1 } }])).toThrow();
+    expect(bad([{ ...lv2, skills: { baking: 2 } }])).toThrow();                     // not a skill
+    expect(bad([{ ...lv2, skills: { farming: 0 } }])).toThrow();
+    expect(bad([{ ...lv2, skills: [] }])).toThrow();
     expect(bad([{ ...lv2, gift: { 'Well!': 1 } }])).toThrow();
     expect(bad([{ ...lv2, buildings: { castle: 2 } }])).toThrow();                   // not a building type
     expect(bad([{ ...lv2, buildings: { well: 0 } }])).toThrow();                     // below the base limit
     expect(bad([{ ...lv2, buildings: { well: 3 } }, { ...rules.farm_levels[1], buildings: { well: 2 } }])).toThrow();   // goes down
+    expect(() => parseParcelRules({ ...structuredClone(rules), fishing: undefined })).toThrow(/@fish/);   // any fish needs fishing
   });
 
   /**
-   * 客户端和服务端同一套等级规则：tests/dynamic_farm/fixtures/level_cases.json 的每个用例在这里按服务端跑，
+   * 客户端和服务端同一套等级规则：tests/dynamic_farm/fixtures/level_cases.json（server/tools/gen_level_cases.ts 生成）的每个用例在这里按服务端跑，
    * 在 tests/dynamic_farm/test_parcel_farming.gd 里按客户端 parcel_farm.gd 跑，两边结果都要等于文件里记的结果。
    */
   describe('the client runs the same level cases (shared fixture)', () => {
     const shared = JSON.parse(readFileSync(path.join(DEFAULT_CONTENT_DIR, '..', '..', '..', 'tests', 'dynamic_farm', 'fixtures', 'level_cases.json'), 'utf8'));
+    it('has the cases', () => expect(shared.cases.length).toBeGreaterThanOrEqual(20));
     for (const c of shared.cases) {
       it(c.name, () => {
         const r = applyFarmCommands(rules, structuredClone(c.farm), c.commands, c.now, { parcel_id: shared.parcel_id });

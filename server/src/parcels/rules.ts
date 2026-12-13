@@ -35,6 +35,7 @@ import { parseMapMini, type MapMiniRules } from './map_mini.js';
 import { parseRegrowRules, type RegrowRules } from './regrow.js';
 import { parsePizzaRules, type PizzaRules } from './pizza.js';
 import { parseWardrobeRules, type WardrobeRules } from './wardrobe.js';
+import { parseSkillRules, SKILLS, type SkillId, type SkillRules } from './skills.js';
 
 /**
  * energy：播一格这种作物花的体力（C-148，照 P0 作物表：胡萝卜 3）。
@@ -125,14 +126,19 @@ export interface WateringRules { well: string; pail: string; pail_uses: number }
  * 农场升到 level 级（C-152，照 P0 家园等级）：花 coins 金币和 items 里的材料（按列出的先后核对，先缺的先报）。
  * buildings：从这一级起这类建筑最多几栋（盖过 buildings.<类>.max）；gift：升到这一级时放进背包的物品（多出的井的蓝图）。
  * 体力上限每级加 energy.per_level，不在这里。
+ * SEN-C-754（R7、R8、R10，C-748 最终版第 4 节）：items 里还有要交的别的技能的产物（按列出的先后核对），FISH_ANY（@fish）是任意一种鱼
+ * （fishing.fish 里的，交的时候先交最便宜的）；skills 是升到这一级要的技能等级（skills.ts），在东西之后、金币之前核对。
  */
 export interface FarmLevelRule {
   level: number;
   coins: number;
   items: Record<string, number>;
+  skills?: Partial<Record<SkillId, number>>;
   buildings?: Record<string, number>;
   gift?: Record<string, number>;
 }
+/** 农场升级要交的“任意一种鱼”（SEN-C-754，最终版第 4 节“要交的‘鱼’是任意鱼”）。 */
+export const FISH_ANY = '@fish';
 /**
  * 一次性领取的蓝图：卖成功过至少 min_sales 次后可领，只发一次。
  * coins（C-181，可选，默认 0）：领的时候要花的金币，即在 Scott 处花金币买（牛棚 600，SEN-Q-282；羊圈以后照用）；金币不够整批拒绝。
@@ -209,6 +215,8 @@ export interface ParcelRules {
   pizza?: PizzaRules;
   /** SEN-C-507 装扮部件在售清单和单价（见 wardrobe.ts）；没有这一项等于什么都不卖，内置部件照样默认拥有。 */
   wardrobe?: WardrobeRules;
+  /** SEN-C-754 9 个技能、经验和衰减、开放顺序（见 skills.ts）；没有这一项等于没有技能。 */
+  skills?: SkillRules;
 }
 
 export const RULES_FILE = 'dynamic_farm.json';
@@ -282,6 +290,7 @@ export function parseParcelRules(raw: unknown): ParcelRules {
   parseRegrowRules(r, fail);
   parsePizzaRules(r, fail);
   parseWardrobeRules(r, fail);
+  parseSkillRules(r, fail);
   return r;
 }
 
@@ -364,7 +373,16 @@ function parseFarmLevels(r: ParcelRules, fail: (what: string) => never): void {
   for (const [i, l] of r.farm_levels.entries()) {
     const where = `farm_levels[${i}]`;
     if (!isMap(l) || l.level !== i + 2 || !count(l.coins, 0, 100_000)) fail(`${where} 不对`);
-    items(l.items, `${where}.items`);
+    // SEN-C-754：@fish 是任意一种鱼，要有钓鱼规则。
+    const { [FISH_ANY]: fish, ...rest } = (isMap(l.items) ? l.items : {}) as Record<string, unknown>;
+    if (fish !== undefined && (!count(fish, 1, 999) || !isMap(r.fishing) || !isMap((r.fishing as { fish?: unknown }).fish)))
+      fail(`${where}.items.${FISH_ANY} 不对`);
+    items(isMap(l.items) ? rest : l.items, `${where}.items`);
+    if (l.skills !== undefined) {
+      if (!isMap(l.skills)) fail(`${where}.skills 不对`);
+      for (const [id, n] of Object.entries(l.skills as Record<string, unknown>))
+        if (!(SKILLS as readonly string[]).includes(id) || !count(n, 1, 99)) fail(`${where}.skills.${id} 不对`);
+    }
     if (l.gift !== undefined) items(l.gift, `${where}.gift`);
     if (l.buildings !== undefined) {
       if (!isMap(l.buildings)) fail(`${where}.buildings 不对`);
