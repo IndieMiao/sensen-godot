@@ -107,6 +107,8 @@
  * 记进 parts_bought，不进背包）；save_outfit 存穿搭（outfit），每件都要已拥有（内置的默认拥有）。都不花体力。
  * parts_bought、outfit 是在 v1 上追加的可选字段：没买过、没存过的存档没有；换数据集不动。
  *
+ * 老存档清档（C-751，R49，见 ops/farm_wipe.ts）：认领行留着，存档换成新档，只带回衣柜（parts_bought、outfit），另记换代号 generation
+ * （v1 上追加的可选字段，从没清过的存档没有）。版本号不变。
  * 多块地（SEN-C-752，见 plots.ts）：这里的 ParcelFarmState 是一块地的扁平农场（人身上的东西加这块地上的东西），命令都在它上面做，
  * 客户端拿到的也是它，和以前逐字段相同。库里按块存：地上的东西（plots.ts PLOT_FIELDS）在 plots 里每块一项，每座建筑记所在地块，
  * 其余跟人走；存储层读出时拼、写回时拆。旧格式的存档就是第一块地的扁平农场，下次写入时存成按块存。
@@ -242,6 +244,11 @@ export interface ParcelFarmState {
   stored_animals?: Record<string, string[][]>;
   /** SEN-C-754：9 个技能的累计经验、拿过的第一次奖励、当天出锅几道（skills.ts）；没攒过经验的存档没有这一项。 */
   skills?: SkillState;
+  /**
+   * C-751（R49）：换代号。老存档清档（ops/farm_wipe.ts）换成的新档带它，从 1 起，每清一次加一；从没清过的存档没有这一项（按 0 算）。
+   * 客户端发现这块地的换代号和设备上记的不同，就清掉设备上这块地的引导标记（parcel_generation.gd）。命令、进入、换数据集都不动它。
+   */
+  generation?: number;
 }
 
 export type FarmCommand =
@@ -341,6 +348,10 @@ export type FarmOutcome =
   | { ok: true; state: ParcelFarmState }
   | { ok: false; index: number; code: string; detail?: Record<string, unknown> };
 
+/** C-751：存档的换代号；从没清过档（没有这一项、不成形）为 0。 */
+export const generationOf = (state: { generation?: unknown }): number =>
+  Number.isInteger(state.generation) && (state.generation as number) >= 1 && (state.generation as number) <= MAX_ID ? state.generation as number : 0;
+
 /** 认领时的空农场：背包为空，赠品等首次进入时再发（认领和进入不是同一个动作）。 */
 export function emptyFarm(): ParcelFarmState {
   return { v: FARM_STATE_VERSION, buildings: [], house: null, cleared: [], tilled: [], crops: {}, bag: {}, welcomed_at: null,
@@ -396,6 +407,8 @@ export function withEconomy(state: ParcelFarmState): ParcelFarmState {
   }
   // SEN-C-754：有就按 skills.ts 的形状读，不成形的部分丢掉；没有就不补。
   if (s.skills !== undefined) s.skills = skillsOf(s.skills);
+  // C-751：有就要是正整数，不成形的丢掉（按 0 读）；没有就不补。
+  if (s.generation !== undefined && !(Number.isInteger(s.generation) && s.generation >= 1 && s.generation <= MAX_ID)) delete s.generation;
   // SEN-C-600：有就按类型、每份是非空的编号列表读，不成形的丢掉；读完是空的就去掉。
   if (s.stored_animals !== undefined) {
     const raw: unknown = s.stored_animals;

@@ -8,6 +8,7 @@ extends RefCounted
 ## so the scene never shows one parcel's farm on another.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const ParcelCoins = preload("res://modules/dynamic_farm/parcel_coins.gd")
+const ParcelGeneration = preload("res://modules/dynamic_farm/parcel_generation.gd")
 
 var client: ApiClient
 var block_id: String
@@ -71,6 +72,8 @@ func _result(r: ApiClient.Response, entering: bool, user := "") -> Dictionary:
 			return {"ok": false, "code": "OTHER_PARCEL", "index": 0}
 		out.farm = parcel.get("farm")
 		out.farm_version = int(parcel.get("farm_version", -1))
+		# C-751: a wiped save (a new generation) clears this parcel's guide marks on the device before the farm is used.
+		ParcelGeneration.seen(out.farm, block_id)
 		_take_outfit(out.farm, user)
 	elif out.ok:
 		return {"ok": false, "code": "SCHEMA", "index": 0}
