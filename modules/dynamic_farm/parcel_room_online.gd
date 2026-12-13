@@ -3,8 +3,8 @@ extends RefCounted
 ## pier with SEN-C-329). The server side is SEN-C-326 (`/v1/parcels/online`, docs/plans/C-326.md): P0's room service,
 ## the sign-in token as the identity, the account name in the roster. A space uses three pieces:
 ##
-## - connection(client, room_id): a P0Online for that room — the Bearer token alone in the handshake (no P0 headers,
-##   no account id), the saved outfit in the join. The space adds it as a child (P0Outpost.attach_online does) and
+## - connection(client, room_id): a P0Online for that room — the Bearer token and the build's versionCode in the handshake
+##   (no P0 headers, no account id; SEN-C-749), the saved outfit in the join. The space adds it as a child (P0Outpost.attach_online does) and
 ##   starts it at its door: `o.start(room_id, Vector2(x, z))`. It reconnects as P0's rooms do (1 / 2 / 5 s; the server
 ##   puts a player back in the layer left within 60 s) and stops for good on 4001 (another device) and 4003 (the token
 ##   is no longer good). Its `members` (id → {id, player, name?, seat, appearance}), `self_id`, `room` and
@@ -32,6 +32,7 @@ static func connection(client: ApiClient) -> P0Online:
 	var o := P0Online.new()
 	o.url = P0Online.ws_url(client.base_url, PATH)
 	o.bearer = client.token
+	o.df_version = client.version   # SEN-C-749: x-df-version in the handshake
 	o.appearance = OnlineAppearance.payload(Avatar.load_outfit())
 	o.trace = TRACE
 	return o

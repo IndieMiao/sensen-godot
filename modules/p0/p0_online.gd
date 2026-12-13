@@ -47,6 +47,9 @@ var features := ""     # P0Session.features(), sent as x-p0-features: without sa
 ## once Net says the sign-in was taken over (its `replaced`, session_replaced) the room is left and start() / release()
 ## open nothing until the next sign-in. P0's rooms (no bearer) are as before.
 var bearer := ""
+## SEN-C-749: with a bearer, the build's versionCode (ApiClient.version), sent as `x-df-version`: the dynamic farm server's
+## minimum version turns an old build's handshake away (426) as it does its requests. 0 sends none; P0's rooms never send it.
+var df_version := 0
 var outpost := ""
 ## The room kit this client draws there (the outpost's `art`), sent on join (SGODOT-218): the server puts a client that
 ## draws a kit which took a room's place (the market plaza) in that layout's instances, apart from older clients'.
@@ -237,9 +240,13 @@ func _connect() -> void:
 	socket.handshake_headers = handshake_headers()
 	if socket.connect_to_url(url) != OK: _retry()
 
-## The upgrade's headers: the dynamic farm's Bearer token alone, else P0's player, key, version and features.
+## The upgrade's headers: the dynamic farm's Bearer token and its versionCode (`x-df-version`, SEN-C-749: an old build's
+## handshake gets 426 like its requests; none for 0), else P0's player, key, version and features.
 func handshake_headers() -> PackedStringArray:
-	if bearer != "": return PackedStringArray(["authorization: Bearer " + bearer])
+	if bearer != "":
+		var df := PackedStringArray(["authorization: Bearer " + bearer])
+		df.append_array(ApiClient.version_headers(df_version))
+		return df
 	var headers := PackedStringArray(["x-p0-player: " + player_id])
 	if access_key != "": headers.append("x-p0-key: " + access_key)
 	if version > 0: headers.append("x-p0-version: %d" % version)

@@ -111,6 +111,10 @@ def inspect(apk, identity, build_tools, signer=None, variant='android', commit=N
     found = re.search(r"^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging, re.M)
     require(found and found.groups() == (identity['package'], identity['version_code'], identity['version_name']),
             'manifest and export preset identity differ')
+    if variant != 'android':
+        # SEN-C-749: the versionCode the client sends (x-df-version) is the package's own.
+        require(config.get('version_code') == int(identity['version_code']),
+                'staged version code differs from the manifest versionCode')
     # The manifest's permissions, for the record (the Play data safety form, C-272).
     permissions = sorted(set(re.findall(r"^uses-permission: name='([^']+)'", badging, re.M)))
     # And the hardware it lists as not required (SEN-C-740: Play's device filter).

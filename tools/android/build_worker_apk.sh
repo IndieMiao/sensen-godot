@@ -121,13 +121,15 @@ Path(sys.argv[2]).write_bytes(pk + b'\n')
 PY
 step stage
 if [[ $variant == dynamic-farm* ]]; then
-    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" "$local_qa" <<'PYPROJECT'
+    # SEN-C-749: the Android preset's versionCode goes in too (the client's x-df-version; the readback checks it).
+    (cd "$p/tools/android" && python3 -B - "$p/project.godot" "$target" "$variant" "$load_trace" "$qa_outfit" "$local_qa" \
+        "$p/export_presets.cfg" <<'PYPROJECT'
 from pathlib import Path
 import sys
-from dynamic_farm_export import staged_project
+from dynamic_farm_export import android_version, staged_project
 p = Path(sys.argv[1])
 p.write_text(staged_project(p.read_text(), sys.argv[2] or None, sys.argv[3] == 'dynamic-farm-release', sys.argv[4] == '1',
-                            sys.argv[5] or None, sys.argv[6] == '1'))
+                            sys.argv[5] or None, sys.argv[6] == '1', android_version(Path(sys.argv[7]).read_text())[1]))
 PYPROJECT
     )
 fi

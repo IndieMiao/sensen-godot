@@ -216,7 +216,9 @@ func _keep_social() -> void:
 		return
 	if social.running() or social.stopped_for != "": return
 	var client = net.client if net != null else null
-	if client is ApiClient: social.start(Link.url_for(client), client.token)
+	if client is ApiClient:
+		social.version = client.version   # SEN-C-749
+		social.start(Link.url_for(client), client.token)
 	elif social.transport.is_valid(): social.start("test://social", "test")
 
 func social_connected() -> bool: return social != null and social.connected

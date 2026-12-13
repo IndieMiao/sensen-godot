@@ -41,12 +41,20 @@ export const trustProxyFromEnv = (env: NodeJS.ProcessEnv = process.env): { trust
  * route is judged on its decoded path, so an unknown /v1/p0/ path still needs the key.
  */
 export function isP0Request(req: FastifyRequest): boolean {
+  return routeMatches(req, p => p.startsWith('/v1/p0/'));
+}
+
+/**
+ * The path test behind isP0Request, for other route families too (the dynamic farm's version gate, SEN-C-749): the route
+ * Fastify matched as it is, else the decoded and the raw path, each lower-cased.
+ */
+export function routeMatches(req: FastifyRequest, test: (path: string) => boolean): boolean {
   const route = req.routeOptions?.url;
-  if (route) return route.startsWith('/v1/p0/');
+  if (route) return test(route);
   const raw = req.url.split('?')[0];
   let decoded = raw;
   try { decoded = decodeURIComponent(raw); } catch { /* malformed escapes: judge the raw path */ }
-  return decoded.toLowerCase().startsWith('/v1/p0/') || raw.toLowerCase().startsWith('/v1/p0/');
+  return test(decoded.toLowerCase()) || test(raw.toLowerCase());
 }
 
 /**

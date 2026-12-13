@@ -75,6 +75,8 @@ def encode_settings(settings):
     def variant(value):
         if isinstance(value, bool):
             return struct.pack('<II', 1, value)
+        if isinstance(value, int):   # SEN-C-749's version code: a 32-bit int
+            return struct.pack('<HHi', 2, 0, value)
         data = value.encode()
         return struct.pack('<II', 4, len(data)) + data + b'\0' * (-len(data) % 4)
     out = b'ECFG' + struct.pack('<I', len(settings))
@@ -87,12 +89,15 @@ def encode_settings(settings):
 def exported_settings(variant):
     # What an export of the staged project carries, from the same staging code the build script runs.
     from configparser import ConfigParser
+    # SEN-C-749: with the Android preset's versionCode, as build_worker_apk.sh stages it.
     text = PROJECT if variant == 'android' else farm.staged_project(
-        PROJECT, TARGET if variant == 'dynamic-farm-internal' else None, variant == 'dynamic-farm-release')
+        PROJECT, TARGET if variant == 'dynamic-farm-internal' else None, variant == 'dynamic-farm-release',
+        version_code=farm.android_version(PRESETS)[1])
     config = ConfigParser(interpolation=None)
     config.optionxform = str
     config.read_string(text[text.index('[application]'):])
-    return {f'{section}/{key}': value == 'true' if value in ('true', 'false') else value.strip('"')
+    return {f'{section}/{key}': int(value) if key == farm.VERSION_CODE else
+            value == 'true' if value in ('true', 'false') else value.strip('"')
             for section in ('application', 'sensen') for key, value in config[section].items()}
 
 
@@ -103,11 +108,13 @@ LOCAL_QA_FILES = FARM_FILES + tuple('lib/x86_64/' + library for library in farm.
 def local_qa_settings():
     # SEN-C-758: what an export of the staged local QA project carries.
     from configparser import ConfigParser
-    text = farm.staged_project(PROJECT, LOCAL_TARGET, local_qa=True)
+    # SEN-C-749: with the Android preset's versionCode, as build_worker_apk.sh stages it.
+    text = farm.staged_project(PROJECT, LOCAL_TARGET, local_qa=True, version_code=farm.android_version(PRESETS)[1])
     config = ConfigParser(interpolation=None)
     config.optionxform = str
     config.read_string(text[text.index('[application]'):])
-    return {f'{section}/{key}': value == 'true' if value in ('true', 'false') else value.strip('"')
+    return {f'{section}/{key}': int(value) if key == farm.VERSION_CODE else
+            value == 'true' if value in ('true', 'false') else value.strip('"')
             for section in ('application', 'sensen') for key, value in config[section].items()}
 
 
@@ -674,6 +681,47 @@ class WorkerAPK(unittest.TestCase):
                     ('dynamic-farm', '0.4/../x', '1', 'ab' * 20), ('dynamic-farm', '0.4.4', '1x', 'ab' * 20)]:
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 farm.apk_filename(*bad)
+
+    def test_dynamic_packages_carry_their_own_version_code(self):
+        # SEN-C-749: the client sends the package's versionCode (x-df-version) so the server's minimum version can turn an
+        # old build away; a script cannot read the Android versionCode, so the build stages the preset's.
+        name, code = farm.android_version(PRESETS)
+        self.assertEqual(code, self.identity['version_code'])
+        self.assertEqual(name, self.identity['version_name'])
+        for variant in farm.PACKAGES:
+            with self.subTest(variant=variant):
+                self.assertEqual(exported_settings(variant)['sensen/' + farm.VERSION_CODE], int(code))
+                self.fixture(FARM_FILES, exported_settings(variant))
+                self.assertEqual(inspect_zip(self.apk, True, variant)['version_code'], int(code))
+        self.assertNotIn('sensen/' + farm.VERSION_CODE, exported_settings('android'))
+        self.assertNotIn(farm.VERSION_CODE, farm.staged_project(PROJECT))
+        for bad in ('0', '-1', '1x', '05', '2200000000', ''):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                farm.staged_project(PROJECT, version_code=bad)
+        with self.assertRaises(ValueError):   # already in the project: refused as every other staged setting
+            farm.staged_project(PROJECT.replace('[sensen]', '[sensen]\n' + farm.VERSION_CODE + '=1'), version_code=code)
+        # the readback: present and equal to the manifest's versionCode in every dynamic farm package, never in Journey's
+        preset, identity = worker_preset(PRESETS, 'dynamic-farm-release')
+        badging = "package: name='{package}' versionCode='{version_code}' versionName='{version_name}'\n".format(**identity)
+        used = '\n'.join(["uses-permission: name='android.permission.INTERNET'"] + [
+            f"uses-permission: name='{p}'" + (" maxSdkVersion='30'" if p == 'android.permission.BLUETOOTH' else '')
+            for p in farm.FARM_VOICE_PERMISSIONS] + VOICE_FEATURES)
+        release = exported_settings('dynamic-farm-release')
+        self.fixture(FARM_FILES, release)
+        with patch('worker_apk.checked_output', side_effect=['', badging + used]):
+            self.assertEqual(inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')['config']['version_code'], int(code))
+        key = 'sensen/' + farm.VERSION_CODE
+        for settings in ({k: v for k, v in release.items() if k != key}, dict(release, **{key: int(code) - 1})):
+            self.fixture(FARM_FILES, settings)
+            with self.subTest(version=settings.get(key)), patch('worker_apk.checked_output', side_effect=['', badging + used]), \
+                    self.assertRaisesRegex(ValueError, 'staged version code differs'):
+                inspect(self.apk, identity, self.tmp, variant='dynamic-farm-release')
+        for variant, settings in (('android', dict(exported_settings('android'), **{key: int(code)})),
+                                  ('dynamic-farm-release', dict(release, **{key: 0})),
+                                  ('dynamic-farm-release', dict(release, **{key: code}))):
+            self.fixture(FARM_FILES if variant != 'android' else FILES, settings)
+            with self.subTest(variant=variant, value=settings[key]), self.assertRaisesRegex(ValueError, 'version code outside'):
+                inspect_zip(self.apk, True, variant)
 
     def test_readback_checks_each_variants_exported_configuration(self):
         for variant, files in [('android', FILES), ('dynamic-farm', FARM_FILES), ('dynamic-farm-internal', FARM_FILES),
