@@ -496,7 +496,7 @@ gate_set() {
   fi
   local floor; floor=$(envget DF_MIN_VERSION)
   if [[ "$floor" =~ ^[0-9]+$ ]] && [ "$version" -lt "$floor" ]; then
-    say "注意：.env 的 DF_MIN_VERSION=$floor 比 $version 高，生效的仍是 $floor（文件只能调高）"
+    say "注意：.env 的 DF_MIN_VERSION=$floor 比 $version 高，生效的仍是 ${floor}（文件只能调高）"
   fi
   local before="min_version=$(gate_get min_version) update_url=$(gate_get update_url)"
   local body="{\"min_version\": $version${url:+, \"update_url\": \"$url\"}}"
@@ -505,7 +505,7 @@ gate_set() {
   local tmp; tmp=$(mktemp "$GATE_DIR/.gate.XXXXXX")
   printf '%s\n' "$body" > "$tmp"; chmod 644 "$tmp"; mv "$tmp" "$GATE_FILE"
   printf '%s\tby=%s\tfrom: %s\tto: min_version=%s update_url=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$by" "$before" "$version" "$url" >> "$GATE_LOG"
-  say "已写 $GATE_FILE：$body"
+  say "已写 ${GATE_FILE}：$body"
   # 等服务端读到（它 2 秒内重读）；没有下载地址或低于 .env 下限时，生效值以健康检查为准
   local want=0 want_url=${url:-$(envget DF_UPDATE_URL)}
   if [ -n "$want_url" ]; then
@@ -515,10 +515,10 @@ gate_set() {
   local i live=""
   for i in $(seq 1 10); do
     live=$(gate_live)
-    [ "$live" != "$want $want_url" ] || { say "服务端已生效：最低版本 $want（0 为关），下载地址 ${want_url:-无}"; return 0; }
+    [ "$live" != "$want $want_url" ] || { say "服务端已生效：最低版本 ${want}（0 为关），下载地址 ${want_url:-无}"; return 0; }
     sleep 1
   done
-  die "文件已写、已记进 gate.log，但服务端 10 秒内没报出“$want $want_url”（健康检查报的是 ${live:-连不上}）：看 docker logs 里的 df_gate 行"
+  die "文件已写、已记进 gate.log，但服务端 10 秒内没报出“$want ${want_url}”（健康检查报的是 ${live:-连不上}）：看 docker logs 里的 df_gate 行"
 }
 do_gate() {
   local sub="${1:-}"; [ $# -gt 0 ] && shift

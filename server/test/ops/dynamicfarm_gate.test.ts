@@ -39,8 +39,10 @@ async function deployment(env: Record<string, string> = {}) {
   writeFileSync(path.join(deploy, '.env'), [`DF_HOST_PORT=${port}`, ...Object.entries(env).map(([k, v]) => `${k}=${v}`), ''].join('\n'),
     { mode: 0o600 });
   /** ops.sh with these arguments, asynchronously (the health check answers from this process meanwhile). */
-  const ops = (...args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>(resolve => {
-    const child = spawn('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', path.join(deploy, 'ops.sh'), ...args]);
+  const ops = (...args: string[]) => opsIn([], ...args);
+  /** The same, with extra environment entries (e.g. a UTF-8 locale). */
+  const opsIn = (envs: string[], ...args: string[]) => new Promise<{ status: number | null; stdout: string; stderr: string }>(resolve => {
+    const child = spawn('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', ...envs, path.join(deploy, 'ops.sh'), ...args]);
     let stdout = '', stderr = '';
     child.stdout.on('data', d => { stdout += d; });
     child.stderr.on('data', d => { stderr += d; });
@@ -48,7 +50,7 @@ async function deployment(env: Record<string, string> = {}) {
   });
   const file = () => JSON.parse(readFileSync(path.join(deploy, 'gate', 'gate.json'), 'utf8'));
   const log = () => existsSync(path.join(deploy, 'gate.log')) ? readFileSync(path.join(deploy, 'gate.log'), 'utf8').trim().split('\n') : [];
-  return { deploy, gate, ops, file, log };
+  return { deploy, gate, ops, opsIn, file, log };
 }
 
 describe('ops.sh gate', () => {
@@ -101,6 +103,29 @@ describe('ops.sh gate', () => {
     run = await d.ops('gate', 'min-version', '60', '--by', 'lb');
     expect(run.status, run.stderr).toBe(0);
     expect(d.gate.state()).toEqual({ min_version: 60, update_url: URL_A, update_on: true });
+  }, 60_000);
+
+  // SEN-C-760：macOS 自带 bash 3.2 在 UTF-8 下把“$floor（”“$GATE_FILE：”等全角标点的首字节算进变量名，set -u 报 unbound variable；
+  // 改成 ${…} 后这几句照常输出。Linux 的 bash 不会复现，macOS 上（/bin/bash 3.2）才真正验证。
+  it('prints the floor, written-file, in-force and not-in-force messages under a UTF-8 locale without an unbound variable', async () => {
+    const UTF8 = ['LANG=en_US.UTF-8', 'LC_ALL=en_US.UTF-8'];
+    const d = await deployment({ DF_MIN_VERSION: '50', DF_UPDATE_URL: URL_A });
+    let run = await d.opsIn(UTF8, 'gate', 'min-version', '40', '--by', 'lb');
+    expect(run.stderr).not.toContain('unbound variable');
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain('注意：.env 的 DF_MIN_VERSION=50 比 40 高，生效的仍是 50（文件只能调高）');
+    expect(run.stderr).toMatch(/已写 \S+gate\.json：\{"min_version": 40\}/);
+    run = await d.opsIn(UTF8, 'gate', 'min-version', '60', '--by', 'lb');
+    expect(run.stderr).not.toContain('unbound variable');
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stderr).toContain(`服务端已生效：最低版本 60（0 为关），下载地址 ${URL_A}`);
+    // 服务端不在了：等满 10 秒后报没生效
+    await server?.close();
+    server = undefined;
+    run = await d.opsIn(UTF8, 'gate', 'min-version', '70', '--by', 'lb');
+    expect(run.stderr).not.toContain('unbound variable');
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain(`服务端 10 秒内没报出“70 ${URL_A}”（健康检查报的是 连不上）`);
   }, 60_000);
 
   it('refuses bad arguments and a minimum with nowhere to download, writing nothing', async () => {
