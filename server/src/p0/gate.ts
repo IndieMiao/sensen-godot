@@ -18,7 +18,8 @@
  * Settings: P0_MIN_VERSION / P0_UPDATE_URL and P0_MAINT=1 / P0_MAINT_UNTIL at start, changed at run time through the
  * admin routes (deploy-hk.sh maint-on / maint-off / min-version), which persist to <save dir>/gate.json so a restart
  * keeps them. The environment can only make things stricter: the minimum is the higher of the two, and P0_MAINT=1
- * keeps maintenance on whatever the file says.
+ * keeps maintenance on whatever the file says. A hand-edited gate.json with a wrong-typed field has that field ignored on
+ * its own and reported (SEN-C-762), the rest in force; one that is not a JSON object at all is ignored whole (SEN-C-761).
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { IncomingHttpHeaders } from 'node:http';
@@ -28,7 +29,7 @@ export interface GateState { maintenance: { on: boolean; back_at?: string }; min
   /** P0_REQUIRE_FEATURES (396 ①); features_on: they are enforced (some, and a download url). */
   features: string[]; features_on: boolean }
 export type GateRefusal = { status: 426 | 503; body: { ok: false; code: 'update_required' | 'maintenance'; url?: string; back_at?: string } };
-interface GateFile { maintenance?: { on?: boolean; back_at?: string | null }; min_version?: number; update_url?: string }
+export interface GateFile { maintenance?: { on?: boolean; back_at?: string | null }; min_version?: number; update_url?: string }
 
 /** "2026-10-09T06:30:00Z" for any time Date can read; undefined when empty or unreadable. */
 export function isoMinute(raw: unknown): string | undefined {
@@ -42,14 +43,24 @@ export class P0Gate {
   private readonly env: { maint: boolean; until?: string; min: number; url: string; features: string[] };
   /** Why gate.json could not be read (it is then ignored); tools/p0_server.ts prints it. */
   readonly loadError?: string;
+  /** SEN-C-762: the wrong-typed fields of a gate.json that is otherwise read (each ignored on its own, the rest in force);
+   * tools/p0_server.ts prints them. Empty when there are none. */
+  readonly ignoredFields: string[] = [];
 
-  /** file: where run-time changes persist (undefined = memory only, for tests and local playtests). */
-  constructor(private readonly path?: string, env: NodeJS.ProcessEnv = process.env) {
+  /** file: where run-time changes persist (undefined = memory only, for tests and local playtests). fallback: the settings a
+   * wrong-typed field falls back to instead of being dropped (the dynamic farm's reload keeps the last good value). */
+  constructor(private readonly path?: string, env: NodeJS.ProcessEnv = process.env, fallback: GateFile = {}) {
     const min = Number(env.P0_MIN_VERSION ?? 0);
     this.env = { maint: env.P0_MAINT === '1', until: isoMinute(env.P0_MAINT_UNTIL), min: Number.isInteger(min) && min > 0 ? min : 0,
       url: String(env.P0_UPDATE_URL ?? ''), features: featureList(env.P0_REQUIRE_FEATURES) };
     if (path && existsSync(path)) {
-      try { this.file = JSON.parse(readFileSync(path, 'utf8')) as GateFile; } catch (e) { this.file = {}; this.loadError = String(e); }
+      try {
+        const read = readGateFile(JSON.parse(readFileSync(path, 'utf8')), fallback);
+        // SEN-C-761: a file that parses but is not an object (null, an array, a number) is as unreadable as broken JSON —
+        // ignored and reported — instead of reaching state() and failing every request. SEN-C-762: a wrong-typed field
+        // is ignored on its own, so one hand-edit mistake does not also switch off the maintenance the file holds.
+        if ('problem' in read) { this.loadError = `gate file ${read.problem}`; } else { this.file = read.file; this.ignoredFields = read.ignored; }
+      } catch (e) { this.file = {}; this.loadError = String(e); }
     }
   }
 
@@ -107,6 +118,9 @@ export class P0Gate {
     return null;
   }
 
+  /** A copy of the file settings in force (what save() would write): the fallback of the next reload. */
+  fileSettings(): GateFile { return structuredClone(this.file); }
+
   private save(): void {
     if (!this.path) return;
     const tmp = this.path + '.tmp';
@@ -114,6 +128,42 @@ export class P0Gate {
     renameSync(tmp, this.path);
   }
 }
+
+/**
+ * A parsed gate.json as P0Gate uses it, field by field (SEN-C-762): fields of the right type are kept, as are fields it does
+ * not know (save() writes them back); a wrong-typed one is dropped — or takes its value in `fallback` — and named in
+ * `ignored`. Absent fields are fine, and so is the null back_at that save() writes. `problem` when it is not an object at
+ * all (SEN-C-761): the whole file is then ignored.
+ */
+export function readGateFile(raw: unknown, fallback: GateFile = {}): { file: GateFile; ignored: string[] } | { problem: string } {
+  if (!isObject(raw)) return { problem: `is not a JSON object (${raw === null ? 'null' : Array.isArray(raw) ? 'array' : typeof raw})` };
+  const f: Record<string, unknown> = { ...raw };
+  const ignored: string[] = [];
+  /** Ignore obj[key] (named `name` in the log): take `keep` instead when there is one, or drop it. */
+  const ignore = (obj: Record<string, unknown>, key: string, name: string, why: string, keep: unknown) => {
+    ignored.push(`${name} ${why} (${String(JSON.stringify(obj[key])).slice(0, 60)})`);
+    if (keep === undefined) delete obj[key]; else obj[key] = structuredClone(keep);
+  };
+  if (f.min_version !== undefined && !(Number.isInteger(f.min_version) && (f.min_version as number) >= 0)) {
+    ignore(f, 'min_version', 'min_version', 'is not a whole number ≥ 0', fallback.min_version);
+  }
+  if (f.update_url !== undefined && typeof f.update_url !== 'string') ignore(f, 'update_url', 'update_url', 'is not a string', fallback.update_url);
+  if (f.maintenance !== undefined) {
+    if (!isObject(f.maintenance)) {
+      ignore(f, 'maintenance', 'maintenance', 'is not an object', fallback.maintenance);
+    } else {
+      const m: Record<string, unknown> = { ...f.maintenance };
+      if (m.on !== undefined && typeof m.on !== 'boolean') ignore(m, 'on', 'maintenance.on', 'is not true/false', fallback.maintenance?.on);
+      if (m.back_at !== undefined && m.back_at !== null && typeof m.back_at !== 'string') {
+        ignore(m, 'back_at', 'maintenance.back_at', 'is not a string', fallback.maintenance?.back_at);
+      }
+      f.maintenance = m;
+    }
+  }
+  return { file: f as GateFile, ignored };
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** `a, b,c` (or a repeated header) as its names, trimmed, empties dropped. */
 function featureList(raw: string | string[] | undefined): string[] {

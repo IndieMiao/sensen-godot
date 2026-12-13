@@ -921,8 +921,10 @@ class Bubble extends PanelContainer:
 		lifted = false
 		if not visible: return
 		if _wraps and label.custom_minimum_size.y <= 0.0:
+			# a line's height as its text shapes it: Noto Sans SC behind Nunito (C-741) stands taller than the font's
+			# own height, which left room for one line of Chinese and an … (C-746)
 			var f := label.get_theme_font(&"font")
-			var line := f.get_height(label.get_theme_font_size(&"font_size"))
+			var line := f.get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, label.get_theme_font_size(&"font_size")).y
 			label.custom_minimum_size.y = ceilf(line * 2.0 + float(label.get_theme_constant(&"line_spacing")))
 		reset_size()
 		var at := Vector2(tip.x - size.x * 0.5, tip.y - TAIL - size.y)

@@ -102,7 +102,7 @@ export interface Identity { player: string; name?: string | null; credential?: s
  * guard's onRequest hook never sees it: the hub checks x-p0-key itself. Empty or absent = no key (local playtests). */
 /** pass: v5 (SGODOT-278) — may this player join this outpost? An error code (PASS_REQUIRED / TRIP_EXPIRED) when not. */
 /** joined / departed: someone came into a room or left one (P0Voice: the blocks to tell, the grant to end). */
-export interface P0OnlineDeps { rooms: OutpostRooms; appearances?: AppearanceCatalog; now?: () => number; keys?: string[]; gate?: P0Gate;
+export interface P0OnlineDeps { rooms: OutpostRooms; appearances?: AppearanceCatalog; now?: () => number; keys?: string[]; gate?: Pick<P0Gate, 'check'>;
   pass?: (player: string, outpost: string) => string | null;
   joined?: (o: Occupant) => void; departed?: (o: Occupant) => void;
   /** hides(a, b): a and b never see each other in a room — a Block either way (P0Voice; q(28), 383 V3, 奕星 11-02). */

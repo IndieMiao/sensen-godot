@@ -51,7 +51,7 @@ handle_path /dynamicfarm/* {
 |---|---|
 | `.env` 必填 | `POSTGRES_PASSWORD`、`TOKEN_PEPPER`、`TRUSTED_PROXIES`、`INVITE_EMAIL_DOMAIN`、`PG_IMAGE`、`AGE_RECIPIENT`、`SMTP_URL`、`MAIL_FROM`（后两项 C-101 起必填，含发信密码，只放 `.env`） |
 | `ops.sh deploy` / `rollback` 写入，不要手改 | `APP_IMAGE`、`APP_IMAGE_ID`、`GIT_SHA` |
-| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS`（好友开关，不写或空为关，1 开，0 关，其它值拒绝启动；正式服不写，见上文“好友关闭”；SEN-C-551）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；好友开着时启动日志最后的 `friends=` 显示当前值，关着时是 `friends=off`；SEN-C-522）、`PARCEL_FRIEND_DECLINED_DAYS`（被拒绝的申请对发起方仍显示“已申请”的天数，到期清掉、可以重发，不写为 7，1–365；SEN-C-564）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`PARCEL_DM_RETENTION_DAYS`（私聊保留天数，不写为 30，1–3650；SEN-Q-835 D2。隐私政策对外写保留期：改值前先改政策并重新发布；SEN-C-523）、`PARCEL_SOCIAL_MAX_CONNECTIONS`（社交连接同时连着的上限，超过的回 503、客户端照常玩，不写为 2000；社交连接跟 `PARCEL_FRIENDS` 走，好友关着时不挂；启动日志最后的 `dm_retention_days=`、`social_max=` 显示当前值，好友关着时是 `social_max=off`；SEN-C-523）、`CHAT_TERMS_VERSION`（聊天前要同意的使用条款版本，1–9999 的整数，不写为 1；升上去以后所有人第一次聊天前要再同意一次；C-526。开语音 `DF_VOICE=1` 时不写为 2，写了也不能低于 2：第 2 版条款写了语音，跟语音一起上线，见 `docs/legal/dynamic-farm-terms.md`；SEN-C-559）、`CHAT_TERMS_URL`（条款页面地址，https，不写为空，客户端只显示文字、不带链接；正文和地址由合规卡定；C-526）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
+| `.env` 选填 | `DF_HOST_PORT`、`DF_SUBNET`、`DF_BACKUP_DIR`、`DF_BACKUP_KEEP`、`DF_MIN_VERSION` / `DF_UPDATE_URL`（最低版本门的下限，不写为关；平时用 `ops.sh gate`，见下文“最低版本门”；SEN-C-749）、`PARCEL_IDLE_RECLAIM_DAYS`（游客地块闲置多少天收回，不写为 30，0 为不收回；C-100）、`ANONYMOUS_SIGNUPS_PER_NETWORK_HOUR` / `ANONYMOUS_SIGNUPS_PER_BLOCK_HOUR` / `ANONYMOUS_SIGNUPS_PER_HOUR`（每小时新建匿名玩家的上限：每个网络、每个 IPv6 /48、合计，不写为 10 / 50 / 1000；C-120）、`PARCEL_STARTER_ZONE`（起步区，不写按配置文件、0 关、1 开；C-130）、`LOGIN_ATTEMPTS_PER_NETWORK_15MIN` / `LOGIN_ATTEMPTS_PER_ACCOUNT_15MIN` / `LOGIN_TRUSTED_NETWORK_DAYS`（密码尝试：每个邮箱每个网络、每个邮箱来自没登录过的网络合计，不写为 10 / 10；登录过的网络记 90 天；C-132）、`MAIL_PER_RECIPIENT_HOUR` / `MAIL_PER_RECIPIENT_DAY` / `MAIL_PER_HOUR` / `MAIL_PER_DAY`（验证信：每个收件邮箱、整个服务，不写为 5 / 10 / 200 / 1000；C-132）、`MIXPANEL_PROJECT_TOKEN` / `MIXPANEL_API_HOST`（产品分析上报，两项都填才开，不填不上报；见下文“产品分析（Mixpanel）”；C-203）、`MIXPANEL_GDPR_TOKEN`（删号时同步删除 Mixpanel 数据用的 GDPR OAuth 令牌，只能和前两项一起填；C-205）、`PARCEL_ONLINE`（码头、驿站联机房间，不写为开，0 关；C-326）、`PARCEL_REPORT_RETENTION_DAYS`（房间举报保留天数，不写为 365，0 为不删；C-330。隐私政策对外写的是 365 天：改值前先改 `docs/legal/dynamic-farm-privacy.md` 并重新发布，再改 `.env`；C-378）、`PARCEL_FRIENDS`（好友开关，不写或空为关，1 开，0 关，其它值拒绝启动；正式服不写，见上文“好友关闭”；SEN-C-551）、`PARCEL_FRIENDS_MAX` / `PARCEL_FRIEND_PENDING_MAX` / `PARCEL_FRIEND_REQUESTS_PER_DAY`（好友上限、发出的待处理申请上限、每人每天发出的申请数，不写为 200 / 50 / 20；好友开着时启动日志最后的 `friends=` 显示当前值，关着时是 `friends=off`；SEN-C-522）、`PARCEL_FRIEND_DECLINED_DAYS`（被拒绝的申请对发起方仍显示“已申请”的天数，到期清掉、可以重发，不写为 7，1–365；SEN-C-564）、`CHAT_BLOCKLIST_FILE`（聊天词表，不写为镜像里的 `server/data/chat_blocklist.txt`，读不到拒绝启动；C-521）、`CHAT_BLOCK_CONTACTS`（聊天里拦链接、邮箱、7 位以上数字，不写为 1，0 为不拦；C-521）、`CHAT_AUTO_MUTE_REPORTERS`（24 小时内几个不同的人以骚扰或不当消息举报同一人就自动禁言 24 小时，不写为 3，0 为不自动禁言；C-521）、`PARCEL_DM_RETENTION_DAYS`（私聊保留天数，不写为 30，1–3650；SEN-Q-835 D2。隐私政策对外写保留期：改值前先改政策并重新发布；SEN-C-523）、`PARCEL_SOCIAL_MAX_CONNECTIONS`（社交连接同时连着的上限，超过的回 503、客户端照常玩，不写为 2000；社交连接跟 `PARCEL_FRIENDS` 走，好友关着时不挂；启动日志最后的 `dm_retention_days=`、`social_max=` 显示当前值，好友关着时是 `social_max=off`；SEN-C-523）、`CHAT_TERMS_VERSION`（聊天前要同意的使用条款版本，1–9999 的整数，不写为 1；升上去以后所有人第一次聊天前要再同意一次；C-526。开语音 `DF_VOICE=1` 时不写为 2，写了也不能低于 2：第 2 版条款写了语音，跟语音一起上线，见 `docs/legal/dynamic-farm-terms.md`；SEN-C-559）、`CHAT_TERMS_URL`（条款页面地址，https，不写为空，客户端只显示文字、不带链接；正文和地址由合规卡定；C-526）、`DF_LIVEKIT_URL` / `DF_LIVEKIT_ADMIN_URL` / `DF_LIVEKIT_API_KEY` / `DF_LIVEKIT_API_SECRET` / `DF_VOICE_NAMESPACE`（动态农场自己的语音，五项都填或都不填，见下文“动态农场语音”；SEN-C-556） |
 | `compose.yml` 写死 | `ACCOUNT_SIGNUP`、`GUEST_ACCOUNTS`、`GUEST_WRITES`、`PARCEL_GUEST_WRITES`、`DYNAMIC_FARM_RESELECT`、`DYNAMIC_FARM_DEBUG_COINS`、`GOOGLE_CLIENT_IDS`、`APPLE_BUNDLE_IDS`、`QA_EMAIL_DOMAIN`、`QA_EMAIL_CODE`、`QA_PLAYER_IDS`、`EMAIL_LOG_CODES`、`LIVEKIT_URL`、`LIVEKIT_API_KEY`、`LIVEKIT_API_SECRET`、`LIVEKIT_ADMIN_URL`、`LIVEKIT_MODE`、`VOICE_NAMESPACE`（钉成空值，语音关闭）、`NODE_OPTIONS`、`DATABASE_URL` |
 | 开语音时才写 | `DF_VOICE`（语音开关，只认一行 `DF_VOICE=1`，别的写法 `ops.sh check` 拒绝；开着时还要几项配套，见下文“好友组队语音”；SEN-C-739） |
 | 只在操作员一侧，恢复加密备份时用 | `AGE_IDENTITY`（age 私钥文件的路径；私钥不放在服务器上） |
@@ -254,6 +254,23 @@ P0 正式服那台机器还剩多少资源没有核过。C-97 开工前先看 `f
 - 到期的禁言行留到举报保留期（`PARCEL_REPORT_RETENTION_DAYS`）过了再删；删号时随账号一起删除。
 - 举报理由 `offensive_message`（Offensive message）和 `harassment` 附原文：服务端从自己记下的发言里取举报人和被举报人两个人的话，最多 5 条，存进 `parcel_reports.context`，`reports export` 多一列 `context`。不收客户端传来的文字。`offensive_message` 跟好友开关走（SEN-C-551）：`PARCEL_FRIENDS` 不开时（正式服现在）回 400 `SCHEMA`，只有 `harassment` 附原文。
 
+## 最低版本门（SEN-C-749）
+
+新规则上线那一版要挡住旧客户端时用（SEN-C-748 的前置）。客户端在每个 `/v1/parcels` 请求、房间和社交连接的握手里带自己的 versionCode（`x-df-version`，打包时写进包里）；低于最低版本、或者不带版本号的（本卡之前的包都不带），服务端回 426 `{"ok":false,"code":"update_required","url":"<下载地址>"}`，新包收到后整屏提示 `Update required`，按 `Update` 打开下载地址。登录、账号（含删号）和 Journey 自己的接口不拦。做法照搬 P0 的门禁（`server/src/p0/gate.ts`）。
+
+| 用途 | 命令（在主机部署目录） |
+|---|---|
+| 看现在的设置 | `./ops.sh gate show`：健康检查报的生效值（`df_min_version`，0 为关）、`.env` 下限、运行时文件和 `gate.log` 最近 5 行 |
+| 开或改 | `./ops.sh gate min-version <版本号> [<下载地址>] --by <操作人缩写>`：不给下载地址就沿用原来的 |
+| 关 | `./ops.sh gate min-version 0 --by <操作人缩写>` |
+
+- 不重启：命令把 `{"min_version": N, "update_url": "…"}` 原子写进部署目录的 `gate/gate.json`（只读挂进 app 容器，`DF_GATE_FILE`），服务端 2 秒内重读，在容器日志记一行 `{"df_gate":"reloaded","from":…,"to":…}`；命令等健康检查报出新值才算完成，10 秒内没报出就报错。
+- 留记录：每次改动在部署目录的 `gate.log` 记一行（UTC 时间、`--by`、改前、改后）。
+- 没有下载地址时最低版本不生效（玩家被挡住却没处下载），命令也会拒绝开；地址只收简单的 `https://` 地址。
+- `.env` 的 `DF_MIN_VERSION` / `DF_UPDATE_URL` 是下限：改了要重启 app；文件只能把最低版本调得更高，文件里没有地址时用 `.env` 的。默认都不写：关着，现状不变。
+- 文件坏了（手改出错）服务端保持原来的设置并记一行 `{"df_gate":"unreadable"}`；删掉文件回到 `.env` 的值。
+- 版本号就是包的 versionCode（如 `2026112907`），见交付记录里的 `version_code`。改之前先确认新包已经能下载。
+
 ## 产品分析（Mixpanel）
 
 C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户端不上报。默认关闭：`.env` 里 `MIXPANEL_PROJECT_TOKEN`、`MIXPANEL_API_HOST` 都空着时不建队列、不发任何外部请求；只填一项或地址不是 Mixpanel 的地区接口，app 拒绝启动。启动日志最后的 `analytics=` 显示 `off` 或接口主机名。事件和属性清单见 `docs/plans/C-203.md`。
@@ -301,7 +318,7 @@ C-203。服务端把玩家的关键行为批量上报到 Mixpanel，游戏客户
 | 解除 | `./ops.sh voice unban <玩家或账号编号>` |
 | 列出（每行一条 JSON） | `ssh <主机> '/opt/dynamicfarm/ops.sh voice list [--all]' > <受控目录>/voice-bans.jsonl` |
 
-- 禁语音直接写库：服务端发证、邀请、进队都查这张表，不用重启。被禁语音的人还在队里时能听不能说（SEN-C-638，设计稿“能听不能说”）：已发的语音证在下一次心跳（5 秒一次）时收回，重新拿到的是只收听的证（不能发麦克风，回包 `can_speak: false`）；邀请、进队回 `VOICE_BANNED`。禁语音到期或 `unban` 后，下一次心跳同样换证，恢复能说。禁语音不挡文字聊天，文字禁言也不挡语音。
+- 禁语音直接写库：服务端发证、邀请、进队都查这张表，不用重启。被禁语音的人还在队里时能听不能说（SEN-C-638，设计稿“能听不能说”）：已发的语音证在下一次心跳（5 秒一次）时收回，重新拿到的是只收听的证（不能发麦克风，回包 `can_speak: false`）；邀请、进队回 `VOICE_BANNED`。禁语音到期或 `unban` 后，下一次心跳同样换证，恢复能说。不在队里（没拿着语音证、没有心跳）的人，服务端每 30 秒查一次连着的人的禁语音，变了就推 `voice_changed`，客户端重读状态，好友页的邀请图标不用重进就回来（SEN-C-763）。禁语音不挡文字聊天，文字禁言也不挡语音。
 - 自动禁语音：24 小时内有 3 个不同的人以 `offensive_voice` 或 `harassment` 举报同一人，自动禁语音 24 小时（`created_by` 是 `auto`），马上换成只收听的证；已有更长的不缩短。队伍举报里选 `Offensive chat`（`offensive_message`）的照原理由记下，不计入自动禁语音（SEN-C-638）；和别处的 `offensive_message` 一样算进文字聊天的自动禁言。`harassment` 同时也算进自动禁言。`unban` 可以提前解除。
 - 列表含账号编号和昵称，同举报导出，只能重定向到受控存储，按上面“导出文件的删除规则”删。
 

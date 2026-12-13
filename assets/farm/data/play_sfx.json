@@ -1,5 +1,5 @@
 {
- "source": "tools/audio/play_sfx.py (SEN-C-691); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
+ "source": "tools/audio/play_sfx.py (SEN-C-691, SEN-C-692); levels relative to chop_hit at -6 dB, SEN-C-690 §2",
  "sounds": {
   "sfx_ui_tap": {
    "path": "res://assets/audio/ui/sfx_ui_tap.wav",
@@ -49,6 +49,205 @@
   "item_pickup": {
    "path": "res://assets/audio/gather/item_pickup.wav",
    "volume_db": -6.0,
+   "pitch_jitter": 0.0
+  },
+  "sfx_fish_bite": {
+   "path": "res://assets/audio/fish/sfx_fish_bite.wav",
+   "volume_db": -3.4,
+   "pitch_jitter": 0.0
+  },
+  "sfx_fish_lift": {
+   "path": "res://assets/audio/fish/sfx_fish_lift.wav",
+   "volume_db": -6.5,
+   "pitch_jitter": 0.0
+  },
+  "sfx_fish_reel_loop": {
+   "path": "res://assets/audio/fish/sfx_fish_reel_loop.wav",
+   "volume_db": -5.9,
+   "pitch_jitter": 0.0,
+   "loop": true
+  },
+  "sfx_fish_breach": {
+   "path": "res://assets/audio/fish/sfx_fish_breach.wav",
+   "volume_db": -5.5,
+   "pitch_jitter": 0.0
+  },
+  "sfx_fish_escape": {
+   "path": "res://assets/audio/fish/sfx_fish_escape.wav",
+   "volume_db": -5.5,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_tick": {
+   "path": "res://assets/audio/cook/sfx_cook_tick.wav",
+   "volume_db": -6.8,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_plop": {
+   "path": "res://assets/audio/cook/sfx_cook_plop.wav",
+   "volume_db": -5.1,
+   "pitch_jitter": 0.06
+  },
+  "sfx_cook_ding_high": {
+   "path": "res://assets/audio/cook/sfx_cook_ding_high.wav",
+   "volume_db": -6.0,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_ding_mid": {
+   "path": "res://assets/audio/cook/sfx_cook_ding_mid.wav",
+   "volume_db": -5.3,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_puff_low": {
+   "path": "res://assets/audio/cook/sfx_cook_puff_low.wav",
+   "volume_db": -4.9,
+   "pitch_jitter": 0.06
+  },
+  "sfx_cook_flame_loop": {
+   "path": "res://assets/audio/cook/sfx_cook_flame_loop.wav",
+   "volume_db": -3.3,
+   "pitch_jitter": 0.0,
+   "loop": true
+  },
+  "sfx_cook_sizzle_loop": {
+   "path": "res://assets/audio/cook/sfx_cook_sizzle_loop.wav",
+   "volume_db": -6.6,
+   "pitch_jitter": 0.0,
+   "loop": true
+  },
+  "sfx_cook_crackle": {
+   "path": "res://assets/audio/cook/sfx_cook_crackle.wav",
+   "volume_db": -6.7,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_whoosh": {
+   "path": "res://assets/audio/cook/sfx_cook_whoosh.wav",
+   "volume_db": -6.4,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_pour": {
+   "path": "res://assets/audio/cook/sfx_cook_pour.wav",
+   "volume_db": -4.6,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_knob": {
+   "path": "res://assets/audio/cook/sfx_cook_knob.wav",
+   "volume_db": -9.1,
+   "pitch_jitter": 0.06
+  },
+  "sfx_cook_metronome": {
+   "path": "res://assets/audio/cook/sfx_cook_metronome.wav",
+   "volume_db": -7.7,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_chop": {
+   "path": "res://assets/audio/cook/sfx_cook_chop.wav",
+   "volume_db": -6.5,
+   "pitch_jitter": 0.06
+  },
+  "sfx_cook_thud": {
+   "path": "res://assets/audio/cook/sfx_cook_thud.wav",
+   "volume_db": -5.6,
+   "pitch_jitter": 0.06
+  },
+  "sfx_cook_plate": {
+   "path": "res://assets/audio/cook/sfx_cook_plate.wav",
+   "volume_db": -7.6,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_chime": {
+   "path": "res://assets/audio/cook/sfx_cook_chime.wav",
+   "volume_db": -4.8,
+   "pitch_jitter": 0.0
+  },
+  "sfx_cook_fanfare": {
+   "path": "res://assets/audio/cook/sfx_cook_fanfare.wav",
+   "volume_db": -3.9,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_bell": {
+   "path": "res://assets/audio/pizza/sfx_pizza_bell.wav",
+   "volume_db": -5.6,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_dough": {
+   "path": "res://assets/audio/pizza/sfx_pizza_dough.wav",
+   "volume_db": -5.8,
+   "pitch_jitter": 0.06
+  },
+  "sfx_pizza_cheese": {
+   "path": "res://assets/audio/pizza/sfx_pizza_cheese.wav",
+   "volume_db": -6.7,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_topping": {
+   "path": "res://assets/audio/pizza/sfx_pizza_topping.wav",
+   "volume_db": -5.7,
+   "pitch_jitter": 0.06
+  },
+  "sfx_pizza_trash": {
+   "path": "res://assets/audio/pizza/sfx_pizza_trash.wav",
+   "volume_db": -5.3,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_oven_in": {
+   "path": "res://assets/audio/pizza/sfx_pizza_oven_in.wav",
+   "volume_db": -6.3,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_oven_loop": {
+   "path": "res://assets/audio/pizza/sfx_pizza_oven_loop.wav",
+   "volume_db": -3.4,
+   "pitch_jitter": 0.0,
+   "loop": true
+  },
+  "sfx_pizza_flare": {
+   "path": "res://assets/audio/pizza/sfx_pizza_flare.wav",
+   "volume_db": -6.4,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_shift": {
+   "path": "res://assets/audio/pizza/sfx_pizza_shift.wav",
+   "volume_db": -4.3,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_oven_out": {
+   "path": "res://assets/audio/pizza/sfx_pizza_oven_out.wav",
+   "volume_db": -8.0,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_burnt": {
+   "path": "res://assets/audio/pizza/sfx_pizza_burnt.wav",
+   "volume_db": -5.6,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_slice": {
+   "path": "res://assets/audio/pizza/sfx_pizza_slice.wav",
+   "volume_db": -7.4,
+   "pitch_jitter": 0.06
+  },
+  "sfx_pizza_box": {
+   "path": "res://assets/audio/pizza/sfx_pizza_box.wav",
+   "volume_db": -6.2,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_serve": {
+   "path": "res://assets/audio/pizza/sfx_pizza_serve.wav",
+   "volume_db": -5.8,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_leave": {
+   "path": "res://assets/audio/pizza/sfx_pizza_leave.wav",
+   "volume_db": -2.6,
+   "pitch_jitter": 0.0
+  },
+  "sfx_pizza_close": {
+   "path": "res://assets/audio/pizza/sfx_pizza_close.wav",
+   "volume_db": -5.7,
+   "pitch_jitter": 0.0
+  },
+  "sfx_coin": {
+   "path": "res://assets/audio/reward/sfx_coin.wav",
+   "volume_db": -8.0,
    "pitch_jitter": 0.0
   }
  }
