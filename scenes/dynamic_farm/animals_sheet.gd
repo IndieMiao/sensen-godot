@@ -101,7 +101,7 @@ func _notification(what: int) -> void:
 
 ## What the sheet shows for a farm (pure; tests read it): one entry per row, {type, name (the game's language), en (the
 ## English name, ROWS), house (English), building (id, 0 when not built), animal (the kind its picture shows), built,
-## count, max, tiles: [{id, name, have, need}] (the feed, then Coins; none when not built or full), reason} — `reason`
+## count, max, tiles: [{id, name, have, need}] (the feed when asked, then Coins; none when not built or full), reason} — `reason`
 ## the key's grey words in the server's order (a gate, or `Buy` when only feed or coins are short), "" when it can be
 ## bought. With `translate` (the UI auto-translates) names,
 ## tiles and reasons are in the game's language, else English.
@@ -129,8 +129,10 @@ static func model(rules: Dictionary, farm_: Dictionary, translate := false) -> A
 			var next := ParcelFarm.next_animal(rule, herd.size())
 			if not next.is_empty():
 				var feed := str(rule.feed)
-				entry.tiles = [{"id": feed, "name": say(ParcelItems.name_of(feed), translate), "have": int(bag.get(feed, 0)), "need": int(next.feed)},
-					{"id": "coins", "name": say(COPY.coins_tile, translate), "have": int(farm_.get("coins", 0)), "need": int(next.coins)}]
+				# SEN-C-775 (R15): the first cow or sheep asks no feed, so no `Corn 0/0` tile.
+				if int(next.feed) > 0:
+					entry.tiles.append({"id": feed, "name": say(ParcelItems.name_of(feed), translate), "have": int(bag.get(feed, 0)), "need": int(next.feed)})
+				entry.tiles.append({"id": "coins", "name": say(COPY.coins_tile, translate), "have": int(farm_.get("coins", 0)), "need": int(next.coins)})
 		entry.reason = reason_of(refusal, house, translate)
 		out.append(entry)
 	return out

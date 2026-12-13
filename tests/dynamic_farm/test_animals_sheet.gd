@@ -200,8 +200,9 @@ func _model() -> void:
 	# SEN-C-775 (R15): an empty barn and pen sell their first animal (buy.first: 200, 100 coins, no feed); an animal not open yet
 	# says its gate, the farm level before Ranching (the server's order).
 	var empty: Array = Sheet.model(rules, _farm([_coop(["hen_white"]), _barn([]), _pen([])], {}, 640))
-	_check(empty[1].count == 0 and empty[1].animal == "cow" and empty[1].tiles[1].need == 200 and empty[1].tiles[0].need == 0 and empty[1].reason == ""
-		and empty[2].tiles[1].need == 100 and empty[2].reason == "", "empty barn and pen: 0/4 and 0/8, the first cow 200, the first sheep 100")
+	_check(empty[1].count == 0 and empty[1].animal == "cow" and empty[1].tiles.map(func(t): return [t.id, t.need]) == [["coins", 200]]
+		and empty[1].reason == "" and empty[2].tiles.map(func(t): return [t.id, t.need]) == [["coins", 100]] and empty[2].reason == "",
+		"empty barn and pen: 0/4 and 0/8, the first cow 200 coins, the first sheep 100, no feed tile")
 	var gated: Array = Sheet.model(rules, _farm([_coop(["hen_white", "hen_brown", "hen_white"]), _barn([]), _pen([])], {"crop_carrot": 5}, 640, 4, 2))
 	_check(gated.map(func(e): return e.reason) == ["Ranching Lv3 needed", "Ranching Lv3 needed", "Farm Lv6 needed"],
 		"farm Lv4, Ranching 2: the 4th hen and the first cow wait for Ranching 3, the first sheep for farm Lv6 (%s)" % [gated.map(func(e): return e.reason)])
