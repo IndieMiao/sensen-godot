@@ -20,7 +20,8 @@ extends SceneTree
 ## the bay's waves and the player's idle stay at their start, so nothing moves between runs. The sun and sky are each
 ## scene's own fixed ones (there is no time of day). The player wears the default look (the outfit store is pointed at
 ## the output's empty save directory) and the pier's kit warm-up mark is kept there too, so nothing from this machine's
-## user:// comes in. Only the capture hides things: every CanvasLayer (the HUD, toasts, the guide), the camera's unseen
+## user:// comes in; the player's parts are merged in slot order and it stands in the idle clip's first frame
+## (_steady_rig). Only the capture hides things: every CanvasLayer (the HUD, toasts, the guide), the camera's unseen
 ## warm-up children and the farm's target-cell marker; nothing in the scenes, the rules or the save format changes.
 const ParcelFarm = preload("res://modules/dynamic_farm/parcel_farm.gd")
 const LocalStore = preload("res://modules/dynamic_farm/parcel_farm_local_store.gd")
@@ -40,16 +41,20 @@ const FIELD := Vector2i(4, 3)
 const RIPE := ["crop_carrot", "crop_cabbage", "crop_corn", "crop_pumpkin", "crop_wheat", "crop_potato",
 	"crop_strawberry", "crop_melon", "crop_pineapple", "crop_sweet_potato"]
 const DRY := "crop_carrot"
-## Each camera is the game's own (fixed pitch and yaw, orthographic, on the standing player); only the zoom differs, each
-## within the pinch's range. farm_1: the home close (ZOOM_OUT_NEAR, as far as a pinch went before C-288); farm_2: pulled
-## out over the home, the yard's trees and the island's edge around it.
+## Each camera is the game's own (fixed pitch and yaw, orthographic); only where it looks and the zoom differ, each
+## within the pinch's range. farm_1: the home close (ZOOM_OUT_NEAR, as far as a pinch went before C-288) on its middle;
+## farm_2: pulled out over the home and the yard behind it, its trees and the island's edge.
 const FARM_YARD_ZOOM := 1.4
 const FARM_WIDE_ZOOM := 3.2
+## farm_2 looks this share of the way from the home's middle to the core's (the yard up the island, less sky below).
+const YARD_SHIFT := 0.5
 ## pier_1: the default view on arrival (zoom 1); pier_2: at the belvedere, pinched fully out over the bay
 ## (parcel_pier.gd ZOOM_RANGE.x).
 const PIER_WIDE_ZOOM := 0.68
 ## The pictures' size in pixels (the viewport the scenes are drawn in).
 const SIZE := Vector2i(1080, 2400)
+## The player's clip in every picture, at its first frame.
+const IDLE_CLIP := "idle"
 ## Frames drawn before a picture (the clock stands still; these only let the draw settle).
 const SETTLE_FRAMES := 30
 
@@ -153,17 +158,21 @@ func _farm() -> bool:
 	report.farm = {"block_id": raw.block_id, "cottage": [cottage.x, cottage.y], "well": [well.x, well.y],
 		"field": field.map(func(c: Vector2i): return [c.x, c.y]), "crops": crops.size(), "tilled": farming.farm.tilled.size(),
 		"buildings": ParcelFarm.buildings_of(farming.farm).size(), "wild": farming.farm.get("wild", {}).size()}
-	# The player stands still at the open cell nearest the home's middle, the camera on them as the game leaves it.
-	var stand: Vector3 = scene._walk.point(_stand_cell(scene, field, _home_middle(scene, field, cottage, well)))
+	# The player stands still at the open cell nearest the home's middle; farm_1 looks at that middle, farm_2 further up
+	# the yard (YARD_SHIFT of the way to the core's middle).
+	var home := _home_middle(scene, field, cottage, well)
+	var stand: Vector3 = scene._walk.point(_stand_cell(scene, field, home))
 	scene._walk.position = stand
 	scene._actor.position = stand
-	scene._focus = stand
+	scene._focus = home
 	scene._zoom = FARM_YARD_ZOOM
 	scene._place_camera()
 	scene.set_process(false)   # the camera, the player and the key stay where they are put
 	farming._marker.visible = false
+	if not await _steady_rig(scene._rig): return false
 	report.farm.stand = [stand.x, stand.z]
 	var ok := await _shoot("farm_1_yard", scene._camera, _farm_marks(scene, farming, field))
+	scene._focus = home.lerp(_core_middle(scene), YARD_SHIFT)
 	scene._zoom = FARM_WIDE_ZOOM
 	scene._place_camera()
 	ok = await _shoot("farm_2_wide", scene._camera, _farm_marks(scene, farming, field)) and ok
@@ -234,12 +243,27 @@ func _stand_cell(scene: Node, field: Array[Vector2i], at: Vector3) -> Vector2i:
 			best_d = d
 	return best
 
-## The middle of the cottage's, the well's and the field's middles, on the ground.
+## The middle of the box round the cottage's, the well's and the field's cells, on the ground.
 func _home_middle(scene: Node, field: Array[Vector2i], cottage: Vector2i, well: Vector2i) -> Vector3:
 	var rules := ParcelFarm.rules()
-	var crops: Vector3 = (scene._walk.point(field[0]) + scene._walk.point(field[-1])) * 0.5
-	var mid: Vector3 = (Building.center(scene._walk, cottage, Building.base_of(rules.buildings.cottage))
-		+ Building.center(scene._walk, well, Building.base_of(rules.buildings.well)) + crops) / 3.0
+	var cells: Array[Vector2i] = field.duplicate()
+	cells.append_array(Building.cells(cottage, Building.base_of(rules.buildings.cottage)))
+	cells.append_array(Building.cells(well, Building.base_of(rules.buildings.well)))
+	var box := AABB(scene._walk.point(cells[0]), Vector3.ZERO)
+	for c in cells: box = box.expand(scene._walk.point(c))
+	var mid := box.get_center()
+	mid.y = 0.0
+	return mid
+
+## The mean of the core cells' centres, on the ground.
+func _core_middle(scene: Node) -> Vector3:
+	var sum := Vector3.ZERO
+	var n := 0
+	for cell: Vector2i in scene._data.by_cell:
+		if scene._data.by_cell[cell].zone != "core": continue
+		sum += scene._walk.point(cell)
+		n += 1
+	var mid := sum / float(maxi(n, 1))
 	mid.y = 0.0
 	return mid
 
@@ -276,6 +300,7 @@ func _pier() -> bool:
 	while pier.farm.is_empty() or pier.busy: await process_frame
 	for i in SETTLE_FRAMES: await process_frame
 	pier.set_process(false)
+	if not await _steady_rig(pier.actor.rig): return false
 	pier._focus = pier.actor.position
 	pier._zoom = 1.0
 	pier._place_camera()
@@ -309,6 +334,39 @@ func _pier_marks(pier: Node3D) -> Dictionary:
 		"water_outline": [water, pier.water_polygon.size()]}
 
 # ---------------------------------------------------------------- capture
+## The player the same every run: its parts merged again in slot order and its pose the idle clip's first frame.
+## The rig merges the parts into one mesh in the order they finished loading on the loader's threads, which differs
+## between runs, and with it how the hair's layers draw (up to 2/255 on a few pixels). Its clips cross-fade (PoseFade,
+## SEN-C-606) from the pose drawn when the clip changed, which depends on when the parts and the clip came in, and with
+## the clock stopped a fade never ends (up to 10/255 over the body). False when the merge does not settle.
+func _steady_rig(rig: Node3D) -> bool:
+	var defs: Dictionary = rig._loaded_defs
+	var slots := defs.keys()
+	slots.sort_custom(func(a, b): return str(a) < str(b))
+	var sorted := {}
+	for slot in slots: sorted[slot] = defs[slot]
+	rig._loaded_defs = sorted
+	rig.assembler.rebuild(rig, sorted)
+	for i in 300:
+		# The assembler's MERGED_NAME and UNMERGED_PREFIX (its class is not named here: a --script compiles before the
+		# autoloads its dependencies name exist).
+		if rig.skeleton.get_node_or_null("merged_mesh") != null \
+				and not rig.skeleton.get_children().any(func(c): return String(c.name).begins_with("unmerged_mesh_")):
+			var fade: Node = rig.skeleton.get_node_or_null("PoseFade")
+			if fade != null: fade.set("_left", 0.0)
+			var player := rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
+			if player == null or not player.has_animation(IDLE_CLIP):
+				printerr("style_shots: the player has no %s clip" % IDLE_CLIP)
+				return false
+			player.stop()
+			rig.skeleton.reset_bone_poses()
+			player.play(IDLE_CLIP)
+			player.seek(0.0, true)
+			return true
+		await process_frame
+	printerr("style_shots: the player's parts did not merge")
+	return false
+
 func _in_frame(cam: Camera3D, p: Vector3) -> bool:
 	return not cam.is_position_behind(p) and Rect2(Vector2.ZERO, view.get_visible_rect().size).has_point(cam.unproject_position(p))
 
