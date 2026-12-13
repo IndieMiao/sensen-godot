@@ -58,6 +58,15 @@ func _init() -> void:
 		add_child(voice)
 		_voices.append(voice)
 
+## SEN-C-781: the pool leaves the tree only when the engine quits; its voices stop and the sounds kept here are let go
+## then, so none is still playing or held by these statics when the audio server shuts down.
+func _exit_tree() -> void:
+	if _pool != self: return
+	for v in _voices:
+		v.stop()
+		v.stream = null
+	_streams.clear()
+
 ## Plays `sound` now (or as soon as the pool is in the tree). False when it is unknown, its file is missing, or the
 ## same sound started less than MERGE_MS ago. `pitch` > 0 plays it at that pitch instead of its jitter.
 static func play(sound: StringName, pitch := 0.0) -> bool:

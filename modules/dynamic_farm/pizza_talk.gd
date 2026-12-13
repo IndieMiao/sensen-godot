@@ -41,22 +41,26 @@ const OPENERS := {
 const LEADS := {"": ["", "", "So, ", "Hmm, let's see… ", "Okay, so "], "hurry": [""], "critic": [""]}
 ## Toppings as said: counted ones in the plural (a few mushrooms), the rest as they are (a little corn).
 const TOPPING_WORDS := {"pepperoni": "pepperoni", "mushroom": "mushrooms", "corn": "corn", "pepper": "peppers", "onion": "onions",
-	"pineapple": "pineapple", "olive": "olives", "tomato_slice": "tomato slices"}
-const COUNTED := ["mushroom", "pepper", "onion", "olive", "tomato_slice"]
+	"pineapple": "pineapple", "olive": "olives", "tomato_slice": "tomato slices", "bacon": "bacon", "shrimp": "shrimp",
+	"basil": "basil", "parmesan": "parmesan", "arugula": "arugula", "burrata": "burrata", "balsamic": "balsamic", "truffle": "truffle"}
+const COUNTED := ["mushroom", "pepper", "onion", "olive", "tomato_slice", "shrimp"]
 ## The same toppings said in a roundabout way (a vague order).
 const TOPPING_RIDDLES := {"pepperoni": "those little salami coins", "mushroom": "something from the forest floor",
 	"corn": "sweet little kernels", "pepper": "crunchy pepper rings", "onion": "the stuff that makes you cry",
-	"pineapple": "a taste of the tropics", "olive": "salty little rings", "tomato_slice": "fresh tomato rounds"}
+	"pineapple": "a taste of the tropics", "olive": "salty little rings", "tomato_slice": "fresh tomato rounds",
+	"bacon": "smoky strips", "shrimp": "a little something from the sea", "basil": "fresh green leaves", "parmesan": "salty shavings",
+	"arugula": "a peppery handful", "burrata": "something creamy and white", "balsamic": "a dark sweet drizzle",
+	"truffle": "something fancy from the forest"}
 ## Seasonings, as many pinches as the order wants (the rules' season_amount: a few); an order from before takes one or more.
 const SEASON_WORDS := {"chili": ["a little chili", "some chili"], "herbs": ["a few herbs", "some herbs"]}
 const SEASON_RIDDLES := {"chili": "a little heat", "herbs": "a little garden green"}
 ## Sauces by the trays' names (Sauce is the tomato one, Cream sauce).
-const SAUCE_WORDS := {"tomato": "tomato sauce", "cream": "cream sauce"}
+const SAUCE_WORDS := {"tomato": "tomato sauce", "cream": "cream sauce", "pesto": "pesto"}
 ## SEN-C-753 (C-748 final §13 table: colour words never name a sauce, a sauce is said by its name): a vague order says
 ## its sauce plainly.
-const SAUCE_RIDDLES := {"tomato": "tomato sauce", "cream": "cream sauce"}
+const SAUCE_RIDDLES := {"tomato": "tomato sauce", "cream": "cream sauce", "pesto": "pesto"}
 ## SEN-C-753: a recipe's sauce as said in a clue ("Tomato base").
-const SAUCE_BASES := {"tomato": "Tomato base", "cream": "Cream base"}
+const SAUCE_BASES := {"tomato": "Tomato base", "cream": "Cream base", "pesto": "Pesto base"}
 const NUMBERS := {2: "two", 3: "three", 4: "four", 6: "six", 8: "eight"}
 ## One bubble holds one line (SEN-C-637, the owner's SEN-C-636: long speech split into turns); none longer than this many
 ## characters, so at the narrowest card (a 360 wide screen) it is never more than two lines of the body bold text (the
@@ -131,6 +135,15 @@ const LINES := {
 	"variant_to": "for something {word}.",
 	"more": "The {word} one is {more}.",
 	"no_more": "That's all I know about it.",
+	# SEN-C-781 (C-748 final §13: what goes on after the oven is said "after the oven, …"; the crust said plainly)
+	"want_after": ["Then {list} after the oven.", "After the oven, {list}.", "Finish it with {list} after the oven."],
+	"after_half": "%s after the oven",
+	"crust": "cheese in the crust", "crust_line": ["With cheese in the crust.", "Cheese in the crust, too."],
+	"riddle_crust": "And something melty all round the edge.",
+	"clue_after": "After the oven, {list}.",
+	"clue_crust": "Cheese in the crust.",
+	"again_after": "After the oven: {list}.",
+	"riddle_after": "Once it's out: {list}.",
 	"close": "Close! {right} of the {of} are right.",
 	"close_none": "Hmm, none of those are right.",
 	"extra": "All {of} are there, but something extra.",
@@ -162,7 +175,8 @@ static func _half(order: Dictionary, h: String) -> Dictionary:
 	var half: Dictionary = order.get("halves", {}).get(h, {})
 	return {"sauce": half.get("sauce"), "cheese": half.get("cheese") == true,
 		"toppings": half.get("toppings", {}) if half.get("toppings") is Dictionary else {},
-		"season": half.get("season", []) if half.get("season") is Array else []}
+		"season": half.get("season", []) if half.get("season") is Array else [],
+		"after": half.get("after", {}) if half.get("after") is Dictionary else {}, "crust": half.get("crust") == true}
 
 static func _join(parts: Array) -> String:
 	if parts.size() <= 1: return "".join(parts)
@@ -183,13 +197,20 @@ static func _season_words(r: Dictionary, order: Dictionary, id: String) -> Strin
 	var words: Array = SEASON_WORDS.get(id, [id, id])
 	return str(words[1] if Shop.season_amount(r, order) == "" else words[0])
 
-## The toppings and seasonings of a half, in the trays' order: [`a few mushrooms`, `pepperoni`, `a little chili`].
-static func _tops(r: Dictionary, order: Dictionary, w: Dictionary) -> Array:
+## The toppings and seasonings of a half, in the trays' order: [`a few mushrooms`, `pepperoni`, `a little chili`]; with
+## `after` (SEN-C-781, a half and half order: each half in one list) what goes on after the oven too, each said so.
+static func _tops(r: Dictionary, order: Dictionary, w: Dictionary, after := false) -> Array:
 	var out: Array = []
 	for id: String in _toppings_said(r, w): out.append(topping_words(id, str(w.toppings[id])))
 	for id: String in r.seasonings:
 		if w.season.has(id): out.append(_season_words(r, order, id))
+	if after: out.append_array(_afters(r, w).map(func(x): return LINES.after_half % x))
 	return out
+
+## SEN-C-781: what goes on a half after the oven, in the trays' order: [`basil`, `a little parmesan`].
+static func _afters(r: Dictionary, w: Dictionary) -> Array:
+	var said: Dictionary = w.get("after", {})
+	return Array(r.get("after", [])).filter(func(id): return said.has(id)).map(func(id): return topping_words(id, str(said[id])))
 
 ## A half's toppings in the order they are said: the usual amounts first, then those with "a few" / "lots of" (and the
 ## seasonings after them all), so an amount never seems to run on over the toppings after it (V-1741: "lots of
@@ -212,7 +233,7 @@ static func _base(w: Dictionary) -> String:
 	return (LINES.base if w.cheese else LINES.base_but) % [_sauce(w), _cheese(w)]
 
 static func _same_base(a: Dictionary, b: Dictionary) -> bool:
-	return a.sauce == b.sauce and a.cheese == b.cheese
+	return a.sauce == b.sauce and a.cheese == b.cheese and a.get("crust") == b.get("crust")
 
 ## The slices, when the rules have a cutting board (SEN-C-440); "" when they do not.
 static func _slices(r: Dictionary, order: Dictionary) -> String:
@@ -279,21 +300,26 @@ static func order_lines(r: Dictionary, order: Dictionary) -> Array:
 	var lead := _lead(order)
 	if not Shop.split(order):
 		var tops := _tops(r, order, l)
-		if tops.is_empty():
+		var afters := _afters(r, l)
+		if tops.is_empty() and afters.is_empty():
 			out.append(_with(lead, _cap(str(_pick(LINES.bare, order, 3)).format({"base": _base(l)}))))
+			if l.crust: out.append(str(_pick(LINES.crust_line, order, 11)))
 		else:
 			out.append(_with(lead, _cap(str(_pick(LINES.want_base, order, 3)).format({"base": _base(l)}))))
-			out.append_array(_list(tops, str(_pick(LINES.want_tops, order, 5))))
+			# SEN-C-781: the cheese crust said plainly (C-748 final §13), a line of its own.
+			if l.crust: out.append(str(_pick(LINES.crust_line, order, 11)))
+			if not tops.is_empty(): out.append_array(_list(tops, str(_pick(LINES.want_tops, order, 5))))
+			if not afters.is_empty(): out.append_array(_list(afters, str(_pick(LINES.want_after, order, 10))))
 	else:
 		out.append(_with(lead, str(_pick(LINES.split, order, 3))))
 		var rh := _half(order, "R")
 		if _same_base(l, rh):
 			out.append(_cap(str(_pick(LINES.all_over, order, 5)).format({"base": _base(l)})))
-			out.append_array(_halves(_tops(r, order, l), _tops(r, order, rh), LINES.half_one, LINES.half_other,
+			out.append_array(_halves(_tops(r, order, l, true), _tops(r, order, rh, true), LINES.half_one, LINES.half_other,
 				LINES.half_one_plain, LINES.half_other_plain, true))
 		else:
-			out.append_array(_list([_sauce(l), _cheese(l)] + _tops(r, order, l), LINES.one_half))
-			out.append_array(_list([_sauce(rh), _cheese(rh)] + _tops(r, order, rh), LINES.other_half))
+			out.append_array(_list([_sauce(l), _cheese(l)] + _tops(r, order, l, true), LINES.one_half))
+			out.append_array(_list([_sauce(rh), _cheese(rh)] + _tops(r, order, rh, true), LINES.other_half))
 	out.append(_bakes(order))
 	out.append(_slices(r, order))
 	return _lines(out)
@@ -333,17 +359,26 @@ static func clue_lines(r: Dictionary, order: Dictionary) -> Array:
 	var told: Array = order.get("told", []) if order.get("told") is Array else []
 	var tops: Array = []
 	var season: Array = []
+	var after: Array = []
+	var crust := false
 	var items: Array = rec.get("items", [])
 	var clues: Array = rec.get("clues", [])
 	for i in items.size():
 		var item := str(items[i])
+		# SEN-C-781: the cheese crust is said plainly (C-748 final §13: "cheese in the crust").
+		if r.get("crust", []).has(item):
+			crust = true
+			continue
 		var said: String = topping_words(item, "normal") if told.has(item) and not SEASON_WORDS.has(item) \
 			else str(SEASON_WORDS[item][1]) if told.has(item) else LINES.something % str(clues[i] if i < clues.size() else "")
 		if SEASON_WORDS.has(item) or r.get("seasonings", []).has(item): season.append(said)
+		elif r.get("after", []).has(item): after.append(said)
 		else: tops.append(said)
 	var out: Array = [LINES.clue_base.format({"base": SAUCE_BASES.get(str(rec.get("sauce", "tomato")), "Tomato base")})]
+	if crust: out.append(LINES.clue_crust)
 	if not tops.is_empty(): out.append_array(_list(tops, LINES.clue_tops))
 	if not season.is_empty(): out.append_array(_list(season, LINES.clue_season))
+	if not after.is_empty(): out.append_array(_list(after, LINES.clue_after))
 	return out
 
 ## A known recipe with one ingredient swapped (SEN-C-745 call 12): "A Rustic, but swap the crunchy one for something sweet."
@@ -407,10 +442,12 @@ static func _riddle_lines(r: Dictionary, order: Dictionary) -> Array:
 	var lead := _lead(order)
 	if not Shop.split(order):
 		var tops := _riddle_tops(r, l)
-		if tops.is_empty(): out.append(_with(lead, LINES.riddle_bare % _riddle_base(l)))
-		else:
-			out.append(_with(lead, LINES.riddle_want % _riddle_base(l)))
-			out.append_array(_list(tops, LINES.riddle_tops))
+		var afters := _riddle_afters(r, l)
+		if tops.is_empty() and afters.is_empty() and not l.crust: out.append(_with(lead, LINES.riddle_bare % _riddle_base(l)))
+		else: out.append(_with(lead, LINES.riddle_want % _riddle_base(l)))
+		if l.crust: out.append(LINES.riddle_crust)
+		if not tops.is_empty(): out.append_array(_list(tops, LINES.riddle_tops))
+		if not afters.is_empty(): out.append_array(_list(afters, LINES.riddle_after))
 	else:
 		out.append(_with(lead, str(_pick(LINES.split, order, 3))))
 		for h: Array in [["L", LINES.riddle_half], ["R", LINES.riddle_other]]:
@@ -418,6 +455,8 @@ static func _riddle_lines(r: Dictionary, order: Dictionary) -> Array:
 			out.append(str(h[1]) % _riddle_base(w))
 			var tops := _riddle_tops(r, w)
 			if not tops.is_empty(): out.append_array(_list(tops, LINES.riddle_tops))
+			var afters := _riddle_afters(r, w)
+			if not afters.is_empty(): out.append_array(_list(afters, LINES.riddle_after))
 	out.append(_bakes(order))
 	out.append(str(LINES.riddle_slices.get(Shop.slices_wanted(order), _slices(r, order))) if Shop.slicing(r) else "")
 	return _lines(out)
@@ -425,6 +464,19 @@ static func _riddle_lines(r: Dictionary, order: Dictionary) -> Array:
 static func _riddle_base(w: Dictionary) -> String:
 	var sauce: String = LINES.riddle_dry if w.sauce == null else str(SAUCE_RIDDLES.get(str(w.sauce), _sauce(w)))
 	return "%s, %s" % [sauce, LINES.riddle_melty if w.cheese else LINES.riddle_not_melty]
+
+## SEN-C-781: what goes on after the oven, the roundabout way.
+static func _riddle_afters(r: Dictionary, w: Dictionary) -> Array:
+	var said: Dictionary = w.get("after", {})
+	var out: Array = []
+	for id: String in Array(r.get("after", [])):
+		if not said.has(id): continue
+		var thing: String = TOPPING_RIDDLES.get(id, topping_words(id, "normal"))
+		match str(said[id]):
+			"few": out.append(LINES.riddle_few % thing)
+			"lots": out.append(LINES.riddle_lots % thing)
+			_: out.append(thing)
+	return out
 
 static func _riddle_tops(r: Dictionary, w: Dictionary) -> Array:
 	var out: Array = []
@@ -445,22 +497,25 @@ static func repeat_lines(r: Dictionary, order: Dictionary) -> Array:
 	var sure := str(_pick(LINES.again, order, 7)) + " "
 	var l := _half(order, "L")
 	var out: Array = []
+	var base := func(w: Dictionary) -> Array: return [_sauce(w), _cheese(w)] + ([LINES.crust] if w.get("crust") == true else [])
 	if not Shop.split(order):
-		out.append(_with(sure, _cap(_join([_sauce(l), _cheese(l)])) + "."))
+		out.append(_with(sure, _cap(_join(base.call(l))) + "."))
 		var tops := _tops(r, order, l)
-		out.append_array([LINES.again_bare] if tops.is_empty() else _list(tops, LINES.again_tops))
+		var afters := _afters(r, l)
+		out.append_array([LINES.again_bare] if tops.is_empty() and afters.is_empty() else _list(tops, LINES.again_tops))
+		if not afters.is_empty(): out.append_array(_list(afters, LINES.again_after))
 	else:
 		var rh := _half(order, "R")
 		if _same_base(l, rh):
-			out.append(_with(sure, _cap(_join([_sauce(l), _cheese(l)])) + "."))
-			out.append_array(_halves(_tops(r, order, l), _tops(r, order, rh), LINES.again_one, LINES.again_other,
+			out.append(_with(sure, _cap(_join(base.call(l))) + "."))
+			out.append_array(_halves(_tops(r, order, l, true), _tops(r, order, rh, true), LINES.again_one, LINES.again_other,
 				LINES.again_one_plain, LINES.again_other_plain, false))
 		else:
-			var first := _list([_sauce(l), _cheese(l)] + _tops(r, order, l), LINES.again_half)
+			var first := _list(base.call(l) + _tops(r, order, l, true), LINES.again_half)
 			first[0] = _with(sure, str(first[0]))
 			if not str(first[0]).begins_with(sure): out.append(sure.strip_edges())
 			out.append_array(first)
-			out.append_array(_list([_sauce(rh), _cheese(rh)] + _tops(r, order, rh), LINES.again_half_other))
+			out.append_array(_list(base.call(rh) + _tops(r, order, rh, true), LINES.again_half_other))
 	out.append(_bakes(order))
 	out.append("%s." % _cap(Shop.slices_text(Shop.slices_wanted(order))) if Shop.slicing(r) else "")
 	return _lines(out)
@@ -501,11 +556,15 @@ static func half_tag(r: Dictionary, order: Dictionary, h: String) -> String:
 	if mine.cheese != other.cheese: return LINES.half_with % _cheese(mine)
 	for id: String in r.seasonings:
 		if mine.season.has(id) and not other.season.has(id): return LINES.half_with % _season_noun(id)
-	if mine.toppings.is_empty() and mine.season.is_empty(): return LINES.half_plain
+	for id: String in Array(r.get("after", [])):
+		if mine.after.has(id) and not other.after.has(id): return LINES.half_with % TOPPING_WORDS.get(id, id)
+	if mine.toppings.is_empty() and mine.season.is_empty() and mine.after.is_empty(): return LINES.half_plain
 	for id: String in r.toppings:
 		if other.toppings.has(id) and not mine.toppings.has(id): return LINES.half_without % TOPPING_WORDS.get(id, id)
 	for id: String in r.seasonings:
 		if other.season.has(id) and not mine.season.has(id): return LINES.half_without % _season_noun(id)
+	for id: String in Array(r.get("after", [])):
+		if other.after.has(id) and not mine.after.has(id): return LINES.half_without % TOPPING_WORDS.get(id, id)
 	var rank := {"few": 0, "normal": 1, "lots": 2}
 	for id: String in r.toppings:
 		var a := str(mine.toppings.get(id, ""))

@@ -121,8 +121,9 @@ func _run() -> void:
 		and Shop.short_shift(Shop.parse_rules(bad_short)).is_empty(),
 		"SEN-C-774: rules without a (well-formed) short shift: none, and opening costs the full 40")
 	_check(r.bake_right == 1 and r.season_amount == "few", "SEN-C-478: one bake is right; a seasoning counts by a few pinches")
-	_check(r.sauces == ["tomato", "cream"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
-		and Shop.sauce_code(r, null) == 0, "sauce codes follow ingredients.sauces: tomato 1, cream 2")
+	_check(r.sauces == ["tomato", "cream", "pesto"] and Shop.sauce_code(r, "tomato") == 1 and Shop.sauce_code(r, "cream") == 2
+		and Shop.sauce_code(r, "pesto") == 3 and Shop.sauce_code(r, null) == 0,
+		"sauce codes follow ingredients.sauces: tomato 1, cream 2, SEN-C-781's pesto 3")
 	_check(Shop.slicing(r) and Shop.boxing(r) and Shop.min_serve_ms(r, {"bake": {}}) == 13000
 		and Shop.min_serve_ms(r, {"bakes": [[0, 1], [2, 3]]}) == 18000,
 		"slicing and boxing on (C-440); the server's shortest serve: 8 s + 3 s in the oven (SEN-C-483; a kept submission's 4 s a bake) + 2 s for slicing")
@@ -257,8 +258,8 @@ func _run() -> void:
 		"SEN-C-753: level 1 knows Margherita and Pepperoni; pepperoni hinted after 2 uses, the cheese not after 3")
 	_check(Shop.opened_between(raw, 1, 3) == ["pepper", "corn"] or Shop.opened_between(raw, 1, 3) == ["corn", "pepper"],
 		"SEN-C-753: from level 1 to 3 the corn and the peppers open")
-	_check(Shop.recipes_between(r, 1, 2) == ["sunny_day", "golden_hour"] and Shop.next_xp(r, 1) == 40 and Shop.next_xp(r, 10) == -1,
-		"SEN-C-753: level 2 brings two recipes; 40 XP to level 2; none past level 10 this batch")
+	_check(Shop.recipes_between(r, 1, 2) == ["sunny_day", "golden_hour"] and Shop.next_xp(r, 1) == 40 and Shop.next_xp(r, 10) == 735
+		and Shop.next_xp(r, 20) == -1, "SEN-C-753: level 2 brings two recipes; 40 XP to level 2; SEN-C-781: on past 10, none past 20")
 	_check(Shop.placement(r, "mushroom") == {"where": "even", "layer": "under", "apart": true} and Shop.placement(r, "tomato").is_empty(),
 		"SEN-C-753: each topping's placement from the rules; the sauce has none")
 	# SEN-C-481 (T-01, GEN-009): what is on the dough is counted piece by piece, the same for every topping and seasoning,
@@ -325,7 +326,7 @@ func _run() -> void:
 	back_again.end_stroke()
 	_check(back_again.sauce_grid() == ga and back_again.sauce_raster(1) == across.sauce_raster(1)
 		and way_of.call(back_again, 0.0, 0.1).distance_to(Vector2(1, 0)) < 0.01, "a stroke the other way along the same line is the same paint, the same streaks")
-	var work := Work.new(2)
+	var work := Work.new(r.sauces.size())
 	_brush(work, "sauce", 1, "")
 	_brush(work, "cheese", 0, "L")
 	for k in 4: work.place("pepperoni", -0.5, -0.6 + k * 0.35)
@@ -388,8 +389,86 @@ func _run() -> void:
 	ran_out.pizza.last_shift.end = "closed"
 	ran_out.pizza.last_shift.results = rows.duplicate(true)
 	_check(Shop.shift_summary(ran_out).results.size() == 2, "a shop closed by leaving: only those who were served or let go")
+	_second_batch(r)
 	print("PIZZA_SHOP checks=%d failures=%d" % [checks, failures])
 	quit(1 if failures else 0)
+
+## SEN-C-781: the second batch on the client: the new ingredients' trays by level (the cheese crust after the cheese; after
+## the oven only its own), how each goes on, the step after the oven from level 11, drawn strokes in the work (moved by
+## their middle, under the cheese, undone and kept through a snapshot) and in the submission, the codex's shop looks.
+func _second_batch(r: Dictionary) -> void:
+	var raw := Shop.raw_rules()
+	var at := func(lv: int) -> Array: return Shop.bench(r, {}, raw, lv).map(func(t): return t.id)
+	var opened := []
+	for lv in range(11, 21): opened.append(Array(at.call(lv)).filter(func(id): return not at.call(lv - 1).has(id)) + Array(Shop.bench(r, {}, raw, lv, true))
+		.map(func(t): return t.id).filter(func(id): return not Shop.bench(r, {}, raw, lv - 1, true).map(func(t): return t.id).has(id)))
+	_check(opened == [["basil"], ["bacon"], ["pesto"], ["cheese_crust"], ["shrimp"], ["parmesan"], ["arugula"], ["burrata"], ["balsamic"], ["truffle"]],
+		"levels 11–20 open one each: basil, bacon, pesto, the cheese crust, shrimp, parmesan, arugula, burrata, balsamic, truffle")
+	var twenty := Shop.bench(r, {}, raw, 20)
+	_check(twenty.size() == 17 and twenty[3] == {"kind": "cheese", "id": "mozzarella"} and twenty[4] == {"kind": "crust", "id": "cheese_crust"}
+		and not twenty.any(func(t): return t.kind == "after"), "a level-20 bench before the oven: 17 trays, the crust after the cheese, nothing for after the oven")
+	_check(Shop.bench(r, {}, raw, 20, true).map(func(t): return t.id) == ["basil", "parmesan", "arugula", "burrata", "balsamic", "truffle"]
+		and Shop.bench(r, {}, raw, 10, true).is_empty(), "after the oven: only what goes on then (none before level 11)")
+	_check(not Shop.after_step(raw, 10) and Shop.after_step(raw, 11), "the step after the oven from level 11")
+	_check(Shop.gesture_of(r, "bacon") == "line" and Shop.gesture_of(r, "cheese_crust") == "line" and Shop.gesture_of(r, "balsamic") == "line"
+		and Shop.gesture_of(r, "parmesan") == "spread" and Shop.gesture_of(r, "truffle") == "spread" and Shop.gesture_of(r, "basil") == "dot"
+		and Shop.gesture_of(r, "pepperoni") == "dot", "drawn: bacon, the crust, the balsamic; scattered: parmesan, truffle; the rest a tap a piece")
+	_check(Shop.whole_only(r, "burrata") and Shop.whole_only(r, "cheese_crust") and not Shop.whole_only(r, "basil"),
+		"the whole-pizza shapes: burrata in the middle, the crust round it")
+	_check(Shop.item_name("pesto") == "Pesto" and Shop.item_name("cheese_crust") == "Cheese crust" and Shop.item_name("balsamic") == "Balsamic",
+		"the new trays' names")
+	var w := Work.new(3)
+	var strip := w.begin_line("bacon", -0.8, 0.3)
+	for k in 6: w.add_line_point(-0.8 + 0.12 * (k + 1), 0.3)
+	w.end_line()
+	var dot := w.begin_line("bacon", 0.5, 0.5)
+	w.end_line()
+	_check(w.pieces.size() == 1 and w.count("bacon", "L") == 1 and w.count("bacon", "R") == 0 and is_equal_approx(float(w.pieces[0].x), -0.44),
+		"a drawn strip is one piece, its half by its middle; a press that never moved is no stroke")
+	_check(w.strokes().size() == 1 and w.strokes()[0].pts.size() == 7 and w.strokes()[0].under == 0 and dot == strip + 1,
+		"sent as a stroke of its points, on the cheese")
+	_brush(w, "cheese", 0, "L")
+	_check(w.strokes()[0].under == 1, "cheese spread over the strip's middle: under the cheese")
+	w.move(strip, -0.44, -0.2)
+	_check(is_equal_approx(float(w.strokes()[0].pts[0][1]), -0.2) and is_equal_approx(float(w.strokes()[0].pts[6][1]), -0.2)
+		and w.strokes()[0].under == 0, "moved by its middle, every point alike, on top again")
+	var kept := Work.from_dict(JSON.parse_string(JSON.stringify(w.to_dict())), 3) as Work
+	_check(kept.strokes() == w.strokes(), "the snapshot gives the strokes back")
+	w.undo()
+	_check(is_equal_approx(float(w.strokes()[0].pts[0][1]), 0.3), "undo takes the move back")
+	# A ring drawn round the rim with a finger's close points: kept whole (thinned past LINE_POINTS), not under cheese
+	# spread only in the middle, never moved off the pizza; at most MAX_LINES strokes.
+	var rim := Work.new(3)
+	var ring := rim.begin_line("cheese_crust", 0.0, 0.95)
+	for k in range(1, 151): rim.add_line_point(cos(PI * 0.5 + k * TAU * 0.95 / 150.0) * 0.95, sin(PI * 0.5 + k * TAU * 0.95 / 150.0) * 0.95)
+	rim.end_line()
+	var swept := 0.0
+	var pts: Array = rim.strokes()[0].pts
+	for j in range(1, pts.size()): swept += wrapf(atan2(pts[j][1], pts[j][0]) - atan2(pts[j - 1][1], pts[j - 1][0]), -PI, PI)
+	_check(pts.size() <= Work.LINE_POINTS and rad_to_deg(absf(swept)) > 320.0, "a ring round the rim kept whole (%d points, %d°)" % [pts.size(), rad_to_deg(absf(swept))])
+	rim.begin_stroke("cheese", 0)
+	for k in 9: rim.add_point(-0.3 + 0.075 * k, 0.0)
+	rim.end_stroke()
+	_check(rim.strokes()[0].under == 0 and rim.piece_at(0.0, 0.0) == -1 and rim.piece_at(0.0, -0.93) == ring,
+		"the ring is not under the cheese in the middle, and taken by its rim, not the pizza's middle")
+	_check(not rim.move_fits(ring, 0.1, 0.0) and rim.move_fits(ring, 0.0, 0.0), "a ring moved off the pizza does not fit")
+	var many := Work.new(3)
+	for k in Work.MAX_LINES + 1:
+		many.begin_line("bacon", -0.5, -0.9 + 0.07 * k)
+		many.add_line_point(-0.2, -0.9 + 0.07 * k)
+		many.end_line()
+	_check(many.strokes().size() == Work.MAX_LINES, "at most %d strokes on a pizza" % Work.MAX_LINES)
+	w.place("basil", 0.3, 0.3, 0.0, "after")
+	var sub := Shop.submission(w, 4200, {"in_ms": 5000, "out_ms": 13450, "turns": []}, 15000)
+	_check(sub.after == [["basil", 0.3, 0.3]] and sub.lines.size() == 1 and sub.lines[0].id == "bacon" and sub.toppings.is_empty(),
+		"the submission: what went on after the oven (no cheese side) and the strokes apart from the toppings")
+	var farm := {"pizza": {"recipes": {}}}
+	for id in r.recipes:
+		if int(r.recipes[id].level) <= 5 and r.recipes[id].get("hidden") != true: farm.pizza.recipes[id] = {"learned": true}
+	_check(Shop.known_counts(r, farm) == {"regular": 12, "hidden": 0} and Shop.looks_earned(r, farm) == ["neon_sign"]
+		and Shop.looks_earned(r, farm, {"regular": 3}).is_empty(), "12 recipes known: the neon sign (10); 3 of them just found: not before")
+	for id in ["critics_fire", "harbor_night", "grand_finale"]: farm.pizza.recipes[id] = {"learned": true}
+	_check(Shop.looks_earned(r, farm) == ["neon_sign", "critic_award"], "the three hidden recipes: the critic's award")
 
 ## SEN-C-483: the brick oven on the client.
 ## SEN-C-505 (the owner's SEN-Q-812, area_weighted): each sauce's share of every cell, which the server weighs by area.
